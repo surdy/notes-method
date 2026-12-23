@@ -2,7 +2,7 @@ use notesmith_config::{GlobalConfig, VaultConfig, VaultRegistration};
 use std::{
     collections::BTreeMap,
     fs,
-    process::{Child, Command, Stdio},
+    process::{Child, Stdio},
 };
 use tempfile::TempDir;
 
@@ -21,10 +21,6 @@ fn create_vault(root: &std::path::Path, name: &str) {
     let config_dir = root.join(".notesmith");
     fs::create_dir_all(&config_dir).unwrap();
     config.save_to(&config_dir.join("vault.toml")).unwrap();
-}
-
-fn notesmith_bin() -> String {
-    std::env::var("CARGO_BIN_EXE_notesmith").unwrap()
 }
 
 fn write_global_config(
@@ -62,19 +58,14 @@ impl DaemonProcess {
     /// Spawn a daemon on a free port and wait until it is serving. Retries on a
     /// different port if the daemon loses the bind race (see `common`).
     /// Returns the process handle and the bind address it is serving on.
-    async fn start(config_home: &std::path::Path, cache_home: &std::path::Path) -> (Self, String) {
+    async fn start(config_home: &std::path::Path) -> (Self, String) {
         let home = config_home.parent().unwrap().to_path_buf();
-        let runtime_dir = home.join("runtime");
 
         let (child, bind) = common::spawn_daemon_retrying(|bind| {
             // Rewritten per attempt so the CLI calls that follow reach the port
             // the daemon actually got.
             rewrite_daemon_bind(config_home, bind);
-            Command::new(notesmith_bin())
-                .env("XDG_CONFIG_HOME", config_home)
-                .env("XDG_CACHE_HOME", cache_home)
-                .env("HOME", &home)
-                .env("XDG_RUNTIME_DIR", &runtime_dir)
+            common::notesmith(&home)
                 .arg("daemon")
                 .arg("start")
                 .arg("--bind")
@@ -112,15 +103,12 @@ async fn note_create_and_get_use_http_daemon() {
     create_vault(&vault_root, "work");
 
     let config_home = temp_dir.path().join("config-home");
-    let cache_home = temp_dir.path().join("cache-home");
     write_global_config(&config_home, "work", &vault_root, "127.0.0.1:0".to_string());
 
-    let (_daemon, _bind) = DaemonProcess::start(&config_home, &cache_home).await;
+    let (_daemon, _bind) = DaemonProcess::start(&config_home).await;
 
-    let create_output = Command::new(notesmith_bin())
+    let create_output = common::notesmith(temp_dir.path())
         .current_dir(&vault_root)
-        .env("XDG_CONFIG_HOME", &config_home)
-        .env("XDG_CACHE_HOME", &cache_home)
         .args([
             "--format",
             "json",
@@ -143,10 +131,8 @@ async fn note_create_and_get_use_http_daemon() {
     let create_json: serde_json::Value = serde_json::from_slice(&create_output.stdout).unwrap();
     assert_eq!(create_json["path"], serde_json::json!("Inbox/Example.md"));
 
-    let get_output = Command::new(notesmith_bin())
+    let get_output = common::notesmith(temp_dir.path())
         .current_dir(&vault_root)
-        .env("XDG_CONFIG_HOME", &config_home)
-        .env("XDG_CACHE_HOME", &cache_home)
         .args(["note", "get", "Inbox/Example.md"])
         .output()
         .unwrap();
@@ -172,15 +158,12 @@ async fn note_put_from_stdin_and_append_use_http_daemon() {
     fs::write(vault_root.join("Inbox/Example.md"), "# Old body\n").unwrap();
 
     let config_home = temp_dir.path().join("config-home");
-    let cache_home = temp_dir.path().join("cache-home");
     write_global_config(&config_home, "work", &vault_root, "127.0.0.1:0".to_string());
 
-    let (_daemon, _bind) = DaemonProcess::start(&config_home, &cache_home).await;
+    let (_daemon, _bind) = DaemonProcess::start(&config_home).await;
 
-    let mut put_command = Command::new(notesmith_bin())
+    let mut put_command = common::notesmith(temp_dir.path())
         .current_dir(&vault_root)
-        .env("XDG_CONFIG_HOME", &config_home)
-        .env("XDG_CACHE_HOME", &cache_home)
         .args(["note", "put", "Inbox/Example.md", "--from-stdin"])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -201,10 +184,8 @@ async fn note_put_from_stdin_and_append_use_http_daemon() {
         String::from_utf8_lossy(&put_output.stderr)
     );
 
-    let append_output = Command::new(notesmith_bin())
+    let append_output = common::notesmith(temp_dir.path())
         .current_dir(&vault_root)
-        .env("XDG_CONFIG_HOME", &config_home)
-        .env("XDG_CACHE_HOME", &cache_home)
         .args(["note", "append", "Inbox/Example.md", "Second line"])
         .output()
         .unwrap();
@@ -216,10 +197,8 @@ async fn note_put_from_stdin_and_append_use_http_daemon() {
         String::from_utf8_lossy(&append_output.stderr)
     );
 
-    let get_output = Command::new(notesmith_bin())
+    let get_output = common::notesmith(temp_dir.path())
         .current_dir(&vault_root)
-        .env("XDG_CONFIG_HOME", &config_home)
-        .env("XDG_CACHE_HOME", &cache_home)
         .args(["note", "get", "Inbox/Example.md"])
         .output()
         .unwrap();
@@ -245,15 +224,12 @@ async fn note_move_and_delete_use_http_daemon() {
     fs::write(vault_root.join("Inbox/Example.md"), "# Move me\n").unwrap();
 
     let config_home = temp_dir.path().join("config-home");
-    let cache_home = temp_dir.path().join("cache-home");
     write_global_config(&config_home, "work", &vault_root, "127.0.0.1:0".to_string());
 
-    let (_daemon, _bind) = DaemonProcess::start(&config_home, &cache_home).await;
+    let (_daemon, _bind) = DaemonProcess::start(&config_home).await;
 
-    let move_output = Command::new(notesmith_bin())
+    let move_output = common::notesmith(temp_dir.path())
         .current_dir(&vault_root)
-        .env("XDG_CONFIG_HOME", &config_home)
-        .env("XDG_CACHE_HOME", &cache_home)
         .args([
             "--format",
             "json",
@@ -277,10 +253,8 @@ async fn note_move_and_delete_use_http_daemon() {
     assert_eq!(move_json["to"], serde_json::json!("Archive/Example.md"));
     assert!(vault_root.join("Archive/Example.md").exists());
 
-    let delete_output = Command::new(notesmith_bin())
+    let delete_output = common::notesmith(temp_dir.path())
         .current_dir(&vault_root)
-        .env("XDG_CONFIG_HOME", &config_home)
-        .env("XDG_CACHE_HOME", &cache_home)
         .args(["note", "delete", "Archive/Example.md"])
         .output()
         .unwrap();

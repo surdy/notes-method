@@ -75,6 +75,20 @@ candidate has is a failure outside the total.
 Captures are as the tool wrote them: `capture.json` has the hash of each file, and the check
 compares them.
 
+### 6. What Obsidian hands to a program for drawing is compared by what it hands over
+
+Obsidian gives formulas to MathJax, diagrams to Mermaid and embedded PDFs to its PDF viewer. What
+these draw is their work, and it would take the same programs to repeat it. So formulas and
+diagrams are compared by their source, and PDFs by which file is embedded, where, and with which
+options. The maintainer approved this for PDFs on 2026-12-23, and on the same day also that the
+height which the viewer writes on the embed is left out. The inside of the viewer (toolbar,
+sidebar, pages) and this height come from Obsidian's interface and from the PDF, not from the
+note, so a parser could only copy them. A height that the note asks for is still compared in `src`.
+
+Each of these exceptions is a normalization rule of its own. Everything around it stays strict,
+and the report counts how often it applied. The rules for diagrams and PDFs apply only to
+Obsidian's side, and only to what Obsidian itself has made, not to HTML in a note that looks alike.
+
 ## Alternatives
 
 - **One list, updated together with the fix.** Simpler, and usual for snapshot tests. The

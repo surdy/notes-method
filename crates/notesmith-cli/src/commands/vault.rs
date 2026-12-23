@@ -3,7 +3,7 @@
 use clap::Subcommand;
 use notesmith_config::{DetectionSource, GlobalConfig, VaultConfig, detect_vault};
 use notesmith_core::VaultEngine;
-use notesmith_http::{cache_path_for_vault, search_index_path_for_vault};
+use notesmith_http::StorageDirs;
 use notesmith_index::{SearchIndex, VaultCache};
 use notesmith_vault::NativeVaultEngine;
 use std::path::Path;
@@ -229,10 +229,11 @@ fn cmd_reindex(
     let engine = NativeVaultEngine;
     let notes = engine.scan(&detected.root)?;
     let vault_config = VaultConfig::load_from_vault(&detected.root)?;
-    let cache_path = cache_path_for_vault(&detected.name)?;
+    let dirs = StorageDirs::standard();
+    let cache_path = dirs.cache_path_for_vault(&detected.name)?;
     let cache = VaultCache::open_for_vault(&cache_path, &detected.root)?;
     cache.reindex_with_periodic(&detected.name, &notes, &vault_config.periodic)?;
-    let search_index_path = search_index_path_for_vault(&detected.name)?;
+    let search_index_path = dirs.search_index_path_for_vault(&detected.name)?;
     let search_index = SearchIndex::open(&search_index_path)?;
     search_index.reindex(&detected.name, &notes)?;
 

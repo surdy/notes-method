@@ -43,6 +43,14 @@ pub const MERMAID: Rule = Rule {
           such elements than recorded is an error.",
     blind_to: "how the diagram looks",
 };
+pub const PDF: Rule = Rule {
+    id: "pdf-viewer",
+    removes: "what is inside the viewer of an embedded PDF, and the `height` that the viewer gives the embed",
+    why: "The viewer is a program of Obsidian's, and what it draws comes from the PDF, not from \
+          the note. The embed stays, and `src`, `alt`, `width` and `height` have all that the \
+          note says. Only in Obsidian's HTML, and only for a viewer that Obsidian has made.",
+    blind_to: "how the PDF looks, how high its viewer is, and that the file is broken or locked",
+};
 pub const HIGHLIGHTING: Rule = Rule {
     id: "code-highlighting",
     removes: "`span.token` in `code.language-*`; the text inside stays",
@@ -77,11 +85,12 @@ pub const CACHE_VERSION: Rule = Rule {
     blind_to: "nothing",
 };
 
-pub const ALL: [&Rule; 9] = [
+pub const ALL: [&Rule; 10] = [
     &VAULT_ID,
     &FOOTNOTE_ID,
     &MATH,
     &MERMAID,
+    &PDF,
     &HIGHLIGHTING,
     &OFFSETS,
     &LINE_AND_COLUMN,

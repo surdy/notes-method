@@ -385,14 +385,17 @@ mod tests {
     #[tokio::test]
     async fn supervise_once_spawns_and_reaps_runtime_vaults() {
         use crate::server::{build_app_state, create_vault_state};
+        use crate::storage::StorageDirs;
         use notesmith_config::GlobalConfig;
         use std::sync::Arc;
         use tokio::sync::RwLock;
 
         // Start with no vaults (mirrors a daemon booted before the vault
         // existed). A long interval keeps spawned workers idle during the test.
+        let storage = TempDir::new().unwrap();
+        let dirs = StorageDirs::under(storage.path());
         let state = Arc::new(RwLock::new(
-            build_app_state(&GlobalConfig::default()).unwrap(),
+            build_app_state(&GlobalConfig::default(), &dirs).unwrap(),
         ));
         let mut workers: HashMap<String, JoinHandle<()>> = HashMap::new();
         let interval = Duration::from_secs(3600);
@@ -403,10 +406,9 @@ mod tests {
         // Add a vault at runtime, exactly as add_vault_live inserts it.
         let vault = TempDir::new().unwrap();
         std::fs::write(vault.path().join("a.md"), "# A\n\ncontent").unwrap();
-        // Unique per scheduler test — see ingest_scheduler.rs for why.
         let vault_name = "embed-sched-vault";
         {
-            let vs = create_vault_state(vault_name, vault.path()).unwrap();
+            let vs = create_vault_state(vault_name, vault.path(), &dirs).unwrap();
             state
                 .write()
                 .await

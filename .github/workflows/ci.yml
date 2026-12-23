@@ -106,8 +106,9 @@ jobs:
       - name: Build
         run: cargo build --workspace
 
+      # `cargo test --workspace`, which also fails when a test writes to the home folder.
       - name: Test
-        run: cargo test --workspace
+        run: tools/test-isolated.sh
 
   # The `notesmith-tauri` desktop crate is excluded from the workspace (it needs
   # Tauri system libraries), so the `rust` job above never compiles or tests it.
