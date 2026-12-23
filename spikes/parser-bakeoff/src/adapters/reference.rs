@@ -4,10 +4,12 @@
 
 use super::Candidate;
 use crate::tree::{Align, Kind, Node, Target, merge_texts};
+use anyhow::Context;
 use notesmith_parity::rules::Offsets;
 use serde::Deserialize;
 use serde_json::Value;
 use std::collections::HashMap;
+use std::process::{Command, Stdio};
 use std::sync::OnceLock;
 
 pub const CANDIDATE: Candidate = Candidate {
@@ -17,17 +19,48 @@ pub const CANDIDATE: Candidate = Candidate {
     only_parse: None,
 };
 
+type Trees = HashMap<String, Value>;
+
+static TREES: OnceLock<Trees> = OnceLock::new();
+
+fn read(json: &str) -> serde_json::Result<Trees> {
+    // Some notes nest deeper than JSON usually does.
+    let mut json = serde_json::Deserializer::from_str(json);
+    json.disable_recursion_limit();
+    HashMap::deserialize(&mut json)
+}
+
+/// Run the parser on these texts, through pipes, so that they are not written anywhere. It has
+/// to be called before the first use. Errors say nothing about the texts.
+pub fn ask(texts: &[&str]) -> anyhow::Result<()> {
+    let program = std::env::var("BAKEOFF_REFERENCE_PROGRAM").unwrap_or("reference/dump.mjs".into());
+    let trees = || {
+        let mut node = Command::new("node")
+            .arg(program)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .ok()?;
+        serde_json::to_writer(node.stdin.take()?, texts).ok()?;
+        let output = node.wait_with_output().ok()?;
+        let json = String::from_utf8(output.stdout).ok()?;
+        output.status.success().then(|| read(&json).ok())?
+    };
+    let trees = trees().context("the reference parser did not run")?;
+    TREES
+        .set(trees)
+        .ok()
+        .context("the reference parser was asked too late")
+}
+
 /// Trees by the text that they are from.
-fn trees() -> &'static HashMap<String, Value> {
-    static TREES: OnceLock<HashMap<String, Value>> = OnceLock::new();
+fn trees() -> &'static Trees {
     TREES.get_or_init(|| {
         let path = std::env::var("BAKEOFF_REFERENCE").unwrap_or("reference/trees.json".into());
         let text = std::fs::read_to_string(&path)
             .unwrap_or_else(|error| panic!("{path}: {error}; run reference/dump.mjs first"));
-        // Some notes nest deeper than JSON usually does.
-        let mut json = serde_json::Deserializer::from_str(&text);
-        json.disable_recursion_limit();
-        HashMap::deserialize(&mut json).unwrap_or_else(|error| panic!("{path}: {error}"))
+        read(&text).unwrap_or_else(|error| panic!("{path}: {error}"))
     })
 }
 

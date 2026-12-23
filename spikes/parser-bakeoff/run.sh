@@ -4,6 +4,10 @@
 #     run.sh               all of it, as in FINDINGS.md
 #     run.sh COMMAND...    one command of the program, e.g. `diff CASE`
 #     run.sh trial COMMAND...   the same with the changed copies of trials/
+#     run.sh more-trial COMMAND...   the same with those of trials/more/ on top
+#
+# `held-back` scores the cases outside the repository, and prints only totals. Its container has
+# no network, and can write nowhere.
 set -euo pipefail
 
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
@@ -30,9 +34,10 @@ fi
 
 patches=()
 target=target/plain
-if [ "${1:-}" = trial ]; then
+mode=${1:-}
+if [ "$mode" = trial ] || [ "$mode" = more-trial ]; then
     shift
-    target=target/trial
+    target=target/$mode
     in_container "$rust" cargo fetch --locked --quiet
     rm -rf "$here/target/changed"
     mkdir -p "$here/target/changed"
@@ -40,6 +45,9 @@ if [ "${1:-}" = trial ]; then
         name=$(basename "$patch" .patch)
         cp -r "$here"/target/cargo/registry/src/*/"$name" "$here/target/changed/"
         patch --silent --strip 1 --directory "$here/target/changed/$name" < "$patch"
+        if [ "$mode" = more-trial ] && [ -e "$here/trials/more/$name.patch" ]; then
+            patch --silent --strip 1 --directory "$here/target/changed/$name" < "$here/trials/more/$name.patch"
+        fi
         patches+=(--config "patch.crates-io.${name%-*}.path=\"$spike/target/changed/$name\"")
     done
 else
@@ -49,7 +57,18 @@ fi
 cp "$here/Cargo.lock" "$here/target/Cargo.lock"
 trap 'cp "$here/target/Cargo.lock" "$here/Cargo.lock"' EXIT
 in_container "$rust" cargo build --release --quiet --target-dir "$target" "${patches[@]}"
-if [ $# -gt 0 ]; then
+if [ "${1:-}" = held-back ]; then
+    # Only this folder, not its siblings. The node image has what the reference parser needs.
+    folder=${NOTESMITH_PARITY_HELD_BACK:-${XDG_DATA_HOME:-$HOME/.local/share}/notesmith-parity-held-back}
+    "$engine" run --rm --user "$(id -u):$(id -g)" --security-opt label=disable \
+        --network none --read-only --log-driver none --ulimit core=0 --workdir "$spike" \
+        --mount "type=bind,source=$repo,target=/repo,readonly" \
+        --mount "type=bind,source=$folder,target=/held-back,readonly" \
+        --env NOTESMITH_PARITY_HELD_BACK=/held-back \
+        --env BAKEOFF_REPOSITORY="${BAKEOFF_REPOSITORY:-/repo}" \
+        --env BAKEOFF_REFERENCE_PROGRAM="$spike/target/reference/dump.mjs" \
+        "$node" "$target/release/parser-bakeoff" held-back
+elif [ $# -gt 0 ]; then
     in_container "$rust" "$target/release/parser-bakeoff" "$@"
 else
     for command in score causes positions adapters speed; do

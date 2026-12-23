@@ -7,7 +7,7 @@
 use crate::adapters::{self, Candidate};
 use crate::skeleton::{Item, show, skeleton};
 use crate::writer;
-use notesmith_parity::corpus::{Document, Vault};
+use notesmith_parity::corpus::{Document, SHARED, Vault};
 use notesmith_parity::html::{self, Tree};
 use notesmith_parity::rules::{Counts, Recorded, normalize_html};
 use std::collections::BTreeMap;
@@ -21,10 +21,16 @@ pub fn notes(vaults: &[Vault]) -> impl Iterator<Item = (&Vault, &Document, &str)
         .iter()
         .filter(|vault| vault.by_feature)
         .flat_map(|vault| {
-            vault.documents.iter().filter_map(move |document| {
-                let file = document.file.as_ref().ok()?;
-                Some((vault, document, std::str::from_utf8(file).ok()?))
-            })
+            // Shared notes are only there for others to link to.
+            let is_case = |document: &&Document| vault.feature(document) != Some(SHARED);
+            vault
+                .documents
+                .iter()
+                .filter(is_case)
+                .filter_map(move |document| {
+                    let file = document.file.as_ref().ok()?;
+                    Some((vault, document, std::str::from_utf8(file).ok()?))
+                })
         })
 }
 

@@ -3,7 +3,7 @@
 mod comrak;
 mod markdown_rs;
 mod pulldown;
-mod reference;
+pub mod reference;
 
 use crate::tree::Node;
 
