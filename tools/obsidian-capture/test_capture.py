@@ -206,11 +206,11 @@ class CaptureTest(unittest.TestCase):
         self.assertEqual(code, 0, stderr)
         captures = {d["path"]: d["captures"] for d in self.record()["documents"]}
         for name in ("html/strict-off", "html/strict-on", "reading-view"):
-            self.assertEqual(captures["a.md"][name]["mermaid"], ["A-->B\n", "é"])
+            self.assertEqual(captures["a.md"][name]["mermaid"], ["A-->B\n", "é", None])
             self.assertNotIn("mermaid", captures["Sub/b c.md"][name])
 
     def test_diagrams_without_a_certain_source_are_rejected(self):
-        for mode, reason in (("diagram-lost", "the page has 2 diagrams, but 1 sources"), ("diagram-unstable", "unstable: ")):
+        for mode, reason in (("diagram-lost", "the page has 3 diagrams, but 2 sources"), ("diagram-unstable", "unstable: ")):
             with self.subTest(mode):
                 self.out = self.tmp / mode
                 code, stderr = self.run_main(FAKE_MODE=mode)

@@ -74,8 +74,11 @@ or list around the block. Only line ends can differ:
 Everything else is literal: entities such as `&amp;`, tabs and blanks at the end of a line
 are as in the note.
 
-A document is rejected if the source of any of these elements is unknown, for
-example because the note itself contains `<div class="mermaid">` as HTML.
+An element that the note itself contains as HTML, such as `<div class="mermaid">`, is no
+diagram: Obsidian leaves it alone. It has `null` in the list.
+
+A document is rejected if it is unknown where any of these elements comes from, or if a
+code block was replaced and it was not seen by which diagram.
 
 ### Metadata
 
@@ -210,7 +213,8 @@ What matters for the output:
 - **Diagram sources are only observed.** A Markdown post-processor that runs before
   Obsidian's own reads the source from the code block. Obsidian then replaces the block
   with the diagram in one step, and a `MutationObserver` on the parent sees which element
-  took the place of which block. Neither changes anything on the page.
+  took the place of which block. Elements with the class `mermaid` that are there before
+  Obsidian has drawn any come from the note. Nothing of this changes the page.
 - **Randomness is seeded.** The saved HTML is from the same random sequence every time.
 
 ## Reading view

@@ -133,7 +133,16 @@ fn math_source_wants_nothing_beside_the_drawing() {
 }
 
 fn diagrams(page: &str, sources: &[&str]) -> Result<Tree, String> {
-    let sources: Vec<_> = sources.iter().map(|source| source.to_string()).collect();
+    let sources: Vec<_> = sources.iter().map(|source| Some(*source)).collect();
+    recorded_diagrams(page, &sources)
+}
+
+/// `None` is an element that the note contains as HTML.
+fn recorded_diagrams(page: &str, sources: &[Option<&str>]) -> Result<Tree, String> {
+    let sources: Vec<_> = sources
+        .iter()
+        .map(|source| source.map(String::from))
+        .collect();
     let recorded = Recorded {
         vault_id: None,
         mermaid: Some(&sources),
@@ -175,13 +184,58 @@ fn mermaid_source_hides_only_the_drawing() {
     assert_eq!(html(drawn, None).0, parse(drawn));
 
     let mut counts = Counts::default();
-    let sources = ["C".to_string()];
+    let sources = [Some("C".to_string())];
     let recorded = Recorded {
         vault_id: None,
         mermaid: Some(&sources),
     };
     normalize_html(parse(drawn), recorded, &mut counts).unwrap();
     assert_eq!(counts.get(&rules::MERMAID), 1);
+}
+
+#[test]
+fn mermaid_source_leaves_alone_what_the_note_has_as_html() {
+    let written = r#"<div class="mermaid">A <b>b</b><svg><g>c</g></svg></div>"#;
+    let drawn = r#"<div class="mermaid"><svg></svg></div>"#;
+    // Between two diagrams, and around one: each keeps its own source.
+    let page = format!(r#"{drawn}{written}<div class="mermaid">d{drawn}</div>{drawn}"#);
+    let sources = [Some("1"), None, None, Some("2"), Some("3")];
+    let plain = |source: &str| format!(r#"<div class="mermaid">{source}</div>"#);
+    let expected = format!(
+        r#"{}{written}<div class="mermaid">d{}</div>{}"#,
+        plain("1"),
+        plain("2"),
+        plain("3")
+    );
+    let obsidian = recorded_diagrams(&page, &sources).unwrap();
+    assert_eq!(obsidian, html(&expected, None).0);
+
+    // Nothing that a candidate writes instead is taken for it.
+    let obsidian = recorded_diagrams(written, &[None]).unwrap();
+    assert_eq!(obsidian, html(written, None).0);
+    for other in [
+        plain(""),
+        plain("A b"),
+        plain("A <b>b</b>"),
+        plain("A <b>b</b><svg></svg>"),
+        "<div>A <b>b</b><svg><g>c</g></svg></div>".into(),
+        String::new(),
+    ] {
+        assert_ne!(obsidian, html(&other, None).0, "hidden: {other}");
+    }
+
+    // Only a recorded source counts as a use of the rule.
+    let mut counts = Counts::default();
+    let recorded = Recorded {
+        vault_id: None,
+        mermaid: Some(&[None]),
+    };
+    normalize_html(parse(written), recorded, &mut counts).unwrap();
+    assert_eq!(counts.get(&rules::MERMAID), 0);
+
+    for wrong in [&[][..], &[None, None]] {
+        recorded_diagrams(written, wrong).unwrap_err();
+    }
 }
 
 #[test]

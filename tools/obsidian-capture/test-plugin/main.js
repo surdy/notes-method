@@ -38,7 +38,18 @@ const CASES = {
   unindexed: () => {},
   changing: () => {},
   crash: () => process.crash(),
+  // Looks like a diagram, but Obsidian has not drawn it and it is not in the note.
+  stray: (el) => el.createDiv({ cls: "mermaid", text: "stray" }),
 };
+
+// A ```mermaid block that says only this becomes a diagram in another way than usual.
+function replaceUnseen(element) {
+  for (const code of element.querySelectorAll("pre > code.language-mermaid")) {
+    if (code.textContent.trim() !== "unseen") continue;
+    code.parentElement.after(createDiv({ cls: "mermaid" }));
+    code.parentElement.remove();
+  }
+}
 
 function finishAfter(ms, el, also) {
   const status = el.createSpan({ text: "unfinished" });
@@ -51,6 +62,7 @@ function finishAfter(ms, el, also) {
 module.exports = class Misbehave extends obsidian.Plugin {
   onload() {
     this.pretendToIndexLate();
+    this.registerMarkdownPostProcessor(replaceUnseen, -1000);
     this.registerMarkdownCodeBlockProcessor("misbehave", (source, el) => CASES[source.trim()](el));
   }
 

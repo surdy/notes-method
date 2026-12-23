@@ -53,8 +53,8 @@ vault and the captures, which are made from the same text.
 ## Limits
 
 - Obsidian captured every note here, so none is listed as rejected.
-- There is no raw HTML with the class `mermaid`: the capture tool rejects a page with one,
-  because it cannot tell where it is from.
+- There is no raw HTML with the class `mermaid` yet. The capture tool rejected a page with one
+  when these captures were made.
 - `large-inputs` stays far below what makes Obsidian give up. Every launch reads the whole vault,
   so one note that takes Obsidian seconds would slow down the capture of all the others.
 - The captures of the three sets were made with the capture tool as of `c271dab`. Later versions
