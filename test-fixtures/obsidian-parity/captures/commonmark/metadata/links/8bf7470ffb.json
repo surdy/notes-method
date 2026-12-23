@@ -1,0 +1,27 @@
+{
+ "cache": {
+  "links": [
+   {
+    "position": {
+     "start": {"line": 0, "col": 6, "offset": 6},
+     "end": {"line": 0, "col": 17, "offset": 17}
+    },
+    "link": "/uri",
+    "original": "[bar](/uri)",
+    "displayText": "bar"
+   }
+  ],
+  "sections": [
+   {
+    "type": "paragraph",
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 0, "col": 17, "offset": 17}
+    }
+   }
+  ],
+  "v": 2
+ },
+ "resolvedLinks": {},
+ "unresolvedLinks": {"/uri": 1}
+}

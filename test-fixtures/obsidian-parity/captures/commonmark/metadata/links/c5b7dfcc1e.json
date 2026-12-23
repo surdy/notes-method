@@ -1,0 +1,33 @@
+{
+ "cache": {
+  "referenceLinks": [
+   {
+    "position": {
+     "start": {"line": 2, "col": 0, "offset": 17},
+     "end": {"line": 2, "col": 11, "offset": 28}
+    },
+    "id": "baz",
+    "link": "/url"
+   }
+  ],
+  "sections": [
+   {
+    "type": "paragraph",
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 0, "col": 15, "offset": 15}
+    }
+   },
+   {
+    "type": "definition",
+    "position": {
+     "start": {"line": 2, "col": 0, "offset": 17},
+     "end": {"line": 2, "col": 11, "offset": 28}
+    }
+   }
+  ],
+  "v": 2
+ },
+ "resolvedLinks": {},
+ "unresolvedLinks": {}
+}

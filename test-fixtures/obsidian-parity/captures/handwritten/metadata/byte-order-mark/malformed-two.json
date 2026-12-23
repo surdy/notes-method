@@ -1,0 +1,26 @@
+{
+ "cache": {
+  "headings": [
+   {
+    "position": {
+     "start": {"line": 0, "col": 1, "offset": 1},
+     "end": {"line": 0, "col": 4, "offset": 4}
+    },
+    "heading": "a",
+    "level": 1
+   }
+  ],
+  "sections": [
+   {
+    "type": "heading",
+    "position": {
+     "start": {"line": 0, "col": 1, "offset": 1},
+     "end": {"line": 0, "col": 4, "offset": 4}
+    }
+   }
+  ],
+  "v": 2
+ },
+ "resolvedLinks": {},
+ "unresolvedLinks": {}
+}

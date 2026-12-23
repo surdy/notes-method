@@ -1,0 +1,48 @@
+{
+ "cache": {
+  "referenceLinks": [
+   {
+    "position": {
+     "start": {"line": 2, "col": 0, "offset": 12},
+     "end": {"line": 2, "col": 12, "offset": 24}
+    },
+    "id": "foo",
+    "link": "/url1"
+   },
+   {
+    "position": {
+     "start": {"line": 3, "col": 0, "offset": 25},
+     "end": {"line": 3, "col": 12, "offset": 37}
+    },
+    "id": "bar",
+    "link": "/url2"
+   }
+  ],
+  "sections": [
+   {
+    "type": "paragraph",
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 0, "col": 10, "offset": 10}
+    }
+   },
+   {
+    "type": "definition",
+    "position": {
+     "start": {"line": 2, "col": 0, "offset": 12},
+     "end": {"line": 2, "col": 12, "offset": 24}
+    }
+   },
+   {
+    "type": "definition",
+    "position": {
+     "start": {"line": 3, "col": 0, "offset": 25},
+     "end": {"line": 3, "col": 12, "offset": 37}
+    }
+   }
+  ],
+  "v": 2
+ },
+ "resolvedLinks": {},
+ "unresolvedLinks": {}
+}

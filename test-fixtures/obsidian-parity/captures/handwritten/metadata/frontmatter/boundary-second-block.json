@@ -1,0 +1,53 @@
+{
+ "cache": {
+  "headings": [
+   {
+    "position": {
+     "start": {"line": 5, "col": 0, "offset": 18},
+     "end": {"line": 6, "col": 3, "offset": 26}
+    },
+    "heading": "b: 2",
+    "level": 2
+   }
+  ],
+  "sections": [
+   {
+    "type": "yaml",
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 2, "col": 3, "offset": 12}
+    }
+   },
+   {
+    "type": "thematicBreak",
+    "position": {
+     "start": {"line": 4, "col": 0, "offset": 14},
+     "end": {"line": 4, "col": 3, "offset": 17}
+    }
+   },
+   {
+    "type": "heading",
+    "position": {
+     "start": {"line": 5, "col": 0, "offset": 18},
+     "end": {"line": 6, "col": 3, "offset": 26}
+    }
+   },
+   {
+    "type": "paragraph",
+    "position": {
+     "start": {"line": 7, "col": 0, "offset": 27},
+     "end": {"line": 7, "col": 4, "offset": 31}
+    }
+   }
+  ],
+  "v": 2,
+  "frontmatter": {"a": 1},
+  "frontmatterPosition": {
+   "start": {"line": 0, "col": 0, "offset": 0},
+   "end": {"line": 2, "col": 3, "offset": 12}
+  },
+  "frontmatterLinks": []
+ },
+ "resolvedLinks": {},
+ "unresolvedLinks": {}
+}

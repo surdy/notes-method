@@ -1,0 +1,39 @@
+{
+ "cache": {
+  "headings": [
+   {
+    "position": {
+     "start": {"line": 3, "col": 0, "offset": 16},
+     "end": {"line": 3, "col": 3, "offset": 19}
+    },
+    "heading": "b",
+    "level": 1
+   }
+  ],
+  "sections": [
+   {
+    "type": "yaml",
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 2, "col": 3, "offset": 14}
+    }
+   },
+   {
+    "type": "heading",
+    "position": {
+     "start": {"line": 3, "col": 0, "offset": 16},
+     "end": {"line": 3, "col": 3, "offset": 19}
+    }
+   }
+  ],
+  "v": 2,
+  "frontmatter": {"a": 1},
+  "frontmatterPosition": {
+   "start": {"line": 0, "col": 0, "offset": 0},
+   "end": {"line": 2, "col": 3, "offset": 14}
+  },
+  "frontmatterLinks": []
+ },
+ "resolvedLinks": {},
+ "unresolvedLinks": {}
+}

@@ -1,0 +1,37 @@
+{
+ "cache": {
+  "links": [
+   {
+    "position": {
+     "start": {"line": 0, "col": 35, "offset": 35},
+     "end": {"line": 0, "col": 47, "offset": 47}
+    },
+    "link": "target",
+    "original": "[[target|d]]",
+    "displayText": "d"
+   }
+  ],
+  "headings": [
+   {
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 0, "col": 53, "offset": 53}
+    },
+    "heading": "*a* `b` [c](https://example.com) [[target|d]] ==e==",
+    "level": 1
+   }
+  ],
+  "sections": [
+   {
+    "type": "heading",
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 0, "col": 53, "offset": 53}
+    }
+   }
+  ],
+  "v": 2
+ },
+ "resolvedLinks": {"shared/target.md": 1},
+ "unresolvedLinks": {}
+}

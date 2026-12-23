@@ -1,0 +1,22 @@
+{
+ "cache": {
+  "sections": [
+   {
+    "type": "yaml",
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 4, "col": 3, "offset": 43}
+    }
+   }
+  ],
+  "v": 2,
+  "frontmatter": {"tag": "one", "alias": "Name", "cssclass": "wide"},
+  "frontmatterPosition": {
+   "start": {"line": 0, "col": 0, "offset": 0},
+   "end": {"line": 4, "col": 3, "offset": 43}
+  },
+  "frontmatterLinks": []
+ },
+ "resolvedLinks": {},
+ "unresolvedLinks": {}
+}

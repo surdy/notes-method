@@ -1,0 +1,67 @@
+{
+ "cache": {
+  "tags": [
+   {
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 0, "col": 4, "offset": 4}
+    },
+    "tag": "#one"
+   },
+   {
+    "position": {
+     "start": {"line": 0, "col": 6, "offset": 6},
+     "end": {"line": 0, "col": 10, "offset": 10}
+    },
+    "tag": "#two"
+   },
+   {
+    "position": {
+     "start": {"line": 0, "col": 12, "offset": 12},
+     "end": {"line": 0, "col": 18, "offset": 18}
+    },
+    "tag": "#three"
+   },
+   {
+    "position": {
+     "start": {"line": 0, "col": 20, "offset": 20},
+     "end": {"line": 0, "col": 25, "offset": 25}
+    },
+    "tag": "#four"
+   },
+   {
+    "position": {
+     "start": {"line": 0, "col": 27, "offset": 27},
+     "end": {"line": 0, "col": 32, "offset": 32}
+    },
+    "tag": "#five"
+   },
+   {
+    "position": {
+     "start": {"line": 0, "col": 34, "offset": 34},
+     "end": {"line": 0, "col": 38, "offset": 38}
+    },
+    "tag": "#six"
+   },
+   {
+    "position": {
+     "start": {"line": 0, "col": 40, "offset": 40},
+     "end": {"line": 0, "col": 46, "offset": 46}
+    },
+    "tag": "#seven"
+   }
+  ],
+  "sections": [
+   {
+    "type": "paragraph",
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 0, "col": 47, "offset": 47}
+    }
+   }
+  ],
+  "v": 2
+ },
+ "resolvedLinks": {},
+ "unresolvedLinks": {}
+}

@@ -1,0 +1,41 @@
+{
+ "cache": {
+  "headings": [
+   {
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 0, "col": 8, "offset": 8}
+    },
+    "heading": "a שלום",
+    "level": 1
+   },
+   {
+    "position": {
+     "start": {"line": 2, "col": 0, "offset": 10},
+     "end": {"line": 2, "col": 8, "offset": 18}
+    },
+    "heading": "שלום a",
+    "level": 1
+   }
+  ],
+  "sections": [
+   {
+    "type": "heading",
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 0, "col": 8, "offset": 8}
+    }
+   },
+   {
+    "type": "heading",
+    "position": {
+     "start": {"line": 2, "col": 0, "offset": 10},
+     "end": {"line": 2, "col": 8, "offset": 18}
+    }
+   }
+  ],
+  "v": 2
+ },
+ "resolvedLinks": {},
+ "unresolvedLinks": {}
+}

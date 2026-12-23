@@ -1,0 +1,2 @@
+# Cases are about bytes: CRLF, lone CR, byte order marks, missing newlines at the end.
+* -text

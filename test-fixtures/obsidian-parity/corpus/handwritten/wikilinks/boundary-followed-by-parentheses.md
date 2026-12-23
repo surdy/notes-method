@@ -1,0 +1,1 @@
+[[target]](https://example.com)

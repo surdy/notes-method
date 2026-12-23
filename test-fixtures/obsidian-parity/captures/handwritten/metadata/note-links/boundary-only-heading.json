@@ -1,0 +1,44 @@
+{
+ "cache": {
+  "links": [
+   {
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 0, "col": 10, "offset": 10}
+    },
+    "link": "#Part",
+    "original": "[a](#Part)",
+    "displayText": "a"
+   }
+  ],
+  "headings": [
+   {
+    "position": {
+     "start": {"line": 2, "col": 0, "offset": 12},
+     "end": {"line": 2, "col": 6, "offset": 18}
+    },
+    "heading": "Part",
+    "level": 1
+   }
+  ],
+  "sections": [
+   {
+    "type": "paragraph",
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 0, "col": 10, "offset": 10}
+    }
+   },
+   {
+    "type": "heading",
+    "position": {
+     "start": {"line": 2, "col": 0, "offset": 12},
+     "end": {"line": 2, "col": 6, "offset": 18}
+    }
+   }
+  ],
+  "v": 2
+ },
+ "resolvedLinks": {"note-links/boundary-only-heading.md": 1},
+ "unresolvedLinks": {}
+}
