@@ -107,9 +107,9 @@ class CaptureTest(unittest.TestCase):
         self.addCleanup(lambda: (child.kill(), child.wait()))
         return child
 
-    def wait_for_container(self):
+    def wait_for_container(self, of_another_run_than="no such run"):
         deadline = time.monotonic() + 10
-        while not any(c[0] == "run" for c in self.podman_calls()):
+        while not any(c[0] == "run" and of_another_run_than not in str(c) for c in self.podman_calls()):
             self.assertLess(time.monotonic(), deadline, "podman run was never called")
             time.sleep(0.05)
 
@@ -566,9 +566,9 @@ class CaptureTest(unittest.TestCase):
         stale, = self.cache.glob("run-*")
         killed.kill()
         killed.wait()
-        self.podman_log.unlink()
         self.spawn("a.md", FAKE_MODE="hang")
-        self.wait_for_container()
+        # A second container of the killed run may still be starting, as nothing stopped it.
+        self.wait_for_container(of_another_run_than=stale.name[4:])
         live, = self.cache.glob("run-*")
         self.assertNotEqual(live, stale)
         (self.cache / "run-unpack-abcd_123").mkdir()
