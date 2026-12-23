@@ -1,0 +1,70 @@
+"""Behaves like `podman`, as far as capture.py uses it. test_capture.py puts it on PATH.
+
+FAKE_MODE picks what goes wrong. Where that concerns one document it is a.md.
+"""
+
+import json
+import os
+import pathlib
+import sys
+import time
+import uuid
+
+args, mode = sys.argv[1:], os.environ.get("FAKE_MODE", "ok")
+with open(os.environ["FAKE_LOG"], "a") as log:
+    log.write(json.dumps(args) + "\n")
+if args[0] != "run":
+    sys.exit(0)
+mounts = {a.split(":")[1]: pathlib.Path(a.split(":")[0]) for a in args if a.count(":/") == 1}
+first_worker = mounts["/out"].parent.name == "worker-0"
+if mode == "hang" or mode == "crash-one" and not first_worker:
+    time.sleep(60)
+if mode in ("crash", "crash-one"):
+    sys.exit(3)
+vault = mounts["/vault"]
+with open(os.environ["FAKE_LOG"] + ".vault", "w") as seen:
+    json.dump({str(p.relative_to(vault)): [p.stat().st_mtime, p.read_text() if p.is_file() else None]
+               for p in vault.rglob("*")}, seen)
+job = json.loads((mounts["/job"] / "job.json").read_text())
+with open(os.environ["FAKE_LOG"] + ".turns", "a") as log:
+    log.write("".join(json.dumps(turn) + "\n" for turn in job["turns"]))
+out = mounts["/out"]
+version = os.environ["FAKE_VERSION"]
+
+
+def turn_report(turn):
+    doc, bad = turn["document"], turn["document"] == "a.md"
+    strict = turn["settings"]["strictLineBreaks"] and mode != "setting-ignored"
+    vault_id, suffix = uuid.uuid4().hex + "00", uuid.uuid4().hex[:16]
+    outcome = {"output": turn["output"], "empty": False, "strict_line_breaks": strict, "vault_id": vault_id}
+    if mode == "all-error" or bad and (mode == "error" or mode == "error-once" and turn["round"] == "2"):
+        return {"output": turn["output"], "error": "it broke"}
+    html = "<p>%s strict=%s" % (doc, strict)
+    if doc == "a.md":
+        html += ' <img src="app://%s/vault/pic.png?1"><li data-footnote-id="fn-1-%s"></li><a href="#fn-1-%s">' % (
+            vault_id, suffix, suffix)
+        html += '<linearGradient id="pele-%s-1-sankey-x"><path stroke="url(#pele-%s-1-sankey-x)">' % (
+            suffix[:5], suffix[:5])
+    if bad and mode == "unstable":
+        html += " drawn in round " + turn["round"]
+    if bad and mode == "unstable-id":
+        html += " app://%s/vault/pic.png" % uuid.uuid4().hex
+    if bad and mode == "unstable-suffix":
+        html += '<p id="x-%s">' % uuid.uuid4().hex[:16]
+    if bad and mode in ("empty", "lost"):
+        html, outcome["empty"] = "", mode == "empty"
+    page = out / turn["output"]
+    page.parent.mkdir(parents=True, exist_ok=True)
+    if not (mode == "missing" and bad):
+        page.write_text(html)
+    return outcome
+
+
+turns = [turn_report(turn) for turn in job["turns"]]
+(out / "report.json").write_text(json.dumps({
+    "turns": turns[1:] if mode == "unreported" else turns,
+    "runtime": {
+        "obsidian": {"app": os.environ.get("FAKE_APP", version), "installer": version, "electron": "1", "chrome": "1"},
+        "environment": {"viewport": job["viewport"], "render_width": job["render_width"],
+                        "theme": "dark" if mode == "environment" and first_worker else "light"},
+    }}))

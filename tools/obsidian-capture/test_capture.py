@@ -11,6 +11,7 @@ import io
 import json
 import os
 import pathlib
+import shutil
 import signal
 import subprocess
 import sys
@@ -26,40 +27,6 @@ import capture  # noqa: E402
 import driver  # noqa: E402
 
 VERSION = "9.9.9"
-
-# Behaves like `podman`, as far as capture.py uses it. FAKE_MODE picks the outcome.
-FAKE_PODMAN = '''#!%s
-import json, os, pathlib, sys, time
-args, mode = sys.argv[1:], os.environ.get("FAKE_MODE", "ok")
-with open(os.environ["FAKE_LOG"], "a") as log:
-    log.write(json.dumps(args) + "\\n")
-if args[0] != "run":
-    sys.exit(0)
-mounts = {a.split(":")[1]: pathlib.Path(a.split(":")[0]) for a in args if a.count(":/") == 1}
-if mode == "hang":
-    time.sleep(60)
-if mode == "crash":
-    sys.exit(3)
-vault = mounts["/vault"]
-with open(os.environ["FAKE_LOG"] + ".vault", "w") as seen:
-    json.dump({str(p.relative_to(vault)): [p.stat().st_mtime, p.read_text() if p.is_file() else None]
-               for p in vault.rglob("*")}, seen)
-job = json.loads((mounts["/job"] / "job.json").read_text())
-out = mounts["/out"]
-version = os.environ.get("FAKE_VERSION", "%s")
-for i, doc in enumerate(job["documents"]):
-    if mode == "missing" and i == 0:
-        continue
-    page = (out / "html" / doc).with_suffix(".html")
-    page.parent.mkdir(parents=True, exist_ok=True)
-    page.write_text("" if mode in ("empty", "lost") and i == 0 else "<p>%%s</p>" %% doc)
-(out / "runtime.json").write_text(json.dumps({
-    "obsidian": {"app": os.environ.get("FAKE_APP", version), "installer": version, "electron": "1", "chrome": "1"},
-    "environment": {"viewport": job["viewport"], "render_width": job["render_width"]},
-    "documents": {doc: {"empty": mode == "empty" and i == 0} for i, doc in enumerate(job["documents"])
-                  if not (mode == "unreported" and i == 0)}}))
-''' % (sys.executable, VERSION)
-
 
 def sha256(data):
     return hashlib.sha256(data).hexdigest()
@@ -98,12 +65,13 @@ class CaptureTest(unittest.TestCase):
 
         bin_dir = self.tmp / "bin"
         bin_dir.mkdir()
-        (bin_dir / "podman").write_text(FAKE_PODMAN)
+        (bin_dir / "podman").write_text(f'#!/bin/sh\nexec {sys.executable} {HERE}/fake_podman.py "$@"\n')
         (bin_dir / "podman").chmod(0o755)
         self.podman_log = self.tmp / "podman.log"
         self.env = {
             "PATH": f"{bin_dir}:{os.environ['PATH']}",
             "FAKE_LOG": str(self.podman_log),
+            "FAKE_VERSION": VERSION,
             "NOTESMITH_CAPTURE_CACHE": str(self.cache),
         }
         saved = dict(os.environ)
@@ -115,7 +83,7 @@ class CaptureTest(unittest.TestCase):
         os.environ.update(env)
         stderr = io.StringIO()
         with contextlib.redirect_stderr(stderr), contextlib.redirect_stdout(io.StringIO()):
-            code = capture.main(["--out", str(self.out), "--vault", str(self.vault), *extra, *docs], self.pins)
+            code = capture.main(["--out", str(self.out), "--vault", str(self.vault), "--jobs=2", *extra, *docs], self.pins)
         return code, stderr.getvalue()
 
     def assert_failed(self, result, message):
@@ -133,7 +101,7 @@ class CaptureTest(unittest.TestCase):
         script = (f"import sys, json; sys.path.insert(0, {str(HERE)!r}); import capture\n"
                   f"sys.exit(capture.main(sys.argv[1:], json.loads({json.dumps(self.pins)!r})))")
         child = subprocess.Popen(
-            [sys.executable, "-c", script, "--out", str(self.out), "--vault", str(self.vault), *docs],
+            [sys.executable, "-c", script, "--out", str(self.out), "--vault", str(self.vault), "--jobs=2", *docs],
             env={**os.environ, **env}, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         self.addCleanup(lambda: (child.kill(), child.wait()))
         return child
@@ -144,6 +112,16 @@ class CaptureTest(unittest.TestCase):
             self.assertLess(time.monotonic(), deadline, "podman run was never called")
             time.sleep(0.05)
 
+    def record(self):
+        return json.loads((self.out / "capture.json").read_text())
+
+    def files(self):
+        return sorted(p.relative_to(self.out).as_posix() for p in self.out.rglob("*") if p.is_file())
+
+    def turns(self):
+        """What Obsidian was asked to capture, in no particular order."""
+        return [json.loads(line) for line in pathlib.Path(str(self.podman_log) + ".turns").read_text().splitlines()]
+
     def podman_calls(self):
         if not self.podman_log.exists():
             return []
@@ -152,12 +130,116 @@ class CaptureTest(unittest.TestCase):
     def test_success_writes_html_and_record(self):
         code, stderr = self.run_main()
         self.assertEqual(code, 0, stderr)
-        self.assertEqual((self.out / "html/Sub/b c.html").read_text(), "<p>Sub/b c.md</p>")
-        record = json.loads((self.out / "capture.json").read_text())
+        self.assertEqual((self.out / "html/strict-off/Sub/b c.html").read_text(), "<p>Sub/b c.md strict=False")
+        self.assertEqual((self.out / "html/strict-on/Sub/b c.html").read_text(), "<p>Sub/b c.md strict=True")
+        self.assertEqual(self.files(), ["capture.json", *(f"html/strict-{s}/{d}.html"
+                                                          for s in ("off", "on") for d in ("Sub/b c", "a"))])
+        record = self.record()
         self.assertEqual(record["obsidian"]["app"], VERSION)
-        self.assertEqual(record["documents"],
-                         [{"path": "a.md", "empty": False}, {"path": "Sub/b c.md", "empty": False}])
+        self.assertEqual([d["path"] for d in record["documents"]], ["a.md", "Sub/b c.md"])
+        self.assertEqual(record["documents"][1]["captures"],
+                         {"html/strict-off": {"empty": False}, "html/strict-on": {"empty": False}})
+        self.assertEqual(record["rejected"], [])
         self.assertNotIn(str(self.tmp), (self.out / "capture.json").read_text())
+
+    def test_a_folder_is_enough(self):
+        (self.vault / "new.md").write_text("new")
+        (self.vault / "picture.png").write_text("not a document")
+        (self.vault / ".trash").mkdir()
+        (self.vault / ".trash/old.md").write_text("deleted")
+        self.assertEqual(self.run_main(docs=())[0], 0)
+        self.assertEqual([d["path"] for d in self.record()["documents"]], ["Sub/b c.md", "a.md", "new.md"])
+
+    def test_a_folder_without_documents_is_refused(self):
+        self.vault = self.tmp / "none"
+        self.vault.mkdir()
+        self.assert_failed(self.run_main(docs=()), "no Markdown files")
+
+    def test_a_document_that_would_be_overlooked_is_refused(self):
+        (self.vault / "UPPER.MD").write_text("x")
+        self.assert_failed(self.run_main(docs=()), "UPPER.MD")
+
+    def test_each_document_is_captured_twice_with_each_setting(self):
+        self.run_main()
+        for document in ("a.md", "Sub/b c.md"):
+            asked = sorted((t["settings"]["strictLineBreaks"], t["round"], t["seed"])
+                           for t in self.turns() if t["document"] == document)
+            self.assertEqual(asked, [(strict, number, capture.SEEDS[number])
+                                     for strict in (False, True) for number in ("1", "2")])
+        self.assertEqual(len(set(capture.SEEDS.values())), 2)
+
+    def test_the_vault_id_is_ignored_kept_and_recorded(self):
+        code, stderr = self.run_main()
+        self.assertEqual(code, 0, stderr)
+        captures = {d["path"]: d["captures"] for d in self.record()["documents"]}
+        for name, described in captures["a.md"].items():
+            self.assertIn(f"app://{described['vault_id']}/vault/pic.png", (self.out / name / "a.html").read_text())
+        self.assertNotIn("vault_id", captures["Sub/b c.md"]["html/strict-off"])
+
+    def test_unstable_documents_are_rejected_and_the_rest_is_kept(self):
+        for mode in ("unstable", "unstable-id", "unstable-suffix"):
+            with self.subTest(mode):
+                self.out = self.tmp / mode
+                code, stderr = self.run_main(FAKE_MODE=mode)
+                self.assertEqual(code, capture.EXIT_REJECTED)
+                self.assertIn("rejected a.md (html/strict-off): unstable", stderr)
+                self.assertIn("1 documents were rejected", stderr)
+                record = self.record()
+                self.assertEqual([d["path"] for d in record["documents"]], ["Sub/b c.md"])
+                self.assertEqual([(r["path"], r["capture"]) for r in record["rejected"]],
+                                 [("a.md", "html/strict-off"), ("a.md", "html/strict-on")])
+                self.assertEqual(self.files(), [
+                    "capture.json", "html/strict-off/Sub/b c.html", "html/strict-on/Sub/b c.html",
+                    *(f"rejected/{n}/html/strict-{s}/a.html" for n in "12" for s in ("off", "on"))])
+
+    def test_a_document_that_fails_even_once_is_rejected(self):
+        for mode in ("error", "error-once"):
+            with self.subTest(mode):
+                self.out = self.tmp / mode
+                code, stderr = self.run_main(FAKE_MODE=mode)
+                self.assertEqual(code, capture.EXIT_REJECTED)
+                self.assertIn("rejected a.md (html/strict-off): it broke", stderr)
+                self.assertEqual([d["path"] for d in self.record()["documents"]], ["Sub/b c.md"])
+
+    def test_a_run_that_rejects_everything_fails(self):
+        self.assert_failed(self.run_main(FAKE_MODE="all-error"), "every document was rejected")
+
+    def test_a_setting_that_did_not_take_effect_fails(self):
+        self.assert_failed(self.run_main(FAKE_MODE="setting-ignored"), "did not apply strictLineBreaks=true")
+
+    def test_workers_that_disagree_about_the_environment_fail(self):
+        self.assert_failed(self.run_main(FAKE_MODE="environment"), "environment changed")
+
+    def test_the_first_failure_stops_every_container(self):
+        started = time.monotonic()
+        self.assert_failed(self.run_main(FAKE_MODE="crash-one"), "status 3")
+        self.assertLess(time.monotonic() - started, 10)
+        self.assertEqual(self.podman_calls()[-1][0], "rm")
+        self.assertEqual(len([a for a in self.podman_calls()[-1] if a.startswith("notesmith-capture-")]), 2)
+
+    def test_jobs_limits_the_containers_and_does_not_change_the_output(self):
+        seen = []
+        for jobs in (1, 3, 50):
+            with self.subTest(jobs):
+                self.podman_log.unlink(missing_ok=True)
+                self.out = self.tmp / f"jobs{jobs}"
+                self.assertEqual(self.run_main(f"--jobs={jobs}", docs=["Sub/b c.md"])[0], 0)
+                # A document has 4 launches, so there is never use for more containers.
+                self.assertEqual(sum(c[0] == "run" for c in self.podman_calls()), min(jobs, 4))
+                seen.append({name: (self.out / name).read_bytes() for name in self.files()})
+        self.assertEqual(seen[0], seen[1])
+        self.assertEqual(seen[0], seen[2])
+
+    def test_corpus_hash_covers_the_documents_and_nothing_hidden(self):
+        hashes = []
+        for name, change in (("one", None), ("two", self.vault / ".obsidian/app.json"), ("three", self.vault / "a.md")):
+            if change:
+                change.write_text("changed")
+            self.out = self.tmp / name
+            self.assertEqual(self.run_main()[0], 0)
+            hashes.append(self.record()["corpus_sha256"])
+        self.assertEqual(hashes[0], hashes[1])
+        self.assertNotEqual(hashes[0], hashes[2])
 
     def test_record_identifies_obsidian_the_tool_and_the_environment(self):
         self.run_main()
@@ -167,7 +249,8 @@ class CaptureTest(unittest.TestCase):
             self.assertEqual(record["tool_sha256"][name], sha256((HERE / name).read_bytes()), name)
         self.assertEqual(record["environment"]["render_width"], 700)
         self.assertEqual(record["environment"]["file_mtime"], capture.FIXED_MTIME)
-        self.assertEqual(record["settings"], capture.APP_SETTINGS)
+        self.assertEqual(record["settings"], {"strict-off": {"strictLineBreaks": False},
+                                              "strict-on": {"strictLineBreaks": True}})
         # The tarball is not looked at once it is unpacked, so a capture must not vouch for it.
         self.assertNotIn(self.pins["installer"]["sha256"], json.dumps(record))
 
@@ -183,7 +266,7 @@ class CaptureTest(unittest.TestCase):
         (self.vault / "Sub/.obsidian").mkdir()
         self.run_main()
         seen = self.vault_seen_by_obsidian()
-        self.assertEqual(json.loads(seen[".obsidian/app.json"][1]), {})
+        self.assertNotIn(".obsidian/app.json", seen)  # driver.py writes ours
         self.assertEqual(json.loads(seen[".obsidian/community-plugins.json"][1]), ["notesmith-capture"])
         self.assertNotIn("Sub/.obsidian", seen)
         self.assertIn("Sub/b c.md", seen)
@@ -208,7 +291,8 @@ class CaptureTest(unittest.TestCase):
         self.assertIn("--network=none", run)
         self.assertIn("--http-proxy=false", run)
         name = next(a for a in run if a.startswith("--name="))
-        self.assertIn(["rm", "--force", "--time=0", "--ignore", name.split("=")[1]], self.podman_calls())
+        self.assertIn(name.split("=")[1], self.podman_calls()[-1])
+        self.assertEqual(self.podman_calls()[-1][:4], ["rm", "--force", "--time=0", "--ignore"])
 
     def test_source_vault_is_not_touched_or_mounted(self):
         before = {p: p.stat().st_mtime_ns for p in self.vault.rglob("*")}
@@ -260,7 +344,7 @@ class CaptureTest(unittest.TestCase):
         self.assert_failed(self.run_main(FAKE_MODE="missing"), "a.md")
 
     def test_document_the_plugin_did_not_report_fails(self):
-        self.assert_failed(self.run_main(FAKE_MODE="unreported"), "a.md")
+        self.assert_failed(self.run_main(FAKE_MODE="unreported"), "a.html")
 
     def test_output_lost_after_a_non_empty_render_fails(self):
         self.assert_failed(self.run_main(FAKE_MODE="lost"), "a.md")
@@ -269,20 +353,18 @@ class CaptureTest(unittest.TestCase):
         code, stderr = self.run_main(FAKE_MODE="empty")
         self.assertEqual(code, 0, stderr)
         record = json.loads((self.out / "capture.json").read_text())
-        self.assertEqual([d["empty"] for d in record["documents"]], [True, False])
-        self.assertEqual((self.out / "html/a.html").read_text(), "")
+        self.assertEqual([d["captures"]["html/strict-on"]["empty"] for d in record["documents"]], [True, False])
+        self.assertEqual((self.out / "html/strict-on/a.html").read_text(), "")
 
     def test_empty_fixture_fails(self):
         os.environ["FAKE_MODE"] = "empty"
+        (self.tmp / "fixtures").mkdir()
+        shutil.copy(self.vault / "a.md", self.tmp / "fixtures")
         stderr = io.StringIO()
-        with contextlib.redirect_stderr(stderr):
+        with (contextlib.redirect_stderr(stderr), mock.patch.object(capture, "FIXTURE_VAULT", self.tmp / "fixtures"),
+              mock.patch.object(capture, "default_documents", return_value=["a.md"])):
             code = capture.main(["--out", str(self.out)], self.pins)
         self.assert_failed((code, stderr.getvalue()), "rendered to nothing")
-
-    def test_vault_without_documents_is_a_usage_error(self):
-        with self.assertRaises(SystemExit) as raised:
-            self.run_main(docs=())
-        self.assertEqual(raised.exception.code, 2)
 
     def test_links_in_the_vault_are_refused(self):
         outside = self.tmp / "private.md"
@@ -337,8 +419,8 @@ class CaptureTest(unittest.TestCase):
         self.assertEqual(self.run_main()[0], 0)
         self.assertEqual(list(self.cache.glob("run-*")), [live])
         removed = [c[-1] for c in self.podman_calls() if c[0] == "rm"]
-        self.assertIn(f"notesmith-capture-{stale.name[4:]}", removed)
-        self.assertNotIn(f"notesmith-capture-{live.name[4:]}", removed)
+        self.assertIn(f"notesmith-capture-{stale.name[4:]}-worker-1", removed)
+        self.assertNotIn(live.name[4:], str(removed))
 
     def test_other_files_in_the_cache_folder_are_left_alone(self):
         (self.cache / "run-my-experiments").mkdir()
@@ -350,10 +432,10 @@ class CaptureTest(unittest.TestCase):
         self.assertEqual((self.cache / "run-notes.txt").read_text(), "mine")
         self.assertNotIn("my-experiments", self.podman_log.read_text())
 
-    def test_timeout_below_one_second_is_a_usage_error(self):
-        for value in ("0", "-1"):
-            with self.subTest(value), self.assertRaises(SystemExit) as raised:
-                self.run_main("--timeout", value)
+    def test_timeout_and_jobs_below_one_are_usage_errors(self):
+        for option, value in (("--timeout", "0"), ("--timeout", "-1"), ("--jobs", "0")):
+            with self.subTest(option=option, value=value), self.assertRaises(SystemExit) as raised:
+                self.run_main(option, value)
             self.assertEqual(raised.exception.code, 2)
 
     def test_driver_is_the_first_process(self):

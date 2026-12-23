@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Render Markdown files with a pinned, headless Obsidian and save the raw HTML.
+"""Save what a pinned, headless Obsidian makes of a folder of Markdown files.
 
     tools/obsidian-capture/capture.py --out DIR
-    tools/obsidian-capture/capture.py --out DIR --vault FOLDER DOCUMENT...
+    tools/obsidian-capture/capture.py --out DIR --vault FOLDER [DOCUMENT...]
 
 See README.md next to this file. Needs Python 3.12+ and rootless podman, nothing else.
 """
@@ -23,14 +23,21 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import time
 import urllib.request
 import uuid
 
 HERE = pathlib.Path(__file__).resolve().parent
 FIXTURE_VAULT = HERE.parent.parent / "test-fixtures/obsidian-export-vault"
-PLUGIN_ID = "notesmith-capture"
-# The fixture vault keeps Obsidian's defaults, so nothing is overridden.
-APP_SETTINGS = {}
+PLUGINS = {"notesmith-capture": HERE / "plugin"}
+# Every document is rendered with each of these as app.json. All else is Obsidian's default.
+SETTINGS = {
+    "strict-off": {"strictLineBreaks": False},
+    "strict-on": {"strictLineBreaks": True},
+}
+# Every capture is made twice, in two launches that share nothing. The seeds differ so
+# that output which depends on random numbers shows up as unstable. The first is saved.
+SEEDS = {"1": 0x6E6F7465, "2": 0x736D6974}
 # Diagrams wrap their text to the element they are rendered in. 700 px is about what
 # Obsidian's readable line length gives a note. The viewport is not known to change
 # anything, and is set so that it cannot vary unnoticed.
@@ -45,6 +52,15 @@ RUN_PREFIX = "run-"
 RUN_NAME = re.compile(RUN_PREFIX + r"([0-9a-f]{32}|unpack-[a-z0-9_]{8})")
 # Image and attachment URLs contain the file's modification time.
 FIXED_MTIME = 946684800
+# Where Obsidian declares an id with a random part, and how the page then refers to it.
+RANDOM_IDS = (
+    # All footnotes of one render end with the same random number.
+    (re.compile(rb'data-footnote-id="fn(?:ref)?-[^"]*-([0-9a-f]{16})"'), b'-%s"'),
+    # Gradients in sankey diagrams.
+    (re.compile(rb' id="pele-([0-9a-z]+)-[0-9]+-sankey-'), b"pele-%s-"),
+)
+EXIT_FAILED = 1
+EXIT_REJECTED = 3
 
 
 class CaptureError(Exception):
@@ -100,16 +116,18 @@ def remove_stale_runs(cache):
                 continue  # still running
             except FileNotFoundError:
                 pass  # killed during set-up, which happens under the lock we hold
-            remove_container(work)
+            remove_containers(work)
             shutil.rmtree(work, ignore_errors=True)
 
 
-def container_name(work):
-    return f"notesmith-capture-{work.name.removeprefix(RUN_PREFIX)}"
+def container_name(worker):
+    return f"notesmith-capture-{worker.parent.name.removeprefix(RUN_PREFIX)}-{worker.name}"
 
 
-def remove_container(work):
-    subprocess.run(["podman", "rm", "--force", "--time=0", "--ignore", container_name(work)], stdout=subprocess.DEVNULL)
+def remove_containers(work):
+    names = [container_name(worker) for worker in sorted(work.glob("worker-*"))]
+    if names:
+        subprocess.run(["podman", "rm", "--force", "--time=0", "--ignore", *names], stdout=subprocess.DEVNULL)
 
 
 def file_sha256(path):
@@ -183,6 +201,20 @@ def ensure_image():
     return image
 
 
+def discover_documents(vault):
+    documents = []
+    for path in vault.rglob("*"):
+        relative = path.relative_to(vault)
+        if path.suffix.lower() != ".md" or not path.is_file() or any(p.startswith(".") for p in relative.parts):
+            continue
+        if path.suffix != ".md":
+            raise CaptureError(f"{relative}: the extension must be .md in lower case")
+        documents.append(relative.as_posix())
+    if not documents:
+        raise CaptureError(f"{vault} holds no Markdown files")
+    return sorted(documents)
+
+
 def check_documents(vault, documents):
     for document in documents:
         path = pathlib.PurePosixPath(document)
@@ -215,16 +247,38 @@ def prepare_vault(source, target):
     """Copy the documents, but none of the source vault's settings, plugins or timestamps."""
     shutil.copytree(source, target, ignore=without_hidden, symlinks=True)
     config = target / ".obsidian"
-    shutil.copytree(HERE / "plugin", config / "plugins" / PLUGIN_ID)
-    (config / "app.json").write_text(json.dumps(APP_SETTINGS))
-    (config / "community-plugins.json").write_text(json.dumps([PLUGIN_ID]))
+    for name, folder in PLUGINS.items():
+        shutil.copytree(folder, config / "plugins" / name)
+    # driver.py adds app.json, which differs between launches.
+    (config / "community-plugins.json").write_text(json.dumps(list(PLUGINS)))
     for path in target.rglob("*"):
         os.utime(path, (FIXED_MTIME, FIXED_MTIME))
 
 
-def run_container(image, app, work, timeout):
-    command = [
-        "podman", "run", "--rm", "--init=false", f"--name={container_name(work)}", "--pull=never",
+def plan(documents):
+    """Every launch of Obsidian that the capture needs. `output` is where the plugin saves what it sees."""
+    return [
+        {"document": document, "capture": f"html/{setting}", "settings": SETTINGS[setting],
+         "round": number, "seed": seed, "output": f"{number}/html/{setting}/{page_name(document)}"}
+        for document in documents for setting in SETTINGS for number, seed in SEEDS.items()
+    ]
+
+
+def page_name(document):
+    return pathlib.PurePosixPath(document).with_suffix(".html").as_posix()
+
+
+def prepare_worker(worker, corpus, job):
+    prepare_vault(corpus, worker / "vault")
+    (worker / "out").mkdir()
+    (worker / "job").mkdir()
+    shutil.copyfile(HERE / "driver.py", worker / "job/driver.py")
+    (worker / "job/job.json").write_text(json.dumps(job))
+
+
+def container_command(image, app, worker):
+    return [
+        "podman", "run", "--rm", "--init=false", f"--name={container_name(worker)}", "--pull=never",
         f"--network={NETWORK}", "--http-proxy=false", "--hostname=capture",
         # podman's seccomp filter allows chroot only with SYS_CHROOT, and Chromium's
         # own sandbox needs chroot. The process is unprivileged either way.
@@ -232,58 +286,156 @@ def run_container(image, app, work, timeout):
         "--read-only", "--tmpfs=/tmp:rw,mode=1777", "--shm-size=512m",
         "--env=HOME=/tmp/home", "--env=LANG=C.UTF-8", "--env=TZ=UTC",
         "--volume", f"{app}:/opt/obsidian:ro,z",
-        "--volume", f"{work / 'vault'}:/vault:z",
-        "--volume", f"{work / 'job'}:/job:ro,z",
-        "--volume", f"{work / 'out'}:/out:z",
+        "--volume", f"{worker / 'vault'}:/vault:z",
+        "--volume", f"{worker / 'job'}:/job:ro,z",
+        "--volume", f"{worker / 'out'}:/out:z",
         image, "python3", "/job/driver.py",
     ]
+
+
+def run_containers(image, app, work, workers, timeout):
+    """Run one container per worker. The first failure stops all of them."""
+    deadline = time.monotonic() + timeout + GRACE_SECONDS
+    running = []
     try:
-        status = subprocess.run(command, stdout=sys.__stderr__, timeout=timeout + GRACE_SECONDS).returncode
-    except subprocess.TimeoutExpired as error:
-        raise CaptureError(f"timed out after {error.timeout} s") from error
+        for worker in workers:
+            running.append(subprocess.Popen(container_command(image, app, worker), stdout=sys.__stderr__))
+        while any(status is None for status in [process.poll() for process in running]):
+            failed = [process.returncode for process in running if process.returncode]
+            if failed or time.monotonic() > deadline:
+                break
+            time.sleep(0.05)
+        failed = [process.returncode for process in running if process.returncode]
+        if failed:
+            raise CaptureError(f"a container failed with status {failed[0]}")
+        if any(process.returncode is None for process in running):
+            raise CaptureError(f"timed out after {timeout + GRACE_SECONDS} s")
     finally:
-        remove_container(work)
-    if status != 0:
-        raise CaptureError(f"the container failed with status {status}")
+        # The clients first, so that none can still create a container.
+        for process in running:
+            process.kill()
+            process.wait()
+        remove_containers(work)
 
 
-def check_output(out, documents, version, allow_empty):
-    runtime = json.loads((out / "runtime.json").read_text())
-    for part in ("installer", "app"):
-        if runtime["obsidian"][part] != version:
-            raise CaptureError(f"running {part} version is {runtime['obsidian'][part]}, expected {version}")
-    for document in documents:
-        page = (out / "html" / document).with_suffix(".html")
-        report = runtime["documents"].get(document)
-        # Only the plugin can say that a render finished and really came out empty.
-        if report is None or not page.is_file() or report["empty"] != (not page.read_text().strip()):
-            raise CaptureError(f"{document}: no output was captured")
-        if report["empty"] and not allow_empty:
-            raise CaptureError(f"{document}: rendered to nothing")
-    return runtime
+def read_results(workers, turns_by_worker, version):
+    """Return (runtime, results): what every launch agreed on, and the turns with what became of them."""
+    runtime, results = None, []
+    for worker, turns in zip(workers, turns_by_worker, strict=True):
+        report = json.loads((worker / "out/report.json").read_text())
+        asked, reported = [[turn["output"] for turn in some] for some in (turns, report["turns"])]
+        if asked != reported:
+            raise CaptureError(f"no report on {', '.join(sorted(set(asked) - set(reported))) or asked}")
+        results += [{**turn, **outcome, "file": worker / "out" / turn["output"]}
+                    for turn, outcome in zip(turns, report["turns"])]
+        described = report.get("runtime")
+        if described is None:
+            continue  # Obsidian did not survive any of this worker's documents
+        for part in ("installer", "app"):
+            if described["obsidian"][part] != version:
+                raise CaptureError(f"running {part} version is {described['obsidian'][part]}, expected {version}")
+        if runtime not in (None, described):
+            raise CaptureError(f"the environment changed from {runtime} to {described}")
+        runtime = described
+    return runtime, results
 
 
-def publish(work_out, out, record):
+def check_page(result, allow_empty):
+    document, page = result["document"], result["file"]
+    # Only the plugin can say that a render finished and really came out empty.
+    if not page.is_file() or result["empty"] != (not page.read_text().strip()):
+        raise CaptureError(f"{document}: no output was captured")
+    if result["empty"] and not allow_empty:
+        raise CaptureError(f"{document}: rendered to nothing")
+    strict = result["settings"]["strictLineBreaks"]
+    if result["strict_line_breaks"] is not strict:
+        raise CaptureError(f"{document}: Obsidian did not apply strictLineBreaks={json.dumps(strict)}")
+
+
+def comparable(page, vault_id):
+    """The page without what always differs between launches: the id that this launch
+    gave the vault, and the random ids that the page declares."""
+    page = page.replace(f"app://{vault_id}/".encode(), b"app://VAULT/")
+    for declaration, use in RANDOM_IDS:
+        for number, value in enumerate(dict.fromkeys(declaration.findall(page))):
+            page = page.replace(use % value, use % (b"RANDOM%d" % number))
+    return page
+
+
+def reason_to_reject(pair):
+    """Why this pair of captures cannot be used, or None."""
+    for result in pair:
+        if "error" in result:
+            return result["error"]
+    first, second = (comparable(result["file"].read_bytes(), result.get("vault_id")) for result in pair)
+    if first == second:
+        return None
+    at = next((i for i, (a, b) in enumerate(zip(first, second)) if a != b), min(len(first), len(second)))
+    return f"unstable: two captures differ from byte {at} on"
+
+
+def judge(results, allow_empty):
+    """Split the results into {document: {capture: result to publish}} and a list of rejected pairs."""
+    pairs = {}
+    for result in results:
+        if "error" not in result:
+            check_page(result, allow_empty)
+        pairs.setdefault((result["document"], result["capture"]), []).append(result)
+    accepted, rejected = {}, []
+    for (document, name), pair in sorted(pairs.items()):
+        pair.sort(key=lambda result: result["round"])
+        if [result["round"] for result in pair] != list(SEEDS):
+            raise CaptureError(f"{document}: {name} was not captured twice")
+        if reason := reason_to_reject(pair):
+            rejected.append({"path": document, "capture": name, "reason": reason, "pair": pair})
+        else:
+            accepted.setdefault(document, {})[name] = pair[0]
+    for entry in rejected:
+        # Half a document would be mistaken for all of it.
+        accepted.pop(entry["path"], None)
+    return accepted, rejected
+
+
+def publish(files, out, record):
     """Make the finished capture appear at `out` in one step."""
     out.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=out.parent, prefix=f".{out.name}-") as staging:
         staged = pathlib.Path(staging) / "capture"
         staged.mkdir()
-        shutil.copytree(work_out / "html", staged / "html", copy_function=shutil.copyfile)
+        for name, source in files.items():
+            (staged / name).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(source, staged / name)
         (staged / "capture.json").write_text(json.dumps(record, indent=2, ensure_ascii=False) + "\n")
         staged.rename(out)
 
 
+def files_to_publish(accepted, rejected):
+    files = {f"{name}/{page_name(document)}": result["file"]
+             for document, captures in accepted.items() for name, result in captures.items()}
+    # Both versions, so that the difference can be looked at.
+    files |= {f"rejected/{result['output']}": result["file"]
+              for entry in rejected for result in entry["pair"] if result["file"].is_file()}
+    return files
+
+
+def describe(result):
+    record = {"empty": result["empty"]}
+    if f"app://{result['vault_id']}/".encode() in result["file"].read_bytes():
+        record["vault_id"] = result["vault_id"]
+    return record
+
+
 def capture(args, pins):
+    """Returns the list of rejected captures."""
     fixtures = args.vault is None
     vault, out = (args.vault or FIXTURE_VAULT).resolve(), args.out.resolve()
-    documents = args.documents or default_documents()
-    timeout = 60 + 5 * len(documents) if args.timeout is None else args.timeout
     if platform.machine() != "x86_64":
         raise CaptureError(f"the pinned Obsidian build is x86_64, this machine is {platform.machine()}")
     if out.exists() and (not out.is_dir() or any(out.iterdir())):
         raise CaptureError(f"{out} exists and is not empty")
     check_vault(vault)
+    documents = list(dict.fromkeys(args.documents)) or (
+        default_documents() if fixtures else discover_documents(vault))
     check_documents(vault, documents)
 
     cache = cache_dir()
@@ -292,54 +444,92 @@ def capture(args, pins):
         image = ensure_image()
 
     with run_directory(cache) as work:
-        prepare_vault(vault, work / "vault")
-        (work / "out").mkdir()
-        (work / "job").mkdir()
-        shutil.copyfile(HERE / "driver.py", work / "job/driver.py")
-        (work / "job/job.json").write_text(json.dumps({
-            "documents": documents, "timeout": timeout, "render_width": RENDER_WIDTH, "viewport": VIEWPORT}))
-        run_container(image, app, work, timeout)
-        runtime = check_output(work / "out", documents, pins["version"], allow_empty=not fixtures)
+        # The source may be edited while this runs, so all workers and the hash use one copy.
+        corpus = work / "corpus"
+        shutil.copytree(vault, corpus, ignore=without_hidden, symlinks=True)
+        turns = plan(documents)
+        turns_by_worker = [turns[i::args.jobs] for i in range(min(args.jobs, len(turns)))]
+        timeout = args.timeout or default_timeout(len(turns_by_worker[0]), len(discover_documents(corpus)))
+        workers = [work / f"worker-{i}" for i in range(len(turns_by_worker))]
+        for worker, share in zip(workers, turns_by_worker):
+            prepare_worker(worker, corpus, {"turns": share, "timeout": timeout,
+                                            "render_width": RENDER_WIDTH, "viewport": VIEWPORT})
+        started = time.monotonic()
+        run_containers(image, app, work, workers, timeout)
+        seconds = time.monotonic() - started
+        runtime, results = read_results(workers, turns_by_worker, pins["version"])
+        accepted, rejected = judge(results, allow_empty=not fixtures)
+        if not accepted:
+            raise CaptureError("every document was rejected:\n" + "\n".join(map(explain, rejected)))
         # Nothing here may differ between two runs of the same input, name this machine,
-        # or claim a check that this run did not make.
-        publish(work / "out", out, {
+        # or claim a check that this run did not make. Two exceptions: a vault_id, which is
+        # there to explain the same id in the HTML, and the reasons for rejection.
+        publish(files_to_publish(accepted, rejected), out, {
             "obsidian": {**runtime["obsidian"], "unpacked_sha256": pins["unpacked"]["sha256"]},
             "tool_sha256": tool_hashes(),
+            "corpus_sha256": tree_sha256(corpus),
             "environment": {
                 **runtime["environment"],
                 "random": "seeded per document",
-                "isolation": "new process, profile and settings for each document",
+                "seeds": SEEDS,
+                "isolation": "new process, profile and settings for each capture of each document",
                 "file_mtime": FIXED_MTIME,
                 "updates": "disabled",
                 "network": "none",
             },
-            "settings": APP_SETTINGS,
-            "documents": [{"path": document, **runtime["documents"][document]} for document in documents],
+            "settings": SETTINGS,
+            "documents": [{"path": document, "captures": {name: describe(result)
+                                                          for name, result in accepted[document].items()}}
+                          for document in documents if document in accepted],
+            "rejected": [{key: entry[key] for key in ("path", "capture", "reason")} for entry in rejected],
         })
+    print(f"{len(documents)} documents in {seconds:.0f} s, {len(documents) * 60 / seconds:.0f} per minute "
+          f"({len(turns)} launches, {len(workers)} at a time)", file=sys.stderr)
+    return rejected
+
+
+def default_timeout(launches, notes):
+    """Generous: a launch takes about 1.5 s, and 1 ms more for every note Obsidian has to index."""
+    return 60 + launches * (10 + notes // 200)
+
+
+def explain(rejected):
+    return f"rejected {rejected['path']} ({rejected['capture']}): {rejected['reason']}"
+
+
+def default_jobs():
+    return max(1, min(8, (os.cpu_count() or 1) // 2))
 
 
 def main(argv=None, pins=None):
-    parser = argparse.ArgumentParser(description="Render Markdown files with a pinned, headless Obsidian.")
+    parser = argparse.ArgumentParser(description="Save what a pinned, headless Obsidian makes of a folder of Markdown files.")
     parser.add_argument("--out", type=pathlib.Path, required=True, help="new or empty directory for the capture")
     parser.add_argument("--vault", type=pathlib.Path,
                         help="folder to capture from; it is copied, never opened (default: the formatting fixtures)")
     parser.add_argument("--timeout", type=int,
-                        help="seconds allowed for the capture itself (default: 60, plus 5 per document)")
+                        help="seconds allowed for the capture itself (default: ample for the number of launches)")
+    parser.add_argument("--jobs", type=int, default=default_jobs(),
+                        help="how many Obsidians to run at a time; does not change the output (default: %(default)s)")
     parser.add_argument("documents", nargs="*", metavar="DOCUMENT",
-                        help="paths inside the vault (default without --vault: the 20 formatting fixtures)")
+                        help="paths inside the vault (default: every .md file, or the 20 formatting fixtures without --vault)")
     args = parser.parse_args(argv)
-    if args.vault and not args.documents:
-        parser.error("--vault needs at least one DOCUMENT")
+    if args.jobs < 1:
+        parser.error("--jobs must be at least 1")
     if args.timeout is not None and args.timeout < 1:
         parser.error("--timeout must be at least 1")
     for number in (signal.SIGTERM, signal.SIGHUP):
         signal.signal(number, lambda received, _: sys.exit(128 + received))
     try:
-        capture(args, pins or json.loads((HERE / "pins.json").read_text()))
+        rejected = capture(args, pins or json.loads((HERE / "pins.json").read_text()))
     except (CaptureError, OSError) as error:
         print(f"capture failed: {error}", file=sys.stderr)
-        return 1
+        return EXIT_FAILED
     print(f"captured to {args.out}")
+    if rejected:
+        paths = {entry["path"] for entry in rejected}
+        print(*map(explain, rejected), sep="\n", file=sys.stderr)
+        print(f"INCOMPLETE: {len(paths)} documents were rejected", file=sys.stderr)
+        return EXIT_REJECTED
     return 0
 
 

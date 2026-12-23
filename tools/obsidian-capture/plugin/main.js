@@ -1,6 +1,7 @@
-// Runs inside the throwaway vault. driver.py names one document in /out/turn.json
-// and starts Obsidian; this renders it with MarkdownRenderer.render, writes the
-// untouched innerHTML to /out/html and reports back in /out/result.json.
+// Runs inside the throwaway vault. driver.py describes one capture in /out/turn.json
+// and starts Obsidian; this makes it, writes the untouched innerHTML below /out and
+// reports back in /out/result.json. /out/begun marks the point from which a problem is
+// blamed on the document.
 const obsidian = require("obsidian");
 const fs = require("fs");
 const path = require("path");
@@ -10,12 +11,19 @@ const QUIET_MS = 300;
 // PDFs are laid out again about 0.2 s after they look finished.
 const QUIET_PDF_MS = 1000;
 const SETTLE_TIMEOUT_MS = 20000;
+const INDEX_TIMEOUT_MS = 45000;
 
 // Elements that Obsidian has yet to finish. Finished diagrams and embedded searches
 // can keep `node-insert-event`, so it means nothing on other elements.
 const PENDING = ".callout.node-insert-event, code.node-insert-event, .bases-table-container.is-loading";
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+function save(name, text) {
+  const target = path.join("/out", name);
+  fs.mkdirSync(path.dirname(target), { recursive: true });
+  fs.writeFileSync(target, text);
+}
 
 module.exports = class CapturePlugin extends obsidian.Plugin {
   onload() {
@@ -24,51 +32,84 @@ module.exports = class CapturePlugin extends obsidian.Plugin {
       try {
         result = await this.capture(JSON.parse(fs.readFileSync("/out/turn.json", "utf8")));
       } catch (error) {
-        result = { ok: false, error: String((error && error.stack) || error) };
+        result = { failure: String((error && error.stack) || error) };
       }
       fs.writeFileSync("/out/result.json.tmp", JSON.stringify(result));
       fs.renameSync("/out/result.json.tmp", "/out/result.json");
     });
   }
 
-  async capture({ document, width }) {
+  async capture(turn) {
     // Load the async renderers up front, so that a slow load cannot look like a finished render.
-    await Promise.all([obsidian.loadPrism(), obsidian.loadMathJax(), obsidian.loadMermaid()]);
+    // Mermaid picks a random id prefix as it loads.
+    seedRandom(turn.seed);
+    await obsidian.loadMermaid();
+    await Promise.all([obsidian.loadPrism(), obsidian.loadMathJax()]);
     await this.untilIndexed();
-    const html = await this.render(document, width);
-    const target = path.join("/out/html", document.replace(/\.md$/, ".html"));
-    fs.mkdirSync(path.dirname(target), { recursive: true });
-    fs.writeFileSync(target, html);
+    // MarkdownRenderer ignores strictLineBreaks until the first Markdown view has been
+    // made, which in normal use is long before any plugin renders something. Make one
+    // that shows no note.
+    await this.app.workspace.getLeaf(false).setViewState({ type: "markdown", state: { mode: "preview" } });
+    const file = this.app.vault.getFileByPath(turn.document);
+    if (!file) throw new Error("not in the vault");
+
+    fs.writeFileSync("/out/begun", "");
+    let outcome;
+    try {
+      const html = await this.render(file, turn);
+      save(turn.output, html);
+      outcome = {
+        empty: !html.trim(),
+        // Obsidian gives the vault a new id at every start and puts it in image URLs.
+        vault_id: /^app:\/\/([^/]+)\//.exec(this.app.vault.getResourcePath(file))[1],
+      };
+    } catch (error) {
+      outcome = { error: String(error) };
+    }
+    if (!outcome.error) outcome.strict_line_breaks = await this.strictLineBreaks();
     return {
-      ok: true,
-      empty: !html.trim(),
-      app: obsidian.apiVersion,
-      userAgent: navigator.userAgent,
-      electron: process.versions.electron,
-      chrome: process.versions.chrome,
-      environment: {
-        render_width: width,
-        viewport: [window.innerWidth, window.innerHeight],
-        device_pixel_ratio: window.devicePixelRatio,
-        theme: window.document.body.classList.contains("theme-dark") ? "dark" : "light",
-        locale: navigator.language,
-        app_language: obsidian.getLanguage(),
-        timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+      outcome,
+      common: {
+        app: obsidian.apiVersion,
+        userAgent: navigator.userAgent,
+        electron: process.versions.electron,
+        chrome: process.versions.chrome,
+        environment: {
+          render_width: turn.width,
+          viewport: [window.innerWidth, window.innerHeight],
+          device_pixel_ratio: window.devicePixelRatio,
+          theme: window.document.body.classList.contains("theme-dark") ? "dark" : "light",
+          locale: navigator.language,
+          app_language: obsidian.getLanguage(),
+          timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+        },
       },
     };
+  }
+
+  // Whether this Obsidian really has the setting. Runs last, so it cannot affect the document.
+  async strictLineBreaks() {
+    const control = createDiv();
+    const component = new obsidian.Component();
+    await obsidian.MarkdownRenderer.render(this.app, "one\ntwo", control, "", component);
+    return !control.querySelector("br");
   }
 
   // Links and embeds resolve through the metadata cache.
   async untilIndexed() {
     const { vault, metadataCache } = this.app;
-    while (vault.getMarkdownFiles().some((file) => !metadataCache.getFileCache(file))) {
+    const { resolvedLinks, unresolvedLinks } = metadataCache;
+    const unindexed = ({ path }) =>
+      !metadataCache.getCache(path) || !(path in resolvedLinks) || !(path in unresolvedLinks);
+    const deadline = performance.now() + INDEX_TIMEOUT_MS;
+    let missing;
+    while ((missing = vault.getMarkdownFiles().find(unindexed))) {
+      if (performance.now() > deadline) throw new Error(`Obsidian did not index ${missing.path}`);
       await sleep(POLL_MS);
     }
   }
 
-  async render(document, width) {
-    const file = this.app.vault.getFileByPath(document);
-    if (!file) throw new Error(`${document}: not in the vault`);
+  async render(file, { seed, width }) {
     const source = await this.app.vault.read(file);
 
     // The element has to be in the document. Obsidian finishes callout icons and
@@ -77,7 +118,7 @@ module.exports = class CapturePlugin extends obsidian.Plugin {
     const container = window.document.body.createDiv();
     container.style.cssText = `flex: none; width: ${width}px`;
     if (container.clientWidth !== width) {
-      throw new Error(`${document}: the render element is ${container.clientWidth} px wide, not ${width}`);
+      throw new Error(`the render element is ${container.clientWidth} px wide, not ${width}`);
     }
     const component = new obsidian.Component();
     component.load();
@@ -85,17 +126,17 @@ module.exports = class CapturePlugin extends obsidian.Plugin {
     const onError = (event) => errors.push(String(event.reason || event.message));
     window.addEventListener("error", onError);
     window.addEventListener("unhandledrejection", onError);
-    seedRandom();
-    await obsidian.MarkdownRenderer.render(this.app, source, container, document, component);
+    seedRandom(seed);
+    await obsidian.MarkdownRenderer.render(this.app, source, container, file.path, component);
     await obsidian.finishRenderMath();
-    const html = await settled(container, document);
-    if (errors.length) throw new Error(`${document}: ${errors.join("; ")}`);
+    const html = await settled(container);
+    if (errors.length) throw new Error(errors.join("; "));
     return html;
   }
 };
 
 // Resolves with the HTML once it has stopped changing with nothing pending.
-async function settled(container, document) {
+async function settled(container) {
   const deadline = performance.now() + SETTLE_TIMEOUT_MS;
   let html = null;
   let since = 0;
@@ -115,14 +156,14 @@ async function settled(container, document) {
     await sleep(POLL_MS);
   }
   const reason = pending ? `waiting for ${pending.outerHTML.slice(0, 200)}` : "still changing";
-  throw new Error(`${document}: not settled after ${SETTLE_TIMEOUT_MS} ms, ${reason}`);
+  throw new Error(`not settled after ${SETTLE_TIMEOUT_MS} ms, ${reason}`);
 }
 
-// Obsidian puts random ids in its output (each render gets a random footnote
-// suffix). Rather than edit the HTML afterwards, give every document the same
-// random sequence.
-function seedRandom() {
-  let state = 0x6e6f7465;
+// Obsidian puts random ids in its output (see RANDOM_IDS in capture.py). Rather than edit the HTML afterwards, give every document the same
+// random sequence. The second capture of a document gets a different one, which shows
+// whether anything else depends on it.
+function seedRandom(seed) {
+  let state = seed;
   const next = () => {
     // mulberry32
     state = (state + 0x6d2b79f5) | 0;
