@@ -18,10 +18,18 @@ the first time. It writes only to `target/`. Single commands:
 | `./run.sh positions [NAME]` | Checks of the source positions, with the misses of one candidate |
 | `./run.sh adapters` | Whether an adapter loses something its candidate knew |
 | `./run.sh speed` | Times as ratios, and growth on repeated text |
+| `./run.sh nesting`, `random` | Deep nesting with a stack of 8 MiB, and panics on random notes |
+| `./run.sh look-ahead` | Emphasis in linear time, a proof of concept |
 | `./run.sh trial COMMAND` | The same with the changed parsers of `trials/` |
+| `./run.sh more-trial COMMAND` | With `trials/more/` on top, which came out of the review |
+| `./run.sh held-back`, `trial held-back` | Totals for the [held-back cases](../../test-fixtures/obsidian-parity/corpus/README.md#held-back-cases), for whoever has them |
 
-It reads only the visible corpus and the captures. It changes neither, and uses the comparison
-rules of `notesmith-parity` as they are.
+**Do not run `held-back` while working on a parser**, and never to see whether a change helped. It checks
+the seal like `notesmith-parity held-back`, and prints numbers per set and between two candidates. Its
+container sees this repository and that one folder, cannot write, and has no network.
+
+The other commands read only the visible corpus and the captures. None changes them, and all use the
+comparison rules of `notesmith-parity` as they are.
 
 ## How it works
 
