@@ -295,8 +295,7 @@ def plan(documents, reading_view):
     # the two captures of it also show whether that is true.
     turns = [("metadata", settings, number, None)
              for settings, number in zip(SETTINGS.values(), SEEDS, strict=True)]
-    # One document after the other, so that a few bad ones do not make many failures in a
-    # row, after which driver.py gives up.
+    # One document after the other, so that driver.py soon notices when none of them works.
     turns += [(f"html/{name}", settings, number, document)
               for name, settings in SETTINGS.items() for number in SEEDS for document in documents]
     turns += [("reading-view", SETTINGS["strict-off"], number, document)
@@ -346,13 +345,12 @@ def run_containers(image, app, work, workers, timeout):
         for worker in workers:
             running.append(subprocess.Popen(container_command(image, app, worker), stdout=sys.__stderr__))
         while any(status is None for status in [process.poll() for process in running]):
-            failed = [process.returncode for process in running if process.returncode]
-            if failed or time.monotonic() > deadline:
+            if any(process.returncode for process in running) or time.monotonic() > deadline:
                 break
             time.sleep(0.05)
-        failed = [process.returncode for process in running if process.returncode]
-        if failed:
-            raise CaptureError(f"a container failed with status {failed[0]}")
+        for worker, process in zip(workers, running):
+            if process.returncode:
+                raise CaptureError(reason_for_failure(worker) or f"a container failed with status {process.returncode}")
         if any(process.returncode is None for process in running):
             raise CaptureError(f"timed out after {timeout + GRACE_SECONDS} s")
     finally:
@@ -361,6 +359,12 @@ def run_containers(image, app, work, workers, timeout):
             process.kill()
             process.wait()
         remove_containers(work)
+
+
+def reason_for_failure(worker):
+    """What driver.py gave as the reason, without the stack trace that can follow, or None."""
+    path = worker / "out/failure.txt"
+    return path.read_text().partition("\n")[0] if path.exists() else None
 
 
 def read_results(workers, turns_by_worker, version):

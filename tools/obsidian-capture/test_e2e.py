@@ -251,7 +251,7 @@ class EndToEndTest(unittest.TestCase):
         run = self.start("late", "--timeout", "1", *DOCUMENTS)
         _, stderr = run.communicate(timeout=60)
         self.assertEqual(run.returncode, 1)
-        self.assertIn("timed out while", stderr)
+        self.assertRegex(stderr.splitlines()[-1], "^capture failed: timed out while ")
         self.assertFalse((self.tmp / "late").exists())
 
     def test_capture_with_a_network_is_refused(self):

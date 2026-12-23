@@ -19,7 +19,9 @@ mounts = {a.split(":")[1]: pathlib.Path(a.split(":")[0]) for a in args if a.coun
 first_worker = mounts["/out"].parent.name == "worker-0"
 if mode == "hang" or mode == "crash-one" and not first_worker:
     time.sleep(60)
-if mode in ("crash", "crash-one"):
+if mode == "crash-explained":
+    (mounts["/out"] / "failure.txt").write_text("a.html: Error: it broke\n    at capture (plugin)")
+if mode.startswith("crash"):
     sys.exit(3)
 vault = mounts["/vault"]
 with open(os.environ["FAKE_LOG"] + ".vault", "w") as seen:
@@ -80,6 +82,7 @@ def turn_report(turn):
     outcome["mermaid"] = []
     if bad and mode.startswith("diagram"):
         html += '<div class="mermaid">1</div><p><code>class="mermaid"</code><div class="x mermaid node-insert-event">2</div>'
+        html += '<p class="mermaid-x not-mermaid">'
         outcome["mermaid"] = ["A-->B\n", "é " + turn["round"] if mode == "diagram-unstable" else "é"]
         if mode == "diagram-lost":
             outcome["mermaid"].pop()
