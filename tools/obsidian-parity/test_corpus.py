@@ -1,7 +1,10 @@
 """python3 -m unittest discover tools/obsidian-parity"""
 
 import collections
+import contextlib
+import io
 import pathlib
+import shutil
 import sys
 import tempfile
 import unittest
@@ -44,6 +47,7 @@ b
 {FENCE}
 """
 KEY = b"k" * 32
+TREE = "ea4fc7978f7bb1af94539cdcc2f46ce84034738bc613172de440f5c97d549338"
 # Two features with 10 cases of 2 kinds each, and one with a single case.
 CASES = [f"s/{feature}/{kind}-{number}.md"
          for feature in ("a", "b") for kind in ("minimal", "unicode") for number in range(5)] + ["s/c/minimal-x.md"]
@@ -74,9 +78,19 @@ class Choice(unittest.TestCase):
     def test_leaves_a_case_of_every_kind(self):
         cases = ["s/a/minimal-x.md", "s/a/unicode-x.md", "s/a/unicode-y.md"]
         for key in range(20):
-            chosen = corpus.choose(cases, bytes([key]))
+            chosen = corpus.choose(cases, bytes([key]), smallest=2)
             self.assertEqual(len(chosen), 1)
             self.assertNotIn(cases[0], chosen)
+
+
+    def test_takes_none_of_a_few(self):
+        cases = [f"s/a/minimal-{number}.md" for number in range(5)]
+        self.assertEqual(corpus.choose(cases[:4], KEY), set())
+        self.assertEqual(len(corpus.choose(cases, KEY)), 1)
+
+
+class Interrupted(BaseException):
+    """Like a kill: nothing gets to clean up."""
 
 
 class HeldBack(unittest.TestCase):
@@ -126,6 +140,7 @@ class HeldBack(unittest.TestCase):
         self.stage(CASES)
         self.split()
         before = self.both()
+        self.assertTrue(self.check())
         self.stage(["s/a/minimal-0.md"], "y")
         with self.assertRaisesRegex(corpus.CorpusError, "another text"):
             self.split()
@@ -150,8 +165,10 @@ class HeldBack(unittest.TestCase):
         key.write_text("0" * 64)
         with self.assertRaisesRegex(corpus.CorpusError, "have changed"):
             self.held.open()
+        self.assertFalse(self.check())
         key.write_text(text)
         self.held.open()
+        self.assertTrue(self.check())
         gone = self.held.folder.rename(self.root.parent / "gone")
         with self.assertRaisesRegex(corpus.CorpusError, "are not at"):
             self.held.open()
@@ -160,16 +177,135 @@ class HeldBack(unittest.TestCase):
         with self.assertRaisesRegex(corpus.CorpusError, "is not"):
             self.held.open()
 
+    def check(self):
+        return corpus.check(self.held.folder, self.root)
+
+    def test_the_key_chooses_the_same_again_over_several_splits(self):
+        self.stage(CASES)
+        self.split()
+        self.stage([f"s/a/minimal-new-{number}.md" for number in range(10)])
+        self.split()
+        self.assertTrue(self.check())
+        # What is added without a split is part of no choice.
+        self.stage(["s/a/minimal-direct.md"])
+        (self.staging / "s/a/minimal-direct.md").rename(self.root / corpus.CORPUS / "s/a/minimal-direct.md")
+        self.assertTrue(self.check())
+
+    def test_notices_another_choice_even_if_it_is_sealed(self):
+        self.stage(CASES)
+        self.split()
+        hidden = sorted(self.both()[1])[0]
+        visible = next(case for case in sorted(self.both()[0]) if case.startswith("s/a/"))
+        for old, new in ((hidden, visible), (hidden, None), (None, visible)):
+            with self.subTest(old=bool(old), new=bool(new)), self.held.change() as changed:
+                if old:
+                    (changed / "vaults" / old).unlink()
+                if new:
+                    (changed / "vaults" / new).write_text("x")
+            self.assertFalse(self.check())
+            shutil.rmtree(self.held.folder)
+            self.held.previous.rename(self.held.folder)
+            self.held.seal_file.write_text(corpus.tree_sha256(self.held.folder))
+            self.assertTrue(self.check())
+
+    def test_the_command_says_ok_or_not_ok_and_nothing_else(self):
+        for is_ok, text in ((True, "OK\n"), (False, "not OK\n"), (corpus.CorpusError("secret"), "not OK\n")):
+            effect = {"side_effect": is_ok} if isinstance(is_ok, Exception) else {"return_value": is_ok}
+            out, err = io.StringIO(), io.StringIO()
+            with mock.patch.object(corpus, "check", **effect), mock.patch.object(sys, "argv", ["corpus.py", "check"]), \
+                    contextlib.redirect_stdout(out), contextlib.redirect_stderr(err), \
+                    self.assertRaises(SystemExit) as end:
+                corpus.main()
+            self.assertEqual((out.getvalue(), err.getvalue(), bool(end.exception.code)), (text, "", text != "OK\n"))
+
+    def test_survives_an_interruption_at_any_moment(self):
+        """Every step that changes the disk is once the last one."""
+        self.stage(CASES)
+        self.split()
+        before = self.both()
+        new = [f"s/a/minimal-new-{number}.md" for number in range(10)]
+        backup = self.root.parent / "backup"
+        for path in (self.root, self.held.folder):
+            shutil.copytree(path, backup / path.name)
+        steps = [(pathlib.Path, "rename"), (pathlib.Path, "replace"), (pathlib.Path, "write_text"),
+                 (pathlib.Path, "mkdir"), (shutil, "copyfile"), (shutil, "rmtree"), (shutil, "copytree")]
+        finished = False
+        last = 0
+        while not finished:
+            count = 0
+
+            def patched(real):
+                def step(*args, **kwargs):
+                    nonlocal count
+                    count += 1
+                    if count > last:
+                        raise Interrupted
+                    return real(*args, **kwargs)
+                return step
+
+            self.stage(new)
+            with contextlib.ExitStack() as patches:
+                for owner, name in steps:
+                    patches.enter_context(mock.patch.object(owner, name, patched(getattr(owner, name))))
+                try:
+                    self.split()
+                    finished = True
+                except Interrupted:
+                    pass
+            with self.subTest(step=last):
+                self.assertTrue(any(map(self.held.is_sealed, (self.held.folder, self.held.new))))
+                self.assertTrue(self.check())
+                self.stage(new)
+                self.split()
+                self.assertTrue(self.check())
+                visible, hidden = self.both()
+                self.assertFalse(visible & hidden)
+                self.assertEqual(visible | hidden, {*CASES, *new})
+                self.assertEqual(len(hidden), len(before[1]) + 2)
+                for old, now in zip(before, (visible, hidden)):
+                    self.assertLessEqual(old, now)
+            for path in (self.root, self.held.folder.parent, self.staging):
+                shutil.rmtree(path, ignore_errors=True)
+            shutil.copytree(backup / self.root.name, self.root)
+            shutil.copytree(backup / self.held.folder.name, self.held.folder)
+            last += 1
+        self.assertGreater(last, 20)
+
+    def test_a_checkout_that_is_behind_reads_the_version_before_and_changes_nothing(self):
+        self.stage(CASES)
+        self.split()
+        seal = self.held.seal_file.read_text()
+        self.stage([f"s/a/minimal-new-{number}.md" for number in range(5)])
+        self.split()
+        self.held.seal_file.write_text(seal)
+        self.assertTrue(self.check())
+        with self.assertRaisesRegex(corpus.CorpusError, "newer than this checkout"):
+            self.held.open()
+
+    def test_only_one_run_changes_it(self):
+        self.stage(CASES)
+        with self.held.lock(), self.assertRaisesRegex(corpus.CorpusError, "another run"):
+            self.split()
+
+    def test_the_hash_is_that_of_notesmith_parity(self):
+        """tests/held_back.rs has the same files and the same hash."""
+        folder = self.root.parent / "tree"
+        (folder / "a/.hidden").mkdir(parents=True)
+        for path in ("b", "a/\u00fc \U0001f600.md", ".DS_Store", "a/.hidden/x"):
+            (folder / path).write_text("x")
+        (folder / "b").chmod(0o755)
+        self.assertEqual(corpus.tree_sha256(folder), TREE)
+        (folder / "link").symlink_to("a")
+        with self.assertRaisesRegex(corpus.CorpusError, "no links"):
+            corpus.tree_sha256(folder)
+
     def capture(self, script):
         tool = self.root.parent / "capture.py"
         tool.write_text("#!/usr/bin/env python3\nimport pathlib, sys\n"
                         "vault, out = pathlib.Path(sys.argv[4]), pathlib.Path(sys.argv[6])\n" + script)
         tool.chmod(0o755)
-        with mock.patch.object(corpus, "CAPTURE", tool), mock.patch.object(
-                corpus, "tree_sha256", lambda folder: str(len(list(folder.rglob("*"))))):
-            self.held.seal()
+        with mock.patch.object(corpus, "CAPTURE", tool):
             corpus.capture(self.held)
-            self.held.open()
 
     def test_captures_all_and_accepts_that_some_are_rejected(self):
         self.stage(CASES)
@@ -179,7 +315,8 @@ class HeldBack(unittest.TestCase):
         with self.assertRaisesRegex(corpus.CorpusError, "a capture failed"):
             self.capture("sys.exit(1)\n")
         self.assertEqual((self.held.folder / "captures/s/capture.json").read_text(), "s")
-        self.assertEqual([path.name for path in self.held.folder.parent.iterdir()], ["held-back"])
+        self.assertTrue(self.check())
+        self.assertFalse(self.held.new.exists())
 
     def test_the_folder_can_be_moved(self):
         default = corpus.held_back_folder({"XDG_DATA_HOME": "/d"})
