@@ -101,8 +101,9 @@ well-known example of a Mermaid diagram in `tools/obsidian-capture/test_e2e.py`.
   not show in the HTML of the link. It shows where the same target is embedded, so `embed-sections`
   and `embed-blocks` ask for the same things as `link-headings`, `link-nested-headings` and
   `link-blocks`.
-- The captures of `embed-pdf` have all of the markup of Obsidian's PDF viewer. That is not meant to be
-  matched, only the container of the embed, with its `src`, `alt` and size.
+- The captures of `embed-pdf` have all of the markup of Obsidian's PDF viewer. The judge leaves out the
+  inside of the viewer and the height it writes on the embed, see section 6 of
+  [ADR 0026](../../../docs/adr/0026-obsidian-parity-gate.md).
 
 ## Interactions
 
