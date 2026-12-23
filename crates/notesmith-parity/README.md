@@ -85,20 +85,26 @@ classes such as `is-loaded`. They are in Obsidian's markup, and that is the targ
 
 - *Compared* is everything about this element: its name, all classes and attributes, its place in
   the page, and that the candidate puts nothing into it. `src` has the link as it is in the note
-  with all options, such as `#page=2`, `#height=300` or `&selection=`. `alt` has the alias, or the
-  link if there is none. A size such as `|400x300` is in `width` and `height`.
+  with all options, such as `#page=2`, `#height=300` or `&selection=`. `alt` has the alias. Without
+  one it is made from the link: `three.pdf`, but `three.pdf > page=2` for `![[three.pdf#page=2]]`
+  and `three.pdf#height=300` for `![[three.pdf#height=300|400x300]]`. A size such as `|400x300` is
+  in `width` and `height`.
 - *Not compared* are the toolbar, the sidebar and the pages, and `height: 724px;` at the end of
   `style`. The viewer sets it from the shape of the PDF's pages, the width it has, and the options.
   With `#height=300` it is 338, but then `src` says so. Anything else in `style` is compared.
+  If the file cannot be shown, the viewer sets a height only for `#height=`, so only this one, 38
+  more than in `src`, is left out.
 - Which page `#page=` shows can only be seen in `src`, and in `alt` if there is no alias. Obsidian
-  does not write into the page which file a link leads to, so a link to the wrong one of two files with the same name is found in
-  the metadata, not here.
+  does not write into the page which file a link leads to, so a link to the wrong one of two files
+  with the same name is found in the metadata, not here.
 - A file that is broken or has a password gets a viewer, too, and the same embed. A missing file
   does not: there Obsidian writes "could not be found", and that is compared in full.
 - HTML in a note is left alone, even if it has the same classes or is the copy of a whole viewer.
   Obsidian removes `autocorrect` from HTML in notes, and only a viewer that has it, in the search
-  field, is a real one. But Obsidian does make a real one for `<span class="internal-embed"
-  src="one.pdf">` in a note.
+  field, is a real one. If the HTML has a real viewer in it, only that one is emptied. Obsidian also
+  makes a real one for `<span class="internal-embed" src="one.pdf">` in a note. The
+  viewer's height then replaces one that the HTML has in `style`. At the end of `style` it is left
+  out as always. Before other properties it stays, and the page cannot match.
 
 **The order of frontmatter properties** is information, and is compared as a field of its
 own, `frontmatterOrder`. The right order is Obsidian's, which puts names that are whole
