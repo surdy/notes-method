@@ -1,0 +1,111 @@
+{
+ "cache": {
+  "links": [
+   {
+    "position": {
+     "start": {"line": 14, "col": 98, "offset": 368},
+     "end": {"line": 14, "col": 132, "offset": 402}
+    },
+    "link": "Benches/Radio corner.md",
+    "original": "[radio](Benches/Radio%20corner.md)",
+    "displayText": "radio"
+   },
+   {
+    "position": {
+     "start": {"line": 14, "col": 136, "offset": 406},
+     "end": {"line": 14, "col": 171, "offset": 441}
+    },
+    "link": "Benches/Sewing table.md",
+    "original": "[sewing](Benches/Sewing%20table.md)",
+    "displayText": "sewing"
+   }
+  ],
+  "headings": [
+   {
+    "position": {
+     "start": {"line": 2, "col": 0, "offset": 80},
+     "end": {"line": 2, "col": 22, "offset": 102}
+    },
+    "heading": "What will be asked",
+    "level": 3
+   },
+   {
+    "position": {
+     "start": {"line": 8, "col": 0, "offset": 202},
+     "end": {"line": 8, "col": 17, "offset": 219}
+    },
+    "heading": "What will not",
+    "level": 3
+   },
+   {
+    "position": {
+     "start": {"line": 12, "col": 0, "offset": 246},
+     "end": {"line": 12, "col": 22, "offset": 268}
+    },
+    "heading": "What happens to it",
+    "level": 3
+   }
+  ],
+  "sections": [
+   {
+    "type": "paragraph",
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 0, "col": 78, "offset": 78}
+    }
+   },
+   {
+    "type": "heading",
+    "position": {
+     "start": {"line": 2, "col": 0, "offset": 80},
+     "end": {"line": 2, "col": 22, "offset": 102}
+    }
+   },
+   {
+    "type": "blockquote",
+    "position": {
+     "start": {"line": 4, "col": 0, "offset": 104},
+     "end": {"line": 4, "col": 47, "offset": 151}
+    }
+   },
+   {
+    "type": "paragraph",
+    "position": {
+     "start": {"line": 6, "col": 0, "offset": 153},
+     "end": {"line": 6, "col": 47, "offset": 200}
+    }
+   },
+   {
+    "type": "heading",
+    "position": {
+     "start": {"line": 8, "col": 0, "offset": 202},
+     "end": {"line": 8, "col": 17, "offset": 219}
+    }
+   },
+   {
+    "type": "paragraph",
+    "position": {
+     "start": {"line": 10, "col": 0, "offset": 221},
+     "end": {"line": 10, "col": 23, "offset": 244}
+    }
+   },
+   {
+    "type": "heading",
+    "position": {
+     "start": {"line": 12, "col": 0, "offset": 246},
+     "end": {"line": 12, "col": 22, "offset": 268}
+    }
+   },
+   {
+    "type": "paragraph",
+    "position": {
+     "start": {"line": 14, "col": 0, "offset": 270},
+     "end": {"line": 14, "col": 194, "offset": 464}
+    }
+   }
+  ],
+  "v": 2
+ },
+ "resolvedLinks": {"Benches/Radio corner.md": 1, "Benches/Sewing table.md": 1},
+ "unresolvedLinks": {}
+}

@@ -2,15 +2,31 @@
 source: crates/notesmith-html/tests/ofm_snapshots.rs
 expression: html
 ---
-<p>Two percent signs, <code>%%</code>, begin and end a comment. A reader does not get to see it.</p>
-<pre><code class="language-md">The crew list is final. %%Ask Mara about her knee%% The boat leaves at six.
+<p>The table lamp from ticket 41 is ready.  It can be collected on Thursday.</p>
+<ul>
+<li>New plug fitted</li>
+<li>Cable shortened by a hand's width</li>
+</ul>
+<table>
+<thead>
+<tr>
+<th>Part</th>
+<th>Price</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Plug</td>
+<td>free</td>
+</tr>
+</tbody>
+</table>
+<p>A remark <!-- like this one, in HTML --> also stays out of sight.</p>
+<!--
+So does a longer one.
 
-Bring water and a hat.
-%%
-Order cake,
-but tell no one
-%%
+It may have a gap in it.
+-->
+<p>In code, the marks are only characters: <code>50%% off</code> and</p>
+<pre><code class="language-md">Ready on Thursday. %%do not promise a time%%
 </code></pre>
-<p>The crew list is final.  The boat leaves at six.</p>
-<p>Bring water and a hat.</p>
-<div class="callout callout-note" data-callout="note"><div class="callout-title">Note</div><div class="callout-body">Whoever opens the file in an editor still finds every comment.</div></div>

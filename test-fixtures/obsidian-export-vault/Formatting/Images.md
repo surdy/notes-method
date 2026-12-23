@@ -1,15 +1,22 @@
-```md
-![Boathouse](https://example.com/pictures/boathouse.png)
-```
+### Photo log
 
-![Boathouse](https://example.com/pictures/boathouse.png)
+Before: ![A toaster with its lid off](https://example.com/photos/toaster-open.jpg)
 
-#### Smaller
+After, with a caption for the mouse:
 
-A number after a bar sets the width in pixels:
+![The same toaster, closed](https://example.com/photos/toaster-closed.jpg "Ticket 52")
 
-```md
-![Boathouse|200](https://example.com/pictures/boathouse.png)
-```
+### Sizes
 
-![Boathouse|200](https://example.com/pictures/boathouse.png)
+| Size | Picture |
+| ---- | ------- |
+| 120 wide | ![Spring\|120](https://example.com/photos/spring.png) |
+| 90 by 60 | ![Lever\|90x60](https://example.com/photos/lever.png) |
+
+![Crumb tray|240](https://example.com/photos/tray.png)
+
+### As a button
+
+[![Open the full album](https://example.com/photos/album-small.png)](https://example.com/album)
+
+![](https://example.com/photos/no-words.png)

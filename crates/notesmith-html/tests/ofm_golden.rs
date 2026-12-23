@@ -120,8 +120,8 @@ fn golden_highlighting_uses_mark() {
         );
         assert!(ns.contains("<mark>"), "Notesmith should contain <mark>");
         // Both should highlight the same text
-        assert!(obs.contains(r#"<mark data-highlight="">half past nine</mark>"#));
-        assert!(ns.contains("<mark>half past nine</mark>"));
+        assert!(obs.contains(r#"<mark data-highlight="">mark the day it is due</mark>"#));
+        assert!(ns.contains("<mark>mark the day it is due</mark>"));
     });
 }
 
@@ -143,7 +143,7 @@ fn golden_callout_structure() {
         // Both should render the callout title text
         assert!(obs.contains("Info"), "Obsidian title missing");
         assert!(
-            ns.contains("Info") || ns.contains("The key hangs behind the clock"),
+            ns.contains("Info") || ns.contains("The fuse box is under the stairs"),
             "Notesmith callout content missing"
         );
     });
@@ -328,11 +328,11 @@ fn golden_comments_stripped() {
         let ns_no_pre = pre_re.replace_all(ns, "");
 
         assert!(
-            !obs_no_pre.contains("Ask Mara about her knee"),
+            !obs_no_pre.contains("The owner sounded annoyed"),
             "Obsidian should strip inline comments (outside code blocks)"
         );
         assert!(
-            !ns_no_pre.contains("Ask Mara about her knee"),
+            !ns_no_pre.contains("The owner sounded annoyed"),
             "Notesmith should strip inline comments (outside code blocks)"
         );
     });

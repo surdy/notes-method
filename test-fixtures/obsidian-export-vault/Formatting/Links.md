@@ -1,48 +1,14 @@
-#### To the web
+Suppliers, with notes on how good they are.
 
-An address works alone, or with a text in front of it.
+- [Belts and bands](https://example.com/belts) are quick.
+- [Valves][valves] take a month, [Bakelite knobs] longer.
+- <https://example.com/fuses?size=5x20&type=slow> has all fuses.
+- For the rest try https://example.com/surplus, though the search is poor.
+- [Returns](mailto:returns@example.com "Within two weeks") go by mail.
 
-```md
-http://example.com - no brackets
-[Tide table](http://example.com)
-```
+***[Out of business](https://example.com/closed)***
 
-http://example.com - no brackets
-[Tide table](http://example.com)
+A path with blanks: [price list, spring](<https://example.com/price list.pdf>). The same, encoded: [price list, autumn](https://example.com/price%20list%202.pdf#page=3)
 
-#### To the app
-
-An `obsidian:` address opens a note from outside. It can hold a path, in which some characters have to be encoded:
-
-```md
-[Open the log](obsidian://open?path=C:%2Fclub%2Flog%2Fmarch.md)
-```
-
-[Open the log](obsidian://open?path=C:%2Fclub%2Flog%2Fmarch.md)
-
-or the names of a vault and a file:
-
-```md
-[Open the log](obsidian://open?vault=RowingClub&file=March.md)
-```
-
-[Open the log](obsidian://open?vault=RowingClub&file=March.md)
-
-#### With spaces
-
-A space ends the address, unless it is written as `%20`. The second of these is no link:
-
-```md
-[All formats](Format%20your%20notes)
-```
-
-[All formats](Format%20your%20notes)
-[All formats](Format your notes.md)
-
-Pointed brackets, `<>`, work as well:
-
-```md
-[Format your notes](<Format your notes>)
-```
-
-[Format your notes](<Format your notes>)
+[valves]: https://example.com/valves
+[Bakelite knobs]: https://example.com/knobs "All colours"

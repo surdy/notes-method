@@ -1,181 +1,106 @@
 {
  "cache": {
-  "links": [
+  "referenceLinks": [
    {
     "position": {
-     "start": {"line": 38, "col": 0, "offset": 821},
-     "end": {"line": 38, "col": 36, "offset": 857}
+     "start": {"line": 12, "col": 0, "offset": 596},
+     "end": {"line": 12, "col": 36, "offset": 632}
     },
-    "link": "Format your notes",
-    "original": "[All formats](Format%20your%20notes)",
-    "displayText": "All formats"
+    "id": "valves",
+    "link": "https://example.com/valves"
    },
    {
     "position": {
-     "start": {"line": 47, "col": 0, "offset": 986},
-     "end": {"line": 47, "col": 40, "offset": 1026}
+     "start": {"line": 13, "col": 0, "offset": 633},
+     "end": {"line": 13, "col": 57, "offset": 690}
     },
-    "link": "Format your notes",
-    "original": "[Format your notes](<Format your notes>)",
-    "displayText": "Format your notes"
-   }
-  ],
-  "headings": [
-   {
-    "position": {
-     "start": {"line": 0, "col": 0, "offset": 0},
-     "end": {"line": 0, "col": 15, "offset": 15}
-    },
-    "heading": "To the web",
-    "level": 4
-   },
-   {
-    "position": {
-     "start": {"line": 12, "col": 0, "offset": 217},
-     "end": {"line": 12, "col": 15, "offset": 232}
-    },
-    "heading": "To the app",
-    "level": 4
-   },
-   {
-    "position": {
-     "start": {"line": 30, "col": 0, "offset": 665},
-     "end": {"line": 30, "col": 16, "offset": 681}
-    },
-    "heading": "With spaces",
-    "level": 4
+    "id": "Bakelite knobs",
+    "link": "https://example.com/knobs"
    }
   ],
   "sections": [
    {
-    "type": "heading",
+    "type": "paragraph",
     "position": {
      "start": {"line": 0, "col": 0, "offset": 0},
-     "end": {"line": 0, "col": 15, "offset": 15}
+     "end": {"line": 0, "col": 43, "offset": 43}
+    }
+   },
+   {
+    "type": "list",
+    "position": {
+     "start": {"line": 2, "col": 0, "offset": 45},
+     "end": {"line": 6, "col": 70, "offset": 371}
     }
    },
    {
     "type": "paragraph",
     "position": {
-     "start": {"line": 2, "col": 0, "offset": 17},
-     "end": {"line": 2, "col": 54, "offset": 71}
-    }
-   },
-   {
-    "type": "code",
-    "position": {
-     "start": {"line": 4, "col": 0, "offset": 73},
-     "end": {"line": 7, "col": 3, "offset": 148}
+     "start": {"line": 8, "col": 0, "offset": 373},
+     "end": {"line": 8, "col": 51, "offset": 424}
     }
    },
    {
     "type": "paragraph",
     "position": {
-     "start": {"line": 9, "col": 0, "offset": 150},
-     "end": {"line": 10, "col": 32, "offset": 215}
+     "start": {"line": 10, "col": 0, "offset": 426},
+     "end": {"line": 10, "col": 168, "offset": 594}
     }
    },
    {
-    "type": "heading",
+    "type": "definition",
     "position": {
-     "start": {"line": 12, "col": 0, "offset": 217},
-     "end": {"line": 12, "col": 15, "offset": 232}
+     "start": {"line": 12, "col": 0, "offset": 596},
+     "end": {"line": 12, "col": 36, "offset": 632}
     }
    },
    {
-    "type": "paragraph",
+    "type": "definition",
     "position": {
-     "start": {"line": 14, "col": 0, "offset": 234},
-     "end": {"line": 14, "col": 114, "offset": 348}
+     "start": {"line": 13, "col": 0, "offset": 633},
+     "end": {"line": 13, "col": 57, "offset": 690}
     }
+   }
+  ],
+  "listItems": [
+   {
+    "position": {
+     "start": {"line": 2, "col": 0, "offset": 45},
+     "end": {"line": 2, "col": 57, "offset": 102}
+    },
+    "parent": -2
    },
    {
-    "type": "code",
     "position": {
-     "start": {"line": 16, "col": 0, "offset": 350},
-     "end": {"line": 18, "col": 3, "offset": 423}
-    }
+     "start": {"line": 3, "col": 0, "offset": 103},
+     "end": {"line": 3, "col": 57, "offset": 160}
+    },
+    "parent": -2
    },
    {
-    "type": "paragraph",
     "position": {
-     "start": {"line": 20, "col": 0, "offset": 425},
-     "end": {"line": 20, "col": 63, "offset": 488}
-    }
+     "start": {"line": 4, "col": 0, "offset": 161},
+     "end": {"line": 4, "col": 64, "offset": 225}
+    },
+    "parent": -2
    },
    {
-    "type": "paragraph",
     "position": {
-     "start": {"line": 22, "col": 0, "offset": 490},
-     "end": {"line": 22, "col": 35, "offset": 525}
-    }
+     "start": {"line": 5, "col": 0, "offset": 226},
+     "end": {"line": 5, "col": 74, "offset": 300}
+    },
+    "parent": -2
    },
    {
-    "type": "code",
     "position": {
-     "start": {"line": 24, "col": 0, "offset": 527},
-     "end": {"line": 26, "col": 3, "offset": 599}
-    }
-   },
-   {
-    "type": "paragraph",
-    "position": {
-     "start": {"line": 28, "col": 0, "offset": 601},
-     "end": {"line": 28, "col": 62, "offset": 663}
-    }
-   },
-   {
-    "type": "heading",
-    "position": {
-     "start": {"line": 30, "col": 0, "offset": 665},
-     "end": {"line": 30, "col": 16, "offset": 681}
-    }
-   },
-   {
-    "type": "paragraph",
-    "position": {
-     "start": {"line": 32, "col": 0, "offset": 683},
-     "end": {"line": 32, "col": 88, "offset": 771}
-    }
-   },
-   {
-    "type": "code",
-    "position": {
-     "start": {"line": 34, "col": 0, "offset": 773},
-     "end": {"line": 36, "col": 3, "offset": 819}
-    }
-   },
-   {
-    "type": "paragraph",
-    "position": {
-     "start": {"line": 38, "col": 0, "offset": 821},
-     "end": {"line": 39, "col": 35, "offset": 893}
-    }
-   },
-   {
-    "type": "paragraph",
-    "position": {
-     "start": {"line": 41, "col": 0, "offset": 895},
-     "end": {"line": 41, "col": 37, "offset": 932}
-    }
-   },
-   {
-    "type": "code",
-    "position": {
-     "start": {"line": 43, "col": 0, "offset": 934},
-     "end": {"line": 45, "col": 3, "offset": 984}
-    }
-   },
-   {
-    "type": "paragraph",
-    "position": {
-     "start": {"line": 47, "col": 0, "offset": 986},
-     "end": {"line": 47, "col": 40, "offset": 1026}
-    }
+     "start": {"line": 6, "col": 0, "offset": 301},
+     "end": {"line": 6, "col": 70, "offset": 371}
+    },
+    "parent": -2
    }
   ],
   "v": 2
  },
- "resolvedLinks": {"Formatting/Format your notes.md": 2},
+ "resolvedLinks": {},
  "unresolvedLinks": {}
 }

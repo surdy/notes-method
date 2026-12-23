@@ -2,6 +2,13 @@
 source: crates/notesmith-html/tests/ofm_snapshots.rs
 expression: html
 ---
-<pre><code class="language-md">The start is at ==half past nine==, not at ten.
-</code></pre>
-<p>The start is at <mark>half past nine</mark>, not at ten.</p>
+<p>Tickets are read from across the room, so <mark>mark the day it is due</mark> and little else.</p>
+<ul>
+<li><mark><strong>Thursday</strong></mark>, or</li>
+<li><strong>no later than <mark>Friday noon</mark></strong>, or</li>
+<li>==<em>when the part arrives</em>, see <a class="wikilink" data-target="Table">Table</a>==</li>
+</ul>
+<p>A single = sign does nothing, and neither does <code>==this==</code>.</p>
+<blockquote>
+<p>Quotes can have <mark>their bright spots</mark> as well.</p>
+</blockquote>

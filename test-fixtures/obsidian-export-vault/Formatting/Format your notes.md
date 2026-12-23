@@ -1,45 +1,44 @@
-This page collects the notes of this folder. 
+All bench sheets in one place, for whoever has to print them.
 
-Each one shows a single kind of formatting:
-
-![[Blockquote]]
-
-![[Callout]]
-
-![[Code block]]
-
-![[Comment]]
-
-![[Diagram]]
-
-![[Embeds]]
+# Words
 
 ![[Emphasis]]
+![[Strikethrough]]
+![[Highlighting]]
+![[Inline code]]
 
-![[Footnote]]
+# Parts of a page
 
 ![[Heading]]
 
-![[Highlighting]]
-
 ![[Horizontal divider]]
 
-![[Images]]
+![[Lists]]
 
-![[Inline code]]
+![[Task]]
+
+![[Table]]
+
+# Set apart from the text
+
+- quoted: ![[Blockquote]]
+- on a sign: ![[Callout]]
+- typed: ![[Code block]]
+- drawn: ![[Diagram]]
+- calculated: ![[Math]]
+
+# Pointing elsewhere
 
 ![[Internal link]]
 
 ![[Links]]
 
-![[Lists]]
+![[Images]]
 
-![[Math]]
+![[Embeds]]
 
-![[Strikethrough]]
+# For later
 
-![[Table]]
+![[Footnote]]
 
-![[Task]]
-
-
+![[Comment]]

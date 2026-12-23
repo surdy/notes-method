@@ -2,16 +2,16 @@
 source: crates/notesmith-html/tests/ofm_snapshots.rs
 expression: html
 ---
-<pre><code class="language-md"># Season
-## Spring
-### March 
-#### First week
-##### Monday
-###### Before breakfast
-</code></pre>
-<h1>Season</h1>
-<h2>Spring</h2>
-<h3>March</h3>
-<h4>First week</h4>
-<h5>Monday</h5>
-<h6>Before breakfast</h6>
+<h2>Bench manual</h2>
+<p>The title above is on the second level. A sheet may begin anywhere and skip what it likes.</p>
+<h5>Screws</h5>
+<h6>Lost screws</h6>
+<p>Sweep with the magnet first.</p>
+<h1>Bicycles</h1>
+<h3>Brakes <code>front</code> and <em>rear</em></h3>
+<h4>Pads</h4>
+<h1>Tyres</h1>
+<p>Underlined with equals signs, this is a top level again.</p>
+<h2>Tubes</h2>
+<p>And with hyphens, the second.</p>
+<p>#nothing-here is a tag, because there is no blank after the sign. # This is neither.</p>

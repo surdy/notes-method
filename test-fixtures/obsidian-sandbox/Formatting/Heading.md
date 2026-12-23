@@ -1,15 +1,27 @@
-```md
-# Season
-## Spring
-### March 
-#### First week
-##### Monday
-###### Before breakfast
-```
+## Bench manual
 
-# Season
-## Spring
-### March 
-#### First week
-##### Monday
-###### Before breakfast
+The title above is on the second level. A sheet may begin anywhere and skip what it likes.
+
+##### Screws
+
+###### Lost screws
+
+Sweep with the magnet first.
+
+# Bicycles
+
+### Brakes `front` and *rear* ###
+
+#### Pads
+
+Tyres
+=====
+
+Underlined with equals signs, this is a top level again.
+
+Tubes
+-----
+
+And with hyphens, the second.
+
+#nothing-here is a tag, because there is no blank after the sign. \# This is neither.
