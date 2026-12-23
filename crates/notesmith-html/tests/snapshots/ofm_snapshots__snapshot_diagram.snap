@@ -2,41 +2,47 @@
 source: crates/notesmith-html/tests/ofm_snapshots.rs
 expression: html
 ---
-<p>Obsidian uses <a href="https://mermaid-js.github.io/">Mermaid</a> to render diagrams and charts. Mermaid also provides <a href="https://mermaid-js.github.io/mermaid-live-editor">a helpful live editor</a>.</p>
-<pre><code>```mermaid
-sequenceDiagram
-    Alice->>+John: Hello John, how are you?
-    Alice->>+John: John, can you hear me?
-    John-->>-Alice: Hi Alice, I can hear you!
-    John-->>-Alice: I feel great!
-```</code></pre>
-<pre><code class="language-mermaid">sequenceDiagram
-    Alice-&gt;&gt;+John: Hello John, how are you?
-    Alice-&gt;&gt;+John: John, can you hear me?
-    John--&gt;&gt;-Alice: Hi Alice, I can hear you!
-    John--&gt;&gt;-Alice: I feel great!
+<h1>Where a ticket goes</h1>
+<p>What came in last month, by bench:</p>
+<pre><code class="language-mermaid">pie title Tickets in November
+    &quot;Radio&quot; : 17
+    &quot;Bicycle&quot; : 23
+    &quot;Sewing&quot; : 9
 </code></pre>
-<p>Obsidian supports linking to notes in Mermaid:</p>
-<pre><code>```mermaid
-graph TD
-
-Biology --> Chemistry
-
-class Biology,Chemistry internal-link;
-```</code></pre>
-<p>An easier way to do it is the following: ^376b9d</p>
-<pre><code>```mermaid
-graph TD
-
-A[Biology]
-B[Chemistry]
-
-A --> B
-
-class A,B,C,D,E,F,G,H,I,J,K,L,M,N,O,P,Q,R,S,T,U,V,W,X,Y,Z internal-link;
-```</code></pre>
-<p>This way, all the note names (at least until <code>Z[note name]</code>) are all automatically assigned the class <code>internal-link</code> when you use this snippet.</p>
-<p>If you use special characters in your note names, you need to put the note name in double quotes.<br />
-<code>&quot;⨳ special character&quot;</code><br />
-It looks like this if you follow the <a class="wikilink" data-target="Format your notes#^376b9d">second option</a>:<br />
-<code>A[&quot;⨳ special character&quot;]</code></p>
+<h2>From door to shelf</h2>
+<pre><code class="language-mermaid">flowchart LR
+    door([Front door]) --&gt; look{Can we open it?}
+    look --&gt;|yes| bench[Bench]
+    look --&gt;|no| advice[Advice only]
+    subgraph workshop [In the workshop]
+        bench --&gt; test[/Safety test/]
+        test -. failed .-&gt; bench
+    end
+    test ==&gt; shelf[(Shelf)]
+</code></pre>
+<h2>Asking for a part</h2>
+<p>The person at the bench waits while the storekeeper looks:</p>
+<pre><code class="language-mermaid">sequenceDiagram
+    participant B as Bench
+    participant S as Store
+    participant W as Wholesaler
+    B-&gt;&gt;S: Belt, 60 mm?
+    activate S
+    S-&gt;&gt;S: search drawer 7
+    alt in the drawer
+        S--&gt;&gt;B: here you are
+    else none left
+        S-)W: order five
+        W--)S: Tuesday
+        S--&gt;&gt;B: come back on Tuesday
+    end
+    deactivate S
+    Note over B,S: The ticket stays open
+</code></pre>
+<h2>States of a ticket</h2>
+<pre><code class="language-mermaid">stateDiagram-v2
+    [*] --&gt; Waiting
+    Waiting --&gt; Open: picked up
+    Open --&gt; Waiting: part missing
+    Open --&gt; [*]: mended
+</code></pre>

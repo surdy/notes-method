@@ -1,6 +1,7 @@
 // Installed only by test_e2e.py. A ```misbehave block behaves as its first line says,
 // so the tests can tell whether the capture waits for, or refuses, what it should.
 const obsidian = require("obsidian");
+const fs = require("fs");
 
 // The time each case takes is just inside what the capture promises to wait for.
 const CASES = {
@@ -16,7 +17,21 @@ const CASES = {
     Object.defineProperty(el.createEl("img"), "complete", { get: () => complete });
     finishAfter(900, el, () => (complete = true));
   },
+  video: (el) => {
+    let loaded = false;
+    Object.defineProperties(el.createEl("video"), {
+      networkState: { get: () => (loaded ? HTMLMediaElement.NETWORK_IDLE : HTMLMediaElement.NETWORK_LOADING) },
+      readyState: { get: () => (loaded ? HTMLMediaElement.HAVE_METADATA : HTMLMediaElement.HAVE_NOTHING) },
+    });
+    finishAfter(900, el, () => (loaded = true));
+  },
+  search: (el) => loading(el, "search-result-container"),
+  cards: (el) => loading(el, "bases-cards-container"),
   pdf: (el) => finishAfter(900, el.createDiv({ cls: "pdf-embed" })),
+  page: (el) => {
+    const page = el.createDiv({ cls: "pdf-embed" }).createDiv({ cls: "page loadingIcon" });
+    finishAfter(1900, el, () => page.removeClass("loadingIcon"));
+  },
   embed: (el) => {
     const embed = el.createDiv({ cls: "internal-embed" });
     finishAfter(900, el, () => embed.addClass("is-loaded"));
@@ -51,6 +66,31 @@ function replaceUnseen(element) {
   }
 }
 
+function loading(el, name) {
+  const results = el.createDiv({ cls: `${name} is-loading node-insert-event` });
+  finishAfter(900, el, () => results.removeClass("is-loading"));
+}
+
+// Obsidian reads a PDF with a request of this kind.
+function delayPdfFiles(ms) {
+  const { open, send } = XMLHttpRequest.prototype;
+  XMLHttpRequest.prototype.open = function (method, url, ...rest) {
+    this.isPdf = /\.pdf(\?|$)/.test(url);
+    return open.call(this, method, url, ...rest);
+  };
+  XMLHttpRequest.prototype.send = function (body) {
+    setTimeout(() => send.call(this, body), this.isPdf ? ms : 0);
+  };
+}
+
+// pdf.js draws with a worker, which it asks for one thing after the other.
+function delayPdfWorker(action, ms) {
+  const { postMessage } = Worker.prototype;
+  Worker.prototype.postMessage = function (message, ...rest) {
+    setTimeout(() => postMessage.call(this, message, ...rest), message?.action === action ? ms : 0);
+  };
+}
+
 function finishAfter(ms, el, also) {
   const status = el.createSpan({ text: "unfinished" });
   setTimeout(() => {
@@ -62,8 +102,19 @@ function finishAfter(ms, el, also) {
 module.exports = class Misbehave extends obsidian.Plugin {
   onload() {
     this.pretendToIndexLate();
+    this.delayPdfs();
     this.registerMarkdownPostProcessor(replaceUnseen, -1000);
     this.registerMarkdownCodeBlockProcessor("misbehave", (source, el) => CASES[source.trim()](el));
+  }
+
+  // In a vault with slow-file.md, delay one step of showing a PDF, which one depends on the
+  // note. Longer than the capture waits for what shows no sign of being unfinished.
+  delayPdfs() {
+    if (!this.app.vault.getFileByPath("slow-file.md")) return;
+    const { document } = JSON.parse(fs.readFileSync("/out/turn.json", "utf8"));
+    if (document === "slow-pages.md") delayPdfWorker("GetPage", 2500);
+    else if (document === "slow-text.md") delayPdfWorker("GetTextContent", 2500);
+    else delayPdfFiles(2500);
   }
 
   // In a vault with unindexed.md, the links of that note go missing for 5 s and nothing

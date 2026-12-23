@@ -1,5 +1,7 @@
-```md
-Any word wrapped with two tildes (like ~~this~~) will appear crossed out.
-```
+Open ~~Tuesday~~ Wednesday, from ~~*six*~~ **seven** o'clock.
 
-Any word wrapped with two tildes (like ~~this~~) will appear crossed out.
+1. ~~Order belts~~ done
+2. Order ~~two~~ ~~three~~ four fuses
+3. ~~Call the owner of [[Images|the toaster]]~~
+
+One tilde is another matter: ~10 minutes. In code, `~~nothing~~` happens.

@@ -2,6 +2,10 @@
 source: crates/notesmith-html/tests/ofm_snapshots.rs
 expression: html
 ---
-<pre><code class="language-md">Any word wrapped with two tildes (like ~~this~~) will appear crossed out.
-</code></pre>
-<p>Any word wrapped with two tildes (like <del>this</del>) will appear crossed out.</p>
+<p>Open <del>Tuesday</del> Wednesday, from <del><em>six</em></del> <strong>seven</strong> o'clock.</p>
+<ol>
+<li><del>Order belts</del> done</li>
+<li>Order <del>two</del> <del>three</del> four fuses</li>
+<li><del>Call the owner of <a class="wikilink" data-target="Images">the toaster</a></del></li>
+</ol>
+<p>One tilde is another matter: ~10 minutes. In code, <code>~~nothing~~</code> happens.</p>

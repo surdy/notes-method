@@ -1,31 +1,18 @@
-```md
-Here's a simple footnote,[^1] and here's a longer one.[^bignote]
+# Notes on a gramophone
 
-[^1]: meaningful!
+The spring was dry[^grease] and the governor was bent.[^2] It played again after an hour, a little fast.^[By two turns in a minute, measured with a *strobe card*.]
 
-[^bignote]: Here's one with multiple paragraphs and code.
+The needle was new.[^needle] Never reuse one,[^needle] however good it looks.
 
-    Indent paragraphs to include them in the footnote.
+- [x] spring
+- [ ] lid hinge[^hinge]
 
-    `{ my code }`
+[^2]: Straightened by hand.
+[^needle]: Steel needles wear down on the first side.
+[^hinge]: Two kinds were in use:
 
-    Add as many paragraphs as you like.
-```
+    1. a brass one with three holes
+    2. a steel one with two
 
-Here's a simple footnote,[^1] and here's a longer one.[^bignote]
-
-[^1]: meaningful!
-
-[^bignote]: Here's one with multiple paragraphs and code.
-
-    Indent paragraphs to include them in the footnote.
-
-    `{ my code }`
-
-    Add as many paragraphs as you like.
-	
-```md
-You can also use inline footnotes. ^[notice that the carat goes outside of the brackets on this one.]
-```
-
-You can also use inline footnotes. ^[notice that the carat goes outside of the brackets on this one.]
+    Ours has neither.
+[^grease]: Graphite grease, from the [[Links|supplier]] in the list.

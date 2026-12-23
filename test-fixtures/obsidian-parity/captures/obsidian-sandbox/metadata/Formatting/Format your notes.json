@@ -3,35 +3,8 @@
   "embeds": [
    {
     "position": {
-     "start": {"line": 4, "col": 0, "offset": 108},
-     "end": {"line": 4, "col": 18, "offset": 126}
-    },
-    "link": "Internal link",
-    "original": "![[Internal link]]",
-    "displayText": "Internal link"
-   },
-   {
-    "position": {
-     "start": {"line": 6, "col": 0, "offset": 128},
-     "end": {"line": 6, "col": 11, "offset": 139}
-    },
-    "link": "Embeds",
-    "original": "![[Embeds]]",
-    "displayText": "Embeds"
-   },
-   {
-    "position": {
-     "start": {"line": 8, "col": 0, "offset": 141},
-     "end": {"line": 8, "col": 12, "offset": 153}
-    },
-    "link": "Heading",
-    "original": "![[Heading]]",
-    "displayText": "Heading"
-   },
-   {
-    "position": {
-     "start": {"line": 10, "col": 0, "offset": 155},
-     "end": {"line": 10, "col": 13, "offset": 168}
+     "start": {"line": 4, "col": 0, "offset": 72},
+     "end": {"line": 4, "col": 13, "offset": 85}
     },
     "link": "Emphasis",
     "original": "![[Emphasis]]",
@@ -39,80 +12,8 @@
    },
    {
     "position": {
-     "start": {"line": 12, "col": 0, "offset": 170},
-     "end": {"line": 12, "col": 10, "offset": 180}
-    },
-    "link": "Lists",
-    "original": "![[Lists]]",
-    "displayText": "Lists"
-   },
-   {
-    "position": {
-     "start": {"line": 14, "col": 0, "offset": 182},
-     "end": {"line": 14, "col": 11, "offset": 193}
-    },
-    "link": "Images",
-    "original": "![[Images]]",
-    "displayText": "Images"
-   },
-   {
-    "position": {
-     "start": {"line": 16, "col": 0, "offset": 195},
-     "end": {"line": 16, "col": 10, "offset": 205}
-    },
-    "link": "Links",
-    "original": "![[Links]]",
-    "displayText": "Links"
-   },
-   {
-    "position": {
-     "start": {"line": 18, "col": 0, "offset": 207},
-     "end": {"line": 18, "col": 15, "offset": 222}
-    },
-    "link": "Blockquote",
-    "original": "![[Blockquote]]",
-    "displayText": "Blockquote"
-   },
-   {
-    "position": {
-     "start": {"line": 20, "col": 0, "offset": 224},
-     "end": {"line": 20, "col": 16, "offset": 240}
-    },
-    "link": "Inline code",
-    "original": "![[Inline code]]",
-    "displayText": "Inline code"
-   },
-   {
-    "position": {
-     "start": {"line": 22, "col": 0, "offset": 242},
-     "end": {"line": 22, "col": 15, "offset": 257}
-    },
-    "link": "Code block",
-    "original": "![[Code block]]",
-    "displayText": "Code block"
-   },
-   {
-    "position": {
-     "start": {"line": 24, "col": 0, "offset": 259},
-     "end": {"line": 24, "col": 9, "offset": 268}
-    },
-    "link": "Task",
-    "original": "![[Task]]",
-    "displayText": "Task"
-   },
-   {
-    "position": {
-     "start": {"line": 26, "col": 0, "offset": 270},
-     "end": {"line": 26, "col": 10, "offset": 280}
-    },
-    "link": "Table",
-    "original": "![[Table]]",
-    "displayText": "Table"
-   },
-   {
-    "position": {
-     "start": {"line": 28, "col": 0, "offset": 282},
-     "end": {"line": 28, "col": 18, "offset": 300}
+     "start": {"line": 5, "col": 0, "offset": 86},
+     "end": {"line": 5, "col": 18, "offset": 104}
     },
     "link": "Strikethrough",
     "original": "![[Strikethrough]]",
@@ -120,8 +21,8 @@
    },
    {
     "position": {
-     "start": {"line": 30, "col": 0, "offset": 302},
-     "end": {"line": 30, "col": 17, "offset": 319}
+     "start": {"line": 6, "col": 0, "offset": 105},
+     "end": {"line": 6, "col": 17, "offset": 122}
     },
     "link": "Highlighting",
     "original": "![[Highlighting]]",
@@ -129,8 +30,26 @@
    },
    {
     "position": {
-     "start": {"line": 32, "col": 0, "offset": 321},
-     "end": {"line": 32, "col": 23, "offset": 344}
+     "start": {"line": 7, "col": 0, "offset": 123},
+     "end": {"line": 7, "col": 16, "offset": 139}
+    },
+    "link": "Inline code",
+    "original": "![[Inline code]]",
+    "displayText": "Inline code"
+   },
+   {
+    "position": {
+     "start": {"line": 11, "col": 0, "offset": 160},
+     "end": {"line": 11, "col": 12, "offset": 172}
+    },
+    "link": "Heading",
+    "original": "![[Heading]]",
+    "displayText": "Heading"
+   },
+   {
+    "position": {
+     "start": {"line": 13, "col": 0, "offset": 174},
+     "end": {"line": 13, "col": 23, "offset": 197}
     },
     "link": "Horizontal divider",
     "original": "![[Horizontal divider]]",
@@ -138,35 +57,44 @@
    },
    {
     "position": {
-     "start": {"line": 34, "col": 0, "offset": 346},
-     "end": {"line": 34, "col": 13, "offset": 359}
+     "start": {"line": 15, "col": 0, "offset": 199},
+     "end": {"line": 15, "col": 10, "offset": 209}
     },
-    "link": "Footnote",
-    "original": "![[Footnote]]",
-    "displayText": "Footnote"
+    "link": "Lists",
+    "original": "![[Lists]]",
+    "displayText": "Lists"
    },
    {
     "position": {
-     "start": {"line": 36, "col": 0, "offset": 361},
-     "end": {"line": 36, "col": 9, "offset": 370}
+     "start": {"line": 17, "col": 0, "offset": 211},
+     "end": {"line": 17, "col": 9, "offset": 220}
     },
-    "link": "Math",
-    "original": "![[Math]]",
-    "displayText": "Math"
+    "link": "Task",
+    "original": "![[Task]]",
+    "displayText": "Task"
    },
    {
     "position": {
-     "start": {"line": 38, "col": 0, "offset": 372},
-     "end": {"line": 38, "col": 12, "offset": 384}
+     "start": {"line": 19, "col": 0, "offset": 222},
+     "end": {"line": 19, "col": 10, "offset": 232}
     },
-    "link": "Comment",
-    "original": "![[Comment]]",
-    "displayText": "Comment"
+    "link": "Table",
+    "original": "![[Table]]",
+    "displayText": "Table"
    },
    {
     "position": {
-     "start": {"line": 40, "col": 0, "offset": 386},
-     "end": {"line": 40, "col": 12, "offset": 398}
+     "start": {"line": 23, "col": 10, "offset": 271},
+     "end": {"line": 23, "col": 25, "offset": 286}
+    },
+    "link": "Blockquote",
+    "original": "![[Blockquote]]",
+    "displayText": "Blockquote"
+   },
+   {
+    "position": {
+     "start": {"line": 24, "col": 13, "offset": 300},
+     "end": {"line": 24, "col": 25, "offset": 312}
     },
     "link": "Callout",
     "original": "![[Callout]]",
@@ -174,12 +102,126 @@
    },
    {
     "position": {
-     "start": {"line": 42, "col": 0, "offset": 400},
-     "end": {"line": 42, "col": 12, "offset": 412}
+     "start": {"line": 25, "col": 9, "offset": 322},
+     "end": {"line": 25, "col": 24, "offset": 337}
+    },
+    "link": "Code block",
+    "original": "![[Code block]]",
+    "displayText": "Code block"
+   },
+   {
+    "position": {
+     "start": {"line": 26, "col": 9, "offset": 347},
+     "end": {"line": 26, "col": 21, "offset": 359}
     },
     "link": "Diagram",
     "original": "![[Diagram]]",
     "displayText": "Diagram"
+   },
+   {
+    "position": {
+     "start": {"line": 27, "col": 14, "offset": 374},
+     "end": {"line": 27, "col": 23, "offset": 383}
+    },
+    "link": "Math",
+    "original": "![[Math]]",
+    "displayText": "Math"
+   },
+   {
+    "position": {
+     "start": {"line": 31, "col": 0, "offset": 407},
+     "end": {"line": 31, "col": 18, "offset": 425}
+    },
+    "link": "Internal link",
+    "original": "![[Internal link]]",
+    "displayText": "Internal link"
+   },
+   {
+    "position": {
+     "start": {"line": 33, "col": 0, "offset": 427},
+     "end": {"line": 33, "col": 10, "offset": 437}
+    },
+    "link": "Links",
+    "original": "![[Links]]",
+    "displayText": "Links"
+   },
+   {
+    "position": {
+     "start": {"line": 35, "col": 0, "offset": 439},
+     "end": {"line": 35, "col": 11, "offset": 450}
+    },
+    "link": "Images",
+    "original": "![[Images]]",
+    "displayText": "Images"
+   },
+   {
+    "position": {
+     "start": {"line": 37, "col": 0, "offset": 452},
+     "end": {"line": 37, "col": 11, "offset": 463}
+    },
+    "link": "Embeds",
+    "original": "![[Embeds]]",
+    "displayText": "Embeds"
+   },
+   {
+    "position": {
+     "start": {"line": 41, "col": 0, "offset": 478},
+     "end": {"line": 41, "col": 13, "offset": 491}
+    },
+    "link": "Footnote",
+    "original": "![[Footnote]]",
+    "displayText": "Footnote"
+   },
+   {
+    "position": {
+     "start": {"line": 43, "col": 0, "offset": 493},
+     "end": {"line": 43, "col": 12, "offset": 505}
+    },
+    "link": "Comment",
+    "original": "![[Comment]]",
+    "displayText": "Comment"
+   }
+  ],
+  "headings": [
+   {
+    "position": {
+     "start": {"line": 2, "col": 0, "offset": 63},
+     "end": {"line": 2, "col": 7, "offset": 70}
+    },
+    "heading": "Words",
+    "level": 1
+   },
+   {
+    "position": {
+     "start": {"line": 9, "col": 0, "offset": 141},
+     "end": {"line": 9, "col": 17, "offset": 158}
+    },
+    "heading": "Parts of a page",
+    "level": 1
+   },
+   {
+    "position": {
+     "start": {"line": 21, "col": 0, "offset": 234},
+     "end": {"line": 21, "col": 25, "offset": 259}
+    },
+    "heading": "Set apart from the text",
+    "level": 1
+   },
+   {
+    "position": {
+     "start": {"line": 29, "col": 0, "offset": 385},
+     "end": {"line": 29, "col": 20, "offset": 405}
+    },
+    "heading": "Pointing elsewhere",
+    "level": 1
+   },
+   {
+    "position": {
+     "start": {"line": 39, "col": 0, "offset": 465},
+     "end": {"line": 39, "col": 11, "offset": 476}
+    },
+    "heading": "For later",
+    "level": 1
    }
   ],
   "sections": [
@@ -187,159 +229,175 @@
     "type": "paragraph",
     "position": {
      "start": {"line": 0, "col": 0, "offset": 0},
-     "end": {"line": 0, "col": 65, "offset": 65}
+     "end": {"line": 0, "col": 61, "offset": 61}
+    }
+   },
+   {
+    "type": "heading",
+    "position": {
+     "start": {"line": 2, "col": 0, "offset": 63},
+     "end": {"line": 2, "col": 7, "offset": 70}
     }
    },
    {
     "type": "paragraph",
     "position": {
-     "start": {"line": 2, "col": 0, "offset": 67},
-     "end": {"line": 2, "col": 39, "offset": 106}
+     "start": {"line": 4, "col": 0, "offset": 72},
+     "end": {"line": 7, "col": 16, "offset": 139}
+    }
+   },
+   {
+    "type": "heading",
+    "position": {
+     "start": {"line": 9, "col": 0, "offset": 141},
+     "end": {"line": 9, "col": 17, "offset": 158}
     }
    },
    {
     "type": "paragraph",
     "position": {
-     "start": {"line": 4, "col": 0, "offset": 108},
-     "end": {"line": 4, "col": 18, "offset": 126}
+     "start": {"line": 11, "col": 0, "offset": 160},
+     "end": {"line": 11, "col": 12, "offset": 172}
     }
    },
    {
     "type": "paragraph",
     "position": {
-     "start": {"line": 6, "col": 0, "offset": 128},
-     "end": {"line": 6, "col": 11, "offset": 139}
+     "start": {"line": 13, "col": 0, "offset": 174},
+     "end": {"line": 13, "col": 23, "offset": 197}
     }
    },
    {
     "type": "paragraph",
     "position": {
-     "start": {"line": 8, "col": 0, "offset": 141},
-     "end": {"line": 8, "col": 12, "offset": 153}
+     "start": {"line": 15, "col": 0, "offset": 199},
+     "end": {"line": 15, "col": 10, "offset": 209}
     }
    },
    {
     "type": "paragraph",
     "position": {
-     "start": {"line": 10, "col": 0, "offset": 155},
-     "end": {"line": 10, "col": 13, "offset": 168}
+     "start": {"line": 17, "col": 0, "offset": 211},
+     "end": {"line": 17, "col": 9, "offset": 220}
     }
    },
    {
     "type": "paragraph",
     "position": {
-     "start": {"line": 12, "col": 0, "offset": 170},
-     "end": {"line": 12, "col": 10, "offset": 180}
+     "start": {"line": 19, "col": 0, "offset": 222},
+     "end": {"line": 19, "col": 10, "offset": 232}
+    }
+   },
+   {
+    "type": "heading",
+    "position": {
+     "start": {"line": 21, "col": 0, "offset": 234},
+     "end": {"line": 21, "col": 25, "offset": 259}
+    }
+   },
+   {
+    "type": "list",
+    "position": {
+     "start": {"line": 23, "col": 0, "offset": 261},
+     "end": {"line": 27, "col": 23, "offset": 383}
+    }
+   },
+   {
+    "type": "heading",
+    "position": {
+     "start": {"line": 29, "col": 0, "offset": 385},
+     "end": {"line": 29, "col": 20, "offset": 405}
     }
    },
    {
     "type": "paragraph",
     "position": {
-     "start": {"line": 14, "col": 0, "offset": 182},
-     "end": {"line": 14, "col": 11, "offset": 193}
+     "start": {"line": 31, "col": 0, "offset": 407},
+     "end": {"line": 31, "col": 18, "offset": 425}
     }
    },
    {
     "type": "paragraph",
     "position": {
-     "start": {"line": 16, "col": 0, "offset": 195},
-     "end": {"line": 16, "col": 10, "offset": 205}
+     "start": {"line": 33, "col": 0, "offset": 427},
+     "end": {"line": 33, "col": 10, "offset": 437}
     }
    },
    {
     "type": "paragraph",
     "position": {
-     "start": {"line": 18, "col": 0, "offset": 207},
-     "end": {"line": 18, "col": 15, "offset": 222}
+     "start": {"line": 35, "col": 0, "offset": 439},
+     "end": {"line": 35, "col": 11, "offset": 450}
     }
    },
    {
     "type": "paragraph",
     "position": {
-     "start": {"line": 20, "col": 0, "offset": 224},
-     "end": {"line": 20, "col": 16, "offset": 240}
+     "start": {"line": 37, "col": 0, "offset": 452},
+     "end": {"line": 37, "col": 11, "offset": 463}
+    }
+   },
+   {
+    "type": "heading",
+    "position": {
+     "start": {"line": 39, "col": 0, "offset": 465},
+     "end": {"line": 39, "col": 11, "offset": 476}
     }
    },
    {
     "type": "paragraph",
     "position": {
-     "start": {"line": 22, "col": 0, "offset": 242},
-     "end": {"line": 22, "col": 15, "offset": 257}
+     "start": {"line": 41, "col": 0, "offset": 478},
+     "end": {"line": 41, "col": 13, "offset": 491}
     }
    },
    {
     "type": "paragraph",
     "position": {
-     "start": {"line": 24, "col": 0, "offset": 259},
-     "end": {"line": 24, "col": 9, "offset": 268}
+     "start": {"line": 43, "col": 0, "offset": 493},
+     "end": {"line": 43, "col": 12, "offset": 505}
     }
+   }
+  ],
+  "listItems": [
+   {
+    "position": {
+     "start": {"line": 23, "col": 0, "offset": 261},
+     "end": {"line": 23, "col": 25, "offset": 286}
+    },
+    "parent": -23
    },
    {
-    "type": "paragraph",
     "position": {
-     "start": {"line": 26, "col": 0, "offset": 270},
-     "end": {"line": 26, "col": 10, "offset": 280}
-    }
+     "start": {"line": 24, "col": 0, "offset": 287},
+     "end": {"line": 24, "col": 25, "offset": 312}
+    },
+    "parent": -23
    },
    {
-    "type": "paragraph",
     "position": {
-     "start": {"line": 28, "col": 0, "offset": 282},
-     "end": {"line": 28, "col": 18, "offset": 300}
-    }
+     "start": {"line": 25, "col": 0, "offset": 313},
+     "end": {"line": 25, "col": 24, "offset": 337}
+    },
+    "parent": -23
    },
    {
-    "type": "paragraph",
     "position": {
-     "start": {"line": 30, "col": 0, "offset": 302},
-     "end": {"line": 30, "col": 17, "offset": 319}
-    }
+     "start": {"line": 26, "col": 0, "offset": 338},
+     "end": {"line": 26, "col": 21, "offset": 359}
+    },
+    "parent": -23
    },
    {
-    "type": "paragraph",
     "position": {
-     "start": {"line": 32, "col": 0, "offset": 321},
-     "end": {"line": 32, "col": 23, "offset": 344}
-    }
-   },
-   {
-    "type": "paragraph",
-    "position": {
-     "start": {"line": 34, "col": 0, "offset": 346},
-     "end": {"line": 34, "col": 13, "offset": 359}
-    }
-   },
-   {
-    "type": "paragraph",
-    "position": {
-     "start": {"line": 36, "col": 0, "offset": 361},
-     "end": {"line": 36, "col": 9, "offset": 370}
-    }
-   },
-   {
-    "type": "paragraph",
-    "position": {
-     "start": {"line": 38, "col": 0, "offset": 372},
-     "end": {"line": 38, "col": 12, "offset": 384}
-    }
-   },
-   {
-    "type": "paragraph",
-    "position": {
-     "start": {"line": 40, "col": 0, "offset": 386},
-     "end": {"line": 40, "col": 12, "offset": 398}
-    }
-   },
-   {
-    "type": "paragraph",
-    "position": {
-     "start": {"line": 42, "col": 0, "offset": 400},
-     "end": {"line": 42, "col": 12, "offset": 412}
-    }
+     "start": {"line": 27, "col": 0, "offset": 360},
+     "end": {"line": 27, "col": 23, "offset": 383}
+    },
+    "parent": -23
    }
   ],
   "v": 2
  },
- "resolvedLinks": {"Formatting/Internal link.md": 1, "Formatting/Embeds.md": 1, "Formatting/Heading.md": 1, "Formatting/Emphasis.md": 1, "Formatting/Lists.md": 1, "Formatting/Images.md": 1, "Formatting/Links.md": 1, "Formatting/Blockquote.md": 1, "Formatting/Inline code.md": 1, "Formatting/Code block.md": 1, "Formatting/Task.md": 1, "Formatting/Table.md": 1, "Formatting/Strikethrough.md": 1, "Formatting/Highlighting.md": 1, "Formatting/Horizontal divider.md": 1, "Formatting/Footnote.md": 1, "Formatting/Math.md": 1, "Formatting/Comment.md": 1, "Formatting/Callout.md": 1, "Formatting/Diagram.md": 1},
+ "resolvedLinks": {"Formatting/Emphasis.md": 1, "Formatting/Strikethrough.md": 1, "Formatting/Highlighting.md": 1, "Formatting/Inline code.md": 1, "Formatting/Heading.md": 1, "Formatting/Horizontal divider.md": 1, "Formatting/Lists.md": 1, "Formatting/Task.md": 1, "Formatting/Table.md": 1, "Formatting/Blockquote.md": 1, "Formatting/Callout.md": 1, "Formatting/Code block.md": 1, "Formatting/Diagram.md": 1, "Formatting/Math.md": 1, "Formatting/Internal link.md": 1, "Formatting/Links.md": 1, "Formatting/Images.md": 1, "Formatting/Embeds.md": 1, "Formatting/Footnote.md": 1, "Formatting/Comment.md": 1},
  "unresolvedLinks": {}
 }

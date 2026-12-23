@@ -2,15 +2,31 @@
 source: crates/notesmith-html/tests/ofm_snapshots.rs
 expression: html
 ---
-<p>Use <code>%%</code> to enclose comments, which will be parsed as Markdown, but will not show up in the preview.</p>
-<pre><code class="language-md">Here is an inline comment: %%You can't see this text%% (can't see it in preview)
+<p>The table lamp from ticket 41 is ready.  It can be collected on Thursday.</p>
+<ul>
+<li>New plug fitted</li>
+<li>Cable shortened by a hand's width</li>
+</ul>
+<table>
+<thead>
+<tr>
+<th>Part</th>
+<th>Price</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Plug</td>
+<td>free</td>
+</tr>
+</tbody>
+</table>
+<p>A remark <!-- like this one, in HTML --> also stays out of sight.</p>
+<!--
+So does a longer one.
 
-Here is a block comment: (can't see it in preview either)
-%%
-It can span
-multiple lines
-%%
+It may have a gap in it.
+-->
+<p>In code, the marks are only characters: <code>50%% off</code> and</p>
+<pre><code class="language-md">Ready on Thursday. %%do not promise a time%%
 </code></pre>
-<p>Here is an inline comment:  (can't see it in preview)</p>
-<p>Here is a block comment: (can't see it in preview either)</p>
-<div class="callout callout-note" data-callout="note"><div class="callout-title">Note</div><div class="callout-body">For ease of editing, comments remain visible in the Live Preview mode.</div></div>

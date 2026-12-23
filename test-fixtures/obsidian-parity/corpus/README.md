@@ -46,18 +46,32 @@ The other vaults in `../vaults.txt` are fixtures from before the corpus:
 
 | Vault | Source | Licence |
 |---|---|---|
-| `golden-vault`, `test-fixtures/malformed-vault` | written for this project, as far as its history tells | that of this repository |
-| `test-fixtures/obsidian-sandbox` | the folder `Sandbox` of [obsidianmd/obsidian-help](https://github.com/obsidianmd/obsidian-help) | **none found** |
-| `test-fixtures/obsidian-export-vault` | the same for `Formatting/`. `test-ofm/Welcome.md` looks like the note that Obsidian puts into a new vault | **none found** |
+| `golden-vault`, `test-fixtures/malformed-vault`, `test-fixtures/obsidian-sandbox`, `test-fixtures/obsidian-export-vault` | written for this project, as far as its history tells | that of this repository |
 
-The last two were compared with commit `1264c89a48d3` of obsidian-help on 2026-12-23. Of the 31
-notes in `obsidian-sandbox`, 28 are the same byte for byte, and `Start here.md`,
-`Formatting/Callout.md` and `Formatting/Links.md` differ in a few lines. The 21 notes in
-`obsidian-export-vault/Formatting` are the same as in `obsidian-sandbox`. That repository has no
-licence file, GitHub's API reports no licence, and neither its README nor its English pages grant
-one. So its help pages are not in the corpus. Whether the two fixtures may stay is for the
-maintainer to decide, and with them `test-fixtures/obsidian-golden`, `golden-html` in the export
-vault and the captures, which are made from the same text.
+**The notes of the last two** were replaced twice, both times on 2026-12-23 (#309):
+
+1. Until then they were copies of the notes in the folder `Sandbox` of
+   [obsidianmd/obsidian-help](https://github.com/obsidianmd/obsidian-help), for which no licence was
+   found. An agent put notes about an invented rowing club in their place. A review found that most of
+   those in `Formatting/` still followed the originals line by line, in other words.
+2. A second agent then wrote all of them again, about an invented repair workshop. It was told not to
+   open the originals, the notes from the first time, their captures or Obsidian's help before its
+   drafts were committed, and says that it did not. It worked from the file names, the tests, which
+   quoted three phrases of the first agent's notes, and a list of the elements, classes, attributes
+   and metadata keys in the captures. It is a language model, so it may have met Obsidian's
+   public help in training.
+
+`Formatting/` still has one note for each kind of formatting, under the file names of the originals,
+and is the same in both vaults. So is the one note there that embeds the others, `Format your notes`.
+The names of the other notes are new, except `test-ofm/Welcome.md`. There are no images: the addresses
+in the notes lead to `example.com`.
+
+Scripts then compared the notes with those they replaced, and with the English pages and the `Sandbox`
+of obsidian-help as of its commit `1264c89a48d3`. No run of four words is shared with either
+beyond everyday phrases, most of which were reworded. In the order of headings, lists, tables, quotes and paragraphs, none
+follows its predecessor. All other text in the repository was compared with obsidian-help before, in
+runs of eight words. What is left in common there is the address of that repository, above, and a
+well-known example of a Mermaid diagram in `tools/obsidian-capture/test_e2e.py`.
 
 ## Limits
 
@@ -67,7 +81,8 @@ vault and the captures, which are made from the same text.
 - `large-inputs` stays far below what makes Obsidian give up. Every launch reads the whole vault,
   so one note that takes Obsidian seconds would slow down the capture of all the others.
 - The captures of `commonmark`, `gfm` and the held-back cases were made with the capture tool as of
-  `c271dab`, those of `handwritten` as of `a5e0a61`. Both save the same, but `tool_sha256` in
+  `c271dab`, those of `handwritten`, `golden-vault`, `obsidian-sandbox` and
+  `obsidian-export-vault` as of `a5e0a61`. Both save the same, but `tool_sha256` in
   `capture.json` differs.
 - Obsidian does not run the search of a `query` block in a capture, so its page only has the source.
 - How features work together, links between notes and embeds are not covered yet

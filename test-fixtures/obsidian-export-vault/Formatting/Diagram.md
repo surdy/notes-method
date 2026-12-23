@@ -1,45 +1,57 @@
-Obsidian uses [Mermaid](https://mermaid-js.github.io/) to render diagrams and charts. Mermaid also provides [a helpful live editor](https://mermaid-js.github.io/mermaid-live-editor).
+# Where a ticket goes
 
-<pre><code>```mermaid
-sequenceDiagram
-    Alice->>+John: Hello John, how are you?
-    Alice->>+John: John, can you hear me?
-    John-->>-Alice: Hi Alice, I can hear you!
-    John-->>-Alice: I feel great!
-```</code></pre>
+What came in last month, by bench:
+
+```mermaid
+pie title Tickets in November
+    "Radio" : 17
+    "Bicycle" : 23
+    "Sewing" : 9
+```
+
+## From door to shelf
+
+```mermaid
+flowchart LR
+    door([Front door]) --> look{Can we open it?}
+    look -->|yes| bench[Bench]
+    look -->|no| advice[Advice only]
+    subgraph workshop [In the workshop]
+        bench --> test[/Safety test/]
+        test -. failed .-> bench
+    end
+    test ==> shelf[(Shelf)]
+```
+
+## Asking for a part
+
+The person at the bench waits while the storekeeper looks:
 
 ```mermaid
 sequenceDiagram
-    Alice->>+John: Hello John, how are you?
-    Alice->>+John: John, can you hear me?
-    John-->>-Alice: Hi Alice, I can hear you!
-    John-->>-Alice: I feel great!
+    participant B as Bench
+    participant S as Store
+    participant W as Wholesaler
+    B->>S: Belt, 60 mm?
+    activate S
+    S->>S: search drawer 7
+    alt in the drawer
+        S-->>B: here you are
+    else none left
+        S-)W: order five
+        W--)S: Tuesday
+        S-->>B: come back on Tuesday
+    end
+    deactivate S
+    Note over B,S: The ticket stays open
 ```
 
-Obsidian supports linking to notes in Mermaid:
-<pre><code>```mermaid
-graph TD
+## States of a ticket
 
-Biology --> Chemistry
-
-class Biology,Chemistry internal-link;
-```</code></pre>
-
-An easier way to do it is the following: ^376b9d
-<pre><code>```mermaid
-graph TD
-
-A[Biology]
-B[Chemistry]
-
-A --> B
-
-class A,B,C,D,E,F,G,H,I,J,K,L,M,N,O,P,Q,R,S,T,U,V,W,X,Y,Z internal-link;
-```</code></pre>
-
-This way, all the note names (at least until `Z[note name]`) are all automatically assigned the class `internal-link` when you use this snippet.
-
-If you use special characters in your note names, you need to put the note name in double quotes.
-`"⨳ special character"`
-It looks like this if you follow the [[Format your notes#^376b9d|second option]]:
-`A["⨳ special character"]`
+```mermaid
+stateDiagram-v2
+    [*] --> Waiting
+    Waiting --> Open: picked up
+    Open --> Waiting: part missing
+    Open --> [*]: mended
+```

@@ -2,6 +2,49 @@
 source: crates/notesmith-html/tests/ofm_snapshots.rs
 expression: html
 ---
-<pre><code class="language-md">Link to a page: <a class="wikilink" data-target="Embeds">Embeds</a>.
-</code></pre>
-<p>Link to a page: <a class="wikilink" data-target="Embeds">Embeds</a>.</p>
+<p>Every ticket names its bench sheet. If the sheet is an embed, read <a class="wikilink" data-target="Embeds">Embeds</a> first.</p>
+<h2>Ways to write one</h2>
+<table>
+<thead>
+<tr>
+<th>Leads to</th>
+<th>Written with</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>a note</td>
+<td><a class="wikilink" data-target="Diagram">Diagram</a></td>
+</tr>
+<tr>
+<td>a note, in other words</td>
+<td><a class="wikilink" data-target="Diagram">the way of a ticket</a></td>
+</tr>
+<tr>
+<td>a heading</td>
+<td><a class="wikilink" data-target="Lists#Closing the workshop">Lists#Closing the workshop</a></td>
+</tr>
+<tr>
+<td>a heading below a heading</td>
+<td><a class="wikilink" data-target="Heading#Bicycles#Tyres">Heading#Bicycles#Tyres</a></td>
+</tr>
+<tr>
+<td>a block</td>
+<td><a class="wikilink" data-target="Table#^price-list">today's prices</a></td>
+</tr>
+<tr>
+<td>a folder and a note</td>
+<td><a class="wikilink" data-target="Formatting/Math">Formatting/Math</a></td>
+</tr>
+</tbody>
+</table>
+<p>The same in the common Markdown way: <a href="Code%20block.md">fuse table</a> and <a href="Code%20block.md#How%20the%20fuse%20is%20chosen">its second part</a>.</p>
+<h2>In this very note</h2>
+<p>Back to <a class="wikilink" data-target="#Ways to write one">#Ways to write one</a>.</p>
+<h2>Outside this folder</h2>
+<ul>
+<li>the storekeeper keeps <a class="wikilink" data-target="Stock/Spare parts">a list of parts</a></li>
+<li>visitors begin with the <a class="wikilink" data-target="Front desk">Front desk</a></li>
+</ul>
+<h2>Not written yet</h2>
+<p><a class="wikilink" data-target="Sharpening scissors">Sharpening scissors</a> and <a class="wikilink" data-target="Sharpening scissors#Left-handed">Sharpening scissors#Left-handed</a></p>

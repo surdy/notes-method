@@ -1,5 +1,5 @@
 //! Golden comparison tests: compare Notesmith's HTML rendering against
-//! Obsidian's ground-truth output from the export plugin.
+//! Obsidian's ground-truth output, the captures in `test-fixtures/obsidian-parity`.
 //!
 //! These tests extract semantic elements (tags, classes, text content) from
 //! both outputs and compare them. Full HTML equality isn't the goal — Obsidian
@@ -30,7 +30,7 @@ fn golden_html(name: &str) -> String {
         .unwrap()
         .parent()
         .unwrap()
-        .join("test-fixtures/obsidian-golden")
+        .join("test-fixtures/obsidian-parity/captures/obsidian-sandbox/html/strict-off/Formatting")
         .join(format!("{stem}.html"));
     std::fs::read_to_string(&path)
         .unwrap_or_else(|e| panic!("failed to read golden {}: {e}", path.display()))
@@ -115,13 +115,13 @@ fn assert_feature_parity(fixture: &str, feature: &str, check: impl Fn(&str, &str
 fn golden_highlighting_uses_mark() {
     assert_feature_parity("Highlighting.md", "<mark> element", |ns, obs| {
         assert!(
-            obs.contains("<mark>"),
+            obs.contains("<mark data-highlight=\"\">"),
             "Obsidian golden should contain <mark>"
         );
         assert!(ns.contains("<mark>"), "Notesmith should contain <mark>");
         // Both should highlight the same text
-        assert!(obs.contains("<mark>highlight text</mark>"));
-        assert!(ns.contains("<mark>highlight text</mark>"));
+        assert!(obs.contains(r#"<mark data-highlight="">mark the day it is due</mark>"#));
+        assert!(ns.contains("<mark>mark the day it is due</mark>"));
     });
 }
 
@@ -143,7 +143,7 @@ fn golden_callout_structure() {
         // Both should render the callout title text
         assert!(obs.contains("Info"), "Obsidian title missing");
         assert!(
-            ns.contains("Info") || ns.contains("Here's a callout block"),
+            ns.contains("Info") || ns.contains("The fuse box is under the stairs"),
             "Notesmith callout content missing"
         );
     });
@@ -328,11 +328,11 @@ fn golden_comments_stripped() {
         let ns_no_pre = pre_re.replace_all(ns, "");
 
         assert!(
-            !obs_no_pre.contains("You can't see this text"),
+            !obs_no_pre.contains("The owner sounded annoyed"),
             "Obsidian should strip inline comments (outside code blocks)"
         );
         assert!(
-            !ns_no_pre.contains("You can't see this text"),
+            !ns_no_pre.contains("The owner sounded annoyed"),
             "Notesmith should strip inline comments (outside code blocks)"
         );
     });

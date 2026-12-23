@@ -2,65 +2,86 @@
 source: crates/notesmith-html/tests/ofm_snapshots.rs
 expression: html
 ---
-<p>You can create tables by assembling a list of words and dividing them with hyphens <code>-</code> (for the first row), and then separating each column with a pipe <code>|</code>:</p>
-<pre><code class="language-md">First Header | Second Header
------------- | ------------
-Content from cell 1 | Content from cell 2
-Content in the first column | Content in the second column
-</code></pre>
+<p>What a repair costs is what the parts cost.</p>
 <table>
 <thead>
 <tr>
-<th>First Header</th>
-<th>Second Header</th>
+<th align="left">Part</th>
+<th align="center">In the drawer</th>
+<th align="right">Each</th>
 </tr>
 </thead>
 <tbody>
 <tr>
-<td>Content from cell 1</td>
-<td>Content from cell 2</td>
+<td align="left">Fuse, slow</td>
+<td align="center">40</td>
+<td align="right">0.30</td>
 </tr>
 <tr>
-<td>Content in the first column</td>
-<td>Content in the second column</td>
+<td align="left">Belt, <em>any size</em></td>
+<td align="center">6</td>
+<td align="right">1.80</td>
+</tr>
+<tr>
+<td align="left">Zip pull</td>
+<td align="center"><strong>none</strong></td>
+<td align="right">0.50</td>
 </tr>
 </tbody>
 </table>
-<hr />
-<pre><code class="language-md">Tables can be justified with a colon | Another example with a long title
-:----------------|-------------:
-because of the `:` | these will be justified
-</code></pre>
+<p>^price-list</p>
+<h2>Drawn carelessly</h2>
 <table>
 <thead>
 <tr>
-<th align="left">Tables can be justified with a colon</th>
-<th align="right">Another example with a long title</th>
+<th>Bench</th>
+<th>Lead</th>
+<th>Evening</th>
 </tr>
 </thead>
 <tbody>
 <tr>
-<td align="left">because of the <code>:</code></td>
-<td align="right">these will be justified</td>
+<td>Radio</td>
+<td>to be found</td>
+<td>Wed</td>
+</tr>
+<tr>
+<td>Bicycle</td>
+<td><code>rota</code></td>
+<td></td>
+</tr>
+<tr>
+<td>Sewing</td>
+<td><a class="wikilink" data-target="Links">Links</a></td>
+<td>Fri</td>
 </tr>
 </tbody>
 </table>
-<p>If you put links in tables, they will work, but if you use Piped Links, the pipe must be escaped with a <code>\</code> to prevent it being read as a table element.</p>
-<pre><code class="language-md">First Header | Second Header
------------- | ------------
-<a class="wikilink" data-target="Format your notes\">Formatting</a>	|  <a class="wikilink" data-target="Callouts\">Callouts</a>
-</code></pre>
+<h2>A bar inside a cell</h2>
 <table>
 <thead>
 <tr>
-<th>First Header</th>
-<th>Second Header</th>
+<th>Command</th>
+<th>Meaning</th>
 </tr>
 </thead>
 <tbody>
 <tr>
-<td><a class="wikilink" data-target="Format your notes">Formatting</a></td>
-<td><a class="wikilink" data-target="Callout">Callouts</a></td>
+<td><code>mend | lp</code></td>
+<td>print the list</td>
+</tr>
+<tr>
+<td><a class="wikilink" data-target="Task">jobs</a></td>
+<td>what is open</td>
 </tr>
 </tbody>
+</table>
+<h2>Only a head</h2>
+<table>
+<thead>
+<tr>
+<th>Lost</th>
+<th>Found</th>
+</tr>
+</thead>
 </table>

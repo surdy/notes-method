@@ -1,25 +1,92 @@
 {
  "cache": {
-  "links": [
-   {
-    "position": {
-     "start": {"line": 0, "col": 36, "offset": 36},
-     "end": {"line": 0, "col": 46, "offset": 46}
-    },
-    "link": "Embeds",
-    "original": "[[Embeds]]",
-    "displayText": "Embeds"
-   }
-  ],
   "embeds": [
    {
     "position": {
-     "start": {"line": 6, "col": 0, "offset": 133},
-     "end": {"line": 6, "col": 42, "offset": 175}
+     "start": {"line": 6, "col": 0, "offset": 146},
+     "end": {"line": 6, "col": 22, "offset": 168}
     },
-    "link": "Plugins make Obsidian special for you",
-    "original": "![[Plugins make Obsidian special for you]]",
-    "displayText": "Plugins make Obsidian special for you"
+    "link": "Table#^price-list",
+    "original": "![[Table#^price-list]]",
+    "displayText": "Table > ^price-list"
+   },
+   {
+    "position": {
+     "start": {"line": 10, "col": 0, "offset": 186},
+     "end": {"line": 10, "col": 31, "offset": 217}
+    },
+    "link": "Lists#Opening the workshop",
+    "original": "![[Lists#Opening the workshop]]",
+    "displayText": "Lists > Opening the workshop"
+   },
+   {
+    "position": {
+     "start": {"line": 14, "col": 0, "offset": 236},
+     "end": {"line": 14, "col": 17, "offset": 253}
+    },
+    "link": "Highlighting",
+    "original": "![[Highlighting]]",
+    "displayText": "Highlighting"
+   },
+   {
+    "position": {
+     "start": {"line": 18, "col": 0, "offset": 295},
+     "end": {"line": 18, "col": 41, "offset": 336}
+    },
+    "link": "Strikethrough",
+    "original": "![[Strikethrough|what is no longer true]]",
+    "displayText": "what is no longer true"
+   },
+   {
+    "position": {
+     "start": {"line": 22, "col": 0, "offset": 362},
+     "end": {"line": 22, "col": 16, "offset": 378}
+    },
+    "link": "Spare parts",
+    "original": "![[Spare parts]]",
+    "displayText": "Spare parts"
+   }
+  ],
+  "headings": [
+   {
+    "position": {
+     "start": {"line": 2, "col": 0, "offset": 59},
+     "end": {"line": 2, "col": 22, "offset": 81}
+    },
+    "heading": "One line of a table",
+    "level": 2
+   },
+   {
+    "position": {
+     "start": {"line": 8, "col": 0, "offset": 170},
+     "end": {"line": 8, "col": 14, "offset": 184}
+    },
+    "heading": "One section",
+    "level": 2
+   },
+   {
+    "position": {
+     "start": {"line": 12, "col": 0, "offset": 219},
+     "end": {"line": 12, "col": 15, "offset": 234}
+    },
+    "heading": "A whole note",
+    "level": 2
+   },
+   {
+    "position": {
+     "start": {"line": 20, "col": 0, "offset": 338},
+     "end": {"line": 20, "col": 22, "offset": 360}
+    },
+    "heading": "From another folder",
+    "level": 2
+   },
+   {
+    "position": {
+     "start": {"line": 24, "col": 0, "offset": 380},
+     "end": {"line": 24, "col": 15, "offset": 395}
+    },
+    "heading": "From outside",
+    "level": 2
    }
   ],
   "sections": [
@@ -27,26 +94,103 @@
     "type": "paragraph",
     "position": {
      "start": {"line": 0, "col": 0, "offset": 0},
-     "end": {"line": 0, "col": 76, "offset": 76}
+     "end": {"line": 0, "col": 57, "offset": 57}
     }
    },
    {
-    "type": "code",
+    "type": "heading",
     "position": {
-     "start": {"line": 2, "col": 0, "offset": 78},
-     "end": {"line": 4, "col": 3, "offset": 131}
+     "start": {"line": 2, "col": 0, "offset": 59},
+     "end": {"line": 2, "col": 22, "offset": 81}
     }
    },
    {
     "type": "paragraph",
     "position": {
-     "start": {"line": 6, "col": 0, "offset": 133},
-     "end": {"line": 6, "col": 42, "offset": 175}
+     "start": {"line": 4, "col": 0, "offset": 83},
+     "end": {"line": 4, "col": 61, "offset": 144}
+    }
+   },
+   {
+    "type": "paragraph",
+    "position": {
+     "start": {"line": 6, "col": 0, "offset": 146},
+     "end": {"line": 6, "col": 22, "offset": 168}
+    }
+   },
+   {
+    "type": "heading",
+    "position": {
+     "start": {"line": 8, "col": 0, "offset": 170},
+     "end": {"line": 8, "col": 14, "offset": 184}
+    }
+   },
+   {
+    "type": "paragraph",
+    "position": {
+     "start": {"line": 10, "col": 0, "offset": 186},
+     "end": {"line": 10, "col": 31, "offset": 217}
+    }
+   },
+   {
+    "type": "heading",
+    "position": {
+     "start": {"line": 12, "col": 0, "offset": 219},
+     "end": {"line": 12, "col": 15, "offset": 234}
+    }
+   },
+   {
+    "type": "paragraph",
+    "position": {
+     "start": {"line": 14, "col": 0, "offset": 236},
+     "end": {"line": 14, "col": 17, "offset": 253}
+    }
+   },
+   {
+    "type": "paragraph",
+    "position": {
+     "start": {"line": 16, "col": 0, "offset": 255},
+     "end": {"line": 16, "col": 38, "offset": 293}
+    }
+   },
+   {
+    "type": "paragraph",
+    "position": {
+     "start": {"line": 18, "col": 0, "offset": 295},
+     "end": {"line": 18, "col": 41, "offset": 336}
+    }
+   },
+   {
+    "type": "heading",
+    "position": {
+     "start": {"line": 20, "col": 0, "offset": 338},
+     "end": {"line": 20, "col": 22, "offset": 360}
+    }
+   },
+   {
+    "type": "paragraph",
+    "position": {
+     "start": {"line": 22, "col": 0, "offset": 362},
+     "end": {"line": 22, "col": 16, "offset": 378}
+    }
+   },
+   {
+    "type": "heading",
+    "position": {
+     "start": {"line": 24, "col": 0, "offset": 380},
+     "end": {"line": 24, "col": 15, "offset": 395}
+    }
+   },
+   {
+    "type": "paragraph",
+    "position": {
+     "start": {"line": 26, "col": 0, "offset": 397},
+     "end": {"line": 26, "col": 109, "offset": 506}
     }
    }
   ],
   "v": 2
  },
- "resolvedLinks": {"Formatting/Embeds.md": 1, "Plugins make Obsidian special for you.md": 1},
+ "resolvedLinks": {"Formatting/Table.md": 1, "Formatting/Lists.md": 1, "Formatting/Highlighting.md": 1, "Formatting/Strikethrough.md": 1, "Stock/Spare parts.md": 1},
  "unresolvedLinks": {}
 }

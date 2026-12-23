@@ -1,44 +1,44 @@
-Obsidian is a Markdown-based note-taking and knowledge base app. 
+All bench sheets in one place, for whoever has to print them.
 
-We currently support the formats below:
+# Words
 
-![[Internal link]]
+![[Emphasis]]
+![[Strikethrough]]
+![[Highlighting]]
+![[Inline code]]
 
-![[Embeds]]
+# Parts of a page
 
 ![[Heading]]
 
-![[Emphasis]]
+![[Horizontal divider]]
 
 ![[Lists]]
-
-![[Images]]
-
-![[Links]]
-
-![[Blockquote]]
-
-![[Inline code]]
-
-![[Code block]]
 
 ![[Task]]
 
 ![[Table]]
 
-![[Strikethrough]]
+# Set apart from the text
 
-![[Highlighting]]
+- quoted: ![[Blockquote]]
+- on a sign: ![[Callout]]
+- typed: ![[Code block]]
+- drawn: ![[Diagram]]
+- calculated: ![[Math]]
 
-![[Horizontal divider]]
+# Pointing elsewhere
+
+![[Internal link]]
+
+![[Links]]
+
+![[Images]]
+
+![[Embeds]]
+
+# For later
 
 ![[Footnote]]
 
-![[Math]]
-
 ![[Comment]]
-
-![[Callout]]
-
-![[Diagram]]
-

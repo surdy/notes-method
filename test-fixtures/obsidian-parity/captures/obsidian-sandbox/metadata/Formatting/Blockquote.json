@@ -1,26 +1,139 @@
 {
  "cache": {
+  "headings": [
+   {
+    "position": {
+     "start": {"line": 4, "col": 0, "offset": 157},
+     "end": {"line": 4, "col": 23, "offset": 180}
+    },
+    "heading": "Two slips on one pin",
+    "level": 2
+   },
+   {
+    "position": {
+     "start": {"line": 12, "col": 0, "offset": 345},
+     "end": {"line": 12, "col": 30, "offset": 375}
+    },
+    "heading": "A slip that answers another",
+    "level": 2
+   },
+   {
+    "position": {
+     "start": {"line": 22, "col": 0, "offset": 527},
+     "end": {"line": 22, "col": 30, "offset": 557}
+    },
+    "heading": "A slip with a shopping list",
+    "level": 2
+   },
+   {
+    "position": {
+     "start": {"line": 32, "col": 0, "offset": 712},
+     "end": {"line": 32, "col": 23, "offset": 735}
+    },
+    "heading": "A slip in one breath",
+    "level": 2
+   }
+  ],
   "sections": [
    {
-    "type": "code",
+    "type": "paragraph",
     "position": {
      "start": {"line": 0, "col": 0, "offset": 0},
-     "end": {"line": 4, "col": 3, "offset": 229}
+     "end": {"line": 0, "col": 63, "offset": 63}
     }
    },
    {
     "type": "blockquote",
     "position": {
-     "start": {"line": 6, "col": 0, "offset": 231},
-     "end": {"line": 6, "col": 194, "offset": 425}
+     "start": {"line": 2, "col": 0, "offset": 65},
+     "end": {"line": 2, "col": 90, "offset": 155}
     }
    },
    {
-    "type": "paragraph",
+    "type": "heading",
     "position": {
-     "start": {"line": 8, "col": 0, "offset": 427},
-     "end": {"line": 8, "col": 23, "offset": 450}
+     "start": {"line": 4, "col": 0, "offset": 157},
+     "end": {"line": 4, "col": 23, "offset": 180}
     }
+   },
+   {
+    "type": "blockquote",
+    "position": {
+     "start": {"line": 6, "col": 0, "offset": 182},
+     "end": {"line": 8, "col": 30, "offset": 271}
+    }
+   },
+   {
+    "type": "blockquote",
+    "position": {
+     "start": {"line": 10, "col": 0, "offset": 273},
+     "end": {"line": 10, "col": 70, "offset": 343}
+    }
+   },
+   {
+    "type": "heading",
+    "position": {
+     "start": {"line": 12, "col": 0, "offset": 345},
+     "end": {"line": 12, "col": 30, "offset": 375}
+    }
+   },
+   {
+    "type": "blockquote",
+    "position": {
+     "start": {"line": 14, "col": 0, "offset": 377},
+     "end": {"line": 20, "col": 37, "offset": 525}
+    }
+   },
+   {
+    "type": "heading",
+    "position": {
+     "start": {"line": 22, "col": 0, "offset": 527},
+     "end": {"line": 22, "col": 30, "offset": 557}
+    }
+   },
+   {
+    "type": "blockquote",
+    "position": {
+     "start": {"line": 24, "col": 0, "offset": 559},
+     "end": {"line": 30, "col": 58, "offset": 710}
+    }
+   },
+   {
+    "type": "heading",
+    "position": {
+     "start": {"line": 32, "col": 0, "offset": 712},
+     "end": {"line": 32, "col": 23, "offset": 735}
+    }
+   },
+   {
+    "type": "blockquote",
+    "position": {
+     "start": {"line": 34, "col": 0, "offset": 737},
+     "end": {"line": 35, "col": 54, "offset": 820}
+    }
+   }
+  ],
+  "listItems": [
+   {
+    "position": {
+     "start": {"line": 26, "col": 2, "offset": 577},
+     "end": {"line": 26, "col": 14, "offset": 589}
+    },
+    "parent": -26
+   },
+   {
+    "position": {
+     "start": {"line": 27, "col": 2, "offset": 592},
+     "end": {"line": 27, "col": 24, "offset": 614}
+    },
+    "parent": -26
+   },
+   {
+    "position": {
+     "start": {"line": 28, "col": 5, "offset": 620},
+     "end": {"line": 28, "col": 34, "offset": 649}
+    },
+    "parent": 27
    }
   ],
   "v": 2

@@ -1,0 +1,165 @@
+{
+ "cache": {
+  "links": [
+   {
+    "position": {
+     "start": {"line": 10, "col": 6, "offset": 181},
+     "end": {"line": 10, "col": 27, "offset": 202}
+    },
+    "link": "Repair night plan",
+    "original": "[[Repair night plan]]",
+    "displayText": "Repair night plan"
+   },
+   {
+    "position": {
+     "start": {"line": 12, "col": 28, "offset": 253},
+     "end": {"line": 12, "col": 43, "offset": 268}
+    },
+    "link": "First visit",
+    "original": "[[First visit]]",
+    "displayText": "First visit"
+   },
+   {
+    "position": {
+     "start": {"line": 14, "col": 3, "offset": 304},
+     "end": {"line": 14, "col": 19, "offset": 320}
+    },
+    "link": "Radio corner",
+    "original": "[[Radio corner]]",
+    "displayText": "Radio corner"
+   },
+   {
+    "position": {
+     "start": {"line": 15, "col": 3, "offset": 349},
+     "end": {"line": 15, "col": 20, "offset": 366}
+    },
+    "link": "Bicycle stand",
+    "original": "[[Bicycle stand]]",
+    "displayText": "Bicycle stand"
+   },
+   {
+    "position": {
+     "start": {"line": 16, "col": 3, "offset": 370},
+     "end": {"line": 16, "col": 19, "offset": 386}
+    },
+    "link": "Sewing table",
+    "original": "[[Sewing table]]",
+    "displayText": "Sewing table"
+   },
+   {
+    "position": {
+     "start": {"line": 18, "col": 4, "offset": 414},
+     "end": {"line": 18, "col": 19, "offset": 429}
+    },
+    "link": "House rules",
+    "original": "[[House rules]]",
+    "displayText": "House rules"
+   },
+   {
+    "position": {
+     "start": {"line": 18, "col": 83, "offset": 493},
+     "end": {"line": 18, "col": 122, "offset": 532}
+    },
+    "link": "Formatting/Heading",
+    "original": "[[Formatting/Heading|the bench manual]]",
+    "displayText": "the bench manual"
+   }
+  ],
+  "headings": [
+   {
+    "position": {
+     "start": {"line": 5, "col": 0, "offset": 58},
+     "end": {"line": 5, "col": 12, "offset": 70}
+    },
+    "heading": "Front desk",
+    "level": 1
+   }
+  ],
+  "sections": [
+   {
+    "type": "yaml",
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 4, "col": 3, "offset": 57}
+    }
+   },
+   {
+    "type": "heading",
+    "position": {
+     "start": {"line": 5, "col": 0, "offset": 58},
+     "end": {"line": 5, "col": 12, "offset": 70}
+    }
+   },
+   {
+    "type": "paragraph",
+    "position": {
+     "start": {"line": 7, "col": 0, "offset": 72},
+     "end": {"line": 7, "col": 83, "offset": 155}
+    }
+   },
+   {
+    "type": "callout",
+    "position": {
+     "start": {"line": 9, "col": 0, "offset": 157},
+     "end": {"line": 10, "col": 48, "offset": 223}
+    }
+   },
+   {
+    "type": "paragraph",
+    "position": {
+     "start": {"line": 12, "col": 0, "offset": 225},
+     "end": {"line": 12, "col": 74, "offset": 299}
+    }
+   },
+   {
+    "type": "list",
+    "position": {
+     "start": {"line": 14, "col": 0, "offset": 301},
+     "end": {"line": 16, "col": 41, "offset": 408}
+    }
+   },
+   {
+    "type": "paragraph",
+    "position": {
+     "start": {"line": 18, "col": 0, "offset": 410},
+     "end": {"line": 18, "col": 142, "offset": 552}
+    }
+   }
+  ],
+  "listItems": [
+   {
+    "position": {
+     "start": {"line": 14, "col": 0, "offset": 301},
+     "end": {"line": 14, "col": 44, "offset": 345}
+    },
+    "parent": -14
+   },
+   {
+    "position": {
+     "start": {"line": 15, "col": 0, "offset": 346},
+     "end": {"line": 15, "col": 20, "offset": 366}
+    },
+    "parent": -14
+   },
+   {
+    "position": {
+     "start": {"line": 16, "col": 0, "offset": 367},
+     "end": {"line": 16, "col": 41, "offset": 408}
+    },
+    "parent": -14
+   }
+  ],
+  "v": 2,
+  "frontmatter": {
+   "aliases": ["Reception"],
+   "tags": ["workshop", "visitors"]
+  },
+  "frontmatterPosition": {
+   "start": {"line": 0, "col": 0, "offset": 0},
+   "end": {"line": 4, "col": 3, "offset": 57}
+  },
+  "frontmatterLinks": []
+ },
+ "resolvedLinks": {"Evenings/Repair night plan.md": 1, "Evenings/First visit.md": 1, "Benches/Radio corner.md": 1, "Benches/Bicycle stand.md": 1, "Benches/Sewing table.md": 1, "House rules.md": 1, "Formatting/Heading.md": 1},
+ "unresolvedLinks": {}
+}

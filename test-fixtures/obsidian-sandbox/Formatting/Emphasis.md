@@ -1,21 +1,13 @@
-```md
-*This text will be italic*
-_This will also be italic_
-```
+Read the label *aloud* before you cut anything. _Slowly_, if somebody is taking notes.
 
-*This text will be italic*
-_This will also be italic_
+**Red is live.** __Blue is not.__ On cables from before the change of colours, ***trust neither***.
 
-```md
-**This text will be bold**
-__This will also be bold__
-```
+- *slanted with **something heavy** inside*
+- **heavy with _something slanted_ inside**
+- half a word: un*screw*ed, and **dis**connected
+- not at all: snake_case_names, 3 * 4 * 5, \*starred\* on purpose
 
-**This text will be bold**
-__This will also be bold__
+Emphasis can run *from the end of one line
+to the start of the next*.
 
-```md
-_You **can** combine them_
-```
-
-_You **can** combine them_
+### *Even* a heading **can** shout

@@ -29,3 +29,6 @@ test-results/
 
 # Python
 __pycache__/
+
+# Written into the vault by the HTML export plugin (tools/obsidian-html-export)
+test-fixtures/obsidian-export-vault/golden-html/

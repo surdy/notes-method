@@ -1,49 +1,14 @@
-#### External links
+Suppliers, with notes on how good they are.
 
-Markdown style links can be used to refer to either external objects, such as web pages, or an internal page or image.
+- [Belts and bands](https://example.com/belts) are quick.
+- [Valves][valves] take a month, [Bakelite knobs] longer.
+- <https://example.com/fuses?size=5x20&type=slow> has all fuses.
+- For the rest try https://example.com/surplus, though the search is poor.
+- [Returns](mailto:returns@example.com "Within two weeks") go by mail.
 
-```md
-http://obsidian.md - automatic!
-[Obsidian](http://obsidian.md)
-```
+***[Out of business](https://example.com/closed)***
 
-http://obsidian.md - automatic!
-[Obsidian](http://obsidian.md)
+A path with blanks: [price list, spring](<https://example.com/price list.pdf>). The same, encoded: [price list, autumn](https://example.com/price%20list%202.pdf#page=3)
 
-#### Obsidian URI links
-
-Obsidian URI links can be used to open notes in Obsidian either from another Obsidian vault or another program.
-
-For example, you can link to a file in a vault like so (please note the required encoding):
-
-```md
-[Link to note](obsidian://open?path=D:%2Fpath%2Fto%2Ffile.md)
-```
-
-[Link to note](obsidian://open?path=D:%2Fpath%2Fto%2Ffile.md)
-
-You can link to a note by its vault name and file name instead of path as well:
-
-```md
-[Link to note](obsidian://open?vault=MainVault&file=MyNote.md)
-```
-
-[Link to note](obsidian://open?vault=MainVault&file=MyNote.md)
-
-#### Escaping
-
-If there are spaces in the url, they can be escaped by either using `%20` as a space, such as:
-
-```md
-[Format your notes](Format%20your%20notes)
-```
-
-[Format your notes](Format your notes.md)
-
-Or you can enclose the target in `<>`, such as:
-
-```md
-[Format your notes](<Format your notes>)
-```
-
-[Format your notes](<Format your notes>)
+[valves]: https://example.com/valves
+[Bakelite knobs]: https://example.com/knobs "All colours"

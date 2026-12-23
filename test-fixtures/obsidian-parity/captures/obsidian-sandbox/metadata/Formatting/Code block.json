@@ -1,40 +1,161 @@
 {
  "cache": {
+  "headings": [
+   {
+    "position": {
+     "start": {"line": 7, "col": 0, "offset": 150},
+     "end": {"line": 7, "col": 21, "offset": 171}
+    },
+    "heading": "How a ticket looks",
+    "level": 2
+   },
+   {
+    "position": {
+     "start": {"line": 19, "col": 0, "offset": 308},
+     "end": {"line": 19, "col": 25, "offset": 333}
+    },
+    "heading": "How the fuse is chosen",
+    "level": 2
+   },
+   {
+    "position": {
+     "start": {"line": 34, "col": 0, "offset": 669},
+     "end": {"line": 34, "col": 24, "offset": 693}
+    },
+    "heading": "How the count is made",
+    "level": 2
+   },
+   {
+    "position": {
+     "start": {"line": 42, "col": 0, "offset": 858},
+     "end": {"line": 42, "col": 36, "offset": 894}
+    },
+    "heading": "What a finished report looks like",
+    "level": 2
+   },
+   {
+    "position": {
+     "start": {"line": 65, "col": 0, "offset": 1223},
+     "end": {"line": 65, "col": 20, "offset": 1243}
+    },
+    "heading": "Without any fence",
+    "level": 2
+   }
+  ],
   "sections": [
    {
     "type": "paragraph",
     "position": {
      "start": {"line": 0, "col": 0, "offset": 0},
-     "end": {"line": 0, "col": 232, "offset": 232}
-    }
-   },
-   {
-    "type": "html",
-    "position": {
-     "start": {"line": 2, "col": 0, "offset": 234},
-     "end": {"line": 8, "col": 16, "offset": 340}
+     "end": {"line": 0, "col": 70, "offset": 70}
     }
    },
    {
     "type": "code",
     "position": {
-     "start": {"line": 10, "col": 0, "offset": 342},
-     "end": {"line": 16, "col": 3, "offset": 424}
+     "start": {"line": 2, "col": 0, "offset": 72},
+     "end": {"line": 5, "col": 3, "offset": 148}
+    }
+   },
+   {
+    "type": "heading",
+    "position": {
+     "start": {"line": 7, "col": 0, "offset": 150},
+     "end": {"line": 7, "col": 21, "offset": 171}
     }
    },
    {
     "type": "code",
     "position": {
-     "start": {"line": 19, "col": 0, "offset": 432},
-     "end": {"line": 21, "col": 3, "offset": 544}
+     "start": {"line": 9, "col": 0, "offset": 173},
+     "end": {"line": 17, "col": 3, "offset": 306}
+    }
+   },
+   {
+    "type": "heading",
+    "position": {
+     "start": {"line": 19, "col": 0, "offset": 308},
+     "end": {"line": 19, "col": 25, "offset": 333}
     }
    },
    {
     "type": "code",
     "position": {
-     "start": {"line": 23, "col": 0, "offset": 546},
-     "end": {"line": 23, "col": 102, "offset": 648}
+     "start": {"line": 21, "col": 0, "offset": 335},
+     "end": {"line": 32, "col": 3, "offset": 667}
     }
+   },
+   {
+    "type": "heading",
+    "position": {
+     "start": {"line": 34, "col": 0, "offset": 669},
+     "end": {"line": 34, "col": 24, "offset": 693}
+    }
+   },
+   {
+    "type": "code",
+    "position": {
+     "start": {"line": 36, "col": 0, "offset": 695},
+     "end": {"line": 40, "col": 3, "offset": 856}
+    }
+   },
+   {
+    "type": "heading",
+    "position": {
+     "start": {"line": 42, "col": 0, "offset": 858},
+     "end": {"line": 42, "col": 36, "offset": 894}
+    }
+   },
+   {
+    "type": "code",
+    "position": {
+     "start": {"line": 44, "col": 0, "offset": 896},
+     "end": {"line": 63, "col": 4, "offset": 1221}
+    }
+   },
+   {
+    "type": "heading",
+    "position": {
+     "start": {"line": 65, "col": 0, "offset": 1223},
+     "end": {"line": 65, "col": 20, "offset": 1243}
+    }
+   },
+   {
+    "type": "paragraph",
+    "position": {
+     "start": {"line": 67, "col": 0, "offset": 1245},
+     "end": {"line": 67, "col": 48, "offset": 1293}
+    }
+   },
+   {
+    "type": "code",
+    "position": {
+     "start": {"line": 69, "col": 0, "offset": 1295},
+     "end": {"line": 70, "col": 20, "offset": 1331}
+    }
+   },
+   {
+    "type": "list",
+    "position": {
+     "start": {"line": 72, "col": 0, "offset": 1333},
+     "end": {"line": 78, "col": 25, "offset": 1462}
+    }
+   }
+  ],
+  "listItems": [
+   {
+    "position": {
+     "start": {"line": 72, "col": 0, "offset": 1333},
+     "end": {"line": 76, "col": 6, "offset": 1435}
+    },
+    "parent": -72
+   },
+   {
+    "position": {
+     "start": {"line": 78, "col": 0, "offset": 1437},
+     "end": {"line": 78, "col": 25, "offset": 1462}
+    },
+    "parent": -72
    }
   ],
   "v": 2

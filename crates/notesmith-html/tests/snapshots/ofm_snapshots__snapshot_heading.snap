@@ -2,16 +2,16 @@
 source: crates/notesmith-html/tests/ofm_snapshots.rs
 expression: html
 ---
-<pre><code class="language-md"># This is a heading 1
-## This is a heading 2
-### This is a heading 3 
-#### This is a heading 4
-##### This is a heading 5
-###### This is a heading 6
-</code></pre>
-<h1>This is a heading 1</h1>
-<h2>This is a heading 2</h2>
-<h3>This is a heading 3</h3>
-<h4>This is a heading 4</h4>
-<h5>This is a heading 5</h5>
-<h6>This is a heading 6</h6>
+<h2>Bench manual</h2>
+<p>The title above is on the second level. A sheet may begin anywhere and skip what it likes.</p>
+<h5>Screws</h5>
+<h6>Lost screws</h6>
+<p>Sweep with the magnet first.</p>
+<h1>Bicycles</h1>
+<h3>Brakes <code>front</code> and <em>rear</em></h3>
+<h4>Pads</h4>
+<h1>Tyres</h1>
+<p>Underlined with equals signs, this is a top level again.</p>
+<h2>Tubes</h2>
+<p>And with hyphens, the second.</p>
+<p>#nothing-here is a tag, because there is no blank after the sign. # This is neither.</p>

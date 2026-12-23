@@ -3,21 +3,47 @@
   "links": [
    {
     "position": {
-     "start": {"line": 36, "col": 0, "offset": 1144},
-     "end": {"line": 36, "col": 33, "offset": 1177}
+     "start": {"line": 16, "col": 7, "offset": 303},
+     "end": {"line": 16, "col": 16, "offset": 312}
     },
-    "link": "Format your notes",
-    "original": "[[Format your notes\\|Formatting]]",
-    "displayText": "Formatting"
+    "link": "Links",
+    "original": "[[Links]]",
+    "displayText": "Links"
    },
    {
     "position": {
-     "start": {"line": 36, "col": 37, "offset": 1181},
-     "end": {"line": 36, "col": 58, "offset": 1202}
+     "start": {"line": 23, "col": 2, "offset": 432},
+     "end": {"line": 23, "col": 16, "offset": 446}
     },
-    "link": "Callout",
-    "original": "[[Callout\\|Callouts]]",
-    "displayText": "Callouts"
+    "link": "Task",
+    "original": "[[Task\\|jobs]]",
+    "displayText": "jobs"
+   }
+  ],
+  "headings": [
+   {
+    "position": {
+     "start": {"line": 10, "col": 0, "offset": 213},
+     "end": {"line": 10, "col": 19, "offset": 232}
+    },
+    "heading": "Drawn carelessly",
+    "level": 2
+   },
+   {
+    "position": {
+     "start": {"line": 18, "col": 0, "offset": 336},
+     "end": {"line": 18, "col": 22, "offset": 358}
+    },
+    "heading": "A bar inside a cell",
+    "level": 2
+   },
+   {
+    "position": {
+     "start": {"line": 25, "col": 0, "offset": 465},
+     "end": {"line": 25, "col": 14, "offset": 479}
+    },
+    "heading": "Only a head",
+    "level": 2
    }
   ],
   "sections": [
@@ -25,68 +51,71 @@
     "type": "paragraph",
     "position": {
      "start": {"line": 0, "col": 0, "offset": 0},
-     "end": {"line": 0, "col": 156, "offset": 156}
-    }
-   },
-   {
-    "type": "code",
-    "position": {
-     "start": {"line": 2, "col": 0, "offset": 158},
-     "end": {"line": 7, "col": 3, "offset": 325}
+     "end": {"line": 0, "col": 43, "offset": 43}
     }
    },
    {
     "type": "table",
     "position": {
-     "start": {"line": 9, "col": 0, "offset": 327},
-     "end": {"line": 12, "col": 58, "offset": 484}
-    }
+     "start": {"line": 2, "col": 0, "offset": 45},
+     "end": {"line": 6, "col": 30, "offset": 198}
+    },
+    "id": "price-list"
    },
    {
-    "type": "thematicBreak",
+    "type": "heading",
     "position": {
-     "start": {"line": 14, "col": 0, "offset": 486},
-     "end": {"line": 14, "col": 3, "offset": 489}
-    }
-   },
-   {
-    "type": "code",
-    "position": {
-     "start": {"line": 16, "col": 0, "offset": 491},
-     "end": {"line": 20, "col": 3, "offset": 651}
+     "start": {"line": 10, "col": 0, "offset": 213},
+     "end": {"line": 10, "col": 19, "offset": 232}
     }
    },
    {
     "type": "table",
     "position": {
-     "start": {"line": 22, "col": 0, "offset": 653},
-     "end": {"line": 24, "col": 44, "offset": 803}
+     "start": {"line": 12, "col": 0, "offset": 234},
+     "end": {"line": 16, "col": 38, "offset": 334}
     }
    },
    {
-    "type": "paragraph",
+    "type": "heading",
     "position": {
-     "start": {"line": 26, "col": 0, "offset": 805},
-     "end": {"line": 26, "col": 152, "offset": 957}
-    }
-   },
-   {
-    "type": "code",
-    "position": {
-     "start": {"line": 28, "col": 0, "offset": 959},
-     "end": {"line": 32, "col": 3, "offset": 1085}
+     "start": {"line": 18, "col": 0, "offset": 336},
+     "end": {"line": 18, "col": 22, "offset": 358}
     }
    },
    {
     "type": "table",
     "position": {
-     "start": {"line": 34, "col": 0, "offset": 1087},
-     "end": {"line": 36, "col": 58, "offset": 1202}
+     "start": {"line": 20, "col": 0, "offset": 360},
+     "end": {"line": 23, "col": 33, "offset": 463}
+    }
+   },
+   {
+    "type": "heading",
+    "position": {
+     "start": {"line": 25, "col": 0, "offset": 465},
+     "end": {"line": 25, "col": 14, "offset": 479}
+    }
+   },
+   {
+    "type": "table",
+    "position": {
+     "start": {"line": 27, "col": 0, "offset": 481},
+     "end": {"line": 28, "col": 16, "offset": 514}
     }
    }
   ],
+  "blocks": {
+   "price-list": {
+    "position": {
+     "start": {"line": 2, "col": 0, "offset": 45},
+     "end": {"line": 6, "col": 30, "offset": 198}
+    },
+    "id": "price-list"
+   }
+  },
   "v": 2
  },
- "resolvedLinks": {"Formatting/Format your notes.md": 1, "Formatting/Callout.md": 1},
+ "resolvedLinks": {"Formatting/Links.md": 1, "Formatting/Task.md": 1},
  "unresolvedLinks": {}
 }

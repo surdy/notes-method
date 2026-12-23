@@ -2,11 +2,44 @@
 source: crates/notesmith-html/tests/ofm_snapshots.rs
 expression: html
 ---
-<pre><code class="language-md">&gt; Human beings face ever more complex and urgent problems, and their effectiveness in dealing with these problems is a matter that is critical to the stability and continued progress of society.
-
-\- Doug Engelbart, 1961
-</code></pre>
+<p>Slips from the suggestion box, copied out as they were written.</p>
 <blockquote>
-<p>Human beings face ever more complex and urgent problems, and their effectiveness in dealing with these problems is a matter that is critical to the stability and continued progress of society.</p>
+<p>More hooks by the door, please. On wet evenings the coats end up on the soldering bench.</p>
 </blockquote>
-<p>- Doug Engelbart, 1961</p>
+<h2>Two slips on one pin</h2>
+<blockquote>
+<p>Could the kettle be switched off before the last lamp?</p>
+<p>It was still warm on Monday.</p>
+</blockquote>
+<blockquote>
+<p>Label the adhesive drawer. &quot;Strong&quot; and &quot;very strong&quot; look the same.</p>
+</blockquote>
+<h2>A slip that answers another</h2>
+<blockquote>
+<p>The bicycle stand squeaks.</p>
+<blockquote>
+<p>It squeaks because nobody oils it.</p>
+<blockquote>
+<p>The oil is behind the stand.</p>
+</blockquote>
+</blockquote>
+<p>Oiled on Thursday. No squeak since.</p>
+</blockquote>
+<h2>A slip with a shopping list</h2>
+<blockquote>
+<h4>Wanted</h4>
+<ol>
+<li>zip pulls</li>
+<li>a <em>small</em> magnifier
+<ul>
+<li>with a lamp, if it is cheap</li>
+</ul>
+</li>
+</ol>
+<p><code>AA</code> cells are <strong>not</strong> needed, there is a crate of them.</p>
+</blockquote>
+<h2>A slip in one breath</h2>
+<blockquote>
+<p>This one began on the card<br />
+and ran over the edge, so its second line has no mark.</p>
+</blockquote>

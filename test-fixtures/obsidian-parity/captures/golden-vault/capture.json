@@ -7,14 +7,14 @@
     "unpacked_sha256": "ceebe172c5abaebd9cabc1540a875e73599ecbb7617117804e3a32b64c3bd539"
   },
   "tool_sha256": {
-    "capture.py": "de4b2de4f45587cae46ae6c69e43a5d96e6c04d6fba600c53545f4f6b519c2ca",
-    "driver.py": "be9239919e5f2d08258d7ea497fdf2584570d50dee59b4c46f69a8d4732f7571",
-    "plugin/main.js": "004408734dd3b248a4654a770619a7a5350541bbee616138d5f3d2da6ad0e8d7",
+    "capture.py": "290271c0d4cabd5f5fdcfbc13bf407cea5c2decd82477a5a409e7f779622e406",
+    "driver.py": "fb7222137bceb4738a3e310d1482455dada9ff2990ad7291846cbc0dab2a3792",
+    "plugin/main.js": "cc54018d53efc24c5bf8c73e8417fe1dd29af4555b0b6913d7a159cc38e3f909",
     "plugin/manifest.json": "d9debba3818091893b9354bda872249ae46fed49f0335bda57406a23d6fa5161",
     "pins.json": "72cad811f0cc6d743d8d359bec2e41bd2cb8c69086bd89fc6d24134f6cd41e91",
     "Containerfile": "1c5ea3f8f4e7cc5dd6bcb5b686b315698f95bbb008580f40f41419ae19241554"
   },
-  "corpus_sha256": "279c7d189988120b693b18296f26c7a03e0b3d9214b63749d9b0f66cd0f41e03",
+  "corpus_sha256": "051926d4c4d6e964b1dbd5e2e6a574c37b81b3a6ad5ec7e6e1f27d95974b509e",
   "environment": {
     "render_width": 700,
     "viewport": [
@@ -166,14 +166,14 @@
           "ignored": [
             "vault-id"
           ],
-          "vault_id": "fb8bdeef12abf1e3a05f811a077cf6d5ccd2"
+          "vault_id": "4ff597ece3840324b5ba84a56acc0f870a27"
         },
         "html/strict-on": {
           "empty": false,
           "ignored": [
             "vault-id"
           ],
-          "vault_id": "a49d59f7e487793a708348d1134d17e5e6c1"
+          "vault_id": "426530210dab82fe9c9a9db34453bcd7a59c"
         },
         "metadata": {}
       }
@@ -501,12 +501,12 @@
     "html/strict-off/Customers/Acme Corp/Widget API.html": "f89a5f0fdfa7f747a316ce1aa77af0d1af53b78fd21faa9efaa650943c7b84bd",
     "html/strict-off/Customers/Globex/Account Info.html": "7de0f1b638faaf5ba860311b7d5b4cf58b8b3133604d0a8453025ce22ae699b6",
     "html/strict-off/Customers/Globex/Globex.html": "715c8a10db99d1ce93e3c151561ee855d52217a58e8370e7c2332316087c9991",
-    "html/strict-off/Daily/2025-01-15.html": "af8eae67d75c866b0c356c4b860a750484d74bad8c99c97f0886a9882638b03c",
+    "html/strict-off/Daily/2025-01-15.html": "c759cd30ee7532d4d8c16e8a7d1b85d4a201a90d109859c8327a0cbd2b0d9c50",
     "html/strict-off/Dashboards/Home.html": "3f717e30f08b33ed243cce8d010156d6066ab06260b84570bc1e18e0d2927b1c",
     "html/strict-off/Dashboards/Tasks - Active.html": "25bf5621a6625964dae0da427579a4637ca816d3b91d2667e29a4b7cfd831573",
     "html/strict-off/Dashboards/Weekly Review.html": "97a4def8fdde9e550f3599c211a53cefcef03baf3efb004c2c6aff8f30da916c",
     "html/strict-off/General/2025-01-15 Journal.html": "0b7f9da877214a4969bd46a1b88cec3c5b9f64abff7802f5fa286ef56a2ce7ae",
-    "html/strict-off/General/Callout Feature Showcase.html": "b45555fcde91cb4370d6ca63d8dc4583c3b7e3ca087b89e5f403d1092b50f36e",
+    "html/strict-off/General/Callout Feature Showcase.html": "ddb1a8ea5f1fd8b312f115aa3400ae7dee81147924024c1c08a43c6f38d1368b",
     "html/strict-off/General/OFM Edge Cases.html": "022fc6e4078ded8940a6f7376668f429da1db0c28ef94747d7a76866357201fc",
     "html/strict-off/General/Prototype Notes.html": "4e2403365afe62aba3a342046fc4ee15058b0c1c9ff288b3f9d03a976421d360",
     "html/strict-off/Inbox/2025-01-20 - Renewal Kickoff.html": "c76ccbd943104595f3705a79cf08c351bd738b3172902849208f8d50b70464c8",
@@ -532,12 +532,12 @@
     "html/strict-on/Customers/Acme Corp/Widget API.html": "f89a5f0fdfa7f747a316ce1aa77af0d1af53b78fd21faa9efaa650943c7b84bd",
     "html/strict-on/Customers/Globex/Account Info.html": "70a2effa0484d8c50e639c141f7d3ebf735b2fb76d9aaf32708930a8e1ad022f",
     "html/strict-on/Customers/Globex/Globex.html": "a384f05b2e1530d68014c81f2aa1b0764b240a65714d5a4c5bc4966ef8d1ed84",
-    "html/strict-on/Daily/2025-01-15.html": "79182e0e8c4907fd832e2b316dfdee90031a6ede1dce47c9dc723e346ee0c6fb",
+    "html/strict-on/Daily/2025-01-15.html": "56a270f8b575c2b41280f6738324fc92b5e8cbb8a23b03666af78985bf22784d",
     "html/strict-on/Dashboards/Home.html": "3f717e30f08b33ed243cce8d010156d6066ab06260b84570bc1e18e0d2927b1c",
     "html/strict-on/Dashboards/Tasks - Active.html": "ad65a146a13fd7eba29c28f22464ac1cbef3cd65cd9cfadb18b425c78c0fe96d",
     "html/strict-on/Dashboards/Weekly Review.html": "97a4def8fdde9e550f3599c211a53cefcef03baf3efb004c2c6aff8f30da916c",
     "html/strict-on/General/2025-01-15 Journal.html": "0b7f9da877214a4969bd46a1b88cec3c5b9f64abff7802f5fa286ef56a2ce7ae",
-    "html/strict-on/General/Callout Feature Showcase.html": "b45555fcde91cb4370d6ca63d8dc4583c3b7e3ca087b89e5f403d1092b50f36e",
+    "html/strict-on/General/Callout Feature Showcase.html": "ddb1a8ea5f1fd8b312f115aa3400ae7dee81147924024c1c08a43c6f38d1368b",
     "html/strict-on/General/OFM Edge Cases.html": "85dcc72b8ab4df731b508a676e8780d4afd4e7c640d00f4ce580804a131b52c1",
     "html/strict-on/General/Prototype Notes.html": "5c8152c27b45f8ff4a1c4eed5c5148ac053ac776c2f86619b7cb3491236009be",
     "html/strict-on/Inbox/2025-01-20 - Renewal Kickoff.html": "105f18cb118afdf350f22c2b96ce52d7b62db69df4fe4d80cee1eadfe20248ca",
@@ -568,7 +568,7 @@
     "metadata/Dashboards/Tasks - Active.json": "f2b01e942120a96ed9dfd56a982b4769a6cfa585e3410ffddf51b0dc9d41233f",
     "metadata/Dashboards/Weekly Review.json": "9ecd80391d09771b72fa99fb52c40e1fdb9c9b3f7b042ed62fb7c187bcfb904e",
     "metadata/General/2025-01-15 Journal.json": "ac4cc7d5eff63cfbbadb88184e68d97da4c6ccc3a55b1879e72c9102223c3345",
-    "metadata/General/Callout Feature Showcase.json": "b8fb2f3308499127070075c7fd0788ae227d64021a4160ecfc086da45765f1f6",
+    "metadata/General/Callout Feature Showcase.json": "4da3b31570a04b96b61cd8f75e9889ef636af8cefda1587f53e29216a7eb0c40",
     "metadata/General/OFM Edge Cases.json": "4b303aee6b44adb8f06345d29ab80526260e641d6eea65463e5b9190b9b0a62a",
     "metadata/General/Prototype Notes.json": "0c631fb35f08e183e197142198e4e801fdc1100a03037e07c45863bf13fd5dfe",
     "metadata/Inbox/2025-01-20 - Renewal Kickoff.json": "63482108280884f7e61bd9a1ff5cdb93af157ff4bd2bf6a5685a39d90df67438",

@@ -2,16 +2,14 @@
 source: crates/notesmith-html/tests/ofm_snapshots.rs
 expression: html
 ---
-<pre><code class="language-md">*This text will be italic*
-_This will also be italic_
-</code></pre>
-<p><em>This text will be italic</em><br />
-<em>This will also be italic</em></p>
-<pre><code class="language-md">**This text will be bold**
-__This will also be bold__
-</code></pre>
-<p><strong>This text will be bold</strong><br />
-<strong>This will also be bold</strong></p>
-<pre><code class="language-md">_You **can** combine them_
-</code></pre>
-<p><em>You <strong>can</strong> combine them</em></p>
+<p>Read the label <em>aloud</em> before you cut anything. <em>Slowly</em>, if somebody is taking notes.</p>
+<p><strong>Red is live.</strong> <strong>Blue is not.</strong> On cables from before the change of colours, <em><strong>trust neither</strong></em>.</p>
+<ul>
+<li><em>slanted with <strong>something heavy</strong> inside</em></li>
+<li><strong>heavy with <em>something slanted</em> inside</strong></li>
+<li>half a word: un<em>screw</em>ed, and <strong>dis</strong>connected</li>
+<li>not at all: snake_case_names, 3 * 4 * 5, *starred* on purpose</li>
+</ul>
+<p>Emphasis can run <em>from the end of one line<br />
+to the start of the next</em>.</p>
+<h3><em>Even</em> a heading <strong>can</strong> shout</h3>

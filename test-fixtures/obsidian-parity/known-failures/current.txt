@@ -4269,6 +4269,8 @@ malformed-vault/unclosed-fence.md :: metadata/headings
 malformed-vault/unclosed-fence.md :: metadata/sections
 obsidian-export-vault/Formatting/Blockquote.md :: html/strict-off
 obsidian-export-vault/Formatting/Blockquote.md :: html/strict-on
+obsidian-export-vault/Formatting/Blockquote.md :: metadata/headings
+obsidian-export-vault/Formatting/Blockquote.md :: metadata/listItems
 obsidian-export-vault/Formatting/Blockquote.md :: metadata/sections
 obsidian-export-vault/Formatting/Callout.md :: html/strict-off
 obsidian-export-vault/Formatting/Callout.md :: html/strict-on
@@ -4278,45 +4280,58 @@ obsidian-export-vault/Formatting/Callout.md :: metadata/resolvedLinks
 obsidian-export-vault/Formatting/Callout.md :: metadata/sections
 obsidian-export-vault/Formatting/Code block.md :: html/strict-off
 obsidian-export-vault/Formatting/Code block.md :: html/strict-on
+obsidian-export-vault/Formatting/Code block.md :: metadata/headings
+obsidian-export-vault/Formatting/Code block.md :: metadata/listItems
 obsidian-export-vault/Formatting/Code block.md :: metadata/sections
 obsidian-export-vault/Formatting/Comment.md :: html/strict-off
 obsidian-export-vault/Formatting/Comment.md :: html/strict-on
+obsidian-export-vault/Formatting/Comment.md :: metadata/listItems
 obsidian-export-vault/Formatting/Comment.md :: metadata/sections
 obsidian-export-vault/Formatting/Diagram.md :: html/strict-off
 obsidian-export-vault/Formatting/Diagram.md :: html/strict-on
-obsidian-export-vault/Formatting/Diagram.md :: metadata/blocks
-obsidian-export-vault/Formatting/Diagram.md :: metadata/links
-obsidian-export-vault/Formatting/Diagram.md :: metadata/resolvedLinks
+obsidian-export-vault/Formatting/Diagram.md :: metadata/headings
 obsidian-export-vault/Formatting/Diagram.md :: metadata/sections
 obsidian-export-vault/Formatting/Embeds.md :: html/strict-off
 obsidian-export-vault/Formatting/Embeds.md :: html/strict-on
 obsidian-export-vault/Formatting/Embeds.md :: metadata/embeds
-obsidian-export-vault/Formatting/Embeds.md :: metadata/links
+obsidian-export-vault/Formatting/Embeds.md :: metadata/headings
 obsidian-export-vault/Formatting/Embeds.md :: metadata/resolvedLinks
 obsidian-export-vault/Formatting/Embeds.md :: metadata/sections
 obsidian-export-vault/Formatting/Embeds.md :: metadata/unresolvedLinks
 obsidian-export-vault/Formatting/Emphasis.md :: html/strict-off
 obsidian-export-vault/Formatting/Emphasis.md :: html/strict-on
+obsidian-export-vault/Formatting/Emphasis.md :: metadata/headings
+obsidian-export-vault/Formatting/Emphasis.md :: metadata/listItems
 obsidian-export-vault/Formatting/Emphasis.md :: metadata/sections
 obsidian-export-vault/Formatting/Footnote.md :: html/strict-off
 obsidian-export-vault/Formatting/Footnote.md :: html/strict-on
 obsidian-export-vault/Formatting/Footnote.md :: metadata/footnoteRefs
 obsidian-export-vault/Formatting/Footnote.md :: metadata/footnotes
+obsidian-export-vault/Formatting/Footnote.md :: metadata/headings
+obsidian-export-vault/Formatting/Footnote.md :: metadata/listItems
+obsidian-export-vault/Formatting/Footnote.md :: metadata/resolvedLinks
 obsidian-export-vault/Formatting/Footnote.md :: metadata/sections
 obsidian-export-vault/Formatting/Format your notes.md :: html/strict-off
 obsidian-export-vault/Formatting/Format your notes.md :: html/strict-on
 obsidian-export-vault/Formatting/Format your notes.md :: metadata/embeds
+obsidian-export-vault/Formatting/Format your notes.md :: metadata/headings
+obsidian-export-vault/Formatting/Format your notes.md :: metadata/listItems
 obsidian-export-vault/Formatting/Format your notes.md :: metadata/resolvedLinks
 obsidian-export-vault/Formatting/Format your notes.md :: metadata/sections
 obsidian-export-vault/Formatting/Heading.md :: html/strict-off
 obsidian-export-vault/Formatting/Heading.md :: html/strict-on
 obsidian-export-vault/Formatting/Heading.md :: metadata/headings
 obsidian-export-vault/Formatting/Heading.md :: metadata/sections
+obsidian-export-vault/Formatting/Heading.md :: metadata/tags
 obsidian-export-vault/Formatting/Highlighting.md :: html/strict-off
 obsidian-export-vault/Formatting/Highlighting.md :: html/strict-on
+obsidian-export-vault/Formatting/Highlighting.md :: metadata/links
+obsidian-export-vault/Formatting/Highlighting.md :: metadata/listItems
+obsidian-export-vault/Formatting/Highlighting.md :: metadata/resolvedLinks
 obsidian-export-vault/Formatting/Highlighting.md :: metadata/sections
 obsidian-export-vault/Formatting/Horizontal divider.md :: html/strict-off
 obsidian-export-vault/Formatting/Horizontal divider.md :: html/strict-on
+obsidian-export-vault/Formatting/Horizontal divider.md :: metadata/headings
 obsidian-export-vault/Formatting/Horizontal divider.md :: metadata/sections
 obsidian-export-vault/Formatting/Images.md :: html/strict-off
 obsidian-export-vault/Formatting/Images.md :: html/strict-on
@@ -4324,57 +4339,103 @@ obsidian-export-vault/Formatting/Images.md :: metadata/headings
 obsidian-export-vault/Formatting/Images.md :: metadata/sections
 obsidian-export-vault/Formatting/Inline code.md :: html/strict-off
 obsidian-export-vault/Formatting/Inline code.md :: html/strict-on
+obsidian-export-vault/Formatting/Inline code.md :: metadata/headings
+obsidian-export-vault/Formatting/Inline code.md :: metadata/listItems
 obsidian-export-vault/Formatting/Inline code.md :: metadata/sections
 obsidian-export-vault/Formatting/Internal link.md :: html/strict-off
 obsidian-export-vault/Formatting/Internal link.md :: html/strict-on
+obsidian-export-vault/Formatting/Internal link.md :: metadata/headings
 obsidian-export-vault/Formatting/Internal link.md :: metadata/links
+obsidian-export-vault/Formatting/Internal link.md :: metadata/listItems
 obsidian-export-vault/Formatting/Internal link.md :: metadata/resolvedLinks
 obsidian-export-vault/Formatting/Internal link.md :: metadata/sections
+obsidian-export-vault/Formatting/Internal link.md :: metadata/unresolvedLinks
 obsidian-export-vault/Formatting/Links.md :: html/strict-off
 obsidian-export-vault/Formatting/Links.md :: html/strict-on
-obsidian-export-vault/Formatting/Links.md :: metadata/headings
 obsidian-export-vault/Formatting/Links.md :: metadata/links
-obsidian-export-vault/Formatting/Links.md :: metadata/resolvedLinks
+obsidian-export-vault/Formatting/Links.md :: metadata/listItems
+obsidian-export-vault/Formatting/Links.md :: metadata/referenceLinks
 obsidian-export-vault/Formatting/Links.md :: metadata/sections
 obsidian-export-vault/Formatting/Lists.md :: html/strict-off
 obsidian-export-vault/Formatting/Lists.md :: html/strict-on
+obsidian-export-vault/Formatting/Lists.md :: metadata/headings
 obsidian-export-vault/Formatting/Lists.md :: metadata/listItems
 obsidian-export-vault/Formatting/Lists.md :: metadata/sections
 obsidian-export-vault/Formatting/Math.md :: html/strict-off
 obsidian-export-vault/Formatting/Math.md :: html/strict-on
+obsidian-export-vault/Formatting/Math.md :: metadata/headings
+obsidian-export-vault/Formatting/Math.md :: metadata/listItems
 obsidian-export-vault/Formatting/Math.md :: metadata/sections
 obsidian-export-vault/Formatting/Strikethrough.md :: html/strict-off
 obsidian-export-vault/Formatting/Strikethrough.md :: html/strict-on
+obsidian-export-vault/Formatting/Strikethrough.md :: metadata/listItems
+obsidian-export-vault/Formatting/Strikethrough.md :: metadata/resolvedLinks
 obsidian-export-vault/Formatting/Strikethrough.md :: metadata/sections
 obsidian-export-vault/Formatting/Table.md :: html/strict-off
 obsidian-export-vault/Formatting/Table.md :: html/strict-on
+obsidian-export-vault/Formatting/Table.md :: metadata/blocks
+obsidian-export-vault/Formatting/Table.md :: metadata/headings
 obsidian-export-vault/Formatting/Table.md :: metadata/links
 obsidian-export-vault/Formatting/Table.md :: metadata/resolvedLinks
 obsidian-export-vault/Formatting/Table.md :: metadata/sections
 obsidian-export-vault/Formatting/Table.md :: metadata/unresolvedLinks
 obsidian-export-vault/Formatting/Task.md :: html/strict-off
 obsidian-export-vault/Formatting/Task.md :: html/strict-on
+obsidian-export-vault/Formatting/Task.md :: metadata/headings
+obsidian-export-vault/Formatting/Task.md :: metadata/links
 obsidian-export-vault/Formatting/Task.md :: metadata/listItems
+obsidian-export-vault/Formatting/Task.md :: metadata/resolvedLinks
 obsidian-export-vault/Formatting/Task.md :: metadata/sections
 obsidian-export-vault/Formatting/Task.md :: metadata/tags
 obsidian-export-vault/test-ofm/Welcome.md :: html/strict-off
 obsidian-export-vault/test-ofm/Welcome.md :: html/strict-on
+obsidian-export-vault/test-ofm/Welcome.md :: metadata/headings
 obsidian-export-vault/test-ofm/Welcome.md :: metadata/links
+obsidian-export-vault/test-ofm/Welcome.md :: metadata/listItems
+obsidian-export-vault/test-ofm/Welcome.md :: metadata/resolvedLinks
 obsidian-export-vault/test-ofm/Welcome.md :: metadata/sections
-obsidian-sandbox/Adventurer/From plain-text note-taking.md :: html/strict-off
-obsidian-sandbox/Adventurer/From plain-text note-taking.md :: html/strict-on
-obsidian-sandbox/Adventurer/From plain-text note-taking.md :: metadata/resolvedLinks
-obsidian-sandbox/Adventurer/From plain-text note-taking.md :: metadata/sections
-obsidian-sandbox/Adventurer/From standard note-taking.md :: html/strict-off
-obsidian-sandbox/Adventurer/From standard note-taking.md :: html/strict-on
-obsidian-sandbox/Adventurer/From standard note-taking.md :: metadata/resolvedLinks
-obsidian-sandbox/Adventurer/From standard note-taking.md :: metadata/sections
-obsidian-sandbox/Adventurer/No prior experience.md :: html/strict-off
-obsidian-sandbox/Adventurer/No prior experience.md :: html/strict-on
-obsidian-sandbox/Adventurer/No prior experience.md :: metadata/resolvedLinks
-obsidian-sandbox/Adventurer/No prior experience.md :: metadata/sections
+obsidian-sandbox/Benches/Bicycle stand.md :: html/strict-off
+obsidian-sandbox/Benches/Bicycle stand.md :: html/strict-on
+obsidian-sandbox/Benches/Bicycle stand.md :: metadata/headings
+obsidian-sandbox/Benches/Bicycle stand.md :: metadata/links
+obsidian-sandbox/Benches/Bicycle stand.md :: metadata/listItems
+obsidian-sandbox/Benches/Bicycle stand.md :: metadata/resolvedLinks
+obsidian-sandbox/Benches/Bicycle stand.md :: metadata/sections
+obsidian-sandbox/Benches/Radio corner.md :: html/strict-off
+obsidian-sandbox/Benches/Radio corner.md :: html/strict-on
+obsidian-sandbox/Benches/Radio corner.md :: metadata/footnoteRefs
+obsidian-sandbox/Benches/Radio corner.md :: metadata/footnotes
+obsidian-sandbox/Benches/Radio corner.md :: metadata/links
+obsidian-sandbox/Benches/Radio corner.md :: metadata/resolvedLinks
+obsidian-sandbox/Benches/Radio corner.md :: metadata/sections
+obsidian-sandbox/Benches/Sewing table.md :: html/strict-off
+obsidian-sandbox/Benches/Sewing table.md :: html/strict-on
+obsidian-sandbox/Benches/Sewing table.md :: metadata/headings
+obsidian-sandbox/Benches/Sewing table.md :: metadata/listItems
+obsidian-sandbox/Benches/Sewing table.md :: metadata/sections
+obsidian-sandbox/Evenings/Closing up.md :: html/strict-off
+obsidian-sandbox/Evenings/Closing up.md :: html/strict-on
+obsidian-sandbox/Evenings/Closing up.md :: metadata/embeds
+obsidian-sandbox/Evenings/Closing up.md :: metadata/listItems
+obsidian-sandbox/Evenings/Closing up.md :: metadata/resolvedLinks
+obsidian-sandbox/Evenings/Closing up.md :: metadata/sections
+obsidian-sandbox/Evenings/First visit.md :: html/strict-off
+obsidian-sandbox/Evenings/First visit.md :: html/strict-on
+obsidian-sandbox/Evenings/First visit.md :: metadata/headings
+obsidian-sandbox/Evenings/First visit.md :: metadata/links
+obsidian-sandbox/Evenings/First visit.md :: metadata/resolvedLinks
+obsidian-sandbox/Evenings/First visit.md :: metadata/sections
+obsidian-sandbox/Evenings/Repair night plan.md :: html/strict-off
+obsidian-sandbox/Evenings/Repair night plan.md :: html/strict-on
+obsidian-sandbox/Evenings/Repair night plan.md :: metadata/frontmatterOrder
+obsidian-sandbox/Evenings/Repair night plan.md :: metadata/frontmatterPosition
+obsidian-sandbox/Evenings/Repair night plan.md :: metadata/links
+obsidian-sandbox/Evenings/Repair night plan.md :: metadata/resolvedLinks
+obsidian-sandbox/Evenings/Repair night plan.md :: metadata/sections
 obsidian-sandbox/Formatting/Blockquote.md :: html/strict-off
 obsidian-sandbox/Formatting/Blockquote.md :: html/strict-on
+obsidian-sandbox/Formatting/Blockquote.md :: metadata/headings
+obsidian-sandbox/Formatting/Blockquote.md :: metadata/listItems
 obsidian-sandbox/Formatting/Blockquote.md :: metadata/sections
 obsidian-sandbox/Formatting/Callout.md :: html/strict-off
 obsidian-sandbox/Formatting/Callout.md :: html/strict-on
@@ -4384,45 +4445,58 @@ obsidian-sandbox/Formatting/Callout.md :: metadata/resolvedLinks
 obsidian-sandbox/Formatting/Callout.md :: metadata/sections
 obsidian-sandbox/Formatting/Code block.md :: html/strict-off
 obsidian-sandbox/Formatting/Code block.md :: html/strict-on
+obsidian-sandbox/Formatting/Code block.md :: metadata/headings
+obsidian-sandbox/Formatting/Code block.md :: metadata/listItems
 obsidian-sandbox/Formatting/Code block.md :: metadata/sections
 obsidian-sandbox/Formatting/Comment.md :: html/strict-off
 obsidian-sandbox/Formatting/Comment.md :: html/strict-on
+obsidian-sandbox/Formatting/Comment.md :: metadata/listItems
 obsidian-sandbox/Formatting/Comment.md :: metadata/sections
 obsidian-sandbox/Formatting/Diagram.md :: html/strict-off
 obsidian-sandbox/Formatting/Diagram.md :: html/strict-on
-obsidian-sandbox/Formatting/Diagram.md :: metadata/blocks
-obsidian-sandbox/Formatting/Diagram.md :: metadata/links
-obsidian-sandbox/Formatting/Diagram.md :: metadata/resolvedLinks
+obsidian-sandbox/Formatting/Diagram.md :: metadata/headings
 obsidian-sandbox/Formatting/Diagram.md :: metadata/sections
 obsidian-sandbox/Formatting/Embeds.md :: html/strict-off
 obsidian-sandbox/Formatting/Embeds.md :: html/strict-on
 obsidian-sandbox/Formatting/Embeds.md :: metadata/embeds
-obsidian-sandbox/Formatting/Embeds.md :: metadata/links
+obsidian-sandbox/Formatting/Embeds.md :: metadata/headings
 obsidian-sandbox/Formatting/Embeds.md :: metadata/resolvedLinks
 obsidian-sandbox/Formatting/Embeds.md :: metadata/sections
 obsidian-sandbox/Formatting/Embeds.md :: metadata/unresolvedLinks
 obsidian-sandbox/Formatting/Emphasis.md :: html/strict-off
 obsidian-sandbox/Formatting/Emphasis.md :: html/strict-on
+obsidian-sandbox/Formatting/Emphasis.md :: metadata/headings
+obsidian-sandbox/Formatting/Emphasis.md :: metadata/listItems
 obsidian-sandbox/Formatting/Emphasis.md :: metadata/sections
 obsidian-sandbox/Formatting/Footnote.md :: html/strict-off
 obsidian-sandbox/Formatting/Footnote.md :: html/strict-on
 obsidian-sandbox/Formatting/Footnote.md :: metadata/footnoteRefs
 obsidian-sandbox/Formatting/Footnote.md :: metadata/footnotes
+obsidian-sandbox/Formatting/Footnote.md :: metadata/headings
+obsidian-sandbox/Formatting/Footnote.md :: metadata/listItems
+obsidian-sandbox/Formatting/Footnote.md :: metadata/resolvedLinks
 obsidian-sandbox/Formatting/Footnote.md :: metadata/sections
 obsidian-sandbox/Formatting/Format your notes.md :: html/strict-off
 obsidian-sandbox/Formatting/Format your notes.md :: html/strict-on
 obsidian-sandbox/Formatting/Format your notes.md :: metadata/embeds
+obsidian-sandbox/Formatting/Format your notes.md :: metadata/headings
+obsidian-sandbox/Formatting/Format your notes.md :: metadata/listItems
 obsidian-sandbox/Formatting/Format your notes.md :: metadata/resolvedLinks
 obsidian-sandbox/Formatting/Format your notes.md :: metadata/sections
 obsidian-sandbox/Formatting/Heading.md :: html/strict-off
 obsidian-sandbox/Formatting/Heading.md :: html/strict-on
 obsidian-sandbox/Formatting/Heading.md :: metadata/headings
 obsidian-sandbox/Formatting/Heading.md :: metadata/sections
+obsidian-sandbox/Formatting/Heading.md :: metadata/tags
 obsidian-sandbox/Formatting/Highlighting.md :: html/strict-off
 obsidian-sandbox/Formatting/Highlighting.md :: html/strict-on
+obsidian-sandbox/Formatting/Highlighting.md :: metadata/links
+obsidian-sandbox/Formatting/Highlighting.md :: metadata/listItems
+obsidian-sandbox/Formatting/Highlighting.md :: metadata/resolvedLinks
 obsidian-sandbox/Formatting/Highlighting.md :: metadata/sections
 obsidian-sandbox/Formatting/Horizontal divider.md :: html/strict-off
 obsidian-sandbox/Formatting/Horizontal divider.md :: html/strict-on
+obsidian-sandbox/Formatting/Horizontal divider.md :: metadata/headings
 obsidian-sandbox/Formatting/Horizontal divider.md :: metadata/sections
 obsidian-sandbox/Formatting/Images.md :: html/strict-off
 obsidian-sandbox/Formatting/Images.md :: html/strict-on
@@ -4430,78 +4504,78 @@ obsidian-sandbox/Formatting/Images.md :: metadata/headings
 obsidian-sandbox/Formatting/Images.md :: metadata/sections
 obsidian-sandbox/Formatting/Inline code.md :: html/strict-off
 obsidian-sandbox/Formatting/Inline code.md :: html/strict-on
+obsidian-sandbox/Formatting/Inline code.md :: metadata/headings
+obsidian-sandbox/Formatting/Inline code.md :: metadata/listItems
 obsidian-sandbox/Formatting/Inline code.md :: metadata/sections
 obsidian-sandbox/Formatting/Internal link.md :: html/strict-off
 obsidian-sandbox/Formatting/Internal link.md :: html/strict-on
+obsidian-sandbox/Formatting/Internal link.md :: metadata/headings
 obsidian-sandbox/Formatting/Internal link.md :: metadata/links
+obsidian-sandbox/Formatting/Internal link.md :: metadata/listItems
 obsidian-sandbox/Formatting/Internal link.md :: metadata/resolvedLinks
 obsidian-sandbox/Formatting/Internal link.md :: metadata/sections
+obsidian-sandbox/Formatting/Internal link.md :: metadata/unresolvedLinks
 obsidian-sandbox/Formatting/Links.md :: html/strict-off
 obsidian-sandbox/Formatting/Links.md :: html/strict-on
-obsidian-sandbox/Formatting/Links.md :: metadata/headings
 obsidian-sandbox/Formatting/Links.md :: metadata/links
-obsidian-sandbox/Formatting/Links.md :: metadata/resolvedLinks
+obsidian-sandbox/Formatting/Links.md :: metadata/listItems
+obsidian-sandbox/Formatting/Links.md :: metadata/referenceLinks
 obsidian-sandbox/Formatting/Links.md :: metadata/sections
 obsidian-sandbox/Formatting/Lists.md :: html/strict-off
 obsidian-sandbox/Formatting/Lists.md :: html/strict-on
+obsidian-sandbox/Formatting/Lists.md :: metadata/headings
 obsidian-sandbox/Formatting/Lists.md :: metadata/listItems
 obsidian-sandbox/Formatting/Lists.md :: metadata/sections
 obsidian-sandbox/Formatting/Math.md :: html/strict-off
 obsidian-sandbox/Formatting/Math.md :: html/strict-on
+obsidian-sandbox/Formatting/Math.md :: metadata/headings
+obsidian-sandbox/Formatting/Math.md :: metadata/listItems
 obsidian-sandbox/Formatting/Math.md :: metadata/sections
 obsidian-sandbox/Formatting/Strikethrough.md :: html/strict-off
 obsidian-sandbox/Formatting/Strikethrough.md :: html/strict-on
+obsidian-sandbox/Formatting/Strikethrough.md :: metadata/listItems
+obsidian-sandbox/Formatting/Strikethrough.md :: metadata/resolvedLinks
 obsidian-sandbox/Formatting/Strikethrough.md :: metadata/sections
 obsidian-sandbox/Formatting/Table.md :: html/strict-off
 obsidian-sandbox/Formatting/Table.md :: html/strict-on
+obsidian-sandbox/Formatting/Table.md :: metadata/blocks
+obsidian-sandbox/Formatting/Table.md :: metadata/headings
 obsidian-sandbox/Formatting/Table.md :: metadata/links
 obsidian-sandbox/Formatting/Table.md :: metadata/resolvedLinks
 obsidian-sandbox/Formatting/Table.md :: metadata/sections
 obsidian-sandbox/Formatting/Table.md :: metadata/unresolvedLinks
 obsidian-sandbox/Formatting/Task.md :: html/strict-off
 obsidian-sandbox/Formatting/Task.md :: html/strict-on
+obsidian-sandbox/Formatting/Task.md :: metadata/headings
+obsidian-sandbox/Formatting/Task.md :: metadata/links
 obsidian-sandbox/Formatting/Task.md :: metadata/listItems
+obsidian-sandbox/Formatting/Task.md :: metadata/resolvedLinks
 obsidian-sandbox/Formatting/Task.md :: metadata/sections
 obsidian-sandbox/Formatting/Task.md :: metadata/tags
-obsidian-sandbox/Guides/Create a vault.md :: html/strict-off
-obsidian-sandbox/Guides/Create a vault.md :: html/strict-on
-obsidian-sandbox/Guides/Create a vault.md :: metadata/links
-obsidian-sandbox/Guides/Create a vault.md :: metadata/listItems
-obsidian-sandbox/Guides/Create a vault.md :: metadata/resolvedLinks
-obsidian-sandbox/Guides/Create a vault.md :: metadata/sections
-obsidian-sandbox/Guides/Create your first note.md :: html/strict-off
-obsidian-sandbox/Guides/Create your first note.md :: html/strict-on
-obsidian-sandbox/Guides/Create your first note.md :: metadata/headings
-obsidian-sandbox/Guides/Create your first note.md :: metadata/links
-obsidian-sandbox/Guides/Create your first note.md :: metadata/listItems
-obsidian-sandbox/Guides/Create your first note.md :: metadata/resolvedLinks
-obsidian-sandbox/Guides/Create your first note.md :: metadata/sections
-obsidian-sandbox/Guides/Get started with Obsidian.md :: html/strict-off
-obsidian-sandbox/Guides/Get started with Obsidian.md :: html/strict-on
-obsidian-sandbox/Guides/Get started with Obsidian.md :: metadata/links
-obsidian-sandbox/Guides/Get started with Obsidian.md :: metadata/listItems
-obsidian-sandbox/Guides/Get started with Obsidian.md :: metadata/resolvedLinks
-obsidian-sandbox/Guides/Get started with Obsidian.md :: metadata/sections
-obsidian-sandbox/Guides/Link notes.md :: html/strict-off
-obsidian-sandbox/Guides/Link notes.md :: html/strict-on
-obsidian-sandbox/Guides/Link notes.md :: metadata/headings
-obsidian-sandbox/Guides/Link notes.md :: metadata/listItems
-obsidian-sandbox/Guides/Link notes.md :: metadata/resolvedLinks
-obsidian-sandbox/Guides/Link notes.md :: metadata/sections
-obsidian-sandbox/Plugins make Obsidian special for you.md :: html/strict-off
-obsidian-sandbox/Plugins make Obsidian special for you.md :: html/strict-on
-obsidian-sandbox/Plugins make Obsidian special for you.md :: metadata/headings
-obsidian-sandbox/Plugins make Obsidian special for you.md :: metadata/links
-obsidian-sandbox/Plugins make Obsidian special for you.md :: metadata/resolvedLinks
-obsidian-sandbox/Plugins make Obsidian special for you.md :: metadata/sections
-obsidian-sandbox/Start here.md :: html/strict-off
-obsidian-sandbox/Start here.md :: html/strict-on
-obsidian-sandbox/Start here.md :: metadata/headings
-obsidian-sandbox/Start here.md :: metadata/listItems
-obsidian-sandbox/Start here.md :: metadata/resolvedLinks
-obsidian-sandbox/Start here.md :: metadata/sections
-obsidian-sandbox/Vault is just a local folder.md :: html/strict-off
-obsidian-sandbox/Vault is just a local folder.md :: html/strict-on
-obsidian-sandbox/Vault is just a local folder.md :: metadata/links
-obsidian-sandbox/Vault is just a local folder.md :: metadata/resolvedLinks
-obsidian-sandbox/Vault is just a local folder.md :: metadata/sections
+obsidian-sandbox/Front desk.md :: html/strict-off
+obsidian-sandbox/Front desk.md :: html/strict-on
+obsidian-sandbox/Front desk.md :: metadata/frontmatterOrder
+obsidian-sandbox/Front desk.md :: metadata/frontmatterPosition
+obsidian-sandbox/Front desk.md :: metadata/headings
+obsidian-sandbox/Front desk.md :: metadata/links
+obsidian-sandbox/Front desk.md :: metadata/listItems
+obsidian-sandbox/Front desk.md :: metadata/resolvedLinks
+obsidian-sandbox/Front desk.md :: metadata/sections
+obsidian-sandbox/Front desk.md :: metadata/tags
+obsidian-sandbox/House rules.md :: html/strict-off
+obsidian-sandbox/House rules.md :: html/strict-on
+obsidian-sandbox/House rules.md :: metadata/listItems
+obsidian-sandbox/House rules.md :: metadata/resolvedLinks
+obsidian-sandbox/House rules.md :: metadata/sections
+obsidian-sandbox/House rules.md :: metadata/tags
+obsidian-sandbox/Stock/Borrowed tools.md :: html/strict-off
+obsidian-sandbox/Stock/Borrowed tools.md :: html/strict-on
+obsidian-sandbox/Stock/Borrowed tools.md :: metadata/headings
+obsidian-sandbox/Stock/Borrowed tools.md :: metadata/listItems
+obsidian-sandbox/Stock/Borrowed tools.md :: metadata/resolvedLinks
+obsidian-sandbox/Stock/Borrowed tools.md :: metadata/sections
+obsidian-sandbox/Stock/Spare parts.md :: html/strict-off
+obsidian-sandbox/Stock/Spare parts.md :: html/strict-on
+obsidian-sandbox/Stock/Spare parts.md :: metadata/headings
+obsidian-sandbox/Stock/Spare parts.md :: metadata/listItems
+obsidian-sandbox/Stock/Spare parts.md :: metadata/sections

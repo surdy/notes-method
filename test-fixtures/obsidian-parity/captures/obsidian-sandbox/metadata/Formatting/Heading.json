@@ -1,103 +1,170 @@
 {
  "cache": {
+  "tags": [
+   {
+    "position": {
+     "start": {"line": 26, "col": 0, "offset": 346},
+     "end": {"line": 26, "col": 13, "offset": 359}
+    },
+    "tag": "#nothing-here"
+   }
+  ],
   "headings": [
    {
     "position": {
-     "start": {"line": 9, "col": 0, "offset": 159},
-     "end": {"line": 9, "col": 21, "offset": 180}
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 0, "col": 15, "offset": 15}
     },
-    "heading": "This is a heading 1",
-    "level": 1
-   },
-   {
-    "position": {
-     "start": {"line": 10, "col": 0, "offset": 181},
-     "end": {"line": 10, "col": 22, "offset": 203}
-    },
-    "heading": "This is a heading 2",
+    "heading": "Bench manual",
     "level": 2
    },
    {
     "position": {
-     "start": {"line": 11, "col": 0, "offset": 204},
-     "end": {"line": 11, "col": 24, "offset": 228}
+     "start": {"line": 4, "col": 0, "offset": 109},
+     "end": {"line": 4, "col": 12, "offset": 121}
     },
-    "heading": "This is a heading 3",
-    "level": 3
-   },
-   {
-    "position": {
-     "start": {"line": 12, "col": 0, "offset": 229},
-     "end": {"line": 12, "col": 24, "offset": 253}
-    },
-    "heading": "This is a heading 4",
-    "level": 4
-   },
-   {
-    "position": {
-     "start": {"line": 13, "col": 0, "offset": 254},
-     "end": {"line": 13, "col": 25, "offset": 279}
-    },
-    "heading": "This is a heading 5",
+    "heading": "Screws",
     "level": 5
    },
    {
     "position": {
-     "start": {"line": 14, "col": 0, "offset": 280},
-     "end": {"line": 14, "col": 26, "offset": 306}
+     "start": {"line": 6, "col": 0, "offset": 123},
+     "end": {"line": 6, "col": 18, "offset": 141}
     },
-    "heading": "This is a heading 6",
+    "heading": "Lost screws",
     "level": 6
+   },
+   {
+    "position": {
+     "start": {"line": 10, "col": 0, "offset": 173},
+     "end": {"line": 10, "col": 10, "offset": 183}
+    },
+    "heading": "Bicycles",
+    "level": 1
+   },
+   {
+    "position": {
+     "start": {"line": 12, "col": 0, "offset": 185},
+     "end": {"line": 12, "col": 33, "offset": 218}
+    },
+    "heading": "Brakes `front` and *rear*",
+    "level": 3
+   },
+   {
+    "position": {
+     "start": {"line": 14, "col": 0, "offset": 220},
+     "end": {"line": 14, "col": 9, "offset": 229}
+    },
+    "heading": "Pads",
+    "level": 4
+   },
+   {
+    "position": {
+     "start": {"line": 16, "col": 0, "offset": 231},
+     "end": {"line": 17, "col": 5, "offset": 242}
+    },
+    "heading": "Tyres",
+    "level": 1
+   },
+   {
+    "position": {
+     "start": {"line": 21, "col": 0, "offset": 302},
+     "end": {"line": 22, "col": 5, "offset": 313}
+    },
+    "heading": "Tubes",
+    "level": 2
    }
   ],
   "sections": [
    {
-    "type": "code",
+    "type": "heading",
     "position": {
      "start": {"line": 0, "col": 0, "offset": 0},
-     "end": {"line": 7, "col": 3, "offset": 157}
+     "end": {"line": 0, "col": 15, "offset": 15}
+    }
+   },
+   {
+    "type": "paragraph",
+    "position": {
+     "start": {"line": 2, "col": 0, "offset": 17},
+     "end": {"line": 2, "col": 90, "offset": 107}
     }
    },
    {
     "type": "heading",
     "position": {
-     "start": {"line": 9, "col": 0, "offset": 159},
-     "end": {"line": 9, "col": 21, "offset": 180}
+     "start": {"line": 4, "col": 0, "offset": 109},
+     "end": {"line": 4, "col": 12, "offset": 121}
     }
    },
    {
     "type": "heading",
     "position": {
-     "start": {"line": 10, "col": 0, "offset": 181},
-     "end": {"line": 10, "col": 22, "offset": 203}
+     "start": {"line": 6, "col": 0, "offset": 123},
+     "end": {"line": 6, "col": 18, "offset": 141}
+    }
+   },
+   {
+    "type": "paragraph",
+    "position": {
+     "start": {"line": 8, "col": 0, "offset": 143},
+     "end": {"line": 8, "col": 28, "offset": 171}
     }
    },
    {
     "type": "heading",
     "position": {
-     "start": {"line": 11, "col": 0, "offset": 204},
-     "end": {"line": 11, "col": 24, "offset": 228}
+     "start": {"line": 10, "col": 0, "offset": 173},
+     "end": {"line": 10, "col": 10, "offset": 183}
     }
    },
    {
     "type": "heading",
     "position": {
-     "start": {"line": 12, "col": 0, "offset": 229},
-     "end": {"line": 12, "col": 24, "offset": 253}
+     "start": {"line": 12, "col": 0, "offset": 185},
+     "end": {"line": 12, "col": 33, "offset": 218}
     }
    },
    {
     "type": "heading",
     "position": {
-     "start": {"line": 13, "col": 0, "offset": 254},
-     "end": {"line": 13, "col": 25, "offset": 279}
+     "start": {"line": 14, "col": 0, "offset": 220},
+     "end": {"line": 14, "col": 9, "offset": 229}
     }
    },
    {
     "type": "heading",
     "position": {
-     "start": {"line": 14, "col": 0, "offset": 280},
-     "end": {"line": 14, "col": 26, "offset": 306}
+     "start": {"line": 16, "col": 0, "offset": 231},
+     "end": {"line": 17, "col": 5, "offset": 242}
+    }
+   },
+   {
+    "type": "paragraph",
+    "position": {
+     "start": {"line": 19, "col": 0, "offset": 244},
+     "end": {"line": 19, "col": 56, "offset": 300}
+    }
+   },
+   {
+    "type": "heading",
+    "position": {
+     "start": {"line": 21, "col": 0, "offset": 302},
+     "end": {"line": 22, "col": 5, "offset": 313}
+    }
+   },
+   {
+    "type": "paragraph",
+    "position": {
+     "start": {"line": 24, "col": 0, "offset": 315},
+     "end": {"line": 24, "col": 29, "offset": 344}
+    }
+   },
+   {
+    "type": "paragraph",
+    "position": {
+     "start": {"line": 26, "col": 0, "offset": 346},
+     "end": {"line": 26, "col": 85, "offset": 431}
     }
    }
   ],

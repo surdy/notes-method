@@ -1,5 +1,9 @@
-This is your new *vault*.
+# A shed inside the workshop
 
-Make a note of something, [[create a link]], or try [the Importer](https://help.obsidian.md/Plugins/Importer)!
+This folder is a vault of its own, kept in the folder of a larger one.
 
-When you're ready, delete this note and make the vault your own.
+1. Opened alone, it holds nothing but this page.
+2. Seen from the larger one, [[Horizontal divider]] can be reached, too.
+3. [[Lathe]] is in neither.
+
+> Which of the two is open decides where the second link leads.

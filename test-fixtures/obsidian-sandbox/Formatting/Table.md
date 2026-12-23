@@ -1,37 +1,29 @@
-You can create tables by assembling a list of words and dividing them with hyphens `-` (for the first row), and then separating each column with a pipe `|`:
+What a repair costs is what the parts cost.
 
-```md
-First Header | Second Header
------------- | ------------
-Content from cell 1 | Content from cell 2
-Content in the first column | Content in the second column
-```
+| Part | In the drawer | Each |
+| :--- | :-----------: | ---: |
+| Fuse, slow | 40 | 0.30 |
+| Belt, *any size* | 6 | 1.80 |
+| Zip pull | **none** | 0.50 |
 
-First Header | Second Header
------------- | ------------
-Content from cell 1 | Content from cell 2
-Content in the first column | Content in the second column
+^price-list
 
----
+## Drawn carelessly
 
-```md
-Tables can be justified with a colon | Another example with a long title
-:----------------|-------------:
-because of the `:` | these will be justified
-```
+Bench|Lead|Evening
+-|-|-
+Radio|to be found|Wed
+Bicycle|`rota`
+Sewing|[[Links]]|Fri|one cell too many
 
-Tables can be justified with a colon | Another example with a long title
-:----------------|-------------:
-because of the `:` | these will be justified
+## A bar inside a cell
 
-If you put links in tables, they will work, but if you use Piped Links, the pipe must be escaped with a `\` to prevent it being read as a table element.
+| Command | Meaning |
+| --- | --- |
+| `mend \| lp` | print the list |
+| [[Task\|jobs]] | what is open |
 
-```md
-First Header | Second Header
------------- | ------------
-[[Format your notes\|Formatting]]	|  [[Callouts\|Callouts]]
-```
+## Only a head
 
-First Header | Second Header
------------- | ------------
-[[Format your notes\|Formatting]]	|  [[Callout\|Callouts]]
+| Lost | Found |
+| ---- | ----- |

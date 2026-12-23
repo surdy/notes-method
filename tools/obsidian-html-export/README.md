@@ -4,14 +4,15 @@ Minimal Obsidian plugin that renders each OFM formatting fixture through
 Obsidian's `MarkdownRenderer.render()` and writes the normalized HTML output
 to `golden-html/` in the vault root.
 
-For repeatable captures on Linux without opening Obsidian, use
-[`../obsidian-capture`](../obsidian-capture/README.md) instead. Its output is not
-normalized, so it does not match `golden-html/` byte for byte.
+**No test uses this output any more.** `crates/notesmith-html/tests/ofm_golden.rs` compares with
+`test-fixtures/obsidian-parity/captures`, which [`../obsidian-capture`](../obsidian-capture/README.md)
+makes without opening Obsidian, and which record the version of Obsidian. This plugin is for a look at
+what an installed Obsidian makes of the same notes. Its output is normalized, so it does not match the
+captures byte for byte.
 
 ## Purpose
 
-Generates ground-truth HTML snapshots for comparing Notesmith's rendering
-against Obsidian's. Used as part of the OFM rendering test suite.
+Generates HTML for comparing Notesmith's rendering against Obsidian's by hand.
 
 ## Setup
 
@@ -30,10 +31,5 @@ against Obsidian's. Used as part of the OFM rendering test suite.
 1. Open the command palette (`Cmd+P`)
 2. Run **"Export golden HTML from fixtures"**
 3. The plugin writes `golden-html/<fixture>.html` for each formatting fixture
-4. Copy the `golden-html/` directory to `test-fixtures/obsidian-golden/` in the
-   Notesmith repo for use in comparison tests
 
-## Refreshing
-
-Re-run the command after Obsidian updates to capture any rendering changes.
-The golden HTML files should be committed to the repo and reviewed in PRs.
+To refresh what the tests compare with, run `tools/obsidian-parity/refresh.sh`.

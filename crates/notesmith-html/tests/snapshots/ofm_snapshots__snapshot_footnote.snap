@@ -2,32 +2,31 @@
 source: crates/notesmith-html/tests/ofm_snapshots.rs
 expression: html
 ---
-<pre><code class="language-md">Here's a simple footnote,[^1] and here's a longer one.[^bignote]
-
-[^1]: meaningful!
-
-[^bignote]: Here's one with multiple paragraphs and code.
-
-    Indent paragraphs to include them in the footnote.
-
-    `{ my code }`
-
-    Add as many paragraphs as you like.
-</code></pre>
-<p>Here's a simple footnote,<sup class="footnote-ref"><a href="#fn-1" id="fnref-1" data-footnote-ref>1</a></sup> and here's a longer one.<sup class="footnote-ref"><a href="#fn-bignote" id="fnref-bignote" data-footnote-ref>2</a></sup></p>
-<pre><code class="language-md">You can also use inline footnotes. ^[notice that the carat goes outside of the brackets on this one.]
-</code></pre>
-<p>You can also use inline footnotes. ^[notice that the carat goes outside of the brackets on this one.]</p>
+<h1>Notes on a gramophone</h1>
+<p>The spring was dry<sup class="footnote-ref"><a href="#fn-grease" id="fnref-grease" data-footnote-ref>1</a></sup> and the governor was bent.<sup class="footnote-ref"><a href="#fn-2" id="fnref-2" data-footnote-ref>2</a></sup> It played again after an hour, a little fast.^[By two turns in a minute, measured with a <em>strobe card</em>.]</p>
+<p>The needle was new.<sup class="footnote-ref"><a href="#fn-needle" id="fnref-needle" data-footnote-ref>3</a></sup> Never reuse one,<sup class="footnote-ref"><a href="#fn-needle" id="fnref-needle-2" data-footnote-ref>3</a></sup> however good it looks.</p>
+<ul>
+<li><input type="checkbox" checked="" disabled="" /> spring</li>
+<li><input type="checkbox" disabled="" /> lid hinge<sup class="footnote-ref"><a href="#fn-hinge" id="fnref-hinge" data-footnote-ref>4</a></sup></li>
+</ul>
 <section class="footnotes" data-footnotes>
 <ol>
-<li id="fn-1">
-<p>meaningful! <a href="#fnref-1" class="footnote-backref" data-footnote-backref data-footnote-backref-idx="1" aria-label="Back to reference 1">↩</a></p>
+<li id="fn-grease">
+<p>Graphite grease, from the <a class="wikilink" data-target="Links">supplier</a> in the list. <a href="#fnref-grease" class="footnote-backref" data-footnote-backref data-footnote-backref-idx="1" aria-label="Back to reference 1">↩</a></p>
 </li>
-<li id="fn-bignote">
-<p>Here's one with multiple paragraphs and code.</p>
-<p>Indent paragraphs to include them in the footnote.</p>
-<p><code>{ my code }</code></p>
-<p>Add as many paragraphs as you like. <a href="#fnref-bignote" class="footnote-backref" data-footnote-backref data-footnote-backref-idx="2" aria-label="Back to reference 2">↩</a></p>
+<li id="fn-2">
+<p>Straightened by hand. <a href="#fnref-2" class="footnote-backref" data-footnote-backref data-footnote-backref-idx="2" aria-label="Back to reference 2">↩</a></p>
+</li>
+<li id="fn-needle">
+<p>Steel needles wear down on the first side. <a href="#fnref-needle" class="footnote-backref" data-footnote-backref data-footnote-backref-idx="3" aria-label="Back to reference 3">↩</a> <a href="#fnref-needle-2" class="footnote-backref" data-footnote-backref data-footnote-backref-idx="3-2" aria-label="Back to reference 3-2">↩<sup class="footnote-ref">2</sup></a></p>
+</li>
+<li id="fn-hinge">
+<p>Two kinds were in use:</p>
+<ol>
+<li>a brass one with three holes</li>
+<li>a steel one with two</li>
+</ol>
+<p>Ours has neither. <a href="#fnref-hinge" class="footnote-backref" data-footnote-backref data-footnote-backref-idx="4" aria-label="Back to reference 4">↩</a></p>
 </li>
 </ol>
 </section>

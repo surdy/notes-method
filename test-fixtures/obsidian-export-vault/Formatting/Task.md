@@ -1,15 +1,20 @@
-```md
-- [x] #tags, [links](), **formatting** supported
-- [x] list syntax required (any unordered or ordered list supported)
-- [x] this is a complete item
-- [?] this is also a complete item (works with every character)
-- [ ] this is an incomplete item
-- [ ] tasks can be clicked in Preview to be checked off
-```
+# Ticket 118: desk fan
 
-- [x] #tags, [links](), **formatting** supported
-- [x] list syntax required (any unordered or ordered list supported)
-- [x] this is a complete item
-- [?] this is also a complete item (works with every character)
-- [ ] this is an incomplete item
-- [ ] tasks can be clicked in Preview to be checked off
+- [x] unplug it
+- [X] take a photo
+- [ ] open the case
+    - [x] four screws at the back
+    - [ ] one below the label
+- [?] does the motor turn by hand?
+- [/] clean the bearing
+- [-] ~~order a new blade~~
+- [!] keep the ==old fuse== for the owner
+
+## When it is mended
+
+1. [ ] test for ten minutes
+2. [ ] close the ticket #workshop/fans
+
+* [ ] write to the owner, see [[Footnote]]
+
+- [] this has no blank between the brackets, so it is no task

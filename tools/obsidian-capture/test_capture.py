@@ -196,10 +196,16 @@ class CaptureTest(unittest.TestCase):
     def test_what_the_comparison_ignored_is_recorded(self):
         self.run_main("--reading-view=2")
         captures = {d["path"]: d["captures"] for d in self.record()["documents"]}
-        ids = ["vault-id", "footnote-ids", "sankey-ids"]
+        ids = ["vault-id", "footnote-ids", "sankey-ids", "pdf-canvas-height", "pdf-page-attribute-order"]
         self.assertEqual(captures["a.md"]["html/strict-on"]["ignored"], ids)
         self.assertEqual(captures["a.md"]["reading-view"]["ignored"], [*ids, "reading-view-height"])
         self.assertEqual(captures["Sub/b c.md"]["html/strict-on"]["ignored"], [])
+
+    def test_pdfs_that_the_plugin_opened_are_recorded(self):
+        self.run_main()
+        captures = {d["path"]: d["captures"]["html/strict-on"] for d in self.record()["documents"]}
+        self.assertEqual(captures["a.md"]["opened_pdfs"], ["Sub/x.pdf"])
+        self.assertNotIn("opened_pdfs", captures["Sub/b c.md"])
 
     def test_diagram_sources_are_recorded(self):
         code, stderr = self.run_main("--reading-view=2", FAKE_MODE="diagrams")
@@ -229,7 +235,7 @@ class CaptureTest(unittest.TestCase):
                 self.assertEqual(any(name.startswith("rejected/") for name in expected), mode == "unstable")
 
     def test_unstable_documents_are_rejected_and_the_rest_is_kept(self):
-        for mode in ("unstable", "unstable-id", "unstable-suffix", "unstable-height"):
+        for mode in ("unstable", "unstable-id", "unstable-suffix", "unstable-height", "unstable-canvas", "unstable-page"):
             with self.subTest(mode):
                 self.out = self.tmp / mode
                 code, stderr = self.run_main(FAKE_MODE=mode)
@@ -711,13 +717,13 @@ class DriverTest(unittest.TestCase):
 
 
 class ShippedFilesTest(unittest.TestCase):
-    def test_default_documents_are_the_fixtures_with_golden_html(self):
-        golden = {p.stem for p in (capture.FIXTURE_VAULT / "golden-html").glob("*.html")}
+    def test_default_documents_are_the_notes_about_one_kind_of_formatting(self):
+        notes = {p.relative_to(capture.FIXTURE_VAULT).as_posix()
+                 for p in (capture.FIXTURE_VAULT / "Formatting").glob("*.md")}
         documents = capture.default_documents()
         self.assertEqual(len(documents), 20)
-        self.assertEqual({pathlib.Path(d).stem for d in documents}, golden)
-        for document in documents:
-            self.assertTrue((capture.FIXTURE_VAULT / document).is_file(), document)
+        # This one embeds all the others.
+        self.assertEqual({*documents, "Formatting/Format your notes.md"}, notes)
 
 
 if __name__ == "__main__":

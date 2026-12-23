@@ -8,7 +8,7 @@ const path = require("path");
 
 const POLL_MS = 25;
 const QUIET_MS = 300;
-// PDFs are laid out again about 0.2 s after they look finished.
+// PDFs are laid out again about 0.2 s after they are drawn, which nothing announces.
 const QUIET_PDF_MS = 1000;
 const SETTLE_TIMEOUT_MS = 20000;
 // Long notes take their time. The driver ends a launch after 60 s.
@@ -21,9 +21,19 @@ const INDEX_QUIET_MS = 1000;
 const PENDING = [
   ".callout.node-insert-event",
   "code.node-insert-event",
-  ".bases-table-container.is-loading",
+  '[class^="bases-"].is-loading', // tables, cards and lists
+  ".search-result-container.is-loading",
   ".internal-embed:not(.is-loaded)", // also marked as loaded when the target does not exist
+  ".pdf-embed .page.loadingIcon", // also when a page is drawn again, with the old one still there
 ].join();
+
+const PDF = ".internal-embed.pdf-embed";
+// The viewer draws only the pages near the visible part. Those it has begun with.
+const PDF_PAGE = ".page[data-loaded]";
+// Comes last in the text of a page, which is drawn after the picture. The class
+// `mod-page-loading` in the toolbar is no help: if a page is about as high as the viewer
+// or higher, it can stay for good.
+const PDF_PAGE_END = ".textLayer > .endOfContent";
 
 // Sort order of a post-processor that still sees the source of a diagram.
 const BEFORE_DIAGRAMS = -10000;
@@ -107,12 +117,15 @@ module.exports = class CapturePlugin extends obsidian.Plugin {
     if (!file) throw new Error("not in the vault");
     fs.writeFileSync("/out/begun", "");
     try {
+      this.document = file;
+      this.pdfs = new Map(); // see finishedViewer
       const draw = turn.capture === "reading-view" ? this.readingView : this.render;
       const { html, mermaid } = await this.watched(() => draw.call(this, file, turn));
       save(turn.output, html);
       return {
         empty: !html.trim(),
         mermaid,
+        opened_pdfs: Array.from(this.pdfs.keys(), (pdf) => pdf.path).sort(),
         // Obsidian gives the vault a new id at every start and puts it in image URLs.
         vault_id: /^app:\/\/([^/]+)\//.exec(this.app.vault.getResourcePath(file))[1],
       };
@@ -182,7 +195,45 @@ module.exports = class CapturePlugin extends obsidian.Plugin {
     seedRandom(seed);
     await obsidian.MarkdownRenderer.render(this.app, source, container, file.path, component);
     await obsidian.finishRenderMath();
-    return settled(container);
+    return settled(container, SETTLE_TIMEOUT_MS, () => this.unfinishedPdf(container));
+  }
+
+  // The first embedded PDF that is not finished.
+  unfinishedPdf(container) {
+    // All of them, so that every file is being opened.
+    const [first] = Array.from(container.querySelectorAll(PDF)).filter((embed) => {
+      const finished = this.finishedViewer(this.fileOf(embed, container));
+      if (!finished || !embed.querySelector(finished)) return true;
+      // There is nothing to draw in one that could not be opened.
+      if (!embed.querySelector(`.pdf-page-input:not([max="0"])`)) return false;
+      const pages = Array.from(embed.querySelectorAll(PDF_PAGE));
+      return !pages.length || !pages.every((page) => page.querySelector(PDF_PAGE_END));
+    });
+    return first;
+  }
+
+  // The file that an embed shows.
+  fileOf(embed, container) {
+    const outer = embed.parentElement.closest(".markdown-embed[src]");
+    const source = outer && container.contains(outer) ? this.fileOf(outer, container) : this.document;
+    const { path } = obsidian.parseLinktext(embed.getAttribute("src"));
+    const file = this.app.metadataCache.getFirstLinkpathDest(path, source.path);
+    if (!file) throw new Error(`cannot tell which file ${path} is, which the note embeds`);
+    return file;
+  }
+
+  // A selector for what the viewer of a PDF shows once it has read the file, or nothing
+  // as long as that is not known. Opening the file here as well is the only way to tell one
+  // that is still loading from one that cannot be opened: Obsidian shows the same empty
+  // viewer for both, and no error.
+  finishedViewer(file) {
+    if (!this.pdfs.has(file)) {
+      this.pdfs.set(file, null);
+      openPdf(this.app.vault, file).catch((error) => error).then((result) => this.pdfs.set(file, result));
+    }
+    const result = this.pdfs.get(file);
+    if (result instanceof Error) throw result;
+    return result;
   }
 
   // The note as a person sees it, in a leaf in Reading view.
@@ -199,7 +250,8 @@ module.exports = class CapturePlugin extends obsidian.Plugin {
     const pane = view.previewMode.containerEl;
     pane.style.height = `${READING_VIEW_HEIGHT}px`;
     view.onResize();
-    const drawn = await settled(pane, SETTLE_READING_VIEW_TIMEOUT_MS, () => !pane.querySelector(READING_VIEW_END));
+    const drawn = await settled(pane, SETTLE_READING_VIEW_TIMEOUT_MS, () =>
+      !pane.querySelector(READING_VIEW_END) || this.unfinishedPdf(pane));
     const scroller = pane.querySelector(":scope > .markdown-preview-view");
     if (scroller.scrollHeight > scroller.clientHeight) {
       throw new Error(`the note is too long to show at once: ${scroller.scrollHeight} px`);
@@ -218,6 +270,22 @@ module.exports = class CapturePlugin extends obsidian.Plugin {
     return drawn;
   }
 };
+
+async function openPdf(vault, file) {
+  const pdfjs = await obsidian.loadPdfJs();
+  const loading = pdfjs.getDocument({ data: new Uint8Array(await vault.readBinary(file)) });
+  try {
+    const { numPages } = await loading.promise;
+    if (!numPages) throw new Error(`${file.path} has no pages`);
+    return `.pdf-page-input[max="${numPages}"]`;
+  } catch (error) {
+    if (error.name === "PasswordException") return "input[type=password]";
+    if (error.name === "InvalidPDFException") return `.pdf-page-input[max="0"]`;
+    throw error;
+  } finally {
+    await loading.destroy();
+  }
+}
 
 // Obsidian draws a diagram by putting a `.mermaid` element in the place of the code block,
 // in one step. So the change itself says which element came from which source.
@@ -268,7 +336,11 @@ async function settled(container, timeout = SETTLE_TIMEOUT_MS, unfinished = () =
     pending =
       unfinished() ||
       container.querySelector(PENDING) ||
-      Array.from(container.querySelectorAll("img")).find((image) => !image.complete);
+      Array.from(container.querySelectorAll("img")).find((image) => !image.complete) ||
+      // Obsidian gives a video no height until its size is known or it has failed.
+      Array.from(container.querySelectorAll("video")).find(
+        (video) => video.networkState === video.NETWORK_LOADING && video.readyState < video.HAVE_METADATA,
+      );
     if (pending || now !== html) {
       html = now;
       since = performance.now();

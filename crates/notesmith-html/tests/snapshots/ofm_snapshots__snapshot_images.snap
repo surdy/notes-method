@@ -2,11 +2,30 @@
 source: crates/notesmith-html/tests/ofm_snapshots.rs
 expression: html
 ---
-<pre><code class="language-md">![Obsidian](https://obsidian.md/images/banner.png)
-</code></pre>
-<p><img src="https://obsidian.md/images/banner.png" alt="Obsidian" /></p>
-<h4>Resizing images</h4>
-<p>Example of this above image resized to 200 pixels wide:</p>
-<pre><code class="language-md">![Obsidian|200](https://obsidian.md/images/banner.png)
-</code></pre>
-<p><img src="https://obsidian.md/images/banner.png" alt="Obsidian|200" /></p>
+<h3>Photo log</h3>
+<p>Before: <img src="https://example.com/photos/toaster-open.jpg" alt="A toaster with its lid off" /></p>
+<p>After, with a caption for the mouse:</p>
+<p><img src="https://example.com/photos/toaster-closed.jpg" alt="The same toaster, closed" title="Ticket 52" /></p>
+<h3>Sizes</h3>
+<table>
+<thead>
+<tr>
+<th>Size</th>
+<th>Picture</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>120 wide</td>
+<td><img src="https://example.com/photos/spring.png" alt="Spring|120" /></td>
+</tr>
+<tr>
+<td>90 by 60</td>
+<td><img src="https://example.com/photos/lever.png" alt="Lever|90x60" /></td>
+</tr>
+</tbody>
+</table>
+<p><img src="https://example.com/photos/tray.png" alt="Crumb tray|240" /></p>
+<h3>As a button</h3>
+<p><a href="https://example.com/album"><img src="https://example.com/photos/album-small.png" alt="Open the full album" /></a></p>
+<p><img src="https://example.com/photos/no-words.png" alt="" /></p>

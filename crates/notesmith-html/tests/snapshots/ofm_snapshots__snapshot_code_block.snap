@@ -2,21 +2,68 @@
 source: crates/notesmith-html/tests/ofm_snapshots.rs
 expression: html
 ---
-<p>Syntax highlight is supported with the language specified after the first set of backticks. We use prismjs for syntax highlighting, a list of supported languages can be found <a href="https://prismjs.com/#supported-languages">at their site</a></p>
-<pre><code>```js
-function fancyAlert(arg) {
-  if(arg) {
-    $.facebox({div:'#foo'})
-  }
+<p>The ticket printer runs on a few small files. This is what is in them.</p>
+<pre><code>no language, and tildes for a fence
+    four blanks stay four blanks
+</code></pre>
+<h2>How a ticket looks</h2>
+<pre><code class="language-css">.ticket[data-state=&quot;waiting&quot;] {
+  border-left: 4px solid orange;
 }
-```</code></pre>
-<pre><code class="language-js">function fancyAlert(arg) {
-  if(arg) {
-    $.facebox({div:'#foo'})
-  }
+
+#queue &gt; li:first-child::before {
+  content: &quot;next&quot;;
 }
 </code></pre>
-<pre><code class="language-md">    Text indented with a tab is formatted like this, and will also look like a code block in preview. 
+<h2>How the fuse is chosen</h2>
+<pre><code class="language-js">const supply = { volts: 12, label: &quot;bench two&quot; };
+
+// Round up to a value that is in the drawer.
+function fuseFor(watts, drawer = [1, 2, 5, 10]) {
+  if (watts &lt;= 0) return null;
+  const amps = watts / supply.volts;
+  return drawer.find((size) =&gt; size &gt;= amps) ?? &quot;ask&quot;;
+}
+
+console.log(`${supply.label}: ${fuseFor(30)} A`);
 </code></pre>
-<pre><code>Text indented with a tab is formatted like this, and will also look like a code block in preview. 
+<h2>How the count is made</h2>
+<pre><code class="language-python">def waiting(tickets: list[dict]) -&gt; int:
+    &quot;&quot;&quot;Tickets that nobody has picked up.&quot;&quot;&quot;
+    return sum(1 for t in tickets if t[&quot;state&quot;] == &quot;waiting&quot;)
 </code></pre>
+<h2>What a finished report looks like</h2>
+<pre><code class="language-markdown"># Radio, brown, no sound
+
+The **volume control** was *dirty*, not ~~broken~~.
+
+&gt; Owner says it hummed for a week.
+
+- cleaned with `contact cleaner`
+- tested against [the chart][chart]
+
+| Point | Volts |
+| ----- | ----- |
+| A     | 8.9   |
+
+```text
+hum gone
+```
+
+[chart]: https://example.com/chart &quot;Voltages&quot;
+</code></pre>
+<h2>Without any fence</h2>
+<p>Four blanks in front of each line do it as well:</p>
+<pre><code>mend --list
+mend --close 118
+</code></pre>
+<ol>
+<li>
+<p>Below a numbered line it moves in as far as the words do:</p>
+<pre><code class="language-sh">mend --print 118 | lp
+</code></pre>
+</li>
+<li>
+<p>The next item follows.</p>
+</li>
+</ol>
