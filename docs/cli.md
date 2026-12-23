@@ -1,6 +1,6 @@
 # Notesmith CLI Reference
 
-Notesmith ships a single user-facing binary: **`notesmith`**. The workspace also includes a developer-only helper binary, **`theme-gen`**, for precomputing theme CSS from the catalog JSON.
+Notesmith ships a single user-facing binary: **`notesmith`**. The workspace also includes two developer-only helper binaries: **`theme-gen`**, for precomputing theme CSS from the catalog JSON, and **`notesmith-parity`**, for comparing the output with Obsidian.
 
 ```
 notesmith [--vault <name|path>] [--url <daemon-url>] [--format text|json] <command>
@@ -32,6 +32,18 @@ cargo run --bin theme-gen -- --catalog ui/app/src/styles/theme-catalog.json --ou
 | `--output <dir>` | Directory where generated `*.css` files are written |
 
 On success the binary prints `Generated N theme files`.
+
+---
+
+## notesmith-parity (developer tool)
+
+Compare rendering and metadata extraction with saved captures of Obsidian.
+
+```bash
+cargo run -p notesmith-parity -- report
+```
+
+See [`crates/notesmith-parity/README.md`](../crates/notesmith-parity/README.md) for the other commands and for how to read the report.
 
 ---
 

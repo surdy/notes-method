@@ -26,6 +26,7 @@ members = [
     "crates/notesmith-mcp",
     "crates/notesmith-agent",
     "crates/notesmith-cli",
+    "crates/notesmith-parity",
     "crates/theme-gen",
 ]
 # notesmith-tauri excluded from default members (requires Tauri deps)

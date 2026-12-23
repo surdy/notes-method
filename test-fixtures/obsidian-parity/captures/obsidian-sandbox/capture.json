@@ -1,0 +1,600 @@
+{
+  "obsidian": {
+    "app": "1.16.2",
+    "installer": "1.16.2",
+    "electron": "45.3.4",
+    "chrome": "156.0.8078.100",
+    "unpacked_sha256": "ceebe172c5abaebd9cabc1540a875e73599ecbb7617117804e3a32b64c3bd539"
+  },
+  "tool_sha256": {
+    "capture.py": "de4b2de4f45587cae46ae6c69e43a5d96e6c04d6fba600c53545f4f6b519c2ca",
+    "driver.py": "be9239919e5f2d08258d7ea497fdf2584570d50dee59b4c46f69a8d4732f7571",
+    "plugin/main.js": "004408734dd3b248a4654a770619a7a5350541bbee616138d5f3d2da6ad0e8d7",
+    "plugin/manifest.json": "d9debba3818091893b9354bda872249ae46fed49f0335bda57406a23d6fa5161",
+    "pins.json": "72cad811f0cc6d743d8d359bec2e41bd2cb8c69086bd89fc6d24134f6cd41e91",
+    "Containerfile": "1c5ea3f8f4e7cc5dd6bcb5b686b315698f95bbb008580f40f41419ae19241554"
+  },
+  "corpus_sha256": "a78ecba5e239577b2621f3fd35ee3b6d9ec085645838375d337358ff8fdb32e5",
+  "environment": {
+    "render_width": 700,
+    "viewport": [
+      1280,
+      800
+    ],
+    "device_pixel_ratio": 1,
+    "theme": "light",
+    "locale": "en-US",
+    "app_language": "en",
+    "timezone": "UTC",
+    "image_packages_sha256": "286ff948671832546c6446d9cd14e82d8d7fdda45cd886b21a94d71cb30dbb99",
+    "random": "seeded per document",
+    "seeds": {
+      "1": 1852798053,
+      "2": 1936550260
+    },
+    "isolation": "new process, profile and settings for each capture of each document; metadata is captured for the whole vault at once",
+    "file_mtime": 946684800,
+    "updates": "disabled",
+    "network": "none"
+  },
+  "settings": {
+    "strict-off": {
+      "strictLineBreaks": false
+    },
+    "strict-on": {
+      "strictLineBreaks": true
+    }
+  },
+  "documents": [
+    {
+      "path": "Adventurer/From plain-text note-taking.md",
+      "captures": {
+        "html/strict-off": {
+          "empty": false,
+          "ignored": []
+        },
+        "html/strict-on": {
+          "empty": false,
+          "ignored": []
+        },
+        "metadata": {}
+      }
+    },
+    {
+      "path": "Adventurer/From standard note-taking.md",
+      "captures": {
+        "html/strict-off": {
+          "empty": false,
+          "ignored": []
+        },
+        "html/strict-on": {
+          "empty": false,
+          "ignored": []
+        },
+        "metadata": {}
+      }
+    },
+    {
+      "path": "Adventurer/No prior experience.md",
+      "captures": {
+        "html/strict-off": {
+          "empty": false,
+          "ignored": []
+        },
+        "html/strict-on": {
+          "empty": false,
+          "ignored": []
+        },
+        "metadata": {}
+      }
+    },
+    {
+      "path": "Formatting/Blockquote.md",
+      "captures": {
+        "html/strict-off": {
+          "empty": false,
+          "ignored": []
+        },
+        "html/strict-on": {
+          "empty": false,
+          "ignored": []
+        },
+        "metadata": {}
+      }
+    },
+    {
+      "path": "Formatting/Callout.md",
+      "captures": {
+        "html/strict-off": {
+          "empty": false,
+          "ignored": []
+        },
+        "html/strict-on": {
+          "empty": false,
+          "ignored": []
+        },
+        "metadata": {}
+      }
+    },
+    {
+      "path": "Formatting/Code block.md",
+      "captures": {
+        "html/strict-off": {
+          "empty": false,
+          "ignored": []
+        },
+        "html/strict-on": {
+          "empty": false,
+          "ignored": []
+        },
+        "metadata": {}
+      }
+    },
+    {
+      "path": "Formatting/Comment.md",
+      "captures": {
+        "html/strict-off": {
+          "empty": false,
+          "ignored": []
+        },
+        "html/strict-on": {
+          "empty": false,
+          "ignored": []
+        },
+        "metadata": {}
+      }
+    },
+    {
+      "path": "Formatting/Diagram.md",
+      "captures": {
+        "html/strict-off": {
+          "empty": false,
+          "ignored": [],
+          "mermaid": [
+            "sequenceDiagram\n    Alice->>+John: Hello John, how are you?\n    Alice->>+John: John, can you hear me?\n    John-->>-Alice: Hi Alice, I can hear you!\n    John-->>-Alice: I feel great!\n"
+          ]
+        },
+        "html/strict-on": {
+          "empty": false,
+          "ignored": [],
+          "mermaid": [
+            "sequenceDiagram\n    Alice->>+John: Hello John, how are you?\n    Alice->>+John: John, can you hear me?\n    John-->>-Alice: Hi Alice, I can hear you!\n    John-->>-Alice: I feel great!\n"
+          ]
+        },
+        "metadata": {}
+      }
+    },
+    {
+      "path": "Formatting/Embeds.md",
+      "captures": {
+        "html/strict-off": {
+          "empty": false,
+          "ignored": []
+        },
+        "html/strict-on": {
+          "empty": false,
+          "ignored": []
+        },
+        "metadata": {}
+      }
+    },
+    {
+      "path": "Formatting/Emphasis.md",
+      "captures": {
+        "html/strict-off": {
+          "empty": false,
+          "ignored": []
+        },
+        "html/strict-on": {
+          "empty": false,
+          "ignored": []
+        },
+        "metadata": {}
+      }
+    },
+    {
+      "path": "Formatting/Footnote.md",
+      "captures": {
+        "html/strict-off": {
+          "empty": false,
+          "ignored": [
+            "footnote-ids"
+          ]
+        },
+        "html/strict-on": {
+          "empty": false,
+          "ignored": [
+            "footnote-ids"
+          ]
+        },
+        "metadata": {}
+      }
+    },
+    {
+      "path": "Formatting/Format your notes.md",
+      "captures": {
+        "html/strict-off": {
+          "empty": false,
+          "ignored": [
+            "footnote-ids"
+          ],
+          "mermaid": [
+            "sequenceDiagram\n    Alice->>+John: Hello John, how are you?\n    Alice->>+John: John, can you hear me?\n    John-->>-Alice: Hi Alice, I can hear you!\n    John-->>-Alice: I feel great!\n"
+          ]
+        },
+        "html/strict-on": {
+          "empty": false,
+          "ignored": [
+            "footnote-ids"
+          ],
+          "mermaid": [
+            "sequenceDiagram\n    Alice->>+John: Hello John, how are you?\n    Alice->>+John: John, can you hear me?\n    John-->>-Alice: Hi Alice, I can hear you!\n    John-->>-Alice: I feel great!\n"
+          ]
+        },
+        "metadata": {}
+      }
+    },
+    {
+      "path": "Formatting/Heading.md",
+      "captures": {
+        "html/strict-off": {
+          "empty": false,
+          "ignored": []
+        },
+        "html/strict-on": {
+          "empty": false,
+          "ignored": []
+        },
+        "metadata": {}
+      }
+    },
+    {
+      "path": "Formatting/Highlighting.md",
+      "captures": {
+        "html/strict-off": {
+          "empty": false,
+          "ignored": []
+        },
+        "html/strict-on": {
+          "empty": false,
+          "ignored": []
+        },
+        "metadata": {}
+      }
+    },
+    {
+      "path": "Formatting/Horizontal divider.md",
+      "captures": {
+        "html/strict-off": {
+          "empty": false,
+          "ignored": []
+        },
+        "html/strict-on": {
+          "empty": false,
+          "ignored": []
+        },
+        "metadata": {}
+      }
+    },
+    {
+      "path": "Formatting/Images.md",
+      "captures": {
+        "html/strict-off": {
+          "empty": false,
+          "ignored": []
+        },
+        "html/strict-on": {
+          "empty": false,
+          "ignored": []
+        },
+        "metadata": {}
+      }
+    },
+    {
+      "path": "Formatting/Inline code.md",
+      "captures": {
+        "html/strict-off": {
+          "empty": false,
+          "ignored": []
+        },
+        "html/strict-on": {
+          "empty": false,
+          "ignored": []
+        },
+        "metadata": {}
+      }
+    },
+    {
+      "path": "Formatting/Internal link.md",
+      "captures": {
+        "html/strict-off": {
+          "empty": false,
+          "ignored": []
+        },
+        "html/strict-on": {
+          "empty": false,
+          "ignored": []
+        },
+        "metadata": {}
+      }
+    },
+    {
+      "path": "Formatting/Links.md",
+      "captures": {
+        "html/strict-off": {
+          "empty": false,
+          "ignored": []
+        },
+        "html/strict-on": {
+          "empty": false,
+          "ignored": []
+        },
+        "metadata": {}
+      }
+    },
+    {
+      "path": "Formatting/Lists.md",
+      "captures": {
+        "html/strict-off": {
+          "empty": false,
+          "ignored": []
+        },
+        "html/strict-on": {
+          "empty": false,
+          "ignored": []
+        },
+        "metadata": {}
+      }
+    },
+    {
+      "path": "Formatting/Math.md",
+      "captures": {
+        "html/strict-off": {
+          "empty": false,
+          "ignored": []
+        },
+        "html/strict-on": {
+          "empty": false,
+          "ignored": []
+        },
+        "metadata": {}
+      }
+    },
+    {
+      "path": "Formatting/Strikethrough.md",
+      "captures": {
+        "html/strict-off": {
+          "empty": false,
+          "ignored": []
+        },
+        "html/strict-on": {
+          "empty": false,
+          "ignored": []
+        },
+        "metadata": {}
+      }
+    },
+    {
+      "path": "Formatting/Table.md",
+      "captures": {
+        "html/strict-off": {
+          "empty": false,
+          "ignored": []
+        },
+        "html/strict-on": {
+          "empty": false,
+          "ignored": []
+        },
+        "metadata": {}
+      }
+    },
+    {
+      "path": "Formatting/Task.md",
+      "captures": {
+        "html/strict-off": {
+          "empty": false,
+          "ignored": []
+        },
+        "html/strict-on": {
+          "empty": false,
+          "ignored": []
+        },
+        "metadata": {}
+      }
+    },
+    {
+      "path": "Guides/Create a vault.md",
+      "captures": {
+        "html/strict-off": {
+          "empty": false,
+          "ignored": []
+        },
+        "html/strict-on": {
+          "empty": false,
+          "ignored": []
+        },
+        "metadata": {}
+      }
+    },
+    {
+      "path": "Guides/Create your first note.md",
+      "captures": {
+        "html/strict-off": {
+          "empty": false,
+          "ignored": []
+        },
+        "html/strict-on": {
+          "empty": false,
+          "ignored": []
+        },
+        "metadata": {}
+      }
+    },
+    {
+      "path": "Guides/Get started with Obsidian.md",
+      "captures": {
+        "html/strict-off": {
+          "empty": false,
+          "ignored": []
+        },
+        "html/strict-on": {
+          "empty": false,
+          "ignored": []
+        },
+        "metadata": {}
+      }
+    },
+    {
+      "path": "Guides/Link notes.md",
+      "captures": {
+        "html/strict-off": {
+          "empty": false,
+          "ignored": []
+        },
+        "html/strict-on": {
+          "empty": false,
+          "ignored": []
+        },
+        "metadata": {}
+      }
+    },
+    {
+      "path": "Plugins make Obsidian special for you.md",
+      "captures": {
+        "html/strict-off": {
+          "empty": false,
+          "ignored": []
+        },
+        "html/strict-on": {
+          "empty": false,
+          "ignored": []
+        },
+        "metadata": {}
+      }
+    },
+    {
+      "path": "Start here.md",
+      "captures": {
+        "html/strict-off": {
+          "empty": false,
+          "ignored": []
+        },
+        "html/strict-on": {
+          "empty": false,
+          "ignored": []
+        },
+        "metadata": {}
+      }
+    },
+    {
+      "path": "Vault is just a local folder.md",
+      "captures": {
+        "html/strict-off": {
+          "empty": false,
+          "ignored": []
+        },
+        "html/strict-on": {
+          "empty": false,
+          "ignored": []
+        },
+        "metadata": {}
+      }
+    }
+  ],
+  "rejected": [],
+  "files": {
+    "html/strict-off/Adventurer/From plain-text note-taking.html": "95fc85b39117442214ee7b754af596be19e8d8c5ed21988d5e80488113c0bcf0",
+    "html/strict-off/Adventurer/From standard note-taking.html": "f8309d4b67c6a13b61c64216db928105ec1c25c75e76d3e1afdf398c18045de9",
+    "html/strict-off/Adventurer/No prior experience.html": "6468b40bd25cdb2ef7d0d8809fdad6a2cbcbc9a0977e5b354eb29a558828c47d",
+    "html/strict-off/Formatting/Blockquote.html": "006a8ef85aa413c90af25e1c4267c9a789ec9b755cd8b191be41436eb888658c",
+    "html/strict-off/Formatting/Callout.html": "04886fba560b7203a0845bab515dbbc6803d352c9d39de161ebef8b7f772bfb3",
+    "html/strict-off/Formatting/Code block.html": "9dc867ab6fbc3a0b7467add12d2f8a63e8ac411adf473d70d0d39f14a0ea4cc1",
+    "html/strict-off/Formatting/Comment.html": "6b04baff2020786a314cbb96ba264e94fef7f272a2f9b7417610c3349db4e152",
+    "html/strict-off/Formatting/Diagram.html": "e088c1064365486dff2a0d3143eb14df4fc34dfea4174609e0f7e54eeb867de7",
+    "html/strict-off/Formatting/Embeds.html": "4fa171ebe5b4698794936bdfc1bec98edb2a085e456d7af0e0a0d248aca39d88",
+    "html/strict-off/Formatting/Emphasis.html": "5662cc6ee515e77e6eb5507243fdf9bb922a661995df02aad84ed37afce3444d",
+    "html/strict-off/Formatting/Footnote.html": "501b4aded8b6d894c3d89867d18413b7388b7da61d672551a9b8a0a0914e1457",
+    "html/strict-off/Formatting/Format your notes.html": "0778b9a2c3d9e3fe0935bfa0e39cb33c41e970ba676dee355142b74f2674f251",
+    "html/strict-off/Formatting/Heading.html": "54755804bce5286688e5e0e6e72e3e82b6a4855c05cb16dacfe4a065f190fb03",
+    "html/strict-off/Formatting/Highlighting.html": "038a6915726e92abd9a9e47051bc95afd3ea991e4d647d7598e3d4629e4b8913",
+    "html/strict-off/Formatting/Horizontal divider.html": "5956dc8f213dad7b9ebda917805db048d444a6fec87739c209cfa70a5965b68a",
+    "html/strict-off/Formatting/Images.html": "b868e1bc7c8d2c4699ad5b5b5a2cfbcc653598cd3fc2a23cb9a73e3fc3859cb1",
+    "html/strict-off/Formatting/Inline code.html": "e0e47379cbc643507c6a430faba39d86c1bc13578ffbc33445b0fb67c94c9920",
+    "html/strict-off/Formatting/Internal link.html": "462fc839a4555fed243a21ac296ae059a5e340db38ce17f9c50e55ab4cf65f2c",
+    "html/strict-off/Formatting/Links.html": "de38c129e7f4aed881b7b8bfa3e99aa54e2cb404c186995fa93d4d9369893603",
+    "html/strict-off/Formatting/Lists.html": "d665002f9e079d9cea479152b29c24d6e868ebf771377d72f0801355a5faa458",
+    "html/strict-off/Formatting/Math.html": "db51a4bf62e3d32f4f1c54197b93f9badc5f91b0b207e2b4da06a2769830a5a3",
+    "html/strict-off/Formatting/Strikethrough.html": "901fa4e1fea28c356cdc0edada8c6fa80d670adeb7a7f47d02f647e8cc26dba8",
+    "html/strict-off/Formatting/Table.html": "5348cb3a45de58d099d51293ca899c4b3ec17ac5044cb7d98b8eb08b84857169",
+    "html/strict-off/Formatting/Task.html": "cc544432adf50c4357e7e340c50ddd0504abfd508928289786a5d2c311695dda",
+    "html/strict-off/Guides/Create a vault.html": "77f2a1109834db856891e157b19427397b71ba46bead688c9ce2a0ce6d96d54d",
+    "html/strict-off/Guides/Create your first note.html": "49ebf00fa8448addfc12744564f7c27855d06279b0f5decac066bcafba549e63",
+    "html/strict-off/Guides/Get started with Obsidian.html": "8c01986314576cb66ad16277de5435a8aaa37977af387847aa91d56a54172758",
+    "html/strict-off/Guides/Link notes.html": "932893456bcb2e11e4f5c3489efb8b9dd9e080185d4e06d14932c9403eac0a2e",
+    "html/strict-off/Plugins make Obsidian special for you.html": "31f0a7627d5e1a92540b57efd9c91760042b978f4029bb9825722a7329d000ab",
+    "html/strict-off/Start here.html": "7f3a6681bef96b0803d2fe888f6174c08b84266ef81c0436fded5537c4631082",
+    "html/strict-off/Vault is just a local folder.html": "252ae86432cd81128abb85019d33c948c7d738069b2c5e42e0f7b458066a20c3",
+    "html/strict-on/Adventurer/From plain-text note-taking.html": "95fc85b39117442214ee7b754af596be19e8d8c5ed21988d5e80488113c0bcf0",
+    "html/strict-on/Adventurer/From standard note-taking.html": "f8309d4b67c6a13b61c64216db928105ec1c25c75e76d3e1afdf398c18045de9",
+    "html/strict-on/Adventurer/No prior experience.html": "6468b40bd25cdb2ef7d0d8809fdad6a2cbcbc9a0977e5b354eb29a558828c47d",
+    "html/strict-on/Formatting/Blockquote.html": "006a8ef85aa413c90af25e1c4267c9a789ec9b755cd8b191be41436eb888658c",
+    "html/strict-on/Formatting/Callout.html": "d06aea133b6554fa011fddddf89c1ff79fcc0cd4ec744e3925e25b79e5325499",
+    "html/strict-on/Formatting/Code block.html": "9dc867ab6fbc3a0b7467add12d2f8a63e8ac411adf473d70d0d39f14a0ea4cc1",
+    "html/strict-on/Formatting/Comment.html": "6b04baff2020786a314cbb96ba264e94fef7f272a2f9b7417610c3349db4e152",
+    "html/strict-on/Formatting/Diagram.html": "1d75dff9c18a7d705ba4975570d759ceda576ded2fa81f73bbf816ccb11c4c5e",
+    "html/strict-on/Formatting/Embeds.html": "4fa171ebe5b4698794936bdfc1bec98edb2a085e456d7af0e0a0d248aca39d88",
+    "html/strict-on/Formatting/Emphasis.html": "918e7a82c6bc8e9d4e2498e791a4a9365201e12d2cd1d7b044e30ecb3c67e8d9",
+    "html/strict-on/Formatting/Footnote.html": "501b4aded8b6d894c3d89867d18413b7388b7da61d672551a9b8a0a0914e1457",
+    "html/strict-on/Formatting/Format your notes.html": "dfbb6b2273df06644a7759a71c3eb8c70015d78988d6202af4ef0513dbfc88e1",
+    "html/strict-on/Formatting/Heading.html": "54755804bce5286688e5e0e6e72e3e82b6a4855c05cb16dacfe4a065f190fb03",
+    "html/strict-on/Formatting/Highlighting.html": "038a6915726e92abd9a9e47051bc95afd3ea991e4d647d7598e3d4629e4b8913",
+    "html/strict-on/Formatting/Horizontal divider.html": "5956dc8f213dad7b9ebda917805db048d444a6fec87739c209cfa70a5965b68a",
+    "html/strict-on/Formatting/Images.html": "b868e1bc7c8d2c4699ad5b5b5a2cfbcc653598cd3fc2a23cb9a73e3fc3859cb1",
+    "html/strict-on/Formatting/Inline code.html": "e0e47379cbc643507c6a430faba39d86c1bc13578ffbc33445b0fb67c94c9920",
+    "html/strict-on/Formatting/Internal link.html": "462fc839a4555fed243a21ac296ae059a5e340db38ce17f9c50e55ab4cf65f2c",
+    "html/strict-on/Formatting/Links.html": "1193a88cef403156a9305de9b66cfa604beddca32e6b9b6d88070b629ba2375b",
+    "html/strict-on/Formatting/Lists.html": "d665002f9e079d9cea479152b29c24d6e868ebf771377d72f0801355a5faa458",
+    "html/strict-on/Formatting/Math.html": "db51a4bf62e3d32f4f1c54197b93f9badc5f91b0b207e2b4da06a2769830a5a3",
+    "html/strict-on/Formatting/Strikethrough.html": "901fa4e1fea28c356cdc0edada8c6fa80d670adeb7a7f47d02f647e8cc26dba8",
+    "html/strict-on/Formatting/Table.html": "5348cb3a45de58d099d51293ca899c4b3ec17ac5044cb7d98b8eb08b84857169",
+    "html/strict-on/Formatting/Task.html": "cc544432adf50c4357e7e340c50ddd0504abfd508928289786a5d2c311695dda",
+    "html/strict-on/Guides/Create a vault.html": "77f2a1109834db856891e157b19427397b71ba46bead688c9ce2a0ce6d96d54d",
+    "html/strict-on/Guides/Create your first note.html": "49ebf00fa8448addfc12744564f7c27855d06279b0f5decac066bcafba549e63",
+    "html/strict-on/Guides/Get started with Obsidian.html": "3ddb40a22d75c0c63dd14fd2cbb3741beea3a5ad2c31c9f487e07c275800e068",
+    "html/strict-on/Guides/Link notes.html": "932893456bcb2e11e4f5c3489efb8b9dd9e080185d4e06d14932c9403eac0a2e",
+    "html/strict-on/Plugins make Obsidian special for you.html": "31f0a7627d5e1a92540b57efd9c91760042b978f4029bb9825722a7329d000ab",
+    "html/strict-on/Start here.html": "7f3a6681bef96b0803d2fe888f6174c08b84266ef81c0436fded5537c4631082",
+    "html/strict-on/Vault is just a local folder.html": "252ae86432cd81128abb85019d33c948c7d738069b2c5e42e0f7b458066a20c3",
+    "metadata/Adventurer/From plain-text note-taking.json": "58eb3094ef133e340851faa232420af98ea04f84a688726c97a3976a25a91cbf",
+    "metadata/Adventurer/From standard note-taking.json": "1c73fb60526881aff697edb6d96ea00febe01cf254c4a65173e672cae397fb2d",
+    "metadata/Adventurer/No prior experience.json": "bedc42b8acefcdadc20de5450a892eac4edaeb8c94f9d83c37fd35906f3c10fb",
+    "metadata/Formatting/Blockquote.json": "4ae36b81d51d8c068d4ac8863a45cfd66145a5e77d7cfe3dee0ba64ab4b27880",
+    "metadata/Formatting/Callout.json": "a2f74f9cc38bba6840c3433039820956b5a7a62cdc30fbaaea61dd596f99e01b",
+    "metadata/Formatting/Code block.json": "bd81715a7c17159e159b83e6192d2870c9c3533b2e95d13c9bbbff9867465611",
+    "metadata/Formatting/Comment.json": "3ef963128ad5d6ea1ee60243b4f49b3443f6e6d5ffed5bc5abf2a0598d031b0f",
+    "metadata/Formatting/Diagram.json": "d9e208d39c650918bd7e6b6b58a766057d9475476b72c4ad5cb9a37ba76b2cb1",
+    "metadata/Formatting/Embeds.json": "9cb9ae7a5268bf8a923724a3e271a6b415d6c57bc4facbae2bcbfc5afc39b09c",
+    "metadata/Formatting/Emphasis.json": "b9cd913f981bbde8092bfc488fb0a54fa77c73f2fcc26a1e750ad7650d6b6b68",
+    "metadata/Formatting/Footnote.json": "9563fd245adb7391ccef60f7f006a09038fac8c46c91956f621fa961d08e932c",
+    "metadata/Formatting/Format your notes.json": "8ca991ffeb0a6a9de4078bda88f9267c49e271636854c5ac172dd2f7e8368fcf",
+    "metadata/Formatting/Heading.json": "9ade748e7af09a3b8f848894a34f3cd6a9bda55d088a1d16ab15eb47f11167d1",
+    "metadata/Formatting/Highlighting.json": "e70da1e0d225b3d235502b1266fa729388be0e6f1d406d0107b4d47536a47d9a",
+    "metadata/Formatting/Horizontal divider.json": "7575f4817bb7370fe29b058b73674619799d84448bb5a380373910d913e7fbd3",
+    "metadata/Formatting/Images.json": "be3430736bc2d1cb19100495849c04d3efff5948aa4817e808bd6c82bc681114",
+    "metadata/Formatting/Inline code.json": "fdc8e6fecba2252ec36ec9bfb165cb67c63cdb3ed93e607468bece153e2dcec3",
+    "metadata/Formatting/Internal link.json": "b38037a9ec06c80d72603b9dacaab7399efa67932c3ca27ca504160329eb1584",
+    "metadata/Formatting/Links.json": "7a0fe9ab5dbc06b85d2e609dd14867c55262c4dc6e5c2b3144fd21c4e076f5c3",
+    "metadata/Formatting/Lists.json": "522026b35200c51a5c3c78809774f5ebeb34b71ac27b649d25cdac3a8f186684",
+    "metadata/Formatting/Math.json": "e3cfb609ab6644624cfb8bff9c720fe9ae9eec124642abe91c67754489e8fd53",
+    "metadata/Formatting/Strikethrough.json": "5b7bd78588fd8d91f99fa2bdeb4443913e5f3304b26723ef13a2d3669d360cc6",
+    "metadata/Formatting/Table.json": "dcbed9359fd53969b4cdbbc4f8e16621fe8d07ff705100f7f2e9b0a266d3d8a8",
+    "metadata/Formatting/Task.json": "b36a1849195f2f4c8aab6b7daabfefbd10ee61afa5c25fb0d0601181d70650d9",
+    "metadata/Guides/Create a vault.json": "86ff242ae5383c44143e2f6d2bc11d00243b8ef3ce7c342b9548c19424b08d3d",
+    "metadata/Guides/Create your first note.json": "bb00972304b30d39ddf810b51f5fecdb6de67606d853248f4a236d3c7ce04806",
+    "metadata/Guides/Get started with Obsidian.json": "8a6dd1227db5cd4779f249f391222e6417ab3bb7ddf131ad1087c3c30fae2d21",
+    "metadata/Guides/Link notes.json": "ce0e5f5495a295b6d63f753924694673c50656d5ce3a2edac9ea7512e33fdf81",
+    "metadata/Plugins make Obsidian special for you.json": "eb90db6770126aa2fcb1dc69a5d2caea0c7b2838ab14c0ce4b0ffa8ebddf108a",
+    "metadata/Start here.json": "cf20a5b9ca5365389bac21460ea6685a64cb27dea1609adc21cd6075157e83a1",
+    "metadata/Vault is just a local folder.json": "9aae8d1edaa53901d6c488fb1ff23f1bae48bd69f27f5a08315007222b380b9b"
+  }
+}

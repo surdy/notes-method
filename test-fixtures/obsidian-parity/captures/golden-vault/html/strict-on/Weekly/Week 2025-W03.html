@@ -1,0 +1,26 @@
+<pre class="frontmatter language-yaml" style="display: none;"><code class="language-yaml is-loaded"><span class="token key atrule">tags</span><span class="token punctuation">:</span>
+  <span class="token punctuation">-</span> weekly
+<span class="token key atrule">created</span><span class="token punctuation">:</span> 2025<span class="token punctuation">-</span>01<span class="token punctuation">-</span>13 08<span class="token punctuation">:</span><span class="token number">00</span>
+<span class="token key atrule">updated</span><span class="token punctuation">:</span> 2025<span class="token punctuation">-</span>01<span class="token punctuation">-</span>17 17<span class="token punctuation">:</span><span class="token number">00</span></code><button class="copy-code-button"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="svg-icon lucide-copy"><rect x="8" y="8" width="14" height="14" rx="2" ry="2"></rect><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"></path></svg></button></pre>
+<h1 data-heading="Week 2025-W03" dir="auto">Week 2025-W03</h1>
+<h2 data-heading="Summary" dir="auto">Summary</h2>
+<ul>
+<li dir="auto">Completed API integration setup for Acme</li>
+<li dir="auto">Started migration planning for Globex</li>
+<li dir="auto">Shipped Notesmith routing engine v1</li>
+</ul>
+<h2 data-heading="Meetings this week" dir="auto">Meetings this week</h2>
+<pre class="language-notesmith"><code class="language-notesmith is-loaded">SELECT d.value AS date, n.title, n.path
+FROM v_notes n
+JOIN v_field_values k ON k.vault_name = n.vault_name AND k.note_path = n.path
+ AND k.key = 'kind' AND k.value = 'meeting'
+JOIN v_field_values d ON d.vault_name = n.vault_name AND d.note_path = n.path
+ AND d.key = 'date' AND d.value BETWEEN '2025-01-13' AND '2025-01-19'
+ORDER BY d.value
+</code><button class="copy-code-button"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="svg-icon lucide-copy"><rect x="8" y="8" width="14" height="14" rx="2" ry="2"></rect><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"></path></svg></button></pre>
+<h2 data-heading="Goals for Next Week" dir="auto">Goals for Next Week</h2>
+<ul class="contains-task-list">
+<li class="task-list-item" data-task="" dir="auto"><input class="task-list-item-checkbox" type="checkbox">Finalize Globex migration timeline</li>
+<li class="task-list-item" data-task="" dir="auto"><input class="task-list-item-checkbox" type="checkbox">Write ADR for event system redesign</li>
+<li class="task-list-item" data-task="" dir="auto"><input class="task-list-item-checkbox" type="checkbox">Review Acme Widget API performance metrics</li>
+</ul>

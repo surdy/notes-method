@@ -1,0 +1,32 @@
+<pre class="frontmatter language-yaml" style="display: none;"><code class="language-yaml is-loaded"><span class="token key atrule">kind</span><span class="token punctuation">:</span> meeting
+<span class="token key atrule">audience</span><span class="token punctuation">:</span> internal
+<span class="token key atrule">meeting_type</span><span class="token punctuation">:</span> retrospective
+<span class="token key atrule">date</span><span class="token punctuation">:</span> <span class="token datetime number">2025-01-16</span>
+<span class="token key atrule">customers</span><span class="token punctuation">:</span>
+  <span class="token punctuation">-</span> <span class="token string">"[[Acme Corp]]"</span>
+  <span class="token punctuation">-</span> <span class="token string">"[[Globex]]"</span>
+<span class="token key atrule">streams</span><span class="token punctuation">:</span>
+  <span class="token punctuation">-</span> <span class="token string">"[[Migration to v2]]"</span>
+  <span class="token punctuation">-</span> <span class="token string">"[[Platform Rollout]]"</span>
+<span class="token key atrule">attendees</span><span class="token punctuation">:</span>
+  <span class="token punctuation">-</span> <span class="token string">"[[Sarah Chen]]"</span>
+  <span class="token punctuation">-</span> <span class="token string">"[[Dana Kim]]"</span>
+  <span class="token punctuation">-</span> <span class="token string">"[[Mike Alvarez]]"</span>
+<span class="token key atrule">tags</span><span class="token punctuation">:</span>
+  <span class="token punctuation">-</span> migration
+  <span class="token punctuation">-</span> rollout
+<span class="token key atrule">created</span><span class="token punctuation">:</span> 2025<span class="token punctuation">-</span>01<span class="token punctuation">-</span>16 15<span class="token punctuation">:</span><span class="token number">00</span>
+<span class="token key atrule">updated</span><span class="token punctuation">:</span> 2025<span class="token punctuation">-</span>01<span class="token punctuation">-</span>16 16<span class="token punctuation">:</span><span class="token number">00</span></code><button class="copy-code-button"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="svg-icon lucide-copy"><rect x="8" y="8" width="14" height="14" rx="2" ry="2"></rect><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"></path></svg></button></pre>
+<h1 data-heading="Cross-customer Migration Review — 2025-01-16" dir="auto">Cross-customer Migration Review — 2025-01-16</h1>
+<p dir="auto">An internal review spanning both migration programs — the case where a meeting<br>
+legitimately relates to several customers and several streams.</p>
+<h2 data-heading="Notes" dir="auto">Notes</h2>
+<p dir="auto">Compared the <a class="internal-link" href="Migration to v2" data-href="Migration to v2" target="_blank" rel="noopener nofollow">Migration to v2</a> cutover plan against the <a class="internal-link" href="Platform Rollout" data-href="Platform Rollout" target="_blank" rel="noopener nofollow">Platform Rollout</a><br>
+pilot. Both hit the same auth service dependency; Sarah owns the shared upgrade.</p>
+<h2 data-heading="Decisions" dir="auto">Decisions</h2>
+<p dir="auto">Auth service upgrade is tracked once, under <a class="internal-link" href="Migration to v2" data-href="Migration to v2" target="_blank" rel="noopener nofollow">Migration to v2</a>.</p>
+<h2 data-heading="Tasks" dir="auto">Tasks</h2>
+<ul class="contains-task-list">
+<li class="task-list-item" data-task="" dir="auto"><input class="task-list-item-checkbox" type="checkbox">Publish a shared auth-upgrade timeline [owner:: <a class="internal-link" href="Sarah Chen" data-href="Sarah Chen" target="_blank" rel="noopener nofollow">Sarah Chen</a>] [due:: 2025-01-23]</li>
+<li class="task-list-item" data-task="" dir="auto"><input class="task-list-item-checkbox" type="checkbox">Fold pilot feedback into the cutover checklist [due:: 2025-01-30]</li>
+</ul>

@@ -1,0 +1,296 @@
+{
+ "cache": {
+  "links": [
+   {
+    "position": {
+     "start": {"line": 13, "col": 14, "offset": 164},
+     "end": {"line": 13, "col": 27, "offset": 177}
+    },
+    "link": "Acme Corp",
+    "original": "[[Acme Corp]]",
+    "displayText": "Acme Corp"
+   },
+   {
+    "position": {
+     "start": {"line": 13, "col": 50, "offset": 200},
+     "end": {"line": 13, "col": 69, "offset": 219}
+    },
+    "link": "Migration to v2",
+    "original": "[[Migration to v2]]",
+    "displayText": "Migration to v2"
+   },
+   {
+    "position": {
+     "start": {"line": 14, "col": 9, "offset": 257},
+     "end": {"line": 14, "col": 31, "offset": 279}
+    },
+    "link": "Acme Corp#Overview",
+    "original": "[[Acme Corp#Overview]]",
+    "displayText": "Acme Corp > Overview"
+   },
+   {
+    "position": {
+     "start": {"line": 30, "col": 37, "offset": 820},
+     "end": {"line": 30, "col": 50, "offset": 833}
+    },
+    "link": "Acme Corp",
+    "original": "[[Acme Corp]]",
+    "displayText": "Acme Corp"
+   },
+   {
+    "position": {
+     "start": {"line": 34, "col": 9, "offset": 874},
+     "end": {"line": 34, "col": 28, "offset": 893}
+    },
+    "link": "John Smith",
+    "original": "[[John Smith|John]]",
+    "displayText": "John"
+   },
+   {
+    "position": {
+     "start": {"line": 34, "col": 70, "offset": 935},
+     "end": {"line": 34, "col": 99, "offset": 964}
+    },
+    "link": "Widget API#^pricing-block",
+    "original": "[[Widget API#^pricing-block]]",
+    "displayText": "Widget API > ^pricing-block"
+   },
+   {
+    "position": {
+     "start": {"line": 42, "col": 22, "offset": 1173},
+     "end": {"line": 42, "col": 50, "offset": 1201}
+    },
+    "link": "Acme Corp#^summary-block",
+    "original": "[[Acme Corp#^summary-block]]",
+    "displayText": "Acme Corp > ^summary-block"
+   }
+  ],
+  "embeds": [
+   {
+    "position": {
+     "start": {"line": 38, "col": 0, "offset": 1066},
+     "end": {"line": 38, "col": 27, "offset": 1093}
+    },
+    "link": "meeting-screenshot.png",
+    "original": "![[meeting-screenshot.png]]",
+    "displayText": "meeting-screenshot.png"
+   },
+   {
+    "position": {
+     "start": {"line": 40, "col": 26, "offset": 1121},
+     "end": {"line": 40, "col": 54, "offset": 1149}
+    },
+    "link": "Migration to v2#Phase 1",
+    "original": "![[Migration to v2#Phase 1]]",
+    "displayText": "Migration to v2 > Phase 1"
+   }
+  ],
+  "headings": [
+   {
+    "position": {
+     "start": {"line": 9, "col": 0, "offset": 104},
+     "end": {"line": 9, "col": 25, "offset": 129}
+    },
+    "heading": "Daily Note — 2025-01-15",
+    "level": 1
+   },
+   {
+    "position": {
+     "start": {"line": 11, "col": 0, "offset": 131},
+     "end": {"line": 11, "col": 17, "offset": 148}
+    },
+    "heading": "Morning Review",
+    "level": 2
+   },
+   {
+    "position": {
+     "start": {"line": 21, "col": 0, "offset": 450},
+     "end": {"line": 21, "col": 8, "offset": 458}
+    },
+    "heading": "Tasks",
+    "level": 2
+   },
+   {
+    "position": {
+     "start": {"line": 32, "col": 0, "offset": 855},
+     "end": {"line": 32, "col": 8, "offset": 863}
+    },
+    "heading": "Notes",
+    "level": 2
+   }
+  ],
+  "sections": [
+   {
+    "type": "yaml",
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 7, "col": 3, "offset": 102}
+    }
+   },
+   {
+    "type": "heading",
+    "position": {
+     "start": {"line": 9, "col": 0, "offset": 104},
+     "end": {"line": 9, "col": 25, "offset": 129}
+    }
+   },
+   {
+    "type": "heading",
+    "position": {
+     "start": {"line": 11, "col": 0, "offset": 131},
+     "end": {"line": 11, "col": 17, "offset": 148}
+    }
+   },
+   {
+    "type": "paragraph",
+    "position": {
+     "start": {"line": 13, "col": 0, "offset": 150},
+     "end": {"line": 14, "col": 47, "offset": 295}
+    }
+   },
+   {
+    "type": "callout",
+    "position": {
+     "start": {"line": 16, "col": 0, "offset": 297},
+     "end": {"line": 19, "col": 47, "offset": 448}
+    }
+   },
+   {
+    "type": "heading",
+    "position": {
+     "start": {"line": 21, "col": 0, "offset": 450},
+     "end": {"line": 21, "col": 8, "offset": 458}
+    }
+   },
+   {
+    "type": "list",
+    "position": {
+     "start": {"line": 23, "col": 0, "offset": 460},
+     "end": {"line": 30, "col": 70, "offset": 853}
+    }
+   },
+   {
+    "type": "heading",
+    "position": {
+     "start": {"line": 32, "col": 0, "offset": 855},
+     "end": {"line": 32, "col": 8, "offset": 863}
+    }
+   },
+   {
+    "type": "paragraph",
+    "position": {
+     "start": {"line": 34, "col": 0, "offset": 865},
+     "end": {"line": 34, "col": 123, "offset": 988}
+    }
+   },
+   {
+    "type": "paragraph",
+    "position": {
+     "start": {"line": 36, "col": 0, "offset": 990},
+     "end": {"line": 36, "col": 74, "offset": 1064}
+    }
+   },
+   {
+    "type": "paragraph",
+    "position": {
+     "start": {"line": 38, "col": 0, "offset": 1066},
+     "end": {"line": 38, "col": 27, "offset": 1093}
+    }
+   },
+   {
+    "type": "paragraph",
+    "position": {
+     "start": {"line": 40, "col": 0, "offset": 1095},
+     "end": {"line": 40, "col": 54, "offset": 1149}
+    }
+   },
+   {
+    "type": "paragraph",
+    "position": {
+     "start": {"line": 42, "col": 0, "offset": 1151},
+     "end": {"line": 42, "col": 50, "offset": 1201}
+    }
+   }
+  ],
+  "listItems": [
+   {
+    "position": {
+     "start": {"line": 23, "col": 0, "offset": 460},
+     "end": {"line": 23, "col": 48, "offset": 508}
+    },
+    "parent": -23,
+    "task": " "
+   },
+   {
+    "position": {
+     "start": {"line": 24, "col": 0, "offset": 509},
+     "end": {"line": 24, "col": 37, "offset": 546}
+    },
+    "parent": -23,
+    "task": "x"
+   },
+   {
+    "position": {
+     "start": {"line": 25, "col": 0, "offset": 547},
+     "end": {"line": 25, "col": 40, "offset": 587}
+    },
+    "parent": -23,
+    "task": "/"
+   },
+   {
+    "position": {
+     "start": {"line": 26, "col": 0, "offset": 588},
+     "end": {"line": 26, "col": 33, "offset": 621}
+    },
+    "parent": -23,
+    "task": "-"
+   },
+   {
+    "position": {
+     "start": {"line": 27, "col": 0, "offset": 622},
+     "end": {"line": 27, "col": 59, "offset": 681}
+    },
+    "parent": -23,
+    "task": "b"
+   },
+   {
+    "position": {
+     "start": {"line": 28, "col": 0, "offset": 682},
+     "end": {"line": 28, "col": 63, "offset": 745}
+    },
+    "parent": -23,
+    "task": "w"
+   },
+   {
+    "position": {
+     "start": {"line": 29, "col": 0, "offset": 746},
+     "end": {"line": 29, "col": 36, "offset": 782}
+    },
+    "parent": -23,
+    "task": "h"
+   },
+   {
+    "position": {
+     "start": {"line": 30, "col": 0, "offset": 783},
+     "end": {"line": 30, "col": 70, "offset": 853}
+    },
+    "parent": -23,
+    "task": " "
+   }
+  ],
+  "v": 2,
+  "frontmatter": {
+   "date": "2025-01-15",
+   "tags": ["daily", "wednesday"],
+   "created": "2025-01-15 08:00",
+   "updated": "2026-05-11 09:29"
+  },
+  "frontmatterPosition": {
+   "start": {"line": 0, "col": 0, "offset": 0},
+   "end": {"line": 7, "col": 3, "offset": 102}
+  },
+  "frontmatterLinks": []
+ },
+ "resolvedLinks": {"Customers/Acme Corp/Acme Corp.md": 4, "Streams/Migration to v2.md": 2, "People/John Smith.md": 1, "Customers/Acme Corp/Widget API.md": 1, "Assets/data/meeting-screenshot.png": 1},
+ "unresolvedLinks": {}
+}

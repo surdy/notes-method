@@ -1,0 +1,104 @@
+{
+ "cache": {
+  "footnotes": [
+   {
+    "position": {
+     "start": {"line": 16, "col": 0, "offset": 336},
+     "end": {"line": 16, "col": 17, "offset": 353}
+    },
+    "id": "1"
+   },
+   {
+    "position": {
+     "start": {"line": 18, "col": 0, "offset": 355},
+     "end": {"line": 24, "col": 39, "offset": 528}
+    },
+    "id": "bignote"
+   },
+   {
+    "position": {
+     "start": {"line": 30, "col": 37, "offset": 681},
+     "end": {"line": 30, "col": 100, "offset": 744}
+    },
+    "id": "[inline2"
+   }
+  ],
+  "footnoteRefs": [
+   {
+    "position": {
+     "start": {"line": 14, "col": 25, "offset": 295},
+     "end": {"line": 14, "col": 29, "offset": 299}
+    },
+    "id": "1"
+   },
+   {
+    "position": {
+     "start": {"line": 14, "col": 54, "offset": 324},
+     "end": {"line": 14, "col": 64, "offset": 334}
+    },
+    "id": "bignote"
+   }
+  ],
+  "sections": [
+   {
+    "type": "code",
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 12, "col": 3, "offset": 268}
+    }
+   },
+   {
+    "type": "paragraph",
+    "position": {
+     "start": {"line": 14, "col": 0, "offset": 270},
+     "end": {"line": 14, "col": 64, "offset": 334}
+    }
+   },
+   {
+    "type": "footnoteDefinition",
+    "position": {
+     "start": {"line": 16, "col": 0, "offset": 336},
+     "end": {"line": 16, "col": 17, "offset": 353}
+    }
+   },
+   {
+    "type": "footnoteDefinition",
+    "position": {
+     "start": {"line": 18, "col": 0, "offset": 355},
+     "end": {"line": 24, "col": 39, "offset": 528}
+    }
+   },
+   {
+    "type": "code",
+    "position": {
+     "start": {"line": 26, "col": 0, "offset": 531},
+     "end": {"line": 28, "col": 3, "offset": 642}
+    }
+   },
+   {
+    "type": "paragraph",
+    "position": {
+     "start": {"line": 30, "col": 0, "offset": 644},
+     "end": {"line": 30, "col": 101, "offset": 745}
+    }
+   },
+   {
+    "type": "text",
+    "position": {
+     "start": {"line": 31, "col": 0, "offset": 745},
+     "end": {"line": 31, "col": 0, "offset": 745}
+    }
+   },
+   {
+    "type": "element",
+    "position": {
+     "start": {"line": 31, "col": 0, "offset": 745},
+     "end": {"line": 31, "col": 0, "offset": 745}
+    }
+   }
+  ],
+  "v": 2
+ },
+ "resolvedLinks": {},
+ "unresolvedLinks": {}
+}

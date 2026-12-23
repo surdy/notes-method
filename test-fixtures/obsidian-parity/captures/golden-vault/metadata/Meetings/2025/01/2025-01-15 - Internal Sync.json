@@ -1,0 +1,190 @@
+{
+ "cache": {
+  "links": [
+   {
+    "position": {
+     "start": {"line": 22, "col": 9, "offset": 322},
+     "end": {"line": 22, "col": 36, "offset": 349}
+    },
+    "link": "Migration to v2#Phase 1",
+    "original": "[[Migration to v2#Phase 1]]",
+    "displayText": "Migration to v2 > Phase 1"
+   },
+   {
+    "position": {
+     "start": {"line": 33, "col": 42, "offset": 613},
+     "end": {"line": 33, "col": 56, "offset": 627}
+    },
+    "link": "Sarah Chen",
+    "original": "[[Sarah Chen]]",
+    "displayText": "Sarah Chen"
+   },
+   {
+    "position": {
+     "start": {"line": 34, "col": 39, "offset": 690},
+     "end": {"line": 34, "col": 55, "offset": 706}
+    },
+    "link": "Mike Alvarez",
+    "original": "[[Mike Alvarez]]",
+    "displayText": "Mike Alvarez"
+   }
+  ],
+  "headings": [
+   {
+    "position": {
+     "start": {"line": 18, "col": 0, "offset": 273},
+     "end": {"line": 18, "col": 28, "offset": 301}
+    },
+    "heading": "Internal Sync — 2025-01-15",
+    "level": 1
+   },
+   {
+    "position": {
+     "start": {"line": 20, "col": 0, "offset": 303},
+     "end": {"line": 20, "col": 8, "offset": 311}
+    },
+    "heading": "Notes",
+    "level": 2
+   },
+   {
+    "position": {
+     "start": {"line": 27, "col": 0, "offset": 499},
+     "end": {"line": 27, "col": 12, "offset": 511}
+    },
+    "heading": "Decisions",
+    "level": 2
+   },
+   {
+    "position": {
+     "start": {"line": 31, "col": 0, "offset": 561},
+     "end": {"line": 31, "col": 8, "offset": 569}
+    },
+    "heading": "Tasks",
+    "level": 2
+   }
+  ],
+  "sections": [
+   {
+    "type": "yaml",
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 16, "col": 3, "offset": 271}
+    }
+   },
+   {
+    "type": "heading",
+    "position": {
+     "start": {"line": 18, "col": 0, "offset": 273},
+     "end": {"line": 18, "col": 28, "offset": 301}
+    }
+   },
+   {
+    "type": "heading",
+    "position": {
+     "start": {"line": 20, "col": 0, "offset": 303},
+     "end": {"line": 20, "col": 8, "offset": 311}
+    }
+   },
+   {
+    "type": "paragraph",
+    "position": {
+     "start": {"line": 22, "col": 0, "offset": 313},
+     "end": {"line": 22, "col": 94, "offset": 407}
+    }
+   },
+   {
+    "type": "callout",
+    "position": {
+     "start": {"line": 24, "col": 0, "offset": 409},
+     "end": {"line": 25, "col": 60, "offset": 497}
+    }
+   },
+   {
+    "type": "heading",
+    "position": {
+     "start": {"line": 27, "col": 0, "offset": 499},
+     "end": {"line": 27, "col": 12, "offset": 511}
+    }
+   },
+   {
+    "type": "paragraph",
+    "position": {
+     "start": {"line": 29, "col": 0, "offset": 513},
+     "end": {"line": 29, "col": 46, "offset": 559}
+    }
+   },
+   {
+    "type": "heading",
+    "position": {
+     "start": {"line": 31, "col": 0, "offset": 561},
+     "end": {"line": 31, "col": 8, "offset": 569}
+    }
+   },
+   {
+    "type": "list",
+    "position": {
+     "start": {"line": 33, "col": 0, "offset": 571},
+     "end": {"line": 35, "col": 48, "offset": 775}
+    }
+   },
+   {
+    "type": "paragraph",
+    "position": {
+     "start": {"line": 37, "col": 0, "offset": 777},
+     "end": {"line": 38, "col": 27, "offset": 831}
+    }
+   }
+  ],
+  "listItems": [
+   {
+    "position": {
+     "start": {"line": 33, "col": 0, "offset": 571},
+     "end": {"line": 33, "col": 79, "offset": 650}
+    },
+    "parent": -33,
+    "task": " "
+   },
+   {
+    "position": {
+     "start": {"line": 34, "col": 0, "offset": 651},
+     "end": {"line": 34, "col": 75, "offset": 726}
+    },
+    "parent": -33,
+    "task": " "
+   },
+   {
+    "position": {
+     "start": {"line": 35, "col": 0, "offset": 727},
+     "end": {"line": 35, "col": 48, "offset": 775}
+    },
+    "parent": -33,
+    "task": "x"
+   }
+  ],
+  "v": 2,
+  "frontmatter": {
+   "kind": "meeting",
+   "audience": "internal",
+   "meeting_type": "status",
+   "date": "2025-01-15",
+   "customers": ["[[Acme Corp]]"],
+   "streams": ["[[Migration to v2]]"],
+   "attendees": ["[[Sarah Chen]]", "[[Mike Alvarez]]"],
+   "tags": ["migration"],
+   "created": "2025-01-15 10:00",
+   "updated": "2025-01-15 11:00"
+  },
+  "frontmatterPosition": {
+   "start": {"line": 0, "col": 0, "offset": 0},
+   "end": {"line": 16, "col": 3, "offset": 271}
+  },
+  "frontmatterLinks": [
+   {"key": "customers.0", "link": "Acme Corp", "original": "[[Acme Corp]]", "displayText": "Acme Corp"},
+   {"key": "streams.0", "link": "Migration to v2", "original": "[[Migration to v2]]", "displayText": "Migration to v2"},
+   {"key": "attendees.0", "link": "Sarah Chen", "original": "[[Sarah Chen]]", "displayText": "Sarah Chen"},
+   {"key": "attendees.1", "link": "Mike Alvarez", "original": "[[Mike Alvarez]]", "displayText": "Mike Alvarez"}
+  ]
+ },
+ "resolvedLinks": {"Customers/Acme Corp/Acme Corp.md": 1, "Streams/Migration to v2.md": 2},
+ "unresolvedLinks": {"Sarah Chen": 2, "Mike Alvarez": 2}
+}

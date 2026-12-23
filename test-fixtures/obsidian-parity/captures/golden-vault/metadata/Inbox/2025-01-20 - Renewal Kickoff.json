@@ -1,0 +1,115 @@
+{
+ "cache": {
+  "headings": [
+   {
+    "position": {
+     "start": {"line": 10, "col": 0, "offset": 132},
+     "end": {"line": 10, "col": 30, "offset": 162}
+    },
+    "heading": "Renewal Kickoff — 2025-01-20",
+    "level": 1
+   },
+   {
+    "position": {
+     "start": {"line": 17, "col": 0, "offset": 485},
+     "end": {"line": 17, "col": 8, "offset": 493}
+    },
+    "heading": "Notes",
+    "level": 2
+   },
+   {
+    "position": {
+     "start": {"line": 19, "col": 0, "offset": 495},
+     "end": {"line": 19, "col": 12, "offset": 507}
+    },
+    "heading": "Decisions",
+    "level": 2
+   },
+   {
+    "position": {
+     "start": {"line": 21, "col": 0, "offset": 509},
+     "end": {"line": 21, "col": 8, "offset": 517}
+    },
+    "heading": "Tasks",
+    "level": 2
+   }
+  ],
+  "sections": [
+   {
+    "type": "yaml",
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 8, "col": 3, "offset": 130}
+    }
+   },
+   {
+    "type": "heading",
+    "position": {
+     "start": {"line": 10, "col": 0, "offset": 132},
+     "end": {"line": 10, "col": 30, "offset": 162}
+    }
+   },
+   {
+    "type": "paragraph",
+    "position": {
+     "start": {"line": 12, "col": 0, "offset": 164},
+     "end": {"line": 15, "col": 75, "offset": 483}
+    }
+   },
+   {
+    "type": "heading",
+    "position": {
+     "start": {"line": 17, "col": 0, "offset": 485},
+     "end": {"line": 17, "col": 8, "offset": 493}
+    }
+   },
+   {
+    "type": "heading",
+    "position": {
+     "start": {"line": 19, "col": 0, "offset": 495},
+     "end": {"line": 19, "col": 12, "offset": 507}
+    }
+   },
+   {
+    "type": "heading",
+    "position": {
+     "start": {"line": 21, "col": 0, "offset": 509},
+     "end": {"line": 21, "col": 8, "offset": 517}
+    }
+   },
+   {
+    "type": "list",
+    "position": {
+     "start": {"line": 23, "col": 0, "offset": 519},
+     "end": {"line": 23, "col": 5, "offset": 524}
+    }
+   }
+  ],
+  "listItems": [
+   {
+    "position": {
+     "start": {"line": 23, "col": 0, "offset": 519},
+     "end": {"line": 23, "col": 5, "offset": 524}
+    },
+    "parent": -23
+   }
+  ],
+  "v": 2,
+  "frontmatter": {
+   "kind": "meeting",
+   "date": "2025-01-20",
+   "customers": [],
+   "streams": [],
+   "attendees": [],
+   "created": "2025-01-20 09:00",
+   "updated": "2025-01-20 09:00"
+  },
+  "frontmatterPosition": {
+   "start": {"line": 0, "col": 0, "offset": 0},
+   "end": {"line": 8, "col": 3, "offset": 130}
+  },
+  "frontmatterLinks": []
+ },
+ "resolvedLinks": {},
+ "unresolvedLinks": {}
+}

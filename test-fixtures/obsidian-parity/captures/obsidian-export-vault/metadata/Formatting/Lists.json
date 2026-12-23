@@ -1,0 +1,95 @@
+{
+ "cache": {
+  "sections": [
+   {
+    "type": "code",
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 11, "col": 3, "offset": 110}
+    }
+   },
+   {
+    "type": "list",
+    "position": {
+     "start": {"line": 13, "col": 0, "offset": 112},
+     "end": {"line": 16, "col": 11, "offset": 153}
+    }
+   },
+   {
+    "type": "list",
+    "position": {
+     "start": {"line": 18, "col": 0, "offset": 155},
+     "end": {"line": 22, "col": 13, "offset": 212}
+    }
+   }
+  ],
+  "listItems": [
+   {
+    "position": {
+     "start": {"line": 13, "col": 0, "offset": 112},
+     "end": {"line": 13, "col": 8, "offset": 120}
+    },
+    "parent": -13
+   },
+   {
+    "position": {
+     "start": {"line": 14, "col": 0, "offset": 121},
+     "end": {"line": 14, "col": 8, "offset": 129}
+    },
+    "parent": -13
+   },
+   {
+    "position": {
+     "start": {"line": 15, "col": 2, "offset": 132},
+     "end": {"line": 15, "col": 11, "offset": 141}
+    },
+    "parent": 14
+   },
+   {
+    "position": {
+     "start": {"line": 16, "col": 2, "offset": 144},
+     "end": {"line": 16, "col": 11, "offset": 153}
+    },
+    "parent": 14
+   },
+   {
+    "position": {
+     "start": {"line": 18, "col": 0, "offset": 155},
+     "end": {"line": 18, "col": 9, "offset": 164}
+    },
+    "parent": -18
+   },
+   {
+    "position": {
+     "start": {"line": 19, "col": 0, "offset": 165},
+     "end": {"line": 19, "col": 9, "offset": 174}
+    },
+    "parent": -18
+   },
+   {
+    "position": {
+     "start": {"line": 20, "col": 0, "offset": 175},
+     "end": {"line": 20, "col": 9, "offset": 184}
+    },
+    "parent": -18
+   },
+   {
+    "position": {
+     "start": {"line": 21, "col": 3, "offset": 188},
+     "end": {"line": 21, "col": 13, "offset": 198}
+    },
+    "parent": 20
+   },
+   {
+    "position": {
+     "start": {"line": 22, "col": 3, "offset": 202},
+     "end": {"line": 22, "col": 13, "offset": 212}
+    },
+    "parent": 20
+   }
+  ],
+  "v": 2
+ },
+ "resolvedLinks": {},
+ "unresolvedLinks": {}
+}

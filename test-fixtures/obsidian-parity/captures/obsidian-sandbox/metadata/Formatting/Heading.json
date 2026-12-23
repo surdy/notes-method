@@ -1,0 +1,108 @@
+{
+ "cache": {
+  "headings": [
+   {
+    "position": {
+     "start": {"line": 9, "col": 0, "offset": 159},
+     "end": {"line": 9, "col": 21, "offset": 180}
+    },
+    "heading": "This is a heading 1",
+    "level": 1
+   },
+   {
+    "position": {
+     "start": {"line": 10, "col": 0, "offset": 181},
+     "end": {"line": 10, "col": 22, "offset": 203}
+    },
+    "heading": "This is a heading 2",
+    "level": 2
+   },
+   {
+    "position": {
+     "start": {"line": 11, "col": 0, "offset": 204},
+     "end": {"line": 11, "col": 24, "offset": 228}
+    },
+    "heading": "This is a heading 3",
+    "level": 3
+   },
+   {
+    "position": {
+     "start": {"line": 12, "col": 0, "offset": 229},
+     "end": {"line": 12, "col": 24, "offset": 253}
+    },
+    "heading": "This is a heading 4",
+    "level": 4
+   },
+   {
+    "position": {
+     "start": {"line": 13, "col": 0, "offset": 254},
+     "end": {"line": 13, "col": 25, "offset": 279}
+    },
+    "heading": "This is a heading 5",
+    "level": 5
+   },
+   {
+    "position": {
+     "start": {"line": 14, "col": 0, "offset": 280},
+     "end": {"line": 14, "col": 26, "offset": 306}
+    },
+    "heading": "This is a heading 6",
+    "level": 6
+   }
+  ],
+  "sections": [
+   {
+    "type": "code",
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 7, "col": 3, "offset": 157}
+    }
+   },
+   {
+    "type": "heading",
+    "position": {
+     "start": {"line": 9, "col": 0, "offset": 159},
+     "end": {"line": 9, "col": 21, "offset": 180}
+    }
+   },
+   {
+    "type": "heading",
+    "position": {
+     "start": {"line": 10, "col": 0, "offset": 181},
+     "end": {"line": 10, "col": 22, "offset": 203}
+    }
+   },
+   {
+    "type": "heading",
+    "position": {
+     "start": {"line": 11, "col": 0, "offset": 204},
+     "end": {"line": 11, "col": 24, "offset": 228}
+    }
+   },
+   {
+    "type": "heading",
+    "position": {
+     "start": {"line": 12, "col": 0, "offset": 229},
+     "end": {"line": 12, "col": 24, "offset": 253}
+    }
+   },
+   {
+    "type": "heading",
+    "position": {
+     "start": {"line": 13, "col": 0, "offset": 254},
+     "end": {"line": 13, "col": 25, "offset": 279}
+    }
+   },
+   {
+    "type": "heading",
+    "position": {
+     "start": {"line": 14, "col": 0, "offset": 280},
+     "end": {"line": 14, "col": 26, "offset": 306}
+    }
+   }
+  ],
+  "v": 2
+ },
+ "resolvedLinks": {},
+ "unresolvedLinks": {}
+}

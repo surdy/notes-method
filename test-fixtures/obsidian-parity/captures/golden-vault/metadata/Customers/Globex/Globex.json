@@ -1,0 +1,221 @@
+{
+ "cache": {
+  "links": [
+   {
+    "position": {
+     "start": {"line": 12, "col": 54, "offset": 174},
+     "end": {"line": 12, "col": 83, "offset": 203}
+    },
+    "link": "Globex#Engagement History",
+    "original": "[[Globex#Engagement History]]",
+    "displayText": "Globex > Engagement History"
+   },
+   {
+    "position": {
+     "start": {"line": 16, "col": 41, "offset": 282},
+     "end": {"line": 16, "col": 61, "offset": 302}
+    },
+    "link": "Alex Rivera",
+    "original": "[[Alex Rivera|Alex]]",
+    "displayText": "Alex"
+   },
+   {
+    "position": {
+     "start": {"line": 27, "col": 2, "offset": 431},
+     "end": {"line": 27, "col": 22, "offset": 451}
+    },
+    "link": "Platform Rollout",
+    "original": "[[Platform Rollout]]",
+    "displayText": "Platform Rollout"
+   }
+  ],
+  "tags": [
+   {
+    "position": {
+     "start": {"line": 42, "col": 0, "offset": 779},
+     "end": {"line": 42, "col": 7, "offset": 786}
+    },
+    "tag": "#globex"
+   },
+   {
+    "position": {
+     "start": {"line": 42, "col": 8, "offset": 787},
+     "end": {"line": 42, "col": 19, "offset": 798}
+    },
+    "tag": "#mid-market"
+   },
+   {
+    "position": {
+     "start": {"line": 42, "col": 20, "offset": 799},
+     "end": {"line": 42, "col": 27, "offset": 806}
+    },
+    "tag": "#growth"
+   }
+  ],
+  "headings": [
+   {
+    "position": {
+     "start": {"line": 8, "col": 0, "offset": 97},
+     "end": {"line": 8, "col": 8, "offset": 105}
+    },
+    "heading": "Globex",
+    "level": 1
+   },
+   {
+    "position": {
+     "start": {"line": 10, "col": 0, "offset": 107},
+     "end": {"line": 10, "col": 11, "offset": 118}
+    },
+    "heading": "Overview",
+    "level": 2
+   },
+   {
+    "position": {
+     "start": {"line": 14, "col": 0, "offset": 218},
+     "end": {"line": 14, "col": 21, "offset": 239}
+    },
+    "heading": "Engagement History",
+    "level": 2
+   },
+   {
+    "position": {
+     "start": {"line": 18, "col": 0, "offset": 305},
+     "end": {"line": 18, "col": 9, "offset": 314}
+    },
+    "heading": "People",
+    "level": 2
+   },
+   {
+    "position": {
+     "start": {"line": 25, "col": 0, "offset": 417},
+     "end": {"line": 25, "col": 10, "offset": 427}
+    },
+    "heading": "Streams",
+    "level": 2
+   }
+  ],
+  "sections": [
+   {
+    "type": "yaml",
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 6, "col": 3, "offset": 95}
+    }
+   },
+   {
+    "type": "heading",
+    "position": {
+     "start": {"line": 8, "col": 0, "offset": 97},
+     "end": {"line": 8, "col": 8, "offset": 105}
+    }
+   },
+   {
+    "type": "heading",
+    "position": {
+     "start": {"line": 10, "col": 0, "offset": 107},
+     "end": {"line": 10, "col": 11, "offset": 118}
+    }
+   },
+   {
+    "type": "paragraph",
+    "position": {
+     "start": {"line": 12, "col": 0, "offset": 120},
+     "end": {"line": 12, "col": 96, "offset": 216}
+    }
+   },
+   {
+    "type": "heading",
+    "position": {
+     "start": {"line": 14, "col": 0, "offset": 218},
+     "end": {"line": 14, "col": 21, "offset": 239}
+    }
+   },
+   {
+    "type": "paragraph",
+    "position": {
+     "start": {"line": 16, "col": 0, "offset": 241},
+     "end": {"line": 16, "col": 62, "offset": 303}
+    }
+   },
+   {
+    "type": "heading",
+    "position": {
+     "start": {"line": 18, "col": 0, "offset": 305},
+     "end": {"line": 18, "col": 9, "offset": 314}
+    }
+   },
+   {
+    "type": "table",
+    "position": {
+     "start": {"line": 20, "col": 0, "offset": 316},
+     "end": {"line": 23, "col": 25, "offset": 415}
+    }
+   },
+   {
+    "type": "heading",
+    "position": {
+     "start": {"line": 25, "col": 0, "offset": 417},
+     "end": {"line": 25, "col": 10, "offset": 427}
+    }
+   },
+   {
+    "type": "list",
+    "position": {
+     "start": {"line": 27, "col": 0, "offset": 429},
+     "end": {"line": 27, "col": 47, "offset": 476}
+    }
+   },
+   {
+    "type": "paragraph",
+    "position": {
+     "start": {"line": 29, "col": 0, "offset": 478},
+     "end": {"line": 31, "col": 13, "offset": 543}
+    }
+   },
+   {
+    "type": "callout",
+    "position": {
+     "start": {"line": 33, "col": 0, "offset": 545},
+     "end": {"line": 36, "col": 28, "offset": 685}
+    }
+   },
+   {
+    "type": "callout",
+    "position": {
+     "start": {"line": 38, "col": 0, "offset": 687},
+     "end": {"line": 40, "col": 20, "offset": 777}
+    }
+   },
+   {
+    "type": "paragraph",
+    "position": {
+     "start": {"line": 42, "col": 0, "offset": 779},
+     "end": {"line": 42, "col": 27, "offset": 806}
+    }
+   }
+  ],
+  "listItems": [
+   {
+    "position": {
+     "start": {"line": 27, "col": 0, "offset": 429},
+     "end": {"line": 27, "col": 47, "offset": 476}
+    },
+    "parent": -27
+   }
+  ],
+  "v": 2,
+  "frontmatter": {
+   "kind": "customer",
+   "tags": ["mid-market"],
+   "created": "2024-09-01 10:00",
+   "updated": "2025-01-10 11:00"
+  },
+  "frontmatterPosition": {
+   "start": {"line": 0, "col": 0, "offset": 0},
+   "end": {"line": 6, "col": 3, "offset": 95}
+  },
+  "frontmatterLinks": []
+ },
+ "resolvedLinks": {"Customers/Globex/Globex.md": 1, "People/Alex Rivera.md": 1, "Streams/Platform Rollout.md": 1},
+ "unresolvedLinks": {}
+}

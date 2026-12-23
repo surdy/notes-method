@@ -1,0 +1,40 @@
+{
+ "cache": {
+  "headings": [
+   {
+    "position": {
+     "start": {"line": 3, "col": 0, "offset": 9},
+     "end": {"line": 3, "col": 19, "offset": 28}
+    },
+    "heading": "Empty Frontmatter",
+    "level": 1
+   }
+  ],
+  "sections": [
+   {
+    "type": "yaml",
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 1, "col": 3, "offset": 7}
+    }
+   },
+   {
+    "type": "heading",
+    "position": {
+     "start": {"line": 3, "col": 0, "offset": 9},
+     "end": {"line": 3, "col": 19, "offset": 28}
+    }
+   },
+   {
+    "type": "paragraph",
+    "position": {
+     "start": {"line": 5, "col": 0, "offset": 30},
+     "end": {"line": 5, "col": 47, "offset": 77}
+    }
+   }
+  ],
+  "v": 2
+ },
+ "resolvedLinks": {},
+ "unresolvedLinks": {}
+}

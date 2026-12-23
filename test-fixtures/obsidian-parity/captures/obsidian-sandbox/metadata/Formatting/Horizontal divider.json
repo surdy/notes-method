@@ -1,0 +1,23 @@
+{
+ "cache": {
+  "sections": [
+   {
+    "type": "code",
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 2, "col": 3, "offset": 106}
+    }
+   },
+   {
+    "type": "thematicBreak",
+    "position": {
+     "start": {"line": 4, "col": 0, "offset": 108},
+     "end": {"line": 4, "col": 3, "offset": 111}
+    }
+   }
+  ],
+  "v": 2
+ },
+ "resolvedLinks": {},
+ "unresolvedLinks": {}
+}

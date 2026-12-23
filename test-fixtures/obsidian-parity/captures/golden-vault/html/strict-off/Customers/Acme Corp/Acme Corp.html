@@ -1,0 +1,63 @@
+<pre class="frontmatter language-yaml" style="display: none;"><code class="language-yaml is-loaded"><span class="token key atrule">kind</span><span class="token punctuation">:</span> customer
+<span class="token key atrule">tags</span><span class="token punctuation">:</span>
+  <span class="token punctuation">-</span> enterprise
+<span class="token key atrule">domains</span><span class="token punctuation">:</span>
+  <span class="token punctuation">-</span> acme.com
+<span class="token key atrule">created</span><span class="token punctuation">:</span> 2024<span class="token punctuation">-</span>06<span class="token punctuation">-</span>01 10<span class="token punctuation">:</span><span class="token number">00</span>
+<span class="token key atrule">updated</span><span class="token punctuation">:</span> 2026<span class="token punctuation">-</span>05<span class="token punctuation">-</span>22 04<span class="token punctuation">:</span><span class="token number">13</span></code><button class="copy-code-button"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="svg-icon lucide-copy"><rect x="8" y="8" width="14" height="14" rx="2" ry="2"></rect><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"></path></svg></button></pre>
+<h1 data-heading="Acme Corp" dir="auto">Acme Corp</h1>
+<h2 data-heading="Overview" dir="auto">Overview</h2>
+<p dir="auto">Acme Corp is our largest enterprise customer. </p>
+<h2 data-heading="People" dir="auto">People</h2>
+<table>
+<thead>
+<tr>
+<th>Name</th>
+<th>Role</th>
+<th align="center">Email</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><a class="internal-link" href="John Smith" data-href="John Smith" target="_blank" rel="noopener nofollow">John Smith</a></td>
+<td>VP Engineering</td>
+<td align="center"><a href="mailto:john@acme.com" class="external-link" rel="noopener nofollow" aria-label="mailto:john@acme.com" data-tooltip-position="top" target="_blank">john@acme.com</a></td>
+</tr>
+<tr>
+<td><a class="internal-link" href="Jane Doe" data-href="Jane Doe" target="_blank" rel="noopener nofollow">Jane Doe</a></td>
+<td>CTO</td>
+<td align="center"><a href="mailto:jane@acme.com" class="external-link" rel="noopener nofollow" aria-label="mailto:jane@acme.com" data-tooltip-position="top" target="_blank">jane@acme.com</a></td>
+</tr>
+</tbody>
+</table>
+<p dir="auto">[account-tier:: Enterprise]<br>
+[renewal-date:: 2025-12-01]<br>
+[arr:: $500k]</p>
+<h2 data-heading="Streams" dir="auto">Streams</h2>
+<pre class="language-notesmith"><code class="language-notesmith is-loaded">SELECT n.title, s.value AS status, n.path
+FROM v_notes n
+JOIN v_field_values c ON c.vault_name = n.vault_name AND c.note_path = n.path
+ AND c.key = 'customers' AND c.value = '[[Acme Corp]]'
+JOIN v_field_values k ON k.vault_name = n.vault_name AND k.note_path = n.path
+ AND k.key = 'kind' AND k.value = 'stream'
+LEFT JOIN v_field_values s ON s.vault_name = n.vault_name AND s.note_path = n.path
+ AND s.key = 'status'
+ORDER BY s.value, n.title
+</code><button class="copy-code-button"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="svg-icon lucide-copy"><rect x="8" y="8" width="14" height="14" rx="2" ry="2"></rect><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"></path></svg></button></pre>
+<h2 data-heading="Recent meetings" dir="auto">Recent meetings</h2>
+<pre class="language-notesmith"><code class="language-notesmith is-loaded">SELECT d.value AS date, n.title, n.path
+FROM v_notes n
+JOIN v_field_values c ON c.vault_name = n.vault_name AND c.note_path = n.path
+ AND c.key = 'customers' AND c.value = '[[Acme Corp]]'
+JOIN v_field_values k ON k.vault_name = n.vault_name AND k.note_path = n.path
+ AND k.key = 'kind' AND k.value = 'meeting'
+LEFT JOIN v_field_values d ON d.vault_name = n.vault_name AND d.note_path = n.path
+ AND d.key = 'date'
+ORDER BY d.value DESC LIMIT 15
+</code><button class="copy-code-button"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="svg-icon lucide-copy"><rect x="8" y="8" width="14" height="14" rx="2" ry="2"></rect><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"></path></svg></button></pre>
+<div class="callout" data-callout="note" data-callout-fold="" data-callout-metadata="" dir="auto"><div class="callout-title"><div class="callout-icon"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="svg-icon lucide-pencil"><path d="M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z"></path><path d="m15 5 4 4"></path></svg></div><div class="callout-title-inner">Account Notes</div></div><div class="callout-content">
+<p dir="auto">This is a strategic account.<br>
+Handle with care.<br>
+Multiple lines of context here.</p>
+</div></div>
+<p dir="auto"><a class="tag" href="#acme" target="_blank" rel="noopener nofollow">#acme</a> <a class="tag" href="#enterprise" target="_blank" rel="noopener nofollow">#enterprise</a> <a class="tag" href="#strategic" target="_blank" rel="noopener nofollow">#strategic</a></p>

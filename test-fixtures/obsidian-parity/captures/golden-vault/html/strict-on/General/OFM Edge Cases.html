@@ -1,0 +1,150 @@
+<pre class="frontmatter language-yaml" style="display: none;"><code class="language-yaml is-loaded"><span class="token key atrule">tags</span><span class="token punctuation">:</span>
+  <span class="token punctuation">-</span> test
+  <span class="token punctuation">-</span> edge<span class="token punctuation">-</span>cases
+<span class="token key atrule">created</span><span class="token punctuation">:</span> 2025<span class="token punctuation">-</span>01<span class="token punctuation">-</span>15 20<span class="token punctuation">:</span><span class="token number">00</span>
+<span class="token key atrule">updated</span><span class="token punctuation">:</span> 2025<span class="token punctuation">-</span>01<span class="token punctuation">-</span>15 20<span class="token punctuation">:</span><span class="token number">30</span></code><button class="copy-code-button"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="svg-icon lucide-copy"><rect x="8" y="8" width="14" height="14" rx="2" ry="2"></rect><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"></path></svg></button></pre>
+<h1 data-heading="OFM Edge Cases" dir="auto">OFM Edge Cases</h1>
+<p dir="auto">This note exercises every OFM element that the parser must handle, including edge cases and less common syntax.</p>
+<h2 data-heading="Same-Document Anchors" dir="auto">Same-Document Anchors</h2>
+<p dir="auto">Jump to <a class="internal-link" href="#Nested Tags" data-href="#Nested Tags" target="_blank" rel="noopener nofollow">Nested Tags</a> or <a class="internal-link" href="#Footnotes" data-href="#Footnotes" target="_blank" rel="noopener nofollow">Footnotes</a> below.</p>
+<p dir="auto">Internal link to a heading: <a class="internal-link" href="#Foldable Callouts" data-href="#Foldable Callouts" target="_blank" rel="noopener nofollow">Foldable Callouts</a></p>
+<h2 data-heading="Nested Tags" dir="auto">Nested Tags</h2>
+<p dir="auto"><a class="tag" href="#project/notesmith" target="_blank" rel="noopener nofollow">#project/notesmith</a> <a class="tag" href="#status/active" target="_blank" rel="noopener nofollow">#status/active</a> <a class="tag" href="#priority/high" target="_blank" rel="noopener nofollow">#priority/high</a> <a class="tag" href="#area/work/engineering" target="_blank" rel="noopener nofollow">#area/work/engineering</a></p>
+<p dir="auto">Plain text with a hash that isn't a tag: issue #42, C# language, channel <a class="tag" href="#general" target="_blank" rel="noopener nofollow">#general</a>.</p>
+<h2 data-heading="External Links" dir="auto">External Links</h2>
+<ul>
+<li dir="auto">Markdown link: <a href="https://help.obsidian.md/" class="external-link" rel="noopener nofollow" aria-label="https://help.obsidian.md/" data-tooltip-position="top" target="_blank">Obsidian Help</a></li>
+<li dir="auto">Another: <a href="https://doc.rust-lang.org/book/" class="external-link" rel="noopener nofollow" aria-label="https://doc.rust-lang.org/book/" data-tooltip-position="top" target="_blank">Rust Book</a></li>
+<li dir="auto">Bare URL: <a href="https://github.com/surdy/notes-method" class="external-link" rel="noopener nofollow" target="_blank">https://github.com/surdy/notes-method</a></li>
+<li dir="auto">Link with title: <a href="https://developer.mozilla.org" title="MDN" class="external-link" rel="noopener nofollow" aria-label="https://developer.mozilla.org" data-tooltip-position="top" target="_blank">MDN Web Docs</a></li>
+</ul>
+<h2 data-heading="Markdown Links to Notes" dir="auto">Markdown Links to Notes</h2>
+<ul>
+<li dir="auto">Relative link: <a href="../Streams/Migration to v2.md" data-href="../Streams/Migration to v2.md" class="internal-link" target="_blank" rel="noopener nofollow">Migration Notes</a></li>
+<li dir="auto">Link with heading: <a href="../Customers/Acme Corp/Acme Corp.md#Overview" data-href="../Customers/Acme Corp/Acme Corp.md#Overview" class="internal-link" target="_blank" rel="noopener nofollow">Acme Overview</a></li>
+</ul>
+<h2 data-heading="Foldable Callouts" dir="auto">Foldable Callouts</h2>
+<div class="callout is-collapsible" data-callout="tip" data-callout-fold="+" data-callout-metadata="" dir="auto"><div class="callout-title"><div class="callout-icon"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="svg-icon lucide-flame"><path d="M12 3q1 4 4 6.5t3 5.5a1 1 0 0 1-14 0 5 5 0 0 1 1-3 1 1 0 0 0 5 0c0-2-1.5-3-1.5-5q0-2 2.5-4"></path></svg></div><div class="callout-title-inner">Expanded by Default</div><div class="callout-fold"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="svg-icon lucide-chevron-down"><path d="m6 9 6 6 6-6"></path></svg></div></div><div class="callout-content">
+<p dir="auto">This callout starts expanded.
+It has multiple lines of content.
+And even a third line.</p>
+</div></div>
+<div class="callout is-collapsible is-collapsed" data-callout="danger" data-callout-fold="-" data-callout-metadata="" dir="auto"><div class="callout-title"><div class="callout-icon"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="svg-icon lucide-zap"><path d="M4 14a1 1 0 0 1-.78-1.63l9.9-10.2a.5.5 0 0 1 .86.46l-1.92 6.02A1 1 0 0 0 13 10h7a1 1 0 0 1 .78 1.63l-9.9 10.2a.5.5 0 0 1-.86-.46l1.92-6.02A1 1 0 0 0 11 14z"></path></svg></div><div class="callout-title-inner">Collapsed by Default</div><div class="callout-fold is-collapsed"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="svg-icon lucide-chevron-down"><path d="m6 9 6 6 6-6"></path></svg></div></div><div class="callout-content" style="display: none;">
+<p dir="auto">This callout starts collapsed.
+Users must click to expand it.</p>
+</div></div>
+<div class="callout" data-callout="example" data-callout-fold="" data-callout-metadata="" dir="auto"><div class="callout-title"><div class="callout-icon"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="svg-icon lucide-list"><path d="M3 5h.01"></path><path d="M3 12h.01"></path><path d="M3 19h.01"></path><path d="M8 5h13"></path><path d="M8 12h13"></path><path d="M8 19h13"></path></svg></div><div class="callout-title-inner">Standard (No Fold Marker)</div></div><div class="callout-content">
+<p dir="auto">This callout has no fold behavior.
+It simply displays as-is.</p>
+</div></div>
+<div class="callout" data-callout="success" data-callout-fold="" data-callout-metadata=""><div class="callout-title" dir="auto"><div class="callout-icon"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="svg-icon lucide-check"><path d="M20 6 9 17l-5-5"></path></svg></div><div class="callout-title-inner">Success</div></div><div class="callout-content">
+<p dir="auto">A callout with no title — type only.</p>
+</div></div>
+<h2 data-heading="Highlights and Formatting" dir="auto">Highlights and Formatting</h2>
+<p dir="auto">This is <mark data-highlight="">highlighted text</mark> within a sentence.</p>
+<p dir="auto">This has <del>strikethrough</del> text and <strong>bold</strong> and <em>italic</em> and <strong><em>bold italic</em></strong>.</p>
+<p dir="auto">Inline <code>code</code> and a <mark data-highlight="">multi-word highlight</mark>.</p>
+<h2 data-heading="Comments" dir="auto">Comments</h2>
+<p dir="auto">This paragraph is visible.</p>
+<p dir="auto">Visible again. With an inline hidden comment:  and then text continues.</p>
+<h2 data-heading="Footnotes" dir="auto">Footnotes</h2>
+<p dir="auto">This sentence has a footnote<sup class="footnote-ref" data-footnote-id="fnref-1-f888ef9fbdbdbceb" id="fnref-1-f888ef9fbdbdbceb"><a class="footnote-link" href="#fn-1-f888ef9fbdbdbceb" data-footref="1" target="_blank" rel="noopener nofollow">1</a></sup> and another<sup class="footnote-ref" data-footnote-id="fnref-2-f888ef9fbdbdbceb" id="fnref-2-f888ef9fbdbdbceb"><a class="footnote-link" href="#fn-2-f888ef9fbdbdbceb" data-footref="longnote" target="_blank" rel="noopener nofollow">2</a></sup>.</p>
+<h2 data-heading="Complex Task Lines" dir="auto">Complex Task Lines</h2>
+<ul class="contains-task-list">
+<li class="task-list-item" data-task="" dir="auto"><input class="task-list-item-checkbox" type="checkbox">Task with recurrence 🔁 every weekday 📅 2025-01-20</li>
+<li class="task-list-item" data-task="" dir="auto"><input class="task-list-item-checkbox" type="checkbox">Task with all metadata ⏫ 📅 2025-02-01 ⏳ 2025-01-25 🛫 2025-01-20 ➕ 2025-01-10</li>
+<li class="task-list-item is-checked" data-task="x" dir="auto"><input class="task-list-item-checkbox" type="checkbox" checked="">Completed with done date ✅ 2025-01-14</li>
+<li class="task-list-item is-checked" data-task="-" dir="auto"><input class="task-list-item-checkbox" type="checkbox" checked="">Cancelled with cancel date ❌ 2025-01-13</li>
+<li class="task-list-item is-checked" data-task="b" dir="auto"><input class="task-list-item-checkbox" type="checkbox" checked="">Blocked task with due date 📅 2025-01-30 🔽</li>
+<li class="task-list-item is-checked" data-task="w" dir="auto"><input class="task-list-item-checkbox" type="checkbox" checked="">Waiting on response ⏳ 2025-02-05</li>
+<li class="task-list-item is-checked" data-task="h" dir="auto"><input class="task-list-item-checkbox" type="checkbox" checked="">On hold — revisit in Q2</li>
+</ul>
+<p dir="auto">Indented/nested tasks:</p>
+<ul class="contains-task-list">
+<li class="task-list-item" data-task="" dir="auto"><input class="task-list-item-checkbox" type="checkbox">Parent task 📅 2025-02-01
+<ul class="contains-task-list">
+<li class="task-list-item" data-task="" dir="auto"><input class="task-list-item-checkbox" type="checkbox">Subtask one 🔼</li>
+<li class="task-list-item is-checked" data-task="x" dir="auto"><input class="task-list-item-checkbox" type="checkbox" checked="">Subtask two ✅ 2025-01-10</li>
+<li class="task-list-item is-checked" data-task="/" dir="auto"><input class="task-list-item-checkbox" type="checkbox" checked="">Subtask three in progress</li>
+</ul>
+</li>
+</ul>
+<h2 data-heading="Block References" dir="auto">Block References</h2>
+<p dir="auto">This paragraph has an ID. </p>
+<p dir="auto">Reference it elsewhere: <a class="internal-link" href="OFM Edge Cases#^edge-case-block" data-href="OFM Edge Cases#^edge-case-block" target="_blank" rel="noopener nofollow">OFM Edge Cases &gt; ^edge-case-block</a></p>
+<p dir="auto">Another block with an ID at the end of a list item:</p>
+<ul>
+<li dir="auto">Important list item </li>
+</ul>
+<h2 data-heading="Tables" dir="auto">Tables</h2>
+<h3 data-heading="Simple Table" dir="auto">Simple Table</h3>
+<table>
+<thead>
+<tr>
+<th>Feature</th>
+<th>Supported</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Wikilinks</td>
+<td>Yes</td>
+</tr>
+<tr>
+<td>Embeds</td>
+<td>Yes</td>
+</tr>
+<tr>
+<td>Tasks</td>
+<td>Yes</td>
+</tr>
+</tbody>
+</table>
+<h3 data-heading="Aligned Table" dir="auto">Aligned Table</h3>
+<table>
+<thead>
+<tr>
+<th align="left">Left</th>
+<th align="center">Center</th>
+<th align="right">Right</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td align="left">a</td>
+<td align="center">b</td>
+<td align="right">c</td>
+</tr>
+<tr>
+<td align="left">longer text</td>
+<td align="center">centered</td>
+<td align="right">123</td>
+</tr>
+</tbody>
+</table>
+<h2 data-heading="Code Blocks" dir="auto">Code Blocks</h2>
+<pre class="language-rust"><code class="language-rust is-loaded"><span class="token keyword">fn</span> <span class="token function-definition function">main</span><span class="token punctuation">(</span><span class="token punctuation">)</span> <span class="token punctuation">{</span>
+    <span class="token comment">// Wikilinks inside code should NOT be parsed: [[NotALink]]</span>
+    <span class="token keyword">let</span> task <span class="token operator">=</span> <span class="token string">"- [ ] Not a task"</span><span class="token punctuation">;</span>
+    <span class="token macro property">println!</span><span class="token punctuation">(</span><span class="token string">"Hello, Notesmith!"</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+<span class="token punctuation">}</span>
+</code><button class="copy-code-button"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="svg-icon lucide-copy"><rect x="8" y="8" width="14" height="14" rx="2" ry="2"></rect><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"></path></svg></button></pre>
+<pre class="language-notesmith"><code class="language-notesmith is-loaded">SELECT n.path, n.title, kind.value AS kind
+FROM v_notes n
+JOIN v_fields kind ON kind.vault_name = n.vault_name AND kind.note_path = n.path AND kind.key = 'kind'
+WHERE kind.value = 'stream'
+ORDER BY n.updated_at DESC
+</code><button class="copy-code-button"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="svg-icon lucide-copy"><rect x="8" y="8" width="14" height="14" rx="2" ry="2"></rect><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"></path></svg></button></pre>
+<p dir="auto">Inline code with OFM syntax that should be ignored: <code>[[not a link]]</code> and <code>#not-a-tag</code> and <code>[not:: a field]</code>.</p>
+<h2 data-heading="Consecutive Wikilinks" dir="auto">Consecutive Wikilinks</h2>
+<p dir="auto"><a class="internal-link" href="Acme Corp" data-href="Acme Corp" target="_blank" rel="noopener nofollow">Acme Corp</a> and <a class="internal-link" href="Globex" data-href="Globex" target="_blank" rel="noopener nofollow">Globex</a> are both customers. See <a class="internal-link" href="Migration to v2" data-href="Migration to v2" target="_blank" rel="noopener nofollow">Migration to v2</a> or <a class="internal-link" href="Platform Rollout" data-href="Platform Rollout" target="_blank" rel="noopener nofollow">Platform Rollout</a> for active streams.</p>
+<h2 data-heading="Emoji in Content" dir="auto">Emoji in Content</h2>
+<p dir="auto">Regular emoji in text: 🎉 🚀 💡 — these are not task metadata.</p>
+<h2 data-heading="Empty Frontmatter Edge Case" dir="auto">Empty Frontmatter Edge Case</h2>
+<p dir="auto">This note has frontmatter, so this section just tests content after frontmatter.</p>
+
+
+<section class="footnotes"><hr><ol>
+<li data-footnote-id="fn-1-f888ef9fbdbdbceb" id="fn-1-f888ef9fbdbdbceb" dir="auto"><p>This is a simple footnote.<a class="footnote-backref footnote-link" href="#fnref-1-f888ef9fbdbdbceb" target="_blank" rel="noopener nofollow">↩︎</a></p></li>
+<li data-footnote-id="fn-2-f888ef9fbdbdbceb" id="fn-2-f888ef9fbdbdbceb" dir="auto"><p>This is a longer footnote with multiple paragraphs.</p><p>The second paragraph of the footnote.<a class="footnote-backref footnote-link" href="#fnref-2-f888ef9fbdbdbceb" target="_blank" rel="noopener nofollow">↩︎</a></p></li>
+</ol></section>

@@ -1,0 +1,29 @@
+[package]
+name = "notesmith-parity"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+notesmith-core = { workspace = true }
+notesmith-html = { workspace = true }
+notesmith-index = { workspace = true }
+notesmith-vault = { workspace = true }
+anyhow = { workspace = true }
+clap = { workspace = true }
+html5ever = "0.38"
+markup5ever_rcdom = "0.38"
+rusqlite = { workspace = true }
+serde = { workspace = true }
+# Only `raw_value`: `preserve_order` would reach every other crate in the workspace.
+serde_json = { workspace = true, features = ["raw_value"] }
+serde_yaml = { workspace = true }
+sha2 = { workspace = true }
+similar = "2"
+toml = { workspace = true }
+walkdir = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }

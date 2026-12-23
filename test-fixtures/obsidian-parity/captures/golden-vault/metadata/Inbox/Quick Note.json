@@ -1,0 +1,94 @@
+{
+ "cache": {
+  "links": [
+   {
+    "position": {
+     "start": {"line": 9, "col": 23, "offset": 114},
+     "end": {"line": 9, "col": 36, "offset": 127}
+    },
+    "link": "Acme Corp",
+    "original": "[[Acme Corp]]",
+    "displayText": "Acme Corp"
+   },
+   {
+    "position": {
+     "start": {"line": 9, "col": 47, "offset": 138},
+     "end": {"line": 9, "col": 61, "offset": 152}
+    },
+    "link": "Widget API",
+    "original": "[[Widget API]]",
+    "displayText": "Widget API"
+   }
+  ],
+  "headings": [
+   {
+    "position": {
+     "start": {"line": 7, "col": 0, "offset": 77},
+     "end": {"line": 7, "col": 12, "offset": 89}
+    },
+    "heading": "Quick Note",
+    "level": 1
+   }
+  ],
+  "sections": [
+   {
+    "type": "yaml",
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 5, "col": 3, "offset": 75}
+    }
+   },
+   {
+    "type": "heading",
+    "position": {
+     "start": {"line": 7, "col": 0, "offset": 77},
+     "end": {"line": 7, "col": 12, "offset": 89}
+    }
+   },
+   {
+    "type": "paragraph",
+    "position": {
+     "start": {"line": 9, "col": 0, "offset": 91},
+     "end": {"line": 9, "col": 78, "offset": 169}
+    }
+   },
+   {
+    "type": "list",
+    "position": {
+     "start": {"line": 11, "col": 0, "offset": 171},
+     "end": {"line": 11, "col": 48, "offset": 219}
+    }
+   },
+   {
+    "type": "paragraph",
+    "position": {
+     "start": {"line": 13, "col": 0, "offset": 221},
+     "end": {"line": 14, "col": 18, "offset": 256}
+    }
+   }
+  ],
+  "listItems": [
+   {
+    "position": {
+     "start": {"line": 11, "col": 0, "offset": 171},
+     "end": {"line": 11, "col": 48, "offset": 219}
+    },
+    "parent": -11,
+    "task": " "
+   }
+  ],
+  "v": 2,
+  "frontmatter": {
+   "tags": ["quick"],
+   "created": "2025-01-15 12:00",
+   "updated": "2025-01-15 12:00"
+  },
+  "frontmatterPosition": {
+   "start": {"line": 0, "col": 0, "offset": 0},
+   "end": {"line": 5, "col": 3, "offset": 75}
+  },
+  "frontmatterLinks": []
+ },
+ "resolvedLinks": {"Customers/Acme Corp/Acme Corp.md": 1, "Customers/Acme Corp/Widget API.md": 1},
+ "unresolvedLinks": {}
+}

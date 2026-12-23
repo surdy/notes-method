@@ -11,6 +11,58 @@ env:
   RUSTFLAGS: "-D warnings"
 
 jobs:
+  # Compares today's output with saved captures of Obsidian; see
+  # crates/notesmith-parity/README.md. The `rust` job already fails when a case regresses.
+  # This one reports the score and looks at the change as a whole.
+  parity:
+    name: Obsidian parity
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # the check compares with the state before the change
+
+      - name: Resolve pinned toolchain
+        id: toolchain
+        run: |
+          channel=$(sed -n 's/^channel[[:space:]]*=[[:space:]]*"\(.*\)"/\1/p' rust-toolchain.toml)
+          if [ -z "$channel" ]; then
+            echo "::error file=rust-toolchain.toml::could not read [toolchain] channel"
+            exit 1
+          fi
+          echo "channel=$channel" >> "$GITHUB_OUTPUT"
+
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ steps.toolchain.outputs.channel }}
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Report
+        run: |
+          cargo run --quiet -p notesmith-parity -- report --examples 3 > report.txt
+          cat report.txt
+          { echo '```'; cat report.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Known failures
+        run: cargo run --quiet -p notesmith-parity -- check
+
+      # A pull request is checked out as a merge commit, whose first parent is main. A push
+      # is one change, from what main was before it. A change must not judge itself, so this
+      # runs the script as it was before.
+      - name: The change as a whole
+        if: "!cancelled()"
+        env:
+          BASE: ${{ github.event_name == 'pull_request' && 'HEAD^1' || github.event.before }}
+        run: |
+          before=$RUNNER_TEMP/parity-before
+          git worktree add --quiet --detach "$before" "$(git merge-base "$BASE" HEAD)"
+          if [ -e "$before/tools/obsidian-parity/check-change.sh" ]; then
+            "$before/tools/obsidian-parity/check-change.sh" "$BASE"
+          else
+            echo "There was no comparison before this change."
+          fi
+
   rust:
     name: Rust CI
     runs-on: ubuntu-latest

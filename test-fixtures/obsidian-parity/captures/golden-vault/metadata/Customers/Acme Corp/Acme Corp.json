@@ -1,0 +1,207 @@
+{
+ "cache": {
+  "links": [
+   {
+    "position": {
+     "start": {"line": 20, "col": 2, "offset": 266},
+     "end": {"line": 20, "col": 16, "offset": 280}
+    },
+    "link": "John Smith",
+    "original": "[[John Smith]]",
+    "displayText": "John Smith"
+   },
+   {
+    "position": {
+     "start": {"line": 21, "col": 2, "offset": 318},
+     "end": {"line": 21, "col": 14, "offset": 330}
+    },
+    "link": "Jane Doe",
+    "original": "[[Jane Doe]]",
+    "displayText": "Jane Doe"
+   }
+  ],
+  "tags": [
+   {
+    "position": {
+     "start": {"line": 60, "col": 0, "offset": 1499},
+     "end": {"line": 60, "col": 5, "offset": 1504}
+    },
+    "tag": "#acme"
+   },
+   {
+    "position": {
+     "start": {"line": 60, "col": 6, "offset": 1505},
+     "end": {"line": 60, "col": 17, "offset": 1516}
+    },
+    "tag": "#enterprise"
+   },
+   {
+    "position": {
+     "start": {"line": 60, "col": 18, "offset": 1517},
+     "end": {"line": 60, "col": 28, "offset": 1527}
+    },
+    "tag": "#strategic"
+   }
+  ],
+  "headings": [
+   {
+    "position": {
+     "start": {"line": 10, "col": 0, "offset": 119},
+     "end": {"line": 10, "col": 11, "offset": 130}
+    },
+    "heading": "Acme Corp",
+    "level": 1
+   },
+   {
+    "position": {
+     "start": {"line": 12, "col": 0, "offset": 132},
+     "end": {"line": 12, "col": 11, "offset": 143}
+    },
+    "heading": "Overview",
+    "level": 2
+   },
+   {
+    "position": {
+     "start": {"line": 16, "col": 0, "offset": 207},
+     "end": {"line": 16, "col": 9, "offset": 216}
+    },
+    "heading": "People",
+    "level": 2
+   },
+   {
+    "position": {
+     "start": {"line": 27, "col": 0, "offset": 427},
+     "end": {"line": 27, "col": 10, "offset": 437}
+    },
+    "heading": "Streams",
+    "level": 2
+   },
+   {
+    "position": {
+     "start": {"line": 41, "col": 0, "offset": 903},
+     "end": {"line": 41, "col": 18, "offset": 921}
+    },
+    "heading": "Recent meetings",
+    "level": 2
+   }
+  ],
+  "sections": [
+   {
+    "type": "yaml",
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 8, "col": 3, "offset": 117}
+    }
+   },
+   {
+    "type": "heading",
+    "position": {
+     "start": {"line": 10, "col": 0, "offset": 119},
+     "end": {"line": 10, "col": 11, "offset": 130}
+    }
+   },
+   {
+    "type": "heading",
+    "position": {
+     "start": {"line": 12, "col": 0, "offset": 132},
+     "end": {"line": 12, "col": 11, "offset": 143}
+    }
+   },
+   {
+    "type": "paragraph",
+    "position": {
+     "start": {"line": 14, "col": 0, "offset": 145},
+     "end": {"line": 14, "col": 60, "offset": 205}
+    },
+    "id": "summary-block"
+   },
+   {
+    "type": "heading",
+    "position": {
+     "start": {"line": 16, "col": 0, "offset": 207},
+     "end": {"line": 16, "col": 9, "offset": 216}
+    }
+   },
+   {
+    "type": "table",
+    "position": {
+     "start": {"line": 18, "col": 0, "offset": 218},
+     "end": {"line": 21, "col": 38, "offset": 354}
+    }
+   },
+   {
+    "type": "paragraph",
+    "position": {
+     "start": {"line": 23, "col": 0, "offset": 356},
+     "end": {"line": 25, "col": 13, "offset": 425}
+    }
+   },
+   {
+    "type": "heading",
+    "position": {
+     "start": {"line": 27, "col": 0, "offset": 427},
+     "end": {"line": 27, "col": 10, "offset": 437}
+    }
+   },
+   {
+    "type": "code",
+    "position": {
+     "start": {"line": 29, "col": 0, "offset": 439},
+     "end": {"line": 39, "col": 3, "offset": 901}
+    }
+   },
+   {
+    "type": "heading",
+    "position": {
+     "start": {"line": 41, "col": 0, "offset": 903},
+     "end": {"line": 41, "col": 18, "offset": 921}
+    }
+   },
+   {
+    "type": "code",
+    "position": {
+     "start": {"line": 43, "col": 0, "offset": 923},
+     "end": {"line": 53, "col": 3, "offset": 1387}
+    }
+   },
+   {
+    "type": "callout",
+    "position": {
+     "start": {"line": 55, "col": 0, "offset": 1389},
+     "end": {"line": 58, "col": 33, "offset": 1497}
+    }
+   },
+   {
+    "type": "paragraph",
+    "position": {
+     "start": {"line": 60, "col": 0, "offset": 1499},
+     "end": {"line": 60, "col": 28, "offset": 1527}
+    }
+   }
+  ],
+  "blocks": {
+   "summary-block": {
+    "position": {
+     "start": {"line": 14, "col": 0, "offset": 145},
+     "end": {"line": 14, "col": 60, "offset": 205}
+    },
+    "id": "summary-block"
+   }
+  },
+  "v": 2,
+  "frontmatter": {
+   "kind": "customer",
+   "tags": ["enterprise"],
+   "domains": ["acme.com"],
+   "created": "2024-06-01 10:00",
+   "updated": "2026-05-22 04:13"
+  },
+  "frontmatterPosition": {
+   "start": {"line": 0, "col": 0, "offset": 0},
+   "end": {"line": 8, "col": 3, "offset": 117}
+  },
+  "frontmatterLinks": []
+ },
+ "resolvedLinks": {"People/John Smith.md": 1, "People/Jane Doe.md": 1},
+ "unresolvedLinks": {}
+}

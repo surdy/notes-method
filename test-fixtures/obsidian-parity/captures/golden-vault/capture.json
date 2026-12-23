@@ -1,0 +1,590 @@
+{
+  "obsidian": {
+    "app": "1.16.2",
+    "installer": "1.16.2",
+    "electron": "45.3.4",
+    "chrome": "156.0.8078.100",
+    "unpacked_sha256": "ceebe172c5abaebd9cabc1540a875e73599ecbb7617117804e3a32b64c3bd539"
+  },
+  "tool_sha256": {
+    "capture.py": "de4b2de4f45587cae46ae6c69e43a5d96e6c04d6fba600c53545f4f6b519c2ca",
+    "driver.py": "be9239919e5f2d08258d7ea497fdf2584570d50dee59b4c46f69a8d4732f7571",
+    "plugin/main.js": "004408734dd3b248a4654a770619a7a5350541bbee616138d5f3d2da6ad0e8d7",
+    "plugin/manifest.json": "d9debba3818091893b9354bda872249ae46fed49f0335bda57406a23d6fa5161",
+    "pins.json": "72cad811f0cc6d743d8d359bec2e41bd2cb8c69086bd89fc6d24134f6cd41e91",
+    "Containerfile": "1c5ea3f8f4e7cc5dd6bcb5b686b315698f95bbb008580f40f41419ae19241554"
+  },
+  "corpus_sha256": "279c7d189988120b693b18296f26c7a03e0b3d9214b63749d9b0f66cd0f41e03",
+  "environment": {
+    "render_width": 700,
+    "viewport": [
+      1280,
+      800
+    ],
+    "device_pixel_ratio": 1,
+    "theme": "light",
+    "locale": "en-US",
+    "app_language": "en",
+    "timezone": "UTC",
+    "image_packages_sha256": "286ff948671832546c6446d9cd14e82d8d7fdda45cd886b21a94d71cb30dbb99",
+    "random": "seeded per document",
+    "seeds": {
+      "1": 1852798053,
+      "2": 1936550260
+    },
+    "isolation": "new process, profile and settings for each capture of each document; metadata is captured for the whole vault at once",
+    "file_mtime": 946684800,
+    "updates": "disabled",
+    "network": "none"
+  },
+  "settings": {
+    "strict-off": {
+      "strictLineBreaks": false
+    },
+    "strict-on": {
+      "strictLineBreaks": true
+    }
+  },
+  "documents": [
+    {
+      "path": "Calendar/2026/08/2026-08-04 0930 Acme Corp sync.md",
+      "captures": {
+        "html/strict-off": {
+          "empty": false,
+          "ignored": []
+        },
+        "html/strict-on": {
+          "empty": false,
+          "ignored": []
+        },
+        "metadata": {}
+      }
+    },
+    {
+      "path": "Customers/Acme Corp/Account Info.md",
+      "captures": {
+        "html/strict-off": {
+          "empty": false,
+          "ignored": []
+        },
+        "html/strict-on": {
+          "empty": false,
+          "ignored": []
+        },
+        "metadata": {}
+      }
+    },
+    {
+      "path": "Customers/Acme Corp/Acme Corp.md",
+      "captures": {
+        "html/strict-off": {
+          "empty": false,
+          "ignored": []
+        },
+        "html/strict-on": {
+          "empty": false,
+          "ignored": []
+        },
+        "metadata": {}
+      }
+    },
+    {
+      "path": "Customers/Acme Corp/Dates and Milestones.md",
+      "captures": {
+        "html/strict-off": {
+          "empty": false,
+          "ignored": []
+        },
+        "html/strict-on": {
+          "empty": false,
+          "ignored": []
+        },
+        "metadata": {}
+      }
+    },
+    {
+      "path": "Customers/Acme Corp/Glossary.md",
+      "captures": {
+        "html/strict-off": {
+          "empty": false,
+          "ignored": []
+        },
+        "html/strict-on": {
+          "empty": false,
+          "ignored": []
+        },
+        "metadata": {}
+      }
+    },
+    {
+      "path": "Customers/Acme Corp/Widget API.md",
+      "captures": {
+        "html/strict-off": {
+          "empty": false,
+          "ignored": []
+        },
+        "html/strict-on": {
+          "empty": false,
+          "ignored": []
+        },
+        "metadata": {}
+      }
+    },
+    {
+      "path": "Customers/Globex/Account Info.md",
+      "captures": {
+        "html/strict-off": {
+          "empty": false,
+          "ignored": []
+        },
+        "html/strict-on": {
+          "empty": false,
+          "ignored": []
+        },
+        "metadata": {}
+      }
+    },
+    {
+      "path": "Customers/Globex/Globex.md",
+      "captures": {
+        "html/strict-off": {
+          "empty": false,
+          "ignored": []
+        },
+        "html/strict-on": {
+          "empty": false,
+          "ignored": []
+        },
+        "metadata": {}
+      }
+    },
+    {
+      "path": "Daily/2025-01-15.md",
+      "captures": {
+        "html/strict-off": {
+          "empty": false,
+          "ignored": [
+            "vault-id"
+          ],
+          "vault_id": "fb8bdeef12abf1e3a05f811a077cf6d5ccd2"
+        },
+        "html/strict-on": {
+          "empty": false,
+          "ignored": [
+            "vault-id"
+          ],
+          "vault_id": "a49d59f7e487793a708348d1134d17e5e6c1"
+        },
+        "metadata": {}
+      }
+    },
+    {
+      "path": "Dashboards/Home.md",
+      "captures": {
+        "html/strict-off": {
+          "empty": false,
+          "ignored": []
+        },
+        "html/strict-on": {
+          "empty": false,
+          "ignored": []
+        },
+        "metadata": {}
+      }
+    },
+    {
+      "path": "Dashboards/Tasks - Active.md",
+      "captures": {
+        "html/strict-off": {
+          "empty": false,
+          "ignored": []
+        },
+        "html/strict-on": {
+          "empty": false,
+          "ignored": []
+        },
+        "metadata": {}
+      }
+    },
+    {
+      "path": "Dashboards/Weekly Review.md",
+      "captures": {
+        "html/strict-off": {
+          "empty": false,
+          "ignored": []
+        },
+        "html/strict-on": {
+          "empty": false,
+          "ignored": []
+        },
+        "metadata": {}
+      }
+    },
+    {
+      "path": "General/2025-01-15 Journal.md",
+      "captures": {
+        "html/strict-off": {
+          "empty": false,
+          "ignored": []
+        },
+        "html/strict-on": {
+          "empty": false,
+          "ignored": []
+        },
+        "metadata": {}
+      }
+    },
+    {
+      "path": "General/Callout Feature Showcase.md",
+      "captures": {
+        "html/strict-off": {
+          "empty": false,
+          "ignored": []
+        },
+        "html/strict-on": {
+          "empty": false,
+          "ignored": []
+        },
+        "metadata": {}
+      }
+    },
+    {
+      "path": "General/OFM Edge Cases.md",
+      "captures": {
+        "html/strict-off": {
+          "empty": false,
+          "ignored": [
+            "footnote-ids"
+          ]
+        },
+        "html/strict-on": {
+          "empty": false,
+          "ignored": [
+            "footnote-ids"
+          ]
+        },
+        "metadata": {}
+      }
+    },
+    {
+      "path": "General/Prototype Notes.md",
+      "captures": {
+        "html/strict-off": {
+          "empty": false,
+          "ignored": []
+        },
+        "html/strict-on": {
+          "empty": false,
+          "ignored": []
+        },
+        "metadata": {}
+      }
+    },
+    {
+      "path": "Inbox/2025-01-20 - Renewal Kickoff.md",
+      "captures": {
+        "html/strict-off": {
+          "empty": false,
+          "ignored": []
+        },
+        "html/strict-on": {
+          "empty": false,
+          "ignored": []
+        },
+        "metadata": {}
+      }
+    },
+    {
+      "path": "Inbox/Quick Note.md",
+      "captures": {
+        "html/strict-off": {
+          "empty": false,
+          "ignored": []
+        },
+        "html/strict-on": {
+          "empty": false,
+          "ignored": []
+        },
+        "metadata": {}
+      }
+    },
+    {
+      "path": "Meetings/2025/01/2025-01-08 - Globex Planning.md",
+      "captures": {
+        "html/strict-off": {
+          "empty": false,
+          "ignored": []
+        },
+        "html/strict-on": {
+          "empty": false,
+          "ignored": []
+        },
+        "metadata": {}
+      }
+    },
+    {
+      "path": "Meetings/2025/01/2025-01-14 - Acme Corp - Customer Check-in.md",
+      "captures": {
+        "html/strict-off": {
+          "empty": false,
+          "ignored": []
+        },
+        "html/strict-on": {
+          "empty": false,
+          "ignored": []
+        },
+        "metadata": {}
+      }
+    },
+    {
+      "path": "Meetings/2025/01/2025-01-15 - Internal Sync.md",
+      "captures": {
+        "html/strict-off": {
+          "empty": false,
+          "ignored": []
+        },
+        "html/strict-on": {
+          "empty": false,
+          "ignored": []
+        },
+        "metadata": {}
+      }
+    },
+    {
+      "path": "Meetings/2025/01/2025-01-16 - Cross-customer Migration Review.md",
+      "captures": {
+        "html/strict-off": {
+          "empty": false,
+          "ignored": []
+        },
+        "html/strict-on": {
+          "empty": false,
+          "ignored": []
+        },
+        "metadata": {}
+      }
+    },
+    {
+      "path": "People/Alex Rivera.md",
+      "captures": {
+        "html/strict-off": {
+          "empty": false,
+          "ignored": []
+        },
+        "html/strict-on": {
+          "empty": false,
+          "ignored": []
+        },
+        "metadata": {}
+      }
+    },
+    {
+      "path": "People/Jane Doe.md",
+      "captures": {
+        "html/strict-off": {
+          "empty": false,
+          "ignored": []
+        },
+        "html/strict-on": {
+          "empty": false,
+          "ignored": []
+        },
+        "metadata": {}
+      }
+    },
+    {
+      "path": "People/John Smith.md",
+      "captures": {
+        "html/strict-off": {
+          "empty": false,
+          "ignored": []
+        },
+        "html/strict-on": {
+          "empty": false,
+          "ignored": []
+        },
+        "metadata": {}
+      }
+    },
+    {
+      "path": "Quarterly/2025-Q1.md",
+      "captures": {
+        "html/strict-off": {
+          "empty": false,
+          "ignored": []
+        },
+        "html/strict-on": {
+          "empty": false,
+          "ignored": []
+        },
+        "metadata": {}
+      }
+    },
+    {
+      "path": "Streams/API Integration.md",
+      "captures": {
+        "html/strict-off": {
+          "empty": false,
+          "ignored": []
+        },
+        "html/strict-on": {
+          "empty": false,
+          "ignored": []
+        },
+        "metadata": {}
+      }
+    },
+    {
+      "path": "Streams/Internal - Support Process Redesign.md",
+      "captures": {
+        "html/strict-off": {
+          "empty": false,
+          "ignored": []
+        },
+        "html/strict-on": {
+          "empty": false,
+          "ignored": []
+        },
+        "metadata": {}
+      }
+    },
+    {
+      "path": "Streams/Migration to v2.md",
+      "captures": {
+        "html/strict-off": {
+          "empty": false,
+          "ignored": []
+        },
+        "html/strict-on": {
+          "empty": false,
+          "ignored": []
+        },
+        "metadata": {}
+      }
+    },
+    {
+      "path": "Streams/Platform Rollout.md",
+      "captures": {
+        "html/strict-off": {
+          "empty": false,
+          "ignored": []
+        },
+        "html/strict-on": {
+          "empty": false,
+          "ignored": []
+        },
+        "metadata": {}
+      }
+    },
+    {
+      "path": "Weekly/Week 2025-W03.md",
+      "captures": {
+        "html/strict-off": {
+          "empty": false,
+          "ignored": []
+        },
+        "html/strict-on": {
+          "empty": false,
+          "ignored": []
+        },
+        "metadata": {}
+      }
+    }
+  ],
+  "rejected": [],
+  "files": {
+    "html/strict-off/Calendar/2026/08/2026-08-04 0930 Acme Corp sync.html": "8d4a0ce6d7212153990c9a82f39388fc5f0dd9c37d835bf83f38f2928efc2a0e",
+    "html/strict-off/Customers/Acme Corp/Account Info.html": "b8b852e632450eccbf9256bb6682a842b594a92f45b749c748c6dc5a16ddfa82",
+    "html/strict-off/Customers/Acme Corp/Acme Corp.html": "ea98b42345f80c39966732c9f8a3fc78bb7b8c3e98fe9d001b1e105c64267bcc",
+    "html/strict-off/Customers/Acme Corp/Dates and Milestones.html": "7d90a17b2ddbe8d635d247b06e9d739ff81180f3647ba773679ef82efeea8156",
+    "html/strict-off/Customers/Acme Corp/Glossary.html": "6abf85e676c9b0d14f6f6d81c36d0d509426dbcd8b1787716969825373e1b5b4",
+    "html/strict-off/Customers/Acme Corp/Widget API.html": "f89a5f0fdfa7f747a316ce1aa77af0d1af53b78fd21faa9efaa650943c7b84bd",
+    "html/strict-off/Customers/Globex/Account Info.html": "7de0f1b638faaf5ba860311b7d5b4cf58b8b3133604d0a8453025ce22ae699b6",
+    "html/strict-off/Customers/Globex/Globex.html": "715c8a10db99d1ce93e3c151561ee855d52217a58e8370e7c2332316087c9991",
+    "html/strict-off/Daily/2025-01-15.html": "af8eae67d75c866b0c356c4b860a750484d74bad8c99c97f0886a9882638b03c",
+    "html/strict-off/Dashboards/Home.html": "3f717e30f08b33ed243cce8d010156d6066ab06260b84570bc1e18e0d2927b1c",
+    "html/strict-off/Dashboards/Tasks - Active.html": "25bf5621a6625964dae0da427579a4637ca816d3b91d2667e29a4b7cfd831573",
+    "html/strict-off/Dashboards/Weekly Review.html": "97a4def8fdde9e550f3599c211a53cefcef03baf3efb004c2c6aff8f30da916c",
+    "html/strict-off/General/2025-01-15 Journal.html": "0b7f9da877214a4969bd46a1b88cec3c5b9f64abff7802f5fa286ef56a2ce7ae",
+    "html/strict-off/General/Callout Feature Showcase.html": "b45555fcde91cb4370d6ca63d8dc4583c3b7e3ca087b89e5f403d1092b50f36e",
+    "html/strict-off/General/OFM Edge Cases.html": "022fc6e4078ded8940a6f7376668f429da1db0c28ef94747d7a76866357201fc",
+    "html/strict-off/General/Prototype Notes.html": "4e2403365afe62aba3a342046fc4ee15058b0c1c9ff288b3f9d03a976421d360",
+    "html/strict-off/Inbox/2025-01-20 - Renewal Kickoff.html": "c76ccbd943104595f3705a79cf08c351bd738b3172902849208f8d50b70464c8",
+    "html/strict-off/Inbox/Quick Note.html": "cede3a1e59b68eecd2e00a310137adaf9236024a33b7fbc83936c6ad1ab8e800",
+    "html/strict-off/Meetings/2025/01/2025-01-08 - Globex Planning.html": "dd847989606a8c0401393520f57b949d2163d06ea3cbd70bb71f0f6bcc626a07",
+    "html/strict-off/Meetings/2025/01/2025-01-14 - Acme Corp - Customer Check-in.html": "dc95b2c95a27bd62cf3c2789b2d8d2fd67af45fd8a60288033947084713dbe9a",
+    "html/strict-off/Meetings/2025/01/2025-01-15 - Internal Sync.html": "854844e9820bae2075c9a8f4c443578efd10a8d511caee256368b70e28669f55",
+    "html/strict-off/Meetings/2025/01/2025-01-16 - Cross-customer Migration Review.html": "0c27353d93af95234c4ebb0dfd7f992d8f2d79a0b80decaffff7bd61a7fe28bb",
+    "html/strict-off/People/Alex Rivera.html": "5f6092a965241b52f89783bd5e5ae30c032e37549ed7db9bcedb7054511678f0",
+    "html/strict-off/People/Jane Doe.html": "2a5f21bcbdafc91486f31d6696a7ba664ba853613a9ce455595303372c03fdb7",
+    "html/strict-off/People/John Smith.html": "97c1135e8da1e30989cea637125ffbafc39fbb9a369148c28860e2b0ba1004cd",
+    "html/strict-off/Quarterly/2025-Q1.html": "1f3a86e7d5a6fae81288900ae11879d02f2668dba1f3e791eda25894486906b0",
+    "html/strict-off/Streams/API Integration.html": "4cbb8e153ddb376e160bdfecd7c244d6c1f6918005190187a579f615910480e8",
+    "html/strict-off/Streams/Internal - Support Process Redesign.html": "114a9378b5e25cf4e587b4998416f57aec7645fb5b4326c0415d103a81d2c367",
+    "html/strict-off/Streams/Migration to v2.html": "6b14c2e865f0875065fbc7fa493d52c8635b168772b1c336fc41d5ad391c9cd0",
+    "html/strict-off/Streams/Platform Rollout.html": "945d60986f42c1bf0c67ae70499110ca3b448235ff76abe45da779e02a847e27",
+    "html/strict-off/Weekly/Week 2025-W03.html": "ba52cb8b71453dae45141d06fd1304d3a593498a353c49fb682e440526ae5b66",
+    "html/strict-on/Calendar/2026/08/2026-08-04 0930 Acme Corp sync.html": "8d4a0ce6d7212153990c9a82f39388fc5f0dd9c37d835bf83f38f2928efc2a0e",
+    "html/strict-on/Customers/Acme Corp/Account Info.html": "b70049779dec16d2aa66d6a7b236c359d78545dfa6ef9b0e330d7f50e4e4d58b",
+    "html/strict-on/Customers/Acme Corp/Acme Corp.html": "92803be7afcdbaf98d801051994cfe0362e5b79673529dfd9e24935db810cc4f",
+    "html/strict-on/Customers/Acme Corp/Dates and Milestones.html": "7d90a17b2ddbe8d635d247b06e9d739ff81180f3647ba773679ef82efeea8156",
+    "html/strict-on/Customers/Acme Corp/Glossary.html": "6abf85e676c9b0d14f6f6d81c36d0d509426dbcd8b1787716969825373e1b5b4",
+    "html/strict-on/Customers/Acme Corp/Widget API.html": "f89a5f0fdfa7f747a316ce1aa77af0d1af53b78fd21faa9efaa650943c7b84bd",
+    "html/strict-on/Customers/Globex/Account Info.html": "70a2effa0484d8c50e639c141f7d3ebf735b2fb76d9aaf32708930a8e1ad022f",
+    "html/strict-on/Customers/Globex/Globex.html": "a384f05b2e1530d68014c81f2aa1b0764b240a65714d5a4c5bc4966ef8d1ed84",
+    "html/strict-on/Daily/2025-01-15.html": "79182e0e8c4907fd832e2b316dfdee90031a6ede1dce47c9dc723e346ee0c6fb",
+    "html/strict-on/Dashboards/Home.html": "3f717e30f08b33ed243cce8d010156d6066ab06260b84570bc1e18e0d2927b1c",
+    "html/strict-on/Dashboards/Tasks - Active.html": "ad65a146a13fd7eba29c28f22464ac1cbef3cd65cd9cfadb18b425c78c0fe96d",
+    "html/strict-on/Dashboards/Weekly Review.html": "97a4def8fdde9e550f3599c211a53cefcef03baf3efb004c2c6aff8f30da916c",
+    "html/strict-on/General/2025-01-15 Journal.html": "0b7f9da877214a4969bd46a1b88cec3c5b9f64abff7802f5fa286ef56a2ce7ae",
+    "html/strict-on/General/Callout Feature Showcase.html": "b45555fcde91cb4370d6ca63d8dc4583c3b7e3ca087b89e5f403d1092b50f36e",
+    "html/strict-on/General/OFM Edge Cases.html": "85dcc72b8ab4df731b508a676e8780d4afd4e7c640d00f4ce580804a131b52c1",
+    "html/strict-on/General/Prototype Notes.html": "5c8152c27b45f8ff4a1c4eed5c5148ac053ac776c2f86619b7cb3491236009be",
+    "html/strict-on/Inbox/2025-01-20 - Renewal Kickoff.html": "105f18cb118afdf350f22c2b96ce52d7b62db69df4fe4d80cee1eadfe20248ca",
+    "html/strict-on/Inbox/Quick Note.html": "1ee76c6653e7d87f66debd87dfb9d6c9949261f2a9512d20b8094581dc47c447",
+    "html/strict-on/Meetings/2025/01/2025-01-08 - Globex Planning.html": "bd9b3e8b3acbb90ee90a754148fa127f841276af7fb6449abfadbc400f789935",
+    "html/strict-on/Meetings/2025/01/2025-01-14 - Acme Corp - Customer Check-in.html": "3fee601e69f8622c0dbf2edfaf22b392abdfc35a5b31c26327703774ccdda0ff",
+    "html/strict-on/Meetings/2025/01/2025-01-15 - Internal Sync.html": "fe8fc684bb3e75f1916640488ef9990f99d2fd371e661819e4124b7c407acc16",
+    "html/strict-on/Meetings/2025/01/2025-01-16 - Cross-customer Migration Review.html": "6c0627d8e6ffd2258025ae934ac93edcd0bdee77e97406964a9584254c4e5ade",
+    "html/strict-on/People/Alex Rivera.html": "5f6092a965241b52f89783bd5e5ae30c032e37549ed7db9bcedb7054511678f0",
+    "html/strict-on/People/Jane Doe.html": "2a5f21bcbdafc91486f31d6696a7ba664ba853613a9ce455595303372c03fdb7",
+    "html/strict-on/People/John Smith.html": "97c1135e8da1e30989cea637125ffbafc39fbb9a369148c28860e2b0ba1004cd",
+    "html/strict-on/Quarterly/2025-Q1.html": "1f3a86e7d5a6fae81288900ae11879d02f2668dba1f3e791eda25894486906b0",
+    "html/strict-on/Streams/API Integration.html": "4cbb8e153ddb376e160bdfecd7c244d6c1f6918005190187a579f615910480e8",
+    "html/strict-on/Streams/Internal - Support Process Redesign.html": "d0b0b62e95151d1864a78ed81a240f231a61bf3ec7f9bea4a23a71ca705751a4",
+    "html/strict-on/Streams/Migration to v2.html": "7f50dc3b43af4b4b0f91ce59f6786ccdf0595eb5f67911aabc133d5630e32095",
+    "html/strict-on/Streams/Platform Rollout.html": "b8c40a2a562b157bcec135ac4fb426455614adc115c409ecd9f5c55646578ebe",
+    "html/strict-on/Weekly/Week 2025-W03.html": "ba52cb8b71453dae45141d06fd1304d3a593498a353c49fb682e440526ae5b66",
+    "metadata/Calendar/2026/08/2026-08-04 0930 Acme Corp sync.json": "8b9c10a7fe4f9a17ede3ed1daf3f8b63015b4d27cd4788b51391cb1fc7b38e52",
+    "metadata/Customers/Acme Corp/Account Info.json": "0b3b7aa02a07de1c9a48aa2839d5c474bb69e25bc22d83dfaed8e8384e428258",
+    "metadata/Customers/Acme Corp/Acme Corp.json": "27695fc13fddd68ada88b10bf08d6975bfbb0ab44472aab3a020003db14a21e5",
+    "metadata/Customers/Acme Corp/Dates and Milestones.json": "c64c31e831571ff5325fac20d24e612ec8ff40fe772c6429a959358f809d52a9",
+    "metadata/Customers/Acme Corp/Glossary.json": "7c3b5bdf3724438e4c00c93117e916c0fbfedfa6cd32e412808be3e49de2642a",
+    "metadata/Customers/Acme Corp/Widget API.json": "15aa250c9194667576b8e072c852e48a8cef5884c9337c142076fd712b7ab872",
+    "metadata/Customers/Globex/Account Info.json": "a72eaa52c465f8dd3003f691945de94ea7606830552c48fba2215f959b55b20e",
+    "metadata/Customers/Globex/Globex.json": "18d0dbac9cec5b27fde4a8337dc621f697322e78a09d30308900d8aff685c796",
+    "metadata/Daily/2025-01-15.json": "23c790dba54d9ebf2af202d12d2637a25990ab972d62bd667974da1540b3a9f1",
+    "metadata/Dashboards/Home.json": "a667c2c9e441229df93cd4c393213ebcbb27158d9d076afedfda37f02457bac9",
+    "metadata/Dashboards/Tasks - Active.json": "f2b01e942120a96ed9dfd56a982b4769a6cfa585e3410ffddf51b0dc9d41233f",
+    "metadata/Dashboards/Weekly Review.json": "9ecd80391d09771b72fa99fb52c40e1fdb9c9b3f7b042ed62fb7c187bcfb904e",
+    "metadata/General/2025-01-15 Journal.json": "ac4cc7d5eff63cfbbadb88184e68d97da4c6ccc3a55b1879e72c9102223c3345",
+    "metadata/General/Callout Feature Showcase.json": "b8fb2f3308499127070075c7fd0788ae227d64021a4160ecfc086da45765f1f6",
+    "metadata/General/OFM Edge Cases.json": "4b303aee6b44adb8f06345d29ab80526260e641d6eea65463e5b9190b9b0a62a",
+    "metadata/General/Prototype Notes.json": "0c631fb35f08e183e197142198e4e801fdc1100a03037e07c45863bf13fd5dfe",
+    "metadata/Inbox/2025-01-20 - Renewal Kickoff.json": "63482108280884f7e61bd9a1ff5cdb93af157ff4bd2bf6a5685a39d90df67438",
+    "metadata/Inbox/Quick Note.json": "a64c864aa63118215871098d114ebcc746d4978ed82ab0bfe7045724edb5f827",
+    "metadata/Meetings/2025/01/2025-01-08 - Globex Planning.json": "cd8fbab9aef7fa4e39ad36e586a8146ac5ec292a15e30cd1b4a5e1cc582b9dfa",
+    "metadata/Meetings/2025/01/2025-01-14 - Acme Corp - Customer Check-in.json": "adf049db59b8a3467ab726f335f9e10c6e420bce646d5b3adfac064daa841733",
+    "metadata/Meetings/2025/01/2025-01-15 - Internal Sync.json": "a00b814e4eca60d4ea9e6e33a17affb54b43c5a92b763b92d0780a6cda26db61",
+    "metadata/Meetings/2025/01/2025-01-16 - Cross-customer Migration Review.json": "361cba1ecbdc2351e9c61465527bd6db073b899c2598c32daa5017b022a282ff",
+    "metadata/People/Alex Rivera.json": "664c678fb46a335dfb558596e787d9b008be5bf36790058393d4739d597b1ca0",
+    "metadata/People/Jane Doe.json": "5a77386f502fa8b8a9e9d93ed6171b2bd9745fe06a1a062f0a5147fd9a06b914",
+    "metadata/People/John Smith.json": "14c0d8f2c0676677c4fa24eb343fbe4b114c987e114e8c2baeb21064f27e2e5d",
+    "metadata/Quarterly/2025-Q1.json": "6efc68ec20f85f7dbed7e2a605623fa40bf22015a4e60c8d0ea4273f25d4bc6e",
+    "metadata/Streams/API Integration.json": "02961d4df4731104edbec8488a16b8cbc50563f425a283f65db81153d3c1a167",
+    "metadata/Streams/Internal - Support Process Redesign.json": "54c22f432a998435b1d83bfd102678ba9caa1c8a2d5d30e4ea37c41efe763596",
+    "metadata/Streams/Migration to v2.json": "83659e3d0197b0db6bb4a73f8d2be992fda79ea4570bca4fcd3080e1083a02c3",
+    "metadata/Streams/Platform Rollout.json": "efcac0fbe7f7863e81aee9483beaa8862715cbc86bdc2325895bef6d40ecd889",
+    "metadata/Weekly/Week 2025-W03.json": "8a13350bf1fe6353fdb8ead0d375012853c6cc051cea0187abd3f1169abd8ca7"
+  }
+}

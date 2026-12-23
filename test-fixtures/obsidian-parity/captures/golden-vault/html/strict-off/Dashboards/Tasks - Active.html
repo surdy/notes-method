@@ -1,0 +1,40 @@
+<pre class="frontmatter language-yaml" style="display: none;"><code class="language-yaml is-loaded"><span class="token key atrule">tags</span><span class="token punctuation">:</span>
+  <span class="token punctuation">-</span> dashboard
+  <span class="token punctuation">-</span> tasks
+<span class="token key atrule">created</span><span class="token punctuation">:</span> 2025<span class="token punctuation">-</span>01<span class="token punctuation">-</span>01 08<span class="token punctuation">:</span><span class="token number">00</span>
+<span class="token key atrule">updated</span><span class="token punctuation">:</span> 2025<span class="token punctuation">-</span>01<span class="token punctuation">-</span>16 08<span class="token punctuation">:</span><span class="token number">00</span></code><button class="copy-code-button"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="svg-icon lucide-copy"><rect x="8" y="8" width="14" height="14" rx="2" ry="2"></rect><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"></path></svg></button></pre>
+<h1 data-heading="Active Tasks" dir="auto">Active Tasks</h1>
+<p dir="auto">Tasks inherit their containing note's frontmatter, so customer/stream columns come<br>
+from <code>v_task_effective_fields</code> — never from metadata copied onto the task.</p>
+<h2 data-heading="By due date" dir="auto">By due date</h2>
+<pre class="language-notesmith"><code class="language-notesmith is-loaded">SELECT
+  t.note_path AS path,
+  t.text AS content,
+  due.value AS due_date,
+  owner.value AS owner
+FROM v_tasks t
+LEFT JOIN v_task_effective_fields due
+  ON due.vault_name = t.vault_name AND due.task_id = t.id AND due.key = 'due'
+LEFT JOIN v_task_effective_fields owner
+  ON owner.vault_name = t.vault_name AND owner.task_id = t.id AND owner.key = 'owner'
+WHERE t.status_group = 'open'
+ORDER BY due_date IS NULL, due_date ASC, path
+</code><button class="copy-code-button"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="svg-icon lucide-copy"><rect x="8" y="8" width="14" height="14" rx="2" ry="2"></rect><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"></path></svg></button></pre>
+<h2 data-heading="By customer" dir="auto">By customer</h2>
+<pre class="language-notesmith"><code class="language-notesmith is-loaded">SELECT COALESCE(c.value, 'Unassigned') AS customer, COUNT(*) AS task_count
+FROM v_tasks t
+LEFT JOIN v_task_effective_fields c
+  ON c.vault_name = t.vault_name AND c.task_id = t.id AND c.key = 'customers'
+WHERE t.status_group = 'open'
+GROUP BY COALESCE(c.value, 'Unassigned')
+ORDER BY task_count DESC, customer
+</code><button class="copy-code-button"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="svg-icon lucide-copy"><rect x="8" y="8" width="14" height="14" rx="2" ry="2"></rect><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"></path></svg></button></pre>
+<h2 data-heading="Delegated — owned by someone else" dir="auto">Delegated — owned by someone else</h2>
+<pre class="language-notesmith"><code class="language-notesmith is-loaded">SELECT owner.value AS owner, t.text, t.note_path
+FROM v_tasks t
+JOIN v_task_effective_fields owner
+  ON owner.vault_name = t.vault_name AND owner.task_id = t.id
+ AND owner.key = 'owner' AND owner.source = 'task'
+WHERE t.status_group = 'open'
+ORDER BY owner, t.note_path
+</code><button class="copy-code-button"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="svg-icon lucide-copy"><rect x="8" y="8" width="14" height="14" rx="2" ry="2"></rect><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"></path></svg></button></pre>

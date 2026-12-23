@@ -1,0 +1,93 @@
+{
+ "cache": {
+  "links": [
+   {
+    "position": {
+     "start": {"line": 43, "col": 37, "offset": 1274},
+     "end": {"line": 43, "col": 80, "offset": 1317}
+    },
+    "link": "Format your notes#^376b9d",
+    "original": "[[Format your notes#^376b9d|second option]]",
+    "displayText": "second option"
+   }
+  ],
+  "sections": [
+   {
+    "type": "paragraph",
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 0, "col": 182, "offset": 182}
+    }
+   },
+   {
+    "type": "html",
+    "position": {
+     "start": {"line": 2, "col": 0, "offset": 184},
+     "end": {"line": 8, "col": 16, "offset": 404}
+    }
+   },
+   {
+    "type": "code",
+    "position": {
+     "start": {"line": 10, "col": 0, "offset": 406},
+     "end": {"line": 16, "col": 3, "offset": 602}
+    }
+   },
+   {
+    "type": "paragraph",
+    "position": {
+     "start": {"line": 18, "col": 0, "offset": 604},
+     "end": {"line": 18, "col": 46, "offset": 650}
+    }
+   },
+   {
+    "type": "html",
+    "position": {
+     "start": {"line": 19, "col": 0, "offset": 651},
+     "end": {"line": 25, "col": 16, "offset": 761}
+    }
+   },
+   {
+    "type": "paragraph",
+    "position": {
+     "start": {"line": 27, "col": 0, "offset": 763},
+     "end": {"line": 27, "col": 48, "offset": 811}
+    },
+    "id": "376b9d"
+   },
+   {
+    "type": "html",
+    "position": {
+     "start": {"line": 28, "col": 0, "offset": 812},
+     "end": {"line": 37, "col": 16, "offset": 967}
+    }
+   },
+   {
+    "type": "paragraph",
+    "position": {
+     "start": {"line": 39, "col": 0, "offset": 969},
+     "end": {"line": 39, "col": 144, "offset": 1113}
+    }
+   },
+   {
+    "type": "paragraph",
+    "position": {
+     "start": {"line": 41, "col": 0, "offset": 1115},
+     "end": {"line": 44, "col": 26, "offset": 1345}
+    }
+   }
+  ],
+  "blocks": {
+   "376b9d": {
+    "position": {
+     "start": {"line": 27, "col": 0, "offset": 763},
+     "end": {"line": 27, "col": 48, "offset": 811}
+    },
+    "id": "376b9d"
+   }
+  },
+  "v": 2
+ },
+ "resolvedLinks": {"Formatting/Format your notes.md": 1},
+ "unresolvedLinks": {}
+}

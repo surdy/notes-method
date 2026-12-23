@@ -1,0 +1,40 @@
+{
+ "cache": {
+  "headings": [
+   {
+    "position": {
+     "start": {"line": 9, "col": 0, "offset": 100},
+     "end": {"line": 9, "col": 25, "offset": 125}
+    },
+    "heading": "Broken YAML Frontmatter",
+    "level": 1
+   }
+  ],
+  "sections": [
+   {
+    "type": "yaml",
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 7, "col": 3, "offset": 98}
+    }
+   },
+   {
+    "type": "heading",
+    "position": {
+     "start": {"line": 9, "col": 0, "offset": 100},
+     "end": {"line": 9, "col": 25, "offset": 125}
+    }
+   },
+   {
+    "type": "paragraph",
+    "position": {
+     "start": {"line": 11, "col": 0, "offset": 127},
+     "end": {"line": 11, "col": 103, "offset": 230}
+    }
+   }
+  ],
+  "v": 2
+ },
+ "resolvedLinks": {},
+ "unresolvedLinks": {}
+}

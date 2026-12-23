@@ -1,0 +1,116 @@
+{
+ "cache": {
+  "headings": [
+   {
+    "position": {
+     "start": {"line": 8, "col": 0, "offset": 91},
+     "end": {"line": 8, "col": 14, "offset": 105}
+    },
+    "heading": "Active Tasks",
+    "level": 1
+   },
+   {
+    "position": {
+     "start": {"line": 13, "col": 0, "offset": 266},
+     "end": {"line": 13, "col": 14, "offset": 280}
+    },
+    "heading": "By due date",
+    "level": 2
+   },
+   {
+    "position": {
+     "start": {"line": 30, "col": 0, "offset": 736},
+     "end": {"line": 30, "col": 14, "offset": 750}
+    },
+    "heading": "By customer",
+    "level": 2
+   },
+   {
+    "position": {
+     "start": {"line": 42, "col": 0, "offset": 1084},
+     "end": {"line": 42, "col": 36, "offset": 1120}
+    },
+    "heading": "Delegated — owned by someone else",
+    "level": 2
+   }
+  ],
+  "sections": [
+   {
+    "type": "yaml",
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 6, "col": 3, "offset": 89}
+    }
+   },
+   {
+    "type": "heading",
+    "position": {
+     "start": {"line": 8, "col": 0, "offset": 91},
+     "end": {"line": 8, "col": 14, "offset": 105}
+    }
+   },
+   {
+    "type": "paragraph",
+    "position": {
+     "start": {"line": 10, "col": 0, "offset": 107},
+     "end": {"line": 11, "col": 74, "offset": 264}
+    }
+   },
+   {
+    "type": "heading",
+    "position": {
+     "start": {"line": 13, "col": 0, "offset": 266},
+     "end": {"line": 13, "col": 14, "offset": 280}
+    }
+   },
+   {
+    "type": "code",
+    "position": {
+     "start": {"line": 15, "col": 0, "offset": 282},
+     "end": {"line": 28, "col": 3, "offset": 734}
+    }
+   },
+   {
+    "type": "heading",
+    "position": {
+     "start": {"line": 30, "col": 0, "offset": 736},
+     "end": {"line": 30, "col": 14, "offset": 750}
+    }
+   },
+   {
+    "type": "code",
+    "position": {
+     "start": {"line": 32, "col": 0, "offset": 752},
+     "end": {"line": 40, "col": 3, "offset": 1082}
+    }
+   },
+   {
+    "type": "heading",
+    "position": {
+     "start": {"line": 42, "col": 0, "offset": 1084},
+     "end": {"line": 42, "col": 36, "offset": 1120}
+    }
+   },
+   {
+    "type": "code",
+    "position": {
+     "start": {"line": 44, "col": 0, "offset": 1122},
+     "end": {"line": 52, "col": 3, "offset": 1412}
+    }
+   }
+  ],
+  "v": 2,
+  "frontmatter": {
+   "tags": ["dashboard", "tasks"],
+   "created": "2025-01-01 08:00",
+   "updated": "2025-01-16 08:00"
+  },
+  "frontmatterPosition": {
+   "start": {"line": 0, "col": 0, "offset": 0},
+   "end": {"line": 6, "col": 3, "offset": 89}
+  },
+  "frontmatterLinks": []
+ },
+ "resolvedLinks": {},
+ "unresolvedLinks": {}
+}

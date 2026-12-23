@@ -1,0 +1,4 @@
+golden-vault
+test-fixtures/malformed-vault
+test-fixtures/obsidian-export-vault
+test-fixtures/obsidian-sandbox

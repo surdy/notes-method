@@ -1,0 +1,93 @@
+{
+ "cache": {
+  "headings": [
+   {
+    "position": {
+     "start": {"line": 11, "col": 0, "offset": 131},
+     "end": {"line": 11, "col": 12, "offset": 143}
+    },
+    "heading": "Widget API",
+    "level": 1
+   },
+   {
+    "position": {
+     "start": {"line": 13, "col": 0, "offset": 145},
+     "end": {"line": 13, "col": 10, "offset": 155}
+    },
+    "heading": "Pricing",
+    "level": 2
+   }
+  ],
+  "sections": [
+   {
+    "type": "yaml",
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 9, "col": 3, "offset": 129}
+    }
+   },
+   {
+    "type": "heading",
+    "position": {
+     "start": {"line": 11, "col": 0, "offset": 131},
+     "end": {"line": 11, "col": 12, "offset": 143}
+    }
+   },
+   {
+    "type": "heading",
+    "position": {
+     "start": {"line": 13, "col": 0, "offset": 145},
+     "end": {"line": 13, "col": 10, "offset": 155}
+    }
+   },
+   {
+    "type": "paragraph",
+    "position": {
+     "start": {"line": 15, "col": 0, "offset": 157},
+     "end": {"line": 15, "col": 70, "offset": 227}
+    },
+    "id": "pricing-block"
+   },
+   {
+    "type": "paragraph",
+    "position": {
+     "start": {"line": 17, "col": 0, "offset": 229},
+     "end": {"line": 17, "col": 74, "offset": 303}
+    }
+   },
+   {
+    "type": "paragraph",
+    "position": {
+     "start": {"line": 19, "col": 0, "offset": 305},
+     "end": {"line": 19, "col": 69, "offset": 374}
+    }
+   }
+  ],
+  "blocks": {
+   "pricing-block": {
+    "position": {
+     "start": {"line": 15, "col": 0, "offset": 157},
+     "end": {"line": 15, "col": 70, "offset": 227}
+    },
+    "id": "pricing-block"
+   }
+  },
+  "v": 2,
+  "frontmatter": {
+   "kind": "account",
+   "customers": ["[[Acme Corp]]"],
+   "tags": ["api", "widget"],
+   "created": "2024-09-12 09:00",
+   "updated": "2025-01-14 13:00"
+  },
+  "frontmatterPosition": {
+   "start": {"line": 0, "col": 0, "offset": 0},
+   "end": {"line": 9, "col": 3, "offset": 129}
+  },
+  "frontmatterLinks": [
+   {"key": "customers.0", "link": "Acme Corp", "original": "[[Acme Corp]]", "displayText": "Acme Corp"}
+  ]
+ },
+ "resolvedLinks": {"Customers/Acme Corp/Acme Corp.md": 1},
+ "unresolvedLinks": {}
+}

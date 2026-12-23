@@ -1,0 +1,875 @@
+{
+ "cache": {
+  "links": [
+   {
+    "position": {
+     "start": {"line": 14, "col": 8, "offset": 256},
+     "end": {"line": 14, "col": 24, "offset": 272}
+    },
+    "link": "#Nested Tags",
+    "original": "[[#Nested Tags]]",
+    "displayText": "Nested Tags"
+   },
+   {
+    "position": {
+     "start": {"line": 14, "col": 28, "offset": 276},
+     "end": {"line": 14, "col": 42, "offset": 290}
+    },
+    "link": "#Footnotes",
+    "original": "[[#Footnotes]]",
+    "displayText": "Footnotes"
+   },
+   {
+    "position": {
+     "start": {"line": 16, "col": 28, "offset": 327},
+     "end": {"line": 16, "col": 50, "offset": 349}
+    },
+    "link": "#Foldable Callouts",
+    "original": "[[#Foldable Callouts]]",
+    "displayText": "Foldable Callouts"
+   },
+   {
+    "position": {
+     "start": {"line": 33, "col": 17, "offset": 826},
+     "end": {"line": 33, "col": 69, "offset": 878}
+    },
+    "link": "../Streams/Migration to v2.md",
+    "original": "[Migration Notes](../Streams/Migration%20to%20v2.md)",
+    "displayText": "Migration Notes"
+   },
+   {
+    "position": {
+     "start": {"line": 34, "col": 21, "offset": 900},
+     "end": {"line": 34, "col": 86, "offset": 965}
+    },
+    "link": "../Customers/Acme Corp/Acme Corp.md#Overview",
+    "original": "[Acme Overview](../Customers/Acme%20Corp/Acme%20Corp.md#Overview)",
+    "displayText": "Acme Overview"
+   },
+   {
+    "position": {
+     "start": {"line": 105, "col": 24, "offset": 2661},
+     "end": {"line": 105, "col": 59, "offset": 2696}
+    },
+    "link": "OFM Edge Cases#^edge-case-block",
+    "original": "[[OFM Edge Cases#^edge-case-block]]",
+    "displayText": "OFM Edge Cases > ^edge-case-block"
+   },
+   {
+    "position": {
+     "start": {"line": 150, "col": 0, "offset": 3590},
+     "end": {"line": 150, "col": 13, "offset": 3603}
+    },
+    "link": "Acme Corp",
+    "original": "[[Acme Corp]]",
+    "displayText": "Acme Corp"
+   },
+   {
+    "position": {
+     "start": {"line": 150, "col": 18, "offset": 3608},
+     "end": {"line": 150, "col": 28, "offset": 3618}
+    },
+    "link": "Globex",
+    "original": "[[Globex]]",
+    "displayText": "Globex"
+   },
+   {
+    "position": {
+     "start": {"line": 150, "col": 53, "offset": 3643},
+     "end": {"line": 150, "col": 72, "offset": 3662}
+    },
+    "link": "Migration to v2",
+    "original": "[[Migration to v2]]",
+    "displayText": "Migration to v2"
+   },
+   {
+    "position": {
+     "start": {"line": 150, "col": 76, "offset": 3666},
+     "end": {"line": 150, "col": 96, "offset": 3686}
+    },
+    "link": "Platform Rollout",
+    "original": "[[Platform Rollout]]",
+    "displayText": "Platform Rollout"
+   }
+  ],
+  "tags": [
+   {
+    "position": {
+     "start": {"line": 20, "col": 0, "offset": 367},
+     "end": {"line": 20, "col": 18, "offset": 385}
+    },
+    "tag": "#project/notesmith"
+   },
+   {
+    "position": {
+     "start": {"line": 20, "col": 19, "offset": 386},
+     "end": {"line": 20, "col": 33, "offset": 400}
+    },
+    "tag": "#status/active"
+   },
+   {
+    "position": {
+     "start": {"line": 20, "col": 34, "offset": 401},
+     "end": {"line": 20, "col": 48, "offset": 415}
+    },
+    "tag": "#priority/high"
+   },
+   {
+    "position": {
+     "start": {"line": 20, "col": 49, "offset": 416},
+     "end": {"line": 20, "col": 71, "offset": 438}
+    },
+    "tag": "#area/work/engineering"
+   },
+   {
+    "position": {
+     "start": {"line": 22, "col": 73, "offset": 513},
+     "end": {"line": 22, "col": 81, "offset": 521}
+    },
+    "tag": "#general"
+   }
+  ],
+  "headings": [
+   {
+    "position": {
+     "start": {"line": 8, "col": 0, "offset": 91},
+     "end": {"line": 8, "col": 16, "offset": 107}
+    },
+    "heading": "OFM Edge Cases",
+    "level": 1
+   },
+   {
+    "position": {
+     "start": {"line": 12, "col": 0, "offset": 222},
+     "end": {"line": 12, "col": 24, "offset": 246}
+    },
+    "heading": "Same-Document Anchors",
+    "level": 2
+   },
+   {
+    "position": {
+     "start": {"line": 18, "col": 0, "offset": 351},
+     "end": {"line": 18, "col": 14, "offset": 365}
+    },
+    "heading": "Nested Tags",
+    "level": 2
+   },
+   {
+    "position": {
+     "start": {"line": 24, "col": 0, "offset": 524},
+     "end": {"line": 24, "col": 17, "offset": 541}
+    },
+    "heading": "External Links",
+    "level": 2
+   },
+   {
+    "position": {
+     "start": {"line": 31, "col": 0, "offset": 781},
+     "end": {"line": 31, "col": 26, "offset": 807}
+    },
+    "heading": "Markdown Links to Notes",
+    "level": 2
+   },
+   {
+    "position": {
+     "start": {"line": 36, "col": 0, "offset": 967},
+     "end": {"line": 36, "col": 20, "offset": 987}
+    },
+    "heading": "Foldable Callouts",
+    "level": 2
+   },
+   {
+    "position": {
+     "start": {"line": 54, "col": 0, "offset": 1372},
+     "end": {"line": 54, "col": 28, "offset": 1400}
+    },
+    "heading": "Highlights and Formatting",
+    "level": 2
+   },
+   {
+    "position": {
+     "start": {"line": 62, "col": 0, "offset": 1580},
+     "end": {"line": 62, "col": 11, "offset": 1591}
+    },
+    "heading": "Comments",
+    "level": 2
+   },
+   {
+    "position": {
+     "start": {"line": 74, "col": 0, "offset": 1828},
+     "end": {"line": 74, "col": 12, "offset": 1840}
+    },
+    "heading": "Footnotes",
+    "level": 2
+   },
+   {
+    "position": {
+     "start": {"line": 84, "col": 0, "offset": 2043},
+     "end": {"line": 84, "col": 21, "offset": 2064}
+    },
+    "heading": "Complex Task Lines",
+    "level": 2
+   },
+   {
+    "position": {
+     "start": {"line": 101, "col": 0, "offset": 2572},
+     "end": {"line": 101, "col": 19, "offset": 2591}
+    },
+    "heading": "Block References",
+    "level": 2
+   },
+   {
+    "position": {
+     "start": {"line": 111, "col": 0, "offset": 2789},
+     "end": {"line": 111, "col": 9, "offset": 2798}
+    },
+    "heading": "Tables",
+    "level": 2
+   },
+   {
+    "position": {
+     "start": {"line": 113, "col": 0, "offset": 2800},
+     "end": {"line": 113, "col": 16, "offset": 2816}
+    },
+    "heading": "Simple Table",
+    "level": 3
+   },
+   {
+    "position": {
+     "start": {"line": 121, "col": 0, "offset": 2920},
+     "end": {"line": 121, "col": 17, "offset": 2937}
+    },
+    "heading": "Aligned Table",
+    "level": 3
+   },
+   {
+    "position": {
+     "start": {"line": 128, "col": 0, "offset": 3039},
+     "end": {"line": 128, "col": 14, "offset": 3053}
+    },
+    "heading": "Code Blocks",
+    "level": 2
+   },
+   {
+    "position": {
+     "start": {"line": 148, "col": 0, "offset": 3564},
+     "end": {"line": 148, "col": 24, "offset": 3588}
+    },
+    "heading": "Consecutive Wikilinks",
+    "level": 2
+   },
+   {
+    "position": {
+     "start": {"line": 152, "col": 0, "offset": 3708},
+     "end": {"line": 152, "col": 19, "offset": 3727}
+    },
+    "heading": "Emoji in Content",
+    "level": 2
+   },
+   {
+    "position": {
+     "start": {"line": 156, "col": 0, "offset": 3793},
+     "end": {"line": 156, "col": 30, "offset": 3823}
+    },
+    "heading": "Empty Frontmatter Edge Case",
+    "level": 2
+   }
+  ],
+  "footnotes": [
+   {
+    "position": {
+     "start": {"line": 78, "col": 0, "offset": 1900},
+     "end": {"line": 78, "col": 32, "offset": 1932}
+    },
+    "id": "1"
+   },
+   {
+    "position": {
+     "start": {"line": 80, "col": 0, "offset": 1934},
+     "end": {"line": 82, "col": 41, "offset": 2041}
+    },
+    "id": "longnote"
+   }
+  ],
+  "footnoteRefs": [
+   {
+    "position": {
+     "start": {"line": 76, "col": 28, "offset": 1870},
+     "end": {"line": 76, "col": 32, "offset": 1874}
+    },
+    "id": "1"
+   },
+   {
+    "position": {
+     "start": {"line": 76, "col": 44, "offset": 1886},
+     "end": {"line": 76, "col": 55, "offset": 1897}
+    },
+    "id": "longnote"
+   }
+  ],
+  "sections": [
+   {
+    "type": "yaml",
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 6, "col": 3, "offset": 89}
+    }
+   },
+   {
+    "type": "heading",
+    "position": {
+     "start": {"line": 8, "col": 0, "offset": 91},
+     "end": {"line": 8, "col": 16, "offset": 107}
+    }
+   },
+   {
+    "type": "paragraph",
+    "position": {
+     "start": {"line": 10, "col": 0, "offset": 109},
+     "end": {"line": 10, "col": 111, "offset": 220}
+    }
+   },
+   {
+    "type": "heading",
+    "position": {
+     "start": {"line": 12, "col": 0, "offset": 222},
+     "end": {"line": 12, "col": 24, "offset": 246}
+    }
+   },
+   {
+    "type": "paragraph",
+    "position": {
+     "start": {"line": 14, "col": 0, "offset": 248},
+     "end": {"line": 14, "col": 49, "offset": 297}
+    }
+   },
+   {
+    "type": "paragraph",
+    "position": {
+     "start": {"line": 16, "col": 0, "offset": 299},
+     "end": {"line": 16, "col": 50, "offset": 349}
+    }
+   },
+   {
+    "type": "heading",
+    "position": {
+     "start": {"line": 18, "col": 0, "offset": 351},
+     "end": {"line": 18, "col": 14, "offset": 365}
+    }
+   },
+   {
+    "type": "paragraph",
+    "position": {
+     "start": {"line": 20, "col": 0, "offset": 367},
+     "end": {"line": 20, "col": 71, "offset": 438}
+    }
+   },
+   {
+    "type": "paragraph",
+    "position": {
+     "start": {"line": 22, "col": 0, "offset": 440},
+     "end": {"line": 22, "col": 82, "offset": 522}
+    }
+   },
+   {
+    "type": "heading",
+    "position": {
+     "start": {"line": 24, "col": 0, "offset": 524},
+     "end": {"line": 24, "col": 17, "offset": 541}
+    }
+   },
+   {
+    "type": "list",
+    "position": {
+     "start": {"line": 26, "col": 0, "offset": 543},
+     "end": {"line": 29, "col": 70, "offset": 779}
+    }
+   },
+   {
+    "type": "heading",
+    "position": {
+     "start": {"line": 31, "col": 0, "offset": 781},
+     "end": {"line": 31, "col": 26, "offset": 807}
+    }
+   },
+   {
+    "type": "list",
+    "position": {
+     "start": {"line": 33, "col": 0, "offset": 809},
+     "end": {"line": 34, "col": 86, "offset": 965}
+    }
+   },
+   {
+    "type": "heading",
+    "position": {
+     "start": {"line": 36, "col": 0, "offset": 967},
+     "end": {"line": 36, "col": 20, "offset": 987}
+    }
+   },
+   {
+    "type": "callout",
+    "position": {
+     "start": {"line": 38, "col": 0, "offset": 989},
+     "end": {"line": 41, "col": 24, "offset": 1111}
+    }
+   },
+   {
+    "type": "callout",
+    "position": {
+     "start": {"line": 43, "col": 0, "offset": 1113},
+     "end": {"line": 45, "col": 32, "offset": 1212}
+    }
+   },
+   {
+    "type": "callout",
+    "position": {
+     "start": {"line": 47, "col": 0, "offset": 1214},
+     "end": {"line": 49, "col": 27, "offset": 1317}
+    }
+   },
+   {
+    "type": "callout",
+    "position": {
+     "start": {"line": 51, "col": 0, "offset": 1319},
+     "end": {"line": 52, "col": 38, "offset": 1370}
+    }
+   },
+   {
+    "type": "heading",
+    "position": {
+     "start": {"line": 54, "col": 0, "offset": 1372},
+     "end": {"line": 54, "col": 28, "offset": 1400}
+    }
+   },
+   {
+    "type": "paragraph",
+    "position": {
+     "start": {"line": 56, "col": 0, "offset": 1402},
+     "end": {"line": 56, "col": 47, "offset": 1449}
+    }
+   },
+   {
+    "type": "paragraph",
+    "position": {
+     "start": {"line": 58, "col": 0, "offset": 1451},
+     "end": {"line": 58, "col": 80, "offset": 1531}
+    }
+   },
+   {
+    "type": "paragraph",
+    "position": {
+     "start": {"line": 60, "col": 0, "offset": 1533},
+     "end": {"line": 60, "col": 45, "offset": 1578}
+    }
+   },
+   {
+    "type": "heading",
+    "position": {
+     "start": {"line": 62, "col": 0, "offset": 1580},
+     "end": {"line": 62, "col": 11, "offset": 1591}
+    }
+   },
+   {
+    "type": "paragraph",
+    "position": {
+     "start": {"line": 64, "col": 0, "offset": 1593},
+     "end": {"line": 64, "col": 26, "offset": 1619}
+    }
+   },
+   {
+    "type": "comment",
+    "position": {
+     "start": {"line": 66, "col": 0, "offset": 1621},
+     "end": {"line": 70, "col": 2, "offset": 1738}
+    }
+   },
+   {
+    "type": "paragraph",
+    "position": {
+     "start": {"line": 72, "col": 0, "offset": 1740},
+     "end": {"line": 72, "col": 86, "offset": 1826}
+    }
+   },
+   {
+    "type": "heading",
+    "position": {
+     "start": {"line": 74, "col": 0, "offset": 1828},
+     "end": {"line": 74, "col": 12, "offset": 1840}
+    }
+   },
+   {
+    "type": "paragraph",
+    "position": {
+     "start": {"line": 76, "col": 0, "offset": 1842},
+     "end": {"line": 76, "col": 56, "offset": 1898}
+    }
+   },
+   {
+    "type": "footnoteDefinition",
+    "position": {
+     "start": {"line": 78, "col": 0, "offset": 1900},
+     "end": {"line": 78, "col": 32, "offset": 1932}
+    }
+   },
+   {
+    "type": "footnoteDefinition",
+    "position": {
+     "start": {"line": 80, "col": 0, "offset": 1934},
+     "end": {"line": 82, "col": 41, "offset": 2041}
+    }
+   },
+   {
+    "type": "heading",
+    "position": {
+     "start": {"line": 84, "col": 0, "offset": 2043},
+     "end": {"line": 84, "col": 21, "offset": 2064}
+    }
+   },
+   {
+    "type": "list",
+    "position": {
+     "start": {"line": 86, "col": 0, "offset": 2066},
+     "end": {"line": 92, "col": 29, "offset": 2417}
+    }
+   },
+   {
+    "type": "paragraph",
+    "position": {
+     "start": {"line": 94, "col": 0, "offset": 2419},
+     "end": {"line": 94, "col": 22, "offset": 2441}
+    }
+   },
+   {
+    "type": "list",
+    "position": {
+     "start": {"line": 96, "col": 0, "offset": 2443},
+     "end": {"line": 99, "col": 35, "offset": 2570}
+    }
+   },
+   {
+    "type": "heading",
+    "position": {
+     "start": {"line": 101, "col": 0, "offset": 2572},
+     "end": {"line": 101, "col": 19, "offset": 2591}
+    }
+   },
+   {
+    "type": "paragraph",
+    "position": {
+     "start": {"line": 103, "col": 0, "offset": 2593},
+     "end": {"line": 103, "col": 42, "offset": 2635}
+    },
+    "id": "edge-case-block"
+   },
+   {
+    "type": "paragraph",
+    "position": {
+     "start": {"line": 105, "col": 0, "offset": 2637},
+     "end": {"line": 105, "col": 59, "offset": 2696}
+    }
+   },
+   {
+    "type": "paragraph",
+    "position": {
+     "start": {"line": 107, "col": 0, "offset": 2698},
+     "end": {"line": 107, "col": 51, "offset": 2749}
+    }
+   },
+   {
+    "type": "list",
+    "position": {
+     "start": {"line": 109, "col": 0, "offset": 2751},
+     "end": {"line": 109, "col": 36, "offset": 2787}
+    }
+   },
+   {
+    "type": "heading",
+    "position": {
+     "start": {"line": 111, "col": 0, "offset": 2789},
+     "end": {"line": 111, "col": 9, "offset": 2798}
+    }
+   },
+   {
+    "type": "heading",
+    "position": {
+     "start": {"line": 113, "col": 0, "offset": 2800},
+     "end": {"line": 113, "col": 16, "offset": 2816}
+    }
+   },
+   {
+    "type": "table",
+    "position": {
+     "start": {"line": 115, "col": 0, "offset": 2818},
+     "end": {"line": 119, "col": 15, "offset": 2918}
+    }
+   },
+   {
+    "type": "heading",
+    "position": {
+     "start": {"line": 121, "col": 0, "offset": 2920},
+     "end": {"line": 121, "col": 17, "offset": 2937}
+    }
+   },
+   {
+    "type": "table",
+    "position": {
+     "start": {"line": 123, "col": 0, "offset": 2939},
+     "end": {"line": 126, "col": 32, "offset": 3037}
+    }
+   },
+   {
+    "type": "heading",
+    "position": {
+     "start": {"line": 128, "col": 0, "offset": 3039},
+     "end": {"line": 128, "col": 14, "offset": 3053}
+    }
+   },
+   {
+    "type": "code",
+    "position": {
+     "start": {"line": 130, "col": 0, "offset": 3055},
+     "end": {"line": 136, "col": 3, "offset": 3214}
+    }
+   },
+   {
+    "type": "code",
+    "position": {
+     "start": {"line": 138, "col": 0, "offset": 3216},
+     "end": {"line": 144, "col": 3, "offset": 3452}
+    }
+   },
+   {
+    "type": "paragraph",
+    "position": {
+     "start": {"line": 146, "col": 0, "offset": 3454},
+     "end": {"line": 146, "col": 108, "offset": 3562}
+    }
+   },
+   {
+    "type": "heading",
+    "position": {
+     "start": {"line": 148, "col": 0, "offset": 3564},
+     "end": {"line": 148, "col": 24, "offset": 3588}
+    }
+   },
+   {
+    "type": "paragraph",
+    "position": {
+     "start": {"line": 150, "col": 0, "offset": 3590},
+     "end": {"line": 150, "col": 116, "offset": 3706}
+    }
+   },
+   {
+    "type": "heading",
+    "position": {
+     "start": {"line": 152, "col": 0, "offset": 3708},
+     "end": {"line": 152, "col": 19, "offset": 3727}
+    }
+   },
+   {
+    "type": "paragraph",
+    "position": {
+     "start": {"line": 154, "col": 0, "offset": 3729},
+     "end": {"line": 154, "col": 62, "offset": 3791}
+    }
+   },
+   {
+    "type": "heading",
+    "position": {
+     "start": {"line": 156, "col": 0, "offset": 3793},
+     "end": {"line": 156, "col": 30, "offset": 3823}
+    }
+   },
+   {
+    "type": "paragraph",
+    "position": {
+     "start": {"line": 158, "col": 0, "offset": 3825},
+     "end": {"line": 158, "col": 80, "offset": 3905}
+    }
+   },
+   {
+    "type": "text",
+    "position": {
+     "start": {"line": 159, "col": 0, "offset": 3905},
+     "end": {"line": 159, "col": 0, "offset": 3905}
+    }
+   },
+   {
+    "type": "element",
+    "position": {
+     "start": {"line": 159, "col": 0, "offset": 3905},
+     "end": {"line": 159, "col": 0, "offset": 3905}
+    }
+   }
+  ],
+  "listItems": [
+   {
+    "position": {
+     "start": {"line": 26, "col": 0, "offset": 543},
+     "end": {"line": 26, "col": 59, "offset": 602}
+    },
+    "parent": -26
+   },
+   {
+    "position": {
+     "start": {"line": 27, "col": 0, "offset": 603},
+     "end": {"line": 27, "col": 55, "offset": 658}
+    },
+    "parent": -26
+   },
+   {
+    "position": {
+     "start": {"line": 28, "col": 0, "offset": 659},
+     "end": {"line": 28, "col": 49, "offset": 708}
+    },
+    "parent": -26
+   },
+   {
+    "position": {
+     "start": {"line": 29, "col": 0, "offset": 709},
+     "end": {"line": 29, "col": 70, "offset": 779}
+    },
+    "parent": -26
+   },
+   {
+    "position": {
+     "start": {"line": 33, "col": 0, "offset": 809},
+     "end": {"line": 33, "col": 69, "offset": 878}
+    },
+    "parent": -33
+   },
+   {
+    "position": {
+     "start": {"line": 34, "col": 0, "offset": 879},
+     "end": {"line": 34, "col": 86, "offset": 965}
+    },
+    "parent": -33
+   },
+   {
+    "position": {
+     "start": {"line": 86, "col": 0, "offset": 2066},
+     "end": {"line": 86, "col": 57, "offset": 2123}
+    },
+    "parent": -86,
+    "task": " "
+   },
+   {
+    "position": {
+     "start": {"line": 87, "col": 0, "offset": 2124},
+     "end": {"line": 87, "col": 84, "offset": 2208}
+    },
+    "parent": -86,
+    "task": " "
+   },
+   {
+    "position": {
+     "start": {"line": 88, "col": 0, "offset": 2209},
+     "end": {"line": 88, "col": 43, "offset": 2252}
+    },
+    "parent": -86,
+    "task": "x"
+   },
+   {
+    "position": {
+     "start": {"line": 89, "col": 0, "offset": 2253},
+     "end": {"line": 89, "col": 45, "offset": 2298}
+    },
+    "parent": -86,
+    "task": "-"
+   },
+   {
+    "position": {
+     "start": {"line": 90, "col": 0, "offset": 2299},
+     "end": {"line": 90, "col": 49, "offset": 2348}
+    },
+    "parent": -86,
+    "task": "b"
+   },
+   {
+    "position": {
+     "start": {"line": 91, "col": 0, "offset": 2349},
+     "end": {"line": 91, "col": 38, "offset": 2387}
+    },
+    "parent": -86,
+    "task": "w"
+   },
+   {
+    "position": {
+     "start": {"line": 92, "col": 0, "offset": 2388},
+     "end": {"line": 92, "col": 29, "offset": 2417}
+    },
+    "parent": -86,
+    "task": "h"
+   },
+   {
+    "position": {
+     "start": {"line": 96, "col": 0, "offset": 2443},
+     "end": {"line": 96, "col": 31, "offset": 2474}
+    },
+    "parent": -96,
+    "task": " "
+   },
+   {
+    "position": {
+     "start": {"line": 97, "col": 2, "offset": 2477},
+     "end": {"line": 97, "col": 24, "offset": 2499}
+    },
+    "parent": 96,
+    "task": " "
+   },
+   {
+    "position": {
+     "start": {"line": 98, "col": 2, "offset": 2502},
+     "end": {"line": 98, "col": 34, "offset": 2534}
+    },
+    "parent": 96,
+    "task": "x"
+   },
+   {
+    "position": {
+     "start": {"line": 99, "col": 2, "offset": 2537},
+     "end": {"line": 99, "col": 35, "offset": 2570}
+    },
+    "parent": 96,
+    "task": "/"
+   },
+   {
+    "position": {
+     "start": {"line": 109, "col": 0, "offset": 2751},
+     "end": {"line": 109, "col": 36, "offset": 2787}
+    },
+    "parent": -109,
+    "id": "list-block-id"
+   }
+  ],
+  "blocks": {
+   "edge-case-block": {
+    "position": {
+     "start": {"line": 103, "col": 0, "offset": 2593},
+     "end": {"line": 103, "col": 42, "offset": 2635}
+    },
+    "id": "edge-case-block"
+   },
+   "list-block-id": {
+    "position": {
+     "start": {"line": 109, "col": 0, "offset": 2751},
+     "end": {"line": 109, "col": 36, "offset": 2787}
+    },
+    "id": "list-block-id"
+   }
+  },
+  "v": 2,
+  "frontmatter": {
+   "tags": ["test", "edge-cases"],
+   "created": "2025-01-15 20:00",
+   "updated": "2025-01-15 20:30"
+  },
+  "frontmatterPosition": {
+   "start": {"line": 0, "col": 0, "offset": 0},
+   "end": {"line": 6, "col": 3, "offset": 89}
+  },
+  "frontmatterLinks": []
+ },
+ "resolvedLinks": {"General/OFM Edge Cases.md": 4, "Streams/Migration to v2.md": 2, "Customers/Acme Corp/Acme Corp.md": 2, "Customers/Globex/Globex.md": 1, "Streams/Platform Rollout.md": 1},
+ "unresolvedLinks": {}
+}

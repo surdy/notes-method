@@ -1,0 +1,140 @@
+{
+ "cache": {
+  "headings": [
+   {
+    "position": {
+     "start": {"line": 10, "col": 0, "offset": 127},
+     "end": {"line": 10, "col": 34, "offset": 161}
+    },
+    "heading": "Acme Corp — Dates and Milestones",
+    "level": 1
+   },
+   {
+    "position": {
+     "start": {"line": 12, "col": 0, "offset": 163},
+     "end": {"line": 12, "col": 12, "offset": 175}
+    },
+    "heading": "Key Dates",
+    "level": 2
+   },
+   {
+    "position": {
+     "start": {"line": 22, "col": 0, "offset": 406},
+     "end": {"line": 22, "col": 13, "offset": 419}
+    },
+    "heading": "Milestones",
+    "level": 2
+   }
+  ],
+  "sections": [
+   {
+    "type": "yaml",
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 8, "col": 3, "offset": 125}
+    }
+   },
+   {
+    "type": "heading",
+    "position": {
+     "start": {"line": 10, "col": 0, "offset": 127},
+     "end": {"line": 10, "col": 34, "offset": 161}
+    }
+   },
+   {
+    "type": "heading",
+    "position": {
+     "start": {"line": 12, "col": 0, "offset": 163},
+     "end": {"line": 12, "col": 12, "offset": 175}
+    }
+   },
+   {
+    "type": "table",
+    "position": {
+     "start": {"line": 14, "col": 0, "offset": 177},
+     "end": {"line": 20, "col": 33, "offset": 404}
+    }
+   },
+   {
+    "type": "heading",
+    "position": {
+     "start": {"line": 22, "col": 0, "offset": 406},
+     "end": {"line": 22, "col": 13, "offset": 419}
+    }
+   },
+   {
+    "type": "list",
+    "position": {
+     "start": {"line": 24, "col": 0, "offset": 421},
+     "end": {"line": 28, "col": 38, "offset": 595}
+    }
+   },
+   {
+    "type": "paragraph",
+    "position": {
+     "start": {"line": 30, "col": 0, "offset": 597},
+     "end": {"line": 30, "col": 45, "offset": 642}
+    }
+   }
+  ],
+  "listItems": [
+   {
+    "position": {
+     "start": {"line": 24, "col": 0, "offset": 421},
+     "end": {"line": 24, "col": 29, "offset": 450}
+    },
+    "parent": -24,
+    "task": "x"
+   },
+   {
+    "position": {
+     "start": {"line": 25, "col": 0, "offset": 451},
+     "end": {"line": 25, "col": 33, "offset": 484}
+    },
+    "parent": -24,
+    "task": "x"
+   },
+   {
+    "position": {
+     "start": {"line": 26, "col": 0, "offset": 485},
+     "end": {"line": 26, "col": 36, "offset": 521}
+    },
+    "parent": -24,
+    "task": "/"
+   },
+   {
+    "position": {
+     "start": {"line": 27, "col": 0, "offset": 522},
+     "end": {"line": 27, "col": 34, "offset": 556}
+    },
+    "parent": -24,
+    "task": " "
+   },
+   {
+    "position": {
+     "start": {"line": 28, "col": 0, "offset": 557},
+     "end": {"line": 28, "col": 38, "offset": 595}
+    },
+    "parent": -24,
+    "task": " "
+   }
+  ],
+  "v": 2,
+  "frontmatter": {
+   "kind": "account",
+   "customers": ["[[Acme Corp]]"],
+   "tags": ["milestones"],
+   "created": "2024-06-15 10:00",
+   "updated": "2025-01-10 14:00"
+  },
+  "frontmatterPosition": {
+   "start": {"line": 0, "col": 0, "offset": 0},
+   "end": {"line": 8, "col": 3, "offset": 125}
+  },
+  "frontmatterLinks": [
+   {"key": "customers.0", "link": "Acme Corp", "original": "[[Acme Corp]]", "displayText": "Acme Corp"}
+  ]
+ },
+ "resolvedLinks": {"Customers/Acme Corp/Acme Corp.md": 1},
+ "unresolvedLinks": {}
+}

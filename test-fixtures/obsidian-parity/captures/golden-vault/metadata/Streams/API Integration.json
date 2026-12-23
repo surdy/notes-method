@@ -1,0 +1,153 @@
+{
+ "cache": {
+  "links": [
+   {
+    "position": {
+     "start": {"line": 17, "col": 47, "offset": 248},
+     "end": {"line": 17, "col": 61, "offset": 262}
+    },
+    "link": "Widget API",
+    "original": "[[Widget API]]",
+    "displayText": "Widget API"
+   },
+   {
+    "position": {
+     "start": {"line": 21, "col": 62, "offset": 345},
+     "end": {"line": 21, "col": 76, "offset": 359}
+    },
+    "link": "Widget API",
+    "original": "[[Widget API]]",
+    "displayText": "Widget API"
+   }
+  ],
+  "headings": [
+   {
+    "position": {
+     "start": {"line": 13, "col": 0, "offset": 168},
+     "end": {"line": 13, "col": 17, "offset": 185}
+    },
+    "heading": "API Integration",
+    "level": 1
+   },
+   {
+    "position": {
+     "start": {"line": 15, "col": 0, "offset": 187},
+     "end": {"line": 15, "col": 12, "offset": 199}
+    },
+    "heading": "Objective",
+    "level": 2
+   },
+   {
+    "position": {
+     "start": {"line": 19, "col": 0, "offset": 265},
+     "end": {"line": 19, "col": 16, "offset": 281}
+    },
+    "heading": "Current state",
+    "level": 2
+   },
+   {
+    "position": {
+     "start": {"line": 23, "col": 0, "offset": 367},
+     "end": {"line": 23, "col": 8, "offset": 375}
+    },
+    "heading": "Tasks",
+    "level": 2
+   }
+  ],
+  "sections": [
+   {
+    "type": "yaml",
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 11, "col": 3, "offset": 166}
+    }
+   },
+   {
+    "type": "heading",
+    "position": {
+     "start": {"line": 13, "col": 0, "offset": 168},
+     "end": {"line": 13, "col": 17, "offset": 185}
+    }
+   },
+   {
+    "type": "heading",
+    "position": {
+     "start": {"line": 15, "col": 0, "offset": 187},
+     "end": {"line": 15, "col": 12, "offset": 199}
+    }
+   },
+   {
+    "type": "paragraph",
+    "position": {
+     "start": {"line": 17, "col": 0, "offset": 201},
+     "end": {"line": 17, "col": 62, "offset": 263}
+    }
+   },
+   {
+    "type": "heading",
+    "position": {
+     "start": {"line": 19, "col": 0, "offset": 265},
+     "end": {"line": 19, "col": 16, "offset": 281}
+    }
+   },
+   {
+    "type": "paragraph",
+    "position": {
+     "start": {"line": 21, "col": 0, "offset": 283},
+     "end": {"line": 21, "col": 82, "offset": 365}
+    }
+   },
+   {
+    "type": "heading",
+    "position": {
+     "start": {"line": 23, "col": 0, "offset": 367},
+     "end": {"line": 23, "col": 8, "offset": 375}
+    }
+   },
+   {
+    "type": "list",
+    "position": {
+     "start": {"line": 25, "col": 0, "offset": 377},
+     "end": {"line": 25, "col": 47, "offset": 424}
+    }
+   },
+   {
+    "type": "paragraph",
+    "position": {
+     "start": {"line": 27, "col": 0, "offset": 426},
+     "end": {"line": 27, "col": 13, "offset": 439}
+    }
+   }
+  ],
+  "listItems": [
+   {
+    "position": {
+     "start": {"line": 25, "col": 0, "offset": 377},
+     "end": {"line": 25, "col": 47, "offset": 424}
+    },
+    "parent": -25,
+    "task": "b"
+   }
+  ],
+  "v": 2,
+  "frontmatter": {
+   "kind": "stream",
+   "status": "blocked",
+   "priority": "P2",
+   "customers": ["[[Acme Corp]]"],
+   "started": "2024-10-01",
+   "tags": ["api"],
+   "created": "2024-10-01 09:00",
+   "updated": "2025-01-14 16:00"
+  },
+  "frontmatterPosition": {
+   "start": {"line": 0, "col": 0, "offset": 0},
+   "end": {"line": 11, "col": 3, "offset": 166}
+  },
+  "frontmatterLinks": [
+   {"key": "customers.0", "link": "Acme Corp", "original": "[[Acme Corp]]", "displayText": "Acme Corp"}
+  ]
+ },
+ "resolvedLinks": {"Customers/Acme Corp/Acme Corp.md": 1, "Customers/Acme Corp/Widget API.md": 2},
+ "unresolvedLinks": {}
+}

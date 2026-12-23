@@ -3638,6 +3638,29 @@ dependencies = [
 ]
 
 [[package]]
+name = "notesmith-parity"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "clap",
+ "html5ever 0.38.0",
+ "markup5ever_rcdom",
+ "notesmith-core",
+ "notesmith-html",
+ "notesmith-index",
+ "notesmith-vault",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "serde_yaml",
+ "sha2",
+ "similar",
+ "tempfile",
+ "toml",
+ "walkdir",
+]
+
+[[package]]
 name = "notesmith-permission"
 version = "0.1.0"
 dependencies = [

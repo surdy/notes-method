@@ -1,0 +1,301 @@
+use anyhow::{Context, bail};
+use clap::{Args, Parser, Subcommand};
+use notesmith_parity::candidates::{self, Candidate};
+use notesmith_parity::corpus::{self, Vault};
+use notesmith_parity::{guard, known, report};
+use std::collections::BTreeSet;
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+
+/// Compare Notesmith with saved captures of Obsidian. See crates/notesmith-parity/README.md.
+#[derive(Parser)]
+struct Cli {
+    /// The repository to work on
+    #[arg(long, global = true, default_value = ".")]
+    root: PathBuf,
+    #[command(subcommand)]
+    command: Command,
+}
+
+#[derive(Subcommand)]
+enum Command {
+    /// Score the candidates side by side and group their differences
+    Report {
+        /// How many cases to show for each group
+        #[arg(long, default_value_t = 1)]
+        examples: usize,
+        /// Show every case
+        #[arg(long)]
+        all: bool,
+        #[command(flatten)]
+        chosen: Chosen,
+    },
+    /// Show every difference in one case, named as in the report
+    Diff {
+        case: String,
+        #[command(flatten)]
+        chosen: Chosen,
+    },
+    /// Fail if a case fails that is not a known failure, or a fixture is not what was captured
+    Check,
+    /// List all cases, one `<pass|fail> <candidate> <case>` per line
+    Cases,
+    /// Fail if a case has another verdict than before and acknowledged.txt does not say why
+    Changes {
+        /// The repository as it was before
+        #[arg(long)]
+        base_root: PathBuf,
+        /// What `cases` printed there
+        #[arg(long)]
+        before: PathBuf,
+        /// What `cases` prints now
+        #[arg(long)]
+        after: PathBuf,
+        /// The parser has not changed, so a failing case that passes now needs a reason, too
+        #[arg(long)]
+        same_parser: bool,
+    },
+    /// Take the cases that pass now off the lists of known failures
+    Promote,
+    /// Add the cases that fail to the lists of known failures, and drop those that are gone
+    Accept,
+    /// Fail if the parser and what judges it both changed since BASE
+    Guard {
+        #[arg(long)]
+        base: String,
+        #[arg(long, default_value = "HEAD")]
+        head: String,
+    },
+}
+
+#[derive(Args)]
+struct Chosen {
+    /// Only this candidate; can be repeated
+    #[arg(long)]
+    candidate: Vec<String>,
+}
+
+impl Chosen {
+    fn candidates(&self) -> anyhow::Result<Vec<Box<dyn Candidate>>> {
+        let mut all = candidates::all();
+        for name in &self.candidate {
+            if !all.iter().any(|candidate| candidate.name() == name) {
+                bail!("there is no candidate {name}");
+            }
+        }
+        if !self.candidate.is_empty() {
+            all.retain(|candidate| self.candidate.iter().any(|name| name == candidate.name()));
+        }
+        Ok(all)
+    }
+}
+
+fn main() -> anyhow::Result<ExitCode> {
+    let Cli { root, command } = Cli::parse();
+    if let Command::Guard { base, head } = &command {
+        return check_change(&root, base, head);
+    }
+    if let Command::Changes {
+        base_root,
+        before,
+        after,
+        same_parser,
+    } = &command
+    {
+        let acknowledged = known::acknowledged(
+            &read(&base_root.join(known::ACKNOWLEDGED))?,
+            &read(&root.join(known::ACKNOWLEDGED))?,
+        )?;
+        let changes = known::changes(
+            &known::verdicts(&read(before)?)?,
+            &known::verdicts(&read(after)?)?,
+        );
+        return Ok(check_verdicts(&changes, &acknowledged, *same_parser));
+    }
+    let vaults = corpus::load(&root)?;
+    match command {
+        Command::Guard { .. } | Command::Changes { .. } => {}
+        Command::Report {
+            examples,
+            all,
+            chosen,
+        } => {
+            let results: Vec<_> = chosen
+                .candidates()?
+                .iter()
+                .map(|candidate| report::run(&vaults, candidate.as_ref()))
+                .collect();
+            print_vaults(&vaults);
+            print!(
+                "{}",
+                report::print(&results, if all { usize::MAX } else { examples })
+            );
+        }
+        Command::Diff { case, chosen } => {
+            for candidate in chosen.candidates()? {
+                print!("{}", report::diff(&vaults, candidate.as_ref(), &case)?);
+            }
+        }
+        Command::Check => return check(&root, &vaults),
+        Command::Cases => {
+            for candidate in candidates::all() {
+                let results = report::run(&vaults, candidate.as_ref());
+                for case in known::cases(&results) {
+                    println!("{case}");
+                }
+            }
+        }
+        Command::Promote | Command::Accept => {
+            let accept = matches!(command, Command::Accept);
+            for candidate in candidates::all() {
+                let path = known::path(&root, candidate.name());
+                let mut known = if accept && !path.exists() {
+                    Default::default()
+                } else {
+                    known::read(&path)?
+                };
+                let verdict = known::judge(&report::run(&vaults, candidate.as_ref()), &known);
+                let (name, before) = (candidate.name(), known.len());
+                if accept {
+                    known.extend(verdict.regressed);
+                    known.retain(|case| !verdict.stale.contains(case));
+                } else {
+                    known.retain(|case| !verdict.promotable.contains(case));
+                }
+                known::write(&path, &known)?;
+                println!(
+                    "{name}: {before} known failures before, {} now",
+                    known.len()
+                );
+            }
+        }
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
+fn print_vaults(vaults: &[Vault]) {
+    for vault in vaults {
+        println!("{}: {} notes", vault.name, vault.documents.len());
+        for (path, reason) in &vault.rejected {
+            println!("  not compared, no capture: {path} ({reason})");
+        }
+        for line in &vault.drift {
+            println!("  OUT OF DATE: {line}");
+        }
+    }
+    println!();
+}
+
+/// Prints what is wrong, and remembers that something was.
+#[derive(Default)]
+struct Failures(bool);
+
+impl Failures {
+    fn add<'a>(&mut self, title: &str, lines: impl IntoIterator<Item = &'a String>) {
+        let lines: Vec<_> = lines.into_iter().map(String::as_str).collect();
+        if !lines.is_empty() {
+            self.0 = true;
+            println!("FAILED: {title}\n  {}\n", lines.join("\n  "));
+        }
+    }
+
+    fn exit_code(&self) -> ExitCode {
+        if self.0 {
+            return ExitCode::FAILURE;
+        }
+        println!("nothing to complain about");
+        ExitCode::SUCCESS
+    }
+}
+
+fn check(root: &Path, vaults: &[Vault]) -> anyhow::Result<ExitCode> {
+    let mut failures = Failures::default();
+    for vault in vaults {
+        let title = format!(
+            "{}: the notes or the capture are not what they were when Obsidian saw them; run tools/obsidian-parity/refresh.sh",
+            vault.name
+        );
+        failures.add(&title, &vault.drift);
+    }
+    for candidate in candidates::all() {
+        let name = candidate.name();
+        let results = report::run(vaults, candidate.as_ref());
+        let verdict = known::judge(&results, &known::read(&known::path(root, name))?);
+        failures.add(
+            &format!("{name}: these fail and are not known failures"),
+            &verdict.regressed,
+        );
+        failures.add(
+            &format!("{name}: these known failures are not cases; run `accept`"),
+            &verdict.stale,
+        );
+        let promotable = verdict.promotable.len();
+        if promotable > 0 {
+            let message = format!(
+                "{name}: {promotable} known failures pass now. Run `cargo run -p notesmith-parity -- promote` \
+                 in a change of its own"
+            );
+            println!("{message}\n  {}\n", verdict.promotable.join("\n  "));
+            if std::env::var_os("GITHUB_ACTIONS").is_some() {
+                println!("::warning title=Obsidian parity::{message}");
+            }
+        }
+    }
+    Ok(failures.exit_code())
+}
+
+fn check_verdicts(
+    changes: &known::Changes,
+    acknowledged: &BTreeSet<String>,
+    same_parser: bool,
+) -> ExitCode {
+    let mut failures = Failures::default();
+    let file = known::ACKNOWLEDGED;
+    let how =
+        format!("If that is right, add them to the end of {file} below a comment that says why");
+    let open = changes.unexplained(acknowledged, same_parser);
+    failures.add(
+        &format!("these passed before this change, and now fail or are gone. {how}"),
+        &open.lost,
+    );
+    failures.add(
+        &format!(
+            "these failed before this change and pass now, though the parser is the same. {how}"
+        ),
+        &open.won,
+    );
+    let pointless = changes.pointless(acknowledged);
+    failures.add(
+        &format!("this change adds these to {file}, but does nothing to them"),
+        &pointless,
+    );
+    let explained: Vec<_> = acknowledged.difference(&pointless).cloned().collect();
+    if !explained.is_empty() {
+        println!("Acknowledged in {file}:\n  {}\n", explained.join("\n  "));
+    }
+    failures.exit_code()
+}
+
+fn read(path: &Path) -> anyhow::Result<String> {
+    std::fs::read_to_string(path).with_context(|| path.display().to_string())
+}
+
+fn check_change(root: &Path, base: &str, head: &str) -> anyhow::Result<ExitCode> {
+    let touched = guard::touched(root, base, head)?;
+    for (side, paths) in [("parser", &touched.parser), ("judge", &touched.judge)] {
+        for path in paths {
+            println!("{side}: {path}");
+        }
+    }
+    if let Some(why) = touched.exception {
+        println!("both sides are allowed: {why}");
+    }
+    if touched.allowed() {
+        return Ok(ExitCode::SUCCESS);
+    }
+    println!(
+        "\nFAILED: this changes the parser and also the captures, rules or known failures that judge it.\n\
+         Split it. See crates/notesmith-parity/README.md"
+    );
+    Ok(ExitCode::FAILURE)
+}

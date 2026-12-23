@@ -1,0 +1,52 @@
+{
+ "cache": {
+  "headings": [
+   {
+    "position": {
+     "start": {"line": 10, "col": 0, "offset": 121},
+     "end": {"line": 10, "col": 17, "offset": 138}
+    },
+    "heading": "Prototype Notes",
+    "level": 1
+   }
+  ],
+  "sections": [
+   {
+    "type": "yaml",
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 8, "col": 3, "offset": 119}
+    }
+   },
+   {
+    "type": "heading",
+    "position": {
+     "start": {"line": 10, "col": 0, "offset": 121},
+     "end": {"line": 10, "col": 17, "offset": 138}
+    }
+   },
+   {
+    "type": "paragraph",
+    "position": {
+     "start": {"line": 12, "col": 0, "offset": 140},
+     "end": {"line": 13, "col": 52, "offset": 272}
+    }
+   }
+  ],
+  "v": 2,
+  "frontmatter": {
+   "_icon": "🔬",
+   "stage": "discovery",
+   "tags": ["research", "prototype"],
+   "created": "2025-01-16 09:00",
+   "updated": "2025-01-16 09:00"
+  },
+  "frontmatterPosition": {
+   "start": {"line": 0, "col": 0, "offset": 0},
+   "end": {"line": 8, "col": 3, "offset": 119}
+  },
+  "frontmatterLinks": []
+ },
+ "resolvedLinks": {},
+ "unresolvedLinks": {}
+}

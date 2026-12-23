@@ -1,0 +1,163 @@
+{
+ "cache": {
+  "links": [
+   {
+    "position": {
+     "start": {"line": 10, "col": 25, "offset": 143},
+     "end": {"line": 10, "col": 44, "offset": 162}
+    },
+    "link": "Migration to v2",
+    "original": "[[Migration to v2]]",
+    "displayText": "Migration to v2"
+   },
+   {
+    "position": {
+     "start": {"line": 17, "col": 6, "offset": 306},
+     "end": {"line": 17, "col": 19, "offset": 319}
+    },
+    "link": "Acme Corp",
+    "original": "[[Acme Corp]]",
+    "displayText": "Acme Corp"
+   },
+   {
+    "position": {
+     "start": {"line": 18, "col": 22, "offset": 365},
+     "end": {"line": 18, "col": 41, "offset": 384}
+    },
+    "link": "API Integration",
+    "original": "[[API Integration]]",
+    "displayText": "API Integration"
+   },
+   {
+    "position": {
+     "start": {"line": 19, "col": 27, "offset": 423},
+     "end": {"line": 19, "col": 44, "offset": 440}
+    },
+    "link": "Jane Doe",
+    "original": "[[Jane Doe|Jane]]",
+    "displayText": "Jane"
+   }
+  ],
+  "tags": [
+   {
+    "position": {
+     "start": {"line": 21, "col": 0, "offset": 471},
+     "end": {"line": 21, "col": 11, "offset": 482}
+    },
+    "tag": "#reflection"
+   },
+   {
+    "position": {
+     "start": {"line": 21, "col": 12, "offset": 483},
+     "end": {"line": 21, "col": 23, "offset": 494}
+    },
+    "tag": "#end-of-day"
+   }
+  ],
+  "headings": [
+   {
+    "position": {
+     "start": {"line": 8, "col": 0, "offset": 94},
+     "end": {"line": 8, "col": 22, "offset": 116}
+    },
+    "heading": "Journal — 2025-01-15",
+    "level": 1
+   },
+   {
+    "position": {
+     "start": {"line": 15, "col": 0, "offset": 284},
+     "end": {"line": 15, "col": 14, "offset": 298}
+    },
+    "heading": "Reflections",
+    "level": 2
+   }
+  ],
+  "sections": [
+   {
+    "type": "yaml",
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 6, "col": 3, "offset": 92}
+    }
+   },
+   {
+    "type": "heading",
+    "position": {
+     "start": {"line": 8, "col": 0, "offset": 94},
+     "end": {"line": 8, "col": 22, "offset": 116}
+    }
+   },
+   {
+    "type": "paragraph",
+    "position": {
+     "start": {"line": 10, "col": 0, "offset": 118},
+     "end": {"line": 10, "col": 66, "offset": 184}
+    }
+   },
+   {
+    "type": "callout",
+    "position": {
+     "start": {"line": 12, "col": 0, "offset": 186},
+     "end": {"line": 13, "col": 66, "offset": 282}
+    }
+   },
+   {
+    "type": "heading",
+    "position": {
+     "start": {"line": 15, "col": 0, "offset": 284},
+     "end": {"line": 15, "col": 14, "offset": 298}
+    }
+   },
+   {
+    "type": "list",
+    "position": {
+     "start": {"line": 17, "col": 0, "offset": 300},
+     "end": {"line": 19, "col": 73, "offset": 469}
+    }
+   },
+   {
+    "type": "paragraph",
+    "position": {
+     "start": {"line": 21, "col": 0, "offset": 471},
+     "end": {"line": 21, "col": 23, "offset": 494}
+    }
+   }
+  ],
+  "listItems": [
+   {
+    "position": {
+     "start": {"line": 17, "col": 0, "offset": 300},
+     "end": {"line": 17, "col": 42, "offset": 342}
+    },
+    "parent": -17
+   },
+   {
+    "position": {
+     "start": {"line": 18, "col": 0, "offset": 343},
+     "end": {"line": 18, "col": 52, "offset": 395}
+    },
+    "parent": -17
+   },
+   {
+    "position": {
+     "start": {"line": 19, "col": 0, "offset": 396},
+     "end": {"line": 19, "col": 73, "offset": 469}
+    },
+    "parent": -17
+   }
+  ],
+  "v": 2,
+  "frontmatter": {
+   "tags": ["journal", "reflection"],
+   "created": "2025-01-15 18:00",
+   "updated": "2025-01-15 18:30"
+  },
+  "frontmatterPosition": {
+   "start": {"line": 0, "col": 0, "offset": 0},
+   "end": {"line": 6, "col": 3, "offset": 92}
+  },
+  "frontmatterLinks": []
+ },
+ "resolvedLinks": {"Streams/Migration to v2.md": 1, "Customers/Acme Corp/Acme Corp.md": 1, "Streams/API Integration.md": 1, "People/Jane Doe.md": 1},
+ "unresolvedLinks": {}
+}

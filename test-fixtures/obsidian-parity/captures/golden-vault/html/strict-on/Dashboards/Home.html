@@ -1,0 +1,90 @@
+<pre class="frontmatter language-yaml" style="display: none;"><code class="language-yaml is-loaded"><span class="token key atrule">tags</span><span class="token punctuation">:</span>
+  <span class="token punctuation">-</span> dashboard
+<span class="token key atrule">created</span><span class="token punctuation">:</span> 2025<span class="token punctuation">-</span>01<span class="token punctuation">-</span>01 08<span class="token punctuation">:</span><span class="token number">00</span>
+<span class="token key atrule">updated</span><span class="token punctuation">:</span> 2025<span class="token punctuation">-</span>01<span class="token punctuation">-</span>16 08<span class="token punctuation">:</span><span class="token number">00</span></code><button class="copy-code-button"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="svg-icon lucide-copy"><rect x="8" y="8" width="14" height="14" rx="2" ry="2"></rect><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"></path></svg></button></pre>
+<h1 data-heading="Home Dashboard" dir="auto">Home Dashboard</h1>
+<h2 data-heading="Active streams by priority" dir="auto">Active streams by priority</h2>
+<pre class="language-notesmith"><code class="language-notesmith is-loaded">SELECT p.value AS priority, n.title, n.path
+FROM v_notes n
+JOIN v_field_values k ON k.vault_name = n.vault_name AND k.note_path = n.path
+ AND k.key = 'kind' AND k.value = 'stream'
+JOIN v_field_values s ON s.vault_name = n.vault_name AND s.note_path = n.path
+ AND s.key = 'status' AND s.value = 'active'
+LEFT JOIN v_field_values p ON p.vault_name = n.vault_name AND p.note_path = n.path
+ AND p.key = 'priority'
+ORDER BY p.value, n.title
+</code><button class="copy-code-button"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="svg-icon lucide-copy"><rect x="8" y="8" width="14" height="14" rx="2" ry="2"></rect><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"></path></svg></button></pre>
+<h2 data-heading="Blocked and waiting streams" dir="auto">Blocked and waiting streams</h2>
+<pre class="language-notesmith"><code class="language-notesmith is-loaded">SELECT s.value AS status, n.title, n.path
+FROM v_notes n
+JOIN v_field_values k ON k.vault_name = n.vault_name AND k.note_path = n.path
+ AND k.key = 'kind' AND k.value = 'stream'
+JOIN v_field_values s ON s.vault_name = n.vault_name AND s.note_path = n.path
+ AND s.key = 'status' AND s.value IN ('blocked', 'waiting')
+ORDER BY s.value, n.title
+</code><button class="copy-code-button"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="svg-icon lucide-copy"><rect x="8" y="8" width="14" height="14" rx="2" ry="2"></rect><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"></path></svg></button></pre>
+<h2 data-heading="Stale active streams — no meeting in 30 days" dir="auto">Stale active streams — no meeting in 30 days</h2>
+<pre class="language-notesmith"><code class="language-notesmith is-loaded">SELECT n.title, n.path
+FROM v_notes n
+JOIN v_field_values k ON k.vault_name = n.vault_name AND k.note_path = n.path
+ AND k.key = 'kind' AND k.value = 'stream'
+JOIN v_field_values s ON s.vault_name = n.vault_name AND s.note_path = n.path
+ AND s.key = 'status' AND s.value = 'active'
+WHERE NOT EXISTS (
+  SELECT 1
+  FROM v_field_values ms
+  JOIN v_field_values md ON md.vault_name = ms.vault_name AND md.note_path = ms.note_path
+   AND md.key = 'date' AND md.value &gt;= date('now', '-30 days')
+  WHERE ms.vault_name = n.vault_name
+    AND ms.key = 'streams' AND ms.value = '[[' || n.title || ']]'
+)
+ORDER BY n.title
+</code><button class="copy-code-button"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="svg-icon lucide-copy"><rect x="8" y="8" width="14" height="14" rx="2" ry="2"></rect><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"></path></svg></button></pre>
+<h2 data-heading="Open tasks by due date" dir="auto">Open tasks by due date</h2>
+<pre class="language-notesmith"><code class="language-notesmith is-loaded">SELECT t.text, t.note_path, due.value AS due
+FROM v_tasks t
+LEFT JOIN v_task_effective_fields due
+  ON due.vault_name = t.vault_name AND due.task_id = t.id AND due.key = 'due'
+WHERE t.status_group = 'open'
+ORDER BY due.value IS NULL, due.value, t.note_path
+LIMIT 20
+</code><button class="copy-code-button"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="svg-icon lucide-copy"><rect x="8" y="8" width="14" height="14" rx="2" ry="2"></rect><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"></path></svg></button></pre>
+<h2 data-heading="Open tasks I owe Acme Corp" dir="auto">Open tasks I owe Acme Corp</h2>
+<pre class="language-notesmith"><code class="language-notesmith is-loaded">SELECT t.text, t.note_path, due.value AS due
+FROM v_tasks t
+JOIN v_task_effective_fields c
+  ON c.vault_name = t.vault_name AND c.task_id = t.id
+ AND c.key = 'customers' AND c.value = '[[Acme Corp]]'
+LEFT JOIN v_task_effective_fields due
+  ON due.vault_name = t.vault_name AND due.task_id = t.id AND due.key = 'due'
+WHERE t.status_group = 'open'
+ORDER BY due.value IS NULL, due.value
+</code><button class="copy-code-button"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="svg-icon lucide-copy"><rect x="8" y="8" width="14" height="14" rx="2" ry="2"></rect><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"></path></svg></button></pre>
+<h2 data-heading="Inbox triage" dir="auto">Inbox triage</h2>
+<pre class="language-notesmith"><code class="language-notesmith is-loaded">SELECT path, title FROM v_notes WHERE path LIKE 'Inbox/%' ORDER BY path
+</code><button class="copy-code-button"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="svg-icon lucide-copy"><rect x="8" y="8" width="14" height="14" rx="2" ry="2"></rect><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"></path></svg></button></pre>
+<h2 data-heading="Meetings missing customers or audience" dir="auto">Meetings missing customers or audience</h2>
+<pre class="language-notesmith"><code class="language-notesmith is-loaded">SELECT n.path, n.title
+FROM v_notes n
+JOIN v_field_values k ON k.vault_name = n.vault_name AND k.note_path = n.path
+ AND k.key = 'kind' AND k.value = 'meeting'
+WHERE NOT EXISTS (
+        SELECT 1 FROM v_field_values c
+        WHERE c.vault_name = n.vault_name AND c.note_path = n.path AND c.key = 'customers'
+      )
+   OR NOT EXISTS (
+        SELECT 1 FROM v_field_values a
+        WHERE a.vault_name = n.vault_name AND a.note_path = n.path AND a.key = 'audience'
+      )
+ORDER BY n.path
+</code><button class="copy-code-button"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="svg-icon lucide-copy"><rect x="8" y="8" width="14" height="14" rx="2" ry="2"></rect><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"></path></svg></button></pre>
+<h2 data-heading="External meetings breaking the one-customer invariant" dir="auto">External meetings breaking the one-customer invariant</h2>
+<pre class="language-notesmith"><code class="language-notesmith is-loaded">SELECT n.path, n.title, COUNT(c.value) AS customer_count
+FROM v_notes n
+JOIN v_field_values a ON a.vault_name = n.vault_name AND a.note_path = n.path
+ AND a.key = 'audience' AND a.value = 'external'
+LEFT JOIN v_field_values c ON c.vault_name = n.vault_name AND c.note_path = n.path
+ AND c.key = 'customers'
+GROUP BY n.vault_name, n.path, n.title
+HAVING customer_count != 1
+</code><button class="copy-code-button"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="svg-icon lucide-copy"><rect x="8" y="8" width="14" height="14" rx="2" ry="2"></rect><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"></path></svg></button></pre>

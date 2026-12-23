@@ -1,0 +1,634 @@
+//! Scoring, on small captures made up here. The real ones are in `repository.rs`.
+
+mod common;
+
+use common::{PAGE, Repository};
+use notesmith_parity::candidates::{Candidate, Renderer};
+use notesmith_parity::corpus::{self, Document, Vault};
+use notesmith_parity::metadata::Fields;
+use notesmith_parity::report::{self, Outcome, Results};
+use notesmith_parity::{json, known};
+use std::collections::BTreeSet;
+use std::fs;
+use std::path::Path;
+use tempfile::TempDir;
+
+/// Gives the right answer to everything, except where `spoil` says otherwise.
+struct Fake<F>(F);
+
+impl<F: Fn(&Document) -> Option<String>> Candidate for Fake<F> {
+    fn name(&self) -> &'static str {
+        "fake"
+    }
+
+    fn open<'a>(&'a self, _: &'a Vault) -> Box<dyn Renderer + 'a> {
+        Box::new(Open(&self.0))
+    }
+}
+
+struct Open<'a, F>(&'a F);
+
+impl<F: Fn(&Document) -> Option<String>> Renderer for Open<'_, F> {
+    fn html(&self, document: &Document, _: bool) -> anyhow::Result<String> {
+        Ok((self.0)(document).unwrap_or(PAGE.into()))
+    }
+
+    fn metadata(&self, _: &Document) -> anyhow::Result<Fields> {
+        Ok(Fields::from([
+            ("tags".into(), Some(json::parse(r##"[{"tag": "#x"}]"##)?)),
+            ("links".into(), None),
+        ]))
+    }
+}
+
+fn run(vaults: &[Vault], spoil: impl Fn(&Document) -> Option<String>) -> Results {
+    report::run(vaults, &Fake(spoil))
+}
+
+fn failing(results: &Results) -> BTreeSet<String> {
+    results
+        .cases
+        .iter()
+        .filter(|case| !case.passes())
+        .map(|case| case.id.clone())
+        .collect()
+}
+
+#[test]
+fn a_right_answer_passes_everywhere() {
+    let results = run(&Repository::new(&["a", "b/c"]).load(), |_| None);
+    let ids: Vec<_> = results.cases.iter().map(|case| case.id.as_str()).collect();
+    assert_eq!(
+        ids,
+        [
+            "notes/a.md :: html/strict-off",
+            "notes/a.md :: html/strict-on",
+            "notes/a.md :: metadata/resolvedLinks",
+            "notes/a.md :: metadata/tags",
+            "notes/a.md :: metadata/unresolvedLinks",
+            "notes/b/c.md :: html/strict-off",
+            "notes/b/c.md :: html/strict-on",
+            "notes/b/c.md :: metadata/resolvedLinks",
+            "notes/b/c.md :: metadata/tags",
+            "notes/b/c.md :: metadata/unresolvedLinks",
+        ]
+    );
+    assert_eq!(failing(&results), BTreeSet::new());
+    assert_eq!(results.cases[2].outcome, Outcome::Empty);
+    assert_eq!(results.cases[3].outcome, Outcome::Pass);
+}
+
+#[test]
+fn altered_output_fails_only_the_cases_it_is_in() {
+    let vaults = Repository::new(&["a", "b"]).load();
+    for altered in [
+        r#"<p dir="auto">a </p>"#,
+        r#"<p dir="ltr">a</p>"#,
+        r#"<p>a</p>"#,
+        r#"<p dir="auto"><b>a</b></p>"#,
+        r#"<p dir="auto">a</p><p></p>"#,
+        "",
+    ] {
+        let results = run(&vaults, |document| {
+            (document.path == "a.md").then(|| altered.into())
+        });
+        assert_eq!(
+            failing(&results),
+            [
+                "notes/a.md :: html/strict-off",
+                "notes/a.md :: html/strict-on"
+            ]
+            .map(String::from)
+            .into(),
+            "{altered}"
+        );
+    }
+}
+
+#[test]
+fn an_altered_capture_fails_too() {
+    let repository = Repository::new(&["a", "b"]);
+    repository.capture("html/strict-on/a.html", "<p dir=\"auto\">A</p>");
+    repository.capture(
+        "metadata/b.json",
+        r#"{"cache": {"tags": [], "links": [1], "headings": [1]}}"#,
+    );
+    assert_eq!(
+        failing(&run(&repository.load(), |_| None)),
+        [
+            "notes/a.md :: html/strict-on",
+            "notes/b.md :: metadata/headings",
+            "notes/b.md :: metadata/links",
+            "notes/b.md :: metadata/tags",
+        ]
+        .map(String::from)
+        .into()
+    );
+}
+
+#[test]
+fn a_panic_costs_one_document() {
+    let vaults = Repository::new(&["a", "b"]).load();
+    let results = run(&vaults, |document| {
+        assert!(document.path != "a.md", "boom");
+        None
+    });
+    assert_eq!(failing(&results).len(), 2);
+    let Outcome::Fail(found) = &results.cases[0].outcome else {
+        panic!()
+    };
+    assert_eq!(found.group, "panicked");
+    assert!(found.candidate.contains("boom"));
+}
+
+#[test]
+fn unusable_captures_cost_one_case_and_are_never_dropped() {
+    let repository = Repository::new(&["a", "b", "c"]);
+    repository.capture("metadata/a.json", "{ not json");
+    repository.write(
+        "test-fixtures/obsidian-parity/captures/notes/html/strict-off/b.html",
+        b"\xff",
+    );
+    fs::remove_file(
+        repository
+            .0
+            .path()
+            .join("test-fixtures/obsidian-parity/captures/notes/metadata/c.json"),
+    )
+    .unwrap();
+    assert_eq!(
+        failing(&run(&repository.load(), |_| None)),
+        [
+            "notes/a.md :: metadata",
+            "notes/b.md :: html/strict-off",
+            "notes/c.md :: metadata"
+        ]
+        .map(String::from)
+        .into()
+    );
+}
+
+#[test]
+fn a_lone_surrogate_in_the_metadata_does_not_matter() {
+    let repository = Repository::new(&["a"]);
+    repository.capture(
+        "metadata/a.json",
+        r##"{"cache": {"tags": [{"tag": "#x"}], "frontmatter": {"\ud83d": "\ud83d", "n": {"$number": "NaN"}}}}"##,
+    );
+    assert_eq!(
+        failing(&run(&repository.load(), |_| None)),
+        ["notes/a.md :: metadata/frontmatter".to_string()].into()
+    );
+}
+
+#[test]
+fn changed_added_and_removed_documents_are_drift() {
+    let repository = Repository::new(&["a", "b"]);
+    assert_eq!(repository.load()[0].drift, [""; 0]);
+    repository.write("vaults/notes/.hidden/x.md", "ignored");
+    assert_eq!(repository.load()[0].drift, [""; 0]);
+
+    repository.write("vaults/notes/a.md", "other");
+    assert_eq!(repository.load()[0].drift.len(), 1);
+    let repository = Repository::new(&["a"]);
+    repository.write("vaults/notes/new.md", "x");
+    assert!(
+        repository.load()[0]
+            .drift
+            .iter()
+            .any(|line| line.contains("new.md"))
+    );
+    let repository = Repository::new(&["a", "b"]);
+    fs::remove_file(repository.0.path().join("vaults/notes/b.md")).unwrap();
+    assert!(
+        repository.load()[0]
+            .drift
+            .iter()
+            .any(|line| line.contains("b.md"))
+    );
+}
+
+#[test]
+fn the_folder_hash_is_the_one_capture_py_computes() {
+    let folder = TempDir::new().unwrap();
+    let write = |path: &str| {
+        let path = folder.path().join(path);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, "x").unwrap();
+    };
+    write("a/é \"q\"\\\u{7f}\t.md");
+    write("a/😀.md");
+    write("a.md");
+    write("a-b/run.sh");
+    write(".hidden/x");
+    fs::create_dir(folder.path().join("empty")).unwrap(); // git has no such thing
+    use std::os::unix::fs::PermissionsExt;
+    fs::set_permissions(
+        folder.path().join("a-b/run.sh"),
+        fs::Permissions::from_mode(0o755),
+    )
+    .unwrap();
+    // From `tree_sha256(folder, folders=False)` in capture.py, for a copy of the same folder without hidden files.
+    assert_eq!(
+        corpus::tree_sha256(folder.path()).unwrap(),
+        "21085760b93af2b2ba7541b7c0cfd53121cd87ead8817e2d706bccdbc1d0d6c4"
+    );
+}
+
+#[test]
+fn known_failures_are_judged() {
+    let vaults = Repository::new(&["a", "b"]).load();
+    let results = run(&vaults, |document| {
+        (document.path == "a.md").then(String::new)
+    });
+    let known = |ids: &[&str]| ids.iter().map(|id| id.to_string()).collect::<BTreeSet<_>>();
+    let (off, on) = (
+        "notes/a.md :: html/strict-off",
+        "notes/a.md :: html/strict-on",
+    );
+
+    assert_eq!(
+        known::judge(&results, &known(&[off, on])),
+        known::Verdict::default()
+    );
+    let verdict = known::judge(
+        &results,
+        &known(&[off, "notes/b.md :: metadata/tags", "notes/z.md :: metadata"]),
+    );
+    assert_eq!(verdict.regressed, [on]);
+    assert_eq!(verdict.promotable, ["notes/b.md :: metadata/tags"]);
+    assert_eq!(verdict.stale, ["notes/z.md :: metadata"]);
+}
+
+#[test]
+fn a_fixed_field_of_the_candidates_own_can_be_promoted() {
+    // The case is gone with the field, but the note is not.
+    let vaults = Repository::new(&["a"]).load();
+    let results = run(&vaults, |_| None);
+    let known = [
+        "notes/a.md :: metadata/made up".to_string(),
+        "notes/z.md :: metadata/tags".to_string(),
+    ]
+    .into();
+    let verdict = known::judge(&results, &known);
+    assert_eq!(verdict.promotable, ["notes/a.md :: metadata/made up"]);
+    assert_eq!(verdict.stale, ["notes/z.md :: metadata/tags"]);
+}
+
+#[test]
+fn what_changed_has_to_be_acknowledged_and_nothing_else() {
+    let before = known::verdicts(
+        "pass x a :: lost\npass x a :: gone\nfail x a :: won\npass x a :: right\n\
+         fail x a :: wrong\nfail x a :: left\npass y a :: removed\n",
+    )
+    .unwrap();
+    let after = known::verdicts(
+        "fail x a :: lost\npass x a :: won\npass x a :: right\nfail x a :: wrong\n\
+         pass x a :: new\nfail x a :: also new\n",
+    )
+    .unwrap();
+    let lost = ["x a :: gone", "x a :: lost", "y a :: removed"];
+    let changes = known::changes(&before, &after);
+    assert_eq!(changes.lost, lost.map(String::from).into());
+    assert_eq!(changes.won, ["x a :: won".to_string()].into());
+
+    let open = |lines: &[&str], same_parser| {
+        let lines = lines.iter().map(|line| line.to_string()).collect();
+        let open = changes.unexplained(&lines, same_parser);
+        (
+            open.lost.len(),
+            open.won.len(),
+            changes.pointless(&lines).len(),
+        )
+    };
+    assert_eq!(open(&[], true), (3, 1, 0));
+    // A better parser is what wins are for.
+    assert_eq!(open(&[], false), (3, 0, 0));
+    assert_eq!(open(&["x a :: gone", "x a :: won"], true), (2, 0, 0));
+    for unchanged in [
+        "x a :: right",
+        "x a :: wrong",
+        "x a :: left",
+        "x a :: new",
+        "z a :: x",
+    ] {
+        assert_eq!(open(&[unchanged], true), (3, 1, 1), "{unchanged}");
+    }
+}
+
+#[test]
+fn verdicts_are_read_as_they_are_written() {
+    let vaults = Repository::new(&["a"]).load();
+    let results = run(&vaults, |_| Some("x".into()));
+    let text: String = known::cases(&results).map(|line| line + "\n").collect();
+    let verdicts = known::verdicts(&text).unwrap();
+    assert_eq!(verdicts.len(), results.cases.len());
+    assert!(!verdicts["fake notes/a.md :: html/strict-off"]);
+    // Neither side has anything there.
+    assert!(verdicts["fake notes/a.md :: metadata/resolvedLinks"]);
+
+    for text in [
+        "fake a.md :: x\n",
+        "maybe fake a.md :: x\n",
+        "pass fake\n",
+        "pass a.md :: x\n",
+        "pass fake a.md\n",
+        "pass # x\n",
+        "pass fake  :: x\n",
+        "pass  a.md :: x\n",
+        "pass fake a.md :: x\nfail fake a.md :: x\n",
+    ] {
+        assert!(known::verdicts(text).is_err(), "{text:?}");
+    }
+    assert!(known::verdicts("").unwrap().is_empty());
+}
+
+#[test]
+fn an_acknowledgement_has_a_reason_and_counts_only_in_the_change_that_adds_it() {
+    let (a, b) = (
+        "fake notes/a.md :: html/strict-off",
+        "fake notes/b.md :: html/strict-off",
+    );
+    let before = format!("# Why.\n{a}\n");
+    let lines = |now: &str| {
+        known::acknowledged(&before, now).map(|lines| lines.into_iter().collect::<Vec<_>>())
+    };
+    assert_eq!(lines(&before).unwrap(), [""; 0]);
+    assert_eq!(lines(&format!("{before}\n# Another.\n{b}\n")).unwrap(), [b]);
+    assert_eq!(lines(&format!("{before}\n# Again.\n{a}\n")).unwrap(), [a]);
+    assert!(lines(&format!("{before}\n{b}\n")).is_err(), "no reason");
+    assert!(
+        lines(&format!("{before}\n#\n{b}\n")).is_err(),
+        "an empty reason"
+    );
+    assert!(lines(&format!("{before}\n# Why.\nnonsense\n")).is_err());
+    assert!(lines("").is_err(), "the history was changed");
+}
+
+#[test]
+fn known_failures_survive_being_written_and_read() {
+    let folder = TempDir::new().unwrap();
+    let path = known::path(folder.path(), "fake");
+    assert!(known::read(&path).is_err());
+    let cases: BTreeSet<_> = [
+        "b :: metadata".to_string(),
+        "a b/#c.md :: html/strict-on".to_string(),
+    ]
+    .into();
+    known::write(&path, &cases).unwrap();
+    assert_eq!(known::read(&path).unwrap(), cases);
+}
+
+#[test]
+fn the_report_shows_candidates_side_by_side_and_groups_their_differences() {
+    let vaults = Repository::new(&["a", "b"]).load();
+    let right = run(&vaults, |_| None);
+    let mut wrong = run(&vaults, |_| Some("<p>a</p>".into()));
+    wrong.candidate = "other".into();
+    let text = report::print(&[right, wrong], 1);
+    let line = |start: &str| {
+        let found = text
+            .lines()
+            .find(|line| line.starts_with(start))
+            .unwrap_or_else(|| panic!("{start} in\n{text}"));
+        found.split_whitespace().collect::<Vec<_>>().join(" ")
+    };
+    assert_eq!(line("html/strict-off"), "html/strict-off 2/2 0/2");
+    assert_eq!(
+        line("metadata/resolvedLinks"),
+        "metadata/resolvedLinks 0/0 2 empty 0/0 2 empty"
+    );
+    assert_eq!(line("    4  "), "4 paragraph: p: attributes dir");
+    assert!(text.contains("notes/a.md :: html/strict-off") && text.contains("3 more"));
+}
+
+#[test]
+fn one_case_can_be_shown_in_full() {
+    let vaults = Repository::new(&["a"]).load();
+    let fake = Fake(|_: &Document| Some("<p>b</p>".to_string()));
+    let text = report::diff(&vaults, &fake, "notes/a.md :: html/strict-on").unwrap();
+    assert!(
+        text.contains("-<p dir=\"auto\">\n") && text.contains("+  \"b\"\n"),
+        "{text}"
+    );
+    assert!(
+        report::diff(&vaults, &fake, "notes/a.md :: metadata/tags")
+            .unwrap()
+            .contains("no difference")
+    );
+    assert!(report::diff(&vaults, &fake, "notes/z.md :: html/strict-on").is_err());
+}
+
+#[test]
+fn a_missing_capture_of_a_whole_vault_is_an_error() {
+    let repository = Repository::new(&["a"]);
+    repository.write(
+        "test-fixtures/obsidian-parity/vaults.txt",
+        "vaults/notes\nvaults/other\n",
+    );
+    assert!(corpus::load(repository.0.path()).is_err());
+    assert!(corpus::load(Path::new("/nonexistent")).is_err());
+}
+
+fn cases(results: &Results, wanted: fn(&Outcome) -> bool) -> Vec<&str> {
+    let cases = results.cases.iter().filter(|case| wanted(&case.outcome));
+    cases.map(|case| case.id.as_str()).collect()
+}
+
+/// Has the right tags, and whatever else it is given.
+struct Extra(Fields);
+
+impl Candidate for Extra {
+    fn name(&self) -> &'static str {
+        "extra"
+    }
+
+    fn open<'a>(&'a self, _: &'a Vault) -> Box<dyn Renderer + 'a> {
+        Box::new(ExtraOpen(self))
+    }
+}
+
+struct ExtraOpen<'a>(&'a Extra);
+
+impl Renderer for ExtraOpen<'_> {
+    fn html(&self, _: &Document, _: bool) -> anyhow::Result<String> {
+        Ok(PAGE.into())
+    }
+
+    fn metadata(&self, _: &Document) -> anyhow::Result<Fields> {
+        Ok(self.0.0.clone())
+    }
+}
+
+#[test]
+fn a_candidate_cannot_change_what_it_is_scored_on() {
+    let vaults = Repository::new(&["a", "b"]).load();
+    let results = |fields: Fields| report::run(&vaults, &Extra(fields));
+    let tags = || Some(json::parse(r##"[{"tag": "#x"}]"##).unwrap());
+    let plain = results([("tags".to_string(), tags())].into());
+    // Fields that Obsidian never uses, and that have nothing in them, earn nothing.
+    let mut many: Fields = (0..50).map(|n| (format!("made up {n}"), None)).collect();
+    many.insert("tags".into(), tags());
+    many.insert("resolvedLinks".into(), Some(json::parse("{}").unwrap()));
+    let many = results(many);
+    let ids = |results: &Results| {
+        results
+            .cases
+            .iter()
+            .map(|case| case.id.clone())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(ids(&plain), ids(&many));
+    let same_cells = |results: &Results| report::print(std::slice::from_ref(results), 0);
+    assert_eq!(same_cells(&plain), same_cells(&many));
+    // One that fails at everything has the same cases, too.
+    let nothing = run(&vaults, |_| panic!("boom"));
+    assert_eq!(ids(&plain), ids(&nothing));
+}
+
+#[test]
+fn what_obsidian_does_not_have_fails_but_is_not_in_the_total() {
+    let vaults = Repository::new(&["a"]).load();
+    let results = report::run(
+        &vaults,
+        &Extra(
+            [
+                ("made up".to_string(), Some(json::parse("[1]").unwrap())),
+                (
+                    "unresolvedLinks".to_string(),
+                    Some(json::parse(r#"{"z": 1}"#).unwrap()),
+                ),
+            ]
+            .into(),
+        ),
+    );
+    assert_eq!(
+        cases(&results, |outcome| matches!(outcome, Outcome::Extra(_))),
+        [
+            "notes/a.md :: metadata/made up",
+            "notes/a.md :: metadata/unresolvedLinks"
+        ]
+    );
+    assert_eq!(
+        cases(&results, |outcome| matches!(outcome, Outcome::Fail(_))),
+        ["notes/a.md :: metadata/tags"]
+    );
+    assert_eq!(failing(&results).len(), 3);
+    let text = report::print(&[results], 1);
+    assert!(text.contains("made up: made up: not in Obsidian"), "{text}");
+    let line = text.lines().find(|line| line.starts_with("all failures"));
+    assert_eq!(line.unwrap().split_whitespace().last(), Some("3"));
+    let line = text
+        .lines()
+        .find(|line| line.starts_with("metadata/made up"))
+        .unwrap();
+    assert!(line.contains("0/0") && line.contains("1 extra"), "{line}");
+}
+
+#[test]
+fn a_page_that_is_empty_on_both_sides_is_not_a_match() {
+    let repository = Repository::new(&["a", "b"]);
+    repository.capture("html/strict-off/a.html", "");
+    repository.capture("html/strict-off/b.html", "");
+    let results = run(&repository.load(), |document| {
+        (document.path == "a.md").then(String::new)
+    });
+    assert_eq!(results.cases[0].outcome, Outcome::Empty);
+    let b = results
+        .cases
+        .iter()
+        .find(|case| case.id == "notes/b.md :: html/strict-off")
+        .unwrap();
+    assert!(matches!(b.outcome, Outcome::Extra(_)));
+}
+
+#[test]
+fn a_page_nested_too_deep_fails_alone() {
+    let vaults = Repository::new(&["a", "b"]).load();
+    let results = run(&vaults, |document| {
+        (document.path == "a.md").then(|| "<i>".repeat(100_000))
+    });
+    assert_eq!(failing(&results).len(), 2);
+    let Outcome::Fail(found) = &results.cases[0].outcome else {
+        panic!()
+    };
+    assert!(found.candidate.contains("nested"), "{}", found.candidate);
+}
+
+#[test]
+fn diagram_sources_come_from_the_capture() {
+    let drawn = r#"<div class="mermaid node-insert-event"><svg></svg></div>"#;
+    let outcome = |mermaid: &str| {
+        let repository = Repository::new(&["a"]);
+        repository.capture("html/strict-off/a.html", drawn);
+        let record = "test-fixtures/obsidian-parity/captures/notes/capture.json";
+        let text = fs::read_to_string(repository.0.path().join(record)).unwrap();
+        repository.write(
+            record,
+            text.replacen(
+                r#""empty": false"#,
+                &format!(r#""empty": false{mermaid}"#),
+                1,
+            ),
+        );
+        let plain = r#"<div class="mermaid node-insert-event">a</div>"#;
+        run(&repository.load(), |_| Some(plain.into()))
+            .cases
+            .remove(0)
+            .outcome
+    };
+    assert_eq!(outcome(r#", "mermaid": ["a"]"#), Outcome::Pass);
+    assert!(
+        matches!(outcome(r#", "mermaid": ["b"]"#), Outcome::Fail(found) if found.group == "div > #text: text")
+    );
+    for unusable in ["", r#", "mermaid": []"#, r#", "mermaid": ["a", "b"]"#] {
+        assert!(
+            matches!(outcome(unusable), Outcome::Fail(found) if found.group == "unusable"),
+            "{unusable}"
+        );
+    }
+}
+
+#[test]
+fn a_capture_edited_by_hand_is_noticed() {
+    type Edit = fn(&Repository);
+    let edits: [(&str, Edit); 4] = [
+        ("html/strict-on/a.html: not", |r| {
+            r.capture("html/strict-on/a.html", "<p>a</p>")
+        }),
+        ("metadata/a.json: not", |r| {
+            r.capture("metadata/a.json", "{}")
+        }),
+        ("html/new.html: not", |r| r.capture("html/new.html", "")),
+        ("metadata/a.json: gone", |r| {
+            fs::remove_file(
+                r.0.path()
+                    .join("test-fixtures/obsidian-parity/captures/notes/metadata/a.json"),
+            )
+            .unwrap();
+        }),
+    ];
+    for (expected, edit) in edits {
+        let repository = Repository::new(&["a"]);
+        edit(&repository);
+        let drift = &repository.load()[0].drift;
+        assert!(
+            drift.len() == 1 && drift[0].starts_with(expected),
+            "{expected}: {drift:?}"
+        );
+    }
+}
+
+#[test]
+fn a_capture_without_hashes_is_out_of_date() {
+    let repository = Repository::new(&["a"]);
+    let record = "test-fixtures/obsidian-parity/captures/notes/capture.json";
+    let text = fs::read_to_string(repository.0.path().join(record)).unwrap();
+    repository.write(record, text.replace(r#""files""#, r#""other""#));
+    assert!(
+        repository.load()[0]
+            .drift
+            .iter()
+            .any(|line| line.contains("hashes"))
+    );
+}
