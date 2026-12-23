@@ -64,6 +64,9 @@ jobs:
     # value here is the tests actually running.
     env:
       RUSTFLAGS: ""
+      # tauri-build insists on the bundled `notesmith` sidecar, which these tests
+      # do not use. Drop it here rather than build the whole CLI first.
+      TAURI_CONFIG: '{"bundle":{"externalBin":[]}}'
     steps:
       - uses: actions/checkout@v4
 
@@ -141,7 +144,9 @@ jobs:
 
   e2e:
     name: Playwright e2e
-    runs-on: ubuntu-latest
+    # The pinned Playwright cannot install Chromium on Ubuntu 26.04, which
+    # ubuntu-latest now is. Upgrade Playwright before moving this forward.
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
 

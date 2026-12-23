@@ -3098,6 +3098,14 @@ async fn close_vault_window(app: tauri::AppHandle, vault: String) -> Result<(), 
     Ok(())
 }
 
+/// Show the native folder picker and block until the user chooses or cancels.
+/// Which thread may call this depends on the platform; see [`pick_vault_folder`].
+fn show_folder_dialog() -> Option<std::path::PathBuf> {
+    rfd::FileDialog::new()
+        .set_title("Choose a folder to open as a vault")
+        .pick_folder()
+}
+
 /// Open a native folder picker and return the absolute path the user selected.
 ///
 /// Returns `Ok(None)` when the user cancels the dialog. The path is validated
@@ -3109,21 +3117,31 @@ async fn close_vault_window(app: tauri::AppHandle, vault: String) -> Result<(), 
 /// dispatch to the main thread via `AppHandle::run_on_main_thread` and run
 /// the (synchronous) `pick_folder()` there, then return the result through a
 /// oneshot channel.
+///
+/// On Linux it is the other way round. rfd's GTK backend hands the dialog to
+/// the main loop and blocks the caller until it closes, so calling it from the
+/// main thread would freeze the app. We call it from a worker thread instead.
 #[tauri::command]
 async fn pick_vault_folder(app: tauri::AppHandle) -> Result<Option<String>, String> {
-    let (tx, rx) = tokio::sync::oneshot::channel::<Option<std::path::PathBuf>>();
-    app.run_on_main_thread(move || {
-        let picked = rfd::FileDialog::new()
-            .set_title("Choose a folder to open as a vault")
-            .pick_folder();
-        // Receiver may have been dropped if the command was cancelled; ignore.
-        let _ = tx.send(picked);
-    })
-    .map_err(|error| format!("Failed to dispatch folder picker to main thread: {error}"))?;
+    #[cfg(target_os = "linux")]
+    let picked = {
+        let _ = app; // only needed to reach the main thread
+        tauri::async_runtime::spawn_blocking(show_folder_dialog)
+            .await
+            .map_err(|error| format!("Folder picker failed: {error}"))?
+    };
 
-    let picked = rx
-        .await
-        .map_err(|error| format!("Folder picker dropped before returning: {error}"))?;
+    #[cfg(not(target_os = "linux"))]
+    let picked = {
+        let (tx, rx) = tokio::sync::oneshot::channel::<Option<std::path::PathBuf>>();
+        app.run_on_main_thread(move || {
+            // Receiver may have been dropped if the command was cancelled; ignore.
+            let _ = tx.send(show_folder_dialog());
+        })
+        .map_err(|error| format!("Failed to dispatch folder picker to main thread: {error}"))?;
+        rx.await
+            .map_err(|error| format!("Folder picker dropped before returning: {error}"))?
+    };
 
     let Some(path) = picked else {
         return Ok(None);

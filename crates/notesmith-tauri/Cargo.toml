@@ -32,6 +32,10 @@ tempfile = "3"
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
 
+# rfd does not build on Linux without a dialog backend. Tauri already links GTK 3 there.
+[target.'cfg(target_os = "linux")'.dependencies]
+rfd = { version = "0.15", default-features = false, features = ["gtk3"] }
+
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
 
