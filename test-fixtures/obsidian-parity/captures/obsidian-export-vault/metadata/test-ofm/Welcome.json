@@ -3,12 +3,12 @@
   "links": [
    {
     "position": {
-     "start": {"line": 2, "col": 26, "offset": 53},
-     "end": {"line": 2, "col": 43, "offset": 70}
+     "start": {"line": 2, "col": 17, "offset": 74},
+     "end": {"line": 2, "col": 45, "offset": 102}
     },
-    "link": "create a link",
-    "original": "[[create a link]]",
-    "displayText": "create a link"
+    "link": "a note that nobody wrote",
+    "original": "[[a note that nobody wrote]]",
+    "displayText": "a note that nobody wrote"
    }
   ],
   "sections": [
@@ -16,26 +16,26 @@
     "type": "paragraph",
     "position": {
      "start": {"line": 0, "col": 0, "offset": 0},
-     "end": {"line": 0, "col": 25, "offset": 25}
+     "end": {"line": 0, "col": 55, "offset": 55}
     }
    },
    {
     "type": "paragraph",
     "position": {
-     "start": {"line": 2, "col": 0, "offset": 27},
-     "end": {"line": 2, "col": 110, "offset": 137}
+     "start": {"line": 2, "col": 0, "offset": 57},
+     "end": {"line": 2, "col": 102, "offset": 159}
     }
    },
    {
     "type": "paragraph",
     "position": {
-     "start": {"line": 4, "col": 0, "offset": 139},
-     "end": {"line": 4, "col": 64, "offset": 203}
+     "start": {"line": 4, "col": 0, "offset": 161},
+     "end": {"line": 4, "col": 67, "offset": 228}
     }
    }
   ],
   "v": 2
  },
  "resolvedLinks": {},
- "unresolvedLinks": {"create a link": 1}
+ "unresolvedLinks": {"a note that nobody wrote": 1}
 }

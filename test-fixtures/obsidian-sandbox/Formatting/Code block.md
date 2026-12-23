@@ -1,24 +1,24 @@
-Syntax highlight is supported with the language specified after the first set of backticks. We use prismjs for syntax highlighting, a list of supported languages can be found [at their site](https://prismjs.com/#supported-languages)
+Name the language behind the opening fence, and the code gets colours. The [list of names](https://example.com/languages#short-names) is long.
 
 <pre><code>```js
-function fancyAlert(arg) {
-  if(arg) {
-    $.facebox({div:'#foo'})
+function strokesPerMinute(times) {
+  if (times.length < 2) {
+    return $.log({count:'#none'})
   }
 }
 ```</code></pre>
 
 ```js
-function fancyAlert(arg) {
-  if(arg) {
-    $.facebox({div:'#foo'})
+function strokesPerMinute(times) {
+  if (times.length < 2) {
+    return $.log({count:'#none'})
   }
 }
 ```
     
 	
 ```md
-    Text indented with a tab is formatted like this, and will also look like a code block in preview. 
+    Four spaces or a tab at the start of a line make a code block without a fence. 
 ```
 
-    Text indented with a tab is formatted like this, and will also look like a code block in preview. 
+    Four spaces or a tab at the start of a line make a code block without a fence. 

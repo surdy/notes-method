@@ -3,21 +3,21 @@
   "links": [
    {
     "position": {
-     "start": {"line": 36, "col": 0, "offset": 1144},
-     "end": {"line": 36, "col": 33, "offset": 1177}
+     "start": {"line": 38, "col": 0, "offset": 782},
+     "end": {"line": 38, "col": 34, "offset": 816}
     },
     "link": "Format your notes",
-    "original": "[[Format your notes\\|Formatting]]",
-    "displayText": "Formatting"
+    "original": "[[Format your notes\\|All formats]]",
+    "displayText": "All formats"
    },
    {
     "position": {
-     "start": {"line": 36, "col": 37, "offset": 1181},
-     "end": {"line": 36, "col": 58, "offset": 1202}
+     "start": {"line": 38, "col": 38, "offset": 820},
+     "end": {"line": 38, "col": 56, "offset": 838}
     },
     "link": "Callout",
-    "original": "[[Callout\\|Callouts]]",
-    "displayText": "Callouts"
+    "original": "[[Callout\\|Boxes]]",
+    "displayText": "Boxes"
    }
   ],
   "sections": [
@@ -25,63 +25,63 @@
     "type": "paragraph",
     "position": {
      "start": {"line": 0, "col": 0, "offset": 0},
-     "end": {"line": 0, "col": 156, "offset": 156}
+     "end": {"line": 0, "col": 133, "offset": 133}
     }
    },
    {
     "type": "code",
     "position": {
-     "start": {"line": 2, "col": 0, "offset": 158},
-     "end": {"line": 7, "col": 3, "offset": 325}
+     "start": {"line": 2, "col": 0, "offset": 135},
+     "end": {"line": 7, "col": 3, "offset": 248}
     }
    },
    {
     "type": "table",
     "position": {
-     "start": {"line": 9, "col": 0, "offset": 327},
-     "end": {"line": 12, "col": 58, "offset": 484}
+     "start": {"line": 9, "col": 0, "offset": 250},
+     "end": {"line": 12, "col": 39, "offset": 353}
     }
    },
    {
     "type": "thematicBreak",
     "position": {
-     "start": {"line": 14, "col": 0, "offset": 486},
-     "end": {"line": 14, "col": 3, "offset": 489}
+     "start": {"line": 14, "col": 0, "offset": 355},
+     "end": {"line": 14, "col": 3, "offset": 358}
     }
    },
    {
     "type": "code",
     "position": {
-     "start": {"line": 16, "col": 0, "offset": 491},
-     "end": {"line": 20, "col": 3, "offset": 651}
+     "start": {"line": 16, "col": 0, "offset": 360},
+     "end": {"line": 21, "col": 3, "offset": 464}
     }
    },
    {
     "type": "table",
     "position": {
-     "start": {"line": 22, "col": 0, "offset": 653},
-     "end": {"line": 24, "col": 44, "offset": 803}
+     "start": {"line": 23, "col": 0, "offset": 466},
+     "end": {"line": 26, "col": 12, "offset": 560}
     }
    },
    {
     "type": "paragraph",
     "position": {
-     "start": {"line": 26, "col": 0, "offset": 805},
-     "end": {"line": 26, "col": 152, "offset": 957}
+     "start": {"line": 28, "col": 0, "offset": 562},
+     "end": {"line": 28, "col": 67, "offset": 629}
     }
    },
    {
     "type": "code",
     "position": {
-     "start": {"line": 28, "col": 0, "offset": 959},
-     "end": {"line": 32, "col": 3, "offset": 1085}
+     "start": {"line": 30, "col": 0, "offset": 631},
+     "end": {"line": 34, "col": 3, "offset": 739}
     }
    },
    {
     "type": "table",
     "position": {
-     "start": {"line": 34, "col": 0, "offset": 1087},
-     "end": {"line": 36, "col": 58, "offset": 1202}
+     "start": {"line": 36, "col": 0, "offset": 741},
+     "end": {"line": 38, "col": 56, "offset": 838}
     }
    }
   ],

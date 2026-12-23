@@ -1,72 +1,69 @@
-As of v0.14.0, Obsidian supports callout blocks, sometimes called "admonitions". Callout blocks are written as a blockquote, inspired by the "alert" syntax from Microsoft Docs.
+The club log uses callouts for whatever nobody may miss. A callout is a quote whose first line names its type.
 
-Callouts are also supported natively on Obsidian Publish.
+A type can be written in any case.
 
 > [!NOTE]
-> For compatibility reasons, if you're also using the Admonitions plugin, you should update it to at least v8.0.0 to avoid problems with the new callout system.
+> The slipway is closed from November to March, except for the *rescue boat*.
 
-Use the following syntax to denote a callout block: `> [!INFO]`.
+A line such as `> [!INFO]` starts one:
 
 ```markdown
 > [!INFO]
-> Here's a callout block.
-> It supports **markdown** and [[Internal link|wikilinks]].
+> The key hangs behind the clock.
+> Take **both** rings, and sign the [[Internal link|key book]].
 ```
 
-It will show up like this:
 > [!INFO]
-> Here's a callout block.
-> It supports **markdown** and [[Internal link|wikilinks]].
+> The key hangs behind the clock.
+> Take **both** rings, and sign the [[Internal link|key book]].
 
-### Types
+### All types
 
-By default, there are 12 distinct callout types, each with several aliases. Each type comes with a different background color and icon.
+An unknown type looks like a note, but see [[#Own types|below]]. These names are built in, and those on one line look the same:
 
-To use these default styles, replace `INFO` in the examples with any of these types. Any unrecognized type will default to the "note" type, unless they are [[#Customizations|customized]]. The type identifier is case insensitive.
-
-- note
-- abstract, summary, tldr
-- info, todo
-- tip, hint, important
-- success, check, done
-- question, help, faq
-- warning, caution, attention
-- failure, fail, missing
-- danger, error
 - bug
+- danger, error
 - example
+- failure, missing, fail
+- info, todo
+- note
+- question, faq, help
 - quote, cite
+- success, done, check
+- summary, abstract, tldr
+- tip, important, hint
+- warning, attention, caution
 
-### Title and body
+### Only a title
 
-You can define the title of the callout block, and you can also have a callout without body content.
-
-```markdown
-> [!TIP] Callouts can have custom titles, which also supports **markdown**!
-```
-
-### Folding
-
-Additionally, you can create a folding callout by adding `+` (default expanded) or `-` (default collapsed) after the block.
+Text after the type is the title. Nothing has to follow it.
 
 ```markdown
-> [!FAQ]- Are callouts foldable?
-> Yes! In a foldable callout, the contents are hidden until it is expanded.
+> [!TIP] Oil the rowlocks **before** the regatta
 ```
 
-Will show up as:
+> [!TIP] Oil the rowlocks **before** the regatta
 
-> [!FAQ]- Are callouts foldable?
-> Yes! In a foldable callout, the contents are hidden until it is expanded.
+### Open and closed
 
-### Customizations
+A `+` after the brackets makes a callout that is open and can be closed. With `-` it starts closed.
 
-Snippets and plugins can define custom callouts too, or overwrite the default options. Callout types and icons are defined in CSS, where the color is an `r, g, b` tuple and the icon is the icon ID from any internally supported icon (like `lucide-info`). Alternatively, you can specify an SVG icon as a string.
+```markdown
+> [!FAQ]- Who may steer?
+> Anyone who has passed the river test. Ask at the desk for a date.
+```
+
+> [!FAQ]- Who may steer?
+> Anyone who has passed the river test. Ask at the desk for a date.
+
+### Own types
+
+A stylesheet can add types. The colour is three numbers, `r, g, b`, and the icon is a name or a drawing.
 
 ```CSS
-.callout[data-callout="my-callout-type"] {
-    --callout-color: 0, 0, 0;
-    --callout-icon: icon-id;
-    --callout-icon: '<svg>...custom svg...</svg>';
+.callout[data-callout="high-water"] {
+    --callout-color: 20, 90, 160;
+    --callout-icon: waves;
+    --callout-icon: '<svg><circle r="4"/></svg>';
 }
 ```

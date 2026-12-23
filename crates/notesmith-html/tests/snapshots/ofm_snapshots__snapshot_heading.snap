@@ -2,16 +2,16 @@
 source: crates/notesmith-html/tests/ofm_snapshots.rs
 expression: html
 ---
-<pre><code class="language-md"># This is a heading 1
-## This is a heading 2
-### This is a heading 3 
-#### This is a heading 4
-##### This is a heading 5
-###### This is a heading 6
+<pre><code class="language-md"># Season
+## Spring
+### March 
+#### First week
+##### Monday
+###### Before breakfast
 </code></pre>
-<h1>This is a heading 1</h1>
-<h2>This is a heading 2</h2>
-<h3>This is a heading 3</h3>
-<h4>This is a heading 4</h4>
-<h5>This is a heading 5</h5>
-<h6>This is a heading 6</h6>
+<h1>Season</h1>
+<h2>Spring</h2>
+<h3>March</h3>
+<h4>First week</h4>
+<h5>Monday</h5>
+<h6>Before breakfast</h6>

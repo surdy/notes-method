@@ -1,21 +1,21 @@
 ```md
-*This text will be italic*
-_This will also be italic_
+*The bow seat is wet*
+_and so is the stern_
 ```
 
-*This text will be italic*
-_This will also be italic_
+*The bow seat is wet*
+_and so is the stern_
 
 ```md
-**This text will be bold**
-__This will also be bold__
+**Mind the weir**
+__and the ferry__
 ```
 
-**This text will be bold**
-__This will also be bold__
+**Mind the weir**
+__and the ferry__
 
 ```md
-_You **can** combine them_
+_Row **hard** past the bridge_
 ```
 
-_You **can** combine them_
+_Row **hard** past the bridge_

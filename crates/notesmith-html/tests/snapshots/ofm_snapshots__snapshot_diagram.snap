@@ -2,41 +2,41 @@
 source: crates/notesmith-html/tests/ofm_snapshots.rs
 expression: html
 ---
-<p>Obsidian uses <a href="https://mermaid-js.github.io/">Mermaid</a> to render diagrams and charts. Mermaid also provides <a href="https://mermaid-js.github.io/mermaid-live-editor">a helpful live editor</a>.</p>
+<p>A <code>mermaid</code> block becomes a drawing. Its <a href="https://example.com/mermaid/">manual</a> has all kinds of diagrams, and <a href="https://example.com/mermaid-editor">this page</a> lets you try them.</p>
 <pre><code>```mermaid
 sequenceDiagram
-    Alice->>+John: Hello John, how are you?
-    Alice->>+John: John, can you hear me?
-    John-->>-Alice: Hi Alice, I can hear you!
-    John-->>-Alice: I feel great!
+    Cox->>+Bow: Ready at the front?
+    Cox->>+Bow: Anything in the way?
+    Bow-->>-Cox: One swan, moving off
+    Bow-->>-Cox: All clear!
 ```</code></pre>
 <pre><code class="language-mermaid">sequenceDiagram
-    Alice-&gt;&gt;+John: Hello John, how are you?
-    Alice-&gt;&gt;+John: John, can you hear me?
-    John--&gt;&gt;-Alice: Hi Alice, I can hear you!
-    John--&gt;&gt;-Alice: I feel great!
+    Cox-&gt;&gt;+Bow: Ready at the front?
+    Cox-&gt;&gt;+Bow: Anything in the way?
+    Bow--&gt;&gt;-Cox: One swan, moving off
+    Bow--&gt;&gt;-Cox: All clear!
 </code></pre>
-<p>Obsidian supports linking to notes in Mermaid:</p>
+<p>The boxes of a flow chart can be links to notes:</p>
 <pre><code>```mermaid
 graph TD
 
-Biology --> Chemistry
+Slipway --> River
 
-class Biology,Chemistry internal-link;
+class Slipway,River internal-link;
 ```</code></pre>
-<p>An easier way to do it is the following: ^376b9d</p>
+<p>The name of a note can be long, and then its box gets a short one of its own: ^b0a7e5</p>
 <pre><code>```mermaid
 graph TD
 
-A[Biology]
-B[Chemistry]
+ramp[Rules for the slipway in winter]
+water[River]
 
-A --> B
+ramp --> water
 
-class A,B,C,D,E,F,G,H,I,J,K,L,M,N,O,P,Q,R,S,T,U,V,W,X,Y,Z internal-link;
+class ramp,water internal-link;
 ```</code></pre>
-<p>This way, all the note names (at least until <code>Z[note name]</code>) are all automatically assigned the class <code>internal-link</code> when you use this snippet.</p>
-<p>If you use special characters in your note names, you need to put the note name in double quotes.<br />
-<code>&quot;⨳ special character&quot;</code><br />
-It looks like this if you follow the <a class="wikilink" data-target="Format your notes#^376b9d">second option</a>:<br />
-<code>A[&quot;⨳ special character&quot;]</code></p>
+<p>Only what is in the brackets is drawn. The short names are for the arrows and for the last line.</p>
+<p>Put quotes around a name with unusual characters, such as<br />
+<code>&quot;⚓ mooring&quot;</code><br />
+Together with the <a class="wikilink" data-target="Format your notes#^b0a7e5">short names</a> this gives<br />
+<code>pier[&quot;⚓ mooring&quot;]</code></p>

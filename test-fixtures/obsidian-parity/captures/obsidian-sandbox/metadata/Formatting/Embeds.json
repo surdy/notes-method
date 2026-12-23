@@ -3,8 +3,8 @@
   "links": [
    {
     "position": {
-     "start": {"line": 0, "col": 36, "offset": 36},
-     "end": {"line": 0, "col": 46, "offset": 46}
+     "start": {"line": 0, "col": 75, "offset": 75},
+     "end": {"line": 0, "col": 85, "offset": 85}
     },
     "link": "Embeds",
     "original": "[[Embeds]]",
@@ -14,12 +14,12 @@
   "embeds": [
    {
     "position": {
-     "start": {"line": 6, "col": 0, "offset": 133},
-     "end": {"line": 6, "col": 42, "offset": 175}
+     "start": {"line": 6, "col": 0, "offset": 162},
+     "end": {"line": 6, "col": 16, "offset": 178}
     },
-    "link": "Plugins make Obsidian special for you",
-    "original": "![[Plugins make Obsidian special for you]]",
-    "displayText": "Plugins make Obsidian special for you"
+    "link": "River gauge",
+    "original": "![[River gauge]]",
+    "displayText": "River gauge"
    }
   ],
   "sections": [
@@ -27,26 +27,26 @@
     "type": "paragraph",
     "position": {
      "start": {"line": 0, "col": 0, "offset": 0},
-     "end": {"line": 0, "col": 76, "offset": 76}
+     "end": {"line": 0, "col": 131, "offset": 131}
     }
    },
    {
     "type": "code",
     "position": {
-     "start": {"line": 2, "col": 0, "offset": 78},
-     "end": {"line": 4, "col": 3, "offset": 131}
+     "start": {"line": 2, "col": 0, "offset": 133},
+     "end": {"line": 4, "col": 3, "offset": 160}
     }
    },
    {
     "type": "paragraph",
     "position": {
-     "start": {"line": 6, "col": 0, "offset": 133},
-     "end": {"line": 6, "col": 42, "offset": 175}
+     "start": {"line": 6, "col": 0, "offset": 162},
+     "end": {"line": 6, "col": 16, "offset": 178}
     }
    }
   ],
   "v": 2
  },
- "resolvedLinks": {"Formatting/Embeds.md": 1, "Plugins make Obsidian special for you.md": 1},
+ "resolvedLinks": {"Formatting/Embeds.md": 1, "River/River gauge.md": 1},
  "unresolvedLinks": {}
 }

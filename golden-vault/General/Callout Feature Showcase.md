@@ -97,8 +97,8 @@ These should render with their canonical type styling while preserving the origi
 
 ## Nested callouts
 
-> [!question] Can callouts be nested?
-> > [!todo] Yes, they can.
+> [!question] Where does the inner box end?
+> > [!todo] With its last marker
 > > Nested callouts render inside the parent callout body.
-> > > [!example] Multiple layers
+> > > [!example] Three markers deep
 > > > Notesmith converts the innermost callout first, then works outward.

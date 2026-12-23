@@ -2,6 +2,6 @@
 source: crates/notesmith-html/tests/ofm_snapshots.rs
 expression: html
 ---
-<pre><code class="language-md">Any word wrapped with two tildes (like ~~this~~) will appear crossed out.
+<pre><code class="language-md">Practice is on ~~Tuesday~~ Thursday.
 </code></pre>
-<p>Any word wrapped with two tildes (like <del>this</del>) will appear crossed out.</p>
+<p>Practice is on <del>Tuesday</del> Thursday.</p>

@@ -2,11 +2,11 @@
 source: crates/notesmith-html/tests/ofm_snapshots.rs
 expression: html
 ---
-<pre><code class="language-md">![Obsidian](https://obsidian.md/images/banner.png)
+<pre><code class="language-md">![Boathouse](https://example.com/pictures/boathouse.png)
 </code></pre>
-<p><img src="https://obsidian.md/images/banner.png" alt="Obsidian" /></p>
-<h4>Resizing images</h4>
-<p>Example of this above image resized to 200 pixels wide:</p>
-<pre><code class="language-md">![Obsidian|200](https://obsidian.md/images/banner.png)
+<p><img src="https://example.com/pictures/boathouse.png" alt="Boathouse" /></p>
+<h4>Smaller</h4>
+<p>A number after a bar sets the width in pixels:</p>
+<pre><code class="language-md">![Boathouse|200](https://example.com/pictures/boathouse.png)
 </code></pre>
-<p><img src="https://obsidian.md/images/banner.png" alt="Obsidian|200" /></p>
+<p><img src="https://example.com/pictures/boathouse.png" alt="Boathouse|200" /></p>

@@ -1,31 +1,31 @@
 ```md
-Here's a simple footnote,[^1] and here's a longer one.[^bignote]
+The cup went to the juniors,[^1] who had borrowed a boat.[^boat]
 
-[^1]: meaningful!
+[^1]: for the third time!
 
-[^bignote]: Here's one with multiple paragraphs and code.
+[^boat]: It is older than all of them together.
 
-    Indent paragraphs to include them in the footnote.
+    The hull was built by the grandfather of the current boatman.
 
-    `{ my code }`
+    `{ length: 8.2 }`
 
-    Add as many paragraphs as you like.
+    It leaks, but only on the left.
 ```
 
-Here's a simple footnote,[^1] and here's a longer one.[^bignote]
+The cup went to the juniors,[^1] who had borrowed a boat.[^boat]
 
-[^1]: meaningful!
+[^1]: for the third time!
 
-[^bignote]: Here's one with multiple paragraphs and code.
+[^boat]: It is older than all of them together.
 
-    Indent paragraphs to include them in the footnote.
+    The hull was built by the grandfather of the current boatman.
 
-    `{ my code }`
+    `{ length: 8.2 }`
 
-    Add as many paragraphs as you like.
+    It leaks, but only on the left.
 	
 ```md
-You can also use inline footnotes. ^[notice that the carat goes outside of the brackets on this one.]
+Short remarks fit into the sentence. ^[As here, with the brackets behind the caret.]
 ```
 
-You can also use inline footnotes. ^[notice that the carat goes outside of the brackets on this one.]
+Short remarks fit into the sentence. ^[As here, with the brackets behind the caret.]

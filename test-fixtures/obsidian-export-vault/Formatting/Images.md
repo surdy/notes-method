@@ -1,15 +1,15 @@
 ```md
-![Obsidian](https://obsidian.md/images/banner.png)
+![Boathouse](https://example.com/pictures/boathouse.png)
 ```
 
-![Obsidian](https://obsidian.md/images/banner.png)
+![Boathouse](https://example.com/pictures/boathouse.png)
 
-#### Resizing images
+#### Smaller
 
-Example of this above image resized to 200 pixels wide:
+A number after a bar sets the width in pixels:
 
 ```md
-![Obsidian|200](https://obsidian.md/images/banner.png)
+![Boathouse|200](https://example.com/pictures/boathouse.png)
 ```
 
-![Obsidian|200](https://obsidian.md/images/banner.png)
+![Boathouse|200](https://example.com/pictures/boathouse.png)

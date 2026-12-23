@@ -2,33 +2,33 @@
 source: crates/notesmith-html/tests/ofm_snapshots.rs
 expression: html
 ---
-<pre><code class="language-md">- Item 1
-- Item 2
-  - Item 2a
-  - Item 2b
+<pre><code class="language-md">- Oars
+- Seats
+  - Sliding
+  - Fixed
 
-1. Item 1
-1. Item 2
-1. Item 3
-   1. Item 3a
-   1. Item 3b
+1. Carry the boat
+1. Lower it
+1. Get in
+   1. Stroke side first
+   1. Bow side second
 </code></pre>
 <ul>
-<li>Item 1</li>
-<li>Item 2
+<li>Oars</li>
+<li>Seats
 <ul>
-<li>Item 2a</li>
-<li>Item 2b</li>
+<li>Sliding</li>
+<li>Fixed</li>
 </ul>
 </li>
 </ul>
 <ol>
-<li>Item 1</li>
-<li>Item 2</li>
-<li>Item 3
+<li>Carry the boat</li>
+<li>Lower it</li>
+<li>Get in
 <ol>
-<li>Item 3a</li>
-<li>Item 3b</li>
+<li>Stroke side first</li>
+<li>Bow side second</li>
 </ol>
 </li>
 </ol>

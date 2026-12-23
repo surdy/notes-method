@@ -3,54 +3,54 @@
   "links": [
    {
     "position": {
-     "start": {"line": 18, "col": 31, "offset": 682},
-     "end": {"line": 18, "col": 58, "offset": 709}
+     "start": {"line": 17, "col": 36, "offset": 482},
+     "end": {"line": 17, "col": 62, "offset": 508}
     },
     "link": "Internal link",
-    "original": "[[Internal link|wikilinks]]",
-    "displayText": "wikilinks"
+    "original": "[[Internal link|key book]]",
+    "displayText": "key book"
    },
    {
     "position": {
-     "start": {"line": 24, "col": 156, "offset": 1016},
-     "end": {"line": 24, "col": 186, "offset": 1046}
+     "start": {"line": 21, "col": 43, "offset": 569},
+     "end": {"line": 21, "col": 63, "offset": 589}
     },
-    "link": "#Customizations",
-    "original": "[[#Customizations|customized]]",
-    "displayText": "customized"
+    "link": "#Own types",
+    "original": "[[#Own types|below]]",
+    "displayText": "below"
    }
   ],
   "headings": [
    {
     "position": {
-     "start": {"line": 20, "col": 0, "offset": 712},
-     "end": {"line": 20, "col": 9, "offset": 721}
+     "start": {"line": 19, "col": 0, "offset": 511},
+     "end": {"line": 19, "col": 13, "offset": 524}
     },
-    "heading": "Types",
+    "heading": "All types",
     "level": 3
    },
    {
     "position": {
-     "start": {"line": 39, "col": 0, "offset": 1306},
-     "end": {"line": 39, "col": 18, "offset": 1324}
+     "start": {"line": 36, "col": 0, "offset": 871},
+     "end": {"line": 36, "col": 16, "offset": 887}
     },
-    "heading": "Title and body",
+    "heading": "Only a title",
     "level": 3
    },
    {
     "position": {
-     "start": {"line": 47, "col": 0, "offset": 1521},
-     "end": {"line": 47, "col": 11, "offset": 1532}
+     "start": {"line": 46, "col": 0, "offset": 1066},
+     "end": {"line": 46, "col": 19, "offset": 1085}
     },
-    "heading": "Folding",
+    "heading": "Open and closed",
     "level": 3
    },
    {
     "position": {
-     "start": {"line": 61, "col": 0, "offset": 1913},
-     "end": {"line": 61, "col": 18, "offset": 1931}
+     "start": {"line": 58, "col": 0, "offset": 1392},
+     "end": {"line": 58, "col": 13, "offset": 1405}
     },
-    "heading": "Customizations",
+    "heading": "Own types",
     "level": 3
    }
   ],
@@ -59,241 +59,227 @@
     "type": "paragraph",
     "position": {
      "start": {"line": 0, "col": 0, "offset": 0},
-     "end": {"line": 0, "col": 176, "offset": 176}
+     "end": {"line": 0, "col": 110, "offset": 110}
     }
    },
    {
     "type": "paragraph",
     "position": {
-     "start": {"line": 2, "col": 0, "offset": 178},
-     "end": {"line": 2, "col": 57, "offset": 235}
+     "start": {"line": 2, "col": 0, "offset": 112},
+     "end": {"line": 2, "col": 34, "offset": 146}
     }
    },
    {
     "type": "callout",
     "position": {
-     "start": {"line": 4, "col": 0, "offset": 237},
-     "end": {"line": 5, "col": 160, "offset": 407}
+     "start": {"line": 4, "col": 0, "offset": 148},
+     "end": {"line": 5, "col": 77, "offset": 235}
     }
    },
    {
     "type": "paragraph",
     "position": {
-     "start": {"line": 7, "col": 0, "offset": 409},
-     "end": {"line": 7, "col": 64, "offset": 473}
+     "start": {"line": 7, "col": 0, "offset": 237},
+     "end": {"line": 7, "col": 38, "offset": 275}
     }
    },
    {
     "type": "code",
     "position": {
-     "start": {"line": 9, "col": 0, "offset": 475},
-     "end": {"line": 13, "col": 3, "offset": 586}
-    }
-   },
-   {
-    "type": "paragraph",
-    "position": {
-     "start": {"line": 15, "col": 0, "offset": 588},
-     "end": {"line": 15, "col": 26, "offset": 614}
+     "start": {"line": 9, "col": 0, "offset": 277},
+     "end": {"line": 13, "col": 3, "offset": 400}
     }
    },
    {
     "type": "callout",
     "position": {
-     "start": {"line": 16, "col": 0, "offset": 615},
-     "end": {"line": 18, "col": 59, "offset": 710}
+     "start": {"line": 15, "col": 0, "offset": 402},
+     "end": {"line": 17, "col": 63, "offset": 509}
     }
    },
    {
     "type": "heading",
     "position": {
-     "start": {"line": 20, "col": 0, "offset": 712},
-     "end": {"line": 20, "col": 9, "offset": 721}
+     "start": {"line": 19, "col": 0, "offset": 511},
+     "end": {"line": 19, "col": 13, "offset": 524}
     }
    },
    {
     "type": "paragraph",
     "position": {
-     "start": {"line": 22, "col": 0, "offset": 723},
-     "end": {"line": 22, "col": 135, "offset": 858}
-    }
-   },
-   {
-    "type": "paragraph",
-    "position": {
-     "start": {"line": 24, "col": 0, "offset": 860},
-     "end": {"line": 24, "col": 228, "offset": 1088}
+     "start": {"line": 21, "col": 0, "offset": 526},
+     "end": {"line": 21, "col": 127, "offset": 653}
     }
    },
    {
     "type": "list",
     "position": {
-     "start": {"line": 26, "col": 0, "offset": 1090},
-     "end": {"line": 37, "col": 13, "offset": 1304}
+     "start": {"line": 23, "col": 0, "offset": 655},
+     "end": {"line": 34, "col": 29, "offset": 869}
     }
    },
    {
     "type": "heading",
     "position": {
-     "start": {"line": 39, "col": 0, "offset": 1306},
-     "end": {"line": 39, "col": 18, "offset": 1324}
+     "start": {"line": 36, "col": 0, "offset": 871},
+     "end": {"line": 36, "col": 16, "offset": 887}
     }
    },
    {
     "type": "paragraph",
     "position": {
-     "start": {"line": 41, "col": 0, "offset": 1326},
-     "end": {"line": 41, "col": 100, "offset": 1426}
+     "start": {"line": 38, "col": 0, "offset": 889},
+     "end": {"line": 38, "col": 59, "offset": 948}
     }
    },
    {
     "type": "code",
     "position": {
-     "start": {"line": 43, "col": 0, "offset": 1428},
-     "end": {"line": 45, "col": 3, "offset": 1519}
-    }
-   },
-   {
-    "type": "heading",
-    "position": {
-     "start": {"line": 47, "col": 0, "offset": 1521},
-     "end": {"line": 47, "col": 11, "offset": 1532}
-    }
-   },
-   {
-    "type": "paragraph",
-    "position": {
-     "start": {"line": 49, "col": 0, "offset": 1534},
-     "end": {"line": 49, "col": 123, "offset": 1657}
-    }
-   },
-   {
-    "type": "code",
-    "position": {
-     "start": {"line": 51, "col": 0, "offset": 1659},
-     "end": {"line": 54, "col": 3, "offset": 1783}
-    }
-   },
-   {
-    "type": "paragraph",
-    "position": {
-     "start": {"line": 56, "col": 0, "offset": 1785},
-     "end": {"line": 56, "col": 16, "offset": 1801}
+     "start": {"line": 40, "col": 0, "offset": 950},
+     "end": {"line": 42, "col": 3, "offset": 1014}
     }
    },
    {
     "type": "callout",
     "position": {
-     "start": {"line": 58, "col": 0, "offset": 1803},
-     "end": {"line": 59, "col": 75, "offset": 1911}
+     "start": {"line": 44, "col": 0, "offset": 1016},
+     "end": {"line": 44, "col": 48, "offset": 1064}
     }
    },
    {
     "type": "heading",
     "position": {
-     "start": {"line": 61, "col": 0, "offset": 1913},
-     "end": {"line": 61, "col": 18, "offset": 1931}
+     "start": {"line": 46, "col": 0, "offset": 1066},
+     "end": {"line": 46, "col": 19, "offset": 1085}
     }
    },
    {
     "type": "paragraph",
     "position": {
-     "start": {"line": 63, "col": 0, "offset": 1933},
-     "end": {"line": 63, "col": 309, "offset": 2242}
+     "start": {"line": 48, "col": 0, "offset": 1087},
+     "end": {"line": 48, "col": 99, "offset": 1186}
     }
    },
    {
     "type": "code",
     "position": {
-     "start": {"line": 65, "col": 0, "offset": 2244},
-     "end": {"line": 71, "col": 3, "offset": 2409}
+     "start": {"line": 50, "col": 0, "offset": 1188},
+     "end": {"line": 53, "col": 3, "offset": 1296}
+    }
+   },
+   {
+    "type": "callout",
+    "position": {
+     "start": {"line": 55, "col": 0, "offset": 1298},
+     "end": {"line": 56, "col": 67, "offset": 1390}
+    }
+   },
+   {
+    "type": "heading",
+    "position": {
+     "start": {"line": 58, "col": 0, "offset": 1392},
+     "end": {"line": 58, "col": 13, "offset": 1405}
+    }
+   },
+   {
+    "type": "paragraph",
+    "position": {
+     "start": {"line": 60, "col": 0, "offset": 1407},
+     "end": {"line": 60, "col": 104, "offset": 1511}
+    }
+   },
+   {
+    "type": "code",
+    "position": {
+     "start": {"line": 62, "col": 0, "offset": 1513},
+     "end": {"line": 68, "col": 3, "offset": 1674}
     }
    }
   ],
   "listItems": [
    {
     "position": {
-     "start": {"line": 26, "col": 0, "offset": 1090},
-     "end": {"line": 26, "col": 6, "offset": 1096}
+     "start": {"line": 23, "col": 0, "offset": 655},
+     "end": {"line": 23, "col": 5, "offset": 660}
     },
-    "parent": -26
+    "parent": -23
    },
    {
     "position": {
-     "start": {"line": 27, "col": 0, "offset": 1097},
-     "end": {"line": 27, "col": 25, "offset": 1122}
+     "start": {"line": 24, "col": 0, "offset": 661},
+     "end": {"line": 24, "col": 15, "offset": 676}
     },
-    "parent": -26
+    "parent": -23
    },
    {
     "position": {
-     "start": {"line": 28, "col": 0, "offset": 1123},
-     "end": {"line": 28, "col": 12, "offset": 1135}
+     "start": {"line": 25, "col": 0, "offset": 677},
+     "end": {"line": 25, "col": 9, "offset": 686}
     },
-    "parent": -26
+    "parent": -23
    },
    {
     "position": {
-     "start": {"line": 29, "col": 0, "offset": 1136},
-     "end": {"line": 29, "col": 22, "offset": 1158}
+     "start": {"line": 26, "col": 0, "offset": 687},
+     "end": {"line": 26, "col": 24, "offset": 711}
     },
-    "parent": -26
+    "parent": -23
    },
    {
     "position": {
-     "start": {"line": 30, "col": 0, "offset": 1159},
-     "end": {"line": 30, "col": 22, "offset": 1181}
+     "start": {"line": 27, "col": 0, "offset": 712},
+     "end": {"line": 27, "col": 12, "offset": 724}
     },
-    "parent": -26
+    "parent": -23
    },
    {
     "position": {
-     "start": {"line": 31, "col": 0, "offset": 1182},
-     "end": {"line": 31, "col": 21, "offset": 1203}
+     "start": {"line": 28, "col": 0, "offset": 725},
+     "end": {"line": 28, "col": 6, "offset": 731}
     },
-    "parent": -26
+    "parent": -23
    },
    {
     "position": {
-     "start": {"line": 32, "col": 0, "offset": 1204},
-     "end": {"line": 32, "col": 29, "offset": 1233}
+     "start": {"line": 29, "col": 0, "offset": 732},
+     "end": {"line": 29, "col": 21, "offset": 753}
     },
-    "parent": -26
+    "parent": -23
    },
    {
     "position": {
-     "start": {"line": 33, "col": 0, "offset": 1234},
-     "end": {"line": 33, "col": 24, "offset": 1258}
+     "start": {"line": 30, "col": 0, "offset": 754},
+     "end": {"line": 30, "col": 13, "offset": 767}
     },
-    "parent": -26
+    "parent": -23
    },
    {
     "position": {
-     "start": {"line": 34, "col": 0, "offset": 1259},
-     "end": {"line": 34, "col": 15, "offset": 1274}
+     "start": {"line": 31, "col": 0, "offset": 768},
+     "end": {"line": 31, "col": 22, "offset": 790}
     },
-    "parent": -26
+    "parent": -23
    },
    {
     "position": {
-     "start": {"line": 35, "col": 0, "offset": 1275},
-     "end": {"line": 35, "col": 5, "offset": 1280}
+     "start": {"line": 32, "col": 0, "offset": 791},
+     "end": {"line": 32, "col": 25, "offset": 816}
     },
-    "parent": -26
+    "parent": -23
    },
    {
     "position": {
-     "start": {"line": 36, "col": 0, "offset": 1281},
-     "end": {"line": 36, "col": 9, "offset": 1290}
+     "start": {"line": 33, "col": 0, "offset": 817},
+     "end": {"line": 33, "col": 22, "offset": 839}
     },
-    "parent": -26
+    "parent": -23
    },
    {
     "position": {
-     "start": {"line": 37, "col": 0, "offset": 1291},
-     "end": {"line": 37, "col": 13, "offset": 1304}
+     "start": {"line": 34, "col": 0, "offset": 840},
+     "end": {"line": 34, "col": 29, "offset": 869}
     },
-    "parent": -26
+    "parent": -23
    }
   ],
   "v": 2

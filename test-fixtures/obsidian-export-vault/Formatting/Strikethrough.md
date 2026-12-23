@@ -1,5 +1,5 @@
 ```md
-Any word wrapped with two tildes (like ~~this~~) will appear crossed out.
+Practice is on ~~Tuesday~~ Thursday.
 ```
 
-Any word wrapped with two tildes (like ~~this~~) will appear crossed out.
+Practice is on ~~Tuesday~~ Thursday.

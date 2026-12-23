@@ -1,45 +1,45 @@
-Obsidian uses [Mermaid](https://mermaid-js.github.io/) to render diagrams and charts. Mermaid also provides [a helpful live editor](https://mermaid-js.github.io/mermaid-live-editor).
+A `mermaid` block becomes a drawing. Its [manual](https://example.com/mermaid/) has all kinds of diagrams, and [this page](https://example.com/mermaid-editor) lets you try them.
 
 <pre><code>```mermaid
 sequenceDiagram
-    Alice->>+John: Hello John, how are you?
-    Alice->>+John: John, can you hear me?
-    John-->>-Alice: Hi Alice, I can hear you!
-    John-->>-Alice: I feel great!
+    Cox->>+Bow: Ready at the front?
+    Cox->>+Bow: Anything in the way?
+    Bow-->>-Cox: One swan, moving off
+    Bow-->>-Cox: All clear!
 ```</code></pre>
 
 ```mermaid
 sequenceDiagram
-    Alice->>+John: Hello John, how are you?
-    Alice->>+John: John, can you hear me?
-    John-->>-Alice: Hi Alice, I can hear you!
-    John-->>-Alice: I feel great!
+    Cox->>+Bow: Ready at the front?
+    Cox->>+Bow: Anything in the way?
+    Bow-->>-Cox: One swan, moving off
+    Bow-->>-Cox: All clear!
 ```
 
-Obsidian supports linking to notes in Mermaid:
+The boxes of a flow chart can be links to notes:
 <pre><code>```mermaid
 graph TD
 
-Biology --> Chemistry
+Slipway --> River
 
-class Biology,Chemistry internal-link;
+class Slipway,River internal-link;
 ```</code></pre>
 
-An easier way to do it is the following: ^376b9d
+The name of a note can be long, and then its box gets a short one of its own: ^b0a7e5
 <pre><code>```mermaid
 graph TD
 
-A[Biology]
-B[Chemistry]
+ramp[Rules for the slipway in winter]
+water[River]
 
-A --> B
+ramp --> water
 
-class A,B,C,D,E,F,G,H,I,J,K,L,M,N,O,P,Q,R,S,T,U,V,W,X,Y,Z internal-link;
+class ramp,water internal-link;
 ```</code></pre>
 
-This way, all the note names (at least until `Z[note name]`) are all automatically assigned the class `internal-link` when you use this snippet.
+Only what is in the brackets is drawn. The short names are for the arrows and for the last line.
 
-If you use special characters in your note names, you need to put the note name in double quotes.
-`"⨳ special character"`
-It looks like this if you follow the [[Format your notes#^376b9d|second option]]:
-`A["⨳ special character"]`
+Put quotes around a name with unusual characters, such as
+`"⚓ mooring"`
+Together with the [[Format your notes#^b0a7e5|short names]] this gives
+`pier["⚓ mooring"]`

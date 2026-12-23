@@ -1,44 +1,45 @@
-Obsidian is a Markdown-based note-taking and knowledge base app. 
+This page collects the notes of this folder. 
 
-We currently support the formats below:
-
-![[Internal link]]
-
-![[Embeds]]
-
-![[Heading]]
-
-![[Emphasis]]
-
-![[Lists]]
-
-![[Images]]
-
-![[Links]]
+Each one shows a single kind of formatting:
 
 ![[Blockquote]]
 
-![[Inline code]]
+![[Callout]]
 
 ![[Code block]]
 
-![[Task]]
+![[Comment]]
 
-![[Table]]
+![[Diagram]]
 
-![[Strikethrough]]
+![[Embeds]]
+
+![[Emphasis]]
+
+![[Footnote]]
+
+![[Heading]]
 
 ![[Highlighting]]
 
 ![[Horizontal divider]]
 
-![[Footnote]]
+![[Images]]
+
+![[Inline code]]
+
+![[Internal link]]
+
+![[Links]]
+
+![[Lists]]
 
 ![[Math]]
 
-![[Comment]]
+![[Strikethrough]]
 
-![[Callout]]
+![[Table]]
 
-![[Diagram]]
+![[Task]]
+
 

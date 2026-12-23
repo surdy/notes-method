@@ -1,9 +1,9 @@
 ```md
-> Human beings face ever more complex and urgent problems, and their effectiveness in dealing with these problems is a matter that is critical to the stability and continued progress of society.
+> The river was up again this morning. Nobody rowed, so we sanded the old oars and argued about the colour of the new boathouse door until it was time for lunch.
 
-\- Doug Engelbart, 1961
+\- Club log, 3 March
 ```
 
-> Human beings face ever more complex and urgent problems, and their effectiveness in dealing with these problems is a matter that is critical to the stability and continued progress of society.
+> The river was up again this morning. Nobody rowed, so we sanded the old oars and argued about the colour of the new boathouse door until it was time for lunch.
 
-\- Doug Engelbart, 1961
+\- Club log, 3 March

@@ -1,5 +1,5 @@
 ```md
-Use two equal signs to ==highlight text==.
+The start is at ==half past nine==, not at ten.
 ```
 
-Use two equal signs to ==highlight text==.
+The start is at ==half past nine==, not at ten.

@@ -1,5 +1,5 @@
 ```md
-Text inside `backticks` on a line will be formatted like code.
+Set `rate` to 24 before the start.
 ```
 
-Text inside `backticks` on a line will be formatted like code. 
+Set `rate` to 24 before the start. 
