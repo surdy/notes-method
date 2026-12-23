@@ -2,16 +2,16 @@
 source: crates/notesmith-html/tests/ofm_snapshots.rs
 expression: html
 ---
-<pre><code class="language-md">*This text will be italic*
-_This will also be italic_
+<pre><code class="language-md">*The bow seat is wet*
+_and so is the stern_
 </code></pre>
-<p><em>This text will be italic</em><br />
-<em>This will also be italic</em></p>
-<pre><code class="language-md">**This text will be bold**
-__This will also be bold__
+<p><em>The bow seat is wet</em><br />
+<em>and so is the stern</em></p>
+<pre><code class="language-md">**Mind the weir**
+__and the ferry__
 </code></pre>
-<p><strong>This text will be bold</strong><br />
-<strong>This will also be bold</strong></p>
-<pre><code class="language-md">_You **can** combine them_
+<p><strong>Mind the weir</strong><br />
+<strong>and the ferry</strong></p>
+<pre><code class="language-md">_Row **hard** past the bridge_
 </code></pre>
-<p><em>You <strong>can</strong> combine them</em></p>
+<p><em>Row <strong>hard</strong> past the bridge</em></p>

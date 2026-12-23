@@ -1,37 +1,39 @@
-You can create tables by assembling a list of words and dividing them with hyphens `-` (for the first row), and then separating each column with a pipe `|`:
+The line below the head, made of hyphens `-`, turns rows into a table. A bar `|` separates the cells, and none is needed at the ends:
 
 ```md
-First Header | Second Header
+Boat | Seats
 ------------ | ------------
-Content from cell 1 | Content from cell 2
-Content in the first column | Content in the second column
+Heron | Four and a cox
+Kingfisher that was mended in May | Two
 ```
 
-First Header | Second Header
+Boat | Seats
 ------------ | ------------
-Content from cell 1 | Content from cell 2
-Content in the first column | Content in the second column
+Heron | Four and a cox
+Kingfisher that was mended in May | Two
 
 ---
 
 ```md
-Tables can be justified with a colon | Another example with a long title
+Left, with the colon in front | Right
 :----------------|-------------:
-because of the `:` | these will be justified
+`:---` | 7
+short | 1250
 ```
 
-Tables can be justified with a colon | Another example with a long title
+Left, with the colon in front | Right
 :----------------|-------------:
-because of the `:` | these will be justified
+`:---` | 7
+short | 1250
 
-If you put links in tables, they will work, but if you use Piped Links, the pipe must be escaped with a `\` to prevent it being read as a table element.
+A link with its own text has a bar, too. Put a `\` before that one:
 
 ```md
-First Header | Second Header
+Topic | Note
 ------------ | ------------
-[[Format your notes\|Formatting]]	|  [[Callouts\|Callouts]]
+[[Format your notes\|All formats]]	|  [[Callouts\|Boxes]]
 ```
 
-First Header | Second Header
+Topic | Note
 ------------ | ------------
-[[Format your notes\|Formatting]]	|  [[Callout\|Callouts]]
+[[Format your notes\|All formats]]	|  [[Callout\|Boxes]]

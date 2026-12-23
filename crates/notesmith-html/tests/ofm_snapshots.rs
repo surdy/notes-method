@@ -1,4 +1,4 @@
-//! Snapshot tests for OFM rendering against Obsidian's sandbox corpus.
+//! Snapshot tests for OFM rendering, one note for each kind of formatting.
 //!
 //! Each test renders a fixture from `test-fixtures/obsidian-sandbox/Formatting/`
 //! through `render_to_html()` and snapshots the output with `insta`.

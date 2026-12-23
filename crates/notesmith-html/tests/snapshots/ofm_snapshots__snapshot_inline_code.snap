@@ -2,6 +2,6 @@
 source: crates/notesmith-html/tests/ofm_snapshots.rs
 expression: html
 ---
-<pre><code class="language-md">Text inside `backticks` on a line will be formatted like code.
+<pre><code class="language-md">Set `rate` to 24 before the start.
 </code></pre>
-<p>Text inside <code>backticks</code> on a line will be formatted like code.</p>
+<p>Set <code>rate</code> to 24 before the start.</p>

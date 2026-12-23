@@ -46,18 +46,19 @@ The other vaults in `../vaults.txt` are fixtures from before the corpus:
 
 | Vault | Source | Licence |
 |---|---|---|
-| `golden-vault`, `test-fixtures/malformed-vault` | written for this project, as far as its history tells | that of this repository |
-| `test-fixtures/obsidian-sandbox` | the folder `Sandbox` of [obsidianmd/obsidian-help](https://github.com/obsidianmd/obsidian-help) | **none found** |
-| `test-fixtures/obsidian-export-vault` | the same for `Formatting/`. `test-ofm/Welcome.md` looks like the note that Obsidian puts into a new vault | **none found** |
+| `golden-vault`, `test-fixtures/malformed-vault`, `test-fixtures/obsidian-sandbox`, `test-fixtures/obsidian-export-vault` | written for this project, as far as its history tells | that of this repository |
 
-The last two were compared with commit `1264c89a48d3` of obsidian-help on 2026-12-23. Of the 31
-notes in `obsidian-sandbox`, 28 are the same byte for byte, and `Start here.md`,
-`Formatting/Callout.md` and `Formatting/Links.md` differ in a few lines. The 21 notes in
-`obsidian-export-vault/Formatting` are the same as in `obsidian-sandbox`. That repository has no
-licence file, GitHub's API reports no licence, and neither its README nor its English pages grant
-one. So its help pages are not in the corpus. Whether the two fixtures may stay is for the
-maintainer to decide, and with them `test-fixtures/obsidian-golden`, `golden-html` in the export
-vault and the captures, which are made from the same text.
+**The last two** have the names of what they replaced. Until 2026-12-23 they were copies of the notes
+in the folder `Sandbox` of [obsidianmd/obsidian-help](https://github.com/obsidianmd/obsidian-help),
+for which no licence was found. An agent wrote the notes that are there now for this project (#309),
+with the same syntax but about an invented rowing club. `Formatting/` has one note for each kind of
+formatting under its old name, and is the same in both vaults. The other notes are new. There are no
+images: the addresses in the notes lead to `example.com`.
+
+All text in the repository was compared with the English pages and the `Sandbox` of obsidian-help, as
+of its commit `1264c89a48d3`, in runs of eight words. The only sentence found is in an example of
+`golden-vault/General/Callout Feature Showcase.md`: its question "Can callouts be nested?" and the
+answer are nearly those of the page "Callouts".
 
 ## Limits
 
@@ -67,7 +68,7 @@ vault and the captures, which are made from the same text.
 - `large-inputs` stays far below what makes Obsidian give up. Every launch reads the whole vault,
   so one note that takes Obsidian seconds would slow down the capture of all the others.
 - The captures of `commonmark`, `gfm` and the held-back cases were made with the capture tool as of
-  `c271dab`, those of `handwritten` as of `a5e0a61`. Both save the same, but `tool_sha256` in
+  `c271dab`, those of `handwritten`, `obsidian-sandbox` and `obsidian-export-vault` as of `a5e0a61`. Both save the same, but `tool_sha256` in
   `capture.json` differs.
 - Obsidian does not run the search of a `query` block in a capture, so its page only has the source.
 - How features work together, links between notes and embeds are not covered yet

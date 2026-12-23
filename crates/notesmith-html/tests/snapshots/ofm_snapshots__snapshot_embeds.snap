@@ -2,7 +2,7 @@
 source: crates/notesmith-html/tests/ofm_snapshots.rs
 expression: html
 ---
-<p>Embed another file (read more about <a class="wikilink" data-target="Embeds">Embeds</a>). Here's an embedded section:</p>
-<pre><code class="language-md"><div class="embed" data-target="Plugins makes Obsidian special for you"><a class="embed-link" href="Plugins makes Obsidian special for you">Plugins makes Obsidian special for you</a></div>
+<p>With a <code>!</code> before it, a link brings the other note right here (this one is <a class="wikilink" data-target="Embeds">Embeds</a>). A whole note, first with a slip of the pen:</p>
+<pre><code class="language-md"><div class="embed" data-target="River gauges"><a class="embed-link" href="River gauges">River gauges</a></div>
 </code></pre>
-<p><div class="embed" data-target="Plugins make Obsidian special for you"><a class="embed-link" href="Plugins make Obsidian special for you">Plugins make Obsidian special for you</a></div></p>
+<p><div class="embed" data-target="River gauge"><a class="embed-link" href="River gauge">River gauge</a></div></p>

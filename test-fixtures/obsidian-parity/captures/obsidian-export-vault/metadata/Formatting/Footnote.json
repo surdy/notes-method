@@ -3,22 +3,22 @@
   "footnotes": [
    {
     "position": {
-     "start": {"line": 16, "col": 0, "offset": 336},
-     "end": {"line": 16, "col": 17, "offset": 353}
+     "start": {"line": 16, "col": 0, "offset": 345},
+     "end": {"line": 16, "col": 25, "offset": 370}
     },
     "id": "1"
    },
    {
     "position": {
-     "start": {"line": 18, "col": 0, "offset": 355},
-     "end": {"line": 24, "col": 39, "offset": 528}
+     "start": {"line": 18, "col": 0, "offset": 372},
+     "end": {"line": 24, "col": 35, "offset": 546}
     },
-    "id": "bignote"
+    "id": "boat"
    },
    {
     "position": {
-     "start": {"line": 30, "col": 37, "offset": 681},
-     "end": {"line": 30, "col": 100, "offset": 744}
+     "start": {"line": 30, "col": 39, "offset": 684},
+     "end": {"line": 30, "col": 83, "offset": 728}
     },
     "id": "[inline2"
    }
@@ -26,17 +26,17 @@
   "footnoteRefs": [
    {
     "position": {
-     "start": {"line": 14, "col": 25, "offset": 295},
-     "end": {"line": 14, "col": 29, "offset": 299}
+     "start": {"line": 14, "col": 28, "offset": 307},
+     "end": {"line": 14, "col": 32, "offset": 311}
     },
     "id": "1"
    },
    {
     "position": {
-     "start": {"line": 14, "col": 54, "offset": 324},
-     "end": {"line": 14, "col": 64, "offset": 334}
+     "start": {"line": 14, "col": 57, "offset": 336},
+     "end": {"line": 14, "col": 64, "offset": 343}
     },
-    "id": "bignote"
+    "id": "boat"
    }
   ],
   "sections": [
@@ -44,56 +44,56 @@
     "type": "code",
     "position": {
      "start": {"line": 0, "col": 0, "offset": 0},
-     "end": {"line": 12, "col": 3, "offset": 268}
+     "end": {"line": 12, "col": 3, "offset": 277}
     }
    },
    {
     "type": "paragraph",
     "position": {
-     "start": {"line": 14, "col": 0, "offset": 270},
-     "end": {"line": 14, "col": 64, "offset": 334}
+     "start": {"line": 14, "col": 0, "offset": 279},
+     "end": {"line": 14, "col": 64, "offset": 343}
     }
    },
    {
     "type": "footnoteDefinition",
     "position": {
-     "start": {"line": 16, "col": 0, "offset": 336},
-     "end": {"line": 16, "col": 17, "offset": 353}
+     "start": {"line": 16, "col": 0, "offset": 345},
+     "end": {"line": 16, "col": 25, "offset": 370}
     }
    },
    {
     "type": "footnoteDefinition",
     "position": {
-     "start": {"line": 18, "col": 0, "offset": 355},
-     "end": {"line": 24, "col": 39, "offset": 528}
+     "start": {"line": 18, "col": 0, "offset": 372},
+     "end": {"line": 24, "col": 35, "offset": 546}
     }
    },
    {
     "type": "code",
     "position": {
-     "start": {"line": 26, "col": 0, "offset": 531},
-     "end": {"line": 28, "col": 3, "offset": 642}
+     "start": {"line": 26, "col": 0, "offset": 549},
+     "end": {"line": 28, "col": 3, "offset": 643}
     }
    },
    {
     "type": "paragraph",
     "position": {
-     "start": {"line": 30, "col": 0, "offset": 644},
-     "end": {"line": 30, "col": 101, "offset": 745}
+     "start": {"line": 30, "col": 0, "offset": 645},
+     "end": {"line": 30, "col": 84, "offset": 729}
     }
    },
    {
     "type": "text",
     "position": {
-     "start": {"line": 31, "col": 0, "offset": 745},
-     "end": {"line": 31, "col": 0, "offset": 745}
+     "start": {"line": 31, "col": 0, "offset": 729},
+     "end": {"line": 31, "col": 0, "offset": 729}
     }
    },
    {
     "type": "element",
     "position": {
-     "start": {"line": 31, "col": 0, "offset": 745},
-     "end": {"line": 31, "col": 0, "offset": 745}
+     "start": {"line": 31, "col": 0, "offset": 729},
+     "end": {"line": 31, "col": 0, "offset": 729}
     }
    }
   ],

@@ -2,6 +2,6 @@
 source: crates/notesmith-html/tests/ofm_snapshots.rs
 expression: html
 ---
-<pre><code class="language-md">Use two equal signs to ==highlight text==.
+<pre><code class="language-md">The start is at ==half past nine==, not at ten.
 </code></pre>
-<p>Use two equal signs to <mark>highlight text</mark>.</p>
+<p>The start is at <mark>half past nine</mark>, not at ten.</p>

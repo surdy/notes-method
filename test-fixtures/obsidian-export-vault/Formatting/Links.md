@@ -1,46 +1,45 @@
-#### External links
+#### To the web
 
-Markdown style links can be used to refer to either external objects, such as web pages, or an internal page or image.
-
-```md
-http://obsidian.md - automatic!
-[Obsidian](http://obsidian.md)
-```
-
-http://obsidian.md - automatic!
-[Obsidian](http://obsidian.md)
-
-#### Obsidian URI links
-
-Obsidian URI links can be used to open notes in Obsidian either from another Obsidian vault or another program.
-
-For example, you can link to a file in a vault like so (please note the required encoding):
+An address works alone, or with a text in front of it.
 
 ```md
-[Link to note](obsidian://open?path=D:%2Fpath%2Fto%2Ffile.md)
+http://example.com - no brackets
+[Tide table](http://example.com)
 ```
 
-[Link to note](obsidian://open?path=D:%2Fpath%2Fto%2Ffile.md)
+http://example.com - no brackets
+[Tide table](http://example.com)
 
-You can link to a note by its vault name and file name instead of path as well:
+#### To the app
+
+An `obsidian:` address opens a note from outside. It can hold a path, in which some characters have to be encoded:
 
 ```md
-[Link to note](obsidian://open?vault=MainVault&file=MyNote.md)
+[Open the log](obsidian://open?path=C:%2Fclub%2Flog%2Fmarch.md)
 ```
 
-[Link to note](obsidian://open?vault=MainVault&file=MyNote.md)
+[Open the log](obsidian://open?path=C:%2Fclub%2Flog%2Fmarch.md)
 
-#### Escaping
-
-If there are spaces in the url, they can be escaped by either using `%20` as a space, such as:
+or the names of a vault and a file:
 
 ```md
-[Format your notes](Format%20your%20notes)
+[Open the log](obsidian://open?vault=RowingClub&file=March.md)
 ```
 
-[Format your notes](Format your notes.md)
+[Open the log](obsidian://open?vault=RowingClub&file=March.md)
 
-Or you can enclose the target in `<>`, such as:
+#### With spaces
+
+A space ends the address, unless it is written as `%20`. The second of these is no link:
+
+```md
+[All formats](Format%20your%20notes)
+```
+
+[All formats](Format%20your%20notes)
+[All formats](Format your notes.md)
+
+Pointed brackets, `<>`, work as well:
 
 ```md
 [Format your notes](<Format your notes>)

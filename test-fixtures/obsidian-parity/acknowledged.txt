@@ -64,3 +64,133 @@ current handwritten/shared/Übergrößen träger.md :: metadata/referenceLinks
 current handwritten/shared/Übergrößen träger.md :: metadata/resolvedLinks
 current handwritten/shared/Übergrößen träger.md :: metadata/tags
 current handwritten/shared/Übergrößen träger.md :: metadata/unresolvedLinks
+
+# These ten notes are gone (#309). They were copies of Obsidian's own help, without a licence, and ten
+# others with the same syntax took their place. For 120 of these cases neither side had anything there.
+# The other six, `metadata/links` of five notes and `metadata/blocks` of one, were right answers.
+current obsidian-sandbox/Adventurer/From plain-text note-taking.md :: metadata/blocks
+current obsidian-sandbox/Adventurer/From plain-text note-taking.md :: metadata/embeds
+current obsidian-sandbox/Adventurer/From plain-text note-taking.md :: metadata/footnoteRefs
+current obsidian-sandbox/Adventurer/From plain-text note-taking.md :: metadata/footnotes
+current obsidian-sandbox/Adventurer/From plain-text note-taking.md :: metadata/frontmatter
+current obsidian-sandbox/Adventurer/From plain-text note-taking.md :: metadata/frontmatterLinks
+current obsidian-sandbox/Adventurer/From plain-text note-taking.md :: metadata/frontmatterOrder
+current obsidian-sandbox/Adventurer/From plain-text note-taking.md :: metadata/frontmatterPosition
+current obsidian-sandbox/Adventurer/From plain-text note-taking.md :: metadata/headings
+current obsidian-sandbox/Adventurer/From plain-text note-taking.md :: metadata/links
+current obsidian-sandbox/Adventurer/From plain-text note-taking.md :: metadata/listItems
+current obsidian-sandbox/Adventurer/From plain-text note-taking.md :: metadata/referenceLinks
+current obsidian-sandbox/Adventurer/From plain-text note-taking.md :: metadata/tags
+current obsidian-sandbox/Adventurer/From plain-text note-taking.md :: metadata/unresolvedLinks
+current obsidian-sandbox/Adventurer/From standard note-taking.md :: metadata/blocks
+current obsidian-sandbox/Adventurer/From standard note-taking.md :: metadata/embeds
+current obsidian-sandbox/Adventurer/From standard note-taking.md :: metadata/footnoteRefs
+current obsidian-sandbox/Adventurer/From standard note-taking.md :: metadata/footnotes
+current obsidian-sandbox/Adventurer/From standard note-taking.md :: metadata/frontmatter
+current obsidian-sandbox/Adventurer/From standard note-taking.md :: metadata/frontmatterLinks
+current obsidian-sandbox/Adventurer/From standard note-taking.md :: metadata/frontmatterOrder
+current obsidian-sandbox/Adventurer/From standard note-taking.md :: metadata/frontmatterPosition
+current obsidian-sandbox/Adventurer/From standard note-taking.md :: metadata/headings
+current obsidian-sandbox/Adventurer/From standard note-taking.md :: metadata/links
+current obsidian-sandbox/Adventurer/From standard note-taking.md :: metadata/listItems
+current obsidian-sandbox/Adventurer/From standard note-taking.md :: metadata/referenceLinks
+current obsidian-sandbox/Adventurer/From standard note-taking.md :: metadata/tags
+current obsidian-sandbox/Adventurer/From standard note-taking.md :: metadata/unresolvedLinks
+current obsidian-sandbox/Adventurer/No prior experience.md :: metadata/blocks
+current obsidian-sandbox/Adventurer/No prior experience.md :: metadata/embeds
+current obsidian-sandbox/Adventurer/No prior experience.md :: metadata/footnoteRefs
+current obsidian-sandbox/Adventurer/No prior experience.md :: metadata/footnotes
+current obsidian-sandbox/Adventurer/No prior experience.md :: metadata/frontmatter
+current obsidian-sandbox/Adventurer/No prior experience.md :: metadata/frontmatterLinks
+current obsidian-sandbox/Adventurer/No prior experience.md :: metadata/frontmatterOrder
+current obsidian-sandbox/Adventurer/No prior experience.md :: metadata/frontmatterPosition
+current obsidian-sandbox/Adventurer/No prior experience.md :: metadata/headings
+current obsidian-sandbox/Adventurer/No prior experience.md :: metadata/links
+current obsidian-sandbox/Adventurer/No prior experience.md :: metadata/listItems
+current obsidian-sandbox/Adventurer/No prior experience.md :: metadata/referenceLinks
+current obsidian-sandbox/Adventurer/No prior experience.md :: metadata/tags
+current obsidian-sandbox/Adventurer/No prior experience.md :: metadata/unresolvedLinks
+current obsidian-sandbox/Guides/Create a vault.md :: metadata/blocks
+current obsidian-sandbox/Guides/Create a vault.md :: metadata/embeds
+current obsidian-sandbox/Guides/Create a vault.md :: metadata/footnoteRefs
+current obsidian-sandbox/Guides/Create a vault.md :: metadata/footnotes
+current obsidian-sandbox/Guides/Create a vault.md :: metadata/frontmatter
+current obsidian-sandbox/Guides/Create a vault.md :: metadata/frontmatterLinks
+current obsidian-sandbox/Guides/Create a vault.md :: metadata/frontmatterOrder
+current obsidian-sandbox/Guides/Create a vault.md :: metadata/frontmatterPosition
+current obsidian-sandbox/Guides/Create a vault.md :: metadata/headings
+current obsidian-sandbox/Guides/Create a vault.md :: metadata/referenceLinks
+current obsidian-sandbox/Guides/Create a vault.md :: metadata/tags
+current obsidian-sandbox/Guides/Create a vault.md :: metadata/unresolvedLinks
+current obsidian-sandbox/Guides/Create your first note.md :: metadata/blocks
+current obsidian-sandbox/Guides/Create your first note.md :: metadata/embeds
+current obsidian-sandbox/Guides/Create your first note.md :: metadata/footnoteRefs
+current obsidian-sandbox/Guides/Create your first note.md :: metadata/footnotes
+current obsidian-sandbox/Guides/Create your first note.md :: metadata/frontmatter
+current obsidian-sandbox/Guides/Create your first note.md :: metadata/frontmatterLinks
+current obsidian-sandbox/Guides/Create your first note.md :: metadata/frontmatterOrder
+current obsidian-sandbox/Guides/Create your first note.md :: metadata/frontmatterPosition
+current obsidian-sandbox/Guides/Create your first note.md :: metadata/referenceLinks
+current obsidian-sandbox/Guides/Create your first note.md :: metadata/tags
+current obsidian-sandbox/Guides/Create your first note.md :: metadata/unresolvedLinks
+current obsidian-sandbox/Guides/Get started with Obsidian.md :: metadata/blocks
+current obsidian-sandbox/Guides/Get started with Obsidian.md :: metadata/embeds
+current obsidian-sandbox/Guides/Get started with Obsidian.md :: metadata/footnoteRefs
+current obsidian-sandbox/Guides/Get started with Obsidian.md :: metadata/footnotes
+current obsidian-sandbox/Guides/Get started with Obsidian.md :: metadata/frontmatter
+current obsidian-sandbox/Guides/Get started with Obsidian.md :: metadata/frontmatterLinks
+current obsidian-sandbox/Guides/Get started with Obsidian.md :: metadata/frontmatterOrder
+current obsidian-sandbox/Guides/Get started with Obsidian.md :: metadata/frontmatterPosition
+current obsidian-sandbox/Guides/Get started with Obsidian.md :: metadata/headings
+current obsidian-sandbox/Guides/Get started with Obsidian.md :: metadata/referenceLinks
+current obsidian-sandbox/Guides/Get started with Obsidian.md :: metadata/tags
+current obsidian-sandbox/Guides/Get started with Obsidian.md :: metadata/unresolvedLinks
+current obsidian-sandbox/Guides/Link notes.md :: metadata/blocks
+current obsidian-sandbox/Guides/Link notes.md :: metadata/embeds
+current obsidian-sandbox/Guides/Link notes.md :: metadata/footnoteRefs
+current obsidian-sandbox/Guides/Link notes.md :: metadata/footnotes
+current obsidian-sandbox/Guides/Link notes.md :: metadata/frontmatter
+current obsidian-sandbox/Guides/Link notes.md :: metadata/frontmatterLinks
+current obsidian-sandbox/Guides/Link notes.md :: metadata/frontmatterOrder
+current obsidian-sandbox/Guides/Link notes.md :: metadata/frontmatterPosition
+current obsidian-sandbox/Guides/Link notes.md :: metadata/links
+current obsidian-sandbox/Guides/Link notes.md :: metadata/referenceLinks
+current obsidian-sandbox/Guides/Link notes.md :: metadata/tags
+current obsidian-sandbox/Guides/Link notes.md :: metadata/unresolvedLinks
+current obsidian-sandbox/Plugins make Obsidian special for you.md :: metadata/blocks
+current obsidian-sandbox/Plugins make Obsidian special for you.md :: metadata/embeds
+current obsidian-sandbox/Plugins make Obsidian special for you.md :: metadata/footnoteRefs
+current obsidian-sandbox/Plugins make Obsidian special for you.md :: metadata/footnotes
+current obsidian-sandbox/Plugins make Obsidian special for you.md :: metadata/frontmatter
+current obsidian-sandbox/Plugins make Obsidian special for you.md :: metadata/frontmatterLinks
+current obsidian-sandbox/Plugins make Obsidian special for you.md :: metadata/frontmatterOrder
+current obsidian-sandbox/Plugins make Obsidian special for you.md :: metadata/frontmatterPosition
+current obsidian-sandbox/Plugins make Obsidian special for you.md :: metadata/listItems
+current obsidian-sandbox/Plugins make Obsidian special for you.md :: metadata/referenceLinks
+current obsidian-sandbox/Plugins make Obsidian special for you.md :: metadata/tags
+current obsidian-sandbox/Plugins make Obsidian special for you.md :: metadata/unresolvedLinks
+current obsidian-sandbox/Start here.md :: metadata/blocks
+current obsidian-sandbox/Start here.md :: metadata/embeds
+current obsidian-sandbox/Start here.md :: metadata/footnoteRefs
+current obsidian-sandbox/Start here.md :: metadata/footnotes
+current obsidian-sandbox/Start here.md :: metadata/frontmatter
+current obsidian-sandbox/Start here.md :: metadata/frontmatterLinks
+current obsidian-sandbox/Start here.md :: metadata/frontmatterOrder
+current obsidian-sandbox/Start here.md :: metadata/frontmatterPosition
+current obsidian-sandbox/Start here.md :: metadata/links
+current obsidian-sandbox/Start here.md :: metadata/referenceLinks
+current obsidian-sandbox/Start here.md :: metadata/tags
+current obsidian-sandbox/Start here.md :: metadata/unresolvedLinks
+current obsidian-sandbox/Vault is just a local folder.md :: metadata/blocks
+current obsidian-sandbox/Vault is just a local folder.md :: metadata/embeds
+current obsidian-sandbox/Vault is just a local folder.md :: metadata/footnoteRefs
+current obsidian-sandbox/Vault is just a local folder.md :: metadata/footnotes
+current obsidian-sandbox/Vault is just a local folder.md :: metadata/frontmatter
+current obsidian-sandbox/Vault is just a local folder.md :: metadata/frontmatterLinks
+current obsidian-sandbox/Vault is just a local folder.md :: metadata/frontmatterOrder
+current obsidian-sandbox/Vault is just a local folder.md :: metadata/frontmatterPosition
+current obsidian-sandbox/Vault is just a local folder.md :: metadata/headings
+current obsidian-sandbox/Vault is just a local folder.md :: metadata/listItems
+current obsidian-sandbox/Vault is just a local folder.md :: metadata/referenceLinks
+current obsidian-sandbox/Vault is just a local folder.md :: metadata/tags
+current obsidian-sandbox/Vault is just a local folder.md :: metadata/unresolvedLinks

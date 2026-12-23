@@ -2,6 +2,6 @@
 source: crates/notesmith-html/tests/ofm_snapshots.rs
 expression: html
 ---
-<pre><code class="language-md">Use three stars ***, minuses ---, or underscores ___ in a new line to produce an horizontal bar.
+<pre><code class="language-md">A line of only *** or --- or ___ is drawn from one side to the other.
 </code></pre>
 <hr />

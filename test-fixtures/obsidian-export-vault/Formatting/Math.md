@@ -1,13 +1,13 @@
 ```md
-$$\begin{vmatrix}a & b\\
-c & d
-\end{vmatrix}=ad-bc$$
+$$\begin{vmatrix}p & q\\
+r & s
+\end{vmatrix}=ps-qr$$
 ```
 
-$$\begin{vmatrix}a & b\\
-c & d
-\end{vmatrix}=ad-bc$$
+$$\begin{vmatrix}p & q\\
+r & s
+\end{vmatrix}=ps-qr$$
 
-You can also do inline math like $e^{2i\pi} = 1$ .
+The first of $n$ rounds of a cup has $k = 2^{n-1}$ races, so six rounds are too many for a small river.
 
-Obsidian uses [Mathjax](http://docs.mathjax.org/en/latest/basic/mathjax.html). You can check which packages are supported in Mathjax [here](http://docs.mathjax.org/en/latest/input/tex/extensions/index.html).
+[MathJax](https://example.com/mathjax) sets the formulas, and there is [a list](https://example.com/mathjax/tex/index.html) of what it knows.

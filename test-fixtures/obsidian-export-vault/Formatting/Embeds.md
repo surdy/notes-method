@@ -1,7 +1,7 @@
-Embed another file (read more about [[Embeds]]). Here's an embedded section:
+With a `!` before it, a link brings the other note right here (this one is [[Embeds]]). A whole note, first with a slip of the pen:
 
 ```md
-![[Plugins makes Obsidian special for you]]
+![[River gauges]]
 ```
 
-![[Plugins make Obsidian special for you]]
+![[River gauge]]

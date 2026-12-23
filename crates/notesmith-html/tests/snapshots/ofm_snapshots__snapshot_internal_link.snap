@@ -2,6 +2,6 @@
 source: crates/notesmith-html/tests/ofm_snapshots.rs
 expression: html
 ---
-<pre><code class="language-md">Link to a page: <a class="wikilink" data-target="Embeds">Embeds</a>.
+<pre><code class="language-md">The rest is in <a class="wikilink" data-target="Embeds">Embeds</a>.
 </code></pre>
-<p>Link to a page: <a class="wikilink" data-target="Embeds">Embeds</a>.</p>
+<p>The rest is in <a class="wikilink" data-target="Embeds">Embeds</a>.</p>

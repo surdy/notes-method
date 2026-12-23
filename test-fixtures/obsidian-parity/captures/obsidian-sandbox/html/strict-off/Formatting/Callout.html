@@ -1,53 +1,51 @@
-<p dir="auto">As of v0.14.0, Obsidian supports callout blocks, sometimes called "admonitions". Callout blocks are written as a blockquote, inspired by the "alert" syntax from Microsoft Docs.</p>
-<p dir="auto">Callouts are also supported natively on Obsidian Publish.</p>
+<p dir="auto">The club log uses callouts for whatever nobody may miss. A callout is a quote whose first line names its type.</p>
+<p dir="auto">A type can be written in any case.</p>
 <div class="callout" data-callout="note" data-callout-fold="" data-callout-metadata=""><div class="callout-title" dir="auto"><div class="callout-icon"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="svg-icon lucide-pencil"><path d="M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z"></path><path d="m15 5 4 4"></path></svg></div><div class="callout-title-inner">Note</div></div><div class="callout-content">
-<p dir="auto">For compatibility reasons, if you're also using the Admonitions plugin, you should update it to at least v8.0.0 to avoid problems with the new callout system.</p>
+<p dir="auto">The slipway is closed from November to March, except for the <em>rescue boat</em>.</p>
 </div></div>
-<p dir="auto">Use the following syntax to denote a callout block: <code>&gt; [!INFO]</code>.</p>
+<p dir="auto">A line such as <code>&gt; [!INFO]</code> starts one:</p>
 <pre class="language-markdown"><code class="language-markdown is-loaded"><span class="token blockquote punctuation">&gt;</span> [!INFO]
-<span class="token blockquote punctuation">&gt;</span> Here's a callout block.
-<span class="token blockquote punctuation">&gt;</span> It supports <span class="token bold"><span class="token punctuation">**</span><span class="token content">markdown</span><span class="token punctuation">**</span></span> and [[Internal link|wikilinks]].
+<span class="token blockquote punctuation">&gt;</span> The key hangs behind the clock.
+<span class="token blockquote punctuation">&gt;</span> Take <span class="token bold"><span class="token punctuation">**</span><span class="token content">both</span><span class="token punctuation">**</span></span> rings, and sign the [[Internal link|key book]].
 </code><button class="copy-code-button"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="svg-icon lucide-copy"><rect x="8" y="8" width="14" height="14" rx="2" ry="2"></rect><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"></path></svg></button></pre>
-<p dir="auto">It will show up like this:</p>
 <div class="callout" data-callout="info" data-callout-fold="" data-callout-metadata=""><div class="callout-title" dir="auto"><div class="callout-icon"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="svg-icon lucide-info"><circle cx="12" cy="12" r="10"></circle><path d="M12 16v-4"></path><path d="M12 8h.01"></path></svg></div><div class="callout-title-inner">Info</div></div><div class="callout-content">
-<p dir="auto">Here's a callout block.<br>
-It supports <strong>markdown</strong> and <a class="internal-link" href="Internal link" data-href="Internal link" aria-label="Internal link" data-tooltip-position="top" target="_blank" rel="noopener nofollow">wikilinks</a>.</p>
+<p dir="auto">The key hangs behind the clock.<br>
+Take <strong>both</strong> rings, and sign the <a class="internal-link" href="Internal link" data-href="Internal link" aria-label="Internal link" data-tooltip-position="top" target="_blank" rel="noopener nofollow">key book</a>.</p>
 </div></div>
-<h3 data-heading="Types" dir="auto">Types</h3>
-<p dir="auto">By default, there are 12 distinct callout types, each with several aliases. Each type comes with a different background color and icon.</p>
-<p dir="auto">To use these default styles, replace <code>INFO</code> in the examples with any of these types. Any unrecognized type will default to the "note" type, unless they are <a class="internal-link" href="#Customizations" data-href="#Customizations" aria-label="Customizations" data-tooltip-position="top" target="_blank" rel="noopener nofollow">customized</a>. The type identifier is case insensitive.</p>
+<h3 data-heading="All types" dir="auto">All types</h3>
+<p dir="auto">An unknown type looks like a note, but see <a class="internal-link" href="#Own types" data-href="#Own types" aria-label="Own types" data-tooltip-position="top" target="_blank" rel="noopener nofollow">below</a>. These names are built in, and those on one line look the same:</p>
 <ul>
-<li dir="auto">note</li>
-<li dir="auto">abstract, summary, tldr</li>
-<li dir="auto">info, todo</li>
-<li dir="auto">tip, hint, important</li>
-<li dir="auto">success, check, done</li>
-<li dir="auto">question, help, faq</li>
-<li dir="auto">warning, caution, attention</li>
-<li dir="auto">failure, fail, missing</li>
-<li dir="auto">danger, error</li>
 <li dir="auto">bug</li>
+<li dir="auto">danger, error</li>
 <li dir="auto">example</li>
+<li dir="auto">failure, missing, fail</li>
+<li dir="auto">info, todo</li>
+<li dir="auto">note</li>
+<li dir="auto">question, faq, help</li>
 <li dir="auto">quote, cite</li>
+<li dir="auto">success, done, check</li>
+<li dir="auto">summary, abstract, tldr</li>
+<li dir="auto">tip, important, hint</li>
+<li dir="auto">warning, attention, caution</li>
 </ul>
-<h3 data-heading="Title and body" dir="auto">Title and body</h3>
-<p dir="auto">You can define the title of the callout block, and you can also have a callout without body content.</p>
-<pre class="language-markdown"><code class="language-markdown is-loaded"><span class="token blockquote punctuation">&gt;</span> [!TIP] Callouts can have custom titles, which also supports <span class="token bold"><span class="token punctuation">**</span><span class="token content">markdown</span><span class="token punctuation">**</span></span>!
+<h3 data-heading="Only a title" dir="auto">Only a title</h3>
+<p dir="auto">Text after the type is the title. Nothing has to follow it.</p>
+<pre class="language-markdown"><code class="language-markdown is-loaded"><span class="token blockquote punctuation">&gt;</span> [!TIP] Oil the rowlocks <span class="token bold"><span class="token punctuation">**</span><span class="token content">before</span><span class="token punctuation">**</span></span> the regatta
 </code><button class="copy-code-button"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="svg-icon lucide-copy"><rect x="8" y="8" width="14" height="14" rx="2" ry="2"></rect><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"></path></svg></button></pre>
-<h3 data-heading="Folding" dir="auto">Folding</h3>
-<p dir="auto">Additionally, you can create a folding callout by adding <code>+</code> (default expanded) or <code>-</code> (default collapsed) after the block.</p>
-<pre class="language-markdown"><code class="language-markdown is-loaded"><span class="token blockquote punctuation">&gt;</span> [!FAQ]- Are callouts foldable?
-<span class="token blockquote punctuation">&gt;</span> Yes! In a foldable callout, the contents are hidden until it is expanded.
+<div class="callout" data-callout="tip" data-callout-fold="" data-callout-metadata="" dir="auto"><div class="callout-title"><div class="callout-icon"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="svg-icon lucide-flame"><path d="M12 3q1 4 4 6.5t3 5.5a1 1 0 0 1-14 0 5 5 0 0 1 1-3 1 1 0 0 0 5 0c0-2-1.5-3-1.5-5q0-2 2.5-4"></path></svg></div><div class="callout-title-inner">Oil the rowlocks <strong>before</strong> the regatta</div></div></div>
+<h3 data-heading="Open and closed" dir="auto">Open and closed</h3>
+<p dir="auto">A <code>+</code> after the brackets makes a callout that is open and can be closed. With <code>-</code> it starts closed.</p>
+<pre class="language-markdown"><code class="language-markdown is-loaded"><span class="token blockquote punctuation">&gt;</span> [!FAQ]- Who may steer?
+<span class="token blockquote punctuation">&gt;</span> Anyone who has passed the river test. Ask at the desk for a date.
 </code><button class="copy-code-button"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="svg-icon lucide-copy"><rect x="8" y="8" width="14" height="14" rx="2" ry="2"></rect><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"></path></svg></button></pre>
-<p dir="auto">Will show up as:</p>
-<div class="callout is-collapsible is-collapsed" data-callout="faq" data-callout-fold="-" data-callout-metadata="" dir="auto"><div class="callout-title"><div class="callout-icon"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="svg-icon lucide-help-circle"><circle cx="12" cy="12" r="10"></circle><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"></path><path d="M12 17h.01"></path></svg></div><div class="callout-title-inner">Are callouts foldable?</div><div class="callout-fold is-collapsed"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="svg-icon lucide-chevron-down"><path d="m6 9 6 6 6-6"></path></svg></div></div><div class="callout-content" style="display: none;">
-<p dir="auto">Yes! In a foldable callout, the contents are hidden until it is expanded.</p>
+<div class="callout is-collapsible is-collapsed" data-callout="faq" data-callout-fold="-" data-callout-metadata="" dir="auto"><div class="callout-title"><div class="callout-icon"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="svg-icon lucide-help-circle"><circle cx="12" cy="12" r="10"></circle><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"></path><path d="M12 17h.01"></path></svg></div><div class="callout-title-inner">Who may steer?</div><div class="callout-fold is-collapsed"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="svg-icon lucide-chevron-down"><path d="m6 9 6 6 6-6"></path></svg></div></div><div class="callout-content" style="display: none;">
+<p dir="auto">Anyone who has passed the river test. Ask at the desk for a date.</p>
 </div></div>
-<h3 data-heading="Customizations" dir="auto">Customizations</h3>
-<p dir="auto">Snippets and plugins can define custom callouts too, or overwrite the default options. Callout types and icons are defined in CSS, where the color is an <code>r, g, b</code> tuple and the icon is the icon ID from any internally supported icon (like <code>lucide-info</code>). Alternatively, you can specify an SVG icon as a string.</p>
-<pre class="language-css"><code class="language-css is-loaded"><span class="token selector"><span class="token class">.callout</span><span class="token attribute"><span class="token punctuation">[</span><span class="token attr-name">data-callout</span><span class="token operator">=</span><span class="token attr-value">"my-callout-type"</span><span class="token punctuation">]</span></span></span> <span class="token punctuation">{</span>
-    <span class="token variable">--callout-color</span><span class="token punctuation">:</span> <span class="token number">0</span><span class="token punctuation">,</span> <span class="token number">0</span><span class="token punctuation">,</span> <span class="token number">0</span><span class="token punctuation">;</span>
-    <span class="token variable">--callout-icon</span><span class="token punctuation">:</span> icon-id<span class="token punctuation">;</span>
-    <span class="token variable">--callout-icon</span><span class="token punctuation">:</span> <span class="token string">'&lt;svg&gt;...custom svg...&lt;/svg&gt;'</span><span class="token punctuation">;</span>
+<h3 data-heading="Own types" dir="auto">Own types</h3>
+<p dir="auto">A stylesheet can add types. The colour is three numbers, <code>r, g, b</code>, and the icon is a name or a drawing.</p>
+<pre class="language-css"><code class="language-css is-loaded"><span class="token selector"><span class="token class">.callout</span><span class="token attribute"><span class="token punctuation">[</span><span class="token attr-name">data-callout</span><span class="token operator">=</span><span class="token attr-value">"high-water"</span><span class="token punctuation">]</span></span></span> <span class="token punctuation">{</span>
+    <span class="token variable">--callout-color</span><span class="token punctuation">:</span> <span class="token number">20</span><span class="token punctuation">,</span> <span class="token number">90</span><span class="token punctuation">,</span> <span class="token number">160</span><span class="token punctuation">;</span>
+    <span class="token variable">--callout-icon</span><span class="token punctuation">:</span> waves<span class="token punctuation">;</span>
+    <span class="token variable">--callout-icon</span><span class="token punctuation">:</span> <span class="token string">'&lt;svg&gt;&lt;circle r="4"/&gt;&lt;/svg&gt;'</span><span class="token punctuation">;</span>
 <span class="token punctuation">}</span>
 </code><button class="copy-code-button"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="svg-icon lucide-copy"><rect x="8" y="8" width="14" height="14" rx="2" ry="2"></rect><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"></path></svg></button></pre>

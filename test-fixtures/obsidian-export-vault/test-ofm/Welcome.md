@@ -1,5 +1,5 @@
-This is your new *vault*.
+A folder in the vault that looks like a vault *itself*.
 
-Make a note of something, [[create a link]], or try [the Importer](https://help.obsidian.md/Plugins/Importer)!
+It has a link to [[a note that nobody wrote]], and one to [a page](https://example.com/Nothing/There)!
 
-When you're ready, delete this note and make the vault your own.
+There is a third paragraph, so that the second one is not the last.

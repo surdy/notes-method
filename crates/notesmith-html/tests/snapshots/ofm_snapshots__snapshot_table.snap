@@ -2,65 +2,70 @@
 source: crates/notesmith-html/tests/ofm_snapshots.rs
 expression: html
 ---
-<p>You can create tables by assembling a list of words and dividing them with hyphens <code>-</code> (for the first row), and then separating each column with a pipe <code>|</code>:</p>
-<pre><code class="language-md">First Header | Second Header
+<p>The line below the head, made of hyphens <code>-</code>, turns rows into a table. A bar <code>|</code> separates the cells, and none is needed at the ends:</p>
+<pre><code class="language-md">Boat | Seats
 ------------ | ------------
-Content from cell 1 | Content from cell 2
-Content in the first column | Content in the second column
+Heron | Four and a cox
+Kingfisher that was mended in May | Two
 </code></pre>
 <table>
 <thead>
 <tr>
-<th>First Header</th>
-<th>Second Header</th>
+<th>Boat</th>
+<th>Seats</th>
 </tr>
 </thead>
 <tbody>
 <tr>
-<td>Content from cell 1</td>
-<td>Content from cell 2</td>
+<td>Heron</td>
+<td>Four and a cox</td>
 </tr>
 <tr>
-<td>Content in the first column</td>
-<td>Content in the second column</td>
+<td>Kingfisher that was mended in May</td>
+<td>Two</td>
 </tr>
 </tbody>
 </table>
 <hr />
-<pre><code class="language-md">Tables can be justified with a colon | Another example with a long title
+<pre><code class="language-md">Left, with the colon in front | Right
 :----------------|-------------:
-because of the `:` | these will be justified
+`:---` | 7
+short | 1250
 </code></pre>
 <table>
 <thead>
 <tr>
-<th align="left">Tables can be justified with a colon</th>
-<th align="right">Another example with a long title</th>
+<th align="left">Left, with the colon in front</th>
+<th align="right">Right</th>
 </tr>
 </thead>
 <tbody>
 <tr>
-<td align="left">because of the <code>:</code></td>
-<td align="right">these will be justified</td>
+<td align="left"><code>:---</code></td>
+<td align="right">7</td>
+</tr>
+<tr>
+<td align="left">short</td>
+<td align="right">1250</td>
 </tr>
 </tbody>
 </table>
-<p>If you put links in tables, they will work, but if you use Piped Links, the pipe must be escaped with a <code>\</code> to prevent it being read as a table element.</p>
-<pre><code class="language-md">First Header | Second Header
+<p>A link with its own text has a bar, too. Put a <code>\</code> before that one:</p>
+<pre><code class="language-md">Topic | Note
 ------------ | ------------
-<a class="wikilink" data-target="Format your notes\">Formatting</a>	|  <a class="wikilink" data-target="Callouts\">Callouts</a>
+<a class="wikilink" data-target="Format your notes\">All formats</a>	|  <a class="wikilink" data-target="Callouts\">Boxes</a>
 </code></pre>
 <table>
 <thead>
 <tr>
-<th>First Header</th>
-<th>Second Header</th>
+<th>Topic</th>
+<th>Note</th>
 </tr>
 </thead>
 <tbody>
 <tr>
-<td><a class="wikilink" data-target="Format your notes">Formatting</a></td>
-<td><a class="wikilink" data-target="Callout">Callouts</a></td>
+<td><a class="wikilink" data-target="Format your notes">All formats</a></td>
+<td><a class="wikilink" data-target="Callout">Boxes</a></td>
 </tr>
 </tbody>
 </table>

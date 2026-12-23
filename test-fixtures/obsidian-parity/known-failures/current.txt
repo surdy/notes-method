@@ -4361,18 +4361,6 @@ obsidian-export-vault/test-ofm/Welcome.md :: html/strict-off
 obsidian-export-vault/test-ofm/Welcome.md :: html/strict-on
 obsidian-export-vault/test-ofm/Welcome.md :: metadata/links
 obsidian-export-vault/test-ofm/Welcome.md :: metadata/sections
-obsidian-sandbox/Adventurer/From plain-text note-taking.md :: html/strict-off
-obsidian-sandbox/Adventurer/From plain-text note-taking.md :: html/strict-on
-obsidian-sandbox/Adventurer/From plain-text note-taking.md :: metadata/resolvedLinks
-obsidian-sandbox/Adventurer/From plain-text note-taking.md :: metadata/sections
-obsidian-sandbox/Adventurer/From standard note-taking.md :: html/strict-off
-obsidian-sandbox/Adventurer/From standard note-taking.md :: html/strict-on
-obsidian-sandbox/Adventurer/From standard note-taking.md :: metadata/resolvedLinks
-obsidian-sandbox/Adventurer/From standard note-taking.md :: metadata/sections
-obsidian-sandbox/Adventurer/No prior experience.md :: html/strict-off
-obsidian-sandbox/Adventurer/No prior experience.md :: html/strict-on
-obsidian-sandbox/Adventurer/No prior experience.md :: metadata/resolvedLinks
-obsidian-sandbox/Adventurer/No prior experience.md :: metadata/sections
 obsidian-sandbox/Formatting/Blockquote.md :: html/strict-off
 obsidian-sandbox/Formatting/Blockquote.md :: html/strict-on
 obsidian-sandbox/Formatting/Blockquote.md :: metadata/sections
@@ -4463,45 +4451,57 @@ obsidian-sandbox/Formatting/Task.md :: html/strict-on
 obsidian-sandbox/Formatting/Task.md :: metadata/listItems
 obsidian-sandbox/Formatting/Task.md :: metadata/sections
 obsidian-sandbox/Formatting/Task.md :: metadata/tags
-obsidian-sandbox/Guides/Create a vault.md :: html/strict-off
-obsidian-sandbox/Guides/Create a vault.md :: html/strict-on
-obsidian-sandbox/Guides/Create a vault.md :: metadata/links
-obsidian-sandbox/Guides/Create a vault.md :: metadata/listItems
-obsidian-sandbox/Guides/Create a vault.md :: metadata/resolvedLinks
-obsidian-sandbox/Guides/Create a vault.md :: metadata/sections
-obsidian-sandbox/Guides/Create your first note.md :: html/strict-off
-obsidian-sandbox/Guides/Create your first note.md :: html/strict-on
-obsidian-sandbox/Guides/Create your first note.md :: metadata/headings
-obsidian-sandbox/Guides/Create your first note.md :: metadata/links
-obsidian-sandbox/Guides/Create your first note.md :: metadata/listItems
-obsidian-sandbox/Guides/Create your first note.md :: metadata/resolvedLinks
-obsidian-sandbox/Guides/Create your first note.md :: metadata/sections
-obsidian-sandbox/Guides/Get started with Obsidian.md :: html/strict-off
-obsidian-sandbox/Guides/Get started with Obsidian.md :: html/strict-on
-obsidian-sandbox/Guides/Get started with Obsidian.md :: metadata/links
-obsidian-sandbox/Guides/Get started with Obsidian.md :: metadata/listItems
-obsidian-sandbox/Guides/Get started with Obsidian.md :: metadata/resolvedLinks
-obsidian-sandbox/Guides/Get started with Obsidian.md :: metadata/sections
-obsidian-sandbox/Guides/Link notes.md :: html/strict-off
-obsidian-sandbox/Guides/Link notes.md :: html/strict-on
-obsidian-sandbox/Guides/Link notes.md :: metadata/headings
-obsidian-sandbox/Guides/Link notes.md :: metadata/listItems
-obsidian-sandbox/Guides/Link notes.md :: metadata/resolvedLinks
-obsidian-sandbox/Guides/Link notes.md :: metadata/sections
-obsidian-sandbox/Plugins make Obsidian special for you.md :: html/strict-off
-obsidian-sandbox/Plugins make Obsidian special for you.md :: html/strict-on
-obsidian-sandbox/Plugins make Obsidian special for you.md :: metadata/headings
-obsidian-sandbox/Plugins make Obsidian special for you.md :: metadata/links
-obsidian-sandbox/Plugins make Obsidian special for you.md :: metadata/resolvedLinks
-obsidian-sandbox/Plugins make Obsidian special for you.md :: metadata/sections
-obsidian-sandbox/Start here.md :: html/strict-off
-obsidian-sandbox/Start here.md :: html/strict-on
-obsidian-sandbox/Start here.md :: metadata/headings
-obsidian-sandbox/Start here.md :: metadata/listItems
-obsidian-sandbox/Start here.md :: metadata/resolvedLinks
-obsidian-sandbox/Start here.md :: metadata/sections
-obsidian-sandbox/Vault is just a local folder.md :: html/strict-off
-obsidian-sandbox/Vault is just a local folder.md :: html/strict-on
-obsidian-sandbox/Vault is just a local folder.md :: metadata/links
-obsidian-sandbox/Vault is just a local folder.md :: metadata/resolvedLinks
-obsidian-sandbox/Vault is just a local folder.md :: metadata/sections
+obsidian-sandbox/Notice board.md :: html/strict-off
+obsidian-sandbox/Notice board.md :: html/strict-on
+obsidian-sandbox/Notice board.md :: metadata/headings
+obsidian-sandbox/Notice board.md :: metadata/listItems
+obsidian-sandbox/Notice board.md :: metadata/resolvedLinks
+obsidian-sandbox/Notice board.md :: metadata/sections
+obsidian-sandbox/Outings/Carry the boat.md :: html/strict-off
+obsidian-sandbox/Outings/Carry the boat.md :: html/strict-on
+obsidian-sandbox/Outings/Carry the boat.md :: metadata/links
+obsidian-sandbox/Outings/Carry the boat.md :: metadata/listItems
+obsidian-sandbox/Outings/Carry the boat.md :: metadata/resolvedLinks
+obsidian-sandbox/Outings/Carry the boat.md :: metadata/sections
+obsidian-sandbox/Outings/Mark the course.md :: html/strict-off
+obsidian-sandbox/Outings/Mark the course.md :: html/strict-on
+obsidian-sandbox/Outings/Mark the course.md :: metadata/headings
+obsidian-sandbox/Outings/Mark the course.md :: metadata/listItems
+obsidian-sandbox/Outings/Mark the course.md :: metadata/resolvedLinks
+obsidian-sandbox/Outings/Mark the course.md :: metadata/sections
+obsidian-sandbox/Outings/Saturday plan.md :: html/strict-off
+obsidian-sandbox/Outings/Saturday plan.md :: html/strict-on
+obsidian-sandbox/Outings/Saturday plan.md :: metadata/links
+obsidian-sandbox/Outings/Saturday plan.md :: metadata/listItems
+obsidian-sandbox/Outings/Saturday plan.md :: metadata/resolvedLinks
+obsidian-sandbox/Outings/Saturday plan.md :: metadata/sections
+obsidian-sandbox/Outings/Write the log.md :: html/strict-off
+obsidian-sandbox/Outings/Write the log.md :: html/strict-on
+obsidian-sandbox/Outings/Write the log.md :: metadata/headings
+obsidian-sandbox/Outings/Write the log.md :: metadata/links
+obsidian-sandbox/Outings/Write the log.md :: metadata/listItems
+obsidian-sandbox/Outings/Write the log.md :: metadata/resolvedLinks
+obsidian-sandbox/Outings/Write the log.md :: metadata/sections
+obsidian-sandbox/People/Boatman.md :: html/strict-off
+obsidian-sandbox/People/Boatman.md :: html/strict-on
+obsidian-sandbox/People/Boatman.md :: metadata/resolvedLinks
+obsidian-sandbox/People/Boatman.md :: metadata/sections
+obsidian-sandbox/People/Coach.md :: html/strict-off
+obsidian-sandbox/People/Coach.md :: html/strict-on
+obsidian-sandbox/People/Coach.md :: metadata/resolvedLinks
+obsidian-sandbox/People/Coach.md :: metadata/sections
+obsidian-sandbox/People/Juniors.md :: html/strict-off
+obsidian-sandbox/People/Juniors.md :: html/strict-on
+obsidian-sandbox/People/Juniors.md :: metadata/resolvedLinks
+obsidian-sandbox/People/Juniors.md :: metadata/sections
+obsidian-sandbox/River/River gauge.md :: html/strict-off
+obsidian-sandbox/River/River gauge.md :: html/strict-on
+obsidian-sandbox/River/River gauge.md :: metadata/headings
+obsidian-sandbox/River/River gauge.md :: metadata/links
+obsidian-sandbox/River/River gauge.md :: metadata/resolvedLinks
+obsidian-sandbox/River/River gauge.md :: metadata/sections
+obsidian-sandbox/River/Rules of the river.md :: html/strict-off
+obsidian-sandbox/River/Rules of the river.md :: html/strict-on
+obsidian-sandbox/River/Rules of the river.md :: metadata/links
+obsidian-sandbox/River/Rules of the river.md :: metadata/resolvedLinks
+obsidian-sandbox/River/Rules of the river.md :: metadata/sections

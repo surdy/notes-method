@@ -3,50 +3,50 @@
   "headings": [
    {
     "position": {
-     "start": {"line": 9, "col": 0, "offset": 159},
-     "end": {"line": 9, "col": 21, "offset": 180}
+     "start": {"line": 9, "col": 0, "offset": 94},
+     "end": {"line": 9, "col": 8, "offset": 102}
     },
-    "heading": "This is a heading 1",
+    "heading": "Season",
     "level": 1
    },
    {
     "position": {
-     "start": {"line": 10, "col": 0, "offset": 181},
-     "end": {"line": 10, "col": 22, "offset": 203}
+     "start": {"line": 10, "col": 0, "offset": 103},
+     "end": {"line": 10, "col": 9, "offset": 112}
     },
-    "heading": "This is a heading 2",
+    "heading": "Spring",
     "level": 2
    },
    {
     "position": {
-     "start": {"line": 11, "col": 0, "offset": 204},
-     "end": {"line": 11, "col": 24, "offset": 228}
+     "start": {"line": 11, "col": 0, "offset": 113},
+     "end": {"line": 11, "col": 10, "offset": 123}
     },
-    "heading": "This is a heading 3",
+    "heading": "March",
     "level": 3
    },
    {
     "position": {
-     "start": {"line": 12, "col": 0, "offset": 229},
-     "end": {"line": 12, "col": 24, "offset": 253}
+     "start": {"line": 12, "col": 0, "offset": 124},
+     "end": {"line": 12, "col": 15, "offset": 139}
     },
-    "heading": "This is a heading 4",
+    "heading": "First week",
     "level": 4
    },
    {
     "position": {
-     "start": {"line": 13, "col": 0, "offset": 254},
-     "end": {"line": 13, "col": 25, "offset": 279}
+     "start": {"line": 13, "col": 0, "offset": 140},
+     "end": {"line": 13, "col": 12, "offset": 152}
     },
-    "heading": "This is a heading 5",
+    "heading": "Monday",
     "level": 5
    },
    {
     "position": {
-     "start": {"line": 14, "col": 0, "offset": 280},
-     "end": {"line": 14, "col": 26, "offset": 306}
+     "start": {"line": 14, "col": 0, "offset": 153},
+     "end": {"line": 14, "col": 23, "offset": 176}
     },
-    "heading": "This is a heading 6",
+    "heading": "Before breakfast",
     "level": 6
    }
   ],
@@ -55,49 +55,49 @@
     "type": "code",
     "position": {
      "start": {"line": 0, "col": 0, "offset": 0},
-     "end": {"line": 7, "col": 3, "offset": 157}
+     "end": {"line": 7, "col": 3, "offset": 92}
     }
    },
    {
     "type": "heading",
     "position": {
-     "start": {"line": 9, "col": 0, "offset": 159},
-     "end": {"line": 9, "col": 21, "offset": 180}
+     "start": {"line": 9, "col": 0, "offset": 94},
+     "end": {"line": 9, "col": 8, "offset": 102}
     }
    },
    {
     "type": "heading",
     "position": {
-     "start": {"line": 10, "col": 0, "offset": 181},
-     "end": {"line": 10, "col": 22, "offset": 203}
+     "start": {"line": 10, "col": 0, "offset": 103},
+     "end": {"line": 10, "col": 9, "offset": 112}
     }
    },
    {
     "type": "heading",
     "position": {
-     "start": {"line": 11, "col": 0, "offset": 204},
-     "end": {"line": 11, "col": 24, "offset": 228}
+     "start": {"line": 11, "col": 0, "offset": 113},
+     "end": {"line": 11, "col": 10, "offset": 123}
     }
    },
    {
     "type": "heading",
     "position": {
-     "start": {"line": 12, "col": 0, "offset": 229},
-     "end": {"line": 12, "col": 24, "offset": 253}
+     "start": {"line": 12, "col": 0, "offset": 124},
+     "end": {"line": 12, "col": 15, "offset": 139}
     }
    },
    {
     "type": "heading",
     "position": {
-     "start": {"line": 13, "col": 0, "offset": 254},
-     "end": {"line": 13, "col": 25, "offset": 279}
+     "start": {"line": 13, "col": 0, "offset": 140},
+     "end": {"line": 13, "col": 12, "offset": 152}
     }
    },
    {
     "type": "heading",
     "position": {
-     "start": {"line": 14, "col": 0, "offset": 280},
-     "end": {"line": 14, "col": 26, "offset": 306}
+     "start": {"line": 14, "col": 0, "offset": 153},
+     "end": {"line": 14, "col": 23, "offset": 176}
     }
    }
   ],

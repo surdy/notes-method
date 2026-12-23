@@ -5,35 +5,35 @@
     "type": "paragraph",
     "position": {
      "start": {"line": 0, "col": 0, "offset": 0},
-     "end": {"line": 0, "col": 232, "offset": 232}
+     "end": {"line": 0, "col": 142, "offset": 142}
     }
    },
    {
     "type": "html",
     "position": {
-     "start": {"line": 2, "col": 0, "offset": 234},
-     "end": {"line": 8, "col": 16, "offset": 340}
+     "start": {"line": 2, "col": 0, "offset": 144},
+     "end": {"line": 8, "col": 16, "offset": 278}
     }
    },
    {
     "type": "code",
     "position": {
-     "start": {"line": 10, "col": 0, "offset": 342},
-     "end": {"line": 16, "col": 3, "offset": 424}
+     "start": {"line": 10, "col": 0, "offset": 280},
+     "end": {"line": 16, "col": 3, "offset": 390}
     }
    },
    {
     "type": "code",
     "position": {
-     "start": {"line": 19, "col": 0, "offset": 432},
-     "end": {"line": 21, "col": 3, "offset": 544}
+     "start": {"line": 19, "col": 0, "offset": 398},
+     "end": {"line": 21, "col": 3, "offset": 491}
     }
    },
    {
     "type": "code",
     "position": {
-     "start": {"line": 23, "col": 0, "offset": 546},
-     "end": {"line": 23, "col": 102, "offset": 648}
+     "start": {"line": 23, "col": 0, "offset": 493},
+     "end": {"line": 23, "col": 83, "offset": 576}
     }
    }
   ],

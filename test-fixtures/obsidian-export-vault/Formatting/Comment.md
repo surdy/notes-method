@@ -1,22 +1,22 @@
-Use `%%` to enclose comments, which will be parsed as Markdown, but will not show up in the preview.
+Two percent signs, `%%`, begin and end a comment. A reader does not get to see it.
 
 ```md
-Here is an inline comment: %%You can't see this text%% (can't see it in preview)
+The crew list is final. %%Ask Mara about her knee%% The boat leaves at six.
 
-Here is a block comment: (can't see it in preview either)
+Bring water and a hat.
 %%
-It can span
-multiple lines
+Order cake,
+but tell no one
 %%
 ```
 
-Here is an inline comment: %%You can't see this text%% (can't see it in preview)
+The crew list is final. %%Ask Mara about her knee%% The boat leaves at six.
 
-Here is a block comment: (can't see it in preview either)
+Bring water and a hat.
 %%
-It can span
-multiple lines
+Order cake,
+but tell no one
 %%
 
 > [!note]
-> For ease of editing, comments remain visible in the Live Preview mode.
+> Whoever opens the file in an editor still finds every comment.

@@ -1,5 +1,5 @@
 ```md
-Link to a page: [[Embeds]].
+The rest is in [[Embeds]].
 ```
 
-Link to a page: [[Embeds]].
+The rest is in [[Embeds]].

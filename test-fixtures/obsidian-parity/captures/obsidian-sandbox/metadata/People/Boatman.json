@@ -1,0 +1,50 @@
+{
+ "cache": {
+  "links": [
+   {
+    "position": {
+     "start": {"line": 0, "col": 109, "offset": 109},
+     "end": {"line": 0, "col": 149, "offset": 149}
+    },
+    "link": "Rules of the river",
+    "original": "[[Rules of the river|He has more rules]]",
+    "displayText": "He has more rules"
+   },
+   {
+    "position": {
+     "start": {"line": 4, "col": 2, "offset": 232},
+     "end": {"line": 4, "col": 40, "offset": 270}
+    },
+    "link": "River gauge",
+    "original": "[[River gauge|He reads this at seven]]",
+    "displayText": "He reads this at seven"
+   }
+  ],
+  "sections": [
+   {
+    "type": "paragraph",
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 0, "col": 149, "offset": 149}
+    }
+   },
+   {
+    "type": "paragraph",
+    "position": {
+     "start": {"line": 2, "col": 0, "offset": 151},
+     "end": {"line": 2, "col": 77, "offset": 228}
+    }
+   },
+   {
+    "type": "paragraph",
+    "position": {
+     "start": {"line": 4, "col": 0, "offset": 230},
+     "end": {"line": 4, "col": 40, "offset": 270}
+    }
+   }
+  ],
+  "v": 2
+ },
+ "resolvedLinks": {"River/Rules of the river.md": 1, "River/River gauge.md": 1},
+ "unresolvedLinks": {}
+}

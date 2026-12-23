@@ -1,18 +1,18 @@
-<p dir="auto">Syntax highlight is supported with the language specified after the first set of backticks. We use prismjs for syntax highlighting, a list of supported languages can be found <a href="https://prismjs.com/#supported-languages" class="external-link" rel="noopener nofollow" aria-label="https://prismjs.com/#supported-languages" data-tooltip-position="top" target="_blank">at their site</a></p>
+<p dir="auto">Name the language behind the opening fence, and the code gets colours. The <a href="https://example.com/languages#short-names" class="external-link" rel="noopener nofollow" aria-label="https://example.com/languages#short-names" data-tooltip-position="top" target="_blank">list of names</a> is long.</p>
 <pre><code>```js
-function fancyAlert(arg) {
-  if(arg) {
-    $.facebox({div:'#foo'})
+function strokesPerMinute(times) {
+  if (times.length &lt; 2) {
+    return $.log({count:'#none'})
   }
 }
 ```</code><button class="copy-code-button"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="svg-icon lucide-copy"><rect x="8" y="8" width="14" height="14" rx="2" ry="2"></rect><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"></path></svg></button></pre>
-<pre class="language-js"><code class="language-js is-loaded"><span class="token keyword">function</span> <span class="token function">fancyAlert</span><span class="token punctuation">(</span><span class="token parameter">arg</span><span class="token punctuation">)</span> <span class="token punctuation">{</span>
-  <span class="token keyword control-flow">if</span><span class="token punctuation">(</span>arg<span class="token punctuation">)</span> <span class="token punctuation">{</span>
-    $<span class="token punctuation">.</span><span class="token method function property-access">facebox</span><span class="token punctuation">(</span><span class="token punctuation">{</span><span class="token literal-property property">div</span><span class="token operator">:</span><span class="token string">'#foo'</span><span class="token punctuation">}</span><span class="token punctuation">)</span>
+<pre class="language-js"><code class="language-js is-loaded"><span class="token keyword">function</span> <span class="token function">strokesPerMinute</span><span class="token punctuation">(</span><span class="token parameter">times</span><span class="token punctuation">)</span> <span class="token punctuation">{</span>
+  <span class="token keyword control-flow">if</span> <span class="token punctuation">(</span>times<span class="token punctuation">.</span><span class="token property-access">length</span> <span class="token operator">&lt;</span> <span class="token number">2</span><span class="token punctuation">)</span> <span class="token punctuation">{</span>
+    <span class="token keyword control-flow">return</span> $<span class="token punctuation">.</span><span class="token method function property-access">log</span><span class="token punctuation">(</span><span class="token punctuation">{</span><span class="token literal-property property">count</span><span class="token operator">:</span><span class="token string">'#none'</span><span class="token punctuation">}</span><span class="token punctuation">)</span>
   <span class="token punctuation">}</span>
 <span class="token punctuation">}</span>
 </code><button class="copy-code-button"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="svg-icon lucide-copy"><rect x="8" y="8" width="14" height="14" rx="2" ry="2"></rect><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"></path></svg></button></pre>
-<pre class="language-md"><code class="language-md is-loaded">    Text indented with a tab is formatted like this, and will also look like a code block in preview. 
+<pre class="language-md"><code class="language-md is-loaded">    Four spaces or a tab at the start of a line make a code block without a fence. 
 </code><button class="copy-code-button"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="svg-icon lucide-copy"><rect x="8" y="8" width="14" height="14" rx="2" ry="2"></rect><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"></path></svg></button></pre>
-<pre><code>Text indented with a tab is formatted like this, and will also look like a code block in preview. 
+<pre><code>Four spaces or a tab at the start of a line make a code block without a fence. 
 </code><button class="copy-code-button"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="svg-icon lucide-copy"><rect x="8" y="8" width="14" height="14" rx="2" ry="2"></rect><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"></path></svg></button></pre>

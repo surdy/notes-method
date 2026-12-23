@@ -711,13 +711,13 @@ class DriverTest(unittest.TestCase):
 
 
 class ShippedFilesTest(unittest.TestCase):
-    def test_default_documents_are_the_fixtures_with_golden_html(self):
-        golden = {p.stem for p in (capture.FIXTURE_VAULT / "golden-html").glob("*.html")}
+    def test_default_documents_are_the_notes_about_one_kind_of_formatting(self):
+        notes = {p.relative_to(capture.FIXTURE_VAULT).as_posix()
+                 for p in (capture.FIXTURE_VAULT / "Formatting").glob("*.md")}
         documents = capture.default_documents()
         self.assertEqual(len(documents), 20)
-        self.assertEqual({pathlib.Path(d).stem for d in documents}, golden)
-        for document in documents:
-            self.assertTrue((capture.FIXTURE_VAULT / document).is_file(), document)
+        # This one embeds all the others.
+        self.assertEqual({*documents, "Formatting/Format your notes.md"}, notes)
 
 
 if __name__ == "__main__":
