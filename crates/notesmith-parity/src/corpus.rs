@@ -1,0 +1,223 @@
+//! The committed captures, together with the documents they were made from.
+
+use anyhow::{Context, ensure};
+use serde::Deserialize;
+use sha2::{Digest, Sha256};
+use std::collections::{BTreeMap, BTreeSet};
+use std::fmt::Write as _;
+use std::fs;
+use std::os::unix::fs::PermissionsExt;
+use std::path::Path;
+use walkdir::{DirEntry, WalkDir};
+
+/// One vault per line, as a path from the root of the repository.
+pub const VAULTS: &str = "test-fixtures/obsidian-parity/vaults.txt";
+pub const CAPTURES: &str = "test-fixtures/obsidian-parity/captures";
+
+/// Obsidian's name for each setting of "Strict line breaks", and whether it is on.
+pub const PAGES: [(&str, bool); 2] = [("html/strict-off", false), ("html/strict-on", true)];
+
+pub struct Vault {
+    pub name: String,
+    pub documents: Vec<Document>,
+    /// Documents that the capture tool could not capture, with the reason.
+    pub rejected: Vec<(String, String)>,
+    /// Ways in which the vault is no longer what was captured.
+    pub drift: Vec<String>,
+}
+
+/// What could not be read is an error that costs this document its cases, not the run.
+pub struct Document {
+    pub path: String,
+    pub file: Result<Vec<u8>, String>,
+    /// In the order of `PAGES`.
+    pub pages: [Result<Page, String>; 2],
+    pub metadata: Result<String, String>,
+}
+
+pub struct Page {
+    pub html: String,
+    pub vault_id: Option<String>,
+}
+
+// The capture tool may add to this file, so unknown fields are fine.
+#[derive(Deserialize)]
+struct Record {
+    corpus_sha256: String,
+    documents: Vec<Captured>,
+    #[serde(default)]
+    rejected: Vec<Rejected>,
+}
+
+#[derive(Deserialize)]
+struct Captured {
+    path: String,
+    captures: BTreeMap<String, Capture>,
+}
+
+#[derive(Deserialize, Default)]
+struct Capture {
+    vault_id: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct Rejected {
+    path: String,
+    reason: String,
+}
+
+pub fn load(repository: &Path) -> anyhow::Result<Vec<Vault>> {
+    let path = repository.join(VAULTS);
+    let vaults = fs::read_to_string(&path).with_context(|| path.display().to_string())?;
+    let mut names = BTreeSet::new();
+    vaults
+        .lines()
+        .filter(|line| !line.is_empty())
+        .map(|line| {
+            let name = line.rsplit('/').next().unwrap_or(line);
+            ensure!(names.insert(name), "two vaults are called {name}");
+            let capture = repository.join(CAPTURES).join(name);
+            load_vault(name, &repository.join(line), &capture)
+                .with_context(|| format!("the capture of {line}"))
+        })
+        .collect()
+}
+
+/// The hash that `capture.py` calls `corpus_sha256`: of all files below `root`, with their
+/// paths, but not of hidden ones and not of folders.
+pub fn tree_sha256(root: &Path) -> anyhow::Result<String> {
+    let mut entries = Vec::new();
+    for entry in visible(root) {
+        let entry = entry?;
+        let path = slashed(entry.path(), root);
+        let kind = entry.file_type();
+        if kind.is_dir() {
+            continue;
+        }
+        let mut fields = vec![path];
+        if kind.is_symlink() {
+            fields.push("link".into());
+            fields.push(fs::read_link(entry.path())?.to_string_lossy().into_owned());
+        } else {
+            let executable = entry.metadata()?.permissions().mode() & 0o111 != 0;
+            fields.push(if executable { "executable" } else { "file" }.into());
+            fields.push(hex(&Sha256::digest(fs::read(entry.path())?)));
+        }
+        entries.push(fields);
+    }
+    entries.sort();
+    // As Python's `json.dumps` writes it.
+    let entries: Vec<_> = entries
+        .iter()
+        .map(|fields| {
+            let fields: Vec<_> = fields.iter().map(|field| python_string(field)).collect();
+            format!("[{}]", fields.join(", "))
+        })
+        .collect();
+    Ok(hex(&Sha256::digest(format!("[{}]", entries.join(", ")))))
+}
+
+fn load_vault(name: &str, root: &Path, capture: &Path) -> anyhow::Result<Vault> {
+    let record = fs::read_to_string(capture.join("capture.json")).context("capture.json")?;
+    let record: Record = serde_json::from_str(&record).context("capture.json")?;
+    let mut drift = Vec::new();
+    if tree_sha256(root)? != record.corpus_sha256 {
+        drift.push("the files are not the ones that were captured".to_string());
+    }
+    let captured = record.documents.iter().map(|document| &document.path);
+    let rejected = record.rejected.iter().map(|entry| &entry.path);
+    let expected: BTreeSet<_> = captured.chain(rejected).cloned().collect();
+    let present: BTreeSet<_> = visible(root)
+        .filter_map(Result::ok)
+        .filter(|entry| entry.file_type().is_file())
+        .map(|entry| slashed(entry.path(), root))
+        .filter(|path| path.to_lowercase().ends_with(".md"))
+        .collect();
+    drift.extend(
+        present
+            .difference(&expected)
+            .map(|path| format!("{path}: not captured")),
+    );
+    drift.extend(
+        expected
+            .difference(&present)
+            .map(|path| format!("{path}: captured, but gone")),
+    );
+    Ok(Vault {
+        name: name.to_string(),
+        documents: record
+            .documents
+            .iter()
+            .map(|document| load_document(document, root, capture))
+            .collect(),
+        rejected: record
+            .rejected
+            .into_iter()
+            .map(|entry| (entry.path, entry.reason))
+            .collect(),
+        drift,
+    })
+}
+
+fn load_document(document: &Captured, root: &Path, capture: &Path) -> Document {
+    let stem = document.path.strip_suffix(".md").unwrap_or(&document.path);
+    let read = |path: String| {
+        fs::read_to_string(capture.join(&path)).map_err(|error| format!("{path}: {error}"))
+    };
+    let page = |(name, _): (&str, bool)| {
+        Ok(Page {
+            html: read(format!("{name}/{stem}.html"))?,
+            vault_id: document
+                .captures
+                .get(name)
+                .and_then(|capture| capture.vault_id.clone()),
+        })
+    };
+    Document {
+        path: document.path.clone(),
+        file: fs::read(root.join(&document.path))
+            .map_err(|error| format!("{}: {error}", document.path)),
+        pages: PAGES.map(page),
+        metadata: read(format!("metadata/{stem}.json")),
+    }
+}
+
+/// Everything below `root` that is not hidden, as the capture tool copies it.
+fn visible(root: &Path) -> impl Iterator<Item = walkdir::Result<DirEntry>> {
+    WalkDir::new(root)
+        .min_depth(1)
+        .into_iter()
+        .filter_entry(|entry| !entry.file_name().to_string_lossy().starts_with('.'))
+}
+
+fn slashed(path: &Path, root: &Path) -> String {
+    let relative = path.strip_prefix(root).unwrap_or(path);
+    relative.to_string_lossy().into_owned()
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().fold(String::new(), |mut hex, byte| {
+        let _ = write!(hex, "{byte:02x}");
+        hex
+    })
+}
+
+fn python_string(text: &str) -> String {
+    let mut quoted = String::from("\"");
+    for unit in text.encode_utf16() {
+        match u8::try_from(unit) {
+            Ok(b'"') => quoted.push_str("\\\""),
+            Ok(b'\\') => quoted.push_str("\\\\"),
+            Ok(b'\n') => quoted.push_str("\\n"),
+            Ok(b'\r') => quoted.push_str("\\r"),
+            Ok(b'\t') => quoted.push_str("\\t"),
+            Ok(0x08) => quoted.push_str("\\b"),
+            Ok(0x0c) => quoted.push_str("\\f"),
+            Ok(byte @ b' '..=b'~') => quoted.push(byte.into()),
+            _ => {
+                let _ = write!(quoted, "\\u{unit:04x}");
+            }
+        }
+    }
+    quoted + "\""
+}

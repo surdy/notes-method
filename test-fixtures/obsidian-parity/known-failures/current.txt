@@ -1,0 +1,578 @@
+# Cases that may fail. Do not edit; see crates/notesmith-parity/README.md
+golden-vault/Calendar/2026/08/2026-08-04 0930 Acme Corp sync.md :: html/strict-off
+golden-vault/Calendar/2026/08/2026-08-04 0930 Acme Corp sync.md :: html/strict-on
+golden-vault/Calendar/2026/08/2026-08-04 0930 Acme Corp sync.md :: metadata/frontmatterLinks
+golden-vault/Calendar/2026/08/2026-08-04 0930 Acme Corp sync.md :: metadata/frontmatterOrder
+golden-vault/Calendar/2026/08/2026-08-04 0930 Acme Corp sync.md :: metadata/frontmatterPosition
+golden-vault/Calendar/2026/08/2026-08-04 0930 Acme Corp sync.md :: metadata/resolvedLinks
+golden-vault/Calendar/2026/08/2026-08-04 0930 Acme Corp sync.md :: metadata/sections
+golden-vault/Calendar/2026/08/2026-08-04 0930 Acme Corp sync.md :: metadata/tags
+golden-vault/Customers/Acme Corp/Account Info.md :: html/strict-off
+golden-vault/Customers/Acme Corp/Account Info.md :: html/strict-on
+golden-vault/Customers/Acme Corp/Account Info.md :: metadata/frontmatterLinks
+golden-vault/Customers/Acme Corp/Account Info.md :: metadata/frontmatterOrder
+golden-vault/Customers/Acme Corp/Account Info.md :: metadata/frontmatterPosition
+golden-vault/Customers/Acme Corp/Account Info.md :: metadata/headings
+golden-vault/Customers/Acme Corp/Account Info.md :: metadata/listItems
+golden-vault/Customers/Acme Corp/Account Info.md :: metadata/resolvedLinks
+golden-vault/Customers/Acme Corp/Account Info.md :: metadata/sections
+golden-vault/Customers/Acme Corp/Account Info.md :: metadata/tags
+golden-vault/Customers/Acme Corp/Acme Corp.md :: html/strict-off
+golden-vault/Customers/Acme Corp/Acme Corp.md :: html/strict-on
+golden-vault/Customers/Acme Corp/Acme Corp.md :: metadata/frontmatterOrder
+golden-vault/Customers/Acme Corp/Acme Corp.md :: metadata/frontmatterPosition
+golden-vault/Customers/Acme Corp/Acme Corp.md :: metadata/headings
+golden-vault/Customers/Acme Corp/Acme Corp.md :: metadata/links
+golden-vault/Customers/Acme Corp/Acme Corp.md :: metadata/resolvedLinks
+golden-vault/Customers/Acme Corp/Acme Corp.md :: metadata/sections
+golden-vault/Customers/Acme Corp/Acme Corp.md :: metadata/tags
+golden-vault/Customers/Acme Corp/Dates and Milestones.md :: html/strict-off
+golden-vault/Customers/Acme Corp/Dates and Milestones.md :: html/strict-on
+golden-vault/Customers/Acme Corp/Dates and Milestones.md :: metadata/frontmatterLinks
+golden-vault/Customers/Acme Corp/Dates and Milestones.md :: metadata/frontmatterOrder
+golden-vault/Customers/Acme Corp/Dates and Milestones.md :: metadata/frontmatterPosition
+golden-vault/Customers/Acme Corp/Dates and Milestones.md :: metadata/headings
+golden-vault/Customers/Acme Corp/Dates and Milestones.md :: metadata/listItems
+golden-vault/Customers/Acme Corp/Dates and Milestones.md :: metadata/resolvedLinks
+golden-vault/Customers/Acme Corp/Dates and Milestones.md :: metadata/sections
+golden-vault/Customers/Acme Corp/Dates and Milestones.md :: metadata/tags
+golden-vault/Customers/Acme Corp/Glossary.md :: html/strict-off
+golden-vault/Customers/Acme Corp/Glossary.md :: html/strict-on
+golden-vault/Customers/Acme Corp/Glossary.md :: metadata/frontmatterLinks
+golden-vault/Customers/Acme Corp/Glossary.md :: metadata/frontmatterOrder
+golden-vault/Customers/Acme Corp/Glossary.md :: metadata/frontmatterPosition
+golden-vault/Customers/Acme Corp/Glossary.md :: metadata/headings
+golden-vault/Customers/Acme Corp/Glossary.md :: metadata/resolvedLinks
+golden-vault/Customers/Acme Corp/Glossary.md :: metadata/sections
+golden-vault/Customers/Acme Corp/Glossary.md :: metadata/tags
+golden-vault/Customers/Acme Corp/Widget API.md :: html/strict-off
+golden-vault/Customers/Acme Corp/Widget API.md :: html/strict-on
+golden-vault/Customers/Acme Corp/Widget API.md :: metadata/frontmatterLinks
+golden-vault/Customers/Acme Corp/Widget API.md :: metadata/frontmatterOrder
+golden-vault/Customers/Acme Corp/Widget API.md :: metadata/frontmatterPosition
+golden-vault/Customers/Acme Corp/Widget API.md :: metadata/headings
+golden-vault/Customers/Acme Corp/Widget API.md :: metadata/resolvedLinks
+golden-vault/Customers/Acme Corp/Widget API.md :: metadata/sections
+golden-vault/Customers/Acme Corp/Widget API.md :: metadata/tags
+golden-vault/Customers/Globex/Account Info.md :: html/strict-off
+golden-vault/Customers/Globex/Account Info.md :: html/strict-on
+golden-vault/Customers/Globex/Account Info.md :: metadata/frontmatterLinks
+golden-vault/Customers/Globex/Account Info.md :: metadata/frontmatterOrder
+golden-vault/Customers/Globex/Account Info.md :: metadata/frontmatterPosition
+golden-vault/Customers/Globex/Account Info.md :: metadata/headings
+golden-vault/Customers/Globex/Account Info.md :: metadata/listItems
+golden-vault/Customers/Globex/Account Info.md :: metadata/resolvedLinks
+golden-vault/Customers/Globex/Account Info.md :: metadata/sections
+golden-vault/Customers/Globex/Account Info.md :: metadata/tags
+golden-vault/Customers/Globex/Globex.md :: html/strict-off
+golden-vault/Customers/Globex/Globex.md :: html/strict-on
+golden-vault/Customers/Globex/Globex.md :: metadata/frontmatterOrder
+golden-vault/Customers/Globex/Globex.md :: metadata/frontmatterPosition
+golden-vault/Customers/Globex/Globex.md :: metadata/headings
+golden-vault/Customers/Globex/Globex.md :: metadata/links
+golden-vault/Customers/Globex/Globex.md :: metadata/listItems
+golden-vault/Customers/Globex/Globex.md :: metadata/resolvedLinks
+golden-vault/Customers/Globex/Globex.md :: metadata/sections
+golden-vault/Customers/Globex/Globex.md :: metadata/tags
+golden-vault/Customers/Globex/Globex.md :: metadata/unresolvedLinks
+golden-vault/Daily/2025-01-15.md :: html/strict-off
+golden-vault/Daily/2025-01-15.md :: html/strict-on
+golden-vault/Daily/2025-01-15.md :: metadata/embeds
+golden-vault/Daily/2025-01-15.md :: metadata/frontmatterOrder
+golden-vault/Daily/2025-01-15.md :: metadata/frontmatterPosition
+golden-vault/Daily/2025-01-15.md :: metadata/headings
+golden-vault/Daily/2025-01-15.md :: metadata/links
+golden-vault/Daily/2025-01-15.md :: metadata/listItems
+golden-vault/Daily/2025-01-15.md :: metadata/resolvedLinks
+golden-vault/Daily/2025-01-15.md :: metadata/sections
+golden-vault/Daily/2025-01-15.md :: metadata/tags
+golden-vault/Daily/2025-01-15.md :: metadata/unresolvedLinks
+golden-vault/Dashboards/Home.md :: html/strict-off
+golden-vault/Dashboards/Home.md :: html/strict-on
+golden-vault/Dashboards/Home.md :: metadata/frontmatterOrder
+golden-vault/Dashboards/Home.md :: metadata/frontmatterPosition
+golden-vault/Dashboards/Home.md :: metadata/headings
+golden-vault/Dashboards/Home.md :: metadata/sections
+golden-vault/Dashboards/Home.md :: metadata/tags
+golden-vault/Dashboards/Tasks - Active.md :: html/strict-off
+golden-vault/Dashboards/Tasks - Active.md :: html/strict-on
+golden-vault/Dashboards/Tasks - Active.md :: metadata/frontmatterOrder
+golden-vault/Dashboards/Tasks - Active.md :: metadata/frontmatterPosition
+golden-vault/Dashboards/Tasks - Active.md :: metadata/headings
+golden-vault/Dashboards/Tasks - Active.md :: metadata/sections
+golden-vault/Dashboards/Tasks - Active.md :: metadata/tags
+golden-vault/Dashboards/Weekly Review.md :: html/strict-off
+golden-vault/Dashboards/Weekly Review.md :: html/strict-on
+golden-vault/Dashboards/Weekly Review.md :: metadata/frontmatterOrder
+golden-vault/Dashboards/Weekly Review.md :: metadata/frontmatterPosition
+golden-vault/Dashboards/Weekly Review.md :: metadata/headings
+golden-vault/Dashboards/Weekly Review.md :: metadata/sections
+golden-vault/Dashboards/Weekly Review.md :: metadata/tags
+golden-vault/General/2025-01-15 Journal.md :: html/strict-off
+golden-vault/General/2025-01-15 Journal.md :: html/strict-on
+golden-vault/General/2025-01-15 Journal.md :: metadata/frontmatterOrder
+golden-vault/General/2025-01-15 Journal.md :: metadata/frontmatterPosition
+golden-vault/General/2025-01-15 Journal.md :: metadata/headings
+golden-vault/General/2025-01-15 Journal.md :: metadata/links
+golden-vault/General/2025-01-15 Journal.md :: metadata/listItems
+golden-vault/General/2025-01-15 Journal.md :: metadata/resolvedLinks
+golden-vault/General/2025-01-15 Journal.md :: metadata/sections
+golden-vault/General/2025-01-15 Journal.md :: metadata/tags
+golden-vault/General/Callout Feature Showcase.md :: html/strict-off
+golden-vault/General/Callout Feature Showcase.md :: html/strict-on
+golden-vault/General/Callout Feature Showcase.md :: metadata/frontmatterOrder
+golden-vault/General/Callout Feature Showcase.md :: metadata/frontmatterPosition
+golden-vault/General/Callout Feature Showcase.md :: metadata/headings
+golden-vault/General/Callout Feature Showcase.md :: metadata/sections
+golden-vault/General/Callout Feature Showcase.md :: metadata/tags
+golden-vault/General/OFM Edge Cases.md :: html/strict-off
+golden-vault/General/OFM Edge Cases.md :: html/strict-on
+golden-vault/General/OFM Edge Cases.md :: metadata/footnoteRefs
+golden-vault/General/OFM Edge Cases.md :: metadata/footnotes
+golden-vault/General/OFM Edge Cases.md :: metadata/frontmatterOrder
+golden-vault/General/OFM Edge Cases.md :: metadata/frontmatterPosition
+golden-vault/General/OFM Edge Cases.md :: metadata/headings
+golden-vault/General/OFM Edge Cases.md :: metadata/links
+golden-vault/General/OFM Edge Cases.md :: metadata/listItems
+golden-vault/General/OFM Edge Cases.md :: metadata/resolvedLinks
+golden-vault/General/OFM Edge Cases.md :: metadata/sections
+golden-vault/General/OFM Edge Cases.md :: metadata/tags
+golden-vault/General/OFM Edge Cases.md :: metadata/unresolvedLinks
+golden-vault/General/Prototype Notes.md :: html/strict-off
+golden-vault/General/Prototype Notes.md :: html/strict-on
+golden-vault/General/Prototype Notes.md :: metadata/frontmatterOrder
+golden-vault/General/Prototype Notes.md :: metadata/frontmatterPosition
+golden-vault/General/Prototype Notes.md :: metadata/headings
+golden-vault/General/Prototype Notes.md :: metadata/sections
+golden-vault/General/Prototype Notes.md :: metadata/tags
+golden-vault/Inbox/2025-01-20 - Renewal Kickoff.md :: html/strict-off
+golden-vault/Inbox/2025-01-20 - Renewal Kickoff.md :: html/strict-on
+golden-vault/Inbox/2025-01-20 - Renewal Kickoff.md :: metadata/frontmatterOrder
+golden-vault/Inbox/2025-01-20 - Renewal Kickoff.md :: metadata/frontmatterPosition
+golden-vault/Inbox/2025-01-20 - Renewal Kickoff.md :: metadata/headings
+golden-vault/Inbox/2025-01-20 - Renewal Kickoff.md :: metadata/listItems
+golden-vault/Inbox/2025-01-20 - Renewal Kickoff.md :: metadata/sections
+golden-vault/Inbox/Quick Note.md :: html/strict-off
+golden-vault/Inbox/Quick Note.md :: html/strict-on
+golden-vault/Inbox/Quick Note.md :: metadata/frontmatterOrder
+golden-vault/Inbox/Quick Note.md :: metadata/frontmatterPosition
+golden-vault/Inbox/Quick Note.md :: metadata/headings
+golden-vault/Inbox/Quick Note.md :: metadata/links
+golden-vault/Inbox/Quick Note.md :: metadata/listItems
+golden-vault/Inbox/Quick Note.md :: metadata/resolvedLinks
+golden-vault/Inbox/Quick Note.md :: metadata/sections
+golden-vault/Inbox/Quick Note.md :: metadata/tags
+golden-vault/Meetings/2025/01/2025-01-08 - Globex Planning.md :: html/strict-off
+golden-vault/Meetings/2025/01/2025-01-08 - Globex Planning.md :: html/strict-on
+golden-vault/Meetings/2025/01/2025-01-08 - Globex Planning.md :: metadata/frontmatterLinks
+golden-vault/Meetings/2025/01/2025-01-08 - Globex Planning.md :: metadata/frontmatterOrder
+golden-vault/Meetings/2025/01/2025-01-08 - Globex Planning.md :: metadata/frontmatterPosition
+golden-vault/Meetings/2025/01/2025-01-08 - Globex Planning.md :: metadata/headings
+golden-vault/Meetings/2025/01/2025-01-08 - Globex Planning.md :: metadata/links
+golden-vault/Meetings/2025/01/2025-01-08 - Globex Planning.md :: metadata/listItems
+golden-vault/Meetings/2025/01/2025-01-08 - Globex Planning.md :: metadata/resolvedLinks
+golden-vault/Meetings/2025/01/2025-01-08 - Globex Planning.md :: metadata/sections
+golden-vault/Meetings/2025/01/2025-01-08 - Globex Planning.md :: metadata/tags
+golden-vault/Meetings/2025/01/2025-01-14 - Acme Corp - Customer Check-in.md :: html/strict-off
+golden-vault/Meetings/2025/01/2025-01-14 - Acme Corp - Customer Check-in.md :: html/strict-on
+golden-vault/Meetings/2025/01/2025-01-14 - Acme Corp - Customer Check-in.md :: metadata/frontmatterLinks
+golden-vault/Meetings/2025/01/2025-01-14 - Acme Corp - Customer Check-in.md :: metadata/frontmatterOrder
+golden-vault/Meetings/2025/01/2025-01-14 - Acme Corp - Customer Check-in.md :: metadata/frontmatterPosition
+golden-vault/Meetings/2025/01/2025-01-14 - Acme Corp - Customer Check-in.md :: metadata/headings
+golden-vault/Meetings/2025/01/2025-01-14 - Acme Corp - Customer Check-in.md :: metadata/links
+golden-vault/Meetings/2025/01/2025-01-14 - Acme Corp - Customer Check-in.md :: metadata/listItems
+golden-vault/Meetings/2025/01/2025-01-14 - Acme Corp - Customer Check-in.md :: metadata/resolvedLinks
+golden-vault/Meetings/2025/01/2025-01-14 - Acme Corp - Customer Check-in.md :: metadata/sections
+golden-vault/Meetings/2025/01/2025-01-14 - Acme Corp - Customer Check-in.md :: metadata/tags
+golden-vault/Meetings/2025/01/2025-01-15 - Internal Sync.md :: html/strict-off
+golden-vault/Meetings/2025/01/2025-01-15 - Internal Sync.md :: html/strict-on
+golden-vault/Meetings/2025/01/2025-01-15 - Internal Sync.md :: metadata/frontmatterLinks
+golden-vault/Meetings/2025/01/2025-01-15 - Internal Sync.md :: metadata/frontmatterOrder
+golden-vault/Meetings/2025/01/2025-01-15 - Internal Sync.md :: metadata/frontmatterPosition
+golden-vault/Meetings/2025/01/2025-01-15 - Internal Sync.md :: metadata/headings
+golden-vault/Meetings/2025/01/2025-01-15 - Internal Sync.md :: metadata/links
+golden-vault/Meetings/2025/01/2025-01-15 - Internal Sync.md :: metadata/listItems
+golden-vault/Meetings/2025/01/2025-01-15 - Internal Sync.md :: metadata/resolvedLinks
+golden-vault/Meetings/2025/01/2025-01-15 - Internal Sync.md :: metadata/sections
+golden-vault/Meetings/2025/01/2025-01-15 - Internal Sync.md :: metadata/tags
+golden-vault/Meetings/2025/01/2025-01-16 - Cross-customer Migration Review.md :: html/strict-off
+golden-vault/Meetings/2025/01/2025-01-16 - Cross-customer Migration Review.md :: html/strict-on
+golden-vault/Meetings/2025/01/2025-01-16 - Cross-customer Migration Review.md :: metadata/frontmatterLinks
+golden-vault/Meetings/2025/01/2025-01-16 - Cross-customer Migration Review.md :: metadata/frontmatterOrder
+golden-vault/Meetings/2025/01/2025-01-16 - Cross-customer Migration Review.md :: metadata/frontmatterPosition
+golden-vault/Meetings/2025/01/2025-01-16 - Cross-customer Migration Review.md :: metadata/headings
+golden-vault/Meetings/2025/01/2025-01-16 - Cross-customer Migration Review.md :: metadata/links
+golden-vault/Meetings/2025/01/2025-01-16 - Cross-customer Migration Review.md :: metadata/listItems
+golden-vault/Meetings/2025/01/2025-01-16 - Cross-customer Migration Review.md :: metadata/resolvedLinks
+golden-vault/Meetings/2025/01/2025-01-16 - Cross-customer Migration Review.md :: metadata/sections
+golden-vault/Meetings/2025/01/2025-01-16 - Cross-customer Migration Review.md :: metadata/tags
+golden-vault/People/Alex Rivera.md :: html/strict-off
+golden-vault/People/Alex Rivera.md :: html/strict-on
+golden-vault/People/Alex Rivera.md :: metadata/frontmatterLinks
+golden-vault/People/Alex Rivera.md :: metadata/frontmatterOrder
+golden-vault/People/Alex Rivera.md :: metadata/frontmatterPosition
+golden-vault/People/Alex Rivera.md :: metadata/headings
+golden-vault/People/Alex Rivera.md :: metadata/links
+golden-vault/People/Alex Rivera.md :: metadata/resolvedLinks
+golden-vault/People/Alex Rivera.md :: metadata/sections
+golden-vault/People/Jane Doe.md :: html/strict-off
+golden-vault/People/Jane Doe.md :: html/strict-on
+golden-vault/People/Jane Doe.md :: metadata/frontmatterLinks
+golden-vault/People/Jane Doe.md :: metadata/frontmatterOrder
+golden-vault/People/Jane Doe.md :: metadata/frontmatterPosition
+golden-vault/People/Jane Doe.md :: metadata/headings
+golden-vault/People/Jane Doe.md :: metadata/links
+golden-vault/People/Jane Doe.md :: metadata/resolvedLinks
+golden-vault/People/Jane Doe.md :: metadata/sections
+golden-vault/People/John Smith.md :: html/strict-off
+golden-vault/People/John Smith.md :: html/strict-on
+golden-vault/People/John Smith.md :: metadata/frontmatterLinks
+golden-vault/People/John Smith.md :: metadata/frontmatterOrder
+golden-vault/People/John Smith.md :: metadata/frontmatterPosition
+golden-vault/People/John Smith.md :: metadata/headings
+golden-vault/People/John Smith.md :: metadata/links
+golden-vault/People/John Smith.md :: metadata/resolvedLinks
+golden-vault/People/John Smith.md :: metadata/sections
+golden-vault/Quarterly/2025-Q1.md :: html/strict-off
+golden-vault/Quarterly/2025-Q1.md :: html/strict-on
+golden-vault/Quarterly/2025-Q1.md :: metadata/frontmatterOrder
+golden-vault/Quarterly/2025-Q1.md :: metadata/frontmatterPosition
+golden-vault/Quarterly/2025-Q1.md :: metadata/headings
+golden-vault/Quarterly/2025-Q1.md :: metadata/links
+golden-vault/Quarterly/2025-Q1.md :: metadata/listItems
+golden-vault/Quarterly/2025-Q1.md :: metadata/resolvedLinks
+golden-vault/Quarterly/2025-Q1.md :: metadata/sections
+golden-vault/Quarterly/2025-Q1.md :: metadata/tags
+golden-vault/Streams/API Integration.md :: html/strict-off
+golden-vault/Streams/API Integration.md :: html/strict-on
+golden-vault/Streams/API Integration.md :: metadata/frontmatterLinks
+golden-vault/Streams/API Integration.md :: metadata/frontmatterOrder
+golden-vault/Streams/API Integration.md :: metadata/frontmatterPosition
+golden-vault/Streams/API Integration.md :: metadata/headings
+golden-vault/Streams/API Integration.md :: metadata/links
+golden-vault/Streams/API Integration.md :: metadata/listItems
+golden-vault/Streams/API Integration.md :: metadata/resolvedLinks
+golden-vault/Streams/API Integration.md :: metadata/sections
+golden-vault/Streams/API Integration.md :: metadata/tags
+golden-vault/Streams/Internal - Support Process Redesign.md :: html/strict-off
+golden-vault/Streams/Internal - Support Process Redesign.md :: html/strict-on
+golden-vault/Streams/Internal - Support Process Redesign.md :: metadata/frontmatterOrder
+golden-vault/Streams/Internal - Support Process Redesign.md :: metadata/frontmatterPosition
+golden-vault/Streams/Internal - Support Process Redesign.md :: metadata/headings
+golden-vault/Streams/Internal - Support Process Redesign.md :: metadata/listItems
+golden-vault/Streams/Internal - Support Process Redesign.md :: metadata/sections
+golden-vault/Streams/Internal - Support Process Redesign.md :: metadata/tags
+golden-vault/Streams/Migration to v2.md :: html/strict-off
+golden-vault/Streams/Migration to v2.md :: html/strict-on
+golden-vault/Streams/Migration to v2.md :: metadata/frontmatterLinks
+golden-vault/Streams/Migration to v2.md :: metadata/frontmatterOrder
+golden-vault/Streams/Migration to v2.md :: metadata/frontmatterPosition
+golden-vault/Streams/Migration to v2.md :: metadata/headings
+golden-vault/Streams/Migration to v2.md :: metadata/links
+golden-vault/Streams/Migration to v2.md :: metadata/listItems
+golden-vault/Streams/Migration to v2.md :: metadata/resolvedLinks
+golden-vault/Streams/Migration to v2.md :: metadata/sections
+golden-vault/Streams/Migration to v2.md :: metadata/tags
+golden-vault/Streams/Platform Rollout.md :: html/strict-off
+golden-vault/Streams/Platform Rollout.md :: html/strict-on
+golden-vault/Streams/Platform Rollout.md :: metadata/frontmatterLinks
+golden-vault/Streams/Platform Rollout.md :: metadata/frontmatterOrder
+golden-vault/Streams/Platform Rollout.md :: metadata/frontmatterPosition
+golden-vault/Streams/Platform Rollout.md :: metadata/headings
+golden-vault/Streams/Platform Rollout.md :: metadata/links
+golden-vault/Streams/Platform Rollout.md :: metadata/listItems
+golden-vault/Streams/Platform Rollout.md :: metadata/resolvedLinks
+golden-vault/Streams/Platform Rollout.md :: metadata/sections
+golden-vault/Streams/Platform Rollout.md :: metadata/tags
+golden-vault/Weekly/Week 2025-W03.md :: html/strict-off
+golden-vault/Weekly/Week 2025-W03.md :: html/strict-on
+golden-vault/Weekly/Week 2025-W03.md :: metadata/frontmatterOrder
+golden-vault/Weekly/Week 2025-W03.md :: metadata/frontmatterPosition
+golden-vault/Weekly/Week 2025-W03.md :: metadata/headings
+golden-vault/Weekly/Week 2025-W03.md :: metadata/listItems
+golden-vault/Weekly/Week 2025-W03.md :: metadata/sections
+golden-vault/Weekly/Week 2025-W03.md :: metadata/tags
+malformed-vault/broken-yaml.md :: html/strict-off
+malformed-vault/broken-yaml.md :: html/strict-on
+malformed-vault/broken-yaml.md :: metadata/headings
+malformed-vault/broken-yaml.md :: metadata/sections
+malformed-vault/deeply-nested-yaml.md :: html/strict-off
+malformed-vault/deeply-nested-yaml.md :: html/strict-on
+malformed-vault/deeply-nested-yaml.md :: metadata/frontmatterOrder
+malformed-vault/deeply-nested-yaml.md :: metadata/frontmatterPosition
+malformed-vault/deeply-nested-yaml.md :: metadata/headings
+malformed-vault/deeply-nested-yaml.md :: metadata/sections
+malformed-vault/deeply-nested-yaml.md :: metadata/tags
+malformed-vault/empty-frontmatter.md :: html/strict-off
+malformed-vault/empty-frontmatter.md :: html/strict-on
+malformed-vault/empty-frontmatter.md :: metadata/frontmatter
+malformed-vault/empty-frontmatter.md :: metadata/frontmatterLinks
+malformed-vault/empty-frontmatter.md :: metadata/headings
+malformed-vault/empty-frontmatter.md :: metadata/sections
+malformed-vault/malformed-date-field.md :: html/strict-off
+malformed-vault/malformed-date-field.md :: html/strict-on
+malformed-vault/malformed-date-field.md :: metadata/frontmatterLinks
+malformed-vault/malformed-date-field.md :: metadata/frontmatterOrder
+malformed-vault/malformed-date-field.md :: metadata/frontmatterPosition
+malformed-vault/malformed-date-field.md :: metadata/headings
+malformed-vault/malformed-date-field.md :: metadata/sections
+malformed-vault/mixed-link-syntax.md :: html/strict-off
+malformed-vault/mixed-link-syntax.md :: html/strict-on
+malformed-vault/mixed-link-syntax.md :: metadata/embeds
+malformed-vault/mixed-link-syntax.md :: metadata/frontmatterOrder
+malformed-vault/mixed-link-syntax.md :: metadata/frontmatterPosition
+malformed-vault/mixed-link-syntax.md :: metadata/headings
+malformed-vault/mixed-link-syntax.md :: metadata/links
+malformed-vault/mixed-link-syntax.md :: metadata/listItems
+malformed-vault/mixed-link-syntax.md :: metadata/sections
+malformed-vault/mixed-link-syntax.md :: metadata/unresolvedLinks
+malformed-vault/no-frontmatter.md :: html/strict-off
+malformed-vault/no-frontmatter.md :: html/strict-on
+malformed-vault/no-frontmatter.md :: metadata/headings
+malformed-vault/no-frontmatter.md :: metadata/links
+malformed-vault/no-frontmatter.md :: metadata/listItems
+malformed-vault/no-frontmatter.md :: metadata/sections
+malformed-vault/unclosed-fence.md :: html/strict-off
+malformed-vault/unclosed-fence.md :: html/strict-on
+malformed-vault/unclosed-fence.md :: metadata/frontmatterOrder
+malformed-vault/unclosed-fence.md :: metadata/frontmatterPosition
+malformed-vault/unclosed-fence.md :: metadata/headings
+malformed-vault/unclosed-fence.md :: metadata/sections
+obsidian-export-vault/Formatting/Blockquote.md :: html/strict-off
+obsidian-export-vault/Formatting/Blockquote.md :: html/strict-on
+obsidian-export-vault/Formatting/Blockquote.md :: metadata/sections
+obsidian-export-vault/Formatting/Callout.md :: html/strict-off
+obsidian-export-vault/Formatting/Callout.md :: html/strict-on
+obsidian-export-vault/Formatting/Callout.md :: metadata/headings
+obsidian-export-vault/Formatting/Callout.md :: metadata/listItems
+obsidian-export-vault/Formatting/Callout.md :: metadata/resolvedLinks
+obsidian-export-vault/Formatting/Callout.md :: metadata/sections
+obsidian-export-vault/Formatting/Code block.md :: html/strict-off
+obsidian-export-vault/Formatting/Code block.md :: html/strict-on
+obsidian-export-vault/Formatting/Code block.md :: metadata/sections
+obsidian-export-vault/Formatting/Comment.md :: html/strict-off
+obsidian-export-vault/Formatting/Comment.md :: html/strict-on
+obsidian-export-vault/Formatting/Comment.md :: metadata/sections
+obsidian-export-vault/Formatting/Diagram.md :: html/strict-off
+obsidian-export-vault/Formatting/Diagram.md :: html/strict-on
+obsidian-export-vault/Formatting/Diagram.md :: metadata/blocks
+obsidian-export-vault/Formatting/Diagram.md :: metadata/links
+obsidian-export-vault/Formatting/Diagram.md :: metadata/resolvedLinks
+obsidian-export-vault/Formatting/Diagram.md :: metadata/sections
+obsidian-export-vault/Formatting/Embeds.md :: html/strict-off
+obsidian-export-vault/Formatting/Embeds.md :: html/strict-on
+obsidian-export-vault/Formatting/Embeds.md :: metadata/embeds
+obsidian-export-vault/Formatting/Embeds.md :: metadata/links
+obsidian-export-vault/Formatting/Embeds.md :: metadata/resolvedLinks
+obsidian-export-vault/Formatting/Embeds.md :: metadata/sections
+obsidian-export-vault/Formatting/Embeds.md :: metadata/unresolvedLinks
+obsidian-export-vault/Formatting/Emphasis.md :: html/strict-off
+obsidian-export-vault/Formatting/Emphasis.md :: html/strict-on
+obsidian-export-vault/Formatting/Emphasis.md :: metadata/sections
+obsidian-export-vault/Formatting/Footnote.md :: html/strict-off
+obsidian-export-vault/Formatting/Footnote.md :: html/strict-on
+obsidian-export-vault/Formatting/Footnote.md :: metadata/footnoteRefs
+obsidian-export-vault/Formatting/Footnote.md :: metadata/footnotes
+obsidian-export-vault/Formatting/Footnote.md :: metadata/sections
+obsidian-export-vault/Formatting/Format your notes.md :: html/strict-off
+obsidian-export-vault/Formatting/Format your notes.md :: html/strict-on
+obsidian-export-vault/Formatting/Format your notes.md :: metadata/embeds
+obsidian-export-vault/Formatting/Format your notes.md :: metadata/resolvedLinks
+obsidian-export-vault/Formatting/Format your notes.md :: metadata/sections
+obsidian-export-vault/Formatting/Heading.md :: html/strict-off
+obsidian-export-vault/Formatting/Heading.md :: html/strict-on
+obsidian-export-vault/Formatting/Heading.md :: metadata/headings
+obsidian-export-vault/Formatting/Heading.md :: metadata/sections
+obsidian-export-vault/Formatting/Highlighting.md :: html/strict-off
+obsidian-export-vault/Formatting/Highlighting.md :: html/strict-on
+obsidian-export-vault/Formatting/Highlighting.md :: metadata/sections
+obsidian-export-vault/Formatting/Horizontal divider.md :: html/strict-off
+obsidian-export-vault/Formatting/Horizontal divider.md :: html/strict-on
+obsidian-export-vault/Formatting/Horizontal divider.md :: metadata/sections
+obsidian-export-vault/Formatting/Images.md :: html/strict-off
+obsidian-export-vault/Formatting/Images.md :: html/strict-on
+obsidian-export-vault/Formatting/Images.md :: metadata/headings
+obsidian-export-vault/Formatting/Images.md :: metadata/sections
+obsidian-export-vault/Formatting/Inline code.md :: html/strict-off
+obsidian-export-vault/Formatting/Inline code.md :: html/strict-on
+obsidian-export-vault/Formatting/Inline code.md :: metadata/sections
+obsidian-export-vault/Formatting/Internal link.md :: html/strict-off
+obsidian-export-vault/Formatting/Internal link.md :: html/strict-on
+obsidian-export-vault/Formatting/Internal link.md :: metadata/links
+obsidian-export-vault/Formatting/Internal link.md :: metadata/resolvedLinks
+obsidian-export-vault/Formatting/Internal link.md :: metadata/sections
+obsidian-export-vault/Formatting/Links.md :: html/strict-off
+obsidian-export-vault/Formatting/Links.md :: html/strict-on
+obsidian-export-vault/Formatting/Links.md :: metadata/headings
+obsidian-export-vault/Formatting/Links.md :: metadata/links
+obsidian-export-vault/Formatting/Links.md :: metadata/resolvedLinks
+obsidian-export-vault/Formatting/Links.md :: metadata/sections
+obsidian-export-vault/Formatting/Lists.md :: html/strict-off
+obsidian-export-vault/Formatting/Lists.md :: html/strict-on
+obsidian-export-vault/Formatting/Lists.md :: metadata/listItems
+obsidian-export-vault/Formatting/Lists.md :: metadata/sections
+obsidian-export-vault/Formatting/Math.md :: html/strict-off
+obsidian-export-vault/Formatting/Math.md :: html/strict-on
+obsidian-export-vault/Formatting/Math.md :: metadata/sections
+obsidian-export-vault/Formatting/Strikethrough.md :: html/strict-off
+obsidian-export-vault/Formatting/Strikethrough.md :: html/strict-on
+obsidian-export-vault/Formatting/Strikethrough.md :: metadata/sections
+obsidian-export-vault/Formatting/Table.md :: html/strict-off
+obsidian-export-vault/Formatting/Table.md :: html/strict-on
+obsidian-export-vault/Formatting/Table.md :: metadata/links
+obsidian-export-vault/Formatting/Table.md :: metadata/resolvedLinks
+obsidian-export-vault/Formatting/Table.md :: metadata/sections
+obsidian-export-vault/Formatting/Table.md :: metadata/unresolvedLinks
+obsidian-export-vault/Formatting/Task.md :: html/strict-off
+obsidian-export-vault/Formatting/Task.md :: html/strict-on
+obsidian-export-vault/Formatting/Task.md :: metadata/listItems
+obsidian-export-vault/Formatting/Task.md :: metadata/sections
+obsidian-export-vault/Formatting/Task.md :: metadata/tags
+obsidian-export-vault/test-ofm/Welcome.md :: html/strict-off
+obsidian-export-vault/test-ofm/Welcome.md :: html/strict-on
+obsidian-export-vault/test-ofm/Welcome.md :: metadata/links
+obsidian-export-vault/test-ofm/Welcome.md :: metadata/sections
+obsidian-sandbox/Adventurer/From plain-text note-taking.md :: html/strict-off
+obsidian-sandbox/Adventurer/From plain-text note-taking.md :: html/strict-on
+obsidian-sandbox/Adventurer/From plain-text note-taking.md :: metadata/resolvedLinks
+obsidian-sandbox/Adventurer/From plain-text note-taking.md :: metadata/sections
+obsidian-sandbox/Adventurer/From standard note-taking.md :: html/strict-off
+obsidian-sandbox/Adventurer/From standard note-taking.md :: html/strict-on
+obsidian-sandbox/Adventurer/From standard note-taking.md :: metadata/resolvedLinks
+obsidian-sandbox/Adventurer/From standard note-taking.md :: metadata/sections
+obsidian-sandbox/Adventurer/No prior experience.md :: html/strict-off
+obsidian-sandbox/Adventurer/No prior experience.md :: html/strict-on
+obsidian-sandbox/Adventurer/No prior experience.md :: metadata/resolvedLinks
+obsidian-sandbox/Adventurer/No prior experience.md :: metadata/sections
+obsidian-sandbox/Formatting/Blockquote.md :: html/strict-off
+obsidian-sandbox/Formatting/Blockquote.md :: html/strict-on
+obsidian-sandbox/Formatting/Blockquote.md :: metadata/sections
+obsidian-sandbox/Formatting/Callout.md :: html/strict-off
+obsidian-sandbox/Formatting/Callout.md :: html/strict-on
+obsidian-sandbox/Formatting/Callout.md :: metadata/headings
+obsidian-sandbox/Formatting/Callout.md :: metadata/listItems
+obsidian-sandbox/Formatting/Callout.md :: metadata/resolvedLinks
+obsidian-sandbox/Formatting/Callout.md :: metadata/sections
+obsidian-sandbox/Formatting/Code block.md :: html/strict-off
+obsidian-sandbox/Formatting/Code block.md :: html/strict-on
+obsidian-sandbox/Formatting/Code block.md :: metadata/sections
+obsidian-sandbox/Formatting/Comment.md :: html/strict-off
+obsidian-sandbox/Formatting/Comment.md :: html/strict-on
+obsidian-sandbox/Formatting/Comment.md :: metadata/sections
+obsidian-sandbox/Formatting/Diagram.md :: html/strict-off
+obsidian-sandbox/Formatting/Diagram.md :: html/strict-on
+obsidian-sandbox/Formatting/Diagram.md :: metadata/blocks
+obsidian-sandbox/Formatting/Diagram.md :: metadata/links
+obsidian-sandbox/Formatting/Diagram.md :: metadata/resolvedLinks
+obsidian-sandbox/Formatting/Diagram.md :: metadata/sections
+obsidian-sandbox/Formatting/Embeds.md :: html/strict-off
+obsidian-sandbox/Formatting/Embeds.md :: html/strict-on
+obsidian-sandbox/Formatting/Embeds.md :: metadata/embeds
+obsidian-sandbox/Formatting/Embeds.md :: metadata/links
+obsidian-sandbox/Formatting/Embeds.md :: metadata/resolvedLinks
+obsidian-sandbox/Formatting/Embeds.md :: metadata/sections
+obsidian-sandbox/Formatting/Embeds.md :: metadata/unresolvedLinks
+obsidian-sandbox/Formatting/Emphasis.md :: html/strict-off
+obsidian-sandbox/Formatting/Emphasis.md :: html/strict-on
+obsidian-sandbox/Formatting/Emphasis.md :: metadata/sections
+obsidian-sandbox/Formatting/Footnote.md :: html/strict-off
+obsidian-sandbox/Formatting/Footnote.md :: html/strict-on
+obsidian-sandbox/Formatting/Footnote.md :: metadata/footnoteRefs
+obsidian-sandbox/Formatting/Footnote.md :: metadata/footnotes
+obsidian-sandbox/Formatting/Footnote.md :: metadata/sections
+obsidian-sandbox/Formatting/Format your notes.md :: html/strict-off
+obsidian-sandbox/Formatting/Format your notes.md :: html/strict-on
+obsidian-sandbox/Formatting/Format your notes.md :: metadata/embeds
+obsidian-sandbox/Formatting/Format your notes.md :: metadata/resolvedLinks
+obsidian-sandbox/Formatting/Format your notes.md :: metadata/sections
+obsidian-sandbox/Formatting/Heading.md :: html/strict-off
+obsidian-sandbox/Formatting/Heading.md :: html/strict-on
+obsidian-sandbox/Formatting/Heading.md :: metadata/headings
+obsidian-sandbox/Formatting/Heading.md :: metadata/sections
+obsidian-sandbox/Formatting/Highlighting.md :: html/strict-off
+obsidian-sandbox/Formatting/Highlighting.md :: html/strict-on
+obsidian-sandbox/Formatting/Highlighting.md :: metadata/sections
+obsidian-sandbox/Formatting/Horizontal divider.md :: html/strict-off
+obsidian-sandbox/Formatting/Horizontal divider.md :: html/strict-on
+obsidian-sandbox/Formatting/Horizontal divider.md :: metadata/sections
+obsidian-sandbox/Formatting/Images.md :: html/strict-off
+obsidian-sandbox/Formatting/Images.md :: html/strict-on
+obsidian-sandbox/Formatting/Images.md :: metadata/headings
+obsidian-sandbox/Formatting/Images.md :: metadata/sections
+obsidian-sandbox/Formatting/Inline code.md :: html/strict-off
+obsidian-sandbox/Formatting/Inline code.md :: html/strict-on
+obsidian-sandbox/Formatting/Inline code.md :: metadata/sections
+obsidian-sandbox/Formatting/Internal link.md :: html/strict-off
+obsidian-sandbox/Formatting/Internal link.md :: html/strict-on
+obsidian-sandbox/Formatting/Internal link.md :: metadata/links
+obsidian-sandbox/Formatting/Internal link.md :: metadata/resolvedLinks
+obsidian-sandbox/Formatting/Internal link.md :: metadata/sections
+obsidian-sandbox/Formatting/Links.md :: html/strict-off
+obsidian-sandbox/Formatting/Links.md :: html/strict-on
+obsidian-sandbox/Formatting/Links.md :: metadata/headings
+obsidian-sandbox/Formatting/Links.md :: metadata/links
+obsidian-sandbox/Formatting/Links.md :: metadata/resolvedLinks
+obsidian-sandbox/Formatting/Links.md :: metadata/sections
+obsidian-sandbox/Formatting/Lists.md :: html/strict-off
+obsidian-sandbox/Formatting/Lists.md :: html/strict-on
+obsidian-sandbox/Formatting/Lists.md :: metadata/listItems
+obsidian-sandbox/Formatting/Lists.md :: metadata/sections
+obsidian-sandbox/Formatting/Math.md :: html/strict-off
+obsidian-sandbox/Formatting/Math.md :: html/strict-on
+obsidian-sandbox/Formatting/Math.md :: metadata/sections
+obsidian-sandbox/Formatting/Strikethrough.md :: html/strict-off
+obsidian-sandbox/Formatting/Strikethrough.md :: html/strict-on
+obsidian-sandbox/Formatting/Strikethrough.md :: metadata/sections
+obsidian-sandbox/Formatting/Table.md :: html/strict-off
+obsidian-sandbox/Formatting/Table.md :: html/strict-on
+obsidian-sandbox/Formatting/Table.md :: metadata/links
+obsidian-sandbox/Formatting/Table.md :: metadata/resolvedLinks
+obsidian-sandbox/Formatting/Table.md :: metadata/sections
+obsidian-sandbox/Formatting/Table.md :: metadata/unresolvedLinks
+obsidian-sandbox/Formatting/Task.md :: html/strict-off
+obsidian-sandbox/Formatting/Task.md :: html/strict-on
+obsidian-sandbox/Formatting/Task.md :: metadata/listItems
+obsidian-sandbox/Formatting/Task.md :: metadata/sections
+obsidian-sandbox/Formatting/Task.md :: metadata/tags
+obsidian-sandbox/Guides/Create a vault.md :: html/strict-off
+obsidian-sandbox/Guides/Create a vault.md :: html/strict-on
+obsidian-sandbox/Guides/Create a vault.md :: metadata/links
+obsidian-sandbox/Guides/Create a vault.md :: metadata/listItems
+obsidian-sandbox/Guides/Create a vault.md :: metadata/resolvedLinks
+obsidian-sandbox/Guides/Create a vault.md :: metadata/sections
+obsidian-sandbox/Guides/Create your first note.md :: html/strict-off
+obsidian-sandbox/Guides/Create your first note.md :: html/strict-on
+obsidian-sandbox/Guides/Create your first note.md :: metadata/headings
+obsidian-sandbox/Guides/Create your first note.md :: metadata/links
+obsidian-sandbox/Guides/Create your first note.md :: metadata/listItems
+obsidian-sandbox/Guides/Create your first note.md :: metadata/resolvedLinks
+obsidian-sandbox/Guides/Create your first note.md :: metadata/sections
+obsidian-sandbox/Guides/Get started with Obsidian.md :: html/strict-off
+obsidian-sandbox/Guides/Get started with Obsidian.md :: html/strict-on
+obsidian-sandbox/Guides/Get started with Obsidian.md :: metadata/links
+obsidian-sandbox/Guides/Get started with Obsidian.md :: metadata/listItems
+obsidian-sandbox/Guides/Get started with Obsidian.md :: metadata/resolvedLinks
+obsidian-sandbox/Guides/Get started with Obsidian.md :: metadata/sections
+obsidian-sandbox/Guides/Link notes.md :: html/strict-off
+obsidian-sandbox/Guides/Link notes.md :: html/strict-on
+obsidian-sandbox/Guides/Link notes.md :: metadata/headings
+obsidian-sandbox/Guides/Link notes.md :: metadata/listItems
+obsidian-sandbox/Guides/Link notes.md :: metadata/resolvedLinks
+obsidian-sandbox/Guides/Link notes.md :: metadata/sections
+obsidian-sandbox/Plugins make Obsidian special for you.md :: html/strict-off
+obsidian-sandbox/Plugins make Obsidian special for you.md :: html/strict-on
+obsidian-sandbox/Plugins make Obsidian special for you.md :: metadata/headings
+obsidian-sandbox/Plugins make Obsidian special for you.md :: metadata/links
+obsidian-sandbox/Plugins make Obsidian special for you.md :: metadata/resolvedLinks
+obsidian-sandbox/Plugins make Obsidian special for you.md :: metadata/sections
+obsidian-sandbox/Start here.md :: html/strict-off
+obsidian-sandbox/Start here.md :: html/strict-on
+obsidian-sandbox/Start here.md :: metadata/headings
+obsidian-sandbox/Start here.md :: metadata/listItems
+obsidian-sandbox/Start here.md :: metadata/resolvedLinks
+obsidian-sandbox/Start here.md :: metadata/sections
+obsidian-sandbox/Vault is just a local folder.md :: html/strict-off
+obsidian-sandbox/Vault is just a local folder.md :: html/strict-on
+obsidian-sandbox/Vault is just a local folder.md :: metadata/links
+obsidian-sandbox/Vault is just a local folder.md :: metadata/resolvedLinks
+obsidian-sandbox/Vault is just a local folder.md :: metadata/sections

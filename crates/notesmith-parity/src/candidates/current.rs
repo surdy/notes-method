@@ -1,0 +1,275 @@
+//! What Notesmith does today: `notesmith-html` as the daemon calls it, and what the vault
+//! parser and the index extract.
+
+use super::{Candidate, Renderer};
+use crate::corpus::{Document, Vault};
+use crate::json::Json;
+use crate::metadata::Fields;
+use anyhow::{Context, anyhow};
+use notesmith_core::{Link, LinkType, Note, SourcePosition, VaultName, VaultPath};
+use notesmith_index::{CacheIndexer, schema::create_schema};
+use rusqlite::{Connection, Row};
+use serde_yaml::Value;
+use std::collections::BTreeMap;
+use std::panic::catch_unwind;
+
+pub struct Current;
+
+impl Candidate for Current {
+    fn name(&self) -> &'static str {
+        "current"
+    }
+
+    fn open<'a>(&'a self, vault: &'a Vault) -> Box<dyn Renderer + 'a> {
+        Box::new(Open::new(vault))
+    }
+}
+
+struct Open {
+    vault: String,
+    /// What could be parsed. The daemon, too, leaves out a note that it cannot read.
+    notes: BTreeMap<String, Result<Note, String>>,
+    index: anyhow::Result<Connection>,
+}
+
+impl Open {
+    fn new(vault: &Vault) -> Self {
+        let name = VaultName::new(&vault.name);
+        let notes: BTreeMap<_, _> = vault
+            .documents
+            .iter()
+            .map(|document| {
+                let note = text(document)
+                    .map_err(|error| error.to_string())
+                    .and_then(|text| {
+                        let path = VaultPath::new(&document.path);
+                        catch_unwind(|| notesmith_vault::parse_note(&name, &path, text))
+                            .map_err(|_| "the vault parser panicked".to_string())
+                    });
+                (document.path.clone(), note)
+            })
+            .collect();
+        Self {
+            vault: vault.name.clone(),
+            index: index(&vault.name, notes.values().flatten()),
+            notes,
+        }
+    }
+
+    /// The answer to a query about one note.
+    fn query<T>(
+        &self,
+        sql: &str,
+        path: &str,
+        read: fn(&Row) -> rusqlite::Result<T>,
+    ) -> anyhow::Result<Vec<T>> {
+        let index = self
+            .index
+            .as_ref()
+            .map_err(|error| anyhow!("no index: {error:#}"))?;
+        let mut statement = index.prepare(sql)?;
+        let rows = statement.query_map([&self.vault, path], read)?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+}
+
+fn index<'a>(vault: &str, notes: impl Iterator<Item = &'a Note>) -> anyhow::Result<Connection> {
+    let connection = Connection::open_in_memory()?;
+    create_schema(&connection)?;
+    let notes: Vec<_> = notes.cloned().collect();
+    CacheIndexer::new(&connection).index_all(vault, &notes)?;
+    Ok(connection)
+}
+
+fn text(document: &Document) -> anyhow::Result<&str> {
+    let file = document.file.as_ref().map_err(|error| anyhow!("{error}"))?;
+    std::str::from_utf8(file).context("the vault engine does not read files that are not UTF-8")
+}
+
+impl Renderer for Open {
+    // As `render_note_html` in notesmith-http does it.
+    fn html(&self, document: &Document, strict_line_breaks: bool) -> anyhow::Result<String> {
+        let body = notesmith_html::strip_frontmatter(text(document)?);
+        Ok(notesmith_html::render_to_html_opts(
+            body,
+            !strict_line_breaks,
+        ))
+    }
+
+    /// Not here, because there is no counterpart: headings, sections, footnotes, footnoteRefs,
+    /// frontmatterPosition, and resolvedLinks, since the index stores no resolved path.
+    fn metadata(&self, document: &Document) -> anyhow::Result<Fields> {
+        let note = self.notes.get(&document.path).context("not in the vault")?;
+        let note = note.as_ref().map_err(|error| anyhow!("{error}"))?;
+        // Offsets in a `Note` count from the end of the frontmatter.
+        let source = Source {
+            text: text(document)?,
+            body: text(document)?.len() - note.body.len(),
+        };
+        let path = document.path.as_str();
+
+        let frontmatter = note.frontmatter.as_ref().map(|frontmatter| {
+            // A hash map, so the order of the properties is already lost.
+            let fields: BTreeMap<_, _> = frontmatter.fields.iter().collect();
+            Json::Object(
+                fields
+                    .into_iter()
+                    .map(|(key, value)| (key.as_str().into(), yaml(value)))
+                    .collect(),
+            )
+        });
+        let frontmatter_links: Vec<(String, Option<String>)> = self.query(
+            "SELECT raw_target, link_text FROM links WHERE vault_name = ?1 AND source_path = ?2
+             AND source = 'frontmatter' ORDER BY raw_target, link_text",
+            path,
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )?;
+        let frontmatter_links = frontmatter_links
+            .into_iter()
+            .map(|(target, text)| {
+                let mut fields = vec![("link".into(), Json::text(target))];
+                fields.extend(text.map(|text| ("displayText".into(), Json::text(text))));
+                Json::Object(fields)
+            })
+            .collect();
+        // Names only, once each, with those from the frontmatter among them.
+        let tags: Vec<String> = self.query(
+            "SELECT tag FROM tags WHERE vault_name = ?1 AND note_path = ?2 ORDER BY tag",
+            path,
+            |row| row.get(0),
+        )?;
+        let tags = tags
+            .into_iter()
+            .map(|tag| Json::object([("tag", Json::text(format!("#{tag}")))]))
+            .collect();
+        let mut unresolved: BTreeMap<String, i128> = BTreeMap::new();
+        for target in self.query(
+            "SELECT raw_target FROM v_dangling_links WHERE vault_name = ?1 AND source_path = ?2",
+            path,
+            |row| row.get(0),
+        )? {
+            *unresolved.entry(target).or_default() += 1;
+        }
+        let unresolved = unresolved
+            .into_iter()
+            .map(|(target, count)| (target.as_str().into(), Json::integer(count)))
+            .collect();
+
+        let links = |wanted: fn(&LinkType) -> bool| {
+            let links = note.links.iter().filter(|link| wanted(&link.link_type));
+            links.map(|link| source.link(link)).collect()
+        };
+        // Obsidian lists every item, Notesmith only tasks.
+        let items = note.tasks.iter().map(|task| {
+            Json::object([
+                ("position", source.position(&task.position)),
+                ("task", Json::text(task.status_char.to_string())),
+            ])
+        });
+        let blocks = note.blocks.iter().filter_map(|block| {
+            let id = block.block_id.as_deref()?;
+            let position = source.position(&block.position);
+            let block = Json::object([("id", Json::text(id)), ("position", position)]);
+            Some((id.into(), block))
+        });
+        let blocks: Vec<_> = blocks.collect();
+
+        Ok(Fields::from([
+            // Obsidian has this list, if only an empty one, whenever there is frontmatter.
+            (
+                "frontmatterLinks".into(),
+                frontmatter
+                    .is_some()
+                    .then_some(Json::List(frontmatter_links)),
+            ),
+            ("frontmatter".into(), frontmatter),
+            // Obsidian does not list links to other sites.
+            (
+                "links".into(),
+                list(links(|kind| {
+                    !matches!(kind, LinkType::Embed | LinkType::ExternalLink)
+                })),
+            ),
+            (
+                "embeds".into(),
+                list(links(|kind| matches!(kind, LinkType::Embed))),
+            ),
+            ("tags".into(), list(tags)),
+            ("listItems".into(), list(items.collect())),
+            (
+                "blocks".into(),
+                (!blocks.is_empty()).then_some(Json::Object(blocks)),
+            ),
+            ("unresolvedLinks".into(), Some(Json::Object(unresolved))),
+        ]))
+    }
+}
+
+/// Obsidian leaves out a list that has nothing in it.
+fn list(items: Vec<Json>) -> Option<Json> {
+    (!items.is_empty()).then_some(Json::List(items))
+}
+
+struct Source<'a> {
+    text: &'a str,
+    body: usize,
+}
+
+impl Source<'_> {
+    fn position(&self, position: &SourcePosition) -> Json {
+        let start = self.body + position.offset;
+        let end = start + position.length;
+        Json::object([
+            ("start", Json::integer(start as i128)),
+            ("end", Json::integer(end as i128)),
+        ])
+    }
+
+    fn link(&self, link: &Link) -> Json {
+        let start = self.body + link.position.offset;
+        let original = self.text.get(start..start + link.position.length);
+        let target = match link.link_type {
+            LinkType::Anchor => format!("#{}", link.target),
+            _ => link.target.clone(),
+        };
+        let mut fields = vec![
+            ("link".into(), Json::text(target)),
+            ("original".into(), Json::text(original.unwrap_or_default())),
+            ("position".into(), self.position(&link.position)),
+        ];
+        if let Some(text) = &link.display_text {
+            fields.push(("displayText".into(), Json::text(text)));
+        }
+        Json::Object(fields)
+    }
+}
+
+/// YAML as JavaScript would hold it.
+fn yaml(value: &Value) -> Json {
+    match value {
+        Value::Null => Json::Null,
+        Value::Bool(flag) => Json::Bool(*flag),
+        Value::Number(number) => match (number.as_i64(), number.as_u64()) {
+            (Some(number), _) => Json::integer(number.into()),
+            (_, Some(number)) => Json::integer(number.into()),
+            _ => Json::float(number.as_f64().unwrap_or(f64::NAN)),
+        },
+        Value::String(text) => Json::text(text),
+        Value::Sequence(items) => Json::List(items.iter().map(yaml).collect()),
+        Value::Mapping(entries) => Json::Object(
+            entries
+                .iter()
+                .map(|(key, value)| {
+                    let key = match yaml(key) {
+                        Json::Text(key) => key,
+                        other => other.to_string().as_str().into(),
+                    };
+                    (key, yaml(value))
+                })
+                .collect(),
+        ),
+        Value::Tagged(tagged) => {
+            Json::object([(tagged.tag.to_string().as_str(), yaml(&tagged.value))])
+        }
+    }
+}
