@@ -208,7 +208,7 @@ class CaptureTest(unittest.TestCase):
         self.assertIn("--network=none", run)
         self.assertIn("--http-proxy=false", run)
         name = next(a for a in run if a.startswith("--name="))
-        self.assertIn(["rm", "--force", "--ignore", name.split("=")[1]], self.podman_calls())
+        self.assertIn(["rm", "--force", "--time=0", "--ignore", name.split("=")[1]], self.podman_calls())
 
     def test_source_vault_is_not_touched_or_mounted(self):
         before = {p: p.stat().st_mtime_ns for p in self.vault.rglob("*")}

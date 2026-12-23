@@ -62,14 +62,16 @@ To move to another version, change `pins.json` (`tree_sha256` in
 `capture.py` copies the vault, adds the plugin in `plugin/`, and starts a container
 with only a loopback interface. Inside, `driver.py` refuses to start if it finds any
 other interface, launches Obsidian with Chromium's `headless` display backend, and
-presses "Trust author and enable plugins". It then names one document at a time and
-reloads the window, and the plugin renders it. Each run has its own container, profile
-and vault copy, so runs can overlap.
+presses "Trust author and enable plugins". The plugin then renders one document, and
+`driver.py` starts over with a new process, profile and settings for the next. Each run
+has its own container and vault copy, so runs can overlap.
 
 What matters for the output:
 
-- **Every document gets a freshly loaded page.** MathJax, for one, remembers macros
-  and equation labels, so without the reload a document could change the next one.
+- **Every document gets a newly started Obsidian.** MathJax, for one, remembers macros
+  and equation labels, so a document could otherwise change the next one. Reloading the
+  window takes half the time but is not safe: it can interrupt Obsidian while it
+  rewrites its settings, and the next page then starts with an empty settings file.
 - **The element is attached to the page.** Obsidian draws callout icons and diagrams
   only after insertion. A detached element gives placeholders.
 - **The element is 700 px wide**, about Obsidian's readable line length. Diagrams wrap

@@ -1,7 +1,6 @@
 // Runs inside the throwaway vault. driver.py names one document in /out/turn.json
-// and reloads the window; this renders it with MarkdownRenderer.render, writes the
-// untouched innerHTML to /out/html and reports back in /out/result.json. Without a
-// turn it only reports that it is running.
+// and starts Obsidian; this renders it with MarkdownRenderer.render, writes the
+// untouched innerHTML to /out/html and reports back in /out/result.json.
 const obsidian = require("obsidian");
 const fs = require("fs");
 const path = require("path");
@@ -23,9 +22,7 @@ module.exports = class CapturePlugin extends obsidian.Plugin {
     this.app.workspace.onLayoutReady(async () => {
       let result;
       try {
-        result = fs.existsSync("/out/turn.json")
-          ? await this.capture(JSON.parse(fs.readFileSync("/out/turn.json", "utf8")))
-          : { ok: true };
+        result = await this.capture(JSON.parse(fs.readFileSync("/out/turn.json", "utf8")));
       } catch (error) {
         result = { ok: false, error: String((error && error.stack) || error) };
       }
@@ -123,7 +120,7 @@ async function settled(container, document) {
 
 // Obsidian puts random ids in its output (each render gets a random footnote
 // suffix). Rather than edit the HTML afterwards, give every document the same
-// random sequence. The next reload brings the real generators back.
+// random sequence.
 function seedRandom() {
   let state = 0x6e6f7465;
   const next = () => {

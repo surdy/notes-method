@@ -1,16 +1,19 @@
-"""Runs inside the container: start Obsidian, accept the trust prompt, hand the plugin its documents.
+"""Runs inside the container: start Obsidian for each document, accept the trust prompt, wait for the plugin.
 
 Talks to Obsidian over Chromium's --remote-debugging-pipe, so nothing listens on
-a port. It uses that pipe to set the window size, press the button a person would
-press, and reload the window. The rendering itself is done by the plugin.
+a port. It uses that pipe to set the window size and to press the button a person
+would press. The rendering itself is done by the plugin.
 """
 
+import contextlib
 import hashlib
 import json
 import os
 import pathlib
 import re
 import select
+import shutil
+import signal
 import socket
 import subprocess
 import sys
@@ -19,6 +22,11 @@ import time
 HOME = pathlib.Path(os.environ["HOME"])
 PROFILE = HOME / ".config/obsidian"
 OUT = pathlib.Path("/out")
+VAULT_CONFIG = pathlib.Path("/vault/.obsidian")
+# Untouched copy of what capture.py prepared; Obsidian rewrites its settings files.
+CONFIG = pathlib.Path("/tmp/vault-config")
+# More than the plugin's own limit for a document that never settles.
+DOCUMENT_SECONDS = 60
 LOG = pathlib.Path("/tmp/obsidian-stdio.log")
 
 CLICK_TRUST = """(() => {
@@ -61,6 +69,10 @@ class Obsidian:
         self.buffer = b""
         self.last_id = 0
 
+    def close(self):
+        os.close(self.write_fd)
+        os.close(self.read_fd)
+
     def call(self, method, params=None, session=None, timeout=10):
         self.last_id += 1
         message = {"id": self.last_id, "method": method, "params": params or {}}
@@ -93,56 +105,71 @@ class Obsidian:
         return reply.get("result", {}).get("value")
 
 
-class Capture:
-    def __init__(self, job):
-        self.job = job
-        self.deadline = time.monotonic() + job["timeout"]
-        self.stage = "starting"
-        self.obsidian = Obsidian()
+def wait_for(obsidian, stage, deadline, condition):
+    while True:
+        value = condition()
+        if value:
+            return value
+        if obsidian.process.poll() is not None:
+            raise Failure(f"Obsidian exited with status {obsidian.process.returncode} while {stage}")
+        if time.monotonic() > deadline:
+            raise Failure(f"timed out while {stage}")
+        time.sleep(0.02)
 
-    def wait_for(self, stage, condition):
-        self.stage = stage
+
+def end_all_processes():
+    """This script is process 1, so it can signal everything else and is handed every orphan."""
+    with contextlib.suppress(ProcessLookupError):
+        os.kill(-1, signal.SIGKILL)
+    with contextlib.suppress(ChildProcessError):
         while True:
-            if self.obsidian.process.poll() is not None:
-                raise Failure(f"Obsidian exited with status {self.obsidian.process.returncode} while {stage}")
-            value = condition()
-            if value:
-                return value
-            if time.monotonic() > self.deadline:
-                raise Failure(f"timed out after {self.job['timeout']} s while {stage}")
-            time.sleep(0.02)
+            os.waitpid(-1, 0)
 
-    def result(self, stage):
+
+def capture(document, job, deadline):
+    """Render one document in an Obsidian that has never seen another.
+
+    MathJax keeps macros and labels from earlier documents. Reloading the window clears
+    those, but it can also cut off Obsidian while it rewrites its settings files, and the
+    next page then starts with an empty one. So start over completely.
+    """
+    shutil.rmtree(HOME, ignore_errors=True)
+    shutil.rmtree(VAULT_CONFIG, ignore_errors=True)
+    shutil.copytree(CONFIG, VAULT_CONFIG)
+    write_profile()
+    (OUT / "turn.json").write_text(json.dumps({"document": document, "width": job["render_width"]}))
+    deadline = min(deadline, time.monotonic() + DOCUMENT_SECONDS)
+
+    obsidian = Obsidian()
+    try:
+        session = wait_for(obsidian, f"opening a window for {document}", deadline, obsidian.session)
+        width, height = job["viewport"]
+        obsidian.call("Emulation.setDeviceMetricsOverride",
+                      {"width": width, "height": height, "deviceScaleFactor": 1, "mobile": False}, session)
+        wait_for(obsidian, f"waiting for the trust prompt for {document}", deadline,
+                 lambda: obsidian.evaluate(session, CLICK_TRUST))
         path = OUT / "result.json"
-        self.wait_for(stage, path.exists)
-        result = json.loads(path.read_text())
-        path.unlink()
-        if not result["ok"]:
-            raise Failure(result["error"])
-        return result
+        wait_for(obsidian, f"rendering {document}", deadline, path.exists)
+    finally:
+        end_all_processes()
+        obsidian.close()
+    result = json.loads(path.read_text())
+    path.unlink()
+    if not result["ok"]:
+        raise Failure(result["error"])
+    if result["environment"]["viewport"] != job["viewport"]:
+        raise Failure(f"the viewport is {result['environment']['viewport']}, not {job['viewport']}")
+    check_profile()
+    return result
 
-    def run(self):
-        session = self.wait_for("opening a window", self.obsidian.session)
-        width, height = self.job["viewport"]
-        self.obsidian.call("Emulation.setDeviceMetricsOverride",
-                           {"width": width, "height": height, "deviceScaleFactor": 1, "mobile": False}, session)
-        self.wait_for("waiting for the trust prompt", lambda: self.obsidian.evaluate(session, CLICK_TRUST))
-        self.result("waiting for the plugin to start")
 
-        # MathJax keeps macros and labels from earlier documents, and other parts of the
-        # page may keep state too. A reload gives every document, also the first, a new page.
-        documents, common = {}, None
-        for document in self.job["documents"]:
-            (OUT / "turn.json").write_text(json.dumps({"document": document, "width": self.job["render_width"]}))
-            self.obsidian.call("Page.reload", session=session)
-            result = self.result(f"rendering {document}")
-            documents[document] = {"empty": result.pop("empty")}
-            if common not in (None, result):
-                raise Failure(f"{document}: the environment changed from {common} to {result}")
-            common = result
-        if common["environment"]["viewport"] != self.job["viewport"]:
-            raise Failure(f"the viewport is {common['environment']['viewport']}, not {self.job['viewport']}")
-        return documents, common
+def check_profile():
+    # The profile must not have picked up a newer payload next to the bundled one.
+    loaded = re.findall(r"Loaded main app package (\S+)", (PROFILE / "obsidian.log").read_text())
+    if loaded != ["/opt/obsidian/resources/obsidian.asar"] or list(PROFILE.glob("*.asar*")):
+        raise Failure(f"Obsidian loaded an unexpected app payload: {loaded}")
+    if json.loads((PROFILE / "obsidian.json").read_text()).get("updateDisabled") is not True:
+        raise Failure("automatic updates are not turned off")
 
 
 def packages_sha256():
@@ -154,15 +181,15 @@ def packages_sha256():
 
 def run(job):
     require_no_network()
-    write_profile()
-    documents, common = Capture(job).run()
-
-    # The profile must not have picked up a newer payload next to the bundled one.
-    loaded = re.findall(r"Loaded main app package (\S+)", (PROFILE / "obsidian.log").read_text())
-    if loaded != ["/opt/obsidian/resources/obsidian.asar"] or list(PROFILE.glob("*.asar*")):
-        raise Failure(f"Obsidian loaded an unexpected app payload: {loaded}")
-    if json.loads((PROFILE / "obsidian.json").read_text()).get("updateDisabled") is not True:
-        raise Failure("automatic updates are not turned off")
+    shutil.copytree(VAULT_CONFIG, CONFIG)
+    deadline = time.monotonic() + job["timeout"]
+    documents, common = {}, None
+    for document in job["documents"]:
+        result = capture(document, job, deadline)
+        documents[document] = {"empty": result.pop("empty")}
+        if common not in (None, result):
+            raise Failure(f"{document}: the environment changed from {common} to {result}")
+        common = result
 
     installer = re.search(r"\bobsidian/(\S+)", common["userAgent"])
     (OUT / "runtime.json").write_text(json.dumps({

@@ -27,7 +27,7 @@ DOCUMENTS = {
     # Long enough to wrap differently at different widths.
     "diagram.md": "```mermaid\nsequenceDiagram\n    Alice->>John: Hello John, how are you doing today, "
                   "and can you hear me from over there?\n```\n\n> [!note]\n> text\n",
-    # m2 renders differently when it shares a page with an earlier m1.
+    # m2 renders differently in an Obsidian that has rendered m1.
     "m1.md": "$$\\newcommand{\\foo}{XYZ} a \\label{eq1}\\tag{1}$$\n",
     "m2.md": "$$\\foo + b \\label{eq1}\\tag{1}$$\n",
     # Keeps changing after MarkdownRenderer.render has resolved: the table is filled in
@@ -119,7 +119,7 @@ class EndToEndTest(unittest.TestCase):
         run = self.start("late", "--timeout", "1", *DOCUMENTS)
         _, stderr = run.communicate(timeout=60)
         self.assertEqual(run.returncode, 1)
-        self.assertIn("timed out after 1 s", stderr)
+        self.assertIn("timed out while", stderr)
         self.assertFalse((self.tmp / "late").exists())
 
     def test_capture_with_a_network_is_refused(self):

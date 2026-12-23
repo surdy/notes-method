@@ -104,7 +104,7 @@ def container_name(work):
 
 
 def remove_container(work):
-    subprocess.run(["podman", "rm", "--force", "--ignore", container_name(work)], stdout=subprocess.DEVNULL)
+    subprocess.run(["podman", "rm", "--force", "--time=0", "--ignore", container_name(work)], stdout=subprocess.DEVNULL)
 
 
 def file_sha256(path):
@@ -303,7 +303,7 @@ def capture(args, pins):
             "environment": {
                 **runtime["environment"],
                 "random": "seeded per document",
-                "isolation": "window reload before each document, new profile per run",
+                "isolation": "new process, profile and settings for each document",
                 "file_mtime": FIXED_MTIME,
                 "updates": "disabled",
                 "network": "none",
