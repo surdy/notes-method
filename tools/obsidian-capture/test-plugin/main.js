@@ -33,6 +33,10 @@ const CASES = {
   random: (el) => el.createSpan({ text: String(Math.random()) }),
   clock: (el) => el.createSpan({ text: String(Date.now()) }),
   error: () => setTimeout(() => { throw new Error("misbehaved"); }),
+  surrogate: (el) => el.createSpan({ text: "\ud83d" }),
+  // See pretendToIndexLate.
+  unindexed: () => {},
+  changing: () => {},
   crash: () => process.crash(),
 };
 
@@ -46,6 +50,30 @@ function finishAfter(ms, el, also) {
 
 module.exports = class Misbehave extends obsidian.Plugin {
   onload() {
+    this.pretendToIndexLate();
     this.registerMarkdownCodeBlockProcessor("misbehave", (source, el) => CASES[source.trim()](el));
+  }
+
+  // In a vault with unindexed.md, the links of that note go missing for 5 s and nothing
+  // announces their return. In a vault with changing.md, Obsidian keeps announcing changes
+  // for 4 s, and has only an unfinished entry until then.
+  pretendToIndexLate() {
+    const { metadataCache, vault } = this.app;
+    if (vault.getFileByPath("unindexed.md")) {
+      const { resolvedLinks } = metadataCache;
+      const links = resolvedLinks["unindexed.md"] || {};
+      delete resolvedLinks["unindexed.md"];
+      setTimeout(() => (resolvedLinks["unindexed.md"] = links), 5000);
+    }
+    const changing = vault.getFileByPath("changing.md");
+    if (changing) {
+      const getCache = metadataCache.getCache.bind(metadataCache);
+      let left = 8;
+      metadataCache.getCache = (path) => (path === "changing.md" && left ? { unfinished: true } : getCache(path));
+      const timer = setInterval(() => {
+        metadataCache.trigger("resolve", changing);
+        if (--left === 0) clearInterval(timer);
+      }, 500);
+    }
   }
 };

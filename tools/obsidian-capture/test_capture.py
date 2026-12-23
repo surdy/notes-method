@@ -139,7 +139,8 @@ class CaptureTest(unittest.TestCase):
         self.assertEqual(record["obsidian"]["app"], VERSION)
         self.assertEqual([d["path"] for d in record["documents"]], ["a.md", "Sub/b c.md"])
         self.assertEqual(record["documents"][1]["captures"],
-                         {"html/strict-off": {"empty": False}, "html/strict-on": {"empty": False}, "metadata": {}})
+                         {"html/strict-off": {"empty": False, "ignored": []},
+                          "html/strict-on": {"empty": False, "ignored": []}, "metadata": {}})
         self.assertEqual(record["rejected"], [])
         self.assertNotIn(str(self.tmp), (self.out / "capture.json").read_text())
 
@@ -177,6 +178,21 @@ class CaptureTest(unittest.TestCase):
             described = captures["a.md"][name]
             self.assertIn(f"app://{described['vault_id']}/vault/pic.png", (self.out / name / "a.html").read_text())
         self.assertNotIn("vault_id", captures["Sub/b c.md"]["html/strict-off"])
+
+    def test_the_first_of_the_two_captures_is_saved(self):
+        self.run_main("--reading-view=2")
+        captures = next(d["captures"] for d in self.record()["documents"] if d["path"] == "a.md")
+        for name in ("html/strict-off", "html/strict-on", "reading-view"):
+            self.assertEqual(captures[name]["vault_id"][-1], "1")
+            self.assertIn(captures[name]["vault_id"], (self.out / name / "a.html").read_text())
+
+    def test_what_the_comparison_ignored_is_recorded(self):
+        self.run_main("--reading-view=2")
+        captures = {d["path"]: d["captures"] for d in self.record()["documents"]}
+        ids = ["vault-id", "footnote-ids", "sankey-ids"]
+        self.assertEqual(captures["a.md"]["html/strict-on"]["ignored"], ids)
+        self.assertEqual(captures["a.md"]["reading-view"]["ignored"], [*ids, "reading-view-height"])
+        self.assertEqual(captures["Sub/b c.md"]["html/strict-on"]["ignored"], [])
 
     def test_unstable_documents_are_rejected_and_the_rest_is_kept(self):
         for mode in ("unstable", "unstable-id", "unstable-suffix", "unstable-height"):
@@ -237,7 +253,8 @@ class CaptureTest(unittest.TestCase):
             samples.append([f for f in self.files() if f.startswith("reading-view/")])
             # Which documents are sampled may not depend on what else there is, or a
             # growing corpus would replace the sample each time.
-            (self.vault / "n8.md").write_text("n")
+            for i in range(4):
+                (self.vault / f"0{i}.md").write_text("sorts first")
         self.assertEqual(len(samples[0]), 3)
         self.assertGreaterEqual(len(set(samples[0]) & set(samples[1])), 2)
         sampled = [d["path"] for d in self.record()["documents"] if "reading-view" in d["captures"]]
@@ -257,7 +274,9 @@ class CaptureTest(unittest.TestCase):
         self.assert_failed(self.run_main(FAKE_MODE="all-error"), "every document was rejected")
 
     def test_a_setting_that_did_not_take_effect_fails(self):
-        self.assert_failed(self.run_main(FAKE_MODE="setting-ignored"), "did not apply strictLineBreaks=true")
+        for mode in ("setting-ignored", "setting-late", "setting-lost"):
+            with self.subTest(mode):
+                self.assert_failed(self.run_main(FAKE_MODE=mode), "did not apply strictLineBreaks=true")
 
     def test_workers_that_disagree_about_the_environment_fail(self):
         self.assert_failed(self.run_main(FAKE_MODE="environment"), "environment changed")
@@ -282,16 +301,55 @@ class CaptureTest(unittest.TestCase):
         self.assertEqual(seen[0], seen[1])
         self.assertEqual(seen[0], seen[2])
 
-    def test_corpus_hash_covers_the_documents_and_nothing_hidden(self):
-        hashes = []
-        for name, change in (("one", None), ("two", self.vault / ".obsidian/app.json"), ("three", self.vault / "a.md")):
-            if change:
-                change.write_text("changed")
+    def test_corpus_hash_covers_every_visible_file(self):
+        def corpus_hash(name):
             self.out = self.tmp / name
-            self.assertEqual(self.run_main()[0], 0)
-            hashes.append(self.record()["corpus_sha256"])
-        self.assertEqual(hashes[0], hashes[1])
-        self.assertNotEqual(hashes[0], hashes[2])
+            self.assertEqual(self.run_main(docs=("a.md",))[0], 0)
+            return self.record()["corpus_sha256"]
+
+        original = corpus_hash("original")
+        (self.vault / ".obsidian/app.json").write_text("changed")
+        (self.vault / "Empty/Nested").mkdir(parents=True)  # git does not carry it
+        self.assertEqual(corpus_hash("unchanged"), original)
+        # b c.md is not captured here, but a.md could embed it.
+        for name in ("a.md", "Sub/b c.md", "picture.png"):
+            with self.subTest(name):
+                before = corpus_hash(f"before {name[-4:]}")
+                (self.vault / name).write_text("changed")
+                self.assertNotEqual(corpus_hash(f"after {name[-4:]}"), before)
+
+    def test_notes_whose_output_would_collide_are_refused(self):
+        for folder in ("a.html", "a.json", "Sub/b c.html"):
+            with self.subTest(folder):
+                (self.vault / folder).mkdir()
+                (self.vault / folder / "y.md").write_text("y")
+                self.assert_failed(self.run_main(docs=("a.md",)), f"needs a file and a folder named {folder}, rename")
+                shutil.rmtree(self.vault / folder)
+        self.assertEqual(self.podman_calls(), [])
+
+    def test_file_names_that_are_not_utf8_are_refused(self):
+        bad = os.fsencode(self.vault) + b"/caf\xe9.md"
+        with open(bad, "w"):
+            pass
+        self.assert_failed(self.run_main(), "caf\\xe9.md")
+
+    def test_documents_can_be_named_in_other_ways(self):
+        self.assertEqual(self.run_main(docs=("./a.md", "a.md", "Sub//b c.md"))[0], 0)
+        self.assertEqual([d["path"] for d in self.record()["documents"]], ["a.md", "Sub/b c.md"])
+
+    def test_documents_are_looked_up_in_the_copy(self):
+        copytree = shutil.copytree
+
+        def copy_and_delete(*args, **options):
+            copytree(*args, **options)
+            (self.vault / "a.md").unlink(missing_ok=True)
+
+        with mock.patch("shutil.copytree", copy_and_delete):
+            code, stderr = self.run_main()
+        self.assertEqual(code, 0, stderr)
+
+    def test_every_launch_may_take_as_long_as_it_is_allowed_to(self):
+        self.assertGreaterEqual(capture.default_timeout(100), 100 * capture.LAUNCH_SECONDS)
 
     def test_record_identifies_obsidian_the_tool_and_the_environment(self):
         self.run_main()

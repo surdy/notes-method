@@ -42,7 +42,7 @@ def metadata_report(turn):
         text = "{}" + (turn["round"] if mode == "metadata-unstable" and path.name == "a.md" else "")
         (folder / path).with_suffix(".json").write_text(text)
     return {"output": turn["output"], "errors": {"a.md": "odd value"} if mode == "metadata-error" else {},
-            "strict_line_breaks": turn["settings"]["strictLineBreaks"]}
+            "strict_line_breaks": [turn["settings"]["strictLineBreaks"]] * 2}
 
 
 def turn_report(turn):
@@ -50,8 +50,10 @@ def turn_report(turn):
         return metadata_report(turn)
     doc, bad = turn["document"], turn["document"] == "a.md"
     strict = turn["settings"]["strictLineBreaks"] and mode != "setting-ignored"
-    vault_id, suffix = uuid.uuid4().hex + "00", uuid.uuid4().hex[:16]
-    outcome = {"output": turn["output"], "empty": False, "strict_line_breaks": strict, "vault_id": vault_id}
+    # The last digit tells the test which round it is looking at.
+    vault_id, suffix = uuid.uuid4().hex + turn["round"], uuid.uuid4().hex[:16]
+    controls = [strict and mode != "setting-late", strict and mode != "setting-lost"]
+    outcome = {"output": turn["output"], "empty": False, "strict_line_breaks": controls, "vault_id": vault_id}
     if mode == "all-error" or bad and (mode == "error" or mode == "error-once" and turn["round"] == "2"):
         return {"output": turn["output"], "error": "it broke"}
     if bad and turn["capture"] == "reading-view" and mode == "reading-view-error":

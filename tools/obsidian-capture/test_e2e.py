@@ -242,8 +242,17 @@ class EndToEndTest(unittest.TestCase):
             self.assertIn("step 8" if case == "steps" else "finished<", page, case)
             self.assertNotIn("unfinished", page, case)
 
+    def test_waits_for_the_index(self):
+        # Each needs another part of the wait, and would satisfy the other part of the other.
+        for case in ("unindexed", "changing"):
+            with self.subTest(case):
+                code, stderr = self.misbehave(case, [case])
+                self.assertEqual(code, 0, stderr)
+                self.assertIn("sections", self.metadata(case, f"{case}.md")["cache"])
+
     def test_what_never_settles_or_breaks_is_rejected(self):
         reasons = {"endless": "not settled", "random": "unstable", "clock": "unstable", "error": "misbehaved",
+                   "surrogate": "half of a surrogate pair",
                    "crash": "timed out while rendering"}
         self.assertEqual(self.misbehave("rejects", ("quiet", *reasons))[0], capture.EXIT_REJECTED)
         record = self.record("rejects")
