@@ -1,15 +1,28 @@
 //! For every rule: what it removes, and that it hides nothing that means something.
 
-use notesmith_parity::html::{Tree, parse};
+use notesmith_parity::html::Tree;
 use notesmith_parity::json::{self, Json};
 use notesmith_parity::metadata::{keys_in_order, reordered, same};
-use notesmith_parity::rules::{self, Counts, Offsets, Rule, normalize_field, normalize_html};
+use notesmith_parity::rules::{
+    self, Counts, Offsets, Recorded, Rule, normalize_field, normalize_html,
+};
 
 const ID: &str = "0029d2c2b51f216705e5";
 
+fn parse(html: &str) -> Tree {
+    notesmith_parity::html::parse(html).unwrap()
+}
+
 fn html(text: &str, vault_id: Option<&str>) -> (Tree, Counts) {
     let mut counts = Counts::default();
-    (normalize_html(parse(text), vault_id, &mut counts), counts)
+    let recorded = Recorded {
+        vault_id,
+        mermaid: None,
+    };
+    (
+        normalize_html(parse(text), recorded, &mut counts).unwrap(),
+        counts,
+    )
 }
 
 /// `obsidian` matches `same` and none of `different`; the rule is counted `times` for it.
@@ -105,20 +118,84 @@ fn math_source_hides_only_the_drawing() {
 }
 
 #[test]
-fn mermaid_drawing_hides_only_what_is_in_the_container() {
-    check(
-        &rules::MERMAID,
-        1,
-        r#"<div class="mermaid node-insert-event"><svg><g>A</g></svg></div><p>x</p>"#,
-        r#"<div class="mermaid node-insert-event">graph TD</div><p>x</p>"#,
-        &[
-            r#"<pre><code class="language-mermaid">graph TD</code></pre><p>x</p>"#,
-            r#"<div class="mermaid">graph TD</div><p>x</p>"#,
-            r#"<p>x</p><div class="mermaid node-insert-event">graph TD</div>"#,
-            r#"<div class="mermaid node-insert-event">graph TD</div>"#,
-            r#"<div class="mermaid node-insert-event">graph TD<p>x</p></div>"#,
-        ],
+fn math_source_wants_nothing_beside_the_drawing() {
+    let math = r#"<mjx-math data-latex="a"><mjx-mi>a</mjx-mi></mjx-math>"#;
+    for inside in [
+        format!("<mjx-container>{math}</mjx-container> b"),
+        format!("<mjx-container>{math}</mjx-container><b>b</b>"),
+        format!("<mjx-container>{math}b</mjx-container>"),
+        format!("<mjx-container>{math}{math}</mjx-container>"),
+        format!("b<mjx-container>{math}</mjx-container>"),
+    ] {
+        let page = format!(r#"<span class="math">{inside}</span>"#);
+        assert_eq!(html(&page, None).0, parse(&page), "{inside}");
+    }
+}
+
+fn diagrams(page: &str, sources: &[&str]) -> Result<Tree, String> {
+    let sources: Vec<_> = sources.iter().map(|source| source.to_string()).collect();
+    let recorded = Recorded {
+        vault_id: None,
+        mermaid: Some(&sources),
+    };
+    normalize_html(parse(page), recorded, &mut Counts::default())
+}
+
+#[test]
+fn mermaid_source_hides_only_the_drawing() {
+    let drawn = r#"<div class="mermaid node-insert-event"><svg><g>A</g></svg></div>"#;
+    let plain = |source: &str| format!(r#"<div class="mermaid node-insert-event">{source}</div>"#);
+    let page = format!("{drawn}<p>x</p><ul><li>{drawn}</li></ul>");
+    let expected = diagrams(&page, &["A--&gt;B\n".replace("&gt;", ">").as_str(), "C"]).unwrap();
+    let candidate = |a: &str, b: &str| {
+        html(
+            &format!("{}<p>x</p><ul><li>{}</li></ul>", plain(a), plain(b)),
+            None,
+        )
+        .0
+    };
+    assert_eq!(expected, candidate("A--&gt;B\n", "C"));
+    for (a, b) in [
+        ("A--&gt;B", "C"),
+        ("C", "A--&gt;B\n"),
+        ("A--&gt;B\n", ""),
+        ("A--&gt;B\n", "<b>C</b>"),
+    ] {
+        assert_ne!(expected, candidate(a, b), "hidden: {a:?}, {b:?}");
+    }
+    let as_code = "<pre><code>C</code></pre>";
+    assert_ne!(diagrams(drawn, &["C"]).unwrap(), parse(as_code));
+    assert_ne!(
+        diagrams(drawn, &["C"]).unwrap(),
+        parse("<div class=\"mermaid\">C</div>")
     );
+    assert_eq!(diagrams(drawn, &[""]).unwrap(), parse(&plain("")));
+
+    // A candidate has no record, so what it writes is compared as it is.
+    assert_eq!(html(drawn, None).0, parse(drawn));
+
+    let mut counts = Counts::default();
+    let sources = ["C".to_string()];
+    let recorded = Recorded {
+        vault_id: None,
+        mermaid: Some(&sources),
+    };
+    normalize_html(parse(drawn), recorded, &mut counts).unwrap();
+    assert_eq!(counts.get(&rules::MERMAID), 1);
+}
+
+#[test]
+fn a_diagram_without_its_source_is_an_error() {
+    let drawn = r#"<div class="mermaid node-insert-event"><svg></svg></div>"#;
+    for (page, sources) in [
+        (drawn.to_string(), &[][..]),
+        (drawn.repeat(2), &["A"]),
+        (drawn.to_string(), &["A", "B"]),
+        ("<p>x</p>".into(), &["A"]),
+    ] {
+        let error = diagrams(&page, sources).unwrap_err();
+        assert!(error.contains("diagram"), "{error}");
+    }
 }
 
 #[test]

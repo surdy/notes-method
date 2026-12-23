@@ -21,6 +21,10 @@ impl<F: Fn(&Document) -> Option<String>> Candidate for Fake<F> {
         "fake"
     }
 
+    fn crates(&self) -> &'static [&'static str] {
+        &[]
+    }
+
     fn open<'a>(&'a self, _: &'a Vault) -> Box<dyn Renderer + 'a> {
         Box::new(Open(&self.0))
     }
@@ -63,29 +67,19 @@ fn a_right_answer_passes_everywhere() {
         [
             "notes/a.md :: html/strict-off",
             "notes/a.md :: html/strict-on",
-            "notes/a.md :: metadata/links",
+            "notes/a.md :: metadata/resolvedLinks",
             "notes/a.md :: metadata/tags",
+            "notes/a.md :: metadata/unresolvedLinks",
             "notes/b/c.md :: html/strict-off",
             "notes/b/c.md :: html/strict-on",
-            "notes/b/c.md :: metadata/links",
+            "notes/b/c.md :: metadata/resolvedLinks",
             "notes/b/c.md :: metadata/tags",
+            "notes/b/c.md :: metadata/unresolvedLinks",
         ]
     );
     assert_eq!(failing(&results), BTreeSet::new());
-    assert_eq!(
-        results.cases[2].outcome,
-        Outcome::Pass {
-            empty: true,
-            unseen: false
-        }
-    );
-    assert_eq!(
-        results.cases[3].outcome,
-        Outcome::Pass {
-            empty: false,
-            unseen: false
-        }
-    );
+    assert_eq!(results.cases[2].outcome, Outcome::Empty);
+    assert_eq!(results.cases[3].outcome, Outcome::Pass);
 }
 
 #[test]
@@ -268,16 +262,86 @@ fn known_failures_are_judged() {
     assert_eq!(verdict.regressed, [on]);
     assert_eq!(verdict.promotable, ["notes/b.md :: metadata/tags"]);
     assert_eq!(verdict.stale, ["notes/z.md :: metadata"]);
+}
 
-    let must_pass = known(&[
-        off,
-        "notes/b.md :: html/strict-on",
-        "notes/gone.md :: metadata/tags",
-    ]);
-    assert_eq!(
-        known::missing(&results, &must_pass),
-        [off, "notes/gone.md :: metadata/tags"]
+#[test]
+fn a_fixed_field_of_the_candidates_own_can_be_promoted() {
+    // The case is gone with the field, but the note is not.
+    let vaults = Repository::new(&["a"]).load();
+    let results = run(&vaults, |_| None);
+    let known = [
+        "notes/a.md :: metadata/made up".to_string(),
+        "notes/z.md :: metadata/tags".to_string(),
+    ]
+    .into();
+    let verdict = known::judge(&results, &known);
+    assert_eq!(verdict.promotable, ["notes/a.md :: metadata/made up"]);
+    assert_eq!(verdict.stale, ["notes/z.md :: metadata/tags"]);
+}
+
+#[test]
+fn every_case_that_passed_has_to_pass_or_be_acknowledged() {
+    let vaults = Repository::new(&["a", "b"]).load();
+    let all = [run(&vaults, |document| {
+        (document.path == "a.md").then(String::new)
+    })];
+    let before = "fake notes/a.md :: html/strict-off\nfake notes/b.md :: html/strict-on\n\
+                  fake notes/gone.md :: metadata/tags\nremoved notes/b.md :: html/strict-on\n";
+    let demoted = |acknowledged: &str| {
+        let acknowledged = known::acknowledged("", acknowledged).unwrap();
+        known::demoted(&all, &known::passed(before).unwrap(), &acknowledged)
+    };
+    let (failing, gone) = (
+        "fake notes/a.md :: html/strict-off",
+        "fake notes/gone.md :: metadata/tags",
     );
+    let removed = "removed notes/b.md :: html/strict-on";
+    assert_eq!(demoted(""), [failing, gone, removed]);
+    assert_eq!(
+        demoted(&format!("# Because.\n{gone}\n{failing}\n")),
+        [removed]
+    );
+    assert_eq!(
+        demoted(&format!("# Because.\n{gone}\n{failing}\n{removed}\n")),
+        [""; 0]
+    );
+}
+
+#[test]
+fn lines_that_are_no_cases_are_errors() {
+    for text in [
+        "fake\n",
+        "notes/a.md :: html/strict-on\n",
+        "fake notes/a.md\n",
+        "# x\n",
+        "fake  :: x\n",
+        " a.md :: x\n",
+    ] {
+        assert!(known::passed(text).is_err(), "{text:?}");
+    }
+    assert!(known::passed("").unwrap().is_empty());
+}
+
+#[test]
+fn an_acknowledgement_has_a_reason_and_counts_only_in_the_change_that_adds_it() {
+    let (a, b) = (
+        "fake notes/a.md :: html/strict-off",
+        "fake notes/b.md :: html/strict-off",
+    );
+    let before = format!("# Why.\n{a}\n");
+    let lines = |now: &str| {
+        known::acknowledged(&before, now).map(|lines| lines.into_iter().collect::<Vec<_>>())
+    };
+    assert_eq!(lines(&before).unwrap(), [""; 0]);
+    assert_eq!(lines(&format!("{before}\n# Another.\n{b}\n")).unwrap(), [b]);
+    assert_eq!(lines(&format!("{before}\n# Again.\n{a}\n")).unwrap(), [a]);
+    assert!(lines(&format!("{before}\n{b}\n")).is_err(), "no reason");
+    assert!(
+        lines(&format!("{before}\n#\n{b}\n")).is_err(),
+        "an empty reason"
+    );
+    assert!(lines(&format!("{before}\n# Why.\nnonsense\n")).is_err());
+    assert!(lines("").is_err(), "the history was changed");
 }
 
 #[test]
@@ -310,8 +374,8 @@ fn the_report_shows_candidates_side_by_side_and_groups_their_differences() {
     };
     assert_eq!(line("html/strict-off"), "html/strict-off 2/2 0/2");
     assert_eq!(
-        line("metadata/links"),
-        "metadata/links 2/2 (2 empty) 2/2 (2 empty)"
+        line("metadata/resolvedLinks"),
+        "metadata/resolvedLinks 0/0 2 empty 0/0 2 empty"
     );
     assert_eq!(line("    4  "), "4 paragraph: p: attributes dir");
     assert!(text.contains("notes/a.md :: html/strict-off") && text.contains("3 more"));
@@ -343,4 +407,209 @@ fn a_missing_capture_of_a_whole_vault_is_an_error() {
     );
     assert!(corpus::load(repository.0.path()).is_err());
     assert!(corpus::load(Path::new("/nonexistent")).is_err());
+}
+
+fn cases(results: &Results, wanted: fn(&Outcome) -> bool) -> Vec<&str> {
+    let cases = results.cases.iter().filter(|case| wanted(&case.outcome));
+    cases.map(|case| case.id.as_str()).collect()
+}
+
+/// Has the right tags, and whatever else it is given.
+struct Extra(Fields);
+
+impl Candidate for Extra {
+    fn name(&self) -> &'static str {
+        "extra"
+    }
+
+    fn crates(&self) -> &'static [&'static str] {
+        &[]
+    }
+
+    fn open<'a>(&'a self, _: &'a Vault) -> Box<dyn Renderer + 'a> {
+        Box::new(ExtraOpen(self))
+    }
+}
+
+struct ExtraOpen<'a>(&'a Extra);
+
+impl Renderer for ExtraOpen<'_> {
+    fn html(&self, _: &Document, _: bool) -> anyhow::Result<String> {
+        Ok(PAGE.into())
+    }
+
+    fn metadata(&self, _: &Document) -> anyhow::Result<Fields> {
+        Ok(self.0.0.clone())
+    }
+}
+
+#[test]
+fn a_candidate_cannot_change_what_it_is_scored_on() {
+    let vaults = Repository::new(&["a", "b"]).load();
+    let results = |fields: Fields| report::run(&vaults, &Extra(fields));
+    let tags = || Some(json::parse(r##"[{"tag": "#x"}]"##).unwrap());
+    let plain = results([("tags".to_string(), tags())].into());
+    // Fields that Obsidian never uses, and that have nothing in them, earn nothing.
+    let mut many: Fields = (0..50).map(|n| (format!("made up {n}"), None)).collect();
+    many.insert("tags".into(), tags());
+    many.insert("resolvedLinks".into(), Some(json::parse("{}").unwrap()));
+    let many = results(many);
+    let ids = |results: &Results| {
+        results
+            .cases
+            .iter()
+            .map(|case| case.id.clone())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(ids(&plain), ids(&many));
+    let same_cells = |results: &Results| report::print(std::slice::from_ref(results), 0);
+    assert_eq!(same_cells(&plain), same_cells(&many));
+    // One that fails at everything has the same cases, too.
+    let nothing = run(&vaults, |_| panic!("boom"));
+    assert_eq!(ids(&plain), ids(&nothing));
+}
+
+#[test]
+fn what_obsidian_does_not_have_fails_but_is_not_in_the_total() {
+    let vaults = Repository::new(&["a"]).load();
+    let results = report::run(
+        &vaults,
+        &Extra(
+            [
+                ("made up".to_string(), Some(json::parse("[1]").unwrap())),
+                (
+                    "unresolvedLinks".to_string(),
+                    Some(json::parse(r#"{"z": 1}"#).unwrap()),
+                ),
+            ]
+            .into(),
+        ),
+    );
+    assert_eq!(
+        cases(&results, |outcome| matches!(outcome, Outcome::Extra(_))),
+        [
+            "notes/a.md :: metadata/made up",
+            "notes/a.md :: metadata/unresolvedLinks"
+        ]
+    );
+    assert_eq!(
+        cases(&results, |outcome| matches!(outcome, Outcome::Fail(_))),
+        ["notes/a.md :: metadata/tags"]
+    );
+    assert_eq!(failing(&results).len(), 3);
+    let text = report::print(&[results], 1);
+    assert!(text.contains("made up: made up: not in Obsidian"), "{text}");
+    let line = text
+        .lines()
+        .find(|line| line.starts_with("metadata/made up"))
+        .unwrap();
+    assert!(line.contains("0/0") && line.contains("1 extra"), "{line}");
+}
+
+#[test]
+fn a_page_that_is_empty_on_both_sides_is_not_a_match() {
+    let repository = Repository::new(&["a", "b"]);
+    repository.capture("html/strict-off/a.html", "");
+    repository.capture("html/strict-off/b.html", "");
+    let results = run(&repository.load(), |document| {
+        (document.path == "a.md").then(String::new)
+    });
+    assert_eq!(results.cases[0].outcome, Outcome::Empty);
+    let b = results
+        .cases
+        .iter()
+        .find(|case| case.id == "notes/b.md :: html/strict-off")
+        .unwrap();
+    assert!(matches!(b.outcome, Outcome::Extra(_)));
+}
+
+#[test]
+fn a_page_nested_too_deep_fails_alone() {
+    let vaults = Repository::new(&["a", "b"]).load();
+    let results = run(&vaults, |document| {
+        (document.path == "a.md").then(|| "<i>".repeat(100_000))
+    });
+    assert_eq!(failing(&results).len(), 2);
+    let Outcome::Fail(found) = &results.cases[0].outcome else {
+        panic!()
+    };
+    assert!(found.candidate.contains("nested"), "{}", found.candidate);
+}
+
+#[test]
+fn diagram_sources_come_from_the_capture() {
+    let drawn = r#"<div class="mermaid node-insert-event"><svg></svg></div>"#;
+    let outcome = |mermaid: &str| {
+        let repository = Repository::new(&["a"]);
+        repository.capture("html/strict-off/a.html", drawn);
+        let record = "test-fixtures/obsidian-parity/captures/notes/capture.json";
+        let text = fs::read_to_string(repository.0.path().join(record)).unwrap();
+        repository.write(
+            record,
+            text.replacen(
+                r#""empty": false"#,
+                &format!(r#""empty": false{mermaid}"#),
+                1,
+            ),
+        );
+        let plain = r#"<div class="mermaid node-insert-event">a</div>"#;
+        run(&repository.load(), |_| Some(plain.into()))
+            .cases
+            .remove(0)
+            .outcome
+    };
+    assert_eq!(outcome(r#", "mermaid": ["a"]"#), Outcome::Pass);
+    assert!(
+        matches!(outcome(r#", "mermaid": ["b"]"#), Outcome::Fail(found) if found.group == "div > #text: text")
+    );
+    for unusable in ["", r#", "mermaid": []"#, r#", "mermaid": ["a", "b"]"#] {
+        assert!(
+            matches!(outcome(unusable), Outcome::Fail(found) if found.group == "unusable"),
+            "{unusable}"
+        );
+    }
+}
+
+#[test]
+fn a_capture_edited_by_hand_is_noticed() {
+    type Edit = fn(&Repository);
+    let edits: [(&str, Edit); 4] = [
+        ("html/strict-on/a.html: not", |r| {
+            r.capture("html/strict-on/a.html", "<p>a</p>")
+        }),
+        ("metadata/a.json: not", |r| {
+            r.capture("metadata/a.json", "{}")
+        }),
+        ("html/new.html: not", |r| r.capture("html/new.html", "")),
+        ("metadata/a.json: gone", |r| {
+            fs::remove_file(
+                r.0.path()
+                    .join("test-fixtures/obsidian-parity/captures/notes/metadata/a.json"),
+            )
+            .unwrap();
+        }),
+    ];
+    for (expected, edit) in edits {
+        let repository = Repository::new(&["a"]);
+        edit(&repository);
+        let drift = &repository.load()[0].drift;
+        assert!(
+            drift.len() == 1 && drift[0].starts_with(expected),
+            "{expected}: {drift:?}"
+        );
+    }
+}
+
+#[test]
+fn a_capture_without_hashes_is_out_of_date() {
+    let repository = Repository::new(&["a"]);
+    let record = "test-fixtures/obsidian-parity/captures/notes/capture.json";
+    let text = fs::read_to_string(repository.0.path().join(record)).unwrap();
+    repository.write(record, text.replace(r#""files""#, r#""other""#));
+    assert!(
+        repository.load()[0]
+            .drift
+            .iter()
+            .any(|line| line.contains("hashes"))
+    );
 }

@@ -24,21 +24,35 @@ pub enum Data {
     },
     Text(String),
     Comment(String),
-    /// Where a rule has taken out something that cannot be compared.
-    Unseen(&'static str),
 }
 
-/// Parse as a browser would when it assigns `innerHTML` of a `div`.
-pub fn parse(html: &str) -> Tree {
+/// Chrome, too, puts no element deeper than this.
+pub const MAX_DEPTH: usize = 512;
+/// How many bytes to parse before looking at the depth again. The parser takes time in
+/// proportion to the depth for every tag, so checking only at the end would be too late.
+const CHUNK: usize = 16 * 1024;
+
+/// Parse as a browser would when it assigns `innerHTML` of a `div`. Fails if the result is
+/// nested deeper than `MAX_DEPTH`.
+pub fn parse(html: &str) -> Result<Tree, String> {
     let div = QualName::new(None, ns!(html), local_name!("div"));
-    let dom = parse_fragment(
+    let mut parser = parse_fragment(
         RcDom::default(),
         ParseOpts::default(),
         div,
         Vec::new(),
         true,
-    )
-    .one(html);
+    );
+    let mut rest = html;
+    while !rest.is_empty() {
+        let end = (CHUNK..rest.len()).find(|&at| rest.is_char_boundary(at));
+        let (chunk, after) = rest.split_at(end.unwrap_or(rest.len()));
+        parser.process(chunk.into());
+        rest = after;
+        check_depth(&parser.tokenizer.sink.sink)?;
+    }
+    let dom = parser.finish();
+    check_depth(&dom)?;
     // The fragment is wrapped in an `html` element.
     let mut open: Vec<(Handle, usize)> = Vec::new();
     for root in dom.document.children.borrow().iter() {
@@ -91,7 +105,29 @@ pub fn parse(html: &str) -> Tree {
         open.extend(children.iter().map(|child| (child.clone(), depth + 1)));
         open[first_child..].reverse();
     }
-    tree
+    Ok(tree)
+}
+
+fn check_depth(dom: &RcDom) -> Result<(), String> {
+    // The document and the `html` element around the fragment are not part of it.
+    let mut open = vec![(dom.document.clone(), 0)];
+    while let Some((node, depth)) = open.pop() {
+        if depth > MAX_DEPTH + 1 {
+            return Err(format!("nested deeper than {MAX_DEPTH} levels"));
+        }
+        if let NodeData::Element {
+            template_contents, ..
+        } = &node.data
+        {
+            if let Some(contents) = &*template_contents.borrow() {
+                let children = contents.children.borrow();
+                open.extend(children.iter().map(|child| (child.clone(), depth + 1)));
+            }
+        }
+        let children = node.children.borrow();
+        open.extend(children.iter().map(|child| (child.clone(), depth + 1)));
+    }
+    Ok(())
 }
 
 fn attribute_name(name: &QualName) -> String {
@@ -101,13 +137,18 @@ fn attribute_name(name: &QualName) -> String {
     }
 }
 
-/// The index just past the last descendant of the node at `index`.
-pub fn subtree_end(tree: &[Node], index: usize) -> usize {
-    let depth = tree[index].depth;
-    tree[index + 1..]
-        .iter()
-        .position(|node| node.depth <= depth)
-        .map_or(tree.len(), |offset| index + 1 + offset)
+/// For each node the index just past its last descendant.
+pub fn subtree_ends(tree: &[Node]) -> Vec<usize> {
+    let mut ends = vec![tree.len(); tree.len()];
+    let mut open: Vec<usize> = Vec::new();
+    for (index, node) in tree.iter().enumerate() {
+        while let Some(&last) = open.last().filter(|last| tree[**last].depth >= node.depth) {
+            ends[last] = index;
+            open.pop();
+        }
+        open.push(index);
+    }
+    ends
 }
 
 impl Node {
@@ -123,7 +164,6 @@ impl Node {
             Data::Element { name, .. } => name,
             Data::Text(_) => "#text",
             Data::Comment(_) => "#comment",
-            Data::Unseen(_) => "#unseen",
         }
     }
 
@@ -150,7 +190,6 @@ impl fmt::Display for Node {
             }
             Data::Text(text) => write!(f, "{text:?}"),
             Data::Comment(text) => write!(f, "<!--{text}-->"),
-            Data::Unseen(what) => write!(f, "[{what}, not compared]"),
         }
     }
 }

@@ -1,7 +1,7 @@
 //! Every normalization rule. Each one risks hiding a real defect from the whole project,
 //! so there are few, and tests/rules.rs shows for each what it still lets through.
 
-use crate::html::{Data, Node, Tree, subtree_end};
+use crate::html::{Data, Node, Tree, subtree_ends};
 use crate::json::Json;
 use std::collections::BTreeMap;
 
@@ -35,10 +35,12 @@ pub const MATH: Rule = Rule {
     blind_to: "how the formula looks",
 };
 pub const MERMAID: Rule = Rule {
-    id: "mermaid-drawing",
-    removes: "what is inside `div.mermaid.node-insert-event`",
-    why: "Drawing is Mermaid's work, and Obsidian's HTML has only the drawing.",
-    blind_to: "the source of the diagram: a wrong one is not noticed",
+    id: "mermaid-source",
+    removes: "what Mermaid drew; its input, which capture.json records, becomes the text of the container",
+    why: "Drawing is Mermaid's work. The HTML has only the drawing, so the capture tool records \
+          what Obsidian gave Mermaid. Only in Obsidian's HTML; a page with more or fewer \
+          diagrams than recorded sources is an error.",
+    blind_to: "how the diagram looks",
 };
 pub const HIGHLIGHTING: Rule = Rule {
     id: "code-highlighting",
@@ -108,13 +110,21 @@ impl Counts {
     }
 }
 
-/// Apply the HTML rules. `vault_id` is the one recorded for this capture, so there is none
-/// for a candidate, which writes `app://vault-id/` itself.
-pub fn normalize_html(tree: Tree, vault_id: Option<&str>, counts: &mut Counts) -> Tree {
-    let tree = replace_vault_id(tree, vault_id, counts);
+/// What capture.json says about a page. There is nothing for a candidate, which writes
+/// `app://vault-id/` and the source of a diagram itself.
+#[derive(Default, Clone, Copy)]
+pub struct Recorded<'a> {
+    pub vault_id: Option<&'a str>,
+    /// The source of each `.mermaid` container, in document order.
+    pub mermaid: Option<&'a [String]>,
+}
+
+/// Apply the HTML rules. Fails if the page does not fit what was recorded about it.
+pub fn normalize_html(tree: Tree, recorded: Recorded, counts: &mut Counts) -> Result<Tree, String> {
+    let tree = replace_vault_id(tree, recorded.vault_id, counts);
     let tree = number_footnote_ids(tree, counts);
-    let tree = undraw(tree, counts);
-    remove_highlighting(tree, counts)
+    let tree = undraw(tree, recorded.mermaid, counts)?;
+    Ok(remove_highlighting(tree, counts))
 }
 
 fn replace_vault_id(mut tree: Tree, vault_id: Option<&str>, counts: &mut Counts) -> Tree {
@@ -173,50 +183,56 @@ fn number_footnote_ids(mut tree: Tree, counts: &mut Counts) -> Tree {
     tree
 }
 
-/// Replace what MathJax and Mermaid drew.
-fn undraw(tree: Tree, counts: &mut Counts) -> Tree {
+/// Replace what MathJax and Mermaid drew with what they were given.
+fn undraw(tree: Tree, mermaid: Option<&[String]>, counts: &mut Counts) -> Result<Tree, String> {
+    let ends = subtree_ends(&tree);
     let mut result = Tree::with_capacity(tree.len());
+    let mut diagrams = 0;
     let mut index = 0;
-    while index < tree.len() {
-        let node = &tree[index];
-        let end = subtree_end(&tree, index);
-        let inside = &tree[index + 1..end];
-        index += 1;
+    while let Some(node) = tree.get(index) {
         result.push(node.clone());
-        let replacement = if let Some(source) = math_source(node, inside) {
+        let source = if let Some(source) = math_source(&tree, &ends, index) {
             counts.add(&MATH, 1);
-            (!source.is_empty()).then(|| Data::Text(source.to_string()))
-        } else if is_diagram(node) && !inside.is_empty() {
+            source
+        } else if let (Some(sources), true) = (mermaid, node.has_class("mermaid")) {
+            diagrams += 1;
             counts.add(&MERMAID, 1);
-            Some(Data::Unseen("a Mermaid diagram"))
+            // One too many is reported below.
+            sources.get(diagrams - 1).map_or("", String::as_str)
         } else {
+            index += 1;
             continue;
         };
-        result.extend(replacement.map(|data| Node {
-            depth: node.depth + 1,
-            data,
-        }));
-        index = end;
+        if !source.is_empty() {
+            result.push(Node {
+                depth: node.depth + 1,
+                data: Data::Text(source.to_string()),
+            });
+        }
+        index = ends[index];
     }
-    result
+    match mermaid {
+        Some(sources) if sources.len() != diagrams => Err(format!(
+            "{diagrams} diagrams, but {} recorded sources",
+            sources.len()
+        )),
+        _ => Ok(result),
+    }
 }
 
 /// MathJax puts `mjx-container` with one `mjx-math` in the container, and nothing else.
-fn math_source<'a>(node: &Node, inside: &'a [Node]) -> Option<&'a str> {
-    let [container, math, ..] = inside else {
+fn math_source<'a>(tree: &'a [Node], ends: &[usize], index: usize) -> Option<&'a str> {
+    let end = ends[index];
+    let [node, container, math, ..] = &tree[index..end] else {
         return None;
     };
-    let alone = subtree_end(inside, 0) == inside.len() && subtree_end(inside, 1) == inside.len();
+    let alone = ends[index + 1] == end && ends[index + 2] == end;
     (node.has_class("math")
         && container.name() == "mjx-container"
         && math.name() == "mjx-math"
         && alone)
         .then(|| math.attr("data-latex"))
         .flatten()
-}
-
-fn is_diagram(node: &Node) -> bool {
-    node.name() == "div" && node.has_class("mermaid") && node.has_class("node-insert-event")
 }
 
 fn remove_highlighting(tree: Tree, counts: &mut Counts) -> Tree {

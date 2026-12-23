@@ -1,0 +1,3 @@
+# Cases that passed once and were given up on purpose. Only add to the end of this file. A
+# line counts only in the change that adds it. Each paragraph is a comment that says why,
+# and below it the lines that the check printed, `<candidate> <case>`.

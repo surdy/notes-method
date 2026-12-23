@@ -3,10 +3,11 @@
 use crate::candidates::{Candidate, Renderer};
 use crate::compare::{self, Difference};
 use crate::corpus::{Document, PAGES, Page, Vault};
-use crate::html::{self, Data, Tree};
+use crate::html::{self, Tree};
 use crate::json::Json;
+use crate::known;
 use crate::metadata::{Fields, Obsidian, obsidian_fields, reordered};
-use crate::rules::{self, Counts, normalize_html};
+use crate::rules::{self, Counts, Recorded, normalize_html};
 use anyhow::{Context, anyhow};
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
@@ -30,20 +31,42 @@ pub struct Case {
     pub outcome: Outcome,
 }
 
+/// Only `Pass` and `Fail` count for the score. Which cases those are depends on Obsidian alone,
+/// so candidates can be compared.
 #[derive(Debug, PartialEq)]
 pub enum Outcome {
-    Pass {
-        /// Neither side has anything here, so passing was easy.
-        empty: bool,
-        /// Part of it cannot be compared.
-        unseen: bool,
-    },
+    /// Obsidian has something here, and the candidate has the same.
+    Pass,
     Fail(Difference),
+    /// Neither side has anything here.
+    Empty,
+    /// Obsidian has nothing here, and the candidate has something or does not answer. A
+    /// failure like any other, except that it is not in the score.
+    Extra(Difference),
+}
+
+impl Outcome {
+    fn new(obsidian_has_nothing: bool, difference: Option<Difference>) -> Self {
+        match (obsidian_has_nothing, difference) {
+            (false, None) => Outcome::Pass,
+            (false, Some(difference)) => Outcome::Fail(difference),
+            (true, None) => Outcome::Empty,
+            (true, Some(difference)) => Outcome::Extra(difference),
+        }
+    }
+
+    pub fn difference(&self) -> Option<&Difference> {
+        match self {
+            Outcome::Fail(difference) | Outcome::Extra(difference) => Some(difference),
+            Outcome::Pass | Outcome::Empty => None,
+        }
+    }
 }
 
 impl Case {
+    /// Whether it is as it should be, though not always to the candidate's credit.
     pub fn passes(&self) -> bool {
-        matches!(self.outcome, Outcome::Pass { .. })
+        self.outcome.difference().is_none()
     }
 }
 
@@ -55,26 +78,34 @@ pub fn run(vaults: &[Vault], candidate: &dyn Candidate) -> Results {
         candidate_rules: Counts::default(),
         without_key_order: 0,
     };
-    for vault in vaults {
+    let metadata: Vec<Vec<_>> = vaults
+        .iter()
+        .map(|vault| {
+            let documents = vault.documents.iter();
+            documents
+                .map(|document| obsidian_metadata(document, &mut results.obsidian_rules))
+                .collect()
+        })
+        .collect();
+    // Every field that Obsidian uses anywhere is a case for every document.
+    let used: BTreeSet<String> = metadata
+        .iter()
+        .flatten()
+        .flatten()
+        .flat_map(|obsidian| obsidian.fields.keys().cloned())
+        .collect();
+    for (vault, metadata) in vaults.iter().zip(metadata) {
         let renderer = contain(|| Ok(candidate.open(vault)));
-        for document in &vault.documents {
+        for (document, obsidian) in vault.documents.iter().zip(metadata) {
             for (index, (kind, _)) in PAGES.iter().enumerate() {
-                let outcome = match compare_page(&renderer, document, index, &mut results) {
-                    Ok((obsidian, candidate)) => match compare::html(&obsidian, &candidate) {
-                        Some(difference) => Outcome::Fail(difference),
-                        None => Outcome::Pass {
-                            empty: obsidian.is_empty(),
-                            unseen: obsidian
-                                .iter()
-                                .any(|node| matches!(node.data, Data::Unseen(_))),
-                        },
-                    },
-                    Err(difference) => Outcome::Fail(difference),
-                };
+                let outcome = compare_page(&renderer, document, index, &mut results)
+                    .unwrap_or_else(Outcome::Fail);
                 results.push(vault, document, kind, outcome);
             }
-            match compare_metadata(&renderer, document, &mut results) {
-                Ok(fields) => {
+            match obsidian {
+                Ok(obsidian) => {
+                    let fields =
+                        compare_metadata(&renderer, document, obsidian, &used, &mut results);
                     for (field, outcome) in fields {
                         results.push(vault, document, &format!("metadata/{field}"), outcome);
                     }
@@ -97,11 +128,11 @@ impl Results {
         });
     }
 
-    fn passing(&self, of: impl Fn(&Case) -> bool) -> (usize, usize) {
-        let cases = self.cases.iter().filter(|case| of(case));
-        cases.fold((0, 0), |(passing, all), case| {
-            (passing + usize::from(case.passes()), all + 1)
-        })
+    fn count(&self, kind: &str, wanted: fn(&Outcome) -> bool) -> usize {
+        let cases = self.cases.iter();
+        cases
+            .filter(|case| case.kind == kind && wanted(&case.outcome))
+            .count()
     }
 }
 
@@ -137,68 +168,102 @@ fn unusable(error: impl ToString) -> Difference {
 
 type Opened<'a> = Result<Box<dyn Renderer + 'a>, Difference>;
 
+/// Obsidian's side of a page.
+fn obsidian_page(page: &Page, counts: &mut Counts) -> Result<Tree, String> {
+    let recorded = Recorded {
+        vault_id: page.vault_id.as_deref(),
+        mermaid: Some(&page.mermaid),
+    };
+    normalize_html(html::parse(&page.html)?, recorded, counts)
+}
+
+fn candidate_page(html: &str, counts: &mut Counts) -> Result<Tree, String> {
+    normalize_html(html::parse(html)?, Recorded::default(), counts)
+}
+
+/// Fails if the capture cannot be used.
 fn compare_page(
     renderer: &Opened,
     document: &Document,
     index: usize,
     results: &mut Results,
-) -> Result<(Tree, Tree), Difference> {
-    let Page { html, vault_id } = document.pages[index].as_ref().map_err(unusable)?;
-    let obsidian = normalize_html(
-        html::parse(html),
-        vault_id.as_deref(),
-        &mut results.obsidian_rules,
-    );
-    let renderer = renderer.as_ref().map_err(Clone::clone)?;
-    let html = contain(|| renderer.html(document, PAGES[index].1))?;
-    let candidate = normalize_html(html::parse(&html), None, &mut results.candidate_rules);
-    Ok((obsidian, candidate))
+) -> Result<Outcome, Difference> {
+    let page = document.pages[index].as_ref().map_err(unusable)?;
+    let obsidian = obsidian_page(page, &mut results.obsidian_rules).map_err(unusable)?;
+    let candidate = renderer
+        .as_ref()
+        .map_err(Clone::clone)
+        .and_then(|renderer| contain(|| renderer.html(document, PAGES[index].1)))
+        .and_then(|html| {
+            candidate_page(&html, &mut results.candidate_rules)
+                .map_err(|error| Difference::failure("no answer", "unusable HTML", error))
+        });
+    let difference = match candidate {
+        Ok(candidate) => compare::html(&obsidian, &candidate),
+        Err(difference) => Some(difference),
+    };
+    Ok(Outcome::new(obsidian.is_empty(), difference))
+}
+
+fn obsidian_metadata(document: &Document, counts: &mut Counts) -> Result<Obsidian, Difference> {
+    let file = document.file.as_ref().map_err(unusable)?;
+    let text = document.metadata.as_ref().map_err(unusable)?;
+    obsidian_fields(text, file, counts).map_err(unusable)
 }
 
 fn compare_metadata(
     renderer: &Opened,
     document: &Document,
+    mut obsidian: Obsidian,
+    used: &BTreeSet<String>,
     results: &mut Results,
-) -> Result<Vec<(String, Outcome)>, Difference> {
-    let file = document.file.as_ref().map_err(unusable)?;
-    let text = document.metadata.as_ref().map_err(unusable)?;
-    let Obsidian {
-        fields: mut obsidian,
-        has_key_order,
-    } = obsidian_fields(text, file, &mut results.obsidian_rules).map_err(unusable)?;
-    if !has_key_order && obsidian.contains_key("frontmatter") {
+) -> Vec<(String, Outcome)> {
+    if !obsidian.has_key_order && obsidian.fields.contains_key("frontmatter") {
         results.without_key_order += 1;
     }
-    let renderer = renderer.as_ref().map_err(Clone::clone)?;
-    let mut candidate: Fields = contain(|| renderer.metadata(document))?;
-    for field in candidate.keys() {
-        obsidian.entry(field.clone()).or_default();
-    }
+    let candidate = renderer
+        .as_ref()
+        .map_err(Clone::clone)
+        .and_then(|renderer| contain(|| renderer.metadata(document)));
+    let (mut candidate, failure): (Fields, _) = match candidate {
+        Ok(fields) => (fields, None),
+        Err(failure) => (Fields::new(), Some(failure)),
+    };
 
+    let mut fields = used.clone();
+    // Having nothing in a field that Obsidian does not know is no news.
+    let own = candidate.iter().filter(|(_, value)| !is_nothing(value));
+    fields.extend(own.map(|(field, _)| field.clone()));
     let mut outcomes = Vec::new();
-    for (field, theirs) in obsidian {
-        let nothing = theirs.as_ref().is_none_or(Json::is_empty);
-        let outcome = match candidate.remove(&field) {
-            Some(ours) => {
+    for field in fields {
+        let theirs = obsidian.fields.remove(&field).flatten();
+        let nothing = is_nothing(&theirs);
+        let difference = match (candidate.remove(&field), &failure) {
+            (_, Some(failure)) => Some(failure.clone()),
+            (Some(ours), None) => {
                 if let (Some(theirs), Some(ours)) = (&theirs, &ours) {
                     let times = reordered(theirs, ours);
                     results.obsidian_rules.add(&rules::KEY_ORDER, times);
                 }
-                match compare::metadata(&field, theirs.as_ref(), ours.as_ref()) {
-                    Some(difference) => Outcome::Fail(difference),
-                    None => Outcome::Pass {
-                        empty: nothing,
-                        unseen: false,
-                    },
+                match ours.as_ref().and_then(Json::duplicate_key) {
+                    Some(key) => Some(Difference::failure(
+                        &field,
+                        "a key is there twice",
+                        key.to_string(),
+                    )),
+                    None => compare::metadata(&field, theirs.as_ref(), ours.as_ref()),
                 }
             }
-            // Obsidian has nothing here either, which is not to the candidate's credit.
-            None if nothing => continue,
-            None => Outcome::Fail(Difference::failure(&field, NO_COUNTERPART, "")),
+            (None, None) if nothing => None,
+            (None, None) => Some(Difference::failure(&field, NO_COUNTERPART, "")),
         };
-        outcomes.push((field, outcome));
+        outcomes.push((field, Outcome::new(nothing, difference)));
     }
-    Ok(outcomes)
+    outcomes
+}
+
+fn is_nothing(value: &Option<Json>) -> bool {
+    value.as_ref().is_none_or(Json::is_empty)
 }
 
 const NO_COUNTERPART: &str = "the candidate has no such field";
@@ -206,6 +271,10 @@ const NO_COUNTERPART: &str = "the candidate has no such field";
 /// The report as text. `examples` is how many cases to list for each group.
 pub fn print(all: &[Results], examples: usize) -> String {
     let mut text = String::new();
+    text.push_str(
+        "Right answers of all that Obsidian gives. Not in the score: empty on both sides, and\n\
+         extra, where only the candidate has something.\n\n",
+    );
     print_scores(&mut text, all);
     for results in all {
         print_groups(&mut text, results, examples);
@@ -240,45 +309,30 @@ fn print_scores(text: &mut String, all: &[Results]) {
         row(kind, cells);
     }
     let whole = |results: &Results| {
-        let mut notes: BTreeMap<&str, bool> = BTreeMap::new();
-        for case in results
-            .cases
-            .iter()
-            .filter(|case| case.kind.starts_with("metadata"))
-        {
-            let note = case.id.rsplit_once(" :: ").map_or("", |(note, _)| note);
-            *notes.entry(note).or_insert(true) &= case.passes();
+        // Whether Obsidian has anything there, and whether all of it is right.
+        let mut notes: BTreeMap<&str, (bool, bool)> = BTreeMap::new();
+        let cases = results.cases.iter();
+        for case in cases.filter(|case| case.kind.starts_with("metadata")) {
+            let (counts, passes) = notes.entry(known::note(&case.id)).or_insert((false, true));
+            *counts |= matches!(case.outcome, Outcome::Pass | Outcome::Fail(_));
+            *passes &= case.passes();
         }
-        format!(
-            "{}/{}",
-            notes.values().filter(|passes| **passes).count(),
-            notes.len()
-        )
+        let notes: Vec<_> = notes.values().filter(|(counts, _)| *counts).collect();
+        let passing = notes.iter().filter(|(_, passes)| *passes).count();
+        format!("{passing}/{}", notes.len())
     };
     row("all metadata of a note", all.iter().map(whole).collect());
 }
 
 fn score(results: &Results, kind: &str) -> String {
-    let (passing, cases) = results.passing(|case| case.kind == kind);
-    let count = |wanted: fn(&Outcome) -> bool| {
-        let cases = results.cases.iter();
-        cases
-            .filter(|case| case.kind == kind && wanted(&case.outcome))
-            .count()
-    };
-    let mut score = format!("{passing}/{cases}");
-    for (name, count) in [
-        (
-            "empty",
-            count(|outcome| matches!(outcome, Outcome::Pass { empty: true, .. })),
-        ),
-        (
-            "not all seen",
-            count(|outcome| matches!(outcome, Outcome::Pass { unseen: true, .. })),
-        ),
-    ] {
+    let passing = results.count(kind, |outcome| *outcome == Outcome::Pass);
+    let failing = results.count(kind, |outcome| matches!(outcome, Outcome::Fail(_)));
+    let mut score = format!("{passing}/{}", passing + failing);
+    let empty = results.count(kind, |outcome| *outcome == Outcome::Empty);
+    let extra = results.count(kind, |outcome| matches!(outcome, Outcome::Extra(_)));
+    for (count, name) in [(empty, "empty"), (extra, "extra")] {
         if count > 0 {
-            let _ = write!(score, " ({count} {name})");
+            let _ = write!(score, " {count} {name}");
         }
     }
     score
@@ -292,7 +346,7 @@ fn print_groups(text: &mut String, results: &Results, examples: usize) {
             .iter()
             .filter(|case| case.kind.starts_with("html") == of_html)
         {
-            if let Outcome::Fail(found) = &case.outcome {
+            if let Some(found) = case.outcome.difference() {
                 let key = (found.feature.as_str(), found.group.as_str());
                 groups.entry(key).or_default().push((case, found));
             }
@@ -388,12 +442,12 @@ pub fn diff(vaults: &[Vault], candidate: &dyn Candidate, case: &str) -> anyhow::
     let renderer = candidate.open(vault);
     let ignored = &mut Counts::default();
     let text = if let Some(index) = PAGES.iter().position(|(name, _)| *name == kind) {
-        let Page { html, vault_id } = document.pages[index]
+        let page = document.pages[index]
             .as_ref()
             .map_err(|error| anyhow!("{error}"))?;
-        let obsidian = normalize_html(html::parse(html), vault_id.as_deref(), ignored);
+        let obsidian = obsidian_page(page, ignored).map_err(anyhow::Error::msg)?;
         let ours = renderer.html(document, PAGES[index].1)?;
-        let candidate = normalize_html(html::parse(&ours), None, ignored);
+        let candidate = candidate_page(&ours, ignored).map_err(anyhow::Error::msg)?;
         match compare::html(&obsidian, &candidate) {
             Some(_) => compare::html_diff(&obsidian, &candidate),
             None => String::new(),

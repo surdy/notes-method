@@ -38,12 +38,16 @@ pub struct Document {
 pub struct Page {
     pub html: String,
     pub vault_id: Option<String>,
+    /// What Obsidian gave Mermaid, for each diagram on the page.
+    pub mermaid: Vec<String>,
 }
 
 // The capture tool may add to this file, so unknown fields are fine.
 #[derive(Deserialize)]
 struct Record {
     corpus_sha256: String,
+    /// Every file of the capture but capture.json itself.
+    files: Option<BTreeMap<String, String>>,
     documents: Vec<Captured>,
     #[serde(default)]
     rejected: Vec<Rejected>,
@@ -58,6 +62,8 @@ struct Captured {
 #[derive(Deserialize, Default)]
 struct Capture {
     vault_id: Option<String>,
+    #[serde(default)]
+    mermaid: Vec<String>,
 }
 
 #[derive(Deserialize)]
@@ -117,6 +123,40 @@ pub fn tree_sha256(root: &Path) -> anyhow::Result<String> {
     Ok(hex(&Sha256::digest(format!("[{}]", entries.join(", ")))))
 }
 
+/// The SHA-256 of every file below `folder`, by its path.
+pub fn file_hashes(folder: &Path) -> anyhow::Result<BTreeMap<String, String>> {
+    let mut hashes = BTreeMap::new();
+    for entry in WalkDir::new(folder) {
+        let entry = entry?;
+        if !entry.file_type().is_dir() {
+            let hash = hex(&Sha256::digest(fs::read(entry.path())?));
+            hashes.insert(slashed(entry.path(), folder), hash);
+        }
+    }
+    Ok(hashes)
+}
+
+/// Files of a capture that are not as the capture tool wrote them.
+fn edited(
+    capture: &Path,
+    recorded: Option<&BTreeMap<String, String>>,
+) -> anyhow::Result<Vec<String>> {
+    let Some(recorded) = recorded else {
+        return Ok(vec!["capture.json has no hashes of the files".into()]);
+    };
+    let mut present = file_hashes(capture)?;
+    present.remove("capture.json");
+    let changed = present
+        .iter()
+        .filter(|(path, hash)| recorded.get(*path) != Some(*hash))
+        .map(|(path, _)| format!("{path}: not what the capture tool wrote"));
+    let gone = recorded
+        .keys()
+        .filter(|path| !present.contains_key(*path))
+        .map(|path| format!("{path}: gone from the capture"));
+    Ok(changed.chain(gone).collect())
+}
+
 fn load_vault(name: &str, root: &Path, capture: &Path) -> anyhow::Result<Vault> {
     let record = fs::read_to_string(capture.join("capture.json")).context("capture.json")?;
     let record: Record = serde_json::from_str(&record).context("capture.json")?;
@@ -124,6 +164,7 @@ fn load_vault(name: &str, root: &Path, capture: &Path) -> anyhow::Result<Vault> 
     if tree_sha256(root)? != record.corpus_sha256 {
         drift.push("the files are not the ones that were captured".to_string());
     }
+    drift.extend(edited(capture, record.files.as_ref())?);
     let captured = record.documents.iter().map(|document| &document.path);
     let rejected = record.rejected.iter().map(|entry| &entry.path);
     let expected: BTreeSet<_> = captured.chain(rejected).cloned().collect();
@@ -159,18 +200,18 @@ fn load_vault(name: &str, root: &Path, capture: &Path) -> anyhow::Result<Vault> 
     })
 }
 
-fn load_document(document: &Captured, root: &Path, capture: &Path) -> Document {
+fn load_document(document: &Captured, root: &Path, folder: &Path) -> Document {
     let stem = document.path.strip_suffix(".md").unwrap_or(&document.path);
     let read = |path: String| {
-        fs::read_to_string(capture.join(&path)).map_err(|error| format!("{path}: {error}"))
+        fs::read_to_string(folder.join(&path)).map_err(|error| format!("{path}: {error}"))
     };
     let page = |(name, _): (&str, bool)| {
+        let recorded = document.captures.get(name);
+        let capture = recorded.ok_or_else(|| format!("{name} is not in capture.json"))?;
         Ok(Page {
             html: read(format!("{name}/{stem}.html"))?,
-            vault_id: document
-                .captures
-                .get(name)
-                .and_then(|capture| capture.vault_id.clone()),
+            vault_id: capture.vault_id.clone(),
+            mermaid: capture.mermaid.clone(),
         })
     };
     Document {

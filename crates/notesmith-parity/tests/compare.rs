@@ -1,6 +1,10 @@
 use notesmith_parity::compare::{self, Difference, html_diff};
-use notesmith_parity::html::parse;
-use notesmith_parity::json;
+use notesmith_parity::html::Tree;
+use notesmith_parity::json::{self, Json};
+
+fn parse(html: &str) -> Tree {
+    notesmith_parity::html::parse(html).unwrap()
+}
 
 fn html(obsidian: &str, candidate: &str) -> Difference {
     compare::html(&parse(obsidian), &parse(candidate)).unwrap()
@@ -199,8 +203,24 @@ fn the_diff_shows_every_difference() {
 
 #[test]
 fn very_deep_and_very_wide_trees_are_compared_in_bounded_time() {
-    let deep = "<div>".repeat(2_000);
+    let deep = "<div>".repeat(500);
     assert!(compare::html(&parse(&deep), &parse(&(deep.clone() + "x"))).is_some());
     let wide = "<p>a</p>".repeat(20_000);
     assert!(compare::html(&parse(&wide), &parse(&(wide.clone() + "x"))).is_some());
+}
+
+#[test]
+fn whatever_is_not_the_same_has_a_difference() {
+    let twice = Json::object([("a", Json::integer(1)), ("a", Json::integer(2))]);
+    for once in [r#"{"a": 1}"#, r#"{"a": 2}"#, r#"{"a": 1, "b": 1}"#] {
+        let once = json::parse(once).unwrap();
+        assert!(
+            compare::metadata("blocks", Some(&once), Some(&twice)).is_some(),
+            "{once}"
+        );
+        assert!(
+            compare::metadata("blocks", Some(&twice), Some(&once)).is_some(),
+            "{once}"
+        );
+    }
 }

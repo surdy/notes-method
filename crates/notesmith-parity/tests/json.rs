@@ -55,3 +55,16 @@ fn deep_nesting_is_refused_without_a_stack_overflow() {
         assert!(parse(&deep).is_err());
     }
 }
+
+#[test]
+fn a_key_that_is_there_twice_is_refused() {
+    assert!(parse(r#"{"a": 1, "b": {"c": 1, "c": 1}}"#).is_err());
+    let twice = Json::List(vec![Json::object([("a", Json::Null), ("a", Json::Null)])]);
+    assert_eq!(twice.duplicate_key().unwrap().to_string(), "a");
+    assert_eq!(
+        parse(r#"[{"a": 1}, {"a": {"a": 1}}]"#)
+            .unwrap()
+            .duplicate_key(),
+        None
+    );
+}

@@ -30,6 +30,12 @@ impl Repository {
                 &METADATA.replace("\\#", "#"),
             );
         }
+        repository.record(documents);
+        repository
+    }
+
+    /// Write the capture.json that fits the notes and captures as they are now.
+    pub fn record(&self, documents: &[&str]) {
         let documents: Vec<_> = documents
             .iter()
             .map(|document| {
@@ -39,15 +45,25 @@ impl Repository {
                 )
             })
             .collect();
-        let hash = corpus::tree_sha256(&repository.0.path().join("vaults/notes")).unwrap();
-        repository.capture(
+        let folder = self
+            .0
+            .path()
+            .join("test-fixtures/obsidian-parity/captures/notes");
+        let files: Vec<_> = corpus::file_hashes(&folder)
+            .unwrap()
+            .into_iter()
+            .filter(|(name, _)| name != "capture.json")
+            .map(|(name, hash)| format!(r#""{name}": "{hash}""#))
+            .collect();
+        let hash = corpus::tree_sha256(&self.0.path().join("vaults/notes")).unwrap();
+        self.capture(
             "capture.json",
             &format!(
-                r#"{{"new": {{}}, "corpus_sha256": "{hash}", "documents": [{}]}}"#,
+                r#"{{"new": {{}}, "corpus_sha256": "{hash}", "files": {{{}}}, "documents": [{}]}}"#,
+                files.join(","),
                 documents.join(",")
             ),
         );
-        repository
     }
 
     pub fn write(&self, path: &str, text: impl AsRef<[u8]>) {

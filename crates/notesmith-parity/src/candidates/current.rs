@@ -20,6 +20,16 @@ impl Candidate for Current {
         "current"
     }
 
+    fn crates(&self) -> &'static [&'static str] {
+        &[
+            "notesmith-config",
+            "notesmith-core",
+            "notesmith-html",
+            "notesmith-index",
+            "notesmith-vault",
+        ]
+    }
+
     fn open<'a>(&'a self, vault: &'a Vault) -> Box<dyn Renderer + 'a> {
         Box::new(Open::new(vault))
     }

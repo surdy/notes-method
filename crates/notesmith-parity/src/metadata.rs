@@ -64,20 +64,27 @@ pub fn obsidian_fields(text: &str, file: &[u8], counts: &mut Counts) -> anyhow::
     })
 }
 
-/// Equal but for the order of keys.
+/// Equal but for the order of keys. An object with a key that is there twice equals nothing.
 pub fn same(a: &Json, b: &Json) -> bool {
     match (a, b) {
         (Json::List(a), Json::List(b)) => {
             a.len() == b.len() && a.iter().zip(b).all(|(a, b)| same(a, b))
         }
         (Json::Object(a), Json::Object(b)) => {
-            let b: BTreeMap<&Text, &Json> = b.iter().map(|(key, value)| (key, value)).collect();
-            a.len() == b.len()
-                && a.iter()
-                    .all(|(key, value)| b.get(key).is_some_and(|other| same(value, other)))
+            let (keys, others) = (by_key(a), by_key(b));
+            keys.len() == a.len()
+                && others.len() == b.len()
+                && keys.len() == others.len()
+                && keys
+                    .iter()
+                    .all(|(key, value)| others.get(key).is_some_and(|other| same(value, other)))
         }
         _ => a == b,
     }
+}
+
+fn by_key(entries: &[(Text, Json)]) -> BTreeMap<&Text, &Json> {
+    entries.iter().map(|(key, value)| (key, value)).collect()
 }
 
 pub fn keys_in_order(value: &Json) -> Json {

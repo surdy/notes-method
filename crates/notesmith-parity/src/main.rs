@@ -1,9 +1,10 @@
-use anyhow::bail;
+use anyhow::{Context, bail};
 use clap::{Args, Parser, Subcommand};
 use notesmith_parity::candidates::{self, Candidate};
 use notesmith_parity::corpus::{self, Vault};
 use notesmith_parity::{guard, known, report};
-use std::path::PathBuf;
+use std::collections::BTreeSet;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 /// Compare Notesmith with saved captures of Obsidian. See crates/notesmith-parity/README.md.
@@ -40,6 +41,9 @@ enum Command {
         /// Also fail if one of the cases in this file, from `passing`, does not pass
         #[arg(long)]
         must_pass: Option<PathBuf>,
+        /// demoted.txt as it was then. What has been added to it since may fail
+        #[arg(long, requires = "must_pass")]
+        demoted_before: Option<PathBuf>,
     },
     /// List the cases that pass, one `<candidate> <case>` per line
     Passing,
@@ -107,16 +111,33 @@ fn main() -> anyhow::Result<ExitCode> {
                 print!("{}", report::diff(&vaults, candidate.as_ref(), &case)?);
             }
         }
-        Command::Check { must_pass } => {
-            let must_pass = must_pass.map(|path| known::read(&path)).transpose()?;
-            let must_pass = must_pass.unwrap_or_default();
-            return check(&root, &vaults, &must_pass.into_iter().collect::<Vec<_>>());
+        Command::Check {
+            must_pass,
+            demoted_before,
+        } => {
+            let before = match must_pass {
+                Some(path) => known::passed(&read(&path)?)?,
+                None => BTreeSet::new(),
+            };
+            let acknowledged = match demoted_before {
+                Some(path) => {
+                    let demoted = root.join(known::DEMOTED);
+                    let now = if demoted.exists() {
+                        read(&demoted)?
+                    } else {
+                        String::new()
+                    };
+                    known::acknowledged(&read(&path)?, &now)?
+                }
+                None => BTreeSet::new(),
+            };
+            return check(&root, &vaults, &before, &acknowledged);
         }
         Command::Passing => {
             for candidate in candidates::all() {
                 let results = report::run(&vaults, candidate.as_ref());
-                for case in results.cases.iter().filter(|case| case.passes()) {
-                    println!("{} {}", candidate.name(), case.id);
+                for case in known::passing(&results) {
+                    println!("{case}");
                 }
             }
         }
@@ -162,9 +183,10 @@ fn print_vaults(vaults: &[Vault]) {
 }
 
 fn check(
-    root: &std::path::Path,
+    root: &Path,
     vaults: &[Vault],
-    must_pass: &[String],
+    before: &BTreeSet<String>,
+    acknowledged: &BTreeSet<String>,
 ) -> anyhow::Result<ExitCode> {
     let mut ok = true;
     let mut fail = |title: &str, lines: &[String]| {
@@ -175,11 +197,12 @@ fn check(
     };
     for vault in vaults {
         let title = format!(
-            "{} is not what Obsidian saw; run tools/obsidian-parity/refresh.sh",
+            "{}: the notes or the capture are not what they were when Obsidian saw them; run tools/obsidian-parity/refresh.sh",
             vault.name
         );
         fail(&title, &vault.drift);
     }
+    let mut all = Vec::new();
     for candidate in candidates::all() {
         let name = candidate.name();
         let results = report::run(vaults, candidate.as_ref());
@@ -192,15 +215,7 @@ fn check(
             &format!("{name}: these known failures are not cases; run `accept`"),
             &verdict.stale,
         );
-        let prefix = format!("{name} ");
-        let must_pass = must_pass
-            .iter()
-            .filter_map(|line| line.strip_prefix(&prefix));
-        let missing = known::missing(&results, &must_pass.map(String::from).collect());
-        fail(
-            &format!("{name}: these passed before this change"),
-            &missing,
-        );
+        all.push(results);
 
         let promotable = verdict.promotable.len();
         if promotable > 0 {
@@ -214,6 +229,25 @@ fn check(
             }
         }
     }
+    let lost = known::demoted(&all, before, &BTreeSet::new());
+    let (given_up, lost): (Vec<_>, Vec<_>) = lost
+        .into_iter()
+        .partition(|line| acknowledged.contains(line));
+    fail(
+        &format!(
+            "these passed before this change, and now fail or are gone. If that is right, add \
+             them to the end of {} below a comment that says why",
+            known::DEMOTED
+        ),
+        &lost,
+    );
+    if !given_up.is_empty() {
+        println!(
+            "Given up by this change, as {} says:\n  {}\n",
+            known::DEMOTED,
+            given_up.join("\n  ")
+        );
+    }
     if ok {
         println!("no case regressed");
     }
@@ -224,12 +258,19 @@ fn check(
     })
 }
 
-fn check_change(root: &std::path::Path, base: &str, head: &str) -> anyhow::Result<ExitCode> {
-    let touched = guard::touched(root, base, head)?;
+fn read(path: &Path) -> anyhow::Result<String> {
+    std::fs::read_to_string(path).with_context(|| path.display().to_string())
+}
+
+fn check_change(root: &Path, base: &str, head: &str) -> anyhow::Result<ExitCode> {
+    let touched = guard::touched(root, base, head, &candidates::crates())?;
     for (side, paths) in [("parser", &touched.parser), ("judge", &touched.judge)] {
         for path in paths {
             println!("{side}: {path}");
         }
+    }
+    if let Some(why) = touched.exception {
+        println!("both sides are allowed: {why}");
     }
     if touched.allowed() {
         return Ok(ExitCode::SUCCESS);

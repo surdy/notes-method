@@ -88,14 +88,47 @@ fn a_malformed_note_costs_only_itself() {
     .load();
     let results = report::run(&vaults, candidates::all()[0].as_ref());
     for case in &results.cases {
-        let refused =
-            matches!(&case.outcome, Outcome::Fail(found) if found.candidate.contains("UTF-8"));
+        let found = case.outcome.difference();
+        let refused = found.is_some_and(|found| found.candidate.contains("UTF-8"));
         assert_eq!(refused, case.id.starts_with("notes/bad.md"), "{}", case.id);
     }
     assert_eq!(
         shown(&metadata("---\na: [\n---\n[[b"), "frontmatter"),
         "nothing"
     );
+}
+
+#[test]
+fn a_field_with_the_same_key_twice_fails() {
+    // The first note gives two blocks one id, the second has a property with the YAML keys 1 and "1".
+    for (note, field, answer) in [
+        (
+            "first ^x\n\nsecond ^x\n",
+            "blocks",
+            r#"{"x": {"id": "x", "position": {"start": {"line": 2, "col": 0, "offset": 10}, "end": {"line": 2, "col": 9, "offset": 19}}}}"#,
+        ),
+        (
+            "---\na:\n  1: a\n  \"1\": b\n---\n",
+            "frontmatter",
+            r#"{"a": {"1": "b"}}"#,
+        ),
+    ] {
+        let repository = Repository::with(&["a"], |_| note.into());
+        repository.capture(
+            "metadata/a.json",
+            &format!(r#"{{"cache": {{"{field}": {answer}}}}}"#),
+        );
+        let results = report::run(&repository.load(), candidates::all()[0].as_ref());
+        let case = results
+            .cases
+            .iter()
+            .find(|case| case.id.ends_with(field))
+            .unwrap();
+        let Outcome::Fail(found) = &case.outcome else {
+            panic!("{note}: {:?}", case.outcome)
+        };
+        assert!(found.group.contains("twice"), "{}", found.group);
+    }
 }
 
 #[test]
@@ -124,13 +157,17 @@ fn pathological_notes_do_not_panic_and_finish() {
         usize::MAX,
     );
     for case in &results.cases {
-        if let Outcome::Fail(found) = &case.outcome {
-            assert_ne!(
-                found.feature, "no answer",
-                "{}: {}",
-                case.id, found.candidate
-            );
-        }
+        let unanswered = case
+            .outcome
+            .difference()
+            .filter(|found| found.feature == "no answer");
+        let is_too_deep = case.id.starts_with("notes/5.md :: html/");
+        assert_eq!(
+            unanswered.is_some(),
+            is_too_deep,
+            "{}: {unanswered:?}",
+            case.id
+        );
     }
     assert!(started.elapsed() < Duration::from_secs(60));
 }

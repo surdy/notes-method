@@ -16,7 +16,7 @@ document tree are one group and probably have one cause.
 |---|---|
 | `report [--examples N] [--all] [--candidate NAME]` | scores and groups, with `N` cases for each group |
 | `diff "<case>"` | every difference in one case, for example `"golden-vault/Daily/2025-01-15.md :: html/strict-on"` |
-| `check` | fails if a case regressed or a fixture changed. `cargo test` does the same |
+| `check` | fails if a case fails that is not a known failure, or a note or capture was edited. `cargo test` does the same |
 | `promote` | takes cases that pass now off the lists of known failures |
 | `accept` | adds cases that fail to those lists, and drops those that are gone |
 | `guard --base REV` | fails if the parser and what judges it both changed since `REV` |
@@ -31,9 +31,18 @@ document tree are one group and probably have one cause.
 - `metadata/<field>`: one field of Obsidian's metadata cache, or `resolvedLinks` or
   `unresolvedLinks`. Obsidian's metadata does not depend on the line break setting.
 
-A field that Obsidian fills and the candidate knows nothing about fails, "the candidate
-has no such field". Where Obsidian has nothing either there is no case. `(n empty)` in the
-score counts passes where both sides have nothing, which says little.
+Which cases there are depends on Obsidian: every note has both pages and every field that
+Obsidian uses in any note. In the report, `7/42 49 empty 2 extra` means that
+
+- Obsidian has something in 42 notes, and the candidate has the same in 7 of them,
+- in 49 notes neither side has anything, which is not to the candidate's credit,
+- in 2 notes only the candidate has something. These cases fail like any other, but are not
+  in the 42, so that all candidates have the same total. Fields of the candidate's own are
+  only here.
+
+A field that the candidate knows nothing about fails wherever Obsidian fills it. So does one
+with the same key twice in an object. A page nested deeper than 512 levels, where Chrome
+stops, is not compared and fails.
 
 What cannot be read, and a candidate that panics, fail the cases concerned and nothing
 else. A stack overflow or an endless loop still takes down the run.
@@ -49,7 +58,7 @@ each applied. Before adding one, consider making the output match instead.
 | `vault-id` | the vault's id in Obsidian's URLs | Obsidian makes up a new one at every start. Only the id that `capture.json` records for this capture is replaced, by `vault-id` | |
 | `footnote-id` | the random end of footnote ids, in `id`, `href` and `data-footnote-id` | It is new for every render. Different numbers stay different | |
 | `math-source` | what MathJax drew. Its input, in `data-latex`, becomes the text of the container | Typesetting is MathJax's work | how a formula looks |
-| `mermaid-drawing` | what is inside `div.mermaid.node-insert-event` | Drawing is Mermaid's work | **a wrong source**. Obsidian's HTML has only the drawing, so it cannot be checked. The report counts such passes as "not all seen" |
+| `mermaid-source` | what Mermaid drew. Its input, which `capture.json` records for each diagram, becomes the text of the container | Drawing is Mermaid's work, and the HTML has only the drawing. Applies only to Obsidian's side. If a page has more or fewer diagrams than recorded sources, its capture is unusable and the case fails | how a diagram looks |
 | `code-highlighting` | `span.token` in `code.language-*`, but not the text in it | Colouring is Prism's work | the colours |
 | `utf16-offsets` | nothing. Offsets become byte offsets into the file | Obsidian counts UTF-16 code units and does not count a byte order mark | |
 | `line-and-column` | `line` and `col` | They repeat the offset, which is checked each time. If they do not, the position stays as it is and cannot match | that Notesmith's own lines and columns are wrong. They count from the end of the frontmatter |
@@ -70,11 +79,14 @@ the order there is no such field, and the report says so.
 fail. Any other case has to pass.
 
 The parser and what judges it never change together. *Together* is one pull request, or
-one push to main. Which path is on which side is in `src/guard.rs`:
+one push to main. [ADR 0026](../../docs/adr/0026-obsidian-parity-gate.md) says why.
 
-- **Parser**: the crates that decide what a candidate answers, without their `tests/`; the
-  adapter of the candidate; the versions of the dependencies that parse.
-- **Judge**: captures, known failures, and this crate with its rules.
+- **Parser**: the crates of this workspace that a candidate is built from, as its
+  `crates()` declares them, without their own `tests/`; its adapter in `src/candidates`;
+  the toolchain and `.cargo`; whatever in the root `Cargo.toml` and in `Cargo.lock` those
+  crates depend on.
+- **Judge**: `test-fixtures/obsidian-parity`, the rest of this crate,
+  `tools/obsidian-parity`, `tools/obsidian-capture` and `.github/workflows/ci.yml`.
 
 So a fix takes two changes:
 
@@ -82,19 +94,37 @@ So a fix takes two changes:
    does not fail. The list is not touched.
 2. Run `promote` and commit the list. From then on the cases must pass.
 
-Between the two, the list would allow the fixed cases to break again. Therefore CI also
-builds the state before each change to the parser, and whatever passed there has to pass
-still.
+`tools/obsidian-parity/check-change.sh BASE` runs all that CI checks about a change. If it
+touches either side, that includes building the state before it: whatever passed there has
+to pass still. This protects fixed cases until they are promoted, and keeps a change of the
+judge from losing cases unseen.
 
-To add cases, add notes and their captures and run `accept`, in a change without any
+**To give up a case that passes**, for example because Obsidian behaves differently now, run
+`accept` and add the lines that the check prints to the end of
+`test-fixtures/obsidian-parity/demoted.txt`, below a comment with the reason. They count
+only in the change that adds them. Never change older lines.
+
+**To add cases**, add notes and their captures and run `accept`, in a change without any
 parser. This includes the note that shows a bug: first the note as a known failure, then
 the fix.
 
-A new candidate may come with its list, because a crate or adapter that did not exist
-before has nothing to lose. Implement `Candidate` in a file in `src/candidates`, add it to
-`all()`, and add its paths to `guard::PARSER`.
+**To add a dependency to this crate**, change its `Cargo.toml` and `Cargo.lock` with the
+rest of the judge. If the guard then lists `Cargo.lock` as parser, the new lock file also
+changes something that the parser is built from. Make that update a change of its own first,
+or undo it with `cargo update -p <package> --precise <version>`.
 
-`tools/obsidian-parity/check-change.sh BASE` runs all that CI checks about a change.
+**To add a candidate** takes two changes, because its library is the parser and its known
+failures are the judge:
+
+1. Add the library crate, with its entries in the root `Cargo.toml`.
+2. Add only the adapter `src/candidates/<name>.rs`, the entry in `all()`, the dependency in
+   this crate's `Cargo.toml`, and `known-failures/<name>.txt`, which `accept` writes. The
+   adapter's `crates()` lists the library and every other crate of this workspace that it is
+   built from. The guard allows this combination, and nothing else with it.
+
+**To remove a candidate**, delete its adapter and its list, take it off `all()` and out of
+`Cargo.toml`, and add its passing cases to `demoted.txt`. The guard allows this, too, if
+nothing else is with it.
 
 ## Captures
 
@@ -106,7 +136,8 @@ tools/obsidian-parity/refresh.sh [VAULT...]
 ```
 
 It needs what [`tools/obsidian-capture`](../../tools/obsidian-capture/README.md) needs, and
-takes about three minutes for all. Never edit a capture by hand. If a document cannot be
+takes about three minutes for all. Never edit a capture by hand: `capture.json` has the
+hash of every file, and the check compares them. If a document cannot be
 captured, nothing is replaced.
 
 ## Baseline
@@ -117,7 +148,8 @@ Today's renderer and extraction, candidate `current`, on 91 notes:
 |---|---|
 | HTML, strict line breaks off | 0 of 91 |
 | HTML, strict line breaks on | 0 of 91 |
-| Metadata, single fields | 596 of 991, of which 543 have nothing on either side |
+| Metadata, single fields that Obsidian fills | 53 of 415 |
 | Metadata, whole notes | 0 of 91 |
 
-The committed list of known failures is the exact record. It has 577 cases.
+In 33 more cases only Notesmith has something, mostly tags. The committed list of known
+failures is the exact record. It has 577 cases.

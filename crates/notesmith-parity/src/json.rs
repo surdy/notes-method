@@ -4,6 +4,7 @@
 use anyhow::{Context, bail};
 use serde::de::{Deserialize, Deserializer, MapAccess, Visitor};
 use serde_json::value::RawValue;
+use std::collections::BTreeSet;
 use std::fmt;
 
 /// Deeper values are refused, so that a hostile file cannot overflow the stack.
@@ -131,6 +132,21 @@ impl Json {
         }
     }
 
+    /// A key that an object in here has more than once, which has no meaning in JSON.
+    pub fn duplicate_key(&self) -> Option<&Text> {
+        match self {
+            Json::List(items) => items.iter().find_map(Json::duplicate_key),
+            Json::Object(entries) => {
+                let mut seen = BTreeSet::new();
+                let twice = entries.iter().find(|(key, _)| !seen.insert(key));
+                twice
+                    .map(|(key, _)| key)
+                    .or_else(|| entries.iter().find_map(|(_, value)| value.duplicate_key()))
+            }
+            _ => None,
+        }
+    }
+
     pub fn as_index(&self) -> Option<usize> {
         match self {
             Json::Number(number) => number.parse().ok(),
@@ -150,7 +166,11 @@ impl Json {
 
 pub fn parse(json: &str) -> anyhow::Result<Json> {
     let raw: &RawValue = serde_json::from_str(json)?;
-    value(raw, 0)
+    let json = value(raw, 0)?;
+    if let Some(key) = json.duplicate_key() {
+        bail!("the key {key} is there twice");
+    }
+    Ok(json)
 }
 
 // `serde_json` checks the syntax. This walks the values one level at a time, because only

@@ -1,4 +1,9 @@
-use notesmith_parity::html::{Node, parse, subtree_end};
+use notesmith_parity::html::{MAX_DEPTH, Node, Tree, subtree_ends};
+use std::time::{Duration, Instant};
+
+fn parse(html: &str) -> Tree {
+    notesmith_parity::html::parse(html).unwrap()
+}
 
 fn outline(html: &str) -> Vec<String> {
     parse(html)
@@ -71,15 +76,37 @@ fn a_subtree_ends_before_the_next_sibling() {
         tree.iter().map(Node::name).collect::<Vec<_>>(),
         ["ul", "li", "b", "#text", "li", "#text", "#text"]
     );
-    assert_eq!(subtree_end(&tree, 0), 6);
-    assert_eq!(subtree_end(&tree, 1), 4);
-    assert_eq!(subtree_end(&tree, 6), 7);
+    assert_eq!(subtree_ends(&tree), [6, 4, 4, 4, 6, 6, 7]);
+    assert_eq!(subtree_ends(&[]), [0; 0]);
 }
 
 #[test]
 fn broken_and_very_deep_html_is_parsed_in_bounded_time() {
     assert_eq!(parse("<p <<</ b><a href='").len(), 1);
-    assert_eq!(parse(&"<div>".repeat(5_000)).len(), 5_000);
     parse(&"<b><p>".repeat(300));
     parse(&"<a><table>".repeat(300));
+}
+
+#[test]
+fn a_page_nested_deeper_than_browsers_allow_is_refused_soon() {
+    assert_eq!(parse(&"<div>".repeat(MAX_DEPTH)).len(), MAX_DEPTH);
+    let started = Instant::now();
+    for deep in [
+        "<div>".repeat(MAX_DEPTH + 1),
+        "<div>".repeat(1_000_000),
+        "<b><i>".repeat(200_000) + "x",
+        "<div>".repeat(1_000) + &"</div>".repeat(1_000) + "<p>x</p>",
+    ] {
+        assert!(notesmith_parity::html::parse(&deep).is_err());
+    }
+    assert!(started.elapsed() < Duration::from_secs(20));
+}
+
+#[test]
+fn long_pages_are_read_whole() {
+    let page = "<p>é&amp;<b class=\"x\">😀</b></p>\n".repeat(10_000);
+    let tree = parse(&page);
+    let one = parse("<p>é&amp;<b class=\"x\">😀</b></p>\n");
+    assert_eq!(tree.len(), one.len() * 10_000);
+    assert!(tree.chunks(one.len()).all(|chunk| chunk == one));
 }

@@ -3656,6 +3656,7 @@ dependencies = [
  "sha2",
  "similar",
  "tempfile",
+ "toml",
  "walkdir",
 ]
 

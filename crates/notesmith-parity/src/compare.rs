@@ -73,8 +73,17 @@ pub fn metadata(
     obsidian: Option<&Json>,
     candidate: Option<&Json>,
 ) -> Option<Difference> {
-    let first = differences(field, obsidian, candidate).into_iter().next()?;
     let show = |value: Option<&Json>| shorten(&show_json(value), 0);
+    let Some(first) = differences(field, obsidian, candidate).into_iter().next() else {
+        // Whatever kept it from being found, it must not pass.
+        return (!same_or_nothing(obsidian, candidate)).then(|| Difference {
+            feature: field.to_string(),
+            group: format!("{field}: {UNLOCATED}"),
+            path: field.to_string(),
+            obsidian: show(obsidian),
+            candidate: show(candidate),
+        });
+    };
     Some(Difference {
         feature: field.to_string(),
         group: format!("{}: {}", first.at.group, first.what),
@@ -86,13 +95,27 @@ pub fn metadata(
 
 /// Every difference in a field, with what each side has.
 pub fn metadata_diff(field: &str, obsidian: Option<&Json>, candidate: Option<&Json>) -> String {
-    differences(field, obsidian, candidate)
+    let found = differences(field, obsidian, candidate);
+    if found.is_empty() && !same_or_nothing(obsidian, candidate) {
+        let (theirs, ours) = (show_json(obsidian), show_json(candidate));
+        return format!("{field}: {UNLOCATED}\n- {theirs}\n+ {ours}\n");
+    }
+    found
         .iter()
         .map(|found| {
             let (theirs, ours) = (show_json(found.obsidian), show_json(found.candidate));
             format!("{}: {}\n- {theirs}\n+ {ours}\n", found.at.path, found.what)
         })
         .collect()
+}
+
+const UNLOCATED: &str = "different, but nobody knows where";
+
+fn same_or_nothing(a: Option<&Json>, b: Option<&Json>) -> bool {
+    match (a, b) {
+        (Some(a), Some(b)) => same(a, b),
+        (a, b) => a.is_none() && b.is_none(),
+    }
 }
 
 fn show_json(value: Option<&Json>) -> String {

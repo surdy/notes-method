@@ -1,7 +1,7 @@
 //! What can be scored against Obsidian.
 //!
-//! To add one, implement `Candidate` in a file of its own, list it in `all` and list its
-//! crates and that file in `guard::PARSER`.
+//! To add one, implement `Candidate` in a file with its name and list it in `all`. The guard
+//! wants its library in an earlier change; see README.md.
 
 mod current;
 
@@ -11,6 +11,10 @@ use crate::metadata::Fields;
 pub trait Candidate {
     /// Also names its list of known failures.
     fn name(&self) -> &'static str;
+
+    /// The crates of this workspace that it is built from, including those that its crates
+    /// depend on. The guard counts them as the parser.
+    fn crates(&self) -> &'static [&'static str];
 
     /// Get ready for the documents of one vault, which may link to each other.
     fn open<'a>(&'a self, vault: &'a Vault) -> Box<dyn Renderer + 'a>;
@@ -27,4 +31,12 @@ pub trait Renderer {
 
 pub fn all() -> Vec<Box<dyn Candidate>> {
     vec![Box::new(current::Current)]
+}
+
+/// What all candidates are built from.
+pub fn crates() -> Vec<&'static str> {
+    let mut crates: Vec<_> = all().iter().flat_map(|one| one.crates()).copied().collect();
+    crates.sort_unstable();
+    crates.dedup();
+    crates
 }
