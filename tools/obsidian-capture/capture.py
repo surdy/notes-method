@@ -327,6 +327,9 @@ def container_command(image, app, worker):
         # podman's seccomp filter allows chroot only with SYS_CHROOT, and Chromium's
         # own sandbox needs chroot. The process is unprivileged either way.
         "--userns=keep-id", "--cap-drop=all", "--cap-add=SYS_CHROOT", "--security-opt=no-new-privileges",
+        # With this limit, and not with 0, Linux does not start a handler for core dumps, such
+        # as systemd-coredump on the host. See core(5).
+        "--ulimit=core=1:1",
         "--read-only", "--tmpfs=/tmp:rw,mode=1777", "--shm-size=512m",
         "--env=HOME=/tmp/home", "--env=LANG=C.UTF-8", "--env=TZ=UTC",
         "--volume", f"{app}:/opt/obsidian:ro,z",

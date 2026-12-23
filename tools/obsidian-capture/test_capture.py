@@ -443,6 +443,7 @@ class CaptureTest(unittest.TestCase):
         run = next(c for c in self.podman_calls() if c[0] == "run")
         self.assertIn("--network=none", run)
         self.assertIn("--http-proxy=false", run)
+        self.assertIn("--ulimit=core=1:1", run)
         name = next(a for a in run if a.startswith("--name="))
         self.assertIn(name.split("=")[1], self.podman_calls()[-1])
         self.assertEqual(self.podman_calls()[-1][:4], ["rm", "--force", "--time=0", "--ignore"])
