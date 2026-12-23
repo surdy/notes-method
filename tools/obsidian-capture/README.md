@@ -75,7 +75,8 @@ Everything else is literal: entities such as `&amp;`, tabs and blanks at the end
 are as in the note.
 
 An element that the note itself contains as HTML, such as `<div class="mermaid">`, is no
-diagram: Obsidian leaves it alone. It has `null` in the list.
+diagram: Obsidian leaves it alone. It has `null` in the list, also if it stands in an
+embedded note or in the title of a callout.
 
 A document is rejected if it is unknown where any of these elements comes from, or if a
 code block was replaced and it was not seen by which diagram.
