@@ -101,7 +101,8 @@ well-known example of a Mermaid diagram in `tools/obsidian-capture/test_e2e.py`.
   not show in the HTML of the link. It shows where the same target is embedded, so `embed-sections`
   and `embed-blocks` ask for the same things as `link-headings`, `link-nested-headings` and
   `link-blocks`.
-- The cases in `embed-pdf` have the markup of Obsidian's PDF viewer. How to compare that is open.
+- The captures of `embed-pdf` have all of the markup of Obsidian's PDF viewer. That is not meant to be
+  matched, only the container of the embed, with its `src`, `alt` and size.
 
 ## Interactions
 
