@@ -649,7 +649,7 @@ fn scores_the_corpus_by_feature_and_can_be_limited_to_one() {
         ("tables", "2/2, 1/1"),
         ("tags", "2/4, 2/2"),
     ] {
-        let line = format!("{name:<30} {scores}");
+        let line = format!("{name:<40} {scores}");
         assert!(text.lines().any(|found| found == line), "{line}\n{text}");
     }
 

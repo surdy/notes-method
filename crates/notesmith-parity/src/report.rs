@@ -303,7 +303,7 @@ fn print_scores(text: &mut String, all: &[Results]) {
         .flat_map(|results| results.cases.iter().map(|case| case.kind.as_str()))
         .collect();
     let mut row = |name: &str, cells: Vec<String>| {
-        let _ = write!(text, "{name:<30}");
+        let _ = write!(text, "{name:<40}");
         for cell in cells {
             let _ = write!(text, " {cell:<22}");
         }
