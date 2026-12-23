@@ -67,8 +67,8 @@ The names of the other notes are new, except `test-ofm/Welcome.md`. There are no
 in the notes lead to `example.com`.
 
 Scripts then compared the notes with those they replaced, and with the English pages and the `Sandbox`
-of obsidian-help as of its commit `1264c89a48d3`. No run of four words is shared with either, after a
-few everyday ones were reworded. In the order of headings, lists, tables, quotes and paragraphs, none
+of obsidian-help as of its commit `1264c89a48d3`. No run of four words is shared with either
+beyond everyday phrases, most of which were reworded. In the order of headings, lists, tables, quotes and paragraphs, none
 follows its predecessor. All other text in the repository was compared with obsidian-help before, in
 runs of eight words. What is left in common there is the address of that repository, above, and a
 well-known example of a Mermaid diagram in `tools/obsidian-capture/test_e2e.py`.
