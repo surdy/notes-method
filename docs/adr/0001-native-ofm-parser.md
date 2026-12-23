@@ -1,6 +1,6 @@
 # ADR-0001: Native OFM Parser Instead of TurboVault
 
-**Status**: Accepted  
+**Status**: Accepted. [ADR 0027](0027-base-parser.md), proposed, would supersede it  
 **Date**: 2025 (early implementation)
 
 ## Context
