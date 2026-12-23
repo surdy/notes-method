@@ -26,7 +26,7 @@ document tree are one group and probably have one cause.
 ## What a case is
 
 The notes are the examples of the CommonMark and GFM specifications, handwritten ones for each
-feature, and the older fixtures. [The corpus has its own README](../../test-fixtures/obsidian-parity/corpus/README.md),
+feature, for features in one another and for links and embeds, and the older fixtures. [The corpus has its own README](../../test-fixtures/obsidian-parity/corpus/README.md),
 with sources, licences and how to add cases. Its `shared` notes are only there to be linked to, and
 are no cases. Each other note gives these:
 
@@ -36,7 +36,8 @@ are no cases. Each other note gives these:
   long as a browser reads the same tree from it: `<br />` is `<br>`, and attributes have
   no order.
 - `metadata/<field>`: one field of Obsidian's metadata cache, or `resolvedLinks` or
-  `unresolvedLinks`. Obsidian's metadata does not depend on the line break setting.
+  `unresolvedLinks`, which say what the links resolve to. Obsidian's metadata does not depend on
+  the line break setting.
 
 Which cases there are depends on Obsidian: every note has both pages and every field that
 Obsidian uses in any note. In the report, `7/42 49 empty 2 extra` means that
@@ -50,6 +51,9 @@ Obsidian uses in any note. In the report, `7/42 49 empty 2 extra` means that
 A field that the candidate knows nothing about fails wherever Obsidian fills it. So does one
 with the same key twice in an object. A page nested deeper than 512 levels, where Chrome
 stops, is not compared and fails.
+
+To resolve links as Obsidian does, a candidate gets the vault, with `documents`, the paths of all
+`files`, and `made`, the notes that [are not in git](../../tools/obsidian-capture/README.md#notes-that-git-cannot-carry).
 
 What cannot be read, and a candidate that panics, fail the cases concerned and nothing
 else. A stack overflow or an endless loop still takes down the run.
