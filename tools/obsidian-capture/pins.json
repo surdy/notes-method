@@ -1,0 +1,12 @@
+{
+  "version": "1.16.2",
+  "installer": {
+    "url": "https://github.com/obsidianmd/obsidian-releases/releases/download/v1.16.2/obsidian-1.16.2.tar.gz",
+    "sha256": "22c9fb2747ce7c960e030087cc3d6fc2a1e4402a09fdb82ec131485a348527bd"
+  },
+  "files": {
+    "obsidian": "79506e9cd727c369c39695a23dc5bf0fabb7e09a86a0a9c88d22c25f5b72009c",
+    "resources/app.asar": "61d391416fa074f003ab5a28c3f81223f75c504ae9e1d60a44a34dee4fc4eccc",
+    "resources/obsidian.asar": "2cd0ee589c4870b25c59d722483d3bf3d210d9ff4c5775336ebf017586f48d84"
+  }
+}

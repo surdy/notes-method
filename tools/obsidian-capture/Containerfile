@@ -1,0 +1,15 @@
+# Everything Obsidian needs from the operating system. Obsidian itself is mounted
+# at run time, never baked in. Base image and package archive are both pinned, so
+# the fonts (which decide diagram geometry) are the same on every machine.
+FROM docker.io/library/debian@sha256:110eb7328fd5fe79e6ffe98b9049db1d444f645f6978f5b3575aefdf998d4dea
+RUN rm -f /etc/apt/sources.list.d/* \
+ && { for suite in 'debian/20261218T000000Z trixie' \
+                   'debian/20261218T000000Z trixie-updates' \
+                   'debian-security/20261218T000000Z trixie-security'; do \
+        echo "deb [check-valid-until=no] http://snapshot.debian.org/archive/$suite main"; \
+      done; } > /etc/apt/sources.list \
+ && apt-get update \
+ && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+      fonts-dejavu-core libasound2t64 libatk-bridge2.0-0t64 libdrm2 libgbm1 \
+      libgtk-3-0t64 libnss3 libxkbcommon0 libxss1 python3 \
+ && rm -rf /var/lib/apt/lists/*
