@@ -66,6 +66,10 @@ RANDOM_IDS = (
 # embeds that depends on which one loaded first.
 MEASURED_HEIGHT = re.compile(rb'(<div class="markdown-preview-sizer markdown-preview-section" '
                              rb'style="padding-bottom: [^;"]*; min-height: )[0-9.]+px')
+# The viewer draws the visible part of a PDF page once more, sharply. Whether a scroll bar
+# is there yet when it measures that part, and hides 12 px of it, is a matter of timing.
+PDF_CANVAS_HEIGHT = re.compile(rb'(<canvas aria-hidden="true" width="[0-9]+" height=")[0-9]+'
+                               rb'(" style="width: [0-9.]+%; height: )[0-9.]+(%; top: [0-9.]+%; left: [0-9.]+%;">)')
 EXIT_FAILED = 1
 EXIT_REJECTED = 3
 
@@ -444,6 +448,7 @@ def comparable(result):
         for number, value in enumerate(dict.fromkeys(declaration.findall(page))):
             changed = changed.replace(use % value, use % (b"RANDOM%d" % number))
         ignore(rule, changed)
+    ignore("pdf-canvas-height", PDF_CANVAS_HEIGHT.sub(rb"\1MEASURED\2MEASURED\3", page))
     if result["capture"] == "reading-view":
         ignore("reading-view-height", MEASURED_HEIGHT.sub(rb"\1MEASURED", page))
     return page, ignored

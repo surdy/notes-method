@@ -16,6 +16,16 @@ const CASES = {
     Object.defineProperty(el.createEl("img"), "complete", { get: () => complete });
     finishAfter(900, el, () => (complete = true));
   },
+  video: (el) => {
+    let loaded = false;
+    Object.defineProperties(el.createEl("video"), {
+      networkState: { get: () => (loaded ? HTMLMediaElement.NETWORK_IDLE : HTMLMediaElement.NETWORK_LOADING) },
+      readyState: { get: () => (loaded ? HTMLMediaElement.HAVE_METADATA : HTMLMediaElement.HAVE_NOTHING) },
+    });
+    finishAfter(900, el, () => (loaded = true));
+  },
+  search: (el) => loading(el, "search-result-container"),
+  cards: (el) => loading(el, "bases-cards-container"),
   pdf: (el) => finishAfter(900, el.createDiv({ cls: "pdf-embed" })),
   embed: (el) => {
     const embed = el.createDiv({ cls: "internal-embed" });
@@ -51,6 +61,23 @@ function replaceUnseen(element) {
   }
 }
 
+function loading(el, name) {
+  const results = el.createDiv({ cls: `${name} is-loading node-insert-event` });
+  finishAfter(900, el, () => results.removeClass("is-loading"));
+}
+
+// Obsidian reads a PDF with a request of this kind.
+function delayPdfs(ms) {
+  const { open, send } = XMLHttpRequest.prototype;
+  XMLHttpRequest.prototype.open = function (method, url, ...rest) {
+    this.isPdf = /\.pdf(\?|$)/.test(url);
+    return open.call(this, method, url, ...rest);
+  };
+  XMLHttpRequest.prototype.send = function (body) {
+    setTimeout(() => send.call(this, body), this.isPdf ? ms : 0);
+  };
+}
+
 function finishAfter(ms, el, also) {
   const status = el.createSpan({ text: "unfinished" });
   setTimeout(() => {
@@ -62,6 +89,8 @@ function finishAfter(ms, el, also) {
 module.exports = class Misbehave extends obsidian.Plugin {
   onload() {
     this.pretendToIndexLate();
+    // Longer than the capture waits for anything that shows no sign of being unfinished.
+    if (this.app.vault.getFileByPath("slow-pdfs.md")) delayPdfs(2500);
     this.registerMarkdownPostProcessor(replaceUnseen, -1000);
     this.registerMarkdownCodeBlockProcessor("misbehave", (source, el) => CASES[source.trim()](el));
   }

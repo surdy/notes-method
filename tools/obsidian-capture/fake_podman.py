@@ -68,6 +68,9 @@ def turn_report(turn):
             vault_id, suffix, suffix)
         html += '<linearGradient id="pele-%s-1-sankey-x"><path stroke="url(#pele-%s-1-sankey-x)">' % (
             suffix[:5], suffix[:5])
+        html += '<canvas aria-hidden="true" width="%d" height="%d" ' % (
+            int(suffix[:2], 16) if mode == "unstable-canvas" else 680, int(suffix[:3], 16))
+        html += 'style="width: 99.1254%%; height: %d.5%%; top: 0%%; left: 0%%;"></canvas>' % int(suffix[:2], 16)
     if turn["capture"] == "reading-view" or bad and mode == "unstable-height":
         html += '<div class="markdown-preview-sizer markdown-preview-section" style="padding-bottom: 5px; '
         html += 'min-height: %dpx;">' % int(suffix[:3], 16)
