@@ -8,7 +8,7 @@ use std::collections::BTreeSet;
 use std::fmt;
 
 /// Deeper values are refused, so that a hostile file cannot overflow the stack.
-const MAX_DEPTH: usize = 200;
+const MAX_DEPTH: usize = 512;
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Json {

@@ -1,3 +1,4 @@
+use notesmith_parity::compare;
 use notesmith_parity::json::{Json, parse};
 
 #[test]
@@ -54,6 +55,10 @@ fn deep_nesting_is_refused_without_a_stack_overflow() {
     for deep in ["[".repeat(100_000), "[".repeat(5_000) + &"]".repeat(5_000)] {
         assert!(parse(&deep).is_err());
     }
+    // As deep as a page may be.
+    let deep = |text: &str| parse(&("[".repeat(500) + text + &"]".repeat(500))).unwrap();
+    assert!(compare::metadata("a", Some(&deep("1")), Some(&deep("1"))).is_none());
+    assert!(compare::metadata("a", Some(&deep("1")), Some(&deep("2"))).is_some());
 }
 
 #[test]
