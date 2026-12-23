@@ -76,8 +76,9 @@ each applied. Before adding one, consider making the output match instead.
 There is deliberately no rule for white space, `dir`, the copy button on code, icons, or
 classes such as `is-loaded`. They are in Obsidian's markup, and that is the target.
 
-**An embedded PDF** is compared by the embed around the viewer, which the maintainer approved on
-2026-12-23. For `before ![[three.pdf#page=2|My file]] after` the right answer is
+**An embedded PDF** is compared by the embed around the viewer, without the height that the viewer
+writes on it. The maintainer approved both on 2026-12-23. For
+`before ![[three.pdf#page=2|My file]] after` the right answer is
 
 ```html
 <p dir="auto">before <span class="internal-embed pdf-embed is-loaded" src="three.pdf#page=2" alt="My file"></span> after</p>
