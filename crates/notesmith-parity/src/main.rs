@@ -2,7 +2,7 @@ use anyhow::{Context, bail, ensure};
 use clap::{Args, Parser, Subcommand};
 use notesmith_parity::candidates::{self, Candidate};
 use notesmith_parity::corpus::{self, Vault};
-use notesmith_parity::{guard, known, report};
+use notesmith_parity::{guard, held_back, known, report};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -41,6 +41,8 @@ enum Command {
     },
     /// Fail if a case fails that is not a known failure, or a fixture is not what was captured
     Check,
+    /// Score the cases that are kept outside the repository. Prints only numbers
+    HeldBack,
     /// List all cases, one `<pass|fail> <candidate> <case>` per line
     Cases,
     /// Fail if a case has another verdict than before and acknowledged.txt does not say why
@@ -115,9 +117,12 @@ fn main() -> anyhow::Result<ExitCode> {
         );
         return Ok(check_verdicts(&changes, &acknowledged, *same_parser));
     }
+    if let Command::HeldBack = &command {
+        return score_held_back(&root);
+    }
     let vaults = corpus::load(&root)?;
     match command {
-        Command::Guard { .. } | Command::Changes { .. } => {}
+        Command::Guard { .. } | Command::Changes { .. } | Command::HeldBack => {}
         Command::Report {
             examples,
             all,
@@ -182,6 +187,18 @@ fn main() -> anyhow::Result<ExitCode> {
                 );
             }
         }
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
+fn score_held_back(root: &Path) -> anyhow::Result<ExitCode> {
+    let vaults = held_back::load(root, &held_back::folder(|name| std::env::var_os(name))?)?;
+    // A panic is counted as a failure, but its message may quote the note.
+    std::panic::set_hook(Box::new(|_| {}));
+    for candidate in candidates::all() {
+        let results = report::run(&vaults, candidate.as_ref());
+        println!("{}", candidate.name());
+        print!("{}", held_back::score(&vaults, results));
     }
     Ok(ExitCode::SUCCESS)
 }

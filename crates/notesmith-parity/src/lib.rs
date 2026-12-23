@@ -6,6 +6,7 @@ pub mod candidates;
 pub mod compare;
 pub mod corpus;
 pub mod guard;
+pub mod held_back;
 pub mod html;
 pub mod json;
 pub mod known;
