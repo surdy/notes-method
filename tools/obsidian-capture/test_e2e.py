@@ -5,12 +5,13 @@
 Needs podman and an image and Obsidian download that an earlier capture has set up.
 """
 
+import base64
 import contextlib
-import filecmp
 import io
 import json
 import os
 import pathlib
+import re
 import shutil
 import subprocess
 import sys
@@ -34,7 +35,16 @@ DOCUMENTS = {
     # after about 0.1 s, and the PDF is laid out a second time after about 0.2 s.
     "late.md": "![[table.base]]\n\n![[page.pdf]]\n",
     "comment.md": "%%\nonly a comment\n%%\n",
+    "breaks.md": "one\ntwo\n",
+    "links.md": "---\nhuge: .inf\nnone: .nan\nzero: -0.0\n---\n\U0001f600 [[m1]] [[m1|again]] ![[pic.png]] "
+                "[[no such note]]\n",
+    # Ids that are new at each start or random. m1 is captured in the same vault.
+    "ids.md": "![[pic.png]]\n\nOne[^1]\n\n[^1]: note\n\n![[footnote]]\n\n"
+              "```mermaid\nsankey-beta\nA,B,10\nA,C,5\n```\n",
 }
+
+# One red pixel.
+PNG = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC")
 
 PDF = b"""%PDF-1.4
 1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj
@@ -70,33 +80,114 @@ class EndToEndTest(unittest.TestCase):
             (cls.vault / name).write_text(text)
         (cls.vault / "table.base").write_text("views:\n  - type: table\n    name: T\n")
         (cls.vault / "page.pdf").write_bytes(PDF)
-        runs = [cls.start("first", *DOCUMENTS), cls.start("second", *DOCUMENTS)]
+        (cls.vault / "pic.png").write_bytes(PNG)
+        runs = [cls.start("first", "--jobs=8"), cls.start("second", "--jobs=3")]
         for run in runs:
             _, stderr = run.communicate(timeout=300)
             if run.returncode != 0:
                 raise AssertionError(f"capture failed:\n{stderr}")
 
     @classmethod
-    def start(cls, name, *arguments):
+    def start(cls, name, *arguments, vault=None):
         return subprocess.Popen(
-            [sys.executable, HERE / "capture.py", "--out", cls.tmp / name, "--vault", cls.vault, *arguments],
+            [sys.executable, HERE / "capture.py", "--out", cls.tmp / name, "--vault", vault or cls.vault, *arguments],
             stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
 
-    def html(self, run, document):
-        return (self.tmp / run / "html" / document).with_suffix(".html").read_text()
+    def html(self, run, document, strict="off"):
+        return (self.tmp / run / f"html/strict-{strict}" / document).with_suffix(".html").read_text()
 
-    def test_concurrent_captures_are_identical(self):
-        names = ["capture.json", *(f"html/{pathlib.Path(d).stem}.html" for d in DOCUMENTS)]
-        same, *different = filecmp.cmpfiles(self.tmp / "first", self.tmp / "second", names, shallow=False)
-        self.assertEqual(different, [[], []])
-        self.assertEqual(same, names)
+    def record(self, run):
+        return json.loads((self.tmp / run / "capture.json").read_text())
+
+    def assert_same_capture(self, one, other):
+        """Identical files, except that each holds the vault ids it recorded."""
+        contents = []
+        for run in (one, other):
+            record = (self.tmp / run / "capture.json").read_text()
+            files = {p.relative_to(self.tmp / run).as_posix(): p.read_text()
+                     for p in (self.tmp / run).rglob("*") if p.is_file()}
+            for vault_id in set(re.findall(r'"vault_id": "([^"]+)"', record)):
+                files = {name: text.replace(vault_id, "VAULT") for name, text in files.items()}
+            contents.append(files)
+            for name in files:
+                if name.startswith("reading-view/"):
+                    files[name] = capture.MEASURED_HEIGHT.sub(rb"\1MEASURED", files[name].encode())
+        self.assertEqual(sorted(contents[0]), sorted(contents[1]))
+        self.assertEqual([name for name in contents[0] if contents[0][name] != contents[1][name]], [])
+
+    def test_output_does_not_depend_on_jobs_or_concurrent_runs(self):
+        self.assert_same_capture("first", "second")
 
     def test_output_does_not_depend_on_other_documents(self):
-        run = self.start("reversed", *reversed(DOCUMENTS))
+        run = self.start("reversed", *sorted(DOCUMENTS, reverse=True)[:-2])
         self.assertEqual(run.wait(timeout=300), 0, run.stderr.read())
         run.stderr.close()
-        for document in DOCUMENTS:
+        for document in ("m1.md", "m2.md", "late.md", "footnote.md"):
             self.assertEqual(self.html("reversed", document), self.html("first", document), document)
+
+    def test_strict_line_breaks(self):
+        self.assertIn("one<br>", self.html("first", "breaks.md"))
+        self.assertNotIn("<br>", self.html("first", "breaks.md", strict="on"))
+
+    def test_changing_ids_are_accepted_and_kept(self):
+        page = self.html("first", "ids.md")
+        captures, = (d["captures"] for d in self.record("first")["documents"] if d["path"] == "ids.md")
+        self.assertIn(f'src="app://{captures["html/strict-off"]["vault_id"]}/vault/pic.png?', page)
+        self.assertEqual(len(set(re.findall(r'data-footnote-id="fn-1-([0-9a-f]{16})"', page))), 2)
+        self.assertRegex(page, r'id="pele-\w+-1-sankey')
+
+    def metadata(self, run, note):
+        return json.loads((self.tmp / run / "metadata" / note).with_suffix(".json").read_text())
+
+    def test_metadata(self):
+        """Values as Obsidian has them: UTF-16 offsets, and numbers that JSON has no word for."""
+        saved = self.metadata("first", "links.md")
+        self.assertEqual(saved["resolvedLinks"], {"m1.md": 2, "pic.png": 1})
+        self.assertEqual(saved["unresolvedLinks"], {"no such note": 1})
+        cache = saved["cache"]
+        self.assertEqual(cache["frontmatter"]["huge"], {"$number": "Infinity"})
+        self.assertEqual(cache["frontmatter"]["none"], {"$number": "NaN"})
+        self.assertIn('"zero": -0', (self.tmp / "first/metadata/links.json").read_text())
+        source = DOCUMENTS["links.md"]
+        offset = cache["links"][0]["position"]["start"]["offset"]
+        self.assertEqual(offset, len(source[:source.index("[[m1]]")].encode("utf-16-le")) // 2)
+        self.assertNotEqual(offset, source.index("[[m1]]"))
+        self.assertEqual(self.metadata("first", "comment.md")["unresolvedLinks"], {})
+
+    def test_metadata_is_complete_in_a_larger_vault(self):
+        """Obsidian indexes one note after the other, and is not done when the plugin starts."""
+        vault = self.tmp / "many"
+        vault.mkdir()
+        for i in range(1500):
+            (vault / f"n{i}.md").write_text(f"[[z last]] [[gone]] #tag\n{'- item\n' * 40}")
+        (vault / "z last.md").write_text("[[n0]] [[n1499]] [[gone]]\n\n# Part\n\nfound it\n")
+        (vault / "embed.md").write_text("![[z last#Part]]\n")
+        run = self.start("many-out", "z last.md", "n1499.md", "embed.md", "--reading-view=0", vault=vault)
+        self.assertEqual(run.wait(timeout=300), 0, run.stderr.read())
+        run.stderr.close()
+        saved = self.metadata("many-out", "z last.md")
+        self.assertEqual(saved["resolvedLinks"], {"n0.md": 1, "n1499.md": 1})
+        self.assertEqual(saved["unresolvedLinks"], {"gone": 1})
+        self.assertEqual(len(self.metadata("many-out", "n1499.md")["cache"]["listItems"]), 40)
+        # Obsidian needs the index to find the part to embed.
+        self.assertIn("found it", self.html("many-out", "embed.md"))
+
+    def test_reading_view_holds_the_whole_note(self):
+        """Obsidian draws only the part of a note near the visible one."""
+        vault = self.tmp / "long"
+        vault.mkdir()
+        (vault / "long.md").write_text("".join(f"## Heading {i}\n\nText {i}\n\n" for i in range(600)) + "The end")
+        (vault / "Übung.md").write_text("![[long]]\n")
+        run = self.start("long-out", vault=vault)
+        self.assertEqual(run.wait(timeout=300), 0, run.stderr.read())
+        run.stderr.close()
+        page = (self.tmp / "long-out/reading-view/long.html").read_text()
+        self.assertEqual(re.findall(r'data-heading="Heading (\d+)"', page), [str(i) for i in range(600)])
+        self.assertIn("The end", page)
+        # The marks of a real leaf, which MarkdownRenderer does not leave.
+        for mark in ("inline-title", "heading-collapse-indicator", 'class="el-h2"'):
+            self.assertIn(mark, page)
+            self.assertNotIn(mark, (self.tmp / "long-out/html/strict-off/long.html").read_text())
 
     def test_output_is_finished(self):
         diagram = self.html("first", "diagram.md")
@@ -110,8 +201,9 @@ class EndToEndTest(unittest.TestCase):
 
     def test_record(self):
         record = json.loads((self.tmp / "first/capture.json").read_text())
-        self.assertEqual({d["path"]: d["empty"] for d in record["documents"]},
+        self.assertEqual({d["path"]: d["captures"]["html/strict-off"]["empty"] for d in record["documents"]},
                          {d: d == "comment.md" for d in DOCUMENTS})
+        self.assertEqual(record["rejected"], [])
         self.assertEqual(record["environment"]["render_width"], capture.RENDER_WIDTH)
         self.assertEqual(record["environment"]["viewport"], capture.VIEWPORT)
 
@@ -128,6 +220,36 @@ class EndToEndTest(unittest.TestCase):
             code = capture.main(["--out", str(out), "--vault", str(self.vault), "m1.md"])
         self.assertEqual(code, 1)
         self.assertFalse(out.exists())
+
+    def misbehave(self, name, cases):
+        """Capture one document for each of these cases in test-plugin/main.js."""
+        vault = self.tmp / f"{name}-vault"
+        vault.mkdir()
+        for case in cases:
+            (vault / f"{case}.md").write_text(f"```misbehave\n{case}\n```\n")
+        with (mock.patch.dict(capture.PLUGINS, misbehave=HERE / "test-plugin"),
+              contextlib.redirect_stderr(io.StringIO()) as stderr, contextlib.redirect_stdout(io.StringIO())):
+            code = capture.main(["--out", str(self.tmp / name), "--vault", str(vault), "--reading-view=0"])
+        return code, stderr.getvalue()
+
+    def test_waits_for_late_changes(self):
+        cases = ("quiet", "marked", "image", "embed", "pdf", "steps")
+        code, stderr = self.misbehave("waits", cases)
+        self.assertEqual(code, 0, stderr)
+        for case in cases:
+            page = self.html("waits", f"{case}.md")
+            self.assertIn("step 8" if case == "steps" else "finished<", page, case)
+            self.assertNotIn("unfinished", page, case)
+
+    def test_what_never_settles_or_breaks_is_rejected(self):
+        reasons = {"endless": "not settled", "random": "unstable", "clock": "unstable", "error": "misbehaved",
+                   "crash": "timed out while rendering"}
+        self.assertEqual(self.misbehave("rejects", ("quiet", *reasons))[0], capture.EXIT_REJECTED)
+        record = self.record("rejects")
+        self.assertEqual([d["path"] for d in record["documents"]], ["quiet.md"])
+        self.assertEqual({r["path"] for r in record["rejected"]}, {f"{case}.md" for case in reasons})
+        for rejected in record["rejected"]:
+            self.assertIn(reasons[rejected["path"].removesuffix(".md")], rejected["reason"])
 
 
 if __name__ == "__main__":

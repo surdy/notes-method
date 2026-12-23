@@ -1,0 +1,51 @@
+// Installed only by test_e2e.py. A ```misbehave block behaves as its first line says,
+// so the tests can tell whether the capture waits for, or refuses, what it should.
+const obsidian = require("obsidian");
+
+// The time each case takes is just inside what the capture promises to wait for.
+const CASES = {
+  // Nothing says that more is to come. Needs all of the quiet window.
+  quiet: (el) => finishAfter(250, el),
+  // Quiet for longer than the window, but visibly unfinished.
+  marked: (el) => {
+    const callout = el.createDiv({ cls: "callout node-insert-event" });
+    finishAfter(900, el, () => callout.removeClass("node-insert-event"));
+  },
+  image: (el) => {
+    let complete = false;
+    Object.defineProperty(el.createEl("img"), "complete", { get: () => complete });
+    finishAfter(900, el, () => (complete = true));
+  },
+  pdf: (el) => finishAfter(900, el.createDiv({ cls: "pdf-embed" })),
+  embed: (el) => {
+    const embed = el.createDiv({ cls: "internal-embed" });
+    finishAfter(900, el, () => embed.addClass("is-loaded"));
+  },
+  // Never quiet, and takes longer than any single window.
+  steps: (el) => {
+    let step = 0;
+    const timer = setInterval(() => {
+      el.createSpan({ text: `step ${++step} ` });
+      if (step === 8) clearInterval(timer);
+    }, 200);
+  },
+  endless: (el) => setInterval(() => el.createSpan({ text: "." }), 100),
+  random: (el) => el.createSpan({ text: String(Math.random()) }),
+  clock: (el) => el.createSpan({ text: String(Date.now()) }),
+  error: () => setTimeout(() => { throw new Error("misbehaved"); }),
+  crash: () => process.crash(),
+};
+
+function finishAfter(ms, el, also) {
+  const status = el.createSpan({ text: "unfinished" });
+  setTimeout(() => {
+    if (also) also();
+    status.setText("finished");
+  }, ms);
+}
+
+module.exports = class Misbehave extends obsidian.Plugin {
+  onload() {
+    this.registerMarkdownCodeBlockProcessor("misbehave", (source, el) => CASES[source.trim()](el));
+  }
+};

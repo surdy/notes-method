@@ -1,6 +1,7 @@
-// Runs inside the throwaway vault. driver.py names one document in /out/turn.json
-// and starts Obsidian; this renders it with MarkdownRenderer.render, writes the
-// untouched innerHTML to /out/html and reports back in /out/result.json.
+// Runs inside the throwaway vault. driver.py describes one capture in /out/turn.json
+// and starts Obsidian; this makes it, writes the untouched innerHTML below /out and
+// reports back in /out/result.json. /out/begun marks the point from which a problem is
+// blamed on the document.
 const obsidian = require("obsidian");
 const fs = require("fs");
 const path = require("path");
@@ -10,65 +11,146 @@ const QUIET_MS = 300;
 // PDFs are laid out again about 0.2 s after they look finished.
 const QUIET_PDF_MS = 1000;
 const SETTLE_TIMEOUT_MS = 20000;
+const INDEX_TIMEOUT_MS = 45000;
+const INDEX_QUIET_MS = 1000;
 
 // Elements that Obsidian has yet to finish. Finished diagrams and embedded searches
 // can keep `node-insert-event`, so it means nothing on other elements.
-const PENDING = ".callout.node-insert-event, code.node-insert-event, .bases-table-container.is-loading";
+const PENDING = [
+  ".callout.node-insert-event",
+  "code.node-insert-event",
+  ".bases-table-container.is-loading",
+  ".internal-embed:not(.is-loaded)", // also marked as loaded when the target does not exist
+].join();
+
+const READING_VIEW_HEIGHT = 10000000;
+// Comes after the last section of the note.
+const READING_VIEW_END =
+  ":scope > .markdown-preview-view > .markdown-preview-sizer > .mod-footer";
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
+function save(name, text) {
+  const target = path.join("/out", name);
+  fs.mkdirSync(path.dirname(target), { recursive: true });
+  fs.writeFileSync(target, text);
+}
+
 module.exports = class CapturePlugin extends obsidian.Plugin {
   onload() {
+    this.indexedAt = performance.now();
+    for (const event of ["changed", "deleted", "resolve", "resolved"]) {
+      this.registerEvent(this.app.metadataCache.on(event, () => (this.indexedAt = performance.now())));
+    }
     this.app.workspace.onLayoutReady(async () => {
       let result;
       try {
         result = await this.capture(JSON.parse(fs.readFileSync("/out/turn.json", "utf8")));
       } catch (error) {
-        result = { ok: false, error: String((error && error.stack) || error) };
+        result = { failure: String((error && error.stack) || error) };
       }
       fs.writeFileSync("/out/result.json.tmp", JSON.stringify(result));
       fs.renameSync("/out/result.json.tmp", "/out/result.json");
     });
   }
 
-  async capture({ document, width }) {
+  async capture(turn) {
     // Load the async renderers up front, so that a slow load cannot look like a finished render.
-    await Promise.all([obsidian.loadPrism(), obsidian.loadMathJax(), obsidian.loadMermaid()]);
+    // Mermaid picks a random id prefix as it loads.
+    seedRandom(turn.seed);
+    await obsidian.loadMermaid();
+    await Promise.all([obsidian.loadPrism(), obsidian.loadMathJax()]);
     await this.untilIndexed();
-    const html = await this.render(document, width);
-    const target = path.join("/out/html", document.replace(/\.md$/, ".html"));
-    fs.mkdirSync(path.dirname(target), { recursive: true });
-    fs.writeFileSync(target, html);
+    // MarkdownRenderer ignores strictLineBreaks until the first Markdown view has been
+    // made, which in normal use is long before any plugin renders something. Make one
+    // that shows no note.
+    await this.app.workspace.getLeaf(false).setViewState({ type: "markdown", state: { mode: "preview" } });
+    const outcome = turn.capture === "metadata" ? await this.metadata(turn) : await this.page(turn);
+    if (!outcome.error) outcome.strict_line_breaks = await this.strictLineBreaks();
     return {
-      ok: true,
-      empty: !html.trim(),
-      app: obsidian.apiVersion,
-      userAgent: navigator.userAgent,
-      electron: process.versions.electron,
-      chrome: process.versions.chrome,
-      environment: {
-        render_width: width,
-        viewport: [window.innerWidth, window.innerHeight],
-        device_pixel_ratio: window.devicePixelRatio,
-        theme: window.document.body.classList.contains("theme-dark") ? "dark" : "light",
-        locale: navigator.language,
-        app_language: obsidian.getLanguage(),
-        timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+      outcome,
+      common: {
+        app: obsidian.apiVersion,
+        userAgent: navigator.userAgent,
+        electron: process.versions.electron,
+        chrome: process.versions.chrome,
+        environment: {
+          render_width: turn.width,
+          viewport: [window.innerWidth, window.innerHeight],
+          device_pixel_ratio: window.devicePixelRatio,
+          theme: window.document.body.classList.contains("theme-dark") ? "dark" : "light",
+          locale: navigator.language,
+          app_language: obsidian.getLanguage(),
+          timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+        },
       },
     };
+  }
+
+  async page(turn) {
+    const file = this.app.vault.getFileByPath(turn.document);
+    if (!file) throw new Error("not in the vault");
+    fs.writeFileSync("/out/begun", "");
+    try {
+      const draw = turn.capture === "reading-view" ? this.readingView : this.render;
+      const html = await this.watched(() => draw.call(this, file, turn));
+      save(turn.output, html);
+      return {
+        empty: !html.trim(),
+        // Obsidian gives the vault a new id at every start and puts it in image URLs.
+        vault_id: /^app:\/\/([^/]+)\//.exec(this.app.vault.getResourcePath(file))[1],
+      };
+    } catch (error) {
+      return { error: String(error) };
+    }
+  }
+
+  // What Obsidian has indexed about each note, exactly as its public API gives it.
+  // Offsets count UTF-16 code units.
+  async metadata(turn) {
+    const { metadataCache, vault } = this.app;
+    // Notes are indexed and their links resolved one by one, and `resolved` fires after
+    // each of them. So done means: every note has an entry, and no event for a while.
+    while (performance.now() - this.indexedAt < INDEX_QUIET_MS) await sleep(POLL_MS);
+    const errors = {};
+    for (const { path: note } of vault.getMarkdownFiles()) {
+      try {
+        const text = serialize({
+          cache: metadataCache.getCache(note),
+          resolvedLinks: metadataCache.resolvedLinks[note],
+          unresolvedLinks: metadataCache.unresolvedLinks[note],
+        });
+        save(path.join(turn.output, note.replace(/\.md$/, ".json")), text + "\n");
+      } catch (error) {
+        errors[note] = String(error);
+      }
+    }
+    return { errors };
+  }
+
+  // Whether this Obsidian really has the setting. Runs last, so it cannot affect the document.
+  async strictLineBreaks() {
+    const control = createDiv();
+    const component = new obsidian.Component();
+    await obsidian.MarkdownRenderer.render(this.app, "one\ntwo", control, "", component);
+    return !control.querySelector("br");
   }
 
   // Links and embeds resolve through the metadata cache.
   async untilIndexed() {
     const { vault, metadataCache } = this.app;
-    while (vault.getMarkdownFiles().some((file) => !metadataCache.getFileCache(file))) {
+    const { resolvedLinks, unresolvedLinks } = metadataCache;
+    const unindexed = ({ path }) =>
+      !metadataCache.getCache(path) || !(path in resolvedLinks) || !(path in unresolvedLinks);
+    const deadline = performance.now() + INDEX_TIMEOUT_MS;
+    let missing;
+    while ((missing = vault.getMarkdownFiles().find(unindexed))) {
+      if (performance.now() > deadline) throw new Error(`Obsidian did not index ${missing.path}`);
       await sleep(POLL_MS);
     }
   }
 
-  async render(document, width) {
-    const file = this.app.vault.getFileByPath(document);
-    if (!file) throw new Error(`${document}: not in the vault`);
+  async render(file, { seed, width }) {
     const source = await this.app.vault.read(file);
 
     // The element has to be in the document. Obsidian finishes callout icons and
@@ -77,25 +159,52 @@ module.exports = class CapturePlugin extends obsidian.Plugin {
     const container = window.document.body.createDiv();
     container.style.cssText = `flex: none; width: ${width}px`;
     if (container.clientWidth !== width) {
-      throw new Error(`${document}: the render element is ${container.clientWidth} px wide, not ${width}`);
+      throw new Error(`the render element is ${container.clientWidth} px wide, not ${width}`);
     }
     const component = new obsidian.Component();
     component.load();
+    seedRandom(seed);
+    await obsidian.MarkdownRenderer.render(this.app, source, container, file.path, component);
+    await obsidian.finishRenderMath();
+    return settled(container);
+  }
+
+  // The note as a person sees it, in a leaf in Reading view.
+  async readingView(file, { seed }) {
+    seedRandom(seed);
+    const leaf = this.app.workspace.getLeaf(false);
+    await leaf.setViewState({ type: "markdown", state: { file: file.path, mode: "preview" } });
+    const { view } = leaf;
+    if (!(view instanceof obsidian.MarkdownView) || view.file !== file || view.getMode() !== "preview") {
+      throw new Error("the note did not open in Reading view");
+    }
+    // Only sections near the visible part are in the DOM, so make all of it visible. The
+    // height is set on the element around the one that is saved.
+    const pane = view.previewMode.containerEl;
+    pane.style.height = `${READING_VIEW_HEIGHT}px`;
+    view.onResize();
+    const html = await settled(pane, () => !pane.querySelector(READING_VIEW_END));
+    const scroller = pane.querySelector(":scope > .markdown-preview-view");
+    if (scroller.scrollHeight > scroller.clientHeight) {
+      throw new Error(`the note is too long to show at once: ${scroller.scrollHeight} px`);
+    }
+    return html;
+  }
+
+  // Runs `draw`, and fails if anything in Obsidian fails meanwhile.
+  async watched(draw) {
     const errors = [];
     const onError = (event) => errors.push(String(event.reason || event.message));
     window.addEventListener("error", onError);
     window.addEventListener("unhandledrejection", onError);
-    seedRandom();
-    await obsidian.MarkdownRenderer.render(this.app, source, container, document, component);
-    await obsidian.finishRenderMath();
-    const html = await settled(container, document);
-    if (errors.length) throw new Error(`${document}: ${errors.join("; ")}`);
+    const html = await draw();
+    if (errors.length) throw new Error(errors.join("; "));
     return html;
   }
 };
 
 // Resolves with the HTML once it has stopped changing with nothing pending.
-async function settled(container, document) {
+async function settled(container, unfinished = () => null) {
   const deadline = performance.now() + SETTLE_TIMEOUT_MS;
   let html = null;
   let since = 0;
@@ -104,6 +213,7 @@ async function settled(container, document) {
     const now = container.innerHTML;
     const quiet = container.querySelector(".pdf-embed") ? QUIET_PDF_MS : QUIET_MS;
     pending =
+      unfinished() ||
       container.querySelector(PENDING) ||
       Array.from(container.querySelectorAll("img")).find((image) => !image.complete);
     if (pending || now !== html) {
@@ -114,15 +224,15 @@ async function settled(container, document) {
     }
     await sleep(POLL_MS);
   }
-  const reason = pending ? `waiting for ${pending.outerHTML.slice(0, 200)}` : "still changing";
-  throw new Error(`${document}: not settled after ${SETTLE_TIMEOUT_MS} ms, ${reason}`);
+  const reason = pending ? `waiting for ${pending.outerHTML ? pending.outerHTML.slice(0, 200) : "the end"}` : "still changing";
+  throw new Error(`not settled after ${SETTLE_TIMEOUT_MS} ms, ${reason}`);
 }
 
-// Obsidian puts random ids in its output (each render gets a random footnote
-// suffix). Rather than edit the HTML afterwards, give every document the same
-// random sequence.
-function seedRandom() {
-  let state = 0x6e6f7465;
+// Obsidian puts random ids in its output (see RANDOM_IDS in capture.py). Rather than edit the HTML afterwards, give every document the same
+// random sequence. The second capture of a document gets a different one, which shows
+// whether anything else depends on it.
+function seedRandom(seed) {
+  let state = seed;
   const next = () => {
     // mulberry32
     state = (state + 0x6d2b79f5) | 0;
@@ -136,4 +246,26 @@ function seedRandom() {
     for (let i = 0; i < bytes.length; i++) bytes[i] = next() & 0xff;
     return array;
   };
+}
+
+// JSON with sorted keys. JSON.stringify would turn Infinity and NaN, which YAML can
+// express, into null and drop the sign of -0. Nothing may change without a trace.
+function serialize(value, indent = "\n") {
+  if (value === null || typeof value === "string" || typeof value === "boolean") return JSON.stringify(value);
+  if (Object.is(value, -0)) return "-0";
+  if (typeof value === "number") {
+    return Number.isFinite(value) ? JSON.stringify(value) : JSON.stringify({ $number: String(value) });
+  }
+  const isArray = Array.isArray(value);
+  if (!isArray && Object.prototype.toString.call(value) !== "[object Object]") {
+    throw new Error(`cannot save ${Object.prototype.toString.call(value)} as JSON`);
+  }
+  const deeper = indent + " ";
+  const items = isArray
+    ? Array.from(value, (item) => serialize(item, deeper))
+    : Object.keys(value).sort().map((key) => `${JSON.stringify(key)}: ${serialize(value[key], deeper)}`);
+  const [open, close] = isArray ? "[]" : "{}";
+  // One line for whatever holds only plain values, such as a position.
+  if (!Object.values(value).some((item) => item && typeof item === "object")) return open + items.join(", ") + close;
+  return open + deeper + items.join("," + deeper) + indent + close;
 }

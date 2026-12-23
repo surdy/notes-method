@@ -1,0 +1,9 @@
+{
+  "id": "misbehave",
+  "name": "Misbehave",
+  "version": "0.1.0",
+  "minAppVersion": "1.16.2",
+  "description": "Code blocks that finish late or never. Used only by test_e2e.py.",
+  "author": "Notesmith",
+  "isDesktopOnly": true
+}

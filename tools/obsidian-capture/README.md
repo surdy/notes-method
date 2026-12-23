@@ -1,27 +1,83 @@
 # Headless Obsidian capture
 
-Renders Markdown files with a pinned Obsidian (1.16.2) and saves the raw HTML.
-No display, no clicks, no network during the capture.
+Saves what a pinned Obsidian (1.16.2) makes of a folder of Markdown files: the raw HTML
+it renders and the metadata it indexes. No display, no clicks, no network during the
+capture.
 
 ```
-tools/obsidian-capture/capture.py --out DIR
+tools/obsidian-capture/capture.py --out DIR --vault FOLDER
 ```
 
-This captures the 20 formatting fixtures in `test-fixtures/obsidian-export-vault`.
-`DIR` must be new or empty. It receives:
+This captures every `.md` file in `FOLDER`, so a new test case needs only a new file.
+Name some documents after the options to capture only those; the rest of the folder is
+still there for links and embeds. Without `--vault` it captures the 20 formatting
+fixtures in `test-fixtures/obsidian-export-vault`.
 
-- `html/<path in vault>.html`: `container.innerHTML` after `MarkdownRenderer.render`, unmodified
-- `capture.json`: the versions Obsidian reported, the hashes of Obsidian and of this
-  tool, everything about the environment that shapes the output, and the documents
+`FOLDER` is copied without its hidden files; the original is never opened. Symbolic
+links are refused. `DIR` must be new or empty.
 
-Other documents: `--vault FOLDER DOCUMENT...`. The folder is copied without its hidden
-files; the original is never opened. Symbolic links are refused. `--timeout SECONDS`
-(default 60, plus 5 per document) limits the capture itself, not the first-time setup.
+| Option | |
+|---|---|
+| `--jobs N` | Obsidians to run at a time. Default: half the CPUs, at most 8. Does not change the output |
+| `--reading-view N` | documents to capture from Reading view as well. Default: 200 |
+| `--timeout SECONDS` | limit for the capture itself, without the first-time setup. The default is ample |
 
-The exit status is 0 only if every document was rendered. A failed run leaves no `DIR`.
+## Output
+
+- `html/strict-off/<path>.html`, `html/strict-on/<path>.html`: `container.innerHTML`
+  after `MarkdownRenderer.render`, unmodified, with Obsidian's "Strict line breaks"
+  setting off and on
+- `metadata/<path>.json`: what Obsidian indexed about the document
+- `reading-view/<path>.html`: the sample from Reading view
+- `rejected/1/...`, `rejected/2/...`: both versions of every capture that was rejected
+- `capture.json`: the versions Obsidian reported, the hashes of Obsidian, of this tool
+  and of the folder, the settings, everything about the environment that shapes the
+  output, the documents, and what was rejected and why
+
+`<path>` is the document's path without `.md`. Only `documents` in `capture.json` says
+what was captured; do not go by the files.
+
+**Exit status:** 0 if everything was captured. 3 if some captures were rejected: `DIR`
+is there, but lacks them. 1 if the run failed: there is no `DIR`.
+
 A document may render to nothing, for example one that holds only a block comment. It
 is then saved as an empty file and marked `"empty": true`. For the 20 fixtures that is
 a failure.
+
+### Metadata
+
+Each file holds `cache`, `resolvedLinks` and `unresolvedLinks` for one document, with
+the values the public `metadataCache` API gives. Keys are sorted, so the order of
+frontmatter properties is lost. Mind that:
+
+- offsets and columns count UTF-16 code units
+- `Infinity` and `NaN`, which YAML can hold and JSON cannot, are saved as
+  `{"$number": "Infinity"}`, `{"$number": "-Infinity"}` and `{"$number": "NaN"}`
+- a string can hold half of a surrogate pair, saved as an escape such as `"\ud83d"`.
+  Some JSON parsers refuse it
+
+### What is rejected
+
+Every capture is made twice, in two launches that share nothing. If the two differ, the
+document is rejected. So is a document whose rendering fails, never settles or takes
+Obsidian down. A document is rejected as a whole, except that a problem in Reading view
+costs only that capture. Whatever goes wrong before Obsidian has begun on the document
+is not the document's fault and fails the run.
+
+The comparison ignores only what differs between launches for every document. The saved
+files keep all of it:
+
+- The vault's id. Obsidian makes up a new one at each start, and image and attachment
+  URLs contain it: `app://<id>/vault/...`. `capture.json` has it as `vault_id` for each
+  capture that contains it.
+- Random ids, of footnotes and of sankey diagrams. The two launches use different random
+  seeds, so output that depends on random numbers in any other way is rejected.
+- In Reading view, the `min-height` of `markdown-preview-sizer`. It is the height
+  measured so far, which depends on the embed that loaded first.
+
+Two captures cannot reveal what is the same in both. That includes output that depends
+on the date, the fonts, the window size or the missing network, and output that both
+times was taken too early.
 
 ## Setup
 
@@ -59,12 +115,12 @@ To move to another version, change `pins.json` (`tree_sha256` in
 
 ## How it works
 
-`capture.py` copies the vault, adds the plugin in `plugin/`, and starts a container
-with only a loopback interface. Inside, `driver.py` refuses to start if it finds any
-other interface, launches Obsidian with Chromium's `headless` display backend, and
-presses "Trust author and enable plugins". The plugin then renders one document, and
-`driver.py` starts over with a new process, profile and settings for the next. Each run
-has its own container and vault copy, so runs can overlap.
+`capture.py` lists the captures to make and divides them among `--jobs` containers. Each
+has only a loopback interface and its own copy of the vault with the plugin in `plugin/`
+added. Inside, `driver.py` refuses to start if it finds any other interface, launches
+Obsidian with Chromium's `headless` display backend, and presses "Trust author and
+enable plugins". The plugin then makes one capture, and `driver.py` starts over with a
+new process, profile and settings for the next. Runs can overlap.
 
 What matters for the output:
 
@@ -76,14 +132,70 @@ What matters for the output:
   only after insertion. A detached element gives placeholders.
 - **The element is 700 px wide**, about Obsidian's readable line length. Diagrams wrap
   their text to it. Their geometry also depends on the fonts in the container image.
-- **The output has settled.** Embedded tables and PDFs keep changing after
-  `MarkdownRenderer.render` has resolved.
-- **Randomness is seeded.** Obsidian adds a random suffix to footnote ids, so the
-  plugin gives every document the same random sequence. The saved HTML is not edited.
+- **The output has settled.** Embeds, tables, diagrams and PDFs keep changing after
+  `MarkdownRenderer.render` has resolved. The plugin waits until nothing is marked as
+  unfinished and the HTML has not changed for 0.3 s, or 1 s if it contains a PDF. A
+  change that comes later than that without any mark is missed.
+- **Strict line breaks are really on or off.** `MarkdownRenderer` ignores the setting
+  until Obsidian has made its first Markdown view, so the plugin makes one without a
+  note. After each capture it renders a two-line text in the same process, and the run
+  fails if that does not show the setting.
+- **Indexing has finished** before anything is rendered or saved. The `resolved` event
+  does not tell: it fires after every single note. The plugin waits until every note
+  has a cache entry and both link maps, and for metadata until there has also been no
+  index event for 1 s. Metadata is captured for the whole folder at once, one time with
+  each line break setting.
+- **Randomness is seeded.** The saved HTML is from the same random sequence every time.
 
-Known limit: an image stored in the vault gets an `app://<id>/...` URL, and the id
-is new each time Obsidian starts. Captures of such documents differ in that id. None
-of the 20 fixtures contains one.
+## Reading view
+
+The sample shows what Obsidian adds around the same content in a real note, opened in a
+leaf in Reading view with strict line breaks off. It is chosen by the hash of the path,
+so it stays mostly the same as a folder grows.
+
+Obsidian draws only the sections near the visible part of a note. The plugin makes the
+view 10,000,000 px high, so all of them are drawn. This makes the `padding-bottom` of
+`markdown-preview-sizer`, half the height of the view, meaningless. A note that still
+does not fit is rejected.
+
+Reading view only adds. In 91 documents (the notes in `test-fixtures` and
+`golden-vault`), leaving out the following gives the HTML of `html/strict-off` again,
+up to white space and the details of icons and diagrams, for the 87 that embed no note:
+
+- around everything: `div.markdown-preview-view` > `div.markdown-preview-sizer`, which
+  starts with an empty `div.markdown-preview-pusher`
+- `div.mod-header` with the note's name in `div.inline-title` and its properties as an
+  editor in `div.metadata-container`; `div.mod-footer` for backlinks
+- a `div` around each block, with the class `el-` and the tag: `el-p`, `el-h2`, `el-ul`,
+  `el-table`, `el-section` for the footnotes. The one for frontmatter also has
+  `mod-frontmatter mod-ui`. Some white space gets a `div` without a class
+- `span.heading-collapse-indicator` in headings, `span.list-collapse-indicator` and
+  `span.list-bullet` in list items, `has-list-bullet` on `ul`
+- `data-line` on list items, task checkboxes and `code`
+- `dir` on `th` and `td`
+- `is-unresolved` on links to notes that do not exist
+
+An embedded note is a Reading view of its own, with all of these again inside
+`div.markdown-embed-content`. The `span.internal-embed` also gets `show-inline-title`
+and, for a section, `data-type`. After it come an empty hidden
+`div.markdown-embed-content` and an "Open link" button, `div.markdown-embed-link`.
+
+## Speed
+
+Starting Obsidian is nearly all of the cost. A document takes 4 launches, or 6 if it is
+in the Reading view sample, and each run adds 2 for metadata. The 31 notes in
+`test-fixtures/obsidian-sandbox` with `--reading-view 0`, on 16 cores:
+
+| `--jobs` | documents per minute |
+|---|---|
+| 1 | 9 |
+| 4 | 28 |
+| 8 | 46 |
+| 12 | 53 |
+
+Every launch indexes the whole folder first, which adds about 1 ms per note: a launch
+takes 1.6 s with 100 notes, 2.7 s with 1,000 and 7 s with 5,000. Split a large corpus
+into folders of a few hundred notes.
 
 ## Tests
 
@@ -91,7 +203,8 @@ of the 20 fixtures contains one.
 python3 -m unittest discover tools/obsidian-capture
 ```
 
-They cover everything around Obsidian (hashes, versions, timeout, missing output)
-with a stub `podman`, and take about five seconds. Set `NOTESMITH_CAPTURE_E2E=1` to
-also run real captures, which takes about 25 seconds more and needs an earlier capture
-to have done the setup.
+They cover everything around Obsidian (hashes, versions, timeout, missing output,
+rejection) with a stub `podman`, `fake_podman.py`, and take about ten seconds. Set
+`NOTESMITH_CAPTURE_E2E=1` to also run real captures, which takes about three minutes
+more and needs an earlier capture to have done the setup. For those, `test-plugin/`
+provides code blocks that finish late, differ each time or crash.

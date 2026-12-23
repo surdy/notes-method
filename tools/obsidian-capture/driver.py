@@ -1,4 +1,4 @@
-"""Runs inside the container: start Obsidian for each document, accept the trust prompt, wait for the plugin.
+"""Runs inside the container: start Obsidian for each capture, accept the trust prompt, wait for the plugin.
 
 Talks to Obsidian over Chromium's --remote-debugging-pipe, so nothing listens on
 a port. It uses that pipe to set the window size and to press the button a person
@@ -126,8 +126,12 @@ def end_all_processes():
             os.waitpid(-1, 0)
 
 
-def capture(document, job, deadline):
-    """Render one document in an Obsidian that has never seen another.
+def capture(turn, job, deadline):
+    """Capture one document in an Obsidian that has never seen another. Returns what became
+    of the document and Obsidian's description of itself.
+
+    Once the plugin has started on the document, whatever goes wrong is an `error` of
+    that document. Before that it is a failure of the whole run.
 
     MathJax keeps macros and labels from earlier documents. Reloading the window clears
     those, but it can also cut off Obsidian while it rewrites its settings files, and the
@@ -136,31 +140,41 @@ def capture(document, job, deadline):
     shutil.rmtree(HOME, ignore_errors=True)
     shutil.rmtree(VAULT_CONFIG, ignore_errors=True)
     shutil.copytree(CONFIG, VAULT_CONFIG)
+    (VAULT_CONFIG / "app.json").write_text(json.dumps(turn["settings"]))
     write_profile()
-    (OUT / "turn.json").write_text(json.dumps({"document": document, "width": job["render_width"]}))
-    deadline = min(deadline, time.monotonic() + DOCUMENT_SECONDS)
+    (OUT / "turn.json").write_text(json.dumps({**turn, "width": job["render_width"]}))
+    path, begun = OUT / "result.json", OUT / "begun"
+    path.unlink(missing_ok=True)
+    begun.unlink(missing_ok=True)
+    what = turn["output"]
+    run_deadline, deadline = deadline, min(deadline, time.monotonic() + DOCUMENT_SECONDS)
 
     obsidian = Obsidian()
     try:
-        session = wait_for(obsidian, f"opening a window for {document}", deadline, obsidian.session)
+        session = wait_for(obsidian, f"opening a window for {what}", deadline, obsidian.session)
         width, height = job["viewport"]
         obsidian.call("Emulation.setDeviceMetricsOverride",
                       {"width": width, "height": height, "deviceScaleFactor": 1, "mobile": False}, session)
-        wait_for(obsidian, f"waiting for the trust prompt for {document}", deadline,
+        wait_for(obsidian, f"waiting for the trust prompt for {what}", deadline,
                  lambda: obsidian.evaluate(session, CLICK_TRUST))
-        path = OUT / "result.json"
-        wait_for(obsidian, f"rendering {document}", deadline, path.exists)
+        wait_for(obsidian, f"preparing {what}", deadline, lambda: begun.exists() or path.exists())
+        try:
+            wait_for(obsidian, f"rendering {what}", deadline, path.exists)
+        except Failure as failure:
+            if time.monotonic() > run_deadline:
+                raise
+            return {"error": str(failure)}, None
     finally:
         end_all_processes()
         obsidian.close()
     result = json.loads(path.read_text())
-    path.unlink()
-    if not result["ok"]:
-        raise Failure(result["error"])
-    if result["environment"]["viewport"] != job["viewport"]:
-        raise Failure(f"the viewport is {result['environment']['viewport']}, not {job['viewport']}")
+    if "failure" in result:
+        raise Failure(f"{what}: {result['failure']}")
+    environment = result["common"]["environment"]
+    if environment["viewport"] != job["viewport"]:
+        raise Failure(f"the viewport is {environment['viewport']}, not {job['viewport']}")
     check_profile()
-    return result
+    return result["outcome"], result["common"]
 
 
 def check_profile():
@@ -183,25 +197,27 @@ def run(job):
     require_no_network()
     shutil.copytree(VAULT_CONFIG, CONFIG)
     deadline = time.monotonic() + job["timeout"]
-    documents, common = {}, None
-    for document in job["documents"]:
-        result = capture(document, job, deadline)
-        documents[document] = {"empty": result.pop("empty")}
-        if common not in (None, result):
-            raise Failure(f"{document}: the environment changed from {common} to {result}")
-        common = result
+    turns, common = [], None
+    for turn in job["turns"]:
+        outcome, described = capture(turn, job, deadline)
+        turns.append({"output": turn["output"], **outcome})
+        if described and common not in (None, described):
+            raise Failure(f"{turn['output']}: the environment changed from {common} to {described}")
+        common = described or common
 
-    installer = re.search(r"\bobsidian/(\S+)", common["userAgent"])
-    (OUT / "runtime.json").write_text(json.dumps({
-        "obsidian": {
-            "app": common["app"],
-            "installer": installer and installer.group(1),
-            "electron": common["electron"],
-            "chrome": common["chrome"],
-        },
-        "environment": {**common["environment"], "image_packages_sha256": packages_sha256()},
-        "documents": documents,
-    }))
+    report = {"turns": turns}
+    if common:  # otherwise Obsidian did not survive any of this worker's documents
+        installer = re.search(r"\bobsidian/(\S+)", common["userAgent"])
+        report["runtime"] = {
+            "obsidian": {
+                "app": common["app"],
+                "installer": installer and installer.group(1),
+                "electron": common["electron"],
+                "chrome": common["chrome"],
+            },
+            "environment": {**common["environment"], "image_packages_sha256": packages_sha256()},
+        }
+    (OUT / "report.json").write_text(json.dumps(report))
 
 
 if __name__ == "__main__":
