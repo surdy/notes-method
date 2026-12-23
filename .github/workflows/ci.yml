@@ -141,7 +141,9 @@ jobs:
 
   e2e:
     name: Playwright e2e
-    runs-on: ubuntu-latest
+    # The pinned Playwright cannot install Chromium on Ubuntu 26.04, which
+    # ubuntu-latest now is. Upgrade Playwright before moving this forward.
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
 
