@@ -201,13 +201,21 @@ def choose(cases, key, smallest=SMALLEST, traits=None):
     return chosen
 
 
-def check_links(texts, cases):
-    """No note may link to a case. It could be held back, and the link would lead nowhere and tell."""
-    names = {(case.split("/")[0], folded(pathlib.PurePosixPath(case).stem)): case for case in cases}
+def check_links(texts, shared, cases):
+    """No note may link to a case. It could be held back, and the link would lead nowhere and tell.
+    And a case with the name of a shared file could be found in its place."""
+    def key(path, name):
+        return path.split("/")[0], folded(name).strip().rsplit("/", 1)[-1].removesuffix(".md")
+
+    names = collections.defaultdict(set)
+    for case in cases:
+        names[key(case, case)].add(case)
+    for path in shared:
+        if key(path, path) in names:
+            raise CorpusError(f"{path} has the name of a case")
     for path, text in texts.items():
         for target in re.findall(r"\[\[([^\[\]|#]+)|\]\(<?([^()<>#]+)", text):
-            name = folded(next(filter(None, target))).strip().rsplit("/", 1)[-1].removesuffix(".md")
-            if names.get((path.split("/")[0], name), path) != path:
+            if names.get(key(path, next(filter(None, target))), set()) - {path}:
                 raise CorpusError(f"{path} links to a case. Link to a shared note instead")
 
 
@@ -356,9 +364,9 @@ def split(staging, held, root):
         new = [path for path in files if path not in shared and path not in old and not (corpus / path).exists()]
         texts = {path: (staging / path).read_bytes().decode(errors="replace")
                  for path in files if path.endswith(".md")}
-        check_links(texts, [path for path in files if path not in shared])
         made = [f"{path.split('/')[0]}/{note}" for path in shared if path.endswith("/" + MADE_NOTES)
                 for note in json.loads((staging / path).read_text())]
+        check_links(texts, [*shared, *made], [path for path in files if path not in shared])
         found = {case: traits(case, texts[case], [*shared, *made]) for case in new}
         chosen = choose(new, held.key(), traits=found)
         only_hidden = [path for path in sources if not (held.folder / path).exists()]

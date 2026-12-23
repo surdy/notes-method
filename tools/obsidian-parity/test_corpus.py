@@ -190,7 +190,11 @@ class HeldBack(unittest.TestCase):
             with self.subTest(text), self.assertRaisesRegex(corpus.CorpusError, "links to a case"):
                 self.split()
             self.stage([path])
-        self.stage(["s/a/minimal-0.md"], "[[minimal-0]] to itself, but also `minimal-1`")
+        self.stage(["s/shared/MINIMAL-1.md"])
+        with self.assertRaisesRegex(corpus.CorpusError, "has the name of a case"):
+            self.split()
+        (self.staging / "s/shared/MINIMAL-1.md").unlink()
+        self.stage(["s/a/minimal-self.md"], "[[minimal-self]] to itself, but also `minimal-1`")
         self.split()
 
     def test_new_cases_move_no_old_ones(self):
