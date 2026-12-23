@@ -48,12 +48,20 @@ jobs:
         run: cargo run --quiet -p notesmith-parity -- check
 
       # A pull request is checked out as a merge commit, whose first parent is main. A push
-      # is one change, from what main was before it.
+      # is one change, from what main was before it. A change must not judge itself, so this
+      # runs the script as it was before.
       - name: The change as a whole
         if: "!cancelled()"
         env:
           BASE: ${{ github.event_name == 'pull_request' && 'HEAD^1' || github.event.before }}
-        run: tools/obsidian-parity/check-change.sh "$BASE"
+        run: |
+          before=$RUNNER_TEMP/parity-before
+          git worktree add --quiet --detach "$before" "$(git merge-base "$BASE" HEAD)"
+          if [ -e "$before/tools/obsidian-parity/check-change.sh" ]; then
+            "$before/tools/obsidian-parity/check-change.sh" "$BASE"
+          else
+            echo "There was no comparison before this change."
+          fi
 
   rust:
     name: Rust CI
