@@ -40,7 +40,8 @@ jobs:
 
       - name: Report
         run: |
-          cargo run --quiet -p notesmith-parity -- report --examples 3 | tee report.txt
+          cargo run --quiet -p notesmith-parity -- report --examples 3 > report.txt
+          cat report.txt
           { echo '```'; cat report.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Known failures
