@@ -134,8 +134,9 @@ were left out on purpose when the set was made. So a gap in a series is no sign 
 **No case links to another case.** One of the two could be held back, and a link here to a note that
 is missing would tell of it. Cases link to `shared`, to `<feature>/<feature>.md`, to themselves, or
 to notes that exist nowhere, and `split` refuses anything else. `shared` is the same on both sides,
-so a held-back case finds there what it would find here. Nothing in `shared` is only for held-back
-cases, see the rule below.
+so a held-back case finds there what it would find here. No file in `shared` is only for held-back
+cases, see the rule below. The rule does not look at single headings and block ids, so there are some
+that no case at all asks for.
 
 **NFC and NFD.** Names in decomposed letters are in `links/.made-notes.json` instead of being files,
 because git on macOS cannot carry them, and so is one with a no-break space. The capture tool makes
