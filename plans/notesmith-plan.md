@@ -258,6 +258,7 @@ notesmith/
 │   ├── notesmith-mcp/         # MCP adapter on top of VaultOps
 │   ├── notesmith-cli/         # clap command tree; produces the `notesmith` binary
 │   ├── theme-gen/             # build-time theme CSS generator from the catalog JSON
+│   ├── notesmith-parity/      # developer tool: scores rendering and metadata against saved Obsidian captures
 │   └── notesmith-tauri/       # thin desktop shell
 ├── ui/
 │   ├── app/                   # SvelteKit frontend

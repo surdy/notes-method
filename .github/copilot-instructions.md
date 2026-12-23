@@ -13,6 +13,14 @@
 - **Run a single test** with `cargo test -p <crate> <test_name>` (e.g. `cargo test -p notesmith-agent select_mcp`). Per-crate suites: `cargo test -p notesmith-vault`, `-p notesmith-index`, `-p notesmith-query`, `-p notesmith-config`.
 - **Frontend (`ui/app`)**: `npm run check` (svelte-check), `npx vitest run` (unit), `npm run build` (adapter-static). Theme tokens: `bash scripts/check-theme-tokens.sh`.
 
+## Obsidian Parity
+
+`crates/notesmith-parity` compares rendering and metadata extraction with saved captures of Obsidian (epic #309). `cargo test --workspace` fails when a case that passed regresses, and when a file in a captured vault changes without a new capture. Read `crates/notesmith-parity/README.md` before touching any of this. In short:
+
+- **One pull request, or one push to main, changes either the parser or what judges it, never both.** The parser is `notesmith-html`, `notesmith-vault`, `notesmith-index` and `notesmith-core`; the judge is `crates/notesmith-parity` and `test-fixtures/obsidian-parity` (captures, known failures). CI enforces this.
+- Captures come from `tools/obsidian-parity/refresh.sh`. Never edit them by hand.
+- Do not add a normalization rule to raise the score.
+
 ## Tauri Desktop App
 
 The desktop shell (`crates/notesmith-tauri`) spawns the daemon as a sidecar; the daemon serves the SvelteKit frontend, and the webview loads it from the **daemon URL** (e.g. `http://127.0.0.1:27183/`), not a local asset.
@@ -109,7 +117,7 @@ When writing or reviewing code that touches note content:
 2. **Malformed-content test** — broken YAML/Markdown/link syntax produces a degraded-but-valid result and logs a warning. Add a fixture under `test-fixtures/malformed-vault/` if no existing fixture covers the case.
 3. **No-panic test** — pathological input (e.g. unclosed code fences, nested `{{` placeholders, non-UTF-8 sequences via fuzz, deeply nested YAML) does not panic and completes in bounded time.
 
-When fixing a resilience bug, add the offending content to `test-fixtures/malformed-vault/` as a regression fixture in the same commit. Label related issues with `resilience`.
+When fixing a resilience bug, add the offending content to `test-fixtures/malformed-vault/` as a regression fixture in the same commit. If the fix is in a crate that the Obsidian parity check counts as the parser, add the fixture with its capture in a change before the fix instead (see "Obsidian Parity"). Label related issues with `resilience`.
 
 ## Sub-Agent Delegation
 

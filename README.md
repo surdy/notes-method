@@ -51,6 +51,7 @@ crates/
 ├── notesmith-mcp        # MCP adapter: daemon HTTP/SSE endpoints + stdio↔HTTP bridge
 ├── notesmith-cli        # Clap command tree; produces the `notesmith` binary
 ├── theme-gen            # Build-time theme CSS generator from the catalog JSON
+├── notesmith-parity     # Developer tool: scores rendering and metadata against saved Obsidian captures
 └── notesmith-tauri      # Thin Tauri desktop shell (excluded from default build)
 ```
 
