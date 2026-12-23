@@ -25,10 +25,15 @@ const PENDING = [
   ".internal-embed:not(.is-loaded)", // also marked as loaded when the target does not exist
 ].join();
 
+// Sort order of a post-processor that still sees the source of a diagram.
+const BEFORE_DIAGRAMS = -10000;
 const READING_VIEW_HEIGHT = 10000000;
 // Comes after the last section of the note.
 const READING_VIEW_END =
   ":scope > .markdown-preview-view > .markdown-preview-sizer > .mod-footer";
+
+// The source that Obsidian drew each `.mermaid` element from.
+const diagramSources = new WeakMap();
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -42,6 +47,7 @@ function save(name, text) {
 
 module.exports = class CapturePlugin extends obsidian.Plugin {
   onload() {
+    this.registerMarkdownPostProcessor(watchDiagrams, BEFORE_DIAGRAMS);
     this.indexedAt = performance.now();
     for (const event of ["changed", "deleted", "resolve", "resolved"]) {
       this.registerEvent(this.app.metadataCache.on(event, () => (this.indexedAt = performance.now())));
@@ -98,10 +104,11 @@ module.exports = class CapturePlugin extends obsidian.Plugin {
     fs.writeFileSync("/out/begun", "");
     try {
       const draw = turn.capture === "reading-view" ? this.readingView : this.render;
-      const html = await this.watched(() => draw.call(this, file, turn));
+      const { html, mermaid } = await this.watched(() => draw.call(this, file, turn));
       save(turn.output, html);
       return {
         empty: !html.trim(),
+        mermaid,
         // Obsidian gives the vault a new id at every start and puts it in image URLs.
         vault_id: /^app:\/\/([^/]+)\//.exec(this.app.vault.getResourcePath(file))[1],
       };
@@ -188,12 +195,12 @@ module.exports = class CapturePlugin extends obsidian.Plugin {
     const pane = view.previewMode.containerEl;
     pane.style.height = `${READING_VIEW_HEIGHT}px`;
     view.onResize();
-    const html = await settled(pane, SETTLE_READING_VIEW_TIMEOUT_MS, () => !pane.querySelector(READING_VIEW_END));
+    const drawn = await settled(pane, SETTLE_READING_VIEW_TIMEOUT_MS, () => !pane.querySelector(READING_VIEW_END));
     const scroller = pane.querySelector(":scope > .markdown-preview-view");
     if (scroller.scrollHeight > scroller.clientHeight) {
       throw new Error(`the note is too long to show at once: ${scroller.scrollHeight} px`);
     }
-    return html;
+    return drawn;
   }
 
   // Runs `draw`, and fails if anything in Obsidian fails meanwhile.
@@ -202,13 +209,38 @@ module.exports = class CapturePlugin extends obsidian.Plugin {
     const onError = (event) => errors.push(String(event.reason || event.message));
     window.addEventListener("error", onError);
     window.addEventListener("unhandledrejection", onError);
-    const html = await draw();
+    const drawn = await draw();
     if (errors.length) throw new Error(errors.join("; "));
-    return html;
+    return drawn;
   }
 };
 
-// Resolves with the HTML once it has stopped changing with nothing pending.
+// Obsidian draws a diagram by putting a `.mermaid` element in the place of the code block,
+// in one step. So the change itself says which element came from which source.
+function watchDiagrams(element) {
+  for (const code of element.querySelectorAll("pre > code.language-mermaid")) {
+    const source = code.textContent;
+    const block = code.parentElement;
+    const observer = new MutationObserver((changes) => {
+      for (const { removedNodes, addedNodes } of changes) {
+        if (removedNodes.length !== 1 || removedNodes[0] !== block) continue;
+        if (addedNodes.length === 1 && addedNodes[0].matches?.(".mermaid")) diagramSources.set(addedNodes[0], source);
+        observer.disconnect();
+      }
+    });
+    observer.observe(block.parentElement, { childList: true });
+  }
+}
+
+function sourcesOf(container) {
+  return Array.from(container.querySelectorAll(".mermaid"), (diagram) => {
+    if (!diagramSources.has(diagram)) throw new Error("a diagram has no known source");
+    return diagramSources.get(diagram);
+  });
+}
+
+// Resolves with the HTML and the sources of its diagrams once it has stopped changing
+// with nothing pending.
 async function settled(container, timeout = SETTLE_TIMEOUT_MS, unfinished = () => null) {
   const deadline = performance.now() + timeout;
   let html = null;
@@ -225,7 +257,7 @@ async function settled(container, timeout = SETTLE_TIMEOUT_MS, unfinished = () =
       html = now;
       since = performance.now();
     } else if (performance.now() - since >= quiet) {
-      return html;
+      return { html, mermaid: sourcesOf(container) };
     }
     await sleep(POLL_MS);
   }

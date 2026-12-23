@@ -77,6 +77,12 @@ def turn_report(turn):
         html += '<p id="x-%s">' % uuid.uuid4().hex[:16]
     if bad and mode in ("empty", "lost"):
         html, outcome["empty"] = "", mode == "empty"
+    outcome["mermaid"] = []
+    if bad and mode.startswith("diagram"):
+        html += '<div class="mermaid">1</div><p><code>class="mermaid"</code><div class="x mermaid node-insert-event">2</div>'
+        outcome["mermaid"] = ["A-->B\n", "é " + turn["round"] if mode == "diagram-unstable" else "é"]
+        if mode == "diagram-lost":
+            outcome["mermaid"].pop()
     page = out / turn["output"]
     page.parent.mkdir(parents=True, exist_ok=True)
     if not (mode == "missing" and bad):

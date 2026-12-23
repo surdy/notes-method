@@ -100,14 +100,17 @@ class EndToEndTest(unittest.TestCase):
         return json.loads((self.tmp / run / "capture.json").read_text())
 
     def assert_same_capture(self, one, other):
-        """Identical files, except that each holds the vault ids it recorded."""
+        """Identical files, except that each holds the vault ids it recorded. With them the hashes change."""
         contents = []
         for run in (one, other):
             record = (self.tmp / run / "capture.json").read_text()
+            hashes = json.loads(record)["files"]
+            self.assertEqual(hashes, {name: capture.file_sha256(self.tmp / run / name) for name in hashes})
             files = {p.relative_to(self.tmp / run).as_posix(): p.read_text()
                      for p in (self.tmp / run).rglob("*") if p.is_file()}
             for vault_id in set(re.findall(r'"vault_id": "([^"]+)"', record)):
                 files = {name: text.replace(vault_id, "VAULT") for name, text in files.items()}
+            files["capture.json"] = {**json.loads(files["capture.json"]), "files": sorted(hashes)}
             contents.append(files)
             for name in files:
                 if name.startswith("reading-view/"):
@@ -189,6 +192,42 @@ class EndToEndTest(unittest.TestCase):
         for mark in ("inline-title", "heading-collapse-indicator", 'class="el-h2"'):
             self.assertIn(mark, page)
             self.assertNotIn(mark, (self.tmp / "long-out/html/strict-off/long.html").read_text())
+
+    def test_diagram_sources(self):
+        """In the order of the page, whatever is drawn first, and each from the place where it stands."""
+        def fence(source):
+            return f"```mermaid\n{source}\n```\n"
+
+        def indented(prefix, text):
+            return "".join(prefix + line + "\n" for line in text.splitlines())
+
+        big = "flowchart LR\n" + "".join(f"  n{i} --> n{i + 1}\n" for i in range(80)) + "  a & b --> n0"
+        twice, bad = "flowchart LR\nA-->B", "flowchart LR\nA--%%zz(("
+        quote, callout, item, inner = ("pie\n\"%s\" : 1" % name for name in ("quote", "callout", "<item> & é", "inner"))
+        vault = self.tmp / "diagrams"
+        vault.mkdir()
+        (vault / "inner.md").write_text(f"# Part\n\n{fence(inner)}\n# Other\n\n{fence('pie')}")
+        (vault / "middle.md").write_text(f"{fence(callout)}\n![[inner#Part]]\n")
+        (vault / "all.md").write_text("\n".join((
+            fence(big), fence(twice), "![[middle]]\n", fence(twice), fence(bad), indented("> ", fence(quote)),
+            "> [!note]\n" + indented("> ", fence(callout)), "- item\n\n" + indented("  ", fence(item)),
+            "```js\nno diagram\n```\n")))
+        (vault / "raw.md").write_text('<div class="mermaid">flowchart LR</div>\n')
+        run = self.start("diagrams-out", vault=vault)
+        _, stderr = run.communicate(timeout=300)
+        self.assertEqual(run.returncode, capture.EXIT_REJECTED, stderr)
+        record = self.record("diagrams-out")
+        self.assertEqual({(r["path"], r["reason"]) for r in record["rejected"]},
+                         {("raw.md", "Error: a diagram has no known source")})
+        captures, = (d["captures"] for d in record["documents"] if d["path"] == "all.md")
+        expected = [f"{source}\n" for source in (big, twice, callout, inner, twice, bad, quote, callout, item)]
+        for name in ("html/strict-off", "html/strict-on", "reading-view"):
+            with self.subTest(name):
+                self.assertEqual(captures[name]["mermaid"], expected)
+                page = (self.tmp / f"diagrams-out/{name}/all.html").read_text()
+                kinds = re.findall(r'aria-roledescription="(\w+)"|class="pele (pele-error)"', page)
+                self.assertEqual(["".join(kind) for kind in kinds],
+                                 ["flowchart"] * 2 + ["pie"] * 2 + ["flowchart", "pele-error"] + ["pie"] * 3)
 
     def test_output_is_finished(self):
         diagram = self.html("first", "diagram.md")
