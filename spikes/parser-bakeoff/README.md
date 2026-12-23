@@ -2,7 +2,8 @@
 
 Which parser should Notesmith start from on the way to reading a note as Obsidian does? This is
 the evidence for [issue #315](https://github.com/surdy/notes-method/issues/315). The results are
-in [FINDINGS.md](FINDINGS.md), the decision in [ADR 0027](../../docs/adr/0027-base-parser.md).
+in [FINDINGS.md](FINDINGS.md). The decision is [ADR 0027](../../docs/adr/0027-own-parser-from-remark-parse-8.md):
+a parser of our own, based on remark-parse 8.
 
     ./run.sh
 
@@ -45,7 +46,8 @@ writer (`src/writer.rs`) renders all of them the way Obsidian does.
 
 `reference/` runs an old parser, remark-parse 8 (MIT), that agrees with Obsidian nearly
 everywhere. It is no candidate. It shows that the writer and the scores can reach a high number,
-so that what the candidates miss is their parsing. It was only run. Its source was not read.
+so that what the candidates miss is their parsing. For the bake-off it was only run, and its source was
+not read. That was allowed only by the decision that followed.
 
 `src/scratch/` is a prototype of a parser of our own, to measure what that takes.
 

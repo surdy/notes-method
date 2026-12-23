@@ -89,7 +89,9 @@ As shares of the specifications, visible and held back:
 remark-parse 8, a JavaScript parser from before remark followed CommonMark strictly, agrees with
 Obsidian on 98.6% of the specifications, with all 106 notes about emphasis among them. Section
 types and positions in Obsidian's metadata match its tree as well. It is under the MIT licence
-and public. It was run as a black box; its source was not read for this work.
+and public. It was run as a black box; its source was not read for this work. Since then
+[ADR 0027](../../docs/adr/0027-own-parser-from-remark-parse-8.md) allows it, and
+[the design](../../plans/ofm-parser-design.md) says what is in it.
 
 ## Why notes fail
 

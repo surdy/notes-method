@@ -19,6 +19,7 @@
 
 - **One pull request, or one push to main, changes either the parser or what judges it, never both.** The parser is `notesmith-html`, `notesmith-vault`, `notesmith-index`, `notesmith-core` and `notesmith-config`, with the dependencies they are built from; the judge is `crates/notesmith-parity`, `test-fixtures/obsidian-parity` (captures, known failures), `tools/obsidian-parity`, `tools/obsidian-capture` and `.github/workflows/ci.yml`. CI enforces this. See [ADR 0026](../docs/adr/0026-obsidian-parity-gate.md).
 - Captures come from `tools/obsidian-parity/refresh.sh`. Never edit them by hand.
+- **The next parser is our own, `notesmith-ofm`, based on remark-parse 8** ([ADR 0027](../docs/adr/0027-own-parser-from-remark-parse-8.md), [design](../plans/ofm-parser-design.md)). It is not built yet. Before working on it, read the ADR's rules: only the listed package versions may be read, attribution is kept, time is linear and nesting bounded, and it has no `unsafe`, panics, regular expressions over HTML or file access. Obsidian's captured output decides every disagreement, and Obsidian's bundled source is never read.
 - Do not add a normalization rule to raise the score.
 - A passing case is given up, and a failing one passes without a better parser, only with a reason in `test-fixtures/obsidian-parity/acknowledged.txt`.
 
