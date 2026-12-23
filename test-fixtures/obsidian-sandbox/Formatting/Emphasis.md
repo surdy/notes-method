@@ -1,21 +1,13 @@
-```md
-*The bow seat is wet*
-_and so is the stern_
-```
+Read the label *aloud* before you cut anything. _Slowly_, if somebody is taking notes.
 
-*The bow seat is wet*
-_and so is the stern_
+**Red is live.** __Blue is not.__ On cables from before the change of colours, ***trust neither***.
 
-```md
-**Mind the weir**
-__and the ferry__
-```
+- *slanted with **something heavy** inside*
+- **heavy with _something slanted_ inside**
+- half a word: un*screw*ed, and **dis**connected
+- not at all: snake_case_names, 3 * 4 * 5, \*starred\* on purpose
 
-**Mind the weir**
-__and the ferry__
+Emphasis can run *from the end of one line
+to the start of the next*.
 
-```md
-_Row **hard** past the bridge_
-```
-
-_Row **hard** past the bridge_
+### *Even* a heading **can** shout

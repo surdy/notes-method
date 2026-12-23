@@ -1,7 +1,27 @@
-With a `!` before it, a link brings the other note right here (this one is [[Embeds]]). A whole note, first with a slip of the pen:
+A bench sheet is put together from pieces of other notes.
 
-```md
-![[River gauges]]
-```
+## One line of a table
 
-![[River gauge]]
+The price list has a mark below it, so it can be shown alone:
+
+![[Table#^price-list]]
+
+## One section
+
+![[Lists#Opening the workshop]]
+
+## A whole note
+
+![[Highlighting]]
+
+With other words in place of its name:
+
+![[Strikethrough|what is no longer true]]
+
+## From another folder
+
+![[Spare parts]]
+
+## From outside
+
+A picture that is not in the vault: ![Exploded view of a hand drill](https://example.com/drill-parts.png)

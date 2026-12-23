@@ -1,13 +1,34 @@
-```md
-$$\begin{vmatrix}p & q\\
-r & s
-\end{vmatrix}=ps-qr$$
-```
+# Sums on the back of a ticket
 
-$$\begin{vmatrix}p & q\\
-r & s
-\end{vmatrix}=ps-qr$$
+A lamp of $P = 40\,\mathrm{W}$ at $U = 230\,\mathrm{V}$ draws $I = P / U \approx 0.17\,\mathrm{A}$.
 
-The first of $n$ rounds of a cup has $k = 2^{n-1}$ races, so six rounds are too many for a small river.
+## Several resistors side by side
 
-[MathJax](https://example.com/mathjax) sets the formulas, and there is [a list](https://example.com/mathjax/tex/index.html) of what it knows.
+$$
+\frac{1}{R} = \sum_{k=1}^{n} \frac{1}{R_k}
+$$
+
+For two of them, $R = \frac{R_1 R_2}{R_1 + R_2}$.
+
+## Is the part within its limits?
+
+$$
+\left| \frac{R_{\text{read}} - R_{\text{marked}}}{R_{\text{marked}}} \right| \leq 0.05
+\qquad \text{(gold ring)}
+$$
+
+## A capacitor, charged and discharged
+
+$$
+u(t) =
+\begin{cases}
+  0 & t < 0 \\
+  U_0 \left( 1 - e^{-t/\tau} \right) & 0 \leq t < T \\
+  u(T) \, e^{-(t - T)/\tau} & t \geq T
+\end{cases}
+$$
+
+- [ ] check $\tau = RC$ with the big one
+- [x] $$\sqrt{2} \cdot 230 \approx 325$$
+
+A fuse costs $2 and a plug $3, which is no formula.

@@ -1,5 +1,6 @@
-A folder in the vault that looks like a vault *itself*.
+This folder is a vault inside a vault. Open it alone, and nothing outside it exists.
 
-It has a link to [[a note that nobody wrote]], and one to [a page](https://example.com/Nothing/There)!
+It is good for one question: what becomes of a link to a note that only the outer vault has?
 
-There is a third paragraph, so that the second one is not the last.
+- [[Horizontal divider]] is such a note.
+- [[Welcome]] is this one.

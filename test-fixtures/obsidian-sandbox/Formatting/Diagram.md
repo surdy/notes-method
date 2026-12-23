@@ -1,45 +1,57 @@
-A `mermaid` block becomes a drawing. Its [manual](https://example.com/mermaid/) has all kinds of diagrams, and [this page](https://example.com/mermaid-editor) lets you try them.
+# Where a ticket goes
 
-<pre><code>```mermaid
-sequenceDiagram
-    Cox->>+Bow: Ready at the front?
-    Cox->>+Bow: Anything in the way?
-    Bow-->>-Cox: One swan, moving off
-    Bow-->>-Cox: All clear!
-```</code></pre>
+What came in last month, by bench:
+
+```mermaid
+pie title Tickets in November
+    "Radio" : 17
+    "Bicycle" : 23
+    "Sewing" : 9
+```
+
+## From door to shelf
+
+```mermaid
+flowchart LR
+    door([Front door]) --> look{Can we open it?}
+    look -->|yes| bench[Bench]
+    look -->|no| advice[Advice only]
+    subgraph workshop [In the workshop]
+        bench --> test[/Safety test/]
+        test -. failed .-> bench
+    end
+    test ==> shelf[(Shelf)]
+```
+
+## Asking for a part
+
+The person at the bench waits while the storekeeper looks:
 
 ```mermaid
 sequenceDiagram
-    Cox->>+Bow: Ready at the front?
-    Cox->>+Bow: Anything in the way?
-    Bow-->>-Cox: One swan, moving off
-    Bow-->>-Cox: All clear!
+    participant B as Bench
+    participant S as Store
+    participant W as Wholesaler
+    B->>S: Belt, 60 mm?
+    activate S
+    S->>S: search drawer 7
+    alt in the drawer
+        S-->>B: here you are
+    else none left
+        S-)W: order five
+        W--)S: Tuesday
+        S-->>B: come back on Tuesday
+    end
+    deactivate S
+    Note over B,S: The ticket stays open
 ```
 
-The boxes of a flow chart can be links to notes:
-<pre><code>```mermaid
-graph TD
+## States of a ticket
 
-Slipway --> River
-
-class Slipway,River internal-link;
-```</code></pre>
-
-The name of a note can be long, and then its box gets a short one of its own: ^b0a7e5
-<pre><code>```mermaid
-graph TD
-
-ramp[Rules for the slipway in winter]
-water[River]
-
-ramp --> water
-
-class ramp,water internal-link;
-```</code></pre>
-
-Only what is in the brackets is drawn. The short names are for the arrows and for the last line.
-
-Put quotes around a name with unusual characters, such as
-`"⚓ mooring"`
-Together with the [[Format your notes#^b0a7e5|short names]] this gives
-`pier["⚓ mooring"]`
+```mermaid
+stateDiagram-v2
+    [*] --> Waiting
+    Waiting --> Open: picked up
+    Open --> Waiting: part missing
+    Open --> [*]: mended
+```
