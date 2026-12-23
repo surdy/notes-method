@@ -133,6 +133,11 @@ ignored in it.
   `<div class="markdown-preview-sizer markdown-preview-section" style="padding-bottom:
   [^;"]*; min-height: [0-9.]+px`. It is the height measured so far, which depends on the
   embed that loaded first.
+- `pdf-canvas-height`: the height of the part of a PDF page that the viewer draws sharply,
+  which are the two numbers after `height` in
+  `<canvas aria-hidden="true" width="[0-9]+" height="[0-9]+" style="width: [0-9.]+%;
+  height: [0-9.]+%; top: [0-9.]+%; left: [0-9.]+%;">`. For an embed such as
+  `![[file.pdf#page=2]]` it differs by the 12 px of a scroll bar, if that comes late.
 
 Different numbers in one page stay different: each is replaced by its rank. The two
 launches use different random seeds, so output that depends on random numbers in any

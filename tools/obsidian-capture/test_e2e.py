@@ -113,6 +113,8 @@ class EndToEndTest(unittest.TestCase):
             files["capture.json"] = {**json.loads(files["capture.json"]), "files": sorted(hashes)}
             contents.append(files)
             for name in files:
+                if name.endswith(".html"):
+                    files[name] = capture.PDF_CANVAS_HEIGHT.sub(rb"\1M\2M\3", files[name].encode()).decode()
                 if name.startswith("reading-view/"):
                     files[name] = capture.MEASURED_HEIGHT.sub(rb"\1MEASURED", files[name].encode())
         self.assertEqual(sorted(contents[0]), sorted(contents[1]))

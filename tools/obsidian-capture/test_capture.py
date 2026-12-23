@@ -196,7 +196,7 @@ class CaptureTest(unittest.TestCase):
     def test_what_the_comparison_ignored_is_recorded(self):
         self.run_main("--reading-view=2")
         captures = {d["path"]: d["captures"] for d in self.record()["documents"]}
-        ids = ["vault-id", "footnote-ids", "sankey-ids"]
+        ids = ["vault-id", "footnote-ids", "sankey-ids", "pdf-canvas-height"]
         self.assertEqual(captures["a.md"]["html/strict-on"]["ignored"], ids)
         self.assertEqual(captures["a.md"]["reading-view"]["ignored"], [*ids, "reading-view-height"])
         self.assertEqual(captures["Sub/b c.md"]["html/strict-on"]["ignored"], [])
@@ -229,7 +229,7 @@ class CaptureTest(unittest.TestCase):
                 self.assertEqual(any(name.startswith("rejected/") for name in expected), mode == "unstable")
 
     def test_unstable_documents_are_rejected_and_the_rest_is_kept(self):
-        for mode in ("unstable", "unstable-id", "unstable-suffix", "unstable-height"):
+        for mode in ("unstable", "unstable-id", "unstable-suffix", "unstable-height", "unstable-canvas"):
             with self.subTest(mode):
                 self.out = self.tmp / mode
                 code, stderr = self.run_main(FAKE_MODE=mode)
