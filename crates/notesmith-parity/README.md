@@ -66,6 +66,7 @@ each applied. Before adding one, consider making the output match instead.
 | `footnote-id` | the random end of footnote ids, in `id`, `href` and `data-footnote-id` | It is new for every render. Different numbers stay different | |
 | `math-source` | what MathJax drew. Its input, in `data-latex`, becomes the text of the container | Typesetting is MathJax's work | how a formula looks |
 | `mermaid-source` | what Mermaid drew. Its input, which `capture.json` records for each diagram, becomes the text of the container | Drawing is Mermaid's work, and the HTML has only the drawing. Applies only to Obsidian's side. An element that the note itself contains as HTML, `null` in `capture.json`, is not a drawing and stays as it is. If a page has more or fewer elements with the class `mermaid` than recorded, its capture is unusable and the case fails | how a diagram looks |
+| `pdf-viewer` | what is inside the viewer of an embedded PDF, and the `height` in `style` that the viewer gives the embed | The viewer is a program of Obsidian's, and what it draws comes from the PDF, not from the note. See below | how a PDF looks, how high its viewer is, and that a file is broken or locked |
 | `code-highlighting` | `span.token` in `code.language-*`, but not the text in it | Colouring is Prism's work | the colours |
 | `utf16-offsets` | nothing. Offsets become byte offsets into the file | Obsidian counts UTF-16 code units and does not count a byte order mark | |
 | `line-and-column` | `line` and `col` | They repeat the offset, which is checked each time. If they do not, the position stays as it is and cannot match | that Notesmith's own lines and columns are wrong. They count from the end of the frontmatter |
@@ -74,6 +75,30 @@ each applied. Before adding one, consider making the output match instead.
 
 There is deliberately no rule for white space, `dir`, the copy button on code, icons, or
 classes such as `is-loaded`. They are in Obsidian's markup, and that is the target.
+
+**An embedded PDF** is compared by the embed around the viewer, which the maintainer approved on
+2026-12-23. For `before ![[three.pdf#page=2|My file]] after` the right answer is
+
+```html
+<p dir="auto">before <span class="internal-embed pdf-embed is-loaded" src="three.pdf#page=2" alt="My file"></span> after</p>
+```
+
+- *Compared* is everything about this element: its name, all classes and attributes, its place in
+  the page, and that the candidate puts nothing into it. `src` has the link as it is in the note
+  with all options, such as `#page=2`, `#height=300` or `&selection=`. `alt` has the alias, or the
+  link if there is none. A size such as `|400x300` is in `width` and `height`.
+- *Not compared* are the toolbar, the sidebar and the pages, and `height: 724px;` at the end of
+  `style`. The viewer sets it from the shape of the PDF's pages, the width it has, and the options.
+  With `#height=300` it is 338, but then `src` says so. Anything else in `style` is compared.
+- Which page `#page=` shows can only be seen in `src`, and in `alt` if there is no alias. Obsidian
+  does not write into the page which file a link leads to, so a link to the wrong one of two files with the same name is found in
+  the metadata, not here.
+- A file that is broken or has a password gets a viewer, too, and the same embed. A missing file
+  does not: there Obsidian writes "could not be found", and that is compared in full.
+- HTML in a note is left alone, even if it has the same classes or is the copy of a whole viewer.
+  Obsidian removes `autocorrect` from HTML in notes, and only a viewer that has it, in the search
+  field, is a real one. But Obsidian does make a real one for `<span class="internal-embed"
+  src="one.pdf">` in a note.
 
 **The order of frontmatter properties** is information, and is compared as a field of its
 own, `frontmatterOrder`. The right order is Obsidian's, which puts names that are whole
