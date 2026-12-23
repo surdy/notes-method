@@ -1,4 +1,4 @@
-use anyhow::{Context, bail};
+use anyhow::{Context, bail, ensure};
 use clap::{Args, Parser, Subcommand};
 use notesmith_parity::candidates::{self, Candidate};
 use notesmith_parity::corpus::{self, Vault};
@@ -27,6 +27,9 @@ enum Command {
         /// Show every case
         #[arg(long)]
         all: bool,
+        /// Only one vault or one feature, for example `commonmark` or `tables`
+        #[arg(long, value_name = "NAME")]
+        only: Option<String>,
         #[command(flatten)]
         chosen: Chosen,
     },
@@ -118,13 +121,23 @@ fn main() -> anyhow::Result<ExitCode> {
         Command::Report {
             examples,
             all,
+            only,
             chosen,
         } => {
-            let results: Vec<_> = chosen
+            let mut results: Vec<_> = chosen
                 .candidates()?
                 .iter()
                 .map(|candidate| report::run(&vaults, candidate.as_ref()))
                 .collect();
+            if let Some(name) = only {
+                for results in &mut results {
+                    results.only(&name);
+                    ensure!(
+                        !results.cases.is_empty(),
+                        "there is no vault and no feature {name}"
+                    );
+                }
+            }
             print_vaults(&vaults);
             print!(
                 "{}",

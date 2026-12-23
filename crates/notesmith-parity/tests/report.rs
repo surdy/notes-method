@@ -632,3 +632,31 @@ fn a_capture_without_hashes_is_out_of_date() {
             .any(|line| line.contains("hashes"))
     );
 }
+
+#[test]
+fn scores_the_corpus_by_feature_and_can_be_limited_to_one() {
+    let mut vaults = Repository::new(&["tables/a", "tags/a", "tags/b"]).load();
+    let results = run(&vaults, |_| None);
+    assert!(results.cases.iter().all(|case| case.feature.is_none()));
+
+    vaults[0].by_feature = true;
+    let mut results = run(&vaults, |document| {
+        (document.path == "tags/b.md").then(String::new)
+    });
+    let text = report::print(std::slice::from_ref(&results), 0);
+    for (name, scores) in [
+        ("notes", "4/6, 3/3"),
+        ("tables", "2/2, 1/1"),
+        ("tags", "2/4, 2/2"),
+    ] {
+        let line = format!("{name:<30} {scores}");
+        assert!(text.lines().any(|found| found == line), "{line}\n{text}");
+    }
+
+    results.only("tags");
+    assert_eq!(results.cases.len(), 10);
+    results.only("notes");
+    assert_eq!(results.cases.len(), 10);
+    results.only("tables");
+    assert_eq!(results.cases.len(), 0);
+}
