@@ -1,0 +1,229 @@
+{
+ "cache": {
+  "links": [
+   {
+    "position": {
+     "start": {"line": 10, "col": 13, "offset": 153},
+     "end": {"line": 10, "col": 18, "offset": 158}
+    },
+    "link": "|",
+    "original": "[[|]]",
+    "displayText": "|"
+   },
+   {
+    "position": {
+     "start": {"line": 11, "col": 15, "offset": 174},
+     "end": {"line": 11, "col": 34, "offset": 193}
+    },
+    "link": "target",
+    "original": "[[target||display]]",
+    "displayText": "|display"
+   },
+   {
+    "position": {
+     "start": {"line": 12, "col": 27, "offset": 221},
+     "end": {"line": 12, "col": 36, "offset": 230}
+    },
+    "link": "inner",
+    "original": "[[inner]]",
+    "displayText": "inner"
+   },
+   {
+    "position": {
+     "start": {"line": 23, "col": 22, "offset": 455},
+     "end": {"line": 23, "col": 34, "offset": 467}
+    },
+    "link": "wikilink",
+    "original": "[[wikilink]]",
+    "displayText": "wikilink"
+   }
+  ],
+  "headings": [
+   {
+    "position": {
+     "start": {"line": 5, "col": 0, "offset": 40},
+     "end": {"line": 5, "col": 30, "offset": 70}
+    },
+    "heading": "Mixed Link Syntax Edge Cases",
+    "level": 1
+   },
+   {
+    "position": {
+     "start": {"line": 7, "col": 0, "offset": 72},
+     "end": {"line": 7, "col": 19, "offset": 91}
+    },
+    "heading": "Broken wikilinks",
+    "level": 2
+   },
+   {
+    "position": {
+     "start": {"line": 14, "col": 0, "offset": 239},
+     "end": {"line": 14, "col": 16, "offset": 255}
+    },
+    "heading": "Broken embeds",
+    "level": 2
+   },
+   {
+    "position": {
+     "start": {"line": 18, "col": 0, "offset": 313},
+     "end": {"line": 18, "col": 27, "offset": 340}
+    },
+    "heading": "Inline fields edge cases",
+    "level": 2
+   }
+  ],
+  "sections": [
+   {
+    "type": "yaml",
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 3, "col": 3, "offset": 38}
+    }
+   },
+   {
+    "type": "heading",
+    "position": {
+     "start": {"line": 5, "col": 0, "offset": 40},
+     "end": {"line": 5, "col": 30, "offset": 70}
+    }
+   },
+   {
+    "type": "heading",
+    "position": {
+     "start": {"line": 7, "col": 0, "offset": 72},
+     "end": {"line": 7, "col": 19, "offset": 91}
+    }
+   },
+   {
+    "type": "list",
+    "position": {
+     "start": {"line": 8, "col": 0, "offset": 92},
+     "end": {"line": 12, "col": 43, "offset": 237}
+    }
+   },
+   {
+    "type": "heading",
+    "position": {
+     "start": {"line": 14, "col": 0, "offset": 239},
+     "end": {"line": 14, "col": 16, "offset": 255}
+    }
+   },
+   {
+    "type": "list",
+    "position": {
+     "start": {"line": 15, "col": 0, "offset": 256},
+     "end": {"line": 16, "col": 20, "offset": 311}
+    }
+   },
+   {
+    "type": "heading",
+    "position": {
+     "start": {"line": 18, "col": 0, "offset": 313},
+     "end": {"line": 18, "col": 27, "offset": 340}
+    }
+   },
+   {
+    "type": "list",
+    "position": {
+     "start": {"line": 19, "col": 0, "offset": 341},
+     "end": {"line": 23, "col": 42, "offset": 475}
+    }
+   }
+  ],
+  "listItems": [
+   {
+    "position": {
+     "start": {"line": 8, "col": 0, "offset": 92},
+     "end": {"line": 8, "col": 33, "offset": 125}
+    },
+    "parent": -8
+   },
+   {
+    "position": {
+     "start": {"line": 9, "col": 0, "offset": 126},
+     "end": {"line": 9, "col": 13, "offset": 139}
+    },
+    "parent": -8
+   },
+   {
+    "position": {
+     "start": {"line": 10, "col": 0, "offset": 140},
+     "end": {"line": 10, "col": 18, "offset": 158}
+    },
+    "parent": -8
+   },
+   {
+    "position": {
+     "start": {"line": 11, "col": 0, "offset": 159},
+     "end": {"line": 11, "col": 34, "offset": 193}
+    },
+    "parent": -8
+   },
+   {
+    "position": {
+     "start": {"line": 12, "col": 0, "offset": 194},
+     "end": {"line": 12, "col": 43, "offset": 237}
+    },
+    "parent": -8
+   },
+   {
+    "position": {
+     "start": {"line": 15, "col": 0, "offset": 256},
+     "end": {"line": 15, "col": 34, "offset": 290}
+    },
+    "parent": -15
+   },
+   {
+    "position": {
+     "start": {"line": 16, "col": 0, "offset": 291},
+     "end": {"line": 16, "col": 20, "offset": 311}
+    },
+    "parent": -15
+   },
+   {
+    "position": {
+     "start": {"line": 19, "col": 0, "offset": 341},
+     "end": {"line": 19, "col": 12, "offset": 353}
+    },
+    "parent": -19
+   },
+   {
+    "position": {
+     "start": {"line": 20, "col": 0, "offset": 354},
+     "end": {"line": 20, "col": 24, "offset": 378}
+    },
+    "parent": -19
+   },
+   {
+    "position": {
+     "start": {"line": 21, "col": 0, "offset": 379},
+     "end": {"line": 21, "col": 27, "offset": 406}
+    },
+    "parent": -19
+   },
+   {
+    "position": {
+     "start": {"line": 22, "col": 0, "offset": 407},
+     "end": {"line": 22, "col": 25, "offset": 432}
+    },
+    "parent": -19
+   },
+   {
+    "position": {
+     "start": {"line": 23, "col": 0, "offset": 433},
+     "end": {"line": 23, "col": 42, "offset": 475}
+    },
+    "parent": -19
+   }
+  ],
+  "v": 2,
+  "frontmatter": {"type": "note", "created": "2025-01-15"},
+  "frontmatterPosition": {
+   "start": {"line": 0, "col": 0, "offset": 0},
+   "end": {"line": 3, "col": 3, "offset": 38}
+  },
+  "frontmatterLinks": []
+ },
+ "resolvedLinks": {},
+ "unresolvedLinks": {"|": 1, "target": 1, "inner": 1, "wikilink": 1}
+}

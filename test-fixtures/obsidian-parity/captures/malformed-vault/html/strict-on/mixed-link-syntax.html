@@ -1,0 +1,24 @@
+<pre class="frontmatter language-yaml" style="display: none;"><code class="language-yaml is-loaded"><span class="token key atrule">type</span><span class="token punctuation">:</span> note
+<span class="token key atrule">created</span><span class="token punctuation">:</span> <span class="token datetime number">2025-01-15</span></code><button class="copy-code-button"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="svg-icon lucide-copy"><rect x="8" y="8" width="14" height="14" rx="2" ry="2"></rect><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"></path></svg></button></pre>
+<h1 data-heading="Mixed Link Syntax Edge Cases" dir="auto">Mixed Link Syntax Edge Cases</h1>
+<h2 data-heading="Broken wikilinks" dir="auto">Broken wikilinks</h2>
+<ul>
+<li dir="auto">Unclosed: [[this has no closing</li>
+<li dir="auto">Empty: [[]]</li>
+<li dir="auto">Only pipe: <a class="internal-link" href="|" data-href="|" target="_blank" rel="noopener nofollow">|</a></li>
+<li dir="auto">Double pipe: <a class="internal-link" href="target" data-href="target" aria-label="target" data-tooltip-position="top" target="_blank" rel="noopener nofollow">|display</a></li>
+<li dir="auto">Nested brackets: [[outer <a class="internal-link" href="inner" data-href="inner" target="_blank" rel="noopener nofollow">inner</a> link]]</li>
+</ul>
+<h2 data-heading="Broken embeds" dir="auto">Broken embeds</h2>
+<ul>
+<li dir="auto">Unclosed: ![[embed without close</li>
+<li dir="auto">Empty embed: ![[]]</li>
+</ul>
+<h2 data-heading="Inline fields edge cases" dir="auto">Inline fields edge cases</h2>
+<ul>
+<li dir="auto">[field:: ]</li>
+<li dir="auto">[:: value without key]</li>
+<li dir="auto">[key with spaces:: value]</li>
+<li dir="auto">(field:: parenthetical)</li>
+<li dir="auto">[field:: value with <a class="internal-link" href="wikilink" data-href="wikilink" target="_blank" rel="noopener nofollow">wikilink</a> inside]</li>
+</ul>

@@ -1,0 +1,68 @@
+{
+ "cache": {
+  "links": [
+   {
+    "position": {
+     "start": {"line": 4, "col": 5, "offset": 95},
+     "end": {"line": 4, "col": 18, "offset": 108}
+    },
+    "link": "wikilinks",
+    "original": "[[wikilinks]]",
+    "displayText": "wikilinks"
+   }
+  ],
+  "headings": [
+   {
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 0, "col": 16, "offset": 16}
+    },
+    "heading": "No Frontmatter",
+    "level": 1
+   }
+  ],
+  "sections": [
+   {
+    "type": "heading",
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 0, "col": 16, "offset": 16}
+    }
+   },
+   {
+    "type": "paragraph",
+    "position": {
+     "start": {"line": 2, "col": 0, "offset": 18},
+     "end": {"line": 2, "col": 70, "offset": 88}
+    }
+   },
+   {
+    "type": "paragraph",
+    "position": {
+     "start": {"line": 4, "col": 0, "offset": 90},
+     "end": {"line": 4, "col": 29, "offset": 119}
+    }
+   },
+   {
+    "type": "list",
+    "position": {
+     "start": {"line": 5, "col": 0, "offset": 120},
+     "end": {"line": 5, "col": 40, "offset": 160}
+    }
+   }
+  ],
+  "listItems": [
+   {
+    "position": {
+     "start": {"line": 5, "col": 0, "offset": 120},
+     "end": {"line": 5, "col": 40, "offset": 160}
+    },
+    "parent": -5,
+    "task": " "
+   }
+  ],
+  "v": 2
+ },
+ "resolvedLinks": {},
+ "unresolvedLinks": {"wikilinks": 1}
+}

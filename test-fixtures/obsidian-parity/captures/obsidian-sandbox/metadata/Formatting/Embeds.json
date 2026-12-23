@@ -1,0 +1,52 @@
+{
+ "cache": {
+  "links": [
+   {
+    "position": {
+     "start": {"line": 0, "col": 36, "offset": 36},
+     "end": {"line": 0, "col": 46, "offset": 46}
+    },
+    "link": "Embeds",
+    "original": "[[Embeds]]",
+    "displayText": "Embeds"
+   }
+  ],
+  "embeds": [
+   {
+    "position": {
+     "start": {"line": 6, "col": 0, "offset": 133},
+     "end": {"line": 6, "col": 42, "offset": 175}
+    },
+    "link": "Plugins make Obsidian special for you",
+    "original": "![[Plugins make Obsidian special for you]]",
+    "displayText": "Plugins make Obsidian special for you"
+   }
+  ],
+  "sections": [
+   {
+    "type": "paragraph",
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 0, "col": 76, "offset": 76}
+    }
+   },
+   {
+    "type": "code",
+    "position": {
+     "start": {"line": 2, "col": 0, "offset": 78},
+     "end": {"line": 4, "col": 3, "offset": 131}
+    }
+   },
+   {
+    "type": "paragraph",
+    "position": {
+     "start": {"line": 6, "col": 0, "offset": 133},
+     "end": {"line": 6, "col": 42, "offset": 175}
+    }
+   }
+  ],
+  "v": 2
+ },
+ "resolvedLinks": {"Formatting/Embeds.md": 1, "Plugins make Obsidian special for you.md": 1},
+ "unresolvedLinks": {}
+}

@@ -1,0 +1,109 @@
+{
+ "cache": {
+  "links": [
+   {
+    "position": {
+     "start": {"line": 7, "col": 115, "offset": 634},
+     "end": {"line": 7, "col": 171, "offset": 690}
+    },
+    "link": "#^0f681f",
+    "original": "[[#^0f681f|with great power comes great responsibility]]",
+    "displayText": "with great power comes great responsibility"
+   },
+   {
+    "position": {
+     "start": {"line": 22, "col": 2, "offset": 1599},
+     "end": {"line": 22, "col": 31, "offset": 1628}
+    },
+    "link": "Get started with Obsidian",
+    "original": "[[Get started with Obsidian]]",
+    "displayText": "Get started with Obsidian"
+   }
+  ],
+  "sections": [
+   {
+    "type": "paragraph",
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 0, "col": 147, "offset": 147}
+    }
+   },
+   {
+    "type": "paragraph",
+    "position": {
+     "start": {"line": 2, "col": 0, "offset": 149},
+     "end": {"line": 2, "col": 229, "offset": 378}
+    }
+   },
+   {
+    "type": "callout",
+    "position": {
+     "start": {"line": 4, "col": 0, "offset": 380},
+     "end": {"line": 7, "col": 172, "offset": 691}
+    }
+   },
+   {
+    "type": "paragraph",
+    "position": {
+     "start": {"line": 9, "col": 0, "offset": 693},
+     "end": {"line": 9, "col": 142, "offset": 835}
+    }
+   },
+   {
+    "type": "paragraph",
+    "position": {
+     "start": {"line": 11, "col": 0, "offset": 837},
+     "end": {"line": 11, "col": 223, "offset": 1060}
+    }
+   },
+   {
+    "type": "paragraph",
+    "position": {
+     "start": {"line": 13, "col": 0, "offset": 1062},
+     "end": {"line": 13, "col": 175, "offset": 1237}
+    },
+    "id": "0f681f"
+   },
+   {
+    "type": "callout",
+    "position": {
+     "start": {"line": 15, "col": 0, "offset": 1239},
+     "end": {"line": 16, "col": 225, "offset": 1510}
+    }
+   },
+   {
+    "type": "thematicBreak",
+    "position": {
+     "start": {"line": 18, "col": 0, "offset": 1512},
+     "end": {"line": 18, "col": 3, "offset": 1515}
+    }
+   },
+   {
+    "type": "paragraph",
+    "position": {
+     "start": {"line": 20, "col": 0, "offset": 1517},
+     "end": {"line": 20, "col": 78, "offset": 1595}
+    }
+   },
+   {
+    "type": "paragraph",
+    "position": {
+     "start": {"line": 22, "col": 0, "offset": 1597},
+     "end": {"line": 22, "col": 31, "offset": 1628}
+    }
+   }
+  ],
+  "blocks": {
+   "0f681f": {
+    "position": {
+     "start": {"line": 13, "col": 0, "offset": 1062},
+     "end": {"line": 13, "col": 175, "offset": 1237}
+    },
+    "id": "0f681f"
+   }
+  },
+  "v": 2
+ },
+ "resolvedLinks": {"Vault is just a local folder.md": 1, "Guides/Get started with Obsidian.md": 1},
+ "unresolvedLinks": {}
+}

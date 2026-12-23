@@ -1,0 +1,92 @@
+{
+ "cache": {
+  "links": [
+   {
+    "position": {
+     "start": {"line": 36, "col": 0, "offset": 1144},
+     "end": {"line": 36, "col": 33, "offset": 1177}
+    },
+    "link": "Format your notes",
+    "original": "[[Format your notes\\|Formatting]]",
+    "displayText": "Formatting"
+   },
+   {
+    "position": {
+     "start": {"line": 36, "col": 37, "offset": 1181},
+     "end": {"line": 36, "col": 58, "offset": 1202}
+    },
+    "link": "Callout",
+    "original": "[[Callout\\|Callouts]]",
+    "displayText": "Callouts"
+   }
+  ],
+  "sections": [
+   {
+    "type": "paragraph",
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 0, "col": 156, "offset": 156}
+    }
+   },
+   {
+    "type": "code",
+    "position": {
+     "start": {"line": 2, "col": 0, "offset": 158},
+     "end": {"line": 7, "col": 3, "offset": 325}
+    }
+   },
+   {
+    "type": "table",
+    "position": {
+     "start": {"line": 9, "col": 0, "offset": 327},
+     "end": {"line": 12, "col": 58, "offset": 484}
+    }
+   },
+   {
+    "type": "thematicBreak",
+    "position": {
+     "start": {"line": 14, "col": 0, "offset": 486},
+     "end": {"line": 14, "col": 3, "offset": 489}
+    }
+   },
+   {
+    "type": "code",
+    "position": {
+     "start": {"line": 16, "col": 0, "offset": 491},
+     "end": {"line": 20, "col": 3, "offset": 651}
+    }
+   },
+   {
+    "type": "table",
+    "position": {
+     "start": {"line": 22, "col": 0, "offset": 653},
+     "end": {"line": 24, "col": 44, "offset": 803}
+    }
+   },
+   {
+    "type": "paragraph",
+    "position": {
+     "start": {"line": 26, "col": 0, "offset": 805},
+     "end": {"line": 26, "col": 152, "offset": 957}
+    }
+   },
+   {
+    "type": "code",
+    "position": {
+     "start": {"line": 28, "col": 0, "offset": 959},
+     "end": {"line": 32, "col": 3, "offset": 1085}
+    }
+   },
+   {
+    "type": "table",
+    "position": {
+     "start": {"line": 34, "col": 0, "offset": 1087},
+     "end": {"line": 36, "col": 58, "offset": 1202}
+    }
+   }
+  ],
+  "v": 2
+ },
+ "resolvedLinks": {"Formatting/Format your notes.md": 1, "Formatting/Callout.md": 1},
+ "unresolvedLinks": {}
+}

@@ -1,0 +1,65 @@
+{
+ "cache": {
+  "headings": [
+   {
+    "position": {
+     "start": {"line": 17, "col": 0, "offset": 268},
+     "end": {"line": 17, "col": 20, "offset": 288}
+    },
+    "heading": "Deeply Nested YAML",
+    "level": 1
+   }
+  ],
+  "sections": [
+   {
+    "type": "yaml",
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 15, "col": 3, "offset": 266}
+    }
+   },
+   {
+    "type": "heading",
+    "position": {
+     "start": {"line": 17, "col": 0, "offset": 268},
+     "end": {"line": 17, "col": 20, "offset": 288}
+    }
+   },
+   {
+    "type": "paragraph",
+    "position": {
+     "start": {"line": 19, "col": 0, "offset": 290},
+     "end": {"line": 19, "col": 103, "offset": 393}
+    }
+   }
+  ],
+  "v": 2,
+  "frontmatter": {
+   "type": "note",
+   "created": "2025-01-15",
+   "metadata": {
+    "level1": {
+     "level2": {
+      "level3": {
+       "level4": {
+        "level5": {
+         "level6": {
+          "level7": {"level8": "deeply nested value"}
+         }
+        }
+       }
+      }
+     }
+    }
+   },
+   "tags": ["normal-tag", "tag/with/many/slashes/deep/nesting"]
+  },
+  "frontmatterPosition": {
+   "start": {"line": 0, "col": 0, "offset": 0},
+   "end": {"line": 15, "col": 3, "offset": 266}
+  },
+  "frontmatterLinks": []
+ },
+ "resolvedLinks": {},
+ "unresolvedLinks": {}
+}

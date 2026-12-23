@@ -1,0 +1,105 @@
+{
+ "cache": {
+  "links": [
+   {
+    "position": {
+     "start": {"line": 12, "col": 18, "offset": 160},
+     "end": {"line": 12, "col": 31, "offset": 173}
+    },
+    "link": "Acme Corp",
+    "original": "[[Acme Corp]]",
+    "displayText": "Acme Corp"
+   },
+   {
+    "position": {
+     "start": {"line": 12, "col": 44, "offset": 186},
+     "end": {"line": 12, "col": 58, "offset": 200}
+    },
+    "link": "Widget API",
+    "original": "[[Widget API]]",
+    "displayText": "Widget API"
+   }
+  ],
+  "headings": [
+   {
+    "position": {
+     "start": {"line": 8, "col": 0, "offset": 116},
+     "end": {"line": 8, "col": 12, "offset": 128}
+    },
+    "heading": "John Smith",
+    "level": 1
+   },
+   {
+    "position": {
+     "start": {"line": 10, "col": 0, "offset": 130},
+     "end": {"line": 10, "col": 10, "offset": 140}
+    },
+    "heading": "Context",
+    "level": 2
+   },
+   {
+    "position": {
+     "start": {"line": 14, "col": 0, "offset": 219},
+     "end": {"line": 14, "col": 11, "offset": 230}
+    },
+    "heading": "Meetings",
+    "level": 2
+   }
+  ],
+  "sections": [
+   {
+    "type": "yaml",
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 6, "col": 3, "offset": 114}
+    }
+   },
+   {
+    "type": "heading",
+    "position": {
+     "start": {"line": 8, "col": 0, "offset": 116},
+     "end": {"line": 8, "col": 12, "offset": 128}
+    }
+   },
+   {
+    "type": "heading",
+    "position": {
+     "start": {"line": 10, "col": 0, "offset": 130},
+     "end": {"line": 10, "col": 10, "offset": 140}
+    }
+   },
+   {
+    "type": "paragraph",
+    "position": {
+     "start": {"line": 12, "col": 0, "offset": 142},
+     "end": {"line": 12, "col": 75, "offset": 217}
+    }
+   },
+   {
+    "type": "heading",
+    "position": {
+     "start": {"line": 14, "col": 0, "offset": 219},
+     "end": {"line": 14, "col": 11, "offset": 230}
+    }
+   },
+   {
+    "type": "code",
+    "position": {
+     "start": {"line": 16, "col": 0, "offset": 232},
+     "end": {"line": 24, "col": 3, "offset": 566}
+    }
+   }
+  ],
+  "v": 2,
+  "frontmatter": {"kind": "person", "org": "[[Acme Corp]]", "role": "VP Engineering", "created": "2024-06-01 10:00", "updated": "2025-01-14 14:00"},
+  "frontmatterPosition": {
+   "start": {"line": 0, "col": 0, "offset": 0},
+   "end": {"line": 6, "col": 3, "offset": 114}
+  },
+  "frontmatterLinks": [
+   {"key": "org", "link": "Acme Corp", "original": "[[Acme Corp]]", "displayText": "Acme Corp"}
+  ]
+ },
+ "resolvedLinks": {"Customers/Acme Corp/Acme Corp.md": 2, "Customers/Acme Corp/Widget API.md": 1},
+ "unresolvedLinks": {}
+}

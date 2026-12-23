@@ -1,0 +1,44 @@
+<pre class="frontmatter language-yaml" style="display: none;"><code class="language-yaml is-loaded"><span class="token key atrule">kind</span><span class="token punctuation">:</span> stream
+<span class="token key atrule">status</span><span class="token punctuation">:</span> active
+<span class="token key atrule">priority</span><span class="token punctuation">:</span> P1
+<span class="token key atrule">customers</span><span class="token punctuation">:</span>
+  <span class="token punctuation">-</span> <span class="token string">"[[Acme Corp]]"</span>
+<span class="token key atrule">started</span><span class="token punctuation">:</span> <span class="token datetime number">2024-11-01</span>
+<span class="token key atrule">target</span><span class="token punctuation">:</span> <span class="token datetime number">2025-03-31</span>
+<span class="token key atrule">tags</span><span class="token punctuation">:</span>
+  <span class="token punctuation">-</span> migration
+<span class="token key atrule">created</span><span class="token punctuation">:</span> 2024<span class="token punctuation">-</span>11<span class="token punctuation">-</span>01 09<span class="token punctuation">:</span><span class="token number">00</span>
+<span class="token key atrule">updated</span><span class="token punctuation">:</span> 2025<span class="token punctuation">-</span>01<span class="token punctuation">-</span>15 16<span class="token punctuation">:</span><span class="token number">00</span></code><button class="copy-code-button"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="svg-icon lucide-copy"><rect x="8" y="8" width="14" height="14" rx="2" ry="2"></rect><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"></path></svg></button></pre>
+<h1 data-heading="Migration to v2" dir="auto">Migration to v2</h1>
+<h2 data-heading="Objective" dir="auto">Objective</h2>
+<p dir="auto">Move Acme onto the v2 platform without downtime.</p>
+<h2 data-heading="Phase 1" dir="auto">Phase 1</h2>
+<p dir="auto">Database schema migration completed. </p>
+<ul class="contains-task-list">
+<li class="task-list-item is-checked" data-task="x" dir="auto"><input class="task-list-item-checkbox" type="checkbox" checked="">Schema design ✅ 2024-11-15</li>
+<li class="task-list-item is-checked" data-task="x" dir="auto"><input class="task-list-item-checkbox" type="checkbox" checked="">Data migration script ✅ 2024-12-01</li>
+<li class="task-list-item is-checked" data-task="/" dir="auto"><input class="task-list-item-checkbox" type="checkbox" checked="">Testing in staging ⏳ 2025-01-20</li>
+</ul>
+<h2 data-heading="Phase 2" dir="auto">Phase 2</h2>
+<p dir="auto">API endpoint migration — planned.</p>
+<ul class="contains-task-list">
+<li class="task-list-item" data-task="" dir="auto"><input class="task-list-item-checkbox" type="checkbox">Design new endpoints [due:: 2025-02-01] 🔼</li>
+<li class="task-list-item is-checked" data-task="b" dir="auto"><input class="task-list-item-checkbox" type="checkbox" checked="">Blocked on auth service upgrade 📅 2025-01-25</li>
+<li class="task-list-item is-checked" data-task="w" dir="auto"><input class="task-list-item-checkbox" type="checkbox" checked="">Awaiting customer sign-off on breaking changes 🛫 2025-02-15</li>
+</ul>
+<h2 data-heading="Decisions" dir="auto">Decisions</h2>
+<p dir="auto">Zero-downtime cutover is a hard requirement.</p>
+<h2 data-heading="Open questions" dir="auto">Open questions</h2>
+<p dir="auto">Does Phase 2 slip if the auth service upgrade slips?</p>
+<h2 data-heading="Related" dir="auto">Related</h2>
+<ul>
+<li dir="auto"><a class="internal-link" href="Acme Corp" data-href="Acme Corp" target="_blank" rel="noopener nofollow">Acme Corp</a></li>
+<li dir="auto"><a class="internal-link" href="API Integration" data-href="API Integration" target="_blank" rel="noopener nofollow">API Integration</a></li>
+<li dir="auto"><a class="internal-link" href="2025-01-15" data-href="2025-01-15" target="_blank" rel="noopener nofollow">2025-01-15</a></li>
+</ul>
+<div class="callout" data-callout="warning" data-callout-fold="" data-callout-metadata="" dir="auto"><div class="callout-title"><div class="callout-icon"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="svg-icon lucide-alert-triangle"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"></path><path d="M12 9v4"></path><path d="M12 17h.01"></path></svg></div><div class="callout-title-inner">Risk</div></div><div class="callout-content">
+<p dir="auto">Timeline depends on auth service team.
+If delayed, Phase 2 slips to Q2.</p>
+</div></div>
+<p dir="auto">[effort:: large]
+[risk:: medium]</p>

@@ -1,0 +1,322 @@
+{
+ "cache": {
+  "headings": [
+   {
+    "position": {
+     "start": {"line": 10, "col": 0, "offset": 128},
+     "end": {"line": 10, "col": 26, "offset": 154}
+    },
+    "heading": "Callout Feature Showcase",
+    "level": 1
+   },
+   {
+    "position": {
+     "start": {"line": 14, "col": 0, "offset": 257},
+     "end": {"line": 14, "col": 17, "offset": 274}
+    },
+    "heading": "Basic callouts",
+    "level": 2
+   },
+   {
+    "position": {
+     "start": {"line": 24, "col": 0, "offset": 518},
+     "end": {"line": 24, "col": 17, "offset": 535}
+    },
+    "heading": "Built-in types",
+    "level": 2
+   },
+   {
+    "position": {
+     "start": {"line": 56, "col": 0, "offset": 1023},
+     "end": {"line": 56, "col": 10, "offset": 1033}
+    },
+    "heading": "Aliases",
+    "level": 2
+   },
+   {
+    "position": {
+     "start": {"line": 84, "col": 0, "offset": 1615},
+     "end": {"line": 84, "col": 28, "offset": 1643}
+    },
+    "heading": "Unsupported type fallback",
+    "level": 2
+   },
+   {
+    "position": {
+     "start": {"line": 89, "col": 0, "offset": 1803},
+     "end": {"line": 89, "col": 20, "offset": 1823}
+    },
+    "heading": "Foldable callouts",
+    "level": 2
+   },
+   {
+    "position": {
+     "start": {"line": 97, "col": 0, "offset": 2058},
+     "end": {"line": 97, "col": 18, "offset": 2076}
+    },
+    "heading": "Nested callouts",
+    "level": 2
+   }
+  ],
+  "sections": [
+   {
+    "type": "yaml",
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 8, "col": 3, "offset": 126}
+    }
+   },
+   {
+    "type": "heading",
+    "position": {
+     "start": {"line": 10, "col": 0, "offset": 128},
+     "end": {"line": 10, "col": 26, "offset": 154}
+    }
+   },
+   {
+    "type": "paragraph",
+    "position": {
+     "start": {"line": 12, "col": 0, "offset": 156},
+     "end": {"line": 12, "col": 99, "offset": 255}
+    }
+   },
+   {
+    "type": "heading",
+    "position": {
+     "start": {"line": 14, "col": 0, "offset": 257},
+     "end": {"line": 14, "col": 17, "offset": 274}
+    }
+   },
+   {
+    "type": "callout",
+    "position": {
+     "start": {"line": 16, "col": 0, "offset": 276},
+     "end": {"line": 17, "col": 96, "offset": 382}
+    }
+   },
+   {
+    "type": "callout",
+    "position": {
+     "start": {"line": 19, "col": 0, "offset": 384},
+     "end": {"line": 20, "col": 80, "offset": 487}
+    }
+   },
+   {
+    "type": "callout",
+    "position": {
+     "start": {"line": 22, "col": 0, "offset": 489},
+     "end": {"line": 22, "col": 27, "offset": 516}
+    }
+   },
+   {
+    "type": "heading",
+    "position": {
+     "start": {"line": 24, "col": 0, "offset": 518},
+     "end": {"line": 24, "col": 17, "offset": 535}
+    }
+   },
+   {
+    "type": "callout",
+    "position": {
+     "start": {"line": 26, "col": 0, "offset": 537},
+     "end": {"line": 27, "col": 26, "offset": 586}
+    }
+   },
+   {
+    "type": "callout",
+    "position": {
+     "start": {"line": 29, "col": 0, "offset": 588},
+     "end": {"line": 30, "col": 34, "offset": 637}
+    }
+   },
+   {
+    "type": "callout",
+    "position": {
+     "start": {"line": 32, "col": 0, "offset": 639},
+     "end": {"line": 33, "col": 34, "offset": 694}
+    }
+   },
+   {
+    "type": "callout",
+    "position": {
+     "start": {"line": 35, "col": 0, "offset": 696},
+     "end": {"line": 36, "col": 25, "offset": 744}
+    }
+   },
+   {
+    "type": "callout",
+    "position": {
+     "start": {"line": 38, "col": 0, "offset": 746},
+     "end": {"line": 39, "col": 21, "offset": 788}
+    }
+   },
+   {
+    "type": "callout",
+    "position": {
+     "start": {"line": 41, "col": 0, "offset": 790},
+     "end": {"line": 42, "col": 25, "offset": 836}
+    }
+   },
+   {
+    "type": "callout",
+    "position": {
+     "start": {"line": 44, "col": 0, "offset": 838},
+     "end": {"line": 45, "col": 34, "offset": 891}
+    }
+   },
+   {
+    "type": "callout",
+    "position": {
+     "start": {"line": 47, "col": 0, "offset": 893},
+     "end": {"line": 48, "col": 26, "offset": 932}
+    }
+   },
+   {
+    "type": "callout",
+    "position": {
+     "start": {"line": 50, "col": 0, "offset": 934},
+     "end": {"line": 51, "col": 21, "offset": 976}
+    }
+   },
+   {
+    "type": "callout",
+    "position": {
+     "start": {"line": 53, "col": 0, "offset": 978},
+     "end": {"line": 54, "col": 26, "offset": 1021}
+    }
+   },
+   {
+    "type": "heading",
+    "position": {
+     "start": {"line": 56, "col": 0, "offset": 1023},
+     "end": {"line": 56, "col": 10, "offset": 1033}
+    }
+   },
+   {
+    "type": "paragraph",
+    "position": {
+     "start": {"line": 58, "col": 0, "offset": 1035},
+     "end": {"line": 58, "col": 95, "offset": 1130}
+    }
+   },
+   {
+    "type": "callout",
+    "position": {
+     "start": {"line": 60, "col": 0, "offset": 1132},
+     "end": {"line": 61, "col": 36, "offset": 1195}
+    }
+   },
+   {
+    "type": "callout",
+    "position": {
+     "start": {"line": 63, "col": 0, "offset": 1197},
+     "end": {"line": 64, "col": 33, "offset": 1261}
+    }
+   },
+   {
+    "type": "callout",
+    "position": {
+     "start": {"line": 66, "col": 0, "offset": 1263},
+     "end": {"line": 67, "col": 32, "offset": 1316}
+    }
+   },
+   {
+    "type": "callout",
+    "position": {
+     "start": {"line": 69, "col": 0, "offset": 1318},
+     "end": {"line": 70, "col": 32, "offset": 1369}
+    }
+   },
+   {
+    "type": "callout",
+    "position": {
+     "start": {"line": 72, "col": 0, "offset": 1371},
+     "end": {"line": 73, "col": 37, "offset": 1439}
+    }
+   },
+   {
+    "type": "callout",
+    "position": {
+     "start": {"line": 75, "col": 0, "offset": 1441},
+     "end": {"line": 76, "col": 35, "offset": 1503}
+    }
+   },
+   {
+    "type": "callout",
+    "position": {
+     "start": {"line": 78, "col": 0, "offset": 1505},
+     "end": {"line": 79, "col": 32, "offset": 1560}
+    }
+   },
+   {
+    "type": "callout",
+    "position": {
+     "start": {"line": 81, "col": 0, "offset": 1562},
+     "end": {"line": 82, "col": 30, "offset": 1613}
+    }
+   },
+   {
+    "type": "heading",
+    "position": {
+     "start": {"line": 84, "col": 0, "offset": 1615},
+     "end": {"line": 84, "col": 28, "offset": 1643}
+    }
+   },
+   {
+    "type": "callout",
+    "position": {
+     "start": {"line": 86, "col": 0, "offset": 1645},
+     "end": {"line": 87, "col": 105, "offset": 1801}
+    }
+   },
+   {
+    "type": "heading",
+    "position": {
+     "start": {"line": 89, "col": 0, "offset": 1803},
+     "end": {"line": 89, "col": 20, "offset": 1823}
+    }
+   },
+   {
+    "type": "callout",
+    "position": {
+     "start": {"line": 91, "col": 0, "offset": 1825},
+     "end": {"line": 92, "col": 80, "offset": 1936}
+    }
+   },
+   {
+    "type": "callout",
+    "position": {
+     "start": {"line": 94, "col": 0, "offset": 1938},
+     "end": {"line": 95, "col": 87, "offset": 2056}
+    }
+   },
+   {
+    "type": "heading",
+    "position": {
+     "start": {"line": 97, "col": 0, "offset": 2058},
+     "end": {"line": 97, "col": 18, "offset": 2076}
+    }
+   },
+   {
+    "type": "callout",
+    "position": {
+     "start": {"line": 99, "col": 0, "offset": 2078},
+     "end": {"line": 103, "col": 73, "offset": 2308}
+    }
+   }
+  ],
+  "v": 2,
+  "frontmatter": {
+   "title": "Callout Feature Showcase",
+   "tags": ["notesmith", "formatting", "callouts"],
+   "aliases": ["Obsidian Callout Showcase"]
+  },
+  "frontmatterPosition": {
+   "start": {"line": 0, "col": 0, "offset": 0},
+   "end": {"line": 8, "col": 3, "offset": 126}
+  },
+  "frontmatterLinks": []
+ },
+ "resolvedLinks": {},
+ "unresolvedLinks": {}
+}

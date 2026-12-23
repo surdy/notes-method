@@ -1,0 +1,178 @@
+{
+ "cache": {
+  "links": [
+   {
+    "position": {
+     "start": {"line": 8, "col": 2, "offset": 157},
+     "end": {"line": 8, "col": 52, "offset": 207}
+    },
+    "link": "No prior experience",
+    "original": "[[No prior experience|I have no prior experience]]",
+    "displayText": "I have no prior experience"
+   },
+   {
+    "position": {
+     "start": {"line": 9, "col": 2, "offset": 210},
+     "end": {"line": 9, "col": 84, "offset": 292}
+    },
+    "link": "From standard note-taking",
+    "original": "[[From standard note-taking|I’ve used note-taking apps like Evernote and OneNote]]",
+    "displayText": "I’ve used note-taking apps like Evernote and OneNote"
+   },
+   {
+    "position": {
+     "start": {"line": 10, "col": 2, "offset": 295},
+     "end": {"line": 10, "col": 67, "offset": 360}
+    },
+    "link": "From plain-text note-taking",
+    "original": "[[From plain-text note-taking|I have used plain-text based apps]]",
+    "displayText": "I have used plain-text based apps"
+   }
+  ],
+  "headings": [
+   {
+    "position": {
+     "start": {"line": 4, "col": 0, "offset": 31},
+     "end": {"line": 4, "col": 29, "offset": 60}
+    },
+    "heading": "I’m interested in Obsidian",
+    "level": 2
+   },
+   {
+    "position": {
+     "start": {"line": 14, "col": 0, "offset": 367},
+     "end": {"line": 14, "col": 21, "offset": 388}
+    },
+    "heading": "Official Help Site",
+    "level": 2
+   },
+   {
+    "position": {
+     "start": {"line": 19, "col": 0, "offset": 511},
+     "end": {"line": 19, "col": 22, "offset": 533}
+    },
+    "heading": "What is this place?",
+    "level": 2
+   }
+  ],
+  "sections": [
+   {
+    "type": "paragraph",
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 0, "col": 24, "offset": 24}
+    }
+   },
+   {
+    "type": "thematicBreak",
+    "position": {
+     "start": {"line": 2, "col": 0, "offset": 26},
+     "end": {"line": 2, "col": 3, "offset": 29}
+    }
+   },
+   {
+    "type": "heading",
+    "position": {
+     "start": {"line": 4, "col": 0, "offset": 31},
+     "end": {"line": 4, "col": 29, "offset": 60}
+    }
+   },
+   {
+    "type": "paragraph",
+    "position": {
+     "start": {"line": 6, "col": 0, "offset": 62},
+     "end": {"line": 6, "col": 91, "offset": 153}
+    }
+   },
+   {
+    "type": "list",
+    "position": {
+     "start": {"line": 8, "col": 0, "offset": 155},
+     "end": {"line": 10, "col": 67, "offset": 360}
+    }
+   },
+   {
+    "type": "thematicBreak",
+    "position": {
+     "start": {"line": 12, "col": 0, "offset": 362},
+     "end": {"line": 12, "col": 3, "offset": 365}
+    }
+   },
+   {
+    "type": "heading",
+    "position": {
+     "start": {"line": 14, "col": 0, "offset": 367},
+     "end": {"line": 14, "col": 21, "offset": 388}
+    }
+   },
+   {
+    "type": "paragraph",
+    "position": {
+     "start": {"line": 15, "col": 0, "offset": 389},
+     "end": {"line": 15, "col": 115, "offset": 504}
+    }
+   },
+   {
+    "type": "thematicBreak",
+    "position": {
+     "start": {"line": 17, "col": 0, "offset": 506},
+     "end": {"line": 17, "col": 3, "offset": 509}
+    }
+   },
+   {
+    "type": "heading",
+    "position": {
+     "start": {"line": 19, "col": 0, "offset": 511},
+     "end": {"line": 19, "col": 22, "offset": 533}
+    }
+   },
+   {
+    "type": "paragraph",
+    "position": {
+     "start": {"line": 21, "col": 0, "offset": 535},
+     "end": {"line": 21, "col": 83, "offset": 618}
+    }
+   },
+   {
+    "type": "callout",
+    "position": {
+     "start": {"line": 23, "col": 0, "offset": 620},
+     "end": {"line": 24, "col": 82, "offset": 715}
+    }
+   },
+   {
+    "type": "callout",
+    "position": {
+     "start": {"line": 26, "col": 0, "offset": 717},
+     "end": {"line": 29, "col": 142, "offset": 945}
+    }
+   }
+  ],
+  "listItems": [
+   {
+    "position": {
+     "start": {"line": 8, "col": 0, "offset": 155},
+     "end": {"line": 8, "col": 52, "offset": 207}
+    },
+    "parent": -8
+   },
+   {
+    "position": {
+     "start": {"line": 9, "col": 0, "offset": 208},
+     "end": {"line": 9, "col": 84, "offset": 292}
+    },
+    "parent": -8
+   },
+   {
+    "position": {
+     "start": {"line": 10, "col": 0, "offset": 293},
+     "end": {"line": 10, "col": 67, "offset": 360}
+    },
+    "parent": -8
+   }
+  ],
+  "v": 2
+ },
+ "resolvedLinks": {"Adventurer/No prior experience.md": 1, "Adventurer/From standard note-taking.md": 1, "Adventurer/From plain-text note-taking.md": 1},
+ "unresolvedLinks": {}
+}

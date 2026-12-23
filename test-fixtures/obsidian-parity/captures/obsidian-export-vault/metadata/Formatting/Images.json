@@ -1,0 +1,61 @@
+{
+ "cache": {
+  "headings": [
+   {
+    "position": {
+     "start": {"line": 6, "col": 0, "offset": 114},
+     "end": {"line": 6, "col": 20, "offset": 134}
+    },
+    "heading": "Resizing images",
+    "level": 4
+   }
+  ],
+  "sections": [
+   {
+    "type": "code",
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 2, "col": 3, "offset": 60}
+    }
+   },
+   {
+    "type": "paragraph",
+    "position": {
+     "start": {"line": 4, "col": 0, "offset": 62},
+     "end": {"line": 4, "col": 50, "offset": 112}
+    }
+   },
+   {
+    "type": "heading",
+    "position": {
+     "start": {"line": 6, "col": 0, "offset": 114},
+     "end": {"line": 6, "col": 20, "offset": 134}
+    }
+   },
+   {
+    "type": "paragraph",
+    "position": {
+     "start": {"line": 8, "col": 0, "offset": 136},
+     "end": {"line": 8, "col": 55, "offset": 191}
+    }
+   },
+   {
+    "type": "code",
+    "position": {
+     "start": {"line": 10, "col": 0, "offset": 193},
+     "end": {"line": 12, "col": 3, "offset": 257}
+    }
+   },
+   {
+    "type": "paragraph",
+    "position": {
+     "start": {"line": 14, "col": 0, "offset": 259},
+     "end": {"line": 14, "col": 54, "offset": 313}
+    }
+   }
+  ],
+  "v": 2
+ },
+ "resolvedLinks": {},
+ "unresolvedLinks": {}
+}

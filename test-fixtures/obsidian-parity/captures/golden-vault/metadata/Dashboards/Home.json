@@ -1,0 +1,219 @@
+{
+ "cache": {
+  "headings": [
+   {
+    "position": {
+     "start": {"line": 7, "col": 0, "offset": 81},
+     "end": {"line": 7, "col": 16, "offset": 97}
+    },
+    "heading": "Home Dashboard",
+    "level": 1
+   },
+   {
+    "position": {
+     "start": {"line": 9, "col": 0, "offset": 99},
+     "end": {"line": 9, "col": 29, "offset": 128}
+    },
+    "heading": "Active streams by priority",
+    "level": 2
+   },
+   {
+    "position": {
+     "start": {"line": 23, "col": 0, "offset": 588},
+     "end": {"line": 23, "col": 30, "offset": 618}
+    },
+    "heading": "Blocked and waiting streams",
+    "level": 2
+   },
+   {
+    "position": {
+     "start": {"line": 35, "col": 0, "offset": 984},
+     "end": {"line": 35, "col": 47, "offset": 1031}
+    },
+    "heading": "Stale active streams — no meeting in 30 days",
+    "level": 2
+   },
+   {
+    "position": {
+     "start": {"line": 55, "col": 0, "offset": 1667},
+     "end": {"line": 55, "col": 25, "offset": 1692}
+    },
+    "heading": "Open tasks by due date",
+    "level": 2
+   },
+   {
+    "position": {
+     "start": {"line": 67, "col": 0, "offset": 1982},
+     "end": {"line": 67, "col": 29, "offset": 2011}
+    },
+    "heading": "Open tasks I owe Acme Corp",
+    "level": 2
+   },
+   {
+    "position": {
+     "start": {"line": 81, "col": 0, "offset": 2419},
+     "end": {"line": 81, "col": 15, "offset": 2434}
+    },
+    "heading": "Inbox triage",
+    "level": 2
+   },
+   {
+    "position": {
+     "start": {"line": 87, "col": 0, "offset": 2530},
+     "end": {"line": 87, "col": 41, "offset": 2571}
+    },
+    "heading": "Meetings missing customers or audience",
+    "level": 2
+   },
+   {
+    "position": {
+     "start": {"line": 105, "col": 0, "offset": 3084},
+     "end": {"line": 105, "col": 56, "offset": 3140}
+    },
+    "heading": "External meetings breaking the one-customer invariant",
+    "level": 2
+   }
+  ],
+  "sections": [
+   {
+    "type": "yaml",
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 5, "col": 3, "offset": 79}
+    }
+   },
+   {
+    "type": "heading",
+    "position": {
+     "start": {"line": 7, "col": 0, "offset": 81},
+     "end": {"line": 7, "col": 16, "offset": 97}
+    }
+   },
+   {
+    "type": "heading",
+    "position": {
+     "start": {"line": 9, "col": 0, "offset": 99},
+     "end": {"line": 9, "col": 29, "offset": 128}
+    }
+   },
+   {
+    "type": "code",
+    "position": {
+     "start": {"line": 11, "col": 0, "offset": 130},
+     "end": {"line": 21, "col": 3, "offset": 586}
+    }
+   },
+   {
+    "type": "heading",
+    "position": {
+     "start": {"line": 23, "col": 0, "offset": 588},
+     "end": {"line": 23, "col": 30, "offset": 618}
+    }
+   },
+   {
+    "type": "code",
+    "position": {
+     "start": {"line": 25, "col": 0, "offset": 620},
+     "end": {"line": 33, "col": 3, "offset": 982}
+    }
+   },
+   {
+    "type": "heading",
+    "position": {
+     "start": {"line": 35, "col": 0, "offset": 984},
+     "end": {"line": 35, "col": 47, "offset": 1031}
+    }
+   },
+   {
+    "type": "code",
+    "position": {
+     "start": {"line": 37, "col": 0, "offset": 1033},
+     "end": {"line": 53, "col": 3, "offset": 1665}
+    }
+   },
+   {
+    "type": "heading",
+    "position": {
+     "start": {"line": 55, "col": 0, "offset": 1667},
+     "end": {"line": 55, "col": 25, "offset": 1692}
+    }
+   },
+   {
+    "type": "code",
+    "position": {
+     "start": {"line": 57, "col": 0, "offset": 1694},
+     "end": {"line": 65, "col": 3, "offset": 1980}
+    }
+   },
+   {
+    "type": "heading",
+    "position": {
+     "start": {"line": 67, "col": 0, "offset": 1982},
+     "end": {"line": 67, "col": 29, "offset": 2011}
+    }
+   },
+   {
+    "type": "code",
+    "position": {
+     "start": {"line": 69, "col": 0, "offset": 2013},
+     "end": {"line": 79, "col": 3, "offset": 2417}
+    }
+   },
+   {
+    "type": "heading",
+    "position": {
+     "start": {"line": 81, "col": 0, "offset": 2419},
+     "end": {"line": 81, "col": 15, "offset": 2434}
+    }
+   },
+   {
+    "type": "code",
+    "position": {
+     "start": {"line": 83, "col": 0, "offset": 2436},
+     "end": {"line": 85, "col": 3, "offset": 2528}
+    }
+   },
+   {
+    "type": "heading",
+    "position": {
+     "start": {"line": 87, "col": 0, "offset": 2530},
+     "end": {"line": 87, "col": 41, "offset": 2571}
+    }
+   },
+   {
+    "type": "code",
+    "position": {
+     "start": {"line": 89, "col": 0, "offset": 2573},
+     "end": {"line": 103, "col": 3, "offset": 3082}
+    }
+   },
+   {
+    "type": "heading",
+    "position": {
+     "start": {"line": 105, "col": 0, "offset": 3084},
+     "end": {"line": 105, "col": 56, "offset": 3140}
+    }
+   },
+   {
+    "type": "code",
+    "position": {
+     "start": {"line": 107, "col": 0, "offset": 3142},
+     "end": {"line": 116, "col": 3, "offset": 3535}
+    }
+   }
+  ],
+  "v": 2,
+  "frontmatter": {
+   "tags": ["dashboard"],
+   "created": "2025-01-01 08:00",
+   "updated": "2025-01-16 08:00"
+  },
+  "frontmatterPosition": {
+   "start": {"line": 0, "col": 0, "offset": 0},
+   "end": {"line": 5, "col": 3, "offset": 79}
+  },
+  "frontmatterLinks": []
+ },
+ "resolvedLinks": {},
+ "unresolvedLinks": {}
+}

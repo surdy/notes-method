@@ -1,0 +1,26 @@
+<pre class="frontmatter language-yaml" style="display: none;"><code class="language-yaml is-loaded"><span class="token key atrule">tags</span><span class="token punctuation">:</span>
+  <span class="token punctuation">-</span> quarterly
+<span class="token key atrule">created</span><span class="token punctuation">:</span> 2025<span class="token punctuation">-</span>01<span class="token punctuation">-</span>01 09<span class="token punctuation">:</span><span class="token number">00</span>
+<span class="token key atrule">updated</span><span class="token punctuation">:</span> 2025<span class="token punctuation">-</span>01<span class="token punctuation">-</span>16 09<span class="token punctuation">:</span><span class="token number">00</span></code><button class="copy-code-button"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="svg-icon lucide-copy"><rect x="8" y="8" width="14" height="14" rx="2" ry="2"></rect><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"></path></svg></button></pre>
+<h1 data-heading="2025-Q1" dir="auto">2025-Q1</h1>
+<h2 data-heading="Themes" dir="auto">Themes</h2>
+<ul>
+<li dir="auto">Land the <a class="internal-link" href="Migration to v2" data-href="Migration to v2" target="_blank" rel="noopener nofollow">Migration to v2</a> cutover for <a class="internal-link" href="Acme Corp" data-href="Acme Corp" target="_blank" rel="noopener nofollow">Acme Corp</a></li>
+<li dir="auto">Get <a class="internal-link" href="Platform Rollout" data-href="Platform Rollout" target="_blank" rel="noopener nofollow">Platform Rollout</a> past the <a class="internal-link" href="Globex" data-href="Globex" target="_blank" rel="noopener nofollow">Globex</a> security review</li>
+</ul>
+<h2 data-heading="Streams in flight" dir="auto">Streams in flight</h2>
+<pre class="language-notesmith"><code class="language-notesmith is-loaded">SELECT n.title, s.value AS status, p.value AS priority, n.path
+FROM v_notes n
+JOIN v_field_values k ON k.vault_name = n.vault_name AND k.note_path = n.path
+ AND k.key = 'kind' AND k.value = 'stream'
+LEFT JOIN v_field_values s ON s.vault_name = n.vault_name AND s.note_path = n.path
+ AND s.key = 'status'
+LEFT JOIN v_field_values p ON p.vault_name = n.vault_name AND p.note_path = n.path
+ AND p.key = 'priority'
+WHERE s.value &lt;&gt; 'done'
+ORDER BY p.value, n.title
+</code><button class="copy-code-button"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="svg-icon lucide-copy"><rect x="8" y="8" width="14" height="14" rx="2" ry="2"></rect><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"></path></svg></button></pre>
+<h2 data-heading="Review" dir="auto">Review</h2>
+<ul class="contains-task-list">
+<li class="task-list-item" data-task="" dir="auto"><input class="task-list-item-checkbox" type="checkbox">Write the Q1 retrospective [due:: 2025-03-28]</li>
+</ul>

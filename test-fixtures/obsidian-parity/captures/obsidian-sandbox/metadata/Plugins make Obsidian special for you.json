@@ -1,0 +1,115 @@
+{
+ "cache": {
+  "links": [
+   {
+    "position": {
+     "start": {"line": 20, "col": 2, "offset": 1096},
+     "end": {"line": 20, "col": 31, "offset": 1125}
+    },
+    "link": "Get started with Obsidian",
+    "original": "[[Get started with Obsidian]]",
+    "displayText": "Get started with Obsidian"
+   }
+  ],
+  "headings": [
+   {
+    "position": {
+     "start": {"line": 4, "col": 0, "offset": 307},
+     "end": {"line": 4, "col": 23, "offset": 330}
+    },
+    "heading": "Modular core plugins",
+    "level": 2
+   },
+   {
+    "position": {
+     "start": {"line": 8, "col": 0, "offset": 528},
+     "end": {"line": 8, "col": 25, "offset": 553}
+    },
+    "heading": "Wild community plugins",
+    "level": 2
+   }
+  ],
+  "sections": [
+   {
+    "type": "paragraph",
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 0, "col": 224, "offset": 224}
+    }
+   },
+   {
+    "type": "paragraph",
+    "position": {
+     "start": {"line": 2, "col": 0, "offset": 226},
+     "end": {"line": 2, "col": 79, "offset": 305}
+    }
+   },
+   {
+    "type": "heading",
+    "position": {
+     "start": {"line": 4, "col": 0, "offset": 307},
+     "end": {"line": 4, "col": 23, "offset": 330}
+    }
+   },
+   {
+    "type": "paragraph",
+    "position": {
+     "start": {"line": 6, "col": 0, "offset": 332},
+     "end": {"line": 6, "col": 194, "offset": 526}
+    }
+   },
+   {
+    "type": "heading",
+    "position": {
+     "start": {"line": 8, "col": 0, "offset": 528},
+     "end": {"line": 8, "col": 25, "offset": 553}
+    }
+   },
+   {
+    "type": "paragraph",
+    "position": {
+     "start": {"line": 10, "col": 0, "offset": 555},
+     "end": {"line": 10, "col": 165, "offset": 720}
+    }
+   },
+   {
+    "type": "paragraph",
+    "position": {
+     "start": {"line": 12, "col": 0, "offset": 722},
+     "end": {"line": 12, "col": 186, "offset": 908}
+    }
+   },
+   {
+    "type": "paragraph",
+    "position": {
+     "start": {"line": 14, "col": 0, "offset": 910},
+     "end": {"line": 14, "col": 97, "offset": 1007}
+    }
+   },
+   {
+    "type": "thematicBreak",
+    "position": {
+     "start": {"line": 16, "col": 0, "offset": 1009},
+     "end": {"line": 16, "col": 3, "offset": 1012}
+    }
+   },
+   {
+    "type": "paragraph",
+    "position": {
+     "start": {"line": 18, "col": 0, "offset": 1014},
+     "end": {"line": 18, "col": 78, "offset": 1092}
+    }
+   },
+   {
+    "type": "paragraph",
+    "position": {
+     "start": {"line": 20, "col": 0, "offset": 1094},
+     "end": {"line": 20, "col": 31, "offset": 1125}
+    }
+   }
+  ],
+  "v": 2
+ },
+ "resolvedLinks": {"Guides/Get started with Obsidian.md": 1},
+ "unresolvedLinks": {}
+}

@@ -1,0 +1,140 @@
+{
+ "cache": {
+  "headings": [
+   {
+    "position": {
+     "start": {"line": 13, "col": 0, "offset": 171},
+     "end": {"line": 13, "col": 37, "offset": 208}
+    },
+    "heading": "Internal - Support Process Redesign",
+    "level": 1
+   },
+   {
+    "position": {
+     "start": {"line": 18, "col": 0, "offset": 369},
+     "end": {"line": 18, "col": 12, "offset": 381}
+    },
+    "heading": "Objective",
+    "level": 2
+   },
+   {
+    "position": {
+     "start": {"line": 22, "col": 0, "offset": 437},
+     "end": {"line": 22, "col": 16, "offset": 453}
+    },
+    "heading": "Current state",
+    "level": 2
+   },
+   {
+    "position": {
+     "start": {"line": 26, "col": 0, "offset": 507},
+     "end": {"line": 26, "col": 8, "offset": 515}
+    },
+    "heading": "Tasks",
+    "level": 2
+   }
+  ],
+  "sections": [
+   {
+    "type": "yaml",
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 11, "col": 3, "offset": 169}
+    }
+   },
+   {
+    "type": "heading",
+    "position": {
+     "start": {"line": 13, "col": 0, "offset": 171},
+     "end": {"line": 13, "col": 37, "offset": 208}
+    }
+   },
+   {
+    "type": "paragraph",
+    "position": {
+     "start": {"line": 15, "col": 0, "offset": 210},
+     "end": {"line": 16, "col": 75, "offset": 367}
+    }
+   },
+   {
+    "type": "heading",
+    "position": {
+     "start": {"line": 18, "col": 0, "offset": 369},
+     "end": {"line": 18, "col": 12, "offset": 381}
+    }
+   },
+   {
+    "type": "paragraph",
+    "position": {
+     "start": {"line": 20, "col": 0, "offset": 383},
+     "end": {"line": 20, "col": 52, "offset": 435}
+    }
+   },
+   {
+    "type": "heading",
+    "position": {
+     "start": {"line": 22, "col": 0, "offset": 437},
+     "end": {"line": 22, "col": 16, "offset": 453}
+    }
+   },
+   {
+    "type": "paragraph",
+    "position": {
+     "start": {"line": 24, "col": 0, "offset": 455},
+     "end": {"line": 24, "col": 50, "offset": 505}
+    }
+   },
+   {
+    "type": "heading",
+    "position": {
+     "start": {"line": 26, "col": 0, "offset": 507},
+     "end": {"line": 26, "col": 8, "offset": 515}
+    }
+   },
+   {
+    "type": "list",
+    "position": {
+     "start": {"line": 28, "col": 0, "offset": 517},
+     "end": {"line": 29, "col": 44, "offset": 603}
+    }
+   }
+  ],
+  "listItems": [
+   {
+    "position": {
+     "start": {"line": 28, "col": 0, "offset": 517},
+     "end": {"line": 28, "col": 41, "offset": 558}
+    },
+    "parent": -28,
+    "task": "x"
+   },
+   {
+    "position": {
+     "start": {"line": 29, "col": 0, "offset": 559},
+     "end": {"line": 29, "col": 44, "offset": 603}
+    },
+    "parent": -28,
+    "task": "x"
+   }
+  ],
+  "v": 2,
+  "frontmatter": {
+   "kind": "stream",
+   "status": "done",
+   "priority": "P3",
+   "customers": [],
+   "started": "2024-08-01",
+   "target": "2024-10-31",
+   "tags": ["process"],
+   "created": "2024-08-01 09:00",
+   "updated": "2024-11-04 10:00"
+  },
+  "frontmatterPosition": {
+   "start": {"line": 0, "col": 0, "offset": 0},
+   "end": {"line": 11, "col": 3, "offset": 169}
+  },
+  "frontmatterLinks": []
+ },
+ "resolvedLinks": {},
+ "unresolvedLinks": {}
+}

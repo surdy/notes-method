@@ -1,0 +1,13 @@
+<pre class="frontmatter language-yaml" style="display: none;"><code class="language-yaml is-loaded"><span class="token key atrule">kind</span><span class="token punctuation">:</span> meeting
+<span class="token key atrule">audience</span><span class="token punctuation">:</span> internal
+<span class="token key atrule">date</span><span class="token punctuation">:</span> not<span class="token punctuation">-</span>a<span class="token punctuation">-</span>date
+<span class="token key atrule">customers</span><span class="token punctuation">:</span>
+  <span class="token punctuation">-</span> <span class="token string">"[[Acme Corp]]"</span></code><button class="copy-code-button"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="svg-icon lucide-copy"><rect x="8" y="8" width="14" height="14" rx="2" ry="2"></rect><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"></path></svg></button></pre>
+<h1 data-heading="Malformed Date Field" dir="auto">Malformed Date Field</h1>
+<p dir="auto">Regression fixture: the Work Notes routing rules file meetings by
+<code>{{ field.date | year }}/{{ field.date | month }}</code>. The <code>year</code>/<code>month</code> filters
+used to slice the raw string blindly, so a non-ISO <code>date</code> produced a nonsense
+destination (<code>Meetings/not-/-d/…</code>) — and a <code>date:</code> holding a YAML list produced
+an empty path segment (<code>Meetings/nest//…</code>). Routing must now decline instead.</p>
+<p dir="auto">Parsing, indexing, and embedding this note must still degrade gracefully rather
+than fail the batch (ADR 0009).</p>

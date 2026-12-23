@@ -1,0 +1,53 @@
+{
+ "cache": {
+  "headings": [
+   {
+    "position": {
+     "start": {"line": 5, "col": 0, "offset": 40},
+     "end": {"line": 5, "col": 21, "offset": 61}
+    },
+    "heading": "Unclosed Code Fence",
+    "level": 1
+   }
+  ],
+  "sections": [
+   {
+    "type": "yaml",
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 3, "col": 3, "offset": 38}
+    }
+   },
+   {
+    "type": "heading",
+    "position": {
+     "start": {"line": 5, "col": 0, "offset": 40},
+     "end": {"line": 5, "col": 21, "offset": 61}
+    }
+   },
+   {
+    "type": "paragraph",
+    "position": {
+     "start": {"line": 7, "col": 0, "offset": 63},
+     "end": {"line": 7, "col": 27, "offset": 90}
+    }
+   },
+   {
+    "type": "code",
+    "position": {
+     "start": {"line": 9, "col": 0, "offset": 92},
+     "end": {"line": 16, "col": 0, "offset": 261}
+    }
+   }
+  ],
+  "v": 2,
+  "frontmatter": {"type": "note", "created": "2025-01-15"},
+  "frontmatterPosition": {
+   "start": {"line": 0, "col": 0, "offset": 0},
+   "end": {"line": 3, "col": 3, "offset": 38}
+  },
+  "frontmatterLinks": []
+ },
+ "resolvedLinks": {},
+ "unresolvedLinks": {}
+}

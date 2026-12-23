@@ -1,0 +1,60 @@
+{
+ "cache": {
+  "headings": [
+   {
+    "position": {
+     "start": {"line": 8, "col": 0, "offset": 90},
+     "end": {"line": 8, "col": 22, "offset": 112}
+    },
+    "heading": "Malformed Date Field",
+    "level": 1
+   }
+  ],
+  "sections": [
+   {
+    "type": "yaml",
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 6, "col": 3, "offset": 88}
+    }
+   },
+   {
+    "type": "heading",
+    "position": {
+     "start": {"line": 8, "col": 0, "offset": 90},
+     "end": {"line": 8, "col": 22, "offset": 112}
+    }
+   },
+   {
+    "type": "paragraph",
+    "position": {
+     "start": {"line": 10, "col": 0, "offset": 114},
+     "end": {"line": 14, "col": 77, "offset": 494}
+    }
+   },
+   {
+    "type": "paragraph",
+    "position": {
+     "start": {"line": 16, "col": 0, "offset": 496},
+     "end": {"line": 17, "col": 31, "offset": 607}
+    }
+   }
+  ],
+  "v": 2,
+  "frontmatter": {
+   "kind": "meeting",
+   "audience": "internal",
+   "date": "not-a-date",
+   "customers": ["[[Acme Corp]]"]
+  },
+  "frontmatterPosition": {
+   "start": {"line": 0, "col": 0, "offset": 0},
+   "end": {"line": 6, "col": 3, "offset": 88}
+  },
+  "frontmatterLinks": [
+   {"key": "customers.0", "link": "Acme Corp", "original": "[[Acme Corp]]", "displayText": "Acme Corp"}
+  ]
+ },
+ "resolvedLinks": {},
+ "unresolvedLinks": {"Acme Corp": 1}
+}

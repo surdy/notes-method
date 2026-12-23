@@ -1,0 +1,136 @@
+{
+ "cache": {
+  "headings": [
+   {
+    "position": {
+     "start": {"line": 10, "col": 0, "offset": 124},
+     "end": {"line": 10, "col": 23, "offset": 147}
+    },
+    "heading": "Globex — Account Info",
+    "level": 1
+   },
+   {
+    "position": {
+     "start": {"line": 12, "col": 0, "offset": 149},
+     "end": {"line": 12, "col": 15, "offset": 164}
+    },
+    "heading": "Account Team",
+    "level": 2
+   },
+   {
+    "position": {
+     "start": {"line": 19, "col": 0, "offset": 240},
+     "end": {"line": 19, "col": 19, "offset": 259}
+    },
+    "heading": "Contract Details",
+    "level": 2
+   },
+   {
+    "position": {
+     "start": {"line": 26, "col": 0, "offset": 350},
+     "end": {"line": 26, "col": 18, "offset": 368}
+    },
+    "heading": "Technical Stack",
+    "level": 2
+   }
+  ],
+  "sections": [
+   {
+    "type": "yaml",
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 8, "col": 3, "offset": 122}
+    }
+   },
+   {
+    "type": "heading",
+    "position": {
+     "start": {"line": 10, "col": 0, "offset": 124},
+     "end": {"line": 10, "col": 23, "offset": 147}
+    }
+   },
+   {
+    "type": "heading",
+    "position": {
+     "start": {"line": 12, "col": 0, "offset": 149},
+     "end": {"line": 12, "col": 15, "offset": 164}
+    }
+   },
+   {
+    "type": "table",
+    "position": {
+     "start": {"line": 14, "col": 0, "offset": 166},
+     "end": {"line": 17, "col": 18, "offset": 238}
+    }
+   },
+   {
+    "type": "heading",
+    "position": {
+     "start": {"line": 19, "col": 0, "offset": 240},
+     "end": {"line": 19, "col": 19, "offset": 259}
+    }
+   },
+   {
+    "type": "paragraph",
+    "position": {
+     "start": {"line": 21, "col": 0, "offset": 261},
+     "end": {"line": 24, "col": 15, "offset": 348}
+    }
+   },
+   {
+    "type": "heading",
+    "position": {
+     "start": {"line": 26, "col": 0, "offset": 350},
+     "end": {"line": 26, "col": 18, "offset": 368}
+    }
+   },
+   {
+    "type": "list",
+    "position": {
+     "start": {"line": 28, "col": 0, "offset": 370},
+     "end": {"line": 30, "col": 34, "offset": 444}
+    }
+   }
+  ],
+  "listItems": [
+   {
+    "position": {
+     "start": {"line": 28, "col": 0, "offset": 370},
+     "end": {"line": 28, "col": 12, "offset": 382}
+    },
+    "parent": -28
+   },
+   {
+    "position": {
+     "start": {"line": 29, "col": 0, "offset": 383},
+     "end": {"line": 29, "col": 26, "offset": 409}
+    },
+    "parent": -28
+   },
+   {
+    "position": {
+     "start": {"line": 30, "col": 0, "offset": 410},
+     "end": {"line": 30, "col": 34, "offset": 444}
+    },
+    "parent": -28
+   }
+  ],
+  "v": 2,
+  "frontmatter": {
+   "kind": "account",
+   "customers": ["[[Globex]]"],
+   "tags": ["commercial"],
+   "created": "2024-09-01 10:00",
+   "updated": "2025-01-05 14:00"
+  },
+  "frontmatterPosition": {
+   "start": {"line": 0, "col": 0, "offset": 0},
+   "end": {"line": 8, "col": 3, "offset": 122}
+  },
+  "frontmatterLinks": [
+   {"key": "customers.0", "link": "Globex", "original": "[[Globex]]", "displayText": "Globex"}
+  ]
+ },
+ "resolvedLinks": {"Customers/Globex/Globex.md": 1},
+ "unresolvedLinks": {}
+}

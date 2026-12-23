@@ -1,0 +1,218 @@
+{
+ "cache": {
+  "links": [
+   {
+    "position": {
+     "start": {"line": 22, "col": 2, "offset": 319},
+     "end": {"line": 22, "col": 21, "offset": 338}
+    },
+    "link": "John Smith",
+    "original": "[[John Smith|John]]",
+    "displayText": "John"
+   },
+   {
+    "position": {
+     "start": {"line": 23, "col": 2, "offset": 364},
+     "end": {"line": 23, "col": 19, "offset": 381}
+    },
+    "link": "Jane Doe",
+    "original": "[[Jane Doe|Jane]]",
+    "displayText": "Jane"
+   },
+   {
+    "position": {
+     "start": {"line": 27, "col": 66, "offset": 471},
+     "end": {"line": 27, "col": 95, "offset": 500}
+    },
+    "link": "Widget API#^pricing-block",
+    "original": "[[Widget API#^pricing-block]]",
+    "displayText": "Widget API > ^pricing-block"
+   }
+  ],
+  "headings": [
+   {
+    "position": {
+     "start": {"line": 18, "col": 0, "offset": 269},
+     "end": {"line": 18, "col": 32, "offset": 301}
+    },
+    "heading": "Customer Check-in — 2025-01-14",
+    "level": 1
+   },
+   {
+    "position": {
+     "start": {"line": 20, "col": 0, "offset": 303},
+     "end": {"line": 20, "col": 12, "offset": 315}
+    },
+    "heading": "Attendees",
+    "level": 2
+   },
+   {
+    "position": {
+     "start": {"line": 25, "col": 0, "offset": 395},
+     "end": {"line": 25, "col": 8, "offset": 403}
+    },
+    "heading": "Notes",
+    "level": 2
+   },
+   {
+    "position": {
+     "start": {"line": 34, "col": 0, "offset": 666},
+     "end": {"line": 34, "col": 12, "offset": 678}
+    },
+    "heading": "Decisions",
+    "level": 2
+   },
+   {
+    "position": {
+     "start": {"line": 38, "col": 0, "offset": 737},
+     "end": {"line": 38, "col": 8, "offset": 745}
+    },
+    "heading": "Tasks",
+    "level": 2
+   }
+  ],
+  "sections": [
+   {
+    "type": "yaml",
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 16, "col": 3, "offset": 267}
+    }
+   },
+   {
+    "type": "heading",
+    "position": {
+     "start": {"line": 18, "col": 0, "offset": 269},
+     "end": {"line": 18, "col": 32, "offset": 301}
+    }
+   },
+   {
+    "type": "heading",
+    "position": {
+     "start": {"line": 20, "col": 0, "offset": 303},
+     "end": {"line": 20, "col": 12, "offset": 315}
+    }
+   },
+   {
+    "type": "list",
+    "position": {
+     "start": {"line": 22, "col": 0, "offset": 317},
+     "end": {"line": 23, "col": 31, "offset": 393}
+    }
+   },
+   {
+    "type": "heading",
+    "position": {
+     "start": {"line": 25, "col": 0, "offset": 395},
+     "end": {"line": 25, "col": 8, "offset": 403}
+    }
+   },
+   {
+    "type": "paragraph",
+    "position": {
+     "start": {"line": 27, "col": 0, "offset": 405},
+     "end": {"line": 27, "col": 96, "offset": 501}
+    }
+   },
+   {
+    "type": "callout",
+    "position": {
+     "start": {"line": 29, "col": 0, "offset": 503},
+     "end": {"line": 32, "col": 38, "offset": 664}
+    }
+   },
+   {
+    "type": "heading",
+    "position": {
+     "start": {"line": 34, "col": 0, "offset": 666},
+     "end": {"line": 34, "col": 12, "offset": 678}
+    }
+   },
+   {
+    "type": "paragraph",
+    "position": {
+     "start": {"line": 36, "col": 0, "offset": 680},
+     "end": {"line": 36, "col": 55, "offset": 735}
+    }
+   },
+   {
+    "type": "heading",
+    "position": {
+     "start": {"line": 38, "col": 0, "offset": 737},
+     "end": {"line": 38, "col": 8, "offset": 745}
+    }
+   },
+   {
+    "type": "list",
+    "position": {
+     "start": {"line": 40, "col": 0, "offset": 747},
+     "end": {"line": 41, "col": 68, "offset": 873}
+    }
+   },
+   {
+    "type": "paragraph",
+    "position": {
+     "start": {"line": 43, "col": 0, "offset": 875},
+     "end": {"line": 44, "col": 18, "offset": 916}
+    }
+   }
+  ],
+  "listItems": [
+   {
+    "position": {
+     "start": {"line": 22, "col": 0, "offset": 317},
+     "end": {"line": 22, "col": 44, "offset": 361}
+    },
+    "parent": -22
+   },
+   {
+    "position": {
+     "start": {"line": 23, "col": 0, "offset": 362},
+     "end": {"line": 23, "col": 31, "offset": 393}
+    },
+    "parent": -22
+   },
+   {
+    "position": {
+     "start": {"line": 40, "col": 0, "offset": 747},
+     "end": {"line": 40, "col": 57, "offset": 804}
+    },
+    "parent": -40,
+    "task": " "
+   },
+   {
+    "position": {
+     "start": {"line": 41, "col": 0, "offset": 805},
+     "end": {"line": 41, "col": 68, "offset": 873}
+    },
+    "parent": -40,
+    "task": "w"
+   }
+  ],
+  "v": 2,
+  "frontmatter": {
+   "kind": "meeting",
+   "audience": "external",
+   "meeting_type": "status",
+   "date": "2025-01-14",
+   "customers": ["[[Acme Corp]]"],
+   "streams": ["[[Migration to v2]]"],
+   "attendees": ["[[John Smith]]", "[[Jane Doe]]"],
+   "tags": ["migration"],
+   "created": "2025-01-14 14:00",
+   "updated": "2025-01-14 15:30"
+  },
+  "frontmatterPosition": {
+   "start": {"line": 0, "col": 0, "offset": 0},
+   "end": {"line": 16, "col": 3, "offset": 267}
+  },
+  "frontmatterLinks": [
+   {"key": "customers.0", "link": "Acme Corp", "original": "[[Acme Corp]]", "displayText": "Acme Corp"},
+   {"key": "streams.0", "link": "Migration to v2", "original": "[[Migration to v2]]", "displayText": "Migration to v2"},
+   {"key": "attendees.0", "link": "John Smith", "original": "[[John Smith]]", "displayText": "John Smith"},
+   {"key": "attendees.1", "link": "Jane Doe", "original": "[[Jane Doe]]", "displayText": "Jane Doe"}
+  ]
+ },
+ "resolvedLinks": {"Customers/Acme Corp/Acme Corp.md": 1, "Streams/Migration to v2.md": 1, "People/John Smith.md": 2, "People/Jane Doe.md": 2, "Customers/Acme Corp/Widget API.md": 1},
+ "unresolvedLinks": {}
+}

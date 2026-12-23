@@ -1,0 +1,187 @@
+{
+ "cache": {
+  "links": [
+   {
+    "position": {
+     "start": {"line": 29, "col": 13, "offset": 569},
+     "end": {"line": 29, "col": 32, "offset": 588}
+    },
+    "link": "Migration to v2",
+    "original": "[[Migration to v2]]",
+    "displayText": "Migration to v2"
+   },
+   {
+    "position": {
+     "start": {"line": 29, "col": 58, "offset": 614},
+     "end": {"line": 29, "col": 78, "offset": 634}
+    },
+    "link": "Platform Rollout",
+    "original": "[[Platform Rollout]]",
+    "displayText": "Platform Rollout"
+   },
+   {
+    "position": {
+     "start": {"line": 34, "col": 44, "offset": 775},
+     "end": {"line": 34, "col": 63, "offset": 794}
+    },
+    "link": "Migration to v2",
+    "original": "[[Migration to v2]]",
+    "displayText": "Migration to v2"
+   },
+   {
+    "position": {
+     "start": {"line": 38, "col": 54, "offset": 861},
+     "end": {"line": 38, "col": 68, "offset": 875}
+    },
+    "link": "Sarah Chen",
+    "original": "[[Sarah Chen]]",
+    "displayText": "Sarah Chen"
+   }
+  ],
+  "headings": [
+   {
+    "position": {
+     "start": {"line": 22, "col": 0, "offset": 355},
+     "end": {"line": 22, "col": 46, "offset": 401}
+    },
+    "heading": "Cross-customer Migration Review — 2025-01-16",
+    "level": 1
+   },
+   {
+    "position": {
+     "start": {"line": 27, "col": 0, "offset": 546},
+     "end": {"line": 27, "col": 8, "offset": 554}
+    },
+    "heading": "Notes",
+    "level": 2
+   },
+   {
+    "position": {
+     "start": {"line": 32, "col": 0, "offset": 717},
+     "end": {"line": 32, "col": 12, "offset": 729}
+    },
+    "heading": "Decisions",
+    "level": 2
+   },
+   {
+    "position": {
+     "start": {"line": 36, "col": 0, "offset": 797},
+     "end": {"line": 36, "col": 8, "offset": 805}
+    },
+    "heading": "Tasks",
+    "level": 2
+   }
+  ],
+  "sections": [
+   {
+    "type": "yaml",
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 20, "col": 3, "offset": 353}
+    }
+   },
+   {
+    "type": "heading",
+    "position": {
+     "start": {"line": 22, "col": 0, "offset": 355},
+     "end": {"line": 22, "col": 46, "offset": 401}
+    }
+   },
+   {
+    "type": "paragraph",
+    "position": {
+     "start": {"line": 24, "col": 0, "offset": 403},
+     "end": {"line": 25, "col": 62, "offset": 544}
+    }
+   },
+   {
+    "type": "heading",
+    "position": {
+     "start": {"line": 27, "col": 0, "offset": 546},
+     "end": {"line": 27, "col": 8, "offset": 554}
+    }
+   },
+   {
+    "type": "paragraph",
+    "position": {
+     "start": {"line": 29, "col": 0, "offset": 556},
+     "end": {"line": 30, "col": 80, "offset": 715}
+    }
+   },
+   {
+    "type": "heading",
+    "position": {
+     "start": {"line": 32, "col": 0, "offset": 717},
+     "end": {"line": 32, "col": 12, "offset": 729}
+    }
+   },
+   {
+    "type": "paragraph",
+    "position": {
+     "start": {"line": 34, "col": 0, "offset": 731},
+     "end": {"line": 34, "col": 64, "offset": 795}
+    }
+   },
+   {
+    "type": "heading",
+    "position": {
+     "start": {"line": 36, "col": 0, "offset": 797},
+     "end": {"line": 36, "col": 8, "offset": 805}
+    }
+   },
+   {
+    "type": "list",
+    "position": {
+     "start": {"line": 38, "col": 0, "offset": 807},
+     "end": {"line": 39, "col": 71, "offset": 967}
+    }
+   }
+  ],
+  "listItems": [
+   {
+    "position": {
+     "start": {"line": 38, "col": 0, "offset": 807},
+     "end": {"line": 38, "col": 88, "offset": 895}
+    },
+    "parent": -38,
+    "task": " "
+   },
+   {
+    "position": {
+     "start": {"line": 39, "col": 0, "offset": 896},
+     "end": {"line": 39, "col": 71, "offset": 967}
+    },
+    "parent": -38,
+    "task": " "
+   }
+  ],
+  "v": 2,
+  "frontmatter": {
+   "kind": "meeting",
+   "audience": "internal",
+   "meeting_type": "retrospective",
+   "date": "2025-01-16",
+   "customers": ["[[Acme Corp]]", "[[Globex]]"],
+   "streams": ["[[Migration to v2]]", "[[Platform Rollout]]"],
+   "attendees": ["[[Sarah Chen]]", "[[Dana Kim]]", "[[Mike Alvarez]]"],
+   "tags": ["migration", "rollout"],
+   "created": "2025-01-16 15:00",
+   "updated": "2025-01-16 16:00"
+  },
+  "frontmatterPosition": {
+   "start": {"line": 0, "col": 0, "offset": 0},
+   "end": {"line": 20, "col": 3, "offset": 353}
+  },
+  "frontmatterLinks": [
+   {"key": "customers.0", "link": "Acme Corp", "original": "[[Acme Corp]]", "displayText": "Acme Corp"},
+   {"key": "customers.1", "link": "Globex", "original": "[[Globex]]", "displayText": "Globex"},
+   {"key": "streams.0", "link": "Migration to v2", "original": "[[Migration to v2]]", "displayText": "Migration to v2"},
+   {"key": "streams.1", "link": "Platform Rollout", "original": "[[Platform Rollout]]", "displayText": "Platform Rollout"},
+   {"key": "attendees.0", "link": "Sarah Chen", "original": "[[Sarah Chen]]", "displayText": "Sarah Chen"},
+   {"key": "attendees.1", "link": "Dana Kim", "original": "[[Dana Kim]]", "displayText": "Dana Kim"},
+   {"key": "attendees.2", "link": "Mike Alvarez", "original": "[[Mike Alvarez]]", "displayText": "Mike Alvarez"}
+  ]
+ },
+ "resolvedLinks": {"Customers/Acme Corp/Acme Corp.md": 1, "Customers/Globex/Globex.md": 1, "Streams/Migration to v2.md": 3, "Streams/Platform Rollout.md": 2},
+ "unresolvedLinks": {"Sarah Chen": 2, "Dana Kim": 1, "Mike Alvarez": 1}
+}

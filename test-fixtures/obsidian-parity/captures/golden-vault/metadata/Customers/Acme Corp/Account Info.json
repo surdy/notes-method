@@ -1,0 +1,143 @@
+{
+ "cache": {
+  "headings": [
+   {
+    "position": {
+     "start": {"line": 10, "col": 0, "offset": 127},
+     "end": {"line": 10, "col": 26, "offset": 153}
+    },
+    "heading": "Acme Corp — Account Info",
+    "level": 1
+   },
+   {
+    "position": {
+     "start": {"line": 12, "col": 0, "offset": 155},
+     "end": {"line": 12, "col": 15, "offset": 170}
+    },
+    "heading": "Account Team",
+    "level": 2
+   },
+   {
+    "position": {
+     "start": {"line": 20, "col": 0, "offset": 269},
+     "end": {"line": 20, "col": 19, "offset": 288}
+    },
+    "heading": "Contract Details",
+    "level": 2
+   },
+   {
+    "position": {
+     "start": {"line": 27, "col": 0, "offset": 383},
+     "end": {"line": 27, "col": 18, "offset": 401}
+    },
+    "heading": "Technical Stack",
+    "level": 2
+   }
+  ],
+  "sections": [
+   {
+    "type": "yaml",
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 8, "col": 3, "offset": 125}
+    }
+   },
+   {
+    "type": "heading",
+    "position": {
+     "start": {"line": 10, "col": 0, "offset": 127},
+     "end": {"line": 10, "col": 26, "offset": 153}
+    }
+   },
+   {
+    "type": "heading",
+    "position": {
+     "start": {"line": 12, "col": 0, "offset": 155},
+     "end": {"line": 12, "col": 15, "offset": 170}
+    }
+   },
+   {
+    "type": "table",
+    "position": {
+     "start": {"line": 14, "col": 0, "offset": 172},
+     "end": {"line": 18, "col": 21, "offset": 267}
+    }
+   },
+   {
+    "type": "heading",
+    "position": {
+     "start": {"line": 20, "col": 0, "offset": 269},
+     "end": {"line": 20, "col": 19, "offset": 288}
+    }
+   },
+   {
+    "type": "paragraph",
+    "position": {
+     "start": {"line": 22, "col": 0, "offset": 290},
+     "end": {"line": 25, "col": 19, "offset": 381}
+    }
+   },
+   {
+    "type": "heading",
+    "position": {
+     "start": {"line": 27, "col": 0, "offset": 383},
+     "end": {"line": 27, "col": 18, "offset": 401}
+    }
+   },
+   {
+    "type": "list",
+    "position": {
+     "start": {"line": 29, "col": 0, "offset": 403},
+     "end": {"line": 31, "col": 22, "offset": 463}
+    }
+   },
+   {
+    "type": "callout",
+    "position": {
+     "start": {"line": 33, "col": 0, "offset": 465},
+     "end": {"line": 35, "col": 40, "offset": 557}
+    }
+   }
+  ],
+  "listItems": [
+   {
+    "position": {
+     "start": {"line": 29, "col": 0, "offset": 403},
+     "end": {"line": 29, "col": 12, "offset": 415}
+    },
+    "parent": -29
+   },
+   {
+    "position": {
+     "start": {"line": 30, "col": 0, "offset": 416},
+     "end": {"line": 30, "col": 24, "offset": 440}
+    },
+    "parent": -29
+   },
+   {
+    "position": {
+     "start": {"line": 31, "col": 0, "offset": 441},
+     "end": {"line": 31, "col": 22, "offset": 463}
+    },
+    "parent": -29
+   }
+  ],
+  "v": 2,
+  "frontmatter": {
+   "kind": "account",
+   "customers": ["[[Acme Corp]]"],
+   "tags": ["commercial"],
+   "created": "2024-06-01 10:00",
+   "updated": "2025-01-10 09:00"
+  },
+  "frontmatterPosition": {
+   "start": {"line": 0, "col": 0, "offset": 0},
+   "end": {"line": 8, "col": 3, "offset": 125}
+  },
+  "frontmatterLinks": [
+   {"key": "customers.0", "link": "Acme Corp", "original": "[[Acme Corp]]", "displayText": "Acme Corp"}
+  ]
+ },
+ "resolvedLinks": {"Customers/Acme Corp/Acme Corp.md": 1},
+ "unresolvedLinks": {}
+}
