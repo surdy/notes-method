@@ -1,0 +1,10 @@
+{
+  "version": "1.16.2",
+  "installer": {
+    "url": "https://github.com/obsidianmd/obsidian-releases/releases/download/v1.16.2/obsidian-1.16.2.tar.gz",
+    "sha256": "22c9fb2747ce7c960e030087cc3d6fc2a1e4402a09fdb82ec131485a348527bd"
+  },
+  "unpacked": {
+    "sha256": "ceebe172c5abaebd9cabc1540a875e73599ecbb7617117804e3a32b64c3bd539"
+  }
+}

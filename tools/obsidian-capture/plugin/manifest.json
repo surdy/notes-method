@@ -1,0 +1,9 @@
+{
+  "id": "notesmith-capture",
+  "name": "Notesmith Capture",
+  "version": "0.1.0",
+  "minAppVersion": "1.16.2",
+  "description": "Renders the requested documents and saves the raw DOM. Installed by tools/obsidian-capture.",
+  "author": "Notesmith",
+  "isDesktopOnly": true
+}

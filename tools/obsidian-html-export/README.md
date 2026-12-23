@@ -4,6 +4,10 @@ Minimal Obsidian plugin that renders each OFM formatting fixture through
 Obsidian's `MarkdownRenderer.render()` and writes the normalized HTML output
 to `golden-html/` in the vault root.
 
+For repeatable captures on Linux without opening Obsidian, use
+[`../obsidian-capture`](../obsidian-capture/README.md) instead. Its output is not
+normalized, so it does not match `golden-html/` byte for byte.
+
 ## Purpose
 
 Generates ground-truth HTML snapshots for comparing Notesmith's rendering
