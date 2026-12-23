@@ -331,7 +331,7 @@ class CaptureTest(unittest.TestCase):
         self.wait_for_container()
         live, = self.cache.glob("run-*")
         self.assertNotEqual(live, stale)
-        (self.cache / "run-unpack-interrupted").mkdir()
+        (self.cache / "run-unpack-abcd_123").mkdir()
 
         self.out = self.tmp / "second"
         self.assertEqual(self.run_main()[0], 0)
@@ -339,6 +339,27 @@ class CaptureTest(unittest.TestCase):
         removed = [c[-1] for c in self.podman_calls() if c[0] == "rm"]
         self.assertIn(f"notesmith-capture-{stale.name[4:]}", removed)
         self.assertNotIn(f"notesmith-capture-{live.name[4:]}", removed)
+
+    def test_other_files_in_the_cache_folder_are_left_alone(self):
+        (self.cache / "run-my-experiments").mkdir()
+        (self.cache / "run-my-experiments/data.txt").write_text("mine")
+        (self.cache / "run-notes.txt").write_text("mine")
+        code, stderr = self.run_main()
+        self.assertEqual(code, 0, stderr)
+        self.assertEqual((self.cache / "run-my-experiments/data.txt").read_text(), "mine")
+        self.assertEqual((self.cache / "run-notes.txt").read_text(), "mine")
+        self.assertNotIn("my-experiments", self.podman_log.read_text())
+
+    def test_timeout_below_one_second_is_a_usage_error(self):
+        for value in ("0", "-1"):
+            with self.subTest(value), self.assertRaises(SystemExit) as raised:
+                self.run_main("--timeout", value)
+            self.assertEqual(raised.exception.code, 2)
+
+    def test_driver_is_the_first_process(self):
+        """It stops Obsidian by stopping every other process, and has to reap them."""
+        self.run_main()
+        self.assertIn("--init=false", next(c for c in self.podman_calls() if c[0] == "run"))
 
     def test_bad_documents_are_refused(self):
         for doc in ("nope.md", "../a.md", "/etc/hostname", ".obsidian/app.json"):

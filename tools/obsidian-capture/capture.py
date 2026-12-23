@@ -15,6 +15,7 @@ import json
 import os
 import pathlib
 import platform
+import re
 import shutil
 import signal
 import stat
@@ -40,6 +41,8 @@ NETWORK = "none"
 # host only steps in when the container does not stop by itself.
 GRACE_SECONDS = 15
 RUN_PREFIX = "run-"
+# Only names this tool makes itself: the cache may be pointed at a shared folder.
+RUN_NAME = re.compile(RUN_PREFIX + r"([0-9a-f]{32}|unpack-[a-z0-9_]{8})")
 # Image and attachment URLs contain the file's modification time.
 FIXED_MTIME = 946684800
 
@@ -86,7 +89,9 @@ def run_directory(cache):
 
 def remove_stale_runs(cache):
     """Clear up after runs that were killed outright. Call with the setup lock held."""
-    for work in cache.glob(f"{RUN_PREFIX}*"):
+    for work in cache.iterdir():
+        if not RUN_NAME.fullmatch(work.name) or work.is_symlink() or not work.is_dir():
+            continue
         with contextlib.ExitStack() as stack:
             try:
                 lock = stack.enter_context((work / "lock").open())
@@ -219,7 +224,7 @@ def prepare_vault(source, target):
 
 def run_container(image, app, work, timeout):
     command = [
-        "podman", "run", "--rm", f"--name={container_name(work)}", "--pull=never",
+        "podman", "run", "--rm", "--init=false", f"--name={container_name(work)}", "--pull=never",
         f"--network={NETWORK}", "--http-proxy=false", "--hostname=capture",
         # podman's seccomp filter allows chroot only with SYS_CHROOT, and Chromium's
         # own sandbox needs chroot. The process is unprivileged either way.
@@ -273,7 +278,7 @@ def capture(args, pins):
     fixtures = args.vault is None
     vault, out = (args.vault or FIXTURE_VAULT).resolve(), args.out.resolve()
     documents = args.documents or default_documents()
-    timeout = args.timeout or 60 + 5 * len(documents)
+    timeout = 60 + 5 * len(documents) if args.timeout is None else args.timeout
     if platform.machine() != "x86_64":
         raise CaptureError(f"the pinned Obsidian build is x86_64, this machine is {platform.machine()}")
     if out.exists() and (not out.is_dir() or any(out.iterdir())):
@@ -316,15 +321,17 @@ def capture(args, pins):
 def main(argv=None, pins=None):
     parser = argparse.ArgumentParser(description="Render Markdown files with a pinned, headless Obsidian.")
     parser.add_argument("--out", type=pathlib.Path, required=True, help="new or empty directory for the capture")
-    parser.add_argument("--vault", type=pathlib.Path, 
+    parser.add_argument("--vault", type=pathlib.Path,
                         help="folder to capture from; it is copied, never opened (default: the formatting fixtures)")
-    parser.add_argument("--timeout", type=int, 
+    parser.add_argument("--timeout", type=int,
                         help="seconds allowed for the capture itself (default: 60, plus 5 per document)")
     parser.add_argument("documents", nargs="*", metavar="DOCUMENT",
                         help="paths inside the vault (default without --vault: the 20 formatting fixtures)")
     args = parser.parse_args(argv)
     if args.vault and not args.documents:
         parser.error("--vault needs at least one DOCUMENT")
+    if args.timeout is not None and args.timeout < 1:
+        parser.error("--timeout must be at least 1")
     for number in (signal.SIGTERM, signal.SIGHUP):
         signal.signal(number, lambda received, _: sys.exit(128 + received))
     try:
