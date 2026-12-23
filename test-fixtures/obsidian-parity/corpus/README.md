@@ -56,9 +56,9 @@ formatting under its old name, and is the same in both vaults. The other notes a
 images: the addresses in the notes lead to `example.com`.
 
 All text in the repository was compared with the English pages and the `Sandbox` of obsidian-help, as
-of its commit `1264c89a48d3`, in runs of eight words. The only sentence found is in an example of
-`golden-vault/General/Callout Feature Showcase.md`: its question "Can callouts be nested?" and the
-answer are nearly those of the page "Callouts".
+of its commit `1264c89a48d3`, in runs of eight words. What is left in common is the address of that
+repository, above, and a well-known example of a Mermaid diagram in
+`tools/obsidian-capture/test_e2e.py`.
 
 ## Limits
 
@@ -68,7 +68,8 @@ answer are nearly those of the page "Callouts".
 - `large-inputs` stays far below what makes Obsidian give up. Every launch reads the whole vault,
   so one note that takes Obsidian seconds would slow down the capture of all the others.
 - The captures of `commonmark`, `gfm` and the held-back cases were made with the capture tool as of
-  `c271dab`, those of `handwritten`, `obsidian-sandbox` and `obsidian-export-vault` as of `a5e0a61`. Both save the same, but `tool_sha256` in
+  `c271dab`, those of `handwritten`, `golden-vault`, `obsidian-sandbox` and
+  `obsidian-export-vault` as of `a5e0a61`. Both save the same, but `tool_sha256` in
   `capture.json` differs.
 - Obsidian does not run the search of a `query` block in a capture, so its page only has the source.
 - How features work together, links between notes and embeds are not covered yet

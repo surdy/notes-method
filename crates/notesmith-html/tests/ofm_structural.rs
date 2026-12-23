@@ -193,7 +193,7 @@ fn unsupported_callout_type_defaults_to_note_style() {
 #[test]
 fn nested_callouts_render_at_multiple_levels() {
     let html = render_to_html(
-        "> [!question] Can callouts be nested?\n> > [!todo] Yes, they can.\n> > > [!example] Multiple layers.",
+        "> [!question] Outer box\n> > [!todo] Middle box\n> > > [!example] Inner box",
     );
 
     assert!(html.contains(r#"class="callout callout-question""#));
