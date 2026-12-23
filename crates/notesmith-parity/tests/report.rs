@@ -645,6 +645,29 @@ fn a_capture_without_hashes_is_out_of_date() {
 }
 
 #[test]
+fn shared_notes_of_the_corpus_are_no_cases() {
+    let repository = Repository::new(&["tags/a", "shared/target"]);
+    repository.capture(
+        "metadata/shared/target.json",
+        r#"{"cache": {"onlyHere": [1]}}"#,
+    );
+    let mut vaults = repository.load();
+    let features = |results: &Results| -> BTreeSet<_> {
+        let ids = results.cases.iter().map(|case| case.id.clone());
+        ids.filter(|id| id.contains("shared/") || id.contains("onlyHere"))
+            .collect()
+    };
+    assert!(
+        !features(&run(&vaults, |_| None)).is_empty(),
+        "elsewhere it is a folder"
+    );
+    vaults[0].by_feature = true;
+    let results = run(&vaults, |_| None);
+    assert_eq!(features(&results), BTreeSet::new());
+    assert!(!results.cases.is_empty());
+}
+
+#[test]
 fn scores_the_corpus_by_feature_and_can_be_limited_to_one() {
     let mut vaults = Repository::new(&["tables/a", "tags/a", "tags/b"]).load();
     let results = run(&vaults, |_| None);

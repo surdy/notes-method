@@ -1,0 +1,8 @@
+- [ ] depth 1
+	- [x] depth 2
+		- [ ] depth 3
+			- [x] depth 4
+				- [ ] depth 5
+					- [x] depth 6
+						- [ ] depth 7
+							- [x] depth 8

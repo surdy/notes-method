@@ -1,0 +1,30 @@
+{
+ "cache": {
+  "sections": [
+   {
+    "type": "callout",
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 1, "col": 21, "offset": 33}
+    }
+   },
+   {
+    "type": "callout",
+    "position": {
+     "start": {"line": 3, "col": 0, "offset": 35},
+     "end": {"line": 4, "col": 20, "offset": 66}
+    }
+   },
+   {
+    "type": "callout",
+    "position": {
+     "start": {"line": 6, "col": 0, "offset": 68},
+     "end": {"line": 7, "col": 18, "offset": 95}
+    }
+   }
+  ],
+  "v": 2
+ },
+ "resolvedLinks": {},
+ "unresolvedLinks": {}
+}

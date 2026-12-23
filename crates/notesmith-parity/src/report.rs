@@ -2,7 +2,7 @@
 
 use crate::candidates::{Candidate, Renderer};
 use crate::compare::{self, Difference};
-use crate::corpus::{Document, PAGES, Page, Vault};
+use crate::corpus::{self, Document, PAGES, Page, Vault};
 use crate::html::{self, Tree};
 use crate::json::Json;
 use crate::known;
@@ -84,8 +84,7 @@ pub fn run(vaults: &[Vault], candidate: &dyn Candidate) -> Results {
     let metadata: Vec<Vec<_>> = vaults
         .iter()
         .map(|vault| {
-            let documents = vault.documents.iter();
-            documents
+            scored(vault)
                 .map(|document| obsidian_metadata(document, &mut results.obsidian_rules))
                 .collect()
         })
@@ -99,7 +98,7 @@ pub fn run(vaults: &[Vault], candidate: &dyn Candidate) -> Results {
         .collect();
     for (vault, metadata) in vaults.iter().zip(metadata) {
         let renderer = contain(|| Ok(candidate.open(vault)));
-        for (document, obsidian) in vault.documents.iter().zip(metadata) {
+        for (document, obsidian) in scored(vault).zip(metadata) {
             for (index, (kind, _)) in PAGES.iter().enumerate() {
                 let outcome = compare_page(&renderer, document, index, &mut results)
                     .unwrap_or_else(Outcome::Fail);
@@ -120,6 +119,12 @@ pub fn run(vaults: &[Vault], candidate: &dyn Candidate) -> Results {
         }
     }
     results
+}
+
+/// The candidate can link to shared notes, but they are there for others and are no cases.
+fn scored(vault: &Vault) -> impl Iterator<Item = &Document> {
+    let documents = vault.documents.iter();
+    documents.filter(|document| vault.feature(document) != Some(corpus::SHARED))
 }
 
 impl Results {

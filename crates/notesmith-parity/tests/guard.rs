@@ -479,3 +479,15 @@ fn every_candidate_and_every_crate_it_is_built_from_is_the_parser() {
         "a candidate lives in a file with its name, and every file is one"
     );
 }
+
+#[test]
+fn folders_with_many_files_are_one_line() {
+    let capture = "test-fixtures/obsidian-parity/captures/gfm";
+    let mut paths = vec![format!("{capture}/capture.json"), "Cargo.lock".into()];
+    paths.extend((0..5).map(|n| format!("{capture}/html/strict-on/a/{n}.html")));
+    paths.extend((0..5).map(|n| format!("tools/obsidian-parity/{n}")));
+    let mut lines = vec!["Cargo.lock".to_string()];
+    lines.push(format!("{capture}/ (6 files)"));
+    lines.extend((0..5).map(|n| format!("tools/obsidian-parity/{n}")));
+    assert_eq!(guard::by_folder(&paths), lines);
+}

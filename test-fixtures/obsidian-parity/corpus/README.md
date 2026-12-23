@@ -15,7 +15,12 @@ is no other metadata, and none of it is in the note, where Obsidian would see it
   but those change with every version.
 - In `handwritten`, the case starts with its kind: `minimal`, `boundary`, `malformed` or
   `unicode`. Every feature has all four.
-- `shared` is not a feature. It holds notes for others to link to.
+- `shared` is not a feature. It holds notes for others to link to, which are captured but are no
+  cases.
+
+Two names promise more than the note shows. They stay, because an id never changes:
+`frontmatter/malformed-json` has JSON as its frontmatter, which is valid YAML, and Obsidian reads
+it. `tags/malformed-lone-hash` is an empty heading to Obsidian.
 
 ```
 cargo run -p notesmith-parity -- report --only callouts
@@ -57,33 +62,41 @@ vault and the captures, which are made from the same text.
   when these captures were made.
 - `large-inputs` stays far below what makes Obsidian give up. Every launch reads the whole vault,
   so one note that takes Obsidian seconds would slow down the capture of all the others.
-- The captures of the three sets were made with the capture tool as of `c271dab`. Later versions
-  save the same, but `tool_sha256` in `capture.json` differs.
+- The captures of `commonmark`, `gfm` and the held-back cases were made with the capture tool as of
+  `c271dab`, those of `handwritten` as of `a5e0a61`. Both save the same, but `tool_sha256` in
+  `capture.json` differs.
+- Obsidian does not run the search of a `query` block in a capture, so its page only has the source.
 - How features work together, links between notes and embeds are not covered yet
   ([#314](https://github.com/surdy/notes-method/issues/314)).
 
 ## Adding cases
 
-Put a note into the folder of its feature, or make a new folder. Then:
+**One or a few**: put a note into the folder of its feature, or make a new folder. Then:
 
 ```
 tools/obsidian-parity/refresh.sh test-fixtures/obsidian-parity/corpus/handwritten
 cargo run -p notesmith-parity -- accept
 ```
 
+These are all visible, and take no part in any choice of what is held back. That is right for a
+gap that somebody noticed and for a bug, because whoever works on the parser knows of it anyway.
+If `corpus.py check` says `not OK` afterwards, take another name for the new case.
+
 Notes are compared as bytes, and `.gitattributes` keeps git from changing line endings. Keep
 each vault to a few hundred notes, because Obsidian reads all of it at every launch.
 
-**To hold back a part of many new cases**, write them to a folder outside the repository, as
+**Many at once**, or a new set: hold back a part. Write them to a folder outside the repository, as
 `<set>/<feature>/<case>.md`, and run
 
 ```
 tools/obsidian-parity/corpus.py split FOLDER      # moves them, and says only how many
 tools/obsidian-parity/corpus.py capture           # the ones that are held back
+tools/obsidian-parity/corpus.py check             # OK, or not OK
 ```
 
-and commit `../held-back.sha256`, which both of them renew. The second is also needed after an
-update of Obsidian or of the capture tool.
+and commit `../held-back.sha256`, which the first two renew. `capture` is also needed after an
+update of Obsidian or of the capture tool. A feature with fewer than five new cases in the folder
+stays visible as a whole, so collect them for one `split` rather than running it for each.
 
 A new set also needs a line in `../vaults.txt`. For a new version of a specification, change its
 address and hash in `corpus.py`, and run `corpus.py specs FOLDER` before `split`. Cases that are
@@ -99,9 +112,12 @@ About a fifth of the three sets, chosen before anything was captured:
 | `gfm` | 31 | 10 |
 | `handwritten` | 523 | 133 |
 
+Since then, 35 cases were added to `handwritten` without a split.
+
 The held-back cases are in `$XDG_DATA_HOME/notesmith-parity-held-back`, usually
-`~/.local/share/notesmith-parity-held-back`, or wherever `NOTESMITH_PARITY_HELD_BACK` says. **There
-is no other copy. Back it up**, because the handwritten ones cannot be made again.
+`~/.local/share/notesmith-parity-held-back`, or wherever `NOTESMITH_PARITY_HELD_BACK` says. Beside
+it is at most the version before the last change. **Back it up**, because the handwritten ones cannot
+be made again.
 
 ```
 cargo run -p notesmith-parity -- held-back
@@ -111,9 +127,23 @@ prints the score, and nothing else about them. It fails if the folder is missing
 in it is not as it was when `../held-back.sha256` was written.
 
 **The rule.** `corpus.py split` sorts the new cases of each feature in each set by the HMAC-SHA256
-of their id. It holds back the first fifth, rounded, and at least one. It leaves the last case of
-each kind, and the only case of a feature. The key is random, was made once before anything was
-captured, and is in the folder. With it the choice can be made again from the same cases.
+of their id. If there are at least five, it holds back the first fifth, rounded, but never the last
+case of a kind. The first split, of the cases in the table, did so from two on. The key is random,
+was made once before anything was captured, and is in the folder. So is `batches.json`, with the
+cases of each split. `corpus.py check` makes the choice again from both and compares.
+
+**Recovery.** `split` and `capture` never change the folder in place. They make the next version
+beside it, as `….new`, then renew `../held-back.sha256`, then swap, and keep the old version as
+`….previous`. The score and `check` use whichever of the three the hash is of. That is why both also
+work on another branch, one version behind.
+
+- *Interrupted*: run the same command again. It finishes the swap, or starts over. For `split`,
+  first write the same notes to the folder again if they are gone.
+- *"newer than this checkout"*: the hash here is that of `….previous`. Update the branch.
+- *"have changed since they were sealed"*: none of the three fits. If `git log` has the right
+  `held-back.sha256` and it was lost here, restore it. Else put your backup in place of the folder.
+  Do not write a new hash for a folder that you cannot explain, and do not look into it to find out.
+- Hidden files, such as those a file manager leaves, do not count.
 
 **What this is good for.** If the score here rises and the one there does not, the parser has been
 fitted to the cases it was shown. Nothing in the repository names what is held back, and no

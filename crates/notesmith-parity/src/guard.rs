@@ -69,6 +69,25 @@ impl Touched {
     }
 }
 
+/// The files, but folders with many of them as one line, so that a new capture is not thousands.
+pub fn by_folder(paths: &[String]) -> Vec<String> {
+    const DEPTH: usize = 4; // as in test-fixtures/obsidian-parity/captures/gfm/
+    const FEW: usize = 5;
+    let mut folders = BTreeMap::<String, Vec<&String>>::new();
+    for path in paths {
+        let parts: Vec<_> = path.split_inclusive('/').collect();
+        let folder = parts[..(parts.len() - 1).min(DEPTH)].concat();
+        folders.entry(folder).or_default().push(path);
+    }
+    let lines = |(folder, paths): (String, Vec<&String>)| {
+        if folder.is_empty() || paths.len() <= FEW {
+            return paths.into_iter().cloned().collect();
+        }
+        vec![format!("{folder} ({} files)", paths.len())]
+    };
+    folders.into_iter().flat_map(lines).collect()
+}
+
 /// What changed from where `head` left `base`, up to `head`.
 pub fn touched(repository: &Path, base: &str, head: &str) -> anyhow::Result<Touched> {
     // A name that starts with `-` would be an option.
