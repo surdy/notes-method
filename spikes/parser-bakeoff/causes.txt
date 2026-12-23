@@ -1,0 +1,175 @@
+# Why the visible notes of the specifications fail, sorted by hand. `causes` counts them.
+
+emphasis
+  commonmark/code-spans/a8bc9034e0
+  commonmark/emphasis-and-strong-emphasis/0083a3ed26
+  commonmark/emphasis-and-strong-emphasis/00dda6d076
+  commonmark/emphasis-and-strong-emphasis/02fb3c63eb
+  commonmark/emphasis-and-strong-emphasis/069a38fe66
+  commonmark/emphasis-and-strong-emphasis/076b20c47a
+  commonmark/emphasis-and-strong-emphasis/086818ff6f
+  commonmark/emphasis-and-strong-emphasis/0901eac63b
+  commonmark/emphasis-and-strong-emphasis/09907cc663
+  commonmark/emphasis-and-strong-emphasis/144ce1f0cf
+  commonmark/emphasis-and-strong-emphasis/285753ce20
+  commonmark/emphasis-and-strong-emphasis/31904a09cb
+  commonmark/emphasis-and-strong-emphasis/3615e54d49
+  commonmark/emphasis-and-strong-emphasis/3687b9afc1
+  commonmark/emphasis-and-strong-emphasis/3d001d5430
+  commonmark/emphasis-and-strong-emphasis/4907869e19
+  commonmark/emphasis-and-strong-emphasis/4d3561ae01
+  commonmark/emphasis-and-strong-emphasis/4d90ddd144
+  commonmark/emphasis-and-strong-emphasis/4ed74a3cb0
+  commonmark/emphasis-and-strong-emphasis/54e999d378
+  commonmark/emphasis-and-strong-emphasis/5944e1c264
+  commonmark/emphasis-and-strong-emphasis/59ba83d3a1
+  commonmark/emphasis-and-strong-emphasis/5c00990de2
+  commonmark/emphasis-and-strong-emphasis/5d452719df
+  commonmark/emphasis-and-strong-emphasis/5e0f8e2325
+  commonmark/emphasis-and-strong-emphasis/62be71b5bb
+  commonmark/emphasis-and-strong-emphasis/69fecc3e72
+  commonmark/emphasis-and-strong-emphasis/6c70068db3
+  commonmark/emphasis-and-strong-emphasis/6e6f41b214
+  commonmark/emphasis-and-strong-emphasis/732f7d9b90
+  commonmark/emphasis-and-strong-emphasis/7de419143a
+  commonmark/emphasis-and-strong-emphasis/7ea60c74c2
+  commonmark/emphasis-and-strong-emphasis/85a2fb3e0b
+  commonmark/emphasis-and-strong-emphasis/88af0d83da
+  commonmark/emphasis-and-strong-emphasis/8ad6c528c8
+  commonmark/emphasis-and-strong-emphasis/8c3cbca219
+  commonmark/emphasis-and-strong-emphasis/a0cb0356dc
+  commonmark/emphasis-and-strong-emphasis/a19c9c4e4c
+  commonmark/emphasis-and-strong-emphasis/a1ec81f030
+  commonmark/emphasis-and-strong-emphasis/a4aba729d8
+  commonmark/emphasis-and-strong-emphasis/a55f8bf1e0
+  commonmark/emphasis-and-strong-emphasis/ad031c8023
+  commonmark/emphasis-and-strong-emphasis/ae961160c3
+  commonmark/emphasis-and-strong-emphasis/b2c5956ae9
+  commonmark/emphasis-and-strong-emphasis/b698e567f1
+  commonmark/emphasis-and-strong-emphasis/b7f8cea0ef
+  commonmark/emphasis-and-strong-emphasis/c07dfa8121
+  commonmark/emphasis-and-strong-emphasis/c329781d3e
+  commonmark/emphasis-and-strong-emphasis/c39e0cc8c0
+  commonmark/emphasis-and-strong-emphasis/c864ee6fe5
+  commonmark/emphasis-and-strong-emphasis/ca0222d2dd
+  commonmark/emphasis-and-strong-emphasis/d35c33587c
+  commonmark/emphasis-and-strong-emphasis/da6c9ff9c5
+  commonmark/emphasis-and-strong-emphasis/dc4a75953c
+  commonmark/emphasis-and-strong-emphasis/e326435d81
+  commonmark/emphasis-and-strong-emphasis/e4880d2677
+  commonmark/emphasis-and-strong-emphasis/ecb5eb14d4
+  commonmark/emphasis-and-strong-emphasis/f6d1c4008d
+  commonmark/emphasis-and-strong-emphasis/f88cfd56bf
+  commonmark/emphasis-and-strong-emphasis/f94b7b199f
+  commonmark/emphasis-and-strong-emphasis/ff4cb15682
+  commonmark/emphasis-and-strong-emphasis/ff6d6d684f
+  commonmark/links/34ef05ad77
+  commonmark/links/b3a943d854
+  commonmark/links/b909170902
+  gfm/emphasis-and-strong-emphasis/2d86d86a4f
+
+addresses without markers
+  commonmark/autolinks/28ae0ab2a9
+  commonmark/autolinks/5dcee6924c
+  commonmark/autolinks/65cdccbca9
+  commonmark/autolinks/d3df01f41b
+  gfm/autolinks/01dab0a675
+  gfm/autolinks/390d488e07
+  gfm/autolinks/58176c111a
+  gfm/autolinks/62e2bdb89a
+  gfm/autolinks/6d344e868d
+  gfm/autolinks/a62d6ecb80
+  gfm/autolinks/b765951771
+  gfm/autolinks/b81d3e3f61
+  gfm/autolinks/dc8a1f6892
+  gfm/autolinks/e34d32a3a5
+  gfm/autolinks/ec92721ca2
+
+links before what is inside
+  commonmark/links/232fd1d8ef
+  commonmark/links/287cca2c62
+  commonmark/links/28d681b42e
+  commonmark/links/30292b6e74
+  commonmark/links/539768c526
+  commonmark/links/58567e9cd6
+  commonmark/links/7420a83fd4
+  commonmark/links/950cb57459
+  commonmark/links/9610a61cdc
+  gfm/links/432df76886
+  gfm/links/dc5379276d
+
+lists
+  commonmark/list-items/0693847956
+  commonmark/list-items/ef45346ff7
+  commonmark/lists/38abe2e7b4
+  commonmark/lists/3aa9f86216
+  commonmark/lists/821463cb7b
+  commonmark/lists/880e9f978e
+  commonmark/lists/d4e8a956eb
+
+definitions
+  commonmark/link-reference-definitions/19f9880256
+  commonmark/link-reference-definitions/35be8a2631
+  commonmark/link-reference-definitions/4ad5f7b9a7
+  commonmark/link-reference-definitions/534a57c2ad
+  commonmark/link-reference-definitions/af2f9f8e36
+  commonmark/link-reference-definitions/b0deed711e
+
+link labels and addresses
+  commonmark/links/518b64ce9f
+  commonmark/links/54ed134ae0
+  commonmark/links/a411cc890b
+  commonmark/links/b09b1501c0
+  commonmark/links/bf2070e4cb
+  commonmark/links/c5b7dfcc1e
+
+setext headings
+  commonmark/setext-headings/7dfa12b39b
+  commonmark/setext-headings/9680949c8f
+  commonmark/setext-headings/a904ea1f04
+  commonmark/setext-headings/f1b5a49fc6
+  commonmark/setext-headings/ffbb95968b
+
+fenced code
+  commonmark/block-quotes/60d3e60eaa
+  commonmark/fenced-code-blocks/0eff7ac7a3
+  commonmark/fenced-code-blocks/3777bf9054
+  commonmark/fenced-code-blocks/788fc9a01c
+
+entities
+  commonmark/entity-and-numeric-character-references/c72d2fa2ca
+  commonmark/entity-and-numeric-character-references/c7b2cecd14
+  commonmark/entity-and-numeric-character-references/e745966d02
+  gfm/entity-and-numeric-character-references/613f7dd57f
+
+tabs
+  commonmark/tabs/41c1bdf36e
+  commonmark/tabs/462d56f7e6
+  commonmark/tabs/5eea125561
+  commonmark/tabs/f3c1a71f47
+
+tables
+  gfm/tables/7cacf21059
+  gfm/tables/b61197ee35
+  gfm/tables/b9fd1ce17f
+  gfm/tables/d9f084a5a0
+
+HTML
+  commonmark/html-blocks/4768a7e1e1
+  commonmark/raw-html/ac8da9c499
+  commonmark/raw-html/eec99f6108
+
+schemes in <...>
+  commonmark/autolinks/4267cdbee3
+  commonmark/autolinks/69eb323da8
+
+wikilinks
+  commonmark/images/c531faa3b8
+  commonmark/links/cf8cf30588
+
+frontmatter
+  commonmark/setext-headings/2a2eddaaa2
+  commonmark/setext-headings/d487269d2d
+
+code spans
+  commonmark/code-spans/cd4c3284ad
