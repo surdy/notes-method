@@ -257,15 +257,22 @@ def prepare_vault(source, target):
 
 def plan(documents):
     """Every launch of Obsidian that the capture needs. `output` is where the plugin saves what it sees."""
+    # Metadata covers the whole vault at once. It should not depend on the settings, so
+    # the two captures of it also show whether that is true.
+    turns = [("metadata", settings, number, None)
+             for settings, number in zip(SETTINGS.values(), SEEDS, strict=True)]
+    turns += [(f"html/{name}", settings, number, document)
+              for document in documents for name, settings in SETTINGS.items() for number in SEEDS]
     return [
-        {"document": document, "capture": f"html/{setting}", "settings": SETTINGS[setting],
-         "round": number, "seed": seed, "output": f"{number}/html/{setting}/{page_name(document)}"}
-        for document in documents for setting in SETTINGS for number, seed in SEEDS.items()
+        {"capture": name, "document": document, "settings": settings, "round": number, "seed": SEEDS[number],
+         "output": f"{number}/{file_name(name, document) if document else name}"}
+        for name, settings, number, document in turns
     ]
 
 
-def page_name(document):
-    return pathlib.PurePosixPath(document).with_suffix(".html").as_posix()
+def file_name(capture_name, document):
+    suffix = ".json" if capture_name == "metadata" else ".html"
+    return f"{capture_name}/{pathlib.PurePosixPath(document).with_suffix(suffix)}"
 
 
 def prepare_worker(worker, corpus, job):
@@ -340,6 +347,28 @@ def read_results(workers, turns_by_worker, version):
     return runtime, results
 
 
+def one_per_document(results, documents):
+    """Split each capture of metadata, which holds the whole vault, into one result per document."""
+    for result in results:
+        if result["capture"] != "metadata":
+            yield result
+            continue
+        for document in documents:
+            single = {**result, "document": document, "output": f"{result['round']}/{file_name('metadata', document)}"}
+            single["file"] = result["file"].parent / file_name("metadata", document)
+            if document in result["errors"]:
+                single["error"] = result["errors"][document]
+            elif not single["file"].is_file():
+                raise CaptureError(f"{document}: no metadata was captured")
+            yield single
+
+
+def check_setting(result):
+    strict = result["settings"]["strictLineBreaks"]
+    if result["strict_line_breaks"] is not strict:
+        raise CaptureError(f"{result['output']}: Obsidian did not apply strictLineBreaks={json.dumps(strict)}")
+
+
 def check_page(result, allow_empty):
     document, page = result["document"], result["file"]
     # Only the plugin can say that a render finished and really came out empty.
@@ -347,9 +376,6 @@ def check_page(result, allow_empty):
         raise CaptureError(f"{document}: no output was captured")
     if result["empty"] and not allow_empty:
         raise CaptureError(f"{document}: rendered to nothing")
-    strict = result["settings"]["strictLineBreaks"]
-    if result["strict_line_breaks"] is not strict:
-        raise CaptureError(f"{document}: Obsidian did not apply strictLineBreaks={json.dumps(strict)}")
 
 
 def comparable(page, vault_id):
@@ -367,19 +393,23 @@ def reason_to_reject(pair):
     for result in pair:
         if "error" in result:
             return result["error"]
-    first, second = (comparable(result["file"].read_bytes(), result.get("vault_id")) for result in pair)
+    first, second = (result["file"].read_bytes() for result in pair)
+    if pair[0]["capture"] != "metadata":
+        first, second = comparable(first, pair[0]["vault_id"]), comparable(second, pair[1]["vault_id"])
     if first == second:
         return None
     at = next((i for i, (a, b) in enumerate(zip(first, second)) if a != b), min(len(first), len(second)))
     return f"unstable: two captures differ from byte {at} on"
 
 
-def judge(results, allow_empty):
+def judge(results, documents, allow_empty):
     """Split the results into {document: {capture: result to publish}} and a list of rejected pairs."""
     pairs = {}
-    for result in results:
+    for result in one_per_document(results, documents):
         if "error" not in result:
-            check_page(result, allow_empty)
+            check_setting(result)
+            if result["capture"] != "metadata":
+                check_page(result, allow_empty)
         pairs.setdefault((result["document"], result["capture"]), []).append(result)
     accepted, rejected = {}, []
     for (document, name), pair in sorted(pairs.items()):
@@ -410,7 +440,7 @@ def publish(files, out, record):
 
 
 def files_to_publish(accepted, rejected):
-    files = {f"{name}/{page_name(document)}": result["file"]
+    files = {file_name(name, document): result["file"]
              for document, captures in accepted.items() for name, result in captures.items()}
     # Both versions, so that the difference can be looked at.
     files |= {f"rejected/{result['output']}": result["file"]
@@ -419,6 +449,8 @@ def files_to_publish(accepted, rejected):
 
 
 def describe(result):
+    if result["capture"] == "metadata":
+        return {}
     record = {"empty": result["empty"]}
     if f"app://{result['vault_id']}/".encode() in result["file"].read_bytes():
         record["vault_id"] = result["vault_id"]
@@ -458,7 +490,7 @@ def capture(args, pins):
         run_containers(image, app, work, workers, timeout)
         seconds = time.monotonic() - started
         runtime, results = read_results(workers, turns_by_worker, pins["version"])
-        accepted, rejected = judge(results, allow_empty=not fixtures)
+        accepted, rejected = judge(results, documents, allow_empty=not fixtures)
         if not accepted:
             raise CaptureError("every document was rejected:\n" + "\n".join(map(explain, rejected)))
         # Nothing here may differ between two runs of the same input, name this machine,
@@ -472,7 +504,8 @@ def capture(args, pins):
                 **runtime["environment"],
                 "random": "seeded per document",
                 "seeds": SEEDS,
-                "isolation": "new process, profile and settings for each capture of each document",
+                "isolation": "new process, profile and settings for each capture of each document; "
+                             "metadata is captured for the whole vault at once",
                 "file_mtime": FIXED_MTIME,
                 "updates": "disabled",
                 "network": "none",

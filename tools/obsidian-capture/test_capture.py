@@ -133,12 +133,13 @@ class CaptureTest(unittest.TestCase):
         self.assertEqual((self.out / "html/strict-off/Sub/b c.html").read_text(), "<p>Sub/b c.md strict=False")
         self.assertEqual((self.out / "html/strict-on/Sub/b c.html").read_text(), "<p>Sub/b c.md strict=True")
         self.assertEqual(self.files(), ["capture.json", *(f"html/strict-{s}/{d}.html"
-                                                          for s in ("off", "on") for d in ("Sub/b c", "a"))])
+                                                          for s in ("off", "on") for d in ("Sub/b c", "a")),
+                                        "metadata/Sub/b c.json", "metadata/a.json"])
         record = self.record()
         self.assertEqual(record["obsidian"]["app"], VERSION)
         self.assertEqual([d["path"] for d in record["documents"]], ["a.md", "Sub/b c.md"])
         self.assertEqual(record["documents"][1]["captures"],
-                         {"html/strict-off": {"empty": False}, "html/strict-on": {"empty": False}})
+                         {"html/strict-off": {"empty": False}, "html/strict-on": {"empty": False}, "metadata": {}})
         self.assertEqual(record["rejected"], [])
         self.assertNotIn(str(self.tmp), (self.out / "capture.json").read_text())
 
@@ -163,7 +164,7 @@ class CaptureTest(unittest.TestCase):
         self.run_main()
         for document in ("a.md", "Sub/b c.md"):
             asked = sorted((t["settings"]["strictLineBreaks"], t["round"], t["seed"])
-                           for t in self.turns() if t["document"] == document)
+                           for t in self.turns() if t.get("document") == document)
             self.assertEqual(asked, [(strict, number, capture.SEEDS[number])
                                      for strict in (False, True) for number in ("1", "2")])
         self.assertEqual(len(set(capture.SEEDS.values())), 2)
@@ -172,7 +173,8 @@ class CaptureTest(unittest.TestCase):
         code, stderr = self.run_main()
         self.assertEqual(code, 0, stderr)
         captures = {d["path"]: d["captures"] for d in self.record()["documents"]}
-        for name, described in captures["a.md"].items():
+        for name in ("html/strict-off", "html/strict-on"):
+            described = captures["a.md"][name]
             self.assertIn(f"app://{described['vault_id']}/vault/pic.png", (self.out / name / "a.html").read_text())
         self.assertNotIn("vault_id", captures["Sub/b c.md"]["html/strict-off"])
 
@@ -190,6 +192,7 @@ class CaptureTest(unittest.TestCase):
                                  [("a.md", "html/strict-off"), ("a.md", "html/strict-on")])
                 self.assertEqual(self.files(), [
                     "capture.json", "html/strict-off/Sub/b c.html", "html/strict-on/Sub/b c.html",
+                    "metadata/Sub/b c.json",
                     *(f"rejected/{n}/html/strict-{s}/a.html" for n in "12" for s in ("off", "on"))])
 
     def test_a_document_that_fails_even_once_is_rejected(self):
@@ -200,6 +203,29 @@ class CaptureTest(unittest.TestCase):
                 self.assertEqual(code, capture.EXIT_REJECTED)
                 self.assertIn("rejected a.md (html/strict-off): it broke", stderr)
                 self.assertEqual([d["path"] for d in self.record()["documents"]], ["Sub/b c.md"])
+
+    def test_metadata_is_captured_once_with_each_setting(self):
+        self.run_main()
+        turns = sorted((t["round"], t["settings"]["strictLineBreaks"]) for t in self.turns() if t["capture"] == "metadata")
+        self.assertEqual(turns, [("1", False), ("2", True)])
+
+    def test_metadata_that_cannot_be_trusted_rejects_the_document(self):
+        for mode, reason in (("metadata-unstable", "unstable"), ("metadata-error", "odd value")):
+            with self.subTest(mode):
+                self.out = self.tmp / mode
+                code, stderr = self.run_main(FAKE_MODE=mode)
+                self.assertEqual(code, capture.EXIT_REJECTED)
+                self.assertIn(f"rejected a.md (metadata): {reason}", stderr)
+                self.assertEqual([f for f in self.files() if "rejected" not in f], [
+                    "capture.json", "html/strict-off/Sub/b c.html", "html/strict-on/Sub/b c.html",
+                    "metadata/Sub/b c.json"])
+
+    def test_missing_metadata_fails(self):
+        self.assert_failed(self.run_main(FAKE_MODE="metadata-missing"), "a.md: no metadata")
+
+    def test_metadata_covers_only_the_requested_documents(self):
+        self.assertEqual(self.run_main(docs=("a.md",))[0], 0)
+        self.assertEqual([f for f in self.files() if "metadata" in f], ["metadata/a.json"])
 
     def test_a_run_that_rejects_everything_fails(self):
         self.assert_failed(self.run_main(FAKE_MODE="all-error"), "every document was rejected")
@@ -224,8 +250,8 @@ class CaptureTest(unittest.TestCase):
                 self.podman_log.unlink(missing_ok=True)
                 self.out = self.tmp / f"jobs{jobs}"
                 self.assertEqual(self.run_main(f"--jobs={jobs}", docs=["Sub/b c.md"])[0], 0)
-                # A document has 4 launches, so there is never use for more containers.
-                self.assertEqual(sum(c[0] == "run" for c in self.podman_calls()), min(jobs, 4))
+                # There are 4 launches for the document and 2 for metadata, so no use for more containers.
+                self.assertEqual(sum(c[0] == "run" for c in self.podman_calls()), min(jobs, 6))
                 seen.append({name: (self.out / name).read_bytes() for name in self.files()})
         self.assertEqual(seen[0], seen[1])
         self.assertEqual(seen[0], seen[2])
@@ -344,7 +370,7 @@ class CaptureTest(unittest.TestCase):
         self.assert_failed(self.run_main(FAKE_MODE="missing"), "a.md")
 
     def test_document_the_plugin_did_not_report_fails(self):
-        self.assert_failed(self.run_main(FAKE_MODE="unreported"), "a.html")
+        self.assert_failed(self.run_main(FAKE_MODE="unreported"), "no report on")
 
     def test_output_lost_after_a_non_empty_render_fails(self):
         self.assert_failed(self.run_main(FAKE_MODE="lost"), "a.md")

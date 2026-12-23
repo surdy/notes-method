@@ -12,6 +12,7 @@ const QUIET_MS = 300;
 const QUIET_PDF_MS = 1000;
 const SETTLE_TIMEOUT_MS = 20000;
 const INDEX_TIMEOUT_MS = 45000;
+const INDEX_QUIET_MS = 1000;
 
 // Elements that Obsidian has yet to finish. Finished diagrams and embedded searches
 // can keep `node-insert-event`, so it means nothing on other elements.
@@ -27,6 +28,10 @@ function save(name, text) {
 
 module.exports = class CapturePlugin extends obsidian.Plugin {
   onload() {
+    this.indexedAt = performance.now();
+    for (const event of ["changed", "deleted", "resolve", "resolved"]) {
+      this.registerEvent(this.app.metadataCache.on(event, () => (this.indexedAt = performance.now())));
+    }
     this.app.workspace.onLayoutReady(async () => {
       let result;
       try {
@@ -50,22 +55,7 @@ module.exports = class CapturePlugin extends obsidian.Plugin {
     // made, which in normal use is long before any plugin renders something. Make one
     // that shows no note.
     await this.app.workspace.getLeaf(false).setViewState({ type: "markdown", state: { mode: "preview" } });
-    const file = this.app.vault.getFileByPath(turn.document);
-    if (!file) throw new Error("not in the vault");
-
-    fs.writeFileSync("/out/begun", "");
-    let outcome;
-    try {
-      const html = await this.render(file, turn);
-      save(turn.output, html);
-      outcome = {
-        empty: !html.trim(),
-        // Obsidian gives the vault a new id at every start and puts it in image URLs.
-        vault_id: /^app:\/\/([^/]+)\//.exec(this.app.vault.getResourcePath(file))[1],
-      };
-    } catch (error) {
-      outcome = { error: String(error) };
-    }
+    const outcome = turn.capture === "metadata" ? await this.metadata(turn) : await this.page(turn);
     if (!outcome.error) outcome.strict_line_breaks = await this.strictLineBreaks();
     return {
       outcome,
@@ -85,6 +75,46 @@ module.exports = class CapturePlugin extends obsidian.Plugin {
         },
       },
     };
+  }
+
+  async page(turn) {
+    const file = this.app.vault.getFileByPath(turn.document);
+    if (!file) throw new Error("not in the vault");
+    fs.writeFileSync("/out/begun", "");
+    try {
+      const html = await this.render(file, turn);
+      save(turn.output, html);
+      return {
+        empty: !html.trim(),
+        // Obsidian gives the vault a new id at every start and puts it in image URLs.
+        vault_id: /^app:\/\/([^/]+)\//.exec(this.app.vault.getResourcePath(file))[1],
+      };
+    } catch (error) {
+      return { error: String(error) };
+    }
+  }
+
+  // What Obsidian has indexed about each note, exactly as its public API gives it.
+  // Offsets count UTF-16 code units.
+  async metadata(turn) {
+    const { metadataCache, vault } = this.app;
+    // Notes are indexed and their links resolved one by one, and `resolved` fires after
+    // each of them. So done means: every note has an entry, and no event for a while.
+    while (performance.now() - this.indexedAt < INDEX_QUIET_MS) await sleep(POLL_MS);
+    const errors = {};
+    for (const { path: note } of vault.getMarkdownFiles()) {
+      try {
+        const text = serialize({
+          cache: metadataCache.getCache(note),
+          resolvedLinks: metadataCache.resolvedLinks[note],
+          unresolvedLinks: metadataCache.unresolvedLinks[note],
+        });
+        save(path.join(turn.output, note.replace(/\.md$/, ".json")), text + "\n");
+      } catch (error) {
+        errors[note] = String(error);
+      }
+    }
+    return { errors };
   }
 
   // Whether this Obsidian really has the setting. Runs last, so it cannot affect the document.
@@ -177,4 +207,26 @@ function seedRandom(seed) {
     for (let i = 0; i < bytes.length; i++) bytes[i] = next() & 0xff;
     return array;
   };
+}
+
+// JSON with sorted keys. JSON.stringify would turn Infinity and NaN, which YAML can
+// express, into null and drop the sign of -0. Nothing may change without a trace.
+function serialize(value, indent = "\n") {
+  if (value === null || typeof value === "string" || typeof value === "boolean") return JSON.stringify(value);
+  if (Object.is(value, -0)) return "-0";
+  if (typeof value === "number") {
+    return Number.isFinite(value) ? JSON.stringify(value) : JSON.stringify({ $number: String(value) });
+  }
+  const isArray = Array.isArray(value);
+  if (!isArray && Object.prototype.toString.call(value) !== "[object Object]") {
+    throw new Error(`cannot save ${Object.prototype.toString.call(value)} as JSON`);
+  }
+  const deeper = indent + " ";
+  const items = isArray
+    ? Array.from(value, (item) => serialize(item, deeper))
+    : Object.keys(value).sort().map((key) => `${JSON.stringify(key)}: ${serialize(value[key], deeper)}`);
+  const [open, close] = isArray ? "[]" : "{}";
+  // One line for whatever holds only plain values, such as a position.
+  if (!Object.values(value).some((item) => item && typeof item === "object")) return open + items.join(", ") + close;
+  return open + deeper + items.join("," + deeper) + indent + close;
 }

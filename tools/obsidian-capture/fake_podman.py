@@ -32,7 +32,22 @@ out = mounts["/out"]
 version = os.environ["FAKE_VERSION"]
 
 
+def metadata_report(turn):
+    folder = out / turn["output"]
+    for note in vault.rglob("*.md"):
+        path = note.relative_to(vault)
+        if mode == "metadata-missing" and path.name == "a.md":
+            continue
+        (folder / path).parent.mkdir(parents=True, exist_ok=True)
+        text = "{}" + (turn["round"] if mode == "metadata-unstable" and path.name == "a.md" else "")
+        (folder / path).with_suffix(".json").write_text(text)
+    return {"output": turn["output"], "errors": {"a.md": "odd value"} if mode == "metadata-error" else {},
+            "strict_line_breaks": turn["settings"]["strictLineBreaks"]}
+
+
 def turn_report(turn):
+    if turn["capture"] == "metadata":
+        return metadata_report(turn)
     doc, bad = turn["document"], turn["document"] == "a.md"
     strict = turn["settings"]["strictLineBreaks"] and mode != "setting-ignored"
     vault_id, suffix = uuid.uuid4().hex + "00", uuid.uuid4().hex[:16]
@@ -62,7 +77,7 @@ def turn_report(turn):
 
 turns = [turn_report(turn) for turn in job["turns"]]
 (out / "report.json").write_text(json.dumps({
-    "turns": turns[1:] if mode == "unreported" else turns,
+    "turns": turns[:-1] if mode == "unreported" else turns,
     "runtime": {
         "obsidian": {"app": os.environ.get("FAKE_APP", version), "installer": version, "electron": "1", "chrome": "1"},
         "environment": {"viewport": job["viewport"], "render_width": job["render_width"],

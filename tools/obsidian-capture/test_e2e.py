@@ -36,6 +36,8 @@ DOCUMENTS = {
     "late.md": "![[table.base]]\n\n![[page.pdf]]\n",
     "comment.md": "%%\nonly a comment\n%%\n",
     "breaks.md": "one\ntwo\n",
+    "links.md": "---\nhuge: .inf\nnone: .nan\nzero: -0.0\n---\n\U0001f600 [[m1]] [[m1|again]] ![[pic.png]] "
+                "[[no such note]]\n",
     # Ids that are new at each start or random. m1 is captured in the same vault.
     "ids.md": "![[pic.png]]\n\nOne[^1]\n\n[^1]: note\n\n![[footnote]]\n\n"
               "```mermaid\nsankey-beta\nA,B,10\nA,C,5\n```\n",
@@ -86,9 +88,9 @@ class EndToEndTest(unittest.TestCase):
                 raise AssertionError(f"capture failed:\n{stderr}")
 
     @classmethod
-    def start(cls, name, *arguments):
+    def start(cls, name, *arguments, vault=None):
         return subprocess.Popen(
-            [sys.executable, HERE / "capture.py", "--out", cls.tmp / name, "--vault", cls.vault, *arguments],
+            [sys.executable, HERE / "capture.py", "--out", cls.tmp / name, "--vault", vault or cls.vault, *arguments],
             stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
 
     def html(self, run, document, strict="off"):
@@ -130,6 +132,39 @@ class EndToEndTest(unittest.TestCase):
         self.assertIn(f'src="app://{captures["html/strict-off"]["vault_id"]}/vault/pic.png?', page)
         self.assertEqual(len(set(re.findall(r'data-footnote-id="fn-1-([0-9a-f]{16})"', page))), 2)
         self.assertRegex(page, r'id="pele-\w+-1-sankey')
+
+    def metadata(self, run, note):
+        return json.loads((self.tmp / run / "metadata" / note).with_suffix(".json").read_text())
+
+    def test_metadata(self):
+        """Values as Obsidian has them: UTF-16 offsets, and numbers that JSON has no word for."""
+        saved = self.metadata("first", "links.md")
+        self.assertEqual(saved["resolvedLinks"], {"m1.md": 2, "pic.png": 1})
+        self.assertEqual(saved["unresolvedLinks"], {"no such note": 1})
+        cache = saved["cache"]
+        self.assertEqual(cache["frontmatter"]["huge"], {"$number": "Infinity"})
+        self.assertEqual(cache["frontmatter"]["none"], {"$number": "NaN"})
+        self.assertIn('"zero": -0', (self.tmp / "first/metadata/links.json").read_text())
+        source = DOCUMENTS["links.md"]
+        offset = cache["links"][0]["position"]["start"]["offset"]
+        self.assertEqual(offset, len(source[:source.index("[[m1]]")].encode("utf-16-le")) // 2)
+        self.assertNotEqual(offset, source.index("[[m1]]"))
+        self.assertEqual(self.metadata("first", "comment.md")["unresolvedLinks"], {})
+
+    def test_metadata_is_complete_in_a_larger_vault(self):
+        """Obsidian indexes one note after the other, and is not done when the plugin starts."""
+        vault = self.tmp / "many"
+        vault.mkdir()
+        for i in range(1500):
+            (vault / f"n{i}.md").write_text(f"[[z last]] [[gone]] #tag\n{'- item\n' * 40}")
+        (vault / "z last.md").write_text("[[n0]] [[n1499]] [[gone]]\n")
+        run = self.start("many-out", "z last.md", "n1499.md", vault=vault)
+        self.assertEqual(run.wait(timeout=300), 0, run.stderr.read())
+        run.stderr.close()
+        saved = self.metadata("many-out", "z last.md")
+        self.assertEqual(saved["resolvedLinks"], {"n0.md": 1, "n1499.md": 1})
+        self.assertEqual(saved["unresolvedLinks"], {"gone": 1})
+        self.assertEqual(len(self.metadata("many-out", "n1499.md")["cache"]["listItems"]), 40)
 
     def test_output_is_finished(self):
         diagram = self.html("first", "diagram.md")
