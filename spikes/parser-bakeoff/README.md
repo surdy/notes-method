@@ -52,8 +52,10 @@ so that what the candidates miss is their parsing. It was only run. Its source w
 ## Trials
 
 `trials/*.patch` change what a candidate does towards Obsidian. They are experiments, not a base
-to build on. The context lines are from [comrak](https://github.com/kivikakk/comrak)
-(BSD-2-Clause, © Comrak contributors, © John MacFarlane),
-[markdown-rs](https://github.com/wooorm/markdown-rs) (MIT, © Titus Wormer) and
-[pulldown-cmark](https://github.com/pulldown-cmark/pulldown-cmark) (MIT, © Google Inc. and
-contributors).
+to build on. They contain lines of these projects, whose notices are in `trials/licences/`:
+
+| Patch | Project | Licence |
+|---|---|---|
+| `comrak-1.4.0` | [comrak](https://github.com/kivikakk/comrak) | [BSD-2-Clause, and others for parts](trials/licences/comrak-1.4.0.txt) |
+| `markdown-1.0.0` | [markdown-rs](https://github.com/wooorm/markdown-rs) | [MIT](trials/licences/markdown-1.0.0.txt) |
+| `pulldown-cmark-0.13.6` | [pulldown-cmark](https://github.com/pulldown-cmark/pulldown-cmark) | [MIT](trials/licences/pulldown-cmark-0.13.6.txt) |
