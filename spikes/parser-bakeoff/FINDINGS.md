@@ -211,8 +211,7 @@ Ratios, because the machine was shared. The runs agreed on the order of magnitud
 - **A stack overflow ends the process.** It cannot be caught like a panic, so with the prototype a note
   of 20 KB could stop the daemon.
 - **comrak's safety is that of its block parser**, as far as our work goes. The inline half would be
-  replaced. The trial made 11 of the 22
-  patterns quadratic, and text that is closed as well: repeated `*a* ` and `[a](b) `. Nested links, closed
+  replaced. The trial made 11 of the 22 patterns quadratic, and text that is closed as well: repeated `*a* ` and `[a](b) `. Nested links, closed
   again, grew 2.8-fold at the sizes tried, which does not settle it.
 - comrak's generated `scanners.rs` reads each byte in an `unsafe` block, 706 times. The other one is in
   `strings.rs`. The rest of the crate uses 40 of the scanners. As long as they are generated, the crate
@@ -230,8 +229,8 @@ rule is then a few look-ups, for any end of the text that is searched.
 
 It gave the same answers as the literal rule on 22 million questions about random texts, on 84 million
 about every text of up to nine of the five kinds of bytes that matter, and for 20,000 whole texts. 1 MiB
-of any of its patterns takes 35 to 70 ms, 16 times as long as 64 KiB or a little more, where the literal rule
-already needs seconds for 64 KiB.
+of any of its patterns takes 35 to 70 ms, 16 times as long as 64 KiB or a little more, where the literal
+rule needs up to seconds for 64 KiB of the worst of them.
 
 Its limits: white space is ASCII only. Links, highlights, math, code, comments and nested blocks are not
 covered. Brackets that match should yield to one pass with a stack, but nobody tried. The limit on nesting
