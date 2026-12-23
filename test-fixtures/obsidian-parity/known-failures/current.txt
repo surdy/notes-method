@@ -3594,19 +3594,6 @@ handwritten/raw-html/unicode-tag-name.md :: metadata/sections
 handwritten/raw-html/unicode-text.md :: html/strict-off
 handwritten/raw-html/unicode-text.md :: html/strict-on
 handwritten/raw-html/unicode-text.md :: metadata/sections
-handwritten/shared/Two words.md :: html/strict-off
-handwritten/shared/Two words.md :: html/strict-on
-handwritten/shared/Two words.md :: metadata/sections
-handwritten/shared/größe.md :: html/strict-off
-handwritten/shared/größe.md :: html/strict-on
-handwritten/shared/größe.md :: metadata/sections
-handwritten/shared/target.md :: html/strict-off
-handwritten/shared/target.md :: html/strict-on
-handwritten/shared/target.md :: metadata/headings
-handwritten/shared/target.md :: metadata/sections
-handwritten/shared/Übergrößen träger.md :: html/strict-off
-handwritten/shared/Übergrößen träger.md :: html/strict-on
-handwritten/shared/Übergrößen träger.md :: metadata/sections
 handwritten/strikethrough/boundary-around-strong.md :: html/strict-off
 handwritten/strikethrough/boundary-around-strong.md :: html/strict-on
 handwritten/strikethrough/boundary-around-strong.md :: metadata/sections

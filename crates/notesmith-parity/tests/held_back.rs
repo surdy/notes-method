@@ -6,6 +6,7 @@ use common::PAGE;
 use notesmith_parity::{corpus, held_back};
 use std::ffi::OsString;
 use std::fs;
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use tempfile::TempDir;
@@ -116,6 +117,34 @@ fn a_missing_folder_is_not_a_score() {
     assert!(
         text.contains("not at") && text.contains(held_back::VARIABLE),
         "{text}"
+    );
+}
+
+#[test]
+fn the_version_that_the_seal_is_of_is_found_beside_the_folder() {
+    for end in ["new", "previous"] {
+        let set = Set::new();
+        let beside = set.0.path().join(format!("held-back.{end}"));
+        fs::rename(set.folder(), beside).unwrap();
+        assert!(set.score(&set.folder()).0, "the folder is gone, {end}");
+        set.write("key", "other");
+        assert!(set.score(&set.folder()).0, "the folder is another, {end}");
+    }
+}
+
+#[test]
+fn the_hash_is_that_of_corpus_py() {
+    // test_corpus.py has the same files and the same hash.
+    let folder = TempDir::new().unwrap();
+    fs::create_dir_all(folder.path().join("a/.hidden")).unwrap();
+    for path in ["b", "a/\u{fc} \u{1f600}.md", ".DS_Store", "a/.hidden/x"] {
+        fs::write(folder.path().join(path), "x").unwrap();
+    }
+    let executable = fs::Permissions::from_mode(0o755);
+    fs::set_permissions(folder.path().join("b"), executable).unwrap();
+    assert_eq!(
+        corpus::tree_sha256(folder.path()).unwrap(),
+        "ea4fc7978f7bb1af94539cdcc2f46ce84034738bc613172de440f5c97d549338"
     );
 }
 

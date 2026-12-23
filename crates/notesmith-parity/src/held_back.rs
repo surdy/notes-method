@@ -31,22 +31,45 @@ pub fn folder(variable: impl Fn(&str) -> Option<OsString>) -> anyhow::Result<Pat
 /// Fails without a word about what is in the folder.
 pub fn load(repository: &Path, folder: &Path) -> anyhow::Result<Vec<Vault>> {
     let seal = fs::read_to_string(repository.join(SEAL)).with_context(|| SEAL.to_string())?;
+    let mut versions = versions(folder);
+    versions.retain(|folder| folder.is_dir());
     ensure!(
-        folder.is_dir(),
+        !versions.is_empty(),
         "the held-back cases are not at {}; set {VARIABLE} if they are elsewhere",
         folder.display()
     );
-    let hash = corpus::tree_sha256(folder).map_err(|_| unreadable())?;
-    if hash != seal.trim() {
-        bail!("the held-back cases have changed since they were sealed in {SEAL}");
+    let mut sealed = None;
+    for version in versions {
+        let hash = corpus::tree_sha256(&version).map_err(|_| unreadable())?;
+        if hash == seal.trim() {
+            sealed = Some(version);
+            break;
+        }
     }
-    let vaults = vaults(folder).map_err(|_| unreadable())?;
+    let Some(folder) = sealed else {
+        bail!("the held-back cases have changed since they were sealed in {SEAL}");
+    };
+    let vaults = vaults(&folder).map_err(|_| unreadable())?;
     ensure!(!vaults.is_empty(), "there are no held-back cases");
     ensure!(
         vaults.iter().all(|vault| vault.drift.is_empty()),
         "Obsidian has not seen the held-back cases as they are; run tools/obsidian-parity/corpus.py capture"
     );
     Ok(vaults)
+}
+
+/// `corpus.py` makes a new version beside the folder and keeps the one before. The seal of this
+/// checkout can be that of either, after an interruption or on another branch.
+fn versions(folder: &Path) -> Vec<PathBuf> {
+    let beside = |end: &str| {
+        let mut name = folder.file_name()?.to_os_string();
+        name.push(end);
+        Some(folder.with_file_name(name))
+    };
+    let others = [".new", ".previous"].into_iter().filter_map(beside);
+    std::iter::once(folder.to_path_buf())
+        .chain(others)
+        .collect()
 }
 
 fn unreadable() -> anyhow::Error {
@@ -68,10 +91,7 @@ fn vaults(folder: &Path) -> anyhow::Result<Vec<Vault>> {
 }
 
 /// Nothing but numbers.
-pub fn score(vaults: &[Vault], mut results: Results) -> String {
-    // These are in the repository as well.
-    let is_shared = |feature: &Option<String>| feature.as_deref() == Some(corpus::SHARED);
-    results.cases.retain(|case| !is_shared(&case.feature));
+pub fn score(vaults: &[Vault], results: &Results) -> String {
     let score = |start: &str| {
         let cases = results.cases.iter();
         report::passing(cases.filter(|case| case.kind.starts_with(start)))
@@ -83,7 +103,7 @@ pub fn score(vaults: &[Vault], mut results: Results) -> String {
         ("html/strict-off", score("html/strict-off")),
         ("html/strict-on", score("html/strict-on")),
         ("metadata, single fields", score("metadata")),
-        ("metadata, whole notes", report::whole_notes(&results)),
+        ("metadata, whole notes", report::whole_notes(results)),
         ("extra", extra.count().to_string()),
         ("notes without a capture", rejected.to_string()),
     ]

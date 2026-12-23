@@ -2,3 +2,65 @@
 # judges them changed. Only add to the end of this file. A line counts only in the change
 # that adds it. Each paragraph is a comment that says why, and below it the lines that the
 # check printed, `<candidate> <case>`.
+
+# The notes in `shared` are there for others to link to and are no cases (#313). All of these but
+# `metadata/blocks` of one note passed only because neither side has anything there.
+current handwritten/shared/Two words.md :: metadata/blocks
+current handwritten/shared/Two words.md :: metadata/embeds
+current handwritten/shared/Two words.md :: metadata/footnoteRefs
+current handwritten/shared/Two words.md :: metadata/footnotes
+current handwritten/shared/Two words.md :: metadata/frontmatter
+current handwritten/shared/Two words.md :: metadata/frontmatterLinks
+current handwritten/shared/Two words.md :: metadata/frontmatterOrder
+current handwritten/shared/Two words.md :: metadata/frontmatterPosition
+current handwritten/shared/Two words.md :: metadata/headings
+current handwritten/shared/Two words.md :: metadata/links
+current handwritten/shared/Two words.md :: metadata/listItems
+current handwritten/shared/Two words.md :: metadata/referenceLinks
+current handwritten/shared/Two words.md :: metadata/resolvedLinks
+current handwritten/shared/Two words.md :: metadata/tags
+current handwritten/shared/Two words.md :: metadata/unresolvedLinks
+current handwritten/shared/größe.md :: metadata/blocks
+current handwritten/shared/größe.md :: metadata/embeds
+current handwritten/shared/größe.md :: metadata/footnoteRefs
+current handwritten/shared/größe.md :: metadata/footnotes
+current handwritten/shared/größe.md :: metadata/frontmatter
+current handwritten/shared/größe.md :: metadata/frontmatterLinks
+current handwritten/shared/größe.md :: metadata/frontmatterOrder
+current handwritten/shared/größe.md :: metadata/frontmatterPosition
+current handwritten/shared/größe.md :: metadata/headings
+current handwritten/shared/größe.md :: metadata/links
+current handwritten/shared/größe.md :: metadata/listItems
+current handwritten/shared/größe.md :: metadata/referenceLinks
+current handwritten/shared/größe.md :: metadata/resolvedLinks
+current handwritten/shared/größe.md :: metadata/tags
+current handwritten/shared/größe.md :: metadata/unresolvedLinks
+current handwritten/shared/target.md :: metadata/blocks
+current handwritten/shared/target.md :: metadata/embeds
+current handwritten/shared/target.md :: metadata/footnoteRefs
+current handwritten/shared/target.md :: metadata/footnotes
+current handwritten/shared/target.md :: metadata/frontmatter
+current handwritten/shared/target.md :: metadata/frontmatterLinks
+current handwritten/shared/target.md :: metadata/frontmatterOrder
+current handwritten/shared/target.md :: metadata/frontmatterPosition
+current handwritten/shared/target.md :: metadata/links
+current handwritten/shared/target.md :: metadata/listItems
+current handwritten/shared/target.md :: metadata/referenceLinks
+current handwritten/shared/target.md :: metadata/resolvedLinks
+current handwritten/shared/target.md :: metadata/tags
+current handwritten/shared/target.md :: metadata/unresolvedLinks
+current handwritten/shared/Übergrößen träger.md :: metadata/blocks
+current handwritten/shared/Übergrößen träger.md :: metadata/embeds
+current handwritten/shared/Übergrößen träger.md :: metadata/footnoteRefs
+current handwritten/shared/Übergrößen träger.md :: metadata/footnotes
+current handwritten/shared/Übergrößen träger.md :: metadata/frontmatter
+current handwritten/shared/Übergrößen träger.md :: metadata/frontmatterLinks
+current handwritten/shared/Übergrößen träger.md :: metadata/frontmatterOrder
+current handwritten/shared/Übergrößen träger.md :: metadata/frontmatterPosition
+current handwritten/shared/Übergrößen träger.md :: metadata/headings
+current handwritten/shared/Übergrößen träger.md :: metadata/links
+current handwritten/shared/Übergrößen träger.md :: metadata/listItems
+current handwritten/shared/Übergrößen träger.md :: metadata/referenceLinks
+current handwritten/shared/Übergrößen träger.md :: metadata/resolvedLinks
+current handwritten/shared/Übergrößen träger.md :: metadata/tags
+current handwritten/shared/Übergrößen träger.md :: metadata/unresolvedLinks
