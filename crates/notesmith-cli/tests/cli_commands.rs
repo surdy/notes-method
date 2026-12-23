@@ -1,9 +1,5 @@
 use notesmith_config::{GlobalConfig, VaultConfig, VaultRegistration};
-use std::{
-    collections::BTreeMap,
-    fs,
-    process::{Command, Stdio},
-};
+use std::{collections::BTreeMap, fs, process::Stdio};
 use tempfile::TempDir;
 
 mod common;
@@ -25,10 +21,6 @@ fn create_vault(root: &std::path::Path, name: &str) {
     let config_dir = root.join(".notesmith");
     fs::create_dir_all(&config_dir).unwrap();
     config.save_to(&config_dir.join("vault.toml")).unwrap();
-}
-
-fn notesmith_bin() -> String {
-    std::env::var("CARGO_BIN_EXE_notesmith").unwrap()
 }
 
 fn write_global_config(
@@ -67,19 +59,13 @@ async fn top_level_reindex_auto_starts_daemon() {
     fs::write(vault_root.join("Inbox/Note.md"), "# Note\n").unwrap();
 
     let config_home = temp_dir.path().join("config-home");
-    let cache_home = temp_dir.path().join("cache-home");
-    let runtime_dir = temp_dir.path().join("runtime");
 
     // The daemon here is auto-started by `reindex` itself, so there is no child
     // to watch — retry the whole command if its port was taken first.
     let (output, bind) = common::retrying_on_free_port(|bind| {
         write_global_config(&config_home, "work", &vault_root, Some(bind.to_string()));
-        let output = Command::new(notesmith_bin())
+        let output = common::notesmith(temp_dir.path())
             .current_dir(&vault_root)
-            .env("XDG_CONFIG_HOME", &config_home)
-            .env("XDG_CACHE_HOME", &cache_home)
-            .env("HOME", temp_dir.path())
-            .env("XDG_RUNTIME_DIR", &runtime_dir)
             .args(["reindex", "--cache-only"])
             .output()
             .unwrap();
@@ -120,15 +106,10 @@ async fn daemon_start_serves_ping_endpoint() {
     fs::write(vault_root.join("Home.md"), "# Home\n").unwrap();
 
     let config_home = temp_dir.path().join("config-home");
-    let cache_home = temp_dir.path().join("cache-home");
     write_global_config(&config_home, "work", &vault_root, None);
 
     let (mut child, _bind) = common::spawn_daemon_retrying(|bind| {
-        Command::new(notesmith_bin())
-            .env("XDG_CONFIG_HOME", &config_home)
-            .env("XDG_CACHE_HOME", &cache_home)
-            .env("HOME", temp_dir.path())
-            .env("XDG_RUNTIME_DIR", temp_dir.path().join("runtime"))
+        common::notesmith(temp_dir.path())
             .arg("daemon")
             .arg("start")
             .arg("--bind")
@@ -152,7 +133,6 @@ async fn query_sql_uses_http_daemon() {
     fs::write(vault_root.join("Home.md"), "# Home\n").unwrap();
 
     let config_home = temp_dir.path().join("config-home");
-    let cache_home = temp_dir.path().join("cache-home");
     write_global_config(
         &config_home,
         "work",
@@ -162,11 +142,7 @@ async fn query_sql_uses_http_daemon() {
 
     let (mut daemon, _bind) = common::spawn_daemon_retrying(|bind| {
         write_global_config(&config_home, "work", &vault_root, Some(bind.to_string()));
-        Command::new(notesmith_bin())
-            .env("XDG_CONFIG_HOME", &config_home)
-            .env("XDG_CACHE_HOME", &cache_home)
-            .env("HOME", temp_dir.path())
-            .env("XDG_RUNTIME_DIR", temp_dir.path().join("runtime"))
+        common::notesmith(temp_dir.path())
             .arg("daemon")
             .arg("start")
             .stdout(Stdio::piped())
@@ -176,10 +152,8 @@ async fn query_sql_uses_http_daemon() {
     })
     .await;
 
-    let output = Command::new(notesmith_bin())
+    let output = common::notesmith(temp_dir.path())
         .current_dir(&vault_root)
-        .env("XDG_CONFIG_HOME", &config_home)
-        .env("XDG_CACHE_HOME", &cache_home)
         .args([
             "--format",
             "json",
@@ -217,7 +191,6 @@ async fn search_uses_http_daemon() {
     .unwrap();
 
     let config_home = temp_dir.path().join("config-home");
-    let cache_home = temp_dir.path().join("cache-home");
     write_global_config(
         &config_home,
         "work",
@@ -227,11 +200,7 @@ async fn search_uses_http_daemon() {
 
     let (mut daemon, _bind) = common::spawn_daemon_retrying(|bind| {
         write_global_config(&config_home, "work", &vault_root, Some(bind.to_string()));
-        Command::new(notesmith_bin())
-            .env("XDG_CONFIG_HOME", &config_home)
-            .env("XDG_CACHE_HOME", &cache_home)
-            .env("HOME", temp_dir.path())
-            .env("XDG_RUNTIME_DIR", temp_dir.path().join("runtime"))
+        common::notesmith(temp_dir.path())
             .arg("daemon")
             .arg("start")
             .stdout(Stdio::piped())
@@ -241,10 +210,8 @@ async fn search_uses_http_daemon() {
     })
     .await;
 
-    let output = Command::new(notesmith_bin())
+    let output = common::notesmith(temp_dir.path())
         .current_dir(&vault_root)
-        .env("XDG_CONFIG_HOME", &config_home)
-        .env("XDG_CACHE_HOME", &cache_home)
         .args(["search", "searchonlyneedle"])
         .output()
         .unwrap();
@@ -283,7 +250,6 @@ async fn search_targets_remote_daemon_via_url_override() {
     let dead_local_bind = common::free_port();
 
     let config_home = temp_dir.path().join("config-home");
-    let cache_home = temp_dir.path().join("cache-home");
     write_global_config(
         &config_home,
         "work",
@@ -292,11 +258,7 @@ async fn search_targets_remote_daemon_via_url_override() {
     );
 
     let (mut daemon, remote_bind) = common::spawn_daemon_retrying(|bind| {
-        Command::new(notesmith_bin())
-            .env("XDG_CONFIG_HOME", &config_home)
-            .env("XDG_CACHE_HOME", &cache_home)
-            .env("HOME", temp_dir.path())
-            .env("XDG_RUNTIME_DIR", temp_dir.path().join("runtime"))
+        common::notesmith(temp_dir.path())
             .arg("daemon")
             .arg("start")
             .arg("--bind")
@@ -311,19 +273,15 @@ async fn search_targets_remote_daemon_via_url_override() {
     let remote_url = format!("http://{remote_bind}");
 
     // 1. `--url` flag targets the remote daemon.
-    let via_flag = Command::new(notesmith_bin())
+    let via_flag = common::notesmith(temp_dir.path())
         .current_dir(&vault_root)
-        .env("XDG_CONFIG_HOME", &config_home)
-        .env("XDG_CACHE_HOME", &cache_home)
         .args(["--url", &remote_url, "search", "remoteonlyneedle"])
         .output()
         .unwrap();
 
     // 2. `NOTESMITH_URL` env var targets the remote daemon.
-    let via_env = Command::new(notesmith_bin())
+    let via_env = common::notesmith(temp_dir.path())
         .current_dir(&vault_root)
-        .env("XDG_CONFIG_HOME", &config_home)
-        .env("XDG_CACHE_HOME", &cache_home)
         .env("NOTESMITH_URL", &remote_url)
         .args(["search", "remoteonlyneedle"])
         .output()

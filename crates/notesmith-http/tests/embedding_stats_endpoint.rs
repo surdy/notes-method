@@ -9,7 +9,9 @@
 use std::fs;
 
 use notesmith_embed::HashEmbedder;
-use notesmith_http::{AppState, create_vault_state, embed_scheduler, serve_with_listener};
+use notesmith_http::{
+    AppState, StorageDirs, create_vault_state, embed_scheduler, serve_with_listener,
+};
 use tempfile::TempDir;
 
 fn vault_with_note(root: &std::path::Path, name: &str, body: &str) {
@@ -50,19 +52,21 @@ async fn embedding_stats_reports_vectors_and_empty_index() {
     let empty_root = temp.path().join("empty");
     vault_with_note(&empty_root, "empty", "# Empty\n\nnot embedded");
 
+    let dirs = StorageDirs::under(temp.path());
     let state = AppState {
         vaults: [
             (
                 "embedded".to_string(),
-                create_vault_state("embedded", &embedded_root).unwrap(),
+                create_vault_state("embedded", &embedded_root, &dirs).unwrap(),
             ),
             (
                 "empty".to_string(),
-                create_vault_state("empty", &empty_root).unwrap(),
+                create_vault_state("empty", &empty_root, &dirs).unwrap(),
             ),
         ]
         .into_iter()
         .collect(),
+        dirs: dirs.clone(),
         ..Default::default()
     };
 

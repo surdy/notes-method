@@ -86,17 +86,17 @@ pub async fn list_jobs(
     State(state): State<SharedAppState>,
     Path(vault_name): Path<String>,
 ) -> Response {
-    let jobs = {
+    let (jobs, dirs) = {
         let app = state.read().await;
         let Some(vault) = app.vaults.get(&vault_name) else {
             return not_found(format!("vault not found: {vault_name}"));
         };
-        vault.vault_config.load().jobs.clone()
+        (vault.vault_config.load().jobs.clone(), app.dirs.clone())
     };
 
     // Last-run records come from the durable per-vault state store; a missing
     // or corrupt file degrades to "no recorded runs".
-    let records = JobStateStore::for_vault(&vault_name)
+    let records = JobStateStore::for_vault(&vault_name, &dirs)
         .map(|store| store.all())
         .unwrap_or_default();
 
@@ -189,6 +189,7 @@ mod tests {
     use tower::ServiceExt;
 
     use crate::server::{build_app_state, build_router, create_vault_state};
+    use crate::storage::StorageDirs;
     use notesmith_config::GlobalConfig;
 
     fn write_executable(path: &Path, content: &str) {
@@ -213,11 +214,12 @@ mod tests {
         vault
     }
 
-    fn router_for(vault_name: &str, root: &Path) -> axum::Router {
-        let mut state = build_app_state(&GlobalConfig::default()).unwrap();
+    fn router_for(vault_name: &str, root: &Path, storage: &Path) -> axum::Router {
+        let dirs = StorageDirs::under(storage);
+        let mut state = build_app_state(&GlobalConfig::default(), &dirs).unwrap();
         state.vaults.insert(
             vault_name.to_string(),
-            create_vault_state(vault_name, root).unwrap(),
+            create_vault_state(vault_name, root, &dirs).unwrap(),
         );
         build_router(state)
     }
@@ -320,7 +322,8 @@ agent = "daily-note"
 "#,
             &[("sync.sh", "#!/bin/sh\nexit 0\n")],
         );
-        let router = router_for("jobs-routes-list", vault.path());
+        let storage = tempfile::TempDir::new().unwrap();
+        let router = router_for("jobs-routes-list", vault.path(), storage.path());
 
         let (status, body) = request(&router, "GET", "/api/v/jobs-routes-list/jobs").await;
         assert_eq!(status, StatusCode::OK);
@@ -386,7 +389,8 @@ after = ["no-such-job"]
 "#,
             &[("sync.sh", "#!/bin/sh\nexit 0\n")],
         );
-        let router = router_for("jobs-routes-gated", vault.path());
+        let storage = tempfile::TempDir::new().unwrap();
+        let router = router_for("jobs-routes-gated", vault.path(), storage.path());
 
         let (status, body) = request(&router, "GET", "/api/v/jobs-routes-gated/jobs").await;
         assert_eq!(status, StatusCode::OK);
@@ -429,7 +433,8 @@ at = "07:30"
 "#,
             &[("touch.sh", "#!/bin/sh\ntouch manual-marker\n")],
         );
-        let router = router_for("jobs-routes-run", vault.path());
+        let storage = tempfile::TempDir::new().unwrap();
+        let router = router_for("jobs-routes-run", vault.path(), storage.path());
 
         // Unknown job: 404.
         let (status, _) = request(&router, "POST", "/api/v/jobs-routes-run/jobs/nope/run").await;
@@ -483,7 +488,8 @@ timeout = "30s"
 "#,
             &[("sleep.sh", "#!/bin/sh\nsleep 3\n")],
         );
-        let router = router_for("jobs-routes-busy", vault.path());
+        let storage = tempfile::TempDir::new().unwrap();
+        let router = router_for("jobs-routes-busy", vault.path(), storage.path());
 
         let (status, _) =
             request(&router, "POST", "/api/v/jobs-routes-busy/jobs/sleeper/run").await;

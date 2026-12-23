@@ -80,6 +80,9 @@ fn empty_shared_state(config_root: &Path) -> SharedAppState {
         event_buffer: Arc::new(notesmith_http::EventBuffer::new(
             notesmith_http::events::EVENT_BUFFER_CAPACITY,
         )),
+        dirs: notesmith_http::StorageDirs::under(
+            &config_root.join(".notesmith-dynamic-test-storage"),
+        ),
         global_config_path: config_root.join(".notesmith-dynamic-test-config.toml"),
         started_at: Utc::now(),
         sse_connection_count: Arc::new(AtomicUsize::new(0)),

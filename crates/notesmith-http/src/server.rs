@@ -39,6 +39,7 @@ use crate::routes::*;
 use crate::{
     config_watcher::{SharedVaultWatchers, watch_global_config},
     events,
+    storage::StorageDirs,
     watcher::WatcherState,
 };
 
@@ -62,6 +63,8 @@ pub struct AppState {
     pub event_tx: events::EventSender,
     pub event_buffer: Arc<events::EventBuffer>,
     pub global_config_path: PathBuf,
+    /// Where files that belong to no vault are kept.
+    pub dirs: StorageDirs,
     pub started_at: DateTime<Utc>,
     pub sse_connection_count: Arc<AtomicUsize>,
     pub shutdown_tx: watch::Sender<bool>,
@@ -93,6 +96,7 @@ impl Default for AppState {
             event_tx,
             event_buffer: Arc::new(events::EventBuffer::new(events::EVENT_BUFFER_CAPACITY)),
             global_config_path: default_global_config_path(),
+            dirs: StorageDirs::standard(),
             started_at: Utc::now(),
             sse_connection_count: Arc::new(AtomicUsize::new(0)),
             shutdown_tx,
@@ -582,7 +586,10 @@ pub async fn serve_configured_vaults(
     let _log_guard = crate::logging::init_logging();
 
     let bind = bind_override.unwrap_or(&config.daemon.bind);
-    let state = Arc::new(RwLock::new(build_app_state(config)?));
+    let state = Arc::new(RwLock::new(build_app_state(
+        config,
+        &StorageDirs::standard(),
+    )?));
 
     // Seed built-in default prompts into the daemon config dir on first run
     // (issue #193). Best-effort: a write failure here must never block startup.
@@ -669,7 +676,11 @@ pub async fn serve_configured_vaults(
     serve_shared_with_listener(listener, state, true).await
 }
 
-pub fn create_vault_state(vault_name: &str, vault_path: &Path) -> anyhow::Result<VaultState> {
+pub fn create_vault_state(
+    vault_name: &str,
+    vault_path: &Path,
+    dirs: &StorageDirs,
+) -> anyhow::Result<VaultState> {
     let engine = NativeVaultEngine;
     let notes = engine
         .scan(vault_path)
@@ -678,11 +689,11 @@ pub fn create_vault_state(vault_name: &str, vault_path: &Path) -> anyhow::Result
         tracing::warn!("Failed to load/migrate vault config for {vault_name}: {error}");
         default_vault_config(vault_name)
     });
-    let cache_path = cache_path_for_vault(vault_name)?;
+    let cache_path = dirs.cache_path_for_vault(vault_name)?;
     let cache = open_or_repair_cache(vault_name, vault_path, &cache_path, &notes, &vault_config)?;
-    let search_index_path = search_index_path_for_vault(vault_name)?;
+    let search_index_path = dirs.search_index_path_for_vault(vault_name)?;
     let search_index = open_or_repair_search_index(vault_name, &search_index_path, &notes)?;
-    let cache_path = cache_path_for_vault(vault_name)?;
+    let cache_path = dirs.cache_path_for_vault(vault_name)?;
     let template_engine =
         notesmith_templates::TemplateEngine::new(vault_path.to_path_buf(), Some(cache_path));
 
@@ -804,7 +815,7 @@ fn move_corrupt_file(path: &Path) -> anyhow::Result<()> {
     Ok(())
 }
 
-pub fn build_app_state(config: &GlobalConfig) -> anyhow::Result<AppState> {
+pub fn build_app_state(config: &GlobalConfig, dirs: &StorageDirs) -> anyhow::Result<AppState> {
     let (event_tx, _) = crate::events::create_event_channel();
     let (shutdown_tx, shutdown_rx) = watch::channel(false);
     let mut vaults = HashMap::new();
@@ -813,7 +824,7 @@ pub fn build_app_state(config: &GlobalConfig) -> anyhow::Result<AppState> {
         // Per ADR 0009, a single unloadable vault must not abort daemon startup
         // (which would take down every *other* vault too). Log and skip the
         // failing vault; the rest of the daemon comes up normally.
-        match create_vault_state(vault_name, &registration.path) {
+        match create_vault_state(vault_name, &registration.path, dirs) {
             Ok(vault_state) => {
                 vaults.insert(vault_name.clone(), vault_state);
             }
@@ -833,86 +844,28 @@ pub fn build_app_state(config: &GlobalConfig) -> anyhow::Result<AppState> {
         event_tx,
         event_buffer: Arc::new(events::EventBuffer::new(events::EVENT_BUFFER_CAPACITY)),
         global_config_path: default_global_config_path(),
+        dirs: dirs.clone(),
         started_at: Utc::now(),
         sse_connection_count: Arc::new(AtomicUsize::new(0)),
         shutdown_tx,
         shutdown_rx,
         mcp_services: McpServiceCache::default(),
-        transcripts: Arc::new(open_transcript_store()?),
-        permissions: Arc::new(open_permission_store()?),
+        transcripts: Arc::new(open_transcript_store(dirs)?),
+        permissions: Arc::new(open_permission_store(dirs)?),
         vault_watchers: Default::default(),
     })
 }
 
-pub fn cache_dir_for_vault(vault_name: &str) -> anyhow::Result<PathBuf> {
-    let cache_root = std::env::var_os("XDG_CACHE_HOME")
-        .map(PathBuf::from)
-        .or_else(dirs::cache_dir)
-        .context("could not determine cache directory")?;
-    Ok(cache_root
-        .join("notesmith")
-        .join(sanitize_vault_name(vault_name)))
-}
-
-/// Durable, daemon-owned data directory (distinct from the rebuildable cache
-/// dir). Honours `XDG_DATA_HOME`, falling back to the platform local-data dir.
-pub fn data_dir() -> anyhow::Result<PathBuf> {
-    let data_root = std::env::var_os("XDG_DATA_HOME")
-        .map(PathBuf::from)
-        .or_else(dirs::data_local_dir)
-        .context("could not determine data directory")?;
-    Ok(data_root.join("notesmith"))
-}
-
-/// Durable per-vault data dir under [`data_dir`] (alongside `embeddings.db`),
-/// used for job-run state and connector state (issue #280, ADR 0025). Created
-/// on demand by callers.
-pub fn vault_data_dir(vault_name: &str) -> anyhow::Result<PathBuf> {
-    Ok(data_dir()?.join(sanitize_vault_name(vault_name)))
-}
-
-/// Path to the single daemon-owned transcript database. Per ADR 0012 Decision
-/// 13 this lives in the durable data dir — not inside any vault and not in the
-/// `cache.sqlite` index DB, which is dropped on schema bumps/reindex.
-pub fn transcripts_path() -> anyhow::Result<PathBuf> {
-    Ok(data_dir()?.join("transcripts.sqlite"))
-}
-
-fn open_transcript_store() -> anyhow::Result<TranscriptStore> {
-    let path = transcripts_path()?;
+fn open_transcript_store(dirs: &StorageDirs) -> anyhow::Result<TranscriptStore> {
+    let path = dirs.transcripts_path()?;
     TranscriptStore::open(&path)
         .with_context(|| format!("opening transcript store at {}", path.display()))
 }
 
-/// Path to the single daemon-owned agent-permission grant database. Per issue
-/// #189 this lives alongside the transcript store in the durable data dir so
-/// "Always Allow" grants survive daemon/app restarts.
-pub fn permissions_path() -> anyhow::Result<PathBuf> {
-    Ok(data_dir()?.join("agent-permissions.sqlite"))
-}
-
-fn open_permission_store() -> anyhow::Result<PermissionGrantStore> {
-    let path = permissions_path()?;
+fn open_permission_store(dirs: &StorageDirs) -> anyhow::Result<PermissionGrantStore> {
+    let path = dirs.permissions_path()?;
     PermissionGrantStore::open(&path)
         .with_context(|| format!("opening permission store at {}", path.display()))
-}
-
-pub fn cache_path_for_vault(vault_name: &str) -> anyhow::Result<PathBuf> {
-    Ok(cache_dir_for_vault(vault_name)?.join("cache.sqlite"))
-}
-
-pub fn search_index_path_for_vault(vault_name: &str) -> anyhow::Result<PathBuf> {
-    Ok(cache_dir_for_vault(vault_name)?.join("tantivy"))
-}
-
-fn sanitize_vault_name(vault_name: &str) -> String {
-    vault_name
-        .chars()
-        .map(|ch| match ch {
-            '/' | '\\' | ':' => '_',
-            _ => ch,
-        })
-        .collect()
 }
 
 fn default_global_config_path() -> PathBuf {
@@ -929,23 +882,12 @@ mod tests {
     use tower::ServiceExt;
 
     use crate::events::EventType;
+    use crate::storage::StorageDirs;
 
     use super::{
         AppState, build_app_state, build_router_with_app_dir, create_vault_state,
         move_corrupt_file, open_or_repair_cache, wait_for_shutdown_trigger,
     };
-
-    #[test]
-    fn transcripts_live_outside_vault_and_cache() {
-        let tp = super::transcripts_path().expect("transcripts path");
-        // Durable data dir, not the rebuildable cache dir.
-        assert!(tp.ends_with("notesmith/transcripts.sqlite"), "{tp:?}");
-        // Distinct file from any vault's index cache.
-        let cp = super::cache_path_for_vault("anyvault").expect("cache path");
-        assert_ne!(tp, cp);
-        // Not scoped under a vault directory.
-        assert!(!tp.to_string_lossy().contains("anyvault"));
-    }
 
     #[tokio::test]
     async fn serves_app_index_for_nested_app_routes() {
@@ -1079,7 +1021,7 @@ mod tests {
             agents: Default::default(),
             mcp: Default::default(),
         };
-        let state = build_app_state(&config).unwrap();
+        let state = build_app_state(&config, &StorageDirs::under(temp_dir.path())).unwrap();
         let mut event_rx = state.event_tx.subscribe();
 
         let response = build_router_with_app_dir(state, PathBuf::from("ui/app/build"))
@@ -1143,7 +1085,12 @@ mod tests {
             "work-{}",
             temp_dir.path().file_name().unwrap().to_string_lossy()
         );
-        let vault = create_vault_state(&vault_name, &vault_root).unwrap();
+        let vault = create_vault_state(
+            &vault_name,
+            &vault_root,
+            &StorageDirs::under(temp_dir.path()),
+        )
+        .unwrap();
 
         assert_eq!(vault.root, vault_root);
         assert_eq!(vault.vault_config.load().name, vault_name);
