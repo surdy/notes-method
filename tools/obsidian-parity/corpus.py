@@ -8,8 +8,10 @@
     tools/obsidian-parity/corpus.py check            OK or not OK: whether the held-back folder fits the
                                                      hash here, and has the cases that the rule chooses
 
-FOLDER has a new case as <set>/<feature>/<case>.md. It must be outside the repository, so that what
-is held back never gets into its history. See test-fixtures/obsidian-parity/corpus/README.md.
+FOLDER has a new case as <set>/<feature>/<case>.md, what cases link to in <set>/shared, and in
+`sources` what the cases were made from, which only goes to the held-back folder. It must be outside
+the repository, so that what is held back never gets into its history. See
+test-fixtures/obsidian-parity/corpus/README.md.
 """
 
 import argparse
@@ -28,6 +30,8 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import unicodedata
+import urllib.parse
 import urllib.request
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
@@ -36,6 +40,9 @@ CORPUS = "test-fixtures/obsidian-parity/corpus"
 SEAL = "test-fixtures/obsidian-parity/held-back.sha256"
 VARIABLE = "NOTESMITH_PARITY_HELD_BACK"
 SHARED = "shared"
+# Notes that git cannot carry to every system. See tools/obsidian-capture/README.md.
+MADE_NOTES = ".made-notes.json"
+SOURCES = "sources"
 KINDS = ("minimal", "boundary", "malformed", "unicode")
 RECOVERY = f"see 'Recovery' in {CORPUS}/README.md"
 # From how many new cases of a feature on some are held back. It was 2 for the first batch.
@@ -145,24 +152,63 @@ def kind(case):
     return name if name in KINDS else None
 
 
-def choose(cases, key, smallest=SMALLEST):
+def is_shared(path):
+    """Whether it is there for cases to link to: all in `<set>/shared`, and `<feature>/<feature>.md`,
+    which is for the cases in the same folder. As notesmith-parity does it."""
+    _, feature, *rest = path.split("/")
+    return feature == SHARED or rest == [f"{feature}.md"]
+
+
+def folded(text):
+    return unicodedata.normalize("NFC", urllib.parse.unquote(text)).casefold()
+
+
+def traits(case, text, shared):
+    """What nobody may miss in the corpus: the kind of the case, or the pair of features that its
+    name starts with, as in `in-tables/tag--first-cell.md`, and every shared file that it names."""
+    group, name = case.rsplit("/", 1)
+    pair, dashes, _ = name.partition("--")
+    found = {f"{group} {pair if dashes else kind(case)}"}
+    text = folded(text)
+    for path in shared:
+        name = re.escape(folded(pathlib.PurePosixPath(path).stem))
+        if path.split("/")[0] == case.split("/")[0] and re.search(rf"(?<!\w){name}(?!\w)", text):
+            found.add(path)
+    return sorted(found)
+
+
+def choose(cases, key, smallest=SMALLEST, traits=None):
     """A fifth of the new cases of each feature in each set, if there are at least `smallest`.
 
-    They are those with the lowest HMAC-SHA256 of their path. The last case of a kind stays.
+    They are those with the lowest HMAC-SHA256 of their path. The last case with a trait stays.
+    Batches from before there were traits have only the kind.
     """
+    if traits is None:
+        traits = {case: [f"{case.rsplit('/', 1)[0]} {kind(case)}"] for case in cases}
     groups = collections.defaultdict(list)
     for case in cases:
         groups[case.rsplit("/", 1)[0]].append(case)
     chosen = set()
-    for group in groups.values():
-        left = collections.Counter(map(kind, group))
+    left = collections.Counter(trait for case in cases for trait in traits[case])
+    # Sorted, because groups can have a trait in common.
+    for _, group in sorted(groups.items()):
         wanted = max(1, math.floor(len(group) / 5 + 0.5)) if len(group) >= smallest else 0
         for case in sorted(group, key=lambda case: hmac.digest(key, case.encode(), "sha256")):
-            if wanted and left[kind(case)] > 1:
+            if wanted and all(left[trait] > 1 for trait in traits[case]):
                 chosen.add(case)
-                left[kind(case)] -= 1
+                left.subtract(traits[case])
                 wanted -= 1
     return chosen
+
+
+def check_links(texts, cases):
+    """No note may link to a case. It could be held back, and the link would lead nowhere and tell."""
+    names = {(case.split("/")[0], folded(pathlib.PurePosixPath(case).stem)): case for case in cases}
+    for path, text in texts.items():
+        for target in re.findall(r"\[\[([^\[\]|#]+)|\]\(<?([^()<>#]+)", text):
+            name = folded(next(filter(None, target))).strip().rsplit("/", 1)[-1].removesuffix(".md")
+            if names.get((path.split("/")[0], name), path) != path:
+                raise CorpusError(f"{path} links to a case. Link to a shared note instead")
 
 
 # --- The folder of held-back cases --------------------------------------------------------------
@@ -258,12 +304,12 @@ class HeldBack:
         return bytes.fromhex((self.folder / "key").read_text())
 
     def batches(self):
-        """For each split, its cases on both sides, and what SMALLEST was."""
+        """For each split, its cases on both sides, their traits, and what SMALLEST was."""
         return json.loads((self.folder / "batches.json").read_text())
 
     def cases(self):
         return {path.relative_to(self.folder / "vaults").as_posix()
-                for path in notes(self.folder) if path.parent.name != SHARED}
+                for path in notes(self.folder) if not is_shared("/".join(path.parts[-3:]))}
 
 
 def notes(folder):
@@ -274,7 +320,8 @@ def notes(folder):
 def has_all_cases(folder, other):
     """Whether nothing is lost that cannot be made again if `other` goes."""
     def files(folder):
-        return {path.relative_to(folder): path.read_bytes() for path in (folder / "key", *notes(folder))}
+        sources = (path for path in (folder / SOURCES).rglob("*") if path.is_file())
+        return {path.relative_to(folder): path.read_bytes() for path in (folder / "key", *notes(folder), *sources)}
     return files(other).items() <= files(folder).items()
 
 
@@ -289,29 +336,41 @@ def split(staging, held, root):
     if staging.is_relative_to(root) or held.folder.is_relative_to(root):
         raise CorpusError("what is held back must not get into the repository")
     files = [path.relative_to(staging).as_posix() for path in staging.rglob("*") if not path.is_dir()]
+    sources = [path for path in files if path.startswith(SOURCES + "/")]
+    files = [path for path in files if path not in sources]
+    name = r"[^/.][^/]*"
     for path in files:
-        if not re.fullmatch(r"[^/.][^/]*/[^/.][^/]*/[^/.][^/]*\.md", path):
+        if not re.fullmatch(rf"{name}/({name}/{name}\.md|{SHARED}(/{name})+|{re.escape(MADE_NOTES)})", path):
             raise CorpusError(f"{path} is not <set>/<feature>/<case>.md")
+    shared = [path for path in files if path.endswith("/" + MADE_NOTES) or is_shared(path)]
     with held.lock():
         held.open()
         corpus, vaults = root / CORPUS, held.folder / "vaults"
-        for path in files:
-            for folder in (corpus, vaults):
-                if (folder / path).exists() and (folder / path).read_bytes() != (staging / path).read_bytes():
-                    raise CorpusError("a case is there already, with another text")
+        for path, folder in [*((path, folder) for path in files for folder in (corpus, vaults)),
+                             *((path, held.folder) for path in sources)]:
+            if (folder / path).exists() and (folder / path).read_bytes() != (staging / path).read_bytes():
+                raise CorpusError("a case is there already, with another text")
         # Those that were split before, or are in the corpus, stay where they are, and nobody is
         # told where that is.
         old = {case for batch in held.batches() for case in batch["cases"]}
-        shared = [path for path in files if path.split("/")[1] == SHARED]
         new = [path for path in files if path not in shared and path not in old and not (corpus / path).exists()]
-        chosen = choose(new, held.key())
+        texts = {path: (staging / path).read_bytes().decode(errors="replace")
+                 for path in files if path.endswith(".md")}
+        check_links(texts, [path for path in files if path not in shared])
+        made = [f"{path.split('/')[0]}/{note}" for path in shared if path.endswith("/" + MADE_NOTES)
+                for note in json.loads((staging / path).read_text())]
+        found = {case: traits(case, texts[case], [*shared, *made]) for case in new}
+        chosen = choose(new, held.key(), traits=found)
+        only_hidden = [path for path in sources if not (held.folder / path).exists()]
         with_shared = [path for path in shared if not (vaults / path).exists()]
-        if new or with_shared:
+        if new or with_shared or only_hidden:
             with held.change() as changed:
                 for path in (*chosen, *with_shared):
                     copy(staging / path, changed / "vaults" / path)
+                for path in only_hidden:
+                    copy(staging / path, changed / path)
                 if new:
-                    batches = [*held.batches(), {"smallest": SMALLEST, "cases": sorted(new)}]
+                    batches = [*held.batches(), {"smallest": SMALLEST, "cases": sorted(new), "traits": found}]
                     (changed / "batches.json").write_text(json.dumps(batches))
         # Last, so that after an interruption the batch says where each case belongs.
         hidden = held.cases()
@@ -362,7 +421,7 @@ def check(folder, root):
         if cases & split_before:
             return False
         split_before |= cases
-        chosen |= choose(cases, held.key(), batch["smallest"])
+        chosen |= choose(cases, held.key(), batch["smallest"], batch.get("traits"))
     return chosen == held.cases() and not any((root / CORPUS / case).exists() for case in chosen)
 
 

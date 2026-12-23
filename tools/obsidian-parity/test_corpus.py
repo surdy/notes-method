@@ -71,6 +71,10 @@ class Choice(unittest.TestCase):
         groups = collections.Counter(case.split("/")[1] for case in corpus.choose(CASES, KEY))
         self.assertEqual(groups, {"a": 2, "b": 2})
 
+    def test_batches_without_traits_are_chosen_as_when_they_were_made(self):
+        self.assertEqual(corpus.choose(CASES, KEY),
+                         {"s/a/minimal-4.md", "s/a/unicode-0.md", "s/b/minimal-4.md", "s/b/unicode-2.md"})
+
     def test_depends_on_the_key_and_the_names_only(self):
         self.assertEqual(corpus.choose(CASES, KEY), corpus.choose(CASES[::-1], KEY))
         self.assertGreater(len({frozenset(corpus.choose(CASES, bytes([n]))) for n in range(20)}), 10)
@@ -82,11 +86,31 @@ class Choice(unittest.TestCase):
             self.assertEqual(len(chosen), 1)
             self.assertNotIn(cases[0], chosen)
 
-
     def test_takes_none_of_a_few(self):
         cases = [f"s/a/minimal-{number}.md" for number in range(5)]
         self.assertEqual(corpus.choose(cases[:4], KEY), set())
         self.assertEqual(len(corpus.choose(cases, KEY)), 1)
+
+
+    def test_the_last_case_with_a_trait_stays_across_features(self):
+        cases = [f"s/{feature}/{number}.md" for feature in "abc" for number in range(5)]
+        # Each file is named by one case of every feature, and one by a single case.
+        traits = {case: [f"s/shared/{case[-4]}.md"] for case in cases} | {cases[0]: ["s/shared/once.md"]}
+        for key in range(50):
+            chosen = corpus.choose(cases, bytes([key]), traits=traits)
+            self.assertEqual(len(chosen), 3)
+            self.assertNotIn(cases[0], chosen)
+            stay = {trait for case in cases if case not in chosen for trait in traits[case]}
+            self.assertEqual(stay, {trait for case in cases for trait in traits[case]})
+            self.assertEqual(corpus.choose(cases[::-1], bytes([key]), traits=traits), chosen)
+
+    def test_traits_are_the_pair_or_kind_and_the_shared_files_that_a_case_names(self):
+        shared = ["s/shared/a/Caf\u00e9.md", "s/shared/Two words.md", "s/shared/Log.md", "t/shared/Log.md"]
+        for name, text, found in (
+                ("tag--first", "[[a/CAFE\u0301#x|y]]", ["s/f tag", shared[0]]),
+                ("minimal-x", "[z](../shared/Two%20words.md) Logbook", ["s/f minimal", shared[1]]),
+                ("other", "![[log]]", ["s/f None", shared[2]])):
+            self.assertEqual(corpus.traits(f"s/f/{name}.md", text, shared), sorted(found))
 
 
 class Interrupted(BaseException):
@@ -127,6 +151,48 @@ class HeldBack(unittest.TestCase):
         in_repository = "".join(path.read_text() for path in self.root.rglob("*") if path.is_file())
         self.assertNotIn((self.held.folder / "key").read_text(), in_repository)
 
+    def test_what_cases_link_to_is_on_both_sides_and_in_no_batch(self):
+        shared = ["s/shared/deep/er/target.md", "s/shared/picture.png", "s/.made-notes.json", "s/a/a.md"]
+        self.stage(CASES)
+        self.stage(shared, '{"shared/x.md": ""}')
+        self.stage(["sources/wordings.json"])
+        self.assertEqual(self.split(), {"s": [17, 4]})
+        for folder in (self.root / corpus.CORPUS, self.held.folder / "vaults"):
+            for path in shared:
+                self.assertTrue((folder / path).is_file(), path)
+        self.assertEqual({case for batch in self.held.batches() for case in batch["cases"]}, set(CASES))
+        self.assertTrue(self.check())
+        # What the cases were made from would name them all.
+        self.assertTrue((self.held.folder / "sources/wordings.json").is_file())
+        self.assertEqual(list(self.root.rglob("wordings.json")), [])
+
+    def test_the_corpus_has_a_case_for_every_pair_and_every_shared_file(self):
+        pairs = [f"s/in-a/{pair}--{name}.md" for pair in ("x", "y") for name in ("one", "two", "three")]
+        links = [f"s/links/{number}.md" for number in range(10)]
+        for _ in range(3):  # Each with a new key.
+            self.stage(pairs, "[[both]]")
+            for number, path in enumerate(links):
+                self.stage([path], f"[[n{number // 2}]]" if number else "[[alone]]")
+            self.stage([f"s/shared/{name}.md" for name in ("both", "alone", *(f"n{n}" for n in range(5)))])
+            self.assertEqual(self.split(), {"s": [13, 3]})
+            visible = {path: (self.root / corpus.CORPUS / path).read_text() for path in self.both()[0]}
+            self.assertEqual({path.split("--")[0] for path in visible if "--" in path}, {"s/in-a/x", "s/in-a/y"})
+            self.assertEqual(set(visible.values()), {"x", "[[both]]", "[[alone]]", *(f"[[n{n}]]" for n in range(5))})
+            self.assertTrue(self.check())
+            shutil.rmtree(self.root / corpus.CORPUS)
+            shutil.rmtree(self.held.folder.parent)
+            self.held.seal_file.unlink()
+
+    def test_refuses_a_link_to_a_case(self):
+        self.stage(CASES)
+        for path, text in (("s/shared/x.md", "![[minimal-0#part|text]]"), ("s/a/minimal-1.md", "[x](../b/Minimal-0.md)")):
+            self.stage([path], text)
+            with self.subTest(text), self.assertRaisesRegex(corpus.CorpusError, "links to a case"):
+                self.split()
+            self.stage([path])
+        self.stage(["s/a/minimal-0.md"], "[[minimal-0]] to itself, but also `minimal-1`")
+        self.split()
+
     def test_new_cases_move_no_old_ones(self):
         self.stage(CASES)
         self.split()
@@ -147,7 +213,7 @@ class HeldBack(unittest.TestCase):
         self.assertEqual(self.both(), before)
 
     def test_refuses_what_is_not_a_case_and_a_folder_in_the_repository(self):
-        for path in ("s/a.md", "s/a/b/c.md", "s/a/b.txt", "s/.a/b.md"):
+        for path in ("s/a.md", "s/a/b/c.md", "s/a/b.txt", "s/.a/b.md", "s/shared/.x", ".made-notes.json"):
             self.stage([path])
             with self.assertRaises(corpus.CorpusError):
                 self.split()
