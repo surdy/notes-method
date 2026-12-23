@@ -27,7 +27,8 @@ document tree are one group and probably have one cause.
 
 The notes are the examples of the CommonMark and GFM specifications, handwritten ones for each
 feature, and the older fixtures. [The corpus has its own README](../../test-fixtures/obsidian-parity/corpus/README.md),
-with sources, licences and how to add cases. Each note gives these cases:
+with sources, licences and how to add cases. Its `shared` notes are only there to be linked to, and
+are no cases. Each other note gives these:
 
 - `html/strict-off` and `html/strict-on`: the whole page with either setting of "Strict
   line breaks". Both sides are parsed as HTML5 and compared node by node: elements,
@@ -101,7 +102,8 @@ So a fix takes two changes:
    does not fail. The list is not touched.
 2. Run `promote` and commit the list. From then on the cases must pass.
 
-`tools/obsidian-parity/check-change.sh BASE` checks this. It also builds the state before
+`tools/obsidian-parity/check-change.sh BASE` checks this. It names the files on both sides, and
+only the number of them for a folder with many. It also builds the state before
 the change and compares the verdict on every case. Whatever passed has to pass still, which
 protects fixed cases until they are promoted. If only the judge changed, whatever failed has
 to fail still, because the parser has not become any better. Together with `check`, this is
@@ -151,23 +153,24 @@ tools/obsidian-parity/refresh.sh [VAULT...]
 ```
 
 It needs what [`tools/obsidian-capture`](../../tools/obsidian-capture/README.md) needs, and
-takes about 40 minutes for all, and one for `gfm`. Never edit a capture by hand: `capture.json` has the
+takes about 40 minutes for all, half of it for `handwritten`, and one for `gfm`. On a busy machine
+it takes twice as long. Never edit a capture by hand: `capture.json` has the
 hash of every file, and the check compares them. If a document cannot be
 captured, nothing is replaced.
 
 ## Baseline
 
-Today's renderer and extraction, candidate `current`, against Obsidian 1.16.2 on 1171 notes, the
-corpus and the older fixtures:
+Today's renderer and extraction, candidate `current`, against Obsidian 1.16.2 on 1202 notes, the
+corpus without its shared notes and the older fixtures:
 
 | | matches Obsidian |
 |---|---|
-| HTML, strict line breaks off | 0 of 1161 |
-| HTML, strict line breaks on | 0 of 1161 |
-| Metadata, single fields that Obsidian fills | 129 of 2116 |
-| Metadata, whole notes | 0 of 1167 |
+| HTML, strict line breaks off | 0 of 1192 |
+| HTML, strict line breaks on | 0 of 1192 |
+| Metadata, single fields that Obsidian fills | 132 of 2174 |
+| Metadata, whole notes | 0 of 1198 |
 
-In 78 more cases only Notesmith has something, mostly tags. The committed list of known
-failures is the exact record. It has 4387 cases: 2322 pages, 1987 fields and those 78. Most pages
+In 80 more cases only Notesmith has something, mostly tags. The committed list of known
+failures is the exact record. It has 4506 cases: 2384 pages, 2042 fields and those 80. Most pages
 already differ in their first element, because Obsidian gives it a `dir` and Notesmith does not.
 `report` has the scores of each set and each feature.
