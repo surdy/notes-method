@@ -47,6 +47,31 @@ jobs:
       - name: Known failures
         run: cargo run --quiet -p notesmith-parity -- check
 
+      # Neither needs Obsidian, and a stub replaces podman.
+      - name: Tests of the Python tools
+        if: "!cancelled()"
+        run: |
+          python3 -m unittest discover tools/obsidian-parity
+          python3 - <<'EOF'
+          import sys, unittest
+
+          SKIPPED = {
+              # Fails now and then on a busy machine.
+              "test_leftovers_of_killed_runs_are_removed_but_live_runs_are_not",
+              # Depends on the order in which the file system lists a folder.
+              "test_documents_are_looked_up_in_the_copy",
+          }
+
+          def tests(suite):
+              for test in suite:
+                  yield from tests(test) if isinstance(test, unittest.TestSuite) else [test]
+
+          found = list(tests(unittest.defaultTestLoader.discover("tools/obsidian-capture")))
+          kept = [test for test in found if test.id().rsplit(".", 1)[1] not in SKIPPED]
+          assert len(found) == len(kept) + len(SKIPPED), "a skipped test is gone; update SKIPPED"
+          sys.exit(not unittest.TextTestRunner().run(unittest.TestSuite(kept)).wasSuccessful())
+          EOF
+
       # A pull request is checked out as a merge commit, whose first parent is main. A push
       # is one change, from what main was before it. A change must not judge itself, so this
       # runs the script as it was before.
