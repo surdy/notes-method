@@ -21,6 +21,7 @@ the first time. It writes only to `target/`. Single commands:
 | `./run.sh speed` | Times as ratios, and growth on repeated text |
 | `./run.sh nesting`, `random` | Deep nesting with a stack of 8 MiB, and panics on random notes |
 | `./run.sh look-ahead` | Emphasis in linear time, a proof of concept |
+| `./run.sh reference-slow` | What is slow in remark-parse 8 or stops it, for [the design](../../plans/ofm-parser-design.md) |
 | `./run.sh trial COMMAND` | The same with the changed parsers of `trials/` |
 | `./run.sh more-trial COMMAND` | With `trials/more/` on top, which came out of the review |
 | `./run.sh held-back`, `trial held-back` | Totals for the [held-back cases](../../test-fixtures/obsidian-parity/corpus/README.md#held-back-cases), for whoever has them |

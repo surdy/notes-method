@@ -7,6 +7,7 @@
 #     run.sh more-trial COMMAND...   the same with those of trials/more/ on top
 #
 #     run.sh look-ahead    the emphasis rules in linear time
+#     run.sh reference-slow    what is slow in remark-parse 8
 #
 # `held-back` scores the cases outside the repository, and prints only totals. Its container has
 # no network, and can write nowhere.
@@ -36,6 +37,11 @@ fi
 if [ ! -s "$here/target/reference/trees.json" ]; then
     cp "$here"/reference/* "$here/target/reference/"
     in_container "$node" sh -c 'cd target/reference && npm ci --silent --ignore-scripts && node dump.mjs /repo/test-fixtures/obsidian-parity/corpus trees.json'
+fi
+if [ "${1:-}" = reference-slow ]; then
+    cp "$here/reference/slow.mjs" "$here/target/reference/"
+    in_container "$node" node target/reference/slow.mjs
+    exit
 fi
 
 patches=()
