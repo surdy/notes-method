@@ -136,8 +136,9 @@ ignored in it.
 - `pdf-canvas-height`: the height of the part of a PDF page that the viewer draws sharply,
   which are the two numbers after `height` in
   `<canvas aria-hidden="true" width="[0-9]+" height="[0-9]+" style="width: [0-9.]+%;
-  height: [0-9.]+%; top: [0-9.]+%; left: [0-9.]+%;">`. For an embed such as
-  `![[file.pdf#page=2]]` it differs by the 12 px of a scroll bar, if that comes late.
+  height: [0-9.]+%; top: [0-9.]+%; left: [0-9.]+%;">`. It can differ by the 12 px of a
+  scroll bar, if that comes late. The rule is listed for nearly every HTML capture with a
+  PDF, because the viewer nearly always draws such a part there.
 - `pdf-page-attribute-order`: whether `style="…"` comes before or after
   `data-loaded="true"` at the end of the tag `<div class="page" data-page-number="[0-9]+"
   role="region" data-l10n-id="pdfjs-page-landmark" data-l10n-args="…"`. Both must be
