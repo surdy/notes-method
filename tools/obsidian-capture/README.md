@@ -138,6 +138,10 @@ ignored in it.
   `<canvas aria-hidden="true" width="[0-9]+" height="[0-9]+" style="width: [0-9.]+%;
   height: [0-9.]+%; top: [0-9.]+%; left: [0-9.]+%;">`. For an embed such as
   `![[file.pdf#page=2]]` it differs by the 12 px of a scroll bar, if that comes late.
+- `pdf-page-attribute-order`: whether `style="…"` comes before or after
+  `data-loaded="true"` at the end of the tag `<div class="page" data-page-number="[0-9]+"
+  role="region" data-l10n-id="pdfjs-page-landmark" data-l10n-args="…"`. Both must be
+  there, and their values are compared. The viewer sets them in either order.
 
 Different numbers in one page stay different: each is replaced by its rank. The two
 launches use different random seeds, so output that depends on random numbers in any

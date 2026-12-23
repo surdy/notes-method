@@ -71,6 +71,11 @@ def turn_report(turn):
         html += '<canvas aria-hidden="true" width="%d" height="%d" ' % (
             int(suffix[:2], 16) if mode == "unstable-canvas" else 680, int(suffix[:3], 16))
         html += 'style="width: 99.1254%%; height: %d.5%%; top: 0%%; left: 0%%;"></canvas>' % int(suffix[:2], 16)
+        page = [' style="width: 5px;"', ' data-loaded="true"'][::1 if turn["round"] == "1" else -1]
+        if mode == "unstable-page" and turn["round"] == "2":
+            page.pop(0)
+        html += '<div class="page" data-page-number="2" role="region" data-l10n-id="pdfjs-page-landmark" '
+        html += 'data-l10n-args="{}"%s></div>' % "".join(page)
     if turn["capture"] == "reading-view" or bad and mode == "unstable-height":
         html += '<div class="markdown-preview-sizer markdown-preview-section" style="padding-bottom: 5px; '
         html += 'min-height: %dpx;">' % int(suffix[:3], 16)
