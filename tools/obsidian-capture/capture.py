@@ -11,6 +11,7 @@ import argparse
 import contextlib
 import fcntl
 import hashlib
+import html.parser
 import json
 import os
 import pathlib
@@ -294,10 +295,12 @@ def plan(documents, reading_view):
     # the two captures of it also show whether that is true.
     turns = [("metadata", settings, number, None)
              for settings, number in zip(SETTINGS.values(), SEEDS, strict=True)]
+    # One document after the other, so that a few bad ones do not make many failures in a
+    # row, after which driver.py gives up.
     turns += [(f"html/{name}", settings, number, document)
-              for document in documents for name, settings in SETTINGS.items() for number in SEEDS]
+              for name, settings in SETTINGS.items() for number in SEEDS for document in documents]
     turns += [("reading-view", SETTINGS["strict-off"], number, document)
-              for document in reading_view_sample(documents, reading_view) for number in SEEDS]
+              for number in SEEDS for document in reading_view_sample(documents, reading_view)]
     return [
         {"capture": name, "document": document, "settings": settings, "round": number, "seed": SEEDS[number],
          "output": f"{number}/{file_name(name, document) if document else name}"}
@@ -439,14 +442,36 @@ def comparable(result):
     return page, ignored
 
 
+class DiagramCounter(html.parser.HTMLParser):
+    count = 0
+
+    def handle_starttag(self, tag, attributes):
+        self.count += "mermaid" in (dict(attributes).get("class") or "").split()
+
+
+def count_diagrams(result):
+    if result["capture"] == "metadata":
+        return 0
+    counter = DiagramCounter()
+    counter.feed(result["file"].read_text())
+    counter.close()
+    return counter.count
+
+
 def reason_to_reject(pair):
     """Why this pair of captures cannot be used, or None."""
     for result in pair:
         if "error" in result:
             return result["error"]
+    for result in pair:
+        diagrams = count_diagrams(result)
+        if diagrams != len(result.get("mermaid", [])):
+            return f"the page has {diagrams} diagrams, but {len(result['mermaid'])} sources were seen"
     # The rules leave their mark, so equal pages also had the same ones applied.
     first, second = (comparable(result)[0] for result in pair)
     if first == second:
+        if pair[0].get("mermaid") != pair[1].get("mermaid"):
+            return "unstable: two captures have different diagram sources"
         return None
     at = next((i for i, (a, b) in enumerate(zip(first, second)) if a != b), min(len(first), len(second)))
     return f"unstable: two captures differ from byte {at} on"
@@ -487,6 +512,7 @@ def publish(files, out, record):
         for name, source in files.items():
             (staged / name).parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(source, staged / name)
+        record["files"] = {name: file_sha256(staged / name) for name in sorted(files)}
         (staged / "capture.json").write_text(json.dumps(record, indent=2, ensure_ascii=False) + "\n")
         staged.rename(out)
 
@@ -507,6 +533,8 @@ def describe(result):
     record = {"empty": result["empty"], "ignored": ignored}
     if "vault-id" in ignored:
         record["vault_id"] = result["vault_id"]
+    if result["mermaid"]:
+        record["mermaid"] = result["mermaid"]
     return record
 
 

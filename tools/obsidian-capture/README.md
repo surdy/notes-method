@@ -35,7 +35,8 @@ new or empty.
 - `capture.json`: the versions Obsidian reported, the hashes of Obsidian, of this tool
   and of the folder, the settings, everything about the environment that shapes the
   output, the documents, and what was rejected and why. The hash of the folder covers
-  its visible files, not empty folders, which git does not carry
+  its visible files, not empty folders, which git does not carry. `files` holds the
+  sha256 of every other file in `DIR`, so that later edits can be detected
 
 `<path>` is the document's path without `.md`. Only `documents` in `capture.json` says
 what was captured; do not go by the files.
@@ -46,6 +47,24 @@ is there, but lacks them. 1 if the run failed: there is no `DIR`.
 A document may render to nothing, for example one that holds only a block comment. It
 is then saved as an empty file and marked `"empty": true`. For the 20 fixtures that is
 a failure.
+
+### Diagrams
+
+The HTML holds only the drawn diagram. If there are any, `mermaid` in `capture.json`
+lists their sources for each HTML and Reading view capture, exactly as Obsidian had them
+in the code block, in the order of the elements with the class `mermaid` in the HTML:
+
+```json
+"html/strict-off": {
+  "empty": false,
+  "ignored": [],
+  "mermaid": ["flowchart LR\nA-->B\n", "pie\n\"a\" : 1\n"]
+}
+```
+
+This includes diagrams in embedded notes, and invalid ones, for which Obsidian shows an
+error. A document is rejected if the source of any of these elements is unknown, for
+example because the note itself contains `<div class="mermaid">` as HTML.
 
 ### Metadata
 
@@ -67,20 +86,32 @@ Every capture is made twice, in two launches that share nothing. If the two diff
 document is rejected. So is a document whose rendering fails, never settles or takes
 Obsidian down. A document is rejected as a whole, except that a problem in Reading view
 costs only that capture. Whatever goes wrong before Obsidian has begun on the document
-is not the document's fault and fails the run.
+is not the document's fault and fails the run. So do 10 launches in a row that reach
+their limit of 60 s. A container goes through the documents one after the other, not
+through the captures of one document, so this takes many bad ones next to each other.
 
-The comparison ignores only what differs between launches for every document. The saved
-files keep all of it. `ignored` in `capture.json` names the rules that applied to a
-capture, whether or not the two really differed there:
+The comparison ignores only the following. The saved files keep all of it. `ignored` in
+`capture.json` names the rules that applied to an HTML or Reading view capture, whether
+or not the two really differed there. A metadata capture has no `ignored` key: nothing is
+ignored in it.
 
-- `vault-id`: the vault's id. Obsidian makes up a new one at each start, and image and
-  attachment URLs contain it: `app://<id>/vault/...`. `capture.json` has it
-  as `vault_id` for each capture that contains it.
-- `footnote-ids`, `sankey-ids`: the random part of these ids. The two launches use
-  different random seeds, so output that depends on random numbers in any other
-  way is rejected.
-- `reading-view-height`: in Reading view, the `min-height` of `markdown-preview-sizer`.
-  It is the height measured so far, which depends on the embed that loaded first.
+- `vault-id`: the text `app://<vault_id>/`, with the id that this launch gave the vault.
+  Obsidian makes up a new one at each start, and image and attachment URLs contain it.
+  `capture.json` has it as `vault_id` for each capture that contains it.
+- `footnote-ids`: a random number that ends all footnote ids of one render. Wherever
+  `data-footnote-id="fn(?:ref)?-[^"]*-([0-9a-f]{16})"` matches, the group is the number,
+  and `-<number>"` is ignored in all of the page.
+- `sankey-ids`: a random prefix of the gradients in sankey diagrams. Wherever
+  ` id="pele-([0-9a-z]+)-[0-9]+-sankey-` matches, including the space, the group is the
+  prefix, and `pele-<prefix>-` is ignored in all of the page.
+- `reading-view-height`: only in Reading view, the number of pixels in
+  `<div class="markdown-preview-sizer markdown-preview-section" style="padding-bottom:
+  [^;"]*; min-height: [0-9.]+px`. It is the height measured so far, which depends on the
+  embed that loaded first.
+
+Different numbers in one page stay different: each is replaced by its rank. The two
+launches use different random seeds, so output that depends on random numbers in any
+other way is rejected.
 
 Two captures cannot reveal what is the same in both. That includes output that depends
 on the date, the fonts, the window size or the missing network, and output that both
@@ -155,6 +186,10 @@ What matters for the output:
   has a cache entry and both link maps, and for metadata until there has also been no
   index event for 1 s. Metadata is captured for the whole folder at once, one time with
   each line break setting.
+- **Diagram sources are only observed.** A Markdown post-processor that runs before
+  Obsidian's own reads the source from the code block. Obsidian then replaces the block
+  with the diagram in one step, and a `MutationObserver` on the parent sees which element
+  took the place of which block. Neither changes anything on the page.
 - **Randomness is seeded.** The saved HTML is from the same random sequence every time.
 
 ## Reading view

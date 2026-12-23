@@ -26,6 +26,8 @@ with open(os.environ["FAKE_LOG"] + ".vault", "w") as seen:
     json.dump({str(p.relative_to(vault)): [p.stat().st_mtime, p.read_text() if p.is_file() else None]
                for p in vault.rglob("*")}, seen)
 job = json.loads((mounts["/job"] / "job.json").read_text())
+with open(os.environ["FAKE_LOG"] + ".job", "w") as log:
+    log.write(json.dumps({key: value for key, value in job.items() if key != "turns"}))
 with open(os.environ["FAKE_LOG"] + ".turns", "a") as log:
     log.write("".join(json.dumps(turn) + "\n" for turn in job["turns"]))
 out = mounts["/out"]
@@ -75,6 +77,12 @@ def turn_report(turn):
         html += '<p id="x-%s">' % uuid.uuid4().hex[:16]
     if bad and mode in ("empty", "lost"):
         html, outcome["empty"] = "", mode == "empty"
+    outcome["mermaid"] = []
+    if bad and mode.startswith("diagram"):
+        html += '<div class="mermaid">1</div><p><code>class="mermaid"</code><div class="x mermaid node-insert-event">2</div>'
+        outcome["mermaid"] = ["A-->B\n", "é " + turn["round"] if mode == "diagram-unstable" else "é"]
+        if mode == "diagram-lost":
+            outcome["mermaid"].pop()
     page = out / turn["output"]
     page.parent.mkdir(parents=True, exist_ok=True)
     if not (mode == "missing" and bad):
