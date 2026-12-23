@@ -26,6 +26,9 @@ pub struct Results {
 pub struct Case {
     /// `<vault>/<document> :: <kind>`
     pub id: String,
+    pub vault: String,
+    /// Only in the vaults of the corpus.
+    pub feature: Option<String>,
     /// `html/strict-off`, `html/strict-on` or `metadata/<field>`
     pub kind: String,
     pub outcome: Outcome,
@@ -120,9 +123,17 @@ pub fn run(vaults: &[Vault], candidate: &dyn Candidate) -> Results {
 }
 
 impl Results {
+    /// Leave out all but one vault or one feature.
+    pub fn only(&mut self, name: &str) {
+        self.cases
+            .retain(|case| case.vault == name || case.feature.as_deref() == Some(name));
+    }
+
     fn push(&mut self, vault: &Vault, document: &Document, kind: &str, outcome: Outcome) {
         self.cases.push(Case {
             id: case_id(vault, document, kind),
+            vault: vault.name.clone(),
+            feature: vault.feature(document).map(String::from),
             kind: kind.to_string(),
             outcome,
         });
@@ -283,13 +294,16 @@ pub fn print(all: &[Results], examples: usize) -> String {
     text
 }
 
+/// What to group cases by, if anything.
+type Part = fn(&Case) -> Option<&str>;
+
 fn print_scores(text: &mut String, all: &[Results]) {
     let kinds: BTreeSet<&str> = all
         .iter()
         .flat_map(|results| results.cases.iter().map(|case| case.kind.as_str()))
         .collect();
     let mut row = |name: &str, cells: Vec<String>| {
-        let _ = write!(text, "{name:<30}");
+        let _ = write!(text, "{name:<40}");
         for cell in cells {
             let _ = write!(text, " {cell:<22}");
         }
@@ -316,26 +330,68 @@ fn print_scores(text: &mut String, all: &[Results]) {
         let cells = all.iter().map(|results| score(results, kind)).collect();
         row(kind, cells);
     }
-    let whole = |results: &Results| {
-        // Whether Obsidian has anything there, and whether all of it is right.
-        let mut notes: BTreeMap<&str, (bool, bool)> = BTreeMap::new();
-        let cases = results.cases.iter();
-        for case in cases.filter(|case| case.kind.starts_with("metadata")) {
-            let (counts, passes) = notes.entry(known::note(&case.id)).or_insert((false, true));
-            *counts |= matches!(case.outcome, Outcome::Pass | Outcome::Fail(_));
-            *passes &= case.passes();
+    row(
+        "all metadata of a note",
+        all.iter().map(whole_notes).collect(),
+    );
+
+    let parts: [(&str, Part); 2] = [
+        ("set", |case| Some(&case.vault)),
+        ("feature", |case| case.feature.as_deref()),
+    ];
+    for (title, part) in parts {
+        let cases = all.iter().flat_map(|results| &results.cases);
+        let names: BTreeSet<&str> = cases.filter_map(part).collect();
+        if names.is_empty() {
+            continue;
         }
-        let notes: Vec<_> = notes.values().filter(|(counts, _)| *counts).collect();
-        let passing = notes.iter().filter(|(_, passes)| *passes).count();
-        format!("{passing}/{}", notes.len())
-    };
-    row("all metadata of a note", all.iter().map(whole).collect());
+        row("", Vec::new());
+        row(&format!("pages, metadata by {title}"), Vec::new());
+        for name in names {
+            let cell = |results: &Results| {
+                let score = |start: &str| {
+                    let cases = results.cases.iter().filter(|case| part(case) == Some(name));
+                    passing(cases.filter(|case| case.kind.starts_with(start)))
+                };
+                format!("{}, {}", score("html"), score("metadata"))
+            };
+            row(name, all.iter().map(cell).collect());
+        }
+    }
+}
+
+/// How many are right, of those where Obsidian has something.
+pub fn passing<'a>(cases: impl Iterator<Item = &'a Case>) -> String {
+    let (mut passing, mut all) = (0, 0);
+    for case in cases {
+        match case.outcome {
+            Outcome::Pass => passing += 1,
+            Outcome::Fail(_) => {}
+            Outcome::Empty | Outcome::Extra(_) => continue,
+        }
+        all += 1;
+    }
+    format!("{passing}/{all}")
+}
+
+/// Of the notes in which Obsidian finds any metadata, those with nothing wrong in it.
+pub fn whole_notes(results: &Results) -> String {
+    // Whether Obsidian has anything there, and whether all of it is right.
+    let mut notes: BTreeMap<&str, (bool, bool)> = BTreeMap::new();
+    let cases = results.cases.iter();
+    for case in cases.filter(|case| case.kind.starts_with("metadata")) {
+        let (counts, passes) = notes.entry(known::note(&case.id)).or_insert((false, true));
+        *counts |= matches!(case.outcome, Outcome::Pass | Outcome::Fail(_));
+        *passes &= case.passes();
+    }
+    let notes: Vec<_> = notes.values().filter(|(counts, _)| *counts).collect();
+    let passing = notes.iter().filter(|(_, passes)| *passes).count();
+    format!("{passing}/{}", notes.len())
 }
 
 fn score(results: &Results, kind: &str) -> String {
-    let passing = results.count(kind, |outcome| *outcome == Outcome::Pass);
-    let failing = results.count(kind, |outcome| matches!(outcome, Outcome::Fail(_)));
-    let mut score = format!("{passing}/{}", passing + failing);
+    let cases = results.cases.iter().filter(|case| case.kind == kind);
+    let mut score = passing(cases);
     let empty = results.count(kind, |outcome| *outcome == Outcome::Empty);
     let extra = results.count(kind, |outcome| matches!(outcome, Outcome::Extra(_)));
     for (count, name) in [(empty, "empty"), (extra, "extra")] {

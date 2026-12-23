@@ -1,0 +1,33 @@
+{
+ "cache": {
+  "headings": [
+   {
+    "position": {
+     "start": {"line": 5, "col": 0, "offset": 12},
+     "end": {"line": 5, "col": 5, "offset": 17}
+    },
+    "heading": "aaa",
+    "level": 1
+   }
+  ],
+  "sections": [
+   {
+    "type": "paragraph",
+    "position": {
+     "start": {"line": 2, "col": 0, "offset": 4},
+     "end": {"line": 2, "col": 3, "offset": 7}
+    }
+   },
+   {
+    "type": "heading",
+    "position": {
+     "start": {"line": 5, "col": 0, "offset": 12},
+     "end": {"line": 5, "col": 5, "offset": 17}
+    }
+   }
+  ],
+  "v": 2
+ },
+ "resolvedLinks": {},
+ "unresolvedLinks": {}
+}

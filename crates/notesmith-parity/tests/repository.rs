@@ -1,18 +1,33 @@
 //! The check that CI makes, on the real captures. Fails when a case that passed no longer
 //! does, or when a fixture has changed since Obsidian saw it.
 
-use notesmith_parity::{candidates, corpus, known, report};
+use notesmith_parity::corpus::{self, Vault};
+use notesmith_parity::report::{self, Results};
+use notesmith_parity::{candidates, known};
+use sha2::{Digest, Sha256};
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
+use std::sync::LazyLock;
 
 fn repository() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
 
+static VAULTS: LazyLock<Vec<Vault>> = LazyLock::new(|| corpus::load(&repository()).unwrap());
+/// One for each candidate.
+static RESULTS: LazyLock<Vec<Results>> = LazyLock::new(run);
+
+fn run() -> Vec<Results> {
+    let candidates = candidates::all().into_iter();
+    candidates
+        .map(|candidate| report::run(&VAULTS, candidate.as_ref()))
+        .collect()
+}
+
 #[test]
 fn fixtures_are_what_obsidian_saw() {
-    let vaults = corpus::load(&repository()).unwrap();
-    assert!(!vaults.is_empty());
-    for vault in vaults {
+    assert!(!VAULTS.is_empty());
+    for vault in VAULTS.iter() {
         assert_eq!(
             vault.drift, [""; 0],
             "{}: see crates/notesmith-parity/README.md",
@@ -23,10 +38,9 @@ fn fixtures_are_what_obsidian_saw() {
 
 #[test]
 fn nothing_fails_that_is_not_a_known_failure() {
-    let vaults = corpus::load(&repository()).unwrap();
-    for candidate in candidates::all() {
-        let known = known::read(&known::path(&repository(), candidate.name())).unwrap();
-        let verdict = known::judge(&report::run(&vaults, candidate.as_ref()), &known);
+    for results in RESULTS.iter() {
+        let known = known::read(&known::path(&repository(), &results.candidate)).unwrap();
+        let verdict = known::judge(results, &known);
         assert_eq!(verdict.regressed, [""; 0]);
         assert_eq!(verdict.stale, [""; 0]);
     }
@@ -34,9 +48,43 @@ fn nothing_fails_that_is_not_a_known_failure() {
 
 #[test]
 fn results_do_not_change_from_run_to_run() {
-    let vaults = corpus::load(&repository()).unwrap();
-    for candidate in candidates::all() {
-        let print = || report::print(&[report::run(&vaults, candidate.as_ref())], usize::MAX);
-        assert_eq!(print(), print());
+    let again = run();
+    assert_eq!(
+        report::print(&RESULTS, usize::MAX),
+        report::print(&again, usize::MAX)
+    );
+}
+
+/// Which kind a case is, where a person chose it.
+const KINDS: [&str; 4] = ["minimal", "boundary", "malformed", "unicode"];
+
+#[test]
+fn the_corpus_is_named_as_its_readme_says() {
+    let vault = |name: &str| VAULTS.iter().find(|vault| vault.name == name).unwrap();
+    for (name, spec) in [("commonmark", true), ("gfm", true), ("handwritten", false)] {
+        let vault = vault(name);
+        assert!(vault.by_feature);
+        let mut kinds: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
+        for document in &vault.documents {
+            let parts: Vec<_> = document.path.split('/').collect();
+            let [feature, file] = parts[..] else {
+                panic!("{name}/{}: not <feature>/<case>.md", document.path)
+            };
+            let case = file.strip_suffix(".md").unwrap();
+            if spec {
+                let hash = Sha256::digest(document.file.as_ref().unwrap());
+                let hash: String = hash.iter().map(|byte| format!("{byte:02x}")).collect();
+                assert_eq!(case, &hash[..10], "{name}/{}", document.path);
+            } else if feature != corpus::SHARED {
+                let kind = KINDS
+                    .iter()
+                    .find(|kind| case.starts_with(&format!("{kind}-")));
+                let kind = kind.unwrap_or_else(|| panic!("{}: which kind?", document.path));
+                kinds.entry(feature).or_default().insert(kind);
+            }
+        }
+        for (feature, kinds) in kinds {
+            assert_eq!(kinds, KINDS.into(), "{name}/{feature}");
+        }
     }
 }

@@ -1,0 +1,49 @@
+{
+ "cache": {
+  "tags": [
+   {
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 0, "col": 4, "offset": 4}
+    },
+    "tag": "#tag"
+   },
+   {
+    "position": {
+     "start": {"line": 2, "col": 10, "offset": 21},
+     "end": {"line": 2, "col": 14, "offset": 25}
+    },
+    "tag": "#tag"
+   }
+  ],
+  "headings": [
+   {
+    "position": {
+     "start": {"line": 2, "col": 0, "offset": 11},
+     "end": {"line": 2, "col": 14, "offset": 25}
+    },
+    "heading": "heading #tag",
+    "level": 1
+   }
+  ],
+  "sections": [
+   {
+    "type": "paragraph",
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 0, "col": 9, "offset": 9}
+    }
+   },
+   {
+    "type": "heading",
+    "position": {
+     "start": {"line": 2, "col": 0, "offset": 11},
+     "end": {"line": 2, "col": 14, "offset": 25}
+    }
+   }
+  ],
+  "v": 2
+ },
+ "resolvedLinks": {},
+ "unresolvedLinks": {}
+}

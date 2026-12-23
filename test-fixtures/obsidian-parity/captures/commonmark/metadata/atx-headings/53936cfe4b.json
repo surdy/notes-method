@@ -1,0 +1,101 @@
+{
+ "cache": {
+  "headings": [
+   {
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 0, "col": 5, "offset": 5}
+    },
+    "heading": "foo",
+    "level": 1
+   },
+   {
+    "position": {
+     "start": {"line": 1, "col": 0, "offset": 6},
+     "end": {"line": 1, "col": 6, "offset": 12}
+    },
+    "heading": "foo",
+    "level": 2
+   },
+   {
+    "position": {
+     "start": {"line": 2, "col": 0, "offset": 13},
+     "end": {"line": 2, "col": 7, "offset": 20}
+    },
+    "heading": "foo",
+    "level": 3
+   },
+   {
+    "position": {
+     "start": {"line": 3, "col": 0, "offset": 21},
+     "end": {"line": 3, "col": 8, "offset": 29}
+    },
+    "heading": "foo",
+    "level": 4
+   },
+   {
+    "position": {
+     "start": {"line": 4, "col": 0, "offset": 30},
+     "end": {"line": 4, "col": 9, "offset": 39}
+    },
+    "heading": "foo",
+    "level": 5
+   },
+   {
+    "position": {
+     "start": {"line": 5, "col": 0, "offset": 40},
+     "end": {"line": 5, "col": 10, "offset": 50}
+    },
+    "heading": "foo",
+    "level": 6
+   }
+  ],
+  "sections": [
+   {
+    "type": "heading",
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 0, "col": 5, "offset": 5}
+    }
+   },
+   {
+    "type": "heading",
+    "position": {
+     "start": {"line": 1, "col": 0, "offset": 6},
+     "end": {"line": 1, "col": 6, "offset": 12}
+    }
+   },
+   {
+    "type": "heading",
+    "position": {
+     "start": {"line": 2, "col": 0, "offset": 13},
+     "end": {"line": 2, "col": 7, "offset": 20}
+    }
+   },
+   {
+    "type": "heading",
+    "position": {
+     "start": {"line": 3, "col": 0, "offset": 21},
+     "end": {"line": 3, "col": 8, "offset": 29}
+    }
+   },
+   {
+    "type": "heading",
+    "position": {
+     "start": {"line": 4, "col": 0, "offset": 30},
+     "end": {"line": 4, "col": 9, "offset": 39}
+    }
+   },
+   {
+    "type": "heading",
+    "position": {
+     "start": {"line": 5, "col": 0, "offset": 40},
+     "end": {"line": 5, "col": 10, "offset": 50}
+    }
+   }
+  ],
+  "v": 2
+ },
+ "resolvedLinks": {},
+ "unresolvedLinks": {}
+}

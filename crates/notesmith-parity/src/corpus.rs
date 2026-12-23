@@ -13,12 +13,18 @@ use walkdir::{DirEntry, WalkDir};
 /// One vault per line, as a path from the root of the repository.
 pub const VAULTS: &str = "test-fixtures/obsidian-parity/vaults.txt";
 pub const CAPTURES: &str = "test-fixtures/obsidian-parity/captures";
+/// The vaults in here have a folder for each feature, and in it a note for each case.
+pub const CORPUS: &str = "test-fixtures/obsidian-parity/corpus/";
+/// Except this folder, whose notes are there for others to link to.
+pub const SHARED: &str = "shared";
 
 /// Obsidian's name for each setting of "Strict line breaks", and whether it is on.
 pub const PAGES: [(&str, bool); 2] = [("html/strict-off", false), ("html/strict-on", true)];
 
 pub struct Vault {
     pub name: String,
+    /// Whether its folders are features.
+    pub by_feature: bool,
     pub documents: Vec<Document>,
     /// Documents that the capture tool could not capture, with the reason.
     pub rejected: Vec<(String, String)>,
@@ -83,8 +89,13 @@ pub fn load(repository: &Path) -> anyhow::Result<Vec<Vault>> {
             let name = line.rsplit('/').next().unwrap_or(line);
             ensure!(names.insert(name), "two vaults are called {name}");
             let capture = repository.join(CAPTURES).join(name);
-            load_vault(name, &repository.join(line), &capture)
-                .with_context(|| format!("the capture of {line}"))
+            load_vault(
+                name,
+                &repository.join(line),
+                &capture,
+                line.starts_with(CORPUS),
+            )
+            .with_context(|| format!("the capture of {line}"))
         })
         .collect()
 }
@@ -157,7 +168,12 @@ fn edited(
     Ok(changed.chain(gone).collect())
 }
 
-fn load_vault(name: &str, root: &Path, capture: &Path) -> anyhow::Result<Vault> {
+pub(crate) fn load_vault(
+    name: &str,
+    root: &Path,
+    capture: &Path,
+    by_feature: bool,
+) -> anyhow::Result<Vault> {
     let record = fs::read_to_string(capture.join("capture.json")).context("capture.json")?;
     let record: Record = serde_json::from_str(&record).context("capture.json")?;
     let mut drift = Vec::new();
@@ -186,6 +202,7 @@ fn load_vault(name: &str, root: &Path, capture: &Path) -> anyhow::Result<Vault> 
     );
     Ok(Vault {
         name: name.to_string(),
+        by_feature,
         documents: record
             .documents
             .iter()
@@ -198,6 +215,14 @@ fn load_vault(name: &str, root: &Path, capture: &Path) -> anyhow::Result<Vault> 
             .collect(),
         drift,
     })
+}
+
+impl Vault {
+    /// What a document is a case of.
+    pub fn feature<'a>(&self, document: &'a Document) -> Option<&'a str> {
+        let (feature, _) = document.path.split_once('/')?;
+        self.by_feature.then_some(feature)
+    }
 }
 
 fn load_document(document: &Captured, root: &Path, folder: &Path) -> Document {

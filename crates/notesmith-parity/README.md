@@ -14,15 +14,20 @@ document tree are one group and probably have one cause.
 
 | Command | |
 |---|---|
-| `report [--examples N] [--all] [--candidate NAME]` | scores and groups, with `N` cases for each group |
+| `report [--examples N] [--all] [--only NAME] [--candidate NAME]` | scores and groups, with `N` cases for each group. `--only` takes a vault or a feature, such as `commonmark` or `tables` |
 | `diff "<case>"` | every difference in one case, for example `"golden-vault/Daily/2025-01-15.md :: html/strict-on"` |
 | `check` | fails if a case fails that is not a known failure, or a note or capture was edited. `cargo test` does the same |
 | `promote` | takes cases that pass now off the lists of known failures |
 | `accept` | adds cases that fail to those lists, and drops those that are gone |
+| `held-back` | the score of the cases that are not in the repository, and [nothing else about them](../../test-fixtures/obsidian-parity/corpus/README.md#held-back-cases) |
 | `cases` | every case and whether it passes, for `check-change.sh` |
 | `guard`, `changes` | the two checks of `check-change.sh` |
 
 ## What a case is
+
+The notes are the examples of the CommonMark and GFM specifications, handwritten ones for each
+feature, and the older fixtures. [The corpus has its own README](../../test-fixtures/obsidian-parity/corpus/README.md),
+with sources, licences and how to add cases. Each note gives these cases:
 
 - `html/strict-off` and `html/strict-on`: the whole page with either setting of "Strict
   line breaks". Both sides are parsed as HTML5 and compared node by node: elements,
@@ -146,20 +151,23 @@ tools/obsidian-parity/refresh.sh [VAULT...]
 ```
 
 It needs what [`tools/obsidian-capture`](../../tools/obsidian-capture/README.md) needs, and
-takes about three minutes for all. Never edit a capture by hand: `capture.json` has the
+takes about 40 minutes for all, and one for `gfm`. Never edit a capture by hand: `capture.json` has the
 hash of every file, and the check compares them. If a document cannot be
 captured, nothing is replaced.
 
 ## Baseline
 
-Today's renderer and extraction, candidate `current`, against Obsidian 1.16.2 on 91 notes:
+Today's renderer and extraction, candidate `current`, against Obsidian 1.16.2 on 1171 notes, the
+corpus and the older fixtures:
 
 | | matches Obsidian |
 |---|---|
-| HTML, strict line breaks off | 0 of 91 |
-| HTML, strict line breaks on | 0 of 91 |
-| Metadata, single fields that Obsidian fills | 53 of 415 |
-| Metadata, whole notes | 0 of 91 |
+| HTML, strict line breaks off | 0 of 1161 |
+| HTML, strict line breaks on | 0 of 1161 |
+| Metadata, single fields that Obsidian fills | 129 of 2116 |
+| Metadata, whole notes | 0 of 1167 |
 
-In 33 more cases only Notesmith has something, mostly tags. The committed list of known
-failures is the exact record. It has 577 cases: 182 pages, 362 fields and those 33.
+In 78 more cases only Notesmith has something, mostly tags. The committed list of known
+failures is the exact record. It has 4387 cases: 2322 pages, 1987 fields and those 78. Most pages
+already differ in their first element, because Obsidian gives it a `dir` and Notesmith does not.
+`report` has the scores of each set and each feature.

@@ -1,0 +1,39 @@
+{
+ "cache": {
+  "footnotes": [
+   {
+    "position": {
+     "start": {"line": 0, "col": 3, "offset": 3},
+     "end": {"line": 0, "col": 7, "offset": 7}
+    },
+    "id": "[inline0"
+   }
+  ],
+  "sections": [
+   {
+    "type": "paragraph",
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 0, "col": 8, "offset": 8}
+    }
+   },
+   {
+    "type": "text",
+    "position": {
+     "start": {"line": 1, "col": 0, "offset": 8},
+     "end": {"line": 1, "col": 0, "offset": 8}
+    }
+   },
+   {
+    "type": "element",
+    "position": {
+     "start": {"line": 1, "col": 0, "offset": 8},
+     "end": {"line": 1, "col": 0, "offset": 8}
+    }
+   }
+  ],
+  "v": 2
+ },
+ "resolvedLinks": {},
+ "unresolvedLinks": {}
+}

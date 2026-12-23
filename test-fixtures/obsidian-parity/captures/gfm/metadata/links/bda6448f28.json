@@ -1,0 +1,41 @@
+{
+ "cache": {
+  "links": [
+   {
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 0, "col": 17, "offset": 17}
+    },
+    "link": "#fragment",
+    "original": "[link](#fragment)",
+    "displayText": "link"
+   }
+  ],
+  "sections": [
+   {
+    "type": "paragraph",
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 0, "col": 17, "offset": 17}
+    }
+   },
+   {
+    "type": "paragraph",
+    "position": {
+     "start": {"line": 2, "col": 0, "offset": 19},
+     "end": {"line": 2, "col": 35, "offset": 54}
+    }
+   },
+   {
+    "type": "paragraph",
+    "position": {
+     "start": {"line": 4, "col": 0, "offset": 56},
+     "end": {"line": 4, "col": 37, "offset": 93}
+    }
+   }
+  ],
+  "v": 2
+ },
+ "resolvedLinks": {"links/bda6448f28.md": 1},
+ "unresolvedLinks": {}
+}

@@ -1,0 +1,22 @@
+{
+ "cache": {
+  "sections": [
+   {
+    "type": "yaml",
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 5, "col": 3, "offset": 94}
+    }
+   }
+  ],
+  "v": 2,
+  "frontmatter": {"day": "2024-02-29", "time": "2024-02-29T10:30:00", "zone": "2024-02-29T10:30:00+02:00", "clock": "10:30"},
+  "frontmatterPosition": {
+   "start": {"line": 0, "col": 0, "offset": 0},
+   "end": {"line": 5, "col": 3, "offset": 94}
+  },
+  "frontmatterLinks": []
+ },
+ "resolvedLinks": {},
+ "unresolvedLinks": {}
+}

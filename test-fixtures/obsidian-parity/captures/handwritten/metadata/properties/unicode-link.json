@@ -1,0 +1,24 @@
+{
+ "cache": {
+  "sections": [
+   {
+    "type": "yaml",
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 2, "col": 3, "offset": 41}
+    }
+   }
+  ],
+  "v": 2,
+  "frontmatter": {"parent": "[[Übergrößen träger|ß]]"},
+  "frontmatterPosition": {
+   "start": {"line": 0, "col": 0, "offset": 0},
+   "end": {"line": 2, "col": 3, "offset": 41}
+  },
+  "frontmatterLinks": [
+   {"key": "parent", "link": "Übergrößen träger", "original": "[[Übergrößen träger|ß]]", "displayText": "ß"}
+  ]
+ },
+ "resolvedLinks": {"shared/Übergrößen träger.md": 1},
+ "unresolvedLinks": {}
+}

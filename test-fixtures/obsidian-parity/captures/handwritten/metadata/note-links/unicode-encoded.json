@@ -1,0 +1,27 @@
+{
+ "cache": {
+  "links": [
+   {
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 0, "col": 23, "offset": 23}
+    },
+    "link": "größe.md",
+    "original": "[a](gr%C3%B6%C3%9Fe.md)",
+    "displayText": "a"
+   }
+  ],
+  "sections": [
+   {
+    "type": "paragraph",
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 0, "col": 23, "offset": 23}
+    }
+   }
+  ],
+  "v": 2
+ },
+ "resolvedLinks": {"shared/größe.md": 1},
+ "unresolvedLinks": {}
+}

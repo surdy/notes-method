@@ -1,0 +1,33 @@
+{
+ "cache": {
+  "referenceLinks": [
+   {
+    "position": {
+     "start": {"line": 2, "col": 0, "offset": 15},
+     "end": {"line": 2, "col": 25, "offset": 40}
+    },
+    "id": "*foo* bar",
+    "link": "/url"
+   }
+  ],
+  "sections": [
+   {
+    "type": "paragraph",
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 0, "col": 13, "offset": 13}
+    }
+   },
+   {
+    "type": "definition",
+    "position": {
+     "start": {"line": 2, "col": 0, "offset": 15},
+     "end": {"line": 2, "col": 25, "offset": 40}
+    }
+   }
+  ],
+  "v": 2
+ },
+ "resolvedLinks": {},
+ "unresolvedLinks": {}
+}

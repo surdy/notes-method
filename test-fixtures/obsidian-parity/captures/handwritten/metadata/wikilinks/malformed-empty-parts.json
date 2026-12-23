@@ -1,0 +1,36 @@
+{
+ "cache": {
+  "links": [
+   {
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 0, "col": 11, "offset": 11}
+    },
+    "link": "target",
+    "original": "[[target|]]",
+    "displayText": ""
+   },
+   {
+    "position": {
+     "start": {"line": 0, "col": 12, "offset": 12},
+     "end": {"line": 0, "col": 21, "offset": 21}
+    },
+    "link": "|text",
+    "original": "[[|text]]",
+    "displayText": "|text"
+   }
+  ],
+  "sections": [
+   {
+    "type": "paragraph",
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 0, "col": 21, "offset": 21}
+    }
+   }
+  ],
+  "v": 2
+ },
+ "resolvedLinks": {"shared/target.md": 1},
+ "unresolvedLinks": {"|text": 1}
+}

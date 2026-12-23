@@ -1,0 +1,28 @@
+{
+ "cache": {
+  "sections": [
+   {
+    "type": "yaml",
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 4, "col": 3, "offset": 39}
+    }
+   }
+  ],
+  "v": 2,
+  "frontmatter": {
+   "a": {
+    "b": ["[[target#Part]]"]
+   }
+  },
+  "frontmatterPosition": {
+   "start": {"line": 0, "col": 0, "offset": 0},
+   "end": {"line": 4, "col": 3, "offset": 39}
+  },
+  "frontmatterLinks": [
+   {"key": "a.b.0", "link": "target#Part", "original": "[[target#Part]]", "displayText": "target > Part"}
+  ]
+ },
+ "resolvedLinks": {"shared/target.md": 1},
+ "unresolvedLinks": {}
+}

@@ -1,0 +1,56 @@
+{
+ "cache": {
+  "headings": [
+   {
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 0, "col": 12, "offset": 12}
+    },
+    "heading": "foo \\###",
+    "level": 3
+   },
+   {
+    "position": {
+     "start": {"line": 1, "col": 0, "offset": 13},
+     "end": {"line": 1, "col": 11, "offset": 24}
+    },
+    "heading": "foo #\\##",
+    "level": 2
+   },
+   {
+    "position": {
+     "start": {"line": 2, "col": 0, "offset": 25},
+     "end": {"line": 2, "col": 8, "offset": 33}
+    },
+    "heading": "foo \\#",
+    "level": 1
+   }
+  ],
+  "sections": [
+   {
+    "type": "heading",
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 0, "col": 12, "offset": 12}
+    }
+   },
+   {
+    "type": "heading",
+    "position": {
+     "start": {"line": 1, "col": 0, "offset": 13},
+     "end": {"line": 1, "col": 11, "offset": 24}
+    }
+   },
+   {
+    "type": "heading",
+    "position": {
+     "start": {"line": 2, "col": 0, "offset": 25},
+     "end": {"line": 2, "col": 8, "offset": 33}
+    }
+   }
+  ],
+  "v": 2
+ },
+ "resolvedLinks": {},
+ "unresolvedLinks": {}
+}

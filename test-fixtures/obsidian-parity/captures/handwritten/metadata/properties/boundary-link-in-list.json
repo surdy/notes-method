@@ -1,0 +1,27 @@
+{
+ "cache": {
+  "sections": [
+   {
+    "type": "yaml",
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 5, "col": 3, "offset": 77}
+    }
+   }
+  ],
+  "v": 2,
+  "frontmatter": {
+   "related": ["[[target]]", "[[target|Shown]]", "see [[target]]"]
+  },
+  "frontmatterPosition": {
+   "start": {"line": 0, "col": 0, "offset": 0},
+   "end": {"line": 5, "col": 3, "offset": 77}
+  },
+  "frontmatterLinks": [
+   {"key": "related.0", "link": "target", "original": "[[target]]", "displayText": "target"},
+   {"key": "related.1", "link": "target", "original": "[[target|Shown]]", "displayText": "Shown"}
+  ]
+ },
+ "resolvedLinks": {"shared/target.md": 2},
+ "unresolvedLinks": {}
+}

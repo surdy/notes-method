@@ -1,0 +1,24 @@
+{
+ "cache": {
+  "sections": [
+   {
+    "type": "yaml",
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 3, "col": 3, "offset": 54}
+    }
+   }
+  ],
+  "v": 2,
+  "frontmatter": {"a": "[Shown](target.md)", "b": "https://example.com"},
+  "frontmatterPosition": {
+   "start": {"line": 0, "col": 0, "offset": 0},
+   "end": {"line": 3, "col": 3, "offset": 54}
+  },
+  "frontmatterLinks": [
+   {"key": "a", "link": "target.md", "original": "[Shown](target.md)", "displayText": "Shown"}
+  ]
+ },
+ "resolvedLinks": {"shared/target.md": 1},
+ "unresolvedLinks": {}
+}

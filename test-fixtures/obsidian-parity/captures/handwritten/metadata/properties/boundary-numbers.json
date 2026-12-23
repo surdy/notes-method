@@ -1,0 +1,22 @@
+{
+ "cache": {
+  "sections": [
+   {
+    "type": "yaml",
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 11, "col": 3, "offset": 95}
+    }
+   }
+  ],
+  "v": 2,
+  "frontmatter": {"a": 0, "b": -0, "c": 1000, "d": 31, "e": 10, "f": "1_000", "g": 0.5, "h": 12345678901234567000, "i": {"$number":"Infinity"}, "j": {"$number":"NaN"}},
+  "frontmatterPosition": {
+   "start": {"line": 0, "col": 0, "offset": 0},
+   "end": {"line": 11, "col": 3, "offset": 95}
+  },
+  "frontmatterLinks": []
+ },
+ "resolvedLinks": {},
+ "unresolvedLinks": {}
+}
