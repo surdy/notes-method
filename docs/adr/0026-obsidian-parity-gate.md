@@ -32,11 +32,9 @@ A *change* is one pull request or one push to main, however many commits it has.
 - The **judge** is whatever decides whether an answer is right: captures, known failures,
   normalization rules, the comparison, the capture tool, and the CI workflow.
 
-Each candidate declares its crates, and the guard derives the paths from that. A test fails
-if a candidate file or a crate that it is built from is on no side.
-
-`Cargo.lock` is compared by what the declared crates reach in it. A change of the judge may
-therefore add a dependency of its own, unless that changes a version the parser uses.
+The guard takes the crates from `Cargo.lock`: those of this workspace that the comparison is
+built from. Nobody has to declare them, so nobody can forget to, or leave one out on purpose.
+A change of `Cargo.lock` is on the side of whichever crates reach what changed, or on both.
 
 There are few exceptions. Before the comparison existed, there was nothing to protect. And a
 new candidate may bring its adapter and its first list of known failures together, because
@@ -49,14 +47,26 @@ A parser change that fixes a case does not touch the list of known failures. The
 the case, and the next change promotes it. Until then the list would let the case break
 again, so CI builds the state before each change and requires whatever passed there.
 
-### 3. Giving up a passing case is said out loud
+### 3. Another verdict without a better parser is said out loud
 
-The same comparison with the state before runs for changes of the judge. Obsidian changes,
-and captures have mistakes, so a case that passed may rightly fail or go away. The change
-then has to add the case, with the reason, to `demoted.txt`. The file is only ever added to,
-and a line counts only in the change that adds it, so an old one excuses nothing new.
+The same comparison with the state before runs for changes of the judge, in both directions.
+Obsidian changes, and captures have mistakes, so a case that passed may rightly fail or go
+away, and one that failed may turn out to be right. The change then has to add the case, with
+the reason, to `acknowledged.txt`. The file is only ever added to. A line counts only in the
+change that adds it, and only if the verdict really changes, so nothing is excused in advance.
 
-### 4. The score cannot be padded
+### 4. A change is judged by the state before it
+
+The guard, the comparison of verdicts and the script that runs them are taken from the base of
+the change, not from the change. Only the list of verdicts comes from the new state, because
+the new parser has to be run. A change of the guard is therefore judged by the old guard, and
+counts from the next change on.
+
+This does not reach the workflow. On a pull request GitHub takes the workflow file from the
+pull request itself, which can leave out the check. An edit to it is on the judge's side, but
+if it switches the check off, only a reviewer can catch that.
+
+### 5. The score cannot be padded
 
 Which cases there are depends on Obsidian alone, so all candidates have the same total.
 Where neither side has anything, the case is counted apart and earns nothing. What only the
@@ -79,8 +89,10 @@ compares them.
   with its capture as a known failure, the fix, the promotion.
 - The check builds the state before each change to either side, which costs CI minutes.
 - An edit of the CI workflow cannot share a change with a parser fix, even if unrelated.
-- The guard is part of the repository. A change of the judge can weaken the guard, the
-  workflow or the hashes in `capture.json`. It cannot be combined with a parser change, so it
-  is small and says what it is, but only a reviewer can refuse it.
-- A dependency of the judge can turn on a feature of a crate that the parser uses too.
-  `Cargo.lock` does not show features. Cases lost that way are noticed, cases won are not.
+- Only a reviewer can refuse an edit of the workflow, or a change of the judge that weakens
+  the guard for later changes, or that makes `cases` print something untrue. The last two
+  cannot be combined with a parser change.
+- `Cargo.lock` does not show features. If a dependency of the judge turns on a feature of a
+  crate that the parser uses too, the guard does not see it, but the changed verdicts need a
+  reason.
+- A `cargo update` of everything usually has to be split in two.
