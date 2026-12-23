@@ -1,6 +1,7 @@
 # Everything Obsidian needs from the operating system. Obsidian itself is mounted
 # at run time, never baked in. Base image and package archive are both pinned, so
-# the fonts (which decide diagram geometry) are the same on every machine.
+# the fonts are the same on every machine. Diagram geometry depends on them, and on
+# the render width set in capture.py.
 FROM docker.io/library/debian@sha256:110eb7328fd5fe79e6ffe98b9049db1d444f645f6978f5b3575aefdf998d4dea
 RUN rm -f /etc/apt/sources.list.d/* \
  && { for suite in 'debian/20261218T000000Z trixie' \

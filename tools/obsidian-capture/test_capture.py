@@ -1,10 +1,11 @@
 """Tests for everything that does not need Obsidian: python3 -m unittest discover tools/obsidian-capture
 
-`podman` is replaced by a stub on PATH, so these run in about a second with no
+`podman` is replaced by a stub on PATH, so these run in a few seconds with no
 network, no image and no Obsidian download.
 """
 
 import contextlib
+import fcntl
 import hashlib
 import io
 import json
@@ -17,10 +18,12 @@ import tarfile
 import tempfile
 import time
 import unittest
+from unittest import mock
 
 HERE = pathlib.Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import capture  # noqa: E402
+import driver  # noqa: E402
 
 VERSION = "9.9.9"
 
@@ -37,6 +40,10 @@ if mode == "hang":
     time.sleep(60)
 if mode == "crash":
     sys.exit(3)
+vault = mounts["/vault"]
+with open(os.environ["FAKE_LOG"] + ".vault", "w") as seen:
+    json.dump({str(p.relative_to(vault)): [p.stat().st_mtime, p.read_text() if p.is_file() else None]
+               for p in vault.rglob("*")}, seen)
 job = json.loads((mounts["/job"] / "job.json").read_text())
 out = mounts["/out"]
 version = os.environ.get("FAKE_VERSION", "%s")
@@ -45,9 +52,12 @@ for i, doc in enumerate(job["documents"]):
         continue
     page = (out / "html" / doc).with_suffix(".html")
     page.parent.mkdir(parents=True, exist_ok=True)
-    page.write_text("" if mode == "empty" and i == 0 else "<p>%%s</p>" %% doc)
-(out / "runtime.json").write_text(json.dumps(
-    {"app": os.environ.get("FAKE_APP", version), "installer": version, "electron": "1", "chrome": "1"}))
+    page.write_text("" if mode in ("empty", "lost") and i == 0 else "<p>%%s</p>" %% doc)
+(out / "runtime.json").write_text(json.dumps({
+    "obsidian": {"app": os.environ.get("FAKE_APP", version), "installer": version, "electron": "1", "chrome": "1"},
+    "environment": {"viewport": job["viewport"], "render_width": job["render_width"]},
+    "documents": {doc: {"empty": mode == "empty" and i == 0} for i, doc in enumerate(job["documents"])
+                  if not (mode == "unreported" and i == 0)}}))
 ''' % (sys.executable, VERSION)
 
 
@@ -70,17 +80,20 @@ class CaptureTest(unittest.TestCase):
         (self.vault / ".obsidian").mkdir()
         (self.vault / ".obsidian" / "app.json").write_text('{"strictLineBreaks": true}')
 
-        files = {"obsidian": b"exe", "resources/app.asar": b"shell", "resources/obsidian.asar": b"payload"}
+        files = {"obsidian": b"exe", "resources.pak": b"pak", "resources/obsidian.asar": b"payload"}
         tarball = self.cache / f"obsidian-{VERSION}.tar.gz"
         with tarfile.open(tarball, "w:gz") as tar:
             for name, data in files.items():
                 info = tarfile.TarInfo(f"obsidian-{VERSION}/{name}")
                 info.size = len(data)
                 tar.addfile(info, io.BytesIO(data))
+        tree = [["obsidian", "file", sha256(b"exe")], ["resources", "directory"],
+                ["resources.pak", "file", sha256(b"pak")],
+                ["resources/obsidian.asar", "file", sha256(b"payload")]]
         self.pins = {
             "version": VERSION,
             "installer": {"url": "http://127.0.0.1:9/unreachable", "sha256": sha256(tarball.read_bytes())},
-            "files": {name: sha256(data) for name, data in files.items()},
+            "unpacked": {"sha256": sha256(json.dumps(tree).encode())},
         }
 
         bin_dir = self.tmp / "bin"
@@ -112,6 +125,25 @@ class CaptureTest(unittest.TestCase):
         self.assertFalse(self.out.exists(), "a failed run must not leave output that looks like a capture")
         self.assertEqual(list(self.cache.glob("run-*")), [], "work directory left behind")
 
+    def vault_seen_by_obsidian(self):
+        return json.loads(pathlib.Path(str(self.podman_log) + ".vault").read_text())
+
+    def spawn(self, *docs, **env):
+        """Run capture.py's main in its own process, for tests that need signals or locks."""
+        script = (f"import sys, json; sys.path.insert(0, {str(HERE)!r}); import capture\n"
+                  f"sys.exit(capture.main(sys.argv[1:], json.loads({json.dumps(self.pins)!r})))")
+        child = subprocess.Popen(
+            [sys.executable, "-c", script, "--out", str(self.out), "--vault", str(self.vault), *docs],
+            env={**os.environ, **env}, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        self.addCleanup(lambda: (child.kill(), child.wait()))
+        return child
+
+    def wait_for_container(self):
+        deadline = time.monotonic() + 10
+        while not any(c[0] == "run" for c in self.podman_calls()):
+            self.assertLess(time.monotonic(), deadline, "podman run was never called")
+            time.sleep(0.05)
+
     def podman_calls(self):
         if not self.podman_log.exists():
             return []
@@ -123,8 +155,52 @@ class CaptureTest(unittest.TestCase):
         self.assertEqual((self.out / "html/Sub/b c.html").read_text(), "<p>Sub/b c.md</p>")
         record = json.loads((self.out / "capture.json").read_text())
         self.assertEqual(record["obsidian"]["app"], VERSION)
-        self.assertEqual(record["documents"], ["a.md", "Sub/b c.md"])
+        self.assertEqual(record["documents"],
+                         [{"path": "a.md", "empty": False}, {"path": "Sub/b c.md", "empty": False}])
         self.assertNotIn(str(self.tmp), (self.out / "capture.json").read_text())
+
+    def test_record_identifies_obsidian_the_tool_and_the_environment(self):
+        self.run_main()
+        record = json.loads((self.out / "capture.json").read_text())
+        self.assertEqual(record["obsidian"]["unpacked_sha256"], self.pins["unpacked"]["sha256"])
+        for name in ("capture.py", "driver.py", "plugin/main.js", "plugin/manifest.json", "Containerfile"):
+            self.assertEqual(record["tool_sha256"][name], sha256((HERE / name).read_bytes()), name)
+        self.assertEqual(record["environment"]["render_width"], 700)
+        self.assertEqual(record["environment"]["file_mtime"], capture.FIXED_MTIME)
+        self.assertEqual(record["settings"], capture.APP_SETTINGS)
+        # The tarball is not looked at once it is unpacked, so a capture must not vouch for it.
+        self.assertNotIn(self.pins["installer"]["sha256"], json.dumps(record))
+
+    def test_obsidian_and_the_system_are_read_only(self):
+        self.run_main()
+        run = next(c for c in self.podman_calls() if c[0] == "run")
+        self.assertIn("--read-only", run)
+        self.assertIn(f"{self.cache}/obsidian-{VERSION}:/opt/obsidian:ro,z", run)
+        self.assertTrue(any(a.endswith(":/job:ro,z") for a in run))
+
+    def test_vault_copy_has_only_our_settings_and_a_fixed_time(self):
+        (self.vault / ".obsidian/community-plugins.json").write_text('["theirs"]')
+        (self.vault / "Sub/.obsidian").mkdir()
+        self.run_main()
+        seen = self.vault_seen_by_obsidian()
+        self.assertEqual(json.loads(seen[".obsidian/app.json"][1]), {})
+        self.assertEqual(json.loads(seen[".obsidian/community-plugins.json"][1]), ["notesmith-capture"])
+        self.assertNotIn("Sub/.obsidian", seen)
+        self.assertIn("Sub/b c.md", seen)
+        self.assertEqual({mtime for mtime, _ in seen.values()}, {capture.FIXED_MTIME})
+
+    def test_other_architectures_are_refused(self):
+        with mock.patch("platform.machine", return_value="aarch64"):
+            self.assert_failed(self.run_main(), "aarch64")
+
+    def test_setup_waits_for_another_setup(self):
+        with (self.cache / "setup.lock").open("w") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            child = self.spawn("a.md")
+            time.sleep(0.7)
+            self.assertEqual(self.podman_calls(), [])
+            self.assertIsNone(child.poll())
+        self.assertEqual(child.wait(timeout=10), 0)
 
     def test_container_has_no_network_and_a_private_name(self):
         self.run_main()
@@ -150,8 +226,28 @@ class CaptureTest(unittest.TestCase):
         next(self.cache.glob("**/obsidian.asar")).write_bytes(b"self-updated")
         self.podman_log.unlink()
         self.out = self.tmp / "second"
-        self.assert_failed(self.run_main(), "resources/obsidian.asar")
+        self.assert_failed(self.run_main(), "sha256")
         self.assertEqual(self.podman_calls(), [])
+
+    def test_any_change_to_the_unpacked_files_is_refused(self):
+        self.assertEqual(self.run_main()[0], 0)
+        app = self.cache / f"obsidian-{VERSION}"
+        pak = app / "resources.pak"
+        changes = {
+            "contents": (lambda: pak.write_bytes(b"pak!"), lambda: pak.write_bytes(b"pak")),
+            "executable bit": (lambda: pak.chmod(0o755), lambda: pak.chmod(0o644)),
+            "extra file": (lambda: (app / "extra").touch(), lambda: (app / "extra").unlink()),
+            "extra folder": (lambda: (app / "extra").mkdir(), lambda: (app / "extra").rmdir()),
+            "link": (lambda: (pak.unlink(), pak.symlink_to("obsidian")),
+                     lambda: (pak.unlink(), pak.write_bytes(b"pak"))),
+        }
+        self.out = self.tmp / "second"
+        for name, (change, undo) in changes.items():
+            with self.subTest(name):
+                change()
+                self.assert_failed(self.run_main(), "sha256")
+                undo()
+        self.assertEqual(self.run_main()[0], 0)
 
     def test_failed_download_fails(self):
         (self.cache / f"obsidian-{VERSION}.tar.gz").unlink()
@@ -163,8 +259,41 @@ class CaptureTest(unittest.TestCase):
     def test_missing_document_fails(self):
         self.assert_failed(self.run_main(FAKE_MODE="missing"), "a.md")
 
-    def test_empty_document_fails(self):
-        self.assert_failed(self.run_main(FAKE_MODE="empty"), "a.md")
+    def test_document_the_plugin_did_not_report_fails(self):
+        self.assert_failed(self.run_main(FAKE_MODE="unreported"), "a.md")
+
+    def test_output_lost_after_a_non_empty_render_fails(self):
+        self.assert_failed(self.run_main(FAKE_MODE="lost"), "a.md")
+
+    def test_completed_empty_render_is_recorded_as_empty(self):
+        code, stderr = self.run_main(FAKE_MODE="empty")
+        self.assertEqual(code, 0, stderr)
+        record = json.loads((self.out / "capture.json").read_text())
+        self.assertEqual([d["empty"] for d in record["documents"]], [True, False])
+        self.assertEqual((self.out / "html/a.html").read_text(), "")
+
+    def test_empty_fixture_fails(self):
+        os.environ["FAKE_MODE"] = "empty"
+        stderr = io.StringIO()
+        with contextlib.redirect_stderr(stderr):
+            code = capture.main(["--out", str(self.out)], self.pins)
+        self.assert_failed((code, stderr.getvalue()), "rendered to nothing")
+
+    def test_vault_without_documents_is_a_usage_error(self):
+        with self.assertRaises(SystemExit) as raised:
+            self.run_main(docs=())
+        self.assertEqual(raised.exception.code, 2)
+
+    def test_links_in_the_vault_are_refused(self):
+        outside = self.tmp / "private.md"
+        outside.write_text("private")
+        for target in (outside, self.tmp, "a.md", "dangling"):
+            with self.subTest(target=target):
+                link = self.vault / "Sub/link.md"
+                link.symlink_to(target)
+                self.assert_failed(self.run_main(), "Sub/link.md: symbolic links")
+                link.unlink()
+        self.assertEqual(self.podman_calls(), [])
 
     def test_wrong_app_version_fails(self):
         self.assert_failed(self.run_main(FAKE_APP="9.9.10"), "9.9.10")
@@ -181,18 +310,35 @@ class CaptureTest(unittest.TestCase):
         self.assertEqual(self.podman_calls()[-1][0], "rm")
 
     def test_terminated_run_cleans_up(self):
-        script = (f"import sys, json; sys.path.insert(0, {str(HERE)!r}); import capture\n"
-                  f"sys.exit(capture.main(sys.argv[1:], json.loads({json.dumps(self.pins)!r})))")
-        child = subprocess.Popen(
-            [sys.executable, "-c", script, "--out", str(self.out), "--vault", str(self.vault), "a.md"],
-            env={**os.environ, "FAKE_MODE": "hang"}, stderr=subprocess.DEVNULL)
-        deadline = time.monotonic() + 10
-        while not any(c[0] == "run" for c in self.podman_calls()) and time.monotonic() < deadline:
-            time.sleep(0.05)
-        child.send_signal(signal.SIGTERM)
-        self.assertNotEqual(child.wait(timeout=10), 0)
-        self.assertEqual(self.podman_calls()[-1][0], "rm")
-        self.assertEqual(list(self.cache.glob("run-*")), [])
+        for number in (signal.SIGTERM, signal.SIGHUP):
+            with self.subTest(number):
+                self.podman_log.unlink(missing_ok=True)
+                child = self.spawn("a.md", FAKE_MODE="hang")
+                self.wait_for_container()
+                child.send_signal(number)
+                self.assertEqual(child.wait(timeout=10), 128 + number)
+                self.assertEqual(self.podman_calls()[-1][0], "rm")
+                self.assertEqual(list(self.cache.glob("run-*")), [])
+
+    def test_leftovers_of_killed_runs_are_removed_but_live_runs_are_not(self):
+        killed = self.spawn("a.md", FAKE_MODE="hang")
+        self.wait_for_container()
+        stale, = self.cache.glob("run-*")
+        killed.kill()
+        killed.wait()
+        self.podman_log.unlink()
+        self.spawn("a.md", FAKE_MODE="hang")
+        self.wait_for_container()
+        live, = self.cache.glob("run-*")
+        self.assertNotEqual(live, stale)
+        (self.cache / "run-unpack-interrupted").mkdir()
+
+        self.out = self.tmp / "second"
+        self.assertEqual(self.run_main()[0], 0)
+        self.assertEqual(list(self.cache.glob("run-*")), [live])
+        removed = [c[-1] for c in self.podman_calls() if c[0] == "rm"]
+        self.assertIn(f"notesmith-capture-{stale.name[4:]}", removed)
+        self.assertNotIn(f"notesmith-capture-{live.name[4:]}", removed)
 
     def test_bad_documents_are_refused(self):
         for doc in ("nope.md", "../a.md", "/etc/hostname", ".obsidian/app.json"):
@@ -207,6 +353,15 @@ class CaptureTest(unittest.TestCase):
         self.assertNotEqual(code, 0)
         self.assertIn("not empty", stderr)
         self.assertEqual([p.name for p in self.out.iterdir()], ["keep"])
+
+
+class DriverTest(unittest.TestCase):
+    def test_any_interface_besides_loopback_is_refused(self):
+        with mock.patch("socket.if_nameindex", return_value=[(1, "lo"), (2, "eth0")]):
+            with self.assertRaisesRegex(driver.Failure, "eth0"):
+                driver.require_no_network()
+        with mock.patch("socket.if_nameindex", return_value=[(1, "lo")]):
+            driver.require_no_network()
 
 
 class ShippedFilesTest(unittest.TestCase):
