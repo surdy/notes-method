@@ -7,6 +7,7 @@ use crate::html::{self, Tree};
 use crate::json::Json;
 use crate::known;
 use crate::metadata::{Fields, Obsidian, obsidian_fields, reordered};
+use crate::pdf;
 use crate::rules::{self, Counts, Recorded, normalize_html};
 use anyhow::{Context, anyhow};
 use std::cmp::Reverse;
@@ -189,7 +190,8 @@ fn obsidian_page(page: &Page, counts: &mut Counts) -> Result<Tree, String> {
         vault_id: page.vault_id.as_deref(),
         mermaid: Some(&page.mermaid),
     };
-    normalize_html(html::parse(&page.html)?, recorded, counts)
+    let html = pdf::empty_viewers(&page.html, counts);
+    normalize_html(html::parse(&html)?, recorded, counts)
 }
 
 fn candidate_page(html: &str, counts: &mut Counts) -> Result<Tree, String> {

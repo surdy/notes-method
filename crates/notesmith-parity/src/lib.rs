@@ -11,5 +11,6 @@ pub mod html;
 pub mod json;
 pub mod known;
 pub mod metadata;
+pub mod pdf;
 pub mod report;
 pub mod rules;

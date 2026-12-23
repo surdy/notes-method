@@ -35,7 +35,7 @@
 
 use std::{
     path::{Path, PathBuf},
-    process::Child,
+    process::{Child, Command},
     time::Duration,
 };
 
@@ -46,6 +46,30 @@ pub const DAEMON_READY_TIMEOUT: Duration = Duration::from_secs(20);
 const POLL_INTERVAL: Duration = Duration::from_millis(50);
 /// Port collisions are rare and independent, so a couple of retries converges.
 const SPAWN_ATTEMPTS: usize = 4;
+
+/// The `notesmith` binary, confined to `root`.
+///
+/// It inherits none of the folders of whoever runs the tests. A folder that is
+/// left out here would be the real one, where a daemon opens the databases of
+/// the user and a command finds the daemon the user has running. Nor does it
+/// inherit any `NOTESMITH_` setting: `NOTESMITH_URL` would send the commands to
+/// another daemon.
+pub fn notesmith(root: &Path) -> Command {
+    let mut command = Command::new(std::env::var("CARGO_BIN_EXE_notesmith").unwrap());
+    for (name, _) in std::env::vars_os() {
+        if name.to_string_lossy().starts_with("NOTESMITH_") {
+            command.env_remove(name);
+        }
+    }
+    command
+        .env("HOME", root)
+        .env("XDG_CONFIG_HOME", root.join("config-home"))
+        .env("XDG_CACHE_HOME", root.join("cache-home"))
+        .env("XDG_DATA_HOME", root.join("data-home"))
+        .env("XDG_STATE_HOME", root.join("state-home"))
+        .env("XDG_RUNTIME_DIR", root.join("runtime"));
+    command
+}
 
 /// An ephemeral port, free at the moment it is returned.
 ///

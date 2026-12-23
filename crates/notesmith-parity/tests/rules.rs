@@ -420,7 +420,7 @@ fn key_order_of_frontmatter_is_a_field_of_its_own() {
 fn every_rule_is_explained_and_has_its_own_name() {
     let mut names: Vec<_> = rules::ALL.iter().map(|rule| rule.id).collect();
     names.dedup();
-    assert_eq!(names.len(), 9);
+    assert_eq!(names.len(), 10);
     let readme = include_str!("../README.md");
     for rule in rules::ALL {
         assert!(!rule.why.is_empty() && !rule.blind_to.is_empty());

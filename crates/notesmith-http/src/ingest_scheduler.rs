@@ -350,12 +350,15 @@ mod tests {
     #[tokio::test]
     async fn supervise_once_spawns_and_reaps_runtime_vaults() {
         use crate::server::{build_app_state, create_vault_state};
+        use crate::storage::StorageDirs;
         use notesmith_config::GlobalConfig;
         use std::sync::Arc;
         use tokio::sync::RwLock;
 
+        let storage = TempDir::new().unwrap();
+        let dirs = StorageDirs::under(storage.path());
         let state = Arc::new(RwLock::new(
-            build_app_state(&GlobalConfig::default()).unwrap(),
+            build_app_state(&GlobalConfig::default(), &dirs).unwrap(),
         ));
         let mut workers: HashMap<String, JoinHandle<()>> = HashMap::new();
         // A long interval keeps spawned workers parked on the startup delay so
@@ -367,12 +370,9 @@ mod tests {
 
         let vault = TempDir::new().unwrap();
         std::fs::write(vault.path().join("a.md"), "# A\n\ncontent").unwrap();
-        // Unique per scheduler test: create_vault_state resolves the search
-        // index from the global cache dir by vault name, so twin tests
-        // sharing a name collide on the Tantivy writer lock.
         let vault_name = "ingest-sched-vault";
         {
-            let vs = create_vault_state(vault_name, vault.path()).unwrap();
+            let vs = create_vault_state(vault_name, vault.path(), &dirs).unwrap();
             state
                 .write()
                 .await

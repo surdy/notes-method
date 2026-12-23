@@ -31,6 +31,7 @@ use tokio::task::JoinHandle;
 
 use crate::events::{EventType, VaultEvent};
 use crate::server::SharedAppState;
+use crate::storage::StorageDirs;
 use gate::{GateDecision, evaluate_gate};
 use run::{JobEnv, run_agent_job, run_command_job};
 use schedule::{JobAction, is_due, validate_action, validate_job};
@@ -158,8 +159,8 @@ struct RunnerCtx {
 }
 
 impl RunnerCtx {
-    fn for_vault(vault_name: &str) -> anyhow::Result<Self> {
-        let data_dir = crate::server::vault_data_dir(vault_name)?;
+    fn for_vault(vault_name: &str, dirs: &StorageDirs) -> anyhow::Result<Self> {
+        let data_dir = dirs.vault_data_dir(vault_name)?;
         Ok(Self {
             vault_name: vault_name.to_string(),
             store: JobStateStore::at_path(data_dir.join("jobs-state.json")),
@@ -654,18 +655,19 @@ pub async fn trigger_job(
     vault_name: &str,
     job_name: &str,
 ) -> TriggerOutcome {
-    let job: Option<JobConfig> = {
+    let (job, dirs): (Option<JobConfig>, StorageDirs) = {
         let app = state.read().await;
         let Some(vault) = app.vaults.get(vault_name) else {
             return TriggerOutcome::UnknownVault;
         };
-        vault
+        let job = vault
             .vault_config
             .load()
             .jobs
             .iter()
             .find(|job| job.name == job_name)
-            .cloned()
+            .cloned();
+        (job, app.dirs.clone())
     };
     let Some(job) = job else {
         return TriggerOutcome::UnknownJob;
@@ -684,7 +686,7 @@ pub async fn trigger_job(
             JobAction::Agent(_) => schedule::DEFAULT_AGENT_JOB_TIMEOUT,
         });
 
-    let ctx = match RunnerCtx::for_vault(vault_name) {
+    let ctx = match RunnerCtx::for_vault(vault_name, &dirs) {
         Ok(ctx) => ctx,
         Err(error) => return TriggerOutcome::NotRunnable(error.to_string()),
     };
@@ -724,7 +726,8 @@ pub async fn trigger_job(
 /// scheduling pass every `tick`.
 fn spawn_job_runner(vault_name: String, state: SharedAppState, tick: Duration) -> JoinHandle<()> {
     tokio::spawn(async move {
-        let ctx = match RunnerCtx::for_vault(&vault_name) {
+        let dirs = state.read().await.dirs.clone();
+        let ctx = match RunnerCtx::for_vault(&vault_name, &dirs) {
             Ok(ctx) => ctx,
             Err(error) => {
                 tracing::warn!(
@@ -828,11 +831,12 @@ mod tests {
         std::fs::write(dir.join("vault.toml"), body).unwrap();
     }
 
-    async fn state_with_vault(vault_name: &str, root: &Path) -> SharedAppState {
+    async fn state_with_vault(vault_name: &str, root: &Path, storage: &Path) -> SharedAppState {
+        let dirs = StorageDirs::under(storage);
         let state = Arc::new(RwLock::new(
-            build_app_state(&GlobalConfig::default()).unwrap(),
+            build_app_state(&GlobalConfig::default(), &dirs).unwrap(),
         ));
-        let vs = create_vault_state(vault_name, root).unwrap();
+        let vs = create_vault_state(vault_name, root, &dirs).unwrap();
         state
             .write()
             .await
@@ -874,7 +878,7 @@ timeout = "10s"
         );
 
         let vault_name = "jobs-runner-vault";
-        let state = state_with_vault(vault_name, vault.path()).await;
+        let state = state_with_vault(vault_name, vault.path(), scratch.path()).await;
         let mut event_rx = state.read().await.event_tx.subscribe();
         let ctx = test_ctx(vault_name, &scratch);
         let mut warned = HashSet::new();
@@ -953,7 +957,7 @@ command = "ok.sh"
         );
 
         let vault_name = "jobs-skip-vault";
-        let state = state_with_vault(vault_name, vault.path()).await;
+        let state = state_with_vault(vault_name, vault.path(), scratch.path()).await;
         let ctx = test_ctx(vault_name, &scratch);
         let mut warned = HashSet::new();
 
@@ -993,7 +997,7 @@ timeout = "1s"
         );
 
         let vault_name = "jobs-timeout-vault";
-        let state = state_with_vault(vault_name, vault.path()).await;
+        let state = state_with_vault(vault_name, vault.path(), scratch.path()).await;
         let mut event_rx = state.read().await.event_tx.subscribe();
         let ctx = test_ctx(vault_name, &scratch);
 
@@ -1024,7 +1028,7 @@ timeout = "1s"
         );
 
         let vault_name = "jobs-toggle-vault";
-        let state = state_with_vault(vault_name, vault.path()).await;
+        let state = state_with_vault(vault_name, vault.path(), scratch.path()).await;
         let ctx = test_ctx(vault_name, &scratch);
         let mut warned = HashSet::new();
 
@@ -1063,7 +1067,7 @@ command = "job.sh"
         );
 
         let vault_name = "jobs-catchup-vault";
-        let state = state_with_vault(vault_name, vault.path()).await;
+        let state = state_with_vault(vault_name, vault.path(), scratch.path()).await;
         let ctx = test_ctx(vault_name, &scratch);
 
         // Simulate a run recorded two days ago: today's 00:00 fire was missed
@@ -1110,7 +1114,7 @@ agent = { prompt = "daily-note", allow_writes = true }
         );
 
         let vault_name = "jobs-agent-vault";
-        let state = state_with_vault(vault_name, vault.path()).await;
+        let state = state_with_vault(vault_name, vault.path(), scratch.path()).await;
         let mut event_rx = state.read().await.event_tx.subscribe();
         let ctx = test_ctx(vault_name, &scratch);
         // The stub stands in for the notesmith CLI: no LLM runs in tests.
@@ -1157,7 +1161,7 @@ agent = { prompt = "daily-note", allow_writes = true }
         );
 
         let vault_name = "jobs-agent-ro-vault";
-        let state = state_with_vault(vault_name, vault.path()).await;
+        let state = state_with_vault(vault_name, vault.path(), scratch.path()).await;
         let mut event_rx = state.read().await.event_tx.subscribe();
         let ctx = test_ctx(vault_name, &scratch);
         write_executable(&ctx.notesmith_bin.clone(), "#!/bin/sh\nexit 0\n");
@@ -1187,7 +1191,7 @@ agent = { prompt = "daily-note", allow_writes = true }
         );
 
         let vault_name = "jobs-agent-fail-vault";
-        let state = state_with_vault(vault_name, vault.path()).await;
+        let state = state_with_vault(vault_name, vault.path(), scratch.path()).await;
         let ctx = test_ctx(vault_name, &scratch);
         write_executable(&ctx.notesmith_bin.clone(), "#!/bin/sh\nexit 9\n");
 
@@ -1226,7 +1230,7 @@ after = ["calendar-sync"]
         );
 
         let vault_name = "jobs-gating-vault";
-        let state = state_with_vault(vault_name, vault.path()).await;
+        let state = state_with_vault(vault_name, vault.path(), scratch.path()).await;
         let ctx = test_ctx(vault_name, &scratch);
         let mut warned = HashSet::new();
 
@@ -1287,7 +1291,7 @@ after = ["calendar-sync"]
         );
 
         let vault_name = "jobs-bad-after-vault";
-        let state = state_with_vault(vault_name, vault.path()).await;
+        let state = state_with_vault(vault_name, vault.path(), scratch.path()).await;
         let ctx = test_ctx(vault_name, &scratch);
 
         runner_pass(&state, &ctx, Utc::now(), &mut HashSet::new()).await;
@@ -1298,6 +1302,7 @@ after = ["calendar-sync"]
     #[tokio::test]
     async fn manual_trigger_bypasses_after_gating() {
         let vault = TempDir::new().unwrap();
+        let scratch = TempDir::new().unwrap();
         write_executable(
             &vault.path().join("gated.sh"),
             "#!/bin/sh\ntouch manual-bypass\n",
@@ -1322,7 +1327,7 @@ after = ["calendar-sync"]
         );
 
         let vault_name = "jobs-manual-bypass-vault";
-        let state = state_with_vault(vault_name, vault.path()).await;
+        let state = state_with_vault(vault_name, vault.path(), scratch.path()).await;
 
         // The prereq has never succeeded, yet a manual trigger runs anyway.
         let outcome = trigger_job(state.clone(), vault_name, "briefing").await;
@@ -1338,8 +1343,10 @@ after = ["calendar-sync"]
 
     #[tokio::test]
     async fn supervise_once_spawns_and_reaps_runtime_vaults() {
+        let storage = TempDir::new().unwrap();
+        let dirs = StorageDirs::under(storage.path());
         let state = Arc::new(RwLock::new(
-            build_app_state(&GlobalConfig::default()).unwrap(),
+            build_app_state(&GlobalConfig::default(), &dirs).unwrap(),
         ));
         let mut runners: HashMap<String, JoinHandle<()>> = HashMap::new();
         let tick = Duration::from_secs(3600);
@@ -1349,10 +1356,9 @@ after = ["calendar-sync"]
 
         let vault = TempDir::new().unwrap();
         std::fs::write(vault.path().join("a.md"), "# A\n\ncontent").unwrap();
-        // Unique name: shared per-name search-index locks across tests.
         let vault_name = "jobs-sched-vault";
         {
-            let vs = create_vault_state(vault_name, vault.path()).unwrap();
+            let vs = create_vault_state(vault_name, vault.path(), &dirs).unwrap();
             state
                 .write()
                 .await
@@ -1415,7 +1421,7 @@ success_when = "SELECT path FROM v_notes WHERE path = 'seed.md'"
 "#,
         );
         let vault_name = "jobs-success-when-nw";
-        let state = state_with_vault(vault_name, vault.path()).await;
+        let state = state_with_vault(vault_name, vault.path(), scratch.path()).await;
         let mut event_rx = state.read().await.event_tx.subscribe();
         let ctx = test_ctx(vault_name, &scratch);
         // Stub agent exits 0 but performs no MCP writes → base verdict NoWrites.
@@ -1462,7 +1468,7 @@ success_when = "SELECT path FROM v_notes WHERE path = 'never-exists.md'"
 "#,
         );
         let vault_name = "jobs-success-when-fail";
-        let state = state_with_vault(vault_name, vault.path()).await;
+        let state = state_with_vault(vault_name, vault.path(), scratch.path()).await;
         let mut event_rx = state.read().await.event_tx.subscribe();
         let ctx = test_ctx(vault_name, &scratch);
 
@@ -1502,7 +1508,7 @@ success_when = "SELECT * FROM no_such_view"
 "#,
         );
         let vault_name = "jobs-success-when-sqlerr";
-        let state = state_with_vault(vault_name, vault.path()).await;
+        let state = state_with_vault(vault_name, vault.path(), scratch.path()).await;
         let ctx = test_ctx(vault_name, &scratch);
 
         runner_pass(&state, &ctx, Utc::now(), &mut HashSet::new()).await;
@@ -1534,7 +1540,7 @@ success_when = "SELECT path FROM v_notes WHERE path = 'Inbox/Fresh.md'"
 "#,
         );
         let vault_name = "jobs-success-when-fresh";
-        let state = state_with_vault(vault_name, vault.path()).await;
+        let state = state_with_vault(vault_name, vault.path(), scratch.path()).await;
         let ctx = test_ctx(vault_name, &scratch);
 
         // The note does not exist at config time; write it through Ops (as an

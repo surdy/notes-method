@@ -101,6 +101,7 @@ fn build_state(vault_name: &str, root: &Path) -> AppState {
         event_buffer: Arc::new(notesmith_http::EventBuffer::new(
             notesmith_http::events::EVENT_BUFFER_CAPACITY,
         )),
+        dirs: notesmith_http::StorageDirs::under(&root.join(".notesmith-bridge-test-storage")),
         global_config_path: root.join(".notesmith-bridge-test-config.toml"),
         started_at: Utc::now(),
         sse_connection_count: Arc::new(AtomicUsize::new(0)),
