@@ -183,6 +183,14 @@ class HeldBack(unittest.TestCase):
             shutil.rmtree(self.held.folder.parent)
             self.held.seal_file.unlink()
 
+    def test_knows_the_shared_files_of_earlier_splits(self):
+        self.stage(["s/shared/target.md"])
+        self.split()
+        self.stage([f"s/a/{number}.md" for number in range(5)], "[[target]]")
+        self.split()
+        found = self.held.batches()[-1]["traits"]
+        self.assertEqual({tuple(traits) for traits in found.values()}, {("s/a None", "s/shared/target.md")})
+
     def test_refuses_a_link_to_a_case(self):
         self.stage(CASES)
         for path, text in (("s/shared/x.md", "![[minimal-0#part|text]]"), ("s/a/minimal-1.md", "[x](../b/Minimal-0.md)")):

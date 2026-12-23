@@ -366,8 +366,11 @@ def split(staging, held, root):
                  for path in files if path.endswith(".md")}
         made = [f"{path.split('/')[0]}/{note}" for path in shared if path.endswith("/" + MADE_NOTES)
                 for note in json.loads((staging / path).read_text())]
-        check_links(texts, [*shared, *made], [path for path in files if path not in shared])
-        found = {case: traits(case, texts[case], [*shared, *made]) for case in new}
+        there = [path.relative_to(corpus).as_posix() for name in {path.split("/")[0] for path in files}
+                 for path in (corpus / name).rglob("*") if path.is_file()]
+        targets = {*shared, *made, *filter(is_shared, there)}
+        check_links(texts, targets, [path for path in files if path not in shared])
+        found = {case: traits(case, texts[case], targets) for case in new}
         chosen = choose(new, held.key(), traits=found)
         only_hidden = [path for path in sources if not (held.folder / path).exists()]
         with_shared = [path for path in shared if not (vaults / path).exists()]
