@@ -210,7 +210,8 @@ What matters for the output:
 - **Embedded PDFs are complete.** Obsidian shows an empty viewer, "of 0", both while it
   loads a PDF and when it cannot open it. So the plugin opens the file of every PDF viewer
   on the page itself, also in embedded notes, with the pdf.js that Obsidian offers to
-  plugins. The plugin waits until each viewer shows the right number of pages and has finished the
+  plugins. `opened_pdfs` in `capture.json` lists them for each capture that has any. The
+  plugin waits until each viewer shows the right number of pages and has finished the
   pages it has begun with. It draws only those near the visible part. A file that is no
   PDF gives the empty viewer, and one with a password the question for it. A note that
   embeds a PDF without pages is rejected, because Obsidian fails on it. So is one with a

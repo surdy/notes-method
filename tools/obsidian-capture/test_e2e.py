@@ -332,6 +332,9 @@ class EndToEndTest(unittest.TestCase):
         self.assertEqual({(r["path"], r["reason"]) for r in self.record("pdfs-out")["rejected"]},
                          {("none.md", "Error: none.pdf has no pages"),
                           ("gone.md", "Error: cannot tell which file gone.pdf is, which the note embeds")})
+        captures = {d["path"]: d["captures"] for d in self.record("pdfs-out")["documents"]}
+        for kind in ("html/strict-off", "reading-view"):
+            self.assertEqual(captures["slow-file.md"][kind]["opened_pdfs"], ["many.pdf", "one.pdf"])
         for name, (_, counts) in notes.items():
             for kind in ("html/strict-off", "html/strict-on", "reading-view"):
                 with self.subTest(name, kind=kind):

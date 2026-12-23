@@ -545,6 +545,8 @@ def describe(result):
     record = {"empty": result["empty"], "ignored": ignored}
     if "vault-id" in ignored:
         record["vault_id"] = result["vault_id"]
+    if result["opened_pdfs"]:
+        record["opened_pdfs"] = result["opened_pdfs"]
     if result["mermaid"]:
         record["mermaid"] = result["mermaid"]
     return record

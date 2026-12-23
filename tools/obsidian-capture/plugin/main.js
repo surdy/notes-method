@@ -125,6 +125,7 @@ module.exports = class CapturePlugin extends obsidian.Plugin {
       return {
         empty: !html.trim(),
         mermaid,
+        opened_pdfs: Array.from(this.pdfs.keys(), (pdf) => pdf.path).sort(),
         // Obsidian gives the vault a new id at every start and puts it in image URLs.
         vault_id: /^app:\/\/([^/]+)\//.exec(this.app.vault.getResourcePath(file))[1],
       };

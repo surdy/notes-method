@@ -82,7 +82,7 @@ def turn_report(turn):
         html += '<p id="x-%s">' % uuid.uuid4().hex[:16]
     if bad and mode in ("empty", "lost"):
         html, outcome["empty"] = "", mode == "empty"
-    outcome["mermaid"] = []
+    outcome["mermaid"], outcome["opened_pdfs"] = [], ["Sub/x.pdf"] if doc == "a.md" else []
     if bad and mode.startswith("diagram"):
         html += '<div class="mermaid">1</div><p><code>class="mermaid"</code><div class="x mermaid node-insert-event">2</div>'
         html += '<p class="mermaid-x not-mermaid">'

@@ -201,6 +201,12 @@ class CaptureTest(unittest.TestCase):
         self.assertEqual(captures["a.md"]["reading-view"]["ignored"], [*ids, "reading-view-height"])
         self.assertEqual(captures["Sub/b c.md"]["html/strict-on"]["ignored"], [])
 
+    def test_pdfs_that_the_plugin_opened_are_recorded(self):
+        self.run_main()
+        captures = {d["path"]: d["captures"]["html/strict-on"] for d in self.record()["documents"]}
+        self.assertEqual(captures["a.md"]["opened_pdfs"], ["Sub/x.pdf"])
+        self.assertNotIn("opened_pdfs", captures["Sub/b c.md"])
+
     def test_diagram_sources_are_recorded(self):
         code, stderr = self.run_main("--reading-view=2", FAKE_MODE="diagrams")
         self.assertEqual(code, 0, stderr)
