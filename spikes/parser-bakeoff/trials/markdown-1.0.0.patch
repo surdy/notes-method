@@ -1,0 +1,277 @@
+diff --git a/src/construct/attention.rs b/src/construct/attention.rs
+index 4cfff4a..b22bf00 100644
+--- a/src/construct/attention.rs
++++ b/src/construct/attention.rs
+@@ -76,10 +76,10 @@
+ //! [html-strong]: https://html.spec.whatwg.org/multipage/text-level-semantics.html#the-strong-element
+ //! [html-del]: https://html.spec.whatwg.org/multipage/edits.html#the-del-element
+ 
+-use crate::event::{Event, Kind, Name, Point};
++use crate::event::{Content, Event, Kind, Link, Name, Point};
+ use crate::resolve::Name as ResolveName;
+ use crate::state::{Name as StateName, State};
+-use crate::subtokenize::Subresult;
++use crate::subtokenize::{link, Subresult};
+ use crate::tokenizer::Tokenizer;
+ use crate::util::char::{
+     after_index as char_after_index, before_index as char_before_index, classify_opt,
+@@ -117,11 +117,23 @@ struct Sequence {
+ ///     ^
+ /// ```
+ pub fn start(tokenizer: &mut Tokenizer) -> State {
+-    // Emphasis/strong:
+-    if (tokenizer.parse_state.options.constructs.attention
+-        && matches!(tokenizer.current, Some(b'*' | b'_')))
+-        // GFM strikethrough:
+-        || (tokenizer.parse_state.options.constructs.gfm_strikethrough && tokenizer.current == Some(b'~'))
++    if tokenizer.parse_state.options.constructs.attention
++        && matches!(tokenizer.current, Some(b'*' | b'_'))
++    {
++        let start = tokenizer.point.index;
++        let text = &tokenizer.parse_state.bytes[start..tokenizer.limit];
++        let Some((mark, length)) = emphasis_end(text) else {
++            return State::Nok;
++        };
++        let (group, _, _) = names(mark);
++        tokenizer.tokenize_state.size = mark;
++        tokenizer.tokenize_state.end = start + length;
++        tokenizer.enter(group);
++        State::Retry(StateName::AttentionOpen)
++    }
++    // GFM strikethrough:
++    else if tokenizer.parse_state.options.constructs.gfm_strikethrough
++        && tokenizer.current == Some(b'~')
+     {
+         tokenizer.tokenize_state.marker = tokenizer.current.unwrap();
+         tokenizer.enter(Name::AttentionSequence);
+@@ -131,6 +143,80 @@ pub fn start(tokenizer: &mut Tokenizer) -> State {
+     }
+ }
+ 
++fn names(mark: usize) -> (Name, Name, Name) {
++    if mark == 1 {
++        (Name::Emphasis, Name::EmphasisSequence, Name::EmphasisText)
++    } else {
++        (Name::Strong, Name::StrongSequence, Name::StrongText)
++    }
++}
++
++/// In opening or closing sequence.
++pub fn open(tokenizer: &mut Tokenizer) -> State {
++    let (group, sequence, text) = names(tokenizer.tokenize_state.size);
++    let is_closing = tokenizer.point.index >= tokenizer.tokenize_state.end;
++    if tokenizer.tokenize_state.size_b == 0 {
++        tokenizer.enter(sequence.clone());
++    }
++    if tokenizer.tokenize_state.size_b < tokenizer.tokenize_state.size {
++        tokenizer.tokenize_state.size_b += 1;
++        tokenizer.consume();
++        return State::Next(StateName::AttentionOpen);
++    }
++    tokenizer.tokenize_state.size_b = 0;
++    tokenizer.exit(sequence);
++    // The end is reached with nothing left to consume.
++    if is_closing && tokenizer.point.index > tokenizer.tokenize_state.end {
++        tokenizer.exit(group);
++        tokenizer.tokenize_state.size = 0;
++        tokenizer.tokenize_state.end = 0;
++        tokenizer.tokenize_state.connect = false;
++        State::Ok
++    } else {
++        tokenizer.enter(text);
++        tokenizer.tokenize_state.connect = false;
++        State::Retry(StateName::AttentionBetween)
++    }
++}
++
++/// Between the sequences, at the start of a line or at its end.
++pub fn between(tokenizer: &mut Tokenizer) -> State {
++    if tokenizer.point.index >= tokenizer.tokenize_state.end {
++        let (_, _, text) = names(tokenizer.tokenize_state.size);
++        tokenizer.exit(text);
++        return State::Retry(StateName::AttentionOpen);
++    }
++    // Line endings are part of the text, which is tokenized later. Not called data, because
++    // adjacent data is merged.
++    tokenizer.enter_link(
++        Name::Content,
++        Link {
++            previous: None,
++            next: None,
++            content: Content::Text,
++        },
++    );
++    if tokenizer.tokenize_state.connect {
++        let index = tokenizer.events.len() - 1;
++        link(&mut tokenizer.events, index);
++    }
++    tokenizer.tokenize_state.connect = true;
++    State::Retry(StateName::AttentionData)
++}
++
++/// In the text between the sequences.
++pub fn data(tokenizer: &mut Tokenizer) -> State {
++    let is_line_ending = tokenizer.previous == Some(b'\n')
++        && tokenizer.events.last().is_some_and(|event| event.point.index < tokenizer.point.index);
++    if tokenizer.point.index >= tokenizer.tokenize_state.end || is_line_ending {
++        tokenizer.exit(Name::Content);
++        State::Retry(StateName::AttentionBetween)
++    } else {
++        tokenizer.consume();
++        State::Next(StateName::AttentionData)
++    }
++}
++
+ /// In sequence.
+ ///
+ /// ```markdown
+@@ -438,3 +524,50 @@ fn match_sequences(
+ 
+     next
+ }
++
++/// Where the emphasis ends that starts with this text, as Obsidian sees it: the length of the
++/// markers, and where the closing one starts. What is in between does not matter.
++pub(crate) fn emphasis_end(text: &[u8]) -> Option<(usize, usize)> {
++    let mark = *text.first()?;
++    let is_empty = |inside: &[u8]| inside.iter().all(u8::is_ascii_whitespace);
++    let strong = || {
++        let mut at = 2;
++        while text.get(1) == Some(&mark) && at + 1 < text.len() {
++            if text[at] == b'\\' {
++                at += 2;
++                continue;
++            }
++            if text[at] == mark && text[at + 1] == mark {
++                if is_empty(&text[2..at]) && text.get(at + 2) != Some(&mark) {
++                    return None;
++                }
++                // Of a longer run, the last two.
++                if text.get(at + 2) != Some(&mark) {
++                    return Some((2, at));
++                }
++            }
++            at += 1;
++        }
++        None
++    };
++    let emphasis = || {
++        let mut at = 1;
++        while at < text.len() {
++            if text[at] == b'\\' {
++                at += 2;
++            } else if text[at] != mark {
++                at += 1;
++            } else if text.get(at + 1) == Some(&mark) {
++                at += 2;
++            } else if is_empty(&text[1..at]) || text[at - 1] == mark {
++                return None;
++            } else if mark == b'*' || !text.get(at + 1).is_some_and(u8::is_ascii_alphanumeric) {
++                return Some((1, at));
++            } else {
++                at += 1;
++            }
++        }
++        None
++    };
++    strong().or_else(emphasis)
++}
+diff --git a/src/construct/heading_setext.rs b/src/construct/heading_setext.rs
+index e4f8e42..9989f16 100644
+--- a/src/construct/heading_setext.rs
++++ b/src/construct/heading_setext.rs
+@@ -98,6 +98,18 @@ pub fn start(tokenizer: &mut Tokenizer) -> State {
+                 &[Name::LineEnding, Name::SpaceOrTab],
+             )]
+             .name, Name::Content | Name::HeadingSetextUnderline))
++        // The heading is one line, and its underline starts at the margin.
++        && !matches!(tokenizer.current, Some(b'\t' | b' '))
++        && {
++            let last = skip::opt_back(
++                &tokenizer.events,
++                tokenizer.events.len() - 1,
++                &[Name::LineEnding, Name::SpaceOrTab],
++            );
++            last < 3
++                || tokenizer.events[last - 2].name != Name::LineEnding
++                || tokenizer.events[last - 4].name != Name::Content
++        }
+     {
+         tokenizer.enter(Name::HeadingSetextUnderline);
+ 
+diff --git a/src/state.rs b/src/state.rs
+index 5e765c7..d096ee9 100644
+--- a/src/state.rs
++++ b/src/state.rs
+@@ -45,6 +45,9 @@ impl State {
+ pub enum Name {
+     AttentionStart,
+     AttentionInside,
++    AttentionOpen,
++    AttentionBetween,
++    AttentionData,
+ 
+     AutolinkStart,
+     AutolinkOpen,
+@@ -474,6 +477,9 @@ pub fn call(tokenizer: &mut Tokenizer, name: Name) -> State {
+     let func = match name {
+         Name::AttentionStart => construct::attention::start,
+         Name::AttentionInside => construct::attention::inside,
++        Name::AttentionOpen => construct::attention::open,
++        Name::AttentionBetween => construct::attention::between,
++        Name::AttentionData => construct::attention::data,
+ 
+         Name::AutolinkStart => construct::autolink::start,
+         Name::AutolinkOpen => construct::autolink::open,
+diff --git a/src/subtokenize.rs b/src/subtokenize.rs
+index 02f9afd..078bebe 100644
+--- a/src/subtokenize.rs
++++ b/src/subtokenize.rs
+@@ -143,6 +143,12 @@ pub fn subtokenize(
+                     }
+                 }
+ 
++                let mut last = index;
++                while let Some(next) = events[last].link.as_ref().and_then(|link| link.next) {
++                    last = next;
++                }
++                tokenizer.limit = events[last + 1].point.index;
++
+                 // Loop through links to pass them in order to the subtokenizer.
+                 while let Some(index) = link_index {
+                     let enter = &events[index];
+diff --git a/src/tokenizer.rs b/src/tokenizer.rs
+index b30098c..83f2546 100644
+--- a/src/tokenizer.rs
++++ b/src/tokenizer.rs
+@@ -321,6 +321,8 @@ pub struct Tokenizer<'a> {
+     pub pierce: bool,
+     /// Whether this line is lazy: there are less containers than before.
+     pub lazy: bool,
++    /// Where the content ends that is tokenized.
++    pub limit: usize,
+ }
+ 
+ impl<'a> Tokenizer<'a> {
+@@ -333,6 +335,7 @@ impl<'a> Tokenizer<'a> {
+             column_start: vec![],
+             first_line: point.line,
+             line_start: point.clone(),
++            limit: parse_state.bytes.len(),
+             consumed: true,
+             attempts: vec![],
+             point,
+diff --git a/src/util/infer.rs b/src/util/infer.rs
+index 0973913..dd8cb2e 100644
+--- a/src/util/infer.rs
++++ b/src/util/infer.rs
+@@ -104,7 +104,8 @@ pub fn list_item_loose(events: &[Event], mut index: usize) -> bool {
+         } else {
+             balance -= 1;
+ 
+-            if balance == 1 && event.name == Name::BlankLineEnding {
++            // A blank line anywhere inside is enough, however deep.
++            if balance >= 1 && event.name == Name::BlankLineEnding {
+                 // Blank line directly after a prefix:
+                 //
+                 // ```markdown
