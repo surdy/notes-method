@@ -133,6 +133,15 @@ fn the_version_that_the_seal_is_of_is_found_beside_the_folder() {
 }
 
 #[test]
+fn hidden_files_are_no_vaults() {
+    let set = Set::new();
+    set.write("vaults/.DS_Store", "x");
+    set.write(".seal", "x");
+    let (ok, text) = set.score(&set.folder());
+    assert!(ok, "{text}");
+}
+
+#[test]
 fn the_hash_is_that_of_corpus_py() {
     // test_corpus.py has the same files and the same hash.
     let folder = TempDir::new().unwrap();
@@ -157,10 +166,7 @@ fn a_changed_set_is_refused_and_so_is_one_that_obsidian_has_not_seen() {
         let set = Set::new();
         set.write(path, "easier");
         let (ok, text) = set.score(&set.folder());
-        assert!(
-            !ok && text.contains("changed since they were sealed"),
-            "{text}"
-        );
+        assert!(!ok && text.contains("not those of this checkout"), "{text}");
         set.seal();
         let (ok, text) = set.score(&set.folder());
         assert!(!ok && text.contains("has not seen"), "{text}");

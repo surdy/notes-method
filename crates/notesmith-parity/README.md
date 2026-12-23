@@ -103,7 +103,7 @@ So a fix takes two changes:
 2. Run `promote` and commit the list. From then on the cases must pass.
 
 `tools/obsidian-parity/check-change.sh BASE` checks this. It names the files on both sides, and
-only the number of them for a folder with many. It also builds the state before
+only sums up the new ones of a folder of fixtures if they are many. It also builds the state before
 the change and compares the verdict on every case. Whatever passed has to pass still, which
 protects fixed cases until they are promoted. If only the judge changed, whatever failed has
 to fail still, because the parser has not become any better. Together with `check`, this is

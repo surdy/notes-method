@@ -47,7 +47,10 @@ pub fn load(repository: &Path, folder: &Path) -> anyhow::Result<Vec<Vault>> {
         }
     }
     let Some(folder) = sealed else {
-        bail!("the held-back cases have changed since they were sealed in {SEAL}");
+        bail!(
+            "the held-back cases are not those of this checkout, see {SEAL} and \
+             'Recovery' in test-fixtures/obsidian-parity/corpus/README.md"
+        );
     };
     let vaults = vaults(&folder).map_err(|_| unreadable())?;
     ensure!(!vaults.is_empty(), "there are no held-back cases");
@@ -80,7 +83,11 @@ fn vaults(folder: &Path) -> anyhow::Result<Vec<Vault>> {
     let mut names = Vec::new();
     for entry in fs::read_dir(folder.join("vaults"))? {
         let name = entry?.file_name().into_string();
-        names.push(name.map_err(|_| unreadable())?);
+        let name = name.map_err(|_| unreadable())?;
+        // As in the hash. A file manager may leave some.
+        if !name.starts_with('.') {
+            names.push(name);
+        }
     }
     names.sort();
     let vault = |name: &String| {

@@ -313,7 +313,7 @@ fn read(path: &Path) -> anyhow::Result<String> {
 fn check_change(root: &Path, base: &str, head: &str) -> anyhow::Result<ExitCode> {
     let touched = guard::touched(root, base, head)?;
     for (side, paths) in [("parser", &touched.parser), ("judge", &touched.judge)] {
-        for line in guard::by_folder(paths) {
+        for line in guard::by_folder(paths, &touched.added) {
             println!("{side}: {line}");
         }
     }

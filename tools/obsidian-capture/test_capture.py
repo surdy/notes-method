@@ -378,9 +378,11 @@ class CaptureTest(unittest.TestCase):
     def test_documents_are_looked_up_in_the_copy(self):
         copytree = shutil.copytree
 
-        def copy_and_delete(*args, **options):
-            copytree(*args, **options)
-            (self.vault / "a.md").unlink(missing_ok=True)
+        def copy_and_delete(source, *args, **options):
+            copytree(source, *args, **options)
+            # It calls itself for every folder in there, and a.md may not be copied yet.
+            if pathlib.Path(source) == self.vault:
+                (self.vault / "a.md").unlink()
 
         with mock.patch("shutil.copytree", copy_and_delete):
             code, stderr = self.run_main()

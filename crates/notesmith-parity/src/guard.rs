@@ -15,13 +15,14 @@ const COMPARISON: &str = "crates/notesmith-parity/";
 const CANDIDATES: &str = "crates/notesmith-parity/src/candidates/";
 const REGISTRY: &str = "crates/notesmith-parity/src/candidates/mod.rs";
 const MANIFEST: &str = "crates/notesmith-parity/Cargo.toml";
+const FIXTURES: &str = "test-fixtures/obsidian-parity/";
 const KNOWN_FAILURES: &str = "test-fixtures/obsidian-parity/known-failures/";
 
 /// Captures, known failures, normalization rules, the comparison itself, and what makes or
 /// runs them. A folder ends with `/`.
 const JUDGE: [&str; 5] = [
     COMPARISON,
-    "test-fixtures/obsidian-parity/",
+    FIXTURES,
     "tools/obsidian-parity/",
     "tools/obsidian-capture/",
     ".github/workflows/ci.yml",
@@ -59,6 +60,8 @@ pub fn side(path: &str, crates: &BTreeSet<String>) -> Option<Side> {
 pub struct Touched {
     pub parser: Vec<String>,
     pub judge: Vec<String>,
+    /// Those of both that were not there before.
+    pub added: BTreeSet<String>,
     /// Why both at once are fine this time.
     pub exception: Option<&'static str>,
 }
@@ -69,23 +72,31 @@ impl Touched {
     }
 }
 
-/// The files, but folders with many of them as one line, so that a new capture is not thousands.
-pub fn by_folder(paths: &[String]) -> Vec<String> {
+/// The files, one on each line. Only new fixtures are one line for a folder with many of them, so
+/// that a new vault is not thousands. What is edited or deleted always has its name here.
+pub fn by_folder(paths: &[String], added: &BTreeSet<String>) -> Vec<String> {
     const DEPTH: usize = 4; // as in test-fixtures/obsidian-parity/captures/gfm/
     const FEW: usize = 5;
     let mut folders = BTreeMap::<String, Vec<&String>>::new();
+    let mut lines = Vec::new();
     for path in paths {
+        if !path.starts_with(FIXTURES) || !added.contains(path) {
+            lines.push(path.clone());
+            continue;
+        }
         let parts: Vec<_> = path.split_inclusive('/').collect();
         let folder = parts[..(parts.len() - 1).min(DEPTH)].concat();
         folders.entry(folder).or_default().push(path);
     }
-    let lines = |(folder, paths): (String, Vec<&String>)| {
-        if folder.is_empty() || paths.len() <= FEW {
-            return paths.into_iter().cloned().collect();
+    for (folder, paths) in folders {
+        if paths.len() <= FEW {
+            lines.extend(paths.into_iter().cloned());
+        } else {
+            lines.push(format!("{folder} ({} new files)", paths.len()));
         }
-        vec![format!("{folder} ({} files)", paths.len())]
-    };
-    folders.into_iter().flat_map(lines).collect()
+    }
+    lines.sort();
+    lines
 }
 
 /// What changed from where `head` left `base`, up to `head`.
@@ -107,7 +118,7 @@ pub fn touched(repository: &Path, base: &str, head: &str) -> anyhow::Result<Touc
     let base = base.trim();
     let changed = git(
         repository,
-        &["diff", "--name-only", "-z", "--no-renames", base, head],
+        &["diff", "--name-status", "-z", "--no-renames", base, head],
     )?;
 
     let (before, after) = (Build::at(repository, base)?, Build::at(repository, head)?);
@@ -115,12 +126,16 @@ pub fn touched(repository: &Path, base: &str, head: &str) -> anyhow::Result<Touc
     crates.extend(candidate_crates(&after.lock).unwrap_or_default());
 
     let mut touched = Touched::default();
-    for path in changed.split('\0').filter(|path| !path.is_empty()) {
+    let mut fields = changed.split('\0');
+    while let (Some(status), Some(path)) = (fields.next(), fields.next()) {
         let sides = if matches!(path, "Cargo.toml" | "Cargo.lock") {
             sides_of_build(path, &before, &after, &crates)
         } else {
             side(path, &crates).into_iter().collect()
         };
+        if status == "A" && !sides.is_empty() {
+            touched.added.insert(path.into());
+        }
         for side in sides {
             match side {
                 Side::Parser => touched.parser.push(path.into()),
