@@ -248,7 +248,8 @@ function seedRandom(seed) {
   };
 }
 
-// JSON with sorted keys. JSON.stringify would turn Infinity and NaN, which YAML can
+// JSON with the keys in Obsidian's order, which for frontmatter is the order of the
+// properties. JSON.stringify would turn Infinity and NaN, which YAML can
 // express, into null and drop the sign of -0. Nothing may change without a trace.
 function serialize(value, indent = "\n") {
   if (value === null || typeof value === "string" || typeof value === "boolean") return JSON.stringify(value);
@@ -263,7 +264,7 @@ function serialize(value, indent = "\n") {
   const deeper = indent + " ";
   const items = isArray
     ? Array.from(value, (item) => serialize(item, deeper))
-    : Object.keys(value).sort().map((key) => `${JSON.stringify(key)}: ${serialize(value[key], deeper)}`);
+    : Object.keys(value).map((key) => `${JSON.stringify(key)}: ${serialize(value[key], deeper)}`);
   const [open, close] = isArray ? "[]" : "{}";
   // One line for whatever holds only plain values, such as a position.
   if (!Object.values(value).some((item) => item && typeof item === "object")) return open + items.join(", ") + close;

@@ -36,7 +36,7 @@ DOCUMENTS = {
     "late.md": "![[table.base]]\n\n![[page.pdf]]\n",
     "comment.md": "%%\nonly a comment\n%%\n",
     "breaks.md": "one\ntwo\n",
-    "links.md": "---\nhuge: .inf\nnone: .nan\nzero: -0.0\n---\n\U0001f600 [[m1]] [[m1|again]] ![[pic.png]] "
+    "links.md": "---\nzero: -0.0\nhuge: .inf\nnone: .nan\n---\n\U0001f600 [[m1]] [[m1|again]] ![[pic.png]] "
                 "[[no such note]]\n",
     # Ids that are new at each start or random. m1 is captured in the same vault.
     "ids.md": "![[pic.png]]\n\nOne[^1]\n\n[^1]: note\n\n![[footnote]]\n\n"
@@ -145,6 +145,7 @@ class EndToEndTest(unittest.TestCase):
         self.assertEqual(saved["resolvedLinks"], {"m1.md": 2, "pic.png": 1})
         self.assertEqual(saved["unresolvedLinks"], {"no such note": 1})
         cache = saved["cache"]
+        self.assertEqual(list(cache["frontmatter"]), ["zero", "huge", "none"])  # as in the note
         self.assertEqual(cache["frontmatter"]["huge"], {"$number": "Infinity"})
         self.assertEqual(cache["frontmatter"]["none"], {"$number": "NaN"})
         self.assertIn('"zero": -0', (self.tmp / "first/metadata/links.json").read_text())

@@ -47,9 +47,11 @@ a failure.
 ### Metadata
 
 Each file holds `cache`, `resolvedLinks` and `unresolvedLinks` for one document, with
-the values the public `metadataCache` API gives. Keys are sorted, so the order of
-frontmatter properties is lost. Mind that:
+the values the public `metadataCache` API gives. Mind that:
 
+- keys are in Obsidian's order, which for `frontmatter` is the order in the note. Read the
+  files with a JSON parser that keeps the order. Only names that are whole numbers, such
+  as `2024`, always come first: JavaScript puts them there
 - offsets and columns count UTF-16 code units
 - `Infinity` and `NaN`, which YAML can hold and JSON cannot, are saved as
   `{"$number": "Infinity"}`, `{"$number": "-Infinity"}` and `{"$number": "NaN"}`
