@@ -102,6 +102,12 @@ tests, without recording its source and licence in `THIRD-PARTY.md` in the same 
 the licence fits an MIT project. comrak is under BSD-2-Clause. Texts from the CommonMark
 specification are CC BY-SA 4.0 and stay in the corpus, not in the crate.
 
+**Which cases may be seen.** Whoever works on the parser, person or agent, works only from the corpus and
+the captures that are committed in this repository. They do not open, list or search held-back cases,
+or new cases that are not committed yet, because some of those may be held back. They do not run the
+command that scores held-back cases, and do not try to find out what is missing from the corpus. Whoever
+has seen such a case says so, and it no longer counts as held back.
+
 **From the first commit on**, checked by tests or lints rather than promised:
 
 - **Time grows linearly** with the note, for every construct. Tests count the steps of the parser on

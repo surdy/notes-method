@@ -3,7 +3,8 @@
 How the parser decided in [ADR 0027](../docs/adr/0027-own-parser-from-remark-parse-8.md) is laid
 out, what it takes from remark-parse 8 and what it does differently, and in which pull requests it
 comes. The ADR has the rules, this the plan. **None of it is built yet.** Sizes are estimates and
-names are proposals. Whoever does the work changes this file when they find something better.
+names are proposals. Whoever does the work changes this file when they find something better,
+and works only from the committed corpus.
 
 ## Parts
 
