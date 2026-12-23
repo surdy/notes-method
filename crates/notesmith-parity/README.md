@@ -27,7 +27,8 @@ document tree are one group and probably have one cause.
 
 The notes are the examples of the CommonMark and GFM specifications, handwritten ones for each
 feature, and the older fixtures. [The corpus has its own README](../../test-fixtures/obsidian-parity/corpus/README.md),
-with sources, licences and how to add cases. Each note gives these cases:
+with sources, licences and how to add cases. Its `shared` notes are only there to be linked to, and
+are no cases. Each other note gives these:
 
 - `html/strict-off` and `html/strict-on`: the whole page with either setting of "Strict
   line breaks". Both sides are parsed as HTML5 and compared node by node: elements,
@@ -64,7 +65,7 @@ each applied. Before adding one, consider making the output match instead.
 | `vault-id` | the vault's id in Obsidian's URLs | Obsidian makes up a new one at every start. Only the id that `capture.json` records for this capture is replaced, by `vault-id` | |
 | `footnote-id` | the random end of footnote ids, in `id`, `href` and `data-footnote-id` | It is new for every render. Different numbers stay different | |
 | `math-source` | what MathJax drew. Its input, in `data-latex`, becomes the text of the container | Typesetting is MathJax's work | how a formula looks |
-| `mermaid-source` | what Mermaid drew. Its input, which `capture.json` records for each diagram, becomes the text of the container | Drawing is Mermaid's work, and the HTML has only the drawing. Applies only to Obsidian's side. If a page has more or fewer diagrams than recorded sources, its capture is unusable and the case fails | how a diagram looks |
+| `mermaid-source` | what Mermaid drew. Its input, which `capture.json` records for each diagram, becomes the text of the container | Drawing is Mermaid's work, and the HTML has only the drawing. Applies only to Obsidian's side. An element that the note itself contains as HTML, `null` in `capture.json`, is not a drawing and stays as it is. If a page has more or fewer elements with the class `mermaid` than recorded, its capture is unusable and the case fails | how a diagram looks |
 | `code-highlighting` | `span.token` in `code.language-*`, but not the text in it | Colouring is Prism's work | the colours |
 | `utf16-offsets` | nothing. Offsets become byte offsets into the file | Obsidian counts UTF-16 code units and does not count a byte order mark | |
 | `line-and-column` | `line` and `col` | They repeat the offset, which is checked each time. If they do not, the position stays as it is and cannot match | that Notesmith's own lines and columns are wrong. They count from the end of the frontmatter |
@@ -101,7 +102,8 @@ So a fix takes two changes:
    does not fail. The list is not touched.
 2. Run `promote` and commit the list. From then on the cases must pass.
 
-`tools/obsidian-parity/check-change.sh BASE` checks this. It also builds the state before
+`tools/obsidian-parity/check-change.sh BASE` checks this. It names the files on both sides, and
+only sums up the new ones of a folder of fixtures if they are many. It also builds the state before
 the change and compares the verdict on every case. Whatever passed has to pass still, which
 protects fixed cases until they are promoted. If only the judge changed, whatever failed has
 to fail still, because the parser has not become any better. Together with `check`, this is
@@ -151,23 +153,24 @@ tools/obsidian-parity/refresh.sh [VAULT...]
 ```
 
 It needs what [`tools/obsidian-capture`](../../tools/obsidian-capture/README.md) needs, and
-takes about 40 minutes for all, and one for `gfm`. Never edit a capture by hand: `capture.json` has the
+takes about 40 minutes for all, half of it for `handwritten`, and one for `gfm`. On a busy machine
+it takes twice as long. Never edit a capture by hand: `capture.json` has the
 hash of every file, and the check compares them. If a document cannot be
 captured, nothing is replaced.
 
 ## Baseline
 
-Today's renderer and extraction, candidate `current`, against Obsidian 1.16.2 on 1171 notes, the
-corpus and the older fixtures:
+Today's renderer and extraction, candidate `current`, against Obsidian 1.16.2 on 1202 notes, the
+corpus without its shared notes and the older fixtures:
 
 | | matches Obsidian |
 |---|---|
-| HTML, strict line breaks off | 0 of 1161 |
-| HTML, strict line breaks on | 0 of 1161 |
-| Metadata, single fields that Obsidian fills | 129 of 2116 |
-| Metadata, whole notes | 0 of 1167 |
+| HTML, strict line breaks off | 0 of 1192 |
+| HTML, strict line breaks on | 0 of 1192 |
+| Metadata, single fields that Obsidian fills | 132 of 2174 |
+| Metadata, whole notes | 0 of 1198 |
 
-In 78 more cases only Notesmith has something, mostly tags. The committed list of known
-failures is the exact record. It has 4387 cases: 2322 pages, 1987 fields and those 78. Most pages
+In 80 more cases only Notesmith has something, mostly tags. The committed list of known
+failures is the exact record. It has 4506 cases: 2384 pages, 2042 fields and those 80. Most pages
 already differ in their first element, because Obsidian gives it a `dir` and Notesmith does not.
 `report` has the scores of each set and each feature.

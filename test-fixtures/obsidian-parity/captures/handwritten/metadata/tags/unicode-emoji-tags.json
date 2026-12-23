@@ -1,0 +1,39 @@
+{
+ "cache": {
+  "tags": [
+   {
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 0, "col": 3, "offset": 3}
+    },
+    "tag": "#🚀"
+   },
+   {
+    "position": {
+     "start": {"line": 0, "col": 8, "offset": 8},
+     "end": {"line": 0, "col": 14, "offset": 14}
+    },
+    "tag": "#done✅"
+   },
+   {
+    "position": {
+     "start": {"line": 0, "col": 19, "offset": 19},
+     "end": {"line": 0, "col": 22, "offset": 22}
+    },
+    "tag": "#👩"
+   }
+  ],
+  "sections": [
+   {
+    "type": "paragraph",
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 0, "col": 35, "offset": 35}
+    }
+   }
+  ],
+  "v": 2
+ },
+ "resolvedLinks": {},
+ "unresolvedLinks": {}
+}

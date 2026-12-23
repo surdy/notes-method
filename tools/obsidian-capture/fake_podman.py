@@ -83,7 +83,8 @@ def turn_report(turn):
     if bad and mode.startswith("diagram"):
         html += '<div class="mermaid">1</div><p><code>class="mermaid"</code><div class="x mermaid node-insert-event">2</div>'
         html += '<p class="mermaid-x not-mermaid">'
-        outcome["mermaid"] = ["A-->B\n", "é " + turn["round"] if mode == "diagram-unstable" else "é"]
+        html += '<div class="mermaid">written</div>'
+        outcome["mermaid"] = ["A-->B\n", "é " + turn["round"] if mode == "diagram-unstable" else "é", None]
         if mode == "diagram-lost":
             outcome["mermaid"].pop()
     page = out / turn["output"]

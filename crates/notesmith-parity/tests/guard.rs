@@ -479,3 +479,47 @@ fn every_candidate_and_every_crate_it_is_built_from_is_the_parser() {
         "a candidate lives in a file with its name, and every file is one"
     );
 }
+
+#[test]
+fn only_new_fixtures_are_summed_up() {
+    let repo = Repo::new();
+    let capture = "test-fixtures/obsidian-parity/captures/gfm";
+    let old: Vec<_> = (0..12)
+        .map(|n| format!("{capture}/old-{n:02}.html"))
+        .collect();
+    for path in &old {
+        repo.write(path, "old");
+    }
+    repo.commit("old");
+    repo.git(&["switch", "-c", "topic"]);
+    for path in &old[..6] {
+        repo.write(path, "edited");
+    }
+    for path in &old[6..] {
+        std::fs::remove_file(repo.0.path().join(path)).unwrap();
+    }
+    for n in 0..7 {
+        repo.write(&format!("{capture}/html/strict-on/a/{n}.html"), "new");
+        repo.write(&format!("tools/obsidian-parity/{n}"), "new");
+        repo.write(&format!("crates/notesmith-html/src/new/{n}.rs"), "new");
+    }
+    for n in 0..5 {
+        repo.write(
+            &format!("test-fixtures/obsidian-parity/corpus/few/{n}.md"),
+            "new",
+        );
+    }
+    repo.commit("new");
+    let touched = repo.touched("main", "topic");
+    let mut lines = vec![format!("{capture}/ (7 new files)")];
+    lines.extend(old);
+    lines.extend((0..5).map(|n| format!("test-fixtures/obsidian-parity/corpus/few/{n}.md")));
+    lines.extend((0..7).map(|n| format!("tools/obsidian-parity/{n}")));
+    lines.sort();
+    assert_eq!(guard::by_folder(&touched.judge, &touched.added), lines);
+    let sources = (0..7).map(|n| format!("crates/notesmith-html/src/new/{n}.rs"));
+    assert_eq!(
+        guard::by_folder(&touched.parser, &touched.added),
+        sources.collect::<Vec<_>>()
+    );
+}

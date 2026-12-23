@@ -15,7 +15,16 @@ is no other metadata, and none of it is in the note, where Obsidian would see it
   but those change with every version.
 - In `handwritten`, the case starts with its kind: `minimal`, `boundary`, `malformed` or
   `unicode`. Every feature has all four.
-- `shared` is not a feature. It holds notes for others to link to.
+- `shared` is not a feature. It holds notes for others to link to, which are captured but are no
+  cases.
+
+Some names promise something else than the note shows. They stay, because an id never changes:
+
+- `frontmatter/malformed-json` has JSON as its frontmatter, which is valid YAML, and Obsidian
+  reads it.
+- `tags/malformed-lone-hash` is an empty heading to Obsidian.
+- `tabs/boundary-mixed-list-six-deep` has no tab. Its lists are indented with spaces.
+- `raw-html/boundary-image-data-url` is a Markdown image, not HTML.
 
 ```
 cargo run -p notesmith-parity -- report --only callouts
@@ -53,37 +62,45 @@ vault and the captures, which are made from the same text.
 ## Limits
 
 - Obsidian captured every note here, so none is listed as rejected.
-- There is no raw HTML with the class `mermaid`: the capture tool rejects a page with one,
-  because it cannot tell where it is from.
+- There is no raw HTML with the class `mermaid` yet. The capture tool rejected a page with one
+  when these captures were made.
 - `large-inputs` stays far below what makes Obsidian give up. Every launch reads the whole vault,
   so one note that takes Obsidian seconds would slow down the capture of all the others.
-- The captures of the three sets were made with the capture tool as of `c271dab`. Later versions
-  save the same, but `tool_sha256` in `capture.json` differs.
+- The captures of `commonmark`, `gfm` and the held-back cases were made with the capture tool as of
+  `c271dab`, those of `handwritten` as of `a5e0a61`. Both save the same, but `tool_sha256` in
+  `capture.json` differs.
+- Obsidian does not run the search of a `query` block in a capture, so its page only has the source.
 - How features work together, links between notes and embeds are not covered yet
   ([#314](https://github.com/surdy/notes-method/issues/314)).
 
 ## Adding cases
 
-Put a note into the folder of its feature, or make a new folder. Then:
+**One or a few**: put a note into the folder of its feature, or make a new folder. Then:
 
 ```
 tools/obsidian-parity/refresh.sh test-fixtures/obsidian-parity/corpus/handwritten
 cargo run -p notesmith-parity -- accept
 ```
 
+These are all visible, and take no part in any choice of what is held back. That is right for a
+gap that somebody noticed and for a bug, because whoever works on the parser knows of it anyway.
+If `corpus.py check` says `not OK` afterwards, take another name for the new case.
+
 Notes are compared as bytes, and `.gitattributes` keeps git from changing line endings. Keep
 each vault to a few hundred notes, because Obsidian reads all of it at every launch.
 
-**To hold back a part of many new cases**, write them to a folder outside the repository, as
+**Many at once**, or a new set: hold back a part. Write them to a folder outside the repository, as
 `<set>/<feature>/<case>.md`, and run
 
 ```
 tools/obsidian-parity/corpus.py split FOLDER      # moves them, and says only how many
 tools/obsidian-parity/corpus.py capture           # the ones that are held back
+tools/obsidian-parity/corpus.py check             # OK, or not OK
 ```
 
-and commit `../held-back.sha256`, which both of them renew. The second is also needed after an
-update of Obsidian or of the capture tool.
+and commit `../held-back.sha256`, which the first two renew. `capture` is also needed after an
+update of Obsidian or of the capture tool. A feature with fewer than five new cases in the folder
+stays visible as a whole, so collect them for one `split` rather than running it for each.
 
 A new set also needs a line in `../vaults.txt`. For a new version of a specification, change its
 address and hash in `corpus.py`, and run `corpus.py specs FOLDER` before `split`. Cases that are
@@ -99,9 +116,12 @@ About a fifth of the three sets, chosen before anything was captured:
 | `gfm` | 31 | 10 |
 | `handwritten` | 523 | 133 |
 
+Since then, 35 cases were added to `handwritten` without a split.
+
 The held-back cases are in `$XDG_DATA_HOME/notesmith-parity-held-back`, usually
-`~/.local/share/notesmith-parity-held-back`, or wherever `NOTESMITH_PARITY_HELD_BACK` says. **There
-is no other copy. Back it up**, because the handwritten ones cannot be made again.
+`~/.local/share/notesmith-parity-held-back`, or wherever `NOTESMITH_PARITY_HELD_BACK` says. Beside
+it is at most the version before the last change. **Back it up**, because the handwritten ones cannot
+be made again.
 
 ```
 cargo run -p notesmith-parity -- held-back
@@ -111,9 +131,55 @@ prints the score, and nothing else about them. It fails if the folder is missing
 in it is not as it was when `../held-back.sha256` was written.
 
 **The rule.** `corpus.py split` sorts the new cases of each feature in each set by the HMAC-SHA256
-of their id. It holds back the first fifth, rounded, and at least one. It leaves the last case of
-each kind, and the only case of a feature. The key is random, was made once before anything was
-captured, and is in the folder. With it the choice can be made again from the same cases.
+of their id. If there are at least five, it holds back the first fifth, rounded, but never the last
+case of a kind. The first split, of the cases in the table, did so from two on. The key is random,
+was made once before anything was captured, and is in the folder. So is `batches.json`, with the
+cases of each split. `corpus.py check` makes the choice again from both and compares.
+
+**Recovery.** `split` and `capture` never change the folder in place. They make the next version
+beside it, as `….partial` and once it is complete as `….new`, then renew `../held-back.sha256`, then
+swap, and keep the old version as `….previous`. The score and `check` use whichever of the last three
+the hash is of. That is why both also work on another branch, one version behind.
+
+All checkouts and branches share the folder, but each has its own hash. So if the two do not fit,
+the folder is usually fine and the checkout is old. **Delete nothing, and copy the folder and
+everything beside it before you change any of it.** None of these steps needs a look at the cases.
+
+- *Interrupted*: run the same command again. It finishes the swap, or starts over. For `split`,
+  first write the same notes to the folder again if they are gone.
+- *"… is complete, but not what … says"*: there is a finished `….new`, of another checkout, which
+  has yet to swap it in, or of a run here that stopped right before it renewed the hash. Look for
+  its hash as below. If a branch has it, change the cases there, or merge it first. Only if none has,
+  and it was a run here, rename `….new` and run the command again.
+- *"newer than this checkout"*: the hash here is that of `….previous`. Look for the newer one as below.
+- *"not those of this checkout"*: the hash here fits none of them. This checkout may be two or more
+  versions behind, so look for a newer hash as below, before anything else.
+
+**To look for the hash** of the folder, or of `….new`, go through the other checkouts, also for
+changes that are not committed, and all branches:
+
+```
+git worktree list
+git fetch --all
+git log --all --format='%h %ad %D' -p -- test-fixtures/obsidian-parity/held-back.sha256
+```
+
+Each version has its own hash in the hidden file `.seal` to compare with, except those from before
+`corpus.py` wrote one.
+Then update the branch, or merge the one that has it.
+
+*If no checkout or branch has it*, the change to `held-back.sha256` was thrown away before it was
+committed. Copy `.seal` from the folder over `held-back.sha256`. If `corpus.py check` then says OK,
+the folder has the cases that were chosen, so commit the hash. After a `split`, first run it again
+with the same notes, which brings back those that belong here.
+
+*Only if the folder itself is damaged*, so that `.seal` does not lead to an OK, put back a copy, and
+one that is not older than the newest hash of any branch: `check` in a checkout of that branch says
+OK for it. An older copy lacks the cases that were held back since. Keep the damaged folder, too. Do
+not write a new hash for a folder that you cannot explain.
+
+A version that is about to go but has cases that the next one lacks is kept as `….kept-<hash>`.
+Hidden files, such as those a file manager leaves, do not count.
 
 **What this is good for.** If the score here rises and the one there does not, the parser has been
 fitted to the cases it was shown. Nothing in the repository names what is held back, and no

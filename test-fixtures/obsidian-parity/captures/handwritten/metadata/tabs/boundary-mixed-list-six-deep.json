@@ -1,0 +1,60 @@
+{
+ "cache": {
+  "sections": [
+   {
+    "type": "list",
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 5, "col": 30, "offset": 122}
+    }
+   }
+  ],
+  "listItems": [
+   {
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 0, "col": 9, "offset": 9}
+    },
+    "parent": -1
+   },
+   {
+    "position": {
+     "start": {"line": 1, "col": 2, "offset": 12},
+     "end": {"line": 1, "col": 14, "offset": 24}
+    },
+    "parent": 0
+   },
+   {
+    "position": {
+     "start": {"line": 2, "col": 8, "offset": 33},
+     "end": {"line": 2, "col": 17, "offset": 42}
+    },
+    "parent": 1
+   },
+   {
+    "position": {
+     "start": {"line": 3, "col": 10, "offset": 53},
+     "end": {"line": 3, "col": 22, "offset": 65}
+    },
+    "parent": 2
+   },
+   {
+    "position": {
+     "start": {"line": 4, "col": 16, "offset": 82},
+     "end": {"line": 4, "col": 25, "offset": 91}
+    },
+    "parent": 3
+   },
+   {
+    "position": {
+     "start": {"line": 5, "col": 18, "offset": 110},
+     "end": {"line": 5, "col": 30, "offset": 122}
+    },
+    "parent": 4
+   }
+  ],
+  "v": 2
+ },
+ "resolvedLinks": {},
+ "unresolvedLinks": {}
+}

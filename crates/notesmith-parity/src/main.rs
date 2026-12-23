@@ -198,7 +198,7 @@ fn score_held_back(root: &Path) -> anyhow::Result<ExitCode> {
     for candidate in candidates::all() {
         let results = report::run(&vaults, candidate.as_ref());
         println!("{}", candidate.name());
-        print!("{}", held_back::score(&vaults, results));
+        print!("{}", held_back::score(&vaults, &results));
     }
     Ok(ExitCode::SUCCESS)
 }
@@ -313,8 +313,8 @@ fn read(path: &Path) -> anyhow::Result<String> {
 fn check_change(root: &Path, base: &str, head: &str) -> anyhow::Result<ExitCode> {
     let touched = guard::touched(root, base, head)?;
     for (side, paths) in [("parser", &touched.parser), ("judge", &touched.judge)] {
-        for path in paths {
-            println!("{side}: {path}");
+        for line in guard::by_folder(paths, &touched.added) {
+            println!("{side}: {line}");
         }
     }
     if let Some(why) = touched.exception {

@@ -34,6 +34,10 @@ const READING_VIEW_END =
 
 // The source that Obsidian drew each `.mermaid` element from.
 const diagramSources = new WeakMap();
+// `.mermaid` elements that the note itself contains as HTML. They have no source.
+const writtenAsHtml = new WeakSet();
+// Code blocks that have not been seen to become a diagram, each with the parent it had.
+const undrawn = new Map();
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -218,13 +222,19 @@ module.exports = class CapturePlugin extends obsidian.Plugin {
 // Obsidian draws a diagram by putting a `.mermaid` element in the place of the code block,
 // in one step. So the change itself says which element came from which source.
 function watchDiagrams(element) {
+  // No diagram has been drawn here yet, so whatever looks like one comes from the note.
+  for (const written of element.querySelectorAll(".mermaid")) writtenAsHtml.add(written);
   for (const code of element.querySelectorAll("pre > code.language-mermaid")) {
     const source = code.textContent;
     const block = code.parentElement;
+    undrawn.set(block, block.parentElement);
     const observer = new MutationObserver((changes) => {
       for (const { removedNodes, addedNodes } of changes) {
         if (removedNodes.length !== 1 || removedNodes[0] !== block) continue;
-        if (addedNodes.length === 1 && addedNodes[0].matches?.(".mermaid")) diagramSources.set(addedNodes[0], source);
+        if (addedNodes.length === 1 && addedNodes[0].matches?.(".mermaid")) {
+          diagramSources.set(addedNodes[0], source);
+          undrawn.delete(block);
+        }
         observer.disconnect();
       }
     });
@@ -232,10 +242,16 @@ function watchDiagrams(element) {
   }
 }
 
+// In the order of the page, with null for an element that the note contains as HTML. That
+// must never stand for a diagram whose source was missed.
 function sourcesOf(container) {
+  for (const [block, parent] of undrawn) {
+    if (block.parentElement !== parent) throw new Error("a code block became a diagram unseen");
+  }
   return Array.from(container.querySelectorAll(".mermaid"), (diagram) => {
-    if (!diagramSources.has(diagram)) throw new Error("a diagram has no known source");
-    return diagramSources.get(diagram);
+    if (diagramSources.has(diagram)) return diagramSources.get(diagram);
+    if (writtenAsHtml.has(diagram)) return null;
+    throw new Error("a diagram has no known source");
   });
 }
 

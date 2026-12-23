@@ -107,9 +107,9 @@ class CaptureTest(unittest.TestCase):
         self.addCleanup(lambda: (child.kill(), child.wait()))
         return child
 
-    def wait_for_container(self):
+    def wait_for_container(self, of_another_run_than="no such run"):
         deadline = time.monotonic() + 10
-        while not any(c[0] == "run" for c in self.podman_calls()):
+        while not any(c[0] == "run" and of_another_run_than not in str(c) for c in self.podman_calls()):
             self.assertLess(time.monotonic(), deadline, "podman run was never called")
             time.sleep(0.05)
 
@@ -206,11 +206,11 @@ class CaptureTest(unittest.TestCase):
         self.assertEqual(code, 0, stderr)
         captures = {d["path"]: d["captures"] for d in self.record()["documents"]}
         for name in ("html/strict-off", "html/strict-on", "reading-view"):
-            self.assertEqual(captures["a.md"][name]["mermaid"], ["A-->B\n", "é"])
+            self.assertEqual(captures["a.md"][name]["mermaid"], ["A-->B\n", "é", None])
             self.assertNotIn("mermaid", captures["Sub/b c.md"][name])
 
     def test_diagrams_without_a_certain_source_are_rejected(self):
-        for mode, reason in (("diagram-lost", "the page has 2 diagrams, but 1 sources"), ("diagram-unstable", "unstable: ")):
+        for mode, reason in (("diagram-lost", "the page has 3 diagrams, but 2 sources"), ("diagram-unstable", "unstable: ")):
             with self.subTest(mode):
                 self.out = self.tmp / mode
                 code, stderr = self.run_main(FAKE_MODE=mode)
@@ -378,9 +378,11 @@ class CaptureTest(unittest.TestCase):
     def test_documents_are_looked_up_in_the_copy(self):
         copytree = shutil.copytree
 
-        def copy_and_delete(*args, **options):
-            copytree(*args, **options)
-            (self.vault / "a.md").unlink(missing_ok=True)
+        def copy_and_delete(source, *args, **options):
+            copytree(source, *args, **options)
+            # It calls itself for every folder in there, and a.md may not be copied yet.
+            if pathlib.Path(source) == self.vault:
+                (self.vault / "a.md").unlink()
 
         with mock.patch("shutil.copytree", copy_and_delete):
             code, stderr = self.run_main()
@@ -443,6 +445,7 @@ class CaptureTest(unittest.TestCase):
         run = next(c for c in self.podman_calls() if c[0] == "run")
         self.assertIn("--network=none", run)
         self.assertIn("--http-proxy=false", run)
+        self.assertIn("--ulimit=core=1:1", run)
         name = next(a for a in run if a.startswith("--name="))
         self.assertIn(name.split("=")[1], self.podman_calls()[-1])
         self.assertEqual(self.podman_calls()[-1][:4], ["rm", "--force", "--time=0", "--ignore"])
@@ -566,9 +569,9 @@ class CaptureTest(unittest.TestCase):
         stale, = self.cache.glob("run-*")
         killed.kill()
         killed.wait()
-        self.podman_log.unlink()
         self.spawn("a.md", FAKE_MODE="hang")
-        self.wait_for_container()
+        # A second container of the killed run may still be starting, as nothing stopped it.
+        self.wait_for_container(of_another_run_than=stale.name[4:])
         live, = self.cache.glob("run-*")
         self.assertNotEqual(live, stale)
         (self.cache / "run-unpack-abcd_123").mkdir()

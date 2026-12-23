@@ -47,6 +47,13 @@ jobs:
       - name: Known failures
         run: cargo run --quiet -p notesmith-parity -- check
 
+      # Neither needs Obsidian, and a stub replaces podman.
+      - name: Tests of the Python tools
+        if: "!cancelled()"
+        run: |
+          python3 -m unittest discover tools/obsidian-parity
+          python3 -m unittest discover tools/obsidian-capture
+
       # A pull request is checked out as a merge commit, whose first parent is main. A push
       # is one change, from what main was before it. A change must not judge itself, so this
       # runs the script as it was before.

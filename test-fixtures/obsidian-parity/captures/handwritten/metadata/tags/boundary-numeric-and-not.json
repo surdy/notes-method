@@ -1,0 +1,39 @@
+{
+ "cache": {
+  "tags": [
+   {
+    "position": {
+     "start": {"line": 0, "col": 38, "offset": 38},
+     "end": {"line": 0, "col": 43, "offset": 43}
+    },
+    "tag": "#123a"
+   },
+   {
+    "position": {
+     "start": {"line": 0, "col": 48, "offset": 48},
+     "end": {"line": 0, "col": 54, "offset": 54}
+    },
+    "tag": "#y2024"
+   },
+   {
+    "position": {
+     "start": {"line": 0, "col": 59, "offset": 59},
+     "end": {"line": 0, "col": 63, "offset": 63}
+    },
+    "tag": "#1_0"
+   }
+  ],
+  "sections": [
+   {
+    "type": "paragraph",
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 0, "col": 68, "offset": 68}
+    }
+   }
+  ],
+  "v": 2
+ },
+ "resolvedLinks": {},
+ "unresolvedLinks": {}
+}
