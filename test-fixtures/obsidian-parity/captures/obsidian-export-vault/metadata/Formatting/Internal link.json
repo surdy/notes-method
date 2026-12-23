@@ -3,32 +3,255 @@
   "links": [
    {
     "position": {
-     "start": {"line": 4, "col": 15, "offset": 53},
-     "end": {"line": 4, "col": 25, "offset": 63}
+     "start": {"line": 0, "col": 67, "offset": 67},
+     "end": {"line": 0, "col": 77, "offset": 77}
     },
     "link": "Embeds",
     "original": "[[Embeds]]",
     "displayText": "Embeds"
+   },
+   {
+    "position": {
+     "start": {"line": 6, "col": 11, "offset": 175},
+     "end": {"line": 6, "col": 22, "offset": 186}
+    },
+    "link": "Diagram",
+    "original": "[[Diagram]]",
+    "displayText": "Diagram"
+   },
+   {
+    "position": {
+     "start": {"line": 7, "col": 27, "offset": 216},
+     "end": {"line": 7, "col": 59, "offset": 248}
+    },
+    "link": "Diagram",
+    "original": "[[Diagram\\|the way of a ticket]]",
+    "displayText": "the way of a ticket"
+   },
+   {
+    "position": {
+     "start": {"line": 8, "col": 14, "offset": 265},
+     "end": {"line": 8, "col": 44, "offset": 295}
+    },
+    "link": "Lists#Closing the workshop",
+    "original": "[[Lists#Closing the workshop]]",
+    "displayText": "Lists > Closing the workshop"
+   },
+   {
+    "position": {
+     "start": {"line": 9, "col": 30, "offset": 328},
+     "end": {"line": 9, "col": 56, "offset": 354}
+    },
+    "link": "Heading#Bicycles#Tyres",
+    "original": "[[Heading#Bicycles#Tyres]]",
+    "displayText": "Heading > Bicycles > Tyres"
+   },
+   {
+    "position": {
+     "start": {"line": 10, "col": 12, "offset": 369},
+     "end": {"line": 10, "col": 49, "offset": 406}
+    },
+    "link": "Table#^price-list",
+    "original": "[[Table#^price-list\\|today's prices]]",
+    "displayText": "today's prices"
+   },
+   {
+    "position": {
+     "start": {"line": 11, "col": 24, "offset": 433},
+     "end": {"line": 11, "col": 43, "offset": 452}
+    },
+    "link": "Formatting/Math",
+    "original": "[[Formatting/Math]]",
+    "displayText": "Formatting/Math"
+   },
+   {
+    "position": {
+     "start": {"line": 13, "col": 37, "offset": 493},
+     "end": {"line": 13, "col": 66, "offset": 522}
+    },
+    "link": "Code block.md",
+    "original": "[fuse table](Code%20block.md)",
+    "displayText": "fuse table"
+   },
+   {
+    "position": {
+     "start": {"line": 13, "col": 71, "offset": 527},
+     "end": {"line": 13, "col": 128, "offset": 584}
+    },
+    "link": "Code block.md#How the fuse is chosen",
+    "original": "[its second part](<Code block.md#How the fuse is chosen>)",
+    "displayText": "its second part"
+   },
+   {
+    "position": {
+     "start": {"line": 17, "col": 8, "offset": 617},
+     "end": {"line": 17, "col": 30, "offset": 639}
+    },
+    "link": "#Ways to write one",
+    "original": "[[#Ways to write one]]",
+    "displayText": "Ways to write one"
+   },
+   {
+    "position": {
+     "start": {"line": 21, "col": 24, "offset": 690},
+     "end": {"line": 21, "col": 61, "offset": 727}
+    },
+    "link": "Stock/Spare parts",
+    "original": "[[Stock/Spare parts|a list of parts]]",
+    "displayText": "a list of parts"
+   },
+   {
+    "position": {
+     "start": {"line": 22, "col": 26, "offset": 754},
+     "end": {"line": 22, "col": 40, "offset": 768}
+    },
+    "link": "Front desk",
+    "original": "[[Front desk]]",
+    "displayText": "Front desk"
+   },
+   {
+    "position": {
+     "start": {"line": 26, "col": 0, "offset": 790},
+     "end": {"line": 26, "col": 23, "offset": 813}
+    },
+    "link": "Sharpening scissors",
+    "original": "[[Sharpening scissors]]",
+    "displayText": "Sharpening scissors"
+   },
+   {
+    "position": {
+     "start": {"line": 26, "col": 28, "offset": 818},
+     "end": {"line": 26, "col": 63, "offset": 853}
+    },
+    "link": "Sharpening scissors#Left-handed",
+    "original": "[[Sharpening scissors#Left-handed]]",
+    "displayText": "Sharpening scissors > Left-handed"
+   }
+  ],
+  "headings": [
+   {
+    "position": {
+     "start": {"line": 2, "col": 0, "offset": 86},
+     "end": {"line": 2, "col": 20, "offset": 106}
+    },
+    "heading": "Ways to write one",
+    "level": 2
+   },
+   {
+    "position": {
+     "start": {"line": 15, "col": 0, "offset": 587},
+     "end": {"line": 15, "col": 20, "offset": 607}
+    },
+    "heading": "In this very note",
+    "level": 2
+   },
+   {
+    "position": {
+     "start": {"line": 19, "col": 0, "offset": 642},
+     "end": {"line": 19, "col": 22, "offset": 664}
+    },
+    "heading": "Outside this folder",
+    "level": 2
+   },
+   {
+    "position": {
+     "start": {"line": 24, "col": 0, "offset": 770},
+     "end": {"line": 24, "col": 18, "offset": 788}
+    },
+    "heading": "Not written yet",
+    "level": 2
    }
   ],
   "sections": [
    {
-    "type": "code",
+    "type": "paragraph",
     "position": {
      "start": {"line": 0, "col": 0, "offset": 0},
-     "end": {"line": 2, "col": 3, "offset": 36}
+     "end": {"line": 0, "col": 84, "offset": 84}
+    }
+   },
+   {
+    "type": "heading",
+    "position": {
+     "start": {"line": 2, "col": 0, "offset": 86},
+     "end": {"line": 2, "col": 20, "offset": 106}
+    }
+   },
+   {
+    "type": "table",
+    "position": {
+     "start": {"line": 4, "col": 0, "offset": 108},
+     "end": {"line": 11, "col": 45, "offset": 454}
     }
    },
    {
     "type": "paragraph",
     "position": {
-     "start": {"line": 4, "col": 0, "offset": 38},
-     "end": {"line": 4, "col": 26, "offset": 64}
+     "start": {"line": 13, "col": 0, "offset": 456},
+     "end": {"line": 13, "col": 129, "offset": 585}
     }
+   },
+   {
+    "type": "heading",
+    "position": {
+     "start": {"line": 15, "col": 0, "offset": 587},
+     "end": {"line": 15, "col": 20, "offset": 607}
+    }
+   },
+   {
+    "type": "paragraph",
+    "position": {
+     "start": {"line": 17, "col": 0, "offset": 609},
+     "end": {"line": 17, "col": 31, "offset": 640}
+    }
+   },
+   {
+    "type": "heading",
+    "position": {
+     "start": {"line": 19, "col": 0, "offset": 642},
+     "end": {"line": 19, "col": 22, "offset": 664}
+    }
+   },
+   {
+    "type": "list",
+    "position": {
+     "start": {"line": 21, "col": 0, "offset": 666},
+     "end": {"line": 22, "col": 40, "offset": 768}
+    }
+   },
+   {
+    "type": "heading",
+    "position": {
+     "start": {"line": 24, "col": 0, "offset": 770},
+     "end": {"line": 24, "col": 18, "offset": 788}
+    }
+   },
+   {
+    "type": "paragraph",
+    "position": {
+     "start": {"line": 26, "col": 0, "offset": 790},
+     "end": {"line": 26, "col": 63, "offset": 853}
+    }
+   }
+  ],
+  "listItems": [
+   {
+    "position": {
+     "start": {"line": 21, "col": 0, "offset": 666},
+     "end": {"line": 21, "col": 61, "offset": 727}
+    },
+    "parent": -21
+   },
+   {
+    "position": {
+     "start": {"line": 22, "col": 0, "offset": 728},
+     "end": {"line": 22, "col": 40, "offset": 768}
+    },
+    "parent": -21
    }
   ],
   "v": 2
  },
- "resolvedLinks": {"Formatting/Embeds.md": 1},
- "unresolvedLinks": {}
+ "resolvedLinks": {"Formatting/Embeds.md": 1, "Formatting/Diagram.md": 2, "Formatting/Lists.md": 1, "Formatting/Heading.md": 1, "Formatting/Table.md": 1, "Formatting/Math.md": 1, "Formatting/Code block.md": 2, "Formatting/Internal link.md": 1},
+ "unresolvedLinks": {"Stock/Spare parts": 1, "Front desk": 1, "Sharpening scissors": 2}
 }

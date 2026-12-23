@@ -1,7 +1,7 @@
 # Signs on the workshop wall
 
 > [!warning] Mains voltage
-> Pull the plug **before** you open a case. The switch alone is not enough, see [[Task]].
+> Pull the plug **before** you open a case. The switch alone is not enough, as [[Task|the fan]] has taught us.
 
 The quiet signs have no heading of their own:
 

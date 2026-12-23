@@ -1,0 +1,111 @@
+{
+ "cache": {
+  "links": [
+   {
+    "position": {
+     "start": {"line": 11, "col": 86, "offset": 299},
+     "end": {"line": 11, "col": 113, "offset": 326}
+    },
+    "link": "Spare parts",
+    "original": "[[Spare parts|in a drawer]]",
+    "displayText": "in a drawer"
+   }
+  ],
+  "tags": [
+   {
+    "position": {
+     "start": {"line": 13, "col": 0, "offset": 329},
+     "end": {"line": 13, "col": 9, "offset": 338}
+    },
+    "tag": "#workshop"
+   },
+   {
+    "position": {
+     "start": {"line": 13, "col": 10, "offset": 339},
+     "end": {"line": 13, "col": 16, "offset": 345}
+    },
+    "tag": "#rules"
+   }
+  ],
+  "sections": [
+   {
+    "type": "paragraph",
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 0, "col": 38, "offset": 38}
+    }
+   },
+   {
+    "type": "paragraph",
+    "position": {
+     "start": {"line": 2, "col": 0, "offset": 40},
+     "end": {"line": 3, "col": 27, "offset": 78}
+    }
+   },
+   {
+    "type": "list",
+    "position": {
+     "start": {"line": 5, "col": 0, "offset": 80},
+     "end": {"line": 7, "col": 38, "offset": 206}
+    }
+   },
+   {
+    "type": "thematicBreak",
+    "position": {
+     "start": {"line": 9, "col": 0, "offset": 208},
+     "end": {"line": 9, "col": 3, "offset": 211}
+    }
+   },
+   {
+    "type": "paragraph",
+    "position": {
+     "start": {"line": 11, "col": 0, "offset": 213},
+     "end": {"line": 11, "col": 114, "offset": 327}
+    }
+   },
+   {
+    "type": "paragraph",
+    "position": {
+     "start": {"line": 13, "col": 0, "offset": 329},
+     "end": {"line": 13, "col": 16, "offset": 345}
+    }
+   }
+  ],
+  "listItems": [
+   {
+    "position": {
+     "start": {"line": 5, "col": 0, "offset": 80},
+     "end": {"line": 5, "col": 63, "offset": 143}
+    },
+    "parent": -5,
+    "id": "mains"
+   },
+   {
+    "position": {
+     "start": {"line": 6, "col": 0, "offset": 144},
+     "end": {"line": 6, "col": 23, "offset": 167}
+    },
+    "parent": -5
+   },
+   {
+    "position": {
+     "start": {"line": 7, "col": 0, "offset": 168},
+     "end": {"line": 7, "col": 38, "offset": 206}
+    },
+    "parent": -5
+   }
+  ],
+  "blocks": {
+   "mains": {
+    "position": {
+     "start": {"line": 5, "col": 0, "offset": 80},
+     "end": {"line": 5, "col": 63, "offset": 143}
+    },
+    "id": "mains"
+   }
+  },
+  "v": 2
+ },
+ "resolvedLinks": {"Stock/Spare parts.md": 1},
+ "unresolvedLinks": {}
+}

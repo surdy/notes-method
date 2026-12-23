@@ -167,10 +167,10 @@ corpus without its shared notes and the older fixtures:
 |---|---|
 | HTML, strict line breaks off | 0 of 1192 |
 | HTML, strict line breaks on | 0 of 1192 |
-| Metadata, single fields that Obsidian fills | 132 of 2174 |
+| Metadata, single fields that Obsidian fills | 135 of 2248 |
 | Metadata, whole notes | 0 of 1198 |
 
-In 80 more cases only Notesmith has something, mostly tags. The committed list of known
-failures is the exact record. It has 4506 cases: 2384 pages, 2042 fields and those 80. Most pages
+In 83 more cases only Notesmith has something, most often tags. The committed list of known
+failures is the exact record. It has 4580 cases: 2384 pages, 2113 fields and those 83. Most pages
 already differ in their first element, because Obsidian gives it a `dir` and Notesmith does not.
 `report` has the scores of each set and each feature.

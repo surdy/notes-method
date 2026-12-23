@@ -1,6 +1,6 @@
 ## Bench manual
 
-The title above is on the second level. The levels need not start at the top, or come in order.
+The title above is on the second level. A sheet may begin anywhere and skip what it likes.
 
 ##### Screws
 

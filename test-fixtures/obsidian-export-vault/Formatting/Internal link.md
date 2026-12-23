@@ -17,11 +17,11 @@ The same in the common Markdown way: [fuse table](Code%20block.md) and [its seco
 
 Back to [[#Ways to write one]].
 
-## In the rest of the vault
+## Outside this folder
 
 - the storekeeper keeps [[Stock/Spare parts|a list of parts]]
 - visitors begin with the [[Front desk]]
 
-## To a note that is yet to be written
+## Not written yet
 
 [[Sharpening scissors]] and [[Sharpening scissors#Left-handed]]

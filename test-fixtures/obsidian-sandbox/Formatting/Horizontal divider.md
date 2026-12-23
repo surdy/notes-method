@@ -13,7 +13,7 @@ Afternoon: a queue to the street.
 Evening: swept, counted, locked.
 ---
 
-That last one is a heading. Hyphens right below a line of text underline it, they divide nothing.
+That last one is a heading. Hyphens right below some words underline them and divide nothing.
 
 - - -
 * * *

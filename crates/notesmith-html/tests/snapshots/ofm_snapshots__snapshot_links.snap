@@ -2,29 +2,13 @@
 source: crates/notesmith-html/tests/ofm_snapshots.rs
 expression: html
 ---
-<h4>To the web</h4>
-<p>An address works alone, or with a text in front of it.</p>
-<pre><code class="language-md">http://example.com - no brackets
-[Tide table](http://example.com)
-</code></pre>
-<p>http://example.com - no brackets<br />
-<a href="http://example.com">Tide table</a></p>
-<h4>To the app</h4>
-<p>An <code>obsidian:</code> address opens a note from outside. It can hold a path, in which some characters have to be encoded:</p>
-<pre><code class="language-md">[Open the log](obsidian://open?path=C:%2Fclub%2Flog%2Fmarch.md)
-</code></pre>
-<p><a href="obsidian://open?path=C:%2Fclub%2Flog%2Fmarch.md">Open the log</a></p>
-<p>or the names of a vault and a file:</p>
-<pre><code class="language-md">[Open the log](obsidian://open?vault=RowingClub&amp;file=March.md)
-</code></pre>
-<p><a href="obsidian://open?vault=RowingClub&amp;file=March.md">Open the log</a></p>
-<h4>With spaces</h4>
-<p>A space ends the address, unless it is written as <code>%20</code>. The second of these is no link:</p>
-<pre><code class="language-md">[All formats](Format%20your%20notes)
-</code></pre>
-<p><a href="Format%20your%20notes">All formats</a><br />
-[All formats](Format your notes.md)</p>
-<p>Pointed brackets, <code>&lt;&gt;</code>, work as well:</p>
-<pre><code class="language-md">[Format your notes](&lt;Format your notes&gt;)
-</code></pre>
-<p><a href="Format%20your%20notes">Format your notes</a></p>
+<p>Suppliers, with notes on how good they are.</p>
+<ul>
+<li><a href="https://example.com/belts">Belts and bands</a> are quick.</li>
+<li><a href="https://example.com/valves">Valves</a> take a month, <a href="https://example.com/knobs" title="All colours">Bakelite knobs</a> longer.</li>
+<li><a href="https://example.com/fuses?size=5x20&amp;type=slow">https://example.com/fuses?size=5x20&amp;type=slow</a> has all fuses.</li>
+<li>For the rest try https://example.com/surplus, though the search is poor.</li>
+<li><a href="mailto:returns@example.com" title="Within two weeks">Returns</a> go by mail.</li>
+</ul>
+<p><em><strong><a href="https://example.com/closed">Out of business</a></strong></em></p>
+<p>A path with blanks: <a href="https://example.com/price%20list.pdf">price list, spring</a>. The same, encoded: <a href="https://example.com/price%20list%202.pdf#page=3">price list, autumn</a></p>

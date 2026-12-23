@@ -2,12 +2,29 @@
 source: crates/notesmith-html/tests/ofm_snapshots.rs
 expression: html
 ---
-<pre><code class="language-md">$$\begin{vmatrix}p &amp; q\\
-r &amp; s
-\end{vmatrix}=ps-qr$$
-</code></pre>
-<p>$$\begin{vmatrix}p &amp; q\<br />
-r &amp; s<br />
-\end{vmatrix}=ps-qr$$</p>
-<p>The first of $n$ rounds of a cup has $k = 2^{n-1}$ races, so six rounds are too many for a small river.</p>
-<p><a href="https://example.com/mathjax">MathJax</a> sets the formulas, and there is <a href="https://example.com/mathjax/tex/index.html">a list</a> of what it knows.</p>
+<h1>Sums on the back of a ticket</h1>
+<p>A lamp of $P = 40,\mathrm{W}$ at $U = 230,\mathrm{V}$ draws $I = P / U \approx 0.17,\mathrm{A}$.</p>
+<h2>Several resistors side by side</h2>
+<p>$$<br />
+\frac{1}{R} = \sum_{k=1}^{n} \frac{1}{R_k}<br />
+$$</p>
+<p>For two of them, $R = \frac{R_1 R_2}{R_1 + R_2}$.</p>
+<h2>Is the part within its limits?</h2>
+<p>$$<br />
+\left| \frac{R_{\text{read}} - R_{\text{marked}}}{R_{\text{marked}}} \right| \leq 0.05<br />
+\qquad \text{(gold ring)}<br />
+$$</p>
+<h2>A capacitor, charged and discharged</h2>
+<p>$$<br />
+u(t) =<br />
+\begin{cases}<br />
+0 &amp; t &lt; 0 \<br />
+U_0 \left( 1 - e^{-t/\tau} \right) &amp; 0 \leq t &lt; T \<br />
+u(T) , e^{-(t - T)/\tau} &amp; t \geq T<br />
+\end{cases}<br />
+$$</p>
+<ul>
+<li><input type="checkbox" disabled="" /> check $\tau = RC$ with the big one</li>
+<li><input type="checkbox" checked="" disabled="" /> $$\sqrt{2} \cdot 230 \approx 325$$</li>
+</ul>
+<p>A fuse costs $2 and a plug $3, which is no formula.</p>

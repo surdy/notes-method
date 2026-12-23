@@ -14,7 +14,7 @@
     "pins.json": "72cad811f0cc6d743d8d359bec2e41bd2cb8c69086bd89fc6d24134f6cd41e91",
     "Containerfile": "1c5ea3f8f4e7cc5dd6bcb5b686b315698f95bbb008580f40f41419ae19241554"
   },
-  "corpus_sha256": "ac4ddc096d22fd93fb9267db4f5ba01b7338f66ec2644a577b8d663187dd1603",
+  "corpus_sha256": "1b466dba353392da8735c354868511d459818fe13e93fb6aa2ac137a62a49600",
   "environment": {
     "render_width": 700,
     "viewport": [
@@ -46,6 +46,100 @@
     }
   },
   "documents": [
+    {
+      "path": "Benches/Bicycle stand.md",
+      "captures": {
+        "html/strict-off": {
+          "empty": false,
+          "ignored": []
+        },
+        "html/strict-on": {
+          "empty": false,
+          "ignored": []
+        },
+        "metadata": {}
+      }
+    },
+    {
+      "path": "Benches/Radio corner.md",
+      "captures": {
+        "html/strict-off": {
+          "empty": false,
+          "ignored": [
+            "footnote-ids"
+          ],
+          "mermaid": [
+            "flowchart TB\n    plug --> fuse --> switch --> transformer\n    transformer --> tubes & lamps\n"
+          ]
+        },
+        "html/strict-on": {
+          "empty": false,
+          "ignored": [
+            "footnote-ids"
+          ],
+          "mermaid": [
+            "flowchart TB\n    plug --> fuse --> switch --> transformer\n    transformer --> tubes & lamps\n"
+          ]
+        },
+        "metadata": {}
+      }
+    },
+    {
+      "path": "Benches/Sewing table.md",
+      "captures": {
+        "html/strict-off": {
+          "empty": false,
+          "ignored": []
+        },
+        "html/strict-on": {
+          "empty": false,
+          "ignored": []
+        },
+        "metadata": {}
+      }
+    },
+    {
+      "path": "Evenings/Closing up.md",
+      "captures": {
+        "html/strict-off": {
+          "empty": false,
+          "ignored": []
+        },
+        "html/strict-on": {
+          "empty": false,
+          "ignored": []
+        },
+        "metadata": {}
+      }
+    },
+    {
+      "path": "Evenings/First visit.md",
+      "captures": {
+        "html/strict-off": {
+          "empty": false,
+          "ignored": []
+        },
+        "html/strict-on": {
+          "empty": false,
+          "ignored": []
+        },
+        "metadata": {}
+      }
+    },
+    {
+      "path": "Evenings/Repair night plan.md",
+      "captures": {
+        "html/strict-off": {
+          "empty": false,
+          "ignored": []
+        },
+        "html/strict-on": {
+          "empty": false,
+          "ignored": []
+        },
+        "metadata": {}
+      }
+    },
     {
       "path": "Formatting/Blockquote.md",
       "captures": {
@@ -109,14 +203,20 @@
           "empty": false,
           "ignored": [],
           "mermaid": [
-            "sequenceDiagram\n    Cox->>+Bow: Ready at the front?\n    Cox->>+Bow: Anything in the way?\n    Bow-->>-Cox: One swan, moving off\n    Bow-->>-Cox: All clear!\n"
+            "pie title Tickets in November\n    \"Radio\" : 17\n    \"Bicycle\" : 23\n    \"Sewing\" : 9\n",
+            "flowchart LR\n    door([Front door]) --> look{Can we open it?}\n    look -->|yes| bench[Bench]\n    look -->|no| advice[Advice only]\n    subgraph workshop [In the workshop]\n        bench --> test[/Safety test/]\n        test -. failed .-> bench\n    end\n    test ==> shelf[(Shelf)]\n",
+            "sequenceDiagram\n    participant B as Bench\n    participant S as Store\n    participant W as Wholesaler\n    B->>S: Belt, 60 mm?\n    activate S\n    S->>S: search drawer 7\n    alt in the drawer\n        S-->>B: here you are\n    else none left\n        S-)W: order five\n        W--)S: Tuesday\n        S-->>B: come back on Tuesday\n    end\n    deactivate S\n    Note over B,S: The ticket stays open\n",
+            "stateDiagram-v2\n    [*] --> Waiting\n    Waiting --> Open: picked up\n    Open --> Waiting: part missing\n    Open --> [*]: mended\n"
           ]
         },
         "html/strict-on": {
           "empty": false,
           "ignored": [],
           "mermaid": [
-            "sequenceDiagram\n    Cox->>+Bow: Ready at the front?\n    Cox->>+Bow: Anything in the way?\n    Bow-->>-Cox: One swan, moving off\n    Bow-->>-Cox: All clear!\n"
+            "pie title Tickets in November\n    \"Radio\" : 17\n    \"Bicycle\" : 23\n    \"Sewing\" : 9\n",
+            "flowchart LR\n    door([Front door]) --> look{Can we open it?}\n    look -->|yes| bench[Bench]\n    look -->|no| advice[Advice only]\n    subgraph workshop [In the workshop]\n        bench --> test[/Safety test/]\n        test -. failed .-> bench\n    end\n    test ==> shelf[(Shelf)]\n",
+            "sequenceDiagram\n    participant B as Bench\n    participant S as Store\n    participant W as Wholesaler\n    B->>S: Belt, 60 mm?\n    activate S\n    S->>S: search drawer 7\n    alt in the drawer\n        S-->>B: here you are\n    else none left\n        S-)W: order five\n        W--)S: Tuesday\n        S-->>B: come back on Tuesday\n    end\n    deactivate S\n    Note over B,S: The ticket stays open\n",
+            "stateDiagram-v2\n    [*] --> Waiting\n    Waiting --> Open: picked up\n    Open --> Waiting: part missing\n    Open --> [*]: mended\n"
           ]
         },
         "metadata": {}
@@ -177,7 +277,10 @@
             "footnote-ids"
           ],
           "mermaid": [
-            "sequenceDiagram\n    Cox->>+Bow: Ready at the front?\n    Cox->>+Bow: Anything in the way?\n    Bow-->>-Cox: One swan, moving off\n    Bow-->>-Cox: All clear!\n"
+            "pie title Tickets in November\n    \"Radio\" : 17\n    \"Bicycle\" : 23\n    \"Sewing\" : 9\n",
+            "flowchart LR\n    door([Front door]) --> look{Can we open it?}\n    look -->|yes| bench[Bench]\n    look -->|no| advice[Advice only]\n    subgraph workshop [In the workshop]\n        bench --> test[/Safety test/]\n        test -. failed .-> bench\n    end\n    test ==> shelf[(Shelf)]\n",
+            "sequenceDiagram\n    participant B as Bench\n    participant S as Store\n    participant W as Wholesaler\n    B->>S: Belt, 60 mm?\n    activate S\n    S->>S: search drawer 7\n    alt in the drawer\n        S-->>B: here you are\n    else none left\n        S-)W: order five\n        W--)S: Tuesday\n        S-->>B: come back on Tuesday\n    end\n    deactivate S\n    Note over B,S: The ticket stays open\n",
+            "stateDiagram-v2\n    [*] --> Waiting\n    Waiting --> Open: picked up\n    Open --> Waiting: part missing\n    Open --> [*]: mended\n"
           ]
         },
         "html/strict-on": {
@@ -186,7 +289,10 @@
             "footnote-ids"
           ],
           "mermaid": [
-            "sequenceDiagram\n    Cox->>+Bow: Ready at the front?\n    Cox->>+Bow: Anything in the way?\n    Bow-->>-Cox: One swan, moving off\n    Bow-->>-Cox: All clear!\n"
+            "pie title Tickets in November\n    \"Radio\" : 17\n    \"Bicycle\" : 23\n    \"Sewing\" : 9\n",
+            "flowchart LR\n    door([Front door]) --> look{Can we open it?}\n    look -->|yes| bench[Bench]\n    look -->|no| advice[Advice only]\n    subgraph workshop [In the workshop]\n        bench --> test[/Safety test/]\n        test -. failed .-> bench\n    end\n    test ==> shelf[(Shelf)]\n",
+            "sequenceDiagram\n    participant B as Bench\n    participant S as Store\n    participant W as Wholesaler\n    B->>S: Belt, 60 mm?\n    activate S\n    S->>S: search drawer 7\n    alt in the drawer\n        S-->>B: here you are\n    else none left\n        S-)W: order five\n        W--)S: Tuesday\n        S-->>B: come back on Tuesday\n    end\n    deactivate S\n    Note over B,S: The ticket stays open\n",
+            "stateDiagram-v2\n    [*] --> Waiting\n    Waiting --> Open: picked up\n    Open --> Waiting: part missing\n    Open --> [*]: mended\n"
           ]
         },
         "metadata": {}
@@ -361,7 +467,7 @@
       }
     },
     {
-      "path": "Notice board.md",
+      "path": "Front desk.md",
       "captures": {
         "html/strict-off": {
           "empty": false,
@@ -375,7 +481,7 @@
       }
     },
     {
-      "path": "Outings/Carry the boat.md",
+      "path": "House rules.md",
       "captures": {
         "html/strict-off": {
           "empty": false,
@@ -389,7 +495,7 @@
       }
     },
     {
-      "path": "Outings/Mark the course.md",
+      "path": "Stock/Borrowed tools.md",
       "captures": {
         "html/strict-off": {
           "empty": false,
@@ -403,91 +509,7 @@
       }
     },
     {
-      "path": "Outings/Saturday plan.md",
-      "captures": {
-        "html/strict-off": {
-          "empty": false,
-          "ignored": []
-        },
-        "html/strict-on": {
-          "empty": false,
-          "ignored": []
-        },
-        "metadata": {}
-      }
-    },
-    {
-      "path": "Outings/Write the log.md",
-      "captures": {
-        "html/strict-off": {
-          "empty": false,
-          "ignored": []
-        },
-        "html/strict-on": {
-          "empty": false,
-          "ignored": []
-        },
-        "metadata": {}
-      }
-    },
-    {
-      "path": "People/Boatman.md",
-      "captures": {
-        "html/strict-off": {
-          "empty": false,
-          "ignored": []
-        },
-        "html/strict-on": {
-          "empty": false,
-          "ignored": []
-        },
-        "metadata": {}
-      }
-    },
-    {
-      "path": "People/Coach.md",
-      "captures": {
-        "html/strict-off": {
-          "empty": false,
-          "ignored": []
-        },
-        "html/strict-on": {
-          "empty": false,
-          "ignored": []
-        },
-        "metadata": {}
-      }
-    },
-    {
-      "path": "People/Juniors.md",
-      "captures": {
-        "html/strict-off": {
-          "empty": false,
-          "ignored": []
-        },
-        "html/strict-on": {
-          "empty": false,
-          "ignored": []
-        },
-        "metadata": {}
-      }
-    },
-    {
-      "path": "River/River gauge.md",
-      "captures": {
-        "html/strict-off": {
-          "empty": false,
-          "ignored": []
-        },
-        "html/strict-on": {
-          "empty": false,
-          "ignored": []
-        },
-        "metadata": {}
-      }
-    },
-    {
-      "path": "River/Rules of the river.md",
+      "path": "Stock/Spare parts.md",
       "captures": {
         "html/strict-off": {
           "empty": false,
@@ -503,98 +525,98 @@
   ],
   "rejected": [],
   "files": {
-    "html/strict-off/Formatting/Blockquote.html": "a60f2c4f2eac1eb5bdb7a50d35ae2be67ac02e1e848c894247ba127cbe6cdbf8",
-    "html/strict-off/Formatting/Callout.html": "c7dca62bd681681a7183cebf2051246847ea8205292f0763494ffbeb9394376b",
-    "html/strict-off/Formatting/Code block.html": "9f9e5e87e961efd3f865feba5da03b5b09a7431fcd83396573ffb4fdc66d573a",
-    "html/strict-off/Formatting/Comment.html": "0d9a0d260f64cc42f11a54c203ee9aaf80af0079a9979f90e65ee08ca38a57fd",
-    "html/strict-off/Formatting/Diagram.html": "53e5f16d6e9cef0f846085127b1a303de310a614dc73a2480000cff5ca354a79",
-    "html/strict-off/Formatting/Embeds.html": "9bc9000e77dc215e70a6a7d2fc70f4a8df53b5b29e7fbb7e1cced09860aca47e",
-    "html/strict-off/Formatting/Emphasis.html": "d3f0c6ef9d4e67a7c5961367feaba4a03a7675983516b8165c66a468ec52b929",
-    "html/strict-off/Formatting/Footnote.html": "d59e080f2ea3cafd011e1b6d864191b73482ba5edf3a5a70d12521fe527167ff",
-    "html/strict-off/Formatting/Format your notes.html": "afc513085bb8d8773dbf365e07e52756f6f68dc80f9bccd333f94d2af6b2520d",
-    "html/strict-off/Formatting/Heading.html": "e51140a085de90b4b6e56eb26f59c0423d016b46fc0f55124312b4c5ff650424",
-    "html/strict-off/Formatting/Highlighting.html": "e1f67bcbe12f299a113537949d3642151f23d414e0b2f9b95c153403181e3609",
-    "html/strict-off/Formatting/Horizontal divider.html": "cf6b38ee063bedbb6e79462937f843304a86257f8833635346bbd3b9fb980664",
-    "html/strict-off/Formatting/Images.html": "0b3a7f0aa5e55c4de212afc7d52db969fffea24f4d4bc49f20ccc1b5c80729ca",
-    "html/strict-off/Formatting/Inline code.html": "4e0b1e470eda672299d0d039734f3b774ab75f5d12841b47bb0da999141b22ab",
-    "html/strict-off/Formatting/Internal link.html": "04c4e78ebef5a1df01f215192b0cf632c02237bc6e33853fd9a54e3ff5b9ce83",
-    "html/strict-off/Formatting/Links.html": "2a3c4a0fd7246d621096b9d9ab3f406fefa553e44fedea66deb3bbe268ca2f59",
-    "html/strict-off/Formatting/Lists.html": "dc968d57462fe318c1c2196ad6f9120d2d85eac52b275f17605dc209024eff55",
-    "html/strict-off/Formatting/Math.html": "63ffe902414d8de9bba8aaff160dc2bc2a4fbc1a8d3a76ffe95cfdc8da4eae52",
-    "html/strict-off/Formatting/Strikethrough.html": "93b3eb06f8ac7fc34ce5063f82cbe7ec54dbb55acc20423ddda75df544c85931",
-    "html/strict-off/Formatting/Table.html": "02a4c704e2655c933bceaf3d86817b4d2623bf2ed81a4ff2e8578bac1100343f",
-    "html/strict-off/Formatting/Task.html": "e81433383fb2fe9fbe1b25179fa413fb714525187321994fae00d0fa614725a0",
-    "html/strict-off/Notice board.html": "73052d42c0e419c286167919eecec0193385d7b9fae38d810e763896d424ecab",
-    "html/strict-off/Outings/Carry the boat.html": "6b9e9f76d1a37c2250fd7c871d2c96442ad8da71ba4692b66a501423c3712f6d",
-    "html/strict-off/Outings/Mark the course.html": "7f0770db4fe102e1dd92a67509ef8f4e0603db23a0d2750ef6bf3ba437b90b9b",
-    "html/strict-off/Outings/Saturday plan.html": "f25dce3b7ef70bd3f0732118cabe179b29f7adfe4fca65039a3d39b6a67105d5",
-    "html/strict-off/Outings/Write the log.html": "91a160ab2696d17b2a598adb86e6b4ffe6ca16f57e1d8f10849d440a345736cc",
-    "html/strict-off/People/Boatman.html": "c3e9345443e680e45f3e3f14e0a80851865b201e659f5f23b51137baca0202d9",
-    "html/strict-off/People/Coach.html": "90ca12b015a2d0df2dadfbd1f367989955a62125155e9a07a5d5dded5700fb65",
-    "html/strict-off/People/Juniors.html": "e64f381c20b8ce3ba2fd4af7b409b2d0c2c5f7c75494e4174088da676c68b5af",
-    "html/strict-off/River/River gauge.html": "128ed368957ec4f684dff3a6044d65e727f7114d5549d9db6f4dcbd3c29dc244",
-    "html/strict-off/River/Rules of the river.html": "d097ce290ecc29ed0d50caf777b01112028166ff306b76d55c5363e848026651",
-    "html/strict-on/Formatting/Blockquote.html": "a60f2c4f2eac1eb5bdb7a50d35ae2be67ac02e1e848c894247ba127cbe6cdbf8",
-    "html/strict-on/Formatting/Callout.html": "fce5265380c8815041122b34d5ad0d73f8e8904dcfd7eef1b729cd2c5f0ef1c3",
-    "html/strict-on/Formatting/Code block.html": "9f9e5e87e961efd3f865feba5da03b5b09a7431fcd83396573ffb4fdc66d573a",
-    "html/strict-on/Formatting/Comment.html": "0d9a0d260f64cc42f11a54c203ee9aaf80af0079a9979f90e65ee08ca38a57fd",
-    "html/strict-on/Formatting/Diagram.html": "64c6079815819db2f781599c04c5a6b3d6f215854c52b4fbe9a7e3a12be1da2a",
-    "html/strict-on/Formatting/Embeds.html": "9bc9000e77dc215e70a6a7d2fc70f4a8df53b5b29e7fbb7e1cced09860aca47e",
-    "html/strict-on/Formatting/Emphasis.html": "a5cebabb591a18130b97f1e05fa89081b0e9abb93960288f14a45ea10b22e4b0",
-    "html/strict-on/Formatting/Footnote.html": "d59e080f2ea3cafd011e1b6d864191b73482ba5edf3a5a70d12521fe527167ff",
-    "html/strict-on/Formatting/Format your notes.html": "c0c47a196699136499c9e11f322b6f9e75c40802dd4589f4dfddd625e4a1c924",
-    "html/strict-on/Formatting/Heading.html": "e51140a085de90b4b6e56eb26f59c0423d016b46fc0f55124312b4c5ff650424",
-    "html/strict-on/Formatting/Highlighting.html": "e1f67bcbe12f299a113537949d3642151f23d414e0b2f9b95c153403181e3609",
-    "html/strict-on/Formatting/Horizontal divider.html": "cf6b38ee063bedbb6e79462937f843304a86257f8833635346bbd3b9fb980664",
-    "html/strict-on/Formatting/Images.html": "0b3a7f0aa5e55c4de212afc7d52db969fffea24f4d4bc49f20ccc1b5c80729ca",
-    "html/strict-on/Formatting/Inline code.html": "4e0b1e470eda672299d0d039734f3b774ab75f5d12841b47bb0da999141b22ab",
-    "html/strict-on/Formatting/Internal link.html": "04c4e78ebef5a1df01f215192b0cf632c02237bc6e33853fd9a54e3ff5b9ce83",
-    "html/strict-on/Formatting/Links.html": "3abd309eea8728a70f02170c3e106c0a4098c8061a8bfcd72028077a52593d7b",
-    "html/strict-on/Formatting/Lists.html": "dc968d57462fe318c1c2196ad6f9120d2d85eac52b275f17605dc209024eff55",
-    "html/strict-on/Formatting/Math.html": "63ffe902414d8de9bba8aaff160dc2bc2a4fbc1a8d3a76ffe95cfdc8da4eae52",
-    "html/strict-on/Formatting/Strikethrough.html": "93b3eb06f8ac7fc34ce5063f82cbe7ec54dbb55acc20423ddda75df544c85931",
-    "html/strict-on/Formatting/Table.html": "02a4c704e2655c933bceaf3d86817b4d2623bf2ed81a4ff2e8578bac1100343f",
-    "html/strict-on/Formatting/Task.html": "e81433383fb2fe9fbe1b25179fa413fb714525187321994fae00d0fa614725a0",
-    "html/strict-on/Notice board.html": "73052d42c0e419c286167919eecec0193385d7b9fae38d810e763896d424ecab",
-    "html/strict-on/Outings/Carry the boat.html": "6b9e9f76d1a37c2250fd7c871d2c96442ad8da71ba4692b66a501423c3712f6d",
-    "html/strict-on/Outings/Mark the course.html": "7f0770db4fe102e1dd92a67509ef8f4e0603db23a0d2750ef6bf3ba437b90b9b",
-    "html/strict-on/Outings/Saturday plan.html": "dec299c4192f1d99c1878a37854404c65fd480470c21e66b94b6726e4b218da8",
-    "html/strict-on/Outings/Write the log.html": "91a160ab2696d17b2a598adb86e6b4ffe6ca16f57e1d8f10849d440a345736cc",
-    "html/strict-on/People/Boatman.html": "c3e9345443e680e45f3e3f14e0a80851865b201e659f5f23b51137baca0202d9",
-    "html/strict-on/People/Coach.html": "90ca12b015a2d0df2dadfbd1f367989955a62125155e9a07a5d5dded5700fb65",
-    "html/strict-on/People/Juniors.html": "e64f381c20b8ce3ba2fd4af7b409b2d0c2c5f7c75494e4174088da676c68b5af",
-    "html/strict-on/River/River gauge.html": "128ed368957ec4f684dff3a6044d65e727f7114d5549d9db6f4dcbd3c29dc244",
-    "html/strict-on/River/Rules of the river.html": "d097ce290ecc29ed0d50caf777b01112028166ff306b76d55c5363e848026651",
-    "metadata/Formatting/Blockquote.json": "c30c5c797c5e9d66566ec817ff25e9f09f639ce2e0af026eb28dd6ff7567a93d",
-    "metadata/Formatting/Callout.json": "650d003dc3d5d4cc1e4217687a8329be99956640be148389134c0811ee3409b1",
-    "metadata/Formatting/Code block.json": "5172258efe1642fb2faaa9bff0fb5c648dcf17791ed5b32de403d96920052892",
-    "metadata/Formatting/Comment.json": "ff256db341c5c5168fca6a66b9c4daba1aa9f02aef9f7a7f8241f6262e297247",
-    "metadata/Formatting/Diagram.json": "f44c425a455999b5c556267bc487aabd5452f94e643ad4d253e0b53e5498fbf2",
-    "metadata/Formatting/Embeds.json": "cd0c5a6c28bbf2ba23167f7e3a3f7f545142e34ab1191aac98411101d5c94301",
-    "metadata/Formatting/Emphasis.json": "f5b2aa41cc25eea66baf682d15549aab4f05bf2a9a038257e8fabf5015ab3c88",
-    "metadata/Formatting/Footnote.json": "d7b0621c723c81140cc0f501e22aa9ee207b708d308808cbc0f709aa5bba972f",
-    "metadata/Formatting/Format your notes.json": "2716c12ee7cc9630846bb1a2e68cd7a9960e56aeb831b42d3726e9cc306d9d60",
-    "metadata/Formatting/Heading.json": "059ecac8c139d6e9ef7db0c3a5bde4a3f30166ab7268b2c99beda379b3e4c5d7",
-    "metadata/Formatting/Highlighting.json": "8504190fa040a9568264e404d07b68d4e532a8ebd694c1df9cdc8e8d5eb5589d",
-    "metadata/Formatting/Horizontal divider.json": "2e6dae81ab21807cdfebcd257758cf9050d2c0896c1621b7c6534390305e0e3b",
-    "metadata/Formatting/Images.json": "1902cda5e410879a6c86f931252ab4b326588c93f65ba121c8650de76d4defd8",
-    "metadata/Formatting/Inline code.json": "6519c8633a613168e00e82ea66ebf2da06205b29864645e52f5a024e54be5059",
-    "metadata/Formatting/Internal link.json": "7692cd073a8378de2824d0fdd9ac0b1b4bb29a0eb3276e9c7a9aff52f4abc4a9",
-    "metadata/Formatting/Links.json": "ae32cfb691bce4594962cc4d26f55430d8c33c037277efec1e93b172b279ce16",
-    "metadata/Formatting/Lists.json": "963cb80198a9043594c75ab4730d8a895b93a3cc0cc36d1224d2f3bc962848b3",
-    "metadata/Formatting/Math.json": "fd18cc0644cd270496a68748bf76feaa14d7a2cc5c7b4970b3e9504a66c2022b",
-    "metadata/Formatting/Strikethrough.json": "d9b7650385ab84382cc779426293a4d5aecf32149f2df771107f5e17c592465c",
-    "metadata/Formatting/Table.json": "7223b6121a5b64997671c6241fc0f5beecbf93ea4e1115966746aceedc230edd",
-    "metadata/Formatting/Task.json": "a3ebe4cad9afade10fa32ea0e7d07e9ce80d002ec99c187bf6e5d2d66fea350b",
-    "metadata/Notice board.json": "23fad7b13d1f44742d91ea7835d6225857ceb2826ddb30ad52ecaa55e24c3fd3",
-    "metadata/Outings/Carry the boat.json": "6b56d57f4d6cdfec9ae3d5c5c33695d3117b31d9c185a58e97e5a2dae75b9a67",
-    "metadata/Outings/Mark the course.json": "c7c502e920afc2e9338d5bcb6c7179167328d707349e023f82681b33c28ceec6",
-    "metadata/Outings/Saturday plan.json": "3c28ecc6eb7f8691c3e40875dba628f9912e8db237c843c1d646d3c0db1793d0",
-    "metadata/Outings/Write the log.json": "67554c2563399eee46e990940ec6802bb73d1d7808feaac65929cbe8496d15a8",
-    "metadata/People/Boatman.json": "39cd1368a20df6604a7a299f21b26920030eab6447bfb5bec38faa917df8b06f",
-    "metadata/People/Coach.json": "a9b987625699f0a75faa9c09bf3d9125ffd850e5f81e6d8d5ca294931ca90455",
-    "metadata/People/Juniors.json": "d552a7a0eeac7a95a6009c0f1556da10fd4a465a26362e9d1aaa55b12c10abd8",
-    "metadata/River/River gauge.json": "77ae56d23d4b0ace2b3e1f032a7e590537afbd8a80adcd4b648b24f6f016f40e",
-    "metadata/River/Rules of the river.json": "5939ffd726d188dcc69e850b89705933fb40f59186a01ae0411ca0f68abd9895"
+    "html/strict-off/Benches/Bicycle stand.html": "51349417c02d1b9beba170c79e3a92b14660c95796e111d4729cee8fc6f6568d",
+    "html/strict-off/Benches/Radio corner.html": "4e73919dc104ead9d8745adb280b42e58713498c0ccd0fb4456ecdddbe348c72",
+    "html/strict-off/Benches/Sewing table.html": "7a8faa5d2dabbf169758fc27bd98720b3939abf2efa001bbd2dc8c91ed448c03",
+    "html/strict-off/Evenings/Closing up.html": "29f99c50b0eedbfd7d0bb50d8cfe43aab523132e1cbe90f94c1b5904071a835f",
+    "html/strict-off/Evenings/First visit.html": "d8be08e015fb48a221dc28005cdc0dfc88d14988aedd135d9b231fdf2fadb980",
+    "html/strict-off/Evenings/Repair night plan.html": "e8910f4f4816bea3e88797523143d30d5c2bd1499fb1a7d2d88aa9453053d5fa",
+    "html/strict-off/Formatting/Blockquote.html": "eee62bc97f483db915b97b56cfafb419b975f0fcc2d66b8bff745c448f292fe4",
+    "html/strict-off/Formatting/Callout.html": "eba3d258b785dde1c313930166ee07bd3232d05448976b07141ca627e28ceceb",
+    "html/strict-off/Formatting/Code block.html": "151a376419a77c4495cc32e3d0f8ea51c2efc4be60b0d840cac5cc685f375139",
+    "html/strict-off/Formatting/Comment.html": "48b60c6450fcda6c0bad0632351719d384ac838ef306ea4eff8dc997f55cc90c",
+    "html/strict-off/Formatting/Diagram.html": "aa040cd706b67e3001c7088e54ae3796994671f56ed328eb2d2e1a4716976ed3",
+    "html/strict-off/Formatting/Embeds.html": "5b08f07e3bee30d9ee341bf226a710a8665399ef1c99a3125bd7fe7bb1aceea9",
+    "html/strict-off/Formatting/Emphasis.html": "51628353064d8ee483864d2149aaf95a3c685200b631c1195e446c26c9b3aac6",
+    "html/strict-off/Formatting/Footnote.html": "2a863aa943d8b31bef45054351d3438075e0d6a7f747fa956ce4aa3589ed6545",
+    "html/strict-off/Formatting/Format your notes.html": "3dd0b3c0b9e37c673f7f132f5a211a80b2878fb74ab4369f9f96f5b44422e746",
+    "html/strict-off/Formatting/Heading.html": "ceeb3a18b143da595d0ae13692355e8f2335b23ca820c6ba56f02445de1561b9",
+    "html/strict-off/Formatting/Highlighting.html": "8aa9d6adce7362a5f955836a0df300a7ef5570958011cb971250d25fd65ad18a",
+    "html/strict-off/Formatting/Horizontal divider.html": "d52041318a0ec2068fab8b73377be72715f27fb0546db337b584890ba263dc2f",
+    "html/strict-off/Formatting/Images.html": "180515ef47b213e63d6138c89180babb537798a88153e57889b51605fb147ac5",
+    "html/strict-off/Formatting/Inline code.html": "eff51fc64f227ce540eecb48b0319740dfcfcfdae26fcc775a05b872a9407fce",
+    "html/strict-off/Formatting/Internal link.html": "cb3a6878ab9dc67a7fe6f107ad52ad8a9167127d896a20ce5adbde0284ea06a1",
+    "html/strict-off/Formatting/Links.html": "ded43de45836ea55b34e4f204c3a9ed61e0e1efa6de7bae9c14600f4e50c4535",
+    "html/strict-off/Formatting/Lists.html": "610748ebae48c215f15f925b66714204068dcaec9ed2b499e936a8791dcbcbcc",
+    "html/strict-off/Formatting/Math.html": "bbd49ae1f3b4c9e70447ee4dc13be6cd795eaec84b887c73ae8f1146a286ab17",
+    "html/strict-off/Formatting/Strikethrough.html": "3a6de42cf1470da0b4b16ce46362c39c9ce2226b4361faa1c3043b82cdf2a0e1",
+    "html/strict-off/Formatting/Table.html": "00c6c14f709def0fcbe716ae7bb03bf046139fe13de878adaac03a9432c43cbd",
+    "html/strict-off/Formatting/Task.html": "8ac78159e7c2c23259220968ea26d5a371c68b07f40e3ef7e4d5f1be8e85dcb4",
+    "html/strict-off/Front desk.html": "7fb449a262b9fe4ff6d2ab8c7cc060bc8153c486d1cac1113e9d8d86390e891b",
+    "html/strict-off/House rules.html": "b04cecc0e2bcd2beb6ff936487f90995b54a81970204cc298c9a655cf847ff5a",
+    "html/strict-off/Stock/Borrowed tools.html": "2f5a63a12c15d5593d4e5fbff0b09891db9dfd21308b6ceef59bf5949e22bde7",
+    "html/strict-off/Stock/Spare parts.html": "3b3c52878613a7610e46fa05521394f074bcf6042051da9c850bee57eaf4db28",
+    "html/strict-on/Benches/Bicycle stand.html": "bc98e56833c2cb6bda9124bae2e0adacfc58bea237c55fdc5d1ae09859a81b5a",
+    "html/strict-on/Benches/Radio corner.html": "4e73919dc104ead9d8745adb280b42e58713498c0ccd0fb4456ecdddbe348c72",
+    "html/strict-on/Benches/Sewing table.html": "7a8faa5d2dabbf169758fc27bd98720b3939abf2efa001bbd2dc8c91ed448c03",
+    "html/strict-on/Evenings/Closing up.html": "29f99c50b0eedbfd7d0bb50d8cfe43aab523132e1cbe90f94c1b5904071a835f",
+    "html/strict-on/Evenings/First visit.html": "d8be08e015fb48a221dc28005cdc0dfc88d14988aedd135d9b231fdf2fadb980",
+    "html/strict-on/Evenings/Repair night plan.html": "e8910f4f4816bea3e88797523143d30d5c2bd1499fb1a7d2d88aa9453053d5fa",
+    "html/strict-on/Formatting/Blockquote.html": "6b4958461f98a60a163128d20395cd768a9ac357da3102101d1171faf9dbd71e",
+    "html/strict-on/Formatting/Callout.html": "eba3d258b785dde1c313930166ee07bd3232d05448976b07141ca627e28ceceb",
+    "html/strict-on/Formatting/Code block.html": "151a376419a77c4495cc32e3d0f8ea51c2efc4be60b0d840cac5cc685f375139",
+    "html/strict-on/Formatting/Comment.html": "48b60c6450fcda6c0bad0632351719d384ac838ef306ea4eff8dc997f55cc90c",
+    "html/strict-on/Formatting/Diagram.html": "aa040cd706b67e3001c7088e54ae3796994671f56ed328eb2d2e1a4716976ed3",
+    "html/strict-on/Formatting/Embeds.html": "5b08f07e3bee30d9ee341bf226a710a8665399ef1c99a3125bd7fe7bb1aceea9",
+    "html/strict-on/Formatting/Emphasis.html": "c73d6f0f00a1911dceaa2e5bd63ba234fd979af35a96044fa87e60fc969d82de",
+    "html/strict-on/Formatting/Footnote.html": "2a863aa943d8b31bef45054351d3438075e0d6a7f747fa956ce4aa3589ed6545",
+    "html/strict-on/Formatting/Format your notes.html": "833bd403b47ef7f955d3207630a28d1fe58888b0a689205a610c5ff8d6a67671",
+    "html/strict-on/Formatting/Heading.html": "ceeb3a18b143da595d0ae13692355e8f2335b23ca820c6ba56f02445de1561b9",
+    "html/strict-on/Formatting/Highlighting.html": "8aa9d6adce7362a5f955836a0df300a7ef5570958011cb971250d25fd65ad18a",
+    "html/strict-on/Formatting/Horizontal divider.html": "d52041318a0ec2068fab8b73377be72715f27fb0546db337b584890ba263dc2f",
+    "html/strict-on/Formatting/Images.html": "180515ef47b213e63d6138c89180babb537798a88153e57889b51605fb147ac5",
+    "html/strict-on/Formatting/Inline code.html": "eff51fc64f227ce540eecb48b0319740dfcfcfdae26fcc775a05b872a9407fce",
+    "html/strict-on/Formatting/Internal link.html": "cb3a6878ab9dc67a7fe6f107ad52ad8a9167127d896a20ce5adbde0284ea06a1",
+    "html/strict-on/Formatting/Links.html": "ded43de45836ea55b34e4f204c3a9ed61e0e1efa6de7bae9c14600f4e50c4535",
+    "html/strict-on/Formatting/Lists.html": "cf05c25270b725d60c843aa015b7090a591b0a22fbbae08ed57eba7bcbc04254",
+    "html/strict-on/Formatting/Math.html": "bbd49ae1f3b4c9e70447ee4dc13be6cd795eaec84b887c73ae8f1146a286ab17",
+    "html/strict-on/Formatting/Strikethrough.html": "3a6de42cf1470da0b4b16ce46362c39c9ce2226b4361faa1c3043b82cdf2a0e1",
+    "html/strict-on/Formatting/Table.html": "00c6c14f709def0fcbe716ae7bb03bf046139fe13de878adaac03a9432c43cbd",
+    "html/strict-on/Formatting/Task.html": "8ac78159e7c2c23259220968ea26d5a371c68b07f40e3ef7e4d5f1be8e85dcb4",
+    "html/strict-on/Front desk.html": "7fb449a262b9fe4ff6d2ab8c7cc060bc8153c486d1cac1113e9d8d86390e891b",
+    "html/strict-on/House rules.html": "6879af723cd7eb65d045e992f9332124e19a1105855164a989b45808dbaa357e",
+    "html/strict-on/Stock/Borrowed tools.html": "2f5a63a12c15d5593d4e5fbff0b09891db9dfd21308b6ceef59bf5949e22bde7",
+    "html/strict-on/Stock/Spare parts.html": "3b3c52878613a7610e46fa05521394f074bcf6042051da9c850bee57eaf4db28",
+    "metadata/Benches/Bicycle stand.json": "ed3d2f094fe50306abf6bfa48731e5ed3beb6c6e32f5ca02bcde91244b5e6132",
+    "metadata/Benches/Radio corner.json": "cfce5dc9777d15c485fd282e6fa962399f11117c16614802b18674a77ad4bc63",
+    "metadata/Benches/Sewing table.json": "e4104f3ab70df27b1da63dc61bb2e4ef9937590b2336ee4491200a2de4ab3e02",
+    "metadata/Evenings/Closing up.json": "e6437e171953a061b26e1c71a96327491df33ec686f6ae38fe9424de2395b8da",
+    "metadata/Evenings/First visit.json": "060f8d310aa1aa920116f513d951525f12d4c9bc063965e9067999d83d272a0f",
+    "metadata/Evenings/Repair night plan.json": "9b39d406baaf53d2e96535e7c581c5878a210722b2f9952861261efd07589b58",
+    "metadata/Formatting/Blockquote.json": "c410db3b0c3b3445821f137dc2025cddbdc3bde0b5edcc42f682967a66d7d602",
+    "metadata/Formatting/Callout.json": "bd7dbca652095702553ca4d39cd4cd9604ac74ed3c77538b46bbd77d803e9fe3",
+    "metadata/Formatting/Code block.json": "8fde9e81652c6fb2d0580e086a1591193c53538c0817fc03e2a67f5f71ff1b6c",
+    "metadata/Formatting/Comment.json": "6949d09898f1181e3baf27e54060da76a447eaa8cf617a7839ad79d11c40cd06",
+    "metadata/Formatting/Diagram.json": "39078925bb086ad0a7c622b7198d51a9471955778debc56d66c413ece40aadb1",
+    "metadata/Formatting/Embeds.json": "f9c47966efbb7a43a11a0e2a493b2ca0de404e56cd33576dbcca355cc0a74692",
+    "metadata/Formatting/Emphasis.json": "2eacf28e293b51f80f59103721f84fbd01079d3233574b6dfaede1714cd29634",
+    "metadata/Formatting/Footnote.json": "d4c40e2d329d64064ef2a7ac80ac3dedb327759ecaabd3cb8f3ace2aceb7c6cb",
+    "metadata/Formatting/Format your notes.json": "9278b0234cb6924caa9326981037bb3457d0843ac546bd27fa810a4dad62f031",
+    "metadata/Formatting/Heading.json": "8acae9cd762c830f711f747682cf08def3c65ae148f59fcb335a50c1635e5248",
+    "metadata/Formatting/Highlighting.json": "2ea7f338c93c9f66d1ad3ab24c4b5f5f5c56ae134f35ef9571339011b032392d",
+    "metadata/Formatting/Horizontal divider.json": "1a16ac787108db23e765265dfb0311a06efcc4a8592058173f4aed670d2633ce",
+    "metadata/Formatting/Images.json": "4dd6218f5c42723d0363b97db55a11a9b35cae8b330890a8a31b3db3b5f7bf11",
+    "metadata/Formatting/Inline code.json": "bab1a142473979003a39871d1e3b967a5fab0db55d64691ec5f677d5411724a0",
+    "metadata/Formatting/Internal link.json": "18ea691ee28c0600e3ac0bf82ae79a096e9b695b8b4710e787c3e84e5d94b064",
+    "metadata/Formatting/Links.json": "0c434bd2f41ea9cdd254c2f1b825a17f5b75d1e7b636f0d6b0975d5c654dfadd",
+    "metadata/Formatting/Lists.json": "8a04e762b2c27770b87a04ba52de96cdf2f4a04bdb4a972a42f69ff3aa6a8d5d",
+    "metadata/Formatting/Math.json": "4b3e3ef229cebf4fee9de1a9a57f085ac3edd69f6f1926bbd26d58512cb1c8c6",
+    "metadata/Formatting/Strikethrough.json": "501e2bece199aacf2e71e0a0fa4b1ce7b26588d00596f94e021179376a157eaa",
+    "metadata/Formatting/Table.json": "01f071aca0c5164ccda87bac259e068cb0050f15e4eb14c647b334a1a4d64255",
+    "metadata/Formatting/Task.json": "2e5b822da07d0733485538ff89734322ad0fc88b7b9ad1ff38a8d21ca69da8b9",
+    "metadata/Front desk.json": "4a305e39821162bb2d0d69dec86e2be12e15bc4b2c660a03229060a47afd262e",
+    "metadata/House rules.json": "d5d505ba0f1c334da040b88d38c68f7499e65439fb2bcfdbb8198f325aa9ab97",
+    "metadata/Stock/Borrowed tools.json": "38a0fd188fe3276e50f5b7702dff30e8e30092ad1133d74c3fa59f59821963ad",
+    "metadata/Stock/Spare parts.json": "d0e221b9f532ee49eae602bb366795706718c19dbfaaebfcaba155b77ade3f04"
   }
 }

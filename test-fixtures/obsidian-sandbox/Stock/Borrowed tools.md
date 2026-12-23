@@ -6,7 +6,7 @@ Tools leave the workshop for a week at most. The list is kept by the desk, at ht
 
 ## Overdue
 
-==Cone spanner==: two weeks. A bicycle is waiting for it at the [[Bicycle stand]]!
+==Cone spanner==: two weeks. The [[Bicycle stand|bicycle people]] cannot go on without it!
 
 ## Never lent
 

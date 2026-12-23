@@ -10,7 +10,7 @@ People bring broken things, and we mend them together. Nobody works here for mon
 > [!info] Tonight
 > The [[Repair night plan]] says who sits where.
 
-If this is your first evening, read [[First visit]]. Otherwise go straight to a bench:
+Never been here? Begin with [[First visit]]. Everybody else picks a bench:
 
 1. [[Radio corner]] for anything with a plug
 2. [[Bicycle stand]]

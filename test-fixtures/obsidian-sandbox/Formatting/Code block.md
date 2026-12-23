@@ -70,7 +70,7 @@ Four blanks in front of each line do it as well:
     mend --list
     mend --close 118
 
-1. In a list, the block moves in with the item:
+1. Below a numbered line it moves in as far as the words do:
 
    ```sh
    mend --print 118 | lp

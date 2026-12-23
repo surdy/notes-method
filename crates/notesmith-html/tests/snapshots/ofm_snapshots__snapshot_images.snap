@@ -2,11 +2,30 @@
 source: crates/notesmith-html/tests/ofm_snapshots.rs
 expression: html
 ---
-<pre><code class="language-md">![Boathouse](https://example.com/pictures/boathouse.png)
-</code></pre>
-<p><img src="https://example.com/pictures/boathouse.png" alt="Boathouse" /></p>
-<h4>Smaller</h4>
-<p>A number after a bar sets the width in pixels:</p>
-<pre><code class="language-md">![Boathouse|200](https://example.com/pictures/boathouse.png)
-</code></pre>
-<p><img src="https://example.com/pictures/boathouse.png" alt="Boathouse|200" /></p>
+<h3>Photo log</h3>
+<p>Before: <img src="https://example.com/photos/toaster-open.jpg" alt="A toaster with its lid off" /></p>
+<p>After, with a caption for the mouse:</p>
+<p><img src="https://example.com/photos/toaster-closed.jpg" alt="The same toaster, closed" title="Ticket 52" /></p>
+<h3>Sizes</h3>
+<table>
+<thead>
+<tr>
+<th>Size</th>
+<th>Picture</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>120 wide</td>
+<td><img src="https://example.com/photos/spring.png" alt="Spring|120" /></td>
+</tr>
+<tr>
+<td>90 by 60</td>
+<td><img src="https://example.com/photos/lever.png" alt="Lever|90x60" /></td>
+</tr>
+</tbody>
+</table>
+<p><img src="https://example.com/photos/tray.png" alt="Crumb tray|240" /></p>
+<h3>As a button</h3>
+<p><a href="https://example.com/album"><img src="https://example.com/photos/album-small.png" alt="Open the full album" /></a></p>
+<p><img src="https://example.com/photos/no-words.png" alt="" /></p>

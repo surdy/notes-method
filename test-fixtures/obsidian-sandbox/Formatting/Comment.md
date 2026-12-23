@@ -14,7 +14,13 @@ Nothing in this block is for the owner:
 | ---- | ----- |
 | Plug | free %%was 2.40%% |
 
-A comment <!-- like this one, in HTML --> also stays out of sight.
+A remark <!-- like this one, in HTML --> also stays out of sight.
+
+<!--
+So does a longer one.
+
+It may have a gap in it.
+-->
 
 In code, the marks are only characters: `50%% off` and
 

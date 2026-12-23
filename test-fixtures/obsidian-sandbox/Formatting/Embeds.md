@@ -24,4 +24,4 @@ With other words in place of its name:
 
 ## From outside
 
-A picture that is not in the vault: ![Exploded view of a hand drill](https://example.com/drill-parts.png)
+A picture need not be kept here at all: ![Exploded view of a hand drill](https://example.com/drill-parts.png)

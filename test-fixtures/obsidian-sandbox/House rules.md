@@ -9,6 +9,6 @@ You mend your own thing. We only help.
 
 ---
 
-A thing that stays longer than <u>three months</u> becomes ours, and probably ends up among the [[Spare parts]].
+A thing that stays longer than <u>three months</u> becomes ours, and probably ends up [[Spare parts|in a drawer]].
 
 #workshop #rules

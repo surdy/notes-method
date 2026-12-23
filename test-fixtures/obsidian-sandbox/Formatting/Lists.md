@@ -16,9 +16,9 @@
 
 + A plus sign begins a new list.
 
-+ With a gap between them, items become paragraphs.
++ With a gap between them, items turn into paragraphs.
 
-  This is the second one of the same item.
+  Here is another, still within that item.
 
 ## Closing the workshop
 
