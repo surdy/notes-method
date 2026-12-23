@@ -196,10 +196,16 @@ class CaptureTest(unittest.TestCase):
     def test_what_the_comparison_ignored_is_recorded(self):
         self.run_main("--reading-view=2")
         captures = {d["path"]: d["captures"] for d in self.record()["documents"]}
-        ids = ["vault-id", "footnote-ids", "sankey-ids", "pdf-canvas-height"]
+        ids = ["vault-id", "footnote-ids", "sankey-ids", "pdf-canvas-height", "pdf-page-attribute-order"]
         self.assertEqual(captures["a.md"]["html/strict-on"]["ignored"], ids)
         self.assertEqual(captures["a.md"]["reading-view"]["ignored"], [*ids, "reading-view-height"])
         self.assertEqual(captures["Sub/b c.md"]["html/strict-on"]["ignored"], [])
+
+    def test_pdfs_that_the_plugin_opened_are_recorded(self):
+        self.run_main()
+        captures = {d["path"]: d["captures"]["html/strict-on"] for d in self.record()["documents"]}
+        self.assertEqual(captures["a.md"]["opened_pdfs"], ["Sub/x.pdf"])
+        self.assertNotIn("opened_pdfs", captures["Sub/b c.md"])
 
     def test_diagram_sources_are_recorded(self):
         code, stderr = self.run_main("--reading-view=2", FAKE_MODE="diagrams")
@@ -229,7 +235,7 @@ class CaptureTest(unittest.TestCase):
                 self.assertEqual(any(name.startswith("rejected/") for name in expected), mode == "unstable")
 
     def test_unstable_documents_are_rejected_and_the_rest_is_kept(self):
-        for mode in ("unstable", "unstable-id", "unstable-suffix", "unstable-height", "unstable-canvas"):
+        for mode in ("unstable", "unstable-id", "unstable-suffix", "unstable-height", "unstable-canvas", "unstable-page"):
             with self.subTest(mode):
                 self.out = self.tmp / mode
                 code, stderr = self.run_main(FAKE_MODE=mode)
