@@ -1,31 +1,18 @@
-```md
-The cup went to the juniors,[^1] who had borrowed a boat.[^boat]
+# Notes on a gramophone
 
-[^1]: for the third time!
+The spring was dry[^grease] and the governor was bent.[^2] It played again after an hour, a little fast.^[By two turns in a minute, measured with a *strobe card*.]
 
-[^boat]: It is older than all of them together.
+The needle was new.[^needle] Never reuse one,[^needle] however good it looks.
 
-    The hull was built by the grandfather of the current boatman.
+- [x] spring
+- [ ] lid hinge[^hinge]
 
-    `{ length: 8.2 }`
+[^2]: Straightened by hand.
+[^needle]: Steel needles wear down on the first side.
+[^hinge]: Two kinds were in use:
 
-    It leaks, but only on the left.
-```
+    1. a brass one with three holes
+    2. a steel one with two
 
-The cup went to the juniors,[^1] who had borrowed a boat.[^boat]
-
-[^1]: for the third time!
-
-[^boat]: It is older than all of them together.
-
-    The hull was built by the grandfather of the current boatman.
-
-    `{ length: 8.2 }`
-
-    It leaks, but only on the left.
-	
-```md
-Short remarks fit into the sentence. ^[As here, with the brackets behind the caret.]
-```
-
-Short remarks fit into the sentence. ^[As here, with the brackets behind the caret.]
+    Ours has neither.
+[^grease]: Graphite grease, from the [[Links|supplier]] in the list.

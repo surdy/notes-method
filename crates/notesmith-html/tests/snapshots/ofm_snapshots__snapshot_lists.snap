@@ -2,33 +2,67 @@
 source: crates/notesmith-html/tests/ofm_snapshots.rs
 expression: html
 ---
-<pre><code class="language-md">- Oars
-- Seats
-  - Sliding
-  - Fixed
-
-1. Carry the boat
-1. Lower it
-1. Get in
-   1. Stroke side first
-   1. Bow side second
-</code></pre>
+<h2>Opening the workshop</h2>
+<ol>
+<li>Lights</li>
+<li>Heaters
 <ul>
-<li>Oars</li>
-<li>Seats
+<li>left one first</li>
+<li>then the right one
+<ol>
+<li>valve</li>
+<li>switch</li>
+</ol>
+</li>
+</ul>
+</li>
+<li>Sign on the pavement</li>
+</ol>
+<h2>In no order</h2>
 <ul>
-<li>Sliding</li>
-<li>Fixed</li>
+<li>tape</li>
+<li>string</li>
+<li>glue</li>
+</ul>
+<ul>
+<li>
+<p>A plus sign begins a new list.</p>
+</li>
+<li>
+<p>With a gap between them, items turn into paragraphs.</p>
+<p>Here is another, still within that item.</p>
+</li>
+</ul>
+<h2>Closing the workshop</h2>
+<ol start="7">
+<li>
+<p>Count the till.</p>
+</li>
+<li>
+<p>Lock the store.</p>
+<blockquote>
+<p>The key goes back on its hook, not into a pocket.</p>
+</blockquote>
+</li>
+<li>
+<p>Lights, in reverse.</p>
+</li>
+</ol>
+<p>With a bracket instead of a dot:</p>
+<ol>
+<li>one</li>
+<li>two</li>
+</ol>
+<ul>
+<li>an item may begin with a list
+<ul>
+<li>or end<br />
+in a line that is not indented</li>
+</ul>
+</li>
+<li>
+<ul>
+<li></li>
 </ul>
 </li>
 </ul>
-<ol>
-<li>Carry the boat</li>
-<li>Lower it</li>
-<li>Get in
-<ol>
-<li>Stroke side first</li>
-<li>Bow side second</li>
-</ol>
-</li>
-</ol>

@@ -2,6 +2,11 @@
 source: crates/notesmith-html/tests/ofm_snapshots.rs
 expression: html
 ---
-<pre><code class="language-md">Set `rate` to 24 before the start.
-</code></pre>
-<p>Set <code>rate</code> to 24 before the start.</p>
+<h1>The <code>mend</code> command</h1>
+<p>Type <code>mend 118</code> to open a ticket and <code>mend --close 118</code> when it is done.</p>
+<ol>
+<li>A backtick in the text needs two around it: <code>the ` key sticks</code>.</li>
+<li>Nothing in it is formatted: <code>**not bold**</code>, <code><a class="wikilink" data-target="not a link">not a link</a></code>, <code>#not-a-tag</code>, <code>&lt;b&gt;</code>.</li>
+<li>Blanks at both ends: <code>`118`</code>.</li>
+</ol>
+<p><strong><code>--force</code></strong> is for <em><code>admin</code></em> only.</p>

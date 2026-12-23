@@ -1,39 +1,29 @@
-The line below the head, made of hyphens `-`, turns rows into a table. A bar `|` separates the cells, and none is needed at the ends:
+What a repair costs is what the parts cost.
 
-```md
-Boat | Seats
------------- | ------------
-Heron | Four and a cox
-Kingfisher that was mended in May | Two
-```
+| Part | In the drawer | Each |
+| :--- | :-----------: | ---: |
+| Fuse, slow | 40 | 0.30 |
+| Belt, *any size* | 6 | 1.80 |
+| Zip pull | **none** | 0.50 |
 
-Boat | Seats
------------- | ------------
-Heron | Four and a cox
-Kingfisher that was mended in May | Two
+^price-list
 
----
+## Drawn carelessly
 
-```md
-Left, with the colon in front | Right
-:----------------|-------------:
-`:---` | 7
-short | 1250
-```
+Bench|Lead|Evening
+-|-|-
+Radio|to be found|Wed
+Bicycle|`rota`
+Sewing|[[Links]]|Fri|one cell too many
 
-Left, with the colon in front | Right
-:----------------|-------------:
-`:---` | 7
-short | 1250
+## A bar inside a cell
 
-A link with its own text has a bar, too. Put a `\` before that one:
+| Command | Meaning |
+| --- | --- |
+| `mend \| lp` | print the list |
+| [[Task\|jobs]] | what is open |
 
-```md
-Topic | Note
------------- | ------------
-[[Format your notes\|All formats]]	|  [[Callouts\|Boxes]]
-```
+## Only a head
 
-Topic | Note
------------- | ------------
-[[Format your notes\|All formats]]	|  [[Callout\|Boxes]]
+| Lost | Found |
+| ---- | ----- |

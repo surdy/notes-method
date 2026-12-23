@@ -1,0 +1,118 @@
+{
+ "cache": {
+  "links": [
+   {
+    "position": {
+     "start": {"line": 8, "col": 33, "offset": 210},
+     "end": {"line": 8, "col": 65, "offset": 242}
+    },
+    "link": "Bicycle stand",
+    "original": "[[Bicycle stand|bicycle people]]",
+    "displayText": "bicycle people"
+   }
+  ],
+  "headings": [
+   {
+    "position": {
+     "start": {"line": 2, "col": 0, "offset": 129},
+     "end": {"line": 2, "col": 6, "offset": 135}
+    },
+    "heading": "Out",
+    "level": 2
+   },
+   {
+    "position": {
+     "start": {"line": 6, "col": 0, "offset": 165},
+     "end": {"line": 6, "col": 10, "offset": 175}
+    },
+    "heading": "Overdue",
+    "level": 2
+   },
+   {
+    "position": {
+     "start": {"line": 10, "col": 0, "offset": 269},
+     "end": {"line": 10, "col": 13, "offset": 282}
+    },
+    "heading": "Never lent",
+    "level": 2
+   }
+  ],
+  "sections": [
+   {
+    "type": "paragraph",
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 0, "col": 127, "offset": 127}
+    }
+   },
+   {
+    "type": "heading",
+    "position": {
+     "start": {"line": 2, "col": 0, "offset": 129},
+     "end": {"line": 2, "col": 6, "offset": 135}
+    }
+   },
+   {
+    "type": "paragraph",
+    "position": {
+     "start": {"line": 4, "col": 0, "offset": 137},
+     "end": {"line": 4, "col": 26, "offset": 163}
+    }
+   },
+   {
+    "type": "heading",
+    "position": {
+     "start": {"line": 6, "col": 0, "offset": 165},
+     "end": {"line": 6, "col": 10, "offset": 175}
+    }
+   },
+   {
+    "type": "paragraph",
+    "position": {
+     "start": {"line": 8, "col": 0, "offset": 177},
+     "end": {"line": 8, "col": 90, "offset": 267}
+    }
+   },
+   {
+    "type": "heading",
+    "position": {
+     "start": {"line": 10, "col": 0, "offset": 269},
+     "end": {"line": 10, "col": 13, "offset": 282}
+    }
+   },
+   {
+    "type": "list",
+    "position": {
+     "start": {"line": 12, "col": 0, "offset": 284},
+     "end": {"line": 14, "col": 32, "offset": 362}
+    }
+   }
+  ],
+  "listItems": [
+   {
+    "position": {
+     "start": {"line": 12, "col": 0, "offset": 284},
+     "end": {"line": 12, "col": 24, "offset": 308}
+    },
+    "parent": -12
+   },
+   {
+    "position": {
+     "start": {"line": 13, "col": 0, "offset": 309},
+     "end": {"line": 13, "col": 20, "offset": 329}
+    },
+    "parent": -12
+   },
+   {
+    "position": {
+     "start": {"line": 14, "col": 1, "offset": 331},
+     "end": {"line": 14, "col": 32, "offset": 362}
+    },
+    "parent": 13
+   }
+  ],
+  "v": 2
+ },
+ "resolvedLinks": {"Benches/Bicycle stand.md": 1},
+ "unresolvedLinks": {}
+}

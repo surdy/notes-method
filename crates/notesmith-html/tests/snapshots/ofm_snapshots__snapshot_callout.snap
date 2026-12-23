@@ -2,48 +2,44 @@
 source: crates/notesmith-html/tests/ofm_snapshots.rs
 expression: html
 ---
-<p>The club log uses callouts for whatever nobody may miss. A callout is a quote whose first line names its type.</p>
-<p>A type can be written in any case.</p>
-<div class="callout callout-note" data-callout="note"><div class="callout-title">Note</div><div class="callout-body">The slipway is closed from November to March, except for the <em>rescue boat</em>.</div></div>
-<p>A line such as <code>&gt; [!INFO]</code> starts one:</p>
-<pre><code class="language-markdown">&gt; [!INFO]
-&gt; The key hangs behind the clock.
-&gt; Take **both** rings, and sign the <a class="wikilink" data-target="Internal link">key book</a>.
-</code></pre>
-<div class="callout callout-info" data-callout="info"><div class="callout-title">Info</div><div class="callout-body">The key hangs behind the clock.<br />
-Take <strong>both</strong> rings, and sign the <a class="wikilink" data-target="Internal link">key book</a>.</div></div>
-<h3>All types</h3>
-<p>An unknown type looks like a note, but see <a class="wikilink" data-target="#Own types">below</a>. These names are built in, and those on one line look the same:</p>
+<h1>Signs on the workshop wall</h1>
+<div class="callout callout-warning" data-callout="warning"><div class="callout-title">Mains voltage</div><div class="callout-body">Pull the plug <strong>before</strong> you open a case. The switch alone is not enough, as <a class="wikilink" data-target="Task">the fan</a> has taught us.</div></div>
+<p>The quiet signs have no heading of their own:</p>
+<div class="callout callout-info" data-callout="info"><div class="callout-title">Info</div><div class="callout-body">The fuse box is under the stairs.</div></div>
+<div class="callout callout-tip" data-callout="tip"><div class="callout-title">Tip</div><div class="callout-body">Take a photo before you remove the first screw.</div></div>
+<div class="callout callout-note" data-callout="note"><div class="callout-title">A sign may be all heading</div></div>
+<h2>Folded signs</h2>
+<div class="callout callout-question" data-callout="question" data-callout-fold="-" data-fold="closed"><div class="callout-title">Why does my lamp flicker?</div><div class="callout-body">Mostly one of these:
 <ul>
-<li>bug</li>
-<li>danger, error</li>
-<li>example</li>
-<li>failure, missing, fail</li>
-<li>info, todo</li>
-<li>note</li>
-<li>question, faq, help</li>
-<li>quote, cite</li>
-<li>success, done, check</li>
-<li>summary, abstract, tldr</li>
-<li>tip, important, hint</li>
-<li>warning, attention, caution</li>
+<li>the bulb is loose</li>
+<li>the switch is worn</li>
+<li>the cable broke where it enters the base</li>
+</ul></div></div>
+<div class="callout callout-abstract" data-callout="abstract" data-callout-fold="+" data-fold="open"><div class="callout-title">Tonight in short</div><div class="callout-body"><table>
+<thead>
+<tr>
+<th>Bench</th>
+<th align="right">Seats left</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Radio</td>
+<td align="right">2</td>
+</tr>
+<tr>
+<td>Sewing</td>
+<td align="right">0</td>
+</tr>
+</tbody>
+</table></div></div>
+<h2>Signs inside a sign</h2>
+<div class="callout callout-todo" data-callout="todo"><div class="callout-title">Before the door is locked</div><div class="callout-body"><ul>
+<li><input type="checkbox" disabled="" /> heaters off</li>
+<li><input type="checkbox" checked="" disabled="" /> till counted</li>
 </ul>
-<h3>Only a title</h3>
-<p>Text after the type is the title. Nothing has to follow it.</p>
-<pre><code class="language-markdown">&gt; [!TIP] Oil the rowlocks **before** the regatta
-</code></pre>
-<div class="callout callout-tip" data-callout="tip"><div class="callout-title">Oil the rowlocks <strong>before</strong> the regatta</div></div>
-<h3>Open and closed</h3>
-<p>A <code>+</code> after the brackets makes a callout that is open and can be closed. With <code>-</code> it starts closed.</p>
-<pre><code class="language-markdown">&gt; [!FAQ]- Who may steer?
-&gt; Anyone who has passed the river test. Ask at the desk for a date.
-</code></pre>
-<div class="callout callout-question" data-callout="faq" data-callout-fold="-" data-fold="closed"><div class="callout-title">Who may steer?</div><div class="callout-body">Anyone who has passed the river test. Ask at the desk for a date.</div></div>
-<h3>Own types</h3>
-<p>A stylesheet can add types. The colour is three numbers, <code>r, g, b</code>, and the icon is a name or a drawing.</p>
-<pre><code class="language-CSS">.callout[data-callout=&quot;high-water&quot;] {
-    --callout-color: 20, 90, 160;
-    --callout-icon: waves;
-    --callout-icon: '&lt;svg&gt;&lt;circle r=&quot;4&quot;/&gt;&lt;/svg&gt;';
-}
-</code></pre>
+<div class="callout callout-danger" data-callout="danger"><div class="callout-title">Solvent cupboard</div><div class="callout-body">Only the bench lead has the key.
+<div class="callout callout-example" data-callout="example" data-callout-fold="-" data-fold="closed"><div class="callout-title">Which solvents?</div><div class="callout-body"><pre><code class="language-text">acetone, white spirit, contact cleaner
+</code></pre></div></div></div></div></div></div>
+<h2>A sign nobody has heard of</h2>
+<div class="callout callout-note" data-callout="teapot"><div class="callout-title">Out of order</div><div class="callout-body">An unknown kind still gets a box.</div></div>

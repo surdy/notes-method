@@ -1,0 +1,72 @@
+{
+ "cache": {
+  "links": [
+   {
+    "position": {
+     "start": {"line": 9, "col": 10, "offset": 204},
+     "end": {"line": 9, "col": 24, "offset": 218}
+    },
+    "link": "Closing up",
+    "original": "[[Closing up]]",
+    "displayText": "Closing up"
+   },
+   {
+    "position": {
+     "start": {"line": 9, "col": 27, "offset": 221},
+     "end": {"line": 9, "col": 41, "offset": 235}
+    },
+    "link": "Closing up",
+    "original": "[[Closing up]]",
+    "displayText": "Closing up"
+   },
+   {
+    "position": {
+     "start": {"line": 12, "col": 26, "offset": 326},
+     "end": {"line": 12, "col": 40, "offset": 340}
+    },
+    "link": "Front desk",
+    "original": "[[Front desk]]",
+    "displayText": "Front desk"
+   }
+  ],
+  "sections": [
+   {
+    "type": "yaml",
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 4, "col": 3, "offset": 46}
+    }
+   },
+   {
+    "type": "table",
+    "position": {
+     "start": {"line": 5, "col": 0, "offset": 47},
+     "end": {"line": 9, "col": 58, "offset": 252}
+    }
+   },
+   {
+    "type": "callout",
+    "position": {
+     "start": {"line": 11, "col": 0, "offset": 254},
+     "end": {"line": 12, "col": 69, "offset": 369}
+    }
+   },
+   {
+    "type": "paragraph",
+    "position": {
+     "start": {"line": 14, "col": 0, "offset": 371},
+     "end": {"line": 14, "col": 41, "offset": 412}
+    }
+   }
+  ],
+  "v": 2,
+  "frontmatter": {"date": "2031-03-12", "benches": 3, "open": true},
+  "frontmatterPosition": {
+   "start": {"line": 0, "col": 0, "offset": 0},
+   "end": {"line": 4, "col": 3, "offset": 46}
+  },
+  "frontmatterLinks": []
+ },
+ "resolvedLinks": {"Evenings/Closing up.md": 2, "Front desk.md": 1},
+ "unresolvedLinks": {}
+}

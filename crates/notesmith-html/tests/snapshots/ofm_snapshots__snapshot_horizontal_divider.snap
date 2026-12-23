@@ -2,6 +2,14 @@
 source: crates/notesmith-html/tests/ofm_snapshots.rs
 expression: html
 ---
-<pre><code class="language-md">A line of only *** or --- or ___ is drawn from one side to the other.
-</code></pre>
+<p>Morning shift: nine lamps, one toaster.</p>
 <hr />
+<p>Midday: closed for the delivery.</p>
+<hr />
+<p>Afternoon: a queue to the street.</p>
+<hr />
+<h2>Evening: swept, counted, locked.</h2>
+<p>That last one is a heading. Hyphens right below some words underline them and divide nothing.</p>
+<hr />
+<hr />
+<p>Two in a row leave an empty strip.</p>

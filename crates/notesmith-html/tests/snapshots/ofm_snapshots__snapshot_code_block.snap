@@ -2,21 +2,68 @@
 source: crates/notesmith-html/tests/ofm_snapshots.rs
 expression: html
 ---
-<p>Name the language behind the opening fence, and the code gets colours. The <a href="https://example.com/languages#short-names">list of names</a> is long.</p>
-<pre><code>```js
-function strokesPerMinute(times) {
-  if (times.length < 2) {
-    return $.log({count:'#none'})
-  }
+<p>The ticket printer runs on a few small files. This is what is in them.</p>
+<pre><code>no language, and tildes for a fence
+    four blanks stay four blanks
+</code></pre>
+<h2>How a ticket looks</h2>
+<pre><code class="language-css">.ticket[data-state=&quot;waiting&quot;] {
+  border-left: 4px solid orange;
 }
-```</code></pre>
-<pre><code class="language-js">function strokesPerMinute(times) {
-  if (times.length &lt; 2) {
-    return $.log({count:'#none'})
-  }
+
+#queue &gt; li:first-child::before {
+  content: &quot;next&quot;;
 }
 </code></pre>
-<pre><code class="language-md">    Four spaces or a tab at the start of a line make a code block without a fence. 
+<h2>How the fuse is chosen</h2>
+<pre><code class="language-js">const supply = { volts: 12, label: &quot;bench two&quot; };
+
+// Round up to a value that is in the drawer.
+function fuseFor(watts, drawer = [1, 2, 5, 10]) {
+  if (watts &lt;= 0) return null;
+  const amps = watts / supply.volts;
+  return drawer.find((size) =&gt; size &gt;= amps) ?? &quot;ask&quot;;
+}
+
+console.log(`${supply.label}: ${fuseFor(30)} A`);
 </code></pre>
-<pre><code>Four spaces or a tab at the start of a line make a code block without a fence. 
+<h2>How the count is made</h2>
+<pre><code class="language-python">def waiting(tickets: list[dict]) -&gt; int:
+    &quot;&quot;&quot;Tickets that nobody has picked up.&quot;&quot;&quot;
+    return sum(1 for t in tickets if t[&quot;state&quot;] == &quot;waiting&quot;)
 </code></pre>
+<h2>What a finished report looks like</h2>
+<pre><code class="language-markdown"># Radio, brown, no sound
+
+The **volume control** was *dirty*, not ~~broken~~.
+
+&gt; Owner says it hummed for a week.
+
+- cleaned with `contact cleaner`
+- tested against [the chart][chart]
+
+| Point | Volts |
+| ----- | ----- |
+| A     | 8.9   |
+
+```text
+hum gone
+```
+
+[chart]: https://example.com/chart &quot;Voltages&quot;
+</code></pre>
+<h2>Without any fence</h2>
+<p>Four blanks in front of each line do it as well:</p>
+<pre><code>mend --list
+mend --close 118
+</code></pre>
+<ol>
+<li>
+<p>Below a numbered line it moves in as far as the words do:</p>
+<pre><code class="language-sh">mend --print 118 | lp
+</code></pre>
+</li>
+<li>
+<p>The next item follows.</p>
+</li>
+</ol>

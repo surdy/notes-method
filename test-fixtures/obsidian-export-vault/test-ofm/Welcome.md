@@ -1,5 +1,9 @@
-A folder in the vault that looks like a vault *itself*.
+# A shed inside the workshop
 
-It has a link to [[a note that nobody wrote]], and one to [a page](https://example.com/Nothing/There)!
+This folder is a vault of its own, kept in the folder of a larger one.
 
-There is a third paragraph, so that the second one is not the last.
+1. Opened alone, it holds nothing but this page.
+2. Seen from the larger one, [[Horizontal divider]] can be reached, too.
+3. [[Lathe]] is in neither.
+
+> Which of the two is open decides where the second link leads.

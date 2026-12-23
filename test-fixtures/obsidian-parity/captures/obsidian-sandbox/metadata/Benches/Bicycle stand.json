@@ -1,0 +1,120 @@
+{
+ "cache": {
+  "links": [
+   {
+    "position": {
+     "start": {"line": 20, "col": 30, "offset": 384},
+     "end": {"line": 20, "col": 56, "offset": 410}
+    },
+    "link": "Borrowed tools#Overdue",
+    "original": "[[Borrowed tools#Overdue]]",
+    "displayText": "Borrowed tools > Overdue"
+   }
+  ],
+  "headings": [
+   {
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 0, "col": 15, "offset": 15}
+    },
+    "heading": "Bicycle stand",
+    "level": 1
+   },
+   {
+    "position": {
+     "start": {"line": 4, "col": 0, "offset": 84},
+     "end": {"line": 4, "col": 11, "offset": 95}
+    },
+    "heading": "Pressure",
+    "level": 2
+   },
+   {
+    "position": {
+     "start": {"line": 12, "col": 0, "offset": 189},
+     "end": {"line": 12, "col": 8, "offset": 197}
+    },
+    "heading": "Chain",
+    "level": 2
+   },
+   {
+    "position": {
+     "start": {"line": 18, "col": 0, "offset": 337},
+     "end": {"line": 18, "col": 15, "offset": 352}
+    },
+    "heading": "Missing here",
+    "level": 2
+   }
+  ],
+  "sections": [
+   {
+    "type": "heading",
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 0, "col": 15, "offset": 15}
+    }
+   },
+   {
+    "type": "paragraph",
+    "position": {
+     "start": {"line": 2, "col": 0, "offset": 17},
+     "end": {"line": 2, "col": 65, "offset": 82}
+    }
+   },
+   {
+    "type": "heading",
+    "position": {
+     "start": {"line": 4, "col": 0, "offset": 84},
+     "end": {"line": 4, "col": 11, "offset": 95}
+    }
+   },
+   {
+    "type": "table",
+    "position": {
+     "start": {"line": 6, "col": 0, "offset": 97},
+     "end": {"line": 10, "col": 15, "offset": 187}
+    }
+   },
+   {
+    "type": "heading",
+    "position": {
+     "start": {"line": 12, "col": 0, "offset": 189},
+     "end": {"line": 12, "col": 8, "offset": 197}
+    }
+   },
+   {
+    "type": "paragraph",
+    "position": {
+     "start": {"line": 14, "col": 0, "offset": 199},
+     "end": {"line": 16, "col": 15, "offset": 335}
+    }
+   },
+   {
+    "type": "heading",
+    "position": {
+     "start": {"line": 18, "col": 0, "offset": 337},
+     "end": {"line": 18, "col": 15, "offset": 352}
+    }
+   },
+   {
+    "type": "list",
+    "position": {
+     "start": {"line": 20, "col": 0, "offset": 354},
+     "end": {"line": 20, "col": 56, "offset": 410}
+    }
+   }
+  ],
+  "listItems": [
+   {
+    "position": {
+     "start": {"line": 20, "col": 0, "offset": 354},
+     "end": {"line": 20, "col": 56, "offset": 410}
+    },
+    "parent": -20,
+    "task": " "
+   }
+  ],
+  "v": 2
+ },
+ "resolvedLinks": {"Stock/Borrowed tools.md": 1},
+ "unresolvedLinks": {}
+}

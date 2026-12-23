@@ -2,18 +2,29 @@
 source: crates/notesmith-html/tests/ofm_snapshots.rs
 expression: html
 ---
-<pre><code class="language-md">- [x] #regatta, [no address](), **bold** in a task
-- [x] book the trailer (and the driver)
-- [x] pay the fee
-- [?] ask who has the flag
-- [ ] paint the numbers
-- [ ] wash the shirts
-</code></pre>
+<h1>Ticket 118: desk fan</h1>
 <ul>
-<li><input type="checkbox" checked="" disabled="" /> #regatta, <a href="">no address</a>, <strong>bold</strong> in a task</li>
-<li><input type="checkbox" checked="" disabled="" /> book the trailer (and the driver)</li>
-<li><input type="checkbox" checked="" disabled="" /> pay the fee</li>
-<li class="task-list-item"><input type="checkbox" checked="" disabled="" data-task="?"> ask who has the flag</li>
-<li><input type="checkbox" disabled="" /> paint the numbers</li>
-<li><input type="checkbox" disabled="" /> wash the shirts</li>
+<li><input type="checkbox" checked="" disabled="" /> unplug it</li>
+<li><input type="checkbox" checked="" disabled="" /> take a photo</li>
+<li><input type="checkbox" disabled="" /> open the case
+<ul>
+<li><input type="checkbox" checked="" disabled="" /> four screws at the back</li>
+<li><input type="checkbox" disabled="" /> one below the label</li>
+</ul>
+</li>
+<li class="task-list-item"><input type="checkbox" checked="" disabled="" data-task="?"> does the motor turn by hand?</li>
+<li class="task-list-item"><input type="checkbox" checked="" disabled="" data-task="/"> clean the bearing</li>
+<li class="task-list-item"><input type="checkbox" checked="" disabled="" data-task="-"> <del>order a new blade</del></li>
+<li class="task-list-item"><input type="checkbox" checked="" disabled="" data-task="!"> keep the <mark>old fuse</mark> for the owner</li>
+</ul>
+<h2>When it is mended</h2>
+<ol>
+<li><input type="checkbox" disabled="" /> test for ten minutes</li>
+<li><input type="checkbox" disabled="" /> close the ticket #workshop/fans</li>
+</ol>
+<ul>
+<li><input type="checkbox" disabled="" /> write to the owner, see <a class="wikilink" data-target="Footnote">Footnote</a></li>
+</ul>
+<ul>
+<li>[] this has no blank between the brackets, so it is no task</li>
 </ul>

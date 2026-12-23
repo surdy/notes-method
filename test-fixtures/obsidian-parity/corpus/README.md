@@ -48,17 +48,30 @@ The other vaults in `../vaults.txt` are fixtures from before the corpus:
 |---|---|---|
 | `golden-vault`, `test-fixtures/malformed-vault`, `test-fixtures/obsidian-sandbox`, `test-fixtures/obsidian-export-vault` | written for this project, as far as its history tells | that of this repository |
 
-**The last two** have the names of what they replaced. Until 2026-12-23 they were copies of the notes
-in the folder `Sandbox` of [obsidianmd/obsidian-help](https://github.com/obsidianmd/obsidian-help),
-for which no licence was found. An agent wrote the notes that are there now for this project (#309),
-with the same syntax but about an invented rowing club. `Formatting/` has one note for each kind of
-formatting under its old name, and is the same in both vaults. The other notes are new. There are no
-images: the addresses in the notes lead to `example.com`.
+**The notes of the last two** were replaced twice, both times on 2026-12-23 (#309):
 
-All text in the repository was compared with the English pages and the `Sandbox` of obsidian-help, as
-of its commit `1264c89a48d3`, in runs of eight words. What is left in common is the address of that
-repository, above, and a well-known example of a Mermaid diagram in
-`tools/obsidian-capture/test_e2e.py`.
+1. Until then they were copies of the notes in the folder `Sandbox` of
+   [obsidianmd/obsidian-help](https://github.com/obsidianmd/obsidian-help), for which no licence was
+   found. An agent put notes about an invented rowing club in their place. A review found that most of
+   those in `Formatting/` still followed the originals line by line, in other words.
+2. A second agent then wrote all of them again, about an invented repair workshop. It was told not to
+   open the originals, the notes from the first time, their captures or Obsidian's help before its
+   drafts were committed, and says that it did not. It worked from the file names, the tests, which
+   quoted three phrases of the first agent's notes, and a list of the elements, classes, attributes
+   and metadata keys in the captures. It is a language model, so it may have met Obsidian's
+   public help in training.
+
+`Formatting/` still has one note for each kind of formatting, under the file names of the originals,
+and is the same in both vaults. So is the one note there that embeds the others, `Format your notes`.
+The names of the other notes are new, except `test-ofm/Welcome.md`. There are no images: the addresses
+in the notes lead to `example.com`.
+
+Scripts then compared the notes with those they replaced, and with the English pages and the `Sandbox`
+of obsidian-help as of its commit `1264c89a48d3`. No run of four words is shared with either
+beyond everyday phrases, most of which were reworded. In the order of headings, lists, tables, quotes and paragraphs, none
+follows its predecessor. All other text in the repository was compared with obsidian-help before, in
+runs of eight words. What is left in common there is the address of that repository, above, and a
+well-known example of a Mermaid diagram in `tools/obsidian-capture/test_e2e.py`.
 
 ## Limits
 

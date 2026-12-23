@@ -1,5 +1,9 @@
-```md
-The start is at ==half past nine==, not at ten.
-```
+Tickets are read from across the room, so ==mark the day it is due== and little else.
 
-The start is at ==half past nine==, not at ten.
+- ==**Thursday**==, or
+- **no later than ==Friday noon==**, or
+- ==*when the part arrives*, see [[Table]]==
+
+A single = sign does nothing, and neither does `==this==`.
+
+> Quotes can have ==their bright spots== as well.
