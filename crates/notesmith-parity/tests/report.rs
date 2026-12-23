@@ -558,7 +558,8 @@ fn a_page_nested_too_deep_fails_alone() {
 #[test]
 fn diagram_sources_come_from_the_capture() {
     let drawn = r#"<div class="mermaid node-insert-event"><svg></svg></div>"#;
-    let outcome = |mermaid: &str| {
+    let plain = r#"<div class="mermaid node-insert-event">a</div>"#;
+    let outcome_of = |mermaid: &str, answer: &str| {
         let repository = Repository::new(&["a"]);
         repository.capture("html/strict-off/a.html", drawn);
         let record = "test-fixtures/obsidian-parity/captures/notes/capture.json";
@@ -571,17 +572,27 @@ fn diagram_sources_come_from_the_capture() {
                 1,
             ),
         );
-        let plain = r#"<div class="mermaid node-insert-event">a</div>"#;
-        run(&repository.load(), |_| Some(plain.into()))
+        run(&repository.load(), |_| Some(answer.into()))
             .cases
             .remove(0)
             .outcome
     };
+    let outcome = |mermaid: &str| outcome_of(mermaid, plain);
     assert_eq!(outcome(r#", "mermaid": ["a"]"#), Outcome::Pass);
     assert!(
         matches!(outcome(r#", "mermaid": ["b"]"#), Outcome::Fail(found) if found.group == "div > #text: text")
     );
-    for unusable in ["", r#", "mermaid": []"#, r#", "mermaid": ["a", "b"]"#] {
+    // The note contains it as HTML, so it is compared as it is.
+    let as_html = r#", "mermaid": [null]"#;
+    assert_eq!(outcome_of(as_html, drawn), Outcome::Pass);
+    assert!(matches!(outcome(as_html), Outcome::Fail(found) if found.group != "unusable"));
+    for unusable in [
+        "",
+        r#", "mermaid": []"#,
+        r#", "mermaid": ["a", "b"]"#,
+        r#", "mermaid": [null, "a"]"#,
+        r#", "mermaid": [null, null]"#,
+    ] {
         assert!(
             matches!(outcome(unusable), Outcome::Fail(found) if found.group == "unusable"),
             "{unusable}"

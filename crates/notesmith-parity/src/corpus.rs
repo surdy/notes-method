@@ -44,8 +44,9 @@ pub struct Document {
 pub struct Page {
     pub html: String,
     pub vault_id: Option<String>,
-    /// What Obsidian gave Mermaid, for each diagram on the page.
-    pub mermaid: Vec<String>,
+    /// What Obsidian gave Mermaid, for each `.mermaid` element on the page. `None` for one
+    /// that the note contains as HTML, which Obsidian leaves alone.
+    pub mermaid: Vec<Option<String>>,
 }
 
 // The capture tool may add to this file, so unknown fields are fine.
@@ -69,7 +70,7 @@ struct Captured {
 struct Capture {
     vault_id: Option<String>,
     #[serde(default)]
-    mermaid: Vec<String>,
+    mermaid: Vec<Option<String>>,
 }
 
 #[derive(Deserialize)]

@@ -212,14 +212,17 @@ class EndToEndTest(unittest.TestCase):
             fence(big), fence(twice), "![[middle]]\n", fence(twice), fence(bad), indented("> ", fence(quote)),
             "> [!note]\n" + indented("> ", fence(callout)), "- item\n\n" + indented("  ", fence(item)),
             "```js\nno diagram\n```\n")))
-        (vault / "raw.md").write_text('<div class="mermaid">flowchart LR</div>\n')
+        raw = '<div class="mermaid">flowchart LR</div>'
+        (vault / "raw.md").write_text(raw + "\n")
+        (vault / "mixed.md").write_text("\n".join((
+            fence(twice), raw + "\n", "![[raw]]\n", fence(inner), 'a <span class="x mermaid">pie</span> b\n',
+            "> [!note] <b class='mermaid'>title</b>\n> " + raw + "\n", "![[inner#Part]]\n",
+            '<div class="mermaid">\n\n' + fence(quote) + "\n</div>\n", fence(bad))))
         run = self.start("diagrams-out", vault=vault)
         _, stderr = run.communicate(timeout=300)
-        self.assertEqual(run.returncode, capture.EXIT_REJECTED, stderr)
-        record = self.record("diagrams-out")
-        self.assertEqual({(r["path"], r["reason"]) for r in record["rejected"]},
-                         {("raw.md", "Error: a diagram has no known source")})
-        captures, = (d["captures"] for d in record["documents"] if d["path"] == "all.md")
+        self.assertEqual(run.returncode, 0, stderr)
+        documents = {d["path"]: d["captures"] for d in self.record("diagrams-out")["documents"]}
+        captures = documents["all.md"]
         expected = [f"{source}\n" for source in (big, twice, callout, inner, twice, bad, quote, callout, item)]
         for name in ("html/strict-off", "html/strict-on", "reading-view"):
             with self.subTest(name):
@@ -228,6 +231,11 @@ class EndToEndTest(unittest.TestCase):
                 kinds = re.findall(r'aria-roledescription="(\w+)"|class="pele (pele-error)"', page)
                 self.assertEqual(["".join(kind) for kind in kinds],
                                  ["flowchart"] * 2 + ["pie"] * 2 + ["flowchart", "pele-error"] + ["pie"] * 3)
+                # What the note has as HTML is left alone, and has no source.
+                self.assertEqual(documents["raw.md"][name]["mermaid"], [None])
+                self.assertIn(raw, (self.tmp / f"diagrams-out/{name}/raw.html").read_text())
+                self.assertEqual(documents["mixed.md"][name]["mermaid"], [source and f"{source}\n" for source in (
+                    twice, None, None, inner, None, None, None, inner, None, quote, bad)])
 
     def test_output_is_finished(self):
         diagram = self.html("first", "diagram.md")
@@ -266,7 +274,8 @@ class EndToEndTest(unittest.TestCase):
         vault = self.tmp / f"{name}-vault"
         vault.mkdir()
         for case in cases:
-            (vault / f"{case}.md").write_text(f"```misbehave\n{case}\n```\n")
+            language = "mermaid" if case == "unseen" else "misbehave"
+            (vault / f"{case}.md").write_text(f"```{language}\n{case}\n```\n")
         with (mock.patch.dict(capture.PLUGINS, misbehave=HERE / "test-plugin"),
               contextlib.redirect_stderr(io.StringIO()) as stderr, contextlib.redirect_stdout(io.StringIO())):
             code = capture.main(["--out", str(self.tmp / name), "--vault", str(vault), "--reading-view=0"])
@@ -292,6 +301,7 @@ class EndToEndTest(unittest.TestCase):
     def test_what_never_settles_or_breaks_is_rejected(self):
         reasons = {"endless": "not settled", "random": "unstable", "clock": "unstable", "error": "misbehaved",
                    "surrogate": "half of a surrogate pair",
+                   "stray": "a diagram has no known source", "unseen": "a code block became a diagram unseen",
                    "crash": "timed out while rendering"}
         self.assertEqual(self.misbehave("rejects", ("quiet", *reasons))[0], capture.EXIT_REJECTED)
         record = self.record("rejects")

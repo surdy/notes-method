@@ -38,8 +38,9 @@ pub const MERMAID: Rule = Rule {
     id: "mermaid-source",
     removes: "what Mermaid drew; its input, which capture.json records, becomes the text of the container",
     why: "Drawing is Mermaid's work. The HTML has only the drawing, so the capture tool records \
-          what Obsidian gave Mermaid. Only in Obsidian's HTML; a page with more or fewer \
-          diagrams than recorded sources is an error.",
+          what Obsidian gave Mermaid. Only in Obsidian's HTML, and not for an element that the \
+          note contains as HTML, which is recorded without a source. A page with more or fewer \
+          such elements than recorded is an error.",
     blind_to: "how the diagram looks",
 };
 pub const HIGHLIGHTING: Rule = Rule {
@@ -115,8 +116,9 @@ impl Counts {
 #[derive(Default, Clone, Copy)]
 pub struct Recorded<'a> {
     pub vault_id: Option<&'a str>,
-    /// The source of each `.mermaid` container, in document order.
-    pub mermaid: Option<&'a [String]>,
+    /// The source of each `.mermaid` container, in document order, or `None` if Mermaid did
+    /// not draw it.
+    pub mermaid: Option<&'a [Option<String>]>,
 }
 
 /// Apply the HTML rules. Fails if the page does not fit what was recorded about it.
@@ -184,7 +186,11 @@ fn number_footnote_ids(mut tree: Tree, counts: &mut Counts) -> Tree {
 }
 
 /// Replace what MathJax and Mermaid drew with what they were given.
-fn undraw(tree: Tree, mermaid: Option<&[String]>, counts: &mut Counts) -> Result<Tree, String> {
+fn undraw(
+    tree: Tree,
+    mermaid: Option<&[Option<String>]>,
+    counts: &mut Counts,
+) -> Result<Tree, String> {
     let ends = subtree_ends(&tree);
     let mut result = Tree::with_capacity(tree.len());
     let mut diagrams = 0;
@@ -196,9 +202,13 @@ fn undraw(tree: Tree, mermaid: Option<&[String]>, counts: &mut Counts) -> Result
             source
         } else if let (Some(sources), true) = (mermaid, node.has_class("mermaid")) {
             diagrams += 1;
-            counts.add(&MERMAID, 1);
             // One too many is reported below.
-            sources.get(diagrams - 1).map_or("", String::as_str)
+            let Some(source) = sources.get(diagrams - 1).and_then(Option::as_deref) else {
+                index += 1;
+                continue;
+            };
+            counts.add(&MERMAID, 1);
+            source
         } else {
             index += 1;
             continue;
