@@ -427,6 +427,35 @@ class CaptureTest(unittest.TestCase):
         self.assertIn("Sub/b c.md", seen)
         self.assertEqual({mtime for mtime, _ in seen.values()}, {capture.FIXED_MTIME})
 
+    def test_made_notes_are_in_the_vault_but_are_no_documents(self):
+        listed = json.dumps({"Sub/Bu\u0308.md": "one\r\ntwo", "New/c.md": ""})
+        (self.vault / capture.MADE_NOTES).write_text(listed)
+        self.assertEqual(self.run_main(docs=())[0], 0)
+        seen = self.vault_seen_by_obsidian()
+        self.assertIn("Sub/Bu\u0308.md", seen)
+        self.assertEqual(seen["Sub/Bu\u0308.md"][0], capture.FIXED_MTIME)
+        self.assertEqual(seen["New/c.md"][1], "")
+        self.assertNotIn(capture.MADE_NOTES, seen)
+        record = self.record()
+        self.assertEqual([document["path"] for document in record["documents"]], ["Sub/b c.md", "a.md"])
+        self.assertEqual(record["made_notes_sha256"], sha256(listed.encode()))
+        self.assertFalse((self.vault / "New").exists())
+        with_notes = record["corpus_sha256"]
+        (self.vault / capture.MADE_NOTES).unlink()
+        self.out = self.tmp / "without"
+        self.assertEqual(self.run_main()[0], 0)
+        self.assertEqual(self.record()["corpus_sha256"], with_notes)
+        self.assertNotIn("made_notes_sha256", self.record())
+
+    def test_made_notes_that_cannot_be_made_are_refused(self):
+        for listed, message in (("{", "Expecting"), ("[]", "items"), ('{"x.txt": ""}', "must be"), ('{"x.md": 1}', "must be"),
+                                ('{"../x.md": ""}', "must be"), ('{"/x.md": ""}', "must be"), ('{".x/y.md": ""}', "must be"),
+                                ('{"a.md": ""}', "'a.md' is there already")):
+            with self.subTest(listed):
+                (self.vault / capture.MADE_NOTES).write_text(listed)
+                self.assert_failed(self.run_main(), message)
+        self.assertNotIn("run", [call[0] for call in self.podman_calls()])
+
     def test_other_architectures_are_refused(self):
         with mock.patch("platform.machine", return_value="aarch64"):
             self.assert_failed(self.run_main(), "aarch64")

@@ -75,7 +75,7 @@ fn the_corpus_is_named_as_its_readme_says() {
                 let hash = Sha256::digest(document.file.as_ref().unwrap());
                 let hash: String = hash.iter().map(|byte| format!("{byte:02x}")).collect();
                 assert_eq!(case, &hash[..10], "{name}/{}", document.path);
-            } else if feature != corpus::SHARED {
+            } else if vault.is_case(document) {
                 let kind = KINDS
                     .iter()
                     .find(|kind| case.starts_with(&format!("{kind}-")));
