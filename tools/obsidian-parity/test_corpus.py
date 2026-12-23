@@ -163,7 +163,7 @@ class HeldBack(unittest.TestCase):
         key = self.held.folder / "key"
         text = key.read_text()
         key.write_text("0" * 64)
-        with self.assertRaisesRegex(corpus.CorpusError, "have changed"):
+        with self.assertRaisesRegex(corpus.CorpusError, "not those of this checkout.*Recovery"):
             self.held.open()
         self.assertFalse(self.check())
         key.write_text(text)
@@ -230,7 +230,7 @@ class HeldBack(unittest.TestCase):
         steps = [(pathlib.Path, "rename"), (pathlib.Path, "replace"), (pathlib.Path, "write_text"),
                  (pathlib.Path, "mkdir"), (shutil, "copyfile"), (shutil, "rmtree"), (shutil, "copytree")]
         finished = False
-        last = 0
+        last = refused = 0
         while not finished:
             count = 0
 
@@ -256,7 +256,14 @@ class HeldBack(unittest.TestCase):
                 self.assertTrue(any(map(self.held.is_sealed, (self.held.folder, self.held.new))))
                 self.assertTrue(self.check())
                 self.stage(new)
-                self.split()
+                try:
+                    self.split()
+                except corpus.CorpusError:
+                    # Complete, but stopped right before the seal. Another checkout may need it.
+                    refused += 1
+                    self.assertFalse(self.held.is_sealed(self.held.new))
+                    self.held.new.rename(self.held.beside(".aside"))
+                    self.split()
                 self.assertTrue(self.check())
                 visible, hidden = self.both()
                 self.assertFalse(visible & hidden)
@@ -270,6 +277,7 @@ class HeldBack(unittest.TestCase):
             shutil.copytree(backup / self.held.folder.name, self.held.folder)
             last += 1
         self.assertGreater(last, 20)
+        self.assertEqual(refused, 2, "before the seal is written, and before it is in place")
 
     def test_a_checkout_that_is_behind_reads_the_version_before_and_changes_nothing(self):
         self.stage(CASES)
@@ -279,8 +287,74 @@ class HeldBack(unittest.TestCase):
         self.split()
         self.held.seal_file.write_text(seal)
         self.assertTrue(self.check())
-        with self.assertRaisesRegex(corpus.CorpusError, "newer than this checkout"):
+        with self.assertRaisesRegex(corpus.CorpusError, "newer than this checkout.*Recovery"):
             self.held.open()
+
+    def test_a_complete_version_of_another_checkout_is_kept(self):
+        """It is swapped in when that checkout comes to it, and until then this one changes nothing."""
+        self.stage(CASES)
+        self.split()
+        seal = self.held.seal_file.read_text()
+        self.stage([f"s/a/minimal-new-{number}.md" for number in range(10)])
+        with mock.patch.object(corpus.HeldBack, "replace", side_effect=Interrupted), self.assertRaises(Interrupted):
+            self.split()
+        theirs, tree = self.held.seal_file.read_text(), corpus.tree_sha256(self.held.new)
+        self.held.seal_file.write_text(seal)
+        with self.assertRaisesRegex(corpus.CorpusError, "is complete.*Recovery"):
+            self.capture("out.mkdir()\n")
+        self.stage([f"s/b/minimal-more-{number}.md" for number in range(10)])
+        with self.assertRaisesRegex(corpus.CorpusError, "is complete.*Recovery"):
+            self.split()
+        self.assertEqual(corpus.tree_sha256(self.held.new), tree)
+        self.assertTrue(self.check())
+        self.held.seal_file.write_text(theirs)
+        self.split()
+        self.assertTrue(self.check())
+        self.assertEqual(len(self.both()[1]), 8)
+
+    def test_a_version_with_cases_of_its_own_is_kept(self):
+        self.stage(CASES)
+        self.split()
+        shutil.copytree(self.held.folder, self.held.previous, dirs_exist_ok=True)
+        (self.held.previous / "vaults/s/a/minimal-lost.md").write_text("x")
+        tree = corpus.tree_sha256(self.held.previous)
+        for _ in range(2):
+            self.capture("out.mkdir()\n")
+        kept, = self.held.folder.parent.glob("held-back.kept-*")
+        self.assertEqual(corpus.tree_sha256(kept), tree)
+
+    def test_every_version_has_its_hash_in_case_the_one_here_is_lost(self):
+        self.stage(CASES)
+        self.split()
+        seal = self.held.seal_file.read_text()
+        self.assertEqual((self.held.folder / ".seal").read_text(), seal)
+        self.capture("out.mkdir()\n(out / 'x').write_text('x')\n")
+        self.held.seal_file.write_text(seal)
+        with self.assertRaisesRegex(corpus.CorpusError, "newer"):
+            self.held.open()
+        shutil.copyfile(self.held.folder / ".seal", self.held.seal_file)
+        self.held.open()
+        self.assertTrue(self.check())
+
+    def test_hidden_files_are_no_vaults_and_no_cases(self):
+        self.stage(CASES)
+        self.split()
+        for path in (".DS_Store", ".x/a/b.md", "s/a/.b.md"):
+            (self.held.folder / "vaults" / path).parent.mkdir(parents=True, exist_ok=True)
+            (self.held.folder / "vaults" / path).write_text("x")
+        self.assertTrue(self.check())
+        self.capture("out.mkdir()\n")
+        self.assertEqual([path.name for path in (self.held.folder / "captures").iterdir()], ["s"])
+
+    def test_the_command_has_no_traceback_for_a_damaged_record(self):
+        self.stage(CASES)
+        self.split()
+        for text in ('[{"smallest": 2, "cases": [1]}]', '[{"smallest": "2", "cases": ["a"]}]', "[1]", "{", "{}",
+                     '[{"smallest": 2, "cases": ["no-slash"]}]', "[" * 100_000):
+            (self.held.folder / "batches.json").write_text(text)
+            self.held.seal_file.write_text(corpus.tree_sha256(self.held.folder))
+            with self.subTest(text[:40]), mock.patch.object(corpus, "ROOT", self.root):
+                self.assertFalse(corpus.is_as_chosen(self.held.folder))
 
     def test_only_one_run_changes_it(self):
         self.stage(CASES)

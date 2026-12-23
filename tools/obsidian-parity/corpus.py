@@ -5,8 +5,8 @@
     tools/obsidian-parity/corpus.py split FOLDER     move the new cases in FOLDER to the corpus, except
                                                      about a fifth, which go to the held-back cases
     tools/obsidian-parity/corpus.py capture          capture the held-back cases with Obsidian
-    tools/obsidian-parity/corpus.py check            whether the held-back cases are those that the rule
-                                                     chooses, and untouched. Says OK or not OK
+    tools/obsidian-parity/corpus.py check            OK or not OK: whether the held-back folder fits the
+                                                     hash here, and has the cases that the rule chooses
 
 FOLDER has a new case as <set>/<feature>/<case>.md. It must be outside the repository, so that what
 is held back never gets into its history. See test-fixtures/obsidian-parity/corpus/README.md.
@@ -37,6 +37,7 @@ SEAL = "test-fixtures/obsidian-parity/held-back.sha256"
 VARIABLE = "NOTESMITH_PARITY_HELD_BACK"
 SHARED = "shared"
 KINDS = ("minimal", "boundary", "malformed", "unicode")
+RECOVERY = f"see 'Recovery' in {CORPUS}/README.md"
 # From how many new cases of a feature on some are held back. It was 2 for the first batch.
 SMALLEST = 5
 
@@ -169,15 +170,21 @@ def choose(cases, key, smallest=SMALLEST):
 class HeldBack:
     """The folder has the `key`, `batches.json`, `vaults` and `captures`.
 
-    It is never changed in place. The next version is made beside it, as `.new`, and takes its
-    place once the seal is that of the next version. So at any moment one of them is what the seal
-    says, and `open` finishes what was interrupted. The version before stays, as `.previous`.
+    It is never changed in place. The next version is made beside it as `.partial`, and is `.new`
+    once it is complete. Then the seal is renewed, and it takes the place of the folder. So at any
+    moment one of them is what the seal says, and `open` finishes what was interrupted. The version
+    before stays, as `.previous`.
+
+    Another checkout may have another seal. So a complete version is never deleted unless all its
+    cases are in the next one. Each has its own hash in `.seal`, which is hidden and does not count.
     """
 
     def __init__(self, folder, root):
         self.folder, self.seal_file = folder.resolve(), root / SEAL
-        self.new = self.folder.with_name(self.folder.name + ".new")
-        self.previous = self.folder.with_name(self.folder.name + ".previous")
+        self.partial, self.new, self.previous = map(self.beside, (".partial", ".new", ".previous"))
+
+    def beside(self, end):
+        return self.folder.with_name(self.folder.name + end)
 
     def is_sealed(self, folder):
         return folder.is_dir() and tree_sha256(folder) == self.seal_file.read_text().strip()
@@ -185,7 +192,7 @@ class HeldBack:
     @contextlib.contextmanager
     def lock(self):
         self.folder.parent.mkdir(parents=True, exist_ok=True)
-        with self.folder.with_name(self.folder.name + ".lock").open("w") as file:
+        with self.beside(".lock").open("w") as file:
             try:
                 fcntl.flock(file, fcntl.LOCK_EX | fcntl.LOCK_NB)
             except BlockingIOError:
@@ -207,35 +214,43 @@ class HeldBack:
         elif self.is_sealed(self.new):
             self.replace()
         elif self.is_sealed(self.previous):
-            raise CorpusError("the held-back cases are newer than this checkout; update it first")
+            raise CorpusError(f"the held-back cases are newer than this checkout; {RECOVERY}")
         elif not self.folder.is_dir():
             raise CorpusError(f"the held-back cases are not at {self.folder}; "
                               f"set {VARIABLE} if they are elsewhere")
         else:
-            raise CorpusError("the held-back cases have changed since they were sealed; "
-                              f"see 'Recovery' in {CORPUS}/README.md")
+            raise CorpusError(f"the held-back cases are not those of this checkout; {RECOVERY}")
 
     @contextlib.contextmanager
     def change(self):
-        """A copy to change, which then takes the place of the folder."""
-        remove(self.new)
-        self.new.mkdir(mode=0o700)
+        """A copy to change, which then takes the place of the folder. Needs `open`."""
+        if self.new.exists():
+            raise CorpusError(f"{self.new} is complete, but not what {SEAL} says; {RECOVERY}")
+        remove(self.partial)
+        self.partial.mkdir(mode=0o700)
         try:
             if self.folder.exists():
-                shutil.copytree(self.folder, self.new, dirs_exist_ok=True)
-            yield self.new
+                shutil.copytree(self.folder, self.partial, dirs_exist_ok=True)
+            yield self.partial
+            text = tree_sha256(self.partial) + "\n"
+            (self.partial / ".seal").write_text(text)
         except BaseException:
-            remove(self.new)
+            remove(self.partial)
             raise
         os.sync()
+        self.partial.rename(self.new)
         seal = self.seal_file.with_name(self.seal_file.name + ".new")
-        seal.write_text(tree_sha256(self.new) + "\n")
+        seal.write_text(text)
         seal.replace(self.seal_file)
         self.replace()
 
     def replace(self):
         if self.folder.exists():
-            remove(self.previous)
+            if self.previous.exists():
+                if has_all_cases(self.folder, self.previous):
+                    remove(self.previous)
+                else:
+                    self.previous.rename(self.beside(f".kept-{tree_sha256(self.previous)[:16]}"))
             self.folder.rename(self.previous)
         self.new.rename(self.folder)
 
@@ -248,7 +263,19 @@ class HeldBack:
 
     def cases(self):
         return {path.relative_to(self.folder / "vaults").as_posix()
-                for path in (self.folder / "vaults").glob("*/*/*.md") if path.parent.name != SHARED}
+                for path in notes(self.folder) if path.parent.name != SHARED}
+
+
+def notes(folder):
+    paths = (folder / "vaults").glob("*/*/*.md")
+    return [path for path in paths if not any(part.startswith(".") for part in path.parts[-3:])]
+
+
+def has_all_cases(folder, other):
+    """Whether nothing is lost that cannot be made again if `other` goes."""
+    def files(folder):
+        return {path.relative_to(folder): path.read_bytes() for path in (folder / "key", *notes(folder))}
+    return files(other).items() <= files(folder).items()
 
 
 def remove(folder):
@@ -310,7 +337,7 @@ def capture(held):
         with held.change() as changed:
             remove(changed / "captures")
             (changed / "captures").mkdir()
-            for vault in sorted((changed / "vaults").iterdir()):
+            for vault in sorted((changed / "vaults").glob("[!.]*")):
                 done = subprocess.run([CAPTURE, "--reading-view", "0", "--vault", vault,
                                        "--out", changed / "captures" / vault.name],
                                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -319,7 +346,10 @@ def capture(held):
 
 
 def check(folder, root):
-    """Whether the seal fits and the key chooses exactly these cases. Changes nothing."""
+    """Whether the seal fits and the key chooses exactly these cases. Changes nothing.
+
+    Whoever writes a new seal can still change the text of a case or a capture.
+    """
     held = HeldBack(folder, root)
     # The seal may be that of another checkout, or a change was interrupted.
     fitting = [version for version in (held.folder, held.new, held.previous) if held.is_sealed(version)]
@@ -339,7 +369,7 @@ def check(folder, root):
 def is_as_chosen(folder):
     try:
         return check(folder, ROOT)
-    except (CorpusError, OSError, ValueError, LookupError, TypeError):
+    except Exception:  # Whatever is wrong with the files, its message could name a case.
         return False
 
 

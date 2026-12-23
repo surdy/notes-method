@@ -18,9 +18,13 @@ is no other metadata, and none of it is in the note, where Obsidian would see it
 - `shared` is not a feature. It holds notes for others to link to, which are captured but are no
   cases.
 
-Two names promise more than the note shows. They stay, because an id never changes:
-`frontmatter/malformed-json` has JSON as its frontmatter, which is valid YAML, and Obsidian reads
-it. `tags/malformed-lone-hash` is an empty heading to Obsidian.
+Some names promise something else than the note shows. They stay, because an id never changes:
+
+- `frontmatter/malformed-json` has JSON as its frontmatter, which is valid YAML, and Obsidian
+  reads it.
+- `tags/malformed-lone-hash` is an empty heading to Obsidian.
+- `tabs/boundary-mixed-list-six-deep` has no tab. Its lists are indented with spaces.
+- `raw-html/boundary-image-data-url` is a Markdown image, not HTML.
 
 ```
 cargo run -p notesmith-parity -- report --only callouts
@@ -133,17 +137,49 @@ was made once before anything was captured, and is in the folder. So is `batches
 cases of each split. `corpus.py check` makes the choice again from both and compares.
 
 **Recovery.** `split` and `capture` never change the folder in place. They make the next version
-beside it, as `….new`, then renew `../held-back.sha256`, then swap, and keep the old version as
-`….previous`. The score and `check` use whichever of the three the hash is of. That is why both also
-work on another branch, one version behind.
+beside it, as `….partial` and once it is complete as `….new`, then renew `../held-back.sha256`, then
+swap, and keep the old version as `….previous`. The score and `check` use whichever of the last three
+the hash is of. That is why both also work on another branch, one version behind.
+
+All checkouts and branches share the folder, but each has its own hash. So if the two do not fit,
+the folder is usually fine and the checkout is old. **Delete nothing, and copy the folder and
+everything beside it before you change any of it.** None of these steps needs a look at the cases.
 
 - *Interrupted*: run the same command again. It finishes the swap, or starts over. For `split`,
   first write the same notes to the folder again if they are gone.
-- *"newer than this checkout"*: the hash here is that of `….previous`. Update the branch.
-- *"have changed since they were sealed"*: none of the three fits. If `git log` has the right
-  `held-back.sha256` and it was lost here, restore it. Else put your backup in place of the folder.
-  Do not write a new hash for a folder that you cannot explain, and do not look into it to find out.
-- Hidden files, such as those a file manager leaves, do not count.
+- *"… is complete, but not what … says"*: there is a finished `….new`, of another checkout, which
+  has yet to swap it in, or of a run here that stopped right before it renewed the hash. Look for
+  its hash as below. If a branch has it, change the cases there, or merge it first. Only if none has,
+  and it was a run here, rename `….new` and run the command again.
+- *"newer than this checkout"*: the hash here is that of `….previous`. Look for the newer one as below.
+- *"not those of this checkout"*: the hash here fits none of them. This checkout may be two or more
+  versions behind, so look for a newer hash as below, before anything else.
+
+**To look for the hash** of the folder, or of `….new`, go through the other checkouts, also for
+changes that are not committed, and all branches:
+
+```
+git worktree list
+git fetch --all
+git log --all --format='%h %ad %D' -p -- test-fixtures/obsidian-parity/held-back.sha256
+```
+
+Each version has its own hash in the hidden file `.seal` to compare with, except those from before
+`corpus.py` wrote one.
+Then update the branch, or merge the one that has it.
+
+*If no checkout or branch has it*, the change to `held-back.sha256` was thrown away before it was
+committed. Copy `.seal` from the folder over `held-back.sha256`. If `corpus.py check` then says OK,
+the folder has the cases that were chosen, so commit the hash. After a `split`, first run it again
+with the same notes, which brings back those that belong here.
+
+*Only if the folder itself is damaged*, so that `.seal` does not lead to an OK, put back a copy, and
+one that is not older than the newest hash of any branch: `check` in a checkout of that branch says
+OK for it. An older copy lacks the cases that were held back since. Keep the damaged folder, too. Do
+not write a new hash for a folder that you cannot explain.
+
+A version that is about to go but has cases that the next one lacks is kept as `….kept-<hash>`.
+Hidden files, such as those a file manager leaves, do not count.
 
 **What this is good for.** If the score here rises and the one there does not, the parser has been
 fitted to the cases it was shown. Nothing in the repository names what is held back, and no
