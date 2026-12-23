@@ -83,7 +83,7 @@ class CaptureTest(unittest.TestCase):
         os.environ.update(env)
         stderr = io.StringIO()
         with contextlib.redirect_stderr(stderr), contextlib.redirect_stdout(io.StringIO()):
-            code = capture.main(["--out", str(self.out), "--vault", str(self.vault), "--jobs=2", *extra, *docs], self.pins)
+            code = capture.main(["--out", str(self.out), "--vault", str(self.vault), "--jobs=2", "--reading-view=0", *extra, *docs], self.pins)
         return code, stderr.getvalue()
 
     def assert_failed(self, result, message):
@@ -179,13 +179,13 @@ class CaptureTest(unittest.TestCase):
         self.assertNotIn("vault_id", captures["Sub/b c.md"]["html/strict-off"])
 
     def test_unstable_documents_are_rejected_and_the_rest_is_kept(self):
-        for mode in ("unstable", "unstable-id", "unstable-suffix"):
+        for mode in ("unstable", "unstable-id", "unstable-suffix", "unstable-height"):
             with self.subTest(mode):
                 self.out = self.tmp / mode
                 code, stderr = self.run_main(FAKE_MODE=mode)
                 self.assertEqual(code, capture.EXIT_REJECTED)
                 self.assertIn("rejected a.md (html/strict-off): unstable", stderr)
-                self.assertIn("1 documents were rejected", stderr)
+                self.assertIn("INCOMPLETE: 2 captures were rejected", stderr)
                 record = self.record()
                 self.assertEqual([d["path"] for d in record["documents"]], ["Sub/b c.md"])
                 self.assertEqual([(r["path"], r["capture"]) for r in record["rejected"]],
@@ -226,6 +226,32 @@ class CaptureTest(unittest.TestCase):
     def test_metadata_covers_only_the_requested_documents(self):
         self.assertEqual(self.run_main(docs=("a.md",))[0], 0)
         self.assertEqual([f for f in self.files() if "metadata" in f], ["metadata/a.json"])
+
+    def test_a_sample_is_also_captured_from_reading_view(self):
+        for i in range(8):
+            (self.vault / f"n{i}.md").write_text("n")
+        samples = []
+        for name in ("one", "two"):
+            self.out = self.tmp / name
+            self.assertEqual(self.run_main("--reading-view=3", docs=())[0], 0)
+            samples.append([f for f in self.files() if f.startswith("reading-view/")])
+            # Which documents are sampled may not depend on what else there is, or a
+            # growing corpus would replace the sample each time.
+            (self.vault / "n8.md").write_text("n")
+        self.assertEqual(len(samples[0]), 3)
+        self.assertGreaterEqual(len(set(samples[0]) & set(samples[1])), 2)
+        sampled = [d["path"] for d in self.record()["documents"] if "reading-view" in d["captures"]]
+        self.assertEqual(sorted(f"reading-view/{pathlib.PurePath(d).with_suffix('.html')}" for d in sampled), samples[1])
+        turns = [t for t in self.turns() if t["capture"] == "reading-view"]
+        self.assertEqual({t["settings"]["strictLineBreaks"] for t in turns}, {False})
+        self.assertEqual(sorted(t["round"] for t in turns), ["1"] * 6 + ["2"] * 6)
+
+    def test_reading_view_problems_are_reported_but_do_not_reject_the_document(self):
+        code, stderr = self.run_main("--reading-view=2", FAKE_MODE="reading-view-error")
+        self.assertEqual(code, capture.EXIT_REJECTED)
+        self.assertIn("rejected a.md (reading-view): it broke", stderr)
+        self.assertEqual([(d["path"], len(d["captures"])) for d in self.record()["documents"]],
+                         [("a.md", 3), ("Sub/b c.md", 4)])
 
     def test_a_run_that_rejects_everything_fails(self):
         self.assert_failed(self.run_main(FAKE_MODE="all-error"), "every document was rejected")
@@ -458,8 +484,9 @@ class CaptureTest(unittest.TestCase):
         self.assertEqual((self.cache / "run-notes.txt").read_text(), "mine")
         self.assertNotIn("my-experiments", self.podman_log.read_text())
 
-    def test_timeout_and_jobs_below_one_are_usage_errors(self):
-        for option, value in (("--timeout", "0"), ("--timeout", "-1"), ("--jobs", "0")):
+    def test_numbers_that_are_too_small_are_usage_errors(self):
+        for option, value in (("--timeout", "0"), ("--timeout", "-1"), ("--jobs", "0"),
+                              ("--reading-view", "-1")):
             with self.subTest(option=option, value=value), self.assertRaises(SystemExit) as raised:
                 self.run_main(option, value)
             self.assertEqual(raised.exception.code, 2)

@@ -59,6 +59,10 @@ RANDOM_IDS = (
     # Gradients in sankey diagrams.
     (re.compile(rb' id="pele-([0-9a-z]+)-[0-9]+-sankey-'), b"pele-%s-"),
 )
+# Reading view notes the height it has measured so far, to size its scroll bar. With
+# embeds that depends on which one loaded first.
+MEASURED_HEIGHT = re.compile(rb'(<div class="markdown-preview-sizer markdown-preview-section" '
+                             rb'style="padding-bottom: [^;"]*; min-height: )[0-9.]+px')
 EXIT_FAILED = 1
 EXIT_REJECTED = 3
 
@@ -255,7 +259,12 @@ def prepare_vault(source, target):
         os.utime(path, (FIXED_MTIME, FIXED_MTIME))
 
 
-def plan(documents):
+def reading_view_sample(documents, count):
+    """Chosen by the hash of the path, so that a growing corpus keeps most of its sample."""
+    return sorted(documents, key=lambda document: hashlib.sha256(document.encode()).digest())[:count]
+
+
+def plan(documents, reading_view):
     """Every launch of Obsidian that the capture needs. `output` is where the plugin saves what it sees."""
     # Metadata covers the whole vault at once. It should not depend on the settings, so
     # the two captures of it also show whether that is true.
@@ -263,6 +272,8 @@ def plan(documents):
              for settings, number in zip(SETTINGS.values(), SEEDS, strict=True)]
     turns += [(f"html/{name}", settings, number, document)
               for document in documents for name, settings in SETTINGS.items() for number in SEEDS]
+    turns += [("reading-view", SETTINGS["strict-off"], number, document)
+              for document in reading_view_sample(documents, reading_view) for number in SEEDS]
     return [
         {"capture": name, "document": document, "settings": settings, "round": number, "seed": SEEDS[number],
          "output": f"{number}/{file_name(name, document) if document else name}"}
@@ -378,13 +389,18 @@ def check_page(result, allow_empty):
         raise CaptureError(f"{document}: rendered to nothing")
 
 
-def comparable(page, vault_id):
+def comparable(result):
     """The page without what always differs between launches: the id that this launch
     gave the vault, and the random ids that the page declares."""
-    page = page.replace(f"app://{vault_id}/".encode(), b"app://VAULT/")
+    page = result["file"].read_bytes()
+    if result["capture"] == "metadata":
+        return page
+    page = page.replace(f"app://{result['vault_id']}/".encode(), b"app://VAULT/")
     for declaration, use in RANDOM_IDS:
         for number, value in enumerate(dict.fromkeys(declaration.findall(page))):
             page = page.replace(use % value, use % (b"RANDOM%d" % number))
+    if result["capture"] == "reading-view":
+        page = MEASURED_HEIGHT.sub(rb"\1MEASURED", page)
     return page
 
 
@@ -393,9 +409,7 @@ def reason_to_reject(pair):
     for result in pair:
         if "error" in result:
             return result["error"]
-    first, second = (result["file"].read_bytes() for result in pair)
-    if pair[0]["capture"] != "metadata":
-        first, second = comparable(first, pair[0]["vault_id"]), comparable(second, pair[1]["vault_id"])
+    first, second = map(comparable, pair)
     if first == second:
         return None
     at = next((i for i, (a, b) in enumerate(zip(first, second)) if a != b), min(len(first), len(second)))
@@ -421,8 +435,10 @@ def judge(results, documents, allow_empty):
         else:
             accepted.setdefault(document, {})[name] = pair[0]
     for entry in rejected:
-        # Half a document would be mistaken for all of it.
-        accepted.pop(entry["path"], None)
+        # Half a document would be mistaken for all of it. Reading view is only there for
+        # comparison, and not every document has one anyway.
+        if entry["capture"] != "reading-view":
+            accepted.pop(entry["path"], None)
     return accepted, rejected
 
 
@@ -479,7 +495,7 @@ def capture(args, pins):
         # The source may be edited while this runs, so all workers and the hash use one copy.
         corpus = work / "corpus"
         shutil.copytree(vault, corpus, ignore=without_hidden, symlinks=True)
-        turns = plan(documents)
+        turns = plan(documents, args.reading_view)
         turns_by_worker = [turns[i::args.jobs] for i in range(min(args.jobs, len(turns)))]
         timeout = args.timeout or default_timeout(len(turns_by_worker[0]), len(discover_documents(corpus)))
         workers = [work / f"worker-{i}" for i in range(len(turns_by_worker))]
@@ -543,11 +559,15 @@ def main(argv=None, pins=None):
                         help="seconds allowed for the capture itself (default: ample for the number of launches)")
     parser.add_argument("--jobs", type=int, default=default_jobs(),
                         help="how many Obsidians to run at a time; does not change the output (default: %(default)s)")
+    parser.add_argument("--reading-view", type=int, default=200, metavar="COUNT",
+                        help="also capture this many of the documents from Reading view (default: %(default)s)")
     parser.add_argument("documents", nargs="*", metavar="DOCUMENT",
                         help="paths inside the vault (default: every .md file, or the 20 formatting fixtures without --vault)")
     args = parser.parse_args(argv)
     if args.jobs < 1:
         parser.error("--jobs must be at least 1")
+    if args.reading_view < 0:
+        parser.error("--reading-view must not be negative")
     if args.timeout is not None and args.timeout < 1:
         parser.error("--timeout must be at least 1")
     for number in (signal.SIGTERM, signal.SIGHUP):
@@ -559,9 +579,8 @@ def main(argv=None, pins=None):
         return EXIT_FAILED
     print(f"captured to {args.out}")
     if rejected:
-        paths = {entry["path"] for entry in rejected}
         print(*map(explain, rejected), sep="\n", file=sys.stderr)
-        print(f"INCOMPLETE: {len(paths)} documents were rejected", file=sys.stderr)
+        print(f"INCOMPLETE: {len(rejected)} captures were rejected", file=sys.stderr)
         return EXIT_REJECTED
     return 0
 

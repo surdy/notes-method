@@ -18,6 +18,11 @@ const INDEX_QUIET_MS = 1000;
 // can keep `node-insert-event`, so it means nothing on other elements.
 const PENDING = ".callout.node-insert-event, code.node-insert-event, .bases-table-container.is-loading";
 
+const READING_VIEW_HEIGHT = 10000000;
+// Comes after the last section of the note.
+const READING_VIEW_END =
+  ":scope > .markdown-preview-view > .markdown-preview-sizer > .mod-footer";
+
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 function save(name, text) {
@@ -82,7 +87,8 @@ module.exports = class CapturePlugin extends obsidian.Plugin {
     if (!file) throw new Error("not in the vault");
     fs.writeFileSync("/out/begun", "");
     try {
-      const html = await this.render(file, turn);
+      const draw = turn.capture === "reading-view" ? this.readingView : this.render;
+      const html = await this.watched(() => draw.call(this, file, turn));
       save(turn.output, html);
       return {
         empty: !html.trim(),
@@ -152,21 +158,48 @@ module.exports = class CapturePlugin extends obsidian.Plugin {
     }
     const component = new obsidian.Component();
     component.load();
+    seedRandom(seed);
+    await obsidian.MarkdownRenderer.render(this.app, source, container, file.path, component);
+    await obsidian.finishRenderMath();
+    return settled(container);
+  }
+
+  // The note as a person sees it, in a leaf in Reading view.
+  async readingView(file, { seed }) {
+    seedRandom(seed);
+    const leaf = this.app.workspace.getLeaf(false);
+    await leaf.setViewState({ type: "markdown", state: { file: file.path, mode: "preview" } });
+    const { view } = leaf;
+    if (!(view instanceof obsidian.MarkdownView) || view.file !== file || view.getMode() !== "preview") {
+      throw new Error("the note did not open in Reading view");
+    }
+    // Only sections near the visible part are in the DOM, so make all of it visible. The
+    // height is set on the element around the one that is saved.
+    const pane = view.previewMode.containerEl;
+    pane.style.height = `${READING_VIEW_HEIGHT}px`;
+    view.onResize();
+    const html = await settled(pane, () => !pane.querySelector(READING_VIEW_END));
+    const scroller = pane.querySelector(":scope > .markdown-preview-view");
+    if (scroller.scrollHeight > scroller.clientHeight) {
+      throw new Error(`the note is too long to show at once: ${scroller.scrollHeight} px`);
+    }
+    return html;
+  }
+
+  // Runs `draw`, and fails if anything in Obsidian fails meanwhile.
+  async watched(draw) {
     const errors = [];
     const onError = (event) => errors.push(String(event.reason || event.message));
     window.addEventListener("error", onError);
     window.addEventListener("unhandledrejection", onError);
-    seedRandom(seed);
-    await obsidian.MarkdownRenderer.render(this.app, source, container, file.path, component);
-    await obsidian.finishRenderMath();
-    const html = await settled(container);
+    const html = await draw();
     if (errors.length) throw new Error(errors.join("; "));
     return html;
   }
 };
 
 // Resolves with the HTML once it has stopped changing with nothing pending.
-async function settled(container) {
+async function settled(container, unfinished = () => null) {
   const deadline = performance.now() + SETTLE_TIMEOUT_MS;
   let html = null;
   let since = 0;
@@ -175,6 +208,7 @@ async function settled(container) {
     const now = container.innerHTML;
     const quiet = container.querySelector(".pdf-embed") ? QUIET_PDF_MS : QUIET_MS;
     pending =
+      unfinished() ||
       container.querySelector(PENDING) ||
       Array.from(container.querySelectorAll("img")).find((image) => !image.complete);
     if (pending || now !== html) {
@@ -185,7 +219,7 @@ async function settled(container) {
     }
     await sleep(POLL_MS);
   }
-  const reason = pending ? `waiting for ${pending.outerHTML.slice(0, 200)}` : "still changing";
+  const reason = pending ? `waiting for ${pending.outerHTML ? pending.outerHTML.slice(0, 200) : "the end"}` : "still changing";
   throw new Error(`not settled after ${SETTLE_TIMEOUT_MS} ms, ${reason}`);
 }
 

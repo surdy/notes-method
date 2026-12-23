@@ -109,6 +109,9 @@ class EndToEndTest(unittest.TestCase):
             for vault_id in set(re.findall(r'"vault_id": "([^"]+)"', record)):
                 files = {name: text.replace(vault_id, "VAULT") for name, text in files.items()}
             contents.append(files)
+            for name in files:
+                if name.startswith("reading-view/"):
+                    files[name] = capture.MEASURED_HEIGHT.sub(rb"\1MEASURED", files[name].encode())
         self.assertEqual(sorted(contents[0]), sorted(contents[1]))
         self.assertEqual([name for name in contents[0] if contents[0][name] != contents[1][name]], [])
 
@@ -165,6 +168,23 @@ class EndToEndTest(unittest.TestCase):
         self.assertEqual(saved["resolvedLinks"], {"n0.md": 1, "n1499.md": 1})
         self.assertEqual(saved["unresolvedLinks"], {"gone": 1})
         self.assertEqual(len(self.metadata("many-out", "n1499.md")["cache"]["listItems"]), 40)
+
+    def test_reading_view_holds_the_whole_note(self):
+        """Obsidian draws only the part of a note near the visible one."""
+        vault = self.tmp / "long"
+        vault.mkdir()
+        (vault / "long.md").write_text("".join(f"## Heading {i}\n\nText {i}\n\n" for i in range(600)) + "The end")
+        (vault / "Übung.md").write_text("![[long]]\n")
+        run = self.start("long-out", vault=vault)
+        self.assertEqual(run.wait(timeout=300), 0, run.stderr.read())
+        run.stderr.close()
+        page = (self.tmp / "long-out/reading-view/long.html").read_text()
+        self.assertEqual(re.findall(r'data-heading="Heading (\d+)"', page), [str(i) for i in range(600)])
+        self.assertIn("The end", page)
+        # The marks of a real leaf, which MarkdownRenderer does not leave.
+        for mark in ("inline-title", "heading-collapse-indicator", 'class="el-h2"'):
+            self.assertIn(mark, page)
+            self.assertNotIn(mark, (self.tmp / "long-out/html/strict-off/long.html").read_text())
 
     def test_output_is_finished(self):
         diagram = self.html("first", "diagram.md")

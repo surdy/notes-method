@@ -54,12 +54,19 @@ def turn_report(turn):
     outcome = {"output": turn["output"], "empty": False, "strict_line_breaks": strict, "vault_id": vault_id}
     if mode == "all-error" or bad and (mode == "error" or mode == "error-once" and turn["round"] == "2"):
         return {"output": turn["output"], "error": "it broke"}
+    if bad and turn["capture"] == "reading-view" and mode == "reading-view-error":
+        return {"output": turn["output"], "error": "it broke"}
     html = "<p>%s strict=%s" % (doc, strict)
     if doc == "a.md":
         html += ' <img src="app://%s/vault/pic.png?1"><li data-footnote-id="fn-1-%s"></li><a href="#fn-1-%s">' % (
             vault_id, suffix, suffix)
         html += '<linearGradient id="pele-%s-1-sankey-x"><path stroke="url(#pele-%s-1-sankey-x)">' % (
             suffix[:5], suffix[:5])
+    if turn["capture"] == "reading-view":
+        html += '<div class="markdown-preview-sizer markdown-preview-section" style="padding-bottom: 5px; '
+        html += 'min-height: %dpx;">' % int(suffix[:3], 16)
+    if bad and mode == "unstable-height":
+        html += '<div style="min-height: %dpx;">' % int(suffix[:3], 16)
     if bad and mode == "unstable":
         html += " drawn in round " + turn["round"]
     if bad and mode == "unstable-id":
