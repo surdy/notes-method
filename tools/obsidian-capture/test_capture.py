@@ -181,7 +181,7 @@ class CaptureTest(unittest.TestCase):
         self.assertNotIn("vault_id", captures["Sub/b c.md"]["html/strict-off"])
 
     def test_launches_in_a_row_are_for_different_documents(self):
-        """Or a few bad ones would look like a capture that cannot work at all."""
+        """Or it would take long to notice that none of them works."""
         self.run_main("--jobs=1", "--reading-view=2")
         documents = [turn["document"] for turn in self.turns() if turn["capture"].startswith("html/")]
         self.assertEqual(documents, ["a.md", "Sub/b c.md"] * 4)
@@ -493,6 +493,11 @@ class CaptureTest(unittest.TestCase):
     def test_container_failure_fails(self):
         self.assert_failed(self.run_main(FAKE_MODE="crash"), "status 3")
 
+    def test_the_last_line_says_why_the_container_failed(self):
+        result = self.run_main(FAKE_MODE="crash-explained")
+        self.assert_failed(result, "")
+        self.assertEqual(result[1].splitlines()[-1], "capture failed: a.html: Error: it broke")
+
     def test_missing_document_fails(self):
         self.assert_failed(self.run_main(FAKE_MODE="missing"), "a.md")
 
@@ -620,22 +625,79 @@ class DriverTest(unittest.TestCase):
         with mock.patch("socket.if_nameindex", return_value=[(1, "lo")]):
             driver.require_no_network()
 
+    def test_the_reason_for_a_failure_is_left_for_the_host(self):
+        with (tempfile.TemporaryDirectory() as tmp, mock.patch.object(driver, "OUT", pathlib.Path(tmp)),
+              mock.patch.object(driver, "LOG", pathlib.Path(tmp) / "no-log"),
+              mock.patch.object(pathlib.Path, "read_text", return_value="{}"),
+              mock.patch.object(driver, "run", side_effect=driver.Failure("because \ud83d")),
+              contextlib.redirect_stderr(io.StringIO())):
+            self.assertEqual(driver.main(), 1)
+            self.assertEqual((pathlib.Path(tmp) / "failure.txt").read_bytes(), b"because \\ud83d")
 
-    def run_turns(self, outcomes):
-        """Pretend that the launches end like this: "." is fine, "t" timed out, "e" is another error."""
+    def launch(self, documents, begins=True, status=None, **job):
+        """Run the driver with an Obsidian that starts on each document, unless told otherwise, and
+        never finishes. With a `status` it has exited."""
+        class Obsidian:
+            def __init__(self):
+                self.process = mock.Mock(returncode=status, poll=lambda: status)
+                if begins:
+                    (driver.OUT / "begun").touch()
+
+            session = call = evaluate = lambda *_: "something"
+            close = lambda _: None
+
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        root = pathlib.Path(tmp.name)
+        for name in ("out", "config", "vault-config"):
+            (root / name).mkdir()
+        turns = [{"document": document, "output": f"{i}.html", "settings": {}} for i, document in enumerate(documents)]
+        # The real end_all_processes would end every process of this user.
+        with mock.patch.multiple(driver, HOME=root / "home", PROFILE=root / "home/profile", OUT=root / "out",
+                                 CONFIG=root / "config", VAULT_CONFIG=root / "vault-config",
+                                 Obsidian=Obsidian, end_all_processes=mock.Mock()):
+            return driver.run_turns({"turns": turns, "launch_seconds": 0.01, "render_width": 1, "viewport": [1, 1]},
+                                    time.monotonic() + job.get("timeout", 60))[0]
+
+    def test_launches_that_reach_their_limit_count(self):
+        turns = self.launch("abcdefghi")
+        self.assertEqual({turn["error"] for turn in turns}, {f"timed out while rendering {i}.html" for i in range(9)})
+        with self.assertRaisesRegex(driver.Failure, "^10 different documents .* capturing 9.html$"):
+            self.launch("abcdefghijkl")
+
+    def test_launches_that_end_by_themselves_do_not_count(self):
+        turns = self.launch("abcdefghijkl", status=5)
+        self.assertEqual(turns[11]["error"], "Obsidian exited with status 5 while rendering 11.html")
+
+    def test_a_timeout_that_is_not_the_documents_fault_fails(self):
+        for what in ({"begins": False}, {"timeout": 0}):
+            with self.subTest(what), self.assertRaisesRegex(driver.TimedOut, "0.html"):
+                self.launch("a", **what)
+
+    def run_turns(self, outcomes, documents=None):
+        """Pretend that the launches end like this: "." is fine, "t" timed out, "e" is another error.
+        Each is for another document, unless told otherwise."""
         results = {".": ({"empty": False}, {"app": "1"}), "e": ({"error": "it broke"}, None),
                    "t": ({"error": "timed out", "timed_out": True}, None)}
-        turns = [{"output": f"{i}.html"} for i in range(len(outcomes))]
+        turns = [{"output": f"{i}.html", "document": document}
+                 for i, document in enumerate(documents or range(len(outcomes)))]
         with mock.patch.object(driver, "capture", side_effect=[copy.deepcopy(results[o]) for o in outcomes]) as launches:
             try:
                 return driver.run_turns({"turns": turns}, 0)[0]
             finally:
                 self.launches = launches.call_count
 
-    def test_gives_up_when_every_launch_times_out(self):
-        with self.assertRaisesRegex(driver.Failure, "10 launches in a row timed out"):
+    def test_gives_up_when_every_document_times_out(self):
+        with self.assertRaisesRegex(driver.Failure, "10 different documents in a row timed out"):
             self.run_turns("." + "t" * 500)
         self.assertEqual(self.launches, 11)
+
+    def test_a_few_bad_documents_never_end_the_run(self):
+        """Even if a container is given nothing else. The tenth one does, at the latest after 55 launches."""
+        self.assertEqual(len(self.run_turns("t" * 54, [*range(9)] * 6)), 54)
+        with self.assertRaisesRegex(driver.Failure, "10 different documents"):
+            self.run_turns("t" * 60, [*range(9)] * 6 + [9] * 6)
+        self.assertEqual(self.launches, 55)
 
     def test_carries_on_while_only_some_launches_time_out(self):
         for outcomes in ("t" * 9 + ".", ("t" * 9 + ".") * 5, ("t" * 9 + "e") * 5, "e" * 50):
