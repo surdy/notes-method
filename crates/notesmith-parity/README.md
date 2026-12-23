@@ -152,7 +152,7 @@ captured, nothing is replaced.
 
 ## Baseline
 
-Today's renderer and extraction, candidate `current`, on 91 notes:
+Today's renderer and extraction, candidate `current`, against Obsidian 1.16.2 on 91 notes:
 
 | | matches Obsidian |
 |---|---|
@@ -162,4 +162,4 @@ Today's renderer and extraction, candidate `current`, on 91 notes:
 | Metadata, whole notes | 0 of 91 |
 
 In 33 more cases only Notesmith has something, mostly tags. The committed list of known
-failures is the exact record. It has 577 cases.
+failures is the exact record. It has 577 cases: 182 pages, 362 fields and those 33.

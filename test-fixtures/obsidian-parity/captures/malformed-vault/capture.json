@@ -7,9 +7,9 @@
     "unpacked_sha256": "ceebe172c5abaebd9cabc1540a875e73599ecbb7617117804e3a32b64c3bd539"
   },
   "tool_sha256": {
-    "capture.py": "afc41ee0f1352cfc286bdfac1dc661cd0d75eb2d73993fd901e2e1d82f0296c9",
-    "driver.py": "e23020649975a1c384bd7a1e0749f0322a04362d8297952130e8ea95fb829634",
-    "plugin/main.js": "3a15ce3e5fcfc6816218f9575acef73069b2bc2993eed8b8ea52252a5c14d15e",
+    "capture.py": "de4b2de4f45587cae46ae6c69e43a5d96e6c04d6fba600c53545f4f6b519c2ca",
+    "driver.py": "be9239919e5f2d08258d7ea497fdf2584570d50dee59b4c46f69a8d4732f7571",
+    "plugin/main.js": "004408734dd3b248a4654a770619a7a5350541bbee616138d5f3d2da6ad0e8d7",
     "plugin/manifest.json": "d9debba3818091893b9354bda872249ae46fed49f0335bda57406a23d6fa5161",
     "pins.json": "72cad811f0cc6d743d8d359bec2e41bd2cb8c69086bd89fc6d24134f6cd41e91",
     "Containerfile": "1c5ea3f8f4e7cc5dd6bcb5b686b315698f95bbb008580f40f41419ae19241554"
@@ -145,5 +145,28 @@
       }
     }
   ],
-  "rejected": []
+  "rejected": [],
+  "files": {
+    "html/strict-off/broken-yaml.html": "07bc466ef7841bdb36a85f0430fe9769b761d74d20e18aa7929d6b892755c730",
+    "html/strict-off/deeply-nested-yaml.html": "9dd194babc39cf5a967a2b6b51dec02fccc2d77bb43f4bbda919cc0d3ea5a533",
+    "html/strict-off/empty-frontmatter.html": "9d718a162cb533bf42e4016391ff28d18d89f75bae8ecf9951e0cc04aff709ed",
+    "html/strict-off/malformed-date-field.html": "2a468831ef87f0109681980f21e3bd2554efee7e8bcef3bc13bd64491466866c",
+    "html/strict-off/mixed-link-syntax.html": "e06b23641b90b1a1f25743eae02c61a24805271a485077334248313ec1473608",
+    "html/strict-off/no-frontmatter.html": "9cb588e39298d6b8811923e4961b89438aa8c81e6d397d9e646c16aef2ad2d85",
+    "html/strict-off/unclosed-fence.html": "ed380f187841cdf9014fa13428f28e1fbd9d4d1109f7ef045c6c3dc3426d6ae3",
+    "html/strict-on/broken-yaml.html": "07bc466ef7841bdb36a85f0430fe9769b761d74d20e18aa7929d6b892755c730",
+    "html/strict-on/deeply-nested-yaml.html": "9dd194babc39cf5a967a2b6b51dec02fccc2d77bb43f4bbda919cc0d3ea5a533",
+    "html/strict-on/empty-frontmatter.html": "9d718a162cb533bf42e4016391ff28d18d89f75bae8ecf9951e0cc04aff709ed",
+    "html/strict-on/malformed-date-field.html": "9319f4797d4b971c2800c04cacb49af68c3a46583ed0139b637505010b23d959",
+    "html/strict-on/mixed-link-syntax.html": "e06b23641b90b1a1f25743eae02c61a24805271a485077334248313ec1473608",
+    "html/strict-on/no-frontmatter.html": "9cb588e39298d6b8811923e4961b89438aa8c81e6d397d9e646c16aef2ad2d85",
+    "html/strict-on/unclosed-fence.html": "ed380f187841cdf9014fa13428f28e1fbd9d4d1109f7ef045c6c3dc3426d6ae3",
+    "metadata/broken-yaml.json": "37c70690822527cf994cef0b60e1b37d36fdc9476323575799168451dc25c42e",
+    "metadata/deeply-nested-yaml.json": "05ed5f4bfc51688c572319b6c8acfc4ad40b5a61801322d69d43a91548a583ae",
+    "metadata/empty-frontmatter.json": "702efe768fabc891307a374562a9f5a072995d2087b496c9e6d6217e331ee34d",
+    "metadata/malformed-date-field.json": "32c1de74533fc91501da7432712547d69feb9edf11e206a449cff5f87a23c4d2",
+    "metadata/mixed-link-syntax.json": "6a3c40563e0813c31f4fb267ecb39268acd091d794968a0be4cfd7d270e53e08",
+    "metadata/no-frontmatter.json": "2a609e9c9ecfc39536fa44c4225b247f97a1c10857b87da88d53b0b956907b3e",
+    "metadata/unclosed-fence.json": "ae1b7fefeee97a7cb43fe9b8c6e91a678d81df7181b3f93e0b7ca5ee49a1389f"
+  }
 }
