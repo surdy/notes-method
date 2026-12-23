@@ -13,9 +13,10 @@
 
 use std::path::Path;
 use std::sync::Mutex;
+use std::time::{Duration, Instant};
 
 use chrono::{DateTime, Utc};
-use rusqlite::Connection;
+use rusqlite::{Connection, ErrorCode};
 use serde::Serialize;
 
 /// Errors returned by [`TranscriptStore`].
@@ -143,8 +144,10 @@ impl TranscriptStore {
     pub fn open_in_memory() -> Result<Self> {
         Self::from_connection(Connection::open_in_memory()?)
     }
+
     fn from_connection(conn: Connection) -> Result<Self> {
-        conn.execute_batch("PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON;")?;
+        enable_wal(&conn)?;
+        conn.execute_batch("PRAGMA foreign_keys=ON;")?;
         conn.execute_batch(SCHEMA)?;
         // Best-effort migration for stores created before `acp_session_id`
         // existed: `CREATE TABLE IF NOT EXISTS` above never alters an existing
@@ -367,6 +370,28 @@ impl TranscriptStore {
             }
         }
         Ok(out)
+    }
+}
+
+/// Switch to WAL, waiting for another process that is doing the same.
+///
+/// SQLite's busy timeout, which rusqlite sets to five seconds, does not cover
+/// this: two connections that switch a new database at once each hold a lock the
+/// other needs, so SQLite fails one of them right away. Two daemons started
+/// together do that, because the lock file that keeps one of them out is written
+/// only once it serves.
+fn enable_wal(conn: &Connection) -> rusqlite::Result<()> {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        match conn.execute_batch("PRAGMA journal_mode=WAL;") {
+            Err(error)
+                if error.sqlite_error_code() == Some(ErrorCode::DatabaseBusy)
+                    && Instant::now() < deadline =>
+            {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            result => return result,
+        }
     }
 }
 

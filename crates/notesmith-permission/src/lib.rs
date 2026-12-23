@@ -23,9 +23,10 @@
 
 use std::path::Path;
 use std::sync::Mutex;
+use std::time::{Duration, Instant};
 
 use chrono::Utc;
-use rusqlite::Connection;
+use rusqlite::{Connection, ErrorCode};
 
 /// Errors returned by [`PermissionGrantStore`].
 #[derive(Debug, thiserror::Error)]
@@ -75,7 +76,7 @@ impl PermissionGrantStore {
     }
 
     fn from_connection(conn: Connection) -> Result<Self> {
-        conn.execute_batch("PRAGMA journal_mode=WAL;")?;
+        enable_wal(&conn)?;
         conn.execute_batch(SCHEMA)?;
         Ok(Self {
             conn: Mutex::new(conn),
@@ -137,6 +138,28 @@ impl PermissionGrantStore {
             }
         }
         Ok(out)
+    }
+}
+
+/// Switch to WAL, waiting for another process that is doing the same.
+///
+/// SQLite's busy timeout, which rusqlite sets to five seconds, does not cover
+/// this: two connections that switch a new database at once each hold a lock the
+/// other needs, so SQLite fails one of them right away. Two daemons started
+/// together do that, because the lock file that keeps one of them out is written
+/// only once it serves.
+fn enable_wal(conn: &Connection) -> rusqlite::Result<()> {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        match conn.execute_batch("PRAGMA journal_mode=WAL;") {
+            Err(error)
+                if error.sqlite_error_code() == Some(ErrorCode::DatabaseBusy)
+                    && Instant::now() < deadline =>
+            {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            result => return result,
+        }
     }
 }
 
@@ -237,5 +260,31 @@ mod tests {
         }
         let listed = s.list_granted("v").unwrap();
         assert_eq!(listed, vec!["good"]);
+    }
+
+    /// Two daemons that start together open the same new file, because the lock
+    /// file that keeps one of them out is written much later.
+    #[test]
+    fn a_new_database_can_be_opened_by_several_at_once() {
+        const OPENERS: usize = 8;
+        for round in 0..50 {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("agent-permissions.sqlite");
+            let start = std::sync::Barrier::new(OPENERS);
+            std::thread::scope(|scope| {
+                let openers: Vec<_> = (0..OPENERS)
+                    .map(|_| {
+                        scope.spawn(|| {
+                            start.wait();
+                            PermissionGrantStore::open(&path).map(|_| ())
+                        })
+                    })
+                    .collect();
+                for opener in openers {
+                    let opened = opener.join().unwrap();
+                    assert!(opened.is_ok(), "round {round}: {opened:?}");
+                }
+            });
+        }
     }
 }
