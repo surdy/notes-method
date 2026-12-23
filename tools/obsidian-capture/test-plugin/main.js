@@ -17,6 +17,10 @@ const CASES = {
     finishAfter(900, el, () => (complete = true));
   },
   pdf: (el) => finishAfter(900, el.createDiv({ cls: "pdf-embed" })),
+  embed: (el) => {
+    const embed = el.createDiv({ cls: "internal-embed" });
+    finishAfter(900, el, () => embed.addClass("is-loaded"));
+  },
   // Never quiet, and takes longer than any single window.
   steps: (el) => {
     let step = 0;

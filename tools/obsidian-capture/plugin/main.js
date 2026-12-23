@@ -16,7 +16,12 @@ const INDEX_QUIET_MS = 1000;
 
 // Elements that Obsidian has yet to finish. Finished diagrams and embedded searches
 // can keep `node-insert-event`, so it means nothing on other elements.
-const PENDING = ".callout.node-insert-event, code.node-insert-event, .bases-table-container.is-loading";
+const PENDING = [
+  ".callout.node-insert-event",
+  "code.node-insert-event",
+  ".bases-table-container.is-loading",
+  ".internal-embed:not(.is-loaded)", // also marked as loaded when the target does not exist
+].join();
 
 const READING_VIEW_HEIGHT = 10000000;
 // Comes after the last section of the note.

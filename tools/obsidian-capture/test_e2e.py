@@ -160,14 +160,17 @@ class EndToEndTest(unittest.TestCase):
         vault.mkdir()
         for i in range(1500):
             (vault / f"n{i}.md").write_text(f"[[z last]] [[gone]] #tag\n{'- item\n' * 40}")
-        (vault / "z last.md").write_text("[[n0]] [[n1499]] [[gone]]\n")
-        run = self.start("many-out", "z last.md", "n1499.md", vault=vault)
+        (vault / "z last.md").write_text("[[n0]] [[n1499]] [[gone]]\n\n# Part\n\nfound it\n")
+        (vault / "embed.md").write_text("![[z last#Part]]\n")
+        run = self.start("many-out", "z last.md", "n1499.md", "embed.md", "--reading-view=0", vault=vault)
         self.assertEqual(run.wait(timeout=300), 0, run.stderr.read())
         run.stderr.close()
         saved = self.metadata("many-out", "z last.md")
         self.assertEqual(saved["resolvedLinks"], {"n0.md": 1, "n1499.md": 1})
         self.assertEqual(saved["unresolvedLinks"], {"gone": 1})
         self.assertEqual(len(self.metadata("many-out", "n1499.md")["cache"]["listItems"]), 40)
+        # Obsidian needs the index to find the part to embed.
+        self.assertIn("found it", self.html("many-out", "embed.md"))
 
     def test_reading_view_holds_the_whole_note(self):
         """Obsidian draws only the part of a note near the visible one."""
@@ -218,27 +221,35 @@ class EndToEndTest(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertFalse(out.exists())
 
-    def test_waits_for_late_changes_and_rejects_what_never_settles(self):
-        vault, out = self.tmp / "misbehaving", self.tmp / "misbehaved"
+    def misbehave(self, name, cases):
+        """Capture one document for each of these cases in test-plugin/main.js."""
+        vault = self.tmp / f"{name}-vault"
         vault.mkdir()
-        waits = ("quiet", "marked", "image", "pdf", "steps")
-        rejects = {"endless": "not settled", "random": "unstable", "clock": "unstable", "error": "misbehaved",
-                   "crash": "timed out while rendering"}
-        for case in (*waits, *rejects):
+        for case in cases:
             (vault / f"{case}.md").write_text(f"```misbehave\n{case}\n```\n")
         with (mock.patch.dict(capture.PLUGINS, misbehave=HERE / "test-plugin"),
-              contextlib.redirect_stderr(io.StringIO()), contextlib.redirect_stdout(io.StringIO())):
-            code = capture.main(["--out", str(out), "--vault", str(vault)])
-        self.assertEqual(code, capture.EXIT_REJECTED)
-        record = self.record("misbehaved")
-        self.assertEqual([d["path"] for d in record["documents"]], sorted(f"{case}.md" for case in waits))
-        for case in waits:
-            page = self.html("misbehaved", f"{case}.md")
+              contextlib.redirect_stderr(io.StringIO()) as stderr, contextlib.redirect_stdout(io.StringIO())):
+            code = capture.main(["--out", str(self.tmp / name), "--vault", str(vault), "--reading-view=0"])
+        return code, stderr.getvalue()
+
+    def test_waits_for_late_changes(self):
+        cases = ("quiet", "marked", "image", "embed", "pdf", "steps")
+        code, stderr = self.misbehave("waits", cases)
+        self.assertEqual(code, 0, stderr)
+        for case in cases:
+            page = self.html("waits", f"{case}.md")
             self.assertIn("step 8" if case == "steps" else "finished<", page, case)
             self.assertNotIn("unfinished", page, case)
-        self.assertEqual({r["path"] for r in record["rejected"]}, {f"{case}.md" for case in rejects})
+
+    def test_what_never_settles_or_breaks_is_rejected(self):
+        reasons = {"endless": "not settled", "random": "unstable", "clock": "unstable", "error": "misbehaved",
+                   "crash": "timed out while rendering"}
+        self.assertEqual(self.misbehave("rejects", ("quiet", *reasons))[0], capture.EXIT_REJECTED)
+        record = self.record("rejects")
+        self.assertEqual([d["path"] for d in record["documents"]], ["quiet.md"])
+        self.assertEqual({r["path"] for r in record["rejected"]}, {f"{case}.md" for case in reasons})
         for rejected in record["rejected"]:
-            self.assertIn(rejects[rejected["path"].removesuffix(".md")], rejected["reason"])
+            self.assertIn(reasons[rejected["path"].removesuffix(".md")], rejected["reason"])
 
 
 if __name__ == "__main__":

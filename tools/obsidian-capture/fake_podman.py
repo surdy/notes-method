@@ -62,11 +62,9 @@ def turn_report(turn):
             vault_id, suffix, suffix)
         html += '<linearGradient id="pele-%s-1-sankey-x"><path stroke="url(#pele-%s-1-sankey-x)">' % (
             suffix[:5], suffix[:5])
-    if turn["capture"] == "reading-view":
+    if turn["capture"] == "reading-view" or bad and mode == "unstable-height":
         html += '<div class="markdown-preview-sizer markdown-preview-section" style="padding-bottom: 5px; '
         html += 'min-height: %dpx;">' % int(suffix[:3], 16)
-    if bad and mode == "unstable-height":
-        html += '<div style="min-height: %dpx;">' % int(suffix[:3], 16)
     if bad and mode == "unstable":
         html += " drawn in round " + turn["round"]
     if bad and mode == "unstable-id":
