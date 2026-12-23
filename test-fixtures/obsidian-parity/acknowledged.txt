@@ -1,0 +1,4 @@
+# Cases that passed and were given up on purpose, and cases that pass only because what
+# judges them changed. Only add to the end of this file. A line counts only in the change
+# that adds it. Each paragraph is a comment that says why, and below it the lines that the
+# check printed, `<candidate> <case>`.

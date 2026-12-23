@@ -304,6 +304,14 @@ fn print_scores(text: &mut String, all: &[Results]) {
             .map(|results| results.candidate.clone())
             .collect(),
     );
+    let failures = |results: &Results| {
+        let cases = results.cases.iter();
+        cases.filter(|case| !case.passes()).count().to_string()
+    };
+    row(
+        "all failures, with extra",
+        all.iter().map(failures).collect(),
+    );
     for kind in kinds {
         let cells = all.iter().map(|results| score(results, kind)).collect();
         row(kind, cells);

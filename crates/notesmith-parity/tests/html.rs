@@ -95,6 +95,8 @@ fn a_page_nested_deeper_than_browsers_allow_is_refused_soon() {
         "<div>".repeat(MAX_DEPTH + 1),
         "<div>".repeat(1_000_000),
         "<b><i>".repeat(200_000) + "x",
+        "<table>".to_string() + &"<div>".repeat(1_000_000),
+        "<template>".repeat(100_000),
         "<div>".repeat(1_000) + &"</div>".repeat(1_000) + "<p>x</p>",
     ] {
         assert!(notesmith_parity::html::parse(&deep).is_err());
@@ -104,9 +106,11 @@ fn a_page_nested_deeper_than_browsers_allow_is_refused_soon() {
 
 #[test]
 fn long_pages_are_read_whole() {
-    let page = "<p>é&amp;<b class=\"x\">😀</b></p>\n".repeat(10_000);
+    let page = "<p>é&amp;<b class=\"x\">😀</b></p>\n".repeat(100_000);
+    let started = Instant::now();
     let tree = parse(&page);
+    assert!(started.elapsed() < Duration::from_secs(30));
     let one = parse("<p>é&amp;<b class=\"x\">😀</b></p>\n");
-    assert_eq!(tree.len(), one.len() * 10_000);
+    assert_eq!(tree.len(), one.len() * 100_000);
     assert!(tree.chunks(one.len()).all(|chunk| chunk == one));
 }

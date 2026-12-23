@@ -12,10 +12,6 @@ pub trait Candidate {
     /// Also names its list of known failures.
     fn name(&self) -> &'static str;
 
-    /// The crates of this workspace that it is built from, including those that its crates
-    /// depend on. The guard counts them as the parser.
-    fn crates(&self) -> &'static [&'static str];
-
     /// Get ready for the documents of one vault, which may link to each other.
     fn open<'a>(&'a self, vault: &'a Vault) -> Box<dyn Renderer + 'a>;
 }
@@ -31,12 +27,4 @@ pub trait Renderer {
 
 pub fn all() -> Vec<Box<dyn Candidate>> {
     vec![Box::new(current::Current)]
-}
-
-/// What all candidates are built from.
-pub fn crates() -> Vec<&'static str> {
-    let mut crates: Vec<_> = all().iter().flat_map(|one| one.crates()).copied().collect();
-    crates.sort_unstable();
-    crates.dedup();
-    crates
 }

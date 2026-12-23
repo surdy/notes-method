@@ -30,7 +30,7 @@ pub enum Data {
 pub const MAX_DEPTH: usize = 512;
 /// How many bytes to parse before looking at the depth again. The parser takes time in
 /// proportion to the depth for every tag, so checking only at the end would be too late.
-const CHUNK: usize = 16 * 1024;
+const CHUNK: usize = 4 * 1024;
 
 /// Parse as a browser would when it assigns `innerHTML` of a `div`. Fails if the result is
 /// nested deeper than `MAX_DEPTH`.
@@ -49,10 +49,10 @@ pub fn parse(html: &str) -> Result<Tree, String> {
         let (chunk, after) = rest.split_at(end.unwrap_or(rest.len()));
         parser.process(chunk.into());
         rest = after;
-        check_depth(&parser.tokenizer.sink.sink)?;
+        check_depth(&parser.tokenizer.sink.sink, false)?;
     }
     let dom = parser.finish();
-    check_depth(&dom)?;
+    check_depth(&dom, true)?;
     // The fragment is wrapped in an `html` element.
     let mut open: Vec<(Handle, usize)> = Vec::new();
     for root in dom.document.children.borrow().iter() {
@@ -108,7 +108,14 @@ pub fn parse(html: &str) -> Result<Tree, String> {
     Ok(tree)
 }
 
-fn check_depth(dom: &RcDom) -> Result<(), String> {
+/// Look at the whole tree, or only at where the parser is adding to it.
+fn check_depth(dom: &RcDom, whole: bool) -> Result<(), String> {
+    let first = |children: &[Handle]| match children {
+        _ if whole => 0,
+        // What does not belong in a table ends up in front of it.
+        [.., last] if is_table(last) => children.len().saturating_sub(2),
+        _ => children.len().saturating_sub(1),
+    };
     // The document and the `html` element around the fragment are not part of it.
     let mut open = vec![(dom.document.clone(), 0)];
     while let Some((node, depth)) = open.pop() {
@@ -120,14 +127,20 @@ fn check_depth(dom: &RcDom) -> Result<(), String> {
         } = &node.data
         {
             if let Some(contents) = &*template_contents.borrow() {
-                let children = contents.children.borrow();
-                open.extend(children.iter().map(|child| (child.clone(), depth + 1)));
+                let children = &contents.children.borrow()[..];
+                let children = children[first(children)..].iter();
+                open.extend(children.map(|child| (child.clone(), depth + 1)));
             }
         }
-        let children = node.children.borrow();
-        open.extend(children.iter().map(|child| (child.clone(), depth + 1)));
+        let children = &node.children.borrow()[..];
+        let children = children[first(children)..].iter();
+        open.extend(children.map(|child| (child.clone(), depth + 1)));
     }
     Ok(())
+}
+
+fn is_table(node: &Handle) -> bool {
+    matches!(&node.data, NodeData::Element { name, .. } if name.local == local_name!("table"))
 }
 
 fn attribute_name(name: &QualName) -> String {

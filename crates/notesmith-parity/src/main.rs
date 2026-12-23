@@ -37,16 +37,24 @@ enum Command {
         chosen: Chosen,
     },
     /// Fail if a case fails that is not a known failure, or a fixture is not what was captured
-    Check {
-        /// Also fail if one of the cases in this file, from `passing`, does not pass
+    Check,
+    /// List all cases, one `<pass|fail> <candidate> <case>` per line
+    Cases,
+    /// Fail if a case has another verdict than before and acknowledged.txt does not say why
+    Changes {
+        /// The repository as it was before
         #[arg(long)]
-        must_pass: Option<PathBuf>,
-        /// demoted.txt as it was then. What has been added to it since may fail
-        #[arg(long, requires = "must_pass")]
-        demoted_before: Option<PathBuf>,
+        base_root: PathBuf,
+        /// What `cases` printed there
+        #[arg(long)]
+        before: PathBuf,
+        /// What `cases` prints now
+        #[arg(long)]
+        after: PathBuf,
+        /// The parser has not changed, so a failing case that passes now needs a reason, too
+        #[arg(long)]
+        same_parser: bool,
     },
-    /// List the cases that pass, one `<candidate> <case>` per line
-    Passing,
     /// Take the cases that pass now off the lists of known failures
     Promote,
     /// Add the cases that fail to the lists of known failures, and drop those that are gone
@@ -87,9 +95,26 @@ fn main() -> anyhow::Result<ExitCode> {
     if let Command::Guard { base, head } = &command {
         return check_change(&root, base, head);
     }
+    if let Command::Changes {
+        base_root,
+        before,
+        after,
+        same_parser,
+    } = &command
+    {
+        let acknowledged = known::acknowledged(
+            &read(&base_root.join(known::ACKNOWLEDGED))?,
+            &read(&root.join(known::ACKNOWLEDGED))?,
+        )?;
+        let changes = known::changes(
+            &known::verdicts(&read(before)?)?,
+            &known::verdicts(&read(after)?)?,
+        );
+        return Ok(check_verdicts(&changes, &acknowledged, *same_parser));
+    }
     let vaults = corpus::load(&root)?;
     match command {
-        Command::Guard { .. } => {}
+        Command::Guard { .. } | Command::Changes { .. } => {}
         Command::Report {
             examples,
             all,
@@ -111,32 +136,11 @@ fn main() -> anyhow::Result<ExitCode> {
                 print!("{}", report::diff(&vaults, candidate.as_ref(), &case)?);
             }
         }
-        Command::Check {
-            must_pass,
-            demoted_before,
-        } => {
-            let before = match must_pass {
-                Some(path) => known::passed(&read(&path)?)?,
-                None => BTreeSet::new(),
-            };
-            let acknowledged = match demoted_before {
-                Some(path) => {
-                    let demoted = root.join(known::DEMOTED);
-                    let now = if demoted.exists() {
-                        read(&demoted)?
-                    } else {
-                        String::new()
-                    };
-                    known::acknowledged(&read(&path)?, &now)?
-                }
-                None => BTreeSet::new(),
-            };
-            return check(&root, &vaults, &before, &acknowledged);
-        }
-        Command::Passing => {
+        Command::Check => return check(&root, &vaults),
+        Command::Cases => {
             for candidate in candidates::all() {
                 let results = report::run(&vaults, candidate.as_ref());
-                for case in known::passing(&results) {
+                for case in known::cases(&results) {
                     println!("{case}");
                 }
             }
@@ -182,41 +186,49 @@ fn print_vaults(vaults: &[Vault]) {
     println!();
 }
 
-fn check(
-    root: &Path,
-    vaults: &[Vault],
-    before: &BTreeSet<String>,
-    acknowledged: &BTreeSet<String>,
-) -> anyhow::Result<ExitCode> {
-    let mut ok = true;
-    let mut fail = |title: &str, lines: &[String]| {
+/// Prints what is wrong, and remembers that something was.
+#[derive(Default)]
+struct Failures(bool);
+
+impl Failures {
+    fn add<'a>(&mut self, title: &str, lines: impl IntoIterator<Item = &'a String>) {
+        let lines: Vec<_> = lines.into_iter().map(String::as_str).collect();
         if !lines.is_empty() {
-            ok = false;
+            self.0 = true;
             println!("FAILED: {title}\n  {}\n", lines.join("\n  "));
         }
-    };
+    }
+
+    fn exit_code(&self) -> ExitCode {
+        if self.0 {
+            return ExitCode::FAILURE;
+        }
+        println!("nothing to complain about");
+        ExitCode::SUCCESS
+    }
+}
+
+fn check(root: &Path, vaults: &[Vault]) -> anyhow::Result<ExitCode> {
+    let mut failures = Failures::default();
     for vault in vaults {
         let title = format!(
             "{}: the notes or the capture are not what they were when Obsidian saw them; run tools/obsidian-parity/refresh.sh",
             vault.name
         );
-        fail(&title, &vault.drift);
+        failures.add(&title, &vault.drift);
     }
-    let mut all = Vec::new();
     for candidate in candidates::all() {
         let name = candidate.name();
         let results = report::run(vaults, candidate.as_ref());
         let verdict = known::judge(&results, &known::read(&known::path(root, name))?);
-        fail(
+        failures.add(
             &format!("{name}: these fail and are not known failures"),
             &verdict.regressed,
         );
-        fail(
+        failures.add(
             &format!("{name}: these known failures are not cases; run `accept`"),
             &verdict.stale,
         );
-        all.push(results);
-
         let promotable = verdict.promotable.len();
         if promotable > 0 {
             let message = format!(
@@ -229,33 +241,39 @@ fn check(
             }
         }
     }
-    let lost = known::demoted(&all, before, &BTreeSet::new());
-    let (given_up, lost): (Vec<_>, Vec<_>) = lost
-        .into_iter()
-        .partition(|line| acknowledged.contains(line));
-    fail(
-        &format!(
-            "these passed before this change, and now fail or are gone. If that is right, add \
-             them to the end of {} below a comment that says why",
-            known::DEMOTED
-        ),
-        &lost,
+    Ok(failures.exit_code())
+}
+
+fn check_verdicts(
+    changes: &known::Changes,
+    acknowledged: &BTreeSet<String>,
+    same_parser: bool,
+) -> ExitCode {
+    let mut failures = Failures::default();
+    let file = known::ACKNOWLEDGED;
+    let how =
+        format!("If that is right, add them to the end of {file} below a comment that says why");
+    let open = changes.unexplained(acknowledged, same_parser);
+    failures.add(
+        &format!("these passed before this change, and now fail or are gone. {how}"),
+        &open.lost,
     );
-    if !given_up.is_empty() {
-        println!(
-            "Given up by this change, as {} says:\n  {}\n",
-            known::DEMOTED,
-            given_up.join("\n  ")
-        );
+    failures.add(
+        &format!(
+            "these failed before this change and pass now, though the parser is the same. {how}"
+        ),
+        &open.won,
+    );
+    let pointless = changes.pointless(acknowledged);
+    failures.add(
+        &format!("this change adds these to {file}, but does nothing to them"),
+        &pointless,
+    );
+    let explained: Vec<_> = acknowledged.difference(&pointless).cloned().collect();
+    if !explained.is_empty() {
+        println!("Acknowledged in {file}:\n  {}\n", explained.join("\n  "));
     }
-    if ok {
-        println!("no case regressed");
-    }
-    Ok(if ok {
-        ExitCode::SUCCESS
-    } else {
-        ExitCode::FAILURE
-    })
+    failures.exit_code()
 }
 
 fn read(path: &Path) -> anyhow::Result<String> {
@@ -263,7 +281,7 @@ fn read(path: &Path) -> anyhow::Result<String> {
 }
 
 fn check_change(root: &Path, base: &str, head: &str) -> anyhow::Result<ExitCode> {
-    let touched = guard::touched(root, base, head, &candidates::crates())?;
+    let touched = guard::touched(root, base, head)?;
     for (side, paths) in [("parser", &touched.parser), ("judge", &touched.judge)] {
         for path in paths {
             println!("{side}: {path}");

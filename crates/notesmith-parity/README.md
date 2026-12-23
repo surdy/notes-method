@@ -19,7 +19,8 @@ document tree are one group and probably have one cause.
 | `check` | fails if a case fails that is not a known failure, or a note or capture was edited. `cargo test` does the same |
 | `promote` | takes cases that pass now off the lists of known failures |
 | `accept` | adds cases that fail to those lists, and drops those that are gone |
-| `guard --base REV` | fails if the parser and what judges it both changed since `REV` |
+| `cases` | every case and whether it passes, for `check-change.sh` |
+| `guard`, `changes` | the two checks of `check-change.sh` |
 
 ## What a case is
 
@@ -38,7 +39,7 @@ Obsidian uses in any note. In the report, `7/42 49 empty 2 extra` means that
 - in 49 notes neither side has anything, which is not to the candidate's credit,
 - in 2 notes only the candidate has something. These cases fail like any other, but are not
   in the 42, so that all candidates have the same total. Fields of the candidate's own are
-  only here.
+  only here. `all failures, with extra` counts them.
 
 A field that the candidate knows nothing about fails wherever Obsidian fills it. So does one
 with the same key twice in an object. A page nested deeper than 512 levels, where Chrome
@@ -81,12 +82,13 @@ fail. Any other case has to pass.
 The parser and what judges it never change together. *Together* is one pull request, or
 one push to main. [ADR 0026](../../docs/adr/0026-obsidian-parity-gate.md) says why.
 
-- **Parser**: the crates of this workspace that a candidate is built from, as its
-  `crates()` declares them, without their own `tests/`; its adapter in `src/candidates`;
-  the toolchain and `.cargo`; whatever in the root `Cargo.toml` and in `Cargo.lock` those
-  crates depend on.
+- **Parser**: the crates of this workspace that `notesmith-parity` is built from, which
+  are those that the candidates use, without their own `tests/`; the adapters in
+  `src/candidates`; the toolchain and `.cargo`; whatever in the root `Cargo.toml` and in
+  `Cargo.lock` those crates depend on.
 - **Judge**: `test-fixtures/obsidian-parity`, the rest of this crate,
-  `tools/obsidian-parity`, `tools/obsidian-capture` and `.github/workflows/ci.yml`.
+  `tools/obsidian-parity`, `tools/obsidian-capture` and `.github/workflows/ci.yml`; whatever
+  in `Cargo.lock` only this crate depends on.
 
 So a fix takes two changes:
 
@@ -94,36 +96,44 @@ So a fix takes two changes:
    does not fail. The list is not touched.
 2. Run `promote` and commit the list. From then on the cases must pass.
 
-`tools/obsidian-parity/check-change.sh BASE` runs all that CI checks about a change. If it
-touches either side, that includes building the state before it: whatever passed there has
-to pass still. This protects fixed cases until they are promoted, and keeps a change of the
-judge from losing cases unseen.
+`tools/obsidian-parity/check-change.sh BASE` checks this. It also builds the state before
+the change and compares the verdict on every case. Whatever passed has to pass still, which
+protects fixed cases until they are promoted. If only the judge changed, whatever failed has
+to fail still, because the parser has not become any better. Together with `check`, this is
+all that CI checks.
 
-**To give up a case that passes**, for example because Obsidian behaves differently now, run
-`accept` and add the lines that the check prints to the end of
-`test-fixtures/obsidian-parity/demoted.txt`, below a comment with the reason. They count
-only in the change that adds them. Never change older lines.
+**To change a verdict on purpose**, for example because Obsidian behaves differently now, run
+`accept` or `promote` and add the lines that the script prints to the end of
+`test-fixtures/obsidian-parity/acknowledged.txt`, below a comment with the reason. They
+count only in the change that adds them, and only for cases whose verdict it changes. Never
+change older lines. Promoting a case that a parser change has fixed needs no such line.
+
+**To change the guard or `check-change.sh`**, note that a change is judged by the script and
+the tool from before it, and that yours count from the next change on. The old script runs
+one thing of the new state, `cargo run --locked -p notesmith-parity -- cases`. To change that
+command or what it prints, add the new form beside it and use it in the script, and remove the
+old one in a later change. The same goes for how the workflow calls the script.
 
 **To add cases**, add notes and their captures and run `accept`, in a change without any
 parser. This includes the note that shows a bug: first the note as a known failure, then
 the fix.
 
-**To add a dependency to this crate**, change its `Cargo.toml` and `Cargo.lock` with the
-rest of the judge. If the guard then lists `Cargo.lock` as parser, the new lock file also
-changes something that the parser is built from. Make that update a change of its own first,
-or undo it with `cargo update -p <package> --precise <version>`.
+**To add or update a dependency of this crate**, change its `Cargo.toml` and `Cargo.lock`
+with the rest of the judge. If the guard then lists `Cargo.lock` as parser, the new lock file
+also changes something that the parser is built from. Make that update a change of its own
+first, or undo it with `cargo update -p <package> --precise <version>`. A `cargo update` of
+everything usually is on both sides and has to be split in the same way.
 
 **To add a candidate** takes two changes, because its library is the parser and its known
 failures are the judge:
 
 1. Add the library crate, with its entries in the root `Cargo.toml`.
 2. Add only the adapter `src/candidates/<name>.rs`, the entry in `all()`, the dependency in
-   this crate's `Cargo.toml`, and `known-failures/<name>.txt`, which `accept` writes. The
-   adapter's `crates()` lists the library and every other crate of this workspace that it is
-   built from. The guard allows this combination, and nothing else with it.
+   this crate's `Cargo.toml` and in `Cargo.lock`, and `known-failures/<name>.txt`, which
+   `accept` writes. The guard allows this combination, and nothing else with it.
 
 **To remove a candidate**, delete its adapter and its list, take it off `all()` and out of
-`Cargo.toml`, and add its passing cases to `demoted.txt`. The guard allows this, too, if
+`Cargo.toml`, and add its passing cases to `acknowledged.txt`. The guard allows this, too, if
 nothing else is with it.
 
 ## Captures

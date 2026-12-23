@@ -1,14 +1,16 @@
 //! Refuses a change that touches both the parser and what judges it.
 //!
-//! A change is everything in a pull request, or everything in one push.
+//! A change is everything in a pull request, or everything in one push. CI asks the guard of
+//! the state before it, so nothing here may assume that the newer tree is like this one.
 
-use crate::known::DEMOTED;
+use crate::known::ACKNOWLEDGED;
 use anyhow::{Context, bail};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::process::Command;
 use toml::{Table, Value};
 
+const JUDGE_CRATE: &str = "notesmith-parity";
 const COMPARISON: &str = "crates/notesmith-parity/";
 const CANDIDATES: &str = "crates/notesmith-parity/src/candidates/";
 const REGISTRY: &str = "crates/notesmith-parity/src/candidates/mod.rs";
@@ -34,8 +36,8 @@ pub enum Side {
 }
 
 /// Which side a file is on, given the crates that the candidates are built from. Cargo.toml
-/// and Cargo.lock depend on what changed in them, see `is_other_build`.
-pub fn side(path: &str, crates: &[&str]) -> Option<Side> {
+/// and Cargo.lock depend on what changed in them, see `sides_of_build`.
+pub fn side(path: &str, crates: &BTreeSet<String>) -> Option<Side> {
     if path == "crates/notesmith-parity/README.md" {
         return None;
     }
@@ -50,7 +52,7 @@ pub fn side(path: &str, crates: &[&str]) -> Option<Side> {
     }
     let (name, inside) = path.strip_prefix("crates/")?.split_once('/')?;
     // Its tests do not change what the parser answers.
-    (crates.contains(&name) && !inside.starts_with("tests/")).then_some(Side::Parser)
+    (crates.contains(name) && !inside.starts_with("tests/")).then_some(Side::Parser)
 }
 
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -68,12 +70,7 @@ impl Touched {
 }
 
 /// What changed from where `head` left `base`, up to `head`.
-pub fn touched(
-    repository: &Path,
-    base: &str,
-    head: &str,
-    crates: &[&str],
-) -> anyhow::Result<Touched> {
+pub fn touched(repository: &Path, base: &str, head: &str) -> anyhow::Result<Touched> {
     // A name that starts with `-` would be an option.
     for name in [base, head] {
         git(
@@ -94,23 +91,22 @@ pub fn touched(
         &["diff", "--name-only", "-z", "--no-renames", base, head],
     )?;
 
+    let (before, after) = (Build::at(repository, base)?, Build::at(repository, head)?);
+    let mut crates = candidate_crates(&before.lock).unwrap_or_default();
+    crates.extend(candidate_crates(&after.lock).unwrap_or_default());
+
     let mut touched = Touched::default();
     for path in changed.split('\0').filter(|path| !path.is_empty()) {
-        match side(path, crates) {
-            Some(Side::Parser) => touched.parser.push(path.into()),
-            Some(Side::Judge) => touched.judge.push(path.into()),
-            None if matches!(path, "Cargo.toml" | "Cargo.lock") => {
-                let is_other = is_other_build(
-                    path,
-                    &Build::at(repository, base)?,
-                    &Build::at(repository, head)?,
-                    crates,
-                );
-                if is_other {
-                    touched.parser.push(path.into());
-                }
+        let sides = if matches!(path, "Cargo.toml" | "Cargo.lock") {
+            sides_of_build(path, &before, &after, &crates)
+        } else {
+            side(path, &crates).into_iter().collect()
+        };
+        for side in sides {
+            match side {
+                Side::Parser => touched.parser.push(path.into()),
+                Side::Judge => touched.judge.push(path.into()),
             }
-            None => {}
         }
     }
     let is_in = |commit: &str, path: &str| exists(repository, commit, path);
@@ -145,7 +141,7 @@ fn is_registration(
             return Ok(false);
         }
         if is_removed {
-            allowed.insert(DEMOTED.to_string());
+            allowed.insert(ACKNOWLEDGED.to_string());
         }
         allowed.insert(known);
     }
@@ -179,28 +175,55 @@ impl Build {
     }
 }
 
-/// Whether the change to Cargo.toml or Cargo.lock can reach one of `crates`. If that cannot
-/// be told, it can.
-fn is_other_build(path: &str, base: &Build, head: &Build, crates: &[&str]) -> bool {
-    let (Ok(before), Ok(after)) = (closure(&base.lock, crates), closure(&head.lock, crates)) else {
-        return true;
+/// The crates of this workspace that the candidates are built from. Only they have any use for
+/// one here, so it is all that the comparison depends on.
+pub fn candidate_crates(lock: &str) -> anyhow::Result<BTreeSet<String>> {
+    let packages = closure(lock, [JUDGE_CRATE])?.into_iter();
+    let own = packages.filter(|package| package.source.is_none());
+    let mut crates: BTreeSet<_> = own.map(|package| package.name).collect();
+    crates.remove(JUDGE_CRATE);
+    Ok(crates)
+}
+
+/// Whose build the change to Cargo.toml or Cargo.lock can reach. If that cannot be told, it
+/// is the parser's.
+fn sides_of_build(path: &str, base: &Build, head: &Build, crates: &BTreeSet<String>) -> Vec<Side> {
+    // What the parser is built from, and what only the comparison is. That crate itself is
+    // left out, because its Cargo.toml already says what it needs.
+    let split = |lock: &str| {
+        let parser = closure(lock, crates.iter().map(String::as_str))?;
+        let mut judge = closure(lock, [JUDGE_CRATE])?;
+        judge.retain(|package| package.name != JUDGE_CRATE && !parser.contains(package));
+        anyhow::Ok((parser, judge))
+    };
+    let (Ok((before, judge_before)), Ok((after, judge_after))) =
+        (split(&base.lock), split(&head.lock))
+    else {
+        return vec![Side::Parser];
     };
     if path == "Cargo.lock" {
-        return before != after;
+        let changed = [
+            (before != after, Side::Parser),
+            (judge_before != judge_after, Side::Judge),
+        ];
+        return changed
+            .into_iter()
+            .filter_map(|(changed, side)| changed.then_some(side))
+            .collect();
     }
     let names: BTreeSet<&str> = before
         .iter()
         .chain(&after)
         .map(|package| package.name.as_str())
-        .chain(crates.iter().copied())
+        .chain(crates.iter().map(String::as_str))
         .collect();
-    let (Ok(before), Ok(after)) = (
+    match (
         relevant(&base.manifest, &names),
         relevant(&head.manifest, &names),
-    ) else {
-        return true;
-    };
-    before != after
+    ) {
+        (Ok(before), Ok(after)) if before == after => Vec::new(),
+        _ => vec![Side::Parser],
+    }
 }
 
 /// The root Cargo.toml without the list of members and without dependencies that are not
@@ -231,16 +254,12 @@ struct Package {
     dependencies: BTreeSet<(String, String)>,
 }
 
-/// The crates of this workspace that `root` is built from, itself included.
-pub fn workspace_crates(lock: &str, root: &str) -> anyhow::Result<BTreeSet<String>> {
-    let packages = closure(lock, &[root])?.into_iter();
-    let own = packages.filter(|package| package.source.is_none());
-    Ok(own.map(|package| package.name).collect())
-}
-
 /// Every package in Cargo.lock that one of `roots` is built from. Those needed only by its
 /// tests are among them, because Cargo.lock does not tell them apart.
-fn closure(lock: &str, roots: &[&str]) -> anyhow::Result<BTreeSet<Package>> {
+fn closure<'a>(
+    lock: &str,
+    roots: impl IntoIterator<Item = &'a str>,
+) -> anyhow::Result<BTreeSet<Package>> {
     let lock: Table = lock.parse()?;
     let mut packages: BTreeMap<&str, Vec<&Table>> = BTreeMap::new();
     for package in lock
@@ -272,7 +291,7 @@ fn closure(lock: &str, roots: &[&str]) -> anyhow::Result<BTreeSet<Package>> {
 
     let mut found = BTreeSet::new();
     let mut open: Vec<&Table> = Vec::new();
-    for root in roots.iter().filter(|root| packages.contains_key(*root)) {
+    for root in roots.into_iter().filter(|root| packages.contains_key(root)) {
         open.push(find(root)?);
     }
     while let Some(table) = open.pop() {

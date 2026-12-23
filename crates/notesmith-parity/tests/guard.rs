@@ -14,7 +14,6 @@ const KNOWN: &str = "test-fixtures/obsidian-parity/known-failures/current.txt";
 
 const PARITY: &str = "crates/notesmith-parity/Cargo.toml";
 const REGISTRY: &str = "crates/notesmith-parity/src/candidates/mod.rs";
-const CRATES: [&str; 3] = ["notesmith-html", "notesmith-vault", "notesmith-ofm"];
 
 struct Repo(TempDir);
 
@@ -82,23 +81,47 @@ impl Repo {
     }
 
     fn touched(&self, base: &str, head: &str) -> Touched {
-        touched(self.0.path(), base, head, &CRATES).unwrap()
+        touched(self.0.path(), base, head).unwrap()
     }
 }
 
-/// notesmith-html needs comrak, which needs entities. tokio and notesmith-parity are apart.
+/// notesmith-html needs comrak, which needs entities. Only the comparison needs tokio.
 fn lock(entities: &str, tokio: &str) -> String {
     let package = |name: &str, version: &str, needs: &str| {
         format!(
-            "[[package]]\nname = \"{name}\"\nversion = \"{version}\"\ndependencies = [{needs}]\n\n"
+            "[[package]]\nname = \"{name}\"\nversion = \"{version}\"\n{}dependencies = [{needs}]\n\n",
+            if name.starts_with("notesmith") {
+                ""
+            } else {
+                "source = \"registry\"\nchecksum = \"1234\"\n"
+            }
         )
     };
     "version = 4\n\n".to_string()
         + &package("comrak", "0.36.0", "\"entities\"")
         + &package("entities", entities, "")
         + &package("notesmith-html", "0.1.0", "\"comrak\"")
-        + &package("notesmith-parity", "0.1.0", "\"tokio\"")
+        + &package(
+            "notesmith-parity",
+            "0.1.0",
+            "\"notesmith-html\", \"notesmith-vault\", \"tokio\"",
+        )
+        + &package("notesmith-vault", "0.1.0", "")
         + &package("tokio", tokio, "")
+}
+
+/// With another library, once it is there and once the comparison uses it.
+fn lock_with_library(is_used: bool) -> String {
+    let lock = lock("1.0.0", "1.0.0")
+        + "[[package]]\nname = \"notesmith-ofm\"\nversion = \"0.1.0\"\ndependencies = [\"comrak\"]\n";
+    if is_used {
+        lock.replace(
+            "\"notesmith-vault\", ",
+            "\"notesmith-ofm\", \"notesmith-vault\", ",
+        )
+    } else {
+        lock
+    }
 }
 
 fn manifest(comrak: &str, tokio: &str) -> String {
@@ -235,8 +258,10 @@ const NEW_KNOWN: &str = "test-fixtures/obsidian-parity/known-failures/ofm.txt";
 #[test]
 fn a_new_candidate_comes_in_two_changes() {
     let repo = Repo::new();
+    repo.write("Cargo.lock", &lock_with_library(false));
     repo.change(&[LIBRARY, "README.md"]);
-    assert!(repo.touched("HEAD^", "HEAD").allowed());
+    assert_eq!(repo.touched("HEAD^", "HEAD"), Touched::default());
+    repo.write("Cargo.lock", &lock_with_library(true));
     repo.change(&[NEW_ADAPTER, NEW_KNOWN, REGISTRY, PARITY]);
     let touched = repo.touched("HEAD^", "HEAD");
     assert!(touched.allowed());
@@ -260,10 +285,11 @@ fn a_new_candidate_brings_nothing_else() {
         KNOWN,
         CAPTURE,
         "test-fixtures/obsidian-parity/known-failures/other.txt",
-        "test-fixtures/obsidian-parity/demoted.txt",
+        "test-fixtures/obsidian-parity/acknowledged.txt",
         "tools/obsidian-parity/check-change.sh",
     ] {
         let repo = Repo::new();
+        repo.write("Cargo.lock", &lock_with_library(true));
         repo.change(&[NEW_ADAPTER, NEW_KNOWN, REGISTRY, PARITY, more]);
         assert!(!repo.touched("HEAD^", "HEAD").allowed(), "{more}");
     }
@@ -271,15 +297,15 @@ fn a_new_candidate_brings_nothing_else() {
 
 #[test]
 fn a_candidate_goes_as_a_whole() {
-    const DEMOTED: &str = "test-fixtures/obsidian-parity/demoted.txt";
+    const ACKNOWLEDGED: &str = "test-fixtures/obsidian-parity/acknowledged.txt";
     for (removed, changed, allowed) in [
         (
             &[ADAPTER, KNOWN][..],
-            &[REGISTRY, PARITY, DEMOTED][..],
+            &[REGISTRY, PARITY, ACKNOWLEDGED][..],
             true,
         ),
-        (&[ADAPTER], &[REGISTRY, DEMOTED], false),
-        (&[KNOWN], &[ADAPTER, REGISTRY, DEMOTED], false),
+        (&[ADAPTER], &[REGISTRY, ACKNOWLEDGED], false),
+        (&[KNOWN], &[ADAPTER, REGISTRY, ACKNOWLEDGED], false),
         (&[ADAPTER, KNOWN], &[REGISTRY, RULES], false),
         (&[ADAPTER, KNOWN], &[REGISTRY, RENDERER], false),
     ] {
@@ -314,33 +340,51 @@ fn nothing_can_be_lost_before_there_is_a_comparison() {
 }
 
 #[test]
+fn a_lock_file_is_on_the_side_of_whoever_needs_what_changed() {
+    let same = lock("1.0.0", "1.0.0");
+    let checksum = |name: &str| {
+        let start = same.find(&format!("name = \"{name}\"")).unwrap();
+        same[..start].to_string() + &same[start..].replacen("1234", "5678", 1)
+    };
+    let unused = "[[package]]\nname = \"unused\"\nversion = \"1.0.0\"\nsource = \"registry\"\n";
+    for (lock, parser, judge) in [
+        (lock("1.0.1", "1.0.0"), 1, 0),
+        (lock("1.0.0", "1.0.1"), 0, 1),
+        (lock("1.0.1", "1.0.1"), 1, 1),
+        (checksum("entities"), 1, 0),
+        (checksum("tokio"), 0, 1),
+        (same.clone() + unused, 0, 0),
+        // Another dependency for the renderer, for the comparison from the parser's, and a
+        // new one for the comparison.
+        (
+            same.replace("[\"comrak\"]", "[\"comrak\", \"tokio\"]"),
+            1,
+            1,
+        ),
+        (same.replace("\"tokio\"]", "\"entities\", \"tokio\"]"), 0, 0),
+        (
+            same.replace("\"tokio\"]", "\"tokio\", \"unused\"]") + unused,
+            0,
+            1,
+        ),
+        ("not toml [".into(), 1, 0),
+    ] {
+        let repo = Repo::new();
+        repo.write("Cargo.lock", &lock);
+        repo.commit("change");
+        let touched = repo.touched("HEAD^", "HEAD");
+        assert_eq!(
+            (touched.parser.len(), touched.judge.len()),
+            (parser, judge),
+            "{lock}"
+        );
+    }
+}
+
+#[test]
 fn whatever_the_parser_is_built_from_is_the_parser() {
     let (plain, one) = ("\"0.36\"", "\"1\"");
     for (file, text, parser) in [
-        ("Cargo.lock", lock("1.0.1", "1.0.0"), true),
-        ("Cargo.lock", lock("1.0.0", "1.0.1"), false),
-        // Another dependency for the comparison itself, and one for the renderer.
-        (
-            "Cargo.lock",
-            lock("1.0.0", "1.0.0").replace("\"tokio\"]", "\"entities\", \"tokio\"]"),
-            false,
-        ),
-        (
-            "Cargo.lock",
-            lock("1.0.0", "1.0.0").replace("[\"comrak\"]", "[\"comrak\", \"tokio\"]"),
-            true,
-        ),
-        ("Cargo.lock", "not toml [".into(), true),
-        (
-            "Cargo.toml",
-            manifest("{ version = \"0.36\", features = [\"x\"] }", one),
-            true,
-        ),
-        (
-            "Cargo.toml",
-            manifest("{ version = \"0.36\", package = \"other\" }", one),
-            true,
-        ),
         ("Cargo.toml", manifest(plain, "\"2\""), false),
         (
             "Cargo.toml",
@@ -384,58 +428,54 @@ fn an_unknown_starting_point_is_an_error() {
         "nosuchbranch",
         "",
     ] {
-        assert!(touched(repo.0.path(), base, "HEAD", &CRATES).is_err());
+        assert!(touched(repo.0.path(), base, "HEAD").is_err());
     }
     repo.git(&["checkout", "--quiet", "--orphan", "other"]);
     repo.commit("unrelated");
-    assert!(touched(repo.0.path(), "main", "other", &CRATES).is_err());
+    assert!(touched(repo.0.path(), "main", "other").is_err());
 }
 
 #[test]
-fn every_candidate_and_every_crate_it_is_built_from_is_classified() {
+fn every_candidate_and_every_crate_it_is_built_from_is_the_parser() {
     let repository = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let crates = candidates::crates();
-    let adapters: Vec<_> =
-        std::fs::read_dir(repository.join("crates/notesmith-parity/src/candidates"))
-            .unwrap()
-            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
-            .filter(|name| name != "mod.rs")
-            .collect();
-    for adapter in &adapters {
-        let path = format!("crates/notesmith-parity/src/candidates/{adapter}");
+    let lock = std::fs::read_to_string(repository.join("Cargo.lock")).unwrap();
+    let crates = guard::candidate_crates(&lock).unwrap();
+    for name in [
+        "notesmith-config",
+        "notesmith-html",
+        "notesmith-index",
+        "notesmith-vault",
+    ] {
+        assert!(crates.contains(name), "{name}");
+    }
+    for name in &crates {
+        // The guard looks for them there.
+        assert!(
+            repository.join(format!("crates/{name}/src")).is_dir(),
+            "{name}"
+        );
+        let path = format!("crates/{name}/src/lib.rs");
+        assert_eq!(side(&path, &crates), Some(Side::Parser), "{path}");
+    }
+
+    let folder = "crates/notesmith-parity/src/candidates";
+    let mut files: Vec<_> = std::fs::read_dir(repository.join(folder))
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+        .filter(|name| name != "mod.rs")
+        .collect();
+    for file in &files {
+        let path = format!("{folder}/{file}");
         assert_eq!(side(&path, &crates), Some(Side::Parser), "{path}");
     }
     let mut names: Vec<_> = candidates::all()
         .iter()
         .map(|one| format!("{}.rs", one.name()))
         .collect();
-    names.sort();
-    let mut files = adapters.clone();
     files.sort();
+    names.sort();
     assert_eq!(
         files, names,
         "a candidate lives in a file with its name, and every file is one"
     );
-
-    // Only this crate depends on the candidates, so what it is built from includes theirs.
-    let lock = std::fs::read_to_string(repository.join("Cargo.lock")).unwrap();
-    let members = guard::workspace_crates(&lock, "notesmith-parity").unwrap();
-    assert!(members.len() > 3);
-    for name in members {
-        assert!(
-            repository.join(format!("crates/{name}/src")).is_dir(),
-            "{name}"
-        );
-        let path = format!("crates/{name}/src/lib.rs");
-        let expected = if name == "notesmith-parity" {
-            Side::Judge
-        } else {
-            Side::Parser
-        };
-        assert_eq!(
-            side(&path, &crates),
-            Some(expected),
-            "{name}: no candidate declares it"
-        );
-    }
 }

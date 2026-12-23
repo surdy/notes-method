@@ -21,10 +21,6 @@ impl<F: Fn(&Document) -> Option<String>> Candidate for Fake<F> {
         "fake"
     }
 
-    fn crates(&self) -> &'static [&'static str] {
-        &[]
-    }
-
     fn open<'a>(&'a self, _: &'a Vault) -> Box<dyn Renderer + 'a> {
         Box::new(Open(&self.0))
     }
@@ -280,46 +276,71 @@ fn a_fixed_field_of_the_candidates_own_can_be_promoted() {
 }
 
 #[test]
-fn every_case_that_passed_has_to_pass_or_be_acknowledged() {
-    let vaults = Repository::new(&["a", "b"]).load();
-    let all = [run(&vaults, |document| {
-        (document.path == "a.md").then(String::new)
-    })];
-    let before = "fake notes/a.md :: html/strict-off\nfake notes/b.md :: html/strict-on\n\
-                  fake notes/gone.md :: metadata/tags\nremoved notes/b.md :: html/strict-on\n";
-    let demoted = |acknowledged: &str| {
-        let acknowledged = known::acknowledged("", acknowledged).unwrap();
-        known::demoted(&all, &known::passed(before).unwrap(), &acknowledged)
+fn what_changed_has_to_be_acknowledged_and_nothing_else() {
+    let before = known::verdicts(
+        "pass x a :: lost\npass x a :: gone\nfail x a :: won\npass x a :: right\n\
+         fail x a :: wrong\nfail x a :: left\npass y a :: removed\n",
+    )
+    .unwrap();
+    let after = known::verdicts(
+        "fail x a :: lost\npass x a :: won\npass x a :: right\nfail x a :: wrong\n\
+         pass x a :: new\nfail x a :: also new\n",
+    )
+    .unwrap();
+    let lost = ["x a :: gone", "x a :: lost", "y a :: removed"];
+    let changes = known::changes(&before, &after);
+    assert_eq!(changes.lost, lost.map(String::from).into());
+    assert_eq!(changes.won, ["x a :: won".to_string()].into());
+
+    let open = |lines: &[&str], same_parser| {
+        let lines = lines.iter().map(|line| line.to_string()).collect();
+        let open = changes.unexplained(&lines, same_parser);
+        (
+            open.lost.len(),
+            open.won.len(),
+            changes.pointless(&lines).len(),
+        )
     };
-    let (failing, gone) = (
-        "fake notes/a.md :: html/strict-off",
-        "fake notes/gone.md :: metadata/tags",
-    );
-    let removed = "removed notes/b.md :: html/strict-on";
-    assert_eq!(demoted(""), [failing, gone, removed]);
-    assert_eq!(
-        demoted(&format!("# Because.\n{gone}\n{failing}\n")),
-        [removed]
-    );
-    assert_eq!(
-        demoted(&format!("# Because.\n{gone}\n{failing}\n{removed}\n")),
-        [""; 0]
-    );
+    assert_eq!(open(&[], true), (3, 1, 0));
+    // A better parser is what wins are for.
+    assert_eq!(open(&[], false), (3, 0, 0));
+    assert_eq!(open(&["x a :: gone", "x a :: won"], true), (2, 0, 0));
+    for unchanged in [
+        "x a :: right",
+        "x a :: wrong",
+        "x a :: left",
+        "x a :: new",
+        "z a :: x",
+    ] {
+        assert_eq!(open(&[unchanged], true), (3, 1, 1), "{unchanged}");
+    }
 }
 
 #[test]
-fn lines_that_are_no_cases_are_errors() {
+fn verdicts_are_read_as_they_are_written() {
+    let vaults = Repository::new(&["a"]).load();
+    let results = run(&vaults, |_| Some("x".into()));
+    let text: String = known::cases(&results).map(|line| line + "\n").collect();
+    let verdicts = known::verdicts(&text).unwrap();
+    assert_eq!(verdicts.len(), results.cases.len());
+    assert!(!verdicts["fake notes/a.md :: html/strict-off"]);
+    // Neither side has anything there.
+    assert!(verdicts["fake notes/a.md :: metadata/resolvedLinks"]);
+
     for text in [
-        "fake\n",
-        "notes/a.md :: html/strict-on\n",
-        "fake notes/a.md\n",
-        "# x\n",
-        "fake  :: x\n",
-        " a.md :: x\n",
+        "fake a.md :: x\n",
+        "maybe fake a.md :: x\n",
+        "pass fake\n",
+        "pass a.md :: x\n",
+        "pass fake a.md\n",
+        "pass # x\n",
+        "pass fake  :: x\n",
+        "pass  a.md :: x\n",
+        "pass fake a.md :: x\nfail fake a.md :: x\n",
     ] {
-        assert!(known::passed(text).is_err(), "{text:?}");
+        assert!(known::verdicts(text).is_err(), "{text:?}");
     }
-    assert!(known::passed("").unwrap().is_empty());
+    assert!(known::verdicts("").unwrap().is_empty());
 }
 
 #[test]
@@ -422,10 +443,6 @@ impl Candidate for Extra {
         "extra"
     }
 
-    fn crates(&self) -> &'static [&'static str] {
-        &[]
-    }
-
     fn open<'a>(&'a self, _: &'a Vault) -> Box<dyn Renderer + 'a> {
         Box::new(ExtraOpen(self))
     }
@@ -499,6 +516,8 @@ fn what_obsidian_does_not_have_fails_but_is_not_in_the_total() {
     assert_eq!(failing(&results).len(), 3);
     let text = report::print(&[results], 1);
     assert!(text.contains("made up: made up: not in Obsidian"), "{text}");
+    let line = text.lines().find(|line| line.starts_with("all failures"));
+    assert_eq!(line.unwrap().split_whitespace().last(), Some("3"));
     let line = text
         .lines()
         .find(|line| line.starts_with("metadata/made up"))

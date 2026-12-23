@@ -1,39 +1,53 @@
 #!/usr/bin/env bash
-# What CI checks about a change as a whole, from BASE to HEAD:
+# What CI checks about a change as a whole, from BASE to HEAD of the repository it is run in:
 #
 # 1. It does not touch both the parser and what judges it.
-# 2. If it touches either, every case that passed at BASE still passes, or the change
-#    itself says in demoted.txt why not. The lists of known failures cannot tell: a case
-#    that a parser change fixed stays on them until it is promoted in the next change, and
-#    a change of the judge can put a case on them or take it away altogether.
+# 2. Every case that passed at BASE still passes, and if the parser is the same, every case
+#    that failed still fails. Otherwise the change itself says why in acknowledged.txt.
+#
+# A change must not judge itself, so this script and the tool it asks are those of BASE. The
+# copy in the working tree only starts that one. Of HEAD, only `notesmith-parity cases` runs.
 #
 #     tools/obsidian-parity/check-change.sh BASE
 set -euo pipefail
 
-base=${1:?usage: check-change.sh BASE}
-root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
-cd "$root"
+revision=${1:?usage: check-change.sh BASE}
+own=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd -P)
+repo=$(cd "$(git rev-parse --show-toplevel)" && pwd -P)
+base=$(git merge-base "$revision" HEAD)
+work=$(mktemp -d)
+trap 'git -C "$repo" worktree remove --force "$work/base" 2> /dev/null || true; rm -rf "$work"' EXIT
 
-parity() {
-    cargo run --quiet --package notesmith-parity -- "$@"
+if [ "$own" = "$repo" ] || [ "$(git -C "$own" rev-parse HEAD)" != "$base" ]; then
+    git worktree add --quiet --detach "$work/base" "$base"
+    if [ ! -e "$work/base/tools/obsidian-parity/check-change.sh" ]; then
+        echo "There was no comparison before this change."
+        exit 0
+    fi
+    "$work/base/tools/obsidian-parity/check-change.sh" "$base"
+    exit
+fi
+
+# Two checkouts that share a target directory would overwrite each other's crates.
+# `--locked`, because the guard goes by Cargo.lock.
+target=${CARGO_TARGET_DIR:-$repo/target}
+before() {
+    (cd "$own" && CARGO_TARGET_DIR=$target/parity-base cargo run --quiet --locked --package notesmith-parity -- "$@")
+}
+after() {
+    (cd "$repo" && CARGO_TARGET_DIR=$target cargo run --quiet --locked --package notesmith-parity -- "$@")
 }
 
-touched=$(parity guard --base "$base") || { echo "$touched"; exit 1; }
+touched=$(before --root "$repo" guard --base "$base") || { echo "$touched"; exit 1; }
 echo "$touched"
 if ! grep --quiet --extended-regexp '^(parser|judge): ' <<< "$touched"; then
     echo "Neither the parser nor what judges it has changed."
     exit 0
 fi
-
-work=$(mktemp -d)
-trap 'git worktree remove --force "$work/base" 2> /dev/null; rm -rf "$work"' EXIT
-git worktree add --quiet --detach "$work/base" "$(git merge-base "$base" HEAD)"
-if [ ! -e "$work/base/crates/notesmith-parity/Cargo.toml" ]; then
-    echo "There was no comparison before this change."
-    exit 0
+options=()
+if ! grep --quiet '^parser: ' <<< "$touched"; then
+    options=(--same-parser)
 fi
-# Two checkouts that share a target directory would overwrite each other's crates.
-(cd "$work/base" && CARGO_TARGET_DIR=${CARGO_TARGET_DIR:-$root/target}/parity-base parity passing) > "$work/passing"
-echo "$(wc -l < "$work/passing") cases passed before this change, those with nothing in them included."
-cp "$work/base/test-fixtures/obsidian-parity/demoted.txt" "$work/demoted"
-parity check --must-pass "$work/passing" --demoted-before "$work/demoted"
+before cases > "$work/before"
+after cases > "$work/after"
+before --root "$repo" changes --base-root "$own" --before "$work/before" --after "$work/after" "${options[@]}"

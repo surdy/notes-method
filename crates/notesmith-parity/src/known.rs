@@ -2,7 +2,7 @@
 
 use crate::report::Results;
 use anyhow::{Context, bail, ensure};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 const HEADER: &str = "# Cases that may fail. Do not edit; see crates/notesmith-parity/README.md\n";
@@ -71,9 +71,31 @@ pub fn note(case: &str) -> &str {
     case.rsplit_once(" :: ").map_or("", |(note, _)| note)
 }
 
-/// Read what `passing` printed: `<candidate> <case>` on every line.
-pub fn passed(text: &str) -> anyhow::Result<BTreeSet<String>> {
-    text.lines().map(line).collect()
+/// For `<candidate> <case>` whether it passes.
+pub type Verdicts = BTreeMap<String, bool>;
+
+/// The verdicts, as `verdicts` reads them. The check of a later change calls this one's to
+/// see what there was before, and the other way round, so the format has to stay. Empty
+/// cases pass: they earn nothing, but may not turn into failures unseen either.
+pub fn cases(results: &Results) -> impl Iterator<Item = String> {
+    results.cases.iter().map(|case| {
+        let verdict = if case.passes() { "pass" } else { "fail" };
+        format!("{verdict} {} {}", results.candidate, case.id)
+    })
+}
+
+pub fn verdicts(text: &str) -> anyhow::Result<Verdicts> {
+    let mut verdicts = Verdicts::new();
+    for text in text.lines() {
+        let (passes, case) = match text.split_once(' ') {
+            Some(("pass", case)) => (true, case),
+            Some(("fail", case)) => (false, case),
+            _ => bail!("not a verdict: {text:?}"),
+        };
+        let is_new = verdicts.insert(line(case)?, passes).is_none();
+        ensure!(is_new, "there twice: {case:?}");
+    }
+    Ok(verdicts)
 }
 
 fn line(line: &str) -> anyhow::Result<String> {
@@ -83,17 +105,17 @@ fn line(line: &str) -> anyhow::Result<String> {
     Ok(line.to_string())
 }
 
-pub const DEMOTED: &str = "test-fixtures/obsidian-parity/demoted.txt";
+pub const ACKNOWLEDGED: &str = "test-fixtures/obsidian-parity/acknowledged.txt";
 
-/// The cases that a change gives up, which are the lines it adds to `DEMOTED`, from `before`
+/// The cases whose change of verdict is intended, which are the lines it adds to `ACKNOWLEDGED`, from `before`
 /// to `now`. Each paragraph starts with a comment that says why.
 pub fn acknowledged(before: &str, now: &str) -> anyhow::Result<BTreeSet<String>> {
     let added = now
         .strip_prefix(before)
-        .with_context(|| format!("{DEMOTED} is a history: only add lines at its end"))?;
+        .with_context(|| format!("{ACKNOWLEDGED} is a history: only add lines at its end"))?;
     ensure!(
         before.is_empty() || before.ends_with('\n') || added.is_empty() || added.starts_with('\n'),
-        "{DEMOTED}: the last line was changed"
+        "{ACKNOWLEDGED}: the last line was changed"
     );
     let mut cases = BTreeSet::new();
     let mut has_reason = false;
@@ -103,30 +125,51 @@ pub fn acknowledged(before: &str, now: &str) -> anyhow::Result<BTreeSet<String>>
         } else if let Some(reason) = text.strip_prefix('#') {
             has_reason |= !reason.trim().is_empty();
         } else if has_reason {
-            cases.insert(line(text).context(DEMOTED)?);
+            cases.insert(line(text).context(ACKNOWLEDGED)?);
         } else {
-            bail!("{DEMOTED}: no comment above says why: {text}");
+            bail!("{ACKNOWLEDGED}: no comment above says why: {text}");
         }
     }
     Ok(cases)
 }
 
-/// What passed before, and now fails or is gone, without being acknowledged.
-pub fn demoted(
-    all: &[Results],
-    passed: &BTreeSet<String>,
-    acknowledged: &BTreeSet<String>,
-) -> Vec<String> {
-    let passing: BTreeSet<String> = all.iter().flat_map(passing).collect();
-    let lost = passed.difference(&passing);
-    lost.filter(|line| !acknowledged.contains(*line))
-        .cloned()
-        .collect()
+/// Cases with another verdict than before.
+#[derive(Debug, Default)]
+pub struct Changes {
+    /// Passed, and now fail or are gone.
+    pub lost: BTreeSet<String>,
+    /// Failed, and now pass.
+    pub won: BTreeSet<String>,
 }
 
-/// The cases that pass, as `passed` reads them. Empty ones are among them: they earn nothing,
-/// but may not turn into failures unseen either.
-pub fn passing(results: &Results) -> impl Iterator<Item = String> {
-    let cases = results.cases.iter().filter(|case| case.passes());
-    cases.map(|case| format!("{} {}", results.candidate, case.id))
+pub fn changes(before: &Verdicts, after: &Verdicts) -> Changes {
+    let mut changes = Changes::default();
+    for (case, passed) in before {
+        match (passed, after.get(case)) {
+            (true, None | Some(false)) => changes.lost.insert(case.clone()),
+            (false, Some(true)) => changes.won.insert(case.clone()),
+            _ => false,
+        };
+    }
+    changes
+}
+
+impl Changes {
+    /// What the change has to acknowledge and does not. With the same parser as before, a
+    /// case can only be won because it is judged differently.
+    pub fn unexplained(&self, acknowledged: &BTreeSet<String>, same_parser: bool) -> Changes {
+        Changes {
+            lost: &self.lost - acknowledged,
+            won: if same_parser {
+                &self.won - acknowledged
+            } else {
+                BTreeSet::new()
+            },
+        }
+    }
+
+    /// Acknowledged, but nothing happened to them.
+    pub fn pointless(&self, acknowledged: &BTreeSet<String>) -> BTreeSet<String> {
+        &(acknowledged - &self.lost) - &self.won
+    }
 }
