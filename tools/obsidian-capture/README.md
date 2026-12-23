@@ -164,8 +164,13 @@ ignored in it.
 - `pdf-canvas-height`: the height of the part of a PDF page that the viewer draws sharply,
   which are the two numbers after `height` in
   `<canvas aria-hidden="true" width="[0-9]+" height="[0-9]+" style="width: [0-9.]+%;
-  height: [0-9.]+%; top: [0-9.]+%; left: [0-9.]+%;">`. For an embed such as
-  `![[file.pdf#page=2]]` it differs by the 12 px of a scroll bar, if that comes late.
+  height: [0-9.]+%; top: [0-9.]+%; left: [0-9.]+%;">`. It can differ by the 12 px of a
+  scroll bar, if that comes late. The rule is listed for nearly every HTML capture with a
+  PDF, because the viewer nearly always draws such a part there.
+- `pdf-page-attribute-order`: whether `style="…"` comes before or after
+  `data-loaded="true"` at the end of the tag `<div class="page" data-page-number="[0-9]+"
+  role="region" data-l10n-id="pdfjs-page-landmark" data-l10n-args="…"`. Both must be
+  there, and their values are compared. The viewer sets them in either order.
 
 Different numbers in one page stay different: each is replaced by its rank. The two
 launches use different random seeds, so output that depends on random numbers in any
@@ -236,12 +241,18 @@ What matters for the output:
   unfinished and the HTML has not changed for 0.3 s, or 1 s if it contains a PDF. A
   change that comes later than that without any mark is missed.
 - **Embedded PDFs are complete.** Obsidian shows an empty viewer, "of 0", both while it
-  loads a PDF and when it cannot open it. So the plugin first opens every PDF that the note
-  embeds itself, also those in embedded notes, with the pdf.js that Obsidian offers to
-  plugins. Then it waits until each viewer shows the right number of pages and has finished
-  the pages it has begun with. It draws only those near the visible part. A file that is no
+  loads a PDF and when it cannot open it. So the plugin opens the file of every PDF viewer
+  on the page itself, also in embedded notes, with the pdf.js that Obsidian offers to
+  plugins. `opened_pdfs` in `capture.json` lists them for each capture that has any. The
+  plugin waits until each viewer shows the right number of pages and has finished the
+  pages it has begun with. It draws only those near the visible part. A file that is no
   PDF gives the empty viewer, and one with a password the question for it. A note that
-  embeds a PDF without pages is rejected, because Obsidian fails on it.
+  embeds a PDF without pages is rejected, because Obsidian fails on it. So is one with a
+  viewer whose file cannot be found.
+- **A PDF toolbar can say for good that a page is loading.** In Reading view the class
+  `mod-page-loading` can stay if a PDF has several pages and they are about as high as the
+  viewer or higher, which A4 pages are. That is how Obsidian leaves it, also in a pane of
+  ordinary height, so it is captured like that.
 - **Strict line breaks are really on or off.** `MarkdownRenderer` ignores the setting
   until Obsidian has made its first Markdown view, so the plugin makes one without a
   note. Before and after each capture it renders a two-line text in the same process, and

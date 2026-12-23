@@ -54,15 +54,15 @@ trailer<</Size 4/Root 1 0 R>>
 """
 
 
-def pdf(pages, extra=b""):
+def pdf(pages, extra=b"", size=(200, 200)):
     """A PDF with a line of text on each page. `extra` goes into the trailer."""
     objects = [b"<</Type/Catalog/Pages 2 0 R>>",
                b"<</Type/Pages/Count %d/Kids[%s]>>" % (pages, b" ".join(b"%d 0 R" % (4 + 2 * i) for i in range(pages))),
                b"<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>"]
     for i in range(pages):
         text = b"BT /F1 24 Tf 20 100 Td (Page %d) Tj ET" % (i + 1)
-        objects += [b"<</Type/Page/Parent 2 0 R/MediaBox[0 0 200 200]/Resources<</Font<</F1 3 0 R>>>>"
-                    b"/Contents %d 0 R>>" % (5 + 2 * i),
+        objects += [b"<</Type/Page/Parent 2 0 R/MediaBox[0 0 %d %d]/Resources<</Font<</F1 3 0 R>>>>"
+                    b"/Contents %d 0 R>>" % (*size, 5 + 2 * i),
                     b"<</Length %d>>stream\n%s\nendstream" % (len(text), text)]
     data, offsets = b"%PDF-1.4\n", []
     for number, content in enumerate(objects, 1):
@@ -324,35 +324,46 @@ class EndToEndTest(unittest.TestCase):
         vault = self.tmp / "pdfs"
         vault.mkdir()
         locked = b"/ID[<00><00>]/Encrypt<</Filter/Standard/V 1/R 2/P -4/O<%s>/U<%s>>>" % (b"11" * 32, b"22" * 32)
-        for name, data in {"one": pdf(1), "many": pdf(12), "locked": pdf(1, locked), "none": pdf(0),
-                           "cut": pdf(3)[:300], "text": b"text", "empty": b""}.items():
+        for name, data in {"one": pdf(1), "many": pdf(12), "tall": pdf(2, size=(600, 3000)),
+                           "locked": pdf(1, locked), "none": pdf(0), "cut": pdf(3)[:300],
+                           "text": b"text", "empty": b""}.items():
             (vault / f"{name}.pdf").write_bytes(data)
         # How many pages the viewer says there are, for each PDF in the note.
-        notes = {"slow-pdfs": ("![[one.pdf]]\n\n![[many.pdf#page=2]]\n\n![[one.pdf]]\n\n![[inner]]\n", [1, 12, 1, 12]),
+        notes = {"slow-file": ("![[one.pdf]]\n\n![[many.pdf#page=2]]\n\n![[one.pdf]]\n\n![[inner]]\n", [1, 12, 1, 12]),
+                 "slow-pages": ("![[one.pdf]]\n", [1]),
+                 "slow-text": ("![[one.pdf]]\n", [1]),
+                 # The index does not list the first one. The viewer of the second says for
+                 # good that a page is loading.
+                 "special": ('<span class="internal-embed" src="one.pdf"></span>\n\n![[tall.pdf]]\n', [1, 2]),
                  "inner": ("![](many.pdf)\n", [12]),
                  "broken": ("![[cut.pdf]]\n\n![[text.pdf]]\n\n![[empty.pdf]]\n\n![[locked.pdf]]\n", [0] * 4)}
         for name, (text, _) in notes.items():
             (vault / f"{name}.md").write_text(text)
         (vault / "none.md").write_text("![[none.pdf]]\n")
+        (vault / "gone.md").write_text('<span class="internal-embed pdf-embed is-loaded" src="gone.pdf"></span>\n')
         code, stderr = self.capture_with_test_plugin("pdfs-out", vault, "--reading-view=9")
         self.assertEqual(code, capture.EXIT_REJECTED, stderr)
         self.assertEqual({(r["path"], r["reason"]) for r in self.record("pdfs-out")["rejected"]},
-                         {("none.md", "Error: none.pdf has no pages")})
+                         {("none.md", "Error: none.pdf has no pages"),
+                          ("gone.md", "Error: cannot tell which file gone.pdf is, which the note embeds")})
+        captures = {d["path"]: d["captures"] for d in self.record("pdfs-out")["documents"]}
+        for kind in ("html/strict-off", "reading-view"):
+            self.assertEqual(captures["slow-file.md"][kind]["opened_pdfs"], ["many.pdf", "one.pdf"])
         for name, (_, counts) in notes.items():
             for kind in ("html/strict-off", "html/strict-on", "reading-view"):
                 with self.subTest(name, kind=kind):
                     page = (self.tmp / f"pdfs-out/{kind}/{name}.html").read_text()
                     _, *embeds = re.split('(?=<span class="internal-embed pdf-embed)', page)
-                    self.assertEqual([int(re.search('class="pdf-page-input"[^>]* max="([0-9]+)"', embed)[1])
+                    self.assertEqual([int(re.search('class="pdf-page-input[^"]*"[^>]* max="([0-9]+)"', embed)[1])
                                       for embed in embeds], counts)
                     for embed, count in zip(embeds, counts):
-                        self.assertNotRegex(embed, 'class="[^"]*[lL]oading')
+                        self.assertNotRegex(embed, 'class="page [^"]*[lL]oading')
                         self.assertEqual(embed.count('data-loaded="true"'), embed.count("endOfContent"))
                         self.assertEqual("endOfContent" in embed, count > 0)
                     self.assertEqual(page.count('type="password"'), name == "broken")
 
     def test_waits_for_late_changes(self):
-        cases = ("quiet", "marked", "image", "video", "search", "cards", "embed", "pdf", "steps")
+        cases = ("quiet", "marked", "image", "video", "search", "cards", "embed", "pdf", "page", "steps")
         code, stderr = self.misbehave("waits", cases)
         self.assertEqual(code, 0, stderr)
         for case in cases:

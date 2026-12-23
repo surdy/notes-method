@@ -72,6 +72,10 @@ MEASURED_HEIGHT = re.compile(rb'(<div class="markdown-preview-sizer markdown-pre
 # is there yet when it measures that part, and hides 12 px of it, is a matter of timing.
 PDF_CANVAS_HEIGHT = re.compile(rb'(<canvas aria-hidden="true" width="[0-9]+" height=")[0-9]+'
                                rb'(" style="width: [0-9.]+%; height: )[0-9.]+(%; top: [0-9.]+%; left: [0-9.]+%;">)')
+# The viewer sets these two attributes of a page in either order.
+PDF_PAGE_ATTRIBUTES = re.compile(
+    rb'(<div class="page" data-page-number="[0-9]+" role="region" data-l10n-id="pdfjs-page-landmark" '
+    rb'data-l10n-args="[^"]*")(?: data-loaded="true"( style="[^"]*")|( style="[^"]*") data-loaded="true")>')
 EXIT_FAILED = 1
 EXIT_REJECTED = 3
 
@@ -481,6 +485,7 @@ def comparable(result):
             changed = changed.replace(use % value, use % (b"RANDOM%d" % number))
         ignore(rule, changed)
     ignore("pdf-canvas-height", PDF_CANVAS_HEIGHT.sub(rb"\1MEASURED\2MEASURED\3", page))
+    ignore("pdf-page-attribute-order", PDF_PAGE_ATTRIBUTES.sub(rb"\1\2\3 LOADED>", page))
     if result["capture"] == "reading-view":
         ignore("reading-view-height", MEASURED_HEIGHT.sub(rb"\1MEASURED", page))
     return page, ignored
@@ -577,6 +582,8 @@ def describe(result):
     record = {"empty": result["empty"], "ignored": ignored}
     if "vault-id" in ignored:
         record["vault_id"] = result["vault_id"]
+    if result["opened_pdfs"]:
+        record["opened_pdfs"] = result["opened_pdfs"]
     if result["mermaid"]:
         record["mermaid"] = result["mermaid"]
     return record
