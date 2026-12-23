@@ -47,6 +47,8 @@ NETWORK = "none"
 # The driver enforces --timeout itself and explains what it was waiting for. The
 # host only steps in when the container does not stop by itself.
 GRACE_SECONDS = 15
+# For one launch of Obsidian. More than the plugin allows for a document that never settles.
+LAUNCH_SECONDS = 60
 RUN_PREFIX = "run-"
 # Only names this tool makes itself: the cache may be pointed at a shared folder.
 RUN_NAME = re.compile(RUN_PREFIX + r"([0-9a-f]{32}|unpack-[a-z0-9_]{8})")
@@ -55,9 +57,9 @@ FIXED_MTIME = 946684800
 # Where Obsidian declares an id with a random part, and how the page then refers to it.
 RANDOM_IDS = (
     # All footnotes of one render end with the same random number.
-    (re.compile(rb'data-footnote-id="fn(?:ref)?-[^"]*-([0-9a-f]{16})"'), b'-%s"'),
+    ("footnote-ids", re.compile(rb'data-footnote-id="fn(?:ref)?-[^"]*-([0-9a-f]{16})"'), b'-%s"'),
     # Gradients in sankey diagrams.
-    (re.compile(rb' id="pele-([0-9a-z]+)-[0-9]+-sankey-'), b"pele-%s-"),
+    ("sankey-ids", re.compile(rb' id="pele-([0-9a-z]+)-[0-9]+-sankey-'), b"pele-%s-"),
 )
 # Reading view notes the height it has measured so far, to size its scroll bar. With
 # embeds that depends on which one loaded first.
@@ -139,7 +141,7 @@ def file_sha256(path):
         return hashlib.file_digest(handle, "sha256").hexdigest()
 
 
-def tree_sha256(root):
+def tree_sha256(root, folders=True):
     """Hash of every path below root with its kind, contents, executable bit or link target."""
     entries = []
     for path in root.rglob("*"):
@@ -147,6 +149,8 @@ def tree_sha256(root):
         if stat.S_ISLNK(mode):
             entry = ["link", os.readlink(path)]
         elif stat.S_ISDIR(mode):
+            if not folders:
+                continue
             entry = ["directory"]
         elif stat.S_ISREG(mode):
             entry = ["executable" if mode & 0o111 else "file", file_sha256(path)]
@@ -224,11 +228,29 @@ def check_documents(vault, documents):
         path = pathlib.PurePosixPath(document)
         if (path.is_absolute() or path.suffix != ".md" or any(part.startswith(".") for part in path.parts)
                 or not (vault / path).is_file()):
-            raise CaptureError(f"{document}: not a Markdown file inside {vault}")
+            raise CaptureError(f"{document}: not a Markdown file inside the vault")
+
+
+def check_output_names(documents):
+    """Refuse a note such as a.md next to a folder a.html that holds notes."""
+    folders = {parent for document in documents for parent in pathlib.PurePosixPath(document).parents}
+    for document in documents:
+        for suffix in (".html", ".json"):
+            output = pathlib.PurePosixPath(document).with_suffix(suffix)
+            if output in folders:
+                raise CaptureError(f"{document}: the capture needs a file and a folder named {output}, rename one")
 
 
 def without_hidden(_, names):
     return [name for name in names if name.startswith(".")]
+
+
+def is_utf8(name):
+    try:
+        name.encode()
+    except UnicodeEncodeError:
+        return False
+    return True
 
 
 def check_vault(vault):
@@ -240,6 +262,8 @@ def check_vault(vault):
             folders.remove(name)
         for name in folders + [name for name in files if not name.startswith(".")]:
             path = pathlib.Path(folder) / name
+            if not is_utf8(name):
+                raise CaptureError(f"{os.fsencode(path.relative_to(vault))}: the name is not UTF-8")
             mode = path.lstat().st_mode
             if stat.S_ISLNK(mode):
                 raise CaptureError(f"{path.relative_to(vault)}: symbolic links are not supported, copy the target instead")
@@ -375,8 +399,9 @@ def one_per_document(results, documents):
 
 
 def check_setting(result):
+    """The plugin looks at the effect of the setting before and after each capture."""
     strict = result["settings"]["strictLineBreaks"]
-    if result["strict_line_breaks"] is not strict:
+    if result["strict_line_breaks"] != [strict, strict]:
         raise CaptureError(f"{result['output']}: Obsidian did not apply strictLineBreaks={json.dumps(strict)}")
 
 
@@ -390,18 +415,28 @@ def check_page(result, allow_empty):
 
 
 def comparable(result):
-    """The page without what always differs between launches: the id that this launch
-    gave the vault, and the random ids that the page declares."""
-    page = result["file"].read_bytes()
+    """The page without what always differs between launches, and the names of the rules
+    that applied: the id that this launch gave the vault, and the random ids that the
+    page declares."""
+    page, ignored = result["file"].read_bytes(), []
     if result["capture"] == "metadata":
-        return page
-    page = page.replace(f"app://{result['vault_id']}/".encode(), b"app://VAULT/")
-    for declaration, use in RANDOM_IDS:
+        return page, ignored
+
+    def ignore(rule, changed):
+        nonlocal page
+        if changed != page:
+            page = changed
+            ignored.append(rule)
+
+    ignore("vault-id", page.replace(f"app://{result['vault_id']}/".encode(), b"app://VAULT/"))
+    for rule, declaration, use in RANDOM_IDS:
+        changed = page
         for number, value in enumerate(dict.fromkeys(declaration.findall(page))):
-            page = page.replace(use % value, use % (b"RANDOM%d" % number))
+            changed = changed.replace(use % value, use % (b"RANDOM%d" % number))
+        ignore(rule, changed)
     if result["capture"] == "reading-view":
-        page = MEASURED_HEIGHT.sub(rb"\1MEASURED", page)
-    return page
+        ignore("reading-view-height", MEASURED_HEIGHT.sub(rb"\1MEASURED", page))
+    return page, ignored
 
 
 def reason_to_reject(pair):
@@ -409,7 +444,8 @@ def reason_to_reject(pair):
     for result in pair:
         if "error" in result:
             return result["error"]
-    first, second = map(comparable, pair)
+    # The rules leave their mark, so equal pages also had the same ones applied.
+    first, second = (comparable(result)[0] for result in pair)
     if first == second:
         return None
     at = next((i for i, (a, b) in enumerate(zip(first, second)) if a != b), min(len(first), len(second)))
@@ -467,8 +503,9 @@ def files_to_publish(accepted, rejected):
 def describe(result):
     if result["capture"] == "metadata":
         return {}
-    record = {"empty": result["empty"]}
-    if f"app://{result['vault_id']}/".encode() in result["file"].read_bytes():
+    ignored = comparable(result)[1]
+    record = {"empty": result["empty"], "ignored": ignored}
+    if "vault-id" in ignored:
         record["vault_id"] = result["vault_id"]
     return record
 
@@ -482,25 +519,26 @@ def capture(args, pins):
     if out.exists() and (not out.is_dir() or any(out.iterdir())):
         raise CaptureError(f"{out} exists and is not empty")
     check_vault(vault)
-    documents = list(dict.fromkeys(args.documents)) or (
-        default_documents() if fixtures else discover_documents(vault))
-    check_documents(vault, documents)
-
     cache = cache_dir()
-    with setup_lock(cache):
-        app = ensure_obsidian(cache, pins)
-        image = ensure_image()
-
     with run_directory(cache) as work:
-        # The source may be edited while this runs, so all workers and the hash use one copy.
+        # The source may be edited while this runs, so everything from here on uses one copy.
         corpus = work / "corpus"
         shutil.copytree(vault, corpus, ignore=without_hidden, symlinks=True)
+        notes = discover_documents(corpus)
+        check_output_names(notes)
+        named = [pathlib.PurePosixPath(document).as_posix() for document in args.documents]
+        documents = list(dict.fromkeys(named)) or (default_documents() if fixtures else notes)
+        check_documents(corpus, documents)
+        with setup_lock(cache):
+            app = ensure_obsidian(cache, pins)
+            image = ensure_image()
+
         turns = plan(documents, args.reading_view)
         turns_by_worker = [turns[i::args.jobs] for i in range(min(args.jobs, len(turns)))]
-        timeout = args.timeout or default_timeout(len(turns_by_worker[0]), len(discover_documents(corpus)))
+        timeout = args.timeout or default_timeout(len(turns_by_worker[0]))
         workers = [work / f"worker-{i}" for i in range(len(turns_by_worker))]
         for worker, share in zip(workers, turns_by_worker):
-            prepare_worker(worker, corpus, {"turns": share, "timeout": timeout,
+            prepare_worker(worker, corpus, {"turns": share, "timeout": timeout, "launch_seconds": LAUNCH_SECONDS,
                                             "render_width": RENDER_WIDTH, "viewport": VIEWPORT})
         started = time.monotonic()
         run_containers(image, app, work, workers, timeout)
@@ -515,7 +553,7 @@ def capture(args, pins):
         publish(files_to_publish(accepted, rejected), out, {
             "obsidian": {**runtime["obsidian"], "unpacked_sha256": pins["unpacked"]["sha256"]},
             "tool_sha256": tool_hashes(),
-            "corpus_sha256": tree_sha256(corpus),
+            "corpus_sha256": tree_sha256(corpus, folders=False),  # git does not carry empty folders
             "environment": {
                 **runtime["environment"],
                 "random": "seeded per document",
@@ -537,9 +575,9 @@ def capture(args, pins):
     return rejected
 
 
-def default_timeout(launches, notes):
-    """Generous: a launch takes about 1.5 s, and 1 ms more for every note Obsidian has to index."""
-    return 60 + launches * (10 + notes // 200)
+def default_timeout(launches):
+    """Enough for every launch to use up its own limit, so that bad documents cannot end the run."""
+    return 60 + launches * LAUNCH_SECONDS
 
 
 def explain(rejected):

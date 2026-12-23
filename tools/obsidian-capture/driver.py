@@ -25,8 +25,6 @@ OUT = pathlib.Path("/out")
 VAULT_CONFIG = pathlib.Path("/vault/.obsidian")
 # Untouched copy of what capture.py prepared; Obsidian rewrites its settings files.
 CONFIG = pathlib.Path("/tmp/vault-config")
-# More than the plugin's own limit for a document that never settles.
-DOCUMENT_SECONDS = 60
 LOG = pathlib.Path("/tmp/obsidian-stdio.log")
 
 CLICK_TRUST = """(() => {
@@ -147,7 +145,7 @@ def capture(turn, job, deadline):
     path.unlink(missing_ok=True)
     begun.unlink(missing_ok=True)
     what = turn["output"]
-    run_deadline, deadline = deadline, min(deadline, time.monotonic() + DOCUMENT_SECONDS)
+    run_deadline, deadline = deadline, min(deadline, time.monotonic() + job["launch_seconds"])
 
     obsidian = Obsidian()
     try:

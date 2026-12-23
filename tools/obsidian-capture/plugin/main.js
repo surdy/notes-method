@@ -11,6 +11,8 @@ const QUIET_MS = 300;
 // PDFs are laid out again about 0.2 s after they look finished.
 const QUIET_PDF_MS = 1000;
 const SETTLE_TIMEOUT_MS = 20000;
+// Long notes take their time. The driver ends a launch after 60 s.
+const SETTLE_READING_VIEW_TIMEOUT_MS = 40000;
 const INDEX_TIMEOUT_MS = 45000;
 const INDEX_QUIET_MS = 1000;
 
@@ -32,6 +34,8 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 function save(name, text) {
   const target = path.join("/out", name);
+  // Written as UTF-8, it would silently become U+FFFD.
+  if (!text.isWellFormed()) throw new Error("the output contains half of a surrogate pair");
   fs.mkdirSync(path.dirname(target), { recursive: true });
   fs.writeFileSync(target, text);
 }
@@ -65,8 +69,9 @@ module.exports = class CapturePlugin extends obsidian.Plugin {
     // made, which in normal use is long before any plugin renders something. Make one
     // that shows no note.
     await this.app.workspace.getLeaf(false).setViewState({ type: "markdown", state: { mode: "preview" } });
+    const before = await this.strictLineBreaks();
     const outcome = turn.capture === "metadata" ? await this.metadata(turn) : await this.page(turn);
-    if (!outcome.error) outcome.strict_line_breaks = await this.strictLineBreaks();
+    if (!outcome.error) outcome.strict_line_breaks = [before, await this.strictLineBreaks()];
     return {
       outcome,
       common: {
@@ -128,7 +133,7 @@ module.exports = class CapturePlugin extends obsidian.Plugin {
     return { errors };
   }
 
-  // Whether this Obsidian really has the setting. Runs last, so it cannot affect the document.
+  // Whether this Obsidian really has the setting.
   async strictLineBreaks() {
     const control = createDiv();
     const component = new obsidian.Component();
@@ -183,7 +188,7 @@ module.exports = class CapturePlugin extends obsidian.Plugin {
     const pane = view.previewMode.containerEl;
     pane.style.height = `${READING_VIEW_HEIGHT}px`;
     view.onResize();
-    const html = await settled(pane, () => !pane.querySelector(READING_VIEW_END));
+    const html = await settled(pane, SETTLE_READING_VIEW_TIMEOUT_MS, () => !pane.querySelector(READING_VIEW_END));
     const scroller = pane.querySelector(":scope > .markdown-preview-view");
     if (scroller.scrollHeight > scroller.clientHeight) {
       throw new Error(`the note is too long to show at once: ${scroller.scrollHeight} px`);
@@ -204,8 +209,8 @@ module.exports = class CapturePlugin extends obsidian.Plugin {
 };
 
 // Resolves with the HTML once it has stopped changing with nothing pending.
-async function settled(container, unfinished = () => null) {
-  const deadline = performance.now() + SETTLE_TIMEOUT_MS;
+async function settled(container, timeout = SETTLE_TIMEOUT_MS, unfinished = () => null) {
+  const deadline = performance.now() + timeout;
   let html = null;
   let since = 0;
   let pending = null;
@@ -225,12 +230,13 @@ async function settled(container, unfinished = () => null) {
     await sleep(POLL_MS);
   }
   const reason = pending ? `waiting for ${pending.outerHTML ? pending.outerHTML.slice(0, 200) : "the end"}` : "still changing";
-  throw new Error(`not settled after ${SETTLE_TIMEOUT_MS} ms, ${reason}`);
+  throw new Error(`not settled after ${timeout} ms, ${reason}`);
 }
 
-// Obsidian puts random ids in its output (see RANDOM_IDS in capture.py). Rather than edit the HTML afterwards, give every document the same
-// random sequence. The second capture of a document gets a different one, which shows
-// whether anything else depends on it.
+// Obsidian puts random ids in its output (see RANDOM_IDS in capture.py). Rather than
+// edit the HTML afterwards, give every document the same random sequence. The second
+// capture of a document gets a different one, which shows whether anything else depends
+// on it.
 function seedRandom(seed) {
   let state = seed;
   const next = () => {
@@ -248,7 +254,8 @@ function seedRandom(seed) {
   };
 }
 
-// JSON with sorted keys. JSON.stringify would turn Infinity and NaN, which YAML can
+// JSON with the keys in Obsidian's order, which for frontmatter is the order of the
+// properties. JSON.stringify would turn Infinity and NaN, which YAML can
 // express, into null and drop the sign of -0. Nothing may change without a trace.
 function serialize(value, indent = "\n") {
   if (value === null || typeof value === "string" || typeof value === "boolean") return JSON.stringify(value);
@@ -263,7 +270,7 @@ function serialize(value, indent = "\n") {
   const deeper = indent + " ";
   const items = isArray
     ? Array.from(value, (item) => serialize(item, deeper))
-    : Object.keys(value).sort().map((key) => `${JSON.stringify(key)}: ${serialize(value[key], deeper)}`);
+    : Object.keys(value).map((key) => `${JSON.stringify(key)}: ${serialize(value[key], deeper)}`);
   const [open, close] = isArray ? "[]" : "{}";
   // One line for whatever holds only plain values, such as a position.
   if (!Object.values(value).some((item) => item && typeof item === "object")) return open + items.join(", ") + close;

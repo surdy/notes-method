@@ -14,13 +14,15 @@ still there for links and embeds. Without `--vault` it captures the 20 formattin
 fixtures in `test-fixtures/obsidian-export-vault`.
 
 `FOLDER` is copied without its hidden files; the original is never opened. Symbolic
-links are refused. `DIR` must be new or empty.
+links and file names that are not UTF-8 are refused. So is a note `a.md` next to a folder
+`a.html` or `a.json` that holds notes, because their output would collide. `DIR` must be
+new or empty.
 
 | Option | |
 |---|---|
 | `--jobs N` | Obsidians to run at a time. Default: half the CPUs, at most 8. Does not change the output |
 | `--reading-view N` | documents to capture from Reading view as well. Default: 200 |
-| `--timeout SECONDS` | limit for the capture itself, without the first-time setup. The default is ample |
+| `--timeout SECONDS` | limit for the capture itself, without the first-time setup. By default every launch may use up its own 60 s, so bad documents cannot end the run |
 
 ## Output
 
@@ -32,7 +34,8 @@ links are refused. `DIR` must be new or empty.
 - `rejected/1/...`, `rejected/2/...`: both versions of every capture that was rejected
 - `capture.json`: the versions Obsidian reported, the hashes of Obsidian, of this tool
   and of the folder, the settings, everything about the environment that shapes the
-  output, the documents, and what was rejected and why
+  output, the documents, and what was rejected and why. The hash of the folder covers
+  its visible files, not empty folders, which git does not carry
 
 `<path>` is the document's path without `.md`. Only `documents` in `capture.json` says
 what was captured; do not go by the files.
@@ -47,9 +50,11 @@ a failure.
 ### Metadata
 
 Each file holds `cache`, `resolvedLinks` and `unresolvedLinks` for one document, with
-the values the public `metadataCache` API gives. Keys are sorted, so the order of
-frontmatter properties is lost. Mind that:
+the values the public `metadataCache` API gives. Mind that:
 
+- keys are in Obsidian's order, which for `frontmatter` is the order in the note. Read the
+  files with a JSON parser that keeps the order. Only names that are whole numbers, such
+  as `2024`, always come first: JavaScript puts them there
 - offsets and columns count UTF-16 code units
 - `Infinity` and `NaN`, which YAML can hold and JSON cannot, are saved as
   `{"$number": "Infinity"}`, `{"$number": "-Infinity"}` and `{"$number": "NaN"}`
@@ -65,19 +70,24 @@ costs only that capture. Whatever goes wrong before Obsidian has begun on the do
 is not the document's fault and fails the run.
 
 The comparison ignores only what differs between launches for every document. The saved
-files keep all of it:
+files keep all of it. `ignored` in `capture.json` names the rules that applied to a
+capture, whether or not the two really differed there:
 
-- The vault's id. Obsidian makes up a new one at each start, and image and attachment
-  URLs contain it: `app://<id>/vault/...`. `capture.json` has it as `vault_id` for each
-  capture that contains it.
-- Random ids, of footnotes and of sankey diagrams. The two launches use different random
-  seeds, so output that depends on random numbers in any other way is rejected.
-- In Reading view, the `min-height` of `markdown-preview-sizer`. It is the height
-  measured so far, which depends on the embed that loaded first.
+- `vault-id`: the vault's id. Obsidian makes up a new one at each start, and image and
+  attachment URLs contain it: `app://<id>/vault/...`. `capture.json` has it
+  as `vault_id` for each capture that contains it.
+- `footnote-ids`, `sankey-ids`: the random part of these ids. The two launches use
+  different random seeds, so output that depends on random numbers in any other
+  way is rejected.
+- `reading-view-height`: in Reading view, the `min-height` of `markdown-preview-sizer`.
+  It is the height measured so far, which depends on the embed that loaded first.
 
 Two captures cannot reveal what is the same in both. That includes output that depends
 on the date, the fonts, the window size or the missing network, and output that both
 times was taken too early.
+
+A document whose HTML contains half of a surrogate pair is rejected as well, because a
+UTF-8 file cannot hold it.
 
 ## Setup
 
@@ -138,8 +148,8 @@ What matters for the output:
   change that comes later than that without any mark is missed.
 - **Strict line breaks are really on or off.** `MarkdownRenderer` ignores the setting
   until Obsidian has made its first Markdown view, so the plugin makes one without a
-  note. After each capture it renders a two-line text in the same process, and the run
-  fails if that does not show the setting.
+  note. Before and after each capture it renders a two-line text in the same process, and
+  the run fails if either does not show the setting.
 - **Indexing has finished** before anything is rendered or saved. The `resolved` event
   does not tell: it fires after every single note. The plugin waits until every note
   has a cache entry and both link maps, and for metadata until there has also been no
@@ -156,7 +166,9 @@ so it stays mostly the same as a folder grows.
 Obsidian draws only the sections near the visible part of a note. The plugin makes the
 view 10,000,000 px high, so all of them are drawn. This makes the `padding-bottom` of
 `markdown-preview-sizer`, half the height of the view, meaningless. A note that still
-does not fit is rejected.
+does not fit is rejected. So is one that takes more than 40 s to draw: 4,000 headings
+with a line of text each were fine, 6,000 were not. The other captures of such a note
+are kept.
 
 Reading view only adds. In 91 documents (the notes in `test-fixtures` and
 `golden-vault`), leaving out the following gives the HTML of `html/strict-off` again,
