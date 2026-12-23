@@ -6,6 +6,8 @@
 #     run.sh trial COMMAND...   the same with the changed copies of trials/
 #     run.sh more-trial COMMAND...   the same with those of trials/more/ on top
 #
+#     run.sh look-ahead    the emphasis rules in linear time
+#
 # `held-back` scores the cases outside the repository, and prints only totals. Its container has
 # no network, and can write nowhere.
 set -euo pipefail
@@ -27,6 +29,10 @@ in_container() {
 }
 
 mkdir -p "$here/target/reference"
+if [ "${1:-}" = look-ahead ]; then
+    in_container "$rust" sh -c 'rustc -O --edition 2024 -o target/look-ahead look-ahead/poc.rs && target/look-ahead'
+    exit
+fi
 if [ ! -s "$here/target/reference/trees.json" ]; then
     cp "$here"/reference/* "$here/target/reference/"
     in_container "$node" sh -c 'cd target/reference && npm ci --silent --ignore-scripts && node dump.mjs /repo/test-fixtures/obsidian-parity/corpus trees.json'
@@ -71,7 +77,7 @@ if [ "${1:-}" = held-back ]; then
 elif [ $# -gt 0 ]; then
     in_container "$rust" "$target/release/parser-bakeoff" "$@"
 else
-    for command in score causes positions adapters speed; do
+    for command in score causes positions adapters speed nesting random; do
         echo "##### $command"
         in_container "$rust" "$target/release/parser-bakeoff" "$command"
     done

@@ -44,6 +44,14 @@ const PATTERNS: [(&str, &str, &str, &str); 22] = [
     ("quote and list markers", "", "> - ", "\n"),
 ];
 
+/// The same with what closes it repeated as often: what opens, and what closes.
+const CLOSED: [(&str, &str, &str); 4] = [
+    ("closed emphasis", "*a* ", ""),
+    ("closed links", "[a](b) ", ""),
+    ("nested emphasis, closed", "*a **b ", "c** d* "),
+    ("nested links, closed", "[a ", "](b) "),
+];
+
 pub fn print(vaults: &[Vault]) {
     let candidates: Vec<Candidate> = adapters::all()
         .into_iter()
@@ -76,7 +84,28 @@ pub fn print(vaults: &[Vault]) {
     for (name, before, piece, after) in PATTERNS {
         print!("{name:<34}");
         for candidate in &candidates {
-            print!("  {:>16}", growth(candidate, before, piece, after));
+            let text = |length: usize| match after {
+                // Each run of backticks is one longer than the one before.
+                "backticks" => {
+                    let runs = (length as f64 * 2.0).sqrt() as usize;
+                    (1..runs)
+                        .map(|length| "e".to_string() + &"`".repeat(length))
+                        .collect()
+                }
+                _ => format!("{before}{}{after}", piece.repeat(length / piece.len())),
+            };
+            print!("  {:>16}", growth(candidate, text));
+        }
+        println!();
+    }
+    for (name, open, close) in CLOSED {
+        print!("{name:<34}");
+        for candidate in &candidates {
+            let text = |length: usize| {
+                let count = length / (open.len() + close.len());
+                format!("{}{}", open.repeat(count), close.repeat(count))
+            };
+            print!("  {:>16}", growth(candidate, text));
         }
         println!();
     }
@@ -115,22 +144,11 @@ fn row(name: &str, candidates: &[Candidate], texts: &[&str]) {
     println!();
 }
 
-fn growth(candidate: &Candidate, before: &str, piece: &str, after: &str) -> String {
+fn growth(candidate: &Candidate, text: impl Fn(usize) -> String) -> String {
     let mut last = None;
     let mut growth = 0.0;
     for power in 10..18 {
-        let text = if after == "backticks" {
-            // Each run of backticks is one longer than the one before.
-            let runs = ((1 << power) as f64 * 2.0).sqrt() as usize;
-            (1..runs)
-                .map(|length| "e".to_string() + &"`".repeat(length))
-                .collect()
-        } else {
-            format!(
-                "{before}{}{after}",
-                piece.repeat((1 << power) / piece.len())
-            )
-        };
+        let text = text(1 << power);
         let Some(time) = (0..3).map(|_| time(candidate, &[&text])).min().flatten() else {
             return "panicked".into();
         };

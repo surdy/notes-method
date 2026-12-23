@@ -3,6 +3,7 @@
 mod adapters;
 mod held_back;
 mod positions;
+mod robust;
 mod score;
 mod scratch;
 mod skeleton;
@@ -12,7 +13,7 @@ mod writer;
 
 use std::path::Path;
 
-const USAGE: &str = "usage: parser-bakeoff score | causes | groups [NAME] | failures | diff CASE | adapters | positions [NAME] | speed | held-back";
+const USAGE: &str = "usage: parser-bakeoff score | causes | groups [NAME] | failures | diff CASE | adapters | positions [NAME] | speed | nesting | random | held-back";
 
 fn main() -> anyhow::Result<()> {
     // The writer and the adapters recurse, and some notes nest thousands of levels.
@@ -41,6 +42,9 @@ fn run() -> anyhow::Result<()> {
         Some("diff") => score::diff(&vaults()?, argument.unwrap_or_default()),
         Some("adapters") => score::check_adapters(&vaults()?),
         Some("positions") => positions::print(&vaults()?, argument),
+        Some("nesting") => robust::nesting()?,
+        Some("nest") => robust::nest(&arguments[1..])?,
+        Some("random") => robust::random(),
         Some("held-back") => held_back::print(Path::new(&root))?,
         Some("speed") => speed::print(&vaults()?),
         _ => println!("{USAGE}"),
