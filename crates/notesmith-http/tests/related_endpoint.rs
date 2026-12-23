@@ -7,7 +7,7 @@
 
 use std::fs;
 
-use notesmith_http::{AppState, create_vault_state, serve_with_listener};
+use notesmith_http::{AppState, StorageDirs, create_vault_state, serve_with_listener};
 use tempfile::TempDir;
 
 fn vault_note(root: &std::path::Path, name: &str, rel: &str, body: &str) {
@@ -48,13 +48,15 @@ async fn related_endpoint_ranks_linked_notes() {
         "---\ntype: note\n---\nAlso [[Spoke A]]",
     );
 
+    let dirs = StorageDirs::under(temp.path());
     let state = AppState {
         vaults: [(
             "graph".to_string(),
-            create_vault_state("graph", &root).unwrap(),
+            create_vault_state("graph", &root, &dirs).unwrap(),
         )]
         .into_iter()
         .collect(),
+        dirs: dirs.clone(),
         ..Default::default()
     };
 

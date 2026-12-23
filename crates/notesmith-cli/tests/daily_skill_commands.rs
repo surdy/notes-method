@@ -2,7 +2,7 @@ use notesmith_config::{GlobalConfig, VaultConfig, VaultRegistration};
 use std::{
     collections::BTreeMap,
     fs,
-    process::{Child, Command, Stdio},
+    process::{Child, Stdio},
 };
 use tempfile::TempDir;
 
@@ -25,10 +25,6 @@ fn create_vault(root: &std::path::Path, name: &str) {
     let config_dir = root.join(".notesmith");
     fs::create_dir_all(&config_dir).unwrap();
     config.save_to(&config_dir.join("vault.toml")).unwrap();
-}
-
-fn notesmith_bin() -> String {
-    std::env::var("CARGO_BIN_EXE_notesmith").unwrap()
 }
 
 fn write_global_config(
@@ -66,19 +62,14 @@ impl DaemonProcess {
     /// Spawn a daemon on a free port and wait until it is serving. Retries on a
     /// different port if the daemon loses the bind race (see `common`).
     /// Returns the process handle and the bind address it is serving on.
-    async fn start(config_home: &std::path::Path, cache_home: &std::path::Path) -> (Self, String) {
+    async fn start(config_home: &std::path::Path) -> (Self, String) {
         let home = config_home.parent().unwrap().to_path_buf();
-        let runtime_dir = home.join("runtime");
 
         let (child, bind) = common::spawn_daemon_retrying(|bind| {
             // Rewritten per attempt so the CLI calls that follow reach the port
             // the daemon actually got.
             rewrite_daemon_bind(config_home, bind);
-            Command::new(notesmith_bin())
-                .env("XDG_CONFIG_HOME", config_home)
-                .env("XDG_CACHE_HOME", cache_home)
-                .env("HOME", &home)
-                .env("XDG_RUNTIME_DIR", &runtime_dir)
+            common::notesmith(&home)
                 .arg("daemon")
                 .arg("start")
                 .arg("--bind")
@@ -120,7 +111,7 @@ fn skill_print_outputs_vault_skill_file() {
     )
     .unwrap();
 
-    let output = Command::new(notesmith_bin())
+    let output = common::notesmith(temp_dir.path())
         .current_dir(&vault_root)
         .args(["skill", "print"])
         .output()
@@ -148,15 +139,12 @@ async fn daily_agent_create_prints_prompt_via_daemon() {
     .unwrap();
 
     let config_home = temp_dir.path().join("config-home");
-    let cache_home = temp_dir.path().join("cache-home");
     write_global_config(&config_home, "work", &vault_root, "127.0.0.1:0".to_string());
 
-    let (_daemon, _bind) = DaemonProcess::start(&config_home, &cache_home).await;
+    let (_daemon, _bind) = DaemonProcess::start(&config_home).await;
 
-    let output = Command::new(notesmith_bin())
+    let output = common::notesmith(temp_dir.path())
         .current_dir(&vault_root)
-        .env("XDG_CONFIG_HOME", &config_home)
-        .env("XDG_CACHE_HOME", &cache_home)
         .args(["daily", "agent-create", "--date", "2026-05-10"])
         .output()
         .unwrap();
@@ -181,15 +169,12 @@ async fn daily_agent_create_with_content_creates_note_via_daemon() {
     create_vault(&vault_root, "work");
 
     let config_home = temp_dir.path().join("config-home");
-    let cache_home = temp_dir.path().join("cache-home");
     write_global_config(&config_home, "work", &vault_root, "127.0.0.1:0".to_string());
 
-    let (_daemon, _bind) = DaemonProcess::start(&config_home, &cache_home).await;
+    let (_daemon, _bind) = DaemonProcess::start(&config_home).await;
 
-    let output = Command::new(notesmith_bin())
+    let output = common::notesmith(temp_dir.path())
         .current_dir(&vault_root)
-        .env("XDG_CONFIG_HOME", &config_home)
-        .env("XDG_CACHE_HOME", &cache_home)
         .args([
             "daily",
             "agent-create",
@@ -242,15 +227,12 @@ notesmith:
     .unwrap();
 
     let config_home = temp_dir.path().join("config-home");
-    let cache_home = temp_dir.path().join("cache-home");
     write_global_config(&config_home, "work", &vault_root, "127.0.0.1:0".to_string());
 
-    let (_daemon, _bind) = DaemonProcess::start(&config_home, &cache_home).await;
+    let (_daemon, _bind) = DaemonProcess::start(&config_home).await;
 
-    let output = Command::new(notesmith_bin())
+    let output = common::notesmith(temp_dir.path())
         .current_dir(&vault_root)
-        .env("XDG_CONFIG_HOME", &config_home)
-        .env("XDG_CACHE_HOME", &cache_home)
         .args(["periodic", "open", "weekly", "--offset", "-1"])
         .output()
         .unwrap();

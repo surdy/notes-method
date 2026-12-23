@@ -142,7 +142,8 @@ pub(crate) async fn add_vault_live(
     vault_name: &str,
     vault_path: &Path,
 ) -> anyhow::Result<()> {
-    let vault_state = create_vault_state(vault_name, vault_path)?;
+    let dirs = state.read().await.dirs.clone();
+    let vault_state = create_vault_state(vault_name, vault_path, &dirs)?;
     {
         let mut state = state.write().await;
         state.vaults.insert(vault_name.to_string(), vault_state);
@@ -238,7 +239,7 @@ mod tests {
     use tokio::{sync::RwLock, time::Duration};
 
     use super::*;
-    use crate::{EventType, build_app_state, watch_vault};
+    use crate::{EventType, StorageDirs, build_app_state, watch_vault};
 
     #[test]
     fn plan_vault_changes_detects_additions_and_removals() {
@@ -308,7 +309,8 @@ mod tests {
         };
         initial_config.save_to(&config_path).unwrap();
 
-        let mut app_state = build_app_state(&initial_config).unwrap();
+        let mut app_state =
+            build_app_state(&initial_config, &StorageDirs::under(temp_dir.path())).unwrap();
         app_state.global_config_path = config_path.clone();
         let state = Arc::new(RwLock::new(app_state));
         let vault_watchers: SharedVaultWatchers = Arc::new(Mutex::new(HashMap::new()));

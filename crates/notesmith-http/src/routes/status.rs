@@ -422,6 +422,7 @@ mod tests {
             event_buffer: Arc::new(crate::events::EventBuffer::new(
                 crate::events::EVENT_BUFFER_CAPACITY,
             )),
+            dirs: crate::StorageDirs::under(&vault_root.join(".notesmith-http-test-storage")),
             global_config_path: vault_root.join(".notesmith-http-test-config.toml"),
             started_at,
             sse_connection_count: Arc::new(AtomicUsize::new(0)),

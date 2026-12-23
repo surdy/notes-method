@@ -14,6 +14,8 @@ use std::path::{Path, PathBuf};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
+use crate::storage::StorageDirs;
+
 /// Terminal status of one job run.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -93,9 +95,9 @@ pub struct JobStateStore {
 impl JobStateStore {
     /// The store for a vault's durable data dir:
     /// `<data_dir>/<vault>/jobs-state.json`.
-    pub fn for_vault(vault_name: &str) -> anyhow::Result<Self> {
+    pub fn for_vault(vault_name: &str, dirs: &StorageDirs) -> anyhow::Result<Self> {
         Ok(Self {
-            path: crate::server::vault_data_dir(vault_name)?.join("jobs-state.json"),
+            path: dirs.vault_data_dir(vault_name)?.join("jobs-state.json"),
         })
     }
 

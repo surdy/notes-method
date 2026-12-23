@@ -29,6 +29,7 @@ use agent_client_protocol::schema::{
 use tokio::io::AsyncReadExt;
 use tokio::process::Command;
 use tokio::sync::{Mutex, Notify};
+use tokio::task::JoinHandle;
 
 /// JSON-RPC error code: the method does not exist / is not available.
 const METHOD_NOT_FOUND: i32 = -32601;
@@ -40,6 +41,12 @@ const INTERNAL_ERROR: i32 = -32603;
 /// Default cap on retained terminal output (1 MiB) when the agent does not set
 /// `outputByteLimit`.
 const DEFAULT_OUTPUT_LIMIT: usize = 1024 * 1024;
+
+/// How long the exit of a command is held back for output that is still on its
+/// way. Normally the pipes end with the command and none of this is used up. It
+/// only runs out when a process the command left in the background keeps them
+/// open.
+const OUTPUT_GRACE: Duration = Duration::from_secs(2);
 
 fn method_not_found(method: &str) -> Error {
     Error::new(METHOD_NOT_FOUND, format!("method not available: {method}"))
@@ -62,6 +69,8 @@ pub(crate) struct LocalIoHandler {
     cwd: PathBuf,
     terminals: Mutex<HashMap<String, Terminal>>,
     next_terminal: AtomicU64,
+    /// [`OUTPUT_GRACE`], except in tests.
+    output_grace: Duration,
 }
 
 impl LocalIoHandler {
@@ -75,6 +84,7 @@ impl LocalIoHandler {
             cwd,
             terminals: Mutex::new(HashMap::new()),
             next_terminal: AtomicU64::new(1),
+            output_grace: OUTPUT_GRACE,
         }
     }
 
@@ -153,17 +163,24 @@ impl LocalIoHandler {
             .map_err(|error| internal(format!("could not start command: {error}")))?;
 
         let output = Arc::new(Mutex::new(OutputBuffer::new(limit)));
+        let mut readers = Vec::new();
         if let Some(stdout) = child.stdout.take() {
-            spawn_reader(stdout, output.clone());
+            readers.push(spawn_reader(stdout, output.clone()));
         }
         if let Some(stderr) = child.stderr.take() {
-            spawn_reader(stderr, output.clone());
+            readers.push(spawn_reader(stderr, output.clone()));
         }
 
         let exit = Arc::new(Mutex::new(None::<ExitInfo>));
         let done = Arc::new(Notify::new());
         let child = Arc::new(Mutex::new(child));
-        spawn_supervisor(child.clone(), exit.clone(), done.clone());
+        spawn_supervisor(
+            child.clone(),
+            readers,
+            self.output_grace,
+            exit.clone(),
+            done.clone(),
+        );
 
         let terminal_id = format!(
             "term-{}",
@@ -190,8 +207,10 @@ impl LocalIoHandler {
         let terminal = terminals
             .get(req.terminal_id.0.as_ref())
             .ok_or_else(|| invalid("unknown terminalId"))?;
-        let (output, truncated) = terminal.output.lock().await.snapshot();
+        // The exit first: once it is there, the output is complete. The other way
+        // round, the rest of the output could arrive in between.
         let exit = terminal.exit.lock().await.clone();
+        let (output, truncated) = terminal.output.lock().await.snapshot();
         let mut response = TerminalOutputResponse::new(output, truncated);
         if let Some(exit) = exit {
             response = response.exit_status(exit.to_exit_status());
@@ -348,7 +367,7 @@ impl ExitInfo {
 }
 
 /// Drain a child pipe into the shared output buffer until EOF.
-fn spawn_reader<R>(mut reader: R, output: Arc<Mutex<OutputBuffer>>)
+fn spawn_reader<R>(mut reader: R, output: Arc<Mutex<OutputBuffer>>) -> JoinHandle<()>
 where
     R: AsyncReadExt + Unpin + Send + 'static,
 {
@@ -360,13 +379,17 @@ where
                 Ok(n) => output.lock().await.push(&buf[..n]),
             }
         }
-    });
+    })
 }
 
-/// Poll the child for exit (without holding the lock across an await), record
-/// its status, and wake any `terminal/wait_for_exit` waiters.
+/// Poll the child for exit (without holding the lock across an await), wait for
+/// the `readers` to take in what it wrote, record its status, and wake any
+/// `terminal/wait_for_exit` waiters. An agent reads the output once when it is
+/// told of the exit, so output that came later would be lost to it.
 fn spawn_supervisor(
     child: Arc<Mutex<tokio::process::Child>>,
+    readers: Vec<JoinHandle<()>>,
+    output_grace: Duration,
     exit: Arc<Mutex<Option<ExitInfo>>>,
     done: Arc<Notify>,
 ) {
@@ -375,6 +398,12 @@ fn spawn_supervisor(
             let status = child.lock().await.try_wait();
             match status {
                 Ok(Some(status)) => {
+                    let captured = async {
+                        for reader in readers {
+                            let _ = reader.await;
+                        }
+                    };
+                    let _ = tokio::time::timeout(output_grace, captured).await;
                     *exit.lock().await = Some(ExitInfo::from_status(status));
                     done.notify_waiters();
                     break;
@@ -557,5 +586,95 @@ mod tests {
             .expect("output ok");
         assert!(output.output.contains("hello"));
         assert!(output.exit_status.is_some());
+    }
+
+    fn terminal_id_params(id: &str) -> serde_json::Value {
+        json!({ "sessionId": "s", "terminalId": id })
+    }
+
+    /// The process is gone, but its output has not reached the buffer yet: the
+    /// test holds the buffer's lock, which stands for a reader that gets no CPU
+    /// time. An agent that was told the command exited reads the output once.
+    #[tokio::test]
+    async fn exit_is_not_reported_before_the_output_is_captured() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut handler = LocalIoHandler::new(true, false, dir.path().to_path_buf());
+        handler.output_grace = Duration::from_secs(600);
+
+        let create: CreateTerminalRequest = serde_json::from_value(
+            json!({ "sessionId": "s", "command": "echo", "args": ["hello"] }),
+        )
+        .unwrap();
+        // Nothing up to the lock gives up the only thread, so no reader ran yet.
+        let created = handler.terminal_create(&create).await.expect("create ok");
+        let id = created.terminal_id.0.to_string();
+        let (child, output) = {
+            let terminals = handler.terminals.lock().await;
+            let terminal = &terminals[&id];
+            (terminal.child.clone(), terminal.output.clone())
+        };
+        let unread = output.try_lock().expect("no reader has run");
+
+        while child.lock().await.try_wait().unwrap().is_none() {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        let (exit, done) = handler
+            .terminal_wait_handles(&serde_json::from_value(terminal_id_params(&id)).unwrap())
+            .await
+            .expect("wait handles");
+        let early = tokio::time::timeout(
+            Duration::from_millis(500),
+            await_exit(exit.clone(), done.clone()),
+        )
+        .await;
+        assert!(early.is_err(), "exit reported while output was outstanding");
+
+        drop(unread);
+        await_exit(exit, done).await;
+        let response = handler
+            .terminal_output(&serde_json::from_value(terminal_id_params(&id)).unwrap())
+            .await
+            .expect("output ok");
+        assert_eq!(response.output, "hello\n");
+        assert!(response.exit_status.is_some());
+    }
+
+    /// A process the command left in the background keeps the pipes open, so
+    /// waiting for their end alone would never report the exit.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn exit_is_reported_while_a_background_process_holds_the_pipes() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut handler = LocalIoHandler::new(true, false, dir.path().to_path_buf());
+        handler.output_grace = Duration::from_millis(50);
+
+        let create: CreateTerminalRequest = serde_json::from_value(
+            json!({ "sessionId": "s", "command": "sh", "args": ["-c", "sleep 120 & echo $!"] }),
+        )
+        .unwrap();
+        let created = handler.terminal_create(&create).await.expect("create ok");
+        let id = created.terminal_id.0.to_string();
+        let (exit, done) = handler
+            .terminal_wait_handles(&serde_json::from_value(terminal_id_params(&id)).unwrap())
+            .await
+            .expect("wait handles");
+        let exit = tokio::time::timeout(Duration::from_secs(60), await_exit(exit, done))
+            .await
+            .expect("exit reported before the background process ends");
+        assert_eq!(exit.to_exit_status().exit_code, Some(0));
+
+        let output = handler.terminals.lock().await[&id].output.clone();
+        let pid = loop {
+            let (text, _) = output.lock().await.snapshot();
+            if text.ends_with('\n') {
+                break text.trim().to_string();
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        };
+        let killed = std::process::Command::new("sh")
+            .args(["-c", "kill \"$1\"", "sh", &pid])
+            .status()
+            .unwrap();
+        assert!(killed.success());
     }
 }

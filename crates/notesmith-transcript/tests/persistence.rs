@@ -57,3 +57,29 @@ fn separate_vaults_share_one_db_without_leaking() {
     assert!(store.load_messages("beta", &a.id).unwrap().is_empty());
     let _ = b;
 }
+
+/// Two daemons that start together open the same new file, because the lock
+/// file that keeps one of them out is written much later.
+#[test]
+fn a_new_database_can_be_opened_by_several_at_once() {
+    const OPENERS: usize = 8;
+    for round in 0..50 {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("transcripts.sqlite");
+        let start = std::sync::Barrier::new(OPENERS);
+        std::thread::scope(|scope| {
+            let openers: Vec<_> = (0..OPENERS)
+                .map(|_| {
+                    scope.spawn(|| {
+                        start.wait();
+                        TranscriptStore::open(&path).map(|_| ())
+                    })
+                })
+                .collect();
+            for opener in openers {
+                let opened = opener.join().unwrap();
+                assert!(opened.is_ok(), "round {round}: {opened:?}");
+            }
+        });
+    }
+}

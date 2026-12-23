@@ -7,7 +7,7 @@
 
 use std::{fs, path::Path};
 
-use notesmith_http::{AppState, create_vault_state, serve_with_listener};
+use notesmith_http::{AppState, StorageDirs, create_vault_state, serve_with_listener};
 use tempfile::TempDir;
 
 fn write(path: &Path, contents: &str) {
@@ -53,12 +53,14 @@ async fn customizations_endpoint_merges_project_and_global() {
         "---\nname: Tone\n---\nBe concise.",
     );
 
+    let dirs = StorageDirs::under(temp.path());
     let state = AppState {
         vaults: std::iter::once((
             "test-vault".to_string(),
-            create_vault_state("test-vault", &vault_root).unwrap(),
+            create_vault_state("test-vault", &vault_root, &dirs).unwrap(),
         ))
         .collect(),
+        dirs: dirs.clone(),
         ..Default::default()
     };
 

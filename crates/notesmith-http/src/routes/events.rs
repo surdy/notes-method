@@ -184,6 +184,7 @@ mod tests {
             )]),
             event_tx: create_event_channel().0,
             event_buffer: Arc::new(EventBuffer::new(crate::events::EVENT_BUFFER_CAPACITY)),
+            dirs: crate::StorageDirs::under(temp_dir.path()),
             global_config_path: temp_dir.path().join("config.toml"),
             started_at: Utc.with_ymd_and_hms(2026, 5, 14, 19, 0, 0).unwrap(),
             sse_connection_count: Arc::new(AtomicUsize::new(0)),

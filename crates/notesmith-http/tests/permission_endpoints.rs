@@ -63,6 +63,7 @@ fn build_state(vaults: &[(String, PathBuf)], config_path: PathBuf) -> AppState {
         event_buffer: Arc::new(notesmith_http::EventBuffer::new(
             notesmith_http::events::EVENT_BUFFER_CAPACITY,
         )),
+        dirs: notesmith_http::StorageDirs::under(config_path.parent().unwrap()),
         global_config_path: config_path,
         started_at: Utc::now(),
         sse_connection_count: Arc::new(AtomicUsize::new(0)),

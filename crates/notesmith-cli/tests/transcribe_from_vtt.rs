@@ -7,8 +7,10 @@
 //! frontmatter a connector supplies, and the failure modes that must not
 //! silently produce a note with no `event_id`.
 
+mod common;
+
 use std::io::Write;
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 
 /// Shaped after the real Teams sample captured in the 2026-09-04 spike: GUID
 /// cue identifiers, `<v Speaker>` on every cue, and a deliberately overlapping
@@ -24,13 +26,10 @@ const TEAMS_VTT: &str = "WEBVTT\n\n\
     00:00:20.100 --> 00:00:31.000\n\
     <v Alice Smith>Agreed, and this cue overlaps the last.</v>\n";
 
-fn notesmith_bin() -> String {
-    std::env::var("CARGO_BIN_EXE_notesmith").unwrap()
-}
-
 /// Run the binary with `args`, piping `stdin_data` in. Returns (ok, stdout, stderr).
 fn run(args: &[&str], stdin_data: Option<&str>) -> (bool, String, String) {
-    let mut child = Command::new(notesmith_bin())
+    let home = tempfile::TempDir::new().unwrap();
+    let mut child = common::notesmith(home.path())
         .args(args)
         .stdin(if stdin_data.is_some() {
             Stdio::piped()

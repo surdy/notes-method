@@ -84,6 +84,7 @@ mod tests {
     use tower::ServiceExt;
 
     use crate::server::{build_app_state, build_router, create_vault_state};
+    use crate::storage::StorageDirs;
     use notesmith_config::GlobalConfig;
 
     fn setup_vault(prompts: &[(&str, &str)]) -> tempfile::TempDir {
@@ -96,11 +97,12 @@ mod tests {
         vault
     }
 
-    fn router_for(vault_name: &str, root: &Path) -> axum::Router {
-        let mut state = build_app_state(&GlobalConfig::default()).unwrap();
+    fn router_for(vault_name: &str, root: &Path, storage: &Path) -> axum::Router {
+        let dirs = StorageDirs::under(storage);
+        let mut state = build_app_state(&GlobalConfig::default(), &dirs).unwrap();
         state.vaults.insert(
             vault_name.to_string(),
-            create_vault_state(vault_name, root).unwrap(),
+            create_vault_state(vault_name, root, &dirs).unwrap(),
         );
         build_router(state)
     }
@@ -125,7 +127,8 @@ mod tests {
             "briefing",
             "---\ncontext_queries:\n  - name: notes\n    sql: \"SELECT path FROM v_notes LIMIT 1\"\n---\n# Briefing for {{ today }}\n\n{{ notes }}\n",
         )]);
-        let router = router_for("agent-prompts-vault", vault.path());
+        let storage = tempfile::TempDir::new().unwrap();
+        let router = router_for("agent-prompts-vault", vault.path(), storage.path());
 
         let (status, body) = get(
             &router,
@@ -146,7 +149,8 @@ mod tests {
     #[tokio::test]
     async fn unknown_prompt_vault_and_bad_names_are_client_errors() {
         let vault = setup_vault(&[]);
-        let router = router_for("agent-prompts-404", vault.path());
+        let storage = tempfile::TempDir::new().unwrap();
+        let router = router_for("agent-prompts-404", vault.path(), storage.path());
 
         let (status, body) = get(&router, "/api/v/agent-prompts-404/agent-prompts/nope").await;
         assert_eq!(status, StatusCode::NOT_FOUND);
@@ -176,7 +180,8 @@ mod tests {
             "broken",
             "---\ncontext_queries:\n  - name: q\n    sql: \"SELECT nope FROM not_a_table\"\n---\n{{ q }}\n",
         )]);
-        let router = router_for("agent-prompts-sql", vault.path());
+        let storage = tempfile::TempDir::new().unwrap();
+        let router = router_for("agent-prompts-sql", vault.path(), storage.path());
 
         let (status, _) = get(&router, "/api/v/agent-prompts-sql/agent-prompts/broken").await;
         assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
