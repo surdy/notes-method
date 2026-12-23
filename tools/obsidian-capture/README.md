@@ -51,8 +51,8 @@ a failure.
 ### Diagrams
 
 The HTML holds only the drawn diagram. If there are any, `mermaid` in `capture.json`
-lists their sources for each HTML and Reading view capture, exactly as Obsidian had them
-in the code block, in the order of the elements with the class `mermaid` in the HTML:
+lists their sources for each HTML and Reading view capture, as Obsidian had them in the
+code block, in the order of the elements with the class `mermaid` in the HTML:
 
 ```json
 "html/strict-off": {
@@ -63,7 +63,18 @@ in the code block, in the order of the elements with the class `mermaid` in the 
 ```
 
 This includes diagrams in embedded notes, and invalid ones, for which Obsidian shows an
-error. A document is rejected if the source of any of these elements is unknown, for
+error. A source is the text between the fences, without the `>` or the indentation of a quote
+or list around the block. Only line ends can differ:
+
+- CRLF and CR become LF
+- each source ends with a newline, but that of an empty block is an empty string
+- in a block without a closing fence, a newline at the end of the note counts as an empty
+  line. The source then ends with two newlines, and with one more for each further one
+
+Everything else is literal: entities such as `&amp;`, tabs and blanks at the end of a line
+are as in the note.
+
+A document is rejected if the source of any of these elements is unknown, for
 example because the note itself contains `<div class="mermaid">` as HTML.
 
 ### Metadata
