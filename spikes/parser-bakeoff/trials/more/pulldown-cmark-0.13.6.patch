@@ -1,0 +1,11 @@
+--- a/src/firstpass.rs
++++ b/src/firstpass.rs
+@@ -944,7 +944,7 @@
+                     );
+                     let is_valid_seq = (c != b'~' || count <= 2) || (c == b'~' && count == 2);
+ 
+-                    if (can_open || can_close) && is_valid_seq {
++                    if (can_open || can_close || matches!(c, b'*' | b'_')) && is_valid_seq {
+                         self.tree.append_text(begin_text, ix, backslash_escaped);
+                         backslash_escaped = false;
+                         for i in 0..count {
