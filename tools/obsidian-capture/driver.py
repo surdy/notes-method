@@ -26,6 +26,8 @@ VAULT_CONFIG = pathlib.Path("/vault/.obsidian")
 # Untouched copy of what capture.py prepared; Obsidian rewrites its settings files.
 CONFIG = pathlib.Path("/tmp/vault-config")
 LOG = pathlib.Path("/tmp/obsidian-stdio.log")
+# Tells capture.py why there is no report.json.
+FAILURE = "failure.txt"
 
 CLICK_TRUST = """(() => {
   const button = [...document.querySelectorAll(".modal-container button")]
@@ -35,7 +37,8 @@ CLICK_TRUST = """(() => {
 })()"""
 
 
-# This many launches in a row that use up their limit are not the documents' fault.
+# When this many different documents in a row use up their limit, it is not their fault.
+# Launches do not count: one container can be given little else than the same few bad ones.
 GIVE_UP_AFTER = 10
 
 
@@ -201,12 +204,13 @@ def packages_sha256():
 
 def run_turns(job, deadline):
     """Returns what became of each turn, and Obsidian's description of itself, if it ever gave one."""
-    turns, common, timed_out = [], None, 0
+    turns, common, timed_out = [], None, set()
     for turn in job["turns"]:
         outcome, described = capture(turn, job, deadline)
-        timed_out = timed_out + 1 if outcome.pop("timed_out", False) else 0
-        if timed_out == GIVE_UP_AFTER:
-            raise Failure(f"{timed_out} launches in a row timed out, the last while capturing {turn['output']}")
+        timed_out = timed_out | {turn["document"]} if outcome.pop("timed_out", False) else set()
+        if len(timed_out) == GIVE_UP_AFTER:
+            raise Failure(f"{GIVE_UP_AFTER} different documents in a row timed out, "
+                          f"the last while capturing {turn['output']}")
         turns.append({"output": turn["output"], **outcome})
         if described and common not in (None, described):
             raise Failure(f"{turn['output']}: the environment changed from {common} to {described}")
@@ -233,11 +237,17 @@ def run(job):
     (OUT / "report.json").write_text(json.dumps(report))
 
 
-if __name__ == "__main__":
+def main():
     try:
         run(json.loads(pathlib.Path("/job/job.json").read_text()))
     except Failure as failure:
+        (OUT / FAILURE).write_text(str(failure), errors="backslashreplace")
         print(f"driver: {failure}", file=sys.stderr)
         if LOG.exists():
             print("--- last output from Obsidian ---\n" + LOG.read_text()[-2000:], file=sys.stderr)
-        sys.exit(1)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

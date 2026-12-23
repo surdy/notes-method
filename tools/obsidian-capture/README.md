@@ -51,8 +51,8 @@ a failure.
 ### Diagrams
 
 The HTML holds only the drawn diagram. If there are any, `mermaid` in `capture.json`
-lists their sources for each HTML and Reading view capture, exactly as Obsidian had them
-in the code block, in the order of the elements with the class `mermaid` in the HTML:
+lists their sources for each HTML and Reading view capture, as Obsidian had them in the
+code block, in the order of the elements with the class `mermaid` in the HTML:
 
 ```json
 "html/strict-off": {
@@ -63,7 +63,18 @@ in the code block, in the order of the elements with the class `mermaid` in the 
 ```
 
 This includes diagrams in embedded notes, and invalid ones, for which Obsidian shows an
-error. A document is rejected if the source of any of these elements is unknown, for
+error. A source is the text between the fences, without the `>` or the indentation of a quote
+or list around the block. Only line ends can differ:
+
+- CRLF and CR become LF
+- each source ends with a newline, but that of an empty block is an empty string
+- in a block without a closing fence, a newline at the end of the note counts as an empty
+  line. The source then ends with two newlines, and with one more for each further one
+
+Everything else is literal: entities such as `&amp;`, tabs and blanks at the end of a line
+are as in the note.
+
+A document is rejected if the source of any of these elements is unknown, for
 example because the note itself contains `<div class="mermaid">` as HTML.
 
 ### Metadata
@@ -86,9 +97,19 @@ Every capture is made twice, in two launches that share nothing. If the two diff
 document is rejected. So is a document whose rendering fails, never settles or takes
 Obsidian down. A document is rejected as a whole, except that a problem in Reading view
 costs only that capture. Whatever goes wrong before Obsidian has begun on the document
-is not the document's fault and fails the run. So do 10 launches in a row that reach
-their limit of 60 s. A container goes through the documents one after the other, not
-through the captures of one document, so this takes many bad ones next to each other.
+is not the document's fault and fails the run.
+
+The run also fails when 10 different documents in a row reach the limit of 60 s for a
+launch, because then something else is probably wrong. Fewer than 10 such documents never
+end a run. More of them can, and that depends on `--jobs`: each container counts only its
+own launches, and of N containers each makes every Nth capture in the list. So the bad
+documents need not be next to each other in the folder, and the same folder can fail with
+one number of jobs and lose only its bad documents with another. Any capture that ends
+within the limit, even with an error, starts the count again.
+
+A document has at most 6 launches, so a container in which every launch times out stops
+after 10 minutes if it has 10 documents to go through, and after 55 minutes at the latest.
+If captures that work come in between, only `--timeout` limits the run.
 
 The comparison ignores only the following. The saved files keep all of it. `ignored` in
 `capture.json` names the rules that applied to an HTML or Reading view capture, whether
