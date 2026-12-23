@@ -91,9 +91,12 @@ well-known example of a Mermaid diagram in `tools/obsidian-capture/test_e2e.py`.
   `obsidian-export-vault` as of `a5e0a61`. Both save the same, but `tool_sha256` in
   `capture.json` differs.
 - Obsidian does not run the search of a `query` block in a capture, so its page only has the source.
-- **Not in `links`**, because Obsidian itself has no stable answer or fails: a name that is in two
-  folders whose paths are equally long, two names in one folder that differ only in case or in NFC
-  and NFD, an embedded `.canvas`, and a base with invalid YAML.
+- **Not in `links`**: a name that is in two folders whose paths are equally long, and two names in one
+  folder that differ only in NFC and NFD, because Obsidian has no stable answer; two names in one
+  folder that differ only in case, because macOS and Windows cannot hold them; an embedded `.canvas`
+  and a base with invalid YAML, because Obsidian fails on them.
+- A base without a filter lists the whole vault, so its page would change with every new case, and
+  could name one. The one in `links/shared` lists a folder of `shared`.
 - What a link to a heading or block finds is not in the metadata, which only has the note, and does
   not show in the HTML of the link. It shows where the same target is embedded, so `embed-sections`
   and `embed-blocks` ask for the same things as `link-headings`, `link-nested-headings` and
@@ -135,7 +138,8 @@ so a held-back case finds there what it would find here. Nothing in `shared` is 
 cases, see the rule below.
 
 **NFC and NFD.** Names in decomposed letters are in `links/.made-notes.json` instead of being files,
-because git on macOS cannot carry them. The capture tool makes the notes for Obsidian, see
+because git on macOS cannot carry them, and so is one with a no-break space. The capture tool makes
+the notes for Obsidian, see
 [its README](../../../tools/obsidian-capture/README.md#notes-that-git-cannot-carry). No two files in
 one folder have names that macOS or Windows take for the same.
 

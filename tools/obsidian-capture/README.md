@@ -64,12 +64,17 @@ Paths must end in `.md` and not exist yet. These notes can be linked to and embe
 documents, so they have no output of their own. Obsidian calls them by the NFC name, also in
 `resolvedLinks`. `capture.json` has the hash of the list as `made_notes_sha256`.
 
+A name with a no-break space belongs there, too. Obsidian has a plain space in its place, so the
+note is not found under its own name, and as a document it would fail the run.
+
 **Do not use this for two names in one folder that differ only in case or in NFC and NFD**, which
-macOS and Windows take for the same file. On Linux both can exist, but Obsidian has no stable
-answer: in 96 launches it once showed the other file of the pair, and that note was rejected.
-The same goes for a name that is in two folders whose paths have the same number of characters.
-With paths of different length Obsidian always takes the shorter one, unless one is nearer to
-the note with the link.
+macOS and Windows take for the same file. On Linux both can exist. For a pair in NFC and NFD,
+Obsidian has no stable answer: in 96 launches it once showed the other file, and that note was
+rejected. A pair that differs in case was stable, with the same file for either spelling of a link.
+
+A name that is in two folders is fine if their paths differ in length: Obsidian takes the shorter
+one, unless one is in the folder of the note with the link, or below it. With equally long paths it
+takes either, and notes were rejected for that, too.
 
 ### Diagrams
 
