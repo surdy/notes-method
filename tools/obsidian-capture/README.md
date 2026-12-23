@@ -207,6 +207,13 @@ What matters for the output:
   `MarkdownRenderer.render` has resolved. The plugin waits until nothing is marked as
   unfinished and the HTML has not changed for 0.3 s, or 1 s if it contains a PDF. A
   change that comes later than that without any mark is missed.
+- **Embedded PDFs are complete.** Obsidian shows an empty viewer, "of 0", both while it
+  loads a PDF and when it cannot open it. So the plugin first opens every PDF that the note
+  embeds itself, also those in embedded notes, with the pdf.js that Obsidian offers to
+  plugins. Then it waits until each viewer shows the right number of pages and has finished
+  the pages it has begun with. It draws only those near the visible part. A file that is no
+  PDF gives the empty viewer, and one with a password the question for it. A note that
+  embeds a PDF without pages is rejected, because Obsidian fails on it.
 - **Strict line breaks are really on or off.** `MarkdownRenderer` ignores the setting
   until Obsidian has made its first Markdown view, so the plugin makes one without a
   note. Before and after each capture it renders a two-line text in the same process, and
