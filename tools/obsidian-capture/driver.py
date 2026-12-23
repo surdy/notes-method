@@ -35,7 +35,15 @@ CLICK_TRUST = """(() => {
 })()"""
 
 
+# This many launches in a row that use up their limit are not the documents' fault.
+GIVE_UP_AFTER = 10
+
+
 class Failure(Exception):
+    pass
+
+
+class TimedOut(Failure):
     pass
 
 
@@ -111,7 +119,7 @@ def wait_for(obsidian, stage, deadline, condition):
         if obsidian.process.poll() is not None:
             raise Failure(f"Obsidian exited with status {obsidian.process.returncode} while {stage}")
         if time.monotonic() > deadline:
-            raise Failure(f"timed out while {stage}")
+            raise TimedOut(f"timed out while {stage}")
         time.sleep(0.02)
 
 
@@ -161,7 +169,7 @@ def capture(turn, job, deadline):
         except Failure as failure:
             if time.monotonic() > run_deadline:
                 raise
-            return {"error": str(failure)}, None
+            return {"error": str(failure), "timed_out": isinstance(failure, TimedOut)}, None
     finally:
         end_all_processes()
         obsidian.close()
@@ -191,18 +199,25 @@ def packages_sha256():
     return hashlib.sha256(b"".join(sorted(listing.splitlines(keepends=True)))).hexdigest()
 
 
-def run(job):
-    require_no_network()
-    shutil.copytree(VAULT_CONFIG, CONFIG)
-    deadline = time.monotonic() + job["timeout"]
-    turns, common = [], None
+def run_turns(job, deadline):
+    """Returns what became of each turn, and Obsidian's description of itself, if it ever gave one."""
+    turns, common, timed_out = [], None, 0
     for turn in job["turns"]:
         outcome, described = capture(turn, job, deadline)
+        timed_out = timed_out + 1 if outcome.pop("timed_out", False) else 0
+        if timed_out == GIVE_UP_AFTER:
+            raise Failure(f"{timed_out} launches in a row timed out, the last while capturing {turn['output']}")
         turns.append({"output": turn["output"], **outcome})
         if described and common not in (None, described):
             raise Failure(f"{turn['output']}: the environment changed from {common} to {described}")
         common = described or common
+    return turns, common
 
+
+def run(job):
+    require_no_network()
+    shutil.copytree(VAULT_CONFIG, CONFIG)
+    turns, common = run_turns(job, time.monotonic() + job["timeout"])
     report = {"turns": turns}
     if common:  # otherwise Obsidian did not survive any of this worker's documents
         installer = re.search(r"\bobsidian/(\S+)", common["userAgent"])

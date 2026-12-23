@@ -26,6 +26,8 @@ with open(os.environ["FAKE_LOG"] + ".vault", "w") as seen:
     json.dump({str(p.relative_to(vault)): [p.stat().st_mtime, p.read_text() if p.is_file() else None]
                for p in vault.rglob("*")}, seen)
 job = json.loads((mounts["/job"] / "job.json").read_text())
+with open(os.environ["FAKE_LOG"] + ".job", "w") as log:
+    log.write(json.dumps({key: value for key, value in job.items() if key != "turns"}))
 with open(os.environ["FAKE_LOG"] + ".turns", "a") as log:
     log.write("".join(json.dumps(turn) + "\n" for turn in job["turns"]))
 out = mounts["/out"]

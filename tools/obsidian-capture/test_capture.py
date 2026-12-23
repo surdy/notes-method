@@ -5,6 +5,7 @@ network, no image and no Obsidian download.
 """
 
 import contextlib
+import copy
 import fcntl
 import hashlib
 import io
@@ -179,6 +180,12 @@ class CaptureTest(unittest.TestCase):
             self.assertIn(f"app://{described['vault_id']}/vault/pic.png", (self.out / name / "a.html").read_text())
         self.assertNotIn("vault_id", captures["Sub/b c.md"]["html/strict-off"])
 
+    def test_launches_in_a_row_are_for_different_documents(self):
+        """Or a few bad ones would look like a capture that cannot work at all."""
+        self.run_main("--jobs=1", "--reading-view=2")
+        documents = [turn["document"] for turn in self.turns() if turn["capture"].startswith("html/")]
+        self.assertEqual(documents, ["a.md", "Sub/b c.md"] * 4)
+
     def test_the_first_of_the_two_captures_is_saved(self):
         self.run_main("--reading-view=2")
         captures = next(d["captures"] for d in self.record()["documents"] if d["path"] == "a.md")
@@ -318,6 +325,10 @@ class CaptureTest(unittest.TestCase):
                 (self.vault / name).write_text("changed")
                 self.assertNotEqual(corpus_hash(f"after {name[-4:]}"), before)
 
+        before = corpus_hash("before renaming")
+        (self.vault / "picture.png").rename(self.vault / "renamed.png")
+        self.assertNotEqual(corpus_hash("after renaming"), before)
+
     def test_notes_whose_output_would_collide_are_refused(self):
         for folder in ("a.html", "a.json", "Sub/b c.html"):
             with self.subTest(folder):
@@ -347,6 +358,11 @@ class CaptureTest(unittest.TestCase):
         with mock.patch("shutil.copytree", copy_and_delete):
             code, stderr = self.run_main()
         self.assertEqual(code, 0, stderr)
+
+    def test_the_driver_is_told_the_limit_for_each_launch(self):
+        with mock.patch.object(capture, "LAUNCH_SECONDS", 7):
+            self.run_main()
+        self.assertEqual(json.loads(pathlib.Path(str(self.podman_log) + ".job").read_text())["launch_seconds"], 7)
 
     def test_every_launch_may_take_as_long_as_it_is_allowed_to(self):
         self.assertGreaterEqual(capture.default_timeout(100), 100 * capture.LAUNCH_SECONDS)
@@ -576,6 +592,30 @@ class DriverTest(unittest.TestCase):
                 driver.require_no_network()
         with mock.patch("socket.if_nameindex", return_value=[(1, "lo")]):
             driver.require_no_network()
+
+
+    def run_turns(self, outcomes):
+        """Pretend that the launches end like this: "." is fine, "t" timed out, "e" is another error."""
+        results = {".": ({"empty": False}, {"app": "1"}), "e": ({"error": "it broke"}, None),
+                   "t": ({"error": "timed out", "timed_out": True}, None)}
+        turns = [{"output": f"{i}.html"} for i in range(len(outcomes))]
+        with mock.patch.object(driver, "capture", side_effect=[copy.deepcopy(results[o]) for o in outcomes]) as launches:
+            try:
+                return driver.run_turns({"turns": turns}, 0)[0]
+            finally:
+                self.launches = launches.call_count
+
+    def test_gives_up_when_every_launch_times_out(self):
+        with self.assertRaisesRegex(driver.Failure, "10 launches in a row timed out"):
+            self.run_turns("." + "t" * 500)
+        self.assertEqual(self.launches, 11)
+
+    def test_carries_on_while_only_some_launches_time_out(self):
+        for outcomes in ("t" * 9 + ".", ("t" * 9 + ".") * 5, ("t" * 9 + "e") * 5, "e" * 50):
+            with self.subTest(outcomes):
+                turns = self.run_turns(outcomes)
+                self.assertEqual([("error" in turn) for turn in turns], [o != "." for o in outcomes])
+                self.assertNotIn("timed_out", str(turns))
 
 
 class ShippedFilesTest(unittest.TestCase):

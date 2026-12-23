@@ -295,9 +295,9 @@ def plan(documents, reading_view):
     turns = [("metadata", settings, number, None)
              for settings, number in zip(SETTINGS.values(), SEEDS, strict=True)]
     turns += [(f"html/{name}", settings, number, document)
-              for document in documents for name, settings in SETTINGS.items() for number in SEEDS]
+              for name, settings in SETTINGS.items() for number in SEEDS for document in documents]
     turns += [("reading-view", SETTINGS["strict-off"], number, document)
-              for document in reading_view_sample(documents, reading_view) for number in SEEDS]
+              for number in SEEDS for document in reading_view_sample(documents, reading_view)]
     return [
         {"capture": name, "document": document, "settings": settings, "round": number, "seed": SEEDS[number],
          "output": f"{number}/{file_name(name, document) if document else name}"}
