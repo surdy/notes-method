@@ -1,9 +1,10 @@
-//! What is inside of a line of text: escapes, line breaks, code and wikilinks.
+//! What is inside of a line of text: escapes, entities, line breaks, code and wikilinks.
 //!
 //! Based on remark-parse 8.0.3, `lib/tokenize/escape.js` and `lib/tokenize/code-inline.js`, © Titus
 //! Wormer, © Christopher Jeffrey, and on markdown-escapes 1.0.4, © Titus Wormer, both MIT, see
 //! THIRD-PARTY.md. Changed: ported to work on pieces of the file, and where code ends is looked up.
 
+use crate::entity::{self, Rules};
 use crate::raw_html::{self, Finder, Found};
 use crate::source::{Piece, Place, Steps, offset};
 use crate::tree::{Builder, Kind, Refusal};
@@ -58,7 +59,7 @@ impl Inlines {
             let rest = bytes(source, place.at, line.text_end);
             let plain = rest
                 .iter()
-                .position(|byte| matches!(byte, b'\\' | b'`' | b'[' | b'!' | b'%' | b'<'))
+                .position(|byte| matches!(byte, b'\\' | b'`' | b'[' | b'!' | b'%' | b'<' | b'&'))
                 .unwrap_or(rest.len());
             steps.add(plain + 1);
             place.at += plain as u32;
@@ -113,7 +114,27 @@ impl Inlines {
                     };
                     if let Some(found) = found.filter(is_taken) {
                         add_text(lines, text, place, tree);
-                        place = self.add_found(source, lines, place, found, &around, tree);
+                        let end = add_found(source, lines, place, &found, tree, steps);
+                        // Also in a comment, by `comments/boundary-link-tag-within-then-link`.
+                        match bytes(source, place.at, end.at) {
+                            [_, b'a' | b'A', b' ', ..] => self.is_link_open = true,
+                            [_, b'/', b'a' | b'A', b'>'] => self.is_link_open = false,
+                            _ => {}
+                        }
+                        place = end;
+                        text = place;
+                    } else {
+                        place.at += 1;
+                    }
+                }
+                [b'&', ..] => {
+                    let rest = source.get(place.at as usize..line.text_end as usize);
+                    let entity = entity::find(rest.unwrap_or_default(), Rules::Text, steps);
+                    if let Some((length, _)) = entity {
+                        add_text(lines, text, place, tree);
+                        let end = place.at + offset(length);
+                        tree.leaf(Kind::Entity, place.at, end);
+                        place.at = end;
                         text = place;
                     } else {
                         place.at += 1;
@@ -150,48 +171,6 @@ impl Inlines {
             }
         }
         add_text(lines, text, place, tree);
-    }
-
-    /// Returns where it ends.
-    fn add_found(
-        &mut self,
-        source: &str,
-        lines: &[Piece],
-        start: Place,
-        found: Found,
-        around: &Around,
-        tree: &mut Builder,
-    ) -> Place {
-        let (kind, end) = found.node();
-        if !tree.open(kind, start.at) {
-            return end;
-        }
-        let whole = bytes(source, start.at, end.at);
-        match found {
-            Found::Address(_) => {
-                let address = source.get(start.at as usize + 1..end.at as usize - 1);
-                let address = address.unwrap_or_default();
-                let shown = if raw_html::is_mail(address) {
-                    raw_html::without_scheme(address)
-                } else {
-                    address
-                };
-                let shown = end.at - 1 - offset(shown.len());
-                tree.leaf(Kind::Text, shown, end.at - 1);
-            }
-            Found::Html(_) => {
-                add_text(lines, start, end, tree);
-                // Nothing in a comment opens a link, because nobody sees it.
-                match whole {
-                    _ if around.is_comment => {}
-                    [_, b'a' | b'A', b' ', ..] => self.is_link_open = true,
-                    [_, b'/', b'a' | b'A', b'>'] => self.is_link_open = false,
-                    _ => {}
-                }
-            }
-        }
-        tree.close(end.at);
-        end
     }
 
     /// The code that starts somewhere in a run of backticks: its start and its end.
@@ -325,6 +304,37 @@ impl Found {
     }
 }
 
+/// Returns where it ends.
+fn add_found(
+    source: &str,
+    lines: &[Piece],
+    start: Place,
+    found: &Found,
+    tree: &mut Builder,
+    steps: &mut Steps,
+) -> Place {
+    let (kind, end) = found.node();
+    if !tree.open(kind, start.at) {
+        return end;
+    }
+    match found {
+        Found::Address(_) => {
+            let address = source.get(start.at as usize + 1..end.at as usize - 1);
+            let address = address.unwrap_or_default();
+            let shown = if raw_html::is_mail(address) {
+                raw_html::without_scheme(address)
+            } else {
+                address
+            };
+            let shown = end.at - 1 - offset(shown.len());
+            add_decoded(source, shown, end.at - 1, false, tree, steps);
+        }
+        Found::Html(_) => add_text(lines, start, end, tree),
+    }
+    tree.close(end.at);
+    end
+}
+
 fn add_wikilink(source: &str, start: u32, length: u32, tree: &mut Builder, steps: &mut Steps) {
     let link = source.get(start as usize..(start + length) as usize);
     let parts = wikilink::parts(link.unwrap_or_default());
@@ -413,11 +423,12 @@ fn add_text(lines: &[Piece], from: Place, to: Place, tree: &mut Builder) {
     }
 }
 
-/// Adds text in which only escapes count, such as what is after the fence of code.
-pub(crate) fn add_unescaped(
+/// Adds text in which only entities count, and escapes, if `with_escapes`, as after the fence of code.
+pub(crate) fn add_decoded(
     source: &str,
     start: u32,
     end: u32,
+    with_escapes: bool,
     tree: &mut Builder,
     steps: &mut Steps,
 ) {
@@ -425,14 +436,21 @@ pub(crate) fn add_unescaped(
     let mut text = start;
     let mut at = start;
     while let [first, rest @ ..] = bytes(source, at, end) {
-        match rest.first() {
-            Some(next) if *first == b'\\' && is_escapable(*next) => {
-                tree.text(text, at);
-                tree.leaf(Kind::Escape, at, at + 2);
-                at += 2;
-                text = at;
-            }
-            _ => at += 1,
+        let next = rest.first().filter(|_| matches!(first, b'&' | b'\\'));
+        let found = next.and_then(|next| {
+            let here = source.get(at as usize..end as usize)?;
+            let entity = entity::find(here, Rules::Text, steps);
+            let entity = entity.map(|(length, _)| (Kind::Entity, offset(length)));
+            let is_escape = *first == b'\\' && with_escapes && is_escapable(*next);
+            entity.or(is_escape.then_some((Kind::Escape, 2)))
+        });
+        if let Some((kind, length)) = found {
+            tree.text(text, at);
+            tree.leaf(kind, at, at + length);
+            at += length;
+            text = at;
+        } else {
+            at += 1;
         }
     }
     tree.text(text, end);

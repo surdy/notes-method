@@ -19,7 +19,8 @@ in_container() {
 
 mkdir -p "$repo/$work"
 # The locked versions that ADR 0027 allows.
-cp "$repo"/spikes/parser-bakeoff/reference/package*.json "$repo/tools/ofm-compare/compare.mjs" "$repo/$work"
+cp "$repo"/spikes/parser-bakeoff/reference/package*.json "$repo/tools/ofm-compare/compare.mjs" \
+    "$repo/tools/ofm-entities/names.mjs" "$repo/$work"
 in_container docker.io/library/rust:1.97.1-bookworm \
     cargo build --quiet --release --locked -p notesmith-ofm --example tree --target-dir "$work/build"
 in_container docker.io/library/node:22-bookworm-slim@sha256:c88745c2d38bc82ba20d2bdfdb18423b1d2b8968dbcfc6dbae140044ed14b31e \

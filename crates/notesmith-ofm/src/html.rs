@@ -5,9 +5,12 @@
 //! comes before its children, and in `Writer::end` what comes after them.
 
 use crate::chars::is_white_space;
+use crate::entity::{self, Rules};
 use crate::raw_html::{is_mail, without_scheme};
-use crate::source::lines;
+use crate::source::{Steps, lines};
 use crate::wikilink::Wikilink;
+use std::borrow::Cow;
+
 use crate::{Document, Kind, NodeId, Refusal, Resolver};
 
 /// The settings of Obsidian that change a page.
@@ -169,7 +172,7 @@ impl Writer<'_> {
                 self.html.push(if is_ordered { "<ol" } else { "<ul" });
                 let number = first_number(text);
                 if is_ordered && number != "1" {
-                    self.html.push_attribute("start", number);
+                    self.html.push_attribute("start", &number);
                 }
                 self.html.push(">");
             }
@@ -201,6 +204,7 @@ impl Writer<'_> {
                 self.trim = Trim::No;
                 self.is_after_line = false;
             }
+            Kind::Entity => self.entity(text),
             Kind::HardBreak => self.line_break(),
             Kind::Text => {
                 for (line, is_ended) in lines(text) {
@@ -278,37 +282,36 @@ impl Writer<'_> {
 
     /// Obsidian draws only this spelling. The page has the source, for whoever draws it.
     fn is_diagram(&self, code: NodeId) -> bool {
-        self.note.kind(code) == Kind::FencedCode && is(language(self.note, code), "mermaid")
+        self.note.kind(code) == Kind::FencedCode && language(self.note, code).eq("mermaid".chars())
     }
 
     /// The classes are those that Prism, which colours the code in Obsidian, leaves behind. It takes
     /// any language of ASCII word characters and `-`, also if it does not know it.
     fn fence(&mut self, code: NodeId) {
         self.code = Code::Block;
-        let parts = || language(self.note, code);
-        if parts().all(str::is_empty) {
+        let language = || language(self.note, code);
+        if language().next().is_none() {
             self.html.push("<pre><code>");
-        } else if is(parts(), "mermaid") {
+        } else if language().eq("mermaid".chars()) {
             self.html.push(r#"<div class="mermaid node-insert-event">"#);
-        } else if parts()
-            .flat_map(str::bytes)
-            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
-        {
+        } else if language().all(|it| it.is_ascii_alphanumeric() || matches!(it, '_' | '-')) {
             for start in [r#"<pre class="language-"#, r#""><code class="language-"#] {
                 self.html.push(start);
-                parts().for_each(|part| self.html.push_lower_case(part));
+                language().for_each(|it| self.html.push_lower_case(it));
             }
             self.html.push(r#" is-loaded">"#);
             self.code = Code::Coloured;
         } else {
             self.html
                 .push(r#"<pre class="language-none"><code class="language-"#);
-            parts().for_each(|part| self.html.push_class(part));
+            language().for_each(|it| self.html.push_class(it));
             self.html.push(r#" language-none is-loaded">"#);
+            self.code = Code::Coloured;
         }
     }
 
-    /// An address in `<…>`. If it runs a program, it is left out, as in a wikilink.
+    /// An address in `<…>`. If it runs a program, it is left out, as in a wikilink. Its entities are read
+    /// before that is asked, or `&#106;avascript:` would be none.
     fn address(&mut self, text: &str) {
         let address = text.get(1..text.len() - 1).unwrap_or_default();
         let is_mail = is_mail(address);
@@ -318,20 +321,29 @@ impl Writer<'_> {
             rest if is_mail => (address.strip_suffix(rest).unwrap_or_default(), rest),
             _ => ("", address),
         };
+        // The text on the page follows other rules: `&copy` is one there.
+        let decoded = |rules| entity::decoded(address, rules);
+        let (address, shown) = match (decoded(Rules::Address), decoded(Rules::Text)) {
+            (Ok(address), Ok(shown)) => (address, shown),
+            (Err(refusal), _) | (_, Err(refusal)) => {
+                self.html.refusal = Some(refusal);
+                return;
+            }
+        };
         self.html.push("<a");
-        if is_mail || !is_program(address) {
+        if is_mail || !is_program(address.chars()) {
             self.html.push(" href=\"");
             self.html.push(scheme);
-            self.html.push_address(address);
+            self.html.push_address(&address);
             self.html.push("\"");
         }
         self.html
             .push(r#" class="external-link" rel="noopener nofollow""#);
-        let is_plain = |(at, _)| !needs_encoding(address, at);
-        if is_mail || !address.char_indices().all(is_plain) {
+        let is_plain = |(at, _)| !needs_encoding(&address, at);
+        if is_mail || address != shown || !address.char_indices().all(is_plain) {
             self.html.push(" aria-label=\"");
             self.html.push(scheme);
-            self.html.push_address(address);
+            self.html.push_address(&address);
             self.html.push(r#"" data-tooltip-position="top""#);
         }
         self.html.push(r#" target="_blank">"#);
@@ -341,7 +353,9 @@ impl Writer<'_> {
     /// other links, by `raw-html/boundary-javascript-link` and `boundary-data-url-link`.
     fn wikilink(&mut self, link: &Wikilink) {
         self.html.push(r#"<a class="internal-link""#);
-        if !is_program(&link.link) {
+        // The address is written as it stands. A browser ignores white space and control characters before the
+        // scheme and in it.
+        if !is_program(link.link.chars().filter(|it| *it > ' ')) {
             self.html.push_attribute("href", &link.link);
         }
         self.html.push_attribute("data-href", &link.link);
@@ -363,6 +377,22 @@ impl Writer<'_> {
                 self.html.push("\n");
             }
         }
+    }
+
+    /// For Obsidian it is a text of its own, by how remark-parse 8 puts texts together. So only white space
+    /// right after a line break goes.
+    fn entity(&mut self, entity: &str) {
+        let Some((_, meaning)) = entity::find(entity, Rules::Text, &mut Steps::default()) else {
+            return;
+        };
+        for character in meaning.characters() {
+            if self.trim != Trim::Next || !is_white_space(character) {
+                self.trim = Trim::No;
+                self.html.push_text(character.encode_utf8(&mut [0; 4]));
+            }
+        }
+        self.trim = Trim::No;
+        self.is_after_line = false;
     }
 
     /// A line of text, or a part of one.
@@ -415,14 +445,22 @@ impl Writer<'_> {
     }
 }
 
-/// Of an ordered list, without the zeros before it.
-fn first_number(list: &str) -> &str {
+/// Of an ordered list, as JavaScript writes it: without the zeros before it, and with more than 15 digits as
+/// the nearest number of 64 bits, by `lists/malformed-start-of-…-digits`.
+fn first_number(list: &str) -> Cow<'_, str> {
     let list = list.trim_start_matches([' ', '\t']);
     let end = list.find(|it: char| !it.is_ascii_digit());
     let digits = list.get(..end.unwrap_or(list.len())).unwrap_or_default();
     match digits.trim_start_matches('0') {
-        "" if !digits.is_empty() => "0",
-        number => number,
+        "" if !digits.is_empty() => "0".into(),
+        number if number.len() <= 15 => number.into(),
+        number => match number.parse::<f64>() {
+            // A guess.
+            Ok(f64::INFINITY) => "Infinity".into(),
+            Ok(number) if number >= 1e21 => format!("{number:e}").replace('e', "e+").into(),
+            Ok(number) => number.to_string().into(),
+            Err(_) => number.into(),
+        },
     }
 }
 
@@ -448,39 +486,35 @@ fn needs_encoding(address: &str, at: usize) -> bool {
     }
 }
 
-/// Whether a browser may take the address for a program. It ignores the case, and white space and
-/// control characters before the scheme and in it.
-fn is_program(address: &str) -> bool {
+/// Whether a browser may take the address for a program, whatever the case. With [`Html::push_address`] white
+/// space and control characters are written as `%09` and the like, and then there is no scheme:
+/// `java%09script:` is the name of a file.
+fn is_program(address: impl Iterator<Item = char> + Clone) -> bool {
     ["javascript:", "vbscript:", "data:"].iter().any(|scheme| {
-        let visible = address.chars().filter(|character| *character > ' ');
-        let start = visible.map(|character| character.to_ascii_lowercase());
+        let start = address
+            .clone()
+            .map(|character| character.to_ascii_lowercase());
         start.take(scheme.len()).eq(scheme.chars())
     })
 }
 
-/// The language of code: up to the first space or tab after the fence, which may be nothing. In parts,
-/// because a copy of it can be as long as the note.
-fn language<'a>(note: &'a Document<'a>, code: NodeId) -> impl Iterator<Item = &'a str> + use<'a> {
+/// The language of code: up to the first space or tab after the fence, which can be an entity too. No text, because a copy of it can be as long as the note.
+fn language<'a>(note: &'a Document<'a>, code: NodeId) -> impl Iterator<Item = char> + use<'a> {
     let info = note.first_child(code);
     let info = info.filter(|id| note.kind(*id) == Kind::Info);
-    let mut is_ended = false;
     let parts = info.into_iter().flat_map(|info| note.children(info));
-    parts.map_while(move |id| {
+    let characters = parts.flat_map(|id| {
         let text = note.source(id);
-        if is_ended {
-            return None;
-        }
-        if note.kind(id) == Kind::Escape {
-            return text.get(1..);
-        }
-        let end = text.find([' ', '\t']);
-        is_ended = end.is_some();
-        text.get(..end.unwrap_or(text.len()))
-    })
-}
-
-fn is<'a>(parts: impl Iterator<Item = &'a str>, text: &str) -> bool {
-    parts.flat_map(str::bytes).eq(text.bytes())
+        let (text, entity) = match note.kind(id) {
+            Kind::Escape => (text.get(1..), None),
+            Kind::Entity => (None, entity::find(text, Rules::Text, &mut Steps::default())),
+            _ => (Some(text), None),
+        };
+        let meaning = entity.map(|(_, meaning)| meaning.characters());
+        let text = text.unwrap_or_default().chars();
+        text.chain(meaning.into_iter().flatten())
+    });
+    characters.take_while(|it| !matches!(it, ' ' | '\t'))
 }
 
 /// The page so far. If it cannot get longer, it stays as it is, and [`Html::finish`] says why.
@@ -590,16 +624,13 @@ impl Html {
         self.push("\"");
     }
 
-    fn push_lower_case(&mut self, text: &str) {
-        self.push_escaped(text, |character| {
-            let at = "ABCDEFGHIJKLMNOPQRSTUVWXYZ".find(character)?;
-            "abcdefghijklmnopqrstuvwxyz".get(at..=at)
-        });
+    fn push_lower_case(&mut self, character: char) {
+        self.push(character.to_ascii_lowercase().encode_utf8(&mut [0; 4]));
     }
 
     /// A part of a class, in double quotes. No character of it can start another class.
-    fn push_class(&mut self, text: &str) {
-        self.push_escaped(text, |character| match character {
+    fn push_class(&mut self, character: char) {
+        self.push_escaped(character.encode_utf8(&mut [0; 4]), |it| match it {
             '&' => Some("&amp;"),
             '<' => Some("&lt;"),
             '>' => Some("&gt;"),

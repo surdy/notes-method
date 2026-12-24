@@ -9,7 +9,8 @@
 use crate::chars::is_white_space;
 use crate::source::{Piece, Place, Steps, offset};
 
-/// The elements that start a block, whatever is after them on their line.
+/// The elements that start a block, whatever is after them on their line. Sorted, because each quote around
+/// a line can ask for its name again.
 const BLOCKS: [&str; 65] = [
     "address",
     "article",
@@ -78,6 +79,9 @@ const BLOCKS: [&str; 65] = [
     "ul",
 ];
 
+/// The most that finding a name in [`BLOCKS`] takes.
+const COMPARISONS: usize = 7;
+
 /// Of these, the content is no text. It goes on over blank lines.
 const RAW: [&str; 3] = ["script", "pre", "style"];
 
@@ -111,7 +115,7 @@ impl End {
 
 /// If a block of HTML starts with this line, what ends it. `line` has no white space before it. The start
 /// can interrupt a paragraph and a quote.
-pub(crate) fn opening(line: &str) -> Option<End> {
+pub(crate) fn opening(line: &str, steps: &mut Steps) -> Option<End> {
     let after = line.strip_prefix('<')?;
     let is_end_tag = after.starts_with('/');
     let name = after.strip_prefix('/').unwrap_or(after);
@@ -119,9 +123,10 @@ pub(crate) fn opening(line: &str) -> Option<End> {
     let is_part = |byte: &u8| byte.is_ascii_alphanumeric();
     let length = name.bytes().take(11).take_while(is_part).count();
     let (name, rest) = name.split_at_checked(length)?;
-    let is_one_of = |names: &[&str]| names.iter().any(|it| it.eq_ignore_ascii_case(name));
     let is_ended = rest.is_empty() || rest.starts_with(is_white_space) || rest.starts_with('>');
-    if is_ended && !is_end_tag && is_one_of(&RAW) {
+    let is_raw = || RAW.iter().any(|it| it.eq_ignore_ascii_case(name));
+    steps.add(length + RAW.len() + 1);
+    if is_ended && !is_end_tag && is_raw() {
         return Some(End::RawTag);
     }
     if after.starts_with("!--") {
@@ -136,8 +141,13 @@ pub(crate) fn opening(line: &str) -> Option<End> {
         }
         return after.starts_with("[CDATA[").then_some(End::Text("]]>"));
     }
-    let is_ended = is_ended || rest.starts_with("/>");
-    (is_ended && is_one_of(&BLOCKS)).then_some(End::EmptyLine)
+    if !is_ended && !rest.starts_with("/>") {
+        return None;
+    }
+    steps.add(COMPARISONS * (length + 1));
+    let name = || name.bytes().map(|byte| byte.to_ascii_lowercase());
+    let found = BLOCKS.binary_search_by(|it| it.bytes().cmp(name()));
+    found.is_ok().then_some(End::EmptyLine)
 }
 
 /// Whether the line has a single tag, of any element, and nothing else. That starts a block too, but it does
@@ -525,4 +535,24 @@ fn is_name(character: char, is_start: bool) -> bool {
 /// Whether it can be in a value without quotes.
 fn is_unquoted(character: char) -> bool {
     character > ' ' && !matches!(character, '"' | '\'' | '=' | '<' | '>' | '`')
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_names_of_blocks_are_found() {
+        assert!(BLOCKS.is_sorted_by(|a, b| a < b));
+        assert_eq!(BLOCKS.len().ilog2() as usize + 1, COMPARISONS);
+        for name in BLOCKS {
+            for name in [name.to_string(), name.to_ascii_uppercase()] {
+                let end = opening(&format!("</{name}>"), &mut Steps::default());
+                assert_eq!(end, Some(End::EmptyLine), "{name}");
+            }
+        }
+        for name in ["", "a", "zz", "blockquotes", "di", "divs", "\u{e9}"] {
+            assert_eq!(opening(&format!("</{name}>"), &mut Steps::default()), None);
+        }
+    }
 }

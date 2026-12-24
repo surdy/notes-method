@@ -46,7 +46,9 @@ pub const THIRD_PARTY: &str = include_str!("../THIRD-PARTY.md");
   of code or the marker of a quote, another text starts. So a position inside a text is always
   exact. The writer puts them together, and finds the line endings in them.
 - Code has its content as children, without indentation and padding. What stands after a fence is a
-  child `Info`, with its escapes.
+  child `Info`, with its escapes and entities.
+- The tree has an entity as it is written, and an address too. The writer knows what they stand for, by
+  `entity.rs`. Whether an address runs a program is asked after its entities are read.
 - `[a]` and `[a][b]` are nodes whether or not `b` is defined, as in remark-parse 8. The writer
   decides what becomes of them, so definitions need no pass before the inlines.
 - Raw HTML is a node with its lines as children, one kind for blocks and one for what is in a text. An
@@ -111,6 +113,9 @@ and those for finding files each of the 1,730 notes that have no other kind of l
   alias, `aria-label` has this text. The page does not say whether the file is there.
 - **Addresses that are programs**, `javascript:`, `vbscript:` and `data:`, get no `href`. Obsidian
   does this for other links (`raw-html/boundary-javascript-link`), and `data-href` still has them.
+  **Open, for #325**: this is a list of what is forbidden, for addresses in `<…>` too. So `file://`,
+  `blob://`, `view-source://` and `ms-msdt://` stay links, and with a click on one a browser or the system
+  opens another program. Once pages are shown, a list of what is allowed would be safer. It is not decided.
 - **`href` is not where a link leads.** It is the target as it stands, as in Obsidian, so
   `[[//evil.example/x]]` and `[[file:///a]]` become real addresses. The viewer must follow
   `data-href` itself, and never let the browser follow `href` of an `internal-link` (#325).
@@ -244,7 +249,15 @@ That was not done: it would help only notes that nobody writes, and indentation 
   `math/boundary-across-paragraphs`, but for a comment no other `%`, not even one, and for maths no `$`, by
   `comments/boundary-with-markdown` and `math/malformed-empty-inline`. With text before it on its line, a
   mark opens nothing here, by `beside-text/math-block--aligned-before-comma`. So the line that was meant to
-  close it opens one.
+  close it opens one. `%%` ends a comment wherever it is, but `$$` ends maths only at the end of its line, by
+  `math/boundary-heading-right-after-the-end`, where spaces can follow, but no tab: `$$ # b` lets it go on to the end of the note, the quote or
+  the item. The mark that opens first counts, by `math/boundary-block-comment-across-the-end` and
+  `comments/boundary-open-math-block-within`.
+- **For #321: a block can start in the middle of a line**, right after the `%%` that ends a comment. In
+  `%% # b`, and in `%%# b`, there is a heading at 2:2, and lists and quotes are the same
+  (`comments/boundary-heading-right-after-the-end`, `…-stuck-to-the-end`, `boundary-list-right-after-the-end`,
+  `boundary-quote-right-after-the-end`, each also in a quote and an item). Until then this one block is
+  missing: its line is text, and only the next line can start one. #321 has to divide the piece of the line.
 - **What goes across blocks does not fit.** A `%%` or `$$` that opens in running text and closes
   several blocks later is no list of whole lines. It may need a pass before the blocks. Captures
   decide (#314, #321).
@@ -297,8 +310,12 @@ value from before, so it is a stack. That is why `[a </a> [b](c) d](e)` has a li
 So **the pass over the inlines carries state from block to block**: there is one for the whole note,
 and it goes through the blocks in their order, never lazily or in parallel. This is remark-parse 8's
 behaviour: after `a <a href="x"> b`, links are off in the next paragraph, in a quote and in a list,
-up to the next `</a>`. No visible capture has a text that decides whether Obsidian does the same
-(see [Open](#open)). If it does not, the flag is cleared at each block, and nothing else changes.
+up to the next `</a>`. Obsidian does the same, also from inside a comment: after `%%<a href="x">%%`, on one line
+or as a block of its own, `[b](…)` stays text in the next paragraph too, while wikilinks work
+(`comments/boundary-link-tag-within-then-link`, `boundary-block-link-tag-within-then-link`,
+`boundary-link-tag-within-then-wikilink`). The port keeps the flag in the same way, but has only addresses in `<…>` to
+show it until links come. **For #321**: the tags in a comment still have to be found then. After an open `<a href="x">` that shows, `<https://…>` stays text, as in the
+port (`raw-html/malformed-open-link-tag-then-address`).
 
 **Looking ahead** is answered from tables. Each lists the runs of one marker in the paragraph, from
 one pass over the buffer when it is first needed. How an entry is found depends on where the
@@ -417,9 +434,11 @@ The browser reads the whole page at once, and it is cleaned then. All from `raw-
 | an element that is not closed | takes in all blocks after it | `malformed-unclosed-block`, `malformed-unclosed-inline` |
 | `</div>` that closes nothing | goes | `malformed-closing-only` |
 
-No note has `form`, `input`, `button`, `svg`, `math`, `object`, `embed`, `base`, `meta`, `link`, `template`
-or `noscript`, nor `srcdoc`, `srcset`, `target`, `file:` or a URL in a `style`. What Obsidian does with
-them is not known.
+**For #322**: `form`, `input`, `button`, `select`, `svg`, `math`, `object`, `embed`, `base`, `meta`, `link`,
+`template` and `noscript`, and `srcdoc`, `srcset`, `target`, `file:`, entities in `javascript:`, and a URL in a
+`style` have captures now, `raw-html/boundary-tag-…`, 24 of them. They are to be read for the list of what is
+allowed. One that is easy to miss: `is="…"` removes the element and its text
+(`boundary-tag-is-attribute`).
 
 ### What is planned
 
@@ -445,10 +464,15 @@ Obsidian lets through more than is good for Notesmith. These four are **open**, 
 before #322. Each is a difference
 from a capture, and so a class of waivers (#322).
 
-1. **`iframe`.** Its scripts run without an origin, but they can ask any address. The daemon answers reads
-   to every origin (`CorsLayer::permissive`, ADR 0003), so by what the code says, a page in a frame could
-   read the vault and send it away. Proposed: no frames, but a link to the address. Later, for hosts that
-   the user allows.
+1. **`iframe`.** By ADR 0028 and `access.rs`, not tried in a browser: a page in a frame can no longer read the
+   vault. With Obsidian's `sandbox` it has no origin, so its scripts send `Origin: null` or
+   `Sec-Fetch-Site: cross-site`, and the daemon refuses both, also for reads. This rests on the `sandbox`
+   **without `allow-same-origin`**: with it, a frame with an address of the daemon, such as an HTML file in
+   the vault, would have all rights of the app, because the daemon does answer when its own app asks for a
+   frame. What the check does not solve: scripts of others run while a note is open, they can send requests
+   to any other server, in the user's network too, and they draw what they like inside the note. A browser
+   that sends no `Sec-Fetch-Site` still gets a `GET` to the daemon through, without seeing the answer.
+   Proposed as before: no frames, but a link to the address. Later, for hosts that the user allows.
 2. **`style`.** `position: fixed` can lay something over the app that looks like a part of it. Proposed: a
    list of properties for text, colour, size and space, without `position` and without `url()`.
 3. **Names that the app acts on.** With `class="internal-link" data-href="…"`, or a checkbox like that of a
@@ -519,7 +543,18 @@ Obsidian's**: look for a case in the corpus before relying on one.
 - If a note ends right after a fence and its language, the spaces at its end count as part of what
   is after the fence. The port drops them, because nothing shows them.
 - Entities from old HTML count without `;`: `&copy 1`. This one Obsidian shares, by
-  `commonmark/entity-and-numeric-character-references/e745966d02`.
+  `commonmark/entity-and-numeric-character-references/e745966d02`. Numbers do too, `&#65`, and so does the
+  start of a name: `&notit;` is `¬it;`. In an address each needs its `;`, so `?a&copy=b` stays, but the
+  text on the page is `?a©=b`.
+- After a fence, and in what comes with links, escapes are read before entities. So `\&amp;` is an entity
+  there, and in a text it is not. **Obsidian does not do this** after a fence, by a capture that is not in the
+  corpus yet, and neither does the port.
+- 97 of its names of entities are not in HTML: they lack the last letter, such as `&cop;` and `&no;`. For
+  `&par;`, `&ord;`, `&ecir;` and `&ocir;` it has the character of `&para;` and so on. **Obsidian has the names of
+  HTML**, by another such capture, and so has the port: `tools/ofm-entities/names.mjs`.
+- An `&` that starts no entity repeats the entity before it in the same piece of text: `&copy; &!` is
+  `© ©!`, and `<x://a?b&amp;c&d>` leads to `x://a?b&c&`. **Obsidian does not do this**, by a third one, and
+  neither does the port.
 - The label of a definition may contain a blank line.
 - An indented line after a quote is code and ends the quote. After a paragraph it goes on.
 - A line with a tab and nothing else does not end a paragraph, and one with spaces does.
@@ -568,7 +603,9 @@ Each is a branch and a review of its own, on top of the one before.
 | 7 | Addresses without markers | only where links are not switched off | |
 | 8 | Tables | the content of a cell needs all inlines | `Around::is_table` |
 
-`hides` in `block.rs`, for comments and maths, and `Around::is_comment` stay until #321.
+`hides` in `block.rs`, for comments and maths, and `Around::is_comment` stay until #321. `hides` is asked in
+three places that have to agree, and that go together: for the first line of a block (`block`), for the later
+lines of a paragraph (`paragraph`), and again for those lines when `block` works out what is hidden after it.
 
 ### After it
 
@@ -583,7 +620,7 @@ Each is a branch and a review of its own, on top of the one before.
 | #325–#327 | the switch, with links that follow `data-href`, and `notesmith licenses` before the first release with the library | not estimated |
 
 In all **6,500 to 10,000 lines**, about 4,000 to 6,000 of them the parser, besides a generated table
-of 2,222 entities and the tests. For comparison: remark-parse 8 has 3,529 lines of code, without its
+of 2,125 entities and the tests. For comparison: remark-parse 8 has 3,529 lines of code, without its
 packages and any syntax of Obsidian's. The prototype has about 1,540, and the writer of the
 bake-off, which lacks callouts, footnotes and embeds, about 610. The estimates are judgement from
 these, not measurements. Lists and the look-ahead for links are the likeliest to grow.
@@ -602,11 +639,7 @@ then.
 | the second byte order mark counts in the first line of a list | two byte order marks, then `- a\n  - b` |
 | a line of spaces between items and in one | `- a\n \n b`, and `- a\n   \n- b` |
 | one column more for the numbers 1 to 9 with a dot | `1. a\n\n    b`, and `1) a\n\n    b` |
-| no heading before the next `%%`, a guess | `%%` on its own line, then a heading: right below it, after blank lines, and on the line that has the closing `%%` |
-| a line of an item without indentation keeps the other lines from losing theirs | `- a`, two spaces and `- b`, then `c`. Obsidian does not count `c`: in `Formatting/Lists.md` of the sandbox, which stands alone, the inner item starts after the spaces. Wanted: `- a`, blank line, six spaces and `b`, then `c`, and the same with one space before `c`, where the page shows it |
-| HTML in `%%` is no block, and does not switch links off, a guess | `%%`, `<div>`, `%%`, each on its own line; and `%%<a href="x">%% <https://a.bc>` |
-| addresses in `<…>` with any scheme are links | `<é://x>`, `<!x@y>`, `<MAILTO:a@b>` |
-| zeros go from the number of a list | `003. a`, and a number of more than 16 digits |
+| an entity is a text of its own, so white space from it goes only right after a line break. Captured, but not in the corpus yet, and Obsidian keeps more of it: two spaces in the last two | two spaces, a line ending and `&nbsp; a`, `&#32;&#32;a`, and ` &#32;a` |
 | links count at any size | a note of one line, longer than 4 MiB, with one link |
 | `b"t"` | `[a](b"t")` |
 | text, then a link from the `a` | `xéa@b.cd` |
@@ -626,7 +659,6 @@ then.
 | no code, a paragraph | a tab and `a`, then a space, a tab and `b` |
 | ends the paragraph, starts one | `a`, a line with U+00A0, `b` |
 | a class with U+FFFD, **chosen**: Obsidian ends the language there, and the rest is a class of its own, which a note must not add | ` ``` ` and `a`, a form feed, `b`; the same with U+00A0 in the place of the form feed |
-| U+00A0 becomes a space with any language | ` ```nope `, a line `a` U+00A0 `b`; the same with ` ```c++ `, where it stays, and with ` ```mermaid ` |
 | an alias after an empty target | `[[ \|a]]`, where only white space is before the `\|` |
 | one backslash goes | `[[a\\\\]]`, and `[[a\ ]]` with a space after it |
 | `aria-label` as the text stands | `[[a` U+00A0 `b\|c]]`; `[[a\|a]]`; `[[#\|a]]`, where it is empty |

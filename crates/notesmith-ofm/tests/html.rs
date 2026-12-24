@@ -108,6 +108,16 @@ fn ordered_lists_have_their_number() {
     list(" 0. a", " start=\"0\"");
     list("003. a", " start=\"3\"");
     list("123456789) a", " start=\"123456789\"");
+    // lists/malformed-start-of-seventeen-digits, malformed-start-of-thirty-digits
+    list("123456789012345) a", " start=\"123456789012345\"");
+    list("12345678901234567. a", " start=\"12345678901234568\"");
+    let source = "123456789012345678901234567890) a";
+    list(source, " start=\"1.2345678901234568e+29\"");
+    // From the rules of JavaScript alone.
+    let long = |digits: &str| format!(" start=\"{digits}\"");
+    list("999999999999999999999. a", &long("1e+21"));
+    list("100000000000000000000. a", &long("100000000000000000000"));
+    list(&format!("1{}. a", "0".repeat(400)), &long("Infinity"));
 }
 
 #[test]
@@ -159,6 +169,21 @@ fn code_in_a_line() {
 
 #[test]
 fn blocks_of_code() {
+    // lists/boundary-six-spaces-after-blank-line, boundary-six-spaces-then-one-space
+    for (after, code) in [("c", "b"), (" c", " b")] {
+        let list = "<ul>\n<li dir=\"auto\">\n<p>a</p>\n<pre><code>";
+        let rest = "\n</code>§</pre>\n<p>c</p>\n</li>\n</ul>";
+        check(
+            &format!("- a\n\n      b\n{after}\n"),
+            &format!("{list}{code}{rest}"),
+        );
+    }
+    // code-blocks/unicode-no-break-space-in-c-plus-plus
+    let start = r#"<pre class="language-none"><code class="language-c++ language-none is-loaded">"#;
+    check(
+        "```c++\na\u{a0}b\n```\n",
+        &format!("{start}a b\n</code>§</pre>"),
+    );
     // commonmark/fenced-code-blocks, indented-code-blocks
     check(
         "```\n<\n >\n```\n",
@@ -218,7 +243,7 @@ fn languages_are_classes() {
         "a\u{c}copy-code-button",
         "language-a\u{fffd}copy-code-button",
     );
-    none("a\0&quot;", "language-a\u{fffd}&amp;quot;");
+    none("a\0&amp;quot;", "language-a\u{fffd}&amp;quot;");
 }
 
 #[test]
@@ -340,7 +365,7 @@ fn headings() {
     check(
         "# a &amp; \"d\" \\# `b`\n",
         "<h1 data-heading=\"a &amp;amp; &quot;d&quot; \\# `b`\" dir=\"auto\">\
-         a &amp;amp; \"d\" # <code>b</code></h1>",
+         a &amp; \"d\" # <code>b</code></h1>",
     );
     // indented-code-blocks/d2d798ba61, atx-headings/041272438c
     check(
@@ -416,10 +441,16 @@ fn addresses_in_brackets() {
         "x://é\"%zz%2f'",
     );
     check("<x://a@b>", " href=\"x://a@b\"|", "x://a@b");
-    // Ours, as for wikilinks.
+    // Encoded, a control character is a part of the name of a file.
+    check(
+        "<\u{1}JavaScript://a>",
+        &encoded("%01JavaScript://a"),
+        "\u{1}JavaScript://a",
+    );
+    // autolinks/boundary-javascript-in-angle-brackets, and ours, as for wikilinks
     for address in [
         "javascript://%0aalert(1)",
-        "\u{1}JavaScript://a",
+        "JavaScript://a",
         "data://a",
         "vbscript://a",
     ] {
@@ -433,8 +464,8 @@ fn addresses_in_brackets() {
 fn text_is_escaped() {
     // line-breaks/malformed-null-character, commonmark/backslash-escapes/6be0cfe089
     check_paragraph("a\0b", "ab", "ab");
-    let source = "\\<br/> <!-- & &amp; \"'";
-    let expected = "&lt;br/&gt; &lt;!-- &amp; &amp;amp; \"'";
+    let source = "\\<br/> <!-- & &amp; &amp;amp; &lt;b&gt; \"&quot;'";
+    let expected = "&lt;br/&gt; &lt;!-- &amp; &amp; &amp;amp; &lt;b&gt; \"\"'";
     check_paragraph(source, expected, expected);
     check_paragraph(
         "`</code>`",
@@ -443,6 +474,197 @@ fn text_is_escaped() {
     );
     let control = "a\u{1}\u{8}\u{b}\u{1b}\u{7f}\u{85}\u{202e}b";
     check_paragraph(control, control, control);
+}
+
+#[test]
+fn entities() {
+    let check = |source, expected| check_paragraph(source, expected, expected);
+    // commonmark/entity-and-numeric-character-references/c72d2fa2ca, 89e0f0f6cf, c7b2cecd14, 01bc8f6592
+    check("&#35; &#1234; &#992; &#0;\n", "# Ӓ Ϡ \u{fffd}");
+    check("&#X22; &#XD06; &#xcab;\n", "\" ആ ಫ");
+    check("foo&#10;&#10;bar\n", "foo\n\nbar");
+    check_paragraph("&#42;foo&#42;\n*foo\n", "*foo*\n*foo", "*foo*<br>\n*foo");
+    // .../8e3c96f687
+    let source = "&nbsp; &amp; &copy; &AElig; &Dcaron;\n&frac34; &HilbertSpace; &DifferentialD;\n\
+                  &ClockwiseContourIntegral; &ngE;\n";
+    let strict = "&nbsp; &amp; © Æ Ď\n¾ ℋ ⅆ\n∲ ≧\u{338}";
+    check_paragraph(source, strict, &strict.replace('\n', "<br>\n"));
+    // .../e745966d02
+    check("&nbsp &x; &#; &#x;", "&nbsp; &amp;x; &amp;#; &amp;#x;");
+    // Decoded once, whatever it gives.
+    check("&amp;lt;b&amp;#62;", "&amp;lt;b&amp;#62;");
+    check("&lt;b onclick=&quot;a&quot;>", "&lt;b onclick=\"a\"&gt;");
+    // Not captured. An entity is a text of its own: only right after a break, its white space goes.
+    check_paragraph("a\n&#32;b", "a\n b", "a<br>\nb");
+    check("a  \n&nbsp; b", "a<br>\n b");
+    check("a  \n&#32;&#32;b", "a<br>\n b");
+    check("a  \n &#32;b", "a<br>\n b");
+    check_paragraph("a&#32; \nb", "a \nb", "a <br>\nb");
+}
+
+#[test]
+fn languages_can_have_entities() {
+    let check = |source: &str, classes: [&str; 2]| {
+        let [pre, code] = classes;
+        let expected = format!("<pre class=\"{pre}\"><code class=\"{code}\">a\n</code>§</pre>");
+        check(&format!("```{source}\na\n```"), &expected);
+    };
+    // commonmark/entity-and-numeric-character-references/977eed4b55
+    let classes = ["language-none", "language-föö language-none is-loaded"];
+    check(" f&ouml;&ouml;", classes);
+    // A guess. The rules are those of a language without entities.
+    check(
+        "&#82;ust&#32;b",
+        ["language-rust", "language-rust is-loaded"],
+    );
+    let classes = [
+        "language-none",
+        "language-a\u{fffd}b language-none is-loaded",
+    ];
+    check("a&nbsp;b".replace("&nbsp;", "&NewLine;").as_str(), classes);
+    // Captured, but not in the corpus yet: no escape is read before an entity, and a space ends the language
+    // at its start too.
+    let copy = [
+        "language-none",
+        "language-&amp;copy; language-none is-loaded",
+    ];
+    check("\\&copy;", copy);
+    check("&#99;pp", ["language-cpp", "language-cpp is-loaded"]);
+    self::check("```&#32;a\na\n```", "<pre><code>a\n</code>§</pre>");
+    let classes = [
+        "language-none",
+        "language-&quot;&gt;&lt;b&gt; language-none is-loaded",
+    ];
+    check("&quot;&gt;&lt;b&gt;", classes);
+}
+
+/// The address is read as a whole before it is asked whether it runs a program, and only once.
+#[test]
+fn addresses_with_entities() {
+    let link = |source: &str| {
+        let page = page(source, true);
+        let start = page.find("<a ").expect(&page);
+        page[start..]
+            .split_inclusive("</a>")
+            .next()
+            .unwrap()
+            .to_string()
+    };
+    let address = |source: &str| {
+        let link = link(source);
+        let href = link.strip_prefix("<a href=\"");
+        href.map(|rest| rest.split('"').next().unwrap().to_string())
+    };
+    // Captured, but not in the corpus yet. How it is written is from autolinks/unicode-path.
+    let some = |href: &str| Some(href.to_string());
+    assert_eq!(address("<x://a?b&amp;c>"), some("x://a?b&amp;c"));
+    assert_eq!(
+        address("<x://a?b&copy=c&auml;>"),
+        some("x://a?b&amp;copy=c%C3%A4")
+    );
+    assert_eq!(
+        address("<x://a?b&amp;amp;c&#38;lt;>"),
+        some("x://a?b&amp;amp;c&amp;lt;")
+    );
+    assert_eq!(
+        address("<x://&quot;&gt;&Tab;&#0;>"),
+        some("x://%22%3E%09%EF%BF%BD")
+    );
+    assert_eq!(address("<x://%&#52;1>"), some("x://%41"));
+    assert_eq!(address("<a&#58;b@c>"), some("mailto:a:b@c"));
+    assert_eq!(
+        address("<https://example.com/?d&copy=e&auml;>"),
+        some("https://example.com/?d&amp;copy=e%C3%A4")
+    );
+    assert!(
+        link("<https://example.com/?d&copy=e&auml;>").ends_with(">https://example.com/?d©=eä</a>")
+    );
+    assert_eq!(address("<x://a?d&amp;e&f>"), some("x://a?d&amp;e&amp;f"));
+    assert_eq!(address("<é://x>"), some("%C3%A9://x"));
+    assert_eq!(address("a <!x@y>"), some("mailto:!x@y"));
+    // If the text shows something else, the address is there for the pointer.
+    let label = "aria-label=";
+    assert!(!link("<x://a?b&amp;c>").contains(label));
+    assert!(link("<x://a?b&copy=c>").contains(label));
+    assert!(link("<x://a?b&copy=c>").ends_with(">x://a?b©=c</a>"));
+
+    // A guess: after a line break, white space at the start of what it shows stays.
+    assert!(link("a  \n<&nbsp;x://b>").ends_with(">&nbsp;x://b</a>"));
+
+    for program in [
+        "&#106;avascript://%0aalert(1)",
+        "&#x6A;&#x41;vascript://a",
+        "&#0000000106;avascript://a",
+        "javascript&colon;//a?b://c",
+        "javascript&#58;//a?b://c",
+        "javascript&#x3a;alert('://')",
+        "vb&#115;cript://a",
+        "&#100;ata&colon;text/html,://",
+    ] {
+        assert_eq!(address(&format!("<{program}>")), None, "{program}");
+        assert_eq!(address(&format!("> - a <{program}>")), None, "{program}");
+    }
+    // Obsidian keeps these. They run nothing, only because what a browser would ignore is encoded.
+    for (source, expected) in [
+        ("java&Tab;script://b", "java%09script://b"),
+        ("java&#9;script&#13;://a", "java%09script%0D://a"),
+        ("&NewLine;java&NewLine;script://a", "%0Ajava%0Ascript://a"),
+        ("&#1;&#32;javascript://a", "%01%20javascript://a"),
+        ("&nbsp;&#127;data://a", "%C2%A0%7Fdata://a"),
+    ] {
+        assert_eq!(address(&format!("<{source}>")), some(expected));
+    }
+    for number in 0..=0x20 {
+        for source in [
+            format!("<java&#{number};script://a>"),
+            format!("<&#{number};javascript://a&#{number};>"),
+        ] {
+            let href = address(&source).unwrap();
+            assert!(
+                href.bytes().all(|byte| (b'!'..=b'~').contains(&byte)),
+                "{href}"
+            );
+        }
+    }
+    // The meaning of an entity is not read again, here or by the browser. So these run nothing.
+    for (source, expected) in [
+        ("&amp;#106;avascript://a", "&amp;#106;avascript://a"),
+        ("&#38;#106;avascript://a", "&amp;#106;avascript://a"),
+        ("&amp;amp;#106;avascript://a", "&amp;amp;#106;avascript://a"),
+        ("java&amp;Tab;script://a", "java&amp;Tab;script://a"),
+        (
+            "javascript&amp;colon;//a?b://c",
+            "javascript&amp;colon;//a?b://c",
+        ),
+        // Without `;` it is none in an address.
+        ("&#106avascript://a", "&amp;#106avascript://a"),
+        ("java&Tabscript://a", "java&amp;Tabscript://a"),
+    ] {
+        assert_eq!(address(&format!("<{source}>")), some(expected));
+    }
+}
+
+/// links/link-characters/ampersand-entity: Obsidian does not decode them there. So the page has to say that
+/// they are none.
+#[test]
+fn wikilinks_have_no_entities() {
+    for target in [
+        "&#106;avascript:alert(1)",
+        "javascript&colon;alert(1)",
+        "java&Tab;script:a",
+        "java&NewLine;script:a",
+        "&amp;#106;avascript:a",
+    ] {
+        let page = page(&format!("[[{target}]] [[{target}|{target}]]"), true);
+        let escaped = target.replace('&', "&amp;");
+        assert_eq!(page.matches(&format!(" href=\"{escaped}\"")).count(), 2);
+        assert!(page.contains(&format!(">{escaped}</a>")), "{page}");
+        // Between the target and its heading there is a `>`.
+        let other = page.replace("&amp;", "").replace("&gt;", "");
+        assert!(!other.contains('&'), "{page}");
+    }
+    let program = page("[[javascript:&amp;]]", true);
+    assert!(!program.contains(" href="), "{program}");
 }
 
 /// Takes away the only tags there can be, and gives the text.
@@ -578,6 +800,34 @@ fn text_of(page: &str) -> String {
     text + rest
 }
 
+/// Of those that are in these tests.
+fn meaning(entity: &str) -> &'static str {
+    let meanings = [
+        ("&lt", "<"),
+        ("&gt", ">"),
+        ("&#60", "<"),
+        ("&#x26", "&"),
+        ("&nbsp", "\u{a0}"),
+        ("&nGt", "≫\u{20d2}"),
+        ("&CounterClockwise", "∳"),
+        ("&#32", " "),
+        ("&not", "¬"),
+        ("&NewLine;", "\n"),
+        ("&Tab;", "\t"),
+        ("&colon;", ":"),
+        ("&#106", "j"),
+        // A long number, or one of many.
+        ("&#1", "\u{1}"),
+    ];
+    let known = meanings.iter().find(|(start, _)| entity.starts_with(start));
+    let (_, meaning) = known.expect(entity);
+    if entity.len() > 1_000 {
+        "\u{fffd}"
+    } else {
+        meaning
+    }
+}
+
 /// What the tree says that the text is, without what the page may leave out.
 fn text_in(note: &Document) -> String {
     let info = |id| {
@@ -589,6 +839,7 @@ fn text_in(note: &Document) -> String {
         match note.kind(id) {
             Kind::Text | Kind::Yaml => text.to_string(),
             Kind::Escape => text[1..].to_string(),
+            Kind::Entity => meaning(text).to_string(),
             Kind::Wikilink => {
                 let inside = &text[2..text.len() - 2];
                 match inside
@@ -620,7 +871,14 @@ fn visible(text: &str) -> String {
 
 #[test]
 fn hostile_notes_stay_text() {
-    const PIECES: [&str; 64] = [
+    const PIECES: [&str; 71] = [
+        "&#x26;",
+        "&#106;avascript",
+        "&#106",
+        "&Tab;",
+        "&NewLine;",
+        "&colon;",
+        "&nbsp",
         "\n# ",
         "<https://",
         "<javascript://",
