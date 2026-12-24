@@ -57,7 +57,8 @@ const value = ({ kind, source, children }) =>
 function ours(blocks) {
   return blocks.map((block) => {
     const { kind, start, end, children } = block
-    if (kind !== 'Paragraph') {
+    if (kind === 'ThematicBreak') return ['break', start, end]
+    if (/Code$/.test(kind)) {
       const info = children.find((child) => child.kind === 'Info')
       const [, lang, meta] = /^([^ \t]*)[ \t]*([^]*)$/.exec(info ? value(info) : '')
       return ['code', start, end, lang, meta, value(block)]
@@ -67,7 +68,9 @@ function ours(blocks) {
       : child.kind === 'HardBreak' ? ['break', child.start, child.end]
       : value(child),
     )
-    return ['paragraph', start, end, joined(inlines)]
+    // `Heading(1)`
+    const level = /\d/.exec(kind)?.[0] ?? 0
+    return ['text', +level, start, end, joined(inlines)]
   })
 }
 
@@ -91,7 +94,8 @@ function theirs(note) {
     // It keeps spaces after the last word of a fence, but only if the text ends there too. We never do.
     const meta = (block.meta ?? '').replace(/[ \t]+$/, '')
     if (block.type === 'code') return ['code', ...place, block.lang ?? '', meta, block.value]
-    if (block.type !== 'paragraph') return
+    if (block.type === 'thematicBreak') return ['break', ...place]
+    if (!['paragraph', 'heading'].includes(block.type)) return
     const inlines = block.children.map((child) => {
       const place = [child.position.start.offset, child.position.end.offset]
       if (child.type === 'text') return child.value
@@ -99,7 +103,7 @@ function theirs(note) {
       // One of two spaces is not covered.
       if (child.type === 'break' && text[place[0]] === '\\') return ['break', ...place]
     })
-    if (!inlines.includes(undefined)) return ['paragraph', ...place, joined(inlines)]
+    if (!inlines.includes(undefined)) return ['text', block.depth ?? 0, ...place, joined(inlines)]
   })
   if (!blocks.includes(undefined)) return blocks
 }
@@ -138,6 +142,7 @@ function next(below) {
 const general = [
   'a', 'b c', 'é', '🎉', ' ', '  ', '   ', '    ', '\t', '\n', '\n', '\n\n', '\r\n', '\r', '\u00a0',
   '\u000b', '\f', '\u2028', '\u0085', '\ufeff', '*', '_', '`', '[', ']', '\\', '|', '$', '~',
+  '#', '# ', '\n## ', ' ##', '\n===', '\n---', '\n***\n', '- - -', '_ __',
 ]
 const code = [
   '`', '`', '``', '```', '````', '\n```', '\n~~~', '\n  ```', '~~~~', '\n', '\n', '\r\n', '\r', '\n    ',
@@ -150,19 +155,25 @@ function random(pieces, starts) {
     return { text, expected: theirs(text) }
   })
 }
-report(`remark-parse 8, any text, seed ${seed}`, random(general, ['a', '', 'a\n', mark]))
+const lines = report(`remark-parse 8, any text, seed ${seed}`, random(general, ['a', '', 'a\n', mark]))
 const compared = report(`remark-parse 8, code, seed ${seed}`, random(code, ['a', '', '```', '    a', '~~~', '`']))
 for (const kind of ['code', 'break']) {
   const has = ({ expected }) =>
-    expected.some((block) => block[0] === 'paragraph' && block[3].some((inline) => inline[0] === kind))
-  console.log(`  ${compared.filter(has).length} of them with ${kind} in a paragraph`)
+    expected.some((block) => block[0] === 'text' && block[4].some((inline) => inline[0] === kind))
+  console.log(`  ${compared.filter(has).length} of them with ${kind} in a text`)
 }
-const has = ({ expected }) => expected.some((block) => block[0] === 'code')
-console.log(`  ${compared.filter(has).length} of them with a block of code`)
+for (const [what, is] of [
+  ['a block of code', (block) => block[0] === 'code'],
+  ['a line across', (block) => block[0] === 'break'],
+  ['a heading', (block) => block[0] === 'text' && block[1]],
+]) {
+  const count = (cases) => cases.filter(({ expected }) => expected.some(is)).length
+  console.log(`  ${count(compared)} of them with ${what}, ${count(lines)} of those above`)
+}
 
 const sections = []
 const pages = { 'strict-on': [], 'strict-off': [] }
-const known = ['paragraph', 'code', 'yaml']
+const known = ['paragraph', 'code', 'yaml', 'heading', 'thematicBreak']
 for (const set of ['commonmark', 'gfm', 'handwritten', 'interactions', 'links']) {
   const corpus = join(parity, 'corpus', set)
   const captures = join(parity, 'captures', set)
@@ -218,6 +229,6 @@ function page(text, setting, html) {
   if (/&\w|&#|\^|%%|!\\?\[|\]:|\]\(|\]\[|<[!?/a-z]/i.test(outside)) return
   if (setting === 'strict-on' && /  \r?\n/.test(outside)) return
   html = undrawn(text, html)
-  if (/<(?!\/?(?:(?:p|pre|code|br|span|button|svg|rect|path)\b|a class="internal-link"|\/a>|div class="mermaid |div>))/.test(html)) return
+  if (/<(?!\/?(?:(?:p|h\d|hr|pre|code|br|span|button|svg|rect|path)\b|a class="internal-link"|\/a>|div class="mermaid |div>))/.test(html)) return
   return html.replace(/<span class="token[^>]*>|<\/span>/g, '')
 }
