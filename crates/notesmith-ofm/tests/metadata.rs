@@ -220,6 +220,9 @@ fn frontmatter() {
     let source = "---\nstatus: open\n---   \n\nText after the fence\n";
     assert_eq!(of(source), Some(("status: open", [[0, 0, 0], [2, 6, 23]])));
     assert_eq!(of("---\n---\nText\n"), Some(("", [[0, 0, 0], [1, 3, 7]])));
+    // byte-order-mark/malformed-two-before-frontmatter: the second mark counts.
+    let source = "\u{feff}\u{feff}---\na: 1\n---\n\nb\n";
+    assert_eq!(of(source), Some(("a: 1", [[0, 1, 1], [2, 3, 13]])));
     assert_eq!(of("Text\n"), None);
     check(
         "---\n---\nText\n",
