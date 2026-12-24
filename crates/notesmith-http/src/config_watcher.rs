@@ -23,7 +23,7 @@ pub type SharedVaultWatchers = Arc<Mutex<HashMap<String, crate::watcher::VaultWa
 
 /// How long after the start a vault that another process kept locked is tried again. The
 /// time doubles with every try, up to [`LONGEST_RETRY_INTERVAL`]: each one scans the vault.
-const FIRST_RETRY_INTERVAL: Duration = Duration::from_secs(5);
+const FIRST_RETRY_INTERVAL: Duration = Duration::from_secs(2);
 const LONGEST_RETRY_INTERVAL: Duration = Duration::from_secs(60);
 
 /// How long such a try waits. Nobody is waiting for it, and there will be another one.
