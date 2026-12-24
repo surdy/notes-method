@@ -142,7 +142,7 @@ boundary, structured 4xx (not 500) on malformed request bodies.
    centralizing base-URL resolution in the CLI's daemon client rather than by a
    sync `RemoteOps` (see "The Ops layer"). *(Done.)*
 5. **Auth (later).** Bearer tokens + per-identity scopes, integrated with the
-   existing origin-based `WriteGuard`; loopback exemption for local use.
+   existing access check ([ADR 0028](0028-one-access-check-for-the-daemon.md)); loopback exemption for local use.
    Native HTTPS becomes optional at this point.
 
 ## Alternatives considered
@@ -169,7 +169,6 @@ boundary, structured 4xx (not 500) on malformed request bodies.
 
 - Architecture proposal artifact (diagrams, change tables): produced in the
   design session; this ADR is the authoritative summary.
-- Related ADRs: [0003 — Origin-based CORS](0003-origin-based-cors.md)
-  (`WriteGuard`), [0005 — Capabilities endpoint](0005-capabilities-endpoint.md),
+- Related ADRs: [0028 — One access check for the daemon](0028-one-access-check-for-the-daemon.md), [0005 — Capabilities endpoint](0005-capabilities-endpoint.md),
   [0006 — Crate per domain](0006-crate-per-domain.md),
   [0009 — Resilience to malformed content](0009-resilience-to-malformed-content.md).

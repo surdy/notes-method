@@ -28,7 +28,44 @@ pub struct PeriodicListQuery {
     pub to: Option<String>,
 }
 
+/// `GET …/periodic/{kind}/current`. It must not create the note: browsers send `GET` requests
+/// for links of any origin.
 pub async fn get_current_periodic_note(
+    State(state): State<SharedAppState>,
+    Path((vault_name, kind)): Path<(String, String)>,
+    Query(query): Query<CurrentPeriodicQuery>,
+) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    let kind = parse_period_kind(&kind)?;
+    let target_date = shift_period_date(kind, chrono::Local::now().date_naive(), query.offset);
+    let state = state.read().await;
+    let vault = state.vaults.get(&vault_name).ok_or_else(|| {
+        (
+            StatusCode::NOT_FOUND,
+            Json(json!({ "error": format!("vault not found: {vault_name}") })),
+        )
+    })?;
+
+    let note = crate::scheduler::resolve_periodic_note(
+        &vault.vault_config.load().periodic,
+        kind,
+        target_date,
+        &vault.template_engine,
+    )
+    .map_err(internal_error)?;
+    if !vault.root.join(&note.path).is_file() {
+        return Err((
+            StatusCode::NOT_FOUND,
+            Json(json!({
+                "error": "periodic_note_not_found",
+                "message": format!("{} does not exist yet; POST to the same address creates it", note.path),
+            })),
+        ));
+    }
+    periodic_note_response(vault, &vault_name, note, false)
+}
+
+/// `POST …/periodic/{kind}/current`: create the note if it is missing.
+pub async fn ensure_current_periodic_note(
     State(state): State<SharedAppState>,
     Path((vault_name, kind)): Path<(String, String)>,
     Query(query): Query<CurrentPeriodicQuery>,
@@ -71,22 +108,40 @@ pub async fn get_current_periodic_note(
         );
     }
 
-    let note_path = VaultPath::new(ensured.note.path.clone());
+    periodic_note_response(
+        vault,
+        &vault_name,
+        ensured.note,
+        ensured.created_path.is_some(),
+    )
+}
+
+fn periodic_note_response(
+    vault: &VaultState,
+    vault_name: &str,
+    note: crate::scheduler::ResolvedPeriodicNote,
+    created: bool,
+) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    let note_path = VaultPath::new(note.path.clone());
     let content = vault
         .engine
         .read(&vault.root, &note_path)
         .map_err(note_error)?;
-    let parsed = parse_note(&VaultName::new(vault_name.clone()), &note_path, &content);
+    let parsed = parse_note(
+        &VaultName::new(vault_name.to_string()),
+        &note_path,
+        &content,
+    );
 
     Ok(Json(json!({
-        "created": ensured.created_path.is_some(),
-        "path": ensured.note.path,
+        "created": created,
+        "path": note.path,
         "content": content,
         "frontmatter": parsed.frontmatter,
-        "period_kind": ensured.note.kind.to_string(),
-        "period_key": ensured.note.key,
-        "period_start": ensured.note.period_start.to_string(),
-        "period_end": ensured.note.period_end.to_string(),
+        "period_kind": note.kind.to_string(),
+        "period_key": note.key,
+        "period_start": note.period_start.to_string(),
+        "period_end": note.period_end.to_string(),
     })))
 }
 
