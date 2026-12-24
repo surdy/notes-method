@@ -1,12 +1,14 @@
 use std::collections::HashSet;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 use anyhow::Context;
 use notesmith_core::Note;
 use serde::{Deserialize, Serialize};
 use tantivy::{
-    Index, IndexReader, ReloadPolicy, Term,
+    Index, IndexReader, IndexWriter, ReloadPolicy, TantivyError, Term,
     collector::TopDocs,
+    directory::error::LockError,
     doc,
     query::{BooleanQuery, Occur, Query, QueryParser, TermSetQuery},
     schema::{Field, STORED, STRING, Schema, SchemaBuilder, TEXT, TantivyDocument, Value},
@@ -14,11 +16,13 @@ use tantivy::{
 };
 
 use crate::indexer::extract_note_metadata;
+use crate::wait::{InUse, WaitBudget};
 
 const INDEX_WRITER_MEMORY_BUDGET_BYTES: usize = 50_000_000;
 const TITLE_BOOST: f32 = 2.0;
 
 pub struct SearchIndex {
+    path: PathBuf,
     index: Index,
     reader: IndexReader,
     schema: Schema,
@@ -45,17 +49,37 @@ impl SearchIndex {
         let schema = build_schema();
         let directory = tantivy::directory::MmapDirectory::open(index_dir)?;
         let index = Index::open_or_create(directory, schema.clone())?;
-        Self::from_index(index, schema)
+        Self::from_index(index, schema, index_dir)
     }
 
     pub fn open_in_memory() -> anyhow::Result<Self> {
         let schema = build_schema();
         let index = Index::create_in_ram(schema.clone());
-        Self::from_index(index, schema)
+        Self::from_index(index, schema, Path::new(":memory:"))
     }
 
     pub fn reindex(&self, vault_name: &str, notes: &[Note]) -> anyhow::Result<()> {
-        let mut writer = self.writer()?;
+        self.reindex_with(self.writer()?, vault_name, notes)
+    }
+
+    /// [`Self::reindex`] for an index that was just opened: it waits for another process
+    /// that is writing to the index, instead of failing at once.
+    pub fn first_reindex(
+        &self,
+        vault_name: &str,
+        notes: &[Note],
+        budget: &mut WaitBudget,
+    ) -> anyhow::Result<()> {
+        let writer = budget.spend(|timeout| self.wait_for_writer(timeout))?;
+        self.reindex_with(writer, vault_name, notes)
+    }
+
+    fn reindex_with(
+        &self,
+        mut writer: IndexWriter,
+        vault_name: &str,
+        notes: &[Note],
+    ) -> anyhow::Result<()> {
         writer.delete_term(Term::from_field_text(self.vault_name_field, vault_name));
 
         for note in notes {
@@ -126,13 +150,14 @@ impl SearchIndex {
         self.search_with_query(&filtered_query, limit)
     }
 
-    fn from_index(index: Index, schema: Schema) -> anyhow::Result<Self> {
+    fn from_index(index: Index, schema: Schema, path: &Path) -> anyhow::Result<Self> {
         let reader = index
             .reader_builder()
             .reload_policy(ReloadPolicy::OnCommitWithDelay)
             .try_into()?;
 
         Ok(Self {
+            path: path.to_path_buf(),
             index,
             reader,
             vault_name_field: schema
@@ -148,10 +173,28 @@ impl SearchIndex {
         })
     }
 
-    fn writer(&self) -> anyhow::Result<tantivy::IndexWriter> {
+    fn writer(&self) -> anyhow::Result<IndexWriter> {
         self.index
             .writer(INDEX_WRITER_MEMORY_BUDGET_BYTES)
             .map_err(anyhow::Error::from)
+    }
+
+    fn wait_for_writer(&self, timeout: Duration) -> anyhow::Result<IndexWriter> {
+        let deadline = Instant::now() + timeout;
+        loop {
+            match self.index.writer(INDEX_WRITER_MEMORY_BUDGET_BYTES) {
+                Err(TantivyError::LockFailure(LockError::LockBusy, _)) => {
+                    if Instant::now() >= deadline {
+                        return Err(InUse {
+                            path: self.path.clone(),
+                        }
+                        .into());
+                    }
+                    std::thread::sleep(Duration::from_millis(20));
+                }
+                result => return result.map_err(anyhow::Error::from),
+            }
+        }
     }
 
     fn parse_query(&self, query: &str) -> anyhow::Result<Box<dyn Query>> {
@@ -259,9 +302,12 @@ fn strip_html(text: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    use std::time::Duration;
+
     use notesmith_core::Note;
 
     use super::SearchIndex;
+    use crate::wait::{InUse, WaitBudget};
 
     #[test]
     fn check_integrity_reports_healthy_index() {
@@ -274,6 +320,33 @@ mod tests {
             .unwrap();
 
         assert!(index.check_integrity().unwrap());
+    }
+
+    #[test]
+    fn the_first_reindex_waits_for_another_writer() {
+        let dir = tempfile::tempdir().unwrap();
+        let other = SearchIndex::open(dir.path()).unwrap();
+        let index = SearchIndex::open(dir.path()).unwrap();
+        let notes = [sample_note("Inbox/a.md", "some words")];
+        let writer = other.writer().unwrap();
+
+        assert!(index.reindex("work", &notes).is_err());
+        let error = index
+            .wait_for_writer(Duration::from_millis(50))
+            .err()
+            .expect("the other writer holds the lock");
+        assert!(InUse::caused(&error), "{error}");
+
+        std::thread::scope(|scope| {
+            scope.spawn(move || {
+                std::thread::sleep(Duration::from_millis(100));
+                drop(writer);
+            });
+            index
+                .first_reindex("work", &notes, &mut WaitBudget::default())
+                .unwrap();
+        });
+        assert_eq!(index.search("words", 10).unwrap().len(), 1);
     }
 
     fn sample_note(path: &str, body: &str) -> Note {

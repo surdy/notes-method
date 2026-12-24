@@ -52,17 +52,17 @@ fn write_global_config(
 
 #[tokio::test]
 async fn top_level_reindex_auto_starts_daemon() {
-    let temp_dir = TempDir::new().unwrap();
-    let vault_root = temp_dir.path().join("work");
-    create_vault(&vault_root, "work");
-    fs::create_dir_all(vault_root.join("Inbox")).unwrap();
-    fs::write(vault_root.join("Inbox/Note.md"), "# Note\n").unwrap();
-
-    let config_home = temp_dir.path().join("config-home");
-
     // The daemon here is auto-started by `reindex` itself, so there is no child
-    // to watch — retry the whole command if its port was taken first.
-    let (output, bind) = common::retrying_on_free_port(|bind| {
+    // to watch — retry the whole command if its port was taken first. Each attempt has a
+    // home of its own: a daemon that was only slow to start may still come up in the last one.
+    let ((output, _temp_dir), bind) = common::retrying_on_free_port(|bind| {
+        let temp_dir = TempDir::new().unwrap();
+        let vault_root = temp_dir.path().join("work");
+        create_vault(&vault_root, "work");
+        fs::create_dir_all(vault_root.join("Inbox")).unwrap();
+        fs::write(vault_root.join("Inbox/Note.md"), "# Note\n").unwrap();
+
+        let config_home = temp_dir.path().join("config-home");
         write_global_config(&config_home, "work", &vault_root, Some(bind.to_string()));
         let output = common::notesmith(temp_dir.path())
             .current_dir(&vault_root)
@@ -71,7 +71,7 @@ async fn top_level_reindex_auto_starts_daemon() {
             .unwrap();
 
         if output.status.success() {
-            Ok(output)
+            Ok((output, temp_dir))
         } else {
             Err(String::from_utf8_lossy(&output.stderr).to_string())
         }

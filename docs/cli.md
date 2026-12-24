@@ -66,6 +66,12 @@ The daemon answers web pages only when they are Notesmith's own app, and only un
 The daemon indexes all registered vaults on startup and watches for file changes.
 It also writes daily-rotated daemon logs to the platform log directory (`~/Library/Logs/Notesmith/` on macOS, `$XDG_STATE_HOME/notesmith/` or `~/.local/state/notesmith/` on Linux) and retains the last 7 days.
 On startup it also runs SQLite/Tantivy integrity checks and automatically rebuilds corrupted cache artifacts from markdown files.
+A corrupt `cache.sqlite` is kept next to the new one as `cache.sqlite.corrupt.<YYYYMMDDhhmmss>`, and can be deleted. The empty `cache.sqlite.lock` belongs to the cache; leave it in place.
+
+When the cache or the search index of a vault cannot be used, the daemon starts without that vault and logs the reason:
+
+- **Another process keeps it locked.** The daemon waits up to 5 seconds, for all vaults together. It tries the vault again later, at least once a minute, and loads it as soon as the other process is done. Hooks, the automatic daily note and git sync stay off for such a vault until you restart the daemon.
+- **Any other error.** Check the permissions of the file named in the log and the free space on the disk. If that does not help, stop Notesmith and delete that file (`cache.sqlite`) or folder (`tantivy`). It is rebuilt from the notes, which are not touched.
 
 Daemon-backed CLI commands auto-start the daemon when `[daemon].auto_start = true` (the default). Set `auto_start = false` to require manual `notesmith daemon start`.
 

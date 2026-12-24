@@ -1,8 +1,9 @@
-use rusqlite::Connection;
+use rusqlite::{Connection, Transaction, TransactionBehavior};
 use std::path::Path;
 
 /// Load user-defined SQL views from .notesmith/views.sql.
-/// Each statement is executed independently — a bad statement is logged and skipped.
+/// A bad statement is logged and skipped. The others take effect together, so that two
+/// processes loading the same views do not get in each other's way.
 pub fn load_user_views(conn: &Connection, vault_root: &Path) -> Vec<String> {
     let path = vault_root.join(".notesmith").join("views.sql");
     if !path.exists() {
@@ -17,6 +18,13 @@ pub fn load_user_views(conn: &Connection, vault_root: &Path) -> Vec<String> {
         }
     };
 
+    let transaction = match Transaction::new_unchecked(conn, TransactionBehavior::Immediate) {
+        Ok(transaction) => transaction,
+        Err(error) => {
+            tracing::warn!(path = %path.display(), "Failed to load user views: {error}");
+            return Vec::new();
+        }
+    };
     let mut loaded_views = Vec::new();
 
     for stmt in content.split(';') {
@@ -37,7 +45,7 @@ pub fn load_user_views(conn: &Connection, vault_root: &Path) -> Vec<String> {
         let view_name = extract_view_name(stmt);
         let sql = normalize_create_view_statement(stmt, view_name.as_deref());
 
-        match conn.execute_batch(&sql) {
+        match transaction.execute_batch(&sql) {
             Ok(()) => {
                 if let Some(name) = &view_name {
                     loaded_views.push(name.clone());
@@ -53,6 +61,10 @@ pub fn load_user_views(conn: &Connection, vault_root: &Path) -> Vec<String> {
         }
     }
 
+    if let Err(error) = transaction.commit() {
+        tracing::warn!(path = %path.display(), "Failed to load user views: {error}");
+        return Vec::new();
+    }
     loaded_views
 }
 
@@ -136,6 +148,42 @@ mod tests {
             .collect::<Result<Vec<_>, _>>()
             .unwrap();
         assert_eq!(names, vec!["Acme".to_string(), "Globex".to_string()]);
+    }
+
+    /// The whole load waits for the other process, not only the first statement that writes.
+    /// `DROP VIEW IF EXISTS` does not write when there is no such view yet.
+    #[test]
+    fn loads_views_that_another_process_is_creating() {
+        let temp_dir = tempfile::tempdir().unwrap();
+        write_views_file(
+            temp_dir.path(),
+            "CREATE OR REPLACE VIEW mine AS SELECT 'new' AS name;",
+        );
+        let path = temp_dir.path().join("cache.sqlite");
+        let other = Connection::open(&path).unwrap();
+        other
+            .execute_batch(
+                "PRAGMA journal_mode=WAL;
+                 CREATE TABLE source (name TEXT);
+                 BEGIN IMMEDIATE;
+                 CREATE VIEW mine AS SELECT 'old' AS name;",
+            )
+            .unwrap();
+
+        let conn = Connection::open(&path).unwrap();
+        let loaded = std::thread::scope(|scope| {
+            scope.spawn(move || {
+                std::thread::sleep(std::time::Duration::from_millis(200));
+                other.execute_batch("COMMIT").unwrap();
+            });
+            load_user_views(&conn, temp_dir.path())
+        });
+
+        assert_eq!(loaded, vec!["mine".to_string()]);
+        let name: String = conn
+            .query_row("SELECT name FROM mine", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(name, "new");
     }
 
     #[test]
