@@ -74,6 +74,7 @@ Found in the captures, by #316. `tools/ofm-compare` compares each byte with them
 - **Code** has a button for copying in its `pre`. A language of ASCII letters, digits, `_` and `-` is
   a class in lower case, whether or not Obsidian knows it. Any other is `language-none`, and keeps
   its name beside that. So no list of languages is needed.
+- **U+00A0 in code** with a language becomes a space, because Obsidian colours it. Without one it stays.
 - **Colours of code** are not written. The judge does not count them (`code-highlighting`), and
   programs that make them are large. **Decided: the library has no highlighter.** Whether Notesmith
   wants colours is up to the UI, for which the class with the language is enough.
@@ -495,7 +496,7 @@ then.
 | no code, a paragraph | a tab and `a`, then a space, a tab and `b` |
 | ends the paragraph, starts one | `a`, a line with U+00A0, `b` |
 | a class with U+FFFD, a guess | ` ``` ` and `a`, a form feed, `b`; the same with U+00A0 in the place of the form feed |
-| U+00A0 stays | ` ```js `, a line `a` U+00A0 `b`: the colours cost frontmatter its U+00A0 |
+| U+00A0 becomes a space with any language | ` ```nope `, a line `a` U+00A0 `b`; the same with ` ```c++ `, where it stays, and with ` ```mermaid ` |
 | an alias after an empty target | `[[ \|a]]`, where only white space is before the `\|` |
 | one backslash goes | `[[a\\\\]]`, and `[[a\ ]]` with a space after it |
 | `aria-label` as the text stands | `[[a` U+00A0 `b\|c]]`; `[[a\|a]]`; `[[#\|a]]`, where it is empty |
