@@ -49,6 +49,23 @@ cargo run -p notesmith-parity -- report --only callouts
 expected HTML is left out. Obsidian's answers in `../captures/commonmark` and `../captures/gfm`
 are made from the examples and are under the same licence, CC BY-SA 4.0.
 
+**What else is in the captures**: `../captures` has the pages and metadata that Obsidian 1.16.2 made
+of the notes. They are here only to test how compatible Notesmith is. Beside the text of the notes,
+the pages have parts by others, which keep their own terms:
+
+- the markup that Obsidian puts around the notes, for example of callouts and of its PDF viewer
+- the markup of MathJax for formulas, and the diagrams that Mermaid drew
+- icons of [Lucide](https://github.com/lucide-icons/lucide), some of which come from Feather. Their class
+  is `lucide-` and the name: `alert-triangle`, `arrow-down`, `arrow-up`, `bug`, `check`,
+  `check-circle-2`, `chevron-down`, `clipboard-list`, `copy`, `file`, `flame`, `help-circle`, `info`,
+  `layout-list`, `list`, `more-vertical`, `pencil`, `quote`, `sliders-horizontal`, `x`, `zap`, `zoom-in`
+  and `zoom-out`. All have the shapes of `lucide-static` 1.15.0. The buttons that zoom a diagram have no
+  such class, but the shapes of `minus`, `plus` and `rotate-ccw`. The licences of Lucide and Feather are
+  in [the notices of the app](../../../ui/app/static/THIRD-PARTY.txt).
+
+The pages in [`crates/notesmith-parity/tests/pdf`](../../../crates/notesmith-parity/tests/pdf) are
+of the same kind. They have Obsidian's PDF viewer and the icon `lock`, too.
+
 The other vaults in `../vaults.txt` are fixtures from before the corpus:
 
 | Vault | Source | Licence |
@@ -89,8 +106,8 @@ well-known example of a Mermaid diagram in `tools/obsidian-capture/test_e2e.py`.
   so one note that takes Obsidian seconds would slow down the capture of all the others.
 - The captures of `commonmark` and `gfm` were made with the capture tool as of `c271dab`, those of
   `golden-vault`, `obsidian-sandbox` and `obsidian-export-vault` as of `a5e0a61`, and those of
-  `handwritten`, `interactions`, `links` and the held-back cases as of `3fd820b`. So `tool_sha256` in
-  `capture.json` differs. The first two save the same. The last can also capture more PDFs, and notes
+  `handwritten`, `interactions`, `links`, `malformed-vault` and the held-back cases as of `3fd820b`. So
+  `tool_sha256` in `capture.json` differs. The first two save the same. The last can also capture more PDFs, and notes
   that git cannot carry. With it, the score of the older held-back cases stayed the same.
 - **How deep things nest** is in `large-inputs/boundary-nested-…`. Obsidian does not index a note with
   10,000 quotes or 1,000 lists in one another, so these are not here. In the page of 1,000

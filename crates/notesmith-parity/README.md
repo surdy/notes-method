@@ -210,17 +210,17 @@ captured, nothing is replaced.
 
 ## Baseline
 
-Today's renderer and extraction, candidate `current`, against Obsidian 1.16.2 on 1973 notes, the
+Today's renderer and extraction, candidate `current`, against Obsidian 1.16.2 on 1975 notes, the
 corpus without its shared notes and the older fixtures:
 
 | | matches Obsidian |
 |---|---|
-| HTML, strict line breaks off | 0 of 1893 |
-| HTML, strict line breaks on | 0 of 1893 |
-| Metadata, single fields that Obsidian fills | 256 of 3939 |
-| Metadata, whole notes | 0 of 1899 |
+| HTML, strict line breaks off | 0 of 1895 |
+| HTML, strict line breaks on | 0 of 1895 |
+| Metadata, single fields that Obsidian fills | 256 of 3944 |
+| Metadata, whole notes | 0 of 1901 |
 
 In 235 more cases only Notesmith has something, most often unresolved links. The committed list of
-known failures is the exact record. It has 7704 cases: 3786 pages, 3683 fields and those 235. Most pages
+known failures is the exact record. It has 7713 cases: 3790 pages, 3688 fields and those 235. Most pages
 already differ in their first element, because Obsidian gives it a `dir` and Notesmith does not.
 `report` has the scores of each set and each feature.

@@ -55,6 +55,12 @@ impl Renderer for Open {
                 ("position", position(heading.position)),
             ])
         });
+        let items = metadata.list_items.iter().map(|item| {
+            Json::object([
+                ("position", position(item.position)),
+                ("parent", Json::integer(item.parent.into())),
+            ])
+        });
         let links = metadata.links.iter().map(|link| {
             Json::object([
                 ("link", Json::text(&*link.link)),
@@ -66,6 +72,7 @@ impl Renderer for Open {
         Ok(Fields::from([
             ("sections".into(), list(sections.collect())),
             ("headings".into(), list(headings.collect())),
+            ("listItems".into(), list(items.collect())),
             ("links".into(), list(links.collect())),
             ("resolvedLinks".into(), counts(&metadata.resolved_links)),
             ("unresolvedLinks".into(), counts(&metadata.unresolved_links)),
@@ -159,6 +166,20 @@ mod tests {
             Some(r#"[{heading: "*a*", level: 2, position: {start: 3, end: 11}}]"#)
         );
         assert_eq!(headings("a\n"), None);
+    }
+
+    #[test]
+    fn has_the_items_of_lists() {
+        let items = |note: &str| {
+            let vault = vault(note.as_bytes(), "");
+            let fields = Ofm.open(&vault).metadata(&vault.documents[0]).unwrap();
+            fields["listItems"].as_ref().map(ToString::to_string)
+        };
+        assert_eq!(
+            items("é\n\n- a\n").as_deref(),
+            Some(r#"[{position: {start: 4, end: 7}, parent: -2}]"#)
+        );
+        assert_eq!(items("a\n"), None);
     }
 
     #[test]
