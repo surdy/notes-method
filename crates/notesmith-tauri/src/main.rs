@@ -49,7 +49,7 @@ mod agent_diag;
 mod agent_path;
 mod deep_link;
 
-use deep_link::{CheckedAction, LinkAction, PageMessage, vault_api_url};
+use deep_link::{CheckedAction, LinkAction, PageMessage, Refusal};
 
 const MAIN_WINDOW_LABEL: &str = "main";
 const SETTINGS_WINDOW_LABEL: &str = "settings";
@@ -843,7 +843,7 @@ fn setup_deep_links<R: Runtime>(app: &AppHandle<R>) -> Result<(), DynError> {
 /// Do what a link asks for if its vault exists on the active connection.
 ///
 /// Anybody can have made the link, and nobody asks the user before this runs. So no link may
-/// start an agent, a job or a command. Only `capture` and `task` write, and only to notes.
+/// start an agent, a job or a command, or write anything.
 fn handle_deep_link<R: Runtime>(app: &AppHandle<R>, action: LinkAction) {
     let server_id = active_server_id(app);
     if action.vault().is_none() {
@@ -891,33 +891,27 @@ fn check_and_perform<R: Runtime>(
     vaults: &[String],
 ) {
     match action.check(vaults) {
-        Some(action) => perform_link(app, server_id, action),
-        None => {
-            tracing::warn!("ignored a notesmith:// link to a vault that does not exist");
-            notify_user(
-                app,
-                "The link was not opened, because it names a vault that does not exist.",
-            );
-        }
+        Ok(action) => perform_link(app, server_id, action),
+        Err(refusal) => refuse_link(app, refusal),
     }
+}
+
+fn refuse_link<R: Runtime>(app: &AppHandle<R>, refusal: Refusal) {
+    tracing::warn!("ignored a notesmith:// link: {refusal:?}");
+    notify_user(app, &refusal.message());
 }
 
 fn perform_link<R: Runtime>(app: &AppHandle<R>, server_id: &str, action: CheckedAction) {
     match action.into_action() {
         LinkAction::ShowVault { vault, route } => {
-            let label = match ensure_vault_window_for(app, server_id, &vault) {
-                Ok(label) => label,
-                Err(error) => {
-                    tracing::error!("failed to open the window for a link: {error}");
-                    return;
-                }
+            show_vault_page(app, server_id, &vault, PageMessage::Navigate(&route));
+        }
+        LinkAction::Capture { vault, text } => {
+            let message = PageMessage::Capture {
+                vault: &vault,
+                text: &text,
             };
-            if let Some(window) = app.get_webview_window(&label) {
-                let _ = window.show();
-                let _ = window.unminimize();
-                let _ = window.set_focus();
-                send_to_page(&window, PageMessage::Navigate(&route));
-            }
+            show_vault_page(app, server_id, &vault, message);
         }
         LinkAction::ShowApp { route } => {
             if let Err(error) = show_main_window(app) {
@@ -931,26 +925,33 @@ fn perform_link<R: Runtime>(app: &AppHandle<R>, server_id: &str, action: Checked
                 send_to_page(&window, PageMessage::Navigate(&route));
             }
         }
-        LinkAction::Post { vault, path, body } => {
-            let daemon_url = settings_for_server(app, server_id).daemon_url;
-            let Some(url) = vault_api_url(&daemon_url, &vault, path) else {
-                tracing::error!("no address for the vault of a link");
-                return;
-            };
-            tauri::async_runtime::spawn(async move {
-                match reqwest::Client::new().post(url).json(&body).send().await {
-                    Ok(response) if response.status().is_success() => {
-                        tracing::info!("a notesmith:// link was carried out ({path:?})");
-                    }
-                    Ok(response) => {
-                        tracing::error!("a link failed ({path:?}): {}", response.status());
-                    }
-                    Err(error) => {
-                        tracing::error!("a link failed ({path:?}): {}", error.without_url());
-                    }
-                }
-            });
+        LinkAction::ChangeTask => {} // refused by the check
+    }
+}
+
+/// Show the window of `vault` for a link, and tell its page `message`.
+///
+/// A window that is already open keeps its page. Loading it anew, as
+/// [`ensure_vault_window_for`] can do, would lose text that the user has not saved yet.
+fn show_vault_page<R: Runtime>(
+    app: &AppHandle<R>,
+    server_id: &str,
+    vault: &str,
+    message: PageMessage,
+) {
+    let key = VaultKey::new(server_id.to_string(), vault.to_string());
+    let mut window = app.get_webview_window(&vault_window_label_for_key(&key));
+    if window.is_none() {
+        match ensure_vault_window_for(app, server_id, vault) {
+            Ok(label) => window = app.get_webview_window(&label),
+            Err(error) => tracing::error!("failed to open the window for a link: {error}"),
         }
+    }
+    if let Some(window) = window {
+        let _ = window.show();
+        let _ = window.unminimize();
+        let _ = window.set_focus();
+        send_to_page(&window, message);
     }
 }
 
@@ -2072,7 +2073,7 @@ fn close_window<R: Runtime>(app: &AppHandle<R>, label: &str) -> Result<(), DynEr
 /// remote → the stored server URL). Replaces the former app-global
 /// `DaemonUrlState`: there is no single mutable "current" URL anymore, each
 /// window targets its own connection (ADR 0017). This is the default used by
-/// connection-agnostic paths (admin lifecycle, deep-link HTTP posts).
+/// connection-agnostic paths (admin lifecycle).
 fn active_daemon_url<R: Runtime>(app: &AppHandle<R>) -> String {
     daemon::resolve_daemon_url(&effective_settings(app))
 }

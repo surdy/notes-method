@@ -16,7 +16,7 @@ use serde_json::{Value, json};
 use crate::events::{self, EventType, VaultEvent};
 use crate::server::SharedAppState;
 
-use super::helpers::{sanitize_slug, write_note};
+use super::helpers::{create_note_file, sanitize_slug};
 
 #[derive(Debug, Deserialize)]
 pub struct ClipRequest {
@@ -170,12 +170,12 @@ pub async fn clip_note(
     // failed write leaves the note's local link dangling but never aborts).
     let saved_images = write_images(&vault.root, &attachments_folder, &images);
 
-    let response = write_note(&vault.engine, &vault.root, &note_path, None, &note_content)?;
+    let response = create_note_file(&vault.root, &note_path, &note_content)?;
 
     events::emit(
         &state.event_tx,
         &state.event_buffer,
-        VaultEvent::new(&vault_name, EventType::NoteClipped, note_path.as_str()),
+        VaultEvent::new(&vault_name, EventType::NoteClipped, &response.path),
     );
 
     Ok((
@@ -384,12 +384,12 @@ async fn clip_youtube(
                 VaultPath::new(format!("{folder}/{filename}"))
             };
 
-            let response = write_note(&vault.engine, &vault.root, &note_path, None, &content)?;
+            let response = create_note_file(&vault.root, &note_path, &content)?;
 
             events::emit(
                 &state.event_tx,
                 &state.event_buffer,
-                VaultEvent::new(&vault_name, EventType::NoteClipped, note_path.as_str()),
+                VaultEvent::new(&vault_name, EventType::NoteClipped, &response.path),
             );
 
             Ok((

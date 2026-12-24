@@ -680,6 +680,10 @@ Only `text` is required. `title` is optional — when provided it's used as the 
 
 **Filename format:** `{capture_folder}/{YYYY-MM-DD HH-MM-SS} - {slug}.md`
 
+A capture never replaces a file. If the name is taken, also by a request at the same instant, the new note gets a number, such as `… - {slug} (1).md`. Use the `path` in the response.
+
+The text is saved as it is, frontmatter included.
+
 **Response:** `201 Created`
 ```json
 {
@@ -716,7 +720,8 @@ parameters such as `utm_*`/click IDs, the fragment, and trailing slashes are
 stripped, and query parameters are sorted).
 
 **Destination:** `[clip].folder` if set, otherwise the capture folder.
-**Filename format:** `{folder}/{YYYY-MM-DD HH-MM-SS} - {title-slug}.md`
+**Filename format:** `{folder}/{YYYY-MM-DD HH-MM-SS} - {title-slug}.md` (with a number
+at the end if that name is taken)
 
 **Images:** when `[clip].download_images` is `true` (default), remote images in
 the article are downloaded into `[clip].attachments_folder` (default

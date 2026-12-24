@@ -423,14 +423,32 @@ Notesmith supports deep links with the `notesmith://` URL scheme.
 | `notesmith://app/daily/{vault}` | Shows the window of the vault |
 | `notesmith://app/search/{vault}?q={query}` | Shows the window of the vault |
 | `notesmith://app/new/{vault}?template={name}&folder={path}` | Shows the window of the vault |
-| `notesmith://app/capture/{vault}?text={text}` | Saves the text as a new note in the capture folder, without asking |
+| `notesmith://app/capture/{vault}?text={text}` | Fills in quick capture with the text; nothing is saved until you choose **Save** |
 | `notesmith://app/command/{name}`, `notesmith://user/{action}` | Shows the app |
 
 The app does not open the note, search or template in a link yet. The command line does more
 with the same links; see [`url-open`](cli.md#url-open).
 
 Websites and other programs can open such links, too. So the app ignores a link to a vault
-that it does not have, and no link can choose a command, an agent or a job to run. Hooks that
-you set up for new notes also run for a note that a link captured.
+that it does not have, and no link can choose a command, an agent or a job to run, or change
+your notes by itself.
+
+A capture link shows its text in a form, with the vault that it names:
+
+- What you see is the whole note, and you can edit it. **Save** keeps it (also **⌘Enter**),
+  **Discard** drops it (also **Esc**, as long as you changed nothing).
+- A link cannot set frontmatter, because frontmatter decides how Notesmith and agents treat a
+  note. If the text starts with some, a backslash turns it into plain text. Remove the
+  backslash if you want the properties.
+- Invisible characters are removed, and the form says so.
+- Several links wait in line. While you write a quick capture of your own, they wait as well.
+- A link with more than 20,000 characters is not opened.
+
+Earlier versions saved the text without asking. For an automation that needs that, use
+[`notesmith capture`](cli.md#capture), [`notesmith url-open`](cli.md#url-open) with the same
+link, or the [HTTP route](http-api.md#capture). Never pass on links that come from somebody
+else: these save without asking.
+
+Links of the form `notesmith://app/task/…` do nothing: a link must not change notes.
 
 When you need broader automation or daemon-level integration, use the [CLI Reference](cli.md) or [HTTP API Reference](http-api.md) alongside these links.

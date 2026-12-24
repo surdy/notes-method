@@ -158,6 +158,19 @@ pub(crate) fn merge_frontmatter(
     Ok(())
 }
 
+/// Save a new note, under another name if `path` is taken. The response has the name used.
+pub(crate) fn create_note_file(
+    root: &std::path::Path,
+    path: &VaultPath,
+    content: &str,
+) -> Result<WriteNoteResponse, (StatusCode, Json<Value>)> {
+    let created = notesmith_vault::create_note(root, path, content).map_err(note_error)?;
+    Ok(WriteNoteResponse {
+        path: created.path.to_string(),
+        hash: created.hash,
+    })
+}
+
 pub(crate) fn write_note(
     engine: &impl VaultEngine,
     root: &std::path::Path,
