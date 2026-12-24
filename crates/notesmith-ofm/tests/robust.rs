@@ -55,7 +55,7 @@ fn check_text(note: &Document, id: NodeId) {
         Kind::HardBreak => assert!(text.strip_prefix('\\').is_some_and(is_line_ending)),
         Kind::Escape => assert!(text.len() == 2 && text.starts_with('\\')),
         // Nothing is left out, but in a container what belongs to it at the starts of lines.
-        Kind::Paragraph | Kind::Info | Kind::InlineHtml => {
+        Kind::Paragraph | Kind::Info | Kind::Html | Kind::InlineHtml => {
             let mut at = note.span(id).start;
             let mut left_out = String::new();
             for child in note.children(id) {
@@ -65,7 +65,13 @@ fn check_text(note: &Document, id: NodeId) {
                 left_out.push_str(gap);
                 at = span.end;
             }
-            assert_eq!(at, note.span(id).end);
+            let rest = &text[at - note.span(id).start..];
+            // Without an end, HTML goes to the end of its container, where a line can have only what
+            // belongs to that.
+            assert!(
+                rest.is_empty() || (note.kind(id) == Kind::Html && is_after_line_ending(note, at))
+            );
+            left_out.push_str(rest);
             assert!(is_marker(note, id, &left_out), "{left_out:?} in {text:?}");
         }
         // Only a space or a line ending is, on both sides.

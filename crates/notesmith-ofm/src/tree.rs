@@ -50,8 +50,10 @@ pub enum Kind {
     FencedCode,
     /// The language of code and whatever is after it, with texts and escapes.
     Info,
-    /// A tag, a comment or something like it in a text. It is not
-    /// safe to give it to a browser.
+    /// Lines of HTML, as they stand in the note. Its children are its lines, and their endings. It is not
+    /// safe to give them to a browser.
+    Html,
+    /// A tag, a comment or something like it in a text. The same holds for it.
     InlineHtml,
     /// An address in `<…>`: anything with `://` in it, or that of a mail. Its child is the text to show, which
     /// is without `mailto:`. It can be one that runs a program.

@@ -1,13 +1,159 @@
 //! Finds HTML, and addresses in `<…>`, which start in the same way. It says where they are, and not whether
 //! they are safe: that is for the writer.
 //!
-//! Based on remark-parse 8.0.3, `lib/tokenize/html-inline.js`,
-//! `lib/tokenize/auto-link.js` and `lib/util/html.js`, © Titus Wormer,
+//! Based on remark-parse 8.0.3, `lib/tokenize/html-block.js`, `lib/tokenize/html-inline.js`,
+//! `lib/tokenize/auto-link.js`, `lib/util/html.js` and `lib/block-elements.js`, © Titus Wormer,
 //! © Christopher Jeffrey, MIT, see THIRD-PARTY.md. Changed: ported to work on lines and without regular
 //! expressions, and no text is searched twice for the same end.
 
 use crate::chars::is_white_space;
 use crate::source::{Piece, Place, Steps, offset};
+
+/// The elements that start a block, whatever is after them on their line.
+const BLOCKS: [&str; 65] = [
+    "address",
+    "article",
+    "aside",
+    "base",
+    "basefont",
+    "blockquote",
+    "body",
+    "caption",
+    "center",
+    "col",
+    "colgroup",
+    "dd",
+    "details",
+    "dialog",
+    "dir",
+    "div",
+    "dl",
+    "dt",
+    "fieldset",
+    "figcaption",
+    "figure",
+    "footer",
+    "form",
+    "frame",
+    "frameset",
+    "h1",
+    "h2",
+    "h3",
+    "h4",
+    "h5",
+    "h6",
+    "head",
+    "header",
+    "hgroup",
+    "hr",
+    "html",
+    "iframe",
+    "legend",
+    "li",
+    "link",
+    "main",
+    "menu",
+    "menuitem",
+    "meta",
+    "nav",
+    "noframes",
+    "ol",
+    "optgroup",
+    "option",
+    "p",
+    "param",
+    "pre",
+    "section",
+    "source",
+    "summary",
+    "table",
+    "tbody",
+    "td",
+    "tfoot",
+    "th",
+    "thead",
+    "title",
+    "tr",
+    "track",
+    "ul",
+];
+
+/// Of these, the content is no text. It goes on over blank lines.
+const RAW: [&str; 3] = ["script", "pre", "style"];
+
+/// What ends a block of HTML.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum End {
+    /// The end tag of any of [`RAW`], on the same line or a later one, which is the last one.
+    RawTag,
+    /// The same with this text.
+    Text(&'static str),
+    /// A line with nothing at all. It is not part of the block.
+    EmptyLine,
+}
+
+impl End {
+    pub(crate) fn is_in(self, line: &str) -> bool {
+        match self {
+            Self::RawTag => line.match_indices("</").any(|(at, _)| {
+                let name = line.get(at + 2..).unwrap_or_default();
+                RAW.iter().any(|raw| {
+                    let is_raw = |name: &str| name.eq_ignore_ascii_case(raw);
+                    name.get(..raw.len()).is_some_and(is_raw)
+                        && name.as_bytes().get(raw.len()) == Some(&b'>')
+                })
+            }),
+            Self::Text(text) => line.contains(text),
+            Self::EmptyLine => line.is_empty(),
+        }
+    }
+}
+
+/// If a block of HTML starts with this line, what ends it. `line` has no white space before it. The start
+/// can interrupt a paragraph and a quote.
+pub(crate) fn opening(line: &str) -> Option<End> {
+    let after = line.strip_prefix('<')?;
+    let is_end_tag = after.starts_with('/');
+    let name = after.strip_prefix('/').unwrap_or(after);
+    // The longest is `blockquote`.
+    let is_part = |byte: &u8| byte.is_ascii_alphanumeric();
+    let length = name.bytes().take(11).take_while(is_part).count();
+    let (name, rest) = name.split_at_checked(length)?;
+    let is_one_of = |names: &[&str]| names.iter().any(|it| it.eq_ignore_ascii_case(name));
+    let is_ended = rest.is_empty() || rest.starts_with(is_white_space) || rest.starts_with('>');
+    if is_ended && !is_end_tag && is_one_of(&RAW) {
+        return Some(End::RawTag);
+    }
+    if after.starts_with("!--") {
+        return Some(End::Text("-->"));
+    }
+    if after.starts_with('?') {
+        return Some(End::Text("?>"));
+    }
+    if let Some(after) = after.strip_prefix('!') {
+        if after.starts_with(|first: char| first.is_ascii_alphabetic()) {
+            return Some(End::Text(">"));
+        }
+        return after.starts_with("[CDATA[").then_some(End::Text("]]>"));
+    }
+    let is_ended = is_ended || rest.starts_with("/>");
+    (is_ended && is_one_of(&BLOCKS)).then_some(End::EmptyLine)
+}
+
+/// Whether the line has a single tag, of any element, and nothing else. That starts a block too, but it does
+/// not interrupt anything.
+pub(crate) fn is_single_tag(source: &str, line: Piece, start: u32, steps: &mut Steps) -> bool {
+    let lines = [line];
+    let mut reader = Reader {
+        source,
+        lines: &lines,
+        place: Place { line: 0, at: start },
+    };
+    let is_tag = reader.tag().is_some();
+    reader.white_space();
+    steps.add((reader.place.at - start) as usize);
+    is_tag && reader.character().is_none()
+}
 
 /// What starts with a `<` in a text, and where it ends.
 #[derive(Clone, Copy, Debug)]

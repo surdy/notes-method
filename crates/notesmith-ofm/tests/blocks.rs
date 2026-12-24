@@ -143,7 +143,7 @@ fn what_is_no_frontmatter() {
 /// The tree in short: code blocks as `[info|content]`, code as `<content>`, wikilinks in `{}`,
 /// headings as `(level content)`, lines across the page as `---`, quotes in `«»`, lists as
 /// `-` or `1` with their items in `‹›`, twice if they are loose, escapes as `^` and the character, and line endings as `/`, or as `!/` if they are hard.
-/// HTML is in `⟨⟩`, and what is shown of an address in `@()`. Blocks are
+/// HTML is in `⟦⟧` as a block and in `⟨⟩` in a text, and what is shown of an address in `@()`. Blocks are
 /// apart by a space.
 fn short(source: &str) -> String {
     let note = parse(source).unwrap();
@@ -179,6 +179,7 @@ fn short_node(note: &Document, id: NodeId) -> String {
         Kind::Fragment => format!("#{text}"),
         Kind::Alias => format!("|{text}"),
         Kind::HardBreak => "!/".to_string(),
+        Kind::Html => format!("⟦{}⟧", children()),
         Kind::InlineHtml => format!("⟨{}⟩", children()),
         Kind::Address => format!("@({})", children()),
         _ => text.replace("\r\n", "/").replace(['\r', '\n'], "/"),
@@ -621,6 +622,139 @@ fn wikilinks() {
 }
 
 #[test]
+fn blocks_of_html() {
+    // raw-html/minimal-block, malformed-unclosed-block, boundary-markdown-after-blank-line
+    assert_eq!(short("<div>a</div>\n"), "⟦<div>a</div>⟧");
+    assert_eq!(short("<div>a\n\nb\n"), "⟦<div>a⟧ b");
+    assert_eq!(
+        short("<div>\n\n**a**\n\n</div>\n"),
+        "⟦<div>⟧ **a** ⟦</div>⟧"
+    );
+    // commonmark/html-blocks: 347dd16e9f, 58d4d52900, 1c68e2513c, b291af4f25, 7d1e913c6f, 5f7af7116d
+    assert_eq!(
+        short("<div *???-&&&-<---\n*foo*\n"),
+        "⟦<div *???-&&&-<---/*foo*⟧"
+    );
+    assert_eq!(
+        short(" <div>\n  *hello*\n         <foo><a>\n"),
+        "⟦ <div>/  *hello*/         <foo><a>⟧"
+    );
+    assert_eq!(short("  <div>\n\n    <div>\n"), "⟦  <div>⟧ [<div>]");
+    assert_eq!(short("<div class\nfoo\n"), "⟦<div class/foo⟧");
+    assert_eq!(
+        short("<!-- foo -->*bar*\n*baz*\n"),
+        "⟦<!-- foo -->*bar*⟧ *baz*"
+    );
+    assert_eq!(
+        short("<style>p{color:red;}</style>\n*foo*\n"),
+        "⟦<style>p{color:red;}</style>⟧ *foo*"
+    );
+    // The same: 20712ec4d4, fb3c96334d. raw-html/boundary-block-comment, boundary-uppercase
+    assert_eq!(
+        short("<?php\n\n  echo '>';\n\n?>\nokay\n"),
+        "⟦<?php//  echo '>';//?>⟧ okay"
+    );
+    assert_eq!(
+        short("<style\n  type=\"text/css\">\n\nfoo\n"),
+        "⟦<style/  type=\"text/css\">//foo/⟧"
+    );
+    assert_eq!(short("<!--\na\n\n**b**\n-->\nc\n"), "⟦<!--/a//**b**/-->⟧ c");
+    assert_eq!(short("<DIV>a</DIV>\n"), "⟦<DIV>a</DIV>⟧");
+    // From remark-parse 8 alone.
+    assert_eq!(
+        short("<PRE>\n\na</Script >\nb</STYLE>c\nd"),
+        "⟦<PRE>//a</Script >/b</STYLE>c⟧ d"
+    );
+    assert_eq!(short("<!a\n\nb>\nc"), "⟦<!a//b>⟧ c");
+    assert_eq!(short("<![CDATA[\n\n]]>\nc"), "⟦<![CDATA[//]]>⟧ c");
+    assert_eq!(short("<div>\n  \na\n\nb"), "⟦<div>/  /a⟧ b");
+    assert_eq!(short("</pre>\n\n<pre/>\na"), "⟦</pre>⟧ ⟦<pre/>/a⟧");
+    assert_eq!(
+        short("<hr/>a\n\n<hr/ >a\n\n<div\u{a0}"),
+        "⟦<hr/>a⟧ <hr/ >a ⟦<div\u{a0}⟧"
+    );
+    assert_eq!(
+        short("</script >\n\n<scripts a\n\nb"),
+        "⟦</script >⟧ <scripts a b"
+    );
+    assert_eq!(
+        short("<![cdata[a]]>\n\n<blockquotes a"),
+        "<![cdata[a]]> <blockquotes a"
+    );
+}
+
+#[test]
+fn a_line_with_a_single_tag() {
+    // commonmark/html-blocks: 3991831724, 919360d7e9, e669ce10fe, 9ba931c978, d4750c156d
+    assert_eq!(short("</ins>\n*bar*\n"), "⟦</ins>/*bar*⟧");
+    assert_eq!(
+        short("<i class=\"foo\">\n*bar*\n</i>\n"),
+        "⟦<i class=\"foo\">/*bar*/</i>⟧"
+    );
+    assert_eq!(
+        short("<Warning>\n*bar*\n</Warning>\n"),
+        "⟦<Warning>/*bar*/</Warning>⟧"
+    );
+    assert_eq!(short("<del>*foo*</del>\n"), "⟨<del>⟩*foo*⟨</del>⟩");
+    assert_eq!(
+        short("<del>\n\n*foo*\n\n</del>\n"),
+        "⟦<del>⟧ *foo* ⟦</del>⟧"
+    );
+    // The same: a4f5ef05ef. commonmark/raw-html: 6135b1bc49, 7a00e204dd
+    assert_eq!(
+        short("Foo\n<a href=\"bar\">\nbaz\n"),
+        "Foo/⟨<a href=\"bar\">⟩/baz"
+    );
+    assert_eq!(
+        short("<a  /><b2\ndata=\"foo\" >\n"),
+        "⟨<a  />⟩⟨<b2/data=\"foo\" >⟩"
+    );
+    assert_eq!(short("<a href=\"\\\"\">\n"), "<a href=\"^\"\">");
+    // From remark-parse 8 alone.
+    assert_eq!(
+        short("  <b a='>' c>\u{a0}\t\nd"),
+        "⟦  <b a='>' c>\u{a0}\t/d⟧"
+    );
+    assert_eq!(short("<b\nc>\n"), "⟨<b/c>⟩");
+}
+
+#[test]
+fn what_html_interrupts() {
+    // From remark-parse 8 alone.
+    for start in ["<div>", "</p", "<pre>", "<!--", "<?", "<!a", "<![CDATA["] {
+        assert_eq!(
+            short(&format!("a\n  {start}\n")).split(' ').next(),
+            Some("a")
+        );
+        assert!(
+            short(&format!("> a\n{start}")).starts_with("«a» ⟦"),
+            "{start}"
+        );
+        // Not a list, and not where code would be.
+        assert!(
+            short(&format!("- a\n{start}")).starts_with("-‹a"),
+            "{start}"
+        );
+        assert!(
+            short(&format!("a\n    {start}")).starts_with("a/    "),
+            "{start}"
+        );
+    }
+    assert_eq!(short("> a\n<b>\n"), "«a/⟨<b>⟩»");
+    // commonmark/html-blocks/4a764245a6
+    assert_eq!(short("- <div>\n- foo\n"), "-‹⟦<div>⟧›‹foo›");
+}
+
+#[test]
+fn html_in_comments_and_maths_is_no_block() {
+    // No capture has this. It follows from the headings and lists there.
+    assert_eq!(
+        short("%%\n<div>\n\n<b>\n%%\n\n<b>"),
+        "%%/⟨<div>⟩ ⟨<b>⟩/%% ⟦<b>⟧"
+    );
+}
+
+#[test]
 fn html_in_a_text() {
     // raw-html/minimal-inline, minimal-comment, malformed-space-after-bracket, malformed-unclosed-tag
     assert_eq!(short("a <b>c</b> d\n"), "a ⟨<b>⟩c⟨</b>⟩ d");
@@ -721,11 +855,13 @@ fn an_open_link_ends_addresses() {
     for (before, is_link) in [
         ("a <a href=\"x\"> b\n\n", false),
         ("a <A href=\"x\"> b\n\n", false),
+        ("a <a href=\"x\"> b\n\n</a>\n\n", false),
         ("a <a href=\"x\"> b</a>\n\n", true),
         ("a <a href=\"x\"> b</A>\n\n", true),
         ("a <a\thref=\"x\">\n\n", true),
         ("a <a>\n\n", true),
         ("a <abbr title=\"x\">\n\n", true),
+        ("<a href=\"x\">\n\n", true),
     ] {
         let expected = if is_link { "@(x://y)" } else { address };
         assert!(

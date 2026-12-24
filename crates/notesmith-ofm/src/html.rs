@@ -148,6 +148,10 @@ impl Writer<'_> {
             }
             // Until it is made safe (#322), HTML is text, like all that is in it.
             Kind::InlineHtml => {}
+            Kind::Html if parent == Some(Kind::Document) => {
+                self.html.push(r#"<p dir="auto">"#);
+            }
+            Kind::Html => self.html.push("<p>"),
             Kind::Frontmatter => self.html.push(concat!(
                 r#"<pre class="frontmatter language-yaml" style="display: none;">"#,
                 r#"<code class="language-yaml is-loaded">"#
@@ -235,7 +239,7 @@ impl Writer<'_> {
                     .push(if is_ordered { "\n</ol>" } else { "\n</ul>" });
             }
             Kind::Frontmatter => self.end_code(),
-            Kind::Paragraph => self.html.push("</p>"),
+            Kind::Paragraph | Kind::Html => self.html.push("</p>"),
             Kind::Address => self.html.push("</a>"),
             Kind::Quote => self.html.push("\n</blockquote>"),
             Kind::Heading(level) => {

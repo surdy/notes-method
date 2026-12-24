@@ -346,6 +346,11 @@ fn html_is_text() {
         "a &lt;b onclick=\"x()\"&gt;c&lt;/b&gt;",
         "a &lt;b onclick=\"x()\"&gt;c&lt;/b&gt;",
     );
+    check(
+        "<script>x()</script>\n\n- <div>\n\n  a",
+        "<p dir=\"auto\">&lt;script&gt;x()&lt;/script&gt;</p>\n<ul>\n<li dir=\"auto\">\n\
+         <p>&lt;div&gt;</p>\n<p>a</p>\n</li>\n</ul>",
+    );
 }
 
 #[test]

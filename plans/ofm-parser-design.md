@@ -49,7 +49,8 @@ pub const THIRD_PARTY: &str = include_str!("../THIRD-PARTY.md");
   child `Info`, with its escapes.
 - `[a]` and `[a][b]` are nodes whether or not `b` is defined, as in remark-parse 8. The writer
   decides what becomes of them, so definitions need no pass before the inlines.
-- Raw HTML is a node with its text. The parser does not say whether it is safe.
+- Raw HTML is a node with its lines as children, one kind for blocks and one for what is in a text. An
+  address in `<…>` is a node too, with the text that is shown. The parser does not say whether they are safe.
 
 **Positions are bytes of the original file**, before any normalization:
 
@@ -195,7 +196,7 @@ line ending or not. An empty last line of a container is only the ending of the 
 **A container goes by its lines alone**, as in remark-parse 8:
 
 - A quote has all lines with `>`, and each line of text after them until a blank one, a heading of either
-  kind, code of either kind, a line across, a bullet or the number 1. HTML comes with part 3.
+  kind, code of either kind, a line across, a bullet or the number 1, or HTML.
 - An item has the lines that are indented as far as its text, or by more than four columns, and a line of
   text right after one of its lines. That one ends the list only if it is a heading with marks, a fence or a
   line across. A quote does not end it, but is read inside of the item.
@@ -206,6 +207,15 @@ line ending or not. An empty last line of a container is only the ending of the 
 - A list is loose, and all of its paragraphs stand apart, if a blank line is between two items or anywhere
   in one, also in a block of code or in a list inside. A line with more spaces than the item takes off is not
   blank for this.
+
+**HTML as a block** starts in one of two ways:
+
+- With one of some 60 names of elements, a comment, `<?`, `<!` and a letter, or `<![CDATA[`, whatever is after
+  that. It interrupts a paragraph and a quote, but not a list. `<script`, `<pre` and `<style` go to the line
+  with any of their end tags, and comments and the like to theirs, over blank lines. Without one they have all
+  that is left of their container, with its last line ending (`commonmark/html-blocks/fb3c96334d`). The others
+  go to the first line with nothing at all: one with a space does not end them.
+- With a single tag of any other name, alone on its line. It interrupts nothing.
 
 **`listItems` in the metadata** follow a rule that no document gives. It fits all captured notes with lists but
 one, see above, and those with tasks, callouts, comments, maths, footnotes and block ids, which have more to it. An item
@@ -252,8 +262,8 @@ U+2028.
 ## Inlines
 
 The parser reads the content of a leaf block in the file, line by line, from left to right. Code and
-escapes need no copy of it and no map: a run of a marker never goes across a line. If raw HTML in
-#317 is easier to read in one piece, it can copy what it needs. The parser asks where what starts
+escapes need no copy of it and no map: a run of a marker never goes across a line. Tags do go across lines,
+and are read with a place that steps from line to line. The parser asks where what starts
 here ends. If it does end, the content is parsed next, with that end as its limit. If not, the
 character is text.
 
@@ -348,6 +358,11 @@ An answer behind the limit counts as no answer. There are three traps:
 So each table gets a test that compares it with the rule written out literally, on random texts and
 on all short texts of the characters that matter, as the proof of concept has it.
 
+**Tags need no table.** A `<` whose tag has no end is text, and the next `<` is tried. But of all tags that
+look at the same character, each is outside of quotes, in `"` or in `'`, no two of them alike, so there are three
+at most. For `<?`, `<!a`, `<![CDATA[` and addresses in `<…>` the last answer is kept: where the next end is, and
+from where on that is not known. A comment ends at the first `--`, or not at all.
+
 ## What later steps have to settle
 
 - **Embeds** (#318) take in other notes, so they need more than the cap on HTML: a budget of work for
@@ -361,8 +376,13 @@ on all short texts of the characters that matter, as the proof of concept has it
 ## HTML in notes
 
 A mistake here lets a note run a program. So this says first what Obsidian does, by its captures, then what
-is proposed. **Finding** HTML and making it **safe** are two changes: #317 finds it, and until #322 the page
-has it as escaped text, as it has now. No step in between has a page with HTML that was not made safe.
+is planned. **Finding** HTML and making it **safe** are two changes, and that is decided: #317 finds it, and
+until #322 the page has it as escaped text. No step in between has a page with HTML that was not made safe. Tests
+hold that a page has no elements and attributes but the writer's own (`hostile_notes_stay_text`,
+`html_is_text`).
+
+Addresses in `<…>` are links from #317 on, because the writer makes them from an address alone. As for wikilinks,
+those that are programs get no `href`: `<javascript://…>`. What is not allowed in an address is written with `%`.
 
 ### What Obsidian does
 
@@ -389,9 +409,9 @@ No note has `form`, `input`, `button`, `svg`, `math`, `object`, `embed`, `base`,
 or `noscript`, nor `srcdoc`, `srcset`, `target`, `file:` or a URL in a `style`. What Obsidian does with
 them is not known.
 
-### What is proposed
+### What is planned
 
-**The library makes it safe, and the viewer does not have to trust it.** The library, because the same page
+**The library makes it safe, and the viewer does not have to trust it.** This is decided. The library, because the same page
 goes to the viewer, to embeds and to copy-as-HTML, and because only the writer knows which elements are its
 own. The viewer has a second line of defence in #325: a Content-Security-Policy without scripts in the page,
 which the app does not have today (`csp` is `null`).
@@ -409,7 +429,8 @@ which the app does not have today (`csp` is `null`).
 
 ### What is not decided
 
-Obsidian lets through more than is good for Notesmith. These are for the maintainer. Each is a difference
+Obsidian lets through more than is good for Notesmith. These four are **open**, and the maintainer decides them
+before #322. Each is a difference
 from a capture, and so a class of waivers (#322).
 
 1. **`iframe`.** Its scripts run without an origin, but they can ask any address. The daemon answers reads
@@ -565,13 +586,12 @@ then.
 |---|---|
 | no heading before the next `%%`, a guess | `%%` on its own line, then a heading: right below it, after blank lines, and on the line that has the closing `%%` |
 | a line of an item without indentation keeps the other lines from losing theirs | `- a`, two spaces and `- b`, then `c`. Obsidian does not count `c`: in `Formatting/Lists.md` of the sandbox, which stands alone, the inner item starts after the spaces. Wanted: `- a`, blank line, six spaces and `b`, then `c`, and the same with one space before `c`, where the page shows it |
+| HTML in `%%` is no block, and does not switch links off, a guess | `%%`, `<div>`, `%%`, each on its own line; and `%%<a href="x">%% <https://a.bc>` |
+| addresses in `<…>` with any scheme are links | `<é://x>`, `<!x@y>`, `<MAILTO:a@b>` |
 | zeros go from the number of a list | `003. a`, and a number of more than 16 digits |
 | links count at any size | a note of one line, longer than 4 MiB, with one link |
 | `b"t"` | `[a](b"t")` |
 | text, then a link from the `a` | `xéa@b.cd` |
-| links stay on | `<a`, a tab, `href="x"> [c](d)` |
-| links are off to the end | `a <a href="x"> b`, blank line, `[c](d)` |
-| `</a>` in a block does not count | the same, then `</a>` on a line of its own, then `[e](f)` |
 | a link inside of a link | `[a </a> [b](c) d](e)` |
 | strong | `** ***a**` and `__ ___a__` |
 | emphasis only with visible content | `*` U+00A0 `*`, and `**` U+3000 `a**` |
@@ -580,7 +600,6 @@ then.
 | link, link, text | `HTTP://a.bc`, `*x*HTTP://a.bc`, `see HTTP://a.bc` |
 | emphasis from the `*` | `www.a.bc/\* foo*` |
 | ends at the first pair | `~~a\~~b` |
-| no HTML | `x <? a`, line ending, `b ?> y` |
 | label over a blank line | `[a`, blank line, `b]: c`, blank line, then a link to it |
 | paragraph goes on | `a`, a line with one tab, `b` |
 | code goes on to the second line's end | four spaces and `a`, a line of four spaces, `b`: where does the section end? |
