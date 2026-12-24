@@ -14,7 +14,7 @@ Notesmith uses a three-pane layout:
 
 The desktop app launches **local-only by default**, connecting to the live Notesmith daemon discovered from the Notesmith lockfile (`http://127.0.0.1:27183` by default; the shell follows the daemon's active port when it changes). You can also point it at one or more **remote servers** and open them in their own windows — see [Connecting to a Server](#15-connecting-to-a-server). When a window is connected to a remote server, the shell serves its own embedded UI locally and sends API/SSE traffic to that daemon.
 
-When connected to a remote daemon, vault management actions apply to the remote server. The Settings → Vaults add form and the Add Remote Vault dialog expect paths as seen by the server/container, not local paths on the desktop machine; local folder browsing is only shown for local desktop daemon launches.
+When connected to a remote daemon, vault management actions such as renaming and removing apply to the remote server. Vaults can only be added on the computer where the daemon runs: Settings → Vaults and the Add Vault dialog of a remote window say so, and what to do instead. See [Who may add a vault](vault-configuration.md#who-may-add-a-vault).
 
 Removing a vault from Settings only unregisters it by default. The confirmation dialog has a separate, unchecked option to also delete the vault folder and its files from the daemon host.
 
@@ -391,7 +391,7 @@ Notesmith can also be used in a plain web browser when the daemon serves the bun
 The desktop app has a native macOS menu bar (including **Settings**) and opens each vault in its own window. A browser tab has neither, so in browser mode the vault name in the top-left of the workspace chrome becomes a **dropdown menu**:
 
 - **Switch Vault** — reloads the current tab to another registered vault
-- **Add Vault…** — opens the add-vault dialog (server-side paths when remote)
+- **Add Vault…** — opens the add-vault dialog. The folder picker needs the desktop app, and vaults can only be added on the computer where the daemon runs
 - **Settings** — opens the settings screen for the current vault
 
 This menu only appears in the browser. The desktop app continues to use its native menu and window-per-vault model unchanged.
