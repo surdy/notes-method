@@ -97,6 +97,8 @@ struct Writer<'a> {
 enum Code {
     No,
     Block,
+    /// A block with a language.
+    Coloured,
     Span,
 }
 
@@ -173,7 +175,6 @@ impl Writer<'_> {
                 self.html.push("<pre><code>");
             }
             Kind::FencedCode => {
-                self.code = Code::Block;
                 self.fence(id);
             }
             Kind::CodeSpan => {
@@ -270,6 +271,7 @@ impl Writer<'_> {
     /// The classes are those that Prism, which colours the code in Obsidian, leaves behind. It takes
     /// any language of ASCII word characters and `-`, also if it does not know it.
     fn fence(&mut self, code: NodeId) {
+        self.code = Code::Block;
         let parts = || language(self.note, code);
         if parts().all(str::is_empty) {
             self.html.push("<pre><code>");
@@ -284,6 +286,7 @@ impl Writer<'_> {
                 parts().for_each(|part| self.html.push_lower_case(part));
             }
             self.html.push(r#" is-loaded">"#);
+            self.code = Code::Coloured;
         } else {
             self.html
                 .push(r#"<pre class="language-none"><code class="language-"#);
@@ -310,11 +313,10 @@ impl Writer<'_> {
         self.html.push("</a>");
     }
 
-    /// Its colours have cost it each U+00A0, by `frontmatter/unicode-nbsp-before-value`. Whether the
-    /// same is true of other code with a language is not captured.
+    /// It is coloured too.
     fn yaml(&mut self, text: &str) {
         for (line, is_ended) in lines(text) {
-            self.html.push_yaml(line);
+            self.html.push_coloured(line);
             if is_ended {
                 self.html.push("\n");
             }
@@ -324,9 +326,10 @@ impl Writer<'_> {
     /// A line of text, or a part of one.
     fn text(&mut self, text: &str, is_ended: bool) {
         let mut text = text;
-        if self.code == Code::Block {
-            self.html.push_text(text);
-            return;
+        match self.code {
+            Code::Block => return self.html.push_text(text),
+            Code::Coloured => return self.html.push_coloured(text),
+            Code::No | Code::Span => {}
         }
         if self.trim != Trim::No {
             text = text.trim_start_matches(is_white_space);
@@ -352,7 +355,7 @@ impl Writer<'_> {
 
     fn line_ending(&mut self) {
         match self.code {
-            Code::Block => self.html.push("\n"),
+            Code::Block | Code::Coloured => self.html.push("\n"),
             Code::No if !self.strict => self.line_break(),
             _ if self.trim != Trim::No => self.trim = Trim::Text,
             Code::Span => self.html.push(" "),
@@ -485,7 +488,10 @@ impl Html {
         });
     }
 
-    fn push_yaml(&mut self, text: &str) {
+    /// The colours have cost code each U+00A0, by `code-blocks/unicode-nbsp-in-coloured-code` and
+    /// `frontmatter/unicode-nbsp-before-value`. Plain code keeps it (`unicode-nbsp-in-plain-code`). That a
+    /// language that Obsidian does not know is like one that it knows is a guess.
+    fn push_coloured(&mut self, text: &str) {
         for (index, part) in text.split('\u{a0}').enumerate() {
             if index > 0 {
                 self.push(" ");
