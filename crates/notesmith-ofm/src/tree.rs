@@ -91,7 +91,7 @@ pub enum Refusal {
     TooManyNodes,
     /// More than the budget of runs of a marker, in a single block.
     TooManyMarkers,
-    /// More than the budget of time, which only many lines in very deep blocks take.
+    /// More than the budget of time, which takes many lines in blocks inside of others.
     TooMuchWork,
     /// The page would be longer than [`crate::html::write`] makes one.
     TooMuchHtml,
@@ -106,7 +106,9 @@ impl fmt::Display for Refusal {
             Self::TooManyLines => "the note has too many lines to be parsed",
             Self::TooManyNodes => "the note has too many parts to be parsed",
             Self::TooManyMarkers => "a block of the note has too many markers to be parsed",
-            Self::TooMuchWork => "the note has too many lines in very deep blocks to be parsed",
+            Self::TooMuchWork => {
+                "the note has too many lines in quotes and lists inside of others to be parsed"
+            }
             Self::TooMuchHtml => "the page of the note would be too long",
             Self::OutOfMemory => "there is not enough memory to parse the note",
         })

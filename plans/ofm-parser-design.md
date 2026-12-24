@@ -590,6 +590,10 @@ then.
 
 | remark-parse 8, or a guess | Question, with a text that shows it |
 |---|---|
+| a `$$` or `%%` alone in a paragraph hides blocks up to the next, over blank lines, a guess | `a\n$$\nx\n\n$$\n\n# H`, and the same with `%%`; `%%\n# a %%\n# b`; `> %%\n> # a\n\n# b`; `- $$\n  x\n\n# b` |
+| the second byte order mark counts in the first line of a list | two byte order marks, then `- a\n  - b` |
+| a line of spaces between items and in one | `- a\n \n b`, and `- a\n   \n- b` |
+| one column more for the numbers 1 to 9 with a dot | `1. a\n\n    b`, and `1) a\n\n    b` |
 | no heading before the next `%%`, a guess | `%%` on its own line, then a heading: right below it, after blank lines, and on the line that has the closing `%%` |
 | a line of an item without indentation keeps the other lines from losing theirs | `- a`, two spaces and `- b`, then `c`. Obsidian does not count `c`: in `Formatting/Lists.md` of the sandbox, which stands alone, the inner item starts after the spaces. Wanted: `- a`, blank line, six spaces and `b`, then `c`, and the same with one space before `c`, where the page shows it |
 | HTML in `%%` is no block, and does not switch links off, a guess | `%%`, `<div>`, `%%`, each on its own line; and `%%<a href="x">%% <https://a.bc>` |
