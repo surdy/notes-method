@@ -6,12 +6,22 @@ import { spawnSync } from 'node:child_process'
 import { existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
+// Replaces the one place that has this text.
+function patch(file, from, to) {
+  const [before, after, ...others] = readFileSync(file, 'utf8').split(from)
+  if (after === undefined || others.length) throw new Error(`${file} is not as expected`)
+  writeFileSync(file, `${before}${to}${after}`)
+}
 // In parse-entities, an `&` that starts no entity repeats the one before it: `&copy; &!` becomes `© ©!`. The
 // library does not do that, by choice, so it is taken out of this copy before remark-parse loads it.
-const entities = 'node_modules/parse-entities/index.js'
-const [before, after, ...others] = readFileSync(entities, 'utf8').split("      entityCharacters = ''\n")
-if (after === undefined || others.length) throw new Error(`${entities} is not as expected`)
-writeFileSync(entities, `${before}      reference = ''\n      entityCharacters = ''\n${after}`)
+const reset = "      entityCharacters = ''\n"
+patch('node_modules/parse-entities/index.js', reset, `      reference = ''\n${reset}`)
+// In Obsidian a line of an item that has no indentation does not keep that of the others.
+patch(
+  'node_modules/remark-parse/lib/util/remove-indentation.js',
+  '      minIndent = Infinity\n\n      break\n',
+  '',
+)
 const { default: remark } = await import('remark-parse')
 const { default: unified } = await import('unified')
 const { default: decode } = await import('parse-entities')

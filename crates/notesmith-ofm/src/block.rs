@@ -642,7 +642,11 @@ fn hides(line: &str, steps: &mut Steps) -> Option<&'static str> {
     (!rest.contains(character)).then_some(mark)
 }
 
-/// What still ends the comment or the maths after this line.
+/// What still ends the comment or the maths after this line. `%%` does so anywhere in it, but `$$` only at its
+/// end, by `math/boundary-heading-right-after-the-end`. White space after that is a guess.
+///
+/// What follows the `%%` on its line can be a block, by `comments/boundary-heading-right-after-the-end`. That is
+/// left to #321, which has to divide the line.
 fn still_hidden(
     mark: Option<&'static str>,
     line: &Piece,
@@ -652,7 +656,10 @@ fn still_hidden(
     let text = line.text(source);
     mark.filter(|mark| {
         steps.add(text.len());
-        !text.contains(mark)
+        match *mark {
+            "$$" => !text.trim_end_matches([' ', '\t']).ends_with("$$"),
+            mark => !text.contains(mark),
+        }
     })
 }
 

@@ -108,6 +108,16 @@ fn ordered_lists_have_their_number() {
     list(" 0. a", " start=\"0\"");
     list("003. a", " start=\"3\"");
     list("123456789) a", " start=\"123456789\"");
+    // lists/malformed-start-of-seventeen-digits, malformed-start-of-thirty-digits
+    list("123456789012345) a", " start=\"123456789012345\"");
+    list("12345678901234567. a", " start=\"12345678901234568\"");
+    let source = "123456789012345678901234567890) a";
+    list(source, " start=\"1.2345678901234568e+29\"");
+    // From the rules of JavaScript alone.
+    let long = |digits: &str| format!(" start=\"{digits}\"");
+    list("999999999999999999999. a", &long("1e+21"));
+    list("100000000000000000000. a", &long("100000000000000000000"));
+    list(&format!("1{}. a", "0".repeat(400)), &long("Infinity"));
 }
 
 #[test]
@@ -159,6 +169,21 @@ fn code_in_a_line() {
 
 #[test]
 fn blocks_of_code() {
+    // lists/boundary-six-spaces-after-blank-line, boundary-six-spaces-then-one-space
+    for (after, code) in [("c", "b"), (" c", " b")] {
+        let list = "<ul>\n<li dir=\"auto\">\n<p>a</p>\n<pre><code>";
+        let rest = "\n</code>§</pre>\n<p>c</p>\n</li>\n</ul>";
+        check(
+            &format!("- a\n\n      b\n{after}\n"),
+            &format!("{list}{code}{rest}"),
+        );
+    }
+    // code-blocks/unicode-no-break-space-in-c-plus-plus
+    let start = r#"<pre class="language-none"><code class="language-c++ language-none is-loaded">"#;
+    check(
+        "```c++\na\u{a0}b\n```\n",
+        &format!("{start}a b\n</code>§</pre>"),
+    );
     // commonmark/fenced-code-blocks, indented-code-blocks
     check(
         "```\n<\n >\n```\n",

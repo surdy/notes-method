@@ -249,7 +249,15 @@ That was not done: it would help only notes that nobody writes, and indentation 
   `math/boundary-across-paragraphs`, but for a comment no other `%`, not even one, and for maths no `$`, by
   `comments/boundary-with-markdown` and `math/malformed-empty-inline`. With text before it on its line, a
   mark opens nothing here, by `beside-text/math-block--aligned-before-comma`. So the line that was meant to
-  close it opens one.
+  close it opens one. `%%` ends a comment wherever it is, but `$$` ends maths only at the end of its line, by
+  `math/boundary-heading-right-after-the-end`: `$$ # b` lets it go on to the end of the note, the quote or
+  the item. The mark that opens first counts, by `math/boundary-block-comment-across-the-end` and
+  `comments/boundary-open-math-block-within`.
+- **For #321: a block can start in the middle of a line**, right after the `%%` that ends a comment. In
+  `%% # b`, and in `%%# b`, there is a heading at 2:2, and lists and quotes are the same
+  (`comments/boundary-heading-right-after-the-end`, `…-stuck-to-the-end`, `boundary-list-right-after-the-end`,
+  `boundary-quote-right-after-the-end`, each also in a quote and an item). Until then this one block is
+  missing: its line is text, and only the next line can start one. #321 has to divide the piece of the line.
 - **What goes across blocks does not fit.** A `%%` or `$$` that opens in running text and closes
   several blocks later is no list of whole lines. It may need a pass before the blocks. Captures
   decide (#314, #321).
@@ -302,8 +310,12 @@ value from before, so it is a stack. That is why `[a </a> [b](c) d](e)` has a li
 So **the pass over the inlines carries state from block to block**: there is one for the whole note,
 and it goes through the blocks in their order, never lazily or in parallel. This is remark-parse 8's
 behaviour: after `a <a href="x"> b`, links are off in the next paragraph, in a quote and in a list,
-up to the next `</a>`. No visible capture has a text that decides whether Obsidian does the same
-(see [Open](#open)). If it does not, the flag is cleared at each block, and nothing else changes.
+up to the next `</a>`. Obsidian does the same, also from inside a comment: after `%%<a href="x">%%`, on one line
+or as a block of its own, `[b](…)` stays text in the next paragraph too, while wikilinks work
+(`comments/boundary-link-tag-within-then-link`, `boundary-block-link-tag-within-then-link`,
+`boundary-link-tag-within-then-wikilink`). The port keeps the flag in the same way, but has only addresses in `<…>` to
+show it until links come. **For #321**: the tags in a comment still have to be found then. After an open `<a href="x">` that shows, `<https://…>` stays text, as in the
+port (`raw-html/malformed-open-link-tag-then-address`).
 
 **Looking ahead** is answered from tables. Each lists the runs of one marker in the paragraph, from
 one pass over the buffer when it is first needed. How an entry is found depends on where the
@@ -422,9 +434,11 @@ The browser reads the whole page at once, and it is cleaned then. All from `raw-
 | an element that is not closed | takes in all blocks after it | `malformed-unclosed-block`, `malformed-unclosed-inline` |
 | `</div>` that closes nothing | goes | `malformed-closing-only` |
 
-No note has `form`, `input`, `button`, `svg`, `math`, `object`, `embed`, `base`, `meta`, `link`, `template`
-or `noscript`, nor `srcdoc`, `srcset`, `target`, `file:` or a URL in a `style`. What Obsidian does with
-them is not known.
+**For #322**: `form`, `input`, `button`, `select`, `svg`, `math`, `object`, `embed`, `base`, `meta`, `link`,
+`template` and `noscript`, and `srcdoc`, `srcset`, `target`, `file:`, entities in `javascript:`, and a URL in a
+`style` have captures now, `raw-html/boundary-tag-…`, 24 of them. They are to be read for the list of what is
+allowed. One that is easy to miss: `is="…"` removes the element and its text
+(`boundary-tag-is-attribute`).
 
 ### What is planned
 
@@ -624,10 +638,9 @@ then.
 | the second byte order mark counts in the first line of a list | two byte order marks, then `- a\n  - b` |
 | a line of spaces between items and in one | `- a\n \n b`, and `- a\n   \n- b` |
 | one column more for the numbers 1 to 9 with a dot | `1. a\n\n    b`, and `1) a\n\n    b` |
-| no heading before the next `%%`, a guess | `%%` on its own line, then a heading: right below it, after blank lines, and on the line that has the closing `%%` |
-| a line of an item without indentation keeps the other lines from losing theirs | `- a`, two spaces and `- b`, then `c`. Obsidian does not count `c`: in `Formatting/Lists.md` of the sandbox, which stands alone, the inner item starts after the spaces. Wanted: `- a`, blank line, six spaces and `b`, then `c`, and the same with one space before `c`, where the page shows it |
-| HTML in `%%` is no block, and does not switch links off, a guess | `%%`, `<div>`, `%%`, each on its own line; and `%%<a href="x">%% <https://a.bc>` |
-| addresses in `<…>` with any scheme are links | `<é://x>`, `<!x@y>`, `<MAILTO:a@b>` |
+| white space after the `$$` that ends maths does not matter, and other text keeps it open | `$$\nx\n$$ \n\n# H`, with spaces and a tab after the second `$$`; `$$\nx\n$$ y\n\n# H` |
+| a list whose number is too large for JavaScript starts with `Infinity` | 400 digits, a dot and `a` |
+| addresses in `<…>` with any scheme are links | `<é://x>`, `<!x@y>` |
 | no `&` repeats an entity before it, unlike in remark-parse 8 | `&copy; &!`, and `<https://a.bc/?d&amp;e&f>` |
 | names without their last letter, and wrong ones | `&no; &cop; &am; &l;`, and `&par; &ord;` |
 | numbers without `;`, and names with more after them | `&#65 &#x41 &notit; &copyb` |
@@ -636,7 +649,6 @@ then.
 | no entities in a wikilink's heading and alias, as in its target | `[[a#b&amp;\|c&amp;]]` |
 | an entity is a text of its own, so white space from it goes only right after a line break | two spaces, a line ending and `&nbsp; a`, `&#32;&#32;a`, and ` &#32;a` |
 | an address that runs a program by its entities is left out | `<&#106;avascript://a>`, `<java&Tab;script://a>` |
-| zeros go from the number of a list | `003. a`, and a number of more than 16 digits |
 | links count at any size | a note of one line, longer than 4 MiB, with one link |
 | `b"t"` | `[a](b"t")` |
 | text, then a link from the `a` | `xéa@b.cd` |
@@ -656,7 +668,6 @@ then.
 | no code, a paragraph | a tab and `a`, then a space, a tab and `b` |
 | ends the paragraph, starts one | `a`, a line with U+00A0, `b` |
 | a class with U+FFFD, **chosen**: Obsidian ends the language there, and the rest is a class of its own, which a note must not add | ` ``` ` and `a`, a form feed, `b`; the same with U+00A0 in the place of the form feed |
-| U+00A0 becomes a space with any language | ` ```nope `, a line `a` U+00A0 `b`; the same with ` ```c++ `, where it stays, and with ` ```mermaid ` |
 | an alias after an empty target | `[[ \|a]]`, where only white space is before the `\|` |
 | one backslash goes | `[[a\\\\]]`, and `[[a\ ]]` with a space after it |
 | `aria-label` as the text stands | `[[a` U+00A0 `b\|c]]`; `[[a\|a]]`; `[[#\|a]]`, where it is empty |

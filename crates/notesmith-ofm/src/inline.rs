@@ -115,9 +115,8 @@ impl Inlines {
                     if let Some(found) = found.filter(is_taken) {
                         add_text(lines, text, place, tree);
                         let end = add_found(source, lines, place, &found, tree, steps);
-                        // Nothing in a comment opens a link, because nobody sees it.
+                        // Also in a comment, by `comments/boundary-link-tag-within-then-link`.
                         match bytes(source, place.at, end.at) {
-                            _ if around.is_comment => {}
                             [_, b'a' | b'A', b' ', ..] => self.is_link_open = true,
                             [_, b'/', b'a' | b'A', b'>'] => self.is_link_open = false,
                             _ => {}

@@ -379,7 +379,8 @@ fn what_is_taken_off_the_lines_of_an_item() {
     assert_eq!(short("-\n  a\n   b"), "-‹ a/  b›");
     assert_eq!(short("- a\n\n   b\n    c"), "--‹a  b/  c›");
     assert_eq!(short("- a\n      b\n c"), "-‹a/     b/c›");
-    assert_eq!(short("- a\n    b\nc"), "-‹a/    b/c›");
+    // A line without any does not count. In remark-parse 8 the others keep theirs because of it.
+    assert_eq!(short("- a\n    b\nc"), "-‹a/  b/c›");
     assert_eq!(short("-\ta\n\tb\n\n\t\tc"), "--‹a/b [c]›");
     assert_eq!(short("-     a\n      b"), "-‹[a/b]›");
     // Of the first nine numbers, with a dot, one column more. That is an accident, but seen.
@@ -492,6 +493,31 @@ fn headings_in_comments() {
     assert_eq!(short("%%\n> a\n\n- b\n%%\n- c"), "%%/> a - b/%% -‹c›");
     assert_eq!(short("%%\n\n> a\n- b\n%%\n> c"), "%% > a/- b/%% «c»");
     assert_eq!(short("> %%\n> # a\n\n# b"), "«%%/# a» (1 b)");
+}
+
+#[test]
+fn what_ends_comments_and_maths() {
+    // comments/boundary-heading-right-after-the-end and its neighbours: `%%` ends one wherever it is. That a block
+    // can start right after it is left to #321.
+    assert_eq!(short("%%\na\n%% # b\n\n# c"), "%%/a/%% # b (1 c)");
+    // math/boundary-heading-right-after-the-end, …-stuck-to-the-end, boundary-list-right-after-the-end: with
+    // something after it, `$$` ends nothing.
+    assert_eq!(short("$$\nx\n$$ # b\n\n# c"), "$$/x/$$ # b # c");
+    assert_eq!(short("$$\nx\n$$# b\n\n# c"), "$$/x/$$# b # c");
+    assert_eq!(short("$$\nx\n$$ - b\n- c\n"), "$$/x/$$ - b/- c");
+    assert_eq!(
+        short("$$\nx\n$$ > b\n> c\n$$\n# d"),
+        "$$/x/$$ > b/> c/$$ (1 d)"
+    );
+    // Text before it is fine, by math/boundary-across-paragraphs. White space after it is a guess.
+    assert_eq!(short("$$a\n\nb$$\n# c"), "$$a b$$ (1 c)");
+    assert_eq!(short("$$\nx\n$$ \t\n# c"), "$$/x/$$ \t (1 c)");
+    // comments/malformed-never-closed-in-quote, math/malformed-never-closed-in-item
+    assert_eq!(short("> %%\n> a\n>\n> # b\n\n# d"), "«%%/a # b» (1 d)");
+    assert_eq!(short("- $$\n  x\n\n  # b\n\n# e"), "--‹$$/x # b› (1 e)");
+    // comments/boundary-open-math-block-within, math/boundary-block-comment-across-the-end: the first one counts.
+    assert_eq!(short("%%\n$$\nx\n%%\n\n# a"), "%%/$$/x/%% (1 a)");
+    assert_eq!(short("$$\nx\n%%\n$$\n\n# a"), "$$/x/%%/$$ (1 a)");
 }
 
 #[test]
@@ -1048,11 +1074,12 @@ fn an_open_link_ends_addresses() {
             "{before:?}"
         );
     }
-    // Not captured: nobody sees what is in a comment.
-    assert_eq!(
-        short("%%<a href=\"x\">%% <x://y>").split(' ').next_back(),
-        Some("@(x://y)")
-    );
+    // comments/boundary-link-tag-within-then-link, boundary-block-link-tag-within-then-link: also from a comment,
+    // which nobody sees. Shown there with `[b](…)`.
+    for before in ["a %%<a href=\"x\">%%", "%%\n<a href=\"x\">\n%%\n\n"] {
+        let blocks = short(&format!("{before} {address} [[a]]"));
+        assert!(blocks.ends_with(&format!("{address} {{a}}")), "{blocks}");
+    }
 }
 
 #[test]

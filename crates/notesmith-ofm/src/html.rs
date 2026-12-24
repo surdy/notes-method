@@ -9,6 +9,8 @@ use crate::entity::{self, Rules};
 use crate::raw_html::{is_mail, without_scheme};
 use crate::source::{Steps, lines};
 use crate::wikilink::Wikilink;
+use std::borrow::Cow;
+
 use crate::{Document, Kind, NodeId, Refusal, Resolver};
 
 /// The settings of Obsidian that change a page.
@@ -170,7 +172,7 @@ impl Writer<'_> {
                 self.html.push(if is_ordered { "<ol" } else { "<ul" });
                 let number = first_number(text);
                 if is_ordered && number != "1" {
-                    self.html.push_attribute("start", number);
+                    self.html.push_attribute("start", &number);
                 }
                 self.html.push(">");
             }
@@ -304,6 +306,7 @@ impl Writer<'_> {
                 .push(r#"<pre class="language-none"><code class="language-"#);
             language().for_each(|it| self.html.push_class(it));
             self.html.push(r#" language-none is-loaded">"#);
+            self.code = Code::Coloured;
         }
     }
 
@@ -440,14 +443,22 @@ impl Writer<'_> {
     }
 }
 
-/// Of an ordered list, without the zeros before it.
-fn first_number(list: &str) -> &str {
+/// Of an ordered list, as JavaScript writes it: without the zeros before it, and with more than 15 digits as
+/// the nearest number of 64 bits, by `lists/malformed-start-of-…-digits`.
+fn first_number(list: &str) -> Cow<'_, str> {
     let list = list.trim_start_matches([' ', '\t']);
     let end = list.find(|it: char| !it.is_ascii_digit());
     let digits = list.get(..end.unwrap_or(list.len())).unwrap_or_default();
     match digits.trim_start_matches('0') {
-        "" if !digits.is_empty() => "0",
-        number => number,
+        "" if !digits.is_empty() => "0".into(),
+        number if number.len() <= 15 => number.into(),
+        number => match number.parse::<f64>() {
+            // A guess.
+            Ok(f64::INFINITY) => "Infinity".into(),
+            Ok(number) if number >= 1e21 => format!("{number:e}").replace('e', "e+").into(),
+            Ok(number) => number.to_string().into(),
+            Err(_) => number.into(),
+        },
     }
 }
 

@@ -263,7 +263,7 @@ fn steps_are_counted() {
         ("a   \nb\n", 47),
         ("[[a#b|c]] ![[a]]\n", 82),
         ("> a\n  > b\nc\n1\n\n", 198),
-        ("- a\n  b\n\n   \n- c\nd\n12. e\n", 449),
+        ("- a\n  b\n\n   \n- c\nd\n12. e\n", 448),
         ("-   a\n\n\u{a0}b\n", 178),
         ("<b>\n\n<p>\nc\n\n<!--\n-->", 199),
         ("a <b c='d'> </b> <e\n", 116),
