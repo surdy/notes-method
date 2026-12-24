@@ -1,7 +1,8 @@
-//! Prints the blocks of notes, for `tools/ofm-compare`. Standard input has the notes, each after its
-//! length in bytes and a line ending. Each gives a line of `kind start end`, separated by commas.
+//! Prints the trees of notes, for `tools/ofm-compare`. Standard input has the notes, each after its
+//! length in bytes and a line ending. Each gives a line of `depth kind start end`, separated by
+//! commas, without the document.
 
-use notesmith_ofm::parse;
+use notesmith_ofm::{Document, NodeId, parse};
 use std::io::{Read, Write, stdin, stdout};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -13,17 +14,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let length = length.parse()?;
         let source = after.get(..length).ok_or("a note is too short")?;
         let note = parse(source);
-        let blocks: Vec<_> = note
-            .children(note.root())
-            .map(|id| {
-                let span = note.span(id);
-                format!("{:?} {} {}", note.kind(id), span.start, span.end)
-            })
-            .collect();
-        output.push_str(&blocks.join(","));
+        let nodes: Vec<_> = note.walk().skip(1).map(|id| node(&note, id)).collect();
+        output.push_str(&nodes.join(","));
         output.push('\n');
         rest = after.get(length..).unwrap_or_default();
     }
     stdout().write_all(output.as_bytes())?;
     Ok(())
+}
+
+fn node(note: &Document, id: NodeId) -> String {
+    let depth = std::iter::successors(note.parent(id), |id| note.parent(*id)).count();
+    let span = note.span(id);
+    format!("{depth} {:?} {} {}", note.kind(id), span.start, span.end)
 }
