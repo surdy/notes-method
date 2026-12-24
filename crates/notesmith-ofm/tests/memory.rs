@@ -5,7 +5,7 @@
 mod common;
 
 use notesmith_ofm::html::{self, Options};
-use notesmith_ofm::{NoFiles, Refusal, metadata, parse};
+use notesmith_ofm::{Files, NoFiles, Refusal, metadata, parse};
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 
@@ -149,6 +149,7 @@ fn memory_is_bounded() {
     let (_, _, peak) = measure(&text);
     assert!(peak <= text.len(), "{peak} for {}", text.len());
     pages();
+    files();
     without_memory();
 }
 
@@ -197,6 +198,36 @@ fn without_memory() {
             html::write(&note, "a.md", &Options::default(), &NoFiles)
         });
         try_all(name, || metadata::extract(&note, "a.md", &NoFiles));
+    }
+}
+
+/// The paths twice, once in lower case, and 40 bytes for each file.
+fn files() {
+    type Path = fn(usize) -> String;
+    let shapes: [(&str, Path); 2] = [
+        ("different names", |it| {
+            format!("notes/{}/Note {it}.md", it % 1000)
+        }),
+        ("one name", |it| format!("notes/{it}/index.md")),
+    ];
+    for (name, path) in shapes {
+        for count in [5_000, 50_000] {
+            let paths: Vec<_> = (0..count).map(path).collect();
+            let text: usize = paths.iter().map(String::len).sum();
+            let before = USED.get();
+            PEAK_USED.set(before);
+            let files = Files::new(paths.iter().map(String::as_str));
+            let (kept, peak) = (USED.get() - before, PEAK_USED.get() - before);
+            println!(
+                "{count} files, {name}: {} KiB of paths, keeps {} KiB and takes {} KiB",
+                text >> 10,
+                kept >> 10,
+                peak >> 10
+            );
+            assert!(kept <= 2 * text + 40 * count + 1024, "{kept}");
+            assert!(peak <= 4 * kept, "{peak}");
+            drop(files);
+        }
     }
 }
 
