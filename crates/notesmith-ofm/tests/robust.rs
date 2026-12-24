@@ -1,6 +1,8 @@
 //! What has to hold for every text.
 
 mod common;
+#[path = "common/slow.rs"]
+mod slow;
 
 use notesmith_ofm::html::{Options, write};
 use notesmith_ofm::metadata::extract;
@@ -252,6 +254,19 @@ fn steps_grow_with_the_note() {
         let (small, large) = (per_byte(small), per_byte(large));
         assert!(large <= small * 1.05 + 0.1, "{name}: {small}, then {large}");
         assert!(large <= 31.0, "{name}: {large} steps for each byte");
+    }
+}
+
+/// The example `slow` does this with more texts and longer ones, and with their times.
+#[test]
+fn random_texts_take_no_longer_if_they_are_longer() {
+    let per_byte = |text: &str| Some(parse_counting(text).ok()?.1 as f64 / text.len() as f64);
+    for text in slow::texts(1).take(1_000) {
+        let [small, large] = [1 << 12, 1 << 15].map(|bytes| per_byte(&text.of_length(bytes)));
+        // Its two parts can differ by the number of their marks.
+        let grows = matches!((small, large), (Some(small), Some(large)) if large > 3.0 * small);
+        let is_refused = large.is_none() && !text.has_containers();
+        assert!(!grows && !is_refused, "{text:?}: {small:?}, then {large:?}");
     }
 }
 
