@@ -210,7 +210,7 @@ captured, nothing is replaced.
 
 ## Baseline
 
-Today's renderer and extraction, candidate `current`, against Obsidian 1.16.2 on 2320 notes, the
+Today's renderer and extraction, candidate `current`, against Obsidian 1.16.2 on 2250 notes, the
 corpus without its shared notes and the older fixtures:
 
 | | matches Obsidian |
