@@ -581,6 +581,144 @@ async fn execute_sql_returns_query_result_json() {
     server.abort();
 }
 
+/// Asks for the notes of a folder, by name, and returns the answer's status and paths.
+async fn folder_notes(
+    server: &TestServer,
+    query: &[(&str, &str)],
+) -> (reqwest::StatusCode, Vec<String>) {
+    let response = reqwest::Client::new()
+        .get(server.url("/api/v/test-vault/folder-notes"))
+        .query(&[("sort", "name"), ("sort_dir", "asc")])
+        .query(query)
+        .send()
+        .await
+        .unwrap();
+    let status = response.status();
+    let body = response
+        .json::<serde_json::Value>()
+        .await
+        .unwrap_or_default();
+    let paths = body["notes"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|note| note["path"].as_str().unwrap().to_string())
+        .collect();
+    (status, paths)
+}
+
+#[tokio::test]
+async fn folder_notes_treats_the_path_as_the_name_of_a_folder() {
+    let server = TestServer::with_files(&[
+        ("root.md", "root"),
+        ("a_b/one.md", "one"),
+        ("a_b/sub/deep.md", "deep"),
+        ("axb/two.md", "two"),
+        ("50% done/three.md", "three"),
+        ("50 not done/four.md", "four"),
+        ("Bob's/five.md", "five"),
+        ("Bob's/it's/six.md", "six"),
+        ("ਨੋਟ/Größe/seven.md", "seven"),
+        ("back/slash/eight.md", "eight"),
+    ])
+    .await;
+
+    for (path, own, below) in [
+        ("a_b", vec!["a_b/one.md"], vec!["a_b/sub/deep.md"]),
+        ("a_b/", vec!["a_b/one.md"], vec!["a_b/sub/deep.md"]),
+        ("50% done", vec!["50% done/three.md"], vec![]),
+        ("Bob's", vec!["Bob's/five.md"], vec!["Bob's/it's/six.md"]),
+        ("Bob's/it's", vec!["Bob's/it's/six.md"], vec![]),
+        ("ਨੋਟ", vec![], vec!["ਨੋਟ/Größe/seven.md"]),
+        ("ਨੋਟ/Größe", vec!["ਨੋਟ/Größe/seven.md"], vec![]),
+        // The index has every path with slashes only.
+        ("back\\slash", vec!["back/slash/eight.md"], vec![]),
+        ("", vec![], vec![]),
+        ("%", vec![], vec![]),
+        ("_", vec![], vec![]),
+        ("\\", vec![], vec![]),
+        ("none' OR path <> '", vec![], vec![]),
+    ] {
+        let answer = folder_notes(&server, &[("path", path)]).await;
+        assert_eq!(answer.0, reqwest::StatusCode::OK, "{path:?}");
+        assert_eq!(answer.1, own, "{path:?}");
+
+        let all = own.iter().chain(&below).copied().collect::<Vec<_>>();
+        let answer = folder_notes(&server, &[("path", path), ("recursive", "true")]).await;
+        assert_eq!(answer.0, reqwest::StatusCode::OK, "{path:?}, recursive");
+        assert_eq!(answer.1, all, "{path:?}, recursive");
+    }
+
+    server.server.abort();
+}
+
+#[tokio::test]
+async fn folder_notes_bounds_the_number_of_notes() {
+    let names = (0..1_010)
+        .map(|index| format!("Many/{index:04}.md"))
+        .collect::<Vec<_>>();
+    let files = names
+        .iter()
+        .map(|name| (name.as_str(), "text"))
+        .collect::<Vec<_>>();
+    let server = TestServer::with_files(&files).await;
+
+    for (limit, count) in [
+        (None, 50),
+        (Some("0"), 0),
+        (Some("3"), 3),
+        (Some("1000"), 1_000),
+        (Some("1001"), 1_000),
+        (Some("18446744073709551615"), 1_000),
+    ] {
+        let mut query = vec![("path", "Many")];
+        query.extend(limit.map(|limit| ("limit", limit)));
+        let (status, paths) = folder_notes(&server, &query).await;
+        assert_eq!(status, reqwest::StatusCode::OK, "{limit:?}");
+        assert_eq!(paths.len(), count, "{limit:?}");
+        assert!(paths == names[..count], "{limit:?}: not the first notes");
+    }
+
+    server.server.abort();
+}
+
+#[tokio::test]
+async fn folder_notes_shortens_text_of_any_script() {
+    let text = format!("a{}", "ਨੋ".repeat(100));
+    let server = TestServer::with_files(&[("Notes/long.md", &text)]).await;
+
+    let (status, paths) = folder_notes(&server, &[("path", "Notes")]).await;
+
+    assert_eq!(status, reqwest::StatusCode::OK);
+    assert_eq!(paths, ["Notes/long.md"]);
+    server.server.abort();
+}
+
+#[tokio::test]
+async fn execute_sql_refuses_a_statement_that_writes() {
+    let server = TestServer::with_files(&[("a.md", "a")]).await;
+    let client = reqwest::Client::new();
+    let mut answers = Vec::new();
+    for sql in [
+        "WITH gone AS (SELECT 'a.md' AS path) DELETE FROM notes WHERE path IN (SELECT path FROM gone)",
+        "SELECT path FROM notes",
+    ] {
+        let response = client
+            .post(server.url("/api/v/test-vault/query/sql"))
+            .json(&serde_json::json!({ "sql": sql }))
+            .send()
+            .await
+            .unwrap();
+        let status = response.status().as_u16();
+        answers.push((status, response.json::<serde_json::Value>().await.unwrap()));
+    }
+
+    assert_eq!(answers[0].0, 400);
+    assert_eq!(answers[1].0, 200);
+    assert_eq!(answers[1].1["rows"], serde_json::json!([["a.md"]]));
+    server.server.abort();
+}
+
 #[tokio::test]
 async fn get_sidebar_config_returns_configured_views() {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();

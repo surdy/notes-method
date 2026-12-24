@@ -118,6 +118,49 @@ fn query_time_embedding_and_attach_join_filter() {
 }
 
 #[test]
+fn path_prefix_has_no_wildcards() {
+    let data = TempDir::new().unwrap();
+    let vault = TempDir::new().unwrap();
+    for path in [
+        "a_b/one.md",
+        "axb/two.md",
+        "50% done/three.md",
+        "50 done/four.md",
+    ] {
+        write_note(vault.path(), path, "---\ntags: [work]\n---\n\nsome content");
+    }
+
+    let db_path = data.path().join("embeddings.db");
+    let store = EmbeddingStore::open(&db_path).unwrap();
+    let embedder = HashEmbedder::new(128);
+    notesmith_embed::EmbedWorker::new(VAULT, vault.path(), &store, &embedder)
+        .run()
+        .unwrap();
+    drop(store);
+    let cache_path = data.path().join("cache.sqlite");
+    build_index(&cache_path, vault.path());
+    let search = EmbeddingSearch::open(
+        VAULT,
+        &db_path,
+        &cache_path,
+        Arc::new(HashEmbedder::new(128)),
+    )
+    .unwrap();
+
+    for tag in [None, Some("work".to_string())] {
+        for (prefix, expected) in [("a_b/", "a_b/one.md"), ("50% ", "50% done/three.md")] {
+            let filter = MetaFilter {
+                tag: tag.clone(),
+                path_prefix: Some(prefix.to_string()),
+            };
+            let hits = search.search("content", 10, &filter).unwrap();
+            let paths: Vec<_> = hits.iter().map(|hit| hit.chunk.path.as_str()).collect();
+            assert_eq!(paths, [expected], "{filter:?}");
+        }
+    }
+}
+
+#[test]
 fn embedder_mismatch_fails_loudly() {
     let data = TempDir::new().unwrap();
     let vault = TempDir::new().unwrap();

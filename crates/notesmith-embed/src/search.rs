@@ -228,7 +228,7 @@ impl EmbeddingSearch {
                      WHERE c.vault_name = ?1 AND t.tag = ?2",
                 );
                 if filter.path_prefix.is_some() {
-                    sql.push_str(" AND c.path LIKE ?3 || '%'");
+                    sql.push_str(" AND substr(c.path, 1, length(?3)) = ?3");
                 }
                 let mut stmt = conn.prepare(&sql)?;
                 let rows = if let Some(prefix) = &filter.path_prefix {
@@ -253,7 +253,7 @@ impl EmbeddingSearch {
                 let prefix = filter.path_prefix.as_deref().unwrap_or("");
                 let mut stmt = conn.prepare(
                     "SELECT DISTINCT path FROM chunks \
-                     WHERE vault_name = ?1 AND path LIKE ?2 || '%'",
+                     WHERE vault_name = ?1 AND substr(path, 1, length(?2)) = ?2",
                 )?;
                 let rows = stmt.query_map(rusqlite::params![self.vault_name, prefix], |r| {
                     r.get::<_, String>(0)
