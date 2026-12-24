@@ -675,8 +675,8 @@ pub(crate) fn is_thematic_break(line: &str, steps: &mut Steps) -> bool {
 /// one of a paragraph, by `math/boundary-text-around-block`, but not one of code.
 ///
 /// Text can follow on the line, by `math/boundary-across-paragraphs`, but not the character of the mark: a
-/// single `$` is enough, by `math/malformed-empty-inline`, and so is a single `%`, by a capture that is not in
-/// the corpus yet.
+/// single `$` is enough, by `math/malformed-empty-inline`, and so is a single `%`, by
+/// `comments/malformed-percent-marks-one-percent-on-opening-line`.
 fn hides(line: &str, steps: &mut Steps) -> Option<&'static str> {
     let line = line.trim_start_matches([' ', '\t']);
     let starts = |(mark, character)| Some((mark, character, line.strip_prefix(mark)?));

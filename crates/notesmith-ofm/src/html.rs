@@ -4,7 +4,7 @@
 //! colours of code, which need another program. To add a kind of node, say in `Writer::start` what
 //! comes before its children, and in `Writer::end` what comes after them.
 
-use crate::address::{in_vault, meaning, part};
+use crate::address::{in_vault, meaning, part, shows};
 use crate::bare::missing_scheme;
 use crate::chars::is_white_space;
 use crate::entity::{self, Rules};
@@ -69,6 +69,7 @@ pub fn write(
         trim: Trim::No,
         is_after_line: false,
         is_after_bare_text: false,
+        item: 0,
         open_link: None,
         lost: Vec::new(),
         definitions: HashMap::new(),
@@ -106,6 +107,8 @@ struct Writer<'a> {
     is_after_line: bool,
     /// The last block that ended was a paragraph without its element.
     is_after_bare_text: bool,
+    /// Where the content of the last item starts. A definition is not on the page, so what is after it can be there.
+    item: usize,
     /// The link whose element is open.
     open_link: Option<NodeId>,
     /// What had to end with a link before its own end, see [`Writer::leave_link`]. The innermost is last.
@@ -115,7 +118,8 @@ struct Writer<'a> {
     definitions: HashMap<(NodeId, bool), Written>,
 }
 
-/// Two parts of the page: its start and its end for each. A link has only the first.
+/// Two parts of the page: its start and its end for each. An image has its address and its title. A link has all up
+/// to its class, and only the address, which can be in the first or after it.
 type Written = [(usize, usize); 2];
 
 /// What an external link or an image says besides its text.
@@ -158,11 +162,8 @@ impl Writer<'_> {
             parent,
             Some(Kind::Document | Kind::Quote | Kind::List { .. } | Kind::Item)
         ) {
-            let first = self
-                .note
-                .parent(id)
-                .and_then(|id| self.note.first_child(id));
-            if !self.html.text.is_empty() && !(self.is_bare(id) && first == Some(id)) {
+            let is_first = self.html.text.len() == self.item;
+            if !self.html.text.is_empty() && !(is_first && self.is_bare(id)) {
                 self.html.push("\n");
             }
             self.trim = Trim::No;
@@ -239,7 +240,10 @@ impl Writer<'_> {
                 }
                 self.html.push(">");
             }
-            Kind::Item => self.html.push(r#"<li dir="auto">"#),
+            Kind::Item => {
+                self.html.push(r#"<li dir="auto">"#);
+                self.item = self.html.text.len();
+            }
             Kind::Heading(level) => {
                 self.html.push("<h");
                 self.html.push(digit(level));
@@ -401,24 +405,44 @@ impl Writer<'_> {
         self.html.push("<a");
         let (known, address, title) = match target {
             Target::New(address, title) => (None, address, title),
-            Target::Again([place, _]) => (Some(place), "", &None),
+            Target::Again(known) => (Some(known), "", &None),
         };
-        let place = self.write_or_copy(known, |html| {
+        let mut href = None;
+        let start = self.write_or_copy(known.map(|[start, _]| start), |html| {
             if !is_program(address.chars()) {
                 html.push(" href=\"");
+                let at = html.text.len();
                 html.push_address(address);
+                href = Some((at, html.text.len()));
                 html.push("\"");
             }
             if let Some(title) = title {
                 html.push_attribute("title", title);
             }
-            html.push(r#" class="external-link" rel="noopener nofollow" aria-label=""#);
-            html.push_address(address);
-            html.push(r#"" data-tooltip-position="top" target="_blank""#);
+            html.push(r#" class="external-link" rel="noopener nofollow""#);
         });
+        // A browser shows it above the link, so there is none if the text says the same, by a capture that is not in
+        // the corpus yet. One that runs a program is only there.
+        let mut place = known.map(|[_, address]| address).or(href);
+        let in_start = place.filter(|(from, _)| *from < start.1);
+        let is_shown = in_start.map_or(Ok(false), |(from, to)| {
+            let address = self.html.text.get(from..to).unwrap_or_default();
+            shows(self.note, id, address)
+        });
+        match is_shown {
+            Ok(true) => {}
+            Ok(false) => {
+                self.html.push(" aria-label=\"");
+                let label = self.write_or_copy(place, |html| html.push_address(address));
+                place = place.or(Some(label));
+                self.html.push(r#"" data-tooltip-position="top""#);
+            }
+            Err(refusal) => self.html.refusal = Some(refusal),
+        }
+        self.html.push(r#" target="_blank""#);
         self.open_inline(">");
         self.open_link = Some(id);
-        [place, (0, 0)]
+        [start, place.unwrap_or_default()]
     }
 
     /// From another site, or by reference. As in Obsidian, a browser loads it as soon as it has the page.

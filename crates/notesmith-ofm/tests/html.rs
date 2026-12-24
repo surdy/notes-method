@@ -1376,3 +1376,85 @@ fn hard_patterns() {
         check_elements(&page);
     }
 }
+
+/// Captured, but not in the corpus yet, unless it says something else.
+#[test]
+fn an_address_that_is_the_text_has_no_label() {
+    let href = |address: &str| {
+        format!("<a href=\"{address}\" class=\"external-link\" rel=\"noopener nofollow\"")
+    };
+    let end = " target=\"_blank\">";
+    let label =
+        |address: &str| format!(" aria-label=\"{address}\" data-tooltip-position=\"top\"{end}");
+    let check = |source: &str, expected: &[String]| {
+        check_paragraph(source, &expected.concat(), &expected.concat());
+    };
+    let to = "https://example.com/a";
+    let plain = [href(to), end.into(), to.into(), "</a>".into()];
+    check(&format!("[{to}]({to})"), &plain);
+    let source = "[https://example.com/a]\n\n[https://example.com/a]: https://example.com/b";
+    let other = "https://example.com/b";
+    check(
+        source,
+        &[href(other), label(other), to.into(), "</a>".into()],
+    );
+
+    // Guesses. The text counts and not its marks, and the address as the page has it.
+    check(&format!("[{to}]\n\n[{to}]: {to}"), &plain);
+    check(
+        &format!("[https://*example*.com/&#97;]({to})"),
+        &[
+            href(to),
+            end.into(),
+            "https://<em>example</em>.com/a</a>".into(),
+        ],
+    );
+    let (address, on_page) = ("a:b?c&d&e", "a:b?c&amp;d&amp;e");
+    let same = [href(on_page), end.into(), format!("{on_page}</a>")].concat();
+    check(
+        &format!("[{address}]({address})"),
+        std::slice::from_ref(&same),
+    );
+    let other = |text: &str| [href(on_page), label(on_page), format!("{text}</a>")].concat();
+    for text in ["a:b?c&d", "a:b?c&d&e.", "a:b?c&d&f", "a:b?c"] {
+        check(
+            &format!("[{text}]({address})"),
+            &[other(&text.replace('&', "&amp;"))],
+        );
+    }
+    // Of several references each can have it or not, whichever is first.
+    let is_same = |same: &str, text: &str| {
+        let source = format!("{same}\n\n[1]: {address}");
+        check_paragraph(&source, text, text);
+    };
+    let (a, b) = (format!("[{address}][1]"), "[z][1]");
+    is_same(
+        &format!("{a} {a} {b} {b}"),
+        &[&same, &same, &other("z"), &other("z")]
+            .map(|it| it.as_str())
+            .join(" "),
+    );
+    is_same(
+        &format!("{b} {b} {a} {a}"),
+        &[&other("z"), &other("z"), &same, &same]
+            .map(|it| it.as_str())
+            .join(" "),
+    );
+    // One that runs a program is only in the label.
+    let program = "javascript:a";
+    let only = |text: &str| {
+        format!(
+            "<a class=\"external-link\" rel=\"noopener nofollow\"{}{text}</a>",
+            label(program)
+        )
+    };
+    let source = format!("[{program}] [z][{program}] [{program}]\n\n[{program}]: {program}");
+    let expected = [only(program), only("z"), only(program)].join(" ");
+    check_paragraph(&source, &expected, &expected);
+}
+
+/// Captured, but not in the corpus yet.
+#[test]
+fn a_definition_in_an_item_leaves_nothing() {
+    check("- [a]: b\nc", "<ul>\n<li dir=\"auto\">c</li>\n</ul>");
+}

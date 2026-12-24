@@ -10,14 +10,26 @@ use std::borrow::Cow;
 /// escapes and entities stand for.
 pub(crate) fn meaning(note: &Document, part: NodeId) -> Result<String, Refusal> {
     let mut meaning = String::new();
-    for id in note.children(part) {
-        push_meaning(&mut meaning, note, id)?;
-    }
+    each_meant(note, part, &mut |text| {
+        push(&mut meaning, text).map(|()| true)
+    })?;
     Ok(meaning)
 }
 
+/// Takes the next part of a text, and says whether it needs more of them.
+type Take<'t> = dyn FnMut(&str) -> Result<bool, Refusal> + 't;
+
+fn each_meant(note: &Document, part: NodeId, take: &mut Take) -> Result<bool, Refusal> {
+    for id in note.children(part) {
+        if !take_meaning(note, id, take)? {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
 /// Of a text, an escape or an entity. Others have none.
-fn push_meaning(all: &mut String, note: &Document, id: NodeId) -> Result<(), Refusal> {
+fn take_meaning(note: &Document, id: NodeId, take: &mut Take) -> Result<bool, Refusal> {
     let source = note.source(id);
     let text = match note.kind(id) {
         Kind::Text => source,
@@ -27,17 +39,20 @@ fn push_meaning(all: &mut String, note: &Document, id: NodeId) -> Result<(), Ref
             let found = entity::find(source, Rules::Text, &mut Steps::default());
             let characters = found.into_iter().flat_map(|(_, it)| it.characters());
             for character in characters {
-                push(all, character.encode_utf8(&mut [0; 4]))?;
+                if !take(character.encode_utf8(&mut [0; 4]))? {
+                    return Ok(false);
+                }
             }
-            return Ok(());
+            return Ok(true);
         }
-        _ => return Ok(()),
+        _ => return Ok(true),
     };
     for (line, is_ended) in lines(text) {
-        push(all, line)?;
-        push(all, if is_ended { "\n" } else { "" })?;
+        if !take(line)? || (is_ended && !take("\n")?) {
+            return Ok(false);
+        }
     }
-    Ok(())
+    Ok(true)
 }
 
 /// The child of this kind, which a link has after its text.
@@ -111,31 +126,63 @@ pub(crate) fn shown<'s>(note: &Document<'s>, link: NodeId) -> Result<Cow<'s, str
         }
     }
     let mut all = String::new();
+    each_shown(note, link, &mut |text| push(&mut all, text).map(|()| true))?;
+    Ok(all.into())
+}
+
+/// Whether that is the same as an address on the page, in which only `&` is escaped. It does not go on where they
+/// differ, because links can be in links.
+pub(crate) fn shows(note: &Document, link: NodeId, address: &str) -> Result<bool, Refusal> {
+    let mut rest = address;
+    let is_start = each_shown(note, link, &mut |text| {
+        for part in text.split_inclusive('&') {
+            let plain = part.strip_suffix('&').unwrap_or(part);
+            let after = rest.strip_prefix(plain);
+            let after = match after {
+                Some(after) if plain.len() < part.len() => after.strip_prefix("&amp;"),
+                after => after,
+            };
+            let Some(after) = after else {
+                return Ok(false);
+            };
+            rest = after;
+        }
+        Ok(true)
+    })?;
+    Ok(is_start && rest.is_empty())
+}
+
+fn each_shown(note: &Document, link: NodeId, take: &mut Take) -> Result<bool, Refusal> {
     let mut next = note.first_child(link);
     while let Some(id) = next {
         let kind = note.kind(id);
         let is_text = kind == Kind::Reference && note.definition(id).is_none();
-        match kind {
-            Kind::Wikilink => push(&mut all, &Wikilink::of(note, id)?.shown)?,
-            Kind::HardBreak => push(&mut all, "\n")?,
-            _ if is_text => push(&mut all, "[")?,
-            _ => push_meaning(&mut all, note, id)?,
+        let goes_on = match kind {
+            Kind::Wikilink => take(&Wikilink::of(note, id)?.shown)?,
+            Kind::HardBreak => take("\n")?,
+            _ if is_text => take("[")?,
+            _ => take_meaning(note, id, take)?,
+        };
+        if !goes_on {
+            return Ok(false);
         }
         let has_more = !matches!(kind, Kind::Wikilink | Kind::InlineHtml) && !kind.is_part();
         next = note.first_child(id).filter(|_| has_more);
         let mut last = next.is_none().then_some(id);
         while let Some(id) = last.filter(|id| *id != link) {
             if note.kind(id) == Kind::Reference && note.definition(id).is_none() {
-                push(&mut all, "]")?;
-                if let Some(label) = part(note, id, Kind::Label) {
-                    push(&mut all, "[")?;
-                    push(&mut all, &meaning(note, label)?)?;
-                    push(&mut all, "]")?;
+                let label = part(note, id, Kind::Label);
+                let goes_on = take("]")?
+                    && label.map_or(Ok(true), |label| {
+                        Ok(take("[")? && each_meant(note, label, take)? && take("]")?)
+                    })?;
+                if !goes_on {
+                    return Ok(false);
                 }
             }
             next = note.next_sibling(id);
             last = note.parent(id).filter(|_| next.is_none());
         }
     }
-    Ok(all.into())
+    Ok(true)
 }

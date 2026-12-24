@@ -172,6 +172,13 @@ The syntax is that of remark-parse 8, see "Inlines". From the captures:
   scheme left: `java%09script:x` is the name of a file, and Obsidian has it in the same way
   (`links/boundary-link-javascript-written-otherwise`). For addresses of the vault, which stand as they are, all
   characters up to the space are left out before it is asked. `aria-label` keeps such an address, as in Obsidian.
+- **An external link whose text is its address has no `aria-label`**, by a capture that comes with batch 5 of #309,
+  like the other answers of this paragraph. What counts is the address as the page has it. `[a][^1]` is text, and no
+  reference. An item starts with the first block that the page shows, so a definition before it leaves no line ending.
+- **Of two paths of the same length Obsidian takes one or the other**, as two captures of one note show. Here it is
+  the first in the alphabet. No case can ask for it.
+- **An item before a nested list, after two byte order marks,** ends one character early in Obsidian and not here. One
+  capture, `byte-order-mark/malformed-marks-two-before-list`, stands alone: without the list the end is right.
 - **An image may have `data:image/…`**, a link may not. Obsidian writes files of the computer with an address of
   its own, `app://…`. Here **an image with `file:` gets no `src`**, which is chosen, not captured: **a decision to confirm** before #325.
 - **An image from elsewhere is loaded when the page is shown**, with `referrerpolicy="no-referrer"`, as Obsidian does
@@ -394,7 +401,7 @@ folder are in `autolinks/`.
   not the last. What it ends with depends on what follows: `a@b.cd.` keeps the full stop before a space
   (`boundary-bare-mail-then-mark`) or a line ending, but not at the end of the paragraph, and `a@b.cd-` is no link
   there. The end of the paragraph is by remark-parse 8 alone.
-- **`aria-label`** is there if the page adds a scheme, or if the address is not the shown text.
+- **`aria-label`**, as in links, is there if the page adds a scheme, or if the address is not the shown text.
 - **None** in the text of a link or a reference, between `<a …>` and `</a>`, and in the text of an image.
 - **Until #317 reads tables, and #321 the others**, one that goes on over a `|` of its cell, over the end of a
   comment, or over a `==` with another one before it, is text. A link to a wrong place is worse than none.
@@ -735,36 +742,8 @@ then.
 
 | remark-parse 8, or a guess | Question, with a text that shows it |
 |---|---|
-| a `%%` or `$$` at the start of a line hides blocks, also with text after it. In the corpus since #378 | `%% TODO: check\nthe date\n%%\n\n# H\n\n- a\n`; `$$\begin{aligned}\na &= b\n\end{aligned}\n$$\n\n# H\n\n- a\n`; `So $$x\n= 1\n$$\n\n# H\n` |
-| a line with the character of its mark once more opens nothing, a mark after text on its line neither, and one that is never closed hides the rest. In the corpus since #378 | `%%a%% b %%c\n# d`; `$$a $b\n# c`; `$$x$$ and more\n# H`; `%% 5 % a\n# b\n%%`; `%%%\n# a\n%%`; `a %% b\n%%\n\n# H`; `%% note to self\n\n# H\n\n- a`; `$$ 5\n\n# H\n\n- a` |
-| a `$$` or `%%` alone in a paragraph hides blocks up to the next, over blank lines, a guess | `a\n$$\nx\n\n$$\n\n# H`, and the same with `%%`; `%%\n# a %%\n# b`; `> %%\n> # a\n\n# b`; `- $$\n  x\n\n# b` |
 | links count at any size | a note of one line, longer than 4 MiB, with one link |
-| `d` is the target | `[a][b\]c]` with `[b\]c]: d` |
-| no link, because the spaces count | `[ a ]` with `[a]: b` |
-| a reference, whose text is no address of its own | `[https://example.com/a]` with a definition of that name |
-| a link in the vault, as with `//` | `[a](/\\example.com)` |
-| one address, `f\|g` | `[e](f\|g)` outside of a table |
-| both are names of files, with an `href`: the first is `javascript&colon;x` there | `[a](javascript\&colon;x)`, `[a](javascript%3Ax)` |
-| all of it text | `\| <?\|<?> x \|` as a row of a table |
-| what a paragraph ends with is not part of a mail, and one with `-` or `_` there is none, by remark-parse 8 alone | `a@b.cd.`, `a@b.cd-` and `a@b.cd_`, each alone in a note |
-| a space at the start of emphasis stays after a plain line ending | `a`, a line ending, `_ b_` |
-| an item before a list ends one character early after two byte order marks in Obsidian, and not here. One capture, `byte-order-mark/malformed-marks-two-before-list`, stands alone | the same with a paragraph in the item, and with one item |
-| destination ends at U+00A0 | `[a](b` U+00A0 `"c")` |
-| escapes are read before entities, as after a fence: here `&copy;` | `[a](b\&copy;)`, `[a](b '\&copy;')`, `![\&copy;](https://example.com/c.png)` |
-| external, by one note with `foo):` | `[a](b/c:d.md)`, `[a](#a:b)` |
-| `aria-label` is always there | `[https://a.b](https://a.b)`, where text and address are the same |
-| a reference, but no footnote | `[a][^1]`, `![^1]` |
-| text as written | `![][a]` and `![a\|20][b]` without a definition |
-| the order is `alt`, `title`, `width`, `height` | `![a\|20](https://a.b/c.png "t")`, `![\|100](https://a.b/c.png)` |
-| a title keeps its line endings, and the indentation of the second line | `[a](b "c`, then two spaces and `d")`; the same in a quote |
-| the item goes on with a text | `- [a]: b`, then `c` without indentation |
-| `del` is closed and opened again, as `em` | `[a ~~b [[c]] d~~ e](f)` |
 | no `href`, as for one that is not there (`wikilinks/boundary-square-brackets-data-as-target`) | a link to a note that is there, and is called `data: a` |
-| a whole path comes before a near file | `[[a]]` in `b/`, with `a.md` and `b/a.md` |
-| of two paths as long, the first in the alphabet | `[[a]]` with `x/a.md` and `y/a.md` |
-| of two paths, the shorter in UTF-16 | `[[a]]` with `éé/a.md` and `xyz/a.md`; with an emoji as folder and `xy/a.md` |
-| no link where `%%` ends a comment, as with one in the target (`in-comments/wikilink--closing-in-target`) | `%%a [[b%%c]] d` over two lines, and with the `%%` in the alias |
-| a class in lower case | ` ```Objective_C ` and ` ```a-B ` |
 
 What wins where Obsidian's own syntax meets the rest, `%%`, `$` and `==` against emphasis, code,
 links and tables, is for #314.
