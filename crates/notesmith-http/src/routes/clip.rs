@@ -492,6 +492,22 @@ mod tests {
     use notesmith_clip::{TranscriptSegment, YoutubeMeta, YoutubeTranscript};
     use std::collections::BTreeMap;
 
+    #[test]
+    fn images_are_written_only_inside_the_vault() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("vault");
+        std::fs::create_dir(&root).unwrap();
+        let images = [notesmith_clip::DownloadedImage {
+            filename: "a.png".into(),
+            bytes: vec![1],
+        }];
+        assert_eq!(write_images(&root, "../other", &images), 0);
+        assert_eq!(write_images(&root, ".git", &images), 0);
+        assert!(!dir.path().join("other").exists());
+        assert_eq!(write_images(&root, "attachments/clips", &images), 1);
+        assert!(root.join("attachments/clips/a.png").exists());
+    }
+
     fn meta() -> YoutubeMeta {
         YoutubeMeta {
             video_id: "dQw4w9WgXcQ".into(),
