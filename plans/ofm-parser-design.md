@@ -20,15 +20,15 @@ modules, and they do not read the text again to find syntax: what is not in the 
 
 ```rust
 pub fn parse(source: &str) -> Result<Document, Refusal>;                     // only for a lack of memory
-pub mod html     { pub fn write(note: &Document, options: &Options, resolver: &dyn Resolver) -> String; }
-pub mod metadata { pub fn extract(note: &Document) -> Metadata; }
-pub trait Resolver { /* what a link points to; what an embedded note contains */ }
+pub mod html     { pub fn write(note: &Document, options: &Options, resolver: &dyn Resolver) -> Result<String, Refusal>; }
+pub mod metadata { pub fn extract(note: &Document, resolver: &dyn Resolver) -> Result<Metadata, Refusal>; }
+pub trait Resolver { /* the file that a link leads to; with embeds, what a note contains */ }
 pub const THIRD_PARTY: &str = include_str!("../THIRD-PARTY.md");
 ```
 
 - **Strict line breaks** are an option of the writer. The tree is the same for both.
-- **Metadata** has the shape of Obsidian's cache, but positions in bytes. Lines, columns and UTF-16
-  offsets are made by whoever needs them, such as the adapter in `notesmith-parity`.
+- **Metadata** has the shape of Obsidian's cache, but each position has the byte beside
+  Obsidian's line, column and UTF-16 offset. All of them are counted in one pass over the note.
 - **Dependencies**: none for the parser, except one for YAML once #320 needs it.
 
 ## The tree
@@ -56,6 +56,34 @@ pub const THIRD_PARTY: &str = include_str!("../THIRD-PARTY.md");
   (`byte-order-mark/boundary-heading`), but it counts the second (`byte-order-mark/malformed-two`).
   The module for metadata subtracts the first, not the parser.
 - Spans are `u32`.
+
+## What is written
+
+Found in the captures, by #316. `tools/ofm-compare` compares each byte with them.
+
+- Nothing is around the page. Its blocks are joined by a line ending, and a note without blocks is
+  an empty page.
+- **Line breaks.** Without strict line breaks each line ending in a text is `<br>`, a line ending and
+  no spaces before it, but a tab stays. With them, it is a line ending without spaces and tabs around
+  it. After a `<br>`, the next node loses its white space at the start, also U+00A0. That may be a
+  code span.
+- **Code** has a button for copying in its `pre`. A language of ASCII letters, digits, `_` and `-` is
+  a class in lower case, whether or not Obsidian knows it. Any other is `language-none`, and keeps
+  its name beside that. So no list of languages is needed.
+- **Colours of code** are not written. The judge does not count them (`code-highlighting`), and
+  programs that make them are large. Whether Notesmith wants colours is a question for the UI.
+- **Diagrams**: code with the language `mermaid`, in this spelling only, is a `div` with its source,
+  as the judge expects (`mermaid-source`).
+- **Frontmatter** is hidden code with the YAML as it stands, except that U+00A0 becomes a space.
+- **Escaping** is a browser's: `&`, `<`, `>` and U+00A0, and `"` in attributes. NUL is dropped from
+  text. In a class, NUL and white space become U+FFFD, so that no note can add a class. For a form
+  feed this may differ from Obsidian.
+- **Size.** An empty block of code is 5 to 8 bytes and becomes more than 400, because of the button.
+  The most is about 76 bytes of HTML for each byte of the note. A page of more than 128 MiB is
+  refused. While it grows there can be two copies, so 256 MiB.
+- **Metadata.** `sections` is left out if a note has no block. The section `yaml` is always there,
+  but `frontmatter`, `frontmatterPosition` and `frontmatterLinks` only if the YAML is a mapping that
+  is not empty. So they wait for #320. Until then there is the text of the YAML and its place.
 
 ## Size and memory
 
@@ -372,6 +400,8 @@ then.
 | a fence | three spaces, a tab, then ` ``` ` |
 | no code, a paragraph | a tab and `a`, then a space, a tab and `b` |
 | ends the paragraph, starts one | `a`, a line with U+00A0, `b` |
+| a class with U+FFFD, a guess | ` ``` ` and `a`, a form feed, `b`; the same with U+00A0 in the place of the form feed |
+| U+00A0 stays | ` ```js `, a line `a` U+00A0 `b`: the colours cost frontmatter its U+00A0 |
 | frontmatter, a guess | `---` with spaces, or with a tab, after the first fence and after the last; two byte order marks before it |
 
 What wins where Obsidian's own syntax meets the rest, `%%`, `$` and `==` against emphasis, code,
