@@ -383,6 +383,10 @@ Each pass is incremental and content-hash driven:
 - **new** documents are extracted into a fresh sidecar note (`status: ingested`)
 - **unchanged** documents (same content hash) are skipped
 - **changed** documents are re-extracted (reingested)
+- a document's note is named after it, without the extension. If another note has
+  that name (one of yours, or the one of `report.docx` next to `report.pdf`), the
+  new note gets a number, such as `report (1).md`. It keeps that name in later
+  passes: `source_path` in its frontmatter says which document it belongs to
 - a **renamed** raw file (same content at a new path) moves its note without
   re-extraction
 - **failed** extractions (`status: failed`) are recorded and retried next pass
@@ -530,7 +534,8 @@ notesmith transcribe --drain --format json   # machine-readable report
   instead of a text summary.
 
 Each drained item becomes a note under the vault's `[transcribe] notes_dir`
-(default `transcribed/`). YouTube items with no captions are acquired by
+(default `transcribed/`). If there is a note with the same name, the new one gets
+a number. YouTube items with no captions are acquired by
 downloading the audio-only stream and transcribing it — this requires a build
 with the `youtube-audio` feature (and `local-whisper` for a real transcript);
 lean builds report such items as `failed` with an `Unsupported` reason and retry
