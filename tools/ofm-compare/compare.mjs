@@ -93,6 +93,8 @@ function joined(inlines) {
 // nothing to compare them with. The captures have.
 function theirs(note) {
   if (/\[\[[^\r\n]*\]\]/.test(note)) return
+  // Nor maths, where what is in it is no block.
+  if (/(^|[\r\n\ufeff])[ \t]*\$\$[ \t]*([\r\n]|$)/.test(note)) return
   const text = note.startsWith(mark) ? note.slice(1) : note
   const blocks = theirBlocks(unified().use(remark, { commonmark: true }).parse(text), text)
   // After another mark, it counts one too few for the first line of what is in a container.
@@ -131,9 +133,10 @@ function theirBlocks(parent, text) {
   if (!blocks.includes(undefined)) return blocks
 }
 
-// Code whose text or language needs more than the library has.
+// What needs more than the library has, and what is chosen to be different.
 const waiting = new Map([
   ['commonmark/entity-and-numeric-character-references/977eed4b55', 'entities: its language is `f&ouml;&ouml;`'],
+  ['handwritten/large-inputs/boundary-nested-quotes-1000', 'nothing: 400 is the limit'],
 ])
 
 const strings = (value) => JSON.stringify(value)
