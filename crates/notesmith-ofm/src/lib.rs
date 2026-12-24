@@ -45,7 +45,7 @@ pub use resolver::{Files, NoFiles, Resolver};
 pub use tree::{DEEPEST_BLOCK, DEEPEST_INLINE, Document, Kind, NodeId, Refusal};
 
 use inline::Inlines;
-use source::{Steps, offset};
+use source::{Lines, Steps, offset};
 use tree::Builder;
 
 /// The licences of what this crate is based on. Whatever ships the crate has to show them.
@@ -97,7 +97,13 @@ fn parse_within<'s>(
     let mut tree = Builder::new(offset(source.len()), budget.nodes);
     let body = block::frontmatter(source, &pieces, &mut tree, steps);
     let mut inlines = Inlines::new(budget.markers);
-    block::blocks(source, body, &mut inlines, &mut tree, steps);
+    block::blocks(
+        source,
+        Lines::new(body, true),
+        &mut inlines,
+        &mut tree,
+        steps,
+    );
     Ok(Document::new(source, tree.finish()?))
 }
 

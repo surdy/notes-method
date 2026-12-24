@@ -45,6 +45,66 @@ impl Piece {
     }
 }
 
+/// The lines of a block, or those that are left of them.
+///
+/// Whether the last line has an ending depends on what the lines are in: in a quote it has none, even
+/// if one comes after it in the file.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Lines<'p> {
+    pieces: &'p [Piece],
+    is_ended: bool,
+}
+
+impl<'p> Lines<'p> {
+    /// `is_ended` is whether the last line has its line ending, if the file has one there.
+    pub(crate) fn new(pieces: &'p [Piece], is_ended: bool) -> Self {
+        match pieces.split_last() {
+            // Nothing after a line ending is no line, so the one before it is the last, with its ending.
+            Some((last, before)) if !is_ended && last.start == last.text_end => Self {
+                pieces: before,
+                is_ended: true,
+            },
+            _ => Self { pieces, is_ended },
+        }
+    }
+
+    pub(crate) fn len(&self) -> usize {
+        self.pieces.len()
+    }
+
+    pub(crate) fn get(&self, index: usize) -> Option<Piece> {
+        let mut piece = *self.pieces.get(index)?;
+        if !self.is_ended && index + 1 == self.len() {
+            piece.end = piece.text_end;
+        }
+        Some(piece)
+    }
+
+    pub(crate) fn iter(self) -> impl Iterator<Item = Piece> + 'p {
+        (0..self.len()).map_while(move |index| self.get(index))
+    }
+
+    pub(crate) fn take(self, count: usize) -> Self {
+        let count = count.min(self.len());
+        Self {
+            pieces: self.pieces.get(..count).unwrap_or_default(),
+            is_ended: self.is_ended || count < self.len(),
+        }
+    }
+
+    pub(crate) fn skip(self, count: usize) -> Self {
+        Self {
+            pieces: self.pieces.get(count..).unwrap_or_default(),
+            ..self
+        }
+    }
+
+    /// As they are in the file, so the last one can have an ending that the block has not.
+    pub(crate) fn pieces(&self) -> &'p [Piece] {
+        self.pieces
+    }
+}
+
 /// How many bytes the byte order marks at the start take. Obsidian drops one when it reads the
 /// file, and its parser another one, as remark-parse does.
 pub(crate) fn byte_order_marks(source: &str) -> usize {
@@ -132,6 +192,36 @@ mod tests {
     fn nothing_else_ends_a_line() {
         let text = "a\u{85}b\u{2028}c\u{2029}d\u{b}e\u{c}f";
         assert_eq!(found(text), [(text, 0)]);
+    }
+
+    #[test]
+    fn the_last_line_of_a_block_can_lack_its_ending() {
+        let endings = |source: &str, is_ended| -> Vec<_> {
+            let pieces = pieces(source, 0, 9, &mut Steps::default()).unwrap();
+            let lines = Lines::new(&pieces, is_ended);
+            lines.iter().map(|line| line.is_ended()).collect()
+        };
+        assert_eq!(endings("a\nb\n", true), [true, true]);
+        assert_eq!(endings("a\nb\n", false), [true, false]);
+        assert_eq!(endings("a\nb", true), [true, false]);
+        // An empty last line is only the ending of the one before.
+        assert_eq!(endings("a\n\n", true), [true, true]);
+        assert_eq!(endings("a\n\n", false), [true]);
+        assert_eq!(endings("a\n\n\n", false), [true, true]);
+        assert_eq!(endings("a\n \n", false), [true, false]);
+        assert_eq!(endings("\n", false), []);
+    }
+
+    #[test]
+    fn a_part_of_the_lines_knows_whether_it_is_the_last() {
+        let pieces = pieces("a\nb\nc\n", 0, 9, &mut Steps::default()).unwrap();
+        let lines = Lines::new(&pieces, false);
+        let ended = |lines: Lines| lines.iter().map(|line| line.is_ended()).collect::<Vec<_>>();
+        assert_eq!(ended(lines.take(2)), [true, true]);
+        assert_eq!(ended(lines.take(4)), [true, true, false]);
+        assert_eq!(ended(lines.skip(1)), [true, false]);
+        assert_eq!(ended(lines.skip(1).take(1)), [true]);
+        assert_eq!(ended(lines.skip(3)), []);
     }
 
     #[test]

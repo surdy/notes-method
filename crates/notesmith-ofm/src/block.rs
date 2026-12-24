@@ -2,7 +2,7 @@
 
 use crate::chars::{is_blank, is_white_space};
 use crate::inline::{Inlines, add_unescaped};
-use crate::source::{Piece, Steps, offset};
+use crate::source::{Lines, Piece, Steps, offset};
 use crate::tree::{Builder, Kind};
 
 /// Adds the frontmatter, if there is any, and returns the lines after it.
@@ -42,14 +42,14 @@ pub(crate) fn frontmatter<'p>(
 /// In the order of the note, because `inlines` goes along from block to block.
 pub(crate) fn blocks(
     source: &str,
-    lines: &[Piece],
+    lines: Lines,
     inlines: &mut Inlines,
     tree: &mut Builder,
     steps: &mut Steps,
 ) {
     let mut rest = lines;
     let mut is_hidden = false;
-    while let Some(first) = rest.first() {
+    while let Some(first) = rest.get(0) {
         if tree.is_refused() {
             return;
         }
@@ -58,7 +58,7 @@ pub(crate) fn blocks(
         let opens_comment = !is_hidden && opens_comment(text);
         // Of the first line, and then of what is after it.
         let is_first_hidden = is_hidden || opens_comment;
-        is_hidden = opens_comment || is_hidden && !closes_comment(first, source, steps);
+        is_hidden = opens_comment || is_hidden && !closes_comment(&first, source, steps);
         // The order decides what a line is that could be several of them.
         let count = if is_blank(text) {
             1
@@ -75,9 +75,9 @@ pub(crate) fn blocks(
         } else {
             paragraph(source, rest, is_hidden, inlines, tree, steps)
         };
-        let mut more = rest.iter().take(count).skip(1);
-        is_hidden = is_hidden && !more.any(|line| closes_comment(line, source, steps));
-        rest = rest.get(count.max(1)..).unwrap_or_default();
+        let mut more = rest.take(count).iter().skip(1);
+        is_hidden = is_hidden && !more.any(|line| closes_comment(&line, source, steps));
+        rest = rest.skip(count.max(1));
     }
 }
 
@@ -88,7 +88,7 @@ pub(crate) fn blocks(
 /// Changed: ported to work on lines.
 fn indented_code(
     source: &str,
-    lines: &[Piece],
+    lines: Lines,
     tree: &mut Builder,
     steps: &mut Steps,
 ) -> Option<usize> {
@@ -97,15 +97,15 @@ fn indented_code(
         [b'\t', ..] => Some(1),
         _ => None,
     };
-    let first = lines.first()?;
-    indentation(first)?;
+    let first = lines.get(0)?;
+    indentation(&first)?;
     // Blank lines at the end count if they are indented, but are not content.
     let mut last = first;
     let mut count = 0;
     let mut with_content = 0;
     for (index, line) in lines.iter().enumerate() {
         let text = line.text(source);
-        if let Some(indentation) = indentation(line) {
+        if let Some(indentation) = indentation(&line) {
             let has_content = text.len() > indentation;
             if has_content {
                 with_content = index + 1;
@@ -123,8 +123,7 @@ fn indented_code(
         }
     }
     if tree.open(Kind::IndentedCode, first.start) {
-        let content = lines.get(..with_content).unwrap_or_default();
-        add_code(content, false, tree, |line| {
+        add_code(lines.take(with_content), false, tree, |line| {
             indentation(line).unwrap_or(line.text(source).len())
         });
         tree.close(last.text_end);
@@ -171,28 +170,23 @@ impl Fence {
 ///
 /// Based on remark-parse 8.0.3, `lib/tokenize/code-fenced.js`, © Titus Wormer, © Christopher
 /// Jeffrey, MIT, see THIRD-PARTY.md. Changed: ported to work on lines.
-fn fenced_code(
-    source: &str,
-    lines: &[Piece],
-    tree: &mut Builder,
-    steps: &mut Steps,
-) -> Option<usize> {
-    let (first, rest) = lines.split_first()?;
+fn fenced_code(source: &str, lines: Lines, tree: &mut Builder, steps: &mut Steps) -> Option<usize> {
+    let first = lines.get(0)?;
+    let rest = lines.skip(1);
     let text = first.text(source);
     steps.add(2 * text.len());
     let (fence, info) = opening_fence(text)?;
-    let is_closing = |line: &Piece| {
+    let is_closing = |line: Piece| {
         let text = line.text(source);
         steps.add(text.len());
         fence.is_closed_by(text)
     };
     let closing = rest.iter().position(is_closing);
-    let content = rest.get(..closing.unwrap_or(rest.len()));
-    let content = content.unwrap_or_default();
+    let content = rest.take(closing.unwrap_or(rest.len()));
     // Without a closing fence it has all of the rest, with its last line ending.
     let end = match closing.and_then(|index| rest.get(index)) {
         Some(line) => line.text_end,
-        None => lines.last()?.end,
+        None => lines.get(lines.len() - 1)?.end,
     };
     if tree.open(Kind::FencedCode, first.start) {
         if !info.is_empty() {
@@ -215,13 +209,13 @@ fn fenced_code(
 
 /// `indentation` is how much of a line is left out.
 fn add_code(
-    lines: &[Piece],
+    lines: Lines,
     with_last_ending: bool,
     tree: &mut Builder,
     indentation: impl Fn(&Piece) -> usize,
 ) {
     for (index, line) in lines.iter().enumerate() {
-        let start = line.start + offset(indentation(line));
+        let start = line.start + offset(indentation(&line));
         let is_last = index + 1 == lines.len();
         let with_ending = !is_last || with_last_ending;
         tree.text(start, if with_ending { line.end } else { line.text_end });
@@ -247,20 +241,21 @@ fn content(line: &Piece, start: usize, end: usize) -> Piece {
 }
 
 /// Of both kinds. What starts with marks has only one line, whatever is below it.
-fn heading(source: &str, lines: &[Piece], steps: &mut Steps) -> Option<Heading> {
-    let line = lines.first()?;
-    atx_heading(source, line, steps).or_else(|| setext_heading(source, line, lines.get(1)?, steps))
+fn heading(source: &str, lines: Lines, steps: &mut Steps) -> Option<Heading> {
+    let line = lines.get(0)?;
+    atx_heading(source, &line, steps)
+        .or_else(|| setext_heading(source, &line, &lines.get(1)?, steps))
 }
 
 fn add_heading(
     source: &str,
-    lines: &[Piece],
+    lines: Lines,
     heading: &Heading,
     inlines: &mut Inlines,
     tree: &mut Builder,
     steps: &mut Steps,
 ) {
-    let (first, last) = (lines.first(), lines.get(heading.count - 1));
+    let (first, last) = (lines.get(0), lines.get(heading.count - 1));
     if let (Some(first), Some(last)) = (first, last) {
         if tree.open(Kind::Heading(heading.level), first.start) {
             inlines.parse(source, &[heading.content], tree, steps);
@@ -369,22 +364,22 @@ fn closes_comment(line: &Piece, source: &str, steps: &mut Steps) -> bool {
 /// Returns how many lines it has. The first is part of it, whatever it is.
 fn paragraph(
     source: &str,
-    lines: &[Piece],
+    lines: Lines,
     mut is_hidden: bool,
     inlines: &mut Inlines,
     tree: &mut Builder,
     steps: &mut Steps,
 ) -> usize {
-    let first = lines.first().map_or("", |line| line.text(source));
+    let first = lines.get(0).map_or("", |line| line.text(source));
     let is_container = starts_container(first);
-    let more = lines.iter().skip(1);
-    let continues = |line: &&Piece| {
+    let more = lines.skip(1).iter();
+    let continues = |line: &Piece| {
         let is_unread = is_container || is_hidden;
         is_hidden = is_hidden && !closes_comment(line, source, steps);
         continues_paragraph(line, source, is_unread, steps)
     };
     let count = 1 + more.take_while(continues).count();
-    let lines = lines.get(..count).unwrap_or_default();
+    let lines = lines.take(count).pieces();
     if let (Some(first), Some(last)) = (lines.first(), lines.last()) {
         if tree.open(Kind::Paragraph, first.start) {
             inlines.parse(source, lines, tree, steps);
