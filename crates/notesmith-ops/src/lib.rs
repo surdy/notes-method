@@ -2146,15 +2146,21 @@ impl Ops for LocalOps {
         // indexer defaults to the filename stem) or by an explicit path form.
         // `resolved` holds distinct source→target *note* edges, from which
         // backlink counts and orphan detection follow.
+        // `v_dangling_links` in notesmith-index resolves links in the same four ways.
         const RESOLVED_CTE: &str = "WITH resolved AS ( \
-             SELECT DISTINCT l.source_path AS src, n.path AS dst \
-             FROM links l \
-             JOIN notes n ON n.path <> l.source_path AND ( \
-                 n.title = l.target_path \
-                 OR n.path = l.target_path \
-                 OR n.path = l.target_path || '.md' \
-                 OR n.path LIKE '%/' || l.target_path || '.md') \
-             WHERE l.target_path IS NOT NULL )";
+             SELECT l.source_path AS src, n.path AS dst FROM links l \
+             JOIN notes n ON n.vault_name = l.vault_name AND n.title = l.target_path \
+             WHERE n.path <> l.source_path \
+             UNION \
+             SELECT l.source_path, n.path FROM links l \
+             JOIN notes n ON n.vault_name = l.vault_name \
+                 AND n.path IN (l.target_path, l.target_path || '.md') \
+             WHERE n.path <> l.source_path \
+             UNION \
+             SELECT l.source_path, s.note_path FROM links l \
+             JOIN note_suffixes s ON s.vault_name = l.vault_name \
+                 AND s.suffix = l.target_path || '.md' \
+             WHERE s.note_path <> l.source_path )";
 
         let scalar =
             |sql: &str| -> Result<i64> { Ok(conn.query_row(sql, [], |row| row.get::<_, i64>(0))?) };

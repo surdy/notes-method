@@ -179,7 +179,8 @@ Wikilink-style references (`wikilink`, `embed`, `heading_ref`, `block_ref`)
 whose target does not resolve to any note in the vault — i.e. concepts referenced
 but with no page. This is the **dangling-links lint signal** (issue #265): the
 complement of `v_backlinks`, using the same target-resolution rules
-(match a note by `title`, exact `path`, `target + '.md'`, or `%/target.md'`).
+(match another note by `title`, exact `path`, `target + '.md'`, or a path that ends in
+`/target.md`, where the case of ASCII letters does not matter).
 External and inline Markdown links are never dangling (they carry no note target).
 
 | Column | Type | Description |

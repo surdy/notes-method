@@ -1,6 +1,6 @@
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior};
 
-const SCHEMA_VERSION: i64 = 5;
+const SCHEMA_VERSION: i64 = 6;
 
 /// Create the tables and views, or replace those of another schema version.
 ///
@@ -40,6 +40,7 @@ fn create_schema_in(conn: &Connection) -> rusqlite::Result<()> {
             DROP VIEW IF EXISTS v_customers;
             DROP VIEW IF EXISTS v_streams;
             DROP TABLE IF EXISTS notes;
+            DROP TABLE IF EXISTS note_suffixes;
             DROP TABLE IF EXISTS fields;
             DROP TABLE IF EXISTS field_values;
             DROP TABLE IF EXISTS tags;
@@ -66,6 +67,20 @@ fn create_schema_in(conn: &Connection) -> rusqlite::Result<()> {
             body_excerpt TEXT NOT NULL DEFAULT '',
             PRIMARY KEY (vault_name, path)
         );
+
+        CREATE INDEX IF NOT EXISTS idx_notes_title ON notes(vault_name, title, path);
+
+        -- Every end of a note's path that begins after a slash: for a/b/c.md, b/c.md and
+        -- c.md. A link such as [[b/c]] finds its notes here without looking at the others.
+        CREATE TABLE IF NOT EXISTS note_suffixes (
+            vault_name TEXT NOT NULL,
+            suffix TEXT NOT NULL COLLATE NOCASE,
+            note_path TEXT NOT NULL,
+            PRIMARY KEY (vault_name, suffix, note_path)
+        ) WITHOUT ROWID;
+
+        CREATE INDEX IF NOT EXISTS idx_note_suffixes_note
+            ON note_suffixes(vault_name, note_path);
 
         CREATE TABLE IF NOT EXISTS fields (
             vault_name TEXT NOT NULL,
@@ -217,6 +232,7 @@ fn create_schema_in(conn: &Connection) -> rusqlite::Result<()> {
         JOIN notes n ON l.vault_name = n.vault_name AND l.source_path = n.path
         WHERE l.target_path IS NOT NULL;
 
+        -- `vault_stats` in notesmith-ops resolves links in the same four ways.
         DROP VIEW IF EXISTS v_dangling_links;
         CREATE VIEW v_dangling_links AS
         SELECT l.vault_name, l.source_path, n.title AS source_title,
@@ -227,11 +243,20 @@ fn create_schema_in(conn: &Connection) -> rusqlite::Result<()> {
           AND NOT EXISTS (
               SELECT 1 FROM notes t
               WHERE t.vault_name = l.vault_name
+                AND t.title = l.target_path
                 AND t.path <> l.source_path
-                AND ( t.title = l.target_path
-                   OR t.path = l.target_path
-                   OR t.path = l.target_path || '.md'
-                   OR t.path LIKE '%/' || l.target_path || '.md' )
+          )
+          AND NOT EXISTS (
+              SELECT 1 FROM notes t
+              WHERE t.vault_name = l.vault_name
+                AND t.path IN (l.target_path, l.target_path || '.md')
+                AND t.path <> l.source_path
+          )
+          AND NOT EXISTS (
+              SELECT 1 FROM note_suffixes t
+              WHERE t.vault_name = l.vault_name
+                AND t.suffix = l.target_path || '.md'
+                AND t.note_path <> l.source_path
           );
 
         DROP VIEW IF EXISTS v_periodic;
@@ -265,6 +290,33 @@ mod tests {
             |row| row.get(0),
         )
         .unwrap()
+    }
+
+    #[test]
+    fn a_cache_from_before_the_suffixes_of_paths_is_emptied() {
+        let conn = Connection::open_in_memory().unwrap();
+        create_schema(&conn).unwrap();
+        // Notes without their suffixes would leave links to them dangling.
+        conn.execute_batch(
+            "DROP VIEW v_dangling_links;
+             DROP TABLE note_suffixes;
+             CREATE VIEW v_dangling_links AS SELECT 'old' AS raw_target;
+             INSERT INTO notes (vault_name, path, mtime_unix, content_hash)
+             VALUES ('v', 'a/b.md', 0, '');
+             UPDATE _meta SET value = '5' WHERE key = 'schema_version';",
+        )
+        .unwrap();
+
+        create_schema(&conn).unwrap();
+
+        for table in ["notes", "note_suffixes", "v_dangling_links"] {
+            let rows: i64 = conn
+                .query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |row| {
+                    row.get(0)
+                })
+                .unwrap();
+            assert_eq!(rows, 0, "{table}");
+        }
     }
 
     #[test]
