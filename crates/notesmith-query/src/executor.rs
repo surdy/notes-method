@@ -1,4 +1,5 @@
 use notesmith_index::VaultCache;
+use rusqlite::types::ValueRef;
 use serde::{Deserialize, Serialize};
 use serde_json::Value as JsonValue;
 
@@ -55,19 +56,7 @@ pub fn execute_sql_with_options(
         .query_map([], |row| {
             let mut values = Vec::with_capacity(column_count);
             for index in 0..column_count {
-                let value: rusqlite::types::Value = row.get(index)?;
-                let json_value = match value {
-                    rusqlite::types::Value::Null => JsonValue::Null,
-                    rusqlite::types::Value::Integer(number) => JsonValue::Number(number.into()),
-                    rusqlite::types::Value::Real(number) => serde_json::Number::from_f64(number)
-                        .map(JsonValue::Number)
-                        .unwrap_or(JsonValue::Null),
-                    rusqlite::types::Value::Text(text) => JsonValue::String(text),
-                    rusqlite::types::Value::Blob(bytes) => {
-                        JsonValue::String(format!("<blob {} bytes>", bytes.len()))
-                    }
-                };
-                values.push(json_value);
+                values.push(json_value(row.get_ref(index)?));
             }
             Ok(values)
         })
@@ -89,6 +78,20 @@ pub fn execute_sql_with_options(
         row_count,
         truncated,
     })
+}
+
+/// The value of a column as JSON. It cannot fail: SQLite does not check that text is UTF-8,
+/// and JSON has no infinity.
+fn json_value(value: ValueRef<'_>) -> JsonValue {
+    match value {
+        ValueRef::Null => JsonValue::Null,
+        ValueRef::Integer(number) => JsonValue::Number(number.into()),
+        ValueRef::Real(number) => serde_json::Number::from_f64(number)
+            .map(JsonValue::Number)
+            .unwrap_or(JsonValue::Null),
+        ValueRef::Text(text) => JsonValue::String(String::from_utf8_lossy(text).into_owned()),
+        ValueRef::Blob(bytes) => JsonValue::String(format!("<blob {} bytes>", bytes.len())),
+    }
 }
 
 #[cfg(test)]
@@ -209,6 +212,33 @@ mod tests {
 
         let result = execute_sql(&cache, "SELECT value FROM sample").unwrap();
         assert_eq!(result.rows, vec![vec![json!(1)]]);
+    }
+
+    #[test]
+    fn every_value_of_sqlite_has_an_answer() {
+        let cache = VaultCache::open_in_memory().unwrap();
+        let result = execute_sql(
+            &cache,
+            "SELECT CAST(x'61ff62' AS TEXT), CAST(x'' AS TEXT), x'ff00', 9223372036854775807, \
+             -9223372036854775808, 9e999, -9e999, 9e999 - 9e999, char(0), NULL",
+        )
+        .unwrap();
+
+        assert_eq!(
+            result.rows,
+            vec![vec![
+                json!("a\u{fffd}b"),
+                json!(""),
+                json!("<blob 2 bytes>"),
+                json!(i64::MAX),
+                json!(i64::MIN),
+                json!(null),
+                json!(null),
+                json!(null),
+                json!("\0"),
+                json!(null),
+            ]]
+        );
     }
 
     fn assert_read_only_rejected(sql: &str) {

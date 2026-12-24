@@ -6,6 +6,7 @@ use std::process::Stdio;
 use std::time::Duration;
 
 use chrono::{Datelike, Local};
+use rusqlite::types::ValueRef;
 use serde::{Deserialize, Serialize};
 use serde_json::Value as JsonValue;
 
@@ -400,13 +401,12 @@ fn execute_readonly_query(
     let rows = stmt.query_map([], |row| {
         let mut map = HashMap::new();
         for (i, name) in column_names.iter().enumerate() {
-            let value: rusqlite::types::Value = row.get(i)?;
-            let json_val = match value {
-                rusqlite::types::Value::Null => JsonValue::Null,
-                rusqlite::types::Value::Integer(n) => serde_json::json!(n),
-                rusqlite::types::Value::Real(f) => serde_json::json!(f),
-                rusqlite::types::Value::Text(s) => serde_json::json!(s),
-                rusqlite::types::Value::Blob(_) => JsonValue::Null,
+            let json_val = match row.get_ref(i)? {
+                ValueRef::Null => JsonValue::Null,
+                ValueRef::Integer(n) => serde_json::json!(n),
+                ValueRef::Real(f) => serde_json::json!(f),
+                ValueRef::Text(s) => serde_json::json!(String::from_utf8_lossy(s)),
+                ValueRef::Blob(_) => JsonValue::Null,
             };
             map.insert(name.clone(), json_val);
         }
@@ -864,6 +864,13 @@ mod tests {
             .unwrap();
 
         assert_eq!(rendered, "Plan release=open");
+    }
+
+    #[test]
+    fn a_context_query_takes_text_that_is_not_utf8() {
+        let conn = Connection::open_in_memory().unwrap();
+        let rows = execute_readonly_query(&conn, "SELECT CAST(x'61ff' AS TEXT) AS value").unwrap();
+        assert_eq!(rows[0]["value"], serde_json::json!("a\u{fffd}"));
     }
 
     #[test]

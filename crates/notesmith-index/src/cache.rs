@@ -212,8 +212,22 @@ impl VaultCache {
         indexer.remove_note(vault_name, path)
     }
 
+    /// The connection, for one caller at a time.
+    ///
+    /// A panic of an earlier caller does not close the vault for good: what it had not
+    /// committed is taken back.
     pub fn connection(&self) -> MutexGuard<'_, Connection> {
-        self.conn.lock().expect("vault cache mutex poisoned")
+        self.conn.lock().unwrap_or_else(|poisoned| {
+            let conn = poisoned.into_inner();
+            tracing::error!("a task panicked while it used the vault's cache");
+            if !conn.is_autocommit() {
+                if let Err(error) = conn.execute_batch("ROLLBACK;") {
+                    tracing::error!("could not take back its unfinished change: {error}");
+                }
+            }
+            self.conn.clear_poison();
+            conn
+        })
     }
 
     pub fn cache_path(&self) -> &Path {
@@ -622,6 +636,37 @@ mod tests {
         ensure_readable(&path).unwrap();
         std::fs::create_dir(dir.path().join("cache.sqlite-wal")).unwrap();
         assert!(ensure_readable(&path).is_err());
+    }
+
+    #[test]
+    fn a_panic_during_a_change_leaves_a_usable_cache() {
+        let cache = VaultCache::open_in_memory().unwrap();
+        cache.reindex("work", &[sample_note("a.md", "a")]).unwrap();
+
+        let panicked = std::thread::scope(|scope| {
+            scope
+                .spawn(|| {
+                    let conn = cache.connection();
+                    conn.execute_batch("BEGIN IMMEDIATE; SAVEPOINT note; DELETE FROM notes;")
+                        .unwrap();
+                    panic!("on purpose");
+                })
+                .join()
+        });
+        assert!(panicked.is_err());
+
+        let count = || -> i64 {
+            cache
+                .connection()
+                .query_row("SELECT COUNT(*) FROM notes", [], |row| row.get(0))
+                .unwrap()
+        };
+        assert_eq!(count(), 1);
+        assert!(!cache.conn.is_poisoned());
+        cache
+            .update_note("work", &sample_note("b.md", "b"))
+            .unwrap();
+        assert_eq!(count(), 2);
     }
 
     #[test]

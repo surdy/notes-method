@@ -720,6 +720,27 @@ async fn execute_sql_refuses_a_statement_that_writes() {
 }
 
 #[tokio::test]
+async fn execute_sql_answers_with_text_that_is_not_utf8() {
+    let server = TestServer::with_files(&[("a.md", "a")]).await;
+
+    let response = reqwest::Client::new()
+        .post(server.url("/api/v/test-vault/query/sql"))
+        .json(&serde_json::json!({ "sql": "SELECT CAST(x'61ff' AS TEXT)" }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), reqwest::StatusCode::OK);
+    let body = response.json::<serde_json::Value>().await.unwrap();
+    assert_eq!(body["rows"], serde_json::json!([["a\u{fffd}"]]));
+
+    let notes = reqwest::get(server.url("/api/v/test-vault/notes"))
+        .await
+        .unwrap();
+    assert_eq!(notes.status(), reqwest::StatusCode::OK);
+    server.server.abort();
+}
+
+#[tokio::test]
 async fn get_sidebar_config_returns_configured_views() {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
