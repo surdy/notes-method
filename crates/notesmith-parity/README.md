@@ -73,7 +73,7 @@ each applied. Before adding one, consider making the output match instead.
 | `pdf-viewer` | what is inside the viewer of an embedded PDF, and the `height` in `style` that the viewer gives the embed | The viewer is a program of Obsidian's, and what it draws comes from the PDF, not from the note. See below | how a PDF looks, how high its viewer is, and that a file is broken or locked |
 | `code-highlighting` | `span.token` in `code.language-*`, but not the text in it | Colouring is Prism's work | the colours |
 | `utf16-offsets` | nothing. Offsets become byte offsets into the file | Obsidian counts UTF-16 code units and does not count a byte order mark | |
-| `line-and-column` | `line` and `col` | They repeat the offset, which is checked each time. If they do not, the position stays as it is and cannot match | that Notesmith's own lines and columns are wrong. They count from the end of the frontmatter |
+| `line-and-column` | `line` and `col` | They repeat the offset, which is checked each time; a line ends at LF, CR LF or a CR without LF. If they do not, the position stays as it is and cannot match | that Notesmith's own lines and columns are wrong. They count from the end of the frontmatter |
 | `key-order` | the order of keys in an object | It means nothing in Obsidian's own objects. For frontmatter, see below | |
 | `cache-version` | `v: 2` in the cache | It is the same for every note | |
 

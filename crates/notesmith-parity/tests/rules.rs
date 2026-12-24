@@ -349,6 +349,116 @@ fn utf16_offsets_start_after_a_byte_order_mark_and_survive_broken_utf8() {
     );
 }
 
+/// `points` are all that Obsidian 1.16.2 has in the cache of the note, as line, column and
+/// offset, in order.
+fn check_lines(note: &str, points: &[[usize; 3]]) {
+    let offsets = Offsets::new(note.as_bytes());
+    for &[line, col, offset] in points {
+        let point = [line, col, offset];
+        let (value, counts) = field(note.as_bytes(), &position(point, point));
+        let byte = offsets.byte(offset).unwrap();
+        assert_eq!(
+            value.to_string(),
+            format!("[{{position: {{start: {byte}, end: {byte}}}}}]"),
+            "{note:?} {point:?}"
+        );
+        assert_eq!(counts.get(&rules::LINE_AND_COLUMN), 2);
+        for wrong in [[line + 1, col, offset], [line, col + 1, offset]] {
+            let (value, _) = field(note.as_bytes(), &position(wrong, wrong));
+            assert_eq!(value, json::parse(&position(wrong, wrong)).unwrap());
+        }
+    }
+}
+
+#[test]
+fn a_line_ends_at_lf_cr_lf_or_a_lone_cr() {
+    // From handwritten/line-endings: malformed-mixed, malformed-lf-cr, malformed-crcrlf and
+    // unicode-line-separator.
+    check_lines(
+        "a\nb\r\nc\rd\r\n\n\re\n",
+        &[[0, 0, 0], [3, 1, 8], [6, 0, 12], [6, 1, 13]],
+    );
+    check_lines(
+        "a\n\rb\n\rc\n",
+        &[
+            [0, 0, 0],
+            [0, 1, 1],
+            [2, 0, 3],
+            [2, 1, 4],
+            [4, 0, 6],
+            [4, 1, 7],
+        ],
+    );
+    check_lines(
+        "a\r\r\nb\r\r\n",
+        &[[0, 0, 0], [0, 1, 1], [2, 0, 4], [2, 1, 5]],
+    );
+    check_lines(
+        "a\u{2028}b\u{2029}c\n\nd\n",
+        &[[0, 0, 0], [0, 5, 5], [2, 0, 7], [2, 1, 8]],
+    );
+    // The rest is from notes that are not in the corpus.
+    check_lines(
+        "[[a]]\r[[b]]\r\n[[c]]\n\r[[d]]\r\r\n[[e]]\n[[f]]\r",
+        &[
+            [0, 0, 0],
+            [0, 5, 5],
+            [1, 0, 6],
+            [1, 5, 11],
+            [2, 0, 13],
+            [2, 5, 18],
+            [4, 0, 20],
+            [4, 5, 25],
+            [6, 0, 28],
+            [6, 5, 33],
+            [7, 0, 34],
+            [7, 5, 39],
+        ],
+    );
+}
+
+#[test]
+fn a_line_end_at_the_end_of_the_note_starts_a_line() {
+    // A code block that is not closed goes on to there.
+    check_lines("```\nx\n", &[[0, 0, 0], [2, 0, 6]]);
+    check_lines("```\r\nx\r\n", &[[0, 0, 0], [2, 0, 8]]);
+    check_lines("```\rx\r", &[[0, 0, 0], [2, 0, 6]]);
+    check_lines("```\nx\r\r\n", &[[0, 0, 0], [3, 0, 8]]);
+    check_lines("```\nx\n\r", &[[0, 0, 0], [3, 0, 7]]);
+}
+
+#[test]
+fn lines_are_counted_beside_wide_characters_and_a_byte_order_mark() {
+    check_lines(
+        "😀\r😀 [[x]]\r\r# 😀 é\r\n\r\n#t 😀\r",
+        &[
+            [0, 0, 0],
+            [1, 3, 6],
+            [1, 8, 11],
+            [3, 0, 13],
+            [3, 6, 19],
+            [5, 0, 23],
+            [5, 2, 25],
+            [5, 5, 28],
+        ],
+    );
+    check_lines(
+        "\u{feff}a\r[[x]]\r\r# b 😀\r",
+        &[[0, 0, 0], [1, 0, 2], [1, 5, 7], [3, 0, 9], [3, 6, 15]],
+    );
+    check_lines(
+        "\u{feff}a\r\n\r\r\n# b\n\r[[y]]",
+        &[
+            [0, 0, 0],
+            [0, 1, 1],
+            [3, 0, 6],
+            [3, 3, 9],
+            [5, 0, 11],
+            [5, 5, 16],
+        ],
+    );
+}
+
 #[test]
 fn offsets_that_make_no_sense_are_left_alone() {
     for bad in [
