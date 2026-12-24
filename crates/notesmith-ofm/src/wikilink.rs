@@ -5,7 +5,7 @@ use crate::source::Steps;
 use crate::{Document, Kind, NodeId, Refusal};
 use std::borrow::Cow;
 use std::ops::Range;
-use unicode_normalization::char::canonical_combining_class;
+use unicode_normalization::char::{canonical_combining_class, decompose_canonical};
 use unicode_normalization::{UnicodeNormalization, is_nfc};
 
 /// Where the parts are in the text of a link. All of them can be empty.
@@ -114,7 +114,8 @@ fn shown(link: &str) -> Result<Cow<'_, str>, Refusal> {
 
 /// How Obsidian writes links and paths: in Unicode's form C, and with a space for each U+00A0.
 fn normal(text: &str) -> Result<Cow<'_, str>, Refusal> {
-    if (is_nfc(text) && !text.contains('\u{a0}')) || has_many_marks(text) {
+    // The marks come first, because `is_nfc` sorts them too.
+    if text.is_ascii() || has_many_marks(text) || (is_nfc(text) && !text.contains('\u{a0}')) {
         return Ok(text.into());
     }
     let mut normal = String::new();
@@ -136,12 +137,15 @@ pub(crate) fn normal_characters(text: &str) -> impl Iterator<Item = char> {
 }
 
 /// More accents on one letter than any text has. Normalizing sorts them, in a list that is made
-/// without asking for memory, so such a link stays as it is.
+/// without asking for memory, so such a link stays as it is. For fewer, that is some hundred bytes.
 fn has_many_marks(text: &str) -> bool {
     let mut marks = 0;
     text.chars().any(|character| {
-        let is_mark = canonical_combining_class(character) != 0;
-        marks = if is_mark { marks + 1 } else { 0 };
+        // One that is no mark itself can be made of them, such as U+0F73.
+        decompose_canonical(character, |part| {
+            let is_mark = canonical_combining_class(part) != 0;
+            marks = if is_mark { marks + 1 } else { 0 };
+        });
         marks > 30
     })
 }
@@ -211,5 +215,15 @@ mod tests {
         let marks = |count| format!("a\u{a0}{}", "\u{301}\u{323}".repeat(count));
         assert_eq!(normal(&marks(15)).unwrap().chars().nth(1), Some(' '));
         assert_eq!(normal(&marks(16)).unwrap(), marks(16));
+        // The last that is normalized has 30, whatever they are written as.
+        let accents = |count| format!("a\u{a0}e{}", "\u{301}".repeat(count));
+        assert_eq!(normal(&accents(30)).unwrap().chars().nth(2), Some('\u{e9}'));
+        assert_eq!(normal(&accents(31)).unwrap(), accents(31));
+        // Each is two marks, although its own class is that of a letter.
+        for vowel in ["\u{f73}", "\u{f75}", "\u{f81}"] {
+            let vowels = |count| format!("a\u{a0}{}", vowel.repeat(count));
+            assert_eq!(normal(&vowels(15)).unwrap().chars().nth(1), Some(' '));
+            assert_eq!(normal(&vowels(16)).unwrap(), vowels(16));
+        }
     }
 }

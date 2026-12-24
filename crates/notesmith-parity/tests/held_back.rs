@@ -3,7 +3,10 @@
 mod common;
 
 use common::PAGE;
-use notesmith_parity::{corpus, held_back};
+use notesmith_parity::candidates::{self, Candidate, Renderer};
+use notesmith_parity::corpus::{self, Document, Vault};
+use notesmith_parity::metadata::Fields;
+use notesmith_parity::{held_back, json, report};
 use std::ffi::OsString;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
@@ -92,21 +95,78 @@ impl Set {
     }
 }
 
+/// Has the tag right and the page wrong.
+struct Fake;
+
+impl Candidate for Fake {
+    fn name(&self) -> &'static str {
+        "fake"
+    }
+
+    fn open<'a>(&'a self, _: &'a Vault) -> Box<dyn Renderer + 'a> {
+        Box::new(Fake)
+    }
+}
+
+impl Renderer for Fake {
+    fn html(&self, _: &Document, _: bool) -> anyhow::Result<String> {
+        Ok(format!("<p>{SECRET}</p>"))
+    }
+
+    fn metadata(&self, _: &Document) -> anyhow::Result<Fields> {
+        let tags = json::parse(&format!(r##"[{{"tag": "#{SECRET}"}}]"##))?;
+        Ok(Fields::from([("tags".into(), Some(tags))]))
+    }
+}
+
 #[test]
-fn prints_only_numbers_and_leaves_out_what_is_shared() {
+fn a_score_leaves_out_what_is_shared() {
     let set = Set::new();
-    let (ok, text) = set.score(&set.folder());
-    assert!(ok, "{text}");
+    let vaults = held_back::load(&set.repository(), &set.folder()).unwrap();
+    assert_eq!(vaults[0].documents.len(), 2);
     assert_eq!(
-        text,
-        "current\n\
-         html/strict-off                0/1\n\
+        held_back::score(&vaults, &report::run(&vaults, &Fake)),
+        "html/strict-off                0/1\n\
          html/strict-on                 0/1\n\
          metadata, single fields        1/1\n\
          metadata, whole notes          1/1\n\
          extra                          0\n\
          notes without a capture        0\n"
     );
+}
+
+#[test]
+fn prints_only_numbers_for_every_candidate() {
+    let set = Set::new();
+    let (ok, text) = set.score(&set.folder());
+    assert!(ok, "{text}");
+    let vaults = held_back::load(&set.repository(), &set.folder()).unwrap();
+    let candidates = candidates::all();
+    assert!(!candidates.is_empty());
+    let mut lines = text.lines();
+    for candidate in &candidates {
+        let name = candidate.name();
+        assert_eq!(lines.next(), Some(name));
+        let score = held_back::score(&vaults, &report::run(&vaults, candidate.as_ref()));
+        // Whatever the candidate answers, only one note counts, with one field.
+        for (title, numbers) in [
+            ("html/strict-off", &["0/1", "1/1"][..]),
+            ("html/strict-on", &["0/1", "1/1"]),
+            ("metadata, single fields", &["0/1", "1/1"]),
+            ("metadata, whole notes", &["0/1", "1/1"]),
+            ("extra", &[]),
+            ("notes without a capture", &["0"]),
+        ] {
+            let line = lines.next().unwrap();
+            let number = line.strip_prefix(&format!("{title:<30} "));
+            let is_right = number.is_some_and(|number| {
+                numbers.contains(&number) || numbers.is_empty() && number.parse::<usize>().is_ok()
+            });
+            assert!(is_right, "{name}: {line}");
+            assert!(score.lines().any(|other| other == line), "{name}: {line}");
+        }
+    }
+    assert_eq!(lines.next(), None);
 }
 
 #[test]

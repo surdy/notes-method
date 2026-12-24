@@ -155,6 +155,13 @@ fn without_memory() {
     patterns.push(("a long name", format!("```{}", "é\\*".repeat(1 << 16))));
     let long = "e\u{301}#\u{a0}".repeat(1 << 14);
     patterns.push(("a long wikilink", format!("[[{long}|a]] [[{long}]]")));
+    // Normalizing would sort them, in a list that grows without asking.
+    for (name, mark) in [
+        ("a letter with many accents", "\u{301}"),
+        ("a letter with many vowels", "\u{f73}"),
+    ] {
+        patterns.push((name, format!("[[a{}]]", mark.repeat(1 << 17))));
+    }
     for (name, text) in &patterns {
         try_all(name, || parse(text));
         let note = parse(text).unwrap();

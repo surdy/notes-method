@@ -29,17 +29,17 @@ CORPUS = ROOT / "test-fixtures/obsidian-parity/corpus" / SET
 TABLE = """
                  in-tables in-lists in-tasks in-callouts in-callout-titles in-quotes in-headings in-footnotes in-emphasis in-highlights in-link-text in-comments in-html beside-text across-blocks
 wikilink         x         x        x        x           x                 x         x           x            x           x             x            x           x       x           x
-embed            x         x        x        x           x                 x         x           x            x           s             x            x           x       x           n
-external-link    x         p        p        p           x                 p         x           x            x           x             x            x           x       x           n
+embed            x         x        x        x           x                 x         x           x            x           s             x            x           x       x           s
+external-link    x         p        p        p           x                 p         x           x            x           x             x            x           x       x           p
 tag              x         x        x        x           x                 x         x           x            x           x             x            x           x       x           n
-highlight        x         p        x        p           x                 p         x           x            x           i             x            x           x       x           x
+highlight        x         s        x        s           x                 s         x           x            x           i             x            x           x       x           x
 strikethrough    p         p        x        p           s                 p         s           s            x           x             x            s           x       x           x
 emphasis         p         p        p        p           x                 p         p           s            i           x             x            s           x       x           x
 inline-code      x         p        p        p           x                 p         x           x            x           x             x            x           x       x           x
-inline-math      x         x        x        x           x                 p         x           x            x           x             x            x           x       x           x
+inline-math      x         x        x        x           x                 s         x           x            x           x             x            x           x       x           x
 comment          x         x        x        x           x                 x         x           x            x           x             x            i           x       x           x
-footnote         x         x        x        x           x                 x         x           i            x           x             x            x           x       x           n
-inline-footnote  x         p        x        x           x                 p         x           i            x           x             x            x           s       x           x
+footnote         x         x        x        x           x                 x         x           i            x           x             x            x           x       x           s
+inline-footnote  x         s        x        x           x                 s         x           i            x           x             x            x           s       x           x
 html             x         x        p        x           x                 x         x           x            x           x             x            x           i       s           x
 block-id         h         x        x        x           x                 x         h           x            x           s             s            x           x       h           n
 heading          b         x        x        x           b                 x         b           x            b           b             b            x           x       b           n
@@ -49,7 +49,7 @@ callout          b         x        x        h           b                 x    
 quote            b         x        p        x           b                 i         b           x            b           b             b            s           s       b           n
 code-block       b         x        x        x           b                 x         b           x            b           b             b            x           x       b           n
 table            b         x        s        x           b                 x         b           x            b           b             b            x           x       b           n
-math-block       x         x        x        x           x                 x         x           x            x           s             s            x           x       x           n
+math-block       x         x        x        x           x                 x         x           x            x           s             s            x           x       x           h
 diagram          b         x        s        x           b                 x         b           x            b           b             b            s           s       b           n
 divider          b         x        s        x           b                 x         b           s            b           b             b            x           s       b           n
 """

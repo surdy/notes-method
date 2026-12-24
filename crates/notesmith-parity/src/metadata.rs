@@ -1,7 +1,7 @@
 //! Obsidian's metadata, field by field, and what a candidate has for each field.
 
 use crate::json::{self, Json, Text};
-use crate::rules::{self, Counts, Offsets, normalize_field};
+use crate::rules::{self, Counts, Offsets, normalize_field, normalize_sections};
 use anyhow::bail;
 use std::collections::BTreeMap;
 
@@ -44,7 +44,11 @@ pub fn obsidian_fields(text: &str, file: &[u8], counts: &mut Counts) -> anyhow::
                 fields.insert(name.to_string(), Some(value));
             } else {
                 has_key_order |= !has_sorted_keys(&value);
-                let value = normalize_field(value, &offsets, counts);
+                let value = if name == *"sections" {
+                    normalize_sections(value, &offsets, counts)
+                } else {
+                    normalize_field(value, &offsets, counts)
+                };
                 fields.insert(name.to_string(), Some(value));
             }
         }
