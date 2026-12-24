@@ -88,10 +88,23 @@ well-known example of a Mermaid diagram in `tools/obsidian-capture/test_e2e.py`.
 - `large-inputs` stays far below what makes Obsidian give up. Every launch reads the whole vault,
   so one note that takes Obsidian seconds would slow down the capture of all the others.
 - The captures of `commonmark` and `gfm` were made with the capture tool as of `c271dab`, those of
-  `handwritten`, `golden-vault`, `obsidian-sandbox` and `obsidian-export-vault` as of `a5e0a61`, and
-  those of `interactions`, `links` and the held-back cases as of `3fd820b`. So `tool_sha256` in
+  `golden-vault`, `obsidian-sandbox` and `obsidian-export-vault` as of `a5e0a61`, and those of
+  `handwritten`, `interactions`, `links` and the held-back cases as of `3fd820b`. So `tool_sha256` in
   `capture.json` differs. The first two save the same. The last can also capture more PDFs, and notes
   that git cannot carry. With it, the score of the older held-back cases stayed the same.
+- **How deep things nest** is in `large-inputs/boundary-nested-…`. Obsidian does not index a note with
+  10,000 quotes or 1,000 lists in one another, so these are not here. In the page of 1,000
+  quotes, those from the 512th on are beside each other, because Chrome puts no element deeper. The
+  judge refuses such pages from a candidate, so `boundary-nested-quotes-1000` passes only with one
+  that does the same.
+- The emphases in `large-inputs/boundary-nested-emphases-…` nest for CommonMark, but not for Obsidian:
+  the next `*` closes the first, so the page is one or two levels deep. They show no limit for inline
+  nesting, and are here because they are hard for other parsers. What does nest is one kind of marker
+  in another, all of them in `emphasis/boundary-all-kinds-in-one-another`, and links in links after a
+  `</a>`. In `large-inputs/boundary-nested-links-1000` the metadata has all 1,000. Its page does not
+  show the nesting, because each `</a>` closes the link around it.
+- A note of 5.4 MB in one line is not here because of its size. Obsidian finds a wikilink and a tag in
+  the middle of it.
 - Obsidian does not run the search of a `query` block in a capture, so its page only has the source.
 - **Not in `links`**: a name that is in two folders whose paths are equally long, and two names in one
   folder that differ only in NFC and NFD, because Obsidian has no stable answer; two names in one
@@ -138,10 +151,14 @@ were left out on purpose when the set was made. So a gap in a series is no sign 
 **No case links to another case.** One of the two could be held back, and a link here to a note that
 is missing would tell of it. Cases link to `shared`, to `<feature>/<feature>.md`, to themselves, or
 to notes that exist nowhere. `split` refuses links to the cases of this split and of all before, also
-in link definitions, `obsidian:` addresses, made notes, canvases and bases. `shared` is the same on both sides,
-so a held-back case finds there what it would find here. No file in `shared` is only for held-back
-cases, see the rule below. The rule does not look at single headings and block ids, so there are some
-that no case at all asks for.
+in link definitions, `obsidian:` addresses, made notes, canvases and bases. `shared` is the same
+on both sides, so a held-back case finds there what it would find here. No file in `shared` is only
+for held-back cases, see the rule below. The rule does not look at single headings and block ids, so
+there are some that no case at all asks for.
+
+`split` does not catch a base that selects by folder. In a held-back capture it would list the hidden
+cases of that folder, and which ones are missing here would show in the one that is visible. A `query`
+block would do the same if Obsidian ran it in a capture. Let them select from `shared` only.
 
 **NFC and NFD.** Names in decomposed letters are in `links/.made-notes.json` instead of being files,
 because git on macOS cannot carry them, and so is one with a no-break space. The capture tool makes
@@ -199,7 +216,7 @@ that:
 | `interactions` | 296 | 73 |
 | `links` | 284 | 72 |
 
-Since then, 35 cases were added to `handwritten` without a split.
+Since then, 35 cases and then 121 more were added to `handwritten` without a split.
 
 The held-back cases are in `$XDG_DATA_HOME/notesmith-parity-held-back`, usually
 `~/.local/share/notesmith-parity-held-back`, or wherever `NOTESMITH_PARITY_HELD_BACK` says. Beside
