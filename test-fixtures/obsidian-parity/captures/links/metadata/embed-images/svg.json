@@ -1,0 +1,27 @@
+{
+ "cache": {
+  "embeds": [
+   {
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 0, "col": 13, "offset": 13}
+    },
+    "link": "sail.svg",
+    "original": "![[sail.svg]]",
+    "displayText": "sail.svg"
+   }
+  ],
+  "sections": [
+   {
+    "type": "paragraph",
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 0, "col": 13, "offset": 13}
+    }
+   }
+  ],
+  "v": 2
+ },
+ "resolvedLinks": {"shared/sail.svg": 1},
+ "unresolvedLinks": {}
+}

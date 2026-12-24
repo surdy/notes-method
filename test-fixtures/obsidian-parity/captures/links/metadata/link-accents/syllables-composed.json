@@ -1,0 +1,27 @@
+{
+ "cache": {
+  "links": [
+   {
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 0, "col": 6, "offset": 6}
+    },
+    "link": "항구",
+    "original": "[[항구]]",
+    "displayText": "항구"
+   }
+  ],
+  "sections": [
+   {
+    "type": "paragraph",
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 0, "col": 6, "offset": 6}
+    }
+   }
+  ],
+  "v": 2
+ },
+ "resolvedLinks": {"shared/항구.md": 1},
+ "unresolvedLinks": {}
+}

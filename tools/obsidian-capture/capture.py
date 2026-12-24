@@ -50,6 +50,8 @@ NETWORK = "none"
 GRACE_SECONDS = 15
 # For one launch of Obsidian. More than the plugin allows for a document that never settles.
 LAUNCH_SECONDS = 60
+# In the vault, notes that git or another system could not carry as files. See README.md.
+MADE_NOTES = ".made-notes.json"
 RUN_PREFIX = "run-"
 # Only names this tool makes itself: the cache may be pointed at a shared folder.
 RUN_NAME = re.compile(RUN_PREFIX + r"([0-9a-f]{32}|unpack-[a-z0-9_]{8})")
@@ -250,6 +252,35 @@ def check_output_names(documents):
                 raise CaptureError(f"{document}: the capture needs a file and a folder named {output}, rename one")
 
 
+def read_made_notes(vault):
+    """The notes to make in the copy of the vault, and the hash of the file that lists them."""
+    try:
+        data = (vault / MADE_NOTES).read_bytes()
+    except FileNotFoundError:
+        return {}, None
+    try:
+        notes = json.loads(data)
+        good = all(isinstance(text, str) and path.endswith(".md") and is_utf8(path) and is_utf8(text)
+                   and not any(part == "" or part.startswith(".") for part in path.split("/"))
+                   for path, text in notes.items())
+    except (ValueError, AttributeError) as error:
+        raise CaptureError(f"{MADE_NOTES}: {error}") from error
+    if not good:
+        raise CaptureError(f"{MADE_NOTES}: must be an object of paths ending in .md, and texts")
+    return notes, hashlib.sha256(data).hexdigest()
+
+
+def make_notes(vault, notes):
+    for path, text in notes.items():
+        note = vault / path
+        note.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            with note.open("x", encoding="utf-8", newline="") as file:
+                file.write(text)
+        except FileExistsError:
+            raise CaptureError(f"{MADE_NOTES}: {path!a} is there already") from None
+
+
 def without_hidden(_, names):
     return [name for name in names if name.startswith(".")]
 
@@ -280,9 +311,10 @@ def check_vault(vault):
                 raise CaptureError(f"{path.relative_to(vault)}: not a regular file")
 
 
-def prepare_vault(source, target):
+def prepare_vault(source, made_notes, target):
     """Copy the documents, but none of the source vault's settings, plugins or timestamps."""
     shutil.copytree(source, target, ignore=without_hidden, symlinks=True)
+    make_notes(target, made_notes)
     config = target / ".obsidian"
     for name, folder in PLUGINS.items():
         shutil.copytree(folder, config / "plugins" / name)
@@ -320,8 +352,8 @@ def file_name(capture_name, document):
     return f"{capture_name}/{pathlib.PurePosixPath(document).with_suffix(suffix)}"
 
 
-def prepare_worker(worker, corpus, job):
-    prepare_vault(corpus, worker / "vault")
+def prepare_worker(worker, corpus, made_notes, job):
+    prepare_vault(corpus, made_notes, worker / "vault")
     (worker / "out").mkdir()
     (worker / "job").mkdir()
     shutil.copyfile(HERE / "driver.py", worker / "job/driver.py")
@@ -566,6 +598,7 @@ def capture(args, pins):
     if out.exists() and (not out.is_dir() or any(out.iterdir())):
         raise CaptureError(f"{out} exists and is not empty")
     check_vault(vault)
+    made_notes, made_notes_sha256 = read_made_notes(vault)
     cache = cache_dir()
     with run_directory(cache) as work:
         # The source may be edited while this runs, so everything from here on uses one copy.
@@ -585,8 +618,8 @@ def capture(args, pins):
         timeout = args.timeout or default_timeout(len(turns_by_worker[0]))
         workers = [work / f"worker-{i}" for i in range(len(turns_by_worker))]
         for worker, share in zip(workers, turns_by_worker):
-            prepare_worker(worker, corpus, {"turns": share, "timeout": timeout, "launch_seconds": LAUNCH_SECONDS,
-                                            "render_width": RENDER_WIDTH, "viewport": VIEWPORT})
+            prepare_worker(worker, corpus, made_notes, {"turns": share, "timeout": timeout, "launch_seconds": LAUNCH_SECONDS,
+                                                        "render_width": RENDER_WIDTH, "viewport": VIEWPORT})
         started = time.monotonic()
         run_containers(image, app, work, workers, timeout)
         seconds = time.monotonic() - started
@@ -601,6 +634,8 @@ def capture(args, pins):
             "obsidian": {**runtime["obsidian"], "unpacked_sha256": pins["unpacked"]["sha256"]},
             "tool_sha256": tool_hashes(),
             "corpus_sha256": tree_sha256(corpus, folders=False),  # git does not carry empty folders
+            # Only then, so that all other records stay as they are.
+            **({"made_notes_sha256": made_notes_sha256} if made_notes_sha256 else {}),
             "environment": {
                 **runtime["environment"],
                 "random": "seeded per document",

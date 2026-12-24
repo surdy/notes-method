@@ -1,0 +1,27 @@
+{
+ "cache": {
+  "links": [
+   {
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 0, "col": 24, "offset": 24}
+    },
+    "link": "Plan.canvas",
+    "original": "[[Plan.canvas|the plan]]",
+    "displayText": "the plan"
+   }
+  ],
+  "sections": [
+   {
+    "type": "paragraph",
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 0, "col": 24, "offset": 24}
+    }
+   }
+  ],
+  "v": 2
+ },
+ "resolvedLinks": {"shared/Plan.canvas": 1},
+ "unresolvedLinks": {}
+}

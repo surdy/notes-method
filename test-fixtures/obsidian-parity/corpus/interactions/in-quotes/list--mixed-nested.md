@@ -1,0 +1,4 @@
+> outer
+>
+> > * one
+> > + two

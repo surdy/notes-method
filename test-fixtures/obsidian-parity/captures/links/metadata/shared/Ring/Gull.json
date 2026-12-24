@@ -1,0 +1,34 @@
+{
+ "cache": {
+  "embeds": [
+   {
+    "position": {
+     "start": {"line": 2, "col": 0, "offset": 6},
+     "end": {"line": 2, "col": 14, "offset": 20}
+    },
+    "link": "Tern#Leaf",
+    "original": "![[Tern#Leaf]]",
+    "displayText": "Tern > Leaf"
+   }
+  ],
+  "sections": [
+   {
+    "type": "paragraph",
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 0, "col": 4, "offset": 4}
+    }
+   },
+   {
+    "type": "paragraph",
+    "position": {
+     "start": {"line": 2, "col": 0, "offset": 6},
+     "end": {"line": 2, "col": 14, "offset": 20}
+    }
+   }
+  ],
+  "v": 2
+ },
+ "resolvedLinks": {"shared/Ring/Tern.md": 1},
+ "unresolvedLinks": {}
+}

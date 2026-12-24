@@ -1,0 +1,27 @@
+{
+ "cache": {
+  "links": [
+   {
+    "position": {
+     "start": {"line": 0, "col": 2, "offset": 2},
+     "end": {"line": 0, "col": 23, "offset": 23}
+    },
+    "link": "Lamp room#Oil",
+    "original": "[[Lamp room#Oil|oil]]",
+    "displayText": "oil"
+   }
+  ],
+  "sections": [
+   {
+    "type": "paragraph",
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 0, "col": 25, "offset": 25}
+    }
+   }
+  ],
+  "v": 2
+ },
+ "resolvedLinks": {"shared/Lamp room.md": 1},
+ "unresolvedLinks": {}
+}

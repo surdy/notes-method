@@ -1,0 +1,27 @@
+{
+ "cache": {
+  "links": [
+   {
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 0, "col": 24, "offset": 24}
+    },
+    "link": "Keeper's log, part 2",
+    "original": "[[Keeper's log, part 2]]",
+    "displayText": "Keeper's log, part 2"
+   }
+  ],
+  "sections": [
+   {
+    "type": "paragraph",
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 0, "col": 24, "offset": 24}
+    }
+   }
+  ],
+  "v": 2
+ },
+ "resolvedLinks": {"shared/Keeper's log, part 2.md": 1},
+ "unresolvedLinks": {}
+}

@@ -1,0 +1,71 @@
+{
+ "cache": {
+  "tags": [
+   {
+    "position": {
+     "start": {"line": 2, "col": 19, "offset": 43},
+     "end": {"line": 2, "col": 23, "offset": 47}
+    },
+    "tag": "#oil"
+   },
+   {
+    "position": {
+     "start": {"line": 2, "col": 24, "offset": 48},
+     "end": {"line": 2, "col": 30, "offset": 54}
+    },
+    "tag": "#glass"
+   }
+  ],
+  "footnotes": [
+   {
+    "position": {
+     "start": {"line": 2, "col": 0, "offset": 24},
+     "end": {"line": 2, "col": 31, "offset": 55}
+    },
+    "id": "why"
+   }
+  ],
+  "footnoteRefs": [
+   {
+    "position": {
+     "start": {"line": 0, "col": 16, "offset": 16},
+     "end": {"line": 0, "col": 22, "offset": 22}
+    },
+    "id": "why"
+   }
+  ],
+  "sections": [
+   {
+    "type": "paragraph",
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 0, "col": 22, "offset": 22}
+    }
+   },
+   {
+    "type": "footnoteDefinition",
+    "position": {
+     "start": {"line": 2, "col": 0, "offset": 24},
+     "end": {"line": 2, "col": 31, "offset": 55}
+    }
+   },
+   {
+    "type": "text",
+    "position": {
+     "start": {"line": 3, "col": 0, "offset": 55},
+     "end": {"line": 3, "col": 0, "offset": 55}
+    }
+   },
+   {
+    "type": "element",
+    "position": {
+     "start": {"line": 3, "col": 0, "offset": 55},
+     "end": {"line": 3, "col": 0, "offset": 55}
+    }
+   }
+  ],
+  "v": 2
+ },
+ "resolvedLinks": {},
+ "unresolvedLinks": {}
+}

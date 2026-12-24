@@ -1,0 +1,4 @@
+> outer
+>
+> > > [!note]
+> > > - a list

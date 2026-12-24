@@ -1,0 +1,3 @@
+| ==bright== | wick |
+| --- | --- |
+| glass | oil |

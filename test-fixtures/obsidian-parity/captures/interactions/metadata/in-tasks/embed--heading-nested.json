@@ -1,0 +1,45 @@
+{
+ "cache": {
+  "embeds": [
+   {
+    "position": {
+     "start": {"line": 1, "col": 20, "offset": 38},
+     "end": {"line": 1, "col": 38, "offset": 56}
+    },
+    "link": "Harbour#Boats",
+    "original": "![[Harbour#Boats]]",
+    "displayText": "Harbour > Boats"
+   }
+  ],
+  "sections": [
+   {
+    "type": "list",
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 1, "col": 38, "offset": 56}
+    }
+   }
+  ],
+  "listItems": [
+   {
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 0, "col": 17, "offset": 17}
+    },
+    "parent": -1,
+    "task": " "
+   },
+   {
+    "position": {
+     "start": {"line": 1, "col": 2, "offset": 20},
+     "end": {"line": 1, "col": 38, "offset": 56}
+    },
+    "parent": 0,
+    "task": "x"
+   }
+  ],
+  "v": 2
+ },
+ "resolvedLinks": {"shared/Harbour.md": 1},
+ "unresolvedLinks": {}
+}

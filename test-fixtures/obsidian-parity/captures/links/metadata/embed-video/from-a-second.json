@@ -1,0 +1,27 @@
+{
+ "cache": {
+  "embeds": [
+   {
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 0, "col": 19, "offset": 19}
+    },
+    "link": "beam.mp4#t=0.2",
+    "original": "![[beam.mp4#t=0.2]]",
+    "displayText": "beam.mp4 > t=0.2"
+   }
+  ],
+  "sections": [
+   {
+    "type": "paragraph",
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 0, "col": 19, "offset": 19}
+    }
+   }
+  ],
+  "v": 2
+ },
+ "resolvedLinks": {"shared/beam.mp4": 1},
+ "unresolvedLinks": {}
+}

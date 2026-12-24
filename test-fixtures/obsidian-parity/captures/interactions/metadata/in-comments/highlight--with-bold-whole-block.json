@@ -1,0 +1,30 @@
+{
+ "cache": {
+  "sections": [
+   {
+    "type": "paragraph",
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 0, "col": 5, "offset": 5}
+    }
+   },
+   {
+    "type": "comment",
+    "position": {
+     "start": {"line": 2, "col": 0, "offset": 7},
+     "end": {"line": 4, "col": 2, "offset": 43}
+    }
+   },
+   {
+    "type": "paragraph",
+    "position": {
+     "start": {"line": 6, "col": 0, "offset": 45},
+     "end": {"line": 6, "col": 5, "offset": 50}
+    }
+   }
+  ],
+  "v": 2
+ },
+ "resolvedLinks": {},
+ "unresolvedLinks": {}
+}

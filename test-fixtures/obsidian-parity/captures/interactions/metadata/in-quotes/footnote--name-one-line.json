@@ -1,0 +1,66 @@
+{
+ "cache": {
+  "links": [
+   {
+    "position": {
+     "start": {"line": 2, "col": 13, "offset": 43},
+     "end": {"line": 2, "col": 24, "offset": 54}
+    },
+    "link": "Harbour",
+    "original": "[[Harbour]]",
+    "displayText": "Harbour"
+   }
+  ],
+  "footnotes": [
+   {
+    "position": {
+     "start": {"line": 2, "col": 0, "offset": 30},
+     "end": {"line": 2, "col": 25, "offset": 55}
+    },
+    "id": "horn"
+   }
+  ],
+  "footnoteRefs": [
+   {
+    "position": {
+     "start": {"line": 0, "col": 14, "offset": 14},
+     "end": {"line": 0, "col": 21, "offset": 21}
+    },
+    "id": "horn"
+   }
+  ],
+  "sections": [
+   {
+    "type": "blockquote",
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 0, "col": 28, "offset": 28}
+    }
+   },
+   {
+    "type": "footnoteDefinition",
+    "position": {
+     "start": {"line": 2, "col": 0, "offset": 30},
+     "end": {"line": 2, "col": 25, "offset": 55}
+    }
+   },
+   {
+    "type": "text",
+    "position": {
+     "start": {"line": 3, "col": 0, "offset": 55},
+     "end": {"line": 3, "col": 0, "offset": 55}
+    }
+   },
+   {
+    "type": "element",
+    "position": {
+     "start": {"line": 3, "col": 0, "offset": 55},
+     "end": {"line": 3, "col": 0, "offset": 55}
+    }
+   }
+  ],
+  "v": 2
+ },
+ "resolvedLinks": {"shared/Harbour.md": 1},
+ "unresolvedLinks": {}
+}

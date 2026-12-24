@@ -1,0 +1,34 @@
+{
+ "cache": {
+  "sections": [
+   {
+    "type": "yaml",
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 4, "col": 3, "offset": 45}
+    }
+   },
+   {
+    "type": "paragraph",
+    "position": {
+     "start": {"line": 5, "col": 0, "offset": 46},
+     "end": {"line": 5, "col": 4, "offset": 50}
+    }
+   }
+  ],
+  "v": 2,
+  "frontmatter": {
+   "see": ["[[Tower]]", "[[Cellar]]"]
+  },
+  "frontmatterPosition": {
+   "start": {"line": 0, "col": 0, "offset": 0},
+   "end": {"line": 4, "col": 3, "offset": 45}
+  },
+  "frontmatterLinks": [
+   {"key": "see.0", "link": "Tower", "original": "[[Tower]]", "displayText": "Tower"},
+   {"key": "see.1", "link": "Cellar", "original": "[[Cellar]]", "displayText": "Cellar"}
+  ]
+ },
+ "resolvedLinks": {"shared/Tower.md": 1},
+ "unresolvedLinks": {"Cellar": 1}
+}

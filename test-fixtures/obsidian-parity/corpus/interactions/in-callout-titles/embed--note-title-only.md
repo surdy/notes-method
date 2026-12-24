@@ -1,0 +1,1 @@
+> [!abstract] ![[Lamp room]] again

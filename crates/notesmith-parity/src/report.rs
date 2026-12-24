@@ -2,7 +2,7 @@
 
 use crate::candidates::{Candidate, Renderer};
 use crate::compare::{self, Difference};
-use crate::corpus::{self, Document, PAGES, Page, Vault};
+use crate::corpus::{Document, PAGES, Page, Vault};
 use crate::html::{self, Tree};
 use crate::json::Json;
 use crate::known;
@@ -122,10 +122,9 @@ pub fn run(vaults: &[Vault], candidate: &dyn Candidate) -> Results {
     results
 }
 
-/// The candidate can link to shared notes, but they are there for others and are no cases.
 fn scored(vault: &Vault) -> impl Iterator<Item = &Document> {
     let documents = vault.documents.iter();
-    documents.filter(|document| vault.feature(document) != Some(corpus::SHARED))
+    documents.filter(|document| vault.is_case(document))
 }
 
 impl Results {

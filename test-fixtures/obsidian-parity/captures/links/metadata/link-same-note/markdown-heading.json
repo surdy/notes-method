@@ -1,0 +1,53 @@
+{
+ "cache": {
+  "links": [
+   {
+    "position": {
+     "start": {"line": 2, "col": 0, "offset": 6},
+     "end": {"line": 2, "col": 9, "offset": 15}
+    },
+    "link": "#Up",
+    "original": "[up](#Up)",
+    "displayText": "up"
+   },
+   {
+    "position": {
+     "start": {"line": 2, "col": 14, "offset": 20},
+     "end": {"line": 2, "col": 23, "offset": 29}
+    },
+    "link": "#up",
+    "original": "[up](#up)",
+    "displayText": "up"
+   }
+  ],
+  "headings": [
+   {
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 0, "col": 4, "offset": 4}
+    },
+    "heading": "Up",
+    "level": 1
+   }
+  ],
+  "sections": [
+   {
+    "type": "heading",
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 0, "col": 4, "offset": 4}
+    }
+   },
+   {
+    "type": "paragraph",
+    "position": {
+     "start": {"line": 2, "col": 0, "offset": 6},
+     "end": {"line": 2, "col": 23, "offset": 29}
+    }
+   }
+  ],
+  "v": 2
+ },
+ "resolvedLinks": {"link-same-note/markdown-heading.md": 2},
+ "unresolvedLinks": {}
+}

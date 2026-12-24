@@ -1,0 +1,27 @@
+{
+ "cache": {
+  "embeds": [
+   {
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 0, "col": 9, "offset": 9}
+    },
+    "link": "Gull",
+    "original": "![[Gull]]",
+    "displayText": "Gull"
+   }
+  ],
+  "sections": [
+   {
+    "type": "paragraph",
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 0, "col": 9, "offset": 9}
+    }
+   }
+  ],
+  "v": 2
+ },
+ "resolvedLinks": {"shared/Ring/Gull.md": 1},
+ "unresolvedLinks": {}
+}

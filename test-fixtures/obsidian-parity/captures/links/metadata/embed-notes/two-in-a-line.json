@@ -1,0 +1,36 @@
+{
+ "cache": {
+  "embeds": [
+   {
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 0, "col": 10, "offset": 10}
+    },
+    "link": "Trunk",
+    "original": "![[Trunk]]",
+    "displayText": "Trunk"
+   },
+   {
+    "position": {
+     "start": {"line": 0, "col": 11, "offset": 11},
+     "end": {"line": 0, "col": 27, "offset": 27}
+    },
+    "link": "Signal flag",
+    "original": "![[Signal flag]]",
+    "displayText": "Signal flag"
+   }
+  ],
+  "sections": [
+   {
+    "type": "paragraph",
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 0, "col": 27, "offset": 27}
+    }
+   }
+  ],
+  "v": 2
+ },
+ "resolvedLinks": {"shared/old/attic/Trunk.md": 1, "shared/Signal flag.md": 1},
+ "unresolvedLinks": {}
+}

@@ -21,7 +21,7 @@ impl Set {
         let set = Self(TempDir::new().unwrap());
         fs::create_dir_all(set.folder()).unwrap();
         let mut files = Vec::new();
-        let paths = [format!("{SECRET}/{SECRET}.md"), "shared/target.md".into()];
+        let paths = [format!("{SECRET}/a-{SECRET}.md"), "shared/target.md".into()];
         for path in &paths {
             set.write(&format!("vaults/{SECRET}/{path}"), &format!("#{SECRET}"));
             let stem = path.strip_suffix(".md").unwrap();
@@ -159,9 +159,9 @@ fn the_hash_is_that_of_corpus_py() {
 
 #[test]
 fn a_changed_set_is_refused_and_so_is_one_that_obsidian_has_not_seen() {
-    let note = format!("vaults/{SECRET}/{SECRET}/{SECRET}.md");
+    let note = format!("vaults/{SECRET}/{SECRET}/a-{SECRET}.md");
     let added = format!("vaults/{SECRET}/{SECRET}/new.md");
-    let capture = format!("captures/{SECRET}/html/strict-on/{SECRET}/{SECRET}.html");
+    let capture = format!("captures/{SECRET}/html/strict-on/{SECRET}/a-{SECRET}.html");
     for path in [&note, &added, &capture] {
         let set = Set::new();
         set.write(path, "easier");

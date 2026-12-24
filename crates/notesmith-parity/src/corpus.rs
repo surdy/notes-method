@@ -6,6 +6,7 @@ use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::fs;
+use std::io::ErrorKind;
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use walkdir::{DirEntry, WalkDir};
@@ -15,8 +16,10 @@ pub const VAULTS: &str = "test-fixtures/obsidian-parity/vaults.txt";
 pub const CAPTURES: &str = "test-fixtures/obsidian-parity/captures";
 /// The vaults in here have a folder for each feature, and in it a note for each case.
 pub const CORPUS: &str = "test-fixtures/obsidian-parity/corpus/";
-/// Except this folder, whose notes are there for others to link to.
+/// Except this folder, whose files are there for cases to link to.
 pub const SHARED: &str = "shared";
+/// Notes that git cannot carry, by their path. The capture tool makes them for Obsidian.
+const MADE_NOTES: &str = ".made-notes.json";
 
 /// Obsidian's name for each setting of "Strict line breaks", and whether it is on.
 pub const PAGES: [(&str, bool); 2] = [("html/strict-off", false), ("html/strict-on", true)];
@@ -26,6 +29,10 @@ pub struct Vault {
     /// Whether its folders are features.
     pub by_feature: bool,
     pub documents: Vec<Document>,
+    /// The path of every file, for candidates to resolve links. Not those in `made`.
+    pub files: Vec<String>,
+    /// Path and text of notes that are no files here, but were there for Obsidian.
+    pub made: BTreeMap<String, String>,
     /// Documents that the capture tool could not capture, with the reason.
     pub rejected: Vec<(String, String)>,
     /// Ways in which the vault is no longer what was captured.
@@ -53,6 +60,7 @@ pub struct Page {
 #[derive(Deserialize)]
 struct Record {
     corpus_sha256: String,
+    made_notes_sha256: Option<String>,
     /// Every file of the capture but capture.json itself.
     files: Option<BTreeMap<String, String>>,
     documents: Vec<Captured>,
@@ -181,14 +189,26 @@ pub(crate) fn load_vault(
     if tree_sha256(root)? != record.corpus_sha256 {
         drift.push("the files are not the ones that were captured".to_string());
     }
+    let made = match fs::read(root.join(MADE_NOTES)) {
+        Ok(made) => Some(made),
+        Err(error) if error.kind() == ErrorKind::NotFound => None,
+        Err(error) => return Err(error).context(MADE_NOTES),
+    };
+    if made.as_ref().map(|made| hex(&Sha256::digest(made))) != record.made_notes_sha256 {
+        drift.push(format!("{MADE_NOTES}: not what was captured"));
+    }
+    let made = made.map(|made| serde_json::from_slice(&made)).transpose();
     drift.extend(edited(capture, record.files.as_ref())?);
     let captured = record.documents.iter().map(|document| &document.path);
     let rejected = record.rejected.iter().map(|entry| &entry.path);
     let expected: BTreeSet<_> = captured.chain(rejected).cloned().collect();
-    let present: BTreeSet<_> = visible(root)
+    let files: BTreeSet<_> = visible(root)
         .filter_map(Result::ok)
         .filter(|entry| entry.file_type().is_file())
         .map(|entry| slashed(entry.path(), root))
+        .collect();
+    let notes = files.iter().cloned();
+    let present: BTreeSet<_> = notes
         .filter(|path| path.to_lowercase().ends_with(".md"))
         .collect();
     drift.extend(
@@ -209,6 +229,8 @@ pub(crate) fn load_vault(
             .iter()
             .map(|document| load_document(document, root, capture))
             .collect(),
+        files: files.into_iter().collect(),
+        made: made.context(MADE_NOTES)?.unwrap_or_default(),
         rejected: record
             .rejected
             .into_iter()
@@ -223,6 +245,15 @@ impl Vault {
     pub fn feature<'a>(&self, document: &'a Document) -> Option<&'a str> {
         let (feature, _) = document.path.split_once('/')?;
         self.by_feature.then_some(feature)
+    }
+
+    /// Whether it is compared. Notes for others to link to are not: those in `shared`, and
+    /// `<feature>/<feature>.md`, which is for the cases in the same folder.
+    pub fn is_case(&self, document: &Document) -> bool {
+        self.feature(document).is_none_or(|feature| {
+            let own = format!("{feature}/{feature}.md");
+            feature != SHARED && document.path != own
+        })
     }
 }
 

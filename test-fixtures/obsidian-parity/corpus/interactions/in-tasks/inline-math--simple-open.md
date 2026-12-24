@@ -1,0 +1,2 @@
+- [ ] ask about $h = 2r$ today
+- [ ] go home

@@ -1,0 +1,27 @@
+{
+ "cache": {
+  "links": [
+   {
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 0, "col": 14, "offset": 14}
+    },
+    "link": "Hard space",
+    "original": "[[Hard space]]",
+    "displayText": "Hard space"
+   }
+  ],
+  "sections": [
+   {
+    "type": "paragraph",
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 0, "col": 14, "offset": 14}
+    }
+   }
+  ],
+  "v": 2
+ },
+ "resolvedLinks": {"shared/Hard space.md": 1},
+ "unresolvedLinks": {}
+}

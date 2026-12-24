@@ -1,0 +1,134 @@
+{
+ "cache": {
+  "links": [
+   {
+    "position": {
+     "start": {"line": 5, "col": 28, "offset": 61},
+     "end": {"line": 5, "col": 37, "offset": 70}
+    },
+    "link": "Tower",
+    "original": "[[Tower]]",
+    "displayText": "Tower"
+   }
+  ],
+  "tags": [
+   {
+    "position": {
+     "start": {"line": 15, "col": 6, "offset": 160},
+     "end": {"line": 15, "col": 13, "offset": 167}
+    },
+    "tag": "#keeper"
+   }
+  ],
+  "footnotes": [
+   {
+    "position": {
+     "start": {"line": 13, "col": 0, "offset": 136},
+     "end": {"line": 13, "col": 16, "offset": 152}
+    },
+    "id": "1"
+   }
+  ],
+  "footnoteRefs": [
+   {
+    "position": {
+     "start": {"line": 5, "col": 18, "offset": 51},
+     "end": {"line": 5, "col": 22, "offset": 55}
+    },
+    "id": "1"
+   }
+  ],
+  "sections": [
+   {
+    "type": "yaml",
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 2, "col": 3, "offset": 21}
+    }
+   },
+   {
+    "type": "paragraph",
+    "position": {
+     "start": {"line": 3, "col": 0, "offset": 22},
+     "end": {"line": 3, "col": 9, "offset": 31}
+    }
+   },
+   {
+    "type": "paragraph",
+    "position": {
+     "start": {"line": 5, "col": 0, "offset": 33},
+     "end": {"line": 5, "col": 38, "offset": 71}
+    }
+   },
+   {
+    "type": "list",
+    "position": {
+     "start": {"line": 7, "col": 0, "offset": 73},
+     "end": {"line": 8, "col": 13, "offset": 101}
+    }
+   },
+   {
+    "type": "callout",
+    "position": {
+     "start": {"line": 10, "col": 0, "offset": 103},
+     "end": {"line": 11, "col": 10, "offset": 134}
+    }
+   },
+   {
+    "type": "footnoteDefinition",
+    "position": {
+     "start": {"line": 13, "col": 0, "offset": 136},
+     "end": {"line": 13, "col": 16, "offset": 152}
+    }
+   },
+   {
+    "type": "paragraph",
+    "position": {
+     "start": {"line": 15, "col": 0, "offset": 154},
+     "end": {"line": 15, "col": 13, "offset": 167}
+    }
+   },
+   {
+    "type": "text",
+    "position": {
+     "start": {"line": 16, "col": 0, "offset": 167},
+     "end": {"line": 16, "col": 0, "offset": 167}
+    }
+   },
+   {
+    "type": "element",
+    "position": {
+     "start": {"line": 16, "col": 0, "offset": 167},
+     "end": {"line": 16, "col": 0, "offset": 167}
+    }
+   }
+  ],
+  "listItems": [
+   {
+    "position": {
+     "start": {"line": 7, "col": 0, "offset": 73},
+     "end": {"line": 7, "col": 14, "offset": 87}
+    },
+    "parent": -7,
+    "task": " "
+   },
+   {
+    "position": {
+     "start": {"line": 8, "col": 0, "offset": 88},
+     "end": {"line": 8, "col": 13, "offset": 101}
+    },
+    "parent": -7,
+    "task": "x"
+   }
+  ],
+  "v": 2,
+  "frontmatter": {"title": "Letter"},
+  "frontmatterPosition": {
+   "start": {"line": 0, "col": 0, "offset": 0},
+   "end": {"line": 2, "col": 3, "offset": 21}
+  },
+  "frontmatterLinks": []
+ },
+ "resolvedLinks": {"shared/Tower.md": 1},
+ "unresolvedLinks": {}
+}

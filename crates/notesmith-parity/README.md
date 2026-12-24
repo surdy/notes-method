@@ -26,7 +26,7 @@ document tree are one group and probably have one cause.
 ## What a case is
 
 The notes are the examples of the CommonMark and GFM specifications, handwritten ones for each
-feature, and the older fixtures. [The corpus has its own README](../../test-fixtures/obsidian-parity/corpus/README.md),
+feature, for features in one another and for links and embeds, and the older fixtures. [The corpus has its own README](../../test-fixtures/obsidian-parity/corpus/README.md),
 with sources, licences and how to add cases. Its `shared` notes are only there to be linked to, and
 are no cases. Each other note gives these:
 
@@ -36,7 +36,8 @@ are no cases. Each other note gives these:
   long as a browser reads the same tree from it: `<br />` is `<br>`, and attributes have
   no order.
 - `metadata/<field>`: one field of Obsidian's metadata cache, or `resolvedLinks` or
-  `unresolvedLinks`. Obsidian's metadata does not depend on the line break setting.
+  `unresolvedLinks`, which say what the links resolve to. Obsidian's metadata does not depend on
+  the line break setting.
 
 Which cases there are depends on Obsidian: every note has both pages and every field that
 Obsidian uses in any note. In the report, `7/42 49 empty 2 extra` means that
@@ -50,6 +51,9 @@ Obsidian uses in any note. In the report, `7/42 49 empty 2 extra` means that
 A field that the candidate knows nothing about fails wherever Obsidian fills it. So does one
 with the same key twice in an object. A page nested deeper than 512 levels, where Chrome
 stops, is not compared and fails.
+
+To resolve links as Obsidian does, a candidate gets the vault, with `documents`, the paths of all
+`files`, and `made`, the notes that [are not in git](../../tools/obsidian-capture/README.md#notes-that-git-cannot-carry).
 
 What cannot be read, and a candidate that panics, fail the cases concerned and nothing
 else. A stack overflow or an endless loop still takes down the run.
@@ -185,24 +189,24 @@ tools/obsidian-parity/refresh.sh [VAULT...]
 ```
 
 It needs what [`tools/obsidian-capture`](../../tools/obsidian-capture/README.md) needs, and
-takes about 40 minutes for all, half of it for `handwritten`, and one for `gfm`. On a busy machine
-it takes twice as long. Never edit a capture by hand: `capture.json` has the
+takes about 70 minutes for all, 20 each for `handwritten` and `links`, and one for `gfm`. On a busy
+machine it takes twice as long. Never edit a capture by hand: `capture.json` has the
 hash of every file, and the check compares them. If a document cannot be
 captured, nothing is replaced.
 
 ## Baseline
 
-Today's renderer and extraction, candidate `current`, against Obsidian 1.16.2 on 1202 notes, the
+Today's renderer and extraction, candidate `current`, against Obsidian 1.16.2 on 1852 notes, the
 corpus without its shared notes and the older fixtures:
 
 | | matches Obsidian |
 |---|---|
-| HTML, strict line breaks off | 0 of 1192 |
-| HTML, strict line breaks on | 0 of 1192 |
-| Metadata, single fields that Obsidian fills | 135 of 2248 |
-| Metadata, whole notes | 0 of 1198 |
+| HTML, strict line breaks off | 0 of 1772 |
+| HTML, strict line breaks on | 0 of 1772 |
+| Metadata, single fields that Obsidian fills | 242 of 3751 |
+| Metadata, whole notes | 0 of 1778 |
 
-In 83 more cases only Notesmith has something, most often tags. The committed list of known
-failures is the exact record. It has 4580 cases: 2384 pages, 2113 fields and those 83. Most pages
+In 222 more cases only Notesmith has something, most often unresolved links. The committed list of
+known failures is the exact record. It has 7275 cases: 3544 pages, 3509 fields and those 222. Most pages
 already differ in their first element, because Obsidian gives it a `dir` and Notesmith does not.
 `report` has the scores of each set and each feature.

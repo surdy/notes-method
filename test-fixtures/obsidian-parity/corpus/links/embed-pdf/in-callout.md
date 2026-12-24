@@ -1,0 +1,2 @@
+> [!note] Log
+> ![[logbook.pdf]]

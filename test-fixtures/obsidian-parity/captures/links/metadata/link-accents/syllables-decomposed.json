@@ -1,0 +1,27 @@
+{
+ "cache": {
+  "links": [
+   {
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 0, "col": 9, "offset": 9}
+    },
+    "link": "등대",
+    "original": "[[등대]]",
+    "displayText": "등대"
+   }
+  ],
+  "sections": [
+   {
+    "type": "paragraph",
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 0, "col": 9, "offset": 9}
+    }
+   }
+  ],
+  "v": 2
+ },
+ "resolvedLinks": {"shared/등대.md": 1},
+ "unresolvedLinks": {}
+}

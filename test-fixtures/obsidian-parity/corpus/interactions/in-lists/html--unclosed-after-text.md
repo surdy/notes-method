@@ -1,0 +1,3 @@
+- the lens
+- polish <u>open on Friday
+- the stairs

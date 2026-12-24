@@ -1,0 +1,27 @@
+{
+ "cache": {
+  "embeds": [
+   {
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 0, "col": 30, "offset": 30}
+    },
+    "link": "shared/old/attic/Trunk.md",
+    "original": "![[shared/old/attic/Trunk.md]]",
+    "displayText": "shared/old/attic/Trunk.md"
+   }
+  ],
+  "sections": [
+   {
+    "type": "paragraph",
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 0, "col": 30, "offset": 30}
+    }
+   }
+  ],
+  "v": 2
+ },
+ "resolvedLinks": {"shared/old/attic/Trunk.md": 1},
+ "unresolvedLinks": {}
+}

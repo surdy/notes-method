@@ -631,6 +631,31 @@ fn a_capture_edited_by_hand_is_noticed() {
 }
 
 #[test]
+fn notes_that_git_cannot_carry_are_known_and_checked() {
+    let repository = Repository::new(&["a"]);
+    repository.write("vaults/notes/picture.png", "x");
+    repository.record(&["a"]);
+    assert_eq!(repository.load()[0].drift, [""; 0]);
+
+    let made = r#"{"Bu\u0308cher.md": "text"}"#;
+    repository.write("vaults/notes/.made-notes.json", made);
+    let vault = &repository.load()[0];
+    let note = ("Bu\u{308}cher.md".to_string(), "text".to_string());
+    assert_eq!(vault.made, [note].into());
+    assert_eq!(vault.files, ["a.md", "picture.png"]);
+    assert_eq!(vault.drift, [".made-notes.json: not what was captured"]);
+
+    let record = "test-fixtures/obsidian-parity/captures/notes/capture.json";
+    let text = fs::read_to_string(repository.0.path().join(record)).unwrap();
+    let hash = &corpus::file_hashes(&repository.0.path().join("vaults/notes")).unwrap()[".made-notes.json"];
+    let with_hash = format!(r#"{{"made_notes_sha256": "{hash}","#);
+    repository.write(record, text.replacen('{', &with_hash, 1));
+    assert_eq!(repository.load()[0].drift, [""; 0]);
+    fs::remove_file(repository.0.path().join("vaults/notes/.made-notes.json")).unwrap();
+    assert_eq!(repository.load()[0].drift.len(), 1);
+}
+
+#[test]
 fn a_capture_without_hashes_is_out_of_date() {
     let repository = Repository::new(&["a"]);
     let record = "test-fixtures/obsidian-parity/captures/notes/capture.json";
@@ -646,15 +671,18 @@ fn a_capture_without_hashes_is_out_of_date() {
 
 #[test]
 fn shared_notes_of_the_corpus_are_no_cases() {
-    let repository = Repository::new(&["tags/a", "shared/target"]);
-    repository.capture(
-        "metadata/shared/target.json",
-        r#"{"cache": {"onlyHere": [1]}}"#,
-    );
+    // `tags/tags` is for the cases in `tags` to link to.
+    let repository = Repository::new(&["tags/a", "shared/deep/target", "tags/tags"]);
+    for note in ["shared/deep/target", "tags/tags"] {
+        repository.capture(
+            &format!("metadata/{note}.json"),
+            r#"{"cache": {"onlyHere": [1]}}"#,
+        );
+    }
     let mut vaults = repository.load();
     let features = |results: &Results| -> BTreeSet<_> {
         let ids = results.cases.iter().map(|case| case.id.clone());
-        ids.filter(|id| id.contains("shared/") || id.contains("onlyHere"))
+        ids.filter(|id| !id.contains("tags/a.md") || id.contains("onlyHere"))
             .collect()
     };
     assert!(

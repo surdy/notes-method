@@ -1,0 +1,31 @@
+{
+ "cache": {
+  "sections": [
+   {
+    "type": "yaml",
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 2, "col": 3, "offset": 32}
+    }
+   },
+   {
+    "type": "paragraph",
+    "position": {
+     "start": {"line": 3, "col": 0, "offset": 33},
+     "end": {"line": 3, "col": 4, "offset": 37}
+    }
+   }
+  ],
+  "v": 2,
+  "frontmatter": {"see": "[[Harbour#Boats]]"},
+  "frontmatterPosition": {
+   "start": {"line": 0, "col": 0, "offset": 0},
+   "end": {"line": 2, "col": 3, "offset": 32}
+  },
+  "frontmatterLinks": [
+   {"key": "see", "link": "Harbour#Boats", "original": "[[Harbour#Boats]]", "displayText": "Harbour > Boats"}
+  ]
+ },
+ "resolvedLinks": {"shared/Harbour.md": 1},
+ "unresolvedLinks": {}
+}

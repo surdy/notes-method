@@ -1,0 +1,26 @@
+{
+ "cache": {
+  "sections": [
+   {
+    "type": "callout",
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 2, "col": 6, "offset": 33}
+    },
+    "id": "oil"
+   }
+  ],
+  "blocks": {
+   "oil": {
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 2, "col": 6, "offset": 33}
+    },
+    "id": "oil"
+   }
+  },
+  "v": 2
+ },
+ "resolvedLinks": {},
+ "unresolvedLinks": {}
+}

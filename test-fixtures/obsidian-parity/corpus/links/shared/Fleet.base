@@ -1,0 +1,4 @@
+filters: file.inFolder("shared/Ring")
+views:
+  - type: table
+    name: Fleet

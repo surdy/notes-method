@@ -1,0 +1,2 @@
+- [ ] whole tower
+    - [x] top floor ==bright==

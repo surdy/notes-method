@@ -15,8 +15,13 @@ is no other metadata, and none of it is in the note, where Obsidian would see it
   but those change with every version.
 - In `handwritten`, the case starts with its kind: `minimal`, `boundary`, `malformed` or
   `unicode`. Every feature has all four.
-- `shared` is not a feature. It holds notes for others to link to, which are captured but are no
-  cases.
+- In `interactions`, the folder is where something stands and the case starts with what stands there:
+  `in-tables/tag--….md` has a tag in a table. [Below](#interactions) is which pairs there are.
+- In `links`, a folder is one question about links (`link-…`) or embeds (`embed-…`).
+- `shared` is not a feature. It holds the notes and other files that cases link to, in folders of
+  its own if need be. They are captured but are no cases.
+- Neither is a note with the name of its feature folder, `<feature>/<feature>.md`. It is there for
+  the cases beside it, because Obsidian looks in the folder of the note first.
 
 Some names promise something else than the note shows. They stay, because an id never changes:
 
@@ -37,6 +42,7 @@ cargo run -p notesmith-parity -- report --only callouts
 | `commonmark` | the examples in the [CommonMark specification 0.31.2](https://spec.commonmark.org/0.31.2/), © 2014-16 John MacFarlane ([spec.txt](https://github.com/commonmark/commonmark-spec/blob/0.31.2/spec.txt)) | [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/) |
 | `gfm` | those examples in the [GitHub Flavored Markdown specification 0.29](https://github.github.com/gfm/) that are not in `commonmark`, by GitHub, based on the one by John MacFarlane ([spec.txt](https://github.com/github/cmark-gfm/blob/0.29.0.gfm.13/test/spec.txt)) | [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/) |
 | `handwritten` | written for this project | that of this repository |
+| `interactions`, `links` | written for this project. The pictures, sounds, videos and PDFs were made with a script, from drawn shapes, a tone and test patterns, and have no metadata but the names of the encoders | that of this repository |
 
 **Changes to the specifications**: every example is a file of its own, `→` is a tab, and the
 expected HTML is left out. Obsidian's answers in `../captures/commonmark` and `../captures/gfm`
@@ -80,13 +86,66 @@ well-known example of a Mermaid diagram in `tools/obsidian-capture/test_e2e.py`.
   when these captures were made.
 - `large-inputs` stays far below what makes Obsidian give up. Every launch reads the whole vault,
   so one note that takes Obsidian seconds would slow down the capture of all the others.
-- The captures of `commonmark`, `gfm` and the held-back cases were made with the capture tool as of
-  `c271dab`, those of `handwritten`, `golden-vault`, `obsidian-sandbox` and
-  `obsidian-export-vault` as of `a5e0a61`. Both save the same, but `tool_sha256` in
-  `capture.json` differs.
+- The captures of `commonmark` and `gfm` were made with the capture tool as of `c271dab`, those of
+  `handwritten`, `golden-vault`, `obsidian-sandbox` and `obsidian-export-vault` as of `a5e0a61`, and
+  those of `interactions`, `links` and the held-back cases as of `3fd820b`. So `tool_sha256` in
+  `capture.json` differs. The first two save the same. The last can also capture more PDFs, and notes
+  that git cannot carry. With it, the score of the older held-back cases stayed the same.
 - Obsidian does not run the search of a `query` block in a capture, so its page only has the source.
-- How features work together, links between notes and embeds are not covered yet
-  ([#314](https://github.com/surdy/notes-method/issues/314)).
+- **Not in `links`**: a name that is in two folders whose paths are equally long, and two names in one
+  folder that differ only in NFC and NFD, because Obsidian has no stable answer; two names in one
+  folder that differ only in case, because macOS and Windows cannot hold them; an embedded `.canvas`
+  and a base with invalid YAML, because Obsidian fails on them.
+- A base without a filter lists the whole vault, so its page would change with every new case, and
+  could name one. The one in `links/shared` lists a folder of `shared`.
+- What a link to a heading or block finds is not in the metadata, which only has the note, and does
+  not show in the HTML of the link. It shows where the same target is embedded, so `embed-sections`
+  and `embed-blocks` ask for the same things as `link-headings`, `link-nested-headings` and
+  `link-blocks`.
+- The captures of `embed-pdf` have all of the markup of Obsidian's PDF viewer. The judge leaves out the
+  inside of the viewer and the height it writes on the embed, see section 6 of
+  [ADR 0026](../../../docs/adr/0026-obsidian-parity-gate.md).
+
+## Interactions
+
+Not every feature with every other one. `tools/obsidian-parity/pairs.py` prints a table of which
+features are shown in which contexts, and for every pair that is left out, why. Its `check`, which
+is also one of the tests, says whether there is a case here for each pair of the table, and none for
+any other.
+
+Most of the notes were made by the same script, by putting a snippet, such as a link with a shown
+text, into a template, such as the last cell of a table. Where that gives nonsense, or the
+interesting place is the seam of two blocks, the note was written by hand. The snippets and
+templates are not in the repository. A pair has one or more cases, drawn at random, and what a case
+shows is only in its name. So neither the table nor the names here have gaps that tell what is held
+back.
+
+## Links
+
+**What a link resolves to** is in the captures as `resolvedLinks` and `unresolvedLinks`: for each
+note the paths, or the texts of links that lead nowhere, and how many links there are to each. Both
+are cases, `metadata/resolvedLinks` and `metadata/unresolvedLinks`. They do not say which link leads
+where, so nearly every note in `links` has only one link.
+
+**The vault** is `links/shared`: notes and files with the same name at different depths, names that
+differ in case or accents, names with all kinds of characters, notes with many headings and block
+ids, media, and embeds that go round in circles.
+
+**Series are not complete.** Where cases come in series, such as the ways to write one name, some
+were left out on purpose when the set was made. So a gap in a series is no sign of a held-back case.
+
+**No case links to another case.** One of the two could be held back, and a link here to a note that
+is missing would tell of it. Cases link to `shared`, to `<feature>/<feature>.md`, to themselves, or
+to notes that exist nowhere, and `split` refuses anything else. `shared` is the same on both sides,
+so a held-back case finds there what it would find here. No file in `shared` is only for held-back
+cases, see the rule below. The rule does not look at single headings and block ids, so there are some
+that no case at all asks for.
+
+**NFC and NFD.** Names in decomposed letters are in `links/.made-notes.json` instead of being files,
+because git on macOS cannot carry them, and so is one with a no-break space. The capture tool makes
+the notes for Obsidian, see
+[its README](../../../tools/obsidian-capture/README.md#notes-that-git-cannot-carry). No two files in
+one folder have names that macOS or Windows take for the same.
 
 ## Adding cases
 
@@ -105,7 +164,9 @@ Notes are compared as bytes, and `.gitattributes` keeps git from changing line e
 each vault to a few hundred notes, because Obsidian reads all of it at every launch.
 
 **Many at once**, or a new set: hold back a part. Write them to a folder outside the repository, as
-`<set>/<feature>/<case>.md`, and run
+`<set>/<feature>/<case>.md`, with what they link to in `<set>/shared`. If they were made from
+something that would name them all, put that in the folder `sources`. It goes to the held-back cases
+and nowhere else. Then run
 
 ```
 tools/obsidian-parity/corpus.py split FOLDER      # moves them, and says only how many
@@ -123,13 +184,17 @@ there already stay where they are.
 
 ## Held-back cases
 
-About a fifth of the three sets, chosen before anything was captured:
+About a fifth of each set. The first three were chosen before anything was captured. The others had
+been captured before, to leave out what Obsidian rejects, but the key is older and knows nothing of
+that:
 
 | Set | Here | Held back |
 |---|---|---|
 | `commonmark` | 522 | 130 |
 | `gfm` | 31 | 10 |
 | `handwritten` | 523 | 133 |
+| `interactions` | 296 | 73 |
+| `links` | 284 | 72 |
 
 Since then, 35 cases were added to `handwritten` without a split.
 
@@ -147,9 +212,12 @@ in it is not as it was when `../held-back.sha256` was written.
 
 **The rule.** `corpus.py split` sorts the new cases of each feature in each set by the HMAC-SHA256
 of their id. If there are at least five, it holds back the first fifth, rounded, but never the last
-case of a kind. The first split, of the cases in the table, did so from two on. The key is random,
+case of a kind, the last one of a pair of features, or the last one in the set that names a certain
+shared file. So whatever is in `shared` and in the table of pairs is also asked for here, or by no
+case at all. A case that has to stay is skipped, and the next one is taken. The first split, of the
+cases in the table, held back from two cases on, and knew only kinds. The key is random,
 was made once before anything was captured, and is in the folder. So is `batches.json`, with the
-cases of each split. `corpus.py check` makes the choice again from both and compares.
+cases of each split and what each of them must not be the last of. `corpus.py check` makes the choice again from both and compares.
 
 **Recovery.** `split` and `capture` never change the folder in place. They make the next version
 beside it, as `….partial` and once it is complete as `….new`, then renew `../held-back.sha256`, then

@@ -1,0 +1,53 @@
+{
+ "cache": {
+  "tags": [
+   {
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 0, "col": 4, "offset": 4}
+    },
+    "tag": "#oil"
+   },
+   {
+    "position": {
+     "start": {"line": 0, "col": 7, "offset": 7},
+     "end": {"line": 0, "col": 11, "offset": 11}
+    },
+    "tag": "#oil"
+   },
+   {
+    "position": {
+     "start": {"line": 0, "col": 16, "offset": 16},
+     "end": {"line": 0, "col": 20, "offset": 20}
+    },
+    "tag": "#oil"
+   },
+   {
+    "position": {
+     "start": {"line": 0, "col": 25, "offset": 25},
+     "end": {"line": 0, "col": 29, "offset": 29}
+    },
+    "tag": "#oil"
+   },
+   {
+    "position": {
+     "start": {"line": 0, "col": 34, "offset": 34},
+     "end": {"line": 0, "col": 38, "offset": 38}
+    },
+    "tag": "#oil"
+   }
+  ],
+  "sections": [
+   {
+    "type": "paragraph",
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 0, "col": 39, "offset": 39}
+    }
+   }
+  ],
+  "v": 2
+ },
+ "resolvedLinks": {},
+ "unresolvedLinks": {}
+}

@@ -1,0 +1,27 @@
+{
+ "cache": {
+  "links": [
+   {
+    "position": {
+     "start": {"line": 1, "col": 14, "offset": 36},
+     "end": {"line": 1, "col": 25, "offset": 47}
+    },
+    "link": "Harbour",
+    "original": "[[Harbour]]",
+    "displayText": "Harbour"
+   }
+  ],
+  "sections": [
+   {
+    "type": "callout",
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 1, "col": 25, "offset": 47}
+    }
+   }
+  ],
+  "v": 2
+ },
+ "resolvedLinks": {"shared/Harbour.md": 1},
+ "unresolvedLinks": {}
+}

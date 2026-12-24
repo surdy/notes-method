@@ -1,0 +1,36 @@
+{
+ "cache": {
+  "links": [
+   {
+    "position": {
+     "start": {"line": 0, "col": 13, "offset": 13},
+     "end": {"line": 0, "col": 24, "offset": 24}
+    },
+    "link": "Harbour",
+    "original": "[[Harbour]]",
+    "displayText": "Harbour"
+   }
+  ],
+  "tags": [
+   {
+    "position": {
+     "start": {"line": 0, "col": 25, "offset": 25},
+     "end": {"line": 0, "col": 32, "offset": 32}
+    },
+    "tag": "#hidden"
+   }
+  ],
+  "sections": [
+   {
+    "type": "blockquote",
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 0, "col": 41, "offset": 41}
+    }
+   }
+  ],
+  "v": 2
+ },
+ "resolvedLinks": {"shared/Harbour.md": 1},
+ "unresolvedLinks": {}
+}

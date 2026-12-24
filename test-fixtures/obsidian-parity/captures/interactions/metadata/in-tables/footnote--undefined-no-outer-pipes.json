@@ -1,0 +1,25 @@
+{
+ "cache": {
+  "footnoteRefs": [
+   {
+    "position": {
+     "start": {"line": 2, "col": 16, "offset": 38},
+     "end": {"line": 2, "col": 23, "offset": 45}
+    },
+    "id": "none"
+   }
+  ],
+  "sections": [
+   {
+    "type": "table",
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 2, "col": 29, "offset": 51}
+    }
+   }
+  ],
+  "v": 2
+ },
+ "resolvedLinks": {},
+ "unresolvedLinks": {}
+}

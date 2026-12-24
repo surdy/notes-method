@@ -1,0 +1,27 @@
+{
+ "cache": {
+  "links": [
+   {
+    "position": {
+     "start": {"line": 2, "col": 4, "offset": 25},
+     "end": {"line": 2, "col": 21, "offset": 42}
+    },
+    "link": "Harbour",
+    "original": "[[Harbour\\|Tern]]",
+    "displayText": "Tern"
+   }
+  ],
+  "sections": [
+   {
+    "type": "blockquote",
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 2, "col": 23, "offset": 44}
+    }
+   }
+  ],
+  "v": 2
+ },
+ "resolvedLinks": {"shared/Harbour.md": 1},
+ "unresolvedLinks": {}
+}
