@@ -9,6 +9,7 @@ pub mod hooks;
 pub mod ingest_scheduler;
 pub mod jobs;
 pub mod logging;
+mod page_policy;
 pub mod parse_warnings;
 pub mod prompt_render;
 pub mod routes;

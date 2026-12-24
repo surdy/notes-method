@@ -36,6 +36,8 @@ use notesmith_config::DaemonConfig;
 use tower::Service;
 use tower_http::trace::TraceLayer;
 
+use crate::page_policy;
+
 /// Origins of the frontend that the desktop shell embeds and uses with remote daemons. Some
 /// webviews expose the custom protocol as a host below `localhost`.
 const EMBEDDED_APP_ORIGINS: [&str; 3] = [
@@ -286,7 +288,7 @@ impl Refusal {
                 "This daemon does not know the host name '{host}'. To reach it under that name, add the name, without a port, to allowed_hosts {WHERE}."
             ),
             Self::Origin(origin) => format!(
-                "Pages of the origin '{origin}' may not use this daemon. To allow them, add the origin to allowed_origins {WHERE}. Notesmith itself needs that only behind a proxy without HTTPS that replaces the Host header."
+                "Pages of the origin '{origin}' may not use this daemon. To allow them, add the origin to allowed_origins {WHERE}. An MCP client that sends an origin needs that too, and Notesmith itself only behind a proxy without HTTPS that replaces the Host header."
             ),
             Self::OpaqueOrigin(origin) => format!(
                 "A page with the origin '{origin}' may not use this daemon, and allowed_origins {WHERE} cannot allow it, because any site can send that."
@@ -336,11 +338,15 @@ async fn guard(State(policy): State<Arc<AccessPolicy>>, request: Request, next: 
         );
     }
     headers.append(header::VARY, HeaderValue::from_static("origin"));
-    // Browsers send no Sec-Fetch-Site to a plain HTTP address in the network, so this is what
-    // keeps other sites from framing the app there.
+    // Browsers send no Sec-Fetch-Site to a plain HTTP address in the network, so other sites can
+    // open a note there. This keeps it from running script, and the app out of their frames.
     headers
         .entry(header::CONTENT_SECURITY_POLICY)
-        .or_insert(HeaderValue::from_static("frame-ancestors 'self'"));
+        .or_insert(HeaderValue::from_static(page_policy::INERT));
+    headers.insert(
+        header::X_CONTENT_TYPE_OPTIONS,
+        HeaderValue::from_static("nosniff"),
+    );
     response
 }
 
