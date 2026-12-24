@@ -52,7 +52,8 @@ totals.
 2. **Obsidian's own syntax is built from the captures**: wikilinks, embeds, callouts, comments,
    highlights, tags, block ids, math, footnotes and properties.
 3. **Obsidian's captured output decides every disagreement**, also with remark-parse 8. Where no
-   capture speaks, a note is captured first. The port's behaviour is only the first guess.
+   capture speaks, the port follows remark-parse 8 until somebody else has captured a note. Parser
+   authors do not add cases to the corpus.
 4. **The rule about Obsidian's code is unchanged.** Its bundled source is not read, unpacked or
    decompiled, not even to check where a rule comes from.
 5. **The crate is `notesmith-ofm`**, the working name of the epic. It says which dialect it reads.
@@ -102,16 +103,18 @@ tests, without recording its source and licence in `THIRD-PARTY.md` in the same 
 the licence fits an MIT project. comrak is under BSD-2-Clause. Texts from the CommonMark
 specification are CC BY-SA 4.0 and stay in the corpus, not in the crate.
 
-**Which cases may be seen.** Whoever works on the parser, person or agent, works only from the corpus and
-the captures that are committed in this repository. They do not open, list or search held-back cases,
-or new cases that are not committed yet, because some of those may be held back. They do not run the
-command that scores held-back cases, and do not try to find out what is missing from the corpus. Whoever
-has seen such a case says so, and it no longer counts as held back.
+**Which cases may be seen.** Whoever works on the parser, person or agent, works only from the
+corpus and the captures that are committed in this repository. They do not open, list or search
+held-back cases, or new cases that are not committed yet, because some of those may be held back.
+They do not run the command that scores held-back cases, and do not try to find out what is missing
+from the corpus. Whoever has seen such a case says so, and it no longer counts as held back.
 
 **From the first commit on**, checked by tests or lints rather than promised:
 
 - **Time grows linearly** with the note, for every construct. Tests count the steps of the parser on
   repeated, open and nested patterns, since counts are the same on a busy machine and times are not.
+- **Memory is bounded** by the size of the note, and the size of a note by a stated maximum, above
+  which it is shown as text and not parsed. Tests count the bytes that are allocated.
 - **Nesting is bounded**, for blocks and inlines. Nothing recurses on the depth of a note, so none
   can overflow the stack, which would end the daemon.
 - **No `unsafe` code**: `#![forbid(unsafe_code)]`.
