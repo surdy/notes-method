@@ -1337,6 +1337,7 @@ fn tables() {
     }
     // gfm/tables/d9f084a5a0, which stands alone. That one of the two is not enough is a guess.
     assert_eq!(short("| a |\n:-: |\nb |"), "| a |/:-: |/b |");
+    assert_eq!(short("  | a |\n :-: |\nb |"), "  | a |/ :-: |/b |");
     assert_eq!(short("a |\n:-: |\nb |"), "⟨a⟩⟨:-:⟩⟨b⟩");
     assert_eq!(short("| a |\n-: |\nb |"), "⟨a⟩⟨-:⟩⟨b⟩");
 }

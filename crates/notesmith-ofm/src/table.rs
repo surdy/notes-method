@@ -67,7 +67,6 @@ pub(crate) fn table(
 fn columns(line: &str, steps: &mut Steps, mut add: impl FnMut(Range<usize>, Alignment)) -> bool {
     // The marks of a column so far, and what they say.
     let mut column: Option<(Range<usize>, Alignment)> = None;
-    let mut has_dash = false;
     let mut is_first = true;
     let mut count = 0;
     for (at, character) in line.char_indices() {
@@ -86,17 +85,14 @@ fn columns(line: &str, steps: &mut Steps, mut add: impl FnMut(Range<usize>, Alig
                     }
                     None => {}
                 }
-                has_dash = false;
                 is_first = false;
                 continue;
             }
-            '-' => {
-                has_dash = true;
-                before.unwrap_or(Alignment::None)
-            }
+            '-' => before.unwrap_or(Alignment::None),
             ':' => match before {
                 Some(Alignment::Left) => Alignment::Center,
-                Some(Alignment::None) if has_dash => Alignment::Right,
+                // Only a `-` gives this one.
+                Some(Alignment::None) => Alignment::Right,
                 _ => Alignment::Left,
             },
             character if is_white_space(character) => continue,
