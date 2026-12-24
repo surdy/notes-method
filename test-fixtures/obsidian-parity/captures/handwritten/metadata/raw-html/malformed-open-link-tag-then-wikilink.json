@@ -1,0 +1,27 @@
+{
+ "cache": {
+  "links": [
+   {
+    "position": {
+     "start": {"line": 0, "col": 15, "offset": 15},
+     "end": {"line": 0, "col": 20, "offset": 20}
+    },
+    "link": "b",
+    "original": "[[b]]",
+    "displayText": "b"
+   }
+  ],
+  "sections": [
+   {
+    "type": "paragraph",
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 0, "col": 22, "offset": 22}
+    }
+   }
+  ],
+  "v": 2
+ },
+ "resolvedLinks": {},
+ "unresolvedLinks": {"b": 1}
+}
