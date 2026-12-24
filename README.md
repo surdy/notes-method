@@ -169,4 +169,6 @@ See [plans/notesmith-plan.md](plans/notesmith-plan.md) for the full architectura
 
 ## License
 
-MIT
+MIT, see [LICENSE](LICENSE). Parts by others keep their own terms, see the notices of
+[the app](ui/app/static/THIRD-PARTY.txt) and [the parser](crates/notesmith-ofm/THIRD-PARTY.md), and
+the sources of [the test notes and captures](test-fixtures/obsidian-parity/corpus/README.md#sets-sources-and-licences).
