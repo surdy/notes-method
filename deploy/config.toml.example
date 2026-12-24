@@ -6,6 +6,11 @@
 # Bind inside the container — Docker maps this to the Tailscale IP on the host
 bind = "0.0.0.0:27183"
 auto_start = false   # daemon is managed by the container, not self-started by CLI
+# The daemon answers under any IP address. To reach it under a host name, list the name,
+# without a port:
+# allowed_hosts = ["server", "server.tailnet-name.ts.net"]
+# Behind a proxy that replaces the Host header, list the address in the browser instead:
+# allowed_origins = ["https://notes.example.com"]
 
 # Register each vault.  The path must match the container-side mount point
 # from the volumes section of docker-compose.yml / the quadlet unit.

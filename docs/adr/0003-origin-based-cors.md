@@ -1,6 +1,6 @@
 # ADR-0003: Origin-Based CORS for Write Protection
 
-**Status**: Accepted  
+**Status**: Superseded by [ADR 0028](0028-one-access-check-for-the-daemon.md)  
 **Date**: 2026-05 (issue #43)
 
 ## Context

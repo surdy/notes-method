@@ -11,7 +11,7 @@ notesmith [--vault <name|path>] [--url <daemon-url>] [--format text|json] <comma
 | Flag | Description | Default |
 |------|-------------|---------|
 | `--vault <name\|path>` | Override vault detection (name from config or path) | auto-detect |
-| `--url <daemon-url>` | Target a daemon base URL (e.g. `https://host:8443`) instead of the local daemon. Also settable via the `NOTESMITH_URL` env var (the flag wins). A remote daemon is used as-is and never auto-started; terminate TLS with a reverse proxy. Reverse-proxy subpaths are supported (`https://host/notesmith`). | local daemon |
+| `--url <daemon-url>` | Target a daemon base URL (e.g. `https://host:8443`) instead of the local daemon. Also settable via the `NOTESMITH_URL` env var (the flag wins). A remote daemon is used as-is and never auto-started; terminate TLS with a reverse proxy. The daemon must know the host name ([`allowed_hosts`](vault-configuration.md#who-may-use-the-daemon)), unless the proxy replaces it. Reverse-proxy subpaths are supported (`https://host/notesmith`). | local daemon |
 | `--format text\|json` | Output format | `text` (JSON when piped) |
 
 `--url` / `NOTESMITH_URL` applies to all daemon-backed commands (query, note, search, reindex, task, capture, template, route, daily, periodic, url-open, ai, and `mcp start`). The `daemon` lifecycle subcommands always manage the **local** daemon and ignore the override.
@@ -60,6 +60,8 @@ notesmith daemon start [--bind 127.0.0.1:27183]
 | Flag | Description | Default |
 |------|-------------|---------|
 | `--bind <addr>` | Bind address for the HTTP server | `127.0.0.1:27183` |
+
+The daemon answers web pages only when they are Notesmith's own app, and only under a host name it knows. To use another host name than `localhost` or an IP address, or to allow another page or browser extension, set `allowed_hosts` or `allowed_origins`: see [Who may use the daemon](vault-configuration.md#who-may-use-the-daemon).
 
 The daemon indexes all registered vaults on startup and watches for file changes.
 It also writes daily-rotated daemon logs to the platform log directory (`~/Library/Logs/Notesmith/` on macOS, `$XDG_STATE_HOME/notesmith/` or `~/.local/state/notesmith/` on Linux) and retains the last 7 days.

@@ -119,7 +119,7 @@ This file defines the domain vocabulary used throughout the Notesmith codebase. 
 
 ## Security & Conflict Detection
 
-- **WriteGuard** — An Axum extractor that checks the `Origin` header on write requests. Allows localhost, `tauri://localhost`, `notesmith-app://localhost`, and `http(s)://notesmith-app.localhost` origins; rejects foreign origins.
+- **Access check** — One layer around the whole daemon router (`notesmith-http::access`) that decides which requests are answered, reads and writes alike, from `Host`, `Origin` and `Sec-Fetch-Site`. Web pages: only the app served by the daemon, the app embedded in the desktop shell, and `daemon.allowed_origins`. Host names: `localhost`, IP addresses, a name in `daemon.bind`, and `daemon.allowed_hosts`. Everything else gets `403`. See ADR 0028.
 - **ETag** — A BLAKE3 hash of config file content used for optimistic concurrency. GET returns it; PUT requires `If-Match`.
 - **Capabilities** — A server-driven feature flags endpoint (`GET /api/capabilities`) that tells the frontend what the deployment supports (desktop vs hosted, config editing, local path opening). It also carries an `embeddings` block (`compiled_in`/`model`/`dim`) advertising whether the daemon was built embed-capable, which the Settings → Semantic Search section reads to adapt (ADR 0018 §9.3); whether embeddings are actually *on* is per-vault (`embed.enabled` in the vault config), not part of this endpoint.
 
