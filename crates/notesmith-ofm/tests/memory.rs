@@ -10,12 +10,13 @@ use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 
 const SIZE: usize = 1 << 18;
-/// Bytes for each byte of the note: three nodes of 24 for each four, and little else.
-const KEPT: f64 = 19.0;
-/// The same. A piece of a line with 12 more.
-const PEAK: f64 = 26.0;
-/// Whatever the note is, by the budgets of lines, of nodes and of markers.
-const MOST: usize = 180 << 20;
+/// Bytes for each byte of the note: one node of 24 for each, as in `>>>>`, or two for each two, as in
+/// `- - - -`.
+const KEPT: f64 = 24.5;
+/// The same. A line takes 12 more, and an item 16, in a list that grows by a copy.
+const PEAK: f64 = 26.5;
+/// Whatever the note is, by the budgets of lines, of nodes and of markers. Each line can be an item.
+const MOST: usize = 210 << 20;
 
 /// Counts what is in use, and the most that was. The parser itself has no `unsafe` code, but there
 /// is no other way to count.
@@ -109,7 +110,9 @@ fn memory_is_bounded() {
     go.send(()).unwrap();
     other.join().unwrap();
 
-    let mut patterns = common::all(SIZE);
+    let deep = common::deep(SIZE);
+    let mut patterns = [common::all(SIZE), deep.clone()].concat();
+    let deep: Vec<_> = deep.iter().map(|(name, _)| *name).collect();
     patterns.push(("20 MiB in one line", "iVBORw0KGgo".repeat((20 << 20) / 11)));
     // Its second part of nodes is not half full, and must be cut to size.
     patterns.push(("a small note", "\\*".repeat(6_000)));
@@ -118,7 +121,8 @@ fn memory_is_bounded() {
         let per_byte = |bytes: usize| bytes as f64 / text.len() as f64;
         let (kept, peak) = (per_byte(kept), per_byte(peak));
         println!("{name:<30} keeps {kept:5.2} and takes {peak:5.2} for each byte");
-        assert_eq!(result, Ok(()));
+        let is_refused = result == Err(Refusal::TooMuchWork) && deep.contains(name);
+        assert!(result.is_ok() || is_refused, "{name}");
         assert!(kept <= KEPT, "{name} keeps {kept}");
         // A small note takes a whole part of nodes for a moment.
         assert!(text.len() < SIZE / 2 || peak <= PEAK, "{name} takes {peak}");
@@ -127,6 +131,7 @@ fn memory_is_bounded() {
         ("a\n".repeat(4_300_000), Refusal::TooManyLines),
         ("\\*".repeat(4_300_000), Refusal::TooManyNodes),
         ("`\\a``\\".repeat(2_200_000), Refusal::TooManyMarkers),
+        ("-\n".repeat(1 << 22), Refusal::TooManyNodes),
     ] {
         let (result, kept, peak) = measure(&text);
         println!("{refusal:?} takes {} MiB", peak >> 20);
@@ -171,7 +176,7 @@ fn without_memory() {
             "{name}: {refused} for {needed}"
         );
     }
-    let mut patterns = common::all(1 << 14);
+    let mut patterns = [common::all(1 << 14), common::deep(1 << 13)].concat();
     patterns.push(("a long language", format!("```{}", "aB".repeat(1 << 16))));
     patterns.push(("a long name", format!("```{}", "é\\*".repeat(1 << 16))));
     let long = "e\u{301}#\u{a0}".repeat(1 << 14);
@@ -183,6 +188,9 @@ fn without_memory() {
     ] {
         patterns.push((name, format!("[[a{}]]", mark.repeat(1 << 17))));
     }
+    // The lists of files grow with each that is new.
+    let different = (0..1 << 12).map(|it| format!("[[{it:x}]]")).collect();
+    patterns.push(("wikilinks to many files", different));
     for (name, text) in &patterns {
         try_all(name, || parse(text));
         let note = parse(text).unwrap();
