@@ -356,8 +356,74 @@ on all short texts of the characters that matter, as the proof of concept has it
 - **Blocks in blocks** (#317, #319). The line ending between two blocks, and what the writer forgets
   at the start of a block (`trim`, `is_after_line`), now hang on the parent being the document.
   Quotes, lists and callouts need the same for any parent.
-- **HTML in notes** (#322) is made safe node by node as it is written, not in the whole page
-  afterwards. Otherwise a note could forge elements that the writer makes itself.
+- **HTML in notes** (#322) has a section of its own, below.
+
+## HTML in notes
+
+A mistake here lets a note run a program. So this says first what Obsidian does, by its captures, then what
+is proposed. **Finding** HTML and making it **safe** are two changes: #317 finds it, and until #322 the page
+has it as escaped text, as it has now. No step in between has a page with HTML that was not made safe.
+
+### What Obsidian does
+
+The browser reads the whole page at once, and it is cleaned then. All from `raw-html/` and
+`commonmark/html-blocks/`:
+
+| In the note | On the page | Capture |
+|---|---|---|
+| ordinary elements, also `details`, `audio`, `video`, `textarea`, `title` | stay, in lower case | `boundary-details`, `boundary-video`, `4768a7e1e1` |
+| `class`, `id`, `data-…`, `title`, and all of `style`, also `position: fixed` | stay | `boundary-attributes`, `boundary-style` |
+| `script` and `style`, with their content | go | `boundary-script`, `boundary-style-element` |
+| elements that HTML does not have, such as `my-tag` | go, their content stays | `boundary-custom-element` |
+| `onclick` | goes | `boundary-event-handler` |
+| `href` with `javascript:` or `data:` | goes, the link stays | `boundary-javascript-link`, `boundary-data-url-link` |
+| `src` of an image with `data:` | stays | `boundary-img-attributes` |
+| each `a` | gets `target="_blank" rel="noopener nofollow"` | `boundary-javascript-link` |
+| each image | gets `referrerpolicy="no-referrer"` | `boundary-img-attributes` |
+| **`iframe`** | **stays, with scripts**: `sandbox="allow-forms allow-presentation allow-scripts allow-modals"` | `boundary-iframe` |
+| comments, `<?…?>`, `<![CDATA[…]]>` as blocks | go | `boundary-block-comment`, `95d6f4c490` |
+| an element that is not closed | takes in all blocks after it | `malformed-unclosed-block`, `malformed-unclosed-inline` |
+| `</div>` that closes nothing | goes | `malformed-closing-only` |
+
+No note has `form`, `input`, `button`, `svg`, `math`, `object`, `embed`, `base`, `meta`, `link`, `template`
+or `noscript`, nor `srcdoc`, `srcset`, `target`, `file:` or a URL in a `style`. What Obsidian does with
+them is not known.
+
+### What is proposed
+
+**The library makes it safe, and the viewer does not have to trust it.** The library, because the same page
+goes to the viewer, to embeds and to copy-as-HTML, and because only the writer knows which elements are its
+own. The viewer has a second line of defence in #325: a Content-Security-Policy without scripts in the page,
+which the app does not have today (`csp` is `null`).
+
+- **A list of what is allowed**, for elements, for attributes and for the schemes of addresses. What is not
+  in it goes, and its text stays, but for `script`, `style` and others whose content is no text. What no
+  capture shows is not in the list until one does.
+- **Each tag is written anew** from its name and its attributes, never copied from the note. In values `<`,
+  `>`, `&` and `"` are escaped, so that no value can end an element whose content the browser reads as text,
+  such as `title` and `textarea`. Character references are decoded before a scheme is looked at.
+- **`svg`, `math`, `template`, `noscript`, `xmp` and `plaintext` stay out**, whatever a capture says:
+  browsers read them in other ways, and most known ways around such lists go through them.
+- A tag that is not closed is written as such. The browser closes it at the end of the page, so nothing of
+  the viewer around it can be closed by a note.
+
+### What is not decided
+
+Obsidian lets through more than is good for Notesmith. These are for the maintainer. Each is a difference
+from a capture, and so a class of waivers (#322).
+
+1. **`iframe`.** Its scripts run without an origin, but they can ask any address. The daemon answers reads
+   to every origin (`CorsLayer::permissive`, ADR 0003), so by what the code says, a page in a frame could
+   read the vault and send it away. Proposed: no frames, but a link to the address. Later, for hosts that
+   the user allows.
+2. **`style`.** `position: fixed` can lay something over the app that looks like a part of it. Proposed: a
+   list of properties for text, colour, size and space, without `position` and without `url()`.
+3. **Names that the app acts on.** With `class="internal-link" data-href="…"`, or a checkbox like that of a
+   task, a note can make what the viewer takes for its own. Proposed: the writer keeps `class`, `id` and
+   `data-…`, but not those names that it writes itself; and the viewer asks for a task by its place in the
+   file, which the daemon checks (#325).
+4. **Remote images, sound and video** load as soon as the note is open, which tells a server so. Markdown
+   images do the same. Proposed: as Obsidian, for both. A setting could come later, for both at once.
 
 ## Obsidian's own syntax
 
