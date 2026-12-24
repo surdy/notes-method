@@ -9,8 +9,10 @@ All API endpoints are unauthenticated — the daemon is designed for local use.
 Every request, whatever its path and method, is checked before it is handled ([ADR 0028](adr/0028-one-access-check-for-the-daemon.md)). The daemon answers `403` when
 
 - `Host` is not `localhost`, an IP address, the host of `daemon.bind`, or listed in `daemon.allowed_hosts` (`"error": "host_not_allowed"`);
-- `Origin` is neither the address of the daemon itself, nor the embedded app (`notesmith-app://localhost`, `http://notesmith-app.localhost`, `https://notesmith-app.localhost`), nor listed in `daemon.allowed_origins` (`"error": "origin_not_allowed"`);
+- `Origin` is neither the address of the daemon itself (`Host`, or whatever the browser confirms with `Sec-Fetch-Site: same-origin`), nor the embedded app (`notesmith-app://localhost`, `http://notesmith-app.localhost`, `https://notesmith-app.localhost`), nor listed in `daemon.allowed_origins` (`"error": "origin_not_allowed"`);
 - there is no `Origin`, but `Sec-Fetch-Site` says that another site started the request. Only links to `/app/` are answered.
+
+Without `Sec-Fetch-Site`, `GET` requests below `/app/` are answered for every `Origin`. They are the static files of the app.
 
 ```json
 { "error": "host_not_allowed", "message": "This daemon does not know the host name 'server:27183'. …" }
@@ -1490,14 +1492,18 @@ curl -X POST http://127.0.0.1:27183/api/v/work/daily/2025-06-15
 
 ### `GET /api/v/{vault}/periodic/{kind}/current`
 
-Get the current periodic note for `daily`, `weekly`, `monthly`, `quarterly`, or `yearly`, creating it if missing.
+Get the current periodic note for `daily`, `weekly`, `monthly`, `quarterly`, or `yearly`. A missing note is a `404` (`"error": "periodic_note_not_found"`).
+
+### `POST /api/v/{vault}/periodic/{kind}/current`
+
+The same, but creates the note if it is missing. No request body.
 
 **Query parameters:**
 - `offset` — optional integer offset from the current period (`-1`, `0`, `1`, ...)
 
 **Example:**
 ```bash
-curl "http://127.0.0.1:27183/api/v/work/periodic/weekly/current?offset=-1"
+curl -X POST "http://127.0.0.1:27183/api/v/work/periodic/weekly/current?offset=-1"
 ```
 
 **Response:** `200 OK`
@@ -2438,4 +2444,4 @@ location /mcp/ {
 }
 ```
 
-nginx sends the address in `proxy_pass` as `Host`. Then the browser app needs `allowed_origins = ["https://notes.example.com"]` in the daemon's `[daemon]` section. With `proxy_set_header Host $host;`, and with proxies that pass `Host` on, `allowed_hosts = ["notes.example.com"]` is needed instead, for the CLI and MCP clients too.
+nginx sends the address in `proxy_pass` as `Host`, which the daemon accepts. Give the server block the host names it is for, and refuse others, because the daemon cannot see them. With `proxy_set_header Host $host;`, and with proxies that pass `Host` on, set `allowed_hosts = ["notes.example.com"]` in the daemon's `[daemon]` section. Without HTTPS see [Who may use the daemon](vault-configuration.md#who-may-use-the-daemon).

@@ -64,9 +64,13 @@ You need to add something when you
 | Situation | Setting |
 |---|---|
 | reach the daemon under a host name, for example `http://server:27183`, a Tailscale MagicDNS name, or a proxy that passes `Host` on | `allowed_hosts = ["server"]` |
-| use the app in a browser through a proxy that sends its own address as `Host` (the default of nginx) | `allowed_origins = ["https://notes.example.com"]` |
+| use the app in a browser through a proxy **without HTTPS** that sends its own address as `Host` (the default of nginx) or drops the port | `allowed_origins = ["http://notes.example.com"]` |
 | use the [web clipper extension](../ui/extension/README.md) | `allowed_origins = ["chrome-extension://<id>"]` |
 | run the frontend with `vite dev` against a daemon | `allowed_origins = ["http://localhost:5173"]` |
+
+Behind an HTTPS proxy that replaces `Host`, nothing is needed: the browser confirms that the
+app and the daemon belong together. Such a proxy should answer only its own host names, since
+the daemon cannot see them.
 
 An origin in `allowed_origins` can do everything the app can: read, change and delete
 notes, and run jobs. An entry that cannot match is ignored, with an error in the log. See
