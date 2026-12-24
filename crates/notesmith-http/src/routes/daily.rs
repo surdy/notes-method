@@ -11,7 +11,9 @@ use serde_json::{Value, json};
 use crate::events::{self, EventType, VaultEvent};
 use crate::server::SharedAppState;
 
-use super::helpers::{internal_error, note_error, render_prompt_error, renderer, vault};
+use super::helpers::{
+    internal_error, note_error, note_or_internal_error, render_prompt_error, renderer, vault,
+};
 
 #[derive(Debug, Deserialize)]
 pub struct AgentCreateRequest {
@@ -73,7 +75,7 @@ pub async fn create_daily_note(
         &renderer.templates,
         &renderer.engine,
     )
-    .map_err(internal_error)?;
+    .map_err(note_or_internal_error)?;
 
     if let Some(path) = result.created_path.as_deref() {
         let state = state.read().await;

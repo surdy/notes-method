@@ -259,9 +259,11 @@ commit_message = "vault sync" # Custom commit message (optional)
 enabled = false               # Enable semantic (vector) search for this vault (default: false)
 
 [hooks]
-on_note_create = "scripts/on-create.sh"   # Script to run when a note is created (optional)
-on_daily_create = "scripts/on-daily.sh"   # Script to run when a daily note is created (optional)
+on_note_create = ".notesmith/scripts/on-create.sh"   # Script to run when a note is created (optional)
+on_daily_create = ".notesmith/scripts/on-daily.sh"   # Script to run when a daily note is created (optional)
 ```
+
+All folders for notes, documents and images (`capture`, `daily`, `periodic`, `clip`, `ingest`, `transcribe`) are relative to the vault and must be inside it, but not in `.notesmith`, `.obsidian` or `.git`. A folder outside, such as `../Other` or `/home/me/Other`, no longer works: nothing is saved there. To keep notes elsewhere, put a symbolic link to that folder into the vault.
 
 Top-level fields:
 - `schema_version` — vault config schema version. Existing files without this field default to `1`, and daemon/runtime loads reject newer unknown versions.
@@ -524,7 +526,7 @@ Template metadata fields:
 
 Suggestions come from the field's `values` or `suggest_from` query (see [Field Registry](#field-registry)). If neither yields anything — a fresh vault, or an unregistered field — the prompt degrades to a text input rather than blocking.
 - `context_queries` — map of template variable names to read-only SQL queries; each result becomes an array of row objects. A query that fails or takes longer than 10 seconds gives an empty array and a warning in the daemon's log; at most 10,000 rows are used
-- `pre_render_hook` — optional script path, relative to the vault root; it receives the current context as JSON on stdin and returns extra context JSON on stdout
+- `pre_render_hook` — optional script path, relative to the vault root; it receives the current context as JSON on stdin and returns extra context JSON on stdout. It must lie in `.notesmith/scripts/` and cannot be a note, an image or a settings file, because other programs may write templates and those files. A template that names another file is refused
 
 The hook is invoked as `sh <script>` with the vault root as its working
 directory, so the configured file must be shell — a script in another language
@@ -539,6 +541,8 @@ without it.
 ---
 ## Hooks
 Hook scripts run as subprocesses when certain events occur. Configure them in `vault.toml` under `[hooks]`.
+
+Whoever edits `vault.toml` may name any script. The settings of the app and `PUT /api/v/{vault}/config` take only scripts in `.notesmith/scripts/` or `.notesmith/connectors/` for hooks and job commands, and keep the ones that `vault.toml` already has.
 
 Scripts receive a JSON payload on stdin:
 

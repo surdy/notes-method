@@ -42,6 +42,9 @@ pub enum IngestError {
     /// The vault could not be scanned for existing sidecar notes.
     #[error("failed to scan vault: {0}")]
     Scan(String),
+    /// A configured folder is not one inside the vault.
+    #[error(transparent)]
+    Folder(notesmith_core::NotesmithError),
     /// A generated sidecar note could not be written.
     #[error("failed to write note {path}: {reason}")]
     Write { path: String, reason: String },
@@ -169,6 +172,11 @@ impl IngestWorker {
     /// Run one incremental ingest pass. Never panics on bad input; per-item
     /// failures are recorded in the report rather than aborting the batch.
     pub fn run(&self) -> Result<IngestReport, IngestError> {
+        for folder in [&self.raw_dir, &self.notes_dir] {
+            VaultPath::new(folder.as_str())
+                .resolve(&self.vault_root)
+                .map_err(IngestError::Folder)?;
+        }
         let engine = NativeVaultEngine;
         let sidecars = self.scan_sidecars(&engine)?;
         let by_source_path: HashMap<&str, &Sidecar> = sidecars
@@ -717,6 +725,28 @@ fn normalize_dir(dir: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn folders_outside_the_vault_are_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("vault");
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::create_dir_all(dir.path().join("other")).unwrap();
+        std::fs::write(dir.path().join("other/a.txt"), "x").unwrap();
+        for (raw, notes) in [
+            ("../other", "notes"),
+            ("raw", "../other"),
+            (".notesmith/scripts", "notes"),
+            ("raw", ".notesmith/scripts"),
+        ] {
+            let result = IngestWorker::new(&root, raw, notes).run();
+            assert!(matches!(result, Err(IngestError::Folder(_))));
+        }
+        assert_eq!(
+            std::fs::read_dir(dir.path().join("other")).unwrap().count(),
+            1
+        );
+    }
 
     #[test]
     fn note_path_mirrors_raw_path_under_notes_dir() {

@@ -188,7 +188,8 @@ impl Kit {
                     source,
                 })?;
             }
-            let rendered = contents.replace(VAULT_NAME_PLACEHOLDER, &options.vault_name);
+            let rendered =
+                contents.replace(VAULT_NAME_PLACEHOLDER, &toml_text(&options.vault_name));
             std::fs::write(&path, rendered).map_err(|source| KitError::Write {
                 path: path.clone(),
                 source,
@@ -197,6 +198,20 @@ impl Kit {
 
         Ok(report)
     }
+}
+
+/// The vault name as it stands between the quotes of a TOML string. A request can choose the
+/// name, and it must not add settings, such as hooks, to `vault.toml`.
+fn toml_text(name: &str) -> String {
+    let mut text = String::new();
+    for c in name.chars() {
+        match c {
+            '"' | '\\' => text.extend(['\\', c]),
+            c if c.is_control() => text.push_str(&format!("\\u{:04X}", u32::from(c))),
+            c => text.push(c),
+        }
+    }
+    text
 }
 
 #[cfg(test)]
@@ -239,6 +254,24 @@ mod tests {
             .unwrap_err();
 
         assert!(matches!(error, KitError::NotADirectory { .. }));
+    }
+
+    #[test]
+    fn a_vault_name_stays_a_name() {
+        for name in [
+            "work",
+            "a\"\n[hooks]\nx = \"y",
+            "C:\\it's {{ x }}",
+            "\u{7f}\t é",
+        ] {
+            let root = tempfile::tempdir().unwrap();
+            Kit::builtin("work-notes")
+                .unwrap()
+                .apply(root.path(), &ApplyOptions::for_vault(name))
+                .unwrap();
+            let config = notesmith_config::VaultConfig::load_from_vault(root.path()).unwrap();
+            assert_eq!(config.name, name);
+        }
     }
 
     #[test]

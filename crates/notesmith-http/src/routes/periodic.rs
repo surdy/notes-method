@@ -14,7 +14,7 @@ use serde_json::{Value, json};
 use crate::events::{self, EventType, VaultEvent};
 use crate::server::{SharedAppState, VaultState};
 
-use super::helpers::{internal_error, note_error, renderer, vault};
+use super::helpers::{internal_error, note_error, note_or_internal_error, renderer, vault};
 
 #[derive(Debug, Default, Deserialize)]
 pub struct CurrentPeriodicQuery {
@@ -47,7 +47,10 @@ pub async fn get_current_periodic_note(
     .map_err(internal_error)?;
     let state = state.read().await;
     let vault = vault(&state, &vault_name)?;
-    if !vault.root.join(&note.path).is_file() {
+    let absolute = VaultPath::new(&note.path)
+        .resolve(&vault.root)
+        .map_err(note_error)?;
+    if !absolute.is_file() {
         return Err((
             StatusCode::NOT_FOUND,
             Json(json!({
@@ -76,7 +79,7 @@ pub async fn ensure_current_periodic_note(
         &renderer.templates,
         &renderer.engine,
     )
-    .map_err(internal_error)?;
+    .map_err(note_or_internal_error)?;
     let state = state.read().await;
     let vault = vault(&state, &vault_name)?;
 

@@ -169,6 +169,19 @@ pub enum RoutingError {
     Io(#[from] std::io::Error),
     #[error("vault error: {0}")]
     VaultError(String),
+    /// The note is not there, or its path was refused.
+    #[error(transparent)]
+    Note(notesmith_core::NotesmithError),
+}
+
+impl From<notesmith_core::NotesmithError> for RoutingError {
+    fn from(error: notesmith_core::NotesmithError) -> Self {
+        match error {
+            notesmith_core::NotesmithError::NoteNotFound { .. }
+            | notesmith_core::NotesmithError::InvalidPath { .. } => Self::Note(error),
+            other => Self::VaultError(other.to_string()),
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -250,32 +263,24 @@ impl RoutingEngine {
         stamp_archived: bool,
     ) -> Result<RouteResult, RoutingError> {
         let vault_path = notesmith_core::VaultPath::new(note_path.to_string());
-        let content = engine
-            .read(vault_root, &vault_path)
-            .map_err(|e| RoutingError::VaultError(e.to_string()))?;
+        let content = engine.read(vault_root, &vault_path)?;
 
         let plan = self.plan_route(note_path, &content, stamp_archived)?;
         let destination =
             resolve_destination(vault_root, note_path, &plan.destination, &plan.on_exists)?;
 
-        engine
-            .write(vault_root, &vault_path, None, &plan.updated_content)
-            .map_err(|e| RoutingError::VaultError(e.to_string()))?;
+        engine.write(vault_root, &vault_path, None, &plan.updated_content)?;
 
         if destination != note_path {
             if matches!(plan.on_exists, OnExists::Overwrite)
-                && vault_root.join(&destination).exists()
+                && file_exists(vault_root, &destination)?
             {
                 let destination_path = notesmith_core::VaultPath::new(destination.clone());
-                engine
-                    .delete(vault_root, &destination_path)
-                    .map_err(|e| RoutingError::VaultError(e.to_string()))?;
+                engine.delete(vault_root, &destination_path)?;
             }
 
             let destination_path = notesmith_core::VaultPath::new(destination.clone());
-            engine
-                .move_path(vault_root, &vault_path, &destination_path)
-                .map_err(|e| RoutingError::VaultError(e.to_string()))?;
+            engine.move_path(vault_root, &vault_path, &destination_path)?;
         }
 
         let route_log = RouteLogEntry {
@@ -659,13 +664,21 @@ fn build_route_log(
     }
 }
 
+/// Whether a file is in the way of a move to `path`. Fails when a note must not go there, so
+/// that a refused move leaves the note as it was.
+fn file_exists(vault_root: &Path, path: &str) -> Result<bool, RoutingError> {
+    Ok(notesmith_core::VaultPath::new(path)
+        .resolve_for_writing(vault_root)?
+        .exists())
+}
+
 fn resolve_destination(
     vault_root: &Path,
     source_path: &str,
     destination: &str,
     on_exists: &OnExists,
 ) -> Result<String, RoutingError> {
-    if destination == source_path || !vault_root.join(destination).exists() {
+    if destination == source_path || !file_exists(vault_root, destination)? {
         return Ok(destination.to_string());
     }
 
@@ -702,7 +715,7 @@ fn next_available_destination(
             parent.join(&candidate_name)
         };
         let candidate_string = candidate.to_string_lossy().replace('\\', "/");
-        if !vault_root.join(&candidate_string).exists() {
+        if !file_exists(vault_root, &candidate_string)? {
             return Ok(candidate_string);
         }
     }

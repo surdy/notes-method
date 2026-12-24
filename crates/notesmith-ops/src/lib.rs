@@ -1358,6 +1358,10 @@ impl LocalOps {
         }))
     }
 
+    fn fact_exists(&self, path: &str) -> Result<bool> {
+        Ok(VaultPath::new(path).resolve(&self.vault_root)?.exists())
+    }
+
     fn target_fact_path(&self, title: &str, current_path: Option<&str>) -> Result<String> {
         let slug = sanitize_fact_slug(title);
         if slug.is_empty() {
@@ -1369,7 +1373,7 @@ impl LocalOps {
             .filter(|path| !path.is_empty())
             .unwrap_or("facts");
         let base = format!("{parent}/{slug}.md");
-        if current_path == Some(base.as_str()) || !self.vault_root.join(&base).exists() {
+        if current_path == Some(base.as_str()) || !self.fact_exists(&base)? {
             return Ok(base);
         }
 
@@ -1380,9 +1384,7 @@ impl LocalOps {
             .unwrap_or(&slug);
         for index in 1usize.. {
             let candidate = format!("{parent}/{stem} ({index}).md");
-            if current_path == Some(candidate.as_str())
-                || !self.vault_root.join(&candidate).exists()
-            {
+            if current_path == Some(candidate.as_str()) || !self.fact_exists(&candidate)? {
                 return Ok(candidate);
             }
         }
@@ -2290,7 +2292,11 @@ impl Ops for LocalOps {
         frontmatter: Option<&Map<String, Value>>,
     ) -> Result<Value> {
         let folder = folder.unwrap_or("Inbox");
-        let note_path = VaultPath::new(format!("{folder}/{title}.md"));
+        let note_path = if folder.is_empty() {
+            VaultPath::new(format!("{title}.md"))
+        } else {
+            VaultPath::new(format!("{folder}/{title}.md"))
+        };
         self.ensure_note_missing(&note_path)?;
 
         let initial_content = build_note_document(frontmatter, content)?;
@@ -3926,6 +3932,53 @@ mod tests {
         let note_path = VaultPath::new(path.to_string());
         let content = apply_save_pipeline(content);
         engine.write(root, &note_path, None, &content).unwrap();
+    }
+
+    #[test]
+    fn operations_refuse_paths_that_leave_the_vault() {
+        let dir = TempDir::new().unwrap();
+        let root = dir.path().join("vault");
+        std::fs::create_dir_all(root.join("scripts")).unwrap();
+        std::fs::write(root.join("scripts/hook.sh"), "true\n").unwrap();
+        std::fs::write(dir.path().join("outside.md"), "SECRET\n").unwrap();
+        let ops = build_test_ops(&root);
+        let refused = |what: &str, result: Result<String>| {
+            let error = result.expect_err(what).to_string();
+            assert!(error.contains("Invalid path"), "{what}: {error}");
+        };
+        let text = |result: Result<Value>| result.map(|value| value.to_string());
+
+        for path in ["../outside.md", "a/../../outside.md", ".git/n.md"] {
+            refused("get", text(ops.get_note(path)));
+            refused("update", text(ops.update_note(path, "x")));
+            refused("append", text(ops.append_to_note(path, "x")));
+            let section = ops.update_managed_section(path, "a/b", "x", true, None);
+            refused("section", text(section));
+            refused("task", text(ops.update_task_status(path, "0", "done")));
+            refused("resource", ops.read_resource(&format!("note:///{path}")));
+            let title = path.strip_suffix(".md").unwrap();
+            refused("title", text(ops.create_note(title, None, Some(""), None)));
+        }
+        let folder = ops.create_note("new", None, Some("../"), None);
+        refused("folder", text(folder));
+        refused("daily", ops.read_resource("note:///daily/../../outside"));
+        for script in ["scripts/hook.sh", ".notesmith/scripts/hook.md"] {
+            refused("script", text(ops.update_note(script, "x")));
+        }
+        let folder = Some(".notesmith/scripts");
+        refused("folder", text(ops.create_note("new", None, folder, None)));
+
+        let outside = std::fs::read_to_string(dir.path().join("outside.md")).unwrap();
+        assert_eq!(outside, "SECRET\n");
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 2);
+    }
+
+    #[test]
+    fn an_empty_folder_is_the_vault_itself() {
+        let dir = TempDir::new().unwrap();
+        let ops = build_test_ops(dir.path());
+        let created = ops.create_note("Top", None, Some(""), None).unwrap();
+        assert_eq!(created["path"], "Top.md");
     }
 
     fn invalid_fact_paths() -> Vec<&'static str> {
@@ -6287,6 +6340,22 @@ mod tests {
         let orphans = stats["orphans"].as_array().unwrap();
         assert_eq!(orphans.len(), 1);
         assert_eq!(orphans[0]["path"], "Notes/Lonely.md");
+    }
+
+    #[test]
+    fn inbox_add_refuses_a_folder_where_no_notes_belong() {
+        let dir = TempDir::new().unwrap();
+        let root = dir.path().join("vault");
+        std::fs::create_dir(&root).unwrap();
+        for folder in ["../other", ".git", ".notesmith/scripts"] {
+            let mut config = vault_config();
+            config.capture.folder = folder.to_string();
+            let ops = build_test_ops_with_vault_config(&root, config);
+            let error = ops.inbox_add("text", None).unwrap_err().to_string();
+            assert!(error.contains("Invalid path"), "{folder}: {error}");
+        }
+        assert_eq!(std::fs::read_dir(&root).unwrap().count(), 0);
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
     }
 
     #[test]

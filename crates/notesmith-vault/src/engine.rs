@@ -1,10 +1,11 @@
 use crate::parse_note;
 use notesmith_core::{
-    Note, NotesmithError, VaultEngine, VaultName, VaultPath, WriteResult, traits::Result,
+    Note, NotesmithError, VaultEngine, VaultName, VaultPath, WriteResult, is_markdown_file_name,
+    is_reserved_folder, traits::Result,
 };
 use std::{
     fs,
-    io::ErrorKind,
+    io::{self, ErrorKind},
     path::{Path, PathBuf},
     time::{SystemTime, UNIX_EPOCH},
 };
@@ -55,7 +56,7 @@ impl VaultEngine for NativeVaultEngine {
     }
 
     fn read(&self, root: &Path, path: &VaultPath) -> Result<String> {
-        read_note_file(&root.join(path.as_str()), path)
+        read_note_file(&path.resolve_file(root)?, path)
     }
 
     fn write(
@@ -65,7 +66,7 @@ impl VaultEngine for NativeVaultEngine {
         expected_hash: Option<&str>,
         content: &str,
     ) -> Result<WriteResult> {
-        let destination = root.join(path.as_str());
+        let destination = path.resolve_for_writing(root)?;
         if let Some(expected_hash) = expected_hash {
             match fs::read_to_string(&destination) {
                 Ok(existing) => {
@@ -83,19 +84,19 @@ impl VaultEngine for NativeVaultEngine {
                         actual: String::new(),
                     });
                 }
-                Err(err) => return Err(err.into()),
+                Err(err) => return Err(write_error(err, path)),
             }
         }
 
         if let Some(parent) = destination.parent() {
-            fs::create_dir_all(parent)?;
+            fs::create_dir_all(parent).map_err(|err| write_error(err, path))?;
         }
 
         let temp_path = sibling_temp_path(&destination);
-        fs::write(&temp_path, content)?;
+        fs::write(&temp_path, content).map_err(|err| write_error(err, path))?;
         if let Err(err) = fs::rename(&temp_path, &destination) {
             let _ = fs::remove_file(&temp_path);
-            return Err(err.into());
+            return Err(write_error(err, path));
         }
 
         Ok(WriteResult::Written {
@@ -104,25 +105,69 @@ impl VaultEngine for NativeVaultEngine {
     }
 
     fn delete(&self, root: &Path, path: &VaultPath) -> Result<()> {
-        let absolute = root.join(path.as_str());
-        fs::remove_file(&absolute).map_err(|err| match err.kind() {
-            ErrorKind::NotFound => NotesmithError::NoteNotFound { path: path.clone() },
-            _ => err.into(),
-        })?;
-        Ok(())
+        fs::remove_file(path.resolve_for_writing(root)?).map_err(|err| read_error(err, path))
     }
 
     fn move_path(&self, root: &Path, from: &VaultPath, to: &VaultPath) -> Result<()> {
-        let from_abs = root.join(from.as_str());
-        let to_abs = root.join(to.as_str());
+        let from_abs = from.resolve_for_writing(root)?;
+        let to_abs = to.resolve_for_writing(root)?;
+        if from_abs.is_dir() {
+            return Err(refused(from, "it is a folder, not a note"));
+        }
+        let metadata = fs::symlink_metadata(&from_abs).map_err(|err| read_error(err, from))?;
+        // The target of a relative link counts from the folder of the link. In another folder
+        // the link would lead elsewhere, possibly out of the vault.
+        if metadata.is_symlink()
+            && from_abs.parent() != to_abs.parent()
+            && fs::read_link(&from_abs).is_ok_and(|target| target.is_relative())
+        {
+            return Err(refused(
+                from,
+                "it is a relative link, which cannot move to another folder",
+            ));
+        }
         if let Some(parent) = to_abs.parent() {
-            fs::create_dir_all(parent)?;
+            fs::create_dir_all(parent).map_err(|err| write_error(err, to))?;
         }
         fs::rename(from_abs, to_abs).map_err(|err| match err.kind() {
             ErrorKind::NotFound => NotesmithError::NoteNotFound { path: from.clone() },
-            _ => err.into(),
-        })?;
-        Ok(())
+            _ => write_error(err, to),
+        })
+    }
+}
+
+fn refused(path: &VaultPath, reason: &'static str) -> NotesmithError {
+    NotesmithError::InvalidPath {
+        path: path.to_string(),
+        reason,
+    }
+}
+
+/// An error of a file that should be there. A folder, or a path below a file, is no note.
+fn read_error(err: io::Error, path: &VaultPath) -> NotesmithError {
+    match err.kind() {
+        ErrorKind::NotFound | ErrorKind::NotADirectory | ErrorKind::IsADirectory => {
+            NotesmithError::NoteNotFound { path: path.clone() }
+        }
+        _ => name_error(err, path),
+    }
+}
+
+/// An error of a file that should be created or replaced.
+pub(crate) fn write_error(err: io::Error, path: &VaultPath) -> NotesmithError {
+    match err.kind() {
+        ErrorKind::NotADirectory | ErrorKind::AlreadyExists => {
+            refused(path, "one of its folders is a file")
+        }
+        ErrorKind::IsADirectory => refused(path, "a folder has this name"),
+        _ => name_error(err, path),
+    }
+}
+
+fn name_error(err: io::Error, path: &VaultPath) -> NotesmithError {
+    match err.kind() {
+        ErrorKind::InvalidFilename => refused(path, "a name in it is too long for this system"),
+        _ => err.into(),
     }
 }
 
@@ -133,12 +178,7 @@ fn load_note(root: &Path, vault_name: &VaultName, absolute_path: &Path) -> Resul
 }
 
 fn read_note_file(path: &Path, vault_path: &VaultPath) -> Result<String> {
-    fs::read_to_string(path).map_err(|err| match err.kind() {
-        ErrorKind::NotFound => NotesmithError::NoteNotFound {
-            path: vault_path.clone(),
-        },
-        _ => err.into(),
-    })
+    fs::read_to_string(path).map_err(|err| read_error(err, vault_path))
 }
 
 fn relative_vault_path(root: &Path, absolute_path: &Path) -> Result<VaultPath> {
@@ -151,18 +191,11 @@ fn relative_vault_path(root: &Path, absolute_path: &Path) -> Result<VaultPath> {
 fn should_skip_entry(entry: &DirEntry) -> bool {
     entry.file_type().is_dir()
         && entry.depth() > 0
-        && matches!(
-            entry.file_name().to_str(),
-            Some(".notesmith") | Some(".obsidian")
-        )
+        && is_reserved_folder(&entry.file_name().to_string_lossy())
 }
 
 fn is_markdown_file(path: &Path) -> bool {
-    path.is_file()
-        && path
-            .extension()
-            .and_then(|extension| extension.to_str())
-            .is_some_and(|extension| extension.eq_ignore_ascii_case("md"))
+    is_markdown_file_name(path) && path.is_file()
 }
 
 fn sibling_temp_path(destination: &Path) -> PathBuf {
@@ -173,6 +206,8 @@ fn sibling_temp_path(destination: &Path) -> PathBuf {
     let filename = destination
         .file_name()
         .and_then(|name| name.to_str())
+        // The suffix must not make a long name too long.
+        .filter(|name| name.len() <= 100)
         .unwrap_or("note.md");
     destination
         .parent()
@@ -245,6 +280,7 @@ mod tests {
         write_file(&root, "visible.md", "# Visible\n");
         write_file(&root, ".notesmith/internal.md", "# Internal\n");
         write_file(&root, ".obsidian/workspace.md", "# Workspace\n");
+        write_file(&root, "sub/.git/refs/heads/branch.md", "0\n");
 
         let engine = NativeVaultEngine;
         let notes = engine.scan(root.path()).unwrap();
@@ -431,6 +467,135 @@ mod tests {
             fs::read_to_string(root.path().join(to.as_str())).unwrap(),
             "moved\n"
         );
+    }
+
+    #[test]
+    fn every_function_refuses_paths_that_leave_the_vault() {
+        let dir = TempDir::new().unwrap();
+        let root = dir.path().join("vault");
+        fs::create_dir_all(root.join(".git")).unwrap();
+        fs::write(root.join("note.md"), "note\n").unwrap();
+        fs::write(root.join(".git/n.md"), "git\n").unwrap();
+        let outside = dir.path().join("outside.md");
+        fs::write(&outside, "outside\n").unwrap();
+        let note = VaultPath::new("note.md");
+        let engine = NativeVaultEngine;
+
+        let absolute = outside.to_str().unwrap();
+        for path in ["../outside.md", "a/../../outside.md", absolute, ".git/n.md"] {
+            let path = VaultPath::new(path);
+            let results = [
+                engine.read(&root, &path).map(drop),
+                engine.write(&root, &path, None, "x").map(drop),
+                engine.write(&root, &path, Some("hash"), "x").map(drop),
+                engine.delete(&root, &path),
+                engine.move_path(&root, &path, &VaultPath::new("moved.md")),
+                engine.move_path(&root, &note, &path),
+            ];
+            for (index, result) in results.into_iter().enumerate() {
+                assert!(
+                    matches!(result, Err(NotesmithError::InvalidPath { .. })),
+                    "{path} {index}"
+                );
+            }
+        }
+        assert_eq!(fs::read_to_string(&outside).unwrap(), "outside\n");
+        assert_eq!(fs::read_to_string(root.join(".git/n.md")).unwrap(), "git\n");
+        assert!(root.join("note.md").exists());
+    }
+
+    #[test]
+    fn only_notes_are_written_or_moved() {
+        let root = TempDir::new().unwrap();
+        write_file(&root, "scripts/hook.sh", "true\n");
+        write_file(&root, "Folder/n.md", "n\n");
+        let engine = NativeVaultEngine;
+        let refused = |result: Result<()>| {
+            assert!(matches!(result, Err(NotesmithError::InvalidPath { .. })));
+        };
+
+        let script = VaultPath::new("scripts/hook.sh");
+        let note = VaultPath::new("Folder/n.md");
+        refused(engine.write(root.path(), &script, None, "x").map(drop));
+        refused(engine.delete(root.path(), &script));
+        refused(engine.read(root.path(), &"Folder/n.md/.".into()).map(drop));
+        refused(engine.move_path(root.path(), &script, &"hook.md".into()));
+        refused(engine.delete(root.path(), &"Folder/n.md/.".into()));
+        refused(engine.move_path(root.path(), &note, &script));
+        refused(engine.move_path(root.path(), &"Folder".into(), &"Other.md".into()));
+        fs::create_dir(root.path().join("folder.md")).unwrap();
+        refused(engine.move_path(root.path(), &"folder.md".into(), &"Other.md".into()));
+        // A file in the place of a folder, and a folder in the place of a note.
+        refused(
+            engine
+                .write(root.path(), &"Folder/n.md/x.md".into(), None, "x")
+                .map(drop),
+        );
+        fs::create_dir(root.path().join("dir.md")).unwrap();
+        refused(
+            engine
+                .write(root.path(), &"dir.md".into(), None, "x")
+                .map(drop),
+        );
+        for path in ["dir.md", "Folder/n.md/x.md"] {
+            let result = engine.read(root.path(), &path.into());
+            assert!(matches!(result, Err(NotesmithError::NoteNotFound { .. })));
+        }
+
+        assert_eq!(engine.read(root.path(), &script).unwrap(), "true\n");
+    }
+
+    #[test]
+    fn names_as_long_as_the_system_allows_can_be_written() {
+        let root = TempDir::new().unwrap();
+        let engine = NativeVaultEngine;
+        let longest = VaultPath::new(format!("{}.md", "l".repeat(252)));
+        engine.write(root.path(), &longest, None, "x").unwrap();
+        assert_eq!(engine.read(root.path(), &longest).unwrap(), "x");
+
+        let too_long = VaultPath::new(format!("{}.md", "l".repeat(253)));
+        for result in [
+            engine.write(root.path(), &too_long, None, "x").map(drop),
+            engine.read(root.path(), &too_long).map(drop),
+        ] {
+            assert!(matches!(result, Err(NotesmithError::InvalidPath { .. })));
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn links_keep_their_target() {
+        use std::os::unix::fs::symlink;
+        let dir = TempDir::new().unwrap();
+        let root = dir.path().join("vault");
+        fs::create_dir_all(root.join("sub")).unwrap();
+        fs::create_dir_all(dir.path().join("elsewhere")).unwrap();
+        fs::write(dir.path().join("elsewhere/n.md"), "linked\n").unwrap();
+        fs::write(root.join("note.md"), "note\n").unwrap();
+        symlink(dir.path().join("elsewhere"), root.join("Linked")).unwrap();
+        symlink(dir.path().join("elsewhere/n.md"), root.join("sub/abs.md")).unwrap();
+        symlink("../note.md", root.join("sub/rel.md")).unwrap();
+        let engine = NativeVaultEngine;
+        let read = |path: &str| engine.read(&root, &path.into());
+
+        assert_eq!(read("Linked/n.md").unwrap(), "linked\n");
+        engine
+            .write(&root, &"Linked/new.md".into(), None, "x")
+            .unwrap();
+        assert!(dir.path().join("elsewhere/new.md").exists());
+        engine
+            .move_path(&root, &"sub/abs.md".into(), &"abs.md".into())
+            .unwrap();
+        assert_eq!(read("abs.md").unwrap(), "linked\n");
+        engine
+            .move_path(&root, &"sub/rel.md".into(), &"sub/same.md".into())
+            .unwrap();
+        assert_eq!(read("sub/same.md").unwrap(), "note\n");
+
+        // From here `../note.md` would lead out of the vault.
+        let result = engine.move_path(&root, &"sub/same.md".into(), &"same.md".into());
+        assert!(matches!(result, Err(NotesmithError::InvalidPath { .. })));
+        assert_eq!(read("sub/same.md").unwrap(), "note\n");
     }
 
     #[test]
