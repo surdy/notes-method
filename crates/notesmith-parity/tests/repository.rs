@@ -18,10 +18,16 @@ static VAULTS: LazyLock<Vec<Vault>> = LazyLock::new(|| corpus::load(&repository(
 static RESULTS: LazyLock<Vec<Results>> = LazyLock::new(run);
 
 fn run() -> Vec<Results> {
-    let candidates = candidates::all().into_iter();
-    candidates
-        .map(|candidate| report::run(&VAULTS, candidate.as_ref()))
-        .collect()
+    let run = || {
+        let candidates = candidates::all().into_iter();
+        candidates
+            .map(|candidate| report::run(&VAULTS, candidate.as_ref()))
+            .collect()
+    };
+    // The threads of tests have 2 MiB, too little for `notesmith-html` with 10,000 emphases in one
+    // another. The command line has 8 MiB.
+    let thread = std::thread::Builder::new().stack_size(8 << 20);
+    thread.spawn(run).unwrap().join().unwrap()
 }
 
 #[test]

@@ -1,7 +1,9 @@
 //! Which file a link leads to.
 
+use crate::source::{Steps, offset};
 use crate::wikilink::normal_characters;
-use std::collections::HashMap;
+use std::cmp::Ordering;
+use std::ops::Range;
 
 /// Knows the files of the vault, which this library does not: it reads none itself.
 ///
@@ -25,7 +27,7 @@ impl Resolver for NoFiles {
     }
 }
 
-/// The files of a vault, by their names. Made once, and then asked for each link.
+/// The files of a vault. Made once, and then asked for each link.
 ///
 /// The rules fit all links of the captures. In this order:
 ///
@@ -34,48 +36,236 @@ impl Resolver for NoFiles {
 /// 3. Not after `/`: files with this name whose path ends with the link. Those in or below the
 ///    folder of the note come first, then the one with the shortest path.
 /// 4. The same with `.md` after the link.
+///
+/// However many files have the same name, and however the vault is made, a link looks at no more of
+/// them than some times the root of their number.
 #[derive(Clone, Debug, Default)]
 pub struct Files {
-    /// By the last part of the path, in lower case. The best comes first.
-    by_name: HashMap<String, Vec<File>>,
+    /// The paths, the best first: the shortest, then by the alphabet.
+    paths: Texts,
+    /// The same in lower case.
+    keys: Texts,
+    /// The files by their keys. Those of a folder are next to each other.
+    by_start: Vec<u32>,
+    /// The files by their keys from the end to the start, with a `/` before each. Those that a link
+    /// can mean are next to each other.
+    by_end: Vec<u32>,
+    /// The files by both orders at once. The first node is the best file. After it come the nodes of
+    /// one half of the others, and then those of the other half. Both are made in the same way, but
+    /// divided by the other order.
+    tree: Vec<Node>,
 }
 
-#[derive(Clone, Debug)]
-struct File {
-    path: String,
-    /// In lower case.
-    key: String,
+#[derive(Clone, Copy, Debug)]
+struct Node {
+    file: u32,
+    /// Where it is in `by_start` and in `by_end`. Below each node, they change sides.
+    places: (u32, u32),
+    /// The first place in the second half below it.
+    split: u32,
 }
 
 impl Files {
     /// Of all paths, with `/` between their parts. Obsidian does not see what starts with a dot.
     pub fn new<'p>(paths: impl IntoIterator<Item = &'p str>) -> Self {
-        let mut by_name: HashMap<_, Vec<_>> = HashMap::new();
-        for path in paths {
-            if path.split('/').any(|part| part.starts_with('.')) {
-                continue;
+        let is_seen = |path: &&str| !path.split('/').any(|part| part.starts_with('.'));
+        let mut paths: Vec<_> = paths.into_iter().filter(is_seen).map(normal).collect();
+        paths.sort_by_cached_key(|path| (path.encode_utf16().count(), path.clone()));
+        let keys = Texts::new(paths.iter().map(|path| path.to_lowercase()));
+        let paths = Texts::new(paths.into_iter());
+        let mut by_start: Vec<_> = (0..).take(keys.ends.len()).collect();
+        let mut by_end = by_start.clone();
+        // The best comes first of those that differ only in case.
+        by_start.sort_by_key(|file| (keys.get(*file), *file));
+        by_end.sort_by(|a, b| from_end(keys.get(*a)).cmp(from_end(keys.get(*b))));
+        let node = |file| Node {
+            file,
+            places: (0, 0),
+            split: 0,
+        };
+        let mut tree: Vec<_> = (0..).take(keys.ends.len()).map(node).collect();
+        for (place, file) in (0..).zip(&by_start) {
+            if let Some(node) = tree.get_mut(*file as usize) {
+                node.places.0 = place;
             }
-            let path = normal(path);
-            let key = path.to_lowercase();
-            let files = by_name.entry(name(&key).to_string()).or_default();
-            files.push(File { path, key });
         }
-        for files in by_name.values_mut() {
-            files.sort_by_cached_key(|file| (file.path.encode_utf16().count(), file.path.clone()));
+        for (place, file) in (0..).zip(&by_end) {
+            if let Some(node) = tree.get_mut(*file as usize) {
+                node.places.1 = place;
+            }
         }
-        Self { by_name }
+        divide(&mut tree);
+        Self {
+            paths,
+            keys,
+            by_start,
+            by_end,
+            tree,
+        }
     }
 
-    fn find(&self, link: &str, folder: &str, is_whole: bool) -> Option<String> {
-        let files = self.by_name.get(name(link))?;
-        let whole = files.iter().find(|file| file.key == link);
-        let found = whole.or_else(|| {
-            let ending = || files.iter().filter(|file| file.key.ends_with(link));
-            let near = ending().find(|file| file.key.starts_with(folder));
-            near.or_else(|| ending().next()).filter(|_| !is_whole)
+    fn find(&self, link: &str, folder: &str, is_whole: bool, steps: &mut Steps) -> Option<&str> {
+        let start = place(&self.by_start, |file| {
+            let key = self.keys.get(file);
+            steps.add(key.len().min(link.len()) + 1);
+            key < link
         });
-        found.map(|file| file.path.clone())
+        let first = self.by_start.get(start as usize);
+        let whole = first.filter(|file| self.keys.get(**file) == link);
+        if let Some(file) = whole {
+            return Some(self.paths.get(*file));
+        }
+        if is_whole {
+            return None;
+        }
+        // A link without folders is a whole name, otherwise the first folder can be cut.
+        let slash = if link.contains('/') { "" } else { "/" };
+        let end = || link.bytes().rev().chain(slash.bytes());
+        // A key that has nothing before the end is none of them. As a whole path it would have been
+        // found, and only for `//a` is it `/a`.
+        let after = place(&self.by_end, |file| {
+            let key = self.keys.get(file);
+            steps.add(key.len().min(link.len()) + 1);
+            from_end(key).cmp(end()).is_le()
+        });
+        // Most links have few files after this place, or none.
+        let more = self.by_end.get(after as usize..).unwrap_or_default();
+        let count = near_place(more, |file| {
+            let key = self.keys.get(file);
+            steps.add(key.len().min(link.len()) + 1);
+            let length = link.len() + slash.len();
+            from_end(key).take(length).cmp(end()).is_le()
+        });
+        if count == 0 {
+            return None;
+        }
+        let ends = after..after + count;
+        let mut starts = |is_before: fn(Ordering) -> bool| {
+            place(&self.by_start, |file| {
+                let key = self.keys.get(file).as_bytes();
+                steps.add(key.len().min(folder.len()) + 1);
+                is_before(
+                    key.get(..folder.len())
+                        .unwrap_or(key)
+                        .cmp(folder.as_bytes()),
+                )
+            })
+        };
+        let near = if folder.is_empty() {
+            0..0
+        } else {
+            starts(Ordering::is_lt)..starts(Ordering::is_le)
+        };
+        let mut best = |starts: Range<u32>| {
+            let found = best(&self.tree, &starts, &ends, u32::MAX, steps);
+            (found < u32::MAX).then_some(found)
+        };
+        let found = best(near).or_else(|| best(0..u32::MAX));
+        found.map(|file| self.paths.get(file))
     }
+}
+
+/// Texts one after another, which takes less than half as much as a `String` for each.
+#[derive(Clone, Debug, Default)]
+struct Texts {
+    all: String,
+    ends: Vec<usize>,
+}
+
+impl Texts {
+    fn new(texts: impl Iterator<Item = String>) -> Self {
+        let mut new = Self::default();
+        for text in texts {
+            new.all.push_str(&text);
+            new.ends.push(new.all.len());
+        }
+        new.all.shrink_to_fit();
+        new.ends.shrink_to_fit();
+        new
+    }
+
+    fn get(&self, index: u32) -> &str {
+        let index = index as usize;
+        let start = index.checked_sub(1).and_then(|index| self.ends.get(index));
+        let end = self.ends.get(index).copied().unwrap_or_default();
+        let text = self.all.get(start.copied().unwrap_or_default()..end);
+        text.unwrap_or_default()
+    }
+}
+
+fn from_end(key: &str) -> impl Iterator<Item = u8> + '_ {
+    key.bytes().rev().chain(std::iter::once(b'/'))
+}
+
+/// The first place where this is no longer true.
+fn place(files: &[u32], mut is_before: impl FnMut(u32) -> bool) -> u32 {
+    offset(files.partition_point(|file| is_before(*file)))
+}
+
+/// The same, for one that is probably among the first.
+fn near_place(files: &[u32], mut is_before: impl FnMut(u32) -> bool) -> u32 {
+    let mut size = 1;
+    while files.get(size - 1).is_some_and(|file| is_before(*file)) {
+        size *= 2;
+    }
+    let half = size / 2;
+    let files = files.get(half..size.min(files.len())).unwrap_or_default();
+    offset(half) + place(files, is_before)
+}
+
+/// Puts the nodes in the order of [`Files::tree`]. Each call halves them, so few are open
+/// at once.
+fn divide(nodes: &mut [Node]) {
+    let files = nodes.iter().enumerate();
+    let Some((best, _)) = files.min_by_key(|(_, node)| node.file) else {
+        return;
+    };
+    nodes.swap(0, best);
+    let Some((first, others)) = nodes.split_first_mut() else {
+        return;
+    };
+    let half = others.len() / 2;
+    if others.is_empty() {
+        return;
+    }
+    let (_, middle, _) = others.select_nth_unstable_by_key(half, |node| node.places.0);
+    first.split = middle.places.0;
+    for node in &mut *others {
+        node.places = (node.places.1, node.places.0);
+    }
+    let (before, after) = others.split_at_mut(half);
+    divide(before);
+    divide(after);
+}
+
+/// The best file with both places in these ranges, if it is better than `found`.
+fn best(
+    nodes: &[Node],
+    these: &Range<u32>,
+    others: &Range<u32>,
+    found: u32,
+    steps: &mut Steps,
+) -> u32 {
+    let Some((first, below)) = nodes.split_first() else {
+        return found;
+    };
+    steps.add(1);
+    // All below are worse than the first.
+    if first.file >= found {
+        return found;
+    }
+    if these.contains(&first.places.0) && others.contains(&first.places.1) {
+        return first.file;
+    }
+    let (before, after) = below.split_at(below.len() / 2);
+    let mut found = found;
+    if these.start < first.split {
+        found = best(before, others, these, found, steps);
+    }
+    if these.end > first.split {
+        found = best(after, others, these, found, steps);
+    }
+    found
 }
 
 /// In bytes. Longer than any path that a file can have, so that no copies are made of longer links.
@@ -83,6 +273,12 @@ const LONGEST: usize = 1 << 16;
 
 impl Resolver for Files {
     fn file(&self, note: &str, link: &str) -> Option<String> {
+        self.file_counting(note, link, &mut Steps::default())
+    }
+}
+
+impl Files {
+    fn file_counting(&self, note: &str, link: &str, steps: &mut Steps) -> Option<String> {
         if link.is_empty() {
             return Some(normal(note));
         }
@@ -96,8 +292,9 @@ impl Resolver for Files {
             Some(link) => (link.to_string(), true),
             None => (without_dots(&link, &folder), false),
         };
-        self.find(&link, &folder, is_whole)
-            .or_else(|| self.find(&(link + ".md"), &folder, is_whole))
+        self.find(&link, &folder, is_whole, steps)
+            .or_else(|| self.find(&(link + ".md"), &folder, is_whole, steps))
+            .map(str::to_string)
     }
 }
 
@@ -181,6 +378,7 @@ mod tests {
             ("../../shared/Tower", Some("shared/Tower.md")),
             ("shared/old/../Tower", None),
             ("shared//Tower", None),
+            (".//Tower", None),
             ("shared/Tower/", None),
             ("fog", Some("shared/west/Fog.md")),
             ("Harbour.MD", Some("shared/Harbour.md")),
@@ -227,6 +425,133 @@ mod tests {
             Some("xy/a.md")
         );
         assert_eq!(first(["xy/a.md", "wz/a.md"]).as_deref(), Some("wz/a.md"));
+    }
+
+    /// What `Files` did before it had an index: the rules in the order of their words.
+    fn by_looking_at_all(
+        paths: &[&str],
+        link: &str,
+        folder: &str,
+        is_whole: bool,
+    ) -> Option<String> {
+        let mut paths: Vec<_> = paths.to_vec();
+        paths.sort_by_key(|path| (path.encode_utf16().count(), *path));
+        let key = |path: &&&str| path.to_lowercase();
+        let whole = paths.iter().find(|path| key(path) == link);
+        let ends = |path: &&&str| {
+            let key = key(path);
+            !is_whole && name(&key) == name(link) && key.ends_with(link)
+        };
+        let is_near = |path: &&&str| ends(path) && key(path).starts_with(folder);
+        let found = whole
+            .or_else(|| paths.iter().find(is_near))
+            .or_else(|| paths.iter().find(ends));
+        found.map(ToString::to_string)
+    }
+
+    #[test]
+    fn finds_the_same_as_a_look_at_all_files() {
+        let mut state = 0x2545_F491_4F6C_DD1D_u64;
+        let mut next = |below: usize| {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            (state % below as u64) as usize
+        };
+        const NAMES: [&str; 8] = ["a", "b", "A", "ba", "aa", "\u{e9}", "\u{1f389}", "b a"];
+        let mut found = [0; 3];
+        for _ in 0..1_000 {
+            let path = |next: &mut dyn FnMut(usize) -> usize, most: usize| {
+                let folders = 0..next(most);
+                let folders: String = folders.map(|_| NAMES[next(8)].to_string() + "/").collect();
+                folders + NAMES[next(8)]
+            };
+            let paths: Vec<_> = (0..40).map(|_| path(&mut next, 5)).collect();
+            let paths: Vec<_> = paths.iter().map(String::as_str).collect();
+            let files = Files::new(paths.iter().copied());
+            for _ in 0..20 {
+                // Also what starts in the middle of a folder, or with one `/` too many.
+                let link = path(&mut next, 3).to_lowercase();
+                let start = link.char_indices().nth(next(3)).map_or(0, |(at, _)| at);
+                let link = ["", "", "", "/"][next(4)].to_string() + &link[start..];
+                let folder = path(&mut next, 3).to_lowercase();
+                let folder = &folder[..folder.rfind('/').map_or(0, |at| at + 1)];
+                let is_whole = next(8) == 0;
+                let expected = by_looking_at_all(&paths, &link, folder, is_whole);
+                let result = files.find(&link, folder, is_whole, &mut Steps::default());
+                assert_eq!(
+                    result,
+                    expected.as_deref(),
+                    "{link} in {folder} of {paths:?}"
+                );
+                let is_near = expected.map(|path| path.to_lowercase().starts_with(folder));
+                found[is_near.map_or(2, usize::from)] += 1;
+            }
+        }
+        // Far, near, and nothing.
+        assert!(found.iter().all(|count| *count > 1_000), "{found:?}");
+    }
+
+    /// The most steps of a link, over vaults that are hard for it.
+    fn steps(count: usize) -> u64 {
+        // The best files of the vault are in one folder, and those that fit the link in another.
+        let crossed = |it: usize| match it % 2 {
+            0 => format!("a/{it:07}/c/index.md"),
+            _ => format!("b/{it:07}/dd/index.md"),
+        };
+        // Files that are near are far apart by their ends, and the other way round.
+        let mixed = |it: usize| {
+            let from_end: String = format!("{it:07}").chars().rev().collect();
+            format!("a/{}/{from_end}/index.md", it % 700)
+        };
+        let vaults: [Vec<_>; 4] = [
+            (0..count).map(|it| format!("{it:07}/index.md")).collect(),
+            (0..count).map(crossed).collect(),
+            (0..count).map(mixed).collect(),
+            (0..count).map(|it| format!("{it:07}.md")).collect(),
+        ];
+        let mut most = 0;
+        for paths in vaults {
+            let files = Files::new(paths.iter().map(String::as_str));
+            for note in [
+                "a.md",
+                "a/a.md",
+                "b/a.md",
+                "a/1/a.md",
+                "b/0000001/a.md",
+                "a/699/a.md",
+                "z/a.md",
+            ] {
+                for link in [
+                    "index",
+                    "c/index",
+                    "dd/index",
+                    "0/index",
+                    "1/dd/index",
+                    "7/index",
+                    "/index",
+                    "x",
+                    "3/c/index",
+                    "0/0/index",
+                    "0000001",
+                    "a/index",
+                ] {
+                    let mut steps = Steps::default();
+                    files.file_counting(note, link, &mut steps);
+                    most = most.max(steps.count());
+                }
+            }
+        }
+        most
+    }
+
+    #[test]
+    fn a_link_does_not_look_at_all_files() {
+        let (some, many) = (steps(3_000), steps(48_000));
+        println!("{some} steps for 3,000 files, {many} for 48,000");
+        // The root of 16 is 4.
+        assert!(many <= 5 * some, "{some} and then {many}");
+        assert!(many <= 2_500, "{many}");
     }
 
     #[test]

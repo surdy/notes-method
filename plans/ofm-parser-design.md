@@ -117,6 +117,11 @@ and those for finding files each of the 1,730 notes that have no other kind of l
   an embed is the embedded note. Relative and whole paths, else any path that ends with the link
   (`ld/Tower` finds `old/Tower.md`), nearest first, then shortest. Upper and lower case are the
   same.
+- **Finding a file takes no look at all of them**, even if all have the same name. `Files` has them
+  in the order of their paths, and in that of their paths from the end. A link and a folder are a
+  range in each. A tree over both orders gives the best file in the two ranges, in some times the
+  root of the number of files. It keeps the paths twice and 40 bytes for each file: 42 MiB for
+  500,000 files.
 - **Ours, not Obsidian's**, so that no note uses up the memory unasked: a link with more than 30
   accents on one letter is not normalized, and one of more than 64 KiB leads to no file.
 - **Until the syntax around them is read**, brackets stay text where a link would be wrong: in an
@@ -141,6 +146,11 @@ A note beyond a budget is not parsed at all, and neither is one for whose long l
 no memory. **`parse` then returns an error**, so nobody can take the note for one without links by
 walking an empty tree. Whoever calls it reports the note as not parsed, and can show its text as it
 is.
+
+**Metadata needs a budget too, before the daemon uses the library (#325).** Pages have one, but the
+lists of links, headings and sections have none. An empty heading of two bytes is in two lists, so a
+note of 8 MiB of them asks for about 370 MiB. The caller should be able to allow less, as with
+`Options::most_html`, and the note is then refused as a whole.
 
 **Nothing that is long grows in place**, as moving a vector takes its memory twice for a moment. The
 test counts both places. Lines and runs of markers are counted before they are listed. Nodes are in
