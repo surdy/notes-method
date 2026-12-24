@@ -2258,12 +2258,9 @@ handwritten/line-endings/boundary-crlf-properties.md :: metadata/frontmatterPosi
 handwritten/line-endings/boundary-crlf-table.md :: html/strict-off
 handwritten/line-endings/boundary-crlf-table.md :: html/strict-on
 handwritten/line-endings/boundary-crlf-table.md :: metadata/sections
-handwritten/line-endings/malformed-crcrlf.md :: metadata/sections
 handwritten/line-endings/malformed-crlf-opening-lf-closing.md :: metadata/frontmatter
 handwritten/line-endings/malformed-crlf-opening-lf-closing.md :: metadata/frontmatterOrder
 handwritten/line-endings/malformed-crlf-opening-lf-closing.md :: metadata/frontmatterPosition
-handwritten/line-endings/malformed-lf-cr.md :: metadata/sections
-handwritten/line-endings/malformed-mixed.md :: metadata/sections
 handwritten/line-endings/unicode-crlf-offsets.md :: html/strict-off
 handwritten/line-endings/unicode-crlf-offsets.md :: html/strict-on
 handwritten/line-endings/unicode-crlf-offsets.md :: metadata/tags
