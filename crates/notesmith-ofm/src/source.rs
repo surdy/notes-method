@@ -29,6 +29,114 @@ pub(crate) struct Place {
     pub(crate) at: u32,
 }
 
+impl Place {
+    /// On the same line.
+    pub(crate) fn after(self, bytes: u32) -> Self {
+        Self {
+            at: self.at + bytes,
+            ..self
+        }
+    }
+}
+
+/// The first of something that is not before the place of the question, kept for the next question.
+///
+/// So a text is read once for all of them, if they come in the order of the note.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Answer<T> {
+    /// For questions from here on it is not known.
+    known_to: u32,
+    found: Option<T>,
+}
+
+impl<T> Default for Answer<T> {
+    fn default() -> Self {
+        Self {
+            known_to: 0,
+            found: None,
+        }
+    }
+}
+
+impl<T: Copy> Answer<T> {
+    /// `from` must not be before that of the last time. `find` also says up to where its answer holds. That must
+    /// not depend on where the content ends, only on the block.
+    pub(crate) fn get(
+        &mut self,
+        from: Place,
+        find: impl FnOnce() -> (u32, Option<T>),
+    ) -> Option<T> {
+        if from.at > self.known_to {
+            (self.known_to, self.found) = find();
+        }
+        self.found
+    }
+}
+
+/// What inlines are in: a block, or another inline without its markers.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Content<'a> {
+    pub(crate) source: &'a str,
+    /// Those of the whole block.
+    pub(crate) lines: &'a [Piece],
+    /// After it there is nothing for what is inside, not even the end of a line.
+    pub(crate) end: Place,
+}
+
+impl<'a> Content<'a> {
+    pub(crate) fn of_block(source: &'a str, lines: &'a [Piece]) -> Option<Self> {
+        let end = Place {
+            line: lines.len().checked_sub(1)?,
+            at: lines.last()?.text_end,
+        };
+        Some(Self { source, lines, end })
+    }
+
+    pub(crate) fn bytes(&self, start: u32, end: u32) -> &'a [u8] {
+        let bytes = self.source.as_bytes().get(start as usize..end as usize);
+        bytes.unwrap_or_default()
+    }
+
+    /// Where the text of a line ends, or the content.
+    fn text_end(&self, line: usize) -> Option<u32> {
+        if line == self.end.line {
+            return Some(self.end.at);
+        }
+        let line = self.lines.get(line).filter(|_| line < self.end.line)?;
+        Some(line.text_end)
+    }
+
+    /// What is left of the line.
+    pub(crate) fn text(&self, from: Place) -> &'a str {
+        let end = self.text_end(from.line).unwrap_or(from.at);
+        let text = self.source.get(from.at as usize..end as usize);
+        text.unwrap_or_default()
+    }
+
+    /// The same, but it can start in a character.
+    pub(crate) fn rest(&self, from: Place) -> &'a [u8] {
+        self.bytes(from.at, self.text_end(from.line).unwrap_or(from.at))
+    }
+
+    /// The start of the line after the one with this place.
+    pub(crate) fn next_line(&self, place: Place) -> Option<Place> {
+        let line = place.line + 1;
+        let start = self.lines.get(line)?.start;
+        (line <= self.end.line).then_some(Place { line, at: start })
+    }
+
+    /// A line ending is one character.
+    pub(crate) fn character(&self, place: Place) -> Option<char> {
+        let first = self.text(place).chars().next();
+        first.or_else(|| self.next_line(place).map(|_| '\n'))
+    }
+
+    /// Before all of the next block.
+    pub(crate) fn block_end(&self) -> u32 {
+        self.lines.last().map_or(self.end.at, |line| line.end)
+    }
+}
+
 /// What a block has of one line. There is one for each line of the note, however deep its blocks
 /// are: a container will move the starts of its lines behind its markers, in the same list.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
