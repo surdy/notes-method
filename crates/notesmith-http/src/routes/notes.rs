@@ -11,7 +11,6 @@ use axum::{
 };
 use notesmith_core::{Note, NotesmithError, VaultEngine, VaultName, VaultPath};
 use notesmith_index::SearchResult;
-use notesmith_query::execute_sql;
 use notesmith_vault::{apply_save_pipeline, parse_note};
 use rusqlite::{Connection, params};
 use serde::{Deserialize, Serialize};
@@ -22,7 +21,7 @@ use crate::server::SharedAppState;
 
 use super::helpers::{
     WriteNoteResponse, build_note_document, build_note_document_from_yaml, internal_error,
-    merge_frontmatter, note_error, query_error, raw_frontmatter_to_mapping, write_note,
+    merge_frontmatter, note_error, raw_frontmatter_to_mapping, write_note,
 };
 
 #[derive(Debug, Serialize)]
@@ -65,16 +64,19 @@ pub struct FolderNotesQuery {
     #[serde(default)]
     pub recursive: bool,
     #[serde(default = "default_folder_notes_limit")]
-    pub limit: Option<usize>,
+    pub limit: usize,
     #[serde(default = "default_sort")]
     pub sort: FolderSort,
     #[serde(default = "default_sort_dir")]
     pub sort_dir: SortDir,
 }
 
-fn default_folder_notes_limit() -> Option<usize> {
-    Some(50)
+fn default_folder_notes_limit() -> usize {
+    50
 }
+
+/// The most notes of a folder in one answer, whatever the request's limit.
+const MAX_FOLDER_NOTES: usize = 1_000;
 
 #[derive(Debug, Serialize)]
 pub struct FolderNoteItem {
@@ -340,8 +342,12 @@ pub async fn get_folder_notes(
         )
     })?;
 
-    let folder = params.path.trim_end_matches('/');
-    let path_filter = format!("{folder}/%");
+    // The index has paths with slashes only, and so has the list of folders.
+    let folder = params.path.replace('\\', "/");
+    let folder = escape_like(folder.trim_end_matches('/'));
+    let below_folder = format!("{folder}/%");
+    let below_subfolder = format!("{folder}/%/%");
+    let limit = params.limit.min(MAX_FOLDER_NOTES);
 
     let sort_column = match params.sort {
         FolderSort::Modified => "updated_at",
@@ -353,46 +359,41 @@ pub async fn get_folder_notes(
         SortDir::Desc => "DESC",
     };
 
-    let non_recursive_filter = if params.recursive {
-        String::new()
-    } else {
-        let depth_prefix = format!("{folder}/%/%");
-        format!(" AND path NOT LIKE '{depth_prefix}'")
-    };
-
-    let limit_clause = match params.limit {
-        Some(n) => format!(" LIMIT {n}"),
-        None => String::new(),
-    };
-
+    // Only the names above go into the text of the query. What comes from the request is bound.
     let sql = format!(
         "SELECT path, title, body_excerpt, updated_at, created_at \
          FROM notes \
-         WHERE vault_name = '{vault_name}' AND path LIKE '{path_filter}'{non_recursive_filter} \
-         ORDER BY {sort_column} {sort_direction}{limit_clause}"
+         WHERE vault_name = ?1 AND path LIKE ?2 ESCAPE '\\' \
+           AND (?3 OR path NOT LIKE ?4 ESCAPE '\\') \
+         ORDER BY {sort_column} {sort_direction} LIMIT ?5"
     );
 
-    let result = execute_sql(&vault.cache, &sql).map_err(query_error)?;
-
-    let notes: Vec<FolderNoteItem> = result
-        .rows
-        .into_iter()
-        .map(|row| {
-            let path = row[0].as_str().unwrap_or("").to_string();
-            let title = row[1].as_str().unwrap_or("").to_string();
-            let body_excerpt = row[2].as_str().unwrap_or("");
-            let snippet = extract_snippet(body_excerpt);
-            let modified_at = row[3].as_str().map(|s| s.to_string());
-            let created_at = row[4].as_str().map(|s| s.to_string());
-            FolderNoteItem {
-                path,
-                title,
-                snippet,
-                modified_at,
-                created_at,
-            }
-        })
-        .collect();
+    let conn = vault.cache.connection();
+    let mut statement = conn.prepare(&sql).map_err(internal_error)?;
+    let notes = statement
+        .query_map(
+            params![
+                vault_name,
+                below_folder,
+                params.recursive,
+                below_subfolder,
+                limit
+            ],
+            |row| {
+                let title: Option<String> = row.get(1)?;
+                let body_excerpt: String = row.get(2)?;
+                Ok(FolderNoteItem {
+                    path: row.get(0)?,
+                    title: title.unwrap_or_default(),
+                    snippet: extract_snippet(&body_excerpt),
+                    modified_at: row.get(3)?,
+                    created_at: row.get(4)?,
+                })
+            },
+        )
+        .map_err(internal_error)?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(internal_error)?;
 
     Ok(Json(json!({ "notes": notes })))
 }
@@ -1180,6 +1181,13 @@ fn collect_visible_directories(
     }
 
     Ok(())
+}
+
+/// Takes the meaning of a wildcard from `%` and `_`, for a `LIKE … ESCAPE '\'`.
+fn escape_like(text: &str) -> String {
+    text.replace('\\', "\\\\")
+        .replace('%', "\\%")
+        .replace('_', "\\_")
 }
 
 fn extract_snippet(body_excerpt: &str) -> String {
