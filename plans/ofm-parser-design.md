@@ -147,6 +147,11 @@ no memory. **`parse` then returns an error**, so nobody can take the note for on
 walking an empty tree. Whoever calls it reports the note as not parsed, and can show its text as it
 is.
 
+**Metadata needs a budget too, before the daemon uses the library (#325).** Pages have one, but the
+lists of links, headings and sections have none. An empty heading of two bytes is in two lists, so a
+note of 8 MiB of them asks for about 370 MiB. The caller should be able to allow less, as with
+`Options::most_html`, and the note is then refused as a whole.
+
 **Nothing that is long grows in place**, as moving a vector takes its memory twice for a moment. The
 test counts both places. Lines and runs of markers are counted before they are listed. Nodes are in
 parts of 4,096, of which only the first grows.
