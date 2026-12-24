@@ -171,7 +171,7 @@ The syntax is that of remark-parse 8, see "Inlines". From the captures:
   (`links/boundary-link-javascript-written-otherwise`). For addresses of the vault, which stand as they are, all
   characters up to the space are left out before it is asked. `aria-label` keeps such an address, as in Obsidian.
 - **An image may have `data:image/…`**, a link may not. Obsidian writes files of the computer with an address of
-  its own, `app://…`. Here **an image with `file:` gets no `src`**, which is chosen, not captured.
+  its own, `app://…`. Here **an image with `file:` gets no `src`**, which is chosen, not captured: **a decision to confirm** before #325.
 - **An image from elsewhere is loaded when the page is shown**, with `referrerpolicy="no-referrer"`, as Obsidian does
   it. That is point 4 of "What is not decided" below. It is still open, and has to be settled before the daemon
   shows pages (#325).
@@ -289,7 +289,7 @@ line 0.
 
 **Time needs a budget too.** Each level looks at all lines again, and a line without a marker belongs to all
 levels above it. So the work is bounded by the lines times the levels, and not by the note: 1 MiB of `b`
-below 100 quotes takes 104 steps for each byte. A note may take **128 steps for each byte, and 16 Mi more**, or
+below 100 quotes takes 106 steps for each byte. A note may take **128 steps for each byte, and 16 Mi more**, or
 it is refused with `TooMuchWork`. Outside of lists and quotes it is 31 at most, and in real outlines, threads
 and logs 38. The most for what is not deep are blank lines in a list, because a line is only one byte there:
 22 for each byte, and 33 more for each list that they are in. So 1 MiB of blank lines in one item takes 55, in
@@ -369,9 +369,28 @@ A locator is narrower than its rule. The rule for addresses takes `HTTP://`, its
 `http://`, `https://` and `www.`. So `HTTP://a.bc` is a link at the start and after `*x*`, but not
 after `see `. One table of bytes that can start something would lose this. There are two: what a
 rule accepts, and what ends a text. A mail address starts at the first of its characters that stands
-before an `@` (`xéa@b.cd` links `a@b.cd`). For it remark-parse 8 cuts the text there, and reads the entities of
-the part before it alone: `&copy@ b` stays as written, while here it is `©@ b`. That is for the part with these
-addresses.
+before an `@` (`xéa@b.cd` links `a@b.cd`). The text is cut there, whether a link starts or not, and the entities
+of each part are read alone: `&copy@ b` stays as written, and `a&copy@b.example` links `copy@b.example`
+(`autolinks/malformed-reference-before-at-sign`, `malformed-reference-in-mail`).
+
+**Addresses without markers** (`bare.rs`) are those of remark-parse 8, and all captures agree. Names without a
+folder are in `autolinks/`, and those that are not in the corpus yet come with the next captures for #309.
+
+- **Before all other inlines.** So `` ` ``, `[[`, `%%`, `$`, `|` and a backslash belong to an address, up to white
+  space or `<`. Only an inline that was open before it ends it, because its content ends: `*https://a.bc*`.
+- **`http://` and `https://`** in any case, but at any place only in lower case. **`www.`** only in lower case, and
+  the page adds `http://`. A host has a dot in it, no two beside each other, and no `_` in its last two parts.
+- **At the end** `! * , . : ? _ ~` stay out. Then a `)` does, for each that has no `(` in the path. Then one `;`,
+  with the entity that it ends. This is done once, so `(see https://example.com/a.)` keeps the full stop
+  (`boundary-bare-inside-parentheses`).
+- **A mail** has letters, digits and `+ - . _` before its `@`, and the same without `+` after it, with a dot that is
+  not the last. What it ends with depends on what follows: `a@b.cd.` keeps the full stop before a space
+  (`boundary-bare-mail-then-mark`) or a line ending, but not at the end of the paragraph, and `a@b.cd-` is no link
+  there. The end of the paragraph is by remark-parse 8 alone.
+- **`aria-label`** is there if the page adds a scheme, or if the address is not the shown text.
+- **None** in the text of a link or a reference, between `<a …>` and `</a>`, and in the text of an image.
+- **Until #317 reads tables, and #321 the others**, one that goes on over a `|` of its cell, over the end of a
+  comment, or over a `==` with another one before it, is text. A link to a wrong place is worse than none.
 
 **One flag goes along through the whole note**: whether links are off. `<a ` in running text sets it
 and `</a>` clears it. Entering the text of a link sets it too, and leaving the link brings back the
@@ -439,9 +458,12 @@ link. A quote without white space before it belongs to the destination. In linea
   marker of its kind that has only white space up to a `)`, in any of the three kinds, so an answer for each kind
   holds for all that open before it.
 
-**Scanning that has no table**: an address without markers runs to white space or `<`, one in `<…>`
-to white space or `>`. Both are read once if they match. If they do not, the end that was found is
-remembered for the next start before it.
+**Scanning that has no table**: an address in `<…>` runs to white space or `>`. It is read once if it matches. If
+it does not, the end that was found is remembered for the next start before it. For one without markers, the next
+start is kept (`Answer`), and three places before which none can start, because it would fail for the same reason:
+the end of a host that is none, an `@` without a host after it, and the end of what is around it. In
+`https://a.b/c)https://a.b/c)` each ends at its own `)`, because all that follow are too many. So the path is kept
+too, with the number of its `(`. All of that (`Known`) belongs to one content, so it is on the stack with it.
 
 An answer behind the limit counts as no answer. There are three traps:
 
@@ -673,7 +695,7 @@ Each is a branch and a review of its own, on top of the one before.
 | 4 | Entities | small, and links need them for their address | |
 | 5 | Emphasis, strong, strikethrough | the first inlines with others inside, so the limits come here, first without links | that code always wins |
 | 6 | Links, images, references, definitions | need the limits, entities, and HTML | `Around::has_bracket`, which is gone |
-| 7 | Addresses without markers | only where links are not switched off | |
+| 7 | Addresses without markers | only where links are not switched off | `Around::is_highlight`, which came with it, goes with #321 |
 | 8 | Tables | the content of a cell needs all inlines | `Around::is_table` |
 
 `hides` in `block.rs`, for comments and maths, and `Around::is_comment` stay until #321. `hides` is asked in
@@ -710,8 +732,7 @@ then.
 | a line with the character of its mark once more opens nothing, a mark after text on its line neither, and one that is never closed hides the rest. In the corpus since #378 | `%%a%% b %%c\n# d`; `$$a $b\n# c`; `$$x$$ and more\n# H`; `%% 5 % a\n# b\n%%`; `%%%\n# a\n%%`; `a %% b\n%%\n\n# H`; `%% note to self\n\n# H\n\n- a`; `$$ 5\n\n# H\n\n- a` |
 | a `$$` or `%%` alone in a paragraph hides blocks up to the next, over blank lines, a guess | `a\n$$\nx\n\n$$\n\n# H`, and the same with `%%`; `%%\n# a %%\n# b`; `> %%\n> # a\n\n# b`; `- $$\n  x\n\n# b` |
 | links count at any size | a note of one line, longer than 4 MiB, with one link |
-| text, then a link from the `a` | `xéa@b.cd` |
-| an entity before an `@`: remark-parse 8 keeps the first text as written, ours has the character | `&copy@ b`; `a&copy@b.cd` |
+| what a paragraph ends with is not part of a mail, and one with `-` or `_` there is none, by remark-parse 8 alone | `a@b.cd.`, `a@b.cd-` and `a@b.cd_`, each alone in a note |
 | a space at the start of emphasis stays after a plain line ending | `a`, a line ending, `_ b_` |
 | an item before a list ends one character early after two byte order marks in Obsidian, and not here. One capture, `byte-order-mark/malformed-marks-two-before-list`, stands alone | the same with a paragraph in the item, and with one item |
 | destination ends at U+00A0 | `[a](b` U+00A0 `"c")` |
@@ -724,8 +745,6 @@ then.
 | a title keeps its line endings, and the indentation of the second line | `[a](b "c`, then two spaces and `d")`; the same in a quote |
 | the item goes on with a text | `- [a]: b`, then `c` without indentation |
 | `del` is closed and opened again, as `em` | `[a ~~b [[c]] d~~ e](f)` |
-| link, link, text | `HTTP://a.bc`, `*x*HTTP://a.bc`, `see HTTP://a.bc` |
-| emphasis from the `*` | `www.a.bc/\* foo*` |
 | paragraph goes on | `a`, a line with one tab, `b` |
 | code goes on to the second line's end | four spaces and `a`, a line of four spaces, `b`: where does the section end? |
 | where the item of a list ends before a blank line | an item, a line of spaces, then text that is indented less, the same, and more than its content; also in a list in a list |

@@ -2,7 +2,7 @@
 //!
 //! It has line endings, byte order marks, where frontmatter ends, paragraphs, headings, lines across
 //! the page, code, quotes, lists, emphasis, strikethrough, escapes, entities, wikilinks, links, images,
-//! references with their definitions, HTML and addresses in `<…>`. All other syntax is still text, and so are HTML
+//! references with their definitions, HTML and addresses, in `<…>` or without. All other syntax is still text, and so are HTML
 //! and pictures of the vault on a page. Only `notesmith-parity` uses the crate yet. Its rules are in `docs/adr/0027-own-parser-from-remark-parse-8.md`, its design in
 //! `plans/ofm-parser-design.md`.
 //!
