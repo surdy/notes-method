@@ -45,6 +45,11 @@ fn sections() {
     check(source, &[("code", [[0, 0, 0], [3, 3, 41]])]);
     // commonmark/tabs/d0429a6c01
     check("\tfoo\tbaz\t\tbim\n", &[("code", [[0, 0, 0], [0, 13, 13]])]);
+    // commonmark/html-blocks/58d4d52900, fb3c96334d: without an end, it has the last line ending too.
+    let source = " <div>\n  *hello*\n         <foo><a>\n";
+    check(source, &[("html", [[0, 0, 0], [2, 17, 34]])]);
+    let source = "<style\n  type=\"text/css\">\n\nfoo\n";
+    check(source, &[("html", [[0, 0, 0], [4, 0, 31]])]);
     // Nothing at all: line-breaks/malformed-only-newlines, byte-order-mark/boundary-only
     check("\n\n\n", &[]);
     check("\u{feff}", &[]);

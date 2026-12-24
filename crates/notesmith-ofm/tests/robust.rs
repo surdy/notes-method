@@ -60,7 +60,7 @@ fn check_text(note: &Document, id: NodeId) {
         }
         Kind::Escape => assert!(text.len() == 2 && text.starts_with('\\')),
         // Nothing is left out, but in a container what belongs to it at the starts of lines.
-        Kind::Paragraph | Kind::Info => {
+        Kind::Paragraph | Kind::Info | Kind::Html | Kind::InlineHtml => {
             let mut at = note.span(id).start;
             let mut left_out = String::new();
             for child in note.children(id) {
@@ -70,7 +70,13 @@ fn check_text(note: &Document, id: NodeId) {
                 left_out.push_str(gap);
                 at = span.end;
             }
-            assert_eq!(at, note.span(id).end);
+            let rest = &text[at - note.span(id).start..];
+            // Without an end, HTML goes to the end of its container, where a line can have only what
+            // belongs to that.
+            assert!(
+                rest.is_empty() || (note.kind(id) == Kind::Html && is_after_line_ending(note, at))
+            );
+            left_out.push_str(rest);
             assert!(is_marker(note, id, &left_out), "{left_out:?} in {text:?}");
         }
         // Only a space or a line ending is, on both sides.
@@ -107,11 +113,74 @@ fn is_marker(note: &Document, id: NodeId, text: &str) -> bool {
 
 #[test]
 fn random_notes() {
-    const PIECES: [&str; 45] = [
-        "\n===\n", "***", " #", "#", "![[", "a", "b ", " ", "  ", "    ", "\t", "\n", "\n\n",
-        "\r\n", "\r", "*", "**", "_", "~~", "==", "`", "```\n", "[", "](", ")", "[^", "[[", "]]",
-        "<", ">", "- ", "1. ", "# ", "---", "---\n", "|", "$$", "%%", "\\", "é", "🎉", "\u{a0}",
-        "\u{feff}", "\u{2028}", "\u{b}",
+    const PIECES: [&str; 67] = [
+        "<a ",
+        "</a>",
+        "<b",
+        "/>",
+        "<div>",
+        "\n<pre>",
+        "</pre>",
+        "<!--",
+        "-->",
+        "--",
+        "<?",
+        "?>",
+        "<!A ",
+        "<![CDATA[",
+        "]]>",
+        "=\"",
+        "\"",
+        "'",
+        "://",
+        "@",
+        "<x://y>",
+        "<a@b",
+        "\n===\n",
+        "***",
+        " #",
+        "#",
+        "![[",
+        "a",
+        "b ",
+        " ",
+        "  ",
+        "    ",
+        "\t",
+        "\n",
+        "\n\n",
+        "\r\n",
+        "\r",
+        "*",
+        "**",
+        "_",
+        "~~",
+        "==",
+        "`",
+        "```\n",
+        "[",
+        "](",
+        ")",
+        "[^",
+        "[[",
+        "]]",
+        "<",
+        ">",
+        "- ",
+        "1. ",
+        "# ",
+        "---",
+        "---\n",
+        "|",
+        "$$",
+        "%%",
+        "\\",
+        "é",
+        "🎉",
+        "\u{a0}",
+        "\u{feff}",
+        "\u{2028}",
+        "\u{b}",
     ];
     let mut state = 0x2545_F491_4F6C_DD1D_u64;
     let mut next = |below: usize| {
@@ -147,10 +216,42 @@ fn steps_grow_with_the_note() {
     }
 }
 
-/// Exact, so that the spaces of a hard break are counted.
+/// Each level of lists looks at blank lines again, and a line is only one byte. This is the most that was
+/// found for what is not deep. With four levels, 1 MiB of them is refused.
 #[test]
-fn spaces_before_a_line_ending_are_counted() {
-    assert_eq!(parse_counting("a   \nb\n").unwrap().1, 47);
+fn blank_lines_in_lists_take_the_most() {
+    for depth in 1..=3 {
+        let indentation = |depth| "  ".repeat(depth);
+        let mut text: String = (0..depth).map(|it| indentation(it) + "- a\n").collect();
+        text += &"\n".repeat(1 << 18);
+        text += &(indentation(depth) + "b\n");
+        let steps = parse_counting(&text).unwrap().1 as f64 / text.len() as f64;
+        assert!(steps <= 22.5 + 33.0 * depth as f64, "{depth}: {steps}");
+    }
+}
+
+/// Exact, so that no part of the parser stops counting without a word. If a number changes, that has to be
+/// meant.
+#[test]
+fn steps_are_counted() {
+    for (source, expected) in [
+        ("a b\n", 32),
+        ("# a\n===\n***\n a\n--\n", 155),
+        ("%%\na\n%%\na\n$$\nb\n$$\n", 109),
+        ("```a\nb\n```\n\tc\n\n", 104),
+        ("a ` `b` ``\\*\n", 93),
+        ("a   \nb\n", 47),
+        ("[[a#b|c]] ![[a]]\n", 82),
+        ("> a\n  > b\nc\n1\n\n", 198),
+        ("- a\n  b\n\n   \n- c\nd\n12. e\n", 449),
+        ("-   a\n\n\u{a0}b\n", 178),
+        ("<b>\n\n<p>\nc\n\n<!--\n-->", 157),
+        ("a <b c='d'> </b> <e\n", 116),
+        ("a <!--b--> <!c d> <?e?> <![CDATA[f]]>\n", 187),
+        ("<a://b> <a@b> <c\n", 86),
+    ] {
+        assert_eq!(parse_counting(source).unwrap().1, expected, "{source:?}");
+    }
 }
 
 /// What each level looks at again has to be counted, or the budget does not hold.

@@ -1,5 +1,14 @@
 //! Which lines quotes and lists have, and what is taken off the start of each. What is inside is then
 //! read like a note of its own.
+//!
+//! [`quote`] and [`list`] change the lines that they are given in place: the start of each moves behind what
+//! the container takes. So the lines can only be read once for each container, from the outside in.
+//!
+//! There are three notions of an empty line, all from remark-parse:
+//!
+//! - `is_empty`: nothing but white space of JavaScript, U+00A0 too. It ends quotes and items.
+//! - `text.is_empty()`: nothing at all, after what the item takes is gone. It makes a list loose.
+//! - `is_blank` in `chars.rs`: spaces and tabs. Between blocks it is skipped, where U+00A0 starts a paragraph.
 
 use crate::block::{interrupts_list, interrupts_quote, is_thematic_break};
 use crate::chars::is_white_space;
@@ -207,6 +216,10 @@ struct ListLine {
 }
 
 impl ListLine {
+    /// This is not [`marker_width`], and the two must not become one: only that one has a column more for the
+    /// first nine numbers, and only this one counts what is nearly a marker. In remark-parse they are two
+    /// places too.
+    ///
     /// `content` is the column where the content of the last item starts.
     fn new(text: &str, content: Option<usize>, steps: &mut Steps) -> Self {
         let bytes = text.as_bytes();
@@ -241,7 +254,8 @@ impl ListLine {
                     column += if spaces > TAB { 1 } else { spaces };
                 }
                 None => {}
-                // It is none, but its columns count below, as in remark-parse.
+                // It is none, but its columns count below, as in remark-parse: `- a`, a blank line and ` *b`.
+                // `*b` starts no item, but its `*` ends in column 2, so it belongs to the item before.
                 Some(_) => marker = None,
             }
         }

@@ -1,8 +1,8 @@
 //! Reads a note as Obsidian does, into a tree in which everything has its place in the file.
 //!
 //! It has line endings, byte order marks, where frontmatter ends, paragraphs, headings, lines across
-//! the page, code, quotes, lists, escapes and wikilinks. All other syntax is still text. Only `notesmith-parity`
-//! uses the crate yet. Its rules are in `docs/adr/0027-own-parser-from-remark-parse-8.md`, its design in
+//! the page, code, quotes, lists, escapes, wikilinks, HTML and addresses in `<…>`. All other syntax is still
+//! text, and so is HTML on a page. Only `notesmith-parity` uses the crate yet. Its rules are in `docs/adr/0027-own-parser-from-remark-parse-8.md`, its design in
 //! `plans/ofm-parser-design.md`.
 //!
 //! ```
@@ -37,6 +37,7 @@ mod container;
 pub mod html;
 mod inline;
 pub mod metadata;
+mod raw_html;
 mod resolver;
 mod source;
 mod tree;
@@ -73,8 +74,9 @@ const BUDGET: Budget = Budget {
     lines: 1 << 22,
     nodes: 1 << 22,
     markers: 1 << 22,
-    // What is not deep takes less than 31. A note of 1 MiB that takes all of it is refused after about a
-    // third of a second. The second part is for notes that are deep, but not long.
+    // The most that was found without lists or quotes in one another is 55, for blank lines in an item, and
+    // real notes take up to 38. A note of 1 MiB that takes all of it is refused after about a third of a
+    // second. The second part is for notes that are deep, but not long.
     steps_per_byte: 128,
     steps: 1 << 24,
 };
