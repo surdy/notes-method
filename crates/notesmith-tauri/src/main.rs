@@ -840,8 +840,10 @@ fn setup_deep_links<R: Runtime>(app: &AppHandle<R>) -> Result<(), DynError> {
     Ok(())
 }
 
-/// Do what a link asks for if its vault exists on the active connection. The page of the
-/// link did not have to ask, so nothing may happen here that only the user may decide.
+/// Do what a link asks for if its vault exists on the active connection.
+///
+/// Anybody can have made the link, and nobody asks the user before this runs. So no link may
+/// start an agent, a job or a command. Only `capture` and `task` write, and only to notes.
 fn handle_deep_link<R: Runtime>(app: &AppHandle<R>, action: LinkAction) {
     let server_id = active_server_id(app);
     if action.vault().is_none() {
