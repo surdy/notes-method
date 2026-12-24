@@ -139,6 +139,30 @@ fn white_space_at_the_ends_of_lines() {
 }
 
 #[test]
+fn emphasis() {
+    // handwritten/emphasis/minimal-in-turn, commonmark/emphasis-and-strong-emphasis/f88cfd56bf,
+    // handwritten/strikethrough/malformed-three-tildes-in-line
+    let html = "<em>a <strong>b c</strong> d</em>";
+    check_paragraph("*a **b c** d*", html, html);
+    let html = "<em>&nbsp;a&nbsp;</em>";
+    check_paragraph("*\u{a0}a\u{a0}*", html, html);
+    let html = "a <del>~b</del>~ c";
+    check_paragraph("a ~~~b~~~ c", html, html);
+    // commonmark/emphasis-and-strong-emphasis/208bd8bd3f
+    check_paragraph("*foo\nbar*", "<em>foo\nbar</em>", "<em>foo<br>\nbar</em>");
+    // Guesses, on the list of what needs a capture.
+    let html = "a<br>\n<em>b</em> c";
+    check_paragraph("a  \n_ b_ c", html, html);
+    check_paragraph("a\n_ b_", "a\n<em> b</em>", "a<br>\n<em>b</em>");
+    let html = "a <em>b<br>\n</em> c";
+    check_paragraph("a _b  \n_ c", html, html);
+    check_paragraph("a _b\n_ c", "a <em>b\n</em> c", html);
+    // Only from the next text, also if there is nothing else in it.
+    let html = "a<br>\n<em> b</em>";
+    check_paragraph("a  \n\u{a0}_ b_", html, html);
+}
+
+#[test]
 fn hard_breaks() {
     // commonmark/hard-line-breaks/a85b657a03
     check_paragraph("foo\\\n     bar\n", "foo<br>\nbar", "foo<br>\nbar");
@@ -494,7 +518,8 @@ fn entities() {
     // Decoded once, whatever it gives.
     check("&amp;lt;b&amp;#62;", "&amp;lt;b&amp;#62;");
     check("&lt;b onclick=&quot;a&quot;>", "&lt;b onclick=\"a\"&gt;");
-    // Not captured. An entity is a text of its own: only right after a break, its white space goes.
+    // An entity is a text of its own: only right after a break, its white space goes. Of these, that with
+    // `&nbsp;` is captured, but not in the corpus yet.
     check_paragraph("a\n&#32;b", "a\n b", "a<br>\nb");
     check("a  \n&nbsp; b", "a<br>\n b");
     check("a  \n&#32;&#32;b", "a<br>\n b");
@@ -705,6 +730,12 @@ fn text_of(page: &str) -> String {
             "</pre>",
             "<code>",
             "</code>",
+            "<em>",
+            "</em>",
+            "<strong>",
+            "</strong>",
+            "<del>",
+            "</del>",
             "<div class=\"mermaid node-insert-event\">",
             "</div>",
         ];

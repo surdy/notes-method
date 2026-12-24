@@ -69,6 +69,12 @@ pub enum Kind {
     Fragment,
     /// The text to show instead of the target.
     Alias,
+    /// Text in `*` or `_`. Its children are inlines, as in the next two.
+    Emphasis,
+    /// Text in `**` or `__`.
+    Strong,
+    /// Text in `~~`. It can be empty.
+    Strikethrough,
     /// A backslash and a character, which stands for itself.
     Escape,
     /// A character by its name or number, such as `&copy;` or `&#169;`, and `&copy` without `;`.
@@ -142,7 +148,14 @@ impl Kind {
     fn is_inline(self) -> bool {
         matches!(
             self,
-            Self::CodeSpan | Self::Info | Self::Wikilink | Self::InlineHtml | Self::Address
+            Self::CodeSpan
+                | Self::Info
+                | Self::Wikilink
+                | Self::InlineHtml
+                | Self::Address
+                | Self::Emphasis
+                | Self::Strong
+                | Self::Strikethrough
         )
     }
 }
@@ -307,7 +320,8 @@ pub(crate) struct Builder {
 #[derive(Clone, Copy, Debug)]
 struct Open {
     id: u32,
-    is_inline: bool,
+    /// How many inlines are open, with this one.
+    inlines: usize,
     last_child: Option<NonZeroU32>,
 }
 
@@ -320,7 +334,7 @@ impl Builder {
         if open.try_reserve(1).is_ok() {
             open.push(Open {
                 id: 0,
-                is_inline: false,
+                inlines: 0,
                 last_child: None,
             });
         } else {
@@ -345,14 +359,17 @@ impl Builder {
 
     /// Whether one more can be opened. Blocks and inlines count apart.
     pub(crate) fn has_room(&self, kind: Kind) -> bool {
-        let inlines = self.open.iter().rev().take_while(|open| open.is_inline);
-        let inlines = inlines.count();
+        let inlines = self.inlines();
         if kind.is_inline() {
             inlines <= DEEPEST_INLINE
         } else {
             // One more for the document.
             self.open.len() - inlines <= DEEPEST_BLOCK + 1
         }
+    }
+
+    fn inlines(&self) -> usize {
+        self.open.last().map_or(0, |open| open.inlines)
     }
 
     /// Whether so many containers can be opened in one another, and a block in the last one.
@@ -390,12 +407,13 @@ impl Builder {
             self.refuse(Refusal::OutOfMemory);
             return false;
         }
+        let inlines = self.inlines() + 1;
         let Some(id) = self.add(kind, start, start) else {
             return false;
         };
         self.open.push(Open {
             id: id.get(),
-            is_inline: kind.is_inline(),
+            inlines: if kind.is_inline() { inlines } else { 0 },
             last_child: None,
         });
         true

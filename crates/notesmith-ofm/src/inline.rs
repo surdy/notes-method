@@ -1,10 +1,12 @@
-//! What is inside of a text: escapes, entities, line breaks, code, wikilinks and tags.
+//! What is inside of a text: escapes, entities, line breaks, code, wikilinks, tags, and emphasis, which can have
+//! all of them in it.
 //!
 //! Based on remark-parse 8.0.3, `lib/tokenize/escape.js` and `lib/tokenize/code-inline.js`, © Titus
 //! Wormer, © Christopher Jeffrey, and on markdown-escapes 1.0.4, © Titus Wormer, both MIT, see
 //! THIRD-PARTY.md. Changed: ported to work on pieces of the file, and where code ends is looked up.
 
 use crate::entity::{self, Rules};
+use crate::marks::Marks;
 use crate::raw_html::{self, Finder, Found};
 use crate::source::{Content, Piece, Place, Steps, offset};
 use crate::tree::{Builder, Kind, Refusal};
@@ -19,6 +21,7 @@ use std::ops::Range;
 pub(crate) struct Inlines {
     runs: Runs,
     tags: Finder,
+    marks: Marks,
     /// There was a `<a `, and no `</a>` after it. As in remark-parse, a link can be open to the end of the
     /// note, but blocks of HTML do not count.
     is_link_open: bool,
@@ -33,6 +36,7 @@ impl Inlines {
                 ..Runs::default()
             },
             tags: Finder::default(),
+            marks: Marks::default(),
             is_link_open: false,
         }
     }
@@ -45,9 +49,12 @@ impl Inlines {
         tree: &mut Builder,
         steps: &mut Steps,
     ) {
-        let (Some(first), Some(content)) = (lines.first(), Content::of_block(source, lines)) else {
+        let (Some(first), Some(mut content)) = (lines.first(), Content::of_block(source, lines))
+        else {
             return;
         };
+        // What the content is in: where that ends, and where to go on in it.
+        let mut around_it: Vec<(Place, Place)> = Vec::new();
         self.runs.is_known = false;
         let mut place = Place {
             line: 0,
@@ -141,6 +148,26 @@ impl Inlines {
                     place.at += 2;
                 }
                 [b'%', ..] => place.at += 1,
+                [b'*' | b'_' | b'~', ..] => {
+                    // Without room it is not even asked for.
+                    let found = Some(()).filter(|()| tree.has_room(Kind::Emphasis));
+                    let found = found.and_then(|()| self.marks.find(&content, place, steps));
+                    let Some((kind, found)) = found else {
+                        place.at += 1;
+                        continue;
+                    };
+                    add_text(lines, text, place, tree);
+                    if around_it.try_reserve(1).is_err() {
+                        tree.refuse(Refusal::OutOfMemory);
+                    }
+                    if tree.is_refused() || !tree.open(kind, place.at) {
+                        return;
+                    }
+                    around_it.push((content.end, found.after));
+                    content.end = found.to;
+                    place = found.from;
+                    text = place;
+                }
                 // An embed, which is text until #318.
                 [b'!', opening @ ..] => {
                     place.at += 1 + wikilink::length(opening, steps).map_or(0, offset);
@@ -148,7 +175,14 @@ impl Inlines {
                 rest => {
                     let Some(after) = content.next_line(place) else {
                         add_text(lines, text, content.end, tree);
-                        return;
+                        let Some((end, after)) = around_it.pop() else {
+                            return;
+                        };
+                        tree.close(after.at);
+                        content.end = end;
+                        place = after;
+                        text = after;
+                        continue;
                     };
                     if rest.is_empty() {
                         place.at -= spaces_at_end(source, text.at.max(line.start), place.at, steps);
@@ -474,7 +508,7 @@ fn is_escapable(byte: u8) -> bool {
 
 /// Whether anything but text can start here.
 fn can_start(byte: &u8) -> bool {
-    b"\\`[!%<&".contains(byte)
+    b"\\`[!%<&*_~".contains(byte)
 }
 
 /// How many backticks there are at the start.
