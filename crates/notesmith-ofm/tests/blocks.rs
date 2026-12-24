@@ -374,6 +374,48 @@ fn what_is_taken_off_the_lines_of_an_item() {
     assert_eq!(short("10. a\n\n     b"), "11‹a  b›");
 }
 
+/// From remark-parse 8 alone. Where the content starts decides what goes on with an item.
+#[test]
+fn where_the_content_of_an_item_starts() {
+    // More than four spaces after the marker are one, and code.
+    assert_eq!(short("-     a\n\n  b"), "--‹[a] b›");
+    // What is nearly a marker counts as if it was indentation.
+    assert_eq!(short("- a\n\n *b"), "--‹a *b›");
+    assert_eq!(short("- a\n\n b"), "-‹a›  b");
+    // Only below ten is there a column more.
+    assert_eq!(short("10.  a\n\n      b"), "11‹a  b›");
+    assert_eq!(short("01.  a\n\n      b"), "11‹a b›");
+}
+
+/// What is too deep is text, and none of it is lost.
+#[test]
+fn containers_have_a_limit() {
+    let innermost = |source: &str| {
+        let note = parse(source).unwrap();
+        let mut last = note.root();
+        let mut depth = 0;
+        while let Some(child) = note.first_child(last) {
+            if note.kind(child) == Kind::Paragraph {
+                return (depth, note.source(child).to_string());
+            }
+            depth += 1;
+            last = child;
+        }
+        panic!("no paragraph");
+    };
+    let quotes = |count| ">".repeat(count) + "a";
+    assert_eq!(innermost(&quotes(400)), (400, "a".into()));
+    assert_eq!(innermost(&quotes(403)), (400, ">>>a".into()));
+    let lists = |count| "- ".repeat(count) + "a";
+    assert_eq!(innermost(&lists(200)), (400, "a".into()));
+    assert_eq!(innermost(&lists(202)), (400, "- - a".into()));
+    // A list needs room for itself and for its item.
+    assert_eq!(
+        innermost(&(">".to_string() + &lists(201))),
+        (399, "- - a".into())
+    );
+}
+
 /// From remark-parse 8 alone. A fence that is not closed has the last line ending of its block, which a
 /// quote does not have.
 #[test]
@@ -410,6 +452,7 @@ fn headings_in_comments() {
     assert_eq!(short("%%\n\n# a %%\n# b"), "%% # a %% (1 b)");
     // Quotes and lists are text in a comment, and one that is in a quote ends with it.
     assert_eq!(short("%%\n> a\n\n- b\n%%\n- c"), "%%/> a - b/%% -‹c›");
+    assert_eq!(short("%%\n\n> a\n- b\n%%\n> c"), "%% > a/- b/%% «c»");
     assert_eq!(short("> %%\n> # a\n\n# b"), "«%%/# a» (1 b)");
 }
 

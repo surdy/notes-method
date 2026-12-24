@@ -142,6 +142,20 @@ fn steps_grow_with_the_note() {
     }
 }
 
+/// What each level looks at again has to be counted, or the budget does not hold.
+#[test]
+fn all_levels_count() {
+    for character in ["1", "`", "*", "\u{a0}"] {
+        // Each ends in a way that shows only there that the line starts nothing.
+        let line = character.repeat(1_000) + "b ` *\n";
+        let more = "b\n".to_string() + &line.repeat(3);
+        let steps = |text: &str| parse_counting(text).unwrap().1;
+        let once = steps(&more);
+        let all = steps(&("> - ".repeat(25) + "a\n" + &more));
+        assert!(all > once + 25_000, "{character:?}: {all}, once {once}");
+    }
+}
+
 /// It is refused before it takes long.
 #[test]
 fn deep_blocks_have_a_budget() {
