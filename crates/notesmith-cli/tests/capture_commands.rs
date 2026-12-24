@@ -185,3 +185,54 @@ async fn url_open_saves_a_capture_link_as_it_is_and_changes_no_task() {
         "- [ ] A task\n"
     );
 }
+
+#[tokio::test]
+async fn a_parameter_of_a_link_cannot_change_the_request_of_an_action() {
+    let temp_dir = TempDir::new().unwrap();
+    let vault_root = temp_dir.path().join("work");
+    create_vault(&vault_root, "work");
+    fs::write(
+        vault_root.join(".notesmith/url-actions.yaml"),
+        "actions:
+  - name: show
+    steps:
+      - type: api
+        method: GET
+        path: /api/v/work/notes/Inbox/{name}
+  - name: save
+    steps:
+      - type: api
+        method: POST
+        path: /api/v/work/notes
+        body: { title: \"{name}\", folder: Inbox, content: x }
+",
+    )
+    .unwrap();
+    fs::create_dir(vault_root.join("Inbox")).unwrap();
+    fs::write(vault_root.join("Inbox/A b?.md"), "the right note\n").unwrap();
+    fs::write(vault_root.join("Other.md"), "another note\n").unwrap();
+    let config_home = temp_dir.path().join("config-home");
+    write_global_config(&config_home, "work", &vault_root, "127.0.0.1:0".to_string());
+    let (_daemon, _bind) = DaemonProcess::start(&config_home).await;
+    let run = |link: &str| {
+        common::notesmith(temp_dir.path())
+            .args(["--vault", "work", "--format", "json", "url-open", link])
+            .output()
+            .unwrap()
+    };
+
+    let output = run("notesmith://user/show?name=A+b%3F.md");
+    let text = String::from_utf8_lossy(&output.stdout).to_string();
+    assert!(text.contains("the right note"), "{output:?}");
+
+    for name in ["..%2FOther.md", "x%2F..%2F..%2FOther.md", "..", ""] {
+        let output = run(&format!("notesmith://user/show?name={name}"));
+        assert!(!output.status.success(), "{name}: {output:?}");
+        let text = String::from_utf8_lossy(&output.stderr).to_string();
+        assert!(text.contains("the parameters do not fit"), "{name}: {text}");
+    }
+
+    // In a body it is text, whatever it looks like.
+    let output = run("notesmith://user/save?name=made-up%22%2C%22folder%22%3A%22Other");
+    assert!(!vault_root.join("Other").exists(), "{output:?}");
+}
