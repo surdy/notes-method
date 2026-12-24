@@ -695,6 +695,31 @@ async fn folder_notes_shortens_text_of_any_script() {
 }
 
 #[tokio::test]
+async fn execute_sql_refuses_a_statement_that_writes() {
+    let server = TestServer::with_files(&[("a.md", "a")]).await;
+    let client = reqwest::Client::new();
+    let mut answers = Vec::new();
+    for sql in [
+        "WITH gone AS (SELECT 'a.md' AS path) DELETE FROM notes WHERE path IN (SELECT path FROM gone)",
+        "SELECT path FROM notes",
+    ] {
+        let response = client
+            .post(server.url("/api/v/test-vault/query/sql"))
+            .json(&serde_json::json!({ "sql": sql }))
+            .send()
+            .await
+            .unwrap();
+        let status = response.status().as_u16();
+        answers.push((status, response.json::<serde_json::Value>().await.unwrap()));
+    }
+
+    assert_eq!(answers[0].0, 400);
+    assert_eq!(answers[1].0, 200);
+    assert_eq!(answers[1].1["rows"], serde_json::json!([["a.md"]]));
+    server.server.abort();
+}
+
+#[tokio::test]
 async fn get_sidebar_config_returns_configured_views() {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
