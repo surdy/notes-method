@@ -148,9 +148,13 @@ impl Nodes {
                 part.try_reserve_exact(Self::PART)
                     .map_err(|_| Refusal::OutOfMemory)?;
             }
+            self.parts
+                .try_reserve(1)
+                .map_err(|_| Refusal::OutOfMemory)?;
             self.parts.push(part);
         }
         if let Some(part) = self.parts.last_mut() {
+            part.try_reserve(1).map_err(|_| Refusal::OutOfMemory)?;
             part.push(node);
             self.count += 1;
         }
@@ -248,16 +252,22 @@ impl Builder {
     /// `most` is how many nodes it takes.
     pub(crate) fn new(end: u32, most: usize) -> Self {
         let mut nodes = Nodes::default();
-        let refusal = nodes.push(Node::document(end)).err();
+        let mut refusal = nodes.push(Node::document(end)).err();
+        let mut open = Vec::new();
+        if open.try_reserve(1).is_ok() {
+            open.push(Open {
+                id: 0,
+                is_inline: false,
+                last_child: None,
+            });
+        } else {
+            refusal = Some(Refusal::OutOfMemory);
+        }
         Self {
             nodes,
             most,
             refusal,
-            open: vec![Open {
-                id: 0,
-                is_inline: false,
-                last_child: None,
-            }],
+            open,
         }
     }
 
@@ -305,6 +315,10 @@ impl Builder {
     #[must_use]
     pub(crate) fn open(&mut self, kind: Kind, start: u32) -> bool {
         if !self.has_room(kind) {
+            return false;
+        }
+        if self.open.try_reserve(1).is_err() {
+            self.refuse(Refusal::OutOfMemory);
             return false;
         }
         let Some(id) = self.add(kind, start, start) else {

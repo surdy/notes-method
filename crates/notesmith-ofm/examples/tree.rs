@@ -33,7 +33,11 @@ fn answer(note: &Document, what: &str) -> Result<String, Box<dyn std::error::Err
         "tree" => note.walk().skip(1).map(|id| node(note, id)).collect(),
         "strict-on" | "strict-off" => {
             let strict_line_breaks = what == "strict-on";
-            return Ok(write(note, &Options { strict_line_breaks }, &NoFiles)?);
+            let options = Options {
+                strict_line_breaks,
+                ..Options::default()
+            };
+            return Ok(write(note, &options, &NoFiles)?);
         }
         "sections" => {
             let sections = metadata::extract(note, &NoFiles)?.sections;
