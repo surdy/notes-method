@@ -60,8 +60,8 @@ The MCP operations wrap the existing vault engine, SQLite cache, search index, r
 | `read_document` | `path`, `save?`, `folder?` |
 
 `query_sql` answers with at most 10,000 rows or 32 MiB of values, and says `truncated: true`
-if there is more. It stops a query that takes longer than 10 seconds with an error, because the
-rest of the vault waits for it.
+if there is more. A query that takes longer than 10 seconds or needs too much memory gives an
+error, and so does one that finds [too many others](sql-views.md#limits-of-a-query) running.
 
 ## Resources
 

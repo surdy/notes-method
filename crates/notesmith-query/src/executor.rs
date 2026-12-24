@@ -1,27 +1,60 @@
+//! Runs the SQL that a user, an agent or a template wrote.
+//!
+//! SQLite cannot be stopped at every moment, so nothing in the daemon depends on its end, and
+//! what one query can still take is bounded: see [`Limits`], [`MEMORY`] and [`SQLITE_LIMITS`].
+
+use std::path::Path;
+use std::sync::mpsc::{self, RecvTimeoutError};
+use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
-use notesmith_index::VaultCache;
-use rusqlite::{Connection, ErrorCode, limits::Limit, types::ValueRef};
+use notesmith_index::{VaultCache, with_budget};
+use rusqlite::{Connection, ErrorCode, OpenFlags, limits::Limit, types::ValueRef};
 use serde::{Deserialize, Serialize};
 use serde_json::Value as JsonValue;
 
-use crate::{DEFAULT_MAX_ROWS, functions::replace_slow_functions};
+use crate::{DEFAULT_MAX_ROWS, functions::replace_functions};
 
-/// After how many of SQLite's steps the time is looked at. A step can be a call of a function
-/// on a long text, so not many.
-const STEPS_BETWEEN_CHECKS: i32 = 20;
+/// How many queries may run at once in this process, those that ran out of time and have not
+/// ended yet included. Each can use one core and [`MEMORY`].
+const MAX_RUNNING: usize = 4;
 
-/// The longest text or blob, in bytes, that a query may read or make. A line of a note or a
-/// field in a cache is shorter by far, even with a picture inside it.
-const MAX_LENGTH: i32 = 2_000_000;
+/// How many may wait until another ends, and for how long. A page with many queries sends them
+/// all at once.
+const MAX_WAITING: usize = 60;
+const MAX_WAIT: Duration = Duration::from_secs(5);
+static SLOTS: Slots = Slots::new();
 
-/// SQLite's own limits while a query runs. A step cannot be stopped, so none may take long,
-/// and the values of one row must fit into memory.
-const SQLITE_LIMITS: [(Limit, i32); 3] = [
+/// How long after its time a query may still say itself why it ended.
+const GRACE: Duration = Duration::from_millis(500);
+
+/// What SQLite may hold for one query at a time, in bytes.
+const MEMORY: usize = 256 * 1024 * 1024;
+
+/// After how many of its steps SQLite looks at the time, but only where the statement jumps, as
+/// at the end of a loop. Between two jumps, a query out of time ends at the next step that needs
+/// memory (see `with_budget`), or in a function of `functions.rs`. Other steps, such as
+/// comparing two texts, go on: there are at most as many as [`SQLITE_LIMITS`] allows for the
+/// whole statement, and each goes once through a text of at most [`MAX_LENGTH`].
+const STEPS_BETWEEN_CHECKS: i32 = 100;
+
+/// The longest text or blob, in bytes, that a query may read or make. A line of a note can have
+/// a picture inside it. As much as an answer may have.
+const MAX_LENGTH: i32 = MAX_ANSWER as i32;
+const MAX_ANSWER: usize = 32 * 1024 * 1024;
+
+const SQLITE_LIMITS: [(Limit, i32); 8] = [
     (Limit::SQLITE_LIMIT_LENGTH, MAX_LENGTH),
-    // `LIKE` compares each character of the pattern with each of the text.
-    (Limit::SQLITE_LIMIT_LIKE_PATTERN_LENGTH, 1000),
+    (Limit::SQLITE_LIMIT_SQL_LENGTH, 100_000),
+    // Steps of the statement, the views in it included. SQLite doubles its space for them, so it
+    // is full at 21,504.
+    (Limit::SQLITE_LIMIT_VDBE_OP, 25_000),
+    (Limit::SQLITE_LIMIT_EXPR_DEPTH, 500),
+    (Limit::SQLITE_LIMIT_FUNCTION_ARG, 100),
     (Limit::SQLITE_LIMIT_COLUMN, 200),
+    (Limit::SQLITE_LIMIT_ATTACHED, 0),
+    // A thread of SQLite's own would have no budget.
+    (Limit::SQLITE_LIMIT_WORKER_THREADS, 0),
 ];
 
 /// What a value of an answer takes in memory besides its text.
@@ -39,8 +72,6 @@ pub struct QueryResult {
 
 /// How much one query may take.
 struct Limits {
-    /// It holds the vault's only connection, so everything else that reads or writes the
-    /// cache waits for it.
     time: Duration,
     rows: usize,
     /// Of the values of all rows together.
@@ -52,7 +83,7 @@ impl Default for Limits {
         Self {
             time: Duration::from_secs(10),
             rows: DEFAULT_MAX_ROWS,
-            bytes: 32 * 1024 * 1024,
+            bytes: MAX_ANSWER,
         }
     }
 }
@@ -65,88 +96,15 @@ pub enum QueryError {
     NotReadOnly,
     #[error("The query took longer than {} seconds and was stopped", .0.as_secs_f64())]
     TookTooLong(Duration),
+    #[error("The query needed more than {} MiB of memory and was stopped", MEMORY / 1024 / 1024)]
+    TooMuchMemory,
+    #[error("Too many queries are running; try again when they have ended")]
+    Busy,
 }
 
-/// Has SQLite refuse every change of the database until this is dropped.
-///
-/// `Statement::readonly` does not cover all: a statement can change the database through a
-/// function that it calls.
-struct ReadOnly<'conn> {
-    conn: &'conn Connection,
-}
-
-impl<'conn> ReadOnly<'conn> {
-    fn start(conn: &'conn Connection) -> rusqlite::Result<Self> {
-        let read_only = Self { conn };
-        conn.execute_batch("PRAGMA query_only=ON;")?;
-        Ok(read_only)
-    }
-}
-
-impl Drop for ReadOnly<'_> {
-    fn drop(&mut self) {
-        if let Err(error) = self.conn.execute_batch("PRAGMA query_only=OFF;") {
-            tracing::error!("the vault's cache stays read-only: {error}");
-        }
-    }
-}
-
-/// Stops what runs on a connection after a time, until this is dropped.
-struct TimeLimit<'conn> {
-    conn: &'conn Connection,
-}
-
-impl<'conn> TimeLimit<'conn> {
-    fn start(conn: &'conn Connection, limit: Duration) -> Self {
-        let started = Instant::now();
-        conn.progress_handler(
-            STEPS_BETWEEN_CHECKS,
-            Some(move || started.elapsed() > limit),
-        );
-        Self { conn }
-    }
-}
-
-impl Drop for TimeLimit<'_> {
-    fn drop(&mut self) {
-        self.conn.progress_handler(0, None::<fn() -> bool>);
-    }
-}
-
-/// Sets [`SQLITE_LIMITS`] until this is dropped.
-struct SmallSteps<'conn> {
-    conn: &'conn Connection,
-    before: Vec<(Limit, i32)>,
-}
-
-impl<'conn> SmallSteps<'conn> {
-    fn start(conn: &'conn Connection) -> rusqlite::Result<Self> {
-        replace_slow_functions(conn, MAX_LENGTH as usize)?;
-        let mut small_steps = Self {
-            conn,
-            before: Vec::new(),
-        };
-        for (limit, value) in SQLITE_LIMITS {
-            let before = conn.set_limit(limit, value)?;
-            small_steps.before.push((limit, before));
-        }
-        Ok(small_steps)
-    }
-}
-
-impl Drop for SmallSteps<'_> {
-    fn drop(&mut self) {
-        for (limit, value) in self.before.drain(..) {
-            if let Err(error) = self.conn.set_limit(limit, value) {
-                tracing::error!("a limit for queries stays for the vault's cache: {error}");
-            }
-        }
-    }
-}
-
-/// Runs a query with at most [`DEFAULT_MAX_ROWS`] rows.
+/// Runs a query on a cache, with at most [`DEFAULT_MAX_ROWS`] rows.
 pub fn execute_sql(cache: &VaultCache, sql: &str) -> Result<QueryResult, QueryError> {
-    execute_sql_with_options(cache, sql, None)
+    execute_sql_at(cache.address(), sql)
 }
 
 pub fn execute_sql_with_options(
@@ -158,22 +116,119 @@ pub fn execute_sql_with_options(
         rows: max_rows.unwrap_or(DEFAULT_MAX_ROWS),
         ..Limits::default()
     };
-    execute_within(&cache.connection(), sql, &limits)
+    execute_within(cache.address(), sql, limits, &SLOTS)
 }
 
-/// [`execute_sql`] on a connection of the caller's own.
-pub fn execute_sql_on(conn: &Connection, sql: &str) -> Result<QueryResult, QueryError> {
-    execute_within(conn, sql, &Limits::default())
+/// [`execute_sql`] on a database that the caller has not opened.
+pub fn execute_sql_at(database: &Path, sql: &str) -> Result<QueryResult, QueryError> {
+    execute_within(database, sql, Limits::default(), &SLOTS)
 }
 
+/// Runs a query on a thread and a connection of its own, so that nothing else waits for it:
+/// neither the vault's connection nor, in the daemon, a thread that answers requests.
+///
+/// The answer comes in time even if SQLite does not end in time. The thread then counts as a
+/// running query until it does.
 fn execute_within(
-    conn: &Connection,
+    database: &Path,
+    sql: &str,
+    limits: Limits,
+    slots: &'static Slots,
+) -> Result<QueryResult, QueryError> {
+    let (database, sql, time) = (database.to_path_buf(), sql.to_string(), limits.time);
+    waiting(move || {
+        let slot = slots.take(MAX_WAIT)?;
+        let (send, answer) = mpsc::sync_channel(1);
+        std::thread::Builder::new()
+            .name("query".to_string())
+            .spawn(move || {
+                let _slot = slot;
+                let until = Instant::now() + limits.time;
+                let result = with_budget(MEMORY, until, || run(&database, &sql, &limits, until));
+                // Nobody is there any more if this took too long.
+                let _ = send.send(result);
+            })
+            .map_err(|error| QueryError::ExecutionError(error.to_string()))?;
+        match answer.recv_timeout(time + GRACE) {
+            Ok(result) => result,
+            Err(RecvTimeoutError::Timeout) => Err(QueryError::TookTooLong(time)),
+            Err(RecvTimeoutError::Disconnected) => Err(QueryError::ExecutionError(
+                "the query ended without an answer".to_string(),
+            )),
+        }
+    })
+}
+
+/// Runs what waits for another thread, and lets the async runtime use this one's place.
+fn waiting<T>(wait: impl FnOnce() -> T) -> T {
+    let runtime = tokio::runtime::Handle::try_current().map(|handle| handle.runtime_flavor());
+    match runtime {
+        Ok(tokio::runtime::RuntimeFlavor::MultiThread) => tokio::task::block_in_place(wait),
+        _ => wait(),
+    }
+}
+
+/// The queries that run in this process.
+struct Slots {
+    /// How many run, and how many wait.
+    count: Mutex<(usize, usize)>,
+    changed: Condvar,
+}
+
+struct Slot(&'static Slots);
+
+impl Slots {
+    const fn new() -> Self {
+        Self {
+            count: Mutex::new((0, 0)),
+            changed: Condvar::new(),
+        }
+    }
+
+    fn take(&'static self, wait: Duration) -> Result<Slot, QueryError> {
+        let mut count = self.count();
+        if count.0 >= MAX_RUNNING && count.1 >= MAX_WAITING {
+            return Err(QueryError::Busy);
+        }
+        count.1 += 1;
+        let (mut count, _) = self
+            .changed
+            .wait_timeout_while(count, wait, |(running, _)| *running >= MAX_RUNNING)
+            .unwrap_or_else(PoisonError::into_inner);
+        count.1 -= 1;
+        if count.0 >= MAX_RUNNING {
+            return Err(QueryError::Busy);
+        }
+        count.0 += 1;
+        Ok(Slot(self))
+    }
+
+    fn count(&self) -> MutexGuard<'_, (usize, usize)> {
+        self.count.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+impl Drop for Slot {
+    fn drop(&mut self) {
+        self.0.count().0 -= 1;
+        self.0.changed.notify_one();
+    }
+}
+
+fn run(
+    database: &Path,
     sql: &str,
     limits: &Limits,
+    until: Instant,
 ) -> Result<QueryResult, QueryError> {
-    let query_error = |err: rusqlite::Error| match err.sqlite_error_code() {
-        Some(ErrorCode::OperationInterrupted) => QueryError::TookTooLong(limits.time),
-        _ => QueryError::ExecutionError(err.to_string()),
+    let query_error = |error: rusqlite::Error| {
+        if Instant::now() >= until {
+            return QueryError::TookTooLong(limits.time);
+        }
+        match error.sqlite_error_code() {
+            Some(ErrorCode::OutOfMemory) => QueryError::TooMuchMemory,
+            _ => QueryError::ExecutionError(error.to_string()),
+        }
     };
 
     let trimmed = sql.trim().to_uppercase();
@@ -181,11 +236,17 @@ fn execute_within(
         return Err(QueryError::NotReadOnly);
     }
 
-    let _read_only = ReadOnly::start(conn).map_err(query_error)?;
-    let _small_steps = SmallSteps::start(conn).map_err(query_error)?;
-    // After `ReadOnly`, so that it ends before: SQLite must not stop the end of that.
-    let _time_limit = TimeLimit::start(conn, limits.time);
-    let mut stmt = conn.prepare(sql).map_err(query_error)?;
+    let conn = open(database, until).map_err(query_error)?;
+    let mut stmt = conn
+        .prepare(sql)
+        .map_err(|error| match query_error(error) {
+            // SQLite says this if a limit for the number of steps is too low, too. The text of a
+            // query is too short to need that much memory.
+            QueryError::TooMuchMemory => {
+                QueryError::ExecutionError("the query is too complex".to_string())
+            }
+            error => error,
+        })?;
     // `WITH` can also start a statement that writes.
     if !stmt.readonly() {
         return Err(QueryError::NotReadOnly);
@@ -224,6 +285,23 @@ fn execute_within(
     })
 }
 
+/// A connection for one query. It cannot change the database, whatever the query calls.
+fn open(database: &Path, until: Instant) -> rusqlite::Result<Connection> {
+    let conn = Connection::open_with_flags(
+        database,
+        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_URI,
+    )?;
+    conn.busy_timeout(until.saturating_duration_since(Instant::now()))?;
+    // What a query sorts counts as its memory, and does not fill the disk.
+    conn.execute_batch("PRAGMA temp_store=MEMORY;")?;
+    for (limit, value) in SQLITE_LIMITS {
+        conn.set_limit(limit, value)?;
+    }
+    replace_functions(&conn, MAX_LENGTH as usize, until)?;
+    conn.progress_handler(STEPS_BETWEEN_CHECKS, Some(move || Instant::now() >= until));
+    Ok(conn)
+}
+
 fn size(value: &ValueRef<'_>) -> usize {
     VALUE_BYTES
         + match value {
@@ -248,19 +326,33 @@ fn json_value(value: ValueRef<'_>) -> JsonValue {
 
 #[cfg(test)]
 mod tests {
-    use std::time::Duration;
+    use std::time::{Duration, Instant};
 
     use notesmith_index::VaultCache;
     use serde_json::json;
 
-    use super::{Limits, QueryError, execute_sql, execute_sql_with_options, execute_within};
+    use super::{
+        Limits, MAX_RUNNING, MAX_WAITING, QueryError, Slots, execute_sql, execute_sql_with_options,
+        execute_within,
+    };
     use crate::DEFAULT_MAX_ROWS;
 
-    const NO_TIME: Limits = Limits {
-        time: Duration::ZERO,
-        rows: DEFAULT_MAX_ROWS,
-        bytes: usize::MAX,
-    };
+    fn within(
+        cache: &VaultCache,
+        sql: &str,
+        limits: Limits,
+    ) -> Result<super::QueryResult, QueryError> {
+        // Of its own, so that tests do not wait for each other.
+        let slots = Box::leak(Box::new(Slots::new()));
+        execute_within(cache.address(), sql, limits, slots)
+    }
+
+    fn in_time(milliseconds: u64) -> Limits {
+        Limits {
+            time: Duration::from_millis(milliseconds),
+            ..Limits::default()
+        }
+    }
 
     /// The numbers from 1 as `c(n)`: many steps without reading a table.
     fn numbers(end: u32) -> String {
@@ -272,63 +364,215 @@ mod tests {
         let cache = VaultCache::open_in_memory().unwrap();
         let count = |end| numbers(end) + "SELECT COUNT(*) FROM c";
 
-        let error = execute_within(&cache.connection(), &count(5_000_000), &NO_TIME).unwrap_err();
+        let started = Instant::now();
+        let error = within(&cache, &count(4_000_000_000), in_time(300)).unwrap_err();
         assert!(matches!(error, QueryError::TookTooLong(_)), "{error}");
+        assert!(started.elapsed() < Duration::from_secs(5));
 
         let result = execute_sql(&cache, &count(100_000)).unwrap();
         assert_eq!(result.rows, vec![vec![json!(100_000)]]);
     }
 
+    /// Here SQLite never asks whether it should stop: there is one row and no jump.
     #[test]
-    fn looks_at_the_time_between_a_few_costly_steps() {
+    fn costly_expressions_in_one_row_end_in_time_and_take_bounded_memory() {
         let cache = VaultCache::open_in_memory().unwrap();
-        let sql = numbers(200) + "SELECT SUM(length(hex(zeroblob(10)))) FROM c";
-        let error = execute_within(&cache.connection(), &sql, &NO_TIME).unwrap_err();
-        assert!(matches!(error, QueryError::TookTooLong(_)), "{error}");
-    }
+        let text = "(SELECT hex(zeroblob(1000000)) AS t)";
+        let sum = |count: usize, call: &str| vec![call; count].join("+");
+        let pattern = "_".repeat(980);
 
-    #[test]
-    fn the_time_limit_ends_with_the_query() {
-        let cache = VaultCache::open_in_memory().unwrap();
-        execute_within(&cache.connection(), "SELECT 1", &NO_TIME).unwrap();
-
-        let count: i64 = cache
-            .connection()
-            .query_row(&(numbers(100_000) + "SELECT COUNT(*) FROM c"), [], |row| {
-                row.get(0)
-            })
-            .unwrap();
-
-        assert_eq!(count, 100_000);
-    }
-
-    #[test]
-    fn a_query_makes_no_text_of_any_length_and_the_vault_still_can() {
-        let cache = VaultCache::open_in_memory().unwrap();
-        for sql in [
-            "SELECT length(hex(zeroblob(400000000)))",
-            "SELECT 'a' LIKE hex(zeroblob(1000))",
-            "SELECT replace(hex(zeroblob(5000)), '0', hex(zeroblob(5000)))",
+        for (sql, too_long) in [
+            (
+                format!("SELECT {} FROM {text}", sum(400, "length(upper(t))")),
+                None,
+            ),
+            (
+                format!(
+                    "SELECT {} FROM {text}",
+                    sum(40, &format!("(t LIKE '%{pattern}1%')"))
+                ),
+                Some(true),
+            ),
+            (
+                format!(
+                    "SELECT {} FROM {text}",
+                    sum(400, "length(replace(t, '0', '1'))")
+                ),
+                None,
+            ),
+            (
+                format!(
+                    "SELECT {} FROM {text}",
+                    vec![sum(120, "length(t || 1)"); 20].join(",")
+                ),
+                None,
+            ),
+            (
+                // Each value is needed until the end.
+                format!(
+                    "SELECT length({}) FROM {text}",
+                    vec!["upper(t)"; 90].join("||")
+                ),
+                Some(false),
+            ),
         ] {
-            let error = execute_sql(&cache, sql).unwrap_err().to_string();
-            assert!(error.contains("too"), "{error}");
+            let started = Instant::now();
+            let error = within(&cache, &sql, in_time(700)).unwrap_err();
+            assert!(started.elapsed() < Duration::from_secs(3), "{started:?}");
+            let expected = match too_long {
+                Some(true) => matches!(error, QueryError::TookTooLong(_)),
+                Some(false) => !matches!(error, QueryError::NotReadOnly | QueryError::Busy),
+                None => matches!(
+                    error,
+                    QueryError::TookTooLong(_) | QueryError::TooMuchMemory
+                ),
+            };
+            assert!(expected, "{}: {error}", &sql[..60]);
         }
-        let error = execute_sql(&cache, "SELECT json_patch('{}', '{}')").unwrap_err();
-        assert!(error.to_string().contains("not available"), "{error}");
-        assert!(execute_sql(&cache, &format!("SELECT 1{}", ", 1".repeat(200))).is_err());
+    }
+
+    #[test]
+    fn a_statement_has_a_bounded_number_of_steps() {
+        let cache = VaultCache::open_in_memory().unwrap();
+        let sum = vec!["abs(n)"; 450].join("+");
+        for sql in [
+            numbers(1) + &format!("SELECT {} FROM c", vec![sum.as_str(); 25].join(",")),
+            format!("SELECT '{}'", "a".repeat(100_000)),
+            format!("SELECT {}1", "1+".repeat(500)),
+            format!("SELECT 1{}", ", 1".repeat(200)),
+            format!("SELECT max(1{})", ", 1".repeat(100)),
+        ] {
+            let error = execute_sql(&cache, &sql).unwrap_err();
+            assert!(matches!(error, QueryError::ExecutionError(_)), "{error}");
+        }
+    }
+
+    #[test]
+    fn a_query_with_too_much_memory_says_so_and_the_vault_has_no_limit() {
+        let cache = VaultCache::open_in_memory().unwrap();
+        // Sorting needs all rows.
+        let sql = numbers(1000) + "SELECT hex(zeroblob(500000)) AS t FROM c ORDER BY t, n";
+        let error = execute_sql(&cache, &sql).unwrap_err();
+        assert!(matches!(error, QueryError::TooMuchMemory), "{error}");
+        assert!(error.to_string().contains("256 MiB"), "{error}");
 
         let long: i64 = cache
             .connection()
-            .query_row("SELECT length(zeroblob(3000000))", [], |row| row.get(0))
+            .query_row("SELECT length(hex(zeroblob(200000000)))", [], |row| {
+                row.get(0)
+            })
             .unwrap();
-        assert_eq!(long, 3_000_000);
+        assert_eq!(long, 400_000_000);
     }
 
     #[test]
-    fn a_line_with_a_picture_inside_can_be_read() {
+    fn the_answer_comes_in_time_while_the_thread_is_still_at_work() {
+        // A lock that SQLite waits for, on a file.
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("a.db");
+        let other = rusqlite::Connection::open(&path).unwrap();
+        other
+            .execute_batch("CREATE TABLE t (a); PRAGMA locking_mode=EXCLUSIVE; BEGIN EXCLUSIVE;")
+            .unwrap();
+        let slots: &'static Slots = Box::leak(Box::new(Slots::new()));
+        let started = Instant::now();
+        let error = execute_within(&path, "SELECT * FROM t", in_time(200), slots).unwrap_err();
+        assert!(matches!(error, QueryError::TookTooLong(_)), "{error}");
+        assert!(started.elapsed() < Duration::from_secs(2));
+    }
+
+    #[test]
+    fn only_a_few_queries_run_at_once_and_the_others_wait() {
+        let slots: &'static Slots = Box::leak(Box::new(Slots::new()));
+        let mut running: Vec<_> = (0..MAX_RUNNING)
+            .map(|_| slots.take(Duration::ZERO).unwrap())
+            .collect();
+        assert!(matches!(
+            slots.take(Duration::from_millis(20)),
+            Err(QueryError::Busy)
+        ));
+
+        std::thread::scope(|scope| {
+            let next = scope.spawn(|| slots.take(Duration::from_secs(60)).map(drop));
+            while slots.count().1 == 0 {
+                std::thread::yield_now();
+            }
+            running.pop();
+            next.join().unwrap().unwrap();
+        });
+
+        running.push(slots.take(Duration::ZERO).unwrap());
+        slots.count().1 = MAX_WAITING;
+        let started = Instant::now();
+        assert!(matches!(
+            slots.take(Duration::from_secs(60)),
+            Err(QueryError::Busy)
+        ));
+        assert!(
+            started.elapsed() < Duration::from_secs(5),
+            "refused at once"
+        );
+
+        slots.count().1 = 0;
+        drop(running);
+        assert_eq!(*slots.count(), (0, 0));
+    }
+
+    #[test]
+    fn a_query_sees_what_was_just_saved_and_holds_nobody_up() {
+        let folder = tempfile::tempdir().unwrap();
+        let cache = VaultCache::open(&folder.path().join("cache.db")).unwrap();
+        cache
+            .connection()
+            .execute_batch("CREATE TABLE sample (value INTEGER)")
+            .unwrap();
+        for value in 1..=20 {
+            cache
+                .connection()
+                .execute("INSERT INTO sample VALUES (?1)", [value])
+                .unwrap();
+            let result = execute_sql(&cache, "SELECT MAX(value) FROM sample").unwrap();
+            assert_eq!(result.rows, vec![vec![json!(value)]]);
+        }
+
+        // While someone has the vault's connection, and in the middle of a change.
+        let conn = cache.connection();
+        conn.execute_batch("BEGIN IMMEDIATE; DELETE FROM sample;")
+            .unwrap();
+        let result = execute_sql(&cache, "SELECT COUNT(*) FROM sample").unwrap();
+        assert_eq!(result.rows, vec![vec![json!(20)]]);
+        conn.execute_batch("ROLLBACK;").unwrap();
+        drop(conn);
+
+        let endless = numbers(4_000_000_000) + "SELECT COUNT(*) FROM c, sample";
+        std::thread::scope(|scope| {
+            let query = scope.spawn(|| within(&cache, &endless, in_time(1000)));
+            std::thread::sleep(Duration::from_millis(100));
+            let started = Instant::now();
+            cache
+                .connection()
+                .execute("INSERT INTO sample VALUES (21)", [])
+                .unwrap();
+            assert!(started.elapsed() < Duration::from_millis(500));
+            query.join().unwrap().unwrap_err();
+        });
+    }
+
+    #[test]
+    fn a_line_with_a_large_picture_inside_can_be_read() {
         let cache = VaultCache::open_in_memory().unwrap();
-        let result = execute_sql(&cache, "SELECT hex(zeroblob(900000))").unwrap();
-        assert_eq!(result.rows[0][0].as_str().unwrap().len(), 1_800_000);
+        let result = execute_sql(&cache, "SELECT hex(zeroblob(5000000))").unwrap();
+        assert_eq!(result.rows[0][0].as_str().unwrap().len(), 10_000_000);
+
+        for sql in [
+            "SELECT length(hex(zeroblob(400000000)))",
+            "SELECT replace(hex(zeroblob(50000)), '0', hex(zeroblob(50000)))",
+        ] {
+            let error = execute_sql(&cache, sql).unwrap_err().to_string();
+            assert!(error.contains("too big"), "{error}");
+        }
+        let error = execute_sql(&cache, "SELECT json_patch('{}', '{}')").unwrap_err();
+        assert!(error.to_string().contains("not available"), "{error}");
     }
 
     #[test]
@@ -349,7 +593,7 @@ mod tests {
             ..Limits::default()
         };
         let sql = numbers(100) + "SELECT hex(zeroblob(500)) FROM c";
-        let result = execute_within(&cache.connection(), &sql, &limits).unwrap();
+        let result = within(&cache, &sql, limits).unwrap();
         assert_eq!(result.row_count, 9);
         assert!(result.truncated);
     }
@@ -430,7 +674,7 @@ mod tests {
         {
             let conn = cache.connection();
             conn.execute_batch(
-                "CREATE TEMP TABLE sample (value INTEGER);
+                "CREATE TABLE sample (value INTEGER);
                  INSERT INTO sample (value) VALUES (1), (2), (3);",
             )
             .unwrap();
@@ -485,7 +729,6 @@ mod tests {
         assert!(execute_sql(&cache, "SELECT * FROM pragma_optimize(65538)").is_err());
         assert_eq!(tables(), before);
 
-        // After an answer, an error of the query, and one of its text.
         for sql in ["SELECT 1", "SELECT abs(-9223372036854775808)", "SELECT ("] {
             let _ = execute_sql(&cache, sql);
             cache

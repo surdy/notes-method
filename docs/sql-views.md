@@ -223,13 +223,20 @@ SELECT note_path, period_kind FROM v_periodic ORDER BY period_start DESC;
 
 ## Limits of a query
 
-While a query runs, the rest of the vault waits for it. So every query, wherever it comes from:
+Every query, wherever it comes from, runs on a connection of its own. Nothing else waits for it,
+and it sees what was saved before it started. A query:
 
-- is stopped with an error after 10 seconds,
+- gets an answer after 10 seconds at the latest. If it has not ended by then, that is an error, and
+  the query is told to end. SQLite cannot stop in the middle of a step, so the query can go on for
+  a moment, which no one waits for,
+- may use 256 MiB of memory, sorting included,
+- waits if 4 others are running, those that are told to end included. After 5 seconds, or if 60
+  are waiting already, the answer is an error,
 - answers with at most 10,000 rows (`max_rows` of the HTTP route changes this) and 32 MiB of
   values; the answer says `truncated: true` if there is more,
-- cannot read or make a text or blob of more than 2,000,000 bytes (`string or blob too big`),
-  use a `LIKE` or `GLOB` pattern of more than 1,000 bytes, or have more than 200 columns,
+- cannot read or make a text or blob of more than 32 MiB (`string or blob too big`),
+- can have up to 100,000 bytes, 200 columns, 100 arguments for a function, 500 expressions inside
+  each other, and about 20,000 of SQLite's steps, the views it uses included,
 - cannot change anything, and cannot call `json_patch`, `jsonb_patch` or `unhex` with two
   arguments.
 

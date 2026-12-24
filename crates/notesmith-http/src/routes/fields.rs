@@ -10,6 +10,8 @@ use serde_json::{Value, json};
 
 use crate::server::SharedAppState;
 
+use super::helpers::renderer;
+
 const MAX_SUGGESTIONS: usize = 50;
 const MAX_QUERY_ROWS: usize = 1_000;
 
@@ -39,14 +41,7 @@ pub async fn suggest_field_values(
     Path((vault_name, key)): Path<(String, String)>,
     Query(query): Query<SuggestQuery>,
 ) -> Result<Json<Vec<String>>, (StatusCode, Json<Value>)> {
-    let state = state.read().await;
-    let vault = state.vaults.get(&vault_name).ok_or_else(|| {
-        (
-            StatusCode::NOT_FOUND,
-            Json(json!({ "error": format!("vault not found: {vault_name}") })),
-        )
-    })?;
-
+    let vault = renderer(&state, &vault_name).await?;
     let registry = FieldRegistry::load(&vault.root);
     let Some(definition) = registry.get(&key) else {
         return Ok(Json(Vec::new()));

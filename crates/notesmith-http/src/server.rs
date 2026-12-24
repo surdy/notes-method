@@ -55,6 +55,31 @@ pub struct VaultState {
     pub parse_warnings: Arc<crate::parse_warnings::ParseWarnings>,
 }
 
+/// The parts of a [`VaultState`] that render templates and prompts.
+///
+/// Their queries and scripts can take many seconds. Whoever renders does it with these, after
+/// the lock of the [`AppState`] is released: a change of the vaults would wait for the lock, and
+/// every other request for the change.
+pub struct Renderer {
+    pub root: PathBuf,
+    pub config: Arc<VaultConfig>,
+    pub templates: Arc<notesmith_templates::TemplateEngine>,
+    pub engine: NativeVaultEngine,
+    pub cache: Arc<VaultCache>,
+}
+
+impl VaultState {
+    pub fn renderer(&self) -> Renderer {
+        Renderer {
+            root: self.root.clone(),
+            config: self.vault_config.load_full(),
+            templates: self.template_engine.clone(),
+            engine: NativeVaultEngine,
+            cache: self.cache.clone(),
+        }
+    }
+}
+
 pub struct AppState {
     pub vaults: HashMap<String, VaultState>,
     pub event_tx: events::EventSender,

@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 use crate::events::{self, EventType, VaultEvent};
 use crate::server::SharedAppState;
 
-use super::helpers::{internal_error, note_error, render_prompt_error};
+use super::helpers::{internal_error, note_error, render_prompt_error, renderer, vault};
 
 #[derive(Debug, Deserialize)]
 pub struct AgentCreateRequest {
@@ -23,33 +23,25 @@ pub async fn get_daily_note(
     State(state): State<SharedAppState>,
     Path((vault_name, date)): Path<(String, String)>,
 ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
-    let state = state.read().await;
-    let vault = state.vaults.get(&vault_name).ok_or_else(|| {
-        (
-            StatusCode::NOT_FOUND,
-            Json(json!({ "error": format!("vault not found: {vault_name}") })),
-        )
-    })?;
-
+    let renderer = renderer(&state, &vault_name).await?;
     let parsed_date = chrono::NaiveDate::parse_from_str(&date, "%Y-%m-%d").map_err(|e| {
         (
             StatusCode::BAD_REQUEST,
             Json(json!({ "error": format!("invalid date: {e}") })),
         )
     })?;
-    let config = vault.vault_config.load();
     let resolved = crate::scheduler::resolve_periodic_note(
-        &config.periodic,
+        &renderer.config.periodic,
         PeriodKind::Daily,
         parsed_date,
-        &vault.template_engine,
+        &renderer.templates,
     )
     .map_err(internal_error)?;
     let note_path = VaultPath::new(resolved.path);
 
-    let content = vault
+    let content = renderer
         .engine
-        .read(&vault.root, &note_path)
+        .read(&renderer.root, &note_path)
         .map_err(note_error)?;
     let vault_id = VaultName::new(vault_name.clone());
     let parsed = parse_note(&vault_id, &note_path, &content);
@@ -65,14 +57,7 @@ pub async fn create_daily_note(
     State(state): State<SharedAppState>,
     Path((vault_name, date)): Path<(String, String)>,
 ) -> Result<(StatusCode, Json<Value>), (StatusCode, Json<Value>)> {
-    let state = state.read().await;
-    let vault = state.vaults.get(&vault_name).ok_or_else(|| {
-        (
-            StatusCode::NOT_FOUND,
-            Json(json!({ "error": format!("vault not found: {vault_name}") })),
-        )
-    })?;
-
+    let renderer = renderer(&state, &vault_name).await?;
     let parsed_date = chrono::NaiveDate::parse_from_str(&date, "%Y-%m-%d").map_err(|e| {
         (
             StatusCode::BAD_REQUEST,
@@ -80,18 +65,19 @@ pub async fn create_daily_note(
         )
     })?;
 
-    let config = vault.vault_config.load();
     let result = crate::scheduler::ensure_periodic_note(
-        &vault.root,
-        &config.periodic,
+        &renderer.root,
+        &renderer.config.periodic,
         PeriodKind::Daily,
         parsed_date,
-        &vault.template_engine,
-        &vault.engine,
+        &renderer.templates,
+        &renderer.engine,
     )
     .map_err(internal_error)?;
 
     if let Some(path) = result.created_path.as_deref() {
+        let state = state.read().await;
+        let vault = vault(&state, &vault_name)?;
         refresh_daily_indexes(vault, &vault_name, path).map_err(internal_error)?;
         events::emit(
             &state.event_tx,
@@ -118,25 +104,20 @@ pub async fn agent_create_daily(
     Path(vault_name): Path<String>,
     Json(request): Json<AgentCreateRequest>,
 ) -> Result<(StatusCode, Json<Value>), (StatusCode, Json<Value>)> {
-    let state = state.read().await;
-    let vault = state.vaults.get(&vault_name).ok_or_else(|| {
-        (
-            StatusCode::NOT_FOUND,
-            Json(json!({ "error": format!("vault not found: {vault_name}") })),
-        )
-    })?;
+    let renderer = renderer(&state, &vault_name).await?;
     let (parsed_date, date_str) = parse_daily_date(request.date.as_deref())?;
-    let config = vault.vault_config.load();
     let resolved = crate::scheduler::resolve_periodic_note(
-        &config.periodic,
+        &renderer.config.periodic,
         PeriodKind::Daily,
         parsed_date,
-        &vault.template_engine,
+        &renderer.templates,
     )
     .map_err(internal_error)?;
     let note_path = VaultPath::new(resolved.path);
 
     if let Some(content) = request.content {
+        let state = state.read().await;
+        let vault = vault(&state, &vault_name)?;
         match vault.engine.read(&vault.root, &note_path) {
             Ok(_) => {
                 return Err((
@@ -185,7 +166,7 @@ pub async fn agent_create_daily(
     } else {
         // Shared with `GET /api/v/{vault}/agent-prompts/{name}` (issue #282):
         // the daily agent prompt is just the `daily-note` template.
-        let prompt = crate::prompt_render::render_prompt(vault, "daily-note", &date_str)
+        let prompt = crate::prompt_render::render_prompt(&renderer, "daily-note", &date_str)
             .map_err(render_prompt_error)?;
 
         Ok((

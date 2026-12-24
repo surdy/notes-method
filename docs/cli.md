@@ -295,7 +295,7 @@ Execute read-only SQL against the daemon's SQLite cache. The CLI auto-starts the
 notesmith query sql "SELECT title, updated_at FROM v_notes LIMIT 10"
 ```
 
-Text output renders a formatted table. JSON output returns the full `QueryResult` object.
+Text output renders a formatted table, with a last line that says so if there were more rows. JSON output returns the full `QueryResult` object. See [the limits of a query](sql-views.md#limits-of-a-query).
 
 **Examples:**
 

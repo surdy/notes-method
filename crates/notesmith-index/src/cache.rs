@@ -1,5 +1,6 @@
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
@@ -9,6 +10,7 @@ use notesmith_core::Note;
 use rusqlite::{Connection, ErrorCode};
 
 use crate::indexer::CacheIndexer;
+use crate::memory::prepare_sqlite;
 use crate::open_lock::OpenLock;
 use crate::schema::create_schema;
 use crate::user_views::load_user_views;
@@ -20,6 +22,7 @@ const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
 pub struct VaultCache {
     conn: Mutex<Connection>,
     cache_path: PathBuf,
+    address: PathBuf,
 }
 
 impl VaultCache {
@@ -97,12 +100,21 @@ impl VaultCache {
     }
 
     pub fn open_in_memory() -> anyhow::Result<Self> {
-        let conn = Connection::open_in_memory()?;
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+
+        prepare_sqlite();
+        // With a name, so that queries can open it, too. It is gone with its last connection.
+        let name = format!(
+            "file:/notesmith-cache-{}?vfs=memdb",
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        );
+        let conn = Connection::open(&name)?;
         create_schema(&conn)?;
 
         Ok(Self {
             conn: Mutex::new(conn),
             cache_path: PathBuf::from(":memory:"),
+            address: PathBuf::from(name),
         })
     }
 
@@ -121,6 +133,7 @@ impl VaultCache {
         vault_root: Option<&Path>,
         timeout: Duration,
     ) -> rusqlite::Result<Self> {
+        prepare_sqlite();
         let deadline = Instant::now() + timeout;
         let conn = Connection::open(cache_path)?;
         enable_wal(&conn, deadline)?;
@@ -136,6 +149,7 @@ impl VaultCache {
         Ok(Self {
             conn: Mutex::new(conn),
             cache_path: cache_path.to_path_buf(),
+            address: cache_path.to_path_buf(),
         })
     }
 
@@ -232,6 +246,12 @@ impl VaultCache {
 
     pub fn cache_path(&self) -> &Path {
         &self.cache_path
+    }
+
+    /// What SQLite opens this cache with, also one in memory. A new connection sees all that
+    /// was committed before, without waiting for this one: a cache in a file is in WAL mode.
+    pub fn address(&self) -> &Path {
+        &self.address
     }
 }
 
@@ -716,6 +736,7 @@ mod tests {
         }
         let cache = VaultCache {
             conn: std::sync::Mutex::new(Connection::open(&cache_path).unwrap()),
+            address: cache_path.clone(),
             cache_path,
         };
 
