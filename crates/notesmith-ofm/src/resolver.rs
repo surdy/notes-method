@@ -209,6 +209,24 @@ mod tests {
         let dots = |count: usize| files.file("b.md", &("./".repeat(count) + "a"));
         assert_eq!(dots(LONGEST / 2 - 1).as_deref(), Some("a.md"));
         assert_eq!(dots(LONGEST / 2), None);
+        let files = Files::new(["ab.md", "abc.md"]);
+        let long = |name: &str| files.file("b.md", &("./".repeat(LONGEST / 2 - 1) + name));
+        assert_eq!(long("ab").as_deref(), Some("ab.md"));
+        assert_eq!(long("abc"), None);
+    }
+
+    /// As JavaScript counts: neither bytes nor characters. Not captured.
+    #[test]
+    fn the_shortest_path_is_that_in_utf_16() {
+        let first = |paths: [&'static str; 2]| Files::new(paths).file("n/b.md", "a");
+        let two_bytes = "\u{e9}\u{e9}/a.md";
+        assert_eq!(first(["xyz/a.md", two_bytes]).as_deref(), Some(two_bytes));
+        // As long as the other, so the alphabet decides.
+        assert_eq!(
+            first(["\u{1f389}/a.md", "xy/a.md"]).as_deref(),
+            Some("xy/a.md")
+        );
+        assert_eq!(first(["xy/a.md", "wz/a.md"]).as_deref(), Some("wz/a.md"));
     }
 
     #[test]
