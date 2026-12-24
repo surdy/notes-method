@@ -175,6 +175,10 @@ The syntax is that of remark-parse 8, see "Inlines". From the captures:
 - **An image from elsewhere is loaded when the page is shown**, with `referrerpolicy="no-referrer"`, as Obsidian does
   it. That is point 4 of "What is not decided" below. It is still open, and has to be settled before the daemon
   shows pages (#325).
+- **For #325: who shows a page must go by `data-href`**, never by the `href` of an `internal-link`. `[a](//example.com/a)`
+  and `[e](\\\\evil.com\\x)` are links into the vault with that address as their `href`, as in Obsidian, and a browser
+  would leave the vault with them. For addresses of external links there has to be a list of schemes that are allowed,
+  in the place of the list of those that run a program.
 - **An image of the vault is an embed**, and is text until #318, but the metadata has it already. One by reference
   is written with its address as it stands, where Obsidian has the file it found
   (`link-markdown/by-reference-embedded`). This too is for #318.
@@ -182,10 +186,11 @@ The syntax is that of remark-parse 8, see "Inlines". From the captures:
   and opened again. `[a [[b]] c](d)` has to become `<a>a </a><a>b</a> c`, because that is what a browser makes of
   it (`links/boundary-link-wikilink-in-text`). Metadata has both, the outer one first, with all of its text.
 
-**Two budgets are for what a note has once and the output many times.** Neither can be met by a note without that:
+**What a note has once and the output many times**:
 
-- A definition has its address on the page once for each reference. A note of 20 KB could make a page of 60 MB.
-  So the definitions that are written may have 1 MiB and twice the note together, else `TooMuchHtml`.
+- A definition has its address on the page once for each reference. A note of 20 KB can make a page of 60 MB. Only
+  the length of the page limits that, so that `[docs]` can be there as often as anyone likes. So that no other work
+  is repeated, a definition is read for its first reference, and its attributes are copied from there for the others.
 - Links in links, 100 deep, have the text of the inner ones in each. So all links and embeds of a note may have
   8 MiB and eight times the note together, else `TooMuchMetadata`.
 
@@ -374,7 +379,7 @@ of each part are read alone: `&copy@ b` stays as written, and `a&copy@b.example`
 (`autolinks/malformed-reference-before-at-sign`, `malformed-reference-in-mail`).
 
 **Addresses without markers** (`bare.rs`) are those of remark-parse 8, and all captures agree. Names without a
-folder are in `autolinks/`, and those that are not in the corpus yet come with the next captures for #309.
+folder are in `autolinks/`.
 
 - **Before all other inlines.** So `` ` ``, `[[`, `%%`, `$`, `|` and a backslash belong to an address, up to white
   space or `<`. Only an inline that was open before it ends it, because its content ends: `*https://a.bc*`.
@@ -732,11 +737,18 @@ then.
 | a line with the character of its mark once more opens nothing, a mark after text on its line neither, and one that is never closed hides the rest. In the corpus since #378 | `%%a%% b %%c\n# d`; `$$a $b\n# c`; `$$x$$ and more\n# H`; `%% 5 % a\n# b\n%%`; `%%%\n# a\n%%`; `a %% b\n%%\n\n# H`; `%% note to self\n\n# H\n\n- a`; `$$ 5\n\n# H\n\n- a` |
 | a `$$` or `%%` alone in a paragraph hides blocks up to the next, over blank lines, a guess | `a\n$$\nx\n\n$$\n\n# H`, and the same with `%%`; `%%\n# a %%\n# b`; `> %%\n> # a\n\n# b`; `- $$\n  x\n\n# b` |
 | links count at any size | a note of one line, longer than 4 MiB, with one link |
+| `d` is the target | `[a][b\]c]` with `[b\]c]: d` |
+| no link, because the spaces count | `[ a ]` with `[a]: b` |
+| a reference, whose text is no address of its own | `[https://example.com/a]` with a definition of that name |
+| a link in the vault, as with `//` | `[a](/\\example.com)` |
+| one address, `f\|g` | `[e](f\|g)` outside of a table |
+| both are names of files, with an `href`: the first is `javascript&colon;x` there | `[a](javascript\&colon;x)`, `[a](javascript%3Ax)` |
+| all of it text | `\| <?\|<?> x \|` as a row of a table |
 | what a paragraph ends with is not part of a mail, and one with `-` or `_` there is none, by remark-parse 8 alone | `a@b.cd.`, `a@b.cd-` and `a@b.cd_`, each alone in a note |
 | a space at the start of emphasis stays after a plain line ending | `a`, a line ending, `_ b_` |
 | an item before a list ends one character early after two byte order marks in Obsidian, and not here. One capture, `byte-order-mark/malformed-marks-two-before-list`, stands alone | the same with a paragraph in the item, and with one item |
 | destination ends at U+00A0 | `[a](b` U+00A0 `"c")` |
-| escapes are read before entities, as after a fence: here `&copy;` | `[a](b\&copy;)`, `[a](b '\&copy;')`, `![\&copy;](b)` |
+| escapes are read before entities, as after a fence: here `&copy;` | `[a](b\&copy;)`, `[a](b '\&copy;')`, `![\&copy;](https://example.com/c.png)` |
 | external, by one note with `foo):` | `[a](b/c:d.md)`, `[a](#a:b)` |
 | `aria-label` is always there | `[https://a.b](https://a.b)`, where text and address are the same |
 | a reference, but no footnote | `[a][^1]`, `![^1]` |

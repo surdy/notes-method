@@ -816,28 +816,40 @@ fn a_link_ends_where_another_one_starts() {
     check("**[a [[b]]](c)**", "<strong><a>a </a><a>b</a></strong>");
 }
 
-/// Each reference has all of it on the page again.
+/// The address is on the page for each reference, which only the length of the page limits.
 #[test]
-fn a_definition_has_a_budget() {
-    let write = |references: usize, address: usize| {
-        let source = format!(
-            "[a]: b:{}\n\n{}",
-            "c".repeat(address),
-            "[a] ".repeat(references)
-        );
-        write(
+fn a_definition_can_have_many_references() {
+    let many = |reference: &str, count: usize, address: &str| {
+        let source = format!("{}\n\n[a]: {address}", reference.repeat(count));
+        let page = write(
             &parse(&source).unwrap(),
             "a.md",
             &Options::default(),
             &NoFiles,
-        )
+        );
+        page.map(|page| page.matches(address).count())
     };
-    assert!(write(1_000, 1_000).is_ok());
-    assert_eq!(write(2_000, 1_000), Err(Refusal::TooMuchHtml));
-    assert!(write(100_000, 10).is_ok());
-    // A long note may have a little more, but not many times itself.
-    assert!(write(4, 400_000).is_ok());
-    assert_eq!(write(10, 400_000), Err(Refusal::TooMuchHtml));
+    let address = format!("https://example.com/{}", "b".repeat(40));
+    assert_eq!(many("[a] ", 40_000, &address), Ok(80_000));
+    let picture = format!("data:image/png;base64,{}", "c".repeat(600_000));
+    assert_eq!(many("![][a] ", 5, &picture), Ok(5));
+    assert_eq!(many("![][a] ", 300, &picture), Err(Refusal::TooMuchHtml));
+    // Each is as the first, also if others are in between, and links and images do not have the same.
+    let definitions =
+        "\n\n[a]: https://x.y/?&lt;\u{e9} '\"b\"'\n[b]: javascript:c\n[c]: file:d 'e'\n[d]: f";
+    let one = |reference: &str| {
+        let page = page(&format!("{reference}{definitions}"), true);
+        let page = page.strip_prefix("<p dir=\"auto\">").unwrap();
+        page.strip_suffix("</p>").unwrap().to_string()
+    };
+    let mut references = Vec::new();
+    for name in ["a", "b", "c", "d", "a", "c", "b", "a", "d"] {
+        references.push(format!("![x|20][{name}]"));
+        references.push(format!("[*y*][{name}]"));
+        references.push(format!("![][{name}]"));
+    }
+    let expected: Vec<_> = references.iter().map(|it| one(it)).collect();
+    assert_eq!(one(&references.join(" ")), expected.join(" "));
 }
 
 /// The address is read as a whole before it is asked whether it runs a program, and only once.

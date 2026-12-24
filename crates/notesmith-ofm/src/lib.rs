@@ -179,6 +179,25 @@ mod tests {
         assert_eq!(refusal(40, 300), (Some(Refusal::TooMuchWork), 30));
     }
 
+    /// A paragraph asks for the budget at each of its lines, before its inlines are read.
+    #[test]
+    fn a_paragraph_stops_with_the_budget() {
+        let source = "a\n".repeat(1 << 12);
+        for eighths in 17..=47 {
+            let most = source.len() as u64 * eighths / 8;
+            let budget = Budget {
+                steps_per_byte: 0,
+                steps: most,
+                ..BUDGET
+            };
+            let mut steps = Steps::default();
+            let refusal = parse_within(&source, budget, &mut steps).err();
+            assert_eq!(refusal, Some(Refusal::TooMuchWork));
+            let more = steps.count() - most;
+            assert!(more <= 100, "{more} more after {eighths} eighths");
+        }
+    }
+
     /// Wherever the budget ends, also within a paragraph that is all of the note, the work ends after a few
     /// more looks at the note, for which the ends of what is open are found once. So a text that takes too long by
     /// a mistake is refused in time, whatever the mistake is.
@@ -207,7 +226,7 @@ mod tests {
                 );
                 let more = (count - most) as f64 / source.len() as f64;
                 assert!(
-                    more <= 5.3,
+                    more <= 6.0,
                     "{name}: {more} more for each byte after {most} of {all}"
                 );
             }

@@ -128,13 +128,16 @@ impl Inlines {
                         place.at += length;
                     }
                 }
-                // An embed, which is text until #318.
-                [b'!', opening @ ..] if wikilink::length(opening, steps).is_some() => {
-                    place.at += 1 + wikilink::length(opening, steps).map_or(0, offset);
-                }
                 opening @ [b'[', ..] | opening @ [b'!', b'[', ..] => {
                     let is_image = opening.first() == Some(&b'!');
-                    let length = wikilink::length(opening, steps).map(offset);
+                    let brackets = opening.get(usize::from(is_image)..);
+                    let length = wikilink::length(brackets.unwrap_or_default(), steps);
+                    let length = length.map(offset);
+                    if let Some(length) = length.filter(|_| is_image) {
+                        // An embed, which is text until #318.
+                        place.at += 1 + length;
+                        continue;
+                    }
                     let is_link = |length: &u32| {
                         !around.cuts(&content, place, place.at + length, steps)
                             && tree.has_room(Kind::Wikilink)

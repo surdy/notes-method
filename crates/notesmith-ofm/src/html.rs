@@ -12,6 +12,7 @@ use crate::raw_html::{is_mail, without_scheme};
 use crate::source::{Steps, lines};
 use crate::wikilink::Wikilink;
 use std::borrow::Cow;
+use std::collections::HashMap;
 
 use crate::{Document, Kind, NodeId, Refusal, Resolver};
 
@@ -35,12 +36,6 @@ impl Default for Options {
 
 /// In bytes. A short block of code becomes 70 times as long, so the note alone is no bound.
 pub const MOST_HTML: usize = 128 << 20;
-
-/// How much of a page can be the addresses and titles of definitions: this, and [`TIMES_FROM_DEFINITIONS`] the
-/// note. A definition stands in the note once, but each reference writes it again, so that a note of 20 KB could
-/// make a page of 60 MB.
-const MOST_FROM_DEFINITIONS: usize = 1 << 20;
-const TIMES_FROM_DEFINITIONS: usize = 2;
 
 /// The icon is Lucide's, see `THIRD-PARTY.md`. It is here because Obsidian's page has it.
 const COPY_BUTTON: &str = concat!(
@@ -76,7 +71,7 @@ pub fn write(
         is_after_bare_text: false,
         open_link: None,
         lost: Vec::new(),
-        from_definitions: 0,
+        definitions: HashMap::new(),
     };
     let mut next = Some(note.root());
     while let Some(id) = next.filter(|_| writer.html.refusal.is_none()) {
@@ -115,8 +110,20 @@ struct Writer<'a> {
     open_link: Option<NodeId>,
     /// What had to end with a link before its own end, see [`Writer::leave_link`]. The innermost is last.
     lost: Vec<NodeId>,
-    /// How many bytes of definitions were written, as they stand in the note.
-    from_definitions: usize,
+    /// Where the page has what a definition says, for links and for images. A definition stands in the note once, but
+    /// each reference writes it again. So it is only read for the first, and copied for all others.
+    definitions: HashMap<(NodeId, bool), Written>,
+}
+
+/// Two parts of the page: its start and its end for each. A link has only the first.
+type Written = [(usize, usize); 2];
+
+/// What an external link or an image says besides its text.
+#[derive(Clone, Copy)]
+enum Target<'t> {
+    New(&'t str, &'t Option<String>),
+    /// The same as there.
+    Again(Written),
 }
 
 /// What the text is in.
@@ -171,21 +178,17 @@ impl Writer<'_> {
                         Ok(Some(address)) if kind == Kind::Link => self.link(id, &address, &title),
                         // An embed, which is text until #318.
                         Ok(Some(_)) => self.texts(text),
-                        Ok(None) if kind == Kind::Link => self.external_link(id, &address, &title),
-                        Ok(None) => self.image(id, &address, &title),
+                        Ok(None) => {
+                            let target = Target::New(&address, &title);
+                            self.external(id, kind == Kind::Image, target);
+                        }
                         Err(refusal) => self.html.refusal = Some(refusal),
                     }
                 }
             }
             Kind::Reference | Kind::ImageReference => match self.note.definition(id) {
                 Some(definition) => {
-                    if let Some((address, title)) = self.definition(definition) {
-                        if kind == Kind::Reference {
-                            self.external_link(id, &address, &title);
-                        } else {
-                            self.image(id, &address, &title);
-                        }
-                    }
+                    self.write_reference(id, definition, kind == Kind::ImageReference);
                 }
                 None if kind == Kind::Reference => self.text("[", false),
                 None => {
@@ -301,14 +304,40 @@ impl Writer<'_> {
         self.html.refusal.is_none().then_some((address, title))
     }
 
-    fn definition(&mut self, id: NodeId) -> Option<(String, Option<String>)> {
-        self.from_definitions += self.note.span(id).len();
-        let note = self.note.source(self.note.root()).len();
-        if self.from_definitions > MOST_FROM_DEFINITIONS + TIMES_FROM_DEFINITIONS * note {
-            self.html.refusal = Some(Refusal::TooMuchHtml);
-            return None;
+    fn write_reference(&mut self, id: NodeId, definition: NodeId, is_image: bool) {
+        let key = (definition, is_image);
+        if let Some(written) = self.definitions.get(&key) {
+            self.external(id, is_image, Target::Again(*written));
+        } else if let Some((address, title)) = self.target(definition) {
+            let written = self.external(id, is_image, Target::New(&address, &title));
+            if self.definitions.try_reserve(1).is_err() {
+                self.html.refusal = Some(Refusal::OutOfMemory);
+                return;
+            }
+            self.definitions.insert(key, written);
         }
-        self.target(id)
+    }
+
+    fn external(&mut self, id: NodeId, is_image: bool, target: Target) -> Written {
+        if is_image {
+            self.image(id, target)
+        } else {
+            self.external_link(id, target)
+        }
+    }
+
+    /// What `write` adds to the page, or a copy of what there is.
+    fn write_or_copy(
+        &mut self,
+        known: Option<(usize, usize)>,
+        write: impl FnOnce(&mut Html),
+    ) -> (usize, usize) {
+        let start = self.html.text.len();
+        match known {
+            Some(place) => self.html.push_again(place),
+            None => write(&mut self.html),
+        }
+        known.unwrap_or((start, self.html.text.len()))
     }
 
     /// Ends a reference that has no definition, and so is text.
@@ -367,55 +396,68 @@ impl Writer<'_> {
     }
 
     /// All references are such links, by `note-links/boundary-reference`.
-    fn external_link(&mut self, id: NodeId, address: &str, title: &Option<String>) {
+    fn external_link(&mut self, id: NodeId, target: Target) -> Written {
         self.leave_link(id);
         self.html.push("<a");
-        if !is_program(address.chars()) {
-            self.html.push(" href=\"");
-            self.html.push_address(address);
-            self.html.push("\"");
-        }
-        if let Some(title) = title {
-            self.html.push_attribute("title", title);
-        }
-        self.html
-            .push(r#" class="external-link" rel="noopener nofollow" aria-label=""#);
-        self.html.push_address(address);
-        self.html
-            .push(r#"" data-tooltip-position="top" target="_blank""#);
+        let (known, address, title) = match target {
+            Target::New(address, title) => (None, address, title),
+            Target::Again([place, _]) => (Some(place), "", &None),
+        };
+        let place = self.write_or_copy(known, |html| {
+            if !is_program(address.chars()) {
+                html.push(" href=\"");
+                html.push_address(address);
+                html.push("\"");
+            }
+            if let Some(title) = title {
+                html.push_attribute("title", title);
+            }
+            html.push(r#" class="external-link" rel="noopener nofollow" aria-label=""#);
+            html.push_address(address);
+            html.push(r#"" data-tooltip-position="top" target="_blank""#);
+        });
         self.open_inline(">");
         self.open_link = Some(id);
+        [place, (0, 0)]
     }
 
     /// From another site, or by reference. As in Obsidian, a browser loads it as soon as it has the page.
-    fn image(&mut self, id: NodeId, address: &str, title: &Option<String>) {
+    fn image(&mut self, id: NodeId, target: Target) -> Written {
+        let (known, address, title) = match target {
+            Target::New(address, title) => (None, address, title),
+            Target::Again(known) => (Some(known), "", &None),
+        };
         let alt = self.part(id, Kind::Alt).unwrap_or_default();
         let (text, [width, height]) = size(&alt);
         self.html.push("<img");
-        // Obsidian has an address of its own for files of the computer, by `links/boundary-picture-other-schemes`.
-        // There is none here, and a page has no business with them.
-        let is_file = starts_with(address.chars(), "file:");
-        if is_picture(address) || (!is_file && !is_program(address.chars())) {
-            self.html.push(" src=\"");
-            self.html.push_address(address);
-            self.html.push("\"");
-        }
+        let source = self.write_or_copy(known.map(|[source, _]| source), |html| {
+            // Obsidian has an address of its own for files of the computer, by
+            // `links/boundary-picture-other-schemes`. There is none here, and a page has no business with them.
+            let is_file = starts_with(address.chars(), "file:");
+            if is_picture(address) || (!is_file && !is_program(address.chars())) {
+                html.push(" src=\"");
+                html.push_address(address);
+                html.push("\"");
+            }
+        });
         // If there is nothing but the size, it is still there, by `links/boundary-picture-with-size`.
         if text.is_empty() && !alt.is_empty() {
             self.html.push(r#" alt="""#);
         }
-        let title = title.as_deref().unwrap_or_default();
-        for (name, value) in [
-            ("alt", text),
-            ("title", title),
-            ("width", width),
-            ("height", height),
-        ] {
+        let push = |html: &mut Html, name, value: &str| {
             if !value.is_empty() {
-                self.html.push_attribute(name, value);
+                html.push_attribute(name, value);
             }
-        }
+        };
+        push(&mut self.html, "alt", text);
+        let title = title.as_deref().unwrap_or_default();
+        let title = self.write_or_copy(known.map(|[_, title]| title), |html| {
+            push(html, "title", title);
+        });
+        push(&mut self.html, "width", width);
+        push(&mut self.html, "height", height);
         self.close_inline(r#" referrerpolicy="no-referrer">"#);
+        [source, title]
     }
 
     /// The two attributes that say where a link in the vault leads. The first is as in Obsidian, and left out if
@@ -824,6 +866,18 @@ impl Html {
         if self.refusal.is_none() {
             self.text.push_str(html);
         }
+    }
+
+    /// What the page has between two places.
+    fn push_again(&mut self, (start, end): (usize, usize)) {
+        let text = self.text.get(start..end).unwrap_or_default();
+        let mut copy = String::new();
+        if copy.try_reserve_exact(text.len()).is_err() {
+            self.refusal = Some(Refusal::OutOfMemory);
+            return;
+        }
+        copy.push_str(text);
+        self.push(&copy);
     }
 
     /// As a browser writes text. It drops a NUL when it reads one, which some programs do not.

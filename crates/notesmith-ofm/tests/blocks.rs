@@ -1257,6 +1257,17 @@ fn links_in_tables_and_comments() {
         "| a |/| - |/| [b|c](d) ⦅b^|c→d⦆ ![e|f](g) |"
     );
     assert_eq!(short("%%a [b%%c](d) [e](f)"), "%%a [b%%c](d) ⦅e→f⦆");
+    // The `?>` that ends the first is too near to end the second.
+    assert_eq!(short("a|b\n-|-\nc <?|<?> x|"), "a|b/-|-/c <?|<?> x|");
+    assert_eq!(short("a|b\n-|-\nc <?|<?> x?>"), "a|b/-|-/c <?|⟨<?> x?>⟩");
+}
+
+/// A backslash in the label of a reference takes the next character with it. From remark-parse 8 alone.
+#[test]
+fn escapes_in_labels() {
+    assert_eq!(short("[a][b\\]c]\n\n[b\\]c]: d"), "⦅a⇒[b\\]c]⦆ ⦅[b\\]c]→d⦆");
+    assert_eq!(short("[a][b\\[c]\n\n[b\\[c]: d"), "⦅a⇒[b\\[c]⦆ ⦅[b\\[c]→d⦆");
+    assert_eq!(short("[a][b\\]"), "⦅a?⦆b^]");
 }
 
 /// More than one level needs a tag that switches links on again.
