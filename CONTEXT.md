@@ -33,7 +33,7 @@ This file defines the domain vocabulary used throughout the Notesmith codebase. 
 - **SourcePosition** — Line/column/offset/length anchor for any parsed syntax element back to its source location.
 - **Backlink** — An inverse link: "which notes link to this note?"
 - **OFM** — Obsidian Flavored Markdown: what Obsidian 1.16.2 makes of a note, also where that differs from CommonMark. Read today by comrak and regular expressions.
-- **OFM parser** — The library `notesmith-ofm`, which will read OFM into one tree with source positions for rendering, indexing and link rewriting (ADR 0027). So far it reads paragraphs, headings, quotes, lists, code, emphasis, strikethrough, escapes, entities, wikilinks and addresses in `<…>`, finds raw HTML without showing it as such, and writes their HTML, sections, headings and links. Only `notesmith-parity` uses it yet.
+- **OFM parser** — The library `notesmith-ofm`, which will read OFM into one tree with source positions for rendering, indexing and link rewriting (ADR 0027). So far it reads paragraphs, headings, quotes, lists, code, emphasis, strikethrough, escapes, entities, wikilinks, links, images, references with their definitions, and addresses in `<…>`, finds raw HTML without showing it as such, and writes their HTML, sections, headings, links and Markdown images of the vault. Only `notesmith-parity` uses it yet.
 
 ## Indexing & Search
 

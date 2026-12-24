@@ -50,7 +50,11 @@ pub const THIRD_PARTY: &str = include_str!("../THIRD-PARTY.md");
 - The tree has an entity as it is written, and an address too. The writer knows what they stand for, by
   `entity.rs`. Whether an address runs a program is asked after its entities are read.
 - `[a]` and `[a][b]` are nodes whether or not `b` is defined, as in remark-parse 8. The writer
-  decides what becomes of them, so definitions need no pass before the inlines.
+  decides what becomes of them, so definitions need no pass before the inlines. `Document::definition` gives the
+  first definition of the name, wherever it is in the note, or none. A name is kept as two hashes with random
+  keys, 16 bytes for each reference and each definition, so that a long label takes no memory.
+- A link has its text as children, and then its address and its title. An image has the text in one part, because
+  only escapes and entities count there. A definition has its label, its address and its title.
 - Raw HTML is a node with its lines as children, one kind for blocks and one for what is in a text. An
   address in `<…>` is a node too, with the text that is shown. The parser does not say whether they are safe.
 
@@ -137,9 +141,55 @@ and those for finding files each of the 1,730 notes that have no other kind of l
 - **Ours, not Obsidian's**, so that no note uses up the memory unasked: a link with more than 30
   accents on one letter is not normalized, and one of more than 64 KiB leads to no file.
 - **Until the syntax around them is read**, brackets stay text where a link would be wrong: in an
-  embed, where `|` divides cells of a table, where `%%` ends a comment inside of them, and in the
-  address of a link. `Around` in `inline.rs` has the last three, and goes with #317 and #321. Links
-  in lists, quotes and headings are found, as in any other text.
+  embed, where `|` divides cells of a table, and where `%%` ends a comment inside of them. The same holds for links
+  with an address, tags and addresses. `Around` in `inline.rs` has the last two, and goes with #317 and #321.
+  Links in lists, quotes and headings are found, as in any other text.
+
+## Links, images, references and definitions
+
+The syntax is that of remark-parse 8, see "Inlines". From the captures:
+
+- **Which links are of the vault.** A link leads to a note if its address has no `:`. It gets
+  `data-href` and `class="internal-link"`. All others get `class="external-link"`: those with a `:`, with an empty
+  address, or with a `%` that is no code (`links/malformed-link-percent-in-destination`). So `//example.com/a`,
+  `www.example.com` and `?a` are names of notes (`links/boundary-link-without-scheme`). That a `:` anywhere is
+  enough stands on one note alone (`commonmark/links/918b44fcf3`, where `foo):` is no scheme).
+- **References are always external**, also if they name a note: the page has `class="external-link"`, and the
+  metadata does not have them (`note-links/boundary-reference`).
+- **The metadata has all definitions**, as `referenceLinks`, also those that nothing refers to and the second with
+  a name (`commonmark/link-reference-definitions/a39691dad4`). The name is as the note has it, the address after its
+  escapes and entities are read, but with its `%`.
+- **A note that is not there is counted without `.md`**, any other extension stays
+  (`note-links/boundary-encoded-slash-and-hash`, `link-extensions/other-extension`).
+- **`data-href` is the decoded address**, in Unicode's form C, but what `%` has to say of `; / ? : @ & = + $ , #`
+  stays, as with JavaScript's `decodeURI` (`note-links/boundary-encoded-slash-and-hash`).
+- **A definition is not on the page**, and an item with nothing else is empty. It is a section of its own.
+- **An address is asked for a program after its escapes and entities are read**, by one function for links,
+  images and definitions (`is_program`). With `%` in the place of white space and control characters there is no
+  scheme left: `java%09script:x` is the name of a file, and Obsidian has it in the same way
+  (`links/boundary-link-javascript-written-otherwise`). For addresses of the vault, which stand as they are, all
+  characters up to the space are left out before it is asked. `aria-label` keeps such an address, as in Obsidian.
+- **An image may have `data:image/…`**, a link may not. Obsidian writes files of the computer with an address of
+  its own, `app://…`. Here **an image with `file:` gets no `src`**, which is chosen, not captured.
+- **An image from elsewhere is loaded when the page is shown**, with `referrerpolicy="no-referrer"`, as Obsidian does
+  it. That is point 4 of "What is not decided" below. It is still open, and has to be settled before the daemon
+  shows pages (#325).
+- **An image of the vault is an embed**, and is text until #318, but the metadata has it already. One by reference
+  is written with its address as it stands, where Obsidian has the file it found
+  (`link-markdown/by-reference-embedded`). This too is for #318.
+- **Where a link starts in a link, the first one ends**, and `em`, `strong` and `del` around that place are closed
+  and opened again. `[a [[b]] c](d)` has to become `<a>a </a><a>b</a> c`, because that is what a browser makes of
+  it (`links/boundary-link-wikilink-in-text`). Metadata has both, the outer one first, with all of its text.
+
+**Two budgets are for what a note has once and the output many times.** Neither can be met by a note without that:
+
+- A definition has its address on the page once for each reference. A note of 20 KB could make a page of 60 MB.
+  So the definitions that are written may have 1 MiB and twice the note together, else `TooMuchHtml`.
+- Links in links, 100 deep, have the text of the inner ones in each. So all links and embeds of a note may have
+  8 MiB and eight times the note together, else `TooMuchMetadata`.
+
+**Until #321, footnotes are text**, `[^a]`, `[^a]: b` and `^[a]`. The port has no links for them, because a link
+that is not there would be worse than one that is missing.
 
 ## Size and memory
 
@@ -168,10 +218,11 @@ note of 8 MiB of them asks for about 370 MiB. The caller should be able to allow
 test counts both places. Lines and runs of markers are counted before they are listed. Nodes are in
 parts of 4,096, of which only the first grows.
 
-Measured with lists: at most 24 bytes are kept and 26.4 allocated at once for each byte of the note, the first
-with 100 lists in each line, the second with items that have nothing but their marker. Ordinary paragraphs and a
+Measured with links: at most 24 bytes are kept and 29.4 allocated at once for each byte of the note, the first
+with 100 lists in each line, the second with `[a](` again and again, where each bracket waits for its end in a list
+of 16 bytes for each. Ordinary paragraphs and a
 line of 20 MiB keep nearly nothing. A plain note of 4 million lines has three nodes, so it is the budget of
-lines that ends it. The tests allow 24.5 and 26.5, and 210 MiB for whatever note, which 4 Mi of such items need.
+lines that ends it. The tests allow 24.5 and 29.5, and 210 MiB for whatever note, which 4 Mi of such items need.
 The proof of concept has a table entry for each byte, about 160 bytes for each byte of the longest
 paragraph.
 
@@ -270,14 +321,24 @@ That was not done: it would help only notes that nobody writes, and indentation 
 open one more is not tried, so its markers are text and its content belongs to the level above. A list takes
 two levels, itself and its item, so that is 200 lists. The rest of the note is parsed as usual. The captures
 do not need more inlines: emphases in turn are not in one another (`large-inputs/boundary-nested-emphases-…`),
-and of the kinds that can be, one of each makes seven (`emphasis/boundary-all-kinds-in-one-another`). What
-1,000 links in one another need (`large-inputs/boundary-nested-links-1000`) is for the part with links. Until then only a long run of `*` or
-`_` gets there: it is strong in strong, with one level for each four markers.
+and of the kinds that can be, one of each makes seven (`emphasis/boundary-all-kinds-in-one-another`). Two
+texts get there: a long run of `*` or `_` is strong in strong, with one level for each four markers, and `[a </a> `
+again and again is a link in a link, because each `</a>` switches links on again. Obsidian has all of 1,000 such links
+(`large-inputs/boundary-nested-links-1000`), here the first 100 are links and the others text. No note that is not
+made for this has more than one.
 
 Obsidian has no limit of its own that shows: it reads 1,000 quotes in one another and 110 lists, and does not
 index a note with 10,000 quotes or 1,000 lists (`large-inputs/boundary-nested-…`). But a browser puts elements that are more than 512 deep beside each other, and 400
 blocks, 100 inlines and what is around a page stay just below that. The time does not decide the number, as the
 budget is on the work itself. So a note with more than 400 quotes looks different, and that is chosen.
+
+**The budget of work holds everywhere**: 16 Mi bytes to look at, and 128 for each byte of the note. It is asked for
+at each block, at each line of a block and at each place of a text (`Steps::are_too_many`). Whoever asks stops, and
+the note is refused with `TooMuchWork`. So a text that takes too long by a mistake in any rule ends in a refusal
+within a second for 8 MiB, and not after minutes, as `<?a?>` did in one long line until that was found. **A new loop
+that tries rules, such as that over the cells of a table, has to ask too.** A test ends the budget within each of
+the hard patterns. `cargo run --release -p notesmith-ofm --example slow` looks for such texts at random. It has
+marks of all rules, and a new rule adds its own.
 
 **White space is two different classes**, and confusing them changes rules:
 
@@ -320,8 +381,8 @@ behaviour: after `a <a href="x"> b`, links are off in the next paragraph, in a q
 up to the next `</a>`. Obsidian does the same, also from inside a comment: after `%%<a href="x">%%`, on one line
 or as a block of its own, `[b](…)` stays text in the next paragraph too, while wikilinks work
 (`comments/boundary-link-tag-within-then-link`, `boundary-block-link-tag-within-then-link`,
-`boundary-link-tag-within-then-wikilink`). The port keeps the flag in the same way, but has only addresses in `<…>` to
-show it until links come. **For #321**: the tags in a comment still have to be found then. After an open `<a href="x">` that shows, `<https://…>` stays text, as in the
+`boundary-link-tag-within-then-wikilink`). The port keeps the flag in the same way. Images are found in links, and
+references are not. **For #321**: the tags in a comment still have to be found then. After an open `<a href="x">` that shows, `<https://…>` stays text, as in the
 port (`raw-html/malformed-open-link-tag-then-address`).
 
 **Looking ahead** reads nothing twice. How that is done depends on where the question is asked:
@@ -334,10 +395,13 @@ port (`raw-html/malformed-open-link-tag-then-address`).
   is. A run that has no end gives up one backtick and tries again, so it asks for each length up to
   its own. That is one question for each of its bytes at most, and each has its answer at once.
 - **Further ahead**, as for a link, whose destination is asked for at its `]`, or for the quotes in
-  a tag: the pass over the buffer, from its end to its start, finds the answer and **stores it with
+  a tag: one pass over the block, when its first `[` asks, finds the answers for all and **stores each with
   the entry that will ask**, so each `](` knows where its link ends, or that it does not. A cursor
   would have to go back and forth. In `[ [a](x y` repeated, followed by `](x y` repeated, that is
-  quadratic, or wrong if it cannot go back. #317 brings this text as a test.
+  quadratic, or wrong if it cannot go back. `link.rs` has 16 bytes for each `[`. The same rules, written out
+  literally, are its test.
+- **Over the blocks of the rest**, as for definitions, whose label, address and title can all have blank lines: what is
+  known not to come is kept for each container (`Ahead` in `definition.rs`).
 
 **Content that nests has a limit**, and what is kept has to be right for what comes after it too:
 
@@ -367,13 +431,12 @@ character along, also white space. After white space there may be a title in `"�
 up to the next such marker without a backslash, and then only white space until the `)`, or it is no
 link. A quote without white space before it belongs to the destination. In linear time:
 
-- One pass with a stack gives each `(` its `)`. The `)` at depth 0 is the partner of the `(` of
-  `](`.
-- The end is the smaller of that partner and the next white space. If white space comes first, the
-  partner does not matter. If not, all brackets in between are part of the destination, and
-  balanced.
+- One pass from left to right has a stack of the `](` that wait for their end, each with the number of `(` that
+  were open there. A `)` ends the last one if that number is its own. White space ends the addresses of all of them,
+  and what is after it, a title or a `)`, is the same question for all.
 - `<…>` ends at the next `>`, and is no link if a line ending comes first. A title ends at the next
-  marker of its kind.
+  marker of its kind that has only white space up to a `)`, in any of the three kinds, so an answer for each kind
+  holds for all that open before it.
 
 **Scanning that has no table**: an address without markers runs to white space or `<`, one in `<…>`
 to white space or `>`. Both are read once if they match. If they do not, the end that was found is
@@ -555,7 +618,9 @@ Obsidian's**: look for a case in the corpus before relying on one.
   text on the page is `?a©=b`.
 - After a fence, and in what comes with links, escapes are read before entities. So `\&amp;` is an entity
   there, and in a text it is not. **Obsidian does not do this** after a fence, by a capture that is not in the
-  corpus yet, and neither does the port.
+  corpus yet, and neither does the port. That it is the same with links is a guess.
+- References find their definitions without regard to case, but only by `toLowerCase`. **In Obsidian** `[ẞ]` finds
+  `[ss]:`, by `links/unicode-link-label-in-other-case`, and in the port.
 - 97 of its names of entities are not in HTML: they lack the last letter, such as `&cop;` and `&no;`. For
   `&par;`, `&ord;`, `&ecir;` and `&ocir;` it has the character of `&para;` and so on. **Obsidian has the names of
   HTML**, by another such capture, and so has the port: `tools/ofm-entities/names.mjs`.
@@ -606,7 +671,7 @@ Each is a branch and a review of its own, on top of the one before.
 | 3 | Finding raw HTML, and addresses in `<…>` | the last that can interrupt a paragraph or a quote. `<a ` also switches links off. What a `<` starts is either of the two, so they come together | |
 | 4 | Entities | small, and links need them for their address | |
 | 5 | Emphasis, strong, strikethrough | the first inlines with others inside, so the limits come here, first without links | that code always wins |
-| 6 | Links, images, references, definitions | need the limits, entities, and HTML | `Around::has_bracket` |
+| 6 | Links, images, references, definitions | need the limits, entities, and HTML | `Around::has_bracket`, which is gone |
 | 7 | Addresses without markers | only where links are not switched off | |
 | 8 | Tables | the content of a cell needs all inlines | `Around::is_table` |
 
@@ -640,24 +705,26 @@ then.
 
 | remark-parse 8, or a guess | Question, with a text that shows it |
 |---|---|
-| a `%%` or `$$` at the start of a line hides blocks, also with text after it. Captured, but not in the corpus yet | `%% TODO: check\nthe date\n%%\n\n# H\n\n- a\n`; `$$\begin{aligned}\na &= b\n\end{aligned}\n$$\n\n# H\n\n- a\n`; `So $$x\n= 1\n$$\n\n# H\n` |
-| a line with the character of its mark once more opens nothing, a mark after text on its line neither, and one that is never closed hides the rest. Captured, but not in the corpus yet | `%%a%% b %%c\n# d`; `$$a $b\n# c`; `$$x$$ and more\n# H`; `%% 5 % a\n# b\n%%`; `%%%\n# a\n%%`; `a %% b\n%%\n\n# H`; `%% note to self\n\n# H\n\n- a`; `$$ 5\n\n# H\n\n- a` |
+| a `%%` or `$$` at the start of a line hides blocks, also with text after it. In the corpus since #378 | `%% TODO: check\nthe date\n%%\n\n# H\n\n- a\n`; `$$\begin{aligned}\na &= b\n\end{aligned}\n$$\n\n# H\n\n- a\n`; `So $$x\n= 1\n$$\n\n# H\n` |
+| a line with the character of its mark once more opens nothing, a mark after text on its line neither, and one that is never closed hides the rest. In the corpus since #378 | `%%a%% b %%c\n# d`; `$$a $b\n# c`; `$$x$$ and more\n# H`; `%% 5 % a\n# b\n%%`; `%%%\n# a\n%%`; `a %% b\n%%\n\n# H`; `%% note to self\n\n# H\n\n- a`; `$$ 5\n\n# H\n\n- a` |
 | a `$$` or `%%` alone in a paragraph hides blocks up to the next, over blank lines, a guess | `a\n$$\nx\n\n$$\n\n# H`, and the same with `%%`; `%%\n# a %%\n# b`; `> %%\n> # a\n\n# b`; `- $$\n  x\n\n# b` |
-| the second byte order mark counts in the first line of a list | two byte order marks, then `- a\n  - b` |
-| a line of spaces between items and in one | `- a\n \n b`, and `- a\n   \n- b` |
-| one column more for the numbers 1 to 9 with a dot | `1. a\n\n    b`, and `1) a\n\n    b` |
-| an entity is a text of its own, so white space from it goes only right after a line break. Captured, but not in the corpus yet: only the U+00A0 of the first text goes, as here, but Obsidian keeps two spaces in the last two, and here one goes | two spaces, a line ending and `&nbsp; a`, `&#32;&#32;a`, and ` &#32;a` |
 | links count at any size | a note of one line, longer than 4 MiB, with one link |
-| `b"t"` | `[a](b"t")` |
 | text, then a link from the `a` | `xéa@b.cd` |
 | an entity before an `@`: remark-parse 8 keeps the first text as written, ours has the character | `&copy@ b`; `a&copy@b.cd` |
-| a link inside of a link | `[a </a> [b](c) d](e)` |
-| a space at the start of emphasis goes if a line break is before the emphasis, but stays after a plain line ending. One after emphasis that ends with a break stays. A guess | `a`, two spaces, a line ending, `_ b_`; `a`, a line ending, `_ b_`; `a _b`, two spaces, a line ending, `_ c` |
-| link to `b(c` | `[a](b(c )`; no link: `[a](b(c)` |
-| destination ends | `[a](b` U+00A0 `c)`; `[a](b\ c)` goes on |
+| a space at the start of emphasis stays after a plain line ending | `a`, a line ending, `_ b_` |
+| an item before a list ends one character early after two byte order marks in Obsidian, and not here. One capture, `byte-order-mark/malformed-marks-two-before-list`, stands alone | the same with a paragraph in the item, and with one item |
+| destination ends at U+00A0 | `[a](b` U+00A0 `"c")` |
+| escapes are read before entities, as after a fence: here `&copy;` | `[a](b\&copy;)`, `[a](b '\&copy;')`, `![\&copy;](b)` |
+| external, by one note with `foo):` | `[a](b/c:d.md)`, `[a](#a:b)` |
+| `aria-label` is always there | `[https://a.b](https://a.b)`, where text and address are the same |
+| a reference, but no footnote | `[a][^1]`, `![^1]` |
+| text as written | `![][a]` and `![a\|20][b]` without a definition |
+| the order is `alt`, `title`, `width`, `height` | `![a\|20](https://a.b/c.png "t")`, `![\|100](https://a.b/c.png)` |
+| a title keeps its line endings, and the indentation of the second line | `[a](b "c`, then two spaces and `d")`; the same in a quote |
+| the item goes on with a text | `- [a]: b`, then `c` without indentation |
+| `del` is closed and opened again, as `em` | `[a ~~b [[c]] d~~ e](f)` |
 | link, link, text | `HTTP://a.bc`, `*x*HTTP://a.bc`, `see HTTP://a.bc` |
 | emphasis from the `*` | `www.a.bc/\* foo*` |
-| label over a blank line | `[a`, blank line, `b]: c`, blank line, then a link to it |
 | paragraph goes on | `a`, a line with one tab, `b` |
 | code goes on to the second line's end | four spaces and `a`, a line of four spaces, `b`: where does the section end? |
 | where the item of a list ends before a blank line | an item, a line of spaces, then text that is indented less, the same, and more than its content; also in a list in a list |
@@ -665,19 +732,12 @@ then.
 | no code, a paragraph | a tab and `a`, then a space, a tab and `b` |
 | ends the paragraph, starts one | `a`, a line with U+00A0, `b` |
 | a class with U+FFFD, **chosen**: Obsidian ends the language there, and the rest is a class of its own, which a note must not add | ` ``` ` and `a`, a form feed, `b`; the same with U+00A0 in the place of the form feed |
-| an alias after an empty target | `[[ \|a]]`, where only white space is before the `\|` |
-| one backslash goes | `[[a\\\\]]`, and `[[a\ ]]` with a space after it |
-| `aria-label` as the text stands | `[[a` U+00A0 `b\|c]]`; `[[a\|a]]`; `[[#\|a]]`, where it is empty |
-| no `href` | `[[javascript:alert(1)]]`, `[[data:a]]`, and a note that is called `data: a` |
+| no `href`, as for one that is not there | a link to a note that is called `data: a` |
 | a whole path comes before a near file | `[[a]]` in `b/`, with `a.md` and `b/a.md` |
 | of two paths as long, the first in the alphabet | `[[a]]` with `x/a.md` and `y/a.md` |
-| `a`, one hash and more | `# a # #`: all that is after the text goes, where CommonMark keeps `a #` |
-| a tab stays in the text | a space, a tab, `a`, then a line with `=` |
 | of two paths, the shorter in UTF-16 | `[[a]]` with `éé/a.md` and `xyz/a.md`; with an emoji as folder and `xy/a.md` |
 | no link in cells, by one note | wikilinks with an alias in the first row of a table, in a later one, in a cell with code, and below a line that only looks like the one under the first row |
 | no link where `%%` ends a comment, by one note | `%%a [[b%%c]] d`, the same over two lines, and with the `%%` in the alias |
-| no link in an address, by one note | `[a]([[b]])`, `[a]([[b]] c)`, `![a]([[b]])` |
-| a link, if no `[` is before it | `a]([[b]])`, and `[` on the line before; no note has this |
 | code keeps its space | `a`, two spaces, line ending, U+00A0, then `` ` b` `` |
 | an empty line of text | `a`, a backslash, line ending, U+00A0, line ending, `b` |
 | a class in lower case | ` ```Objective_C ` and ` ```a-B ` |
