@@ -17,7 +17,8 @@ the daemon's own page.
 
 One middleware layer (`notesmith-http::access`) goes around the finished router. It holds
 for reads and writes, for the frontend, MCP, the admin routes and error answers, and for
-every route added later. `WriteGuard` and the permissive CORS layer are gone.
+every route added later: the result is a `GuardedRouter`, which takes no more routes.
+`WriteGuard` and the permissive CORS layer are gone.
 
 1. **`Host`** must be `localhost`, an IP address, the host in `daemon.bind`, or listed in
    `daemon.allowed_hosts`. The port does not matter. IP addresses are safe: a browser sends

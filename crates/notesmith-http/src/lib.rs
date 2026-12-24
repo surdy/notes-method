@@ -20,7 +20,7 @@ pub mod watcher;
 
 pub const API_SCHEMA_VERSION: u32 = 1;
 
-pub use access::AccessPolicy;
+pub use access::{AccessPolicy, GuardedRouter};
 pub use events::{EventBuffer, EventSender, EventType, VaultEvent, create_event_channel};
 pub use hooks::{HookVaultContext, start_hook_listener};
 pub use scheduler::{

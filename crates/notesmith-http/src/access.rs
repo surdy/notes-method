@@ -18,19 +18,23 @@
 
 use std::{
     collections::HashSet,
+    convert::Infallible,
     net::{IpAddr, Ipv4Addr, Ipv6Addr},
     sync::{Arc, Mutex},
+    task::{Context, Poll},
 };
 
 use arc_swap::ArcSwap;
 use axum::{
-    Json,
+    Json, Router,
     extract::{Request, State},
     http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode, header},
-    middleware::Next,
+    middleware::{self, Next},
     response::{IntoResponse, Response},
 };
 use notesmith_config::DaemonConfig;
+use tower::Service;
+use tower_http::trace::TraceLayer;
 
 /// Origins of the frontend that the desktop shell embeds and uses with remote daemons. Some
 /// webviews expose the custom protocol as a host below `localhost`.
@@ -47,6 +51,35 @@ const SEC_FETCH_DEST: HeaderName = HeaderName::from_static("sec-fetch-dest");
 /// A page can invent any number of host names, so the log stops at some point.
 const MAX_LOGGED: usize = 100;
 const MAX_SHOWN_CHARS: usize = 200;
+
+/// A router behind the access check. It is not a [`Router`], so that nothing can be added to
+/// it: a route added after the check would not be checked.
+#[derive(Clone)]
+pub struct GuardedRouter(Router);
+
+impl GuardedRouter {
+    pub fn new(routes: Router, policy: Arc<AccessPolicy>) -> Self {
+        Self(
+            routes
+                .layer(middleware::from_fn_with_state(policy, guard))
+                .layer(TraceLayer::new_for_http()),
+        )
+    }
+}
+
+impl Service<Request> for GuardedRouter {
+    type Response = Response;
+    type Error = Infallible;
+    type Future = <Router as Service<Request>>::Future;
+
+    fn poll_ready(&mut self, context: &mut Context<'_>) -> Poll<Result<(), Infallible>> {
+        <Router as Service<Request>>::poll_ready(&mut self.0, context)
+    }
+
+    fn call(&mut self, request: Request) -> Self::Future {
+        self.0.call(request)
+    }
+}
 
 /// The host names and origins that may use the daemon.
 #[derive(Debug)]
@@ -269,12 +302,8 @@ impl Refusal {
     }
 }
 
-/// The layer around the router. Every request passes it, whatever its route.
-pub async fn guard(
-    State(policy): State<Arc<AccessPolicy>>,
-    request: Request,
-    next: Next,
-) -> Response {
+/// Every request passes this, whatever its route.
+async fn guard(State(policy): State<Arc<AccessPolicy>>, request: Request, next: Next) -> Response {
     let verdict = policy.check(&request);
     let (origin, preflight) = match &verdict {
         Verdict::Allowed(Some(origin)) | Verdict::Refused(_, Some(origin)) => {
@@ -659,6 +688,13 @@ mod tests {
         let host = [("host", "127.0.0.1:27183")];
         assert_eq!(named("http://127.0.0.1:27183/ping", &host), "ok");
         assert_eq!(named("http://foreign.example/ping", &host), HOST);
+        // Both may be fine by themselves, but only one of them can be what the client used.
+        let others = ["foreign.example", "localhost:27183", "127.0.0.1:9000"];
+        let others = others.map(|other| [("host", other)]);
+        for other in &others {
+            let uri = "http://127.0.0.1:27183/ping";
+            assert_eq!(named(uri, other), HOST, "{other:?}");
+        }
     }
 
     #[test]
@@ -690,6 +726,10 @@ mod tests {
             assert_eq!(check("GET", "/api/status", &link), expected);
             assert_eq!(check("GET", "/application", &link), expected);
             assert_eq!(check("POST", "/app/", &link), expected);
+            for mode in ["no-cors", "cors", "same-origin"] {
+                let fetched = fetch(site, mode, "document");
+                assert_eq!(check("GET", "/app/", &fetched), expected, "{mode}");
+            }
             // A link to the app opens it.
             assert_eq!(check("GET", "/app", &link), "ok");
             assert_eq!(check("GET", "/app/settings", &link), "ok");
@@ -861,11 +901,18 @@ mod tests {
         let policy = local();
         let request = request("GET", "/ping", &[("host", "server:27183")]);
         assert_eq!(outcome(&policy, &request), HOST);
+        policy.log_once(&Refusal::Host("server".to_string()));
+
+        // The same lists again: nothing to log anew.
+        policy.reload(&DaemonConfig::default());
+        assert_eq!(policy.logged.lock().unwrap().len(), 1);
+
         policy.reload(&DaemonConfig {
             allowed_hosts: vec!["server".to_string()],
             ..Default::default()
         });
         assert_eq!(outcome(&policy, &request), "ok");
+        assert!(policy.logged.lock().unwrap().is_empty());
     }
 
     #[test]

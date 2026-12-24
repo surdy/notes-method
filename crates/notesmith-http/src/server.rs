@@ -15,7 +15,7 @@ use axum::http::{StatusCode, header};
 use axum::middleware;
 use axum::response::{IntoResponse, Response};
 use axum::{
-    Router,
+    Router, ServiceExt,
     routing::{any, delete, get, post},
 };
 use chrono::{DateTime, Utc};
@@ -29,14 +29,11 @@ use tokio::{
     net::TcpListener,
     sync::{RwLock, watch},
 };
-use tower_http::{
-    services::{ServeDir, ServeFile},
-    trace::TraceLayer,
-};
+use tower_http::services::{ServeDir, ServeFile};
 
 use crate::routes::*;
 use crate::{
-    access::{self, AccessPolicy},
+    access::{AccessPolicy, GuardedRouter},
     config_watcher::{SharedVaultWatchers, watch_global_config},
     events,
     storage::StorageDirs,
@@ -129,25 +126,17 @@ pub type SharedAppState = Arc<RwLock<AppState>>;
 /// evicted when a vault is removed or its path changes.
 pub type McpServiceCache = Arc<Mutex<HashMap<(String, bool), notesmith_mcp::NotesmithHttpService>>>;
 
-pub fn build_router(state: AppState) -> Router {
+pub fn build_router(state: AppState) -> GuardedRouter {
     build_router_with_app_dir(state, app_build_dir())
 }
 
-fn build_router_with_app_dir(state: AppState, app_dir: PathBuf) -> Router {
+fn build_router_with_app_dir(state: AppState, app_dir: PathBuf) -> GuardedRouter {
     let access = state.access.clone();
-    guarded_router(Arc::new(RwLock::new(state)), access, app_dir)
+    GuardedRouter::new(routes(Arc::new(RwLock::new(state)), app_dir), access)
 }
 
-/// The router that is served. The access check goes around the finished router, so it holds
-/// for every route in [`routes`], for the frontend, and for answers such as 404 and 405.
-fn guarded_router(state: SharedAppState, access: Arc<AccessPolicy>, app_dir: PathBuf) -> Router {
-    routes(state, app_dir)
-        .layer(middleware::from_fn_with_state(access, access::guard))
-        .layer(TraceLayer::new_for_http())
-}
-
-/// Every route of the daemon. Only [`guarded_router`] may use it.
-fn routes(state: SharedAppState, app_dir: PathBuf) -> Router {
+/// Every route of the daemon. Serve it only as a [`GuardedRouter`].
+pub(crate) fn routes(state: SharedAppState, app_dir: PathBuf) -> Router {
     let index_path = app_dir.join("index.html");
     let app_service = ServeDir::new(app_dir)
         .append_index_html_on_directories(true)
@@ -418,9 +407,9 @@ pub async fn serve_shared_with_listener(
         (state.shutdown_rx.clone(), state.access.clone())
     };
 
-    let router = guarded_router(state.clone(), access, app_build_dir());
+    let router = GuardedRouter::new(routes(state.clone(), app_build_dir()), access);
 
-    axum::serve(listener, router)
+    axum::serve(listener, ServiceExt::<Request>::into_make_service(router))
         .with_graceful_shutdown(async move {
             if let Err(error) = wait_for_shutdown_signal(shutdown_rx).await {
                 tracing::warn!("graceful shutdown signal listener failed: {error}");
@@ -585,6 +574,15 @@ fn write_daemon_lockfile(listener: &TcpListener, started_at: DateTime<Utc>) -> a
     }
 }
 
+/// The configuration with the address that is really bound, which the access check needs too.
+fn with_bind(config: &GlobalConfig, bind_override: Option<&str>) -> GlobalConfig {
+    let mut config = config.clone();
+    if let Some(bind) = bind_override {
+        config.daemon.bind = bind.to_string();
+    }
+    config
+}
+
 pub async fn serve_configured_vaults(
     config: &GlobalConfig,
     bind_override: Option<&str>,
@@ -592,10 +590,7 @@ pub async fn serve_configured_vaults(
     ensure_no_active_daemon()?;
     let _log_guard = crate::logging::init_logging();
 
-    let mut config = config.clone();
-    if let Some(bind) = bind_override {
-        config.daemon.bind = bind.to_string();
-    }
+    let config = with_bind(config, bind_override);
     let bind = config.daemon.bind.as_str();
     let state = build_app_state(&config, &StorageDirs::standard())?;
     if state.access.only_reachable_by_address() {
@@ -901,7 +896,8 @@ mod tests {
 
     use super::{
         AppState, build_app_state, build_router_with_app_dir, create_vault_state,
-        move_corrupt_file, open_or_repair_cache, wait_for_shutdown_trigger,
+        move_corrupt_file, open_or_repair_cache, serve_with_listener, wait_for_shutdown_trigger,
+        with_bind,
     };
 
     /// The paths in the source of [`super::routes`], with made-up parameters.
@@ -984,6 +980,44 @@ mod tests {
                 "{path}"
             );
         }
+    }
+
+    /// From the configuration to the socket: the lists and the bind address reach the check.
+    #[tokio::test]
+    async fn the_served_daemon_uses_the_configured_lists() {
+        let temp_dir = tempfile::tempdir().unwrap();
+        let mut config = GlobalConfig::default();
+        config.daemon.allowed_hosts = vec!["listed.example".to_string()];
+        config.daemon.allowed_origins = vec!["http://listed.example:8000".to_string()];
+        let config = with_bind(&config, Some("bound.example:27183"));
+        assert_eq!(config.daemon.bind, "bound.example:27183");
+        let state = build_app_state(&config, &StorageDirs::under(temp_dir.path())).unwrap();
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/ping", listener.local_addr().unwrap());
+        let server = tokio::spawn(serve_with_listener(listener, state));
+        let client = reqwest::Client::new();
+        for (host, origin, expected) in [
+            ("listed.example", None, 200),
+            ("bound.example", None, 200),
+            ("other.example", None, 403),
+            ("localhost", Some("http://listed.example:8000"), 200),
+            ("localhost", Some("http://other.example:8000"), 403),
+        ] {
+            let mut request = client.get(&url).header("host", host);
+            if let Some(origin) = origin {
+                request = request.header("origin", origin);
+            }
+            let status = request.send().await.unwrap().status();
+            assert_eq!(status, expected, "{host} {origin:?}");
+        }
+        server.abort();
+    }
+
+    #[test]
+    fn the_configured_address_is_bound_unless_another_is_given() {
+        let config = GlobalConfig::default();
+        assert_eq!(with_bind(&config, None), config);
     }
 
     #[tokio::test]
