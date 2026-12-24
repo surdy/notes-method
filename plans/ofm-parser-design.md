@@ -108,6 +108,9 @@ and those for finding files each of the 1,730 notes that have no other kind of l
   alias, `aria-label` has this text. The page does not say whether the file is there.
 - **Addresses that are programs**, `javascript:`, `vbscript:` and `data:`, get no `href`. Obsidian
   does this for other links (`raw-html/boundary-javascript-link`), and `data-href` still has them.
+- **`href` is not where a link leads.** It is the target as it stands, as in Obsidian, so
+  `[[//evil.example/x]]` and `[[file:///a]]` become real addresses. The viewer must follow
+  `data-href` itself, and never let the browser follow `href` of an `internal-link` (#325).
 - **Which file** is asked for by what is before the first `#`. Nothing there is the note itself. A
   heading or a block that is missing makes no difference, and neither do aliases of notes. The rules
   are at `Files`. The resolver is given the path of the note that has the link in its text, which in
@@ -421,7 +424,7 @@ random notes to pass.
 | #320 | tags · block ids · YAML and links in properties | 400–700 |
 | #321 | comments · highlights · math · footnotes | 500–800 |
 | #322 | making raw HTML safe, on what the tree has | 300–600 |
-| #325–#327 | the switch, and `notesmith licenses` before the first release with the library | not estimated |
+| #325–#327 | the switch, with links that follow `data-href`, and `notesmith licenses` before the first release with the library | not estimated |
 
 In all **6,500 to 10,000 lines**, about 4,000 to 6,000 of them the parser, besides a generated table
 of 2,222 entities and the tests. For comparison: remark-parse 8 has 3,529 lines of code, without its
@@ -468,7 +471,12 @@ then.
 | no `href` | `[[javascript:alert(1)]]`, `[[data:a]]`, and a note that is called `data: a` |
 | a whole path comes before a near file | `[[a]]` in `b/`, with `a.md` and `b/a.md` |
 | of two paths as long, the first in the alphabet | `[[a]]` with `x/a.md` and `y/a.md` |
-| the same in YAML | U+00A0 in frontmatter elsewhere than before a value: in a key, at the end of a line, in quotes, in a comment |
+| of two paths, the shorter in UTF-16 | `[[a]]` with `éé/a.md` and `xyz/a.md`; with an emoji as folder and `xy/a.md` |
+| no link in cells, by one note | wikilinks with an alias in the first row of a table, in a later one, in a cell with code, and below a line that only looks like the one under the first row |
+| no link where `%%` ends a comment, by one note | `%%a [[b%%c]] d`, the same over two lines, and with the `%%` in the alias |
+| no link in an address, by one note | `[a]([[b]])`, `[a]([[b]] c)`, `![a]([[b]])` |
+| a link, if no `[` is before it | `a]([[b]])`, and `[` on the line before; no note has this |
+| U+00A0 stays in YAML | U+00A0 in frontmatter elsewhere than before a value: in a key, at the end of a line, in quotes, in a comment |
 | code keeps its space | `a`, two spaces, line ending, U+00A0, then `` ` b` `` |
 | an empty line of text | `a`, a backslash, line ending, U+00A0, line ending, `b` |
 | a class in lower case | ` ```Objective_C ` and ` ```a-B ` |
