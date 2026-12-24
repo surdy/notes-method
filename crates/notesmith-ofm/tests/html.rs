@@ -347,6 +347,7 @@ fn addresses_that_are_programs_are_left_out() {
         "JavaScript:alert(1)//#x",
         "\u{1}java\tscript\u{b}:alert(1)",
         "vbscript:x",
+        " \tja\u{1f}va script:x",
         "data:text/html,x",
     ] {
         let page = page(&format!("[[{address}]] [[{address}|a]]"), true);
@@ -358,6 +359,8 @@ fn addresses_that_are_programs_are_left_out() {
         true,
     );
     assert_eq!(page.matches(" href=").count(), 3, "{page}");
+    // Only for this may an address of a wikilink have control characters: they are written as they stand.
+    assert!(self::page("[[a\tb\u{1}]]", true).contains(" href=\"a\tb\u{1}\""));
 }
 
 #[test]
@@ -555,6 +558,8 @@ fn languages_can_have_entities() {
     ];
     check("\\&copy;", copy);
     check("&#99;pp", ["language-cpp", "language-cpp is-loaded"]);
+    // From remark-parse 8 alone: a tab ends it like a space.
+    check("a\tb", ["language-a", "language-a is-loaded"]);
     self::check("```&#32;a\na\n```", "<pre><code>a\n</code>§</pre>");
     let classes = [
         "language-none",

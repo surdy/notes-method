@@ -417,6 +417,8 @@ fn limits_of_items() {
     // A line of spaces is only blank if none is left.
     assert_eq!(short("- a\n     \n  b\n"), "-‹a b›");
     assert_eq!(short("- a\n  \n  b\n"), "--‹a b›");
+    // What is taken off the lines does not depend on one with nothing but a space.
+    assert_eq!(short("- a\n \n      b\n"), "--‹a [b]›");
     assert_eq!(short("1. a\n\n        b"), "11‹a [b]›");
     assert_eq!(short("1) a\n\n        b"), "11‹a [ b]›");
     assert_eq!(short("-\ta\n\n        b"), "--‹a [b]›");

@@ -119,6 +119,10 @@ and those for finding files each of the 1,730 notes that have no other kind of l
 - **`href` is not where a link leads.** It is the target as it stands, as in Obsidian, so
   `[[//evil.example/x]]` and `[[file:///a]]` become real addresses. The viewer must follow
   `data-href` itself, and never let the browser follow `href` of an `internal-link` (#325).
+- **A control character can stand in that `href` as it is**, as the tab in a wikilink `a<tab>b`. A browser drops
+  some of them and reads what is left. That is safe only because `is_program` is asked without all characters up
+  to the space. **For #325, and for links, images and embeds**: whatever writes an address as it stands has to
+  ask in the same way. The tests hold it.
 - **Which file** is asked for by what is before the first `#`. Nothing there is the note itself. A
   heading or a block that is missing makes no difference, and neither do aliases of notes. The rules
   are at `Files`. The resolver is given the path of the note that has the link in its text, which in
@@ -303,7 +307,9 @@ A locator is narrower than its rule. The rule for addresses takes `HTTP://`, its
 `http://`, `https://` and `www.`. So `HTTP://a.bc` is a link at the start and after `*x*`, but not
 after `see `. One table of bytes that can start something would lose this. There are two: what a
 rule accepts, and what ends a text. A mail address starts at the first of its characters that stands
-before an `@` (`xéa@b.cd` links `a@b.cd`).
+before an `@` (`xéa@b.cd` links `a@b.cd`). For it remark-parse 8 cuts the text there, and reads the entities of
+the part before it alone: `&copy@ b` stays as written, while here it is `©@ b`. That is for the part with these
+addresses.
 
 **One flag goes along through the whole note**: whether links are off. `<a ` in running text sets it
 and `</a>` clears it. Entering the text of a link sets it too, and leaving the link brings back the
@@ -644,6 +650,7 @@ then.
 | links count at any size | a note of one line, longer than 4 MiB, with one link |
 | `b"t"` | `[a](b"t")` |
 | text, then a link from the `a` | `xéa@b.cd` |
+| an entity before an `@`: remark-parse 8 keeps the first text as written, ours has the character | `&copy@ b`; `a&copy@b.cd` |
 | a link inside of a link | `[a </a> [b](c) d](e)` |
 | a space at the start of emphasis goes if a line break is before the emphasis, but stays after a plain line ending. One after emphasis that ends with a break stays. A guess | `a`, two spaces, a line ending, `_ b_`; `a`, a line ending, `_ b_`; `a _b`, two spaces, a line ending, `_ c` |
 | link to `b(c` | `[a](b(c )`; no link: `[a](b(c)` |

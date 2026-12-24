@@ -13,27 +13,31 @@ function patch(file, from, to) {
   if (after === undefined || others.length) throw new Error(`${file} is not as expected`)
   writeFileSync(file, `${before}${to}${after}`)
 }
+// So here remark-parse 8 is changed where Obsidian is known to differ, or where the library differs by choice.
 // In parse-entities, an `&` that starts no entity repeats the one before it: `&copy; &!` becomes `© ©!`. The
-// library does not do that, by choice, so it is taken out of this copy before remark-parse loads it.
+// library does not do that, and neither does Obsidian, by captures that are not in the corpus yet.
 const reset = "      entityCharacters = ''\n"
 patch('node_modules/parse-entities/index.js', reset, `      reference = ''\n${reset}`)
-// In Obsidian a line of an item that has no indentation does not keep that of the others.
+// In Obsidian a line of an item that has no indentation does not keep that of the others, by
+// `lists/boundary-six-spaces-after-blank-line` and `lists/boundary-plain-line-below-nested-item`.
 patch(
   'node_modules/remark-parse/lib/util/remove-indentation.js',
   '      minIndent = Infinity\n\n      break\n',
   '',
 )
-// Obsidian reads no escape before an entity after a fence, so `\\&copy;` is none there.
+// Obsidian reads no escape before an entity after a fence, so `\\&copy;` is none there, by a capture that is not in the
+// corpus yet.
 patch(
   'node_modules/remark-parse/lib/tokenize/code-fenced.js',
   'self.unescape(flag)',
   "flag.replace(/\\\\([!-\\/:-@[-`{-~])/g, (_, it) => '&#' + it.charCodeAt() + ';')",
 )
-// Nor has it the mistakes of the package in the names. Not loaded with `import`, which would keep them.
+// Nor has it the mistakes of the package in the names, by captures that are not in the corpus yet. Not loaded with `import`, which would keep them.
 const list = 'node_modules/character-entities/index.json'
 const json = (file) => JSON.parse(readFileSync(file, 'utf8'))
 const entities = corrected(json(list), json('node_modules/character-entities-legacy/index.json'))
 writeFileSync(list, JSON.stringify(entities))
+console.log('remark-parse 8 is changed here in four places, see the top of tools/ofm-compare/compare.mjs')
 const { default: remark } = await import('remark-parse')
 const { default: unified } = await import('unified')
 const { default: decode } = await import('parse-entities')
