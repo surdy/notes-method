@@ -266,12 +266,17 @@ fn languages_are_classes() {
     let none = |info, class: &str| check(info, "language-none", &format!("{class} language-none"));
     none(" foo\\+bar", "language-foo+bar");
     none("größe", "language-größe");
-    // Not captured. No text can leave the attribute or add a class.
+    // code-blocks/malformed-language-with-form-feed, unicode-language-with-nbsp
+    check("a\u{c}b", "language-a", "b language-a");
+    check("a\u{a0}b", "language-a", "&nbsp;b language-a");
+    // Guesses, by how a browser reads a list of classes.
+    check("A\u{c}\u{c}b\u{c}\u{c}", "language-a", "b language-a");
+    check("a\u{c}", "language-a", "language-a");
+    none("a+\u{c}b\u{c}", "language-a+ b");
+    none("\u{a0}a", "language-&nbsp;a");
+    none("&#12;a", "language- a");
+    // Not captured. No text can leave the attribute.
     none("\"><img/src=x>", "language-&quot;&gt;&lt;img/src=x&gt;");
-    none(
-        "a\u{c}copy-code-button",
-        "language-a\u{fffd}copy-code-button",
-    );
     none("a\0&amp;quot;", "language-a\u{fffd}&amp;quot;");
 }
 
@@ -558,10 +563,7 @@ fn languages_can_have_entities() {
         "&#82;ust&#32;b",
         ["language-rust", "language-rust is-loaded"],
     );
-    let classes = [
-        "language-none",
-        "language-a\u{fffd}b language-none is-loaded",
-    ];
+    let classes = ["language-a", "b language-a is-loaded"];
     check("a&nbsp;b".replace("&nbsp;", "&NewLine;").as_str(), classes);
     // entities/boundary-escaped-in-language, boundary-number-in-language, boundary-space-in-language: no escape
     // is read before an entity, and a space ends the language at its start too.
@@ -1065,13 +1067,14 @@ fn text_of(page: &str) -> String {
             rest = after;
             continue;
         }
-        let class = rest
-            .strip_prefix("<pre class=\"")
-            .or_else(|| rest.strip_prefix("<code class=\""));
+        let class = rest.strip_prefix("<pre class=\"");
+        let is_code = class.is_none();
+        let class = class.or_else(|| rest.strip_prefix("<code class=\""));
         let (class, after) = class.expect(rest).split_once('"').unwrap();
         assert!(!class.contains(['<', '>', '\0']), "{class:?}");
-        let mut classes = class.split_ascii_whitespace();
-        assert!(classes.all(|it| it.starts_with("language-") || it == "is-loaded"));
+        // After a form feed, the language of code can give it any class, as in Obsidian.
+        assert!(is_code || class.starts_with("language-") && !class.contains(' '));
+        assert!(!is_code || class.ends_with(" is-loaded"));
         rest = after.strip_prefix('>').expect("another attribute");
     }
     text + rest

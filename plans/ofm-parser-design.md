@@ -91,9 +91,10 @@ Found in the captures, by #316. `tools/ofm-compare` compares each byte with them
 - **Frontmatter** is hidden code with the YAML as it stands, except that U+00A0 becomes a space. Its first
   fence has nothing after it, and its last one may have spaces and tabs, but no U+00A0.
 - **Escaping** is a browser's: `&`, `<`, `>` and U+00A0, and `"` in attributes. NUL is dropped from
-  text. In a class, NUL and white space become U+FFFD, so that no note can add a class. This
-  is **chosen**, and differs from Obsidian after a form feed or U+00A0: there the language ends, and the rest is a
-  class of its own (`code-blocks/malformed-language-with-form-feed`, `code-blocks/unicode-language-with-nbsp`).
+  text, and U+FFFD in attributes. A form feed or U+00A0 ends the language of code, and the rest is a
+  class of its own, as in Obsidian (`code-blocks/malformed-language-with-form-feed`, `unicode-language-with-nbsp`).
+  So a note can give its code any class. It can do that with HTML too (#322), so the styles of an app must not
+  take a class for more than looks.
 - **Size.** An empty block of code is 5 to 8 bytes and becomes more than 400, because of the button.
   The most is about 76 bytes of HTML for each byte of the note. A page of more than 128 MiB is
   refused, and the caller can allow less (`Options::most_html`). While it grows there can be two

@@ -572,25 +572,34 @@ impl Writer<'_> {
     }
 
     /// The classes are those that Prism, which colours the code in Obsidian, leaves behind. It takes
-    /// any language of ASCII word characters and `-`, also if it does not know it.
+    /// any language of ASCII word characters and `-`, also if it does not know it. For it the name also ends at a
+    /// form feed or U+00A0. What is after that is a class too, by `code-blocks/malformed-language-with-form-feed`
+    /// and `unicode-language-with-nbsp`.
     fn fence(&mut self, code: NodeId) {
         self.code = Code::Block;
         let language = || language(self.note, code);
+        let name = || language().take_while(|it| !is_white_space(*it));
+        let is_known = |it: char| it.is_ascii_alphanumeric() || matches!(it, '_' | '-');
         if language().next().is_none() {
             self.html.push("<pre><code>");
         } else if language().eq("mermaid".chars()) {
             self.html.push(r#"<div class="mermaid node-insert-event">"#);
-        } else if language().all(|it| it.is_ascii_alphanumeric() || matches!(it, '_' | '-')) {
-            for start in [r#"<pre class="language-"#, r#""><code class="language-"#] {
-                self.html.push(start);
-                language().for_each(|it| self.html.push_lower_case(it));
+        } else if name().next().is_some() && name().all(is_known) {
+            self.html.push(r#"<pre class="language-"#);
+            name().for_each(|it| self.html.push_lower_case(it));
+            self.html.push(r#""><code class=""#);
+            if self.html.push_classes(language().skip(name().count())) {
+                self.html.push(" ");
             }
+            self.html.push("language-");
+            name().for_each(|it| self.html.push_lower_case(it));
             self.html.push(r#" is-loaded">"#);
             self.code = Code::Coloured;
         } else {
             self.html
-                .push(r#"<pre class="language-none"><code class="language-"#);
-            language().for_each(|it| self.html.push_class(it));
+                .push(r#"<pre class="language-none"><code class=""#);
+            let classes = "language-".chars().chain(language());
+            self.html.push_classes(classes);
             self.html.push(r#" language-none is-loaded">"#);
             self.code = Code::Coloured;
         }
@@ -948,7 +957,22 @@ impl Html {
         self.push(character.to_ascii_lowercase().encode_utf8(&mut [0; 4]));
     }
 
-    /// A part of a class, in double quotes. No character of it can start another class.
+    /// In double quotes, as a browser writes a list of them: with one space between two, whatever white space of
+    /// ASCII there is. Returns whether there is any.
+    fn push_classes(&mut self, classes: impl Iterator<Item = char>) -> bool {
+        let is_between = |it: &char| matches!(it, '\t' | '\n' | '\u{c}' | '\r' | ' ');
+        let mut classes = classes.skip_while(is_between).peekable();
+        let is_any = classes.peek().is_some();
+        while let Some(character) = classes.next() {
+            if !is_between(&character) {
+                self.push_class(character);
+            } else if classes.peek().is_some_and(|next| !is_between(next)) {
+                self.push(" ");
+            }
+        }
+        is_any
+    }
+
     fn push_class(&mut self, character: char) {
         self.push_escaped(character.encode_utf8(&mut [0; 4]), |it| match it {
             '&' => Some("&amp;"),
@@ -956,7 +980,7 @@ impl Html {
             '>' => Some("&gt;"),
             '"' => Some("&quot;"),
             '\u{a0}' => Some("&nbsp;"),
-            '\0' | '\t' | '\n' | '\u{c}' | '\r' | ' ' => Some("\u{fffd}"),
+            '\0' => Some("\u{fffd}"),
             _ => None,
         });
     }
