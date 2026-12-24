@@ -1,6 +1,8 @@
 //! notesmith-html: Comrak-based HTML rendering with OFM extensions
 
-use comrak::{Options, markdown_to_html};
+mod guarded;
+
+use comrak::Options;
 use regex::Regex;
 use std::sync::LazyLock;
 
@@ -185,12 +187,11 @@ pub fn render_to_html_opts(markdown: &str, hardbreaks: bool) -> String {
     options.extension.strikethrough = true;
     options.extension.table = true;
     options.extension.tasklist = true;
-    options.extension.footnotes = true;
     options.render.unsafe_ = true;
     options.render.hardbreaks = hardbreaks;
 
     let preprocessed = strip_comments(markdown);
-    let html = markdown_to_html(&preprocessed, &options);
+    let html = guarded::render(&preprocessed, options);
     let html = convert_embeds(&html);
     let html = convert_wikilinks(&html);
     let html = convert_highlights(&html);
@@ -379,6 +380,11 @@ fn convert_one_innermost_callout(html: &str) -> Option<String> {
     let mut search_end = html.len();
     while let Some(start) = html[..search_end].rfind("<blockquote>") {
         let after_start = &html[start..];
+        // Looking for the end of every quote takes quadratic time if they are nested.
+        if !may_begin_callout(after_start) {
+            search_end = start;
+            continue;
+        }
         let Some(close_start) = after_start.find("</blockquote>") else {
             search_end = start;
             continue;
@@ -391,6 +397,13 @@ fn convert_one_innermost_callout(html: &str) -> Option<String> {
         search_end = start;
     }
     None
+}
+
+/// Whether `html`, which begins with a quote, begins as `CALLOUT_RE` does.
+fn may_begin_callout(html: &str) -> bool {
+    html.strip_prefix("<blockquote>")
+        .and_then(|rest| rest.trim_start().strip_prefix("<p>[!"))
+        .is_some()
 }
 
 fn convert_callout_block(html: &str) -> Option<String> {
@@ -492,7 +505,8 @@ fn capitalize(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::{
-        render_to_html, render_to_html_opts, render_to_html_with_inline_styles, strip_frontmatter,
+        CALLOUT_RE, may_begin_callout, render_to_html, render_to_html_opts,
+        render_to_html_with_inline_styles, strip_frontmatter,
     };
 
     #[test]
@@ -569,6 +583,27 @@ mod tests {
         );
         assert!(html.contains("callout-body"), "html was: {html}");
         assert!(html.contains("body"), "html was: {html}");
+    }
+
+    #[test]
+    fn only_quotes_that_begin_as_callouts_are_searched_for_their_end() {
+        for begin in [
+            "<blockquote>\n<p>[!note] ",
+            "<blockquote><p>[!a] ",
+            "<blockquote> \u{a0}\n<p>[!a]- ",
+        ] {
+            assert!(may_begin_callout(begin), "{begin:?}");
+            let callout = format!("{begin}note</p></blockquote>");
+            assert!(CALLOUT_RE.is_match(&callout), "{callout:?}");
+        }
+        for begin in [
+            "<blockquote>\n<blockquote>\n<p>[!note]",
+            "<blockquote>\n<p>text [!note]",
+            "<blockquote>\n<p>[note]",
+            "<p>[!note]",
+        ] {
+            assert!(!may_begin_callout(begin), "{begin:?}");
+        }
     }
 
     #[test]
