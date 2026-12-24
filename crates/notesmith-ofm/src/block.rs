@@ -7,23 +7,25 @@ use crate::tree::{Builder, Kind};
 
 /// Adds the frontmatter, if there is any, and returns the lines after it.
 ///
-/// From captures. One thing is a guess: that a fence may have white space at its end is only
-/// captured for spaces after the last one.
+/// From captures. Only the last fence may have spaces and tabs after it, by
+/// `frontmatter/boundary-opening-fence-with-spaces`, `-tab` and `boundary-closing-fence-with-tab`. No other
+/// white space may be there.
 pub(crate) fn frontmatter<'p>(
     source: &str,
     lines: &'p [Piece],
     tree: &mut Builder,
     steps: &mut Steps,
 ) -> &'p [Piece] {
-    let mut is_fence = |line: &Piece| {
+    let is_first = |line: &Piece| line.text(source) == "---";
+    let is_last = |line: &Piece| {
         let text = line.text(source);
         steps.add(text.len());
         text.strip_prefix("---").is_some_and(is_blank)
     };
-    let Some((first, rest)) = lines.split_first().filter(|(first, _)| is_fence(first)) else {
+    let Some((first, rest)) = lines.split_first().filter(|(first, _)| is_first(first)) else {
         return lines;
     };
-    let Some(count) = rest.iter().position(is_fence) else {
+    let Some(count) = rest.iter().position(is_last) else {
         return lines;
     };
     let (yaml, rest) = rest.split_at_checked(count).unwrap_or_default();

@@ -80,7 +80,8 @@ Found in the captures, by #316. `tools/ofm-compare` compares each byte with them
 - **Diagrams**: code with the language `mermaid`, in this spelling only, is a `div` with its source,
   as the judge expects (`mermaid-source`). Whoever draws it has to set Mermaid's `securityLevel` to
   `strict`, since the source is the note's.
-- **Frontmatter** is hidden code with the YAML as it stands, except that U+00A0 becomes a space.
+- **Frontmatter** is hidden code with the YAML as it stands, except that U+00A0 becomes a space. Its first
+  fence has nothing after it, and its last one may have spaces and tabs, but no U+00A0.
 - **Escaping** is a browser's: `&`, `<`, `>` and U+00A0, and `"` in attributes. NUL is dropped from
   text. In a class, NUL and white space become U+FFFD, so that no note can add a class. For a form
   feed this may differ from Obsidian.
@@ -508,11 +509,9 @@ then.
 | no link where `%%` ends a comment, by one note | `%%a [[b%%c]] d`, the same over two lines, and with the `%%` in the alias |
 | no link in an address, by one note | `[a]([[b]])`, `[a]([[b]] c)`, `![a]([[b]])` |
 | a link, if no `[` is before it | `a]([[b]])`, and `[` on the line before; no note has this |
-| U+00A0 stays in YAML | U+00A0 in frontmatter elsewhere than before a value: in a key, at the end of a line, in quotes, in a comment |
 | code keeps its space | `a`, two spaces, line ending, U+00A0, then `` ` b` `` |
 | an empty line of text | `a`, a backslash, line ending, U+00A0, line ending, `b` |
 | a class in lower case | ` ```Objective_C ` and ` ```a-B ` |
-| frontmatter, a guess | `---` with spaces, or with a tab, after the first fence and after the last; two byte order marks before it |
 
 What wins where Obsidian's own syntax meets the rest, `%%`, `$` and `==` against emphasis, code,
 links and tables, is for #314.
