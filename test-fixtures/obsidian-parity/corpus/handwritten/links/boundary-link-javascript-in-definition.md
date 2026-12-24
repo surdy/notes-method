@@ -1,0 +1,3 @@
+[a]
+
+[a]: javascript:x

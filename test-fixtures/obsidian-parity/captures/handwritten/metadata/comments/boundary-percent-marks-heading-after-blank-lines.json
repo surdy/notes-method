@@ -1,0 +1,33 @@
+{
+ "cache": {
+  "headings": [
+   {
+    "position": {
+     "start": {"line": 7, "col": 0, "offset": 14},
+     "end": {"line": 7, "col": 3, "offset": 17}
+    },
+    "heading": "b",
+    "level": 1
+   }
+  ],
+  "sections": [
+   {
+    "type": "comment",
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 5, "col": 2, "offset": 12}
+    }
+   },
+   {
+    "type": "heading",
+    "position": {
+     "start": {"line": 7, "col": 0, "offset": 14},
+     "end": {"line": 7, "col": 3, "offset": 17}
+    }
+   }
+  ],
+  "v": 2
+ },
+ "resolvedLinks": {},
+ "unresolvedLinks": {}
+}
