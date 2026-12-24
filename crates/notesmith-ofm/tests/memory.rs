@@ -13,8 +13,9 @@ const SIZE: usize = 1 << 18;
 /// Bytes for each byte of the note: one node of 24 for each, as in `>>>>`, or two for each two, as in
 /// `- - - -`.
 const KEPT: f64 = 24.5;
-/// The same. A line takes 12 more, and an item 16, in a list that grows by a copy.
-const PEAK: f64 = 26.5;
+/// The same. A line takes 12 more, an item 16, and a bracket 16 with 8 while it waits for its end, in a list that grows by a
+/// copy.
+const PEAK: f64 = 29.5;
 /// Whatever the note is, by the budgets of lines, of nodes and of markers. Each line can be an item.
 const MOST: usize = 210 << 20;
 
@@ -187,6 +188,12 @@ fn without_memory() {
         ("a letter with many vowels", "\u{f73}"),
     ] {
         patterns.push((name, format!("[[a{}]]", mark.repeat(1 << 17))));
+        patterns.push((name, format!("[b](a{})", mark.repeat(1 << 17))));
+    }
+    for start in ["[", "![", "[b]\n\n[b", "[c]: d\n\n[c"] {
+        let part = "\u{e9}%C3%A9&lt;\\*".repeat(1 << 12);
+        let link = format!("{start}{part}]({part} '{part}')\n\n{start}]: {part} '{part}'");
+        patterns.push(("a long link", link));
     }
     // The lists of files grow with each that is new.
     let different = (0..1 << 12).map(|it| format!("[[{it:x}]]")).collect();
@@ -197,7 +204,10 @@ fn without_memory() {
         try_all(name, || {
             html::write(&note, "a.md", &Options::default(), &NoFiles)
         });
-        try_all(name, || metadata::extract(&note, "a.md", &NoFiles));
+        let metadata = || metadata::extract(&note, "a.md", &NoFiles);
+        if metadata().map(drop) != Err(Refusal::TooMuchMetadata) {
+            try_all(name, metadata);
+        }
     }
 }
 
@@ -240,7 +250,8 @@ fn pages() {
         let page = html::write(&note, "a.md", &Options::default(), &NoFiles).map(|page| page.len());
         let peak = PEAK_USED.get() - before;
         PEAK_USED.set(before);
-        metadata::extract(&note, "a.md", &NoFiles).unwrap();
+        let is_refused = metadata::extract(&note, "a.md", &NoFiles).map(drop);
+        assert!(matches!(is_refused, Ok(()) | Err(Refusal::TooMuchMetadata)));
         let metadata = PEAK_USED.get() - before;
         assert_eq!(USED.get(), before);
         (page, peak, metadata as f64 / text.len() as f64)

@@ -19,7 +19,15 @@ fn check(source: &str) {
             !span.is_empty()
                 || matches!(
                     kind,
-                    Kind::Document | Kind::Yaml | Kind::Target | Kind::Fragment | Kind::Alias
+                    Kind::Document
+                        | Kind::Yaml
+                        | Kind::Target
+                        | Kind::Fragment
+                        | Kind::Alias
+                        | Kind::Destination
+                        | Kind::Title
+                        | Kind::Alt
+                        | Kind::Label
                 )
         );
         if let Some(parent) = note.parent(id) {
@@ -61,13 +69,7 @@ fn check_text(note: &Document, id: NodeId) {
         Kind::Escape => assert!(text.len() == 2 && text.starts_with('\\')),
         // It is one, has nothing else in it, and has no `;` that is left behind.
         Kind::Entity => {
-            let is_in_info = matches!(note.parent(id), Some(id) if note.kind(id) == Kind::Info);
-            let entity = if is_in_info {
-                text.replace('\\', "")
-            } else {
-                text.to_string()
-            };
-            let name = entity.strip_prefix('&').unwrap();
+            let name = text.strip_prefix('&').unwrap();
             let name = name.strip_suffix(';').unwrap_or(name);
             let name = name.strip_prefix('#').unwrap_or(name);
             assert!(!name.is_empty(), "{text:?}");
@@ -127,7 +129,24 @@ fn is_marker(note: &Document, id: NodeId, text: &str) -> bool {
 
 #[test]
 fn random_notes() {
-    const PIECES: [&str; 73] = [
+    const PIECES: [&str; 90] = [
+        "[",
+        "[",
+        "]",
+        "]",
+        "](",
+        "](",
+        ")",
+        "(",
+        "][",
+        "[]",
+        "![",
+        "]: ",
+        "\n\n[a]: ",
+        "[a]",
+        "\"",
+        "'",
+        "\n'",
         "&",
         "&amp;",
         "&copy",
@@ -261,18 +280,21 @@ fn steps_are_counted() {
         ("```a\nb\n```\n\tc\n\n", 104),
         ("a ` `b` ``\\*\n", 93),
         ("a   \nb\n", 47),
-        ("[[a#b|c]] ![[a]]\n", 82),
+        ("[[a#b|c]] ![[a]]\n", 81),
         ("> a\n  > b\nc\n1\n\n", 198),
         ("- a\n  b\n\n   \n- c\nd\n12. e\n", 448),
         ("-   a\n\n\u{a0}b\n", 178),
         ("<b>\n\n<p>\nc\n\n<!--\n-->", 199),
-        ("a <b c='d'> </b> <e\n", 116),
-        ("a <!--b--> <!c d> <?e?> <![CDATA[f]]>\n", 172),
-        ("<a://b> <a@b> <c\n", 99),
+        ("a <b c='d'> </b> <e\n", 103),
+        ("a <!--b--> <!c d> <?e?> <![CDATA[f]]>\n", 140),
+        ("<a://b> <a@b> <c\n", 87),
         ("a &amp; &copyb &c; &#65; & b\n", 156),
-        ("```&amp;\\&#65\n```\n<a://b&amp;c&d>\n", 239),
+        ("```&amp;\\&#65\n```\n<a://b&amp;c&d>\n", 224),
         ("a *b **c** _d* ***e\n", 128),
         ("a ~~b ~~~ __c d_e__ _ f\n", 131),
+        ("[a](b 'c') ![d](<e>)\n", 136),
+        ("[a](b(c) \"d [e] [f][g [h\n", 173),
+        ("[a]: b\n[c d]: <e> 'f'\n\n[a][c D] [e]\n", 225),
     ] {
         assert_eq!(parse_counting(source).unwrap().1, expected, "{source:?}");
     }
@@ -316,7 +338,8 @@ fn time_grows_with_the_note() {
             let start = Instant::now();
             let note = parse(text).unwrap();
             write(&note, "a.md", &Options::default(), &NoFiles).unwrap();
-            extract(&note, "a.md", &NoFiles).unwrap();
+            // Deep links are refused, but only after most of the work.
+            let _ = extract(&note, "a.md", &NoFiles);
             start.elapsed().as_secs_f64()
         };
         (0..5).map(run).fold(f64::MAX, f64::min)

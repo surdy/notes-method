@@ -4,6 +4,7 @@
 //! colours of code, which need another program. To add a kind of node, say in `Writer::start` what
 //! comes before its children, and in `Writer::end` what comes after them.
 
+use crate::address::{in_vault, meaning, part};
 use crate::chars::is_white_space;
 use crate::entity::{self, Rules};
 use crate::raw_html::{is_mail, without_scheme};
@@ -33,6 +34,12 @@ impl Default for Options {
 
 /// In bytes. A short block of code becomes 70 times as long, so the note alone is no bound.
 pub const MOST_HTML: usize = 128 << 20;
+
+/// How much of a page can be the addresses and titles of definitions: this, and [`TIMES_FROM_DEFINITIONS`] the
+/// note. A definition stands in the note once, but each reference writes it again, so that a note of 20 KB could
+/// make a page of 60 MB.
+const MOST_FROM_DEFINITIONS: usize = 1 << 20;
+const TIMES_FROM_DEFINITIONS: usize = 2;
 
 /// The icon is Lucide's, see `THIRD-PARTY.md`. It is here because Obsidian's page has it.
 const COPY_BUTTON: &str = concat!(
@@ -66,13 +73,16 @@ pub fn write(
         trim: Trim::No,
         is_after_line: false,
         is_after_bare_text: false,
+        open_link: None,
+        lost: Vec::new(),
+        from_definitions: 0,
     };
     let mut next = Some(note.root());
-    while let Some(id) = next {
+    while let Some(id) = next.filter(|_| writer.html.refusal.is_none()) {
         writer.start(id);
         next = note
             .first_child(id)
-            .filter(|_| !matches!(note.kind(id), Kind::Info | Kind::Wikilink));
+            .filter(|_| !is_written_at_once(note.kind(id)));
         // What has no children left ends, and with the last child its parent.
         let mut last = next.is_none().then_some(id);
         while let Some(id) = last {
@@ -82,6 +92,12 @@ pub fn write(
         }
     }
     writer.html.finish()
+}
+
+/// Without a look at its children.
+fn is_written_at_once(kind: Kind) -> bool {
+    let is_image = matches!(kind, Kind::Image | Kind::ImageReference);
+    is_image || matches!(kind, Kind::Info | Kind::Wikilink | Kind::Definition) || kind.is_part()
 }
 
 struct Writer<'a> {
@@ -94,6 +110,12 @@ struct Writer<'a> {
     is_after_line: bool,
     /// The last block that ended was a paragraph without its element.
     is_after_bare_text: bool,
+    /// The link whose element is open.
+    open_link: Option<NodeId>,
+    /// What had to end with a link before its own end, see [`Writer::leave_link`]. The innermost is last.
+    lost: Vec<NodeId>,
+    /// How many bytes of definitions were written, as they stand in the note.
+    from_definitions: usize,
 }
 
 /// What the text is in.
@@ -121,6 +143,9 @@ impl Writer<'_> {
         let kind = self.note.kind(id);
         let text = self.note.source(id);
         let parent = self.note.parent(id).map(|parent| self.note.kind(parent));
+        if kind == Kind::Definition {
+            return;
+        }
         if matches!(
             parent,
             Some(Kind::Document | Kind::Quote | Kind::List { .. } | Kind::Item)
@@ -138,7 +163,40 @@ impl Writer<'_> {
         }
         match kind {
             Kind::Document | Kind::Info | Kind::Target | Kind::Fragment | Kind::Alias => {}
+            Kind::Definition | Kind::Destination | Kind::Title | Kind::Alt | Kind::Label => {}
+            Kind::Link | Kind::Image => {
+                if let Some((address, title)) = self.target(id) {
+                    match in_vault(&address) {
+                        Ok(Some(address)) if kind == Kind::Link => self.link(id, &address, &title),
+                        // An embed, which is text until #318.
+                        Ok(Some(_)) => self.texts(text),
+                        Ok(None) if kind == Kind::Link => self.external_link(id, &address, &title),
+                        Ok(None) => self.image(id, &address, &title),
+                        Err(refusal) => self.html.refusal = Some(refusal),
+                    }
+                }
+            }
+            Kind::Reference | Kind::ImageReference => match self.note.definition(id) {
+                Some(definition) => {
+                    if let Some((address, title)) = self.definition(definition) {
+                        if kind == Kind::Reference {
+                            self.external_link(id, &address, &title);
+                        } else {
+                            self.image(id, &address, &title);
+                        }
+                    }
+                }
+                None if kind == Kind::Reference => self.text("[", false),
+                None => {
+                    self.text("![", false);
+                    if let Some(alt) = self.part(id, Kind::Alt) {
+                        self.text(&alt, false);
+                    }
+                    self.end_of_text(id);
+                }
+            },
             Kind::Wikilink => {
+                self.leave_link(id);
                 match Wikilink::of(self.note, id) {
                     Ok(link) => self.wikilink(&link),
                     Err(refusal) => self.html.refusal = Some(refusal),
@@ -147,6 +205,7 @@ impl Writer<'_> {
                 self.is_after_line = false;
             }
             Kind::Address => {
+                self.leave_link(id);
                 self.address(text);
                 self.trim = Trim::No;
                 self.is_after_line = false;
@@ -209,15 +268,165 @@ impl Writer<'_> {
             }
             Kind::Entity => self.entity(text),
             Kind::HardBreak => self.line_break(),
-            Kind::Text => {
-                for (line, is_ended) in lines(text) {
-                    self.text(line, is_ended);
-                    if is_ended {
-                        self.line_ending();
-                    }
-                }
+            Kind::Text => self.texts(text),
+        }
+    }
+
+    fn texts(&mut self, text: &str) {
+        for (line, is_ended) in lines(text) {
+            self.text(line, is_ended);
+            if is_ended {
+                self.line_ending();
             }
         }
+    }
+
+    /// The text of a child, if it is there and not empty.
+    fn part(&mut self, id: NodeId, kind: Kind) -> Option<String> {
+        let part = part(self.note, id, kind)?;
+        match meaning(self.note, part) {
+            Ok(text) => Some(text).filter(|text| !text.is_empty()),
+            Err(refusal) => {
+                self.html.refusal = Some(refusal);
+                None
+            }
+        }
+    }
+
+    /// The address and the title of a link, an image or a definition. An empty title is none.
+    fn target(&mut self, id: NodeId) -> Option<(String, Option<String>)> {
+        let address = self.part(id, Kind::Destination).unwrap_or_default();
+        let title = self.part(id, Kind::Title);
+        self.html.refusal.is_none().then_some((address, title))
+    }
+
+    fn definition(&mut self, id: NodeId) -> Option<(String, Option<String>)> {
+        self.from_definitions += self.note.span(id).len();
+        let note = self.note.source(self.note.root()).len();
+        if self.from_definitions > MOST_FROM_DEFINITIONS + TIMES_FROM_DEFINITIONS * note {
+            self.html.refusal = Some(Refusal::TooMuchHtml);
+            return None;
+        }
+        self.target(id)
+    }
+
+    /// Ends a reference that has no definition, and so is text.
+    fn end_of_text(&mut self, id: NodeId) {
+        self.text("]", false);
+        if part(self.note, id, Kind::Label).is_some() {
+            let label = self.part(id, Kind::Label).unwrap_or_default();
+            self.text("[", false);
+            self.html.push_text(&label);
+            self.html.push("]");
+        }
+    }
+
+    /// A link cannot be in another one: a browser ends the outer one where the inner one starts, as in
+    /// `in-link-text/wikilink--in-markdown-link`. What is in between ends too. Emphasis starts again after it,
+    /// but not strikethrough, by the rules of HTML.
+    fn leave_link(&mut self, inner: NodeId) {
+        let Some(outer) = self.open_link.take() else {
+            return;
+        };
+        // There are at most as many as inlines can be in one another.
+        let above = std::iter::successors(self.note.parent(inner), |id| self.note.parent(*id));
+        let between: Vec<_> = above.take_while(|id| *id != outer).collect();
+        for id in &between {
+            self.html.push(match self.note.kind(*id) {
+                Kind::Emphasis => "</em>",
+                Kind::Strong => "</strong>",
+                Kind::Strikethrough if !self.lost.contains(id) => "</del>",
+                _ => "",
+            });
+        }
+        self.html.push("</a>");
+        for id in between.iter().rev() {
+            match self.note.kind(*id) {
+                Kind::Emphasis => self.html.push("<em>"),
+                Kind::Strong => self.html.push("<strong>"),
+                Kind::Strikethrough => self.lost.push(*id),
+                _ => {}
+            }
+        }
+    }
+
+    /// To a file of the vault.
+    fn link(&mut self, id: NodeId, address: &str, title: &Option<String>) {
+        self.leave_link(id);
+        self.html.push("<a");
+        self.push_address_in_vault(address);
+        self.html.push(r#" class="internal-link""#);
+        if let Some(title) = title {
+            self.html.push_attribute("title", title);
+        }
+        self.html
+            .push(r#" target="_blank" rel="noopener nofollow""#);
+        self.open_inline(">");
+        self.open_link = Some(id);
+    }
+
+    /// All references are such links, by `note-links/boundary-reference`.
+    fn external_link(&mut self, id: NodeId, address: &str, title: &Option<String>) {
+        self.leave_link(id);
+        self.html.push("<a");
+        if !is_program(address.chars()) {
+            self.html.push(" href=\"");
+            self.html.push_address(address);
+            self.html.push("\"");
+        }
+        if let Some(title) = title {
+            self.html.push_attribute("title", title);
+        }
+        self.html
+            .push(r#" class="external-link" rel="noopener nofollow" aria-label=""#);
+        self.html.push_address(address);
+        self.html
+            .push(r#"" data-tooltip-position="top" target="_blank""#);
+        self.open_inline(">");
+        self.open_link = Some(id);
+    }
+
+    /// From another site, or by reference. As in Obsidian, a browser loads it as soon as it has the page.
+    fn image(&mut self, id: NodeId, address: &str, title: &Option<String>) {
+        let alt = self.part(id, Kind::Alt).unwrap_or_default();
+        let (text, [width, height]) = size(&alt);
+        self.html.push("<img");
+        // Obsidian has an address of its own for files of the computer, by `links/boundary-picture-other-schemes`.
+        // There is none here, and a page has no business with them.
+        let is_file = starts_with(address.chars(), "file:");
+        if is_picture(address) || (!is_file && !is_program(address.chars())) {
+            self.html.push(" src=\"");
+            self.html.push_address(address);
+            self.html.push("\"");
+        }
+        // If there is nothing but the size, it is still there, by `links/boundary-picture-with-size`.
+        if text.is_empty() && !alt.is_empty() {
+            self.html.push(r#" alt="""#);
+        }
+        let title = title.as_deref().unwrap_or_default();
+        for (name, value) in [
+            ("alt", text),
+            ("title", title),
+            ("width", width),
+            ("height", height),
+        ] {
+            if !value.is_empty() {
+                self.html.push_attribute(name, value);
+            }
+        }
+        self.close_inline(r#" referrerpolicy="no-referrer">"#);
+    }
+
+    /// The two attributes that say where a link in the vault leads. The first is as in Obsidian, and left out if
+    /// a browser would run it as a program: see `raw-html/boundary-javascript-link` and `boundary-data-url-link`.
+    ///
+    /// Both have the address as it stands. A browser ignores white space and control characters before the scheme
+    /// and in it.
+    fn push_address_in_vault(&mut self, address: &str) {
+        if !is_program(address.chars().filter(|it| *it > ' ')) {
+            self.html.push_attribute("href", address);
+        }
+        self.html.push_attribute("data-href", address);
     }
 
     /// The paragraphs of a list without blank lines have no element.
@@ -232,7 +441,9 @@ impl Writer<'_> {
     fn end(&mut self, id: NodeId) {
         let kind = self.note.kind(id);
         if kind == Kind::Item {
-            if self.note.first_child(id).is_some() && !self.is_after_bare_text {
+            // Not if there are only definitions, by `links/boundary-link-definition-in-item-and-quote`.
+            let is_shown = |id| self.note.kind(id) != Kind::Definition;
+            if self.note.children(id).any(is_shown) && !self.is_after_bare_text {
                 self.html.push("\n");
             }
             self.html.push("</li>");
@@ -251,7 +462,17 @@ impl Writer<'_> {
             Kind::Address => self.html.push("</a>"),
             Kind::Emphasis => self.close_inline("</em>"),
             Kind::Strong => self.close_inline("</strong>"),
+            Kind::Strikethrough if self.lost.last() == Some(&id) => {
+                self.lost.pop();
+                self.close_inline("");
+            }
             Kind::Strikethrough => self.close_inline("</del>"),
+            Kind::Reference if self.note.definition(id).is_none() => self.end_of_text(id),
+            Kind::Link | Kind::Reference => {
+                let is_open = self.open_link == Some(id);
+                self.open_link = self.open_link.filter(|_| !is_open);
+                self.close_inline(if is_open { "</a>" } else { "" });
+            }
             Kind::Quote => self.html.push("\n</blockquote>"),
             Kind::Heading(level) => {
                 self.html.push("</h");
@@ -372,16 +593,9 @@ impl Writer<'_> {
         self.html.push(r#" target="_blank">"#);
     }
 
-    /// Obsidian leaves out the address if a browser would run it as a program. That is captured for
-    /// other links, by `raw-html/boundary-javascript-link` and `boundary-data-url-link`.
     fn wikilink(&mut self, link: &Wikilink) {
         self.html.push(r#"<a class="internal-link""#);
-        // The address is written as it stands. A browser ignores white space and control characters before the
-        // scheme and in it.
-        if !is_program(link.link.chars().filter(|it| *it > ' ')) {
-            self.html.push_attribute("href", &link.link);
-        }
-        self.html.push_attribute("data-href", &link.link);
+        self.push_address_in_vault(&link.link);
         if let Some(hidden) = &link.hidden {
             self.html.push_attribute("aria-label", hidden);
             self.html.push(r#" data-tooltip-position="top""#);
@@ -513,12 +727,32 @@ fn needs_encoding(address: &str, at: usize) -> bool {
 /// space and control characters are written as `%09` and the like, and then there is no scheme:
 /// `java%09script:` is the name of a file.
 fn is_program(address: impl Iterator<Item = char> + Clone) -> bool {
-    ["javascript:", "vbscript:", "data:"].iter().any(|scheme| {
-        let start = address
-            .clone()
-            .map(|character| character.to_ascii_lowercase());
-        start.take(scheme.len()).eq(scheme.chars())
-    })
+    let mut schemes = ["javascript:", "vbscript:", "data:"].iter();
+    schemes.any(|scheme| starts_with(address.clone(), scheme))
+}
+
+/// In upper or lower case.
+fn starts_with(address: impl Iterator<Item = char>, start: &str) -> bool {
+    let address = address.map(|character| character.to_ascii_lowercase());
+    address.take(start.len()).eq(start.chars())
+}
+
+/// An address with a picture in it is no danger in an image, by `raw-html/boundary-image-data-url`.
+fn is_picture(address: &str) -> bool {
+    starts_with(address.chars(), "data:image/")
+}
+
+/// The text of an image, and its width and height, by `embed-images/markdown-text-and-size`. They are what is
+/// after the last `|`, or all of it, if that is one number or two with an `x`. A zero is none, by
+/// `embed-images/width-zero`.
+fn size(alt: &str) -> (&str, [&str; 2]) {
+    let (text, size) = alt.rsplit_once('|').unwrap_or(("", alt));
+    let (width, height) = size.split_once('x').unwrap_or((size, "0"));
+    let is_number = |text: &str| !text.is_empty() && text.bytes().all(|it| it.is_ascii_digit());
+    if !is_number(width) || !is_number(height) {
+        return (alt, [""; 2]);
+    }
+    (text, [width, height].map(|it| it.trim_start_matches('0')))
 }
 
 /// The language of code: up to the first space or tab after the fence, which can be an entity too. No text, because a copy of it can be as long as the note.
@@ -612,22 +846,26 @@ impl Html {
     /// In double quotes. All that is not encoded is ASCII, and only `&` of it has to be escaped.
     fn push_address(&mut self, address: &str) {
         const DIGITS: &str = "0123456789ABCDEF";
-        for (at, character) in address.char_indices() {
-            let character = address
-                .get(at..at + character.len_utf8())
-                .unwrap_or_default();
-            if !needs_encoding(address, at) {
-                self.push(if character == "&" { "&amp;" } else { character });
+        // What stays as it is goes in one piece, because an address can be long and be there many times.
+        let mut start = 0;
+        for (at, byte) in address.bytes().enumerate() {
+            let is_encoded = needs_encoding(address, at);
+            if !is_encoded && byte != b'&' {
                 continue;
             }
-            for byte in character.bytes() {
-                self.push("%");
-                for digit in [byte / 16, byte % 16] {
-                    let digit = digit as usize;
-                    self.push(DIGITS.get(digit..=digit).unwrap_or_default());
-                }
+            self.push(address.get(start..at).unwrap_or_default());
+            start = at + 1;
+            if !is_encoded {
+                self.push("&amp;");
+                continue;
+            }
+            self.push("%");
+            for digit in [byte / 16, byte % 16] {
+                let digit = digit as usize;
+                self.push(DIGITS.get(digit..=digit).unwrap_or_default());
             }
         }
+        self.push(address.get(start..).unwrap_or_default());
     }
 
     /// With a space before it. The name is ours.

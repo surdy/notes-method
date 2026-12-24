@@ -1,14 +1,15 @@
-//! What is inside of a text: escapes, entities, line breaks, code, wikilinks, tags, and emphasis, which can have
-//! all of them in it.
+//! What is inside of a text: escapes, entities, line breaks, code, wikilinks, tags, images, and emphasis and
+//! links, which can have all of them in them.
 //!
 //! Based on remark-parse 8.0.3, `lib/tokenize/escape.js` and `lib/tokenize/code-inline.js`, © Titus
 //! Wormer, © Christopher Jeffrey, and on markdown-escapes 1.0.4, © Titus Wormer, both MIT, see
 //! THIRD-PARTY.md. Changed: ported to work on pieces of the file, and where code ends is looked up.
 
 use crate::entity::{self, Rules};
+use crate::link::{Found, Links, Span};
 use crate::marks::Marks;
-use crate::raw_html::{self, Finder, Found};
-use crate::source::{Content, Piece, Place, Steps, offset};
+use crate::raw_html::{self, Finder};
+use crate::source::{Answer, Content, Piece, Place, Steps, offset, parts};
 use crate::tree::{Builder, Kind, Refusal};
 use crate::wikilink;
 use std::ops::Range;
@@ -22,21 +23,23 @@ pub(crate) struct Inlines {
     runs: Runs,
     tags: Finder,
     marks: Marks,
-    /// There was a `<a `, and no `</a>` after it. As in remark-parse, a link can be open to the end of the
-    /// note, but blocks of HTML do not count.
+    links: Links,
+    /// The place is in the text of a link, or there was a `<a `, and no `</a>` after that. As in remark-parse, a
+    /// tag can be open to the end of the note, but blocks of HTML do not count.
     is_link_open: bool,
 }
 
 impl Inlines {
-    /// `most_runs` is how many runs of a marker a block may have.
-    pub(crate) fn new(most_runs: usize) -> Self {
+    /// `most_marks` is how many runs of a marker a block may have, and how many brackets.
+    pub(crate) fn new(most_marks: usize) -> Self {
         Self {
             runs: Runs {
-                most: most_runs,
+                most: most_marks,
                 ..Runs::default()
             },
             tags: Finder::default(),
             marks: Marks::default(),
+            links: Links::new(most_marks),
             is_link_open: false,
         }
     }
@@ -53,9 +56,9 @@ impl Inlines {
         else {
             return;
         };
-        // What the content is in: where that ends, and where to go on in it.
-        let mut around_it: Vec<(Place, Place)> = Vec::new();
+        let mut around_it: Vec<Outer> = Vec::new();
         self.runs.is_known = false;
+        self.links.forget();
         let mut place = Place {
             line: 0,
             at: first.start,
@@ -92,32 +95,87 @@ impl Inlines {
                         place.at += length;
                     }
                 }
-                opening @ [b'[', ..] => {
+                // An embed, which is text until #318.
+                [b'!', opening @ ..] if wikilink::length(opening, steps).is_some() => {
+                    place.at += 1 + wikilink::length(opening, steps).map_or(0, offset);
+                }
+                opening @ [b'[', ..] | opening @ [b'!', b'[', ..] => {
+                    let is_image = opening.first() == Some(&b'!');
                     let length = wikilink::length(opening, steps).map(offset);
                     let is_link = |length: &u32| {
-                        let link = opening.get(..*length as usize).unwrap_or_default();
-                        // Of a wikilink before this one, nothing is in the text.
-                        let before = bytes(source, text.at.max(line.start), place.at);
-                        !around.takes(before, link, steps) && tree.has_room(Kind::Wikilink)
+                        !around.cuts(&content, place, place.at + length, steps)
+                            && tree.has_room(Kind::Wikilink)
                     };
                     if let Some(length) = length.filter(is_link) {
                         add_text(lines, text, place, tree);
                         add_wikilink(source, place.at, length, tree, steps);
                         place.at += length;
                         text = place;
-                    } else {
-                        around.has_bracket = true;
-                        place.at += 1;
+                        continue;
                     }
+                    let before = bytes(source, text.at.max(line.start), place.at);
+                    let can_be_link = !self.is_link_open && !before.ends_with(b"^");
+                    let found = if is_image || can_be_link {
+                        let open = place.after(is_image.into());
+                        match self.links.find(&content, open, is_image, steps) {
+                            Ok(found) => found,
+                            Err(refusal) => {
+                                tree.refuse(refusal);
+                                return;
+                            }
+                        }
+                    } else {
+                        None
+                    };
+                    let is_taken = |found: &Found| {
+                        // Until #321 reads footnotes, they are text, as that in `^[…]` is above.
+                        let is_footnote =
+                            found.kind == Kind::Reference && opening.starts_with(b"[^");
+                        !is_footnote
+                            && !around.cuts(&content, place, found.after.at, steps)
+                            && tree.has_room(found.kind)
+                    };
+                    let Some(found) = found.filter(is_taken) else {
+                        place.at += 1;
+                        continue;
+                    };
+                    add_text(lines, text, place, tree);
+                    if !tree.open(found.kind, place.at) {
+                        return;
+                    }
+                    if found.target.is_none() {
+                        let name = tree.names().name(&content, found.name(), steps);
+                        tree.refer(name);
+                    }
+                    if is_image {
+                        let alt = found.content;
+                        add_part(&content, Kind::Alt, alt, Reading::Text, tree, steps);
+                        add_rest(&content, &found, tree, steps);
+                        tree.close(found.after.at);
+                        place = found.after;
+                    } else {
+                        if around_it.try_reserve(1).is_err() {
+                            tree.refuse(Refusal::OutOfMemory);
+                        }
+                        if tree.is_refused() {
+                            return;
+                        }
+                        around_it.push(Outer {
+                            end: content.end,
+                            after: found.after,
+                            link: Some(found),
+                        });
+                        self.is_link_open = true;
+                        (place, content.end) = found.content;
+                    }
+                    text = place;
                 }
                 [b'<', ..] => {
                     let is_in_link = self.is_link_open;
                     let found = self.tags.find(&content, place, is_in_link, steps);
-                    let is_taken = |found: &Found| {
+                    let is_taken = |found: &raw_html::Found| {
                         let (kind, end) = found.node();
-                        let before = bytes(source, text.at.max(line.start), place.at);
-                        let inside = bytes(source, place.at, end.at);
-                        !around.takes(before, inside, steps) && tree.has_room(kind)
+                        !around.cuts(&content, place, end.at, steps) && tree.has_room(kind)
                     };
                     if let Some(found) = found.filter(is_taken) {
                         add_text(lines, text, place, tree);
@@ -166,25 +224,31 @@ impl Inlines {
                     if tree.is_refused() || !tree.open(kind, place.at) {
                         return;
                     }
-                    around_it.push((content.end, found.after));
+                    around_it.push(Outer {
+                        end: content.end,
+                        after: found.after,
+                        link: None,
+                    });
                     content.end = found.to;
                     place = found.from;
                     text = place;
                 }
-                // An embed, which is text until #318.
-                [b'!', opening @ ..] => {
-                    place.at += 1 + wikilink::length(opening, steps).map_or(0, offset);
-                }
+                [b'!', ..] => place.at += 1,
                 rest => {
                     let Some(after) = content.next_line(place) else {
                         add_text(lines, text, content.end, tree);
-                        let Some((end, after)) = around_it.pop() else {
+                        let Some(outer) = around_it.pop() else {
                             return;
                         };
-                        tree.close(after.at);
-                        content.end = end;
-                        place = after;
-                        text = after;
+                        content.end = outer.end;
+                        if let Some(link) = outer.link {
+                            add_rest(&content, &link, tree, steps);
+                            // It was not set before, or there would be no link.
+                            self.is_link_open = false;
+                        }
+                        tree.close(outer.after.at);
+                        place = outer.after;
+                        text = place;
                         continue;
                     };
                     if rest.is_empty() {
@@ -259,6 +323,16 @@ impl Inlines {
     }
 }
 
+/// What a content is in.
+struct Outer {
+    /// Where that ends.
+    end: Place,
+    /// Where to go on in it.
+    after: Place,
+    /// What the content belongs to, if it is a link.
+    link: Option<Found>,
+}
+
 /// Where the content of code starts and ends, and where the markers after it end.
 #[derive(Clone, Copy, Debug)]
 struct CodeEnd {
@@ -284,17 +358,16 @@ fn add_code(
     tree.close(code.after.at);
 }
 
-/// What is around a wikilink that the parser does not read yet, but that takes the brackets for
-/// itself. There they stay text, because a link that is not there is worse than one that is missed.
+/// What is around a link that the parser does not read yet, but that takes the marks in it for itself. There
+/// they stay text, because a link that is not there is worse than one that is missed.
 struct Around {
     /// `[[a|b]]` is in two cells, by `in-tables/wikilink--shown-text-bare-pipe`. Until #317.
     is_table: bool,
-    /// There was a `[` that is text, so `](` may start an address, as in
-    /// `note-links/malformed-wikilink-inside`. Until #317.
-    has_bracket: bool,
+    pipe: Answer<u32>,
     /// `%%` ends in a link, but not in one that is outside of a comment, by
     /// `in-comments/wikilink--closing-in-target`. A link that is all in a comment counts. Until #321.
     is_comment: bool,
+    percent: Answer<u32>,
 }
 
 impl Around {
@@ -308,24 +381,50 @@ impl Around {
                 .all(|byte| matches!(byte, b'|' | b'-' | b':' | b' ' | b'\t'));
         Self {
             is_table,
-            has_bracket: false,
+            pipe: Answer::default(),
             is_comment: false,
+            percent: Answer::default(),
         }
     }
 
-    /// `before` is the text on the line before the link.
-    fn takes(&self, before: &[u8], link: &[u8], steps: &mut Steps) -> bool {
-        steps.add(link.len());
-        let mut pairs = link.windows(2);
-        let is_cut = |pair: &[u8]| match pair {
-            [before, b'|'] => self.is_table && *before != b'\\',
-            pair => self.is_comment && pair == b"%%",
+    /// Whether something ends before `end` that is around what starts here.
+    fn cuts(&mut self, content: &Content, start: Place, end: u32, steps: &mut Steps) -> bool {
+        let block = Content::of_block(content.source, content.lines).unwrap_or(*content);
+        // A cell also ends with its line.
+        let is_divided = self.is_table && {
+            let pipe = self.pipe.get(start, || {
+                let text = block.rest(start);
+                let mut pairs = text.windows(2);
+                let is_pipe = |pair: &[u8]| matches!(pair, [before, b'|'] if *before != b'\\');
+                let at = pairs.position(is_pipe).map_or(text.len(), |at| at + 1);
+                steps.add(at);
+                let at = start.at + offset(at);
+                (at, Some(at))
+            });
+            pipe.is_some_and(|at| at < end)
         };
-        pairs.any(is_cut) || (self.has_bracket && before.ends_with(b"]("))
+        let is_ended = self.is_comment && {
+            let percent = self.percent.get(start, || {
+                let mut place = Some(start);
+                while let Some(from) = place {
+                    let text = block.rest(from);
+                    let at = text.windows(2).position(|pair| pair == b"%%");
+                    steps.add(at.unwrap_or(text.len()) + 1);
+                    if let Some(at) = at {
+                        let at = from.at + offset(at);
+                        return (at, Some(at));
+                    }
+                    place = block.next_line(from);
+                }
+                (block.block_end(), None)
+            });
+            percent.is_some_and(|at| at + 1 < end)
+        };
+        is_divided || is_ended
     }
 }
 
-impl Found {
+impl raw_html::Found {
     fn node(&self) -> (Kind, Place) {
         match self {
             Self::Address(end) => (Kind::Address, *end),
@@ -339,7 +438,7 @@ fn add_found(
     source: &str,
     lines: &[Piece],
     start: Place,
-    found: &Found,
+    found: &raw_html::Found,
     tree: &mut Builder,
     steps: &mut Steps,
 ) -> Place {
@@ -348,7 +447,7 @@ fn add_found(
         return end;
     }
     match found {
-        Found::Address(_) => {
+        raw_html::Found::Address(_) => {
             let address = source.get(start.at as usize + 1..end.at as usize - 1);
             let address = address.unwrap_or_default();
             let shown = if raw_html::is_mail(address) {
@@ -357,9 +456,10 @@ fn add_found(
                 address
             };
             let shown = end.at - 1 - offset(shown.len());
-            add_decoded(source, shown, end.at - 1, false, tree, steps);
+            let shown = (shown, end.at - 1, None);
+            add_decoded(source, shown, Rules::Text, false, tree, steps);
         }
-        Found::Html(_) => add_text(lines, start, end, tree),
+        raw_html::Found::Html(_) => add_text(lines, start, end, tree),
     }
     tree.close(end.at);
     end
@@ -372,7 +472,7 @@ fn add_wikilink(source: &str, start: u32, length: u32, tree: &mut Builder, steps
     if !tree.open(Kind::Wikilink, start) {
         return;
     }
-    let mut add = |kind, range: Range<usize>| {
+    let mut add = |kind, range: std::ops::Range<usize>| {
         tree.leaf(kind, start + offset(range.start), start + offset(range.end));
     };
     add(Kind::Target, parts.target);
@@ -428,36 +528,89 @@ fn without_padding(
     has_more.then_some((start, end))
 }
 
-/// The text of each line between two places, and the end of its line ending, but for the last.
-fn parts(
-    lines: &[Piece],
-    from: Place,
-    to: Place,
-) -> impl Iterator<Item = (u32, u32, Option<u32>)> + '_ {
-    let lines = lines.get(from.line..=to.line).unwrap_or_default();
-    lines.iter().zip(from.line..).map(move |(line, index)| {
-        let is_last = index == to.line;
-        let start = if index == from.line {
-            from.at
-        } else {
-            line.start
-        };
-        let end = if is_last { to.at } else { line.text_end };
-        (start, end, (!is_last).then_some(line.end))
-    })
-}
-
 fn add_text(lines: &[Piece], from: Place, to: Place, tree: &mut Builder) {
     for (start, end, line_end) in parts(lines, from, to) {
         tree.text(start, line_end.unwrap_or(end));
     }
 }
 
-/// Adds text in which only entities count, and escapes, if `with_escapes`, as after the fence of code.
-pub(crate) fn add_decoded(
+/// What counts in a part of something, besides its text.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Reading {
+    /// Nothing.
+    Raw,
+    /// Escapes, and entities, also without `;`.
+    Text,
+    /// Escapes, and entities with `;`.
+    Address,
+}
+
+/// Adds a node with what is between two places. No inline starts in there.
+pub(crate) fn add_part(
+    content: &Content,
+    kind: Kind,
+    (from, to): Span,
+    reading: Reading,
+    tree: &mut Builder,
+    steps: &mut Steps,
+) {
+    if !tree.open(kind, from.at) {
+        return;
+    }
+    let entities = match reading {
+        Reading::Raw => None,
+        Reading::Text => Some(Rules::Text),
+        Reading::Address => Some(Rules::Address),
+    };
+    for (start, end, line_end) in parts(content.lines, from, to) {
+        match entities {
+            Some(rules) => {
+                add_decoded(
+                    content.source,
+                    (start, end, line_end),
+                    rules,
+                    true,
+                    tree,
+                    steps,
+                );
+            }
+            None => tree.text(start, line_end.unwrap_or(end)),
+        }
+    }
+    tree.close(to.at);
+}
+
+/// Adds the address and the title of a link or a definition.
+pub(crate) fn add_parts(
+    content: &Content,
+    destination: Span,
+    title: Option<Span>,
+    tree: &mut Builder,
+    steps: &mut Steps,
+) {
+    let kind = Kind::Destination;
+    add_part(content, kind, destination, Reading::Address, tree, steps);
+    if let Some(title) = title {
+        add_part(content, Kind::Title, title, Reading::Text, tree, steps);
+    }
+}
+
+/// Adds what a link has after its text.
+fn add_rest(content: &Content, link: &Found, tree: &mut Builder, steps: &mut Steps) {
+    if let Some(target) = link.target {
+        add_parts(content, target.destination, target.title, tree, steps);
+    }
+    if let Some(label) = link.label {
+        add_part(content, Kind::Label, label, Reading::Raw, tree, steps);
+    }
+}
+
+/// Adds text of one line in which only entities count, and escapes, if `with_escapes`. The last number is the
+/// end of its line ending, if that is part of it.
+fn add_decoded(
     source: &str,
-    start: u32,
-    end: u32,
+    (start, end, line_end): (u32, u32, Option<u32>),
+    rules: Rules,
     with_escapes: bool,
     tree: &mut Builder,
     steps: &mut Steps,
@@ -469,14 +622,20 @@ pub(crate) fn add_decoded(
         if steps.are_too_many() {
             return;
         }
-        let next = rest.first().filter(|_| matches!(first, b'&' | b'\\'));
-        let found = next.and_then(|next| {
-            let here = source.get(at as usize..end as usize)?;
-            let entity = entity::find(here, Rules::Text, steps);
-            let entity = entity.map(|(length, _)| (Kind::Entity, offset(length)));
-            let is_escape = *first == b'\\' && with_escapes && is_escapable(*next);
-            entity.or(is_escape.then_some((Kind::Escape, 2)))
-        });
+        let is_escape = *first == b'\\' && with_escapes;
+        let found = match rest.first() {
+            _ if !matches!(first, b'&' | b'\\') => None,
+            Some(next) if is_escape => is_escapable(*next).then_some((Kind::Escape, 2)),
+            Some(_) => {
+                let here = source.get(at as usize..end as usize);
+                let entity = entity::find(here.unwrap_or_default(), rules, steps);
+                entity.map(|(length, _)| (Kind::Entity, offset(length)))
+            }
+            // The line ending is what is escaped.
+            None => line_end
+                .filter(|_| is_escape)
+                .map(|line_end| (Kind::Escape, line_end - at)),
+        };
         if let Some((kind, length)) = found {
             tree.text(text, at);
             tree.leaf(kind, at, at + length);
@@ -486,7 +645,7 @@ pub(crate) fn add_decoded(
             at += 1;
         }
     }
-    tree.text(text, end);
+    tree.text(text, line_end.unwrap_or(end));
 }
 
 fn bytes(source: &str, start: u32, end: u32) -> &[u8] {

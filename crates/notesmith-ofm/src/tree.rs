@@ -1,6 +1,7 @@
 //! The tree. Its nodes are in one vector, so neither walking nor dropping it recurses.
 
 use crate::chars::is_white_space;
+use crate::definition::{Name, Names};
 use std::fmt;
 use std::num::NonZeroU32;
 use std::ops::Range;
@@ -78,6 +79,29 @@ pub enum Kind {
     Strikethrough,
     /// A backslash and a character, which stands for itself.
     Escape,
+    /// `[text](address "title")`. Its children are inlines, and after them a [`Kind::Destination`] and, if it is
+    /// there, a [`Kind::Title`].
+    Link,
+    /// `![text](address "title")`, with a [`Kind::Alt`] instead of the inlines.
+    Image,
+    /// `[text][label]`, `[text][]` or `[text]`. Its children are inlines, and after them a [`Kind::Label`] if
+    /// there is a second pair of brackets. It is a link only if [`Document::definition`] has something for it,
+    /// and text otherwise.
+    Reference,
+    /// The same with a `!` before it, for an image. Instead of the inlines it has a [`Kind::Alt`].
+    ImageReference,
+    /// `[label]: address "title"`, a block that a page does not show. Has a [`Kind::Label`], a
+    /// [`Kind::Destination`], and, if it is there, a [`Kind::Title`].
+    Definition,
+    /// The address of a link, without its angle brackets. Like the next two it has texts, escapes and entities
+    /// in it, or nothing. It can be one that runs a program.
+    Destination,
+    /// Without its quotes or parentheses.
+    Title,
+    /// The text of an image, in which nothing else counts.
+    Alt,
+    /// What a reference or a definition is known by. It has only texts in it. Upper and lower case are the same.
+    Label,
     /// A character by its name or number, such as `&copy;` or `&#169;`, and `&copy` without `;`.
     Entity,
     /// A line ending with the backslash before it, or with all of the spaces, if there are two or more.
@@ -104,6 +128,8 @@ pub enum Refusal {
     TooMuchWork,
     /// The page would be longer than [`crate::html::write`] makes one.
     TooMuchHtml,
+    /// Links in links in links, each of which has all of its text in [`crate::metadata::Metadata::links`].
+    TooMuchMetadata,
     /// The system did not give the memory for one of the long lists.
     OutOfMemory,
 }
@@ -119,6 +145,7 @@ impl fmt::Display for Refusal {
                 "the note has too many lines in quotes and lists inside of others to be parsed"
             }
             Self::TooMuchHtml => "the page of the note would be too long",
+            Self::TooMuchMetadata => "the note has too many links inside of others",
             Self::OutOfMemory => "there is not enough memory to parse the note",
         })
     }
@@ -157,6 +184,18 @@ impl Kind {
                 | Self::Emphasis
                 | Self::Strong
                 | Self::Strikethrough
+                | Self::Link
+                | Self::Image
+                | Self::Reference
+                | Self::ImageReference
+        )
+    }
+
+    /// What is in it cannot have anything in it, so it takes no room.
+    pub(crate) fn is_part(self) -> bool {
+        matches!(
+            self,
+            Self::Destination | Self::Title | Self::Alt | Self::Label
         )
     }
 }
@@ -174,40 +213,51 @@ impl Node {
     }
 }
 
-/// In parts of a fixed size. So it grows without a copy, which would take twice the memory while
+/// A list in parts of a fixed size. So it grows without a copy, which would take twice the memory while
 /// it is made.
-#[derive(Clone, Debug, Default)]
-pub(crate) struct Nodes {
-    parts: Vec<Vec<Node>>,
+#[derive(Clone, Debug)]
+pub(crate) struct Parts<T> {
+    parts: Vec<Vec<T>>,
     count: usize,
 }
 
-impl Nodes {
-    /// 96 KiB.
-    const PART: usize = 1 << 12;
+impl<T> Default for Parts<T> {
+    fn default() -> Self {
+        Self {
+            parts: Vec::new(),
+            count: 0,
+        }
+    }
+}
 
-    fn get(&self, id: u32) -> Option<&Node> {
+/// 96 KiB of nodes.
+const PART: usize = 1 << 12;
+
+impl<T> Parts<T> {
+    fn get(&self, id: u32) -> Option<&T> {
         let id = id as usize;
-        self.parts.get(id / Self::PART)?.get(id % Self::PART)
+        self.parts.get(id / PART)?.get(id % PART)
     }
 
-    fn get_mut(&mut self, id: u32) -> Option<&mut Node> {
+    fn get_mut(&mut self, id: u32) -> Option<&mut T> {
         let id = id as usize;
-        self.parts
-            .get_mut(id / Self::PART)?
-            .get_mut(id % Self::PART)
+        self.parts.get_mut(id / PART)?.get_mut(id % PART)
     }
 
-    fn push(&mut self, node: Node) -> Result<(), Refusal> {
-        if self
-            .parts
-            .last()
-            .is_none_or(|part| part.len() >= Self::PART)
-        {
+    pub(crate) fn len(&self) -> usize {
+        self.count
+    }
+
+    pub(crate) fn iter(&self) -> impl Iterator<Item = &T> {
+        self.parts.iter().flatten()
+    }
+
+    pub(crate) fn push(&mut self, item: T) -> Result<(), Refusal> {
+        if self.parts.last().is_none_or(|part| part.len() >= PART) {
             let mut part = Vec::new();
             // Only the first one grows, because most notes are small.
             if !self.parts.is_empty() {
-                part.try_reserve_exact(Self::PART)
+                part.try_reserve_exact(PART)
                     .map_err(|_| Refusal::OutOfMemory)?;
             }
             self.parts
@@ -217,11 +267,19 @@ impl Nodes {
         }
         if let Some(part) = self.parts.last_mut() {
             part.try_reserve(1).map_err(|_| Refusal::OutOfMemory)?;
-            part.push(node);
+            part.push(item);
             self.count += 1;
         }
         Ok(())
     }
+}
+
+/// What a tree is made of.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Nodes {
+    nodes: Parts<Node>,
+    /// The references that have a definition, and that, in the order of the references.
+    definitions: Vec<(u32, u32)>,
 }
 
 /// A parsed note, together with its text.
@@ -242,7 +300,7 @@ impl<'s> Document<'s> {
     }
 
     fn node(&self, id: NodeId) -> Option<&Node> {
-        self.nodes.get(id.0)
+        self.nodes.nodes.get(id.0)
     }
 
     /// What the node is.
@@ -275,6 +333,15 @@ impl<'s> Document<'s> {
     /// The next child of the same parent.
     pub fn next_sibling(&self, id: NodeId) -> Option<NodeId> {
         Some(NodeId(self.node(id)?.next?.get()))
+    }
+
+    /// The [`Kind::Definition`] that a reference stands for. The first with its label counts, wherever it is in
+    /// the note.
+    pub fn definition(&self, reference: NodeId) -> Option<NodeId> {
+        let all = &self.nodes.definitions;
+        let index = all.binary_search_by_key(&reference.0, |(reference, _)| *reference);
+        let (_, definition) = all.get(index.ok()?)?;
+        Some(NodeId(*definition))
     }
 
     /// The nodes right below this one, in the order of the note.
@@ -313,7 +380,8 @@ impl<'s> Document<'s> {
 /// Makes a tree from left to right.
 #[derive(Debug)]
 pub(crate) struct Builder {
-    nodes: Nodes,
+    nodes: Parts<Node>,
+    names: Names,
     most: usize,
     refusal: Option<Refusal>,
     /// From the document to the node that is being filled.
@@ -331,7 +399,7 @@ struct Open {
 impl Builder {
     /// `most` is how many nodes it takes.
     pub(crate) fn new(end: u32, most: usize) -> Self {
-        let mut nodes = Nodes::default();
+        let mut nodes = Parts::default();
         let mut refusal = nodes.push(Node::document(end)).err();
         let mut open = Vec::new();
         if open.try_reserve(1).is_ok() {
@@ -345,6 +413,7 @@ impl Builder {
         }
         Self {
             nodes,
+            names: Names::default(),
             most,
             refusal,
             open,
@@ -363,7 +432,9 @@ impl Builder {
     /// Whether one more can be opened. Blocks and inlines count apart.
     pub(crate) fn has_room(&self, kind: Kind) -> bool {
         let inlines = self.inlines();
-        if kind.is_inline() {
+        if kind.is_part() {
+            true
+        } else if kind.is_inline() {
             inlines <= DEEPEST_INLINE
         } else {
             // One more for the document.
@@ -410,13 +481,17 @@ impl Builder {
             self.refuse(Refusal::OutOfMemory);
             return false;
         }
-        let inlines = self.inlines() + 1;
+        let inlines = match self.inlines() {
+            inlines if kind.is_part() => inlines,
+            inlines if kind.is_inline() => inlines + 1,
+            _ => 0,
+        };
         let Some(id) = self.add(kind, start, start) else {
             return false;
         };
         self.open.push(Open {
             id: id.get(),
-            inlines: if kind.is_inline() { inlines } else { 0 },
+            inlines,
             last_child: None,
         });
         true
@@ -430,6 +505,27 @@ impl Builder {
         let closed = self.open.pop();
         if let Some(node) = closed.and_then(|open| self.nodes.get_mut(open.id)) {
             node.end = end;
+        }
+    }
+
+    /// What labels are known by, as long as the tree is made.
+    pub(crate) fn names(&self) -> &Names {
+        &self.names
+    }
+
+    /// The node that is open is a definition with this name.
+    pub(crate) fn define(&mut self, name: Name) {
+        let node = self.open.last().map_or(0, |open| open.id);
+        if let Err(refusal) = self.names.define(name, node) {
+            self.refuse(refusal);
+        }
+    }
+
+    /// The node that is open is a reference to this name.
+    pub(crate) fn refer(&mut self, name: Name) {
+        let node = self.open.last().map_or(0, |open| open.id);
+        if let Err(refusal) = self.names.refer(name, node) {
+            self.refuse(refusal);
         }
     }
 
@@ -468,7 +564,10 @@ impl Builder {
         if let Some(part) = self.nodes.parts.last_mut() {
             part.shrink_to_fit();
         }
-        Ok(self.nodes)
+        Ok(Nodes {
+            nodes: self.nodes,
+            definitions: self.names.resolved()?,
+        })
     }
 }
 
@@ -535,7 +634,7 @@ mod tests {
 
     #[test]
     fn nodes_are_found_in_all_parts() {
-        let count = 3 * Nodes::PART as u32;
+        let count = 3 * PART as u32;
         let mut tree = Builder::new(count, usize::MAX);
         for at in 0..count {
             tree.leaf(Kind::Text, at, at + 1);

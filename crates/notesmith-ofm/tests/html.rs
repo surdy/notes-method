@@ -3,7 +3,7 @@
 mod common;
 
 use notesmith_ofm::html::{Options, write};
-use notesmith_ofm::{Document, Kind, NoFiles, Refusal, parse};
+use notesmith_ofm::{Document, Kind, NoFiles, NodeId, Refusal, parse};
 
 const BUTTON: &str = r#"<button class="copy-code-button"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="svg-icon lucide-copy"><rect x="8" y="8" width="14" height="14" rx="2" ry="2"></rect><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"></path></svg></button>"#;
 
@@ -576,6 +576,262 @@ fn languages_can_have_entities() {
     check("&quot;&gt;&lt;b&gt;", classes);
 }
 
+#[test]
+fn links() {
+    let in_vault = |address: &str, title: &str, text: &str| {
+        format!(
+            "<a href=\"{address}\" data-href=\"{address}\" class=\"internal-link\"{title} \
+             target=\"_blank\" rel=\"noopener nofollow\">{text}</a>"
+        )
+    };
+    let to_note = |source: &str, address: &str| {
+        let expected = in_vault(address, "", "a");
+        check_paragraph(&format!("[a]({source})"), &expected, &expected);
+    };
+    // handwritten/note-links: boundary-only-heading, boundary-encoded-space, unicode-decomposed,
+    // unicode-encoded, boundary-encoded-slash-and-hash. links/boundary-link-without-scheme
+    to_note("#Part", "#Part");
+    to_note("Two%20words.md", "Two words.md");
+    to_note("gro\u{308}\u{df}e.md", "gr\u{f6}\u{df}e.md");
+    to_note("gr%C3%B6%c3%9fe.md", "gr\u{f6}\u{df}e.md");
+    to_note("shared%2Ftarget.md%23Part", "shared%2Ftarget.md%23Part");
+    to_note("//example.com/d", "//example.com/d");
+    // 5aa3dac9d5
+    to_note(" \"&amp;\"", "&quot;&amp;&quot;");
+    // From how JavaScript reads them.
+    to_note("%F0%9F%8E%89%3B%2f%09%00", "\u{1f389}%3B%2f\t\u{fffd}");
+    // note-links/boundary-title
+    let expected = in_vault("b", " title=\"&lt;c&gt; &quot;\"", "a");
+    check_paragraph("[a](b '&lt;c> \"')", &expected, &expected);
+    check_paragraph(
+        "[a](b \"\")",
+        &in_vault("b", "", "a"),
+        &in_vault("b", "", "a"),
+    );
+
+    let out = |href: &str, title: &str, label: &str, text: &str| {
+        format!(
+            "<a{href}{title} class=\"external-link\" rel=\"noopener nofollow\" aria-label=\"{label}\" \
+             data-tooltip-position=\"top\" target=\"_blank\">{text}</a>"
+        )
+    };
+    let to_site = |source: &str, address: &str| {
+        let expected = out(&format!(" href=\"{address}\""), "", address, "a");
+        check_paragraph(&format!("[a]({source})"), &expected, &expected);
+        // All references are such links: note-links/boundary-reference
+        let source = format!("[a]\n\n[a]: <{source}>");
+        if !address.is_empty() {
+            check_paragraph(&source, &expected, &expected);
+        }
+    };
+    // links/malformed-link-percent-in-destination, boundary-link-empty-angle-brackets, boundary-link-file-address,
+    // boundary-link-mail-and-telephone, commonmark/links/918b44fcf3
+    to_site("b%zz", "b%25zz");
+    to_site("", "");
+    to_site("file:///x", "file:///x");
+    to_site("MAILTO:a@b.c", "MAILTO:a@b.c");
+    to_site("foo):".replace(')', "\\)").as_str(), "foo):");
+    to_site(
+        "https://a.b/c%20d%C3?e&amp;f",
+        "https://a.b/c%20d%C3?e&amp;f",
+    );
+    // Not a character, by itself or cut off.
+    for wrong in [
+        "b%", "b%4", "b%C3", "b%C3c", "b%C3%zz", "b%FF", "b%C3%28", "b%\u{e9}",
+    ] {
+        let page = page(&format!("[a]({wrong})"), true);
+        assert!(page.contains("external-link"), "{page}");
+    }
+    let expected = out(" href=\"target.md\"", " title=\"t\"", "target.md", "a");
+    let source = "[a][b]\n\n[b]: target.md 't'";
+    check_paragraph(source, &expected, &expected);
+    // Without a definition: links/malformed-link-undefined-reference, 518b64ce9f, a411cc890b
+    let text = "[a][b\\!] [c][] [*d*] ![e&amp;][f] ![g]";
+    let expected = "[a][b\\!] [c][] [<em>d</em>] ![e&amp;][f] ![g]";
+    check_paragraph(text, expected, expected);
+    check_paragraph("[a][b[]", "[a]b[]", "[a]b[]");
+    // Its line ending is no line break, by a guess.
+    check_paragraph("[a][b\nc]", "[a][b\nc]", "[a][b\nc]");
+}
+
+#[test]
+fn definitions_are_not_shown() {
+    // commonmark/link-reference-definitions/0b987aefea, 5032fff72f, links/boundary-link-definition-in-item-and-quote
+    check("[a]: b\n", "");
+    check(
+        "# c\n[a]: b\n> d\n> \n> [e]: f\n\n[g]: h",
+        "<h1 data-heading=\"c\" dir=\"auto\">c</h1>\n<blockquote dir=\"auto\">\n<p>d</p>\n</blockquote>",
+    );
+    check(
+        "- [a]: b\n\n> [c]: d",
+        "<ul>\n<li dir=\"auto\"></li>\n</ul>\n<blockquote dir=\"auto\">\n</blockquote>",
+    );
+}
+
+/// By links/boundary-link-javascript-address, -in-definition, -written-otherwise, boundary-picture-other-schemes.
+/// However it is written, and wherever: the address is read as a whole before it is asked.
+#[test]
+fn addresses_of_links_that_are_programs_are_left_out() {
+    let programs = [
+        "javascript:x",
+        "JavaScript:x",
+        "java&#115;cript:x",
+        "&#x6A;avascript&colon;x",
+        "javascript\\:x",
+        "vbscript:x",
+        "data:text/html,x",
+        "DATA:text/html,x",
+    ];
+    for address in programs {
+        for link in [
+            format!("[a]({address})"),
+            format!("[a](<{address}> \"b\")"),
+            format!("[a]\n\n[a]: {address}"),
+            format!("[a][b]\n\n[b]: <{address}> 'c'"),
+            format!("![a]({address})"),
+            format!("![a]\n\n[a]: {address}"),
+        ] {
+            let page = page(&link, true);
+            assert!(
+                !page.contains(" href=") && !page.contains(" src="),
+                "{page}"
+            );
+            assert!(
+                page.contains("external-link") || page.contains("<img alt="),
+                "{page}"
+            );
+        }
+    }
+    // These are names of files, or only look like a program. A `%3A` is no `:`.
+    for (address, expected) in [
+        ("<java\tscript:x>", " href=\"java%09script:x\""),
+        ("<&#1;javascript:x>", " href=\"%01javascript:x\""),
+        ("&Tab;javascript:x", " href=\"%09javascript:x\""),
+        ("javascript%3Ax", " href=\"javascript%3Ax\""),
+        ("<java&NewLine;script>", " href=\"java\nscript\""),
+        ("javascript", " href=\"javascript\""),
+    ] {
+        let page = page(&format!("[a]({address})"), true);
+        assert!(page.contains(expected), "{page}");
+    }
+    // A picture is one in an image only: raw-html/boundary-image-data-url
+    let page = page(
+        "![a](data:image/png,b) ![](Data:Image/svg+xml,b) [a](data:image/png,b)",
+        true,
+    );
+    assert_eq!(
+        (
+            page.matches(" src=").count(),
+            page.matches(" href=").count()
+        ),
+        (2, 0),
+        "{page}"
+    );
+}
+
+#[test]
+fn images() {
+    let check = |source: &str, attributes: &str| {
+        let expected = format!("<img {attributes} referrerpolicy=\"no-referrer\">");
+        check_paragraph(source, &expected, &expected);
+    };
+    // links/boundary-picture-by-reference, boundary-picture-markup-in-text
+    let src = "src=\"x:c\"";
+    let expected = format!("{src} alt=\"b\" title=\"d\"");
+    check("![b][a]\n\n[a]: x:c \"d\"", &expected);
+    check("![b](x:c \"d\")", &expected);
+    check(
+        "![*a* &quot;\\*\n<b>](x:c)",
+        &format!("{src} alt=\"*a* &quot;*\n&lt;b&gt;\""),
+    );
+    // By reference also if it is in the vault: link-markdown/by-reference-embedded, where Obsidian finds the file.
+    check("![b]\n\n[b]: c.png", "src=\"c.png\" alt=\"b\"");
+    // links/boundary-picture-with-size, embed-images/markdown-text-and-size, width-zero, width-upper-x,
+    // width-with-unit, height-only
+    let size = |text: &str, attributes: &str| {
+        check(&format!("![{text}](x:c)"), &format!("{src}{attributes}"))
+    };
+    size("a|100", " alt=\"a\" width=\"100\"");
+    size("a|30x40", " alt=\"a\" width=\"30\" height=\"40\"");
+    size("a|b|30", " alt=\"a|b\" width=\"30\"");
+    size("100x50", " alt=\"\" width=\"100\" height=\"50\"");
+    size("a|b", " alt=\"a|b\"");
+    size("a|0", " alt=\"a\"");
+    for text in ["a|30X40", "a|30px", "a|x30", "a|30x", "a|", "a|3x4x5"] {
+        size(text, &format!(" alt=\"{text}\""));
+    }
+    size("", "");
+    // links/boundary-picture-other-schemes, where Obsidian has an address of its own for the file.
+    let without = [
+        ("file:///x.png", ""),
+        ("FILE:x.png", ""),
+        ("files:x.png", " src=\"files:x.png\""),
+    ];
+    for (address, src) in without {
+        let attributes = format!("{src} alt=\"a\"");
+        check(&format!("![a]({address})"), attributes.trim_start());
+    }
+    // One of the vault is an embed, which is text until #318.
+    check_paragraph("a ![b](c.png) d", "a ![b](c.png) d", "a ![b](c.png) d");
+}
+
+/// A browser would do the same to them, so that the page is what it is without that.
+#[test]
+fn a_link_ends_where_another_one_starts() {
+    let check = |source: &str, expected: &str| {
+        let page = page(source, true);
+        let page = page.strip_prefix("<p dir=\"auto\">").unwrap();
+        let mut short = String::new();
+        for part in page.strip_suffix("</p>").unwrap().split_inclusive('>') {
+            let start = part.find("<a ");
+            short += &start.map_or(part.to_string(), |start| part[..start].to_string() + "<a>");
+        }
+        assert_eq!(short, expected, "{source}");
+    };
+    // links/boundary-link-wikilink-in-text, malformed-closing-link-tag-around-link
+    check("[a [[b]] c](d) [e](f)", "<a>a </a><a>b</a> c <a>e</a>");
+    check("[a </a> [b](c) d](e)", "<a>a &lt;/a&gt; </a><a>b</a> d");
+    check(
+        "[a </a> <x://y> d](e)",
+        "<a>a &lt;/a&gt; </a><a>x://y</a> d",
+    );
+    // From the rules of HTML.
+    check(
+        "[a *b **c [[d]] e** f* g](h)",
+        "<a>a <em>b <strong>c </strong></em></a><em><strong><a>d</a> e</strong> f</em> g",
+    );
+    check(
+        "[a *b ~~c [[d]] [[e]]~~ f* g](h)",
+        "<a>a <em>b <del>c </del></em></a><em><a>d</a> <a>e</a> f</em> g",
+    );
+    check(
+        "[a </a> ~~b [c [[d]]](e)~~](f) ~~g~~",
+        "<a>a &lt;/a&gt; <del>b </del></a><a>c </a><a>d</a> <del>g</del>",
+    );
+    check("**[a [[b]]](c)**", "<strong><a>a </a><a>b</a></strong>");
+}
+
+/// Each reference has all of it on the page again.
+#[test]
+fn a_definition_has_a_budget() {
+    let write = |references: usize, address: usize| {
+        let source = format!(
+            "[a]: b:{}\n\n{}",
+            "c".repeat(address),
+            "[a] ".repeat(references)
+        );
+        write(
+            &parse(&source).unwrap(),
+            "a.md",
+            &Options::default(),
+            &NoFiles,
+        )
+    };
+    assert!(write(1_000, 1_000).is_ok());
+    assert_eq!(write(2_000, 1_000), Err(Refusal::TooMuchHtml));
+    assert!(write(100_000, 10).is_ok());
+}
+
 /// The address is read as a whole before it is asked whether it runs a program, and only once.
 #[test]
 fn addresses_with_entities() {
@@ -773,55 +1029,9 @@ fn text_of(page: &str) -> String {
             rest = after;
             continue;
         }
-        if let Some(link) = rest.strip_prefix("<a class=\"internal-link\"") {
+        if let Some(link) = rest.strip_prefix("<a ").or(rest.strip_prefix("<img ")) {
             let (attributes, after) = link.split_once('>').unwrap();
-            // Only these, and in between nothing that could be another.
-            let mut parts = attributes.split('"');
-            let mut names = Vec::new();
-            while let (Some(name), Some(value)) = (parts.next(), parts.next()) {
-                assert!(!value.contains(['<', '\0', '\n', '\r']), "{value:?}");
-                assert!(name != " href=" || !value.trim().starts_with("javascript"));
-                names.push(name);
-            }
-            names.retain(|name| {
-                ![" href=", " aria-label=", " data-tooltip-position="].contains(name)
-            });
-            assert_eq!(names, [" data-href=", " target=", " rel="]);
-            let (shown, after) = after.split_once("</a>").unwrap();
-            let characters = [
-                ("&lt;", "<"),
-                ("&gt;", ">"),
-                ("&nbsp;", " "),
-                ("&amp;", "&"),
-            ];
-            let shown = characters
-                .iter()
-                .fold(shown.to_string(), |text, (from, to)| text.replace(from, to));
-            text.push_str(&shown);
-            rest = after;
-            continue;
-        }
-        if let Some(link) = rest.strip_prefix("<a ") {
-            let (attributes, after) = link.split_once('>').unwrap();
-            let mut parts = attributes.split('"');
-            let mut names = Vec::new();
-            while let (Some(name), Some(value)) = (parts.next(), parts.next()) {
-                assert!(
-                    value.is_ascii() && !value.contains(['<', '\0', '\n']),
-                    "{value:?}"
-                );
-                let value = value.trim().to_ascii_lowercase();
-                assert!(
-                    name != "href=" || !value.starts_with("javascript"),
-                    "{link}"
-                );
-                names.push(name.trim());
-            }
-            names.retain(|name| !["href=", "aria-label=", "data-tooltip-position="].contains(name));
-            assert_eq!(names, ["class=", "rel=", "target="]);
-            // What it shows is text, and that is read as all other.
-            let (shown, _) = after.split_once("</a>").unwrap();
-            assert!(!shown.contains('<'), "{shown:?}");
+            check_attributes(rest.starts_with("<img"), attributes);
             rest = after;
             continue;
         }
@@ -845,6 +1055,75 @@ fn text_of(page: &str) -> String {
         rest = after.strip_prefix('>').expect("another attribute");
     }
     text + rest
+}
+
+/// Only these are there, in this order, each once, and in between nothing that could be another. No address is a
+/// program.
+fn check_attributes(is_image: bool, attributes: &str) {
+    let mut parts = attributes.split('"');
+    let mut names = Vec::new();
+    while let (Some(name), Some(value)) = (parts.next(), parts.next()) {
+        let name = name.trim().strip_suffix('=').expect(attributes);
+        assert!(!value.contains(['<', '\0']), "{value:?}");
+        if matches!(name, "href" | "src") {
+            // As a browser reads it.
+            let address = value.replace("&amp;", "&").to_ascii_lowercase();
+            let address: String = address.chars().filter(|it| *it > ' ').collect();
+            let mut is_program = ["javascript:", "vbscript:", "data:"]
+                .iter()
+                .any(|scheme| address.starts_with(scheme));
+            is_program &= !(is_image && address.starts_with("data:image/"));
+            assert!(!is_program, "{attributes}");
+        }
+        names.push(name);
+    }
+    let known: [&[&str]; 4] = [
+        &[
+            "class",
+            "href",
+            "data-href",
+            "aria-label",
+            "data-tooltip-position",
+            "target",
+            "rel",
+        ],
+        &["href", "data-href", "class", "title", "target", "rel"],
+        &[
+            "href",
+            "title",
+            "class",
+            "rel",
+            "aria-label",
+            "data-tooltip-position",
+            "target",
+        ],
+        &["src", "alt", "title", "width", "height", "referrerpolicy"],
+    ];
+    let known = if is_image { &known[3..] } else { &known[..3] };
+    let is_known = |known: &&[&str]| {
+        let mut known = known.iter();
+        names.iter().all(|name| known.any(|it| it == name))
+    };
+    assert!(known.iter().any(is_known), "{names:?}");
+}
+
+/// All elements end, in the right order, and no link is in another one. A browser would change the page
+/// otherwise.
+fn check_elements(page: &str) {
+    let mut open = Vec::new();
+    for tag in page.split('<').skip(1) {
+        let (tag, _) = tag.split_once('>').unwrap();
+        let name = tag.split(' ').next().unwrap();
+        match name.strip_prefix('/') {
+            Some(name) => assert_eq!(open.pop(), Some(name), "{page}"),
+            None if matches!(name, "br" | "hr" | "img" | "input") => {}
+            None => {
+                assert!(name != "a" || !open.contains(&"a"), "{page}");
+                open.push(name);
+            }
+        }
+    }
+    assert_eq!(open, [""; 0], "{page}");
 }
 
 /// Of those that are in these tests.
@@ -876,37 +1155,76 @@ fn meaning(entity: &str) -> &'static str {
 }
 
 /// What the tree says that the text is, without what the page may leave out.
-fn text_in(note: &Document) -> String {
-    let info = |id| {
-        note.parent(id)
-            .is_some_and(|id| note.kind(id) == Kind::Info)
+fn text_in(note: &Document, id: NodeId) -> String {
+    let text = note.source(id);
+    let children = |kinds: &[Kind], are_in: bool| -> String {
+        let children = note.children(id);
+        let children = children.filter(|id| kinds.contains(&note.kind(*id)) == are_in);
+        children.map(|id| text_in(note, id)).collect()
     };
-    let texts = note.walk().filter(|id| !info(*id)).map(|id| {
-        let text = note.source(id);
-        match note.kind(id) {
-            Kind::Text | Kind::Yaml => text.to_string(),
-            Kind::Escape => text[1..].to_string(),
-            Kind::Entity => meaning(text).to_string(),
-            Kind::Wikilink => {
-                let is_space = |c: char| (c.is_whitespace() && c != '\u{85}') || c == '\u{feff}';
-                let inside = text[2..text.len() - 2].trim_matches(is_space);
-                match inside
-                    .split_once('|')
-                    .filter(|(target, _)| !target.is_empty())
-                {
-                    Some((_, alias)) => alias.to_string(),
-                    None if inside.contains('#') => {
-                        let parts: Vec<_> =
-                            inside.split('#').filter(|part| !part.is_empty()).collect();
-                        parts.join(">")
-                    }
-                    None => inside.to_string(),
+    let of = |kind| children(&[kind], true);
+    let parts = [Kind::Destination, Kind::Title, Kind::Label];
+    match note.kind(id) {
+        Kind::Text | Kind::Yaml => text.to_string(),
+        Kind::Escape => text[1..].to_string(),
+        Kind::Entity => meaning(text).to_string(),
+        Kind::Info | Kind::Definition => String::new(),
+        Kind::Link => children(&parts, false),
+        Kind::Image => {
+            let address = of(Kind::Destination);
+            let mut codes = address.split('%').skip(1);
+            let is_code = |code: &str| {
+                let is_digit = |at: usize| matches!(code.as_bytes().get(at), Some(it) if it.is_ascii_hexdigit());
+                is_digit(0) && is_digit(1)
+            };
+            let is_wrong = !codes.all(is_code);
+            if address.is_empty() || address.contains(':') || is_wrong {
+                String::new()
+            } else {
+                text.to_string()
+            }
+        }
+        Kind::ImageReference | Kind::Reference => {
+            let is_defined = note.definition(id).is_some();
+            let is_image = note.kind(id) == Kind::ImageReference;
+            let inside = children(&parts, false);
+            let has_label = note.children(id).any(|id| note.kind(id) == Kind::Label);
+            match (is_defined, is_image) {
+                (true, true) => String::new(),
+                (true, false) => inside,
+                (false, _) => {
+                    let mark = if is_image { "!" } else { "" };
+                    let label = if has_label {
+                        format!("[{}]", of(Kind::Label))
+                    } else {
+                        String::new()
+                    };
+                    format!("{mark}[{inside}]{label}")
                 }
             }
-            _ => String::new(),
         }
-    });
-    texts.collect()
+        Kind::Wikilink => {
+            let is_space = |c: char| (c.is_whitespace() && c != '\u{85}') || c == '\u{feff}';
+            let inside = text[2..text.len() - 2].trim_matches(is_space);
+            match inside
+                .split_once('|')
+                .filter(|(target, _)| !target.is_empty())
+            {
+                Some((_, alias)) => alias.to_string(),
+                None if inside.contains('#') => {
+                    let parts: Vec<_> = inside.split('#').filter(|part| !part.is_empty()).collect();
+                    parts.join(">")
+                }
+                None => inside.to_string(),
+            }
+        }
+        _ => note.children(id).map(|id| text_in(note, id)).collect(),
+    }
+}
+
+fn text_of_note(source: &str) -> String {
+    let note = parse(source).unwrap();
+    text_in(&note, note.root())
 }
 
 fn visible(text: &str) -> String {
@@ -916,7 +1234,7 @@ fn visible(text: &str) -> String {
 
 #[test]
 fn hostile_notes_stay_text() {
-    const PIECES: [&str; 71] = [
+    const PIECES: [&str; 84] = [
         "&#x26;",
         "&#106;avascript",
         "&#106",
@@ -948,6 +1266,19 @@ fn hostile_notes_stay_text() {
         "#",
         "![[",
         "[[javascript:a]]",
+        "[",
+        "]",
+        "](",
+        "](",
+        ")",
+        "![",
+        "[a]",
+        "\n\n[a]: ",
+        "](data:image/svg,",
+        "](data:text/html,",
+        "%",
+        "%41",
+        "*",
         "<",
         ">",
         "\"",
@@ -1001,10 +1332,11 @@ fn hostile_notes_stay_text() {
         for _ in 0..next(20) {
             source.push_str(PIECES[next(PIECES.len())]);
         }
-        let expected = visible(&text_in(&parse(&source).unwrap()));
+        let expected = visible(&text_of_note(&source));
         for strict in [true, false] {
             let page = page(&source, strict);
             assert_eq!(visible(&text_of(&page)), expected, "{source:?}\n{page}");
+            check_elements(&page);
             assert!(!page.contains(['\r', '\0']));
         }
     }
@@ -1013,7 +1345,9 @@ fn hostile_notes_stay_text() {
 #[test]
 fn hard_patterns() {
     for (_, source) in [common::all(3_000), common::deep(3_000)].concat() {
-        let expected = visible(&text_in(&parse(&source).unwrap()));
-        assert_eq!(visible(&text_of(&page(&source, false))), expected);
+        let expected = visible(&text_of_note(&source));
+        let page = page(&source, false);
+        assert_eq!(visible(&text_of(&page)), expected);
+        check_elements(&page);
     }
 }
