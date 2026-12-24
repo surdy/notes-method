@@ -52,7 +52,12 @@ fn check_text(note: &Document, id: NodeId) {
             });
             assert_eq!(next, None);
         }
-        Kind::HardBreak => assert!(text.strip_prefix('\\').is_some_and(is_line_ending)),
+        Kind::HardBreak => {
+            let after = text.strip_prefix('\\');
+            let spaces = text.trim_start_matches(' ');
+            let after = after.or((text.len() - spaces.len() >= 2).then_some(spaces));
+            assert!(after.is_some_and(is_line_ending));
+        }
         Kind::Escape => assert!(text.len() == 2 && text.starts_with('\\')),
         // Nothing is left out.
         Kind::Paragraph | Kind::Info => {

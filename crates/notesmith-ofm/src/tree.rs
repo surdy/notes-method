@@ -46,7 +46,7 @@ pub enum Kind {
     Alias,
     /// A backslash and a character, which stands for itself.
     Escape,
-    /// A line ending with the backslash before it.
+    /// A line ending with the backslash before it, or with all of the spaces, if there are two or more.
     HardBreak,
     /// Stands in the file exactly as it is, with its line endings. Only where the file has something
     /// in between that is no text, such as the indentation of code, another one starts.

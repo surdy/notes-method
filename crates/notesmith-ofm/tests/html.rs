@@ -65,6 +65,11 @@ fn hard_breaks() {
     // commonmark/hard-line-breaks/a85b657a03
     check_paragraph("foo\\\n     bar\n", "foo<br>\nbar", "foo<br>\nbar");
     check_paragraph("foo \\\n\\*", "foo <br>\n*", "foo <br>\n*");
+    // line-breaks/boundary-hard-then-line-with-tab, boundary-hard-space-then-code, unicode-hard-nbsp-then-code
+    check_paragraph("a  \n\t\nb\n", "a<br>\nb", "a<br>\n<br>\nb");
+    let code = "a<br>\n<code>b</code>";
+    check_paragraph("a  \n `b`\n", code, code);
+    check_paragraph("a  \n\u{a0}`b`\n", code, code);
     // White space goes only from the next node, which for text ends at an escape or at code.
     check_paragraph("a\\\n    \\* b", "a<br>\n* b", "a<br>\n* b");
     let code = "a<br>\n<code> b</code>";

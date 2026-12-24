@@ -439,7 +439,7 @@ Each is a branch and a review of its own, on top of the one before.
 | 2 | Quotes and lists | most of what fails has one, and all that comes later has to work inside of them | `starts_container` |
 | 3 | Finding raw HTML | the last that can interrupt a paragraph or a quote. `<a ` also switches links off | |
 | 4 | Entities | small, and links need them for their address | |
-| 5 | Emphasis, strong, strikethrough, line breaks of two spaces | the first inlines with others inside, so the limits come here, first without links | that code always wins |
+| 5 | Emphasis, strong, strikethrough | the first inlines with others inside, so the limits come here, first without links | that code always wins |
 | 6 | Links, images, references, definitions | need the limits, entities, and HTML | `Around::has_bracket` |
 | 7 | Addresses without markers | only where links are not switched off | |
 | 8 | Tables | the content of a cell needs all inlines | `Around::is_table` |

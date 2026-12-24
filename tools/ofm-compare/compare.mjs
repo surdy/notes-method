@@ -100,17 +100,18 @@ function theirs(note) {
       const place = [child.position.start.offset, child.position.end.offset]
       if (child.type === 'text') return child.value
       if (child.type === 'inlineCode') return ['code', ...place, child.value]
-      // One of two spaces is not covered.
-      if (child.type === 'break' && text[place[0]] === '\\') return ['break', ...place]
+      if (child.type === 'break') return ['break', ...place]
     })
     if (!inlines.includes(undefined)) return ['text', block.depth ?? 0, ...place, joined(inlines)]
   })
   if (!blocks.includes(undefined)) return blocks
 }
 
-// Code whose text or language needs more than the library has.
+// Code whose text or language needs more than the library has, or is chosen to be different.
 const waiting = new Map([
   ['commonmark/entity-and-numeric-character-references/977eed4b55', 'entities: its language is `f&ouml;&ouml;`'],
+  ['handwritten/code-blocks/malformed-language-with-form-feed', 'nothing: no note may add a class'],
+  ['handwritten/code-blocks/unicode-language-with-nbsp', 'nothing: no note may add a class'],
 ])
 
 const strings = (value) => JSON.stringify(value)
@@ -224,10 +225,9 @@ function undrawn(text, html) {
 
 // The captured page without the colours of code. Nothing, if it has more than we cover.
 function page(text, setting, html) {
-  // Entities, footnotes and block ids, comments, images, tags in a text, and breaks of two spaces.
+  // Entities, footnotes and block ids, comments, images, and tags in a text.
   const outside = text.replace(/^(```+|~~~+)[^]*?^\1/gm, '').replace(/^\ufeff?---\r?\n[^]*?^---/, '')
   if (/&\w|&#|\^|%%|!\\?\[|\]:|\]\(|\]\[|<[!?/a-z]/i.test(outside)) return
-  if (setting === 'strict-on' && /  \r?\n/.test(outside)) return
   html = undrawn(text, html)
   if (/<(?!\/?(?:(?:p|h\d|hr|pre|code|br|span|button|svg|rect|path)\b|a class="internal-link"|\/a>|div class="mermaid |div>))/.test(html)) return
   return html.replace(/<span class="token[^>]*>|<\/span>/g, '')

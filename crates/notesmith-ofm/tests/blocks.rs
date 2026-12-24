@@ -398,6 +398,28 @@ fn all_punctuation_of_ascii_can_be_escaped() {
     }
 }
 
+#[test]
+fn hard_breaks() {
+    // commonmark/hard-line-breaks/a85b657a03, 75256cad4d, line-breaks/boundary-hard-then-line-with-tab
+    assert_eq!(short("foo\\\nbar\n"), "foo!/bar");
+    assert_eq!(short("foo  \nbaz\n"), "foo!/baz");
+    assert_eq!(short("a  \n\t\nb\n"), "a!/\t/b");
+    // line-endings/boundary-crlf-hard-break
+    assert_eq!(short("a  \r\nb\\\r\nc\r\n"), "a!/b!/c");
+    // commonmark/hard-line-breaks/a2c773f368, soft-line-breaks/6e4a0bfa3f
+    assert_eq!(short("foo  \n"), "foo  ");
+    assert_eq!(short("foo \n baz\n"), "foo / baz");
+    // From remark-parse 8 alone.
+    assert_eq!(short("a \t   \nb"), "a \t!/b");
+    assert_eq!(short("a  \t\nb"), "a  \t/b");
+    assert_eq!(short("`a`  \nb"), "<a>!/b");
+    assert_eq!(short("a\\  \nb"), "a\\!/b");
+    let note = parse("a    \r\nb").unwrap();
+    let breaks = note.walk().filter(|id| note.kind(*id) == Kind::HardBreak);
+    let breaks: Vec<_> = breaks.map(|id| note.source(id)).collect();
+    assert_eq!(breaks, ["    \r\n"]);
+}
+
 /// Texts are only apart where something is left out.
 #[test]
 fn text_goes_across_lines() {

@@ -121,7 +121,10 @@ impl Inlines {
                         line: place.line + 1,
                         at: next_line.start,
                     };
-                    if !rest.is_empty() {
+                    if rest.is_empty() {
+                        place.at -= spaces_at_end(source, text.at.max(line.start), place.at, steps);
+                    }
+                    if place.at < line.text_end {
                         add_text(lines, text, place, tree);
                         tree.leaf(Kind::HardBreak, place.at, line.end);
                         text = after;
@@ -375,6 +378,17 @@ fn bytes(source: &str, start: u32, end: u32) -> &[u8] {
         .unwrap_or_default()
 }
 
+/// How many spaces before the end of a line make its line ending a [`Kind::HardBreak`]. One is not enough.
+///
+/// Based on remark-parse 8.0.3, `lib/tokenize/break.js`, © Titus Wormer, © Christopher Jeffrey, MIT, see
+/// THIRD-PARTY.md. Changed: ported to work on lines.
+fn spaces_at_end(source: &str, start: u32, end: u32, steps: &mut Steps) -> u32 {
+    let text = bytes(source, start, end).iter().rev();
+    let count = text.take_while(|byte| **byte == b' ').count();
+    steps.add(count);
+    if count < 2 { 0 } else { offset(count) }
+}
+
 /// A line ending can be escaped too, which makes a [`Kind::HardBreak`].
 fn is_escapable(byte: u8) -> bool {
     byte.is_ascii_punctuation()
@@ -547,7 +561,11 @@ mod tests {
         while at < source.len() {
             let rest = &source[at..];
             let escaped = rest.get(1).filter(|_| rest[0] == b'\\');
-            if escaped == Some(&b'\n') {
+            let spaces = rest.iter().take_while(|byte| **byte == b' ').count();
+            if spaces >= 2 && rest.get(spaces) == Some(&b'\n') {
+                found.push((Kind::HardBreak, at..at + spaces + 1));
+                at += spaces + 1;
+            } else if escaped == Some(&b'\n') {
                 found.push((Kind::HardBreak, at..at + 2));
                 at += 2;
             } else if escaped
