@@ -8,7 +8,10 @@ export interface VaultInfo {
 
 export async function listVaults(): Promise<VaultInfo[]> {
 	const res = await apiFetch(`${API_BASE}/api/app/vaults`);
-	if (!res.ok) throw new Error(`Failed to list vaults: ${res.status}`);
+	if (!res.ok) {
+		const { code, message } = await readErrorBody(res);
+		throw new ApiError(message ?? `Failed to list vaults: ${res.status}`, res.status, code);
+	}
 	return res.json();
 }
 

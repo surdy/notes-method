@@ -18,6 +18,16 @@ export interface VersionInfo {
 
 export const versionMismatch = writable<VersionInfo | null>(null);
 
+/** The daemon refused this page or its host name; `message` names the setting to change. */
+export interface AccessRefusal {
+	code: 'host_not_allowed' | 'origin_not_allowed';
+	message: string;
+	/** Reads may still work, so only a write shows that the refusal is over. */
+	onlyWrites: boolean;
+}
+
+export const accessRefusal = writable<AccessRefusal | null>(null);
+
 type AppLocation = Pick<Location, 'search' | 'protocol' | 'hostname'>;
 
 /**
@@ -156,6 +166,20 @@ export function checkVersionHeaders(response: Response): void {
 	versionMismatch.set(info.compatible ? null : info);
 }
 
+async function checkAccess(response: Response, method: string): Promise<void> {
+	const isRead = method === 'GET' || method === 'HEAD';
+	if (response.ok) {
+		accessRefusal.update((refusal) => (refusal?.onlyWrites && isRead ? refusal : null));
+		return;
+	}
+	if (response.status !== 403) return;
+
+	const { code, message } = await readErrorBody(response);
+	if (message && (code === 'host_not_allowed' || code === 'origin_not_allowed')) {
+		accessRefusal.set({ code, message, onlyWrites: code === 'origin_not_allowed' && !isRead });
+	}
+}
+
 export async function apiFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
 	const headers = new Headers(input instanceof Request ? input.headers : undefined);
 	if (init?.headers) {
@@ -165,11 +189,15 @@ export async function apiFetch(input: RequestInfo | URL, init?: RequestInit): Pr
 	}
 	headers.set('X-Notesmith-Client-Version', CLIENT_VERSION);
 
+	const method = (
+		init?.method ?? (input instanceof Request ? input.method : 'GET')
+	).toUpperCase();
 	let lastError: unknown;
 	for (let attempt = 0; attempt <= MAX_SILENT_RETRIES; attempt += 1) {
 		try {
 			const response = await fetch(input, { ...init, headers });
 			checkVersionHeaders(response);
+			await checkAccess(response, method);
 			return response;
 		} catch (error) {
 			lastError = annotateRetryCount(error, attempt);
