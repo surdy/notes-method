@@ -111,7 +111,8 @@ impl Writer<'_> {
     fn start(&mut self, id: NodeId) {
         let kind = self.note.kind(id);
         let text = self.note.source(id);
-        if self.note.parent(id) == Some(self.note.root()) {
+        let parent = self.note.parent(id).map(|parent| self.note.kind(parent));
+        if matches!(parent, Some(Kind::Document | Kind::Quote)) {
             if !self.html.text.is_empty() {
                 self.html.push("\n");
             }
@@ -133,7 +134,11 @@ impl Writer<'_> {
                 r#"<code class="language-yaml is-loaded">"#
             )),
             Kind::Yaml => self.yaml(text),
-            Kind::Paragraph => self.html.push(r#"<p dir="auto">"#),
+            Kind::Paragraph if parent == Some(Kind::Document) => {
+                self.html.push(r#"<p dir="auto">"#);
+            }
+            Kind::Paragraph => self.html.push("<p>"),
+            Kind::Quote => self.html.push(r#"<blockquote dir="auto">"#),
             Kind::Heading(level) => {
                 self.html.push("<h");
                 self.html.push(digit(level));
@@ -178,6 +183,7 @@ impl Writer<'_> {
         match self.note.kind(id) {
             Kind::Frontmatter => self.end_code(),
             Kind::Paragraph => self.html.push("</p>"),
+            Kind::Quote => self.html.push("\n</blockquote>"),
             Kind::Heading(level) => {
                 self.html.push("</h");
                 self.html.push(digit(level));

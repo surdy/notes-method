@@ -43,6 +43,24 @@ fn blocks_are_on_lines_of_their_own() {
 }
 
 #[test]
+fn quotes() {
+    // commonmark/block-quotes/83ef82a5ae, a9d7b06c9b
+    check(
+        "> foo\n>\n> # bar\n",
+        "<blockquote dir=\"auto\">\n<p>foo</p>\n<h1 data-heading=\"bar\" dir=\"auto\">bar</h1>\n</blockquote>",
+    );
+    check(">\n", "<blockquote dir=\"auto\">\n</blockquote>");
+    let source = "> > a\nb\n\nc";
+    let quote = "<blockquote dir=\"auto\">";
+    let inside = |text| {
+        format!(
+            "{quote}\n{quote}\n<p>{text}</p>\n</blockquote>\n</blockquote>\n<p dir=\"auto\">c</p>"
+        )
+    };
+    assert_eq!(pages(source), [inside("a\nb"), inside("a<br>\nb")]);
+}
+
+#[test]
 fn white_space_at_the_ends_of_lines() {
     check_paragraph("a\nb\nc\n", "a\nb\nc", "a<br>\nb<br>\nc");
     // commonmark/soft-line-breaks/6e4a0bfa3f, paragraphs/9d9a280293, line-breaks/boundary-at-end-of-paragraph
@@ -312,7 +330,10 @@ fn text_of(page: &str) -> String {
         let tags = [
             BUTTON,
             "<p dir=\"auto\">",
+            "<p>",
             "</p>",
+            "<blockquote dir=\"auto\">",
+            "</blockquote>",
             "<hr>",
             "<br>",
             "<pre>",
@@ -499,7 +520,7 @@ fn hostile_notes_stay_text() {
 
 #[test]
 fn hard_patterns() {
-    for (_, source) in common::all(3_000) {
+    for (_, source) in [common::all(3_000), common::lazy(3_000)].concat() {
         let expected = visible(&text_in(&parse(&source).unwrap()));
         assert_eq!(visible(&text_of(&page(&source, false))), expected);
     }

@@ -1,7 +1,7 @@
 //! Reads a note as Obsidian does, into a tree in which everything has its place in the file.
 //!
 //! It has line endings, byte order marks, where frontmatter ends, paragraphs, headings, lines across
-//! the page, code, escapes and wikilinks. All other syntax is still text. Only `notesmith-parity`
+//! the page, code, quotes, escapes and wikilinks. All other syntax is still text. Only `notesmith-parity`
 //! uses the crate yet. Its rules are in `docs/adr/0027-own-parser-from-remark-parse-8.md`, its design in
 //! `plans/ofm-parser-design.md`.
 //!
@@ -33,6 +33,7 @@
 
 mod block;
 mod chars;
+mod container;
 pub mod html;
 mod inline;
 pub mod metadata;
@@ -45,7 +46,7 @@ pub use resolver::{Files, NoFiles, Resolver};
 pub use tree::{DEEPEST_BLOCK, DEEPEST_INLINE, Document, Kind, NodeId, Refusal};
 
 use inline::Inlines;
-use source::{Lines, Steps, offset};
+use source::{Steps, offset};
 use tree::Builder;
 
 /// The licences of what this crate is based on. Whatever ships the crate has to show them.
@@ -60,6 +61,10 @@ struct Budget {
     nodes: usize,
     /// Runs of a marker in one block, which are listed to look ahead.
     markers: usize,
+    /// Bytes to look at, for each byte of the note and in any note. This bounds the time, and not the
+    /// memory: each level of blocks in one another looks at all of its lines.
+    steps_per_byte: u64,
+    steps: u64,
 }
 
 const BUDGET: Budget = Budget {
@@ -68,6 +73,10 @@ const BUDGET: Budget = Budget {
     lines: 1 << 22,
     nodes: 1 << 22,
     markers: 1 << 22,
+    // What is not deep takes less than 25. A note of 1 MiB that takes all of it is refused after about a
+    // third of a second. The second part is for notes that are deep, but not long.
+    steps_per_byte: 128,
+    steps: 1 << 24,
 };
 
 /// Every text has a tree. Only a note that would take too much memory is refused, and nothing is
@@ -93,17 +102,12 @@ fn parse_within<'s>(
         return Err(Refusal::TooManyBytes);
     }
     let start = source::byte_order_marks(source);
-    let pieces = source::pieces(source, start, budget.lines, steps)?;
+    let mut pieces = source::pieces(source, start, budget.lines, steps)?;
     let mut tree = Builder::new(offset(source.len()), budget.nodes);
-    let body = block::frontmatter(source, &pieces, &mut tree, steps);
+    let body = block::frontmatter(source, &mut pieces, &mut tree, steps);
     let mut inlines = Inlines::new(budget.markers);
-    block::blocks(
-        source,
-        Lines::new(body, true),
-        &mut inlines,
-        &mut tree,
-        steps,
-    );
+    let most_steps = budget.steps + budget.steps_per_byte * source.len() as u64;
+    block::blocks(source, body, most_steps, &mut inlines, &mut tree, steps);
     Ok(Document::new(source, tree.finish()?))
 }
 
@@ -116,6 +120,8 @@ mod tests {
         lines: 6,
         nodes: 9,
         markers: 3,
+        steps_per_byte: 30,
+        steps: 400,
     };
 
     #[test]
@@ -133,5 +139,26 @@ mod tests {
         // For each block.
         assert_eq!(refusal("`a ``b `c\n\n`a `b"), None);
         assert_eq!(refusal("`a ``b `c\n`"), Some(Refusal::TooManyMarkers));
+    }
+
+    /// Lines without a marker below many quotes cost the most.
+    #[test]
+    fn a_note_that_takes_too_much_time_is_refused() {
+        let budget = Budget {
+            lines: 999,
+            bytes: 9999,
+            nodes: 999,
+            ..SMALL
+        };
+        let refusal = |levels, lines| {
+            let source = format!("{} a\n{}", ">".repeat(levels), "b\n".repeat(lines));
+            let mut steps = Steps::default();
+            let refusal = parse_within(&source, budget, &mut steps).err();
+            (refusal, steps.count() / source.len() as u64)
+        };
+        assert_eq!(refusal(3, 300), (None, 7));
+        assert_eq!(refusal(20, 5).0, None);
+        // It stops soon after its budget.
+        assert_eq!(refusal(40, 300), (Some(Refusal::TooMuchWork), 31));
     }
 }

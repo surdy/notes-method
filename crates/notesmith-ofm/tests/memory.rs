@@ -89,7 +89,7 @@ fn memory_is_bounded() {
     assert_eq!(PEAK_USED.load(Relaxed) - before, 3000, "both places count");
     assert_eq!(USED.load(Relaxed) - before, 2000);
 
-    let mut patterns = common::all(SIZE);
+    let mut patterns = [common::all(SIZE), common::lazy(SIZE)].concat();
     patterns.push(("20 MiB in one line", "iVBORw0KGgo".repeat((20 << 20) / 11)));
     // Its second part of nodes is not half full, and must be cut to size.
     patterns.push(("a small note", "\\*".repeat(6_000)));
@@ -98,7 +98,11 @@ fn memory_is_bounded() {
         let per_byte = |bytes: usize| bytes as f64 / text.len() as f64;
         let (kept, peak) = (per_byte(kept), per_byte(peak));
         println!("{name:<30} keeps {kept:5.2} and takes {peak:5.2} for each byte");
-        assert_eq!(result, Ok(()));
+        let is_lazy = name.starts_with("lazy");
+        assert!(
+            result.is_ok() || (is_lazy && result == Err(Refusal::TooMuchWork)),
+            "{name}"
+        );
         assert!(kept <= KEPT, "{name} keeps {kept}");
         // A small note takes a whole part of nodes for a moment.
         assert!(text.len() < SIZE / 2 || peak <= PEAK, "{name} takes {peak}");
@@ -150,7 +154,7 @@ fn without_memory() {
             "{name}: {refused} for {needed}"
         );
     }
-    let mut patterns = common::all(1 << 14);
+    let mut patterns = [common::all(1 << 14), common::lazy(1 << 14)].concat();
     patterns.push(("a long language", format!("```{}", "aB".repeat(1 << 16))));
     patterns.push(("a long name", format!("```{}", "é\\*".repeat(1 << 16))));
     let long = "e\u{301}#\u{a0}".repeat(1 << 14);

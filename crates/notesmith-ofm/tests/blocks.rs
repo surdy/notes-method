@@ -141,11 +141,15 @@ fn what_is_no_frontmatter() {
 }
 
 /// The tree in short: code blocks as `[info|content]`, code as `<content>`, wikilinks in `{}`,
-/// headings as `(level content)`, lines across the page as `---`, escapes as `^` and
+/// headings as `(level content)`, lines across the page as `---`, quotes in `«»`, escapes as `^` and
 /// the character, and line endings as `/`, or as `!/` if they are hard. Blocks are apart by a space.
 fn short(source: &str) -> String {
     let note = parse(source).unwrap();
-    let blocks = note.children(note.root()).map(|id| short_node(&note, id));
+    short_blocks(&note, note.root())
+}
+
+fn short_blocks(note: &Document, id: NodeId) -> String {
+    let blocks = note.children(id).map(|id| short_node(note, id));
     blocks.collect::<Vec<_>>().join(" ")
 }
 
@@ -156,6 +160,7 @@ fn short_node(note: &Document, id: NodeId) -> String {
         Kind::Paragraph => children(),
         Kind::Heading(level) => format!("({level} {})", children()),
         Kind::ThematicBreak => "---".to_string(),
+        Kind::Quote => format!("«{}»", short_blocks(note, id)),
         Kind::Info => children() + "|",
         Kind::IndentedCode | Kind::FencedCode => format!("[{}]", children()),
         Kind::CodeSpan => format!("<{}>", children()),
@@ -267,17 +272,45 @@ fn lines_across_the_page() {
     assert_eq!(short("---\n==="), "---  ===".replace("  ", " "));
 }
 
+#[test]
+fn quotes() {
+    // commonmark/block-quotes
+    assert_eq!(short("> # Foo\n> bar\n> baz\n"), "«(1 Foo) bar/baz»");
+    assert_eq!(short("># Foo\n>bar\n> baz\n"), "«(1 Foo) bar/baz»");
+    assert_eq!(short("   > # Foo\n   > bar\n > baz\n"), "«(1 Foo) bar/baz»");
+    assert_eq!(short("    > # Foo\n    > bar\n"), "[> # Foo/> bar]");
+    assert_eq!(short("> bar\nbaz\n> foo\n"), "«bar/baz/foo»");
+    assert_eq!(short("> foo\n---\n"), "«foo» ---");
+    assert_eq!(short(">     foo\n    bar\n"), "«[foo]» [bar]");
+    assert_eq!(short("> ```\nfoo\n```\n"), "«[foo]» []");
+    assert_eq!(short(">\n>  \n> \n"), "«»");
+    // The last line of a quote has no ending, so that it does not end the paragraph.
+    assert_eq!(short(">\n> foo\n>  \n"), "«foo/ »");
+    assert_eq!(short("> foo\n\n> bar\n"), "«foo» «bar»");
+    assert_eq!(short("> foo\n> bar\n"), "«foo/bar»");
+    assert_eq!(short("> foo\n>\n> bar\n"), "«foo bar»");
+    assert_eq!(short("foo\n> bar\n"), "foo «bar»");
+    assert_eq!(short("> aaa\n***\n> bbb\n"), "«aaa» --- «bbb»");
+    assert_eq!(short("> bar\nbaz\n"), "«bar/baz»");
+    assert_eq!(
+        short("> bar\n>\nbaz\n"),
+        "«bar» baz".replace("» baz", " baz»")
+    );
+    assert_eq!(short("> > > foo\nbar\n"), "«««foo/bar»»»");
+    assert_eq!(short(">>> foo\n> bar\n>>baz\n"), "«««foo/bar/baz»»»");
+    assert_eq!(
+        short(">     code\n\n>    not code\n"),
+        "«[code]» «   not code»"
+    );
+    // tabs/6d7d47a9b0
+    assert_eq!(short(">\t\tfoo\n"), "«[\tfoo]»");
+}
+
 /// What is not read yet must not have headings of the note in it.
 #[test]
 fn headings_in_what_is_not_read_yet() {
     // setext-headings/b39cc0a9e1, ae93c15084, headings/boundary-in-quote
-    for source in [
-        "> Foo\n---",
-        "- Foo\n---",
-        "12) Foo\n---",
-        "> # a",
-        "+\ta\n# b",
-    ] {
+    for source in ["- Foo\n---", "12) Foo\n---", "+\ta\n# b"] {
         let blocks = blocks(source);
         assert!(
             blocks.iter().all(|(kind, _)| *kind == Kind::Paragraph),

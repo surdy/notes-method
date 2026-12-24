@@ -92,8 +92,9 @@ pub fn all(bytes: usize) -> Vec<(&'static str, String)> {
     patterns.push(("one long run, then short ones", {
         format!("{}{}", "`".repeat(bytes / 2), repeat("a``", bytes / 2))
     }));
-    let quotes = ">".repeat(100) + " a\n";
-    patterns.push(("lazy lines below 100 quotes", after(&quotes, "b\n")));
+    let line = |levels| ">".repeat(levels) + " a\n";
+    patterns.push(("100 quotes in each line", repeat(&line(100), bytes)));
+    patterns.push(("more quotes than there can be", repeat(&line(1000), bytes)));
     // As deep as the square root of its length.
     let mut lists = String::new();
     for depth in 0.. {
@@ -105,4 +106,18 @@ pub fn all(bytes: usize) -> Vec<(&'static str, String)> {
     }
     patterns.push(("deep lists", lists));
     patterns
+}
+
+/// Lines without a marker belong to all the quotes above them, and each quote looks at all of them. So the
+/// parser may refuse such a note, if it is long.
+pub fn lazy(bytes: usize) -> Vec<(&'static str, String)> {
+    let lines = [
+        ("lazy lines", "b\n"),
+        ("lazy lines with a space", " b\n"),
+        ("lazy lines with a marker", "*b\n"),
+        ("lazy lines that are nearly rules", "***b\n"),
+    ];
+    let quotes = ">".repeat(100) + " a\n";
+    let after = |line: &str| quotes.clone() + &line.repeat(bytes / line.len());
+    lines.map(|(name, line)| (name, after(line))).to_vec()
 }

@@ -74,6 +74,8 @@ pub enum SectionKind {
     ThematicBreak,
     /// Both kinds of code.
     Code,
+    /// A quote, whatever is in it.
+    Quote,
 }
 
 impl SectionKind {
@@ -85,6 +87,7 @@ impl SectionKind {
             Self::Heading => "heading",
             Self::ThematicBreak => "thematicBreak",
             Self::Code => "code",
+            Self::Quote => "blockquote",
         }
     }
 }
@@ -181,6 +184,7 @@ pub fn extract<'s>(
                 SectionKind::Heading
             }
             Kind::ThematicBreak => SectionKind::ThematicBreak,
+            Kind::Quote => SectionKind::Quote,
             _ => SectionKind::Paragraph,
         };
         metadata.sections.push(Section { kind, position });

@@ -40,6 +40,12 @@ impl Piece {
             .unwrap_or_default()
     }
 
+    /// Of its text.
+    pub(crate) fn first_byte(&self, source: &str) -> Option<u8> {
+        let byte = source.as_bytes().get(self.start as usize);
+        byte.copied().filter(|_| self.start < self.text_end)
+    }
+
     pub(crate) fn is_ended(&self) -> bool {
         self.end > self.text_end
     }

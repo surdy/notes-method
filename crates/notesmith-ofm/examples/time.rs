@@ -15,7 +15,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         None => 1 << 20,
     };
     let mut rows = Vec::new();
-    for (name, text) in common::all(bytes) {
+    for (name, text) in [common::all(bytes), common::lazy(bytes)].concat() {
         let mut best = [f64::MAX; 3];
         let mut per_byte = 0.0;
         for _ in 0..5 {
@@ -25,8 +25,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 start = Instant::now();
                 time
             };
-            let (note, steps) = parse_counting(&text)?;
+            let note = parse_counting(&text);
             let parse = lap();
+            // If it takes too much, all that counts is how long it took to say so.
+            let Ok((note, steps)) = note else {
+                best = [best[0].min(parse), f64::NAN, f64::NAN];
+                continue;
+            };
             // A page can be refused for its length, which also takes time.
             let page = write(&note, "a.md", &Options::default(), &NoFiles);
             let write = lap();
