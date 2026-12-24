@@ -35,8 +35,8 @@ every route added later. `WriteGuard` and the permissive CORS layer are gone.
      replace `Host` with their own target, or drop the port, and then the app's own
      `Origin` does not match. A rebound name is same-origin too, which is why `Host` comes
      first. The header must be there once, with exactly this value.
-   - Any other value on a request without `Origin` (images, scripts, frames, links) means
-     that another site started it. Then only a link that opens `/app/` in a tab is
+   - On a request without `Origin` (images, scripts, frames, links), any value but
+     `same-origin` and `none` (the user typed the address) means that another site started it. Then only a link that opens `/app/` in a tab is
      answered. It also tells `http` from `https` pages of the same name.
    - Browsers leave the header out over plain HTTP to anything but loopback, and old ones
      always do. Then `Origin` has to match, except for `GET` below `/app/`: the files of
