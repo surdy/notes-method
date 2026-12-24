@@ -258,17 +258,16 @@ def made_notes(folders):
     listed = [folder / MADE_NOTES for folder in folders if (folder / MADE_NOTES).is_file()]
     if not listed:
         return {}
-    with tempfile.TemporaryDirectory() as merged:
-        merged = pathlib.Path(merged)
-        for folder in folders:
-            for path in folder.rglob("*"):
-                if path.is_file():
-                    (merged / path.relative_to(folder)).parent.mkdir(parents=True, exist_ok=True)
-                    (merged / path.relative_to(folder)).touch()
-        shutil.copyfile(listed[-1], merged / MADE_NOTES)
+    there = {path.relative_to(folder) for folder in folders for path in folder.rglob("*")}
+    # Only the made notes, which are in the repository, get into the temporary folder. A kill would
+    # leave it, and the names of held-back cases with it.
+    with tempfile.TemporaryDirectory() as empty:
         try:
-            notes, _ = capture_tool.read_made_notes(merged)
-            capture_tool.make_notes(merged, notes)
+            notes, _ = capture_tool.read_made_notes(listed[-1].parent)
+            for path in map(pathlib.PurePath, notes):
+                if path in there or any((folder / parent).is_file() for folder in folders for parent in path.parents):
+                    raise CorpusError(f"{MADE_NOTES}: {str(path)!a} is there already")
+            capture_tool.make_notes(pathlib.Path(empty), notes)
         except capture_tool.CaptureError as error:
             raise CorpusError(str(error)) from None
         except OSError:

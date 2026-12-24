@@ -237,13 +237,35 @@ class HeldBack(unittest.TestCase):
         self.stage(["t/d/new.md"], f"[[{pathlib.Path(visible[0]).stem}]]")
         self.assertEqual(self.split(), {"s": [1, 0], "t": [1, 0]})
 
+    def test_no_name_of_a_case_gets_into_a_temporary_folder(self):
+        """A kill would leave it there."""
+        self.stage(CASES)
+        self.split()
+        self.stage(["s/shared/new.md"])
+        self.stage(["s/.made-notes.json"], '{"shared/made.md": ""}')
+        temporary = self.root.parent / "temporary"
+        temporary.mkdir()
+        seen = set()
+
+        def make_notes(vault, notes):
+            make(vault, notes)
+            seen.update(path.name for path in temporary.rglob("*.md"))
+
+        make = corpus.capture_tool.make_notes
+        with mock.patch.object(tempfile, "tempdir", str(temporary)), \
+                mock.patch.object(corpus.capture_tool, "make_notes", make_notes):
+            self.split()
+        self.assertEqual(seen, {"made.md"})
+
     def test_refuses_made_notes_that_the_capture_tool_refuses(self):
         self.stage(["s/shared/old.md"])
         self.split()
         before = self.held.seal_file.read_text()
         for text, message in (("{", "Expecting"), ("[]", "made-notes"), ('{"a.txt": ""}', "ending in .md"),
                               ('{"../x.md": ""}', "ending in .md"), ('{"shared/x.md": 1}', "and texts"),
-                              ('{"shared/new.md": ""}', "is there already"), ('{"shared/old.md": ""}', "is there already")):
+                              ('{"shared/new.md": ""}', "is there already"), ('{"shared/old.md": ""}', "is there already"),
+                              ('{"shared/old.md/x.md": ""}', "is there already"),
+                              ('{"shared/y.md": "", "shared/y.md/z.md": ""}', "cannot be made")):
             self.stage([*CASES, "s/shared/new.md"])
             self.stage(["s/.made-notes.json"], text)
             with self.subTest(text), self.assertRaisesRegex(corpus.CorpusError, message):
