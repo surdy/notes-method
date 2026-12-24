@@ -1062,6 +1062,7 @@ curl http://127.0.0.1:27183/api/v/work/sidebar-config
 ### `GET /api/v/{vault}/folder-notes`
 
 List notes in a folder with title and body snippet, for use by the sidebar middle pane.
+`path` is a folder's name, not a pattern: `%` and `_` stand for themselves.
 
 **Query parameters:**
 
@@ -1069,7 +1070,7 @@ List notes in a folder with title and body snippet, for use by the sidebar middl
 |-----------|-------------|
 | `path` | Folder path within the vault (required) |
 | `recursive` | Include subfolders (default: `false`) |
-| `limit` | Maximum results (default: 50) |
+| `limit` | Maximum results (default: 50, at most 1000) |
 | `sort` | Sort field: `modified`, `created`, or `name` (default: `modified`) |
 | `sort_dir` | Sort direction: `asc` or `desc` (default: `desc`) |
 

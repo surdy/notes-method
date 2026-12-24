@@ -37,6 +37,10 @@ pub fn execute_sql_with_options(
     let mut stmt = conn
         .prepare(sql)
         .map_err(|err| QueryError::ExecutionError(err.to_string()))?;
+    // `WITH` can also start a statement that writes.
+    if !stmt.readonly() {
+        return Err(QueryError::NotReadOnly);
+    }
 
     let columns = stmt
         .column_names()
@@ -184,6 +188,27 @@ mod tests {
         assert_eq!(result.rows, vec![vec![json!(1)], vec![json!(2)]]);
         assert_eq!(result.row_count, 2);
         assert!(result.truncated);
+    }
+
+    #[test]
+    fn rejects_writes_that_start_with_a_common_table_expression() {
+        let cache = VaultCache::open_in_memory().unwrap();
+        cache
+            .connection()
+            .execute_batch("CREATE TABLE sample (value INTEGER); INSERT INTO sample VALUES (1);")
+            .unwrap();
+
+        for sql in [
+            "WITH x AS (SELECT 1) DELETE FROM sample",
+            "WITH x AS (SELECT 1) UPDATE sample SET value = 2",
+            "WITH x AS (SELECT 1) INSERT INTO sample SELECT * FROM x",
+        ] {
+            let error = execute_sql(&cache, sql).unwrap_err();
+            assert!(matches!(error, QueryError::NotReadOnly), "{sql}");
+        }
+
+        let result = execute_sql(&cache, "SELECT value FROM sample").unwrap();
+        assert_eq!(result.rows, vec![vec![json!(1)]]);
     }
 
     fn assert_read_only_rejected(sql: &str) {
