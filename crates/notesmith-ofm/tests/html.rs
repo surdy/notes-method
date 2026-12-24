@@ -249,6 +249,33 @@ fn frontmatter() {
 }
 
 #[test]
+fn headings() {
+    // headings/minimal-all-levels, malformed-empty, boundary-html-inside, tabs/d962da7297
+    for level in 1..=6 {
+        let source = format!("{} a\n", "#".repeat(level));
+        let expected = format!("<h{level} data-heading=\"a\" dir=\"auto\">a</h{level}>");
+        check(&source, &expected);
+    }
+    check("#\n", "<h1 data-heading=\"\" dir=\"auto\"></h1>");
+    check(
+        "# a &amp; \"d\" \\# `b`\n",
+        "<h1 data-heading=\"a &amp;amp; &quot;d&quot; \\# `b`\" dir=\"auto\">\
+         a &amp;amp; \"d\" # <code>b</code></h1>",
+    );
+    // indented-code-blocks/d2d798ba61, atx-headings/041272438c
+    check(
+        "a\n***\nb  \n---\nc",
+        "<p dir=\"auto\">a</p>\n<hr>\n<h2 data-heading=\"b\" dir=\"auto\">b</h2>\n\
+         <p dir=\"auto\">c</p>",
+    );
+    // Not captured.
+    check(
+        "# a\0\u{a0}<\n",
+        "<h1 data-heading=\"a\u{fffd}&nbsp;&lt;\" dir=\"auto\">a&nbsp;&lt;</h1>",
+    );
+}
+
+#[test]
 fn text_is_escaped() {
     // line-breaks/malformed-null-character, commonmark/backslash-escapes/6be0cfe089
     check_paragraph("a\0b", "ab", "ab");
@@ -286,6 +313,7 @@ fn text_of(page: &str) -> String {
             BUTTON,
             "<p dir=\"auto\">",
             "</p>",
+            "<hr>",
             "<br>",
             "<pre>",
             "<pre class=\"frontmatter language-yaml\" style=\"display: none;\">",
@@ -297,6 +325,20 @@ fn text_of(page: &str) -> String {
         ];
         if let Some(tag) = tags.iter().find(|tag| rest.starts_with(**tag)) {
             rest = &rest[tag.len()..];
+            continue;
+        }
+        let heading = ('1'..='6').find_map(|level| {
+            let end = rest.strip_prefix(&format!("</h{level}>"));
+            let start = rest.strip_prefix(&format!("<h{level} data-heading=\""));
+            let start = start.and_then(|rest| {
+                let (heading, rest) = rest.split_once('"')?;
+                assert!(!heading.contains(['<', '>', '\0']), "{heading:?}");
+                rest.strip_prefix(" dir=\"auto\">")
+            });
+            end.or(start)
+        });
+        if let Some(after) = heading {
+            rest = after;
             continue;
         }
         if let Some(link) = rest.strip_prefix("<a class=\"internal-link\"") {
@@ -359,7 +401,7 @@ fn text_in(note: &Document) -> String {
                     Some((_, alias)) => alias.to_string(),
                     None if inside.contains('#') => {
                         let parts: Vec<_> = inside
-                            .trim()
+                            .trim_matches(|c: char| c.is_whitespace() || c == '\u{feff}')
                             .split('#')
                             .filter(|part| !part.is_empty())
                             .collect();
@@ -381,7 +423,10 @@ fn visible(text: &str) -> String {
 
 #[test]
 fn hostile_notes_stay_text() {
-    const PIECES: [&str; 48] = [
+    const PIECES: [&str; 51] = [
+        "\n# ",
+        "\n===\n",
+        "***",
         "[[",
         "[[",
         "]]",
