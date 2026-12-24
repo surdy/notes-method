@@ -150,6 +150,42 @@ mod tests {
         assert_eq!(names, vec!["Acme".to_string(), "Globex".to_string()]);
     }
 
+    /// The whole load waits for the other process, not only the first statement that writes.
+    /// `DROP VIEW IF EXISTS` does not write when there is no such view yet.
+    #[test]
+    fn loads_views_that_another_process_is_creating() {
+        let temp_dir = tempfile::tempdir().unwrap();
+        write_views_file(
+            temp_dir.path(),
+            "CREATE OR REPLACE VIEW mine AS SELECT 'new' AS name;",
+        );
+        let path = temp_dir.path().join("cache.sqlite");
+        let other = Connection::open(&path).unwrap();
+        other
+            .execute_batch(
+                "PRAGMA journal_mode=WAL;
+                 CREATE TABLE source (name TEXT);
+                 BEGIN IMMEDIATE;
+                 CREATE VIEW mine AS SELECT 'old' AS name;",
+            )
+            .unwrap();
+
+        let conn = Connection::open(&path).unwrap();
+        let loaded = std::thread::scope(|scope| {
+            scope.spawn(move || {
+                std::thread::sleep(std::time::Duration::from_millis(200));
+                other.execute_batch("COMMIT").unwrap();
+            });
+            load_user_views(&conn, temp_dir.path())
+        });
+
+        assert_eq!(loaded, vec!["mine".to_string()]);
+        let name: String = conn
+            .query_row("SELECT name FROM mine", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(name, "new");
+    }
+
     #[test]
     fn skips_bad_statements_and_continues() {
         let temp_dir = tempfile::tempdir().unwrap();
