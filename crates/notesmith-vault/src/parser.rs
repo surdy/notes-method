@@ -424,8 +424,8 @@ impl<'a> InlineFieldScanner<'a> {
             after_wikilink: NONE,
             separator: NONE,
         };
-        // Two more, because a search goes on behind a `[[` or `]]` at the end.
-        self.tables.resize(line.len() + 2, nothing);
+        // One more for the end of the line, where a search finds nothing.
+        self.tables.resize(line.len() + 1, nothing);
         let bytes = line.as_bytes();
         for index in (0..bytes.len()).rev() {
             let next = self.tables[index + 1];

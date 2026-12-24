@@ -505,7 +505,8 @@ fn capitalize(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::{
-        render_to_html, render_to_html_opts, render_to_html_with_inline_styles, strip_frontmatter,
+        CALLOUT_RE, may_begin_callout, render_to_html, render_to_html_opts,
+        render_to_html_with_inline_styles, strip_frontmatter,
     };
 
     #[test]
@@ -582,6 +583,27 @@ mod tests {
         );
         assert!(html.contains("callout-body"), "html was: {html}");
         assert!(html.contains("body"), "html was: {html}");
+    }
+
+    #[test]
+    fn only_quotes_that_begin_as_callouts_are_searched_for_their_end() {
+        for begin in [
+            "<blockquote>\n<p>[!note] ",
+            "<blockquote><p>[!a] ",
+            "<blockquote> \u{a0}\n<p>[!a]- ",
+        ] {
+            assert!(may_begin_callout(begin), "{begin:?}");
+            let callout = format!("{begin}note</p></blockquote>");
+            assert!(CALLOUT_RE.is_match(&callout), "{callout:?}");
+        }
+        for begin in [
+            "<blockquote>\n<blockquote>\n<p>[!note]",
+            "<blockquote>\n<p>text [!note]",
+            "<blockquote>\n<p>[note]",
+            "<p>[!note]",
+        ] {
+            assert!(!may_begin_callout(begin), "{begin:?}");
+        }
     }
 
     #[test]

@@ -72,13 +72,19 @@ fn deep_nesting_inside_other_syntax_is_rendered() {
     }
 }
 
-/// Without a `[^` these are footnotes for comrak, too, so the extension must not be off.
+/// Without a `[^` these are footnotes for comrak, too, so the extension must not be off. It leaves
+/// the emphasis in their names alone.
 #[test]
 fn escaped_carets_are_still_footnotes() {
-    let html = render_to_html(r"a[\^1] b[&#94;1] c[&Hat;1]");
-    assert_eq!(html, "<p>a[^1] b[^1] c[^1]</p>\n");
-    let html = render_to_html(r"[\^*a*]");
-    assert_eq!(html, "<p>[^*a*]</p>\n");
+    for note in [
+        r"[\^*a*]",
+        "[&Hat;*a*]",
+        "[&#94;*a*]",
+        "[&#x5e;*a*]",
+        "[^*a*]",
+    ] {
+        assert_eq!(render_to_html(note), "<p>[^*a*]</p>\n", "{note}");
+    }
 }
 
 /// comrak takes quadratic time for these, minutes in a debug build.
