@@ -957,7 +957,13 @@ mod tests {
                     ],
                 ] {
                     let response = send(method, path, &headers).await.unwrap();
-                    assert_eq!(response.status(), 403, "{method} {path} {headers:?}");
+                    // The files of the app load without Sec-Fetch-Site; see `access`.
+                    let app_file = method == "GET" && path.starts_with("/app");
+                    if app_file && headers.contains(&("origin", "http://foreign.example")) {
+                        assert_ne!(response.status(), 403, "{method} {path}");
+                    } else {
+                        assert_eq!(response.status(), 403, "{method} {path} {headers:?}");
+                    }
                     let allowed = response.headers().get("access-control-allow-origin");
                     assert_eq!(allowed, None, "{method} {path} {headers:?}");
                 }

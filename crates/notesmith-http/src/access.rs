@@ -8,9 +8,10 @@
 //!   is always fine: a page gets there only when the daemon itself served it.
 //! - `Origin`: the page that sent the request. It must be the app served by this daemon, the
 //!   app embedded in the desktop shell, or listed in the configuration.
-//! - `Sec-Fetch-Site`: tells requests of other sites that carry no `Origin`, such as images,
-//!   frames and links, from those of the app. Browsers send it to loopback and HTTPS
-//!   addresses only.
+//! - `Sec-Fetch-Site`: whether the browser itself sees page and daemon as the same origin.
+//!   It recognizes the app behind a proxy that replaces `Host`, and requests of other sites
+//!   that carry no `Origin`, such as images, frames and links. Browsers send it to loopback
+//!   and HTTPS addresses only.
 //!
 //! Command-line tools and local programs send neither `Origin` nor `Sec-Fetch-Site` and are
 //! not affected.
@@ -129,16 +130,14 @@ impl AccessPolicy {
                 Ok(_) => Verdict::Allowed(Some(origin.clone())),
             };
         }
+        let own_page = says_same_origin(headers)
+            || (!names_other_site(headers)
+                && request_authority(request).is_some_and(|a| parsed.is_served_at(&a)));
         match host {
-            Ok(Some(authority))
-                if parsed.is_served_at(&authority) && !names_other_site(headers) =>
-            {
-                Verdict::Allowed(None)
-            }
+            // Without a host nothing rules out a rebound name.
+            Ok(Some(_)) if own_page || loads_app_file(request) => Verdict::Allowed(None),
             // The app opened under a name that is missing in the configuration.
-            Err(refusal) if request_authority(request).is_some_and(|a| parsed.is_served_at(&a)) => {
-                Verdict::Refused(refusal, None)
-            }
+            Err(refusal) if own_page => Verdict::Refused(refusal, None),
             _ => refused(Refusal::Origin),
         }
     }
@@ -254,7 +253,7 @@ impl Refusal {
                 "This daemon does not know the host name '{host}'. To reach it under that name, add the name, without a port, to allowed_hosts {WHERE}."
             ),
             Self::Origin(origin) => format!(
-                "Pages of the origin '{origin}' may not use this daemon. To allow them, add the origin to allowed_origins {WHERE}."
+                "Pages of the origin '{origin}' may not use this daemon. To allow them, add the origin to allowed_origins {WHERE}. Notesmith itself needs that only behind a proxy without HTTPS that replaces the Host header."
             ),
             Self::OpaqueOrigin(origin) => format!(
                 "A page with the origin '{origin}' may not use this daemon, and allowed_origins {WHERE} cannot allow it, because any site can send that."
@@ -453,14 +452,35 @@ fn names_other_site(headers: &HeaderMap) -> bool {
         .any(|site| site != "same-origin" && site != "none")
 }
 
+/// Whether the browser vouches that the page came from the address it sends this to, whatever
+/// a proxy made of `Host`. Pages cannot set the header. A page that rebinds its own name is
+/// same-origin too, so `Host` has to pass as well.
+fn says_same_origin(headers: &HeaderMap) -> bool {
+    let mut sites = headers.get_all(SEC_FETCH_SITE).iter();
+    sites.next().is_some_and(|site| site == "same-origin") && sites.next().is_none()
+}
+
+/// Browsers send `Origin` with module scripts and fonts. Without `Sec-Fetch-Site` the app
+/// behind a proxy that replaces `Host` looks like another page. Its files are the same for
+/// everybody, and with them it can at least show what is refused.
+fn loads_app_file(request: &Request) -> bool {
+    request.method() == Method::GET
+        && is_app_path(request)
+        && !request.headers().contains_key(SEC_FETCH_SITE)
+}
+
+fn is_app_path(request: &Request) -> bool {
+    let path = request.uri().path();
+    path == "/app" || path.starts_with("/app/")
+}
+
 /// Other sites may only link to the app: its files are the same for everybody, and opening
 /// them changes nothing.
 fn started_by_other_site(request: &Request) -> bool {
     let headers = request.headers();
     let is = |name: HeaderName, value: &str| headers.get(name).is_some_and(|found| found == value);
-    let path = request.uri().path();
     let opens_app = request.method() == Method::GET
-        && (path == "/app" || path.starts_with("/app/"))
+        && is_app_path(request)
         && is(SEC_FETCH_MODE, "navigate")
         && is(SEC_FETCH_DEST, "document");
     names_other_site(headers) && !opens_app
@@ -673,6 +693,77 @@ mod tests {
             // A link to the app opens it.
             assert_eq!(check("GET", "/app", &link), "ok");
             assert_eq!(check("GET", "/app/settings", &link), "ok");
+        }
+    }
+
+    /// nginx sends the address in `proxy_pass` as `Host`; other setups drop the port.
+    #[test]
+    fn the_app_behind_a_proxy_that_changes_the_host() {
+        let policy = policy("127.0.0.1:27183", &["notes.example.com"], &[]);
+        let headers = |host, site| {
+            [
+                ("host", host),
+                ("origin", "https://notes.example.com:8443"),
+                ("sec-fetch-site", site),
+            ]
+        };
+        for host in ["127.0.0.1:27183", "notes.example.com"] {
+            assert_table(
+                &policy,
+                &[
+                    (&headers(host, "same-origin"), "ok"),
+                    (&headers(host, "same-site"), ORIGIN),
+                    (&headers(host, "cross-site"), ORIGIN),
+                    (&headers(host, "none"), ORIGIN),
+                    (&headers(host, "Same-Origin"), ORIGIN),
+                    (&headers(host, "same-origin, same-origin"), ORIGIN),
+                    (&headers(host, "same-origin")[..2], ORIGIN),
+                ],
+            );
+        }
+        let same = ("sec-fetch-site", "same-origin");
+        let host = ("host", "127.0.0.1:27183");
+        let page = ("origin", "https://notes.example.com");
+        assert_table(
+            &policy,
+            &[
+                (&[host, page, same, same], ORIGIN),
+                (
+                    &[host, page, same, ("sec-fetch-site", "cross-site")],
+                    ORIGIN,
+                ),
+                (&[host, page, page, same], ORIGIN),
+                (&[host, ("origin", "null"), same], ORIGIN),
+                // What a rebound name looks like when the browser does send the header.
+                (&[("host", "foreign.example"), page, same], HOST),
+            ],
+        );
+    }
+
+    #[test]
+    fn without_sec_fetch_site_the_files_of_the_app_still_load() {
+        let page = [
+            ("host", "127.0.0.1:27183"),
+            ("origin", "http://notes.example.com"),
+        ];
+        let check = |method, path, headers: &[(&str, &str)]| {
+            outcome(&local(), &request(method, path, headers))
+        };
+        let script = "/app/_app/immutable/entry/start.js";
+        assert_eq!(check("GET", script, &page), "ok");
+        for path in ["/api/status", "/application", "/mcp/work", "/"] {
+            assert_eq!(check("GET", path, &page), ORIGIN, "{path}");
+        }
+        for method in ["HEAD", "POST", "OPTIONS"] {
+            assert_eq!(check(method, script, &page), ORIGIN, "{method}");
+        }
+        let foreign = [("host", "foreign.example"), page[1]];
+        assert_eq!(check("GET", script, &foreign), ORIGIN);
+        let null = [page[0], ("origin", "null")];
+        assert_eq!(check("GET", script, &null), ORIGIN);
+        for site in ["cross-site", "same-site"] {
+            let headers = [page[0], page[1], ("sec-fetch-site", site)];
+            assert_eq!(check("GET", script, &headers), ORIGIN);
         }
     }
 
