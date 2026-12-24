@@ -7,7 +7,8 @@ use crate::metadata::Fields;
 use anyhow::{Context, anyhow};
 use notesmith_ofm::html::{self, Options};
 use notesmith_ofm::metadata::{self, Position};
-use notesmith_ofm::{NoFiles, parse};
+use notesmith_ofm::{Files, NoFiles, parse};
+use std::collections::BTreeMap;
 
 pub struct Ofm;
 
@@ -16,13 +17,20 @@ impl Candidate for Ofm {
         "ofm"
     }
 
-    fn open<'a>(&'a self, _vault: &'a Vault) -> Box<dyn Renderer + 'a> {
-        Box::new(Ofm)
+    fn open<'a>(&'a self, vault: &'a Vault) -> Box<dyn Renderer + 'a> {
+        let files = vault.files.iter().chain(vault.made.keys());
+        Box::new(Open {
+            files: Files::new(files.map(String::as_str)),
+        })
     }
 }
 
+struct Open {
+    files: Files,
+}
+
 // A note that is refused is an error, with which all of its cases fail. It is never an empty page.
-impl Renderer for Ofm {
+impl Renderer for Open {
     fn html(&self, document: &Document, strict_line_breaks: bool) -> anyhow::Result<String> {
         let options = Options { strict_line_breaks };
         Ok(html::write(&parse(text(document)?)?, &options, &NoFiles)?)
@@ -30,18 +38,40 @@ impl Renderer for Ofm {
 
     fn metadata(&self, document: &Document) -> anyhow::Result<Fields> {
         let note = parse(text(document)?)?;
-        let sections = metadata::extract(&note, &NoFiles)?.sections;
-        let sections = sections.iter().map(|section| {
+        let metadata = metadata::extract(&note, &self.files.links_of(&document.path))?;
+        let sections = metadata.sections.iter().map(|section| {
             Json::object([
                 ("type", Json::text(section.kind.name())),
                 ("position", position(section.position)),
             ])
         });
-        let sections: Vec<_> = sections.collect();
-        // Obsidian leaves out a list that has nothing in it.
-        let sections = (!sections.is_empty()).then_some(Json::List(sections));
-        Ok(Fields::from([("sections".into(), sections)]))
+        let links = metadata.links.iter().map(|link| {
+            Json::object([
+                ("link", Json::text(&*link.link)),
+                ("original", Json::text(link.original)),
+                ("displayText", Json::text(&*link.shown)),
+                ("position", position(link.position)),
+            ])
+        });
+        Ok(Fields::from([
+            ("sections".into(), list(sections.collect())),
+            ("links".into(), list(links.collect())),
+            ("resolvedLinks".into(), counts(&metadata.resolved_links)),
+            ("unresolvedLinks".into(), counts(&metadata.unresolved_links)),
+        ]))
     }
+}
+
+/// Obsidian leaves out a list that has nothing in it.
+fn list(items: Vec<Json>) -> Option<Json> {
+    (!items.is_empty()).then_some(Json::List(items))
+}
+
+fn counts(counts: &BTreeMap<String, u32>) -> Option<Json> {
+    let counts = counts
+        .iter()
+        .map(|(path, count)| (path.as_str().into(), Json::integer((*count).into())));
+    Some(Json::Object(counts.collect()))
 }
 
 fn text(document: &Document) -> anyhow::Result<&str> {
@@ -95,7 +125,6 @@ mod tests {
         let sections = |note: &str| {
             let vault = vault(note.as_bytes(), "");
             let fields = Ofm.open(&vault).metadata(&vault.documents[0]).unwrap();
-            assert_eq!(fields.len(), 1);
             fields["sections"].as_ref().map(ToString::to_string)
         };
         assert_eq!(
@@ -105,6 +134,20 @@ mod tests {
             )
         );
         assert_eq!(sections("\n \n"), None);
+    }
+
+    #[test]
+    fn links_lead_to_the_files_of_the_vault() {
+        let mut vault = vault(b"[[b#c|d]] [[#e]] [[f]]", "");
+        vault.files.push("x/B.md".into());
+        vault.made.insert("f.md".into(), String::new());
+        let fields = Ofm.open(&vault).metadata(&vault.documents[0]).unwrap();
+        let shown = |name: &str| fields[name].as_ref().unwrap().to_string();
+        assert_eq!(shown("resolvedLinks"), "{a.md: 1, f.md: 1, x/B.md: 1}");
+        assert_eq!(shown("unresolvedLinks"), "{}");
+        let links = shown("links");
+        let first = r##"[{link: "b#c", original: "[[b#c|d]]", displayText: "d", position: {start: 0, end: 9}}, "##;
+        assert!(links.starts_with(first), "{links}");
     }
 
     #[test]
