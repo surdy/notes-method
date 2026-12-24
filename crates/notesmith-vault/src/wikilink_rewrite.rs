@@ -169,9 +169,7 @@ pub fn rewrite_wikilinks(
 
 fn is_skipped_dir(path: &Path) -> bool {
     path.file_name()
-        .and_then(|n| n.to_str())
-        .map(|n| n == ".notesmith" || n == ".obsidian" || n == ".git")
-        .unwrap_or(false)
+        .is_some_and(|name| notesmith_core::is_reserved_folder(&name.to_string_lossy()))
 }
 
 fn atomic_write(path: &Path, content: &str) -> std::io::Result<()> {

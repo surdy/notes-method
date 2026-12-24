@@ -268,3 +268,35 @@ async fn note_move_and_delete_use_http_daemon() {
     );
     assert!(!vault_root.join("Archive/Example.md").exists());
 }
+
+#[tokio::test]
+async fn note_commands_refuse_paths_outside_the_vault() {
+    let temp_dir = TempDir::new().unwrap();
+    let vault_root = temp_dir.path().join("work");
+    create_vault(&vault_root, "work");
+    fs::write(vault_root.join("note.md"), "Text\n").unwrap();
+    let config_home = temp_dir.path().join("config-home");
+    write_global_config(&config_home, "work", &vault_root, "127.0.0.1:0".to_string());
+    let (_daemon, _bind) = DaemonProcess::start(&config_home).await;
+
+    for arguments in [
+        ["note", "move", "note.md", "../moved.md"].as_slice(),
+        ["note", "create", "new", "--folder", ".."].as_slice(),
+    ] {
+        let output = common::notesmith(temp_dir.path())
+            .current_dir(&vault_root)
+            .args(arguments)
+            .output()
+            .unwrap();
+        let message = String::from_utf8_lossy(&output.stderr);
+        assert!(!output.status.success(), "{arguments:?}");
+        assert!(message.contains("400"), "{arguments:?}: {message}");
+        assert!(
+            message.contains("inside the vault"),
+            "{arguments:?}: {message}"
+        );
+    }
+    assert!(vault_root.join("note.md").exists());
+    assert!(!temp_dir.path().join("moved.md").exists());
+    assert!(!temp_dir.path().join("new.md").exists());
+}

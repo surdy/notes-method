@@ -83,6 +83,8 @@ pub enum TemplateError {
     InvalidFormat { path: PathBuf, reason: String },
     #[error("io error: {0}")]
     Io(#[from] std::io::Error),
+    #[error(transparent)]
+    InvalidPath(notesmith_core::NotesmithError),
 }
 
 // ── Template Engine ──────────────────────────────────────────────────────────
@@ -203,6 +205,9 @@ impl TemplateEngine {
         extend_sql_context(&mut context, &spec.context_queries, self.db_path.as_deref());
 
         if let Some(hook_script) = spec.pre_render_hook.as_deref() {
+            // A broken script only adds nothing, but a refused one must not go unnoticed.
+            notesmith_core::resolve_template_script(&self.vault_root, hook_script)
+                .map_err(TemplateError::InvalidPath)?;
             context.extend(run_pre_render_hook_sync(
                 &self.vault_root,
                 hook_script,
@@ -242,7 +247,12 @@ impl TemplateEngine {
         let content = notesmith_vault::apply_save_pipeline(&rendered.content);
         engine
             .write(&self.vault_root, &note_path, None, &content)
-            .map_err(|e| TemplateError::RenderError(e.to_string()))?;
+            .map_err(|error| match error {
+                notesmith_core::NotesmithError::InvalidPath { .. } => {
+                    TemplateError::InvalidPath(error)
+                }
+                other => TemplateError::RenderError(other.to_string()),
+            })?;
         Ok(rendered)
     }
 }
@@ -435,7 +445,13 @@ async fn run_pre_render_hook_with_timeout(
     current_context: &JsonContext,
     timeout: Duration,
 ) -> JsonContext {
-    let script_path = vault_root.join(hook_script);
+    let script_path = match notesmith_core::resolve_template_script(vault_root, hook_script) {
+        Ok(path) => path,
+        Err(error) => {
+            tracing::warn!(script = %hook_script, %error, "pre_render_hook refused");
+            return HashMap::new();
+        }
+    };
     if !script_path.exists() {
         tracing::warn!(script = %hook_script, "pre_render_hook script not found");
         return HashMap::new();

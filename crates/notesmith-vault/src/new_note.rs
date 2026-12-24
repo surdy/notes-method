@@ -12,6 +12,8 @@ use std::{
 
 use notesmith_core::{NotesmithError, VaultPath};
 
+use crate::engine::write_error;
+
 /// Where [`create_note`] put a note.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CreatedNote {
@@ -27,13 +29,13 @@ pub fn create_note(
     path: &VaultPath,
     content: &str,
 ) -> Result<CreatedNote, NotesmithError> {
-    if let Some(parent) = root.join(path.as_str()).parent() {
-        fs::create_dir_all(parent)?;
+    if let Some(parent) = path.resolve_for_writing(root)?.parent() {
+        fs::create_dir_all(parent).map_err(|error| write_error(error, path))?;
     }
     let mut candidate = path.clone();
     let mut number = 0u64;
     loop {
-        match create_file(&root.join(candidate.as_str()), content.as_bytes()) {
+        match create_file(&candidate.resolve_for_writing(root)?, content.as_bytes()) {
             Ok(()) => {
                 return Ok(CreatedNote {
                     path: candidate,
@@ -44,7 +46,7 @@ pub fn create_note(
                 number += 1;
                 candidate = numbered(path, number);
             }
-            Err(error) => return Err(error.into()),
+            Err(error) => return Err(write_error(error, &candidate)),
         }
     }
 }
@@ -126,6 +128,36 @@ mod tests {
             );
         }
         assert_eq!(files(&root.path().join("In")).len(), 3, "no leftovers");
+    }
+
+    #[test]
+    fn refused_paths_leave_nothing_behind() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("vault");
+        fs::create_dir(&root).unwrap();
+        fs::write(root.join("file"), "x").unwrap();
+        let absolute = dir.path().join("abs/n.md");
+        let long = format!("{}.md", "n".repeat(300));
+        for path in [
+            "../n.md",
+            "a/../../n.md",
+            absolute.to_str().unwrap(),
+            ".git/n.md",
+            ".notesmith/scripts/n.md",
+            "a/.obsidian/n.md",
+            "a/hook.sh",
+            "a/n.md/.",
+            "file/n.md",
+            &long,
+        ] {
+            let result = create_note(&root, &VaultPath::new(path), "x");
+            assert!(
+                matches!(result, Err(NotesmithError::InvalidPath { .. })),
+                "{path}: {result:?}"
+            );
+        }
+        assert_eq!(files(dir.path()), ["vault"]);
+        assert_eq!(files(&root), ["file"]);
     }
 
     #[test]

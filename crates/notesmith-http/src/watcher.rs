@@ -164,6 +164,8 @@ pub(crate) fn classify_path(root: &Path, path: &Path) -> Option<WatchTarget> {
         .extension()
         .and_then(|ext| ext.to_str())
         .is_some_and(|ext| ext.eq_ignore_ascii_case("md"))
+        // Files in `.git`, for example, are no notes for the engine either.
+        && VaultPath::new(relative.to_string_lossy()).resolve(root).is_ok()
     {
         return Some(WatchTarget::Note);
     }
@@ -808,6 +810,14 @@ mod tests {
         let root = PathBuf::from("/vault");
         let path = root.join("Notes/foo.md");
         assert_eq!(classify_path(&root, &path), Some(WatchTarget::Note));
+    }
+
+    #[test]
+    fn classify_path_reserved_folder_ignored() {
+        let root = PathBuf::from("/vault");
+        for path in [".git/refs/heads/branch.md", "sub/.obsidian/n.md"] {
+            assert_eq!(classify_path(&root, &root.join(path)), None);
+        }
     }
 
     #[test]
