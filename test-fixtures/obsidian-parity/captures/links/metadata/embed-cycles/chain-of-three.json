@@ -1,0 +1,27 @@
+{
+ "cache": {
+  "embeds": [
+   {
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 0, "col": 12, "offset": 12}
+    },
+    "link": "Step 10",
+    "original": "![[Step 10]]",
+    "displayText": "Step 10"
+   }
+  ],
+  "sections": [
+   {
+    "type": "paragraph",
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 0, "col": 12, "offset": 12}
+    }
+   }
+  ],
+  "v": 2
+ },
+ "resolvedLinks": {"shared/Steps/Step 10.md": 1},
+ "unresolvedLinks": {}
+}

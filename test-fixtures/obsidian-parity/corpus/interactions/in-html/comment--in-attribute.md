@@ -1,0 +1,1 @@
+A <span title="%%x%%">b</span> and <!-- %%y -->c%%

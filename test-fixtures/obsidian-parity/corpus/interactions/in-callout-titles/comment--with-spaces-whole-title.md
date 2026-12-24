@@ -1,0 +1,2 @@
+> [!note] %% to check %%
+> Text

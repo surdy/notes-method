@@ -1,0 +1,27 @@
+{
+ "cache": {
+  "embeds": [
+   {
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 0, "col": 13, "offset": 13}
+    },
+    "link": "bell.m4a",
+    "original": "![[bell.m4a]]",
+    "displayText": "bell.m4a"
+   }
+  ],
+  "sections": [
+   {
+    "type": "paragraph",
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 0, "col": 13, "offset": 13}
+    }
+   }
+  ],
+  "v": 2
+ },
+ "resolvedLinks": {"shared/bell.m4a": 1},
+ "unresolvedLinks": {}
+}

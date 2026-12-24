@@ -1,0 +1,27 @@
+{
+ "cache": {
+  "links": [
+   {
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 0, "col": 21, "offset": 21}
+    },
+    "link": "Tools#Shelf#^same",
+    "original": "[[Tools#Shelf#^same]]",
+    "displayText": "Tools > Shelf > ^same"
+   }
+  ],
+  "sections": [
+   {
+    "type": "paragraph",
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 0, "col": 21, "offset": 21}
+    }
+   }
+  ],
+  "v": 2
+ },
+ "resolvedLinks": {"shared/Tools.md": 1},
+ "unresolvedLinks": {}
+}

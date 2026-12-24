@@ -1,0 +1,36 @@
+{
+ "cache": {
+  "links": [
+   {
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 0, "col": 19, "offset": 19}
+    },
+    "link": "snake_case_name",
+    "original": "[[snake_case_name]]",
+    "displayText": "snake_case_name"
+   },
+   {
+    "position": {
+     "start": {"line": 0, "col": 25, "offset": 25},
+     "end": {"line": 0, "col": 44, "offset": 44}
+    },
+    "link": "snake_case_name",
+    "original": "[[snake_case_name]]",
+    "displayText": "snake_case_name"
+   }
+  ],
+  "sections": [
+   {
+    "type": "paragraph",
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 0, "col": 45, "offset": 45}
+    }
+   }
+  ],
+  "v": 2
+ },
+ "resolvedLinks": {"shared/snake_case_name.md": 2},
+ "unresolvedLinks": {}
+}

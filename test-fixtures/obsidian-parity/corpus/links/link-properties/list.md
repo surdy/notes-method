@@ -1,0 +1,6 @@
+---
+see:
+  - "[[Tower]]"
+  - "[[Cellar]]"
+---
+Text

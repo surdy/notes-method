@@ -1,0 +1,27 @@
+{
+ "cache": {
+  "links": [
+   {
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 0, "col": 37, "offset": 37}
+    },
+    "link": "Harbour",
+    "original": "[[Harbour|https://example.com/shown]]",
+    "displayText": "https://example.com/shown"
+   }
+  ],
+  "sections": [
+   {
+    "type": "paragraph",
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 0, "col": 37, "offset": 37}
+    }
+   }
+  ],
+  "v": 2
+ },
+ "resolvedLinks": {"shared/Harbour.md": 1},
+ "unresolvedLinks": {}
+}

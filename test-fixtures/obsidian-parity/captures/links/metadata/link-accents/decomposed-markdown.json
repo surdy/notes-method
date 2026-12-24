@@ -1,0 +1,27 @@
+{
+ "cache": {
+  "links": [
+   {
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 0, "col": 26, "offset": 26}
+    },
+    "link": "../shared/Küste.md",
+    "original": "[k](<../shared/Küste.md>)",
+    "displayText": "k"
+   }
+  ],
+  "sections": [
+   {
+    "type": "paragraph",
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 0, "col": 26, "offset": 26}
+    }
+   }
+  ],
+  "v": 2
+ },
+ "resolvedLinks": {"shared/Küste.md": 1},
+ "unresolvedLinks": {}
+}

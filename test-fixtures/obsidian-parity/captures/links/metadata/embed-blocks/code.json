@@ -1,0 +1,27 @@
+{
+ "cache": {
+  "embeds": [
+   {
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 0, "col": 17, "offset": 17}
+    },
+    "link": "Tools#^order",
+    "original": "![[Tools#^order]]",
+    "displayText": "Tools > ^order"
+   }
+  ],
+  "sections": [
+   {
+    "type": "paragraph",
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 0, "col": 17, "offset": 17}
+    }
+   }
+  ],
+  "v": 2
+ },
+ "resolvedLinks": {"shared/Tools.md": 1},
+ "unresolvedLinks": {}
+}

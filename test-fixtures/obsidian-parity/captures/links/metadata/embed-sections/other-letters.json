@@ -1,0 +1,27 @@
+{
+ "cache": {
+  "embeds": [
+   {
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 0, "col": 19, "offset": 19}
+    },
+    "link": "Signs#größe 灯台",
+    "original": "![[Signs#größe 灯台]]",
+    "displayText": "Signs > größe 灯台"
+   }
+  ],
+  "sections": [
+   {
+    "type": "paragraph",
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 0, "col": 19, "offset": 19}
+    }
+   }
+  ],
+  "v": 2
+ },
+ "resolvedLinks": {"shared/Signs.md": 1},
+ "unresolvedLinks": {}
+}

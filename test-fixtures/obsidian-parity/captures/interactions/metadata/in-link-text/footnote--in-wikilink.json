@@ -1,0 +1,43 @@
+{
+ "cache": {
+  "links": [
+   {
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 0, "col": 19, "offset": 19}
+    },
+    "link": "Harbour",
+    "original": "[[Harbour|bell[^1]]",
+    "displayText": "bell[^1"
+   }
+  ],
+  "footnotes": [
+   {
+    "position": {
+     "start": {"line": 2, "col": 0, "offset": 22},
+     "end": {"line": 2, "col": 15, "offset": 37}
+    },
+    "id": "1"
+   }
+  ],
+  "sections": [
+   {
+    "type": "paragraph",
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 0, "col": 20, "offset": 20}
+    }
+   },
+   {
+    "type": "footnoteDefinition",
+    "position": {
+     "start": {"line": 2, "col": 0, "offset": 22},
+     "end": {"line": 2, "col": 15, "offset": 37}
+    }
+   }
+  ],
+  "v": 2
+ },
+ "resolvedLinks": {"shared/Harbour.md": 1},
+ "unresolvedLinks": {}
+}

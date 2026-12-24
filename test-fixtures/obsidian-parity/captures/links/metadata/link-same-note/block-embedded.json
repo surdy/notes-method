@@ -1,0 +1,44 @@
+{
+ "cache": {
+  "embeds": [
+   {
+    "position": {
+     "start": {"line": 2, "col": 0, "offset": 12},
+     "end": {"line": 2, "col": 11, "offset": 23}
+    },
+    "link": "#^here",
+    "original": "![[#^here]]",
+    "displayText": "^here"
+   }
+  ],
+  "sections": [
+   {
+    "type": "paragraph",
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 0, "col": 10, "offset": 10}
+    },
+    "id": "here"
+   },
+   {
+    "type": "paragraph",
+    "position": {
+     "start": {"line": 2, "col": 0, "offset": 12},
+     "end": {"line": 2, "col": 11, "offset": 23}
+    }
+   }
+  ],
+  "blocks": {
+   "here": {
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 0, "col": 10, "offset": 10}
+    },
+    "id": "here"
+   }
+  },
+  "v": 2
+ },
+ "resolvedLinks": {"link-same-note/block-embedded.md": 1},
+ "unresolvedLinks": {}
+}

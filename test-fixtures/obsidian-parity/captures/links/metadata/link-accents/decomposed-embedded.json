@@ -1,0 +1,27 @@
+{
+ "cache": {
+  "embeds": [
+   {
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 0, "col": 12, "offset": 12}
+    },
+    "link": "Bücher",
+    "original": "![[Bücher]]",
+    "displayText": "Bücher"
+   }
+  ],
+  "sections": [
+   {
+    "type": "paragraph",
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 0, "col": 12, "offset": 12}
+    }
+   }
+  ],
+  "v": 2
+ },
+ "resolvedLinks": {"shared/Bücher.md": 1},
+ "unresolvedLinks": {}
+}

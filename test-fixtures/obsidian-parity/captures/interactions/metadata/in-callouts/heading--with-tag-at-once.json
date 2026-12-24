@@ -1,0 +1,25 @@
+{
+ "cache": {
+  "tags": [
+   {
+    "position": {
+     "start": {"line": 1, "col": 11, "offset": 21},
+     "end": {"line": 1, "col": 17, "offset": 27}
+    },
+    "tag": "#tower"
+   }
+  ],
+  "sections": [
+   {
+    "type": "callout",
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 1, "col": 17, "offset": 27}
+    }
+   }
+  ],
+  "v": 2
+ },
+ "resolvedLinks": {},
+ "unresolvedLinks": {}
+}

@@ -1,0 +1,27 @@
+{
+ "cache": {
+  "links": [
+   {
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 0, "col": 16, "offset": 16}
+    },
+    "link": "Mole%20crane",
+    "original": "[[Mole%20crane]]",
+    "displayText": "Mole%20crane"
+   }
+  ],
+  "sections": [
+   {
+    "type": "paragraph",
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 0, "col": 16, "offset": 16}
+    }
+   }
+  ],
+  "v": 2
+ },
+ "resolvedLinks": {"shared/Mole%20crane.md": 1},
+ "unresolvedLinks": {}
+}

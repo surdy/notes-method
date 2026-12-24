@@ -1,0 +1,27 @@
+{
+ "cache": {
+  "embeds": [
+   {
+    "position": {
+     "start": {"line": 0, "col": 5, "offset": 5},
+     "end": {"line": 0, "col": 26, "offset": 26}
+    },
+    "link": "itself-in-a-line",
+    "original": "![[itself-in-a-line]]",
+    "displayText": "itself-in-a-line"
+   }
+  ],
+  "sections": [
+   {
+    "type": "paragraph",
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 0, "col": 31, "offset": 31}
+    }
+   }
+  ],
+  "v": 2
+ },
+ "resolvedLinks": {"embed-cycles/itself-in-a-line.md": 1},
+ "unresolvedLinks": {}
+}

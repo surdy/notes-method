@@ -1,0 +1,27 @@
+{
+ "cache": {
+  "embeds": [
+   {
+    "position": {
+     "start": {"line": 0, "col": 7, "offset": 7},
+     "end": {"line": 0, "col": 22, "offset": 22}
+    },
+    "link": "Tools#^saw",
+    "original": "![[Tools#^saw]]",
+    "displayText": "Tools > ^saw"
+   }
+  ],
+  "sections": [
+   {
+    "type": "paragraph",
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 0, "col": 28, "offset": 28}
+    }
+   }
+  ],
+  "v": 2
+ },
+ "resolvedLinks": {"shared/Tools.md": 1},
+ "unresolvedLinks": {}
+}

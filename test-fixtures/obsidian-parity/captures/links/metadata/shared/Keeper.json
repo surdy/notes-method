@@ -1,0 +1,31 @@
+{
+ "cache": {
+  "sections": [
+   {
+    "type": "yaml",
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 5, "col": 3, "offset": 60}
+    }
+   },
+   {
+    "type": "paragraph",
+    "position": {
+     "start": {"line": 6, "col": 0, "offset": 61},
+     "end": {"line": 6, "col": 22, "offset": 83}
+    }
+   }
+  ],
+  "v": 2,
+  "frontmatter": {
+   "aliases": ["Warden", "Night keeper", "Signal flag"]
+  },
+  "frontmatterPosition": {
+   "start": {"line": 0, "col": 0, "offset": 0},
+   "end": {"line": 5, "col": 3, "offset": 60}
+  },
+  "frontmatterLinks": []
+ },
+ "resolvedLinks": {},
+ "unresolvedLinks": {}
+}

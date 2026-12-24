@@ -1,0 +1,307 @@
+{
+ "cache": {
+  "headings": [
+   {
+    "position": {
+     "start": {"line": 36, "col": 0, "offset": 397},
+     "end": {"line": 36, "col": 15, "offset": 412}
+    },
+    "heading": "Shelf ^shelf",
+    "level": 2
+   }
+  ],
+  "sections": [
+   {
+    "type": "paragraph",
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 1, "col": 22, "offset": 46}
+    },
+    "id": "saw"
+   },
+   {
+    "type": "list",
+    "position": {
+     "start": {"line": 3, "col": 0, "offset": 48},
+     "end": {"line": 7, "col": 12, "offset": 145}
+    },
+    "id": "all-small-things"
+   },
+   {
+    "type": "blockquote",
+    "position": {
+     "start": {"line": 11, "col": 0, "offset": 166},
+     "end": {"line": 11, "col": 25, "offset": 191}
+    },
+    "id": "measure"
+   },
+   {
+    "type": "callout",
+    "position": {
+     "start": {"line": 13, "col": 0, "offset": 193},
+     "end": {"line": 14, "col": 16, "offset": 224}
+    },
+    "id": "paint"
+   },
+   {
+    "type": "table",
+    "position": {
+     "start": {"line": 18, "col": 0, "offset": 234},
+     "end": {"line": 20, "col": 16, "offset": 284}
+    },
+    "id": "count"
+   },
+   {
+    "type": "code",
+    "position": {
+     "start": {"line": 24, "col": 0, "offset": 294},
+     "end": {"line": 26, "col": 3, "offset": 314}
+    },
+    "id": "order"
+   },
+   {
+    "type": "list",
+    "position": {
+     "start": {"line": 30, "col": 0, "offset": 324},
+     "end": {"line": 31, "col": 19, "offset": 361}
+    }
+   },
+   {
+    "type": "callout",
+    "position": {
+     "start": {"line": 33, "col": 0, "offset": 363},
+     "end": {"line": 34, "col": 17, "offset": 395}
+    },
+    "id": "wire"
+   },
+   {
+    "type": "heading",
+    "position": {
+     "start": {"line": 36, "col": 0, "offset": 397},
+     "end": {"line": 36, "col": 15, "offset": 412}
+    },
+    "id": "shelf"
+   },
+   {
+    "type": "paragraph",
+    "position": {
+     "start": {"line": 38, "col": 0, "offset": 414},
+     "end": {"line": 38, "col": 21, "offset": 435}
+    }
+   },
+   {
+    "type": "paragraph",
+    "position": {
+     "start": {"line": 40, "col": 0, "offset": 437},
+     "end": {"line": 40, "col": 21, "offset": 458}
+    },
+    "id": "same"
+   },
+   {
+    "type": "paragraph",
+    "position": {
+     "start": {"line": 42, "col": 0, "offset": 460},
+     "end": {"line": 42, "col": 22, "offset": 482}
+    },
+    "id": "same"
+   },
+   {
+    "type": "paragraph",
+    "position": {
+     "start": {"line": 44, "col": 0, "offset": 484},
+     "end": {"line": 44, "col": 18, "offset": 502}
+    },
+    "id": "UPPER"
+   },
+   {
+    "type": "math",
+    "position": {
+     "start": {"line": 46, "col": 0, "offset": 504},
+     "end": {"line": 48, "col": 2, "offset": 515}
+    },
+    "id": "formula"
+   }
+  ],
+  "listItems": [
+   {
+    "position": {
+     "start": {"line": 3, "col": 0, "offset": 48},
+     "end": {"line": 3, "col": 16, "offset": 64}
+    },
+    "parent": -3,
+    "id": "hammer"
+   },
+   {
+    "position": {
+     "start": {"line": 4, "col": 0, "offset": 65},
+     "end": {"line": 4, "col": 7, "offset": 72}
+    },
+    "parent": -3
+   },
+   {
+    "position": {
+     "start": {"line": 5, "col": 2, "offset": 75},
+     "end": {"line": 5, "col": 28, "offset": 101}
+    },
+    "parent": 4,
+    "id": "long-nails"
+   },
+   {
+    "position": {
+     "start": {"line": 6, "col": 2, "offset": 104},
+     "end": {"line": 6, "col": 30, "offset": 132}
+    },
+    "parent": 4,
+    "id": "short-nails"
+   },
+   {
+    "position": {
+     "start": {"line": 7, "col": 0, "offset": 133},
+     "end": {"line": 7, "col": 12, "offset": 145}
+    },
+    "parent": -3,
+    "id": "glue"
+   },
+   {
+    "position": {
+     "start": {"line": 30, "col": 0, "offset": 324},
+     "end": {"line": 30, "col": 17, "offset": 341}
+    },
+    "parent": -30,
+    "id": "first"
+   },
+   {
+    "position": {
+     "start": {"line": 31, "col": 0, "offset": 342},
+     "end": {"line": 31, "col": 19, "offset": 361}
+    },
+    "parent": -30,
+    "id": "second-step"
+   }
+  ],
+  "blocks": {
+   "saw": {
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 1, "col": 22, "offset": 46}
+    },
+    "id": "saw"
+   },
+   "all-small-things": {
+    "position": {
+     "start": {"line": 3, "col": 0, "offset": 48},
+     "end": {"line": 7, "col": 12, "offset": 145}
+    },
+    "id": "all-small-things"
+   },
+   "measure": {
+    "position": {
+     "start": {"line": 11, "col": 0, "offset": 166},
+     "end": {"line": 11, "col": 25, "offset": 191}
+    },
+    "id": "measure"
+   },
+   "paint": {
+    "position": {
+     "start": {"line": 13, "col": 0, "offset": 193},
+     "end": {"line": 14, "col": 16, "offset": 224}
+    },
+    "id": "paint"
+   },
+   "count": {
+    "position": {
+     "start": {"line": 18, "col": 0, "offset": 234},
+     "end": {"line": 20, "col": 16, "offset": 284}
+    },
+    "id": "count"
+   },
+   "order": {
+    "position": {
+     "start": {"line": 24, "col": 0, "offset": 294},
+     "end": {"line": 26, "col": 3, "offset": 314}
+    },
+    "id": "order"
+   },
+   "wire": {
+    "position": {
+     "start": {"line": 33, "col": 0, "offset": 363},
+     "end": {"line": 34, "col": 17, "offset": 395}
+    },
+    "id": "wire"
+   },
+   "shelf": {
+    "position": {
+     "start": {"line": 36, "col": 0, "offset": 397},
+     "end": {"line": 36, "col": 15, "offset": 412}
+    },
+    "id": "shelf"
+   },
+   "same": {
+    "position": {
+     "start": {"line": 42, "col": 0, "offset": 460},
+     "end": {"line": 42, "col": 22, "offset": 482}
+    },
+    "id": "same"
+   },
+   "upper": {
+    "position": {
+     "start": {"line": 44, "col": 0, "offset": 484},
+     "end": {"line": 44, "col": 18, "offset": 502}
+    },
+    "id": "UPPER"
+   },
+   "formula": {
+    "position": {
+     "start": {"line": 46, "col": 0, "offset": 504},
+     "end": {"line": 48, "col": 2, "offset": 515}
+    },
+    "id": "formula"
+   },
+   "hammer": {
+    "position": {
+     "start": {"line": 3, "col": 0, "offset": 48},
+     "end": {"line": 3, "col": 16, "offset": 64}
+    },
+    "id": "hammer"
+   },
+   "long-nails": {
+    "position": {
+     "start": {"line": 5, "col": 2, "offset": 75},
+     "end": {"line": 5, "col": 28, "offset": 101}
+    },
+    "id": "long-nails"
+   },
+   "short-nails": {
+    "position": {
+     "start": {"line": 6, "col": 2, "offset": 104},
+     "end": {"line": 6, "col": 30, "offset": 132}
+    },
+    "id": "short-nails"
+   },
+   "glue": {
+    "position": {
+     "start": {"line": 7, "col": 0, "offset": 133},
+     "end": {"line": 7, "col": 12, "offset": 145}
+    },
+    "id": "glue"
+   },
+   "first": {
+    "position": {
+     "start": {"line": 30, "col": 0, "offset": 324},
+     "end": {"line": 30, "col": 17, "offset": 341}
+    },
+    "id": "first"
+   },
+   "second-step": {
+    "position": {
+     "start": {"line": 31, "col": 0, "offset": 342},
+     "end": {"line": 31, "col": 19, "offset": 361}
+    },
+    "id": "second-step"
+   }
+  },
+  "v": 2
+ },
+ "resolvedLinks": {},
+ "unresolvedLinks": {}
+}

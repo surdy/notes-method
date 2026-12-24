@@ -86,10 +86,11 @@ well-known example of a Mermaid diagram in `tools/obsidian-capture/test_e2e.py`.
   when these captures were made.
 - `large-inputs` stays far below what makes Obsidian give up. Every launch reads the whole vault,
   so one note that takes Obsidian seconds would slow down the capture of all the others.
-- The captures of `commonmark`, `gfm` and the held-back cases were made with the capture tool as of
-  `c271dab`, those of `handwritten`, `golden-vault`, `obsidian-sandbox` and
-  `obsidian-export-vault` as of `a5e0a61`. Both save the same, but `tool_sha256` in
-  `capture.json` differs.
+- The captures of `commonmark` and `gfm` were made with the capture tool as of `c271dab`, those of
+  `handwritten`, `golden-vault`, `obsidian-sandbox` and `obsidian-export-vault` as of `a5e0a61`, and
+  those of `interactions`, `links` and the held-back cases as of `3fd820b`. So `tool_sha256` in
+  `capture.json` differs. The first two save the same. The last can also capture more PDFs, and notes
+  that git cannot carry. With it, the score of the older held-back cases stayed the same.
 - Obsidian does not run the search of a `query` block in a capture, so its page only has the source.
 - **Not in `links`**: a name that is in two folders whose paths are equally long, and two names in one
   folder that differ only in NFC and NFD, because Obsidian has no stable answer; two names in one
@@ -192,6 +193,8 @@ that:
 | `commonmark` | 522 | 130 |
 | `gfm` | 31 | 10 |
 | `handwritten` | 523 | 133 |
+| `interactions` | 296 | 73 |
+| `links` | 284 | 72 |
 
 Since then, 35 cases were added to `handwritten` without a split.
 

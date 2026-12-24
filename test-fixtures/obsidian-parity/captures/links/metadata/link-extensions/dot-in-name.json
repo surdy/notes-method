@@ -1,0 +1,27 @@
+{
+ "cache": {
+  "links": [
+   {
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 0, "col": 15, "offset": 15}
+    },
+    "link": "Release 1.2",
+    "original": "[[Release 1.2]]",
+    "displayText": "Release 1.2"
+   }
+  ],
+  "sections": [
+   {
+    "type": "paragraph",
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 0, "col": 15, "offset": 15}
+    }
+   }
+  ],
+  "v": 2
+ },
+ "resolvedLinks": {"shared/Release 1.2.md": 1},
+ "unresolvedLinks": {}
+}

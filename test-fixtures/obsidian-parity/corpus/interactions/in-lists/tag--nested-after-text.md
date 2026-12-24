@@ -1,0 +1,3 @@
+- the lens
+- polish #tower/top on Friday
+- the stairs

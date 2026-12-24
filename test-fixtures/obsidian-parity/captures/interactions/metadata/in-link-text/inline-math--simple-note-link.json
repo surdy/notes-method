@@ -1,0 +1,27 @@
+{
+ "cache": {
+  "links": [
+   {
+    "position": {
+     "start": {"line": 0, "col": 5, "offset": 5},
+     "end": {"line": 0, "col": 40, "offset": 40}
+    },
+    "link": "../shared/Harbour.md",
+    "original": "[by $h = 2r$](../shared/Harbour.md)",
+    "displayText": "by h = 2r"
+   }
+  ],
+  "sections": [
+   {
+    "type": "paragraph",
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 0, "col": 40, "offset": 40}
+    }
+   }
+  ],
+  "v": 2
+ },
+ "resolvedLinks": {"shared/Harbour.md": 1},
+ "unresolvedLinks": {}
+}

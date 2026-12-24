@@ -1,0 +1,27 @@
+{
+ "cache": {
+  "links": [
+   {
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 0, "col": 14, "offset": 14}
+    },
+    "link": "prices.csv",
+    "original": "[[prices.csv]]",
+    "displayText": "prices.csv"
+   }
+  ],
+  "sections": [
+   {
+    "type": "paragraph",
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 0, "col": 14, "offset": 14}
+    }
+   }
+  ],
+  "v": 2
+ },
+ "resolvedLinks": {"shared/prices.csv": 1},
+ "unresolvedLinks": {}
+}

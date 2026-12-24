@@ -1,0 +1,3 @@
+### The %%secret%% room
+
+Text

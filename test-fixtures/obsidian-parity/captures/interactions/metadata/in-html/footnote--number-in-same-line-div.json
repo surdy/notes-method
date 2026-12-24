@@ -1,0 +1,32 @@
+{
+ "cache": {
+  "footnotes": [
+   {
+    "position": {
+     "start": {"line": 2, "col": 0, "offset": 30},
+     "end": {"line": 2, "col": 15, "offset": 45}
+    },
+    "id": "1"
+   }
+  ],
+  "sections": [
+   {
+    "type": "html",
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 0, "col": 28, "offset": 28}
+    }
+   },
+   {
+    "type": "footnoteDefinition",
+    "position": {
+     "start": {"line": 2, "col": 0, "offset": 30},
+     "end": {"line": 2, "col": 15, "offset": 45}
+    }
+   }
+  ],
+  "v": 2
+ },
+ "resolvedLinks": {},
+ "unresolvedLinks": {}
+}

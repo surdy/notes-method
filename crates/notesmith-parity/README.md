@@ -189,24 +189,24 @@ tools/obsidian-parity/refresh.sh [VAULT...]
 ```
 
 It needs what [`tools/obsidian-capture`](../../tools/obsidian-capture/README.md) needs, and
-takes about 40 minutes for all, half of it for `handwritten`, and one for `gfm`. On a busy machine
-it takes twice as long. Never edit a capture by hand: `capture.json` has the
+takes about 70 minutes for all, 20 each for `handwritten` and `links`, and one for `gfm`. On a busy
+machine it takes twice as long. Never edit a capture by hand: `capture.json` has the
 hash of every file, and the check compares them. If a document cannot be
 captured, nothing is replaced.
 
 ## Baseline
 
-Today's renderer and extraction, candidate `current`, against Obsidian 1.16.2 on 1202 notes, the
+Today's renderer and extraction, candidate `current`, against Obsidian 1.16.2 on 1852 notes, the
 corpus without its shared notes and the older fixtures:
 
 | | matches Obsidian |
 |---|---|
-| HTML, strict line breaks off | 0 of 1192 |
-| HTML, strict line breaks on | 0 of 1192 |
-| Metadata, single fields that Obsidian fills | 135 of 2248 |
-| Metadata, whole notes | 0 of 1198 |
+| HTML, strict line breaks off | 0 of 1772 |
+| HTML, strict line breaks on | 0 of 1772 |
+| Metadata, single fields that Obsidian fills | 242 of 3751 |
+| Metadata, whole notes | 0 of 1778 |
 
-In 83 more cases only Notesmith has something, most often tags. The committed list of known
-failures is the exact record. It has 4580 cases: 2384 pages, 2113 fields and those 83. Most pages
+In 222 more cases only Notesmith has something, most often unresolved links. The committed list of
+known failures is the exact record. It has 7275 cases: 3544 pages, 3509 fields and those 222. Most pages
 already differ in their first element, because Obsidian gives it a `dir` and Notesmith does not.
 `report` has the scores of each set and each feature.

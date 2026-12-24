@@ -1,0 +1,27 @@
+{
+ "cache": {
+  "embeds": [
+   {
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 0, "col": 15, "offset": 15}
+    },
+    "link": "$5 ticket$",
+    "original": "![[$5 ticket$]]",
+    "displayText": "$5 ticket$"
+   }
+  ],
+  "sections": [
+   {
+    "type": "paragraph",
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 0, "col": 15, "offset": 15}
+    }
+   }
+  ],
+  "v": 2
+ },
+ "resolvedLinks": {"shared/$5 ticket$.md": 1},
+ "unresolvedLinks": {}
+}
