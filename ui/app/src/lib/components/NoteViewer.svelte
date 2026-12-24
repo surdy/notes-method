@@ -8,6 +8,7 @@
 	import type { UnresolvedWikilink } from '$lib/editor/ofm-decorations';
 	import { resolveWikilink, splitWikilinkTarget } from '$lib/editor/wikilink-resolver';
 	import { stripFirstH1IfMatchesTitle } from '$lib/duplicate-h1';
+	import { localLink, NOTE_CLASS, noteHtml } from '$lib/safe-html';
 	import { settingsStore } from '$lib/settings.svelte';
 	import { tabStore } from '$lib/tab-store.svelte';
 	import { toastStore } from '$lib/toast-store.svelte';
@@ -28,10 +29,13 @@
 	let { path }: Props = $props();
 
 	let title = $derived(displayTitleFor({ path: path ?? '', frontmatter }));
+	// Filtered last, so that nothing changes the text afterwards.
 	let renderedHtml = $derived(
-		(settingsStore.draftConfig?.editor.hide_duplicate_h1 ?? true)
-			? stripFirstH1IfMatchesTitle(html, title)
-			: html
+		noteHtml(
+			(settingsStore.draftConfig?.editor.hide_duplicate_h1 ?? true)
+				? stripFirstH1IfMatchesTitle(html, title)
+				: html
+		)
 	);
 
 	$effect(() => {
@@ -105,7 +109,10 @@
 
 		// Handle wikilink clicks
 		const link = target.closest('a.wikilink') as HTMLAnchorElement | null;
-		if (!link) return;
+		if (!link) {
+			handlePlainLink(event, target.closest('a'));
+			return;
+		}
 
 		event.preventDefault();
 		const noteTarget = link.dataset.target;
@@ -122,6 +129,29 @@
 			x: event.clientX,
 			y: event.clientY
 		};
+	}
+
+	// A link inside the vault must not load another page into the window.
+	function handlePlainLink(event: MouseEvent, link: HTMLAnchorElement | SVGAElement | null) {
+		const href = localLink(link?.getAttribute('href') ?? '');
+		if (!href) return;
+
+		event.preventDefault();
+		let target: string;
+		try {
+			target = decodeURIComponent(href);
+		} catch {
+			target = href;
+		}
+		if (target.startsWith('#')) {
+			const id = CSS.escape(target.slice(1));
+			if (id) contentElement?.querySelector(`#${id}`)?.scrollIntoView();
+			return;
+		}
+		const name = target.replace(/^\.?\//, '').replace(/\.md(?=#|$)/i, '');
+		const { path: found } = resolveWikilink(name, vaultStore.notes);
+		if (found) tabStore.selectNote(found);
+		else toastStore.add(`“${target}” is not a note of this vault.`, 'warning');
 	}
 
 	// Create a note for a clicked dead wikilink, then open it.
@@ -180,7 +210,7 @@
 		<!-- svelte-ignore a11y_no_static_element_interactions -->
 		<div class="content" bind:this={contentElement} onclick={handleClick}>
 			<TitleHeader path={path ?? ''} frontmatter={frontmatter} variant="viewer" />
-			{@html renderedHtml}
+			<div class={NOTE_CLASS}>{@html renderedHtml}</div>
 		</div>
 	{/if}
 </div>
@@ -204,6 +234,8 @@
 	.note-viewer {
 		flex: 1;
 		overflow-y: auto;
+		/* Styles of a note cannot lay anything over the rest of the app. */
+		contain: layout paint;
 		padding: 40px 32px 72px;
 		background: var(--editor-bg);
 		color: var(--editor-text);

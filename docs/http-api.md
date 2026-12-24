@@ -14,11 +14,13 @@ Every request, whatever its path and method, is checked before it is handled ([A
 
 Without `Sec-Fetch-Site`, `GET` requests below `/app/` are answered for every `Origin`. They are the static files of the app.
 
+Every answer has `X-Content-Type-Options: nosniff` and a `Content-Security-Policy`: opened as a page in a browser, only the app runs script.
+
 ```json
 { "error": "host_not_allowed", "message": "This daemon does not know the host name 'server:27183'. …" }
 ```
 
-curl, the CLI and other programs send neither `Origin` nor `Sec-Fetch-Site`. Allowed origins other than the daemon's own get CORS headers. See [Who may use the daemon](vault-configuration.md#who-may-use-the-daemon) for the settings.
+curl, the CLI and other programs send neither `Origin` nor `Sec-Fetch-Site`. MCP clients that do send an `Origin`, such as MCP Inspector or VS Code, must be listed in `daemon.allowed_origins`. Allowed origins other than the daemon's own get CORS headers. See [Who may use the daemon](vault-configuration.md#who-may-use-the-daemon) for the settings.
 
 Adding a vault, `POST /api/app/vaults`, is only possible from the computer on which the daemon runs, because it makes a folder readable. The request must come from a loopback address, name one in `Host` (or `localhost`), and carry no header of a proxy: `Forwarded`, `Via`, `X-Forwarded-*`, `X-Real-IP`, `Tailscale-*`. Otherwise the answer is `403` with `"error": "only_from_this_computer"`. See [Who may add a vault](vault-configuration.md#who-may-add-a-vault).
 
@@ -392,6 +394,8 @@ curl "http://127.0.0.1:27183/api/v/work/html/Customers/Acme%20Corp/Acme%20Corp.m
 ```
 
 **Response:** `200 OK` — HTML markup as `text/html`
+
+HTML in the note is passed through as it is, script included. A client that puts the answer into a page of its own must filter it first, as the app does.
 
 **Errors:**
 - `404` — vault or note not found

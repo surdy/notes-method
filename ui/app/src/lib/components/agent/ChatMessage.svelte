@@ -1,6 +1,7 @@
 <script lang="ts">
 	import type { MessageItem } from '$lib/agent/conversation';
 	import { renderMarkdown } from '$lib/agent/markdown';
+	import { chatHtml } from '$lib/safe-html';
 	import MessageSources from './MessageSources.svelte';
 	import { activeEditorStore } from '$lib/editor/active-editor.svelte';
 	import type { ApplyMode } from '$lib/editor/apply-output';
@@ -11,7 +12,7 @@
 	let { item }: { item: MessageItem } = $props();
 
 	let isAgent = $derived(item.role !== 'user');
-	let html = $derived(isAgent && item.text ? renderMarkdown(item.text) : '');
+	let html = $derived(isAgent && item.text ? chatHtml(renderMarkdown(item.text)) : '');
 	// Only finished assistant turns with text can be applied to the note.
 	let canApply = $derived(isAgent && !item.streaming && item.text.trim().length > 0);
 

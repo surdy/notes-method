@@ -107,6 +107,22 @@ fn append_query(base: String, vault: Option<&str>, api_base: Option<&str>) -> St
     format!("{base}?{query}")
 }
 
+/// The origin of the daemon that the embedded app was opened for, from `?apiBase=`.
+pub fn api_base_origin(query: Option<&str>) -> Option<String> {
+    let url = tauri::Url::parse(&format!("{APP_PROTOCOL}://localhost/?{}", query?)).ok()?;
+    let (_, api_base) = url.query_pairs().find(|(key, _)| key == "apiBase")?;
+    let api_base = tauri::Url::parse(api_base.trim()).ok()?;
+    matches!(api_base.scheme(), "http" | "https").then(|| api_base.origin().ascii_serialization())
+}
+
+/// Let the content security policy of the embedded app reach `daemon` too.
+pub fn policy_with_daemon(policy: &str, daemon: Option<&str>) -> String {
+    match daemon {
+        Some(origin) => policy.replacen("connect-src ", &format!("connect-src {origin} "), 1),
+        None => policy.to_string(),
+    }
+}
+
 /// Minimal URL-query-component encoder (percent-encodes characters outside
 /// the unreserved set). Avoids a dependency on `urlencoding` for a few call sites.
 pub fn encode_query_value(value: &str) -> String {
@@ -144,6 +160,28 @@ mod tests {
             ),
             "http://127.0.0.1:27183/app/?vault=work"
         );
+    }
+
+    #[test]
+    fn the_policy_of_the_embedded_app_names_its_daemon_only() {
+        let origin = |query| api_base_origin(Some(query));
+        let url = app_window_url(
+            "https://notes.example:8443/base",
+            Some("work"),
+            FrontendMode::Embedded,
+        );
+        let (_, query) = url.split_once('?').unwrap();
+        assert_eq!(origin(query).as_deref(), Some("https://notes.example:8443"));
+        assert_eq!(origin("vault=x"), None);
+        assert_eq!(origin("apiBase=javascript:x"), None);
+        assert_eq!(origin("apiBase=*%3B%20script-src%20*"), None);
+
+        let policy = "default-src 'self'; connect-src 'self' ipc:; object-src 'none'";
+        assert_eq!(
+            policy_with_daemon(policy, Some("https://notes.example:8443")),
+            "default-src 'self'; connect-src https://notes.example:8443 'self' ipc:; object-src 'none'"
+        );
+        assert_eq!(policy_with_daemon(policy, None), policy);
     }
 
     #[test]

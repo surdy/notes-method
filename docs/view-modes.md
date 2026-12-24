@@ -118,6 +118,21 @@ Reading View shows fully rendered HTML generated server-side by the Notesmith da
 - No direct text editing
 - Support for Obsidian Flavored Markdown constructs such as wikilinks, callouts, tags, and inline fields
 
+### HTML in notes
+
+A note can come from anywhere: a web clip, a shared vault, another server. So Reading View filters the HTML in it before showing it, and **Copy as HTML** does the same.
+
+| In a note | Result |
+|-----------|--------|
+| Text and layout such as `<details>`, `<br>`, `<kbd>`, `<table>`, `style="…"`, SVG and MathML | shown |
+| Pictures, sound and video | shown |
+| `<style>` | applies to this note only. Rules other than plain ones, `@media` and `@supports` are dropped |
+| `<iframe>` with an `https://` address of another site | shown, but it cannot leave its frame. Other frames are dropped |
+| Links to other sites | open in the browser, or in another tab of it |
+| Links to a path, such as `[text](Other%20note.md)` | open that note |
+| Scripts, event handlers such as `onclick`, and links that run script | dropped |
+| Forms, buttons and other controls, `<object>`, `<embed>`, `<base>`, `<meta>` | dropped; their text stays |
+
 ### Interactive task checkboxes
 
 Task checkboxes remain interactive in Reading View. Clicking a checkbox sends an update request to the daemon, then re-renders the note.
