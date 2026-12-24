@@ -132,7 +132,7 @@ tags count. So the budgets are on what takes memory:
 
 | | |
 |---|---|
-| Lines | 4 Mi (4,194,304), 12 bytes each while parsing |
+| Lines | 4 Mi (4,194,304), 12 bytes each while parsing, and 16 more for each item of an open list |
 | Nodes | 4 Mi, 24 bytes each: kind, start, end, parent, first child, next sibling. What only few kinds have, such as the parts of a link, is in a vector of its own, which counts too |
 | Entries in the look-ahead tables | 4 Mi for one paragraph, for backticks 8 bytes each. An entry is a **run of a marker**, not a byte. The memory is used again from paragraph to paragraph |
 | Bytes | only what the offsets allow, `u32`, so 4 GiB |
@@ -146,10 +146,10 @@ is.
 test counts both places. Lines and runs of markers are counted before they are listed. Nodes are in
 parts of 4,096, of which only the first grows.
 
-Measured up to step 3: at most 18 bytes are kept and 24 allocated at once for each byte of the note,
-the first with code of one letter after code, the second with paragraphs of one letter. Ordinary
-paragraphs and a line of 20 MiB keep nearly nothing. A plain note of 4 million lines has three nodes,
-so it is the budget of lines that ends it. The tests allow 19 and 26, and 180 MiB for whatever note.
+Measured with lists: at most 24 bytes are kept and 26.4 allocated at once for each byte of the note, the first
+with 100 lists in each line, the second with items that have nothing but their marker. Ordinary paragraphs and a
+line of 20 MiB keep nearly nothing. A plain note of 4 million lines has three nodes, so it is the budget of
+lines that ends it. The tests allow 24.5 and 26.5, and 210 MiB for whatever note, which 4 Mi of such items need.
 The proof of concept has a table entry for each byte, about 160 bytes for each byte of the longest
 paragraph.
 

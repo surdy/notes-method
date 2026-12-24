@@ -13,10 +13,10 @@ const SIZE: usize = 1 << 18;
 /// Bytes for each byte of the note: one node of 24 for each, as in `>>>>`, or two for each two, as in
 /// `- - - -`.
 const KEPT: f64 = 24.5;
-/// The same. A piece of a line with 12 more.
-const PEAK: f64 = 26.0;
-/// Whatever the note is, by the budgets of lines, of nodes and of markers.
-const MOST: usize = 180 << 20;
+/// The same. A line takes 12 more, and an item 16, in a list that grows by a copy.
+const PEAK: f64 = 26.5;
+/// Whatever the note is, by the budgets of lines, of nodes and of markers. Each line can be an item.
+const MOST: usize = 210 << 20;
 
 /// Counts what is in use, and the most that was. The parser itself has no `unsafe` code, but there
 /// is no other way to count.
@@ -131,6 +131,7 @@ fn memory_is_bounded() {
         ("a\n".repeat(4_300_000), Refusal::TooManyLines),
         ("\\*".repeat(4_300_000), Refusal::TooManyNodes),
         ("`\\a``\\".repeat(2_200_000), Refusal::TooManyMarkers),
+        ("-\n".repeat(1 << 22), Refusal::TooManyNodes),
     ] {
         let (result, kept, peak) = measure(&text);
         println!("{refusal:?} takes {} MiB", peak >> 20);
@@ -186,6 +187,9 @@ fn without_memory() {
     ] {
         patterns.push((name, format!("[[a{}]]", mark.repeat(1 << 17))));
     }
+    // The lists of files grow with each that is new.
+    let different = (0..1 << 12).map(|it| format!("[[{it:x}]]")).collect();
+    patterns.push(("wikilinks to many files", different));
     for (name, text) in &patterns {
         try_all(name, || parse(text));
         let note = parse(text).unwrap();
