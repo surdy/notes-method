@@ -1,8 +1,18 @@
-use rusqlite::Connection;
+use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior};
 
 const SCHEMA_VERSION: i64 = 5;
 
+/// Create the tables and views, or replace those of another schema version.
+///
+/// All of it happens in one transaction that holds the write lock from the start, so two
+/// processes do it one after the other and neither sees half of it.
 pub fn create_schema(conn: &Connection) -> rusqlite::Result<()> {
+    let transaction = Transaction::new_unchecked(conn, TransactionBehavior::Immediate)?;
+    create_schema_in(&transaction)?;
+    transaction.commit()
+}
+
+fn create_schema_in(conn: &Connection) -> rusqlite::Result<()> {
     // Check schema version — if mismatch, drop all tables and recreate
     conn.execute_batch("CREATE TABLE IF NOT EXISTS _meta (key TEXT PRIMARY KEY, value TEXT)")?;
     let current_version: Option<i64> = conn
@@ -11,7 +21,8 @@ pub fn create_schema(conn: &Connection) -> rusqlite::Result<()> {
             [],
             |row| row.get(0),
         )
-        .ok();
+        .optional()?
+        .flatten();
 
     if current_version != Some(SCHEMA_VERSION) {
         // Fresh start: drop old tables/views and recreate
@@ -239,4 +250,46 @@ pub fn create_schema(conn: &Connection) -> rusqlite::Result<()> {
     )?;
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use rusqlite::Connection;
+
+    use super::{SCHEMA_VERSION, create_schema};
+
+    fn version(conn: &Connection) -> String {
+        conn.query_row(
+            "SELECT value FROM _meta WHERE key = 'schema_version'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn a_migration_that_fails_changes_nothing() {
+        let conn = Connection::open_in_memory().unwrap();
+        // The name of the last view is taken, so everything before it succeeds.
+        conn.execute_batch(
+            "CREATE TABLE _meta (key TEXT PRIMARY KEY, value TEXT);
+             INSERT INTO _meta VALUES ('schema_version', '4');
+             CREATE TABLE notes (old TEXT);
+             INSERT INTO notes VALUES ('kept');
+             CREATE TABLE v_periodic (a);",
+        )
+        .unwrap();
+
+        assert!(create_schema(&conn).is_err());
+        assert_eq!(version(&conn), "4");
+        let old: String = conn
+            .query_row("SELECT old FROM notes", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(old, "kept");
+
+        conn.execute_batch("DROP TABLE v_periodic").unwrap();
+        create_schema(&conn).unwrap();
+        assert_eq!(version(&conn), SCHEMA_VERSION.to_string());
+        conn.prepare("SELECT path FROM v_notes").unwrap();
+    }
 }

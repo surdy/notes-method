@@ -1,8 +1,9 @@
-use rusqlite::Connection;
+use rusqlite::{Connection, Transaction, TransactionBehavior};
 use std::path::Path;
 
 /// Load user-defined SQL views from .notesmith/views.sql.
-/// Each statement is executed independently — a bad statement is logged and skipped.
+/// A bad statement is logged and skipped. The others take effect together, so that two
+/// processes loading the same views do not get in each other's way.
 pub fn load_user_views(conn: &Connection, vault_root: &Path) -> Vec<String> {
     let path = vault_root.join(".notesmith").join("views.sql");
     if !path.exists() {
@@ -17,6 +18,13 @@ pub fn load_user_views(conn: &Connection, vault_root: &Path) -> Vec<String> {
         }
     };
 
+    let transaction = match Transaction::new_unchecked(conn, TransactionBehavior::Immediate) {
+        Ok(transaction) => transaction,
+        Err(error) => {
+            tracing::warn!(path = %path.display(), "Failed to load user views: {error}");
+            return Vec::new();
+        }
+    };
     let mut loaded_views = Vec::new();
 
     for stmt in content.split(';') {
@@ -37,7 +45,7 @@ pub fn load_user_views(conn: &Connection, vault_root: &Path) -> Vec<String> {
         let view_name = extract_view_name(stmt);
         let sql = normalize_create_view_statement(stmt, view_name.as_deref());
 
-        match conn.execute_batch(&sql) {
+        match transaction.execute_batch(&sql) {
             Ok(()) => {
                 if let Some(name) = &view_name {
                     loaded_views.push(name.clone());
@@ -53,6 +61,10 @@ pub fn load_user_views(conn: &Connection, vault_root: &Path) -> Vec<String> {
         }
     }
 
+    if let Err(error) = transaction.commit() {
+        tracing::warn!(path = %path.display(), "Failed to load user views: {error}");
+        return Vec::new();
+    }
     loaded_views
 }
 
