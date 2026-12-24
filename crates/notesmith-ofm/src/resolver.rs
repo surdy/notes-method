@@ -122,7 +122,7 @@ impl Files {
         let slash = if link.contains('/') { "" } else { "/" };
         let end = || link.bytes().rev().chain(slash.bytes());
         // A key that has nothing before the end is none of them. As a whole path it would have been
-        // found, and only for `//a` is it `/a`.
+        // found, but for `.//a` in a note at the top of the vault: that is `/a`, and does not mean `a`.
         let after = place(&self.by_end, |file| {
             let key = self.keys.get(file);
             steps.add(key.len().min(link.len()) + 1);
@@ -215,6 +215,10 @@ fn near_place(files: &[u32], mut is_before: impl FnMut(u32) -> bool) -> u32 {
 
 /// Puts the nodes in the order of [`Files::tree`]. Each call halves them, so few are open
 /// at once.
+///
+/// The halves are made by the first of the two places. Then each node changes its places, so that the
+/// halves of the halves are made by the other one, and so on in turn. The node before the halves has the
+/// smallest number of all below it, which is the best file.
 fn divide(nodes: &mut [Node]) {
     let files = nodes.iter().enumerate();
     let Some((best, _)) = files.min_by_key(|(_, node)| node.file) else {
@@ -250,7 +254,8 @@ fn best(
         return found;
     };
     steps.add(1);
-    // All below are worse than the first.
+    // All below are worse than the first, see `divide`. So there is nothing to look for below it if it is
+    // worse than `found`, nor if it is in both ranges.
     if first.file >= found {
         return found;
     }
@@ -399,6 +404,17 @@ mod tests {
         ] {
             check("a/b.md", link, expected);
         }
+    }
+
+    /// Not captured: no vault has such paths, but a caller can give them.
+    #[test]
+    fn a_path_can_start_with_a_slash() {
+        let files = Files::new(["/x.md", "y"]);
+        assert_eq!(files.file("a/b.md", "x").as_deref(), Some("/x.md"));
+        assert_eq!(files.file("b.md", ".//x").as_deref(), Some("/x.md"));
+        // This one means `/y`.
+        assert_eq!(files.file("b.md", ".//y"), None);
+        assert_eq!(files.file("b.md", "//y"), None);
     }
 
     #[test]
