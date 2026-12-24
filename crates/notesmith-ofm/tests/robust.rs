@@ -393,11 +393,13 @@ fn a_very_long_line_is_no_reason_to_refuse() {
     assert!(steps <= 10 * source.len() as u64);
 }
 
-/// A thread of a test has 2 MiB of stack. This one has a small part of that.
+/// A thread of a test has 2 MiB of stack. This one has a small part of that. The texts are made outside of it,
+/// because that takes more, if it is not optimized.
 #[test]
 fn nothing_recurses() {
+    let texts = common::all(1 << 18);
     let run = || {
-        for (_, text) in common::all(1 << 18) {
+        for (_, text) in texts {
             let note = parse(&text).unwrap();
             assert!(note.walk().count() > 0);
         }
