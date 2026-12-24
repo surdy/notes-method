@@ -39,6 +39,12 @@ const NOTE: Config = {
 	RETURN_DOM: true
 };
 
+const HTML = 'http://www.w3.org/1999/xhtml';
+const SVG = 'http://www.w3.org/2000/svg';
+
+/** Elements of an SVG that use another part of the same picture. */
+const SVG_REFERENCES = ['linearGradient', 'radialGradient', 'pattern', 'filter', 'textPath', 'mpath'];
+
 const CHAT: Config = {
 	ALLOWED_TAGS: [
 		...['p', 'br', 'strong', 'em', 'code', 'pre', 'ul', 'ol', 'li', 'a'],
@@ -116,23 +122,36 @@ function cleanNote(html: string, keep: { styles: boolean; frames: boolean }): HT
 		// An id becomes a property of `window`, where the app looks for the desktop shell.
 		if (named.id.startsWith('__')) named.removeAttribute('id');
 	}
-	for (const link of body.querySelectorAll('a')) prepareLink(link);
+	for (const element of body.querySelectorAll('*')) prepareAddress(element);
 	for (const frame of body.querySelectorAll('iframe')) {
 		if (!keep.frames || !prepareFrame(frame)) frame.remove();
 	}
 	return body;
 }
 
+/**
+ * Only `a` of HTML is a link. In SVG and MathML other elements can be one too, any element of
+ * MathML even, so an address stays only where it is known what it does.
+ */
+function prepareAddress(element: Element) {
+	const isLink = element.namespaceURI === HTML && element.localName === 'a';
+	for (const attribute of [...element.attributes]) {
+		if (!/(?:^|:)href$/i.test(attribute.name)) continue;
+		const keep =
+			(isLink && attribute.name === 'href') ||
+			(element.namespaceURI === SVG &&
+				(element.localName === 'image' ||
+					(SVG_REFERENCES.includes(element.localName) && attribute.value.startsWith('#'))));
+		if (!keep) element.removeAttributeNode(attribute);
+	}
+	element.removeAttribute('target');
+	if (isLink) prepareLink(element);
+}
+
 function prepareLink(link: Element) {
-	link.removeAttribute('xlink:href');
-	link.removeAttribute('target');
 	link.removeAttribute('download');
 	const href = link.getAttribute('href');
 	if (href === null) return;
-	if (link.namespaceURI !== 'http://www.w3.org/1999/xhtml') {
-		link.removeAttribute('href');
-		return;
-	}
 	if (localLink(href) !== null) return;
 	// `//host` means the scheme of the page, which in the desktop app is its own.
 	const address = new URL(href, 'https://note.invalid/');

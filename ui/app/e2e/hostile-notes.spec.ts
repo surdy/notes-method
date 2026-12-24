@@ -26,6 +26,15 @@ const HOSTILE = [
 	`<a class="try" href="/app/settings" data-sveltekit-reload>settings</a>`,
 	`<a class="try" href="?apiBase=https://other.example" target="_top">server</a>`,
 	`<a class="try" href="missing.md">missing</a>`,
+	...['<mrow H><mi>math</mi></mrow>', '<maction H><mi>math</mi></maction>']
+		.concat('<mi H>math</mi>', '<mtext H>math</mtext>')
+		.map((part) => part.replace('H', 'href="https://other.example/math"'))
+		.map((part) => `<math class="tap" style="font-size: 30px">${part}</math>`),
+	`<math class="tap" href="https://other.example/math" style="font-size: 30px"><mi>math</mi></math>`,
+	`<svg class="tap" width="99" height="20"><a href="https://other.example/a"><rect width="99" height="20"/></a></svg>`,
+	`<svg class="tap" width="99" height="20"><a xlink:href="https://other.example/x"><rect width="99" height="20"/></a></svg>`,
+	`<svg class="tap" width="99" height="20"><a><rect width="99" height="20"/><set attributeName="href" to="https://other.example/set"/><animate attributeName="href" values="https://other.example/an" dur="1s" repeatCount="indefinite"/></a></svg>`,
+	`<img class="tap" src="data:image/gif;base64,R0lGODlhAQABAAAAACw=" width="99" height="20" usemap="#m"><map name="m"><area shape="default" href="https://other.example/area"></map>`,
 	// Its comment takes in everything that follows.
 	`<math><mtext><table><mglyph><style><!--</style><img title="--&gt;&lt;img src=x onerror=${CALL}&gt;">`
 ];
@@ -85,6 +94,15 @@ test('a rendered note runs no script and stays inside its view', async ({ page }
 	const links = note.locator('a.try');
 	await expect(links).toHaveCount(6);
 	for (const link of await links.all()) await link.click();
+	const taps = note.locator('.tap');
+	await expect(taps).toHaveCount(9);
+	for (const tap of await taps.all()) {
+		const box = (await tap.boundingBox())!;
+		expect(box.width * box.height).toBeGreaterThan(0);
+		await tap.click({ force: true });
+		await page.waitForTimeout(100);
+		expect(page.url()).toBe(address);
+	}
 	await page.waitForTimeout(500);
 
 	expect(await ran(page)).toBeUndefined();

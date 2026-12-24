@@ -19,6 +19,17 @@ const HOSTILE = [
 	'<svg><foreignObject><iframe srcdoc="<script>run()</script>"></iframe></foreignObject></svg>',
 	'<svg><style><img src=x onerror=run()></style></svg>',
 	'<math><mtext><table><mglyph><style><!--</style><img title="--&gt;&lt;img src=x onerror=run()&gt;">',
+	...['mrow', 'mtext', 'mi', 'mo', 'mn', 'ms', 'msqrt', 'mstyle', 'merror', 'semantics'].map(
+		(tag) => `<math><${tag} href="https://site.example/">x</${tag}></math>`
+	),
+	'<math href="https://site.example/" xlink:href="https://site.example/"><mi>x</mi></math>',
+	'<math><maction actiontype="toggle" href="https://site.example/"><mi>x</mi></maction></math>',
+	'<math><mtext><b href="/app/settings" xlink:href="/app/settings">x</b></mtext></math>',
+	'<math><a href="https://site.example/"><mi>x</mi></a></math>',
+	'<svg><a><text>x</text><animateTransform attributeName="href" to="https://site.example/"/></a></svg>',
+	'<svg><linearGradient href="https://site.example/x.svg#a"/><text><textPath xlink:href="/x.svg#a">x</textPath></text></svg>',
+	'<map name="m"><area href="https://site.example/" shape="default"></map><img usemap="#m" src="x">',
+	'<div href="https://site.example/" target="_top">x</div>',
 	'<a href="javascript:run()">x</a>',
 	'<a href=" java\nscript:run()">x</a>',
 	'<a href="JaVaScRiPt&colon;run()">x</a>',
@@ -54,10 +65,16 @@ const HOSTILE = [
 function expectHarmless(html: string) {
 	const { body } = new DOMParser().parseFromString(html, 'text/html');
 	const banned =
-		'script, object, embed, base, link, meta, form, button, template, dialog, use, animate, set, foreignObject, [srcdoc], [popover], [autofocus], input:not([type=checkbox])';
+		'script, object, embed, base, link, meta, form, button, template, dialog, use, area, animate, set, foreignObject, [attributeName*=href i], [srcdoc], [popover], [autofocus], input:not([type=checkbox])';
 	expect(body.querySelector(banned)?.outerHTML).toBeUndefined();
 	for (const element of body.querySelectorAll('*')) {
+		const isLink = element instanceof HTMLAnchorElement;
 		for (const { name, value } of element.attributes) {
+			// Everywhere else it could be a link that nothing checks.
+			if (/(?:^|:)href$/i.test(name) && !(isLink && name === 'href')) {
+				expect(value).toMatch(/^#/);
+				expect(element.namespaceURI).toBe('http://www.w3.org/2000/svg');
+			}
 			expect(name).not.toMatch(/^on|sveltekit|note-target|formaction/i);
 			if (/(?:^|:)(?:href|src|data|action|to)$/.test(name)) {
 				expect(value.replace(/\s/g, '')).not.toMatch(
@@ -104,6 +121,7 @@ describe('noteHtml', () => {
 			'<audio controls="" src="a.mp3"></audio>',
 			'<img src="data:image/png;base64,AAAA" width="20">',
 			'<svg viewBox="0 0 1 1"><path d="M0 0"></path></svg>',
+			'<svg><defs><linearGradient id="a"></linearGradient><linearGradient id="b" href="#a"></linearGradient></defs><text><textPath xlink:href="#p">x</textPath></text><image href="https://site.example/a.png"></image></svg>',
 			'<math><mi>x</mi><mo>=</mo><mn>1</mn></math>',
 			'<a href="mailto:me@site.example">m</a>',
 			'<a href="obsidian://open?vault=x">o</a>',
