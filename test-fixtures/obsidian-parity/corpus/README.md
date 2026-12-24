@@ -151,10 +151,14 @@ were left out on purpose when the set was made. So a gap in a series is no sign 
 **No case links to another case.** One of the two could be held back, and a link here to a note that
 is missing would tell of it. Cases link to `shared`, to `<feature>/<feature>.md`, to themselves, or
 to notes that exist nowhere. `split` refuses links to the cases of this split and of all before, also
-in link definitions, `obsidian:` addresses, made notes, canvases and bases. `shared` is the same on both sides,
-so a held-back case finds there what it would find here. No file in `shared` is only for held-back
-cases, see the rule below. The rule does not look at single headings and block ids, so there are some
-that no case at all asks for.
+in link definitions, `obsidian:` addresses, made notes, canvases and bases. `shared` is the same
+on both sides, so a held-back case finds there what it would find here. No file in `shared` is only
+for held-back cases, see the rule below. The rule does not look at single headings and block ids, so
+there are some that no case at all asks for.
+
+`split` does not catch a base that selects by folder. In a held-back capture it would list the hidden
+cases of that folder, and which ones are missing here would show in the one that is visible. A `query`
+block would do the same if Obsidian ran it in a capture. Let them select from `shared` only.
 
 **NFC and NFD.** Names in decomposed letters are in `links/.made-notes.json` instead of being files,
 because git on macOS cannot carry them, and so is one with a no-break space. The capture tool makes
