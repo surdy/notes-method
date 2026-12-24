@@ -294,6 +294,8 @@ fn headings_in_what_is_not_read_yet() {
     assert_eq!(short("%%\na\n\n# b\n\n---\nc\n=\n"), "%%/a # b ---/c/=");
     assert_eq!(short("%%\n\n\ta%%\n# b\n"), "%% [a%%] (1 b)");
     assert_eq!(short("%% a\n# b"), "%% a (1 b)");
+    // Nor is its first line one, as in in-comments/divider--stars-whole-block.
+    assert_eq!(short("%%\n---\na\n%%\n# b"), "%%/---/a/%% (1 b)");
     // Its end is the first line of a block, as in in-comments/task--numbered-with-blank-lines.
     assert_eq!(short("%%\n\na\n\n%%\n# b\n\n# c"), "%% a %% (1 b) (1 c)");
     assert_eq!(short("%%\n\n%%\n\n# c\n---"), "%% %% (1 c) ---");
