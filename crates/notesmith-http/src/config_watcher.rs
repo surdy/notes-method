@@ -173,6 +173,7 @@ async fn reconcile_vaults(
     let new_config = GlobalConfig::load_from(config_path)?;
     let current_vaults = {
         let state = state.read().await;
+        state.access.reload(&new_config.daemon);
         state
             .vaults
             .iter()
@@ -235,11 +236,13 @@ fn affects_config(event: &notify::Event, config_path: &Path) -> bool {
 mod tests {
     use std::{collections::BTreeMap, fs};
 
+    use axum::{body::Body, http::Request};
     use notesmith_config::{GlobalConfig, VaultRegistration};
     use tokio::{sync::RwLock, time::Duration};
+    use tower::ServiceExt;
 
     use super::*;
-    use crate::{EventType, StorageDirs, build_app_state, watch_vault};
+    use crate::{EventType, StorageDirs, access::GuardedRouter, build_app_state, watch_vault};
 
     #[test]
     fn plan_vault_changes_detects_additions_and_removals() {
@@ -370,5 +373,39 @@ mod tests {
         assert_eq!(received[0].vault, home_name);
         assert_eq!(received[1].event_type, EventType::VaultsChanged);
         assert_eq!(received[1].vault, work_name);
+    }
+
+    /// No vault changes here, so nothing but the lists shows that the file was read again.
+    #[tokio::test]
+    async fn changed_access_lists_apply_without_a_restart() {
+        let temp_dir = tempfile::tempdir().unwrap();
+        let config_path = temp_dir.path().join("config").join("config.toml");
+        let mut config = GlobalConfig::default();
+        config.save_to(&config_path).unwrap();
+        let mut app_state = build_app_state(&config, &StorageDirs::under(temp_dir.path())).unwrap();
+        app_state.global_config_path = config_path.clone();
+        let access = app_state.access.clone();
+        let state = Arc::new(RwLock::new(app_state));
+        let routes = crate::server::routes(state.clone(), temp_dir.path().join("app"));
+        let router = GuardedRouter::new(routes, access);
+        let ping = || async {
+            let request = Request::builder().uri("/ping").header("host", "server");
+            let request = request.body(Body::empty()).unwrap();
+            router.clone().oneshot(request).await.unwrap().status()
+        };
+        let _watcher = watch_global_config(state, Default::default())
+            .await
+            .unwrap();
+        assert_eq!(ping().await, 403);
+
+        config.daemon.allowed_hosts = vec!["server".to_string()];
+        config.save_to(&config_path).unwrap();
+        tokio::time::timeout(Duration::from_secs(20), async {
+            while ping().await != 200 {
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+        })
+        .await
+        .expect("the changed list was not applied");
     }
 }

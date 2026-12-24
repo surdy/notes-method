@@ -480,7 +480,6 @@ fn headings_in_comments() {
     assert_eq!(short(source), "Above %%/### Stairs/Text/%% (1 Below)");
     assert_eq!(short("%%\na\n\n# b\n\n---\nc\n=\n"), "%%/a # b ---/c/=");
     assert_eq!(short("%%\n\n\ta%%\n# b\n"), "%% [a%%] (1 b)");
-    assert_eq!(short("%% a\n# b"), "%% a (1 b)");
     // Nor is its first line one, as in in-comments/divider--stars-whole-block.
     assert_eq!(short("%%\n---\na\n%%\n# b"), "%%/---/a/%% (1 b)");
     // Its end is the first line of a block, as in in-comments/task--numbered-with-blank-lines.
@@ -496,6 +495,61 @@ fn headings_in_comments() {
 }
 
 #[test]
+fn comments_and_maths_with_text_after_the_mark() {
+    // Not in the corpus yet, but captured: a mark at the start of a line opens one, text after it or not.
+    let source = "%% TODO: check\nthe date\n%%\n\n# H\n\n- a";
+    assert_eq!(short(source), "%% TODO: check/the date/%% (1 H) -‹a›");
+    let source = "$$\\begin{aligned}\na &= b\n\\end{aligned}\n$$\n\n# H\n\n- a";
+    let expected = "$$\\begin{aligned}/a &= b/\\end{aligned}/$$ (1 H) -‹a›";
+    assert_eq!(short(source), expected);
+    // Text before it keeps it from that, so the last line opens one.
+    assert_eq!(short("So $$x\n= 1\n$$\n\n# H"), "So $$x/= 1/$$ # H");
+    // The same in quotes and lists, which end what is open.
+    let source = "> %% a\n> # b\n>\n> - c\n> %%\n>\n> # H\n\n# I";
+    assert_eq!(short(source), "«%% a/# b - c/%% (1 H)» (1 I)");
+    let source = "- $$x\n  > y\n  $$\n\n  # H\n- So $$x\n  $$\n\n  # y\n\n# I";
+    let expected = "--‹$$x/> y/$$ (1 H)›‹So $$x/$$ # y› (1 I)";
+    assert_eq!(short(source), expected);
+    // across-blocks/comment--from-one-list-to-the-next
+    let source = "- iron\n- %% brass\n\nText\n\n- tin %%\n- lead";
+    let expected = "-‹iron›‹%% brass› Text -‹tin %%›‹lead›";
+    assert_eq!(short(source), expected);
+    // math/boundary-across-paragraphs, comments/malformed-five-percent
+    assert_eq!(short("$$a\n\n# b$$\n# c"), "$$a # b$$ (1 c)");
+    assert_eq!(short("%%%%%\n# a\n%%\n# b"), "%%%%% (1 a) %%/# b");
+    // Not if its character is in the rest of the line, once is enough: comments/boundary-with-markdown,
+    // boundary-two-in-line, math/malformed-empty-inline, malformed-uneven, malformed-triple-dollars
+    for line in [
+        "%%a%% b",
+        "%%a%% b %%c%% d",
+        "$$x$$",
+        "$$ and $ $",
+        "$$x$ and $y$$",
+        "$$$x$$$",
+    ] {
+        assert_eq!(short(&format!("{line}\n# b")), format!("{line} (1 b)"));
+        let source = format!("a\n{line}\n# b");
+        assert_eq!(short(&source), format!("a/{line} (1 b)"));
+    }
+    // comments/boundary-indented-opening
+    assert_eq!(short("  %% a\n# b\n  %%\nc"), "  %% a/# b/  %%/c");
+    // Not in the corpus yet, but captured.
+    assert_eq!(short("%%a%% b %%c\n# d"), "%%a%% b %%c (1 d)");
+    assert_eq!(short("$$a $b\n# c"), "$$a $b (1 c)");
+    assert_eq!(short("$$x$$ and more\n# H"), "$$x$$ and more (1 H)");
+    assert_eq!(short("%% 5 % a\n# b\n%%"), "%% 5 % a (1 b) %%");
+    assert_eq!(short("%%%\n# a\n%%"), "%%% (1 a) %%");
+    assert_eq!(short("a %% b\n%%\n\n# H"), "a %% b/%% # H");
+    // Without an end, all is hidden.
+    let source = "%% note to self\n\n# H\n\n- a";
+    assert_eq!(short(source), "%% note to self # H - a");
+    assert_eq!(short("$$ 5\n\n# H\n\n- a"), "$$ 5 # H - a");
+    // The character of the other mark has no meaning. A guess.
+    assert_eq!(short("%% 5 $\n# b"), "%% 5 $/# b");
+    assert_eq!(short("$$ 5 %\n# b"), "$$ 5 %/# b");
+}
+
+#[test]
 fn blocks_in_maths() {
     // math/boundary-block-heading-inside, -quote-inside and -list-inside
     assert_eq!(short("$$\n# c\n$$\n"), "$$/# c/$$");
@@ -504,8 +558,6 @@ fn blocks_in_maths() {
     // Each ends with its own mark. A guess.
     assert_eq!(short("$$\n%%\n- a\n$$\n- b"), "$$/%%/- a/$$ -‹b›");
     assert_eq!(short("%%\n$$\n- a\n%%\n- b"), "%%/$$/- a/%% -‹b›");
-    // Not in a line with something else.
-    assert_eq!(short("$$ a\n- b"), "$$ a -‹b›");
     // Also in a paragraph, by math/boundary-text-around-block, and then it goes on over blank lines.
     let source = "a\n$$\nx\n\n$$\n\n# b\n\n- c\n";
     assert_eq!(short(source), "a/$$/x $$ (1 b) -‹c›");

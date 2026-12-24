@@ -33,6 +33,7 @@ fn write_global_config(
         daemon: notesmith_config::DaemonConfig {
             bind,
             auto_start: true,
+            ..Default::default()
         },
         default_vault: Some(vault_name.to_string()),
         vaults: BTreeMap::from([(

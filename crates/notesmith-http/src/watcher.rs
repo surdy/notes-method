@@ -945,6 +945,7 @@ mod tests {
             transcripts: Default::default(),
             permissions: Default::default(),
             vault_watchers: Default::default(),
+            access: Default::default(),
         }));
 
         run_canary_check_once(&state, "work", &vault_root, &watcher_state)

@@ -257,7 +257,7 @@ fn steps_are_counted() {
     for (source, expected) in [
         ("a b\n", 32),
         ("# a\n===\n***\n a\n--\n", 155),
-        ("%%\na\n%%\na\n$$\nb\n$$\n", 103),
+        ("%%\na\n%%\na\n$$\nb\n$$\n", 109),
         ("```a\nb\n```\n\tc\n\n", 104),
         ("a ` `b` ``\\*\n", 93),
         ("a   \nb\n", 47),

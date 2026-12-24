@@ -73,6 +73,7 @@ async fn watcher_indexes_new_markdown_files() {
         transcripts: Default::default(),
         permissions: Default::default(),
         vault_watchers: Default::default(),
+        access: Default::default(),
     }));
 
     let _watcher = watch_vault(state.clone(), "test-vault".to_string())

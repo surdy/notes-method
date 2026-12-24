@@ -111,7 +111,7 @@ function joined(inlines) {
 function theirs(note) {
   if (/\[\[[^\r\n]*\]\]/.test(note)) return
   // Nor maths, where what is in it is no block.
-  if (/(^|[\r\n\ufeff])[ \t]*\$\$[ \t]*([\r\n]|$)/.test(note)) return
+  if (/(^|[\r\n\ufeff])[ \t]*\$\$/.test(note)) return
   const text = note.startsWith(mark) ? note.slice(1) : note
   const blocks = theirBlocks(unified().use(remark, { commonmark: true }).parse(text), text)
   // After another mark, it counts one too few for the first line of what is in a container.

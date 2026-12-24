@@ -1,5 +1,6 @@
 //! notesmith-http: Axum daemon, REST endpoints, SSE, and static app serving
 
+pub mod access;
 pub mod config_io;
 pub mod config_watcher;
 pub mod embed_scheduler;
@@ -16,10 +17,10 @@ pub mod server;
 pub mod storage;
 pub mod transcribe_scheduler;
 pub mod watcher;
-pub mod write_guard;
 
 pub const API_SCHEMA_VERSION: u32 = 1;
 
+pub use access::{AccessPolicy, GuardedRouter};
 pub use events::{EventBuffer, EventSender, EventType, VaultEvent, create_event_channel};
 pub use hooks::{HookVaultContext, start_hook_listener};
 pub use scheduler::{
@@ -31,4 +32,3 @@ pub use server::{
 };
 pub use storage::StorageDirs;
 pub use watcher::{VaultWatcher, watch_all_vaults, watch_vault};
-pub use write_guard::WriteGuard;
