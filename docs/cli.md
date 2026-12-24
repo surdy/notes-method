@@ -1100,6 +1100,8 @@ notesmith periodic open monthly --offset -1
 | `<kind>` | `daily`, `weekly`, `monthly`, `quarterly`, or `yearly` | required |
 | `--offset <N>` | Period offset from the current period | `0` |
 
+If this fails with `404` for a missing note, or with `405`, the command and the daemon are of different ages: update the older one ([details](http-api.md#post-apivvaultperiodickindcurrent)).
+
 ---
 
 ## skill

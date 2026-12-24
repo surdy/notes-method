@@ -1498,6 +1498,11 @@ Get the current periodic note for `daily`, `weekly`, `monthly`, `quarterly`, or 
 
 The same, but creates the note if it is missing. No request body.
 
+Until December 2026 `GET` created the note, and there was no `POST`. When `notesmith periodic open` and the daemon are of different ages:
+
+- an older command with a newer daemon opens notes that exist, and fails with `404` and `periodic_note_not_found` for a missing one;
+- a newer command with an older daemon always fails with `405 Method Not Allowed`.
+
 **Query parameters:**
 - `offset` — optional integer offset from the current period (`-1`, `0`, `1`, ...)
 
@@ -2438,10 +2443,11 @@ The daemon serves plain HTTP and defers authentication under the LAN/VPN trust m
 ```nginx
 location /mcp/ {
     proxy_pass http://127.0.0.1:27183;
+    proxy_set_header Host $http_host;
     proxy_buffering off;
     proxy_set_header Connection '';
     proxy_http_version 1.1;
 }
 ```
 
-nginx sends the address in `proxy_pass` as `Host`, which the daemon accepts. Give the server block the host names it is for, and refuse others, because the daemon cannot see them. With `proxy_set_header Host $host;`, and with proxies that pass `Host` on, set `allowed_hosts = ["notes.example.com"]` in the daemon's `[daemon]` section. Without HTTPS see [Who may use the daemon](vault-configuration.md#who-may-use-the-daemon).
+Let the proxy pass `Host` on, for every location, and set `allowed_hosts = ["notes.example.com"]` in the daemon's `[daemon]` section. nginx does so only with the `proxy_set_header Host` line above. By default it sends the address in `proxy_pass` instead. The daemon accepts that, but then it cannot see foreign host names, and the proxy has to refuse them itself: without HTTPS, a website that points its own name at the proxy could otherwise read your notes. See [Who may use the daemon](vault-configuration.md#who-may-use-the-daemon).
