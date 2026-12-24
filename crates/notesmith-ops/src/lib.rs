@@ -6334,6 +6334,22 @@ mod tests {
     }
 
     #[test]
+    fn inbox_add_refuses_a_folder_where_no_notes_belong() {
+        let dir = TempDir::new().unwrap();
+        let root = dir.path().join("vault");
+        std::fs::create_dir(&root).unwrap();
+        for folder in ["../other", ".git", ".notesmith/scripts"] {
+            let mut config = vault_config();
+            config.capture.folder = folder.to_string();
+            let ops = build_test_ops_with_vault_config(&root, config);
+            let error = ops.inbox_add("text", None).unwrap_err().to_string();
+            assert!(error.contains("Invalid path"), "{folder}: {error}");
+        }
+        assert_eq!(std::fs::read_dir(&root).unwrap().count(), 0);
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+    }
+
+    #[test]
     fn inbox_add_keeps_earlier_notes_of_the_same_name() {
         let temp_dir = TempDir::new().unwrap();
         let ops = build_test_ops(temp_dir.path());

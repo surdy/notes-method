@@ -16,7 +16,7 @@ use serde_json::{Value, json};
 use crate::events::{self, EventType, VaultEvent};
 use crate::server::SharedAppState;
 
-use super::helpers::{create_note_file, sanitize_slug};
+use super::helpers::{WriteNoteResponse, create_note_file, note_error, sanitize_slug};
 
 #[derive(Debug, Deserialize)]
 pub struct ClipRequest {
@@ -166,11 +166,13 @@ pub async fn clip_note(
         VaultPath::new(format!("{folder}/{filename}"))
     };
 
-    // Persist downloaded images into the attachments folder (best-effort: a
-    // failed write leaves the note's local link dangling but never aborts).
-    let saved_images = write_images(&vault.root, &attachments_folder, &images);
-
-    let response = create_note_file(&vault.root, &note_path, &note_content)?;
+    let (response, saved_images) = save_clip(
+        &vault.root,
+        &note_path,
+        &note_content,
+        &attachments_folder,
+        &images,
+    )?;
 
     events::emit(
         &state.event_tx,
@@ -441,6 +443,23 @@ fn to_clip_template(template: &notesmith_config::ClipTemplate) -> ClipTemplate {
     }
 }
 
+/// Save the images of a clip and its note. A refused note leaves no images behind.
+///
+/// Images are best-effort: a failed write leaves the note's local link dangling but never
+/// aborts.
+fn save_clip(
+    root: &std::path::Path,
+    note_path: &VaultPath,
+    note_content: &str,
+    attachments_folder: &str,
+    images: &[notesmith_clip::DownloadedImage],
+) -> Result<(WriteNoteResponse, usize), (StatusCode, Json<Value>)> {
+    note_path.resolve_for_writing(root).map_err(note_error)?;
+    let saved_images = write_images(root, attachments_folder, images);
+    let response = create_note_file(root, note_path, note_content)?;
+    Ok((response, saved_images))
+}
+
 /// Write downloaded clip images into `<root>/<folder>/`. Returns the number of
 /// images successfully written. Best-effort per image.
 fn write_images(
@@ -491,6 +510,27 @@ mod tests {
     use super::*;
     use notesmith_clip::{TranscriptSegment, YoutubeMeta, YoutubeTranscript};
     use std::collections::BTreeMap;
+
+    #[test]
+    fn a_refused_clip_leaves_nothing_behind() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("vault");
+        std::fs::create_dir(&root).unwrap();
+        let images = [notesmith_clip::DownloadedImage {
+            filename: "a.png".into(),
+            bytes: vec![1],
+        }];
+        let save = |path: &str| save_clip(&root, &VaultPath::new(path), "x", "images", &images);
+        for path in ["../n.md", ".git/n.md", ".notesmith/scripts/n.md"] {
+            assert_eq!(save(path).err().unwrap().0, StatusCode::BAD_REQUEST);
+        }
+        assert_eq!(std::fs::read_dir(&root).unwrap().count(), 0);
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+
+        let (response, saved_images) = save("Clips/n.md").unwrap();
+        assert_eq!((response.path.as_str(), saved_images), ("Clips/n.md", 1));
+        assert!(root.join("images/a.png").exists());
+    }
 
     #[test]
     fn images_are_written_only_inside_the_vault() {

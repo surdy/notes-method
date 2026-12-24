@@ -435,7 +435,7 @@ async fn a_template_runs_only_scripts_of_its_folder() {
     }
 }
 
-/// Settings that send captures, clips and periodic notes to the folder of the scripts.
+/// Settings that send captures and periodic notes to the folder of the scripts.
 #[tokio::test]
 async fn no_request_stores_a_file_in_the_folder_of_the_scripts() {
     let folder = "\".notesmith/scripts\"";
