@@ -43,6 +43,69 @@ fn blocks_are_on_lines_of_their_own() {
 }
 
 #[test]
+fn quotes() {
+    // commonmark/block-quotes, commonmark/list-items/e80751e632
+    check(
+        "> foo\n>\n> # bar\n",
+        "<blockquote dir=\"auto\">\n<p>foo</p>\n<h1 data-heading=\"bar\" dir=\"auto\">bar</h1>\n</blockquote>",
+    );
+    check(">\n", "<blockquote dir=\"auto\">\n</blockquote>");
+    let source = "> > a\nb\n\nc";
+    let quote = "<blockquote dir=\"auto\">";
+    let inside = |text| {
+        format!(
+            "{quote}\n{quote}\n<p>{text}</p>\n</blockquote>\n</blockquote>\n<p dir=\"auto\">c</p>"
+        )
+    };
+    assert_eq!(pages(source), [inside("a\nb"), inside("a<br>\nb")]);
+}
+
+#[test]
+fn lists() {
+    // commonmark/lists/feb7f01950, 880e9f978e, 821463cb7b
+    let item = "<li dir=\"auto\">";
+    let list = |inside: &str| format!("<ul>\n{}\n</ul>", inside.replace("<li>", item));
+    check("- a\n- b", &list("<li>a</li>\n<li>b</li>"));
+    check(
+        "* a\n*\n\n* c",
+        &list("<li>\n<p>a</p>\n</li>\n<li></li>\n<li>\n<p>c</p>\n</li>"),
+    );
+    check(
+        "- a\n  - b\n\n    c\n- d",
+        &list(&format!(
+            "<li>\n<p>a</p>\n{}\n</li>\n<li>\n<p>d</p>\n</li>",
+            list("<li>\n<p>b</p>\n<p>c</p>\n</li>")
+        )),
+    );
+    // Without blank lines, what is before and after a text is what is between it and other blocks.
+    check(
+        "- # a\n  b\n- c\n  - d\n- ***\n",
+        &list(&format!(
+            "<li>\n<h1 data-heading=\"a\" dir=\"auto\">a</h1>\nb</li>\n<li>c\n{}\n</li>\n<li>\n<hr>\n</li>",
+            list("<li>d</li>")
+        )),
+    );
+    let quote = "<li>\n<blockquote dir=\"auto\">\n<p>a</p>\n</blockquote>\n</li>";
+    check("- > a", &list(quote));
+}
+
+#[test]
+fn ordered_lists_have_their_number() {
+    // commonmark/list-items/41478337dc, 29628a214e. Zeros before the number are not captured.
+    let list = |source: &str, attribute: &str| {
+        check(
+            source,
+            &format!("<ol{attribute}>\n<li dir=\"auto\">a</li>\n</ol>"),
+        );
+    };
+    list("1. a", "");
+    list("01) a", "");
+    list(" 0. a", " start=\"0\"");
+    list("003. a", " start=\"3\"");
+    list("123456789) a", " start=\"123456789\"");
+}
+
+#[test]
 fn white_space_at_the_ends_of_lines() {
     check_paragraph("a\nb\nc\n", "a\nb\nc", "a<br>\nb<br>\nc");
     // commonmark/soft-line-breaks/6e4a0bfa3f, paragraphs/9d9a280293, line-breaks/boundary-at-end-of-paragraph
@@ -312,7 +375,16 @@ fn text_of(page: &str) -> String {
         let tags = [
             BUTTON,
             "<p dir=\"auto\">",
+            "<p>",
             "</p>",
+            "<blockquote dir=\"auto\">",
+            "</blockquote>",
+            "<ul>",
+            "</ul>",
+            "<ol>",
+            "</ol>",
+            "<li dir=\"auto\">",
+            "</li>",
             "<hr>",
             "<br>",
             "<pre>",
@@ -366,6 +438,12 @@ fn text_of(page: &str) -> String {
                 .iter()
                 .fold(shown.to_string(), |text, (from, to)| text.replace(from, to));
             text.push_str(&shown);
+            rest = after;
+            continue;
+        }
+        if let Some(list) = rest.strip_prefix("<ol start=\"") {
+            let (number, after) = list.split_once("\">").unwrap();
+            assert!(!number.is_empty() && number.bytes().all(|it| it.is_ascii_digit()));
             rest = after;
             continue;
         }
@@ -499,7 +577,7 @@ fn hostile_notes_stay_text() {
 
 #[test]
 fn hard_patterns() {
-    for (_, source) in common::all(3_000) {
+    for (_, source) in [common::all(3_000), common::deep(3_000)].concat() {
         let expected = visible(&text_in(&parse(&source).unwrap()));
         assert_eq!(visible(&text_of(&page(&source, false))), expected);
     }

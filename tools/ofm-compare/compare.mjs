@@ -56,7 +56,13 @@ const value = ({ kind, source, children }) =>
 // The same for both: [kind, start, end, text], and inlines as text with nodes in between.
 function ours(blocks) {
   return blocks.map((block) => {
-    const { kind, start, end, children } = block
+    const { kind, start, end, children, source } = block
+    if (kind === 'Quote') return ['quote', start, end, ours(children)]
+    if (kind === 'Item') return ['item', start, end, ours(children)]
+    if (kind.startsWith('List')) {
+      const first = kind.includes('is_ordered:true') ? Number.parseInt(source.trimStart(), 10) : null
+      return ['list', start, end, first, kind.includes('is_loose:true'), ours(children)]
+    }
     if (kind === 'ThematicBreak') return ['break', start, end]
     if (/Code$/.test(kind)) {
       const info = children.find((child) => child.kind === 'Info')
@@ -65,7 +71,7 @@ function ours(blocks) {
     }
     const inlines = children.map((child) =>
       child.kind === 'CodeSpan' ? ['code', child.start, child.end, value(child)]
-      : child.kind === 'HardBreak' ? ['break', child.start, child.end]
+      : child.kind === 'HardBreak' ? ['break', child.start]
       : value(child),
     )
     // `Heading(1)`
@@ -87,10 +93,28 @@ function joined(inlines) {
 // nothing to compare them with. The captures have.
 function theirs(note) {
   if (/\[\[[^\r\n]*\]\]/.test(note)) return
+  // Nor maths, where what is in it is no block.
+  if (/(^|[\r\n\ufeff])[ \t]*\$\$[ \t]*([\r\n]|$)/.test(note)) return
   const text = note.startsWith(mark) ? note.slice(1) : note
-  const { children } = unified().use(remark, { commonmark: true }).parse(text)
-  const blocks = children.map((block) => {
+  const blocks = theirBlocks(unified().use(remark, { commonmark: true }).parse(text), text)
+  // After another mark, it counts one too few for the first line of what is in a container.
+  const isNested = blocks?.some(([kind]) => kind === 'quote' || kind === 'list')
+  if (!isNested || !text.startsWith(mark)) return blocks
+}
+
+// Nothing, if one of them is not covered.
+function theirBlocks(parent, text) {
+  const blocks = parent.children.map((block) => {
     const place = [block.position.start.offset, block.position.end.offset]
+    if (['blockquote', 'list', 'listItem'].includes(block.type)) {
+      // Tasks are not read yet, but remark-parse takes their marks off the text.
+      const inside = typeof block.checked === 'boolean' ? undefined : theirBlocks(block, text)
+      if (!inside) return
+      if (block.type === 'blockquote') return ['quote', ...place, inside]
+      if (block.type === 'listItem') return ['item', ...place, inside]
+      const isLoose = block.spread || block.children.some((item) => item.spread)
+      return ['list', ...place, block.start, isLoose, inside]
+    }
     // It keeps spaces after the last word of a fence, but only if the text ends there too. We never do.
     const meta = (block.meta ?? '').replace(/[ \t]+$/, '')
     if (block.type === 'code') return ['code', ...place, block.lang ?? '', meta, block.value]
@@ -100,17 +124,19 @@ function theirs(note) {
       const place = [child.position.start.offset, child.position.end.offset]
       if (child.type === 'text') return child.value
       if (child.type === 'inlineCode') return ['code', ...place, child.value]
-      // One of two spaces is not covered.
-      if (child.type === 'break' && text[place[0]] === '\\') return ['break', ...place]
+      // One of two spaces is not covered. It ends behind what a container takes off the next line, where
+      // ours ends with its line ending.
+      if (child.type === 'break' && text[place[0]] === '\\') return ['break', place[0]]
     })
     if (!inlines.includes(undefined)) return ['text', block.depth ?? 0, ...place, joined(inlines)]
   })
   if (!blocks.includes(undefined)) return blocks
 }
 
-// Code whose text or language needs more than the library has.
+// What needs more than the library has, and what is chosen to be different.
 const waiting = new Map([
   ['commonmark/entity-and-numeric-character-references/977eed4b55', 'entities: its language is `f&ouml;&ouml;`'],
+  ['handwritten/large-inputs/boundary-nested-quotes-1000', 'nothing: 400 is the limit'],
 ])
 
 const strings = (value) => JSON.stringify(value)
@@ -148,6 +174,13 @@ const code = [
   '`', '`', '``', '```', '````', '\n```', '\n~~~', '\n  ```', '~~~~', '\n', '\n', '\r\n', '\r', '\n    ',
   '\n\t', ' ', '  ', '    ', '\t', 'a', 'b', '\\', '\\', '\\`', '\\~', '\\*', '\\a', '\\\n', 'é', '\u00a0',
 ]
+const containers = [
+  '> ', '>', '>\t', '- ', '-', '* ', '+\t', '1. ', '1) ', '2. ', '10. ', '-     ', '1.  ',
+  '\n> ', '\n>', '\n> ', '\n- ', '\n- ', '\n* ', '\n1. ', '\n2. ', '\n  - ', '\n   > ', '\n    - ', '\n\t- ',
+  '\n ', '\n  ', '\n  ', '\n   ', '\n    ', '\n     ', '\n\t', '\n \t', '\n', '\n', '\n\n', '\n\n', '\r\n', '\r',
+  'a', 'b', 'c', 'é', '🎉', ' ', '\t', '\u00a0', '\\\n', '`', '`', '```', '\n```', '\n~~~',
+  '# ', '\n# ', '\n===', '\n---', '\n***', '* * *', '_',
+]
 function random(pieces, starts) {
   return Array.from({ length: +count }, (_, index) => {
     const start = starts[index % starts.length]
@@ -157,6 +190,7 @@ function random(pieces, starts) {
 }
 const lines = report(`remark-parse 8, any text, seed ${seed}`, random(general, ['a', '', 'a\n', mark]))
 const compared = report(`remark-parse 8, code, seed ${seed}`, random(code, ['a', '', '```', '    a', '~~~', '`']))
+const deep = report(`remark-parse 8, quotes and lists, seed ${seed}`, random(containers, ['', '', 'a', '> ', '- ', '1. ', mark]))
 for (const kind of ['code', 'break']) {
   const has = ({ expected }) =>
     expected.some((block) => block[0] === 'text' && block[4].some((inline) => inline[0] === kind))
@@ -170,10 +204,16 @@ for (const [what, is] of [
   const count = (cases) => cases.filter(({ expected }) => expected.some(is)).length
   console.log(`  ${count(compared)} of them with ${what}, ${count(lines)} of those above`)
 }
+const kinds = ['quote', 'item', 'list']
+const depth = ([kind, ...rest]) => +kinds.includes(kind) + Math.max(0, ...(kinds.includes(kind) ? rest.at(-1) : []).map(depth))
+for (const least of [1, 3, 5]) {
+  const count = deep.filter(({ expected }) => Math.max(0, ...expected.map(depth)) >= least).length
+  console.log(`  ${count} of those with quotes and lists are ${least} deep or more`)
+}
 
 const sections = []
 const pages = { 'strict-on': [], 'strict-off': [] }
-const known = ['paragraph', 'code', 'yaml', 'heading', 'thematicBreak']
+const known = ['paragraph', 'code', 'yaml', 'heading', 'thematicBreak', 'blockquote', 'list']
 for (const set of ['commonmark', 'gfm', 'handwritten', 'interactions', 'links']) {
   const corpus = join(parity, 'corpus', set)
   const captures = join(parity, 'captures', set)
@@ -225,10 +265,12 @@ function undrawn(text, html) {
 // The captured page without the colours of code. Nothing, if it has more than we cover.
 function page(text, setting, html) {
   // Entities, footnotes and block ids, comments, images, tags in a text, and breaks of two spaces.
-  const outside = text.replace(/^(```+|~~~+)[^]*?^\1/gm, '').replace(/^\ufeff?---\r?\n[^]*?^---/, '')
+  const outside = text.replace(/^[ >]*(```+|~~~+)[^]*?^[ >]*\1/gm, '').replace(/^\ufeff?---\r?\n[^]*?^---/, '')
   if (/&\w|&#|\^|%%|!\\?\[|\]:|\]\(|\]\[|<[!?/a-z]/i.test(outside)) return
+  // Tasks are items with a class of their own.
+  if (html.includes('task-list')) return
   if (setting === 'strict-on' && /  \r?\n/.test(outside)) return
   html = undrawn(text, html)
-  if (/<(?!\/?(?:(?:p|h\d|hr|pre|code|br|span|button|svg|rect|path)\b|a class="internal-link"|\/a>|div class="mermaid |div>))/.test(html)) return
+  if (/<(?!\/?(?:(?:p|h\d|hr|pre|code|br|blockquote|[uo]l|li|span|button|svg|rect|path)\b|a class="internal-link"|\/a>|div class="mermaid |div>))/.test(html)) return
   return html.replace(/<span class="token[^>]*>|<\/span>/g, '')
 }

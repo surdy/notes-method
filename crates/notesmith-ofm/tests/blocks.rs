@@ -141,11 +141,15 @@ fn what_is_no_frontmatter() {
 }
 
 /// The tree in short: code blocks as `[info|content]`, code as `<content>`, wikilinks in `{}`,
-/// headings as `(level content)`, lines across the page as `---`, escapes as `^` and
-/// the character, and line endings as `/`, or as `!/` if they are hard. Blocks are apart by a space.
+/// headings as `(level content)`, lines across the page as `---`, quotes in `«»`, lists as
+/// `-` or `1` with their items in `‹›`, twice if they are loose, escapes as `^` and the character, and line endings as `/`, or as `!/` if they are hard. Blocks are apart by a space.
 fn short(source: &str) -> String {
     let note = parse(source).unwrap();
-    let blocks = note.children(note.root()).map(|id| short_node(&note, id));
+    short_blocks(&note, note.root())
+}
+
+fn short_blocks(note: &Document, id: NodeId) -> String {
+    let blocks = note.children(id).map(|id| short_node(note, id));
     blocks.collect::<Vec<_>>().join(" ")
 }
 
@@ -156,6 +160,15 @@ fn short_node(note: &Document, id: NodeId) -> String {
         Kind::Paragraph => children(),
         Kind::Heading(level) => format!("({level} {})", children()),
         Kind::ThematicBreak => "---".to_string(),
+        Kind::Quote => format!("«{}»", short_blocks(note, id)),
+        Kind::List {
+            is_ordered,
+            is_loose,
+        } => {
+            let marker = if is_ordered { "1" } else { "-" };
+            marker.repeat(1 + usize::from(is_loose)) + &children()
+        }
+        Kind::Item => format!("‹{}›", short_blocks(note, id)),
         Kind::Info => children() + "|",
         Kind::IndentedCode | Kind::FencedCode => format!("[{}]", children()),
         Kind::CodeSpan => format!("<{}>", children()),
@@ -240,6 +253,10 @@ fn headings_with_a_line_below() {
     assert_eq!(short("a\n-=\n\nb\n==-"), "a/-= b/==-");
     assert_eq!(short(" \ta \t\n="), "(1 \ta)");
     assert_eq!(short("a\\\n="), "(1 a\\)");
+    assert_eq!(
+        short("-a\n---\n1.a\n---\n1 a\n---"),
+        "(2 -a) (2 1.a) (2 1 a)"
+    );
 }
 
 #[test]
@@ -263,31 +280,162 @@ fn lines_across_the_page() {
     assert_eq!(short("Foo\n***\nbar\n"), "Foo --- bar");
     // From remark-parse 8 alone.
     assert_eq!(short(" \t***"), "---");
-    assert_eq!(short("* *\t*\n\n*** \t"), "* *\t* *** \t");
+    assert_eq!(short("_ _\t_\n\n*** \t"), "_ _\t_ *** \t");
     assert_eq!(short("---\n==="), "---  ===".replace("  ", " "));
 }
 
-/// What is not read yet must not have headings of the note in it.
 #[test]
-fn headings_in_what_is_not_read_yet() {
-    // setext-headings/b39cc0a9e1, ae93c15084, headings/boundary-in-quote
-    for source in [
-        "> Foo\n---",
-        "- Foo\n---",
-        "12) Foo\n---",
-        "> # a",
-        "+\ta\n# b",
-    ] {
-        let blocks = blocks(source);
-        assert!(
-            blocks.iter().all(|(kind, _)| *kind == Kind::Paragraph),
-            "{blocks:?}"
-        );
-    }
+fn quotes() {
+    // commonmark/block-quotes
+    let heading = "«(1 Foo) bar/baz»";
+    assert_eq!(short("> # Foo\n> bar\n> baz\n"), heading);
+    assert_eq!(short("># Foo\n>bar\n> baz\n"), heading);
+    assert_eq!(short("   > # Foo\n   > bar\n > baz\n"), heading);
+    assert_eq!(short("> bar\nbaz\n> foo\n"), "«bar/baz/foo»");
+    assert_eq!(short("> foo\n---\n"), "«foo» ---");
+    assert_eq!(short(">     foo\n    bar\n"), "«[foo]» [bar]");
+    assert_eq!(short("> ```\nfoo\n```\n"), "«[foo]» []");
+    assert_eq!(short(">\n>  \n> \n"), "«»");
+    assert_eq!(short("> foo\n\n> bar\n"), "«foo» «bar»");
+    assert_eq!(short("> foo\n>\n> bar\n"), "«foo bar»");
+    assert_eq!(short("foo\n> bar\n"), "foo «bar»");
+    assert_eq!(short("> > > foo\nbar\n"), "«««foo/bar»»»");
+    assert_eq!(short(">>> foo\n> bar\n>>baz\n"), "«««foo/bar/baz»»»");
+    let source = ">     code\n\n>    not code\n";
+    assert_eq!(short(source), "«[code]» «   not code»");
+    // commonmark/tabs/5eea125561
+    assert_eq!(short(">\t\tfoo\n"), "«[\tfoo]»");
+}
+
+#[test]
+fn lists() {
+    // commonmark/list-items
+    assert_eq!(short("- one\n\n two\n"), "-‹one›  two");
+    assert_eq!(short("- one\n\n  two\n"), "--‹one two›");
+    assert_eq!(short(" -    one\n\n     two\n"), "--‹one two›");
+    assert_eq!(short("-one\n\n2.two\n"), "-one 2.two");
+    assert_eq!(short("- foo\n\n\n  bar\n"), "--‹foo bar›");
+    assert_eq!(short("123456789. ok\n"), "1‹ok›");
+    assert_eq!(short("- foo\n\n      bar\n"), "--‹foo [bar]›");
+    assert_eq!(short("- foo\n-\n- bar\n"), "-‹foo›‹›‹bar›");
+    assert_eq!(short("10) foo\n    - bar\n"), "1‹foo -‹bar››");
+    let source = "- # Foo\n- Bar\n  ---\n  baz\n";
+    assert_eq!(short(source), "-‹(1 Foo)›‹(2 Bar) baz›");
+    // commonmark/lists
+    assert_eq!(short("- foo\n- bar\n+ baz\n"), "-‹foo›‹bar› -‹baz›");
+    let source = "- foo\n\n- bar\n\n\n- baz\n";
+    assert_eq!(short(source), "--‹foo›‹bar›‹baz›");
+    let source = "- a\n - b\n  - c\n   - d\n    - e\n";
+    assert_eq!(short(source), "-‹a›‹b›‹c›‹d›‹e›");
+    assert_eq!(short("* a\n*\n\n* c\n"), "--‹a›‹›‹c›");
+    let source = "- a\n- ```\n  b\n\n\n  ```\n- c\n";
+    assert_eq!(short(source), "--‹a›‹[b//]›‹c›");
+    assert_eq!(short("* a\n  > b\n  >\n* c\n"), "-‹a «b»›‹c›");
+    // setext-headings/ae93c15084
+    assert_eq!(short("- Foo\n---\n"), "-‹Foo› ---");
+}
+
+/// From remark-parse 8 alone.
+#[test]
+fn what_starts_and_ends_a_container() {
+    assert_eq!(short("a\n>b\n \t > c\n"), "a «b/c»");
+    assert_eq!(short("a\n2. b\n10) c"), "a/2. b/10) c");
+    assert_eq!(short("a\n1. b\n2. c"), "a 1‹b›‹c›");
+    assert_eq!(short("a\n1)\n+\n"), "a 1‹› -‹›");
+    assert_eq!(short("- a\n- - -\n- b"), "-‹a› --- -‹b›");
+    assert_eq!(short("- 1. > a\nb"), "-‹1‹«a/b»››");
+    assert_eq!(short("1) a\n2. b"), "1‹a› 1‹b›");
+    // A list looks for less than a paragraph or a quote.
+    assert_eq!(short("- a\n# b"), "-‹a› (1 b)");
+    assert_eq!(short("- a\n~~~"), "-‹a› []");
+    assert_eq!(short("- a\n> b"), "-‹a «b»›");
+    assert_eq!(short("- a\nb\n==="), "-‹a/b/===›");
+    assert_eq!(short("> a\nb\n==="), "«a» (1 b)");
+    assert_eq!(short("> a\n2. b"), "«a/2. b»");
+    assert_eq!(short("> a\n1) b"), "«a» 1‹b›");
+    assert_eq!(short("> a\n\tb"), "«a» [b]");
+    // Any white space ends them.
+    assert_eq!(short("- a\n\u{a0}\nb"), "-‹a› \u{a0}/b");
+    assert_eq!(short("> a\n\u{a0}\nb"), "«a» \u{a0}/b");
+}
+
+/// From remark-parse 8 alone. All lines of an item lose the same, and no more than its marker is long.
+#[test]
+fn what_is_taken_off_the_lines_of_an_item() {
+    assert_eq!(short("-\n  a\n   b"), "-‹ a/  b›");
+    assert_eq!(short("- a\n\n   b\n    c"), "--‹a  b/  c›");
+    assert_eq!(short("- a\n      b\n c"), "-‹a/     b/c›");
+    assert_eq!(short("- a\n    b\nc"), "-‹a/    b/c›");
+    assert_eq!(short("-\ta\n\tb\n\n\t\tc"), "--‹a/b [c]›");
+    assert_eq!(short("-     a\n      b"), "-‹[a/b]›");
+    // Of the first nine numbers, with a dot, one column more. That is an accident, but seen.
+    assert_eq!(short("1. a\n\n    b"), "11‹a b›");
+    assert_eq!(short("1) a\n\n    b"), "11‹a  b›");
+    assert_eq!(short("10. a\n\n     b"), "11‹a  b›");
+}
+
+/// From remark-parse 8 alone. Where the content starts decides what goes on with an item.
+#[test]
+fn where_the_content_of_an_item_starts() {
+    // More than four spaces after the marker are one, and code.
+    assert_eq!(short("-     a\n\n  b"), "--‹[a] b›");
+    // What is nearly a marker counts as if it was indentation.
+    assert_eq!(short("- a\n\n *b"), "--‹a *b›");
+    assert_eq!(short("- a\n\n b"), "-‹a›  b");
+    // Only below ten is there a column more.
+    assert_eq!(short("10.  a\n\n      b"), "11‹a  b›");
+    assert_eq!(short("01.  a\n\n      b"), "11‹a b›");
+}
+
+/// What is too deep is text, and none of it is lost.
+#[test]
+fn containers_have_a_limit() {
+    let innermost = |source: &str| {
+        let note = parse(source).unwrap();
+        let mut last = note.root();
+        let mut depth = 0;
+        while let Some(child) = note.first_child(last) {
+            if note.kind(child) == Kind::Paragraph {
+                return (depth, note.source(child).to_string());
+            }
+            depth += 1;
+            last = child;
+        }
+        panic!("no paragraph");
+    };
+    let quotes = |count| ">".repeat(count) + "a";
+    assert_eq!(innermost(&quotes(400)), (400, "a".into()));
+    assert_eq!(innermost(&quotes(403)), (400, ">>>a".into()));
+    let lists = |count| "- ".repeat(count) + "a";
+    assert_eq!(innermost(&lists(200)), (400, "a".into()));
+    assert_eq!(innermost(&lists(202)), (400, "- - a".into()));
+    // A list needs room for itself and for its item.
     assert_eq!(
-        short("-a\n---\n1.a\n---\n1 a\n---"),
-        "(2 -a) (2 1.a) (2 1 a)"
+        innermost(&(">".to_string() + &lists(201))),
+        (399, "- - a".into())
     );
+}
+
+/// From remark-parse 8 alone. A fence that is not closed has the last line ending of its block, which a
+/// quote does not have.
+#[test]
+fn line_endings_belong_to_the_block() {
+    assert_eq!(short("> ```\n> a\n"), "«[a]»");
+    assert_eq!(short("> ```\n> a\n>\n"), "«[a/]»");
+    assert_eq!(short("- ```\n  a\n"), "-‹[a]›");
+    assert_eq!(short("- ```\n  a\n\n- b\n"), "--‹[a/]›‹b›");
+    // It goes up to the end of the block, though its text does not.
+    assert_eq!(blocks("- ```\n  a\n  \n")[0].1, "- ```\n  a\n  ");
+    let note = parse("- ```\n  a\n  \n").unwrap();
+    let code = note.walk().find(|id| note.kind(*id) == Kind::FencedCode);
+    assert_eq!(note.source(code.unwrap()), "```\n  a\n  ");
+    // So white space at the end does not end a paragraph.
+    assert_eq!(short(">\n> a\n>  \n"), "«a/ »");
+}
+
+/// Comments are not read yet, but must not have headings of the note in them.
+#[test]
+fn headings_in_comments() {
     // in-comments/heading--then-text-whole-block, comments/malformed-unclosed-block
     let source = "Above\n\n%%\n### Stairs\nText\n%%\n# Below\n";
     assert_eq!(short(source), "Above %%/### Stairs/Text/%% (1 Below)");
@@ -299,6 +447,26 @@ fn headings_in_what_is_not_read_yet() {
     // Its end is the first line of a block, as in in-comments/task--numbered-with-blank-lines.
     assert_eq!(short("%%\n\na\n\n%%\n# b\n\n# c"), "%% a %% (1 b) (1 c)");
     assert_eq!(short("%%\n\n%%\n\n# c\n---"), "%% %% (1 c) ---");
+    // The line that closes it is still in it. A guess, as is the rest of this test.
+    assert_eq!(short("%%\n# a %%\n# b"), "%%/# a %% (1 b)");
+    assert_eq!(short("%%\n\n# a %%\n# b"), "%% # a %% (1 b)");
+    // Quotes and lists are text in a comment, and one that is in a quote ends with it.
+    assert_eq!(short("%%\n> a\n\n- b\n%%\n- c"), "%%/> a - b/%% -‹c›");
+    assert_eq!(short("%%\n\n> a\n- b\n%%\n> c"), "%% > a/- b/%% «c»");
+    assert_eq!(short("> %%\n> # a\n\n# b"), "«%%/# a» (1 b)");
+}
+
+#[test]
+fn blocks_in_maths() {
+    // math/boundary-block-heading-inside, -quote-inside and -list-inside
+    assert_eq!(short("$$\n# c\n$$\n"), "$$/# c/$$");
+    assert_eq!(short("$$\n> c\n$$\n"), "$$/> c/$$");
+    assert_eq!(short("$$\n- c\n$$\n"), "$$/- c/$$");
+    // Each ends with its own mark. A guess.
+    assert_eq!(short("$$\n%%\n- a\n$$\n- b"), "$$/%%/- a/$$ -‹b›");
+    assert_eq!(short("%%\n$$\n- a\n%%\n- b"), "%%/$$/- a/%% -‹b›");
+    // Not in a line with something else.
+    assert_eq!(short("$$ a\n- b"), "$$ a -‹b›");
 }
 
 #[test]
