@@ -9,12 +9,12 @@ use crate::bare::missing_scheme;
 use crate::chars::is_white_space;
 use crate::entity::{self, Rules};
 use crate::raw_html::{is_mail, without_scheme};
-use crate::source::{Steps, lines};
+use crate::source::{Steps, lines, offset};
 use crate::wikilink::Wikilink;
 use std::borrow::Cow;
 use std::collections::HashMap;
 
-use crate::{Document, Kind, NodeId, Refusal, Resolver};
+use crate::{Alignment, Document, Kind, NodeId, Refusal, Resolver};
 
 /// The settings of Obsidian that change a page.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -73,13 +73,17 @@ pub fn write(
         open_link: None,
         lost: Vec::new(),
         definitions: HashMap::new(),
+        table: Table {
+            is_alone: is_alone(note),
+            ..Table::default()
+        },
     };
     let mut next = Some(note.root());
     while let Some(id) = next.filter(|_| writer.html.refusal.is_none()) {
         writer.start(id);
         next = note
             .first_child(id)
-            .filter(|_| !is_written_at_once(note.kind(id)));
+            .filter(|_| !is_written_at_once(note.kind(id)) && !writer.is_beyond(id));
         // What has no children left ends, and with the last child its parent.
         let mut last = next.is_none().then_some(id);
         while let Some(id) = last {
@@ -88,7 +92,11 @@ pub fn write(
             last = note.parent(id).filter(|_| next.is_none());
         }
     }
-    writer.html.finish()
+    let Writer {
+        mut html, table, ..
+    } = writer;
+    html.text = with_directions(html.text, &table.directions);
+    html.finish()
 }
 
 /// Without a look at its children.
@@ -116,6 +124,24 @@ struct Writer<'a> {
     /// Where the page has what a definition says, for links and for images. A definition stands in the note once, but
     /// each reference writes it again. So it is only read for the first, and copied for all others.
     definitions: HashMap<(NodeId, bool), Written>,
+    table: Table,
+}
+
+/// The table that is open. There is no other one in it.
+#[derive(Default)]
+struct Table {
+    columns: Vec<Alignment>,
+    /// How many cells the row has so far.
+    cells: usize,
+    is_head: bool,
+    has_body: bool,
+    /// The page has nothing else. Then its cells have directions, and only then.
+    is_alone: bool,
+    /// Where the page has `auto` for the open cell.
+    direction: usize,
+    /// Where it has to be another one, twice, and one more if that is from right to left. A page is not longer than
+    /// 128 MiB.
+    directions: Vec<u32>,
 }
 
 /// Two parts of the page: its start and its end for each. An image has its address and its title. A link has all up
@@ -252,6 +278,21 @@ impl Writer<'_> {
                 self.html.push(r#" dir="auto">"#);
             }
             Kind::ThematicBreak => self.html.push("<hr>"),
+            Kind::Table => self.open_table(id),
+            Kind::TableRow => {
+                if !self.table.is_head && !self.table.has_body {
+                    self.table.has_body = true;
+                    self.html.push("<tbody>\n");
+                }
+                self.html.push("<tr>\n");
+                self.table.cells = 0;
+            }
+            Kind::TableColumn(_) => {}
+            Kind::TableCell => {
+                self.open_cell();
+                self.trim = Trim::No;
+                self.is_after_line = false;
+            }
             Kind::IndentedCode => {
                 self.code = Code::Block;
                 self.html.push("<pre><code>");
@@ -496,6 +537,75 @@ impl Writer<'_> {
         self.html.push_attribute("data-href", address);
     }
 
+    fn open_table(&mut self, id: NodeId) {
+        let table = &mut self.table;
+        (table.is_head, table.has_body) = (true, false);
+        table.columns.clear();
+        let after_head = self.note.children(id).skip(1);
+        for column in after_head.map_while(|id| match self.note.kind(id) {
+            Kind::TableColumn(alignment) => Some(alignment),
+            _ => None,
+        }) {
+            if table.columns.try_reserve(1).is_err() {
+                self.html.refusal = Some(Refusal::OutOfMemory);
+                return;
+            }
+            table.columns.push(column);
+        }
+        self.html.push("<table>\n<thead>\n");
+    }
+
+    /// Whether it is a cell that the page has not, because there is no column for it.
+    fn is_beyond(&self, id: NodeId) -> bool {
+        self.note.kind(id) == Kind::TableCell && self.table.cells > self.table.columns.len()
+    }
+
+    fn open_cell(&mut self) {
+        let alignment = self.table.columns.get(self.table.cells).copied();
+        self.table.cells += 1;
+        let Some(alignment) = alignment else {
+            return;
+        };
+        self.html
+            .push(if self.table.is_head { "<th" } else { "<td" });
+        self.html.push(match alignment {
+            Alignment::None => "",
+            Alignment::Left => r#" align="left""#,
+            Alignment::Center => r#" align="center""#,
+            Alignment::Right => r#" align="right""#,
+        });
+        if self.table.is_alone {
+            self.html.push(" dir=\"");
+            self.table.direction = self.html.text.len();
+            self.html.push("auto\"");
+        }
+        self.html.push(">");
+    }
+
+    fn close_cell(&mut self) {
+        if self.table.cells > self.table.columns.len() {
+            return;
+        }
+        if self.table.is_alone {
+            let cell = self.html.text.get(self.table.direction..);
+            // Without the end of its own tag.
+            let cell = cell.and_then(|it| it.split_once('>')).unwrap_or_default().1;
+            if let Some(is_from_right) = is_from_right(cell) {
+                let directions = &mut self.table.directions;
+                if directions.try_reserve(1).is_err() {
+                    self.html.refusal = Some(Refusal::OutOfMemory);
+                    return;
+                }
+                directions.push(offset(self.table.direction) * 2 + u32::from(is_from_right));
+            }
+        }
+        self.html.push(if self.table.is_head {
+            "</th>\n"
+        } else {
+            "</td>\n"
+        });
+    }
+
     /// The paragraphs of a list without blank lines have no element.
     fn is_bare(&self, id: NodeId) -> bool {
         let mut above = std::iter::successors(self.note.parent(id), |id| self.note.parent(*id));
@@ -541,6 +651,22 @@ impl Writer<'_> {
                 self.close_inline(if is_open { "</a>" } else { "" });
             }
             Kind::Quote => self.html.push("\n</blockquote>"),
+            Kind::Table => self.html.push(if self.table.has_body {
+                "</tbody>\n</table>"
+            } else {
+                "</table>"
+            }),
+            Kind::TableRow => {
+                while self.table.cells < self.table.columns.len() && self.html.refusal.is_none() {
+                    self.open_cell();
+                    self.close_cell();
+                }
+                self.html.push("</tr>\n");
+                if std::mem::take(&mut self.table.is_head) {
+                    self.html.push("</thead>\n");
+                }
+            }
+            Kind::TableCell => self.close_cell(),
             Kind::Heading(level) => {
                 self.html.push("</h");
                 self.html.push(digit(level));
@@ -761,6 +887,74 @@ impl Writer<'_> {
         self.html.push("<br>\n");
         self.trim = Trim::Next;
         self.is_after_line = false;
+    }
+}
+
+/// Whether a table is all that the page has, by `tables/boundary-grid-then-comment` and the like. The frontmatter
+/// counts as something else, by a capture that is not in the corpus yet. That a definition does not is a guess.
+fn is_alone(note: &Document) -> bool {
+    let blocks = note.children(note.root()).map(|id| note.kind(id));
+    let mut shown = blocks.filter(|kind| *kind != Kind::Definition);
+    shown.next() == Some(Kind::Table) && shown.next().is_none()
+}
+
+/// Whether the text of a part of the page is written from right to left, by its first letter. None without any, by
+/// `tables/unicode-cells`.
+fn is_from_right(html: &str) -> Option<bool> {
+    // What a tag or a character reference ends with, while in one.
+    let mut end = None;
+    let letter = html.chars().find(|character| {
+        if end.is_some() {
+            end = end.filter(|end| end != character);
+            return false;
+        }
+        end = match character {
+            '<' => Some('>'),
+            '&' => Some(';'),
+            _ => None,
+        };
+        character.is_alphabetic()
+    })?;
+    Some(matches!(
+        letter,
+        '\u{590}'..='\u{8ff}'
+            | '\u{fb1d}'..='\u{fdff}'
+            | '\u{fe70}'..='\u{fefc}'
+            | '\u{10800}'..='\u{10fff}'
+            | '\u{1e800}'..='\u{1efff}'
+    ))
+}
+
+/// The page with other directions than `auto` where they are known, each a letter shorter. A cell is only known when
+/// it is written, and to change it there would move what [`Written`] says. In place, because a page can be long.
+fn with_directions(page: String, directions: &[u32]) -> String {
+    if directions.is_empty() {
+        return page;
+    }
+    let mut page = page.into_bytes();
+    let (mut from, mut to) = (0, 0);
+    let ends = directions.iter().map(|it| ((it / 2) as usize, it % 2 == 1));
+    for (at, is_from_right) in ends {
+        move_back(&mut page, from..at, to);
+        to += at - from;
+        let direction = if is_from_right { b"rtl" } else { b"ltr" };
+        if let Some(place) = page.get_mut(to..to + direction.len()) {
+            place.copy_from_slice(direction);
+        }
+        to += direction.len();
+        from = at + "auto".len();
+    }
+    let end = page.len();
+    move_back(&mut page, from..end, to);
+    page.truncate(to + end - from);
+    // Whole characters are moved, so there is always one.
+    String::from_utf8(page).unwrap_or_default()
+}
+
+/// Of ranges that are in it, and go to a place before them.
+fn move_back(page: &mut [u8], range: std::ops::Range<usize>, to: usize) {
+    if to < range.start {
+        page.copy_within(range, to);
     }
 }
 

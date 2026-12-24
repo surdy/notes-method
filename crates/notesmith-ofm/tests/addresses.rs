@@ -446,14 +446,13 @@ fn where_there_are_none() {
         ("[a](b)www.a.bc", 1),
         ("`www.a.bc` [[www.a.bc]] ![[www.a.bc]]", 0),
         ("[&copy@](b) www.a.bc", 1),
-        // They belong to what is around them. Until #317 reads tables, and #321 the others.
+        // They belong to what is around them, until #321 reads it.
         ("%%www.a.bc%%", 0),
         ("%% www.a.bc %% www.a.bc/%%", 2),
         ("==www.a.bc==", 0),
         ("== www.a.bc == www.a.bc/==", 2),
-        ("a|b\n-|-\nwww.a.bc|d", 0),
-        ("a|b\n-|-\nc|www.a.bc|", 0),
-        ("a|b\n-|-\nwww.a.bc | www.a.bc|www.a.bc", 2),
+        // in-tables/external-link--bare-twice-in-a-row
+        ("a|b\n-|-\nwww.a.bc | www.a.bc|www.a.bc", 3),
     ] {
         assert_eq!(count(source), expected, "{source:?}");
     }

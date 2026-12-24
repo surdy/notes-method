@@ -6,6 +6,7 @@ use crate::definition::Ahead;
 use crate::inline::{Inlines, Reading, add_part, add_parts};
 use crate::raw_html::{self, End};
 use crate::source::{Content, Lines, Piece, Place, Steps, offset};
+use crate::table::table;
 use crate::tree::{Builder, Kind, Refusal};
 
 /// Adds the frontmatter, if there is any, and returns the lines after it.
@@ -218,6 +219,11 @@ fn block(
         count
     } else if let Some(count) = (!is_first_hidden)
         .then(|| definition(source, lines, &mut within.ahead, tree, steps))
+        .flatten()
+    {
+        count
+    } else if let Some(count) = (!is_first_hidden)
+        .then(|| table(source, lines, inlines, tree, steps))
         .flatten()
     {
         count

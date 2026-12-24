@@ -1030,11 +1030,41 @@ fn text_of(page: &str) -> String {
             "</strong>",
             "<del>",
             "</del>",
+            "<table>",
+            "</table>",
+            "<thead>",
+            "</thead>",
+            "<tbody>",
+            "</tbody>",
+            "<tr>",
+            "</tr>",
+            "</th>",
+            "</td>",
             "<div class=\"mermaid node-insert-event\">",
             "</div>",
         ];
         if let Some(tag) = tags.iter().find(|tag| rest.starts_with(**tag)) {
             rest = &rest[tag.len()..];
+            continue;
+        }
+        if let Some(cell) = rest.strip_prefix("<th").or(rest.strip_prefix("<td")) {
+            let (attributes, after) = cell.split_once('>').unwrap();
+            let is_known = |it: &str| {
+                let known = [
+                    "align=\"left\"",
+                    "align=\"center\"",
+                    "align=\"right\"",
+                    "dir=\"ltr\"",
+                    "dir=\"rtl\"",
+                    "dir=\"auto\"",
+                ];
+                known.contains(&it)
+            };
+            assert!(
+                attributes.split(' ').skip(1).all(is_known),
+                "{attributes:?}"
+            );
+            rest = after;
             continue;
         }
         let heading = ('1'..='6').find_map(|level| {
@@ -1195,6 +1225,15 @@ fn text_in(note: &Document, id: NodeId) -> String {
         Kind::Entity => meaning(text).to_string(),
         Kind::Info | Kind::Definition => String::new(),
         Kind::Link => children(&parts, false),
+        Kind::TableRow => {
+            // Those without a column are not shown.
+            let table = note.parent(id).unwrap();
+            let is_column = |id: &NodeId| matches!(note.kind(*id), Kind::TableColumn(_));
+            let columns = note.children(table).filter(is_column).count();
+            let cells = note.children(id).take(columns);
+            cells.map(|id| text_in(note, id)).collect()
+        }
+        Kind::TableColumn(_) => String::new(),
         Kind::Image => {
             let address = of(Kind::Destination);
             let mut codes = address.split('%').skip(1);
@@ -1457,4 +1496,129 @@ fn an_address_that_is_the_text_has_no_label() {
 #[test]
 fn a_definition_in_an_item_leaves_nothing() {
     check("- [a]: b\nc", "<ul>\n<li dir=\"auto\">c</li>\n</ul>");
+}
+
+/// A table with these cells, each the attributes, `>` and the text. The first row is the head.
+fn table(rows: &[&[&str]]) -> String {
+    let rows: Vec<String> = rows
+        .iter()
+        .enumerate()
+        .map(|(row, cells)| {
+            let name = if row == 0 { "th" } else { "td" };
+            let cells: String = cells
+                .iter()
+                .map(|it| format!("<{name}{it}</{name}>\n"))
+                .collect();
+            format!("<tr>\n{cells}</tr>\n")
+        })
+        .collect();
+    let body = match &rows[1..] {
+        [] => String::new(),
+        rows => format!("<tbody>\n{}</tbody>\n", rows.concat()),
+    };
+    format!("<table>\n<thead>\n{}</thead>\n{body}</table>", rows[0])
+}
+
+#[test]
+fn tables() {
+    const A: &str = " dir=\"ltr\">a";
+    const B: &str = " dir=\"ltr\">b";
+    const EMPTY: &str = " dir=\"auto\">";
+    // tables/minimal-no-body, boundary-empty-cells, boundary-alignment
+    check("| a | b |\n| --- | --- |\n", &table(&[&[A, B]]));
+    check(
+        "| a | |\n| --- | --- |\n| | |\n",
+        &table(&[&[A, EMPTY], &[EMPTY, EMPTY]]),
+    );
+    let aligned = ["left", "center", "right"].map(|it| format!(" align=\"{it}\" dir=\"auto\">1"));
+    let [left, center, right] = aligned.each_ref().map(|it| it.as_str());
+    check("1|1|1|a\n:-|:-:|-:|-", &table(&[&[left, center, right, A]]));
+    // boundary-grid-aligned-with-other-cell-counts, boundary-fewer-cells, malformed-grid-more-delimiters-than-cells
+    let end = " align=\"right\" dir=\"auto\">";
+    let expected = table(&[
+        &[left, end],
+        &[left, end],
+        &[left, " align=\"right\" dir=\"ltr\">b"],
+    ]);
+    check("1|\n:-|-:\n1|\n1|b|c [d](e)|f", &expected);
+    // The next row is not lost, nor is what follows the table.
+    check(
+        "a|\n-|\na|b\na|b\n\nc",
+        &(table(&[&[">a"], &[">a"], &[">a"]]) + "\n<p dir=\"auto\">c</p>"),
+    );
+    // White space at the ends: unicode-grid-nbsp-around-text
+    let expected = table(&[&[" dir=\"ltr\">&nbsp;a&nbsp;"]]);
+    check("|\u{a0}a\u{a0}|\n|-|", &expected);
+}
+
+/// By `tables/unicode-cells` and `unicode-nbsp-cells`, if they do not say something else.
+#[test]
+fn cells_have_the_direction_of_their_first_letter() {
+    let check_cell = |text: &str, shown: &str, direction: &str| {
+        let cell = format!(" dir=\"{direction}\">{shown}");
+        let source = format!("{text}|\n-|\n{text}|");
+        check(&source, &table(&[&[&cell], &[&cell]]));
+    };
+    check_cell("\u{e9}", "\u{e9}", "ltr");
+    check_cell("\u{65e5}\u{672c}", "\u{65e5}\u{672c}", "ltr");
+    check_cell("\u{1f389}", "\u{1f389}", "auto");
+    check_cell("\u{5e9}\u{5dc}", "\u{5e9}\u{5dc}", "rtl");
+    check_cell("\u{a0}", "&nbsp;", "auto");
+    // Guesses: marks and entities have no letters of their own.
+    check_cell("1 **\u{5e9}** a", "1 <strong>\u{5e9}</strong> a", "rtl");
+    check_cell("&lt; \u{627}", "&lt; \u{627}", "rtl");
+    check_cell("**1** < 2", "<strong>1</strong> &lt; 2", "auto");
+
+    // Only if the page has nothing else. A definition is not on it, which is a guess.
+    let (alone, not) = (table(&[&[" dir=\"ltr\">a"]]), table(&[&[">a"]]));
+    check("a|\n-|\n\n[b]: c", &alone);
+    // boundary-ended-by-quote, boundary-grid-right-below-heading, boundary-in-quote
+    check(
+        "a|\n-|\n> c",
+        &(not.clone() + "\n<blockquote dir=\"auto\">\n<p>c</p>\n</blockquote>"),
+    );
+    check(
+        "> a|\n> -|",
+        &format!("<blockquote dir=\"auto\">\n{not}\n</blockquote>"),
+    );
+    check("a|\n-|\n\na|\n-|", &format!("{not}\n{not}"));
+    // Captured, but not in the corpus yet.
+    let page = page("---\na: 1\n---\na|\n-|", false);
+    assert!(page.ends_with(&not), "{page}");
+}
+
+/// Each row gets all columns, so a page can grow by the square of the note. Its limit ends that in the row.
+#[test]
+fn missing_cells_have_a_limit() {
+    let note = |columns: usize, rows: usize| {
+        let head = format!("{}\n{}\n", "|".repeat(columns + 1), "|-".repeat(columns));
+        head + &"||\n".repeat(rows)
+    };
+    let write = |note: &str, most_html| {
+        let options = Options {
+            most_html,
+            ..Options::default()
+        };
+        write(&parse(note).unwrap(), "", &options, &NoFiles)
+    };
+    let (small, large) = (note(100, 100), note(20_000, 20_000));
+    let length = write(&small, usize::MAX).unwrap().len();
+    assert_eq!(write(&small, length).unwrap().len(), length);
+    assert_eq!(write(&small, length - 1), Err(Refusal::TooMuchHtml));
+    assert_eq!(write(&large, 1 << 20), Err(Refusal::TooMuchHtml));
+}
+
+/// What a definition gives is on the page once, and copied from there. The directions are only known later.
+#[test]
+fn directions_do_not_move_what_is_copied() {
+    let title = "t".repeat(40);
+    let source =
+        format!("a|b|c\n-|-|-\n[x][1]|[y][1]|\u{5d0}\n[x][1]|[y][1]|1\n\n[1]: d \"{title}\"");
+    let page = page(&source, false);
+    let of = |text: &str| page.matches(&format!(">{text}</a></td>")).count();
+    assert_eq!((of("x"), of("y")), (2, 2), "{page}");
+    let link = page.split_once("<a ").unwrap().1.split_once('>').unwrap().0;
+    assert_eq!(page.matches(link).count(), 4, "{page}");
+    assert_eq!(page.matches("dir=\"rtl\">\u{5d0}<").count(), 1, "{page}");
+    assert_eq!(page.matches("dir=\"auto\">1<").count(), 1, "{page}");
 }

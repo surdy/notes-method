@@ -18,7 +18,8 @@ rules for this are in ADR 0027 of the Notesmith repository.
   addresses in `<…>` (`lib/tokenize/auto-link.js`), and those without (`url.js` and `email.js` there and in
   `lib/locate/`), emphasis, strong and strikethrough (`emphasis.js`,
   `strong.js` and `delete.js` there), breaks of two spaces (`break.js`), and links, images, references and
-  definitions (`link.js`, `reference.js` and `definition.js` there, `lib/util/normalize.js`)
+  definitions (`link.js`, `reference.js` and `definition.js` there, `lib/util/normalize.js`), and tables
+  (`table.js` there)
 
 The npm package has no licence file. This is the file `license` of the commit.
 

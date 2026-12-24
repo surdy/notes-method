@@ -112,6 +112,8 @@ pub enum SectionKind {
     Quote,
     /// A list with all of its items.
     List,
+    /// A table with all of its rows.
+    Table,
     /// Lines of HTML.
     Html,
 }
@@ -128,6 +130,7 @@ impl SectionKind {
             Self::Code => "code",
             Self::Quote => "blockquote",
             Self::List => "list",
+            Self::Table => "table",
             Self::Html => "html",
         }
     }
@@ -272,6 +275,7 @@ pub fn extract<'s>(
             Kind::Definition => SectionKind::Definition,
             Kind::Quote => SectionKind::Quote,
             Kind::List { .. } => SectionKind::List,
+            Kind::Table => SectionKind::Table,
             Kind::Html => SectionKind::Html,
             _ => SectionKind::Paragraph,
         };

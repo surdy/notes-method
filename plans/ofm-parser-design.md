@@ -98,7 +98,7 @@ Found in the captures, by #316. `tools/ofm-compare` compares each byte with them
 - **Size.** An empty block of code is 5 to 8 bytes and becomes more than 400, because of the button.
   The most is about 76 bytes of HTML for each byte of the note. A page of more than 128 MiB is
   refused, and the caller can allow less (`Options::most_html`). While it grows there can be two
-  copies, so 256 MiB. Without the memory for it, or for a language as long as the note, the writer
+  copies, so 256 MiB, and up to 12 more for the directions of cells. Without the memory for it, or for a language as long as the note, the writer
   returns an error. It never aborts.
 - **Metadata.** `sections` is left out if a note has no block. The section `yaml` is always there,
   but `frontmatter`, `frontmatterPosition` and `frontmatterLinks` only if the YAML is a mapping that
@@ -143,9 +143,9 @@ and those for finding files each of the 1,730 notes that have no other kind of l
 - **Ours, not Obsidian's**, so that no note uses up the memory unasked: a link with more than 30
   accents on one letter is not normalized, and one of more than 64 KiB leads to no file.
 - **Until the syntax around them is read**, brackets stay text where a link would be wrong: in an
-  embed, where `|` divides cells of a table, and where `%%` ends a comment inside of them. The same holds for links
-  with an address, tags and addresses. That is asked before the parts of a link are read, and `%%` and `|` are
-  looked for once, because all that start in a row can have the same end. `Around` in `inline.rs` has the last two, and goes with #317 and #321.
+  embed, and where `%%` ends a comment inside of them. The same holds for links
+  with an address, tags and addresses. That is asked before the parts of a link are read, and a `%%` is
+  looked for once, because all that start in a row can have the same end. `Around` in `inline.rs` has it, and goes with #321.
   Links in lists, quotes and headings are found, as in any other text.
 
 ## Links, images, references and definitions
@@ -351,7 +351,7 @@ budget is on the work itself. So a note with more than 400 quotes looks differen
 at each block, at each line of a block and at each place of a text (`Steps::are_too_many`). Whoever asks stops, and
 the note is refused with `TooMuchWork`. So a text that takes too long by a mistake in any rule ends in a refusal
 within a second for 8 MiB, and not after minutes, as `<?a?>` did in one long line until that was found. **A new loop
-that tries rules, such as that over the cells of a table, has to ask too.** A test ends the budget within each of
+that tries rules has to ask too,** as that over the cells of a table does. A test ends the budget within each of
 the hard patterns. `cargo run --release -p notesmith-ofm --example slow` looks for such texts at random. It has
 marks of all rules, and a new rule adds its own.
 
@@ -364,6 +364,28 @@ marks of all rules, and a new rule adds its own.
 
 Likewise a word character after `_` is one of ASCII (`\w`), and a line ending never is U+0085 or
 U+2028.
+
+### Tables
+
+As in remark-parse 8 (`table.rs`), after all other blocks and before paragraphs:
+
+- A table is at least two lines in a row with a `|` that is **not their first character**. It ends at the first line
+  without one, whatever that line is, and any line with one goes on: `# a |` and a line that is indented by four
+  too. It does not interrupt a paragraph.
+- The second line has only `|`, `-`, `:` and white space, `\s` as in JavaScript, and there may be nothing between
+  two `|` but at the start. `:` alone is a column. If that line starts with `:` and the first one with `|`, it is a
+  paragraph. One capture shows that and stands alone, `gfm/tables/d9f084a5a0`.
+- **Cells are cut before anything in them is read.** A `|` ends one also in code, in a link and in `[[a|b]]`, unless
+  a backslash is before it. A backslash takes the next character with it, so `\\|` ends a cell. In code the backslash
+  stays on the page. Each cell is a content of its own for the inlines, without the spaces and tabs around it.
+- **The tree has the note as it is**: a row has the cells that are there. The writer adds those that are missing and
+  leaves out those without a column. Their links are in the metadata, which is a guess.
+- **`dir`** is on cells only if the page has nothing else, by all captures of tables. It is that of the first letter
+  that is shown, `ltr` or `rtl`, and `auto` without one. It is known at the end of a cell, but stands at its start.
+  To change it there would move what is copied from later (`Written`), so the places are kept, 4 bytes each, and
+  changed at the end, in place.
+- **A page can grow by the square** of the note, as each short row gets all columns: half a note of columns and half
+  of rows. The limit of a page ends that (`TooMuchHtml`), and the loop that adds cells asks for it.
 
 ## Inlines
 
@@ -403,8 +425,7 @@ folder are in `autolinks/`.
   there. The end of the paragraph is by remark-parse 8 alone.
 - **`aria-label`**, as in links, is there if the page adds a scheme, or if the address is not the shown text.
 - **None** in the text of a link or a reference, between `<a …>` and `</a>`, and in the text of an image.
-- **Until #317 reads tables, and #321 the others**, one that goes on over a `|` of its cell, over the end of a
-  comment, or over a `==` with another one before it, is text. A link to a wrong place is worse than none.
+- **Until #321**, one that goes on over the end of a comment, or over a `==` with another one before it, is text. A link to a wrong place is worse than none.
 
 **One flag goes along through the whole note**: whether links are off. `<a ` in running text sets it
 and `</a>` clears it. Entering the text of a link sets it too, and leaving the link brings back the
@@ -710,7 +731,7 @@ Each is a branch and a review of its own, on top of the one before.
 | 5 | Emphasis, strong, strikethrough | the first inlines with others inside, so the limits come here, first without links | that code always wins |
 | 6 | Links, images, references, definitions | need the limits, entities, and HTML | `Around::has_bracket`, which is gone |
 | 7 | Addresses without markers | only where links are not switched off | `Around::is_highlight`, which came with it, goes with #321 |
-| 8 | Tables | the content of a cell needs all inlines | `Around::is_table` |
+| 8 | Tables | the content of a cell needs all inlines | `Around::is_table`, which is gone |
 
 `hides` in `block.rs`, for comments and maths, and `Around::is_comment` stay until #321. `hides` is asked in
 three places that have to agree, and that go together: for the first line of a block (`block`), for the later
@@ -742,6 +763,11 @@ then.
 
 | remark-parse 8, or a guess | Question, with a text that shows it |
 |---|---|
+| a paragraph only if both are so, because of one capture, `gfm/tables/d9f084a5a0` | a table whose second line starts with `:` and the first without a `|`: `a \| b`, `:-: \| --:`, `c \| d`. One whose first line starts with a `|` and the second with `-`: `\| a \| b \|`, `--- \| ---`, `c \| d` |
+| white space goes, by one capture, `tables/boundary-grid-backslash-then-space` | a backslash and a tab, or two spaces, before the `\|` of a cell, and before the end of a line without one |
+| the table counts as alone, so its cells have `dir` | a table and a definition, and nothing else |
+| the direction of what the page shows | a cell with `<b title="a">` before a letter of Hebrew, with `&copy;` or a number before it, and one with only a wikilink |
+| links in cells without a column count in the metadata | a row with more cells than columns, and `[[a]]` in the last |
 | links count at any size | a note of one line, longer than 4 MiB, with one link |
 | no `href`, as for one that is not there (`wikilinks/boundary-square-brackets-data-as-target`) | a link to a note that is there, and is called `data: a` |
 

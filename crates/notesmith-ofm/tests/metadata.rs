@@ -50,6 +50,12 @@ fn sections() {
     check(source, &[("html", [[0, 0, 0], [2, 17, 34]])]);
     let source = "<style\n  type=\"text/css\">\n\nfoo\n";
     check(source, &[("html", [[0, 0, 0], [4, 0, 31]])]);
+    // tables/boundary-grid-then-div, minimal-no-body
+    let source = "| a | b |\n| --- | --- |\n| c | d |\n<div>x</div>\n";
+    let html = ("html", [[3, 0, 34], [3, 12, 46]]);
+    check(source, &[("table", [[0, 0, 0], [2, 9, 33]]), html]);
+    let source = "| a | b |\n| --- | --- |\n";
+    check(source, &[("table", [[0, 0, 0], [1, 13, 23]])]);
     // Nothing at all: line-breaks/malformed-only-newlines, byte-order-mark/boundary-only
     check("\n\n\n", &[]);
     check("\u{feff}", &[]);

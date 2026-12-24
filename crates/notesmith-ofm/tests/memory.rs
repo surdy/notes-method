@@ -290,4 +290,9 @@ fn pages() {
     let (page, peak, _) = take(&"\ta\n~~~\n~~~\n".repeat(200_000));
     assert_eq!(page, Err(Refusal::TooMuchHtml));
     assert!(peak <= 256 << 20, "{peak}");
+    // Each row gets all columns. A direction takes 4 bytes, in a list that grows by a copy.
+    let head = format!("{}\n{}\n", "a|".repeat(200_000), "-|".repeat(200_000));
+    let (page, peak, _) = take(&(head + &"a|\n".repeat(200_000)));
+    assert_eq!(page, Err(Refusal::TooMuchHtml));
+    assert!(peak <= 260 << 20, "{peak}");
 }
