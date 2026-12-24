@@ -145,8 +145,11 @@ SOFTWARE.
 | `Refresh01Icon` | `SidebarViews.svelte` | changed: the circle is one arc, numbers rounded |
 | `Search01Icon` | `SidebarViews.svelte` | changed: numbers rounded, lines wider |
 
-This is the file `LICENSE.md` of version 4.5.1. The package has no such file in version 4.1.4, only
-the entry "MIT" in `package.json`.
+This is the file `LICENSE.md` of version 4.5.1. The package has no such file in version 4.1.4. There,
+`package.json` says "MIT" and the README "All rights reserved". Since then, the README of version
+4.5.1 puts the icons and the source under the MIT License. `FileAddIcon`, `Refresh01Icon` and
+`Search01Icon` are the same in 4.5.1. `FolderAddIcon` was drawn anew, so its shape here is only in
+the older version.
 
 ```text
 MIT License
