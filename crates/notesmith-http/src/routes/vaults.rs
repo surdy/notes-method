@@ -10,6 +10,7 @@ use notesmith_core::VaultEngine;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+use crate::access::FromThisComputer;
 use crate::events::{self, EventType, VaultEvent};
 use crate::server::SharedAppState;
 
@@ -78,7 +79,10 @@ pub async fn list_vaults(
     Ok(Json(Value::Array(vaults)))
 }
 
+/// The folder of a vault can be read through the daemon, so only this route sets one, and only
+/// for requests from this computer.
 pub async fn add_vault(
+    _: FromThisComputer,
     State(state): State<SharedAppState>,
     Json(body): Json<AddVaultRequest>,
 ) -> Result<(StatusCode, Json<Value>), (StatusCode, Json<Value>)> {
@@ -417,6 +421,7 @@ mod tests {
     use tokio::sync::RwLock;
 
     use crate::{
+        access::FromThisComputer,
         events::{EventBuffer, create_event_channel},
         server::{AppState, SharedAppState, VaultState},
         watcher::WatcherState,
@@ -471,6 +476,7 @@ mod tests {
         let new_root = temp_dir.path().join("vaults").join("fresh");
 
         let (status, body) = add_vault(
+            FromThisComputer::assumed(),
             State(state.clone()),
             Json(AddVaultRequest {
                 name: "fresh".to_string(),
@@ -514,6 +520,7 @@ mod tests {
             .unwrap();
 
         let (status, body) = add_vault(
+            FromThisComputer::assumed(),
             State(state),
             Json(AddVaultRequest {
                 name: "fresh".to_string(),
@@ -541,6 +548,7 @@ mod tests {
         let new_root = temp_dir.path().join("vaults").join("kitted");
 
         let (status, body) = add_vault(
+            FromThisComputer::assumed(),
             State(state.clone()),
             Json(AddVaultRequest {
                 name: "kitted".to_string(),
@@ -585,6 +593,7 @@ mod tests {
         let new_root = temp_dir.path().join("vaults").join("bare");
 
         let (_status, body) = add_vault(
+            FromThisComputer::assumed(),
             State(state.clone()),
             Json(AddVaultRequest {
                 name: "bare".to_string(),
@@ -611,6 +620,7 @@ mod tests {
         let new_root = temp_dir.path().join("vaults").join("nope");
 
         let (status, body) = add_vault(
+            FromThisComputer::assumed(),
             State(state.clone()),
             Json(AddVaultRequest {
                 name: "nope".to_string(),

@@ -19,7 +19,7 @@
 use std::{
     collections::HashSet,
     convert::Infallible,
-    net::{IpAddr, Ipv4Addr, Ipv6Addr},
+    net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr},
     sync::{Arc, Mutex},
     task::{Context, Poll},
 };
@@ -27,8 +27,8 @@ use std::{
 use arc_swap::ArcSwap;
 use axum::{
     Json, Router,
-    extract::{Request, State},
-    http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode, header},
+    extract::{ConnectInfo, FromRequestParts, Request, State},
+    http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode, Uri, header, request::Parts},
     middleware::{self, Next},
     response::{IntoResponse, Response},
 };
@@ -360,6 +360,60 @@ fn preflight_response(request: &Request) -> Option<Response> {
     Some(response)
 }
 
+/// Proof that a request came straight from a program on the computer of the daemon. A handler
+/// that takes it answers no other request.
+///
+/// The peer alone does not show that: behind a proxy on this computer every request has a
+/// loopback peer. The proxy gives itself away when it passes the name on that the client used,
+/// or says for whom it asks. Headers can only take the permission away, never give it. A proxy
+/// that does neither cannot be told from a local program.
+#[derive(Debug)]
+pub struct FromThisComputer(());
+
+impl FromThisComputer {
+    pub(crate) const REFUSAL: &str = "Vaults can only be added on the computer where the Notesmith daemon runs, and this request came from elsewhere or through a proxy. Add the vault with the app on that computer, or add a section [vaults.<name>] with the path of the folder to Notesmith's config.toml there. In a container only config.toml works. The daemon takes the change over without a restart.";
+
+    pub(crate) fn check(parts: &Parts) -> Option<Self> {
+        let ConnectInfo(peer) = parts.extensions.get::<ConnectInfo<SocketAddr>>()?;
+        // An IPv6 socket shows IPv4 peers as `::ffff:127.0.0.1`.
+        let local_peer = peer.ip().to_canonical().is_loopback();
+        let local_host = match authority(&parts.uri, &parts.headers)?.0 {
+            Host::Ip(ip) => ip.is_loopback(),
+            Host::Name(name) => name == "localhost",
+        };
+        let forwarded = parts.headers.keys().any(added_by_proxy);
+        (local_peer && local_host && !forwarded).then_some(Self(()))
+    }
+
+    #[cfg(test)]
+    pub(crate) fn assumed() -> Self {
+        Self(())
+    }
+}
+
+impl<S: Sync> FromRequestParts<S> for FromThisComputer {
+    type Rejection = (StatusCode, Json<serde_json::Value>);
+
+    async fn from_request_parts(parts: &mut Parts, _: &S) -> Result<Self, Self::Rejection> {
+        Self::check(parts).ok_or_else(|| {
+            let body = serde_json::json!({
+                "error": "only_from_this_computer",
+                "message": Self::REFUSAL,
+            });
+            (StatusCode::FORBIDDEN, Json(body))
+        })
+    }
+}
+
+/// Whether proxies send this header to say for whom they ask.
+fn added_by_proxy(header: &HeaderName) -> bool {
+    let name = header.as_str();
+    ["forwarded", "via", "x-real-ip"].contains(&name)
+        || ["x-forwarded", "tailscale-"]
+            .iter()
+            .any(|prefix| name.starts_with(prefix))
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Host {
     Ip(IpAddr),
@@ -455,7 +509,11 @@ fn is_plain_address(ip: &IpAddr) -> bool {
 
 /// The one address in `Host` and the request line, or `None` when there are several.
 fn request_authority(request: &Request) -> Option<Authority> {
-    let mut hosts = request.headers().get_all(header::HOST).iter();
+    authority(request.uri(), request.headers())
+}
+
+fn authority(uri: &Uri, headers: &HeaderMap) -> Option<Authority> {
+    let mut hosts = headers.get_all(header::HOST).iter();
     let host = match hosts.next() {
         Some(host) => Some(parse_authority(host.to_str().ok()?)?),
         None => None,
@@ -463,7 +521,7 @@ fn request_authority(request: &Request) -> Option<Authority> {
     if hosts.next().is_some() {
         return None;
     }
-    let Some(uri) = request.uri().authority() else {
+    let Some(uri) = uri.authority() else {
         return host;
     };
     let uri = parse_authority(uri.as_str())?;
@@ -543,6 +601,92 @@ mod tests {
     use axum::body::Body;
 
     use super::*;
+
+    fn is_local(peer: Option<&str>, headers: &[(&str, &str)]) -> bool {
+        let mut request = Request::builder().uri("/api/app/vaults");
+        for (name, value) in headers {
+            request = request.header(*name, *value);
+        }
+        let (mut parts, _) = request.body(Body::empty()).unwrap().into_parts();
+        if let Some(peer) = peer {
+            let peer: SocketAddr = peer.parse().unwrap();
+            parts.extensions.insert(ConnectInfo(peer));
+        }
+        FromThisComputer::check(&parts).is_some()
+    }
+
+    #[test]
+    fn only_loopback_peers_are_on_this_computer() {
+        let host = [("host", "127.0.0.1:27183")];
+        for peer in [
+            "127.0.0.1:5000",
+            "127.8.9.1:5000",
+            "[::1]:5000",
+            "[::ffff:127.0.0.1]:5000",
+        ] {
+            assert!(is_local(Some(peer), &host), "{peer}");
+        }
+        for peer in [
+            "192.168.1.5:5000",
+            "100.64.0.7:5000",
+            "10.88.0.1:5000",
+            "0.0.0.0:5000",
+            "[::]:5000",
+            "[fe80::1]:5000",
+            "[fd7a:115c:a1e0::1]:5000",
+            "[::ffff:192.168.1.5]:5000",
+        ] {
+            assert!(!is_local(Some(peer), &host), "{peer}");
+        }
+        assert!(!is_local(None, &host), "unknown peer");
+    }
+
+    #[test]
+    fn a_request_through_a_proxy_is_not_from_this_computer() {
+        let peer = Some("127.0.0.1:5000");
+        for host in ["localhost", "LOCALHOST.:27183", "127.0.0.1", "[::1]:27183"] {
+            assert!(is_local(peer, &[("host", host)]), "{host}");
+        }
+        for host in [
+            "notes.example.com",
+            "server:27183",
+            "localhost.example.com",
+            "192.168.1.5:27183",
+            "0.0.0.0:27183",
+            "[::]:27183",
+            "127.0.0.1@example.com",
+            "",
+        ] {
+            assert!(!is_local(peer, &[("host", host)]), "{host}");
+        }
+        assert!(!is_local(peer, &[]), "no host");
+        let two = [("host", "localhost"), ("host", "notes.example.com")];
+        assert!(!is_local(peer, &two), "two hosts");
+
+        for header in [
+            "Forwarded",
+            "Via",
+            "X-Forwarded-For",
+            "X-Forwarded-Host",
+            "X-Forwarded-Proto",
+            "X-Real-IP",
+            "Tailscale-User-Login",
+        ] {
+            // Not even when it names this computer.
+            for value in ["127.0.0.1", ""] {
+                let headers = [("host", "localhost"), (header, value)];
+                assert!(!is_local(peer, &headers), "{header}: {value:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn no_header_makes_a_remote_request_local() {
+        for header in ["Forwarded", "X-Forwarded-For", "X-Real-IP", "Origin"] {
+            let headers = [("host", "localhost:27183"), (header, "127.0.0.1")];
+            assert!(!is_local(Some("192.168.1.5:5000"), &headers), "{header}");
+        }
+    }
 
     fn policy(bind: &str, hosts: &[&str], origins: &[&str]) -> AccessPolicy {
         let list = |entries: &[&str]| entries.iter().map(|entry| entry.to_string()).collect();

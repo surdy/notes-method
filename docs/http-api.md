@@ -20,6 +20,8 @@ Without `Sec-Fetch-Site`, `GET` requests below `/app/` are answered for every `O
 
 curl, the CLI and other programs send neither `Origin` nor `Sec-Fetch-Site`. Allowed origins other than the daemon's own get CORS headers. See [Who may use the daemon](vault-configuration.md#who-may-use-the-daemon) for the settings.
 
+Adding a vault, `POST /api/app/vaults`, is only possible from the computer on which the daemon runs, because it makes a folder readable. The request must come from a loopback address, name one in `Host` (or `localhost`), and carry no header of a proxy: `Forwarded`, `Via`, `X-Forwarded-*`, `X-Real-IP`, `Tailscale-*`. Otherwise the answer is `403` with `"error": "only_from_this_computer"`. See [Who may add a vault](vault-configuration.md#who-may-add-a-vault).
+
 ## Note paths
 
 Note paths are relative to the vault, with `/` between folders. The daemon answers `400` to a path
@@ -147,6 +149,7 @@ Returns server capabilities and deployment mode. Used by the frontend to determi
   "restart_required_fields": ["daemon.bind"],
   "folder_picker": false,
   "vaults_root": null,
+  "add_vault_refusal": null,
   "embeddings": {
     "compiled_in": false,
     "model": "bge-small-en-v1.5",
@@ -157,6 +160,8 @@ Returns server capabilities and deployment mode. Used by the frontend to determi
   }
 }
 ```
+
+`add_vault_refusal` is the reason why `POST /api/app/vaults` would refuse this client, as text to show, or `null`.
 
 The `embeddings` block advertises process-global facts only: `compiled_in` is
 `true` when the daemon was built with the `local-embed` feature (embed-capable),
@@ -2216,7 +2221,7 @@ the CLI with [`notesmith kit apply`](cli.md#kit-apply).
 
 ### `POST /api/app/vaults`
 
-Registers a new vault.
+Registers a new vault. Only from the computer on which the daemon runs, see [Access](#access).
 
 **Body:**
 ```json
@@ -2262,6 +2267,7 @@ the CLI — see [`notesmith kit apply`](cli.md#kit-apply).
 > finds the vault already live (a no-op).
 
 **Errors:**
+- `403 only_from_this_computer` — the request came from elsewhere or through a proxy; `message` says what to do instead
 - `409 vault_exists` — vault name already registered
 - `422 path_not_found` — path does not exist and `create` was not `true`
 - `422 path_create_failed` — `create:true` but the daemon could not create the
@@ -2272,7 +2278,7 @@ the CLI — see [`notesmith kit apply`](cli.md#kit-apply).
 
 ### `PUT /api/app/vaults/{name}`
 
-Updates a vault (rename).
+Renames a vault. Its folder cannot be changed with the API, only in `config.toml`.
 
 **Body:**
 ```json
@@ -2474,6 +2480,7 @@ The daemon serves plain HTTP and defers authentication under the LAN/VPN trust m
 location /mcp/ {
     proxy_pass http://127.0.0.1:27183;
     proxy_set_header Host $http_host;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
     proxy_buffering off;
     proxy_set_header Connection '';
     proxy_http_version 1.1;

@@ -77,6 +77,34 @@ An origin in `allowed_origins` can do everything the app can: read, change and d
 notes, and run jobs. An entry that cannot match is ignored, with an error in the log. See
 [ADR 0028](adr/0028-one-access-check-for-the-daemon.md).
 
+### Who may add a vault
+
+Every client can read the folder of a vault. So a vault can only be added, with the app or
+`POST /api/app/vaults`, on the computer on which the daemon runs. Everywhere else, and
+through a proxy, the daemon answers `403`, and the app shows the reason in place of the form.
+Open the app at `localhost` or `127.0.0.1`, or edit `config.toml` on that computer:
+
+```toml
+[vaults.work]
+path = "/srv/notes/work"
+```
+
+The daemon takes this over without a restart. It is also the way to give a vault another
+folder, to add one when `daemon.bind` is a single address of the network, and to add one in a
+container ([Deploying](../deploy/README.md#add-a-vault)).
+
+A proxy on the same computer looks like a local program, unless it passes the `Host` of the
+client on, or adds a header such as `X-Forwarded-For`. Tailscale Serve and Caddy do both.
+**nginx does neither by default**: whoever may use such a proxy can add vaults. Set both:
+
+```nginx
+proxy_set_header Host $http_host;
+proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+```
+
+The same holds for whatever forwards plain connections to `127.0.0.1`, such as `ssh -L` or
+`tailscale serve --tcp`: its clients count as local when they ask for `localhost`.
+
 ### AI agent discovery (`[agents]`)
 
 The desktop app auto-detects external agent CLIs (Copilot, Claude, Codex,

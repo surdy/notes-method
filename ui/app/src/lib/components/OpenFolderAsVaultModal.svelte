@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { onMount, tick } from 'svelte';
-	import { addVault, listKits, listVaults } from '$lib/api';
+	import { addVault, getCapabilities, listKits, listVaults } from '$lib/api';
 	import { API_BASE } from '$lib/api/core';
 	import { createConnectionClient } from '$lib/connection/connection-client';
 	import {
@@ -25,7 +25,9 @@
 		bridge?: TauriBridge | null;
 	} = $props();
 
-	let phase = $state<'picking' | 'naming' | 'submitting'>('picking');
+	let phase = $state<'picking' | 'naming' | 'submitting' | 'refused'>('picking');
+	let refusal = $state('');
+	let closeButton = $state<HTMLButtonElement | undefined>(undefined);
 	let path = $state('');
 	let name = $state('');
 	let existing = $state<string[]>([]);
@@ -56,6 +58,17 @@
 					serverName = null;
 				}
 			}
+		}
+		try {
+			refusal = (await getCapabilities()).add_vault_refusal ?? '';
+		} catch {
+			// Then the daemon says it when the vault is added.
+		}
+		if (refusal) {
+			phase = 'refused';
+			await tick();
+			closeButton?.focus();
+			return;
 		}
 		try {
 			existing = (await listVaults()).map((v) => v.name);
@@ -177,6 +190,13 @@
 
 		{#if phase === 'picking'}
 			<p class="modal-body">Choose a folder to register as a new vault…</p>
+		{:else if phase === 'refused'}
+			<p class="modal-body refusal">{refusal}</p>
+			<div class="modal-actions">
+				<button bind:this={closeButton} type="button" class="btn-secondary" onclick={onClose}>
+					Close
+				</button>
+			</div>
 		{:else}
 			{#if isRemoteDaemon}
 				<p class="modal-body">
@@ -275,6 +295,11 @@
 		margin: 0 0 12px;
 		font-size: 13px;
 		color: var(--text-secondary);
+	}
+
+	.refusal {
+		max-width: 480px;
+		overflow-wrap: anywhere;
 	}
 
 	.folder-path {

@@ -138,8 +138,27 @@ Key things to set in `config.toml`:
   [Who may use the daemon](../docs/vault-configuration.md#who-may-use-the-daemon).
 
 The container's `/config` mount must be writable. Notesmith updates
-`/config/notesmith/config.toml` when vaults are added, renamed, removed, or when
-the default vault changes from the desktop app or API.
+`/config/notesmith/config.toml` when vaults are renamed or removed, or when the default
+vault changes from the desktop app or API.
+
+### Add a vault
+
+Every client can read the folder of a vault, so the app and the API add vaults only on the
+computer of the daemon. The daemon in a container sees no client as such. Add vaults here:
+
+1. Mount the folder, for example `/home/user/work:/vaults/work:rw`, and recreate the
+   container. This is not needed for a folder below one that is mounted already.
+2. Add it to `config.toml` on the server:
+
+   ```toml
+   [vaults.work]
+   path = "/vaults/work"
+   ```
+
+   A running daemon takes the change over without a restart.
+3. If you want a kit in it:
+   `docker exec notesmith-daemon notesmith kit apply work-notes --path /vaults/work`
+   (or `podman exec`).
 
 ---
 
