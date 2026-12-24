@@ -1,48 +1,6 @@
 # Cases that may fail. Do not edit; see crates/notesmith-parity/README.md
-commonmark/atx-headings/041272438c.md :: html/strict-off
-commonmark/atx-headings/041272438c.md :: html/strict-on
-commonmark/atx-headings/041272438c.md :: metadata/headings
-commonmark/atx-headings/041272438c.md :: metadata/sections
-commonmark/atx-headings/1765314487.md :: html/strict-off
-commonmark/atx-headings/1765314487.md :: html/strict-on
-commonmark/atx-headings/1765314487.md :: metadata/headings
-commonmark/atx-headings/1765314487.md :: metadata/sections
-commonmark/atx-headings/32591a4100.md :: html/strict-off
-commonmark/atx-headings/32591a4100.md :: html/strict-on
-commonmark/atx-headings/32591a4100.md :: metadata/headings
-commonmark/atx-headings/32591a4100.md :: metadata/sections
-commonmark/atx-headings/53936cfe4b.md :: html/strict-off
-commonmark/atx-headings/53936cfe4b.md :: html/strict-on
-commonmark/atx-headings/53936cfe4b.md :: metadata/headings
-commonmark/atx-headings/53936cfe4b.md :: metadata/sections
-commonmark/atx-headings/6a692bacfb.md :: html/strict-off
-commonmark/atx-headings/6a692bacfb.md :: html/strict-on
-commonmark/atx-headings/6a692bacfb.md :: metadata/headings
-commonmark/atx-headings/6a692bacfb.md :: metadata/sections
-commonmark/atx-headings/7e15f54616.md :: html/strict-off
-commonmark/atx-headings/7e15f54616.md :: html/strict-on
-commonmark/atx-headings/7e15f54616.md :: metadata/headings
-commonmark/atx-headings/7e15f54616.md :: metadata/sections
-commonmark/atx-headings/81cf101031.md :: html/strict-off
-commonmark/atx-headings/81cf101031.md :: html/strict-on
-commonmark/atx-headings/81cf101031.md :: metadata/headings
-commonmark/atx-headings/81cf101031.md :: metadata/sections
-commonmark/atx-headings/d74a73b604.md :: html/strict-off
-commonmark/atx-headings/d74a73b604.md :: html/strict-on
-commonmark/atx-headings/d74a73b604.md :: metadata/headings
-commonmark/atx-headings/d74a73b604.md :: metadata/sections
 commonmark/atx-headings/e01fc09204.md :: html/strict-off
 commonmark/atx-headings/e01fc09204.md :: html/strict-on
-commonmark/atx-headings/e01fc09204.md :: metadata/headings
-commonmark/atx-headings/e01fc09204.md :: metadata/sections
-commonmark/atx-headings/e6c01e29ee.md :: html/strict-off
-commonmark/atx-headings/e6c01e29ee.md :: html/strict-on
-commonmark/atx-headings/e6c01e29ee.md :: metadata/headings
-commonmark/atx-headings/e6c01e29ee.md :: metadata/sections
-commonmark/atx-headings/eae54fcb4f.md :: html/strict-off
-commonmark/atx-headings/eae54fcb4f.md :: html/strict-on
-commonmark/atx-headings/eae54fcb4f.md :: metadata/headings
-commonmark/atx-headings/eae54fcb4f.md :: metadata/sections
 commonmark/autolinks/01d978b2c7.md :: html/strict-off
 commonmark/autolinks/01d978b2c7.md :: html/strict-on
 commonmark/autolinks/28ae0ab2a9.md :: html/strict-off
@@ -76,68 +34,6 @@ commonmark/backslash-escapes/daad09abee.md :: html/strict-off
 commonmark/backslash-escapes/daad09abee.md :: html/strict-on
 commonmark/backslash-escapes/daad09abee.md :: metadata/links
 commonmark/backslash-escapes/daad09abee.md :: metadata/unresolvedLinks
-commonmark/blank-lines/07cf99eb36.md :: html/strict-off
-commonmark/blank-lines/07cf99eb36.md :: html/strict-on
-commonmark/blank-lines/07cf99eb36.md :: metadata/headings
-commonmark/blank-lines/07cf99eb36.md :: metadata/sections
-commonmark/block-quotes/1712f1200f.md :: html/strict-off
-commonmark/block-quotes/1712f1200f.md :: html/strict-on
-commonmark/block-quotes/1712f1200f.md :: metadata/sections
-commonmark/block-quotes/340cb7f142.md :: html/strict-off
-commonmark/block-quotes/340cb7f142.md :: html/strict-on
-commonmark/block-quotes/340cb7f142.md :: metadata/sections
-commonmark/block-quotes/40129d6957.md :: html/strict-off
-commonmark/block-quotes/40129d6957.md :: html/strict-on
-commonmark/block-quotes/40129d6957.md :: metadata/sections
-commonmark/block-quotes/461fb4a7d8.md :: html/strict-off
-commonmark/block-quotes/461fb4a7d8.md :: html/strict-on
-commonmark/block-quotes/461fb4a7d8.md :: metadata/sections
-commonmark/block-quotes/473fc7ce46.md :: html/strict-off
-commonmark/block-quotes/473fc7ce46.md :: html/strict-on
-commonmark/block-quotes/473fc7ce46.md :: metadata/sections
-commonmark/block-quotes/4fb5b313a9.md :: html/strict-off
-commonmark/block-quotes/4fb5b313a9.md :: html/strict-on
-commonmark/block-quotes/4fb5b313a9.md :: metadata/sections
-commonmark/block-quotes/52b39cbdd3.md :: html/strict-off
-commonmark/block-quotes/52b39cbdd3.md :: html/strict-on
-commonmark/block-quotes/52b39cbdd3.md :: metadata/sections
-commonmark/block-quotes/60d3e60eaa.md :: html/strict-off
-commonmark/block-quotes/60d3e60eaa.md :: html/strict-on
-commonmark/block-quotes/60d3e60eaa.md :: metadata/sections
-commonmark/block-quotes/756567006a.md :: html/strict-off
-commonmark/block-quotes/756567006a.md :: html/strict-on
-commonmark/block-quotes/756567006a.md :: metadata/listItems
-commonmark/block-quotes/756567006a.md :: metadata/sections
-commonmark/block-quotes/76d0a3a7de.md :: html/strict-off
-commonmark/block-quotes/76d0a3a7de.md :: html/strict-on
-commonmark/block-quotes/76d0a3a7de.md :: metadata/sections
-commonmark/block-quotes/8bdbb662a8.md :: html/strict-off
-commonmark/block-quotes/8bdbb662a8.md :: html/strict-on
-commonmark/block-quotes/8bdbb662a8.md :: metadata/sections
-commonmark/block-quotes/94688c40a5.md :: html/strict-off
-commonmark/block-quotes/94688c40a5.md :: html/strict-on
-commonmark/block-quotes/94688c40a5.md :: metadata/sections
-commonmark/block-quotes/ad28b2812e.md :: html/strict-off
-commonmark/block-quotes/ad28b2812e.md :: html/strict-on
-commonmark/block-quotes/ad28b2812e.md :: metadata/sections
-commonmark/block-quotes/b9979a1178.md :: html/strict-off
-commonmark/block-quotes/b9979a1178.md :: html/strict-on
-commonmark/block-quotes/b9979a1178.md :: metadata/sections
-commonmark/block-quotes/c0f4f35df7.md :: html/strict-off
-commonmark/block-quotes/c0f4f35df7.md :: html/strict-on
-commonmark/block-quotes/c0f4f35df7.md :: metadata/sections
-commonmark/block-quotes/d36e85cbd3.md :: html/strict-off
-commonmark/block-quotes/d36e85cbd3.md :: html/strict-on
-commonmark/block-quotes/d36e85cbd3.md :: metadata/sections
-commonmark/block-quotes/dbe4f43b2f.md :: html/strict-off
-commonmark/block-quotes/dbe4f43b2f.md :: html/strict-on
-commonmark/block-quotes/dbe4f43b2f.md :: metadata/sections
-commonmark/block-quotes/e483395a8c.md :: html/strict-off
-commonmark/block-quotes/e483395a8c.md :: html/strict-on
-commonmark/block-quotes/e483395a8c.md :: metadata/sections
-commonmark/block-quotes/f7f7961358.md :: html/strict-off
-commonmark/block-quotes/f7f7961358.md :: html/strict-on
-commonmark/block-quotes/f7f7961358.md :: metadata/sections
 commonmark/code-spans/a8bc9034e0.md :: html/strict-off
 commonmark/code-spans/a8bc9034e0.md :: html/strict-on
 commonmark/code-spans/b050d27f2d.md :: html/strict-off
@@ -218,10 +114,6 @@ commonmark/emphasis-and-strong-emphasis/5c00990de2.md :: html/strict-off
 commonmark/emphasis-and-strong-emphasis/5c00990de2.md :: html/strict-on
 commonmark/emphasis-and-strong-emphasis/5d452719df.md :: html/strict-off
 commonmark/emphasis-and-strong-emphasis/5d452719df.md :: html/strict-on
-commonmark/emphasis-and-strong-emphasis/5e0f8e2325.md :: html/strict-off
-commonmark/emphasis-and-strong-emphasis/5e0f8e2325.md :: html/strict-on
-commonmark/emphasis-and-strong-emphasis/5e0f8e2325.md :: metadata/listItems
-commonmark/emphasis-and-strong-emphasis/5e0f8e2325.md :: metadata/sections
 commonmark/emphasis-and-strong-emphasis/62be71b5bb.md :: html/strict-off
 commonmark/emphasis-and-strong-emphasis/62be71b5bb.md :: html/strict-on
 commonmark/emphasis-and-strong-emphasis/6c70068db3.md :: html/strict-off
@@ -359,23 +251,10 @@ commonmark/entity-and-numeric-character-references/c7b2cecd14.md :: html/strict-
 commonmark/entity-and-numeric-character-references/c7b2cecd14.md :: html/strict-on
 commonmark/entity-and-numeric-character-references/db346234be.md :: html/strict-off
 commonmark/entity-and-numeric-character-references/db346234be.md :: html/strict-on
-commonmark/entity-and-numeric-character-references/db346234be.md :: metadata/listItems
-commonmark/entity-and-numeric-character-references/db346234be.md :: metadata/sections
 commonmark/entity-and-numeric-character-references/e745966d02.md :: html/strict-off
 commonmark/entity-and-numeric-character-references/e745966d02.md :: html/strict-on
-commonmark/fenced-code-blocks/275c634b8b.md :: html/strict-off
-commonmark/fenced-code-blocks/275c634b8b.md :: html/strict-on
-commonmark/fenced-code-blocks/275c634b8b.md :: metadata/headings
-commonmark/fenced-code-blocks/275c634b8b.md :: metadata/sections
-commonmark/fenced-code-blocks/3777bf9054.md :: html/strict-off
-commonmark/fenced-code-blocks/3777bf9054.md :: html/strict-on
-commonmark/fenced-code-blocks/3777bf9054.md :: metadata/sections
 commonmark/hard-line-breaks/0835cc2c36.md :: html/strict-off
 commonmark/hard-line-breaks/0835cc2c36.md :: html/strict-on
-commonmark/hard-line-breaks/15e302edb3.md :: html/strict-off
-commonmark/hard-line-breaks/15e302edb3.md :: html/strict-on
-commonmark/hard-line-breaks/15e302edb3.md :: metadata/headings
-commonmark/hard-line-breaks/15e302edb3.md :: metadata/sections
 commonmark/hard-line-breaks/61b0304d33.md :: html/strict-off
 commonmark/hard-line-breaks/61b0304d33.md :: html/strict-on
 commonmark/hard-line-breaks/75256cad4d.md :: html/strict-on
@@ -419,8 +298,6 @@ commonmark/html-blocks/499495add4.md :: html/strict-on
 commonmark/html-blocks/499495add4.md :: metadata/sections
 commonmark/html-blocks/4a764245a6.md :: html/strict-off
 commonmark/html-blocks/4a764245a6.md :: html/strict-on
-commonmark/html-blocks/4a764245a6.md :: metadata/listItems
-commonmark/html-blocks/4a764245a6.md :: metadata/sections
 commonmark/html-blocks/4b87e8a3d5.md :: html/strict-off
 commonmark/html-blocks/4b87e8a3d5.md :: html/strict-on
 commonmark/html-blocks/4b87e8a3d5.md :: metadata/sections
@@ -560,18 +437,6 @@ commonmark/images/f6c7879969.md :: html/strict-off
 commonmark/images/f6c7879969.md :: html/strict-on
 commonmark/images/f6c7879969.md :: metadata/referenceLinks
 commonmark/images/f6c7879969.md :: metadata/sections
-commonmark/indented-code-blocks/4533f1b765.md :: html/strict-off
-commonmark/indented-code-blocks/4533f1b765.md :: html/strict-on
-commonmark/indented-code-blocks/4533f1b765.md :: metadata/listItems
-commonmark/indented-code-blocks/4533f1b765.md :: metadata/sections
-commonmark/indented-code-blocks/a982dddcbd.md :: html/strict-off
-commonmark/indented-code-blocks/a982dddcbd.md :: html/strict-on
-commonmark/indented-code-blocks/a982dddcbd.md :: metadata/listItems
-commonmark/indented-code-blocks/a982dddcbd.md :: metadata/sections
-commonmark/indented-code-blocks/d2d798ba61.md :: html/strict-off
-commonmark/indented-code-blocks/d2d798ba61.md :: html/strict-on
-commonmark/indented-code-blocks/d2d798ba61.md :: metadata/headings
-commonmark/indented-code-blocks/d2d798ba61.md :: metadata/sections
 commonmark/link-reference-definitions/005b283c63.md :: html/strict-off
 commonmark/link-reference-definitions/005b283c63.md :: html/strict-on
 commonmark/link-reference-definitions/005b283c63.md :: metadata/referenceLinks
@@ -584,13 +449,8 @@ commonmark/link-reference-definitions/301738ee30.md :: html/strict-off
 commonmark/link-reference-definitions/301738ee30.md :: html/strict-on
 commonmark/link-reference-definitions/301738ee30.md :: metadata/referenceLinks
 commonmark/link-reference-definitions/301738ee30.md :: metadata/sections
-commonmark/link-reference-definitions/35be8a2631.md :: html/strict-off
-commonmark/link-reference-definitions/35be8a2631.md :: html/strict-on
-commonmark/link-reference-definitions/35be8a2631.md :: metadata/headings
-commonmark/link-reference-definitions/35be8a2631.md :: metadata/sections
 commonmark/link-reference-definitions/5032fff72f.md :: html/strict-off
 commonmark/link-reference-definitions/5032fff72f.md :: html/strict-on
-commonmark/link-reference-definitions/5032fff72f.md :: metadata/headings
 commonmark/link-reference-definitions/5032fff72f.md :: metadata/referenceLinks
 commonmark/link-reference-definitions/5032fff72f.md :: metadata/sections
 commonmark/link-reference-definitions/526f3a0142.md :: html/strict-off
@@ -604,7 +464,6 @@ commonmark/link-reference-definitions/6252a7b81a.md :: metadata/sections
 commonmark/link-reference-definitions/91b49669ed.md :: html/strict-off
 commonmark/link-reference-definitions/91b49669ed.md :: html/strict-on
 commonmark/link-reference-definitions/91b49669ed.md :: metadata/referenceLinks
-commonmark/link-reference-definitions/91b49669ed.md :: metadata/sections
 commonmark/link-reference-definitions/a39691dad4.md :: html/strict-off
 commonmark/link-reference-definitions/a39691dad4.md :: html/strict-on
 commonmark/link-reference-definitions/a39691dad4.md :: metadata/referenceLinks
@@ -875,235 +734,16 @@ commonmark/links/ee038fcd4d.md :: metadata/links
 commonmark/links/ee038fcd4d.md :: metadata/unresolvedLinks
 commonmark/links/f7230e4a03.md :: html/strict-off
 commonmark/links/f7230e4a03.md :: html/strict-on
-commonmark/list-items/0693847956.md :: html/strict-off
-commonmark/list-items/0693847956.md :: html/strict-on
-commonmark/list-items/0693847956.md :: metadata/listItems
-commonmark/list-items/0693847956.md :: metadata/sections
-commonmark/list-items/0e3c253020.md :: html/strict-off
-commonmark/list-items/0e3c253020.md :: html/strict-on
-commonmark/list-items/0e3c253020.md :: metadata/listItems
-commonmark/list-items/0e3c253020.md :: metadata/sections
-commonmark/list-items/1371401d8e.md :: html/strict-off
-commonmark/list-items/1371401d8e.md :: html/strict-on
-commonmark/list-items/1371401d8e.md :: metadata/listItems
-commonmark/list-items/1371401d8e.md :: metadata/sections
-commonmark/list-items/211a2bf123.md :: html/strict-off
-commonmark/list-items/211a2bf123.md :: html/strict-on
-commonmark/list-items/211a2bf123.md :: metadata/listItems
-commonmark/list-items/211a2bf123.md :: metadata/sections
-commonmark/list-items/23d852d5b2.md :: html/strict-off
-commonmark/list-items/23d852d5b2.md :: html/strict-on
-commonmark/list-items/23d852d5b2.md :: metadata/listItems
-commonmark/list-items/23d852d5b2.md :: metadata/sections
-commonmark/list-items/29628a214e.md :: html/strict-off
-commonmark/list-items/29628a214e.md :: html/strict-on
-commonmark/list-items/29628a214e.md :: metadata/listItems
-commonmark/list-items/29628a214e.md :: metadata/sections
-commonmark/list-items/2bf5e0db8a.md :: html/strict-off
-commonmark/list-items/2bf5e0db8a.md :: html/strict-on
-commonmark/list-items/2bf5e0db8a.md :: metadata/sections
-commonmark/list-items/2fab518d82.md :: html/strict-off
-commonmark/list-items/2fab518d82.md :: html/strict-on
-commonmark/list-items/2fab518d82.md :: metadata/listItems
-commonmark/list-items/2fab518d82.md :: metadata/sections
-commonmark/list-items/31251febfa.md :: html/strict-off
-commonmark/list-items/31251febfa.md :: html/strict-on
-commonmark/list-items/31251febfa.md :: metadata/listItems
-commonmark/list-items/31251febfa.md :: metadata/sections
-commonmark/list-items/35a98a15b8.md :: html/strict-off
-commonmark/list-items/35a98a15b8.md :: html/strict-on
-commonmark/list-items/35a98a15b8.md :: metadata/listItems
-commonmark/list-items/35a98a15b8.md :: metadata/sections
-commonmark/list-items/3abfe228a8.md :: html/strict-off
-commonmark/list-items/3abfe228a8.md :: html/strict-on
-commonmark/list-items/3abfe228a8.md :: metadata/listItems
-commonmark/list-items/3abfe228a8.md :: metadata/sections
-commonmark/list-items/41478337dc.md :: html/strict-off
-commonmark/list-items/41478337dc.md :: html/strict-on
-commonmark/list-items/41478337dc.md :: metadata/listItems
-commonmark/list-items/41478337dc.md :: metadata/sections
-commonmark/list-items/53a0011fd8.md :: html/strict-off
-commonmark/list-items/53a0011fd8.md :: html/strict-on
-commonmark/list-items/53a0011fd8.md :: metadata/listItems
-commonmark/list-items/53a0011fd8.md :: metadata/sections
-commonmark/list-items/54a660c534.md :: html/strict-off
-commonmark/list-items/54a660c534.md :: html/strict-on
-commonmark/list-items/54a660c534.md :: metadata/listItems
-commonmark/list-items/54a660c534.md :: metadata/sections
-commonmark/list-items/5b7d0e873f.md :: html/strict-off
-commonmark/list-items/5b7d0e873f.md :: html/strict-on
-commonmark/list-items/5b7d0e873f.md :: metadata/listItems
-commonmark/list-items/5b7d0e873f.md :: metadata/sections
-commonmark/list-items/6b57543fa0.md :: html/strict-off
-commonmark/list-items/6b57543fa0.md :: html/strict-on
-commonmark/list-items/6b57543fa0.md :: metadata/listItems
-commonmark/list-items/6b57543fa0.md :: metadata/sections
-commonmark/list-items/851e39998c.md :: html/strict-off
-commonmark/list-items/851e39998c.md :: html/strict-on
-commonmark/list-items/851e39998c.md :: metadata/listItems
-commonmark/list-items/851e39998c.md :: metadata/sections
-commonmark/list-items/87dbaddc82.md :: html/strict-off
-commonmark/list-items/87dbaddc82.md :: html/strict-on
-commonmark/list-items/87dbaddc82.md :: metadata/listItems
-commonmark/list-items/87dbaddc82.md :: metadata/sections
-commonmark/list-items/ad550dde3c.md :: html/strict-off
-commonmark/list-items/ad550dde3c.md :: html/strict-on
-commonmark/list-items/ad550dde3c.md :: metadata/listItems
-commonmark/list-items/ad550dde3c.md :: metadata/sections
-commonmark/list-items/b3905417fc.md :: html/strict-off
-commonmark/list-items/b3905417fc.md :: html/strict-on
-commonmark/list-items/b3905417fc.md :: metadata/listItems
-commonmark/list-items/b3905417fc.md :: metadata/sections
-commonmark/list-items/b43e5a93cd.md :: html/strict-off
-commonmark/list-items/b43e5a93cd.md :: html/strict-on
-commonmark/list-items/b43e5a93cd.md :: metadata/listItems
-commonmark/list-items/b43e5a93cd.md :: metadata/sections
-commonmark/list-items/b51dd03cbd.md :: html/strict-off
-commonmark/list-items/b51dd03cbd.md :: html/strict-on
-commonmark/list-items/b51dd03cbd.md :: metadata/listItems
-commonmark/list-items/b51dd03cbd.md :: metadata/sections
-commonmark/list-items/b651f6e50f.md :: html/strict-off
-commonmark/list-items/b651f6e50f.md :: html/strict-on
-commonmark/list-items/b651f6e50f.md :: metadata/listItems
-commonmark/list-items/b651f6e50f.md :: metadata/sections
-commonmark/list-items/c1956f7820.md :: html/strict-off
-commonmark/list-items/c1956f7820.md :: html/strict-on
-commonmark/list-items/c1956f7820.md :: metadata/listItems
-commonmark/list-items/c1956f7820.md :: metadata/sections
-commonmark/list-items/c8997df083.md :: html/strict-off
-commonmark/list-items/c8997df083.md :: html/strict-on
-commonmark/list-items/c8997df083.md :: metadata/listItems
-commonmark/list-items/c8997df083.md :: metadata/sections
-commonmark/list-items/cdbcae1510.md :: html/strict-off
-commonmark/list-items/cdbcae1510.md :: html/strict-on
-commonmark/list-items/cdbcae1510.md :: metadata/listItems
-commonmark/list-items/cdbcae1510.md :: metadata/sections
-commonmark/list-items/d70d73a82b.md :: html/strict-off
-commonmark/list-items/d70d73a82b.md :: html/strict-on
-commonmark/list-items/d70d73a82b.md :: metadata/listItems
-commonmark/list-items/d70d73a82b.md :: metadata/sections
-commonmark/list-items/da69b76ff5.md :: html/strict-off
-commonmark/list-items/da69b76ff5.md :: html/strict-on
-commonmark/list-items/da69b76ff5.md :: metadata/listItems
-commonmark/list-items/da69b76ff5.md :: metadata/sections
-commonmark/list-items/deecfcba3e.md :: html/strict-off
-commonmark/list-items/deecfcba3e.md :: html/strict-on
-commonmark/list-items/deecfcba3e.md :: metadata/listItems
-commonmark/list-items/deecfcba3e.md :: metadata/sections
-commonmark/list-items/e805bda0b1.md :: html/strict-off
-commonmark/list-items/e805bda0b1.md :: html/strict-on
-commonmark/list-items/e805bda0b1.md :: metadata/listItems
-commonmark/list-items/e805bda0b1.md :: metadata/sections
-commonmark/list-items/e80751e632.md :: html/strict-off
-commonmark/list-items/e80751e632.md :: html/strict-on
-commonmark/list-items/e80751e632.md :: metadata/listItems
-commonmark/list-items/e80751e632.md :: metadata/sections
-commonmark/list-items/eb47dc17ce.md :: html/strict-off
-commonmark/list-items/eb47dc17ce.md :: html/strict-on
-commonmark/list-items/eb47dc17ce.md :: metadata/listItems
-commonmark/list-items/eb47dc17ce.md :: metadata/sections
-commonmark/list-items/ed22eab0dd.md :: html/strict-off
-commonmark/list-items/ed22eab0dd.md :: html/strict-on
-commonmark/list-items/ed22eab0dd.md :: metadata/listItems
-commonmark/list-items/ed22eab0dd.md :: metadata/sections
-commonmark/list-items/edca700887.md :: html/strict-off
-commonmark/list-items/edca700887.md :: html/strict-on
-commonmark/list-items/edca700887.md :: metadata/listItems
-commonmark/list-items/edca700887.md :: metadata/sections
-commonmark/list-items/ef45346ff7.md :: html/strict-off
-commonmark/list-items/ef45346ff7.md :: html/strict-on
-commonmark/list-items/ef45346ff7.md :: metadata/listItems
-commonmark/list-items/ef45346ff7.md :: metadata/sections
-commonmark/lists/06d7773cdc.md :: html/strict-off
-commonmark/lists/06d7773cdc.md :: html/strict-on
-commonmark/lists/06d7773cdc.md :: metadata/listItems
-commonmark/lists/06d7773cdc.md :: metadata/sections
-commonmark/lists/095122e9aa.md :: html/strict-off
-commonmark/lists/095122e9aa.md :: html/strict-on
-commonmark/lists/095122e9aa.md :: metadata/listItems
-commonmark/lists/095122e9aa.md :: metadata/sections
-commonmark/lists/1dbd9c1730.md :: html/strict-off
-commonmark/lists/1dbd9c1730.md :: html/strict-on
-commonmark/lists/1dbd9c1730.md :: metadata/listItems
-commonmark/lists/1dbd9c1730.md :: metadata/sections
-commonmark/lists/24f157beb3.md :: html/strict-off
-commonmark/lists/24f157beb3.md :: html/strict-on
-commonmark/lists/24f157beb3.md :: metadata/listItems
-commonmark/lists/24f157beb3.md :: metadata/sections
-commonmark/lists/38abe2e7b4.md :: html/strict-off
-commonmark/lists/38abe2e7b4.md :: html/strict-on
-commonmark/lists/38abe2e7b4.md :: metadata/listItems
-commonmark/lists/38abe2e7b4.md :: metadata/sections
-commonmark/lists/3aa9f86216.md :: html/strict-off
-commonmark/lists/3aa9f86216.md :: html/strict-on
-commonmark/lists/3aa9f86216.md :: metadata/listItems
-commonmark/lists/3aa9f86216.md :: metadata/sections
-commonmark/lists/3cf7ee2f31.md :: html/strict-off
-commonmark/lists/3cf7ee2f31.md :: html/strict-on
-commonmark/lists/3cf7ee2f31.md :: metadata/listItems
-commonmark/lists/3cf7ee2f31.md :: metadata/sections
-commonmark/lists/463c7c3f95.md :: html/strict-off
-commonmark/lists/463c7c3f95.md :: html/strict-on
-commonmark/lists/463c7c3f95.md :: metadata/listItems
-commonmark/lists/463c7c3f95.md :: metadata/sections
 commonmark/lists/697a4cadcc.md :: html/strict-off
 commonmark/lists/697a4cadcc.md :: html/strict-on
-commonmark/lists/697a4cadcc.md :: metadata/listItems
 commonmark/lists/697a4cadcc.md :: metadata/sections
 commonmark/lists/6afee84cac.md :: html/strict-off
 commonmark/lists/6afee84cac.md :: html/strict-on
-commonmark/lists/6afee84cac.md :: metadata/listItems
 commonmark/lists/6afee84cac.md :: metadata/referenceLinks
-commonmark/lists/6afee84cac.md :: metadata/sections
-commonmark/lists/821463cb7b.md :: html/strict-off
-commonmark/lists/821463cb7b.md :: html/strict-on
-commonmark/lists/821463cb7b.md :: metadata/listItems
-commonmark/lists/821463cb7b.md :: metadata/sections
-commonmark/lists/880e9f978e.md :: html/strict-off
-commonmark/lists/880e9f978e.md :: html/strict-on
-commonmark/lists/880e9f978e.md :: metadata/listItems
-commonmark/lists/880e9f978e.md :: metadata/sections
-commonmark/lists/8b34eddfdd.md :: html/strict-off
-commonmark/lists/8b34eddfdd.md :: html/strict-on
-commonmark/lists/8b34eddfdd.md :: metadata/listItems
-commonmark/lists/8b34eddfdd.md :: metadata/sections
-commonmark/lists/90f837593a.md :: html/strict-off
-commonmark/lists/90f837593a.md :: html/strict-on
-commonmark/lists/90f837593a.md :: metadata/listItems
-commonmark/lists/90f837593a.md :: metadata/sections
 commonmark/lists/98b7c432bd.md :: html/strict-off
 commonmark/lists/98b7c432bd.md :: html/strict-on
-commonmark/lists/98b7c432bd.md :: metadata/listItems
 commonmark/lists/98b7c432bd.md :: metadata/sections
-commonmark/lists/c62b65108b.md :: html/strict-off
-commonmark/lists/c62b65108b.md :: html/strict-on
-commonmark/lists/c62b65108b.md :: metadata/listItems
-commonmark/lists/c62b65108b.md :: metadata/sections
-commonmark/lists/d4e8a956eb.md :: html/strict-off
-commonmark/lists/d4e8a956eb.md :: html/strict-on
-commonmark/lists/d4e8a956eb.md :: metadata/listItems
-commonmark/lists/d4e8a956eb.md :: metadata/sections
-commonmark/lists/e4af020475.md :: html/strict-off
-commonmark/lists/e4af020475.md :: html/strict-on
-commonmark/lists/e4af020475.md :: metadata/listItems
-commonmark/lists/e4af020475.md :: metadata/sections
-commonmark/lists/f78b02f1b6.md :: html/strict-off
-commonmark/lists/f78b02f1b6.md :: html/strict-on
-commonmark/lists/f78b02f1b6.md :: metadata/listItems
-commonmark/lists/f78b02f1b6.md :: metadata/sections
-commonmark/lists/f8908e73af.md :: html/strict-off
-commonmark/lists/f8908e73af.md :: html/strict-on
-commonmark/lists/f8908e73af.md :: metadata/listItems
-commonmark/lists/f8908e73af.md :: metadata/sections
-commonmark/lists/feb7f01950.md :: html/strict-off
-commonmark/lists/feb7f01950.md :: html/strict-on
-commonmark/lists/feb7f01950.md :: metadata/listItems
-commonmark/lists/feb7f01950.md :: metadata/sections
 commonmark/paragraphs/c9caa72d56.md :: html/strict-on
-commonmark/precedence/1c7a2eadb3.md :: html/strict-off
-commonmark/precedence/1c7a2eadb3.md :: html/strict-on
-commonmark/precedence/1c7a2eadb3.md :: metadata/listItems
-commonmark/precedence/1c7a2eadb3.md :: metadata/sections
 commonmark/raw-html/236d4faaea.md :: html/strict-off
 commonmark/raw-html/236d4faaea.md :: html/strict-on
 commonmark/raw-html/513c5a54ea.md :: html/strict-off
@@ -1122,123 +762,10 @@ commonmark/raw-html/de37f31200.md :: html/strict-off
 commonmark/raw-html/de37f31200.md :: html/strict-on
 commonmark/setext-headings/09fa2289b6.md :: html/strict-off
 commonmark/setext-headings/09fa2289b6.md :: html/strict-on
-commonmark/setext-headings/09fa2289b6.md :: metadata/headings
-commonmark/setext-headings/09fa2289b6.md :: metadata/sections
-commonmark/setext-headings/2a2eddaaa2.md :: html/strict-off
-commonmark/setext-headings/2a2eddaaa2.md :: html/strict-on
-commonmark/setext-headings/2a2eddaaa2.md :: metadata/headings
-commonmark/setext-headings/2a2eddaaa2.md :: metadata/sections
-commonmark/setext-headings/4c458882a3.md :: html/strict-off
-commonmark/setext-headings/4c458882a3.md :: html/strict-on
-commonmark/setext-headings/4c458882a3.md :: metadata/headings
-commonmark/setext-headings/4c458882a3.md :: metadata/sections
-commonmark/setext-headings/5b526c4ec7.md :: html/strict-off
-commonmark/setext-headings/5b526c4ec7.md :: html/strict-on
-commonmark/setext-headings/5b526c4ec7.md :: metadata/listItems
-commonmark/setext-headings/5b526c4ec7.md :: metadata/sections
-commonmark/setext-headings/78f1079871.md :: html/strict-off
-commonmark/setext-headings/78f1079871.md :: html/strict-on
-commonmark/setext-headings/78f1079871.md :: metadata/sections
-commonmark/setext-headings/7dfa12b39b.md :: html/strict-off
-commonmark/setext-headings/7dfa12b39b.md :: html/strict-on
-commonmark/setext-headings/7dfa12b39b.md :: metadata/sections
-commonmark/setext-headings/8a7262320b.md :: html/strict-off
-commonmark/setext-headings/8a7262320b.md :: html/strict-on
-commonmark/setext-headings/8a7262320b.md :: metadata/sections
 commonmark/setext-headings/9680949c8f.md :: html/strict-off
 commonmark/setext-headings/9680949c8f.md :: html/strict-on
-commonmark/setext-headings/a17e60c3d1.md :: html/strict-off
-commonmark/setext-headings/a17e60c3d1.md :: html/strict-on
-commonmark/setext-headings/a17e60c3d1.md :: metadata/headings
-commonmark/setext-headings/a17e60c3d1.md :: metadata/sections
-commonmark/setext-headings/a53f1dfb6b.md :: html/strict-off
-commonmark/setext-headings/a53f1dfb6b.md :: html/strict-on
-commonmark/setext-headings/a53f1dfb6b.md :: metadata/headings
-commonmark/setext-headings/a53f1dfb6b.md :: metadata/sections
-commonmark/setext-headings/a904ea1f04.md :: html/strict-off
-commonmark/setext-headings/a904ea1f04.md :: html/strict-on
-commonmark/setext-headings/a904ea1f04.md :: metadata/headings
-commonmark/setext-headings/a904ea1f04.md :: metadata/sections
-commonmark/setext-headings/ae93c15084.md :: html/strict-off
-commonmark/setext-headings/ae93c15084.md :: html/strict-on
-commonmark/setext-headings/ae93c15084.md :: metadata/listItems
-commonmark/setext-headings/ae93c15084.md :: metadata/sections
-commonmark/setext-headings/b25d03efe4.md :: html/strict-off
-commonmark/setext-headings/b25d03efe4.md :: html/strict-on
-commonmark/setext-headings/b25d03efe4.md :: metadata/headings
-commonmark/setext-headings/b25d03efe4.md :: metadata/sections
-commonmark/setext-headings/b39cc0a9e1.md :: html/strict-off
-commonmark/setext-headings/b39cc0a9e1.md :: html/strict-on
-commonmark/setext-headings/b39cc0a9e1.md :: metadata/sections
-commonmark/setext-headings/ded589fbff.md :: html/strict-off
-commonmark/setext-headings/ded589fbff.md :: html/strict-on
-commonmark/setext-headings/ded589fbff.md :: metadata/sections
-commonmark/setext-headings/f1b5a49fc6.md :: html/strict-off
-commonmark/setext-headings/f1b5a49fc6.md :: html/strict-on
-commonmark/setext-headings/f1b5a49fc6.md :: metadata/headings
-commonmark/setext-headings/f1b5a49fc6.md :: metadata/sections
-commonmark/setext-headings/f327087daf.md :: html/strict-off
-commonmark/setext-headings/f327087daf.md :: html/strict-on
-commonmark/setext-headings/f327087daf.md :: metadata/headings
-commonmark/setext-headings/f327087daf.md :: metadata/sections
-commonmark/setext-headings/ffbb95968b.md :: html/strict-off
-commonmark/setext-headings/ffbb95968b.md :: html/strict-on
-commonmark/setext-headings/ffbb95968b.md :: metadata/sections
-commonmark/tabs/1c3cc5a191.md :: html/strict-off
-commonmark/tabs/1c3cc5a191.md :: html/strict-on
-commonmark/tabs/1c3cc5a191.md :: metadata/listItems
-commonmark/tabs/1c3cc5a191.md :: metadata/sections
-commonmark/tabs/41c1bdf36e.md :: html/strict-off
-commonmark/tabs/41c1bdf36e.md :: html/strict-on
-commonmark/tabs/41c1bdf36e.md :: metadata/listItems
-commonmark/tabs/41c1bdf36e.md :: metadata/sections
-commonmark/tabs/462d56f7e6.md :: html/strict-off
-commonmark/tabs/462d56f7e6.md :: html/strict-on
-commonmark/tabs/462d56f7e6.md :: metadata/listItems
-commonmark/tabs/462d56f7e6.md :: metadata/sections
-commonmark/tabs/5eea125561.md :: html/strict-off
-commonmark/tabs/5eea125561.md :: html/strict-on
-commonmark/tabs/5eea125561.md :: metadata/sections
-commonmark/tabs/d962da7297.md :: html/strict-off
-commonmark/tabs/d962da7297.md :: html/strict-on
-commonmark/tabs/d962da7297.md :: metadata/headings
-commonmark/tabs/d962da7297.md :: metadata/sections
-commonmark/tabs/f3c1a71f47.md :: html/strict-off
-commonmark/tabs/f3c1a71f47.md :: html/strict-on
-commonmark/tabs/f3c1a71f47.md :: metadata/listItems
-commonmark/tabs/f3c1a71f47.md :: metadata/sections
-commonmark/thematic-breaks/24d288ec83.md :: html/strict-off
-commonmark/thematic-breaks/24d288ec83.md :: html/strict-on
-commonmark/thematic-breaks/24d288ec83.md :: metadata/sections
-commonmark/thematic-breaks/2787f2e760.md :: html/strict-off
-commonmark/thematic-breaks/2787f2e760.md :: html/strict-on
-commonmark/thematic-breaks/2787f2e760.md :: metadata/headings
-commonmark/thematic-breaks/2787f2e760.md :: metadata/sections
-commonmark/thematic-breaks/4601913f26.md :: html/strict-off
-commonmark/thematic-breaks/4601913f26.md :: html/strict-on
-commonmark/thematic-breaks/4601913f26.md :: metadata/listItems
-commonmark/thematic-breaks/4601913f26.md :: metadata/sections
-commonmark/thematic-breaks/54dfa0be33.md :: html/strict-off
-commonmark/thematic-breaks/54dfa0be33.md :: html/strict-on
-commonmark/thematic-breaks/54dfa0be33.md :: metadata/sections
-commonmark/thematic-breaks/5d12feff19.md :: html/strict-off
-commonmark/thematic-breaks/5d12feff19.md :: html/strict-on
-commonmark/thematic-breaks/5d12feff19.md :: metadata/listItems
-commonmark/thematic-breaks/5d12feff19.md :: metadata/sections
 commonmark/thematic-breaks/742f17d95c.md :: html/strict-off
 commonmark/thematic-breaks/742f17d95c.md :: html/strict-on
-commonmark/thematic-breaks/b7d0010830.md :: html/strict-off
-commonmark/thematic-breaks/b7d0010830.md :: html/strict-on
-commonmark/thematic-breaks/b7d0010830.md :: metadata/sections
-commonmark/thematic-breaks/d50be1c88b.md :: html/strict-off
-commonmark/thematic-breaks/d50be1c88b.md :: html/strict-on
-commonmark/thematic-breaks/d50be1c88b.md :: metadata/sections
-commonmark/thematic-breaks/eb71703b72.md :: html/strict-off
-commonmark/thematic-breaks/eb71703b72.md :: html/strict-on
-commonmark/thematic-breaks/eb71703b72.md :: metadata/sections
-commonmark/thematic-breaks/f2eb788755.md :: html/strict-off
-commonmark/thematic-breaks/f2eb788755.md :: html/strict-on
-commonmark/thematic-breaks/f2eb788755.md :: metadata/sections
 gfm/autolinks/01dab0a675.md :: html/strict-off
 gfm/autolinks/01dab0a675.md :: html/strict-on
 gfm/autolinks/2a7db8a0b0.md :: html/strict-off
@@ -1314,7 +841,6 @@ gfm/tables/b9fd1ce17f.md :: metadata/sections
 gfm/task-list-items/0923b1da61.md :: html/strict-off
 gfm/task-list-items/0923b1da61.md :: html/strict-on
 gfm/task-list-items/0923b1da61.md :: metadata/listItems
-gfm/task-list-items/0923b1da61.md :: metadata/sections
 golden-vault/Calendar/2026/08/2026-08-04 0930 Acme Corp sync.md :: html/strict-off
 golden-vault/Calendar/2026/08/2026-08-04 0930 Acme Corp sync.md :: html/strict-on
 golden-vault/Calendar/2026/08/2026-08-04 0930 Acme Corp sync.md :: metadata/frontmatter
@@ -1329,8 +855,6 @@ golden-vault/Customers/Acme Corp/Account Info.md :: metadata/frontmatter
 golden-vault/Customers/Acme Corp/Account Info.md :: metadata/frontmatterLinks
 golden-vault/Customers/Acme Corp/Account Info.md :: metadata/frontmatterOrder
 golden-vault/Customers/Acme Corp/Account Info.md :: metadata/frontmatterPosition
-golden-vault/Customers/Acme Corp/Account Info.md :: metadata/headings
-golden-vault/Customers/Acme Corp/Account Info.md :: metadata/listItems
 golden-vault/Customers/Acme Corp/Account Info.md :: metadata/resolvedLinks
 golden-vault/Customers/Acme Corp/Account Info.md :: metadata/sections
 golden-vault/Customers/Acme Corp/Acme Corp.md :: html/strict-off
@@ -1339,7 +863,6 @@ golden-vault/Customers/Acme Corp/Acme Corp.md :: metadata/blocks
 golden-vault/Customers/Acme Corp/Acme Corp.md :: metadata/frontmatter
 golden-vault/Customers/Acme Corp/Acme Corp.md :: metadata/frontmatterOrder
 golden-vault/Customers/Acme Corp/Acme Corp.md :: metadata/frontmatterPosition
-golden-vault/Customers/Acme Corp/Acme Corp.md :: metadata/headings
 golden-vault/Customers/Acme Corp/Acme Corp.md :: metadata/sections
 golden-vault/Customers/Acme Corp/Acme Corp.md :: metadata/tags
 golden-vault/Customers/Acme Corp/Dates and Milestones.md :: html/strict-off
@@ -1348,7 +871,6 @@ golden-vault/Customers/Acme Corp/Dates and Milestones.md :: metadata/frontmatter
 golden-vault/Customers/Acme Corp/Dates and Milestones.md :: metadata/frontmatterLinks
 golden-vault/Customers/Acme Corp/Dates and Milestones.md :: metadata/frontmatterOrder
 golden-vault/Customers/Acme Corp/Dates and Milestones.md :: metadata/frontmatterPosition
-golden-vault/Customers/Acme Corp/Dates and Milestones.md :: metadata/headings
 golden-vault/Customers/Acme Corp/Dates and Milestones.md :: metadata/listItems
 golden-vault/Customers/Acme Corp/Dates and Milestones.md :: metadata/resolvedLinks
 golden-vault/Customers/Acme Corp/Dates and Milestones.md :: metadata/sections
@@ -1358,7 +880,6 @@ golden-vault/Customers/Acme Corp/Glossary.md :: metadata/frontmatter
 golden-vault/Customers/Acme Corp/Glossary.md :: metadata/frontmatterLinks
 golden-vault/Customers/Acme Corp/Glossary.md :: metadata/frontmatterOrder
 golden-vault/Customers/Acme Corp/Glossary.md :: metadata/frontmatterPosition
-golden-vault/Customers/Acme Corp/Glossary.md :: metadata/headings
 golden-vault/Customers/Acme Corp/Glossary.md :: metadata/resolvedLinks
 golden-vault/Customers/Acme Corp/Glossary.md :: metadata/sections
 golden-vault/Customers/Acme Corp/Widget API.md :: html/strict-off
@@ -1368,7 +889,6 @@ golden-vault/Customers/Acme Corp/Widget API.md :: metadata/frontmatter
 golden-vault/Customers/Acme Corp/Widget API.md :: metadata/frontmatterLinks
 golden-vault/Customers/Acme Corp/Widget API.md :: metadata/frontmatterOrder
 golden-vault/Customers/Acme Corp/Widget API.md :: metadata/frontmatterPosition
-golden-vault/Customers/Acme Corp/Widget API.md :: metadata/headings
 golden-vault/Customers/Acme Corp/Widget API.md :: metadata/resolvedLinks
 golden-vault/Customers/Acme Corp/Widget API.md :: metadata/sections
 golden-vault/Customers/Globex/Account Info.md :: html/strict-off
@@ -1377,8 +897,6 @@ golden-vault/Customers/Globex/Account Info.md :: metadata/frontmatter
 golden-vault/Customers/Globex/Account Info.md :: metadata/frontmatterLinks
 golden-vault/Customers/Globex/Account Info.md :: metadata/frontmatterOrder
 golden-vault/Customers/Globex/Account Info.md :: metadata/frontmatterPosition
-golden-vault/Customers/Globex/Account Info.md :: metadata/headings
-golden-vault/Customers/Globex/Account Info.md :: metadata/listItems
 golden-vault/Customers/Globex/Account Info.md :: metadata/resolvedLinks
 golden-vault/Customers/Globex/Account Info.md :: metadata/sections
 golden-vault/Customers/Globex/Globex.md :: html/strict-off
@@ -1386,8 +904,6 @@ golden-vault/Customers/Globex/Globex.md :: html/strict-on
 golden-vault/Customers/Globex/Globex.md :: metadata/frontmatter
 golden-vault/Customers/Globex/Globex.md :: metadata/frontmatterOrder
 golden-vault/Customers/Globex/Globex.md :: metadata/frontmatterPosition
-golden-vault/Customers/Globex/Globex.md :: metadata/headings
-golden-vault/Customers/Globex/Globex.md :: metadata/listItems
 golden-vault/Customers/Globex/Globex.md :: metadata/sections
 golden-vault/Customers/Globex/Globex.md :: metadata/tags
 golden-vault/Daily/2025-01-15.md :: html/strict-off
@@ -1396,38 +912,23 @@ golden-vault/Daily/2025-01-15.md :: metadata/embeds
 golden-vault/Daily/2025-01-15.md :: metadata/frontmatter
 golden-vault/Daily/2025-01-15.md :: metadata/frontmatterOrder
 golden-vault/Daily/2025-01-15.md :: metadata/frontmatterPosition
-golden-vault/Daily/2025-01-15.md :: metadata/headings
 golden-vault/Daily/2025-01-15.md :: metadata/listItems
 golden-vault/Daily/2025-01-15.md :: metadata/resolvedLinks
 golden-vault/Daily/2025-01-15.md :: metadata/sections
-golden-vault/Dashboards/Home.md :: html/strict-off
-golden-vault/Dashboards/Home.md :: html/strict-on
 golden-vault/Dashboards/Home.md :: metadata/frontmatter
 golden-vault/Dashboards/Home.md :: metadata/frontmatterOrder
 golden-vault/Dashboards/Home.md :: metadata/frontmatterPosition
-golden-vault/Dashboards/Home.md :: metadata/headings
-golden-vault/Dashboards/Home.md :: metadata/sections
-golden-vault/Dashboards/Tasks - Active.md :: html/strict-off
-golden-vault/Dashboards/Tasks - Active.md :: html/strict-on
 golden-vault/Dashboards/Tasks - Active.md :: metadata/frontmatter
 golden-vault/Dashboards/Tasks - Active.md :: metadata/frontmatterOrder
 golden-vault/Dashboards/Tasks - Active.md :: metadata/frontmatterPosition
-golden-vault/Dashboards/Tasks - Active.md :: metadata/headings
-golden-vault/Dashboards/Tasks - Active.md :: metadata/sections
-golden-vault/Dashboards/Weekly Review.md :: html/strict-off
-golden-vault/Dashboards/Weekly Review.md :: html/strict-on
 golden-vault/Dashboards/Weekly Review.md :: metadata/frontmatter
 golden-vault/Dashboards/Weekly Review.md :: metadata/frontmatterOrder
 golden-vault/Dashboards/Weekly Review.md :: metadata/frontmatterPosition
-golden-vault/Dashboards/Weekly Review.md :: metadata/headings
-golden-vault/Dashboards/Weekly Review.md :: metadata/sections
 golden-vault/General/2025-01-15 Journal.md :: html/strict-off
 golden-vault/General/2025-01-15 Journal.md :: html/strict-on
 golden-vault/General/2025-01-15 Journal.md :: metadata/frontmatter
 golden-vault/General/2025-01-15 Journal.md :: metadata/frontmatterOrder
 golden-vault/General/2025-01-15 Journal.md :: metadata/frontmatterPosition
-golden-vault/General/2025-01-15 Journal.md :: metadata/headings
-golden-vault/General/2025-01-15 Journal.md :: metadata/listItems
 golden-vault/General/2025-01-15 Journal.md :: metadata/sections
 golden-vault/General/2025-01-15 Journal.md :: metadata/tags
 golden-vault/General/Callout Feature Showcase.md :: html/strict-off
@@ -1435,7 +936,6 @@ golden-vault/General/Callout Feature Showcase.md :: html/strict-on
 golden-vault/General/Callout Feature Showcase.md :: metadata/frontmatter
 golden-vault/General/Callout Feature Showcase.md :: metadata/frontmatterOrder
 golden-vault/General/Callout Feature Showcase.md :: metadata/frontmatterPosition
-golden-vault/General/Callout Feature Showcase.md :: metadata/headings
 golden-vault/General/Callout Feature Showcase.md :: metadata/sections
 golden-vault/General/OFM Edge Cases.md :: html/strict-off
 golden-vault/General/OFM Edge Cases.md :: html/strict-on
@@ -1445,42 +945,29 @@ golden-vault/General/OFM Edge Cases.md :: metadata/footnotes
 golden-vault/General/OFM Edge Cases.md :: metadata/frontmatter
 golden-vault/General/OFM Edge Cases.md :: metadata/frontmatterOrder
 golden-vault/General/OFM Edge Cases.md :: metadata/frontmatterPosition
-golden-vault/General/OFM Edge Cases.md :: metadata/headings
 golden-vault/General/OFM Edge Cases.md :: metadata/links
 golden-vault/General/OFM Edge Cases.md :: metadata/listItems
 golden-vault/General/OFM Edge Cases.md :: metadata/resolvedLinks
 golden-vault/General/OFM Edge Cases.md :: metadata/sections
 golden-vault/General/OFM Edge Cases.md :: metadata/tags
-golden-vault/General/Prototype Notes.md :: html/strict-off
-golden-vault/General/Prototype Notes.md :: html/strict-on
 golden-vault/General/Prototype Notes.md :: metadata/frontmatter
 golden-vault/General/Prototype Notes.md :: metadata/frontmatterOrder
 golden-vault/General/Prototype Notes.md :: metadata/frontmatterPosition
-golden-vault/General/Prototype Notes.md :: metadata/headings
-golden-vault/General/Prototype Notes.md :: metadata/sections
-golden-vault/Inbox/2025-01-20 - Renewal Kickoff.md :: html/strict-off
-golden-vault/Inbox/2025-01-20 - Renewal Kickoff.md :: html/strict-on
 golden-vault/Inbox/2025-01-20 - Renewal Kickoff.md :: metadata/frontmatter
 golden-vault/Inbox/2025-01-20 - Renewal Kickoff.md :: metadata/frontmatterOrder
 golden-vault/Inbox/2025-01-20 - Renewal Kickoff.md :: metadata/frontmatterPosition
-golden-vault/Inbox/2025-01-20 - Renewal Kickoff.md :: metadata/headings
-golden-vault/Inbox/2025-01-20 - Renewal Kickoff.md :: metadata/listItems
-golden-vault/Inbox/2025-01-20 - Renewal Kickoff.md :: metadata/sections
 golden-vault/Inbox/Quick Note.md :: html/strict-off
 golden-vault/Inbox/Quick Note.md :: html/strict-on
 golden-vault/Inbox/Quick Note.md :: metadata/frontmatter
 golden-vault/Inbox/Quick Note.md :: metadata/frontmatterOrder
 golden-vault/Inbox/Quick Note.md :: metadata/frontmatterPosition
-golden-vault/Inbox/Quick Note.md :: metadata/headings
 golden-vault/Inbox/Quick Note.md :: metadata/listItems
-golden-vault/Inbox/Quick Note.md :: metadata/sections
 golden-vault/Meetings/2025/01/2025-01-08 - Globex Planning.md :: html/strict-off
 golden-vault/Meetings/2025/01/2025-01-08 - Globex Planning.md :: html/strict-on
 golden-vault/Meetings/2025/01/2025-01-08 - Globex Planning.md :: metadata/frontmatter
 golden-vault/Meetings/2025/01/2025-01-08 - Globex Planning.md :: metadata/frontmatterLinks
 golden-vault/Meetings/2025/01/2025-01-08 - Globex Planning.md :: metadata/frontmatterOrder
 golden-vault/Meetings/2025/01/2025-01-08 - Globex Planning.md :: metadata/frontmatterPosition
-golden-vault/Meetings/2025/01/2025-01-08 - Globex Planning.md :: metadata/headings
 golden-vault/Meetings/2025/01/2025-01-08 - Globex Planning.md :: metadata/listItems
 golden-vault/Meetings/2025/01/2025-01-08 - Globex Planning.md :: metadata/resolvedLinks
 golden-vault/Meetings/2025/01/2025-01-08 - Globex Planning.md :: metadata/sections
@@ -1491,7 +978,6 @@ golden-vault/Meetings/2025/01/2025-01-14 - Acme Corp - Customer Check-in.md :: m
 golden-vault/Meetings/2025/01/2025-01-14 - Acme Corp - Customer Check-in.md :: metadata/frontmatterLinks
 golden-vault/Meetings/2025/01/2025-01-14 - Acme Corp - Customer Check-in.md :: metadata/frontmatterOrder
 golden-vault/Meetings/2025/01/2025-01-14 - Acme Corp - Customer Check-in.md :: metadata/frontmatterPosition
-golden-vault/Meetings/2025/01/2025-01-14 - Acme Corp - Customer Check-in.md :: metadata/headings
 golden-vault/Meetings/2025/01/2025-01-14 - Acme Corp - Customer Check-in.md :: metadata/listItems
 golden-vault/Meetings/2025/01/2025-01-14 - Acme Corp - Customer Check-in.md :: metadata/resolvedLinks
 golden-vault/Meetings/2025/01/2025-01-14 - Acme Corp - Customer Check-in.md :: metadata/sections
@@ -1501,7 +987,6 @@ golden-vault/Meetings/2025/01/2025-01-15 - Internal Sync.md :: metadata/frontmat
 golden-vault/Meetings/2025/01/2025-01-15 - Internal Sync.md :: metadata/frontmatterLinks
 golden-vault/Meetings/2025/01/2025-01-15 - Internal Sync.md :: metadata/frontmatterOrder
 golden-vault/Meetings/2025/01/2025-01-15 - Internal Sync.md :: metadata/frontmatterPosition
-golden-vault/Meetings/2025/01/2025-01-15 - Internal Sync.md :: metadata/headings
 golden-vault/Meetings/2025/01/2025-01-15 - Internal Sync.md :: metadata/listItems
 golden-vault/Meetings/2025/01/2025-01-15 - Internal Sync.md :: metadata/resolvedLinks
 golden-vault/Meetings/2025/01/2025-01-15 - Internal Sync.md :: metadata/sections
@@ -1512,64 +997,44 @@ golden-vault/Meetings/2025/01/2025-01-16 - Cross-customer Migration Review.md ::
 golden-vault/Meetings/2025/01/2025-01-16 - Cross-customer Migration Review.md :: metadata/frontmatterLinks
 golden-vault/Meetings/2025/01/2025-01-16 - Cross-customer Migration Review.md :: metadata/frontmatterOrder
 golden-vault/Meetings/2025/01/2025-01-16 - Cross-customer Migration Review.md :: metadata/frontmatterPosition
-golden-vault/Meetings/2025/01/2025-01-16 - Cross-customer Migration Review.md :: metadata/headings
 golden-vault/Meetings/2025/01/2025-01-16 - Cross-customer Migration Review.md :: metadata/listItems
 golden-vault/Meetings/2025/01/2025-01-16 - Cross-customer Migration Review.md :: metadata/resolvedLinks
-golden-vault/Meetings/2025/01/2025-01-16 - Cross-customer Migration Review.md :: metadata/sections
 golden-vault/Meetings/2025/01/2025-01-16 - Cross-customer Migration Review.md :: metadata/unresolvedLinks
-golden-vault/People/Alex Rivera.md :: html/strict-off
-golden-vault/People/Alex Rivera.md :: html/strict-on
 golden-vault/People/Alex Rivera.md :: metadata/frontmatter
 golden-vault/People/Alex Rivera.md :: metadata/frontmatterLinks
 golden-vault/People/Alex Rivera.md :: metadata/frontmatterOrder
 golden-vault/People/Alex Rivera.md :: metadata/frontmatterPosition
-golden-vault/People/Alex Rivera.md :: metadata/headings
 golden-vault/People/Alex Rivera.md :: metadata/resolvedLinks
-golden-vault/People/Alex Rivera.md :: metadata/sections
-golden-vault/People/Jane Doe.md :: html/strict-off
-golden-vault/People/Jane Doe.md :: html/strict-on
 golden-vault/People/Jane Doe.md :: metadata/frontmatter
 golden-vault/People/Jane Doe.md :: metadata/frontmatterLinks
 golden-vault/People/Jane Doe.md :: metadata/frontmatterOrder
 golden-vault/People/Jane Doe.md :: metadata/frontmatterPosition
-golden-vault/People/Jane Doe.md :: metadata/headings
 golden-vault/People/Jane Doe.md :: metadata/resolvedLinks
-golden-vault/People/Jane Doe.md :: metadata/sections
-golden-vault/People/John Smith.md :: html/strict-off
-golden-vault/People/John Smith.md :: html/strict-on
 golden-vault/People/John Smith.md :: metadata/frontmatter
 golden-vault/People/John Smith.md :: metadata/frontmatterLinks
 golden-vault/People/John Smith.md :: metadata/frontmatterOrder
 golden-vault/People/John Smith.md :: metadata/frontmatterPosition
-golden-vault/People/John Smith.md :: metadata/headings
 golden-vault/People/John Smith.md :: metadata/resolvedLinks
-golden-vault/People/John Smith.md :: metadata/sections
 golden-vault/Quarterly/2025-Q1.md :: html/strict-off
 golden-vault/Quarterly/2025-Q1.md :: html/strict-on
 golden-vault/Quarterly/2025-Q1.md :: metadata/frontmatter
 golden-vault/Quarterly/2025-Q1.md :: metadata/frontmatterOrder
 golden-vault/Quarterly/2025-Q1.md :: metadata/frontmatterPosition
-golden-vault/Quarterly/2025-Q1.md :: metadata/headings
 golden-vault/Quarterly/2025-Q1.md :: metadata/listItems
-golden-vault/Quarterly/2025-Q1.md :: metadata/sections
 golden-vault/Streams/API Integration.md :: html/strict-off
 golden-vault/Streams/API Integration.md :: html/strict-on
 golden-vault/Streams/API Integration.md :: metadata/frontmatter
 golden-vault/Streams/API Integration.md :: metadata/frontmatterLinks
 golden-vault/Streams/API Integration.md :: metadata/frontmatterOrder
 golden-vault/Streams/API Integration.md :: metadata/frontmatterPosition
-golden-vault/Streams/API Integration.md :: metadata/headings
 golden-vault/Streams/API Integration.md :: metadata/listItems
 golden-vault/Streams/API Integration.md :: metadata/resolvedLinks
-golden-vault/Streams/API Integration.md :: metadata/sections
 golden-vault/Streams/Internal - Support Process Redesign.md :: html/strict-off
 golden-vault/Streams/Internal - Support Process Redesign.md :: html/strict-on
 golden-vault/Streams/Internal - Support Process Redesign.md :: metadata/frontmatter
 golden-vault/Streams/Internal - Support Process Redesign.md :: metadata/frontmatterOrder
 golden-vault/Streams/Internal - Support Process Redesign.md :: metadata/frontmatterPosition
-golden-vault/Streams/Internal - Support Process Redesign.md :: metadata/headings
 golden-vault/Streams/Internal - Support Process Redesign.md :: metadata/listItems
-golden-vault/Streams/Internal - Support Process Redesign.md :: metadata/sections
 golden-vault/Streams/Migration to v2.md :: html/strict-off
 golden-vault/Streams/Migration to v2.md :: html/strict-on
 golden-vault/Streams/Migration to v2.md :: metadata/blocks
@@ -1577,7 +1042,6 @@ golden-vault/Streams/Migration to v2.md :: metadata/frontmatter
 golden-vault/Streams/Migration to v2.md :: metadata/frontmatterLinks
 golden-vault/Streams/Migration to v2.md :: metadata/frontmatterOrder
 golden-vault/Streams/Migration to v2.md :: metadata/frontmatterPosition
-golden-vault/Streams/Migration to v2.md :: metadata/headings
 golden-vault/Streams/Migration to v2.md :: metadata/listItems
 golden-vault/Streams/Migration to v2.md :: metadata/resolvedLinks
 golden-vault/Streams/Migration to v2.md :: metadata/sections
@@ -1587,7 +1051,6 @@ golden-vault/Streams/Platform Rollout.md :: metadata/frontmatter
 golden-vault/Streams/Platform Rollout.md :: metadata/frontmatterLinks
 golden-vault/Streams/Platform Rollout.md :: metadata/frontmatterOrder
 golden-vault/Streams/Platform Rollout.md :: metadata/frontmatterPosition
-golden-vault/Streams/Platform Rollout.md :: metadata/headings
 golden-vault/Streams/Platform Rollout.md :: metadata/listItems
 golden-vault/Streams/Platform Rollout.md :: metadata/resolvedLinks
 golden-vault/Streams/Platform Rollout.md :: metadata/sections
@@ -1596,9 +1059,7 @@ golden-vault/Weekly/Week 2025-W03.md :: html/strict-on
 golden-vault/Weekly/Week 2025-W03.md :: metadata/frontmatter
 golden-vault/Weekly/Week 2025-W03.md :: metadata/frontmatterOrder
 golden-vault/Weekly/Week 2025-W03.md :: metadata/frontmatterPosition
-golden-vault/Weekly/Week 2025-W03.md :: metadata/headings
 golden-vault/Weekly/Week 2025-W03.md :: metadata/listItems
-golden-vault/Weekly/Week 2025-W03.md :: metadata/sections
 handwritten/autolinks/boundary-after-punctuation.md :: html/strict-off
 handwritten/autolinks/boundary-after-punctuation.md :: html/strict-on
 handwritten/autolinks/boundary-custom-scheme-in-brackets.md :: html/strict-off
@@ -1649,7 +1110,6 @@ handwritten/block-ids/boundary-after-code.md :: metadata/sections
 handwritten/block-ids/boundary-after-list.md :: html/strict-off
 handwritten/block-ids/boundary-after-list.md :: html/strict-on
 handwritten/block-ids/boundary-after-list.md :: metadata/blocks
-handwritten/block-ids/boundary-after-list.md :: metadata/listItems
 handwritten/block-ids/boundary-after-list.md :: metadata/sections
 handwritten/block-ids/boundary-after-quote.md :: html/strict-off
 handwritten/block-ids/boundary-after-quote.md :: html/strict-on
@@ -1658,7 +1118,6 @@ handwritten/block-ids/boundary-after-quote.md :: metadata/sections
 handwritten/block-ids/boundary-heading.md :: html/strict-off
 handwritten/block-ids/boundary-heading.md :: html/strict-on
 handwritten/block-ids/boundary-heading.md :: metadata/blocks
-handwritten/block-ids/boundary-heading.md :: metadata/headings
 handwritten/block-ids/boundary-heading.md :: metadata/sections
 handwritten/block-ids/boundary-two.md :: html/strict-off
 handwritten/block-ids/boundary-two.md :: html/strict-on
@@ -1676,7 +1135,6 @@ handwritten/block-ids/minimal-list-item.md :: html/strict-off
 handwritten/block-ids/minimal-list-item.md :: html/strict-on
 handwritten/block-ids/minimal-list-item.md :: metadata/blocks
 handwritten/block-ids/minimal-list-item.md :: metadata/listItems
-handwritten/block-ids/minimal-list-item.md :: metadata/sections
 handwritten/block-ids/minimal-paragraph.md :: html/strict-off
 handwritten/block-ids/minimal-paragraph.md :: html/strict-on
 handwritten/block-ids/minimal-paragraph.md :: metadata/blocks
@@ -1689,37 +1147,18 @@ handwritten/block-ids/unicode-text-before.md :: html/strict-off
 handwritten/block-ids/unicode-text-before.md :: html/strict-on
 handwritten/block-ids/unicode-text-before.md :: metadata/blocks
 handwritten/block-ids/unicode-text-before.md :: metadata/sections
-handwritten/byte-order-mark/boundary-crlf.md :: html/strict-off
-handwritten/byte-order-mark/boundary-crlf.md :: html/strict-on
 handwritten/byte-order-mark/boundary-crlf.md :: metadata/frontmatter
 handwritten/byte-order-mark/boundary-crlf.md :: metadata/frontmatterOrder
 handwritten/byte-order-mark/boundary-crlf.md :: metadata/frontmatterPosition
-handwritten/byte-order-mark/boundary-crlf.md :: metadata/headings
-handwritten/byte-order-mark/boundary-crlf.md :: metadata/sections
-handwritten/byte-order-mark/boundary-heading.md :: html/strict-off
-handwritten/byte-order-mark/boundary-heading.md :: html/strict-on
-handwritten/byte-order-mark/boundary-heading.md :: metadata/headings
-handwritten/byte-order-mark/boundary-heading.md :: metadata/sections
-handwritten/byte-order-mark/boundary-list.md :: html/strict-off
-handwritten/byte-order-mark/boundary-list.md :: html/strict-on
-handwritten/byte-order-mark/boundary-list.md :: metadata/listItems
-handwritten/byte-order-mark/boundary-list.md :: metadata/sections
 handwritten/byte-order-mark/boundary-table.md :: html/strict-off
 handwritten/byte-order-mark/boundary-table.md :: html/strict-on
 handwritten/byte-order-mark/boundary-table.md :: metadata/sections
 handwritten/byte-order-mark/boundary-tag-first.md :: html/strict-off
 handwritten/byte-order-mark/boundary-tag-first.md :: html/strict-on
 handwritten/byte-order-mark/boundary-tag-first.md :: metadata/tags
-handwritten/byte-order-mark/malformed-after-newline-before-frontmatter.md :: html/strict-off
-handwritten/byte-order-mark/malformed-after-newline-before-frontmatter.md :: html/strict-on
-handwritten/byte-order-mark/malformed-after-newline-before-frontmatter.md :: metadata/sections
 handwritten/byte-order-mark/malformed-two-before-frontmatter.md :: metadata/frontmatter
 handwritten/byte-order-mark/malformed-two-before-frontmatter.md :: metadata/frontmatterOrder
 handwritten/byte-order-mark/malformed-two-before-frontmatter.md :: metadata/frontmatterPosition
-handwritten/byte-order-mark/malformed-two.md :: html/strict-off
-handwritten/byte-order-mark/malformed-two.md :: html/strict-on
-handwritten/byte-order-mark/malformed-two.md :: metadata/headings
-handwritten/byte-order-mark/malformed-two.md :: metadata/sections
 handwritten/byte-order-mark/minimal-frontmatter.md :: html/strict-off
 handwritten/byte-order-mark/minimal-frontmatter.md :: html/strict-on
 handwritten/byte-order-mark/minimal-frontmatter.md :: metadata/frontmatter
@@ -1729,9 +1168,6 @@ handwritten/byte-order-mark/minimal-frontmatter.md :: metadata/tags
 handwritten/byte-order-mark/minimal-text.md :: html/strict-off
 handwritten/byte-order-mark/minimal-text.md :: html/strict-on
 handwritten/byte-order-mark/minimal-text.md :: metadata/tags
-handwritten/byte-order-mark/unicode-word-joiner-frontmatter.md :: html/strict-off
-handwritten/byte-order-mark/unicode-word-joiner-frontmatter.md :: html/strict-on
-handwritten/byte-order-mark/unicode-word-joiner-frontmatter.md :: metadata/sections
 handwritten/callouts/boundary-after-text.md :: html/strict-off
 handwritten/callouts/boundary-after-text.md :: html/strict-on
 handwritten/callouts/boundary-after-text.md :: metadata/sections
@@ -1741,7 +1177,6 @@ handwritten/callouts/boundary-block-id.md :: metadata/blocks
 handwritten/callouts/boundary-block-id.md :: metadata/sections
 handwritten/callouts/boundary-blocks-inside.md :: html/strict-off
 handwritten/callouts/boundary-blocks-inside.md :: html/strict-on
-handwritten/callouts/boundary-blocks-inside.md :: metadata/listItems
 handwritten/callouts/boundary-blocks-inside.md :: metadata/sections
 handwritten/callouts/boundary-folded.md :: html/strict-off
 handwritten/callouts/boundary-folded.md :: html/strict-on
@@ -1762,15 +1197,9 @@ handwritten/callouts/boundary-nested.md :: metadata/sections
 handwritten/callouts/boundary-no-title-or-text.md :: html/strict-off
 handwritten/callouts/boundary-no-title-or-text.md :: html/strict-on
 handwritten/callouts/boundary-no-title-or-text.md :: metadata/sections
-handwritten/callouts/boundary-not-on-first-line.md :: html/strict-off
-handwritten/callouts/boundary-not-on-first-line.md :: html/strict-on
-handwritten/callouts/boundary-not-on-first-line.md :: metadata/sections
 handwritten/callouts/boundary-open.md :: html/strict-off
 handwritten/callouts/boundary-open.md :: html/strict-on
 handwritten/callouts/boundary-open.md :: metadata/sections
-handwritten/callouts/boundary-spaces-before-bracket.md :: html/strict-off
-handwritten/callouts/boundary-spaces-before-bracket.md :: html/strict-on
-handwritten/callouts/boundary-spaces-before-bracket.md :: metadata/sections
 handwritten/callouts/boundary-two-in-a-row.md :: html/strict-off
 handwritten/callouts/boundary-two-in-a-row.md :: html/strict-on
 handwritten/callouts/boundary-two-in-a-row.md :: metadata/sections
@@ -1811,18 +1240,9 @@ handwritten/callouts/malformed-fold-after-space.md :: html/strict-off
 handwritten/callouts/malformed-fold-after-space.md :: html/strict-on
 handwritten/callouts/malformed-fold-after-space.md :: metadata/listItems
 handwritten/callouts/malformed-fold-after-space.md :: metadata/sections
-handwritten/callouts/malformed-no-bang.md :: html/strict-off
-handwritten/callouts/malformed-no-bang.md :: html/strict-on
-handwritten/callouts/malformed-no-bang.md :: metadata/sections
-handwritten/callouts/malformed-no-type.md :: html/strict-off
-handwritten/callouts/malformed-no-type.md :: html/strict-on
-handwritten/callouts/malformed-no-type.md :: metadata/sections
 handwritten/callouts/malformed-space-in-marker.md :: html/strict-off
 handwritten/callouts/malformed-space-in-marker.md :: html/strict-on
 handwritten/callouts/malformed-space-in-marker.md :: metadata/sections
-handwritten/callouts/malformed-title-touching.md :: html/strict-off
-handwritten/callouts/malformed-title-touching.md :: html/strict-on
-handwritten/callouts/malformed-title-touching.md :: metadata/sections
 handwritten/callouts/minimal-note.md :: html/strict-off
 handwritten/callouts/minimal-note.md :: html/strict-on
 handwritten/callouts/minimal-note.md :: metadata/sections
@@ -1832,23 +1252,14 @@ handwritten/callouts/minimal-title-only.md :: metadata/sections
 handwritten/callouts/minimal-title.md :: html/strict-off
 handwritten/callouts/minimal-title.md :: html/strict-on
 handwritten/callouts/minimal-title.md :: metadata/sections
-handwritten/callouts/unicode-fullwidth-brackets.md :: html/strict-off
-handwritten/callouts/unicode-fullwidth-brackets.md :: html/strict-on
-handwritten/callouts/unicode-fullwidth-brackets.md :: metadata/sections
 handwritten/callouts/unicode-right-to-left.md :: html/strict-off
 handwritten/callouts/unicode-right-to-left.md :: html/strict-on
 handwritten/callouts/unicode-right-to-left.md :: metadata/sections
 handwritten/callouts/unicode-type.md :: html/strict-off
 handwritten/callouts/unicode-type.md :: html/strict-on
 handwritten/callouts/unicode-type.md :: metadata/sections
-handwritten/code-blocks/boundary-in-quote.md :: html/strict-off
-handwritten/code-blocks/boundary-in-quote.md :: html/strict-on
-handwritten/code-blocks/boundary-in-quote.md :: metadata/sections
 handwritten/code-blocks/malformed-language-with-form-feed.md :: html/strict-off
 handwritten/code-blocks/malformed-language-with-form-feed.md :: html/strict-on
-handwritten/code-blocks/malformed-unclosed-in-quote.md :: html/strict-off
-handwritten/code-blocks/malformed-unclosed-in-quote.md :: html/strict-on
-handwritten/code-blocks/malformed-unclosed-in-quote.md :: metadata/sections
 handwritten/code-blocks/unicode-language-with-nbsp.md :: html/strict-off
 handwritten/code-blocks/unicode-language-with-nbsp.md :: html/strict-on
 handwritten/code-blocks/unicode-nbsp-in-coloured-code.md :: html/strict-off
@@ -1859,14 +1270,10 @@ handwritten/comments/boundary-escaped.md :: html/strict-off
 handwritten/comments/boundary-escaped.md :: html/strict-on
 handwritten/comments/boundary-in-heading.md :: html/strict-off
 handwritten/comments/boundary-in-heading.md :: html/strict-on
-handwritten/comments/boundary-in-heading.md :: metadata/headings
-handwritten/comments/boundary-in-heading.md :: metadata/sections
 handwritten/comments/boundary-in-link-text.md :: html/strict-off
 handwritten/comments/boundary-in-link-text.md :: html/strict-on
 handwritten/comments/boundary-in-list-item.md :: html/strict-off
 handwritten/comments/boundary-in-list-item.md :: html/strict-on
-handwritten/comments/boundary-in-list-item.md :: metadata/listItems
-handwritten/comments/boundary-in-list-item.md :: metadata/sections
 handwritten/comments/boundary-indented-opening.md :: html/strict-off
 handwritten/comments/boundary-indented-opening.md :: html/strict-on
 handwritten/comments/boundary-indented-opening.md :: metadata/sections
@@ -1932,7 +1339,6 @@ handwritten/footnotes/boundary-definition-in-list.md :: html/strict-off
 handwritten/footnotes/boundary-definition-in-list.md :: html/strict-on
 handwritten/footnotes/boundary-definition-in-list.md :: metadata/footnoteRefs
 handwritten/footnotes/boundary-definition-in-list.md :: metadata/footnotes
-handwritten/footnotes/boundary-definition-in-list.md :: metadata/listItems
 handwritten/footnotes/boundary-definition-in-list.md :: metadata/sections
 handwritten/footnotes/boundary-definition-in-quote.md :: html/strict-off
 handwritten/footnotes/boundary-definition-in-quote.md :: html/strict-on
@@ -2027,10 +1433,6 @@ handwritten/footnotes/unicode-text.md :: html/strict-on
 handwritten/footnotes/unicode-text.md :: metadata/footnoteRefs
 handwritten/footnotes/unicode-text.md :: metadata/footnotes
 handwritten/footnotes/unicode-text.md :: metadata/sections
-handwritten/frontmatter/boundary-blank-line-before.md :: html/strict-off
-handwritten/frontmatter/boundary-blank-line-before.md :: html/strict-on
-handwritten/frontmatter/boundary-blank-line-before.md :: metadata/headings
-handwritten/frontmatter/boundary-blank-line-before.md :: metadata/sections
 handwritten/frontmatter/boundary-closing-fence-with-spaces.md :: metadata/frontmatter
 handwritten/frontmatter/boundary-closing-fence-with-spaces.md :: metadata/frontmatterOrder
 handwritten/frontmatter/boundary-closing-fence-with-spaces.md :: metadata/frontmatterPosition
@@ -2040,13 +1442,6 @@ handwritten/frontmatter/boundary-closing-fence-with-tab.md :: metadata/frontmatt
 handwritten/frontmatter/boundary-dashes-inside-value.md :: metadata/frontmatter
 handwritten/frontmatter/boundary-dashes-inside-value.md :: metadata/frontmatterOrder
 handwritten/frontmatter/boundary-dashes-inside-value.md :: metadata/frontmatterPosition
-handwritten/frontmatter/boundary-dots-terminator.md :: html/strict-off
-handwritten/frontmatter/boundary-dots-terminator.md :: html/strict-on
-handwritten/frontmatter/boundary-dots-terminator.md :: metadata/sections
-handwritten/frontmatter/boundary-four-dashes.md :: html/strict-off
-handwritten/frontmatter/boundary-four-dashes.md :: html/strict-on
-handwritten/frontmatter/boundary-four-dashes.md :: metadata/headings
-handwritten/frontmatter/boundary-four-dashes.md :: metadata/sections
 handwritten/frontmatter/boundary-no-newline-at-end.md :: metadata/frontmatter
 handwritten/frontmatter/boundary-no-newline-at-end.md :: metadata/frontmatterOrder
 handwritten/frontmatter/boundary-no-newline-at-end.md :: metadata/frontmatterPosition
@@ -2057,22 +1452,12 @@ handwritten/frontmatter/boundary-opening-fence-with-spaces.md :: metadata/sectio
 handwritten/frontmatter/boundary-opening-fence-with-tab.md :: html/strict-off
 handwritten/frontmatter/boundary-opening-fence-with-tab.md :: html/strict-on
 handwritten/frontmatter/boundary-opening-fence-with-tab.md :: metadata/sections
-handwritten/frontmatter/boundary-second-block.md :: html/strict-off
-handwritten/frontmatter/boundary-second-block.md :: html/strict-on
 handwritten/frontmatter/boundary-second-block.md :: metadata/frontmatter
 handwritten/frontmatter/boundary-second-block.md :: metadata/frontmatterOrder
 handwritten/frontmatter/boundary-second-block.md :: metadata/frontmatterPosition
-handwritten/frontmatter/boundary-second-block.md :: metadata/headings
-handwritten/frontmatter/boundary-second-block.md :: metadata/sections
-handwritten/frontmatter/boundary-text-right-after-fence.md :: html/strict-off
-handwritten/frontmatter/boundary-text-right-after-fence.md :: html/strict-on
-handwritten/frontmatter/boundary-text-right-after-fence.md :: metadata/sections
 handwritten/frontmatter/malformed-json.md :: metadata/frontmatter
 handwritten/frontmatter/malformed-json.md :: metadata/frontmatterOrder
 handwritten/frontmatter/malformed-json.md :: metadata/frontmatterPosition
-handwritten/frontmatter/malformed-unclosed.md :: html/strict-off
-handwritten/frontmatter/malformed-unclosed.md :: html/strict-on
-handwritten/frontmatter/malformed-unclosed.md :: metadata/sections
 handwritten/frontmatter/minimal-one-property.md :: metadata/frontmatter
 handwritten/frontmatter/minimal-one-property.md :: metadata/frontmatterOrder
 handwritten/frontmatter/minimal-one-property.md :: metadata/frontmatterPosition
@@ -2112,56 +1497,13 @@ handwritten/frontmatter/unicode-nbsp-in-quoted-value.md :: metadata/frontmatterP
 handwritten/frontmatter/unicode-nbsp-in-value.md :: metadata/frontmatter
 handwritten/frontmatter/unicode-nbsp-in-value.md :: metadata/frontmatterOrder
 handwritten/frontmatter/unicode-nbsp-in-value.md :: metadata/frontmatterPosition
-handwritten/headings/boundary-closing-hashes.md :: html/strict-off
-handwritten/headings/boundary-closing-hashes.md :: html/strict-on
-handwritten/headings/boundary-closing-hashes.md :: metadata/headings
-handwritten/headings/boundary-closing-hashes.md :: metadata/sections
-handwritten/headings/boundary-duplicate.md :: html/strict-off
-handwritten/headings/boundary-duplicate.md :: html/strict-on
-handwritten/headings/boundary-duplicate.md :: metadata/headings
-handwritten/headings/boundary-duplicate.md :: metadata/sections
 handwritten/headings/boundary-html-inside.md :: html/strict-off
 handwritten/headings/boundary-html-inside.md :: html/strict-on
-handwritten/headings/boundary-html-inside.md :: metadata/headings
-handwritten/headings/boundary-html-inside.md :: metadata/sections
-handwritten/headings/boundary-in-quote.md :: html/strict-off
-handwritten/headings/boundary-in-quote.md :: html/strict-on
-handwritten/headings/boundary-in-quote.md :: metadata/sections
 handwritten/headings/boundary-markdown-inside.md :: html/strict-off
 handwritten/headings/boundary-markdown-inside.md :: html/strict-on
-handwritten/headings/boundary-markdown-inside.md :: metadata/headings
-handwritten/headings/boundary-markdown-inside.md :: metadata/sections
 handwritten/headings/boundary-no-space.md :: html/strict-off
 handwritten/headings/boundary-no-space.md :: html/strict-on
 handwritten/headings/boundary-no-space.md :: metadata/tags
-handwritten/headings/malformed-empty.md :: html/strict-off
-handwritten/headings/malformed-empty.md :: html/strict-on
-handwritten/headings/malformed-empty.md :: metadata/headings
-handwritten/headings/malformed-empty.md :: metadata/sections
-handwritten/headings/malformed-only-closing.md :: html/strict-off
-handwritten/headings/malformed-only-closing.md :: html/strict-on
-handwritten/headings/malformed-only-closing.md :: metadata/headings
-handwritten/headings/malformed-only-closing.md :: metadata/sections
-handwritten/headings/minimal-all-levels.md :: html/strict-off
-handwritten/headings/minimal-all-levels.md :: html/strict-on
-handwritten/headings/minimal-all-levels.md :: metadata/headings
-handwritten/headings/minimal-all-levels.md :: metadata/sections
-handwritten/headings/minimal-one.md :: html/strict-off
-handwritten/headings/minimal-one.md :: html/strict-on
-handwritten/headings/minimal-one.md :: metadata/headings
-handwritten/headings/minimal-one.md :: metadata/sections
-handwritten/headings/unicode-direction-mixed.md :: html/strict-off
-handwritten/headings/unicode-direction-mixed.md :: html/strict-on
-handwritten/headings/unicode-direction-mixed.md :: metadata/headings
-handwritten/headings/unicode-direction-mixed.md :: metadata/sections
-handwritten/headings/unicode-right-to-left.md :: html/strict-off
-handwritten/headings/unicode-right-to-left.md :: html/strict-on
-handwritten/headings/unicode-right-to-left.md :: metadata/headings
-handwritten/headings/unicode-right-to-left.md :: metadata/sections
-handwritten/headings/unicode-text.md :: html/strict-off
-handwritten/headings/unicode-text.md :: html/strict-on
-handwritten/headings/unicode-text.md :: metadata/headings
-handwritten/headings/unicode-text.md :: metadata/sections
 handwritten/highlights/boundary-across-lines.md :: html/strict-off
 handwritten/highlights/boundary-across-lines.md :: html/strict-on
 handwritten/highlights/boundary-adjacent.md :: html/strict-off
@@ -2172,8 +1514,6 @@ handwritten/highlights/boundary-around-link.md :: html/strict-off
 handwritten/highlights/boundary-around-link.md :: html/strict-on
 handwritten/highlights/boundary-before-setext.md :: html/strict-off
 handwritten/highlights/boundary-before-setext.md :: html/strict-on
-handwritten/highlights/boundary-before-setext.md :: metadata/headings
-handwritten/highlights/boundary-before-setext.md :: metadata/sections
 handwritten/highlights/boundary-equals-inside.md :: html/strict-off
 handwritten/highlights/boundary-equals-inside.md :: html/strict-on
 handwritten/highlights/boundary-inside-word.md :: html/strict-off
@@ -2212,10 +1552,6 @@ handwritten/large-inputs/boundary-many-footnotes.md :: html/strict-on
 handwritten/large-inputs/boundary-many-footnotes.md :: metadata/footnoteRefs
 handwritten/large-inputs/boundary-many-footnotes.md :: metadata/footnotes
 handwritten/large-inputs/boundary-many-footnotes.md :: metadata/sections
-handwritten/large-inputs/boundary-many-headings.md :: html/strict-off
-handwritten/large-inputs/boundary-many-headings.md :: html/strict-on
-handwritten/large-inputs/boundary-many-headings.md :: metadata/headings
-handwritten/large-inputs/boundary-many-headings.md :: metadata/sections
 handwritten/large-inputs/boundary-many-properties.md :: metadata/frontmatter
 handwritten/large-inputs/boundary-many-properties.md :: metadata/frontmatterOrder
 handwritten/large-inputs/boundary-many-properties.md :: metadata/frontmatterPosition
@@ -2234,26 +1570,8 @@ handwritten/large-inputs/boundary-nested-links-1000.md :: html/strict-off
 handwritten/large-inputs/boundary-nested-links-1000.md :: html/strict-on
 handwritten/large-inputs/boundary-nested-links-1000.md :: metadata/links
 handwritten/large-inputs/boundary-nested-links-1000.md :: metadata/unresolvedLinks
-handwritten/large-inputs/boundary-nested-lists-110.md :: html/strict-off
-handwritten/large-inputs/boundary-nested-lists-110.md :: html/strict-on
-handwritten/large-inputs/boundary-nested-lists-110.md :: metadata/listItems
-handwritten/large-inputs/boundary-nested-lists-110.md :: metadata/sections
-handwritten/large-inputs/boundary-nested-lists-90.md :: html/strict-off
-handwritten/large-inputs/boundary-nested-lists-90.md :: html/strict-on
-handwritten/large-inputs/boundary-nested-lists-90.md :: metadata/listItems
-handwritten/large-inputs/boundary-nested-lists-90.md :: metadata/sections
 handwritten/large-inputs/boundary-nested-quotes-1000.md :: html/strict-off
 handwritten/large-inputs/boundary-nested-quotes-1000.md :: html/strict-on
-handwritten/large-inputs/boundary-nested-quotes-1000.md :: metadata/sections
-handwritten/large-inputs/boundary-nested-quotes-110.md :: html/strict-off
-handwritten/large-inputs/boundary-nested-quotes-110.md :: html/strict-on
-handwritten/large-inputs/boundary-nested-quotes-110.md :: metadata/sections
-handwritten/large-inputs/boundary-nested-quotes-90.md :: html/strict-off
-handwritten/large-inputs/boundary-nested-quotes-90.md :: html/strict-on
-handwritten/large-inputs/boundary-nested-quotes-90.md :: metadata/sections
-handwritten/large-inputs/boundary-nested-quotes.md :: html/strict-off
-handwritten/large-inputs/boundary-nested-quotes.md :: html/strict-on
-handwritten/large-inputs/boundary-nested-quotes.md :: metadata/sections
 handwritten/large-inputs/boundary-table-columns.md :: html/strict-off
 handwritten/large-inputs/boundary-table-columns.md :: html/strict-on
 handwritten/large-inputs/boundary-table-columns.md :: metadata/sections
@@ -2282,13 +1600,6 @@ handwritten/line-breaks/boundary-in-emphasis.md :: html/strict-off
 handwritten/line-breaks/boundary-in-emphasis.md :: html/strict-on
 handwritten/line-breaks/boundary-in-link-text.md :: html/strict-off
 handwritten/line-breaks/boundary-in-link-text.md :: html/strict-on
-handwritten/line-breaks/boundary-in-list-item.md :: html/strict-off
-handwritten/line-breaks/boundary-in-list-item.md :: html/strict-on
-handwritten/line-breaks/boundary-in-list-item.md :: metadata/listItems
-handwritten/line-breaks/boundary-in-list-item.md :: metadata/sections
-handwritten/line-breaks/boundary-in-quote.md :: html/strict-off
-handwritten/line-breaks/boundary-in-quote.md :: html/strict-on
-handwritten/line-breaks/boundary-in-quote.md :: metadata/sections
 handwritten/line-breaks/unicode-hard-nbsp-then-code.md :: html/strict-on
 handwritten/line-endings/boundary-crlf-comment.md :: html/strict-off
 handwritten/line-endings/boundary-crlf-comment.md :: html/strict-on
@@ -2305,7 +1616,6 @@ handwritten/line-endings/boundary-crlf-html.md :: metadata/sections
 handwritten/line-endings/boundary-crlf-list.md :: html/strict-off
 handwritten/line-endings/boundary-crlf-list.md :: html/strict-on
 handwritten/line-endings/boundary-crlf-list.md :: metadata/listItems
-handwritten/line-endings/boundary-crlf-list.md :: metadata/sections
 handwritten/line-endings/boundary-crlf-math.md :: html/strict-off
 handwritten/line-endings/boundary-crlf-math.md :: html/strict-on
 handwritten/line-endings/boundary-crlf-math.md :: metadata/sections
@@ -2349,50 +1659,6 @@ handwritten/links/minimal-one.md :: html/strict-off
 handwritten/links/minimal-one.md :: html/strict-on
 handwritten/links/minimal-one.md :: metadata/links
 handwritten/links/minimal-one.md :: metadata/unresolvedLinks
-handwritten/lists/boundary-line-of-spaces-then-more-indent.md :: html/strict-off
-handwritten/lists/boundary-line-of-spaces-then-more-indent.md :: html/strict-on
-handwritten/lists/boundary-line-of-spaces-then-more-indent.md :: metadata/listItems
-handwritten/lists/boundary-line-of-spaces-then-more-indent.md :: metadata/sections
-handwritten/lists/boundary-line-of-spaces-then-no-indent.md :: html/strict-off
-handwritten/lists/boundary-line-of-spaces-then-no-indent.md :: html/strict-on
-handwritten/lists/boundary-line-of-spaces-then-no-indent.md :: metadata/listItems
-handwritten/lists/boundary-line-of-spaces-then-no-indent.md :: metadata/sections
-handwritten/lists/boundary-line-of-spaces-then-same-indent.md :: html/strict-off
-handwritten/lists/boundary-line-of-spaces-then-same-indent.md :: html/strict-on
-handwritten/lists/boundary-line-of-spaces-then-same-indent.md :: metadata/listItems
-handwritten/lists/boundary-line-of-spaces-then-same-indent.md :: metadata/sections
-handwritten/lists/boundary-longer-line-of-spaces.md :: html/strict-off
-handwritten/lists/boundary-longer-line-of-spaces.md :: html/strict-on
-handwritten/lists/boundary-longer-line-of-spaces.md :: metadata/listItems
-handwritten/lists/boundary-longer-line-of-spaces.md :: metadata/sections
-handwritten/lists/boundary-nested-line-of-spaces-then-less-indent.md :: html/strict-off
-handwritten/lists/boundary-nested-line-of-spaces-then-less-indent.md :: html/strict-on
-handwritten/lists/boundary-nested-line-of-spaces-then-less-indent.md :: metadata/listItems
-handwritten/lists/boundary-nested-line-of-spaces-then-less-indent.md :: metadata/sections
-handwritten/lists/boundary-nested-line-of-spaces-then-more-indent.md :: html/strict-off
-handwritten/lists/boundary-nested-line-of-spaces-then-more-indent.md :: html/strict-on
-handwritten/lists/boundary-nested-line-of-spaces-then-more-indent.md :: metadata/listItems
-handwritten/lists/boundary-nested-line-of-spaces-then-more-indent.md :: metadata/sections
-handwritten/lists/boundary-nested-line-of-spaces-then-no-indent.md :: html/strict-off
-handwritten/lists/boundary-nested-line-of-spaces-then-no-indent.md :: html/strict-on
-handwritten/lists/boundary-nested-line-of-spaces-then-no-indent.md :: metadata/listItems
-handwritten/lists/boundary-nested-line-of-spaces-then-no-indent.md :: metadata/sections
-handwritten/lists/boundary-nested-line-of-spaces-then-same-indent.md :: html/strict-off
-handwritten/lists/boundary-nested-line-of-spaces-then-same-indent.md :: html/strict-on
-handwritten/lists/boundary-nested-line-of-spaces-then-same-indent.md :: metadata/listItems
-handwritten/lists/boundary-nested-line-of-spaces-then-same-indent.md :: metadata/sections
-handwritten/lists/malformed-line-of-spaces-then-less-indent.md :: html/strict-off
-handwritten/lists/malformed-line-of-spaces-then-less-indent.md :: html/strict-on
-handwritten/lists/malformed-line-of-spaces-then-less-indent.md :: metadata/listItems
-handwritten/lists/malformed-line-of-spaces-then-less-indent.md :: metadata/sections
-handwritten/lists/minimal-two.md :: html/strict-off
-handwritten/lists/minimal-two.md :: html/strict-on
-handwritten/lists/minimal-two.md :: metadata/listItems
-handwritten/lists/minimal-two.md :: metadata/sections
-handwritten/lists/unicode-line-of-nbsp.md :: html/strict-off
-handwritten/lists/unicode-line-of-nbsp.md :: html/strict-on
-handwritten/lists/unicode-line-of-nbsp.md :: metadata/listItems
-handwritten/lists/unicode-line-of-nbsp.md :: metadata/sections
 handwritten/math/boundary-across-paragraphs.md :: html/strict-off
 handwritten/math/boundary-across-paragraphs.md :: html/strict-on
 handwritten/math/boundary-across-paragraphs.md :: metadata/sections
@@ -2410,7 +1676,6 @@ handwritten/math/boundary-block-fence-inside.md :: html/strict-on
 handwritten/math/boundary-block-fence-inside.md :: metadata/sections
 handwritten/math/boundary-block-heading-inside.md :: html/strict-off
 handwritten/math/boundary-block-heading-inside.md :: html/strict-on
-handwritten/math/boundary-block-heading-inside.md :: metadata/headings
 handwritten/math/boundary-block-heading-inside.md :: metadata/sections
 handwritten/math/boundary-block-in-line.md :: html/strict-off
 handwritten/math/boundary-block-in-line.md :: html/strict-on
@@ -2449,8 +1714,6 @@ handwritten/math/boundary-in-emphasis.md :: html/strict-off
 handwritten/math/boundary-in-emphasis.md :: html/strict-on
 handwritten/math/boundary-in-list.md :: html/strict-off
 handwritten/math/boundary-in-list.md :: html/strict-on
-handwritten/math/boundary-in-list.md :: metadata/listItems
-handwritten/math/boundary-in-list.md :: metadata/sections
 handwritten/math/boundary-inside-word.md :: html/strict-off
 handwritten/math/boundary-inside-word.md :: html/strict-on
 handwritten/math/boundary-single-character-sides.md :: html/strict-off
@@ -2517,10 +1780,8 @@ handwritten/note-links/boundary-encoded-space.md :: metadata/links
 handwritten/note-links/boundary-encoded-space.md :: metadata/resolvedLinks
 handwritten/note-links/boundary-only-heading.md :: html/strict-off
 handwritten/note-links/boundary-only-heading.md :: html/strict-on
-handwritten/note-links/boundary-only-heading.md :: metadata/headings
 handwritten/note-links/boundary-only-heading.md :: metadata/links
 handwritten/note-links/boundary-only-heading.md :: metadata/resolvedLinks
-handwritten/note-links/boundary-only-heading.md :: metadata/sections
 handwritten/note-links/boundary-query.md :: html/strict-off
 handwritten/note-links/boundary-query.md :: html/strict-on
 handwritten/note-links/boundary-query.md :: metadata/links
@@ -2810,11 +2071,8 @@ handwritten/tables/boundary-fewer-cells.md :: html/strict-on
 handwritten/tables/boundary-fewer-cells.md :: metadata/sections
 handwritten/tables/boundary-in-list.md :: html/strict-off
 handwritten/tables/boundary-in-list.md :: html/strict-on
-handwritten/tables/boundary-in-list.md :: metadata/listItems
-handwritten/tables/boundary-in-list.md :: metadata/sections
 handwritten/tables/boundary-in-quote.md :: html/strict-off
 handwritten/tables/boundary-in-quote.md :: html/strict-on
-handwritten/tables/boundary-in-quote.md :: metadata/sections
 handwritten/tables/boundary-indented-three.md :: html/strict-off
 handwritten/tables/boundary-indented-three.md :: html/strict-on
 handwritten/tables/boundary-indented-three.md :: metadata/sections
@@ -2837,10 +2095,6 @@ handwritten/tables/boundary-pipe-in-code.md :: metadata/sections
 handwritten/tables/malformed-colons-only.md :: html/strict-off
 handwritten/tables/malformed-colons-only.md :: html/strict-on
 handwritten/tables/malformed-colons-only.md :: metadata/sections
-handwritten/tables/malformed-no-pipes.md :: html/strict-off
-handwritten/tables/malformed-no-pipes.md :: html/strict-on
-handwritten/tables/malformed-no-pipes.md :: metadata/headings
-handwritten/tables/malformed-no-pipes.md :: metadata/sections
 handwritten/tables/minimal-no-body.md :: html/strict-off
 handwritten/tables/minimal-no-body.md :: html/strict-on
 handwritten/tables/minimal-no-body.md :: metadata/sections
@@ -2856,70 +2110,22 @@ handwritten/tables/unicode-cells.md :: metadata/sections
 handwritten/tables/unicode-nbsp-cells.md :: html/strict-off
 handwritten/tables/unicode-nbsp-cells.md :: html/strict-on
 handwritten/tables/unicode-nbsp-cells.md :: metadata/sections
-handwritten/tabs/boundary-after-quote-marker.md :: html/strict-off
-handwritten/tabs/boundary-after-quote-marker.md :: html/strict-on
-handwritten/tabs/boundary-after-quote-marker.md :: metadata/sections
 handwritten/tabs/boundary-callout-in-list.md :: html/strict-off
 handwritten/tabs/boundary-callout-in-list.md :: html/strict-on
-handwritten/tabs/boundary-callout-in-list.md :: metadata/listItems
-handwritten/tabs/boundary-callout-in-list.md :: metadata/sections
-handwritten/tabs/boundary-code-in-list.md :: html/strict-off
-handwritten/tabs/boundary-code-in-list.md :: html/strict-on
-handwritten/tabs/boundary-code-in-list.md :: metadata/listItems
-handwritten/tabs/boundary-code-in-list.md :: metadata/sections
 handwritten/tabs/boundary-in-frontmatter-value.md :: metadata/frontmatter
 handwritten/tabs/boundary-in-frontmatter-value.md :: metadata/frontmatterOrder
 handwritten/tabs/boundary-in-frontmatter-value.md :: metadata/frontmatterPosition
-handwritten/tabs/boundary-list-twelve-deep.md :: html/strict-off
-handwritten/tabs/boundary-list-twelve-deep.md :: html/strict-on
-handwritten/tabs/boundary-list-twelve-deep.md :: metadata/listItems
-handwritten/tabs/boundary-list-twelve-deep.md :: metadata/sections
-handwritten/tabs/boundary-mixed-list-six-deep.md :: html/strict-off
-handwritten/tabs/boundary-mixed-list-six-deep.md :: html/strict-on
-handwritten/tabs/boundary-mixed-list-six-deep.md :: metadata/listItems
-handwritten/tabs/boundary-mixed-list-six-deep.md :: metadata/sections
-handwritten/tabs/boundary-numbered-nesting.md :: html/strict-off
-handwritten/tabs/boundary-numbered-nesting.md :: html/strict-on
-handwritten/tabs/boundary-numbered-nesting.md :: metadata/listItems
-handwritten/tabs/boundary-numbered-nesting.md :: metadata/sections
-handwritten/tabs/boundary-paragraph-in-list.md :: html/strict-off
-handwritten/tabs/boundary-paragraph-in-list.md :: html/strict-on
-handwritten/tabs/boundary-paragraph-in-list.md :: metadata/listItems
-handwritten/tabs/boundary-paragraph-in-list.md :: metadata/sections
-handwritten/tabs/boundary-spaces-then-tab.md :: html/strict-off
-handwritten/tabs/boundary-spaces-then-tab.md :: html/strict-on
-handwritten/tabs/boundary-spaces-then-tab.md :: metadata/listItems
-handwritten/tabs/boundary-spaces-then-tab.md :: metadata/sections
 handwritten/tabs/boundary-table-cells.md :: html/strict-off
 handwritten/tabs/boundary-table-cells.md :: html/strict-on
 handwritten/tabs/boundary-table-cells.md :: metadata/sections
 handwritten/tabs/boundary-task-nesting.md :: html/strict-off
 handwritten/tabs/boundary-task-nesting.md :: html/strict-on
 handwritten/tabs/boundary-task-nesting.md :: metadata/listItems
-handwritten/tabs/boundary-task-nesting.md :: metadata/sections
-handwritten/tabs/malformed-back-half-a-level.md :: html/strict-off
-handwritten/tabs/malformed-back-half-a-level.md :: html/strict-on
-handwritten/tabs/malformed-back-half-a-level.md :: metadata/listItems
-handwritten/tabs/malformed-back-half-a-level.md :: metadata/sections
-handwritten/tabs/minimal-nested-list.md :: html/strict-off
-handwritten/tabs/minimal-nested-list.md :: html/strict-on
-handwritten/tabs/minimal-nested-list.md :: metadata/listItems
-handwritten/tabs/minimal-nested-list.md :: metadata/sections
-handwritten/tabs/unicode-after-wide-characters.md :: html/strict-off
-handwritten/tabs/unicode-after-wide-characters.md :: html/strict-on
-handwritten/tabs/unicode-after-wide-characters.md :: metadata/listItems
-handwritten/tabs/unicode-after-wide-characters.md :: metadata/sections
-handwritten/tabs/unicode-nbsp-indent.md :: html/strict-off
-handwritten/tabs/unicode-nbsp-indent.md :: html/strict-on
-handwritten/tabs/unicode-nbsp-indent.md :: metadata/listItems
-handwritten/tabs/unicode-nbsp-indent.md :: metadata/sections
 handwritten/tags/boundary-adjacent.md :: html/strict-off
 handwritten/tags/boundary-adjacent.md :: html/strict-on
 handwritten/tags/boundary-adjacent.md :: metadata/tags
 handwritten/tags/boundary-at-line-start-like-heading.md :: html/strict-off
 handwritten/tags/boundary-at-line-start-like-heading.md :: html/strict-on
-handwritten/tags/boundary-at-line-start-like-heading.md :: metadata/headings
-handwritten/tags/boundary-at-line-start-like-heading.md :: metadata/sections
 handwritten/tags/boundary-at-line-start-like-heading.md :: metadata/tags
 handwritten/tags/boundary-before-punctuation.md :: html/strict-off
 handwritten/tags/boundary-before-punctuation.md :: html/strict-on
@@ -2958,10 +2164,6 @@ handwritten/tags/malformed-forbidden-characters.md :: html/strict-on
 handwritten/tags/malformed-forbidden-characters.md :: metadata/tags
 handwritten/tags/malformed-html-entity.md :: html/strict-off
 handwritten/tags/malformed-html-entity.md :: html/strict-on
-handwritten/tags/malformed-lone-hash.md :: html/strict-off
-handwritten/tags/malformed-lone-hash.md :: html/strict-on
-handwritten/tags/malformed-lone-hash.md :: metadata/headings
-handwritten/tags/malformed-lone-hash.md :: metadata/sections
 handwritten/tags/minimal-in-sentence.md :: html/strict-off
 handwritten/tags/minimal-in-sentence.md :: html/strict-on
 handwritten/tags/minimal-in-sentence.md :: metadata/tags
@@ -2993,44 +2195,33 @@ handwritten/task-list-items/boundary-block-id.md :: html/strict-off
 handwritten/task-list-items/boundary-block-id.md :: html/strict-on
 handwritten/task-list-items/boundary-block-id.md :: metadata/blocks
 handwritten/task-list-items/boundary-block-id.md :: metadata/listItems
-handwritten/task-list-items/boundary-block-id.md :: metadata/sections
 handwritten/task-list-items/boundary-link-after-marker.md :: html/strict-off
 handwritten/task-list-items/boundary-link-after-marker.md :: html/strict-on
-handwritten/task-list-items/boundary-link-after-marker.md :: metadata/listItems
-handwritten/task-list-items/boundary-link-after-marker.md :: metadata/sections
 handwritten/task-list-items/boundary-loose.md :: html/strict-off
 handwritten/task-list-items/boundary-loose.md :: html/strict-on
 handwritten/task-list-items/boundary-loose.md :: metadata/listItems
-handwritten/task-list-items/boundary-loose.md :: metadata/sections
 handwritten/task-list-items/boundary-markdown-in-text.md :: html/strict-off
 handwritten/task-list-items/boundary-markdown-in-text.md :: html/strict-on
 handwritten/task-list-items/boundary-markdown-in-text.md :: metadata/listItems
-handwritten/task-list-items/boundary-markdown-in-text.md :: metadata/sections
 handwritten/task-list-items/boundary-markdown-in-text.md :: metadata/tags
 handwritten/task-list-items/boundary-mixed-with-plain.md :: html/strict-off
 handwritten/task-list-items/boundary-mixed-with-plain.md :: html/strict-on
 handwritten/task-list-items/boundary-mixed-with-plain.md :: metadata/listItems
-handwritten/task-list-items/boundary-mixed-with-plain.md :: metadata/sections
 handwritten/task-list-items/boundary-nested-deeply.md :: html/strict-off
 handwritten/task-list-items/boundary-nested-deeply.md :: html/strict-on
 handwritten/task-list-items/boundary-nested-deeply.md :: metadata/listItems
-handwritten/task-list-items/boundary-nested-deeply.md :: metadata/sections
 handwritten/task-list-items/boundary-nested-in-plain.md :: html/strict-off
 handwritten/task-list-items/boundary-nested-in-plain.md :: html/strict-on
 handwritten/task-list-items/boundary-nested-in-plain.md :: metadata/listItems
-handwritten/task-list-items/boundary-nested-in-plain.md :: metadata/sections
 handwritten/task-list-items/boundary-nested.md :: html/strict-off
 handwritten/task-list-items/boundary-nested.md :: html/strict-on
 handwritten/task-list-items/boundary-nested.md :: metadata/listItems
-handwritten/task-list-items/boundary-nested.md :: metadata/sections
 handwritten/task-list-items/boundary-numbered-from-seven.md :: html/strict-off
 handwritten/task-list-items/boundary-numbered-from-seven.md :: html/strict-on
 handwritten/task-list-items/boundary-numbered-from-seven.md :: metadata/listItems
-handwritten/task-list-items/boundary-numbered-from-seven.md :: metadata/sections
 handwritten/task-list-items/boundary-other-characters.md :: html/strict-off
 handwritten/task-list-items/boundary-other-characters.md :: html/strict-on
 handwritten/task-list-items/boundary-other-characters.md :: metadata/listItems
-handwritten/task-list-items/boundary-other-characters.md :: metadata/sections
 handwritten/task-list-items/boundary-reference-named-x.md :: html/strict-off
 handwritten/task-list-items/boundary-reference-named-x.md :: html/strict-on
 handwritten/task-list-items/boundary-reference-named-x.md :: metadata/listItems
@@ -3039,75 +2230,39 @@ handwritten/task-list-items/boundary-reference-named-x.md :: metadata/sections
 handwritten/task-list-items/boundary-space-before-text.md :: html/strict-off
 handwritten/task-list-items/boundary-space-before-text.md :: html/strict-on
 handwritten/task-list-items/boundary-space-before-text.md :: metadata/listItems
-handwritten/task-list-items/boundary-space-before-text.md :: metadata/sections
 handwritten/task-list-items/boundary-two-boxes.md :: html/strict-off
 handwritten/task-list-items/boundary-two-boxes.md :: html/strict-on
 handwritten/task-list-items/boundary-two-boxes.md :: metadata/listItems
-handwritten/task-list-items/boundary-two-boxes.md :: metadata/sections
 handwritten/task-list-items/boundary-uppercase.md :: html/strict-off
 handwritten/task-list-items/boundary-uppercase.md :: html/strict-on
 handwritten/task-list-items/boundary-uppercase.md :: metadata/listItems
-handwritten/task-list-items/boundary-uppercase.md :: metadata/sections
 handwritten/task-list-items/boundary-with-code.md :: html/strict-off
 handwritten/task-list-items/boundary-with-code.md :: html/strict-on
 handwritten/task-list-items/boundary-with-code.md :: metadata/listItems
-handwritten/task-list-items/boundary-with-code.md :: metadata/sections
 handwritten/task-list-items/boundary-with-paragraphs.md :: html/strict-off
 handwritten/task-list-items/boundary-with-paragraphs.md :: html/strict-on
 handwritten/task-list-items/boundary-with-paragraphs.md :: metadata/listItems
-handwritten/task-list-items/boundary-with-paragraphs.md :: metadata/sections
-handwritten/task-list-items/malformed-no-space-after.md :: html/strict-off
-handwritten/task-list-items/malformed-no-space-after.md :: html/strict-on
-handwritten/task-list-items/malformed-no-space-after.md :: metadata/listItems
-handwritten/task-list-items/malformed-no-space-after.md :: metadata/sections
-handwritten/task-list-items/malformed-no-space-inside.md :: html/strict-off
-handwritten/task-list-items/malformed-no-space-inside.md :: html/strict-on
-handwritten/task-list-items/malformed-no-space-inside.md :: metadata/listItems
-handwritten/task-list-items/malformed-no-space-inside.md :: metadata/sections
 handwritten/task-list-items/malformed-no-text.md :: html/strict-off
 handwritten/task-list-items/malformed-no-text.md :: html/strict-on
 handwritten/task-list-items/malformed-no-text.md :: metadata/listItems
-handwritten/task-list-items/malformed-no-text.md :: metadata/sections
-handwritten/task-list-items/malformed-two-characters.md :: html/strict-off
-handwritten/task-list-items/malformed-two-characters.md :: html/strict-on
-handwritten/task-list-items/malformed-two-characters.md :: metadata/listItems
-handwritten/task-list-items/malformed-two-characters.md :: metadata/sections
-handwritten/task-list-items/malformed-unclosed.md :: html/strict-off
-handwritten/task-list-items/malformed-unclosed.md :: html/strict-on
-handwritten/task-list-items/malformed-unclosed.md :: metadata/listItems
-handwritten/task-list-items/malformed-unclosed.md :: metadata/sections
 handwritten/task-list-items/minimal-asterisk.md :: html/strict-off
 handwritten/task-list-items/minimal-asterisk.md :: html/strict-on
 handwritten/task-list-items/minimal-asterisk.md :: metadata/listItems
-handwritten/task-list-items/minimal-asterisk.md :: metadata/sections
 handwritten/task-list-items/minimal-number-parenthesis.md :: html/strict-off
 handwritten/task-list-items/minimal-number-parenthesis.md :: html/strict-on
 handwritten/task-list-items/minimal-number-parenthesis.md :: metadata/listItems
-handwritten/task-list-items/minimal-number-parenthesis.md :: metadata/sections
 handwritten/task-list-items/minimal-numbered-top-level.md :: html/strict-off
 handwritten/task-list-items/minimal-numbered-top-level.md :: html/strict-on
 handwritten/task-list-items/minimal-numbered-top-level.md :: metadata/listItems
-handwritten/task-list-items/minimal-numbered-top-level.md :: metadata/sections
 handwritten/task-list-items/minimal-plus-marker.md :: html/strict-off
 handwritten/task-list-items/minimal-plus-marker.md :: html/strict-on
 handwritten/task-list-items/minimal-plus-marker.md :: metadata/listItems
-handwritten/task-list-items/minimal-plus-marker.md :: metadata/sections
-handwritten/task-list-items/unicode-combining-marker.md :: html/strict-off
-handwritten/task-list-items/unicode-combining-marker.md :: html/strict-on
-handwritten/task-list-items/unicode-combining-marker.md :: metadata/listItems
-handwritten/task-list-items/unicode-combining-marker.md :: metadata/sections
-handwritten/task-list-items/unicode-emoji-marker.md :: html/strict-off
-handwritten/task-list-items/unicode-emoji-marker.md :: html/strict-on
-handwritten/task-list-items/unicode-emoji-marker.md :: metadata/listItems
-handwritten/task-list-items/unicode-emoji-marker.md :: metadata/sections
 handwritten/task-list-items/unicode-marker.md :: html/strict-off
 handwritten/task-list-items/unicode-marker.md :: html/strict-on
 handwritten/task-list-items/unicode-marker.md :: metadata/listItems
-handwritten/task-list-items/unicode-marker.md :: metadata/sections
 handwritten/task-list-items/unicode-text.md :: html/strict-off
 handwritten/task-list-items/unicode-text.md :: html/strict-on
 handwritten/task-list-items/unicode-text.md :: metadata/listItems
-handwritten/task-list-items/unicode-text.md :: metadata/sections
 handwritten/wikilinks/boundary-followed-by-parentheses.md :: html/strict-off
 handwritten/wikilinks/boundary-followed-by-parentheses.md :: html/strict-on
 handwritten/wikilinks/boundary-own-block-with-text.md :: html/strict-off
@@ -3116,48 +2271,18 @@ handwritten/wikilinks/boundary-own-block-with-text.md :: metadata/blocks
 handwritten/wikilinks/boundary-own-block-with-text.md :: metadata/sections
 interactions/across-blocks/comment--from-one-list-to-the-next.md :: html/strict-off
 interactions/across-blocks/comment--from-one-list-to-the-next.md :: html/strict-on
-interactions/across-blocks/comment--from-one-list-to-the-next.md :: metadata/listItems
-interactions/across-blocks/comment--from-one-list-to-the-next.md :: metadata/sections
 interactions/across-blocks/comment--never-closed-after-list.md :: html/strict-off
 interactions/across-blocks/comment--never-closed-after-list.md :: html/strict-on
-interactions/across-blocks/comment--never-closed-after-list.md :: metadata/listItems
 interactions/across-blocks/comment--never-closed-after-list.md :: metadata/sections
 interactions/across-blocks/comment--never-closed-after-list.md :: metadata/tags
-interactions/across-blocks/comment--paragraph-to-heading.md :: html/strict-off
-interactions/across-blocks/comment--paragraph-to-heading.md :: html/strict-on
-interactions/across-blocks/comment--paragraph-to-heading.md :: metadata/headings
-interactions/across-blocks/comment--paragraph-to-heading.md :: metadata/sections
-interactions/across-blocks/comment--quote-to-text.md :: html/strict-off
-interactions/across-blocks/comment--quote-to-text.md :: html/strict-on
-interactions/across-blocks/comment--quote-to-text.md :: metadata/sections
 interactions/across-blocks/comment--table-to-text.md :: html/strict-off
 interactions/across-blocks/comment--table-to-text.md :: html/strict-on
 interactions/across-blocks/comment--table-to-text.md :: metadata/sections
-interactions/across-blocks/emphasis--quote-and-text.md :: html/strict-off
-interactions/across-blocks/emphasis--quote-and-text.md :: html/strict-on
-interactions/across-blocks/emphasis--quote-and-text.md :: metadata/sections
-interactions/across-blocks/highlight--two-items.md :: html/strict-off
-interactions/across-blocks/highlight--two-items.md :: html/strict-on
-interactions/across-blocks/highlight--two-items.md :: metadata/listItems
-interactions/across-blocks/highlight--two-items.md :: metadata/sections
 interactions/across-blocks/html--bold-over-paragraphs.md :: html/strict-off
 interactions/across-blocks/html--bold-over-paragraphs.md :: html/strict-on
 interactions/across-blocks/html--div-over-list.md :: html/strict-off
 interactions/across-blocks/html--div-over-list.md :: html/strict-on
-interactions/across-blocks/html--div-over-list.md :: metadata/listItems
 interactions/across-blocks/html--div-over-list.md :: metadata/sections
-interactions/across-blocks/strikethrough--heading-and-text.md :: html/strict-off
-interactions/across-blocks/strikethrough--heading-and-text.md :: html/strict-on
-interactions/across-blocks/strikethrough--heading-and-text.md :: metadata/headings
-interactions/across-blocks/strikethrough--heading-and-text.md :: metadata/sections
-interactions/across-blocks/strikethrough--two-items.md :: html/strict-off
-interactions/across-blocks/strikethrough--two-items.md :: html/strict-on
-interactions/across-blocks/strikethrough--two-items.md :: metadata/listItems
-interactions/across-blocks/strikethrough--two-items.md :: metadata/sections
-interactions/across-blocks/wikilink--two-items.md :: html/strict-off
-interactions/across-blocks/wikilink--two-items.md :: html/strict-on
-interactions/across-blocks/wikilink--two-items.md :: metadata/listItems
-interactions/across-blocks/wikilink--two-items.md :: metadata/sections
 interactions/beside-text/comment--percent-signs.md :: html/strict-off
 interactions/beside-text/comment--percent-signs.md :: html/strict-on
 interactions/beside-text/embed--block-in-quotation-marks.md :: html/strict-off
@@ -3294,7 +2419,6 @@ interactions/in-callouts/heading--with-tag-at-once.md :: metadata/sections
 interactions/in-callouts/heading--with-tag-at-once.md :: metadata/tags
 interactions/in-callouts/html--around-markdown-in-list.md :: html/strict-off
 interactions/in-callouts/html--around-markdown-in-list.md :: html/strict-on
-interactions/in-callouts/html--around-markdown-in-list.md :: metadata/listItems
 interactions/in-callouts/html--around-markdown-in-list.md :: metadata/sections
 interactions/in-callouts/html--unclosed-first-line.md :: html/strict-off
 interactions/in-callouts/html--unclosed-first-line.md :: html/strict-on
@@ -3311,7 +2435,6 @@ interactions/in-callouts/inline-math--with-underscores-folded.md :: html/strict-
 interactions/in-callouts/inline-math--with-underscores-folded.md :: metadata/sections
 interactions/in-callouts/list--bullets-after-text.md :: html/strict-off
 interactions/in-callouts/list--bullets-after-text.md :: html/strict-on
-interactions/in-callouts/list--bullets-after-text.md :: metadata/listItems
 interactions/in-callouts/list--bullets-after-text.md :: metadata/sections
 interactions/in-callouts/math-block--aligned-after-text.md :: html/strict-off
 interactions/in-callouts/math-block--aligned-after-text.md :: html/strict-on
@@ -3368,10 +2491,6 @@ interactions/in-comments/footnote--number-between-lines.md :: html/strict-on
 interactions/in-comments/footnote--number-between-lines.md :: metadata/footnoteRefs
 interactions/in-comments/footnote--number-between-lines.md :: metadata/footnotes
 interactions/in-comments/footnote--number-between-lines.md :: metadata/sections
-interactions/in-comments/heading--half-of-a-section.md :: html/strict-off
-interactions/in-comments/heading--half-of-a-section.md :: html/strict-on
-interactions/in-comments/heading--half-of-a-section.md :: metadata/headings
-interactions/in-comments/heading--half-of-a-section.md :: metadata/sections
 interactions/in-comments/heading--then-text-whole-block.md :: html/strict-off
 interactions/in-comments/heading--then-text-whole-block.md :: html/strict-on
 interactions/in-comments/heading--then-text-whole-block.md :: metadata/sections
@@ -3398,10 +2517,6 @@ interactions/in-comments/inline-math--display-in-line-whole-block.md :: html/str
 interactions/in-comments/inline-math--display-in-line-whole-block.md :: metadata/sections
 interactions/in-comments/inline-math--with-braces-in-line.md :: html/strict-off
 interactions/in-comments/inline-math--with-braces-in-line.md :: html/strict-on
-interactions/in-comments/list--opened-in-item.md :: html/strict-off
-interactions/in-comments/list--opened-in-item.md :: html/strict-on
-interactions/in-comments/list--opened-in-item.md :: metadata/listItems
-interactions/in-comments/list--opened-in-item.md :: metadata/sections
 interactions/in-comments/math-block--lines-whole-block.md :: html/strict-off
 interactions/in-comments/math-block--lines-whole-block.md :: html/strict-on
 interactions/in-comments/math-block--lines-whole-block.md :: metadata/sections
@@ -3623,68 +2738,40 @@ interactions/in-footnotes/wikilink--heading-alone.md :: metadata/footnotes
 interactions/in-footnotes/wikilink--heading-alone.md :: metadata/sections
 interactions/in-headings/comment--word-in-the-middle.md :: html/strict-off
 interactions/in-headings/comment--word-in-the-middle.md :: html/strict-on
-interactions/in-headings/comment--word-in-the-middle.md :: metadata/headings
-interactions/in-headings/comment--word-in-the-middle.md :: metadata/sections
 interactions/in-headings/embed--markdown-image-whole.md :: html/strict-off
 interactions/in-headings/embed--markdown-image-whole.md :: html/strict-on
 interactions/in-headings/embed--markdown-image-whole.md :: metadata/embeds
-interactions/in-headings/embed--markdown-image-whole.md :: metadata/headings
 interactions/in-headings/embed--markdown-image-whole.md :: metadata/resolvedLinks
-interactions/in-headings/embed--markdown-image-whole.md :: metadata/sections
 interactions/in-headings/external-link--markdown-in-the-middle.md :: html/strict-off
 interactions/in-headings/external-link--markdown-in-the-middle.md :: html/strict-on
-interactions/in-headings/external-link--markdown-in-the-middle.md :: metadata/headings
-interactions/in-headings/external-link--markdown-in-the-middle.md :: metadata/sections
 interactions/in-headings/footnote--name-underlined.md :: html/strict-off
 interactions/in-headings/footnote--name-underlined.md :: html/strict-on
 interactions/in-headings/footnote--name-underlined.md :: metadata/footnoteRefs
 interactions/in-headings/footnote--name-underlined.md :: metadata/footnotes
-interactions/in-headings/footnote--name-underlined.md :: metadata/headings
 interactions/in-headings/footnote--name-underlined.md :: metadata/sections
 interactions/in-headings/footnote--undefined-closed.md :: html/strict-off
 interactions/in-headings/footnote--undefined-closed.md :: html/strict-on
 interactions/in-headings/footnote--undefined-closed.md :: metadata/footnoteRefs
-interactions/in-headings/footnote--undefined-closed.md :: metadata/headings
-interactions/in-headings/footnote--undefined-closed.md :: metadata/sections
 interactions/in-headings/highlight--word-whole.md :: html/strict-off
 interactions/in-headings/highlight--word-whole.md :: html/strict-on
-interactions/in-headings/highlight--word-whole.md :: metadata/headings
-interactions/in-headings/highlight--word-whole.md :: metadata/sections
 interactions/in-headings/html--comment-underlined.md :: html/strict-off
 interactions/in-headings/html--comment-underlined.md :: html/strict-on
-interactions/in-headings/html--comment-underlined.md :: metadata/headings
-interactions/in-headings/html--comment-underlined.md :: metadata/sections
-interactions/in-headings/inline-code--word-at-the-end.md :: html/strict-off
-interactions/in-headings/inline-code--word-at-the-end.md :: html/strict-on
-interactions/in-headings/inline-code--word-at-the-end.md :: metadata/headings
-interactions/in-headings/inline-code--word-at-the-end.md :: metadata/sections
 interactions/in-headings/inline-footnote--short-in-the-middle.md :: html/strict-off
 interactions/in-headings/inline-footnote--short-in-the-middle.md :: html/strict-on
 interactions/in-headings/inline-footnote--short-in-the-middle.md :: metadata/footnotes
-interactions/in-headings/inline-footnote--short-in-the-middle.md :: metadata/headings
 interactions/in-headings/inline-footnote--short-in-the-middle.md :: metadata/sections
 interactions/in-headings/inline-footnote--with-markup-closed.md :: html/strict-off
 interactions/in-headings/inline-footnote--with-markup-closed.md :: html/strict-on
 interactions/in-headings/inline-footnote--with-markup-closed.md :: metadata/footnotes
-interactions/in-headings/inline-footnote--with-markup-closed.md :: metadata/headings
 interactions/in-headings/inline-footnote--with-markup-closed.md :: metadata/sections
 interactions/in-headings/inline-math--with-braces-in-the-middle.md :: html/strict-off
 interactions/in-headings/inline-math--with-braces-in-the-middle.md :: html/strict-on
-interactions/in-headings/inline-math--with-braces-in-the-middle.md :: metadata/headings
-interactions/in-headings/inline-math--with-braces-in-the-middle.md :: metadata/sections
 interactions/in-headings/math-block--lines-whole.md :: html/strict-off
 interactions/in-headings/math-block--lines-whole.md :: html/strict-on
-interactions/in-headings/math-block--lines-whole.md :: metadata/headings
 interactions/in-headings/math-block--lines-whole.md :: metadata/sections
 interactions/in-headings/tag--right-after-hashes.md :: html/strict-off
 interactions/in-headings/tag--right-after-hashes.md :: html/strict-on
-interactions/in-headings/tag--right-after-hashes.md :: metadata/headings
-interactions/in-headings/tag--right-after-hashes.md :: metadata/sections
 interactions/in-headings/tag--right-after-hashes.md :: metadata/tags
-interactions/in-headings/wikilink--underlined-with-text.md :: html/strict-off
-interactions/in-headings/wikilink--underlined-with-text.md :: html/strict-on
-interactions/in-headings/wikilink--underlined-with-text.md :: metadata/headings
-interactions/in-headings/wikilink--underlined-with-text.md :: metadata/sections
 interactions/in-highlights/comment--word-at-the-end.md :: html/strict-off
 interactions/in-highlights/comment--word-at-the-end.md :: html/strict-on
 interactions/in-highlights/emphasis--both-middle.md :: html/strict-off
@@ -3752,7 +2839,6 @@ interactions/in-html/footnote--number-in-same-line-div.md :: metadata/footnotes
 interactions/in-html/footnote--number-in-same-line-div.md :: metadata/sections
 interactions/in-html/heading--then-text-in-details.md :: html/strict-off
 interactions/in-html/heading--then-text-in-details.md :: html/strict-on
-interactions/in-html/heading--then-text-in-details.md :: metadata/headings
 interactions/in-html/heading--then-text-in-details.md :: metadata/sections
 interactions/in-html/highlight--word-in-same-line-div.md :: html/strict-off
 interactions/in-html/highlight--word-in-same-line-div.md :: html/strict-on
@@ -3766,11 +2852,9 @@ interactions/in-html/inline-math--display-in-line-in-div.md :: html/strict-on
 interactions/in-html/inline-math--display-in-line-in-div.md :: metadata/sections
 interactions/in-html/list--bullets-in-details.md :: html/strict-off
 interactions/in-html/list--bullets-in-details.md :: html/strict-on
-interactions/in-html/list--bullets-in-details.md :: metadata/listItems
 interactions/in-html/list--bullets-in-details.md :: metadata/sections
 interactions/in-html/list--mixed-after-blank-line.md :: html/strict-off
 interactions/in-html/list--mixed-after-blank-line.md :: html/strict-on
-interactions/in-html/list--mixed-after-blank-line.md :: metadata/listItems
 interactions/in-html/list--mixed-after-blank-line.md :: metadata/sections
 interactions/in-html/math-block--lines-after-blank-line.md :: html/strict-off
 interactions/in-html/math-block--lines-after-blank-line.md :: html/strict-on
@@ -3852,125 +2936,57 @@ interactions/in-lists/block-id--each-item.md :: html/strict-off
 interactions/in-lists/block-id--each-item.md :: html/strict-on
 interactions/in-lists/block-id--each-item.md :: metadata/blocks
 interactions/in-lists/block-id--each-item.md :: metadata/listItems
-interactions/in-lists/block-id--each-item.md :: metadata/sections
 interactions/in-lists/callout--indented-by-tab.md :: html/strict-off
 interactions/in-lists/callout--indented-by-tab.md :: html/strict-on
-interactions/in-lists/callout--indented-by-tab.md :: metadata/listItems
-interactions/in-lists/callout--indented-by-tab.md :: metadata/sections
 interactions/in-lists/callout--then-more-items.md :: html/strict-off
 interactions/in-lists/callout--then-more-items.md :: html/strict-on
-interactions/in-lists/callout--then-more-items.md :: metadata/listItems
-interactions/in-lists/callout--then-more-items.md :: metadata/sections
-interactions/in-lists/code-block--language-after-blank-line.md :: html/strict-off
-interactions/in-lists/code-block--language-after-blank-line.md :: html/strict-on
-interactions/in-lists/code-block--language-after-blank-line.md :: metadata/listItems
-interactions/in-lists/code-block--language-after-blank-line.md :: metadata/sections
 interactions/in-lists/comment--around-items.md :: html/strict-off
 interactions/in-lists/comment--around-items.md :: html/strict-on
 interactions/in-lists/comment--around-items.md :: metadata/listItems
 interactions/in-lists/comment--around-items.md :: metadata/sections
-interactions/in-lists/diagram--flow-at-once.md :: html/strict-off
-interactions/in-lists/diagram--flow-at-once.md :: html/strict-on
-interactions/in-lists/diagram--flow-at-once.md :: metadata/listItems
-interactions/in-lists/diagram--flow-at-once.md :: metadata/sections
-interactions/in-lists/divider--dashes-after-line.md :: html/strict-off
-interactions/in-lists/divider--dashes-after-line.md :: html/strict-on
-interactions/in-lists/divider--dashes-after-line.md :: metadata/listItems
-interactions/in-lists/divider--dashes-after-line.md :: metadata/sections
 interactions/in-lists/embed--heading-alone.md :: html/strict-off
 interactions/in-lists/embed--heading-alone.md :: html/strict-on
 interactions/in-lists/embed--heading-alone.md :: metadata/embeds
-interactions/in-lists/embed--heading-alone.md :: metadata/listItems
 interactions/in-lists/embed--heading-alone.md :: metadata/resolvedLinks
-interactions/in-lists/embed--heading-alone.md :: metadata/sections
 interactions/in-lists/embed--missing-second-paragraph.md :: html/strict-off
 interactions/in-lists/embed--missing-second-paragraph.md :: html/strict-on
 interactions/in-lists/embed--missing-second-paragraph.md :: metadata/embeds
-interactions/in-lists/embed--missing-second-paragraph.md :: metadata/listItems
-interactions/in-lists/embed--missing-second-paragraph.md :: metadata/sections
 interactions/in-lists/embed--missing-second-paragraph.md :: metadata/unresolvedLinks
 interactions/in-lists/footnote--name-alone.md :: html/strict-off
 interactions/in-lists/footnote--name-alone.md :: html/strict-on
 interactions/in-lists/footnote--name-alone.md :: metadata/footnoteRefs
 interactions/in-lists/footnote--name-alone.md :: metadata/footnotes
-interactions/in-lists/footnote--name-alone.md :: metadata/listItems
 interactions/in-lists/footnote--name-alone.md :: metadata/sections
-interactions/in-lists/heading--then-text-at-once.md :: html/strict-off
-interactions/in-lists/heading--then-text-at-once.md :: html/strict-on
-interactions/in-lists/heading--then-text-at-once.md :: metadata/listItems
-interactions/in-lists/heading--then-text-at-once.md :: metadata/sections
 interactions/in-lists/html--around-markdown-alone.md :: html/strict-off
 interactions/in-lists/html--around-markdown-alone.md :: html/strict-on
-interactions/in-lists/html--around-markdown-alone.md :: metadata/listItems
-interactions/in-lists/html--around-markdown-alone.md :: metadata/sections
 interactions/in-lists/html--unclosed-after-text.md :: html/strict-off
 interactions/in-lists/html--unclosed-after-text.md :: html/strict-on
-interactions/in-lists/html--unclosed-after-text.md :: metadata/listItems
-interactions/in-lists/html--unclosed-after-text.md :: metadata/sections
 interactions/in-lists/inline-math--display-in-line-nested.md :: html/strict-off
 interactions/in-lists/inline-math--display-in-line-nested.md :: html/strict-on
-interactions/in-lists/inline-math--display-in-line-nested.md :: metadata/listItems
-interactions/in-lists/inline-math--display-in-line-nested.md :: metadata/sections
 interactions/in-lists/math-block--aligned-nested.md :: html/strict-off
 interactions/in-lists/math-block--aligned-nested.md :: html/strict-on
-interactions/in-lists/math-block--aligned-nested.md :: metadata/listItems
-interactions/in-lists/math-block--aligned-nested.md :: metadata/sections
-interactions/in-lists/quote--one-line-after-blank-line.md :: html/strict-off
-interactions/in-lists/quote--one-line-after-blank-line.md :: html/strict-on
-interactions/in-lists/quote--one-line-after-blank-line.md :: metadata/listItems
-interactions/in-lists/quote--one-line-after-blank-line.md :: metadata/sections
-interactions/in-lists/table--right-after-text.md :: html/strict-off
-interactions/in-lists/table--right-after-text.md :: html/strict-on
-interactions/in-lists/table--right-after-text.md :: metadata/listItems
-interactions/in-lists/table--right-after-text.md :: metadata/sections
 interactions/in-lists/tag--nested-after-text.md :: html/strict-off
 interactions/in-lists/tag--nested-after-text.md :: html/strict-on
-interactions/in-lists/tag--nested-after-text.md :: metadata/listItems
-interactions/in-lists/tag--nested-after-text.md :: metadata/sections
 interactions/in-lists/tag--nested-after-text.md :: metadata/tags
 interactions/in-lists/tag--two-alone.md :: html/strict-off
 interactions/in-lists/tag--two-alone.md :: html/strict-on
-interactions/in-lists/tag--two-alone.md :: metadata/listItems
-interactions/in-lists/tag--two-alone.md :: metadata/sections
 interactions/in-lists/tag--two-alone.md :: metadata/tags
-interactions/in-lists/wikilink--shown-text-alone.md :: html/strict-off
-interactions/in-lists/wikilink--shown-text-alone.md :: html/strict-on
-interactions/in-lists/wikilink--shown-text-alone.md :: metadata/listItems
-interactions/in-lists/wikilink--shown-text-alone.md :: metadata/sections
 interactions/in-quotes/block-id--at-the-end-lazy.md :: html/strict-off
 interactions/in-quotes/block-id--at-the-end-lazy.md :: html/strict-on
 interactions/in-quotes/block-id--at-the-end-lazy.md :: metadata/blocks
 interactions/in-quotes/block-id--at-the-end-lazy.md :: metadata/sections
 interactions/in-quotes/callout--folded-at-once.md :: html/strict-off
 interactions/in-quotes/callout--folded-at-once.md :: html/strict-on
-interactions/in-quotes/callout--folded-at-once.md :: metadata/sections
 interactions/in-quotes/callout--no-title-nested.md :: html/strict-off
 interactions/in-quotes/callout--no-title-nested.md :: html/strict-on
-interactions/in-quotes/callout--no-title-nested.md :: metadata/listItems
-interactions/in-quotes/callout--no-title-nested.md :: metadata/sections
 interactions/in-quotes/callout--with-title-after-text.md :: html/strict-off
 interactions/in-quotes/callout--with-title-after-text.md :: html/strict-on
-interactions/in-quotes/callout--with-title-after-text.md :: metadata/sections
-interactions/in-quotes/code-block--blank-line-nested.md :: html/strict-off
-interactions/in-quotes/code-block--blank-line-nested.md :: html/strict-on
-interactions/in-quotes/code-block--blank-line-nested.md :: metadata/sections
 interactions/in-quotes/comment--with-markup-one-line.md :: html/strict-off
 interactions/in-quotes/comment--with-markup-one-line.md :: html/strict-on
-interactions/in-quotes/comment--with-markup-one-line.md :: metadata/sections
 interactions/in-quotes/comment--with-markup-one-line.md :: metadata/tags
-interactions/in-quotes/diagram--flow-nested.md :: html/strict-off
-interactions/in-quotes/diagram--flow-nested.md :: html/strict-on
-interactions/in-quotes/diagram--flow-nested.md :: metadata/sections
-interactions/in-quotes/diagram--pie-after-text.md :: html/strict-off
-interactions/in-quotes/diagram--pie-after-text.md :: html/strict-on
-interactions/in-quotes/diagram--pie-after-text.md :: metadata/sections
-interactions/in-quotes/divider--stars-at-once.md :: html/strict-off
-interactions/in-quotes/divider--stars-at-once.md :: html/strict-on
-interactions/in-quotes/divider--stars-at-once.md :: metadata/sections
 interactions/in-quotes/embed--missing-nested.md :: html/strict-off
 interactions/in-quotes/embed--missing-nested.md :: html/strict-on
 interactions/in-quotes/embed--missing-nested.md :: metadata/embeds
-interactions/in-quotes/embed--missing-nested.md :: metadata/sections
 interactions/in-quotes/embed--missing-nested.md :: metadata/unresolvedLinks
 interactions/in-quotes/footnote--name-one-line.md :: html/strict-off
 interactions/in-quotes/footnote--name-one-line.md :: html/strict-on
@@ -3980,37 +2996,18 @@ interactions/in-quotes/footnote--name-one-line.md :: metadata/sections
 interactions/in-quotes/footnote--undefined-lazy.md :: html/strict-off
 interactions/in-quotes/footnote--undefined-lazy.md :: html/strict-on
 interactions/in-quotes/footnote--undefined-lazy.md :: metadata/footnoteRefs
-interactions/in-quotes/footnote--undefined-lazy.md :: metadata/sections
-interactions/in-quotes/heading--one-after-text.md :: html/strict-off
-interactions/in-quotes/heading--one-after-text.md :: html/strict-on
-interactions/in-quotes/heading--one-after-text.md :: metadata/sections
-interactions/in-quotes/heading--then-text-at-once.md :: html/strict-off
-interactions/in-quotes/heading--then-text-at-once.md :: html/strict-on
-interactions/in-quotes/heading--then-text-at-once.md :: metadata/sections
 interactions/in-quotes/html--bold-lazy.md :: html/strict-off
 interactions/in-quotes/html--bold-lazy.md :: html/strict-on
-interactions/in-quotes/html--bold-lazy.md :: metadata/sections
-interactions/in-quotes/list--mixed-nested.md :: html/strict-off
-interactions/in-quotes/list--mixed-nested.md :: html/strict-on
-interactions/in-quotes/list--mixed-nested.md :: metadata/listItems
-interactions/in-quotes/list--mixed-nested.md :: metadata/sections
 interactions/in-quotes/math-block--aligned-nested.md :: html/strict-off
 interactions/in-quotes/math-block--aligned-nested.md :: html/strict-on
-interactions/in-quotes/math-block--aligned-nested.md :: metadata/sections
 interactions/in-quotes/table--with-link-at-once.md :: html/strict-off
 interactions/in-quotes/table--with-link-at-once.md :: html/strict-on
-interactions/in-quotes/table--with-link-at-once.md :: metadata/sections
 interactions/in-quotes/tag--with-dash-one-line.md :: html/strict-off
 interactions/in-quotes/tag--with-dash-one-line.md :: html/strict-on
-interactions/in-quotes/tag--with-dash-one-line.md :: metadata/sections
 interactions/in-quotes/tag--with-dash-one-line.md :: metadata/tags
 interactions/in-quotes/task--other-state-nested.md :: html/strict-off
 interactions/in-quotes/task--other-state-nested.md :: html/strict-on
 interactions/in-quotes/task--other-state-nested.md :: metadata/listItems
-interactions/in-quotes/task--other-state-nested.md :: metadata/sections
-interactions/in-quotes/wikilink--plain-nested.md :: html/strict-off
-interactions/in-quotes/wikilink--plain-nested.md :: html/strict-on
-interactions/in-quotes/wikilink--plain-nested.md :: metadata/sections
 interactions/in-tables/comment--over-two-cells.md :: html/strict-off
 interactions/in-tables/comment--over-two-cells.md :: html/strict-on
 interactions/in-tables/comment--over-two-cells.md :: metadata/sections
@@ -4067,38 +3064,30 @@ interactions/in-tasks/block-id--at-the-end-done.md :: html/strict-off
 interactions/in-tasks/block-id--at-the-end-done.md :: html/strict-on
 interactions/in-tasks/block-id--at-the-end-done.md :: metadata/blocks
 interactions/in-tasks/block-id--at-the-end-done.md :: metadata/listItems
-interactions/in-tasks/block-id--at-the-end-done.md :: metadata/sections
 interactions/in-tasks/callout--no-title-after-line.md :: html/strict-off
 interactions/in-tasks/callout--no-title-after-line.md :: html/strict-on
 interactions/in-tasks/callout--no-title-after-line.md :: metadata/listItems
-interactions/in-tasks/callout--no-title-after-line.md :: metadata/sections
 interactions/in-tasks/callout--with-title-at-once.md :: html/strict-off
 interactions/in-tasks/callout--with-title-at-once.md :: html/strict-on
 interactions/in-tasks/callout--with-title-at-once.md :: metadata/listItems
-interactions/in-tasks/callout--with-title-at-once.md :: metadata/sections
 interactions/in-tasks/code-block--tildes-at-once.md :: html/strict-off
 interactions/in-tasks/code-block--tildes-at-once.md :: html/strict-on
 interactions/in-tasks/code-block--tildes-at-once.md :: metadata/listItems
-interactions/in-tasks/code-block--tildes-at-once.md :: metadata/sections
 interactions/in-tasks/comment--before-box.md :: html/strict-off
 interactions/in-tasks/comment--before-box.md :: html/strict-on
 interactions/in-tasks/comment--before-box.md :: metadata/listItems
-interactions/in-tasks/comment--before-box.md :: metadata/sections
 interactions/in-tasks/comment--with-markup-open.md :: html/strict-off
 interactions/in-tasks/comment--with-markup-open.md :: html/strict-on
 interactions/in-tasks/comment--with-markup-open.md :: metadata/listItems
-interactions/in-tasks/comment--with-markup-open.md :: metadata/sections
 interactions/in-tasks/comment--with-markup-open.md :: metadata/tags
 interactions/in-tasks/comment--word-nested.md :: html/strict-off
 interactions/in-tasks/comment--word-nested.md :: html/strict-on
 interactions/in-tasks/comment--word-nested.md :: metadata/listItems
-interactions/in-tasks/comment--word-nested.md :: metadata/sections
 interactions/in-tasks/embed--heading-nested.md :: html/strict-off
 interactions/in-tasks/embed--heading-nested.md :: html/strict-on
 interactions/in-tasks/embed--heading-nested.md :: metadata/embeds
 interactions/in-tasks/embed--heading-nested.md :: metadata/listItems
 interactions/in-tasks/embed--heading-nested.md :: metadata/resolvedLinks
-interactions/in-tasks/embed--heading-nested.md :: metadata/sections
 interactions/in-tasks/footnote--number-nested.md :: html/strict-off
 interactions/in-tasks/footnote--number-nested.md :: html/strict-on
 interactions/in-tasks/footnote--number-nested.md :: metadata/footnoteRefs
@@ -4108,11 +3097,9 @@ interactions/in-tasks/footnote--number-nested.md :: metadata/sections
 interactions/in-tasks/heading--one-at-once.md :: html/strict-off
 interactions/in-tasks/heading--one-at-once.md :: html/strict-on
 interactions/in-tasks/heading--one-at-once.md :: metadata/listItems
-interactions/in-tasks/heading--one-at-once.md :: metadata/sections
 interactions/in-tasks/highlight--word-nested.md :: html/strict-off
 interactions/in-tasks/highlight--word-nested.md :: html/strict-on
 interactions/in-tasks/highlight--word-nested.md :: metadata/listItems
-interactions/in-tasks/highlight--word-nested.md :: metadata/sections
 interactions/in-tasks/inline-footnote--with-link-other-state.md :: html/strict-off
 interactions/in-tasks/inline-footnote--with-link-other-state.md :: html/strict-on
 interactions/in-tasks/inline-footnote--with-link-other-state.md :: metadata/footnotes
@@ -4126,24 +3113,19 @@ interactions/in-tasks/inline-footnote--with-markup-done.md :: metadata/sections
 interactions/in-tasks/inline-math--simple-open.md :: html/strict-off
 interactions/in-tasks/inline-math--simple-open.md :: html/strict-on
 interactions/in-tasks/inline-math--simple-open.md :: metadata/listItems
-interactions/in-tasks/inline-math--simple-open.md :: metadata/sections
 interactions/in-tasks/math-block--aligned-after-line.md :: html/strict-off
 interactions/in-tasks/math-block--aligned-after-line.md :: html/strict-on
 interactions/in-tasks/math-block--aligned-after-line.md :: metadata/listItems
-interactions/in-tasks/math-block--aligned-after-line.md :: metadata/sections
 interactions/in-tasks/strikethrough--words-nested.md :: html/strict-off
 interactions/in-tasks/strikethrough--words-nested.md :: html/strict-on
 interactions/in-tasks/strikethrough--words-nested.md :: metadata/listItems
-interactions/in-tasks/strikethrough--words-nested.md :: metadata/sections
 interactions/in-tasks/tag--first.md :: html/strict-off
 interactions/in-tasks/tag--first.md :: html/strict-on
 interactions/in-tasks/tag--first.md :: metadata/listItems
-interactions/in-tasks/tag--first.md :: metadata/sections
 interactions/in-tasks/tag--first.md :: metadata/tags
 interactions/in-tasks/wikilink--missing-nested.md :: html/strict-off
 interactions/in-tasks/wikilink--missing-nested.md :: html/strict-on
 interactions/in-tasks/wikilink--missing-nested.md :: metadata/listItems
-interactions/in-tasks/wikilink--missing-nested.md :: metadata/sections
 links/embed-audio/in-text.md :: html/strict-off
 links/embed-audio/in-text.md :: html/strict-on
 links/embed-audio/in-text.md :: metadata/embeds
@@ -4393,9 +3375,7 @@ links/embed-notes/folder-and-extension.md :: metadata/resolvedLinks
 links/embed-notes/in-list.md :: html/strict-off
 links/embed-notes/in-list.md :: html/strict-on
 links/embed-notes/in-list.md :: metadata/embeds
-links/embed-notes/in-list.md :: metadata/listItems
 links/embed-notes/in-list.md :: metadata/resolvedLinks
-links/embed-notes/in-list.md :: metadata/sections
 links/embed-notes/in-text.md :: html/strict-off
 links/embed-notes/in-text.md :: html/strict-on
 links/embed-notes/in-text.md :: metadata/embeds
@@ -4451,9 +3431,7 @@ links/embed-pdf/in-embedded-note.md :: metadata/resolvedLinks
 links/embed-pdf/in-list.md :: html/strict-off
 links/embed-pdf/in-list.md :: html/strict-on
 links/embed-pdf/in-list.md :: metadata/embeds
-links/embed-pdf/in-list.md :: metadata/listItems
 links/embed-pdf/in-list.md :: metadata/resolvedLinks
-links/embed-pdf/in-list.md :: metadata/sections
 links/embed-pdf/in-text.md :: html/strict-off
 links/embed-pdf/in-text.md :: html/strict-on
 links/embed-pdf/in-text.md :: metadata/embeds
@@ -4810,28 +3788,10 @@ links/link-same-note/block.md :: html/strict-off
 links/link-same-note/block.md :: html/strict-on
 links/link-same-note/block.md :: metadata/blocks
 links/link-same-note/block.md :: metadata/sections
-links/link-same-note/by-own-name.md :: html/strict-off
-links/link-same-note/by-own-name.md :: html/strict-on
-links/link-same-note/by-own-name.md :: metadata/headings
-links/link-same-note/by-own-name.md :: metadata/sections
-links/link-same-note/heading-below.md :: html/strict-off
-links/link-same-note/heading-below.md :: html/strict-on
-links/link-same-note/heading-below.md :: metadata/headings
-links/link-same-note/heading-below.md :: metadata/sections
 links/link-same-note/heading-embedded.md :: html/strict-off
 links/link-same-note/heading-embedded.md :: html/strict-on
 links/link-same-note/heading-embedded.md :: metadata/embeds
-links/link-same-note/heading-embedded.md :: metadata/headings
 links/link-same-note/heading-embedded.md :: metadata/resolvedLinks
-links/link-same-note/heading-embedded.md :: metadata/sections
-links/link-same-note/heading-with-text.md :: html/strict-off
-links/link-same-note/heading-with-text.md :: html/strict-on
-links/link-same-note/heading-with-text.md :: metadata/headings
-links/link-same-note/heading-with-text.md :: metadata/sections
-links/link-same-note/heading.md :: html/strict-off
-links/link-same-note/heading.md :: html/strict-on
-links/link-same-note/heading.md :: metadata/headings
-links/link-same-note/heading.md :: metadata/sections
 links/link-same-note/markdown-block.md :: html/strict-off
 links/link-same-note/markdown-block.md :: html/strict-on
 links/link-same-note/markdown-block.md :: metadata/blocks
@@ -4844,174 +3804,89 @@ links/link-same-note/markdown-hash-only.md :: metadata/links
 links/link-same-note/markdown-hash-only.md :: metadata/resolvedLinks
 links/link-same-note/markdown-heading.md :: html/strict-off
 links/link-same-note/markdown-heading.md :: html/strict-on
-links/link-same-note/markdown-heading.md :: metadata/headings
 links/link-same-note/markdown-heading.md :: metadata/links
 links/link-same-note/markdown-heading.md :: metadata/resolvedLinks
-links/link-same-note/markdown-heading.md :: metadata/sections
-links/link-same-note/nested-heading.md :: html/strict-off
-links/link-same-note/nested-heading.md :: html/strict-on
-links/link-same-note/nested-heading.md :: metadata/headings
-links/link-same-note/nested-heading.md :: metadata/sections
-malformed-vault/broken-yaml.md :: html/strict-off
-malformed-vault/broken-yaml.md :: html/strict-on
-malformed-vault/broken-yaml.md :: metadata/headings
-malformed-vault/broken-yaml.md :: metadata/sections
-malformed-vault/deeply-nested-yaml.md :: html/strict-off
-malformed-vault/deeply-nested-yaml.md :: html/strict-on
 malformed-vault/deeply-nested-yaml.md :: metadata/frontmatter
 malformed-vault/deeply-nested-yaml.md :: metadata/frontmatterOrder
 malformed-vault/deeply-nested-yaml.md :: metadata/frontmatterPosition
-malformed-vault/deeply-nested-yaml.md :: metadata/headings
-malformed-vault/deeply-nested-yaml.md :: metadata/sections
-malformed-vault/empty-frontmatter.md :: html/strict-off
-malformed-vault/empty-frontmatter.md :: html/strict-on
-malformed-vault/empty-frontmatter.md :: metadata/headings
-malformed-vault/empty-frontmatter.md :: metadata/sections
-malformed-vault/malformed-date-field.md :: html/strict-off
-malformed-vault/malformed-date-field.md :: html/strict-on
 malformed-vault/malformed-date-field.md :: metadata/frontmatter
 malformed-vault/malformed-date-field.md :: metadata/frontmatterLinks
 malformed-vault/malformed-date-field.md :: metadata/frontmatterOrder
 malformed-vault/malformed-date-field.md :: metadata/frontmatterPosition
-malformed-vault/malformed-date-field.md :: metadata/headings
-malformed-vault/malformed-date-field.md :: metadata/sections
 malformed-vault/malformed-date-field.md :: metadata/unresolvedLinks
-malformed-vault/mixed-link-syntax.md :: html/strict-off
-malformed-vault/mixed-link-syntax.md :: html/strict-on
 malformed-vault/mixed-link-syntax.md :: metadata/frontmatter
 malformed-vault/mixed-link-syntax.md :: metadata/frontmatterOrder
 malformed-vault/mixed-link-syntax.md :: metadata/frontmatterPosition
-malformed-vault/mixed-link-syntax.md :: metadata/headings
-malformed-vault/mixed-link-syntax.md :: metadata/listItems
-malformed-vault/mixed-link-syntax.md :: metadata/sections
 malformed-vault/no-frontmatter.md :: html/strict-off
 malformed-vault/no-frontmatter.md :: html/strict-on
-malformed-vault/no-frontmatter.md :: metadata/headings
 malformed-vault/no-frontmatter.md :: metadata/listItems
-malformed-vault/no-frontmatter.md :: metadata/sections
-malformed-vault/unclosed-fence.md :: html/strict-off
-malformed-vault/unclosed-fence.md :: html/strict-on
 malformed-vault/unclosed-fence.md :: metadata/frontmatter
 malformed-vault/unclosed-fence.md :: metadata/frontmatterOrder
 malformed-vault/unclosed-fence.md :: metadata/frontmatterPosition
-malformed-vault/unclosed-fence.md :: metadata/headings
-malformed-vault/unclosed-fence.md :: metadata/sections
 obsidian-export-vault/Formatting/Blockquote.md :: html/strict-off
 obsidian-export-vault/Formatting/Blockquote.md :: html/strict-on
-obsidian-export-vault/Formatting/Blockquote.md :: metadata/headings
-obsidian-export-vault/Formatting/Blockquote.md :: metadata/listItems
-obsidian-export-vault/Formatting/Blockquote.md :: metadata/sections
 obsidian-export-vault/Formatting/Callout.md :: html/strict-off
 obsidian-export-vault/Formatting/Callout.md :: html/strict-on
-obsidian-export-vault/Formatting/Callout.md :: metadata/headings
 obsidian-export-vault/Formatting/Callout.md :: metadata/listItems
 obsidian-export-vault/Formatting/Callout.md :: metadata/sections
-obsidian-export-vault/Formatting/Code block.md :: html/strict-off
-obsidian-export-vault/Formatting/Code block.md :: html/strict-on
-obsidian-export-vault/Formatting/Code block.md :: metadata/headings
-obsidian-export-vault/Formatting/Code block.md :: metadata/listItems
-obsidian-export-vault/Formatting/Code block.md :: metadata/sections
 obsidian-export-vault/Formatting/Comment.md :: html/strict-off
 obsidian-export-vault/Formatting/Comment.md :: html/strict-on
-obsidian-export-vault/Formatting/Comment.md :: metadata/listItems
 obsidian-export-vault/Formatting/Comment.md :: metadata/sections
 obsidian-export-vault/Formatting/Diagram.md :: html/strict-off
 obsidian-export-vault/Formatting/Diagram.md :: html/strict-on
-obsidian-export-vault/Formatting/Diagram.md :: metadata/headings
-obsidian-export-vault/Formatting/Diagram.md :: metadata/sections
 obsidian-export-vault/Formatting/Embeds.md :: html/strict-off
 obsidian-export-vault/Formatting/Embeds.md :: html/strict-on
 obsidian-export-vault/Formatting/Embeds.md :: metadata/embeds
-obsidian-export-vault/Formatting/Embeds.md :: metadata/headings
 obsidian-export-vault/Formatting/Embeds.md :: metadata/resolvedLinks
-obsidian-export-vault/Formatting/Embeds.md :: metadata/sections
 obsidian-export-vault/Formatting/Embeds.md :: metadata/unresolvedLinks
 obsidian-export-vault/Formatting/Emphasis.md :: html/strict-off
 obsidian-export-vault/Formatting/Emphasis.md :: html/strict-on
-obsidian-export-vault/Formatting/Emphasis.md :: metadata/headings
-obsidian-export-vault/Formatting/Emphasis.md :: metadata/listItems
-obsidian-export-vault/Formatting/Emphasis.md :: metadata/sections
 obsidian-export-vault/Formatting/Footnote.md :: html/strict-off
 obsidian-export-vault/Formatting/Footnote.md :: html/strict-on
 obsidian-export-vault/Formatting/Footnote.md :: metadata/footnoteRefs
 obsidian-export-vault/Formatting/Footnote.md :: metadata/footnotes
-obsidian-export-vault/Formatting/Footnote.md :: metadata/headings
 obsidian-export-vault/Formatting/Footnote.md :: metadata/listItems
 obsidian-export-vault/Formatting/Footnote.md :: metadata/sections
 obsidian-export-vault/Formatting/Format your notes.md :: html/strict-off
 obsidian-export-vault/Formatting/Format your notes.md :: html/strict-on
 obsidian-export-vault/Formatting/Format your notes.md :: metadata/embeds
-obsidian-export-vault/Formatting/Format your notes.md :: metadata/headings
-obsidian-export-vault/Formatting/Format your notes.md :: metadata/listItems
 obsidian-export-vault/Formatting/Format your notes.md :: metadata/resolvedLinks
-obsidian-export-vault/Formatting/Format your notes.md :: metadata/sections
 obsidian-export-vault/Formatting/Heading.md :: html/strict-off
 obsidian-export-vault/Formatting/Heading.md :: html/strict-on
-obsidian-export-vault/Formatting/Heading.md :: metadata/headings
-obsidian-export-vault/Formatting/Heading.md :: metadata/sections
 obsidian-export-vault/Formatting/Heading.md :: metadata/tags
 obsidian-export-vault/Formatting/Highlighting.md :: html/strict-off
 obsidian-export-vault/Formatting/Highlighting.md :: html/strict-on
-obsidian-export-vault/Formatting/Highlighting.md :: metadata/listItems
-obsidian-export-vault/Formatting/Highlighting.md :: metadata/sections
-obsidian-export-vault/Formatting/Horizontal divider.md :: html/strict-off
-obsidian-export-vault/Formatting/Horizontal divider.md :: html/strict-on
-obsidian-export-vault/Formatting/Horizontal divider.md :: metadata/headings
-obsidian-export-vault/Formatting/Horizontal divider.md :: metadata/sections
 obsidian-export-vault/Formatting/Images.md :: html/strict-off
 obsidian-export-vault/Formatting/Images.md :: html/strict-on
-obsidian-export-vault/Formatting/Images.md :: metadata/headings
 obsidian-export-vault/Formatting/Images.md :: metadata/sections
 obsidian-export-vault/Formatting/Inline code.md :: html/strict-off
 obsidian-export-vault/Formatting/Inline code.md :: html/strict-on
-obsidian-export-vault/Formatting/Inline code.md :: metadata/headings
-obsidian-export-vault/Formatting/Inline code.md :: metadata/listItems
-obsidian-export-vault/Formatting/Inline code.md :: metadata/sections
 obsidian-export-vault/Formatting/Internal link.md :: html/strict-off
 obsidian-export-vault/Formatting/Internal link.md :: html/strict-on
-obsidian-export-vault/Formatting/Internal link.md :: metadata/headings
 obsidian-export-vault/Formatting/Internal link.md :: metadata/links
-obsidian-export-vault/Formatting/Internal link.md :: metadata/listItems
 obsidian-export-vault/Formatting/Internal link.md :: metadata/resolvedLinks
 obsidian-export-vault/Formatting/Internal link.md :: metadata/sections
 obsidian-export-vault/Formatting/Links.md :: html/strict-off
 obsidian-export-vault/Formatting/Links.md :: html/strict-on
-obsidian-export-vault/Formatting/Links.md :: metadata/listItems
 obsidian-export-vault/Formatting/Links.md :: metadata/referenceLinks
 obsidian-export-vault/Formatting/Links.md :: metadata/sections
-obsidian-export-vault/Formatting/Lists.md :: html/strict-off
-obsidian-export-vault/Formatting/Lists.md :: html/strict-on
-obsidian-export-vault/Formatting/Lists.md :: metadata/headings
 obsidian-export-vault/Formatting/Lists.md :: metadata/listItems
-obsidian-export-vault/Formatting/Lists.md :: metadata/sections
 obsidian-export-vault/Formatting/Math.md :: html/strict-off
 obsidian-export-vault/Formatting/Math.md :: html/strict-on
-obsidian-export-vault/Formatting/Math.md :: metadata/headings
 obsidian-export-vault/Formatting/Math.md :: metadata/listItems
 obsidian-export-vault/Formatting/Math.md :: metadata/sections
 obsidian-export-vault/Formatting/Strikethrough.md :: html/strict-off
 obsidian-export-vault/Formatting/Strikethrough.md :: html/strict-on
-obsidian-export-vault/Formatting/Strikethrough.md :: metadata/listItems
-obsidian-export-vault/Formatting/Strikethrough.md :: metadata/sections
 obsidian-export-vault/Formatting/Table.md :: html/strict-off
 obsidian-export-vault/Formatting/Table.md :: html/strict-on
 obsidian-export-vault/Formatting/Table.md :: metadata/blocks
-obsidian-export-vault/Formatting/Table.md :: metadata/headings
 obsidian-export-vault/Formatting/Table.md :: metadata/sections
 obsidian-export-vault/Formatting/Task.md :: html/strict-off
 obsidian-export-vault/Formatting/Task.md :: html/strict-on
-obsidian-export-vault/Formatting/Task.md :: metadata/headings
 obsidian-export-vault/Formatting/Task.md :: metadata/listItems
-obsidian-export-vault/Formatting/Task.md :: metadata/sections
 obsidian-export-vault/Formatting/Task.md :: metadata/tags
-obsidian-export-vault/test-ofm/Welcome.md :: html/strict-off
-obsidian-export-vault/test-ofm/Welcome.md :: html/strict-on
-obsidian-export-vault/test-ofm/Welcome.md :: metadata/headings
-obsidian-export-vault/test-ofm/Welcome.md :: metadata/listItems
-obsidian-export-vault/test-ofm/Welcome.md :: metadata/sections
 obsidian-sandbox/Benches/Bicycle stand.md :: html/strict-off
 obsidian-sandbox/Benches/Bicycle stand.md :: html/strict-on
-obsidian-sandbox/Benches/Bicycle stand.md :: metadata/headings
 obsidian-sandbox/Benches/Bicycle stand.md :: metadata/listItems
 obsidian-sandbox/Benches/Bicycle stand.md :: metadata/sections
 obsidian-sandbox/Benches/Radio corner.md :: html/strict-off
@@ -5021,21 +3896,15 @@ obsidian-sandbox/Benches/Radio corner.md :: metadata/footnotes
 obsidian-sandbox/Benches/Radio corner.md :: metadata/sections
 obsidian-sandbox/Benches/Sewing table.md :: html/strict-off
 obsidian-sandbox/Benches/Sewing table.md :: html/strict-on
-obsidian-sandbox/Benches/Sewing table.md :: metadata/headings
-obsidian-sandbox/Benches/Sewing table.md :: metadata/listItems
-obsidian-sandbox/Benches/Sewing table.md :: metadata/sections
 obsidian-sandbox/Evenings/Closing up.md :: html/strict-off
 obsidian-sandbox/Evenings/Closing up.md :: html/strict-on
 obsidian-sandbox/Evenings/Closing up.md :: metadata/embeds
 obsidian-sandbox/Evenings/Closing up.md :: metadata/listItems
 obsidian-sandbox/Evenings/Closing up.md :: metadata/resolvedLinks
-obsidian-sandbox/Evenings/Closing up.md :: metadata/sections
 obsidian-sandbox/Evenings/First visit.md :: html/strict-off
 obsidian-sandbox/Evenings/First visit.md :: html/strict-on
-obsidian-sandbox/Evenings/First visit.md :: metadata/headings
 obsidian-sandbox/Evenings/First visit.md :: metadata/links
 obsidian-sandbox/Evenings/First visit.md :: metadata/resolvedLinks
-obsidian-sandbox/Evenings/First visit.md :: metadata/sections
 obsidian-sandbox/Evenings/Repair night plan.md :: html/strict-off
 obsidian-sandbox/Evenings/Repair night plan.md :: html/strict-on
 obsidian-sandbox/Evenings/Repair night plan.md :: metadata/frontmatter
@@ -5044,132 +3913,77 @@ obsidian-sandbox/Evenings/Repair night plan.md :: metadata/frontmatterPosition
 obsidian-sandbox/Evenings/Repair night plan.md :: metadata/sections
 obsidian-sandbox/Formatting/Blockquote.md :: html/strict-off
 obsidian-sandbox/Formatting/Blockquote.md :: html/strict-on
-obsidian-sandbox/Formatting/Blockquote.md :: metadata/headings
-obsidian-sandbox/Formatting/Blockquote.md :: metadata/listItems
-obsidian-sandbox/Formatting/Blockquote.md :: metadata/sections
 obsidian-sandbox/Formatting/Callout.md :: html/strict-off
 obsidian-sandbox/Formatting/Callout.md :: html/strict-on
-obsidian-sandbox/Formatting/Callout.md :: metadata/headings
 obsidian-sandbox/Formatting/Callout.md :: metadata/listItems
 obsidian-sandbox/Formatting/Callout.md :: metadata/sections
-obsidian-sandbox/Formatting/Code block.md :: html/strict-off
-obsidian-sandbox/Formatting/Code block.md :: html/strict-on
-obsidian-sandbox/Formatting/Code block.md :: metadata/headings
-obsidian-sandbox/Formatting/Code block.md :: metadata/listItems
-obsidian-sandbox/Formatting/Code block.md :: metadata/sections
 obsidian-sandbox/Formatting/Comment.md :: html/strict-off
 obsidian-sandbox/Formatting/Comment.md :: html/strict-on
-obsidian-sandbox/Formatting/Comment.md :: metadata/listItems
 obsidian-sandbox/Formatting/Comment.md :: metadata/sections
 obsidian-sandbox/Formatting/Diagram.md :: html/strict-off
 obsidian-sandbox/Formatting/Diagram.md :: html/strict-on
-obsidian-sandbox/Formatting/Diagram.md :: metadata/headings
-obsidian-sandbox/Formatting/Diagram.md :: metadata/sections
 obsidian-sandbox/Formatting/Embeds.md :: html/strict-off
 obsidian-sandbox/Formatting/Embeds.md :: html/strict-on
 obsidian-sandbox/Formatting/Embeds.md :: metadata/embeds
-obsidian-sandbox/Formatting/Embeds.md :: metadata/headings
 obsidian-sandbox/Formatting/Embeds.md :: metadata/resolvedLinks
-obsidian-sandbox/Formatting/Embeds.md :: metadata/sections
 obsidian-sandbox/Formatting/Emphasis.md :: html/strict-off
 obsidian-sandbox/Formatting/Emphasis.md :: html/strict-on
-obsidian-sandbox/Formatting/Emphasis.md :: metadata/headings
-obsidian-sandbox/Formatting/Emphasis.md :: metadata/listItems
-obsidian-sandbox/Formatting/Emphasis.md :: metadata/sections
 obsidian-sandbox/Formatting/Footnote.md :: html/strict-off
 obsidian-sandbox/Formatting/Footnote.md :: html/strict-on
 obsidian-sandbox/Formatting/Footnote.md :: metadata/footnoteRefs
 obsidian-sandbox/Formatting/Footnote.md :: metadata/footnotes
-obsidian-sandbox/Formatting/Footnote.md :: metadata/headings
 obsidian-sandbox/Formatting/Footnote.md :: metadata/listItems
 obsidian-sandbox/Formatting/Footnote.md :: metadata/sections
 obsidian-sandbox/Formatting/Format your notes.md :: html/strict-off
 obsidian-sandbox/Formatting/Format your notes.md :: html/strict-on
 obsidian-sandbox/Formatting/Format your notes.md :: metadata/embeds
-obsidian-sandbox/Formatting/Format your notes.md :: metadata/headings
-obsidian-sandbox/Formatting/Format your notes.md :: metadata/listItems
 obsidian-sandbox/Formatting/Format your notes.md :: metadata/resolvedLinks
-obsidian-sandbox/Formatting/Format your notes.md :: metadata/sections
 obsidian-sandbox/Formatting/Heading.md :: html/strict-off
 obsidian-sandbox/Formatting/Heading.md :: html/strict-on
-obsidian-sandbox/Formatting/Heading.md :: metadata/headings
-obsidian-sandbox/Formatting/Heading.md :: metadata/sections
 obsidian-sandbox/Formatting/Heading.md :: metadata/tags
 obsidian-sandbox/Formatting/Highlighting.md :: html/strict-off
 obsidian-sandbox/Formatting/Highlighting.md :: html/strict-on
-obsidian-sandbox/Formatting/Highlighting.md :: metadata/listItems
-obsidian-sandbox/Formatting/Highlighting.md :: metadata/sections
-obsidian-sandbox/Formatting/Horizontal divider.md :: html/strict-off
-obsidian-sandbox/Formatting/Horizontal divider.md :: html/strict-on
-obsidian-sandbox/Formatting/Horizontal divider.md :: metadata/headings
-obsidian-sandbox/Formatting/Horizontal divider.md :: metadata/sections
 obsidian-sandbox/Formatting/Images.md :: html/strict-off
 obsidian-sandbox/Formatting/Images.md :: html/strict-on
-obsidian-sandbox/Formatting/Images.md :: metadata/headings
 obsidian-sandbox/Formatting/Images.md :: metadata/sections
 obsidian-sandbox/Formatting/Inline code.md :: html/strict-off
 obsidian-sandbox/Formatting/Inline code.md :: html/strict-on
-obsidian-sandbox/Formatting/Inline code.md :: metadata/headings
-obsidian-sandbox/Formatting/Inline code.md :: metadata/listItems
-obsidian-sandbox/Formatting/Inline code.md :: metadata/sections
 obsidian-sandbox/Formatting/Internal link.md :: html/strict-off
 obsidian-sandbox/Formatting/Internal link.md :: html/strict-on
-obsidian-sandbox/Formatting/Internal link.md :: metadata/headings
 obsidian-sandbox/Formatting/Internal link.md :: metadata/links
-obsidian-sandbox/Formatting/Internal link.md :: metadata/listItems
 obsidian-sandbox/Formatting/Internal link.md :: metadata/resolvedLinks
 obsidian-sandbox/Formatting/Internal link.md :: metadata/sections
 obsidian-sandbox/Formatting/Links.md :: html/strict-off
 obsidian-sandbox/Formatting/Links.md :: html/strict-on
-obsidian-sandbox/Formatting/Links.md :: metadata/listItems
 obsidian-sandbox/Formatting/Links.md :: metadata/referenceLinks
 obsidian-sandbox/Formatting/Links.md :: metadata/sections
-obsidian-sandbox/Formatting/Lists.md :: html/strict-off
-obsidian-sandbox/Formatting/Lists.md :: html/strict-on
-obsidian-sandbox/Formatting/Lists.md :: metadata/headings
 obsidian-sandbox/Formatting/Lists.md :: metadata/listItems
-obsidian-sandbox/Formatting/Lists.md :: metadata/sections
 obsidian-sandbox/Formatting/Math.md :: html/strict-off
 obsidian-sandbox/Formatting/Math.md :: html/strict-on
-obsidian-sandbox/Formatting/Math.md :: metadata/headings
 obsidian-sandbox/Formatting/Math.md :: metadata/listItems
 obsidian-sandbox/Formatting/Math.md :: metadata/sections
 obsidian-sandbox/Formatting/Strikethrough.md :: html/strict-off
 obsidian-sandbox/Formatting/Strikethrough.md :: html/strict-on
-obsidian-sandbox/Formatting/Strikethrough.md :: metadata/listItems
-obsidian-sandbox/Formatting/Strikethrough.md :: metadata/sections
 obsidian-sandbox/Formatting/Table.md :: html/strict-off
 obsidian-sandbox/Formatting/Table.md :: html/strict-on
 obsidian-sandbox/Formatting/Table.md :: metadata/blocks
-obsidian-sandbox/Formatting/Table.md :: metadata/headings
 obsidian-sandbox/Formatting/Table.md :: metadata/sections
 obsidian-sandbox/Formatting/Task.md :: html/strict-off
 obsidian-sandbox/Formatting/Task.md :: html/strict-on
-obsidian-sandbox/Formatting/Task.md :: metadata/headings
 obsidian-sandbox/Formatting/Task.md :: metadata/listItems
-obsidian-sandbox/Formatting/Task.md :: metadata/sections
 obsidian-sandbox/Formatting/Task.md :: metadata/tags
 obsidian-sandbox/Front desk.md :: html/strict-off
 obsidian-sandbox/Front desk.md :: html/strict-on
 obsidian-sandbox/Front desk.md :: metadata/frontmatter
 obsidian-sandbox/Front desk.md :: metadata/frontmatterOrder
 obsidian-sandbox/Front desk.md :: metadata/frontmatterPosition
-obsidian-sandbox/Front desk.md :: metadata/headings
-obsidian-sandbox/Front desk.md :: metadata/listItems
 obsidian-sandbox/Front desk.md :: metadata/sections
 obsidian-sandbox/House rules.md :: html/strict-off
 obsidian-sandbox/House rules.md :: html/strict-on
 obsidian-sandbox/House rules.md :: metadata/blocks
 obsidian-sandbox/House rules.md :: metadata/listItems
-obsidian-sandbox/House rules.md :: metadata/sections
 obsidian-sandbox/House rules.md :: metadata/tags
 obsidian-sandbox/Stock/Borrowed tools.md :: html/strict-off
 obsidian-sandbox/Stock/Borrowed tools.md :: html/strict-on
-obsidian-sandbox/Stock/Borrowed tools.md :: metadata/headings
-obsidian-sandbox/Stock/Borrowed tools.md :: metadata/listItems
-obsidian-sandbox/Stock/Borrowed tools.md :: metadata/sections
 obsidian-sandbox/Stock/Spare parts.md :: html/strict-off
 obsidian-sandbox/Stock/Spare parts.md :: html/strict-on
-obsidian-sandbox/Stock/Spare parts.md :: metadata/headings
-obsidian-sandbox/Stock/Spare parts.md :: metadata/listItems
-obsidian-sandbox/Stock/Spare parts.md :: metadata/sections
