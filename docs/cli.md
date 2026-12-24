@@ -64,6 +64,7 @@ notesmith daemon start [--bind 127.0.0.1:27183]
 The daemon indexes all registered vaults on startup and watches for file changes.
 It also writes daily-rotated daemon logs to the platform log directory (`~/Library/Logs/Notesmith/` on macOS, `$XDG_STATE_HOME/notesmith/` or `~/.local/state/notesmith/` on Linux) and retains the last 7 days.
 On startup it also runs SQLite/Tantivy integrity checks and automatically rebuilds corrupted cache artifacts from markdown files.
+A corrupt `cache.sqlite` is kept next to the new one as `cache.sqlite.corrupt.<YYYYMMDDhhmmss>`, and can be deleted. A cache that is only locked, or cannot be read or written, is left alone: after waiting up to 30 seconds for another process, the daemon logs an error and starts without that vault. The empty `cache.sqlite.lock` belongs to the cache; leave it in place.
 
 Daemon-backed CLI commands auto-start the daemon when `[daemon].auto_start = true` (the default). Set `auto_start = false` to require manual `notesmith daemon start`.
 

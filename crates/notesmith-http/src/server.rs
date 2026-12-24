@@ -733,26 +733,8 @@ fn open_or_repair_cache(
     notes: &[notesmith_core::Note],
     vault_config: &VaultConfig,
 ) -> anyhow::Result<VaultCache> {
-    match VaultCache::open_for_vault(cache_path, vault_root) {
-        Ok(cache) => {
-            if cache.check_integrity().unwrap_or(false) {
-                cache.reindex_with_periodic(vault_name, notes, &vault_config.periodic)?;
-                return Ok(cache);
-            }
-
-            tracing::warn!(
-                "SQLite cache integrity check failed for vault {vault_name}; rebuilding cache"
-            );
-        }
-        Err(error) => {
-            tracing::warn!("failed to open SQLite cache for vault {vault_name}: {error}");
-        }
-    }
-
-    move_corrupt_sqlite_artifacts(cache_path)?;
-
-    let cache = VaultCache::open_for_vault(cache_path, vault_root)?;
-    cache.reindex_with_periodic(vault_name, notes, &vault_config.periodic)?;
+    let cache = VaultCache::open_or_repair(cache_path, vault_root)?;
+    cache.first_reindex(vault_name, notes, &vault_config.periodic)?;
     Ok(cache)
 }
 
@@ -782,17 +764,6 @@ fn open_or_repair_search_index(
     let search_index = SearchIndex::open(search_index_path)?;
     search_index.reindex(vault_name, notes)?;
     Ok(search_index)
-}
-
-fn move_corrupt_sqlite_artifacts(cache_path: &Path) -> anyhow::Result<()> {
-    move_corrupt_file(cache_path)?;
-
-    for suffix in ["-wal", "-shm"] {
-        let sidecar = PathBuf::from(format!("{}{}", cache_path.display(), suffix));
-        move_corrupt_file(&sidecar)?;
-    }
-
-    Ok(())
 }
 
 fn move_corrupt_file(path: &Path) -> anyhow::Result<()> {
