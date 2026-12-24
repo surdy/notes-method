@@ -13,10 +13,10 @@ use crate::open_lock::OpenLock;
 use crate::schema::create_schema;
 use crate::user_views::load_user_views;
 
-/// How long opening the cache, and filling it for the first time, waits for another
-/// process. A large vault can take a while to index, in one transaction, and a vault
+/// How long opening the cache, and filling it or the search index for the first time,
+/// waits for another process. A large vault can take a while to index, in one transaction, and a vault
 /// that fails to open is left out until the daemon is restarted.
-const OPEN_TIMEOUT: Duration = Duration::from_secs(30);
+pub(crate) const OPEN_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// How long an open cache waits: what rusqlite sets on every connection.
 const BUSY_TIMEOUT: Duration = Duration::from_secs(5);

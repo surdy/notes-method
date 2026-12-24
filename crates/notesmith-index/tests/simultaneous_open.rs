@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 use notesmith_config::PeriodicConfig;
 use notesmith_core::{Note, VaultName};
-use notesmith_index::VaultCache;
+use notesmith_index::{SearchIndex, VaultCache};
 use rusqlite::Connection;
 
 const OPENERS: usize = 8;
@@ -46,6 +46,9 @@ fn opener() {
     cache
         .first_reindex("work", &notes, &PeriodicConfig::default())
         .unwrap();
+
+    let search_index = SearchIndex::open(&folder.join("cache/tantivy")).unwrap();
+    search_index.first_reindex("work", &notes).unwrap();
 
     // Stay until everyone is done, and only then write: this is lost if another opener
     // replaced the cache in the meantime.
@@ -124,6 +127,10 @@ fn open_at_once(prepare: impl Fn(&Path), expected_corrupt_copies: usize) {
             .filter(|name| name.starts_with("cache.sqlite.corrupt."))
             .count();
         assert_eq!(corrupt_copies, expected_corrupt_copies, "round {round}");
+
+        let search_index = SearchIndex::open(&folder.join("cache/tantivy")).unwrap();
+        let found = search_index.search("text", 100).unwrap().len();
+        assert_eq!(found as i64, NOTES, "round {round}");
 
         let cache = VaultCache::open(&path).unwrap();
         assert!(cache.check_integrity().unwrap(), "round {round}");

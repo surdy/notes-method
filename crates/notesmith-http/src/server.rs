@@ -746,7 +746,7 @@ fn open_or_repair_search_index(
     match SearchIndex::open(search_index_path) {
         Ok(search_index) => {
             if search_index.check_integrity().unwrap_or(false) {
-                search_index.reindex(vault_name, notes)?;
+                search_index.first_reindex(vault_name, notes)?;
                 return Ok(search_index);
             }
 
@@ -762,7 +762,7 @@ fn open_or_repair_search_index(
     move_corrupt_file(search_index_path)?;
 
     let search_index = SearchIndex::open(search_index_path)?;
-    search_index.reindex(vault_name, notes)?;
+    search_index.first_reindex(vault_name, notes)?;
     Ok(search_index)
 }
 
