@@ -1145,6 +1145,8 @@ fn meaning(entity: &str) -> &'static str {
         ("&nGt", "≫\u{20d2}"),
         ("&CounterClockwise", "∳"),
         ("&#32", " "),
+        ("&copy", "©"),
+        ("&amp;", "&"),
         ("&not", "¬"),
         ("&NewLine;", "\n"),
         ("&Tab;", "\t"),

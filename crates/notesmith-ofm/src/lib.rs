@@ -33,6 +33,7 @@
 )]
 
 mod address;
+mod bare;
 mod block;
 mod chars;
 mod container;
@@ -172,7 +173,7 @@ mod tests {
             let refusal = parse_within(&source, budget, &mut steps).err();
             (refusal, steps.count() / source.len() as u64)
         };
-        assert_eq!(refusal(3, 300), (None, 7));
+        assert_eq!(refusal(3, 300), (None, 9));
         assert_eq!(refusal(20, 5).0, None);
         // It stops soon after its budget.
         assert_eq!(refusal(40, 300), (Some(Refusal::TooMuchWork), 30));

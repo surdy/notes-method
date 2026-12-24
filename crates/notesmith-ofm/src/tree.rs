@@ -57,8 +57,10 @@ pub enum Kind {
     Html,
     /// A tag, a comment or something like it in a text. The same holds for it.
     InlineHtml,
-    /// An address in `<…>`: anything with `://` in it, or that of a mail. Its child is the text to show, which
+    /// An address in `<…>`: anything with `://` in it, or that of a mail. Its children are the text to show, which
     /// is without `mailto:`. It can be one that runs a program.
+    ///
+    /// Or an address as it is in a text: `https://…`, `www.…`, or that of a mail. The last two lack their scheme.
     Address,
     /// Code in a line. Its children are its content, without a space or a line ending that is only
     /// there to keep the backticks apart from it.

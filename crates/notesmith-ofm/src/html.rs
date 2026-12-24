@@ -5,6 +5,7 @@
 //! comes before its children, and in `Writer::end` what comes after them.
 
 use crate::address::{in_vault, meaning, part};
+use crate::bare::missing_scheme;
 use crate::chars::is_white_space;
 use crate::entity::{self, Rules};
 use crate::raw_html::{is_mail, without_scheme};
@@ -553,16 +554,18 @@ impl Writer<'_> {
         }
     }
 
-    /// An address in `<…>`. If it runs a program, it is left out, as in a wikilink. Its entities are read
+    /// An address, in `<…>` or without. If it runs a program, it is left out, as in a wikilink. Its entities are read
     /// before that is asked, or `&#106;avascript:` would be none.
     fn address(&mut self, text: &str) {
-        let address = text.get(1..text.len() - 1).unwrap_or_default();
-        let is_mail = is_mail(address);
-        // As the note has it, or `mailto:`.
-        let (scheme, address) = match without_scheme(address) {
-            rest if is_mail && rest.len() == address.len() => ("mailto:", rest),
-            rest if is_mail => (address.strip_suffix(rest).unwrap_or_default(), rest),
-            _ => ("", address),
+        let in_brackets = text.strip_prefix('<').and_then(|it| it.strip_suffix('>'));
+        // As the note has it, or the one that is missing. The text on the page is without it.
+        let (scheme, address) = match in_brackets {
+            None => (missing_scheme(text), text),
+            Some(address) if is_mail(address) => match without_scheme(address) {
+                rest if rest.len() == address.len() => ("mailto:", rest),
+                rest => (address.strip_suffix(rest).unwrap_or_default(), rest),
+            },
+            Some(address) => ("", address),
         };
         // The text on the page follows other rules: `&copy` is one there.
         let source = address;
@@ -575,7 +578,7 @@ impl Writer<'_> {
             }
         };
         self.html.push("<a");
-        if is_mail || !is_program(address.chars()) {
+        if !scheme.is_empty() || !is_program(address.chars()) {
             self.html.push(" href=\"");
             self.html.push(scheme);
             self.html.push_address(&address);
@@ -584,7 +587,10 @@ impl Writer<'_> {
         self.html
             .push(r#" class="external-link" rel="noopener nofollow""#);
         let is_plain = |(at, _)| !needs_encoding(&address, at);
-        if is_mail || address != source || address != shown || !address.char_indices().all(is_plain)
+        if !scheme.is_empty()
+            || address != source
+            || address != shown
+            || !address.char_indices().all(is_plain)
         {
             self.html.push(" aria-label=\"");
             self.html.push(scheme);

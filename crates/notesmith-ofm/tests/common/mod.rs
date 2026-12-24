@@ -159,6 +159,28 @@ pub fn all(bytes: usize) -> Vec<(&'static str, String)> {
         ("fences with escapes", "~~~\\*\\*\\*\n~~~\n"),
         ("fences that are no fences", "```a`\n"),
         ("short blocks of code", "\ta\n~~~\n~~~\n"),
+        ("addresses without markers", "https://a.b "),
+        ("open addresses without markers", "https://a.b/"),
+        ("open hosts", "www."),
+        ("hosts that are none", "www.a_b"),
+        ("hosts that end at once", "www.."),
+        ("hosts in emphasis", "_www.a_"),
+        ("hosts in strong", "__www.a_b__"),
+        ("schemes", "https://"),
+        ("schemes in capitals", "\\*HTTPS://"),
+        ("names of mails", "a@"),
+        ("names of mails that start emphasis", "_a@"),
+        ("mails", "a@b.c "),
+        ("mails without an end", "a@b.c-"),
+        ("mails without a name", "@b.c"),
+        ("entities before an `@`", "&copy@"),
+        ("addresses with entities at the end", "www.a.b/&copy; "),
+        ("addresses with parentheses", "www.a.b/(c)) "),
+        ("addresses that parentheses end", "www.a.b/c)"),
+        (
+            "addresses that parentheses end, and others",
+            "www.a.b/(c))*www.d.e*",
+        ),
         ("ampersands", "&"),
         ("backticks", "`"),
         ("one line", "a"),
@@ -191,6 +213,29 @@ pub fn all(bytes: usize) -> Vec<(&'static str, String)> {
     patterns.push(("spaces after a star", after("a *", " ") + "*"));
     patterns.push(("lines after a star", after("a *", "\u{2028}\n") + "*"));
     let half = |text: &str| repeat(text, bytes / 2);
+    for (name, start, text, end) in [
+        ("parentheses after an address", "www.a.b/", ")", ""),
+        (
+            "words in parentheses after an address",
+            "www.a.b/",
+            "c)",
+            "",
+        ),
+        ("marks after an address", "www.a.b/", ".", ""),
+        ("a long host that is none", "", "www.", "a_b"),
+        ("schemes and a host that is none", "", "https://www.", "a_b"),
+        ("a host of underscores", "a ", "_www.a", "_"),
+        ("a long mail that is none", "", "a.", "@b.c-"),
+        ("a long mail of underscores", "", "_a", "@b.c-"),
+        ("a long host of a mail that is none", "a@", "b.", "-"),
+        ("a long name in an address", "www.a.b/&", "c", ";"),
+    ] {
+        patterns.push((name, after(start, text) + end));
+    }
+    patterns.push((
+        "hosts in the name of a long mail that is none",
+        half("www.") + "@" + &half("b.") + "-",
+    ));
     patterns.push(("brackets that all end", half("[") + &half("]")));
     patterns.push(("links in each other", half("[") + &half("](a)")));
     patterns.push(("images in each other", half("![") + &half("](a)")));
@@ -260,6 +305,7 @@ pub fn all(bytes: usize) -> Vec<(&'static str, String)> {
     for (name, start, end) in [
         ("dropped in a comment", "a %%", "%%"),
         ("dropped in a table", "a|b\n-|-\n", "|"),
+        ("dropped in a highlight", "a ==", "=="),
         ("dropped at the last level", &*run, "a"),
     ] {
         for (part, end_of_part) in [
@@ -282,6 +328,10 @@ pub fn all(bytes: usize) -> Vec<(&'static str, String)> {
             ("[a][", "]"),
             ("[[a", "]]"),
             ("`", "``"),
+            ("www.a.b/", " "),
+            ("https://a.b", " "),
+            ("www.a.b/&", " "),
+            ("a@b.c|", " "),
         ] {
             let rest = if start == run { &*run } else { "" };
             let text = after(start, part) + end + end_of_part + rest;

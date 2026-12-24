@@ -5,6 +5,7 @@
 //! Wormer, © Christopher Jeffrey, and on markdown-escapes 1.0.4, © Titus Wormer, both MIT, see
 //! THIRD-PARTY.md. Changed: ported to work on pieces of the file, and where code ends is looked up.
 
+use crate::bare::{self, Bare, Known};
 use crate::entity::{self, Rules};
 use crate::link::{Found, Links, Span};
 use crate::marks::Marks;
@@ -24,6 +25,7 @@ pub(crate) struct Inlines {
     tags: Finder,
     marks: Marks,
     links: Links,
+    bare: Bare,
     /// The place is in the text of a link, or there was a `<a `, and no `</a>` after that. As in remark-parse, a
     /// tag can be open to the end of the note, but blocks of HTML do not count.
     is_link_open: bool,
@@ -40,6 +42,7 @@ impl Inlines {
             tags: Finder::default(),
             marks: Marks::default(),
             links: Links::new(most_marks),
+            bare: Bare::default(),
             is_link_open: false,
         }
     }
@@ -66,14 +69,44 @@ impl Inlines {
         // Everything from here to `place` is text.
         let mut text = place;
         let mut around = Around::new(source, lines, steps);
+        let mut known = Known::default();
+        // An entity is text too, so no other inline is tried because of it.
+        let mut after_entity = None;
         while let Some(line) = lines.get(place.line) {
             let rest = content.rest(place);
-            let plain = rest.iter().position(can_start).unwrap_or(rest.len());
+            // At a start each inline is tried. Later only those are that can end a text.
+            let is_start = place.at == text.at && after_entity != Some(place.at);
+            let bare = if self.is_link_open {
+                None
+            } else if is_start && bare::has_scheme(rest) {
+                Some(place.at)
+            } else {
+                self.bare.next(&content, place, steps)
+            };
+            let before_bare = bare.map_or(rest.len(), |at| (at - place.at) as usize);
+            let plain = rest.iter().take(before_bare).position(can_start);
+            let plain = plain.unwrap_or(before_bare);
             steps.add(plain + 1);
             if steps.are_too_many() {
                 return;
             }
             place.at += plain as u32;
+            if bare == Some(place.at) && tree.has_room(Kind::Address) {
+                let limit = around.next_end(&content, place, steps);
+                let end = self.bare.find(&content, place, limit, &mut known, steps);
+                if let Some(end) = end {
+                    add_text(lines, text, place, tree);
+                    if !tree.open(Kind::Address, place.at) {
+                        return;
+                    }
+                    let address = (place.at, end, None);
+                    add_decoded(source, address, Rules::Text, false, tree, steps);
+                    tree.close(end);
+                    place.at = end;
+                    text = place;
+                    continue;
+                }
+            }
             match rest.get(plain..).unwrap_or_default() {
                 [b'\\', next, ..] if is_escapable(*next) => {
                     add_text(lines, text, place, tree);
@@ -162,6 +195,7 @@ impl Inlines {
                         around_it.push(Outer {
                             end: content.end,
                             after: found.after,
+                            known: std::mem::take(&mut known),
                             link: Some(found),
                         });
                         self.is_link_open = true;
@@ -193,12 +227,14 @@ impl Inlines {
                 }
                 [b'&', ..] => {
                     let entity = entity::find(content.text(place), Rules::Text, steps);
-                    if let Some((length, _)) = entity {
+                    let end = |(length, _)| place.at + offset(length);
+                    let is_whole = |end: &u32| !self.bare.cuts(&content, place, *end, steps);
+                    if let Some(end) = entity.map(end).filter(is_whole) {
                         add_text(lines, text, place, tree);
-                        let end = place.at + offset(length);
                         tree.leaf(Kind::Entity, place.at, end);
                         place.at = end;
                         text = place;
+                        after_entity = Some(place.at);
                     } else {
                         place.at += 1;
                     }
@@ -207,7 +243,10 @@ impl Inlines {
                     around.is_comment = !around.is_comment;
                     place.at += 2;
                 }
-                [b'%', ..] => place.at += 1,
+                [b'=', b'=', ..] => {
+                    around.is_highlight = !around.is_highlight;
+                    place.at += 2;
+                }
                 [b'*' | b'_' | b'~', ..] => {
                     // Without room it is not even asked for.
                     let found = Some(()).filter(|()| tree.has_room(Kind::Emphasis));
@@ -226,13 +265,15 @@ impl Inlines {
                     around_it.push(Outer {
                         end: content.end,
                         after: found.after,
+                        known: std::mem::take(&mut known),
                         link: None,
                     });
                     content.end = found.to;
                     place = found.from;
                     text = place;
                 }
-                [b'!', ..] => place.at += 1,
+                // One that starts nothing, or an address that is none.
+                [byte, ..] if *byte != b'\\' => place.at += 1,
                 rest => {
                     let Some(after) = content.next_line(place) else {
                         add_text(lines, text, content.end, tree);
@@ -240,6 +281,7 @@ impl Inlines {
                             return;
                         };
                         content.end = outer.end;
+                        known = outer.known;
                         if let Some(link) = outer.link {
                             add_rest(&content, &link, tree, steps);
                             // It was not set before, or there would be no link.
@@ -328,6 +370,8 @@ struct Outer {
     end: Place,
     /// Where to go on in it.
     after: Place,
+    /// What is known about the rest of it.
+    known: Known,
     /// What the content belongs to, if it is a link.
     link: Option<Found>,
 }
@@ -367,6 +411,10 @@ struct Around {
     /// `in-comments/wikilink--closing-in-target`. A link that is all in a comment counts. Until #321.
     is_comment: bool,
     percent: Answer<u32>,
+    /// There was a `==`, which ends an address without markers, by `autolinks/boundary-bare-between-marks`.
+    /// Until #321.
+    is_highlight: bool,
+    equal: Answer<u32>,
 }
 
 impl Around {
@@ -383,44 +431,77 @@ impl Around {
             pipe: Answer::default(),
             is_comment: false,
             percent: Answer::default(),
+            is_highlight: false,
+            equal: Answer::default(),
         }
     }
 
     /// Whether something ends before `end` that is around what starts here.
     fn cuts(&mut self, content: &Content, start: Place, end: u32, steps: &mut Steps) -> bool {
-        let block = Content::of_block(content.source, content.lines).unwrap_or(*content);
-        // A cell also ends with its line.
-        let is_divided = self.is_table && {
-            let pipe = self.pipe.get(start, || {
-                let text = block.rest(start);
-                let mut pairs = text.windows(2);
-                let is_pipe = |pair: &[u8]| matches!(pair, [before, b'|'] if *before != b'\\');
-                let at = pairs.position(is_pipe).map_or(text.len(), |at| at + 1);
-                steps.add(at);
-                let at = start.at + offset(at);
-                (at, Some(at))
-            });
-            pipe.is_some_and(|at| at < end)
-        };
-        let is_ended = self.is_comment && {
-            let percent = self.percent.get(start, || {
-                let mut place = Some(start);
-                while let Some(from) = place {
-                    let text = block.rest(from);
-                    let at = text.windows(2).position(|pair| pair == b"%%");
-                    steps.add(at.unwrap_or(text.len()) + 1);
-                    if let Some(at) = at {
-                        let at = from.at + offset(at);
-                        return (at, Some(at));
-                    }
-                    place = block.next_line(from);
-                }
-                (block.block_end(), None)
-            });
-            percent.is_some_and(|at| at + 1 < end)
-        };
-        is_divided || is_ended
+        self.pipe(content, start, steps).is_some_and(|at| at < end)
+            || self
+                .percent(content, start, steps)
+                .is_some_and(|at| at + 1 < end)
     }
+
+    /// Where something ends that is around the address without markers that starts here.
+    fn next_end(&mut self, content: &Content, start: Place, steps: &mut Steps) -> u32 {
+        let equal = self.is_highlight.then(|| {
+            let find = || find_pair(content, start, b"==", steps);
+            self.equal.get(start, find)
+        });
+        let pipe = self.pipe(content, start, steps);
+        let percent = self.percent(content, start, steps);
+        let ends = [equal.flatten(), pipe, percent];
+        ends.into_iter().flatten().min().unwrap_or(u32::MAX)
+    }
+
+    fn pipe(&mut self, content: &Content, start: Place, steps: &mut Steps) -> Option<u32> {
+        if !self.is_table {
+            return None;
+        }
+        let block = Content::of_block(content.source, content.lines)?;
+        // A cell also ends with its line.
+        self.pipe.get(start, || {
+            let text = block.rest(start);
+            let mut pairs = text.windows(2);
+            let is_pipe = |pair: &[u8]| matches!(pair, [before, b'|'] if *before != b'\\');
+            let at = pairs.position(is_pipe).map_or(text.len(), |at| at + 1);
+            steps.add(at);
+            let at = start.at + offset(at);
+            (at, Some(at))
+        })
+    }
+
+    fn percent(&mut self, content: &Content, start: Place, steps: &mut Steps) -> Option<u32> {
+        if !self.is_comment {
+            return None;
+        }
+        self.percent
+            .get(start, || find_pair(content, start, b"%%", steps))
+    }
+}
+
+/// The next of these marks in the block, and up to where that is known.
+fn find_pair(
+    content: &Content,
+    start: Place,
+    pair: &[u8; 2],
+    steps: &mut Steps,
+) -> (u32, Option<u32>) {
+    let block = Content::of_block(content.source, content.lines).unwrap_or(*content);
+    let mut place = Some(start);
+    while let Some(from) = place {
+        let text = block.rest(from);
+        let at = text.windows(2).position(|it| it == pair);
+        steps.add(at.unwrap_or(text.len()) + 1);
+        if let Some(at) = at {
+            let at = from.at + offset(at);
+            return (at, Some(at));
+        }
+        place = block.next_line(from);
+    }
+    (block.block_end(), None)
 }
 
 impl raw_html::Found {
@@ -672,7 +753,10 @@ fn is_escapable(byte: u8) -> bool {
 
 /// Whether anything but text can start here.
 fn can_start(byte: &u8) -> bool {
-    b"\\`[!%<&*_~".contains(byte)
+    matches!(
+        byte,
+        b'\\' | b'`' | b'[' | b'!' | b'%' | b'=' | b'<' | b'&' | b'*' | b'_' | b'~'
+    )
 }
 
 /// How many backticks there are at the start.

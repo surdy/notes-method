@@ -1278,6 +1278,7 @@ fn links_have_a_limit() {
         ("[[c]]", "{c}"),
         ("<c>", "⟨<c>⟩"),
         ("<c://d>", "@(c://d)"),
+        ("www.c.d", "@(www.c.d)"),
         ("*c*", "/c/"),
         ("**c**", "+c+"),
         ("~~c~~", "-c-"),
@@ -1492,20 +1493,26 @@ fn addresses_in_brackets() {
     for text in [
         "<a+b+c:d>",
         "<m:abc>",
-        "< https://foo.bar >",
         "<localhost:5001/foo>",
         "<>",
-        "<https://foo.bar/baz bim>",
         "<foo.bar.baz>",
     ] {
         assert_eq!(short(text), text);
     }
-    // autolinks/boundary-custom-scheme-in-brackets, malformed-unclosed-angle
+    // What is left is one without markers.
+    for (text, expected) in [
+        ("< https://foo.bar >", "< @(https://foo.bar) >"),
+        ("<https://foo.bar/baz bim>", "<@(https://foo.bar/baz) bim>"),
+        // autolinks/malformed-unclosed-angle
+        ("<https://example.com\n", "<@(https://example.com)"),
+    ] {
+        assert_eq!(short(text), expected);
+    }
+    // autolinks/boundary-custom-scheme-in-brackets
     assert_eq!(
         short("<obsidian://open?vault=x> <made-up:thing> <a@example.com>\n"),
         "@(obsidian://open?vault=x) <made-up:thing> @(a@example.com)"
     );
-    assert_eq!(short("<https://example.com\n"), "<https://example.com");
     // From remark-parse 8 alone.
     assert_eq!(short("<MailTo:a@b> <mailto:a>"), "@(a@b) <mailto:a>");
     assert_eq!(
