@@ -75,12 +75,9 @@ struct Container {
 /// All blocks after the frontmatter, in the order of the note, because `inlines` goes along from block
 /// to block. What is in a container is read as soon as its lines are known. That is done here and not
 /// by a call, so that the depth takes no stack.
-///
-/// `most_steps` is for blocks that are deep in one another, where each level looks at all lines again.
 pub(crate) fn blocks(
     source: &str,
     pieces: &mut [Piece],
-    most_steps: u64,
     inlines: &mut Inlines,
     tree: &mut Builder,
     steps: &mut Steps,
@@ -103,7 +100,8 @@ pub(crate) fn blocks(
             }
             open.push(container);
         }
-        if steps.count() > most_steps {
+        // Of blocks that are deep in one another, each level looks at all lines again.
+        if steps.are_too_many() {
             tree.refuse(Refusal::TooMuchWork);
         }
         let Some(last) = open.last_mut().filter(|_| !tree.is_refused()) else {
@@ -673,6 +671,9 @@ fn paragraph(
 ) -> usize {
     let more = lines.skip(1).iter();
     let continues = |line: &Piece| {
+        if steps.are_too_many() {
+            return false;
+        }
         let is_unread = hidden_until.is_some();
         hidden_until = match hidden_until {
             None => hides(line.text(source), steps),

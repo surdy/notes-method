@@ -67,6 +67,9 @@ impl Inlines {
             let rest = content.rest(place);
             let plain = rest.iter().position(can_start).unwrap_or(rest.len());
             steps.add(plain + 1);
+            if steps.are_too_many() {
+                return;
+            }
             place.at += plain as u32;
             match rest.get(plain..).unwrap_or_default() {
                 [b'\\', next, ..] if is_escapable(*next) => {
@@ -463,6 +466,9 @@ pub(crate) fn add_decoded(
     let mut text = start;
     let mut at = start;
     while let [first, rest @ ..] = bytes(source, at, end) {
+        if steps.are_too_many() {
+            return;
+        }
         let next = rest.first().filter(|_| matches!(first, b'&' | b'\\'));
         let found = next.and_then(|next| {
             let here = source.get(at as usize..end as usize)?;

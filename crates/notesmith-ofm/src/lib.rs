@@ -112,10 +112,14 @@ fn parse_within<'s>(
     let mut tree = Builder::new(offset(source.len()), budget.nodes);
     let body = block::frontmatter(source, &mut pieces, &mut tree, steps);
     let mut inlines = Inlines::new(budget.markers);
-    let most_steps = budget.steps + budget.steps_per_byte * source.len() as u64;
-    block::blocks(source, body, most_steps, &mut inlines, &mut tree, steps);
+    steps.allow(budget.steps + budget.steps_per_byte * source.len() as u64);
+    block::blocks(source, body, &mut inlines, &mut tree, steps);
     Ok(Document::new(source, tree.finish()?))
 }
+
+#[cfg(test)]
+#[path = "../tests/common/mod.rs"]
+mod common;
 
 #[cfg(test)]
 mod tests {
@@ -166,5 +170,41 @@ mod tests {
         assert_eq!(refusal(20, 5).0, None);
         // It stops soon after its budget.
         assert_eq!(refusal(40, 300), (Some(Refusal::TooMuchWork), 30));
+    }
+
+    /// Wherever the budget ends, also within a paragraph that is all of the note, the work ends after a few
+    /// more looks at the note, for which the ends of what is open are found once. So a text that takes too long by a mistake is refused in time, whatever the
+    /// mistake is.
+    #[test]
+    fn the_budget_holds_within_blocks() {
+        let bytes = 1 << 14;
+        for (name, source) in [common::all(bytes), common::deep(bytes)].concat() {
+            let work = |most| {
+                let budget = Budget {
+                    steps_per_byte: 0,
+                    steps: most,
+                    ..BUDGET
+                };
+                let mut steps = Steps::default();
+                let refusal = parse_within(&source, budget, &mut steps).err();
+                (refusal, steps.count())
+            };
+            let (refusal, all) = work(u64::MAX);
+            assert_eq!(refusal, None);
+            for most in [1, all / 4, all / 2, all * 3 / 4, all - 1] {
+                let (refusal, count) = work(most);
+                assert_eq!(
+                    refusal,
+                    Some(Refusal::TooMuchWork),
+                    "{name}: {most} of {all}"
+                );
+                let more = (count - most) as f64 / source.len() as f64;
+                assert!(
+                    more <= 5.3,
+                    "{name}: {more} more for each byte after {most} of {all}"
+                );
+            }
+            assert_eq!(work(all).0, None);
+        }
     }
 }

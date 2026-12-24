@@ -3,16 +3,41 @@
 use crate::tree::Refusal;
 
 /// Counts the bytes that were looked at.
-#[derive(Debug, Default)]
-pub(crate) struct Steps(u64);
+#[derive(Debug)]
+pub(crate) struct Steps {
+    count: u64,
+    /// The budget.
+    most: u64,
+}
+
+impl Default for Steps {
+    /// Without a budget.
+    fn default() -> Self {
+        Self {
+            count: 0,
+            most: u64::MAX,
+        }
+    }
+}
 
 impl Steps {
+    pub(crate) fn allow(&mut self, most: u64) {
+        self.most = most;
+    }
+
     pub(crate) fn add(&mut self, bytes: usize) {
-        self.0 = self.0.saturating_add(bytes as u64);
+        self.count = self.count.saturating_add(bytes as u64);
     }
 
     pub(crate) fn count(&self) -> u64 {
-        self.0
+        self.count
+    }
+
+    /// Asked wherever rules are tried one after the other: for each block, each line of a block and each place
+    /// in a text. If so, whoever asks stops. The note is refused where all blocks are read, so it does not
+    /// matter what was made of it.
+    pub(crate) fn are_too_many(&self) -> bool {
+        self.count > self.most
     }
 }
 
