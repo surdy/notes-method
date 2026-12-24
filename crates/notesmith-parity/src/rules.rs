@@ -326,7 +326,8 @@ impl Offsets {
                 units.extend((1..char.len_utf16()).map(|_| None));
                 at.byte += char.len_utf8();
                 at.column += char.len_utf16();
-                if char == '\n' {
+                // A line ends at LF, at CR LF and at a CR without LF, but not at U+2028.
+                if char == '\n' || char == '\r' && file.get(at.byte) != Some(&b'\n') {
                     at.line += 1;
                     at.column = 0;
                 }
