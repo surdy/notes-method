@@ -515,7 +515,7 @@ fn what_ends_comments_and_maths() {
         "$$/x/$$ > b/> c/$$ (1 d)"
     );
     // Text before it is fine, by math/boundary-across-paragraphs. Spaces can follow, but no tab and no text:
-    // captured, but not in the corpus yet.
+    // boundary-dollar-marks-tab-after-end, malformed-dollar-marks-text-after-end.
     assert_eq!(short("$$a\n\nb$$\n# c"), "$$a b$$ (1 c)");
     assert_eq!(short("$$\nx\n$$  \n\n# c"), "$$/x/$$   (1 c)");
     assert_eq!(short("$$\nx\n$$\t\n\n# c"), "$$/x/$$\t # c");
@@ -784,9 +784,8 @@ fn strikethrough() {
         short("~~a **b** c~~ **a ~~b~~ c**\n"),
         "-a +b+ c- +a -b- c+"
     );
-    // Captured, but not in the corpus yet.
-    assert_eq!(short("a ~~c ~~\n"), "a ~~c ~~");
-    // From remark-parse 8 alone.
+    // strikethrough/boundary-tildes-spaces-at-edges. The last three are captured, but not in the corpus.
+    assert_eq!(short("~~ a~~ b ~~c ~~ d\n"), "~~ a~~ b ~~c ~~ d");
     assert_eq!(short("a ~~ b~~\n"), "a ~~ b~~");
     assert_eq!(short("a ~~b ~~~ c\n"), "a -b ~- c");
     assert_eq!(short("a ~~~~ b\n"), "a -- b");
@@ -803,6 +802,10 @@ fn hard_breaks() {
     // commonmark/hard-line-breaks/a2c773f368, soft-line-breaks/6e4a0bfa3f
     assert_eq!(short("foo  \n"), "foo  ");
     assert_eq!(short("foo \n baz\n"), "foo / baz");
+    // Captured, but not in the corpus: nothing is lost of what follows, but the spaces.
+    assert_eq!(short("a  \n_ b_"), "a!// b/");
+    assert_eq!(short("a _b  \n_ c"), "a /b!// c");
+    assert_eq!(short("a  \n*b* c"), "a!//b/ c");
     // From remark-parse 8 alone.
     assert_eq!(short("a \t   \nb"), "a \t!/b");
     assert_eq!(short("a  \t\nb"), "a  \t/b");
@@ -867,7 +870,7 @@ fn entities() {
         short("[[a#b&amp;|c&amp;]] ![[&amp;]]"),
         "{a#b&amp;|c&amp;} ![[&amp;]]"
     );
-    // Captured, but not in the corpus yet.
+    // entities/malformed-no-semicolon, malformed-last-letter-missing, malformed-names-that-do-not-exist
     assert_eq!(
         short("&#65 &#x41 &notit; &copyb"),
         "‘&#65’ ‘&#x41’ ‘&not’it; ‘&copy’b"
@@ -894,7 +897,8 @@ fn entities_after_a_fence_and_in_addresses() {
     // Without that, each is one.
     assert_eq!(short("a <https://a.b/|c>"), "a @(https://a.b/|c)");
     assert_eq!(short("a <b c=\"%%\"> d"), "a ⟨<b c=\"%%\">⟩ d");
-    // Captured, but not in the corpus yet, as the first here: no escape is read before an entity.
+    // As entities/boundary-escaped-in-language: no escape is read before an entity. The addresses are as
+    // malformed-no-semicolon-in-angle.
     assert_eq!(short("~~~ \\&amp; \\\\&lt \\a&"), "[^&amp; ^^‘&lt’ \\a&|]");
     assert_eq!(
         short("~~~ &\\#38; \\&a; &amp\\;"),

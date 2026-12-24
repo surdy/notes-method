@@ -1,5 +1,6 @@
 //! The tree. Its nodes are in one vector, so neither walking nor dropping it recurses.
 
+use crate::chars::is_white_space;
 use std::fmt;
 use std::num::NonZeroU32;
 use std::ops::Range;
@@ -281,12 +282,14 @@ impl<'s> Document<'s> {
         std::iter::successors(self.first_child(id), |id| self.next_sibling(*id))
     }
 
-    /// From the first child to the last: the text of a heading without its marks.
+    /// From the first child to the last: the text of a heading without its marks, and without the white space
+    /// around it, which the page can have.
     pub(crate) fn content(&self, id: NodeId) -> &'s str {
         let start = self.first_child(id).map(|first| self.span(first).start);
         let end = self.children(id).last().map(|last| self.span(last).end);
         let span = start.zip(end).map_or(0..0, |(start, end)| start..end);
-        self.source.get(span).unwrap_or_default()
+        let content = self.source.get(span).unwrap_or_default();
+        content.trim_matches(is_white_space)
     }
 
     /// All nodes, each before its children, in the order of the note.

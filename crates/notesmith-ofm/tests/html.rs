@@ -332,6 +332,12 @@ fn wikilinks() {
     check_paragraph("[[A#B|***c***]]", &expected, &expected);
     let expected = link("a", &label("a"), "");
     check_paragraph("[[a|]]", &expected, &expected);
+    // wikilinks/unicode-square-brackets-nbsp-with-shown-text, malformed-square-brackets-only-spaces-before-pipe
+    let expected = link("a b", &label("a b"), "c&nbsp;d");
+    check_paragraph("[[a\u{a0}b|c\u{a0}d]]", &expected, &expected);
+    let expected = link("a b#c d", &label("a b &gt; c d"), "e");
+    check_paragraph("[[a\u{a0}b#c\u{a0}d|e]]", &expected, &expected);
+    check("[[ |a]]", "|a", "|a");
     // White space around it, and a link as the next node after a line break
     let [a, b] = ["a", "b"].map(|it| link(it, "", it));
     let source = "[[a]] \n [[b]]\\\n [[a]] c";
@@ -400,6 +406,8 @@ fn headings() {
         "<p dir=\"auto\">a</p>\n<hr>\n<h2 data-heading=\"b\" dir=\"auto\">b</h2>\n\
          <p dir=\"auto\">c</p>",
     );
+    // headings/boundary-title-setext-after-space-and-tab
+    check(" \ta\n=", "<h1 data-heading=\"a\" dir=\"auto\">\ta</h1>");
     // Not captured.
     check(
         "# a\0\u{a0}<\n",
@@ -522,7 +530,7 @@ fn entities() {
     check("&amp;lt;b&amp;#62;", "&amp;lt;b&amp;#62;");
     check("&lt;b onclick=&quot;a&quot;>", "&lt;b onclick=\"a\"&gt;");
     // An entity is a text of its own: only right after a break, its white space goes. Of these, that with
-    // `&nbsp;` is captured, but not in the corpus yet.
+    // `&nbsp;` is entities/boundary-space-after-hard-break, and the next two are captured, but not in the corpus.
     check_paragraph("a\n&#32;b", "a\n b", "a<br>\nb");
     check("a  \n&nbsp; b", "a<br>\n b");
     check("a  \n&#32;&#32;b", "a<br>\n b");
@@ -550,8 +558,8 @@ fn languages_can_have_entities() {
         "language-a\u{fffd}b language-none is-loaded",
     ];
     check("a&nbsp;b".replace("&nbsp;", "&NewLine;").as_str(), classes);
-    // Captured, but not in the corpus yet: no escape is read before an entity, and a space ends the language
-    // at its start too.
+    // entities/boundary-escaped-in-language, boundary-number-in-language, boundary-space-in-language: no escape
+    // is read before an entity, and a space ends the language at its start too.
     let copy = [
         "language-none",
         "language-&amp;copy; language-none is-loaded",
@@ -585,7 +593,8 @@ fn addresses_with_entities() {
         let href = link.strip_prefix("<a href=\"");
         href.map(|rest| rest.split('"').next().unwrap().to_string())
     };
-    // Captured, but not in the corpus yet. How it is written is from autolinks/unicode-path.
+    // entities/boundary-in-angle, malformed-no-semicolon-in-angle. How it is written is from
+    // autolinks/unicode-path.
     let some = |href: &str| Some(href.to_string());
     assert_eq!(address("<x://a?b&amp;c>"), some("x://a?b&amp;c"));
     assert_eq!(
@@ -612,9 +621,11 @@ fn addresses_with_entities() {
     assert_eq!(address("<x://a?d&amp;e&f>"), some("x://a?d&amp;e&amp;f"));
     assert_eq!(address("<é://x>"), some("%C3%A9://x"));
     assert_eq!(address("a <!x@y>"), some("mailto:!x@y"));
-    // If the text shows something else, the address is there for the pointer.
+    // If the text shows something else, or the note has an entity, the address is there for the pointer:
+    // entities/boundary-in-angle, commonmark/autolinks/def40dc25d.
     let label = "aria-label=";
-    assert!(!link("<x://a?b&amp;c>").contains(label));
+    assert!(link("<x://a?b&amp;c>").contains(label));
+    assert!(!link("<x://a?b&c>").contains(label));
     assert!(link("<x://a?b&copy=c>").contains(label));
     assert!(link("<x://a?b&copy=c>").ends_with(">x://a?b©=c</a>"));
 
@@ -877,18 +888,16 @@ fn text_in(note: &Document) -> String {
             Kind::Escape => text[1..].to_string(),
             Kind::Entity => meaning(text).to_string(),
             Kind::Wikilink => {
-                let inside = &text[2..text.len() - 2];
+                let is_space = |c: char| (c.is_whitespace() && c != '\u{85}') || c == '\u{feff}';
+                let inside = text[2..text.len() - 2].trim_matches(is_space);
                 match inside
                     .split_once('|')
                     .filter(|(target, _)| !target.is_empty())
                 {
                     Some((_, alias)) => alias.to_string(),
                     None if inside.contains('#') => {
-                        let parts: Vec<_> = inside
-                            .trim_matches(|c: char| c.is_whitespace() || c == '\u{feff}')
-                            .split('#')
-                            .filter(|part| !part.is_empty())
-                            .collect();
+                        let parts: Vec<_> =
+                            inside.split('#').filter(|part| !part.is_empty()).collect();
                         parts.join(">")
                     }
                     None => inside.to_string(),

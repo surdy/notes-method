@@ -343,6 +343,7 @@ impl Writer<'_> {
             _ => ("", address),
         };
         // The text on the page follows other rules: `&copy` is one there.
+        let source = address;
         let decoded = |rules| entity::decoded(address, rules);
         let (address, shown) = match (decoded(Rules::Address), decoded(Rules::Text)) {
             (Ok(address), Ok(shown)) => (address, shown),
@@ -361,7 +362,8 @@ impl Writer<'_> {
         self.html
             .push(r#" class="external-link" rel="noopener nofollow""#);
         let is_plain = |(at, _)| !needs_encoding(&address, at);
-        if is_mail || address != shown || !address.char_indices().all(is_plain) {
+        if is_mail || address != source || address != shown || !address.char_indices().all(is_plain)
+        {
             self.html.push(" aria-label=\"");
             self.html.push(scheme);
             self.html.push_address(&address);
