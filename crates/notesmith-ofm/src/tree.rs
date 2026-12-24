@@ -41,7 +41,7 @@ pub enum Kind {
     LineEnding,
 }
 
-/// Why a note was not parsed. It has to be reported as such, and never as a note without links, tags
+/// Why a note was not parsed, or not written. It has to be reported as such, and never as a note without links, tags
 /// or properties.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
@@ -54,6 +54,8 @@ pub enum Refusal {
     TooManyNodes,
     /// More than the budget of runs of a marker, in a single block.
     TooManyMarkers,
+    /// The page would be longer than [`crate::html::write`] makes one.
+    TooMuchHtml,
     /// The system did not give the memory for one of the long lists.
     OutOfMemory,
 }
@@ -65,6 +67,7 @@ impl fmt::Display for Refusal {
             Self::TooManyLines => "the note has too many lines to be parsed",
             Self::TooManyNodes => "the note has too many parts to be parsed",
             Self::TooManyMarkers => "a block of the note has too many markers to be parsed",
+            Self::TooMuchHtml => "the page of the note would be too long",
             Self::OutOfMemory => "there is not enough memory to parse the note",
         })
     }

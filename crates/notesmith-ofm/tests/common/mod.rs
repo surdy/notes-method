@@ -30,6 +30,8 @@ pub fn all(bytes: usize) -> Vec<(&'static str, String)> {
         ("fenced code", "```\n```\n"),
         ("fences with escapes", "~~~\\*\\*\\*\n~~~\n"),
         ("fences that are no fences", "```a`\n"),
+        ("short blocks of code", "\ta\n~~~\n~~~\n"),
+        ("ampersands", "&"),
         ("backticks", "`"),
         ("one line", "a"),
         ("one line of spaces", " "),

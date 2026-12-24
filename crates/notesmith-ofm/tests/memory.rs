@@ -4,7 +4,8 @@
 
 mod common;
 
-use notesmith_ofm::{Refusal, parse};
+use notesmith_ofm::html::{self, Options};
+use notesmith_ofm::{NoFiles, Refusal, metadata, parse};
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 
@@ -98,4 +99,38 @@ fn memory_is_bounded() {
         assert_eq!(kept, 0);
         assert!(peak <= MOST);
     }
+    pages();
+}
+
+/// A page may have 128 MiB. It grows by a copy, so for a moment there can be nearly two of it.
+fn pages() {
+    let take = |text: &str| {
+        let note = parse(text).unwrap();
+        let before = USED.load(Relaxed);
+        PEAK_USED.store(before, Relaxed);
+        let page = html::write(&note, &Options::default(), &NoFiles).map(|page| page.len());
+        let peak = PEAK_USED.load(Relaxed) - before;
+        PEAK_USED.store(before, Relaxed);
+        metadata::extract(&note, &NoFiles).unwrap();
+        let metadata = PEAK_USED.load(Relaxed) - before;
+        assert_eq!(USED.load(Relaxed), before);
+        (page, peak, metadata as f64 / text.len() as f64)
+    };
+    let mut longest = 0.0_f64;
+    for (name, text) in common::all(SIZE) {
+        let (page, peak, metadata) = take(&text);
+        let page = page.unwrap();
+        let ratio = page as f64 / text.len() as f64;
+        println!("{name:<30} page {ratio:5.2} for each byte, metadata {metadata:5.2}");
+        assert!(
+            peak <= 3 * page + 2 * text.len() + 1024,
+            "{name} takes {peak}"
+        );
+        assert!(metadata <= 25.0, "{name} takes {metadata} for its metadata");
+        longest = longest.max(ratio);
+    }
+    assert!(longest <= 80.0, "{longest}");
+    let (page, peak, _) = take(&"\ta\n~~~\n~~~\n".repeat(200_000));
+    assert_eq!(page, Err(Refusal::TooMuchHtml));
+    assert!(peak <= 256 << 20, "{peak}");
 }

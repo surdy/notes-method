@@ -1,0 +1,97 @@
+//! Metadata, as in the captures. Names in comments are cases of the parity corpus.
+
+use notesmith_ofm::metadata::{Position, extract};
+use notesmith_ofm::{NoFiles, parse};
+
+/// Line, column and offset of the start and of the end.
+type Place = [[u32; 3]; 2];
+
+fn place(position: Position) -> Place {
+    [position.start, position.end].map(|point| [point.line, point.column, point.offset])
+}
+
+fn check(source: &str, expected: &[(&str, Place)]) {
+    let note = parse(source).unwrap();
+    let metadata = extract(&note, &NoFiles).unwrap();
+    let sections: Vec<_> = metadata
+        .sections
+        .iter()
+        .map(|section| (section.kind.name(), place(section.position)))
+        .collect();
+    assert_eq!(sections, expected, "{source:?}");
+    // The bytes are those of the tree.
+    for (section, id) in metadata.sections.iter().zip(note.children(note.root())) {
+        let bytes = section.position.start.byte as usize..section.position.end.byte as usize;
+        assert_eq!(bytes, note.span(id));
+    }
+}
+
+#[test]
+fn sections() {
+    // commonmark/code-spans/ebd629bf53, diagrams/boundary-two
+    let source = "``\nfoo\nbar  \nbaz\n``\n";
+    check(source, &[("paragraph", [[0, 0, 0], [4, 2, 19]])]);
+    let diagram = "```mermaid\nflowchart LR\n  a --> b\n```\n";
+    check(
+        &format!("{diagram}\n{}", diagram.replace("LR", "TD")),
+        &[
+            ("code", [[0, 0, 0], [3, 3, 37]]),
+            ("code", [[5, 0, 39], [8, 3, 76]]),
+        ],
+    );
+    // diagrams/unicode-emoji-label: UTF-16
+    let source = "```mermaid\nflowchart LR\n  a[🎉] --> b\n```\n";
+    check(source, &[("code", [[0, 0, 0], [3, 3, 41]])]);
+    // Nothing at all: line-breaks/malformed-only-newlines, byte-order-mark/boundary-only
+    check("\n\n\n", &[]);
+    check("\u{feff}", &[]);
+}
+
+#[test]
+fn each_line_ending_counts_as_a_line() {
+    // line-endings/malformed-mixed, malformed-crcrlf
+    check(
+        "a\nb\r\nc\rd\r\n\n\re\n",
+        &[
+            ("paragraph", [[0, 0, 0], [3, 1, 8]]),
+            ("paragraph", [[6, 0, 12], [6, 1, 13]]),
+        ],
+    );
+    check(
+        "a\r\r\nb\r\r\n",
+        &[
+            ("paragraph", [[0, 0, 0], [0, 1, 1]]),
+            ("paragraph", [[2, 0, 4], [2, 1, 5]]),
+        ],
+    );
+}
+
+#[test]
+fn a_second_byte_order_mark_counts() {
+    // As byte-order-mark/malformed-two
+    let source = "\u{feff}\u{feff}a\n";
+    check(source, &[("paragraph", [[0, 1, 1], [0, 2, 2]])]);
+}
+
+#[test]
+fn frontmatter() {
+    let of = |source: &'static str| {
+        let note = parse(source).unwrap();
+        let frontmatter = extract(&note, &NoFiles).unwrap().frontmatter?;
+        Some((frontmatter.yaml, place(frontmatter.position)))
+    };
+    // byte-order-mark/boundary-crlf, frontmatter/boundary-closing-fence-with-spaces, boundary-empty
+    let source = "\u{feff}---\r\na: 1\r\n---\r\n# b\r\n";
+    assert_eq!(of(source), Some(("a: 1", [[0, 0, 0], [2, 3, 14]])));
+    let source = "---\nstatus: open\n---   \n\nText after the fence\n";
+    assert_eq!(of(source), Some(("status: open", [[0, 0, 0], [2, 6, 23]])));
+    assert_eq!(of("---\n---\nText\n"), Some(("", [[0, 0, 0], [1, 3, 7]])));
+    assert_eq!(of("Text\n"), None);
+    check(
+        "---\n---\nText\n",
+        &[
+            ("yaml", [[0, 0, 0], [1, 3, 7]]),
+            ("paragraph", [[2, 0, 8], [2, 4, 12]]),
+        ],
+    );
+}

@@ -32,10 +32,14 @@
 
 mod block;
 mod chars;
+pub mod html;
 mod inline;
+pub mod metadata;
+mod resolver;
 mod source;
 mod tree;
 
+pub use resolver::{NoFiles, Resolver};
 pub use tree::{DEEPEST_BLOCK, DEEPEST_INLINE, Document, Kind, NodeId, Refusal};
 
 use inline::Inlines;
