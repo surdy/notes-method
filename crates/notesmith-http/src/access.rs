@@ -1,0 +1,805 @@
+//! Which requests the daemon answers (ADR 0028).
+//!
+//! The daemon has no login, and every web page the user opens can send requests to it. One
+//! layer around the whole router therefore looks at three headers that a page cannot set:
+//!
+//! - `Host`: the name the client used. A page whose own name is made to point at the daemon
+//!   counts as "same origin" for the browser, so an unfamiliar name is refused. An IP address
+//!   is always fine: a page gets there only when the daemon itself served it.
+//! - `Origin`: the page that sent the request. It must be the app served by this daemon, the
+//!   app embedded in the desktop shell, or listed in the configuration.
+//! - `Sec-Fetch-Site`: tells requests of other sites that carry no `Origin`, such as images,
+//!   frames and links, from those of the app. Browsers send it to loopback and HTTPS
+//!   addresses only.
+//!
+//! Command-line tools and local programs send neither `Origin` nor `Sec-Fetch-Site` and are
+//! not affected.
+
+use std::{
+    collections::HashSet,
+    net::{IpAddr, Ipv4Addr, Ipv6Addr},
+    sync::{Arc, Mutex},
+};
+
+use arc_swap::ArcSwap;
+use axum::{
+    Json,
+    extract::{Request, State},
+    http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode, header},
+    middleware::Next,
+    response::{IntoResponse, Response},
+};
+use notesmith_config::DaemonConfig;
+
+/// Origins of the frontend that the desktop shell embeds and uses with remote daemons. Some
+/// webviews expose the custom protocol as a host below `localhost`.
+const EMBEDDED_APP_ORIGINS: [&str; 3] = [
+    "notesmith-app://localhost",
+    "http://notesmith-app.localhost",
+    "https://notesmith-app.localhost",
+];
+
+const SEC_FETCH_SITE: HeaderName = HeaderName::from_static("sec-fetch-site");
+const SEC_FETCH_MODE: HeaderName = HeaderName::from_static("sec-fetch-mode");
+const SEC_FETCH_DEST: HeaderName = HeaderName::from_static("sec-fetch-dest");
+
+/// A page can invent any number of host names, so the log stops at some point.
+const MAX_LOGGED: usize = 100;
+const MAX_SHOWN_CHARS: usize = 200;
+
+/// The host names and origins that may use the daemon.
+#[derive(Debug)]
+pub struct AccessPolicy {
+    /// The host of the bind address: whoever set it means to use it.
+    bind_host: Option<Host>,
+    rules: ArcSwap<Rules>,
+    /// Refusals that are in the log already.
+    logged: Mutex<HashSet<String>>,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+struct Rules {
+    hosts: Vec<Host>,
+    origins: Vec<Origin>,
+}
+
+impl Default for AccessPolicy {
+    fn default() -> Self {
+        Self::new(&DaemonConfig::default())
+    }
+}
+
+impl AccessPolicy {
+    /// `config.bind` must be the address the daemon really binds.
+    pub fn new(config: &DaemonConfig) -> Self {
+        Self {
+            bind_host: parse_authority(&config.bind).map(|(host, _)| host),
+            rules: ArcSwap::from_pointee(Rules::from_config(config)),
+            logged: Mutex::default(),
+        }
+    }
+
+    /// Take over the lists of a changed configuration.
+    pub fn reload(&self, config: &DaemonConfig) {
+        let rules = Rules::from_config(config);
+        if **self.rules.load() == rules {
+            return;
+        }
+        self.rules.store(Arc::new(rules));
+        self.logged.lock().expect("access log poisoned").clear();
+        tracing::info!("applied the changed allowed_hosts and allowed_origins");
+    }
+
+    /// Whether other machines can reach the daemon while no host name is known for it.
+    pub fn only_reachable_by_address(&self) -> bool {
+        let Some(Host::Ip(bind)) = self.bind_host else {
+            return false;
+        };
+        !bind.is_loopback() && self.rules.load().hosts.is_empty()
+    }
+
+    fn check(&self, request: &Request) -> Verdict {
+        let headers = request.headers();
+        let rules = self.rules.load();
+        let host = self.check_host(request, &rules);
+
+        let mut origins = headers.get_all(header::ORIGIN).iter();
+        let Some(origin) = origins.next() else {
+            return match host {
+                Err(refusal) => Verdict::Refused(refusal, None),
+                Ok(_) if started_by_other_site(request) => {
+                    Verdict::Refused(Refusal::OtherSite(referring_site(headers)), None)
+                }
+                Ok(_) => Verdict::Allowed(None),
+            };
+        };
+
+        let refused =
+            |refusal: fn(String) -> Refusal| Verdict::Refused(refusal(shown(origin)), None);
+        if origins.next().is_some() {
+            return refused(Refusal::OpaqueOrigin);
+        }
+        let Some(parsed) = origin.to_str().ok().and_then(Origin::parse) else {
+            return refused(Refusal::OpaqueOrigin);
+        };
+        if rules.allows_origin(&parsed) {
+            return match host {
+                // The page may know why: it is allowed, only the name is not.
+                Err(refusal) => Verdict::Refused(refusal, Some(origin.clone())),
+                Ok(_) => Verdict::Allowed(Some(origin.clone())),
+            };
+        }
+        match host {
+            Ok(Some(authority))
+                if parsed.is_served_at(&authority) && !names_other_site(headers) =>
+            {
+                Verdict::Allowed(None)
+            }
+            // The app opened under a name that is missing in the configuration.
+            Err(refusal) if request_authority(request).is_some_and(|a| parsed.is_served_at(&a)) => {
+                Verdict::Refused(refusal, None)
+            }
+            _ => refused(Refusal::Origin),
+        }
+    }
+
+    /// The address the request was sent to. A request without one cannot come from a browser.
+    fn check_host(&self, request: &Request, rules: &Rules) -> Result<Option<Authority>, Refusal> {
+        let hosts = request.headers().get_all(header::HOST);
+        let uri = request
+            .uri()
+            .authority()
+            .map(|authority| authority.as_str());
+        if hosts.iter().next().is_none() && uri.is_none() {
+            return Ok(None);
+        }
+
+        let refusal = || {
+            let sent = hosts.iter().map(shown).chain(uri.map(shorten));
+            Refusal::Host(sent.collect::<Vec<_>>().join(", "))
+        };
+        let authority = request_authority(request).ok_or_else(refusal)?;
+        let host = &authority.0;
+        let allowed = match host {
+            Host::Ip(ip) => is_plain_address(ip),
+            Host::Name(name) => name == "localhost",
+        } || self.bind_host.as_ref() == Some(host)
+            || rules.hosts.contains(host);
+        if allowed {
+            Ok(Some(authority))
+        } else {
+            Err(refusal())
+        }
+    }
+
+    fn log_once(&self, refusal: &Refusal) {
+        let mut logged = self.logged.lock().expect("access log poisoned");
+        if logged.len() > MAX_LOGGED || !logged.insert(refusal.key()) {
+            return;
+        }
+        if logged.len() > MAX_LOGGED {
+            tracing::warn!("refused requests of many hosts and origins; no more are logged");
+        } else {
+            tracing::warn!("refused a request: {}", refusal.message());
+        }
+    }
+}
+
+impl Rules {
+    fn from_config(config: &DaemonConfig) -> Self {
+        let hosts = config.allowed_hosts.iter().filter_map(|entry| {
+            let host = match parse_authority(entry.trim()) {
+                Some((host, None)) => Some(host),
+                _ => None,
+            };
+            if host.is_none() {
+                tracing::error!(
+                    "ignored {entry:?} in allowed_hosts: expected a host name without scheme and port, such as notes.example.com"
+                );
+            }
+            host
+        });
+        let origins = config.allowed_origins.iter().filter_map(|entry| {
+            let trimmed = entry.trim();
+            let origin = Origin::parse(trimmed.strip_suffix('/').unwrap_or(trimmed));
+            if origin.is_none() {
+                tracing::error!(
+                    "ignored {entry:?} in allowed_origins: expected scheme, host and port, such as http://localhost:5173"
+                );
+            }
+            origin
+        });
+        Self {
+            hosts: hosts.collect(),
+            origins: origins.collect(),
+        }
+    }
+
+    fn allows_origin(&self, origin: &Origin) -> bool {
+        self.origins.contains(origin)
+            || EMBEDDED_APP_ORIGINS
+                .iter()
+                .any(|own| Origin::parse(own).as_ref() == Some(origin))
+    }
+}
+
+/// The header value is the origin of a page that is not served by the daemon and may read
+/// the answer.
+enum Verdict {
+    Allowed(Option<HeaderValue>),
+    Refused(Refusal, Option<HeaderValue>),
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum Refusal {
+    Host(String),
+    Origin(String),
+    /// `null`, which any page can send, or no origin at all. It cannot be listed.
+    OpaqueOrigin(String),
+    OtherSite(String),
+}
+
+impl Refusal {
+    fn code(&self) -> &'static str {
+        match self {
+            Self::Host(_) => "host_not_allowed",
+            Self::Origin(_) | Self::OpaqueOrigin(_) | Self::OtherSite(_) => "origin_not_allowed",
+        }
+    }
+
+    fn message(&self) -> String {
+        const WHERE: &str = "in the [daemon] section of Notesmith's config.toml";
+        match self {
+            Self::Host(host) => format!(
+                "This daemon does not know the host name '{host}'. To reach it under that name, add the name, without a port, to allowed_hosts {WHERE}."
+            ),
+            Self::Origin(origin) => format!(
+                "Pages of the origin '{origin}' may not use this daemon. To allow them, add the origin to allowed_origins {WHERE}."
+            ),
+            Self::OpaqueOrigin(origin) => format!(
+                "A page with the origin '{origin}' may not use this daemon, and allowed_origins {WHERE} cannot allow it, because any site can send that."
+            ),
+            Self::OtherSite(site) => format!(
+                "Another site ({site}) may not embed or load this. Only Notesmith's own app, and scripts of the origins listed as allowed_origins {WHERE}, may use this daemon."
+            ),
+        }
+    }
+
+    fn key(&self) -> String {
+        format!("{self:?}")
+    }
+}
+
+/// The layer around the router. Every request passes it, whatever its route.
+pub async fn guard(
+    State(policy): State<Arc<AccessPolicy>>,
+    request: Request,
+    next: Next,
+) -> Response {
+    let verdict = policy.check(&request);
+    let (origin, preflight) = match &verdict {
+        Verdict::Allowed(Some(origin)) | Verdict::Refused(_, Some(origin)) => {
+            (Some(origin.clone()), preflight_response(&request))
+        }
+        _ => (None, None),
+    };
+
+    // A preflight changes nothing, and without an answer to it an allowed page would not see
+    // why its request is refused.
+    let mut response = match (preflight, verdict) {
+        (Some(response), _) => response,
+        (None, Verdict::Allowed(_)) => next.run(request).await,
+        (None, Verdict::Refused(refusal, _)) => {
+            policy.log_once(&refusal);
+            let body = serde_json::json!({
+                "error": refusal.code(),
+                "message": refusal.message(),
+            });
+            (StatusCode::FORBIDDEN, Json(body)).into_response()
+        }
+    };
+
+    let headers = response.headers_mut();
+    if let Some(origin) = origin {
+        headers.insert(header::ACCESS_CONTROL_ALLOW_ORIGIN, origin);
+        headers.insert(
+            header::ACCESS_CONTROL_EXPOSE_HEADERS,
+            HeaderValue::from_static("*"),
+        );
+    }
+    headers.append(header::VARY, HeaderValue::from_static("origin"));
+    // Browsers send no Sec-Fetch-Site to a plain HTTP address in the network, so this is what
+    // keeps other sites from framing the app there.
+    headers
+        .entry(header::CONTENT_SECURITY_POLICY)
+        .or_insert(HeaderValue::from_static("frame-ancestors 'self'"));
+    response
+}
+
+/// Allow what the page asks for, when the request is a CORS preflight.
+fn preflight_response(request: &Request) -> Option<Response> {
+    let asked = request.headers();
+    let method = asked.get(header::ACCESS_CONTROL_REQUEST_METHOD)?;
+    if request.method() != Method::OPTIONS {
+        return None;
+    }
+    let mut response = StatusCode::NO_CONTENT.into_response();
+    let headers = response.headers_mut();
+    headers.insert(header::ACCESS_CONTROL_ALLOW_METHODS, method.clone());
+    if let Some(names) = asked.get(header::ACCESS_CONTROL_REQUEST_HEADERS) {
+        headers.insert(header::ACCESS_CONTROL_ALLOW_HEADERS, names.clone());
+    }
+    Some(response)
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Host {
+    Ip(IpAddr),
+    Name(String),
+}
+
+type Authority = (Host, Option<u16>);
+
+#[derive(Debug, PartialEq, Eq)]
+struct Origin {
+    scheme: String,
+    host: Host,
+    /// `None` when it is the default port of the scheme.
+    port: Option<u16>,
+}
+
+impl Origin {
+    fn parse(origin: &str) -> Option<Self> {
+        let (scheme, authority) = origin.split_once("://")?;
+        let mut chars = scheme.chars();
+        if !chars.next()?.is_ascii_alphabetic()
+            || !chars.all(|c| c.is_ascii_alphanumeric() || "+-.".contains(c))
+        {
+            return None;
+        }
+        let scheme = scheme.to_ascii_lowercase();
+        let (host, port) = parse_authority(authority)?;
+        let port = port.filter(|port| Some(*port) != default_port(&scheme));
+        Some(Self { scheme, host, port })
+    }
+
+    /// Whether the page came from the address the request goes to. The scheme does not
+    /// matter: behind a proxy that ends TLS the daemon cannot know it.
+    fn is_served_at(&self, (host, port): &Authority) -> bool {
+        let default = default_port(&self.scheme);
+        default.is_some() && self.host == *host && self.port == port.filter(|p| Some(*p) != default)
+    }
+}
+
+fn default_port(scheme: &str) -> Option<u16> {
+    match scheme {
+        "http" => Some(80),
+        "https" => Some(443),
+        _ => None,
+    }
+}
+
+/// Parse `host` or `host:port`, and nothing else.
+fn parse_authority(authority: &str) -> Option<Authority> {
+    let (host, port) = if let Some(rest) = authority.strip_prefix('[') {
+        let (address, rest) = rest.split_once(']')?;
+        let host = Host::Ip(address.parse::<Ipv6Addr>().ok()?.into());
+        match rest {
+            "" => (host, None),
+            _ => (host, Some(rest.strip_prefix(':')?)),
+        }
+    } else {
+        let (name, port) = match authority.split_once(':') {
+            Some((name, port)) => (name, Some(port)),
+            None => (authority, None),
+        };
+        // `localhost.` is the same name, written in full.
+        let name = name.strip_suffix('.').unwrap_or(name).to_ascii_lowercase();
+        let host = match name.parse::<Ipv4Addr>() {
+            Ok(address) => Host::Ip(address.into()),
+            Err(_) => Host::Name(name),
+        };
+        if let Host::Name(name) = &host
+            && (name.is_empty()
+                || !name
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c)))
+        {
+            return None;
+        }
+        (host, port)
+    };
+    let port = match port {
+        // `parse` would accept a sign.
+        Some(port) if port.bytes().all(|b| b.is_ascii_digit()) => Some(port.parse().ok()?),
+        Some(_) => return None,
+        None => None,
+    };
+    Some((host, port))
+}
+
+/// Browsers do not count `0.0.0.0`, `[::]` and `[::ffff:127.0.0.1]` as loopback, and so leave
+/// out `Sec-Fetch-Site`, although they lead to this machine.
+fn is_plain_address(ip: &IpAddr) -> bool {
+    let mapped = matches!(ip, IpAddr::V6(v6) if v6.to_ipv4_mapped().is_some());
+    !ip.is_unspecified() && !mapped
+}
+
+/// The one address in `Host` and the request line, or `None` when there are several.
+fn request_authority(request: &Request) -> Option<Authority> {
+    let mut hosts = request.headers().get_all(header::HOST).iter();
+    let host = match hosts.next() {
+        Some(host) => Some(parse_authority(host.to_str().ok()?)?),
+        None => None,
+    };
+    if hosts.next().is_some() {
+        return None;
+    }
+    let Some(uri) = request.uri().authority() else {
+        return host;
+    };
+    let uri = parse_authority(uri.as_str())?;
+    match host {
+        Some(host) if host != uri => None,
+        _ => Some(uri),
+    }
+}
+
+/// Whether the browser says that something other than the app, or the user, started this.
+fn names_other_site(headers: &HeaderMap) -> bool {
+    headers
+        .get_all(SEC_FETCH_SITE)
+        .iter()
+        .any(|site| site != "same-origin" && site != "none")
+}
+
+/// Other sites may only link to the app: its files are the same for everybody, and opening
+/// them changes nothing.
+fn started_by_other_site(request: &Request) -> bool {
+    let headers = request.headers();
+    let is = |name: HeaderName, value: &str| headers.get(name).is_some_and(|found| found == value);
+    let path = request.uri().path();
+    let opens_app = request.method() == Method::GET
+        && (path == "/app" || path.starts_with("/app/"))
+        && is(SEC_FETCH_MODE, "navigate")
+        && is(SEC_FETCH_DEST, "document");
+    names_other_site(headers) && !opens_app
+}
+
+/// The site in `Referer`, for the log. The page can leave it out.
+fn referring_site(headers: &HeaderMap) -> String {
+    let referrer = headers.get(header::REFERER).and_then(|r| r.to_str().ok());
+    let site = referrer.and_then(|url| {
+        let (scheme, rest) = url.split_once("://")?;
+        let authority = rest.split(['/', '?', '#']).next()?;
+        Some(shorten(&format!("{scheme}://{authority}")))
+    });
+    site.unwrap_or_else(|| "unknown".to_string())
+}
+
+fn shown(value: &HeaderValue) -> String {
+    shorten(&String::from_utf8_lossy(value.as_bytes()))
+}
+
+/// Text of a client, fit for a line of the log.
+fn shorten(text: &str) -> String {
+    text.chars()
+        .take(MAX_SHOWN_CHARS)
+        .flat_map(char::escape_debug)
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use axum::body::Body;
+
+    use super::*;
+
+    fn policy(bind: &str, hosts: &[&str], origins: &[&str]) -> AccessPolicy {
+        let list = |entries: &[&str]| entries.iter().map(|entry| entry.to_string()).collect();
+        AccessPolicy::new(&DaemonConfig {
+            bind: bind.to_string(),
+            allowed_hosts: list(hosts),
+            allowed_origins: list(origins),
+            ..Default::default()
+        })
+    }
+
+    fn local() -> AccessPolicy {
+        policy("127.0.0.1:27183", &[], &[])
+    }
+
+    fn request(method: &str, path: &str, headers: &[(&str, &str)]) -> Request {
+        let mut request = Request::builder().method(method).uri(path);
+        for (name, value) in headers {
+            request = request.header(*name, *value);
+        }
+        request.body(Body::empty()).unwrap()
+    }
+
+    /// `ok`, or the code of the refusal.
+    fn outcome(policy: &AccessPolicy, request: &Request) -> &'static str {
+        match policy.check(request) {
+            Verdict::Allowed(_) => "ok",
+            Verdict::Refused(refusal, _) => refusal.code(),
+        }
+    }
+
+    /// Every case holds for reads and writes alike.
+    fn assert_table(policy: &AccessPolicy, cases: &[(&[(&str, &str)], &str)]) {
+        for (headers, expected) in cases {
+            for method in ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"] {
+                let request = request(method, "/api/v/work/notes", headers);
+                assert_eq!(outcome(policy, &request), *expected, "{method} {headers:?}");
+            }
+        }
+    }
+
+    const HOST: &str = "host_not_allowed";
+    const ORIGIN: &str = "origin_not_allowed";
+
+    #[test]
+    fn hosts_of_a_local_daemon() {
+        let cases: &[(&[(&str, &str)], &str)] = &[
+            (&[], "ok"),
+            (&[("host", "127.0.0.1:27183")], "ok"),
+            (&[("host", "127.0.0.1")], "ok"),
+            (&[("host", "localhost:27183")], "ok"),
+            (&[("host", "LocalHost:27183")], "ok"),
+            (&[("host", "localhost.:27183")], "ok"),
+            (&[("host", "[::1]:27183")], "ok"),
+            // Forwarded ports and addresses in the network.
+            (&[("host", "localhost:9000")], "ok"),
+            (&[("host", "100.64.0.10:27183")], "ok"),
+            (&[("host", "[fd7a::1]:27183")], "ok"),
+            (&[("host", "foreign.example:27183")], HOST),
+            (&[("host", "localhost.foreign.example")], HOST),
+            (&[("host", "127.0.0.1.foreign.example")], HOST),
+            (&[("host", "foreign.localhost:27183")], HOST),
+            (&[("host", "2130706433")], HOST),
+            (&[("host", "127.0.0.01")], HOST),
+            (&[("host", "0.0.0.0:27183")], HOST),
+            (&[("host", "[::]:27183")], HOST),
+            (&[("host", "[::ffff:127.0.0.1]:27183")], HOST),
+            (&[("host", "")], HOST),
+            (&[("host", ":27183")], HOST),
+            (&[("host", "127.0.0.1:")], HOST),
+            (&[("host", "127.0.0.1:+80")], HOST),
+            (&[("host", "127.0.0.1:27183:27183")], HOST),
+            (&[("host", "user@127.0.0.1:27183")], HOST),
+            (&[("host", "127.0.0.1/foreign.example")], HOST),
+            (&[("host", "127.0.0.1, foreign.example")], HOST),
+            (&[("host", "127.0.0.1"), ("host", "foreign.example")], HOST),
+            (&[("host", "127.0.0.1"), ("host", "127.0.0.1")], HOST),
+        ];
+        assert_table(&local(), cases);
+    }
+
+    #[test]
+    fn origins_of_a_local_daemon() {
+        let at = |origin| [("host", "127.0.0.1:27183"), ("origin", origin)];
+        for (origin, expected) in [
+            ("http://127.0.0.1:27183", "ok"),
+            ("HTTP://127.0.0.1:27183", "ok"),
+            ("notesmith-app://localhost", "ok"),
+            ("http://notesmith-app.localhost", "ok"),
+            ("https://notesmith-app.localhost", "ok"),
+            ("null", ORIGIN),
+            ("", ORIGIN),
+            ("http://foreign.example", ORIGIN),
+            ("https://127.0.0.1.foreign.example", ORIGIN),
+            // Another local web app is another origin, on whatever name.
+            ("http://127.0.0.1", ORIGIN),
+            ("http://127.0.0.1:5173", ORIGIN),
+            ("http://localhost:5173", ORIGIN),
+            ("http://localhost:27183", ORIGIN),
+            ("http://notesmith-app.localhost:8000", ORIGIN),
+            ("notesmith-app://foreign.example", ORIGIN),
+            // The origin of every Tauri app, not only of this one.
+            ("tauri://localhost", ORIGIN),
+            ("file://", ORIGIN),
+            ("http://127.0.0.1:27183/", ORIGIN),
+            ("http://foreign.example@127.0.0.1:27183", ORIGIN),
+            ("ftp://127.0.0.1:27183", ORIGIN),
+            ("chrome-extension://abcdefghijklmnop", ORIGIN),
+        ] {
+            assert_table(&local(), &[(&at(origin), expected)]);
+        }
+        let repeated = [
+            ("host", "127.0.0.1:27183"),
+            ("origin", "http://127.0.0.1:27183"),
+            ("origin", "http://foreign.example"),
+        ];
+        assert_table(&local(), &[(&repeated, ORIGIN)]);
+    }
+
+    /// A page of an unfamiliar name is refused, although page and request agree.
+    #[test]
+    fn a_foreign_name_for_this_daemon_is_refused() {
+        let headers = [
+            ("host", "foreign.example:27183"),
+            ("origin", "http://foreign.example:27183"),
+            ("sec-fetch-site", "same-origin"),
+        ];
+        assert_table(
+            &local(),
+            &[
+                (&headers, HOST),
+                (&headers[..1], HOST),
+                (&headers[1..], ORIGIN),
+            ],
+        );
+    }
+
+    #[test]
+    fn the_request_line_can_name_the_host() {
+        let named = |uri, headers| outcome(&local(), &request("GET", uri, headers));
+        assert_eq!(named("http://127.0.0.1:27183/ping", &[]), "ok");
+        assert_eq!(named("http://foreign.example/ping", &[]), HOST);
+        let host = [("host", "127.0.0.1:27183")];
+        assert_eq!(named("http://127.0.0.1:27183/ping", &host), "ok");
+        assert_eq!(named("http://foreign.example/ping", &host), HOST);
+    }
+
+    #[test]
+    fn requests_without_origin_that_another_site_started() {
+        let fetch = |site, mode, dest| {
+            [
+                ("host", "127.0.0.1:27183"),
+                ("sec-fetch-site", site),
+                ("sec-fetch-mode", mode),
+                ("sec-fetch-dest", dest),
+            ]
+        };
+        let check = |method, path, headers: &[(&str, &str)]| {
+            outcome(&local(), &request(method, path, headers))
+        };
+        for (site, expected) in [
+            ("same-origin", "ok"),
+            ("none", "ok"),
+            ("same-site", ORIGIN),
+            ("cross-site", ORIGIN),
+            ("something-new", ORIGIN),
+        ] {
+            let image = fetch(site, "no-cors", "image");
+            assert_eq!(check("GET", "/api/v/work/notes", &image), expected);
+            assert_eq!(check("GET", "/app/logo.png", &image), expected);
+            let frame = fetch(site, "navigate", "iframe");
+            assert_eq!(check("GET", "/app/", &frame), expected);
+            let link = fetch(site, "navigate", "document");
+            assert_eq!(check("GET", "/api/status", &link), expected);
+            assert_eq!(check("GET", "/application", &link), expected);
+            assert_eq!(check("POST", "/app/", &link), expected);
+            // A link to the app opens it.
+            assert_eq!(check("GET", "/app", &link), "ok");
+            assert_eq!(check("GET", "/app/settings", &link), "ok");
+        }
+    }
+
+    #[test]
+    fn a_page_of_another_scheme_on_the_same_name_is_another_site() {
+        let policy = policy("127.0.0.1:27183", &["notes.example.com"], &[]);
+        let headers = |origin, site| {
+            [
+                ("host", "notes.example.com"),
+                ("origin", origin),
+                ("sec-fetch-site", site),
+            ]
+        };
+        assert_table(
+            &policy,
+            &[
+                (&headers("https://notes.example.com", "same-origin"), "ok"),
+                (
+                    &headers("https://notes.example.com:443", "same-origin"),
+                    "ok",
+                ),
+                (&headers("http://notes.example.com", "cross-site"), ORIGIN),
+                (
+                    &headers("https://notes.example.com:8443", "same-site"),
+                    ORIGIN,
+                ),
+            ],
+        );
+    }
+
+    #[test]
+    fn configured_hosts_and_origins() {
+        let policy = policy(
+            "0.0.0.0:27183",
+            &["Notes.Example.com", "server."],
+            &["http://localhost:5173", "https://proxy.example.com/"],
+        );
+        let cases: &[(&[(&str, &str)], &str)] = &[
+            (&[("host", "notes.example.com")], "ok"),
+            (&[("host", "NOTES.example.com.:8443")], "ok"),
+            (&[("host", "server:27183")], "ok"),
+            (&[("host", "sub.notes.example.com")], HOST),
+            // The local command line uses the bind address as it is.
+            (&[("host", "0.0.0.0:27183")], "ok"),
+            (&[("host", "x"), ("origin", "http://localhost:5173")], HOST),
+            (
+                &[("host", "server"), ("origin", "http://localhost:5173")],
+                "ok",
+            ),
+            (
+                &[("host", "server"), ("origin", "http://localhost:5174")],
+                ORIGIN,
+            ),
+            // A proxy that sends its own address as Host.
+            (
+                &[
+                    ("host", "127.0.0.1:27183"),
+                    ("origin", "https://proxy.example.com"),
+                ],
+                "ok",
+            ),
+        ];
+        assert_table(&policy, cases);
+    }
+
+    #[test]
+    fn a_name_in_the_bind_address_is_allowed() {
+        let policy = policy("server.example:27183", &[], &[]);
+        assert_table(&policy, &[(&[("host", "server.example:27183")], "ok")]);
+        assert!(!policy.only_reachable_by_address());
+    }
+
+    #[test]
+    fn entries_that_cannot_match_are_ignored() {
+        let policy = policy(
+            "127.0.0.1:27183",
+            &["*", "http://a.example", "a.example:80", ""],
+            &["*", "null", "a.example", "http://a.example/path", ""],
+        );
+        let rules = policy.rules.load();
+        assert!(rules.hosts.is_empty(), "{rules:?}");
+        assert!(rules.origins.is_empty(), "{rules:?}");
+    }
+
+    #[test]
+    fn only_daemons_in_the_network_need_a_name() {
+        assert!(!local().only_reachable_by_address());
+        assert!(policy("0.0.0.0:27183", &[], &[]).only_reachable_by_address());
+        assert!(policy("[::]:27183", &[], &[]).only_reachable_by_address());
+        assert!(!policy("0.0.0.0:27183", &["server"], &[]).only_reachable_by_address());
+    }
+
+    #[test]
+    fn a_changed_configuration_takes_effect() {
+        let policy = local();
+        let request = request("GET", "/ping", &[("host", "server:27183")]);
+        assert_eq!(outcome(&policy, &request), HOST);
+        policy.reload(&DaemonConfig {
+            allowed_hosts: vec!["server".to_string()],
+            ..Default::default()
+        });
+        assert_eq!(outcome(&policy, &request), "ok");
+    }
+
+    #[test]
+    fn a_refusal_is_logged_once_and_names_the_setting() {
+        let policy = local();
+        for _ in 0..3 {
+            policy.log_once(&Refusal::Host("a.example".to_string()));
+            policy.log_once(&Refusal::Origin("http://a.example".to_string()));
+        }
+        assert_eq!(policy.logged.lock().unwrap().len(), 2);
+        for number in 0..1000 {
+            policy.log_once(&Refusal::Host(format!("{number}.example")));
+        }
+        assert_eq!(policy.logged.lock().unwrap().len(), MAX_LOGGED + 1);
+
+        let host = Refusal::Host("a.example".to_string()).message();
+        assert!(host.contains("a.example") && host.contains("allowed_hosts"));
+        let origin = Refusal::Origin("http://a.example".to_string()).message();
+        assert!(origin.contains("http://a.example") && origin.contains("allowed_origins"));
+    }
+
+    #[test]
+    fn text_of_a_client_stays_on_one_short_line() {
+        let shown = shorten(&format!("a\n\u{1b}[31m{}", "b".repeat(5000)));
+        assert!(!shown.contains(['\n', '\u{1b}']));
+        assert!(shown.len() < 300);
+    }
+}

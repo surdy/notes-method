@@ -173,6 +173,7 @@ async fn reconcile_vaults(
     let new_config = GlobalConfig::load_from(config_path)?;
     let current_vaults = {
         let state = state.read().await;
+        state.access.reload(&new_config.daemon);
         state
             .vaults
             .iter()

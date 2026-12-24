@@ -85,6 +85,7 @@ fn build_test_state_with_vaults(
         transcripts: Default::default(),
         permissions: Default::default(),
         vault_watchers: Default::default(),
+        access: Default::default(),
     }
 }
 

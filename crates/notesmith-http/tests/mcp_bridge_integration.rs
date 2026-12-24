@@ -111,6 +111,7 @@ fn build_state(vault_name: &str, root: &Path) -> AppState {
         transcripts: Default::default(),
         permissions: Default::default(),
         vault_watchers: Default::default(),
+        access: Default::default(),
     }
 }
 

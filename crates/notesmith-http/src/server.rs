@@ -30,13 +30,13 @@ use tokio::{
     sync::{RwLock, watch},
 };
 use tower_http::{
-    cors::CorsLayer,
     services::{ServeDir, ServeFile},
     trace::TraceLayer,
 };
 
 use crate::routes::*;
 use crate::{
+    access::{self, AccessPolicy},
     config_watcher::{SharedVaultWatchers, watch_global_config},
     events,
     storage::StorageDirs,
@@ -85,6 +85,8 @@ pub struct AppState {
     /// (see `routes::vaults::add_vault`) instead of waiting for the config
     /// watcher's debounce window.
     pub vault_watchers: SharedVaultWatchers,
+    /// The host names and origins that may use the daemon.
+    pub access: Arc<AccessPolicy>,
 }
 
 impl Default for AppState {
@@ -111,6 +113,7 @@ impl Default for AppState {
                     .expect("in-memory permission store should always open"),
             ),
             vault_watchers: Default::default(),
+            access: Default::default(),
         }
     }
 }
@@ -130,15 +133,21 @@ pub fn build_router(state: AppState) -> Router {
     build_router_with_app_dir(state, app_build_dir())
 }
 
-fn build_router_with_shared_state(state: SharedAppState) -> Router {
-    build_router_with_shared_state_and_app_dir(state, app_build_dir())
-}
-
 fn build_router_with_app_dir(state: AppState, app_dir: PathBuf) -> Router {
-    build_router_with_shared_state_and_app_dir(Arc::new(RwLock::new(state)), app_dir)
+    let access = state.access.clone();
+    guarded_router(Arc::new(RwLock::new(state)), access, app_dir)
 }
 
-fn build_router_with_shared_state_and_app_dir(state: SharedAppState, app_dir: PathBuf) -> Router {
+/// The router that is served. The access check goes around the finished router, so it holds
+/// for every route in [`routes`], for the frontend, and for answers such as 404 and 405.
+fn guarded_router(state: SharedAppState, access: Arc<AccessPolicy>, app_dir: PathBuf) -> Router {
+    routes(state, app_dir)
+        .layer(middleware::from_fn_with_state(access, access::guard))
+        .layer(TraceLayer::new_for_http())
+}
+
+/// Every route of the daemon. Only [`guarded_router`] may use it.
+fn routes(state: SharedAppState, app_dir: PathBuf) -> Router {
     let index_path = app_dir.join("index.html");
     let app_service = ServeDir::new(app_dir)
         .append_index_html_on_directories(true)
@@ -293,8 +302,6 @@ fn build_router_with_shared_state_and_app_dir(state: SharedAppState, app_dir: Pa
         .nest_service("/app", app_service)
         .layer(middleware::map_response(set_version_headers))
         .layer(middleware::map_response(set_cache_headers))
-        .layer(CorsLayer::permissive())
-        .layer(TraceLayer::new_for_http())
         .with_state(state)
 }
 
@@ -406,12 +413,12 @@ pub async fn serve_shared_with_listener(
     state: SharedAppState,
     remove_lockfile_on_shutdown: bool,
 ) -> anyhow::Result<()> {
-    let shutdown_rx = {
+    let (shutdown_rx, access) = {
         let state = state.read().await;
-        state.shutdown_rx.clone()
+        (state.shutdown_rx.clone(), state.access.clone())
     };
 
-    let router = build_router_with_shared_state(state.clone());
+    let router = guarded_router(state.clone(), access, app_build_dir());
 
     axum::serve(listener, router)
         .with_graceful_shutdown(async move {
@@ -585,11 +592,18 @@ pub async fn serve_configured_vaults(
     ensure_no_active_daemon()?;
     let _log_guard = crate::logging::init_logging();
 
-    let bind = bind_override.unwrap_or(&config.daemon.bind);
-    let state = Arc::new(RwLock::new(build_app_state(
-        config,
-        &StorageDirs::standard(),
-    )?));
+    let mut config = config.clone();
+    if let Some(bind) = bind_override {
+        config.daemon.bind = bind.to_string();
+    }
+    let bind = config.daemon.bind.as_str();
+    let state = build_app_state(&config, &StorageDirs::standard())?;
+    if state.access.only_reachable_by_address() {
+        tracing::warn!(
+            "other machines can use this daemon by its IP address only; to use a host name, add it to allowed_hosts in the [daemon] section of config.toml"
+        );
+    }
+    let state = Arc::new(RwLock::new(state));
 
     // Seed built-in default prompts into the daemon config dir on first run
     // (issue #193). Best-effort: a write failure here must never block startup.
@@ -853,6 +867,7 @@ pub fn build_app_state(config: &GlobalConfig, dirs: &StorageDirs) -> anyhow::Res
         transcripts: Arc::new(open_transcript_store(dirs)?),
         permissions: Arc::new(open_permission_store(dirs)?),
         vault_watchers: Default::default(),
+        access: Arc::new(AccessPolicy::new(&config.daemon)),
     })
 }
 
@@ -888,6 +903,130 @@ mod tests {
         AppState, build_app_state, build_router_with_app_dir, create_vault_state,
         move_corrupt_file, open_or_repair_cache, wait_for_shutdown_trigger,
     };
+
+    /// The paths in the source of [`super::routes`], with made-up parameters.
+    fn registered_paths() -> Vec<String> {
+        let source = include_str!("server.rs");
+        let start = source.find("fn routes(").unwrap();
+        let routes = &source[start..source[start..].find("\n}\n").unwrap() + start];
+        let mut paths = Vec::new();
+        for registration in ["route", "nest_service"] {
+            for call in routes.split(&format!(".{registration}(")).skip(1) {
+                let path = call.trim_start().strip_prefix('"').expect("a literal path");
+                let path = path.split('"').next().unwrap();
+                paths.push(path.replace(['{', '}', '*'], ""));
+            }
+        }
+        assert!(paths.len() > 60, "{paths:?}");
+        assert!(paths.iter().any(|path| path == "/mcp/vault"));
+        paths
+    }
+
+    #[tokio::test]
+    async fn no_route_is_outside_the_access_check() {
+        let temp_dir = tempfile::tempdir().unwrap();
+        fs::write(temp_dir.path().join("index.html"), "app shell").unwrap();
+        let router = build_router_with_app_dir(AppState::default(), temp_dir.path().to_path_buf());
+        let send = |method: &str, path: &str, headers: &[(&str, &str)]| {
+            let mut request = Request::builder().method(method).uri(path);
+            for (name, value) in headers {
+                request = request.header(*name, *value);
+            }
+            router.clone().oneshot(request.body(Body::empty()).unwrap())
+        };
+
+        let mut paths = registered_paths();
+        paths.extend(["/", "/unknown", "/api/unknown", "/app/index.html"].map(String::from));
+        for path in &paths {
+            for method in ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"] {
+                for headers in [
+                    vec![("host", "foreign.example:27183")],
+                    vec![
+                        ("host", "127.0.0.1:27183"),
+                        ("origin", "http://foreign.example"),
+                    ],
+                    vec![("host", "127.0.0.1:27183"), ("origin", "null")],
+                    vec![
+                        ("host", "127.0.0.1:27183"),
+                        ("origin", "http://foreign.example"),
+                        ("access-control-request-method", "POST"),
+                    ],
+                    vec![
+                        ("host", "127.0.0.1:27183"),
+                        ("sec-fetch-site", "cross-site"),
+                    ],
+                ] {
+                    let response = send(method, path, &headers).await.unwrap();
+                    assert_eq!(response.status(), 403, "{method} {path} {headers:?}");
+                    let allowed = response.headers().get("access-control-allow-origin");
+                    assert_eq!(allowed, None, "{method} {path} {headers:?}");
+                }
+            }
+        }
+
+        // The refusals are not simply what these paths answer.
+        let own = [
+            ("host", "127.0.0.1:27183"),
+            ("origin", "http://127.0.0.1:27183"),
+        ];
+        for path in &paths {
+            let response = send("GET", path, &own).await.unwrap();
+            assert_ne!(response.status(), 403, "{path}");
+            assert_eq!(
+                response.headers()["content-security-policy"],
+                "frame-ancestors 'self'",
+                "{path}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn answers_the_embedded_app_across_origins() {
+        let router = build_router_with_app_dir(AppState::default(), PathBuf::from("missing"));
+        let send = |method: &str, host: &str, preflight: bool| {
+            let mut request = Request::builder()
+                .method(method)
+                .uri("/api/app/vaults")
+                .header("host", host)
+                .header("origin", "notesmith-app://localhost");
+            if preflight {
+                request = request
+                    .header("access-control-request-method", "PUT")
+                    .header("access-control-request-headers", "if-match,content-type");
+            }
+            router.clone().oneshot(request.body(Body::empty()).unwrap())
+        };
+
+        // An unknown name is refused in a way that the app can show.
+        for host in ["100.64.0.10:27183", "server:27183"] {
+            let preflight = send("OPTIONS", host, true).await.unwrap();
+            assert_eq!(preflight.status(), 204);
+            let headers = preflight.headers();
+            assert_eq!(
+                headers["access-control-allow-origin"],
+                "notesmith-app://localhost"
+            );
+            assert_eq!(headers["access-control-allow-methods"], "PUT");
+            assert_eq!(
+                headers["access-control-allow-headers"],
+                "if-match,content-type"
+            );
+            assert!(!headers.contains_key("access-control-allow-credentials"));
+
+            let answer = send("GET", host, false).await.unwrap();
+            assert_eq!(
+                answer.status(),
+                if host.starts_with("100") { 200 } else { 403 }
+            );
+            let headers = answer.headers();
+            assert_eq!(
+                headers["access-control-allow-origin"],
+                "notesmith-app://localhost"
+            );
+            assert_eq!(headers["access-control-expose-headers"], "*");
+            assert_eq!(headers["vary"], "origin");
+        }
+    }
 
     #[tokio::test]
     async fn serves_app_index_for_nested_app_routes() {
