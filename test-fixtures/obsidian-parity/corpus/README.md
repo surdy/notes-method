@@ -21,7 +21,8 @@ is no other metadata, and none of it is in the note, where Obsidian would see it
 - `shared` is not a feature. It holds the notes and other files that cases link to, in folders of
   its own if need be. They are captured but are no cases.
 - Neither is a note with the name of its feature folder, `<feature>/<feature>.md`. It is there for
-  the cases beside it, because Obsidian looks in the folder of the note first.
+  the cases beside it, because Obsidian looks in the folder of the note first. `notesmith-parity`
+  lists these at `accept` and `check`, so that a case with such a name does not go unnoticed.
 
 Some names promise something else than the note shows. They stay, because an id never changes:
 
@@ -136,7 +137,8 @@ were left out on purpose when the set was made. So a gap in a series is no sign 
 
 **No case links to another case.** One of the two could be held back, and a link here to a note that
 is missing would tell of it. Cases link to `shared`, to `<feature>/<feature>.md`, to themselves, or
-to notes that exist nowhere, and `split` refuses anything else. `shared` is the same on both sides,
+to notes that exist nowhere. `split` refuses links to the cases of this split and of all before, also
+in link definitions, `obsidian:` addresses, made notes, canvases and bases. `shared` is the same on both sides,
 so a held-back case finds there what it would find here. No file in `shared` is only for held-back
 cases, see the rule below. The rule does not look at single headings and block ids, so there are some
 that no case at all asks for.
@@ -174,7 +176,8 @@ tools/obsidian-parity/corpus.py capture           # the ones that are held back
 tools/obsidian-parity/corpus.py check             # OK, or not OK
 ```
 
-and commit `../held-back.sha256`, which the first two renew. `capture` is also needed after an
+and commit `../held-back.sha256`, which the first two renew. If `capture` says that notes were
+rejected, try again when the machine is less busy. `capture` is also needed after an
 update of Obsidian or of the capture tool. A feature with fewer than five new cases in the folder
 stays visible as a whole, so collect them for one `split` rather than running it for each.
 
