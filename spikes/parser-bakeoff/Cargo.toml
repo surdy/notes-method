@@ -1,0 +1,23 @@
+[package]
+name = "parser-bakeoff"
+version = "0.0.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+# `run.sh trial` replaces these three with changed copies.
+[dependencies]
+comrak = { version = "=1.4.0", default-features = false }
+markdown = "=1.0.0"
+pulldown-cmark = { version = "=0.13.6", default-features = false, features = ["html"] }
+# The captures, the HTML tree and the normalization rules, as they are.
+notesmith-parity = { path = "../../crates/notesmith-parity" }
+anyhow = "1"
+serde = "1"
+serde_json = { version = "1", features = ["unbounded_depth"] }
+
+[profile.release]
+debug = 1
+
+# Not part of the workspace of the repository.
+[workspace]

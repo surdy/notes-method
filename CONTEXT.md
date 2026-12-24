@@ -32,6 +32,8 @@ This file defines the domain vocabulary used throughout the Notesmith codebase. 
 - **Block** — A content block with an optional block ID (`^block-id`) for block-level references.
 - **SourcePosition** — Line/column/offset/length anchor for any parsed syntax element back to its source location.
 - **Backlink** — An inverse link: "which notes link to this note?"
+- **OFM** — Obsidian Flavored Markdown: what Obsidian 1.16.2 makes of a note, also where that differs from CommonMark. Read today by comrak and regular expressions.
+- **OFM parser** — The library `notesmith-ofm`, which will read OFM into one tree with source positions for rendering, indexing and link rewriting (ADR 0027). Only its foundation is built, and nothing uses it yet.
 
 ## Indexing & Search
 
