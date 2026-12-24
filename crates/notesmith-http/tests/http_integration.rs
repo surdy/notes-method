@@ -683,6 +683,18 @@ async fn folder_notes_bounds_the_number_of_notes() {
 }
 
 #[tokio::test]
+async fn folder_notes_shortens_text_of_any_script() {
+    let text = format!("a{}", "ਨੋ".repeat(100));
+    let server = TestServer::with_files(&[("Notes/long.md", &text)]).await;
+
+    let (status, paths) = folder_notes(&server, &[("path", "Notes")]).await;
+
+    assert_eq!(status, reqwest::StatusCode::OK);
+    assert_eq!(paths, ["Notes/long.md"]);
+    server.server.abort();
+}
+
+#[tokio::test]
 async fn get_sidebar_config_returns_configured_views() {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();

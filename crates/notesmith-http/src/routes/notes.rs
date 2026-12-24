@@ -1191,11 +1191,11 @@ fn escape_like(text: &str) -> String {
 }
 
 fn extract_snippet(body_excerpt: &str) -> String {
-    let trimmed = if body_excerpt.len() > 200 {
-        &body_excerpt[..200]
-    } else {
-        body_excerpt
-    };
+    let end = (0..=body_excerpt.len().min(200))
+        .rev()
+        .find(|&end| body_excerpt.is_char_boundary(end))
+        .unwrap_or(0);
+    let trimmed = &body_excerpt[..end];
     let lines: Vec<&str> = trimmed.lines().take(2).collect();
     lines.join("\n").trim().to_string()
 }
