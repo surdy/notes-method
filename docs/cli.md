@@ -70,7 +70,7 @@ A corrupt `cache.sqlite` is kept next to the new one as `cache.sqlite.corrupt.<Y
 
 When the cache or the search index of a vault cannot be used, the daemon starts without that vault and logs the reason:
 
-- **Another process keeps it locked.** The daemon waits up to 5 seconds, for all vaults together. It tries the vault again later, at least once a minute, and loads it as soon as the other process is done. Hooks, the daily note and git sync of such a vault start with the next restart.
+- **Another process keeps it locked.** The daemon waits up to 5 seconds, for all vaults together. It tries the vault again later, at least once a minute, and loads it as soon as the other process is done. Hooks, the automatic daily note and git sync stay off for such a vault until you restart the daemon.
 - **Any other error.** Check the permissions of the file named in the log and the free space on the disk. If that does not help, stop Notesmith and delete that file (`cache.sqlite`) or folder (`tantivy`). It is rebuilt from the notes, which are not touched.
 
 Daemon-backed CLI commands auto-start the daemon when `[daemon].auto_start = true` (the default). Set `auto_start = false` to require manual `notesmith daemon start`.

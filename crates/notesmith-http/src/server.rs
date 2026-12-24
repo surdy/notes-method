@@ -834,7 +834,7 @@ fn build_app_state_within(
     config: &GlobalConfig,
     dirs: &StorageDirs,
     budget: &mut WaitBudget,
-) -> anyhow::Result<(AppState, Vec<(String, PathBuf)>)> {
+) -> anyhow::Result<(AppState, Vec<String>)> {
     let (event_tx, _) = crate::events::create_event_channel();
     let (shutdown_tx, shutdown_rx) = watch::channel(false);
     let mut vaults = HashMap::new();
@@ -856,7 +856,7 @@ fn build_app_state_within(
                     "skipping vault that failed to initialize during startup"
                 );
                 if InUse::caused(&error) {
-                    held.push((vault_name.clone(), registration.path.clone()));
+                    held.push(vault_name.clone());
                 }
             }
         }
@@ -1411,7 +1411,6 @@ mod tests {
         // Three waits of their own would take three times as long.
         assert!(took >= wait && took < wait * 5 / 2, "{took:?}");
         assert_eq!(state.vaults.keys().collect::<Vec<_>>(), ["free"]);
-        let held: Vec<_> = held.iter().map(|(name, _)| name.as_str()).collect();
         assert_eq!(held, ["a", "b", "c"]);
     }
 
