@@ -576,7 +576,7 @@ It typically contains command cheat sheets, vault structure, note type schemas, 
 ---
 context_queries:
   - name: open_tasks
-    sql: "SELECT text, due, customer FROM v_tasks WHERE status IN ('todo', 'in_progress')"
+    sql: "SELECT text, note_title FROM v_tasks WHERE status_group = 'open'"
 ---
 # Daily Note Prompt
 Today's date: {{ today }}

@@ -303,11 +303,11 @@ Text output renders a formatted table. JSON output returns the full `QueryResult
 # List active customers
 notesmith query sql "SELECT n.title, state.value AS state FROM v_notes n JOIN v_fields note_type ON note_type.vault_name = n.vault_name AND note_type.note_path = n.path AND note_type.key = 'type' LEFT JOIN v_fields state ON state.vault_name = n.vault_name AND state.note_path = n.path AND state.key = 'state' WHERE note_type.value = 'customer' AND state.value = 'Active'"
 
-# Find blocked tasks
-notesmith query sql "SELECT text, note_path FROM v_tasks WHERE status = 'blocked'" --format json | jq '.'
+# Find open tasks
+notesmith query sql "SELECT text, note_path FROM v_tasks WHERE status_group = 'open'" --format json | jq '.'
 
 # Count notes by type
-notesmith query sql "SELECT type, COUNT(*) as count FROM v_notes GROUP BY type ORDER BY count DESC"
+notesmith query sql "SELECT value AS type, COUNT(*) AS count FROM v_fields WHERE key = 'type' GROUP BY value ORDER BY count DESC"
 ```
 
 ---

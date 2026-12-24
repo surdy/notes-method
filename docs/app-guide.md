@@ -217,10 +217,10 @@ Example:
 
 ````markdown
 ```sql
-SELECT status, COUNT(*) AS count
+SELECT status_group, COUNT(*) AS count
 FROM v_tasks
-GROUP BY status
-ORDER BY status;
+GROUP BY status_group
+ORDER BY status_group;
 ```
 ````
 
@@ -364,10 +364,10 @@ Example:
 
 ````markdown
 ```sql
-SELECT title, state
+SELECT n.title, note_type.value AS type
 FROM v_notes n
 JOIN v_fields note_type ON note_type.vault_name = n.vault_name AND note_type.note_path = n.path AND note_type.key = 'type'
-ORDER BY title;
+ORDER BY n.title;
 ```
 ````
 
