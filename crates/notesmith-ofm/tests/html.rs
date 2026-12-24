@@ -1,0 +1,343 @@
+//! Pages, as in the captures. Names in comments are cases of the parity corpus.
+
+mod common;
+
+use notesmith_ofm::html::{Options, write};
+use notesmith_ofm::{Document, Kind, NoFiles, Refusal, parse};
+
+const BUTTON: &str = r#"<button class="copy-code-button"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="svg-icon lucide-copy"><rect x="8" y="8" width="14" height="14" rx="2" ry="2"></rect><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"></path></svg></button>"#;
+
+fn page(source: &str, strict_line_breaks: bool) -> String {
+    let options = Options {
+        strict_line_breaks,
+        ..Options::default()
+    };
+    write(&parse(source).unwrap(), &options, &NoFiles).unwrap()
+}
+
+/// Both settings, with `§` for the copy button.
+fn pages(source: &str) -> [String; 2] {
+    [true, false].map(|strict| page(source, strict).replace(BUTTON, "§"))
+}
+
+/// The same page with either setting.
+fn check(source: &str, expected: &str) {
+    assert_eq!(pages(source), [expected, expected], "{source:?}");
+}
+
+/// The inside of a paragraph with strict line breaks and without.
+fn check_paragraph(source: &str, strict: &str, loose: &str) {
+    let expected = [strict, loose].map(|inside| format!("<p dir=\"auto\">{inside}</p>"));
+    assert_eq!(pages(source), expected, "{source:?}");
+}
+
+#[test]
+fn blocks_are_on_lines_of_their_own() {
+    // commonmark/paragraphs/58a20202a2, line-breaks/malformed-only-spaces
+    check(
+        "aaa\n\nbbb\n",
+        "<p dir=\"auto\">aaa</p>\n<p dir=\"auto\">bbb</p>",
+    );
+    check("   \n  \n", "");
+    check("", "");
+}
+
+#[test]
+fn white_space_at_the_ends_of_lines() {
+    check_paragraph("a\nb\nc\n", "a\nb\nc", "a<br>\nb<br>\nc");
+    // commonmark/soft-line-breaks/6e4a0bfa3f, paragraphs/9d9a280293, line-breaks/boundary-at-end-of-paragraph
+    check_paragraph("foo \n baz\n", "foo\nbaz", "foo<br>\nbaz");
+    check_paragraph("   aaa\nbbb\n", "   aaa\nbbb", "   aaa<br>\nbbb");
+    check_paragraph("a  \n\n", "a  ", "a  ");
+    // tabs/boundary-at-line-end, line-breaks/unicode-nbsp-at-end
+    check_paragraph("a\t\nb\t\t\nc\n", "a\nb\nc", "a\t<br>\nb\t\t<br>\nc");
+    let nbsp = ["a&nbsp;&nbsp;\nb", "a&nbsp;&nbsp;<br>\nb"];
+    check_paragraph("a\u{a0}\u{a0}\nb\n", nbsp[0], nbsp[1]);
+    // byte-order-mark/malformed-second-line
+    let source = "a\n\u{feff}# b\n";
+    check_paragraph(source, "a\n\u{feff}# b", "a<br>\n# b");
+    // line-endings/malformed-mixed
+    check_paragraph("a\nb\r\nc\rd\r\n", "a\nb\nc\nd", "a<br>\nb<br>\nc<br>\nd");
+}
+
+#[test]
+fn hard_breaks() {
+    // commonmark/hard-line-breaks/a85b657a03
+    check_paragraph("foo\\\n     bar\n", "foo<br>\nbar", "foo<br>\nbar");
+    check_paragraph("foo \\\n\\*", "foo <br>\n*", "foo <br>\n*");
+    // White space goes only from the next node, which for text ends at an escape or at code.
+    check_paragraph("a\\\n    \\* b", "a<br>\n* b", "a<br>\n* b");
+    let code = "a<br>\n<code> b</code>";
+    check_paragraph("a\\\n    ` b`", code, code);
+    check_paragraph("a\\\n \t\nb", "a<br>\nb", "a<br>\n<br>\nb");
+}
+
+#[test]
+fn code_in_a_line() {
+    // commonmark/code-spans
+    let source = "``\nfoo\nbar  \nbaz\n``\n";
+    let expected = "<code>foo bar   baz</code>";
+    check_paragraph(source, expected, expected);
+    // 01307bea03: after a line break its white space goes, too.
+    let source = "`\u{a0}`\n`  `\n";
+    let strict = "<code>&nbsp;</code>\n<code>  </code>";
+    check_paragraph(source, strict, "<code>&nbsp;</code><br>\n<code></code>");
+}
+
+#[test]
+fn blocks_of_code() {
+    // commonmark/fenced-code-blocks, indented-code-blocks
+    check(
+        "```\n<\n >\n```\n",
+        "<pre><code>&lt;\n &gt;\n</code>§</pre>",
+    );
+    check("```\n", "<pre><code></code>§</pre>");
+    check(
+        "```\naaa\n    ```\n",
+        "<pre><code>aaa\n    ```\n\n</code>§</pre>",
+    );
+    check(
+        "    chunk1\n      \n      chunk2\n",
+        "<pre><code>chunk1\n  \n  chunk2\n</code>§</pre>",
+    );
+    // code-blocks/unicode-invisible
+    let source = "```\na\u{200b}b\u{a0}c\u{feff}d\n```\n";
+    let expected = "<pre><code>a\u{200b}b&nbsp;c\u{feff}d\n</code>§</pre>";
+    check(source, expected);
+}
+
+#[test]
+fn languages_are_classes() {
+    let check = |info: &str, language: &str, code: &str| {
+        let start = format!("<pre class=\"{language}\"><code class=\"{code} is-loaded\">");
+        check(
+            &format!("~~~{info}\n~~~\n"),
+            &format!("{start}</code>§</pre>"),
+        );
+    };
+    // code-blocks/boundary-info-string, commonmark/fenced-code-blocks/405a0f88da
+    check("js title=\"a\" {1,3}", "language-js", "language-js");
+    check(" aa ``` ~~~", "language-aa", "language-aa");
+    // Not captured. Both are word characters for Prism.
+    check(
+        "Objective_C-2",
+        "language-objective_c-2",
+        "language-objective_c-2",
+    );
+    // diagrams/boundary-uppercase-language
+    check("Mermaid", "language-mermaid", "language-mermaid");
+    // commonmark/backslash-escapes/a3023fddf3, code-blocks/unicode-language
+    let none = |info, class: &str| check(info, "language-none", &format!("{class} language-none"));
+    none(" foo\\+bar", "language-foo+bar");
+    none("größe", "language-größe");
+    // Not captured. No text can leave the attribute or add a class.
+    none("\"><img/src=x>", "language-&quot;&gt;&lt;img/src=x&gt;");
+    none(
+        "a\u{c}copy-code-button",
+        "language-a\u{fffd}copy-code-button",
+    );
+    none("a\0&quot;", "language-a\u{fffd}&amp;quot;");
+}
+
+#[test]
+fn the_caller_can_allow_less() {
+    let note = parse("abc").unwrap();
+    let length_of = |most_html| {
+        let options = Options {
+            most_html,
+            ..Options::default()
+        };
+        write(&note, &options, &NoFiles).map(|page| page.len())
+    };
+    let length = "<p dir=\"auto\">abc</p>".len();
+    assert_eq!(length_of(usize::MAX), Ok(length));
+    assert_eq!(length_of(length), Ok(length));
+    assert_eq!(length_of(length - 1), Err(Refusal::TooMuchHtml));
+    assert_eq!(length_of(0), Err(Refusal::TooMuchHtml));
+}
+
+#[test]
+fn diagrams_are_their_source() {
+    // diagrams/minimal-flowchart, boundary-empty, after the rule `mermaid-source` of the judge
+    let start = "<div class=\"mermaid node-insert-event\">";
+    check(
+        "```mermaid\nflowchart LR\n  a --> b\n```\n",
+        &format!("{start}flowchart LR\n  a --&gt; b\n</div>"),
+    );
+    check("```mermaid\n```\n", &format!("{start}</div>"));
+}
+
+#[test]
+fn frontmatter() {
+    let check = |source: &str, yaml: &str| {
+        let start = "<pre class=\"frontmatter language-yaml\" style=\"display: none;\">\
+                     <code class=\"language-yaml is-loaded\">";
+        check(source, &format!("{start}{yaml}</code>§</pre>"));
+    };
+    // line-endings/boundary-crlf-properties, frontmatter/boundary-empty, unicode-nbsp-before-value
+    check(
+        "---\r\ntags:\r\n  - one\rb: <\r\n---\r\n",
+        "tags:\n  - one\nb: &lt;",
+    );
+    check("---\n---\n", "");
+    check("---\n\n---\n", "");
+    check("---\na:\u{a0}b\nc:\u{a0}d\n---\n", "a: b\nc: d");
+}
+
+#[test]
+fn text_is_escaped() {
+    // line-breaks/malformed-null-character, commonmark/backslash-escapes/6be0cfe089
+    check_paragraph("a\0b", "ab", "ab");
+    let source = "\\<br/> <!-- & &amp; \"'";
+    let expected = "&lt;br/&gt; &lt;!-- &amp; &amp;amp; \"'";
+    check_paragraph(source, expected, expected);
+    check_paragraph(
+        "`</code>`",
+        "<code>&lt;/code&gt;</code>",
+        "<code>&lt;/code&gt;</code>",
+    );
+    let control = "a\u{1}\u{8}\u{b}\u{1b}\u{7f}\u{85}\u{202e}b";
+    check_paragraph(control, control, control);
+}
+
+/// Takes away the only tags there can be, and gives the text.
+fn text_of(page: &str) -> String {
+    let mut text = String::new();
+    let mut rest = page;
+    while let Some(start) = rest.find(['<', '&', '>']) {
+        text.push_str(&rest[..start]);
+        rest = &rest[start..];
+        let characters = [
+            ("&lt;", '<'),
+            ("&gt;", '>'),
+            ("&amp;", '&'),
+            ("&nbsp;", '\u{a0}'),
+        ];
+        if let Some((entity, character)) = characters.iter().find(|(it, _)| rest.starts_with(it)) {
+            text.push(*character);
+            rest = &rest[entity.len()..];
+            continue;
+        }
+        let tags = [
+            BUTTON,
+            "<p dir=\"auto\">",
+            "</p>",
+            "<br>",
+            "<pre>",
+            "<pre class=\"frontmatter language-yaml\" style=\"display: none;\">",
+            "</pre>",
+            "<code>",
+            "</code>",
+            "<div class=\"mermaid node-insert-event\">",
+            "</div>",
+        ];
+        if let Some(tag) = tags.iter().find(|tag| rest.starts_with(**tag)) {
+            rest = &rest[tag.len()..];
+            continue;
+        }
+        let class = rest
+            .strip_prefix("<pre class=\"")
+            .or_else(|| rest.strip_prefix("<code class=\""));
+        let (class, after) = class.expect(rest).split_once('"').unwrap();
+        assert!(!class.contains(['<', '>', '\0']), "{class:?}");
+        let mut classes = class.split_ascii_whitespace();
+        assert!(classes.all(|it| it.starts_with("language-") || it == "is-loaded"));
+        rest = after.strip_prefix('>').expect("another attribute");
+    }
+    text + rest
+}
+
+/// What the tree says that the text is, without what the page may leave out.
+fn text_in(note: &Document) -> String {
+    let info = |id| {
+        note.parent(id)
+            .is_some_and(|id| note.kind(id) == Kind::Info)
+    };
+    let texts = note.walk().filter(|id| !info(*id)).map(|id| {
+        let text = note.source(id);
+        match note.kind(id) {
+            Kind::Text | Kind::Yaml => text,
+            Kind::Escape => &text[1..],
+            _ => "",
+        }
+    });
+    texts.collect()
+}
+
+fn visible(text: &str) -> String {
+    let is_left_out = |c: &char| c.is_whitespace() || matches!(c, '\0' | '\u{feff}');
+    text.chars().filter(|c| !is_left_out(c)).collect()
+}
+
+#[test]
+fn hostile_notes_stay_text() {
+    const PIECES: [&str; 40] = [
+        "<",
+        ">",
+        "\"",
+        "'",
+        "&",
+        "&lt;",
+        "&#60;",
+        "</p>",
+        "</code>",
+        "</pre>",
+        "<script>",
+        "-->",
+        "<img src=x onerror=alert(1)>",
+        "\" onclick=\"",
+        "javascript:",
+        "\0",
+        "\u{c}",
+        "\u{b}",
+        "\u{1b}",
+        "\u{a0}",
+        "\u{feff}",
+        "\u{2028}",
+        "\u{202e}",
+        "\\",
+        "`",
+        "``",
+        "```",
+        "~~~",
+        "\n```",
+        "\n~~~",
+        "\n---\n",
+        "\n",
+        "\n\n",
+        "\r",
+        "\r\n",
+        "\n    ",
+        "\t",
+        " ",
+        "a",
+        "mermaid",
+    ];
+    let mut state = 0x9E37_79B9_7F4A_7C15_u64;
+    let mut next = |below: usize| {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        (state % below as u64) as usize
+    };
+    for round in 0..50_000 {
+        let mut source = ["", "---\n", "```", "~~~ a", "`"][round % 5].to_string();
+        for _ in 0..next(20) {
+            source.push_str(PIECES[next(PIECES.len())]);
+        }
+        let expected = visible(&text_in(&parse(&source).unwrap()));
+        for strict in [true, false] {
+            let page = page(&source, strict);
+            assert_eq!(visible(&text_of(&page)), expected, "{source:?}\n{page}");
+            assert!(!page.contains(['\r', '\0']));
+        }
+    }
+}
+
+#[test]
+fn hard_patterns() {
+    for (_, source) in common::all(3_000) {
+        let expected = visible(&text_in(&parse(&source).unwrap()));
+        assert_eq!(visible(&text_of(&page(&source, false))), expected);
+    }
+}

@@ -1,7 +1,7 @@
-// Compares notesmith-ofm with remark-parse 8 on random texts, and with Obsidian on the committed
-// captures: the kinds and places of blocks, the places of inlines, and the text of everything. Only
-// notes that are made of what the parser covers count. The others are skipped, and their number is
-// printed.
+// Compares notesmith-ofm with remark-parse 8 on random texts: the kinds and places of blocks, the
+// places of inlines, and the text of everything. Then with Obsidian on the committed captures: the
+// sections, and each byte of the pages, but for the colours of code. Only notes that are made of what
+// the parser covers count. The others are skipped, and their number is printed.
 import { spawnSync } from 'node:child_process'
 import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
@@ -11,21 +11,32 @@ import unified from 'unified'
 const [program, parity, count, seed] = process.argv.slice(2)
 const mark = '\ufeff'
 
-// The tree of each text, with offsets in UTF-16. Obsidian does not count the first byte order mark.
-function parse(texts) {
+// What the library says about each text, see examples/tree.rs.
+function ask(what, texts) {
   const input = Buffer.concat(
     texts.flatMap((text) => [Buffer.from(`${Buffer.byteLength(text)}\n`), Buffer.from(text)]),
   )
-  const run = spawnSync(program, { input, maxBuffer: 1 << 30 })
+  const run = spawnSync(program, [what], { input, maxBuffer: 1 << 30 })
   if (run.status !== 0) throw new Error(`${program} failed: ${run.stderr}`)
-  const lines = run.stdout.toString().split('\n')
+  let at = 0
+  return texts.map(() => {
+    const end = run.stdout.indexOf('\n', at)
+    const start = end + 1
+    at = start + Number(run.stdout.subarray(at, end))
+    return run.stdout.subarray(start, at).toString()
+  })
+}
+
+// The tree of each text, with offsets in UTF-16. Obsidian does not count the first byte order mark.
+function parse(texts) {
+  const trees = ask('tree', texts)
   return texts.map((text, index) => {
     const bytes = Buffer.from(text)
     const units = (offset) =>
       bytes.subarray(0, offset).toString().length - (text.startsWith(mark) ? 1 : 0)
     const root = { children: [] }
     const open = [root]
-    for (const line of lines[index].split(',').filter(Boolean)) {
+    for (const line of trees[index].split(',').filter(Boolean)) {
       const [depth, kind, start, end] = line.split(' ')
       const source = bytes.subarray(+start, +end).toString()
       const node = { kind, start: units(+start), end: units(+end), source, children: [] }
@@ -38,16 +49,14 @@ function parse(texts) {
 
 // What a node stands for.
 const value = ({ kind, source, children }) =>
-  kind === 'LineEnding' ? '\n'
-  : kind === 'Escape' ? source.slice(1)
-  : kind === 'Text' ? source
+  kind === 'Escape' ? source.slice(1)
+  : kind === 'Text' ? source.replace(/\r\n?/g, '\n')
   : children.filter((child) => child.kind !== 'Info').map(value).join('')
 
 // The same for both: [kind, start, end, text], and inlines as text with nodes in between.
 function ours(blocks) {
   return blocks.map((block) => {
     const { kind, start, end, children } = block
-    if (kind === 'Frontmatter') return ['yaml', start, end]
     if (kind !== 'Paragraph') {
       const info = children.find((child) => child.kind === 'Info')
       const [, lang, meta] = /^([^ \t]*)[ \t]*([^]*)$/.exec(info ? value(info) : '')
@@ -93,14 +102,22 @@ function theirs(note) {
   if (!blocks.includes(undefined)) return blocks
 }
 
+// Code whose text or language needs more than the library has.
+const waiting = new Map([
+  ['commonmark/entity-and-numeric-character-references/977eed4b55', 'entities: its language is `f&ouml;&ouml;`'],
+])
+
 const strings = (value) => JSON.stringify(value)
 
-function report(name, cases, change = ours) {
+function report(name, cases, answers = (texts) => parse(texts).map(ours)) {
   const covered = cases.filter(({ expected }) => expected)
-  const trees = parse(covered.map(({ text }) => text))
+  const got = answers(covered.map(({ text }) => text))
+  const waits = ({ id }) => name.includes('pages') && waiting.has(id)
   const wrong = covered
-    .map((it, index) => ({ ...it, got: change(trees[index]) }))
-    .filter(({ expected, got }) => strings(expected) !== strings(got))
+    .map((it, index) => ({ ...it, got: got[index] }))
+    // One that waits has to differ, or it is to be taken off the list.
+    .filter((it) => (strings(it.expected) !== strings(it.got)) !== waits(it))
+  for (const { id } of covered.filter(waits)) console.log(`${name}: ${id} waits for ${waiting.get(id)}`)
   console.log(`${name}: ${covered.length} compared, ${wrong.length} differ, ${cases.length - covered.length} skipped`)
   for (const { id, text, expected, got } of wrong.slice(0, 10)) {
     console.log(`  ${id ?? ''} ${strings(text)}\n    expected ${strings(expected)}\n    got      ${strings(got)}`)
@@ -141,62 +158,64 @@ for (const kind of ['code', 'break']) {
 const has = ({ expected }) => expected.some((block) => block[0] === 'code')
 console.log(`  ${compared.filter(has).length} of them with a block of code`)
 
-const kinds = { paragraph: 'paragraph', code: 'code', yaml: 'yaml' }
 const sections = []
-const pages = []
-for (const set of ['commonmark', 'gfm', 'handwritten']) {
+const pages = { 'strict-on': [], 'strict-off': [] }
+const known = ['paragraph', 'code', 'yaml']
+for (const set of ['commonmark', 'gfm', 'handwritten', 'interactions', 'links']) {
   const corpus = join(parity, 'corpus', set)
+  const captures = join(parity, 'captures', set)
   for (const entry of readdirSync(corpus, { recursive: true, withFileTypes: true })) {
     if (!entry.name.endsWith('.md')) continue
     const file = join(entry.parentPath, entry.name)
     const name = file.slice(corpus.length + 1, -3)
-    const metadata = join(parity, 'captures', set, 'metadata', `${name}.json`)
+    const metadata = join(captures, 'metadata', `${name}.json`)
     if (!existsSync(metadata)) continue
     const { sections: found = [], blocks } = JSON.parse(readFileSync(metadata, 'utf8')).cache ?? {}
-    // `blocks` has those with a block id.
-    const isKnown = !blocks && found.every(({ type }) => type in kinds)
     const it = { id: `${set}/${name}`, text: readFileSync(file, 'utf8') }
-    const expected = isKnown
-      ? found.map(({ type, position: { start, end } }) => [kinds[type], start.offset, end.offset])
-      : undefined
-    sections.push({ ...it, expected })
-    const html = join(parity, 'captures', set, 'html', 'strict-on', `${name}.html`)
-    if (existsSync(html)) {
-      const page = isKnown ? captured(it.text, readFileSync(html, 'utf8')) : undefined
-      pages.push({ ...it, expected: page })
+    const place = ({ line, col, offset }) => `${line} ${col} ${offset}`
+    const all = found.map(({ type, position }) => `${type} ${place(position.start)} ${place(position.end)}`)
+    // `blocks` has those with a block id.
+    const isKnown = !blocks && found.every(({ type }) => known.includes(type))
+    sections.push({ ...it, expected: isKnown ? all.join(',') : undefined })
+    for (const [setting, cases] of Object.entries(pages)) {
+      const html = join(captures, 'html', setting, `${name}.html`)
+      if (!existsSync(html)) continue
+      const expected = isKnown ? page(it.text, setting, readFileSync(html, 'utf8')) : undefined
+      cases.push({ ...it, expected })
     }
   }
 }
-report('Obsidian, places of blocks', sections, (blocks) => ours(blocks).map((block) => block.slice(0, 3)))
-const shown = report('Obsidian, HTML', pages, page)
-console.log(`  ${shown.filter(({ expected }) => expected.includes('<code>')).length} of them with code`)
-
-// The captured HTML without what only the page needs. Nothing, if it has more than we cover.
-function captured(text, html) {
-  // Entities, other breaks, images, a character that HTML drops, and what leaves no trace.
-  if (/&|%%|\^|<|==|  \r?\n|!\[|\0/.test(text.replace(/^(```+|~~~+)[^]*?^\1/gm, ''))) return
-  html = html
-    .replace(/<button class="copy-code-button">.*?<\/button>/gs, '')
-    .replace(/<pre class="frontmatter[^]*?<\/pre>\n?/, '')
-    .replace(/<\/?span[^>]*>/g, '')
-    .replace(/<(p|pre|code)( [^>]*)?>/g, '<$1>')
-  if (/<(?!\/?(p|pre|code|br)>)/.test(html)) return
-  return html
-    .replaceAll('&nbsp;', '\u00a0').replaceAll('&lt;', '<').replaceAll('&gt;', '>').replaceAll('&amp;', '&')
-    .replace(/\s*\n\s*/g, '\n').trim()
+report('Obsidian, sections', sections, (texts) => ask('sections', texts))
+for (const [setting, cases] of Object.entries(pages)) {
+  const compared = report(`Obsidian, pages, ${setting}`, cases, (texts) => ask(setting, texts))
+  console.log(`  ${compared.filter(({ expected }) => expected.includes('<code')).length} of them with code`)
 }
 
-// The same from the tree, only for the comparison. The real writer comes later.
-function page(blocks) {
-  const html = ours(blocks).map(([kind, , , ...rest]) => {
-    if (kind === 'yaml') return ''
-    if (kind === 'code') return `<pre><code>${rest[2] && `${rest[2]}\n`}</code></pre>`
-    const inlines = rest[0].map((inline) =>
-      typeof inline === 'string' ? inline
-      : inline[0] === 'break' ? '<br>\n'
-      : `<code>${inline[3].replaceAll('\n', ' ')}</code>`,
-    )
-    return `<p>${inlines.join('')}</p>`
-  })
-  return html.filter(Boolean).join('\n').replace(/\s*\n\s*/g, '\n').trim()
+// Diagrams are drawn. Their source is not in the page, so it is taken from the note, as the judge does.
+function undrawn(text, html) {
+  const start = '<div class="mermaid node-insert-event">'
+  const sources = [...text.matchAll(/^```mermaid\r?\n([^]*?)^```/gm)].map((match) => match[1])
+  const parts = html.split(start)
+  if (parts.length !== sources.length + 1) return html
+  return parts
+    .map((part, index) => {
+      if (!index) return part
+      let depth = 1
+      const tags = /<(\/?)div\b/g
+      while (depth) depth += tags.exec(part)[1] ? -1 : 1
+      const source = sources[index - 1].replace(/\r\n?/g, '\n').replace(/&/g, '&amp;')
+      return `${start}${source.replace(/</g, '&lt;').replace(/>/g, '&gt;')}${part.slice(tags.lastIndex - 5)}`
+    })
+    .join('')
+}
+
+// The captured page without the colours of code. Nothing, if it has more than we cover.
+function page(text, setting, html) {
+  // Entities, footnotes and block ids, comments, images, tags in a text, and breaks of two spaces.
+  const outside = text.replace(/^(```+|~~~+)[^]*?^\1/gm, '').replace(/^\ufeff?---\r?\n[^]*?^---/, '')
+  if (/&\w|&#|\^|%%|!\\?\[|\]:|\]\(|\]\[|<[!?/a-z]/i.test(outside)) return
+  if (setting === 'strict-on' && /  \r?\n/.test(outside)) return
+  html = undrawn(text, html)
+  if (/<(?!\/?(?:(?:p|pre|code|br|span|button|svg|rect|path)\b|div class="mermaid |div>))/.test(html)) return
+  return html.replace(/<span class="token[^>]*>|<\/span>/g, '')
 }

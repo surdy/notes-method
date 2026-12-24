@@ -20,15 +20,16 @@ modules, and they do not read the text again to find syntax: what is not in the 
 
 ```rust
 pub fn parse(source: &str) -> Result<Document, Refusal>;                     // only for a lack of memory
-pub mod html     { pub fn write(note: &Document, options: &Options, resolver: &dyn Resolver) -> String; }
-pub mod metadata { pub fn extract(note: &Document) -> Metadata; }
-pub trait Resolver { /* what a link points to; what an embedded note contains */ }
+pub mod html     { pub fn write(note: &Document, options: &Options, resolver: &dyn Resolver) -> Result<String, Refusal>; }
+pub mod metadata { pub fn extract(note: &Document, resolver: &dyn Resolver) -> Result<Metadata, Refusal>; }
+pub trait Resolver { /* the file that a link leads to; with embeds, what a note contains */ }
 pub const THIRD_PARTY: &str = include_str!("../THIRD-PARTY.md");
 ```
 
 - **Strict line breaks** are an option of the writer. The tree is the same for both.
-- **Metadata** has the shape of Obsidian's cache, but positions in bytes. Lines, columns and UTF-16
-  offsets are made by whoever needs them, such as the adapter in `notesmith-parity`.
+- **Metadata** has the shape of Obsidian's cache, but each position has the byte beside
+  Obsidian's line, column and UTF-16 offset. In the order of the note they are counted in one pass,
+  and out of order each from the nearest of the marks that are 256 bytes apart.
 - **Dependencies**: none for the parser, except one for YAML once #320 needs it.
 
 ## The tree
@@ -38,9 +39,10 @@ pub const THIRD_PARTY: &str = include_str!("../THIRD-PARTY.md");
 - **Each node has a span**, a range of bytes of the file, with its markers. Parts that somebody will
   want to change have a span of their own: the target, heading and alias of a wikilink, the address
   of a link, the character of a task. #326 rewrites links with these.
-- Text is a node for each run that stands in the file as it is. An escape, an entity and a line
-  ending are nodes of their own, so a position inside a text is always exact. The writer puts them
-  together.
+- Text is a node for each run that stands in the file as it is, across lines. An escape and an entity
+  are nodes of their own, and where something is left out between two lines, such as the indentation
+  of code or the marker of a quote, another text starts. So a position inside a text is always
+  exact. The writer puts them together, and finds the line endings in them.
 - Code has its content as children, without indentation and padding. What stands after a fence is a
   child `Info`, with its escapes.
 - `[a]` and `[a][b]` are nodes whether or not `b` is defined, as in remark-parse 8. The writer
@@ -56,6 +58,37 @@ pub const THIRD_PARTY: &str = include_str!("../THIRD-PARTY.md");
   (`byte-order-mark/boundary-heading`), but it counts the second (`byte-order-mark/malformed-two`).
   The module for metadata subtracts the first, not the parser.
 - Spans are `u32`.
+
+## What is written
+
+Found in the captures, by #316. `tools/ofm-compare` compares each byte with them.
+
+- Nothing is around the page. Its blocks are joined by a line ending, and a note without blocks is
+  an empty page.
+- **Line breaks.** Without strict line breaks each line ending in a text is `<br>`, a line ending and
+  no spaces before it, but a tab stays. With them, it is a line ending without spaces and tabs around
+  it. After a `<br>`, the next node loses its white space at the start, also U+00A0. That may be a
+  code span.
+- **Code** has a button for copying in its `pre`. A language of ASCII letters, digits, `_` and `-` is
+  a class in lower case, whether or not Obsidian knows it. Any other is `language-none`, and keeps
+  its name beside that. So no list of languages is needed.
+- **Colours of code** are not written. The judge does not count them (`code-highlighting`), and
+  programs that make them are large. Whether Notesmith wants colours is a question for the UI.
+- **Diagrams**: code with the language `mermaid`, in this spelling only, is a `div` with its source,
+  as the judge expects (`mermaid-source`). Whoever draws it has to set Mermaid's `securityLevel` to
+  `strict`, since the source is the note's.
+- **Frontmatter** is hidden code with the YAML as it stands, except that U+00A0 becomes a space.
+- **Escaping** is a browser's: `&`, `<`, `>` and U+00A0, and `"` in attributes. NUL is dropped from
+  text. In a class, NUL and white space become U+FFFD, so that no note can add a class. For a form
+  feed this may differ from Obsidian.
+- **Size.** An empty block of code is 5 to 8 bytes and becomes more than 400, because of the button.
+  The most is about 76 bytes of HTML for each byte of the note. A page of more than 128 MiB is
+  refused, and the caller can allow less (`Options::most_html`). While it grows there can be two
+  copies, so 256 MiB. Without the memory for it, or for a language as long as the note, the writer
+  returns an error. It never aborts.
+- **Metadata.** `sections` is left out if a note has no block. The section `yaml` is always there,
+  but `frontmatter`, `frontmatterPosition` and `frontmatterLinks` only if the YAML is a mapping that
+  is not empty. So they wait for #320. Until then there is the text of the YAML and its place.
 
 ## Size and memory
 
@@ -79,10 +112,10 @@ is.
 test counts both places. Lines and runs of markers are counted before they are listed. Nodes are in
 parts of 4,096, of which only the first grows.
 
-Measured up to step 2: at most 24 bytes are kept and 36 allocated at once for each byte of the note,
-the first with one letter in each line, the second with blank lines in code. Ordinary paragraphs
-keep 1, and a line of 20 MiB nearly nothing. The tests allow 25 and 38, and 180 MiB for whatever
-note. The proof of concept has a table entry for each byte, about 160 bytes for each byte of the
+Measured up to step 3: at most 18 bytes are kept and 24 allocated at once for each byte of the note,
+the first with code of one letter after code, the second with paragraphs of one letter. Ordinary
+paragraphs and a line of 20 MiB keep nearly nothing. A plain note of 4 million lines has three nodes,
+so it is the budget of lines that ends it. The tests allow 19 and 26, and 180 MiB for whatever note. The proof of concept has a table entry for each byte, about 160 bytes for each byte of the
 longest paragraph.
 
 ## Blocks
@@ -185,6 +218,18 @@ question is asked:
   would have to go back and forth. In `[ [a](x y` repeated, followed by `](x y` repeated, that is
   quadratic, or wrong if it cannot go back. #317 brings this text as a test.
 
+**Once content nests, backticks need more** than step 2 has, by its review:
+
+- **The limit is a parameter of the question.** Code in emphasis or in a link must end before that
+  does. Today the limit is the end of the block.
+- **An answer behind the limit is none**, and the next shorter length is tried. The cursor must not
+  move for it, because what comes after the limit will ask for the same run.
+- **Questions that are asked ahead**, such as whether a `*` is in code, must not move a cursor
+  either. Their answer is stored with the entry that asks, as for links.
+- **Code spans are provisional until all inlines are there.** In nine captured notes emphasis, a
+  link, a tag, an address, a comment or a highlight takes the backtick first. The parser goes from
+  left to right, so this comes with each of them, and needs no change of the rule for code.
+
 | Question | Table |
 |---|---|
 | Where does `**` or `__` close? | at the last two markers of the next run of two or more, unless there is only white space before them |
@@ -227,6 +272,17 @@ An answer behind the limit counts as no answer. There are three traps:
 
 So each table gets a test that compares it with the rule written out literally, on random texts and
 on all short texts of the characters that matter, as the proof of concept has it.
+
+## What later steps have to settle
+
+- **Embeds** (#318) take in other notes, so they need more than the cap on HTML: a budget of work for
+  all of them together, a limit of depth, and a check for notes that embed one another. Links in an
+  embedded note start at that note, not at the one that is shown.
+- **Blocks in blocks** (#317, #319). The line ending between two blocks, and what the writer forgets
+  at the start of a block (`trim`, `is_after_line`), now hang on the parent being the document.
+  Quotes, lists and callouts need the same for any parent.
+- **HTML in notes** (#322) is made safe node by node as it is written, not in the whole page
+  afterwards. Otherwise a note could forge elements that the writer makes itself.
 
 ## Obsidian's own syntax
 
@@ -372,6 +428,12 @@ then.
 | a fence | three spaces, a tab, then ` ``` ` |
 | no code, a paragraph | a tab and `a`, then a space, a tab and `b` |
 | ends the paragraph, starts one | `a`, a line with U+00A0, `b` |
+| a class with U+FFFD, a guess | ` ``` ` and `a`, a form feed, `b`; the same with U+00A0 in the place of the form feed |
+| U+00A0 stays | ` ```js `, a line `a` U+00A0 `b`: the colours cost frontmatter its U+00A0 |
+| the same in YAML | U+00A0 in frontmatter elsewhere than before a value: in a key, at the end of a line, in quotes, in a comment |
+| code keeps its space | `a`, two spaces, line ending, U+00A0, then `` ` b` `` |
+| an empty line of text | `a`, a backslash, line ending, U+00A0, line ending, `b` |
+| a class in lower case | ` ```Objective_C ` and ` ```a-B ` |
 | frontmatter, a guess | `---` with spaces, or with a tab, after the first fence and after the last; two byte order marks before it |
 
 What wins where Obsidian's own syntax meets the rest, `%%`, `$` and `==` against emphasis, code,

@@ -76,9 +76,7 @@ fn texts_have_their_place_in_the_file() {
         [
             (Kind::Document, 0..14),
             (Kind::Paragraph, 3..13),
-            (Kind::Text, 3..9),
-            (Kind::LineEnding, 9..11),
-            (Kind::Text, 11..13),
+            (Kind::Text, 3..13),
         ]
     );
 }
@@ -159,9 +157,8 @@ fn short_node(note: &Document, id: NodeId) -> String {
         Kind::IndentedCode | Kind::FencedCode => format!("[{}]", children()),
         Kind::CodeSpan => format!("<{}>", children()),
         Kind::Escape => text.replace('\\', "^"),
-        Kind::LineEnding => "/".to_string(),
         Kind::HardBreak => "!/".to_string(),
-        _ => text.to_string(),
+        _ => text.replace("\r\n", "/").replace(['\r', '\n'], "/"),
     }
 }
 
@@ -189,6 +186,9 @@ fn fenced_code() {
     // commonmark/fenced-code-blocks
     assert_eq!(short("```\n<\n >\n```\n"), "[</ >]");
     assert_eq!(short("```\n```\n"), "[]");
+    // Only spaces may be before the last fence. From remark-parse 8 alone.
+    assert_eq!(short("```\na\n\t```\n```\n"), "[a/\t```]");
+    assert_eq!(short("```\na\n \t```"), "[a/ \t```]");
     assert_eq!(short("foo\n```\nbar\n```\nbaz\n"), "foo [bar] baz");
     assert_eq!(short("~~~\naaa\n```\n~~~\n"), "[aaa/```]");
     assert_eq!(short("````\naaa\n```\n``````\n"), "[aaa/```]");
@@ -230,6 +230,40 @@ fn code_spans() {
     assert_eq!(short("```foo``\n"), "`<foo>");
     assert_eq!(short("`foo\n"), "`foo");
     assert_eq!(short("`foo``bar``\n"), "`foo<bar>");
+}
+
+#[test]
+fn all_punctuation_of_ascii_can_be_escaped() {
+    for character in '\0'..='\u{7f}' {
+        let can = "!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~".contains(character);
+        let source = format!("a\\{character}b");
+        let note = parse(&source).unwrap();
+        let escapes = note.walk().filter(|id| note.kind(*id) == Kind::Escape);
+        assert_eq!(escapes.count(), usize::from(can), "{character:?}");
+        let source = format!("~~~a\\{character}\n~~~");
+        let note = parse(&source).unwrap();
+        let escapes = note.walk().filter(|id| note.kind(*id) == Kind::Escape);
+        assert_eq!(
+            escapes.count(),
+            usize::from(can),
+            "{character:?} after a fence"
+        );
+    }
+}
+
+/// Texts are only apart where something is left out.
+#[test]
+fn text_goes_across_lines() {
+    let texts = |source: &str| {
+        let note = parse(source).unwrap();
+        let texts = note.walk().filter(|id| note.kind(*id) == Kind::Text);
+        let texts: Vec<_> = texts.map(|id| note.source(id).to_string()).collect();
+        texts
+    };
+    assert_eq!(texts("a\r\n b\nc"), ["a\r\n b\nc"]);
+    assert_eq!(texts("```\na\n\nb\n```"), ["a\n\nb"]);
+    assert_eq!(texts("\ta\n\tb\n"), ["a\n", "b"]);
+    assert_eq!(texts("` a\nb `"), ["a\nb"]);
 }
 
 #[test]

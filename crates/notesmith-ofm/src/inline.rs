@@ -249,12 +249,7 @@ fn parts(
 
 fn add_text(lines: &[Piece], from: Place, to: Place, tree: &mut Builder) {
     for (start, end, line_end) in parts(lines, from, to) {
-        if start < end {
-            tree.leaf(Kind::Text, start, end);
-        }
-        if let Some(line_end) = line_end {
-            tree.leaf(Kind::LineEnding, end, line_end);
-        }
+        tree.text(start, line_end.unwrap_or(end));
     }
 }
 
@@ -272,9 +267,7 @@ pub(crate) fn add_unescaped(
     while let [first, rest @ ..] = bytes(source, at, end) {
         match rest.first() {
             Some(next) if *first == b'\\' && is_escapable(*next) => {
-                if text < at {
-                    tree.leaf(Kind::Text, text, at);
-                }
+                tree.text(text, at);
                 tree.leaf(Kind::Escape, at, at + 2);
                 at += 2;
                 text = at;
@@ -282,9 +275,7 @@ pub(crate) fn add_unescaped(
             _ => at += 1,
         }
     }
-    if text < end {
-        tree.leaf(Kind::Text, text, end);
-    }
+    tree.text(text, end);
 }
 
 fn bytes(source: &str, start: u32, end: u32) -> &[u8] {
@@ -353,7 +344,7 @@ impl Runs {
                 .map_err(|_| Refusal::OutOfMemory)?;
         }
         for (start, length) in found() {
-            self.add(start, length, steps);
+            self.add(start, length, steps)?;
         }
         if let (Some(first), Some(last)) = (lines.first(), lines.last()) {
             steps.add(2 * (last.text_end - first.start) as usize);
@@ -361,7 +352,7 @@ impl Runs {
         Ok(())
     }
 
-    fn add(&mut self, start: u32, length: u32, steps: &mut Steps) {
+    fn add(&mut self, start: u32, length: u32, steps: &mut Steps) -> Result<(), Refusal> {
         let id = self.runs.len() as u32;
         self.runs.push(Run { start, next: NONE });
         steps.add(self.lengths.len().checked_ilog2().unwrap_or(0) as usize);
@@ -373,7 +364,7 @@ impl Runs {
         match self.lengths.binary_search_by_key(&length, |it| it.length) {
             Ok(index) => {
                 let Some(known) = self.lengths.get_mut(index) else {
-                    return;
+                    return Ok(());
                 };
                 let before = std::mem::replace(&mut known.last, id);
                 if let Some(run) = self.runs.get_mut(before as usize) {
@@ -382,9 +373,13 @@ impl Runs {
             }
             Err(index) => {
                 steps.add(self.lengths.len() - index);
+                self.lengths
+                    .try_reserve(1)
+                    .map_err(|_| Refusal::OutOfMemory)?;
                 self.lengths.insert(index, new);
             }
         }
+        Ok(())
     }
 
     /// The length and the start of a run that is not before `from`: the longest length up to
@@ -430,7 +425,7 @@ mod tests {
 
     const MOST: usize = 1 << 20;
 
-    /// Every node but text and line endings, and the content of code.
+    /// Every node but text, and the content of code.
     fn found(source: &str) -> Vec<(Kind, Range<usize>)> {
         let mut steps = Steps::default();
         let lines = pieces(source, 0, MOST, &mut steps).unwrap();
@@ -440,7 +435,7 @@ mod tests {
         let mut found = Vec::new();
         for id in note.children(note.root()) {
             let kind = note.kind(id);
-            if matches!(kind, Kind::Text | Kind::LineEnding) {
+            if kind == Kind::Text {
                 continue;
             }
             found.push((kind, note.span(id)));

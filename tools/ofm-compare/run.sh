@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Compares the trees of notesmith-ofm with those of remark-parse 8 on random texts, and with what is
-# in the committed captures of Obsidian. A help for whoever ports a rule. CI does not run it: what
+# Compares the trees of notesmith-ofm with those of remark-parse 8 on random texts, and its pages and
+# sections with the committed captures of Obsidian. A help for whoever ports a rule. CI does not run it: what
 # decides is Obsidian, through notesmith-parity.
 #
 #     tools/ofm-compare/run.sh [COUNT [SEED]]

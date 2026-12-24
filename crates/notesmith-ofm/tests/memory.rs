@@ -4,15 +4,17 @@
 
 mod common;
 
-use notesmith_ofm::{Refusal, parse};
+use notesmith_ofm::html::{self, Options};
+use notesmith_ofm::{NoFiles, Refusal, metadata, parse};
 use std::alloc::{GlobalAlloc, Layout, System};
+use std::cell::Cell;
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 
 const SIZE: usize = 1 << 18;
-/// Bytes for each byte of the note: a node of 24 for each, and little else.
-const KEPT: f64 = 25.0;
+/// Bytes for each byte of the note: three nodes of 24 for each four, and little else.
+const KEPT: f64 = 19.0;
 /// The same. A piece of a line with 12 more.
-const PEAK: f64 = 38.0;
+const PEAK: f64 = 26.0;
 /// Whatever the note is, by the budgets of lines, of nodes and of markers.
 const MOST: usize = 180 << 20;
 
@@ -22,6 +24,14 @@ struct Counting;
 
 static USED: AtomicUsize = AtomicUsize::new(0);
 static PEAK_USED: AtomicUsize = AtomicUsize::new(0);
+thread_local! {
+    /// There is no memory beyond this, but only for the test itself, not for the program around it.
+    static LIMIT: Cell<usize> = const { Cell::new(usize::MAX) };
+}
+
+fn has(bytes: usize) -> bool {
+    USED.load(Relaxed).saturating_add(bytes) <= LIMIT.get()
+}
 
 fn add(bytes: usize) {
     let used = USED.fetch_add(bytes, Relaxed) + bytes;
@@ -31,6 +41,9 @@ fn add(bytes: usize) {
 // SAFETY: everything is passed on to the allocator of the system as it is.
 unsafe impl GlobalAlloc for Counting {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+        if !has(layout.size()) {
+            return std::ptr::null_mut();
+        }
         add(layout.size());
         // SAFETY: the caller keeps the rules of `alloc`.
         unsafe { System.alloc(layout) }
@@ -44,6 +57,9 @@ unsafe impl GlobalAlloc for Counting {
 
     /// Counts the old and the new place, as both can be there until the copy is done.
     unsafe fn realloc(&self, start: *mut u8, layout: Layout, size: usize) -> *mut u8 {
+        if size > layout.size() && !has(size) {
+            return std::ptr::null_mut();
+        }
         add(size);
         USED.fetch_sub(layout.size(), Relaxed);
         // SAFETY: the caller keeps the rules of `realloc`.
@@ -76,7 +92,7 @@ fn memory_is_bounded() {
     let mut patterns = common::all(SIZE);
     patterns.push(("20 MiB in one line", "iVBORw0KGgo".repeat((20 << 20) / 11)));
     // Its second part of nodes is not half full, and must be cut to size.
-    patterns.push(("a small note", "a\n".repeat(3_000)));
+    patterns.push(("a small note", "\\*".repeat(6_000)));
     for (name, text) in &patterns {
         let (result, kept, peak) = measure(text);
         let per_byte = |bytes: usize| bytes as f64 / text.len() as f64;
@@ -89,7 +105,7 @@ fn memory_is_bounded() {
     }
     for (text, refusal) in [
         ("a\n".repeat(4_300_000), Refusal::TooManyLines),
-        ("a\n".repeat(2_200_000), Refusal::TooManyNodes),
+        ("\\*".repeat(4_300_000), Refusal::TooManyNodes),
         ("`\\a``\\".repeat(2_200_000), Refusal::TooManyMarkers),
     ] {
         let (result, kept, peak) = measure(&text);
@@ -98,4 +114,82 @@ fn memory_is_bounded() {
         assert_eq!(kept, 0);
         assert!(peak <= MOST);
     }
+    // Neither lines nor texts of a plain note come near the budget of nodes.
+    let (result, kept, _) = measure(&"a\n".repeat(4_000_000));
+    assert_eq!(result, Ok(()));
+    assert!(kept < 1024, "{kept}");
+    // The list of runs is of one paragraph. All of them would be 4 bytes for each byte.
+    let paragraph = format!("````{}a````\n\n", "a`".repeat(500));
+    let text = paragraph.repeat(SIZE / paragraph.len());
+    let (_, _, peak) = measure(&text);
+    assert!(peak <= text.len(), "{peak} for {}", text.len());
+    pages();
+    without_memory();
+}
+
+/// Each step says that there is no memory, however little there is. Otherwise the program would abort,
+/// and this test with it.
+fn without_memory() {
+    fn try_all<T>(name: &str, make: impl Fn() -> Result<T, Refusal>) {
+        let before = USED.load(Relaxed);
+        PEAK_USED.store(before, Relaxed);
+        drop(make().unwrap());
+        let needed = PEAK_USED.load(Relaxed) - before;
+        let mut refused = 0;
+        for part in 0..64 {
+            LIMIT.set(before + needed * part / 64);
+            let result = make().map(drop);
+            LIMIT.set(usize::MAX);
+            assert!(matches!(result, Ok(()) | Err(Refusal::OutOfMemory)));
+            refused += usize::from(result.is_err());
+            assert_eq!(USED.load(Relaxed), before);
+        }
+        // With half of it, nothing but the last copy of a page can be left out.
+        assert!(
+            needed == 0 || refused >= 32,
+            "{name}: {refused} for {needed}"
+        );
+    }
+    let mut patterns = common::all(1 << 14);
+    patterns.push(("a long language", format!("```{}", "aB".repeat(1 << 16))));
+    patterns.push(("a long name", format!("```{}", "é\\*".repeat(1 << 16))));
+    for (name, text) in &patterns {
+        try_all(name, || parse(text));
+        let note = parse(text).unwrap();
+        try_all(name, || html::write(&note, &Options::default(), &NoFiles));
+        try_all(name, || metadata::extract(&note, &NoFiles));
+    }
+}
+
+/// A page may have 128 MiB. It grows by a copy, so for a moment there can be nearly two of it.
+fn pages() {
+    let take = |text: &str| {
+        let note = parse(text).unwrap();
+        let before = USED.load(Relaxed);
+        PEAK_USED.store(before, Relaxed);
+        let page = html::write(&note, &Options::default(), &NoFiles).map(|page| page.len());
+        let peak = PEAK_USED.load(Relaxed) - before;
+        PEAK_USED.store(before, Relaxed);
+        metadata::extract(&note, &NoFiles).unwrap();
+        let metadata = PEAK_USED.load(Relaxed) - before;
+        assert_eq!(USED.load(Relaxed), before);
+        (page, peak, metadata as f64 / text.len() as f64)
+    };
+    let mut longest = 0.0_f64;
+    for (name, text) in common::all(SIZE) {
+        let (page, peak, metadata) = take(&text);
+        let page = page.unwrap();
+        let ratio = page as f64 / text.len() as f64;
+        println!("{name:<30} page {ratio:5.2} for each byte, metadata {metadata:5.2}");
+        assert!(
+            peak <= 3 * page + 2 * text.len() + 1024,
+            "{name} takes {peak}"
+        );
+        assert!(metadata <= 25.0, "{name} takes {metadata} for its metadata");
+        longest = longest.max(ratio);
+    }
+    assert!(longest <= 80.0, "{longest}");
+    let (page, peak, _) = take(&"\ta\n~~~\n~~~\n".repeat(200_000));
+    assert_eq!(page, Err(Refusal::TooMuchHtml));
+    assert!(peak <= 256 << 20, "{peak}");
 }

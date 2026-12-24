@@ -80,6 +80,13 @@ pub(crate) fn pieces(
     Ok(pieces)
 }
 
+/// Each line of a text, and whether it has an ending.
+pub(crate) fn lines(text: &str) -> impl Iterator<Item = (&str, bool)> {
+    let after = |start: usize| piece(text.as_bytes(), start);
+    std::iter::successors(after(0), move |line| after(line.end as usize))
+        .map(|line| (line.text(text), line.is_ended()))
+}
+
 fn piece(source: &[u8], start: usize) -> Option<Piece> {
     let rest = source.get(start..).filter(|rest| !rest.is_empty())?;
     let text = rest
@@ -102,7 +109,7 @@ fn piece(source: &[u8], start: usize) -> Option<Piece> {
 mod tests {
     use super::*;
 
-    fn lines(source: &str) -> Vec<(&str, u32)> {
+    fn found(source: &str) -> Vec<(&str, u32)> {
         pieces(source, 0, 9, &mut Steps::default())
             .unwrap()
             .iter()
@@ -113,18 +120,18 @@ mod tests {
     #[test]
     fn all_three_line_endings() {
         assert_eq!(
-            lines("a\nb\r\nc\rd"),
+            found("a\nb\r\nc\rd"),
             [("a", 1), ("b", 2), ("c", 1), ("d", 0)]
         );
-        assert_eq!(lines("a\r\r\n"), [("a", 1), ("", 2)]);
-        assert_eq!(lines("\n\r"), [("", 1), ("", 1)]);
-        assert_eq!(lines(""), []);
+        assert_eq!(found("a\r\r\n"), [("a", 1), ("", 2)]);
+        assert_eq!(found("\n\r"), [("", 1), ("", 1)]);
+        assert_eq!(found(""), []);
     }
 
     #[test]
     fn nothing_else_ends_a_line() {
         let text = "a\u{85}b\u{2028}c\u{2029}d\u{b}e\u{c}f";
-        assert_eq!(lines(text), [(text, 0)]);
+        assert_eq!(found(text), [(text, 0)]);
     }
 
     #[test]

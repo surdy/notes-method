@@ -35,14 +35,13 @@ pub enum Kind {
     Escape,
     /// A line ending with the backslash before it.
     HardBreak,
-    /// Stands in the file exactly as it is, and never goes across a line ending.
+    /// Stands in the file exactly as it is, with its line endings. Only where the file has something
+    /// in between that is no text, such as the indentation of code, another one starts.
     Text,
-    /// In a paragraph or in code.
-    LineEnding,
 }
 
-/// Why a note was not parsed. It has to be reported as such, and never as a note without links, tags
-/// or properties.
+/// Why a note was not parsed, or not written. It has to be reported as such, and never as a note
+/// without links, tags or properties.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum Refusal {
@@ -54,6 +53,8 @@ pub enum Refusal {
     TooManyNodes,
     /// More than the budget of runs of a marker, in a single block.
     TooManyMarkers,
+    /// The page would be longer than [`crate::html::write`] makes one.
+    TooMuchHtml,
     /// The system did not give the memory for one of the long lists.
     OutOfMemory,
 }
@@ -65,6 +66,7 @@ impl fmt::Display for Refusal {
             Self::TooManyLines => "the note has too many lines to be parsed",
             Self::TooManyNodes => "the note has too many parts to be parsed",
             Self::TooManyMarkers => "a block of the note has too many markers to be parsed",
+            Self::TooMuchHtml => "the page of the note would be too long",
             Self::OutOfMemory => "there is not enough memory to parse the note",
         })
     }
@@ -146,9 +148,13 @@ impl Nodes {
                 part.try_reserve_exact(Self::PART)
                     .map_err(|_| Refusal::OutOfMemory)?;
             }
+            self.parts
+                .try_reserve(1)
+                .map_err(|_| Refusal::OutOfMemory)?;
             self.parts.push(part);
         }
         if let Some(part) = self.parts.last_mut() {
+            part.try_reserve(1).map_err(|_| Refusal::OutOfMemory)?;
             part.push(node);
             self.count += 1;
         }
@@ -246,16 +252,22 @@ impl Builder {
     /// `most` is how many nodes it takes.
     pub(crate) fn new(end: u32, most: usize) -> Self {
         let mut nodes = Nodes::default();
-        let refusal = nodes.push(Node::document(end)).err();
+        let mut refusal = nodes.push(Node::document(end)).err();
+        let mut open = Vec::new();
+        if open.try_reserve(1).is_ok() {
+            open.push(Open {
+                id: 0,
+                is_inline: false,
+                last_child: None,
+            });
+        } else {
+            refusal = Some(Refusal::OutOfMemory);
+        }
         Self {
             nodes,
             most,
             refusal,
-            open: vec![Open {
-                id: 0,
-                is_inline: false,
-                last_child: None,
-            }],
+            open,
         }
     }
 
@@ -285,11 +297,28 @@ impl Builder {
         self.add(kind, start, end);
     }
 
+    /// Adds text. If the last node is text that ends here, that one gets longer.
+    pub(crate) fn text(&mut self, start: u32, end: u32) {
+        if start >= end {
+            return;
+        }
+        let last = self.open.last().and_then(|open| open.last_child);
+        let last = last.and_then(|id| self.nodes.get_mut(id.get()));
+        match last {
+            Some(node) if node.kind == Kind::Text && node.end == start => node.end = end,
+            _ => self.leaf(Kind::Text, start, end),
+        }
+    }
+
     /// What is added from now on is inside of this node, until it is closed. If that is too deep,
     /// it adds nothing and returns false. Then it must not be closed.
     #[must_use]
     pub(crate) fn open(&mut self, kind: Kind, start: u32) -> bool {
         if !self.has_room(kind) {
+            return false;
+        }
+        if self.open.try_reserve(1).is_err() {
+            self.refuse(Refusal::OutOfMemory);
             return false;
         }
         let Some(id) = self.add(kind, start, start) else {
