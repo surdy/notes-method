@@ -516,7 +516,7 @@ pre_render_hook: ".notesmith/scripts/template-context.sh"
 Template metadata fields:
 - `name` — template identifier used in CLI and API
 - `description` — optional human-readable description
-- `output_path` — Minijinja expression for the output file path
+- `output_path` — Minijinja expression for the output file path. If there is a note at that path, the new one gets a number behind its name
 - `prompts` — list of user inputs required to render the template
 - `prompts[].name` — prompt identifier
 - `prompts[].type` — `text` (free input) or `field-picker` (searchable list of the field's existing values; a value not in the list is still accepted, so a new customer can be named on first use)

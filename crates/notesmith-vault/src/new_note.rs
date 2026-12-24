@@ -22,6 +22,29 @@ pub struct CreatedNote {
     pub hash: String,
 }
 
+/// Save `content` as a new note at `path`; [`NotesmithError::AlreadyExists`] if there is
+/// anything at that name.
+pub fn create_note_at(
+    root: &Path,
+    path: &VaultPath,
+    content: &str,
+) -> Result<CreatedNote, NotesmithError> {
+    let destination = path.resolve_for_writing(root)?;
+    if let Some(parent) = destination.parent() {
+        fs::create_dir_all(parent).map_err(|error| write_error(error, path))?;
+    }
+    match create_file(&destination, content.as_bytes()) {
+        Ok(()) => Ok(CreatedNote {
+            path: path.clone(),
+            hash: blake3::hash(content.as_bytes()).to_hex().to_string(),
+        }),
+        Err(error) if error.kind() == ErrorKind::AlreadyExists => {
+            Err(NotesmithError::AlreadyExists { path: path.clone() })
+        }
+        Err(error) => Err(write_error(error, path)),
+    }
+}
+
 /// Save `content` as a new note at `path`, or at `name (1).md`, `name (2).md`, … if the name
 /// is taken. An existing file stays as it is, also when several requests arrive at once.
 pub fn create_note(
@@ -29,29 +52,21 @@ pub fn create_note(
     path: &VaultPath,
     content: &str,
 ) -> Result<CreatedNote, NotesmithError> {
-    if let Some(parent) = path.resolve_for_writing(root)?.parent() {
-        fs::create_dir_all(parent).map_err(|error| write_error(error, path))?;
-    }
     let mut candidate = path.clone();
     let mut number = 0u64;
     loop {
-        match create_file(&candidate.resolve_for_writing(root)?, content.as_bytes()) {
-            Ok(()) => {
-                return Ok(CreatedNote {
-                    path: candidate,
-                    hash: blake3::hash(content.as_bytes()).to_hex().to_string(),
-                });
-            }
-            Err(error) if error.kind() == ErrorKind::AlreadyExists => {
+        match create_note_at(root, &candidate, content) {
+            Err(NotesmithError::AlreadyExists { .. }) => {
                 number += 1;
                 candidate = numbered(path, number);
             }
-            Err(error) => return Err(write_error(error, &candidate)),
+            result => return result,
         }
     }
 }
 
-fn numbered(path: &VaultPath, number: u64) -> VaultPath {
+/// `path` with a number behind the name, for a name that is taken.
+pub fn numbered(path: &VaultPath, number: u64) -> VaultPath {
     let stem = path.as_str().strip_suffix(".md").unwrap_or(path.as_str());
     VaultPath::new(format!("{stem} ({number}).md"))
 }
@@ -72,7 +87,7 @@ fn create_file(destination: &Path, content: &[u8]) -> io::Result<()> {
 }
 
 /// Write a file that must not exist yet, and leave no part of it behind on failure.
-fn write_new(path: &Path, content: &[u8]) -> io::Result<()> {
+pub(crate) fn write_new(path: &Path, content: &[u8]) -> io::Result<()> {
     let mut file = OpenOptions::new().write(true).create_new(true).open(path)?;
     file.write_all(content).inspect_err(|_| {
         let _ = fs::remove_file(path);
@@ -80,7 +95,7 @@ fn write_new(path: &Path, content: &[u8]) -> io::Result<()> {
 }
 
 /// A hidden name next to `destination` that no other call uses.
-fn temp_path(destination: &Path) -> PathBuf {
+pub(crate) fn temp_path(destination: &Path) -> PathBuf {
     static NEXT: AtomicU64 = AtomicU64::new(0);
     destination.with_file_name(format!(
         ".new-note.notesmith-{}-{}-{}.tmp",
@@ -128,6 +143,26 @@ mod tests {
             );
         }
         assert_eq!(files(&root.path().join("In")).len(), 3, "no leftovers");
+    }
+
+    #[test]
+    fn a_note_at_one_place_is_not_created_twice() {
+        let root = tempfile::tempdir().unwrap();
+        fs::create_dir(root.path().join("folder.md")).unwrap();
+        let create = |path: &str, text| create_note_at(root.path(), &VaultPath::new(path), text);
+        assert_eq!(create("In/A.md", "one").unwrap().path.as_str(), "In/A.md");
+        for path in ["In/A.md", "folder.md"] {
+            let error = create(path, "two").unwrap_err();
+            assert!(
+                matches!(&error, NotesmithError::AlreadyExists { path: taken } if taken.as_str() == path),
+                "{error}"
+            );
+        }
+        assert_eq!(
+            fs::read_to_string(root.path().join("In/A.md")).unwrap(),
+            "one"
+        );
+        assert_eq!(files(root.path()), ["In", "folder.md"], "no leftovers");
     }
 
     #[test]

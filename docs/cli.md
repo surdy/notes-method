@@ -686,6 +686,8 @@ Create a note in the vault root by default.
 notesmith note create "Follow Up" [--folder Customers/Acme] [--content "Body text"]
 ```
 
+Fails if there is a note with that name; the note stays as it is.
+
 ### `note get`
 
 Fetch a note by vault-relative path.
@@ -728,6 +730,8 @@ Move a note to a new vault-relative path.
 ```bash
 notesmith note move General/Follow\ Up.md Customers/Acme/Follow\ Up.md
 ```
+
+Fails if there is something at the new path already; both notes stay as they are.
 
 All create/put/append writes run through the save pipeline, which trims trailing whitespace, normalizes the trailing newline, and auto-maintains `created`/`updated` frontmatter fields when frontmatter is present.
 
@@ -949,7 +953,9 @@ Text output prints just the rendered content. JSON output returns `{ path, conte
 
 ### `template instantiate <name> [--prompt KEY=VALUE ...]`
 
-Render and create the note at the computed output path.
+Render and create the note at the computed output path, and print the path.
+
+An existing note is never replaced. If the name is taken, the new note gets a number, such as `Acme (1).md`. `url-open` with a `new` link does the same.
 
 ```bash
 notesmith template instantiate external-meeting --prompt customer=Acme --prompt title="Q2 Check-in"
