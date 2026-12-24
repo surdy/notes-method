@@ -1,5 +1,5 @@
 use notesmith_index::VaultCache;
-use rusqlite::types::ValueRef;
+use rusqlite::{Connection, types::ValueRef};
 use serde::{Deserialize, Serialize};
 use serde_json::Value as JsonValue;
 
@@ -20,6 +20,30 @@ pub enum QueryError {
     NotReadOnly,
 }
 
+/// Has SQLite refuse every change of the database until this is dropped.
+///
+/// `Statement::readonly` does not cover all: a statement can change the database through a
+/// function that it calls.
+struct ReadOnly<'conn> {
+    conn: &'conn Connection,
+}
+
+impl<'conn> ReadOnly<'conn> {
+    fn start(conn: &'conn Connection) -> rusqlite::Result<Self> {
+        let read_only = Self { conn };
+        conn.execute_batch("PRAGMA query_only=ON;")?;
+        Ok(read_only)
+    }
+}
+
+impl Drop for ReadOnly<'_> {
+    fn drop(&mut self) {
+        if let Err(error) = self.conn.execute_batch("PRAGMA query_only=OFF;") {
+            tracing::error!("the vault's cache stays read-only: {error}");
+        }
+    }
+}
+
 pub fn execute_sql(cache: &VaultCache, sql: &str) -> Result<QueryResult, QueryError> {
     execute_sql_with_options(cache, sql, None)
 }
@@ -35,6 +59,8 @@ pub fn execute_sql_with_options(
     }
 
     let conn = cache.connection();
+    let _read_only =
+        ReadOnly::start(&conn).map_err(|err| QueryError::ExecutionError(err.to_string()))?;
     let mut stmt = conn
         .prepare(sql)
         .map_err(|err| QueryError::ExecutionError(err.to_string()))?;
@@ -212,6 +238,34 @@ mod tests {
 
         let result = execute_sql(&cache, "SELECT value FROM sample").unwrap();
         assert_eq!(result.rows, vec![vec![json!(1)]]);
+    }
+
+    #[test]
+    fn a_query_changes_nothing_and_the_vault_can_be_changed_after_it() {
+        let cache = VaultCache::open_in_memory().unwrap();
+        let tables = || -> i64 {
+            cache
+                .connection()
+                .query_row("SELECT COUNT(*) FROM sqlite_schema", [], |row| row.get(0))
+                .unwrap()
+        };
+        cache
+            .connection()
+            .execute_batch("CREATE INDEX idx ON notes(title)")
+            .unwrap();
+        let before = tables();
+
+        assert!(execute_sql(&cache, "SELECT * FROM pragma_optimize(65538)").is_err());
+        assert_eq!(tables(), before);
+
+        // After an answer, an error of the query, and one of its text.
+        for sql in ["SELECT 1", "SELECT abs(-9223372036854775808)", "SELECT ("] {
+            let _ = execute_sql(&cache, sql);
+            cache
+                .connection()
+                .execute_batch("CREATE TABLE sample (value INTEGER); DROP TABLE sample;")
+                .unwrap_or_else(|error| panic!("after {sql}: {error}"));
+        }
     }
 
     #[test]
