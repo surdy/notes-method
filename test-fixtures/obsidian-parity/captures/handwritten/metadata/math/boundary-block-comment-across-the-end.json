@@ -1,0 +1,30 @@
+{
+ "cache": {
+  "sections": [
+   {
+    "type": "math",
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 3, "col": 2, "offset": 10}
+    }
+   },
+   {
+    "type": "paragraph",
+    "position": {
+     "start": {"line": 5, "col": 0, "offset": 12},
+     "end": {"line": 5, "col": 1, "offset": 13}
+    }
+   },
+   {
+    "type": "comment",
+    "position": {
+     "start": {"line": 7, "col": 0, "offset": 15},
+     "end": {"line": 10, "col": 0, "offset": 21}
+    }
+   }
+  ],
+  "v": 2
+ },
+ "resolvedLinks": {},
+ "unresolvedLinks": {}
+}

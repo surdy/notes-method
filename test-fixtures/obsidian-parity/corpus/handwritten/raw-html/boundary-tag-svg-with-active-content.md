@@ -1,0 +1,1 @@
+<svg width="10" height="10" onload="this.id='x'"><script>document.body.title = "x"</script><a xlink:href="javascript:void(0)" href="https://example.com/a"><text y="9">a</text></a><foreignObject width="9" height="9"><b>c</b></foreignObject><use href="#d"/><animate attributeName="width" to="5"/></svg>
