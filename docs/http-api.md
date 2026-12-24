@@ -20,6 +20,14 @@ Without `Sec-Fetch-Site`, `GET` requests below `/app/` are answered for every `O
 
 curl, the CLI and other programs send neither `Origin` nor `Sec-Fetch-Site`. Allowed origins other than the daemon's own get CORS headers. See [Who may use the daemon](vault-configuration.md#who-may-use-the-daemon) for the settings.
 
+## Note paths
+
+Note paths are relative to the vault, with `/` between folders. The daemon answers `400` to a path that contains `..`, starts with `/`, contains a backslash or a NUL character, or leads into `.notesmith`, `.obsidian` or `.git`, whether or not such a file exists. Notes to create, replace or move something to must also have a name that ends in `.md`. This holds for every route that takes a note path, and for paths that come from a template, a routing rule or a setting. Symbolic links inside the vault are followed.
+
+```json
+{ "error": "Invalid path \"../a.md\": it must stay inside the vault folder" }
+```
+
 ## Version Negotiation
 
 All daemon API and admin responses include compatibility headers:
@@ -238,6 +246,7 @@ Update the vault configuration. Requires an `If-Match` header with the current c
 - `daily.timezone` must be a valid IANA timezone
 - `git.auto_commit_every`, `git.auto_pull_every`, `git.auto_push_every` must be duration strings like `5m`, `1h`, `30s`
 - Missing capture/daily folders produce warnings (non-blocking)
+- Folders, hook scripts and job commands must be inside the vault, unless `vault.toml` already names the same path
 
 **Errors:**
 - `404` — vault not found

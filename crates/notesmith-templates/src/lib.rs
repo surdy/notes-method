@@ -83,6 +83,8 @@ pub enum TemplateError {
     InvalidFormat { path: PathBuf, reason: String },
     #[error("io error: {0}")]
     Io(#[from] std::io::Error),
+    #[error(transparent)]
+    InvalidPath(notesmith_core::NotesmithError),
 }
 
 // ── Template Engine ──────────────────────────────────────────────────────────
@@ -242,7 +244,12 @@ impl TemplateEngine {
         let content = notesmith_vault::apply_save_pipeline(&rendered.content);
         engine
             .write(&self.vault_root, &note_path, None, &content)
-            .map_err(|e| TemplateError::RenderError(e.to_string()))?;
+            .map_err(|error| match error {
+                notesmith_core::NotesmithError::InvalidPath { .. } => {
+                    TemplateError::InvalidPath(error)
+                }
+                other => TemplateError::RenderError(other.to_string()),
+            })?;
         Ok(rendered)
     }
 }
@@ -429,13 +436,37 @@ pub async fn run_pre_render_hook(
     .await
 }
 
+/// The script that a template names. A template can be a note, written by anyone who may
+/// write notes, so it can only name scripts of the vault, and no note.
+fn pre_render_script(vault_root: &Path, hook_script: &str) -> Option<PathBuf> {
+    match notesmith_core::resolve_in_vault(vault_root, hook_script) {
+        Ok(path) if is_note(&path) => {
+            tracing::warn!(script = %hook_script, "pre_render_hook must be a script, not a note");
+            None
+        }
+        Ok(path) => Some(path),
+        Err(error) => {
+            tracing::warn!(script = %hook_script, %error, "pre_render_hook refused");
+            None
+        }
+    }
+}
+
+/// Looks at the file itself, whatever spelling or link leads to it.
+fn is_note(path: &Path) -> bool {
+    let file = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+    notesmith_core::is_markdown_file_name(&file)
+}
+
 async fn run_pre_render_hook_with_timeout(
     vault_root: &Path,
     hook_script: &str,
     current_context: &JsonContext,
     timeout: Duration,
 ) -> JsonContext {
-    let script_path = vault_root.join(hook_script);
+    let Some(script_path) = pre_render_script(vault_root, hook_script) else {
+        return HashMap::new();
+    };
     if !script_path.exists() {
         tracing::warn!(script = %hook_script, "pre_render_hook script not found");
         return HashMap::new();

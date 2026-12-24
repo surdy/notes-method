@@ -60,9 +60,18 @@ pub(crate) fn render_prompt_error(
 pub(crate) fn note_error(error: NotesmithError) -> (StatusCode, Json<Value>) {
     let status = match error {
         NotesmithError::NoteNotFound { .. } => StatusCode::NOT_FOUND,
+        NotesmithError::InvalidPath { .. } => StatusCode::BAD_REQUEST,
         _ => StatusCode::INTERNAL_SERVER_ERROR,
     };
     (status, Json(json!({ "error": error.to_string() })))
+}
+
+/// Like [`note_error`], for functions that also fail in other ways.
+pub(crate) fn note_or_internal_error(error: anyhow::Error) -> (StatusCode, Json<Value>) {
+    match error.downcast::<NotesmithError>() {
+        Ok(error) => note_error(error),
+        Err(error) => internal_error(error),
+    }
 }
 
 pub(crate) fn build_note_document(

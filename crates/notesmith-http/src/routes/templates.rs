@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 use crate::events::{self, EventType, VaultEvent};
 use crate::server::SharedAppState;
 
-use super::helpers::internal_error;
+use super::helpers::{internal_error, note_error};
 
 pub async fn list_templates(
     State(state): State<SharedAppState>,
@@ -80,6 +80,7 @@ pub async fn render_template(
             StatusCode::UNPROCESSABLE_ENTITY,
             Json(json!({ "error": "missing required prompts", "missing": prompts })),
         )),
+        Err(notesmith_templates::TemplateError::InvalidPath(error)) => Err(note_error(error)),
         Err(e) => Err(internal_error(e)),
     }
 }
@@ -122,6 +123,7 @@ pub async fn instantiate_template(
             StatusCode::UNPROCESSABLE_ENTITY,
             Json(json!({ "error": "missing required prompts", "missing": prompts })),
         )),
+        Err(notesmith_templates::TemplateError::InvalidPath(error)) => Err(note_error(error)),
         Err(e) => Err(internal_error(e)),
     }
 }

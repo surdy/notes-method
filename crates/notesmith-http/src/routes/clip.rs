@@ -451,7 +451,13 @@ fn write_images(
     if images.is_empty() {
         return 0;
     }
-    let dir = root.join(folder);
+    let dir = match VaultPath::new(folder).resolve(root) {
+        Ok(dir) => dir,
+        Err(reason) => {
+            tracing::warn!(folder = %folder, %reason, "clip image folder refused");
+            return 0;
+        }
+    };
     if let Err(reason) = std::fs::create_dir_all(&dir) {
         tracing::warn!(folder = %folder, reason = %reason, "clip image folder create failed");
         return 0;

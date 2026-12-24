@@ -859,14 +859,18 @@ pub async fn rename_note(
         format!("{parent}/{target_filename}")
     };
 
-    let from_abs = vault.root.join(&from);
+    let from_abs = VaultPath::new(&from)
+        .resolve(&vault.root)
+        .map_err(note_error)?;
     if !from_abs.is_file() {
         return Err((
             StatusCode::NOT_FOUND,
             Json(json!({ "error": "note not found", "path": from })),
         ));
     }
-    let to_abs = vault.root.join(&to);
+    let to_abs = VaultPath::new(&to)
+        .resolve(&vault.root)
+        .map_err(note_error)?;
 
     if from == to {
         return Ok(Json(RenameNoteResponse {
@@ -880,7 +884,7 @@ pub async fn rename_note(
         return Err(conflict("a note with that name already exists", to));
     }
 
-    rename_path_with_case_support(&from_abs, &to_abs).map_err(internal_error)?;
+    rename_path_with_case_support(&from_abs, &to_abs).map_err(rename_error)?;
 
     // Rewrite wikilinks vault-wide. Best-effort: if rewrite fails we log and
     // continue — the rename has already succeeded and is not rolled back.
@@ -925,7 +929,9 @@ pub async fn rename_folder(
 
     let from = validate_folder_path(&folder_path)?;
     let new_name = validate_folder_name(&request.name)?;
-    let from_abs = vault.root.join(&from);
+    let from_abs = VaultPath::new(&from)
+        .resolve(&vault.root)
+        .map_err(note_error)?;
     if !from_abs.is_dir() {
         return Err((
             StatusCode::NOT_FOUND,
@@ -947,7 +953,9 @@ pub async fn rename_folder(
     } else {
         format!("{parent}/{new_name}")
     };
-    let to_abs = vault.root.join(&to);
+    let to_abs = VaultPath::new(&to)
+        .resolve(&vault.root)
+        .map_err(note_error)?;
 
     preflight_folder_destination(&from_abs, &to_abs, &to)?;
 
@@ -964,7 +972,7 @@ pub async fn rename_folder(
         )?;
     }
 
-    rename_path_with_case_support(&from_abs, &to_abs).map_err(internal_error)?;
+    rename_path_with_case_support(&from_abs, &to_abs).map_err(rename_error)?;
 
     let mut folder_note_from = None;
     let mut folder_note_to = None;
@@ -1009,6 +1017,13 @@ pub async fn rename_folder(
     }))
 }
 
+fn rename_error(error: std::io::Error) -> (StatusCode, Json<Value>) {
+    match error.kind() {
+        std::io::ErrorKind::InvalidFilename => bad_request("the new name is too long"),
+        _ => internal_error(error),
+    }
+}
+
 fn bad_request(message: impl Into<String>) -> (StatusCode, Json<Value>) {
     (
         StatusCode::BAD_REQUEST,
@@ -1028,18 +1043,11 @@ fn validate_folder_path(path: &str) -> Result<String, (StatusCode, Json<Value>)>
     if trimmed.is_empty() {
         return Err(bad_request("folder path must not be empty"));
     }
-    if trimmed.contains('\\') {
-        return Err(bad_request("folder path must use '/' separators"));
-    }
-
     let candidate = StdPath::new(trimmed);
-    if candidate.is_absolute() {
-        return Err(bad_request("folder path must be vault-relative"));
-    }
-    if candidate.components().any(|component| {
-        !matches!(component, Component::Normal(_))
-            || component.as_os_str().to_string_lossy().is_empty()
-    }) {
+    if candidate
+        .components()
+        .any(|component| !matches!(component, Component::Normal(_)))
+    {
         return Err(bad_request("folder path contains unsafe segments"));
     }
 

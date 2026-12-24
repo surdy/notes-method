@@ -1,6 +1,7 @@
 use std::{collections::HashMap, fs, io::ErrorKind, path::Path};
 
 use notesmith_config::{VaultConfig, migration};
+use notesmith_core::resolve_in_vault;
 use serde::{Deserialize, Serialize};
 
 use crate::routes::{SidebarConfig, SidebarSection};
@@ -136,19 +137,11 @@ pub fn validate_vault_config(
     }
 
     // Warn if folders don't exist (non-blocking)
-    let capture_path = vault_root.join(&config.capture.folder);
-    if !config.capture.folder.is_empty() && !capture_path.exists() {
-        warnings.insert(
-            "capture.folder".into(),
-            format!("Folder '{}' does not exist", config.capture.folder),
-        );
-    }
-    let daily_path = vault_root.join(&config.daily.folder);
-    if !config.daily.folder.is_empty() && !daily_path.exists() {
-        warnings.insert(
-            "daily.folder".into(),
-            format!("Folder '{}' does not exist", config.daily.folder),
-        );
+    for (key, folder) in [
+        ("capture.folder", &config.capture.folder),
+        ("daily.folder", &config.daily.folder),
+    ] {
+        warnings.extend(folder_warning(vault_root, key, folder));
     }
 
     for (key, periodic) in [
@@ -164,16 +157,97 @@ pub fn validate_vault_config(
         let Some(periodic) = periodic else {
             continue;
         };
-        let periodic_path = vault_root.join(&periodic.folder);
-        if !periodic.folder.is_empty() && !periodic_path.exists() {
-            warnings.insert(
-                key.into(),
-                format!("Folder '{}' does not exist", periodic.folder),
-            );
-        }
+        warnings.extend(folder_warning(vault_root, key, &periodic.folder));
     }
 
     (errors, warnings)
+}
+
+/// Says that a configured folder is missing, but nothing about folders outside the vault.
+fn folder_warning(vault_root: &Path, key: &str, folder: &str) -> Option<(String, String)> {
+    if folder.is_empty() {
+        return None;
+    }
+    let message = match resolve_in_vault(vault_root, folder) {
+        Ok(path) if path.exists() => return None,
+        Ok(_) => format!("Folder '{folder}' does not exist"),
+        Err(error) => error.to_string(),
+    };
+    Some((key.to_string(), message))
+}
+
+/// The settings of `config` that name a file or folder which is not inside the vault, except
+/// those that `saved` has too.
+///
+/// Whoever edits `vault.toml` may name any script. A request may not: it could make a hook
+/// or job of any program on this computer.
+pub fn paths_outside_vault(
+    config: &VaultConfig,
+    saved: &VaultConfig,
+    vault_root: &Path,
+) -> HashMap<String, String> {
+    let known: Vec<String> = configured_paths(saved)
+        .into_iter()
+        .map(|(_, path)| path)
+        .collect();
+    configured_paths(config)
+        .into_iter()
+        .filter(|(_, path)| !path.is_empty() && !known.contains(path))
+        .filter_map(|(key, path)| {
+            let error = resolve_in_vault(vault_root, &path).err()?;
+            Some((key, error.to_string()))
+        })
+        .collect()
+}
+
+fn configured_paths(config: &VaultConfig) -> Vec<(String, String)> {
+    let mut paths: Vec<(String, String)> = [
+        ("capture.folder", &config.capture.folder),
+        ("daily.folder", &config.daily.folder),
+        ("clip.folder", &config.clip.folder),
+        ("clip.attachments_folder", &config.clip.attachments_folder),
+        ("ingest.raw_dir", &config.ingest.raw_dir),
+        ("ingest.notes_dir", &config.ingest.notes_dir),
+        ("transcribe.notes_dir", &config.transcribe.notes_dir),
+    ]
+    .into_iter()
+    .map(|(key, path)| (key.to_string(), path.clone()))
+    .collect();
+    let periodic = &config.periodic;
+    for (key, periodic) in [
+        ("periodic.daily.folder", &periodic.daily),
+        ("periodic.weekly.folder", &periodic.weekly),
+        ("periodic.monthly.folder", &periodic.monthly),
+        ("periodic.quarterly.folder", &periodic.quarterly),
+        ("periodic.yearly.folder", &periodic.yearly),
+    ] {
+        paths.extend(
+            periodic
+                .iter()
+                .map(|it| (key.to_string(), it.folder.clone())),
+        );
+    }
+    let hooks = &config.hooks;
+    for (key, script) in [
+        ("hooks.on_note_create", &hooks.on_note_create),
+        ("hooks.on_note_update", &hooks.on_note_update),
+        ("hooks.on_note_route", &hooks.on_note_route),
+        ("hooks.on_periodic_create", &hooks.on_periodic_create),
+        ("hooks.on_task_change", &hooks.on_task_change),
+        ("hooks.on_field_change", &hooks.on_field_change),
+        ("hooks.on_daily_create", &hooks.on_daily_create),
+    ] {
+        paths.extend(
+            script
+                .iter()
+                .map(|script| (key.to_string(), script.clone())),
+        );
+    }
+    for (index, job) in config.jobs.iter().enumerate() {
+        let command = job.command.iter();
+        paths.extend(command.map(|command| (format!("jobs[{index}].command"), command.clone())));
+    }
+    paths
 }
 
 /// Returns `(errors, warnings)` for a sidebar config.
@@ -231,14 +305,10 @@ pub fn validate_sidebar_config(
                         );
                     }
                     for (folder_index, folder) in folders.iter().enumerate() {
-                        if !vault_root.join(folder).exists() {
-                            warnings.insert(
-                                format!(
-                                    "views[{view_index}].sections[{section_index}].folders[{folder_index}]"
-                                ),
-                                format!("Folder '{folder}' does not exist"),
-                            );
-                        }
+                        let key = format!(
+                            "views[{view_index}].sections[{section_index}].folders[{folder_index}]"
+                        );
+                        warnings.extend(folder_warning(vault_root, &key, folder));
                     }
                 }
                 SidebarSection::CustomItems { label, .. } => {

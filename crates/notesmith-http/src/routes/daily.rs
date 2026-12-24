@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 use crate::events::{self, EventType, VaultEvent};
 use crate::server::SharedAppState;
 
-use super::helpers::{internal_error, note_error, render_prompt_error};
+use super::helpers::{internal_error, note_error, note_or_internal_error, render_prompt_error};
 
 #[derive(Debug, Deserialize)]
 pub struct AgentCreateRequest {
@@ -89,7 +89,7 @@ pub async fn create_daily_note(
         &vault.template_engine,
         &vault.engine,
     )
-    .map_err(internal_error)?;
+    .map_err(note_or_internal_error)?;
 
     if let Some(path) = result.created_path.as_deref() {
         refresh_daily_indexes(vault, &vault_name, path).map_err(internal_error)?;

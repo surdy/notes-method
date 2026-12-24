@@ -524,7 +524,7 @@ Template metadata fields:
 
 Suggestions come from the field's `values` or `suggest_from` query (see [Field Registry](#field-registry)). If neither yields anything — a fresh vault, or an unregistered field — the prompt degrades to a text input rather than blocking.
 - `context_queries` — map of template variable names to read-only SQL queries; each result becomes an array of row objects
-- `pre_render_hook` — optional script path, relative to the vault root; it receives the current context as JSON on stdin and returns extra context JSON on stdout
+- `pre_render_hook` — optional script path, relative to the vault root; it receives the current context as JSON on stdin and returns extra context JSON on stdout. It must be inside the vault and cannot be a note (`.md`)
 
 The hook is invoked as `sh <script>` with the vault root as its working
 directory, so the configured file must be shell — a script in another language
