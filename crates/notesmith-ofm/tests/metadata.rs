@@ -13,7 +13,7 @@ fn place(position: Position) -> Place {
 
 fn check(source: &str, expected: &[(&str, Place)]) {
     let note = parse(source).unwrap();
-    let metadata = extract(&note, &NoFiles).unwrap();
+    let metadata = extract(&note, "a.md", &NoFiles).unwrap();
     let sections: Vec<_> = metadata
         .sections
         .iter()
@@ -84,7 +84,7 @@ fn links() {
                   [[Ho\u{308}hle]] [[H\u{f6}hle]] [[ ]] [[#a#b]]";
     let note = parse(source).unwrap();
     let files = Files::new(["x/Target.md", "Harbour.md"]);
-    let metadata = extract(&note, &files.links_of("own.md")).unwrap();
+    let metadata = extract(&note, "own.md", &files).unwrap();
     let links: Vec<_> = metadata
         .links
         .iter()
@@ -118,17 +118,11 @@ fn links() {
             ("#a#b", "a > b"),
         ]
     );
-    let counts = |links: &std::collections::BTreeMap<String, u32>| -> Vec<_> {
-        links
-            .iter()
-            .map(|(path, count)| (path.clone(), *count))
-            .collect()
-    };
     let expected = [("own.md".to_string(), 2), ("x/Target.md".to_string(), 1)];
-    assert_eq!(counts(&metadata.resolved_links), expected);
+    assert_eq!(metadata.resolved_links, expected);
     let expected = [("C", 1), ("Harbour ", 1), ("H\u{f6}hle", 2)];
     let expected = expected.map(|(path, count)| (path.to_string(), count));
-    assert_eq!(counts(&metadata.unresolved_links), expected);
+    assert_eq!(metadata.unresolved_links, expected);
 }
 
 /// A caller may have to look into a database for each answer.
@@ -136,23 +130,24 @@ fn links() {
 fn asks_once_for_each_file() {
     struct Asked(RefCell<Vec<String>>);
     impl Resolver for Asked {
-        fn file(&self, link: &str) -> Option<String> {
+        fn file(&self, note: &str, link: &str) -> Option<String> {
+            assert_eq!(note, "a.md");
             self.0.borrow_mut().push(link.to_string());
             Some("one.md".to_string())
         }
     }
     let asked = Asked(RefCell::default());
     let note = parse("[[a]] [[b#c]] [[a#d]] [[b]] ![[e]]").unwrap();
-    let metadata = extract(&note, &asked).unwrap();
+    let metadata = extract(&note, "a.md", &asked).unwrap();
     assert_eq!(asked.0.into_inner(), ["a", "b"]);
-    assert_eq!(metadata.resolved_links["one.md"], 4);
+    assert_eq!(metadata.resolved_links, [("one.md".to_string(), 4)]);
 }
 
 #[test]
 fn frontmatter() {
     let of = |source: &'static str| {
         let note = parse(source).unwrap();
-        let frontmatter = extract(&note, &NoFiles).unwrap().frontmatter?;
+        let frontmatter = extract(&note, "a.md", &NoFiles).unwrap().frontmatter?;
         Some((frontmatter.yaml, place(frontmatter.position)))
     };
     // byte-order-mark/boundary-crlf, frontmatter/boundary-closing-fence-with-spaces, boundary-empty

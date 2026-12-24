@@ -7,8 +7,7 @@ use crate::metadata::Fields;
 use anyhow::{Context, anyhow};
 use notesmith_ofm::html::{self, Options};
 use notesmith_ofm::metadata::{self, Position};
-use notesmith_ofm::{Files, NoFiles, parse};
-use std::collections::BTreeMap;
+use notesmith_ofm::{Files, parse};
 
 pub struct Ofm;
 
@@ -36,12 +35,13 @@ impl Renderer for Open {
             strict_line_breaks,
             ..Options::default()
         };
-        Ok(html::write(&parse(text(document)?)?, &options, &NoFiles)?)
+        let note = parse(text(document)?)?;
+        Ok(html::write(&note, &document.path, &options, &self.files)?)
     }
 
     fn metadata(&self, document: &Document) -> anyhow::Result<Fields> {
         let note = parse(text(document)?)?;
-        let metadata = metadata::extract(&note, &self.files.links_of(&document.path))?;
+        let metadata = metadata::extract(&note, &document.path, &self.files)?;
         let sections = metadata.sections.iter().map(|section| {
             Json::object([
                 ("type", Json::text(section.kind.name())),
@@ -70,7 +70,7 @@ fn list(items: Vec<Json>) -> Option<Json> {
     (!items.is_empty()).then_some(Json::List(items))
 }
 
-fn counts(counts: &BTreeMap<String, u32>) -> Option<Json> {
+fn counts(counts: &[(String, u32)]) -> Option<Json> {
     let counts = counts
         .iter()
         .map(|(path, count)| (path.as_str().into(), Json::integer((*count).into())));

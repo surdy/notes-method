@@ -12,7 +12,7 @@ fn page(source: &str, strict_line_breaks: bool) -> String {
         strict_line_breaks,
         ..Options::default()
     };
-    write(&parse(source).unwrap(), &options, &NoFiles).unwrap()
+    write(&parse(source).unwrap(), "a.md", &options, &NoFiles).unwrap()
 }
 
 /// Both settings, with `§` for the copy button.
@@ -147,7 +147,7 @@ fn the_caller_can_allow_less() {
             most_html,
             ..Options::default()
         };
-        write(&note, &options, &NoFiles).map(|page| page.len())
+        write(&note, "a.md", &options, &NoFiles).map(|page| page.len())
     };
     let length = "<p dir=\"auto\">abc</p>".len();
     assert_eq!(length_of(usize::MAX), Ok(length));

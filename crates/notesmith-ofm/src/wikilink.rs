@@ -2,9 +2,10 @@
 
 use crate::chars::is_white_space;
 use crate::source::Steps;
-use crate::{Document, Kind, NodeId};
+use crate::{Document, Kind, NodeId, Refusal};
 use std::borrow::Cow;
 use std::ops::Range;
+use unicode_normalization::char::canonical_combining_class;
 use unicode_normalization::{UnicodeNormalization, is_nfc};
 
 /// Where the parts are in the text of a link. All of them can be empty.
@@ -71,7 +72,7 @@ pub(crate) struct Wikilink<'s> {
 }
 
 impl<'s> Wikilink<'s> {
-    pub(crate) fn of(note: &Document<'s>, id: NodeId) -> Self {
+    pub(crate) fn of(note: &Document<'s>, id: NodeId) -> Result<Self, Refusal> {
         let source = note.source(id);
         let start = note.span(id).start;
         let find = |kind| note.children(id).find(|child| note.kind(*child) == kind);
@@ -81,41 +82,76 @@ impl<'s> Wikilink<'s> {
             .get(target.start.saturating_sub(start)..end.saturating_sub(start))
             .unwrap_or_default();
         let (shown, hidden) = match find(Kind::Alias) {
-            Some(alias) => (Cow::Borrowed(note.source(alias)), Some(shown(link))),
+            Some(alias) => (Cow::Borrowed(note.source(alias)), Some(shown(link)?)),
             None => {
                 // Here a backslash at the end stays.
                 let inside = trimmed(source, 2..source.len().saturating_sub(2));
-                (shown(source.get(inside).unwrap_or_default()), None)
+                (shown(source.get(inside).unwrap_or_default())?, None)
             }
         };
-        Self {
-            link: normal(link),
+        Ok(Self {
+            link: normal(link)?,
             shown,
             hidden,
-        }
+        })
     }
 }
 
 /// `note#one##two` as `note > one > two`.
-fn shown(link: &str) -> Cow<'_, str> {
+fn shown(link: &str) -> Result<Cow<'_, str>, Refusal> {
     if !link.contains('#') {
-        return link.into();
+        return Ok(link.into());
     }
-    let parts = link.split('#').filter(|part| !part.is_empty());
-    parts.collect::<Vec<_>>().join(" > ").into()
+    let mut shown = String::new();
+    for part in link.split('#').filter(|part| !part.is_empty()) {
+        if !shown.is_empty() {
+            push(&mut shown, " > ")?;
+        }
+        push(&mut shown, part)?;
+    }
+    Ok(shown.into())
 }
 
 /// How Obsidian writes links and paths: in Unicode's form C, and with a space for each U+00A0.
-pub(crate) fn normal(text: &str) -> Cow<'_, str> {
-    let text = if is_nfc(text) {
-        Cow::Borrowed(text)
-    } else {
-        text.nfc().collect::<String>().into()
-    };
-    if text.contains('\u{a0}') {
-        return text.replace('\u{a0}', " ").into();
+fn normal(text: &str) -> Result<Cow<'_, str>, Refusal> {
+    if (is_nfc(text) && !text.contains('\u{a0}')) || has_many_marks(text) {
+        return Ok(text.into());
     }
-    text
+    let mut normal = String::new();
+    for character in normal_characters(text) {
+        push(&mut normal, character.encode_utf8(&mut [0; 4]))?;
+    }
+    Ok(normal.into())
+}
+
+pub(crate) fn normal_characters(text: &str) -> impl Iterator<Item = char> {
+    let space = |character| {
+        if character == '\u{a0}' {
+            ' '
+        } else {
+            character
+        }
+    };
+    text.nfc().map(space)
+}
+
+/// More accents on one letter than any text has. Normalizing sorts them, in a list that is made
+/// without asking for memory, so such a link stays as it is.
+fn has_many_marks(text: &str) -> bool {
+    let mut marks = 0;
+    text.chars().any(|character| {
+        let is_mark = canonical_combining_class(character) != 0;
+        marks = if is_mark { marks + 1 } else { 0 };
+        marks > 30
+    })
+}
+
+/// Adds to a text that can be as long as the note.
+pub(crate) fn push(text: &mut String, more: &str) -> Result<(), Refusal> {
+    text.try_reserve(more.len())
+        .map_err(|_| Refusal::OutOfMemory)?;
+    text.push_str(more);
+    Ok(())
 }
 
 /// The part of a link that names a file, which is empty for a link to the note itself.
@@ -167,5 +203,13 @@ mod tests {
         check("[[a\\|b]]", "a", None, Some("b"));
         check("[[a\\]]", "a", None, None);
         check("[[\\]]", "", None, None);
+    }
+
+    /// Ours, not Obsidian's.
+    #[test]
+    fn a_letter_with_very_many_marks_stays_as_it_is() {
+        let marks = |count| format!("a\u{a0}{}", "\u{301}\u{323}".repeat(count));
+        assert_eq!(normal(&marks(15)).unwrap().chars().nth(1), Some(' '));
+        assert_eq!(normal(&marks(16)).unwrap(), marks(16));
     }
 }

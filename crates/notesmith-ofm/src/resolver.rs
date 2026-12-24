@@ -1,28 +1,31 @@
 //! Which file a link leads to.
 
-use crate::wikilink::normal;
+use crate::wikilink::normal_characters;
 use std::collections::HashMap;
 
 /// Knows the files of the vault, which this library does not: it reads none itself.
 ///
-/// The caller supplies it, for the note that the links are in. [`Files`] has Obsidian's rules.
+/// The caller supplies it. [`Files`] has Obsidian's rules.
 pub trait Resolver {
-    /// The path in the vault of the file that a link leads to, if there is one. `link` is what the
+    /// The path in the vault of the file that a link leads to, if there is one.
+    ///
+    /// `note` is the path of the note that has the link in its text, because links can start from its
+    /// folder. In an embed that is the embedded note, not the one that is shown. `link` is what the
     /// note says, without a heading, a block or an alias. It is empty for the note itself.
-    fn file(&self, link: &str) -> Option<String>;
+    fn file(&self, note: &str, link: &str) -> Option<String>;
 }
 
-/// A vault without any files.
+/// Finds nothing.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct NoFiles;
 
 impl Resolver for NoFiles {
-    fn file(&self, _link: &str) -> Option<String> {
+    fn file(&self, _note: &str, _link: &str) -> Option<String> {
         None
     }
 }
 
-/// The files of a vault, by their names. Made once, and then asked for each note.
+/// The files of a vault, by their names. Made once, and then asked for each link.
 ///
 /// The rules fit all links of the captures. In this order:
 ///
@@ -52,7 +55,7 @@ impl Files {
             if path.split('/').any(|part| part.starts_with('.')) {
                 continue;
             }
-            let path = normal(path).into_owned();
+            let path = normal(path);
             let key = path.to_lowercase();
             let files = by_name.entry(name(&key).to_string()).or_default();
             files.push(File { path, key });
@@ -63,16 +66,43 @@ impl Files {
         Self { by_name }
     }
 
-    /// For the links of the note with this path.
-    pub fn links_of<'f>(&'f self, note: &str) -> impl Resolver + use<'f> {
-        let note = normal(note).into_owned();
-        let folder = note.strip_suffix(name(&note)).unwrap_or_default();
-        FromNote {
-            files: self,
-            folder: folder.to_lowercase(),
-            note,
-        }
+    fn find(&self, link: &str, folder: &str, is_whole: bool) -> Option<String> {
+        let files = self.by_name.get(name(link))?;
+        let whole = files.iter().find(|file| file.key == link);
+        let found = whole.or_else(|| {
+            let ending = || files.iter().filter(|file| file.key.ends_with(link));
+            let near = ending().find(|file| file.key.starts_with(folder));
+            near.or_else(|| ending().next()).filter(|_| !is_whole)
+        });
+        found.map(|file| file.path.clone())
     }
+}
+
+/// In bytes. Longer than any path that a file can have, so that no copies are made of longer links.
+const LONGEST: usize = 1 << 16;
+
+impl Resolver for Files {
+    fn file(&self, note: &str, link: &str) -> Option<String> {
+        if link.is_empty() {
+            return Some(normal(note));
+        }
+        if link.len() > LONGEST {
+            return None;
+        }
+        let link = normal(link).to_lowercase();
+        // With a `/` at the end, unless it is the top of the vault.
+        let folder = normal(folder(note)).to_lowercase();
+        let (link, is_whole) = match link.strip_prefix('/') {
+            Some(link) => (link.to_string(), true),
+            None => (without_dots(&link, &folder), false),
+        };
+        self.find(&link, &folder, is_whole)
+            .or_else(|| self.find(&(link + ".md"), &folder, is_whole))
+    }
+}
+
+fn normal(path: &str) -> String {
+    normal_characters(path).collect()
 }
 
 /// The last part of a path.
@@ -80,57 +110,26 @@ fn name(path: &str) -> &str {
     path.rsplit_once('/').map_or(path, |(_, name)| name)
 }
 
-struct FromNote<'f> {
-    files: &'f Files,
-    note: String,
-    /// In lower case, and with a `/` at the end, unless it is the top of the vault.
-    folder: String,
+/// All but the last part of a path.
+fn folder(path: &str) -> &str {
+    path.strip_suffix(name(path)).unwrap_or_default()
 }
 
-impl Resolver for FromNote<'_> {
-    fn file(&self, link: &str) -> Option<String> {
-        if link.is_empty() {
-            return Some(self.note.clone());
+/// Without `./` and `../` at the start. More of them than there are folders do no harm.
+fn without_dots(link: &str, from: &str) -> String {
+    let mut above = from;
+    let mut rest = link;
+    loop {
+        if let Some(after) = rest.strip_prefix("./") {
+            rest = after;
+        } else if let Some(after) = rest.strip_prefix("../") {
+            rest = after;
+            above = folder(above.trim_end_matches('/'));
+        } else if rest.len() == link.len() {
+            return link.to_string();
+        } else {
+            return format!("{above}{rest}");
         }
-        let link = normal(link).to_lowercase();
-        let (link, is_whole) = match link.strip_prefix('/') {
-            Some(link) => (link.to_string(), true),
-            None => (self.without_dots(&link), false),
-        };
-        self.find(&link, is_whole)
-            .or_else(|| self.find(&(link + ".md"), is_whole))
-    }
-}
-
-impl FromNote<'_> {
-    /// Without `./` and `../` at the start. More of them than there are folders do no harm.
-    fn without_dots(&self, link: &str) -> String {
-        let mut folder = self.folder.as_str();
-        let mut rest = link;
-        loop {
-            if let Some(after) = rest.strip_prefix("./") {
-                rest = after;
-            } else if let Some(after) = rest.strip_prefix("../") {
-                rest = after;
-                let above = folder.trim_end_matches('/');
-                folder = above.strip_suffix(name(above)).unwrap_or_default();
-            } else if rest.len() == link.len() {
-                return link.to_string();
-            } else {
-                return format!("{folder}{rest}");
-            }
-        }
-    }
-
-    fn find(&self, link: &str, is_whole: bool) -> Option<String> {
-        let files = self.files.by_name.get(name(link))?;
-        let whole = files.iter().find(|file| file.key == link);
-        let found = whole.or_else(|| {
-            let ending = || files.iter().filter(|file| file.key.ends_with(link));
-            let near = ending().find(|file| file.key.starts_with(&self.folder));
-            near.or_else(|| ending().next()).filter(|_| !is_whole)
-        });
-        found.map(|file| file.path.clone())
     }
 }
 
@@ -160,7 +159,7 @@ mod tests {
 
     fn check(note: &str, link: &str, expected: Option<&str>) {
         let files = Files::new(FILES);
-        let found = files.links_of(note).file(link);
+        let found = files.file(note, link);
         assert_eq!(found.as_deref(), expected, "{link} in {note}");
     }
 
@@ -202,6 +201,14 @@ mod tests {
         ] {
             check("a/b.md", link, expected);
         }
+    }
+
+    #[test]
+    fn a_link_that_no_file_can_have_is_not_looked_for() {
+        let files = Files::new(["a.md"]);
+        let dots = |count: usize| files.file("b.md", &("./".repeat(count) + "a"));
+        assert_eq!(dots(LONGEST / 2 - 1).as_deref(), Some("a.md"));
+        assert_eq!(dots(LONGEST / 2), None);
     }
 
     #[test]

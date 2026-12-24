@@ -153,11 +153,15 @@ fn without_memory() {
     let mut patterns = common::all(1 << 14);
     patterns.push(("a long language", format!("```{}", "aB".repeat(1 << 16))));
     patterns.push(("a long name", format!("```{}", "é\\*".repeat(1 << 16))));
+    let long = "e\u{301}#\u{a0}".repeat(1 << 14);
+    patterns.push(("a long wikilink", format!("[[{long}|a]] [[{long}]]")));
     for (name, text) in &patterns {
         try_all(name, || parse(text));
         let note = parse(text).unwrap();
-        try_all(name, || html::write(&note, &Options::default(), &NoFiles));
-        try_all(name, || metadata::extract(&note, &NoFiles));
+        try_all(name, || {
+            html::write(&note, "a.md", &Options::default(), &NoFiles)
+        });
+        try_all(name, || metadata::extract(&note, "a.md", &NoFiles));
     }
 }
 
@@ -167,10 +171,10 @@ fn pages() {
         let note = parse(text).unwrap();
         let before = USED.load(Relaxed);
         PEAK_USED.store(before, Relaxed);
-        let page = html::write(&note, &Options::default(), &NoFiles).map(|page| page.len());
+        let page = html::write(&note, "a.md", &Options::default(), &NoFiles).map(|page| page.len());
         let peak = PEAK_USED.load(Relaxed) - before;
         PEAK_USED.store(before, Relaxed);
-        metadata::extract(&note, &NoFiles).unwrap();
+        metadata::extract(&note, "a.md", &NoFiles).unwrap();
         let metadata = PEAK_USED.load(Relaxed) - before;
         assert_eq!(USED.load(Relaxed), before);
         (page, peak, metadata as f64 / text.len() as f64)

@@ -125,8 +125,8 @@ fn time_grows_with_the_note() {
         let run = |_| {
             let start = Instant::now();
             let note = parse(text).unwrap();
-            write(&note, &Options::default(), &NoFiles).unwrap();
-            extract(&note, &NoFiles).unwrap();
+            write(&note, "a.md", &Options::default(), &NoFiles).unwrap();
+            extract(&note, "a.md", &NoFiles).unwrap();
             start.elapsed().as_secs_f64()
         };
         (0..5).map(run).fold(f64::MAX, f64::min)

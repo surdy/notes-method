@@ -20,9 +20,9 @@ modules, and they do not read the text again to find syntax: what is not in the 
 
 ```rust
 pub fn parse(source: &str) -> Result<Document, Refusal>;                     // only for a lack of memory
-pub mod html     { pub fn write(note: &Document, options: &Options, resolver: &dyn Resolver) -> Result<String, Refusal>; }
-pub mod metadata { pub fn extract(note: &Document, resolver: &dyn Resolver) -> Result<Metadata, Refusal>; }
-pub trait Resolver { /* the file that a link leads to; with embeds, what a note contains */ }
+pub mod html     { pub fn write(note: &Document, path: &str, options: &Options, resolver: &dyn Resolver) -> Result<String, Refusal>; }
+pub mod metadata { pub fn extract(note: &Document, path: &str, resolver: &dyn Resolver) -> Result<Metadata, Refusal>; }
+pub trait Resolver { fn file(&self, note: &str, link: &str) -> Option<String>; } // with embeds, also what a note contains
 pub struct Files;    // a resolver with Obsidian's rules, from the paths of a vault
 pub const THIRD_PARTY: &str = include_str!("../THIRD-PARTY.md");
 ```
@@ -110,8 +110,12 @@ and those for finding files each of the 1,730 notes that have no other kind of l
   does this for other links (`raw-html/boundary-javascript-link`), and `data-href` still has them.
 - **Which file** is asked for by what is before the first `#`. Nothing there is the note itself. A
   heading or a block that is missing makes no difference, and neither do aliases of notes. The rules
-  are at `Files`: relative and whole paths, else any path that ends with the link (`ld/Tower` finds
-  `old/Tower.md`), nearest first, then shortest. Upper and lower case are the same.
+  are at `Files`. The resolver is given the path of the note that has the link in its text, which in
+  an embed is the embedded note. Relative and whole paths, else any path that ends with the link
+  (`ld/Tower` finds `old/Tower.md`), nearest first, then shortest. Upper and lower case are the
+  same.
+- **Ours, not Obsidian's**, so that no note uses up the memory unasked: a link with more than 30
+  accents on one letter is not normalized, and one of more than 64 KiB leads to no file.
 - **Until the syntax around them is read**, brackets stay text where a link would be wrong: in an
   embed, where `|` divides cells of a table, where `%%` ends a comment inside of them, and in the
   address of a link. `Around` in `inline.rs` has the last three, and goes with #317 and #321. Links

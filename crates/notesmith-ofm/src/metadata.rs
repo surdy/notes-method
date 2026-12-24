@@ -8,7 +8,6 @@ use crate::source::offset;
 use crate::wikilink::{self, Wikilink};
 use crate::{Document, Kind, NodeId, Refusal, Resolver};
 use std::borrow::Cow;
-use std::collections::BTreeMap;
 
 /// Made by [`extract`].
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -19,10 +18,11 @@ pub struct Metadata<'s> {
     pub frontmatter: Option<Frontmatter<'s>>,
     /// In the order of the note. Not those in the frontmatter, nor embeds.
     pub links: Vec<Link<'s>>,
-    /// How many links lead to each file, by the path that the resolver gave.
-    pub resolved_links: BTreeMap<String, u32>,
-    /// How many links lead to no file, by what they say without a heading or a block.
-    pub unresolved_links: BTreeMap<String, u32>,
+    /// How many links lead to each file, by the path that the resolver gave, and in the order of the
+    /// paths.
+    pub resolved_links: Vec<(String, u32)>,
+    /// How many links lead to no file, by what they say without a heading or a block. In order too.
+    pub unresolved_links: Vec<(String, u32)>,
 }
 
 /// A link to a file of the vault, whether or not it is there.
@@ -103,8 +103,12 @@ pub struct Point {
 }
 
 /// Goes over the note once, and asks once for each file that links name. Fails only if there is no
-/// memory for the lists.
-pub fn extract<'s>(note: &Document<'s>, resolver: &dyn Resolver) -> Result<Metadata<'s>, Refusal> {
+/// memory for the lists. `path` is that of the note.
+pub fn extract<'s>(
+    note: &Document<'s>,
+    path: &str,
+    resolver: &dyn Resolver,
+) -> Result<Metadata<'s>, Refusal> {
     let mut metadata = Metadata::default();
     // Counted first, because there can be as many as every third byte.
     let is_link = |id: &NodeId| note.kind(*id) == Kind::Wikilink;
@@ -126,7 +130,7 @@ pub fn extract<'s>(note: &Document<'s>, resolver: &dyn Resolver) -> Result<Metad
         let start = points.point(note.span(id).start);
         for id in note.descendants(id).filter(is_link) {
             let position = points.position(note, id);
-            let Wikilink { link, shown, .. } = Wikilink::of(note, id);
+            let Wikilink { link, shown, .. } = Wikilink::of(note, id)?;
             metadata.links.push(Link {
                 link,
                 original: note.source(id),
@@ -147,20 +151,31 @@ pub fn extract<'s>(note: &Document<'s>, resolver: &dyn Resolver) -> Result<Metad
         };
         metadata.sections.push(Section { kind, position });
     }
-    let mut counts = BTreeMap::<&str, u32>::new();
-    for link in &metadata.links {
-        *counts.entry(wikilink::path(&link.link)).or_default() += 1;
+    let mut paths = Vec::new();
+    paths.try_reserve_exact(links).map_err(out_of_memory)?;
+    let named = metadata.links.iter();
+    paths.extend(named.map(|link| wikilink::path(&link.link)));
+    paths.sort_unstable();
+    for same in paths.chunk_by(|a, b| a == b) {
+        let link = same.first().copied().unwrap_or_default();
+        let (list, name) = match resolver.file(path, link) {
+            Some(file) => (&mut metadata.resolved_links, file),
+            None => {
+                let mut name = String::new();
+                wikilink::push(&mut name, link)?;
+                (&mut metadata.unresolved_links, name)
+            }
+        };
+        list.try_reserve(1).map_err(out_of_memory)?;
+        list.push((name, offset(same.len())));
     }
-    let mut resolved = BTreeMap::new();
-    let mut unresolved = BTreeMap::new();
-    for (path, count) in counts {
-        match resolver.file(path) {
-            Some(file) => *resolved.entry(file).or_default() += count,
-            None => *unresolved.entry(path.to_string()).or_default() += count,
-        }
-    }
-    metadata.resolved_links = resolved;
-    metadata.unresolved_links = unresolved;
+    // Links that say different things can lead to the same file.
+    metadata.resolved_links.sort_unstable();
+    metadata.resolved_links.dedup_by(|next, first| {
+        let is_same = next.0 == first.0;
+        first.1 += if is_same { next.1 } else { 0 };
+        is_same
+    });
     Ok(metadata)
 }
 

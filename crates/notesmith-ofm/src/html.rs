@@ -43,10 +43,11 @@ const COPY_BUTTON: &str = concat!(
 /// is no memory.
 ///
 /// The page has no HTML of the note: all of its text is escaped, and no address runs a script.
-/// `resolver` is for embeds, which the parser does not find yet. A link does not say on the page
-/// whether its file is there.
+/// `path`, that of the note, and `resolver` are for embeds, which the parser does not find yet. A link
+/// does not say on the page whether its file is there.
 pub fn write(
     note: &Document,
+    _path: &str,
     options: &Options,
     _resolver: &dyn Resolver,
 ) -> Result<String, Refusal> {
@@ -120,7 +121,10 @@ impl Writer<'_> {
         match kind {
             Kind::Document | Kind::Info | Kind::Target | Kind::Fragment | Kind::Alias => {}
             Kind::Wikilink => {
-                self.wikilink(&Wikilink::of(self.note, id));
+                match Wikilink::of(self.note, id) {
+                    Ok(link) => self.wikilink(&link),
+                    Err(refusal) => self.html.refusal = Some(refusal),
+                }
                 self.trim = Trim::No;
                 self.is_after_line = false;
             }
@@ -305,12 +309,11 @@ impl Writer<'_> {
 /// Whether a browser may take the address for a program. It ignores the case, and white space and
 /// control characters before the scheme and in it.
 fn is_program(address: &str) -> bool {
-    let mut start = address.chars().filter(|character| *character > ' ');
-    let start: String = start.by_ref().take("javascript:".len()).collect();
-    let start = start.to_ascii_lowercase();
-    ["javascript:", "vbscript:", "data:"]
-        .iter()
-        .any(|scheme| start.starts_with(scheme))
+    ["javascript:", "vbscript:", "data:"].iter().any(|scheme| {
+        let visible = address.chars().filter(|character| *character > ' ');
+        let start = visible.map(|character| character.to_ascii_lowercase());
+        start.take(scheme.len()).eq(scheme.chars())
+    })
 }
 
 /// The language of code: up to the first space or tab after the fence, which may be nothing. In parts,
