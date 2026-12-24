@@ -3,7 +3,7 @@
 
 mod common;
 
-use common::{Vault, note, vault, work};
+use common::{Vault, note, read_all, vault, work};
 use notesmith_ops::Ops;
 
 /// Queries of the kit and the documentation that join many notes with their fields.
@@ -88,7 +88,7 @@ fn reading_all_notes_or_tasks_grows_with_the_vault_and_not_with_its_square() {
     }));
     for sql in QUERIES {
         slow.extend(grows_too_fast(sql, &|vault| {
-            vault.ops.query_sql(sql).unwrap();
+            read_all(&vault.cache, sql);
         }));
     }
     assert!(slow.is_empty(), "{slow:#?}");
@@ -101,4 +101,33 @@ fn a_query_without_an_end_says_that_rows_are_missing() {
     let answer = vault.ops.query_sql(endless).unwrap();
     assert_eq!(answer["truncated"], true);
     assert_eq!(answer["row_count"], 10_000);
+}
+
+#[test]
+fn vault_stats_finds_the_notes_of_links_once_and_leaves_nothing_behind() {
+    let vault = meetings(200);
+    let find = "SELECT COUNT(*) FROM (
+        SELECT l.source_path, n.path FROM links l
+        JOIN notes n ON n.vault_name = l.vault_name AND n.title = l.target_path
+        UNION
+        SELECT l.source_path, n.path FROM links l
+        JOIN notes n ON n.vault_name = l.vault_name
+         AND n.path IN (l.target_path, l.target_path || '.md')
+        UNION
+        SELECT l.source_path, s.note_path FROM links l
+        JOIN note_suffixes s ON s.vault_name = l.vault_name
+         AND s.suffix = l.target_path || '.md')";
+    let once = work(&vault.cache, || {
+        read_all(&vault.cache, find);
+    });
+    let stats = work(&vault.cache, || {
+        vault.ops.vault_stats(None).unwrap();
+    });
+    assert!(stats < once * 3, "{once}, {stats}");
+
+    let left = vault
+        .ops
+        .query_sql("SELECT name FROM sqlite_temp_schema")
+        .unwrap();
+    assert_eq!(left["row_count"], 0, "{left}");
 }

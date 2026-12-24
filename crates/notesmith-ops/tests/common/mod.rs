@@ -43,6 +43,14 @@ pub fn vault(notes: &[Note]) -> Vault {
     }
 }
 
+/// Runs a query without `Ops::query_sql`, which ends the count of [`work`].
+pub fn read_all(cache: &VaultCache, sql: &str) {
+    let conn = cache.connection();
+    let mut statement = conn.prepare(sql).unwrap();
+    let mut rows = statement.query([]).unwrap();
+    while rows.next().unwrap().is_some() {}
+}
+
 /// The work of SQLite for `run`, in tens of its steps.
 pub fn work(cache: &VaultCache, run: impl FnOnce()) -> u64 {
     let count = Arc::new(AtomicU64::new(0));
@@ -56,5 +64,7 @@ pub fn work(cache: &VaultCache, run: impl FnOnce()) -> u64 {
     );
     run();
     cache.connection().progress_handler(0, None::<fn() -> bool>);
-    count.load(Ordering::Relaxed)
+    let work = count.load(Ordering::Relaxed);
+    assert!(work > 0, "nothing was counted");
+    work
 }
