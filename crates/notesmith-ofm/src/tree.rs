@@ -4,8 +4,13 @@ use std::fmt;
 use std::num::NonZeroU32;
 use std::ops::Range;
 
-/// How many blocks can be inside of each other, without the document and the innermost block.
-pub const DEEPEST_BLOCK: usize = 100;
+/// How many blocks can be inside of each other, without the document and the innermost block. A list counts
+/// as two, itself and its item. What would open one more is not tried, so its marker is text.
+///
+/// Together with [`DEEPEST_INLINE`] it keeps a page within what a browser nests: Chrome puts elements that
+/// are deeper than 512 beside each other, as captures of 1,000 quotes show. Obsidian itself
+/// has no such limit, but does not index a note with 10,000 quotes or 1,000 lists in one another.
+pub const DEEPEST_BLOCK: usize = 400;
 
 /// How many inlines can be inside of each other in a block, without the innermost one.
 pub const DEEPEST_INLINE: usize = 100;
@@ -25,6 +30,18 @@ pub enum Kind {
     /// A line with one to six `#` before it, or one with a line of `=` (level 1) or `-` (level 2) below
     /// it. Its children are its inlines.
     Heading(u8),
+    /// Lines with `>` before them, and lines of text that go on without it. Its children are blocks.
+    Quote,
+    /// Its children are its items.
+    List {
+        /// With numbers. That of the first item is the first in its text.
+        is_ordered: bool,
+        /// There is a blank line between two of its items or in one of them. So its paragraphs stand apart.
+        is_loose: bool,
+    },
+    /// One of a list, with its marker. Its children are blocks. If a blank line and another item come after
+    /// it, it ends after its last line ending.
+    Item,
     /// A line of `***`, `---` or `___`.
     ThematicBreak,
     /// Its children are its lines, without their indentation, and their endings.
@@ -66,6 +83,8 @@ pub enum Refusal {
     TooManyNodes,
     /// More than the budget of runs of a marker, in a single block.
     TooManyMarkers,
+    /// More than the budget of time, which only many lines in very deep blocks take.
+    TooMuchWork,
     /// The page would be longer than [`crate::html::write`] makes one.
     TooMuchHtml,
     /// The system did not give the memory for one of the long lists.
@@ -79,6 +98,7 @@ impl fmt::Display for Refusal {
             Self::TooManyLines => "the note has too many lines to be parsed",
             Self::TooManyNodes => "the note has too many parts to be parsed",
             Self::TooManyMarkers => "a block of the note has too many markers to be parsed",
+            Self::TooMuchWork => "the note has too many lines in very deep blocks to be parsed",
             Self::TooMuchHtml => "the page of the note would be too long",
             Self::OutOfMemory => "there is not enough memory to parse the note",
         })
@@ -318,6 +338,12 @@ impl Builder {
             // One more for the document.
             self.open.len() - inlines <= DEEPEST_BLOCK + 1
         }
+    }
+
+    /// Whether so many containers can be opened in one another, and a block in the last one.
+    pub(crate) fn has_room_for(&self, containers: usize) -> bool {
+        // One more for the document.
+        self.open.len() + containers <= DEEPEST_BLOCK + 1
     }
 
     /// Adds a node without children.

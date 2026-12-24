@@ -4,7 +4,7 @@ mod common;
 
 use notesmith_ofm::html::{Options, write};
 use notesmith_ofm::metadata::extract;
-use notesmith_ofm::{Document, Kind, NoFiles, NodeId, parse, parse_counting};
+use notesmith_ofm::{Document, Kind, NoFiles, NodeId, Refusal, parse, parse_counting};
 use std::time::Instant;
 
 /// Spans are on characters, inside of their parent and in order, and blocks have all of the text but
@@ -59,13 +59,22 @@ fn check_text(note: &Document, id: NodeId) {
             assert!(after.is_some_and(is_line_ending));
         }
         Kind::Escape => assert!(text.len() == 2 && text.starts_with('\\')),
-        // Nothing is left out.
+        // Nothing is left out, but in a container what belongs to it at the starts of lines.
         Kind::Paragraph | Kind::Info => {
-            let whole: String = note.children(id).map(|child| note.source(child)).collect();
-            assert_eq!(whole, text);
+            let mut at = note.span(id).start;
+            let mut left_out = String::new();
+            for child in note.children(id) {
+                let span = note.span(child);
+                let gap = &text[at - note.span(id).start..span.start - note.span(id).start];
+                assert!(gap.is_empty() || is_after_line_ending(note, at), "{text:?}");
+                left_out.push_str(gap);
+                at = span.end;
+            }
+            assert_eq!(at, note.span(id).end);
+            assert!(is_marker(note, id, &left_out), "{left_out:?} in {text:?}");
         }
         // Only a space or a line ending is, on both sides.
-        Kind::CodeSpan => {
+        Kind::CodeSpan if !is_contained(note, id) => {
             let inside: String = note.children(id).map(|child| note.source(child)).collect();
             let start = text.trim_start_matches('`');
             let fence = &text[..text.len() - start.len()];
@@ -79,6 +88,21 @@ fn check_text(note: &Document, id: NodeId) {
         }
         _ => {}
     }
+}
+
+fn is_after_line_ending(note: &Document, at: usize) -> bool {
+    note.source(note.root())[..at].ends_with(['\n', '\r'])
+}
+
+fn is_contained(note: &Document, id: NodeId) -> bool {
+    let mut above = std::iter::successors(note.parent(id), |id| note.parent(*id));
+    above.any(|id| matches!(note.kind(id), Kind::Quote | Kind::Item))
+}
+
+/// Whether a container can take this off the starts of its lines.
+fn is_marker(note: &Document, id: NodeId, text: &str) -> bool {
+    text.is_empty()
+        || (is_contained(note, id) && text.chars().all(|it| matches!(it, '>' | ' ' | '\t')))
 }
 
 #[test]
@@ -107,18 +131,54 @@ fn random_notes() {
 
 #[test]
 fn hard_patterns() {
-    common::all(3_000).iter().for_each(|(_, text)| check(text));
+    let patterns = [common::all(3_000), common::deep(3_000)].concat();
+    patterns.iter().for_each(|(_, text)| check(text));
 }
 
-/// Counted, because times differ from run to run.
+/// Counted, because times differ from run to run. Each block counts as twenty, however short it is.
 #[test]
 fn steps_grow_with_the_note() {
     let per_byte = |text: &str| parse_counting(text).unwrap().1 as f64 / text.len() as f64;
     let (small, large) = (common::all(1 << 14), common::all(1 << 18));
     for ((name, small), (_, large)) in small.iter().zip(&large) {
         let (small, large) = (per_byte(small), per_byte(large));
-        assert!(large <= small * 1.05, "{name}: {small}, then {large}");
-        assert!(large <= 12.0, "{name}: {large} steps for each byte");
+        assert!(large <= small * 1.05 + 0.1, "{name}: {small}, then {large}");
+        assert!(large <= 31.0, "{name}: {large} steps for each byte");
+    }
+}
+
+/// Exact, so that the spaces of a hard break are counted.
+#[test]
+fn spaces_before_a_line_ending_are_counted() {
+    assert_eq!(parse_counting("a   \nb\n").unwrap().1, 47);
+}
+
+/// What each level looks at again has to be counted, or the budget does not hold.
+#[test]
+fn all_levels_count() {
+    for character in ["1", "`", "*", "\u{a0}"] {
+        // Each ends in a way that shows only there that the line starts nothing.
+        let line = character.repeat(1_000) + "b ` *\n";
+        let more = "b\n".to_string() + &line.repeat(3);
+        let steps = |text: &str| parse_counting(text).unwrap().1;
+        let once = steps(&more);
+        let all = steps(&("> - ".repeat(25) + "a\n" + &more));
+        assert!(all > once + 25_000, "{character:?}: {all}, once {once}");
+    }
+}
+
+/// It is refused before it takes long.
+#[test]
+fn deep_blocks_have_a_budget() {
+    for (name, text) in common::deep(1 << 13) {
+        assert!(parse(&text).is_ok(), "{name}");
+    }
+    for (name, text) in common::deep(1 << 20) {
+        let refusal = parse(&text).err();
+        assert!(
+            matches!(refusal, None | Some(Refusal::TooMuchWork)),
+            "{name}"
+        );
     }
 }
 

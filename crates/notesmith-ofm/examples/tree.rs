@@ -57,5 +57,6 @@ fn answer(note: &Document, what: &str) -> Result<String, Box<dyn std::error::Err
 fn node(note: &Document, id: NodeId) -> String {
     let depth = std::iter::successors(note.parent(id), |id| note.parent(*id)).count();
     let span = note.span(id);
-    format!("{depth} {:?} {} {}", note.kind(id), span.start, span.end)
+    let kind = format!("{:?}", note.kind(id)).replace([' ', ','], "");
+    format!("{depth} {kind} {} {}", span.start, span.end)
 }

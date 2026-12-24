@@ -60,7 +60,7 @@
 		railRef?.refresh();
 	}
 
-	// Feather/Lucide-style icons for each dock tab, keyed by tab id. Rendered
+	// Feather icons (see static/THIRD-PARTY.txt) for each dock tab, keyed by tab id. Rendered
 	// above a small text label (variant C) so the row stays compact but the
 	// active pane still names itself.
 	const TAB_ICONS: Record<DockTabId, string> = {

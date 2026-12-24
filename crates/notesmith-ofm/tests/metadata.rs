@@ -1,6 +1,6 @@
 //! Metadata, as in the captures. Names in comments are cases of the parity corpus.
 
-use notesmith_ofm::metadata::{Position, extract};
+use notesmith_ofm::metadata::{ListItem, Position, extract};
 use notesmith_ofm::{Files, NoFiles, Resolver, parse};
 use std::cell::RefCell;
 
@@ -72,6 +72,46 @@ fn headings() {
         kinds,
         ["heading", "thematicBreak", "heading", "code", "heading"]
     );
+}
+
+/// The start and the end of each item, and its parent.
+fn list_items(source: &str) -> Vec<(u32, u32, i32)> {
+    let note = parse(source).unwrap();
+    let items = extract(&note, "a.md", &NoFiles).unwrap().list_items;
+    let numbers = |item: &ListItem| {
+        let Position { start, end } = item.position;
+        (start.offset, end.offset, item.parent)
+    };
+    items.iter().map(numbers).collect()
+}
+
+#[test]
+fn items_of_lists() {
+    assert_eq!(list_items("a"), []);
+    // The first line of the note is its line 0.
+    assert_eq!(list_items("- a\n- b\n"), [(0, 3, -1), (4, 7, -1)]);
+    assert_eq!(list_items("a\n- a\n- b\n"), [(2, 5, -1), (6, 9, -1)]);
+    assert_eq!(list_items("a\n\n\n- a\n- b\n"), [(4, 7, -3), (8, 11, -3)]);
+    // An item with one block has the line ending before a blank line.
+    assert_eq!(list_items("- a\n\n- b\n"), [(0, 4, -1), (5, 8, -1)]);
+    assert_eq!(list_items("- a\n\n  b\n\n- c"), [(0, 8, -1), (10, 13, -1)]);
+    // An item ends before the list in it, and the items of that are below it.
+    let source = "\n\n- a\n  - b\n    - c\n  - d\n- e\n";
+    let expected = [
+        (2, 5, -2),
+        (8, 11, 2),
+        (16, 19, 3),
+        (22, 25, 2),
+        (26, 29, -2),
+    ];
+    assert_eq!(list_items(source), expected);
+    // But not if it has nothing else, or something after it.
+    assert_eq!(
+        list_items("- - a\n  - b\n"),
+        [(0, 11, -1), (2, 5, -1), (8, 11, -1)]
+    );
+    let source = "\n- a\n  - b\n\n  c\n  > - d\n";
+    assert_eq!(list_items(source), [(1, 23, -1), (7, 10, -2), (20, 23, -5)]);
 }
 
 #[test]

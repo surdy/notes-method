@@ -129,7 +129,7 @@ and those for finding files each of the 1,730 notes that have no other kind of l
 - **Until the syntax around them is read**, brackets stay text where a link would be wrong: in an
   embed, where `|` divides cells of a table, where `%%` ends a comment inside of them, and in the
   address of a link. `Around` in `inline.rs` has the last three, and goes with #317 and #321. Links
-  in lists, quotes and headings are found already, since their text is read as a paragraph.
+  in lists, quotes and headings are found, as in any other text.
 
 ## Size and memory
 
@@ -139,7 +139,7 @@ tags count. So the budgets are on what takes memory:
 
 | | |
 |---|---|
-| Lines | 4 Mi (4,194,304), 12 bytes each while parsing |
+| Lines | 4 Mi (4,194,304), 12 bytes each while parsing, and 16 more for each item of an open list |
 | Nodes | 4 Mi, 24 bytes each: kind, start, end, parent, first child, next sibling. What only few kinds have, such as the parts of a link, is in a vector of its own, which counts too |
 | Entries in the look-ahead tables | 4 Mi for one paragraph, for backticks 8 bytes each. An entry is a **run of a marker**, not a byte. The memory is used again from paragraph to paragraph |
 | Bytes | only what the offsets allow, `u32`, so 4 GiB |
@@ -158,10 +158,10 @@ note of 8 MiB of them asks for about 370 MiB. The caller should be able to allow
 test counts both places. Lines and runs of markers are counted before they are listed. Nodes are in
 parts of 4,096, of which only the first grows.
 
-Measured up to step 3: at most 18 bytes are kept and 24 allocated at once for each byte of the note,
-the first with code of one letter after code, the second with paragraphs of one letter. Ordinary
-paragraphs and a line of 20 MiB keep nearly nothing. A plain note of 4 million lines has three nodes,
-so it is the budget of lines that ends it. The tests allow 19 and 26, and 180 MiB for whatever note.
+Measured with lists: at most 24 bytes are kept and 26.4 allocated at once for each byte of the note, the first
+with 100 lists in each line, the second with items that have nothing but their marker. Ordinary paragraphs and a
+line of 20 MiB keep nearly nothing. A plain note of 4 million lines has three nodes, so it is the budget of
+lines that ends it. The tests allow 24.5 and 26.5, and 210 MiB for whatever note, which 4 Mi of such items need.
 The proof of concept has a table entry for each byte, about 160 bytes for each byte of the longest
 paragraph.
 
@@ -179,40 +179,67 @@ the order and replace the means:**
   moves the starts of its lines behind its markers, in place, and passes on its part of the list.
   Nothing outside needs the old starts again, as the lines were collected before. A list for each
   level would take 100 pieces for each lazy line below 100 quotes.
-- Containers wait in a list of work to do instead of calling the parser again.
-- Each line is looked at once per level of nesting. With a limit on nesting, that is linear, but not
-  cheap: see below.
+- Containers wait in a list of work to do instead of calling the parser again. What is inside of one is
+  read as soon as its lines are known, because inlines go along from block to block. The items of all open
+  lists are in one more vector, since whether a list is loose is only known after its last item.
 - **Headings** are as in remark-parse 8 in all 846 captured ones: with a line below, they have only one
   line of text, and nothing else may be in the line below. `data-heading` and `headings` in the
   metadata have the text as it stands, with its markup. `headings` has only outermost ones.
 - What can start a block, and what can interrupt a paragraph, a list or a quote, are ordered lists,
   as there. The first character of the line rules most of them out.
 
-The review of step 1 had a prototype of quotes, lists, setext headings and indented code on this one
-list. Of 600,000 random texts, 14 differed from remark-parse 8, all in where the item of a list ends
-before a blank line. What it found has to be kept in mind when containers come:
+**Whether a line has an ending depends on the block, not on the file.** The last line of a container has
+none, even if one follows in the file, but that of an item has, if blank lines and another item follow. So
+white space at the end of a quote does not end its paragraph, and a fence that is not closed has its last
+line ending or not. An empty last line of a container is only the ending of the one before it. `Lines` in
+`source.rs` answers for all blocks.
 
-- **Whether a line has an ending depends on the block, not on the file.** The last line of a
-  container has none, even if one follows in the file. Today paragraphs and both kinds of code read
-  it from the piece, which is only right for the document. An empty last line of a container also
-  ends the paragraph.
-- **Time needs a budget too.** The prototype took about 500 steps for each byte of lazy lines below
-  100 quotes, 51 with 100 quote marks on every line, and 102 below 50 nested lists. That does not
-  grow with the note, but 100 times the work is too much for a large one. So each pattern gets a
-  bound of its own in the tests, instead of one for all, and the steps a budget with its own
-  refusal.
-- **Lazy lines may be cheaper.** Nothing is taken off a lazy line, so all levels ask the same text
-  whether it interrupts them. The answers could stay with the piece. To be tried and proven when
-  quotes come.
+**A container goes by its lines alone**, as in remark-parse 8:
+
+- A quote has all lines with `>`, and each line of text after them until a blank one, a heading of either
+  kind, code of either kind, a line across, a bullet or the number 1. HTML comes with part 3.
+- An item has the lines that are indented as far as its text, or by more than four columns, and a line of
+  text right after one of its lines. That one ends the list only if it is a heading with marks, a fence or a
+  line across. A quote does not end it, but is read inside of the item.
+- The lines of an item lose as much white space as all of them have, but no more than the marker takes. One
+  line without any, and nothing is taken off the others. For the numbers 1 to 9 with a dot it may be a column
+  more, but not with a `)`. Of this rule, one capture shows another side: see "a line of an item without
+  indentation" under [Open](#open).
+- A list is loose, and all of its paragraphs stand apart, if a blank line is between two items or anywhere
+  in one, also in a block of code or in a list inside. A line with more spaces than the item takes off is not
+  blank for this.
+
+**`listItems` in the metadata** follow a rule that no document gives. It fits all captured notes with lists but
+one, see above, and those with tasks, callouts, comments, maths, footnotes and block ids, which have more to it. An item
+with one block or none is as in the tree, and so has the line ending before a blank line. With more, it ends
+with its last block, or with the one before, if the last is a list. `parent` is the line of the item above
+only in this last case. Otherwise it is the line where the list starts, as a negative number, and -1 for
+line 0.
+
+**Time needs a budget too.** Each level looks at all lines again, and a line without a marker belongs to all
+levels above it. So the work is bounded by the lines times the levels, and not by the note: 1 MiB of `b`
+below 100 quotes takes 104 steps for each byte. A note may take **128 steps for each byte, and 16 Mi more**, or
+it is refused with `TooMuchWork`. What is not deep takes less than 31, and the second part lets every note of
+some 10 KB pass, as deep as it can be. A step is a byte that is looked at, and 20 for each line or block that is
+started. On a busy machine all that was tried for 1 MiB was read or refused in less than 0.5 seconds, mostly in
+0.1 to 0.3. The answers for lazy lines could stay with their pieces, so that only the first level pays for them.
+That was not done: it would help only notes that nobody writes, and indentation can change the answer.
+
 - **What goes across blocks does not fit.** A `%%` or `$$` that opens in running text and closes
   several blocks later is no list of whole lines. It may need a pass before the blocks. Captures
   decide (#314, #321).
 
-**The limit on nesting** is 100 for blocks and, counted apart, 100 for inlines in a leaf block. What
-would open one more is not tried, so its markers are text and its content belongs to the level
-above. A list takes two levels, itself and its item, so 100 levels are 50 nested lists. The rest of
-the note is parsed as usual. The numbers are guesses: what Obsidian does with deep notes has not
-been captured (see [Open](#open)).
+**The limit on nesting** is 400 for blocks and, counted apart, 100 for inlines in a leaf block. What would
+open one more is not tried, so its markers are text and its content belongs to the level above. A list takes
+two levels, itself and its item, so that is 200 lists. The rest of the note is parsed as usual. The captures
+do not need more inlines: emphases in turn are not in one another (`large-inputs/boundary-nested-emphases-…`),
+and of the kinds that can be, one of each makes seven (`emphasis/boundary-all-kinds-in-one-another`). What
+1,000 links in one another need (`large-inputs/boundary-nested-links-1000`) is for the part with links.
+
+Obsidian has no limit of its own that shows: it reads 1,000 quotes in one another and 110 lists, and does not
+index a note with 10,000 quotes or 1,000 lists (`large-inputs/boundary-nested-…`). But a browser puts elements that are more than 512 deep beside each other, and 400
+blocks, 100 inlines and what is around a page stay just below that. The time does not decide the number, as the
+budget is on the work itself. So a note with more than 400 quotes looks different, and that is chosen.
 
 **White space is two different classes**, and confusing them changes rules:
 
@@ -437,14 +464,14 @@ Each is a branch and a review of its own, on top of the one before.
 |---|---|---|---|
 | 1 | Headings, lines across the page | they need nothing else, are scored at once, and lists, quotes and paragraphs have to know where they start | |
 | 2 | Quotes and lists | most of what fails has one, and all that comes later has to work inside of them | `starts_container` |
-| 3 | Finding raw HTML | the last that can interrupt a paragraph or a quote. `<a ` also switches links off | |
+| 3 | Finding raw HTML, and addresses in `<…>` | the last that can interrupt a paragraph or a quote. `<a ` also switches links off. What a `<` starts is either of the two, so they come together | |
 | 4 | Entities | small, and links need them for their address | |
 | 5 | Emphasis, strong, strikethrough | the first inlines with others inside, so the limits come here, first without links | that code always wins |
 | 6 | Links, images, references, definitions | need the limits, entities, and HTML | `Around::has_bracket` |
 | 7 | Addresses without markers | only where links are not switched off | |
 | 8 | Tables | the content of a cell needs all inlines | `Around::is_table` |
 
-`opens_comment` in `block.rs` and `Around::is_comment` stay until #321.
+`hides` in `block.rs`, for comments and maths, and `Around::is_comment` stay until #321.
 
 ### After it
 
@@ -472,7 +499,9 @@ then.
 
 | remark-parse 8, or a guess | Question, with a text that shows it |
 |---|---|
-| limit of 100, a guess | 90, 110, 1,000 and 10,000 nested quotes, lists, and emphases in turn (`*a **b`) |
+| no heading before the next `%%`, a guess | `%%` on its own line, then a heading: right below it, after blank lines, and on the line that has the closing `%%` |
+| a line of an item without indentation keeps the other lines from losing theirs | `- a`, two spaces and `- b`, then `c`. Obsidian does not count `c`: in `Formatting/Lists.md` of the sandbox, which stands alone, the inner item starts after the spaces. Wanted: `- a`, blank line, six spaces and `b`, then `c`, and the same with one space before `c`, where the page shows it |
+| zeros go from the number of a list | `003. a`, and a number of more than 16 digits |
 | links count at any size | a note of one line, longer than 4 MiB, with one link |
 | `b"t"` | `[a](b"t")` |
 | text, then a link from the `a` | `xéa@b.cd` |
@@ -495,7 +524,7 @@ then.
 | a fence | three spaces, a tab, then ` ``` ` |
 | no code, a paragraph | a tab and `a`, then a space, a tab and `b` |
 | ends the paragraph, starts one | `a`, a line with U+00A0, `b` |
-| a class with U+FFFD, a guess | ` ``` ` and `a`, a form feed, `b`; the same with U+00A0 in the place of the form feed |
+| a class with U+FFFD, **chosen**: Obsidian ends the language there, and the rest is a class of its own, which a note must not add | ` ``` ` and `a`, a form feed, `b`; the same with U+00A0 in the place of the form feed |
 | U+00A0 becomes a space with any language | ` ```nope `, a line `a` U+00A0 `b`; the same with ` ```c++ `, where it stays, and with ` ```mermaid ` |
 | an alias after an empty target | `[[ \|a]]`, where only white space is before the `\|` |
 | one backslash goes | `[[a\\\\]]`, and `[[a\ ]]` with a space after it |

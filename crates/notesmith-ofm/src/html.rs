@@ -61,6 +61,7 @@ pub fn write(
         code: Code::No,
         trim: Trim::No,
         is_after_line: false,
+        is_after_bare_text: false,
     };
     let mut next = Some(note.root());
     while let Some(id) = next {
@@ -87,6 +88,8 @@ struct Writer<'a> {
     trim: Trim,
     /// The last thing was a line ending that is no line break.
     is_after_line: bool,
+    /// The last block that ended was a paragraph without its element.
+    is_after_bare_text: bool,
 }
 
 /// What the text is in.
@@ -113,12 +116,21 @@ impl Writer<'_> {
     fn start(&mut self, id: NodeId) {
         let kind = self.note.kind(id);
         let text = self.note.source(id);
-        if self.note.parent(id) == Some(self.note.root()) {
-            if !self.html.text.is_empty() {
+        let parent = self.note.parent(id).map(|parent| self.note.kind(parent));
+        if matches!(
+            parent,
+            Some(Kind::Document | Kind::Quote | Kind::List { .. } | Kind::Item)
+        ) {
+            let first = self
+                .note
+                .parent(id)
+                .and_then(|id| self.note.first_child(id));
+            if !self.html.text.is_empty() && !(self.is_bare(id) && first == Some(id)) {
                 self.html.push("\n");
             }
             self.trim = Trim::No;
             self.is_after_line = false;
+            self.is_after_bare_text = false;
         }
         match kind {
             Kind::Document | Kind::Info | Kind::Target | Kind::Fragment | Kind::Alias => {}
@@ -135,7 +147,21 @@ impl Writer<'_> {
                 r#"<code class="language-yaml is-loaded">"#
             )),
             Kind::Yaml => self.yaml(text),
-            Kind::Paragraph => self.html.push(r#"<p dir="auto">"#),
+            Kind::Paragraph if parent == Some(Kind::Document) => {
+                self.html.push(r#"<p dir="auto">"#);
+            }
+            Kind::Paragraph if self.is_bare(id) => {}
+            Kind::Paragraph => self.html.push("<p>"),
+            Kind::Quote => self.html.push(r#"<blockquote dir="auto">"#),
+            Kind::List { is_ordered, .. } => {
+                self.html.push(if is_ordered { "<ol" } else { "<ul" });
+                let number = first_number(text);
+                if is_ordered && number != "1" {
+                    self.html.push_attribute("start", number);
+                }
+                self.html.push(">");
+            }
+            Kind::Item => self.html.push(r#"<li dir="auto">"#),
             Kind::Heading(level) => {
                 self.html.push("<h");
                 self.html.push(digit(level));
@@ -175,10 +201,35 @@ impl Writer<'_> {
         }
     }
 
+    /// The paragraphs of a list without blank lines have no element.
+    fn is_bare(&self, id: NodeId) -> bool {
+        let mut above = std::iter::successors(self.note.parent(id), |id| self.note.parent(*id));
+        let above = [above.next(), above.next()].map(|id| id.map(|id| self.note.kind(id)));
+        let is_tight = |list| matches!(list, Kind::List { is_loose, .. } if !is_loose);
+        self.note.kind(id) == Kind::Paragraph
+            && matches!(above, [Some(Kind::Item), Some(list)] if is_tight(list))
+    }
+
     fn end(&mut self, id: NodeId) {
-        match self.note.kind(id) {
+        let kind = self.note.kind(id);
+        if kind == Kind::Item {
+            if self.note.first_child(id).is_some() && !self.is_after_bare_text {
+                self.html.push("\n");
+            }
+            self.html.push("</li>");
+        }
+        if matches!(kind, Kind::Item | Kind::List { .. } | Kind::Quote) {
+            self.is_after_bare_text = false;
+        }
+        match kind {
+            Kind::Paragraph if self.is_bare(id) => self.is_after_bare_text = true,
+            Kind::List { is_ordered, .. } => {
+                self.html
+                    .push(if is_ordered { "\n</ol>" } else { "\n</ul>" });
+            }
             Kind::Frontmatter => self.end_code(),
             Kind::Paragraph => self.html.push("</p>"),
+            Kind::Quote => self.html.push("\n</blockquote>"),
             Kind::Heading(level) => {
                 self.html.push("</h");
                 self.html.push(digit(level));
@@ -319,6 +370,17 @@ impl Writer<'_> {
         self.html.push("<br>\n");
         self.trim = Trim::Next;
         self.is_after_line = false;
+    }
+}
+
+/// Of an ordered list, without the zeros before it.
+fn first_number(list: &str) -> &str {
+    let list = list.trim_start_matches([' ', '\t']);
+    let end = list.find(|it: char| !it.is_ascii_digit());
+    let digits = list.get(..end.unwrap_or(list.len())).unwrap_or_default();
+    match digits.trim_start_matches('0') {
+        "" if !digits.is_empty() => "0",
+        number => number,
     }
 }
 

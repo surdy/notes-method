@@ -11,8 +11,10 @@ rules for this are in ADR 0027 of the Notesmith repository.
 - Taken: which lines are blank (`lib/tokenize/blank-line.js`), which lines a paragraph has
   (`lib/tokenize/paragraph.js`), what ends a line (`lib/parse.js`), code (`lib/tokenize/` with
   `code-indented.js`, `code-fenced.js` and `code-inline.js`), escapes (`lib/tokenize/escape.js`),
-  headings (`heading-atx.js` and `heading-setext.js` there) and lines across the page
-  (`thematic-break.js`), and breaks of two spaces (`break.js`)
+  headings (`heading-atx.js` and `heading-setext.js` there), lines across the page
+  (`thematic-break.js`), quotes and lists (`blockquote.js`, `list.js`, and `lib/util/` with
+  `get-indentation.js` and `remove-indentation.js`), what interrupts them (`lib/parser.js`), and
+  breaks of two spaces (`break.js`)
 
 The npm package has no licence file. This is the file `license` of the commit.
 

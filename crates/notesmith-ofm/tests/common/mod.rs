@@ -34,6 +34,10 @@ pub fn all(bytes: usize) -> Vec<(&'static str, String)> {
         ("open tags", "<a b=\""),
         ("quotes", "> "),
         ("lists", "- "),
+        ("empty items", "-\n"),
+        ("items of two paragraphs", "- a\n\n  b\n"),
+        ("items with a list", "- a\n  - b\n"),
+        ("quotes apart", ">\n\n"),
         ("nested emphasis", "*a **b "),
         ("mail signs", "@ "),
         ("code", "`a`"),
@@ -92,8 +96,9 @@ pub fn all(bytes: usize) -> Vec<(&'static str, String)> {
     patterns.push(("one long run, then short ones", {
         format!("{}{}", "`".repeat(bytes / 2), repeat("a``", bytes / 2))
     }));
-    let quotes = ">".repeat(100) + " a\n";
-    patterns.push(("lazy lines below 100 quotes", after(&quotes, "b\n")));
+    let line = |levels| ">".repeat(levels) + " a\n";
+    patterns.push(("100 quotes in each line", repeat(&line(100), bytes)));
+    patterns.push(("more quotes than there can be", repeat(&line(1000), bytes)));
     // As deep as the square root of its length.
     let mut lists = String::new();
     for depth in 0.. {
@@ -104,5 +109,35 @@ pub fn all(bytes: usize) -> Vec<(&'static str, String)> {
         lists.push_str("- a\n");
     }
     patterns.push(("deep lists", lists));
+    let line = "- ".repeat(100) + "a\n";
+    patterns.push(("100 lists in each line", repeat(&line, bytes)));
     patterns
+}
+
+/// Here each level of blocks looks at all of the text again. The parser may refuse such a note, if it is
+/// long.
+pub fn deep(bytes: usize) -> Vec<(&'static str, String)> {
+    let quotes = ">".repeat(100) + " a\n";
+    let lists = "- ".repeat(100) + "a\n";
+    let both = "> - ".repeat(100) + "a\n";
+    let after = |start: &str, line: &str| format!("{start}{}", line.repeat(bytes / line.len()));
+    vec![
+        ("lazy lines below quotes", after(&quotes, "b\n")),
+        ("lazy lines with a space", after(&quotes, " b\n")),
+        ("lazy lines with a marker", after(&quotes, "*b\n")),
+        ("lazy lines nearly across", after(&quotes, "***b\n")),
+        (
+            "lazy lines of digits",
+            after(&both, &("1".repeat(99) + "\n")),
+        ),
+        (
+            "lazy lines of backticks",
+            after(&both, &("`".repeat(98) + "a`\n")),
+        ),
+        ("lazy lines below lists", after(&lists, "b\n")),
+        ("lazy lines below both", after(&both, "b\n")),
+        ("indented lines below lists", after(&lists, "    b\n")),
+        // Each of its marks starts a list, until there are too many, but only its end shows that.
+        ("a long line that is no rule", after("", "* ") + "a *"),
+    ]
 }
