@@ -92,6 +92,8 @@ pub enum SectionKind {
     Quote,
     /// A list with all of its items.
     List,
+    /// Lines of HTML.
+    Html,
 }
 
 impl SectionKind {
@@ -105,6 +107,7 @@ impl SectionKind {
             Self::Code => "code",
             Self::Quote => "blockquote",
             Self::List => "list",
+            Self::Html => "html",
         }
     }
 }
@@ -204,6 +207,7 @@ pub fn extract<'s>(
             Kind::ThematicBreak => SectionKind::ThematicBreak,
             Kind::Quote => SectionKind::Quote,
             Kind::List { .. } => SectionKind::List,
+            Kind::Html => SectionKind::Html,
             _ => SectionKind::Paragraph,
         };
         metadata.sections.push(Section { kind, position });

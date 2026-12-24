@@ -50,6 +50,14 @@ pub enum Kind {
     FencedCode,
     /// The language of code and whatever is after it, with texts and escapes.
     Info,
+    /// Lines of HTML, as they stand in the note. Its children are its lines, and their endings. It is not
+    /// safe to give them to a browser.
+    Html,
+    /// A tag, a comment or something like it in a text. The same holds for it.
+    InlineHtml,
+    /// An address in `<…>`: anything with `://` in it, or that of a mail. Its child is the text to show, which
+    /// is without `mailto:`. It can be one that runs a program.
+    Address,
     /// Code in a line. Its children are its content, without a space or a line ending that is only
     /// there to keep the backticks apart from it.
     CodeSpan,
@@ -83,7 +91,7 @@ pub enum Refusal {
     TooManyNodes,
     /// More than the budget of runs of a marker, in a single block.
     TooManyMarkers,
-    /// More than the budget of time, which only many lines in very deep blocks take.
+    /// More than the budget of time, which takes many lines in blocks inside of others.
     TooMuchWork,
     /// The page would be longer than [`crate::html::write`] makes one.
     TooMuchHtml,
@@ -98,7 +106,9 @@ impl fmt::Display for Refusal {
             Self::TooManyLines => "the note has too many lines to be parsed",
             Self::TooManyNodes => "the note has too many parts to be parsed",
             Self::TooManyMarkers => "a block of the note has too many markers to be parsed",
-            Self::TooMuchWork => "the note has too many lines in very deep blocks to be parsed",
+            Self::TooMuchWork => {
+                "the note has too many lines in quotes and lists inside of others to be parsed"
+            }
             Self::TooMuchHtml => "the page of the note would be too long",
             Self::OutOfMemory => "there is not enough memory to parse the note",
         })
@@ -128,7 +138,10 @@ const _: () = assert!(size_of::<Node>() <= 24);
 
 impl Kind {
     fn is_inline(self) -> bool {
-        matches!(self, Self::CodeSpan | Self::Info | Self::Wikilink)
+        matches!(
+            self,
+            Self::CodeSpan | Self::Info | Self::Wikilink | Self::InlineHtml | Self::Address
+        )
     }
 }
 

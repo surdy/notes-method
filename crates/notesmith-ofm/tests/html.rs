@@ -77,6 +77,11 @@ fn lists() {
             list("<li>\n<p>b</p>\n<p>c</p>\n</li>")
         )),
     );
+    // Not captured: a heading as the last block, after a text without its element.
+    check(
+        "- a\n  # b",
+        &list("<li>a\n<h1 data-heading=\"b\" dir=\"auto\">b</h1>\n</li>"),
+    );
     // Without blank lines, what is before and after a text is what is between it and other blocks.
     check(
         "- # a\n  b\n- c\n  - d\n- ***\n",
@@ -350,6 +355,80 @@ fn headings() {
     );
 }
 
+/// Obsidian shows it as HTML. Until it is made safe (#322) the page has it as text.
+#[test]
+fn html_is_text() {
+    check_paragraph(
+        "a <b onclick=\"x()\">c</b>",
+        "a &lt;b onclick=\"x()\"&gt;c&lt;/b&gt;",
+        "a &lt;b onclick=\"x()\"&gt;c&lt;/b&gt;",
+    );
+    check(
+        "<script>x()</script>\n\n- <div>\n\n  a",
+        "<p dir=\"auto\">&lt;script&gt;x()&lt;/script&gt;</p>\n<ul>\n<li dir=\"auto\">\n\
+         <p>&lt;div&gt;</p>\n<p>a</p>\n</li>\n</ul>",
+    );
+}
+
+#[test]
+fn addresses_in_brackets() {
+    let check = |source: &str, attributes: &str, shown: &str| {
+        let expected = attributes.split_once('|').unwrap();
+        let expected = format!(
+            "<a{} class=\"external-link\" rel=\"noopener nofollow\"{} target=\"_blank\">{shown}</a>",
+            expected.0, expected.1
+        );
+        check_paragraph(source, &expected, &expected);
+    };
+    let encoded = |href: &str| {
+        format!(" href=\"{href}\"| aria-label=\"{href}\" data-tooltip-position=\"top\"")
+    };
+    // autolinks/minimal-angle-brackets, commonmark/autolinks/def40dc25d and eb89a9f38e
+    let source = "https://example.com";
+    check(
+        &format!("<{source}>"),
+        &format!(" href=\"{source}\"|"),
+        source,
+    );
+    let source = "https://foo.bar.baz/test?q=hello&id=22&boolean";
+    let escaped = source.replace('&', "&amp;");
+    check(
+        &format!("<{source}>"),
+        &format!(" href=\"{escaped}\"|"),
+        &escaped,
+    );
+    check(
+        "<https://example.com/\\[\\>",
+        &encoded("https://example.com/%5C%5B%5C"),
+        "https://example.com/\\[\\",
+    );
+    // commonmark/autolinks/49b65b08da
+    check(
+        "<foo@bar.example.com>",
+        &encoded("mailto:foo@bar.example.com"),
+        "foo@bar.example.com",
+    );
+    // Not captured. The characters are encoded as in autolinks/unicode-path and boundary-after-punctuation.
+    check("<MAILTO:a@b>", &encoded("MAILTO:a@b"), "a@b");
+    check(
+        "<x://é\"%zz%2f'>",
+        &encoded("x://%C3%A9%22%25zz%2f'"),
+        "x://é\"%zz%2f'",
+    );
+    check("<x://a@b>", " href=\"x://a@b\"|", "x://a@b");
+    // Ours, as for wikilinks.
+    for address in [
+        "javascript://%0aalert(1)",
+        "\u{1}JavaScript://a",
+        "data://a",
+        "vbscript://a",
+    ] {
+        let page = page(&format!("a <{address}>"), true);
+        assert!(!page.contains(" href="), "{page}");
+        assert!(page.contains("<a class=\"external-link\""), "{page}");
+    }
+}
+
 #[test]
 fn text_is_escaped() {
     // line-breaks/malformed-null-character, commonmark/backslash-escapes/6be0cfe089
@@ -453,6 +532,34 @@ fn text_of(page: &str) -> String {
             rest = after;
             continue;
         }
+        if let Some(link) = rest.strip_prefix("<a ") {
+            let (attributes, after) = link.split_once('>').unwrap();
+            let mut parts = attributes.split('"');
+            let mut names = Vec::new();
+            while let (Some(name), Some(value)) = (parts.next(), parts.next()) {
+                assert!(
+                    value.is_ascii() && !value.contains(['<', '\0', '\n']),
+                    "{value:?}"
+                );
+                let value = value.trim().to_ascii_lowercase();
+                assert!(
+                    name != "href=" || !value.starts_with("javascript"),
+                    "{link}"
+                );
+                names.push(name.trim());
+            }
+            names.retain(|name| !["href=", "aria-label=", "data-tooltip-position="].contains(name));
+            assert_eq!(names, ["class=", "rel=", "target="]);
+            // What it shows is text, and that is read as all other.
+            let (shown, _) = after.split_once("</a>").unwrap();
+            assert!(!shown.contains('<'), "{shown:?}");
+            rest = after;
+            continue;
+        }
+        if let Some(after) = rest.strip_prefix("</a>") {
+            rest = after;
+            continue;
+        }
         if let Some(list) = rest.strip_prefix("<ol start=\"") {
             let (number, after) = list.split_once("\">").unwrap();
             assert!(!number.is_empty() && number.bytes().all(|it| it.is_ascii_digit()));
@@ -513,8 +620,21 @@ fn visible(text: &str) -> String {
 
 #[test]
 fn hostile_notes_stay_text() {
-    const PIECES: [&str; 51] = [
+    const PIECES: [&str; 64] = [
         "\n# ",
+        "<https://",
+        "<javascript://",
+        "<mailto:a@b",
+        "\n<div>",
+        "\n<script>",
+        "<!--",
+        "-->",
+        "<?",
+        "?>",
+        "<![CDATA[",
+        "]]>",
+        "<a href=\"",
+        "</a>",
         "\n===\n",
         "***",
         "[[",

@@ -3,6 +3,7 @@
 use crate::chars::{is_blank, is_white_space};
 use crate::container::{Item, interrupts_with_list, list, quote, starts_list, starts_quote};
 use crate::inline::{Inlines, add_unescaped};
+use crate::raw_html::{self, End};
 use crate::source::{Lines, Piece, Steps, offset};
 use crate::tree::{Builder, Kind, Refusal};
 
@@ -169,8 +170,12 @@ fn block(
     // Of the first line, and then of what is after it.
     let (is_first_hidden, hidden_until) = match within.hidden_until {
         Some(mark) => (true, still_hidden(Some(mark), &first, source, steps)),
-        None => (hides(text).is_some(), hides(text)),
+        None => {
+            let mark = hides(text, steps);
+            (mark.is_some(), mark)
+        }
     };
+    let mut is_paragraph = false;
     // The order decides what a line is that could be several of them.
     let count = if after_blank.is_empty() {
         1
@@ -206,12 +211,16 @@ fn block(
     {
         add_heading(source, lines, &heading, inlines, tree, steps);
         heading.count
+    } else if let Some(count) = html(source, lines, within.end, tree, steps, is_first_hidden) {
+        count
     } else {
+        is_paragraph = true;
         paragraph(source, lines, hidden_until, inlines, tree, steps)
     };
     let more = lines.take(count).iter().skip(1);
-    within.hidden_until = more.fold(hidden_until, |mark, line| {
-        still_hidden(mark, &line, source, steps)
+    within.hidden_until = more.fold(hidden_until, |mark, line| match mark {
+        None if is_paragraph => hides(line.text(source), steps),
+        _ => still_hidden(mark, &line, source, steps),
     });
     within.next += count.max(1);
     None
@@ -254,7 +263,7 @@ fn open_list(
 /// it can matter too: they are those of the block that the quote is in.
 ///
 /// The list is that of remark-parse 8.0.3, `interruptBlockquote` in `lib/parser.js` with the option
-/// `commonmark`, © Titus Wormer, © Christopher Jeffrey, MIT, see THIRD-PARTY.md. HTML does not yet.
+/// `commonmark`, © Titus Wormer, © Christopher Jeffrey, MIT, see THIRD-PARTY.md.
 pub(crate) fn interrupts_quote(source: &str, lines: &[Piece], steps: &mut Steps) -> bool {
     let Some(line) = lines.first() else {
         return false;
@@ -262,6 +271,7 @@ pub(crate) fn interrupts_quote(source: &str, lines: &[Piece], steps: &mut Steps)
     let text = line.text(source);
     interrupts_list(text, steps)
         || interrupts_with_list(text)
+        || interrupts_with_html(text)
         || code_indentation(text).is_some()
         || lines
             .get(1)
@@ -426,6 +436,67 @@ fn fenced_code(
     Some(1 + content.len() + usize::from(closing.is_some()))
 }
 
+/// Returns how many lines it has. `end` is that of the block that the lines are in.
+///
+/// Based on remark-parse 8.0.3, `lib/tokenize/html-block.js`, © Titus Wormer, © Christopher Jeffrey, MIT,
+/// see THIRD-PARTY.md. Changed: ported to work on lines.
+fn html(
+    source: &str,
+    lines: Lines,
+    end: u32,
+    tree: &mut Builder,
+    steps: &mut Steps,
+    is_hidden: bool,
+) -> Option<usize> {
+    let first = lines.get(0)?;
+    let text = first.text(source).trim_start_matches([' ', '\t']);
+    if is_hidden || !text.starts_with('<') {
+        return None;
+    }
+    let start = first.text_end - offset(text.len());
+    let is_tag = |steps| raw_html::is_single_tag(source, first, start, steps);
+    let ending = match raw_html::opening(text) {
+        None if is_tag(steps) => End::EmptyLine,
+        ending => ending?,
+    };
+    let is_last = |line: Piece| {
+        let text = line.text(source);
+        steps.add(2 * text.len() + 1);
+        ending.is_in(text)
+    };
+    let last = if ending.is_in(text) {
+        Some(0)
+    } else {
+        lines
+            .skip(1)
+            .iter()
+            .position(is_last)
+            .map(|index| index + 1)
+    };
+    let count = match last {
+        Some(last) if ending == End::EmptyLine => last,
+        Some(last) => last + 1,
+        None => lines.len(),
+    };
+    // If its end is not there, it has the last line ending too, but for one that ends at an empty line.
+    let is_ended = last.is_some() || ending == End::EmptyLine;
+    let end = if is_ended {
+        lines.get(count.checked_sub(1)?)?.text_end
+    } else {
+        end
+    };
+    if tree.open(Kind::Html, first.start) {
+        add_code(lines.take(count), !is_ended, tree, |_| 0);
+        tree.close(end);
+    }
+    Some(count)
+}
+
+/// Whether a block of HTML starts here that can interrupt something.
+fn interrupts_with_html(line: &str) -> bool {
+    raw_html::opening(line.trim_start_matches([' ', '\t'])).is_some()
+}
+
 /// `indentation` is how much of a line is left out.
 fn add_code(
     lines: Lines,
@@ -554,13 +625,20 @@ pub(crate) fn is_thematic_break(line: &str, steps: &mut Steps) -> bool {
     end.is_none() && marks.iter().filter(|byte| *byte == marker).count() >= 3
 }
 
-/// `%%` or `$$` alone on a line, which is also what ends it. Until #321 reads comments and maths, what is
-/// in one is text, and must not be taken for a block of the note, by
-/// `in-comments/heading--then-text-whole-block` and `math/boundary-block-list-inside`.
-fn hides(line: &str) -> Option<&'static str> {
+/// The `%%` or `$$` at the start of a line that opens a comment or maths, which is also what ends it. Until
+/// #321 reads them, what is in one is text, and must not be taken for a block of the note, by
+/// `in-comments/heading--then-text-whole-block` and `math/boundary-block-list-inside`. The line can also be
+/// one of a paragraph, by `math/boundary-text-around-block`, but not one of code.
+///
+/// Text can follow on the line, by `math/boundary-across-paragraphs`, but not the character of the mark: a
+/// single `$` is enough, by `math/malformed-empty-inline`, and so is a single `%`, by a capture that is not in
+/// the corpus yet.
+fn hides(line: &str, steps: &mut Steps) -> Option<&'static str> {
     let line = line.trim_start_matches([' ', '\t']);
-    let is_alone = |mark: &&str| line.strip_prefix(*mark).is_some_and(is_blank);
-    ["%%", "$$"].into_iter().find(is_alone)
+    let starts = |(mark, character)| Some((mark, character, line.strip_prefix(mark)?));
+    let (mark, character, rest) = [("%%", '%'), ("$$", '$')].into_iter().find_map(starts)?;
+    steps.add(line.len());
+    (!rest.contains(character)).then_some(mark)
 }
 
 /// What still ends the comment or the maths after this line.
@@ -589,7 +667,10 @@ fn paragraph(
     let more = lines.skip(1).iter();
     let continues = |line: &Piece| {
         let is_unread = hidden_until.is_some();
-        hidden_until = still_hidden(hidden_until, line, source, steps);
+        hidden_until = match hidden_until {
+            None => hides(line.text(source), steps),
+            _ => still_hidden(hidden_until, line, source, steps),
+        };
         continues_paragraph(line, source, is_unread, steps)
     };
     let count = 1 + more.take_while(continues).count();
@@ -607,8 +688,8 @@ fn paragraph(
 ///
 /// Based on remark-parse 8.0.3, `lib/tokenize/paragraph.js` with the option `commonmark`, © Titus
 /// Wormer, © Christopher Jeffrey, and on trim 0.0.1, © TJ Holowaychuk, both MIT, see
-/// THIRD-PARTY.md. Changed: ported to work on one line at a time. HTML does not interrupt a
-/// paragraph yet, and nothing but code interrupts what will be a comment or maths.
+/// THIRD-PARTY.md. Changed: ported to work on one line at a time. Nothing but
+/// code interrupts what will be a comment or maths.
 fn continues_paragraph(line: &Piece, source: &str, is_unread: bool, steps: &mut Steps) -> bool {
     let text = line.text(source);
     steps.add(2 * text.len());
@@ -622,6 +703,7 @@ fn continues_paragraph(line: &Piece, source: &str, is_unread: bool, steps: &mut 
         Some(b'#') if !is_unread && opening_hashes(text).is_some() => false,
         Some(b'*' | b'-' | b'_') if !is_unread && is_thematic_break(text, steps) => false,
         Some(b'*' | b'-' | b'+' | b'1') if !is_unread && interrupts_with_list(text) => false,
+        Some(b'<') if !is_unread && interrupts_with_html(text) => false,
         // The end of the note goes along with its last line.
         _ if !line.is_ended() => true,
         _ => !text.chars().all(is_white_space),

@@ -21,6 +21,14 @@ pub(crate) fn offset(bytes: usize) -> u32 {
     u32::try_from(bytes).unwrap_or(u32::MAX)
 }
 
+/// A place in the content of a block, which is made of lines.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Place {
+    pub(crate) line: usize,
+    /// In the file.
+    pub(crate) at: u32,
+}
+
 /// What a block has of one line. There is one for each line of the note, however deep its blocks
 /// are: a container will move the starts of its lines behind its markers, in the same list.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
