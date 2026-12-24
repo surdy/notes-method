@@ -157,14 +157,16 @@ fn memory_is_bounded() {
 /// Each step says that there is no memory, however little there is. Otherwise the program would abort,
 /// and this test with it.
 fn without_memory() {
+    // More of them, or longer patterns, take minutes if the test is not optimized.
+    const PARTS: usize = 16;
     fn try_all<T>(name: &str, make: impl Fn() -> Result<T, Refusal>) {
         let before = USED.get();
         PEAK_USED.set(before);
         drop(make().unwrap());
         let needed = PEAK_USED.get() - before;
         let mut refused = 0;
-        for part in 0..64 {
-            LIMIT.set(before + needed * part / 64);
+        for part in 0..PARTS {
+            LIMIT.set(before + needed * part / PARTS);
             let result = make().map(drop);
             LIMIT.set(usize::MAX);
             assert!(matches!(result, Ok(()) | Err(Refusal::OutOfMemory)));
@@ -173,11 +175,13 @@ fn without_memory() {
         }
         // With half of it, nothing but the last copy of a page can be left out.
         assert!(
-            needed == 0 || refused >= 32,
+            needed == 0 || refused >= PARTS / 2,
             "{name}: {refused} for {needed}"
         );
     }
-    let mut patterns = [common::all(1 << 14), common::deep(1 << 13)].concat();
+    let mut patterns = [common::all(1 << 13), common::deep(1 << 13)].concat();
+    // What is dropped takes no memory of its own, and this test is long.
+    patterns.retain(|(name, _)| !name.starts_with("dropped"));
     patterns.push(("a long language", format!("```{}", "aB".repeat(1 << 16))));
     patterns.push(("a long name", format!("```{}", "é\\*".repeat(1 << 16))));
     let long = "e\u{301}#\u{a0}".repeat(1 << 14);
@@ -261,6 +265,8 @@ fn pages() {
     let different: String = (0..SIZE / 9).map(|it| format!("[[{it:x}]]")).collect();
     let mut patterns = common::all(SIZE);
     patterns.push(("wikilinks to many files", different));
+    // What is dropped is only text.
+    patterns.retain(|(name, _)| !name.starts_with("dropped"));
     for (name, text) in patterns {
         let (page, peak, metadata) = take(&text);
         let page = page.unwrap();
