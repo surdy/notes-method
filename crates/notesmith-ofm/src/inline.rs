@@ -4,25 +4,22 @@
 //! Wormer, © Christopher Jeffrey, and on markdown-escapes 1.0.4, © Titus Wormer, both MIT, see
 //! THIRD-PARTY.md. Changed: ported to work on pieces of the file, and where code ends is looked up.
 
-use crate::source::{Piece, Steps, offset};
+use crate::raw_html::{self, Finder, Found};
+use crate::source::{Piece, Place, Steps, offset};
 use crate::tree::{Builder, Kind, Refusal};
 use crate::wikilink;
-
-/// A place in the content of a block, which is made of lines.
-#[derive(Clone, Copy, Debug)]
-struct Place {
-    line: usize,
-    /// In the file.
-    at: u32,
-}
 
 /// Goes through all inlines of a note, in the order of the note.
 ///
 /// There is one for the whole note, because blocks are not independent: `<a ` in one switches links
-/// off in those after it (#317). Until then all it keeps is memory to use again.
+/// off in those after it. Besides that it keeps memory to use again.
 #[derive(Debug)]
 pub(crate) struct Inlines {
     runs: Runs,
+    tags: Finder,
+    /// There was a `<a `, and no `</a>` after it. As in remark-parse, a link can be open to the end of the
+    /// note, but blocks of HTML do not count.
+    is_link_open: bool,
 }
 
 impl Inlines {
@@ -33,6 +30,8 @@ impl Inlines {
                 most: most_runs,
                 ..Runs::default()
             },
+            tags: Finder::default(),
+            is_link_open: false,
         }
     }
 
@@ -59,7 +58,7 @@ impl Inlines {
             let rest = bytes(source, place.at, line.text_end);
             let plain = rest
                 .iter()
-                .position(|byte| matches!(byte, b'\\' | b'`' | b'[' | b'!' | b'%'))
+                .position(|byte| matches!(byte, b'\\' | b'`' | b'[' | b'!' | b'%' | b'<'))
                 .unwrap_or(rest.len());
             steps.add(plain + 1);
             place.at += plain as u32;
@@ -103,6 +102,23 @@ impl Inlines {
                         place.at += 1;
                     }
                 }
+                [b'<', ..] => {
+                    let is_in_link = self.is_link_open;
+                    let found = self.tags.find(source, lines, place, is_in_link, steps);
+                    let is_taken = |found: &Found| {
+                        let (kind, end) = found.node();
+                        let before = bytes(source, text.at.max(line.start), place.at);
+                        let inside = bytes(source, place.at, end.at);
+                        !around.takes(before, inside, steps) && tree.has_room(kind)
+                    };
+                    if let Some(found) = found.filter(is_taken) {
+                        add_text(lines, text, place, tree);
+                        place = self.add_found(source, lines, place, found, &around, tree);
+                        text = place;
+                    } else {
+                        place.at += 1;
+                    }
+                }
                 [b'%', b'%', ..] => {
                     around.is_comment = !around.is_comment;
                     place.at += 2;
@@ -131,6 +147,48 @@ impl Inlines {
             }
         }
         add_text(lines, text, place, tree);
+    }
+
+    /// Returns where it ends.
+    fn add_found(
+        &mut self,
+        source: &str,
+        lines: &[Piece],
+        start: Place,
+        found: Found,
+        around: &Around,
+        tree: &mut Builder,
+    ) -> Place {
+        let (kind, end) = found.node();
+        if !tree.open(kind, start.at) {
+            return end;
+        }
+        let whole = bytes(source, start.at, end.at);
+        match found {
+            Found::Address(_) => {
+                let address = source.get(start.at as usize + 1..end.at as usize - 1);
+                let address = address.unwrap_or_default();
+                let shown = if raw_html::is_mail(address) {
+                    raw_html::without_scheme(address)
+                } else {
+                    address
+                };
+                let shown = end.at - 1 - offset(shown.len());
+                tree.leaf(Kind::Text, shown, end.at - 1);
+            }
+            Found::Html(_) => {
+                add_text(lines, start, end, tree);
+                // Nothing in a comment opens a link, because nobody sees it.
+                match whole {
+                    _ if around.is_comment => {}
+                    [_, b'a' | b'A', b' ', ..] => self.is_link_open = true,
+                    [_, b'/', b'a' | b'A', b'>'] => self.is_link_open = false,
+                    _ => {}
+                }
+            }
+        }
+        tree.close(end.at);
+        end
     }
 
     /// The code that starts somewhere in a run of backticks: its start and its end.
@@ -252,6 +310,15 @@ impl Around {
             pair => self.is_comment && pair == b"%%",
         };
         pairs.any(is_cut) || (self.has_bracket && before.ends_with(b"]("))
+    }
+}
+
+impl Found {
+    fn node(&self) -> (Kind, Place) {
+        match self {
+            Self::Address(end) => (Kind::Address, *end),
+            Self::Html(end) => (Kind::InlineHtml, *end),
+        }
     }
 }
 

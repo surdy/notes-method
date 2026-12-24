@@ -5,6 +5,7 @@
 //! comes before its children, and in `Writer::end` what comes after them.
 
 use crate::chars::is_white_space;
+use crate::raw_html::{is_mail, without_scheme};
 use crate::source::lines;
 use crate::wikilink::Wikilink;
 use crate::{Document, Kind, NodeId, Refusal, Resolver};
@@ -140,6 +141,13 @@ impl Writer<'_> {
                 self.trim = Trim::No;
                 self.is_after_line = false;
             }
+            Kind::Address => {
+                self.address(text);
+                self.trim = Trim::No;
+                self.is_after_line = false;
+            }
+            // Until it is made safe (#322), HTML is text, like all that is in it.
+            Kind::InlineHtml => {}
             Kind::Frontmatter => self.html.push(concat!(
                 r#"<pre class="frontmatter language-yaml" style="display: none;">"#,
                 r#"<code class="language-yaml is-loaded">"#
@@ -228,6 +236,7 @@ impl Writer<'_> {
             }
             Kind::Frontmatter => self.end_code(),
             Kind::Paragraph => self.html.push("</p>"),
+            Kind::Address => self.html.push("</a>"),
             Kind::Quote => self.html.push("\n</blockquote>"),
             Kind::Heading(level) => {
                 self.html.push("</h");
@@ -290,6 +299,35 @@ impl Writer<'_> {
             parts().for_each(|part| self.html.push_class(part));
             self.html.push(r#" language-none is-loaded">"#);
         }
+    }
+
+    /// An address in `<…>`. If it runs a program, it is left out, as in a wikilink.
+    fn address(&mut self, text: &str) {
+        let address = text.get(1..text.len() - 1).unwrap_or_default();
+        let is_mail = is_mail(address);
+        // As the note has it, or `mailto:`.
+        let (scheme, address) = match without_scheme(address) {
+            rest if is_mail && rest.len() == address.len() => ("mailto:", rest),
+            rest if is_mail => (address.strip_suffix(rest).unwrap_or_default(), rest),
+            _ => ("", address),
+        };
+        self.html.push("<a");
+        if is_mail || !is_program(address) {
+            self.html.push(" href=\"");
+            self.html.push(scheme);
+            self.html.push_address(address);
+            self.html.push("\"");
+        }
+        self.html
+            .push(r#" class="external-link" rel="noopener nofollow""#);
+        let is_plain = |(at, _)| !needs_encoding(address, at);
+        if is_mail || !address.char_indices().all(is_plain) {
+            self.html.push(" aria-label=\"");
+            self.html.push(scheme);
+            self.html.push_address(address);
+            self.html.push(r#"" data-tooltip-position="top""#);
+        }
+        self.html.push(r#" target="_blank">"#);
     }
 
     /// Obsidian leaves out the address if a browser would run it as a program. That is captured for
@@ -393,6 +431,16 @@ fn digit(level: u8) -> &'static str {
     }
 }
 
+/// Whether the character that starts here is written as `%` and its bytes in an address, by
+/// `autolinks/unicode-path`. What has that form already stays, by `external-link--bare-before-markup`.
+fn needs_encoding(address: &str, at: usize) -> bool {
+    match address.as_bytes().get(at..).unwrap_or_default() {
+        [b'%', first, second, ..] => !(first.is_ascii_hexdigit() && second.is_ascii_hexdigit()),
+        [first, ..] => !(first.is_ascii_alphanumeric() || b";/?:@&=+$,-_.!~*'()#".contains(first)),
+        [] => false,
+    }
+}
+
 /// Whether a browser may take the address for a program. It ignores the case, and white space and
 /// control characters before the scheme and in it.
 fn is_program(address: &str) -> bool {
@@ -491,6 +539,27 @@ impl Html {
                 self.push(" ");
             }
             self.push_text(part);
+        }
+    }
+
+    /// In double quotes. All that is not encoded is ASCII, and only `&` of it has to be escaped.
+    fn push_address(&mut self, address: &str) {
+        const DIGITS: &str = "0123456789ABCDEF";
+        for (at, character) in address.char_indices() {
+            let character = address
+                .get(at..at + character.len_utf8())
+                .unwrap_or_default();
+            if !needs_encoding(address, at) {
+                self.push(if character == "&" { "&amp;" } else { character });
+                continue;
+            }
+            for byte in character.bytes() {
+                self.push("%");
+                for digit in [byte / 16, byte % 16] {
+                    let digit = digit as usize;
+                    self.push(DIGITS.get(digit..=digit).unwrap_or_default());
+                }
+            }
         }
     }
 

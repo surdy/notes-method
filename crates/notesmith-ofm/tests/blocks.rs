@@ -142,7 +142,9 @@ fn what_is_no_frontmatter() {
 
 /// The tree in short: code blocks as `[info|content]`, code as `<content>`, wikilinks in `{}`,
 /// headings as `(level content)`, lines across the page as `---`, quotes in `«»`, lists as
-/// `-` or `1` with their items in `‹›`, twice if they are loose, escapes as `^` and the character, and line endings as `/`, or as `!/` if they are hard. Blocks are apart by a space.
+/// `-` or `1` with their items in `‹›`, twice if they are loose, escapes as `^` and the character, and line endings as `/`, or as `!/` if they are hard.
+/// HTML is in `⟨⟩`, and what is shown of an address in `@()`. Blocks are
+/// apart by a space.
 fn short(source: &str) -> String {
     let note = parse(source).unwrap();
     short_blocks(&note, note.root())
@@ -177,6 +179,8 @@ fn short_node(note: &Document, id: NodeId) -> String {
         Kind::Fragment => format!("#{text}"),
         Kind::Alias => format!("|{text}"),
         Kind::HardBreak => "!/".to_string(),
+        Kind::InlineHtml => format!("⟨{}⟩", children()),
+        Kind::Address => format!("@({})", children()),
         _ => text.replace("\r\n", "/").replace(['\r', '\n'], "/"),
     }
 }
@@ -614,6 +618,126 @@ fn wikilinks() {
     // An embed is no link, and is still text.
     assert_eq!(short("![[a]] !![[a]] ! [[b]]"), "![[a]] !![[a]] ! {b}");
     assert_eq!(short("\\![[a]]"), "^!{a}");
+}
+
+#[test]
+fn html_in_a_text() {
+    // raw-html/minimal-inline, minimal-comment, malformed-space-after-bracket, malformed-unclosed-tag
+    assert_eq!(short("a <b>c</b> d\n"), "a ⟨<b>⟩c⟨</b>⟩ d");
+    assert_eq!(short("a <!-- b --> c\n"), "a ⟨<!-- b -->⟩ c");
+    assert_eq!(short("a < b>c</ b>\n"), "a < b>c</ b>");
+    assert_eq!(short("a <b c\n"), "a <b c");
+    // raw-html/boundary-custom-element, unicode-tag-name, boundary-processing-instruction-over-two-lines
+    assert_eq!(short("<my-tag>a</my-tag>\n"), "⟨<my-tag>⟩a⟨</my-tag>⟩");
+    assert_eq!(short("<größe>a</größe>\n"), "<größe>a</größe>");
+    assert_eq!(short("x <? a\nb ?> y\n"), "x <? a/b ?> y");
+    // commonmark/raw-html: 236d4faaea, 25767fd99d, 3e3abd76e9, 441786061c, 53a63359ef, ac8da9c499,
+    // c3a0c91449, d21429b45e, d8e288c488, de37f31200, edf1f270e2, eec99f6108
+    assert_eq!(
+        short("<a foo=\"bar\" bam = 'baz <em>\"</em>'\n_boolean zoop:33=zoop:33 />\n"),
+        "⟨<a foo=\"bar\" bam = 'baz <em>\"</em>'/_boolean zoop:33=zoop:33 />⟩"
+    );
+    for text in [
+        "<a h*#ref=\"hi\">",
+        "<a href=\"hi'> <a href=hi'>",
+        "< a>< foo><bar/ > <foo bar=baz bim!bop />",
+        "foo <!--> foo -->",
+        "foo <!---> foo -->",
+        "<33> <__>",
+        "</a href=\"foo\">",
+        "foo <!-- this is a -- comment - with hyphens -->",
+    ] {
+        assert_eq!(short(text), text);
+    }
+    assert_eq!(short("foo <![CDATA[>&<]]>\n"), "foo ⟨<![CDATA[>&<]]>⟩");
+    assert_eq!(short("<a/><b2/>\n"), "⟨<a/>⟩⟨<b2/>⟩");
+    assert_eq!(short("foo <a href=\"\\*\">\n"), "foo ⟨<a href=\"\\*\">⟩");
+    assert_eq!(short("foo <?php echo $a; ?>\n"), "foo ⟨<?php echo $a; ?>⟩");
+    // From remark-parse 8 alone.
+    assert_eq!(short("a <!b \nc> <!b>"), "a ⟨<!b /c>⟩ <!b>");
+    assert_eq!(short("a <!---->b"), "a ⟨<!---->⟩b");
+    assert_eq!(short("a <!--b--->c"), "a <!--b--->c");
+    assert_eq!(short("a <? b\u{2028} ?> <??>"), "a <? b\u{2028} ?> ⟨<??>⟩");
+    assert_eq!(short("> a <b\n> c='\n> d'>"), "«a ⟨<b/c='/d'>⟩»");
+    assert_eq!(short("\\<b> `<b>` <b `c`>"), "^<b> <<b>> <b <c>>");
+    for text in ["a <b 1>", "a <b c=>", "a <b c=\u{1}>", "a <b c='d'e>"] {
+        assert_eq!(short(text), text);
+    }
+    assert_eq!(short("a <b c=\u{a0}>"), "a ⟨<b c=\u{a0}>⟩");
+    // A value without quotes can have white space that is not of ASCII, and it can also end there.
+    assert_eq!(short("a <b c=d\u{a0}e>"), "a ⟨<b c=d\u{a0}e>⟩");
+    assert_eq!(short("a <b c=d\u{a0}e=f>"), "a ⟨<b c=d\u{a0}e=f>⟩");
+    assert_eq!(short("a <b c=d\u{a0}1=f>"), "a <b c=d\u{a0}1=f>");
+    assert_eq!(short("a <b c=de=f>"), "a <b c=de=f>");
+    assert_eq!(short("a <b c= \u{a0}d=f>"), "a <b c= \u{a0}d=f>");
+    assert_eq!(
+        short("a <b c=\u{a0}\u{a0}d=f>"),
+        "a ⟨<b c=\u{a0}\u{a0}d=f>⟩"
+    );
+}
+
+#[test]
+fn addresses_in_brackets() {
+    // commonmark/autolinks: 01d978b2c7, 49b65b08da, 503aabe95d, eb89a9f38e; what is none there:
+    // 4267cdbee3, 5c2bb42ee7, 5dcee6924c, 69eb323da8, c297dc2972, d3df01f41b, eac84d7d8d
+    assert_eq!(short("<http://foo.bar.baz>\n"), "@(http://foo.bar.baz)");
+    assert_eq!(short("<foo@bar.example.com>\n"), "@(foo@bar.example.com)");
+    assert_eq!(short("<https://../>\n"), "@(https://../)");
+    let source = "<https://example.com/\\[\\>\n";
+    assert_eq!(short(source), "@(https://example.com/\\[\\)");
+    for text in [
+        "<a+b+c:d>",
+        "<m:abc>",
+        "< https://foo.bar >",
+        "<localhost:5001/foo>",
+        "<>",
+        "<https://foo.bar/baz bim>",
+        "<foo.bar.baz>",
+    ] {
+        assert_eq!(short(text), text);
+    }
+    // autolinks/boundary-custom-scheme-in-brackets, malformed-unclosed-angle
+    assert_eq!(
+        short("<obsidian://open?vault=x> <made-up:thing> <a@example.com>\n"),
+        "@(obsidian://open?vault=x) <made-up:thing> @(a@example.com)"
+    );
+    assert_eq!(short("<https://example.com\n"), "<https://example.com");
+    // From remark-parse 8 alone.
+    assert_eq!(short("<MailTo:a@b> <mailto:a>"), "@(a@b) <mailto:a>");
+    assert_eq!(
+        short("<é://x> </a://b> <!x@y>"),
+        "@(é://x) @(/a://b) @(!x@y)"
+    );
+    assert_eq!(short("<a://> <a@> <@b> <://b>"), "@(a://) <a@> <@b> <://b>");
+    assert_eq!(short("<a:/b@c> <a:b@c>"), "<a:/b@c> @(a:b@c)");
+    assert_eq!(short("<a://b\nc>"), "<a://b/c>");
+}
+
+#[test]
+fn an_open_link_ends_addresses() {
+    let address = "<x://y>";
+    // The rule is that of raw-html/malformed-unclosed-link-tag, malformed-link-tag-closed-as-block and
+    // boundary-link-tag-with-tab. They have it for `[c](d)`.
+    for (before, is_link) in [
+        ("a <a href=\"x\"> b\n\n", false),
+        ("a <A href=\"x\"> b\n\n", false),
+        ("a <a href=\"x\"> b</a>\n\n", true),
+        ("a <a href=\"x\"> b</A>\n\n", true),
+        ("a <a\thref=\"x\">\n\n", true),
+        ("a <a>\n\n", true),
+        ("a <abbr title=\"x\">\n\n", true),
+    ] {
+        let expected = if is_link { "@(x://y)" } else { address };
+        assert!(
+            short(&format!("{before}{address} [[a]]")).ends_with(&format!("{expected} {{a}}")),
+            "{before:?}"
+        );
+    }
+    // Not captured: nobody sees what is in a comment.
+    assert_eq!(
+        short("%%<a href=\"x\">%% <x://y>").split(' ').next_back(),
+        Some("@(x://y)")
+    );
 }
 
 #[test]

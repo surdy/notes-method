@@ -50,6 +50,12 @@ pub enum Kind {
     FencedCode,
     /// The language of code and whatever is after it, with texts and escapes.
     Info,
+    /// A tag, a comment or something like it in a text. It is not
+    /// safe to give it to a browser.
+    InlineHtml,
+    /// An address in `<…>`: anything with `://` in it, or that of a mail. Its child is the text to show, which
+    /// is without `mailto:`. It can be one that runs a program.
+    Address,
     /// Code in a line. Its children are its content, without a space or a line ending that is only
     /// there to keep the backticks apart from it.
     CodeSpan,
@@ -128,7 +134,10 @@ const _: () = assert!(size_of::<Node>() <= 24);
 
 impl Kind {
     fn is_inline(self) -> bool {
-        matches!(self, Self::CodeSpan | Self::Info | Self::Wikilink)
+        matches!(
+            self,
+            Self::CodeSpan | Self::Info | Self::Wikilink | Self::InlineHtml | Self::Address
+        )
     }
 }
 

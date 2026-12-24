@@ -32,6 +32,29 @@ pub fn all(bytes: usize) -> Vec<(&'static str, String)> {
         ("wikilinks that are not normal", "[[\u{a0}a\u{a0}b#|]]"),
         ("open images", "![a "),
         ("open tags", "<a b=\""),
+        ("open links in HTML", "<a "),
+        ("tags", "<a>"),
+        ("tags with values", "<b c=d e='f'>"),
+        ("open tags with names", "<a b c=d "),
+        ("open values", "<a b='<a c=\""),
+        ("values with U+00A0", "a <b c=\u{a0}d"),
+        ("brackets", "<"),
+        ("open end tags", "</a "),
+        ("open comments", "<!-- "),
+        ("comments of a dash", "a <!--b- "),
+        ("open instructions", "a <?"),
+        ("open instructions of lines", "a <?\n"),
+        ("open declarations", "a <!a b "),
+        ("open declarations of spaces", "a <!a  "),
+        ("open character data", "a <![CDATA["),
+        ("open addresses", "<a://b"),
+        ("open mail addresses", "<a@b"),
+        ("open schemes", "<a"),
+        ("addresses", "<a://b>"),
+        ("addresses that end late", "<a://b "),
+        ("blocks of HTML", "<p>\n\n"),
+        ("blocks of a comment", "<!---->\n"),
+        ("single tags", "<b>\n\n"),
         ("quotes", "> "),
         ("lists", "- "),
         ("empty items", "-\n"),
@@ -73,6 +96,16 @@ pub fn all(bytes: usize) -> Vec<(&'static str, String)> {
     patterns.push(("a long line below, with an end", after("a\n", "-") + "a"));
     patterns.push(("a long line across", after("a\nb\n", "* ") + "a"));
     patterns.push(("a comment without an end", after("%%\n", "# a\n---\n")));
+    patterns.push(("a tag without an end", after("a <b ", "c ")));
+    patterns.push(("a tag of spaces", after("<b", " ")));
+    patterns.push(("a tag of U+00A0", after("a <b c=", "\u{a0}")));
+    patterns.push(("a value of U+00A0", after("a <b c=", "d\u{a0}")));
+    patterns.push((
+        "values that are apart by U+00A0",
+        after("a <b c=d", "\u{a0}c=d"),
+    ));
+    patterns.push(("a comment without an end in HTML", after("<!--\n", "a\n\n")));
+    patterns.push(("a script without an end", after("<script>\n", "</")));
     // No run of backticks has an end, and each asks for all lengths up to its own.
     let runs = |lengths: &mut dyn Iterator<Item = usize>| {
         let mut text = String::new();
