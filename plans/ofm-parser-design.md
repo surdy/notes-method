@@ -38,9 +38,10 @@ pub const THIRD_PARTY: &str = include_str!("../THIRD-PARTY.md");
 - **Each node has a span**, a range of bytes of the file, with its markers. Parts that somebody will
   want to change have a span of their own: the target, heading and alias of a wikilink, the address
   of a link, the character of a task. #326 rewrites links with these.
-- Text is a node for each run that stands in the file as it is. An escape, an entity and a line
-  ending are nodes of their own, so a position inside a text is always exact. The writer puts them
-  together.
+- Text is a node for each run that stands in the file as it is, across lines. An escape and an entity
+  are nodes of their own, and where something is left out between two lines, such as the indentation
+  of code or the marker of a quote, another text starts. So a position inside a text is always
+  exact. The writer puts them together, and finds the line endings in them.
 - Code has its content as children, without indentation and padding. What stands after a fence is a
   child `Info`, with its escapes.
 - `[a]` and `[a][b]` are nodes whether or not `b` is defined, as in remark-parse 8. The writer
@@ -107,10 +108,10 @@ is.
 test counts both places. Lines and runs of markers are counted before they are listed. Nodes are in
 parts of 4,096, of which only the first grows.
 
-Measured up to step 2: at most 24 bytes are kept and 36 allocated at once for each byte of the note,
-the first with one letter in each line, the second with blank lines in code. Ordinary paragraphs
-keep 1, and a line of 20 MiB nearly nothing. The tests allow 25 and 38, and 180 MiB for whatever
-note. The proof of concept has a table entry for each byte, about 160 bytes for each byte of the
+Measured up to step 3: at most 18 bytes are kept and 24 allocated at once for each byte of the note,
+the first with code of one letter after code, the second with paragraphs of one letter. Ordinary
+paragraphs and a line of 20 MiB keep nearly nothing. A plain note of 4 million lines has three nodes,
+so it is the budget of lines that ends it. The tests allow 19 and 26, and 180 MiB for whatever note. The proof of concept has a table entry for each byte, about 160 bytes for each byte of the
 longest paragraph.
 
 ## Blocks
@@ -212,6 +213,18 @@ question is asked:
   the entry that will ask**, so each `](` knows where its link ends, or that it does not. A cursor
   would have to go back and forth. In `[ [a](x y` repeated, followed by `](x y` repeated, that is
   quadratic, or wrong if it cannot go back. #317 brings this text as a test.
+
+**Once content nests, backticks need more** than step 2 has, by its review:
+
+- **The limit is a parameter of the question.** Code in emphasis or in a link must end before that
+  does. Today the limit is the end of the block.
+- **An answer behind the limit is none**, and the next shorter length is tried. The cursor must not
+  move for it, because what comes after the limit will ask for the same run.
+- **Questions that are asked ahead**, such as whether a `*` is in code, must not move a cursor
+  either. Their answer is stored with the entry that asks, as for links.
+- **Code spans are provisional until all inlines are there.** In nine captured notes emphasis, a
+  link, a tag, an address, a comment or a highlight takes the backtick first. The parser goes from
+  left to right, so this comes with each of them, and needs no change of the rule for code.
 
 | Question | Table |
 |---|---|
