@@ -1,0 +1,295 @@
+diff --git a/src/parser/inlines.rs b/src/parser/inlines.rs
+index b2814bc..1de4952 100644
+--- a/src/parser/inlines.rs
++++ b/src/parser/inlines.rs
+@@ -126,6 +126,8 @@ pub struct Subject<'a: 'd, 'r, 'o, 'd, 'c, 'p> {
+     pub backticks: [usize; MAXBACKTICKS + 1],
+     pub scanned_for_backticks: bool,
+     dead_link_openers: usize,
++    nesting: usize,
++    in_link: bool,
+     pub(crate) relaxed_autolink_dead_zone_end: usize,
+     pub(crate) autolink_extent: Range<usize>,
+     bracket_closers: Option<PositionMap<usize>>,
+@@ -183,6 +185,8 @@ impl<'a, 'r, 'o, 'd, 'c, 'p> Subject<'a, 'r, 'o, 'd, 'c, 'p> {
+             backticks: [0; MAXBACKTICKS + 1],
+             scanned_for_backticks: false,
+             dead_link_openers: 0,
++            nesting: 0,
++            in_link: false,
+             relaxed_autolink_dead_zone_end: 0,
+             autolink_extent: 0..0,
+             bracket_closers: None,
+@@ -329,7 +333,8 @@ impl<'a, 'r, 'o, 'd, 'c, 'p> Subject<'a, 'r, 'o, 'd, 'c, 'p> {
+                     }
+                 }
+             }
+-            b'*' | b'_' | b'\'' | b'"' => Some(self.handle_delim(b)),
++            b'*' | b'_' => Some(self.handle_emphasis(start_line, line_offsets)),
++            b'\'' | b'"' => Some(self.handle_delim(b)),
+             b'-' => Some(self.handle_hyphen()),
+             b'.' => Some(self.handle_period()),
+             b'[' => {
+@@ -342,14 +347,7 @@ impl<'a, 'r, 'o, 'd, 'c, 'p> Subject<'a, 'r, 'o, 'd, 'c, 'p> {
+                 }
+ 
+                 if wikilink_inl.is_none() {
+-                    let inl = self.make_inline(
+-                        NodeValue::Text("[".into()),
+-                        self.scanner.pos - 1,
+-                        self.scanner.pos - 1,
+-                    );
+-                    self.push_bracket(false, inl);
+-
+-                    Some(inl)
++                    self.handle_link(node, false, start_line, line_offsets)
+                 } else {
+                     wikilink_inl
+                 }
+@@ -371,13 +369,7 @@ impl<'a, 'r, 'o, 'd, 'c, 'p> Subject<'a, 'r, 'o, 'd, 'c, 'p> {
+                     wikilink_inl
+                 } else if self.peek_byte() == Some(b'[') && self.peek_byte_n(1) != Some(b'^') {
+                     self.scanner.pos += 1;
+-                    let inl = self.make_inline(
+-                        NodeValue::Text("![".into()),
+-                        self.scanner.pos - 2,
+-                        self.scanner.pos - 1,
+-                    );
+-                    self.push_bracket(true, inl);
+-                    Some(inl)
++                    self.handle_link(node, true, start_line, line_offsets)
+                 } else {
+                     Some(self.make_inline(
+                         NodeValue::Text("!".into()),
+@@ -418,7 +410,7 @@ impl<'a, 'r, 'o, 'd, 'c, 'p> Subject<'a, 'r, 'o, 'd, 'c, 'p> {
+                 let startpos = self.scanner.pos;
+                 self.scanner.pos = endpos;
+ 
+-                let mut contents: Cow<str> = if endpos == self.input.len() {
++                let mut contents: Cow<str> = if endpos == self.input.len() && self.nesting == 0 {
+                     let mut contents = mem::take(&mut self.input);
+                     strings::remove_from_start(&mut contents, startpos);
+                     contents.into()
+@@ -490,6 +482,104 @@ impl<'a, 'r, 'o, 'd, 'c, 'p> Subject<'a, 'r, 'o, 'd, 'c, 'p> {
+         )
+     }
+ 
++    fn handle_emphasis(&mut self, start_line: usize, line_offsets: &[usize]) -> Node<'a> {
++        let start = self.scanner.pos;
++        let Some((mark, length)) = emphasis_end(&self.input.as_bytes()[start..]) else {
++            self.scanner.pos += 1;
++            let mark = self.input[start..start + 1].to_string();
++            return self.make_inline(NodeValue::Text(mark.into()), start, start);
++        };
++        let value = match mark {
++            1 => NodeValue::Emph(NodeEmph::default()),
++            _ => NodeValue::Strong(NodeStrong::default()),
++        };
++        let node = self.make_inline(value, start, start);
++        self.parse_inside(node, start + mark..start + length, start_line, line_offsets);
++
++        self.line_offset = line_offsets[self.line - start_line];
++        self.scanner.pos = start + length + mark;
++        self.end_here(node);
++        node
++    }
++
++    fn end_here(&mut self, node: Node<'a>) {
++        let end = self.scanner.pos - 1;
++        let end = self.make_inline(NodeValue::SoftBreak, end, end);
++        node.data_mut().sourcepos.end = end.data().sourcepos.end;
++    }
++
++    /// The bracket is behind us. It starts a link if there is an address after the one that
++    /// closes it. Only then is the inside looked at.
++    fn handle_link(
++        &mut self,
++        node: Node<'a>,
++        is_image: bool,
++        start_line: usize,
++        line_offsets: &[usize],
++    ) -> Option<Node<'a>> {
++        let start = self.scanner.pos;
++        let mark = if is_image { "![" } else { "[" };
++        let text = self.make_inline(NodeValue::Text(mark.into()), start - mark.len(), start - 1);
++        if self.in_link && !is_image {
++            return Some(text);
++        }
++        let Some(length) = closing_bracket(&self.input.as_bytes()[start..]) else {
++            return Some(text);
++        };
++        node.append(text);
++        self.push_bracket(is_image, text);
++        self.scanner.pos = start + length;
++        let (line, column_offset) = (self.line, self.column_offset);
++        if self.handle_close_bracket(line_offsets).is_some() {
++            self.scanner.pos = start;
++            return None;
++        }
++        let end = self.scanner.pos;
++        let link = node.last_child()?;
++        if matches!(link.data().value, NodeValue::Link(_) | NodeValue::Image(_)) {
++            let in_link = mem::replace(&mut self.in_link, true);
++            // The lines of the address come after those of the inside.
++            let address = (self.line - line, self.column_offset);
++            (self.line, self.column_offset) = (line, column_offset);
++            self.parse_inside(link, start..start + length, start_line, line_offsets);
++            self.in_link = in_link;
++            if address.0 > 0 {
++                (self.line, self.column_offset) = (self.line + address.0, address.1);
++            }
++            self.line_offset = line_offsets[self.line - start_line];
++            self.scanner.pos = end;
++            self.end_here(link);
++        }
++        None
++    }
++
++    fn parse_inside(
++        &mut self,
++        node: Node<'a>,
++        inside: std::ops::Range<usize>,
++        start_line: usize,
++        line_offsets: &[usize],
++    ) {
++        // What is inside ends where the closing marker starts, so everything that looks at the
++        // end of the input, or remembers a place in it, has to forget the rest for a while.
++        let rest = self.input.split_off(inside.end);
++        let brackets = mem::take(&mut self.brackets);
++        let bracket_closers = self.bracket_closers.take();
++        let scanned_for_backticks = mem::take(&mut self.scanned_for_backticks);
++        let backticks = self.backticks;
++        let stack_bottom = inside.start;
++        self.nesting += 1;
++        self.scanner.pos = stack_bottom;
++        while self.parse_inline(node, start_line, line_offsets) {}
++        self.process_emphasis(stack_bottom);
++        self.nesting -= 1;
++        self.brackets = brackets;
++        self.bracket_closers = bracket_closers;
++        self.scanned_for_backticks = scanned_for_backticks;
++        self.backticks = backticks;
++        self.input.push_str(&rest);
++    }
++
+     fn handle_newline(&mut self) -> Node<'a> {
+         let nlpos = self.scanner.pos;
+         self.scanner.pos += 1;
+@@ -2917,3 +3007,67 @@ mod tests {
+         assert_eq!(subject.scanner.pos, 1);
+     }
+ }
++
++/// Where the emphasis ends that starts with this text, as Obsidian sees it: the length of the
++/// markers, and where the closing one starts. What is in between does not matter.
++pub(crate) fn emphasis_end(text: &[u8]) -> Option<(usize, usize)> {
++    let mark = *text.first()?;
++    let is_empty = |inside: &[u8]| inside.iter().all(u8::is_ascii_whitespace);
++    let strong = || {
++        let mut at = 2;
++        while text.get(1) == Some(&mark) && at + 1 < text.len() {
++            if text[at] == b'\\' {
++                at += 2;
++                continue;
++            }
++            if text[at] == mark && text[at + 1] == mark {
++                if is_empty(&text[2..at]) && text.get(at + 2) != Some(&mark) {
++                    return None;
++                }
++                // Of a longer run, the last two.
++                if text.get(at + 2) != Some(&mark) {
++                    return Some((2, at));
++                }
++            }
++            at += 1;
++        }
++        None
++    };
++    let emphasis = || {
++        let mut at = 1;
++        while at < text.len() {
++            if text[at] == b'\\' {
++                at += 2;
++            } else if text[at] != mark {
++                at += 1;
++            } else if text.get(at + 1) == Some(&mark) {
++                at += 2;
++            } else if is_empty(&text[1..at]) || text[at - 1] == mark {
++                return None;
++            } else if mark == b'*' || !text.get(at + 1).is_some_and(u8::is_ascii_alphanumeric) {
++                return Some((1, at));
++            } else {
++                at += 1;
++            }
++        }
++        None
++    };
++    strong().or_else(emphasis)
++}
++
++/// The bracket that closes one that was opened before this text.
++fn closing_bracket(text: &[u8]) -> Option<usize> {
++    let mut depth = 0;
++    let mut at = 0;
++    while at < text.len() {
++        match text[at] {
++            b'\\' => at += 1,
++            b'[' => depth += 1,
++            b']' if depth == 0 => return Some(at),
++            b']' => depth -= 1,
++            _ => {}
++        }
++        at += 1;
++    }
++    None
++}
+diff --git a/src/parser/mod.rs b/src/parser/mod.rs
+index 0ea2525..d83d0ce 100644
+--- a/src/parser/mod.rs
++++ b/src/parser/mod.rs
+@@ -1736,11 +1736,7 @@ where
+             return false;
+         };
+ 
+-        let has_content = {
+-            let mut ast = container.data_mut();
+-            self.resolve_reference_link_definitions(container, &mut ast)
+-        };
+-        if has_content {
++        {
+             container.data_mut().value = NodeValue::Heading(NodeHeading {
+                 level: match sc {
+                     scanners::SetextChar::Equals => 1,
+@@ -1761,7 +1757,15 @@ where
+         container: Node<'a>,
+         line: &str,
+     ) -> Option<scanners::SetextChar> {
+-        if node_matches!(container, NodeValue::Paragraph) && !self.options.parse.ignore_setext {
++        let is_one_line = |container: Node<'a>| {
++            let ast = container.data();
++            let lines = ast.lines.as_ref();
++            lines.is_some_and(|lines| lines.content.trim_end().lines().count() == 1)
++        };
++        if self.indent == 0
++            && node_matches!(container, NodeValue::Paragraph)
++            && is_one_line(container)
++        {
+             scanners::setext_heading_line(&line[self.first_nonspace..])
+         } else {
+             None
+@@ -2843,6 +2847,15 @@ where
+ 
+             let mut subch = item.first_child();
+             while let Some(subitem) = subch {
++                // A blank line anywhere inside is enough, however deep.
++                let is_loose = match subitem.data().value {
++                    NodeValue::List(ref list) => !list.tight,
++                    NodeValue::CodeBlock(ref code) => code.literal.trim_end().contains("\n\n"),
++                    _ => false,
++                };
++                if is_loose {
++                    return false;
++                }
+                 if (item.next_sibling().is_some() || subitem.next_sibling().is_some())
+                     && subitem.ends_with_blank_line()
+                 {

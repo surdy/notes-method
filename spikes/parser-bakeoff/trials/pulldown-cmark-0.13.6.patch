@@ -1,0 +1,134 @@
+diff --git a/src/firstpass.rs b/src/firstpass.rs
+index 1f1f42f..0b1a7ff 100644
+--- a/src/firstpass.rs
++++ b/src/firstpass.rs
+@@ -661,9 +661,12 @@ impl<'a, 'b> FirstPass<'a, 'b> {
+                 }) if bytes[start] == b'\\' => Some(start),
+                 _ => None,
+             };
++            let margin = line_start.bytes_scanned();
+             if !line_start.scan_space(4) {
+                 let ix_new = ix + line_start.bytes_scanned();
+-                if current_container {
++                // The heading is one line, and its underline starts at the margin.
++                let is_one_line = self.text[start_ix..ix].trim_end().lines().count() == 1;
++                if current_container && is_one_line && line_start.bytes_scanned() == margin {
+                     if let Some(ix_setext) =
+                         self.parse_setext_heading(ix_new, node_ix, trailing_backslash_pos.is_some())
+                     {
+@@ -1521,6 +1524,11 @@ impl<'a, 'b> FirstPass<'a, 'b> {
+             if list_flags.get().contains(ListFlags::IS_TIGHT) {
+                 surgerize_tight_list(&mut self.tree, cur_ix);
+                 self.begin_list_item = None;
++            } else if let Some(outer) = self.tree.peek_grandparent() {
++                // A blank line anywhere inside is enough, however deep.
++                if let ItemBody::List(ref list_flags, _, _) = self.tree[outer].item.body {
++                    list_flags.set(list_flags.get() & !ListFlags::IS_TIGHT);
++                }
+             }
+         }
+     }
+diff --git a/src/parse.rs b/src/parse.rs
+index 842fe9c..c036092 100644
+--- a/src/parse.rs
++++ b/src/parse.rs
+@@ -405,6 +405,44 @@ impl<'input, F: BrokenLinkCallback<'input>> Parser<'input, F> {
+ 
+         while let Some(mut cur_ix) = cur {
+             match self.tree[cur_ix].item.body {
++                ItemBody::MaybeEmphasis(..)
++                    if matches!(block_text.as_bytes()[self.tree[cur_ix].item.start], b'*' | b'_') =>
++                {
++                    let start = self.tree[cur_ix].item.start;
++                    // Not past the emphasis that this is in.
++                    let mut last = cur_ix;
++                    while let Some(next) = self.tree[last].next {
++                        last = next;
++                    }
++                    let limit = self.tree[last].item.end;
++                    let end = emphasis_end(&block_text.as_bytes()[start..limit]);
++                    // What is inside is looked at when it is reached.
++                    let found = end.and_then(|(mark, length)| {
++                        let first = scan_nodes_to_ix(&self.tree, Some(cur_ix), start + mark)?;
++                        let mut last = first;
++                        while self.tree[last].item.end < start + length {
++                            last = self.tree[last].next?;
++                        }
++                        let after = self.tree[last].next;
++                        let after = scan_nodes_to_ix(&self.tree, after, start + length + mark);
++                        Some((mark, length, first, last, after))
++                    });
++                    if let Some((mark, length, first, last, after)) = found {
++                        self.tree[cur_ix].item.body = match mark {
++                            1 => ItemBody::Emphasis,
++                            _ => ItemBody::Strong,
++                        };
++                        self.tree[cur_ix].item.end = start + length + mark;
++                        self.tree[cur_ix].child = Some(first);
++                        self.tree[cur_ix].next = after;
++                        self.tree[last].next = None;
++                        self.tree[last].item.end = start + length;
++                    } else {
++                        self.tree[cur_ix].item.body = ItemBody::Text {
++                            backslash_escaped: false,
++                        };
++                    }
++                }
+                 ItemBody::MaybeHtml => {
+                     let next = self.tree[cur_ix].next;
+                     let autolink = if let Some(next_ix) = next {
+diff --git a/src/scanners.rs b/src/scanners.rs
+index 19cee81..ecd79ca 100644
+--- a/src/scanners.rs
++++ b/src/scanners.rs
+@@ -1564,3 +1564,50 @@ mod test {
+         }
+     }
+ }
++
++/// Where the emphasis ends that starts with this text, as Obsidian sees it: the length of the
++/// markers, and where the closing one starts. What is in between does not matter.
++pub(crate) fn emphasis_end(text: &[u8]) -> Option<(usize, usize)> {
++    let mark = *text.first()?;
++    let is_empty = |inside: &[u8]| inside.iter().all(u8::is_ascii_whitespace);
++    let strong = || {
++        let mut at = 2;
++        while text.get(1) == Some(&mark) && at + 1 < text.len() {
++            if text[at] == b'\\' {
++                at += 2;
++                continue;
++            }
++            if text[at] == mark && text[at + 1] == mark {
++                if is_empty(&text[2..at]) && text.get(at + 2) != Some(&mark) {
++                    return None;
++                }
++                // Of a longer run, the last two.
++                if text.get(at + 2) != Some(&mark) {
++                    return Some((2, at));
++                }
++            }
++            at += 1;
++        }
++        None
++    };
++    let emphasis = || {
++        let mut at = 1;
++        while at < text.len() {
++            if text[at] == b'\\' {
++                at += 2;
++            } else if text[at] != mark {
++                at += 1;
++            } else if text.get(at + 1) == Some(&mark) {
++                at += 2;
++            } else if is_empty(&text[1..at]) || text[at - 1] == mark {
++                return None;
++            } else if mark == b'*' || !text.get(at + 1).is_some_and(u8::is_ascii_alphanumeric) {
++                return Some((1, at));
++            } else {
++                at += 1;
++            }
++        }
++        None
++    };
++    strong().or_else(emphasis)
++}

@@ -1,6 +1,6 @@
 # ADR-0001: Native OFM Parser Instead of TurboVault
 
-**Status**: Accepted  
+**Status**: Superseded by [ADR 0027](0027-own-parser-from-remark-parse-8.md) (2026-12-23). What it describes stays in use until the new parser is built  
 **Date**: 2025 (early implementation)
 
 ## Context

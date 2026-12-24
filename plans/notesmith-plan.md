@@ -103,7 +103,7 @@ The architecture is optimized for a workflow where the **user guides architectur
 | Desktop shell | **Tauri v2** | Thin native shell pointing at localhost, deep-link support, tray, native windowing |
 | Daemon / API | **Axum + Tokio** | HTTP-first REST API with native SSE support |
 | Editor | **CodeMirror 6** | Incremental editing, extensible markdown grammar, live preview decorations |
-| Markdown renderer | **comrak** | Rust CommonMark + GFM renderer; also powers copy-as-HTML |
+| Markdown renderer | **comrak**, to be replaced | Rust CommonMark + GFM renderer; also powers copy-as-HTML. Decided but not built: a parser of our own based on remark-parse 8, `notesmith-ofm`, for rendering, indexing and link rewriting ([ADR 0027](../docs/adr/0027-own-parser-from-remark-parse-8.md), [design](ofm-parser-design.md)) |
 | Frontmatter | **serde + serde_yaml** | YAML parsing with preservation of unknown keys |
 | Structured query cache | **SQLite via rusqlite** | Rebuildable local cache for views and dashboard queries |
 | Full-text search | **Tantivy** | Embedded full-text search index separate from the SQLite cache |
@@ -125,7 +125,7 @@ The architecture is optimized for a workflow where the **user guides architectur
 | `rusqlite` | Cache access |
 | `tantivy` | Search index |
 | `minijinja` | Templates |
-| `comrak` | Markdown → HTML rendering |
+| `comrak` | Markdown → HTML rendering, until `notesmith-ofm` replaces it (ADR 0027) |
 | `git2` | Git automation |
 | `blake3` | Content hashes |
 | `tracing`, `tracing-subscriber` | Structured logs |
@@ -250,7 +250,7 @@ notesmith/
 │   ├── notesmith-tasks/       # task parsing, config-backed status resolution
 │   ├── notesmith-hooks/       # subprocess hook runner + payload contracts
 │   ├── notesmith-git/         # opt-in git timers and sync helpers
-│   ├── notesmith-html/        # comrak-based HTML rendering and clipboard helpers
+│   ├── notesmith-html/        # comrak-based HTML rendering and clipboard helpers (its parsing moves to the planned notesmith-ofm, ADR 0027)
 │   ├── notesmith-clip/        # server-side web clipping (SSRF-guarded fetch, readability, HTML→Markdown)
 │   ├── notesmith-config/      # global/per-vault config loading and validation
 │   ├── notesmith-kit/         # installable vault kits (blessed config + templates)
@@ -2808,6 +2808,8 @@ Behavior:
 - `--stdout` forces stdout behavior.
 
 ### 21.3 Implementation
+
+This is how it works today. [ADR 0027](../docs/adr/0027-own-parser-from-remark-parse-8.md) replaces the first two points by a parser of our own, which is not built yet.
 
 - `comrak` renders CommonMark + GFM.
 - Notesmith pre-processes OFM-specific constructs such as wikilinks, embeds, callouts, and task metadata before render.
