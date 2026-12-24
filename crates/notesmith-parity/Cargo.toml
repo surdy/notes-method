@@ -10,6 +10,7 @@ publish = false
 notesmith-core = { workspace = true }
 notesmith-html = { workspace = true }
 notesmith-index = { workspace = true }
+notesmith-ofm = { workspace = true }
 notesmith-vault = { workspace = true }
 anyhow = { workspace = true }
 clap = { workspace = true }
