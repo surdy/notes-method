@@ -221,6 +221,20 @@ Example:
 SELECT note_path, period_kind FROM v_periodic ORDER BY period_start DESC;
 ```
 
+## Limits of a query
+
+While a query runs, the rest of the vault waits for it. So every query, wherever it comes from:
+
+- is stopped with an error after 10 seconds,
+- answers with at most 10,000 rows (`max_rows` of the HTTP route changes this) and 32 MiB of
+  values; the answer says `truncated: true` if there is more,
+- cannot read or make a text or blob of more than 2,000,000 bytes (`string or blob too big`),
+  use a `LIKE` or `GLOB` pattern of more than 1,000 bytes, or have more than 200 columns,
+- cannot change anything, and cannot call `json_patch`, `jsonb_patch` or `unhex` with two
+  arguments.
+
+---
+
 ## User-defined views (`.notesmith/views.sql`)
 
 Notesmith also loads vault-scoped user views from `.notesmith/views.sql` into the cache database.

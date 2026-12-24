@@ -1,15 +1,28 @@
 use std::time::{Duration, Instant};
 
 use notesmith_index::VaultCache;
-use rusqlite::{Connection, ErrorCode, types::ValueRef};
+use rusqlite::{Connection, ErrorCode, limits::Limit, types::ValueRef};
 use serde::{Deserialize, Serialize};
 use serde_json::Value as JsonValue;
 
-use crate::DEFAULT_MAX_ROWS;
+use crate::{DEFAULT_MAX_ROWS, functions::replace_slow_functions};
 
 /// After how many of SQLite's steps the time is looked at. A step can be a call of a function
 /// on a long text, so not many.
-const STEPS_BETWEEN_CHECKS: i32 = 100;
+const STEPS_BETWEEN_CHECKS: i32 = 20;
+
+/// The longest text or blob, in bytes, that a query may read or make. A line of a note or a
+/// field in a cache is shorter by far, even with a picture inside it.
+const MAX_LENGTH: i32 = 2_000_000;
+
+/// SQLite's own limits while a query runs. A step cannot be stopped, so none may take long,
+/// and the values of one row must fit into memory.
+const SQLITE_LIMITS: [(Limit, i32); 3] = [
+    (Limit::SQLITE_LIMIT_LENGTH, MAX_LENGTH),
+    // `LIKE` compares each character of the pattern with each of the text.
+    (Limit::SQLITE_LIMIT_LIKE_PATTERN_LENGTH, 1000),
+    (Limit::SQLITE_LIMIT_COLUMN, 200),
+];
 
 /// What a value of an answer takes in memory besides its text.
 const VALUE_BYTES: usize = 32;
@@ -100,6 +113,37 @@ impl Drop for TimeLimit<'_> {
     }
 }
 
+/// Sets [`SQLITE_LIMITS`] until this is dropped.
+struct SmallSteps<'conn> {
+    conn: &'conn Connection,
+    before: Vec<(Limit, i32)>,
+}
+
+impl<'conn> SmallSteps<'conn> {
+    fn start(conn: &'conn Connection) -> rusqlite::Result<Self> {
+        replace_slow_functions(conn, MAX_LENGTH as usize)?;
+        let mut small_steps = Self {
+            conn,
+            before: Vec::new(),
+        };
+        for (limit, value) in SQLITE_LIMITS {
+            let before = conn.set_limit(limit, value)?;
+            small_steps.before.push((limit, before));
+        }
+        Ok(small_steps)
+    }
+}
+
+impl Drop for SmallSteps<'_> {
+    fn drop(&mut self) {
+        for (limit, value) in self.before.drain(..) {
+            if let Err(error) = self.conn.set_limit(limit, value) {
+                tracing::error!("a limit for queries stays for the vault's cache: {error}");
+            }
+        }
+    }
+}
+
 /// Runs a query with at most [`DEFAULT_MAX_ROWS`] rows.
 pub fn execute_sql(cache: &VaultCache, sql: &str) -> Result<QueryResult, QueryError> {
     execute_sql_with_options(cache, sql, None)
@@ -138,6 +182,7 @@ fn execute_within(
     }
 
     let _read_only = ReadOnly::start(conn).map_err(query_error)?;
+    let _small_steps = SmallSteps::start(conn).map_err(query_error)?;
     // After `ReadOnly`, so that it ends before: SQLite must not stop the end of that.
     let _time_limit = TimeLimit::start(conn, limits.time);
     let mut stmt = conn.prepare(sql).map_err(query_error)?;
@@ -255,6 +300,35 @@ mod tests {
             .unwrap();
 
         assert_eq!(count, 100_000);
+    }
+
+    #[test]
+    fn a_query_makes_no_text_of_any_length_and_the_vault_still_can() {
+        let cache = VaultCache::open_in_memory().unwrap();
+        for sql in [
+            "SELECT length(hex(zeroblob(400000000)))",
+            "SELECT 'a' LIKE hex(zeroblob(1000))",
+            "SELECT replace(hex(zeroblob(5000)), '0', hex(zeroblob(5000)))",
+        ] {
+            let error = execute_sql(&cache, sql).unwrap_err().to_string();
+            assert!(error.contains("too"), "{error}");
+        }
+        let error = execute_sql(&cache, "SELECT json_patch('{}', '{}')").unwrap_err();
+        assert!(error.to_string().contains("not available"), "{error}");
+        assert!(execute_sql(&cache, &format!("SELECT 1{}", ", 1".repeat(200))).is_err());
+
+        let long: i64 = cache
+            .connection()
+            .query_row("SELECT length(zeroblob(3000000))", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(long, 3_000_000);
+    }
+
+    #[test]
+    fn a_line_with_a_picture_inside_can_be_read() {
+        let cache = VaultCache::open_in_memory().unwrap();
+        let result = execute_sql(&cache, "SELECT hex(zeroblob(900000))").unwrap();
+        assert_eq!(result.rows[0][0].as_str().unwrap().len(), 1_800_000);
     }
 
     #[test]
