@@ -419,8 +419,3 @@ current obsidian-sandbox/Formatting/Diagram.md :: metadata/resolvedLinks
 current obsidian-sandbox/Formatting/Embeds.md :: metadata/links
 current obsidian-sandbox/Formatting/Links.md :: metadata/headings
 current obsidian-sandbox/Formatting/Links.md :: metadata/resolvedLinks
-
-# This link is inside a comment, which the current parser does not see, so it reports a link that
-# Obsidian has not. The case passed only because the `%%` in the target acted as a wildcard when the
-# link was looked up, and matched some note. Now it is two characters like others.
-current interactions/in-comments/wikilink--closing-in-target.md :: metadata/unresolvedLinks

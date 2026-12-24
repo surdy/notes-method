@@ -6200,7 +6200,6 @@ interactions/in-comments/wikilink--closing-in-target.md :: html/strict-off
 interactions/in-comments/wikilink--closing-in-target.md :: html/strict-on
 interactions/in-comments/wikilink--closing-in-target.md :: metadata/links
 interactions/in-comments/wikilink--closing-in-target.md :: metadata/sections
-interactions/in-comments/wikilink--closing-in-target.md :: metadata/unresolvedLinks
 interactions/in-emphasis/block-id--with-digits-underscores.md :: html/strict-off
 interactions/in-emphasis/block-id--with-digits-underscores.md :: html/strict-on
 interactions/in-emphasis/block-id--with-digits-underscores.md :: metadata/sections
