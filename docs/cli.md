@@ -1152,6 +1152,8 @@ notesmith url-open "notesmith://user/standup?date=2026-05-10"
 | `notesmith://app/command/{name}?args…` | Trigger a built-in command |
 | `notesmith://user/{action}?params…` | Run a user-defined action from `.notesmith/url-actions.yaml` |
 
+A note path that leads out of the vault, such as one with `..`, is refused.
+
 ---
 
 ## ai
