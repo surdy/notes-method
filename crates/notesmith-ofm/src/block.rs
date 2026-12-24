@@ -208,13 +208,9 @@ fn add_code(
 ) {
     for (index, line) in lines.iter().enumerate() {
         let start = line.start + offset(indentation(line));
-        if start < line.text_end {
-            tree.leaf(Kind::Text, start, line.text_end);
-        }
         let is_last = index + 1 == lines.len();
-        if line.is_ended() && (!is_last || with_last_ending) {
-            tree.leaf(Kind::LineEnding, line.text_end, line.end);
-        }
+        let with_ending = !is_last || with_last_ending;
+        tree.text(start, if with_ending { line.end } else { line.text_end });
     }
 }
 

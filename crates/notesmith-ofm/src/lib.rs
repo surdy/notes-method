@@ -117,9 +117,11 @@ mod tests {
         assert_eq!(refusal(&"a".repeat(41)), Some(Refusal::TooManyBytes));
         assert_eq!(refusal(&"\n".repeat(6)), None);
         assert_eq!(refusal(&"\n".repeat(7)), Some(Refusal::TooManyLines));
-        // The document, a paragraph, four texts and the three line endings between them.
-        assert_eq!(refusal("a\nb\nc\nd"), None);
-        assert_eq!(refusal("a\nb\nc\nd\n\ne"), Some(Refusal::TooManyNodes));
+        // The document, a paragraph and seven escapes.
+        assert_eq!(refusal(&"\\*".repeat(7)), None);
+        assert_eq!(refusal(&"\\*".repeat(8)), Some(Refusal::TooManyNodes));
+        // A text goes across lines.
+        assert_eq!(refusal("a\nb\nc\nd\ne\nf"), None);
         // For each block.
         assert_eq!(refusal("`a ``b `c\n\n`a `b"), None);
         assert_eq!(refusal("`a ``b `c\n`"), Some(Refusal::TooManyMarkers));

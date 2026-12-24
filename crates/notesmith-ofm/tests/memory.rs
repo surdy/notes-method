@@ -10,10 +10,10 @@ use std::alloc::{GlobalAlloc, Layout, System};
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 
 const SIZE: usize = 1 << 18;
-/// Bytes for each byte of the note: a node of 24 for each, and little else.
-const KEPT: f64 = 25.0;
+/// Bytes for each byte of the note: three nodes of 24 for each four, and little else.
+const KEPT: f64 = 19.0;
 /// The same. A piece of a line with 12 more.
-const PEAK: f64 = 38.0;
+const PEAK: f64 = 26.0;
 /// Whatever the note is, by the budgets of lines, of nodes and of markers.
 const MOST: usize = 180 << 20;
 
@@ -77,7 +77,7 @@ fn memory_is_bounded() {
     let mut patterns = common::all(SIZE);
     patterns.push(("20 MiB in one line", "iVBORw0KGgo".repeat((20 << 20) / 11)));
     // Its second part of nodes is not half full, and must be cut to size.
-    patterns.push(("a small note", "a\n".repeat(3_000)));
+    patterns.push(("a small note", "\\*".repeat(6_000)));
     for (name, text) in &patterns {
         let (result, kept, peak) = measure(text);
         let per_byte = |bytes: usize| bytes as f64 / text.len() as f64;
@@ -90,7 +90,7 @@ fn memory_is_bounded() {
     }
     for (text, refusal) in [
         ("a\n".repeat(4_300_000), Refusal::TooManyLines),
-        ("a\n".repeat(2_200_000), Refusal::TooManyNodes),
+        ("\\*".repeat(4_300_000), Refusal::TooManyNodes),
         ("`\\a``\\".repeat(2_200_000), Refusal::TooManyMarkers),
     ] {
         let (result, kept, peak) = measure(&text);
@@ -99,6 +99,15 @@ fn memory_is_bounded() {
         assert_eq!(kept, 0);
         assert!(peak <= MOST);
     }
+    // Neither lines nor texts of a plain note come near the budget of nodes.
+    let (result, kept, _) = measure(&"a\n".repeat(4_000_000));
+    assert_eq!(result, Ok(()));
+    assert!(kept < 1024, "{kept}");
+    // The list of runs is of one paragraph. All of them would be 4 bytes for each byte.
+    let paragraph = format!("````{}a````\n\n", "a`".repeat(500));
+    let text = paragraph.repeat(SIZE / paragraph.len());
+    let (_, _, peak) = measure(&text);
+    assert!(peak <= text.len(), "{peak} for {}", text.len());
     pages();
 }
 

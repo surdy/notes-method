@@ -35,14 +35,13 @@ pub enum Kind {
     Escape,
     /// A line ending with the backslash before it.
     HardBreak,
-    /// Stands in the file exactly as it is, and never goes across a line ending.
+    /// Stands in the file exactly as it is, with its line endings. Only where the file has something
+    /// in between that is no text, such as the indentation of code, another one starts.
     Text,
-    /// In a paragraph or in code.
-    LineEnding,
 }
 
-/// Why a note was not parsed, or not written. It has to be reported as such, and never as a note without links, tags
-/// or properties.
+/// Why a note was not parsed, or not written. It has to be reported as such, and never as a note
+/// without links, tags or properties.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum Refusal {
@@ -286,6 +285,19 @@ impl Builder {
     /// Adds a node without children.
     pub(crate) fn leaf(&mut self, kind: Kind, start: u32, end: u32) {
         self.add(kind, start, end);
+    }
+
+    /// Adds text. If the last node is text that ends here, that one gets longer.
+    pub(crate) fn text(&mut self, start: u32, end: u32) {
+        if start >= end {
+            return;
+        }
+        let last = self.open.last().and_then(|open| open.last_child);
+        let last = last.and_then(|id| self.nodes.get_mut(id.get()));
+        match last {
+            Some(node) if node.kind == Kind::Text && node.end == start => node.end = end,
+            _ => self.leaf(Kind::Text, start, end),
+        }
     }
 
     /// What is added from now on is inside of this node, until it is closed. If that is too deep,

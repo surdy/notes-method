@@ -23,6 +23,7 @@ pub fn all(bytes: usize) -> Vec<(&'static str, String)> {
         ("mail signs", "@ "),
         ("code", "`a`"),
         ("code and text", "`a` "),
+        ("code in paragraphs", "`a`\n\n"),
         ("code over lines", "`\na\n` "),
         ("line endings escaped", "\\\n"),
         ("indented code", "\ta\n"),

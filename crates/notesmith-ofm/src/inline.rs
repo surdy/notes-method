@@ -249,12 +249,7 @@ fn parts(
 
 fn add_text(lines: &[Piece], from: Place, to: Place, tree: &mut Builder) {
     for (start, end, line_end) in parts(lines, from, to) {
-        if start < end {
-            tree.leaf(Kind::Text, start, end);
-        }
-        if let Some(line_end) = line_end {
-            tree.leaf(Kind::LineEnding, end, line_end);
-        }
+        tree.text(start, line_end.unwrap_or(end));
     }
 }
 
@@ -272,9 +267,7 @@ pub(crate) fn add_unescaped(
     while let [first, rest @ ..] = bytes(source, at, end) {
         match rest.first() {
             Some(next) if *first == b'\\' && is_escapable(*next) => {
-                if text < at {
-                    tree.leaf(Kind::Text, text, at);
-                }
+                tree.text(text, at);
                 tree.leaf(Kind::Escape, at, at + 2);
                 at += 2;
                 text = at;
@@ -282,9 +275,7 @@ pub(crate) fn add_unescaped(
             _ => at += 1,
         }
     }
-    if text < end {
-        tree.leaf(Kind::Text, text, end);
-    }
+    tree.text(text, end);
 }
 
 fn bytes(source: &str, start: u32, end: u32) -> &[u8] {
@@ -430,7 +421,7 @@ mod tests {
 
     const MOST: usize = 1 << 20;
 
-    /// Every node but text and line endings, and the content of code.
+    /// Every node but text, and the content of code.
     fn found(source: &str) -> Vec<(Kind, Range<usize>)> {
         let mut steps = Steps::default();
         let lines = pieces(source, 0, MOST, &mut steps).unwrap();
@@ -440,7 +431,7 @@ mod tests {
         let mut found = Vec::new();
         for id in note.children(note.root()) {
             let kind = note.kind(id);
-            if matches!(kind, Kind::Text | Kind::LineEnding) {
+            if kind == Kind::Text {
                 continue;
             }
             found.push((kind, note.span(id)));

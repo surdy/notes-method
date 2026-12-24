@@ -2,7 +2,10 @@
 
 mod common;
 
-use notesmith_ofm::{Document, Kind, NodeId, parse, parse_counting};
+use notesmith_ofm::html::{Options, write};
+use notesmith_ofm::metadata::extract;
+use notesmith_ofm::{Document, Kind, NoFiles, NodeId, parse, parse_counting};
+use std::time::Instant;
 
 /// Spans are on characters, inside of their parent and in order, and blocks have all of the text but
 /// white space and byte order marks.
@@ -37,14 +40,12 @@ fn check_text(note: &Document, id: NodeId) {
     match note.kind(id) {
         // A text does not end where it could go on.
         Kind::Text => {
-            assert!(!text.contains(['\n', '\r']));
             let next = note.next_sibling(id).filter(|next| {
                 let (next_kind, start) = (note.kind(*next), note.span(*next).start);
                 next_kind == Kind::Text && start == note.span(id).end
             });
             assert_eq!(next, None);
         }
-        Kind::LineEnding => assert!(is_line_ending(text)),
         Kind::HardBreak => assert!(text.strip_prefix('\\').is_some_and(is_line_ending)),
         Kind::Escape => assert!(text.len() == 2 && text.starts_with('\\')),
         // Nothing is left out.
@@ -106,6 +107,29 @@ fn steps_grow_with_the_note() {
         let (small, large) = (per_byte(small), per_byte(large));
         assert!(large <= small * 1.05, "{name}: {small}, then {large}");
         assert!(large <= 12.0, "{name}: {large} steps for each byte");
+    }
+}
+
+/// Coarse, for work that nobody counted. A pattern that is 16 times as long may take 64 times as long
+/// on a busy machine. If the time was quadratic, it would be 256.
+#[test]
+fn time_grows_with_the_note() {
+    let time = |text: &str| {
+        let run = |_| {
+            let start = Instant::now();
+            let note = parse(text).unwrap();
+            write(&note, &Options::default(), &NoFiles).unwrap();
+            extract(&note, &NoFiles).unwrap();
+            start.elapsed().as_secs_f64()
+        };
+        (0..5).map(run).fold(f64::MAX, f64::min)
+    };
+    let (small, large) = (common::all(1 << 14), common::all(1 << 18));
+    for ((name, small), (_, large)) in small.iter().zip(&large) {
+        if ["code in paragraphs", "code and text", "lines", "paragraphs"].contains(name) {
+            let ratio = time(large) / time(small);
+            assert!(ratio <= 64.0, "{name} takes {ratio} times as long");
+        }
     }
 }
 

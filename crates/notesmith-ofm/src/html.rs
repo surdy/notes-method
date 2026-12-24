@@ -5,6 +5,7 @@
 //! comes before its children, and in [`Writer::end`] what comes after them.
 
 use crate::chars::is_white_space;
+use crate::source::lines;
 use crate::{Document, Kind, NodeId, Refusal, Resolver};
 
 /// The settings of Obsidian that change a page.
@@ -125,8 +126,14 @@ impl Writer<'_> {
                 self.is_after_line = false;
             }
             Kind::HardBreak => self.line_break(),
-            Kind::Text => self.text(id, text),
-            Kind::LineEnding => self.line_ending(),
+            Kind::Text => {
+                for (line, is_ended) in lines(text) {
+                    self.text(line, is_ended);
+                    if is_ended {
+                        self.line_ending();
+                    }
+                }
+            }
         }
     }
 
@@ -217,18 +224,16 @@ impl Writer<'_> {
     /// Its colours have cost it each U+00A0, by `frontmatter/unicode-nbsp-before-value`. Whether the
     /// same is true of other code with a language is not captured.
     fn yaml(&mut self, text: &str) {
-        let mut rest = text;
-        while let Some(end) = rest.find(['\r', '\n']) {
-            let (line, ending) = rest.split_at_checked(end).unwrap_or_default();
+        for (line, is_ended) in lines(text) {
             self.html.push_yaml(line);
-            self.html.push("\n");
-            let after = ending.strip_prefix("\r\n");
-            rest = after.or_else(|| ending.get(1..)).unwrap_or_default();
+            if is_ended {
+                self.html.push("\n");
+            }
         }
-        self.html.push_yaml(rest);
     }
 
-    fn text(&mut self, id: NodeId, text: &str) {
+    /// A line of text, or a part of one.
+    fn text(&mut self, text: &str, is_ended: bool) {
         let mut text = text;
         if self.code == Code::Block {
             self.html.push_text(text);
@@ -247,8 +252,7 @@ impl Writer<'_> {
                 text = text.trim_start_matches([' ', '\t']);
             }
             self.is_after_line = false;
-            let next = self.note.next_sibling(id);
-            if next.is_some_and(|id| self.note.kind(id) == Kind::LineEnding) {
+            if is_ended {
                 // A tab before a line break stays.
                 let blank: &[char] = if self.strict { &[' ', '\t'] } else { &[' '] };
                 text = text.trim_end_matches(blank);
