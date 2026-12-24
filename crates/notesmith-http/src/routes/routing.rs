@@ -29,6 +29,7 @@ fn map_routing_error(error: notesmith_routing::RoutingError) -> (StatusCode, Jso
             StatusCode::CONFLICT,
             Json(json!({ "error": error.to_string() })),
         ),
+        notesmith_routing::RoutingError::Note(error) => note_error(error),
         other => internal_error(other),
     }
 }

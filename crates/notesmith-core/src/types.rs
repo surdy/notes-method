@@ -1,8 +1,10 @@
 use serde::{Deserialize, Serialize};
 use std::fmt;
-use std::path::PathBuf;
 
-/// A vault-relative path to a note (e.g., "Customers/Acme/Acme Corp.md")
+/// A vault-relative path to a note (e.g., "Customers/Acme/Acme Corp.md").
+///
+/// Holds any text, as it came from a request or a note. Only [`VaultPath::resolve`] turns it
+/// into a file path, and that is where it is checked: never join the text to a folder.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct VaultPath(pub String);
 
@@ -13,10 +15,6 @@ impl VaultPath {
 
     pub fn as_str(&self) -> &str {
         &self.0
-    }
-
-    pub fn to_path_buf(&self) -> PathBuf {
-        PathBuf::from(&self.0)
     }
 
     /// Returns the file name without extension
