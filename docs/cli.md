@@ -773,6 +773,8 @@ notesmith capture "<text>" [--title <title>]
 
 If `capture.folder = ""`, the note is created in the vault root. The slug is derived from `--title` if provided, otherwise from the first 40 characters of the text (sanitized to keep alphanumeric, spaces, and hyphens).
 
+A capture never replaces a file. If the name is taken, the new note gets a number, such as `… - {slug} (1).md`; the command prints the name.
+
 **Examples:**
 
 ```bash
@@ -1136,7 +1138,6 @@ notesmith url-open "notesmith://app/daily/main"
 notesmith url-open "notesmith://app/search/main?q=meeting+notes"
 notesmith url-open "notesmith://app/capture/main?text=Remember+to+buy+milk"
 notesmith url-open "notesmith://app/new/main?template=meeting&folder=General"
-notesmith url-open "notesmith://app/task/main/todo.md?line_hash=abc123&status=done"
 notesmith url-open "notesmith://user/standup?date=2026-05-10"
 ```
 
@@ -1148,12 +1149,18 @@ notesmith url-open "notesmith://user/standup?date=2026-05-10"
 | `notesmith://app/daily/{vault}` | Create/open today's daily note |
 | `notesmith://app/search/{vault}?q={query}` | Full-text search |
 | `notesmith://app/new/{vault}?template={name}&folder={path}` | Create note from template |
-| `notesmith://app/capture/{vault}?text={text}` | Quick capture to the configured capture folder |
-| `notesmith://app/task/{vault}/{path}?line_hash={h}&status={s}` | Toggle a task |
+| `notesmith://app/capture/{vault}?text={text}` | Save the text as a new note in the capture folder |
+| `notesmith://app/task/{vault}/{path}?line_hash={h}&status={s}` | Not supported; fails and changes nothing. Use [`task`](#task) |
 | `notesmith://app/command/{name}?args…` | Trigger a built-in command |
 | `notesmith://user/{action}?params…` | Run a user-defined action from `.notesmith/url-actions.yaml` |
 
 A note path that leads out of the vault, such as one with `..`, is refused.
+
+**Captures save at once.** In the desktop app, a capture link only fills in a form, because any
+website can open it. Whoever runs `url-open` has asked for it, so it saves the text right away
+and exactly as it is in the link, frontmatter included. That makes it the way to go for
+automations, as is [`capture`](#capture). Do not run it with links that somebody else wrote, and
+do not register it as the program that opens `notesmith://` links.
 
 ---
 

@@ -28,6 +28,9 @@ pub(crate) fn starts_quote(line: &str) -> bool {
 /// instead of copying them.
 pub(crate) fn quote(source: &str, lines: &mut [Piece], steps: &mut Steps) -> usize {
     for index in 0..lines.len() {
+        if steps.are_too_many() {
+            break;
+        }
         let rest = lines.get(index..).unwrap_or_default();
         steps.add(2);
         if goes_on_anyway(source, rest) {
@@ -159,6 +162,9 @@ fn find_items(
     for (index, line) in lines.iter().enumerate() {
         let text = line.text(source);
         let number = offset(index);
+        if steps.are_too_many() {
+            break;
+        }
         let found = ListLine::new(text, content, steps);
         if let Some((found, column)) = found.marker {
             let can_be_rule = matches!(found, b'*' | b'-');

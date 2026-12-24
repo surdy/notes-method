@@ -253,16 +253,21 @@ impl Finder {
                     let line = line.map_or(from.at, |line| line.text_end);
                     let rest = content.source.get(from.at as usize..line as usize);
                     let rest = rest.unwrap_or_default();
-                    let end = rest.find(['\u{2028}', '\u{2029}']).unwrap_or(rest.len());
-                    let end = rest.get(..end).unwrap_or_default();
-                    let found = end.find("?>").map(offset);
-                    steps.add(end.len());
-                    let known_to = from.at + found.unwrap_or(offset(end.len()));
-                    let after = |found| Place {
-                        at: from.at + found + 2,
-                        ..from
-                    };
-                    (known_to, found.map(after))
+                    // In one go. Looking for the end of the line first would read all of it for each.
+                    let mut before = '\0';
+                    let mut stops = rest.char_indices().filter(|(_, it)| {
+                        let is_end = before == '?' && *it == '>';
+                        before = *it;
+                        is_end || matches!(it, '\u{2028}' | '\u{2029}')
+                    });
+                    let (length, last) = stops.next().unwrap_or((rest.len(), '\0'));
+                    steps.add(length);
+                    let at = from.at + offset(length);
+                    match last {
+                        // The answer holds up to the `?`.
+                        '>' => (at - 1, Some(Place { at: at + 1, ..from })),
+                        _ => (at, None),
+                    }
                 })
             }
             _ => {

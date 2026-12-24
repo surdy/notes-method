@@ -13,27 +13,46 @@ function patch(file, from, to) {
   if (after === undefined || others.length) throw new Error(`${file} is not as expected`)
   writeFileSync(file, `${before}${to}${after}`)
 }
+// So here remark-parse 8 is changed where Obsidian is known to differ, or where the library differs by choice.
 // In parse-entities, an `&` that starts no entity repeats the one before it: `&copy; &!` becomes `© ©!`. The
-// library does not do that, by choice, so it is taken out of this copy before remark-parse loads it.
+// library does not do that, and neither does Obsidian, by captures that are not in the corpus yet.
 const reset = "      entityCharacters = ''\n"
 patch('node_modules/parse-entities/index.js', reset, `      reference = ''\n${reset}`)
-// In Obsidian a line of an item that has no indentation does not keep that of the others.
+// In Obsidian a line of an item that has no indentation does not keep that of the others, by
+// `lists/boundary-six-spaces-after-blank-line` and `lists/boundary-plain-line-below-nested-item`.
 patch(
   'node_modules/remark-parse/lib/util/remove-indentation.js',
   '      minIndent = Infinity\n\n      break\n',
   '',
 )
-// Obsidian reads no escape before an entity after a fence, so `\\&copy;` is none there.
+// Obsidian reads no escape before an entity after a fence, so `\\&copy;` is none there, by a capture that is not in the
+// corpus yet. That it does the same in addresses, titles and the text of images is a guess.
+for (const [file, names] of Object.entries({
+  'code-fenced': ['flag'],
+  link: ['url', 'title', 'content'],
+  definition: ['url', 'title'],
+  reference: ['content'],
+})) {
+  for (const name of names) {
+    patch(
+      `node_modules/remark-parse/lib/tokenize/${file}.js`,
+      `self.unescape(${name})`,
+      `${name}.replace(/\\\\([\\n!-\\/:-@[-\`{-~])/g, (_, it) => '&#' + it.charCodeAt() + ';')`,
+    )
+  }
+}
+// Its references find their definitions as in later versions, by `links/unicode-link-label-in-other-case`.
 patch(
-  'node_modules/remark-parse/lib/tokenize/code-fenced.js',
-  'self.unescape(flag)',
-  "flag.replace(/\\\\([!-\\/:-@[-`{-~])/g, (_, it) => '&#' + it.charCodeAt() + ';')",
+  'node_modules/remark-parse/lib/util/normalize.js',
+  'collapseWhiteSpace(value).toLowerCase()',
+  'collapseWhiteSpace(value).toLowerCase().toUpperCase()',
 )
-// Nor has it the mistakes of the package in the names. Not loaded with `import`, which would keep them.
+// Nor has it the mistakes of the package in the names, by captures that are not in the corpus yet. Not loaded with `import`, which would keep them.
 const list = 'node_modules/character-entities/index.json'
 const json = (file) => JSON.parse(readFileSync(file, 'utf8'))
 const entities = corrected(json(list), json('node_modules/character-entities-legacy/index.json'))
 writeFileSync(list, JSON.stringify(entities))
+console.log('remark-parse 8 is changed here in five ways, see the top of tools/ofm-compare/compare.mjs')
 const { default: remark } = await import('remark-parse')
 const { default: unified } = await import('unified')
 const { default: decode } = await import('parse-entities')
@@ -67,9 +86,10 @@ function parse(texts) {
     const root = { children: [] }
     const open = [root]
     for (const line of trees[index].split(',').filter(Boolean)) {
-      const [depth, kind, start, end] = line.split(' ')
+      const [depth, kind, start, end, definition] = line.split(' ')
       const source = bytes.subarray(+start, +end).toString()
       const node = { kind, start: units(+start), end: units(+end), source, children: [] }
+      if (definition) node.definition = units(+definition)
       open[depth - 1].children.push(node)
       open[depth] = node
     }
@@ -79,10 +99,16 @@ function parse(texts) {
 
 // What a node stands for.
 const value = ({ kind, source, children }) =>
-  kind === 'Escape' ? source.slice(1)
+  kind === 'Escape' ? source.slice(1).replace(/\r\n?/g, '\n')
   : kind === 'Entity' ? decode(source)
   : kind === 'Text' ? source.replace(/\r\n?/g, '\n')
   : children.filter((child) => child.kind !== 'Info').map(value).join('')
+
+// A part of a link, or nothing.
+const part = (node, kind) => {
+  const found = node.children.find((child) => child.kind === kind)
+  return found && value(found)
+}
 
 // remark-parse keeps spaces after the last word of a fence, but only if the text ends there too. We never do.
 // Those of entities go too, for both.
@@ -100,6 +126,7 @@ function ours(blocks) {
     }
     if (kind === 'ThematicBreak') return ['break', start, end]
     if (kind === 'Html') return ['html', start, end, value(block)]
+    if (kind === 'Definition') return ['definition', start, end, part(block, 'Destination'), part(block, 'Title') || '']
     if (/Code$/.test(kind)) {
       const info = children.find((child) => child.kind === 'Info')
       const [, lang, meta] = /^([ \t]?[^ \t]*)[ \t]*([^]*)$/.exec(info ? value(info) : '')
@@ -117,12 +144,18 @@ function ourInlines(children) {
     child.kind === 'CodeSpan' ? ['code', child.start, child.end, value(child)]
     : child.kind === 'HardBreak' ? ['break', child.start]
     : child.kind === 'InlineHtml' ? ['html', child.start, child.end, value(child)]
+    : child.kind === 'Link' ? ['link', child.start, child.end, part(child, 'Destination'), part(child, 'Title') || '', ourInlines(textOf(child))]
+    : child.kind === 'Image' ? ['image', child.start, child.end, part(child, 'Destination'), part(child, 'Title') || '', part(child, 'Alt') ?? '']
+    : child.kind === 'Reference' ? ['reference', child.start, child.end, child.definition ?? -1, ourInlines(textOf(child))]
+    : child.kind === 'ImageReference' ? ['picture', child.start, child.end, child.definition ?? -1, part(child, 'Alt') ?? '']
     : child.kind === 'Address' ? ['address', child.start, child.end, value(child)]
     : names[child.kind] ? [names[child.kind], child.start, child.end, ourInlines(child.children)]
     : value(child),
   )
   return joined(inlines)
 }
+
+const textOf = (link) => link.children.filter(({ kind }) => !['Destination', 'Title', 'Label'].includes(kind))
 
 function joined(inlines) {
   const result = []
@@ -141,20 +174,30 @@ function theirs(note) {
   if (/(^|[\r\n\ufeff])[ \t]*\$\$/.test(note)) return
   // Nor frontmatter.
   if (/^\ufeff?---[\r\n]/.test(note)) return
+  // Nor footnotes, which are not read yet.
+  if (/\[\^|\^\[/.test(note)) return
   const text = note.startsWith(mark) ? note.slice(1) : note
-  const blocks = theirBlocks(unified().use(remark, { commonmark: true }).parse(text), text)
+  const tree = unified().use(remark, { commonmark: true }).parse(text)
+  // The first definition of a name counts.
+  const definitions = new Map()
+  const find = (node) => {
+    if (node.type === 'definition' && !definitions.has(node.identifier)) definitions.set(node.identifier, node.position.start.offset)
+    node.children?.forEach(find)
+  }
+  find(tree)
+  const blocks = theirBlocks(tree, text, definitions)
   // After another mark, it counts one too few for the first line of what is in a container.
   const isNested = blocks?.some(([kind]) => kind === 'quote' || kind === 'list')
   if (!isNested || !text.startsWith(mark)) return blocks
 }
 
 // Nothing, if one of them is not covered.
-function theirBlocks(parent, text) {
+function theirBlocks(parent, text, definitions) {
   const blocks = parent.children.map((block) => {
     const place = [block.position.start.offset, block.position.end.offset]
     if (['blockquote', 'list', 'listItem'].includes(block.type)) {
       // Tasks are not read yet, but remark-parse takes their marks off the text.
-      const inside = typeof block.checked === 'boolean' ? undefined : theirBlocks(block, text)
+      const inside = typeof block.checked === 'boolean' ? undefined : theirBlocks(block, text, definitions)
       if (!inside) return
       if (block.type === 'blockquote') return ['quote', ...place, inside]
       if (block.type === 'listItem') return ['item', ...place, inside]
@@ -164,14 +207,15 @@ function theirBlocks(parent, text) {
     if (block.type === 'code') return ['code', ...place, block.lang ?? '', withoutEnd(block.meta ?? ''), block.value]
     if (block.type === 'thematicBreak') return ['break', ...place]
     if (block.type === 'html') return ['html', ...place, block.value]
+    if (block.type === 'definition') return ['definition', ...place, block.url, block.title ?? '']
     if (!['paragraph', 'heading'].includes(block.type)) return
-    const inlines = theirInlines(block, text)
+    const inlines = theirInlines(block, text, definitions)
     if (inlines) return ['text', block.depth ?? 0, ...place, inlines]
   })
   if (!blocks.includes(undefined)) return blocks
 }
 
-function theirInlines(parent, text) {
+function theirInlines(parent, text, definitions) {
   const inlines = parent.children.map((child) => {
     const place = [child.position.start.offset, child.position.end.offset]
     if (child.type === 'text') return child.value
@@ -179,10 +223,16 @@ function theirInlines(parent, text) {
     if (child.type === 'html') return ['html', ...place, child.value]
     // Those without `<…>` are not covered.
     if (child.type === 'link' && text[place[0]] === '<') return ['address', ...place, child.children.map((it) => it.value).join('')]
+    const inner = () => theirInlines(child, text, definitions)
+    const definition = definitions.get(child.identifier) ?? -1
+    if (child.type === 'link' && text[place[0]] === '[') return inner() && ['link', ...place, child.url, child.title ?? '', inner()]
+    if (child.type === 'image') return ['image', ...place, child.url, child.title ?? '', child.alt ?? '']
+    if (child.type === 'linkReference') return inner() && ['reference', ...place, definition, inner()]
+    if (child.type === 'imageReference') return ['picture', ...place, definition, child.alt ?? '']
     // It ends behind what a container takes off the next line, where ours ends with its line ending.
     if (child.type === 'break') return ['break', place[0]]
     if (!['emphasis', 'strong', 'delete'].includes(child.type)) return
-    const inside = theirInlines(child, text)
+    const inside = inner()
     return inside && [child.type, ...place, inside]
   })
   if (!inlines.includes(undefined)) return joined(inlines)
@@ -254,12 +304,22 @@ const marks = [
   'a', 'a', 'b', '1', 'é', '🎉', ' ', ' ', '  ', '\t', '\u00a0', '\u2028', '\n', '\n', '  \n', '\r\n', '\\\n', '\n> ', '\n\n',
   '`', '`', '``', '<b c="', '">', '<b>', '</b>', '<!--', '-->', '<x://', '<a@b>', '>', '<?', '?>', '&amp', '&lt;', '[', ']', '!', '|',
 ]
+const links = [
+  '[', '[', '[', ']', ']', ']', '](', '](', '](', '](b)', '](b)', '][', '][', '][a]', '[]', '[a]', '![', '![', '!', '(', '(', ')', ')', ')',
+  '<', '>', '"', '"', "'", "'", ' "c"', " 'c'", ' (c)', '\n"c"', ' "', " '", 'a', 'a', 'b', 'A', 'é', 'É', '🎉', ' ', ' ', '  ', '\t', '\u00a0', '\u2028',
+  '\n', '\n', '\r\n', '\r', '  \n', '\n\n', '\n\n', '\n> ', '\n  ', '\n    ', ']: ', ']:', ':', ']: b\n', '\n[a]: ', '\n\n[a]: b', '\n[b]: <',
+  '\\', '\\', '\\[', '\\]', '\\)', '\\(', '\\"', '&amp;', '&copy', '&', '*', '**', '`', '`', '<a b>', '</a>', '<x://y>', '%', '%20', '/', '#', '|',
+]
 const texts = (pieces, starts) =>
   Array.from({ length: +count }, (_, index) => {
     const start = starts[index % starts.length]
     return start + Array.from({ length: next(16) }, () => pieces[next(pieces.length)]).join('')
   })
-const random = (pieces, starts) => texts(pieces, starts).map((text) => ({ text, expected: theirs(text) }))
+// Obsidian's comments can hide blocks, and remark-parse 8 has none. With such a line there may be a table, which is
+// not read yet, and for the time until then more texts count as one than in remark-parse 8.
+const isOther = (text) => text.includes('%%') || /[\r\n][-:|> \t]*-[-:|> \t]*\|[-:| \t]*([\r\n]|$)|[\r\n][-:|> \t]*\|[-:| \t]*-[-:| \t]*([\r\n]|$)/.test(text)
+const random = (pieces, starts) =>
+  texts(pieces, starts).map((text) => ({ text, expected: isOther(text) ? undefined : theirs(text) }))
 const lines = report(`remark-parse 8, any text, seed ${seed}`, random(general, ['a', '', 'a\n', mark]))
 const compared = report(`remark-parse 8, code, seed ${seed}`, random(code, ['a', '', '```', '    a', '~~~', '`']))
 const deep = report(`remark-parse 8, quotes and lists, seed ${seed}`, random(containers, ['', '', 'a', '> ', '- ', '1. ', mark]))
@@ -278,6 +338,18 @@ const marked = report(
   `remark-parse 8, emphasis, seed ${seed}`,
   random(marks, ['', '*', '**', '_', 'a__', '~~', '***', 'a ~~~', '> *', '- _a ', '# ', mark]),
 )
+const linked = report(
+  `remark-parse 8, links, seed ${seed}`,
+  random(links, ['[', '[', '[a](', '[a](b ', '[a]: ', '[a]: b ', '![', '[a][', '[a]\n\n[', '> [', '- [a]: b', '<a b>[', '[a [b](', mark]),
+)
+const has = (what) => (node) => Array.isArray(node) && (node[0] === what || node.some(has(what)))
+for (const what of ['link', 'image', 'reference', 'picture', 'definition']) {
+  console.log(`  ${linked.filter(({ expected }) => expected.some(has(what))).length} of them with a ${what}`)
+}
+const isFound = (node) => Array.isArray(node) && ((['reference', 'picture'].includes(node[0]) && node[3] >= 0) || node.some(isFound))
+console.log(`  ${linked.filter(({ expected }) => expected.some(isFound)).length} of them with a reference that has a definition`)
+const isLong = (node) => Array.isArray(node) && ((['link', 'image', 'definition'].includes(node[0]) && node[4]) || node.some(isLong))
+console.log(`  ${linked.filter(({ expected }) => expected.some(isLong)).length} of them with a title`)
 const nested = ([kind, ...rest]) => (['emphasis', 'strong', 'delete'].includes(kind) ? 1 + Math.max(0, ...rest.at(-1).map(nested)) : 0)
 for (const least of [1, 2, 4]) {
   const has = ({ expected }) => expected.some((block) => block[0] === 'text' && block[4].some((it) => nested(it) >= least))
@@ -332,7 +404,7 @@ for (const least of [1, 3, 5]) {
 
 const sections = []
 const pages = { 'strict-on': [], 'strict-off': [] }
-const known = ['paragraph', 'code', 'yaml', 'heading', 'thematicBreak', 'blockquote', 'list', 'html']
+const known = ['paragraph', 'code', 'yaml', 'heading', 'thematicBreak', 'blockquote', 'list', 'html', 'definition']
 for (const set of ['commonmark', 'gfm', 'handwritten', 'interactions', 'links']) {
   const corpus = join(parity, 'corpus', set)
   const captures = join(parity, 'captures', set)
@@ -383,15 +455,15 @@ function undrawn(text, html) {
 
 // The captured page without the colours of code. Nothing, if it has more than we cover.
 function page(text, setting, html) {
-  // Footnotes and block ids, comments, images, and tags in a text.
+  // Footnotes and block ids, comments, embeds, and tags in a text.
   const outside = text.replace(/^[ >]*(```+|~~~+)[^]*?^[ >]*\1/gm, '').replace(/^\ufeff?---\r?\n[^]*?^---/, '')
   // Addresses without brackets come later. Until HTML is made safe (#322), it is text here.
   const rest = outside.replace(/<[^\s<>*]*(:\/\/|@)[^\s<>*]*>/g, '')
-  if (html.includes('external-link') && /:\/\/|@|www\./.test(rest)) return
-  if (/\^|%%|!\\?\[|\]:|\]\(|\]\[|<[!?/a-z]/i.test(rest)) return
-  // Tasks are items with a class of their own.
-  if (html.includes('task-list')) return
+  if (html.includes('external-link') && /:\/\/|@|www\./.test(rest.replace(/(?<!\])\](\(|:)\s*<?\S*/g, ']'))) return
+  if (/\^|%%|!\[\[|<[!?/a-z]/i.test(rest) || /internal-embed|src="app:/.test(html)) return
+  // Tasks are items with a class of their own, and tags are not read yet.
+  if (html.includes('task-list') || html.includes('class="tag"')) return
   html = undrawn(text, html)
-  if (/<(?!\/?(?:(?:p|h\d|hr|pre|code|br|blockquote|[uo]l|li|span|button|svg|rect|path|em|strong|del)\b|a class="internal-link"|a href="[^"]*" class="external-link"|\/a>|div class="mermaid |div>))/.test(html)) return
+  if (/<(?!\/?(?:(?:p|h\d|hr|pre|code|br|blockquote|[uo]l|li|span|button|svg|rect|path|em|strong|del)\b|a class="internal-link"|a (?:href="[^"]*" )?(?:data-href|title|class)="|img src=|\/a>|div class="mermaid |div>))/.test(html)) return
   return html.replace(/<span class="token[^>]*>|<\/span>/g, '')
 }

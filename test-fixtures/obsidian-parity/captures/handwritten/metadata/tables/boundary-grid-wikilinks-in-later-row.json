@@ -1,0 +1,27 @@
+{
+ "cache": {
+  "links": [
+   {
+    "position": {
+     "start": {"line": 2, "col": 12, "offset": 46},
+     "end": {"line": 2, "col": 20, "offset": 54}
+    },
+    "link": "f",
+    "original": "[[f\\|g]]",
+    "displayText": "g"
+   }
+  ],
+  "sections": [
+   {
+    "type": "table",
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 2, "col": 22, "offset": 56}
+    }
+   }
+  ],
+  "v": 2
+ },
+ "resolvedLinks": {},
+ "unresolvedLinks": {"f": 1}
+}

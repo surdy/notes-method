@@ -15,7 +15,9 @@ use crate::commands::vault::OutputFormat;
 #[derive(Debug, Args)]
 pub struct UrlOpenCommand {
     /// The notesmith:// URL to open
-    pub url: String,
+    // Not named `url`: that is the global `--url`, which would take the link for the daemon.
+    #[arg(value_name = "URL")]
+    pub link: String,
 }
 
 impl UrlOpenCommand {
@@ -26,7 +28,7 @@ impl UrlOpenCommand {
         cwd: &Path,
         format: OutputFormat,
     ) -> anyhow::Result<()> {
-        let parsed = url_scheme::parse_notesmith_url(&self.url)
+        let parsed = url_scheme::parse_notesmith_url(&self.link)
             .map_err(|e| anyhow::anyhow!("invalid notesmith URL: {e}"))?;
 
         match parsed {

@@ -32,9 +32,9 @@ pub(crate) fn length(text: &[u8], steps: &mut Steps) -> Option<usize> {
 
 /// The parts of a link of this length.
 pub(crate) fn parts(link: &str) -> Parts {
-    let inside = 2..link.len().saturating_sub(2);
+    let inside = trimmed(link, 2..link.len().saturating_sub(2));
     let text = link.get(inside.clone()).unwrap_or_default();
-    // One at the start belongs to the target.
+    // One at the start belongs to the target, even after spaces.
     let pipe = text.find('|').filter(|at| *at > 0);
     let alias = pipe.map(|at| trimmed(link, inside.start + at + 1..inside.end));
     let whole = trimmed(
@@ -82,11 +82,16 @@ impl<'s> Wikilink<'s> {
             .get(target.start.saturating_sub(start)..end.saturating_sub(start))
             .unwrap_or_default();
         let (shown, hidden) = match find(Kind::Alias) {
-            Some(alias) => (Cow::Borrowed(note.source(alias)), Some(shown(link)?)),
+            Some(alias) => {
+                let link = normal(link)?;
+                let hidden = with_arrows(&link)?.map_or(link, Cow::Owned);
+                (Cow::Borrowed(note.source(alias)), Some(hidden))
+            }
             None => {
                 // Here a backslash at the end stays.
                 let inside = trimmed(source, 2..source.len().saturating_sub(2));
-                (shown(source.get(inside).unwrap_or_default())?, None)
+                let text = source.get(inside).unwrap_or_default();
+                (with_arrows(text)?.map_or(text.into(), Cow::Owned), None)
             }
         };
         Ok(Self {
@@ -97,10 +102,10 @@ impl<'s> Wikilink<'s> {
     }
 }
 
-/// `note#one##two` as `note > one > two`.
-fn shown(link: &str) -> Result<Cow<'_, str>, Refusal> {
+/// `note#one##two` as `note > one > two`, and nothing if there is no `#`.
+fn with_arrows(link: &str) -> Result<Option<String>, Refusal> {
     if !link.contains('#') {
-        return Ok(link.into());
+        return Ok(None);
     }
     let mut shown = String::new();
     for part in link.split('#').filter(|part| !part.is_empty()) {
@@ -109,11 +114,11 @@ fn shown(link: &str) -> Result<Cow<'_, str>, Refusal> {
         }
         push(&mut shown, part)?;
     }
-    Ok(shown.into())
+    Ok(Some(shown))
 }
 
 /// How Obsidian writes links and paths: in Unicode's form C, and with a space for each U+00A0.
-fn normal(text: &str) -> Result<Cow<'_, str>, Refusal> {
+pub(crate) fn normal(text: &str) -> Result<Cow<'_, str>, Refusal> {
     // The marks come first, because `is_nfc` sorts them too.
     if text.is_ascii() || has_many_marks(text) || (is_nfc(text) && !text.contains('\u{a0}')) {
         return Ok(text.into());

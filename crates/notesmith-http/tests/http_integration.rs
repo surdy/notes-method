@@ -2551,6 +2551,38 @@ async fn post_capture_creates_note_with_timestamp_filename() {
     server.server.abort();
 }
 
+/// The name has only seconds and the first 40 characters, so these all want the same one.
+#[tokio::test]
+async fn captures_at_the_same_instant_are_all_kept() {
+    let server = TestServer::empty().await;
+    let client = reqwest::Client::new();
+    let texts: Vec<String> = (0..12)
+        .map(|number| format!("The same first forty characters of a text, then {number}"))
+        .collect();
+
+    let requests: Vec<_> = texts
+        .iter()
+        .map(|text| {
+            let request = client
+                .post(server.url("/api/v/test-vault/capture"))
+                .json(&serde_json::json!({ "text": text }));
+            tokio::spawn(async move { request.send().await.unwrap() })
+        })
+        .collect();
+    let mut kept = Vec::new();
+    for request in requests {
+        let response = request.await.unwrap();
+        assert_eq!(response.status(), reqwest::StatusCode::CREATED);
+        let body = response.json::<serde_json::Value>().await.unwrap();
+        let path = body["path"].as_str().unwrap();
+        kept.push(fs::read_to_string(server.root.join(path)).unwrap());
+    }
+
+    // Each answer names the note that holds the text of its own request.
+    assert_eq!(kept, texts);
+    server.server.abort();
+}
+
 #[tokio::test]
 async fn post_capture_with_title_uses_title_in_filename() {
     let server = TestServer::empty().await;
