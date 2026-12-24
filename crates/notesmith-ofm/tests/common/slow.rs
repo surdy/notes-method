@@ -174,10 +174,22 @@ pub fn texts(seed: u64) -> impl Iterator<Item = Text> {
             let count = least + below(most - least + 1);
             (0..count).map(|_| PIECES[below(PIECES.len())]).collect()
         };
-        Some(Text {
+        let mut text = Text {
             before: some(0, 3),
             repeated: [some(1, 6), some(0, 4)],
             after: some(0, 3),
-        })
+        };
+        // What is found in these is often dropped, and must not be read again for all that start later: in a
+        // comment, in a table, and where no level is left.
+        let run = "*".repeat(400);
+        let (start, end) = match below(8) {
+            0 => ("a %%", "%%"),
+            1 => ("a|b\n-|-\n", "|"),
+            2 => (&*run, &*run),
+            _ => return Some(text),
+        };
+        text.before.insert_str(0, start);
+        text.after.insert_str(0, end);
+        Some(text)
     })
 }

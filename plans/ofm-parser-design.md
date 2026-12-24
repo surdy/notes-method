@@ -142,7 +142,8 @@ and those for finding files each of the 1,730 notes that have no other kind of l
   accents on one letter is not normalized, and one of more than 64 KiB leads to no file.
 - **Until the syntax around them is read**, brackets stay text where a link would be wrong: in an
   embed, where `|` divides cells of a table, and where `%%` ends a comment inside of them. The same holds for links
-  with an address, tags and addresses. `Around` in `inline.rs` has the last two, and goes with #317 and #321.
+  with an address, tags and addresses. That is asked before the parts of a link are read, and `%%` and `|` are
+  looked for once, because all that start in a row can have the same end. `Around` in `inline.rs` has the last two, and goes with #317 and #321.
   Links in lists, quotes and headings are found, as in any other text.
 
 ## Links, images, references and definitions
