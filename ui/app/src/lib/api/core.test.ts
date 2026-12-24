@@ -56,6 +56,19 @@ describe('resolveApiBase', () => {
 		expect(resolveApiBase(url)).toBe('http://100.64.0.10:27183');
 	});
 
+	it('is ignored by the app that a daemon serves', () => {
+		const query = 'app/?apiBase=http%3A%2F%2Fother.example%3A27183';
+		for (const base of ['http://127.0.0.1:27183/', 'https://notes.example.com/']) {
+			expect(resolveApiBase(new URL(query, base), false)).toBe('');
+		}
+		expect(resolveApiBase(new URL(query, 'http://notesmith-app.localhost/'), false)).toBe(
+			'http://other.example:27183'
+		);
+		expect(resolveApiBase(new URL(query, 'http://localhost:5173/'), true)).toBe(
+			'http://other.example:27183'
+		);
+	});
+
 	it('ignores missing or unsafe apiBase values', () => {
 		expect(resolveApiBase(new URL('notesmith-app://localhost/app/'))).toBe('');
 		expect(resolveApiBase(new URL('notesmith-app://localhost/app/?apiBase=javascript:alert(1)'))).toBe(

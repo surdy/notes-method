@@ -18,8 +18,21 @@ export interface VersionInfo {
 
 export const versionMismatch = writable<VersionInfo | null>(null);
 
-export function resolveApiBase(source: Pick<Location, 'search'> | URL | null = currentLocation()): string {
+type AppLocation = Pick<Location, 'search' | 'protocol' | 'hostname'>;
+
+/**
+ * The daemon named by `?apiBase=`. Only the frontend embedded in the desktop shell, and the
+ * dev server, use it. A page served by a daemon talks to that daemon: otherwise a link could
+ * make it show notes of any other server, with the rights of the app.
+ */
+export function resolveApiBase(
+	source: AppLocation | null = currentLocation(),
+	devServer: boolean = import.meta.env?.DEV ?? false
+): string {
 	if (!source) return '';
+	const embedded =
+		source.protocol === 'notesmith-app:' || source.hostname === 'notesmith-app.localhost';
+	if (!embedded && !devServer) return '';
 	const raw = new URLSearchParams(source.search).get('apiBase')?.trim();
 	if (!raw) return '';
 	try {
@@ -34,7 +47,7 @@ export function resolveApiBase(source: Pick<Location, 'search'> | URL | null = c
 	}
 }
 
-function currentLocation(): Pick<Location, 'search'> | null {
+function currentLocation(): AppLocation | null {
 	return typeof globalThis.location === 'undefined' ? null : globalThis.location;
 }
 
