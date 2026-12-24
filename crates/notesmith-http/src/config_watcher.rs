@@ -199,6 +199,9 @@ pub(crate) async fn retry_held_vaults(
     vault_watchers: SharedVaultWatchers,
     held: Vec<(String, PathBuf)>,
 ) {
+    for (vault_name, _) in &held {
+        tracing::info!(vault = %vault_name, "will keep trying to load this locked vault");
+    }
     retry_held_vaults_every(FIRST_RETRY_INTERVAL, state, vault_watchers, held).await;
 }
 
