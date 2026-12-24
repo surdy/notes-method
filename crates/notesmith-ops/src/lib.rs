@@ -2410,12 +2410,12 @@ impl Ops for LocalOps {
         } else {
             VaultPath::new(format!("{capture_folder}/{filename}"))
         };
-        let hash = self.write_content(&note_path, None, content)?;
-        self.refresh_indexes(&note_path)?;
+        let created = notesmith_vault::create_note(&self.vault_root, &note_path, content)?;
+        self.refresh_indexes(&created.path)?;
 
         Ok(json!({
-            "path": note_path.as_str(),
-            "hash": hash,
+            "path": created.path.as_str(),
+            "hash": created.hash,
         }))
     }
 
@@ -6278,6 +6278,24 @@ mod tests {
         let orphans = stats["orphans"].as_array().unwrap();
         assert_eq!(orphans.len(), 1);
         assert_eq!(orphans[0]["path"], "Notes/Lonely.md");
+    }
+
+    #[test]
+    fn inbox_add_keeps_earlier_notes_of_the_same_name() {
+        let temp_dir = TempDir::new().unwrap();
+        let ops = build_test_ops(temp_dir.path());
+        let texts: Vec<_> = (0..5).map(|number| format!("text {number}")).collect();
+        let kept: Vec<_> = texts
+            .iter()
+            .map(|text| ops.inbox_add(text, Some("Same")).unwrap())
+            .collect::<Vec<_>>()
+            .iter()
+            .map(|created| {
+                let path = created["path"].as_str().unwrap();
+                std::fs::read_to_string(temp_dir.path().join(path)).unwrap()
+            })
+            .collect();
+        assert_eq!(kept, texts);
     }
 
     #[test]
