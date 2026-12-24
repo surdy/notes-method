@@ -3,18 +3,22 @@
 mod common;
 
 use common::Repository;
-use notesmith_parity::candidates;
+use notesmith_parity::candidates::{self, Candidate};
 use notesmith_parity::metadata::Fields;
 use notesmith_parity::report::{self, Outcome};
 use std::time::{Duration, Instant};
+
+fn current() -> Box<dyn Candidate> {
+    let mut all = candidates::all().into_iter();
+    all.find(|candidate| candidate.name() == "current").unwrap()
+}
 
 fn metadata(note: &str) -> Fields {
     let vaults = Repository::with(&["a", "b"], |name| {
         if name == "a" { note.into() } else { "x".into() }
     })
     .load();
-    let current = candidates::all().remove(0);
-    current
+    current()
         .open(&vaults[0])
         .metadata(&vaults[0].documents[0])
         .unwrap()
@@ -86,7 +90,7 @@ fn a_malformed_note_costs_only_itself() {
         }
     })
     .load();
-    let results = report::run(&vaults, candidates::all()[0].as_ref());
+    let results = report::run(&vaults, current().as_ref());
     for case in &results.cases {
         let found = case.outcome.difference();
         let refused = found.is_some_and(|found| found.candidate.contains("UTF-8"));
@@ -118,7 +122,7 @@ fn a_field_with_the_same_key_twice_fails() {
             "metadata/a.json",
             &format!(r#"{{"cache": {{"{field}": {answer}}}}}"#),
         );
-        let results = report::run(&repository.load(), candidates::all()[0].as_ref());
+        let results = report::run(&repository.load(), current().as_ref());
         let case = results
             .cases
             .iter()
@@ -151,11 +155,8 @@ fn pathological_notes_do_not_panic_and_finish() {
         notes[name.parse::<usize>().unwrap()].clone().into()
     })
     .load();
-    let results = report::run(&vaults, candidates::all()[0].as_ref());
-    report::print(
-        &[report::run(&vaults, candidates::all()[0].as_ref())],
-        usize::MAX,
-    );
+    let results = report::run(&vaults, current().as_ref());
+    report::print(&[report::run(&vaults, current().as_ref())], usize::MAX);
     for case in &results.cases {
         let unanswered = case
             .outcome
