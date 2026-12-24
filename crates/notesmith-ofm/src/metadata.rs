@@ -5,15 +5,37 @@
 //! there if the YAML is a mapping that is not empty, while the section `yaml` always is.
 
 use crate::source::offset;
+use crate::wikilink::{self, Wikilink};
 use crate::{Document, Kind, NodeId, Refusal, Resolver};
+use std::borrow::Cow;
+use std::collections::BTreeMap;
 
 /// Made by [`extract`].
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Metadata<'s> {
     /// The outermost blocks, in the order of the note.
     pub sections: Vec<Section>,
     /// Also there if its YAML is empty or wrong.
     pub frontmatter: Option<Frontmatter<'s>>,
+    /// In the order of the note. Not those in the frontmatter, nor embeds.
+    pub links: Vec<Link<'s>>,
+    /// How many links lead to each file, by the path that the resolver gave.
+    pub resolved_links: BTreeMap<String, u32>,
+    /// How many links lead to no file, by what they say without a heading or a block.
+    pub unresolved_links: BTreeMap<String, u32>,
+}
+
+/// A link to a file of the vault, whether or not it is there.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Link<'s> {
+    /// The target, with the heading or the block. In Unicode's form C, and with spaces for U+00A0.
+    pub link: Cow<'s, str>,
+    /// All of it, as it stands in the note.
+    pub original: &'s str,
+    /// The text that the page shows.
+    pub shown: Cow<'s, str>,
+    /// With its brackets.
+    pub position: Position,
 }
 
 /// One of the outermost blocks.
@@ -80,34 +102,66 @@ pub struct Point {
     pub column: u32,
 }
 
-/// Goes over the blocks once. Fails only if there is no memory for the list.
-///
-/// `resolver` is for links, which the parser does not find yet.
-pub fn extract<'s>(note: &Document<'s>, _resolver: &dyn Resolver) -> Result<Metadata<'s>, Refusal> {
-    let mut sections = Vec::new();
+/// Goes over the note once, and asks once for each file that links name. Fails only if there is no
+/// memory for the lists.
+pub fn extract<'s>(note: &Document<'s>, resolver: &dyn Resolver) -> Result<Metadata<'s>, Refusal> {
+    let mut metadata = Metadata::default();
     // Counted first, because there can be as many as every third byte.
-    sections
-        .try_reserve_exact(note.children(note.root()).count())
-        .map_err(|_| Refusal::OutOfMemory)?;
+    let is_link = |id: &NodeId| note.kind(*id) == Kind::Wikilink;
+    let (sections, links) = (
+        note.children(note.root()).count(),
+        note.walk().filter(is_link).count(),
+    );
+    let out_of_memory = |_| Refusal::OutOfMemory;
+    metadata
+        .sections
+        .try_reserve_exact(sections)
+        .map_err(out_of_memory)?;
+    metadata
+        .links
+        .try_reserve_exact(links)
+        .map_err(out_of_memory)?;
     let mut points = Points::new(note.source(note.root()));
-    let mut frontmatter = None;
     for id in note.children(note.root()) {
-        let position = points.position(note, id);
+        let start = points.point(note.span(id).start);
+        for id in note.descendants(id).filter(is_link) {
+            let position = points.position(note, id);
+            let Wikilink { link, shown, .. } = Wikilink::of(note, id);
+            metadata.links.push(Link {
+                link,
+                original: note.source(id),
+                shown,
+                position,
+            });
+        }
+        let end = points.point(note.span(id).end);
+        let position = Position { start, end };
         let kind = match note.kind(id) {
             Kind::Frontmatter => {
                 let yaml = note.first_child(id).map_or("", |yaml| note.source(yaml));
-                frontmatter = Some(Frontmatter { position, yaml });
+                metadata.frontmatter = Some(Frontmatter { position, yaml });
                 SectionKind::Yaml
             }
             Kind::IndentedCode | Kind::FencedCode => SectionKind::Code,
             _ => SectionKind::Paragraph,
         };
-        sections.push(Section { kind, position });
+        metadata.sections.push(Section { kind, position });
     }
-    Ok(Metadata {
-        sections,
-        frontmatter,
-    })
+    let mut counts = BTreeMap::<&str, u32>::new();
+    for link in &metadata.links {
+        *counts.entry(wikilink::path(&link.link)).or_default() += 1;
+    }
+    let mut resolved = BTreeMap::new();
+    let mut unresolved = BTreeMap::new();
+    for (path, count) in counts {
+        match resolver.file(path) {
+            Some(file) => *resolved.entry(file).or_default() += count,
+            None => *unresolved.entry(path.to_string()).or_default() += count,
+        }
+    }
+    metadata.resolved_links = resolved;
+    metadata.unresolved_links = unresolved;
+    Ok(metadata)
 }
 
 /// Counts from one place to the next. It only goes forward, so all of them take one pass.

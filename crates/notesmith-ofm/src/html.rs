@@ -6,6 +6,7 @@
 
 use crate::chars::is_white_space;
 use crate::source::lines;
+use crate::wikilink::Wikilink;
 use crate::{Document, Kind, NodeId, Refusal, Resolver};
 
 /// The settings of Obsidian that change a page.
@@ -28,8 +29,9 @@ const COPY_BUTTON: &str = concat!(
 
 /// Goes over the tree once. Fails if the page is longer than 128 MiB, or if there is no memory.
 ///
-/// The page has no HTML of the note: all of its text is escaped. `resolver` is for links and embeds,
-/// which the parser does not find yet.
+/// The page has no HTML of the note: all of its text is escaped, and no address runs a script.
+/// `resolver` is for embeds, which the parser does not find yet. A link does not say on the page
+/// whether its file is there.
 pub fn write(
     note: &Document,
     options: &Options,
@@ -46,7 +48,9 @@ pub fn write(
     let mut next = Some(note.root());
     while let Some(id) = next {
         writer.start(id);
-        next = note.first_child(id).filter(|_| note.kind(id) != Kind::Info);
+        next = note
+            .first_child(id)
+            .filter(|_| !matches!(note.kind(id), Kind::Info | Kind::Wikilink));
         // What has no children left ends, and with the last child its parent.
         let mut last = next.is_none().then_some(id);
         while let Some(id) = last {
@@ -98,7 +102,12 @@ impl Writer<'_> {
             self.is_after_line = false;
         }
         match kind {
-            Kind::Document | Kind::Info => {}
+            Kind::Document | Kind::Info | Kind::Target | Kind::Fragment | Kind::Alias => {}
+            Kind::Wikilink => {
+                self.wikilink(&Wikilink::of(self.note, id));
+                self.trim = Trim::No;
+                self.is_after_line = false;
+            }
             Kind::Frontmatter => self.html.push(concat!(
                 r#"<pre class="frontmatter language-yaml" style="display: none;">"#,
                 r#"<code class="language-yaml is-loaded">"#
@@ -221,6 +230,24 @@ impl Writer<'_> {
         }
     }
 
+    /// Obsidian leaves out the address if a browser would run it as a program. That is captured for
+    /// other links, by `raw-html/boundary-javascript-link` and `boundary-data-url-link`.
+    fn wikilink(&mut self, link: &Wikilink) {
+        self.html.push(r#"<a class="internal-link""#);
+        if !is_program(&link.link) {
+            self.html.push_attribute("href", &link.link);
+        }
+        self.html.push_attribute("data-href", &link.link);
+        if let Some(hidden) = &link.hidden {
+            self.html.push_attribute("aria-label", hidden);
+            self.html.push(r#" data-tooltip-position="top""#);
+        }
+        self.html
+            .push(r#" target="_blank" rel="noopener nofollow">"#);
+        self.html.push_text(&link.shown);
+        self.html.push("</a>");
+    }
+
     /// Its colours have cost it each U+00A0, by `frontmatter/unicode-nbsp-before-value`. Whether the
     /// same is true of other code with a language is not captured.
     fn yaml(&mut self, text: &str) {
@@ -279,6 +306,17 @@ impl Writer<'_> {
         self.trim = Trim::Next;
         self.is_after_line = false;
     }
+}
+
+/// Whether a browser may take the address for a program. It ignores the case, and white space and
+/// control characters before the scheme and in it.
+fn is_program(address: &str) -> bool {
+    let mut start = address.chars().filter(|character| *character > ' ');
+    let start: String = start.by_ref().take("javascript:".len()).collect();
+    let start = start.to_ascii_lowercase();
+    ["javascript:", "vbscript:", "data:"]
+        .iter()
+        .any(|scheme| start.starts_with(scheme))
 }
 
 /// The page so far. If it cannot get longer, it stays as it is, and [`Html::finish`] says why.
@@ -345,6 +383,23 @@ impl Html {
             }
             self.push_text(part);
         }
+    }
+
+    /// With a space before it. The name is ours.
+    fn push_attribute(&mut self, name: &str, value: &str) {
+        self.push(" ");
+        self.push(name);
+        self.push("=\"");
+        self.push_escaped(value, |character| match character {
+            '&' => Some("&amp;"),
+            '<' => Some("&lt;"),
+            '>' => Some("&gt;"),
+            '"' => Some("&quot;"),
+            '\u{a0}' => Some("&nbsp;"),
+            '\0' => Some("\u{fffd}"),
+            _ => None,
+        });
+        self.push("\"");
     }
 
     /// A part of a class, in double quotes. No character of it can start another class.

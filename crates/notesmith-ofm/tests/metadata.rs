@@ -1,7 +1,8 @@
 //! Metadata, as in the captures. Names in comments are cases of the parity corpus.
 
 use notesmith_ofm::metadata::{Position, extract};
-use notesmith_ofm::{NoFiles, parse};
+use notesmith_ofm::{Files, NoFiles, Resolver, parse};
+use std::cell::RefCell;
 
 /// Line, column and offset of the start and of the end.
 type Place = [[u32; 3]; 2];
@@ -71,6 +72,78 @@ fn a_second_byte_order_mark_counts() {
     // As byte-order-mark/malformed-two
     let source = "\u{feff}\u{feff}a\n";
     check(source, &[("paragraph", [[0, 1, 1], [0, 2, 2]])]);
+}
+
+#[test]
+fn links() {
+    // wikilinks/boundary-spaces-inside, link-headings/spaces-around, link-characters/hash,
+    // link-accents/missing-in-both-ways, wikilinks/malformed-empty
+    let source = "\u{feff}🎉 [[ target | text ]]\n\n`[[no]]` [[Harbour # Boats ]] [[C# notes]] \
+                  [[Ho\u{308}hle]] [[H\u{f6}hle]] [[ ]] [[#a#b]]";
+    let note = parse(source).unwrap();
+    let files = Files::new(["x/Target.md", "Harbour.md"]);
+    let metadata = extract(&note, &files.links_of("own.md")).unwrap();
+    let links: Vec<_> = metadata
+        .links
+        .iter()
+        .map(|link| {
+            (
+                &*link.link,
+                link.original,
+                &*link.shown,
+                place(link.position),
+            )
+        })
+        .collect();
+    assert_eq!(
+        links[0],
+        (
+            "target",
+            "[[ target | text ]]",
+            "text",
+            [[0, 3, 3], [0, 22, 22]]
+        )
+    );
+    let rest: Vec<_> = links[1..].iter().map(|link| (link.0, link.2)).collect();
+    assert_eq!(
+        rest,
+        [
+            ("Harbour # Boats", "Harbour  >  Boats"),
+            ("C# notes", "C >  notes"),
+            ("H\u{f6}hle", "Ho\u{308}hle"),
+            ("H\u{f6}hle", "H\u{f6}hle"),
+            ("", ""),
+            ("#a#b", "a > b"),
+        ]
+    );
+    let counts = |links: &std::collections::BTreeMap<String, u32>| -> Vec<_> {
+        links
+            .iter()
+            .map(|(path, count)| (path.clone(), *count))
+            .collect()
+    };
+    let expected = [("own.md".to_string(), 2), ("x/Target.md".to_string(), 1)];
+    assert_eq!(counts(&metadata.resolved_links), expected);
+    let expected = [("C", 1), ("Harbour ", 1), ("H\u{f6}hle", 2)];
+    let expected = expected.map(|(path, count)| (path.to_string(), count));
+    assert_eq!(counts(&metadata.unresolved_links), expected);
+}
+
+/// A caller may have to look into a database for each answer.
+#[test]
+fn asks_once_for_each_file() {
+    struct Asked(RefCell<Vec<String>>);
+    impl Resolver for Asked {
+        fn file(&self, link: &str) -> Option<String> {
+            self.0.borrow_mut().push(link.to_string());
+            Some("one.md".to_string())
+        }
+    }
+    let asked = Asked(RefCell::default());
+    let note = parse("[[a]] [[b#c]] [[a#d]] [[b]] ![[e]]").unwrap();
+    let metadata = extract(&note, &asked).unwrap();
+    assert_eq!(asked.0.into_inner(), ["a", "b"]);
+    assert_eq!(metadata.resolved_links["one.md"], 4);
 }
 
 #[test]

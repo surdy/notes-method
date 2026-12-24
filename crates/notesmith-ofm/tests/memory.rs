@@ -126,7 +126,11 @@ fn pages() {
         (page, peak, metadata as f64 / text.len() as f64)
     };
     let mut longest = 0.0_f64;
-    for (name, text) in common::all(SIZE) {
+    // Each has an entry of its own in the lists of files.
+    let different: String = (0..SIZE / 9).map(|it| format!("[[{it:x}]]")).collect();
+    let mut patterns = common::all(SIZE);
+    patterns.push(("wikilinks to many files", different));
+    for (name, text) in patterns {
         let (page, peak, metadata) = take(&text);
         let page = page.unwrap();
         let ratio = page as f64 / text.len() as f64;

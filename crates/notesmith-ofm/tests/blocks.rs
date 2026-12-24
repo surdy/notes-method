@@ -140,7 +140,7 @@ fn what_is_no_frontmatter() {
     }
 }
 
-/// The tree in short: code blocks as `[info|content]`, code as `<content>`, escapes as `^` and
+/// The tree in short: code blocks as `[info|content]`, code as `<content>`, wikilinks in `{}`, escapes as `^` and
 /// the character, and line endings as `/`, or as `!/` if they are hard. Blocks are apart by a space.
 fn short(source: &str) -> String {
     let note = parse(source).unwrap();
@@ -157,6 +157,9 @@ fn short_node(note: &Document, id: NodeId) -> String {
         Kind::IndentedCode | Kind::FencedCode => format!("[{}]", children()),
         Kind::CodeSpan => format!("<{}>", children()),
         Kind::Escape => text.replace('\\', "^"),
+        Kind::Wikilink => format!("{{{}}}", children()),
+        Kind::Fragment => format!("#{text}"),
+        Kind::Alias => format!("|{text}"),
         Kind::HardBreak => "!/".to_string(),
         _ => text.replace("\r\n", "/").replace(['\r', '\n'], "/"),
     }
@@ -276,6 +279,37 @@ fn escapes() {
     // From remark-parse 8 alone.
     assert_eq!(short("\\\\`a`\\``b`"), "^^<a>^`<b>");
     assert_eq!(short("a\\\r\n\\"), "a!/\\");
+}
+
+#[test]
+fn wikilinks() {
+    // wikilinks/, link-nested-headings/then-block
+    assert_eq!(short("a [[b]] [[ c # d | e ]]."), "a {b} {c # d|e}.");
+    assert_eq!(short("[[Tools#Shelf#^same]]"), "{Tools#Shelf#^same}");
+    assert_eq!(short("[[a|**b** `c`]]"), "{a|**b** `c`}");
+    assert_eq!(short("[[[a]]]"), "{[a}]");
+    assert_eq!(short("\\[[a]] [\\[a]] [[a\\]]"), "^[[a]] [^[a]] {a}");
+    assert_eq!(short("[[]] [[|]] [[ ]]"), "[[]] {|} {}");
+    assert_eq!(short("[[a\n|b]]"), "[[a/|b]]");
+    assert_eq!(short("[[a|b [[c]] d]]"), "[[a|b {c} d]]");
+    // Whichever starts first counts.
+    assert_eq!(short("`[[a]]` [[b `c]] d`"), "<[[a]]> {b `c} d`");
+    assert_eq!(short("    [[a]]"), "[[[a]]]");
+    // In tables, comments and addresses, whose syntax is not read yet.
+    // in-tables/wikilink--shown-text-bare-pipe, in-quotes/table--with-link-at-once
+    let source = "| a |\n| :-: |\n| [[b|c]] [[b\\|c]] [[d]] |";
+    assert_eq!(short(source), "| a |/| :-: |/| [[b|c]] {b|c} {d} |");
+    assert_eq!(short("| a |\n| b |\n| [[b|c]] |"), "| a |/| b |/| {b|c} |");
+    // in-comments/wikilink--closing-in-target, comments/boundary-with-markdown,
+    // in-link-text/comment--with-spaces-wikilink
+    assert_eq!(short("%%a [[b%%c]] d"), "%%a [[b%%c]] d");
+    assert_eq!(short("%%a [[b]]%% [[c|%% d %%]]"), "%%a {b}%% {c|%% d %%}");
+    // note-links/malformed-wikilink-inside, wikilinks/boundary-followed-by-parentheses
+    assert_eq!(short("[a]([[b]])"), "[a]([[b]])");
+    assert_eq!(short("[[a]]([[b]]) ]([[c]])"), "{a}({b}) ]({c})");
+    // An embed is no link, and is still text.
+    assert_eq!(short("![[a]] !![[a]] ! [[b]]"), "![[a]] !![[a]] ! {b}");
+    assert_eq!(short("\\![[a]]"), "^!{a}");
 }
 
 #[test]
