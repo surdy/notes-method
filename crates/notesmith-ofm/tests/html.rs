@@ -118,6 +118,8 @@ fn languages_are_classes() {
     // code-blocks/boundary-info-string, commonmark/fenced-code-blocks/405a0f88da
     check("js title=\"a\" {1,3}", "language-js", "language-js");
     check(" aa ``` ~~~", "language-aa", "language-aa");
+    // Not captured. What is after the space does not count, also if it is an escape.
+    check("js \\*a", "language-js", "language-js");
     // Not captured. Both are word characters for Prism.
     check(
         "Objective_C-2",
