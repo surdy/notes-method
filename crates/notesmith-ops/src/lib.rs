@@ -3953,7 +3953,11 @@ mod tests {
         let folder = ops.create_note("new", None, Some("../"), None);
         refused("folder", text(folder));
         refused("daily", ops.read_resource("note:///daily/../../outside"));
-        refused("script", text(ops.update_note("scripts/hook.sh", "x")));
+        for script in ["scripts/hook.sh", ".notesmith/scripts/hook.md"] {
+            refused("script", text(ops.update_note(script, "x")));
+        }
+        let folder = Some(".notesmith/scripts");
+        refused("folder", text(ops.create_note("new", None, folder, None)));
 
         let outside = std::fs::read_to_string(dir.path().join("outside.md")).unwrap();
         assert_eq!(outside, "SECRET\n");

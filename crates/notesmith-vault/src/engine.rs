@@ -56,7 +56,7 @@ impl VaultEngine for NativeVaultEngine {
     }
 
     fn read(&self, root: &Path, path: &VaultPath) -> Result<String> {
-        read_note_file(&path.resolve(root)?, path)
+        read_note_file(&path.resolve_file(root)?, path)
     }
 
     fn write(
@@ -105,11 +105,11 @@ impl VaultEngine for NativeVaultEngine {
     }
 
     fn delete(&self, root: &Path, path: &VaultPath) -> Result<()> {
-        fs::remove_file(path.resolve(root)?).map_err(|err| read_error(err, path))
+        fs::remove_file(path.resolve_for_writing(root)?).map_err(|err| read_error(err, path))
     }
 
     fn move_path(&self, root: &Path, from: &VaultPath, to: &VaultPath) -> Result<()> {
-        let from_abs = from.resolve(root)?;
+        let from_abs = from.resolve_for_writing(root)?;
         let to_abs = to.resolve_for_writing(root)?;
         if from_abs.is_dir() {
             return Err(refused(from, "it is a folder, not a note"));
@@ -154,7 +154,7 @@ fn read_error(err: io::Error, path: &VaultPath) -> NotesmithError {
 }
 
 /// An error of a file that should be created or replaced.
-fn write_error(err: io::Error, path: &VaultPath) -> NotesmithError {
+pub(crate) fn write_error(err: io::Error, path: &VaultPath) -> NotesmithError {
     match err.kind() {
         ErrorKind::NotADirectory | ErrorKind::AlreadyExists => {
             refused(path, "one of its folders is a file")
@@ -517,8 +517,14 @@ mod tests {
         let script = VaultPath::new("scripts/hook.sh");
         let note = VaultPath::new("Folder/n.md");
         refused(engine.write(root.path(), &script, None, "x").map(drop));
+        refused(engine.delete(root.path(), &script));
+        refused(engine.read(root.path(), &"Folder/n.md/.".into()).map(drop));
+        refused(engine.move_path(root.path(), &script, &"hook.md".into()));
+        refused(engine.delete(root.path(), &"Folder/n.md/.".into()));
         refused(engine.move_path(root.path(), &note, &script));
         refused(engine.move_path(root.path(), &"Folder".into(), &"Other.md".into()));
+        fs::create_dir(root.path().join("folder.md")).unwrap();
+        refused(engine.move_path(root.path(), &"folder.md".into(), &"Other.md".into()));
         // A file in the place of a folder, and a folder in the place of a note.
         refused(
             engine

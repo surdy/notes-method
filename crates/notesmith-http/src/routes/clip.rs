@@ -503,6 +503,8 @@ mod tests {
         }];
         assert_eq!(write_images(&root, "../other", &images), 0);
         assert_eq!(write_images(&root, ".git", &images), 0);
+        assert_eq!(write_images(&root, ".notesmith/scripts", &images), 0);
+        assert!(!root.join(".notesmith").exists());
         assert!(!dir.path().join("other").exists());
         assert_eq!(write_images(&root, "attachments/clips", &images), 1);
         assert!(root.join("attachments/clips/a.png").exists());

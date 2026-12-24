@@ -169,14 +169,16 @@ pub enum RoutingError {
     Io(#[from] std::io::Error),
     #[error("vault error: {0}")]
     VaultError(String),
+    /// The note is not there, or its path was refused.
     #[error(transparent)]
-    InvalidPath(notesmith_core::NotesmithError),
+    Note(notesmith_core::NotesmithError),
 }
 
 impl From<notesmith_core::NotesmithError> for RoutingError {
     fn from(error: notesmith_core::NotesmithError) -> Self {
         match error {
-            notesmith_core::NotesmithError::InvalidPath { .. } => Self::InvalidPath(error),
+            notesmith_core::NotesmithError::NoteNotFound { .. }
+            | notesmith_core::NotesmithError::InvalidPath { .. } => Self::Note(error),
             other => Self::VaultError(other.to_string()),
         }
     }

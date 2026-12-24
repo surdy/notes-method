@@ -205,6 +205,9 @@ impl TemplateEngine {
         extend_sql_context(&mut context, &spec.context_queries, self.db_path.as_deref());
 
         if let Some(hook_script) = spec.pre_render_hook.as_deref() {
+            // A broken script only adds nothing, but a refused one must not go unnoticed.
+            notesmith_core::resolve_template_script(&self.vault_root, hook_script)
+                .map_err(TemplateError::InvalidPath)?;
             context.extend(run_pre_render_hook_sync(
                 &self.vault_root,
                 hook_script,
@@ -436,36 +439,18 @@ pub async fn run_pre_render_hook(
     .await
 }
 
-/// The script that a template names. A template can be a note, written by anyone who may
-/// write notes, so it can only name scripts of the vault, and no note.
-fn pre_render_script(vault_root: &Path, hook_script: &str) -> Option<PathBuf> {
-    match notesmith_core::resolve_in_vault(vault_root, hook_script) {
-        Ok(path) if is_note(&path) => {
-            tracing::warn!(script = %hook_script, "pre_render_hook must be a script, not a note");
-            None
-        }
-        Ok(path) => Some(path),
-        Err(error) => {
-            tracing::warn!(script = %hook_script, %error, "pre_render_hook refused");
-            None
-        }
-    }
-}
-
-/// Looks at the file itself, whatever spelling or link leads to it.
-fn is_note(path: &Path) -> bool {
-    let file = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
-    notesmith_core::is_markdown_file_name(&file)
-}
-
 async fn run_pre_render_hook_with_timeout(
     vault_root: &Path,
     hook_script: &str,
     current_context: &JsonContext,
     timeout: Duration,
 ) -> JsonContext {
-    let Some(script_path) = pre_render_script(vault_root, hook_script) else {
-        return HashMap::new();
+    let script_path = match notesmith_core::resolve_template_script(vault_root, hook_script) {
+        Ok(path) => path,
+        Err(error) => {
+            tracing::warn!(script = %hook_script, %error, "pre_render_hook refused");
+            return HashMap::new();
+        }
     };
     if !script_path.exists() {
         tracing::warn!(script = %hook_script, "pre_render_hook script not found");

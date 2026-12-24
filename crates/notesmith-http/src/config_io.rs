@@ -1,7 +1,7 @@
 use std::{collections::HashMap, fs, io::ErrorKind, path::Path};
 
-use notesmith_config::{VaultConfig, migration};
-use notesmith_core::resolve_in_vault;
+use notesmith_config::{JobConfig, VaultConfig, migration};
+use notesmith_core::{NotesmithError, VaultPath, resolve_configured_script};
 use serde::{Deserialize, Serialize};
 
 use crate::routes::{SidebarConfig, SidebarSection};
@@ -160,15 +160,23 @@ pub fn validate_vault_config(
         warnings.extend(folder_warning(vault_root, key, &periodic.folder));
     }
 
+    // A folder that `vault.toml` names, but where nothing can be saved.
+    for (key, folder) in configured_folders(config) {
+        if let Err(error) = VaultPath::new(folder).resolve(vault_root) {
+            warnings.insert(key.into(), error.to_string());
+        }
+    }
+
     (errors, warnings)
 }
 
-/// Says that a configured folder is missing, but nothing about folders outside the vault.
+/// Says that a configured folder is missing or refused. Tells nothing about folders outside
+/// the vault.
 fn folder_warning(vault_root: &Path, key: &str, folder: &str) -> Option<(String, String)> {
     if folder.is_empty() {
         return None;
     }
-    let message = match resolve_in_vault(vault_root, folder) {
+    let message = match VaultPath::new(folder).resolve(vault_root) {
         Ok(path) if path.exists() => return None,
         Ok(_) => format!("Folder '{folder}' does not exist"),
         Err(error) => error.to_string(),
@@ -176,43 +184,56 @@ fn folder_warning(vault_root: &Path, key: &str, folder: &str) -> Option<(String,
     Some((key.to_string(), message))
 }
 
-/// The settings of `config` that name a file or folder which is not inside the vault, except
-/// those that `saved` has too.
+/// The folders and scripts of `config` that a request must not set, by setting. What `saved`
+/// already has for the same setting may stay.
 ///
 /// Whoever edits `vault.toml` may name any script. A request may not: it could make a hook
-/// or job of any program on this computer.
-pub fn paths_outside_vault(
+/// or job of any program on this computer, or of a file that another request stored.
+pub fn refused_paths(
     config: &VaultConfig,
     saved: &VaultConfig,
     vault_root: &Path,
 ) -> HashMap<String, String> {
-    let known: Vec<String> = configured_paths(saved)
-        .into_iter()
-        .map(|(_, path)| path)
-        .collect();
-    configured_paths(config)
-        .into_iter()
-        .filter(|(_, path)| !path.is_empty() && !known.contains(path))
-        .filter_map(|(key, path)| {
-            let error = resolve_in_vault(vault_root, &path).err()?;
-            Some((key, error.to_string()))
-        })
-        .collect()
+    let mut errors = HashMap::new();
+    let mut check = |key: String, result: Result<_, NotesmithError>| {
+        if let Err(error) = result {
+            errors.insert(key, error.to_string());
+        }
+    };
+    let saved_folders = configured_folders(saved);
+    for (key, folder) in configured_folders(config) {
+        if !saved_folders.contains(&(key, folder)) {
+            check(key.into(), VaultPath::new(folder).resolve(vault_root));
+        }
+    }
+    let saved_hooks = configured_hooks(saved);
+    for (key, script) in configured_hooks(config) {
+        if !script.is_empty() && !saved_hooks.contains(&(key, script)) {
+            check(key.into(), resolve_configured_script(vault_root, script));
+        }
+    }
+    for (index, job) in config.jobs.iter().enumerate() {
+        let known = |other: &JobConfig| other.name == job.name && other.command == job.command;
+        if let Some(command) = &job.command
+            && !saved.jobs.iter().any(known)
+        {
+            let key = format!("jobs[{index}].command");
+            check(key, resolve_configured_script(vault_root, command));
+        }
+    }
+    errors
 }
 
-fn configured_paths(config: &VaultConfig) -> Vec<(String, String)> {
-    let mut paths: Vec<(String, String)> = [
-        ("capture.folder", &config.capture.folder),
+fn configured_folders(config: &VaultConfig) -> Vec<(&'static str, &str)> {
+    let mut folders = vec![
+        ("capture.folder", config.capture.folder.as_str()),
         ("daily.folder", &config.daily.folder),
         ("clip.folder", &config.clip.folder),
         ("clip.attachments_folder", &config.clip.attachments_folder),
         ("ingest.raw_dir", &config.ingest.raw_dir),
         ("ingest.notes_dir", &config.ingest.notes_dir),
         ("transcribe.notes_dir", &config.transcribe.notes_dir),
-    ]
-    .into_iter()
-    .map(|(key, path)| (key.to_string(), path.clone()))
-    .collect();
+    ];
     let periodic = &config.periodic;
     for (key, periodic) in [
         ("periodic.daily.folder", &periodic.daily),
@@ -221,14 +242,14 @@ fn configured_paths(config: &VaultConfig) -> Vec<(String, String)> {
         ("periodic.quarterly.folder", &periodic.quarterly),
         ("periodic.yearly.folder", &periodic.yearly),
     ] {
-        paths.extend(
-            periodic
-                .iter()
-                .map(|it| (key.to_string(), it.folder.clone())),
-        );
+        folders.extend(periodic.iter().map(|it| (key, it.folder.as_str())));
     }
+    folders
+}
+
+fn configured_hooks(config: &VaultConfig) -> Vec<(&'static str, &str)> {
     let hooks = &config.hooks;
-    for (key, script) in [
+    [
         ("hooks.on_note_create", &hooks.on_note_create),
         ("hooks.on_note_update", &hooks.on_note_update),
         ("hooks.on_note_route", &hooks.on_note_route),
@@ -236,18 +257,10 @@ fn configured_paths(config: &VaultConfig) -> Vec<(String, String)> {
         ("hooks.on_task_change", &hooks.on_task_change),
         ("hooks.on_field_change", &hooks.on_field_change),
         ("hooks.on_daily_create", &hooks.on_daily_create),
-    ] {
-        paths.extend(
-            script
-                .iter()
-                .map(|script| (key.to_string(), script.clone())),
-        );
-    }
-    for (index, job) in config.jobs.iter().enumerate() {
-        let command = job.command.iter();
-        paths.extend(command.map(|command| (format!("jobs[{index}].command"), command.clone())));
-    }
-    paths
+    ]
+    .into_iter()
+    .filter_map(|(key, script)| Some((key, script.as_deref()?)))
+    .collect()
 }
 
 /// Returns `(errors, warnings)` for a sidebar config.

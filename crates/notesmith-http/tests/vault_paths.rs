@@ -360,50 +360,149 @@ async fn a_note_that_must_not_be_moved_stays_as_it_is() {
     }
 }
 
+const RENDER: &str = "templates/runs/render";
+
+fn template(hook: &str) -> String {
+    format!("---\nname: runs\noutput_path: \"r.md\"\npre_render_hook: {hook}\n---\nx\n")
+}
+
 #[cfg(unix)]
 #[tokio::test]
-async fn a_template_runs_no_note_and_nothing_outside_the_vault() {
+async fn a_template_runs_only_scripts_of_its_folder() {
+    use std::os::unix::fs::symlink;
     let server = Server::start(CONFIG).await;
     let marker = server.dir.path().join("ran");
     let script = format!("touch '{}'\n", marker.display());
-    fs::write(server.dir.path().join("outside.sh"), &script).unwrap();
-    std::os::unix::fs::symlink("../note-script.md", server.root.join("scripts/link.sh")).unwrap();
-    for path in ["note-script.md", "UPPER.MD"] {
-        assert_eq!(server.put(path, &script).await.0, StatusCode::OK);
+    for path in [
+        "outside.sh",
+        "vault/note.md",
+        "vault/data.txt",
+        "vault/scripts/hook.sh",
+        "vault/attachments/clips/0000.png",
+        "vault/.notesmith/stored.toml",
+        "vault/.notesmith/a.sh",
+        "vault/.notesmith/scripts/a.sh",
+        "vault/.notesmith/scripts/a.md",
+        "vault/.notesmith/scripts/a.png",
+    ] {
+        let path = server.dir.path().join(path);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, &script).unwrap();
     }
+    let scripts = server.root.join(".notesmith/scripts");
+    symlink("../../note.md", scripts.join("note.sh")).unwrap();
+    symlink("../../attachments/clips", scripts.join("clips")).unwrap();
+    symlink("../../../outside.sh", scripts.join("mine.sh")).unwrap();
+    let body = json!({ "prompts": {} });
 
     for hook in [
-        "note-script.md",
-        "UPPER.MD",
-        "scripts/../note-script.md",
-        "scripts/link.sh",
+        "note.md",
+        "data.txt",
+        "scripts/hook.sh",
+        "attachments/clips/0000.png",
         "../outside.sh",
+        ".notesmith/stored.toml",
+        ".notesmith/a.sh",
+        ".notesmith/scripts/../a.sh",
+        ".notesmith/scripts/a.md",
+        ".notesmith/scripts/a.png",
+        ".notesmith/scripts/note.sh",
+        ".notesmith/scripts/clips/0000.png",
     ] {
-        let template =
-            format!("---\nname: runs\noutput_path: \"r.md\"\npre_render_hook: {hook}\n---\nx\n");
-        let (status, _) = server.put("Assets/templates/runs.md", &template).await;
-        assert_eq!(status, StatusCode::OK);
-        let (status, text) = server
-            .send(
-                Method::POST,
-                "templates/runs/render",
-                Some(&json!({ "prompts": {} })),
-            )
+        let (status, _) = server
+            .put("Assets/templates/runs.md", &template(hook))
             .await;
-        assert_eq!(status, StatusCode::OK, "{hook}: {text}");
+        assert_eq!(status, StatusCode::OK);
+        let (status, text) = server.send(Method::POST, RENDER, Some(&body)).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{hook}: {text}");
         assert!(!marker.exists(), "{hook} ran");
     }
-
-    // A script of the vault still runs.
-    fs::write(server.root.join("scripts/good.sh"), &script).unwrap();
-    let template =
-        "---\nname: runs\noutput_path: \"r.md\"\npre_render_hook: scripts/good.sh\n---\n";
-    server.put("Assets/templates/runs.md", template).await;
-    let body = json!({ "prompts": {} });
     server
-        .send(Method::POST, "templates/runs/render", Some(&body))
+        .put("Assets/templates/runs.md", &template("scripts/hook.sh"))
         .await;
-    assert!(marker.exists());
+    let (_, text) = server.send(Method::POST, RENDER, Some(&body)).await;
+    assert!(text.contains(".notesmith/scripts/"), "{text}");
+
+    // Scripts of the user run, also through a link that the user made.
+    for hook in [".notesmith/scripts/a.sh", ".notesmith/scripts/mine.sh"] {
+        let _ = fs::remove_file(&marker);
+        server
+            .put("Assets/templates/runs.md", &template(hook))
+            .await;
+        let (status, text) = server.send(Method::POST, RENDER, Some(&body)).await;
+        assert_eq!(status, StatusCode::OK, "{hook}: {text}");
+        assert!(marker.exists(), "{hook} did not run");
+    }
+}
+
+/// Settings that send captures, clips and periodic notes to the folder of the scripts.
+#[tokio::test]
+async fn no_request_stores_a_file_in_the_folder_of_the_scripts() {
+    let folder = "\".notesmith/scripts\"";
+    let config = CONFIG
+        .replace("\"Inbox\"", folder)
+        .replace("\"Daily\"", folder)
+        + &format!("[clip]\nfolder = {folder}\nattachments_folder = {folder}\n");
+    let server = Server::start(&config).await;
+    let before = server.files();
+
+    for (route, body) in [
+        ("capture", json!({ "text": "X" })),
+        ("notes", json!({ "title": "new" })),
+        ("daily/2026-01-02", json!({})),
+        ("periodic/daily/current", json!({})),
+    ] {
+        let (status, text) = server.send(Method::POST, route, Some(&body)).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{route}: {text}");
+    }
+    for path in [".notesmith/scripts/a.md", ".notesmith/scripts/a.sh"] {
+        for (method, route, body) in requests(path) {
+            let (status, text) = server.send(method.clone(), &route, body.as_ref()).await;
+            assert_eq!(status, StatusCode::BAD_REQUEST, "{method} {route}: {text}");
+        }
+    }
+    assert!(before == server.files(), "a refused request changed a file");
+}
+
+#[tokio::test]
+async fn a_periodic_note_names_the_folder_of_the_scripts_too() {
+    let config = CONFIG.replace("[periodic.daily]", "[periodic.daily]\ntemplate = \"runs\"");
+    let server = Server::start(&config).await;
+    server
+        .put("Assets/templates/runs.md", &template("scripts/hook.sh"))
+        .await;
+    let (status, text) = server
+        .send(Method::POST, "periodic/daily/current", None)
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{text}");
+    assert!(text.contains(".notesmith/scripts/"), "{text}");
+}
+
+#[tokio::test]
+async fn files_that_are_no_notes_are_neither_moved_nor_deleted() {
+    let server = Server::start(CONFIG).await;
+    let before = server.files();
+    let moved = json!({ "destination": "a.md" });
+    let renamed = json!({ "name": "a" });
+    for path in ["scripts/hook.sh", "note.md/."] {
+        let path = encode(path);
+        for (method, route, body) in [
+            (Method::DELETE, format!("notes/{path}"), None),
+            (Method::POST, format!("notes-move/{path}"), Some(&moved)),
+            (Method::POST, format!("notes-rename/{path}"), Some(&renamed)),
+        ] {
+            let (status, text) = server.send(method.clone(), &route, body).await;
+            assert_eq!(status, StatusCode::BAD_REQUEST, "{method} {route}: {text}");
+        }
+    }
+    let route = format!("notes/{}", encode("note.md/."));
+    let (status, _) = server.send(Method::GET, &route, None).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert!(before == server.files(), "a refused request changed a file");
+
+    let body = json!({ "paths": ["missing.md"] });
+    let (status, text) = server.send(Method::POST, "route/apply", Some(&body)).await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{text}");
 }
 
 #[tokio::test]
@@ -431,18 +530,25 @@ async fn folders_of_the_settings_must_be_in_the_vault() {
 }
 
 #[tokio::test]
-async fn a_request_cannot_set_paths_outside_the_vault() {
-    // The user wrote this into the file, so it stays allowed.
-    let own = format!("{CONFIG}[hooks]\non_note_update = \"/opt/own.sh\"\n");
+async fn a_request_sets_only_folders_of_notes_and_scripts_in_their_place() {
+    // The user wrote these into the file, so they may stay.
+    let own = format!(
+        "{CONFIG}[hooks]\non_note_update = \"/opt/own.sh\"\non_note_route = \"scripts/hook.sh\"\n\
+         [[jobs]]\nname = \"own\"\nevery = \"1h\"\ncommand = \"/opt/job\"\n"
+    );
     let server = Server::start(&own).await;
     let url = format!("http://{}/api/v/vault/config", server.address);
     let client = reqwest::Client::new();
     let current: Value = client.get(&url).send().await.unwrap().json().await.unwrap();
-    let put = async |config: &Value| {
+    let put = async |changes: &[(&str, Value)]| {
+        let mut config = current["config"].clone();
+        for (pointer, value) in changes {
+            *config.pointer_mut(pointer).unwrap() = value.clone();
+        }
         let response = client
             .put(&url)
             .header("if-match", current["hash"].as_str().unwrap())
-            .json(config)
+            .json(&config)
             .send()
             .await
             .unwrap();
@@ -451,29 +557,70 @@ async fn a_request_cannot_set_paths_outside_the_vault() {
 
     for (pointer, key) in [
         ("/capture/folder", "capture.folder"),
+        ("/clip/folder", "clip.folder"),
         ("/clip/attachments_folder", "clip.attachments_folder"),
+        ("/ingest/raw_dir", "ingest.raw_dir"),
+        ("/ingest/notes_dir", "ingest.notes_dir"),
         ("/transcribe/notes_dir", "transcribe.notes_dir"),
         ("/periodic/daily/folder", "periodic.daily.folder"),
-        ("/hooks/on_note_create", "hooks.on_note_create"),
     ] {
-        for path in ["../other", "/bin/sh"] {
-            let mut config = current["config"].clone();
-            *config.pointer_mut(pointer).unwrap() = json!(path);
-            let (status, text) = put(&config).await;
+        for path in ["../other", "/tmp", ".git/hooks", ".notesmith/scripts"] {
+            let (status, text) = put(&[(pointer, json!(path))]).await;
             assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{key}: {text}");
             assert!(text.contains(key), "{key}: {text}");
         }
     }
-    let mut config = current["config"].clone();
-    config["jobs"] = json!([{ "name": "j", "every": "1h", "command": "../job.sh" }]);
-    let (status, text) = put(&config).await;
-    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{text}");
-    assert!(text.contains("jobs[0].command"), "{text}");
 
-    let mut config = current["config"].clone();
-    config["capture"]["folder"] = json!("Elsewhere");
-    let (status, text) = put(&config).await;
+    let job =
+        |name: &str, command: &str| json!([{ "name": name, "every": "1h", "command": command }]);
+    for script in [
+        "/bin/sh",
+        "../other/a.sh",
+        "note.md",
+        "attachments/clips/0.png",
+        ".notesmith/vault.toml",
+        ".notesmith/scripts/a.png",
+        "scripts/new.sh",
+        // Paths that belong to another setting.
+        "/opt/own.sh",
+        "/opt/job",
+    ] {
+        let (status, text) = put(&[("/hooks/on_note_create", json!(script))]).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{script}: {text}");
+        assert!(text.contains("hooks.on_note_create"), "{script}: {text}");
+        let (status, text) = put(&[("/jobs", job("new", script))]).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{script}: {text}");
+        assert!(text.contains("jobs[0].command"), "{script}: {text}");
+    }
+
+    let (status, text) = put(&[
+        ("/capture/folder", json!("Elsewhere")),
+        ("/hooks/on_note_create", json!(".notesmith/scripts/new.sh")),
+        ("/jobs", job("new", ".notesmith/connectors/new.py")),
+    ])
+    .await;
     assert_eq!(status, StatusCode::OK, "{text}");
+}
+
+#[tokio::test]
+async fn settings_of_the_user_can_be_saved_again() {
+    let own = format!(
+        "{CONFIG}[hooks]\non_note_update = \"/opt/own.sh\"\n[transcribe]\nnotes_dir = \"../t\"\n\
+         [[jobs]]\nname = \"own\"\nevery = \"1h\"\ncommand = \"/opt/job\"\n"
+    );
+    let server = Server::start(&own).await;
+    let url = format!("http://{}/api/v/vault/config", server.address);
+    let client = reqwest::Client::new();
+    let current: Value = client.get(&url).send().await.unwrap().json().await.unwrap();
+    assert!(current["warnings"]["transcribe.notes_dir"].is_string());
+    let response = client
+        .put(&url)
+        .header("if-match", current["hash"].as_str().unwrap())
+        .json(&current["config"])
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
 }
 
 #[tokio::test]

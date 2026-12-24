@@ -2,8 +2,8 @@
 //!
 //! Paths arrive from requests, agents, notes, templates and settings. Joining such text to
 //! the vault folder directly would let it name any file of the computer, so every caller
-//! goes through [`VaultPath::resolve`] or [`resolve_in_vault`]. Both look only at the text:
-//! symbolic links that the user made inside the vault go on working.
+//! goes through [`VaultPath::resolve`] and its variants. They look only at the text: symbolic
+//! links that the user made inside the vault go on working.
 
 use crate::{error::NotesmithError, types::VaultPath};
 use std::path::{Path, PathBuf};
@@ -28,18 +28,91 @@ impl VaultPath {
         Ok(resolved)
     }
 
-    /// Like [`VaultPath::resolve`], for the note to create, replace or move something to.
+    /// Like [`VaultPath::resolve`], for a file to read. The path must end in a name, so
+    /// `note.md/.` is refused.
+    pub fn resolve_file(&self, root: &Path) -> Result<PathBuf, NotesmithError> {
+        let resolved = self.resolve(root)?;
+        match self.as_str().rsplit('/').next() {
+            Some("" | ".") | None => Err(refused(self.as_str(), "it names no file")),
+            Some(_) => Ok(resolved),
+        }
+    }
+
+    /// Like [`VaultPath::resolve_file`], for the note to create, replace, move or delete.
+    /// Code that changes notes without the vault engine must call this itself.
     ///
     /// Notes are Markdown files, and Notesmith runs none: hooks, jobs and template scripts
-    /// may lie next to the notes, so writing any other file could change what runs next.
+    /// may lie next to the notes, so touching any other file could change what runs next.
     pub fn resolve_for_writing(&self, root: &Path) -> Result<PathBuf, NotesmithError> {
-        let resolved = self.resolve(root)?;
+        let resolved = self.resolve_file(root)?;
         if is_markdown_file_name(&resolved) {
             Ok(resolved)
         } else {
             Err(refused(self.as_str(), "the name of a note must end in .md"))
         }
     }
+}
+
+/// The script that a template names as `pre_render_hook`.
+///
+/// Templates can be notes, written by anyone who may write notes, and the vault holds files
+/// from elsewhere, such as images of clips. So the script must lie in `.notesmith/scripts/`,
+/// where no request can put one. Links there are the user's and are followed.
+pub fn resolve_template_script(root: &Path, path: &str) -> Result<PathBuf, NotesmithError> {
+    resolve_script(
+        root,
+        path,
+        &["scripts"],
+        "a template can only run scripts in .notesmith/scripts/",
+    )
+}
+
+/// The script that a request sets for a hook or job. Whoever edits `vault.toml` by hand may
+/// name any other.
+pub fn resolve_configured_script(root: &Path, path: &str) -> Result<PathBuf, NotesmithError> {
+    resolve_script(
+        root,
+        path,
+        &["scripts", "connectors"],
+        "a script must be in .notesmith/scripts/ or .notesmith/connectors/; to run another, edit vault.toml",
+    )
+}
+
+fn resolve_script(
+    root: &Path,
+    path: &str,
+    folders: &[&str],
+    reason: &'static str,
+) -> Result<PathBuf, NotesmithError> {
+    let resolved = resolve_in_vault(root, path)?;
+    let mut names = path.split('/').filter(|name| !matches!(*name, "" | "."));
+    let in_folder = names.next() == Some(".notesmith")
+        && names.next().is_some_and(|name| folders.contains(&name))
+        && names.next().is_some();
+    if !in_folder {
+        return Err(refused(path, reason));
+    }
+    // A link of the user can lead from here to a folder where requests do store files.
+    let file = resolved.canonicalize().unwrap_or_else(|_| resolved.clone());
+    if [&resolved, &file]
+        .into_iter()
+        .any(|file| is_stored_file(file))
+    {
+        return Err(refused(path, "notes, images and settings are not scripts"));
+    }
+    Ok(resolved)
+}
+
+/// Whether a request can store a file with this ending somewhere in the vault: notes, images
+/// of clips and settings.
+fn is_stored_file(path: &Path) -> bool {
+    const ENDINGS: [&str; 13] = [
+        "md", "png", "jpg", "jpeg", "gif", "webp", "svg", "avif", "bmp", "img", "toml", "yaml",
+        "yml",
+    ];
+    path.extension()
+        .and_then(|extension| extension.to_str())
+        .is_some_and(|extension| ENDINGS.contains(&extension.to_ascii_lowercase().as_str()))
 }
 
 /// Whether the name of a file is that of a note.
@@ -49,13 +122,13 @@ pub fn is_markdown_file_name(path: &Path) -> bool {
         .is_some_and(|extension| extension.eq_ignore_ascii_case("md"))
 }
 
-/// Join vault-relative text to the vault folder, for settings and scripts that may also lie
-/// in `.notesmith`. For notes use [`VaultPath::resolve`].
+/// Join vault-relative text to the vault folder. For notes and their folders use
+/// [`VaultPath::resolve`], for scripts [`resolve_template_script`].
 ///
 /// Refuses text that leaves the vault or that some system could read that way: `..`, a
 /// leading `/`, a backslash, a NUL character, and on Windows drive letters. The answer never
 /// depends on what the disk holds. Empty text and `.` are the vault folder itself.
-pub fn resolve_in_vault(root: &Path, path: &str) -> Result<PathBuf, NotesmithError> {
+fn resolve_in_vault(root: &Path, path: &str) -> Result<PathBuf, NotesmithError> {
     check(path, cfg!(windows)).map_err(|reason| refused(path, reason))?;
     Ok(root.join(path))
 }
@@ -104,8 +177,9 @@ fn is_reserved(name: &str, windows: bool) -> bool {
             !matches!(c, '\u{200C}'..='\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{206A}'..='\u{206F}' | '\u{FEFF}')
         })
         .collect();
+    // Windows, and network drives of it, drop these at the end of a name.
+    name.truncate(name.trim_end_matches(['.', ' ']).len());
     if windows {
-        name.truncate(name.trim_end_matches(['.', ' ']).len());
         // The short names that Windows gives to these folders.
         if let Some((stem, number)) = name.split_once('~')
             && !number.is_empty()
@@ -182,17 +256,15 @@ mod tests {
             "C:\\n.md",
             "a\0.md",
         ] {
-            for result in [resolve(path), resolve_in_vault(Path::new("/vault"), path)] {
-                assert!(
-                    matches!(result, Err(NotesmithError::InvalidPath { .. })),
-                    "{path:?}"
-                );
-            }
+            assert!(
+                matches!(resolve(path), Err(NotesmithError::InvalidPath { .. })),
+                "{path:?}"
+            );
         }
     }
 
     #[test]
-    fn reserved_folders_are_refused_for_notes_but_not_for_settings() {
+    fn reserved_folders_are_refused() {
         for path in [
             ".notesmith/vault.toml",
             ".obsidian/n.md",
@@ -204,13 +276,12 @@ mod tests {
             ".NOTESMITH/n.md",
             ".note\u{17F}mith/n.md",
             ".g\u{200C}it/config",
+            ".git /config",
+            ".git./config",
+            ".notesmith. ./n.md",
         ] {
             assert!(
                 matches!(resolve(path), Err(NotesmithError::InvalidPath { .. })),
-                "{path:?}"
-            );
-            assert!(
-                resolve_in_vault(Path::new("/vault"), path).is_ok(),
                 "{path:?}"
             );
         }
@@ -236,12 +307,55 @@ mod tests {
     }
 
     #[test]
+    fn a_file_must_have_a_name() {
+        for path in ["", ".", "n.md/", "n.md/.", "a/./"] {
+            let result = VaultPath::new(path).resolve_file(Path::new("/vault"));
+            assert!(result.is_err(), "{path:?}");
+        }
+        assert!(
+            VaultPath::new("a/n.md")
+                .resolve_file(Path::new("/vault"))
+                .is_ok()
+        );
+    }
+
+    #[test]
+    fn scripts_lie_in_their_folder_and_are_no_stored_files() {
+        let root = Path::new("/vault");
+        for path in [".notesmith/scripts/a.sh", "./.notesmith//scripts/sub/b"] {
+            assert!(resolve_template_script(root, path).is_ok(), "{path}");
+            assert!(resolve_configured_script(root, path).is_ok(), "{path}");
+        }
+        let connector = ".notesmith/connectors/sync.py";
+        assert!(resolve_configured_script(root, connector).is_ok());
+        assert!(resolve_template_script(root, connector).is_err());
+        for path in [
+            "scripts/a.sh",
+            "data.txt",
+            "attachments/clips/0.png",
+            ".notesmith/vault.toml",
+            ".notesmith/a.sh",
+            ".notesmith/scripts",
+            ".notesmith/scripts/",
+            ".notesmith/scripts/../a.sh",
+            ".notesmith/scripts/a.md",
+            ".notesmith/scripts/a.PNG",
+            ".notesmith/scripts/a.toml",
+            "sub/.notesmith/scripts/a.sh",
+            "/vault/.notesmith/scripts/a.sh",
+        ] {
+            assert!(resolve_template_script(root, path).is_err(), "{path}");
+            assert!(resolve_configured_script(root, path).is_err(), "{path}");
+        }
+    }
+
+    #[test]
     fn windows_forms_are_refused_on_windows() {
         for path in ["C:n.md", "C:/n.md", "n.md:stream", ".. /n.md", "a/.../n.md"] {
             assert!(check(path, true).is_err(), "{path:?}");
             assert!(check(path, false).is_ok(), "{path:?}");
         }
-        for name in [".git.", ".git ", "GIT~1", "notesm~2", "OBSIDI~1"] {
+        for name in ["GIT~1", "notesm~2", "OBSIDI~1"] {
             assert!(is_reserved(name, true), "{name:?}");
             assert!(!is_reserved(name, false), "{name:?}");
         }

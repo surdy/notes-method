@@ -18,7 +18,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use chrono::{DateTime, SecondsFormat, Utc};
-use notesmith_core::{VaultEngine, VaultPath, resolve_in_vault};
+use notesmith_core::{VaultEngine, VaultPath};
 use notesmith_document::{ChunkOptions, DocumentError, DocumentKind, parse_document};
 use notesmith_vault::{NativeVaultEngine, apply_save_pipeline};
 use sha2::{Digest, Sha256};
@@ -173,7 +173,9 @@ impl IngestWorker {
     /// failures are recorded in the report rather than aborting the batch.
     pub fn run(&self) -> Result<IngestReport, IngestError> {
         for folder in [&self.raw_dir, &self.notes_dir] {
-            resolve_in_vault(&self.vault_root, folder).map_err(IngestError::Folder)?;
+            VaultPath::new(folder.as_str())
+                .resolve(&self.vault_root)
+                .map_err(IngestError::Folder)?;
         }
         let engine = NativeVaultEngine;
         let sidecars = self.scan_sidecars(&engine)?;
@@ -731,7 +733,12 @@ mod tests {
         std::fs::create_dir_all(&root).unwrap();
         std::fs::create_dir_all(dir.path().join("other")).unwrap();
         std::fs::write(dir.path().join("other/a.txt"), "x").unwrap();
-        for (raw, notes) in [("../other", "notes"), ("raw", "../other")] {
+        for (raw, notes) in [
+            ("../other", "notes"),
+            ("raw", "../other"),
+            (".notesmith/scripts", "notes"),
+            ("raw", ".notesmith/scripts"),
+        ] {
             let result = IngestWorker::new(&root, raw, notes).run();
             assert!(matches!(result, Err(IngestError::Folder(_))));
         }

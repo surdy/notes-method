@@ -22,7 +22,13 @@ curl, the CLI and other programs send neither `Origin` nor `Sec-Fetch-Site`. All
 
 ## Note paths
 
-Note paths are relative to the vault, with `/` between folders. The daemon answers `400` to a path that contains `..`, starts with `/`, contains a backslash or a NUL character, or leads into `.notesmith`, `.obsidian` or `.git`, whether or not such a file exists. Notes to create, replace or move something to must also have a name that ends in `.md`. This holds for every route that takes a note path, and for paths that come from a template, a routing rule or a setting. Symbolic links inside the vault are followed.
+Note paths are relative to the vault, with `/` between folders. The daemon answers `400` to a path
+
+- with a folder or name that is exactly `..` (`a..b.md` is fine), a leading `/`, a backslash or a NUL character;
+- into `.notesmith`, `.obsidian` or `.git`;
+- of a note to create, replace, move or delete, when its name does not end in `.md`.
+
+The answer is the same whether or not such a file exists. Paths that come from a template, a routing rule or a setting are checked in the same way. Lookups in the index, such as `related`, answer `404` instead. Symbolic links inside the vault are followed.
 
 ```json
 { "error": "Invalid path \"../a.md\": it must stay inside the vault folder" }
@@ -246,7 +252,9 @@ Update the vault configuration. Requires an `If-Match` header with the current c
 - `daily.timezone` must be a valid IANA timezone
 - `git.auto_commit_every`, `git.auto_pull_every`, `git.auto_push_every` must be duration strings like `5m`, `1h`, `30s`
 - Missing capture/daily folders produce warnings (non-blocking)
-- Folders, hook scripts and job commands must be inside the vault, unless `vault.toml` already names the same path
+- Folders must be inside the vault, and not in `.notesmith`, `.obsidian` or `.git`
+- Hook scripts and job commands must be in `.notesmith/scripts/` or `.notesmith/connectors/`
+- What `vault.toml` already has for the same setting may stay
 
 **Errors:**
 - `404` — vault not found

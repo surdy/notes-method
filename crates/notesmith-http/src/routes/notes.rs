@@ -860,7 +860,7 @@ pub async fn rename_note(
     };
 
     let from_abs = VaultPath::new(&from)
-        .resolve(&vault.root)
+        .resolve_for_writing(&vault.root)
         .map_err(note_error)?;
     if !from_abs.is_file() {
         return Err((
@@ -869,7 +869,7 @@ pub async fn rename_note(
         ));
     }
     let to_abs = VaultPath::new(&to)
-        .resolve(&vault.root)
+        .resolve_for_writing(&vault.root)
         .map_err(note_error)?;
 
     if from == to {

@@ -23,7 +23,7 @@ use std::path::PathBuf;
 use chrono::Local;
 use notesmith_clip::YoutubeAudioAcquirer;
 use notesmith_config::{GlobalConfig, VaultConfig};
-use notesmith_core::resolve_in_vault;
+use notesmith_core::VaultPath;
 use notesmith_transcribe::{
     AudioInput, LOCAL_WHISPER_COMPILED, MediaMeta, TranscribeWorker, TranscriptionQueue,
     default_transcriber, parse_vtt, queue_db_path, render_transcript_note,
@@ -307,7 +307,7 @@ impl TranscribeCommand {
             let queue = TranscriptionQueue::open(&queue_path)
                 .map_err(|e| anyhow::anyhow!("open queue for '{vault_name}': {e}"))?;
 
-            let notes_dir = resolve_in_vault(&root, &vault_config.transcribe.notes_dir)?;
+            let notes_dir = VaultPath::new(&vault_config.transcribe.notes_dir).resolve(&root)?;
             let queue_for_task = queue;
             // The worker is CPU-bound (Whisper) and the YouTube acquirer builds
             // its own async runtime, so it must run off the async runtime thread.

@@ -11,8 +11,7 @@ use serde_json::{Value, json};
 
 use crate::config_io::{
     compute_config_hash, compute_sidebar_config_hash, load_sidebar_config_with_hash,
-    load_vault_config_with_hash, paths_outside_vault, validate_sidebar_config,
-    validate_vault_config,
+    load_vault_config_with_hash, refused_paths, validate_sidebar_config, validate_vault_config,
 };
 use crate::server::SharedAppState;
 
@@ -317,7 +316,7 @@ pub async fn put_vault_config(
     // Validate the incoming config
     let (mut errors, warnings) = validate_vault_config(&body, &vault.root);
     let (saved, _) = load_vault_config_with_hash(&vault.root).map_err(internal_error)?;
-    errors.extend(paths_outside_vault(&body, &saved, &vault.root));
+    errors.extend(refused_paths(&body, &saved, &vault.root));
     if !errors.is_empty() {
         return Err((
             StatusCode::UNPROCESSABLE_ENTITY,

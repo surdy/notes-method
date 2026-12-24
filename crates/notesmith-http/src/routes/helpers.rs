@@ -68,6 +68,11 @@ pub(crate) fn note_error(error: NotesmithError) -> (StatusCode, Json<Value>) {
 
 /// Like [`note_error`], for functions that also fail in other ways.
 pub(crate) fn note_or_internal_error(error: anyhow::Error) -> (StatusCode, Json<Value>) {
+    let error = match error.downcast::<notesmith_templates::TemplateError>() {
+        Ok(notesmith_templates::TemplateError::InvalidPath(error)) => return note_error(error),
+        Ok(error) => return internal_error(error),
+        Err(error) => error,
+    };
     match error.downcast::<NotesmithError>() {
         Ok(error) => note_error(error),
         Err(error) => internal_error(error),
