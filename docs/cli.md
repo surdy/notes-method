@@ -14,7 +14,9 @@ notesmith [--vault <name|path>] [--url <daemon-url>] [--format text|json] <comma
 | `--url <daemon-url>` | Target a daemon base URL (e.g. `https://host:8443`) instead of the local daemon. Also settable via the `NOTESMITH_URL` env var (the flag wins). A remote daemon is used as-is and never auto-started; terminate TLS with a reverse proxy. The daemon must know the host name ([`allowed_hosts`](vault-configuration.md#who-may-use-the-daemon)), unless the proxy replaces it. Reverse-proxy subpaths are supported (`https://host/notesmith`). | local daemon |
 | `--format text\|json` | Output format | `text` (JSON when piped) |
 
-`--url` / `NOTESMITH_URL` applies to all daemon-backed commands (query, note, search, reindex, task, capture, template, route, daily, periodic, url-open, ai, and `mcp start`). The `daemon` lifecycle subcommands always manage the **local** daemon and ignore the override.
+`--url` / `NOTESMITH_URL` applies to all daemon-backed commands (query, note, search, reindex, task, capture, template, route, daily, periodic, clip, url-open, ai, and `mcp start`). The `daemon` lifecycle subcommands always manage the **local** daemon and ignore the override.
+
+If something other than a Notesmith daemon answers at the address, remote or local, these commands fail with `what answers at <address> is not a Notesmith daemon`, and do nothing.
 
 ---
 
