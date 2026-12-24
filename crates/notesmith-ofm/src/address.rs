@@ -2,7 +2,7 @@
 
 use crate::entity::{self, Rules};
 use crate::source::{Steps, lines};
-use crate::wikilink::{normal, push};
+use crate::wikilink::{Wikilink, normal, push};
 use crate::{Document, Kind, NodeId, Refusal};
 use std::borrow::Cow;
 
@@ -98,4 +98,44 @@ fn decode(address: &str, all: &mut String) -> Result<bool, Refusal> {
         push(all, rest)?;
     }
     Ok(length == 0)
+}
+
+/// The text that a page shows for a link, without its markup.
+pub(crate) fn shown<'s>(note: &Document<'s>, link: NodeId) -> Result<Cow<'s, str>, Refusal> {
+    let mut children = note.children(link);
+    if let (Some(text), Some(next)) = (children.next(), children.next()) {
+        let source = note.source(text);
+        let is_line = note.kind(text) == Kind::Text && !source.contains(['\n', '\r']);
+        if is_line && note.kind(next) == Kind::Destination {
+            return Ok(source.into());
+        }
+    }
+    let mut all = String::new();
+    let mut next = note.first_child(link);
+    while let Some(id) = next {
+        let kind = note.kind(id);
+        let is_text = kind == Kind::Reference && note.definition(id).is_none();
+        match kind {
+            Kind::Wikilink => push(&mut all, &Wikilink::of(note, id)?.shown)?,
+            Kind::HardBreak => push(&mut all, "\n")?,
+            _ if is_text => push(&mut all, "[")?,
+            _ => push_meaning(&mut all, note, id)?,
+        }
+        let has_more = !matches!(kind, Kind::Wikilink | Kind::InlineHtml) && !kind.is_part();
+        next = note.first_child(id).filter(|_| has_more);
+        let mut last = next.is_none().then_some(id);
+        while let Some(id) = last.filter(|id| *id != link) {
+            if note.kind(id) == Kind::Reference && note.definition(id).is_none() {
+                push(&mut all, "]")?;
+                if let Some(label) = part(note, id, Kind::Label) {
+                    push(&mut all, "[")?;
+                    push(&mut all, &meaning(note, label)?)?;
+                    push(&mut all, "]")?;
+                }
+            }
+            next = note.next_sibling(id);
+            last = note.parent(id).filter(|_| next.is_none());
+        }
+    }
+    Ok(all.into())
 }

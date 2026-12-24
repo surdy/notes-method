@@ -61,12 +61,21 @@ impl Renderer for Open {
                 ("parent", Json::integer(item.parent.into())),
             ])
         });
-        let links = metadata.links.iter().map(|link| {
+        let link = |link: &metadata::Link| {
             Json::object([
                 ("link", Json::text(&*link.link)),
                 ("original", Json::text(link.original)),
                 ("displayText", Json::text(&*link.shown)),
                 ("position", position(link.position)),
+            ])
+        };
+        let links = metadata.links.iter().map(link);
+        let embeds = metadata.embeds.iter().map(link);
+        let references = metadata.reference_links.iter().map(|definition| {
+            Json::object([
+                ("id", Json::text(&*definition.id)),
+                ("link", Json::text(&*definition.link)),
+                ("position", position(definition.position)),
             ])
         });
         Ok(Fields::from([
@@ -74,6 +83,8 @@ impl Renderer for Open {
             ("headings".into(), list(headings.collect())),
             ("listItems".into(), list(items.collect())),
             ("links".into(), list(links.collect())),
+            ("embeds".into(), list(embeds.collect())),
+            ("referenceLinks".into(), list(references.collect())),
             ("resolvedLinks".into(), counts(&metadata.resolved_links)),
             ("unresolvedLinks".into(), counts(&metadata.unresolved_links)),
         ]))
@@ -194,6 +205,24 @@ mod tests {
         let links = shown("links");
         let first = r##"[{link: "b#c", original: "[[b#c|d]]", displayText: "d", position: {start: 0, end: 9}}, "##;
         assert!(links.starts_with(first), "{links}");
+    }
+
+    #[test]
+    fn has_embeds_and_definitions_of_a_note_that_has_any() {
+        let fields = |note: &str| {
+            let vault = vault(note.as_bytes(), "");
+            let fields = Ofm.open(&vault).metadata(&vault.documents[0]).unwrap();
+            ["links", "embeds", "referenceLinks"]
+                .map(|it| fields[it].as_ref().map(ToString::to_string))
+        };
+        let embed =
+            r#"[{link: "c", original: "![b](c)", displayText: "b", position: {start: 0, end: 7}}]"#;
+        let definition = r#"[{id: "D", link: "e:f", position: {start: 9, end: 17}}]"#;
+        assert_eq!(
+            fields("![b](c)\n\n[D]: e:f\n"),
+            [None, Some(embed.to_string()), Some(definition.to_string())]
+        );
+        assert_eq!(fields("a\n"), [None, None, None]);
     }
 
     #[test]
