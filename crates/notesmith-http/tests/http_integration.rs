@@ -2936,7 +2936,7 @@ async fn get_daily_missing_returns_404() {
 }
 
 #[tokio::test]
-async fn get_current_periodic_note_creates_weekly_note() {
+async fn only_a_post_creates_the_current_periodic_note() {
     let server = TestServer::with_config_and_files(
         r#"name = "test-vault"
 
@@ -2964,12 +2964,13 @@ notesmith:
     .await;
     let client = reqwest::Client::new();
 
-    let response = client
-        .get(server.url("/api/v/test-vault/periodic/weekly/current?offset=-1"))
-        .send()
-        .await
-        .unwrap();
+    let url = server.url("/api/v/test-vault/periodic/weekly/current?offset=-1");
 
+    let response = client.get(&url).send().await.unwrap();
+    assert_eq!(response.status(), reqwest::StatusCode::NOT_FOUND);
+    assert!(!server.root.join("Weekly").exists());
+
+    let response = client.post(&url).send().await.unwrap();
     assert_eq!(response.status(), reqwest::StatusCode::OK);
     let body = response.json::<serde_json::Value>().await.unwrap();
     let target_date = chrono::Local::now().date_naive() - chrono::Duration::weeks(1);
@@ -2987,6 +2988,13 @@ notesmith:
             .join(format!("Weekly/Week {week_key}.md"))
             .exists()
     );
+
+    let response = client.get(&url).send().await.unwrap();
+    assert_eq!(response.status(), reqwest::StatusCode::OK);
+    let read = response.json::<serde_json::Value>().await.unwrap();
+    assert_eq!(read["created"], serde_json::json!(false));
+    assert_eq!(read["path"], body["path"]);
+    assert_eq!(read["content"], body["content"]);
 
     server.server.abort();
 }

@@ -86,7 +86,7 @@ async fn cmd_open(
         .append_pair("offset", &offset.to_string());
 
     let response = reqwest::Client::new()
-        .get(url)
+        .post(url)
         .send()
         .await
         .map_err(|error| {

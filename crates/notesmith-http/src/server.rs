@@ -253,7 +253,7 @@ fn routes(state: SharedAppState, app_dir: PathBuf) -> Router {
         )
         .route(
             "/api/v/{vault}/periodic/{kind}/current",
-            get(get_current_periodic_note),
+            get(get_current_periodic_note).post(ensure_current_periodic_note),
         )
         .route(
             "/api/v/{vault}/periodic/{kind}/list",
