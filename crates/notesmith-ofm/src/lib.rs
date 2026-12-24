@@ -74,8 +74,9 @@ const BUDGET: Budget = Budget {
     lines: 1 << 22,
     nodes: 1 << 22,
     markers: 1 << 22,
-    // What is not deep takes less than 31. A note of 1 MiB that takes all of it is refused after about a
-    // third of a second. The second part is for notes that are deep, but not long.
+    // The most that was found without lists or quotes in one another is 55, for blank lines in an item, and
+    // real notes take up to 38. A note of 1 MiB that takes all of it is refused after about a third of a
+    // second. The second part is for notes that are deep, but not long.
     steps_per_byte: 128,
     steps: 1 << 24,
 };

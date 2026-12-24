@@ -227,12 +227,18 @@ line 0.
 **Time needs a budget too.** Each level looks at all lines again, and a line without a marker belongs to all
 levels above it. So the work is bounded by the lines times the levels, and not by the note: 1 MiB of `b`
 below 100 quotes takes 104 steps for each byte. A note may take **128 steps for each byte, and 16 Mi more**, or
-it is refused with `TooMuchWork`. What is not deep takes less than 31, and the second part lets every note of
-some 10 KB pass, as deep as it can be. A step is a byte that is looked at, and 20 for each line or block that is
+it is refused with `TooMuchWork`. Outside of lists and quotes it is 31 at most, and in real outlines, threads
+and logs 38. The most for what is not deep are blank lines in a list, because a line is only one byte there:
+22 for each byte, and 33 more for each list that they are in. So 1 MiB of blank lines in one item takes 55, in
+three lists 121, and in four it is refused. Lines of `1` below quotes take 11 more for each quote. The second
+part is for what is deep and short: with 400 quotes a note can be some 4 KB long, with 100 some 17 KB, whatever
+is below them. A step is a byte that is looked at, and 20 for each line or block that is
 started. On a busy machine all that was tried for 1 MiB was read or refused in less than 0.5 seconds, mostly in
 0.1 to 0.3. The answers for lazy lines could stay with their pieces, so that only the first level pays for them.
 That was not done: it would help only notes that nobody writes, and indentation can change the answer.
 
+- **A `%%` or `$$` alone on its line hides blocks**, also as a later line of a paragraph (`hides` in
+  `block.rs`), until #321.
 - **What goes across blocks does not fit.** A `%%` or `$$` that opens in running text and closes
   several blocks later is no list of whole lines. It may need a pass before the blocks. Captures
   decide (#314, #321).

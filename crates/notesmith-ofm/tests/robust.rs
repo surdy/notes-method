@@ -211,6 +211,44 @@ fn steps_grow_with_the_note() {
     }
 }
 
+/// Each level of lists looks at blank lines again, and a line is only one byte. This is the most that was
+/// found for what is not deep. With four levels, 1 MiB of them is refused.
+#[test]
+fn blank_lines_in_lists_take_the_most() {
+    for depth in 1..=3 {
+        let indentation = |depth| "  ".repeat(depth);
+        let mut text: String = (0..depth).map(|it| indentation(it) + "- a\n").collect();
+        text += &"\n".repeat(1 << 18);
+        text += &(indentation(depth) + "b\n");
+        let steps = parse_counting(&text).unwrap().1 as f64 / text.len() as f64;
+        assert!(steps <= 22.5 + 33.0 * depth as f64, "{depth}: {steps}");
+    }
+}
+
+/// Exact, so that no part of the parser stops counting without a word. If a number changes, that has to be
+/// meant.
+#[test]
+fn steps_are_counted() {
+    for (source, expected) in [
+        ("a b\n", 35),
+        ("# a\n===\n***\n a\n--\n", 158),
+        ("%%\na\n%%\na\n$$\nb\n$$\n", 105),
+        ("```a\nb\n```\n\tc\n\n", 108),
+        ("a ` `b` ``\\*\n", 105),
+        ("a  \nb\n", 44),
+        ("[[a#b|c]] ![[a]]\n", 98),
+        ("> a\n  > b\nc\n1\n\n", 201),
+        ("- a\n  b\n\n   \n- c\nd\n12. e\n", 452),
+        ("-   a\n\n\u{a0}b\n", 183),
+        ("<b>\n\n<p>\nc\n\n<!--\n-->", 160),
+        ("a <b c='d'> </b> <e\n", 135),
+        ("a <!--b--> <!c d> <?e?> <![CDATA[f]]>\n", 224),
+        ("<a://b> <a@b> <c\n", 102),
+    ] {
+        assert_eq!(parse_counting(source).unwrap().1, expected, "{source:?}");
+    }
+}
+
 /// What each level looks at again has to be counted, or the budget does not hold.
 #[test]
 fn all_levels_count() {

@@ -392,6 +392,31 @@ fn where_the_content_of_an_item_starts() {
     assert_eq!(short("01.  a\n\n      b"), "11‹a b›");
 }
 
+/// From remark-parse 8 alone. Each of these is just at a limit.
+#[test]
+fn limits_of_items() {
+    assert_eq!(short("- a\n* b"), "-‹a› -‹b›");
+    assert_eq!(short("10000. a\n\n    b"), "1‹a› [b]");
+    assert_eq!(short("10000. a\n\n     b"), "11‹a b›");
+    assert_eq!(short("-    a\n\n     b"), "--‹a b›");
+    assert_eq!(short("-    a\n\n    b"), "-‹a› [b]");
+    assert_eq!(short("-     a\n\n     b"), "--‹[a]    b›");
+    // A line of spaces is only blank if none is left.
+    assert_eq!(short("- a\n     \n  b\n"), "-‹a b›");
+    assert_eq!(short("- a\n  \n  b\n"), "--‹a b›");
+    assert_eq!(short("1. a\n\n        b"), "11‹a [b]›");
+    assert_eq!(short("1) a\n\n        b"), "11‹a [ b]›");
+    assert_eq!(short("-\ta\n\n        b"), "--‹a [b]›");
+    // Where an item ends that has a blank line after it: behind what the containers around it take.
+    let ends = |source: &str| -> Vec<_> {
+        let note = parse(source).unwrap();
+        let items = note.walk().filter(|id| note.kind(*id) == Kind::Item);
+        items.map(|id| note.span(id)).collect()
+    };
+    assert_eq!(ends("- a\n  \n- b\n"), [0..6, 7..10]);
+    assert_eq!(ends("> - a\n>   \n> - b"), [2..10, 13..16]);
+}
+
 /// What is too deep is text, and none of it is lost.
 #[test]
 fn containers_have_a_limit() {
@@ -472,6 +497,14 @@ fn blocks_in_maths() {
     assert_eq!(short("%%\n$$\n- a\n%%\n- b"), "%%/$$/- a/%% -‹b›");
     // Not in a line with something else.
     assert_eq!(short("$$ a\n- b"), "$$ a -‹b›");
+    // Also in a paragraph, by math/boundary-text-around-block, and then it goes on over blank lines.
+    let source = "a\n$$\nx\n\n$$\n\n# b\n\n- c\n";
+    assert_eq!(short(source), "a/$$/x $$ (1 b) -‹c›");
+    assert_eq!(short("a\n%%\n# b\n\n- c\n%%\n# d"), "a/%%/# b - c/%% (1 d)");
+    assert_eq!(short("a\n$$\n- b\n$$\n- c"), "a/$$/- b/$$ -‹c›");
+    // But not in code: code-blocks/boundary-open-math-block-inside
+    assert_eq!(short("```\n$$\n```\n# a"), "[$$] (1 a)");
+    assert_eq!(short("    a\n    $$\n# a"), "[a/$$] (1 a)");
 }
 
 #[test]

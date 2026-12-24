@@ -77,6 +77,11 @@ fn lists() {
             list("<li>\n<p>b</p>\n<p>c</p>\n</li>")
         )),
     );
+    // Not captured: a heading as the last block, after a text without its element.
+    check(
+        "- a\n  # b",
+        &list("<li>a\n<h1 data-heading=\"b\" dir=\"auto\">b</h1>\n</li>"),
+    );
     // Without blank lines, what is before and after a text is what is between it and other blocks.
     check(
         "- # a\n  b\n- c\n  - d\n- ***\n",

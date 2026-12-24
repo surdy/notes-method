@@ -170,6 +170,7 @@ fn block(
         Some(mark) => (true, still_hidden(Some(mark), &first, source, steps)),
         None => (hides(text).is_some(), hides(text)),
     };
+    let mut is_paragraph = false;
     // The order decides what a line is that could be several of them.
     let count = if after_blank.is_empty() {
         1
@@ -208,11 +209,13 @@ fn block(
     } else if let Some(count) = html(source, lines, within.end, tree, steps, is_first_hidden) {
         count
     } else {
+        is_paragraph = true;
         paragraph(source, lines, hidden_until, inlines, tree, steps)
     };
     let more = lines.take(count).iter().skip(1);
-    within.hidden_until = more.fold(hidden_until, |mark, line| {
-        still_hidden(mark, &line, source, steps)
+    within.hidden_until = more.fold(hidden_until, |mark, line| match mark {
+        None if is_paragraph => hides(line.text(source)),
+        _ => still_hidden(mark, &line, source, steps),
     });
     within.next += count.max(1);
     None
@@ -619,7 +622,8 @@ pub(crate) fn is_thematic_break(line: &str, steps: &mut Steps) -> bool {
 
 /// `%%` or `$$` alone on a line, which is also what ends it. Until #321 reads comments and maths, what is
 /// in one is text, and must not be taken for a block of the note, by
-/// `in-comments/heading--then-text-whole-block` and `math/boundary-block-list-inside`.
+/// `in-comments/heading--then-text-whole-block` and `math/boundary-block-list-inside`. It can also be a line
+/// of a paragraph, by `math/boundary-text-around-block`, but not one of code.
 fn hides(line: &str) -> Option<&'static str> {
     let line = line.trim_start_matches([' ', '\t']);
     let is_alone = |mark: &&str| line.strip_prefix(*mark).is_some_and(is_blank);
@@ -652,7 +656,10 @@ fn paragraph(
     let more = lines.skip(1).iter();
     let continues = |line: &Piece| {
         let is_unread = hidden_until.is_some();
-        hidden_until = still_hidden(hidden_until, line, source, steps);
+        hidden_until = match hidden_until {
+            None => hides(line.text(source)),
+            _ => still_hidden(hidden_until, line, source, steps),
+        };
         continues_paragraph(line, source, is_unread, steps)
     };
     let count = 1 + more.take_while(continues).count();
