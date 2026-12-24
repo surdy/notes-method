@@ -1,0 +1,1 @@
+&cop; &par; &copy; &para;

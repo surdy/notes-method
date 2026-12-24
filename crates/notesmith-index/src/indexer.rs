@@ -28,7 +28,15 @@ impl<'a> CacheIndexer<'a> {
 
     pub fn index_all(&self, vault_name: &str, notes: &[Note]) -> anyhow::Result<()> {
         self.conn.execute_batch("BEGIN IMMEDIATE TRANSACTION;")?;
+        self.index_all_and_commit(vault_name, notes)
+    }
 
+    /// The rest of [`Self::index_all`], in the transaction that the caller began.
+    pub(crate) fn index_all_and_commit(
+        &self,
+        vault_name: &str,
+        notes: &[Note],
+    ) -> anyhow::Result<()> {
         let result = (|| -> anyhow::Result<()> {
             self.clear_vault(vault_name)?;
             for (index, note) in notes.iter().enumerate() {

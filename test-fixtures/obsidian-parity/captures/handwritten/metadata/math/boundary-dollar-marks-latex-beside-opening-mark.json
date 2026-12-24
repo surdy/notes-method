@@ -1,0 +1,49 @@
+{
+ "cache": {
+  "headings": [
+   {
+    "position": {
+     "start": {"line": 5, "col": 0, "offset": 43},
+     "end": {"line": 5, "col": 3, "offset": 46}
+    },
+    "heading": "H",
+    "level": 1
+   }
+  ],
+  "sections": [
+   {
+    "type": "math",
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 3, "col": 2, "offset": 41}
+    }
+   },
+   {
+    "type": "heading",
+    "position": {
+     "start": {"line": 5, "col": 0, "offset": 43},
+     "end": {"line": 5, "col": 3, "offset": 46}
+    }
+   },
+   {
+    "type": "list",
+    "position": {
+     "start": {"line": 7, "col": 0, "offset": 48},
+     "end": {"line": 7, "col": 3, "offset": 51}
+    }
+   }
+  ],
+  "listItems": [
+   {
+    "position": {
+     "start": {"line": 7, "col": 0, "offset": 48},
+     "end": {"line": 7, "col": 3, "offset": 51}
+    },
+    "parent": -7
+   }
+  ],
+  "v": 2
+ },
+ "resolvedLinks": {},
+ "unresolvedLinks": {}
+}

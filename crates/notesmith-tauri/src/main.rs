@@ -47,6 +47,9 @@ use std::os::unix::process::ExitStatusExt;
 mod agent_bridge;
 mod agent_diag;
 mod agent_path;
+mod deep_link;
+
+use deep_link::{CheckedAction, LinkAction, PageMessage, vault_api_url};
 
 const MAIN_WINDOW_LABEL: &str = "main";
 const SETTINGS_WINDOW_LABEL: &str = "settings";
@@ -61,7 +64,6 @@ const MENU_RESTART_SERVICE: &str = "restart-service";
 const MENU_STOP_SERVICE: &str = "stop-service";
 const MENU_VIEW_LOGS: &str = "view-logs";
 const MENU_QUIT_APP: &str = "quit-app";
-const WAKE_EVENT_SCRIPT: &str = "window.dispatchEvent(new Event('notesmith://wake'));";
 const DAEMON_CRASH_WINDOW: Duration = Duration::from_secs(60);
 const DAEMON_CRASH_THRESHOLD: usize = 2;
 const DAEMON_CRASH_LOG_LINES: usize = 200;
@@ -828,156 +830,141 @@ fn setup_deep_links<R: Runtime>(app: &AppHandle<R>) -> Result<(), DynError> {
     app.deep_link().on_open_url(move |event| {
         let urls = event.urls();
         for url in urls {
-            let url_str = url.as_str();
-            tracing::info!("deep link received: {url_str}");
-            match notesmith_core::url_scheme::parse_notesmith_url(url_str) {
-                Ok(parsed) => handle_deep_link(&handle, parsed),
-                Err(error) => tracing::error!("failed to parse deep link: {error}"),
+            // The text of a link is private, and anybody may have written it: not logged.
+            match notesmith_core::url_scheme::parse_notesmith_url(url.as_str()) {
+                Ok(parsed) => handle_deep_link(&handle, parsed.into()),
+                Err(_) => tracing::warn!("ignored a notesmith:// link that is not valid"),
             }
         }
     });
     Ok(())
 }
 
-fn handle_deep_link<R: Runtime>(app: &AppHandle<R>, parsed: notesmith_core::NotesmithUrl) {
-    use notesmith_core::NotesmithUrl;
-
-    let daemon_base = active_daemon_url(app);
-
-    match parsed {
-        NotesmithUrl::Open { vault, path } => {
-            focus_vault_and_navigate(app, &vault, &format!("/vault/{vault}/note/{path}"));
-        }
-        NotesmithUrl::Daily { vault } => {
-            focus_vault_and_navigate(app, &vault, &format!("/vault/{vault}/daily"));
-        }
-        NotesmithUrl::Search { vault, query } => {
-            focus_vault_and_navigate(app, &vault, &format!("/vault/{vault}/search?q={query}"));
-        }
-        NotesmithUrl::New {
-            vault,
-            template,
-            folder,
-        } => {
-            let mut route = format!("/vault/{vault}/new");
-            let mut params = Vec::new();
-            if let Some(t) = template {
-                params.push(format!("template={t}"));
-            }
-            if let Some(f) = folder {
-                params.push(format!("folder={f}"));
-            }
-            if !params.is_empty() {
-                route.push('?');
-                route.push_str(&params.join("&"));
-            }
-            focus_vault_and_navigate(app, &vault, &route);
-        }
-        NotesmithUrl::Capture { vault, text } => {
-            let url = format!("{daemon_base}/api/v/{vault}/capture");
-            let body = serde_json::json!({ "text": text });
-            tauri::async_runtime::spawn(async move {
-                match reqwest::Client::new().post(&url).json(&body).send().await {
-                    Ok(resp) if resp.status().is_success() => {
-                        tracing::info!("capture successful");
-                    }
-                    Ok(resp) => {
-                        tracing::error!("capture failed: {}", resp.status());
-                    }
-                    Err(error) => tracing::error!("capture request failed: {error}"),
-                }
-            });
-        }
-        NotesmithUrl::Task {
-            vault,
-            path,
-            line_hash,
-            status,
-        } => {
-            let url = format!("{daemon_base}/api/v/{vault}/tasks/toggle");
-            let body = serde_json::json!({
-                "path": path,
-                "line_hash": line_hash,
-                "status": status,
-            });
-            tauri::async_runtime::spawn(async move {
-                match reqwest::Client::new().post(&url).json(&body).send().await {
-                    Ok(resp) if resp.status().is_success() => {
-                        tracing::info!("task toggle successful");
-                    }
-                    Ok(resp) => {
-                        tracing::error!("task toggle failed: {}", resp.status());
-                    }
-                    Err(error) => tracing::error!("task toggle request failed: {error}"),
-                }
-            });
-        }
-        NotesmithUrl::Command { command_name, .. } => {
-            if let Err(error) = show_main_window(app) {
-                tracing::error!("failed to show main window for command deep link: {error}");
-                return;
-            }
-            navigate_default_webview(app, &format!("/command/{command_name}"));
-        }
-        NotesmithUrl::UserAction {
-            action_name,
-            params,
-        } => {
-            tracing::info!("user action: {action_name} (params: {params:?})");
-            if let Err(error) = show_main_window(app) {
-                tracing::error!("failed to show main window for action deep link: {error}");
-                return;
-            }
-            // User actions are best handled via the CLI; log and navigate to a status page
-            navigate_default_webview(app, &format!("/action/{action_name}"));
-        }
+/// Do what a link asks for if its vault exists on the active connection.
+///
+/// Anybody can have made the link, and nobody asks the user before this runs. So no link may
+/// start an agent, a job or a command. Only `capture` and `task` write, and only to notes.
+fn handle_deep_link<R: Runtime>(app: &AppHandle<R>, action: LinkAction) {
+    let server_id = active_server_id(app);
+    if action.vault().is_none() {
+        return check_and_perform(app, &server_id, action, &[]);
     }
-}
+    let settings = settings_for_server(app, &server_id);
+    if should_use_local_vault_state(&settings) {
+        return check_and_perform(app, &server_id, action, &registered_vault_names());
+    }
 
-/// Open (or focus) the window bound to `vault`, then evaluate the navigation
-/// script in it. Used by vault-scoped deep links.
-fn focus_vault_and_navigate<R: Runtime>(app: &AppHandle<R>, vault: &str, route: &str) {
-    let label = match ensure_vault_window(app, vault) {
-        Ok(label) => label,
-        Err(error) => {
-            tracing::error!("failed to ensure window for vault {vault}: {error}");
+    let token = app
+        .state::<ServersState>()
+        .snapshot()
+        .get(&server_id)
+        .and_then(|server| server.token.clone());
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let Some(client) = build_vault_refresh_client() else {
             return;
+        };
+        let outcome = fetch_server_vaults(&client, &settings.daemon_url, token.as_deref()).await;
+        let RefreshOutcome::Loaded(vaults) = outcome else {
+            tracing::warn!("ignored a notesmith:// link: could not get the list of vaults");
+            notify_user(
+                &app,
+                "The link was not opened, because the server did not answer.",
+            );
+            return;
+        };
+        // On the main thread, so that no other window for the vault can open in between.
+        let handle = app.clone();
+        let result = app.run_on_main_thread(move || {
+            check_and_perform(&handle, &server_id, action, &vaults);
+        });
+        if let Err(error) = result {
+            tracing::error!("failed to open a notesmith:// link: {error}");
         }
-    };
+    });
+}
 
-    if let Some(window) = app.get_webview_window(&label) {
-        let _ = window.show();
-        let _ = window.unminimize();
-        let _ = window.set_focus();
-        let script = format!("window.location.hash = '{}';", route.replace('\'', "\\'"));
-        if let Err(error) = window.eval(&script) {
-            tracing::error!("failed to navigate webview for vault {vault}: {error}");
+fn check_and_perform<R: Runtime>(
+    app: &AppHandle<R>,
+    server_id: &str,
+    action: LinkAction,
+    vaults: &[String],
+) {
+    match action.check(vaults) {
+        Some(action) => perform_link(app, server_id, action),
+        None => {
+            tracing::warn!("ignored a notesmith:// link to a vault that does not exist");
+            notify_user(
+                app,
+                "The link was not opened, because it names a vault that does not exist.",
+            );
         }
     }
 }
 
-/// Navigate the most appropriate non-vault-scoped window (e.g. the onboarding
-/// window if no vaults are open, otherwise the first vault window).
-fn navigate_default_webview<R: Runtime>(app: &AppHandle<R>, route: &str) {
-    let script = format!("window.location.hash = '{}';", route.replace('\'', "\\'"));
-    let label = first_known_vault_window_label(app).or_else(|| {
-        app.get_webview_window(MAIN_WINDOW_LABEL)
-            .map(|_| MAIN_WINDOW_LABEL.to_string())
-    });
-    if let Some(label) = label
-        && let Some(window) = app.get_webview_window(&label)
-        && let Err(error) = window.eval(&script)
-    {
-        tracing::error!("failed to navigate webview: {error}");
+fn perform_link<R: Runtime>(app: &AppHandle<R>, server_id: &str, action: CheckedAction) {
+    match action.into_action() {
+        LinkAction::ShowVault { vault, route } => {
+            let label = match ensure_vault_window_for(app, server_id, &vault) {
+                Ok(label) => label,
+                Err(error) => {
+                    tracing::error!("failed to open the window for a link: {error}");
+                    return;
+                }
+            };
+            if let Some(window) = app.get_webview_window(&label) {
+                let _ = window.show();
+                let _ = window.unminimize();
+                let _ = window.set_focus();
+                send_to_page(&window, PageMessage::Navigate(&route));
+            }
+        }
+        LinkAction::ShowApp { route } => {
+            if let Err(error) = show_main_window(app) {
+                tracing::error!("failed to show a window for a link: {error}");
+                return;
+            }
+            // Any vault window, or the onboarding window if there is none.
+            let label = first_known_vault_window_label(app)
+                .unwrap_or_else(|| MAIN_WINDOW_LABEL.to_string());
+            if let Some(window) = app.get_webview_window(&label) {
+                send_to_page(&window, PageMessage::Navigate(&route));
+            }
+        }
+        LinkAction::Post { vault, path, body } => {
+            let daemon_url = settings_for_server(app, server_id).daemon_url;
+            let Some(url) = vault_api_url(&daemon_url, &vault, path) else {
+                tracing::error!("no address for the vault of a link");
+                return;
+            };
+            tauri::async_runtime::spawn(async move {
+                match reqwest::Client::new().post(url).json(&body).send().await {
+                    Ok(response) if response.status().is_success() => {
+                        tracing::info!("a notesmith:// link was carried out ({path:?})");
+                    }
+                    Ok(response) => {
+                        tracing::error!("a link failed ({path:?}): {}", response.status());
+                    }
+                    Err(error) => {
+                        tracing::error!("a link failed ({path:?}): {}", error.without_url());
+                    }
+                }
+            });
+        }
+    }
+}
+
+/// The only way to run a script in a page: [`PageMessage`] makes it from data.
+fn send_to_page<R: Runtime>(window: &tauri::WebviewWindow<R>, message: PageMessage) {
+    if let Err(error) = window.eval(message.script()) {
+        tracing::error!("failed to reach the page of {}: {error}", window.label());
     }
 }
 
 fn emit_wake_event<R: Runtime>(app: &AppHandle<R>) {
     for label in all_app_window_labels(app) {
-        if let Some(window) = app.get_webview_window(&label)
-            && let Err(error) = window.eval(WAKE_EVENT_SCRIPT)
-        {
-            tracing::error!("failed to emit wake event for {label}: {error}");
+        if let Some(window) = app.get_webview_window(&label) {
+            send_to_page(&window, PageMessage::Wake);
         }
     }
 }

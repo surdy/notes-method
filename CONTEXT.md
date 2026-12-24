@@ -37,7 +37,7 @@ This file defines the domain vocabulary used throughout the Notesmith codebase. 
 
 ## Indexing & Search
 
-- **NoteIndex** — The in-memory SQLite cache of all parsed notes, tasks, links, and frontmatter. Rebuilt on startup, incrementally updated on file changes. (`notesmith-index`)
+- **NoteIndex** — The in-memory SQLite cache of all parsed notes, tasks, links, and frontmatter. Rebuilt on startup, incrementally updated on file changes. Several processes may open one cache at once; only a cache that SQLite itself reports as corrupt is moved aside (`VaultCache::open_or_repair`). (`notesmith-index`)
 - **SearchIndex** — The Tantivy full-text search index alongside the NoteIndex. (`notesmith-index`)
 
 ## Configuration

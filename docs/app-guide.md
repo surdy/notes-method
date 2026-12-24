@@ -417,19 +417,20 @@ Earlier builds used the `NOTESMITH_DESKTOP_DAEMON_URL` environment variable to f
 
 Notesmith supports deep links with the `notesmith://` URL scheme.
 
-To open a specific note:
+| Link | What the desktop app does |
+|------|---------------------------|
+| `notesmith://app/open/{vault}/{path}` | Shows the window of the vault |
+| `notesmith://app/daily/{vault}` | Shows the window of the vault |
+| `notesmith://app/search/{vault}?q={query}` | Shows the window of the vault |
+| `notesmith://app/new/{vault}?template={name}&folder={path}` | Shows the window of the vault |
+| `notesmith://app/capture/{vault}?text={text}` | Saves the text as a new note in the capture folder, without asking |
+| `notesmith://app/command/{name}`, `notesmith://user/{action}` | Shows the app |
 
-`notesmith://app/vault/path/to/note.md`
+The app does not open the note, search or template in a link yet. The command line does more
+with the same links; see [`url-open`](cli.md#url-open).
 
-Example:
-
-`notesmith://app/work/Customers/Acme%20Corp/Account%20Info.md`
-
-This is useful for:
-
-- cross-app linking
-- launcher shortcuts
-- scripts and automations
-- opening a note directly from another tool
+Websites and other programs can open such links, too. So the app ignores a link to a vault
+that it does not have, and no link can choose a command, an agent or a job to run. Hooks that
+you set up for new notes also run for a note that a link captured.
 
 When you need broader automation or daemon-level integration, use the [CLI Reference](cli.md) or [HTTP API Reference](http-api.md) alongside these links.
