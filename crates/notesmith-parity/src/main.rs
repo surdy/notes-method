@@ -165,6 +165,9 @@ fn main() -> anyhow::Result<ExitCode> {
         }
         Command::Promote | Command::Accept => {
             let accept = matches!(command, Command::Accept);
+            if accept {
+                print_helpers(&vaults);
+            }
             for candidate in candidates::all() {
                 let path = known::path(&root, candidate.name());
                 let mut known = if accept && !path.exists() {
@@ -216,6 +219,17 @@ fn print_vaults(vaults: &[Vault]) {
     println!();
 }
 
+fn print_helpers(vaults: &[Vault]) {
+    for vault in vaults {
+        for path in vault.helpers() {
+            println!(
+                "{}/{path} is no case but there for others to link to, because it has the name of its folder",
+                vault.name
+            );
+        }
+    }
+}
+
 /// Prints what is wrong, and remembers that something was.
 #[derive(Default)]
 struct Failures(bool);
@@ -239,6 +253,7 @@ impl Failures {
 }
 
 fn check(root: &Path, vaults: &[Vault]) -> anyhow::Result<ExitCode> {
+    print_helpers(vaults);
     let mut failures = Failures::default();
     for vault in vaults {
         let title = format!(
