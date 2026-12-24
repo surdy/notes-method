@@ -8,7 +8,6 @@ use notesmith_ofm::html::{self, Options};
 use notesmith_ofm::{NoFiles, Refusal, metadata, parse};
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
-use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 
 const SIZE: usize = 1 << 18;
 /// Bytes for each byte of the note: three nodes of 24 for each four, and little else.
@@ -22,20 +21,28 @@ const MOST: usize = 180 << 20;
 /// is no other way to count.
 struct Counting;
 
-static USED: AtomicUsize = AtomicUsize::new(0);
-static PEAK_USED: AtomicUsize = AtomicUsize::new(0);
+// Each thread has its own, because the program around the test uses memory whenever it likes, such as
+// for its message after 60 seconds.
 thread_local! {
-    /// There is no memory beyond this, but only for the test itself, not for the program around it.
+    static USED: Cell<usize> = const { Cell::new(0) };
+    static PEAK_USED: Cell<usize> = const { Cell::new(0) };
+    /// There is no memory beyond this.
     static LIMIT: Cell<usize> = const { Cell::new(usize::MAX) };
 }
 
 fn has(bytes: usize) -> bool {
-    USED.load(Relaxed).saturating_add(bytes) <= LIMIT.get()
+    USED.get().saturating_add(bytes) <= LIMIT.get()
 }
 
 fn add(bytes: usize) {
-    let used = USED.fetch_add(bytes, Relaxed) + bytes;
-    PEAK_USED.fetch_max(used, Relaxed);
+    let used = USED.get().saturating_add(bytes);
+    USED.set(used);
+    PEAK_USED.set(used.max(PEAK_USED.get()));
+}
+
+/// Some of it can be from another thread.
+fn remove(bytes: usize) {
+    USED.set(USED.get().saturating_sub(bytes));
 }
 
 // SAFETY: everything is passed on to the allocator of the system as it is.
@@ -50,7 +57,7 @@ unsafe impl GlobalAlloc for Counting {
     }
 
     unsafe fn dealloc(&self, start: *mut u8, layout: Layout) {
-        USED.fetch_sub(layout.size(), Relaxed);
+        remove(layout.size());
         // SAFETY: the caller keeps the rules of `dealloc`.
         unsafe { System.dealloc(start, layout) }
     }
@@ -61,7 +68,7 @@ unsafe impl GlobalAlloc for Counting {
             return std::ptr::null_mut();
         }
         add(size);
-        USED.fetch_sub(layout.size(), Relaxed);
+        remove(layout.size());
         // SAFETY: the caller keeps the rules of `realloc`.
         unsafe { System.realloc(start, layout, size) }
     }
@@ -72,22 +79,35 @@ static MEMORY: Counting = Counting;
 
 /// What a note has kept and what it took at most, in bytes.
 fn measure(text: &str) -> (Result<(), Refusal>, usize, usize) {
-    let before = USED.load(Relaxed);
-    PEAK_USED.store(before, Relaxed);
+    let before = USED.get();
+    PEAK_USED.set(before);
     let note = parse(text);
-    let kept = USED.load(Relaxed) - before;
-    let peak = PEAK_USED.load(Relaxed) - before;
+    let kept = USED.get() - before;
+    let peak = PEAK_USED.get() - before;
     (note.map(drop), kept, peak)
 }
 
 #[test]
 fn memory_is_bounded() {
     let mut counted = Vec::<u8>::with_capacity(1000);
-    let before = USED.load(Relaxed);
-    PEAK_USED.store(before, Relaxed);
+    let before = USED.get();
+    PEAK_USED.set(before);
     counted.reserve_exact(3000);
-    assert_eq!(PEAK_USED.load(Relaxed) - before, 3000, "both places count");
-    assert_eq!(USED.load(Relaxed) - before, 2000);
+    assert_eq!(PEAK_USED.get() - before, 3000, "both places count");
+    assert_eq!(USED.get() - before, 2000);
+    let used = USED.get();
+    let (other_starts, start) = std::sync::mpsc::channel::<()>();
+    let (go, may_go) = std::sync::mpsc::channel::<()>();
+    let other = std::thread::spawn(move || {
+        let more = vec![1_u8; 1 << 20];
+        other_starts.send(()).unwrap();
+        may_go.recv().unwrap();
+        more.len()
+    });
+    start.recv().unwrap();
+    assert!(USED.get() < used + (1 << 16), "another thread counts");
+    go.send(()).unwrap();
+    other.join().unwrap();
 
     let mut patterns = common::all(SIZE);
     patterns.push(("20 MiB in one line", "iVBORw0KGgo".repeat((20 << 20) / 11)));
@@ -131,10 +151,10 @@ fn memory_is_bounded() {
 /// and this test with it.
 fn without_memory() {
     fn try_all<T>(name: &str, make: impl Fn() -> Result<T, Refusal>) {
-        let before = USED.load(Relaxed);
-        PEAK_USED.store(before, Relaxed);
+        let before = USED.get();
+        PEAK_USED.set(before);
         drop(make().unwrap());
-        let needed = PEAK_USED.load(Relaxed) - before;
+        let needed = PEAK_USED.get() - before;
         let mut refused = 0;
         for part in 0..64 {
             LIMIT.set(before + needed * part / 64);
@@ -142,7 +162,7 @@ fn without_memory() {
             LIMIT.set(usize::MAX);
             assert!(matches!(result, Ok(()) | Err(Refusal::OutOfMemory)));
             refused += usize::from(result.is_err());
-            assert_eq!(USED.load(Relaxed), before);
+            assert_eq!(USED.get(), before);
         }
         // With half of it, nothing but the last copy of a page can be left out.
         assert!(
@@ -176,14 +196,14 @@ fn without_memory() {
 fn pages() {
     let take = |text: &str| {
         let note = parse(text).unwrap();
-        let before = USED.load(Relaxed);
-        PEAK_USED.store(before, Relaxed);
+        let before = USED.get();
+        PEAK_USED.set(before);
         let page = html::write(&note, "a.md", &Options::default(), &NoFiles).map(|page| page.len());
-        let peak = PEAK_USED.load(Relaxed) - before;
-        PEAK_USED.store(before, Relaxed);
+        let peak = PEAK_USED.get() - before;
+        PEAK_USED.set(before);
         metadata::extract(&note, "a.md", &NoFiles).unwrap();
-        let metadata = PEAK_USED.load(Relaxed) - before;
-        assert_eq!(USED.load(Relaxed), before);
+        let metadata = PEAK_USED.get() - before;
+        assert_eq!(USED.get(), before);
         (page, peak, metadata as f64 / text.len() as f64)
     };
     let mut longest = 0.0_f64;
