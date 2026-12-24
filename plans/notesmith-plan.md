@@ -250,7 +250,7 @@ notesmith/
 │   ├── notesmith-tasks/       # task parsing, config-backed status resolution
 │   ├── notesmith-hooks/       # subprocess hook runner + payload contracts
 │   ├── notesmith-git/         # opt-in git timers and sync helpers
-│   ├── notesmith-ofm/         # foundation of our own Obsidian parser, which nothing uses yet (ADR 0027)
+│   ├── notesmith-ofm/         # first parts of our own Obsidian parser, which nothing uses yet (ADR 0027)
 │   ├── notesmith-html/        # comrak-based HTML rendering and clipboard helpers (its parsing moves to notesmith-ofm)
 │   ├── notesmith-clip/        # server-side web clipping (SSRF-guarded fetch, readability, HTML→Markdown)
 │   ├── notesmith-config/      # global/per-vault config loading and validation
@@ -2810,7 +2810,7 @@ Behavior:
 
 ### 21.3 Implementation
 
-This is how it works today. [ADR 0027](../docs/adr/0027-own-parser-from-remark-parse-8.md) replaces the first two points by a parser of our own, of which only the foundation is built.
+This is how it works today. [ADR 0027](../docs/adr/0027-own-parser-from-remark-parse-8.md) replaces the first two points by a parser of our own, of which the first parts are built.
 
 - `comrak` renders CommonMark + GFM.
 - Notesmith pre-processes OFM-specific constructs such as wikilinks, embeds, callouts, and task metadata before render.

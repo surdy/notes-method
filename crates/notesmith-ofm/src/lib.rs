@@ -1,19 +1,21 @@
 //! Reads a note as Obsidian does, into a tree in which everything has its place in the file.
 //!
-//! This is the foundation: line endings, byte order marks, where frontmatter ends, blank lines
-//! and paragraphs. All other syntax is still text. Nothing uses the crate yet. Its rules are in
+//! It has line endings, byte order marks, where frontmatter ends, paragraphs, code and escapes. All
+//! other syntax is still text. Nothing uses the crate yet. Its rules are in
 //! `docs/adr/0027-own-parser-from-remark-parse-8.md`, its design in `plans/ofm-parser-design.md`.
 //!
 //! ```
 //! use notesmith_ofm::{Kind, parse};
 //!
-//! let note = parse("one\r\ntwo\n\nthree");
+//! let note = parse("one\r\ntwo\n\nthree")?;
 //! let blocks: Vec<_> = note.children(note.root()).map(|id| note.source(id)).collect();
 //! assert_eq!(blocks, ["one\r\ntwo", "three"]);
 //! assert_eq!(note.kind(note.root()), Kind::Document);
+//! # Ok::<(), notesmith_ofm::Refusal>(())
 //! ```
 
 #![forbid(unsafe_code)]
+#![deny(missing_docs)]
 #![cfg_attr(
     not(test),
     deny(
@@ -30,16 +32,15 @@
 
 mod block;
 mod chars;
+mod inline;
 mod source;
 mod tree;
 
-pub use tree::{Document, Kind, NodeId, Refusal};
+pub use tree::{DEEPEST_BLOCK, DEEPEST_INLINE, Document, Kind, NodeId, Refusal};
 
+use inline::Inlines;
 use source::{Steps, offset};
 use tree::Builder;
-
-/// How many blocks can be inside of each other, without the document and the innermost block.
-pub const DEEPEST_BLOCK: usize = 100;
 
 /// The licences of what this crate is based on. Whatever ships the crate has to show them.
 pub const THIRD_PARTY: &str = include_str!("../THIRD-PARTY.md");
@@ -51,6 +52,8 @@ struct Budget {
     bytes: usize,
     lines: usize,
     nodes: usize,
+    /// Runs of a marker in one block, which are listed to look ahead.
+    markers: usize,
 }
 
 const BUDGET: Budget = Budget {
@@ -58,40 +61,38 @@ const BUDGET: Budget = Budget {
     bytes: u32::MAX as usize - 1,
     lines: 1 << 22,
     nodes: 1 << 22,
+    markers: 1 << 22,
 };
 
-/// Every text has a tree, so this cannot fail. But a note can be [refused](Document::refusal), and
-/// then the tree says nothing about what is in it.
-pub fn parse(source: &str) -> Document<'_> {
-    parse_within(source, BUDGET).0
+/// Every text has a tree. Only a note that would take too much memory is refused, and nothing is
+/// known about what is in it: it must not be taken for one without links, tags or properties.
+pub fn parse(source: &str) -> Result<Document<'_>, Refusal> {
+    parse_within(source, BUDGET, &mut Steps::default())
 }
 
 /// Also says how many bytes were looked at, for tests that the time grows linearly.
 #[doc(hidden)]
-pub fn parse_counting(source: &str) -> (Document<'_>, u64) {
-    let (note, steps) = parse_within(source, BUDGET);
-    (note, steps.count())
-}
-
-fn parse_within(source: &str, budget: Budget) -> (Document<'_>, Steps) {
+pub fn parse_counting(source: &str) -> Result<(Document<'_>, u64), Refusal> {
     let mut steps = Steps::default();
-    let note = match nodes(source, budget, &mut steps) {
-        Ok(nodes) => Document::new(source, nodes),
-        Err(refusal) => Document::refused(source, refusal),
-    };
-    (note, steps)
+    let note = parse_within(source, BUDGET, &mut steps)?;
+    Ok((note, steps.count()))
 }
 
-fn nodes(source: &str, budget: Budget, steps: &mut Steps) -> Result<Vec<tree::Node>, Refusal> {
+fn parse_within<'s>(
+    source: &'s str,
+    budget: Budget,
+    steps: &mut Steps,
+) -> Result<Document<'s>, Refusal> {
     if source.len() > budget.bytes {
         return Err(Refusal::TooManyBytes);
     }
     let start = source::byte_order_marks(source);
-    let pieces = source::pieces(source, start, budget.lines, steps).ok_or(Refusal::TooManyLines)?;
+    let pieces = source::pieces(source, start, budget.lines, steps)?;
     let mut tree = Builder::new(offset(source.len()), budget.nodes);
     let body = block::frontmatter(source, &pieces, &mut tree, steps);
-    block::blocks(source, body, &mut tree, steps);
-    tree.finish().ok_or(Refusal::TooManyNodes)
+    let mut inlines = Inlines::new(budget.markers);
+    block::blocks(source, body, &mut inlines, &mut tree, steps);
+    Ok(Document::new(source, tree.finish()?))
 }
 
 #[cfg(test)]
@@ -102,11 +103,12 @@ mod tests {
         bytes: 40,
         lines: 6,
         nodes: 9,
+        markers: 3,
     };
 
     #[test]
-    fn a_note_beyond_the_budget_is_refused_and_says_so() {
-        let refusal = |source: &str| parse_within(source, SMALL).0.refusal();
+    fn a_note_beyond_the_budget_is_refused() {
+        let refusal = |source: &str| parse_within(source, SMALL, &mut Steps::default()).err();
         assert_eq!(refusal(&"a".repeat(40)), None);
         assert_eq!(refusal(&"a".repeat(41)), Some(Refusal::TooManyBytes));
         assert_eq!(refusal(&"\n".repeat(6)), None);
@@ -114,16 +116,8 @@ mod tests {
         // The document, a paragraph, four texts and the three line endings between them.
         assert_eq!(refusal("a\nb\nc\nd"), None);
         assert_eq!(refusal("a\nb\nc\nd\n\ne"), Some(Refusal::TooManyNodes));
-    }
-
-    #[test]
-    fn nothing_of_a_refused_note_is_left() {
-        let source = "---\na: 1\n---\nb\nc\nd\ne";
-        let note = parse_within(source, Budget { nodes: 7, ..BUDGET }).0;
-        let nodes: Vec<_> = note
-            .walk()
-            .map(|id| (note.kind(id), note.span(id)))
-            .collect();
-        assert_eq!(nodes, [(Kind::NotParsed, 0..source.len())]);
+        // For each block.
+        assert_eq!(refusal("`a ``b `c\n\n`a `b"), None);
+        assert_eq!(refusal("`a ``b `c\n`"), Some(Refusal::TooManyMarkers));
     }
 }

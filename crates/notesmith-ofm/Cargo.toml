@@ -9,7 +9,3 @@ repository.workspace = true
 
 # The parser itself has no dependencies, and none on `regex` in particular (ADR 0027).
 [dependencies]
-
-[dev-dependencies]
-# Counts allocated bytes in tests/memory.rs, which would take `unsafe` code otherwise.
-cap = { version = "0.1.2", features = ["stats"] }

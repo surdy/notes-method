@@ -1,5 +1,7 @@
 //! Lines, and pieces of them, as places in the file. Nothing is copied or normalized.
 
+use crate::tree::Refusal;
+
 /// Counts the bytes that were looked at.
 #[derive(Debug, Default)]
 pub(crate) struct Steps(u64);
@@ -61,18 +63,21 @@ pub(crate) fn pieces(
     from: usize,
     most: usize,
     steps: &mut Steps,
-) -> Option<Vec<Piece>> {
+) -> Result<Vec<Piece>, Refusal> {
     let after = |start: usize| piece(source.as_bytes(), start);
     let lines = || std::iter::successors(after(from), |line| after(line.end as usize));
     // Counted first, so that the vector is as large as it has to be.
     steps.add(2 * source.len());
     let count = lines().take(most.saturating_add(1)).count();
     if count > most {
-        return None;
+        return Err(Refusal::TooManyLines);
     }
-    let mut pieces = Vec::with_capacity(count);
+    let mut pieces = Vec::new();
+    pieces
+        .try_reserve_exact(count)
+        .map_err(|_| Refusal::OutOfMemory)?;
     pieces.extend(lines());
-    Some(pieces)
+    Ok(pieces)
 }
 
 fn piece(source: &[u8], start: usize) -> Option<Piece> {

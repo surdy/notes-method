@@ -5,7 +5,7 @@
 Accepted (2026-12-23) by the maintainer, for issue
 [#315](https://github.com/surdy/notes-method/issues/315) of epic
 [#309](https://github.com/surdy/notes-method/issues/309). Supersedes [ADR
-0001](0001-native-ofm-parser.md). Only its foundation is built. The current renderer and extraction
+0001](0001-native-ofm-parser.md). Its first parts are built, and nothing uses them yet. The current renderer and extraction
 stay in use until issues #325 to #327 replace them.
 
 How the parser is laid out, and in which pull requests it comes, is in
@@ -118,9 +118,10 @@ from the corpus. Whoever has seen such a case says so, and it no longer counts a
   Tests count the bytes that are allocated.
 - **Nesting is bounded**, for blocks and inlines. Nothing recurses on the depth of a note, so none
   can overflow the stack, which would end the daemon.
-- **No `unsafe` code**: `#![forbid(unsafe_code)]`.
+- **No `unsafe` code** in the library: `#![forbid(unsafe_code)]`. The test that counts memory needs an
+  allocator of its own, which cannot be written without.
 - **No panics.** Clippy denies `unwrap`, `expect`, `panic!`, and indexing or slicing that can fail.
-  Each text gives a tree.
+  Each text gives a tree, or an error if it is beyond a budget.
 - **No regular expressions over HTML**, neither to read it nor to change what the writer made. The
   crate does not depend on `regex` at all.
 - **No file access**, network, clock or environment. A resolver, given by the caller, answers what a

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Compares the blocks of notesmith-ofm with those of remark-parse 8 on random texts, and with those
+# Compares the trees of notesmith-ofm with those of remark-parse 8 on random texts, and with what is
 # in the committed captures of Obsidian. A help for whoever ports a rule. CI does not run it: what
 # decides is Obsidian, through notesmith-parity.
 #
@@ -21,7 +21,7 @@ mkdir -p "$repo/$work"
 # The locked versions that ADR 0027 allows.
 cp "$repo"/spikes/parser-bakeoff/reference/package*.json "$repo/tools/ofm-compare/compare.mjs" "$repo/$work"
 in_container docker.io/library/rust:1.97.1-bookworm \
-    cargo build --quiet --release --locked -p notesmith-ofm --example blocks --target-dir "$work/build"
+    cargo build --quiet --release --locked -p notesmith-ofm --example tree --target-dir "$work/build"
 in_container docker.io/library/node:22-bookworm-slim@sha256:c88745c2d38bc82ba20d2bdfdb18423b1d2b8968dbcfc6dbae140044ed14b31e \
     sh -c "cd $work && npm ci --silent --ignore-scripts && node compare.mjs \
-        build/release/examples/blocks /repo/test-fixtures/obsidian-parity ${1:-200000} ${2:-1}"
+        build/release/examples/tree /repo/test-fixtures/obsidian-parity ${1:-200000} ${2:-1}"
