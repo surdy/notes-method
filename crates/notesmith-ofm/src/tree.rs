@@ -31,6 +31,14 @@ pub enum Kind {
     /// Code in a line. Its children are its content, without a space or a line ending that is only
     /// there to keep the backticks apart from it.
     CodeSpan,
+    /// `[[target#fragment|alias]]`. Has a [`Kind::Target`], and the other two if their marker is there.
+    Wikilink,
+    /// The file that a link leads to, as the note says it. It is empty in a link to the note itself.
+    Target,
+    /// What is after the first `#`: a heading, headings with `#` in between, or `^` and a block.
+    Fragment,
+    /// The text to show instead of the target.
+    Alias,
     /// A backslash and a character, which stands for itself.
     Escape,
     /// A line ending with the backslash before it.
@@ -95,7 +103,7 @@ const _: () = assert!(size_of::<Node>() <= 24);
 
 impl Kind {
     fn is_inline(self) -> bool {
-        matches!(self, Self::CodeSpan | Self::Info)
+        matches!(self, Self::CodeSpan | Self::Info | Self::Wikilink)
     }
 }
 
@@ -222,11 +230,18 @@ impl<'s> Document<'s> {
 
     /// All nodes, each before its children, in the order of the note.
     pub fn walk(&self) -> impl Iterator<Item = NodeId> + '_ {
-        std::iter::successors(Some(self.root()), |id| {
-            self.first_child(*id).or_else(|| {
-                std::iter::successors(Some(*id), |id| self.parent(*id))
-                    .find_map(|id| self.next_sibling(id))
-            })
+        std::iter::once(self.root()).chain(self.descendants(self.root()))
+    }
+
+    /// All nodes inside of this one, in the same order.
+    pub fn descendants(&self, id: NodeId) -> impl Iterator<Item = NodeId> + '_ {
+        let after = move |last: NodeId| {
+            std::iter::successors(Some(last), |id| self.parent(*id))
+                .take_while(|above| *above != id)
+                .find_map(|above| self.next_sibling(above))
+        };
+        std::iter::successors(self.first_child(id), move |last| {
+            self.first_child(*last).or_else(|| after(*last))
         })
     }
 }

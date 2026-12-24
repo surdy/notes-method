@@ -153,11 +153,22 @@ fn without_memory() {
     let mut patterns = common::all(1 << 14);
     patterns.push(("a long language", format!("```{}", "aB".repeat(1 << 16))));
     patterns.push(("a long name", format!("```{}", "é\\*".repeat(1 << 16))));
+    let long = "e\u{301}#\u{a0}".repeat(1 << 14);
+    patterns.push(("a long wikilink", format!("[[{long}|a]] [[{long}]]")));
+    // Normalizing would sort them, in a list that grows without asking.
+    for (name, mark) in [
+        ("a letter with many accents", "\u{301}"),
+        ("a letter with many vowels", "\u{f73}"),
+    ] {
+        patterns.push((name, format!("[[a{}]]", mark.repeat(1 << 17))));
+    }
     for (name, text) in &patterns {
         try_all(name, || parse(text));
         let note = parse(text).unwrap();
-        try_all(name, || html::write(&note, &Options::default(), &NoFiles));
-        try_all(name, || metadata::extract(&note, &NoFiles));
+        try_all(name, || {
+            html::write(&note, "a.md", &Options::default(), &NoFiles)
+        });
+        try_all(name, || metadata::extract(&note, "a.md", &NoFiles));
     }
 }
 
@@ -167,16 +178,20 @@ fn pages() {
         let note = parse(text).unwrap();
         let before = USED.load(Relaxed);
         PEAK_USED.store(before, Relaxed);
-        let page = html::write(&note, &Options::default(), &NoFiles).map(|page| page.len());
+        let page = html::write(&note, "a.md", &Options::default(), &NoFiles).map(|page| page.len());
         let peak = PEAK_USED.load(Relaxed) - before;
         PEAK_USED.store(before, Relaxed);
-        metadata::extract(&note, &NoFiles).unwrap();
+        metadata::extract(&note, "a.md", &NoFiles).unwrap();
         let metadata = PEAK_USED.load(Relaxed) - before;
         assert_eq!(USED.load(Relaxed), before);
         (page, peak, metadata as f64 / text.len() as f64)
     };
     let mut longest = 0.0_f64;
-    for (name, text) in common::all(SIZE) {
+    // Each has an entry of its own in the lists of files.
+    let different: String = (0..SIZE / 9).map(|it| format!("[[{it:x}]]")).collect();
+    let mut patterns = common::all(SIZE);
+    patterns.push(("wikilinks to many files", different));
+    for (name, text) in patterns {
         let (page, peak, metadata) = take(&text);
         let page = page.unwrap();
         let ratio = page as f64 / text.len() as f64;

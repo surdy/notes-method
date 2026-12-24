@@ -1,11 +1,12 @@
-//! What is inside of a line of text: escapes, line breaks and code.
+//! What is inside of a line of text: escapes, line breaks, code and wikilinks.
 //!
 //! Based on remark-parse 8.0.3, `lib/tokenize/escape.js` and `lib/tokenize/code-inline.js`, © Titus
 //! Wormer, © Christopher Jeffrey, and on markdown-escapes 1.0.4, © Titus Wormer, both MIT, see
 //! THIRD-PARTY.md. Changed: ported to work on pieces of the file, and where code ends is looked up.
 
-use crate::source::{Piece, Steps};
+use crate::source::{Piece, Steps, offset};
 use crate::tree::{Builder, Kind, Refusal};
+use crate::wikilink;
 
 /// A place in the content of a block, which is made of lines.
 #[derive(Clone, Copy, Debug)]
@@ -53,11 +54,12 @@ impl Inlines {
         };
         // Everything from here to `place` is text.
         let mut text = place;
+        let mut around = Around::new(source, lines, steps);
         while let Some(line) = lines.get(place.line) {
             let rest = bytes(source, place.at, line.text_end);
             let plain = rest
                 .iter()
-                .position(|byte| matches!(byte, b'\\' | b'`'))
+                .position(|byte| matches!(byte, b'\\' | b'`' | b'[' | b'!' | b'%'))
                 .unwrap_or(rest.len());
             steps.add(plain + 1);
             place.at += plain as u32;
@@ -82,6 +84,33 @@ impl Inlines {
                     } else {
                         place.at += length;
                     }
+                }
+                opening @ [b'[', ..] => {
+                    let length = wikilink::length(opening, steps).map(offset);
+                    let is_link = |length: &u32| {
+                        let link = opening.get(..*length as usize).unwrap_or_default();
+                        // Of a wikilink before this one, nothing is in the text.
+                        let before = bytes(source, text.at.max(line.start), place.at);
+                        !around.takes(before, link, steps) && tree.has_room(Kind::Wikilink)
+                    };
+                    if let Some(length) = length.filter(is_link) {
+                        add_text(lines, text, place, tree);
+                        add_wikilink(source, place.at, length, tree, steps);
+                        place.at += length;
+                        text = place;
+                    } else {
+                        around.has_bracket = true;
+                        place.at += 1;
+                    }
+                }
+                [b'%', b'%', ..] => {
+                    around.is_comment = !around.is_comment;
+                    place.at += 2;
+                }
+                [b'%', ..] => place.at += 1,
+                // An embed, which is text until #318.
+                [b'!', opening @ ..] => {
+                    place.at += 1 + wikilink::length(opening, steps).map_or(0, offset);
                 }
                 rest => {
                     let Some(next_line) = next_line else {
@@ -183,6 +212,67 @@ fn add_code(
         .unwrap_or((code.from, code.before));
     add_text(lines, from, to, tree);
     tree.close(code.after.at);
+}
+
+/// What is around a wikilink that the parser does not read yet, but that takes the brackets for
+/// itself. There they stay text, because a link that is not there is worse than one that is missed.
+struct Around {
+    /// `[[a|b]]` is in two cells, by `in-tables/wikilink--shown-text-bare-pipe`. Until #317.
+    is_table: bool,
+    /// There was a `[` that is text, so `](` may start an address, as in
+    /// `note-links/malformed-wikilink-inside`. Until #317.
+    has_bracket: bool,
+    /// `%%` ends in a link, but not in one that is outside of a comment, by
+    /// `in-comments/wikilink--closing-in-target`. A link that is all in a comment counts. Until #321.
+    is_comment: bool,
+}
+
+impl Around {
+    fn new(source: &str, lines: &[Piece], steps: &mut Steps) -> Self {
+        let line = lines.get(1).map_or("", |line| line.text(source));
+        steps.add(line.len());
+        let is_table = line.contains('|')
+            && line.contains('-')
+            && line
+                .bytes()
+                .all(|byte| matches!(byte, b'|' | b'-' | b':' | b' ' | b'\t'));
+        Self {
+            is_table,
+            has_bracket: false,
+            is_comment: false,
+        }
+    }
+
+    /// `before` is the text on the line before the link.
+    fn takes(&self, before: &[u8], link: &[u8], steps: &mut Steps) -> bool {
+        steps.add(link.len());
+        let mut pairs = link.windows(2);
+        let is_cut = |pair: &[u8]| match pair {
+            [before, b'|'] => self.is_table && *before != b'\\',
+            pair => self.is_comment && pair == b"%%",
+        };
+        pairs.any(is_cut) || (self.has_bracket && before.ends_with(b"]("))
+    }
+}
+
+fn add_wikilink(source: &str, start: u32, length: u32, tree: &mut Builder, steps: &mut Steps) {
+    let link = source.get(start as usize..(start + length) as usize);
+    let parts = wikilink::parts(link.unwrap_or_default());
+    steps.add(length as usize);
+    if !tree.open(Kind::Wikilink, start) {
+        return;
+    }
+    let mut add = |kind, range: std::ops::Range<usize>| {
+        tree.leaf(kind, start + offset(range.start), start + offset(range.end));
+    };
+    add(Kind::Target, parts.target);
+    if let Some(fragment) = parts.fragment {
+        add(Kind::Fragment, fragment);
+    }
+    if let Some(alias) = parts.alias {
+        add(Kind::Alias, alias);
+    }
+    tree.close(start + length);
 }
 
 /// Without a space or a line ending at the start and one at the end, if it has both and also has

@@ -7,5 +7,7 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 
-# The parser itself has no dependencies, and none on `regex` in particular (ADR 0027).
+# The parser itself has none, and none on `regex` in particular (ADR 0027).
 [dependencies]
+# For links and paths, which Obsidian compares in form C. comrak needs it too.
+unicode-normalization = "0.1"

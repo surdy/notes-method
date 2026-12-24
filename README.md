@@ -40,7 +40,7 @@ crates/
 ├── notesmith-tasks      # Task parsing, configurable status resolution
 ├── notesmith-hooks      # 6-event hook system for note lifecycle automation
 ├── notesmith-git        # Opt-in git timers and sync helpers
-├── notesmith-ofm        # First parts of our own Obsidian parser, which nothing uses yet (ADR 0027)
+├── notesmith-ofm        # First parts of our own Obsidian parser, which only notesmith-parity uses yet (ADR 0027)
 ├── notesmith-html       # Comrak-based HTML rendering and clipboard helpers (planned to move to a parser of our own, ADR 0027)
 ├── notesmith-clip       # Server-side web clipping: SSRF-guarded fetch, readability extraction, HTML→Markdown
 ├── notesmith-document   # Pure-Rust PDF/EPUB text extraction for document ingestion

@@ -80,8 +80,10 @@ function joined(inlines) {
   return result
 }
 
-// Obsidian drops the first byte order mark before its parser.
+// Obsidian drops the first byte order mark before its parser. Wikilinks are its own, so remark-parse has
+// nothing to compare them with. The captures have.
 function theirs(note) {
+  if (/\[\[[^\r\n]*\]\]/.test(note)) return
   const text = note.startsWith(mark) ? note.slice(1) : note
   const { children } = unified().use(remark, { commonmark: true }).parse(text)
   const blocks = children.map((block) => {
@@ -216,6 +218,6 @@ function page(text, setting, html) {
   if (/&\w|&#|\^|%%|!\\?\[|\]:|\]\(|\]\[|<[!?/a-z]/i.test(outside)) return
   if (setting === 'strict-on' && /  \r?\n/.test(outside)) return
   html = undrawn(text, html)
-  if (/<(?!\/?(?:(?:p|pre|code|br|span|button|svg|rect|path)\b|div class="mermaid |div>))/.test(html)) return
+  if (/<(?!\/?(?:(?:p|pre|code|br|span|button|svg|rect|path)\b|a class="internal-link"|\/a>|div class="mermaid |div>))/.test(html)) return
   return html.replace(/<span class="token[^>]*>|<\/span>/g, '')
 }
