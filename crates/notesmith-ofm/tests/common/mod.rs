@@ -41,6 +41,24 @@ pub fn all(bytes: usize) -> Vec<(&'static str, String)> {
         ("marks that open no maths", "$$a $b\n"),
         ("marks that open no comment", "%%a %b\n"),
         ("open emphasis", "_a "),
+        ("open emphasis of all kinds", "**a *b __c _d ~~e "),
+        ("emphasis of all kinds", "*a*b_c_**d**~~e~~"),
+        ("emphasis that crosses", "*a_b**c__d~~e"),
+        ("runs of three", "a***"),
+        ("runs of four", "a****"),
+        ("runs that end nothing", "*a** "),
+        ("runs that grow and end nothing", "_a__ b___ "),
+        ("underscores in a word", "_a"),
+        ("markers with spaces", "* "),
+        ("pairs of markers with spaces", "a ** "),
+        ("escaped ends", "*a\\*"),
+        ("escaped ends of a run", "**a\\***"),
+        ("tildes with spaces", "a ~~ "),
+        ("ends after a space", "~~a ~~ "),
+        ("single tildes", "~a"),
+        ("markers on their lines", "a\n_\n"),
+        ("code that crosses emphasis", "*`*a`"),
+        ("tags that cross emphasis", "*<b c='*'>"),
         ("open links", "[a]("),
         ("open wikilinks", "[[a "),
         ("open brackets", "["),
@@ -108,6 +126,26 @@ pub fn all(bytes: usize) -> Vec<(&'static str, String)> {
         .map(|(name, text)| (name, repeat(text, bytes)))
         .collect();
     let after = |start: &str, text| format!("{start}{}", repeat(text, bytes));
+    for (name, marker) in [
+        ("a run of stars", "*"),
+        ("a run of underscores", "_"),
+        ("a run of tildes", "~"),
+        ("a run of escaped stars", "\\*"),
+    ] {
+        patterns.push((name, after("a ", marker)));
+    }
+    // The first ends at the end, and the others ask for it too.
+    patterns.push(("emphasis of open emphasis", after("a ", "_a") + "_"));
+    patterns.push((
+        "strikethrough of open strikethrough",
+        after("a ", "~~a ") + "b~~",
+    ));
+    patterns.push(("spaces after a star", after("a *", " ") + "*"));
+    patterns.push(("lines after a star", after("a *", "\u{2028}\n") + "*"));
+    let run = "*".repeat(400);
+    patterns.push(("100 levels of strong", repeat(&format!("a{run} "), bytes)));
+    let line = format!("*a __b ~~c {run} d~~ e__ f*\n");
+    patterns.push(("100 levels of strong in others", repeat(&line, bytes)));
     patterns.push(("a long name", after("a &", "a")));
     patterns.push(("a long number", after("a &#", "1") + ";"));
     patterns.push(("an address of entities", after("<a://", "&lt") + ">"));

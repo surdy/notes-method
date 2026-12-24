@@ -267,7 +267,8 @@ open one more is not tried, so its markers are text and its content belongs to t
 two levels, itself and its item, so that is 200 lists. The rest of the note is parsed as usual. The captures
 do not need more inlines: emphases in turn are not in one another (`large-inputs/boundary-nested-emphases-…`),
 and of the kinds that can be, one of each makes seven (`emphasis/boundary-all-kinds-in-one-another`). What
-1,000 links in one another need (`large-inputs/boundary-nested-links-1000`) is for the part with links.
+1,000 links in one another need (`large-inputs/boundary-nested-links-1000`) is for the part with links. Until then only a long run of `*` or
+`_` gets there: it is strong in strong, with one level for each four markers.
 
 Obsidian has no limit of its own that shows: it reads 1,000 quotes in one another and 110 lists, and does not
 index a note with 10,000 quotes or 1,000 lists (`large-inputs/boundary-nested-…`). But a browser puts elements that are more than 512 deep beside each other, and 400
@@ -290,7 +291,7 @@ The parser reads the content of a leaf block in the file, line by line, from lef
 escapes need no copy of it and no map: a run of a marker never goes across a line. Tags do go across lines,
 and are read with a place that steps from line to line. The parser asks where what starts
 here ends. If it does end, the content is parsed next, with that end as its limit. If not, the
-character is text.
+character is text. What it is inside of is on a stack: the limit from before, and where to go on.
 
 **What is tried where** are two questions, not one:
 
@@ -317,12 +318,12 @@ or as a block of its own, `[b](…)` stays text in the next paragraph too, while
 show it until links come. **For #321**: the tags in a comment still have to be found then. After an open `<a href="x">` that shows, `<https://…>` stays text, as in the
 port (`raw-html/malformed-open-link-tag-then-address`).
 
-**Looking ahead** is answered from tables. Each lists the runs of one marker in the paragraph, from
-one pass over the buffer when it is first needed. How an entry is found depends on where the
-question is asked:
+**Looking ahead** reads nothing twice. How that is done depends on where the question is asked:
 
-- **At the place of the parser**, as for emphasis: a cursor in each list, which only moves to the
-  right, as the parser does.
+- **At the place of the parser**, as for emphasis and tags: no table, only the next place that can be the end.
+  It is kept, and when the parser has gone past it, the search goes on from there (`Answer` in `source.rs`).
+  This holds because what can end emphasis does not depend on where it started. There is one for each question:
+  for `*`, `**`, `_`, `__` and `~~`.
 - **Where the answer depends on a length**, as for backticks: a cursor for each length that there
   is. A run that has no end gives up one backtick and tries again, so it asks for each length up to
   its own. That is one question for each of its bytes at most, and each has its answer at once.
@@ -332,11 +333,10 @@ question is asked:
   would have to go back and forth. In `[ [a](x y` repeated, followed by `](x y` repeated, that is
   quadratic, or wrong if it cannot go back. #317 brings this text as a test.
 
-**Once content nests, backticks need more** than step 2 has, by its review:
+**Content that nests has a limit**, and what is kept has to be right for what comes after it too:
 
-- **The limit is a parameter of the question.** Code in emphasis or in a link must end before that
-  does. Today the limit is the end of the block.
-- **An answer behind the limit is none**, and the next shorter length is tried. The cursor must not
+- **The limit is a parameter of the question**, never of what is kept. That is looked for in the whole block.
+- **An answer behind the limit is none.** For backticks, the next shorter length is tried. The cursor does not
   move for it, because what comes after the limit will ask for the same run.
 - **Questions that are asked ahead**, such as whether a `*` is in code, must not move a cursor
   either. Their answer is stored with the entry that asks, as for links.
@@ -344,11 +344,12 @@ question is asked:
   link, a tag, an address, a comment or a highlight takes the backtick first. The parser goes from
   left to right, so this comes with each of them, and needs no change of the rule for code.
 
-| Question | Table |
+| Question | Answer |
 |---|---|
 | Where does `**` or `__` close? | at the last two markers of the next run of two or more, unless there is only white space before them |
-| Where does `*` or `_` close? | next deciding marker, next single, end of the run, next character that is no white space |
-| Where do `~~`, `==`, `%%`, `$` and `$$` close? | next pair or single that can close |
+| Where does `*` or `_` close? | at the next run of an odd length, if it is one marker. If it is longer, or right behind an escaped one, nowhere. A `_` before a word character does not count. A single marker opens nothing if a run of an odd length is next, or only white space is between |
+| Where does `~~` close? | at the next two without white space before them, also after a backslash |
+| Where do `==`, `%%`, `$` and `$$` close? | next pair or single that can close |
 | Which `]` belongs to this `[`? | the partner of each, from one pass with a stack. remark-parse 8 counts brackets in code too, which makes this possible |
 | Where does the destination after `](` end? | see below |
 | Where does this run of backticks close? | for each length, the next run of it. The longest length up to that of this run counts |
@@ -381,8 +382,8 @@ An answer behind the limit counts as no answer. There are three traps:
 - **The [proof of concept](../spikes/parser-bakeoff/look-ahead/poc.rs) is not remark-parse 8.** It
   proves the rule of the prototype, which gives up at a run after nothing but white space: `**
   ***a**` is strong in remark-parse 8 and not there. It also knows only the white space of ASCII.
-  Its method holds, its rule for `**` does not. No visible capture decides either, so the port
-  starts with remark-parse 8's.
+  Its method holds, its rule for `**` does not: Obsidian does as remark-parse 8
+  (`emphasis/boundary-strong-after-two-stars`, `emphasis/unicode-ideographic-space-first`).
 
 So each table gets a test that compares it with the rule written out literally, on random texts and
 on all short texts of the characters that matter, as the proof of concept has it.
@@ -639,18 +640,16 @@ then.
 | the second byte order mark counts in the first line of a list | two byte order marks, then `- a\n  - b` |
 | a line of spaces between items and in one | `- a\n \n b`, and `- a\n   \n- b` |
 | one column more for the numbers 1 to 9 with a dot | `1. a\n\n    b`, and `1) a\n\n    b` |
-| an entity is a text of its own, so white space from it goes only right after a line break. Captured, but not in the corpus yet, and Obsidian keeps more of it: two spaces in the last two | two spaces, a line ending and `&nbsp; a`, `&#32;&#32;a`, and ` &#32;a` |
+| an entity is a text of its own, so white space from it goes only right after a line break. Captured, but not in the corpus yet: only the U+00A0 of the first text goes, as here, but Obsidian keeps two spaces in the last two, and here one goes | two spaces, a line ending and `&nbsp; a`, `&#32;&#32;a`, and ` &#32;a` |
 | links count at any size | a note of one line, longer than 4 MiB, with one link |
 | `b"t"` | `[a](b"t")` |
 | text, then a link from the `a` | `xéa@b.cd` |
 | a link inside of a link | `[a </a> [b](c) d](e)` |
-| strong | `** ***a**` and `__ ___a__` |
-| emphasis only with visible content | `*` U+00A0 `*`, and `**` U+3000 `a**` |
+| a space at the start of emphasis goes if a line break is before the emphasis, but stays after a plain line ending. One after emphasis that ends with a break stays. A guess | `a`, two spaces, a line ending, `_ b_`; `a`, a line ending, `_ b_`; `a _b`, two spaces, a line ending, `_ c` |
 | link to `b(c` | `[a](b(c )`; no link: `[a](b(c)` |
 | destination ends | `[a](b` U+00A0 `c)`; `[a](b\ c)` goes on |
 | link, link, text | `HTTP://a.bc`, `*x*HTTP://a.bc`, `see HTTP://a.bc` |
 | emphasis from the `*` | `www.a.bc/\* foo*` |
-| ends at the first pair | `~~a\~~b` |
 | label over a blank line | `[a`, blank line, `b]: c`, blank line, then a link to it |
 | paragraph goes on | `a`, a line with one tab, `b` |
 | code goes on to the second line's end | four spaces and `a`, a line of four spaces, `b`: where does the section end? |

@@ -191,6 +191,9 @@ fn short_node(note: &Document, id: NodeId) -> String {
         Kind::Html => format!("⟦{}⟧", children()),
         Kind::InlineHtml => format!("⟨{}⟩", children()),
         Kind::Address => format!("@({})", children()),
+        Kind::Emphasis => format!("/{}/", children()),
+        Kind::Strong => format!("+{}+", children()),
+        Kind::Strikethrough => format!("-{}-", children()),
         _ => text.replace("\r\n", "/").replace(['\r', '\n'], "/"),
     }
 }
@@ -227,7 +230,7 @@ fn headings_with_marks() {
     // tabs/d962da7297, headings/unicode-nbsp-after-marker, boundary-markdown-inside
     assert_eq!(short("#\tFoo\n"), "(1 Foo)");
     assert_eq!(short("#\u{a0}a\n"), "#\u{a0}a");
-    assert_eq!(short("# *a* `b` [[target|d]]\n"), "(1 *a* <b> {target|d})");
+    assert_eq!(short("# *a* `b` [[target|d]]\n"), "(1 /a/ <b> {target|d})");
     // From remark-parse 8 alone.
     assert_eq!(short("# a # #"), "(1 a)");
     assert_eq!(short("# # # a # ##b## #"), "(1 # # a # ##b##)");
@@ -290,7 +293,7 @@ fn lines_across_the_page() {
         short("_ _ _ _ a\n\na------\n\n---a---\n"),
         "_ _ _ _ a a------ ---a---"
     );
-    assert_eq!(short(" *-*\n"), " *-*");
+    assert_eq!(short(" *-*\n"), " /-/");
     assert_eq!(short("Foo\n***\nbar\n"), "Foo --- bar");
     // From remark-parse 8 alone.
     assert_eq!(short(" \t***"), "---");
@@ -687,6 +690,107 @@ fn all_punctuation_of_ascii_can_be_escaped() {
 }
 
 #[test]
+fn emphasis() {
+    // commonmark/emphasis-and-strong-emphasis: 7c896f04ac, 73ea2a452a, 19bf944e04, 09907cc663, 208bd8bd3f
+    assert_eq!(short("*foo bar*\n"), "/foo bar/");
+    assert_eq!(short("_foo bar_\n"), "/foo bar/");
+    assert_eq!(short("**foo**\n"), "+foo+");
+    assert_eq!(short("***foo***\n"), "+/foo/+");
+    assert_eq!(short("a *foo\nbar*\n"), "a /foo/bar/");
+    // Where white space is does not count: c329781d3e, 3687b9afc1, 8ad6c528c8, 4ed74a3cb0, 0901eac63b
+    assert_eq!(short("a * foo bar*\n"), "a / foo bar/");
+    assert_eq!(short("_foo bar _\n"), "/foo bar /");
+    assert_eq!(short("__foo bar __\n"), "+foo bar +");
+    // But for nothing else: 7a2934d3bd, handwritten/emphasis/unicode-only-nbsp
+    assert_eq!(short("**** is\n"), "**** is");
+    assert_eq!(short("*\u{a0}*\n"), "*\u{a0}*");
+    // From remark-parse 8 alone, also over lines.
+    assert_eq!(short("a _\n_ b"), "a _/_ b");
+    assert_eq!(short("a __\n__ b"), "a __/__ b");
+    // In a word: 4ee9d01971, f2c2505614, dc4a75953c, ee3fb3c25d, 00dda6d076
+    assert_eq!(short("*foo*bar\n"), "/foo/bar");
+    assert_eq!(short("5_6_78\n"), "5_6_78");
+    assert_eq!(short("5__6__78\n"), "5+6+78");
+    assert_eq!(short("_foo_bar\n"), "_foo_bar");
+    assert_eq!(short("_\u{43f}_\u{441}\n"), "/\u{43f}/\u{441}");
+    // The next marker ends it: 88af0d83da, 7de419143a, b2c5956ae9, 267fc5743d, 285753ce20, 62be71b5bb
+    assert_eq!(short("*foo *bar baz*\n"), "/foo /bar baz*");
+    assert_eq!(
+        short("*foo **bar *baz* bim** bop*\n"),
+        "/foo **bar /baz/ bim** bop/"
+    );
+    assert_eq!(short("**foo **bar baz**\n"), "+foo +bar baz**");
+    assert_eq!(short("*foo _bar* baz_\n"), "/foo _bar/ baz_");
+    assert_eq!(short("*foo****\n"), "*foo****");
+    assert_eq!(short("**foo***\n"), "+foo*+");
+    // Runs: da6c9ff9c5, e4880d2677, 54e999d378, 076b20c47a, handwritten/emphasis/boundary-strong-after-two-stars
+    assert_eq!(short("****foo****\n"), "*+*foo**+");
+    assert_eq!(short("****foo*\n"), "*/**foo/");
+    assert_eq!(short("a ******foo******\n"), "a +**+foo+**+");
+    assert_eq!(short("foo******bar*********baz\n"), "foo+**+bar++*++baz");
+    assert_eq!(short("** ***a**\n"), "+ *+a**");
+    // Escapes: 69fecc3e72, 17a9c31ccd
+    assert_eq!(short("foo *\\**\n"), "foo *^**");
+    assert_eq!(short("foo **\\***\n"), "foo +^*+");
+    // Not over two blocks: interactions/across-blocks/emphasis--quote-and-text
+    assert_eq!(short("> **old\n\niron**\n"), "«**old» iron**");
+}
+
+/// The first end counts, whatever it is in.
+#[test]
+fn emphasis_and_other_inlines() {
+    // commonmark/emphasis-and-strong-emphasis: a55f8bf1e0, 086818ff6f, 8c3cbca219
+    assert_eq!(short("*a `*`*\n"), "/a `/`*");
+    assert_eq!(short("**<a href=\"**\">\n"), "+<a href=\"+\">");
+    assert_eq!(
+        short("*<img src=\"foo\" title=\"*\"/>\n"),
+        "/<img src=\"foo\" title=\"/\"/>"
+    );
+    // interactions/in-emphasis/external-link--angle-brackets-bold, html--unclosed-italic
+    assert_eq!(
+        short("a **the <https://b.c/x> key**\n"),
+        "a +the @(https://b.c/x) key+"
+    );
+    assert_eq!(short("a *<u>open* with\n"), "a /⟨<u>⟩open/ with");
+    // What starts before it counts first: handwritten/strikethrough/boundary-in-code
+    assert_eq!(short("`~~a~~`\n"), "<~~a~~>");
+    // Captured, but not in the corpus yet.
+    assert_eq!(short("*a [[b* c]] d*\n"), "/a [[b/ c]] d*");
+    // From remark-parse 8 alone. What is after the end counts for nothing inside, and for all after it.
+    assert_eq!(short("*a `b* c` `d`"), "/a `b/ c< >d`");
+    assert_eq!(short("a *<b c* d>*<e>*"), "a /<b c/ d>/⟨<e>⟩/");
+    assert_eq!(short("a **&lt**; &lt;"), "a +‘&lt’+; ‘&lt;’");
+    assert_eq!(short("a **b  \nc\\\n**d"), "a +b!/c!/+d");
+    assert_eq!(short("a *<!--* --> *b*"), "a /<!--/ --> /b/");
+    assert_eq!(short("a *<?* <?b?>"), "a /<?/ ⟨<?b?>⟩");
+    assert_eq!(short("a *``b`* ``"), "a /`<b>/ ``");
+}
+
+#[test]
+fn strikethrough() {
+    // handwritten/strikethrough: minimal-word, malformed-uneven, malformed-three-tildes-in-line,
+    // boundary-escaped, boundary-escaped-tilde-before-end, malformed-unclosed, malformed-across-paragraphs
+    assert_eq!(short("~~a~~\n"), "-a-");
+    assert_eq!(short("~~a~ ~b~~\n"), "-a~ ~b-");
+    assert_eq!(short("a ~~~b~~~ c\n"), "a -~b-~ c");
+    assert_eq!(short("\\~~a~~ ~~b\\~~\n"), "^~~a~~ -b\\-");
+    assert_eq!(short("~~a\\~~b\n"), "-a\\-b");
+    assert_eq!(short("~~a\n"), "~~a");
+    assert_eq!(short("~~a\n\nb~~\n"), "~~a b~~");
+    // handwritten/strikethrough/boundary-around-strong
+    assert_eq!(
+        short("~~a **b** c~~ **a ~~b~~ c**\n"),
+        "-a +b+ c- +a -b- c+"
+    );
+    // Captured, but not in the corpus yet.
+    assert_eq!(short("a ~~c ~~\n"), "a ~~c ~~");
+    // From remark-parse 8 alone.
+    assert_eq!(short("a ~~ b~~\n"), "a ~~ b~~");
+    assert_eq!(short("a ~~b ~~~ c\n"), "a -b ~- c");
+    assert_eq!(short("a ~~~~ b\n"), "a -- b");
+}
+
+#[test]
 fn hard_breaks() {
     // commonmark/hard-line-breaks/a85b657a03, 75256cad4d, line-breaks/boundary-hard-then-line-with-tab
     assert_eq!(short("foo\\\nbar\n"), "foo!/bar");
@@ -841,10 +945,7 @@ fn blocks_of_html() {
     // raw-html/minimal-block, malformed-unclosed-block, boundary-markdown-after-blank-line
     assert_eq!(short("<div>a</div>\n"), "⟦<div>a</div>⟧");
     assert_eq!(short("<div>a\n\nb\n"), "⟦<div>a⟧ b");
-    assert_eq!(
-        short("<div>\n\n**a**\n\n</div>\n"),
-        "⟦<div>⟧ **a** ⟦</div>⟧"
-    );
+    assert_eq!(short("<div>\n\n**a**\n\n</div>\n"), "⟦<div>⟧ +a+ ⟦</div>⟧");
     // commonmark/html-blocks: 347dd16e9f, 58d4d52900, 1c68e2513c, b291af4f25, 7d1e913c6f, 5f7af7116d
     assert_eq!(
         short("<div *???-&&&-<---\n*foo*\n"),
@@ -858,11 +959,11 @@ fn blocks_of_html() {
     assert_eq!(short("<div class\nfoo\n"), "⟦<div class/foo⟧");
     assert_eq!(
         short("<!-- foo -->*bar*\n*baz*\n"),
-        "⟦<!-- foo -->*bar*⟧ *baz*"
+        "⟦<!-- foo -->*bar*⟧ /baz/"
     );
     assert_eq!(
         short("<style>p{color:red;}</style>\n*foo*\n"),
-        "⟦<style>p{color:red;}</style>⟧ *foo*"
+        "⟦<style>p{color:red;}</style>⟧ /foo/"
     );
     // The same: 20712ec4d4, fb3c96334d. raw-html/boundary-block-comment, boundary-uppercase
     assert_eq!(
@@ -910,10 +1011,10 @@ fn a_line_with_a_single_tag() {
         short("<Warning>\n*bar*\n</Warning>\n"),
         "⟦<Warning>/*bar*/</Warning>⟧"
     );
-    assert_eq!(short("<del>*foo*</del>\n"), "⟨<del>⟩*foo*⟨</del>⟩");
+    assert_eq!(short("<del>*foo*</del>\n"), "⟨<del>⟩/foo/⟨</del>⟩");
     assert_eq!(
         short("<del>\n\n*foo*\n\n</del>\n"),
-        "⟦<del>⟧ *foo* ⟦</del>⟧"
+        "⟦<del>⟧ /foo/ ⟦</del>⟧"
     );
     // The same: a4f5ef05ef. commonmark/raw-html: 6135b1bc49, 7a00e204dd
     assert_eq!(

@@ -1,14 +1,17 @@
-//! What is inside of a line of text: escapes, entities, line breaks, code and wikilinks.
+//! What is inside of a text: escapes, entities, line breaks, code, wikilinks, tags, and emphasis, which can have
+//! all of them in it.
 //!
 //! Based on remark-parse 8.0.3, `lib/tokenize/escape.js` and `lib/tokenize/code-inline.js`, © Titus
 //! Wormer, © Christopher Jeffrey, and on markdown-escapes 1.0.4, © Titus Wormer, both MIT, see
 //! THIRD-PARTY.md. Changed: ported to work on pieces of the file, and where code ends is looked up.
 
 use crate::entity::{self, Rules};
+use crate::marks::Marks;
 use crate::raw_html::{self, Finder, Found};
-use crate::source::{Piece, Place, Steps, offset};
+use crate::source::{Content, Piece, Place, Steps, offset};
 use crate::tree::{Builder, Kind, Refusal};
 use crate::wikilink;
+use std::ops::Range;
 
 /// Goes through all inlines of a note, in the order of the note.
 ///
@@ -18,6 +21,7 @@ use crate::wikilink;
 pub(crate) struct Inlines {
     runs: Runs,
     tags: Finder,
+    marks: Marks,
     /// There was a `<a `, and no `</a>` after it. As in remark-parse, a link can be open to the end of the
     /// note, but blocks of HTML do not count.
     is_link_open: bool,
@@ -32,6 +36,7 @@ impl Inlines {
                 ..Runs::default()
             },
             tags: Finder::default(),
+            marks: Marks::default(),
             is_link_open: false,
         }
     }
@@ -44,9 +49,12 @@ impl Inlines {
         tree: &mut Builder,
         steps: &mut Steps,
     ) {
-        let Some(first) = lines.first() else {
+        let (Some(first), Some(mut content)) = (lines.first(), Content::of_block(source, lines))
+        else {
             return;
         };
+        // What the content is in: where that ends, and where to go on in it.
+        let mut around_it: Vec<(Place, Place)> = Vec::new();
         self.runs.is_known = false;
         let mut place = Place {
             line: 0,
@@ -56,14 +64,10 @@ impl Inlines {
         let mut text = place;
         let mut around = Around::new(source, lines, steps);
         while let Some(line) = lines.get(place.line) {
-            let rest = bytes(source, place.at, line.text_end);
-            let plain = rest
-                .iter()
-                .position(|byte| matches!(byte, b'\\' | b'`' | b'[' | b'!' | b'%' | b'<' | b'&'))
-                .unwrap_or(rest.len());
+            let rest = content.rest(place);
+            let plain = rest.iter().position(can_start).unwrap_or(rest.len());
             steps.add(plain + 1);
             place.at += plain as u32;
-            let next_line = lines.get(place.line + 1);
             match rest.get(plain..).unwrap_or_default() {
                 [b'\\', next, ..] if is_escapable(*next) => {
                     add_text(lines, text, place, tree);
@@ -75,7 +79,7 @@ impl Inlines {
                 markers @ [b'`', ..] => {
                     let length = run(markers);
                     steps.add(length as usize);
-                    let end = self.code(source, lines, place, length, tree, steps);
+                    let end = self.code(&content, place, length, tree, steps);
                     if let Some((start, end)) = end {
                         add_text(lines, text, start, tree);
                         add_code(source, lines, start, end, tree, steps);
@@ -105,7 +109,7 @@ impl Inlines {
                 }
                 [b'<', ..] => {
                     let is_in_link = self.is_link_open;
-                    let found = self.tags.find(source, lines, place, is_in_link, steps);
+                    let found = self.tags.find(&content, place, is_in_link, steps);
                     let is_taken = |found: &Found| {
                         let (kind, end) = found.node();
                         let before = bytes(source, text.at.max(line.start), place.at);
@@ -128,8 +132,7 @@ impl Inlines {
                     }
                 }
                 [b'&', ..] => {
-                    let rest = source.get(place.at as usize..line.text_end as usize);
-                    let entity = entity::find(rest.unwrap_or_default(), Rules::Text, steps);
+                    let entity = entity::find(content.text(place), Rules::Text, steps);
                     if let Some((length, _)) = entity {
                         add_text(lines, text, place, tree);
                         let end = place.at + offset(length);
@@ -145,18 +148,41 @@ impl Inlines {
                     place.at += 2;
                 }
                 [b'%', ..] => place.at += 1,
+                [b'*' | b'_' | b'~', ..] => {
+                    // Without room it is not even asked for.
+                    let found = Some(()).filter(|()| tree.has_room(Kind::Emphasis));
+                    let found = found.and_then(|()| self.marks.find(&content, place, steps));
+                    let Some((kind, found)) = found else {
+                        place.at += 1;
+                        continue;
+                    };
+                    add_text(lines, text, place, tree);
+                    if around_it.try_reserve(1).is_err() {
+                        tree.refuse(Refusal::OutOfMemory);
+                    }
+                    if tree.is_refused() || !tree.open(kind, place.at) {
+                        return;
+                    }
+                    around_it.push((content.end, found.after));
+                    content.end = found.to;
+                    place = found.from;
+                    text = place;
+                }
                 // An embed, which is text until #318.
                 [b'!', opening @ ..] => {
                     place.at += 1 + wikilink::length(opening, steps).map_or(0, offset);
                 }
                 rest => {
-                    let Some(next_line) = next_line else {
-                        place.at = line.text_end;
-                        break;
-                    };
-                    let after = Place {
-                        line: place.line + 1,
-                        at: next_line.start,
+                    let Some(after) = content.next_line(place) else {
+                        add_text(lines, text, content.end, tree);
+                        let Some((end, after)) = around_it.pop() else {
+                            return;
+                        };
+                        tree.close(after.at);
+                        content.end = end;
+                        place = after;
+                        text = after;
+                        continue;
                     };
                     if rest.is_empty() {
                         place.at -= spaces_at_end(source, text.at.max(line.start), place.at, steps);
@@ -170,7 +196,6 @@ impl Inlines {
                 }
             }
         }
-        add_text(lines, text, place, tree);
     }
 
     /// The code that starts somewhere in a run of backticks: its start and its end.
@@ -179,8 +204,7 @@ impl Inlines {
     /// tried as if it was the whole run. So the longest that has an end counts.
     fn code(
         &mut self,
-        source: &str,
-        lines: &[Piece],
+        content: &Content,
         place: Place,
         length: u32,
         tree: &mut Builder,
@@ -190,18 +214,21 @@ impl Inlines {
             return None;
         }
         if !self.runs.is_known {
-            if let Err(refusal) = self.runs.find(source, lines, steps) {
+            if let Err(refusal) = self.runs.find(content.source, content.lines, steps) {
                 tree.refuse(refusal);
                 return None;
             }
         }
-        let (length_of_end, at) = self.runs.next(place.at + length, length, steps)?;
+        let (length_of_end, at) =
+            self.runs
+                .next(place.at + length..content.end.at, length, steps)?;
         let start = Place {
             at: place.at + length - length_of_end,
             ..place
         };
         // Lines are passed once, as the code goes to there.
-        let line = lines
+        let line = content
+            .lines
             .iter()
             .skip(place.line)
             .position(|line| at < line.end)?;
@@ -342,7 +369,7 @@ fn add_wikilink(source: &str, start: u32, length: u32, tree: &mut Builder, steps
     if !tree.open(Kind::Wikilink, start) {
         return;
     }
-    let mut add = |kind, range: std::ops::Range<usize>| {
+    let mut add = |kind, range: Range<usize>| {
         tree.leaf(kind, start + offset(range.start), start + offset(range.end));
     };
     add(Kind::Target, parts.target);
@@ -479,6 +506,11 @@ fn is_escapable(byte: u8) -> bool {
     byte.is_ascii_punctuation()
 }
 
+/// Whether anything but text can start here.
+fn can_start(byte: &u8) -> bool {
+    b"\\`[!%<&*_~".contains(byte)
+}
+
 /// How many backticks there are at the start.
 fn run(text: &[u8]) -> u32 {
     text.iter().take_while(|byte| **byte == b'`').count() as u32
@@ -572,15 +604,19 @@ impl Runs {
     }
 
     /// The length and the start of a run that is not before `from`: the longest length up to
-    /// `most` that there is, and the first run of it. `from` must not be less than the last time.
+    /// `most` that there is, and the first run of it. The start of `range` must not be less than the last time.
+    /// What is after its end stays for a later question.
     ///
     /// It looks at `most` lengths at most, which is as many bytes as the parser goes on by.
-    fn next(&mut self, from: u32, most: u32, steps: &mut Steps) -> Option<(u32, u32)> {
+    fn next(&mut self, range: Range<u32>, most: u32, steps: &mut Steps) -> Option<(u32, u32)> {
         let count = self.lengths.partition_point(|it| it.length <= most);
         for length in self.lengths.iter_mut().take(count).rev() {
             steps.add(1);
             while let Some(run) = self.runs.get(length.cursor as usize) {
-                if run.start >= from {
+                if run.start >= range.end {
+                    break;
+                }
+                if run.start >= range.start {
                     return Some((length.length, run.start));
                 }
                 steps.add(1);
@@ -610,7 +646,6 @@ mod tests {
     use super::*;
     use crate::source::pieces;
     use crate::tree::{DEEPEST_INLINE, Document};
-    use std::ops::Range;
 
     const MOST: usize = 1 << 20;
 

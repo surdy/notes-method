@@ -271,6 +271,8 @@ fn steps_are_counted() {
         ("<a://b> <a@b> <c\n", 99),
         ("a &amp; &copyb &c; &#65; & b\n", 156),
         ("```&amp;\\&#65\n```\n<a://b&amp;c&d>\n", 239),
+        ("a *b **c** _d* ***e\n", 128),
+        ("a ~~b ~~~ __c d_e__ _ f\n", 131),
     ] {
         assert_eq!(parse_counting(source).unwrap().1, expected, "{source:?}");
     }

@@ -15,7 +15,8 @@ rules for this are in ADR 0027 of the Notesmith repository.
   (`thematic-break.js`), quotes and lists (`blockquote.js`, `list.js`, and `lib/util/` with
   `get-indentation.js` and `remove-indentation.js`), what interrupts them (`lib/parser.js`), raw HTML
   (`html-block.js` and `html-inline.js` in `lib/tokenize/`, `lib/util/html.js`, `lib/block-elements.js`),
-  addresses in `<…>` (`lib/tokenize/auto-link.js`), and breaks of two spaces (`break.js`)
+  addresses in `<…>` (`lib/tokenize/auto-link.js`), emphasis, strong and strikethrough (`emphasis.js`,
+  `strong.js` and `delete.js` there), and breaks of two spaces (`break.js`)
 
 The npm package has no licence file. This is the file `license` of the commit.
 

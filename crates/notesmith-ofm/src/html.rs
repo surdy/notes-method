@@ -199,6 +199,9 @@ impl Writer<'_> {
                 }
                 self.html.push("<code>");
             }
+            Kind::Emphasis => self.open_inline("<em>"),
+            Kind::Strong => self.open_inline("<strong>"),
+            Kind::Strikethrough => self.open_inline("<del>"),
             Kind::Escape => {
                 self.html.push_text(text.get(1..).unwrap_or_default());
                 self.trim = Trim::No;
@@ -246,6 +249,9 @@ impl Writer<'_> {
             Kind::Frontmatter => self.end_code(),
             Kind::Paragraph | Kind::Html => self.html.push("</p>"),
             Kind::Address => self.html.push("</a>"),
+            Kind::Emphasis => self.close_inline("</em>"),
+            Kind::Strong => self.close_inline("</strong>"),
+            Kind::Strikethrough => self.close_inline("</del>"),
             Kind::Quote => self.html.push("\n</blockquote>"),
             Kind::Heading(level) => {
                 self.html.push("</h");
@@ -272,6 +278,21 @@ impl Writer<'_> {
             }
             _ => {}
         }
+    }
+
+    /// Its first child counts as the node after a line break, by a guess.
+    fn open_inline(&mut self, tag: &str) {
+        self.html.push(tag);
+        if self.trim == Trim::Text {
+            self.trim = Trim::No;
+        }
+        self.is_after_line = false;
+    }
+
+    fn close_inline(&mut self, tag: &str) {
+        self.html.push(tag);
+        self.trim = Trim::No;
+        self.is_after_line = false;
     }
 
     fn end_code(&mut self) {
