@@ -1,8 +1,9 @@
 import { get } from 'svelte/store';
 
-import { ApiError, versionMismatch } from './core.ts';
+import { accessRefusal, ApiError, versionMismatch } from './core.ts';
 
 export type ErrorCategory =
+	| 'access-refused'
 	| 'service-not-running'
 	| 'connection-lost'
 	| 'endpoint-not-found'
@@ -68,6 +69,18 @@ export function classifyError(error: unknown, endpointHint?: string): Classified
 	}
 
 	if (error instanceof ApiError) {
+		const refusal = get(accessRefusal);
+		if (error.status === 403 && refusal) {
+			return {
+				category: 'access-refused',
+				title: 'Refused by the server',
+				message: refusal.message,
+				hint: SAFETY_HINT,
+				action: { label: 'Try again', type: 'retry' },
+				retryable: true,
+				retryCount
+			};
+		}
 		if (error.status === 404) {
 			// A 404 carrying `vault_not_found` (or the legacy "vault not
 			// found: <name>" message) means the requested vault no longer

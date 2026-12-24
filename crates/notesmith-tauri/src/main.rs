@@ -3518,10 +3518,20 @@ async fn probe_daemon(url: &str, token: Option<&str>) -> ConnectionTestResult {
             }
         }
         Ok(response) => {
-            ConnectionTestResult::unreachable(format!("Server returned {}", response.status()))
+            let status = response.status();
+            let body = response.bytes().await.unwrap_or_default();
+            ConnectionTestResult::unreachable(
+                refusal_message(&body).unwrap_or_else(|| format!("Server returned {status}")),
+            )
         }
         Err(error) => ConnectionTestResult::unreachable(friendly_probe_error(&error)),
     }
+}
+
+/// Why the daemon refused, for example because it does not know the host name in the URL.
+fn refusal_message(body: &[u8]) -> Option<String> {
+    let body: serde_json::Value = serde_json::from_slice(body).ok()?;
+    Some(body.get("message")?.as_str()?.to_string())
 }
 
 /// Best-effort vault count from `/api/app/vaults`; `None` on any failure.
@@ -3560,11 +3570,22 @@ mod tests {
         CrashAction, CrashTracker, DaemonSettings, QuitRequestAction, VaultCacheState,
         VaultRefreshGate, admin_route_url, cached_vaults_for_settings, classify_vault_response,
         daemon_error_detail, evaluate_quit_request, find_bundled_model_dir_in,
-        find_bundled_whisper_dir_in, find_sidecar_in, open_windows_guard_message,
+        find_bundled_whisper_dir_in, find_sidecar_in, open_windows_guard_message, refusal_message,
         should_use_local_vault_state,
     };
     use notesmith_tauri::servers::{ServerEntry, ServersFile};
     use notesmith_tauri::vault_cache::RefreshOutcome;
+
+    #[test]
+    fn refusal_message_is_the_text_of_the_daemon() {
+        let body = br#"{"error":"host_not_allowed","message":"add it to allowed_hosts"}"#;
+        assert_eq!(
+            refusal_message(body).as_deref(),
+            Some("add it to allowed_hosts")
+        );
+        assert_eq!(refusal_message(b"<html>"), None);
+        assert_eq!(refusal_message(b"{}"), None);
+    }
 
     #[test]
     fn open_windows_guard_message_names_server_and_counts_windows() {

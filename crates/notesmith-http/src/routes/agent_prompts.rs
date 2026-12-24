@@ -97,7 +97,7 @@ mod tests {
         vault
     }
 
-    fn router_for(vault_name: &str, root: &Path, storage: &Path) -> axum::Router {
+    fn router_for(vault_name: &str, root: &Path, storage: &Path) -> crate::GuardedRouter {
         let dirs = StorageDirs::under(storage);
         let mut state = build_app_state(&GlobalConfig::default(), &dirs).unwrap();
         state.vaults.insert(
@@ -107,7 +107,7 @@ mod tests {
         build_router(state)
     }
 
-    async fn get(router: &axum::Router, uri: &str) -> (StatusCode, serde_json::Value) {
+    async fn get(router: &crate::GuardedRouter, uri: &str) -> (StatusCode, serde_json::Value) {
         let response = router
             .clone()
             .oneshot(Request::builder().uri(uri).body(Body::empty()).unwrap())

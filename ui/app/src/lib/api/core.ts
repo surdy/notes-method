@@ -18,8 +18,31 @@ export interface VersionInfo {
 
 export const versionMismatch = writable<VersionInfo | null>(null);
 
-export function resolveApiBase(source: Pick<Location, 'search'> | URL | null = currentLocation()): string {
+/** The daemon refused this page or its host name; `message` names the setting to change. */
+export interface AccessRefusal {
+	code: 'host_not_allowed' | 'origin_not_allowed';
+	message: string;
+	/** Reads may still work, so only a write shows that the refusal is over. */
+	onlyWrites: boolean;
+}
+
+export const accessRefusal = writable<AccessRefusal | null>(null);
+
+type AppLocation = Pick<Location, 'search' | 'protocol' | 'hostname'>;
+
+/**
+ * The daemon named by `?apiBase=`. Only the frontend embedded in the desktop shell, and the
+ * dev server, use it. A page served by a daemon talks to that daemon: otherwise a link could
+ * make it show notes of any other server, with the rights of the app.
+ */
+export function resolveApiBase(
+	source: AppLocation | null = currentLocation(),
+	devServer: boolean = import.meta.env?.DEV ?? false
+): string {
 	if (!source) return '';
+	const embedded =
+		source.protocol === 'notesmith-app:' || source.hostname === 'notesmith-app.localhost';
+	if (!embedded && !devServer) return '';
 	const raw = new URLSearchParams(source.search).get('apiBase')?.trim();
 	if (!raw) return '';
 	try {
@@ -34,7 +57,7 @@ export function resolveApiBase(source: Pick<Location, 'search'> | URL | null = c
 	}
 }
 
-function currentLocation(): Pick<Location, 'search'> | null {
+function currentLocation(): AppLocation | null {
 	return typeof globalThis.location === 'undefined' ? null : globalThis.location;
 }
 
@@ -143,6 +166,20 @@ export function checkVersionHeaders(response: Response): void {
 	versionMismatch.set(info.compatible ? null : info);
 }
 
+async function checkAccess(response: Response, method: string): Promise<void> {
+	const isRead = method === 'GET' || method === 'HEAD';
+	if (response.ok) {
+		accessRefusal.update((refusal) => (refusal?.onlyWrites && isRead ? refusal : null));
+		return;
+	}
+	if (response.status !== 403) return;
+
+	const { code, message } = await readErrorBody(response);
+	if (message && (code === 'host_not_allowed' || code === 'origin_not_allowed')) {
+		accessRefusal.set({ code, message, onlyWrites: code === 'origin_not_allowed' && !isRead });
+	}
+}
+
 export async function apiFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
 	const headers = new Headers(input instanceof Request ? input.headers : undefined);
 	if (init?.headers) {
@@ -152,11 +189,15 @@ export async function apiFetch(input: RequestInfo | URL, init?: RequestInit): Pr
 	}
 	headers.set('X-Notesmith-Client-Version', CLIENT_VERSION);
 
+	const method = (
+		init?.method ?? (input instanceof Request ? input.method : 'GET')
+	).toUpperCase();
 	let lastError: unknown;
 	for (let attempt = 0; attempt <= MAX_SILENT_RETRIES; attempt += 1) {
 		try {
 			const response = await fetch(input, { ...init, headers });
 			checkVersionHeaders(response);
+			await checkAccess(response, method);
 			return response;
 		} catch (error) {
 			lastError = annotateRetryCount(error, attempt);

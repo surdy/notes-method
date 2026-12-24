@@ -25,15 +25,23 @@ readability/DOM scraping.
 4. Open the extension **Settings** (options page) and confirm the daemon base
    URL. Click **Save** — you'll be prompted to grant permission to reach that
    origin.
-5. Navigate to any page and click the toolbar button → **Clip this page**.
+5. Allow the extension in the daemon's `~/.config/notesmith/config.toml`, with the ID that
+   the extensions page shows. The daemon applies the change without a restart:
+
+   ```toml
+   [daemon]
+   allowed_origins = ["chrome-extension://<id>"]
+   ```
+
+   Without it the popup shows the origin to add when you clip.
+6. Navigate to any page and click the toolbar button → **Clip this page**.
 
 ## Permissions
 
 - `activeTab` / `tabs` — read the current tab's URL.
 - `storage` — persist the base URL and default vault.
 - `optional_host_permissions: *://*/*` — requested at runtime (scoped to the
-  configured daemon origin) so the popup can call the daemon cross-origin. The
-  daemon serves permissive CORS.
+  configured daemon origin) so the popup can call the daemon cross-origin.
 
 ## Files
 

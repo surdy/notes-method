@@ -73,6 +73,7 @@ fn build_state(vaults: &[(String, PathBuf)], config_path: PathBuf) -> AppState {
         transcripts: Default::default(),
         permissions: Default::default(),
         vault_watchers: Default::default(),
+        access: Default::default(),
     }
 }
 
