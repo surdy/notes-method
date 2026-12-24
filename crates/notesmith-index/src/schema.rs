@@ -91,7 +91,7 @@ fn create_schema_in(conn: &Connection) -> rusqlite::Result<()> {
             source TEXT NOT NULL DEFAULT 'frontmatter'
         );
 
-        CREATE INDEX IF NOT EXISTS idx_fields_note ON fields(vault_name, note_path);
+        CREATE INDEX IF NOT EXISTS idx_fields_note_key ON fields(vault_name, note_path, key);
         CREATE INDEX IF NOT EXISTS idx_fields_key ON fields(vault_name, key);
         CREATE INDEX IF NOT EXISTS idx_fields_key_value ON fields(vault_name, key, value);
 
@@ -105,7 +105,8 @@ fn create_schema_in(conn: &Connection) -> rusqlite::Result<()> {
             source TEXT NOT NULL DEFAULT 'frontmatter'
         );
 
-        CREATE INDEX IF NOT EXISTS idx_field_values_note ON field_values(vault_name, note_path);
+        CREATE INDEX IF NOT EXISTS idx_field_values_note_key
+            ON field_values(vault_name, note_path, key, value);
         CREATE INDEX IF NOT EXISTS idx_field_values_key_value ON field_values(vault_name, key, value);
 
         CREATE TABLE IF NOT EXISTS tags (

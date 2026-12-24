@@ -2,28 +2,17 @@
 //! compares them with the rules written out in Rust, and sees that the work they take
 //! grows with the vault and not with links times notes.
 
-use std::collections::{BTreeMap, BTreeSet};
-use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
+mod common;
 
-use notesmith_config::VaultConfig;
-use notesmith_core::{Note, VaultName, VaultPath};
-use notesmith_index::{SearchIndex, VaultCache};
-use notesmith_ops::{LocalOps, Ops};
-use notesmith_templates::TemplateEngine;
-use notesmith_vault::parse_note;
+use std::collections::{BTreeMap, BTreeSet};
+
+use common::{VAULT, Vault, note, vault, work};
+use notesmith_index::VaultCache;
+use notesmith_ops::Ops;
 use serde_json::json;
 
-const VAULT: &str = "links";
-
-struct Vault {
-    cache: Arc<VaultCache>,
-    ops: LocalOps,
-    _root: tempfile::TempDir,
-}
-
 /// A vault with notes of these paths, titles (or none) and targets of links.
-fn vault(notes: &[(String, Option<String>, Vec<String>)]) -> Vault {
+fn linked_vault(notes: &[(String, Option<String>, Vec<String>)]) -> Vault {
     let notes = notes
         .iter()
         .map(|(path, title, targets)| {
@@ -34,30 +23,10 @@ fn vault(notes: &[(String, Option<String>, Vec<String>)]) -> Vault {
             for target in targets {
                 text += &format!("[[{target}]]\n");
             }
-            parse_note(
-                &VaultName::new(VAULT),
-                &VaultPath::new(path.as_str()),
-                &text,
-            )
+            note(path, &text)
         })
-        .collect::<Vec<Note>>();
-    let cache = Arc::new(VaultCache::open_in_memory().unwrap());
-    cache.reindex(VAULT, &notes).unwrap();
-    let root = tempfile::tempdir().unwrap();
-    let ops = LocalOps::from_shared(
-        VAULT.to_string(),
-        root.path().to_path_buf(),
-        Arc::clone(&cache),
-        Arc::new(SearchIndex::open_in_memory().unwrap()),
-        Arc::new(TemplateEngine::new(root.path().to_path_buf(), None)),
-        VaultConfig::default(),
-        LocalOps::new_preview_signing_key(),
-    );
-    Vault {
-        cache,
-        ops,
-        _root: root,
-    }
+        .collect::<Vec<_>>();
+    vault(&notes)
 }
 
 /// The source and target of every link in `v_dangling_links`.
@@ -100,7 +69,7 @@ fn links_find_their_notes_by_the_same_rules_everywhere() {
     for _ in 0..60 {
         let mut notes = BTreeMap::new();
         for _ in 0..12 {
-            let mut name = |random: &mut dyn FnMut(usize) -> usize| {
+            let name = |random: &mut dyn FnMut(usize) -> usize| {
                 let folder = FOLDERS[random(FOLDERS.len())];
                 format!("{folder}{}", NAMES[random(NAMES.len())])
             };
@@ -148,7 +117,7 @@ fn links_find_their_notes_by_the_same_rules_everywhere() {
             *backlinks.entry(target).or_default() += 1;
         }
 
-        let vault = vault(&notes);
+        let vault = linked_vault(&notes);
         assert_eq!(dangling(&vault.cache), expected_dangling, "{notes:?}");
         let stats = vault.ops.vault_stats(Some(200)).unwrap();
         assert_eq!(stats["totals"]["links"], edges.len(), "{notes:?}");
@@ -175,7 +144,7 @@ fn links_find_their_notes_by_the_same_rules_everywhere() {
 
 #[test]
 fn the_name_in_a_link_is_not_a_pattern() {
-    let vault = vault(&[
+    let vault = linked_vault(&[
         (
             "notes/source.md".into(),
             None,
@@ -202,11 +171,11 @@ fn the_name_in_a_link_is_not_a_pattern() {
 
 #[test]
 fn a_note_that_is_changed_or_removed_is_found_by_its_new_state() {
-    let vault = vault(&[
+    let vault = linked_vault(&[
         ("source.md".into(), None, vec!["b/c".into()]),
         ("a/b/c.md".into(), None, vec![]),
     ]);
-    let note = |text: &str| parse_note(&VaultName::new(VAULT), &VaultPath::new("a/b/c.md"), text);
+    let note = |text: &str| note("a/b/c.md", text);
     assert!(dangling(&vault.cache).is_empty());
 
     vault.cache.update_note(VAULT, &note("changed")).unwrap();
@@ -217,25 +186,9 @@ fn a_note_that_is_changed_or_removed_is_found_by_its_new_state() {
 
     vault.cache.update_note(VAULT, &note("back")).unwrap();
     assert!(dangling(&vault.cache).is_empty());
-    vault.cache.reindex(VAULT, &[]).unwrap();
-    vault.cache.update_note(VAULT, &note("alone")).unwrap();
-    assert_eq!(vault.ops.vault_stats(None).unwrap()["totals"]["links"], 0);
-}
-
-/// The work of SQLite for `run`, in tens of its steps.
-fn work(cache: &VaultCache, run: impl FnOnce()) -> u64 {
-    let count = Arc::new(AtomicU64::new(0));
-    let counter = Arc::clone(&count);
-    cache.connection().progress_handler(
-        10,
-        Some(move || {
-            counter.fetch_add(1, Ordering::Relaxed);
-            false
-        }),
-    );
-    run();
-    cache.connection().progress_handler(0, None::<fn() -> bool>);
-    count.load(Ordering::Relaxed)
+    let source = common::note("source.md", "[[b/c]]");
+    vault.cache.reindex(VAULT, &[source]).unwrap();
+    assert_eq!(dangling(&vault.cache).len(), 1);
 }
 
 #[test]
@@ -255,7 +208,7 @@ fn the_work_grows_with_the_vault_and_not_with_links_times_notes() {
                 (format!("top/Note {index}.md"), None, targets)
             }
         };
-        vault(&(0..notes).map(note).collect::<Vec<_>>())
+        linked_vault(&(0..notes).map(note).collect::<Vec<_>>())
     };
     let (small, large) = (build(100), build(400));
 
