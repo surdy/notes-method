@@ -71,8 +71,7 @@ pub enum Kind {
     Alias,
     /// A backslash and a character, which stands for itself.
     Escape,
-    /// A character by its name or number, such as `&copy;` or `&#169;`, and `&copy` without `;`. In a
-    /// [`Kind::Info`] there can be escapes in it.
+    /// A character by its name or number, such as `&copy;` or `&#169;`, and `&copy` without `;`.
     Entity,
     /// A line ending with the backslash before it, or with all of the spaces, if there are two or more.
     HardBreak,

@@ -327,7 +327,7 @@ fn add_found(
                 address
             };
             let shown = end.at - 1 - offset(shown.len());
-            add_decoded(source, shown, end.at - 1, Rules::Text, tree, steps);
+            add_decoded(source, shown, end.at - 1, false, tree, steps);
         }
         Found::Html(_) => add_text(lines, start, end, tree),
     }
@@ -423,13 +423,12 @@ fn add_text(lines: &[Piece], from: Place, to: Place, tree: &mut Builder) {
     }
 }
 
-/// Adds text in which only entities count, and with [`Rules::Unescaped`] escapes, such as what is after the
-/// fence of code.
+/// Adds text in which only entities count, and escapes, if `with_escapes`, as after the fence of code.
 pub(crate) fn add_decoded(
     source: &str,
     start: u32,
     end: u32,
-    rules: Rules,
+    with_escapes: bool,
     tree: &mut Builder,
     steps: &mut Steps,
 ) {
@@ -440,9 +439,9 @@ pub(crate) fn add_decoded(
         let next = rest.first().filter(|_| matches!(first, b'&' | b'\\'));
         let found = next.and_then(|next| {
             let here = source.get(at as usize..end as usize)?;
-            let entity = entity::find(here, rules, steps);
+            let entity = entity::find(here, Rules::Text, steps);
             let entity = entity.map(|(length, _)| (Kind::Entity, offset(length)));
-            let is_escape = *first == b'\\' && rules == Rules::Unescaped && is_escapable(*next);
+            let is_escape = *first == b'\\' && with_escapes && is_escapable(*next);
             entity.or(is_escape.then_some((Kind::Escape, 2)))
         });
         if let Some((kind, length)) = found {

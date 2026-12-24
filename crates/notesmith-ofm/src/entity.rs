@@ -14,8 +14,6 @@ use std::borrow::Cow;
 pub(crate) enum Rules {
     /// Numbers and the names from old HTML count without `;` too.
     Text,
-    /// The same, but escapes are read before entities. So `\&copy\;` is one.
-    Unescaped,
     /// Each has its `;`, so that `?a=b&copy=c` stays.
     Address,
 }
@@ -40,11 +38,7 @@ impl Meaning {
 /// The length and the meaning of the entity at the start of a text.
 pub(crate) fn find(text: &str, rules: Rules, steps: &mut Steps) -> Option<(usize, Meaning)> {
     let bytes = text.as_bytes();
-    let after = |marker: u8, at: usize| match bytes.get(at..)? {
-        [first, ..] if *first == marker => Some(at + 1),
-        [b'\\', second, ..] if *second == marker && rules == Rules::Unescaped => Some(at + 2),
-        _ => None,
-    };
+    let after = |marker: u8, at: usize| bytes.get(at).filter(|it| **it == marker).map(|_| at + 1);
     let start = after(b'&', 0)?;
     let (start, radix) = match after(b'#', start) {
         Some(at) if matches!(bytes.get(at), Some(b'x' | b'X')) => (at + 1, Some(16)),
@@ -188,7 +182,7 @@ mod tests {
                 );
             }
         }
-        assert_eq!((NAMES.len(), OLD_NAMES.len()), (2222, 106));
+        assert_eq!((NAMES.len(), OLD_NAMES.len()), (2125, 106));
         let lengths = || OLD_NAMES.iter().map(|(name, _)| name.len());
         let lengths = (lengths().min().unwrap(), lengths().max().unwrap());
         assert_eq!(lengths, LENGTHS_OF_OLD_NAMES);
@@ -263,21 +257,6 @@ mod tests {
         check("&#65a", Text, Some(("&#65", "A")));
         check("&#x41g;", Text, Some(("&#x41", "A")));
         check("&#65a;", Address, None);
-    }
-
-    #[test]
-    fn escapes_can_be_read_first() {
-        // From remark-parse 8 alone.
-        let all = |text| check(text, Rules::Unescaped, Some((text, "&")));
-        all("&amp;");
-        all("\\&amp;");
-        all("&amp\\;");
-        all("\\&\\#38\\;");
-        all("&\\#x26;");
-        check("\\\\&amp;", Rules::Unescaped, None);
-        check("&amp\\\\;", Rules::Unescaped, Some(("&amp", "&")));
-        check("&\\amp;", Rules::Unescaped, None);
-        check("&#\\x26;", Rules::Unescaped, None);
     }
 
     #[test]

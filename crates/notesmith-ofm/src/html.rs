@@ -331,7 +331,7 @@ impl Writer<'_> {
             }
         };
         self.html.push("<a");
-        if is_mail || !is_program(&address) {
+        if is_mail || !is_program(address.chars()) {
             self.html.push(" href=\"");
             self.html.push(scheme);
             self.html.push_address(&address);
@@ -353,7 +353,9 @@ impl Writer<'_> {
     /// other links, by `raw-html/boundary-javascript-link` and `boundary-data-url-link`.
     fn wikilink(&mut self, link: &Wikilink) {
         self.html.push(r#"<a class="internal-link""#);
-        if !is_program(&link.link) {
+        // The address is written as it stands. A browser ignores white space and control characters before the
+        // scheme and in it.
+        if !is_program(link.link.chars().filter(|it| *it > ' ')) {
             self.html.push_attribute("href", &link.link);
         }
         self.html.push_attribute("data-href", &link.link);
@@ -484,18 +486,19 @@ fn needs_encoding(address: &str, at: usize) -> bool {
     }
 }
 
-/// Whether a browser may take the address for a program. It ignores the case, and white space and
-/// control characters before the scheme and in it.
-fn is_program(address: &str) -> bool {
+/// Whether a browser may take the address for a program, whatever the case. With [`Html::push_address`] white
+/// space and control characters are written as `%09` and the like, and then there is no scheme:
+/// `java%09script:` is the name of a file.
+fn is_program(address: impl Iterator<Item = char> + Clone) -> bool {
     ["javascript:", "vbscript:", "data:"].iter().any(|scheme| {
-        let visible = address.chars().filter(|character| *character > ' ');
-        let start = visible.map(|character| character.to_ascii_lowercase());
+        let start = address
+            .clone()
+            .map(|character| character.to_ascii_lowercase());
         start.take(scheme.len()).eq(scheme.chars())
     })
 }
 
-/// The language of code: up to the first space or tab after the fence. If that is an entity, it can also be
-/// at the start, and does not end it there. No text, because a copy of it can be as long as the note.
+/// The language of code: up to the first space or tab after the fence, which can be an entity too. No text, because a copy of it can be as long as the note.
 fn language<'a>(note: &'a Document<'a>, code: NodeId) -> impl Iterator<Item = char> + use<'a> {
     let info = note.first_child(code);
     let info = info.filter(|id| note.kind(*id) == Kind::Info);
@@ -504,18 +507,14 @@ fn language<'a>(note: &'a Document<'a>, code: NodeId) -> impl Iterator<Item = ch
         let text = note.source(id);
         let (text, entity) = match note.kind(id) {
             Kind::Escape => (text.get(1..), None),
-            Kind::Entity => (
-                None,
-                entity::find(text, Rules::Unescaped, &mut Steps::default()),
-            ),
+            Kind::Entity => (None, entity::find(text, Rules::Text, &mut Steps::default())),
             _ => (Some(text), None),
         };
         let meaning = entity.map(|(_, meaning)| meaning.characters());
         let text = text.unwrap_or_default().chars();
         text.chain(meaning.into_iter().flatten())
     });
-    let is_in = |(at, it): &(usize, char)| *at == 0 || !matches!(it, ' ' | '\t');
-    characters.enumerate().take_while(is_in).map(|(_, it)| it)
+    characters.take_while(|it| !matches!(it, ' ' | '\t'))
 }
 
 /// The page so far. If it cannot get longer, it stays as it is, and [`Html::finish`] says why.

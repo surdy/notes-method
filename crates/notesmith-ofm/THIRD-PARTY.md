@@ -118,7 +118,8 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 - npm packages: SHA-256 `3d00ecbd0e5ee404524f87eba877c280a4a1f75cc91fc6b10e6a5ed624799d21`,
   `c499354876217da41eb2b853b2fff68dbb6e6b39881043cc16dacc3847cac75a` and
   `a8634df7c57d19a2282b20d3672079e329d74f88598605fed573354ef18b61c4`
-- Taken: all of their data (`index.json` of each). The names of the first two are in `src/entities.rs`, which
+- Taken: all of their data (`index.json` of each), but for 97 names that HTML does not have, and the
+  characters of four others, which are from the HTML Standard. The names of the first two are in `src/entities.rs`, which
   `tools/ofm-entities/run.sh` in the Notesmith repository generates from the packages. The numbers of the
   third are in `src/entity.rs`, written by hand
 

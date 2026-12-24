@@ -5,6 +5,7 @@
 import { spawnSync } from 'node:child_process'
 import { existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { corrected } from './names.mjs'
 
 // Replaces the one place that has this text.
 function patch(file, from, to) {
@@ -22,6 +23,17 @@ patch(
   '      minIndent = Infinity\n\n      break\n',
   '',
 )
+// Obsidian reads no escape before an entity after a fence, so `\\&copy;` is none there.
+patch(
+  'node_modules/remark-parse/lib/tokenize/code-fenced.js',
+  'self.unescape(flag)',
+  "flag.replace(/\\\\([!-\\/:-@[-`{-~])/g, (_, it) => '&#' + it.charCodeAt() + ';')",
+)
+// Nor has it the mistakes of the package in the names. Not loaded with `import`, which would keep them.
+const list = 'node_modules/character-entities/index.json'
+const json = (file) => JSON.parse(readFileSync(file, 'utf8'))
+const entities = corrected(json(list), json('node_modules/character-entities-legacy/index.json'))
+writeFileSync(list, JSON.stringify(entities))
 const { default: remark } = await import('remark-parse')
 const { default: unified } = await import('unified')
 const { default: decode } = await import('parse-entities')
@@ -255,7 +267,7 @@ const url = (text) => {
   const { children } = unified().use(remark, { commonmark: true }).parse(text)
   const [link, ...more] = children[0]?.children ?? []
   if (children.length !== 1 || more.length || link?.type !== 'link' || !text.startsWith('<')) return
-  if (/^[\0- ]*(j[\0- ]*a[\0- ]*v[\0- ]*a|v[\0- ]*b)[\0- ]*s[\0- ]*c[\0- ]*r[\0- ]*i[\0- ]*p[\0- ]*t[\0- ]*:|^[\0- ]*d[\0- ]*a[\0- ]*t[\0- ]*a[\0- ]*:/i.test(link.url)) return 'none'
+  if (/^(javascript|vbscript|data):/i.test(link.url)) return 'none'
   return encodeURI(link.url).replace(/%25([0-9a-f]{2})/gi, '%$1').replaceAll('&', '&amp;')
 }
 const inside = names.filter((it) => !/[\s<>]/.test(it)).concat(['script:', 'java', 'data', 'vbscript', ':', '//', '/', '%', '%4'])
@@ -269,8 +281,7 @@ console.log(`  ${read.filter(({ expected }) => expected === 'none').length} of t
 // Each name, and each number up to beyond the last character.
 const escaped = (text) =>
   text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('\u00a0', '&nbsp;')
-const { default: list } = await import('character-entities', { with: { type: 'json' } })
-const every = Object.keys(list).flatMap((it) => [`&${it};`, `&${it}`, `&${it}a;`, `&${it.toLowerCase()};`])
+const every = Object.keys(entities).flatMap((it) => [`&${it};`, `&${it}`, `&${it}a;`, `&${it.toLowerCase()};`])
 for (let number = 0; number < 0x110010; number += number < 0x3000 ? 1 : 97) every.push(`&#${number};`, `&#x${number.toString(16)}`)
 report(
   'remark-parse 8, all entities',

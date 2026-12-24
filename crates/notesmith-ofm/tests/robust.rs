@@ -270,7 +270,7 @@ fn steps_are_counted() {
         ("a <!--b--> <!c d> <?e?> <![CDATA[f]]>\n", 187),
         ("<a://b> <a@b> <c\n", 99),
         ("a &amp; &copyb &c; &#65; & b\n", 156),
-        ("```&amp;\\&#65\n```\n<a://b&amp;c&d>\n", 242),
+        ("```&amp;\\&#65\n```\n<a://b&amp;c&d>\n", 239),
     ] {
         assert_eq!(parse_counting(source).unwrap().1, expected, "{source:?}");
     }

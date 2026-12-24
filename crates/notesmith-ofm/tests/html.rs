@@ -441,10 +441,16 @@ fn addresses_in_brackets() {
         "x://é\"%zz%2f'",
     );
     check("<x://a@b>", " href=\"x://a@b\"|", "x://a@b");
-    // Ours, as for wikilinks.
+    // Encoded, a control character is a part of the name of a file.
+    check(
+        "<\u{1}JavaScript://a>",
+        &encoded("%01JavaScript://a"),
+        "\u{1}JavaScript://a",
+    );
+    // autolinks/boundary-javascript-in-angle-brackets, and ours, as for wikilinks
     for address in [
         "javascript://%0aalert(1)",
-        "\u{1}JavaScript://a",
+        "JavaScript://a",
         "data://a",
         "vbscript://a",
     ] {
@@ -506,7 +512,7 @@ fn languages_can_have_entities() {
     // commonmark/entity-and-numeric-character-references/977eed4b55
     let classes = ["language-none", "language-föö language-none is-loaded"];
     check(" f&ouml;&ouml;", classes);
-    // Not captured. The rules are those of a language without entities.
+    // A guess. The rules are those of a language without entities.
     check(
         "&#82;ust&#32;b",
         ["language-rust", "language-rust is-loaded"],
@@ -516,15 +522,15 @@ fn languages_can_have_entities() {
         "language-a\u{fffd}b language-none is-loaded",
     ];
     check("a&nbsp;b".replace("&nbsp;", "&NewLine;").as_str(), classes);
-    // From remark-parse 8 alone: escapes are read first.
-    let classes = ["language-none", "language-öA&amp; language-none is-loaded"];
-    check("\\&ouml\\;&\\#65;\\&", classes);
-    // From remark-parse 8 alone: at the start, a space is a part of it.
-    let classes = [
+    // Captured, but not in the corpus yet: no escape is read before an entity, and a space ends the language
+    // at its start too.
+    let copy = [
         "language-none",
-        "language-\u{fffd}a language-none is-loaded",
+        "language-&amp;copy; language-none is-loaded",
     ];
-    check("&#32;a b", classes);
+    check("\\&copy;", copy);
+    check("&#99;pp", ["language-cpp", "language-cpp is-loaded"]);
+    self::check("```&#32;a\na\n```", "<pre><code>a\n</code>§</pre>");
     let classes = [
         "language-none",
         "language-&quot;&gt;&lt;b&gt; language-none is-loaded",
@@ -549,8 +555,7 @@ fn addresses_with_entities() {
         let href = link.strip_prefix("<a href=\"");
         href.map(|rest| rest.split('"').next().unwrap().to_string())
     };
-    // None of these is captured. What is decoded is from remark-parse 8, and how it is written from
-    // autolinks/unicode-path.
+    // Captured, but not in the corpus yet. How it is written is from autolinks/unicode-path.
     let some = |href: &str| Some(href.to_string());
     assert_eq!(address("<x://a?b&amp;c>"), some("x://a?b&amp;c"));
     assert_eq!(
@@ -567,6 +572,16 @@ fn addresses_with_entities() {
     );
     assert_eq!(address("<x://%&#52;1>"), some("x://%41"));
     assert_eq!(address("<a&#58;b@c>"), some("mailto:a:b@c"));
+    assert_eq!(
+        address("<https://example.com/?d&copy=e&auml;>"),
+        some("https://example.com/?d&amp;copy=e%C3%A4")
+    );
+    assert!(
+        link("<https://example.com/?d&copy=e&auml;>").ends_with(">https://example.com/?d©=eä</a>")
+    );
+    assert_eq!(address("<x://a?d&amp;e&f>"), some("x://a?d&amp;e&amp;f"));
+    assert_eq!(address("<é://x>"), some("%C3%A9://x"));
+    assert_eq!(address("a <!x@y>"), some("mailto:!x@y"));
     // If the text shows something else, the address is there for the pointer.
     let label = "aria-label=";
     assert!(!link("<x://a?b&amp;c>").contains(label));
@@ -580,10 +595,6 @@ fn addresses_with_entities() {
         "&#106;avascript://%0aalert(1)",
         "&#x6A;&#x41;vascript://a",
         "&#0000000106;avascript://a",
-        "java&Tab;script://a",
-        "java&#9;script://a",
-        "&NewLine;java&NewLine;script://a",
-        "&#1;&#32;javascript://a",
         "javascript&colon;//a?b://c",
         "javascript&#58;//a?b://c",
         "javascript&#x3a;alert('://')",
@@ -592,6 +603,28 @@ fn addresses_with_entities() {
     ] {
         assert_eq!(address(&format!("<{program}>")), None, "{program}");
         assert_eq!(address(&format!("> - a <{program}>")), None, "{program}");
+    }
+    // Obsidian keeps these. They run nothing, only because what a browser would ignore is encoded.
+    for (source, expected) in [
+        ("java&Tab;script://b", "java%09script://b"),
+        ("java&#9;script&#13;://a", "java%09script%0D://a"),
+        ("&NewLine;java&NewLine;script://a", "%0Ajava%0Ascript://a"),
+        ("&#1;&#32;javascript://a", "%01%20javascript://a"),
+        ("&nbsp;&#127;data://a", "%C2%A0%7Fdata://a"),
+    ] {
+        assert_eq!(address(&format!("<{source}>")), some(expected));
+    }
+    for number in 0..=0x20 {
+        for source in [
+            format!("<java&#{number};script://a>"),
+            format!("<&#{number};javascript://a&#{number};>"),
+        ] {
+            let href = address(&source).unwrap();
+            assert!(
+                href.bytes().all(|byte| (b'!'..=b'~').contains(&byte)),
+                "{href}"
+            );
+        }
     }
     // The meaning of an entity is not read again, here or by the browser. So these run nothing.
     for (source, expected) in [

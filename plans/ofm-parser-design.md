@@ -250,7 +250,7 @@ That was not done: it would help only notes that nobody writes, and indentation 
   `comments/boundary-with-markdown` and `math/malformed-empty-inline`. With text before it on its line, a
   mark opens nothing here, by `beside-text/math-block--aligned-before-comma`. So the line that was meant to
   close it opens one. `%%` ends a comment wherever it is, but `$$` ends maths only at the end of its line, by
-  `math/boundary-heading-right-after-the-end`: `$$ # b` lets it go on to the end of the note, the quote or
+  `math/boundary-heading-right-after-the-end`, where spaces can follow, but no tab: `$$ # b` lets it go on to the end of the note, the quote or
   the item. The mark that opens first counts, by `math/boundary-block-comment-across-the-end` and
   `comments/boundary-open-math-block-within`.
 - **For #321: a block can start in the middle of a line**, right after the `%%` that ends a comment. In
@@ -547,13 +547,14 @@ Obsidian's**: look for a case in the corpus before relying on one.
   start of a name: `&notit;` is `¬it;`. In an address each needs its `;`, so `?a&copy=b` stays, but the
   text on the page is `?a©=b`.
 - After a fence, and in what comes with links, escapes are read before entities. So `\&amp;` is an entity
-  there, and in a text it is not.
+  there, and in a text it is not. **Obsidian does not do this** after a fence, by a capture that is not in the
+  corpus yet, and neither does the port.
 - 97 of its names of entities are not in HTML: they lack the last letter, such as `&cop;` and `&no;`. For
-  `&par;`, `&ord;`, `&ecir;` and `&ocir;` it has the character of `&para;` and so on. The port has the same
-  table.
+  `&par;`, `&ord;`, `&ecir;` and `&ocir;` it has the character of `&para;` and so on. **Obsidian has the names of
+  HTML**, by another such capture, and so has the port: `tools/ofm-entities/names.mjs`.
 - An `&` that starts no entity repeats the entity before it in the same piece of text: `&copy; &!` is
-  `© ©!`, and `<x://a?b&amp;c&d>` leads to `x://a?b&c&`. **The port does not do this.** It takes characters
-  away from addresses, and no place in the file has what it shows.
+  `© ©!`, and `<x://a?b&amp;c&d>` leads to `x://a?b&c&`. **Obsidian does not do this**, by a third one, and
+  neither does the port.
 - The label of a definition may contain a blank line.
 - An indented line after a quote is code and ends the quote. After a paragraph it goes on.
 - A line with a tab and nothing else does not end a paragraph, and one with spaces does.
@@ -619,7 +620,7 @@ lines of a paragraph (`paragraph`), and again for those lines when `block` works
 | #325–#327 | the switch, with links that follow `data-href`, and `notesmith licenses` before the first release with the library | not estimated |
 
 In all **6,500 to 10,000 lines**, about 4,000 to 6,000 of them the parser, besides a generated table
-of 2,222 entities and the tests. For comparison: remark-parse 8 has 3,529 lines of code, without its
+of 2,125 entities and the tests. For comparison: remark-parse 8 has 3,529 lines of code, without its
 packages and any syntax of Obsidian's. The prototype has about 1,540, and the writer of the
 bake-off, which lacks callouts, footnotes and embeds, about 610. The estimates are judgement from
 these, not measurements. Lists and the look-ahead for links are the likeliest to grow.
@@ -638,17 +639,7 @@ then.
 | the second byte order mark counts in the first line of a list | two byte order marks, then `- a\n  - b` |
 | a line of spaces between items and in one | `- a\n \n b`, and `- a\n   \n- b` |
 | one column more for the numbers 1 to 9 with a dot | `1. a\n\n    b`, and `1) a\n\n    b` |
-| white space after the `$$` that ends maths does not matter, and other text keeps it open | `$$\nx\n$$ \n\n# H`, with spaces and a tab after the second `$$`; `$$\nx\n$$ y\n\n# H` |
-| a list whose number is too large for JavaScript starts with `Infinity` | 400 digits, a dot and `a` |
-| addresses in `<…>` with any scheme are links | `<é://x>`, `<!x@y>` |
-| no `&` repeats an entity before it, unlike in remark-parse 8 | `&copy; &!`, and `<https://a.bc/?d&amp;e&f>` |
-| names without their last letter, and wrong ones | `&no; &cop; &am; &l;`, and `&par; &ord;` |
-| numbers without `;`, and names with more after them | `&#65 &#x41 &notit; &copyb` |
-| in an address only entities with `;` count, and its text has others too | `<https://a.bc/?d&copy=e&auml;>` |
-| escapes are read before entities after a fence, and not in a text | three backticks and `\&ouml;`, a language that is `&#32;a`, and `\&ouml;` in a text |
-| no entities in a wikilink's heading and alias, as in its target | `[[a#b&amp;\|c&amp;]]` |
-| an entity is a text of its own, so white space from it goes only right after a line break | two spaces, a line ending and `&nbsp; a`, `&#32;&#32;a`, and ` &#32;a` |
-| an address that runs a program by its entities is left out | `<&#106;avascript://a>`, `<java&Tab;script://a>` |
+| an entity is a text of its own, so white space from it goes only right after a line break. Captured, but not in the corpus yet, and Obsidian keeps more of it: two spaces in the last two | two spaces, a line ending and `&nbsp; a`, `&#32;&#32;a`, and ` &#32;a` |
 | links count at any size | a note of one line, longer than 4 MiB, with one link |
 | `b"t"` | `[a](b"t")` |
 | text, then a link from the `a` | `xéa@b.cd` |

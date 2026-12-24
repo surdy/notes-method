@@ -2,7 +2,6 @@
 
 use crate::chars::{is_blank, is_white_space};
 use crate::container::{Item, interrupts_with_list, list, quote, starts_list, starts_quote};
-use crate::entity::Rules;
 use crate::inline::{Inlines, add_decoded};
 use crate::raw_html::{self, End};
 use crate::source::{Lines, Piece, Steps, offset};
@@ -424,7 +423,7 @@ fn fenced_code(
             let info_end = first.text_end - offset(blank);
             let info_start = info_end - offset(info.len());
             if tree.open(Kind::Info, info_start) {
-                add_decoded(source, info_start, info_end, Rules::Unescaped, tree, steps);
+                add_decoded(source, info_start, info_end, true, tree, steps);
                 tree.close(info_end);
             }
         }
@@ -643,7 +642,7 @@ fn hides(line: &str, steps: &mut Steps) -> Option<&'static str> {
 }
 
 /// What still ends the comment or the maths after this line. `%%` does so anywhere in it, but `$$` only at its
-/// end, by `math/boundary-heading-right-after-the-end`. White space after that is a guess.
+/// end, by `math/boundary-heading-right-after-the-end`. Spaces can follow, but no tab.
 ///
 /// What follows the `%%` on its line can be a block, by `comments/boundary-heading-right-after-the-end`. That is
 /// left to #321, which has to divide the line.
@@ -657,7 +656,7 @@ fn still_hidden(
     mark.filter(|mark| {
         steps.add(text.len());
         match *mark {
-            "$$" => !text.trim_end_matches([' ', '\t']).ends_with("$$"),
+            "$$" => !text.trim_end_matches(' ').ends_with("$$"),
             mark => !text.contains(mark),
         }
     })

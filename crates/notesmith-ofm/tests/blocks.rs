@@ -509,9 +509,12 @@ fn what_ends_comments_and_maths() {
         short("$$\nx\n$$ > b\n> c\n$$\n# d"),
         "$$/x/$$ > b/> c/$$ (1 d)"
     );
-    // Text before it is fine, by math/boundary-across-paragraphs. White space after it is a guess.
+    // Text before it is fine, by math/boundary-across-paragraphs. Spaces can follow, but no tab and no text:
+    // captured, but not in the corpus yet.
     assert_eq!(short("$$a\n\nb$$\n# c"), "$$a b$$ (1 c)");
-    assert_eq!(short("$$\nx\n$$ \t\n# c"), "$$/x/$$ \t (1 c)");
+    assert_eq!(short("$$\nx\n$$  \n\n# c"), "$$/x/$$   (1 c)");
+    assert_eq!(short("$$\nx\n$$\t\n\n# c"), "$$/x/$$\t # c");
+    assert_eq!(short("$$\nx\n$$ y\n\n# c"), "$$/x/$$ y # c");
     // comments/malformed-never-closed-in-quote, math/malformed-never-closed-in-item
     assert_eq!(short("> %%\n> a\n>\n> # b\n\n# d"), "«%%/a # b» (1 d)");
     assert_eq!(short("- $$\n  x\n\n  # b\n\n# e"), "--‹$$/x # b› (1 e)");
@@ -758,8 +761,15 @@ fn entities() {
         short("[[a#b&amp;|c&amp;]] ![[&amp;]]"),
         "{a#b&amp;|c&amp;} ![[&amp;]]"
     );
-    // From remark-parse 8 alone.
-    assert_eq!(short("a&notit;&copy=&#65b"), "a‘&not’it;‘&copy’=‘&#65’b");
+    // Captured, but not in the corpus yet.
+    assert_eq!(
+        short("&#65 &#x41 &notit; &copyb"),
+        "‘&#65’ ‘&#x41’ ‘&not’it; ‘&copy’b"
+    );
+    assert_eq!(
+        short("&cop; &par; &no; &am; &l; &copy; &!"),
+        "&cop; ‘&par;’ &no; &am; &l; ‘&copy;’ &!"
+    );
     assert_eq!(short("&am\np; &copy\\;"), "&am/p; ‘&copy’^;");
     assert_eq!(short("> &#\n> 65; &&lt;"), "«&#/65; &‘&lt;’»");
 }
@@ -778,12 +788,12 @@ fn entities_after_a_fence_and_in_addresses() {
     // Without that, each is one.
     assert_eq!(short("a <https://a.b/|c>"), "a @(https://a.b/|c)");
     assert_eq!(short("a <b c=\"%%\"> d"), "a ⟨<b c=\"%%\">⟩ d");
-    // From remark-parse 8 alone. After a fence, escapes are read first.
+    // Captured, but not in the corpus yet, as the first here: no escape is read before an entity.
+    assert_eq!(short("~~~ \\&amp; \\\\&lt \\a&"), "[^&amp; ^^‘&lt’ \\a&|]");
     assert_eq!(
-        short("~~~ \\&amp\\; \\\\&lt \\a&"),
-        "[‘\\&amp\\;’ ^^‘&lt’ \\a&|]"
+        short("~~~ &\\#38; \\&a; &amp\\;"),
+        "[&^#38; ^&a; ‘&amp’^;|]"
     );
-    assert_eq!(short("~~~ &\\#38; \\&a; &a\\;"), "[‘&\\#38;’ ^&a; &a^;|]");
     assert_eq!(
         short("<a://b?c&amp;d&copy=e>"),
         "@(a://b?c‘&amp;’d‘&copy’=e)"
@@ -1074,6 +1084,9 @@ fn an_open_link_ends_addresses() {
             "{before:?}"
         );
     }
+    // Captured, but not in the corpus yet: a comment can switch them on again, too.
+    let blocks = short(&format!("a <a href=\"x\"> %%</a>%% {address} [[a]]"));
+    assert!(blocks.ends_with("@(x://y) {a}"), "{blocks}");
     // comments/boundary-link-tag-within-then-link, boundary-block-link-tag-within-then-link: also from a comment,
     // which nobody sees. Shown there with `[b](…)`.
     for before in ["a %%<a href=\"x\">%%", "%%\n<a href=\"x\">\n%%\n\n"] {
