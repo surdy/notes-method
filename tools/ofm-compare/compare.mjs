@@ -80,8 +80,7 @@ function parse(texts) {
 // What a node stands for.
 const value = ({ kind, source, children }) =>
   kind === 'Escape' ? source.slice(1)
-  // After a fence there can be escapes in it.
-  : kind === 'Entity' ? decode(source.replaceAll('\\', ''))
+  : kind === 'Entity' ? decode(source)
   : kind === 'Text' ? source.replace(/\r\n?/g, '\n')
   : children.filter((child) => child.kind !== 'Info').map(value).join('')
 
@@ -106,17 +105,23 @@ function ours(blocks) {
       const [, lang, meta] = /^([ \t]?[^ \t]*)[ \t]*([^]*)$/.exec(info ? value(info) : '')
       return ['code', start, end, lang, withoutEnd(meta), value(block)]
     }
-    const inlines = children.map((child) =>
-      child.kind === 'CodeSpan' ? ['code', child.start, child.end, value(child)]
-      : child.kind === 'HardBreak' ? ['break', child.start]
-      : child.kind === 'InlineHtml' ? ['html', child.start, child.end, value(child)]
-      : child.kind === 'Address' ? ['address', child.start, child.end, value(child)]
-      : value(child),
-    )
     // `Heading(1)`
     const level = /\d/.exec(kind)?.[0] ?? 0
-    return ['text', +level, start, end, joined(inlines)]
+    return ['text', +level, start, end, ourInlines(children)]
   })
+}
+
+function ourInlines(children) {
+  const names = { Emphasis: 'emphasis', Strong: 'strong', Strikethrough: 'delete' }
+  const inlines = children.map((child) =>
+    child.kind === 'CodeSpan' ? ['code', child.start, child.end, value(child)]
+    : child.kind === 'HardBreak' ? ['break', child.start]
+    : child.kind === 'InlineHtml' ? ['html', child.start, child.end, value(child)]
+    : child.kind === 'Address' ? ['address', child.start, child.end, value(child)]
+    : names[child.kind] ? [names[child.kind], child.start, child.end, ourInlines(child.children)]
+    : value(child),
+  )
+  return joined(inlines)
 }
 
 function joined(inlines) {
@@ -160,19 +165,27 @@ function theirBlocks(parent, text) {
     if (block.type === 'thematicBreak') return ['break', ...place]
     if (block.type === 'html') return ['html', ...place, block.value]
     if (!['paragraph', 'heading'].includes(block.type)) return
-    const inlines = block.children.map((child) => {
-      const place = [child.position.start.offset, child.position.end.offset]
-      if (child.type === 'text') return child.value
-      if (child.type === 'inlineCode') return ['code', ...place, child.value]
-      if (child.type === 'html') return ['html', ...place, child.value]
-      // Those without `<…>` are not covered.
-      if (child.type === 'link' && text[place[0]] === '<') return ['address', ...place, child.children.map((it) => it.value).join('')]
-      // It ends behind what a container takes off the next line, where ours ends with its line ending.
-      if (child.type === 'break') return ['break', place[0]]
-    })
-    if (!inlines.includes(undefined)) return ['text', block.depth ?? 0, ...place, joined(inlines)]
+    const inlines = theirInlines(block, text)
+    if (inlines) return ['text', block.depth ?? 0, ...place, inlines]
   })
   if (!blocks.includes(undefined)) return blocks
+}
+
+function theirInlines(parent, text) {
+  const inlines = parent.children.map((child) => {
+    const place = [child.position.start.offset, child.position.end.offset]
+    if (child.type === 'text') return child.value
+    if (child.type === 'inlineCode') return ['code', ...place, child.value]
+    if (child.type === 'html') return ['html', ...place, child.value]
+    // Those without `<…>` are not covered.
+    if (child.type === 'link' && text[place[0]] === '<') return ['address', ...place, child.children.map((it) => it.value).join('')]
+    // It ends behind what a container takes off the next line, where ours ends with its line ending.
+    if (child.type === 'break') return ['break', place[0]]
+    if (!['emphasis', 'strong', 'delete'].includes(child.type)) return
+    const inside = theirInlines(child, text)
+    return inside && [child.type, ...place, inside]
+  })
+  if (!inlines.includes(undefined)) return joined(inlines)
 }
 
 // What needs more than the library has, and what is chosen to be different.
@@ -236,6 +249,11 @@ const names = [
   'frac12', 'Tab', 'NewLine', 'colon', 'ngE', 'a', 'Z', 'é', '\\', '\\', ' ', ' ', '  \n', '\n', '\n\n', '\r', '`', '```', '\n~~~', '<', '>',
   '<x://', '<a@b', '<mailto:', '<b c="', '">', '\n> ', '- ', '\n# ', '\n    ', '&amp;', '&lt', '&#106;', '&#0;', '&Aacute', '&hellip',
 ]
+const marks = [
+  '*', '*', '*', '**', '**', '***', '****', '_', '_', '__', '__', '___', '~~', '~~', '~', '~~~', '\\', '\\', '\\*', '\\_', '\\~',
+  'a', 'a', 'b', '1', 'é', '🎉', ' ', ' ', '  ', '\t', '\u00a0', '\u2028', '\n', '\n', '  \n', '\r\n', '\\\n', '\n> ', '\n\n',
+  '`', '`', '``', '<b c="', '">', '<b>', '</b>', '<!--', '-->', '<x://', '<a@b>', '>', '<?', '?>', '&amp', '&lt;', '[', ']', '!', '|',
+]
 const texts = (pieces, starts) =>
   Array.from({ length: +count }, (_, index) => {
     const start = starts[index % starts.length]
@@ -255,6 +273,15 @@ for (const kind of ['code', 'break']) {
   const has = ({ expected }) =>
     expected.some((block) => block[0] === 'text' && block[4].some((inline) => inline[0] === kind))
   console.log(`  ${compared.filter(has).length} of them with ${kind} in a text`)
+}
+const marked = report(
+  `remark-parse 8, emphasis, seed ${seed}`,
+  random(marks, ['', '*', '**', '_', 'a__', '~~', '***', 'a ~~~', '> *', '- _a ', '# ', mark]),
+)
+const nested = ([kind, ...rest]) => (['emphasis', 'strong', 'delete'].includes(kind) ? 1 + Math.max(0, ...rest.at(-1).map(nested)) : 0)
+for (const least of [1, 2, 4]) {
+  const has = ({ expected }) => expected.some((block) => block[0] === 'text' && block[4].some((it) => nested(it) >= least))
+  console.log(`  ${marked.filter(has).length} of them with emphasis ${least} deep or more`)
 }
 const named = report(
   `remark-parse 8, entities, seed ${seed}`,
@@ -359,12 +386,12 @@ function page(text, setting, html) {
   // Footnotes and block ids, comments, images, and tags in a text.
   const outside = text.replace(/^[ >]*(```+|~~~+)[^]*?^[ >]*\1/gm, '').replace(/^\ufeff?---\r?\n[^]*?^---/, '')
   // Addresses without brackets come later. Until HTML is made safe (#322), it is text here.
-  const rest = outside.replace(/<[^\s<>]*(:\/\/|@)[^\s<>]*>/g, '')
+  const rest = outside.replace(/<[^\s<>*]*(:\/\/|@)[^\s<>*]*>/g, '')
   if (html.includes('external-link') && /:\/\/|@|www\./.test(rest)) return
   if (/\^|%%|!\\?\[|\]:|\]\(|\]\[|<[!?/a-z]/i.test(rest)) return
   // Tasks are items with a class of their own.
   if (html.includes('task-list')) return
   html = undrawn(text, html)
-  if (/<(?!\/?(?:(?:p|h\d|hr|pre|code|br|blockquote|[uo]l|li|span|button|svg|rect|path)\b|a class="internal-link"|a href="[^"]*" class="external-link"|\/a>|div class="mermaid |div>))/.test(html)) return
+  if (/<(?!\/?(?:(?:p|h\d|hr|pre|code|br|blockquote|[uo]l|li|span|button|svg|rect|path|em|strong|del)\b|a class="internal-link"|a href="[^"]*" class="external-link"|\/a>|div class="mermaid |div>))/.test(html)) return
   return html.replace(/<span class="token[^>]*>|<\/span>/g, '')
 }
