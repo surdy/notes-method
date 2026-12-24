@@ -45,7 +45,7 @@ const STACK_BYTES_BASE: usize = 512 * 1024;
 const MAX_WORK: usize = 16_000_000 * WORK_PER_NODE;
 
 /// A longer note may take so many times the work of going through all its nodes once. This is still
-/// linear.
+/// linear, but up to about 13 s more for 10 MB.
 const MAX_ROUNDS: usize = 10;
 
 /// Going to a node takes some 60 ns in a large tree, in which more bytes than this can be copied.
@@ -301,6 +301,22 @@ mod tests {
         assert!(!may_resolve_footnotes(&around(100_000)));
         assert!(!may_resolve_footnotes(&around(1_000_000)));
         assert!(may_resolve_footnotes(&around(1_000_000).replace('\n', "b")));
+    }
+
+    /// Nothing closes these, so they must not make up for others that are closed.
+    #[test]
+    fn footnotes_behind_the_last_bracket_change_nothing() {
+        let closed = "[^`a`".repeat(1_000) + &"]".repeat(1_000);
+        let (work, once) = max_work(&closed);
+        assert!(work > 100 * once);
+        let open_behind = closed + &"[^`x`".repeat(1_000);
+        assert_eq!(max_work(&open_behind).0, work);
+    }
+
+    #[test]
+    fn footnotes_around_much_code_are_counted_once() {
+        let (work, once) = max_work(&format!("[^{}]", "`a` ".repeat(1_000)));
+        assert!(work > once / 2 && work <= once, "{work} of {once}");
     }
 
     /// The rest of the paragraph is only counted if the footnote may end behind it.
