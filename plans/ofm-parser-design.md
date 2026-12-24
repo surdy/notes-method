@@ -91,8 +91,9 @@ Found in the captures, by #316. `tools/ofm-compare` compares each byte with them
 - **Frontmatter** is hidden code with the YAML as it stands, except that U+00A0 becomes a space. Its first
   fence has nothing after it, and its last one may have spaces and tabs, but no U+00A0.
 - **Escaping** is a browser's: `&`, `<`, `>` and U+00A0, and `"` in attributes. NUL is dropped from
-  text. In a class, NUL and white space become U+FFFD, so that no note can add a class. For a form
-  feed this may differ from Obsidian.
+  text. In a class, NUL and white space become U+FFFD, so that no note can add a class. This
+  is **chosen**, and differs from Obsidian after a form feed or U+00A0: there the language ends, and the rest is a
+  class of its own (`code-blocks/malformed-language-with-form-feed`, `code-blocks/unicode-language-with-nbsp`).
 - **Size.** An empty block of code is 5 to 8 bytes and becomes more than 400, because of the button.
   The most is about 76 bytes of HTML for each byte of the note. A page of more than 128 MiB is
   refused, and the caller can allow less (`Options::most_html`). While it grows there can be two
@@ -757,21 +758,11 @@ then.
 | a title keeps its line endings, and the indentation of the second line | `[a](b "c`, then two spaces and `d")`; the same in a quote |
 | the item goes on with a text | `- [a]: b`, then `c` without indentation |
 | `del` is closed and opened again, as `em` | `[a ~~b [[c]] d~~ e](f)` |
-| paragraph goes on | `a`, a line with one tab, `b` |
-| code goes on to the second line's end | four spaces and `a`, a line of four spaces, `b`: where does the section end? |
-| where the item of a list ends before a blank line | an item, a line of spaces, then text that is indented less, the same, and more than its content; also in a list in a list |
-| a fence | three spaces, a tab, then ` ``` ` |
-| no code, a paragraph | a tab and `a`, then a space, a tab and `b` |
-| ends the paragraph, starts one | `a`, a line with U+00A0, `b` |
-| a class with U+FFFD, **chosen**: Obsidian ends the language there, and the rest is a class of its own, which a note must not add | ` ``` ` and `a`, a form feed, `b`; the same with U+00A0 in the place of the form feed |
-| no `href`, as for one that is not there | a link to a note that is called `data: a` |
+| no `href`, as for one that is not there (`wikilinks/boundary-square-brackets-data-as-target`) | a link to a note that is there, and is called `data: a` |
 | a whole path comes before a near file | `[[a]]` in `b/`, with `a.md` and `b/a.md` |
 | of two paths as long, the first in the alphabet | `[[a]]` with `x/a.md` and `y/a.md` |
 | of two paths, the shorter in UTF-16 | `[[a]]` with `éé/a.md` and `xyz/a.md`; with an emoji as folder and `xy/a.md` |
-| no link in cells, by one note | wikilinks with an alias in the first row of a table, in a later one, in a cell with code, and below a line that only looks like the one under the first row |
-| no link where `%%` ends a comment, by one note | `%%a [[b%%c]] d`, the same over two lines, and with the `%%` in the alias |
-| code keeps its space | `a`, two spaces, line ending, U+00A0, then `` ` b` `` |
-| an empty line of text | `a`, a backslash, line ending, U+00A0, line ending, `b` |
+| no link where `%%` ends a comment, as with one in the target (`in-comments/wikilink--closing-in-target`) | `%%a [[b%%c]] d` over two lines, and with the `%%` in the alias |
 | a class in lower case | ` ```Objective_C ` and ` ```a-B ` |
 
 What wins where Obsidian's own syntax meets the rest, `%%`, `$` and `==` against emphasis, code,
