@@ -254,7 +254,41 @@ pub fn all(bytes: usize) -> Vec<(&'static str, String)> {
     patterns.push(("definitions of many names", names));
     let line = "[</a>".repeat(90) + &"](a)".repeat(90) + "\n\n";
     patterns.push(("90 levels of links", repeat(&line, bytes)));
+    // What is found is dropped, because of a mark at its end that belongs to something around it, or because
+    // there is no level left. All that start later have the same end.
     let run = "*".repeat(400);
+    for (name, start, end) in [
+        ("dropped in a comment", "a %%", "%%"),
+        ("dropped in a table", "a|b\n-|-\n", "|"),
+        ("dropped at the last level", &*run, "a"),
+    ] {
+        for (part, end_of_part) in [
+            ("<a@b", ">"),
+            ("<x://", ">"),
+            ("<!A ", ">"),
+            ("<b ", ">"),
+            ("<b c=d", ">"),
+            ("<?", "?>"),
+            ("<!--", "-->"),
+            ("<![CDATA[", "]]>"),
+            ("[a](", " 'c')"),
+            ("[a](<", "> 'c')"),
+            ("[a](b 'c ", "')"),
+            ("![a](", " 'c')"),
+            ("![a](b 'c ", "')"),
+            ("[a](b(", ")".repeat(bytes / 6).as_str()),
+            ("[", "](b)"),
+            ("![", "](b)"),
+            ("[a][", "]"),
+            ("[[a", "]]"),
+            ("`", "``"),
+        ] {
+            let rest = if start == run { &*run } else { "" };
+            let text = after(start, part) + end + end_of_part + rest;
+            let name = format!("{name}: {part}").leak();
+            patterns.push((name, text));
+        }
+    }
     patterns.push(("100 levels of strong", repeat(&format!("a{run} "), bytes)));
     let line = format!("*a __b ~~c {run} d~~ e__ f*\n");
     patterns.push(("100 levels of strong in others", repeat(&line, bytes)));

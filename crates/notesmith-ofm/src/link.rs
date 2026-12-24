@@ -81,11 +81,15 @@ impl Links {
     }
 
     /// What starts with the `[` at `open`. The questions come in the order of the note, and once for each.
+    ///
+    /// `is_taken` says whether there can be something of this kind that ends there. It is asked before the parts
+    /// of a link are read. Else a link that is dropped would be read for all that start in its address.
     pub(crate) fn find(
         &mut self,
         content: &Content,
         open: Place,
         is_image: bool,
+        mut is_taken: impl FnMut(Kind, u32, &mut Steps) -> bool,
         steps: &mut Steps,
     ) -> Result<Option<Found>, Refusal> {
         if !self.is_known {
@@ -112,9 +116,13 @@ impl Links {
         let has_brackets = inner.is_some_and(|inner| inner.start < close.at);
         let text = (open.after(1), close);
         if bracket.end <= content.end.at {
+            let kind = if is_image { Kind::Image } else { Kind::Link };
+            if !is_taken(kind, bracket.end, steps) {
+                return Ok(None);
+            }
             if let Some((target, after)) = target(content, close.after(2), steps) {
                 return Ok(Some(Found {
-                    kind: if is_image { Kind::Image } else { Kind::Link },
+                    kind,
                     content: text,
                     target: Some(target),
                     label: None,
@@ -122,7 +130,8 @@ impl Links {
                 }));
             }
         }
-        Ok(reference(content, text, has_brackets, is_image, steps))
+        let found = reference(content, text, has_brackets, is_image, steps);
+        Ok(found.filter(|found| is_taken(found.kind, found.after.at, steps)))
     }
 
     fn read(&mut self, content: &Content, steps: &mut Steps) -> Result<(), Refusal> {

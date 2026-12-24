@@ -117,7 +117,14 @@ impl Inlines {
                     let can_be_link = !self.is_link_open && !before.ends_with(b"^");
                     let found = if is_image || can_be_link {
                         let open = place.after(is_image.into());
-                        match self.links.find(&content, open, is_image, steps) {
+                        // Until #321 reads footnotes, they are text, as that in `^[…]` is above.
+                        let is_taken = |kind, end, steps: &mut Steps| {
+                            let is_footnote = kind == Kind::Reference && opening.starts_with(b"[^");
+                            !is_footnote
+                                && !around.cuts(&content, place, end, steps)
+                                && tree.has_room(kind)
+                        };
+                        match self.links.find(&content, open, is_image, is_taken, steps) {
                             Ok(found) => found,
                             Err(refusal) => {
                                 tree.refuse(refusal);
@@ -127,15 +134,7 @@ impl Inlines {
                     } else {
                         None
                     };
-                    let is_taken = |found: &Found| {
-                        // Until #321 reads footnotes, they are text, as that in `^[…]` is above.
-                        let is_footnote =
-                            found.kind == Kind::Reference && opening.starts_with(b"[^");
-                        !is_footnote
-                            && !around.cuts(&content, place, found.after.at, steps)
-                            && tree.has_room(found.kind)
-                    };
-                    let Some(found) = found.filter(is_taken) else {
+                    let Some(found) = found else {
                         place.at += 1;
                         continue;
                     };
