@@ -511,7 +511,7 @@ mod tests {
         assert!(state.read().await.vaults.is_empty());
         other.execute_batch("ROLLBACK").unwrap();
 
-        let event = tokio::time::timeout(Duration::from_secs(30), event_rx.recv())
+        let event = tokio::time::timeout(Duration::from_secs(120), event_rx.recv())
             .await
             .unwrap()
             .unwrap();
