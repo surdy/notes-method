@@ -272,7 +272,7 @@ pub(crate) fn interrupts_quote(source: &str, lines: &[Piece], steps: &mut Steps)
     let text = line.text(source);
     interrupts_list(text, steps)
         || interrupts_with_list(text)
-        || interrupts_with_html(text)
+        || interrupts_with_html(text, steps)
         || code_indentation(text).is_some()
         || lines
             .get(1)
@@ -456,7 +456,7 @@ fn html(
     }
     let start = first.text_end - offset(text.len());
     let is_tag = |steps| raw_html::is_single_tag(source, first, start, steps);
-    let ending = match raw_html::opening(text) {
+    let ending = match raw_html::opening(text, steps) {
         None if is_tag(steps) => End::EmptyLine,
         ending => ending?,
     };
@@ -494,8 +494,8 @@ fn html(
 }
 
 /// Whether a block of HTML starts here that can interrupt something.
-fn interrupts_with_html(line: &str) -> bool {
-    raw_html::opening(line.trim_start_matches([' ', '\t'])).is_some()
+fn interrupts_with_html(line: &str, steps: &mut Steps) -> bool {
+    raw_html::opening(line.trim_start_matches([' ', '\t']), steps).is_some()
 }
 
 /// `indentation` is how much of a line is left out.
@@ -704,7 +704,7 @@ fn continues_paragraph(line: &Piece, source: &str, is_unread: bool, steps: &mut 
         Some(b'#') if !is_unread && opening_hashes(text).is_some() => false,
         Some(b'*' | b'-' | b'_') if !is_unread && is_thematic_break(text, steps) => false,
         Some(b'*' | b'-' | b'+' | b'1') if !is_unread && interrupts_with_list(text) => false,
-        Some(b'<') if !is_unread && interrupts_with_html(text) => false,
+        Some(b'<') if !is_unread && interrupts_with_html(text, steps) => false,
         // The end of the note goes along with its last line.
         _ if !line.is_ended() => true,
         _ => !text.chars().all(is_white_space),

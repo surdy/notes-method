@@ -113,6 +113,9 @@ and those for finding files each of the 1,730 notes that have no other kind of l
   alias, `aria-label` has this text. The page does not say whether the file is there.
 - **Addresses that are programs**, `javascript:`, `vbscript:` and `data:`, get no `href`. Obsidian
   does this for other links (`raw-html/boundary-javascript-link`), and `data-href` still has them.
+  **Open, for #325**: this is a list of what is forbidden, for addresses in `<…>` too. So `file://`,
+  `blob://`, `view-source://` and `ms-msdt://` stay links, and with a click on one a browser or the system
+  opens another program. Once pages are shown, a list of what is allowed would be safer. It is not decided.
 - **`href` is not where a link leads.** It is the target as it stands, as in Obsidian, so
   `[[//evil.example/x]]` and `[[file:///a]]` become real addresses. The viewer must follow
   `data-href` itself, and never let the browser follow `href` of an `internal-link` (#325).
@@ -585,7 +588,9 @@ Each is a branch and a review of its own, on top of the one before.
 | 7 | Addresses without markers | only where links are not switched off | |
 | 8 | Tables | the content of a cell needs all inlines | `Around::is_table` |
 
-`hides` in `block.rs`, for comments and maths, and `Around::is_comment` stay until #321.
+`hides` in `block.rs`, for comments and maths, and `Around::is_comment` stay until #321. `hides` is asked in
+three places that have to agree, and that go together: for the first line of a block (`block`), for the later
+lines of a paragraph (`paragraph`), and again for those lines when `block` works out what is hidden after it.
 
 ### After it
 

@@ -265,12 +265,12 @@ fn steps_are_counted() {
         ("> a\n  > b\nc\n1\n\n", 198),
         ("- a\n  b\n\n   \n- c\nd\n12. e\n", 449),
         ("-   a\n\n\u{a0}b\n", 178),
-        ("<b>\n\n<p>\nc\n\n<!--\n-->", 157),
+        ("<b>\n\n<p>\nc\n\n<!--\n-->", 199),
         ("a <b c='d'> </b> <e\n", 116),
         ("a <!--b--> <!c d> <?e?> <![CDATA[f]]>\n", 187),
-        ("<a://b> <a@b> <c\n", 94),
+        ("<a://b> <a@b> <c\n", 99),
         ("a &amp; &copyb &c; &#65; & b\n", 156),
-        ("```&amp;\\&#65\n```\n<a://b&amp;c&d>\n", 237),
+        ("```&amp;\\&#65\n```\n<a://b&amp;c&d>\n", 242),
     ] {
         assert_eq!(parse_counting(source).unwrap().1, expected, "{source:?}");
     }

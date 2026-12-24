@@ -183,6 +183,7 @@ pub fn deep(bytes: usize) -> Vec<(&'static str, String)> {
         ("lazy lines with a space", after(&quotes, " b\n")),
         ("lazy lines with a marker", after(&quotes, "*b\n")),
         ("lazy lines nearly across", after(&quotes, "***b\n")),
+        ("lazy lines of a tag", after(&quotes, "<zz\n")),
         (
             "lazy lines of digits",
             after(&both, &("1".repeat(99) + "\n")),

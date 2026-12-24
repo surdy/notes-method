@@ -743,6 +743,15 @@ fn entities_after_a_fence_and_in_addresses() {
     // commonmark/entity-and-numeric-character-references/977eed4b55
     let source = "``` f&ouml;&ouml;\nfoo\n```";
     assert_eq!(short(source), "[f‘&ouml;’‘&ouml;’|foo]");
+    // What takes an address or a tag for itself, whose syntax is not read yet: a link, a table, a comment.
+    // Guesses until then, so that nothing is cut in two.
+    assert_eq!(short("[a](<https://a.b>)"), "[a](<https://a.b>)");
+    let source = "a | <https://a.b/|c> | d\n-|-";
+    assert_eq!(short(source), source.replace('\n', "/"));
+    assert_eq!(short("%% <b c=\"%%\"> d"), "%% <b c=\"%%\"> d");
+    // Without that, each is one.
+    assert_eq!(short("a <https://a.b/|c>"), "a @(https://a.b/|c)");
+    assert_eq!(short("a <b c=\"%%\"> d"), "a ⟨<b c=\"%%\">⟩ d");
     // From remark-parse 8 alone. After a fence, escapes are read first.
     assert_eq!(
         short("~~~ \\&amp\\; \\\\&lt \\a&"),

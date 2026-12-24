@@ -117,7 +117,7 @@ impl Inlines {
                         let end = add_found(source, lines, place, &found, tree, steps);
                         // Nothing in a comment opens a link, because nobody sees it.
                         match bytes(source, place.at, end.at) {
-                            _ if around.is_comment || matches!(found, Found::Address(_)) => {}
+                            _ if around.is_comment => {}
                             [_, b'a' | b'A', b' ', ..] => self.is_link_open = true,
                             [_, b'/', b'a' | b'A', b'>'] => self.is_link_open = false,
                             _ => {}

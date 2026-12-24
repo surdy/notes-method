@@ -491,6 +491,9 @@ fn languages_can_have_entities() {
         "language-a\u{fffd}b language-none is-loaded",
     ];
     check("a&nbsp;b".replace("&nbsp;", "&NewLine;").as_str(), classes);
+    // From remark-parse 8 alone: escapes are read first.
+    let classes = ["language-none", "language-öA&amp; language-none is-loaded"];
+    check("\\&ouml\\;&\\#65;\\&", classes);
     // From remark-parse 8 alone: at the start, a space is a part of it.
     let classes = [
         "language-none",
@@ -544,6 +547,9 @@ fn addresses_with_entities() {
     assert!(!link("<x://a?b&amp;c>").contains(label));
     assert!(link("<x://a?b&copy=c>").contains(label));
     assert!(link("<x://a?b&copy=c>").ends_with(">x://a?b©=c</a>"));
+
+    // A guess: after a line break, white space at the start of what it shows stays.
+    assert!(link("a  \n<&nbsp;x://b>").ends_with(">&nbsp;x://b</a>"));
 
     for program in [
         "&#106;avascript://%0aalert(1)",
