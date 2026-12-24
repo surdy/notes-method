@@ -23,13 +23,15 @@ pub fn parse(source: &str) -> Result<Document, Refusal>;                     // 
 pub mod html     { pub fn write(note: &Document, options: &Options, resolver: &dyn Resolver) -> Result<String, Refusal>; }
 pub mod metadata { pub fn extract(note: &Document, resolver: &dyn Resolver) -> Result<Metadata, Refusal>; }
 pub trait Resolver { /* the file that a link leads to; with embeds, what a note contains */ }
+pub struct Files;    // a resolver with Obsidian's rules, from the paths of a vault
 pub const THIRD_PARTY: &str = include_str!("../THIRD-PARTY.md");
 ```
 
 - **Strict line breaks** are an option of the writer. The tree is the same for both.
 - **Metadata** has the shape of Obsidian's cache, but each position has the byte beside
   Obsidian's line, column and UTF-16 offset. All of them are counted in one pass over the note.
-- **Dependencies**: none for the parser, except one for YAML once #320 needs it.
+- **Dependencies**: `unicode-normalization` for links and paths, which Obsidian compares in Unicode's
+  form C. comrak needs it too, so nothing new is built. One for YAML once #320 needs it.
 
 ## The tree
 
@@ -72,7 +74,8 @@ Found in the captures, by #316. `tools/ofm-compare` compares each byte with them
   a class in lower case, whether or not Obsidian knows it. Any other is `language-none`, and keeps
   its name beside that. So no list of languages is needed.
 - **Colours of code** are not written. The judge does not count them (`code-highlighting`), and
-  programs that make them are large. Whether Notesmith wants colours is a question for the UI.
+  programs that make them are large. **Decided: the library has no highlighter.** Whether Notesmith
+  wants colours is up to the UI, for which the class with the language is enough.
 - **Diagrams**: code with the language `mermaid`, in this spelling only, is a `div` with its source,
   as the judge expects (`mermaid-source`).
 - **Frontmatter** is hidden code with the YAML as it stands, except that U+00A0 becomes a space.
@@ -85,6 +88,30 @@ Found in the captures, by #316. `tools/ofm-compare` compares each byte with them
 - **Metadata.** `sections` is left out if a note has no block. The section `yaml` is always there,
   but `frontmatter`, `frontmatterPosition` and `frontmatterLinks` only if the YAML is a mapping that
   is not empty. So they wait for #320. Until then there is the text of the YAML and its place.
+
+## Wikilinks
+
+From the captures too. The rules for the parts fit each of the 2,035 wikilinks and embeds in them,
+and those for finding files each of the 1,730 notes that have no other kind of link.
+
+- `[[` ends at the first `]]` on its line, and is text if there is nothing in between, or another
+  `[[`. Escapes, code and emphasis inside do not count.
+- The first `|` that is not the first character starts the alias. Target and alias lose white space
+  at their ends, and the target a backslash at its end, which a table needs before `|`.
+- **`link`** is the target with its headings or its block, in Unicode's form C and with a space for
+  each U+00A0. The page has it in `href` and `data-href`.
+- **The text** without an alias is the target as it stands, with ` > ` for each run of `#`. With an
+  alias, `aria-label` has this text. The page does not say whether the file is there.
+- **Addresses that are programs**, `javascript:`, `vbscript:` and `data:`, get no `href`. Obsidian
+  does this for other links (`raw-html/boundary-javascript-link`), and `data-href` still has them.
+- **Which file** is asked for by what is before the first `#`. Nothing there is the note itself. A
+  heading or a block that is missing makes no difference, and neither do aliases of notes. The rules
+  are at `Files`: relative and whole paths, else any path that ends with the link (`ld/Tower` finds
+  `old/Tower.md`), nearest first, then shortest. Upper and lower case are the same.
+- **Until the syntax around them is read**, brackets stay text where a link would be wrong: in an
+  embed, where `|` divides cells of a table, where `%%` ends a comment inside of them, and in the
+  address of a link. `Around` in `inline.rs` has the last three, and goes with #317 and #321. Links
+  in lists, quotes and headings are found already, since their text is read as a paragraph.
 
 ## Size and memory
 
@@ -111,8 +138,9 @@ parts of 4,096, of which only the first grows.
 Measured up to step 3: at most 18 bytes are kept and 24 allocated at once for each byte of the note,
 the first with code of one letter after code, the second with paragraphs of one letter. Ordinary
 paragraphs and a line of 20 MiB keep nearly nothing. A plain note of 4 million lines has three nodes,
-so it is the budget of lines that ends it. The tests allow 19 and 26, and 180 MiB for whatever note. The proof of concept has a table entry for each byte, about 160 bytes for each byte of the
-longest paragraph.
+so it is the budget of lines that ends it. The tests allow 19 and 26, and 180 MiB for whatever note.
+The proof of concept has a table entry for each byte, about 160 bytes for each byte of the longest
+paragraph.
 
 ## Blocks
 
@@ -415,6 +443,12 @@ then.
 | ends the paragraph, starts one | `a`, a line with U+00A0, `b` |
 | a class with U+FFFD, a guess | ` ``` ` and `a`, a form feed, `b`; the same with U+00A0 in the place of the form feed |
 | U+00A0 stays | ` ```js `, a line `a` U+00A0 `b`: the colours cost frontmatter its U+00A0 |
+| an alias after an empty target | `[[ \|a]]`, where only white space is before the `\|` |
+| one backslash goes | `[[a\\\\]]`, and `[[a\ ]]` with a space after it |
+| `aria-label` as the text stands | `[[a` U+00A0 `b\|c]]`; `[[a\|a]]`; `[[#\|a]]`, where it is empty |
+| no `href` | `[[javascript:alert(1)]]`, `[[data:a]]`, and a note that is called `data: a` |
+| a whole path comes before a near file | `[[a]]` in `b/`, with `a.md` and `b/a.md` |
+| of two paths as long, the first in the alphabet | `[[a]]` with `x/a.md` and `y/a.md` |
 | frontmatter, a guess | `---` with spaces, or with a tab, after the first fence and after the last; two byte order marks before it |
 
 What wins where Obsidian's own syntax meets the rest, `%%`, `$` and `==` against emphasis, code,
