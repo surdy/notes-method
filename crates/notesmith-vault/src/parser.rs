@@ -147,6 +147,7 @@ fn parse_inline_fields(body: &str) -> Vec<InlineField> {
     let excluded = find_code_block_ranges(body);
     let line_starts = line_starts(body);
     let mut fields = Vec::new();
+    let mut scanner = InlineFieldScanner::new(body);
     let mut index = 0;
 
     while index < body.len() {
@@ -163,7 +164,7 @@ fn parse_inline_fields(body: &str) -> Vec<InlineField> {
             && !body[index..].starts_with("[[")
             && !(index > 0 && body.as_bytes()[index - 1] == b'!')
         {
-            if let Some((end, key, value)) = parse_inline_field_at(body, index) {
+            if let Some((end, key, value)) = scanner.field_at(index) {
                 fields.push(InlineField {
                     key,
                     value,
@@ -236,12 +237,13 @@ fn parse_tasks(body: &str) -> Vec<Task> {
 fn parse_task_metadata(content: &str) -> TaskMetadata {
     let mut inline_fields = HashMap::new();
     let mut cleaned = String::new();
+    let mut scanner = InlineFieldScanner::new(content);
     let mut index = 0;
 
     while index < content.len() {
         let current = content[index..].chars().next().unwrap_or_default();
         if current == '[' && !content[index..].starts_with("[[") {
-            if let Some((end, key, value)) = parse_inline_field_at(content, index) {
+            if let Some((end, key, value)) = scanner.field_at(index) {
                 inline_fields.insert(key, value);
                 if !cleaned.ends_with(' ') && !cleaned.is_empty() {
                     cleaned.push(' ');
@@ -349,40 +351,107 @@ fn parse_markdown_links(body: &str) -> Vec<Link> {
         .collect()
 }
 
-fn parse_inline_field_at(body: &str, start: usize) -> Option<(usize, String, String)> {
-    let mut index = start + 1;
-    let mut wikilink_depth = 0usize;
+/// Reads `[key:: value]`, whose value may contain wikilinks.
+///
+/// From each `[` it is a search for the `]` on the same line that is not in a wikilink.
+/// Searching from every one of them takes quadratic time for a line such as `^[^[^[`, so this
+/// answers all of a line's searches in one pass from its end, when the first is asked for.
+struct InlineFieldScanner<'a> {
+    text: &'a str,
+    /// The line that the tables are for.
+    line: Range<usize>,
+    /// For each position in the line, relative to its start, what a search beginning there
+    /// finds. `NONE` if nothing. Empty if there cannot be a field in the line.
+    tables: Vec<FieldSearch>,
+}
 
-    while index < body.len() {
-        if body[index..].starts_with("[[") {
-            wikilink_depth += 1;
-            index += 2;
-            continue;
-        }
-        if wikilink_depth > 0 && body[index..].starts_with("]]") {
-            wikilink_depth -= 1;
-            index += 2;
-            continue;
-        }
+#[derive(Clone, Copy)]
+struct FieldSearch {
+    /// The `]` that ends the field, outside of wikilinks.
+    close: usize,
+    /// Just behind the `]]` that ends the wikilink around this position.
+    after_wikilink: usize,
+    /// The next `::`.
+    separator: usize,
+}
 
-        let ch = body[index..].chars().next()?;
-        if ch == '\n' {
-            return None;
-        }
-        if ch == ']' && wikilink_depth == 0 {
-            let inner = &body[start + 1..index];
-            let (key, value) = inner.split_once("::")?;
-            let key = key.trim();
-            if key.is_empty() {
-                return None;
-            }
-            return Some((index + 1, key.to_string(), value.trim().to_string()));
-        }
+const NONE: usize = usize::MAX;
 
-        index += ch.len_utf8();
+impl<'a> InlineFieldScanner<'a> {
+    fn new(text: &'a str) -> Self {
+        Self {
+            text,
+            line: 0..0,
+            tables: Vec::new(),
+        }
     }
 
-    None
+    /// The end, key and value of the field that begins with the `[` at `start`.
+    fn field_at(&mut self, start: usize) -> Option<(usize, String, String)> {
+        if !self.line.contains(&start) {
+            self.scan_line_from(start);
+        }
+        let search = self.tables.get(start + 1 - self.line.start)?;
+        if search.close == NONE || search.separator == NONE {
+            return None;
+        }
+        let close = self.line.start + search.close;
+        let separator = self.line.start + search.separator;
+        if separator + 2 > close {
+            return None;
+        }
+        let key = self.text[start + 1..separator].trim();
+        if key.is_empty() {
+            return None;
+        }
+        let value = self.text[separator + 2..close].trim();
+        Some((close + 1, key.to_string(), value.to_string()))
+    }
+
+    /// Fills the tables for the rest of the line. Fields are asked for in order, so nothing
+    /// before `start` is needed again.
+    fn scan_line_from(&mut self, start: usize) {
+        let rest = &self.text[start..];
+        let line = &rest[..rest.find('\n').unwrap_or(rest.len())];
+        self.line = start..start + line.len();
+        self.tables.clear();
+        if !line.contains("::") || !line.contains(']') {
+            return;
+        }
+
+        let nothing = FieldSearch {
+            close: NONE,
+            after_wikilink: NONE,
+            separator: NONE,
+        };
+        // One more for the end of the line, where a search finds nothing.
+        self.tables.resize(line.len() + 1, nothing);
+        let bytes = line.as_bytes();
+        for index in (0..bytes.len()).rev() {
+            let next = self.tables[index + 1];
+            let pair = bytes.get(index + 1) == Some(&bytes[index]);
+            self.tables[index] = match bytes[index] {
+                b'[' if pair => {
+                    let inside = self.tables[index + 2].after_wikilink;
+                    let behind = self.tables.get(inside).copied().unwrap_or(nothing);
+                    FieldSearch {
+                        separator: next.separator,
+                        ..behind
+                    }
+                }
+                b']' => FieldSearch {
+                    close: index,
+                    after_wikilink: if pair { index + 2 } else { next.after_wikilink },
+                    ..next
+                },
+                b':' if pair => FieldSearch {
+                    separator: index,
+                    ..next
+                },
+                _ => next,
+            };
+        }
+    }
 }
 
 fn classify_wikilink(target: &str) -> (LinkType, String) {
@@ -673,5 +742,68 @@ mod tests {
         assert!(targets.contains(&"real link"));
         assert!(targets.contains(&"another real"));
         assert!(!targets.contains(&"fake link"));
+    }
+
+    /// The search from every `[` that `InlineFieldScanner` does in one pass.
+    fn field_by_search(text: &str, start: usize) -> Option<(usize, String, String)> {
+        let mut index = start + 1;
+        let mut wikilinks = 0;
+        loop {
+            let rest = &text[index..];
+            let next = rest.chars().next()?;
+            if rest.starts_with("[[") {
+                wikilinks += 1;
+                index += 2;
+            } else if wikilinks > 0 && rest.starts_with("]]") {
+                wikilinks -= 1;
+                index += 2;
+            } else if next == '\n' {
+                return None;
+            } else if next == ']' && wikilinks == 0 {
+                let (key, value) = text[start + 1..index].split_once("::")?;
+                let key = key.trim();
+                return (!key.is_empty())
+                    .then(|| (index + 1, key.to_string(), value.trim().to_string()));
+            } else {
+                index += next.len_utf8();
+            }
+        }
+    }
+
+    #[test]
+    fn inline_fields_are_those_that_a_search_from_every_bracket_finds() {
+        const PARTS: [&str; 12] = [
+            "[", "[", "]", "]", "[[", "]]", "::", ":", "a", " ", "\u{e9}", "\n",
+        ];
+        let mut random = 1u32;
+        for _ in 0..20_000 {
+            let mut text = String::new();
+            for _ in 0..24 {
+                random = random.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                text.push_str(PARTS[(random >> 16) as usize % PARTS.len()]);
+            }
+            let mut scanner = InlineFieldScanner::new(&text);
+            for (start, _) in text.match_indices('[') {
+                assert_eq!(
+                    scanner.field_at(start),
+                    field_by_search(&text, start),
+                    "at {start} in {text:?}"
+                );
+            }
+        }
+    }
+
+    /// Each `[` was searched from to the end of the line, for minutes in all.
+    #[test]
+    fn many_open_brackets_take_linear_time() {
+        let started = std::time::Instant::now();
+        for part in ["^[", "a [b ", "[k:: ", "[[a [k:: "] {
+            for close in ["", "]"] {
+                let line = part.repeat(40_000) + &close.repeat(40_000);
+                parse_note(&VaultName::new("v"), &VaultPath::new("a.md"), &line);
+                parse_tasks(&format!("- [ ] {line}"));
+            }
+        }
+        assert!(started.elapsed().as_secs() < 30);
     }
 }

@@ -52,7 +52,12 @@ fn check_text(note: &Document, id: NodeId) {
             });
             assert_eq!(next, None);
         }
-        Kind::HardBreak => assert!(text.strip_prefix('\\').is_some_and(is_line_ending)),
+        Kind::HardBreak => {
+            let after = text.strip_prefix('\\');
+            let spaces = text.trim_start_matches(' ');
+            let after = after.or((text.len() - spaces.len() >= 2).then_some(spaces));
+            assert!(after.is_some_and(is_line_ending));
+        }
         Kind::Escape => assert!(text.len() == 2 && text.starts_with('\\')),
         // Nothing is left out, but in a container what belongs to it at the starts of lines.
         Kind::Paragraph | Kind::Info | Kind::Html | Kind::InlineHtml => {
@@ -230,20 +235,20 @@ fn blank_lines_in_lists_take_the_most() {
 #[test]
 fn steps_are_counted() {
     for (source, expected) in [
-        ("a b\n", 35),
-        ("# a\n===\n***\n a\n--\n", 158),
-        ("%%\na\n%%\na\n$$\nb\n$$\n", 105),
-        ("```a\nb\n```\n\tc\n\n", 108),
-        ("a ` `b` ``\\*\n", 105),
-        ("a  \nb\n", 44),
-        ("[[a#b|c]] ![[a]]\n", 98),
-        ("> a\n  > b\nc\n1\n\n", 201),
-        ("- a\n  b\n\n   \n- c\nd\n12. e\n", 452),
-        ("-   a\n\n\u{a0}b\n", 183),
-        ("<b>\n\n<p>\nc\n\n<!--\n-->", 160),
-        ("a <b c='d'> </b> <e\n", 135),
-        ("a <!--b--> <!c d> <?e?> <![CDATA[f]]>\n", 224),
-        ("<a://b> <a@b> <c\n", 102),
+        ("a b\n", 32),
+        ("# a\n===\n***\n a\n--\n", 155),
+        ("%%\na\n%%\na\n$$\nb\n$$\n", 103),
+        ("```a\nb\n```\n\tc\n\n", 104),
+        ("a ` `b` ``\\*\n", 93),
+        ("a   \nb\n", 47),
+        ("[[a#b|c]] ![[a]]\n", 82),
+        ("> a\n  > b\nc\n1\n\n", 198),
+        ("- a\n  b\n\n   \n- c\nd\n12. e\n", 449),
+        ("-   a\n\n\u{a0}b\n", 178),
+        ("<b>\n\n<p>\nc\n\n<!--\n-->", 157),
+        ("a <b c='d'> </b> <e\n", 116),
+        ("a <!--b--> <!c d> <?e?> <![CDATA[f]]>\n", 187),
+        ("<a://b> <a@b> <c\n", 86),
     ] {
         assert_eq!(parse_counting(source).unwrap().1, expected, "{source:?}");
     }

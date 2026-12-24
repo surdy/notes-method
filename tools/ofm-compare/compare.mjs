@@ -131,9 +131,8 @@ function theirBlocks(parent, text) {
       if (child.type === 'html') return ['html', ...place, child.value]
       // Those without `<…>` are not covered.
       if (child.type === 'link' && text[place[0]] === '<') return ['address', ...place, child.children[0].value]
-      // One of two spaces is not covered. It ends behind what a container takes off the next line, where
-      // ours ends with its line ending.
-      if (child.type === 'break' && text[place[0]] === '\\') return ['break', place[0]]
+      // It ends behind what a container takes off the next line, where ours ends with its line ending.
+      if (child.type === 'break') return ['break', place[0]]
     })
     if (!inlines.includes(undefined)) return ['text', block.depth ?? 0, ...place, joined(inlines)]
   })
@@ -144,6 +143,8 @@ function theirBlocks(parent, text) {
 const waiting = new Map([
   ['commonmark/entity-and-numeric-character-references/977eed4b55', 'entities: its language is `f&ouml;&ouml;`'],
   ['handwritten/large-inputs/boundary-nested-quotes-1000', 'nothing: 400 is the limit'],
+  ['handwritten/code-blocks/malformed-language-with-form-feed', 'nothing: no note may add a class'],
+  ['handwritten/code-blocks/unicode-language-with-nbsp', 'nothing: no note may add a class'],
 ])
 
 const strings = (value) => JSON.stringify(value)
@@ -284,7 +285,7 @@ function undrawn(text, html) {
 
 // The captured page without the colours of code. Nothing, if it has more than we cover.
 function page(text, setting, html) {
-  // Entities, footnotes and block ids, comments, images, tags in a text, and breaks of two spaces.
+  // Entities, footnotes and block ids, comments, images, and tags in a text.
   const outside = text.replace(/^[ >]*(```+|~~~+)[^]*?^[ >]*\1/gm, '').replace(/^\ufeff?---\r?\n[^]*?^---/, '')
   // Addresses without brackets come later. Until HTML is made safe (#322), it is text here.
   const rest = outside.replace(/<[^\s<>]*(:\/\/|@)[^\s<>]*>/g, '')
@@ -292,7 +293,6 @@ function page(text, setting, html) {
   if (/&\w|&#|\^|%%|!\\?\[|\]:|\]\(|\]\[|<[!?/a-z]/i.test(rest)) return
   // Tasks are items with a class of their own.
   if (html.includes('task-list')) return
-  if (setting === 'strict-on' && /  \r?\n/.test(outside)) return
   html = undrawn(text, html)
   if (/<(?!\/?(?:(?:p|h\d|hr|pre|code|br|blockquote|[uo]l|li|span|button|svg|rect|path)\b|a class="internal-link"|a href="[^"]*" class="external-link"|\/a>|div class="mermaid |div>))/.test(html)) return
   return html.replace(/<span class="token[^>]*>|<\/span>/g, '')

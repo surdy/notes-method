@@ -75,13 +75,15 @@ Found in the captures, by #316. `tools/ofm-compare` compares each byte with them
 - **Code** has a button for copying in its `pre`. A language of ASCII letters, digits, `_` and `-` is
   a class in lower case, whether or not Obsidian knows it. Any other is `language-none`, and keeps
   its name beside that. So no list of languages is needed.
+- **U+00A0 in code** with a language becomes a space, because Obsidian colours it. Without one it stays.
 - **Colours of code** are not written. The judge does not count them (`code-highlighting`), and
   programs that make them are large. **Decided: the library has no highlighter.** Whether Notesmith
   wants colours is up to the UI, for which the class with the language is enough.
 - **Diagrams**: code with the language `mermaid`, in this spelling only, is a `div` with its source,
   as the judge expects (`mermaid-source`). Whoever draws it has to set Mermaid's `securityLevel` to
   `strict`, since the source is the note's.
-- **Frontmatter** is hidden code with the YAML as it stands, except that U+00A0 becomes a space.
+- **Frontmatter** is hidden code with the YAML as it stands, except that U+00A0 becomes a space. Its first
+  fence has nothing after it, and its last one may have spaces and tabs, but no U+00A0.
 - **Escaping** is a browser's: `&`, `<`, `>` and U+00A0, and `"` in attributes. NUL is dropped from
   text. In a class, NUL and white space become U+FFFD, so that no note can add a class. For a form
   feed this may differ from Obsidian.
@@ -557,7 +559,7 @@ Each is a branch and a review of its own, on top of the one before.
 | 2 | Quotes and lists | most of what fails has one, and all that comes later has to work inside of them | `starts_container` |
 | 3 | Finding raw HTML, and addresses in `<…>` | the last that can interrupt a paragraph or a quote. `<a ` also switches links off. What a `<` starts is either of the two, so they come together | |
 | 4 | Entities | small, and links need them for their address | |
-| 5 | Emphasis, strong, strikethrough, line breaks of two spaces | the first inlines with others inside, so the limits come here, first without links | that code always wins |
+| 5 | Emphasis, strong, strikethrough | the first inlines with others inside, so the limits come here, first without links | that code always wins |
 | 6 | Links, images, references, definitions | need the limits, entities, and HTML | `Around::has_bracket` |
 | 7 | Addresses without markers | only where links are not switched off | |
 | 8 | Tables | the content of a cell needs all inlines | `Around::is_table` |
@@ -618,7 +620,7 @@ then.
 | no code, a paragraph | a tab and `a`, then a space, a tab and `b` |
 | ends the paragraph, starts one | `a`, a line with U+00A0, `b` |
 | a class with U+FFFD, **chosen**: Obsidian ends the language there, and the rest is a class of its own, which a note must not add | ` ``` ` and `a`, a form feed, `b`; the same with U+00A0 in the place of the form feed |
-| U+00A0 stays | ` ```js `, a line `a` U+00A0 `b`: the colours cost frontmatter its U+00A0 |
+| U+00A0 becomes a space with any language | ` ```nope `, a line `a` U+00A0 `b`; the same with ` ```c++ `, where it stays, and with ` ```mermaid ` |
 | an alias after an empty target | `[[ \|a]]`, where only white space is before the `\|` |
 | one backslash goes | `[[a\\\\]]`, and `[[a\ ]]` with a space after it |
 | `aria-label` as the text stands | `[[a` U+00A0 `b\|c]]`; `[[a\|a]]`; `[[#\|a]]`, where it is empty |
@@ -632,11 +634,9 @@ then.
 | no link where `%%` ends a comment, by one note | `%%a [[b%%c]] d`, the same over two lines, and with the `%%` in the alias |
 | no link in an address, by one note | `[a]([[b]])`, `[a]([[b]] c)`, `![a]([[b]])` |
 | a link, if no `[` is before it | `a]([[b]])`, and `[` on the line before; no note has this |
-| U+00A0 stays in YAML | U+00A0 in frontmatter elsewhere than before a value: in a key, at the end of a line, in quotes, in a comment |
 | code keeps its space | `a`, two spaces, line ending, U+00A0, then `` ` b` `` |
 | an empty line of text | `a`, a backslash, line ending, U+00A0, line ending, `b` |
 | a class in lower case | ` ```Objective_C ` and ` ```a-B ` |
-| frontmatter, a guess | `---` with spaces, or with a tab, after the first fence and after the last; two byte order marks before it |
 
 What wins where Obsidian's own syntax meets the rest, `%%`, `$` and `==` against emphasis, code,
 links and tables, is for #314.
