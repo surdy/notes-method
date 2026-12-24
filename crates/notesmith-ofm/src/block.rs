@@ -630,17 +630,15 @@ pub(crate) fn is_thematic_break(line: &str, steps: &mut Steps) -> bool {
 /// `in-comments/heading--then-text-whole-block` and `math/boundary-block-list-inside`. The line can also be
 /// one of a paragraph, by `math/boundary-text-around-block`, but not one of code.
 ///
-/// Text can follow on the line, by `math/boundary-across-paragraphs`, but it must not have the end:
-/// `comments/boundary-with-markdown`. For maths, a single `$` is enough: `math/malformed-empty-inline`.
+/// Text can follow on the line, by `math/boundary-across-paragraphs`, but not the character of the mark: a
+/// single `$` is enough, by `math/malformed-empty-inline`, and so is a single `%`, by a capture that is not in
+/// the corpus yet.
 fn hides(line: &str, steps: &mut Steps) -> Option<&'static str> {
     let line = line.trim_start_matches([' ', '\t']);
-    let (mark, end, rest) = match line.split_at_checked(2)? {
-        ("%%", rest) => ("%%", "%%", rest),
-        ("$$", rest) => ("$$", "$", rest),
-        _ => return None,
-    };
+    let starts = |(mark, character)| Some((mark, character, line.strip_prefix(mark)?));
+    let (mark, character, rest) = [("%%", '%'), ("$$", '$')].into_iter().find_map(starts)?;
     steps.add(line.len());
-    (!rest.contains(end)).then_some(mark)
+    (!rest.contains(character)).then_some(mark)
 }
 
 /// What still ends the comment or the maths after this line.

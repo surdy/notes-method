@@ -25,6 +25,7 @@ pub fn all(bytes: usize) -> Vec<(&'static str, String)> {
         ("comments in a line", "%%a%% b\n"),
         ("maths with text after the mark", "$$a\n- b\n\n"),
         ("marks that open no maths", "$$a $b\n"),
+        ("marks that open no comment", "%%a %b\n"),
         ("open emphasis", "_a "),
         ("open links", "[a]("),
         ("open wikilinks", "[[a "),

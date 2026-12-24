@@ -241,7 +241,7 @@ That was not done: it would help only notes that nobody writes, and indentation 
 
 - **A `%%` or `$$` at the start of a line hides blocks** up to the next one, over blank lines, and without
   one to the end of what it is in (`hides` in `block.rs`), until #321. Text can follow on the line, by
-  `math/boundary-across-paragraphs`, but no second `%%`, and for maths no `$`, by
+  `math/boundary-across-paragraphs`, but for a comment no other `%`, not even one, and for maths no `$`, by
   `comments/boundary-with-markdown` and `math/malformed-empty-inline`. With text before it on its line, a
   mark opens nothing here, by `beside-text/math-block--aligned-before-comma`. So the line that was meant to
   close it opens one.
@@ -597,8 +597,7 @@ then.
 | remark-parse 8, or a guess | Question, with a text that shows it |
 |---|---|
 | a `%%` or `$$` at the start of a line hides blocks, also with text after it. Captured, but not in the corpus yet | `%% TODO: check\nthe date\n%%\n\n# H\n\n- a\n`; `$$\begin{aligned}\na &= b\n\end{aligned}\n$$\n\n# H\n\n- a\n`; `So $$x\n= 1\n$$\n\n# H\n` |
-| the same for a comment with text before its mark, a guess | `a %% b\n%%\n\n# H` |
-| no comment over lines if the line has a second `%%`, and no maths if it has a `$`, a guess for these | `%%a%% b %%c\n# d`, `$$a $b\n# c`, `$$x$$ and more\n# H`, `%% 5 % a\n# b\n%%`, `%%%\n# a\n%%` |
+| a line with the character of its mark once more opens nothing, a mark after text on its line neither, and one that is never closed hides the rest. Captured, but not in the corpus yet | `%%a%% b %%c\n# d`; `$$a $b\n# c`; `$$x$$ and more\n# H`; `%% 5 % a\n# b\n%%`; `%%%\n# a\n%%`; `a %% b\n%%\n\n# H`; `%% note to self\n\n# H\n\n- a`; `$$ 5\n\n# H\n\n- a` |
 | a `$$` or `%%` alone in a paragraph hides blocks up to the next, over blank lines, a guess | `a\n$$\nx\n\n$$\n\n# H`, and the same with `%%`; `%%\n# a %%\n# b`; `> %%\n> # a\n\n# b`; `- $$\n  x\n\n# b` |
 | the second byte order mark counts in the first line of a list | two byte order marks, then `- a\n  - b` |
 | a line of spaces between items and in one | `- a\n \n b`, and `- a\n   \n- b` |

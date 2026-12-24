@@ -516,7 +516,7 @@ fn comments_and_maths_with_text_after_the_mark() {
     // math/boundary-across-paragraphs, comments/malformed-five-percent
     assert_eq!(short("$$a\n\n# b$$\n# c"), "$$a # b$$ (1 c)");
     assert_eq!(short("%%%%%\n# a\n%%\n# b"), "%%%%% (1 a) %%/# b");
-    // Not if the mark is in the rest of the line. For maths, `$` is enough: comments/boundary-with-markdown,
+    // Not if its character is in the rest of the line, once is enough: comments/boundary-with-markdown,
     // boundary-two-in-line, math/malformed-empty-inline, malformed-uneven, malformed-triple-dollars
     for line in [
         "%%a%% b",
@@ -532,11 +532,20 @@ fn comments_and_maths_with_text_after_the_mark() {
     }
     // comments/boundary-indented-opening
     assert_eq!(short("  %% a\n# b\n  %%\nc"), "  %% a/# b/  %%/c");
-    // Guesses.
+    // Not in the corpus yet, but captured.
     assert_eq!(short("%%a%% b %%c\n# d"), "%%a%% b %%c (1 d)");
     assert_eq!(short("$$a $b\n# c"), "$$a $b (1 c)");
-    assert_eq!(short("%% 5 % a\n# b\n%%\n# c"), "%% 5 % a/# b/%% (1 c)");
-    assert_eq!(short("a %% b\n%%\n# c"), "a %% b/%%/# c");
+    assert_eq!(short("$$x$$ and more\n# H"), "$$x$$ and more (1 H)");
+    assert_eq!(short("%% 5 % a\n# b\n%%"), "%% 5 % a (1 b) %%");
+    assert_eq!(short("%%%\n# a\n%%"), "%%% (1 a) %%");
+    assert_eq!(short("a %% b\n%%\n\n# H"), "a %% b/%% # H");
+    // Without an end, all is hidden.
+    let source = "%% note to self\n\n# H\n\n- a";
+    assert_eq!(short(source), "%% note to self # H - a");
+    assert_eq!(short("$$ 5\n\n# H\n\n- a"), "$$ 5 # H - a");
+    // The character of the other mark has no meaning. A guess.
+    assert_eq!(short("%% 5 $\n# b"), "%% 5 $/# b");
+    assert_eq!(short("$$ 5 %\n# b"), "$$ 5 %/# b");
 }
 
 #[test]
