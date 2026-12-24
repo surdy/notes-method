@@ -12,7 +12,7 @@ fn page(source: &str, strict_line_breaks: bool) -> String {
         strict_line_breaks,
         ..Options::default()
     };
-    write(&parse(source).unwrap(), &options, &NoFiles).unwrap()
+    write(&parse(source).unwrap(), "a.md", &options, &NoFiles).unwrap()
 }
 
 /// Both settings, with `§` for the copy button.
@@ -149,7 +149,7 @@ fn the_caller_can_allow_less() {
             most_html,
             ..Options::default()
         };
-        write(&note, &options, &NoFiles).map(|page| page.len())
+        write(&note, "a.md", &options, &NoFiles).map(|page| page.len())
     };
     let length = "<p dir=\"auto\">abc</p>".len();
     assert_eq!(length_of(usize::MAX), Ok(length));
@@ -170,6 +170,68 @@ fn diagrams_are_their_source() {
 }
 
 #[test]
+fn wikilinks() {
+    let link = |address: &str, more: &str, text: &str| {
+        format!(
+            "<a class=\"internal-link\" href=\"{address}\" data-href=\"{address}\"{more} \
+             target=\"_blank\" rel=\"noopener nofollow\">{text}</a>"
+        )
+    };
+    let check = |source: &str, address: &str, text: &str| {
+        let expected = link(address, "", text);
+        check_paragraph(source, &expected, &expected);
+    };
+    // link-nested-headings/whole-way, empty-part, link-headings/spaces-around, link-same-note/hash-only
+    check("[[A#B#^c]]", "A#B#^c", "A &gt; B &gt; ^c");
+    check("[[A##B]]", "A##B", "A &gt; B");
+    check("[[A # B ]]", "A # B", "A  &gt;  B");
+    check("[[#]]", "#", "");
+    // wikilinks/unicode-nbsp, boundary-escaped, link-accents/decomposed-to-decomposed
+    check("[[Two\u{a0}words]]", "Two words", "Two&nbsp;words");
+    check("[[target\\]]", "target", "target\\");
+    check("[[Bu\u{308}cher]]", "B\u{fc}cher", "Bu\u{308}cher");
+    // link-characters/ampersand-entity
+    check(
+        "[[a&amp;\"<b>]]",
+        "a&amp;amp;&quot;&lt;b&gt;",
+        "a&amp;amp;\"&lt;b&gt;",
+    );
+    check("[[a\0b]]", "a\u{fffd}b", "ab");
+    // link-blocks and wikilinks/malformed-empty-parts, in-link-text/emphasis--both-wikilink-whole
+    let label = |text: &str| format!(" aria-label=\"{text}\" data-tooltip-position=\"top\"");
+    let expected = link("A#B", &label("A &gt; B"), "***c***");
+    check_paragraph("[[A#B|***c***]]", &expected, &expected);
+    let expected = link("a", &label("a"), "");
+    check_paragraph("[[a|]]", &expected, &expected);
+    // White space around it, and a link as the next node after a line break
+    let [a, b] = ["a", "b"].map(|it| link(it, "", it));
+    let source = "[[a]] \n [[b]]\\\n [[a]] c";
+    let end = format!("{b}<br>\n{a} c");
+    check_paragraph(source, &format!("{a}\n{end}"), &format!("{a}<br>\n{end}"));
+}
+
+/// As raw-html/boundary-javascript-link and boundary-data-url-link, where Obsidian does the same.
+#[test]
+fn addresses_that_are_programs_are_left_out() {
+    for address in [
+        "javascript:alert(1)",
+        "JavaScript:alert(1)//#x",
+        "\u{1}java\tscript\u{b}:alert(1)",
+        "vbscript:x",
+        "data:text/html,x",
+    ] {
+        let page = page(&format!("[[{address}]] [[{address}|a]]"), true);
+        assert!(!page.contains(" href="), "{page}");
+        assert_eq!(page.matches(" data-href=").count(), 2, "{page}");
+    }
+    let page = page(
+        "[[javascript]] [[On data: a talk]] [[https://example.com]]",
+        true,
+    );
+    assert_eq!(page.matches(" href=").count(), 3, "{page}");
+}
+
+#[test]
 fn frontmatter() {
     let check = |source: &str, yaml: &str| {
         let start = "<pre class=\"frontmatter language-yaml\" style=\"display: none;\">\
@@ -184,6 +246,33 @@ fn frontmatter() {
     check("---\n---\n", "");
     check("---\n\n---\n", "");
     check("---\na:\u{a0}b\nc:\u{a0}d\n---\n", "a: b\nc: d");
+}
+
+#[test]
+fn headings() {
+    // headings/minimal-all-levels, malformed-empty, boundary-html-inside, tabs/d962da7297
+    for level in 1..=6 {
+        let source = format!("{} a\n", "#".repeat(level));
+        let expected = format!("<h{level} data-heading=\"a\" dir=\"auto\">a</h{level}>");
+        check(&source, &expected);
+    }
+    check("#\n", "<h1 data-heading=\"\" dir=\"auto\"></h1>");
+    check(
+        "# a &amp; \"d\" \\# `b`\n",
+        "<h1 data-heading=\"a &amp;amp; &quot;d&quot; \\# `b`\" dir=\"auto\">\
+         a &amp;amp; \"d\" # <code>b</code></h1>",
+    );
+    // indented-code-blocks/d2d798ba61, atx-headings/041272438c
+    check(
+        "a\n***\nb  \n---\nc",
+        "<p dir=\"auto\">a</p>\n<hr>\n<h2 data-heading=\"b\" dir=\"auto\">b</h2>\n\
+         <p dir=\"auto\">c</p>",
+    );
+    // Not captured.
+    check(
+        "# a\0\u{a0}<\n",
+        "<h1 data-heading=\"a\u{fffd}&nbsp;&lt;\" dir=\"auto\">a&nbsp;&lt;</h1>",
+    );
 }
 
 #[test]
@@ -224,6 +313,7 @@ fn text_of(page: &str) -> String {
             BUTTON,
             "<p dir=\"auto\">",
             "</p>",
+            "<hr>",
             "<br>",
             "<pre>",
             "<pre class=\"frontmatter language-yaml\" style=\"display: none;\">",
@@ -235,6 +325,48 @@ fn text_of(page: &str) -> String {
         ];
         if let Some(tag) = tags.iter().find(|tag| rest.starts_with(**tag)) {
             rest = &rest[tag.len()..];
+            continue;
+        }
+        let heading = ('1'..='6').find_map(|level| {
+            let end = rest.strip_prefix(&format!("</h{level}>"));
+            let start = rest.strip_prefix(&format!("<h{level} data-heading=\""));
+            let start = start.and_then(|rest| {
+                let (heading, rest) = rest.split_once('"')?;
+                assert!(!heading.contains(['<', '>', '\0']), "{heading:?}");
+                rest.strip_prefix(" dir=\"auto\">")
+            });
+            end.or(start)
+        });
+        if let Some(after) = heading {
+            rest = after;
+            continue;
+        }
+        if let Some(link) = rest.strip_prefix("<a class=\"internal-link\"") {
+            let (attributes, after) = link.split_once('>').unwrap();
+            // Only these, and in between nothing that could be another.
+            let mut parts = attributes.split('"');
+            let mut names = Vec::new();
+            while let (Some(name), Some(value)) = (parts.next(), parts.next()) {
+                assert!(!value.contains(['<', '\0', '\n', '\r']), "{value:?}");
+                assert!(name != " href=" || !value.trim().starts_with("javascript"));
+                names.push(name);
+            }
+            names.retain(|name| {
+                ![" href=", " aria-label=", " data-tooltip-position="].contains(name)
+            });
+            assert_eq!(names, [" data-href=", " target=", " rel="]);
+            let (shown, after) = after.split_once("</a>").unwrap();
+            let characters = [
+                ("&lt;", "<"),
+                ("&gt;", ">"),
+                ("&nbsp;", " "),
+                ("&amp;", "&"),
+            ];
+            let shown = characters
+                .iter()
+                .fold(shown.to_string(), |text, (from, to)| text.replace(from, to));
+            text.push_str(&shown);
+            rest = after;
             continue;
         }
         let class = rest
@@ -258,9 +390,27 @@ fn text_in(note: &Document) -> String {
     let texts = note.walk().filter(|id| !info(*id)).map(|id| {
         let text = note.source(id);
         match note.kind(id) {
-            Kind::Text | Kind::Yaml => text,
-            Kind::Escape => &text[1..],
-            _ => "",
+            Kind::Text | Kind::Yaml => text.to_string(),
+            Kind::Escape => text[1..].to_string(),
+            Kind::Wikilink => {
+                let inside = &text[2..text.len() - 2];
+                match inside
+                    .split_once('|')
+                    .filter(|(target, _)| !target.is_empty())
+                {
+                    Some((_, alias)) => alias.to_string(),
+                    None if inside.contains('#') => {
+                        let parts: Vec<_> = inside
+                            .trim_matches(|c: char| c.is_whitespace() || c == '\u{feff}')
+                            .split('#')
+                            .filter(|part| !part.is_empty())
+                            .collect();
+                        parts.join(">")
+                    }
+                    None => inside.to_string(),
+                }
+            }
+            _ => String::new(),
         }
     });
     texts.collect()
@@ -273,7 +423,18 @@ fn visible(text: &str) -> String {
 
 #[test]
 fn hostile_notes_stay_text() {
-    const PIECES: [&str; 40] = [
+    const PIECES: [&str; 51] = [
+        "\n# ",
+        "\n===\n",
+        "***",
+        "[[",
+        "[[",
+        "]]",
+        "]]",
+        "|",
+        "#",
+        "![[",
+        "[[javascript:a]]",
         "<",
         ">",
         "\"",
@@ -323,7 +484,7 @@ fn hostile_notes_stay_text() {
         (state % below as u64) as usize
     };
     for round in 0..50_000 {
-        let mut source = ["", "---\n", "```", "~~~ a", "`"][round % 5].to_string();
+        let mut source = ["", "---\n", "```", "~~~ a", "`", "[["][round % 6].to_string();
         for _ in 0..next(20) {
             source.push_str(PIECES[next(PIECES.len())]);
         }

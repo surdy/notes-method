@@ -15,7 +15,13 @@ fn check(source: &str) {
     for id in note.walk() {
         let (kind, span) = (note.kind(id), note.span(id));
         assert!(source.get(span.clone()).is_some(), "{source:?} {span:?}");
-        assert!(!span.is_empty() || matches!(kind, Kind::Document | Kind::Yaml));
+        assert!(
+            !span.is_empty()
+                || matches!(
+                    kind,
+                    Kind::Document | Kind::Yaml | Kind::Target | Kind::Fragment | Kind::Alias
+                )
+        );
         if let Some(parent) = note.parent(id) {
             let outer = note.span(parent);
             assert!(outer.start <= span.start && span.end <= outer.end);
@@ -72,10 +78,11 @@ fn check_text(note: &Document, id: NodeId) {
 
 #[test]
 fn random_notes() {
-    const PIECES: [&str; 40] = [
-        "a", "b ", " ", "  ", "    ", "\t", "\n", "\n\n", "\r\n", "\r", "*", "**", "_", "~~", "==",
-        "`", "```\n", "[", "](", ")", "[^", "[[", "]]", "<", ">", "- ", "1. ", "# ", "---",
-        "---\n", "|", "$$", "%%", "\\", "é", "🎉", "\u{a0}", "\u{feff}", "\u{2028}", "\u{b}",
+    const PIECES: [&str; 45] = [
+        "\n===\n", "***", " #", "#", "![[", "a", "b ", " ", "  ", "    ", "\t", "\n", "\n\n",
+        "\r\n", "\r", "*", "**", "_", "~~", "==", "`", "```\n", "[", "](", ")", "[^", "[[", "]]",
+        "<", ">", "- ", "1. ", "# ", "---", "---\n", "|", "$$", "%%", "\\", "é", "🎉", "\u{a0}",
+        "\u{feff}", "\u{2028}", "\u{b}",
     ];
     let mut state = 0x2545_F491_4F6C_DD1D_u64;
     let mut next = |below: usize| {
@@ -118,15 +125,24 @@ fn time_grows_with_the_note() {
         let run = |_| {
             let start = Instant::now();
             let note = parse(text).unwrap();
-            write(&note, &Options::default(), &NoFiles).unwrap();
-            extract(&note, &NoFiles).unwrap();
+            write(&note, "a.md", &Options::default(), &NoFiles).unwrap();
+            extract(&note, "a.md", &NoFiles).unwrap();
             start.elapsed().as_secs_f64()
         };
         (0..5).map(run).fold(f64::MAX, f64::min)
     };
     let (small, large) = (common::all(1 << 14), common::all(1 << 18));
     for ((name, small), (_, large)) in small.iter().zip(&large) {
-        if ["code in paragraphs", "code and text", "lines", "paragraphs"].contains(name) {
+        if [
+            "code in paragraphs",
+            "code and text",
+            "lines",
+            "paragraphs",
+            "wikilinks",
+            "open wikilinks",
+        ]
+        .contains(name)
+        {
             let ratio = time(large) / time(small);
             assert!(ratio <= 64.0, "{name} takes {ratio} times as long");
         }

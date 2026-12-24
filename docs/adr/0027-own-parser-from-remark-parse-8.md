@@ -5,8 +5,8 @@
 Accepted (2026-12-23) by the maintainer, for issue
 [#315](https://github.com/surdy/notes-method/issues/315) of epic
 [#309](https://github.com/surdy/notes-method/issues/309). Supersedes [ADR
-0001](0001-native-ofm-parser.md). Its first parts are built, and nothing uses them yet. The current renderer and extraction
-stay in use until issues #325 to #327 replace them.
+0001](0001-native-ofm-parser.md). Its first parts are built, and only the comparison uses them yet.
+The current renderer and extraction stay in use until issues #325 to #327 replace them.
 
 How the parser is laid out, and in which pull requests it comes, is in
 [`plans/ofm-parser-design.md`](../../plans/ofm-parser-design.md).

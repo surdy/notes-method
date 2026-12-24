@@ -4,7 +4,8 @@
     tools/obsidian-parity/corpus.py specs FOLDER     write the examples of the specifications to FOLDER
     tools/obsidian-parity/corpus.py split FOLDER     move the new cases in FOLDER to the corpus, except
                                                      about a fifth, which go to the held-back cases
-    tools/obsidian-parity/corpus.py capture          capture the held-back cases with Obsidian
+    tools/obsidian-parity/corpus.py capture          capture the held-back cases with Obsidian, and say
+                                                     how many notes it rejected
     tools/obsidian-parity/corpus.py check            OK or not OK: whether the held-back folder fits the
                                                      hash here, and has the cases that the rule chooses
 
@@ -36,6 +37,8 @@ import urllib.request
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 CAPTURE = ROOT / "tools/obsidian-capture/capture.py"
+sys.path.append(str(CAPTURE.parent))
+import capture as capture_tool  # noqa: E402
 CORPUS = "test-fixtures/obsidian-parity/corpus"
 SEAL = "test-fixtures/obsidian-parity/held-back.sha256"
 VARIABLE = "NOTESMITH_PARITY_HELD_BACK"
@@ -201,22 +204,76 @@ def choose(cases, key, smallest=SMALLEST, traits=None):
     return chosen
 
 
-def check_links(texts, shared, cases):
+LINK = re.compile(r"""
+      \[\[ ([^\[\]|\#]+)                                                            # [[note]]
+    | \]\(\s* (?: <([^<>\n]+) | ((?: [^\s()<>] | \([^\s()<>]*\) )+) )               # [text](note.md)
+    | \[(?!\^) (?: [^\[\]\\] | \\. )+ \]:\s* (?: <([^<>\n]+) | ([^\s<>]+) )        # [label]: note.md
+    | \b((?: obsidian | file ): [^\s<>"')\]]+)                                       # <obsidian://…>
+    | \b(?: href | src )\s*=\s* (?: "([^"]+) | '([^']+) | ([^\s"'>]+) )            # <a href=note.md>
+    """, re.VERBOSE | re.IGNORECASE)
+
+
+def linked(path, text):
+    """What a note, canvas or base may link to. Rather too much than too little."""
+    if path.lower().endswith(".canvas"):
+        pairs = []
+        with contextlib.suppress(ValueError):
+            json.loads(text, object_pairs_hook=pairs.extend)
+        pairs = [(name, value) for name, value in pairs if isinstance(value, str)]
+        yield from (value for name, value in pairs if name == "file")
+        text = "\n\n".join(value for _, value in pairs)
+    elif path.lower().endswith(".base"):
+        yield from (one or other for one, other in re.findall(r""""([^"\n]+)"|'([^'\n]+)'""", text))
+    for found in LINK.findall(text):
+        target = next(filter(None, found))
+        if target.lower().startswith("obsidian:"):
+            yield from re.findall(r"[?&](?:file|path)=([^&]+)", target)
+        if not re.match(r"(?i)(https?|mailto):", target):
+            yield target
+
+
+def check_links(texts, shared, cases, new):
     """No note may link to a case. It could be held back, and the link would lead nowhere and tell.
-    And a case with the name of a shared file could be found in its place."""
+    And a case with the name of a shared file could be found in its place. Of those, `new` has to have
+    one: what is wrong with old files is not for a split to say."""
     def key(path, name):
-        return path.split("/")[0], folded(name).strip().rsplit("/", 1)[-1].removesuffix(".md")
+        name = folded(name).strip().rstrip("\\").rsplit("/", 1)[-1]
+        return path.split("/")[0], name.removesuffix(".md")
 
     names = collections.defaultdict(set)
     for case in cases:
         names[key(case, case)].add(case)
     for path in shared:
-        if key(path, path) in names:
+        if ({path} | names.get(key(path, path), set())) & new and key(path, path) in names:
             raise CorpusError(f"{path} has the name of a case")
     for path, text in texts.items():
-        for target in re.findall(r"\[\[([^\[\]|#]+)|\]\(<?([^()<>#]+)", text):
-            if names.get(key(path, next(filter(None, target))), set()) - {path}:
+        for target in linked(path, text):
+            if names.get(key(path, urllib.parse.unquote(target).split("#")[0]), set()) - {path}:
                 raise CorpusError(f"{path} links to a case. Link to a shared note instead")
+
+
+def made_notes(folders):
+    """The notes to make in a set, whose files are in several folders. Checked by the capture tool, which
+    would otherwise fail when they are split already."""
+    listed = [folder / MADE_NOTES for folder in folders if (folder / MADE_NOTES).is_file()]
+    if not listed:
+        return {}
+    with tempfile.TemporaryDirectory() as merged:
+        merged = pathlib.Path(merged)
+        for folder in folders:
+            for path in folder.rglob("*"):
+                if path.is_file():
+                    (merged / path.relative_to(folder)).parent.mkdir(parents=True, exist_ok=True)
+                    (merged / path.relative_to(folder)).touch()
+        shutil.copyfile(listed[-1], merged / MADE_NOTES)
+        try:
+            notes, _ = capture_tool.read_made_notes(merged)
+            capture_tool.make_notes(merged, notes)
+        except capture_tool.CaptureError as error:
+            raise CorpusError(str(error)) from None
+        except OSError:
+            raise CorpusError(f"{MADE_NOTES}: a path cannot be made") from None
+    return notes
 
 
 # --- The folder of held-back cases --------------------------------------------------------------
@@ -362,14 +419,16 @@ def split(staging, held, root):
         # told where that is.
         old = {case for batch in held.batches() for case in batch["cases"]}
         new = [path for path in files if path not in shared and path not in old and not (corpus / path).exists()]
-        texts = {path: (staging / path).read_bytes().decode(errors="replace")
-                 for path in files if path.endswith(".md")}
-        made = [f"{path.split('/')[0]}/{note}" for path in shared if path.endswith("/" + MADE_NOTES)
-                for note in json.loads((staging / path).read_text())]
-        there = [path.relative_to(corpus).as_posix() for name in {path.split("/")[0] for path in files}
+        sets = sorted({path.split("/")[0] for path in files})
+        made = {f"{name}/{note}": text for name in sets
+                for note, text in made_notes([folder / name for folder in (vaults, corpus, staging)]).items()}
+        texts = made | {path: (staging / path).read_bytes().decode(errors="replace")
+                        for path in files if path.lower().endswith((".md", ".canvas", ".base"))}
+        there = [path.relative_to(corpus).as_posix() for name in sets
                  for path in (corpus / name).rglob("*") if path.is_file()]
         targets = {*shared, *made, *filter(is_shared, there)}
-        check_links(texts, targets, [path for path in files if path not in shared])
+        cases = {path for path in (*files, *there) if path.endswith(".md") and not is_shared(path)}
+        check_links(texts, targets, cases | old, {*files, *made})
         found = {case: traits(case, texts[case], targets) for case in new}
         chosen = choose(new, held.key(), traits=found)
         only_hidden = [path for path in sources if not (held.folder / path).exists()]
@@ -401,7 +460,8 @@ def copy(source, target):
 
 
 def capture(held):
-    """Without a word about the cases. Those that Obsidian cannot do stay, and the score counts them."""
+    """Returns how many cases Obsidian cannot do, and says nothing else about them. They stay."""
+    rejected = 0
     with held.lock():
         held.open()
         with held.change() as changed:
@@ -413,6 +473,12 @@ def capture(held):
                                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
                 if done.returncode not in (0, 3):  # 3: some were rejected
                     raise CorpusError("a capture failed. Does tools/obsidian-capture work with other vaults?")
+                try:
+                    record = json.loads((changed / "captures" / vault.name / "capture.json").read_text())
+                    rejected += len(record["rejected"])
+                except (OSError, ValueError, TypeError, KeyError):
+                    raise CorpusError("a capture has no record of what was rejected") from None
+    return rejected
 
 
 def check(folder, root):
@@ -460,7 +526,7 @@ def main():
             for name, (visible, hidden) in sorted(split(args.folder, held, ROOT).items()):
                 print(f"{name}: {visible} new cases in the corpus, {hidden} held back")
         elif args.command == "capture":
-            capture(held)
+            print(f"{capture(held)} held-back notes were rejected")
         else:
             is_ok = is_as_chosen(held.folder)
             print("OK" if is_ok else "not OK")

@@ -250,7 +250,7 @@ notesmith/
 │   ├── notesmith-tasks/       # task parsing, config-backed status resolution
 │   ├── notesmith-hooks/       # subprocess hook runner + payload contracts
 │   ├── notesmith-git/         # opt-in git timers and sync helpers
-│   ├── notesmith-ofm/         # first parts of our own Obsidian parser, which nothing uses yet (ADR 0027)
+│   ├── notesmith-ofm/         # first parts of our own Obsidian parser, which only notesmith-parity uses yet (ADR 0027)
 │   ├── notesmith-html/        # comrak-based HTML rendering and clipboard helpers (its parsing moves to notesmith-ofm)
 │   ├── notesmith-clip/        # server-side web clipping (SSRF-guarded fetch, readability, HTML→Markdown)
 │   ├── notesmith-config/      # global/per-vault config loading and validation

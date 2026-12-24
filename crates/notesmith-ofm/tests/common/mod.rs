@@ -13,8 +13,23 @@ pub fn all(bytes: usize) -> Vec<(&'static str, String)> {
         ("lines with a tab", "\t\n"),
         ("lines with U+00A0", "\u{a0}\n"),
         ("fences", "---\n"),
+        ("headings", "# a\n"),
+        ("empty headings", "#\n"),
+        ("headings with a line below", "a\n=\n"),
+        ("lines across the page", "***\n"),
+        ("hashes in a heading", "# "),
+        ("dashes with spaces", "- "),
+        ("a line below nothing", "a\n==-\n"),
+        ("comments", "%%\n# a\n"),
         ("open emphasis", "_a "),
         ("open links", "[a]("),
+        ("open wikilinks", "[[a "),
+        ("open brackets", "["),
+        ("open embeds", "![["),
+        ("wikilinks", "[[a]]"),
+        ("wikilinks with all parts", "[[a#|b]]"),
+        ("wikilinks with empty parts", "[[#|]] "),
+        ("wikilinks that are not normal", "[[\u{a0}a\u{a0}b#|]]"),
         ("open images", "![a "),
         ("open tags", "<a b=\""),
         ("quotes", "> "),
@@ -50,6 +65,10 @@ pub fn all(bytes: usize) -> Vec<(&'static str, String)> {
     patterns.push(("frontmatter without an end", after("---\n", "a: 1\n")));
     patterns.push(("fenced code without an end", after("```\n", "a\n")));
     patterns.push(("blank lines in code", after("```\n", "\n")));
+    patterns.push(("a long line below", after("a\n", "=")));
+    patterns.push(("a long line below, with an end", after("a\n", "-") + "a"));
+    patterns.push(("a long line across", after("a\nb\n", "* ") + "a"));
+    patterns.push(("a comment without an end", after("%%\n", "# a\n---\n")));
     // No run of backticks has an end, and each asks for all lengths up to its own.
     let runs = |lengths: &mut dyn Iterator<Item = usize>| {
         let mut text = String::new();

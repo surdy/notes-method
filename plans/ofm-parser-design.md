@@ -20,9 +20,10 @@ modules, and they do not read the text again to find syntax: what is not in the 
 
 ```rust
 pub fn parse(source: &str) -> Result<Document, Refusal>;                     // only for a lack of memory
-pub mod html     { pub fn write(note: &Document, options: &Options, resolver: &dyn Resolver) -> Result<String, Refusal>; }
-pub mod metadata { pub fn extract(note: &Document, resolver: &dyn Resolver) -> Result<Metadata, Refusal>; }
-pub trait Resolver { /* the file that a link leads to; with embeds, what a note contains */ }
+pub mod html     { pub fn write(note: &Document, path: &str, options: &Options, resolver: &dyn Resolver) -> Result<String, Refusal>; }
+pub mod metadata { pub fn extract(note: &Document, path: &str, resolver: &dyn Resolver) -> Result<Metadata, Refusal>; }
+pub trait Resolver { fn file(&self, note: &str, link: &str) -> Option<String>; } // with embeds, also what a note contains
+pub struct Files;    // a resolver with Obsidian's rules, from the paths of a vault
 pub const THIRD_PARTY: &str = include_str!("../THIRD-PARTY.md");
 ```
 
@@ -30,7 +31,8 @@ pub const THIRD_PARTY: &str = include_str!("../THIRD-PARTY.md");
 - **Metadata** has the shape of Obsidian's cache, but each position has the byte beside
   Obsidian's line, column and UTF-16 offset. In the order of the note they are counted in one pass,
   and out of order each from the nearest of the marks that are 256 bytes apart.
-- **Dependencies**: none for the parser, except one for YAML once #320 needs it.
+- **Dependencies**: `unicode-normalization` for links and paths, which Obsidian compares in Unicode's
+  form C. comrak needs it too, so nothing new is built. One for YAML once #320 needs it.
 
 ## The tree
 
@@ -73,7 +75,8 @@ Found in the captures, by #316. `tools/ofm-compare` compares each byte with them
   a class in lower case, whether or not Obsidian knows it. Any other is `language-none`, and keeps
   its name beside that. So no list of languages is needed.
 - **Colours of code** are not written. The judge does not count them (`code-highlighting`), and
-  programs that make them are large. Whether Notesmith wants colours is a question for the UI.
+  programs that make them are large. **Decided: the library has no highlighter.** Whether Notesmith
+  wants colours is up to the UI, for which the class with the language is enough.
 - **Diagrams**: code with the language `mermaid`, in this spelling only, is a `div` with its source,
   as the judge expects (`mermaid-source`). Whoever draws it has to set Mermaid's `securityLevel` to
   `strict`, since the source is the note's.
@@ -89,6 +92,37 @@ Found in the captures, by #316. `tools/ofm-compare` compares each byte with them
 - **Metadata.** `sections` is left out if a note has no block. The section `yaml` is always there,
   but `frontmatter`, `frontmatterPosition` and `frontmatterLinks` only if the YAML is a mapping that
   is not empty. So they wait for #320. Until then there is the text of the YAML and its place.
+
+## Wikilinks
+
+From the captures too. The rules for the parts fit each of the 2,035 wikilinks and embeds in them,
+and those for finding files each of the 1,730 notes that have no other kind of link.
+
+- `[[` ends at the first `]]` on its line, and is text if there is nothing in between, or another
+  `[[`. Escapes, code and emphasis inside do not count.
+- The first `|` that is not the first character starts the alias. Target and alias lose white space
+  at their ends, and the target a backslash at its end, which a table needs before `|`.
+- **`link`** is the target with its headings or its block, in Unicode's form C and with a space for
+  each U+00A0. The page has it in `href` and `data-href`.
+- **The text** without an alias is the target as it stands, with ` > ` for each run of `#`. With an
+  alias, `aria-label` has this text. The page does not say whether the file is there.
+- **Addresses that are programs**, `javascript:`, `vbscript:` and `data:`, get no `href`. Obsidian
+  does this for other links (`raw-html/boundary-javascript-link`), and `data-href` still has them.
+- **`href` is not where a link leads.** It is the target as it stands, as in Obsidian, so
+  `[[//evil.example/x]]` and `[[file:///a]]` become real addresses. The viewer must follow
+  `data-href` itself, and never let the browser follow `href` of an `internal-link` (#325).
+- **Which file** is asked for by what is before the first `#`. Nothing there is the note itself. A
+  heading or a block that is missing makes no difference, and neither do aliases of notes. The rules
+  are at `Files`. The resolver is given the path of the note that has the link in its text, which in
+  an embed is the embedded note. Relative and whole paths, else any path that ends with the link
+  (`ld/Tower` finds `old/Tower.md`), nearest first, then shortest. Upper and lower case are the
+  same.
+- **Ours, not Obsidian's**, so that no note uses up the memory unasked: a link with more than 30
+  accents on one letter is not normalized, and one of more than 64 KiB leads to no file.
+- **Until the syntax around them is read**, brackets stay text where a link would be wrong: in an
+  embed, where `|` divides cells of a table, where `%%` ends a comment inside of them, and in the
+  address of a link. `Around` in `inline.rs` has the last three, and goes with #317 and #321. Links
+  in lists, quotes and headings are found already, since their text is read as a paragraph.
 
 ## Size and memory
 
@@ -115,8 +149,9 @@ parts of 4,096, of which only the first grows.
 Measured up to step 3: at most 18 bytes are kept and 24 allocated at once for each byte of the note,
 the first with code of one letter after code, the second with paragraphs of one letter. Ordinary
 paragraphs and a line of 20 MiB keep nearly nothing. A plain note of 4 million lines has three nodes,
-so it is the budget of lines that ends it. The tests allow 19 and 26, and 180 MiB for whatever note. The proof of concept has a table entry for each byte, about 160 bytes for each byte of the
-longest paragraph.
+so it is the budget of lines that ends it. The tests allow 19 and 26, and 180 MiB for whatever note.
+The proof of concept has a table entry for each byte, about 160 bytes for each byte of the longest
+paragraph.
 
 ## Blocks
 
@@ -135,6 +170,9 @@ the order and replace the means:**
 - Containers wait in a list of work to do instead of calling the parser again.
 - Each line is looked at once per level of nesting. With a limit on nesting, that is linear, but not
   cheap: see below.
+- **Headings** are as in remark-parse 8 in all 846 captured ones: with a line below, they have only one
+  line of text, and nothing else may be in the line below. `data-heading` and `headings` in the
+  metadata have the text as it stands, with its markup. `headings` has only outermost ones.
 - What can start a block, and what can interrupt a paragraph, a list or a quote, are ordered lists,
   as there. The first character of the line rules most of them out.
 
@@ -379,6 +417,23 @@ Promotions are not listed. Lines are without tests, which will be about as many 
 expectations that are taken from captures. Each of them already needs the counter of steps and the
 random notes to pass.
 
+### #317, in parts
+
+Each is a branch and a review of its own, on top of the one before.
+
+| | Part | Why there | What was provisional and goes |
+|---|---|---|---|
+| 1 | Headings, lines across the page | they need nothing else, are scored at once, and lists, quotes and paragraphs have to know where they start | |
+| 2 | Quotes and lists | most of what fails has one, and all that comes later has to work inside of them | `starts_container` |
+| 3 | Finding raw HTML | the last that can interrupt a paragraph or a quote. `<a ` also switches links off | |
+| 4 | Entities | small, and links need them for their address | |
+| 5 | Emphasis, strong, strikethrough, line breaks of two spaces | the first inlines with others inside, so the limits come here, first without links | that code always wins |
+| 6 | Links, images, references, definitions | need the limits, entities, and HTML | `Around::has_bracket` |
+| 7 | Addresses without markers | only where links are not switched off | |
+| 8 | Tables | the content of a cell needs all inlines | `Around::is_table` |
+
+`opens_comment` in `block.rs` and `Around::is_comment` stay until #321.
+
 ### After it
 
 | Issue | Pull requests | Lines |
@@ -389,7 +444,7 @@ random notes to pass.
 | #320 | tags · block ids · YAML and links in properties | 400–700 |
 | #321 | comments · highlights · math · footnotes | 500–800 |
 | #322 | making raw HTML safe, on what the tree has | 300–600 |
-| #325–#327 | the switch, and `notesmith licenses` before the first release with the library | not estimated |
+| #325–#327 | the switch, with links that follow `data-href`, and `notesmith licenses` before the first release with the library | not estimated |
 
 In all **6,500 to 10,000 lines**, about 4,000 to 6,000 of them the parser, besides a generated table
 of 2,222 entities and the tests. For comparison: remark-parse 8 has 3,529 lines of code, without its
@@ -430,7 +485,20 @@ then.
 | ends the paragraph, starts one | `a`, a line with U+00A0, `b` |
 | a class with U+FFFD, a guess | ` ``` ` and `a`, a form feed, `b`; the same with U+00A0 in the place of the form feed |
 | U+00A0 stays | ` ```js `, a line `a` U+00A0 `b`: the colours cost frontmatter its U+00A0 |
-| the same in YAML | U+00A0 in frontmatter elsewhere than before a value: in a key, at the end of a line, in quotes, in a comment |
+| an alias after an empty target | `[[ \|a]]`, where only white space is before the `\|` |
+| one backslash goes | `[[a\\\\]]`, and `[[a\ ]]` with a space after it |
+| `aria-label` as the text stands | `[[a` U+00A0 `b\|c]]`; `[[a\|a]]`; `[[#\|a]]`, where it is empty |
+| no `href` | `[[javascript:alert(1)]]`, `[[data:a]]`, and a note that is called `data: a` |
+| a whole path comes before a near file | `[[a]]` in `b/`, with `a.md` and `b/a.md` |
+| of two paths as long, the first in the alphabet | `[[a]]` with `x/a.md` and `y/a.md` |
+| `a`, one hash and more | `# a # #`: all that is after the text goes, where CommonMark keeps `a #` |
+| a tab stays in the text | a space, a tab, `a`, then a line with `=` |
+| of two paths, the shorter in UTF-16 | `[[a]]` with `éé/a.md` and `xyz/a.md`; with an emoji as folder and `xy/a.md` |
+| no link in cells, by one note | wikilinks with an alias in the first row of a table, in a later one, in a cell with code, and below a line that only looks like the one under the first row |
+| no link where `%%` ends a comment, by one note | `%%a [[b%%c]] d`, the same over two lines, and with the `%%` in the alias |
+| no link in an address, by one note | `[a]([[b]])`, `[a]([[b]] c)`, `![a]([[b]])` |
+| a link, if no `[` is before it | `a]([[b]])`, and `[` on the line before; no note has this |
+| U+00A0 stays in YAML | U+00A0 in frontmatter elsewhere than before a value: in a key, at the end of a line, in quotes, in a comment |
 | code keeps its space | `a`, two spaces, line ending, U+00A0, then `` ` b` `` |
 | an empty line of text | `a`, a backslash, line ending, U+00A0, line ending, `b` |
 | a class in lower case | ` ```Objective_C ` and ` ```a-B ` |

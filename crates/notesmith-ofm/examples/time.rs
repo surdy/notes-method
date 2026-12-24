@@ -1,0 +1,49 @@
+//! Prints how long the hardest texts take, the slowest first. Not a test, because times differ from
+//! machine to machine: `cargo run --release -p notesmith-ofm --example time [BYTES]`, by default 1 MiB.
+
+#[path = "../tests/common/mod.rs"]
+mod common;
+
+use notesmith_ofm::html::{Options, write};
+use notesmith_ofm::metadata::extract;
+use notesmith_ofm::{NoFiles, parse_counting};
+use std::time::Instant;
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let bytes = match std::env::args().nth(1) {
+        Some(bytes) => bytes.parse()?,
+        None => 1 << 20,
+    };
+    let mut rows = Vec::new();
+    for (name, text) in common::all(bytes) {
+        let mut best = [f64::MAX; 3];
+        let mut per_byte = 0.0;
+        for _ in 0..5 {
+            let mut start = Instant::now();
+            let mut lap = || {
+                let time = start.elapsed().as_secs_f64() * 1000.0;
+                start = Instant::now();
+                time
+            };
+            let (note, steps) = parse_counting(&text)?;
+            let parse = lap();
+            // A page can be refused for its length, which also takes time.
+            let page = write(&note, "a.md", &Options::default(), &NoFiles);
+            let write = lap();
+            let metadata = extract(&note, "a.md", &NoFiles)?;
+            let times = [parse, write, lap()];
+            drop((page, metadata));
+            for (best, time) in best.iter_mut().zip(times) {
+                *best = best.min(time);
+            }
+            per_byte = steps as f64 / text.len() as f64;
+        }
+        rows.push((name, best, per_byte));
+    }
+    rows.sort_by(|a, b| b.1[0].total_cmp(&a.1[0]));
+    println!("milliseconds to parse, to write and for metadata, and steps for each byte");
+    for (name, [parse, write, metadata], steps) in rows {
+        println!("{parse:8.1} {write:8.1} {metadata:8.1} {steps:6.1}  {name}");
+    }
+    Ok(())
+}

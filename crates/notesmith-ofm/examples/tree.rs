@@ -37,10 +37,10 @@ fn answer(note: &Document, what: &str) -> Result<String, Box<dyn std::error::Err
                 strict_line_breaks,
                 ..Options::default()
             };
-            return Ok(write(note, &options, &NoFiles)?);
+            return Ok(write(note, "a.md", &options, &NoFiles)?);
         }
         "sections" => {
-            let sections = metadata::extract(note, &NoFiles)?.sections;
+            let sections = metadata::extract(note, "a.md", &NoFiles)?.sections;
             let section = |it: &metadata::Section| {
                 let points = [it.position.start, it.position.end];
                 let [start, end] =

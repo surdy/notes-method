@@ -10,8 +10,9 @@ rules for this are in ADR 0027 of the Notesmith repository.
 - npm package: SHA-256 `b3530824f18b809e69c4205dceb8a6a239675e2660b7ff8ddd398f2fa2f31b96`
 - Taken: which lines are blank (`lib/tokenize/blank-line.js`), which lines a paragraph has
   (`lib/tokenize/paragraph.js`), what ends a line (`lib/parse.js`), code (`lib/tokenize/` with
-  `code-indented.js`, `code-fenced.js` and `code-inline.js`), and escapes
-  (`lib/tokenize/escape.js`)
+  `code-indented.js`, `code-fenced.js` and `code-inline.js`), escapes (`lib/tokenize/escape.js`),
+  headings (`heading-atx.js` and `heading-setext.js` there) and lines across the page
+  (`thematic-break.js`)
 
 The npm package has no licence file. This is the file `license` of the commit.
 

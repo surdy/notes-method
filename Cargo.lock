@@ -3610,6 +3610,9 @@ dependencies = [
 [[package]]
 name = "notesmith-ofm"
 version = "0.1.0"
+dependencies = [
+ "unicode-normalization",
+]
 
 [[package]]
 name = "notesmith-ops"

@@ -140,7 +140,8 @@ fn what_is_no_frontmatter() {
     }
 }
 
-/// The tree in short: code blocks as `[info|content]`, code as `<content>`, escapes as `^` and
+/// The tree in short: code blocks as `[info|content]`, code as `<content>`, wikilinks in `{}`,
+/// headings as `(level content)`, lines across the page as `---`, escapes as `^` and
 /// the character, and line endings as `/`, or as `!/` if they are hard. Blocks are apart by a space.
 fn short(source: &str) -> String {
     let note = parse(source).unwrap();
@@ -153,13 +154,151 @@ fn short_node(note: &Document, id: NodeId) -> String {
     let children = || -> String { note.children(id).map(|id| short_node(note, id)).collect() };
     match note.kind(id) {
         Kind::Paragraph => children(),
+        Kind::Heading(level) => format!("({level} {})", children()),
+        Kind::ThematicBreak => "---".to_string(),
         Kind::Info => children() + "|",
         Kind::IndentedCode | Kind::FencedCode => format!("[{}]", children()),
         Kind::CodeSpan => format!("<{}>", children()),
         Kind::Escape => text.replace('\\', "^"),
+        Kind::Wikilink => format!("{{{}}}", children()),
+        Kind::Fragment => format!("#{text}"),
+        Kind::Alias => format!("|{text}"),
         Kind::HardBreak => "!/".to_string(),
         _ => text.replace("\r\n", "/").replace(['\r', '\n'], "/"),
     }
+}
+
+#[test]
+fn headings_with_marks() {
+    // commonmark/atx-headings
+    assert_eq!(short("# a\n## a\n###### a\n"), "(1 a) (2 a) (6 a)");
+    assert_eq!(short("####### foo\n"), "####### foo");
+    assert_eq!(short("#5 bolt\n\n#hash\n"), "#5 bolt #hash");
+    assert_eq!(short("\\## foo\n"), "^## foo");
+    assert_eq!(short("#      foo     \n"), "(1 foo)");
+    assert_eq!(
+        short(" ### foo\n  ## foo\n   # foo\n"),
+        "(3 foo) (2 foo) (1 foo)"
+    );
+    assert_eq!(short("    # foo\n"), "[# foo]");
+    assert_eq!(short("foo\n    # bar\n"), "foo/    # bar");
+    assert_eq!(short("## foo ##\n  ###   bar    ###\n"), "(2 foo) (3 bar)");
+    assert_eq!(short("# foo ######\n##### foo ##\n"), "(1 foo) (5 foo)");
+    assert_eq!(short("### foo ###     \n"), "(3 foo)");
+    assert_eq!(short("### foo ### b\n"), "(3 foo ### b)");
+    assert_eq!(short("# foo#\n"), "(1 foo#)");
+    assert_eq!(
+        short("### foo \\###\n## foo #\\##\n# foo \\#\n"),
+        "(3 foo ^###) (2 foo #^##) (1 foo ^#)"
+    );
+    assert_eq!(short("****\n## foo\n****\n"), "--- (2 foo) ---");
+    assert_eq!(
+        short("Foo bar\n# baz\nBar foo\n"),
+        "Foo bar (1 baz) Bar foo"
+    );
+    assert_eq!(short("## \n#\n### ###\n"), "(2 ) (1 ) (3 )");
+    // tabs/d962da7297, headings/unicode-nbsp-after-marker, boundary-markdown-inside
+    assert_eq!(short("#\tFoo\n"), "(1 Foo)");
+    assert_eq!(short("#\u{a0}a\n"), "#\u{a0}a");
+    assert_eq!(short("# *a* `b` [[target|d]]\n"), "(1 *a* <b> {target|d})");
+    // From remark-parse 8 alone.
+    assert_eq!(short("# a # #"), "(1 a)");
+    assert_eq!(short("# # # a # ##b## #"), "(1 # # a # ##b##)");
+    assert_eq!(short("# # #\t#"), "(1 )");
+    assert_eq!(short(" \t# a"), "(1 a)");
+    assert_eq!(short("a\n\t# b\n \t# c"), "a/\t# b/ \t# c");
+}
+
+#[test]
+fn headings_with_a_line_below() {
+    // commonmark/setext-headings
+    assert_eq!(short("Foo\n-------\n\nFoo\n=\n"), "(2 Foo) (1 Foo)");
+    assert_eq!(
+        short("   Foo\n---\n\n  Foo\n-----\n\n  Foo\n  ===\n"),
+        "(2 Foo) (2 Foo)   Foo/  ==="
+    );
+    assert_eq!(short("    foo\n---\n"), "[foo] ---");
+    assert_eq!(short("Foo\n   ----      \n"), "Foo ---");
+    assert_eq!(short("Foo\n    ---\n"), "Foo/    ---");
+    assert_eq!(short("Foo  \n-----\n"), "(2 Foo)");
+    assert_eq!(short("`Foo\n----\n`\n"), "(2 `Foo) `");
+    // It has only one line of text.
+    assert_eq!(short("Foo\nBar\n---\n"), "Foo/Bar ---");
+    assert_eq!(short("Foo\nBar\n===\n"), "Foo/Bar/===");
+    assert_eq!(short("\n====\n"), "====");
+    assert_eq!(short("\\> foo\n------\n"), "(2 ^> foo)");
+    assert_eq!(short("Foo\nbar\n\\---\nbaz\n"), "Foo/bar/^---/baz");
+    // indented-code-blocks/d2d798ba61, frontmatter/boundary-second-block
+    let source = "# Heading\n    foo\nHeading\n------\n    foo\n----\n";
+    assert_eq!(short(source), "(1 Heading) [foo] (2 Heading) [foo] ---");
+    assert_eq!(
+        short("---\na: 1\n---\n\n---\nb: 2\n---\nText\n"),
+        "---/a: 1/--- --- (2 b: 2) Text"
+    );
+    // From remark-parse 8 alone.
+    assert_eq!(short("a\n--- \nb\n=== \n"), "a --- b/=== ");
+    assert_eq!(short("a\n-=\n\nb\n==-"), "a/-= b/==-");
+    assert_eq!(short(" \ta \t\n="), "(1 \ta)");
+    assert_eq!(short("a\\\n="), "(1 a\\)");
+}
+
+#[test]
+fn lines_across_the_page() {
+    // commonmark/thematic-breaks
+    assert_eq!(short("***\n---\n___\n"), "--- --- ---");
+    assert_eq!(short("+++\n\n===\n\n--\n**\n__\n"), "+++ === --/**/__");
+    assert_eq!(short(" ***\n  ***\n   ***\n"), "--- --- ---");
+    assert_eq!(short("    ***\n"), "[***]");
+    assert_eq!(short("Foo\n    ***\n"), "Foo/    ***");
+    assert_eq!(
+        short("- - -\n ** * ** * **\n-     -      -\n"),
+        "--- --- ---"
+    );
+    assert_eq!(short("- - - -    \n"), "---");
+    assert_eq!(
+        short("_ _ _ _ a\n\na------\n\n---a---\n"),
+        "_ _ _ _ a a------ ---a---"
+    );
+    assert_eq!(short(" *-*\n"), " *-*");
+    assert_eq!(short("Foo\n***\nbar\n"), "Foo --- bar");
+    // From remark-parse 8 alone.
+    assert_eq!(short(" \t***"), "---");
+    assert_eq!(short("* *\t*\n\n*** \t"), "* *\t* *** \t");
+    assert_eq!(short("---\n==="), "---  ===".replace("  ", " "));
+}
+
+/// What is not read yet must not have headings of the note in it.
+#[test]
+fn headings_in_what_is_not_read_yet() {
+    // setext-headings/b39cc0a9e1, ae93c15084, headings/boundary-in-quote
+    for source in [
+        "> Foo\n---",
+        "- Foo\n---",
+        "12) Foo\n---",
+        "> # a",
+        "+\ta\n# b",
+    ] {
+        let blocks = blocks(source);
+        assert!(
+            blocks.iter().all(|(kind, _)| *kind == Kind::Paragraph),
+            "{blocks:?}"
+        );
+    }
+    assert_eq!(
+        short("-a\n---\n1.a\n---\n1 a\n---"),
+        "(2 -a) (2 1.a) (2 1 a)"
+    );
+    // in-comments/heading--then-text-whole-block, comments/malformed-unclosed-block
+    let source = "Above\n\n%%\n### Stairs\nText\n%%\n# Below\n";
+    assert_eq!(short(source), "Above %%/### Stairs/Text/%% (1 Below)");
+    assert_eq!(short("%%\na\n\n# b\n\n---\nc\n=\n"), "%%/a # b ---/c/=");
+    assert_eq!(short("%%\n\n\ta%%\n# b\n"), "%% [a%%] (1 b)");
+    assert_eq!(short("%% a\n# b"), "%% a (1 b)");
+    // Nor is its first line one, as in in-comments/divider--stars-whole-block.
+    assert_eq!(short("%%\n---\na\n%%\n# b"), "%%/---/a/%% (1 b)");
+    // Its end is the first line of a block, as in in-comments/task--numbered-with-blank-lines.
+    assert_eq!(short("%%\n\na\n\n%%\n# b\n\n# c"), "%% a %% (1 b) (1 c)");
+    assert_eq!(short("%%\n\n%%\n\n# c\n---"), "%% %% (1 c) ---");
 }
 
 #[test]
@@ -276,6 +415,37 @@ fn escapes() {
     // From remark-parse 8 alone.
     assert_eq!(short("\\\\`a`\\``b`"), "^^<a>^`<b>");
     assert_eq!(short("a\\\r\n\\"), "a!/\\");
+}
+
+#[test]
+fn wikilinks() {
+    // wikilinks/, link-nested-headings/then-block
+    assert_eq!(short("a [[b]] [[ c # d | e ]]."), "a {b} {c # d|e}.");
+    assert_eq!(short("[[Tools#Shelf#^same]]"), "{Tools#Shelf#^same}");
+    assert_eq!(short("[[a|**b** `c`]]"), "{a|**b** `c`}");
+    assert_eq!(short("[[[a]]]"), "{[a}]");
+    assert_eq!(short("\\[[a]] [\\[a]] [[a\\]]"), "^[[a]] [^[a]] {a}");
+    assert_eq!(short("[[]] [[|]] [[ ]]"), "[[]] {|} {}");
+    assert_eq!(short("[[a\n|b]]"), "[[a/|b]]");
+    assert_eq!(short("[[a|b [[c]] d]]"), "[[a|b {c} d]]");
+    // Whichever starts first counts.
+    assert_eq!(short("`[[a]]` [[b `c]] d`"), "<[[a]]> {b `c} d`");
+    assert_eq!(short("    [[a]]"), "[[[a]]]");
+    // In tables, comments and addresses, whose syntax is not read yet.
+    // in-tables/wikilink--shown-text-bare-pipe, in-quotes/table--with-link-at-once
+    let source = "| a |\n| :-: |\n| [[b|c]] [[b\\|c]] [[d]] |";
+    assert_eq!(short(source), "| a |/| :-: |/| [[b|c]] {b|c} {d} |");
+    assert_eq!(short("| a |\n| b |\n| [[b|c]] |"), "| a |/| b |/| {b|c} |");
+    // in-comments/wikilink--closing-in-target, comments/boundary-with-markdown,
+    // in-link-text/comment--with-spaces-wikilink
+    assert_eq!(short("%%a [[b%%c]] d"), "%%a [[b%%c]] d");
+    assert_eq!(short("%%a [[b]]%% [[c|%% d %%]]"), "%%a {b}%% {c|%% d %%}");
+    // note-links/malformed-wikilink-inside, wikilinks/boundary-followed-by-parentheses
+    assert_eq!(short("[a]([[b]])"), "[a]([[b]])");
+    assert_eq!(short("[[a]]([[b]]) ]([[c]])"), "{a}({b}) ]({c})");
+    // An embed is no link, and is still text.
+    assert_eq!(short("![[a]] !![[a]] ! [[b]]"), "![[a]] !![[a]] ! {b}");
+    assert_eq!(short("\\![[a]]"), "^!{a}");
 }
 
 #[test]
