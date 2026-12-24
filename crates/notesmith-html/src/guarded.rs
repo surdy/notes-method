@@ -1,4 +1,6 @@
-//! Calls comrak so that no note can overflow the stack.
+//! Calls comrak so that no note can overflow the stack or take minutes.
+//!
+//! # The stack
 //!
 //! comrak 0.36 parses and renders without recursion, except when it resolves footnotes:
 //! `find_footnote_definitions`, `find_footnote_references` and `cleanup_footnote_definitions` in
@@ -13,6 +15,13 @@
 //!
 //! No note loses its formatting, whatever its size. If there is no memory for the thread, its
 //! footnotes are not resolved.
+//!
+//! # The time
+//!
+//! At a `]` whose `[` begins a footnote, comrak collects all the text between the two. That is
+//! quadratic for footnotes in one another, such as `^[^[^[a]]]`, and nothing else in comrak's
+//! handling of brackets is. So a note where this could take long gets no footnotes, either. It
+//! takes thousands of them in one another, or left open, in the same paragraph.
 
 use comrak::{Options, markdown_to_html};
 use std::thread;
@@ -26,9 +35,14 @@ const STACK_BYTES_PER_LEVEL: usize = 1024;
 /// For everything but the recursion.
 const STACK_BYTES_BASE: usize = 512 * 1024;
 
-/// Like [`markdown_to_html`] with footnotes, for a note with any nesting.
+/// How many bytes comrak may collect for the names of footnotes, by [`max_collected`]. It takes
+/// about a quarter of a second for so many, and an ordinary note stays far below.
+const MAX_COLLECTED: usize = 50_000_000;
+
+/// Like [`markdown_to_html`] with footnotes, for any note.
 pub(crate) fn render(markdown: &str, mut options: Options<'_>) -> String {
-    options.extension.footnotes = may_have_footnotes(markdown);
+    options.extension.footnotes =
+        may_have_footnotes(markdown) && max_collected(markdown) <= MAX_COLLECTED;
     if !options.extension.footnotes {
         return markdown_to_html(markdown, &options);
     }
@@ -68,6 +82,37 @@ fn may_have_footnotes(markdown: &str) -> bool {
     markdown.contains("[^") || markdown.contains(r"[\^") || markdown.contains("[&")
 }
 
+/// An upper bound for the bytes that comrak collects at the `]` of footnotes.
+///
+/// It collects at most the paragraph for each `[`. For `[^name]` it is only the name, so these are
+/// not counted, however many there are. Brackets are not paired up here: a `]` may be in code, and
+/// then does not close anything.
+fn max_collected(markdown: &str) -> usize {
+    let mut total = 0usize;
+    let mut paragraph = 0usize;
+    let mut openers = 0usize;
+    for line in markdown.split_inclusive('\n') {
+        if line.trim_matches([' ', '\t', '\r', '\n']).is_empty() {
+            total = total.saturating_add(openers.saturating_mul(paragraph));
+            (paragraph, openers) = (0, 0);
+            continue;
+        }
+        paragraph += line.len();
+        openers += line
+            .split('[')
+            .skip(1)
+            .filter(|rest| rest.starts_with(['^', '\\', '&']) && !is_plain_name(rest))
+            .count();
+    }
+    total.saturating_add(openers.saturating_mul(paragraph))
+}
+
+/// Whether the `[` before `rest`, which goes up to the next `[`, is closed by the first `]`.
+fn is_plain_name(rest: &str) -> bool {
+    rest.find([']', '`', '\\', '<', '&', '\r'])
+        .is_some_and(|end| rest.as_bytes()[end] == b']')
+}
+
 /// An upper bound for the depth of comrak's tree.
 ///
 /// Every node that can contain others takes at least one of these characters for itself. A list
@@ -84,4 +129,30 @@ fn max_levels(markdown: &str) -> usize {
         })
         .sum();
     markers + OTHERS
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{MAX_COLLECTED, max_collected};
+
+    #[test]
+    fn many_ordinary_footnotes_are_resolved() {
+        let references = "Some words[^smith-2020], more[^2]. ".repeat(20_000);
+        let definitions = "[^2]: a [link](https://example.com) and `[^a]`\n".repeat(20_000);
+        assert_eq!(max_collected(&references), 0);
+        assert_eq!(max_collected(&definitions), 0);
+        let regexes = "    s/[^\\/]*//; s/[^\"\\]//\n".repeat(400);
+        assert!(max_collected(&regexes) <= MAX_COLLECTED);
+    }
+
+    #[test]
+    fn footnotes_in_one_another_are_counted() {
+        let nested = |levels| "^[".repeat(levels) + "x" + &"]".repeat(levels);
+        assert!(max_collected(&nested(1_000)) <= MAX_COLLECTED);
+        assert!(max_collected(&nested(10_000)) > MAX_COLLECTED);
+        // comrak does not see the `]` in code.
+        assert!(max_collected(&("[^`]`".repeat(10_000) + &"]".repeat(10_000))) > MAX_COLLECTED);
+        // Every paragraph is on its own.
+        assert!(max_collected(&"[^ [^ a ]]\n\n".repeat(100_000)) <= MAX_COLLECTED);
+    }
 }

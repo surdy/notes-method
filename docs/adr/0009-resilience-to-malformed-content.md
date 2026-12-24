@@ -63,6 +63,11 @@ The architectural rule is **isolate at the per-note boundary**:
 - **Renderers and CodeMirror decoration builders must tolerate malformed
   Markdown.** A failed render must produce a fallback (raw text) rather than
   panic. Decoration construction failures must be caught and reported.
+- **No recursion on the depth of a note, and no search to the end of a line or note from each
+  character.** A stack overflow cannot be caught and ends the daemon, and a note of 100 KB can keep
+  a worker busy for minutes. comrak 0.36 does both when it resolves footnotes, so
+  `crates/notesmith-html/src/guarded.rs` gives it a stack for the nesting that is possible in the
+  note, and leaves footnotes unresolved where thousands are in one another.
 
 ### Required test patterns
 

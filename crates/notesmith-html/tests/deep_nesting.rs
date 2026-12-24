@@ -80,3 +80,14 @@ fn escaped_carets_are_still_footnotes() {
     let html = render_to_html(r"[\^*a*]");
     assert_eq!(html, "<p>[^*a*]</p>\n");
 }
+
+/// comrak takes quadratic time for these, minutes in a debug build.
+#[test]
+fn footnotes_in_one_another_take_linear_time() {
+    let started = std::time::Instant::now();
+    for (open, close) in [("^[", "]"), ("[^", "]"), ("[^`]`", "]"), ("[&Hat;", "]")] {
+        let html = render_on_worker(open.repeat(100_000) + "x" + &close.repeat(100_000));
+        assert!(html.contains('x'));
+    }
+    assert!(started.elapsed().as_secs() < 30);
+}
