@@ -337,8 +337,8 @@ function undrawn(text, html) {
       let depth = 1
       const tags = /<(\/?)div\b/g
       while (depth) depth += tags.exec(part)[1] ? -1 : 1
-      const source = sources[index - 1].replace(/\r\n?/g, '\n').replace(/&/g, '&amp;')
-      return `${start}${source.replace(/</g, '&lt;').replace(/>/g, '&gt;')}${part.slice(tags.lastIndex - 5)}`
+      const source = escaped(sources[index - 1].replace(/\r\n?/g, '\n'))
+      return `${start}${source}${part.slice(tags.lastIndex - 5)}`
     })
     .join('')
 }
