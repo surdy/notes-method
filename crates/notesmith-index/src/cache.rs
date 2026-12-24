@@ -12,11 +12,7 @@ use crate::indexer::CacheIndexer;
 use crate::open_lock::OpenLock;
 use crate::schema::create_schema;
 use crate::user_views::load_user_views;
-
-/// How long opening the cache, and filling it or the search index for the first time,
-/// waits for another process. A large vault can take a while to index, in one transaction, and a vault
-/// that fails to open is left out until the daemon is restarted.
-pub(crate) const OPEN_TIMEOUT: Duration = Duration::from_secs(30);
+use crate::wait::{InUse, MIN_WAIT, WaitBudget, with_advice};
 
 /// How long an open cache waits: what rusqlite sets on every connection.
 const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
@@ -40,49 +36,52 @@ impl VaultCache {
     ///
     /// Every other failure is an error and leaves the files alone. Another process may
     /// be using them, and may be doing the same thing at the same time.
-    pub fn open_or_repair(cache_path: &Path, vault_root: &Path) -> anyhow::Result<Self> {
-        Self::open_or_repair_within(cache_path, vault_root, OPEN_TIMEOUT)
-    }
-
-    fn open_or_repair_within(
+    pub fn open_or_repair(
         cache_path: &Path,
         vault_root: &Path,
-        timeout: Duration,
+        budget: &mut WaitBudget,
+    ) -> anyhow::Result<Self> {
+        Self::try_open_or_repair(cache_path, vault_root, budget)
+            .map_err(|error| with_advice(error, cache_path))
+    }
+
+    fn try_open_or_repair(
+        cache_path: &Path,
+        vault_root: &Path,
+        budget: &mut WaitBudget,
     ) -> anyhow::Result<Self> {
         create_parent(cache_path)?;
         {
-            let _lock = OpenLock::shared(cache_path, timeout)?;
-            if let Some(cache) = Self::open_unless_corrupt(cache_path, vault_root, timeout)? {
+            let _lock = budget.spend(|timeout| OpenLock::shared(cache_path, timeout))?;
+            if let Some(cache) = Self::open_unless_corrupt(cache_path, vault_root, budget)? {
                 return Ok(cache);
             }
         }
 
-        let _lock = OpenLock::exclusive(cache_path, timeout)?;
+        let _lock = budget.spend(|timeout| OpenLock::exclusive(cache_path, timeout))?;
         // Another process may have replaced the cache before this one got the lock.
-        if let Some(cache) = Self::open_unless_corrupt(cache_path, vault_root, timeout)? {
+        if let Some(cache) = Self::open_unless_corrupt(cache_path, vault_root, budget)? {
             return Ok(cache);
         }
         ensure_readable(cache_path)?;
-        move_aside(cache_path).with_context(|| {
-            format!(
-                "failed to move the corrupt cache {} aside",
-                cache_path.display()
-            )
-        })?;
-        Self::open_locked(cache_path, Some(vault_root), timeout)
-            .map_err(|error| describe(error, cache_path, timeout))
+        move_aside(cache_path).context("failed to move the corrupt cache aside")?;
+        budget
+            .spend(|timeout| Self::open_locked(cache_path, Some(vault_root), timeout))
+            .map_err(|error| describe(error, cache_path))
     }
 
     /// `None` when SQLite says that the cache is corrupt.
     fn open_unless_corrupt(
         cache_path: &Path,
         vault_root: &Path,
-        timeout: Duration,
+        budget: &mut WaitBudget,
     ) -> anyhow::Result<Option<Self>> {
-        let checked = Self::open_locked(cache_path, Some(vault_root), timeout).and_then(|cache| {
-            let healthy = integrity_check(&cache.connection())?;
-            Ok(healthy.then_some(cache))
-        });
+        let checked = budget
+            .spend(|timeout| Self::open_locked(cache_path, Some(vault_root), timeout))
+            .and_then(|cache| {
+                let healthy = integrity_check(&cache.connection())?;
+                Ok(healthy.then_some(cache))
+            });
         match checked {
             Ok(Some(cache)) => Ok(Some(cache)),
             Ok(None) => {
@@ -93,7 +92,7 @@ impl VaultCache {
                 tracing::warn!(cache = %cache_path.display(), reason = %error, "the cache is corrupt");
                 Ok(None)
             }
-            Err(error) => Err(describe(error, cache_path, timeout)),
+            Err(error) => Err(describe(error, cache_path)),
         }
     }
 
@@ -108,10 +107,12 @@ impl VaultCache {
     }
 
     fn open_shared(cache_path: &Path, vault_root: Option<&Path>) -> anyhow::Result<Self> {
+        let mut budget = WaitBudget::default();
         create_parent(cache_path)?;
-        let _lock = OpenLock::shared(cache_path, OPEN_TIMEOUT)?;
-        Self::open_locked(cache_path, vault_root, OPEN_TIMEOUT)
-            .map_err(|error| describe(error, cache_path, OPEN_TIMEOUT))
+        let _lock = budget.spend(|timeout| OpenLock::shared(cache_path, timeout))?;
+        budget
+            .spend(|timeout| Self::open_locked(cache_path, vault_root, timeout))
+            .map_err(|error| with_advice(describe(error, cache_path), cache_path))
     }
 
     /// Open the cache. The caller holds the [`OpenLock`].
@@ -120,12 +121,14 @@ impl VaultCache {
         vault_root: Option<&Path>,
         timeout: Duration,
     ) -> rusqlite::Result<Self> {
+        let deadline = Instant::now() + timeout;
         let conn = Connection::open(cache_path)?;
-        conn.busy_timeout(timeout)?;
-        enable_wal(&conn, timeout)?;
+        enable_wal(&conn, deadline)?;
         conn.execute_batch("PRAGMA foreign_keys=ON;")?;
+        wait_until(&conn, deadline)?;
         create_schema(&conn)?;
         if let Some(vault_root) = vault_root {
+            wait_until(&conn, deadline)?;
             load_user_views(&conn, vault_root);
         }
         conn.busy_timeout(BUSY_TIMEOUT)?;
@@ -153,18 +156,29 @@ impl VaultCache {
         indexer.index_all(vault_name, notes)
     }
 
-    /// [`Self::reindex_with_periodic`] for a cache that was just opened: it waits
-    /// longer for another process that is indexing the same vault.
+    /// [`Self::reindex_with_periodic`] for a cache that was just opened. Another process may
+    /// be indexing the same vault, and waiting for it is part of the start.
     pub fn first_reindex(
         &self,
         vault_name: &str,
         notes: &[Note],
         periodic: &PeriodicConfig,
+        budget: &mut WaitBudget,
     ) -> anyhow::Result<()> {
-        self.connection().busy_timeout(OPEN_TIMEOUT)?;
-        let indexed = self.reindex_with_periodic(vault_name, notes, periodic);
-        self.connection().busy_timeout(BUSY_TIMEOUT)?;
-        indexed.with_context(|| format!("failed to index into {}", self.cache_path.display()))
+        let conn = self.connection();
+        budget
+            .spend(|timeout| {
+                conn.busy_timeout(timeout)?;
+                let begun = conn.execute_batch("BEGIN IMMEDIATE;");
+                conn.busy_timeout(BUSY_TIMEOUT)?;
+                begun
+            })
+            .map_err(|error| describe(error, &self.cache_path))
+            .and_then(|()| {
+                CacheIndexer::with_periodic_config(&conn, periodic)
+                    .index_all_and_commit(vault_name, notes)
+            })
+            .map_err(|error| with_advice(error, &self.cache_path))
     }
 
     /// Whether SQLite finds the database intact. An error means that it could not tell.
@@ -218,9 +232,9 @@ fn create_parent(cache_path: &Path) -> io::Result<()> {
 ///
 /// The busy timeout does not cover this: two connections that switch a new database at
 /// once each hold a lock the other needs, so SQLite fails one of them right away.
-fn enable_wal(conn: &Connection, timeout: Duration) -> rusqlite::Result<()> {
-    let deadline = Instant::now() + timeout;
+fn enable_wal(conn: &Connection, deadline: Instant) -> rusqlite::Result<()> {
     loop {
+        wait_until(conn, deadline)?;
         match conn.execute_batch("PRAGMA journal_mode=WAL;") {
             Err(error)
                 if error.sqlite_error_code() == Some(ErrorCode::DatabaseBusy)
@@ -231,6 +245,15 @@ fn enable_wal(conn: &Connection, timeout: Duration) -> rusqlite::Result<()> {
             result => return result,
         }
     }
+}
+
+/// Have the next statement wait for a lock until `deadline`, and a moment at least.
+fn wait_until(conn: &Connection, deadline: Instant) -> rusqlite::Result<()> {
+    conn.busy_timeout(
+        deadline
+            .saturating_duration_since(Instant::now())
+            .max(MIN_WAIT),
+    )
 }
 
 fn integrity_check(conn: &Connection) -> rusqlite::Result<bool> {
@@ -248,15 +271,19 @@ fn is_corruption(error: &rusqlite::Error) -> bool {
     )
 }
 
-fn describe(error: rusqlite::Error, cache_path: &Path, timeout: Duration) -> anyhow::Error {
-    let cache = cache_path.display();
-    let what = match error.sqlite_error_code() {
-        Some(ErrorCode::DatabaseBusy | ErrorCode::DatabaseLocked) => {
-            format!("gave up after {timeout:?}: another process keeps the cache {cache} locked")
-        }
-        _ => format!("failed to open the cache {cache}"),
-    };
-    anyhow::Error::new(error).context(what)
+fn describe(error: rusqlite::Error, cache_path: &Path) -> anyhow::Error {
+    let in_use = matches!(
+        error.sqlite_error_code(),
+        Some(ErrorCode::DatabaseBusy | ErrorCode::DatabaseLocked)
+    );
+    let error = anyhow::Error::new(error);
+    if in_use {
+        error.context(InUse {
+            path: cache_path.to_path_buf(),
+        })
+    } else {
+        error
+    }
 }
 
 fn with_suffix(path: &Path, suffix: &str) -> PathBuf {
@@ -331,12 +358,18 @@ fn exists(path: &Path) -> io::Result<bool> {
 #[cfg(test)]
 mod tests {
     use std::path::{Path, PathBuf};
-    use std::time::Duration;
+    use std::time::{Duration, Instant};
 
     use notesmith_core::Note;
     use rusqlite::{Connection, ffi};
 
-    use super::{VaultCache, ensure_readable, is_corruption, move_aside};
+    use super::{VaultCache, enable_wal, ensure_readable, is_corruption, move_aside};
+    use crate::open_lock::OpenLock;
+    use crate::wait::{InUse, WaitBudget};
+
+    fn short() -> WaitBudget {
+        WaitBudget::new(Duration::from_millis(100))
+    }
 
     /// The copies of files that were moved aside.
     fn moved_aside(dir: &Path) -> Vec<PathBuf> {
@@ -392,18 +425,14 @@ mod tests {
         let other = Connection::open(&path).unwrap();
         other.execute_batch("BEGIN IMMEDIATE").unwrap();
 
-        let error =
-            VaultCache::open_or_repair_within(&path, dir.path(), Duration::from_millis(100))
-                .err()
-                .expect("the cache is locked");
+        let error = VaultCache::open_or_repair(&path, dir.path(), &mut short())
+            .err()
+            .expect("the cache is locked");
 
-        assert!(
-            format!("{error:#}").contains("another process keeps the cache"),
-            "{error:#}"
-        );
+        assert!(InUse::caused(&error), "{error:#}");
         assert_eq!(moved_aside(dir.path()), Vec::<PathBuf>::new());
         other.execute_batch("ROLLBACK").unwrap();
-        VaultCache::open_or_repair(&path, dir.path()).unwrap();
+        VaultCache::open_or_repair(&path, dir.path(), &mut short()).unwrap();
     }
 
     #[test]
@@ -411,7 +440,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let folder = dir.path().join("folder.sqlite");
         std::fs::create_dir(&folder).unwrap();
-        assert!(VaultCache::open_or_repair(&folder, dir.path()).is_err());
+        assert!(VaultCache::open_or_repair(&folder, dir.path(), &mut short()).is_err());
 
         // "use DROP TABLE to delete table v_notes"
         let odd = dir.path().join("odd.sqlite");
@@ -419,7 +448,15 @@ mod tests {
             .unwrap()
             .execute_batch("CREATE TABLE v_notes (a)")
             .unwrap();
-        assert!(VaultCache::open_or_repair(&odd, dir.path()).is_err());
+        let error = VaultCache::open_or_repair(&odd, dir.path(), &mut short())
+            .err()
+            .expect("the name of a view is taken");
+        let error = format!("{error:#}");
+        assert!(
+            error.contains("use DROP TABLE to delete table v_notes"),
+            "{error}"
+        );
+        assert!(error.contains("rebuilt from the notes"), "{error}");
 
         assert_eq!(moved_aside(dir.path()), Vec::<PathBuf>::new());
         assert!(folder.is_dir() && odd.is_file());
@@ -431,7 +468,7 @@ mod tests {
         let path = dir.path().join("cache.sqlite");
         std::fs::write(&path, "not a sqlite database").unwrap();
 
-        let cache = VaultCache::open_or_repair(&path, dir.path()).unwrap();
+        let cache = VaultCache::open_or_repair(&path, dir.path(), &mut short()).unwrap();
 
         cache
             .reindex("work", &[sample_note("a.md", "text")])
@@ -495,7 +532,7 @@ mod tests {
             .unwrap();
         std::fs::write(&path, "damaged while it is open").unwrap();
 
-        let new = VaultCache::open_or_repair(&path, dir.path()).unwrap();
+        let new = VaultCache::open_or_repair(&path, dir.path(), &mut short()).unwrap();
         new.reindex("work", &[sample_note("new.md", "text")])
             .unwrap();
         drop(old);
@@ -508,6 +545,71 @@ mod tests {
             .unwrap();
         assert_eq!(note, "new.md");
         assert!(new.check_integrity().unwrap());
+    }
+
+    /// While the cache is being replaced, nobody may open it.
+    #[test]
+    fn a_cache_is_not_opened_during_a_repair() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("cache.sqlite");
+        VaultCache::open(&path).unwrap();
+        let repair = OpenLock::exclusive(&path, Duration::ZERO).unwrap();
+
+        let error = VaultCache::open_or_repair(&path, dir.path(), &mut short())
+            .err()
+            .expect("a repair is going on");
+        assert!(InUse::caused(&error), "{error:#}");
+
+        std::thread::scope(|scope| {
+            let opening = scope.spawn(|| VaultCache::open_for_vault(&path, dir.path()).map(|_| ()));
+            std::thread::sleep(Duration::from_millis(200));
+            assert!(!opening.is_finished());
+            drop(repair);
+            opening.join().unwrap().unwrap();
+        });
+    }
+
+    /// Two processes creating a cache get here by chance: SQLite does not apply the busy
+    /// timeout to a connection that is reading while another one is about to write.
+    #[test]
+    fn switching_to_wal_waits_where_the_busy_timeout_does_not() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("cache.sqlite");
+        let other = Connection::open(&path).unwrap();
+        other
+            .execute_batch("CREATE TABLE any (a); BEGIN IMMEDIATE;")
+            .unwrap();
+        let conn = Connection::open(&path).unwrap();
+
+        let started = Instant::now();
+        assert!(conn.execute_batch("PRAGMA journal_mode=WAL;").is_err());
+        assert!(started.elapsed() < Duration::from_secs(4), "it did wait");
+
+        std::thread::scope(|scope| {
+            scope.spawn(move || {
+                std::thread::sleep(Duration::from_millis(100));
+                other.execute_batch("ROLLBACK").unwrap();
+            });
+            enable_wal(&conn, Instant::now() + Duration::from_secs(30)).unwrap();
+        });
+    }
+
+    /// SQLite ignores a log that it cannot look at, here a link to itself, and finds the
+    /// database corrupt. The missing part may be a disk that is failing.
+    #[cfg(unix)]
+    #[test]
+    fn a_corrupt_cache_that_cannot_be_read_in_full_stays() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("cache.sqlite");
+        std::fs::write(&path, "not a sqlite database").unwrap();
+        let log = dir.path().join("cache.sqlite-wal");
+        std::os::unix::fs::symlink(&log, &log).unwrap();
+
+        let error = VaultCache::open_or_repair(&path, dir.path(), &mut short())
+            .err()
+            .expect("the log cannot be read");
+        assert!(format!("{error:#}").contains("failed to read"), "{error:#}");
+        assert_eq!(moved_aside(dir.path()), Vec::<PathBuf>::new());
     }
 
     /// A folder stands in for a file that a broken disk cannot read.

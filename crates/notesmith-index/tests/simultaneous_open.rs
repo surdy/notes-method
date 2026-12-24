@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 use notesmith_config::PeriodicConfig;
 use notesmith_core::{Note, VaultName};
-use notesmith_index::{SearchIndex, VaultCache};
+use notesmith_index::{SearchIndex, VaultCache, WaitBudget};
 use rusqlite::Connection;
 
 const OPENERS: usize = 8;
@@ -42,13 +42,19 @@ fn opener() {
     fs::write(folder.join(format!("ready-{number}")), "").unwrap();
     wait_for("the start", || folder.join("go").exists());
 
-    let cache = VaultCache::open_or_repair(&cache_path(&folder), &folder.join("vault")).unwrap();
+    // Eight processes on a busy machine need more than a start allows.
+    let mut budget = WaitBudget::new(Duration::from_secs(50));
+    let cache =
+        VaultCache::open_or_repair(&cache_path(&folder), &folder.join("vault"), &mut budget)
+            .unwrap();
     cache
-        .first_reindex("work", &notes, &PeriodicConfig::default())
+        .first_reindex("work", &notes, &PeriodicConfig::default(), &mut budget)
         .unwrap();
 
     let search_index = SearchIndex::open(&folder.join("cache/tantivy")).unwrap();
-    search_index.first_reindex("work", &notes).unwrap();
+    search_index
+        .first_reindex("work", &notes, &mut budget)
+        .unwrap();
 
     // Stay until everyone is done, and only then write: this is lost if another opener
     // replaced the cache in the meantime.

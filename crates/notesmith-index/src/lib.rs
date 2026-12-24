@@ -7,8 +7,10 @@ mod open_lock;
 pub mod schema;
 pub mod search;
 pub mod user_views;
+mod wait;
 
 pub use cache::VaultCache;
 pub use field_registry::{FieldDefinition, FieldRegistry, FieldType};
 pub use indexer::CacheIndexer;
 pub use search::{SearchIndex, SearchResult};
+pub use wait::{InUse, WaitBudget, with_advice};

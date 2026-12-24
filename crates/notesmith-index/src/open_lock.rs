@@ -7,6 +7,8 @@ use std::time::{Duration, Instant};
 
 use anyhow::Context;
 
+use crate::wait::InUse;
+
 const RETRY_INTERVAL: Duration = Duration::from_millis(10);
 
 /// A lock on `<cache file>.lock`, released on drop or when the process ends.
@@ -57,10 +59,12 @@ impl OpenLock {
                     return Err(error)
                         .with_context(|| format!("failed to lock {}", path.display()));
                 }
-                Err(_) if Instant::now() >= deadline => anyhow::bail!(
-                    "gave up after {timeout:?}: another process is still opening or repairing the cache {}",
-                    cache_path.display()
-                ),
+                Err(_) if Instant::now() >= deadline => {
+                    return Err(InUse {
+                        path: cache_path.to_path_buf(),
+                    }
+                    .into());
+                }
                 Err(_) => std::thread::sleep(RETRY_INTERVAL),
             }
         }

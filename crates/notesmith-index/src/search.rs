@@ -1,5 +1,5 @@
 use std::collections::HashSet;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use anyhow::Context;
@@ -15,13 +15,14 @@ use tantivy::{
     snippet::SnippetGenerator,
 };
 
-use crate::cache::OPEN_TIMEOUT;
 use crate::indexer::extract_note_metadata;
+use crate::wait::{InUse, WaitBudget};
 
 const INDEX_WRITER_MEMORY_BUDGET_BYTES: usize = 50_000_000;
 const TITLE_BOOST: f32 = 2.0;
 
 pub struct SearchIndex {
+    path: PathBuf,
     index: Index,
     reader: IndexReader,
     schema: Schema,
@@ -48,13 +49,13 @@ impl SearchIndex {
         let schema = build_schema();
         let directory = tantivy::directory::MmapDirectory::open(index_dir)?;
         let index = Index::open_or_create(directory, schema.clone())?;
-        Self::from_index(index, schema)
+        Self::from_index(index, schema, index_dir)
     }
 
     pub fn open_in_memory() -> anyhow::Result<Self> {
         let schema = build_schema();
         let index = Index::create_in_ram(schema.clone());
-        Self::from_index(index, schema)
+        Self::from_index(index, schema, Path::new(":memory:"))
     }
 
     pub fn reindex(&self, vault_name: &str, notes: &[Note]) -> anyhow::Result<()> {
@@ -63,8 +64,14 @@ impl SearchIndex {
 
     /// [`Self::reindex`] for an index that was just opened: it waits for another process
     /// that is writing to the index, instead of failing at once.
-    pub fn first_reindex(&self, vault_name: &str, notes: &[Note]) -> anyhow::Result<()> {
-        self.reindex_with(self.wait_for_writer(OPEN_TIMEOUT)?, vault_name, notes)
+    pub fn first_reindex(
+        &self,
+        vault_name: &str,
+        notes: &[Note],
+        budget: &mut WaitBudget,
+    ) -> anyhow::Result<()> {
+        let writer = budget.spend(|timeout| self.wait_for_writer(timeout))?;
+        self.reindex_with(writer, vault_name, notes)
     }
 
     fn reindex_with(
@@ -143,13 +150,14 @@ impl SearchIndex {
         self.search_with_query(&filtered_query, limit)
     }
 
-    fn from_index(index: Index, schema: Schema) -> anyhow::Result<Self> {
+    fn from_index(index: Index, schema: Schema, path: &Path) -> anyhow::Result<Self> {
         let reader = index
             .reader_builder()
             .reload_policy(ReloadPolicy::OnCommitWithDelay)
             .try_into()?;
 
         Ok(Self {
+            path: path.to_path_buf(),
             index,
             reader,
             vault_name_field: schema
@@ -176,10 +184,12 @@ impl SearchIndex {
         loop {
             match self.index.writer(INDEX_WRITER_MEMORY_BUDGET_BYTES) {
                 Err(TantivyError::LockFailure(LockError::LockBusy, _)) => {
-                    anyhow::ensure!(
-                        Instant::now() < deadline,
-                        "gave up after {timeout:?}: another process keeps the search index locked"
-                    );
+                    if Instant::now() >= deadline {
+                        return Err(InUse {
+                            path: self.path.clone(),
+                        }
+                        .into());
+                    }
                     std::thread::sleep(Duration::from_millis(20));
                 }
                 result => return result.map_err(anyhow::Error::from),
@@ -297,6 +307,7 @@ mod tests {
     use notesmith_core::Note;
 
     use super::SearchIndex;
+    use crate::wait::{InUse, WaitBudget};
 
     #[test]
     fn check_integrity_reports_healthy_index() {
@@ -323,16 +334,17 @@ mod tests {
         let error = index
             .wait_for_writer(Duration::from_millis(50))
             .err()
-            .expect("the other writer holds the lock")
-            .to_string();
-        assert!(error.contains("another process"), "{error}");
+            .expect("the other writer holds the lock");
+        assert!(InUse::caused(&error), "{error}");
 
         std::thread::scope(|scope| {
             scope.spawn(move || {
                 std::thread::sleep(Duration::from_millis(100));
                 drop(writer);
             });
-            index.first_reindex("work", &notes).unwrap();
+            index
+                .first_reindex("work", &notes, &mut WaitBudget::default())
+                .unwrap();
         });
         assert_eq!(index.search("words", 10).unwrap().len(), 1);
     }

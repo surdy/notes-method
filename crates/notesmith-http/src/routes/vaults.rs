@@ -184,6 +184,7 @@ pub async fn add_vault(
     crate::config_watcher::add_vault_live(&state, &vault_watchers, &body.name, &vault_path)
         .await
         .map_err(|error| {
+            let error = format!("{error:#}");
             tracing::error!(vault = %body.name, %error, "failed to load newly registered vault");
             internal_error(error)
         })?;
@@ -499,6 +500,43 @@ mod tests {
             state.vaults.contains_key("fresh"),
             "new vault should be loaded into the live engine map by add_vault"
         );
+    }
+
+    #[tokio::test]
+    async fn add_vault_answers_why_a_vault_cannot_be_loaded() {
+        let temp_dir = tempfile::tempdir().unwrap();
+        let config_path = temp_dir.path().join("config.toml");
+        GlobalConfig::default().save_to(&config_path).unwrap();
+        let state = minimal_state(config_path);
+        let cache_path = state
+            .read()
+            .await
+            .dirs
+            .cache_path_for_vault("fresh")
+            .unwrap();
+        fs::create_dir_all(cache_path.parent().unwrap()).unwrap();
+        rusqlite::Connection::open(&cache_path)
+            .unwrap()
+            .execute_batch("CREATE TABLE v_notes (a)")
+            .unwrap();
+
+        let (status, body) = add_vault(
+            State(state),
+            WriteGuard,
+            Json(AddVaultRequest {
+                name: "fresh".to_string(),
+                path: temp_dir.path().join("fresh").to_string_lossy().into_owned(),
+                create: true,
+                kit: None,
+            }),
+        )
+        .await
+        .unwrap_err();
+
+        assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+        let error = body.0["error"].as_str().unwrap();
+        assert!(error.contains("rebuilt from the notes"), "{error}");
+        assert!(error.contains("use DROP TABLE"), "{error}");
     }
 
     #[tokio::test]
