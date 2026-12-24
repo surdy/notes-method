@@ -49,9 +49,8 @@ function parse(texts) {
 
 // What a node stands for.
 const value = ({ kind, source, children }) =>
-  kind === 'LineEnding' ? '\n'
-  : kind === 'Escape' ? source.slice(1)
-  : kind === 'Text' ? source
+  kind === 'Escape' ? source.slice(1)
+  : kind === 'Text' ? source.replace(/\r\n?/g, '\n')
   : children.filter((child) => child.kind !== 'Info').map(value).join('')
 
 // The same for both: [kind, start, end, text], and inlines as text with nodes in between.
@@ -103,14 +102,22 @@ function theirs(note) {
   if (!blocks.includes(undefined)) return blocks
 }
 
+// Code whose text or language needs more than the library has.
+const waiting = new Map([
+  ['commonmark/entity-and-numeric-character-references/977eed4b55', 'entities: its language is `f&ouml;&ouml;`'],
+])
+
 const strings = (value) => JSON.stringify(value)
 
 function report(name, cases, answers = (texts) => parse(texts).map(ours)) {
   const covered = cases.filter(({ expected }) => expected)
   const got = answers(covered.map(({ text }) => text))
+  const waits = ({ id }) => name.includes('pages') && waiting.has(id)
   const wrong = covered
     .map((it, index) => ({ ...it, got: got[index] }))
-    .filter(({ expected, got }) => strings(expected) !== strings(got))
+    // One that waits has to differ, or it is to be taken off the list.
+    .filter((it) => (strings(it.expected) !== strings(it.got)) !== waits(it))
+  for (const { id } of covered.filter(waits)) console.log(`${name}: ${id} waits for ${waiting.get(id)}`)
   console.log(`${name}: ${covered.length} compared, ${wrong.length} differ, ${cases.length - covered.length} skipped`)
   for (const { id, text, expected, got } of wrong.slice(0, 10)) {
     console.log(`  ${id ?? ''} ${strings(text)}\n    expected ${strings(expected)}\n    got      ${strings(got)}`)
@@ -154,7 +161,7 @@ console.log(`  ${compared.filter(has).length} of them with a block of code`)
 const sections = []
 const pages = { 'strict-on': [], 'strict-off': [] }
 const known = ['paragraph', 'code', 'yaml']
-for (const set of ['commonmark', 'gfm', 'handwritten']) {
+for (const set of ['commonmark', 'gfm', 'handwritten', 'interactions', 'links']) {
   const corpus = join(parity, 'corpus', set)
   const captures = join(parity, 'captures', set)
   for (const entry of readdirSync(corpus, { recursive: true, withFileTypes: true })) {
@@ -184,14 +191,31 @@ for (const [setting, cases] of Object.entries(pages)) {
   console.log(`  ${compared.filter(({ expected }) => expected.includes('<code')).length} of them with code`)
 }
 
+// Diagrams are drawn. Their source is not in the page, so it is taken from the note, as the judge does.
+function undrawn(text, html) {
+  const start = '<div class="mermaid node-insert-event">'
+  const sources = [...text.matchAll(/^```mermaid\r?\n([^]*?)^```/gm)].map((match) => match[1])
+  const parts = html.split(start)
+  if (parts.length !== sources.length + 1) return html
+  return parts
+    .map((part, index) => {
+      if (!index) return part
+      let depth = 1
+      const tags = /<(\/?)div\b/g
+      while (depth) depth += tags.exec(part)[1] ? -1 : 1
+      const source = sources[index - 1].replace(/\r\n?/g, '\n').replace(/&/g, '&amp;')
+      return `${start}${source.replace(/</g, '&lt;').replace(/>/g, '&gt;')}${part.slice(tags.lastIndex - 5)}`
+    })
+    .join('')
+}
+
 // The captured page without the colours of code. Nothing, if it has more than we cover.
 function page(text, setting, html) {
   // Entities, footnotes and block ids, comments, images, tags in a text, and breaks of two spaces.
   const outside = text.replace(/^(```+|~~~+)[^]*?^\1/gm, '').replace(/^\ufeff?---\r?\n[^]*?^---/, '')
   if (/&\w|&#|\^|%%|!\\?\[|\]:|\]\(|\]\[|<[!?/a-z]/i.test(outside)) return
-  if (/^(```|~~~).*&/m.test(text)) return
   if (setting === 'strict-on' && /  \r?\n/.test(outside)) return
-  // Diagrams are drawn, and their source is not in the page.
-  if (/<(?!\/?(p|pre|code|br|span|button|svg|rect|path)\b)/.test(html)) return
+  html = undrawn(text, html)
+  if (/<(?!\/?(?:(?:p|pre|code|br|span|button|svg|rect|path)\b|div class="mermaid |div>))/.test(html)) return
   return html.replace(/<span class="token[^>]*>|<\/span>/g, '')
 }
