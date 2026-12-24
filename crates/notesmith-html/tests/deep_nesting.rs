@@ -9,6 +9,8 @@ const WORKER_STACK: usize = 2 * 1024 * 1024;
 /// 10,000 in a release build.
 const LEVELS: usize = 20_000;
 
+const FOOTNOTE: &str = "\n\nSee[^1].\n\n[^1]: note\n";
+
 fn render_on_worker(note: String) -> String {
     std::thread::Builder::new()
         .stack_size(WORKER_STACK)
@@ -87,13 +89,13 @@ fn escaped_carets_are_still_footnotes() {
     }
 }
 
-/// comrak takes quadratic time for these, minutes in a debug build.
+/// comrak takes quadratic time for these, but only where it resolves footnotes. So this does not
+/// have to measure the time.
 #[test]
-fn footnotes_in_one_another_take_linear_time() {
-    let started = std::time::Instant::now();
+fn footnotes_in_one_another_are_not_resolved() {
     for (open, close) in [("^[", "]"), ("[^", "]"), ("[^`]`", "]"), ("[&Hat;", "]")] {
-        let html = render_on_worker(open.repeat(100_000) + "x" + &close.repeat(100_000));
-        assert!(html.contains('x'));
+        let nested = |count| open.repeat(count) + "x" + &close.repeat(count) + FOOTNOTE;
+        assert!(render_on_worker(nested(10)).contains("<sup"), "{open}");
+        assert!(!render_on_worker(nested(20_000)).contains("<sup"), "{open}");
     }
-    assert!(started.elapsed().as_secs() < 30);
 }

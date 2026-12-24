@@ -23,10 +23,10 @@
 //! else in comrak's handling of brackets is. So a note where this could take long gets no
 //! footnotes, either.
 //!
-//! What counts are footnotes that are not closed by the next `]`, or may not be, because of another
-//! bracket, code or HTML in between. Any number of ordinary ones is fine, and so are as many
-//! negated classes of regular expressions, `[^\s]`, and escaped brackets, `[\[12\]](url)`. It takes
-//! hundreds of the others in some 100 KB without an empty line.
+//! What counts are footnotes in one another, and those that hold code, HTML or a link, because these
+//! can hide the `]` that ends them. Any number of others is fine, and so are as many negated classes
+//! of regular expressions, `[^\s]`, and escaped brackets, `[\[12\]](url)`. It takes hundreds of the
+//! first kind in some 100 KB without an empty line, or more than ten in a note of several MB.
 
 use comrak::{Options, markdown_to_html};
 use std::thread;
@@ -40,15 +40,16 @@ const STACK_BYTES_PER_LEVEL: usize = 1024;
 /// For everything but the recursion.
 const STACK_BYTES_BASE: usize = 512 * 1024;
 
-/// How many bytes comrak may collect for the names of footnotes, by [`max_collected`]. It takes
-/// about a quarter of a second for so many.
-const MAX_COLLECTED: usize = 50_000_000;
+/// How much of [`max_work`] comrak may have with the names of footnotes in any note: at most
+/// about a second in a release build.
+const MAX_WORK: usize = 16_000_000 * WORK_PER_NODE;
 
-/// A longer note may have more collected, so many times its length. This is still linear.
-const MAX_COLLECTED_PER_BYTE: usize = 50;
+/// A longer note may take so many times the work of going through all its nodes once. This is still
+/// linear.
+const MAX_ROUNDS: usize = 10;
 
-/// Longer names of footnotes are not looked at to the end, or that would be quadratic, too.
-const MAX_PLAIN_NAME: usize = 1000;
+/// Going to a node takes some 60 ns in a large tree, in which more bytes than this can be copied.
+const WORK_PER_NODE: usize = 64;
 
 /// Like [`markdown_to_html`] with footnotes, for any note.
 pub(crate) fn render(markdown: &str, mut options: Options<'_>) -> String {
@@ -98,66 +99,106 @@ fn may_have_footnotes(markdown: &str) -> bool {
 
 /// Whether comrak resolves the footnotes of the note in linear time.
 fn may_resolve_footnotes(markdown: &str) -> bool {
-    let limit = MAX_COLLECTED.max(markdown.len().saturating_mul(MAX_COLLECTED_PER_BYTE));
-    max_collected(markdown) <= limit
+    let (work, once) = max_work(markdown);
+    work <= MAX_WORK.max(once.saturating_mul(MAX_ROUNDS))
 }
 
-/// An upper bound for the bytes that comrak collects at the `]` of footnotes, not counting plain
-/// names, which are collected once each.
+/// Upper bounds for the work that comrak has at the `]` of footnotes, and for going through the
+/// whole note once.
 ///
-/// No paragraph goes on behind an empty line, so for each `[` it is at most the text up to the last
-/// `]` before one. Brackets are not paired up here: a `]` may be in code, and then does not close
-/// anything.
-fn max_collected(markdown: &str) -> usize {
-    let mut total = 0usize;
+/// The work is the number of bytes, and [`WORK_PER_NODE`] for each node.
+fn max_work(markdown: &str) -> (usize, usize) {
+    let mut work = 0usize;
+    let mut once = 0;
     let mut start = 0;
     let mut end = 0;
     for line in markdown.split_inclusive('\n') {
         end += line.len();
-        if line.trim_matches([' ', '\t', '\r', '\n']).is_empty() {
-            total = total.saturating_add(max_collected_in(&markdown[start..end]));
+        let is_empty = line.trim_matches([' ', '\t', '\r', '\n']).is_empty();
+        if is_empty || end == markdown.len() {
+            let (lines_work, lines_once) = max_work_in(&markdown.as_bytes()[start..end]);
+            work = work.saturating_add(lines_work);
+            once += lines_once;
             start = end;
         }
     }
-    total.saturating_add(max_collected_in(&markdown[start..]))
+    (work, once)
 }
 
-/// [`max_collected`] for lines without an empty one in between.
-fn max_collected_in(lines: &str) -> usize {
-    let Some(last_close) = lines.rfind(']') else {
-        return 0;
-    };
-    let lines = &lines[..=last_close];
-    lines
-        .match_indices('[')
-        .map(|(index, _)| &lines[index + 1..])
-        .filter(|rest| rest.starts_with(['^', '&']) || rest.starts_with(r"\^"))
-        .filter(|rest| !begins_with_plain_name(rest))
-        .fold(0, |total, rest| total.saturating_add(rest.len()))
-}
-
-/// Whether the `[` before `rest` is certainly closed by the next `]`, if comrak takes it for a
-/// bracket at all. Only another bracket, code, an autolink or HTML could prevent that.
-fn begins_with_plain_name(rest: &str) -> bool {
-    let mut bytes = rest.bytes().take(MAX_PLAIN_NAME).peekable();
-    while let Some(byte) = bytes.next() {
+/// [`max_work`] for lines without an empty one in between, which no paragraph goes beyond.
+///
+/// The work for a footnote is what is between its brackets. These are paired up here. Where code,
+/// HTML or the target of a link could hide a bracket from comrak, all open footnotes might end at
+/// any `]`, so they count up to the last one.
+fn max_work_in(lines: &[u8]) -> (usize, usize) {
+    let last_close = lines.iter().rposition(|&byte| byte == b']');
+    let mut work = 0usize;
+    // The work for going through everything before the current byte once.
+    let mut once = 0;
+    let mut once_at_last_close = 0;
+    // The brackets that are open: the value of `once` there, if it begins a footnote.
+    let mut open: Vec<Option<usize>> = Vec::new();
+    // Where the footnotes begin that end nobody knows where: how many, and the sum of `once`.
+    let (mut unknown, mut unknown_begin) = (0usize, 0usize);
+    let mut is_escaped = false;
+    for (index, &byte) in lines.iter().enumerate() {
+        let behind = &lines[index + 1..];
+        let mut hides_brackets = false;
         match byte {
-            b']' => return true,
-            b'[' | b'`' => return false,
-            b'<' if bytes
-                .peek()
-                .is_some_and(|next| next.is_ascii_alphabetic() || b"/!?".contains(next)) =>
-            {
-                return false;
+            b'[' if !is_escaped && Some(index) < last_close => {
+                open.push(begins_footnote(behind).then_some(once));
             }
-            // Whatever is behind it is text, or as harmless as it would be alone.
-            b'\\' => {
-                bytes.next();
+            b']' if !is_escaped => {
+                if let Some(Some(begin)) = open.pop() {
+                    work = work.saturating_add(once - begin);
+                }
+                hides_brackets = behind.starts_with(b"(");
             }
+            // A backslash does not escape the end of code.
+            b'`' => hides_brackets = true,
+            b'<' => hides_brackets = !is_escaped && may_begin_html(behind),
             _ => {}
         }
+        if Some(index) == last_close {
+            once_at_last_close = once;
+        }
+        if hides_brackets {
+            for begin in open.drain(..).flatten() {
+                unknown += 1;
+                unknown_begin = unknown_begin.saturating_add(begin);
+            }
+        }
+        is_escaped = byte == b'\\' && !is_escaped;
+        let before = index.checked_sub(1).map(|before| lines[before]);
+        once += 1 + max_nodes(before, byte) * WORK_PER_NODE;
     }
-    false
+    let unknown_work = unknown
+        .saturating_mul(once_at_last_close)
+        .saturating_sub(unknown_begin);
+    (work.saturating_add(unknown_work), once)
+}
+
+/// Whether comrak could take a `[` before these bytes for the beginning of a footnote.
+fn begins_footnote(behind: &[u8]) -> bool {
+    behind.starts_with(b"^") || behind.starts_with(b"&") || behind.starts_with(br"\^")
+}
+
+/// Whether a `<` before these bytes could begin HTML or an autolink.
+fn may_begin_html(behind: &[u8]) -> bool {
+    behind
+        .first()
+        .is_some_and(|next| next.is_ascii_alphabetic() || b"/!?".contains(next))
+}
+
+/// How many nodes comrak makes at most because of this byte: one for it and one for text behind it.
+fn max_nodes(before: Option<u8>, byte: u8) -> usize {
+    match byte {
+        b'\n' | b'\r' | b'_' | b'*' | b'"' | b'`' | b'\\' | b'&' | b'<' | b'[' | b']' | b'!'
+        | b'$' | b'~' => 2,
+        // These are part of a text that has begun.
+        b'.' | b'-' | b':' | b'\'' if !before.is_some_and(|byte| byte.is_ascii_alphanumeric()) => 2,
+        _ => 0,
+    }
 }
 
 /// An upper bound for the depth of comrak's tree.
@@ -224,7 +265,7 @@ mod tests {
             ),
         ] {
             let brackets = note.matches("[^").count() + note.matches(r"[\").count();
-            assert!(note.len() * brackets > MAX_COLLECTED);
+            assert!(note.len() * brackets > 50_000_000);
             let html = render(&(note + FOOTNOTE), options());
             assert!(html.contains("See<sup"));
         }
@@ -249,30 +290,64 @@ mod tests {
         }
         // Every paragraph is on its own, and nothing is collected without a `]`.
         assert!(may_resolve_footnotes(&"[^ [^ a ]]\n\n".repeat(100_000)));
-        assert_eq!(max_collected(&"^[".repeat(100_000)), 0);
+        assert_eq!(max_work(&"^[".repeat(100_000)).0, 0);
     }
 
+    /// Few footnotes around so many nodes take as long as many around a long text.
     #[test]
-    fn plain_names() {
+    fn nodes_are_counted() {
+        let around = |lines| "[^a".repeat(100) + &"a\n".repeat(lines) + &"]".repeat(100);
+        assert!(may_resolve_footnotes(&around(10_000)));
+        assert!(!may_resolve_footnotes(&around(100_000)));
+        assert!(!may_resolve_footnotes(&around(1_000_000)));
+        assert!(may_resolve_footnotes(&around(1_000_000).replace('\n', "b")));
+    }
+
+    /// The rest of the paragraph is only counted if the footnote may end behind it.
+    #[test]
+    fn footnotes_end_at_their_bracket() {
+        let may_go_on = |rest: &str| {
+            let (work, once) = max_work(&format!("[{rest}{} ]", " word".repeat(1_000)));
+            work > once / 2
+        };
         for rest in [
-            "^1]", r"^\s]", r"^\]]", r"^\[a\]]", r"^\\]", "^<>]", "^a < b]", "&amp;]", "^a\rb]",
+            "^1]",
+            r"^\s]",
+            r"^\]]",
+            r"^\[a\]]",
+            r"^\\]",
+            "^<>]",
+            "^a < b]",
+            r"^\<a]",
+            "&amp;]",
+            "^a\rb]",
             "^a\nb]",
+            "^[a]]",
+            "^a[b][c]]",
+            r"^\\[\\]]",
+            "a]",
+            r"a\[^b",
+            r"\]",
+            "^1](",
         ] {
-            assert!(begins_with_plain_name(rest), "{rest:?}");
+            assert!(!may_go_on(rest), "{rest:?}");
         }
-        let long = "^".to_string() + &"a".repeat(MAX_PLAIN_NAME) + "]";
         for rest in [
             "^",
-            r"^\]",
             "^[a]",
-            "^`]`",
+            r"^\]",
+            r"\^",
+            "&",
+            "^`]`]",
+            r"^\`]",
             "^<a b=']'>]",
             "^</a>]",
             "^<!]>]",
             "^<?]?>]",
-            &long,
+            "^[a](])]",
+            "a[^b",
         ] {
-            assert!(!begins_with_plain_name(rest), "{rest:?}");
+            assert!(may_go_on(rest), "{rest:?}");
         }
     }
 
