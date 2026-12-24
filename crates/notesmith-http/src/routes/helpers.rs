@@ -36,7 +36,9 @@ pub(crate) fn internal_error(error: impl std::fmt::Display) -> (StatusCode, Json
 pub(crate) fn query_error(error: QueryError) -> (StatusCode, Json<Value>) {
     let status = match error {
         QueryError::NotReadOnly => StatusCode::BAD_REQUEST,
-        QueryError::ExecutionError(_) => StatusCode::UNPROCESSABLE_ENTITY,
+        QueryError::ExecutionError(_) | QueryError::TookTooLong(_) => {
+            StatusCode::UNPROCESSABLE_ENTITY
+        }
     };
     (status, Json(json!({ "error": error.to_string() })))
 }

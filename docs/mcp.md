@@ -59,6 +59,10 @@ The MCP operations wrap the existing vault engine, SQLite cache, search index, r
 | `youtube_transcript` | `url` |
 | `read_document` | `path`, `save?`, `folder?` |
 
+`query_sql` answers with at most 10,000 rows or 32 MiB of values, and says `truncated: true`
+if there is more. It stops a query that takes longer than 10 seconds with an error, because the
+rest of the vault waits for it.
+
 ## Resources
 
 | Resource URI | Description |

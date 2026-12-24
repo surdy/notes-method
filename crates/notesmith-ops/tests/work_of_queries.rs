@@ -93,3 +93,12 @@ fn reading_all_notes_or_tasks_grows_with_the_vault_and_not_with_its_square() {
     }
     assert!(slow.is_empty(), "{slow:#?}");
 }
+
+#[test]
+fn a_query_without_an_end_says_that_rows_are_missing() {
+    let vault = meetings(1);
+    let endless = "WITH RECURSIVE c(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM c) SELECT n FROM c";
+    let answer = vault.ops.query_sql(endless).unwrap();
+    assert_eq!(answer["truncated"], true);
+    assert_eq!(answer["row_count"], 10_000);
+}

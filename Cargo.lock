@@ -3750,6 +3750,7 @@ dependencies = [
  "insta",
  "minijinja",
  "notesmith-core",
+ "notesmith-query",
  "notesmith-vault",
  "rusqlite",
  "serde",

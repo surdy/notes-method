@@ -1,15 +1,47 @@
+use std::time::{Duration, Instant};
+
 use notesmith_index::VaultCache;
-use rusqlite::{Connection, types::ValueRef};
+use rusqlite::{Connection, ErrorCode, types::ValueRef};
 use serde::{Deserialize, Serialize};
 use serde_json::Value as JsonValue;
+
+use crate::DEFAULT_MAX_ROWS;
+
+/// After how many of SQLite's steps the time is looked at. A step can be a call of a function
+/// on a long text, so not many.
+const STEPS_BETWEEN_CHECKS: i32 = 100;
+
+/// What a value of an answer takes in memory besides its text.
+const VALUE_BYTES: usize = 32;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct QueryResult {
     pub columns: Vec<String>,
     pub rows: Vec<Vec<JsonValue>>,
     pub row_count: usize,
+    /// Whether there are more rows than `rows` holds.
     #[serde(default)]
     pub truncated: bool,
+}
+
+/// How much one query may take.
+struct Limits {
+    /// It holds the vault's only connection, so everything else that reads or writes the
+    /// cache waits for it.
+    time: Duration,
+    rows: usize,
+    /// Of the values of all rows together.
+    bytes: usize,
+}
+
+impl Default for Limits {
+    fn default() -> Self {
+        Self {
+            time: Duration::from_secs(10),
+            rows: DEFAULT_MAX_ROWS,
+            bytes: 32 * 1024 * 1024,
+        }
+    }
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -18,6 +50,8 @@ pub enum QueryError {
     ExecutionError(String),
     #[error("Only SELECT statements are allowed")]
     NotReadOnly,
+    #[error("The query took longer than {} seconds and was stopped", .0.as_secs_f64())]
+    TookTooLong(Duration),
 }
 
 /// Has SQLite refuse every change of the database until this is dropped.
@@ -44,6 +78,29 @@ impl Drop for ReadOnly<'_> {
     }
 }
 
+/// Stops what runs on a connection after a time, until this is dropped.
+struct TimeLimit<'conn> {
+    conn: &'conn Connection,
+}
+
+impl<'conn> TimeLimit<'conn> {
+    fn start(conn: &'conn Connection, limit: Duration) -> Self {
+        let started = Instant::now();
+        conn.progress_handler(
+            STEPS_BETWEEN_CHECKS,
+            Some(move || started.elapsed() > limit),
+        );
+        Self { conn }
+    }
+}
+
+impl Drop for TimeLimit<'_> {
+    fn drop(&mut self) {
+        self.conn.progress_handler(0, None::<fn() -> bool>);
+    }
+}
+
+/// Runs a query with at most [`DEFAULT_MAX_ROWS`] rows.
 pub fn execute_sql(cache: &VaultCache, sql: &str) -> Result<QueryResult, QueryError> {
     execute_sql_with_options(cache, sql, None)
 }
@@ -53,17 +110,37 @@ pub fn execute_sql_with_options(
     sql: &str,
     max_rows: Option<usize>,
 ) -> Result<QueryResult, QueryError> {
+    let limits = Limits {
+        rows: max_rows.unwrap_or(DEFAULT_MAX_ROWS),
+        ..Limits::default()
+    };
+    execute_within(&cache.connection(), sql, &limits)
+}
+
+/// [`execute_sql`] on a connection of the caller's own.
+pub fn execute_sql_on(conn: &Connection, sql: &str) -> Result<QueryResult, QueryError> {
+    execute_within(conn, sql, &Limits::default())
+}
+
+fn execute_within(
+    conn: &Connection,
+    sql: &str,
+    limits: &Limits,
+) -> Result<QueryResult, QueryError> {
+    let query_error = |err: rusqlite::Error| match err.sqlite_error_code() {
+        Some(ErrorCode::OperationInterrupted) => QueryError::TookTooLong(limits.time),
+        _ => QueryError::ExecutionError(err.to_string()),
+    };
+
     let trimmed = sql.trim().to_uppercase();
     if !trimmed.starts_with("SELECT") && !trimmed.starts_with("WITH") {
         return Err(QueryError::NotReadOnly);
     }
 
-    let conn = cache.connection();
-    let _read_only =
-        ReadOnly::start(&conn).map_err(|err| QueryError::ExecutionError(err.to_string()))?;
-    let mut stmt = conn
-        .prepare(sql)
-        .map_err(|err| QueryError::ExecutionError(err.to_string()))?;
+    let _read_only = ReadOnly::start(conn).map_err(query_error)?;
+    // After `ReadOnly`, so that it ends before: SQLite must not stop the end of that.
+    let _time_limit = TimeLimit::start(conn, limits.time);
+    let mut stmt = conn.prepare(sql).map_err(query_error)?;
     // `WITH` can also start a statement that writes.
     if !stmt.readonly() {
         return Err(QueryError::NotReadOnly);
@@ -78,23 +155,19 @@ pub fn execute_sql_with_options(
 
     let mut rows = Vec::new();
     let mut truncated = false;
-    let mapped_rows = stmt
-        .query_map([], |row| {
-            let mut values = Vec::with_capacity(column_count);
-            for index in 0..column_count {
-                values.push(json_value(row.get_ref(index)?));
-            }
-            Ok(values)
-        })
-        .map_err(|err| QueryError::ExecutionError(err.to_string()))?;
-
-    for row in mapped_rows {
-        let row = row.map_err(|err| QueryError::ExecutionError(err.to_string()))?;
-        if max_rows.is_some_and(|limit| rows.len() >= limit) {
+    let mut bytes = 0;
+    let mut found = stmt.query([]).map_err(query_error)?;
+    while let Some(row) = found.next().map_err(query_error)? {
+        let values = (0..column_count)
+            .map(|index| row.get_ref(index))
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .map_err(query_error)?;
+        bytes += values.iter().map(size).sum::<usize>();
+        if rows.len() >= limits.rows || bytes > limits.bytes {
             truncated = true;
             break;
         }
-        rows.push(row);
+        rows.push(values.into_iter().map(json_value).collect());
     }
 
     let row_count = rows.len();
@@ -104,6 +177,14 @@ pub fn execute_sql_with_options(
         row_count,
         truncated,
     })
+}
+
+fn size(value: &ValueRef<'_>) -> usize {
+    VALUE_BYTES
+        + match value {
+            ValueRef::Text(text) => text.len(),
+            _ => 0,
+        }
 }
 
 /// The value of a column as JSON. It cannot fail: SQLite does not check that text is UTF-8,
@@ -122,10 +203,82 @@ fn json_value(value: ValueRef<'_>) -> JsonValue {
 
 #[cfg(test)]
 mod tests {
+    use std::time::Duration;
+
     use notesmith_index::VaultCache;
     use serde_json::json;
 
-    use super::{QueryError, execute_sql, execute_sql_with_options};
+    use super::{Limits, QueryError, execute_sql, execute_sql_with_options, execute_within};
+    use crate::DEFAULT_MAX_ROWS;
+
+    const NO_TIME: Limits = Limits {
+        time: Duration::ZERO,
+        rows: DEFAULT_MAX_ROWS,
+        bytes: usize::MAX,
+    };
+
+    /// The numbers from 1 as `c(n)`: many steps without reading a table.
+    fn numbers(end: u32) -> String {
+        format!("WITH RECURSIVE c(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM c WHERE n < {end}) ")
+    }
+
+    #[test]
+    fn stops_a_query_that_takes_too_long_and_goes_on_with_the_next() {
+        let cache = VaultCache::open_in_memory().unwrap();
+        let count = |end| numbers(end) + "SELECT COUNT(*) FROM c";
+
+        let error = execute_within(&cache.connection(), &count(5_000_000), &NO_TIME).unwrap_err();
+        assert!(matches!(error, QueryError::TookTooLong(_)), "{error}");
+
+        let result = execute_sql(&cache, &count(100_000)).unwrap();
+        assert_eq!(result.rows, vec![vec![json!(100_000)]]);
+    }
+
+    #[test]
+    fn looks_at_the_time_between_a_few_costly_steps() {
+        let cache = VaultCache::open_in_memory().unwrap();
+        let sql = numbers(200) + "SELECT SUM(length(hex(zeroblob(10)))) FROM c";
+        let error = execute_within(&cache.connection(), &sql, &NO_TIME).unwrap_err();
+        assert!(matches!(error, QueryError::TookTooLong(_)), "{error}");
+    }
+
+    #[test]
+    fn the_time_limit_ends_with_the_query() {
+        let cache = VaultCache::open_in_memory().unwrap();
+        execute_within(&cache.connection(), "SELECT 1", &NO_TIME).unwrap();
+
+        let count: i64 = cache
+            .connection()
+            .query_row(&(numbers(100_000) + "SELECT COUNT(*) FROM c"), [], |row| {
+                row.get(0)
+            })
+            .unwrap();
+
+        assert_eq!(count, 100_000);
+    }
+
+    #[test]
+    fn an_endless_answer_ends_after_the_default_number_of_rows() {
+        let cache = VaultCache::open_in_memory().unwrap();
+        let endless = "WITH RECURSIVE c(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM c) \
+                       SELECT n FROM c";
+        let result = execute_sql(&cache, endless).unwrap();
+        assert_eq!(result.row_count, DEFAULT_MAX_ROWS);
+        assert!(result.truncated);
+    }
+
+    #[test]
+    fn an_answer_of_large_values_ends_after_fewer_rows() {
+        let cache = VaultCache::open_in_memory().unwrap();
+        let limits = Limits {
+            bytes: 10_000,
+            ..Limits::default()
+        };
+        let sql = numbers(100) + "SELECT hex(zeroblob(500)) FROM c";
+        let result = execute_within(&cache.connection(), &sql, &limits).unwrap();
+        assert_eq!(result.row_count, 9);
+        assert!(result.truncated);
+    }
 
     #[test]
     fn rejects_delete_statements() {

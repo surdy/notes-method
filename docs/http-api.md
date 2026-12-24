@@ -949,6 +949,8 @@ curl http://127.0.0.1:27183/api/v/work/embeddings/stats
 ### `POST /api/v/{vault}/query/sql`
 
 Execute read-only SQL against the SQLite cache. Only `SELECT` and `WITH` statements are allowed.
+A query is stopped after 10 seconds, because the rest of the vault waits for it. An answer also
+ends, with `truncated: true`, when its values take 32 MiB.
 
 **Request body:**
 ```json
@@ -991,7 +993,7 @@ Execute read-only SQL against the SQLite cache. Only `SELECT` and `WITH` stateme
 **Errors:**
 - `400` — non-SELECT statement attempted
 - `404` — vault not found
-- `422` — SQL syntax or execution error
+- `422` — SQL syntax or execution error, or a query that took longer than 10 seconds; `error` says which
 
 **Example:**
 ```bash

@@ -32,7 +32,13 @@ pub fn format_query_as_markdown_table(result: &QueryResult) -> String {
         .collect::<Vec<_>>()
         .join("\n");
 
-    format!("{header}\n{separator}\n{rows}")
+    let more = if result.truncated {
+        format!("\n\n(only the first {} rows)", result.rows.len())
+    } else {
+        String::new()
+    };
+
+    format!("{header}\n{separator}\n{rows}{more}")
 }
 
 pub fn format_markdown_cell(value: &Value) -> String {
@@ -116,6 +122,21 @@ mod tests {
         assert_eq!(
             format_query_as_markdown_table(&result),
             "| title |\n| --- |\n| Inbox |"
+        );
+    }
+
+    #[test]
+    fn format_query_as_markdown_table_says_that_rows_are_missing() {
+        let result = QueryResult {
+            columns: vec!["title".to_string()],
+            rows: vec![vec![json!("Inbox")]],
+            row_count: 1,
+            truncated: true,
+        };
+
+        assert_eq!(
+            format_query_as_markdown_table(&result),
+            "| title |\n| --- |\n| Inbox |\n\n(only the first 1 rows)"
         );
     }
 

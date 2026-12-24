@@ -632,7 +632,8 @@ score a run by what it actually did to the vault (ADR 0025 amendment):
 
   A non-empty result (or a single truthy scalar) is **success**; an empty /
   false result is a **failure** (reason `success_when predicate not
-  satisfied`); a SQL error or a non-SELECT statement is a job-config failure
+  satisfied`); a SQL error, a non-SELECT statement or a query that takes longer
+  than 10 seconds is a job-config failure
   carrying the error. When present, `success_when` **overrides** the default
   write-attribution verdict (including `no_writes`) — the write metadata is
   still recorded. It is SELECT-only, reusing the same read-only guard as prompt

@@ -6,7 +6,7 @@ use std::process::Stdio;
 use std::time::Duration;
 
 use chrono::{Datelike, Local};
-use rusqlite::types::ValueRef;
+use notesmith_query::QueryError;
 use serde::{Deserialize, Serialize};
 use serde_json::Value as JsonValue;
 
@@ -383,36 +383,19 @@ fn execute_context_queries_json(
 fn execute_readonly_query(
     conn: &rusqlite::Connection,
     sql: &str,
-) -> Result<Vec<HashMap<String, JsonValue>>, rusqlite::Error> {
-    let trimmed = sql.trim_start();
-    if !(trimmed.starts_with("SELECT")
-        || trimmed.starts_with("select")
-        || trimmed.starts_with("WITH")
-        || trimmed.starts_with("with"))
-    {
-        return Err(rusqlite::Error::InvalidQuery);
+) -> Result<Vec<HashMap<String, JsonValue>>, QueryError> {
+    let result = notesmith_query::execute_sql_on(conn, sql)?;
+    if result.truncated {
+        tracing::warn!(
+            rows = result.row_count,
+            "a template's query found more rows"
+        );
     }
-
-    let mut stmt = conn.prepare(sql)?;
-    if !stmt.readonly() {
-        return Err(rusqlite::Error::InvalidQuery);
-    }
-    let column_names: Vec<String> = stmt.column_names().iter().map(|s| s.to_string()).collect();
-    let rows = stmt.query_map([], |row| {
-        let mut map = HashMap::new();
-        for (i, name) in column_names.iter().enumerate() {
-            let json_val = match row.get_ref(i)? {
-                ValueRef::Null => JsonValue::Null,
-                ValueRef::Integer(n) => serde_json::json!(n),
-                ValueRef::Real(f) => serde_json::json!(f),
-                ValueRef::Text(s) => serde_json::json!(String::from_utf8_lossy(s)),
-                ValueRef::Blob(_) => JsonValue::Null,
-            };
-            map.insert(name.clone(), json_val);
-        }
-        Ok(map)
-    })?;
-    rows.collect()
+    Ok(result
+        .rows
+        .into_iter()
+        .map(|row| result.columns.iter().cloned().zip(row).collect())
+        .collect())
 }
 
 pub async fn run_pre_render_hook(
@@ -601,7 +584,10 @@ fn query_db(db_path: &Path, sql: &str) -> minijinja::Value {
 
     match execute_readonly_query(&conn, sql) {
         Ok(rows) => minijinja::Value::from_serialize(rows),
-        Err(_) => minijinja::Value::from_serialize(Vec::<JsonValue>::new()),
+        Err(error) => {
+            tracing::warn!(error = %error, "a template's query failed");
+            minijinja::Value::from_serialize(Vec::<JsonValue>::new())
+        }
     }
 }
 
@@ -877,7 +863,16 @@ mod tests {
     fn execute_readonly_query_rejects_non_select_queries() {
         let conn = Connection::open_in_memory().unwrap();
         let error = execute_readonly_query(&conn, "DELETE FROM tasks").unwrap_err();
-        assert!(matches!(error, rusqlite::Error::InvalidQuery));
+        assert!(matches!(error, QueryError::NotReadOnly));
+    }
+
+    #[test]
+    fn a_context_query_without_an_end_is_cut_off() {
+        let conn = Connection::open_in_memory().unwrap();
+        let endless = "WITH RECURSIVE c(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM c) \
+                       SELECT n FROM c";
+        let rows = execute_readonly_query(&conn, endless).unwrap();
+        assert_eq!(rows.len(), notesmith_query::DEFAULT_MAX_ROWS);
     }
 
     #[test]

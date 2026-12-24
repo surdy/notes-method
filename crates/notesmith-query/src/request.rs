@@ -1,5 +1,6 @@
 use serde::{Deserialize, Serialize};
 
+/// How many rows a query answers with if its caller does not say.
 pub const DEFAULT_MAX_ROWS: usize = 10_000;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
