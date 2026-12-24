@@ -217,6 +217,11 @@ fn links_with_an_address() {
         "[a](Two%20words.md 't') [b](#c) [](d)",
         "Two words.md|a, #c|b, d|",
     );
+    // A guess: a hard line break is a line ending.
+    links("[a  \nb](c)", "c|a\nb");
+    // Behind a `</a>` references are read, too. One without a definition is text. A guess.
+    links("[</a>[b][c&amp;] [d]](e)", "e|[b][c&amp;] [d]");
+    links("[</a>[b][c]](e)\n\n[c]: f", "e|b");
     // links/boundary-link-emphasis-and-others-in-text, boundary-link-address-in-text, boundary-link-wikilink-in-text
     // Highlights and maths are not read yet.
     links("[==a== ~~b~~ $c$](d)", "d|==a== b $c$");

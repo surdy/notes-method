@@ -13,8 +13,8 @@ const SIZE: usize = 1 << 18;
 /// Bytes for each byte of the note: one node of 24 for each, as in `>>>>`, or two for each two, as in
 /// `- - - -`.
 const KEPT: f64 = 24.5;
-/// The same. A line takes 12 more, an item 16, and a bracket 16 with 8 while it waits for its end, in a list that grows by a
-/// copy.
+/// The same. A line takes 12 more, an item 16, and a bracket 16 with 8 while it waits for its end, in a list that
+/// grows by a copy.
 const PEAK: f64 = 29.5;
 /// Whatever the note is, by the budgets of lines, of nodes and of markers. Each line can be an item.
 const MOST: usize = 210 << 20;

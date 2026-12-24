@@ -152,6 +152,9 @@ mod tests {
         // For each block.
         assert_eq!(refusal("`a ``b `c\n\n`a `b"), None);
         assert_eq!(refusal("`a ``b `c\n`"), Some(Refusal::TooManyMarkers));
+        // Brackets too, which have a list of their own.
+        assert_eq!(refusal("[ [ [\n\n["), None);
+        assert_eq!(refusal("[ [ [\n["), Some(Refusal::TooManyMarkers));
     }
 
     /// Lines without a marker below many quotes cost the most.
@@ -176,8 +179,8 @@ mod tests {
     }
 
     /// Wherever the budget ends, also within a paragraph that is all of the note, the work ends after a few
-    /// more looks at the note, for which the ends of what is open are found once. So a text that takes too long by a mistake is refused in time, whatever the
-    /// mistake is.
+    /// more looks at the note, for which the ends of what is open are found once. So a text that takes too long by
+    /// a mistake is refused in time, whatever the mistake is.
     #[test]
     fn the_budget_holds_within_blocks() {
         let bytes = 1 << 14;

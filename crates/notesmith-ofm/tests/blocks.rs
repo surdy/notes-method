@@ -814,6 +814,10 @@ fn strikethrough() {
     assert_eq!(short("a ~~ b~~\n"), "a ~~ b~~");
     assert_eq!(short("a ~~b ~~~ c\n"), "a -b ~- c");
     assert_eq!(short("a ~~~~ b\n"), "a -- b");
+    // From remark-parse 8 alone: at the start of a line there is white space before them, so they end nothing.
+    assert_eq!(short("~~a\n~~"), "~~a/~~");
+    assert_eq!(short(">~~a\n>~~"), "«~~a/~~»");
+    assert_eq!(short("~~a\nb ~~~"), "-a/b ~-");
 }
 
 #[test]
@@ -1004,10 +1008,18 @@ fn links() {
     assert_eq!(short("[link](\\(foo\\))"), "⦅link→^(foo^)⦆");
     assert_eq!(short("[link](foo\\)\\:)"), "⦅link→foo^)^:⦆");
     assert_eq!(short("[a](b\\ c)"), "⦅a→b\\ c⦆");
+    // links/boundary-link-line-ending-in-destination, the next from remark-parse 8 alone
+    assert_eq!(short("[a](b\\\nc)"), "⦅a→b^\nc⦆");
+    assert_eq!(short("[a](\\\nb c)"), "⦅a?⦆(!/b c)");
+    // An angle bracket is one only at the start, but white space can be before it.
+    assert_eq!(short("[a](b<c)"), "⦅a→b<c⦆");
+    assert_eq!(short("[a](b<c d>)"), "⦅a?⦆(b⟨<c d>⟩)");
+    assert_eq!(short("[a]( \n <b c>)"), "⦅a→b c⦆");
     // In angle brackets nothing but the `>` counts, on the same line. From remark-parse 8 alone, but for the last,
     // 1b0bb6f1ab.
     assert_eq!(short("[a](<b\\>)"), "⦅a→b\\⦆");
     assert_eq!(short("[a](<b>c)"), "⦅a?⦆(⟨<b>⟩c)");
+    assert_eq!(short("[a](<b>\"c\")"), "⦅a?⦆(⟨<b>⟩\"c\")");
     assert_eq!(short("[a](<b\nc>)"), "⦅a?⦆(⟨<b/c>⟩)");
     // Titles: 8c2a9b279a, a707482bb1, malformed-title-without-space. The rest is from remark-parse 8 alone.
     assert_eq!(short("[a](b 'c\"d')"), "⦅a→b\"c\"d\"⦆");
@@ -1176,6 +1188,8 @@ fn definitions() {
     assert_eq!(short("[\nfoo\n]: /url\nbar"), "⦅[/foo/]→/url⦆ bar");
     // handwritten/links/malformed-definition-label-over-blank-line
     assert_eq!(short("[a\n\nb]: c\n\n[a b]"), "⦅[a//b]→c⦆ ⦅a b⇒⦆");
+    // From remark-parse 8 alone: a backslash at the end of a line is only for the line ending.
+    assert_eq!(short("[a\\\n]: b"), "⦅[a\\/]→b⦆");
     // Several, of which the first counts: a39691dad4
     assert_eq!(
         short("[a]: b\n[A]: c 'd'\n[a]: e"),

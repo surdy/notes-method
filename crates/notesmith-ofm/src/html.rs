@@ -501,7 +501,8 @@ impl Writer<'_> {
         }
     }
 
-    /// Its first child counts as the node after a line break, by a guess.
+    /// Its first child counts as the node after a line break: `a`, two spaces, a line ending
+    /// and `_ b_` gives `<em>b</em>`, which is captured, but not in the corpus.
     fn open_inline(&mut self, tag: &str) {
         self.html.push(tag);
         if self.trim == Trim::Text {
@@ -692,7 +693,7 @@ fn first_number(list: &str) -> Cow<'_, str> {
         "" if !digits.is_empty() => "0".into(),
         number if number.len() <= 15 => number.into(),
         number => match number.parse::<f64>() {
-            // A guess.
+            // lists/malformed-item-number-of-400-digits
             Ok(f64::INFINITY) => "Infinity".into(),
             Ok(number) if number >= 1e21 => format!("{number:e}").replace('e', "e+").into(),
             Ok(number) => number.to_string().into(),
@@ -845,7 +846,7 @@ impl Html {
 
     /// In double quotes. All that is not encoded is ASCII, and only `&` of it has to be escaped.
     fn push_address(&mut self, address: &str) {
-        const DIGITS: &str = "0123456789ABCDEF";
+        const DIGITS: &[u8; 16] = b"0123456789ABCDEF";
         // What stays as it is goes in one piece, because an address can be long and be there many times.
         let mut start = 0;
         for (at, byte) in address.bytes().enumerate() {
@@ -859,11 +860,9 @@ impl Html {
                 self.push("&amp;");
                 continue;
             }
-            self.push("%");
-            for digit in [byte / 16, byte % 16] {
-                let digit = digit as usize;
-                self.push(DIGITS.get(digit..=digit).unwrap_or_default());
-            }
+            let digit = |of: u8| DIGITS.get(usize::from(of)).copied().unwrap_or_default();
+            let encoded = [b'%', digit(byte / 16), digit(byte % 16)];
+            self.push(std::str::from_utf8(&encoded).unwrap_or_default());
         }
         self.push(address.get(start..).unwrap_or_default());
     }

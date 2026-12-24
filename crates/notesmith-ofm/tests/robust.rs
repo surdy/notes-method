@@ -248,7 +248,9 @@ fn hard_patterns() {
 /// Counted, because times differ from run to run. Each block counts as twenty, however short it is.
 #[test]
 fn steps_grow_with_the_note() {
-    let per_byte = |text: &str| parse_counting(text).unwrap().1 as f64 / text.len() as f64;
+    let per_byte = |text: &str| {
+        parse_counting(text).map_or(f64::INFINITY, |it| it.1 as f64) / text.len() as f64
+    };
     let (small, large) = (common::all(1 << 14), common::all(1 << 18));
     for ((name, small), (_, large)) in small.iter().zip(&large) {
         let (small, large) = (per_byte(small), per_byte(large));
@@ -307,6 +309,7 @@ fn steps_are_counted() {
         ("```&amp;\\&#65\n```\n<a://b&amp;c&d>\n", 224),
         ("a *b **c** _d* ***e\n", 128),
         ("a ~~b ~~~ __c d_e__ _ f\n", 131),
+        ("a ** ******** b\n", 114),
         ("[a](b 'c') ![d](<e>)\n", 136),
         ("[a](b(c) \"d [e] [f][g [h\n", 173),
         ("[a]: b\n[c d]: <e> 'f'\n\n[a][c D] [e]\n", 225),

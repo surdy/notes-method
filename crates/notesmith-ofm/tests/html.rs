@@ -150,7 +150,12 @@ fn emphasis() {
     check_paragraph("a ~~~b~~~ c", html, html);
     // commonmark/emphasis-and-strong-emphasis/208bd8bd3f
     check_paragraph("*foo\nbar*", "<em>foo\nbar</em>", "<em>foo<br>\nbar</em>");
-    // Guesses, on the list of what needs a capture.
+    // The first three are captured, but not in the corpus. The last is a guess, on the list of what needs a
+    // capture.
+    let html = "a<br>\n<em>b</em>";
+    check_paragraph("a  \n_ b_", html, html);
+    let html = "a <em>b<br>\n</em> c";
+    check_paragraph("a _b  \n_ c", html, html);
     let html = "a<br>\n<em>b</em> c";
     check_paragraph("a  \n_ b_ c", html, html);
     check_paragraph("a\n_ b_", "a\n<em> b</em>", "a<br>\n<em>b</em>");

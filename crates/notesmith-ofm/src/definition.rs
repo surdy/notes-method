@@ -182,7 +182,7 @@ fn title_end(content: &Content, start: Place, steps: &mut Steps) -> (u32, Option
         };
         // The line ending is still before the place where it fails.
         let first = content.rest(next).first();
-        if first == Some(&mark) || (first.is_none() && content.next_line(next).is_some()) {
+        if first == Some(&mark) || first.is_none() {
             return (next.at - 1, None);
         }
         place = next;
