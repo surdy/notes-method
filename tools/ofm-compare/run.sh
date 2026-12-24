@@ -1,0 +1,27 @@
+#!/usr/bin/env bash
+# Compares the blocks of notesmith-ofm with those of remark-parse 8 on random texts, and with those
+# in the committed captures of Obsidian. A help for whoever ports a rule. CI does not run it: what
+# decides is Obsidian, through notesmith-parity.
+#
+#     tools/ofm-compare/run.sh [COUNT [SEED]]
+#
+# Needs Docker, or ENGINE=podman, and the network. Writes only to target/ofm-compare.
+set -euo pipefail
+
+repo=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd -P)
+engine=${ENGINE:-docker}
+work=target/ofm-compare
+in_container() {
+    "$engine" run --rm --user "$(id -u):$(id -g)" --security-opt label=disable \
+        --volume "$repo:/repo" --workdir /repo --env HOME=/tmp \
+        --env RUSTUP_TOOLCHAIN=1.97.1 --env CARGO_HOME="/repo/$work/cargo" "$@"
+}
+
+mkdir -p "$repo/$work"
+# The locked versions that ADR 0027 allows.
+cp "$repo"/spikes/parser-bakeoff/reference/package*.json "$repo/tools/ofm-compare/compare.mjs" "$repo/$work"
+in_container docker.io/library/rust:1.97.1-bookworm \
+    cargo build --quiet --release --locked -p notesmith-ofm --example blocks --target-dir "$work/build"
+in_container docker.io/library/node:22-bookworm-slim@sha256:c88745c2d38bc82ba20d2bdfdb18423b1d2b8968dbcfc6dbae140044ed14b31e \
+    sh -c "cd $work && npm ci --silent --ignore-scripts && node compare.mjs \
+        build/release/examples/blocks /repo/test-fixtures/obsidian-parity ${1:-200000} ${2:-1}"
