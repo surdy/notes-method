@@ -170,6 +170,9 @@ the order and replace the means:**
 - Containers wait in a list of work to do instead of calling the parser again.
 - Each line is looked at once per level of nesting. With a limit on nesting, that is linear, but not
   cheap: see below.
+- **Headings** are as in remark-parse 8 in all 846 captured ones: with a line below, they have only one
+  line of text, and nothing else may be in the line below. `data-heading` and `headings` in the
+  metadata have the text as it stands, with its markup. `headings` has only outermost ones.
 - What can start a block, and what can interrupt a paragraph, a list or a quote, are ordered lists,
   as there. The first character of the line rules most of them out.
 
@@ -414,6 +417,23 @@ Promotions are not listed. Lines are without tests, which will be about as many 
 expectations that are taken from captures. Each of them already needs the counter of steps and the
 random notes to pass.
 
+### #317, in parts
+
+Each is a branch and a review of its own, on top of the one before.
+
+| | Part | Why there | What was provisional and goes |
+|---|---|---|---|
+| 1 | Headings, lines across the page | they need nothing else, are scored at once, and lists, quotes and paragraphs have to know where they start | |
+| 2 | Quotes and lists | most of what fails has one, and all that comes later has to work inside of them | `starts_container` |
+| 3 | Finding raw HTML | the last that can interrupt a paragraph or a quote. `<a ` also switches links off | |
+| 4 | Entities | small, and links need them for their address | |
+| 5 | Emphasis, strong, strikethrough, line breaks of two spaces | the first inlines with others inside, so the limits come here, first without links | that code always wins |
+| 6 | Links, images, references, definitions | need the limits, entities, and HTML | `Around::has_bracket` |
+| 7 | Addresses without markers | only where links are not switched off | |
+| 8 | Tables | the content of a cell needs all inlines | `Around::is_table` |
+
+`opens_comment` in `block.rs` and `Around::is_comment` stay until #321.
+
 ### After it
 
 | Issue | Pull requests | Lines |
@@ -471,6 +491,8 @@ then.
 | no `href` | `[[javascript:alert(1)]]`, `[[data:a]]`, and a note that is called `data: a` |
 | a whole path comes before a near file | `[[a]]` in `b/`, with `a.md` and `b/a.md` |
 | of two paths as long, the first in the alphabet | `[[a]]` with `x/a.md` and `y/a.md` |
+| `a`, one hash and more | `# a # #`: all that is after the text goes, where CommonMark keeps `a #` |
+| a tab stays in the text | a space, a tab, `a`, then a line with `=` |
 | of two paths, the shorter in UTF-16 | `[[a]]` with `éé/a.md` and `xyz/a.md`; with an emoji as folder and `xy/a.md` |
 | no link in cells, by one note | wikilinks with an alias in the first row of a table, in a later one, in a cell with code, and below a line that only looks like the one under the first row |
 | no link where `%%` ends a comment, by one note | `%%a [[b%%c]] d`, the same over two lines, and with the `%%` in the alias |

@@ -16,6 +16,8 @@ pub struct Metadata<'s> {
     pub sections: Vec<Section>,
     /// Also there if its YAML is empty or wrong.
     pub frontmatter: Option<Frontmatter<'s>>,
+    /// Those that are outermost blocks, not in a quote or a list.
+    pub headings: Vec<Heading<'s>>,
     /// In the order of the note. Not those in the frontmatter, nor embeds.
     pub links: Vec<Link<'s>>,
     /// How many links lead to each file, by the path that the resolver gave, and in the order of the
@@ -23,6 +25,17 @@ pub struct Metadata<'s> {
     pub resolved_links: Vec<(String, u32)>,
     /// How many links lead to no file, by what they say without a heading or a block. In order too.
     pub unresolved_links: Vec<(String, u32)>,
+}
+
+/// A heading.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Heading<'s> {
+    /// The text as it stands in the note, with its markup, but without the marks of the heading.
+    pub heading: &'s str,
+    /// From 1 to 6.
+    pub level: u8,
+    /// With its marks.
+    pub position: Position,
 }
 
 /// A link to a file of the vault, whether or not it is there.
@@ -55,6 +68,10 @@ pub enum SectionKind {
     Yaml,
     /// Text.
     Paragraph,
+    /// Both kinds of headings.
+    Heading,
+    /// A line across the page.
+    ThematicBreak,
     /// Both kinds of code.
     Code,
 }
@@ -65,6 +82,8 @@ impl SectionKind {
         match self {
             Self::Yaml => "yaml",
             Self::Paragraph => "paragraph",
+            Self::Heading => "heading",
+            Self::ThematicBreak => "thematicBreak",
             Self::Code => "code",
         }
     }
@@ -112,14 +131,20 @@ pub fn extract<'s>(
     let mut metadata = Metadata::default();
     // Counted first, because there can be as many as every third byte.
     let is_link = |id: &NodeId| note.kind(*id) == Kind::Wikilink;
-    let (sections, links) = (
+    let is_heading = |id: &NodeId| matches!(note.kind(*id), Kind::Heading(_));
+    let (sections, headings, links) = (
         note.children(note.root()).count(),
+        note.children(note.root()).filter(is_heading).count(),
         note.walk().filter(is_link).count(),
     );
     let out_of_memory = |_| Refusal::OutOfMemory;
     metadata
         .sections
         .try_reserve_exact(sections)
+        .map_err(out_of_memory)?;
+    metadata
+        .headings
+        .try_reserve_exact(headings)
         .map_err(out_of_memory)?;
     metadata
         .links
@@ -147,6 +172,15 @@ pub fn extract<'s>(
                 SectionKind::Yaml
             }
             Kind::IndentedCode | Kind::FencedCode => SectionKind::Code,
+            Kind::Heading(level) => {
+                metadata.headings.push(Heading {
+                    heading: note.content(id),
+                    level,
+                    position,
+                });
+                SectionKind::Heading
+            }
+            Kind::ThematicBreak => SectionKind::ThematicBreak,
             _ => SectionKind::Paragraph,
         };
         metadata.sections.push(Section { kind, position });

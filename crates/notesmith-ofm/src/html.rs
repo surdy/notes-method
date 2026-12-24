@@ -134,6 +134,14 @@ impl Writer<'_> {
             )),
             Kind::Yaml => self.yaml(text),
             Kind::Paragraph => self.html.push(r#"<p dir="auto">"#),
+            Kind::Heading(level) => {
+                self.html.push("<h");
+                self.html.push(digit(level));
+                let content = self.note.content(id);
+                self.html.push_attribute("data-heading", content);
+                self.html.push(r#" dir="auto">"#);
+            }
+            Kind::ThematicBreak => self.html.push("<hr>"),
             Kind::IndentedCode => {
                 self.code = Code::Block;
                 self.html.push("<pre><code>");
@@ -170,6 +178,11 @@ impl Writer<'_> {
         match self.note.kind(id) {
             Kind::Frontmatter => self.end_code(),
             Kind::Paragraph => self.html.push("</p>"),
+            Kind::Heading(level) => {
+                self.html.push("</h");
+                self.html.push(digit(level));
+                self.html.push(">");
+            }
             Kind::IndentedCode | Kind::FencedCode => {
                 self.code = Code::No;
                 let has_content = |id| self.note.kind(id) != Kind::Info;
@@ -303,6 +316,18 @@ impl Writer<'_> {
         self.html.push("<br>\n");
         self.trim = Trim::Next;
         self.is_after_line = false;
+    }
+}
+
+/// Of a heading.
+fn digit(level: u8) -> &'static str {
+    match level {
+        1 => "1",
+        2 => "2",
+        3 => "3",
+        4 => "4",
+        5 => "5",
+        _ => "6",
     }
 }
 

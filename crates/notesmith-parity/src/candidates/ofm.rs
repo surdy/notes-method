@@ -48,6 +48,13 @@ impl Renderer for Open {
                 ("position", position(section.position)),
             ])
         });
+        let headings = metadata.headings.iter().map(|heading| {
+            Json::object([
+                ("heading", Json::text(heading.heading)),
+                ("level", Json::integer(heading.level.into())),
+                ("position", position(heading.position)),
+            ])
+        });
         let links = metadata.links.iter().map(|link| {
             Json::object([
                 ("link", Json::text(&*link.link)),
@@ -58,6 +65,7 @@ impl Renderer for Open {
         });
         Ok(Fields::from([
             ("sections".into(), list(sections.collect())),
+            ("headings".into(), list(headings.collect())),
             ("links".into(), list(links.collect())),
             ("resolvedLinks".into(), counts(&metadata.resolved_links)),
             ("unresolvedLinks".into(), counts(&metadata.unresolved_links)),
@@ -137,6 +145,20 @@ mod tests {
             )
         );
         assert_eq!(sections("\n \n"), None);
+    }
+
+    #[test]
+    fn has_the_headings_of_a_note_that_has_any() {
+        let headings = |note: &str| {
+            let vault = vault(note.as_bytes(), "");
+            let fields = Ofm.open(&vault).metadata(&vault.documents[0]).unwrap();
+            fields["headings"].as_ref().map(ToString::to_string)
+        };
+        assert_eq!(
+            headings("é\n## *a* #\n").as_deref(),
+            Some(r#"[{heading: "*a*", level: 2, position: {start: 3, end: 11}}]"#)
+        );
+        assert_eq!(headings("a\n"), None);
     }
 
     #[test]

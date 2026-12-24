@@ -51,6 +51,30 @@ fn sections() {
 }
 
 #[test]
+fn headings() {
+    // headings/boundary-closing-hashes, boundary-markdown-inside, setext-headings/a904ea1f04
+    let source = "\u{feff}## 🎉 *b* \\#  ##  \n***\n   Foo \n---\n    # c\n#";
+    let note = parse(source).unwrap();
+    let metadata = extract(&note, "a.md", &NoFiles).unwrap();
+    let headings: Vec<_> = metadata
+        .headings
+        .iter()
+        .map(|it| (it.heading, it.level, place(it.position)))
+        .collect();
+    let expected = [
+        ("🎉 *b* \\#", 2, [[0, 0, 0], [0, 18, 18]]),
+        ("Foo", 2, [[2, 0, 23], [3, 3, 34]]),
+        ("", 1, [[5, 0, 43], [5, 1, 44]]),
+    ];
+    assert_eq!(headings, expected);
+    let kinds: Vec<_> = metadata.sections.iter().map(|it| it.kind.name()).collect();
+    assert_eq!(
+        kinds,
+        ["heading", "thematicBreak", "heading", "code", "heading"]
+    );
+}
+
+#[test]
 fn each_line_ending_counts_as_a_line() {
     // line-endings/malformed-mixed, malformed-crcrlf
     check(

@@ -22,6 +22,11 @@ pub enum Kind {
     Yaml,
     /// Lines of text. Its children are its inlines.
     Paragraph,
+    /// A line with one to six `#` before it, or one with a line of `=` (level 1) or `-` (level 2) below
+    /// it. Its children are its inlines.
+    Heading(u8),
+    /// A line of `***`, `---` or `___`.
+    ThematicBreak,
     /// Its children are its lines, without their indentation, and their endings.
     IndentedCode,
     /// Also has a [`Kind::Info`], if there is something after the first fence.
@@ -226,6 +231,14 @@ impl<'s> Document<'s> {
     /// The nodes right below this one, in the order of the note.
     pub fn children(&self, id: NodeId) -> impl Iterator<Item = NodeId> + '_ {
         std::iter::successors(self.first_child(id), |id| self.next_sibling(*id))
+    }
+
+    /// From the first child to the last: the text of a heading without its marks.
+    pub(crate) fn content(&self, id: NodeId) -> &'s str {
+        let start = self.first_child(id).map(|first| self.span(first).start);
+        let end = self.children(id).last().map(|last| self.span(last).end);
+        let span = start.zip(end).map_or(0..0, |(start, end)| start..end);
+        self.source.get(span).unwrap_or_default()
     }
 
     /// All nodes, each before its children, in the order of the note.

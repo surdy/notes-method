@@ -200,7 +200,8 @@ fn pages() {
             peak <= 3 * page + 2 * text.len() + 1024,
             "{name} takes {peak}"
         );
-        assert!(metadata <= 25.0, "{name} takes {metadata} for its metadata");
+        // An empty heading of two bytes is in two lists.
+        assert!(metadata <= 47.0, "{name} takes {metadata} for its metadata");
         longest = longest.max(ratio);
     }
     assert!(longest <= 80.0, "{longest}");
