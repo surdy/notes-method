@@ -606,7 +606,7 @@ fn paragraph(
 /// Based on remark-parse 8.0.3, `lib/tokenize/paragraph.js` with the option `commonmark`, © Titus
 /// Wormer, © Christopher Jeffrey, and on trim 0.0.1, © TJ Holowaychuk, both MIT, see
 /// THIRD-PARTY.md. Changed: ported to work on one line at a time. HTML does not interrupt a
-/// paragraph yet, and nothing but code interrupts what will be a comment.
+/// paragraph yet, and nothing but code interrupts what will be a comment or maths.
 fn continues_paragraph(line: &Piece, source: &str, is_unread: bool, steps: &mut Steps) -> bool {
     let text = line.text(source);
     steps.add(2 * text.len());
