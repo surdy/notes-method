@@ -74,6 +74,7 @@ each applied. Before adding one, consider making the output match instead.
 | `code-highlighting` | `span.token` in `code.language-*`, but not the text in it | Colouring is Prism's work | the colours |
 | `utf16-offsets` | nothing. Offsets become byte offsets into the file | Obsidian counts UTF-16 code units and does not count a byte order mark | |
 | `line-and-column` | `line` and `col` | They repeat the offset, which is checked each time; a line ends at LF, CR LF or a CR without LF. If they do not, the position stays as it is and cannot match | that Notesmith's own lines and columns are wrong. They count from the end of the frontmatter |
+| `footnote-sections` | `line` and `col` of two empty sections, `text` and `element`, at the end of `sections` | Obsidian adds them if a note has footnotes, and gives them the offset of one place and the line of another. See below | |
 | `key-order` | the order of keys in an object | It means nothing in Obsidian's own objects. For frontmatter, see below | |
 | `cache-version` | `v: 2` in the cache | It is the same for every note | |
 
@@ -110,6 +111,19 @@ writes on it. The maintainer approved both on 2026-12-23. For
   makes a real one for `<span class="internal-embed" src="one.pdf">` in a note. The
   viewer's height then replaces one that the HTML has in `style`. At the end of `style` it is left
   out as always. Before other properties it stays, and the page cannot match.
+
+**The two sections behind footnotes** are empty: first `text`, then `element`. Their offset is that
+of the end of the section before them, but their position says the line below it, column 0, even if
+the note has no such line. For `a[^1]`, an empty line and `[^1]: note`, where the last section ends
+at offset 17, line 2, column 10, both are at offset 17, line 3, column 0. So line and column do not
+repeat the offset, and `line-and-column` leaves them in, which no candidate could match. They hold
+nothing that the end of the section before does not, so they go.
+
+- *Compared* is that both sections are there, at the end and in this order, with their types and
+  their offset as a byte offset.
+- The rule applies only to Obsidian's side, and only if all of this is so: the two are the last
+  sections, have these types and nothing but type and position, start and end at the same point, and
+  the section before has a consistent end. Any other position that is not consistent stays as it is.
 
 **The order of frontmatter properties** is information, and is compared as a field of its
 own, `frontmatterOrder`. The right order is Obsidian's, which puts names that are whole
