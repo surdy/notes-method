@@ -77,6 +77,80 @@ TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE
 SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ```
 
+## parse-entities 2.0.0
+
+- Source: <https://www.npmjs.com/package/parse-entities/v/2.0.0>
+- npm package: SHA-256 `d6b984d3533227f1a79384c51dd3da1e9a439f1fb69a3c173e1ef8fe95cff15f`
+- Taken: where an entity ends and what it stands for (`index.js`)
+
+This is its file `license`.
+
+```text
+(The MIT License)
+
+Copyright (c) 2015 Titus Wormer <mailto:tituswormer@gmail.com>
+
+Permission is hereby granted, free of charge, to any person obtaining
+a copy of this software and associated documentation files (the
+'Software'), to deal in the Software without restriction, including
+without limitation the rights to use, copy, modify, merge, publish,
+distribute, sublicense, and/or sell copies of the Software, and to
+permit persons to whom the Software is furnished to do so, subject to
+the following conditions:
+
+The above copyright notice and this permission notice shall be
+included in all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED 'AS IS', WITHOUT WARRANTY OF ANY KIND,
+EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.
+IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,
+TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE
+SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+```
+
+## character-entities 1.2.4, character-entities-legacy 1.1.4, character-reference-invalid 1.1.4
+
+- Source: <https://www.npmjs.com/package/character-entities/v/1.2.4>,
+  <https://www.npmjs.com/package/character-entities-legacy/v/1.1.4>,
+  <https://www.npmjs.com/package/character-reference-invalid/v/1.1.4>
+- npm packages: SHA-256 `3d00ecbd0e5ee404524f87eba877c280a4a1f75cc91fc6b10e6a5ed624799d21`,
+  `c499354876217da41eb2b853b2fff68dbb6e6b39881043cc16dacc3847cac75a` and
+  `a8634df7c57d19a2282b20d3672079e329d74f88598605fed573354ef18b61c4`
+- Taken: all of their data (`index.json` of each). The names of the first two are in `src/entities.rs`, which
+  `tools/ofm-entities/run.sh` in the Notesmith repository generates from the packages. The numbers of the
+  third are in `src/entity.rs`, written by hand
+
+By their readmes, the packages have the data from the HTML Standard, <https://html.spec.whatwg.org>.
+
+All three have this file `license`.
+
+```text
+(The MIT License)
+
+Copyright (c) 2015 Titus Wormer <tituswormer@gmail.com>
+
+Permission is hereby granted, free of charge, to any person obtaining
+a copy of this software and associated documentation files (the
+'Software'), to deal in the Software without restriction, including
+without limitation the rights to use, copy, modify, merge, publish,
+distribute, sublicense, and/or sell copies of the Software, and to
+permit persons to whom the Software is furnished to do so, subject to
+the following conditions:
+
+The above copyright notice and this permission notice shall be
+included in all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED 'AS IS', WITHOUT WARRANTY OF ANY KIND,
+EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.
+IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,
+TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE
+SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+```
+
 ## trim 0.0.1
 
 - Source: <https://www.npmjs.com/package/trim/v/0.0.1>

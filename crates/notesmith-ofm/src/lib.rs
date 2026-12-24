@@ -34,6 +34,9 @@
 mod block;
 mod chars;
 mod container;
+mod entities;
+#[cfg_attr(not(test), expect(dead_code, reason = "the next change uses it"))]
+mod entity;
 pub mod html;
 mod inline;
 pub mod metadata;

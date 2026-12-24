@@ -947,6 +947,8 @@ fn the_notices_are_there() {
         "TJ Holowaychuk",
         "## remark-parse 8.0.3",
         "## markdown-escapes 1.0.4",
+        "## parse-entities 2.0.0",
+        "## character-entities 1.2.4, character-entities-legacy 1.1.4, character-reference-invalid 1.1.4",
         "## trim 0.0.1",
         "## trim-trailing-lines 1.1.4",
     ] {
