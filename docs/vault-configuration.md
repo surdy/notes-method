@@ -542,7 +542,7 @@ without it.
 ## Hooks
 Hook scripts run as subprocesses when certain events occur. Configure them in `vault.toml` under `[hooks]`.
 
-Whoever edits `vault.toml` may name any script. The settings of the app and `PUT /api/v/{vault}/config` take only scripts in `.notesmith/scripts/` or `.notesmith/connectors/` for hooks and job commands, and keep the ones that `vault.toml` already has.
+Whoever edits `vault.toml` may name any script. The settings of the app and `PUT /api/v/{vault}/config` take only scripts in `.notesmith/scripts/` or `.notesmith/connectors/` for hooks and job commands, and keep the ones that `vault.toml` already has. Agent jobs, `[[jobs]]` with `agent`, can only be added, changed and turned on in `vault.toml`; see [`job`](cli.md#job) for what they may do.
 
 Scripts receive a JSON payload on stdin:
 

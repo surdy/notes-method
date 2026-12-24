@@ -13,6 +13,8 @@ use chrono_tz::Tz;
 use notesmith_config::{JobAgentConfig, JobConfig};
 use notesmith_git::timers::parse_duration;
 
+use crate::prompt_render::is_valid_prompt_name;
+
 /// Default subprocess budget when a `command` job omits `timeout`.
 pub const DEFAULT_JOB_TIMEOUT: Duration = Duration::from_secs(120);
 
@@ -141,8 +143,14 @@ pub fn validate_action(job: &JobConfig) -> Result<JobAction, String> {
             Ok(JobAction::Command(command.to_string()))
         }
         (None, Some(agent)) => match agent.config() {
-            Some(config) if !config.prompt.trim().is_empty() => Ok(JobAction::Agent(config.clone())),
-            Some(_) => Err("`agent.prompt` must not be empty".to_string()),
+            Some(config) if config.prompt.trim().is_empty() => {
+                Err("`agent.prompt` must not be empty".to_string())
+            }
+            Some(config) if !is_valid_prompt_name(&config.prompt) => Err(format!(
+                "`agent.prompt` {:?} is not the name of a file in .notesmith/prompts/",
+                config.prompt
+            )),
+            Some(config) => Ok(JobAction::Agent(config.clone())),
             None => Err(
                 "invalid `agent` config: expected agent = { prompt = \"name\", allow_writes = false }"
                     .to_string(),
@@ -421,6 +429,16 @@ mod tests {
         assert_eq!(validated.after, vec!["calendar-sync".to_string()]);
         // Agent jobs get the larger default budget.
         assert_eq!(validated.timeout, DEFAULT_AGENT_JOB_TIMEOUT);
+    }
+
+    #[test]
+    fn validate_rejects_a_prompt_outside_the_folder_of_prompts() {
+        for prompt in ["../../note", "a/b", "..", "."] {
+            let agent = serde_json::json!({ "prompt": prompt });
+            let job = serde_json::json!({ "name": "x", "every": "5m", "agent": agent });
+            let error = validate(job).unwrap_err();
+            assert!(error.contains("agent.prompt"), "{error}");
+        }
     }
 
     #[test]

@@ -588,6 +588,23 @@ should confine itself to managed sections — see `docs/managed-sections.md`
 for the marker convention that keeps re-runs idempotent and human content
 untouched.
 
+Agent jobs can only be added, changed and turned on in the file
+`.notesmith/vault.toml`. The API may turn one off, remove it, and change when it
+runs, and `job run` refuses one that is turned off. The prompt must be a file in
+`.notesmith/prompts/`, where the API writes nothing either.
+
+> **Before you turn on an agent job:** it starts your agent program, with your
+> rights, while nobody watches. With `allow_writes = true` everything the agent
+> asks for is approved: changing notes, and also running programs when the agent
+> can do that. Text of your notes is part of what the agent reads, through the
+> `context_queries` of the prompt and when it looks into the vault. That includes
+> web clips, synced mail and calendar entries, and whatever others wrote there.
+> The agent can mistake such text for instructions.
+>
+> **Check `vault.toml` once.** Earlier versions also took agent jobs from the
+> API. Look at each `[[jobs]]` entry with `agent`, and remove what you do not
+> know; `notesmith job list` shows them all.
+
 **Same-day ordering (`after`).** `after = ["job-a", "job-b"]` holds a job
 back until every named job has a SUCCESSFUL run *today* (in the job's
 timezone; daemon-local without one). The runner re-checks on every tick, so
@@ -671,8 +688,9 @@ notesmith job run calendar-sync [--vault NAME]
 
 The run continues in the daemon; watch `notesmith job list` or the `job.*`
 SSE events for the outcome. Errors: already running (the daemon refuses
-concurrent runs of one job), unknown job, or a job with no runnable action
-(no `command`/`agent`, both at once, or a malformed `agent` table).
+concurrent runs of one job), unknown job, an agent job that is turned off, or a
+job with no runnable action (no `command`/`agent`, both at once, or a malformed
+`agent` table).
 
 ---
 

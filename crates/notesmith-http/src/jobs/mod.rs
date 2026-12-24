@@ -672,6 +672,13 @@ pub async fn trigger_job(
     let Some(job) = job else {
         return TriggerOutcome::UnknownJob;
     };
+    // Kits bring agent jobs that are turned off: their user has not agreed to them yet.
+    if job.agent.is_some() && !job.enabled {
+        return TriggerOutcome::NotRunnable(
+            "it is turned off; agent jobs can only be turned on in the file .notesmith/vault.toml"
+                .to_string(),
+        );
+    }
 
     let action = match validate_action(&job) {
         Ok(action) => action,
