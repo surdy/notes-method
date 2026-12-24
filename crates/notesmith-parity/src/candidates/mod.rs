@@ -4,6 +4,7 @@
 //! wants its library in an earlier change; see README.md.
 
 mod current;
+mod ofm;
 
 use crate::corpus::{Document, Vault};
 use crate::metadata::Fields;
@@ -26,5 +27,5 @@ pub trait Renderer {
 }
 
 pub fn all() -> Vec<Box<dyn Candidate>> {
-    vec![Box::new(current::Current)]
+    vec![Box::new(current::Current), Box::new(ofm::Ofm)]
 }

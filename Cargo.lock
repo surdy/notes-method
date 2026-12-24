@@ -3652,6 +3652,7 @@ dependencies = [
  "notesmith-core",
  "notesmith-html",
  "notesmith-index",
+ "notesmith-ofm",
  "notesmith-vault",
  "rusqlite",
  "serde",
