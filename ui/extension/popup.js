@@ -4,6 +4,7 @@ import {
   fetchVaults,
   clipUrl,
   ensureHostPermission,
+  DaemonError,
 } from "./config.js";
 
 const vaultSelect = document.getElementById("vault");
@@ -69,7 +70,9 @@ async function init() {
     setStatus("", null);
   } catch (err) {
     setStatus(
-      `Could not reach the daemon at ${config.baseUrl}. Check Settings.`,
+      err instanceof DaemonError
+        ? err.message
+        : `Could not reach the daemon at ${config.baseUrl}. Check Settings.`,
       "error",
     );
   }
