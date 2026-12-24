@@ -690,6 +690,8 @@ fn shared_notes_of_the_corpus_are_no_cases() {
         "elsewhere it is a folder"
     );
     vaults[0].by_feature = true;
+    let helpers: Vec<_> = vaults[0].helpers().collect();
+    assert_eq!(helpers, ["tags/tags.md"]);
     let results = run(&vaults, |_| None);
     assert_eq!(features(&results), BTreeSet::new());
     assert!(!results.cases.is_empty());

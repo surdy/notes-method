@@ -247,6 +247,15 @@ impl Vault {
         self.by_feature.then_some(feature)
     }
 
+    /// The notes `<feature>/<feature>.md`, which are no cases. A case that got such a name by
+    /// mistake would be missing without a word.
+    pub fn helpers(&self) -> impl Iterator<Item = &str> {
+        let documents = self.documents.iter();
+        documents
+            .filter(|document| !self.is_case(document) && self.feature(document) != Some(SHARED))
+            .map(|document| document.path.as_str())
+    }
+
     /// Whether it is compared. Notes for others to link to are not: those in `shared`, and
     /// `<feature>/<feature>.md`, which is for the cases in the same folder.
     pub fn is_case(&self, document: &Document) -> bool {
