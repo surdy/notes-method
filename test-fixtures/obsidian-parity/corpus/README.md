@@ -120,6 +120,14 @@ well-known example of a Mermaid diagram in `tools/obsidian-capture/test_e2e.py`.
   in another, all of them in `emphasis/boundary-all-kinds-in-one-another`, and links in links after a
   `</a>`. In `large-inputs/boundary-nested-links-1000` the metadata has all 1,000. Its page does not
   show the nesting, because each `</a>` closes the link around it.
+- **Inline footnotes in one another**: Obsidian does not index a note with 3,000 of them, and with 1,000
+  only when the machine is not busy, so `large-inputs/boundary-nested-inline-footnotes-300` has 300.
+  Its page shows only the first two, and its metadata has only the first. Left open they are plain text
+  and cost Obsidian little, so `large-inputs/malformed-open-inline-footnotes` has 3,000. The note
+  `deeply-nested-footnotes` of `test-fixtures/malformed-vault` has both.
+- **Active content** in `raw-html` is harmless: the capture has no network, addresses are at
+  `example.com` or lead nowhere, and a script would at most set an attribute or a title, or show a
+  message. The captures show what Obsidian leaves in the page, not what would be loaded or run.
 - A note of 5.4 MB in one line is not here because of its size. Obsidian finds a wikilink and a tag in
   the middle of it.
 - Obsidian does not run the search of a `query` block in a capture, so its page only has the source.
@@ -188,13 +196,18 @@ one folder have names that macOS or Windows take for the same.
 **One or a few**: put a note into the folder of its feature, or make a new folder. Then:
 
 ```
+tools/obsidian-parity/corpus.py check
 tools/obsidian-parity/refresh.sh test-fixtures/obsidian-parity/corpus/handwritten
 cargo run -p notesmith-parity -- accept
+tools/obsidian-parity/corpus.py check
 ```
 
 These are all visible, and take no part in any choice of what is held back. That is right for a
 gap that somebody noticed and for a bug, because whoever works on the parser knows of it anyway.
-If `corpus.py check` says `not OK` afterwards, take another name for the new case.
+If the first `corpus.py check` says `not OK` and did not before the new notes, a name is taken by a
+held-back case. Take other names for all the new notes at once. Do not try them one by one, because
+that would tell which name it is. A name cannot be changed after the capture without a new one, so
+check before it. The check at the end is for what was held back in the meantime.
 
 Notes are compared as bytes, and `.gitattributes` keeps git from changing line endings. Keep
 each vault to a few hundred notes, because Obsidian reads all of it at every launch.
@@ -233,7 +246,7 @@ that:
 | `interactions` | 296 | 73 |
 | `links` | 284 | 72 |
 
-Since then, 35 cases and then 121 more were added to `handwritten` without a split.
+Since then, 35 cases, then 121 and then 85 more were added to `handwritten` without a split.
 
 The held-back cases are in `$XDG_DATA_HOME/notesmith-parity-held-back`, usually
 `~/.local/share/notesmith-parity-held-back`, or wherever `NOTESMITH_PARITY_HELD_BACK` says. Beside

@@ -1,0 +1,1 @@
+<form action="https://example.com/a" method="post"><input type="text" name="b" value="c" autofocus required><input type="checkbox" checked><button type="submit" formaction="https://example.com/d">e</button></form>
