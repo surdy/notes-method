@@ -24,7 +24,10 @@ impl Candidate for Ofm {
 // A note that is refused is an error, with which all of its cases fail. It is never an empty page.
 impl Renderer for Ofm {
     fn html(&self, document: &Document, strict_line_breaks: bool) -> anyhow::Result<String> {
-        let options = Options { strict_line_breaks };
+        let options = Options {
+            strict_line_breaks,
+            ..Options::default()
+        };
         Ok(html::write(&parse(text(document)?)?, &options, &NoFiles)?)
     }
 

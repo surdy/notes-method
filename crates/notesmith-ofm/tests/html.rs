@@ -3,12 +3,15 @@
 mod common;
 
 use notesmith_ofm::html::{Options, write};
-use notesmith_ofm::{Document, Kind, NoFiles, parse};
+use notesmith_ofm::{Document, Kind, NoFiles, Refusal, parse};
 
 const BUTTON: &str = r#"<button class="copy-code-button"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="svg-icon lucide-copy"><rect x="8" y="8" width="14" height="14" rx="2" ry="2"></rect><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"></path></svg></button>"#;
 
 fn page(source: &str, strict_line_breaks: bool) -> String {
-    let options = Options { strict_line_breaks };
+    let options = Options {
+        strict_line_breaks,
+        ..Options::default()
+    };
     write(&parse(source).unwrap(), &options, &NoFiles).unwrap()
 }
 
@@ -115,6 +118,12 @@ fn languages_are_classes() {
     // code-blocks/boundary-info-string, commonmark/fenced-code-blocks/405a0f88da
     check("js title=\"a\" {1,3}", "language-js", "language-js");
     check(" aa ``` ~~~", "language-aa", "language-aa");
+    // Not captured. Both are word characters for Prism.
+    check(
+        "Objective_C-2",
+        "language-objective_c-2",
+        "language-objective_c-2",
+    );
     // diagrams/boundary-uppercase-language
     check("Mermaid", "language-mermaid", "language-mermaid");
     // commonmark/backslash-escapes/a3023fddf3, code-blocks/unicode-language
@@ -128,6 +137,23 @@ fn languages_are_classes() {
         "language-a\u{fffd}copy-code-button",
     );
     none("a\0&quot;", "language-a\u{fffd}&amp;quot;");
+}
+
+#[test]
+fn the_caller_can_allow_less() {
+    let note = parse("abc").unwrap();
+    let length_of = |most_html| {
+        let options = Options {
+            most_html,
+            ..Options::default()
+        };
+        write(&note, &options, &NoFiles).map(|page| page.len())
+    };
+    let length = "<p dir=\"auto\">abc</p>".len();
+    assert_eq!(length_of(usize::MAX), Ok(length));
+    assert_eq!(length_of(length), Ok(length));
+    assert_eq!(length_of(length - 1), Err(Refusal::TooMuchHtml));
+    assert_eq!(length_of(0), Err(Refusal::TooMuchHtml));
 }
 
 #[test]
