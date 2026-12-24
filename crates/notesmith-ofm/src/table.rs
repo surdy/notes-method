@@ -133,6 +133,7 @@ fn row(source: &str, line: &Piece, inlines: &mut Inlines, tree: &mut Builder, st
         }
         let [from, to] = [start, end].map(|at| line.start + offset(at));
         if tree.open(Kind::TableCell, from) {
+            // Only to save time.
             if start < end {
                 let content = Piece {
                     start: from,

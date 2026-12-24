@@ -1,7 +1,9 @@
 //! Which blocks and inlines a note has, and where. Names in comments are cases of the parity corpus, whose
 //! captures of Obsidian say the same.
 
-use notesmith_ofm::{Alignment, DEEPEST_INLINE, Document, Kind, NodeId, THIRD_PARTY, parse};
+use notesmith_ofm::{
+    Alignment, DEEPEST_BLOCK, DEEPEST_INLINE, Document, Kind, NodeId, THIRD_PARTY, parse,
+};
 
 /// The kind and the text of each block.
 fn blocks(source: &str) -> Vec<(Kind, &str)> {
@@ -1379,6 +1381,20 @@ fn cells_of_tables() {
     assert_eq!(row(" ||"), "⟨⟩");
     // What ends in one cell does not end in another: in batch 5 of #309, so not in the corpus yet.
     assert_eq!(row("| <?|<?> c |"), "⟨<?|<?> c⟩");
+}
+
+/// Its rows and cells need no levels of their own.
+#[test]
+fn tables_at_the_last_level() {
+    let count = |depth: usize| {
+        let marks = ">".repeat(depth);
+        let source = format!("{marks}a|b\n{marks}-|-\n{marks}c|d");
+        let note = parse(&source).unwrap();
+        note.walk()
+            .filter(|id| note.kind(*id) == Kind::TableCell)
+            .count()
+    };
+    assert_eq!(count(DEEPEST_BLOCK - 1), 4);
 }
 
 #[test]

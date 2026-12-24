@@ -1551,6 +1551,16 @@ fn tables() {
     check("|\u{a0}a\u{a0}|\n|-|", &expected);
 }
 
+/// What a block before the table leaves out at its start stays in a cell.
+#[test]
+fn cells_start_anew() {
+    let start = "<h1 data-heading=\"\" dir=\"auto\"></h1>\n";
+    check(
+        "#\n|\u{a0}a|\n|-|",
+        &(start.to_string() + &table(&[&[">&nbsp;a"]])),
+    );
+}
+
 /// By `tables/unicode-cells` and `unicode-nbsp-cells`, if they do not say something else.
 #[test]
 fn cells_have_the_direction_of_their_first_letter() {
