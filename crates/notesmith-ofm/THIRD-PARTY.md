@@ -15,7 +15,8 @@ rules for this are in ADR 0027 of the Notesmith repository.
   (`thematic-break.js`), quotes and lists (`blockquote.js`, `list.js`, and `lib/util/` with
   `get-indentation.js` and `remove-indentation.js`), what interrupts them (`lib/parser.js`), raw HTML
   (`html-block.js` and `html-inline.js` in `lib/tokenize/`, `lib/util/html.js`, `lib/block-elements.js`),
-  addresses in `<…>` (`lib/tokenize/auto-link.js`), emphasis, strong and strikethrough (`emphasis.js`,
+  addresses in `<…>` (`lib/tokenize/auto-link.js`), and those without (`url.js` and `email.js` there and in
+  `lib/locate/`), emphasis, strong and strikethrough (`emphasis.js`,
   `strong.js` and `delete.js` there), breaks of two spaces (`break.js`), and links, images, references and
   definitions (`link.js`, `reference.js` and `definition.js` there, `lib/util/normalize.js`)
 
