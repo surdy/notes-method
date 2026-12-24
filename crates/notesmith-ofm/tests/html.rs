@@ -1569,6 +1569,13 @@ fn cells_have_the_direction_of_their_first_letter() {
     check_cell("&lt; \u{627}", "&lt; \u{627}", "rtl");
     check_cell("**1** < 2", "<strong>1</strong> &lt; 2", "auto");
 
+    // Nor have attributes.
+    let page_of = |text: &str| page(&format!("{text}|\n-|"), false);
+    let link = page_of("[1](https://b.c/>d \"e>f\") [[g\\|2]]");
+    assert!(link.contains("<th dir=\"auto\"><a "), "{link}");
+    let link = page_of("[1](https://b.c/>d \"e>f\") \u{5d0}");
+    assert!(link.contains("<th dir=\"rtl\"><a "), "{link}");
+
     // Only if the page has nothing else. A definition is not on it, which is a guess.
     let (alone, not) = (table(&[&[" dir=\"ltr\">a"]]), table(&[&[">a"]]));
     check("a|\n-|\n\n[b]: c", &alone);

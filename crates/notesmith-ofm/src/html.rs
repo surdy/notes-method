@@ -901,7 +901,7 @@ fn is_alone(note: &Document) -> bool {
 /// Whether the text of a part of the page is written from right to left, by its first letter. None without any, by
 /// `tables/unicode-cells`.
 fn is_from_right(html: &str) -> Option<bool> {
-    // What a tag or a character reference ends with, while in one.
+    // What a tag or a character reference ends with, while in one. A `>` in an attribute is always escaped.
     let mut end = None;
     let letter = html.chars().find(|character| {
         if end.is_some() {
