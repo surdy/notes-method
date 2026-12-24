@@ -67,7 +67,8 @@ The architectural rule is **isolate at the per-note boundary**:
   character.** A stack overflow cannot be caught and ends the daemon, and a note of 100 KB can keep
   a worker busy for minutes. comrak 0.36 does both when it resolves footnotes, so
   `crates/notesmith-html/src/guarded.rs` gives it a stack for the nesting that is possible in the
-  note, and leaves the footnotes of a note unresolved where hundreds or more may be in one another.
+  note, and leaves the footnotes of a note unresolved where so many may be in one
+  another that it would take long.
   Known exception: `convert_callouts` in the same crate searches the page again after each callout,
   which takes seconds for thousands of them.
 
