@@ -5,7 +5,7 @@
 Accepted (2026-12-23) by the maintainer, for issue
 [#315](https://github.com/surdy/notes-method/issues/315) of epic
 [#309](https://github.com/surdy/notes-method/issues/309). Supersedes [ADR
-0001](0001-native-ofm-parser.md). Nothing of it is built yet. The current renderer and extraction
+0001](0001-native-ofm-parser.md). Only its foundation is built. The current renderer and extraction
 stay in use until issues #325 to #327 replace them.
 
 How the parser is laid out, and in which pull requests it comes, is in
@@ -113,8 +113,9 @@ from the corpus. Whoever has seen such a case says so, and it no longer counts a
 
 - **Time grows linearly** with the note, for every construct. Tests count the steps of the parser on
   repeated, open and nested patterns, since counts are the same on a busy machine and times are not.
-- **Memory is bounded** by the size of the note, and the size of a note by a stated maximum, above
-  which it is shown as text and not parsed. Tests count the bytes that are allocated.
+- **Memory is bounded** by the size of the note, and by budgets of lines, nodes and table entries. A
+  note beyond them is not parsed and says so. It is never reported as one without links or tags.
+  Tests count the bytes that are allocated.
 - **Nesting is bounded**, for blocks and inlines. Nothing recurses on the depth of a note, so none
   can overflow the stack, which would end the daemon.
 - **No `unsafe` code**: `#![forbid(unsafe_code)]`.

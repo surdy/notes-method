@@ -2,9 +2,9 @@
 
 How the parser decided in [ADR 0027](../docs/adr/0027-own-parser-from-remark-parse-8.md) is laid
 out, what it takes from remark-parse 8 and what it does differently, and in which pull requests it
-comes. The ADR has the rules, this the plan. **None of it is built yet.** Sizes are estimates and
-names are proposals. Whoever does the work changes this file when they find something better, and
-works only from the committed corpus.
+comes. The ADR has the rules, this the plan. **Only the foundation is built.** Sizes are estimates
+and names are proposals. Whoever does the work changes this file when they find something better,
+and works only from the committed corpus.
 
 ## Parts
 
@@ -21,7 +21,7 @@ modules, and they do not read the text again to find syntax: what is not in the 
 ```rust
 pub fn parse(source: &str) -> Document;                                      // cannot fail
 pub mod html     { pub fn write(note: &Document, options: &Options, resolver: &dyn Resolver) -> String; }
-pub mod metadata { pub fn extract(note: &Document) -> Metadata; }
+pub mod metadata { pub fn extract(note: &Document) -> Result<Metadata, Refusal>; }
 pub trait Resolver { /* what a link points to; what an embedded note contains */ }
 pub const THIRD_PARTY: &str = include_str!("../THIRD-PARTY.md");
 ```
@@ -53,22 +53,30 @@ pub const THIRD_PARTY: &str = include_str!("../THIRD-PARTY.md");
   after them. Obsidian drops the first before it counts, so its offsets are smaller by one
   (`byte-order-mark/boundary-heading`), but it counts the second (`byte-order-mark/malformed-two`).
   The module for metadata subtracts the first, not the parser.
-- Spans are `u32`. The largest note decides that this is enough.
+- Spans are `u32`.
 
 ## Size and memory
 
-A bound on time is none on memory. These are decided, and tests count the bytes that are allocated:
+A bound on time is none on memory. **The size of a note is no reason to refuse it.** The largest
+notes are drawings and pasted pictures, a few very long lines with few nodes, and their links and
+tags count. So the budgets are on what takes memory:
 
 | | |
 |---|---|
-| Largest note | **4 MiB**. Above it the note is not parsed: the tree has one node, `TooLarge`, over the whole file. The writer shows its text as it is, and the metadata is empty. Nothing fails, and the caller can ask for it |
-| A node | at most 24 bytes: kind, start, end, parent, first child, next sibling, each in `u32`. What only few kinds have, such as the parts of a link, is in a vector of its own |
-| Kept after parsing | at most 32 bytes for each byte of the note, in the worst case. That is text of one letter for each line, with two nodes for two bytes |
-| Peak while parsing | at most 64 bytes for each byte. The vector of nodes grows by a quarter, not to the double, and is cut to size at the end |
-| Look-ahead tables | an entry for each **run of a marker**, not for each byte, with positions in `u32`. The memory is used again from paragraph to paragraph |
+| Lines | 4 Mi (4,194,304), 12 bytes each while parsing |
+| Nodes | 4 Mi, 24 bytes each: kind, start, end, parent, first child, next sibling. What only few kinds have, such as the parts of a link, is in a vector of its own, which counts too |
+| Entries in the look-ahead tables | 4 Mi for one paragraph. An entry is a **run of a marker**, not a byte. The memory is used again from paragraph to paragraph |
+| Bytes | only what the offsets allow, `u32`, so 4 GiB |
 
-The proof of concept has a table entry for each byte, about 160 bytes for each byte of the longest
-paragraph. Notes of ordinary text have a few nodes for each line and stay far below all of this.
+A note beyond a budget is not parsed at all. **It says so**: `refusal()` gives the reason, and the
+tree is a single node `NotParsed`. The metadata of such a note is an error and not empty, so that
+nobody takes it for a note without links. The writer shows its text as it is.
+
+Measured on the foundation: at most 24 bytes are kept and 33 allocated at once for each byte of the
+note, with one letter in each line. Ordinary paragraphs keep 1, and a line of 20 MiB nearly nothing.
+Moving the vector of nodes when it grows, by a quarter, can take 24 more for a moment. The tests
+allow 32 and 40. The proof of concept has a table entry for each byte, about 160 bytes for each byte
+of the longest paragraph.
 
 ## Blocks
 
@@ -80,6 +88,10 @@ the order and replace the means:**
 - Everything it strips, it strips from the start of lines, and it never adds a character. So the
   content of a block is a **list of pieces of the file**, one for each line, and no text is copied
   or put together. Every position is exact for free.
+- **There is one list of pieces for the whole note**, with one piece for each line. A container
+  moves the starts of its lines behind its markers, in place, and passes on its part of the list.
+  Nothing outside needs the old starts again, as the lines were collected before. A list for each
+  level would take 100 pieces for each lazy line below 100 quotes.
 - Containers wait in a list of work to do instead of calling the parser again.
 - Each line is looked at once per level of nesting. With a limit on nesting, that is linear.
 - What can start a block, and what can interrupt a paragraph, a list or a quote, are ordered lists,
@@ -125,8 +137,16 @@ As the flag passes from block to block, **inlines are parsed in the order of the
 lazily or in parallel.
 
 **Looking ahead** is answered from tables. Each lists the runs of one marker in the paragraph, from
-one pass over the buffer when it is first needed. The parser only moves to the right, so a cursor in
-each list finds the next entry without searching:
+one pass over the buffer when it is first needed. How an entry is found depends on where the
+question is asked:
+
+- **At the place of the parser**, as for emphasis: a cursor in each list, which only moves to the
+  right, as the parser does.
+- **Further ahead**, as for a link, whose destination is asked for at its `]`, or for the quotes in
+  a tag: the pass over the buffer, from its end to its start, finds the answer and **stores it with
+  the entry that will ask**, so each `](` knows where its link ends, or that it does not. A cursor
+  would have to go back and forth. In `[ [a](x y` repeated, followed by `](x y` repeated, that is
+  quadratic, or wrong if it cannot go back. #317 brings this text as a test.
 
 | Question | Table |
 |---|---|
@@ -221,10 +241,11 @@ without a time are from reading the source.
 Found by reading and confirmed by the same command. They are remark-parse 8's, **not yet
 Obsidian's**: look for a case in the corpus before relying on one.
 
-- **`<a ` switches links off until the next `</a>` in running text**, across paragraphs and lists,
-  to the end of the note. An `</a>` on a line of its own does not switch them on again. A port that
-  parses each paragraph alone loses this. If Obsidian does it too, the state has to go along from
-  block to block.
+- **`<a ` switches links off until the next `</a>` in running text**. The tag has to be complete,
+  with a space after the `a`, in upper or lower case. A tab does not count. It holds across
+  paragraphs and lists, to the end of the note. An `</a>` on a line of its own does not switch them
+  on again. A port that parses each paragraph alone loses this. If Obsidian does it too, the state
+  has to go along from block to block.
 - A run of backticks without an end gives up one backtick and tries again: ` ``foo` ` is a backtick
   and code.
 - A backslash does not protect `~~`.
@@ -253,7 +274,7 @@ Promotions are not listed. Lines are without tests, which will be about as many 
 
 | | Pull request | Lines |
 |---|---|---|
-| 1 | **Foundation.** The crate with its lints and `THIRD-PARTY.md`. Lines and pieces, the tree, the limit on nesting, the largest note, the counters of steps and of memory with their tests, random notes. The entry in `[workspace.dependencies]` too: a change of the root `Cargo.toml` would void the guard's exception for step 4. Paragraphs, blank lines, text, and where frontmatter ends | 700–1,000 |
+| 1 | **Foundation.** The crate with its lints and `THIRD-PARTY.md`. Lines and pieces, the tree, the limit on nesting, the budgets, the counters of steps and of memory with their tests, random notes. The entry in `[workspace.dependencies]` too: a change of the root `Cargo.toml` would void the guard's exception for step 4. Paragraphs, blank lines, text, and where frontmatter ends | 700–1,000 |
 | 2 | **Code.** Escapes, fenced and indented code, code spans with the first look-ahead table | 500–700 |
 | 3 | **Output.** The writer, the metadata and the resolver for what there is by then | 600–900 |
 | 4 | **Adapter** `ofm` in `notesmith-parity`, and `known-failures/ofm.txt`. Nothing else, or the guard refuses it. From here on it is scored beside `current` | 150–250 |
@@ -290,7 +311,10 @@ then.
 | remark-parse 8, or a guess | Question, with a text that shows it |
 |---|---|
 | limit of 100, a guess | 90, 110, 1,000 and 10,000 nested quotes, lists, and emphases in turn (`*a **b`) |
-| 4 MiB, a guess | does Obsidian still render and index a note of 5 MiB? |
+| links count at any size | a note of one line, longer than 4 MiB, with one link |
+| `b"t"` | `[a](b"t")` |
+| text, then a link from the `a` | `xéa@b.cd` |
+| links stay on | `<a`, a tab, `href="x"> [c](d)` |
 | links are off to the end | `a <a href="x"> b`, blank line, `[c](d)` |
 | `</a>` in a block does not count | the same, then `</a>` on a line of its own, then `[e](f)` |
 | a link inside of a link | `[a </a> [b](c) d](e)` |
