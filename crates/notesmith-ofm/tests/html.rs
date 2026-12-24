@@ -128,6 +128,11 @@ fn hard_breaks() {
     // commonmark/hard-line-breaks/a85b657a03
     check_paragraph("foo\\\n     bar\n", "foo<br>\nbar", "foo<br>\nbar");
     check_paragraph("foo \\\n\\*", "foo <br>\n*", "foo <br>\n*");
+    // line-breaks/boundary-hard-then-line-with-tab, boundary-hard-space-then-code, unicode-hard-nbsp-then-code
+    check_paragraph("a  \n\t\nb\n", "a<br>\nb", "a<br>\n<br>\nb");
+    let code = "a<br>\n<code>b</code>";
+    check_paragraph("a  \n `b`\n", code, code);
+    check_paragraph("a  \n\u{a0}`b`\n", code, code);
     // White space goes only from the next node, which for text ends at an escape or at code.
     check_paragraph("a\\\n    \\* b", "a<br>\n* b", "a<br>\n* b");
     let code = "a<br>\n<code> b</code>";
@@ -167,6 +172,13 @@ fn blocks_of_code() {
     let source = "```\na\u{200b}b\u{a0}c\u{feff}d\n```\n";
     let expected = "<pre><code>a\u{200b}b&nbsp;c\u{feff}d\n</code>§</pre>";
     check(source, expected);
+    // code-blocks/unicode-nbsp-in-coloured-code
+    let start = "<pre class=\"language-js\"><code class=\"language-js is-loaded\">";
+    let expected = format!("{start}a b\n</code>§</pre>\n<p dir=\"auto\">c&nbsp;d</p>");
+    check("```js\na\u{a0}b\n```\nc\u{a0}d", &expected);
+    // Not captured: the source of a diagram is not coloured.
+    let expected = "<div class=\"mermaid node-insert-event\">a&nbsp;b\n</div>";
+    check("```mermaid\na\u{a0}b\n```\n", expected);
 }
 
 #[test]

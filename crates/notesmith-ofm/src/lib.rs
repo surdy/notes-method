@@ -159,6 +159,6 @@ mod tests {
         assert_eq!(refusal(3, 300), (None, 7));
         assert_eq!(refusal(20, 5).0, None);
         // It stops soon after its budget.
-        assert_eq!(refusal(40, 300), (Some(Refusal::TooMuchWork), 31));
+        assert_eq!(refusal(40, 300), (Some(Refusal::TooMuchWork), 30));
     }
 }

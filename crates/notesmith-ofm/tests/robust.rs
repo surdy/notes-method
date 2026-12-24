@@ -52,7 +52,12 @@ fn check_text(note: &Document, id: NodeId) {
             });
             assert_eq!(next, None);
         }
-        Kind::HardBreak => assert!(text.strip_prefix('\\').is_some_and(is_line_ending)),
+        Kind::HardBreak => {
+            let after = text.strip_prefix('\\');
+            let spaces = text.trim_start_matches(' ');
+            let after = after.or((text.len() - spaces.len() >= 2).then_some(spaces));
+            assert!(after.is_some_and(is_line_ending));
+        }
         Kind::Escape => assert!(text.len() == 2 && text.starts_with('\\')),
         // Nothing is left out, but in a container what belongs to it at the starts of lines.
         Kind::Paragraph | Kind::Info => {
@@ -140,6 +145,12 @@ fn steps_grow_with_the_note() {
         assert!(large <= small * 1.05 + 0.1, "{name}: {small}, then {large}");
         assert!(large <= 31.0, "{name}: {large} steps for each byte");
     }
+}
+
+/// Exact, so that the spaces of a hard break are counted.
+#[test]
+fn spaces_before_a_line_ending_are_counted() {
+    assert_eq!(parse_counting("a   \nb\n").unwrap().1, 47);
 }
 
 /// What each level looks at again has to be counted, or the budget does not hold.

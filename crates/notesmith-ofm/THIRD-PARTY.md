@@ -13,7 +13,8 @@ rules for this are in ADR 0027 of the Notesmith repository.
   `code-indented.js`, `code-fenced.js` and `code-inline.js`), escapes (`lib/tokenize/escape.js`),
   headings (`heading-atx.js` and `heading-setext.js` there), lines across the page
   (`thematic-break.js`), quotes and lists (`blockquote.js`, `list.js`, and `lib/util/` with
-  `get-indentation.js` and `remove-indentation.js`), and what interrupts them (`lib/parser.js`)
+  `get-indentation.js` and `remove-indentation.js`), what interrupts them (`lib/parser.js`), and
+  breaks of two spaces (`break.js`)
 
 The npm package has no licence file. This is the file `license` of the commit.
 
