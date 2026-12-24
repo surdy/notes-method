@@ -3,6 +3,7 @@
 pub mod cache;
 pub mod field_registry;
 pub mod indexer;
+mod open_lock;
 pub mod schema;
 pub mod search;
 pub mod user_views;

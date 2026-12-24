@@ -3535,6 +3535,7 @@ dependencies = [
  "anyhow",
  "blake3",
  "chrono",
+ "fs4",
  "insta",
  "notesmith-config",
  "notesmith-core",
