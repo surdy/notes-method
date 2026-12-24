@@ -60,6 +60,49 @@ pub fn all(bytes: usize) -> Vec<(&'static str, String)> {
         ("code that crosses emphasis", "*`*a`"),
         ("tags that cross emphasis", "*<b c='*'>"),
         ("open links", "[a]("),
+        ("links", "[a](b)"),
+        ("short links", "[](a)"),
+        ("links with titles", "[a](b 'c')"),
+        ("links in angle brackets", "[a](<b> \"c\") "),
+        ("links with escapes", "[a](\\*\\*'\\*') "),
+        ("links with entities", "[&lt](&lt;'&lt')"),
+        ("links over lines", "[a](\nb\n'\n')\n"),
+        ("links with emphasis", "*[a*](b)"),
+        ("links that cross code", "[a`](b)`"),
+        ("open addresses of links", "[a](<b"),
+        ("open titles", "[a](b 'c"),
+        ("open titles of all kinds", "[a](b 'c [a](b \"c [a](b (c "),
+        ("titles that end twice", "[a](b 'c' "),
+        ("titles that do not end the link", "[a](b 'c'd"),
+        ("links with parentheses", "[a](b(c"),
+        ("parentheses and spaces", "[a](b( "),
+        ("spaces before a title", "[a](b   "),
+        ("lines before a title", "[a](b\n\u{a0}"),
+        ("links in links", "[a [b](c) "),
+        ("links in links that a tag opens", "[a</a>"),
+        ("tags in links", "[<a></a>](b)"),
+        ("links that a tag closes", "<a b> [c](d) "),
+        ("images", "![a](b)"),
+        ("images of all parts", "![&lt;\\*](b 'c')"),
+        ("open images in images", "![!["),
+        ("images in links", "[![a](b)](c)"),
+        ("references", "[a]"),
+        ("references with labels", "[a][b]"),
+        ("references without labels", "[a][]"),
+        ("references of white space", "[ \u{a0} ]"),
+        ("image references", "![a][b] "),
+        ("open references", "[a]["),
+        ("open definitions", "[a]: b\n[a"),
+        ("definitions", "[a]: b\n"),
+        ("definitions with titles", "[a]: b 'c'\n"),
+        ("definitions and their references", "[a]: b\n\n[a]\n\n"),
+        ("definitions with open titles", "[a]: b 'c\n\n"),
+        ("definitions with late titles", "[a]: b\n'c\n\n"),
+        ("definitions with open addresses", "[a]: <b\n\n"),
+        ("definitions with open labels", "[a\n\n"),
+        ("definitions with open brackets", "[a [b\n\n"),
+        ("definitions in quotes", "> [a]: b\n\n"),
+        ("footnotes", "[^a]^[b]"),
         ("open wikilinks", "[[a "),
         ("open brackets", "["),
         ("open embeds", "![["),
@@ -80,6 +123,11 @@ pub fn all(bytes: usize) -> Vec<(&'static str, String)> {
         ("open comments", "<!-- "),
         ("comments of a dash", "a <!--b- "),
         ("open instructions", "a <?"),
+        ("instructions", "a <?b?>"),
+        ("instructions that share an end", "<?>"),
+        ("instructions that end with U+2028", "a <?\u{2028}"),
+        ("declarations", "a <!b c>"),
+        ("character data", "a <![CDATA[b]]>"),
         ("open instructions of lines", "a <?\n"),
         ("open declarations", "a <!a b "),
         ("open declarations of spaces", "a <!a  "),
@@ -142,7 +190,105 @@ pub fn all(bytes: usize) -> Vec<(&'static str, String)> {
     ));
     patterns.push(("spaces after a star", after("a *", " ") + "*"));
     patterns.push(("lines after a star", after("a *", "\u{2028}\n") + "*"));
+    let half = |text: &str| repeat(text, bytes / 2);
+    patterns.push(("brackets that all end", half("[") + &half("]")));
+    patterns.push(("links in each other", half("[") + &half("](a)")));
+    patterns.push(("images in each other", half("![") + &half("](a)")));
+    patterns.push((
+        "links in each other that tags open",
+        half("[</a>") + &half("](a)"),
+    ));
+    patterns.push(("references in each other", half("[") + &half("][a]")));
+    patterns.push(("ends without a start", after("a", "](b)")));
+    patterns.push((
+        "parentheses in an address",
+        format!("[a]({}{})", half("("), half(")")),
+    ));
+    patterns.push(("open parentheses in an address", after("[a](", "(")));
+    patterns.push(("spaces in an address", after("[a](", " ") + "b)"));
+    patterns.push(("spaces after an address", after("[a](b", " ") + "c)"));
+    patterns.push((
+        "lines after an address",
+        after("a [a](b", "\u{2028}\n") + "c)",
+    ));
+    patterns.push((
+        "links and one title at the end",
+        after("a ", "[a](b 'c ") + "')",
+    ));
+    patterns.push((
+        "links and one `>` at the end",
+        after("a ", "[a](<b ") + ">)",
+    ));
+    patterns.push(("a long label", after("[", "a") + "]: b"));
+    patterns.push((
+        "a long label twice",
+        format!("[{0}]: b\n\n[{0}]", half("\u{130}")),
+    ));
+    patterns.push(("spaces in a label", after("[a", " ") + "]: b"));
+    patterns.push(("a definition of blank lines", after("[a]: b '", "\n") + "'"));
+    patterns.push((
+        "a definition of open lines",
+        after("[a]: b 'c\n", " \n") + "' d",
+    ));
+    patterns.push((
+        "definitions and one title at the end",
+        after("", "[a]: b 'c\n\n") + "'",
+    ));
+    patterns.push((
+        "definitions and one `>` at the end",
+        after("", "[a]: <b\n\n") + ">",
+    ));
+    patterns.push((
+        "definitions and one `]` at the end",
+        after("", "[a\n\n") + "]: b",
+    ));
+    patterns.push(("references to one definition", after("[a]: b\n\n", "[a] ")));
+    // All others have a name of their own.
+    let mut names = String::new();
+    for number in 0.. {
+        if names.len() >= bytes {
+            break;
+        }
+        names.push_str(&format!("[{number:x}]: b\n\n[{number:x}]\n\n"));
+    }
+    patterns.push(("definitions of many names", names));
+    let line = "[</a>".repeat(90) + &"](a)".repeat(90) + "\n\n";
+    patterns.push(("90 levels of links", repeat(&line, bytes)));
+    // What is found is dropped, because of a mark at its end that belongs to something around it, or because
+    // there is no level left. All that start later have the same end.
     let run = "*".repeat(400);
+    for (name, start, end) in [
+        ("dropped in a comment", "a %%", "%%"),
+        ("dropped in a table", "a|b\n-|-\n", "|"),
+        ("dropped at the last level", &*run, "a"),
+    ] {
+        for (part, end_of_part) in [
+            ("<a@b", ">"),
+            ("<x://", ">"),
+            ("<!A ", ">"),
+            ("<b ", ">"),
+            ("<b c=d", ">"),
+            ("<?", "?>"),
+            ("<!--", "-->"),
+            ("<![CDATA[", "]]>"),
+            ("[a](", " 'c')"),
+            ("[a](<", "> 'c')"),
+            ("[a](b 'c ", "')"),
+            ("![a](", " 'c')"),
+            ("![a](b 'c ", "')"),
+            ("[a](b(", ")".repeat(bytes / 6).as_str()),
+            ("[", "](b)"),
+            ("![", "](b)"),
+            ("[a][", "]"),
+            ("[[a", "]]"),
+            ("`", "``"),
+        ] {
+            let rest = if start == run { &*run } else { "" };
+            let text = after(start, part) + end + end_of_part + rest;
+            let name = format!("{name}: {part}").leak();
+            patterns.push((name, text));
+        }
+    }
     patterns.push(("100 levels of strong", repeat(&format!("a{run} "), bytes)));
     let line = format!("*a __b ~~c {run} d~~ e__ f*\n");
     patterns.push(("100 levels of strong in others", repeat(&line, bytes)));

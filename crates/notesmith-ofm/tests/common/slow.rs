@@ -1,0 +1,195 @@
+//! Random texts that repeat something short, to find what takes longer than it should. Used by the example
+//! `slow` and by a test.
+
+/// Something of each rule, and what other rules look for in it. **A new rule adds its marks here.**
+const PIECES: &[&str] = &[
+    // Text, white space and what ends lines and blocks.
+    "a",
+    "a",
+    "b",
+    "1",
+    "\u{e9}",
+    " ",
+    " ",
+    "  ",
+    "    ",
+    "\t",
+    "\u{a0}",
+    "\u{2028}",
+    "\n",
+    "\n",
+    "\n\n",
+    "\n\n",
+    "\r",
+    "\r\n",
+    "  \n",
+    "\\\n",
+    // Blocks.
+    "# ",
+    "\n# ",
+    " #",
+    "\n===",
+    "\n---",
+    "\n***\n",
+    "> ",
+    "\n> ",
+    "- ",
+    "\n- ",
+    "\n  - ",
+    "1. ",
+    "\n  ",
+    "\n    ",
+    "```",
+    "\n```\n",
+    "~~~",
+    "\n~~~",
+    // Code, escapes and entities.
+    "`",
+    "`",
+    "``",
+    "`a`",
+    "\\",
+    "\\",
+    "\\*",
+    "\\]",
+    "\\)",
+    "&",
+    "&lt",
+    "&lt;",
+    "&#1",
+    "&#x",
+    ";",
+    "&nGt;",
+    "&notA",
+    // Emphasis and strikethrough.
+    "*",
+    "*",
+    "**",
+    "***",
+    "_",
+    "__",
+    "~~",
+    "~",
+    "*a*",
+    "**a**",
+    "_a_",
+    "~~a~~",
+    // Raw HTML, and addresses in `<…>`.
+    "<",
+    ">",
+    "</",
+    "/>",
+    "<a ",
+    "<a b>",
+    "</a>",
+    "<b c='",
+    "<b c=\"",
+    "=",
+    "'",
+    "\"",
+    "<!--",
+    "-->",
+    "--",
+    "<?",
+    "?>",
+    "<!A ",
+    "<![CDATA[",
+    "]]>",
+    "<a://b",
+    "<a://b>",
+    "<a@b",
+    "<div>",
+    // Links, images, references and definitions.
+    "[",
+    "[",
+    "]",
+    "]",
+    "(",
+    ")",
+    "](",
+    "](",
+    "](a)",
+    "](<",
+    ">)",
+    " '",
+    "')",
+    "][",
+    "[a]",
+    "[a][",
+    "![",
+    "![a](b)",
+    "]: ",
+    "\n\n[a]: ",
+    "[a]: b\n",
+    "\n'",
+    // Obsidian's own.
+    "[[",
+    "]]",
+    "[[a]]",
+    "![[",
+    "|",
+    "%%",
+    "$$",
+    "^",
+];
+
+/// Any piece, in any place.
+#[derive(Clone, Debug)]
+pub struct Text {
+    before: String,
+    /// All of the first come first, and then all of the second, which can be empty.
+    repeated: [String; 2],
+    after: String,
+}
+
+impl Text {
+    /// About as long as this.
+    pub fn of_length(&self, bytes: usize) -> String {
+        let [first, second] = &self.repeated;
+        let count = (bytes / (first.len() + second.len())).max(1);
+        let (first, second) = (first.repeat(count), second.repeat(count));
+        format!("{}{first}{second}{}", self.before, self.after)
+    }
+
+    /// Whether blocks can be in blocks, where a note can be refused for its work.
+    pub fn has_containers(&self) -> bool {
+        let all = self.of_length(1);
+        ['>', '-', '*', '1']
+            .iter()
+            .any(|marker| all.contains(*marker))
+    }
+}
+
+/// The same ones for the same seed.
+pub fn texts(seed: u64) -> impl Iterator<Item = Text> {
+    let mut state = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1;
+    let mut below = move |count: usize| {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        (state % count as u64) as usize
+    };
+    std::iter::from_fn(move || {
+        let mut some = |least: usize, most: usize| -> String {
+            let count = least + below(most - least + 1);
+            (0..count).map(|_| PIECES[below(PIECES.len())]).collect()
+        };
+        let mut text = Text {
+            before: some(0, 3),
+            repeated: [some(1, 6), some(0, 4)],
+            after: some(0, 3),
+        };
+        // What is found in these is often dropped, and must not be read again for all that start later: in a
+        // comment, in a table, and where no level is left.
+        let run = "*".repeat(400);
+        let (start, end) = match below(8) {
+            0 => ("a %%", "%%"),
+            1 => ("a|b\n-|-\n", "|"),
+            2 => (&*run, &*run),
+            _ => return Some(text),
+        };
+        text.before.insert_str(0, start);
+        text.after.insert_str(0, end);
+        Some(text)
+    })
+}

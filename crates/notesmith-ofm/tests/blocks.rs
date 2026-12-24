@@ -1,7 +1,7 @@
 //! Which blocks and inlines a note has, and where. Names in comments are cases of the parity corpus, whose
 //! captures of Obsidian say the same.
 
-use notesmith_ofm::{Document, Kind, NodeId, THIRD_PARTY, parse};
+use notesmith_ofm::{DEEPEST_INLINE, Document, Kind, NodeId, THIRD_PARTY, parse};
 
 /// The kind and the text of each block.
 fn blocks(source: &str) -> Vec<(Kind, &str)> {
@@ -151,8 +151,9 @@ fn what_is_no_frontmatter() {
 /// The tree in short: code blocks as `[info|content]`, code as `<content>`, wikilinks in `{}`,
 /// headings as `(level content)`, lines across the page as `---`, quotes in `«»`, lists as
 /// `-` or `1` with their items in `‹›`, twice if they are loose, escapes as `^` and the character, and line endings as `/`, or as `!/` if they are hard.
-/// HTML is in `⟦⟧` as a block and in `⟨⟩` in a text, and what is shown of an address in `@()`. Blocks are
-/// apart by a space.
+/// HTML is in `⟦⟧` as a block and in `⟨⟩` in a text, and what is shown of an address in `@()`. Links are
+/// `⦅text→address"title"⦆`, images the same after a `!`, references `⦅text⇒[label]⦆`, with `?` instead of the
+/// arrow if there is no definition, and definitions `⦅[label]→address"title"⦆`. Blocks are apart by a space.
 fn short(source: &str) -> String {
     let note = parse(source).unwrap();
     short_blocks(&note, note.root())
@@ -194,6 +195,30 @@ fn short_node(note: &Document, id: NodeId) -> String {
         Kind::Emphasis => format!("/{}/", children()),
         Kind::Strong => format!("+{}+", children()),
         Kind::Strikethrough => format!("-{}-", children()),
+        Kind::Link | Kind::Definition => format!("⦅{}⦆", children()),
+        Kind::Image => format!("!⦅{}⦆", children()),
+        Kind::Reference | Kind::ImageReference => {
+            let mark = if note.kind(id) == Kind::Reference {
+                ""
+            } else {
+                "!"
+            };
+            let arrow = if note.definition(id).is_some() {
+                "⇒"
+            } else {
+                "?"
+            };
+            let is_label = |id: &NodeId| note.kind(*id) == Kind::Label;
+            let of = |with_label: bool| -> String {
+                let children = note.children(id).filter(|id| is_label(id) == with_label);
+                children.map(|id| short_node(note, id)).collect()
+            };
+            format!("{mark}⦅{}{arrow}{}⦆", of(false), of(true))
+        }
+        Kind::Destination => format!("→{}", children()),
+        Kind::Title => format!("\"{}\"", children()),
+        Kind::Alt => children(),
+        Kind::Label => format!("[{}]", children()),
         _ => text.replace("\r\n", "/").replace(['\r', '\n'], "/"),
     }
 }
@@ -417,6 +442,8 @@ fn limits_of_items() {
     // A line of spaces is only blank if none is left.
     assert_eq!(short("- a\n     \n  b\n"), "-‹a b›");
     assert_eq!(short("- a\n  \n  b\n"), "--‹a b›");
+    // What is taken off the lines does not depend on one with nothing but a space.
+    assert_eq!(short("- a\n \n      b\n"), "--‹a [b]›");
     assert_eq!(short("1. a\n\n        b"), "11‹a [b]›");
     assert_eq!(short("1) a\n\n        b"), "11‹a [ b]›");
     assert_eq!(short("-\ta\n\n        b"), "--‹a [b]›");
@@ -513,7 +540,7 @@ fn what_ends_comments_and_maths() {
         "$$/x/$$ > b/> c/$$ (1 d)"
     );
     // Text before it is fine, by math/boundary-across-paragraphs. Spaces can follow, but no tab and no text:
-    // captured, but not in the corpus yet.
+    // boundary-dollar-marks-tab-after-end, malformed-dollar-marks-text-after-end.
     assert_eq!(short("$$a\n\nb$$\n# c"), "$$a b$$ (1 c)");
     assert_eq!(short("$$\nx\n$$  \n\n# c"), "$$/x/$$   (1 c)");
     assert_eq!(short("$$\nx\n$$\t\n\n# c"), "$$/x/$$\t # c");
@@ -754,7 +781,7 @@ fn emphasis_and_other_inlines() {
     assert_eq!(short("a *<u>open* with\n"), "a /⟨<u>⟩open/ with");
     // What starts before it counts first: handwritten/strikethrough/boundary-in-code
     assert_eq!(short("`~~a~~`\n"), "<~~a~~>");
-    // Captured, but not in the corpus yet.
+    // handwritten/emphasis/boundary-stars-star-in-wikilink
     assert_eq!(short("*a [[b* c]] d*\n"), "/a [[b/ c]] d*");
     // From remark-parse 8 alone. What is after the end counts for nothing inside, and for all after it.
     assert_eq!(short("*a `b* c` `d`"), "/a `b/ c< >d`");
@@ -782,12 +809,15 @@ fn strikethrough() {
         short("~~a **b** c~~ **a ~~b~~ c**\n"),
         "-a +b+ c- +a -b- c+"
     );
-    // Captured, but not in the corpus yet.
-    assert_eq!(short("a ~~c ~~\n"), "a ~~c ~~");
-    // From remark-parse 8 alone.
+    // strikethrough/boundary-tildes-spaces-at-edges. The last three are captured, but not in the corpus.
+    assert_eq!(short("~~ a~~ b ~~c ~~ d\n"), "~~ a~~ b ~~c ~~ d");
     assert_eq!(short("a ~~ b~~\n"), "a ~~ b~~");
     assert_eq!(short("a ~~b ~~~ c\n"), "a -b ~- c");
     assert_eq!(short("a ~~~~ b\n"), "a -- b");
+    // From remark-parse 8 alone: at the start of a line there is white space before them, so they end nothing.
+    assert_eq!(short("~~a\n~~"), "~~a/~~");
+    assert_eq!(short(">~~a\n>~~"), "«~~a/~~»");
+    assert_eq!(short("~~a\nb ~~~"), "-a/b ~-");
 }
 
 #[test]
@@ -801,6 +831,10 @@ fn hard_breaks() {
     // commonmark/hard-line-breaks/a2c773f368, soft-line-breaks/6e4a0bfa3f
     assert_eq!(short("foo  \n"), "foo  ");
     assert_eq!(short("foo \n baz\n"), "foo / baz");
+    // Captured, but not in the corpus: nothing is lost of what follows, but the spaces.
+    assert_eq!(short("a  \n_ b_"), "a!// b/");
+    assert_eq!(short("a _b  \n_ c"), "a /b!// c");
+    assert_eq!(short("a  \n*b* c"), "a!//b/ c");
     // From remark-parse 8 alone.
     assert_eq!(short("a \t   \nb"), "a \t!/b");
     assert_eq!(short("a  \t\nb"), "a  \t/b");
@@ -865,7 +899,7 @@ fn entities() {
         short("[[a#b&amp;|c&amp;]] ![[&amp;]]"),
         "{a#b&amp;|c&amp;} ![[&amp;]]"
     );
-    // Captured, but not in the corpus yet.
+    // entities/malformed-no-semicolon, malformed-last-letter-missing, malformed-names-that-do-not-exist
     assert_eq!(
         short("&#65 &#x41 &notit; &copyb"),
         "‘&#65’ ‘&#x41’ ‘&not’it; ‘&copy’b"
@@ -883,16 +917,17 @@ fn entities_after_a_fence_and_in_addresses() {
     // commonmark/entity-and-numeric-character-references/977eed4b55
     let source = "``` f&ouml;&ouml;\nfoo\n```";
     assert_eq!(short(source), "[f‘&ouml;’‘&ouml;’|foo]");
-    // What takes an address or a tag for itself, whose syntax is not read yet: a link, a table, a comment.
-    // Guesses until then, so that nothing is cut in two.
-    assert_eq!(short("[a](<https://a.b>)"), "[a](<https://a.b>)");
+    // What takes an address or a tag for itself: a link, and a table and a comment, whose syntax is not read
+    // yet. Guesses until then, so that nothing is cut in two.
+    assert_eq!(short("[a](<https://a.b>)"), "⦅a→https://a.b⦆");
     let source = "a | <https://a.b/|c> | d\n-|-";
     assert_eq!(short(source), source.replace('\n', "/"));
     assert_eq!(short("%% <b c=\"%%\"> d"), "%% <b c=\"%%\"> d");
     // Without that, each is one.
     assert_eq!(short("a <https://a.b/|c>"), "a @(https://a.b/|c)");
     assert_eq!(short("a <b c=\"%%\"> d"), "a ⟨<b c=\"%%\">⟩ d");
-    // Captured, but not in the corpus yet, as the first here: no escape is read before an entity.
+    // As entities/boundary-escaped-in-language: no escape is read before an entity. The addresses are as
+    // malformed-no-semicolon-in-angle.
     assert_eq!(short("~~~ \\&amp; \\\\&lt \\a&"), "[^&amp; ^^‘&lt’ \\a&|]");
     assert_eq!(
         short("~~~ &\\#38; \\&a; &amp\\;"),
@@ -916,9 +951,9 @@ fn wikilinks() {
     assert_eq!(short("[[Tools#Shelf#^same]]"), "{Tools#Shelf#^same}");
     assert_eq!(short("[[a|**b** `c`]]"), "{a|**b** `c`}");
     assert_eq!(short("[[[a]]]"), "{[a}]");
-    assert_eq!(short("\\[[a]] [\\[a]] [[a\\]]"), "^[[a]] [^[a]] {a}");
+    assert_eq!(short("\\[[a]] [\\[a]] [[a\\]]"), "^[⦅a?⦆] ⦅^[a?⦆] {a}");
     assert_eq!(short("[[]] [[|]] [[ ]]"), "[[]] {|} {}");
-    assert_eq!(short("[[a\n|b]]"), "[[a/|b]]");
+    assert_eq!(short("[[a\n|b]]"), "[⦅a/|b?⦆]");
     assert_eq!(short("[[a|b [[c]] d]]"), "[[a|b {c} d]]");
     // Whichever starts first counts.
     assert_eq!(short("`[[a]]` [[b `c]] d`"), "<[[a]]> {b `c} d`");
@@ -933,11 +968,330 @@ fn wikilinks() {
     assert_eq!(short("%%a [[b%%c]] d"), "%%a [[b%%c]] d");
     assert_eq!(short("%%a [[b]]%% [[c|%% d %%]]"), "%%a {b}%% {c|%% d %%}");
     // note-links/malformed-wikilink-inside, wikilinks/boundary-followed-by-parentheses
-    assert_eq!(short("[a]([[b]])"), "[a]([[b]])");
+    assert_eq!(short("[a]([[b]])"), "⦅a→[[b]]⦆");
     assert_eq!(short("[[a]]([[b]]) ]([[c]])"), "{a}({b}) ]({c})");
     // An embed is no link, and is still text.
     assert_eq!(short("![[a]] !![[a]] ! [[b]]"), "![[a]] !![[a]] ! {b}");
     assert_eq!(short("\\![[a]]"), "^!{a}");
+}
+
+/// In remark-parse 8 the rules are the same but where the comments say so. Names without a folder are from
+/// commonmark/links, and those with `link-` and `picture-` from handwritten/links.
+#[test]
+fn links() {
+    // 98c7160db5, 30292b6e74, boundary-link-empty-angle-brackets
+    assert_eq!(short("[link](/uri \"title\")"), "⦅link→/uri\"title\"⦆");
+    assert_eq!(short("[link](/uri)"), "⦅link→/uri⦆");
+    assert_eq!(short("[a](<>) [b]( \"c\")"), "⦅a→⦆ ⦅b→\"c\"⦆");
+    // note-links/malformed-raw-space, malformed-space-before-target, malformed-unclosed
+    for source in [
+        "[a](Two words.md)",
+        "[a] (b)",
+        "[a](b",
+        "[a]b)",
+        "[](",
+        "a](b)",
+    ] {
+        assert!(!short(source).contains('→'), "{source}");
+    }
+    // minimal-with-spaces: spaces and line endings are only between the parts.
+    assert_eq!(short("[a](\nb\n\"c\"\n)"), "⦅a→b\"c\"⦆");
+    // Parentheses: 17e86ccfd6, 986dc12a66, boundary-open-parenthesis-then-space, 61267f5511, 918b44fcf3
+    assert_eq!(short("[link](foo(and(bar)))"), "⦅link→foo(and(bar))⦆");
+    assert_eq!(
+        short("[link](foo(and(bar))"),
+        "[link](foo(and(bar))".replace("[link]", "⦅link?⦆")
+    );
+    assert_eq!(short("[a](b(c ) d"), "⦅a→b(c⦆ d");
+    assert_eq!(short("[link](<foo(and(bar)>)"), "⦅link→foo(and(bar)⦆");
+    assert_eq!(short("[a](<b)c>)"), "⦅a→b)c⦆");
+    assert_eq!(short("[link](\\(foo\\))"), "⦅link→^(foo^)⦆");
+    assert_eq!(short("[link](foo\\)\\:)"), "⦅link→foo^)^:⦆");
+    assert_eq!(short("[a](b\\ c)"), "⦅a→b\\ c⦆");
+    // links/boundary-link-line-ending-in-destination, the next from remark-parse 8 alone
+    assert_eq!(short("[a](b\\\nc)"), "⦅a→b^\nc⦆");
+    assert_eq!(short("[a](\\\nb c)"), "⦅a?⦆(!/b c)");
+    // An angle bracket is one only at the start, but white space can be before it.
+    assert_eq!(short("[a](b<c)"), "⦅a→b<c⦆");
+    assert_eq!(short("[a](b<c d>)"), "⦅a?⦆(b⟨<c d>⟩)");
+    assert_eq!(short("[a]( \n <b c>)"), "⦅a→b c⦆");
+    // In angle brackets nothing but the `>` counts, on the same line. From remark-parse 8 alone, but for the last,
+    // 1b0bb6f1ab.
+    assert_eq!(short("[a](<b\\>)"), "⦅a→b\\⦆");
+    assert_eq!(short("[a](<b>c)"), "⦅a?⦆(⟨<b>⟩c)");
+    assert_eq!(short("[a](<b>\"c\")"), "⦅a?⦆(⟨<b>⟩\"c\")");
+    assert_eq!(short("[a](<b\nc>)"), "⦅a?⦆(⟨<b/c>⟩)");
+    // Titles: 8c2a9b279a, a707482bb1, malformed-title-without-space. The rest is from remark-parse 8 alone.
+    assert_eq!(short("[a](b 'c\"d')"), "⦅a→b\"c\"d\"⦆");
+    assert_eq!(short("[a](b (c\nd) )"), "⦅a→b\"c/d\"⦆");
+    assert_eq!(short("[a](b\"t\")"), "⦅a→b\"t\"⦆");
+    assert_eq!(short("[a](b \"c\\\"d\")"), "⦅a→b\"c^\"d\"⦆");
+    for title in ["\"c", "\"c\"d", "\"c\"d\"", "'c\"", "(c", "c"] {
+        let source = format!("[a](b {title})");
+        assert!(!short(&source).contains('→'), "{source}");
+    }
+    assert_eq!(short("[a](b (c(d)))"), "⦅a→b\"c(d\"⦆)");
+    // U+00A0 ends an address, and can be before a title: a707482bb1 and boundary-nbsp-…
+    assert_eq!(short("[a](b\u{a0}\"c\")"), "⦅a→b\"c\"⦆");
+    // entity: edee7d56b1. Without `;` it counts in the title only, by a capture that is not in the corpus.
+    assert_eq!(
+        short("[a](b&auml;&copy=c \"&copy \")"),
+        "⦅a→b‘&auml;’&copy=c\"‘&copy’ \"⦆"
+    );
+}
+
+/// Which text a link has.
+#[test]
+fn text_of_links() {
+    // d890c9c73e, note-links/boundary-empty-text
+    assert_eq!(
+        short("[link *foo **bar** `#`*](/uri)"),
+        "⦅link /foo +bar+ <#>/→/uri⦆"
+    );
+    assert_eq!(short("[](target.md)"), "⦅→target.md⦆");
+    assert_eq!(short("[a\\\nb  \nc](d)"), "⦅a!/b!/c→d⦆");
+    // Brackets in it have to match, but for those with a backslash.
+    assert_eq!(short("[link [foo [bar]]](/uri)"), "⦅link [foo [bar]]→/uri⦆");
+    assert_eq!(short("[link] bar](/uri)"), "⦅link?⦆ bar](/uri)");
+    assert_eq!(short("[link \\[bar](/uri)"), "⦅link ^[bar→/uri⦆");
+    assert_eq!(short("[a\\](b) c](d)"), "⦅a^](b) c→d⦆");
+    // A link in a link is text, and so is an address or a reference: boundary-link-around-in-text,
+    // boundary-link-address-in-text, boundary-link-reference-in-text, 7420a83fd4
+    assert_eq!(short("[a [b](c) d](e)"), "⦅a [b](c) d→e⦆");
+    assert_eq!(short("[<https://a.b/c>](d)"), "⦅<https://a.b/c>→d⦆");
+    assert_eq!(short("[a [b] c](d)\n\n[b]: e"), "⦅a [b] c→d⦆ ⦅[b]→e⦆");
+    assert_eq!(
+        short("[foo *[bar [baz](/uri)](/uri)*](/uri) [a](b)"),
+        "⦅foo /[bar [baz](/uri)](/uri)/→/uri⦆ ⦅a→b⦆"
+    );
+    // malformed-closing-link-tag-around-link: this switches them on again, and only there.
+    assert_eq!(
+        short("[a </a> [b](c) d](e) [f](g)"),
+        "⦅a ⟨</a>⟩ ⦅b→c⦆ d→e⦆ ⦅f→g⦆"
+    );
+    assert_eq!(short("[a <a b> c](d) [e](f)"), "⦅a ⟨<a b>⟩ c→d⦆ ⦅e→f⦆");
+    // boundary-link-wikilink-in-text, and without a look at brackets: link-markdown/wiki-brackets-in-text
+    assert_eq!(short("[a [[b]] c](d)"), "⦅a {b} c→d⦆");
+    assert_eq!(short("[[[a]]](b)"), "{[a}](b)");
+    // What is in it does not count for where it ends: malformed-link-end-in-code, malformed-link-end-in-comment,
+    // 41b0dc3b28
+    assert_eq!(short("[a `b](c)` d](e)"), "⦅a `b→c⦆` d](e)");
+    assert_eq!(short("[a %%b](c)%% d](e)"), "⦅a %%b→c⦆%% d](e)");
+    assert_eq!(
+        short("[foo <bar attr=\"](baz)\">"),
+        "⦅foo <bar attr=\"→baz⦆\">"
+    );
+    // What starts before it counts first: 9610a61cdc, a4d7355a77, emphasis/malformed-stars-crossing-link
+    assert_eq!(short("*[foo*](/uri)"), "/[foo/](/uri)");
+    assert_eq!(short("[foo *bar](baz*)"), "⦅foo *bar→baz*⦆");
+    assert_eq!(short("*a [b* c](d) e"), "/a [b/ c](d) e");
+    assert_eq!(short("`[a`](b)"), "<[a>](b)");
+    // From remark-parse 8 alone.
+    assert_eq!(short("*[a](b \"c* d\") e"), "/⦅a?⦆(b \"c/ d\") e");
+    assert_eq!(short("**[a](b)** ~~[c](d)~~"), "+⦅a→b⦆+ -⦅c→d⦆-");
+}
+
+/// Until #321 there are no footnotes. A link that is not there is worse than one that is missed.
+#[test]
+fn footnotes_are_no_links() {
+    let source = "a[^1] b^[c] ^[d](e)\n\n[^1]: f\n\n[c]: g";
+    assert_eq!(short(source), "a[^1] b^[c] ^[d](e) [^1]: f ⦅[c]→g⦆");
+    assert_eq!(short("a\\^[d](e)"), "a^^⦅d→e⦆");
+}
+
+#[test]
+fn images() {
+    // embed-images/other-site, commonmark/images: 98cc18486c. boundary-picture-markup-in-text
+    assert_eq!(short("![a](b \"c\")"), "!⦅a→b\"c\"⦆");
+    assert_eq!(short("a!![](b)"), "a!!⦅→b⦆");
+    assert_eq!(
+        short("![*a* `b` [c](d) \\* &amp;](e)"),
+        "!⦅*a* `b` [c](d) ^* ‘&amp;’→e⦆"
+    );
+    // d978774efa, 8e5c110a9a, boundary-picture-in-text
+    assert_eq!(short("\\![a](b) !\\[a](b)"), "^!⦅a→b⦆ !^[a](b)");
+    assert_eq!(short("[![a](b)](c)"), "⦅!⦅a→b⦆→c⦆");
+    // An embed is still text, but not what only looks like one.
+    assert_eq!(short("![[a]](b) ![[a](b)](c)"), "![[a]](b) !⦅[a](b)→c⦆");
+    // Images are also in links that a tag has opened. From remark-parse 8 alone.
+    assert_eq!(short("a <a b> ![c](d) ![e]"), "a ⟨<a b>⟩ !⦅c→d⦆ !⦅e?⦆");
+}
+
+#[test]
+fn references() {
+    let with = |source: &str| {
+        let blocks = short(&format!("{source}\n\n[ref]: /uri\n"));
+        blocks.strip_suffix(" ⦅[ref]→/uri⦆").unwrap().to_string()
+    };
+    // 84e73092bc, 7bb75f4e51, bfd5dd0741 and others
+    assert_eq!(
+        with("[a][ref] [ref][] [ref]."),
+        "⦅a⇒[ref]⦆ ⦅ref⇒[]⦆ ⦅ref⇒⦆."
+    );
+    assert_eq!(with("\\[ref]"), "^[ref]");
+    assert_eq!(
+        with("![a][ref] ![ref][] ![ref]"),
+        "!⦅a⇒[ref]⦆ !⦅ref⇒[]⦆ !⦅ref⇒⦆"
+    );
+    // Without a definition they are text: malformed-link-undefined-reference
+    assert_eq!(with("[a][b] [c][] [d] ![e]"), "⦅a?[b]⦆ ⦅c?[]⦆ ⦅d?⦆ !⦅e?⦆");
+    // malformed-link-space-before-label, c3f3a49614
+    assert_eq!(with("[a] [ref]"), "⦅a?⦆ ⦅ref⇒⦆");
+    assert_eq!(with("[ref]\n[]"), "⦅ref⇒⦆/[]");
+    // Upper and lower case, and white space: 78ede73302, 5c784fba5e. An escape is not read: 518b64ce9f
+    assert_eq!(with("[a][ReF]"), "⦅a⇒[ReF]⦆");
+    assert_eq!(
+        short("[a \t\n b]: c\n\n[A\u{a0}b]"),
+        "⦅[a \t/ b]→c⦆ ⦅A\u{a0}b⇒⦆"
+    );
+    assert_eq!(short("[a\\!]: b\n\n[a!] [a\\!]"), "⦅[a\\!]→b⦆ ⦅a!?⦆ ⦅a^!⇒⦆");
+    // unicode-link-label-in-other-case, 54ed134ae0
+    let source = "[ÄÖ] [ẞ] [Σ]\n\n[äö]: a\n\n[ss]: b\n\n[ς]: c\n";
+    assert_eq!(short(source), "⦅ÄÖ⇒⦆ ⦅ẞ⇒⦆ ⦅Σ⇒⦆ ⦅[äö]→a⦆ ⦅[ss]→b⦆ ⦅[ς]→c⦆");
+    // The text can have what a link can, but only with a label of its own: d00b85e897, 10879de303, 232fd1d8ef,
+    // b09b1501c0, 28d681b42e
+    assert_eq!(with("[a [b [c]]][ref]"), "⦅a [b [c]]⇒[ref]⦆");
+    assert_eq!(with("[a [ref]]"), "[a ⦅ref⇒⦆]");
+    assert_eq!(with("[a [ref]][]"), "[a ⦅ref⇒⦆][]");
+    assert_eq!(with("[a \\[b][ref]"), "⦅a ^[b⇒[ref]⦆");
+    assert_eq!(with("[a [b](/c)][ref]"), "⦅a [b](/c)⇒[ref]⦆");
+    assert_eq!(with("[a][b][ref]"), "⦅a?[b]⦆⦅ref⇒⦆");
+    assert_eq!(with("[a *b [c][ref]*][ref]"), "⦅a /b [c][ref]/⇒[ref]⦆");
+    // The first pair counts: b3a943d854, ccd3b1e6b7, 58567e9cd6, 950cb57459
+    assert_eq!(with("*[a*][ref]"), "/[a/]⦅ref⇒⦆");
+    assert_eq!(with("[a`][ref]`"), "⦅a`⇒[ref]⦆`");
+    // What is no address is one more text: 7bf001f4dd
+    assert_eq!(with("[ref](not a link)"), "⦅ref⇒⦆(not a link)");
+    // A bracket ends the label, and is dropped: a411cc890b. From remark-parse 8 alone: so is an open one.
+    assert_eq!(with("[a][ref[]"), "⦅a?⦆ref[]");
+    let note = parse("[a][b").unwrap();
+    let reference = note.walk().nth(2).unwrap();
+    assert_eq!(
+        (note.kind(reference), note.source(reference)),
+        (Kind::Reference, "[a][")
+    );
+    // From remark-parse 8 alone.
+    assert_eq!(with("[] [][] [][ref]"), "[] ⦅?[]⦆ ⦅⇒[ref]⦆");
+    assert_eq!(with("a <a b> [ref]"), "a ⟨<a b>⟩ [ref]");
+}
+
+/// Names without a folder are from commonmark/link-reference-definitions.
+#[test]
+fn definitions() {
+    // 0b987aefea, 301738ee30, e892c63798, ca265f7803
+    assert_eq!(short("[foo]: /url \"title\""), "⦅[foo]→/url\"title\"⦆");
+    assert_eq!(
+        short("   [foo]: \n      /url  \n           'the title'  \n\na"),
+        "⦅[foo]→/url\"the title\"⦆ a"
+    );
+    assert_eq!(short("[a b]:\n<my url>\n'c'"), "⦅[a b]→my url\"c\"⦆");
+    assert_eq!(short("[\nfoo\n]: /url\nbar"), "⦅[/foo/]→/url⦆ bar");
+    // handwritten/links/malformed-definition-label-over-blank-line
+    assert_eq!(short("[a\n\nb]: c\n\n[a b]"), "⦅[a//b]→c⦆ ⦅a b⇒⦆");
+    // From remark-parse 8 alone: a backslash at the end of a line is only for the line ending.
+    assert_eq!(short("[a\\\n]: b"), "⦅[a\\/]→b⦆");
+    // Several, of which the first counts: a39691dad4
+    assert_eq!(
+        short("[a]: b\n[A]: c 'd'\n[a]: e"),
+        "⦅[a]→b⦆ ⦅[A]→c\"d\"⦆ ⦅[a]→e⦆"
+    );
+    let note = parse("[a]\n\n[A]: b\n[a]: c").unwrap();
+    let find = |kind| note.walk().find(|id| note.kind(*id) == kind);
+    let definition = note.definition(find(Kind::Reference).unwrap());
+    assert_eq!(definition, find(Kind::Definition));
+    assert_eq!(note.definition(note.root()), None);
+    // Not in a comment over blank lines, where other blocks are none either.
+    assert!(!short("%% a\n\n[b]: c\n\n%%\n\nd").contains('→'));
+    // What is none: 19f9880256, 4ad5f7b9a7, f7bb8a7975, af2f9f8e36, 534a57c2ad, b0deed711e, cf51c35cd4, and
+    // handwritten/links/malformed-link-text-after-definition-title
+    for source in [
+        "[a]: <>",
+        "[a]:",
+        "[a]: <b>(c)",
+        "[a]: b\n\"c\" d",
+        "[a]: b \"c\\\"d\"",
+        "[a]: b '\nc\n'",
+        "[a]: b 'c\n\nd'",
+        "[a]: b \"c\" d",
+        // From remark-parse 8 alone.
+        "[]: b",
+        "[a] : b",
+        "[a\\]: b",
+        "[a]: b[c",
+        "[a]: <b",
+        "[a]: <b[c>",
+        "[a]: b c",
+        "[a]: b \"c",
+        "[a]: b\n'c' d",
+    ] {
+        assert!(!short(source).contains('→'), "{source}");
+    }
+    // It interrupts nothing: e6ed7b7244, boundary-link-definition-below-text. Others come first: 35be8a2631,
+    // 1576b2462c, 535af0199a
+    assert_eq!(short("a\n[b]: c"), "a/⦅b?⦆: c");
+    assert_eq!(short("[a]: b\n==="), "(1 ⦅a?⦆: b)");
+    assert_eq!(short("    [a]: b"), "[[a]: b]");
+    // In containers: 91b49669ed, commonmark/lists/6afee84cac, boundary-link-definition-in-item-and-quote
+    assert_eq!(short("> [a]: b\n\n[a]"), "«⦅[a]→b⦆» ⦅a⇒⦆");
+    assert_eq!(short("- [a]: b\n\n[a]"), "-‹⦅[a]→b⦆› ⦅a⇒⦆");
+    assert_eq!(
+        short("> [a\n> b]:\n> c '\n> d'\n> e"),
+        "«⦅[a/b]→c\"/d\"⦆ e»"
+    );
+    // From remark-parse 8 alone.
+    assert_eq!(short("[a]: <>b"), "⦅[a]→b⦆");
+    assert_eq!(short("[a]: <b\n\nc>"), "⦅[a]→b//c⦆");
+    assert_eq!(short("[a]: b 'c\n \nd'\te"), "⦅a?⦆: b 'c d'\te");
+    assert_eq!(short("[a]: b 'c\n \nd'\t\ne"), "⦅[a]→b\"c/ /d\"⦆ e");
+    assert_eq!(short("[a]: b&copy=c '&copy'"), "⦅[a]→b&copy=c\"‘&copy’\"⦆");
+    assert_eq!(short("[a]: b\\*c '\\*\\\nd'"), "⦅[a]→b^*c\"^*^\nd\"⦆");
+    // A comment hides them: the rule is that of blocks, see `headings_in_comments`.
+    assert_eq!(short("%%\n[a]: b\n%%"), "%%/⦅a?⦆: b/%%");
+}
+
+/// Limits of what else is not read yet. See `wikilinks` for the captures.
+#[test]
+fn links_in_tables_and_comments() {
+    assert_eq!(
+        short("| a |\n| - |\n| [b|c](d) [b\\|c](d) ![e|f](g) |"),
+        "| a |/| - |/| [b|c](d) ⦅b^|c→d⦆ ![e|f](g) |"
+    );
+    assert_eq!(short("%%a [b%%c](d) [e](f)"), "%%a [b%%c](d) ⦅e→f⦆");
+}
+
+/// More than one level needs a tag that switches links on again.
+#[test]
+fn links_have_a_limit() {
+    let nested = |depth: usize, inside: &str| {
+        let note = format!(
+            "{}{inside}{}",
+            "[a </a> ".repeat(depth),
+            "](b)".repeat(depth)
+        );
+        short(&note)
+    };
+    for (inside, expected) in [
+        ("[c](d)", "⦅c→d⦆"),
+        ("![c](d)", "!⦅c→d⦆"),
+        ("[c]", "⦅c?⦆"),
+        ("`c`", "<c>"),
+        ("[[c]]", "{c}"),
+        ("<c>", "⟨<c>⟩"),
+        ("<c://d>", "@(c://d)"),
+        ("*c*", "/c/"),
+        ("**c**", "+c+"),
+        ("~~c~~", "-c-"),
+    ] {
+        for depth in [2, DEEPEST_INLINE] {
+            let last = format!("⦅a ⟨</a>⟩ {expected}→b⦆");
+            assert!(nested(depth, inside).contains(&last), "{depth} {inside}");
+        }
+        let text = nested(DEEPEST_INLINE + 1, inside);
+        assert!(!text.contains(expected), "{text}");
+        assert_eq!(text.matches('⦅').count(), DEEPEST_INLINE + 1, "{text}");
+        // The tag before it needs room too.
+        assert!(text.contains(&format!("⦅a </a> {inside}→b⦆")), "{text}");
+    }
 }
 
 #[test]
@@ -995,7 +1349,7 @@ fn blocks_of_html() {
     );
     assert_eq!(
         short("<![cdata[a]]>\n\n<blockquotes a"),
-        "<![cdata[a]]> <blockquotes a"
+        "<![cdata⦅a?⦆]> <blockquotes a"
     );
 }
 
@@ -1185,7 +1539,7 @@ fn an_open_link_ends_addresses() {
             "{before:?}"
         );
     }
-    // Captured, but not in the corpus yet: a comment can switch them on again, too.
+    // comments/boundary-percent-marks-closing-tag-then-link: a comment can switch them on again, too.
     let blocks = short(&format!("a <a href=\"x\"> %%</a>%% {address} [[a]]"));
     assert!(blocks.ends_with("@(x://y) {a}"), "{blocks}");
     // comments/boundary-link-tag-within-then-link, boundary-block-link-tag-within-then-link: also from a comment,
@@ -1206,6 +1560,7 @@ fn the_notices_are_there() {
         "## markdown-escapes 1.0.4",
         "## parse-entities 2.0.0",
         "## character-entities 1.2.4, character-entities-legacy 1.1.4, character-reference-invalid 1.1.4",
+        "## collapse-white-space 1.0.6",
         "## trim 0.0.1",
         "## trim-trailing-lines 1.1.4",
     ] {

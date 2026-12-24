@@ -2,9 +2,10 @@
 
 use crate::chars::{is_blank, is_white_space};
 use crate::container::{Item, interrupts_with_list, list, quote, starts_list, starts_quote};
-use crate::inline::{Inlines, add_decoded};
+use crate::definition::Ahead;
+use crate::inline::{Inlines, Reading, add_part, add_parts};
 use crate::raw_html::{self, End};
-use crate::source::{Lines, Piece, Steps, offset};
+use crate::source::{Content, Lines, Piece, Place, Steps, offset};
 use crate::tree::{Builder, Kind, Refusal};
 
 /// Adds the frontmatter, if there is any, and returns the lines after it.
@@ -68,6 +69,7 @@ struct Container {
     is_ended: bool,
     /// If the next line is in a comment or in maths that started before it, what ends that.
     hidden_until: Option<&'static str>,
+    ahead: Ahead,
     /// Where it ends in the file.
     end: u32,
 }
@@ -75,12 +77,9 @@ struct Container {
 /// All blocks after the frontmatter, in the order of the note, because `inlines` goes along from block
 /// to block. What is in a container is read as soon as its lines are known. That is done here and not
 /// by a call, so that the depth takes no stack.
-///
-/// `most_steps` is for blocks that are deep in one another, where each level looks at all lines again.
 pub(crate) fn blocks(
     source: &str,
     pieces: &mut [Piece],
-    most_steps: u64,
     inlines: &mut Inlines,
     tree: &mut Builder,
     steps: &mut Steps,
@@ -93,6 +92,7 @@ pub(crate) fn blocks(
         after: pieces.len(),
         is_ended: true,
         hidden_until: None,
+        ahead: Ahead::default(),
         end: offset(source.len()),
     }));
     loop {
@@ -103,7 +103,8 @@ pub(crate) fn blocks(
             }
             open.push(container);
         }
-        if steps.count() > most_steps {
+        // Of blocks that are deep in one another, each level looks at all lines again.
+        if steps.are_too_many() {
             tree.refuse(Refusal::TooMuchWork);
         }
         let Some(last) = open.last_mut().filter(|_| !tree.is_refused()) else {
@@ -134,6 +135,7 @@ pub(crate) fn blocks(
                         after: *first_line + item.after as usize,
                         is_ended: after_it.is_some_and(|next| next.first > item.after),
                         hidden_until: None,
+                        ahead: Ahead::default(),
                         end: item.end,
                     };
                     let is_open = tree.open(Kind::Item, item.start);
@@ -191,6 +193,7 @@ fn block(
             after: within.next + count,
             is_ended: false,
             hidden_until: None,
+            ahead: Ahead::default(),
             end: last.text_end,
         };
         within.next = quote.after;
@@ -212,6 +215,11 @@ fn block(
         add_heading(source, lines, &heading, inlines, tree, steps);
         heading.count
     } else if let Some(count) = html(source, lines, within.end, tree, steps, is_first_hidden) {
+        count
+    } else if let Some(count) = (!is_first_hidden)
+        .then(|| definition(source, lines, &mut within.ahead, tree, steps))
+        .flatten()
+    {
         count
     } else {
         is_paragraph = true;
@@ -422,10 +430,9 @@ fn fenced_code(
             let blank = text.len() - text.trim_end_matches([' ', '\t']).len();
             let info_end = first.text_end - offset(blank);
             let info_start = info_end - offset(info.len());
-            if tree.open(Kind::Info, info_start) {
-                add_decoded(source, info_start, info_end, true, tree, steps);
-                tree.close(info_end);
-            }
+            let [from, to] = [info_start, info_end].map(|at| Place { line: 0, at });
+            let content = Content::of_block(source, lines.pieces())?;
+            add_part(&content, Kind::Info, (from, to), Reading::Text, tree, steps);
         }
         add_code(content, closing.is_none(), tree, |line| {
             let spaces = line.text(source).bytes().take_while(|byte| *byte == b' ');
@@ -490,6 +497,43 @@ fn html(
         tree.close(end);
     }
     Some(count)
+}
+
+/// Returns how many lines it has.
+fn definition(
+    source: &str,
+    lines: Lines,
+    ahead: &mut Ahead,
+    tree: &mut Builder,
+    steps: &mut Steps,
+) -> Option<usize> {
+    let first = lines.get(0)?;
+    let text = first.text(source).trim_start_matches([' ', '\t']);
+    // One of a footnote starts with `^`. Until #321 reads it, it is text.
+    if !text.starts_with('[') || text.starts_with("[^") {
+        return None;
+    }
+    let content = Content::of_block(source, lines.pieces())?;
+    let open = Place {
+        line: 0,
+        at: first.text_end - offset(text.len()),
+    };
+    let found = ahead.definition(&content, open, steps)?;
+    if tree.open(Kind::Definition, first.start) {
+        let name = tree.names().name(&content, found.label, steps);
+        tree.define(name);
+        add_part(
+            &content,
+            Kind::Label,
+            found.label,
+            Reading::Raw,
+            tree,
+            steps,
+        );
+        add_parts(&content, found.destination, found.title, tree, steps);
+        tree.close(found.end.at);
+    }
+    Some(found.end.line + 1)
 }
 
 /// Whether a block of HTML starts here that can interrupt something.
@@ -673,6 +717,9 @@ fn paragraph(
 ) -> usize {
     let more = lines.skip(1).iter();
     let continues = |line: &Piece| {
+        if steps.are_too_many() {
+            return false;
+        }
         let is_unread = hidden_until.is_some();
         hidden_until = match hidden_until {
             None => hides(line.text(source), steps),

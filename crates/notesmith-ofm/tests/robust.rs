@@ -1,6 +1,8 @@
 //! What has to hold for every text.
 
 mod common;
+#[path = "common/slow.rs"]
+mod slow;
 
 use notesmith_ofm::html::{Options, write};
 use notesmith_ofm::metadata::extract;
@@ -19,7 +21,15 @@ fn check(source: &str) {
             !span.is_empty()
                 || matches!(
                     kind,
-                    Kind::Document | Kind::Yaml | Kind::Target | Kind::Fragment | Kind::Alias
+                    Kind::Document
+                        | Kind::Yaml
+                        | Kind::Target
+                        | Kind::Fragment
+                        | Kind::Alias
+                        | Kind::Destination
+                        | Kind::Title
+                        | Kind::Alt
+                        | Kind::Label
                 )
         );
         if let Some(parent) = note.parent(id) {
@@ -61,13 +71,7 @@ fn check_text(note: &Document, id: NodeId) {
         Kind::Escape => assert!(text.len() == 2 && text.starts_with('\\')),
         // It is one, has nothing else in it, and has no `;` that is left behind.
         Kind::Entity => {
-            let is_in_info = matches!(note.parent(id), Some(id) if note.kind(id) == Kind::Info);
-            let entity = if is_in_info {
-                text.replace('\\', "")
-            } else {
-                text.to_string()
-            };
-            let name = entity.strip_prefix('&').unwrap();
+            let name = text.strip_prefix('&').unwrap();
             let name = name.strip_suffix(';').unwrap_or(name);
             let name = name.strip_prefix('#').unwrap_or(name);
             assert!(!name.is_empty(), "{text:?}");
@@ -127,7 +131,24 @@ fn is_marker(note: &Document, id: NodeId, text: &str) -> bool {
 
 #[test]
 fn random_notes() {
-    const PIECES: [&str; 73] = [
+    const PIECES: [&str; 90] = [
+        "[",
+        "[",
+        "]",
+        "]",
+        "](",
+        "](",
+        ")",
+        "(",
+        "][",
+        "[]",
+        "![",
+        "]: ",
+        "\n\n[a]: ",
+        "[a]",
+        "\"",
+        "'",
+        "\n'",
         "&",
         "&amp;",
         "&copy",
@@ -227,12 +248,27 @@ fn hard_patterns() {
 /// Counted, because times differ from run to run. Each block counts as twenty, however short it is.
 #[test]
 fn steps_grow_with_the_note() {
-    let per_byte = |text: &str| parse_counting(text).unwrap().1 as f64 / text.len() as f64;
+    let per_byte = |text: &str| {
+        parse_counting(text).map_or(f64::INFINITY, |it| it.1 as f64) / text.len() as f64
+    };
     let (small, large) = (common::all(1 << 14), common::all(1 << 18));
     for ((name, small), (_, large)) in small.iter().zip(&large) {
         let (small, large) = (per_byte(small), per_byte(large));
         assert!(large <= small * 1.05 + 0.1, "{name}: {small}, then {large}");
         assert!(large <= 31.0, "{name}: {large} steps for each byte");
+    }
+}
+
+/// The example `slow` does this with more texts and longer ones, and with their times.
+#[test]
+fn random_texts_take_no_longer_if_they_are_longer() {
+    let per_byte = |text: &str| Some(parse_counting(text).ok()?.1 as f64 / text.len() as f64);
+    for text in slow::texts(1).take(1_000) {
+        let [small, large] = [1 << 12, 1 << 15].map(|bytes| per_byte(&text.of_length(bytes)));
+        // Its two parts can differ by the number of their marks.
+        let grows = matches!((small, large), (Some(small), Some(large)) if large > 3.0 * small);
+        let is_refused = large.is_none() && !text.has_containers();
+        assert!(!grows && !is_refused, "{text:?}: {small:?}, then {large:?}");
     }
 }
 
@@ -261,18 +297,22 @@ fn steps_are_counted() {
         ("```a\nb\n```\n\tc\n\n", 104),
         ("a ` `b` ``\\*\n", 93),
         ("a   \nb\n", 47),
-        ("[[a#b|c]] ![[a]]\n", 82),
+        ("[[a#b|c]] ![[a]]\n", 81),
         ("> a\n  > b\nc\n1\n\n", 198),
         ("- a\n  b\n\n   \n- c\nd\n12. e\n", 448),
         ("-   a\n\n\u{a0}b\n", 178),
         ("<b>\n\n<p>\nc\n\n<!--\n-->", 199),
-        ("a <b c='d'> </b> <e\n", 116),
-        ("a <!--b--> <!c d> <?e?> <![CDATA[f]]>\n", 187),
-        ("<a://b> <a@b> <c\n", 99),
+        ("a <b c='d'> </b> <e\n", 103),
+        ("a <!--b--> <!c d> <?e?> <![CDATA[f]]>\n", 140),
+        ("<a://b> <a@b> <c\n", 87),
         ("a &amp; &copyb &c; &#65; & b\n", 156),
-        ("```&amp;\\&#65\n```\n<a://b&amp;c&d>\n", 239),
+        ("```&amp;\\&#65\n```\n<a://b&amp;c&d>\n", 224),
         ("a *b **c** _d* ***e\n", 128),
         ("a ~~b ~~~ __c d_e__ _ f\n", 131),
+        ("a ** ******** b\n", 114),
+        ("[a](b 'c') ![d](<e>)\n", 136),
+        ("[a](b(c) \"d [e] [f][g [h\n", 173),
+        ("[a]: b\n[c d]: <e> 'f'\n\n[a][c D] [e]\n", 225),
     ] {
         assert_eq!(parse_counting(source).unwrap().1, expected, "{source:?}");
     }
@@ -316,7 +356,8 @@ fn time_grows_with_the_note() {
             let start = Instant::now();
             let note = parse(text).unwrap();
             write(&note, "a.md", &Options::default(), &NoFiles).unwrap();
-            extract(&note, "a.md", &NoFiles).unwrap();
+            // Deep links are refused, but only after most of the work.
+            let _ = extract(&note, "a.md", &NoFiles);
             start.elapsed().as_secs_f64()
         };
         (0..5).map(run).fold(f64::MAX, f64::min)
@@ -352,11 +393,13 @@ fn a_very_long_line_is_no_reason_to_refuse() {
     assert!(steps <= 10 * source.len() as u64);
 }
 
-/// A thread of a test has 2 MiB of stack. This one has a small part of that.
+/// A thread of a test has 2 MiB of stack. This one has a small part of that. The texts are made outside of it,
+/// because that takes more, if it is not optimized.
 #[test]
 fn nothing_recurses() {
+    let texts = common::all(1 << 18);
     let run = || {
-        for (_, text) in common::all(1 << 18) {
+        for (_, text) in texts {
             let note = parse(&text).unwrap();
             assert!(note.walk().count() > 0);
         }

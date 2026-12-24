@@ -3,7 +3,8 @@
 //! Standard input has the notes, each after its length in bytes and a line ending. The answers are
 //! given in the same way. The argument says what they are:
 //!
-//! - `tree`: `depth kind start end` for each node but the document, separated by commas
+//! - `tree`: `depth kind start end` for each node but the document, separated by commas, and for a reference
+//!   the start of its definition, too
 //! - `strict-on`, `strict-off`: the page
 //! - `sections`: `kind` and `line column offset` for the start and the end, separated by commas
 
@@ -58,5 +59,7 @@ fn node(note: &Document, id: NodeId) -> String {
     let depth = std::iter::successors(note.parent(id), |id| note.parent(*id)).count();
     let span = note.span(id);
     let kind = format!("{:?}", note.kind(id)).replace([' ', ','], "");
-    format!("{depth} {kind} {} {}", span.start, span.end)
+    let definition = note.definition(id).map(|id| note.span(id).start);
+    let definition = definition.map_or(String::new(), |start| format!(" {start}"));
+    format!("{depth} {kind} {} {}{definition}", span.start, span.end)
 }
