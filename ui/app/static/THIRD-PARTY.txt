@@ -12,6 +12,8 @@ build tools add themselves. Their licences are at the end of this file.
 "As it is" means that the shapes are those of the package, compared as numbers. The app sets its
 own size, and for some icons its own width of the lines.
 
+The favicon, `ui/app/src/lib/assets/favicon.svg`, is the logo of the Svelte project, to be replaced.
+
 ## Lucide
 
 - Source: <https://github.com/lucide-icons/lucide>
