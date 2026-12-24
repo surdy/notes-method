@@ -198,12 +198,58 @@ class HeldBack(unittest.TestCase):
             with self.subTest(text), self.assertRaisesRegex(corpus.CorpusError, "links to a case"):
                 self.split()
             self.stage([path])
+        for path, text in (("shared/x.md", "[label]: ../a/minimal-1.md 'title'"),
+                           ("shared/x.md", "[label]: <../a/minimal%2D1.md>"),
+                           ("shared/x.md", "<obsidian://open?vault=v&file=a%2Fminimal-1%23part>"),
+                           ("shared/x.md", "<file:///v/a/minimal-1.md>"),
+                           ("shared/x.md", "<a class=x href='minimal-1.md'>"),
+                           ("shared/x.md", "| [[minimal-1\\|text]] |"),
+                           ("shared/x.md", "[x](minimal-1.md 'title')"),
+                           (".made-notes.json", '{"shared/y.md": "see [[minimal-1]]"}'),
+                           ("shared/x.canvas", '{"nodes": [{"type": "file", "file": "a/m\\u0069nimal-1.md"}]}'),
+                           ("shared/x.canvas", '{"nodes": [{"type": "text", "text": "[[minimal-1]]"}]}'),
+                           ("shared/x.base", "filters: file.name == 'minimal-1'")):
+            self.stage([f"s/{path}"], text)
+            with self.subTest(text), self.assertRaisesRegex(corpus.CorpusError, "links to a case"):
+                self.split()
+            (self.staging / "s" / path).unlink()
+        self.assertFalse((self.root / corpus.CORPUS).exists())
         self.stage(["s/shared/MINIMAL-1.md"])
         with self.assertRaisesRegex(corpus.CorpusError, "has the name of a case"):
             self.split()
         (self.staging / "s/shared/MINIMAL-1.md").unlink()
-        self.stage(["s/a/minimal-self.md"], "[[minimal-self]] to itself, but also `minimal-1`")
+        self.stage(["s/a/minimal-self.md"], "[[minimal-self]] to itself, but also `minimal-1` and "
+                   "https://example.com/minimal-1 and [^1]\n\n[^1]: minimal-1")
         self.split()
+
+    def test_refuses_a_link_to_a_case_of_an_earlier_batch_wherever_that_is(self):
+        self.stage([f"s/a/minimal-{number}.md" for number in range(10)])
+        self.split()
+        visible, hidden = map(sorted, self.both())
+        messages = set()
+        for case in (visible[0], hidden[0]):
+            self.stage(["s/d/new.md"], f"[[{pathlib.Path(case).stem}]]")
+            with self.assertRaises(corpus.CorpusError) as refused:
+                self.split()
+            messages.add(str(refused.exception))
+        self.assertEqual(messages, {"s/d/new.md links to a case. Link to a shared note instead"})
+        self.stage(["s/d/new.md"])
+        self.stage(["t/d/new.md"], f"[[{pathlib.Path(visible[0]).stem}]]")
+        self.assertEqual(self.split(), {"s": [1, 0], "t": [1, 0]})
+
+    def test_refuses_made_notes_that_the_capture_tool_refuses(self):
+        self.stage(["s/shared/old.md"])
+        self.split()
+        before = self.held.seal_file.read_text()
+        for text, message in (("{", "Expecting"), ("[]", "made-notes"), ('{"a.txt": ""}', "ending in .md"),
+                              ('{"../x.md": ""}', "ending in .md"), ('{"shared/x.md": 1}', "and texts"),
+                              ('{"shared/new.md": ""}', "is there already"), ('{"shared/old.md": ""}', "is there already")):
+            self.stage([*CASES, "s/shared/new.md"])
+            self.stage(["s/.made-notes.json"], text)
+            with self.subTest(text), self.assertRaisesRegex(corpus.CorpusError, message):
+                self.split()
+            self.assertEqual(self.held.seal_file.read_text(), before)
+            self.assertEqual(self.both()[0], {"s/shared/old.md"})
 
     def test_new_cases_move_no_old_ones(self):
         self.stage(CASES)
@@ -379,7 +425,7 @@ class HeldBack(unittest.TestCase):
         theirs, tree = self.held.seal_file.read_text(), corpus.tree_sha256(self.held.new)
         self.held.seal_file.write_text(seal)
         with self.assertRaisesRegex(corpus.CorpusError, "is complete.*Recovery"):
-            self.capture("out.mkdir()\n")
+            self.capture("done()\n")
         self.stage([f"s/b/minimal-more-{number}.md" for number in range(10)])
         with self.assertRaisesRegex(corpus.CorpusError, "is complete.*Recovery"):
             self.split()
@@ -397,7 +443,7 @@ class HeldBack(unittest.TestCase):
         (self.held.previous / "vaults/s/a/minimal-lost.md").write_text("x")
         tree = corpus.tree_sha256(self.held.previous)
         for _ in range(2):
-            self.capture("out.mkdir()\n")
+            self.capture("done()\n")
         kept, = self.held.folder.parent.glob("held-back.kept-*")
         self.assertEqual(corpus.tree_sha256(kept), tree)
 
@@ -406,7 +452,7 @@ class HeldBack(unittest.TestCase):
         self.split()
         seal = self.held.seal_file.read_text()
         self.assertEqual((self.held.folder / ".seal").read_text(), seal)
-        self.capture("out.mkdir()\n(out / 'x').write_text('x')\n")
+        self.capture("done()\n(out / 'x').write_text('x')\n")
         self.held.seal_file.write_text(seal)
         with self.assertRaisesRegex(corpus.CorpusError, "newer"):
             self.held.open()
@@ -421,7 +467,7 @@ class HeldBack(unittest.TestCase):
             (self.held.folder / "vaults" / path).parent.mkdir(parents=True, exist_ok=True)
             (self.held.folder / "vaults" / path).write_text("x")
         self.assertTrue(self.check())
-        self.capture("out.mkdir()\n")
+        self.capture("done()\n")
         self.assertEqual([path.name for path in (self.held.folder / "captures").iterdir()], ["s"])
 
     def test_the_command_has_no_traceback_for_a_damaged_record(self):
@@ -453,20 +499,26 @@ class HeldBack(unittest.TestCase):
 
     def capture(self, script):
         tool = self.root.parent / "capture.py"
-        tool.write_text("#!/usr/bin/env python3\nimport pathlib, sys\n"
-                        "vault, out = pathlib.Path(sys.argv[4]), pathlib.Path(sys.argv[6])\n" + script)
+        tool.write_text("#!/usr/bin/env python3\nimport json, pathlib, sys\n"
+                        "vault, out = pathlib.Path(sys.argv[4]), pathlib.Path(sys.argv[6])\n"
+                        "def done(rejected=()):\n"
+                        "    out.mkdir()\n"
+                        "    (out / 'capture.json').write_text(json.dumps({'rejected': rejected}))\n" + script)
         tool.chmod(0o755)
         with mock.patch.object(corpus, "CAPTURE", tool):
-            corpus.capture(self.held)
+            return corpus.capture(self.held)
 
-    def test_captures_all_and_accepts_that_some_are_rejected(self):
-        self.stage(CASES)
+    def test_captures_all_and_says_only_how_many_were_rejected(self):
+        self.stage([*CASES, *(path.replace("s/", "t/", 1) for path in CASES)])
         self.split()
-        self.capture("out.mkdir()\n(out / 'capture.json').write_text(vault.name)\nsys.exit(3)\n")
-        self.assertEqual((self.held.folder / "captures/s/capture.json").read_text(), "s")
-        with self.assertRaisesRegex(corpus.CorpusError, "a capture failed"):
-            self.capture("sys.exit(1)\n")
-        self.assertEqual((self.held.folder / "captures/s/capture.json").read_text(), "s")
+        self.assertEqual(self.capture("done()\n"), 0)
+        self.assertEqual(self.capture("done(['x'] if vault.name == 's' else ['y', 'z'])\nsys.exit(3)\n"), 3)
+        record = self.held.folder / "captures/s/capture.json"
+        before = record.read_text()
+        for script, message in (("sys.exit(1)\n", "a capture failed"), ("out.mkdir()\n", "no record")):
+            with self.assertRaisesRegex(corpus.CorpusError, message):
+                self.capture(script)
+        self.assertEqual(record.read_text(), before)
         self.assertTrue(self.check())
         self.assertFalse(self.held.new.exists())
 
