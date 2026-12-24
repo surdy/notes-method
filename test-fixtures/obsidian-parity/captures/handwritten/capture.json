@@ -14,7 +14,7 @@
     "pins.json": "72cad811f0cc6d743d8d359bec2e41bd2cb8c69086bd89fc6d24134f6cd41e91",
     "Containerfile": "1c5ea3f8f4e7cc5dd6bcb5b686b315698f95bbb008580f40f41419ae19241554"
   },
-  "corpus_sha256": "e5ab49b21f7f2a1636f9f180c849ca1c4d44a1467fd2d758afbfe45914df55f2",
+  "corpus_sha256": "e946fcb2879485816582f19e0677ea95cb053db3c6fe6c767361e681a5d963de",
   "environment": {
     "render_width": 700,
     "viewport": [
@@ -2563,6 +2563,20 @@
       }
     },
     {
+      "path": "emphasis/boundary-all-kinds-in-one-another.md",
+      "captures": {
+        "html/strict-off": {
+          "empty": false,
+          "ignored": []
+        },
+        "html/strict-on": {
+          "empty": false,
+          "ignored": []
+        },
+        "metadata": {}
+      }
+    },
+    {
       "path": "emphasis/boundary-strong-after-two-stars.md",
       "captures": {
         "html/strict-off": {
@@ -4374,6 +4388,20 @@
     },
     {
       "path": "large-inputs/boundary-nested-emphases-90.md",
+      "captures": {
+        "html/strict-off": {
+          "empty": false,
+          "ignored": []
+        },
+        "html/strict-on": {
+          "empty": false,
+          "ignored": []
+        },
+        "metadata": {}
+      }
+    },
+    {
+      "path": "large-inputs/boundary-nested-links-1000.md",
       "captures": {
         "html/strict-off": {
           "empty": false,
@@ -9890,6 +9918,7 @@
     "html/strict-off/diagrams/minimal-flowchart.html": "ecee6a2469432a24656adcf40dfbe365e519508fe5cbbf97e7ae24196987126d",
     "html/strict-off/diagrams/unicode-emoji-label.html": "8185679f530d5d47e8db06a0cb35d373a8607194d9e11bdf4b62c03b555f7e9d",
     "html/strict-off/diagrams/unicode-labels.html": "8d63140fdd63617b002ffac57606b1c680bb5e92a0b81ebb21835eae240161fa",
+    "html/strict-off/emphasis/boundary-all-kinds-in-one-another.html": "7125bad49d443aeaaf9045c593201cb7dc013ca2b25994de9d64290593617fc6",
     "html/strict-off/emphasis/boundary-strong-after-two-stars.html": "228a678e8b1e85d204acb6abf1d97182183cff7ab6c82c277015344be716807f",
     "html/strict-off/emphasis/malformed-strong-after-two-underscores.html": "a596d7e2c134ab3258f1f256f6357ee068ac522d8f483dfe65f8b0595c81dc1f",
     "html/strict-off/emphasis/minimal-in-turn.html": "ef075fddeeb6465516c5f05551b844eae4464bd6ce0571f64b3e83be5b329a37",
@@ -10014,6 +10043,7 @@
     "html/strict-off/large-inputs/boundary-nested-emphases-10000.html": "802fa5933de691eb4ba28a636171e048b4190a16832013956691523e82ca95d6",
     "html/strict-off/large-inputs/boundary-nested-emphases-110.html": "54ee1b7454404bb4da785fcd0cd3b2f9b1ca5c565769dd6504bfe4c1457b0fa9",
     "html/strict-off/large-inputs/boundary-nested-emphases-90.html": "c8d3f0f12d5bcab496a010aa33be45605f1df7bcfd65f63b1bda699de9cb5c36",
+    "html/strict-off/large-inputs/boundary-nested-links-1000.html": "9d5f7a919c94750493199d6d5a9adb95db20e5e0dff07fd7ea8aa372b2ece513",
     "html/strict-off/large-inputs/boundary-nested-lists-110.html": "446192dd1011a896d0c279fc18eb8c55ec4646d1284bd4d20f0c743e69432e32",
     "html/strict-off/large-inputs/boundary-nested-lists-90.html": "70ac2fb6557cc5b8da104553b2700eeef32f3bffc1fa26acd53f6470002e9149",
     "html/strict-off/large-inputs/boundary-nested-quotes-1000.html": "3794d4728e5c9b9b3541957500ca1c197e9d374ecec98147314ea3d2225c397b",
@@ -10571,6 +10601,7 @@
     "html/strict-on/diagrams/minimal-flowchart.html": "ecee6a2469432a24656adcf40dfbe365e519508fe5cbbf97e7ae24196987126d",
     "html/strict-on/diagrams/unicode-emoji-label.html": "8185679f530d5d47e8db06a0cb35d373a8607194d9e11bdf4b62c03b555f7e9d",
     "html/strict-on/diagrams/unicode-labels.html": "8d63140fdd63617b002ffac57606b1c680bb5e92a0b81ebb21835eae240161fa",
+    "html/strict-on/emphasis/boundary-all-kinds-in-one-another.html": "7125bad49d443aeaaf9045c593201cb7dc013ca2b25994de9d64290593617fc6",
     "html/strict-on/emphasis/boundary-strong-after-two-stars.html": "228a678e8b1e85d204acb6abf1d97182183cff7ab6c82c277015344be716807f",
     "html/strict-on/emphasis/malformed-strong-after-two-underscores.html": "a596d7e2c134ab3258f1f256f6357ee068ac522d8f483dfe65f8b0595c81dc1f",
     "html/strict-on/emphasis/minimal-in-turn.html": "ef075fddeeb6465516c5f05551b844eae4464bd6ce0571f64b3e83be5b329a37",
@@ -10695,6 +10726,7 @@
     "html/strict-on/large-inputs/boundary-nested-emphases-10000.html": "802fa5933de691eb4ba28a636171e048b4190a16832013956691523e82ca95d6",
     "html/strict-on/large-inputs/boundary-nested-emphases-110.html": "54ee1b7454404bb4da785fcd0cd3b2f9b1ca5c565769dd6504bfe4c1457b0fa9",
     "html/strict-on/large-inputs/boundary-nested-emphases-90.html": "c8d3f0f12d5bcab496a010aa33be45605f1df7bcfd65f63b1bda699de9cb5c36",
+    "html/strict-on/large-inputs/boundary-nested-links-1000.html": "9d5f7a919c94750493199d6d5a9adb95db20e5e0dff07fd7ea8aa372b2ece513",
     "html/strict-on/large-inputs/boundary-nested-lists-110.html": "446192dd1011a896d0c279fc18eb8c55ec4646d1284bd4d20f0c743e69432e32",
     "html/strict-on/large-inputs/boundary-nested-lists-90.html": "70ac2fb6557cc5b8da104553b2700eeef32f3bffc1fa26acd53f6470002e9149",
     "html/strict-on/large-inputs/boundary-nested-quotes-1000.html": "3794d4728e5c9b9b3541957500ca1c197e9d374ecec98147314ea3d2225c397b",
@@ -11252,6 +11284,7 @@
     "metadata/diagrams/minimal-flowchart.json": "a59cd51aa9ae38057112579c13cac9e4095c6bcfc4056a98a484be383ea1f5d4",
     "metadata/diagrams/unicode-emoji-label.json": "4d695294e7d89f002f3581a93e70fb8321254dfe5712d6cccc82d57c581d2926",
     "metadata/diagrams/unicode-labels.json": "62b498c149c83d9522dfab45b45b3f473799bb8335014bb50996f65ebb862020",
+    "metadata/emphasis/boundary-all-kinds-in-one-another.json": "3e3b7acb4af26a638334886c62759e214a45cd9edf82801e7d6c939fdb102bde",
     "metadata/emphasis/boundary-strong-after-two-stars.json": "918d8da938fcbf296d2c622734c87f231b5e329173c3c1821eb3f1634e5d2dba",
     "metadata/emphasis/malformed-strong-after-two-underscores.json": "918d8da938fcbf296d2c622734c87f231b5e329173c3c1821eb3f1634e5d2dba",
     "metadata/emphasis/minimal-in-turn.json": "4b5c78be3c7d364945f2d8d25f85ddbc48c98d113b64c261de399988c8bbe4c3",
@@ -11376,6 +11409,7 @@
     "metadata/large-inputs/boundary-nested-emphases-10000.json": "3b11373467cba31f60caba4aaec6cd894758434c169258a4eb311bfded2e7740",
     "metadata/large-inputs/boundary-nested-emphases-110.json": "b243667185e6ac07b76024c48ec3839f7f55715ec1acc0cb91919243e8b4452d",
     "metadata/large-inputs/boundary-nested-emphases-90.json": "525574f8c5ddd8283e1d77b701db98cfc54ab18485a017dbc13ab4e385fc7955",
+    "metadata/large-inputs/boundary-nested-links-1000.json": "cc9c04695d675b66652bded7389cdf22f4ec2ec22f73a8efba59d506a610123d",
     "metadata/large-inputs/boundary-nested-lists-110.json": "7345cfc8e476a035529f48f0d443847673c506627e450509d52d092f5c268f65",
     "metadata/large-inputs/boundary-nested-lists-90.json": "ef7040017f47253111adc0247dac497895b654f85a6398be93157a9f6ce1e551",
     "metadata/large-inputs/boundary-nested-quotes-1000.json": "ef59dcd92c6652748fa9e4906b2b96ec13a7f033e8a6017d6796eddbd9d1765f",

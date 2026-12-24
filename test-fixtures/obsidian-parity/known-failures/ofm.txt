@@ -1929,6 +1929,10 @@ handwritten/comments/unicode-inline.md :: html/strict-off
 handwritten/comments/unicode-inline.md :: html/strict-on
 handwritten/comments/unicode-touching-cjk.md :: html/strict-off
 handwritten/comments/unicode-touching-cjk.md :: html/strict-on
+handwritten/emphasis/boundary-all-kinds-in-one-another.md :: html/strict-off
+handwritten/emphasis/boundary-all-kinds-in-one-another.md :: html/strict-on
+handwritten/emphasis/boundary-all-kinds-in-one-another.md :: metadata/links
+handwritten/emphasis/boundary-all-kinds-in-one-another.md :: metadata/unresolvedLinks
 handwritten/emphasis/boundary-strong-after-two-stars.md :: html/strict-off
 handwritten/emphasis/boundary-strong-after-two-stars.md :: html/strict-on
 handwritten/emphasis/malformed-strong-after-two-underscores.md :: html/strict-off
@@ -2270,6 +2274,10 @@ handwritten/large-inputs/boundary-nested-emphases-110.md :: html/strict-off
 handwritten/large-inputs/boundary-nested-emphases-110.md :: html/strict-on
 handwritten/large-inputs/boundary-nested-emphases-90.md :: html/strict-off
 handwritten/large-inputs/boundary-nested-emphases-90.md :: html/strict-on
+handwritten/large-inputs/boundary-nested-links-1000.md :: html/strict-off
+handwritten/large-inputs/boundary-nested-links-1000.md :: html/strict-on
+handwritten/large-inputs/boundary-nested-links-1000.md :: metadata/links
+handwritten/large-inputs/boundary-nested-links-1000.md :: metadata/unresolvedLinks
 handwritten/large-inputs/boundary-nested-lists-110.md :: html/strict-off
 handwritten/large-inputs/boundary-nested-lists-110.md :: html/strict-on
 handwritten/large-inputs/boundary-nested-lists-110.md :: metadata/listItems

@@ -96,6 +96,12 @@ well-known example of a Mermaid diagram in `tools/obsidian-capture/test_e2e.py`.
   quotes, those from the 512th on are beside each other, because Chrome puts no element deeper. The
   judge refuses such pages from a candidate, so `boundary-nested-quotes-1000` passes only with one
   that does the same.
+- The emphases in `large-inputs/boundary-nested-emphases-…` nest for CommonMark, but not for Obsidian:
+  the next `*` closes the first, so the page is one or two levels deep. They show no limit for inline
+  nesting, and are here because they are hard for other parsers. What does nest is one kind of marker
+  in another, all of them in `emphasis/boundary-all-kinds-in-one-another`, and links in links after a
+  `</a>`. In `large-inputs/boundary-nested-links-1000` the metadata has all 1,000. Its page does not
+  show the nesting, because each `</a>` closes the link around it.
 - A note of 5.4 MB in one line is not here because of its size. Obsidian finds a wikilink and a tag in
   the middle of it.
 - Obsidian does not run the search of a `query` block in a capture, so its page only has the source.
@@ -203,7 +209,7 @@ that:
 | `interactions` | 296 | 73 |
 | `links` | 284 | 72 |
 
-Since then, 35 cases and then 119 more were added to `handwritten` without a split.
+Since then, 35 cases and then 121 more were added to `handwritten` without a split.
 
 The held-back cases are in `$XDG_DATA_HOME/notesmith-parity-held-back`, usually
 `~/.local/share/notesmith-parity-held-back`, or wherever `NOTESMITH_PARITY_HELD_BACK` says. Beside

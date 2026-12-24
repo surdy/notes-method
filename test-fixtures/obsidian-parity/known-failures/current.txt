@@ -2754,6 +2754,10 @@ handwritten/diagrams/unicode-emoji-label.md :: metadata/sections
 handwritten/diagrams/unicode-labels.md :: html/strict-off
 handwritten/diagrams/unicode-labels.md :: html/strict-on
 handwritten/diagrams/unicode-labels.md :: metadata/sections
+handwritten/emphasis/boundary-all-kinds-in-one-another.md :: html/strict-off
+handwritten/emphasis/boundary-all-kinds-in-one-another.md :: html/strict-on
+handwritten/emphasis/boundary-all-kinds-in-one-another.md :: metadata/sections
+handwritten/emphasis/boundary-all-kinds-in-one-another.md :: metadata/unresolvedLinks
 handwritten/emphasis/boundary-strong-after-two-stars.md :: html/strict-off
 handwritten/emphasis/boundary-strong-after-two-stars.md :: html/strict-on
 handwritten/emphasis/boundary-strong-after-two-stars.md :: metadata/sections
@@ -3247,6 +3251,11 @@ handwritten/large-inputs/boundary-nested-emphases-110.md :: metadata/sections
 handwritten/large-inputs/boundary-nested-emphases-90.md :: html/strict-off
 handwritten/large-inputs/boundary-nested-emphases-90.md :: html/strict-on
 handwritten/large-inputs/boundary-nested-emphases-90.md :: metadata/sections
+handwritten/large-inputs/boundary-nested-links-1000.md :: html/strict-off
+handwritten/large-inputs/boundary-nested-links-1000.md :: html/strict-on
+handwritten/large-inputs/boundary-nested-links-1000.md :: metadata/links
+handwritten/large-inputs/boundary-nested-links-1000.md :: metadata/sections
+handwritten/large-inputs/boundary-nested-links-1000.md :: metadata/unresolvedLinks
 handwritten/large-inputs/boundary-nested-lists-110.md :: html/strict-off
 handwritten/large-inputs/boundary-nested-lists-110.md :: html/strict-on
 handwritten/large-inputs/boundary-nested-lists-110.md :: metadata/listItems
