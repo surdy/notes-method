@@ -303,7 +303,8 @@ line 0.
 
 **Time needs a budget too.** Each level looks at all lines again, and a line without a marker belongs to all
 levels above it. So the work is bounded by the lines times the levels, and not by the note: 1 MiB of `b`
-below 100 quotes takes 106 steps for each byte. A note may take **128 steps for each byte, and 16 Mi more**, or
+below 100 quotes takes 106 steps for each byte. That is not the most: lines of one character below 12 to 20
+quotes, depending on the character, are already refused at that length. A note may take **128 steps for each byte, and 16 Mi more**, or
 it is refused with `TooMuchWork`. Outside of lists and quotes it is 31 at most, and in real outlines, threads
 and logs 38. The most for what is not deep are blank lines in a list, because a line is only one byte there:
 22 for each byte, and 33 more for each list that they are in. So 1 MiB of blank lines in one item takes 55, in
@@ -425,7 +426,9 @@ folder are in `autolinks/`.
   there. The end of the paragraph is by remark-parse 8 alone.
 - **`aria-label`**, as in links, is there if the page adds a scheme, or if the address is not the shown text.
 - **None** in the text of a link or a reference, between `<a …>` and `</a>`, and in the text of an image.
-- **Until #321**, one that goes on over the end of a comment, or over a `==` with another one before it, is text. A link to a wrong place is worse than none.
+- **Until #321**, one that goes on over the end of a comment, or over a `==` with another one before it, is text, and
+  so is a mail in it. A link to a wrong place is worse than none. In Obsidian the address ends there, by captures
+  that come with batch 5 of #309. After a pair, `==a==` or `%%a%%`, such a mark belongs to the address, as here.
 
 **One flag goes along through the whole note**: whether links are off. `<a ` in running text sets it
 and `</a>` clears it. Entering the text of a link sets it too, and leaving the link brings back the
@@ -498,7 +501,8 @@ it does not, the end that was found is remembered for the next start before it. 
 start is kept (`Answer`), and three places before which none can start, because it would fail for the same reason:
 the end of a host that is none, an `@` without a host after it, and the end of what is around it. In
 `https://a.b/c)https://a.b/c)` each ends at its own `)`, because all that follow are too many. So the path is kept
-too, with the number of its `(`. All of that (`Known`) belongs to one content, so it is on the stack with it.
+too, with the number of its `(`. All of that (`Known`) belongs to one content, so it is on the stack with it. Only the end of an address that is
+none, because it goes on over what is around it, holds inside of its marks too: nothing in it is an address or a mail.
 
 An answer behind the limit counts as no answer. There are three traps:
 

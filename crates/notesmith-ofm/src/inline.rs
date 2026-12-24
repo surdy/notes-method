@@ -198,10 +198,11 @@ impl Inlines {
                         around_it.push(Outer {
                             end: content.end,
                             after: found.after,
-                            known: std::mem::take(&mut known),
+                            known,
                             link: Some(found),
                         });
                         self.is_link_open = true;
+                        // `known` stays: no address starts here before a `</a>`, which is the end of all that is known.
                         (place, content.end) = found.content;
                     }
                     text = place;
@@ -268,9 +269,10 @@ impl Inlines {
                     around_it.push(Outer {
                         end: content.end,
                         after: found.after,
-                        known: std::mem::take(&mut known),
+                        known,
                         link: None,
                     });
+                    known = known.inside();
                     content.end = found.to;
                     place = found.from;
                     text = place;

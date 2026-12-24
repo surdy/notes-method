@@ -422,6 +422,30 @@ fn as_in_remark_parse() {
     );
 }
 
+/// Captured, but not in the corpus yet.
+#[test]
+fn ends_of_addresses() {
+    check("https://example.com/a_ b", "⟨https://example.com/a⟩_ b");
+    check("https://example.com/a__", "⟨https://example.com/a⟩__");
+    let href = "http://www.example.com/a_b";
+    let expected = format!("⟨www.example.com/a_b → {href}⟩_ c");
+    check("www.example.com/a_b_ c", &expected);
+    let expected = "see ⟨www.example.com. → http://www.example.com.⟩ Next";
+    check("see www.example.com. Next", expected);
+    // Highlights and comments are not read yet, but the address behind them is whole.
+    let expected = "==a== ⟨https://example.com/b==c⟩";
+    check("==a== https://example.com/b==c", expected);
+    let shown = "https://example.com/?m=me@example.org";
+    let expected = format!("%%a%% ⟨{shown}%%b → {shown}%25%25b⟩");
+    check(&format!("%%a%% {shown}%%b"), &expected);
+    // A `|` ends the address in a cell, and a mail in it is no link of its own.
+    let source = format!("|a|b|\n|-|-|\n| {shown}|x |");
+    let note = parse(&source).unwrap();
+    let addresses = note.walk().filter(|id| note.kind(*id) == Kind::Address);
+    let shown_in: Vec<_> = addresses.map(|id| note.source(id)).collect();
+    assert_eq!(shown_in, [shown]);
+}
+
 /// The text of a link has none, nor what is between `<a …>` and `</a>`, or an image.
 #[test]
 fn where_there_are_none() {
@@ -451,6 +475,12 @@ fn where_there_are_none() {
         ("%% www.a.bc %% www.a.bc/%%", 2),
         ("==www.a.bc==", 0),
         ("== www.a.bc == www.a.bc/==", 2),
+        // Nothing in an address that is none: not a mail, nor what is in marks.
+        ("==https://example.com/u/me@example.org==", 0),
+        ("==https://a.b/*c@d.ef*g==", 0),
+        ("==https://a.b/*www.c.d*==", 0),
+        ("%%https://a.b/me@c.de%% me@c.de", 1),
+        ("==a me@c.de https://a.b/c==", 1),
         // in-tables/external-link--bare-twice-in-a-row
         ("a|b\n-|-\nwww.a.bc | www.a.bc|www.a.bc", 3),
     ] {

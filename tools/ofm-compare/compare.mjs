@@ -176,7 +176,7 @@ function joined(inlines) {
 function theirs(note) {
   if (/\[\[[^\r\n]*\]\]/.test(note)) return
   // Nor maths, where what is in it is no block.
-  if (/(^|[\r\n\ufeff])[-+*>.) \t\d]*\$\$/.test(note)) return
+  if (/(^|[\r\n\ufeff])([-+*> \t]|\d+[.)])*\$\$/.test(note)) return
   // Nor frontmatter.
   if (/^\ufeff?---[\r\n]/.test(note)) return
   // Nor footnotes, which are not read yet.
@@ -339,7 +339,7 @@ const texts = (pieces, starts) =>
 // was one before it. In a table, remark-parse 8 keeps a space after a backslash at the end of a cell, and takes a
 // second line that starts with `:` below a `|`, both unlike the captures.
 const isOther = (text) =>
-  /%%|==[^]*==/.test(text) || (/\|/.test(text) && (/\\[ \t]+(\||[\r\n]|$)/.test(text) || /(^|[\r\n]).*\|.*(\r\n?|\n)[-+*>.)\d \t]*:/.test(text)))
+  /%%/.test(text) || (/==[^]*==/.test(text) && /www\.|:\/\/|@/i.test(text)) || (/\|/.test(text) && (/\\[ \t]+(\||[\r\n]|$)/.test(text) || /(^|[\r\n]).*\|.*(\r\n?|\n)[-+*>.)\d \t]*:/.test(text)))
 const random = (pieces, starts) =>
   texts(pieces, starts).map((text) => ({ text, expected: isOther(text) ? undefined : theirs(text) }))
 const lines = report(`remark-parse 8, any text, seed ${seed}`, random(general, ['a', '', 'a\n', mark]))
