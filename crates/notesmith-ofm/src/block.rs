@@ -170,7 +170,10 @@ fn block(
     // Of the first line, and then of what is after it.
     let (is_first_hidden, hidden_until) = match within.hidden_until {
         Some(mark) => (true, still_hidden(Some(mark), &first, source, steps)),
-        None => (hides(text).is_some(), hides(text)),
+        None => {
+            let mark = hides(text, steps);
+            (mark.is_some(), mark)
+        }
     };
     let mut is_paragraph = false;
     // The order decides what a line is that could be several of them.
@@ -216,7 +219,7 @@ fn block(
     };
     let more = lines.take(count).iter().skip(1);
     within.hidden_until = more.fold(hidden_until, |mark, line| match mark {
-        None if is_paragraph => hides(line.text(source)),
+        None if is_paragraph => hides(line.text(source), steps),
         _ => still_hidden(mark, &line, source, steps),
     });
     within.next += count.max(1);
@@ -622,14 +625,22 @@ pub(crate) fn is_thematic_break(line: &str, steps: &mut Steps) -> bool {
     end.is_none() && marks.iter().filter(|byte| *byte == marker).count() >= 3
 }
 
-/// `%%` or `$$` alone on a line, which is also what ends it. Until #321 reads comments and maths, what is
-/// in one is text, and must not be taken for a block of the note, by
-/// `in-comments/heading--then-text-whole-block` and `math/boundary-block-list-inside`. It can also be a line
-/// of a paragraph, by `math/boundary-text-around-block`, but not one of code.
-fn hides(line: &str) -> Option<&'static str> {
+/// The `%%` or `$$` at the start of a line that opens a comment or maths, which is also what ends it. Until
+/// #321 reads them, what is in one is text, and must not be taken for a block of the note, by
+/// `in-comments/heading--then-text-whole-block` and `math/boundary-block-list-inside`. The line can also be
+/// one of a paragraph, by `math/boundary-text-around-block`, but not one of code.
+///
+/// Text can follow on the line, by `math/boundary-across-paragraphs`, but it must not have the end:
+/// `comments/boundary-with-markdown`. For maths, a single `$` is enough: `math/malformed-empty-inline`.
+fn hides(line: &str, steps: &mut Steps) -> Option<&'static str> {
     let line = line.trim_start_matches([' ', '\t']);
-    let is_alone = |mark: &&str| line.strip_prefix(*mark).is_some_and(is_blank);
-    ["%%", "$$"].into_iter().find(is_alone)
+    let (mark, end, rest) = match line.split_at_checked(2)? {
+        ("%%", rest) => ("%%", "%%", rest),
+        ("$$", rest) => ("$$", "$", rest),
+        _ => return None,
+    };
+    steps.add(line.len());
+    (!rest.contains(end)).then_some(mark)
 }
 
 /// What still ends the comment or the maths after this line.
@@ -659,7 +670,7 @@ fn paragraph(
     let continues = |line: &Piece| {
         let is_unread = hidden_until.is_some();
         hidden_until = match hidden_until {
-            None => hides(line.text(source)),
+            None => hides(line.text(source), steps),
             _ => still_hidden(hidden_until, line, source, steps),
         };
         continues_paragraph(line, source, is_unread, steps)
