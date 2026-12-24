@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { executeSql } from './sql.ts';
+import { executeSql, truncationNotice } from './sql.ts';
 
 function answer(body: string, status: number): void {
 	vi.stubGlobal(
@@ -20,6 +20,16 @@ describe('executeSql', () => {
 			200
 		);
 		expect((await executeSql('work', 'SELECT 1 a, 2 b')).rows).toEqual([{ a: 1, b: 2 }]);
+	});
+
+	it('says when there are more rows', async () => {
+		for (const [truncated, notice] of [
+			[true, 'Only the first 2 rows are shown.'],
+			[false, null]
+		] as const) {
+			answer(JSON.stringify({ columns: ['a'], rows: [[1], [2]], row_count: 2, truncated }), 200);
+			expect(truncationNotice(await executeSql('work', 'SELECT a FROM t'))).toBe(notice);
+		}
 	});
 
 	it('says why the daemon refused or stopped a query', async () => {
