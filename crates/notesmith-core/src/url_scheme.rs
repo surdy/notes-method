@@ -109,11 +109,7 @@ fn parse_app_route(
                 ));
             }
             let vault = percent_decode(segments[1]);
-            let path = segments[2..]
-                .iter()
-                .map(|s| percent_decode(s))
-                .collect::<Vec<_>>()
-                .join("/");
+            let path = parse_note_path(&segments[2..])?;
             Ok(NotesmithUrl::Open { vault, path })
         }
         "daily" => {
@@ -171,11 +167,7 @@ fn parse_app_route(
                 ));
             }
             let vault = percent_decode(segments[1]);
-            let path = segments[2..]
-                .iter()
-                .map(|s| percent_decode(s))
-                .collect::<Vec<_>>()
-                .join("/");
+            let path = parse_note_path(&segments[2..])?;
             let line_hash = params
                 .get("line_hash")
                 .cloned()
@@ -204,6 +196,24 @@ fn parse_app_route(
             })
         }
         other => Err(UrlParseError::UnknownRoute(other.to_string())),
+    }
+}
+
+/// A path inside of a vault. It must not lead out of it, whatever is done with it later.
+fn parse_note_path(segments: &[&str]) -> Result<String, UrlParseError> {
+    let path = segments
+        .iter()
+        .map(|s| percent_decode(s))
+        .collect::<Vec<_>>()
+        .join("/");
+    let stays_inside = !path.contains(['\\', '\0'])
+        && path.split('/').all(|part| !matches!(part, "" | "." | ".."));
+    if stays_inside {
+        Ok(path)
+    } else {
+        Err(UrlParseError::Malformed(
+            "the path does not stay in the vault".to_string(),
+        ))
     }
 }
 
@@ -239,7 +249,7 @@ fn parse_query_params(query: &str) -> HashMap<String, String> {
 
 /// Minimal percent-decoding for common URL-encoded characters.
 fn percent_decode(input: &str) -> String {
-    let mut result = String::with_capacity(input.len());
+    let mut result = Vec::with_capacity(input.len());
     let mut chars = input.bytes();
     while let Some(byte) = chars.next() {
         if byte == b'%' {
@@ -247,19 +257,19 @@ fn percent_decode(input: &str) -> String {
             let lo = chars.next();
             if let (Some(hi), Some(lo)) = (hi, lo) {
                 if let (Some(h), Some(l)) = (hex_val(hi), hex_val(lo)) {
-                    result.push((h << 4 | l) as char);
+                    result.push(h << 4 | l);
                     continue;
                 }
             }
             // Malformed percent encoding — pass through
-            result.push('%');
+            result.push(b'%');
         } else if byte == b'+' {
-            result.push(' ');
+            result.push(b' ');
         } else {
-            result.push(byte as char);
+            result.push(byte);
         }
     }
-    result
+    String::from_utf8_lossy(&result).into_owned()
 }
 
 fn hex_val(byte: u8) -> Option<u8> {
@@ -311,6 +321,49 @@ mod tests {
                 path: "My Notes/hello world.md".into(),
             }
         );
+    }
+
+    #[test]
+    fn parse_open_with_other_letters() {
+        assert_eq!(
+            parse_notesmith_url("notesmith://app/open/B%C3%BCro/%E6%97%A5%E8%A8%98/é.md").unwrap(),
+            NotesmithUrl::Open {
+                vault: "Büro".into(),
+                path: "日記/é.md".into(),
+            }
+        );
+    }
+
+    #[test]
+    fn note_paths_stay_in_the_vault() {
+        for path in [
+            "..",
+            "../x.md",
+            "a/../../x.md",
+            "a/%2E%2E/x.md",
+            "a%2F..%2F..%2Fx.md",
+            "./x.md",
+            "%2Fabsolute.md",
+            "a%2F%2Fb.md",
+            "..%5Cx.md",
+            "C:%5Cx.md",
+            "x%00.md",
+        ] {
+            for link in [
+                format!("notesmith://app/open/main/{path}"),
+                format!("notesmith://app/task/main/{path}?line_hash=a&status=done"),
+            ] {
+                assert_eq!(
+                    parse_notesmith_url(&link).unwrap_err(),
+                    UrlParseError::Malformed("the path does not stay in the vault".into()),
+                    "{link}"
+                );
+            }
+        }
+        for path in ["..x.md", "a..b/x...md", "a/.hidden/x.md"] {
+            let link = format!("notesmith://app/open/main/{path}");
+            assert!(parse_notesmith_url(&link).is_ok(), "{link}");
+        }
     }
 
     #[test]
