@@ -46,7 +46,9 @@ pub const THIRD_PARTY: &str = include_str!("../THIRD-PARTY.md");
   of code or the marker of a quote, another text starts. So a position inside a text is always
   exact. The writer puts them together, and finds the line endings in them.
 - Code has its content as children, without indentation and padding. What stands after a fence is a
-  child `Info`, with its escapes.
+  child `Info`, with its escapes and entities.
+- The tree has an entity as it is written, and an address too. The writer knows what they stand for, by
+  `entity.rs`. Whether an address runs a program is asked after its entities are read.
 - `[a]` and `[a][b]` are nodes whether or not `b` is defined, as in remark-parse 8. The writer
   decides what becomes of them, so definitions need no pass before the inlines.
 - Raw HTML is a node with its lines as children, one kind for blocks and one for what is in a text. An
@@ -441,10 +443,15 @@ Obsidian lets through more than is good for Notesmith. These four are **open**, 
 before #322. Each is a difference
 from a capture, and so a class of waivers (#322).
 
-1. **`iframe`.** Its scripts run without an origin, but they can ask any address. The daemon answers reads
-   to every origin (`CorsLayer::permissive`, ADR 0003), so by what the code says, a page in a frame could
-   read the vault and send it away. Proposed: no frames, but a link to the address. Later, for hosts that
-   the user allows.
+1. **`iframe`.** By ADR 0028 and `access.rs`, not tried in a browser: a page in a frame can no longer read the
+   vault. With Obsidian's `sandbox` it has no origin, so its scripts send `Origin: null` or
+   `Sec-Fetch-Site: cross-site`, and the daemon refuses both, also for reads. This rests on the `sandbox`
+   **without `allow-same-origin`**: with it, a frame with an address of the daemon, such as an HTML file in
+   the vault, would have all rights of the app, because the daemon does answer when its own app asks for a
+   frame. What the check does not solve: scripts of others run while a note is open, they can send requests
+   to any other server, in the user's network too, and they draw what they like inside the note. A browser
+   that sends no `Sec-Fetch-Site` still gets a `GET` to the daemon through, without seeing the answer.
+   Proposed as before: no frames, but a link to the address. Later, for hosts that the user allows.
 2. **`style`.** `position: fixed` can lay something over the app that looks like a part of it. Proposed: a
    list of properties for text, colour, size and space, without `position` and without `url()`.
 3. **Names that the app acts on.** With `class="internal-link" data-href="…"`, or a checkbox like that of a
@@ -515,7 +522,17 @@ Obsidian's**: look for a case in the corpus before relying on one.
 - If a note ends right after a fence and its language, the spaces at its end count as part of what
   is after the fence. The port drops them, because nothing shows them.
 - Entities from old HTML count without `;`: `&copy 1`. This one Obsidian shares, by
-  `commonmark/entity-and-numeric-character-references/e745966d02`.
+  `commonmark/entity-and-numeric-character-references/e745966d02`. Numbers do too, `&#65`, and so does the
+  start of a name: `&notit;` is `¬it;`. In an address each needs its `;`, so `?a&copy=b` stays, but the
+  text on the page is `?a©=b`.
+- After a fence, and in what comes with links, escapes are read before entities. So `\&amp;` is an entity
+  there, and in a text it is not.
+- 97 of its names of entities are not in HTML: they lack the last letter, such as `&cop;` and `&no;`. For
+  `&par;`, `&ord;`, `&ecir;` and `&ocir;` it has the character of `&para;` and so on. The port has the same
+  table.
+- An `&` that starts no entity repeats the entity before it in the same piece of text: `&copy; &!` is
+  `© ©!`, and `<x://a?b&amp;c&d>` leads to `x://a?b&c&`. **The port does not do this.** It takes characters
+  away from addresses, and no place in the file has what it shows.
 - The label of a definition may contain a blank line.
 - An indented line after a quote is code and ends the quote. After a paragraph it goes on.
 - A line with a tab and nothing else does not end a paragraph, and one with spaces does.
@@ -600,6 +617,14 @@ then.
 | a line of an item without indentation keeps the other lines from losing theirs | `- a`, two spaces and `- b`, then `c`. Obsidian does not count `c`: in `Formatting/Lists.md` of the sandbox, which stands alone, the inner item starts after the spaces. Wanted: `- a`, blank line, six spaces and `b`, then `c`, and the same with one space before `c`, where the page shows it |
 | HTML in `%%` is no block, and does not switch links off, a guess | `%%`, `<div>`, `%%`, each on its own line; and `%%<a href="x">%% <https://a.bc>` |
 | addresses in `<…>` with any scheme are links | `<é://x>`, `<!x@y>`, `<MAILTO:a@b>` |
+| no `&` repeats an entity before it, unlike in remark-parse 8 | `&copy; &!`, and `<https://a.bc/?d&amp;e&f>` |
+| names without their last letter, and wrong ones | `&no; &cop; &am; &l;`, and `&par; &ord;` |
+| numbers without `;`, and names with more after them | `&#65 &#x41 &notit; &copyb` |
+| in an address only entities with `;` count, and its text has others too | `<https://a.bc/?d&copy=e&auml;>` |
+| escapes are read before entities after a fence, and not in a text | three backticks and `\&ouml;`, a language that is `&#32;a`, and `\&ouml;` in a text |
+| no entities in a wikilink's heading and alias, as in its target | `[[a#b&amp;\|c&amp;]]` |
+| an entity is a text of its own, so white space from it goes only right after a line break | two spaces, a line ending and `&nbsp; a`, `&#32;&#32;a`, and ` &#32;a` |
+| an address that runs a program by its entities is left out | `<&#106;avascript://a>`, `<java&Tab;script://a>` |
 | zeros go from the number of a list | `003. a`, and a number of more than 16 digits |
 | links count at any size | a note of one line, longer than 4 MiB, with one link |
 | `b"t"` | `[a](b"t")` |
