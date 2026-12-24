@@ -1,7 +1,7 @@
-//! Which blocks a note has, and where. Names in comments are cases of the parity corpus, whose
+//! Which blocks and inlines a note has, and where. Names in comments are cases of the parity corpus, whose
 //! captures of Obsidian say the same.
 
-use notesmith_ofm::{Kind, THIRD_PARTY, parse};
+use notesmith_ofm::{Document, Kind, NodeId, THIRD_PARTY, parse};
 
 /// The kind and the text of each block.
 fn blocks(source: &str) -> Vec<(Kind, &str)> {
@@ -137,9 +137,119 @@ fn what_is_no_frontmatter() {
     }
 }
 
+/// The tree in short: code blocks as `[info|content]`, code as `<content>`, escapes as `^` and
+/// the character, and line endings as `/`, or as `!/` if they are hard. Blocks are apart by a space.
+fn short(source: &str) -> String {
+    let note = parse(source);
+    let blocks = note.children(note.root()).map(|id| short_node(&note, id));
+    blocks.collect::<Vec<_>>().join(" ")
+}
+
+fn short_node(note: &Document, id: NodeId) -> String {
+    let text = note.source(id);
+    let children = || -> String { note.children(id).map(|id| short_node(note, id)).collect() };
+    match note.kind(id) {
+        Kind::Paragraph => children(),
+        Kind::Info => children() + "|",
+        Kind::IndentedCode | Kind::FencedCode => format!("[{}]", children()),
+        Kind::CodeSpan => format!("<{}>", children()),
+        Kind::Escape => text.replace('\\', "^"),
+        Kind::LineEnding => "/".to_string(),
+        Kind::HardBreak => "!/".to_string(),
+        _ => text.to_string(),
+    }
+}
+
+#[test]
+fn indented_code() {
+    // commonmark/indented-code-blocks
+    assert_eq!(short("    foo\nbar\n"), "[foo] bar");
+    assert_eq!(short("Foo\n    bar\n\n"), "Foo/    bar");
+    assert_eq!(short("        foo\n    bar\n"), "[    foo/bar]");
+    assert_eq!(
+        short("    chunk1\n      \n      chunk2\n"),
+        "[chunk1/  /  chunk2]"
+    );
+    let source = "    chunk1\n\n    chunk2\n  \n \n \n    chunk3\n";
+    assert_eq!(short(source), "[chunk1//chunk2////chunk3]");
+    assert_eq!(blocks(source), [(Kind::IndentedCode, source.trim_end())]);
+    // From remark-parse 8 alone.
+    assert_eq!(short("\ta\n \tb"), "[a]  \tb");
+    assert_eq!(blocks("    a\n    \n")[0].1, "    a\n    ");
+    assert_eq!(blocks("    a\n    ")[0].1, "    a");
+}
+
+#[test]
+fn fenced_code() {
+    // commonmark/fenced-code-blocks
+    assert_eq!(short("```\n<\n >\n```\n"), "[</ >]");
+    assert_eq!(short("```\n```\n"), "[]");
+    assert_eq!(short("foo\n```\nbar\n```\nbaz\n"), "foo [bar] baz");
+    assert_eq!(short("~~~\naaa\n```\n~~~\n"), "[aaa/```]");
+    assert_eq!(short("````\naaa\n```\n``````\n"), "[aaa/```]");
+    assert_eq!(short("```\n``` aaa\n```\n"), "[``` aaa]");
+    assert_eq!(short("~~~ aa ``` ~~~\nfoo\n~~~\n"), "[aa ``` ~~~|foo]");
+    assert_eq!(
+        short("   ```\n   aaa\n    aaa\n  aaa\n   ```\n"),
+        "[aaa/ aaa/aaa]"
+    );
+    assert_eq!(short("    ```\n    aaa\n    ```\n"), "[```/aaa/```]");
+    // commonmark/backslash-escapes/a3023fddf3, b6410d1d19
+    assert_eq!(short("``` foo\\+bar\nfoo\n```\n"), "[foo^+bar|foo]");
+    assert_eq!(short("~~~\n\\[\\]\n~~~\n"), "[\\[\\]]");
+    // code-blocks/malformed-backtick-in-info
+    assert_eq!(short("``` a`b\nc\n```\n"), "``< a>b/c []");
+}
+
+#[test]
+fn fenced_code_without_an_end_has_the_last_line_ending() {
+    // commonmark/fenced-code-blocks/47c06c561d, 0eff7ac7a3, 788fc9a01c
+    assert_eq!(short("```\n"), "[]");
+    assert_eq!(short("`````\n\n```\naaa\n"), "[/```/aaa/]");
+    assert_eq!(short("```\naaa\n    ```\n"), "[aaa/    ```/]");
+    for source in ["```", "```\n", "```\naaa", "```\r\naaa\r\n", "~~~\n\n\n"] {
+        assert_eq!(blocks(source), [(Kind::FencedCode, source)]);
+    }
+}
+
+#[test]
+fn code_spans() {
+    // commonmark/code-spans
+    assert_eq!(short("`foo`\n"), "<foo>");
+    assert_eq!(short("` foo `` bar `\n"), "<foo `` bar>");
+    assert_eq!(short("`  ``  `\n"), "< `` >");
+    assert_eq!(short("` a`\n"), "< a>");
+    assert_eq!(short("`\u{a0}`\n`  `\n"), "<\u{a0}>/<  >");
+    assert_eq!(short("``\nfoo\nbar  \nbaz\n``\n"), "<foo/bar  /baz>");
+    assert_eq!(short("`foo\\`bar`\n"), "<foo\\>bar`");
+    assert_eq!(short("```foo``\n"), "`<foo>");
+    assert_eq!(short("`foo\n"), "`foo");
+    assert_eq!(short("`foo``bar``\n"), "`foo<bar>");
+}
+
+#[test]
+fn escapes() {
+    // commonmark/backslash-escapes/653ad325a3, 212ac5d827, 55c259af11
+    let source = "\\\t\\A\\a\\ \\3\\φ\\«";
+    assert_eq!(short(source), source);
+    assert_eq!(short("`` \\[\\` ``\n"), "<\\[\\`>");
+    assert_eq!(short("foo\\\nbar\n"), "foo!/bar");
+    // From remark-parse 8 alone.
+    assert_eq!(short("\\\\`a`\\``b`"), "^^<a>^`<b>");
+    assert_eq!(short("a\\\r\n\\"), "a!/\\");
+}
+
 #[test]
 fn the_notices_are_there() {
-    for holder in ["Titus Wormer", "Christopher Jeffrey", "TJ Holowaychuk"] {
-        assert!(THIRD_PARTY.contains(holder));
+    for text in [
+        "Titus Wormer",
+        "Christopher Jeffrey",
+        "TJ Holowaychuk",
+        "## remark-parse 8.0.3",
+        "## markdown-escapes 1.0.4",
+        "## trim 0.0.1",
+        "## trim-trailing-lines 1.1.4",
+    ] {
+        assert!(THIRD_PARTY.contains(text), "{text}");
     }
 }

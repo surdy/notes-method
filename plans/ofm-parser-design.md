@@ -2,9 +2,9 @@
 
 How the parser decided in [ADR 0027](../docs/adr/0027-own-parser-from-remark-parse-8.md) is laid
 out, what it takes from remark-parse 8 and what it does differently, and in which pull requests it
-comes. The ADR has the rules, this the plan. **Only the foundation is built.** Sizes are estimates
-and names are proposals. Whoever does the work changes this file when they find something better,
-and works only from the committed corpus.
+comes. The ADR has the rules, this the plan. **The foundation, code and escapes are built.** Sizes
+are estimates and names are proposals. Whoever does the work changes this file when they find
+something better, and works only from the committed corpus.
 
 ## Parts
 
@@ -41,6 +41,8 @@ pub const THIRD_PARTY: &str = include_str!("../THIRD-PARTY.md");
 - Text is a node for each run that stands in the file as it is. An escape, an entity and a line
   ending are nodes of their own, so a position inside a text is always exact. The writer puts them
   together.
+- Code has its content as children, without indentation and padding. What stands after a fence is a
+  child `Info`, with its escapes.
 - `[a]` and `[a][b]` are nodes whether or not `b` is defined, as in remark-parse 8. The writer
   decides what becomes of them, so definitions need no pass before the inlines.
 - Raw HTML is a node with its text. The parser does not say whether it is safe.
@@ -65,18 +67,22 @@ tags count. So the budgets are on what takes memory:
 |---|---|
 | Lines | 4 Mi (4,194,304), 12 bytes each while parsing |
 | Nodes | 4 Mi, 24 bytes each: kind, start, end, parent, first child, next sibling. What only few kinds have, such as the parts of a link, is in a vector of its own, which counts too |
-| Entries in the look-ahead tables | 4 Mi for one paragraph. An entry is a **run of a marker**, not a byte. The memory is used again from paragraph to paragraph |
+| Entries in the look-ahead tables | 4 Mi for one paragraph, for backticks 8 bytes each. An entry is a **run of a marker**, not a byte. The memory is used again from paragraph to paragraph |
 | Bytes | only what the offsets allow, `u32`, so 4 GiB |
 
 A note beyond a budget is not parsed at all. **It says so**: `refusal()` gives the reason, and the
 tree is a single node `NotParsed`. The metadata of such a note is an error and not empty, so that
 nobody takes it for a note without links. The writer shows its text as it is.
 
-Measured on the foundation: at most 24 bytes are kept and 33 allocated at once for each byte of the
-note, with one letter in each line. Ordinary paragraphs keep 1, and a line of 20 MiB nearly nothing.
-Moving the vector of nodes when it grows, by a quarter, can take 24 more for a moment. The tests
-allow 32 and 40. The proof of concept has a table entry for each byte, about 160 bytes for each byte
-of the longest paragraph.
+**Nothing that is long grows in place**, as moving a vector takes its memory twice for a moment,
+which the test cannot see. Lines and runs of markers are counted before they are listed. Nodes are
+in parts of 4,096, of which only the first grows.
+
+Measured up to step 2: at most 24 bytes are kept and 36 allocated at once for each byte of the note,
+the first with one letter in each line, the second with blank lines in code. Ordinary paragraphs
+keep 1, and a line of 20 MiB nearly nothing. The tests allow 32 and 40, and 180 MiB for whatever
+note. The proof of concept has a table entry for each byte, about 160 bytes for each byte of the
+longest paragraph.
 
 ## Blocks
 
@@ -114,9 +120,11 @@ U+2028.
 
 ## Inlines
 
-The content of a leaf block is copied once into a buffer, with a map from there to the file. The
-parser goes through it from left to right, and asks where what starts here ends. If it does end, the
-content is parsed next, with that end as its limit. If not, the character is text.
+The parser reads the content of a leaf block in the file, line by line, from left to right. Code and
+escapes need no copy of it and no map: a run of a marker never goes across a line. If raw HTML in
+#317 is easier to read in one piece, it can copy what it needs. The parser asks where what starts
+here ends. If it does end, the content is parsed next, with that end as its limit. If not, the
+character is text.
 
 **What is tried where** are two questions, not one:
 
@@ -133,8 +141,11 @@ before an `@` (`xéa@b.cd` links `a@b.cd`).
 **One flag goes along through the whole note**: whether links are off. `<a ` in running text sets it
 and `</a>` clears it. Entering the text of a link sets it too, and leaving the link brings back the
 value from before, so it is a stack. That is why `[a </a> [b](c) d](e)` has a link inside of a link.
-As the flag passes from block to block, **inlines are parsed in the order of the note**, never
-lazily or in parallel.
+So **the pass over the inlines carries state from block to block**: there is one for the whole note,
+and it goes through the blocks in their order, never lazily or in parallel. This is remark-parse 8's
+behaviour: after `a <a href="x"> b`, links are off in the next paragraph, in a quote and in a list,
+up to the next `</a>`. No visible capture has a text that decides whether Obsidian does the same
+(see [Open](#open)). If it does not, the flag is cleared at each block, and nothing else changes.
 
 **Looking ahead** is answered from tables. Each lists the runs of one marker in the paragraph, from
 one pass over the buffer when it is first needed. How an entry is found depends on where the
@@ -142,6 +153,9 @@ question is asked:
 
 - **At the place of the parser**, as for emphasis: a cursor in each list, which only moves to the
   right, as the parser does.
+- **Where the answer depends on a length**, as for backticks: a cursor for each length that there
+  is. A run that has no end gives up one backtick and tries again, so it asks for each length up to
+  its own. That is one question for each of its bytes at most, and each has its answer at once.
 - **Further ahead**, as for a link, whose destination is asked for at its `]`, or for the quotes in
   a tag: the pass over the buffer, from its end to its start, finds the answer and **stores it with
   the entry that will ask**, so each `](` knows where its link ends, or that it does not. A cursor
@@ -155,7 +169,7 @@ question is asked:
 | Where do `~~`, `==`, `%%`, `$` and `$$` close? | next pair or single that can close |
 | Which `]` belongs to this `[`? | the partner of each, from one pass with a stack. remark-parse 8 counts brackets in code too, which makes this possible |
 | Where does the destination after `](` end? | see below |
-| Where does this run of backticks close? | next run of the same length |
+| Where does this run of backticks close? | for each length, the next run of it. The longest length up to that of this run counts |
 | Where does this tag, comment or instruction end? | next `>`, `--`, `?>`, `]]>`, quote and line ending, and a scanner by hand for attributes |
 
 **A destination is not balanced.** `[a](b(c )` is a link to `b(c`. Without `<`, it ends at whichever
@@ -247,8 +261,10 @@ Obsidian's**: look for a case in the corpus before relying on one.
   on again. A port that parses each paragraph alone loses this. If Obsidian does it too, the state
   has to go along from block to block.
 - A run of backticks without an end gives up one backtick and tries again: ` ``foo` ` is a backtick
-  and code.
+  and code. Obsidian shares it, by `commonmark/code-spans/cd4c3284ad`.
 - A backslash does not protect `~~`.
+- If a note ends right after a fence and its language, the spaces at its end count as part of what
+  is after the fence. The port drops them, because nothing shows them.
 - Entities from old HTML count without `;`: `&copy 1`. This one Obsidian shares, by
   `commonmark/entity-and-numeric-character-references/e745966d02`.
 - The label of a definition may contain a blank line.
@@ -324,11 +340,13 @@ then.
 | destination ends | `[a](b` U+00A0 `c)`; `[a](b\ c)` goes on |
 | link, link, text | `HTTP://a.bc`, `*x*HTTP://a.bc`, `see HTTP://a.bc` |
 | emphasis from the `*` | `www.a.bc/\* foo*` |
-| a backtick and code | ` ``foo` ` |
 | ends at the first pair | `~~a\~~b` |
 | no HTML | `x <? a`, line ending, `b ?> y` |
 | label over a blank line | `[a`, blank line, `b]: c`, blank line, then a link to it |
 | paragraph goes on | `a`, a line with one tab, `b` |
+| code goes on to the second line's end | four spaces and `a`, a line of four spaces, `b`: where does the section end? |
+| a fence | three spaces, a tab, then ` ``` ` |
+| no code, a paragraph | a tab and `a`, then a space, a tab and `b` |
 | ends the paragraph, starts one | `a`, a line with U+00A0, `b` |
 | frontmatter, a guess | `---` with spaces, or with a tab, after the first fence and after the last; two byte order marks before it |
 

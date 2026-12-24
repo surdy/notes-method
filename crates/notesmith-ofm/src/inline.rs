@@ -1,0 +1,595 @@
+//! What is inside of a line of text: escapes, line breaks and code.
+//!
+//! Based on remark-parse 8.0.3, `lib/tokenize/escape.js` and `lib/tokenize/code-inline.js`, © Titus
+//! Wormer, © Christopher Jeffrey, and on markdown-escapes 1.0.4, © Titus Wormer, both MIT, see
+//! THIRD-PARTY.md. Changed: ported to work on pieces of the file, and where code ends is looked up.
+
+use crate::source::{Piece, Steps};
+use crate::tree::{Builder, Kind, Refusal};
+
+/// A place in the content of a block, which is made of lines.
+#[derive(Clone, Copy, Debug)]
+struct Place {
+    line: usize,
+    /// In the file.
+    at: u32,
+}
+
+/// Goes through all inlines of a note, in the order of the note.
+///
+/// There is one for the whole note, because blocks are not independent: `<a ` in one switches links
+/// off in those after it (#317). Until then all it keeps is memory to use again.
+#[derive(Debug)]
+pub(crate) struct Inlines {
+    runs: Runs,
+}
+
+impl Inlines {
+    /// `most_runs` is how many runs of a marker a block may have.
+    pub(crate) fn new(most_runs: usize) -> Self {
+        Self {
+            runs: Runs {
+                most: most_runs,
+                ..Runs::default()
+            },
+        }
+    }
+
+    /// Adds what is in the lines of a block. The ending of the last one is not part of it.
+    pub(crate) fn parse(
+        &mut self,
+        source: &str,
+        lines: &[Piece],
+        tree: &mut Builder,
+        steps: &mut Steps,
+    ) {
+        let Some(first) = lines.first() else {
+            return;
+        };
+        self.runs.is_known = false;
+        let mut place = Place {
+            line: 0,
+            at: first.start,
+        };
+        // Everything from here to `place` is text.
+        let mut text = place;
+        while let Some(line) = lines.get(place.line) {
+            let rest = bytes(source, place.at, line.text_end);
+            let plain = rest
+                .iter()
+                .position(|byte| matches!(byte, b'\\' | b'`'))
+                .unwrap_or(rest.len());
+            steps.add(plain + 1);
+            place.at += plain as u32;
+            let next_line = lines.get(place.line + 1);
+            match rest.get(plain..).unwrap_or_default() {
+                [b'\\', next, ..] if is_escapable(*next) => {
+                    add_text(lines, text, place, tree);
+                    tree.leaf(Kind::Escape, place.at, place.at + 2);
+                    place.at += 2;
+                    text = place;
+                }
+                [b'\\', _, ..] => place.at += 1,
+                markers @ [b'`', ..] => {
+                    let length = run(markers);
+                    steps.add(length as usize);
+                    let end = self.code(source, lines, place, length, tree, steps);
+                    if let Some((start, end)) = end {
+                        add_text(lines, text, start, tree);
+                        add_code(source, lines, start, end, tree, steps);
+                        place = end.after;
+                        text = place;
+                    } else {
+                        place.at += length;
+                    }
+                }
+                rest => {
+                    let Some(next_line) = next_line else {
+                        place.at = line.text_end;
+                        break;
+                    };
+                    let after = Place {
+                        line: place.line + 1,
+                        at: next_line.start,
+                    };
+                    if !rest.is_empty() {
+                        add_text(lines, text, place, tree);
+                        tree.leaf(Kind::HardBreak, place.at, line.end);
+                        text = after;
+                    }
+                    place = after;
+                }
+            }
+        }
+        add_text(lines, text, place, tree);
+    }
+
+    /// The code that starts somewhere in a run of backticks: its start and its end.
+    ///
+    /// If no run after it is as long as this one, its first backtick is text, and the rest is
+    /// tried as if it was the whole run. So the longest that has an end counts.
+    fn code(
+        &mut self,
+        source: &str,
+        lines: &[Piece],
+        place: Place,
+        length: u32,
+        tree: &mut Builder,
+        steps: &mut Steps,
+    ) -> Option<(Place, CodeEnd)> {
+        if !tree.has_room(Kind::CodeSpan) {
+            return None;
+        }
+        if !self.runs.is_known && !self.runs.find(source, lines, steps) {
+            tree.refuse(Refusal::TooManyMarkers);
+            return None;
+        }
+        let (length_of_end, at) = self.runs.next(place.at + length, length, steps)?;
+        let start = Place {
+            at: place.at + length - length_of_end,
+            ..place
+        };
+        // Lines are passed once, as the code goes to there.
+        let line = lines
+            .iter()
+            .skip(place.line)
+            .position(|line| at < line.end)?;
+        steps.add(line);
+        let before = Place {
+            line: place.line + line,
+            at,
+        };
+        let after = Place {
+            at: at + length_of_end,
+            ..before
+        };
+        let from = Place {
+            at: place.at + length,
+            ..place
+        };
+        Some((
+            start,
+            CodeEnd {
+                from,
+                before,
+                after,
+            },
+        ))
+    }
+}
+
+/// Where the content of code starts and ends, and where the markers after it end.
+#[derive(Clone, Copy, Debug)]
+struct CodeEnd {
+    from: Place,
+    before: Place,
+    after: Place,
+}
+
+fn add_code(
+    source: &str,
+    lines: &[Piece],
+    start: Place,
+    code: CodeEnd,
+    tree: &mut Builder,
+    steps: &mut Steps,
+) {
+    if !tree.open(Kind::CodeSpan, start.at) {
+        return;
+    }
+    let (from, to) = without_padding(source, lines, code.from, code.before, steps)
+        .unwrap_or((code.from, code.before));
+    add_text(lines, from, to, tree);
+    tree.close(code.after.at);
+}
+
+/// Without a space or a line ending at the start and one at the end, if it has both and also has
+/// anything else.
+fn without_padding(
+    source: &str,
+    lines: &[Piece],
+    from: Place,
+    to: Place,
+    steps: &mut Steps,
+) -> Option<(Place, Place)> {
+    let first = lines.get(from.line)?;
+    let last = lines.get(to.line)?;
+    let start = match bytes(source, from.at, first.text_end) {
+        [] => Place {
+            line: from.line + 1,
+            at: lines.get(from.line + 1)?.start,
+        },
+        [b' ', ..] => Place {
+            at: from.at + 1,
+            ..from
+        },
+        _ => return None,
+    };
+    let end = match bytes(source, last.start, to.at) {
+        [] => {
+            let line = to.line.checked_sub(1)?;
+            let at = lines.get(line)?.text_end;
+            Place { line, at }
+        }
+        [.., b' '] => Place {
+            at: to.at - 1,
+            ..to
+        },
+        _ => return None,
+    };
+    let has_more = parts(lines, from, to).any(|(start, end, _)| {
+        let text = bytes(source, start, end);
+        let spaces = text.iter().take_while(|byte| **byte == b' ').count();
+        steps.add(spaces + 1);
+        spaces < text.len()
+    });
+    has_more.then_some((start, end))
+}
+
+/// The text of each line between two places, and the end of its line ending, but for the last.
+fn parts(
+    lines: &[Piece],
+    from: Place,
+    to: Place,
+) -> impl Iterator<Item = (u32, u32, Option<u32>)> + '_ {
+    let lines = lines.get(from.line..=to.line).unwrap_or_default();
+    lines.iter().zip(from.line..).map(move |(line, index)| {
+        let is_last = index == to.line;
+        let start = if index == from.line {
+            from.at
+        } else {
+            line.start
+        };
+        let end = if is_last { to.at } else { line.text_end };
+        (start, end, (!is_last).then_some(line.end))
+    })
+}
+
+fn add_text(lines: &[Piece], from: Place, to: Place, tree: &mut Builder) {
+    for (start, end, line_end) in parts(lines, from, to) {
+        if start < end {
+            tree.leaf(Kind::Text, start, end);
+        }
+        if let Some(line_end) = line_end {
+            tree.leaf(Kind::LineEnding, end, line_end);
+        }
+    }
+}
+
+/// Adds text in which only escapes count, such as what is after the fence of code.
+pub(crate) fn add_unescaped(
+    source: &str,
+    start: u32,
+    end: u32,
+    tree: &mut Builder,
+    steps: &mut Steps,
+) {
+    steps.add((end - start) as usize);
+    let mut text = start;
+    let mut at = start;
+    while let [first, rest @ ..] = bytes(source, at, end) {
+        match rest.first() {
+            Some(next) if *first == b'\\' && is_escapable(*next) => {
+                if text < at {
+                    tree.leaf(Kind::Text, text, at);
+                }
+                tree.leaf(Kind::Escape, at, at + 2);
+                at += 2;
+                text = at;
+            }
+            _ => at += 1,
+        }
+    }
+    if text < end {
+        tree.leaf(Kind::Text, text, end);
+    }
+}
+
+fn bytes(source: &str, start: u32, end: u32) -> &[u8] {
+    source
+        .as_bytes()
+        .get(start as usize..end as usize)
+        .unwrap_or_default()
+}
+
+/// A line ending can be escaped too, which makes a [`Kind::HardBreak`].
+fn is_escapable(byte: u8) -> bool {
+    byte.is_ascii_punctuation()
+}
+
+/// How many backticks there are at the start.
+fn run(text: &[u8]) -> u32 {
+    text.iter().take_while(|byte| **byte == b'`').count() as u32
+}
+
+/// The runs of backticks in a block, found in one pass when they are first needed. They answer where
+/// the next run of a length is, without looking at the text again.
+///
+/// The parser asks from left to right. So for each length there is a cursor, which never goes back.
+#[derive(Debug, Default)]
+struct Runs {
+    most: usize,
+    is_known: bool,
+    runs: Vec<Run>,
+    /// By length. All of them together are as long as the text at most, so there are few: 2,000 for
+    /// 2 MB.
+    lengths: Vec<Length>,
+}
+
+const NONE: u32 = u32::MAX;
+
+#[derive(Clone, Copy, Debug)]
+struct Run {
+    start: u32,
+    /// The index of the next one that is as long, or [`NONE`].
+    next: u32,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct Length {
+    length: u32,
+    /// The index of the first run of this length that may still be asked for, or [`NONE`].
+    cursor: u32,
+    last: u32,
+}
+
+impl Runs {
+    /// Returns false if there are too many.
+    fn find(&mut self, source: &str, lines: &[Piece], steps: &mut Steps) -> bool {
+        self.is_known = true;
+        self.runs.clear();
+        self.lengths.clear();
+        let found = || lines.iter().flat_map(|line| runs_of(source, line));
+        let count = found().take(self.most.saturating_add(1)).count();
+        if count > self.most {
+            return false;
+        }
+        if count > self.runs.capacity() {
+            // Dropped first. Growing would copy, and have both in memory.
+            self.runs = Vec::new();
+            self.runs.reserve_exact(count);
+        }
+        for (start, length) in found() {
+            self.add(start, length, steps);
+        }
+        if let (Some(first), Some(last)) = (lines.first(), lines.last()) {
+            steps.add(2 * (last.text_end - first.start) as usize);
+        }
+        true
+    }
+
+    fn add(&mut self, start: u32, length: u32, steps: &mut Steps) {
+        let id = self.runs.len() as u32;
+        self.runs.push(Run { start, next: NONE });
+        steps.add(self.lengths.len().checked_ilog2().unwrap_or(0) as usize);
+        let new = Length {
+            length,
+            cursor: id,
+            last: id,
+        };
+        match self.lengths.binary_search_by_key(&length, |it| it.length) {
+            Ok(index) => {
+                let Some(known) = self.lengths.get_mut(index) else {
+                    return;
+                };
+                let before = std::mem::replace(&mut known.last, id);
+                if let Some(run) = self.runs.get_mut(before as usize) {
+                    run.next = id;
+                }
+            }
+            Err(index) => {
+                steps.add(self.lengths.len() - index);
+                self.lengths.insert(index, new);
+            }
+        }
+    }
+
+    /// The length and the start of a run that is not before `from`: the longest length up to
+    /// `most` that there is, and the first run of it. `from` must not be less than the last time.
+    ///
+    /// It looks at `most` lengths at most, which is as many bytes as the parser goes on by.
+    fn next(&mut self, from: u32, most: u32, steps: &mut Steps) -> Option<(u32, u32)> {
+        let count = self.lengths.partition_point(|it| it.length <= most);
+        for length in self.lengths.iter_mut().take(count).rev() {
+            steps.add(1);
+            while let Some(run) = self.runs.get(length.cursor as usize) {
+                if run.start >= from {
+                    return Some((length.length, run.start));
+                }
+                steps.add(1);
+                length.cursor = run.next;
+            }
+        }
+        None
+    }
+}
+
+/// The start and the length of each.
+fn runs_of(source: &str, line: &Piece) -> impl Iterator<Item = (u32, u32)> {
+    let end = line.text_end;
+    let mut at = line.start;
+    std::iter::from_fn(move || {
+        let rest = bytes(source, at, end);
+        let start = rest.iter().position(|byte| *byte == b'`')?;
+        let length = run(rest.get(start..).unwrap_or_default());
+        let start = at + start as u32;
+        at = start + length;
+        Some((start, length))
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::source::pieces;
+    use crate::tree::{DEEPEST_INLINE, Document};
+    use std::ops::Range;
+
+    const MOST: usize = 1 << 20;
+
+    /// Every node but text and line endings, and the content of code.
+    fn found(source: &str) -> Vec<(Kind, Range<usize>)> {
+        let mut steps = Steps::default();
+        let lines = pieces(source, 0, MOST, &mut steps).unwrap();
+        let mut tree = Builder::new(source.len() as u32, MOST);
+        Inlines::new(MOST).parse(source, &lines, &mut tree, &mut steps);
+        let note = Document::new(source, tree.finish().unwrap());
+        let mut found = Vec::new();
+        for id in note.children(note.root()) {
+            let kind = note.kind(id);
+            if matches!(kind, Kind::Text | Kind::LineEnding) {
+                continue;
+            }
+            found.push((kind, note.span(id)));
+            if kind == Kind::CodeSpan {
+                let first = note.children(id).next().unwrap();
+                let last = note.children(id).last().unwrap();
+                found.push((Kind::Text, note.span(first).start..note.span(last).end));
+            }
+        }
+        found
+    }
+
+    /// The rule as remark-parse 8 has it: it tries at each place, and searches from there. Only
+    /// for lines that end with LF.
+    fn literal(source: &str) -> Vec<(Kind, Range<usize>)> {
+        let source = source.strip_suffix('\n').unwrap_or(source).as_bytes();
+        let mut found = Vec::new();
+        let mut at = 0;
+        while at < source.len() {
+            let rest = &source[at..];
+            let escaped = rest.get(1).filter(|_| rest[0] == b'\\');
+            if escaped == Some(&b'\n') {
+                found.push((Kind::HardBreak, at..at + 2));
+                at += 2;
+            } else if escaped
+                .is_some_and(|next| b"!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~".contains(next))
+            {
+                found.push((Kind::Escape, at..at + 2));
+                at += 2;
+            } else if let Some((from, to)) = literal_code(rest) {
+                let fence = run(rest) as usize;
+                let end = at + to + fence;
+                let inside = &rest[from..to];
+                let is_space = |byte: &u8| matches!(byte, b' ' | b'\n');
+                let is_padded = inside.len() > 2
+                    && is_space(&inside[0])
+                    && is_space(&inside[inside.len() - 1])
+                    && !inside.iter().all(is_space);
+                let cut = usize::from(is_padded);
+                found.push((Kind::CodeSpan, at..end));
+                found.push((Kind::Text, at + from + cut..at + to - cut));
+                at = end;
+            } else {
+                at += 1;
+            }
+        }
+        found
+    }
+
+    fn literal_code(text: &[u8]) -> Option<(usize, usize)> {
+        let fence = run(text) as usize;
+        let mut at = fence;
+        while fence > 0 && at < text.len() {
+            let length = run(&text[at..]) as usize;
+            if length == fence {
+                return Some((fence, at));
+            }
+            at += length.max(1);
+        }
+        None
+    }
+
+    fn check(source: &str) {
+        assert_eq!(found(source), literal(source), "{source:?}");
+    }
+
+    #[test]
+    fn all_short_texts_follow_the_literal_rule() {
+        const CHARACTERS: [char; 5] = ['`', 'a', '\\', ' ', '\n'];
+        for length in 0..=8 {
+            for number in 0..5_usize.pow(length) {
+                let digits = (0..length).map(|place| number / 5_usize.pow(place) % 5);
+                check(&digits.map(|digit| CHARACTERS[digit]).collect::<String>());
+            }
+        }
+    }
+
+    #[test]
+    fn runs_of_all_lengths_follow_the_literal_rule() {
+        let runs = |lengths: &mut dyn Iterator<Item = usize>| {
+            let runs: Vec<_> = lengths.map(|length| "`".repeat(length)).collect();
+            runs.join("a")
+        };
+        for most in 1..=40 {
+            check(&runs(&mut (1..=most).rev()));
+            check(&runs(&mut (1..=most)));
+            check(&runs(&mut (1..=most).chain((1..=most).rev())));
+            check(&runs(&mut (1..=most).rev().step_by(2)));
+            check(&format!("\\{}", runs(&mut (1..=most).rev())));
+        }
+        let mut state = 88_172_645_463_325_252_u64;
+        for _ in 0..20_000 {
+            let mut next = |below: u64| {
+                state ^= state << 13;
+                state ^= state >> 7;
+                state ^= state << 17;
+                (state % below) as usize
+            };
+            let count = next(12);
+            let mut text = String::new();
+            for _ in 0..count {
+                text.push_str(&"`".repeat(next(7)));
+                text.push_str(["a", "\\", " ", "\n", "\\a", "b "][next(6)]);
+            }
+            check(&text);
+        }
+    }
+
+    #[test]
+    fn code_that_is_too_deep_is_text() {
+        let source = "`a` \\*";
+        let mut steps = Steps::default();
+        let lines = pieces(source, 0, MOST, &mut steps).unwrap();
+        let kinds = |depth: usize| {
+            let mut tree = Builder::new(source.len() as u32, MOST);
+            for _ in 0..depth {
+                assert!(tree.open(Kind::CodeSpan, 0));
+            }
+            Inlines::new(MOST).parse(source, &lines, &mut tree, &mut Steps::default());
+            (0..depth).for_each(|_| tree.close(source.len() as u32));
+            let note = Document::new(source, tree.finish().unwrap());
+            let kinds: Vec<_> = note
+                .walk()
+                .skip(depth + 1)
+                .map(|id| note.kind(id))
+                .collect();
+            kinds
+        };
+        use Kind::{CodeSpan, Escape, Text};
+        assert_eq!(kinds(DEEPEST_INLINE), [CodeSpan, Text, Text, Escape]);
+        assert_eq!(kinds(DEEPEST_INLINE + 1), [Text, Escape]);
+    }
+
+    #[test]
+    fn memory_is_used_again() {
+        let mut inlines = Inlines::new(MOST);
+        for source in ["`a` `b` ``c`` `d", "`a``", "``a` b` ``", "a"] {
+            let mut steps = Steps::default();
+            let lines = pieces(source, 0, MOST, &mut steps).unwrap();
+            let mut tree = Builder::new(source.len() as u32, MOST);
+            inlines.parse(source, &lines, &mut tree, &mut steps);
+            let mut fresh = Builder::new(source.len() as u32, MOST);
+            Inlines::new(MOST).parse(source, &lines, &mut fresh, &mut steps);
+            let spans = |tree: Builder| {
+                let note = Document::new(source, tree.finish().unwrap());
+                let spans: Vec<_> = note
+                    .walk()
+                    .map(|id| (note.kind(id), note.span(id)))
+                    .collect();
+                spans
+            };
+            assert_eq!(spans(tree), spans(fresh));
+        }
+    }
+}

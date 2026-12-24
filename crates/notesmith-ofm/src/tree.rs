@@ -1,8 +1,13 @@
 //! The tree. Its nodes are in one vector, so neither walking nor dropping it recurses.
 
-use crate::DEEPEST_BLOCK;
 use std::num::NonZeroU32;
 use std::ops::Range;
+
+/// How many blocks can be inside of each other, without the document and the innermost block.
+pub const DEEPEST_BLOCK: usize = 100;
+
+/// How many inlines can be inside of each other in a block, without the innermost one.
+pub const DEEPEST_INLINE: usize = 100;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
@@ -13,9 +18,22 @@ pub enum Kind {
     /// The lines between the fences, without the last line ending.
     Yaml,
     Paragraph,
+    /// Its children are its lines, without their indentation, and their endings.
+    IndentedCode,
+    /// Also has a [`Kind::Info`], if there is something after the first fence.
+    FencedCode,
+    /// The language of code and whatever is after it, with texts and escapes.
+    Info,
+    /// Code in a line. Its children are its content, without a space or a line ending that is only
+    /// there to keep the backticks apart from it.
+    CodeSpan,
+    /// A backslash and a character, which stands for itself.
+    Escape,
+    /// A line ending with the backslash before it.
+    HardBreak,
     /// Stands in the file exactly as it is, and never goes across a line ending.
     Text,
-    /// Between two lines of a paragraph.
+    /// In a paragraph or in code.
     LineEnding,
     /// The only node of a note with a [`Refusal`], in place of [`Kind::Document`].
     NotParsed,
@@ -29,6 +47,8 @@ pub enum Refusal {
     TooManyBytes,
     TooManyLines,
     TooManyNodes,
+    /// In a single block.
+    TooManyMarkers,
 }
 
 /// Belongs to the document that gave it.
@@ -49,6 +69,12 @@ pub(crate) struct Node {
 // The memory that a note takes depends on it.
 const _: () = assert!(size_of::<Node>() <= 24);
 
+impl Kind {
+    fn is_inline(self) -> bool {
+        matches!(self, Self::CodeSpan | Self::Info)
+    }
+}
+
 impl Node {
     fn root(kind: Kind, end: u32) -> Self {
         Self {
@@ -62,16 +88,55 @@ impl Node {
     }
 }
 
+/// In parts of a fixed size. So it grows without a copy, which would take twice the memory while
+/// it is made.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Nodes {
+    parts: Vec<Vec<Node>>,
+    count: usize,
+}
+
+impl Nodes {
+    /// 96 KiB.
+    const PART: usize = 1 << 12;
+
+    fn get(&self, id: u32) -> Option<&Node> {
+        let id = id as usize;
+        self.parts.get(id / Self::PART)?.get(id % Self::PART)
+    }
+
+    fn get_mut(&mut self, id: u32) -> Option<&mut Node> {
+        let id = id as usize;
+        self.parts
+            .get_mut(id / Self::PART)?
+            .get_mut(id % Self::PART)
+    }
+
+    fn push(&mut self, node: Node) {
+        self.count += 1;
+        match self.parts.last_mut() {
+            Some(part) if part.len() < Self::PART => part.push(node),
+            // Only the first one grows, because most notes are small.
+            Some(_) => {
+                let mut part = Vec::with_capacity(Self::PART);
+                part.push(node);
+                self.parts.push(part);
+            }
+            None => self.parts.push(vec![node]),
+        }
+    }
+}
+
 /// A parsed note, together with its text.
 #[derive(Clone, Debug)]
 pub struct Document<'s> {
     source: &'s str,
-    nodes: Vec<Node>,
+    nodes: Nodes,
     refusal: Option<Refusal>,
 }
 
 impl<'s> Document<'s> {
-    pub(crate) fn new(source: &'s str, nodes: Vec<Node>) -> Self {
+    pub(crate) fn new(source: &'s str, nodes: Nodes) -> Self {
         Self {
             source,
             nodes,
@@ -80,9 +145,11 @@ impl<'s> Document<'s> {
     }
 
     pub(crate) fn refused(source: &'s str, refusal: Refusal) -> Self {
+        let mut nodes = Nodes::default();
+        nodes.push(Node::root(Kind::NotParsed, 0));
         Self {
             source,
-            nodes: vec![Node::root(Kind::NotParsed, 0)],
+            nodes,
             refusal: Some(refusal),
         }
     }
@@ -97,7 +164,7 @@ impl<'s> Document<'s> {
     }
 
     fn node(&self, id: NodeId) -> Option<&Node> {
-        self.nodes.get(id.0 as usize)
+        self.nodes.get(id.0)
     }
 
     pub fn kind(&self, id: NodeId) -> Kind {
@@ -149,9 +216,9 @@ impl<'s> Document<'s> {
 /// Makes a tree from left to right.
 #[derive(Debug)]
 pub(crate) struct Builder {
-    nodes: Vec<Node>,
+    nodes: Nodes,
     most: usize,
-    is_full: bool,
+    refusal: Option<Refusal>,
     /// From the document to the node that is being filled.
     open: Vec<Open>,
 }
@@ -159,29 +226,46 @@ pub(crate) struct Builder {
 #[derive(Clone, Copy, Debug)]
 struct Open {
     id: u32,
+    is_inline: bool,
     last_child: Option<NonZeroU32>,
 }
 
 impl Builder {
-    /// The containers, the document and the block inside of them all.
-    const MOST_OPEN: usize = DEEPEST_BLOCK + 2;
-
     /// `most` is how many nodes it takes.
     pub(crate) fn new(end: u32, most: usize) -> Self {
+        let mut nodes = Nodes::default();
+        nodes.push(Node::root(Kind::Document, end));
         Self {
-            nodes: vec![Node::root(Kind::Document, end)],
+            nodes,
             most,
-            is_full: false,
+            refusal: None,
             open: vec![Open {
                 id: 0,
+                is_inline: false,
                 last_child: None,
             }],
         }
     }
 
-    /// Whether a node did not fit, so that the tree is of no use any more.
-    pub(crate) fn is_full(&self) -> bool {
-        self.is_full
+    /// The tree is of no use any more. The first reason counts.
+    pub(crate) fn refuse(&mut self, refusal: Refusal) {
+        self.refusal.get_or_insert(refusal);
+    }
+
+    pub(crate) fn is_refused(&self) -> bool {
+        self.refusal.is_some()
+    }
+
+    /// Whether one more can be opened. Blocks and inlines count apart.
+    pub(crate) fn has_room(&self, kind: Kind) -> bool {
+        let inlines = self.open.iter().rev().take_while(|open| open.is_inline);
+        let inlines = inlines.count();
+        if kind.is_inline() {
+            inlines <= DEEPEST_INLINE
+        } else {
+            // One more for the document.
+            self.open.len() - inlines <= DEEPEST_BLOCK + 1
+        }
     }
 
     /// Adds a node without children.
@@ -193,7 +277,7 @@ impl Builder {
     /// it adds nothing and returns false. Then it must not be closed.
     #[must_use]
     pub(crate) fn open(&mut self, kind: Kind, start: u32) -> bool {
-        if self.open.len() >= Self::MOST_OPEN {
+        if !self.has_room(kind) {
             return false;
         }
         let Some(id) = self.add(kind, start, start) else {
@@ -201,6 +285,7 @@ impl Builder {
         };
         self.open.push(Open {
             id: id.get(),
+            is_inline: kind.is_inline(),
             last_child: None,
         });
         true
@@ -212,29 +297,25 @@ impl Builder {
             return;
         }
         let closed = self.open.pop();
-        if let Some(node) = closed.and_then(|open| self.nodes.get_mut(open.id as usize)) {
+        if let Some(node) = closed.and_then(|open| self.nodes.get_mut(open.id)) {
             node.end = end;
         }
     }
 
     fn add(&mut self, kind: Kind, start: u32, end: u32) -> Option<NonZeroU32> {
-        if self.nodes.len() >= self.most {
-            self.is_full = true;
+        if self.nodes.count >= self.most {
+            self.refuse(Refusal::TooManyNodes);
             return None;
         }
-        let id = NonZeroU32::new(u32::try_from(self.nodes.len()).ok()?)?;
+        let id = NonZeroU32::new(u32::try_from(self.nodes.count).ok()?)?;
         let parent = self.open.last_mut()?;
         let before = parent.last_child.replace(id);
         let parent = parent.id;
         let link = match before {
-            Some(before) => &mut self.nodes.get_mut(before.get() as usize)?.next,
-            None => &mut self.nodes.get_mut(parent as usize)?.first_child,
+            Some(before) => &mut self.nodes.get_mut(before.get())?.next,
+            None => &mut self.nodes.get_mut(parent)?.first_child,
         };
         *link = Some(id);
-        if self.nodes.len() == self.nodes.capacity() {
-            // By a quarter, because twice as much would be the most memory that parsing takes.
-            self.nodes.reserve_exact((self.nodes.len() / 4).max(16));
-        }
         self.nodes.push(Node {
             kind,
             start,
@@ -246,10 +327,14 @@ impl Builder {
         Some(id)
     }
 
-    /// Nothing, if not all nodes did fit.
-    pub(crate) fn finish(mut self) -> Option<Vec<Node>> {
-        self.nodes.shrink_to_fit();
-        (!self.is_full).then_some(self.nodes)
+    pub(crate) fn finish(mut self) -> Result<Nodes, Refusal> {
+        if let Some(refusal) = self.refusal {
+            return Err(refusal);
+        }
+        if let Some(part) = self.nodes.parts.last_mut() {
+            part.shrink_to_fit();
+        }
+        Ok(self.nodes)
     }
 }
 
@@ -288,5 +373,28 @@ mod tests {
         let note = Document::new("a", tree.finish().unwrap());
         assert_eq!(note.walk().count(), opened + 3);
         assert_eq!(note.children(note.root()).count(), 2);
+    }
+
+    #[test]
+    fn blocks_and_inlines_count_apart() {
+        let mut tree = Builder::new(1, 999);
+        let mut open = |kind| (0..999).filter(|_| tree.open(kind, 0)).count();
+        assert_eq!(open(Kind::Paragraph), DEEPEST_BLOCK + 1);
+        assert_eq!(open(Kind::CodeSpan), DEEPEST_INLINE + 1);
+        tree.close(1);
+        assert!(tree.has_room(Kind::CodeSpan));
+    }
+
+    #[test]
+    fn nodes_are_found_in_all_parts() {
+        let count = 3 * Nodes::PART as u32;
+        let mut tree = Builder::new(count, usize::MAX);
+        for at in 0..count {
+            tree.leaf(Kind::Text, at, at + 1);
+        }
+        let source = "a".repeat(count as usize);
+        let note = Document::new(&source, tree.finish().unwrap());
+        let starts = note.children(note.root()).map(|id| note.span(id).start);
+        assert!(starts.eq(0..count as usize));
     }
 }

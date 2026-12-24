@@ -1,7 +1,7 @@
 //! Reads a note as Obsidian does, into a tree in which everything has its place in the file.
 //!
-//! This is the foundation: line endings, byte order marks, where frontmatter ends, blank lines
-//! and paragraphs. All other syntax is still text. Nothing uses the crate yet. Its rules are in
+//! It has line endings, byte order marks, where frontmatter ends, paragraphs, code and escapes. All
+//! other syntax is still text. Nothing uses the crate yet. Its rules are in
 //! `docs/adr/0027-own-parser-from-remark-parse-8.md`, its design in `plans/ofm-parser-design.md`.
 //!
 //! ```
@@ -30,16 +30,15 @@
 
 mod block;
 mod chars;
+mod inline;
 mod source;
 mod tree;
 
-pub use tree::{Document, Kind, NodeId, Refusal};
+pub use tree::{DEEPEST_BLOCK, DEEPEST_INLINE, Document, Kind, NodeId, Refusal};
 
+use inline::Inlines;
 use source::{Steps, offset};
-use tree::Builder;
-
-/// How many blocks can be inside of each other, without the document and the innermost block.
-pub const DEEPEST_BLOCK: usize = 100;
+use tree::{Builder, Nodes};
 
 /// The licences of what this crate is based on. Whatever ships the crate has to show them.
 pub const THIRD_PARTY: &str = include_str!("../THIRD-PARTY.md");
@@ -51,6 +50,8 @@ struct Budget {
     bytes: usize,
     lines: usize,
     nodes: usize,
+    /// Runs of a marker in one block, which are listed to look ahead.
+    markers: usize,
 }
 
 const BUDGET: Budget = Budget {
@@ -58,6 +59,7 @@ const BUDGET: Budget = Budget {
     bytes: u32::MAX as usize - 1,
     lines: 1 << 22,
     nodes: 1 << 22,
+    markers: 1 << 22,
 };
 
 /// Every text has a tree, so this cannot fail. But a note can be [refused](Document::refusal), and
@@ -82,7 +84,7 @@ fn parse_within(source: &str, budget: Budget) -> (Document<'_>, Steps) {
     (note, steps)
 }
 
-fn nodes(source: &str, budget: Budget, steps: &mut Steps) -> Result<Vec<tree::Node>, Refusal> {
+fn nodes(source: &str, budget: Budget, steps: &mut Steps) -> Result<Nodes, Refusal> {
     if source.len() > budget.bytes {
         return Err(Refusal::TooManyBytes);
     }
@@ -90,8 +92,9 @@ fn nodes(source: &str, budget: Budget, steps: &mut Steps) -> Result<Vec<tree::No
     let pieces = source::pieces(source, start, budget.lines, steps).ok_or(Refusal::TooManyLines)?;
     let mut tree = Builder::new(offset(source.len()), budget.nodes);
     let body = block::frontmatter(source, &pieces, &mut tree, steps);
-    block::blocks(source, body, &mut tree, steps);
-    tree.finish().ok_or(Refusal::TooManyNodes)
+    let mut inlines = Inlines::new(budget.markers);
+    block::blocks(source, body, &mut inlines, &mut tree, steps);
+    tree.finish()
 }
 
 #[cfg(test)]
@@ -102,6 +105,7 @@ mod tests {
         bytes: 40,
         lines: 6,
         nodes: 9,
+        markers: 3,
     };
 
     #[test]
@@ -114,6 +118,9 @@ mod tests {
         // The document, a paragraph, four texts and the three line endings between them.
         assert_eq!(refusal("a\nb\nc\nd"), None);
         assert_eq!(refusal("a\nb\nc\nd\n\ne"), Some(Refusal::TooManyNodes));
+        // For each block.
+        assert_eq!(refusal("`a ``b `c\n\n`a `b"), None);
+        assert_eq!(refusal("`a ``b `c\n`"), Some(Refusal::TooManyMarkers));
     }
 
     #[test]

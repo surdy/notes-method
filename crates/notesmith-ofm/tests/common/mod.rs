@@ -21,6 +21,16 @@ pub fn all(bytes: usize) -> Vec<(&'static str, String)> {
         ("lists", "- "),
         ("nested emphasis", "*a **b "),
         ("mail signs", "@ "),
+        ("code", "`a`"),
+        ("code and text", "`a` "),
+        ("code over lines", "`\na\n` "),
+        ("line endings escaped", "\\\n"),
+        ("indented code", "\ta\n"),
+        ("indented blank lines", "\ta\n\t\n\t\n\t\n"),
+        ("fenced code", "```\n```\n"),
+        ("fences with escapes", "~~~\\*\\*\\*\n~~~\n"),
+        ("fences that are no fences", "```a`\n"),
+        ("backticks", "`"),
         ("one line", "a"),
         ("one line of spaces", " "),
         (
@@ -35,6 +45,31 @@ pub fn all(bytes: usize) -> Vec<(&'static str, String)> {
         .collect();
     let after = |start: &str, text| format!("{start}{}", repeat(text, bytes));
     patterns.push(("frontmatter without an end", after("---\n", "a: 1\n")));
+    patterns.push(("fenced code without an end", after("```\n", "a\n")));
+    patterns.push(("blank lines in code", after("```\n", "\n")));
+    // No run of backticks has an end, and each asks for all lengths up to its own.
+    let runs = |lengths: &mut dyn Iterator<Item = usize>| {
+        let mut text = String::new();
+        for length in lengths.take_while(|length| length * length <= 2 * bytes) {
+            text.push_str(&"`".repeat(length));
+            text.push('a');
+        }
+        text
+    };
+    let rising = runs(&mut (1..));
+    let longest = rising.rsplit('a').nth(1).map_or(0, str::len);
+    patterns.push(("falling runs", runs(&mut (1..=longest).rev())));
+    // Escaped, each run is one shorter than what could be its end.
+    patterns.push(("falling runs, escaped", {
+        let runs = (1..=longest)
+            .rev()
+            .map(|length| "\\".to_string() + &"`".repeat(length));
+        runs.collect::<Vec<_>>().join("a")
+    }));
+    patterns.push(("rising runs", rising));
+    patterns.push(("one long run, then short ones", {
+        format!("{}{}", "`".repeat(bytes / 2), repeat("a``", bytes / 2))
+    }));
     let quotes = ">".repeat(100) + " a\n";
     patterns.push(("lazy lines below 100 quotes", after(&quotes, "b\n")));
     // As deep as the square root of its length.
