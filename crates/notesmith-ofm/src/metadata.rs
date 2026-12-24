@@ -18,6 +18,8 @@ pub struct Metadata<'s> {
     pub frontmatter: Option<Frontmatter<'s>>,
     /// Those that are outermost blocks, not in a quote or a list.
     pub headings: Vec<Heading<'s>>,
+    /// Those of all lists, also in quotes and in other lists. An item is before those that are inside.
+    pub list_items: Vec<ListItem>,
     /// In the order of the note. Not those in the frontmatter, nor embeds.
     pub links: Vec<Link<'s>>,
     /// How many links lead to each file, by the path that the resolver gave, and in the order of the
@@ -36,6 +38,18 @@ pub struct Heading<'s> {
     pub level: u8,
     /// With its marks.
     pub position: Position,
+}
+
+/// An item of a list.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ListItem {
+    /// With its marker, and without a list that is at its end, below something else. White space before
+    /// the marker counts, except for what an item around it takes off its lines.
+    pub position: Position,
+    /// The line of the item that this one is below. If it is below none, it is the first line of its list,
+    /// and negative, but -1 for the first line of the note. Obsidian does not take an item for one above if
+    /// it has nothing but the list, or something after it.
+    pub parent: i32,
 }
 
 /// A link to a file of the vault, whether or not it is there.
@@ -157,6 +171,7 @@ pub fn extract<'s>(
         .try_reserve_exact(links)
         .map_err(out_of_memory)?;
     let mut points = Points::new(note.source(note.root()))?;
+    add_list_items(note, &mut metadata.list_items, &mut points)?;
     for id in note.children(note.root()) {
         let start = points.point(note.span(id).start);
         for id in note.descendants(id).filter(is_link) {
@@ -219,6 +234,80 @@ pub fn extract<'s>(
         is_same
     });
     Ok(metadata)
+}
+
+/// From captures, see "Rules worth knowing" in `plans/ofm-parser-design.md`.
+fn add_list_items(
+    note: &Document,
+    items: &mut Vec<ListItem>,
+    points: &mut Points,
+) -> Result<(), Refusal> {
+    let is_item = |id: &NodeId| note.kind(*id) == Kind::Item;
+    let ids = || note.walk().filter(is_item);
+    items
+        .try_reserve_exact(ids().count())
+        .map_err(|_| Refusal::OutOfMemory)?;
+    // The items around the last one, and that one.
+    let mut open: Vec<(NodeId, ListItem)> = Vec::new();
+    for id in ids() {
+        let list = note.parent(id).unwrap_or(note.root());
+        let start = points.point(note.span(id).start);
+        let mut before = None;
+        while let Some((last, item)) = open.last() {
+            let is_same_list = note.parent(*last) == Some(list);
+            if !is_same_list && note.span(*last).end > note.span(id).start {
+                break;
+            }
+            before = is_same_list.then_some(*item);
+            open.pop();
+            if is_same_list {
+                break;
+            }
+        }
+        let parent = match (before, open.last()) {
+            (Some(before), _) => before.parent,
+            (None, Some((above, item))) if is_last_of_several(note, *above, list) => {
+                line(item.position.start)
+            }
+            _ => -line(start).max(1),
+        };
+        let position = Position { start, end: start };
+        let item = ListItem { position, parent };
+        items.push(item);
+        open.try_reserve(1).map_err(|_| Refusal::OutOfMemory)?;
+        open.push((id, item));
+    }
+    // One after the other, because going back and forth would take long.
+    for (id, item) in ids().zip(items) {
+        item.position.end = points.point(end_of_item(note, id));
+    }
+    Ok(())
+}
+
+/// The budget of lines keeps it far below the largest.
+fn line(point: Point) -> i32 {
+    i32::try_from(point.line).unwrap_or(i32::MAX)
+}
+
+fn is_last_of_several(note: &Document, above: NodeId, child: NodeId) -> bool {
+    note.parent(child) == Some(above)
+        && note.next_sibling(child).is_none()
+        && note.first_child(above) != Some(child)
+}
+
+/// With one block or none, that of the item in the tree. Otherwise that of its last block, or of the one
+/// before it, if the last is a list.
+fn end_of_item(note: &Document, item: NodeId) -> usize {
+    let mut last_two = [None, None];
+    for id in note.children(item) {
+        last_two = [last_two[1], Some(id)];
+    }
+    let end = |id| note.span(id).end;
+    match last_two {
+        [Some(before), Some(last)] if matches!(note.kind(last), Kind::List { .. }) => end(before),
+        [Some(_), Some(last)] => end(last),
+        _ => end(item),
+    }
 }
 
 /// Finds places in any order. In the order of the note, all of them take one pass.
