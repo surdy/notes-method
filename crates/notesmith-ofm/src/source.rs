@@ -3,16 +3,41 @@
 use crate::tree::Refusal;
 
 /// Counts the bytes that were looked at.
-#[derive(Debug, Default)]
-pub(crate) struct Steps(u64);
+#[derive(Debug)]
+pub(crate) struct Steps {
+    count: u64,
+    /// The budget.
+    most: u64,
+}
+
+impl Default for Steps {
+    /// Without a budget.
+    fn default() -> Self {
+        Self {
+            count: 0,
+            most: u64::MAX,
+        }
+    }
+}
 
 impl Steps {
+    pub(crate) fn allow(&mut self, most: u64) {
+        self.most = most;
+    }
+
     pub(crate) fn add(&mut self, bytes: usize) {
-        self.0 = self.0.saturating_add(bytes as u64);
+        self.count = self.count.saturating_add(bytes as u64);
     }
 
     pub(crate) fn count(&self) -> u64 {
-        self.0
+        self.count
+    }
+
+    /// Asked wherever rules are tried one after the other: for each block, each line of a block and each place
+    /// in a text. If so, whoever asks stops. The note is refused where all blocks are read, so it does not
+    /// matter what was made of it.
+    pub(crate) fn are_too_many(&self) -> bool {
+        self.count > self.most
     }
 }
 
@@ -131,10 +156,39 @@ impl<'a> Content<'a> {
         first.or_else(|| self.next_line(place).map(|_| '\n'))
     }
 
+    /// Those between two places. Again, a line ending is one, whichever it is.
+    pub(crate) fn characters(&self, from: Place, to: Place) -> impl Iterator<Item = char> + 'a {
+        let source = self.source;
+        parts(self.lines, from, to).flat_map(move |(start, end, line_end)| {
+            let text = source.get(start as usize..end as usize);
+            let ending = line_end.map(|_| '\n');
+            text.unwrap_or_default().chars().chain(ending)
+        })
+    }
+
     /// Before all of the next block.
     pub(crate) fn block_end(&self) -> u32 {
         self.lines.last().map_or(self.end.at, |line| line.end)
     }
+}
+
+/// The text of each line between two places, and the end of its line ending, but for the last.
+pub(crate) fn parts(
+    lines: &[Piece],
+    from: Place,
+    to: Place,
+) -> impl Iterator<Item = (u32, u32, Option<u32>)> + '_ {
+    let lines = lines.get(from.line..=to.line).unwrap_or_default();
+    lines.iter().zip(from.line..).map(move |(line, index)| {
+        let is_last = index == to.line;
+        let start = if index == from.line {
+            from.at
+        } else {
+            line.start
+        };
+        let end = if is_last { to.at } else { line.text_end };
+        (start, end, (!is_last).then_some(line.end))
+    })
 }
 
 /// What a block has of one line. There is one for each line of the note, however deep its blocks

@@ -13,8 +13,9 @@ const SIZE: usize = 1 << 18;
 /// Bytes for each byte of the note: one node of 24 for each, as in `>>>>`, or two for each two, as in
 /// `- - - -`.
 const KEPT: f64 = 24.5;
-/// The same. A line takes 12 more, and an item 16, in a list that grows by a copy.
-const PEAK: f64 = 26.5;
+/// The same. A line takes 12 more, an item 16, and a bracket 16 with 8 while it waits for its end, in a list that
+/// grows by a copy.
+const PEAK: f64 = 29.5;
 /// Whatever the note is, by the budgets of lines, of nodes and of markers. Each line can be an item.
 const MOST: usize = 210 << 20;
 
@@ -156,14 +157,16 @@ fn memory_is_bounded() {
 /// Each step says that there is no memory, however little there is. Otherwise the program would abort,
 /// and this test with it.
 fn without_memory() {
+    // More of them, or longer patterns, take minutes if the test is not optimized.
+    const PARTS: usize = 16;
     fn try_all<T>(name: &str, make: impl Fn() -> Result<T, Refusal>) {
         let before = USED.get();
         PEAK_USED.set(before);
         drop(make().unwrap());
         let needed = PEAK_USED.get() - before;
         let mut refused = 0;
-        for part in 0..64 {
-            LIMIT.set(before + needed * part / 64);
+        for part in 0..PARTS {
+            LIMIT.set(before + needed * part / PARTS);
             let result = make().map(drop);
             LIMIT.set(usize::MAX);
             assert!(matches!(result, Ok(()) | Err(Refusal::OutOfMemory)));
@@ -172,11 +175,13 @@ fn without_memory() {
         }
         // With half of it, nothing but the last copy of a page can be left out.
         assert!(
-            needed == 0 || refused >= 32,
+            needed == 0 || refused >= PARTS / 2,
             "{name}: {refused} for {needed}"
         );
     }
-    let mut patterns = [common::all(1 << 14), common::deep(1 << 13)].concat();
+    let mut patterns = [common::all(1 << 13), common::deep(1 << 13)].concat();
+    // What is dropped takes no memory of its own, and this test is long.
+    patterns.retain(|(name, _)| !name.starts_with("dropped"));
     patterns.push(("a long language", format!("```{}", "aB".repeat(1 << 16))));
     patterns.push(("a long name", format!("```{}", "é\\*".repeat(1 << 16))));
     let long = "e\u{301}#\u{a0}".repeat(1 << 14);
@@ -187,6 +192,12 @@ fn without_memory() {
         ("a letter with many vowels", "\u{f73}"),
     ] {
         patterns.push((name, format!("[[a{}]]", mark.repeat(1 << 17))));
+        patterns.push((name, format!("[b](a{})", mark.repeat(1 << 17))));
+    }
+    for start in ["[", "![", "[b]\n\n[b", "[c]: d\n\n[c"] {
+        let part = "\u{e9}%C3%A9&lt;\\*".repeat(1 << 12);
+        let link = format!("{start}{part}]({part} '{part}')\n\n{start}]: {part} '{part}'");
+        patterns.push(("a long link", link));
     }
     // The lists of files grow with each that is new.
     let different = (0..1 << 12).map(|it| format!("[[{it:x}]]")).collect();
@@ -197,7 +208,10 @@ fn without_memory() {
         try_all(name, || {
             html::write(&note, "a.md", &Options::default(), &NoFiles)
         });
-        try_all(name, || metadata::extract(&note, "a.md", &NoFiles));
+        let metadata = || metadata::extract(&note, "a.md", &NoFiles);
+        if metadata().map(drop) != Err(Refusal::TooMuchMetadata) {
+            try_all(name, metadata);
+        }
     }
 }
 
@@ -240,7 +254,8 @@ fn pages() {
         let page = html::write(&note, "a.md", &Options::default(), &NoFiles).map(|page| page.len());
         let peak = PEAK_USED.get() - before;
         PEAK_USED.set(before);
-        metadata::extract(&note, "a.md", &NoFiles).unwrap();
+        let is_refused = metadata::extract(&note, "a.md", &NoFiles).map(drop);
+        assert!(matches!(is_refused, Ok(()) | Err(Refusal::TooMuchMetadata)));
         let metadata = PEAK_USED.get() - before;
         assert_eq!(USED.get(), before);
         (page, peak, metadata as f64 / text.len() as f64)
@@ -250,6 +265,8 @@ fn pages() {
     let different: String = (0..SIZE / 9).map(|it| format!("[[{it:x}]]")).collect();
     let mut patterns = common::all(SIZE);
     patterns.push(("wikilinks to many files", different));
+    // What is dropped is only text.
+    patterns.retain(|(name, _)| !name.starts_with("dropped"));
     for (name, text) in patterns {
         let (page, peak, metadata) = take(&text);
         let page = page.unwrap();

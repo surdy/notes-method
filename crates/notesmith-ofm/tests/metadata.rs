@@ -1,7 +1,7 @@
 //! Metadata, as in the captures. Names in comments are cases of the parity corpus.
 
 use notesmith_ofm::metadata::{ListItem, Position, extract};
-use notesmith_ofm::{Files, NoFiles, Resolver, parse};
+use notesmith_ofm::{Files, NoFiles, Refusal, Resolver, parse};
 use std::cell::RefCell;
 
 /// Line, column and offset of the start and of the end.
@@ -194,6 +194,137 @@ fn links() {
     let expected = [("C", 1), ("Harbour ", 1), ("H\u{f6}hle", 2)];
     let expected = expected.map(|(path, count)| (path.to_string(), count));
     assert_eq!(metadata.unresolved_links, expected);
+}
+
+#[test]
+fn links_with_an_address() {
+    let read = |source: &str| {
+        let note = parse(source).unwrap();
+        let metadata = extract(&note, "a.md", &NoFiles).unwrap();
+        [metadata.links, metadata.embeds].map(|list| {
+            let texts = |it: &notesmith_ofm::metadata::Link| {
+                let place = it.position.start.byte as usize..it.position.end.byte as usize;
+                assert_eq!(it.original, &source[place]);
+                format!("{}|{}", it.link, it.shown)
+            };
+            list.iter().map(texts).collect::<Vec<_>>().join(", ")
+        })
+    };
+    let links = |source, expected: &str| assert_eq!(read(source), [expected, ""], "{source}");
+    let embeds = |source, expected: &str| assert_eq!(read(source), ["", expected], "{source}");
+    // note-links/boundary-encoded-space, boundary-title, boundary-only-heading, boundary-empty-text
+    links(
+        "[a](Two%20words.md 't') [b](#c) [](d)",
+        "Two words.md|a, #c|b, d|",
+    );
+    // A guess: a hard line break is a line ending.
+    links("[a  \nb](c)", "c|a\nb");
+    // Behind a `</a>` references are read, too. One without a definition is text. A guess.
+    links("[</a>[b][c&amp;] [d]](e)", "e|[b][c&amp;] [d]");
+    links("[</a>[b][c]](e)\n\n[c]: f", "e|b");
+    // links/boundary-link-emphasis-and-others-in-text, boundary-link-address-in-text, boundary-link-wikilink-in-text
+    // Highlights and maths are not read yet.
+    links("[==a== ~~b~~ $c$](d)", "d|==a== b $c$");
+    links("[<https://example.com/c>](d)", "d|<https://example.com/c>");
+    links("[a [[b]] c](d)", "d|a b c, b|b");
+    links("[a `b` &amp; \\* <u>\nc](d)", "d|a b & * \nc");
+    links("[[e] [f][g] ](d)", "d|[e] [f][g] ");
+    // Not what leads out of the vault, nor references: links/malformed-link-percent-in-destination,
+    // note-links/malformed-empty-target, boundary-reference
+    links(
+        "[a](b%zz) [a]() [a](b:c) [d] [e](https://a.b)\n\n[d]: d.md",
+        "",
+    );
+    // embed-images/markdown, markdown-text-and-size
+    embeds(
+        "![a|100](b.png) ![](c.png \"t\") ![*d*](e)",
+        "b.png|a|100, c.png|, e|*d*",
+    );
+    embeds(
+        "![a](https://a.b/c.png) ![a](data:image/png,x) ![b]\n\n[b]: b.png",
+        "",
+    );
+    assert_eq!(read("[![a](b)](c)"), ["c|", "b|a"]);
+}
+
+#[test]
+fn definitions() {
+    // commonmark/link-reference-definitions/301738ee30, a39691dad4, entity-and-numeric-character-references/8175453722,
+    // backslash-escapes/1a4c9971ad, links/boundary-link-definition-in-item-and-quote. The case stays by
+    // obsidian-sandbox/Formatting/Links
+    let source =
+        "[B k]: \\*&ouml;%20 \"t\"  \n[b K]: e\n\n- [a\u{a0}\\*]: b\n\n> [c\n> d]: <>\n> e\n";
+    let note = parse(source).unwrap();
+    let metadata = extract(&note, "a.md", &NoFiles).unwrap();
+    let definitions: Vec<_> = metadata
+        .reference_links
+        .iter()
+        .map(|it| (&*it.id, &*it.link, place(it.position)))
+        .collect();
+    assert_eq!(
+        definitions,
+        [
+            ("B k", "*\u{f6}%20", [[0, 0, 0], [0, 24, 24]]),
+            ("b K", "e", [[1, 0, 25], [1, 8, 33]]),
+            ("a\u{a0}\\*", "b", [[3, 2, 37], [3, 11, 46]]),
+        ]
+    );
+    let note = parse("> [c\n> d]: b\n").unwrap();
+    let metadata = extract(&note, "a.md", &NoFiles).unwrap();
+    // From remark-parse 8 alone.
+    assert_eq!(metadata.reference_links[0].id, "c\nd");
+    let sections = |source: &str| {
+        let sections = extract(&parse(source).unwrap(), "a.md", &NoFiles).unwrap();
+        let names = sections.sections.iter().map(|it| it.kind.name());
+        names.collect::<Vec<_>>().join(" ")
+    };
+    assert_eq!(
+        sections("[a]: b\n[c]: d\n\ne"),
+        "definition definition paragraph"
+    );
+}
+
+#[test]
+fn notes_that_are_not_there_have_no_extension() {
+    // note-links/boundary-encoded-slash-and-hash, link-extensions/other-extension, note-links/boundary-query,
+    // embed-missing/markdown-note. That it is the same with wikilinks is a guess, and so is `.MD`.
+    let source = "[a](b.md) [a](b) [[b.md#c]] [a](c.txt) [a](d.md%23e) [a](d.md?e) [a](./f.md) ![a](b.md) [[g.MD]]";
+    let metadata_of = parse(source).unwrap();
+    let metadata = extract(&metadata_of, "a.md", &NoFiles).unwrap();
+    let names: Vec<_> = metadata
+        .unresolved_links
+        .iter()
+        .map(|(name, count)| format!("{name} {count}"))
+        .collect();
+    assert_eq!(
+        names,
+        [
+            "./f 1",
+            "b 4",
+            "c.txt 1",
+            "d.md%23e 1",
+            "d.md?e 1",
+            "g.MD 1"
+        ]
+    );
+}
+
+/// Each has the text of all that are in it.
+#[test]
+fn links_in_links_have_a_budget() {
+    let extract = |text: &str, times: usize| {
+        let nested = format!("{}{text}{}\n\n", "[</a>".repeat(90), "](b)".repeat(90));
+        let note = nested.repeat(times);
+        let result = extract(&parse(&note).unwrap(), "a.md", &NoFiles).map(|it| it.links.len());
+        (note.len(), result)
+    };
+    assert_eq!(extract("a", 1).1, Ok(90));
+    assert_eq!(extract(&"a".repeat(50_000), 1).1, Ok(90));
+    assert_eq!(
+        extract(&"a".repeat(200_000), 1).1,
+        Err(Refusal::TooMuchMetadata)
+    );
+    assert_eq!(extract("a", 1_000).1, Err(Refusal::TooMuchMetadata));
 }
 
 /// A caller may have to look into a database for each answer.

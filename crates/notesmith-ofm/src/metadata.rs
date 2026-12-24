@@ -4,6 +4,7 @@
 //! note has no block at all. `frontmatter`, `frontmatterPosition` and `frontmatterLinks` are only
 //! there if the YAML is a mapping that is not empty, while the section `yaml` always is.
 
+use crate::address::{in_vault, meaning, part, shown};
 use crate::source::offset;
 use crate::wikilink::{self, Wikilink};
 use crate::{Document, Kind, NodeId, Refusal, Resolver};
@@ -20,12 +21,18 @@ pub struct Metadata<'s> {
     pub headings: Vec<Heading<'s>>,
     /// Those of all lists, also in quotes and in other lists. An item is before those that are inside.
     pub list_items: Vec<ListItem>,
-    /// In the order of the note. Not those in the frontmatter, nor embeds.
+    /// In the order of the note. Not those in the frontmatter, nor references.
     pub links: Vec<Link<'s>>,
+    /// What stands in the note itself, such as pictures of the vault. In order too. So far it lacks those in
+    /// double brackets.
+    pub embeds: Vec<Link<'s>>,
+    /// All definitions, whether or not something refers to them, and also those whose name is taken. In order too.
+    pub reference_links: Vec<ReferenceLink>,
     /// How many links lead to each file, by the path that the resolver gave, and in the order of the
     /// paths.
     pub resolved_links: Vec<(String, u32)>,
-    /// How many links lead to no file, by what they say without a heading or a block. In order too.
+    /// How many links lead to no file, by what they say without a heading or a block, and without `.md`. In order
+    /// too.
     pub unresolved_links: Vec<(String, u32)>,
 }
 
@@ -52,16 +59,27 @@ pub struct ListItem {
     pub parent: i32,
 }
 
-/// A link to a file of the vault, whether or not it is there.
+/// A link to a file of the vault, or an embed of one, whether or not it is there.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Link<'s> {
     /// The target, with the heading or the block. In Unicode's form C, and with spaces for U+00A0.
     pub link: Cow<'s, str>,
     /// All of it, as it stands in the note.
     pub original: &'s str,
-    /// The text that the page shows.
+    /// The text that the page shows. Of an embed it has the size too.
     pub shown: Cow<'s, str>,
-    /// With its brackets.
+    /// With its brackets and its address.
+    pub position: Position,
+}
+
+/// What a definition says about a name that references can have.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ReferenceLink {
+    /// The name as it stands in the note.
+    pub id: String,
+    /// The address, whose escapes and entities are read. It is not decoded, and can lead anywhere.
+    pub link: String,
+    /// From its bracket to its end, like the section.
     pub position: Position,
 }
 
@@ -86,6 +104,8 @@ pub enum SectionKind {
     Heading,
     /// A line across the page.
     ThematicBreak,
+    /// What references of links mean.
+    Definition,
     /// Both kinds of code.
     Code,
     /// A quote, whatever is in it.
@@ -104,6 +124,7 @@ impl SectionKind {
             Self::Paragraph => "paragraph",
             Self::Heading => "heading",
             Self::ThematicBreak => "thematicBreak",
+            Self::Definition => "definition",
             Self::Code => "code",
             Self::Quote => "blockquote",
             Self::List => "list",
@@ -144,8 +165,14 @@ pub struct Point {
     pub column: u32,
 }
 
+/// How long all links and embeds can be together: this, and [`TIMES_IN_LINKS`] the note. That is more than the
+/// note only if there are links in links, which can be 100 deep. `large-inputs/boundary-nested-links-1000` has 1 MiB
+/// of 12 KB.
+const MOST_IN_LINKS: usize = 1 << 23;
+const TIMES_IN_LINKS: usize = 8;
+
 /// Goes over the note once, and asks once for each file that links name. Fails only if there is no
-/// memory for the lists. `path` is that of the note.
+/// memory for the lists, or with [`Refusal::TooMuchMetadata`]. `path` is that of the note.
 pub fn extract<'s>(
     note: &Document<'s>,
     path: &str,
@@ -153,12 +180,16 @@ pub fn extract<'s>(
 ) -> Result<Metadata<'s>, Refusal> {
     let mut metadata = Metadata::default();
     // Counted first, because there can be as many as every third byte.
-    let is_link = |id: &NodeId| note.kind(*id) == Kind::Wikilink;
+    let is_link = |id: &NodeId| matches!(note.kind(*id), Kind::Wikilink | Kind::Link);
+    let is_embed = |id: &NodeId| note.kind(*id) == Kind::Image;
+    let is_definition = |id: &NodeId| note.kind(*id) == Kind::Definition;
     let is_heading = |id: &NodeId| matches!(note.kind(*id), Kind::Heading(_));
-    let (sections, headings, links) = (
+    let (sections, headings, links, embeds, definitions) = (
         note.children(note.root()).count(),
         note.children(note.root()).filter(is_heading).count(),
         note.walk().filter(is_link).count(),
+        note.walk().filter(is_embed).count(),
+        note.walk().filter(is_definition).count(),
     );
     let out_of_memory = |_| Refusal::OutOfMemory;
     metadata
@@ -173,18 +204,51 @@ pub fn extract<'s>(
         .links
         .try_reserve_exact(links)
         .map_err(out_of_memory)?;
-    let mut points = Points::new(note.source(note.root()))?;
+    metadata
+        .embeds
+        .try_reserve_exact(embeds)
+        .map_err(out_of_memory)?;
+    metadata
+        .reference_links
+        .try_reserve_exact(definitions)
+        .map_err(out_of_memory)?;
+    let source = note.source(note.root());
+    let most_in_links = MOST_IN_LINKS + TIMES_IN_LINKS * source.len();
+    let mut in_links = 0;
+    let mut points = Points::new(source)?;
     add_list_items(note, &mut metadata.list_items, &mut points)?;
     for id in note.children(note.root()) {
         let start = points.point(note.span(id).start);
-        for id in note.descendants(id).filter(is_link) {
-            let position = points.position(note, id);
-            let Wikilink { link, shown, .. } = Wikilink::of(note, id)?;
-            metadata.links.push(Link {
+        for id in std::iter::once(id).chain(note.descendants(id)) {
+            if is_definition(&id) {
+                let text =
+                    |kind| part(note, id, kind).map_or(Ok(String::new()), |it| meaning(note, it));
+                metadata.reference_links.push(ReferenceLink {
+                    id: text(Kind::Label)?,
+                    link: text(Kind::Destination)?,
+                    position: points.position(note, id),
+                });
+            }
+            if !is_link(&id) && !is_embed(&id) {
+                continue;
+            }
+            in_links += note.span(id).len();
+            if in_links > most_in_links {
+                return Err(Refusal::TooMuchMetadata);
+            }
+            let Some([link, shown]) = link(note, id)? else {
+                continue;
+            };
+            let list = if is_embed(&id) {
+                &mut metadata.embeds
+            } else {
+                &mut metadata.links
+            };
+            list.push(Link {
                 link,
                 original: note.source(id),
                 shown,
-                position,
+                position: points.position(note, id),
             });
         }
         let end = points.point(note.span(id).end);
@@ -205,6 +269,7 @@ pub fn extract<'s>(
                 SectionKind::Heading
             }
             Kind::ThematicBreak => SectionKind::ThematicBreak,
+            Kind::Definition => SectionKind::Definition,
             Kind::Quote => SectionKind::Quote,
             Kind::List { .. } => SectionKind::List,
             Kind::Html => SectionKind::Html,
@@ -213,8 +278,10 @@ pub fn extract<'s>(
         metadata.sections.push(Section { kind, position });
     }
     let mut paths = Vec::new();
-    paths.try_reserve_exact(links).map_err(out_of_memory)?;
-    let named = metadata.links.iter();
+    paths
+        .try_reserve_exact(links + embeds)
+        .map_err(out_of_memory)?;
+    let named = metadata.links.iter().chain(&metadata.embeds);
     paths.extend(named.map(|link| wikilink::path(&link.link)));
     paths.sort_unstable();
     for same in paths.chunk_by(|a, b| a == b) {
@@ -223,7 +290,8 @@ pub fn extract<'s>(
             Some(file) => (&mut metadata.resolved_links, file),
             None => {
                 let mut name = String::new();
-                wikilink::push(&mut name, link)?;
+                // By `note-links/boundary-encoded-slash-and-hash` and `links/link-extensions/other-extension`.
+                wikilink::push(&mut name, link.strip_suffix(".md").unwrap_or(link))?;
                 (&mut metadata.unresolved_links, name)
             }
         };
@@ -231,13 +299,32 @@ pub fn extract<'s>(
         list.push((name, offset(same.len())));
     }
     // Links that say different things can lead to the same file.
-    metadata.resolved_links.sort_unstable();
-    metadata.resolved_links.dedup_by(|next, first| {
-        let is_same = next.0 == first.0;
-        first.1 += if is_same { next.1 } else { 0 };
-        is_same
-    });
+    for list in [&mut metadata.resolved_links, &mut metadata.unresolved_links] {
+        list.sort_unstable();
+        list.dedup_by(|next, first| {
+            let is_same = next.0 == first.0;
+            first.1 += if is_same { next.1 } else { 0 };
+            is_same
+        });
+    }
     Ok(metadata)
+}
+
+/// Where it leads, and its text. None if that is out of the vault.
+fn link<'s>(note: &Document<'s>, id: NodeId) -> Result<Option<[Cow<'s, str>; 2]>, Refusal> {
+    if note.kind(id) == Kind::Wikilink {
+        let Wikilink { link, shown, .. } = Wikilink::of(note, id)?;
+        return Ok(Some([link, shown]));
+    }
+    let text = |kind| part(note, id, kind).map_or(Ok(String::new()), |part| meaning(note, part));
+    let Some(address) = in_vault(&text(Kind::Destination)?)? else {
+        return Ok(None);
+    };
+    let shown = match note.kind(id) {
+        Kind::Image => text(Kind::Alt)?.into(),
+        _ => shown(note, id)?,
+    };
+    Ok(Some([address.into(), shown]))
 }
 
 /// From captures, see "Rules worth knowing" in `plans/ofm-parser-design.md`.

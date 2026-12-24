@@ -1,9 +1,9 @@
 //! Reads a note as Obsidian does, into a tree in which everything has its place in the file.
 //!
 //! It has line endings, byte order marks, where frontmatter ends, paragraphs, headings, lines across
-//! the page, code, quotes, lists, emphasis, strikethrough, escapes, entities, wikilinks, HTML and addresses
-//! in `<…>`. All other syntax is still text, and so is HTML on a page. Only `notesmith-parity` uses the crate
-//! yet. Its rules are in `docs/adr/0027-own-parser-from-remark-parse-8.md`, its design in
+//! the page, code, quotes, lists, emphasis, strikethrough, escapes, entities, wikilinks, links, images,
+//! references with their definitions, HTML and addresses in `<…>`. All other syntax is still text, and so are HTML
+//! and pictures of the vault on a page. Only `notesmith-parity` uses the crate yet. Its rules are in `docs/adr/0027-own-parser-from-remark-parse-8.md`, its design in
 //! `plans/ofm-parser-design.md`.
 //!
 //! ```
@@ -32,13 +32,16 @@
     )
 )]
 
+mod address;
 mod block;
 mod chars;
 mod container;
+mod definition;
 mod entities;
 mod entity;
 pub mod html;
 mod inline;
+mod link;
 mod marks;
 pub mod metadata;
 mod raw_html;
@@ -112,10 +115,14 @@ fn parse_within<'s>(
     let mut tree = Builder::new(offset(source.len()), budget.nodes);
     let body = block::frontmatter(source, &mut pieces, &mut tree, steps);
     let mut inlines = Inlines::new(budget.markers);
-    let most_steps = budget.steps + budget.steps_per_byte * source.len() as u64;
-    block::blocks(source, body, most_steps, &mut inlines, &mut tree, steps);
+    steps.allow(budget.steps + budget.steps_per_byte * source.len() as u64);
+    block::blocks(source, body, &mut inlines, &mut tree, steps);
     Ok(Document::new(source, tree.finish()?))
 }
+
+#[cfg(test)]
+#[path = "../tests/common/mod.rs"]
+mod common;
 
 #[cfg(test)]
 mod tests {
@@ -145,6 +152,9 @@ mod tests {
         // For each block.
         assert_eq!(refusal("`a ``b `c\n\n`a `b"), None);
         assert_eq!(refusal("`a ``b `c\n`"), Some(Refusal::TooManyMarkers));
+        // Brackets too, which have a list of their own.
+        assert_eq!(refusal("[ [ [\n\n["), None);
+        assert_eq!(refusal("[ [ [\n["), Some(Refusal::TooManyMarkers));
     }
 
     /// Lines without a marker below many quotes cost the most.
@@ -166,5 +176,41 @@ mod tests {
         assert_eq!(refusal(20, 5).0, None);
         // It stops soon after its budget.
         assert_eq!(refusal(40, 300), (Some(Refusal::TooMuchWork), 30));
+    }
+
+    /// Wherever the budget ends, also within a paragraph that is all of the note, the work ends after a few
+    /// more looks at the note, for which the ends of what is open are found once. So a text that takes too long by
+    /// a mistake is refused in time, whatever the mistake is.
+    #[test]
+    fn the_budget_holds_within_blocks() {
+        let bytes = 1 << 14;
+        for (name, source) in [common::all(bytes), common::deep(bytes)].concat() {
+            let work = |most| {
+                let budget = Budget {
+                    steps_per_byte: 0,
+                    steps: most,
+                    ..BUDGET
+                };
+                let mut steps = Steps::default();
+                let refusal = parse_within(&source, budget, &mut steps).err();
+                (refusal, steps.count())
+            };
+            let (refusal, all) = work(u64::MAX);
+            assert_eq!(refusal, None);
+            for most in [1, all / 4, all / 2, all * 3 / 4, all - 1] {
+                let (refusal, count) = work(most);
+                assert_eq!(
+                    refusal,
+                    Some(Refusal::TooMuchWork),
+                    "{name}: {most} of {all}"
+                );
+                let more = (count - most) as f64 / source.len() as f64;
+                assert!(
+                    more <= 5.3,
+                    "{name}: {more} more for each byte after {most} of {all}"
+                );
+            }
+            assert_eq!(work(all).0, None);
+        }
     }
 }
