@@ -457,6 +457,19 @@ fn headings_in_comments() {
 }
 
 #[test]
+fn blocks_in_maths() {
+    // math/boundary-block-heading-inside, -quote-inside and -list-inside
+    assert_eq!(short("$$\n# c\n$$\n"), "$$/# c/$$");
+    assert_eq!(short("$$\n> c\n$$\n"), "$$/> c/$$");
+    assert_eq!(short("$$\n- c\n$$\n"), "$$/- c/$$");
+    // Each ends with its own mark. A guess.
+    assert_eq!(short("$$\n%%\n- a\n$$\n- b"), "$$/%%/- a/$$ -‹b›");
+    assert_eq!(short("%%\n$$\n- a\n%%\n- b"), "%%/$$/- a/%% -‹b›");
+    // Not in a line with something else.
+    assert_eq!(short("$$ a\n- b"), "$$ a -‹b›");
+}
+
+#[test]
 fn indented_code() {
     // commonmark/indented-code-blocks
     assert_eq!(short("    foo\nbar\n"), "[foo] bar");

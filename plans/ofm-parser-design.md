@@ -229,11 +229,13 @@ That was not done: it would help only notes that nobody writes, and indentation 
 
 **The limit on nesting** is 400 for blocks and, counted apart, 100 for inlines in a leaf block. What would
 open one more is not tried, so its markers are text and its content belongs to the level above. A list takes
-two levels, itself and its item, so that is 200 lists. The rest of the note is parsed as usual.
+two levels, itself and its item, so that is 200 lists. The rest of the note is parsed as usual. The captures
+do not need more inlines: emphases in turn are not in one another (`large-inputs/boundary-nested-emphases-…`),
+and of the kinds that can be, one of each makes seven (`emphasis/boundary-all-kinds-in-one-another`). What
+1,000 links in one another need (`large-inputs/boundary-nested-links-1000`) is for the part with links.
 
 Obsidian has no limit of its own that shows: it reads 1,000 quotes in one another and 110 lists, and does not
-index a note with 10,000 quotes or 1,000 lists (`large-inputs/boundary-nested-…`, whose captures come with
-`test/309-odd-rules`). But a browser puts elements that are more than 512 deep beside each other, and 400
+index a note with 10,000 quotes or 1,000 lists (`large-inputs/boundary-nested-…`). But a browser puts elements that are more than 512 deep beside each other, and 400
 blocks, 100 inlines and what is around a page stay just below that. The time does not decide the number, as the
 budget is on the work itself. So a note with more than 400 quotes looks different, and that is chosen.
 
@@ -467,7 +469,7 @@ Each is a branch and a review of its own, on top of the one before.
 | 7 | Addresses without markers | only where links are not switched off | |
 | 8 | Tables | the content of a cell needs all inlines | `Around::is_table` |
 
-`opens_comment` in `block.rs` and `Around::is_comment` stay until #321.
+`hides` in `block.rs`, for comments and maths, and `Around::is_comment` stay until #321.
 
 ### After it
 
@@ -495,7 +497,6 @@ then.
 
 | remark-parse 8, or a guess | Question, with a text that shows it |
 |---|---|
-| limit of 100, a guess | 90, 110, 1,000 and 10,000 nested emphases in turn (`*a **b`). Those of quotes and lists are on `test/309-odd-rules` |
 | no heading before the next `%%`, a guess | `%%` on its own line, then a heading: right below it, after blank lines, and on the line that has the closing `%%` |
 | a line of an item without indentation keeps the other lines from losing theirs | `- a`, two spaces and `- b`, then `c`. Obsidian does not count `c`: in `Formatting/Lists.md` of the sandbox, which stands alone, the inner item starts after the spaces. Wanted: `- a`, blank line, six spaces and `b`, then `c`, and the same with one space before `c`, where the page shows it |
 | zeros go from the number of a list | `003. a`, and a number of more than 16 digits |

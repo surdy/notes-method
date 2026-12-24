@@ -63,8 +63,8 @@ struct Container {
     after: usize,
     /// Whether its last line has its line ending.
     is_ended: bool,
-    /// The next line is in a comment that started before it.
-    is_hidden: bool,
+    /// If the next line is in a comment or in maths that started before it, what ends that.
+    hidden_until: Option<&'static str>,
     /// Where it ends in the file.
     end: u32,
 }
@@ -89,7 +89,7 @@ pub(crate) fn blocks(
         next: 0,
         after: pieces.len(),
         is_ended: true,
-        is_hidden: false,
+        hidden_until: None,
         end: offset(source.len()),
     }));
     loop {
@@ -130,7 +130,7 @@ pub(crate) fn blocks(
                         next: *first_line + item.first as usize,
                         after: *first_line + item.after as usize,
                         is_ended: after_it.is_some_and(|next| next.first > item.after),
-                        is_hidden: false,
+                        hidden_until: None,
                         end: item.end,
                     };
                     let is_open = tree.open(Kind::Item, item.start);
@@ -164,11 +164,11 @@ fn block(
     // the same line again.
     let after_blank = text.trim_start_matches([' ', '\t']);
     steps.add(text.len() - after_blank.len() + 20);
-    let was_hidden = within.is_hidden;
-    let opens_comment = !was_hidden && opens_comment(text);
     // Of the first line, and then of what is after it.
-    let is_first_hidden = was_hidden || opens_comment;
-    let is_hidden = opens_comment || was_hidden && !closes_comment(&first, source, steps);
+    let (is_first_hidden, hidden_until) = match within.hidden_until {
+        Some(mark) => (true, still_hidden(Some(mark), &first, source, steps)),
+        None => (hides(text).is_some(), hides(text)),
+    };
     // The order decides what a line is that could be several of them.
     let count = if after_blank.is_empty() {
         1
@@ -183,7 +183,7 @@ fn block(
             next: within.next,
             after: within.next + count,
             is_ended: false,
-            is_hidden: false,
+            hidden_until: None,
             end: last.text_end,
         };
         within.next = quote.after;
@@ -205,10 +205,12 @@ fn block(
         add_heading(source, lines, &heading, inlines, tree, steps);
         heading.count
     } else {
-        paragraph(source, lines, is_hidden, inlines, tree, steps)
+        paragraph(source, lines, hidden_until, inlines, tree, steps)
     };
-    let mut more = lines.take(count).iter().skip(1);
-    within.is_hidden = is_hidden && !more.any(|line| closes_comment(&line, source, steps));
+    let more = lines.take(count).iter().skip(1);
+    within.hidden_until = more.fold(hidden_until, |mark, line| {
+        still_hidden(mark, &line, source, steps)
+    });
     within.next += count.max(1);
     None
 }
@@ -550,32 +552,42 @@ pub(crate) fn is_thematic_break(line: &str, steps: &mut Steps) -> bool {
     end.is_none() && marks.iter().filter(|byte| *byte == marker).count() >= 3
 }
 
-/// `%%` alone on a line. Until #321 reads comments, what is in one is text, and must not be taken for a
-/// heading of the note, by `in-comments/heading--then-text-whole-block`.
-fn opens_comment(line: &str) -> bool {
-    let rest = line.trim_start_matches([' ', '\t']).strip_prefix("%%");
-    rest.is_some_and(is_blank)
+/// `%%` or `$$` alone on a line, which is also what ends it. Until #321 reads comments and maths, what is
+/// in one is text, and must not be taken for a block of the note, by
+/// `in-comments/heading--then-text-whole-block` and `math/boundary-block-list-inside`.
+fn hides(line: &str) -> Option<&'static str> {
+    let line = line.trim_start_matches([' ', '\t']);
+    let is_alone = |mark: &&str| line.strip_prefix(*mark).is_some_and(is_blank);
+    ["%%", "$$"].into_iter().find(is_alone)
 }
 
-fn closes_comment(line: &Piece, source: &str, steps: &mut Steps) -> bool {
+/// What still ends the comment or the maths after this line.
+fn still_hidden(
+    mark: Option<&'static str>,
+    line: &Piece,
+    source: &str,
+    steps: &mut Steps,
+) -> Option<&'static str> {
     let text = line.text(source);
-    steps.add(text.len());
-    text.contains("%%")
+    mark.filter(|mark| {
+        steps.add(text.len());
+        !text.contains(mark)
+    })
 }
 
 /// Returns how many lines it has. The first is part of it, whatever it is.
 fn paragraph(
     source: &str,
     lines: Lines,
-    mut is_hidden: bool,
+    mut hidden_until: Option<&'static str>,
     inlines: &mut Inlines,
     tree: &mut Builder,
     steps: &mut Steps,
 ) -> usize {
     let more = lines.skip(1).iter();
     let continues = |line: &Piece| {
-        let is_unread = is_hidden;
-        is_hidden = is_hidden && !closes_comment(line, source, steps);
+        let is_unread = hidden_until.is_some();
+        hidden_until = still_hidden(hidden_until, line, source, steps);
         continues_paragraph(line, source, is_unread, steps)
     };
     let count = 1 + more.take_while(continues).count();
