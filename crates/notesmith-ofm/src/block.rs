@@ -2,7 +2,7 @@
 
 use crate::chars::{is_blank, is_white_space};
 use crate::container::{Item, interrupts_with_list, list, quote, starts_list, starts_quote};
-use crate::inline::{Inlines, add_unescaped};
+use crate::inline::{Inlines, add_decoded};
 use crate::raw_html::{self, End};
 use crate::source::{Lines, Piece, Steps, offset};
 use crate::tree::{Builder, Kind, Refusal};
@@ -271,7 +271,7 @@ pub(crate) fn interrupts_quote(source: &str, lines: &[Piece], steps: &mut Steps)
     let text = line.text(source);
     interrupts_list(text, steps)
         || interrupts_with_list(text)
-        || interrupts_with_html(text)
+        || interrupts_with_html(text, steps)
         || code_indentation(text).is_some()
         || lines
             .get(1)
@@ -423,7 +423,7 @@ fn fenced_code(
             let info_end = first.text_end - offset(blank);
             let info_start = info_end - offset(info.len());
             if tree.open(Kind::Info, info_start) {
-                add_unescaped(source, info_start, info_end, tree, steps);
+                add_decoded(source, info_start, info_end, true, tree, steps);
                 tree.close(info_end);
             }
         }
@@ -455,7 +455,7 @@ fn html(
     }
     let start = first.text_end - offset(text.len());
     let is_tag = |steps| raw_html::is_single_tag(source, first, start, steps);
-    let ending = match raw_html::opening(text) {
+    let ending = match raw_html::opening(text, steps) {
         None if is_tag(steps) => End::EmptyLine,
         ending => ending?,
     };
@@ -493,8 +493,8 @@ fn html(
 }
 
 /// Whether a block of HTML starts here that can interrupt something.
-fn interrupts_with_html(line: &str) -> bool {
-    raw_html::opening(line.trim_start_matches([' ', '\t'])).is_some()
+fn interrupts_with_html(line: &str, steps: &mut Steps) -> bool {
+    raw_html::opening(line.trim_start_matches([' ', '\t']), steps).is_some()
 }
 
 /// `indentation` is how much of a line is left out.
@@ -641,7 +641,11 @@ fn hides(line: &str, steps: &mut Steps) -> Option<&'static str> {
     (!rest.contains(character)).then_some(mark)
 }
 
-/// What still ends the comment or the maths after this line.
+/// What still ends the comment or the maths after this line. `%%` does so anywhere in it, but `$$` only at its
+/// end, by `math/boundary-heading-right-after-the-end`. Spaces can follow, but no tab.
+///
+/// What follows the `%%` on its line can be a block, by `comments/boundary-heading-right-after-the-end`. That is
+/// left to #321, which has to divide the line.
 fn still_hidden(
     mark: Option<&'static str>,
     line: &Piece,
@@ -651,7 +655,10 @@ fn still_hidden(
     let text = line.text(source);
     mark.filter(|mark| {
         steps.add(text.len());
-        !text.contains(mark)
+        match *mark {
+            "$$" => !text.trim_end_matches(' ').ends_with("$$"),
+            mark => !text.contains(mark),
+        }
     })
 }
 
@@ -703,7 +710,7 @@ fn continues_paragraph(line: &Piece, source: &str, is_unread: bool, steps: &mut 
         Some(b'#') if !is_unread && opening_hashes(text).is_some() => false,
         Some(b'*' | b'-' | b'_') if !is_unread && is_thematic_break(text, steps) => false,
         Some(b'*' | b'-' | b'+' | b'1') if !is_unread && interrupts_with_list(text) => false,
-        Some(b'<') if !is_unread && interrupts_with_html(text) => false,
+        Some(b'<') if !is_unread && interrupts_with_html(text, steps) => false,
         // The end of the note goes along with its last line.
         _ if !line.is_ended() => true,
         _ => !text.chars().all(is_white_space),

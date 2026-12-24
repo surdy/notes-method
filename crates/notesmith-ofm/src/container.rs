@@ -271,6 +271,9 @@ impl ListLine {
 /// them have, but no more than the marker takes. Returns whether there is a blank line in the item, with
 /// something after it.
 ///
+/// A line that has none does not count, by `lists/boundary-six-spaces-after-blank-line` and
+/// `lists/boundary-plain-line-below-nested-item`. In remark-parse 8 the others keep theirs because of it.
+///
 /// Based on `lib/util/remove-indentation.js` and `lib/util/get-indentation.js` of remark-parse, too.
 fn remove_indentation(source: &str, lines: &mut [Piece], steps: &mut Steps) -> bool {
     let Some((first, rest)) = lines.split_first_mut() else {
@@ -283,11 +286,8 @@ fn remove_indentation(source: &str, lines: &mut [Piece], steps: &mut Steps) -> b
         let text = line.text(source);
         let (_, width) = white_space(text, columns);
         steps.add(width + 5);
-        if width < columns && !is_empty(text, steps) {
+        if (1..columns).contains(&width) && !is_empty(text, steps) {
             columns = width;
-        }
-        if columns == 0 {
-            break;
         }
     }
     let mut has_blank = false;

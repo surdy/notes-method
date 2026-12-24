@@ -183,6 +183,7 @@ fn short_node(note: &Document, id: NodeId) -> String {
         Kind::IndentedCode | Kind::FencedCode => format!("[{}]", children()),
         Kind::CodeSpan => format!("<{}>", children()),
         Kind::Escape => text.replace('\\', "^"),
+        Kind::Entity => format!("‘{text}’"),
         Kind::Wikilink => format!("{{{}}}", children()),
         Kind::Fragment => format!("#{text}"),
         Kind::Alias => format!("|{text}"),
@@ -378,7 +379,8 @@ fn what_is_taken_off_the_lines_of_an_item() {
     assert_eq!(short("-\n  a\n   b"), "-‹ a/  b›");
     assert_eq!(short("- a\n\n   b\n    c"), "--‹a  b/  c›");
     assert_eq!(short("- a\n      b\n c"), "-‹a/     b/c›");
-    assert_eq!(short("- a\n    b\nc"), "-‹a/    b/c›");
+    // A line without any does not count. In remark-parse 8 the others keep theirs because of it.
+    assert_eq!(short("- a\n    b\nc"), "-‹a/  b/c›");
     assert_eq!(short("-\ta\n\tb\n\n\t\tc"), "--‹a/b [c]›");
     assert_eq!(short("-     a\n      b"), "-‹[a/b]›");
     // Of the first nine numbers, with a dot, one column more. That is an accident, but seen.
@@ -491,6 +493,34 @@ fn headings_in_comments() {
     assert_eq!(short("%%\n> a\n\n- b\n%%\n- c"), "%%/> a - b/%% -‹c›");
     assert_eq!(short("%%\n\n> a\n- b\n%%\n> c"), "%% > a/- b/%% «c»");
     assert_eq!(short("> %%\n> # a\n\n# b"), "«%%/# a» (1 b)");
+}
+
+#[test]
+fn what_ends_comments_and_maths() {
+    // comments/boundary-heading-right-after-the-end and its neighbours: `%%` ends one wherever it is. That a block
+    // can start right after it is left to #321.
+    assert_eq!(short("%%\na\n%% # b\n\n# c"), "%%/a/%% # b (1 c)");
+    // math/boundary-heading-right-after-the-end, …-stuck-to-the-end, boundary-list-right-after-the-end: with
+    // something after it, `$$` ends nothing.
+    assert_eq!(short("$$\nx\n$$ # b\n\n# c"), "$$/x/$$ # b # c");
+    assert_eq!(short("$$\nx\n$$# b\n\n# c"), "$$/x/$$# b # c");
+    assert_eq!(short("$$\nx\n$$ - b\n- c\n"), "$$/x/$$ - b/- c");
+    assert_eq!(
+        short("$$\nx\n$$ > b\n> c\n$$\n# d"),
+        "$$/x/$$ > b/> c/$$ (1 d)"
+    );
+    // Text before it is fine, by math/boundary-across-paragraphs. Spaces can follow, but no tab and no text:
+    // captured, but not in the corpus yet.
+    assert_eq!(short("$$a\n\nb$$\n# c"), "$$a b$$ (1 c)");
+    assert_eq!(short("$$\nx\n$$  \n\n# c"), "$$/x/$$   (1 c)");
+    assert_eq!(short("$$\nx\n$$\t\n\n# c"), "$$/x/$$\t # c");
+    assert_eq!(short("$$\nx\n$$ y\n\n# c"), "$$/x/$$ y # c");
+    // comments/malformed-never-closed-in-quote, math/malformed-never-closed-in-item
+    assert_eq!(short("> %%\n> a\n>\n> # b\n\n# d"), "«%%/a # b» (1 d)");
+    assert_eq!(short("- $$\n  x\n\n  # b\n\n# e"), "--‹$$/x # b› (1 e)");
+    // comments/boundary-open-math-block-within, math/boundary-block-comment-across-the-end: the first one counts.
+    assert_eq!(short("%%\n$$\nx\n%%\n\n# a"), "%%/$$/x/%% (1 a)");
+    assert_eq!(short("$$\nx\n%%\n$$\n\n# a"), "$$/x/%%/$$ (1 a)");
 }
 
 #[test]
@@ -703,6 +733,76 @@ fn escapes() {
     // From remark-parse 8 alone.
     assert_eq!(short("\\\\`a`\\``b`"), "^^<a>^`<b>");
     assert_eq!(short("a\\\r\n\\"), "a!/\\");
+}
+
+#[test]
+fn entities() {
+    // commonmark/entity-and-numeric-character-references/e745966d02, 9ef3149410, 548f863c4a, 01bc8f6592
+    let source = "&nbsp &x; &#; &#x;\n&#87654321;\n&#abcdef0;\n&ThisIsNotDefined; &hi?;";
+    let expected = "‘&nbsp’ &x; &#; &#x;/‘&#87654321;’/&#abcdef0;/&ThisIsNotDefined; &hi?;";
+    assert_eq!(short(source), expected);
+    assert_eq!(short("`f&ouml;&ouml;`"), "<f&ouml;&ouml;>");
+    assert_eq!(short("    f&ouml;f&ouml;"), "[f&ouml;f&ouml;]");
+    assert_eq!(short("&#42;foo&#42;"), "‘&#42;’foo‘&#42;’");
+    // Nothing starts with what an entity stands for: .../db346234be, tags/malformed-html-entity
+    assert_eq!(short("&#42; foo\n\n* foo"), "‘&#42;’ foo -‹foo›");
+    assert_eq!(short("&#35; a"), "‘&#35;’ a");
+    assert_eq!(
+        short("&#96;a&#96; &lt;b&gt;"),
+        "‘&#96;’a‘&#96;’ ‘&lt;’b‘&gt;’"
+    );
+    // commonmark/backslash-escapes/6be0cfe089, raw-html/513c5a54ea, headings/boundary-html-inside
+    assert_eq!(short("\\&ouml; not"), "^&ouml; not");
+    assert_eq!(short("a <a href=\"&ouml;\">"), "a ⟨<a href=\"&ouml;\">⟩");
+    assert_eq!(short("# a &amp; b"), "(1 a ‘&amp;’ b)");
+    // links/link-characters/ampersand-entity
+    assert_eq!(short("[[Q&amp;A (draft)]]"), "{Q&amp;A (draft)}");
+    assert_eq!(
+        short("[[a#b&amp;|c&amp;]] ![[&amp;]]"),
+        "{a#b&amp;|c&amp;} ![[&amp;]]"
+    );
+    // Captured, but not in the corpus yet.
+    assert_eq!(
+        short("&#65 &#x41 &notit; &copyb"),
+        "‘&#65’ ‘&#x41’ ‘&not’it; ‘&copy’b"
+    );
+    assert_eq!(
+        short("&cop; &par; &no; &am; &l; &copy; &!"),
+        "&cop; ‘&par;’ &no; &am; &l; ‘&copy;’ &!"
+    );
+    assert_eq!(short("&am\np; &copy\\;"), "&am/p; ‘&copy’^;");
+    assert_eq!(short("> &#\n> 65; &&lt;"), "«&#/65; &‘&lt;’»");
+}
+
+#[test]
+fn entities_after_a_fence_and_in_addresses() {
+    // commonmark/entity-and-numeric-character-references/977eed4b55
+    let source = "``` f&ouml;&ouml;\nfoo\n```";
+    assert_eq!(short(source), "[f‘&ouml;’‘&ouml;’|foo]");
+    // What takes an address or a tag for itself, whose syntax is not read yet: a link, a table, a comment.
+    // Guesses until then, so that nothing is cut in two.
+    assert_eq!(short("[a](<https://a.b>)"), "[a](<https://a.b>)");
+    let source = "a | <https://a.b/|c> | d\n-|-";
+    assert_eq!(short(source), source.replace('\n', "/"));
+    assert_eq!(short("%% <b c=\"%%\"> d"), "%% <b c=\"%%\"> d");
+    // Without that, each is one.
+    assert_eq!(short("a <https://a.b/|c>"), "a @(https://a.b/|c)");
+    assert_eq!(short("a <b c=\"%%\"> d"), "a ⟨<b c=\"%%\">⟩ d");
+    // Captured, but not in the corpus yet, as the first here: no escape is read before an entity.
+    assert_eq!(short("~~~ \\&amp; \\\\&lt \\a&"), "[^&amp; ^^‘&lt’ \\a&|]");
+    assert_eq!(
+        short("~~~ &\\#38; \\&a; &amp\\;"),
+        "[&^#38; ^&a; ‘&amp’^;|]"
+    );
+    assert_eq!(
+        short("<a://b?c&amp;d&copy=e>"),
+        "@(a://b?c‘&amp;’d‘&copy’=e)"
+    );
+    assert_eq!(short("<mailto:a&#64;b@c>"), "@(a‘&#64;’b@c)");
+    assert_eq!(short("<a://b\\&amp;>"), "@(a://b\\‘&amp;’)");
+    // What makes it an address has to stand there as such.
+    assert_eq!(short("<a&colon;//b>"), "<a‘&colon;’//b>");
+    assert_eq!(short("&lt;a://b>"), "‘&lt;’a://b>");
 }
 
 #[test]
@@ -984,11 +1084,15 @@ fn an_open_link_ends_addresses() {
             "{before:?}"
         );
     }
-    // Not captured: nobody sees what is in a comment.
-    assert_eq!(
-        short("%%<a href=\"x\">%% <x://y>").split(' ').next_back(),
-        Some("@(x://y)")
-    );
+    // Captured, but not in the corpus yet: a comment can switch them on again, too.
+    let blocks = short(&format!("a <a href=\"x\"> %%</a>%% {address} [[a]]"));
+    assert!(blocks.ends_with("@(x://y) {a}"), "{blocks}");
+    // comments/boundary-link-tag-within-then-link, boundary-block-link-tag-within-then-link: also from a comment,
+    // which nobody sees. Shown there with `[b](…)`.
+    for before in ["a %%<a href=\"x\">%%", "%%\n<a href=\"x\">\n%%\n\n"] {
+        let blocks = short(&format!("{before} {address} [[a]]"));
+        assert!(blocks.ends_with(&format!("{address} {{a}}")), "{blocks}");
+    }
 }
 
 #[test]
@@ -999,6 +1103,8 @@ fn the_notices_are_there() {
         "TJ Holowaychuk",
         "## remark-parse 8.0.3",
         "## markdown-escapes 1.0.4",
+        "## parse-entities 2.0.0",
+        "## character-entities 1.2.4, character-entities-legacy 1.1.4, character-reference-invalid 1.1.4",
         "## trim 0.0.1",
         "## trim-trailing-lines 1.1.4",
     ] {

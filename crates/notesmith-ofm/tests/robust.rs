@@ -59,6 +59,20 @@ fn check_text(note: &Document, id: NodeId) {
             assert!(after.is_some_and(is_line_ending));
         }
         Kind::Escape => assert!(text.len() == 2 && text.starts_with('\\')),
+        // It is one, has nothing else in it, and has no `;` that is left behind.
+        Kind::Entity => {
+            let is_in_info = matches!(note.parent(id), Some(id) if note.kind(id) == Kind::Info);
+            let entity = if is_in_info {
+                text.replace('\\', "")
+            } else {
+                text.to_string()
+            };
+            let name = entity.strip_prefix('&').unwrap();
+            let name = name.strip_suffix(';').unwrap_or(name);
+            let name = name.strip_prefix('#').unwrap_or(name);
+            assert!(!name.is_empty(), "{text:?}");
+            assert!(name.bytes().all(|byte| byte.is_ascii_alphanumeric()));
+        }
         // Nothing is left out, but in a container what belongs to it at the starts of lines.
         Kind::Paragraph | Kind::Info | Kind::Html | Kind::InlineHtml => {
             let mut at = note.span(id).start;
@@ -113,7 +127,13 @@ fn is_marker(note: &Document, id: NodeId, text: &str) -> bool {
 
 #[test]
 fn random_notes() {
-    const PIECES: [&str; 67] = [
+    const PIECES: [&str; 73] = [
+        "&",
+        "&amp;",
+        "&copy",
+        "&#",
+        "&#x1",
+        ";",
         "<a ",
         "</a>",
         "<b",
@@ -243,12 +263,14 @@ fn steps_are_counted() {
         ("a   \nb\n", 47),
         ("[[a#b|c]] ![[a]]\n", 82),
         ("> a\n  > b\nc\n1\n\n", 198),
-        ("- a\n  b\n\n   \n- c\nd\n12. e\n", 449),
+        ("- a\n  b\n\n   \n- c\nd\n12. e\n", 448),
         ("-   a\n\n\u{a0}b\n", 178),
-        ("<b>\n\n<p>\nc\n\n<!--\n-->", 157),
+        ("<b>\n\n<p>\nc\n\n<!--\n-->", 199),
         ("a <b c='d'> </b> <e\n", 116),
         ("a <!--b--> <!c d> <?e?> <![CDATA[f]]>\n", 187),
-        ("<a://b> <a@b> <c\n", 86),
+        ("<a://b> <a@b> <c\n", 99),
+        ("a &amp; &copyb &c; &#65; & b\n", 156),
+        ("```&amp;\\&#65\n```\n<a://b&amp;c&d>\n", 239),
     ] {
         assert_eq!(parse_counting(source).unwrap().1, expected, "{source:?}");
     }

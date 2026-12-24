@@ -100,6 +100,8 @@ fn items_of_lists() {
     // An item with one block has the line ending before a blank line.
     assert_eq!(list_items("- a\n\n- b\n"), [(0, 4, -1), (5, 8, -1)]);
     assert_eq!(list_items("- a\n\n  b\n\n- c"), [(0, 8, -1), (10, 13, -1)]);
+    // lists/boundary-plain-line-below-nested-item
+    assert_eq!(list_items("- a\n  - b\nc\n"), [(0, 3, -1), (6, 11, 0)]);
     // An item ends before the list in it, and the items of that are below it.
     let source = "\n\n- a\n  - b\n    - c\n  - d\n- e\n";
     let expected = [

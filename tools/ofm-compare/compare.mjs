@@ -3,10 +3,40 @@
 // sections, and each byte of the pages, but for the colours of code. Only notes that are made of what
 // the parser covers count. The others are skipped, and their number is printed.
 import { spawnSync } from 'node:child_process'
-import { existsSync, readFileSync, readdirSync } from 'node:fs'
+import { existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import remark from 'remark-parse'
-import unified from 'unified'
+import { corrected } from './names.mjs'
+
+// Replaces the one place that has this text.
+function patch(file, from, to) {
+  const [before, after, ...others] = readFileSync(file, 'utf8').split(from)
+  if (after === undefined || others.length) throw new Error(`${file} is not as expected`)
+  writeFileSync(file, `${before}${to}${after}`)
+}
+// In parse-entities, an `&` that starts no entity repeats the one before it: `&copy; &!` becomes `© ©!`. The
+// library does not do that, by choice, so it is taken out of this copy before remark-parse loads it.
+const reset = "      entityCharacters = ''\n"
+patch('node_modules/parse-entities/index.js', reset, `      reference = ''\n${reset}`)
+// In Obsidian a line of an item that has no indentation does not keep that of the others.
+patch(
+  'node_modules/remark-parse/lib/util/remove-indentation.js',
+  '      minIndent = Infinity\n\n      break\n',
+  '',
+)
+// Obsidian reads no escape before an entity after a fence, so `\\&copy;` is none there.
+patch(
+  'node_modules/remark-parse/lib/tokenize/code-fenced.js',
+  'self.unescape(flag)',
+  "flag.replace(/\\\\([!-\\/:-@[-`{-~])/g, (_, it) => '&#' + it.charCodeAt() + ';')",
+)
+// Nor has it the mistakes of the package in the names. Not loaded with `import`, which would keep them.
+const list = 'node_modules/character-entities/index.json'
+const json = (file) => JSON.parse(readFileSync(file, 'utf8'))
+const entities = corrected(json(list), json('node_modules/character-entities-legacy/index.json'))
+writeFileSync(list, JSON.stringify(entities))
+const { default: remark } = await import('remark-parse')
+const { default: unified } = await import('unified')
+const { default: decode } = await import('parse-entities')
 
 const [program, parity, count, seed] = process.argv.slice(2)
 const mark = '\ufeff'
@@ -50,8 +80,14 @@ function parse(texts) {
 // What a node stands for.
 const value = ({ kind, source, children }) =>
   kind === 'Escape' ? source.slice(1)
+  // After a fence there can be escapes in it.
+  : kind === 'Entity' ? decode(source.replaceAll('\\', ''))
   : kind === 'Text' ? source.replace(/\r\n?/g, '\n')
   : children.filter((child) => child.kind !== 'Info').map(value).join('')
+
+// remark-parse keeps spaces after the last word of a fence, but only if the text ends there too. We never do.
+// Those of entities go too, for both.
+const withoutEnd = (meta) => meta.replace(/[ \t]+$/, '')
 
 // The same for both: [kind, start, end, text], and inlines as text with nodes in between.
 function ours(blocks) {
@@ -67,8 +103,8 @@ function ours(blocks) {
     if (kind === 'Html') return ['html', start, end, value(block)]
     if (/Code$/.test(kind)) {
       const info = children.find((child) => child.kind === 'Info')
-      const [, lang, meta] = /^([^ \t]*)[ \t]*([^]*)$/.exec(info ? value(info) : '')
-      return ['code', start, end, lang, meta, value(block)]
+      const [, lang, meta] = /^([ \t]?[^ \t]*)[ \t]*([^]*)$/.exec(info ? value(info) : '')
+      return ['code', start, end, lang, withoutEnd(meta), value(block)]
     }
     const inlines = children.map((child) =>
       child.kind === 'CodeSpan' ? ['code', child.start, child.end, value(child)]
@@ -98,6 +134,8 @@ function theirs(note) {
   if (/\[\[[^\r\n]*\]\]/.test(note)) return
   // Nor maths, where what is in it is no block.
   if (/(^|[\r\n\ufeff])[ \t]*\$\$/.test(note)) return
+  // Nor frontmatter.
+  if (/^\ufeff?---[\r\n]/.test(note)) return
   const text = note.startsWith(mark) ? note.slice(1) : note
   const blocks = theirBlocks(unified().use(remark, { commonmark: true }).parse(text), text)
   // After another mark, it counts one too few for the first line of what is in a container.
@@ -118,9 +156,7 @@ function theirBlocks(parent, text) {
       const isLoose = block.spread || block.children.some((item) => item.spread)
       return ['list', ...place, block.start, isLoose, inside]
     }
-    // It keeps spaces after the last word of a fence, but only if the text ends there too. We never do.
-    const meta = (block.meta ?? '').replace(/[ \t]+$/, '')
-    if (block.type === 'code') return ['code', ...place, block.lang ?? '', meta, block.value]
+    if (block.type === 'code') return ['code', ...place, block.lang ?? '', withoutEnd(block.meta ?? ''), block.value]
     if (block.type === 'thematicBreak') return ['break', ...place]
     if (block.type === 'html') return ['html', ...place, block.value]
     if (!['paragraph', 'heading'].includes(block.type)) return
@@ -130,7 +166,7 @@ function theirBlocks(parent, text) {
       if (child.type === 'inlineCode') return ['code', ...place, child.value]
       if (child.type === 'html') return ['html', ...place, child.value]
       // Those without `<…>` are not covered.
-      if (child.type === 'link' && text[place[0]] === '<') return ['address', ...place, child.children[0].value]
+      if (child.type === 'link' && text[place[0]] === '<') return ['address', ...place, child.children.map((it) => it.value).join('')]
       // It ends behind what a container takes off the next line, where ours ends with its line ending.
       if (child.type === 'break') return ['break', place[0]]
     })
@@ -141,7 +177,6 @@ function theirBlocks(parent, text) {
 
 // What needs more than the library has, and what is chosen to be different.
 const waiting = new Map([
-  ['commonmark/entity-and-numeric-character-references/977eed4b55', 'entities: its language is `f&ouml;&ouml;`'],
   ['handwritten/large-inputs/boundary-nested-quotes-1000', 'nothing: 400 is the limit'],
   ['handwritten/code-blocks/malformed-language-with-form-feed', 'nothing: no note may add a class'],
   ['handwritten/code-blocks/unicode-language-with-nbsp', 'nothing: no note may add a class'],
@@ -196,13 +231,17 @@ const html = [
   'x://y', '://', ':/', ':', '@', 'mailto:', 'MAILTO:a', 'é', '🎉', '`', '\\', '\n', '\n', '\r\n', '\n\n', '\n> ', '> ', '\n- ',
   '\n  ', '\n    ', '\n#', '\n---', '\n```\n',
 ]
-function random(pieces, starts) {
-  return Array.from({ length: +count }, (_, index) => {
+const names = [
+  '&', '&', '&', ';', ';', '#', '&#', '&#x', '&#X', 'x', '1', '65', '3a', 'f', '0', 'amp', 'copy', 'lt', 'gt', 'quot', 'not', 'notin', 'nbsp',
+  'frac12', 'Tab', 'NewLine', 'colon', 'ngE', 'a', 'Z', 'é', '\\', '\\', ' ', ' ', '  \n', '\n', '\n\n', '\r', '`', '```', '\n~~~', '<', '>',
+  '<x://', '<a@b', '<mailto:', '<b c="', '">', '\n> ', '- ', '\n# ', '\n    ', '&amp;', '&lt', '&#106;', '&#0;', '&Aacute', '&hellip',
+]
+const texts = (pieces, starts) =>
+  Array.from({ length: +count }, (_, index) => {
     const start = starts[index % starts.length]
-    const text = start + Array.from({ length: next(16) }, () => pieces[next(pieces.length)]).join('')
-    return { text, expected: theirs(text) }
+    return start + Array.from({ length: next(16) }, () => pieces[next(pieces.length)]).join('')
   })
-}
+const random = (pieces, starts) => texts(pieces, starts).map((text) => ({ text, expected: theirs(text) }))
 const lines = report(`remark-parse 8, any text, seed ${seed}`, random(general, ['a', '', 'a\n', mark]))
 const compared = report(`remark-parse 8, code, seed ${seed}`, random(code, ['a', '', '```', '    a', '~~~', '`']))
 const deep = report(`remark-parse 8, quotes and lists, seed ${seed}`, random(containers, ['', '', 'a', '> ', '- ', '1. ', mark]))
@@ -217,6 +256,38 @@ for (const kind of ['code', 'break']) {
     expected.some((block) => block[0] === 'text' && block[4].some((inline) => inline[0] === kind))
   console.log(`  ${compared.filter(has).length} of them with ${kind} in a text`)
 }
+const named = report(
+  `remark-parse 8, entities, seed ${seed}`,
+  random(names, ['', '&', 'a &#', '``` ', '~~~ &', '<x://', '<x://a?&', '\\&', '> &', mark]),
+)
+const withEntity = named.filter(({ text, expected }) => /&/.test(text) && /[^\0-\x7f]|[<>"]/.test(strings(expected)))
+console.log(`  ${withEntity.length} of them with something that an entity can give`)
+// Where an address leads, which is not in the tree. The page has it. Those that run a program are left out.
+const url = (text) => {
+  const { children } = unified().use(remark, { commonmark: true }).parse(text)
+  const [link, ...more] = children[0]?.children ?? []
+  if (children.length !== 1 || more.length || link?.type !== 'link' || !text.startsWith('<')) return
+  if (/^(javascript|vbscript|data):/i.test(link.url)) return 'none'
+  return encodeURI(link.url).replace(/%25([0-9a-f]{2})/gi, '%$1').replaceAll('&', '&amp;')
+}
+const inside = names.filter((it) => !/[\s<>]/.test(it)).concat(['script:', 'java', 'data', 'vbscript', ':', '//', '/', '%', '%4'])
+const addresses = texts(inside, ['<x://', '<a@', '<java', '<&#106;ava', '<mailto:', '<data', '<&Tab;'])
+  .map((it, index) => `${it}${['', '://', '@a'][index % 3]}>`)
+  .map((text) => ({ text, expected: url(text) }))
+const read = report(`remark-parse 8, where addresses lead, seed ${seed}`, addresses, (all) =>
+  ask('strict-on', all).map((page) => /<a (?:href="([^"]*)")?/.exec(page)?.[1] ?? 'none'),
+)
+console.log(`  ${read.filter(({ expected }) => expected === 'none').length} of them run a program`)
+// Each name, and each number up to beyond the last character.
+const escaped = (text) =>
+  text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('\u00a0', '&nbsp;')
+const every = Object.keys(entities).flatMap((it) => [`&${it};`, `&${it}`, `&${it}a;`, `&${it.toLowerCase()};`])
+for (let number = 0; number < 0x110010; number += number < 0x3000 ? 1 : 97) every.push(`&#${number};`, `&#x${number.toString(16)}`)
+report(
+  'remark-parse 8, all entities',
+  every.map((it) => `b${it}b`).map((text) => ({ text, expected: `<p dir="auto">${escaped(decode(text))}</p>` })),
+  (all) => ask('strict-on', all),
+)
 for (const [what, is] of [
   ['a block of code', (block) => block[0] === 'code'],
   ['a line across', (block) => block[0] === 'break'],
@@ -277,20 +348,20 @@ function undrawn(text, html) {
       let depth = 1
       const tags = /<(\/?)div\b/g
       while (depth) depth += tags.exec(part)[1] ? -1 : 1
-      const source = sources[index - 1].replace(/\r\n?/g, '\n').replace(/&/g, '&amp;')
-      return `${start}${source.replace(/</g, '&lt;').replace(/>/g, '&gt;')}${part.slice(tags.lastIndex - 5)}`
+      const source = escaped(sources[index - 1].replace(/\r\n?/g, '\n'))
+      return `${start}${source}${part.slice(tags.lastIndex - 5)}`
     })
     .join('')
 }
 
 // The captured page without the colours of code. Nothing, if it has more than we cover.
 function page(text, setting, html) {
-  // Entities, footnotes and block ids, comments, images, and tags in a text.
+  // Footnotes and block ids, comments, images, and tags in a text.
   const outside = text.replace(/^[ >]*(```+|~~~+)[^]*?^[ >]*\1/gm, '').replace(/^\ufeff?---\r?\n[^]*?^---/, '')
   // Addresses without brackets come later. Until HTML is made safe (#322), it is text here.
   const rest = outside.replace(/<[^\s<>]*(:\/\/|@)[^\s<>]*>/g, '')
   if (html.includes('external-link') && /:\/\/|@|www\./.test(rest)) return
-  if (/&\w|&#|\^|%%|!\\?\[|\]:|\]\(|\]\[|<[!?/a-z]/i.test(rest)) return
+  if (/\^|%%|!\\?\[|\]:|\]\(|\]\[|<[!?/a-z]/i.test(rest)) return
   // Tasks are items with a class of their own.
   if (html.includes('task-list')) return
   html = undrawn(text, html)

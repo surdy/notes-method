@@ -48,7 +48,7 @@ pub enum Kind {
     IndentedCode,
     /// Also has a [`Kind::Info`], if there is something after the first fence.
     FencedCode,
-    /// The language of code and whatever is after it, with texts and escapes.
+    /// The language of code and whatever is after it, with texts, escapes and entities.
     Info,
     /// Lines of HTML, as they stand in the note. Its children are its lines, and their endings. It is not
     /// safe to give them to a browser.
@@ -71,6 +71,8 @@ pub enum Kind {
     Alias,
     /// A backslash and a character, which stands for itself.
     Escape,
+    /// A character by its name or number, such as `&copy;` or `&#169;`, and `&copy` without `;`.
+    Entity,
     /// A line ending with the backslash before it, or with all of the spaces, if there are two or more.
     HardBreak,
     /// Stands in the file exactly as it is, with its line endings. Only where the file has something
