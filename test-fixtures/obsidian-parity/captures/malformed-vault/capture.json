@@ -7,14 +7,14 @@
     "unpacked_sha256": "ceebe172c5abaebd9cabc1540a875e73599ecbb7617117804e3a32b64c3bd539"
   },
   "tool_sha256": {
-    "capture.py": "de4b2de4f45587cae46ae6c69e43a5d96e6c04d6fba600c53545f4f6b519c2ca",
-    "driver.py": "be9239919e5f2d08258d7ea497fdf2584570d50dee59b4c46f69a8d4732f7571",
-    "plugin/main.js": "004408734dd3b248a4654a770619a7a5350541bbee616138d5f3d2da6ad0e8d7",
+    "capture.py": "5555cd48390c227fb544ae63c880b2e562d760882d4b35970bd58aa17391684a",
+    "driver.py": "fb7222137bceb4738a3e310d1482455dada9ff2990ad7291846cbc0dab2a3792",
+    "plugin/main.js": "aad8f05a558408daba5f185a2f5deaae7e6ab4d82cfce9284c5331c91cccf02d",
     "plugin/manifest.json": "d9debba3818091893b9354bda872249ae46fed49f0335bda57406a23d6fa5161",
     "pins.json": "72cad811f0cc6d743d8d359bec2e41bd2cb8c69086bd89fc6d24134f6cd41e91",
     "Containerfile": "1c5ea3f8f4e7cc5dd6bcb5b686b315698f95bbb008580f40f41419ae19241554"
   },
-  "corpus_sha256": "0bd4b968217cac20b6456376874c999bdb01fff8ef52fd8435f3d92e3db6a55c",
+  "corpus_sha256": "c35d98228cfdbb2e643e4a5922dc37194be9103a22c0bf382c811a345adde64c",
   "environment": {
     "render_width": 700,
     "viewport": [
@@ -48,6 +48,38 @@
   "documents": [
     {
       "path": "broken-yaml.md",
+      "captures": {
+        "html/strict-off": {
+          "empty": false,
+          "ignored": []
+        },
+        "html/strict-on": {
+          "empty": false,
+          "ignored": []
+        },
+        "metadata": {}
+      }
+    },
+    {
+      "path": "deeply-nested-footnotes.md",
+      "captures": {
+        "html/strict-off": {
+          "empty": false,
+          "ignored": [
+            "footnote-ids"
+          ]
+        },
+        "html/strict-on": {
+          "empty": false,
+          "ignored": [
+            "footnote-ids"
+          ]
+        },
+        "metadata": {}
+      }
+    },
+    {
+      "path": "deeply-nested-quotes.md",
       "captures": {
         "html/strict-off": {
           "empty": false,
@@ -148,6 +180,8 @@
   "rejected": [],
   "files": {
     "html/strict-off/broken-yaml.html": "07bc466ef7841bdb36a85f0430fe9769b761d74d20e18aa7929d6b892755c730",
+    "html/strict-off/deeply-nested-footnotes.html": "b50ffb23adf295d65a09d92bc95bac6202dd7ced827efe2ff310256f749ebfd7",
+    "html/strict-off/deeply-nested-quotes.html": "caab29e392186e99086a898520371219bb760fb997bd4fbb8fcc78917145c565",
     "html/strict-off/deeply-nested-yaml.html": "9dd194babc39cf5a967a2b6b51dec02fccc2d77bb43f4bbda919cc0d3ea5a533",
     "html/strict-off/empty-frontmatter.html": "9d718a162cb533bf42e4016391ff28d18d89f75bae8ecf9951e0cc04aff709ed",
     "html/strict-off/malformed-date-field.html": "2a468831ef87f0109681980f21e3bd2554efee7e8bcef3bc13bd64491466866c",
@@ -155,6 +189,8 @@
     "html/strict-off/no-frontmatter.html": "9cb588e39298d6b8811923e4961b89438aa8c81e6d397d9e646c16aef2ad2d85",
     "html/strict-off/unclosed-fence.html": "ed380f187841cdf9014fa13428f28e1fbd9d4d1109f7ef045c6c3dc3426d6ae3",
     "html/strict-on/broken-yaml.html": "07bc466ef7841bdb36a85f0430fe9769b761d74d20e18aa7929d6b892755c730",
+    "html/strict-on/deeply-nested-footnotes.html": "b50ffb23adf295d65a09d92bc95bac6202dd7ced827efe2ff310256f749ebfd7",
+    "html/strict-on/deeply-nested-quotes.html": "caab29e392186e99086a898520371219bb760fb997bd4fbb8fcc78917145c565",
     "html/strict-on/deeply-nested-yaml.html": "9dd194babc39cf5a967a2b6b51dec02fccc2d77bb43f4bbda919cc0d3ea5a533",
     "html/strict-on/empty-frontmatter.html": "9d718a162cb533bf42e4016391ff28d18d89f75bae8ecf9951e0cc04aff709ed",
     "html/strict-on/malformed-date-field.html": "9319f4797d4b971c2800c04cacb49af68c3a46583ed0139b637505010b23d959",
@@ -162,6 +198,8 @@
     "html/strict-on/no-frontmatter.html": "9cb588e39298d6b8811923e4961b89438aa8c81e6d397d9e646c16aef2ad2d85",
     "html/strict-on/unclosed-fence.html": "ed380f187841cdf9014fa13428f28e1fbd9d4d1109f7ef045c6c3dc3426d6ae3",
     "metadata/broken-yaml.json": "37c70690822527cf994cef0b60e1b37d36fdc9476323575799168451dc25c42e",
+    "metadata/deeply-nested-footnotes.json": "5c600b4e53f688c950e42006eafcdf2c98556945f3cef03cfa21b0d81b4a3576",
+    "metadata/deeply-nested-quotes.json": "aa5a57be9bfc9311ef9e714ab5f18ba26a45171129098fd7d6e43904f56cf1e2",
     "metadata/deeply-nested-yaml.json": "05ed5f4bfc51688c572319b6c8acfc4ad40b5a61801322d69d43a91548a583ae",
     "metadata/empty-frontmatter.json": "702efe768fabc891307a374562a9f5a072995d2087b496c9e6d6217e331ee34d",
     "metadata/malformed-date-field.json": "32c1de74533fc91501da7432712547d69feb9edf11e206a449cff5f87a23c4d2",

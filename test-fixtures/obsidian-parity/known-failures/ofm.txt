@@ -4856,6 +4856,13 @@ malformed-vault/broken-yaml.md :: html/strict-off
 malformed-vault/broken-yaml.md :: html/strict-on
 malformed-vault/broken-yaml.md :: metadata/headings
 malformed-vault/broken-yaml.md :: metadata/sections
+malformed-vault/deeply-nested-footnotes.md :: html/strict-off
+malformed-vault/deeply-nested-footnotes.md :: html/strict-on
+malformed-vault/deeply-nested-footnotes.md :: metadata/footnotes
+malformed-vault/deeply-nested-footnotes.md :: metadata/sections
+malformed-vault/deeply-nested-quotes.md :: html/strict-off
+malformed-vault/deeply-nested-quotes.md :: html/strict-on
+malformed-vault/deeply-nested-quotes.md :: metadata/sections
 malformed-vault/deeply-nested-yaml.md :: html/strict-off
 malformed-vault/deeply-nested-yaml.md :: html/strict-on
 malformed-vault/deeply-nested-yaml.md :: metadata/frontmatter
