@@ -1200,6 +1200,8 @@ fn definitions() {
     let definition = note.definition(find(Kind::Reference).unwrap());
     assert_eq!(definition, find(Kind::Definition));
     assert_eq!(note.definition(note.root()), None);
+    // Not in a comment over blank lines, where other blocks are none either.
+    assert!(!short("%% a\n\n[b]: c\n\n%%\n\nd").contains('→'));
     // What is none: 19f9880256, 4ad5f7b9a7, f7bb8a7975, af2f9f8e36, 534a57c2ad, b0deed711e, cf51c35cd4, and
     // handwritten/links/malformed-link-text-after-definition-title
     for source in [
