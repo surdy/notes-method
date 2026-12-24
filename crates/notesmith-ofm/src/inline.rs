@@ -434,7 +434,7 @@ impl Runs {
                 .map_err(|_| Refusal::OutOfMemory)?;
         }
         for (start, length) in found() {
-            self.add(start, length, steps);
+            self.add(start, length, steps)?;
         }
         if let (Some(first), Some(last)) = (lines.first(), lines.last()) {
             steps.add(2 * (last.text_end - first.start) as usize);
@@ -442,7 +442,7 @@ impl Runs {
         Ok(())
     }
 
-    fn add(&mut self, start: u32, length: u32, steps: &mut Steps) {
+    fn add(&mut self, start: u32, length: u32, steps: &mut Steps) -> Result<(), Refusal> {
         let id = self.runs.len() as u32;
         self.runs.push(Run { start, next: NONE });
         steps.add(self.lengths.len().checked_ilog2().unwrap_or(0) as usize);
@@ -454,7 +454,7 @@ impl Runs {
         match self.lengths.binary_search_by_key(&length, |it| it.length) {
             Ok(index) => {
                 let Some(known) = self.lengths.get_mut(index) else {
-                    return;
+                    return Ok(());
                 };
                 let before = std::mem::replace(&mut known.last, id);
                 if let Some(run) = self.runs.get_mut(before as usize) {
@@ -463,9 +463,13 @@ impl Runs {
             }
             Err(index) => {
                 steps.add(self.lengths.len() - index);
+                self.lengths
+                    .try_reserve(1)
+                    .map_err(|_| Refusal::OutOfMemory)?;
                 self.lengths.insert(index, new);
             }
         }
+        Ok(())
     }
 
     /// The length and the start of a run that is not before `from`: the longest length up to

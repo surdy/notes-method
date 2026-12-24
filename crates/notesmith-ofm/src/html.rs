@@ -1,8 +1,8 @@
 //! Writes a note as the HTML that Obsidian makes of it.
 //!
 //! The target are the captures: the same elements, attributes and white space, except for the
-//! colours of code, which need another program. To add a kind of node, say in [`Writer::start`] what
-//! comes before its children, and in [`Writer::end`] what comes after them.
+//! colours of code, which need another program. To add a kind of node, say in `Writer::start` what
+//! comes before its children, and in `Writer::end` what comes after them.
 
 use crate::chars::is_white_space;
 use crate::source::lines;
@@ -10,15 +10,27 @@ use crate::wikilink::Wikilink;
 use crate::{Document, Kind, NodeId, Refusal, Resolver};
 
 /// The settings of Obsidian that change a page.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Options {
     /// If not, which is what Obsidian starts with, each line ending in a text is a line break.
     pub strict_line_breaks: bool,
+    /// How many bytes the page may have, or it is refused. More than [`MOST_HTML`] counts as that.
+    pub most_html: usize,
+}
+
+impl Default for Options {
+    fn default() -> Self {
+        Self {
+            strict_line_breaks: false,
+            most_html: MOST_HTML,
+        }
+    }
 }
 
 /// In bytes. A short block of code becomes 70 times as long, so the note alone is no bound.
-const MOST_HTML: usize = 128 << 20;
+pub const MOST_HTML: usize = 128 << 20;
 
+/// The icon is Lucide's, see `THIRD-PARTY.md`. It is here because Obsidian's page has it.
 const COPY_BUTTON: &str = concat!(
     r#"<button class="copy-code-button"><svg xmlns="http://www.w3.org/2000/svg" width="24" "#,
     r#"height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" "#,
@@ -27,7 +39,8 @@ const COPY_BUTTON: &str = concat!(
     r#"<path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"></path></svg></button>"#,
 );
 
-/// Goes over the tree once. Fails if the page is longer than 128 MiB, or if there is no memory.
+/// Goes over the tree once. Fails if the page is longer than [`Options::most_html`], or if there
+/// is no memory.
 ///
 /// The page has no HTML of the note: all of its text is escaped, and no address runs a script.
 /// `resolver` is for embeds, which the parser does not find yet. A link does not say on the page
@@ -40,7 +53,10 @@ pub fn write(
     let mut writer = Writer {
         note,
         strict: options.strict_line_breaks,
-        html: Html::new(note.source(note.root()).len(), MOST_HTML),
+        html: Html::new(
+            note.source(note.root()).len(),
+            options.most_html.min(MOST_HTML),
+        ),
         code: Code::No,
         trim: Trim::No,
         is_after_line: false,
@@ -120,7 +136,7 @@ impl Writer<'_> {
             }
             Kind::FencedCode => {
                 self.code = Code::Block;
-                self.fence(&self.language(id));
+                self.fence(id);
             }
             Kind::CodeSpan => {
                 self.code = Code::Span;
@@ -178,54 +194,32 @@ impl Writer<'_> {
         self.html.push("</pre>");
     }
 
-    /// Up to the first space or tab after the fence, which may be nothing.
-    fn language(&self, code: NodeId) -> String {
-        let mut language = String::new();
-        let info = self.note.first_child(code);
-        let Some(info) = info.filter(|id| self.note.kind(*id) == Kind::Info) else {
-            return language;
-        };
-        for id in self.note.children(info) {
-            let text = self.note.source(id);
-            if self.note.kind(id) == Kind::Escape {
-                language.push_str(text.get(1..).unwrap_or_default());
-                continue;
-            }
-            let end = text.find([' ', '\t']);
-            language.push_str(text.get(..end.unwrap_or(text.len())).unwrap_or_default());
-            if end.is_some() {
-                break;
-            }
-        }
-        language
-    }
-
     /// Obsidian draws only this spelling. The page has the source, for whoever draws it.
     fn is_diagram(&self, code: NodeId) -> bool {
-        self.note.kind(code) == Kind::FencedCode && self.language(code) == "mermaid"
+        self.note.kind(code) == Kind::FencedCode && is(language(self.note, code), "mermaid")
     }
 
     /// The classes are those that Prism, which colours the code in Obsidian, leaves behind. It takes
     /// any language of ASCII word characters and `-`, also if it does not know it.
-    fn fence(&mut self, language: &str) {
-        if language.is_empty() {
+    fn fence(&mut self, code: NodeId) {
+        let parts = || language(self.note, code);
+        if parts().all(str::is_empty) {
             self.html.push("<pre><code>");
-        } else if language == "mermaid" {
+        } else if is(parts(), "mermaid") {
             self.html.push(r#"<div class="mermaid node-insert-event">"#);
-        } else if language
-            .bytes()
+        } else if parts()
+            .flat_map(str::bytes)
             .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
         {
-            let language = language.to_ascii_lowercase();
             for start in [r#"<pre class="language-"#, r#""><code class="language-"#] {
                 self.html.push(start);
-                self.html.push(&language);
+                parts().for_each(|part| self.html.push_lower_case(part));
             }
             self.html.push(r#" is-loaded">"#);
         } else {
             self.html
                 .push(r#"<pre class="language-none"><code class="language-"#);
-            self.html.push_class(language);
+            parts().for_each(|part| self.html.push_class(part));
             self.html.push(r#" language-none is-loaded">"#);
         }
     }
@@ -319,6 +313,31 @@ fn is_program(address: &str) -> bool {
         .any(|scheme| start.starts_with(scheme))
 }
 
+/// The language of code: up to the first space or tab after the fence, which may be nothing. In parts,
+/// because a copy of it can be as long as the note.
+fn language<'a>(note: &'a Document<'a>, code: NodeId) -> impl Iterator<Item = &'a str> + use<'a> {
+    let info = note.first_child(code);
+    let info = info.filter(|id| note.kind(*id) == Kind::Info);
+    let mut is_ended = false;
+    let parts = info.into_iter().flat_map(|info| note.children(info));
+    parts.map_while(move |id| {
+        let text = note.source(id);
+        if is_ended {
+            return None;
+        }
+        if note.kind(id) == Kind::Escape {
+            return text.get(1..);
+        }
+        let end = text.find([' ', '\t']);
+        is_ended = end.is_some();
+        text.get(..end.unwrap_or(text.len()))
+    })
+}
+
+fn is<'a>(parts: impl Iterator<Item = &'a str>, text: &str) -> bool {
+    parts.flat_map(str::bytes).eq(text.bytes())
+}
+
 /// The page so far. If it cannot get longer, it stays as it is, and [`Html::finish`] says why.
 struct Html {
     text: String,
@@ -402,6 +421,13 @@ impl Html {
         self.push("\"");
     }
 
+    fn push_lower_case(&mut self, text: &str) {
+        self.push_escaped(text, |character| {
+            let at = "ABCDEFGHIJKLMNOPQRSTUVWXYZ".find(character)?;
+            "abcdefghijklmnopqrstuvwxyz".get(at..=at)
+        });
+    }
+
     /// A part of a class, in double quotes. No character of it can start another class.
     fn push_class(&mut self, text: &str) {
         self.push_escaped(text, |character| match character {
@@ -430,9 +456,19 @@ impl Html {
     fn finish(self) -> Result<String, Refusal> {
         match self.refusal {
             Some(refusal) => Err(refusal),
-            None => Ok(self.text),
+            None => Ok(cut_to_size(self.text)),
         }
     }
+}
+
+/// Gives back what the page did not need, if it is much. `shrink_to_fit` could abort the program.
+fn cut_to_size(text: String) -> String {
+    let mut copy = String::new();
+    if text.len() >= text.capacity() / 4 * 3 || copy.try_reserve_exact(text.len()).is_err() {
+        return text;
+    }
+    copy.push_str(&text);
+    copy
 }
 
 #[cfg(test)]
@@ -449,5 +485,13 @@ mod tests {
         };
         assert_eq!(page(500), Ok("ab".repeat(500)));
         assert_eq!(page(501), Err(Refusal::TooMuchHtml));
+    }
+
+    #[test]
+    fn a_page_is_cut_to_size() {
+        let mut html = Html::new(1000, 5000);
+        html.push("a");
+        let page = html.finish().unwrap();
+        assert_eq!((page.as_str(), page.capacity()), ("a", 1));
     }
 }

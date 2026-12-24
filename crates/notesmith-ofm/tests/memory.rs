@@ -7,6 +7,7 @@ mod common;
 use notesmith_ofm::html::{self, Options};
 use notesmith_ofm::{NoFiles, Refusal, metadata, parse};
 use std::alloc::{GlobalAlloc, Layout, System};
+use std::cell::Cell;
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 
 const SIZE: usize = 1 << 18;
@@ -23,6 +24,14 @@ struct Counting;
 
 static USED: AtomicUsize = AtomicUsize::new(0);
 static PEAK_USED: AtomicUsize = AtomicUsize::new(0);
+thread_local! {
+    /// There is no memory beyond this, but only for the test itself, not for the program around it.
+    static LIMIT: Cell<usize> = const { Cell::new(usize::MAX) };
+}
+
+fn has(bytes: usize) -> bool {
+    USED.load(Relaxed).saturating_add(bytes) <= LIMIT.get()
+}
 
 fn add(bytes: usize) {
     let used = USED.fetch_add(bytes, Relaxed) + bytes;
@@ -32,6 +41,9 @@ fn add(bytes: usize) {
 // SAFETY: everything is passed on to the allocator of the system as it is.
 unsafe impl GlobalAlloc for Counting {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+        if !has(layout.size()) {
+            return std::ptr::null_mut();
+        }
         add(layout.size());
         // SAFETY: the caller keeps the rules of `alloc`.
         unsafe { System.alloc(layout) }
@@ -45,6 +57,9 @@ unsafe impl GlobalAlloc for Counting {
 
     /// Counts the old and the new place, as both can be there until the copy is done.
     unsafe fn realloc(&self, start: *mut u8, layout: Layout, size: usize) -> *mut u8 {
+        if size > layout.size() && !has(size) {
+            return std::ptr::null_mut();
+        }
         add(size);
         USED.fetch_sub(layout.size(), Relaxed);
         // SAFETY: the caller keeps the rules of `realloc`.
@@ -109,6 +124,41 @@ fn memory_is_bounded() {
     let (_, _, peak) = measure(&text);
     assert!(peak <= text.len(), "{peak} for {}", text.len());
     pages();
+    without_memory();
+}
+
+/// Each step says that there is no memory, however little there is. Otherwise the program would abort,
+/// and this test with it.
+fn without_memory() {
+    fn try_all<T>(name: &str, make: impl Fn() -> Result<T, Refusal>) {
+        let before = USED.load(Relaxed);
+        PEAK_USED.store(before, Relaxed);
+        drop(make().unwrap());
+        let needed = PEAK_USED.load(Relaxed) - before;
+        let mut refused = 0;
+        for part in 0..64 {
+            LIMIT.set(before + needed * part / 64);
+            let result = make().map(drop);
+            LIMIT.set(usize::MAX);
+            assert!(matches!(result, Ok(()) | Err(Refusal::OutOfMemory)));
+            refused += usize::from(result.is_err());
+            assert_eq!(USED.load(Relaxed), before);
+        }
+        // With half of it, nothing but the last copy of a page can be left out.
+        assert!(
+            needed == 0 || refused >= 32,
+            "{name}: {refused} for {needed}"
+        );
+    }
+    let mut patterns = common::all(1 << 14);
+    patterns.push(("a long language", format!("```{}", "aB".repeat(1 << 16))));
+    patterns.push(("a long name", format!("```{}", "é\\*".repeat(1 << 16))));
+    for (name, text) in &patterns {
+        try_all(name, || parse(text));
+        let note = parse(text).unwrap();
+        try_all(name, || html::write(&note, &Options::default(), &NoFiles));
+        try_all(name, || metadata::extract(&note, &NoFiles));
+    }
 }
 
 /// A page may have 128 MiB. It grows by a copy, so for a moment there can be nearly two of it.

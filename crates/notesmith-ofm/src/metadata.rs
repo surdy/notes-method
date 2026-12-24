@@ -121,7 +121,7 @@ pub fn extract<'s>(note: &Document<'s>, resolver: &dyn Resolver) -> Result<Metad
         .links
         .try_reserve_exact(links)
         .map_err(out_of_memory)?;
-    let mut points = Points::new(note.source(note.root()));
+    let mut points = Points::new(note.source(note.root()))?;
     for id in note.children(note.root()) {
         let start = points.point(note.span(id).start);
         for id in note.descendants(id).filter(is_link) {
@@ -164,19 +164,28 @@ pub fn extract<'s>(note: &Document<'s>, resolver: &dyn Resolver) -> Result<Metad
     Ok(metadata)
 }
 
-/// Counts from one place to the next. It only goes forward, so all of them take one pass.
+/// Finds places in any order. In the order of the note, all of them take one pass.
 struct Points<'s> {
     source: &'s str,
     at: Point,
+    /// The first character after each [`Self::STEP`] bytes, as far as they have been counted.
+    marks: Vec<Point>,
 }
 
 impl<'s> Points<'s> {
-    fn new(source: &'s str) -> Self {
+    const STEP: usize = 256;
+
+    fn new(source: &'s str) -> Result<Self, Refusal> {
         let mut at = Point::default();
         if source.starts_with('\u{feff}') {
             at.byte = 3;
         }
-        Self { source, at }
+        let mut marks = Vec::new();
+        marks
+            .try_reserve_exact(source.len() / Self::STEP + 1)
+            .map_err(|_| Refusal::OutOfMemory)?;
+        marks.push(at);
+        Ok(Self { source, at, marks })
     }
 
     fn position(&mut self, note: &Document, id: NodeId) -> Position {
@@ -188,9 +197,19 @@ impl<'s> Points<'s> {
     }
 
     fn point(&mut self, byte: usize) -> Point {
-        let text = self.source.get(self.at.byte as usize..byte);
-        let mut characters = text.unwrap_or_default().chars().peekable();
-        while let Some(character) = characters.next() {
+        let mark = self.marks.get(byte / Self::STEP).or(self.marks.last());
+        if let Some(mark) = mark.filter(|mark| {
+            let is_behind = self.at.byte as usize > byte;
+            is_behind || mark.byte > self.at.byte
+        }) {
+            self.at = *mark;
+        }
+        let rest = self.source.get(self.at.byte as usize..);
+        let mut characters = rest.unwrap_or_default().chars().peekable();
+        while (self.at.byte as usize) < byte {
+            let Some(character) = characters.next() else {
+                break;
+            };
             let units = if character > '\u{ffff}' { 2 } else { 1 };
             self.at.byte += offset(character.len_utf8());
             self.at.offset += units;
@@ -199,6 +218,9 @@ impl<'s> Points<'s> {
             if matches!(character, '\n' | '\r') && !is_pair {
                 self.at.line += 1;
                 self.at.column = 0;
+            }
+            if self.at.byte as usize >= self.marks.len() * Self::STEP {
+                self.marks.push(self.at);
             }
         }
         self.at
@@ -211,7 +233,7 @@ mod tests {
 
     #[test]
     fn points_count_as_obsidian_does() {
-        let mut points = Points::new("\u{feff}\u{feff}a\r\n🎉é\rb\n");
+        let mut points = Points::new("\u{feff}\u{feff}a\r\n🎉é\rb\n").unwrap();
         let mut at = |byte| {
             let point = points.point(byte);
             (point.offset, point.line, point.column)
@@ -223,5 +245,22 @@ mod tests {
         assert_eq!(at(15), (7, 1, 3));
         assert_eq!(at(16), (8, 2, 0));
         assert_eq!(at(18), (10, 3, 0));
+    }
+    #[test]
+    fn places_can_come_in_any_order() {
+        let source = "\u{feff}a🎉\r\né\r".repeat(400);
+        let places: Vec<_> = source.char_indices().map(|(at, _)| at).skip(1).collect();
+        let once = |at| Points::new(&source).unwrap().point(at);
+        let expected: Vec<_> = places.iter().map(|at| once(*at)).collect();
+        // By a step that has no factor in common with their number, back and forth.
+        let mut points = Points::new(&source).unwrap();
+        for index in (0..places.len()).map(|index| index * 1009 % places.len()) {
+            assert_eq!(points.point(places[index]), expected[index]);
+        }
+        for (at, expected) in places.iter().zip(&expected).rev() {
+            assert_eq!(points.point(*at), *expected);
+        }
+        assert_eq!(points.marks.len(), source.len() / 256 + 1);
+        assert_eq!(points.marks.capacity(), points.marks.len());
     }
 }

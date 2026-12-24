@@ -43,6 +43,8 @@ fn sections() {
     // diagrams/unicode-emoji-label: UTF-16
     let source = "```mermaid\nflowchart LR\n  a[🎉] --> b\n```\n";
     check(source, &[("code", [[0, 0, 0], [3, 3, 41]])]);
+    // commonmark/tabs/d0429a6c01
+    check("\tfoo\tbaz\t\tbim\n", &[("code", [[0, 0, 0], [0, 13, 13]])]);
     // Nothing at all: line-breaks/malformed-only-newlines, byte-order-mark/boundary-only
     check("\n\n\n", &[]);
     check("\u{feff}", &[]);
