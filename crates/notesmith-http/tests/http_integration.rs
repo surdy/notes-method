@@ -292,6 +292,124 @@ async fn add_vault_with_valid_path_succeeds() {
 }
 
 #[tokio::test]
+async fn only_this_computer_sets_the_folder_of_a_vault() {
+    // The daemon listens on IPv6 and IPv4, so IPv4 peers have a mapped address.
+    for bind in ["127.0.0.1:0", "[::]:0"] {
+        let temp_dir = TempDir::new().unwrap();
+        let root = temp_dir.path().join("alpha");
+        let other = temp_dir.path().join("other");
+        fs::create_dir_all(&root).unwrap();
+        fs::create_dir_all(&other).unwrap();
+        let vaults = vec![("alpha".to_string(), root.clone())];
+        let config_path = temp_dir.path().join("config/notesmith/config.toml");
+        write_global_config(&config_path, &vaults, Some("alpha"));
+        let listener = tokio::net::TcpListener::bind(bind).await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let state = build_test_state_with_vaults(&vaults, config_path.clone());
+        let server = tokio::spawn(async move {
+            serve_with_listener(listener, state).await.unwrap();
+        });
+        let client = reqwest::Client::new();
+        let url = format!("http://127.0.0.1:{port}/api");
+        let add = |headers: &[(&'static str, &'static str)], body: serde_json::Value| {
+            let request = client.post(format!("{url}/app/vaults")).json(&body);
+            let request = headers.iter().fold(request, |request, (name, value)| {
+                request.header(*name, *value)
+            });
+            async move { request.send().await.unwrap() }
+        };
+        let vault = serde_json::json!({ "name": "other", "path": other });
+
+        for header in [
+            ("host", "192.168.1.5:27183"),
+            ("x-forwarded-for", "127.0.0.1"),
+            ("forwarded", "for=127.0.0.1"),
+            ("tailscale-user-login", "someone"),
+        ] {
+            // Refused before the body is looked at, so the answer says nothing about folders.
+            for body in [vault.clone(), serde_json::json!({ "path": "/missing" })] {
+                let response = add(&[header], body).await;
+                assert_eq!(
+                    response.status(),
+                    reqwest::StatusCode::FORBIDDEN,
+                    "{header:?}"
+                );
+                let body = response.json::<serde_json::Value>().await.unwrap();
+                assert_eq!(body["error"], "only_from_this_computer");
+                assert!(body["message"].as_str().unwrap().contains("config.toml"));
+
+                let response = client
+                    .get(format!("{url}/capabilities"))
+                    .header(header.0, header.1)
+                    .send()
+                    .await
+                    .unwrap();
+                let capabilities = response.json::<serde_json::Value>().await.unwrap();
+                assert_eq!(capabilities["add_vault_refusal"], body["message"]);
+            }
+        }
+        // Renaming works from everywhere, but sets no folder.
+        let response = client
+            .put(format!("{url}/app/vaults/alpha"))
+            .header("x-forwarded-for", "192.168.1.5")
+            .json(&serde_json::json!({ "name": "renamed", "path": other }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), reqwest::StatusCode::OK);
+        let config = GlobalConfig::load_from(&config_path).unwrap();
+        assert_eq!(config.vaults.len(), 1);
+        assert_eq!(config.vault("renamed").unwrap().path, root);
+        assert!(!other.join(".notesmith").exists());
+
+        let response = reqwest::get(format!("{url}/capabilities")).await.unwrap();
+        let capabilities = response.json::<serde_json::Value>().await.unwrap();
+        assert!(capabilities["add_vault_refusal"].is_null());
+        let response = add(&[], vault).await;
+        assert_eq!(response.status(), reqwest::StatusCode::CREATED, "{bind}");
+        server.abort();
+    }
+}
+
+/// A request that reaches the daemon from another address of the network.
+#[tokio::test]
+async fn a_peer_of_the_network_adds_no_vault() {
+    // Sends nothing; finds the address of this computer in its network, if it has one.
+    let probe = std::net::UdpSocket::bind("0.0.0.0:0").unwrap();
+    if probe.connect("192.0.2.1:9").is_err() {
+        return;
+    }
+    let ip = probe.local_addr().unwrap().ip();
+    if ip.is_loopback() || ip.is_unspecified() {
+        return;
+    }
+    let temp_dir = TempDir::new().unwrap();
+    let config_path = temp_dir.path().join("config/notesmith/config.toml");
+    write_global_config(&config_path, &[], None);
+    let listener = tokio::net::TcpListener::bind("0.0.0.0:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let state = build_test_state_with_vaults(&[], config_path.clone());
+    let server = tokio::spawn(async move {
+        serve_with_listener(listener, state).await.unwrap();
+    });
+    let response = reqwest::Client::new()
+        .post(format!("http://{ip}:{port}/api/app/vaults"))
+        .header("host", format!("localhost:{port}"))
+        .json(&serde_json::json!({ "name": "x", "path": temp_dir.path() }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), reqwest::StatusCode::FORBIDDEN);
+    assert!(
+        GlobalConfig::load_from(&config_path)
+            .unwrap()
+            .vaults
+            .is_empty()
+    );
+    server.abort();
+}
+
+#[tokio::test]
 async fn add_vault_with_duplicate_name_returns_conflict() {
     let temp_dir = TempDir::new().unwrap();
     let existing_root = temp_dir.path().join("alpha");

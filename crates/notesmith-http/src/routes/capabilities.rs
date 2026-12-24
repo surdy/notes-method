@@ -1,11 +1,17 @@
-use axum::Json;
+use axum::{Json, http::request::Parts};
 use serde_json::{Value, json};
+
+use crate::access::FromThisComputer;
 
 pub async fn ping() -> Json<serde_json::Value> {
     Json(json!({ "status": "ok" }))
 }
 
-pub async fn get_capabilities() -> Json<Value> {
+pub async fn get_capabilities(request: Parts) -> Json<Value> {
+    let add_vault_refusal = match FromThisComputer::check(&request) {
+        Some(_) => None,
+        None => Some(FromThisComputer::REFUSAL),
+    };
     Json(json!({
         "deployment_mode": "desktop",
         "can_edit_global_config": true,
@@ -14,6 +20,7 @@ pub async fn get_capabilities() -> Json<Value> {
         "restart_required_fields": ["daemon.bind"],
         "folder_picker": false,
         "vaults_root": null,
+        "add_vault_refusal": add_vault_refusal,
         "embeddings": {
             "compiled_in": notesmith_embed::LOCAL_EMBED_COMPILED,
             "model": notesmith_embed::CANONICAL_MODEL_ID,
@@ -29,9 +36,13 @@ pub async fn get_capabilities() -> Json<Value> {
 mod tests {
     use super::*;
 
+    fn request() -> Parts {
+        axum::http::Request::new(()).into_parts().0
+    }
+
     #[tokio::test]
     async fn capabilities_advertise_embeddings_block() {
-        let Json(caps) = get_capabilities().await;
+        let Json(caps) = get_capabilities(request()).await;
         let embeddings = &caps["embeddings"];
 
         // Process-global facts only — per-vault `enabled` lives in vault config,
@@ -47,7 +58,7 @@ mod tests {
 
     #[tokio::test]
     async fn capabilities_advertise_transcription_block() {
-        let Json(caps) = get_capabilities().await;
+        let Json(caps) = get_capabilities(request()).await;
         let transcription = &caps["transcription"];
 
         // Process-global fact only — per-vault `enabled` lives in vault config.
