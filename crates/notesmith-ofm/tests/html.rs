@@ -340,7 +340,7 @@ fn headings() {
     check(
         "# a &amp; \"d\" \\# `b`\n",
         "<h1 data-heading=\"a &amp;amp; &quot;d&quot; \\# `b`\" dir=\"auto\">\
-         a &amp;amp; \"d\" # <code>b</code></h1>",
+         a &amp; \"d\" # <code>b</code></h1>",
     );
     // indented-code-blocks/d2d798ba61, atx-headings/041272438c
     check(
@@ -433,8 +433,8 @@ fn addresses_in_brackets() {
 fn text_is_escaped() {
     // line-breaks/malformed-null-character, commonmark/backslash-escapes/6be0cfe089
     check_paragraph("a\0b", "ab", "ab");
-    let source = "\\<br/> <!-- & &amp; \"'";
-    let expected = "&lt;br/&gt; &lt;!-- &amp; &amp;amp; \"'";
+    let source = "\\<br/> <!-- & &amp; &amp;amp; &lt;b&gt; \"&quot;'";
+    let expected = "&lt;br/&gt; &lt;!-- &amp; &amp; &amp;amp; &lt;b&gt; \"\"'";
     check_paragraph(source, expected, expected);
     check_paragraph(
         "`</code>`",
@@ -443,6 +443,32 @@ fn text_is_escaped() {
     );
     let control = "a\u{1}\u{8}\u{b}\u{1b}\u{7f}\u{85}\u{202e}b";
     check_paragraph(control, control, control);
+}
+
+#[test]
+fn entities() {
+    let check = |source, expected| check_paragraph(source, expected, expected);
+    // commonmark/entity-and-numeric-character-references/c72d2fa2ca, 89e0f0f6cf, c7b2cecd14, 01bc8f6592
+    check("&#35; &#1234; &#992; &#0;\n", "# Ӓ Ϡ \u{fffd}");
+    check("&#X22; &#XD06; &#xcab;\n", "\" ആ ಫ");
+    check("foo&#10;&#10;bar\n", "foo\n\nbar");
+    check_paragraph("&#42;foo&#42;\n*foo\n", "*foo*\n*foo", "*foo*<br>\n*foo");
+    // .../8e3c96f687
+    let source = "&nbsp; &amp; &copy; &AElig; &Dcaron;\n&frac34; &HilbertSpace; &DifferentialD;\n\
+                  &ClockwiseContourIntegral; &ngE;\n";
+    let strict = "&nbsp; &amp; © Æ Ď\n¾ ℋ ⅆ\n∲ ≧\u{338}";
+    check_paragraph(source, strict, &strict.replace('\n', "<br>\n"));
+    // .../e745966d02
+    check("&nbsp &x; &#; &#x;", "&nbsp; &amp;x; &amp;#; &amp;#x;");
+    // Decoded once, whatever it gives.
+    check("&amp;lt;b&amp;#62;", "&amp;lt;b&amp;#62;");
+    check("&lt;b onclick=&quot;a&quot;>", "&lt;b onclick=\"a\"&gt;");
+    // Not captured. An entity is a text of its own: only right after a break, its white space goes.
+    check_paragraph("a\n&#32;b", "a\n b", "a<br>\nb");
+    check("a  \n&nbsp; b", "a<br>\n b");
+    check("a  \n&#32;&#32;b", "a<br>\n b");
+    check("a  \n &#32;b", "a<br>\n b");
+    check_paragraph("a&#32; \nb", "a \nb", "a <br>\nb");
 }
 
 /// Takes away the only tags there can be, and gives the text.
@@ -578,6 +604,34 @@ fn text_of(page: &str) -> String {
     text + rest
 }
 
+/// Of those that are in these tests.
+fn meaning(entity: &str) -> &'static str {
+    let meanings = [
+        ("&lt", "<"),
+        ("&gt", ">"),
+        ("&#60", "<"),
+        ("&#x26", "&"),
+        ("&nbsp", "\u{a0}"),
+        ("&nGt", "≫\u{20d2}"),
+        ("&CounterClockwise", "∳"),
+        ("&#32", " "),
+        ("&not", "¬"),
+        ("&NewLine;", "\n"),
+        ("&Tab;", "\t"),
+        ("&colon;", ":"),
+        ("&#106", "j"),
+        // A long number, or one of many.
+        ("&#1", "\u{1}"),
+    ];
+    let known = meanings.iter().find(|(start, _)| entity.starts_with(start));
+    let (_, meaning) = known.expect(entity);
+    if entity.len() > 1_000 {
+        "\u{fffd}"
+    } else {
+        meaning
+    }
+}
+
 /// What the tree says that the text is, without what the page may leave out.
 fn text_in(note: &Document) -> String {
     let info = |id| {
@@ -589,6 +643,7 @@ fn text_in(note: &Document) -> String {
         match note.kind(id) {
             Kind::Text | Kind::Yaml => text.to_string(),
             Kind::Escape => text[1..].to_string(),
+            Kind::Entity => meaning(text).to_string(),
             Kind::Wikilink => {
                 let inside = &text[2..text.len() - 2];
                 match inside
@@ -620,7 +675,14 @@ fn visible(text: &str) -> String {
 
 #[test]
 fn hostile_notes_stay_text() {
-    const PIECES: [&str; 64] = [
+    const PIECES: [&str; 71] = [
+        "&#x26;",
+        "&#106;avascript",
+        "&#106",
+        "&Tab;",
+        "&NewLine;",
+        "&colon;",
+        "&nbsp",
         "\n# ",
         "<https://",
         "<javascript://",

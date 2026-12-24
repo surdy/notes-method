@@ -5,8 +5,9 @@
 //! comes before its children, and in `Writer::end` what comes after them.
 
 use crate::chars::is_white_space;
+use crate::entity::{self, Rules};
 use crate::raw_html::{is_mail, without_scheme};
-use crate::source::lines;
+use crate::source::{Steps, lines};
 use crate::wikilink::Wikilink;
 use crate::{Document, Kind, NodeId, Refusal, Resolver};
 
@@ -201,6 +202,7 @@ impl Writer<'_> {
                 self.trim = Trim::No;
                 self.is_after_line = false;
             }
+            Kind::Entity => self.entity(text),
             Kind::HardBreak => self.line_break(),
             Kind::Text => {
                 for (line, is_ended) in lines(text) {
@@ -363,6 +365,22 @@ impl Writer<'_> {
                 self.html.push("\n");
             }
         }
+    }
+
+    /// For Obsidian it is a text of its own, by how remark-parse 8 puts texts together. So only white space
+    /// right after a line break goes.
+    fn entity(&mut self, entity: &str) {
+        let Some((_, meaning)) = entity::find(entity, Rules::Text, &mut Steps::default()) else {
+            return;
+        };
+        for character in meaning.characters() {
+            if self.trim != Trim::Next || !is_white_space(character) {
+                self.trim = Trim::No;
+                self.html.push_text(character.encode_utf8(&mut [0; 4]));
+            }
+        }
+        self.trim = Trim::No;
+        self.is_after_line = false;
     }
 
     /// A line of text, or a part of one.

@@ -6,6 +6,20 @@ pub fn all(bytes: usize) -> Vec<(&'static str, String)> {
     let repeated = [
         ("escapes", "\\a"),
         ("escaped markers", "\\*"),
+        ("entities", "&lt"),
+        ("entities of two characters", "&nGt;"),
+        (
+            "entities with long names",
+            "&CounterClockwiseContourIntegral;",
+        ),
+        ("numbers", "&#1"),
+        ("numbers that are none", "&#x;"),
+        ("ampersands", "&"),
+        ("ampersands and a letter", "&a"),
+        ("names that are none", "&notABC"),
+        ("names that are none, with an end", "&aaaaaa;"),
+        ("lines that start with an entity", "&#32;\n"),
+        ("addresses with an entity", "<a://&gt;> "),
         ("lines", "a\n"),
         ("lines with CR LF", "a\r\n"),
         ("paragraphs", "a\n\n"),
@@ -89,6 +103,11 @@ pub fn all(bytes: usize) -> Vec<(&'static str, String)> {
         .map(|(name, text)| (name, repeat(text, bytes)))
         .collect();
     let after = |start: &str, text| format!("{start}{}", repeat(text, bytes));
+    patterns.push(("a long name", after("a &", "a")));
+    patterns.push(("a long number", after("a &#", "1") + ";"));
+    patterns.push(("an address of entities", after("<a://", "&lt") + ">"));
+    patterns.push(("an address of ampersands", after("<a://", "&") + ">"));
+    patterns.push(("code with entities after its fence", after("```", "&lt")));
     patterns.push(("frontmatter without an end", after("---\n", "a: 1\n")));
     patterns.push(("fenced code without an end", after("```\n", "a\n")));
     patterns.push(("blank lines in code", after("```\n", "\n")));

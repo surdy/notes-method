@@ -183,6 +183,7 @@ fn short_node(note: &Document, id: NodeId) -> String {
         Kind::IndentedCode | Kind::FencedCode => format!("[{}]", children()),
         Kind::CodeSpan => format!("<{}>", children()),
         Kind::Escape => text.replace('\\', "^"),
+        Kind::Entity => format!("‘{text}’"),
         Kind::Wikilink => format!("{{{}}}", children()),
         Kind::Fragment => format!("#{text}"),
         Kind::Alias => format!("|{text}"),
@@ -651,6 +652,38 @@ fn escapes() {
     // From remark-parse 8 alone.
     assert_eq!(short("\\\\`a`\\``b`"), "^^<a>^`<b>");
     assert_eq!(short("a\\\r\n\\"), "a!/\\");
+}
+
+#[test]
+fn entities() {
+    // commonmark/entity-and-numeric-character-references/e745966d02, 9ef3149410, 548f863c4a, 01bc8f6592
+    let source = "&nbsp &x; &#; &#x;\n&#87654321;\n&#abcdef0;\n&ThisIsNotDefined; &hi?;";
+    let expected = "‘&nbsp’ &x; &#; &#x;/‘&#87654321;’/&#abcdef0;/&ThisIsNotDefined; &hi?;";
+    assert_eq!(short(source), expected);
+    assert_eq!(short("`f&ouml;&ouml;`"), "<f&ouml;&ouml;>");
+    assert_eq!(short("    f&ouml;f&ouml;"), "[f&ouml;f&ouml;]");
+    assert_eq!(short("&#42;foo&#42;"), "‘&#42;’foo‘&#42;’");
+    // Nothing starts with what an entity stands for: .../db346234be, tags/malformed-html-entity
+    assert_eq!(short("&#42; foo\n\n* foo"), "‘&#42;’ foo -‹foo›");
+    assert_eq!(short("&#35; a"), "‘&#35;’ a");
+    assert_eq!(
+        short("&#96;a&#96; &lt;b&gt;"),
+        "‘&#96;’a‘&#96;’ ‘&lt;’b‘&gt;’"
+    );
+    // commonmark/backslash-escapes/6be0cfe089, raw-html/513c5a54ea, headings/boundary-html-inside
+    assert_eq!(short("\\&ouml; not"), "^&ouml; not");
+    assert_eq!(short("a <a href=\"&ouml;\">"), "a ⟨<a href=\"&ouml;\">⟩");
+    assert_eq!(short("# a &amp; b"), "(1 a ‘&amp;’ b)");
+    // links/link-characters/ampersand-entity
+    assert_eq!(short("[[Q&amp;A (draft)]]"), "{Q&amp;A (draft)}");
+    assert_eq!(
+        short("[[a#b&amp;|c&amp;]] ![[&amp;]]"),
+        "{a#b&amp;|c&amp;} ![[&amp;]]"
+    );
+    // From remark-parse 8 alone.
+    assert_eq!(short("a&notit;&copy=&#65b"), "a‘&not’it;‘&copy’=‘&#65’b");
+    assert_eq!(short("&am\np; &copy\\;"), "&am/p; ‘&copy’^;");
+    assert_eq!(short("> &#\n> 65; &&lt;"), "«&#/65; &‘&lt;’»");
 }
 
 #[test]

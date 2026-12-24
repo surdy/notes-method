@@ -1,9 +1,10 @@
-//! What is inside of a line of text: escapes, line breaks, code and wikilinks.
+//! What is inside of a line of text: escapes, entities, line breaks, code and wikilinks.
 //!
 //! Based on remark-parse 8.0.3, `lib/tokenize/escape.js` and `lib/tokenize/code-inline.js`, © Titus
 //! Wormer, © Christopher Jeffrey, and on markdown-escapes 1.0.4, © Titus Wormer, both MIT, see
 //! THIRD-PARTY.md. Changed: ported to work on pieces of the file, and where code ends is looked up.
 
+use crate::entity::{self, Rules};
 use crate::raw_html::{self, Finder, Found};
 use crate::source::{Piece, Place, Steps, offset};
 use crate::tree::{Builder, Kind, Refusal};
@@ -58,7 +59,7 @@ impl Inlines {
             let rest = bytes(source, place.at, line.text_end);
             let plain = rest
                 .iter()
-                .position(|byte| matches!(byte, b'\\' | b'`' | b'[' | b'!' | b'%' | b'<'))
+                .position(|byte| matches!(byte, b'\\' | b'`' | b'[' | b'!' | b'%' | b'<' | b'&'))
                 .unwrap_or(rest.len());
             steps.add(plain + 1);
             place.at += plain as u32;
@@ -114,6 +115,19 @@ impl Inlines {
                     if let Some(found) = found.filter(is_taken) {
                         add_text(lines, text, place, tree);
                         place = self.add_found(source, lines, place, found, &around, tree);
+                        text = place;
+                    } else {
+                        place.at += 1;
+                    }
+                }
+                [b'&', ..] => {
+                    let rest = source.get(place.at as usize..line.text_end as usize);
+                    let entity = entity::find(rest.unwrap_or_default(), Rules::Text, steps);
+                    if let Some((length, _)) = entity {
+                        add_text(lines, text, place, tree);
+                        let end = place.at + offset(length);
+                        tree.leaf(Kind::Entity, place.at, end);
+                        place.at = end;
                         text = place;
                     } else {
                         place.at += 1;
