@@ -1,6 +1,9 @@
 import { expect, test } from '@playwright/test';
 
 test('shows why the server refuses the app, and starts once it does not', async ({ page }) => {
+	// The dev server compiles the whole app for the first page that needs it.
+	test.setTimeout(90_000);
+	const firstLoad = { timeout: 60_000 };
 	const message = 'To reach it under that name, add the name to allowed_hosts';
 	let refused = true;
 	await page.route(/^https?:\/\/[^/]+\/api\//, (route) =>
@@ -15,7 +18,7 @@ test('shows why the server refuses the app, and starts once it does not', async 
 
 	await page.goto('/app/');
 	const alert = page.getByRole('alert').filter({ hasText: message });
-	await expect(alert).toBeVisible();
+	await expect(alert).toBeVisible(firstLoad);
 
 	refused = false;
 	await alert.getByRole('button', { name: 'Try again' }).click();
