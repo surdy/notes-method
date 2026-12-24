@@ -120,9 +120,11 @@ impl Inlines {
         if !tree.has_room(Kind::CodeSpan) {
             return None;
         }
-        if !self.runs.is_known && !self.runs.find(source, lines, steps) {
-            tree.refuse(Refusal::TooManyMarkers);
-            return None;
+        if !self.runs.is_known {
+            if let Err(refusal) = self.runs.find(source, lines, steps) {
+                tree.refuse(refusal);
+                return None;
+            }
         }
         let (length_of_end, at) = self.runs.next(place.at + length, length, steps)?;
         let start = Place {
@@ -334,20 +336,21 @@ struct Length {
 }
 
 impl Runs {
-    /// Returns false if there are too many.
-    fn find(&mut self, source: &str, lines: &[Piece], steps: &mut Steps) -> bool {
+    fn find(&mut self, source: &str, lines: &[Piece], steps: &mut Steps) -> Result<(), Refusal> {
         self.is_known = true;
         self.runs.clear();
         self.lengths.clear();
         let found = || lines.iter().flat_map(|line| runs_of(source, line));
         let count = found().take(self.most.saturating_add(1)).count();
         if count > self.most {
-            return false;
+            return Err(Refusal::TooManyMarkers);
         }
         if count > self.runs.capacity() {
             // Dropped first. Growing would copy, and have both in memory.
             self.runs = Vec::new();
-            self.runs.reserve_exact(count);
+            self.runs
+                .try_reserve_exact(count)
+                .map_err(|_| Refusal::OutOfMemory)?;
         }
         for (start, length) in found() {
             self.add(start, length, steps);
@@ -355,7 +358,7 @@ impl Runs {
         if let (Some(first), Some(last)) = (lines.first(), lines.last()) {
             steps.add(2 * (last.text_end - first.start) as usize);
         }
-        true
+        Ok(())
     }
 
     fn add(&mut self, start: u32, length: u32, steps: &mut Steps) {

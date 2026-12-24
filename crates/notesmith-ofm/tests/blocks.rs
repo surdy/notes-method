@@ -5,7 +5,7 @@ use notesmith_ofm::{Document, Kind, NodeId, THIRD_PARTY, parse};
 
 /// The kind and the text of each block.
 fn blocks(source: &str) -> Vec<(Kind, &str)> {
-    let note = parse(source);
+    let note = parse(source).unwrap();
     note.children(note.root())
         .map(|id| (note.kind(id), note.source(id)))
         .collect()
@@ -19,7 +19,7 @@ fn paragraphs(source: &str) -> Vec<&str> {
 
 /// The YAML, if there is frontmatter, its end, and what comes after it.
 fn frontmatter(source: &str) -> Option<(&str, usize, Vec<&str>)> {
-    let note = parse(source);
+    let note = parse(source).unwrap();
     let mut blocks = note.children(note.root());
     let first = blocks.next()?;
     if note.kind(first) != Kind::Frontmatter {
@@ -46,7 +46,9 @@ fn lines_with_only_white_space() {
     assert_eq!(paragraphs("a\n\t\nb"), ["a\n\t\nb"]);
     assert_eq!(paragraphs("a\n \t\n\nb"), ["a\n \t", "b"]);
     assert_eq!(paragraphs("a\n  "), ["a\n  "]);
+    assert_eq!(paragraphs("a\n    \u{a0}\nb"), ["a\n    \u{a0}\nb"]);
     // It ends a paragraph, but is not blank.
+    assert_eq!(paragraphs("a\n   \u{a0}\nb"), ["a", "   \u{a0}\nb"]);
     assert_eq!(paragraphs("a\n\u{a0}\nb"), ["a", "\u{a0}\nb"]);
     assert_eq!(paragraphs("a\n\u{b}\nb"), ["a", "\u{b}\nb"]);
 }
@@ -64,7 +66,7 @@ fn line_endings() {
 
 #[test]
 fn texts_have_their_place_in_the_file() {
-    let note = parse("\u{feff}é🎉\r\n b\n");
+    let note = parse("\u{feff}é🎉\r\n b\n").unwrap();
     let nodes: Vec<_> = note
         .walk()
         .map(|id| (note.kind(id), note.span(id)))
@@ -124,6 +126,9 @@ fn frontmatter_ends_at_its_fence() {
 #[test]
 fn what_is_no_frontmatter() {
     for source in [
+        "----\na: 1\n---\nText",
+        "--- a\nb: 1\n---\nText",
+        " ---\na: 1\n---\nText",
         "\n---\na: 1\n---\nText",         // boundary-blank-line-before
         "----\na: 1\n----\nText",         // boundary-four-dashes
         "---\nstatus: open\n...\n\nText", // boundary-dots-terminator
@@ -140,7 +145,7 @@ fn what_is_no_frontmatter() {
 /// The tree in short: code blocks as `[info|content]`, code as `<content>`, escapes as `^` and
 /// the character, and line endings as `/`, or as `!/` if they are hard. Blocks are apart by a space.
 fn short(source: &str) -> String {
-    let note = parse(source);
+    let note = parse(source).unwrap();
     let blocks = note.children(note.root()).map(|id| short_node(&note, id));
     blocks.collect::<Vec<_>>().join(" ")
 }

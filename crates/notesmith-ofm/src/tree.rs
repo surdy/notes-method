@@ -1,5 +1,6 @@
 //! The tree. Its nodes are in one vector, so neither walking nor dropping it recurses.
 
+use std::fmt;
 use std::num::NonZeroU32;
 use std::ops::Range;
 
@@ -9,14 +10,17 @@ pub const DEEPEST_BLOCK: usize = 100;
 /// How many inlines can be inside of each other in a block, without the innermost one.
 pub const DEEPEST_INLINE: usize = 100;
 
+/// What a node is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum Kind {
+    /// The whole note, and the root of its tree.
     Document,
     /// From the first fence to the last. Its child, if there is a line in between, is [`Kind::Yaml`].
     Frontmatter,
     /// The lines between the fences, without the last line ending.
     Yaml,
+    /// Lines of text. Its children are its inlines.
     Paragraph,
     /// Its children are its lines, without their indentation, and their endings.
     IndentedCode,
@@ -35,23 +39,41 @@ pub enum Kind {
     Text,
     /// In a paragraph or in code.
     LineEnding,
-    /// The only node of a note with a [`Refusal`], in place of [`Kind::Document`].
-    NotParsed,
 }
 
-/// Why a note was not parsed. It then has to be reported as such, and never as a note that has no
-/// links, tags or properties.
+/// Why a note was not parsed. It has to be reported as such, and never as a note without links, tags
+/// or properties.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub enum Refusal {
     /// It is too long for its offsets, at 4 GiB.
     TooManyBytes,
+    /// More than the budget of lines.
     TooManyLines,
+    /// More than the budget of nodes.
     TooManyNodes,
-    /// In a single block.
+    /// More than the budget of runs of a marker, in a single block.
     TooManyMarkers,
+    /// The system did not give the memory for one of the long lists.
+    OutOfMemory,
 }
 
-/// Belongs to the document that gave it.
+impl fmt::Display for Refusal {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::TooManyBytes => "the note is too long to be parsed",
+            Self::TooManyLines => "the note has too many lines to be parsed",
+            Self::TooManyNodes => "the note has too many parts to be parsed",
+            Self::TooManyMarkers => "a block of the note has too many markers to be parsed",
+            Self::OutOfMemory => "there is not enough memory to parse the note",
+        })
+    }
+}
+
+impl std::error::Error for Refusal {}
+
+/// Names a node of the document that gave it. In another document it can be a wrong node, or none.
+/// None is like an empty text without a parent.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct NodeId(u32);
 
@@ -76,9 +98,9 @@ impl Kind {
 }
 
 impl Node {
-    fn root(kind: Kind, end: u32) -> Self {
+    fn document(end: u32) -> Self {
         Self {
-            kind,
+            kind: Kind::Document,
             start: 0,
             end,
             parent: 0,
@@ -112,18 +134,25 @@ impl Nodes {
             .get_mut(id % Self::PART)
     }
 
-    fn push(&mut self, node: Node) {
-        self.count += 1;
-        match self.parts.last_mut() {
-            Some(part) if part.len() < Self::PART => part.push(node),
+    fn push(&mut self, node: Node) -> Result<(), Refusal> {
+        if self
+            .parts
+            .last()
+            .is_none_or(|part| part.len() >= Self::PART)
+        {
+            let mut part = Vec::new();
             // Only the first one grows, because most notes are small.
-            Some(_) => {
-                let mut part = Vec::with_capacity(Self::PART);
-                part.push(node);
-                self.parts.push(part);
+            if !self.parts.is_empty() {
+                part.try_reserve_exact(Self::PART)
+                    .map_err(|_| Refusal::OutOfMemory)?;
             }
-            None => self.parts.push(vec![node]),
+            self.parts.push(part);
         }
+        if let Some(part) = self.parts.last_mut() {
+            part.push(node);
+            self.count += 1;
+        }
+        Ok(())
     }
 }
 
@@ -132,33 +161,14 @@ impl Nodes {
 pub struct Document<'s> {
     source: &'s str,
     nodes: Nodes,
-    refusal: Option<Refusal>,
 }
 
 impl<'s> Document<'s> {
     pub(crate) fn new(source: &'s str, nodes: Nodes) -> Self {
-        Self {
-            source,
-            nodes,
-            refusal: None,
-        }
+        Self { source, nodes }
     }
 
-    pub(crate) fn refused(source: &'s str, refusal: Refusal) -> Self {
-        let mut nodes = Nodes::default();
-        nodes.push(Node::root(Kind::NotParsed, 0));
-        Self {
-            source,
-            nodes,
-            refusal: Some(refusal),
-        }
-    }
-
-    /// If there is one, nothing is known about what is in the note.
-    pub fn refusal(&self) -> Option<Refusal> {
-        self.refusal
-    }
-
+    /// The node that has all others, of [`Kind::Document`].
     pub fn root(&self) -> NodeId {
         NodeId(0)
     }
@@ -167,17 +177,15 @@ impl<'s> Document<'s> {
         self.nodes.get(id.0)
     }
 
+    /// What the node is.
     pub fn kind(&self, id: NodeId) -> Kind {
-        self.node(id).map_or(Kind::NotParsed, |node| node.kind)
+        self.node(id).map_or(Kind::Text, |node| node.kind)
     }
 
     /// In bytes of the text that was parsed, with byte order marks and line endings as they are.
     pub fn span(&self, id: NodeId) -> Range<usize> {
-        match self.node(id) {
-            Some(node) if id != self.root() => node.start as usize..node.end as usize,
-            // Not from the node, as a note that was refused may have more bytes than fit there.
-            _ => 0..self.source.len(),
-        }
+        self.node(id)
+            .map_or(0..0, |node| node.start as usize..node.end as usize)
     }
 
     /// The text of the span.
@@ -185,19 +193,23 @@ impl<'s> Document<'s> {
         self.source.get(self.span(id)).unwrap_or_default()
     }
 
+    /// The node that has this one, which only the document lacks.
     pub fn parent(&self, id: NodeId) -> Option<NodeId> {
         let node = self.node(id).filter(|_| id != self.root())?;
         Some(NodeId(node.parent))
     }
 
+    /// The first of [`Document::children`].
     pub fn first_child(&self, id: NodeId) -> Option<NodeId> {
         Some(NodeId(self.node(id)?.first_child?.get()))
     }
 
+    /// The next child of the same parent.
     pub fn next_sibling(&self, id: NodeId) -> Option<NodeId> {
         Some(NodeId(self.node(id)?.next?.get()))
     }
 
+    /// The nodes right below this one, in the order of the note.
     pub fn children(&self, id: NodeId) -> impl Iterator<Item = NodeId> + '_ {
         std::iter::successors(self.first_child(id), |id| self.next_sibling(*id))
     }
@@ -234,11 +246,11 @@ impl Builder {
     /// `most` is how many nodes it takes.
     pub(crate) fn new(end: u32, most: usize) -> Self {
         let mut nodes = Nodes::default();
-        nodes.push(Node::root(Kind::Document, end));
+        let refusal = nodes.push(Node::document(end)).err();
         Self {
             nodes,
             most,
-            refusal: None,
+            refusal,
             open: vec![Open {
                 id: 0,
                 is_inline: false,
@@ -308,22 +320,25 @@ impl Builder {
             return None;
         }
         let id = NonZeroU32::new(u32::try_from(self.nodes.count).ok()?)?;
-        let parent = self.open.last_mut()?;
-        let before = parent.last_child.replace(id);
-        let parent = parent.id;
-        let link = match before {
-            Some(before) => &mut self.nodes.get_mut(before.get())?.next,
-            None => &mut self.nodes.get_mut(parent)?.first_child,
-        };
-        *link = Some(id);
-        self.nodes.push(Node {
+        let parent = self.open.last()?;
+        let node = Node {
             kind,
             start,
             end,
-            parent,
+            parent: parent.id,
             first_child: None,
             next: None,
-        });
+        };
+        if let Err(refusal) = self.nodes.push(node) {
+            self.refuse(refusal);
+            return None;
+        }
+        let parent = self.open.last_mut()?;
+        let link = match parent.last_child.replace(id) {
+            Some(before) => &mut self.nodes.get_mut(before.get())?.next,
+            None => &mut self.nodes.get_mut(parent.id)?.first_child,
+        };
+        *link = Some(id);
         Some(id)
     }
 
@@ -373,6 +388,20 @@ mod tests {
         let note = Document::new("a", tree.finish().unwrap());
         assert_eq!(note.walk().count(), opened + 3);
         assert_eq!(note.children(note.root()).count(), 2);
+    }
+
+    #[test]
+    fn a_node_that_is_not_there_is_empty() {
+        let mut tree = Builder::new(1, 999);
+        tree.leaf(Kind::Text, 0, 1);
+        let id = Document::new("a", tree.finish().unwrap())
+            .walk()
+            .last()
+            .unwrap();
+        let note = Document::new("b", Builder::new(1, 999).finish().unwrap());
+        assert_eq!((note.kind(id), note.span(id)), (Kind::Text, 0..0));
+        assert_eq!((note.source(id), note.parent(id)), ("", None));
+        assert_eq!(note.children(id).count(), 0);
     }
 
     #[test]

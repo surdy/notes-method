@@ -7,8 +7,7 @@ use notesmith_ofm::{Document, Kind, NodeId, parse, parse_counting};
 /// Spans are on characters, inside of their parent and in order, and blocks have all of the text but
 /// white space and byte order marks.
 fn check(source: &str) {
-    let note = parse(source);
-    assert_eq!(note.refusal(), None);
+    let note = parse(source).unwrap();
     let mut covered = vec![false; source.len()];
     for id in note.walk() {
         let (kind, span) = (note.kind(id), note.span(id));
@@ -101,7 +100,7 @@ fn hard_patterns() {
 /// Counted, because times differ from run to run.
 #[test]
 fn steps_grow_with_the_note() {
-    let per_byte = |text: &str| parse_counting(text).1 as f64 / text.len() as f64;
+    let per_byte = |text: &str| parse_counting(text).unwrap().1 as f64 / text.len() as f64;
     let (small, large) = (common::all(1 << 14), common::all(1 << 18));
     for ((name, small), (_, large)) in small.iter().zip(&large) {
         let (small, large) = (per_byte(small), per_byte(large));
@@ -115,8 +114,7 @@ fn steps_grow_with_the_note() {
 fn a_very_long_line_is_no_reason_to_refuse() {
     let picture = "iVBORw0KGgo".repeat((20 << 20) / 11);
     let source = format!("[[First]] #tag\n\n![](data:image/png;base64,{picture})\n\n[[Last]]\n");
-    let (note, steps) = parse_counting(&source);
-    assert_eq!(note.refusal(), None);
+    let (note, steps) = parse_counting(&source).unwrap();
     let blocks: Vec<_> = note.children(note.root()).collect();
     assert_eq!(blocks.len(), 3);
     assert_eq!(note.source(blocks[0]), "[[First]] #tag");
@@ -129,7 +127,7 @@ fn a_very_long_line_is_no_reason_to_refuse() {
 fn nothing_recurses() {
     let run = || {
         for (_, text) in common::all(1 << 18) {
-            let note = parse(&text);
+            let note = parse(&text).unwrap();
             assert!(note.walk().count() > 0);
         }
     };

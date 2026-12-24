@@ -13,7 +13,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     while let Some((length, after)) = rest.split_once('\n') {
         let length = length.parse()?;
         let source = after.get(..length).ok_or("a note is too short")?;
-        let note = parse(source);
+        let note = parse(source)?;
         let nodes: Vec<_> = note.walk().skip(1).map(|id| node(&note, id)).collect();
         output.push_str(&nodes.join(","));
         output.push('\n');

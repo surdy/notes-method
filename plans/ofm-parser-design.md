@@ -19,9 +19,9 @@ One crate, `crates/notesmith-ofm`, with a module for each part. The parser does 
 modules, and they do not read the text again to find syntax: what is not in the tree does not exist.
 
 ```rust
-pub fn parse(source: &str) -> Document;                                      // cannot fail
+pub fn parse(source: &str) -> Result<Document, Refusal>;                     // only for a lack of memory
 pub mod html     { pub fn write(note: &Document, options: &Options, resolver: &dyn Resolver) -> String; }
-pub mod metadata { pub fn extract(note: &Document) -> Result<Metadata, Refusal>; }
+pub mod metadata { pub fn extract(note: &Document) -> Metadata; }
 pub trait Resolver { /* what a link points to; what an embedded note contains */ }
 pub const THIRD_PARTY: &str = include_str!("../THIRD-PARTY.md");
 ```
@@ -70,17 +70,18 @@ tags count. So the budgets are on what takes memory:
 | Entries in the look-ahead tables | 4 Mi for one paragraph, for backticks 8 bytes each. An entry is a **run of a marker**, not a byte. The memory is used again from paragraph to paragraph |
 | Bytes | only what the offsets allow, `u32`, so 4 GiB |
 
-A note beyond a budget is not parsed at all. **It says so**: `refusal()` gives the reason, and the
-tree is a single node `NotParsed`. The metadata of such a note is an error and not empty, so that
-nobody takes it for a note without links. The writer shows its text as it is.
+A note beyond a budget is not parsed at all, and neither is one for whose long lists the system has
+no memory. **`parse` then returns an error**, so nobody can take the note for one without links by
+walking an empty tree. Whoever calls it reports the note as not parsed, and can show its text as it
+is.
 
-**Nothing that is long grows in place**, as moving a vector takes its memory twice for a moment,
-which the test cannot see. Lines and runs of markers are counted before they are listed. Nodes are
-in parts of 4,096, of which only the first grows.
+**Nothing that is long grows in place**, as moving a vector takes its memory twice for a moment. The
+test counts both places. Lines and runs of markers are counted before they are listed. Nodes are in
+parts of 4,096, of which only the first grows.
 
 Measured up to step 2: at most 24 bytes are kept and 36 allocated at once for each byte of the note,
 the first with one letter in each line, the second with blank lines in code. Ordinary paragraphs
-keep 1, and a line of 20 MiB nearly nothing. The tests allow 32 and 40, and 180 MiB for whatever
+keep 1, and a line of 20 MiB nearly nothing. The tests allow 25 and 38, and 180 MiB for whatever
 note. The proof of concept has a table entry for each byte, about 160 bytes for each byte of the
 longest paragraph.
 
@@ -99,14 +100,36 @@ the order and replace the means:**
   Nothing outside needs the old starts again, as the lines were collected before. A list for each
   level would take 100 pieces for each lazy line below 100 quotes.
 - Containers wait in a list of work to do instead of calling the parser again.
-- Each line is looked at once per level of nesting. With a limit on nesting, that is linear.
+- Each line is looked at once per level of nesting. With a limit on nesting, that is linear, but not
+  cheap: see below.
 - What can start a block, and what can interrupt a paragraph, a list or a quote, are ordered lists,
   as there. The first character of the line rules most of them out.
 
+The review of step 1 had a prototype of quotes, lists, setext headings and indented code on this one
+list. Of 600,000 random texts, 14 differed from remark-parse 8, all in where the item of a list ends
+before a blank line. What it found has to be kept in mind when containers come:
+
+- **Whether a line has an ending depends on the block, not on the file.** The last line of a
+  container has none, even if one follows in the file. Today paragraphs and both kinds of code read
+  it from the piece, which is only right for the document. An empty last line of a container also
+  ends the paragraph.
+- **Time needs a budget too.** The prototype took about 500 steps for each byte of lazy lines below
+  100 quotes, 51 with 100 quote marks on every line, and 102 below 50 nested lists. That does not
+  grow with the note, but 100 times the work is too much for a large one. So each pattern gets a
+  bound of its own in the tests, instead of one for all, and the steps a budget with its own
+  refusal.
+- **Lazy lines may be cheaper.** Nothing is taken off a lazy line, so all levels ask the same text
+  whether it interrupts them. The answers could stay with the piece. To be tried and proven when
+  quotes come.
+- **What goes across blocks does not fit.** A `%%` or `$$` that opens in running text and closes
+  several blocks later is no list of whole lines. It may need a pass before the blocks. Captures
+  decide (#314, #321).
+
 **The limit on nesting** is 100 for blocks and, counted apart, 100 for inlines in a leaf block. What
 would open one more is not tried, so its markers are text and its content belongs to the level
-above. The rest of the note is parsed as usual. The numbers are guesses: what Obsidian does with
-deep notes has not been captured (see [Open](#open)).
+above. A list takes two levels, itself and its item, so 100 levels are 50 nested lists. The rest of
+the note is parsed as usual. The numbers are guesses: what Obsidian does with deep notes has not
+been captured (see [Open](#open)).
 
 **White space is two different classes**, and confusing them changes rules:
 
@@ -345,6 +368,7 @@ then.
 | label over a blank line | `[a`, blank line, `b]: c`, blank line, then a link to it |
 | paragraph goes on | `a`, a line with one tab, `b` |
 | code goes on to the second line's end | four spaces and `a`, a line of four spaces, `b`: where does the section end? |
+| where the item of a list ends before a blank line | an item, a line of spaces, then text that is indented less, the same, and more than its content; also in a list in a list |
 | a fence | three spaces, a tab, then ` ``` ` |
 | no code, a paragraph | a tab and `a`, then a space, a tab and `b` |
 | ends the paragraph, starts one | `a`, a line with U+00A0, `b` |
