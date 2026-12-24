@@ -29,6 +29,11 @@ npm run dev
 npm run dev -- --open
 ```
 
+The dev server is another origin than the daemon. To use it with a daemon, open
+`http://localhost:5173/app/?apiBase=http://127.0.0.1:27183` and set
+`allowed_origins = ["http://localhost:5173"]` in the `[daemon]` section of the daemon's
+`config.toml`. The app that a daemon serves ignores `apiBase`.
+
 ## Building
 
 To create a production version of your app:

@@ -33,6 +33,8 @@ default_vault = "work"
 [daemon]
 bind = "127.0.0.1:27183"
 auto_start = true
+# allowed_hosts = ["notes.example.com"]
+# allowed_origins = ["chrome-extension://<id of the web clipper>"]
 
 [vaults.work]
 path = "/Users/me/Notes/work"
@@ -45,7 +47,35 @@ Fields:
 - `default_vault` — vault name used when no `--vault` is specified
 - `daemon.bind` — address and port for the HTTP daemon (default: `127.0.0.1:27183`)
 - `daemon.auto_start` — whether CLI commands auto-start the daemon (default: `true`)
+- `daemon.allowed_hosts` — host names under which the daemon may be reached, without scheme and port. `localhost`, IP addresses and a host name in `daemon.bind` are always allowed (default: empty)
+- `daemon.allowed_origins` — origins of web pages and browser extensions that may use the daemon besides Notesmith's own app: scheme, host and port, compared exactly (default: empty)
 - `vaults.<name>.path` — filesystem path to each vault root
+
+### Who may use the daemon
+
+The daemon has no login. So that not every website you visit can read and change your
+notes, it answers a web page only when that is Notesmith's own app, and it refuses requests
+for a host name it does not know. Command-line tools and other local programs are not
+affected. A refused request gets `403` with a message that names the missing setting; the
+daemon log has it too. Changes of both lists take effect without a restart.
+
+You need to add something when you
+
+| Situation | Setting |
+|---|---|
+| reach the daemon under a host name, for example `http://server:27183`, a Tailscale MagicDNS name, or a proxy that passes `Host` on | `allowed_hosts = ["server"]` |
+| use the app in a browser through a proxy **without HTTPS** that sends its own address as `Host` (the default of nginx) or drops the port | `allowed_origins = ["http://notes.example.com"]` |
+| use the [web clipper extension](../ui/extension/README.md) | `allowed_origins = ["chrome-extension://<id>"]` |
+| run the frontend with `vite dev` against a daemon | `allowed_origins = ["http://localhost:5173"]` |
+
+Proxies should pass `Host` on (for nginx `proxy_set_header Host $http_host;`). The app works
+behind an HTTPS proxy that replaces it too, without any setting, because the browser confirms
+that app and daemon belong together. But the daemon then cannot refuse foreign host names, so
+the proxy has to.
+
+An origin in `allowed_origins` can do everything the app can: read, change and delete
+notes, and run jobs. An entry that cannot match is ignored, with an error in the log. See
+[ADR 0028](adr/0028-one-access-check-for-the-daemon.md).
 
 ### AI agent discovery (`[agents]`)
 

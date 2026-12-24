@@ -92,6 +92,7 @@ fn empty_shared_state(config_root: &Path) -> SharedAppState {
         transcripts: Default::default(),
         permissions: Default::default(),
         vault_watchers: Default::default(),
+        access: Default::default(),
     }))
 }
 

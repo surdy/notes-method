@@ -4,6 +4,22 @@ The daemon listens on `127.0.0.1:27183` by default (configurable via `--bind` or
 
 All API endpoints are unauthenticated — the daemon is designed for local use.
 
+## Access
+
+Every request, whatever its path and method, is checked before it is handled ([ADR 0028](adr/0028-one-access-check-for-the-daemon.md)). The daemon answers `403` when
+
+- `Host` is not `localhost`, an IP address, the host of `daemon.bind`, or listed in `daemon.allowed_hosts` (`"error": "host_not_allowed"`);
+- `Origin` is neither the address of the daemon itself (`Host`, or whatever the browser confirms with `Sec-Fetch-Site: same-origin`), nor the embedded app (`notesmith-app://localhost`, `http://notesmith-app.localhost`, `https://notesmith-app.localhost`), nor listed in `daemon.allowed_origins` (`"error": "origin_not_allowed"`);
+- there is no `Origin`, but `Sec-Fetch-Site` says that another site started the request. Only links to `/app/` are answered.
+
+Without `Sec-Fetch-Site`, `GET` requests below `/app/` are answered for every `Origin`. They are the static files of the app.
+
+```json
+{ "error": "host_not_allowed", "message": "This daemon does not know the host name 'server:27183'. …" }
+```
+
+curl, the CLI and other programs send neither `Origin` nor `Sec-Fetch-Site`. Allowed origins other than the daemon's own get CORS headers. See [Who may use the daemon](vault-configuration.md#who-may-use-the-daemon) for the settings.
+
 ## Version Negotiation
 
 All daemon API and admin responses include compatibility headers:
@@ -186,11 +202,10 @@ curl -i http://127.0.0.1:27183/api/v/work/config
 
 ### `PUT /api/v/{vault}/config`
 
-Update the vault configuration. Requires an `If-Match` header with the current config hash (from a prior `GET`) for optimistic concurrency control. The `WriteGuard` extractor checks the `Origin` header — only `tauri://localhost`, `notesmith-app://localhost`, `http://notesmith-app.localhost`, `https://notesmith-app.localhost`, `http://localhost`, and `http://127.0.0.1` origins are allowed for writes. Requests with no `Origin` header (curl, CLI) are permitted.
+Update the vault configuration. Requires an `If-Match` header with the current config hash (from a prior `GET`) for optimistic concurrency control.
 
 **Request headers:**
 - `If-Match: "a1b2c3d4..."` — required, config hash from prior GET
-- `Origin` — optional, checked against allowed origins
 
 **Request body:** Full `VaultConfig` object:
 ```json
@@ -225,7 +240,6 @@ Update the vault configuration. Requires an `If-Match` header with the current c
 - Missing capture/daily folders produce warnings (non-blocking)
 
 **Errors:**
-- `403` — origin not allowed (cross-origin write attempt)
 - `404` — vault not found
 - `409` — conflict (config was modified externally since your GET; response includes current config and hash)
 - `422` — validation failed (response includes `errors` map)
@@ -1478,14 +1492,23 @@ curl -X POST http://127.0.0.1:27183/api/v/work/daily/2025-06-15
 
 ### `GET /api/v/{vault}/periodic/{kind}/current`
 
-Get the current periodic note for `daily`, `weekly`, `monthly`, `quarterly`, or `yearly`, creating it if missing.
+Get the current periodic note for `daily`, `weekly`, `monthly`, `quarterly`, or `yearly`. A missing note is a `404` (`"error": "periodic_note_not_found"`).
+
+### `POST /api/v/{vault}/periodic/{kind}/current`
+
+The same, but creates the note if it is missing. No request body.
+
+Until December 2026 `GET` created the note, and there was no `POST`. When `notesmith periodic open` and the daemon are of different ages:
+
+- an older command with a newer daemon opens notes that exist, and fails with `404` and `periodic_note_not_found` for a missing one;
+- a newer command with an older daemon always fails with `405 Method Not Allowed`.
 
 **Query parameters:**
 - `offset` — optional integer offset from the current period (`-1`, `0`, `1`, ...)
 
 **Example:**
 ```bash
-curl "http://127.0.0.1:27183/api/v/work/periodic/weekly/current?offset=-1"
+curl -X POST "http://127.0.0.1:27183/api/v/work/periodic/weekly/current?offset=-1"
 ```
 
 **Response:** `200 OK`
@@ -2420,8 +2443,11 @@ The daemon serves plain HTTP and defers authentication under the LAN/VPN trust m
 ```nginx
 location /mcp/ {
     proxy_pass http://127.0.0.1:27183;
+    proxy_set_header Host $http_host;
     proxy_buffering off;
     proxy_set_header Connection '';
     proxy_http_version 1.1;
 }
 ```
+
+Let the proxy pass `Host` on, for every location, and set `allowed_hosts = ["notes.example.com"]` in the daemon's `[daemon]` section. nginx does so only with the `proxy_set_header Host` line above. By default it sends the address in `proxy_pass` instead. The daemon accepts that, but then it cannot see foreign host names, and the proxy has to refuse them itself: without HTTPS, a website that points its own name at the proxy could otherwise read your notes. See [Who may use the daemon](vault-configuration.md#who-may-use-the-daemon).

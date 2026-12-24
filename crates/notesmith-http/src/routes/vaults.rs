@@ -12,7 +12,6 @@ use serde_json::{Value, json};
 
 use crate::events::{self, EventType, VaultEvent};
 use crate::server::SharedAppState;
-use crate::write_guard::WriteGuard;
 
 use super::helpers::internal_error;
 
@@ -81,7 +80,6 @@ pub async fn list_vaults(
 
 pub async fn add_vault(
     State(state): State<SharedAppState>,
-    _guard: WriteGuard,
     Json(body): Json<AddVaultRequest>,
 ) -> Result<(StatusCode, Json<Value>), (StatusCode, Json<Value>)> {
     let config_path = {
@@ -201,7 +199,6 @@ pub async fn add_vault(
 pub async fn update_vault(
     State(state): State<SharedAppState>,
     Path(vault_name): Path<String>,
-    _guard: WriteGuard,
     Json(body): Json<UpdateVaultRequest>,
 ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
     let config_path = {
@@ -247,7 +244,6 @@ pub async fn remove_vault(
     State(state): State<SharedAppState>,
     Path(vault_name): Path<String>,
     Query(query): Query<RemoveVaultQuery>,
-    _guard: WriteGuard,
 ) -> Result<StatusCode, (StatusCode, Json<Value>)> {
     let config_path = {
         let state = state.read().await;
@@ -306,7 +302,6 @@ pub async fn remove_vault(
 
 pub async fn set_default_vault(
     State(state): State<SharedAppState>,
-    _guard: WriteGuard,
     Json(body): Json<SetDefaultRequest>,
 ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
     let config_path = {
@@ -347,7 +342,6 @@ pub async fn reindex_vault(
     State(state): State<SharedAppState>,
     Path(vault_name): Path<String>,
     Query(query): Query<ReindexVaultQuery>,
-    _guard: WriteGuard,
 ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
     if query.cache_only && query.search_only {
         return Err((
@@ -426,7 +420,6 @@ mod tests {
         events::{EventBuffer, create_event_channel},
         server::{AppState, SharedAppState, VaultState},
         watcher::WatcherState,
-        write_guard::WriteGuard,
     };
 
     use super::{
@@ -450,6 +443,7 @@ mod tests {
             transcripts: Default::default(),
             permissions: Default::default(),
             vault_watchers: Default::default(),
+            access: Default::default(),
         }))
     }
 
@@ -478,7 +472,6 @@ mod tests {
 
         let (status, body) = add_vault(
             State(state.clone()),
-            WriteGuard,
             Json(AddVaultRequest {
                 name: "fresh".to_string(),
                 path: new_root.to_string_lossy().into_owned(),
@@ -522,7 +515,6 @@ mod tests {
 
         let (status, body) = add_vault(
             State(state),
-            WriteGuard,
             Json(AddVaultRequest {
                 name: "fresh".to_string(),
                 path: temp_dir.path().join("fresh").to_string_lossy().into_owned(),
@@ -550,7 +542,6 @@ mod tests {
 
         let (status, body) = add_vault(
             State(state.clone()),
-            WriteGuard,
             Json(AddVaultRequest {
                 name: "kitted".to_string(),
                 path: new_root.to_string_lossy().into_owned(),
@@ -595,7 +586,6 @@ mod tests {
 
         let (_status, body) = add_vault(
             State(state.clone()),
-            WriteGuard,
             Json(AddVaultRequest {
                 name: "bare".to_string(),
                 path: new_root.to_string_lossy().into_owned(),
@@ -622,7 +612,6 @@ mod tests {
 
         let (status, body) = add_vault(
             State(state.clone()),
-            WriteGuard,
             Json(AddVaultRequest {
                 name: "nope".to_string(),
                 path: new_root.to_string_lossy().into_owned(),
@@ -663,7 +652,6 @@ mod tests {
             State(state),
             Path("work".to_string()),
             Query(RemoveVaultQuery::default()),
-            WriteGuard,
         )
         .await
         .unwrap();
@@ -688,7 +676,6 @@ mod tests {
             State(state),
             Path("work".to_string()),
             Query(RemoveVaultQuery { delete_files: true }),
-            WriteGuard,
         )
         .await
         .unwrap();
@@ -759,6 +746,7 @@ mod tests {
             transcripts: Default::default(),
             permissions: Default::default(),
             vault_watchers: Default::default(),
+            access: Default::default(),
         }));
 
         fs::write(
@@ -774,7 +762,6 @@ mod tests {
                 cache_only: true,
                 search_only: false,
             }),
-            WriteGuard,
         )
         .await
         .unwrap();
@@ -814,7 +801,6 @@ mod tests {
                 cache_only: false,
                 search_only: true,
             }),
-            WriteGuard,
         )
         .await
         .unwrap();

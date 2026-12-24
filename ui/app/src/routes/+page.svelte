@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { onMount } from 'svelte';
+	import { onMount, untrack } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { base } from '$app/paths';
 	import type { CustomItem } from '$lib/api';
@@ -23,7 +23,7 @@
 	import VersionBanner from '$lib/components/VersionBanner.svelte';
 	import OpenFolderAsVaultModal from '$lib/components/OpenFolderAsVaultModal.svelte';
 	import GitHistoryModal from '$lib/components/GitHistoryModal.svelte';
-	import { versionMismatch } from '$lib/api/core';
+	import { accessRefusal, versionMismatch } from '$lib/api/core';
 	import { inputPalette } from '$lib/input-palette.svelte';
 	import { tabStore } from '$lib/tab-store.svelte';
 	import { vaultStore } from '$lib/stores.svelte';
@@ -259,6 +259,17 @@
 			unlistenSettings?.();
 			shell.teardown();
 		};
+	});
+
+	// Start over once the daemon accepts the app: it has no vault yet when it was refused
+	// from the beginning.
+	let wasRefused = false;
+	$effect(() => {
+		const refused = $accessRefusal !== null;
+		if (wasRefused && !refused && !untrack(() => vaultStore.currentVault)) {
+			void shell.init(new URL(window.location.href).searchParams.get('vault'), vaults);
+		}
+		wasRefused = refused;
 	});
 
 	let dockSegmentVault = '';

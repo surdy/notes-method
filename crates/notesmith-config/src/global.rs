@@ -257,6 +257,15 @@ pub struct DaemonConfig {
     pub bind: String,
     #[serde(default = "default_auto_start")]
     pub auto_start: bool,
+    /// Host names under which the daemon may be reached, besides `localhost`, IP
+    /// addresses and a name given in `bind`. A name without a port, such as
+    /// `notes.example.com`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub allowed_hosts: Vec<String>,
+    /// Origins of web pages and browser extensions that may use the daemon, besides
+    /// Notesmith's own app. Compared exactly, for example `http://localhost:5173`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub allowed_origins: Vec<String>,
 }
 
 fn default_bind() -> String {
@@ -272,6 +281,8 @@ impl Default for DaemonConfig {
         Self {
             bind: default_bind(),
             auto_start: default_auto_start(),
+            allowed_hosts: Vec::new(),
+            allowed_origins: Vec::new(),
         }
     }
 }
@@ -355,6 +366,7 @@ mod tests {
             daemon: DaemonConfig {
                 bind: "0.0.0.0:8080".to_string(),
                 auto_start: false,
+                ..Default::default()
             },
             default_vault: Some("work".to_string()),
             vaults: BTreeMap::new(),
@@ -384,6 +396,24 @@ mod tests {
         let config = GlobalConfig::load_from(&path).unwrap();
 
         assert_eq!(config, GlobalConfig::default());
+    }
+
+    #[test]
+    fn allowed_hosts_and_origins_survive_a_rewrite_of_the_file() {
+        let temp_dir = TempDir::new().unwrap();
+        let path = temp_dir.path().join("config.toml");
+        fs::write(
+            &path,
+            "[daemon]\nallowed_hosts = [\"notes.example.com\"]\nallowed_origins = [\"http://localhost:5173\"]\n",
+        )
+        .unwrap();
+
+        let config = GlobalConfig::load_from(&path).unwrap();
+        config.save_to(&path).unwrap();
+        let config = GlobalConfig::load_from(&path).unwrap();
+
+        assert_eq!(config.daemon.allowed_hosts, ["notes.example.com"]);
+        assert_eq!(config.daemon.allowed_origins, ["http://localhost:5173"]);
     }
 
     #[test]

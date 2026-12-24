@@ -37,10 +37,22 @@ export async function ensureHostPermission(baseUrl) {
   return chrome.permissions.request({ origins: [origin] });
 }
 
+// The daemon says in `message` which setting is missing, for example when this
+// extension is not listed in `allowed_origins`.
+async function daemonError(res, fallback) {
+  const body = await res.json().catch(() => ({}));
+  return new DaemonError(
+    body.message || body.error || `${fallback} (${res.status})`,
+  );
+}
+
+// The daemon answered, and refused.
+export class DaemonError extends Error {}
+
 export async function fetchVaults(baseUrl) {
   const res = await fetch(`${baseUrl}/api/app/vaults`);
   if (!res.ok) {
-    throw new Error(`vault list failed (${res.status})`);
+    throw await daemonError(res, "vault list failed");
   }
   const vaults = await res.json();
   return Array.isArray(vaults) ? vaults : [];
@@ -55,9 +67,8 @@ export async function clipUrl(baseUrl, vault, url, tags) {
       body: JSON.stringify({ url, tags }),
     },
   );
-  const body = await res.json().catch(() => ({}));
   if (!res.ok) {
-    throw new Error(body.error || `clip failed (${res.status})`);
+    throw await daemonError(res, "clip failed");
   }
-  return body;
+  return res.json();
 }

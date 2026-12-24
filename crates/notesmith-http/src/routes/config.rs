@@ -14,7 +14,6 @@ use crate::config_io::{
     load_vault_config_with_hash, validate_sidebar_config, validate_vault_config,
 };
 use crate::server::SharedAppState;
-use crate::write_guard::WriteGuard;
 
 use super::helpers::internal_error;
 use super::notes::{FolderSort, SortDir, default_sort, default_sort_dir};
@@ -138,7 +137,6 @@ pub async fn get_sidebar_config(
 pub async fn put_sidebar_config(
     State(state): State<SharedAppState>,
     Path(vault_name): Path<String>,
-    _guard: WriteGuard,
     headers: axum::http::HeaderMap,
     Json(body): Json<SidebarConfig>,
 ) -> Result<axum::response::Response, (StatusCode, Json<Value>)> {
@@ -261,7 +259,6 @@ pub async fn get_vault_config(
 pub async fn put_vault_config(
     State(state): State<SharedAppState>,
     Path(vault_name): Path<String>,
-    _guard: WriteGuard,
     headers: axum::http::HeaderMap,
     Json(body): Json<VaultConfig>,
 ) -> Result<axum::response::Response, (StatusCode, Json<Value>)> {

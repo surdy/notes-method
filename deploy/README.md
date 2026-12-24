@@ -132,6 +132,10 @@ Key things to set in `config.toml`:
 - **`[vaults.name]`** — one entry per vault, `path` must match the
   container-side mount point (e.g. `/vaults/notes`)
 - **`default_vault`** — the vault used when `--vault` is not specified
+- **`allowed_hosts`** under `[daemon]` — needed as soon as you use a host name, such as
+  `http://server:27183/app/` or a Tailscale MagicDNS name, instead of an IP address.
+  Without it the daemon answers `403` and names this setting. See
+  [Who may use the daemon](../docs/vault-configuration.md#who-may-use-the-daemon).
 
 The container's `/config` mount must be writable. Notesmith updates
 `/config/notesmith/config.toml` when vaults are added, renamed, removed, or when
