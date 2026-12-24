@@ -835,6 +835,9 @@ fn a_definition_has_a_budget() {
     assert!(write(1_000, 1_000).is_ok());
     assert_eq!(write(2_000, 1_000), Err(Refusal::TooMuchHtml));
     assert!(write(100_000, 10).is_ok());
+    // A long note may have a little more, but not many times itself.
+    assert!(write(4, 400_000).is_ok());
+    assert_eq!(write(10, 400_000), Err(Refusal::TooMuchHtml));
 }
 
 /// The address is read as a whole before it is asked whether it runs a program, and only once.

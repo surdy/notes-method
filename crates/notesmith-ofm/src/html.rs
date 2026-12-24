@@ -335,7 +335,7 @@ impl Writer<'_> {
             self.html.push(match self.note.kind(*id) {
                 Kind::Emphasis => "</em>",
                 Kind::Strong => "</strong>",
-                Kind::Strikethrough if !self.lost.contains(id) => "</del>",
+                Kind::Strikethrough => "</del>",
                 _ => "",
             });
         }

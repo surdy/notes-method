@@ -273,14 +273,22 @@ fn definitions() {
     let metadata = extract(&note, "a.md", &NoFiles).unwrap();
     // From remark-parse 8 alone.
     assert_eq!(metadata.reference_links[0].id, "c\nd");
+    let sections = |source: &str| {
+        let sections = extract(&parse(source).unwrap(), "a.md", &NoFiles).unwrap();
+        let names = sections.sections.iter().map(|it| it.kind.name());
+        names.collect::<Vec<_>>().join(" ")
+    };
+    assert_eq!(
+        sections("[a]: b\n[c]: d\n\ne"),
+        "definition definition paragraph"
+    );
 }
 
 #[test]
 fn notes_that_are_not_there_have_no_extension() {
-    // note-links/boundary-encoded-slash-and-hash, link-extensions/other-extension, note-links/boundary-query.
-    // That it is the same with wikilinks is a guess, and so is `.MD`.
-    let source =
-        "[a](b.md) [a](b) [[b.md#c]] [a](c.txt) [a](d.md%23e) [a](d.md?e) [a](./f.md) [[g.MD]]";
+    // note-links/boundary-encoded-slash-and-hash, link-extensions/other-extension, note-links/boundary-query,
+    // embed-missing/markdown-note. That it is the same with wikilinks is a guess, and so is `.MD`.
+    let source = "[a](b.md) [a](b) [[b.md#c]] [a](c.txt) [a](d.md%23e) [a](d.md?e) [a](./f.md) ![a](b.md) [[g.MD]]";
     let metadata_of = parse(source).unwrap();
     let metadata = extract(&metadata_of, "a.md", &NoFiles).unwrap();
     let names: Vec<_> = metadata
@@ -292,7 +300,7 @@ fn notes_that_are_not_there_have_no_extension() {
         names,
         [
             "./f 1",
-            "b 3",
+            "b 4",
             "c.txt 1",
             "d.md%23e 1",
             "d.md?e 1",
