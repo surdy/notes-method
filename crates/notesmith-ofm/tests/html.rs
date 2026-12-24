@@ -218,7 +218,7 @@ fn languages_are_classes() {
         "a\u{c}copy-code-button",
         "language-a\u{fffd}copy-code-button",
     );
-    none("a\0&quot;", "language-a\u{fffd}&amp;quot;");
+    none("a\0&amp;quot;", "language-a\u{fffd}&amp;quot;");
 }
 
 #[test]
@@ -469,6 +469,138 @@ fn entities() {
     check("a  \n&#32;&#32;b", "a<br>\n b");
     check("a  \n &#32;b", "a<br>\n b");
     check_paragraph("a&#32; \nb", "a \nb", "a <br>\nb");
+}
+
+#[test]
+fn languages_can_have_entities() {
+    let check = |source: &str, classes: [&str; 2]| {
+        let [pre, code] = classes;
+        let expected = format!("<pre class=\"{pre}\"><code class=\"{code}\">a\n</code>§</pre>");
+        check(&format!("```{source}\na\n```"), &expected);
+    };
+    // commonmark/entity-and-numeric-character-references/977eed4b55
+    let classes = ["language-none", "language-föö language-none is-loaded"];
+    check(" f&ouml;&ouml;", classes);
+    // Not captured. The rules are those of a language without entities.
+    check(
+        "&#82;ust&#32;b",
+        ["language-rust", "language-rust is-loaded"],
+    );
+    let classes = [
+        "language-none",
+        "language-a\u{fffd}b language-none is-loaded",
+    ];
+    check("a&nbsp;b".replace("&nbsp;", "&NewLine;").as_str(), classes);
+    // From remark-parse 8 alone: at the start, a space is a part of it.
+    let classes = [
+        "language-none",
+        "language-\u{fffd}a language-none is-loaded",
+    ];
+    check("&#32;a b", classes);
+    let classes = [
+        "language-none",
+        "language-&quot;&gt;&lt;b&gt; language-none is-loaded",
+    ];
+    check("&quot;&gt;&lt;b&gt;", classes);
+}
+
+/// The address is read as a whole before it is asked whether it runs a program, and only once.
+#[test]
+fn addresses_with_entities() {
+    let link = |source: &str| {
+        let page = page(source, true);
+        let start = page.find("<a ").expect(&page);
+        page[start..]
+            .split_inclusive("</a>")
+            .next()
+            .unwrap()
+            .to_string()
+    };
+    let address = |source: &str| {
+        let link = link(source);
+        let href = link.strip_prefix("<a href=\"");
+        href.map(|rest| rest.split('"').next().unwrap().to_string())
+    };
+    // None of these is captured. What is decoded is from remark-parse 8, and how it is written from
+    // autolinks/unicode-path.
+    let some = |href: &str| Some(href.to_string());
+    assert_eq!(address("<x://a?b&amp;c>"), some("x://a?b&amp;c"));
+    assert_eq!(
+        address("<x://a?b&copy=c&auml;>"),
+        some("x://a?b&amp;copy=c%C3%A4")
+    );
+    assert_eq!(
+        address("<x://a?b&amp;amp;c&#38;lt;>"),
+        some("x://a?b&amp;amp;c&amp;lt;")
+    );
+    assert_eq!(
+        address("<x://&quot;&gt;&Tab;&#0;>"),
+        some("x://%22%3E%09%EF%BF%BD")
+    );
+    assert_eq!(address("<x://%&#52;1>"), some("x://%41"));
+    assert_eq!(address("<a&#58;b@c>"), some("mailto:a:b@c"));
+    // If the text shows something else, the address is there for the pointer.
+    let label = "aria-label=";
+    assert!(!link("<x://a?b&amp;c>").contains(label));
+    assert!(link("<x://a?b&copy=c>").contains(label));
+    assert!(link("<x://a?b&copy=c>").ends_with(">x://a?b©=c</a>"));
+
+    for program in [
+        "&#106;avascript://%0aalert(1)",
+        "&#x6A;&#x41;vascript://a",
+        "&#0000000106;avascript://a",
+        "java&Tab;script://a",
+        "java&#9;script://a",
+        "&NewLine;java&NewLine;script://a",
+        "&#1;&#32;javascript://a",
+        "javascript&colon;//a?b://c",
+        "javascript&#58;//a?b://c",
+        "javascript&#x3a;alert('://')",
+        "vb&#115;cript://a",
+        "&#100;ata&colon;text/html,://",
+    ] {
+        assert_eq!(address(&format!("<{program}>")), None, "{program}");
+        assert_eq!(address(&format!("> - a <{program}>")), None, "{program}");
+    }
+    // The meaning of an entity is not read again, here or by the browser. So these run nothing.
+    for (source, expected) in [
+        ("&amp;#106;avascript://a", "&amp;#106;avascript://a"),
+        ("&#38;#106;avascript://a", "&amp;#106;avascript://a"),
+        ("&amp;amp;#106;avascript://a", "&amp;amp;#106;avascript://a"),
+        ("java&amp;Tab;script://a", "java&amp;Tab;script://a"),
+        (
+            "javascript&amp;colon;//a?b://c",
+            "javascript&amp;colon;//a?b://c",
+        ),
+        // Without `;` it is none in an address.
+        ("&#106avascript://a", "&amp;#106avascript://a"),
+        ("java&Tabscript://a", "java&amp;Tabscript://a"),
+    ] {
+        assert_eq!(address(&format!("<{source}>")), some(expected));
+    }
+}
+
+/// links/link-characters/ampersand-entity: Obsidian does not decode them there. So the page has to say that
+/// they are none.
+#[test]
+fn wikilinks_have_no_entities() {
+    for target in [
+        "&#106;avascript:alert(1)",
+        "javascript&colon;alert(1)",
+        "java&Tab;script:a",
+        "java&NewLine;script:a",
+        "&amp;#106;avascript:a",
+    ] {
+        let page = page(&format!("[[{target}]] [[{target}|{target}]]"), true);
+        let escaped = target.replace('&', "&amp;");
+        assert_eq!(page.matches(&format!(" href=\"{escaped}\"")).count(), 2);
+        assert!(page.contains(&format!(">{escaped}</a>")), "{page}");
+        // Between the target and its heading there is a `>`.
+        let other = page.replace("&amp;", "").replace("&gt;", "");
+        assert!(!other.contains('&'), "{page}");
+    }
+    let program = page("[[javascript:&amp;]]", true);
+    assert!(!program.contains(" href="), "{program}");
 }
 
 /// Takes away the only tags there can be, and gives the text.

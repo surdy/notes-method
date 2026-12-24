@@ -687,6 +687,28 @@ fn entities() {
 }
 
 #[test]
+fn entities_after_a_fence_and_in_addresses() {
+    // commonmark/entity-and-numeric-character-references/977eed4b55
+    let source = "``` f&ouml;&ouml;\nfoo\n```";
+    assert_eq!(short(source), "[f‘&ouml;’‘&ouml;’|foo]");
+    // From remark-parse 8 alone. After a fence, escapes are read first.
+    assert_eq!(
+        short("~~~ \\&amp\\; \\\\&lt \\a&"),
+        "[‘\\&amp\\;’ ^^‘&lt’ \\a&|]"
+    );
+    assert_eq!(short("~~~ &\\#38; \\&a; &a\\;"), "[‘&\\#38;’ ^&a; &a^;|]");
+    assert_eq!(
+        short("<a://b?c&amp;d&copy=e>"),
+        "@(a://b?c‘&amp;’d‘&copy’=e)"
+    );
+    assert_eq!(short("<mailto:a&#64;b@c>"), "@(a‘&#64;’b@c)");
+    assert_eq!(short("<a://b\\&amp;>"), "@(a://b\\‘&amp;’)");
+    // What makes it an address has to stand there as such.
+    assert_eq!(short("<a&colon;//b>"), "<a‘&colon;’//b>");
+    assert_eq!(short("&lt;a://b>"), "‘&lt;’a://b>");
+}
+
+#[test]
 fn wikilinks() {
     // wikilinks/, link-nested-headings/then-block
     assert_eq!(short("a [[b]] [[ c # d | e ]]."), "a {b} {c # d|e}.");

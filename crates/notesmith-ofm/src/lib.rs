@@ -35,7 +35,6 @@ mod block;
 mod chars;
 mod container;
 mod entities;
-#[cfg_attr(not(test), expect(dead_code, reason = "the next change uses the rest"))]
 mod entity;
 pub mod html;
 mod inline;

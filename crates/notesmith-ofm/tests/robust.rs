@@ -268,8 +268,9 @@ fn steps_are_counted() {
         ("<b>\n\n<p>\nc\n\n<!--\n-->", 157),
         ("a <b c='d'> </b> <e\n", 116),
         ("a <!--b--> <!c d> <?e?> <![CDATA[f]]>\n", 187),
-        ("<a://b> <a@b> <c\n", 86),
+        ("<a://b> <a@b> <c\n", 94),
         ("a &amp; &copyb &c; &#65; & b\n", 156),
+        ("```&amp;\\&#65\n```\n<a://b&amp;c&d>\n", 237),
     ] {
         assert_eq!(parse_counting(source).unwrap().1, expected, "{source:?}");
     }

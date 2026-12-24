@@ -2,7 +2,8 @@
 
 use crate::chars::{is_blank, is_white_space};
 use crate::container::{Item, interrupts_with_list, list, quote, starts_list, starts_quote};
-use crate::inline::{Inlines, add_unescaped};
+use crate::entity::Rules;
+use crate::inline::{Inlines, add_decoded};
 use crate::raw_html::{self, End};
 use crate::source::{Lines, Piece, Steps, offset};
 use crate::tree::{Builder, Kind, Refusal};
@@ -420,7 +421,7 @@ fn fenced_code(
             let info_end = first.text_end - offset(blank);
             let info_start = info_end - offset(info.len());
             if tree.open(Kind::Info, info_start) {
-                add_unescaped(source, info_start, info_end, tree, steps);
+                add_decoded(source, info_start, info_end, Rules::Unescaped, tree, steps);
                 tree.close(info_end);
             }
         }

@@ -280,37 +280,35 @@ impl Writer<'_> {
 
     /// Obsidian draws only this spelling. The page has the source, for whoever draws it.
     fn is_diagram(&self, code: NodeId) -> bool {
-        self.note.kind(code) == Kind::FencedCode && is(language(self.note, code), "mermaid")
+        self.note.kind(code) == Kind::FencedCode && language(self.note, code).eq("mermaid".chars())
     }
 
     /// The classes are those that Prism, which colours the code in Obsidian, leaves behind. It takes
     /// any language of ASCII word characters and `-`, also if it does not know it.
     fn fence(&mut self, code: NodeId) {
         self.code = Code::Block;
-        let parts = || language(self.note, code);
-        if parts().all(str::is_empty) {
+        let language = || language(self.note, code);
+        if language().next().is_none() {
             self.html.push("<pre><code>");
-        } else if is(parts(), "mermaid") {
+        } else if language().eq("mermaid".chars()) {
             self.html.push(r#"<div class="mermaid node-insert-event">"#);
-        } else if parts()
-            .flat_map(str::bytes)
-            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
-        {
+        } else if language().all(|it| it.is_ascii_alphanumeric() || matches!(it, '_' | '-')) {
             for start in [r#"<pre class="language-"#, r#""><code class="language-"#] {
                 self.html.push(start);
-                parts().for_each(|part| self.html.push_lower_case(part));
+                language().for_each(|it| self.html.push_lower_case(it));
             }
             self.html.push(r#" is-loaded">"#);
             self.code = Code::Coloured;
         } else {
             self.html
                 .push(r#"<pre class="language-none"><code class="language-"#);
-            parts().for_each(|part| self.html.push_class(part));
+            language().for_each(|it| self.html.push_class(it));
             self.html.push(r#" language-none is-loaded">"#);
         }
     }
 
-    /// An address in `<…>`. If it runs a program, it is left out, as in a wikilink.
+    /// An address in `<…>`. If it runs a program, it is left out, as in a wikilink. Its entities are read
+    /// before that is asked, or `&#106;avascript:` would be none.
     fn address(&mut self, text: &str) {
         let address = text.get(1..text.len() - 1).unwrap_or_default();
         let is_mail = is_mail(address);
@@ -320,20 +318,29 @@ impl Writer<'_> {
             rest if is_mail => (address.strip_suffix(rest).unwrap_or_default(), rest),
             _ => ("", address),
         };
+        // The text on the page follows other rules: `&copy` is one there.
+        let decoded = |rules| entity::decoded(address, rules);
+        let (address, shown) = match (decoded(Rules::Address), decoded(Rules::Text)) {
+            (Ok(address), Ok(shown)) => (address, shown),
+            (Err(refusal), _) | (_, Err(refusal)) => {
+                self.html.refusal = Some(refusal);
+                return;
+            }
+        };
         self.html.push("<a");
-        if is_mail || !is_program(address) {
+        if is_mail || !is_program(&address) {
             self.html.push(" href=\"");
             self.html.push(scheme);
-            self.html.push_address(address);
+            self.html.push_address(&address);
             self.html.push("\"");
         }
         self.html
             .push(r#" class="external-link" rel="noopener nofollow""#);
-        let is_plain = |(at, _)| !needs_encoding(address, at);
-        if is_mail || !address.char_indices().all(is_plain) {
+        let is_plain = |(at, _)| !needs_encoding(&address, at);
+        if is_mail || address != shown || !address.char_indices().all(is_plain) {
             self.html.push(" aria-label=\"");
             self.html.push(scheme);
-            self.html.push_address(address);
+            self.html.push_address(&address);
             self.html.push(r#"" data-tooltip-position="top""#);
         }
         self.html.push(r#" target="_blank">"#);
@@ -476,29 +483,28 @@ fn is_program(address: &str) -> bool {
     })
 }
 
-/// The language of code: up to the first space or tab after the fence, which may be nothing. In parts,
-/// because a copy of it can be as long as the note.
-fn language<'a>(note: &'a Document<'a>, code: NodeId) -> impl Iterator<Item = &'a str> + use<'a> {
+/// The language of code: up to the first space or tab after the fence. If that is an entity, it can also be
+/// at the start, and does not end it there. No text, because a copy of it can be as long as the note.
+fn language<'a>(note: &'a Document<'a>, code: NodeId) -> impl Iterator<Item = char> + use<'a> {
     let info = note.first_child(code);
     let info = info.filter(|id| note.kind(*id) == Kind::Info);
-    let mut is_ended = false;
     let parts = info.into_iter().flat_map(|info| note.children(info));
-    parts.map_while(move |id| {
+    let characters = parts.flat_map(|id| {
         let text = note.source(id);
-        if is_ended {
-            return None;
-        }
-        if note.kind(id) == Kind::Escape {
-            return text.get(1..);
-        }
-        let end = text.find([' ', '\t']);
-        is_ended = end.is_some();
-        text.get(..end.unwrap_or(text.len()))
-    })
-}
-
-fn is<'a>(parts: impl Iterator<Item = &'a str>, text: &str) -> bool {
-    parts.flat_map(str::bytes).eq(text.bytes())
+        let (text, entity) = match note.kind(id) {
+            Kind::Escape => (text.get(1..), None),
+            Kind::Entity => (
+                None,
+                entity::find(text, Rules::Unescaped, &mut Steps::default()),
+            ),
+            _ => (Some(text), None),
+        };
+        let meaning = entity.map(|(_, meaning)| meaning.characters());
+        let text = text.unwrap_or_default().chars();
+        text.chain(meaning.into_iter().flatten())
+    });
+    let is_in = |(at, it): &(usize, char)| *at == 0 || !matches!(it, ' ' | '\t');
+    characters.enumerate().take_while(is_in).map(|(_, it)| it)
 }
 
 /// The page so far. If it cannot get longer, it stays as it is, and [`Html::finish`] says why.
@@ -608,16 +614,13 @@ impl Html {
         self.push("\"");
     }
 
-    fn push_lower_case(&mut self, text: &str) {
-        self.push_escaped(text, |character| {
-            let at = "ABCDEFGHIJKLMNOPQRSTUVWXYZ".find(character)?;
-            "abcdefghijklmnopqrstuvwxyz".get(at..=at)
-        });
+    fn push_lower_case(&mut self, character: char) {
+        self.push(character.to_ascii_lowercase().encode_utf8(&mut [0; 4]));
     }
 
     /// A part of a class, in double quotes. No character of it can start another class.
-    fn push_class(&mut self, text: &str) {
-        self.push_escaped(text, |character| match character {
+    fn push_class(&mut self, character: char) {
+        self.push_escaped(character.encode_utf8(&mut [0; 4]), |it| match it {
             '&' => Some("&amp;"),
             '<' => Some("&lt;"),
             '>' => Some("&gt;"),
