@@ -1,0 +1,36 @@
+{
+ "cache": {
+  "links": [
+   {
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 0, "col": 26, "offset": 26}
+    },
+    "link": "b",
+    "original": "[https://example.com/a](b)",
+    "displayText": "https://example.com/a"
+   },
+   {
+    "position": {
+     "start": {"line": 0, "col": 27, "offset": 27},
+     "end": {"line": 0, "col": 55, "offset": 55}
+    },
+    "link": "d",
+    "original": "[<https://example.com/c>](d)",
+    "displayText": "<https://example.com/c>"
+   }
+  ],
+  "sections": [
+   {
+    "type": "paragraph",
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 0, "col": 55, "offset": 55}
+    }
+   }
+  ],
+  "v": 2
+ },
+ "resolvedLinks": {},
+ "unresolvedLinks": {"b": 1, "d": 1}
+}

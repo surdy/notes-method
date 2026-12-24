@@ -1,0 +1,54 @@
+{
+ "cache": {
+  "links": [
+   {
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 0, "col": 7, "offset": 7}
+    },
+    "link": "/b",
+    "original": "[a](/b)",
+    "displayText": "a"
+   },
+   {
+    "position": {
+     "start": {"line": 0, "col": 8, "offset": 8},
+     "end": {"line": 0, "col": 28, "offset": 28}
+    },
+    "link": "//example.com/d",
+    "original": "[c](//example.com/d)",
+    "displayText": "c"
+   },
+   {
+    "position": {
+     "start": {"line": 0, "col": 29, "offset": 29},
+     "end": {"line": 0, "col": 36, "offset": 36}
+    },
+    "link": "?f",
+    "original": "[e](?f)",
+    "displayText": "e"
+   },
+   {
+    "position": {
+     "start": {"line": 0, "col": 37, "offset": 37},
+     "end": {"line": 0, "col": 57, "offset": 57}
+    },
+    "link": "www.example.com",
+    "original": "[g](www.example.com)",
+    "displayText": "g"
+   }
+  ],
+  "sections": [
+   {
+    "type": "paragraph",
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 0, "col": 57, "offset": 57}
+    }
+   }
+  ],
+  "v": 2
+ },
+ "resolvedLinks": {},
+ "unresolvedLinks": {"/b": 1, "//example.com/d": 1, "?f": 1, "www.example.com": 1}
+}
