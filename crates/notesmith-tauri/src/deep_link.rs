@@ -2,13 +2,16 @@
 //!
 //! Every website and every program can open such a link, so all of its text is untrusted:
 //! - it reaches a page only as data, never as part of a script ([`PageMessage`]);
-//! - it reaches the daemon only as one path segment or as JSON ([`vault_api_url`]);
-//! - a vault it names has to exist before anything happens ([`LinkAction::check`]).
+//! - a vault it names has to exist before anything happens ([`LinkAction::check`]);
+//! - it saves nothing. No [`LinkAction`] writes: a capture only fills in a form, which the
+//!   user saves or not.
 
 use notesmith_core::NotesmithUrl;
 use notesmith_tauri::app_url::encode_query_value;
 use serde_json::{Value, json};
-use tauri::Url;
+
+/// The longest text of a capture link, in characters: about what someone can still check.
+pub const MAX_CAPTURE_CHARS: usize = 20_000;
 
 /// Everything the desktop shell says to a page through a script.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -17,23 +20,32 @@ pub enum PageMessage<'a> {
     Wake,
     /// Put `route` into the hash of the address.
     Navigate(&'a str),
+    /// Ask the user whether to save `text` as a note in `vault`.
+    Capture { vault: &'a str, text: &'a str },
 }
 
 impl PageMessage<'_> {
     pub fn script(self) -> String {
         match self {
             Self::Wake => "window.dispatchEvent(new Event('notesmith://wake'));".to_string(),
-            Self::Navigate(route) => format!("window.location.hash = {};", js_string(route)),
+            Self::Navigate(route) => format!("window.location.hash = {};", js(&route.into())),
+            // A list, because the page may not listen yet, or be busy with an earlier link.
+            // Read in `ui/app/src/lib/link-captures.svelte.ts`.
+            Self::Capture { vault, text } => format!(
+                "(window.notesmithCaptures = window.notesmithCaptures || []).push({}); \
+                 window.dispatchEvent(new Event('notesmith://capture'));",
+                js(&json!({ "vault": vault, "text": text }))
+            ),
         }
     }
 }
 
-/// `text` as a JavaScript string literal, quotes included.
+/// `value` as a JavaScript literal; a string has its quotes.
 ///
 /// JSON is JavaScript, except that older engines end a line at U+2028 and U+2029. `<` is
 /// escaped as well, so that the literal could also stand in a `<script>` element.
-fn js_string(text: &str) -> String {
-    Value::from(text)
+fn js(value: &Value) -> String {
+    value
         .to_string()
         .replace('<', "\\u003c")
         .replace('\u{2028}', "\\u2028")
@@ -47,15 +59,35 @@ pub enum LinkAction {
     ShowVault { vault: String, route: String },
     /// Show any window of the app at `route`.
     ShowApp { route: String },
-    /// Send `body` to the route of the daemon for `vault` that ends in `path`.
-    Post {
-        vault: String,
-        path: &'static [&'static str],
-        body: Value,
-    },
+    /// Show the window of `vault` with `text` filled in, for the user to save or not.
+    Capture { vault: String, text: String },
+    /// Change a task. Refused: a link must not change notes.
+    ChangeTask,
 }
 
-/// A [`LinkAction`] whose vault exists. Only [`LinkAction::check`] makes one.
+/// Why a link is not opened.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Refusal {
+    UnknownVault,
+    TextTooLong,
+    ChangesTask,
+}
+
+impl Refusal {
+    /// What the user reads. It has nothing from the link.
+    pub fn message(self) -> String {
+        let reason = match self {
+            Self::UnknownVault => "it names a vault that does not exist".to_string(),
+            Self::TextTooLong => {
+                format!("its text is longer than {MAX_CAPTURE_CHARS} characters")
+            }
+            Self::ChangesTask => "links cannot change tasks".to_string(),
+        };
+        format!("The link was not opened, because {reason}.")
+    }
+}
+
+/// A [`LinkAction`] that may happen. Only [`LinkAction::check`] makes one.
 #[derive(Debug, Clone, PartialEq)]
 pub struct CheckedAction(LinkAction);
 
@@ -69,17 +101,28 @@ impl LinkAction {
     /// The vault that has to exist, if the link names one.
     pub fn vault(&self) -> Option<&str> {
         match self {
-            Self::ShowVault { vault, .. } | Self::Post { vault, .. } => Some(vault),
-            Self::ShowApp { .. } => None,
+            Self::ShowVault { vault, .. } | Self::Capture { vault, .. } => Some(vault),
+            Self::ShowApp { .. } | Self::ChangeTask => None,
         }
     }
 
-    /// The action, if its vault is one of `known`.
-    pub fn check(self, known: &[String]) -> Option<CheckedAction> {
+    /// The action, if its vault is one of `known` and nothing else speaks against it.
+    pub fn check(self, known: &[String]) -> Result<CheckedAction, Refusal> {
+        match &self {
+            Self::ChangeTask => return Err(Refusal::ChangesTask),
+            Self::Capture { text, .. } if text.chars().count() > MAX_CAPTURE_CHARS => {
+                return Err(Refusal::TextTooLong);
+            }
+            _ => {}
+        }
         let allowed = self
             .vault()
             .is_none_or(|vault| known.iter().any(|name| name == vault));
-        allowed.then_some(CheckedAction(self))
+        if allowed {
+            Ok(CheckedAction(self))
+        } else {
+            Err(Refusal::UnknownVault)
+        }
     }
 }
 
@@ -112,21 +155,8 @@ impl From<NotesmithUrl> for LinkAction {
                 let route = vault_route(&vault, &["new"], &params);
                 Self::ShowVault { vault, route }
             }
-            NotesmithUrl::Capture { vault, text } => Self::Post {
-                vault,
-                path: &["capture"],
-                body: json!({ "text": text }),
-            },
-            NotesmithUrl::Task {
-                vault,
-                path,
-                line_hash,
-                status,
-            } => Self::Post {
-                vault,
-                path: &["tasks", "toggle"],
-                body: json!({ "path": path, "line_hash": line_hash, "status": status }),
-            },
+            NotesmithUrl::Capture { vault, text } => Self::Capture { vault, text },
+            NotesmithUrl::Task { .. } => Self::ChangeTask,
             NotesmithUrl::Command { command_name, .. } => Self::ShowApp {
                 route: route(&["command", &command_name], &[]),
             },
@@ -160,22 +190,6 @@ fn route(segments: &[&str], params: &[(&str, Option<&str>)]) -> String {
     route
 }
 
-/// The address `{daemon_base}/api/v/{vault}/{path…}`, with `vault` as a single segment
-/// whatever it contains. `None` if that is not possible.
-pub fn vault_api_url(daemon_base: &str, vault: &str, path: &[&str]) -> Option<Url> {
-    // `Url` leaves these out instead of encoding them.
-    if matches!(vault, "" | "." | "..") {
-        return None;
-    }
-    let mut url = Url::parse(daemon_base).ok()?;
-    url.path_segments_mut()
-        .ok()?
-        .pop_if_empty()
-        .extend(["api", "v", vault])
-        .extend(path);
-    Some(url)
-}
-
 #[cfg(test)]
 mod tests {
     use notesmith_core::url_scheme::parse_notesmith_url;
@@ -206,21 +220,26 @@ mod tests {
     fn shown(action: LinkAction) -> String {
         match action {
             LinkAction::ShowVault { route, .. } | LinkAction::ShowApp { route } => route,
-            LinkAction::Post { .. } => panic!("not shown: {action:?}"),
+            other => panic!("not a route: {other:?}"),
         }
     }
 
-    /// The text that a script puts into the hash, which fails if the script does more.
-    fn hash_set_by(script: &str) -> String {
+    /// The one value between `start` and `end`, which fails if the script does more.
+    fn value_in(script: &str, start: &str, end: &str) -> Value {
         let literal = script
-            .strip_prefix("window.location.hash = ")
-            .and_then(|rest| rest.strip_suffix(';'))
-            .unwrap_or_else(|| panic!("not a single assignment: {script}"));
+            .strip_prefix(start)
+            .and_then(|rest| rest.strip_suffix(end))
+            .unwrap_or_else(|| panic!("not the expected script: {script}"));
         assert!(
             !literal.contains(['<', '\n', '\r', '\u{2028}', '\u{2029}']),
             "{literal}"
         );
-        serde_json::from_str(literal).unwrap_or_else(|_| panic!("not one string: {literal}"))
+        serde_json::from_str(literal).unwrap_or_else(|_| panic!("not one value: {literal}"))
+    }
+
+    /// The text that a script puts into the hash.
+    fn hash_set_by(script: &str) -> Value {
+        value_in(script, "window.location.hash = ", ";")
     }
 
     #[test]
@@ -233,6 +252,51 @@ mod tests {
             // Raw, without the encoding that routes get as well.
             assert_eq!(hash_set_by(&PageMessage::Navigate(&query).script()), query);
         }
+    }
+
+    #[test]
+    fn a_script_holds_a_capture_as_one_value() {
+        for encoded in HOSTILE {
+            let link = format!("notesmith://app/capture/{encoded}?text={encoded}");
+            let LinkAction::Capture { vault, text } = action(&link) else {
+                panic!("not a capture: {link}");
+            };
+            let message = PageMessage::Capture {
+                vault: &vault,
+                text: &text,
+            };
+            assert_eq!(
+                value_in(
+                    &message.script(),
+                    "(window.notesmithCaptures = window.notesmithCaptures || []).push(",
+                    "); window.dispatchEvent(new Event('notesmith://capture'));",
+                ),
+                json!({ "vault": vault, "text": text })
+            );
+        }
+    }
+
+    #[test]
+    fn a_capture_has_a_limit() {
+        let check = |text: String| {
+            let vault = "work".to_string();
+            LinkAction::Capture { vault, text }.check(&known(&["work"]))
+        };
+        assert!(check("ä".repeat(MAX_CAPTURE_CHARS)).is_ok());
+        assert_eq!(
+            check("ä".repeat(MAX_CAPTURE_CHARS + 1)),
+            Err(Refusal::TextTooLong)
+        );
+        assert!(Refusal::TextTooLong.message().contains("20000 characters"));
+    }
+
+    #[test]
+    fn a_link_cannot_change_a_task() {
+        let link = "notesmith://app/task/work/A.md?line_hash=a&status=done";
+        assert_eq!(
+            action(link).check(&known(&["work"])),
+            Err(Refusal::ChangesTask)
+        );
     }
 
     #[test]
@@ -300,52 +364,20 @@ mod tests {
             "notesmith://app/search/work?q=x",
             "notesmith://app/new/work",
             "notesmith://app/capture/work?text=x",
-            "notesmith://app/task/work/A.md?line_hash=a&status=done",
         ] {
             assert_eq!(action(link).vault(), Some("work"), "{link}");
-            assert!(action(link).check(&known(&["home", "work"])).is_some());
+            assert!(action(link).check(&known(&["home", "work"])).is_ok());
             for names in [&["home", "Work", "work "][..], &[]] {
-                assert_eq!(action(link).check(&known(names)), None, "{link} {names:?}");
+                assert_eq!(
+                    action(link).check(&known(names)),
+                    Err(Refusal::UnknownVault),
+                    "{link} {names:?}"
+                );
             }
         }
         for link in ["notesmith://app/command/x", "notesmith://user/x"] {
-            assert!(action(link).check(&[]).is_some(), "{link}");
+            assert!(action(link).check(&[]).is_ok(), "{link}");
         }
-    }
-
-    #[test]
-    fn a_vault_name_stays_one_segment_of_the_address() {
-        let url = |base: &str, vault: &str| vault_api_url(base, vault, &["capture"]);
-        assert_eq!(
-            url("http://127.0.0.1:27183", "my work").unwrap().as_str(),
-            "http://127.0.0.1:27183/api/v/my%20work/capture"
-        );
-        assert_eq!(
-            url("https://notes.example/sub/", "work").unwrap().as_str(),
-            "https://notes.example/sub/api/v/work/capture"
-        );
-        for vault in [
-            "work/jobs/x/run?",
-            "work/../../admin/shutdown#",
-            "//other.example/",
-            "http://other.example",
-            "a\\..\\b",
-            "%2e%2e/x",
-        ] {
-            let url = url("http://127.0.0.1:27183", vault).unwrap();
-            let segments: Vec<_> = url.path_segments().unwrap().collect();
-            assert_eq!(segments.len(), 4, "{url}");
-            assert_eq!(
-                (segments[0], segments[1], segments[3]),
-                ("api", "v", "capture")
-            );
-            assert_eq!(url.host_str(), Some("127.0.0.1"));
-            assert_eq!((url.query(), url.fragment()), (None, None), "{url}");
-        }
-        for vault in ["", ".", ".."] {
-            assert_eq!(url("http://127.0.0.1:27183", vault), None, "{vault:?}");
-        }
-        assert_eq!(url("not an address", "work"), None);
     }
 
     /// A second place that builds scripts would bring back what [`PageMessage`] prevents.

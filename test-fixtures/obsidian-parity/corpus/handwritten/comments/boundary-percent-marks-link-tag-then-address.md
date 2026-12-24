@@ -1,1 +1,1 @@
-%%<a href="x">%% <https://y.z>
+%%<a href="x">%% <https://example.com>

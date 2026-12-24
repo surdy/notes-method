@@ -139,3 +139,49 @@ async fn capture_creates_note_via_daemon() {
     let content = fs::read_to_string(&file_path).unwrap();
     assert!(content.contains("Quick thought from CLI"));
 }
+
+/// Unlike in the desktop app: whoever runs `url-open` has asked for the note.
+#[tokio::test]
+async fn url_open_saves_a_capture_link_as_it_is_and_changes_no_task() {
+    let temp_dir = TempDir::new().unwrap();
+    let vault_root = temp_dir.path().join("work");
+    create_vault(&vault_root, "work");
+    let config_home = temp_dir.path().join("config-home");
+    write_global_config(&config_home, "work", &vault_root, "127.0.0.1:0".to_string());
+    let (_daemon, _bind) = DaemonProcess::start(&config_home).await;
+
+    // In the same second these two want the same name.
+    let paths = ["1", "2"].map(|end| {
+        let link = format!(
+            "notesmith://app/capture/work?text=---%0Akind:+made-up%0A---%0A\
+             The+same+beginning+of+two+notes+{end}"
+        );
+        let output = common::notesmith(temp_dir.path())
+            .args(["url-open", &link])
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        String::from_utf8(output.stdout).unwrap().trim().to_string()
+    });
+    for (path, end) in paths.iter().zip(["1", "2"]) {
+        assert_eq!(
+            fs::read_to_string(vault_root.join(path)).unwrap(),
+            format!("---\nkind: made-up\n---\nThe same beginning of two notes {end}")
+        );
+    }
+
+    // Links cannot change tasks, whoever opens them.
+    fs::write(vault_root.join("Tasks.md"), "- [ ] A task\n").unwrap();
+    let output = common::notesmith(temp_dir.path())
+        .args([
+            "url-open",
+            "notesmith://app/task/work/Tasks.md?line_hash=a&status=done",
+        ])
+        .output()
+        .unwrap();
+    assert!(!output.status.success(), "{output:?}");
+    assert_eq!(
+        fs::read_to_string(vault_root.join("Tasks.md")).unwrap(),
+        "- [ ] A task\n"
+    );
+}

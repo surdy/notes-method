@@ -14,7 +14,7 @@
     "pins.json": "72cad811f0cc6d743d8d359bec2e41bd2cb8c69086bd89fc6d24134f6cd41e91",
     "Containerfile": "1c5ea3f8f4e7cc5dd6bcb5b686b315698f95bbb008580f40f41419ae19241554"
   },
-  "corpus_sha256": "b52d1a4ad5f9f141d5a0a173c2b954d8af8cd3521e63b6e3e0f75abdcfed8448",
+  "corpus_sha256": "adb52688c71ef133ecdd879a5221c4c18cb9e91601710e16095adea6ff139896",
   "environment": {
     "render_width": 700,
     "viewport": [
@@ -76,6 +76,566 @@
     },
     {
       "path": "autolinks/boundary-after-punctuation.md",
+      "captures": {
+        "html/strict-off": {
+          "empty": false,
+          "ignored": []
+        },
+        "html/strict-on": {
+          "empty": false,
+          "ignored": []
+        },
+        "metadata": {}
+      }
+    },
+    {
+      "path": "autolinks/boundary-bare-between-link-tags.md",
+      "captures": {
+        "html/strict-off": {
+          "empty": false,
+          "ignored": []
+        },
+        "html/strict-on": {
+          "empty": false,
+          "ignored": []
+        },
+        "metadata": {}
+      }
+    },
+    {
+      "path": "autolinks/boundary-bare-between-marks.md",
+      "captures": {
+        "html/strict-off": {
+          "empty": false,
+          "ignored": []
+        },
+        "html/strict-on": {
+          "empty": false,
+          "ignored": []
+        },
+        "metadata": {}
+      }
+    },
+    {
+      "path": "autolinks/boundary-bare-code-inside.md",
+      "captures": {
+        "html/strict-off": {
+          "empty": false,
+          "ignored": []
+        },
+        "html/strict-on": {
+          "empty": false,
+          "ignored": []
+        },
+        "metadata": {}
+      }
+    },
+    {
+      "path": "autolinks/boundary-bare-comment-inside.md",
+      "captures": {
+        "html/strict-off": {
+          "empty": false,
+          "ignored": []
+        },
+        "html/strict-on": {
+          "empty": false,
+          "ignored": []
+        },
+        "metadata": {}
+      }
+    },
+    {
+      "path": "autolinks/boundary-bare-cut-by-line-ending.md",
+      "captures": {
+        "html/strict-off": {
+          "empty": false,
+          "ignored": []
+        },
+        "html/strict-on": {
+          "empty": false,
+          "ignored": []
+        },
+        "metadata": {}
+      }
+    },
+    {
+      "path": "autolinks/boundary-bare-https-after-digit-or-mark.md",
+      "captures": {
+        "html/strict-off": {
+          "empty": false,
+          "ignored": []
+        },
+        "html/strict-on": {
+          "empty": false,
+          "ignored": []
+        },
+        "metadata": {}
+      }
+    },
+    {
+      "path": "autolinks/boundary-bare-https-after-underscore.md",
+      "captures": {
+        "html/strict-off": {
+          "empty": false,
+          "ignored": []
+        },
+        "html/strict-on": {
+          "empty": false,
+          "ignored": []
+        },
+        "metadata": {}
+      }
+    },
+    {
+      "path": "autolinks/boundary-bare-in-heading-item-quote.md",
+      "captures": {
+        "html/strict-off": {
+          "empty": false,
+          "ignored": []
+        },
+        "html/strict-on": {
+          "empty": false,
+          "ignored": []
+        },
+        "metadata": {}
+      }
+    },
+    {
+      "path": "autolinks/boundary-bare-in-picture-text.md",
+      "captures": {
+        "html/strict-off": {
+          "empty": false,
+          "ignored": []
+        },
+        "html/strict-on": {
+          "empty": false,
+          "ignored": []
+        },
+        "metadata": {}
+      }
+    },
+    {
+      "path": "autolinks/boundary-bare-inside-parentheses.md",
+      "captures": {
+        "html/strict-off": {
+          "empty": false,
+          "ignored": []
+        },
+        "html/strict-on": {
+          "empty": false,
+          "ignored": []
+        },
+        "metadata": {}
+      }
+    },
+    {
+      "path": "autolinks/boundary-bare-ip-addresses.md",
+      "captures": {
+        "html/strict-off": {
+          "empty": false,
+          "ignored": []
+        },
+        "html/strict-on": {
+          "empty": false,
+          "ignored": []
+        },
+        "metadata": {}
+      }
+    },
+    {
+      "path": "autolinks/boundary-bare-mail-after-mark.md",
+      "captures": {
+        "html/strict-off": {
+          "empty": false,
+          "ignored": []
+        },
+        "html/strict-on": {
+          "empty": false,
+          "ignored": []
+        },
+        "metadata": {}
+      }
+    },
+    {
+      "path": "autolinks/boundary-bare-mail-last-character.md",
+      "captures": {
+        "html/strict-off": {
+          "empty": false,
+          "ignored": []
+        },
+        "html/strict-on": {
+          "empty": false,
+          "ignored": []
+        },
+        "metadata": {}
+      }
+    },
+    {
+      "path": "autolinks/boundary-bare-mail-plus-and-dots.md",
+      "captures": {
+        "html/strict-off": {
+          "empty": false,
+          "ignored": []
+        },
+        "html/strict-on": {
+          "empty": false,
+          "ignored": []
+        },
+        "metadata": {}
+      }
+    },
+    {
+      "path": "autolinks/boundary-bare-mail-then-mark.md",
+      "captures": {
+        "html/strict-off": {
+          "empty": false,
+          "ignored": []
+        },
+        "html/strict-on": {
+          "empty": false,
+          "ignored": []
+        },
+        "metadata": {}
+      }
+    },
+    {
+      "path": "autolinks/boundary-bare-mailto-in-sentence.md",
+      "captures": {
+        "html/strict-off": {
+          "empty": false,
+          "ignored": []
+        },
+        "html/strict-on": {
+          "empty": false,
+          "ignored": []
+        },
+        "metadata": {}
+      }
+    },
+    {
+      "path": "autolinks/boundary-bare-math-inside.md",
+      "captures": {
+        "html/strict-off": {
+          "empty": false,
+          "ignored": []
+        },
+        "html/strict-on": {
+          "empty": false,
+          "ignored": []
+        },
+        "metadata": {}
+      }
+    },
+    {
+      "path": "autolinks/boundary-bare-other-brackets-in-path.md",
+      "captures": {
+        "html/strict-off": {
+          "empty": false,
+          "ignored": []
+        },
+        "html/strict-on": {
+          "empty": false,
+          "ignored": []
+        },
+        "metadata": {}
+      }
+    },
+    {
+      "path": "autolinks/boundary-bare-parentheses-in-path.md",
+      "captures": {
+        "html/strict-off": {
+          "empty": false,
+          "ignored": []
+        },
+        "html/strict-on": {
+          "empty": false,
+          "ignored": []
+        },
+        "metadata": {}
+      }
+    },
+    {
+      "path": "autolinks/boundary-bare-pipe-and-backslash.md",
+      "captures": {
+        "html/strict-off": {
+          "empty": false,
+          "ignored": []
+        },
+        "html/strict-on": {
+          "empty": false,
+          "ignored": []
+        },
+        "metadata": {}
+      }
+    },
+    {
+      "path": "autolinks/boundary-bare-reference-at-the-end.md",
+      "captures": {
+        "html/strict-off": {
+          "empty": false,
+          "ignored": []
+        },
+        "html/strict-on": {
+          "empty": false,
+          "ignored": []
+        },
+        "metadata": {}
+      }
+    },
+    {
+      "path": "autolinks/boundary-bare-reference-in-the-middle.md",
+      "captures": {
+        "html/strict-off": {
+          "empty": false,
+          "ignored": []
+        },
+        "html/strict-on": {
+          "empty": false,
+          "ignored": []
+        },
+        "metadata": {}
+      }
+    },
+    {
+      "path": "autolinks/boundary-bare-tag-inside.md",
+      "captures": {
+        "html/strict-off": {
+          "empty": false,
+          "ignored": []
+        },
+        "html/strict-on": {
+          "empty": false,
+          "ignored": []
+        },
+        "metadata": {}
+      }
+    },
+    {
+      "path": "autolinks/boundary-bare-then-exclamation-or-question.md",
+      "captures": {
+        "html/strict-off": {
+          "empty": false,
+          "ignored": []
+        },
+        "html/strict-on": {
+          "empty": false,
+          "ignored": []
+        },
+        "metadata": {}
+      }
+    },
+    {
+      "path": "autolinks/boundary-bare-then-quotes.md",
+      "captures": {
+        "html/strict-off": {
+          "empty": false,
+          "ignored": []
+        },
+        "html/strict-on": {
+          "empty": false,
+          "ignored": []
+        },
+        "metadata": {}
+      }
+    },
+    {
+      "path": "autolinks/boundary-bare-then-several-marks.md",
+      "captures": {
+        "html/strict-off": {
+          "empty": false,
+          "ignored": []
+        },
+        "html/strict-on": {
+          "empty": false,
+          "ignored": []
+        },
+        "metadata": {}
+      }
+    },
+    {
+      "path": "autolinks/boundary-bare-then-stop-and-line-ending.md",
+      "captures": {
+        "html/strict-off": {
+          "empty": false,
+          "ignored": []
+        },
+        "html/strict-on": {
+          "empty": false,
+          "ignored": []
+        },
+        "metadata": {}
+      }
+    },
+    {
+      "path": "autolinks/boundary-bare-then-stop-or-comma.md",
+      "captures": {
+        "html/strict-off": {
+          "empty": false,
+          "ignored": []
+        },
+        "html/strict-on": {
+          "empty": false,
+          "ignored": []
+        },
+        "metadata": {}
+      }
+    },
+    {
+      "path": "autolinks/boundary-bare-two-with-comma.md",
+      "captures": {
+        "html/strict-off": {
+          "empty": false,
+          "ignored": []
+        },
+        "html/strict-on": {
+          "empty": false,
+          "ignored": []
+        },
+        "metadata": {}
+      }
+    },
+    {
+      "path": "autolinks/boundary-bare-underscore-in-host.md",
+      "captures": {
+        "html/strict-off": {
+          "empty": false,
+          "ignored": []
+        },
+        "html/strict-on": {
+          "empty": false,
+          "ignored": []
+        },
+        "metadata": {}
+      }
+    },
+    {
+      "path": "autolinks/boundary-bare-user-in-host.md",
+      "captures": {
+        "html/strict-off": {
+          "empty": false,
+          "ignored": []
+        },
+        "html/strict-on": {
+          "empty": false,
+          "ignored": []
+        },
+        "metadata": {}
+      }
+    },
+    {
+      "path": "autolinks/boundary-bare-wikilink-inside.md",
+      "captures": {
+        "html/strict-off": {
+          "empty": false,
+          "ignored": []
+        },
+        "html/strict-on": {
+          "empty": false,
+          "ignored": []
+        },
+        "metadata": {}
+      }
+    },
+    {
+      "path": "autolinks/boundary-bare-www-after-digit-or-mark.md",
+      "captures": {
+        "html/strict-off": {
+          "empty": false,
+          "ignored": []
+        },
+        "html/strict-on": {
+          "empty": false,
+          "ignored": []
+        },
+        "metadata": {}
+      }
+    },
+    {
+      "path": "autolinks/boundary-bare-www-after-letter-or-underscore.md",
+      "captures": {
+        "html/strict-off": {
+          "empty": false,
+          "ignored": []
+        },
+        "html/strict-on": {
+          "empty": false,
+          "ignored": []
+        },
+        "metadata": {}
+      }
+    },
+    {
+      "path": "autolinks/boundary-bare-www-and-mail-in-link-text.md",
+      "captures": {
+        "html/strict-off": {
+          "empty": false,
+          "ignored": []
+        },
+        "html/strict-on": {
+          "empty": false,
+          "ignored": []
+        },
+        "metadata": {}
+      }
+    },
+    {
+      "path": "autolinks/boundary-bare-www-and-mail-in-parentheses.md",
+      "captures": {
+        "html/strict-off": {
+          "empty": false,
+          "ignored": []
+        },
+        "html/strict-on": {
+          "empty": false,
+          "ignored": []
+        },
+        "metadata": {}
+      }
+    },
+    {
+      "path": "autolinks/boundary-bare-www-behind-scheme.md",
+      "captures": {
+        "html/strict-off": {
+          "empty": false,
+          "ignored": []
+        },
+        "html/strict-on": {
+          "empty": false,
+          "ignored": []
+        },
+        "metadata": {}
+      }
+    },
+    {
+      "path": "autolinks/boundary-bare-www-one-name.md",
+      "captures": {
+        "html/strict-off": {
+          "empty": false,
+          "ignored": []
+        },
+        "html/strict-on": {
+          "empty": false,
+          "ignored": []
+        },
+        "metadata": {}
+      }
+    },
+    {
+      "path": "autolinks/boundary-bare-www-port-query-fragment.md",
+      "captures": {
+        "html/strict-off": {
+          "empty": false,
+          "ignored": []
+        },
+        "html/strict-on": {
+          "empty": false,
+          "ignored": []
+        },
+        "metadata": {}
+      }
+    },
+    {
+      "path": "autolinks/boundary-bare-www-uppercase.md",
       "captures": {
         "html/strict-off": {
           "empty": false,
@@ -313,6 +873,118 @@
       }
     },
     {
+      "path": "autolinks/malformed-bare-after-open-bracket.md",
+      "captures": {
+        "html/strict-off": {
+          "empty": false,
+          "ignored": []
+        },
+        "html/strict-on": {
+          "empty": false,
+          "ignored": []
+        },
+        "metadata": {}
+      }
+    },
+    {
+      "path": "autolinks/malformed-bare-dots-in-host.md",
+      "captures": {
+        "html/strict-off": {
+          "empty": false,
+          "ignored": []
+        },
+        "html/strict-on": {
+          "empty": false,
+          "ignored": []
+        },
+        "metadata": {}
+      }
+    },
+    {
+      "path": "autolinks/malformed-bare-mail-two-at-signs.md",
+      "captures": {
+        "html/strict-off": {
+          "empty": false,
+          "ignored": []
+        },
+        "html/strict-on": {
+          "empty": false,
+          "ignored": []
+        },
+        "metadata": {}
+      }
+    },
+    {
+      "path": "autolinks/malformed-bare-mail-without-dot.md",
+      "captures": {
+        "html/strict-off": {
+          "empty": false,
+          "ignored": []
+        },
+        "html/strict-on": {
+          "empty": false,
+          "ignored": []
+        },
+        "metadata": {}
+      }
+    },
+    {
+      "path": "autolinks/malformed-bare-parentheses-in-path.md",
+      "captures": {
+        "html/strict-off": {
+          "empty": false,
+          "ignored": []
+        },
+        "html/strict-on": {
+          "empty": false,
+          "ignored": []
+        },
+        "metadata": {}
+      }
+    },
+    {
+      "path": "autolinks/malformed-bare-port.md",
+      "captures": {
+        "html/strict-off": {
+          "empty": false,
+          "ignored": []
+        },
+        "html/strict-on": {
+          "empty": false,
+          "ignored": []
+        },
+        "metadata": {}
+      }
+    },
+    {
+      "path": "autolinks/malformed-bare-reference-without-semicolon.md",
+      "captures": {
+        "html/strict-off": {
+          "empty": false,
+          "ignored": []
+        },
+        "html/strict-on": {
+          "empty": false,
+          "ignored": []
+        },
+        "metadata": {}
+      }
+    },
+    {
+      "path": "autolinks/malformed-bare-www-without-host.md",
+      "captures": {
+        "html/strict-off": {
+          "empty": false,
+          "ignored": []
+        },
+        "html/strict-on": {
+          "empty": false,
+          "ignored": []
+        },
+        "metadata": {}
+      }
+    },
+    {
       "path": "autolinks/malformed-less-than-inside.md",
       "captures": {
         "html/strict-off": {
@@ -356,6 +1028,34 @@
     },
     {
       "path": "autolinks/malformed-quote-and-percent-in-angle-brackets.md",
+      "captures": {
+        "html/strict-off": {
+          "empty": false,
+          "ignored": []
+        },
+        "html/strict-on": {
+          "empty": false,
+          "ignored": []
+        },
+        "metadata": {}
+      }
+    },
+    {
+      "path": "autolinks/malformed-reference-before-at-sign.md",
+      "captures": {
+        "html/strict-off": {
+          "empty": false,
+          "ignored": []
+        },
+        "html/strict-on": {
+          "empty": false,
+          "ignored": []
+        },
+        "metadata": {}
+      }
+    },
+    {
+      "path": "autolinks/malformed-reference-in-mail.md",
       "captures": {
         "html/strict-off": {
           "empty": false,
@@ -454,6 +1154,34 @@
     },
     {
       "path": "autolinks/unicode-after-cjk.md",
+      "captures": {
+        "html/strict-off": {
+          "empty": false,
+          "ignored": []
+        },
+        "html/strict-on": {
+          "empty": false,
+          "ignored": []
+        },
+        "metadata": {}
+      }
+    },
+    {
+      "path": "autolinks/unicode-bare-after-emoji.md",
+      "captures": {
+        "html/strict-off": {
+          "empty": false,
+          "ignored": []
+        },
+        "html/strict-on": {
+          "empty": false,
+          "ignored": []
+        },
+        "metadata": {}
+      }
+    },
+    {
+      "path": "autolinks/unicode-bare-www-beside-cjk.md",
       "captures": {
         "html/strict-off": {
           "empty": false,
@@ -3359,6 +4087,34 @@
       }
     },
     {
+      "path": "emphasis/boundary-hard-break-then-star.md",
+      "captures": {
+        "html/strict-off": {
+          "empty": false,
+          "ignored": []
+        },
+        "html/strict-on": {
+          "empty": false,
+          "ignored": []
+        },
+        "metadata": {}
+      }
+    },
+    {
+      "path": "emphasis/boundary-hard-break-then-underscore-and-space.md",
+      "captures": {
+        "html/strict-off": {
+          "empty": false,
+          "ignored": []
+        },
+        "html/strict-on": {
+          "empty": false,
+          "ignored": []
+        },
+        "metadata": {}
+      }
+    },
+    {
       "path": "emphasis/boundary-stars-around-address.md",
       "captures": {
         "html/strict-off": {
@@ -3486,6 +4242,20 @@
     },
     {
       "path": "emphasis/boundary-strong-after-two-stars.md",
+      "captures": {
+        "html/strict-off": {
+          "empty": false,
+          "ignored": []
+        },
+        "html/strict-on": {
+          "empty": false,
+          "ignored": []
+        },
+        "metadata": {}
+      }
+    },
+    {
+      "path": "emphasis/boundary-underscore-over-hard-break.md",
       "captures": {
         "html/strict-off": {
           "empty": false,
@@ -3710,6 +4480,34 @@
     },
     {
       "path": "entities/boundary-escaped-in-language.md",
+      "captures": {
+        "html/strict-off": {
+          "empty": false,
+          "ignored": []
+        },
+        "html/strict-on": {
+          "empty": false,
+          "ignored": []
+        },
+        "metadata": {}
+      }
+    },
+    {
+      "path": "entities/boundary-hard-break-then-space-and-reference.md",
+      "captures": {
+        "html/strict-off": {
+          "empty": false,
+          "ignored": []
+        },
+        "html/strict-on": {
+          "empty": false,
+          "ignored": []
+        },
+        "metadata": {}
+      }
+    },
+    {
+      "path": "entities/boundary-hard-break-then-two-spaces.md",
       "captures": {
         "html/strict-off": {
           "empty": false,
@@ -5613,7 +6411,35 @@
       }
     },
     {
+      "path": "large-inputs/boundary-bare-address-of-10000-letters.md",
+      "captures": {
+        "html/strict-off": {
+          "empty": false,
+          "ignored": []
+        },
+        "html/strict-on": {
+          "empty": false,
+          "ignored": []
+        },
+        "metadata": {}
+      }
+    },
+    {
       "path": "large-inputs/boundary-code-block.md",
+      "captures": {
+        "html/strict-off": {
+          "empty": false,
+          "ignored": []
+        },
+        "html/strict-on": {
+          "empty": false,
+          "ignored": []
+        },
+        "metadata": {}
+      }
+    },
+    {
+      "path": "large-inputs/boundary-grid-of-300-columns.md",
       "captures": {
         "html/strict-off": {
           "empty": false,
@@ -5930,6 +6756,48 @@
     },
     {
       "path": "large-inputs/malformed-backticks.md",
+      "captures": {
+        "html/strict-off": {
+          "empty": false,
+          "ignored": []
+        },
+        "html/strict-on": {
+          "empty": false,
+          "ignored": []
+        },
+        "metadata": {}
+      }
+    },
+    {
+      "path": "large-inputs/malformed-bare-at-signs-2000-times.md",
+      "captures": {
+        "html/strict-off": {
+          "empty": false,
+          "ignored": []
+        },
+        "html/strict-on": {
+          "empty": false,
+          "ignored": []
+        },
+        "metadata": {}
+      }
+    },
+    {
+      "path": "large-inputs/malformed-bare-www-2000-times.md",
+      "captures": {
+        "html/strict-off": {
+          "empty": false,
+          "ignored": []
+        },
+        "html/strict-on": {
+          "empty": false,
+          "ignored": []
+        },
+        "metadata": {}
+      }
+    },
+    {
+      "path": "large-inputs/malformed-grid-row-of-3000-pipes.md",
       "captures": {
         "html/strict-off": {
           "empty": false,
@@ -7116,14 +7984,14 @@
           "ignored": [
             "vault-id"
           ],
-          "vault_id": "d660fc183047429b900cb0b2ac80ef5b37c9"
+          "vault_id": "2fdb85f6381351889df386a61cbcef788cc9"
         },
         "html/strict-on": {
           "empty": false,
           "ignored": [
             "vault-id"
           ],
-          "vault_id": "45ae78d0819db4aae7f742b184867f0cc004"
+          "vault_id": "8fd7a76cc86094312dea0d1de2065bd6a88e"
         },
         "metadata": {}
       }
@@ -9810,14 +10678,14 @@
           "ignored": [
             "vault-id"
           ],
-          "vault_id": "6d86499e717b25f8a85fd7c519a3037193b3"
+          "vault_id": "090bc2632fc31c6b605bb13bbac08bd31583"
         },
         "html/strict-on": {
           "empty": false,
           "ignored": [
             "vault-id"
           ],
-          "vault_id": "24690bf3aa71ab0b0a403d08ce08a64c6ae6"
+          "vault_id": "f7507c252a708efac1e3bd35c187b0db9891"
         },
         "metadata": {}
       }
@@ -10523,6 +11391,20 @@
       }
     },
     {
+      "path": "strikethrough/boundary-only-space-after-start.md",
+      "captures": {
+        "html/strict-off": {
+          "empty": false,
+          "ignored": []
+        },
+        "html/strict-on": {
+          "empty": false,
+          "ignored": []
+        },
+        "metadata": {}
+      }
+    },
+    {
       "path": "strikethrough/boundary-tildes-beside-each-other.md",
       "captures": {
         "html/strict-off": {
@@ -10594,6 +11476,34 @@
     },
     {
       "path": "strikethrough/malformed-empty.md",
+      "captures": {
+        "html/strict-off": {
+          "empty": false,
+          "ignored": []
+        },
+        "html/strict-on": {
+          "empty": false,
+          "ignored": []
+        },
+        "metadata": {}
+      }
+    },
+    {
+      "path": "strikethrough/malformed-four-in-sentence.md",
+      "captures": {
+        "html/strict-off": {
+          "empty": false,
+          "ignored": []
+        },
+        "html/strict-on": {
+          "empty": false,
+          "ignored": []
+        },
+        "metadata": {}
+      }
+    },
+    {
+      "path": "strikethrough/malformed-space-then-three-at-end.md",
       "captures": {
         "html/strict-off": {
           "empty": false,
@@ -10859,6 +11769,728 @@
       }
     },
     {
+      "path": "tables/boundary-grid-aligned-with-other-cell-counts.md",
+      "captures": {
+        "html/strict-off": {
+          "empty": false,
+          "ignored": []
+        },
+        "html/strict-on": {
+          "empty": false,
+          "ignored": []
+        },
+        "metadata": {}
+      }
+    },
+    {
+      "path": "tables/boundary-grid-at-end-of-note.md",
+      "captures": {
+        "html/strict-off": {
+          "empty": false,
+          "ignored": []
+        },
+        "html/strict-on": {
+          "empty": false,
+          "ignored": []
+        },
+        "metadata": {}
+      }
+    },
+    {
+      "path": "tables/boundary-grid-backslash-then-space.md",
+      "captures": {
+        "html/strict-off": {
+          "empty": false,
+          "ignored": []
+        },
+        "html/strict-on": {
+          "empty": false,
+          "ignored": []
+        },
+        "metadata": {}
+      }
+    },
+    {
+      "path": "tables/boundary-grid-below-task.md",
+      "captures": {
+        "html/strict-off": {
+          "empty": false,
+          "ignored": []
+        },
+        "html/strict-on": {
+          "empty": false,
+          "ignored": []
+        },
+        "metadata": {}
+      }
+    },
+    {
+      "path": "tables/boundary-grid-block-id-in-cell.md",
+      "captures": {
+        "html/strict-off": {
+          "empty": false,
+          "ignored": []
+        },
+        "html/strict-on": {
+          "empty": false,
+          "ignored": []
+        },
+        "metadata": {}
+      }
+    },
+    {
+      "path": "tables/boundary-grid-cell-like-fence.md",
+      "captures": {
+        "html/strict-off": {
+          "empty": false,
+          "ignored": []
+        },
+        "html/strict-on": {
+          "empty": false,
+          "ignored": []
+        },
+        "metadata": {}
+      }
+    },
+    {
+      "path": "tables/boundary-grid-cells-like-blocks.md",
+      "captures": {
+        "html/strict-off": {
+          "empty": false,
+          "ignored": []
+        },
+        "html/strict-on": {
+          "empty": false,
+          "ignored": []
+        },
+        "metadata": {}
+      }
+    },
+    {
+      "path": "tables/boundary-grid-cells-like-tasks.md",
+      "captures": {
+        "html/strict-off": {
+          "empty": false,
+          "ignored": []
+        },
+        "html/strict-on": {
+          "empty": false,
+          "ignored": []
+        },
+        "metadata": {}
+      }
+    },
+    {
+      "path": "tables/boundary-grid-crlf.md",
+      "captures": {
+        "html/strict-off": {
+          "empty": false,
+          "ignored": []
+        },
+        "html/strict-on": {
+          "empty": false,
+          "ignored": []
+        },
+        "metadata": {}
+      }
+    },
+    {
+      "path": "tables/boundary-grid-escaped-pipe-at-end-of-row.md",
+      "captures": {
+        "html/strict-off": {
+          "empty": false,
+          "ignored": []
+        },
+        "html/strict-on": {
+          "empty": false,
+          "ignored": []
+        },
+        "metadata": {}
+      }
+    },
+    {
+      "path": "tables/boundary-grid-footnote-in-cell.md",
+      "captures": {
+        "html/strict-off": {
+          "empty": false,
+          "ignored": [
+            "footnote-ids"
+          ]
+        },
+        "html/strict-on": {
+          "empty": false,
+          "ignored": [
+            "footnote-ids"
+          ]
+        },
+        "metadata": {}
+      }
+    },
+    {
+      "path": "tables/boundary-grid-in-callout.md",
+      "captures": {
+        "html/strict-off": {
+          "empty": false,
+          "ignored": []
+        },
+        "html/strict-on": {
+          "empty": false,
+          "ignored": []
+        },
+        "metadata": {}
+      }
+    },
+    {
+      "path": "tables/boundary-grid-in-footnote.md",
+      "captures": {
+        "html/strict-off": {
+          "empty": false,
+          "ignored": [
+            "footnote-ids"
+          ]
+        },
+        "html/strict-on": {
+          "empty": false,
+          "ignored": [
+            "footnote-ids"
+          ]
+        },
+        "metadata": {}
+      }
+    },
+    {
+      "path": "tables/boundary-grid-in-nested-item.md",
+      "captures": {
+        "html/strict-off": {
+          "empty": false,
+          "ignored": []
+        },
+        "html/strict-on": {
+          "empty": false,
+          "ignored": []
+        },
+        "metadata": {}
+      }
+    },
+    {
+      "path": "tables/boundary-grid-one-column-pipe-behind.md",
+      "captures": {
+        "html/strict-off": {
+          "empty": false,
+          "ignored": []
+        },
+        "html/strict-on": {
+          "empty": false,
+          "ignored": []
+        },
+        "metadata": {}
+      }
+    },
+    {
+      "path": "tables/boundary-grid-only-pipes-behind.md",
+      "captures": {
+        "html/strict-off": {
+          "empty": false,
+          "ignored": []
+        },
+        "html/strict-on": {
+          "empty": false,
+          "ignored": []
+        },
+        "metadata": {}
+      }
+    },
+    {
+      "path": "tables/boundary-grid-only-pipes-in-front.md",
+      "captures": {
+        "html/strict-off": {
+          "empty": false,
+          "ignored": []
+        },
+        "html/strict-on": {
+          "empty": false,
+          "ignored": []
+        },
+        "metadata": {}
+      }
+    },
+    {
+      "path": "tables/boundary-grid-pipe-as-reference.md",
+      "captures": {
+        "html/strict-off": {
+          "empty": false,
+          "ignored": []
+        },
+        "html/strict-on": {
+          "empty": false,
+          "ignored": []
+        },
+        "metadata": {}
+      }
+    },
+    {
+      "path": "tables/boundary-grid-pipe-in-attribute.md",
+      "captures": {
+        "html/strict-off": {
+          "empty": false,
+          "ignored": []
+        },
+        "html/strict-on": {
+          "empty": false,
+          "ignored": []
+        },
+        "metadata": {}
+      }
+    },
+    {
+      "path": "tables/boundary-grid-pipe-in-comment.md",
+      "captures": {
+        "html/strict-off": {
+          "empty": false,
+          "ignored": []
+        },
+        "html/strict-on": {
+          "empty": false,
+          "ignored": []
+        },
+        "metadata": {}
+      }
+    },
+    {
+      "path": "tables/boundary-grid-pipe-in-destination.md",
+      "captures": {
+        "html/strict-off": {
+          "empty": false,
+          "ignored": []
+        },
+        "html/strict-on": {
+          "empty": false,
+          "ignored": []
+        },
+        "metadata": {}
+      }
+    },
+    {
+      "path": "tables/boundary-grid-pipe-in-link-title.md",
+      "captures": {
+        "html/strict-off": {
+          "empty": false,
+          "ignored": []
+        },
+        "html/strict-on": {
+          "empty": false,
+          "ignored": []
+        },
+        "metadata": {}
+      }
+    },
+    {
+      "path": "tables/boundary-grid-pipe-in-picture-size.md",
+      "captures": {
+        "html/strict-off": {
+          "empty": false,
+          "ignored": []
+        },
+        "html/strict-on": {
+          "empty": false,
+          "ignored": []
+        },
+        "metadata": {}
+      }
+    },
+    {
+      "path": "tables/boundary-grid-references-in-cells.md",
+      "captures": {
+        "html/strict-off": {
+          "empty": false,
+          "ignored": []
+        },
+        "html/strict-on": {
+          "empty": false,
+          "ignored": []
+        },
+        "metadata": {}
+      }
+    },
+    {
+      "path": "tables/boundary-grid-right-below-comment.md",
+      "captures": {
+        "html/strict-off": {
+          "empty": false,
+          "ignored": []
+        },
+        "html/strict-on": {
+          "empty": false,
+          "ignored": []
+        },
+        "metadata": {}
+      }
+    },
+    {
+      "path": "tables/boundary-grid-right-below-heading.md",
+      "captures": {
+        "html/strict-off": {
+          "empty": false,
+          "ignored": []
+        },
+        "html/strict-on": {
+          "empty": false,
+          "ignored": []
+        },
+        "metadata": {}
+      }
+    },
+    {
+      "path": "tables/boundary-grid-right-below-html.md",
+      "captures": {
+        "html/strict-off": {
+          "empty": false,
+          "ignored": []
+        },
+        "html/strict-on": {
+          "empty": false,
+          "ignored": []
+        },
+        "metadata": {}
+      }
+    },
+    {
+      "path": "tables/boundary-grid-right-below-item.md",
+      "captures": {
+        "html/strict-off": {
+          "empty": false,
+          "ignored": []
+        },
+        "html/strict-on": {
+          "empty": false,
+          "ignored": []
+        },
+        "metadata": {}
+      }
+    },
+    {
+      "path": "tables/boundary-grid-right-below-text.md",
+      "captures": {
+        "html/strict-off": {
+          "empty": false,
+          "ignored": []
+        },
+        "html/strict-on": {
+          "empty": false,
+          "ignored": []
+        },
+        "metadata": {}
+      }
+    },
+    {
+      "path": "tables/boundary-grid-right-below-two-lines.md",
+      "captures": {
+        "html/strict-off": {
+          "empty": false,
+          "ignored": []
+        },
+        "html/strict-on": {
+          "empty": false,
+          "ignored": []
+        },
+        "metadata": {}
+      }
+    },
+    {
+      "path": "tables/boundary-grid-short-delimiters-with-colons.md",
+      "captures": {
+        "html/strict-off": {
+          "empty": false,
+          "ignored": []
+        },
+        "html/strict-on": {
+          "empty": false,
+          "ignored": []
+        },
+        "metadata": {}
+      }
+    },
+    {
+      "path": "tables/boundary-grid-tabs-around-pipes.md",
+      "captures": {
+        "html/strict-off": {
+          "empty": false,
+          "ignored": []
+        },
+        "html/strict-on": {
+          "empty": false,
+          "ignored": []
+        },
+        "metadata": {}
+      }
+    },
+    {
+      "path": "tables/boundary-grid-tabs-in-delimiter-row.md",
+      "captures": {
+        "html/strict-off": {
+          "empty": false,
+          "ignored": []
+        },
+        "html/strict-on": {
+          "empty": false,
+          "ignored": []
+        },
+        "metadata": {}
+      }
+    },
+    {
+      "path": "tables/boundary-grid-then-block-id-after-blank-line.md",
+      "captures": {
+        "html/strict-off": {
+          "empty": false,
+          "ignored": []
+        },
+        "html/strict-on": {
+          "empty": false,
+          "ignored": []
+        },
+        "metadata": {}
+      }
+    },
+    {
+      "path": "tables/boundary-grid-then-comment.md",
+      "captures": {
+        "html/strict-off": {
+          "empty": false,
+          "ignored": []
+        },
+        "html/strict-on": {
+          "empty": false,
+          "ignored": []
+        },
+        "metadata": {}
+      }
+    },
+    {
+      "path": "tables/boundary-grid-then-div.md",
+      "captures": {
+        "html/strict-off": {
+          "empty": false,
+          "ignored": []
+        },
+        "html/strict-on": {
+          "empty": false,
+          "ignored": []
+        },
+        "metadata": {}
+      }
+    },
+    {
+      "path": "tables/boundary-grid-then-fence.md",
+      "captures": {
+        "html/strict-off": {
+          "empty": false,
+          "ignored": []
+        },
+        "html/strict-on": {
+          "empty": false,
+          "ignored": []
+        },
+        "metadata": {}
+      }
+    },
+    {
+      "path": "tables/boundary-grid-then-heading.md",
+      "captures": {
+        "html/strict-off": {
+          "empty": false,
+          "ignored": []
+        },
+        "html/strict-on": {
+          "empty": false,
+          "ignored": []
+        },
+        "metadata": {}
+      }
+    },
+    {
+      "path": "tables/boundary-grid-then-item.md",
+      "captures": {
+        "html/strict-off": {
+          "empty": false,
+          "ignored": []
+        },
+        "html/strict-on": {
+          "empty": false,
+          "ignored": []
+        },
+        "metadata": {}
+      }
+    },
+    {
+      "path": "tables/boundary-grid-then-many-blank-lines.md",
+      "captures": {
+        "html/strict-off": {
+          "empty": false,
+          "ignored": []
+        },
+        "html/strict-on": {
+          "empty": false,
+          "ignored": []
+        },
+        "metadata": {}
+      }
+    },
+    {
+      "path": "tables/boundary-grid-then-math.md",
+      "captures": {
+        "html/strict-off": {
+          "empty": false,
+          "ignored": []
+        },
+        "html/strict-on": {
+          "empty": false,
+          "ignored": []
+        },
+        "metadata": {}
+      }
+    },
+    {
+      "path": "tables/boundary-grid-then-row-indented-four.md",
+      "captures": {
+        "html/strict-off": {
+          "empty": false,
+          "ignored": []
+        },
+        "html/strict-on": {
+          "empty": false,
+          "ignored": []
+        },
+        "metadata": {}
+      }
+    },
+    {
+      "path": "tables/boundary-grid-then-rule.md",
+      "captures": {
+        "html/strict-off": {
+          "empty": false,
+          "ignored": []
+        },
+        "html/strict-on": {
+          "empty": false,
+          "ignored": []
+        },
+        "metadata": {}
+      }
+    },
+    {
+      "path": "tables/boundary-grid-then-spaces.md",
+      "captures": {
+        "html/strict-off": {
+          "empty": false,
+          "ignored": []
+        },
+        "html/strict-on": {
+          "empty": false,
+          "ignored": []
+        },
+        "metadata": {}
+      }
+    },
+    {
+      "path": "tables/boundary-grid-then-tab.md",
+      "captures": {
+        "html/strict-off": {
+          "empty": false,
+          "ignored": []
+        },
+        "html/strict-on": {
+          "empty": false,
+          "ignored": []
+        },
+        "metadata": {}
+      }
+    },
+    {
+      "path": "tables/boundary-grid-three-backslashes-and-pipe.md",
+      "captures": {
+        "html/strict-off": {
+          "empty": false,
+          "ignored": []
+        },
+        "html/strict-on": {
+          "empty": false,
+          "ignored": []
+        },
+        "metadata": {}
+      }
+    },
+    {
+      "path": "tables/boundary-grid-two-backslashes-and-pipe.md",
+      "captures": {
+        "html/strict-off": {
+          "empty": false,
+          "ignored": []
+        },
+        "html/strict-on": {
+          "empty": false,
+          "ignored": []
+        },
+        "metadata": {}
+      }
+    },
+    {
+      "path": "tables/boundary-grid-two-pipes-together.md",
+      "captures": {
+        "html/strict-off": {
+          "empty": false,
+          "ignored": []
+        },
+        "html/strict-on": {
+          "empty": false,
+          "ignored": []
+        },
+        "metadata": {}
+      }
+    },
+    {
+      "path": "tables/boundary-grid-wikilink-beside-code.md",
+      "captures": {
+        "html/strict-off": {
+          "empty": false,
+          "ignored": []
+        },
+        "html/strict-on": {
+          "empty": false,
+          "ignored": []
+        },
+        "metadata": {}
+      }
+    },
+    {
+      "path": "tables/boundary-grid-wikilinks-in-first-row.md",
+      "captures": {
+        "html/strict-off": {
+          "empty": false,
+          "ignored": []
+        },
+        "html/strict-on": {
+          "empty": false,
+          "ignored": []
+        },
+        "metadata": {}
+      }
+    },
+    {
+      "path": "tables/boundary-grid-wikilinks-in-later-row.md",
+      "captures": {
+        "html/strict-off": {
+          "empty": false,
+          "ignored": []
+        },
+        "html/strict-on": {
+          "empty": false,
+          "ignored": []
+        },
+        "metadata": {}
+      }
+    },
+    {
       "path": "tables/boundary-in-list.md",
       "captures": {
         "html/strict-off": {
@@ -11013,6 +12645,188 @@
       }
     },
     {
+      "path": "tables/malformed-grid-code-over-two-cells.md",
+      "captures": {
+        "html/strict-off": {
+          "empty": false,
+          "ignored": []
+        },
+        "html/strict-on": {
+          "empty": false,
+          "ignored": []
+        },
+        "metadata": {}
+      }
+    },
+    {
+      "path": "tables/malformed-grid-escaped-pipe-in-delimiter-row.md",
+      "captures": {
+        "html/strict-off": {
+          "empty": false,
+          "ignored": []
+        },
+        "html/strict-on": {
+          "empty": false,
+          "ignored": []
+        },
+        "metadata": {}
+      }
+    },
+    {
+      "path": "tables/malformed-grid-link-over-two-cells.md",
+      "captures": {
+        "html/strict-off": {
+          "empty": false,
+          "ignored": []
+        },
+        "html/strict-on": {
+          "empty": false,
+          "ignored": []
+        },
+        "metadata": {}
+      }
+    },
+    {
+      "path": "tables/malformed-grid-marks-over-two-cells.md",
+      "captures": {
+        "html/strict-off": {
+          "empty": false,
+          "ignored": []
+        },
+        "html/strict-on": {
+          "empty": false,
+          "ignored": []
+        },
+        "metadata": {}
+      }
+    },
+    {
+      "path": "tables/malformed-grid-math-over-two-cells.md",
+      "captures": {
+        "html/strict-off": {
+          "empty": false,
+          "ignored": []
+        },
+        "html/strict-on": {
+          "empty": false,
+          "ignored": []
+        },
+        "metadata": {}
+      }
+    },
+    {
+      "path": "tables/malformed-grid-more-delimiters-than-cells.md",
+      "captures": {
+        "html/strict-off": {
+          "empty": false,
+          "ignored": []
+        },
+        "html/strict-on": {
+          "empty": false,
+          "ignored": []
+        },
+        "metadata": {}
+      }
+    },
+    {
+      "path": "tables/malformed-grid-row-out-of-item.md",
+      "captures": {
+        "html/strict-off": {
+          "empty": false,
+          "ignored": []
+        },
+        "html/strict-on": {
+          "empty": false,
+          "ignored": []
+        },
+        "metadata": {}
+      }
+    },
+    {
+      "path": "tables/malformed-grid-row-without-quote-mark.md",
+      "captures": {
+        "html/strict-off": {
+          "empty": false,
+          "ignored": []
+        },
+        "html/strict-on": {
+          "empty": false,
+          "ignored": []
+        },
+        "metadata": {}
+      }
+    },
+    {
+      "path": "tables/malformed-grid-space-after-colon.md",
+      "captures": {
+        "html/strict-off": {
+          "empty": false,
+          "ignored": []
+        },
+        "html/strict-on": {
+          "empty": false,
+          "ignored": []
+        },
+        "metadata": {}
+      }
+    },
+    {
+      "path": "tables/malformed-grid-space-between-dashes.md",
+      "captures": {
+        "html/strict-off": {
+          "empty": false,
+          "ignored": []
+        },
+        "html/strict-on": {
+          "empty": false,
+          "ignored": []
+        },
+        "metadata": {}
+      }
+    },
+    {
+      "path": "tables/malformed-grid-tag-over-two-cells.md",
+      "captures": {
+        "html/strict-off": {
+          "empty": false,
+          "ignored": []
+        },
+        "html/strict-on": {
+          "empty": false,
+          "ignored": []
+        },
+        "metadata": {}
+      }
+    },
+    {
+      "path": "tables/malformed-grid-text-behind-delimiter-row.md",
+      "captures": {
+        "html/strict-off": {
+          "empty": false,
+          "ignored": []
+        },
+        "html/strict-on": {
+          "empty": false,
+          "ignored": []
+        },
+        "metadata": {}
+      }
+    },
+    {
+      "path": "tables/malformed-grid-wikilink-below-no-delimiter-row.md",
+      "captures": {
+        "html/strict-off": {
+          "empty": false,
+          "ignored": []
+        },
+        "html/strict-on": {
+          "empty": false,
+          "ignored": []
+        },
+        "metadata": {}
+      }
+    },
+    {
       "path": "tables/malformed-letters-in-delimiter.md",
       "captures": {
         "html/strict-off": {
@@ -11084,6 +12898,62 @@
     },
     {
       "path": "tables/unicode-cells.md",
+      "captures": {
+        "html/strict-off": {
+          "empty": false,
+          "ignored": []
+        },
+        "html/strict-on": {
+          "empty": false,
+          "ignored": []
+        },
+        "metadata": {}
+      }
+    },
+    {
+      "path": "tables/unicode-grid-ideographic-space-around-text.md",
+      "captures": {
+        "html/strict-off": {
+          "empty": false,
+          "ignored": []
+        },
+        "html/strict-on": {
+          "empty": false,
+          "ignored": []
+        },
+        "metadata": {}
+      }
+    },
+    {
+      "path": "tables/unicode-grid-link-and-tag-behind-emoji.md",
+      "captures": {
+        "html/strict-off": {
+          "empty": false,
+          "ignored": []
+        },
+        "html/strict-on": {
+          "empty": false,
+          "ignored": []
+        },
+        "metadata": {}
+      }
+    },
+    {
+      "path": "tables/unicode-grid-nbsp-around-text.md",
+      "captures": {
+        "html/strict-off": {
+          "empty": false,
+          "ignored": []
+        },
+        "html/strict-on": {
+          "empty": false,
+          "ignored": []
+        },
+        "metadata": {}
+      }
+    },
+    {
+      "path": "tables/unicode-grid-nbsp-in-delimiter-row.md",
       "captures": {
         "html/strict-off": {
           "empty": false,
@@ -12740,6 +14610,46 @@
     "html/strict-off/autolinks/boundary-address-file-in-angle.html": "80e82359481ef9a2c43d62faad2ef6db6b76faca7b88ae85b2b657c430fba553",
     "html/strict-off/autolinks/boundary-address-view-source-in-angle.html": "d923c834ae8de13b1b657e327aa6635b7d530243be565fa74ef4b09190476758",
     "html/strict-off/autolinks/boundary-after-punctuation.html": "5e8a1cb602bdef2e72b51079ce0a014499d39b01ea3540b4465940af9a6a8690",
+    "html/strict-off/autolinks/boundary-bare-between-link-tags.html": "a605053023ee8467e57e114b208d38091f694ec65cf59909fbcb71d6f2dd885e",
+    "html/strict-off/autolinks/boundary-bare-between-marks.html": "ce97d33cc56d9f4c76f3ff7498243feba676359836ec60adca62b02a14310375",
+    "html/strict-off/autolinks/boundary-bare-code-inside.html": "6c1a2e1d34aa178f7f2d13cfab6dc4e7a64876fbbf3fa28c28be5a72d89fb147",
+    "html/strict-off/autolinks/boundary-bare-comment-inside.html": "f271a77748b22217ca1660e86ca9aaf2c97e067cd7ab245ef8785eb6f33e873f",
+    "html/strict-off/autolinks/boundary-bare-cut-by-line-ending.html": "82f843a2dec4ea4a68810d5cffa3ba7705b13460b44e826c8016e7cd62e1bd5d",
+    "html/strict-off/autolinks/boundary-bare-https-after-digit-or-mark.html": "37303ed432728aa6744de580008ad50f5f9abdf2bb097de3ab5c5eb8f92cf76f",
+    "html/strict-off/autolinks/boundary-bare-https-after-underscore.html": "1a7e00310fea873c064aa6a6938966649560a070c2f9ba5f56a919d636b0041d",
+    "html/strict-off/autolinks/boundary-bare-in-heading-item-quote.html": "f2f012b9e0206215e99edc685fe9f4977d696a77b0aee12d0177d21f147ae018",
+    "html/strict-off/autolinks/boundary-bare-in-picture-text.html": "cf4d6453ad37f451cbfc5e10bae667983bc14ae61eb4f4d58e80b75501a9cacc",
+    "html/strict-off/autolinks/boundary-bare-inside-parentheses.html": "0e15d0697a1fea01c0731186284e020ce595fc2eff2e616ac64d4c7b2b4a7325",
+    "html/strict-off/autolinks/boundary-bare-ip-addresses.html": "29a61e04b25a1ed76d4dc00a438efd0d4db9671a1340e6fcc8cea2e9472452ac",
+    "html/strict-off/autolinks/boundary-bare-mail-after-mark.html": "006bebaf6529d286619877cc26c3ceccf269f4ba2b01c3346d87763a04c754e2",
+    "html/strict-off/autolinks/boundary-bare-mail-last-character.html": "1dff8cdfa42b468d2f0d4223c05bf47b830e5a36b8f314420caa3dd7d678b481",
+    "html/strict-off/autolinks/boundary-bare-mail-plus-and-dots.html": "80733d76763085a452ae6d1f70849c40077f2e296f336c342320799e517d5112",
+    "html/strict-off/autolinks/boundary-bare-mail-then-mark.html": "09506ffaf91fcb880ee606ab6fabcdf8a1e249fc65aef62c2040e635b0d4185e",
+    "html/strict-off/autolinks/boundary-bare-mailto-in-sentence.html": "b0df2b1d11cf36af168d7e0e8e27d5cef4b4422c5bfff944b2452271822f3a13",
+    "html/strict-off/autolinks/boundary-bare-math-inside.html": "1bbfb48653b0e171a292807f150b1234bbd5b0213b5d3ba13a6ffb7e83b1f0ff",
+    "html/strict-off/autolinks/boundary-bare-other-brackets-in-path.html": "cf797e10f5f88cd0074f51a1c083b038a6679bcfdb6fc2cbd40c768178e03424",
+    "html/strict-off/autolinks/boundary-bare-parentheses-in-path.html": "22e88295954882a1b1eae3ee45309df119e8a7d9aae3d34bdcb586ae354eb03c",
+    "html/strict-off/autolinks/boundary-bare-pipe-and-backslash.html": "d7c2268b4564a45bd858a22498e545358aef8e9dcef6ef9b67a9775796eb5409",
+    "html/strict-off/autolinks/boundary-bare-reference-at-the-end.html": "fa387588a788a71366ab4b968ae316a075b7b3a6bd107aa684bd5d7098faeef6",
+    "html/strict-off/autolinks/boundary-bare-reference-in-the-middle.html": "f63f5349802a637542f376b7995253740f49b3e4d5021586b216335cb88bba7c",
+    "html/strict-off/autolinks/boundary-bare-tag-inside.html": "ffd86eadcda89c84cee9a066655fb8334a4f0dcbefb9989b769329785c5f0f92",
+    "html/strict-off/autolinks/boundary-bare-then-exclamation-or-question.html": "e4387db4d8efdd1136f8913879f46b725141dfb932bac14172ee49de74f3e5cd",
+    "html/strict-off/autolinks/boundary-bare-then-quotes.html": "80bac1ba95eef47204509b28d89209429f9a167b71200e892f0d258ff02bff9b",
+    "html/strict-off/autolinks/boundary-bare-then-several-marks.html": "3fd34fbcc4cccf93a0d695545d998465201c8e68038239e497d491e5edd157b9",
+    "html/strict-off/autolinks/boundary-bare-then-stop-and-line-ending.html": "3da585100b08de077152d83f37790665c87e5860537318714ae32b715c186255",
+    "html/strict-off/autolinks/boundary-bare-then-stop-or-comma.html": "c452cb67c31fdd0d818642f6e9399c92682587406568e756c0ef06b87791f25b",
+    "html/strict-off/autolinks/boundary-bare-two-with-comma.html": "6813c3551c26cf2daf254a72f10d713a9fb60ef767d0e9c800c73db44b3fead6",
+    "html/strict-off/autolinks/boundary-bare-underscore-in-host.html": "73ab72e32c9f615cb9b9f1d817b0d2b19c7a6811fae0bb1b3444920f59ff10ff",
+    "html/strict-off/autolinks/boundary-bare-user-in-host.html": "8c9298129cdbb26ea2ad3035c2ce431633bd79ff7a9f76984471ff250f59a8c8",
+    "html/strict-off/autolinks/boundary-bare-wikilink-inside.html": "9803c31623940dd5dcea8f9d4347d2023946351502424a3a7b5086ea76693dcb",
+    "html/strict-off/autolinks/boundary-bare-www-after-digit-or-mark.html": "bcfc15c252b67175bf2026e7508598bb818b74d607209879d7925e5196e9a888",
+    "html/strict-off/autolinks/boundary-bare-www-after-letter-or-underscore.html": "f2782e3abd497c3ff8c94a64a3891d10095ba5c76c46e9c36a93a444e045512e",
+    "html/strict-off/autolinks/boundary-bare-www-and-mail-in-link-text.html": "84a69ea6018bde6191f069e0e76e2525ecfdde8e60fdba5b3b2e4242063e063f",
+    "html/strict-off/autolinks/boundary-bare-www-and-mail-in-parentheses.html": "734ee93d6cbbc67eeb5789e197a923a84718405ed7d5853f1bf879b2dd12ddae",
+    "html/strict-off/autolinks/boundary-bare-www-behind-scheme.html": "8e91a8b4110d1c0e8d8522efdcc3ffaf895c013cdec838794799fb38deb0a8ed",
+    "html/strict-off/autolinks/boundary-bare-www-one-name.html": "6b032b7f019d90a2dac0cce8ccc43deb08157fe53cb3d4639c0d3ddb12d00d74",
+    "html/strict-off/autolinks/boundary-bare-www-port-query-fragment.html": "7cddbe7a0d89cd293c097e0a3c80f322d40ed46dcb8f2794c6f8aaa769aee0da",
+    "html/strict-off/autolinks/boundary-bare-www-uppercase.html": "2a2169ac33d5fa1ef8bd5351b312a28b8697b2638bf24f494ea18f5ece60dab6",
     "html/strict-off/autolinks/boundary-custom-scheme-in-brackets.html": "d671827f557661529b11c27c9a258842cceafb01d43c9c2782968a719bec71e8",
     "html/strict-off/autolinks/boundary-escaped-star-in-path.html": "b4c6c69c6eee636411afdac6ecbf7a7da2fb1d4101f3cca5030b6a0241d2960f",
     "html/strict-off/autolinks/boundary-followed-by-tag.html": "a77cbcbe686b3658959baea5cf73fb61cd3c15c92258b9927fd793a495d02042",
@@ -12756,10 +14666,20 @@
     "html/strict-off/autolinks/boundary-uppercase-scheme.html": "19998897cc1e9213beda52c78bf28a6ecfefbc45b290fb6de09e3afa59081440",
     "html/strict-off/autolinks/boundary-uppercase.html": "921dc715aebe674f4c29f69622887e973f4dfd2bc69eb36985714566d46c4735",
     "html/strict-off/autolinks/malformed-address-exclamation-mark-in-angle.html": "aec993032cd7fb1e503852bb1b77bc2cc527f909c5186291b6d11be664b2e6d8",
+    "html/strict-off/autolinks/malformed-bare-after-open-bracket.html": "544d55ee3104c7499431c0c497e024e2fa4c57c72dc90d054a25b4b911998709",
+    "html/strict-off/autolinks/malformed-bare-dots-in-host.html": "acb389bd339513b17f126eaef0ff1065685195cff2b761be449e131088aea65b",
+    "html/strict-off/autolinks/malformed-bare-mail-two-at-signs.html": "8d6b0b7a7058a7b844312c991d8508c6cbfd36ae0b62e2d0b52989e676b1ebcd",
+    "html/strict-off/autolinks/malformed-bare-mail-without-dot.html": "dd1fa1ea43d59d19f786bfd0aef0ccb5232e4d6a0433ba061edb6e7e6dadb35c",
+    "html/strict-off/autolinks/malformed-bare-parentheses-in-path.html": "962e8cfc63d6047ceabf58896164802113c8e475a81bb76397df437d2ad9465a",
+    "html/strict-off/autolinks/malformed-bare-port.html": "3b4c5f461d27003c02fbf427b3ffbf524d99f225557b2c4a6cd51bdc441b4e79",
+    "html/strict-off/autolinks/malformed-bare-reference-without-semicolon.html": "9c8aa7d5046cf5188d12b31174bbc5cfb319e05fb1132ddeada46e8708ee5006",
+    "html/strict-off/autolinks/malformed-bare-www-without-host.html": "cab75b555d089d01c7af95b056686890cab897f8bc09d371e943c555cd4d9a7f",
     "html/strict-off/autolinks/malformed-less-than-inside.html": "bc0905c878490a7733854904653ad08c14230d83c67332900a183f216eadd2b4",
     "html/strict-off/autolinks/malformed-no-host.html": "5e6586f43a205100cb89aab321fa70e12469c7c663e6f6b3284498e4d42dfc2f",
     "html/strict-off/autolinks/malformed-one-slash.html": "9b212002c5cc7b0c9bfd73f328408e01df89249113f4ea74bbe6c7740443e48f",
     "html/strict-off/autolinks/malformed-quote-and-percent-in-angle-brackets.html": "a7fdc31d30b4c783ab667abf5d064f1a6878982e005853f8e3c9380b3f8ca88e",
+    "html/strict-off/autolinks/malformed-reference-before-at-sign.html": "215536adda5f923ba4fbcc35615270067ae57984b65d38c89f5b8f8aee1b9c9f",
+    "html/strict-off/autolinks/malformed-reference-in-mail.html": "d88e736558dc5626bda5c355032e11e7b92cd2dddd49cd954685b841a88689e7",
     "html/strict-off/autolinks/malformed-space-in-angle.html": "1c4a006f93b9b228c6838b25d7be74a2a7a3ed38e52fc6d0c3b138eb2fe0cd79",
     "html/strict-off/autolinks/malformed-unclosed-angle.html": "c9cdd3bf2fc0758cac18879fabe94f4e6b1e552224df69b56210dbea13142d4f",
     "html/strict-off/autolinks/minimal-angle-brackets.html": "5932ea642d4e8250a056db0573b9ca3fd8cf1cd9fb50f0f42df95c8871d956ef",
@@ -12767,6 +14687,8 @@
     "html/strict-off/autolinks/minimal-bare-url.html": "5932ea642d4e8250a056db0573b9ca3fd8cf1cd9fb50f0f42df95c8871d956ef",
     "html/strict-off/autolinks/unicode-address-scheme-in-angle.html": "98b3fd55373cf71172443853bc74c4abcf53769b2d4778782a73a1d4785c6098",
     "html/strict-off/autolinks/unicode-after-cjk.html": "4b68ea79388ca04aad123ca242d1dc5ad2ee95966ce3bb6add1520f48a6199b8",
+    "html/strict-off/autolinks/unicode-bare-after-emoji.html": "4bf5ab93e651576818490917f7ec35670ca3d69cffaab17930142bb5e66a7223",
+    "html/strict-off/autolinks/unicode-bare-www-beside-cjk.html": "e1cc3677bea3b21743c878360d99f91cdd19ce8c70a7a9cbd74c4b0c3e1b419f",
     "html/strict-off/autolinks/unicode-before-cjk.html": "e03e18974e932cd4a26435f18d69571032935b8a0f1e04c9e94802663f66cd2d",
     "html/strict-off/autolinks/unicode-email-after-accent.html": "458a9e30bd5a319a7b60dbe5e9aff58269c87d29ca6a29d452123c2393b9f036",
     "html/strict-off/autolinks/unicode-email.html": "e45674ea40b3b7d6fc1afe56f8a314abc4ac8adc3a644040e6c122254363324a",
@@ -12928,7 +14850,7 @@
     "html/strict-off/comments/boundary-percent-marks-dollar-on-opening-line.html": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
     "html/strict-off/comments/boundary-percent-marks-end-behind-heading.html": "9c8e3cfe9ac4946b6cfe5a86ba958a904731f358a1199aa18f1388301b3369ef",
     "html/strict-off/comments/boundary-percent-marks-heading-after-blank-lines.html": "9c8e3cfe9ac4946b6cfe5a86ba958a904731f358a1199aa18f1388301b3369ef",
-    "html/strict-off/comments/boundary-percent-marks-link-tag-then-address.html": "1c00b7a4a5cd05112b8e8bb35bba41596157a75f38a765adc0d9ba5a41ecfa7e",
+    "html/strict-off/comments/boundary-percent-marks-link-tag-then-address.html": "5f45f2b10fa4df0a7f039350c62aab15beaf801bbb555bffc2d6cd210aacfbed",
     "html/strict-off/comments/boundary-percent-marks-marks-below-text.html": "ebb915aae734302fb565e7bf8633cb87cc950a8b0c117a28a8c142d5b62dd830",
     "html/strict-off/comments/boundary-percent-marks-tag-with-spaces.html": "6a4afea10ebc85c55a4e70c69695bd2d24f503e75048032f591b9a58838a2d82",
     "html/strict-off/comments/boundary-percent-marks-text-beside-opening-mark.html": "654374c3e18661395ada1f015943a084832fbc378f34247190396c1c99d7e893",
@@ -12970,6 +14892,8 @@
     "html/strict-off/diagrams/unicode-no-break-space-between-words.html": "d449a6db38a9dd00519aaf37e53edceabc4cd7447a44f7dff9ab185e188f4bba",
     "html/strict-off/diagrams/unicode-no-break-space-in-label.html": "6290b0cff1c67860afaf15add3acbb5d01d416a0f23b3b49c48338e73b12968c",
     "html/strict-off/emphasis/boundary-all-kinds-in-one-another.html": "7125bad49d443aeaaf9045c593201cb7dc013ca2b25994de9d64290593617fc6",
+    "html/strict-off/emphasis/boundary-hard-break-then-star.html": "466483b637d0496dbba5db0afdcda717f86bdccccab186a1a27a5738ea7c6129",
+    "html/strict-off/emphasis/boundary-hard-break-then-underscore-and-space.html": "cd6c0debb6489471087d75b269b9d16cdd4ef4c6797c614bc78ad8d1389ee929",
     "html/strict-off/emphasis/boundary-stars-around-address.html": "3387a7c68f5512271d605f78524014986fd3974819d34b51e938859a6f88d17a",
     "html/strict-off/emphasis/boundary-stars-quotes-and-brackets-at-edges.html": "56e7b1b575d6d5413eec7cf8d6ef07e15d1ef72018b3ecb54d15dc9985b0238b",
     "html/strict-off/emphasis/boundary-stars-star-as-reference.html": "db56cf549a2cac4fe968ba51d32732b4e98b2b6398bed21f85f7b66aca2e504d",
@@ -12980,6 +14904,7 @@
     "html/strict-off/emphasis/boundary-stars-three-stars-in-two-parts.html": "c66337a848edfa67e45ed2731799dd1a0929382c3be15df7b5e16be15b82fa3c",
     "html/strict-off/emphasis/boundary-stars-within-words.html": "eb907a1006814e966fca3d3b08d253d520572b24d85dcad18d24d45759ffadea",
     "html/strict-off/emphasis/boundary-strong-after-two-stars.html": "228a678e8b1e85d204acb6abf1d97182183cff7ab6c82c277015344be716807f",
+    "html/strict-off/emphasis/boundary-underscore-over-hard-break.html": "0ae189ffa87d80345e3a0f624d086eeaef4f10f25bc715709cd15b486a9fe9c8",
     "html/strict-off/emphasis/malformed-stars-across-blank-line.html": "21c0fc44a207116f210589a2ba76357797d596759d50ca0ef1ed7707a5d68970",
     "html/strict-off/emphasis/malformed-stars-crossing-each-other.html": "1f61aa44f4c00bb76f1e5d25ad69ad475face5723be7ced4c71e0ec0cc89eb34",
     "html/strict-off/emphasis/malformed-stars-crossing-link.html": "4b5086a10684b334e44eb5f7676c0b9a6f0a99585b5a78426b6dfd30354dbecd",
@@ -12996,6 +14921,8 @@
     "html/strict-off/entities/boundary-ampersand-after-entity-in-destination.html": "26822962c23256182e03dafee5c195a232e3591dabf41bd9656fa323060897d5",
     "html/strict-off/entities/boundary-ampersand-after-entity.html": "cec29a255789811a44f095569c5cd1ce3c301a176065a0610e4ec50a774f11de",
     "html/strict-off/entities/boundary-escaped-in-language.html": "192d549b399bd1de679c0c6df689a13d043ee5b6be40b66ad4aa0f4765b70d74",
+    "html/strict-off/entities/boundary-hard-break-then-space-and-reference.html": "abb5713dddab6f6215d56d6ad8bb77dd8541e85d37c36c3b2fd2c2bb54d9238f",
+    "html/strict-off/entities/boundary-hard-break-then-two-spaces.html": "abb5713dddab6f6215d56d6ad8bb77dd8541e85d37c36c3b2fd2c2bb54d9238f",
     "html/strict-off/entities/boundary-in-angle.html": "e1cefc478842eb37b1328f7f06566cc12d67eecbdf26c6ad034c1e85f8450041",
     "html/strict-off/entities/boundary-in-destination.html": "b2b9d3959cfb6daada3760c421def6ebda7d0b92a91240b5e008a8d7f8cfb98a",
     "html/strict-off/entities/boundary-in-wikilink.html": "b38d58637cba6a518f4491067f6edff3e64609bbcf13a57903a0954e978c5a8e",
@@ -13125,7 +15052,9 @@
     "html/strict-off/highlights/unicode-fullwidth-punctuation.html": "9b5e4389f7961dd75018327a7eca0208b1568f1b3f55792e96db4289ea538eaf",
     "html/strict-off/highlights/unicode-nbsp-inside.html": "2ad76f394b9aecf1c3bf09fe7b7c085b54da171fad36f329adb108e2483c7b6d",
     "html/strict-off/highlights/unicode-right-to-left.html": "92b3e70c4c3c51efffa5f51b93c896df7be2b645b86b019c44a565d9bad77e52",
+    "html/strict-off/large-inputs/boundary-bare-address-of-10000-letters.html": "9066b4afc4103e80001582402dae25457562b4a3cd511351c2d202fdbb9a1ac7",
     "html/strict-off/large-inputs/boundary-code-block.html": "80a8fae4d8c99220fecb95262fb3f5d126c919ad724e6a86fae920cb7f325d71",
+    "html/strict-off/large-inputs/boundary-grid-of-300-columns.html": "c8e5171b1cc3f9a27cc514b9eadcafc9ae030979e78989d3d7bce9feb971d948",
     "html/strict-off/large-inputs/boundary-long-comment.html": "14789a2a1d3aaad9cca2cd34564baac45fad49088499aaababdd075815616b17",
     "html/strict-off/large-inputs/boundary-long-word.html": "eb417675998b2022aa65e675aa148c4c7170e918e1abcd6c7d5e24d0528f67be",
     "html/strict-off/large-inputs/boundary-many-footnotes.html": "68d84a2db9e08b28966cfbb5e3447c71d49ed35afc9c697284c8e5948c31f382",
@@ -13148,6 +15077,9 @@
     "html/strict-off/large-inputs/boundary-table-columns.html": "3924493dec18e6b721573de97d6af99484f0d69e4e3bccb377aa3ad2f284b97a",
     "html/strict-off/large-inputs/boundary-table-rows.html": "24417987119bbac4ad0edddfd18e7e9c415d964cfddedb919a458f405eaa12d1",
     "html/strict-off/large-inputs/malformed-backticks.html": "a650ed31508db5f599b9f936fe5670cdabafec010747cb93508b0c56555111a0",
+    "html/strict-off/large-inputs/malformed-bare-at-signs-2000-times.html": "2b9b4dd5dc1696888290eb7fb699a8df2a0ebb5795461c38a297878e1fc9087c",
+    "html/strict-off/large-inputs/malformed-bare-www-2000-times.html": "5397bbd4aa13d67273f1f030b388f293624141feb699e95a7e8f99b2390f0eee",
+    "html/strict-off/large-inputs/malformed-grid-row-of-3000-pipes.html": "4335b34e35fd2258f3a84d027b9d1076513a125f018d4fde36ff54266bb9851e",
     "html/strict-off/large-inputs/malformed-open-brackets.html": "52f610739952325c034f7163a8e31750cbe1223704f63ad6e1807fd8a184f102",
     "html/strict-off/large-inputs/malformed-open-emphasis.html": "17b921b17b6adfd2a40ca77036e604e385beb4b6c5ceb414370028b589f6a982",
     "html/strict-off/large-inputs/malformed-open-highlights.html": "acaaa2b9301b27377b97bc66507dbff5cb443ed52f57e58688cd59409a8d7c48",
@@ -13231,7 +15163,7 @@
     "html/strict-off/links/boundary-picture-by-reference.html": "93eef64c3af2a30e1f1e72099d60407818347f4ff134631b59acf8be37681bbb",
     "html/strict-off/links/boundary-picture-in-text.html": "55ffb217e607582a91913137179b3d867d9bb565c3ce60c2a4b431b8f1d0afb8",
     "html/strict-off/links/boundary-picture-markup-in-text.html": "3fa70d3d5fbdfad0fbda9289f75c0fc7b7dd300eea62e675aae6f74151e75ddf",
-    "html/strict-off/links/boundary-picture-other-schemes.html": "8cfe088e61b6bd12e23ffbfcccf59b831a651f74896086bf14150edd963b70f9",
+    "html/strict-off/links/boundary-picture-other-schemes.html": "636fdb97f74c2205fef9b63226d0b05d91fcc531bd6fe59025a8f57987fd8fa7",
     "html/strict-off/links/boundary-picture-with-size.html": "11dba960998cf32f3680004800cb8e8ac2def18cf6ea74bc1869812411fdc42f",
     "html/strict-off/links/malformed-closing-link-tag-around-link.html": "eebb45f8714116ea0ab36af9ad68edb9a0f422fc96290a0b0896b7c87550f387",
     "html/strict-off/links/malformed-definition-and-reference-over-blank-line.html": "1f83fb9a90004b022ec93332d4c9af5ac22555388ad32bf2c59f9b08653a412c",
@@ -13423,7 +15355,7 @@
     "html/strict-off/raw-html/boundary-table.html": "e196091e77440aa56ff9f952e06b63c6597e6c33aa9fb4c910c835ac89a30440",
     "html/strict-off/raw-html/boundary-tag-base.html": "514f5990cb4245712e2148d3968d55089f7a1e9997f32885c631d9684f04e081",
     "html/strict-off/raw-html/boundary-tag-embed.html": "c0eb4818aac89adbf176581ad7615ab2176419e0e1c96f086ecef025f72c4681",
-    "html/strict-off/raw-html/boundary-tag-file-address.html": "cfdc72642f7d0719a0f8c61f27fc95679e59f10bcd217b8a1fc36579b47099de",
+    "html/strict-off/raw-html/boundary-tag-file-address.html": "7808dedb7e8926d2a859344405c97020887fd1d88368e681e5bbde48bdeb2c8b",
     "html/strict-off/raw-html/boundary-tag-form-in-text.html": "5d003311cba912eb268362341206b53989e2b7018dc91c1e4f36bf83c1bd8080",
     "html/strict-off/raw-html/boundary-tag-form.html": "6d1d06e0d0c94270da625a144959440acb07840b6d671923fee570b89cf74b0a",
     "html/strict-off/raw-html/boundary-tag-ids-and-names.html": "26c2bca82d249cf3874386fb0b7d9b72e63f87442463b23de9bf06eed23eb79d",
@@ -13474,12 +15406,15 @@
     "html/strict-off/strikethrough/boundary-escaped.html": "94280ee49da6ee6f36ac4fe594ab3dd445bfe38ae6b71c4347353fda62b4188d",
     "html/strict-off/strikethrough/boundary-in-code.html": "f715dd1a299ae4b8ec1d71a2f022383302103e0d27c305ba1002ddf91422382c",
     "html/strict-off/strikethrough/boundary-inside-word.html": "94d6ce1ca3eaab19af5c3595b5d60b141c3c56836ea660a351e3ea4bb53018d7",
+    "html/strict-off/strikethrough/boundary-only-space-after-start.html": "31e95af15e4fc911f607fdcb706258565d42a8fbec714fb0138070e7ae6a646a",
     "html/strict-off/strikethrough/boundary-tildes-beside-each-other.html": "9f598d4a91173b93523024db56d5025d43327aa22d0d1f4769b20b301d5dbbe0",
     "html/strict-off/strikethrough/boundary-tildes-one-in-another.html": "2130083729feed37ee7d8bd6c1dcb89d7c89c0dcaf88458b1c0b4a38f8a96334",
     "html/strict-off/strikethrough/boundary-tildes-over-two-lines.html": "c48ea56c51f199fbb6b4b58e837605c70c7f80cc9c7bbb1ff124642a314b4200",
     "html/strict-off/strikethrough/boundary-tildes-spaces-at-edges.html": "07c2558d971134d474f8eaa2e7da35154ba37158f3d522a372cf8b5ea2143140",
     "html/strict-off/strikethrough/malformed-across-paragraphs.html": "2a339c9115d925785d1aaabc79c3c77c88911f789d3defbf61d59fe8b6d0e45f",
     "html/strict-off/strikethrough/malformed-empty.html": "0b4b28af5752fec01827e7694f4643ca055d4140b908c4bbfcf6911c277158d7",
+    "html/strict-off/strikethrough/malformed-four-in-sentence.html": "6a21c79805016aa91b675c58e189881af85be88e89216cfcb4ee7c638ec64d7d",
+    "html/strict-off/strikethrough/malformed-space-then-three-at-end.html": "b345702f5fc2e67b16df64ec5354ae76a00ef03f0b709e7062c907fb376308ce",
     "html/strict-off/strikethrough/malformed-three-tildes-in-line.html": "2da13f3f746b0f56bd8567df009fa256f6623cc73e7c16e26e2bc5f9ee095f8e",
     "html/strict-off/strikethrough/malformed-three-tildes.html": "779c2d21dbf9119ecb053885f76c2393944926383c93f1e297713915cc9f3f36",
     "html/strict-off/strikethrough/malformed-tildes-crossing-emphasis.html": "f3641db94c5305ad45944953ce2fd4b91f10e9a18b73ce78c20f9fc994ef3119",
@@ -13498,6 +15433,57 @@
     "html/strict-off/tables/boundary-ended-by-text.html": "80c902f9b1a5a6de0032cc6fa11ffb770d0923d93016af0faa280133b40ff2d4",
     "html/strict-off/tables/boundary-escaped-pipe.html": "e0d696d94d645aa477400f92950d8f93a9afaa410470cafc5a3d5e8a0a0d5da5",
     "html/strict-off/tables/boundary-fewer-cells.html": "11ddc46647bd41f66b54f063551bc5f49b03b508597a2a73254d3cfd2e9c9b9a",
+    "html/strict-off/tables/boundary-grid-aligned-with-other-cell-counts.html": "436ad1e5eb72076c381bc8d3e4669617be75cd0c20b8de094c3973aec4d104a0",
+    "html/strict-off/tables/boundary-grid-at-end-of-note.html": "1239eb6506f22af0299a3bea27857056fc5efd6155fb455432406f3023d2c136",
+    "html/strict-off/tables/boundary-grid-backslash-then-space.html": "f52b355336846c746637b5d1d37adca7c332648d03b7d8fc2c1bbbe1d111c451",
+    "html/strict-off/tables/boundary-grid-below-task.html": "eb3330e4f4494888324f424beac29684b25ec92ea14020b4906ff96efd00baae",
+    "html/strict-off/tables/boundary-grid-block-id-in-cell.html": "6e9de7cfb91d900b7f384c8641b7557f5e16627ab50acb3dc75449e3df4542ea",
+    "html/strict-off/tables/boundary-grid-cell-like-fence.html": "f344e07501084a4d6e5b74c2fb493224628c8b38a1052da0b725c0056cbbb9f0",
+    "html/strict-off/tables/boundary-grid-cells-like-blocks.html": "c348999f6268482574d7680ac16237541996caa5e9efee5a78a707bb2bd8a1f4",
+    "html/strict-off/tables/boundary-grid-cells-like-tasks.html": "7043a788aef4858175126a72da506c7cc44ec425cab269597e07ad3d01c7aa37",
+    "html/strict-off/tables/boundary-grid-crlf.html": "a9b8d345f7698cd79124abf4c1ae67f74fc2605992595d6fd9aff07250b52bf7",
+    "html/strict-off/tables/boundary-grid-escaped-pipe-at-end-of-row.html": "4eb80b06356833f9e5cc9b2cafe11e116157783b310f3d355141b2463d3f3cf3",
+    "html/strict-off/tables/boundary-grid-footnote-in-cell.html": "64776a8dab9d7ce7345a3df747da50cbe1a54f223516238359c09d22386f8782",
+    "html/strict-off/tables/boundary-grid-in-callout.html": "6f95368c626013b2a4dd8fc76f5d3162798178cd4f2cf4059e28b73b25dca14e",
+    "html/strict-off/tables/boundary-grid-in-footnote.html": "708e25aaacffafe0735b837d596a36bdf822dcfd3bdea0b3cf48d37b8a3f512a",
+    "html/strict-off/tables/boundary-grid-in-nested-item.html": "a774fd18ffecb18518f1879df38a9a37e61eaee8583a52b50b8c6b5dd0ea922e",
+    "html/strict-off/tables/boundary-grid-one-column-pipe-behind.html": "4f945f512395b90be520f7af5bf73274f399e58e942ecd971d1e22239134b772",
+    "html/strict-off/tables/boundary-grid-only-pipes-behind.html": "1239eb6506f22af0299a3bea27857056fc5efd6155fb455432406f3023d2c136",
+    "html/strict-off/tables/boundary-grid-only-pipes-in-front.html": "1239eb6506f22af0299a3bea27857056fc5efd6155fb455432406f3023d2c136",
+    "html/strict-off/tables/boundary-grid-pipe-as-reference.html": "82976a08a09331c5a1704ddda0e749021258d1702bca6b02d61fbea600b0c3cb",
+    "html/strict-off/tables/boundary-grid-pipe-in-attribute.html": "f3b2114ef13d163d9810bcffab1dd76f7beee69067201dd869c202211f3ad99a",
+    "html/strict-off/tables/boundary-grid-pipe-in-comment.html": "fc8dbc1a83849437757bebe9d14e292b691d7fed3549122038544d1664ceac7b",
+    "html/strict-off/tables/boundary-grid-pipe-in-destination.html": "704acc24c2ee27954566cd1a706aa9dbfbaddde438ec5ac3a1c56c54b2afbb77",
+    "html/strict-off/tables/boundary-grid-pipe-in-link-title.html": "17a966734191ab387e4688be90bbf5d349b8362588609381edd307bd155f51a5",
+    "html/strict-off/tables/boundary-grid-pipe-in-picture-size.html": "1bcecdf5d5d96c40b31f4cbfa2d85bc559e4749eabbd036561d674be4ffa3f15",
+    "html/strict-off/tables/boundary-grid-references-in-cells.html": "a8a45cdf95f0c3efdcfc77990d9c78ee9882bf6ed1e320fff18f8a0f0b3b3159",
+    "html/strict-off/tables/boundary-grid-right-below-comment.html": "ed3939c164bac7511c69bf6696d113d7663be1b58821097957c51cb4b1755b62",
+    "html/strict-off/tables/boundary-grid-right-below-heading.html": "e0e7322553a3f06478114297407479dbd6f89fad956d29738932d21c7a2faf97",
+    "html/strict-off/tables/boundary-grid-right-below-html.html": "baa3c0bb7339c5823a1ef4578d4391e360f2224c8a2159d10f4aff49e005cece",
+    "html/strict-off/tables/boundary-grid-right-below-item.html": "bd306cfe2946da454e4b25614d4e60af32333b90e836265a723cbb9eee7334d1",
+    "html/strict-off/tables/boundary-grid-right-below-text.html": "9ee758261fb29e3988ff6bf0c9ae2c9c25f5d33225e6b9df9a408844b1888101",
+    "html/strict-off/tables/boundary-grid-right-below-two-lines.html": "96d45a17ae600f8ac1e80f6a776c7803e46ea011f2fdb17c819b1b40918cc19b",
+    "html/strict-off/tables/boundary-grid-short-delimiters-with-colons.html": "fee6c7069878f235c2c5ca4ca4f35e17f086dfbc75c89cc1ce27afcac815ba89",
+    "html/strict-off/tables/boundary-grid-tabs-around-pipes.html": "1239eb6506f22af0299a3bea27857056fc5efd6155fb455432406f3023d2c136",
+    "html/strict-off/tables/boundary-grid-tabs-in-delimiter-row.html": "4f945f512395b90be520f7af5bf73274f399e58e942ecd971d1e22239134b772",
+    "html/strict-off/tables/boundary-grid-then-block-id-after-blank-line.html": "152fd529b73744d6827ec7408d51476756ee8536b0667ae18b4b866c253107f6",
+    "html/strict-off/tables/boundary-grid-then-comment.html": "1239eb6506f22af0299a3bea27857056fc5efd6155fb455432406f3023d2c136",
+    "html/strict-off/tables/boundary-grid-then-div.html": "14bdc36bec621e15bae8e6c6f0867424a8401c7a7ea1a662c8608b7e6f0c776d",
+    "html/strict-off/tables/boundary-grid-then-fence.html": "4d1168b031df700aa83dfc162107880a108bddd480ba0c6e074684edd47c3b81",
+    "html/strict-off/tables/boundary-grid-then-heading.html": "0de2a121e98a389e7975f95d61cb39da79169da82ca42ba5c00d920796604d0f",
+    "html/strict-off/tables/boundary-grid-then-item.html": "2015937acd402c14cf574d0b1e4a55a9eea3300b8cfdcc24c2c4409286cdcf63",
+    "html/strict-off/tables/boundary-grid-then-many-blank-lines.html": "a9b8d345f7698cd79124abf4c1ae67f74fc2605992595d6fd9aff07250b52bf7",
+    "html/strict-off/tables/boundary-grid-then-math.html": "e6f56a7c1fc76b0601d99f1f3a62b006f5a241b5d91ebbf7ae0624d9678df95f",
+    "html/strict-off/tables/boundary-grid-then-row-indented-four.html": "014f662efdcc6b8e4014b1ee88d1fb82a59a728d81492b1e0a5f2b09f2de09ce",
+    "html/strict-off/tables/boundary-grid-then-rule.html": "1738a510070ea2931299880394a000ebd77bde991a059bf38d7aa2f73ffa67d0",
+    "html/strict-off/tables/boundary-grid-then-spaces.html": "f6e25683330448fca80fde1a862e7f72a95b7cfc734333dec1f2d0cd283ff218",
+    "html/strict-off/tables/boundary-grid-then-tab.html": "f6e25683330448fca80fde1a862e7f72a95b7cfc734333dec1f2d0cd283ff218",
+    "html/strict-off/tables/boundary-grid-three-backslashes-and-pipe.html": "994d609f689600c4fac7dbb8be3013a9bc4bc5aa481c37e6a012736bbfaf1f4b",
+    "html/strict-off/tables/boundary-grid-two-backslashes-and-pipe.html": "71272523635655a9c8451e9f96ac7fa5e0299b509ee9d0f785fc1f2277100ce6",
+    "html/strict-off/tables/boundary-grid-two-pipes-together.html": "7179e5c7272386e49bf814c6c677cd6a604b7477c8ba505ffb1bcce7e6bf59cd",
+    "html/strict-off/tables/boundary-grid-wikilink-beside-code.html": "dbe54a87293ec811fa1de2cd16a5116ffbbb9cc5b10d7444b235f37d48168a88",
+    "html/strict-off/tables/boundary-grid-wikilinks-in-first-row.html": "c77b55222dc9a9368e75e52ed7b6366276bdc4f7ac97cabf471eab279b6742e6",
+    "html/strict-off/tables/boundary-grid-wikilinks-in-later-row.html": "b023a1d3571173162f02ba57a116458c8b1455954b1dcc7a2461efcbf3260960",
     "html/strict-off/tables/boundary-in-list.html": "76e0a5bf0b11fc3edabaa355c038a1e495d6a135de71a2cc0912a4954acce5a2",
     "html/strict-off/tables/boundary-in-quote.html": "e042b451505462637cb26ae5efbf040f5b2d82e751f734868070461aaf8e2211",
     "html/strict-off/tables/boundary-indented-four.html": "2a8155b81935aee6b32da79edc18ba1e14b2afda17aef28da3f875dd107cc16b",
@@ -13509,12 +15495,29 @@
     "html/strict-off/tables/boundary-pipe-in-code.html": "260c2a599825eabdeb8e281e18e3ef58a2e01ba89df9f3baf2ea5057aec78ae5",
     "html/strict-off/tables/malformed-colons-only.html": "5fc192dea2b92df40513630159b4ddc9dd84ff1b7e6eaa94e722390cf60a55b4",
     "html/strict-off/tables/malformed-delimiter-only.html": "57deaf3c248d21ef29fa5e8689cb0a413bc3269e40add04ced325673c5264585",
+    "html/strict-off/tables/malformed-grid-code-over-two-cells.html": "260c2a599825eabdeb8e281e18e3ef58a2e01ba89df9f3baf2ea5057aec78ae5",
+    "html/strict-off/tables/malformed-grid-escaped-pipe-in-delimiter-row.html": "9bb9d3bd840cd6f44745e2182447615f5622f7fee54aa44ff4cbb261321c14c2",
+    "html/strict-off/tables/malformed-grid-link-over-two-cells.html": "08d11d8cf5db6007d6774ab87a051fea722cd2ac0043ba864fb2771c1d27f906",
+    "html/strict-off/tables/malformed-grid-marks-over-two-cells.html": "1b7465817518915d1b1302366dd24fa72d8a2783bc2d3b062a87c2c1f517fff9",
+    "html/strict-off/tables/malformed-grid-math-over-two-cells.html": "456e6bf3421d7392402962be65b46f9de49c37e8eb46de5f3c13c9fa774396cf",
+    "html/strict-off/tables/malformed-grid-more-delimiters-than-cells.html": "734b29d27fa68664e1e2dbf710bdf4e7dcf2f45bd4b530f2db91a6bdd4588679",
+    "html/strict-off/tables/malformed-grid-row-out-of-item.html": "76e0a5bf0b11fc3edabaa355c038a1e495d6a135de71a2cc0912a4954acce5a2",
+    "html/strict-off/tables/malformed-grid-row-without-quote-mark.html": "e042b451505462637cb26ae5efbf040f5b2d82e751f734868070461aaf8e2211",
+    "html/strict-off/tables/malformed-grid-space-after-colon.html": "5fc192dea2b92df40513630159b4ddc9dd84ff1b7e6eaa94e722390cf60a55b4",
+    "html/strict-off/tables/malformed-grid-space-between-dashes.html": "4f945f512395b90be520f7af5bf73274f399e58e942ecd971d1e22239134b772",
+    "html/strict-off/tables/malformed-grid-tag-over-two-cells.html": "f5c2df855d78e52c8df6144bc400793c026b921dc9ffc0fc054b96ca93550696",
+    "html/strict-off/tables/malformed-grid-text-behind-delimiter-row.html": "8a820e619dca85d84d46a6d3c327da6d40db47aeb2ea8b1e6cfdf55d127186da",
+    "html/strict-off/tables/malformed-grid-wikilink-below-no-delimiter-row.html": "3abb64d277178b7de275e29f963f1c48e448694885c2dc6c783f5d6340556350",
     "html/strict-off/tables/malformed-letters-in-delimiter.html": "f458ef82f5e49f790129025b95cd198a11704605205de69d8346457581dd7c13",
     "html/strict-off/tables/malformed-no-pipes.html": "e5d67835e9b113ff386dd85cccae6e465500bad96ca88ad944059c9872c866d4",
     "html/strict-off/tables/minimal-no-body.html": "94663667a4940fa63533baff6dbd16e3d559c801754af7a0e56a090b3dada991",
     "html/strict-off/tables/minimal-one-column.html": "4f945f512395b90be520f7af5bf73274f399e58e942ecd971d1e22239134b772",
     "html/strict-off/tables/minimal-two-by-two.html": "1239eb6506f22af0299a3bea27857056fc5efd6155fb455432406f3023d2c136",
     "html/strict-off/tables/unicode-cells.html": "198470a1fef965e062aa28bfc48c0a7640ab13b6a80dfa5a38c216ff05d2efd3",
+    "html/strict-off/tables/unicode-grid-ideographic-space-around-text.html": "c30b42c175f5202c9bc1c9bfbc6921929a5de0d17dfdaad1560a4b04601ee9e6",
+    "html/strict-off/tables/unicode-grid-link-and-tag-behind-emoji.html": "8ad87c4f774190cbe62eed17c70067a65a355e7a542ac184f60d4da5a0ab5cb3",
+    "html/strict-off/tables/unicode-grid-nbsp-around-text.html": "e312c6cf8c3635ea4aa433f0a7be5e67e409dd2f731323ca49ad044e9aabba53",
+    "html/strict-off/tables/unicode-grid-nbsp-in-delimiter-row.html": "4f945f512395b90be520f7af5bf73274f399e58e942ecd971d1e22239134b772",
     "html/strict-off/tables/unicode-nbsp-cells.html": "5ed6be8496a05266b37915eb21220b18422613886aa5b922a5c42ee0f201e3cf",
     "html/strict-off/tabs/boundary-after-quote-marker.html": "c45a73a4300b63ade04e0b85ca66aca58e77df36963aecb933365f0575171bdc",
     "html/strict-off/tabs/boundary-at-line-end.html": "4dc3e8dede631fc22efa685078be353efdac0da2f38ff914421479aa816a999a",
@@ -13635,6 +15638,46 @@
     "html/strict-on/autolinks/boundary-address-file-in-angle.html": "80e82359481ef9a2c43d62faad2ef6db6b76faca7b88ae85b2b657c430fba553",
     "html/strict-on/autolinks/boundary-address-view-source-in-angle.html": "d923c834ae8de13b1b657e327aa6635b7d530243be565fa74ef4b09190476758",
     "html/strict-on/autolinks/boundary-after-punctuation.html": "5e8a1cb602bdef2e72b51079ce0a014499d39b01ea3540b4465940af9a6a8690",
+    "html/strict-on/autolinks/boundary-bare-between-link-tags.html": "a605053023ee8467e57e114b208d38091f694ec65cf59909fbcb71d6f2dd885e",
+    "html/strict-on/autolinks/boundary-bare-between-marks.html": "ce97d33cc56d9f4c76f3ff7498243feba676359836ec60adca62b02a14310375",
+    "html/strict-on/autolinks/boundary-bare-code-inside.html": "6c1a2e1d34aa178f7f2d13cfab6dc4e7a64876fbbf3fa28c28be5a72d89fb147",
+    "html/strict-on/autolinks/boundary-bare-comment-inside.html": "f271a77748b22217ca1660e86ca9aaf2c97e067cd7ab245ef8785eb6f33e873f",
+    "html/strict-on/autolinks/boundary-bare-cut-by-line-ending.html": "dbd7c0a6dfc4eaff40cb902447fa531cc2da936b934cff8630fb1bd7ea5dd15e",
+    "html/strict-on/autolinks/boundary-bare-https-after-digit-or-mark.html": "37303ed432728aa6744de580008ad50f5f9abdf2bb097de3ab5c5eb8f92cf76f",
+    "html/strict-on/autolinks/boundary-bare-https-after-underscore.html": "1a7e00310fea873c064aa6a6938966649560a070c2f9ba5f56a919d636b0041d",
+    "html/strict-on/autolinks/boundary-bare-in-heading-item-quote.html": "f2f012b9e0206215e99edc685fe9f4977d696a77b0aee12d0177d21f147ae018",
+    "html/strict-on/autolinks/boundary-bare-in-picture-text.html": "cf4d6453ad37f451cbfc5e10bae667983bc14ae61eb4f4d58e80b75501a9cacc",
+    "html/strict-on/autolinks/boundary-bare-inside-parentheses.html": "0e15d0697a1fea01c0731186284e020ce595fc2eff2e616ac64d4c7b2b4a7325",
+    "html/strict-on/autolinks/boundary-bare-ip-addresses.html": "29a61e04b25a1ed76d4dc00a438efd0d4db9671a1340e6fcc8cea2e9472452ac",
+    "html/strict-on/autolinks/boundary-bare-mail-after-mark.html": "006bebaf6529d286619877cc26c3ceccf269f4ba2b01c3346d87763a04c754e2",
+    "html/strict-on/autolinks/boundary-bare-mail-last-character.html": "1dff8cdfa42b468d2f0d4223c05bf47b830e5a36b8f314420caa3dd7d678b481",
+    "html/strict-on/autolinks/boundary-bare-mail-plus-and-dots.html": "80733d76763085a452ae6d1f70849c40077f2e296f336c342320799e517d5112",
+    "html/strict-on/autolinks/boundary-bare-mail-then-mark.html": "09506ffaf91fcb880ee606ab6fabcdf8a1e249fc65aef62c2040e635b0d4185e",
+    "html/strict-on/autolinks/boundary-bare-mailto-in-sentence.html": "b0df2b1d11cf36af168d7e0e8e27d5cef4b4422c5bfff944b2452271822f3a13",
+    "html/strict-on/autolinks/boundary-bare-math-inside.html": "1bbfb48653b0e171a292807f150b1234bbd5b0213b5d3ba13a6ffb7e83b1f0ff",
+    "html/strict-on/autolinks/boundary-bare-other-brackets-in-path.html": "cf797e10f5f88cd0074f51a1c083b038a6679bcfdb6fc2cbd40c768178e03424",
+    "html/strict-on/autolinks/boundary-bare-parentheses-in-path.html": "22e88295954882a1b1eae3ee45309df119e8a7d9aae3d34bdcb586ae354eb03c",
+    "html/strict-on/autolinks/boundary-bare-pipe-and-backslash.html": "d7c2268b4564a45bd858a22498e545358aef8e9dcef6ef9b67a9775796eb5409",
+    "html/strict-on/autolinks/boundary-bare-reference-at-the-end.html": "fa387588a788a71366ab4b968ae316a075b7b3a6bd107aa684bd5d7098faeef6",
+    "html/strict-on/autolinks/boundary-bare-reference-in-the-middle.html": "f63f5349802a637542f376b7995253740f49b3e4d5021586b216335cb88bba7c",
+    "html/strict-on/autolinks/boundary-bare-tag-inside.html": "ffd86eadcda89c84cee9a066655fb8334a4f0dcbefb9989b769329785c5f0f92",
+    "html/strict-on/autolinks/boundary-bare-then-exclamation-or-question.html": "e4387db4d8efdd1136f8913879f46b725141dfb932bac14172ee49de74f3e5cd",
+    "html/strict-on/autolinks/boundary-bare-then-quotes.html": "80bac1ba95eef47204509b28d89209429f9a167b71200e892f0d258ff02bff9b",
+    "html/strict-on/autolinks/boundary-bare-then-several-marks.html": "3fd34fbcc4cccf93a0d695545d998465201c8e68038239e497d491e5edd157b9",
+    "html/strict-on/autolinks/boundary-bare-then-stop-and-line-ending.html": "e01153523bf9e27b11fa0f34f1b901b892d50eb2eab5396c9e28b959c06adf84",
+    "html/strict-on/autolinks/boundary-bare-then-stop-or-comma.html": "c452cb67c31fdd0d818642f6e9399c92682587406568e756c0ef06b87791f25b",
+    "html/strict-on/autolinks/boundary-bare-two-with-comma.html": "6813c3551c26cf2daf254a72f10d713a9fb60ef767d0e9c800c73db44b3fead6",
+    "html/strict-on/autolinks/boundary-bare-underscore-in-host.html": "73ab72e32c9f615cb9b9f1d817b0d2b19c7a6811fae0bb1b3444920f59ff10ff",
+    "html/strict-on/autolinks/boundary-bare-user-in-host.html": "8c9298129cdbb26ea2ad3035c2ce431633bd79ff7a9f76984471ff250f59a8c8",
+    "html/strict-on/autolinks/boundary-bare-wikilink-inside.html": "9803c31623940dd5dcea8f9d4347d2023946351502424a3a7b5086ea76693dcb",
+    "html/strict-on/autolinks/boundary-bare-www-after-digit-or-mark.html": "bcfc15c252b67175bf2026e7508598bb818b74d607209879d7925e5196e9a888",
+    "html/strict-on/autolinks/boundary-bare-www-after-letter-or-underscore.html": "f2782e3abd497c3ff8c94a64a3891d10095ba5c76c46e9c36a93a444e045512e",
+    "html/strict-on/autolinks/boundary-bare-www-and-mail-in-link-text.html": "84a69ea6018bde6191f069e0e76e2525ecfdde8e60fdba5b3b2e4242063e063f",
+    "html/strict-on/autolinks/boundary-bare-www-and-mail-in-parentheses.html": "734ee93d6cbbc67eeb5789e197a923a84718405ed7d5853f1bf879b2dd12ddae",
+    "html/strict-on/autolinks/boundary-bare-www-behind-scheme.html": "8e91a8b4110d1c0e8d8522efdcc3ffaf895c013cdec838794799fb38deb0a8ed",
+    "html/strict-on/autolinks/boundary-bare-www-one-name.html": "6b032b7f019d90a2dac0cce8ccc43deb08157fe53cb3d4639c0d3ddb12d00d74",
+    "html/strict-on/autolinks/boundary-bare-www-port-query-fragment.html": "7cddbe7a0d89cd293c097e0a3c80f322d40ed46dcb8f2794c6f8aaa769aee0da",
+    "html/strict-on/autolinks/boundary-bare-www-uppercase.html": "2a2169ac33d5fa1ef8bd5351b312a28b8697b2638bf24f494ea18f5ece60dab6",
     "html/strict-on/autolinks/boundary-custom-scheme-in-brackets.html": "d671827f557661529b11c27c9a258842cceafb01d43c9c2782968a719bec71e8",
     "html/strict-on/autolinks/boundary-escaped-star-in-path.html": "b4c6c69c6eee636411afdac6ecbf7a7da2fb1d4101f3cca5030b6a0241d2960f",
     "html/strict-on/autolinks/boundary-followed-by-tag.html": "a77cbcbe686b3658959baea5cf73fb61cd3c15c92258b9927fd793a495d02042",
@@ -13651,10 +15694,20 @@
     "html/strict-on/autolinks/boundary-uppercase-scheme.html": "19998897cc1e9213beda52c78bf28a6ecfefbc45b290fb6de09e3afa59081440",
     "html/strict-on/autolinks/boundary-uppercase.html": "921dc715aebe674f4c29f69622887e973f4dfd2bc69eb36985714566d46c4735",
     "html/strict-on/autolinks/malformed-address-exclamation-mark-in-angle.html": "aec993032cd7fb1e503852bb1b77bc2cc527f909c5186291b6d11be664b2e6d8",
+    "html/strict-on/autolinks/malformed-bare-after-open-bracket.html": "544d55ee3104c7499431c0c497e024e2fa4c57c72dc90d054a25b4b911998709",
+    "html/strict-on/autolinks/malformed-bare-dots-in-host.html": "acb389bd339513b17f126eaef0ff1065685195cff2b761be449e131088aea65b",
+    "html/strict-on/autolinks/malformed-bare-mail-two-at-signs.html": "8d6b0b7a7058a7b844312c991d8508c6cbfd36ae0b62e2d0b52989e676b1ebcd",
+    "html/strict-on/autolinks/malformed-bare-mail-without-dot.html": "dd1fa1ea43d59d19f786bfd0aef0ccb5232e4d6a0433ba061edb6e7e6dadb35c",
+    "html/strict-on/autolinks/malformed-bare-parentheses-in-path.html": "962e8cfc63d6047ceabf58896164802113c8e475a81bb76397df437d2ad9465a",
+    "html/strict-on/autolinks/malformed-bare-port.html": "3b4c5f461d27003c02fbf427b3ffbf524d99f225557b2c4a6cd51bdc441b4e79",
+    "html/strict-on/autolinks/malformed-bare-reference-without-semicolon.html": "9c8aa7d5046cf5188d12b31174bbc5cfb319e05fb1132ddeada46e8708ee5006",
+    "html/strict-on/autolinks/malformed-bare-www-without-host.html": "cab75b555d089d01c7af95b056686890cab897f8bc09d371e943c555cd4d9a7f",
     "html/strict-on/autolinks/malformed-less-than-inside.html": "bc0905c878490a7733854904653ad08c14230d83c67332900a183f216eadd2b4",
     "html/strict-on/autolinks/malformed-no-host.html": "5e6586f43a205100cb89aab321fa70e12469c7c663e6f6b3284498e4d42dfc2f",
     "html/strict-on/autolinks/malformed-one-slash.html": "9b212002c5cc7b0c9bfd73f328408e01df89249113f4ea74bbe6c7740443e48f",
     "html/strict-on/autolinks/malformed-quote-and-percent-in-angle-brackets.html": "a7fdc31d30b4c783ab667abf5d064f1a6878982e005853f8e3c9380b3f8ca88e",
+    "html/strict-on/autolinks/malformed-reference-before-at-sign.html": "215536adda5f923ba4fbcc35615270067ae57984b65d38c89f5b8f8aee1b9c9f",
+    "html/strict-on/autolinks/malformed-reference-in-mail.html": "d88e736558dc5626bda5c355032e11e7b92cd2dddd49cd954685b841a88689e7",
     "html/strict-on/autolinks/malformed-space-in-angle.html": "1c4a006f93b9b228c6838b25d7be74a2a7a3ed38e52fc6d0c3b138eb2fe0cd79",
     "html/strict-on/autolinks/malformed-unclosed-angle.html": "c9cdd3bf2fc0758cac18879fabe94f4e6b1e552224df69b56210dbea13142d4f",
     "html/strict-on/autolinks/minimal-angle-brackets.html": "5932ea642d4e8250a056db0573b9ca3fd8cf1cd9fb50f0f42df95c8871d956ef",
@@ -13662,6 +15715,8 @@
     "html/strict-on/autolinks/minimal-bare-url.html": "5932ea642d4e8250a056db0573b9ca3fd8cf1cd9fb50f0f42df95c8871d956ef",
     "html/strict-on/autolinks/unicode-address-scheme-in-angle.html": "98b3fd55373cf71172443853bc74c4abcf53769b2d4778782a73a1d4785c6098",
     "html/strict-on/autolinks/unicode-after-cjk.html": "4b68ea79388ca04aad123ca242d1dc5ad2ee95966ce3bb6add1520f48a6199b8",
+    "html/strict-on/autolinks/unicode-bare-after-emoji.html": "4bf5ab93e651576818490917f7ec35670ca3d69cffaab17930142bb5e66a7223",
+    "html/strict-on/autolinks/unicode-bare-www-beside-cjk.html": "e1cc3677bea3b21743c878360d99f91cdd19ce8c70a7a9cbd74c4b0c3e1b419f",
     "html/strict-on/autolinks/unicode-before-cjk.html": "e03e18974e932cd4a26435f18d69571032935b8a0f1e04c9e94802663f66cd2d",
     "html/strict-on/autolinks/unicode-email-after-accent.html": "458a9e30bd5a319a7b60dbe5e9aff58269c87d29ca6a29d452123c2393b9f036",
     "html/strict-on/autolinks/unicode-email.html": "e45674ea40b3b7d6fc1afe56f8a314abc4ac8adc3a644040e6c122254363324a",
@@ -13823,7 +15878,7 @@
     "html/strict-on/comments/boundary-percent-marks-dollar-on-opening-line.html": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
     "html/strict-on/comments/boundary-percent-marks-end-behind-heading.html": "9c8e3cfe9ac4946b6cfe5a86ba958a904731f358a1199aa18f1388301b3369ef",
     "html/strict-on/comments/boundary-percent-marks-heading-after-blank-lines.html": "9c8e3cfe9ac4946b6cfe5a86ba958a904731f358a1199aa18f1388301b3369ef",
-    "html/strict-on/comments/boundary-percent-marks-link-tag-then-address.html": "1c00b7a4a5cd05112b8e8bb35bba41596157a75f38a765adc0d9ba5a41ecfa7e",
+    "html/strict-on/comments/boundary-percent-marks-link-tag-then-address.html": "5f45f2b10fa4df0a7f039350c62aab15beaf801bbb555bffc2d6cd210aacfbed",
     "html/strict-on/comments/boundary-percent-marks-marks-below-text.html": "ebb915aae734302fb565e7bf8633cb87cc950a8b0c117a28a8c142d5b62dd830",
     "html/strict-on/comments/boundary-percent-marks-tag-with-spaces.html": "6a4afea10ebc85c55a4e70c69695bd2d24f503e75048032f591b9a58838a2d82",
     "html/strict-on/comments/boundary-percent-marks-text-beside-opening-mark.html": "654374c3e18661395ada1f015943a084832fbc378f34247190396c1c99d7e893",
@@ -13865,6 +15920,8 @@
     "html/strict-on/diagrams/unicode-no-break-space-between-words.html": "d449a6db38a9dd00519aaf37e53edceabc4cd7447a44f7dff9ab185e188f4bba",
     "html/strict-on/diagrams/unicode-no-break-space-in-label.html": "6290b0cff1c67860afaf15add3acbb5d01d416a0f23b3b49c48338e73b12968c",
     "html/strict-on/emphasis/boundary-all-kinds-in-one-another.html": "7125bad49d443aeaaf9045c593201cb7dc013ca2b25994de9d64290593617fc6",
+    "html/strict-on/emphasis/boundary-hard-break-then-star.html": "466483b637d0496dbba5db0afdcda717f86bdccccab186a1a27a5738ea7c6129",
+    "html/strict-on/emphasis/boundary-hard-break-then-underscore-and-space.html": "cd6c0debb6489471087d75b269b9d16cdd4ef4c6797c614bc78ad8d1389ee929",
     "html/strict-on/emphasis/boundary-stars-around-address.html": "3387a7c68f5512271d605f78524014986fd3974819d34b51e938859a6f88d17a",
     "html/strict-on/emphasis/boundary-stars-quotes-and-brackets-at-edges.html": "56e7b1b575d6d5413eec7cf8d6ef07e15d1ef72018b3ecb54d15dc9985b0238b",
     "html/strict-on/emphasis/boundary-stars-star-as-reference.html": "db56cf549a2cac4fe968ba51d32732b4e98b2b6398bed21f85f7b66aca2e504d",
@@ -13875,6 +15932,7 @@
     "html/strict-on/emphasis/boundary-stars-three-stars-in-two-parts.html": "c66337a848edfa67e45ed2731799dd1a0929382c3be15df7b5e16be15b82fa3c",
     "html/strict-on/emphasis/boundary-stars-within-words.html": "eb907a1006814e966fca3d3b08d253d520572b24d85dcad18d24d45759ffadea",
     "html/strict-on/emphasis/boundary-strong-after-two-stars.html": "228a678e8b1e85d204acb6abf1d97182183cff7ab6c82c277015344be716807f",
+    "html/strict-on/emphasis/boundary-underscore-over-hard-break.html": "0ae189ffa87d80345e3a0f624d086eeaef4f10f25bc715709cd15b486a9fe9c8",
     "html/strict-on/emphasis/malformed-stars-across-blank-line.html": "21c0fc44a207116f210589a2ba76357797d596759d50ca0ef1ed7707a5d68970",
     "html/strict-on/emphasis/malformed-stars-crossing-each-other.html": "1f61aa44f4c00bb76f1e5d25ad69ad475face5723be7ced4c71e0ec0cc89eb34",
     "html/strict-on/emphasis/malformed-stars-crossing-link.html": "4b5086a10684b334e44eb5f7676c0b9a6f0a99585b5a78426b6dfd30354dbecd",
@@ -13891,6 +15949,8 @@
     "html/strict-on/entities/boundary-ampersand-after-entity-in-destination.html": "26822962c23256182e03dafee5c195a232e3591dabf41bd9656fa323060897d5",
     "html/strict-on/entities/boundary-ampersand-after-entity.html": "cec29a255789811a44f095569c5cd1ce3c301a176065a0610e4ec50a774f11de",
     "html/strict-on/entities/boundary-escaped-in-language.html": "192d549b399bd1de679c0c6df689a13d043ee5b6be40b66ad4aa0f4765b70d74",
+    "html/strict-on/entities/boundary-hard-break-then-space-and-reference.html": "abb5713dddab6f6215d56d6ad8bb77dd8541e85d37c36c3b2fd2c2bb54d9238f",
+    "html/strict-on/entities/boundary-hard-break-then-two-spaces.html": "abb5713dddab6f6215d56d6ad8bb77dd8541e85d37c36c3b2fd2c2bb54d9238f",
     "html/strict-on/entities/boundary-in-angle.html": "e1cefc478842eb37b1328f7f06566cc12d67eecbdf26c6ad034c1e85f8450041",
     "html/strict-on/entities/boundary-in-destination.html": "b2b9d3959cfb6daada3760c421def6ebda7d0b92a91240b5e008a8d7f8cfb98a",
     "html/strict-on/entities/boundary-in-wikilink.html": "b38d58637cba6a518f4491067f6edff3e64609bbcf13a57903a0954e978c5a8e",
@@ -14020,7 +16080,9 @@
     "html/strict-on/highlights/unicode-fullwidth-punctuation.html": "9b5e4389f7961dd75018327a7eca0208b1568f1b3f55792e96db4289ea538eaf",
     "html/strict-on/highlights/unicode-nbsp-inside.html": "2ad76f394b9aecf1c3bf09fe7b7c085b54da171fad36f329adb108e2483c7b6d",
     "html/strict-on/highlights/unicode-right-to-left.html": "92b3e70c4c3c51efffa5f51b93c896df7be2b645b86b019c44a565d9bad77e52",
+    "html/strict-on/large-inputs/boundary-bare-address-of-10000-letters.html": "9066b4afc4103e80001582402dae25457562b4a3cd511351c2d202fdbb9a1ac7",
     "html/strict-on/large-inputs/boundary-code-block.html": "80a8fae4d8c99220fecb95262fb3f5d126c919ad724e6a86fae920cb7f325d71",
+    "html/strict-on/large-inputs/boundary-grid-of-300-columns.html": "c8e5171b1cc3f9a27cc514b9eadcafc9ae030979e78989d3d7bce9feb971d948",
     "html/strict-on/large-inputs/boundary-long-comment.html": "14789a2a1d3aaad9cca2cd34564baac45fad49088499aaababdd075815616b17",
     "html/strict-on/large-inputs/boundary-long-word.html": "eb417675998b2022aa65e675aa148c4c7170e918e1abcd6c7d5e24d0528f67be",
     "html/strict-on/large-inputs/boundary-many-footnotes.html": "68d84a2db9e08b28966cfbb5e3447c71d49ed35afc9c697284c8e5948c31f382",
@@ -14043,6 +16105,9 @@
     "html/strict-on/large-inputs/boundary-table-columns.html": "3924493dec18e6b721573de97d6af99484f0d69e4e3bccb377aa3ad2f284b97a",
     "html/strict-on/large-inputs/boundary-table-rows.html": "24417987119bbac4ad0edddfd18e7e9c415d964cfddedb919a458f405eaa12d1",
     "html/strict-on/large-inputs/malformed-backticks.html": "a650ed31508db5f599b9f936fe5670cdabafec010747cb93508b0c56555111a0",
+    "html/strict-on/large-inputs/malformed-bare-at-signs-2000-times.html": "2b9b4dd5dc1696888290eb7fb699a8df2a0ebb5795461c38a297878e1fc9087c",
+    "html/strict-on/large-inputs/malformed-bare-www-2000-times.html": "5397bbd4aa13d67273f1f030b388f293624141feb699e95a7e8f99b2390f0eee",
+    "html/strict-on/large-inputs/malformed-grid-row-of-3000-pipes.html": "4335b34e35fd2258f3a84d027b9d1076513a125f018d4fde36ff54266bb9851e",
     "html/strict-on/large-inputs/malformed-open-brackets.html": "52f610739952325c034f7163a8e31750cbe1223704f63ad6e1807fd8a184f102",
     "html/strict-on/large-inputs/malformed-open-emphasis.html": "17b921b17b6adfd2a40ca77036e604e385beb4b6c5ceb414370028b589f6a982",
     "html/strict-on/large-inputs/malformed-open-highlights.html": "acaaa2b9301b27377b97bc66507dbff5cb443ed52f57e58688cd59409a8d7c48",
@@ -14126,7 +16191,7 @@
     "html/strict-on/links/boundary-picture-by-reference.html": "93eef64c3af2a30e1f1e72099d60407818347f4ff134631b59acf8be37681bbb",
     "html/strict-on/links/boundary-picture-in-text.html": "55ffb217e607582a91913137179b3d867d9bb565c3ce60c2a4b431b8f1d0afb8",
     "html/strict-on/links/boundary-picture-markup-in-text.html": "3fa70d3d5fbdfad0fbda9289f75c0fc7b7dd300eea62e675aae6f74151e75ddf",
-    "html/strict-on/links/boundary-picture-other-schemes.html": "c9f8f2448a2af3242f3ab4f3cb05b96ac8664f60115771055b594ba9095805d4",
+    "html/strict-on/links/boundary-picture-other-schemes.html": "f845d3c1eea0ad7c3bee570928a79617bb4d8923b135c52ad8acbd19e589b821",
     "html/strict-on/links/boundary-picture-with-size.html": "11dba960998cf32f3680004800cb8e8ac2def18cf6ea74bc1869812411fdc42f",
     "html/strict-on/links/malformed-closing-link-tag-around-link.html": "eebb45f8714116ea0ab36af9ad68edb9a0f422fc96290a0b0896b7c87550f387",
     "html/strict-on/links/malformed-definition-and-reference-over-blank-line.html": "1f83fb9a90004b022ec93332d4c9af5ac22555388ad32bf2c59f9b08653a412c",
@@ -14318,7 +16383,7 @@
     "html/strict-on/raw-html/boundary-table.html": "e196091e77440aa56ff9f952e06b63c6597e6c33aa9fb4c910c835ac89a30440",
     "html/strict-on/raw-html/boundary-tag-base.html": "514f5990cb4245712e2148d3968d55089f7a1e9997f32885c631d9684f04e081",
     "html/strict-on/raw-html/boundary-tag-embed.html": "c0eb4818aac89adbf176581ad7615ab2176419e0e1c96f086ecef025f72c4681",
-    "html/strict-on/raw-html/boundary-tag-file-address.html": "752630cac9fccaa7099b79cf4cd3804b16b932afc74d7a6448586137d35e3f17",
+    "html/strict-on/raw-html/boundary-tag-file-address.html": "dc77695b44708a84e8c51defa1e852d7e663ee991f6581ab5149e61b74bb26d3",
     "html/strict-on/raw-html/boundary-tag-form-in-text.html": "5d003311cba912eb268362341206b53989e2b7018dc91c1e4f36bf83c1bd8080",
     "html/strict-on/raw-html/boundary-tag-form.html": "6d1d06e0d0c94270da625a144959440acb07840b6d671923fee570b89cf74b0a",
     "html/strict-on/raw-html/boundary-tag-ids-and-names.html": "26c2bca82d249cf3874386fb0b7d9b72e63f87442463b23de9bf06eed23eb79d",
@@ -14369,12 +16434,15 @@
     "html/strict-on/strikethrough/boundary-escaped.html": "94280ee49da6ee6f36ac4fe594ab3dd445bfe38ae6b71c4347353fda62b4188d",
     "html/strict-on/strikethrough/boundary-in-code.html": "f715dd1a299ae4b8ec1d71a2f022383302103e0d27c305ba1002ddf91422382c",
     "html/strict-on/strikethrough/boundary-inside-word.html": "94d6ce1ca3eaab19af5c3595b5d60b141c3c56836ea660a351e3ea4bb53018d7",
+    "html/strict-on/strikethrough/boundary-only-space-after-start.html": "31e95af15e4fc911f607fdcb706258565d42a8fbec714fb0138070e7ae6a646a",
     "html/strict-on/strikethrough/boundary-tildes-beside-each-other.html": "9f598d4a91173b93523024db56d5025d43327aa22d0d1f4769b20b301d5dbbe0",
     "html/strict-on/strikethrough/boundary-tildes-one-in-another.html": "2130083729feed37ee7d8bd6c1dcb89d7c89c0dcaf88458b1c0b4a38f8a96334",
     "html/strict-on/strikethrough/boundary-tildes-over-two-lines.html": "e372e8038efd8c8454f2470c50de22fee0ea3197e94c533cd08fe3cd9b488fc1",
     "html/strict-on/strikethrough/boundary-tildes-spaces-at-edges.html": "07c2558d971134d474f8eaa2e7da35154ba37158f3d522a372cf8b5ea2143140",
     "html/strict-on/strikethrough/malformed-across-paragraphs.html": "2a339c9115d925785d1aaabc79c3c77c88911f789d3defbf61d59fe8b6d0e45f",
     "html/strict-on/strikethrough/malformed-empty.html": "0b4b28af5752fec01827e7694f4643ca055d4140b908c4bbfcf6911c277158d7",
+    "html/strict-on/strikethrough/malformed-four-in-sentence.html": "6a21c79805016aa91b675c58e189881af85be88e89216cfcb4ee7c638ec64d7d",
+    "html/strict-on/strikethrough/malformed-space-then-three-at-end.html": "b345702f5fc2e67b16df64ec5354ae76a00ef03f0b709e7062c907fb376308ce",
     "html/strict-on/strikethrough/malformed-three-tildes-in-line.html": "2da13f3f746b0f56bd8567df009fa256f6623cc73e7c16e26e2bc5f9ee095f8e",
     "html/strict-on/strikethrough/malformed-three-tildes.html": "779c2d21dbf9119ecb053885f76c2393944926383c93f1e297713915cc9f3f36",
     "html/strict-on/strikethrough/malformed-tildes-crossing-emphasis.html": "f3641db94c5305ad45944953ce2fd4b91f10e9a18b73ce78c20f9fc994ef3119",
@@ -14393,6 +16461,57 @@
     "html/strict-on/tables/boundary-ended-by-text.html": "80c902f9b1a5a6de0032cc6fa11ffb770d0923d93016af0faa280133b40ff2d4",
     "html/strict-on/tables/boundary-escaped-pipe.html": "e0d696d94d645aa477400f92950d8f93a9afaa410470cafc5a3d5e8a0a0d5da5",
     "html/strict-on/tables/boundary-fewer-cells.html": "11ddc46647bd41f66b54f063551bc5f49b03b508597a2a73254d3cfd2e9c9b9a",
+    "html/strict-on/tables/boundary-grid-aligned-with-other-cell-counts.html": "436ad1e5eb72076c381bc8d3e4669617be75cd0c20b8de094c3973aec4d104a0",
+    "html/strict-on/tables/boundary-grid-at-end-of-note.html": "1239eb6506f22af0299a3bea27857056fc5efd6155fb455432406f3023d2c136",
+    "html/strict-on/tables/boundary-grid-backslash-then-space.html": "f52b355336846c746637b5d1d37adca7c332648d03b7d8fc2c1bbbe1d111c451",
+    "html/strict-on/tables/boundary-grid-below-task.html": "4e4bb848df75a730881485c7d05bf54e1edbb4e749981a88d0b2e865cca9aa75",
+    "html/strict-on/tables/boundary-grid-block-id-in-cell.html": "6e9de7cfb91d900b7f384c8641b7557f5e16627ab50acb3dc75449e3df4542ea",
+    "html/strict-on/tables/boundary-grid-cell-like-fence.html": "f344e07501084a4d6e5b74c2fb493224628c8b38a1052da0b725c0056cbbb9f0",
+    "html/strict-on/tables/boundary-grid-cells-like-blocks.html": "c348999f6268482574d7680ac16237541996caa5e9efee5a78a707bb2bd8a1f4",
+    "html/strict-on/tables/boundary-grid-cells-like-tasks.html": "7043a788aef4858175126a72da506c7cc44ec425cab269597e07ad3d01c7aa37",
+    "html/strict-on/tables/boundary-grid-crlf.html": "a9b8d345f7698cd79124abf4c1ae67f74fc2605992595d6fd9aff07250b52bf7",
+    "html/strict-on/tables/boundary-grid-escaped-pipe-at-end-of-row.html": "4eb80b06356833f9e5cc9b2cafe11e116157783b310f3d355141b2463d3f3cf3",
+    "html/strict-on/tables/boundary-grid-footnote-in-cell.html": "64776a8dab9d7ce7345a3df747da50cbe1a54f223516238359c09d22386f8782",
+    "html/strict-on/tables/boundary-grid-in-callout.html": "6f95368c626013b2a4dd8fc76f5d3162798178cd4f2cf4059e28b73b25dca14e",
+    "html/strict-on/tables/boundary-grid-in-footnote.html": "708e25aaacffafe0735b837d596a36bdf822dcfd3bdea0b3cf48d37b8a3f512a",
+    "html/strict-on/tables/boundary-grid-in-nested-item.html": "a774fd18ffecb18518f1879df38a9a37e61eaee8583a52b50b8c6b5dd0ea922e",
+    "html/strict-on/tables/boundary-grid-one-column-pipe-behind.html": "4f945f512395b90be520f7af5bf73274f399e58e942ecd971d1e22239134b772",
+    "html/strict-on/tables/boundary-grid-only-pipes-behind.html": "1239eb6506f22af0299a3bea27857056fc5efd6155fb455432406f3023d2c136",
+    "html/strict-on/tables/boundary-grid-only-pipes-in-front.html": "1239eb6506f22af0299a3bea27857056fc5efd6155fb455432406f3023d2c136",
+    "html/strict-on/tables/boundary-grid-pipe-as-reference.html": "82976a08a09331c5a1704ddda0e749021258d1702bca6b02d61fbea600b0c3cb",
+    "html/strict-on/tables/boundary-grid-pipe-in-attribute.html": "f3b2114ef13d163d9810bcffab1dd76f7beee69067201dd869c202211f3ad99a",
+    "html/strict-on/tables/boundary-grid-pipe-in-comment.html": "fc8dbc1a83849437757bebe9d14e292b691d7fed3549122038544d1664ceac7b",
+    "html/strict-on/tables/boundary-grid-pipe-in-destination.html": "704acc24c2ee27954566cd1a706aa9dbfbaddde438ec5ac3a1c56c54b2afbb77",
+    "html/strict-on/tables/boundary-grid-pipe-in-link-title.html": "17a966734191ab387e4688be90bbf5d349b8362588609381edd307bd155f51a5",
+    "html/strict-on/tables/boundary-grid-pipe-in-picture-size.html": "1bcecdf5d5d96c40b31f4cbfa2d85bc559e4749eabbd036561d674be4ffa3f15",
+    "html/strict-on/tables/boundary-grid-references-in-cells.html": "a8a45cdf95f0c3efdcfc77990d9c78ee9882bf6ed1e320fff18f8a0f0b3b3159",
+    "html/strict-on/tables/boundary-grid-right-below-comment.html": "34ad7d1c8f94b624298d778d515ce5974d55d4e2599892825fe8582cac23b5fb",
+    "html/strict-on/tables/boundary-grid-right-below-heading.html": "e0e7322553a3f06478114297407479dbd6f89fad956d29738932d21c7a2faf97",
+    "html/strict-on/tables/boundary-grid-right-below-html.html": "b69da80a17c4ff8e51185cb50053de062bb06efa43e38c531877612c0e448741",
+    "html/strict-on/tables/boundary-grid-right-below-item.html": "51656d05223936e7ac17c592612e8c4a838b89468d11f9c19d6c350b13c98e05",
+    "html/strict-on/tables/boundary-grid-right-below-text.html": "be37e3a6bfc95251a2df3ed21bf73418551503d64f5ebcf88d620294176263c6",
+    "html/strict-on/tables/boundary-grid-right-below-two-lines.html": "76af25dfeb752960a8b20b76fc56ca2c8a8167084fc3bab3a4e17d26f546b425",
+    "html/strict-on/tables/boundary-grid-short-delimiters-with-colons.html": "fee6c7069878f235c2c5ca4ca4f35e17f086dfbc75c89cc1ce27afcac815ba89",
+    "html/strict-on/tables/boundary-grid-tabs-around-pipes.html": "1239eb6506f22af0299a3bea27857056fc5efd6155fb455432406f3023d2c136",
+    "html/strict-on/tables/boundary-grid-tabs-in-delimiter-row.html": "4f945f512395b90be520f7af5bf73274f399e58e942ecd971d1e22239134b772",
+    "html/strict-on/tables/boundary-grid-then-block-id-after-blank-line.html": "152fd529b73744d6827ec7408d51476756ee8536b0667ae18b4b866c253107f6",
+    "html/strict-on/tables/boundary-grid-then-comment.html": "1239eb6506f22af0299a3bea27857056fc5efd6155fb455432406f3023d2c136",
+    "html/strict-on/tables/boundary-grid-then-div.html": "14bdc36bec621e15bae8e6c6f0867424a8401c7a7ea1a662c8608b7e6f0c776d",
+    "html/strict-on/tables/boundary-grid-then-fence.html": "4d1168b031df700aa83dfc162107880a108bddd480ba0c6e074684edd47c3b81",
+    "html/strict-on/tables/boundary-grid-then-heading.html": "0de2a121e98a389e7975f95d61cb39da79169da82ca42ba5c00d920796604d0f",
+    "html/strict-on/tables/boundary-grid-then-item.html": "2015937acd402c14cf574d0b1e4a55a9eea3300b8cfdcc24c2c4409286cdcf63",
+    "html/strict-on/tables/boundary-grid-then-many-blank-lines.html": "a9b8d345f7698cd79124abf4c1ae67f74fc2605992595d6fd9aff07250b52bf7",
+    "html/strict-on/tables/boundary-grid-then-math.html": "e6f56a7c1fc76b0601d99f1f3a62b006f5a241b5d91ebbf7ae0624d9678df95f",
+    "html/strict-on/tables/boundary-grid-then-row-indented-four.html": "014f662efdcc6b8e4014b1ee88d1fb82a59a728d81492b1e0a5f2b09f2de09ce",
+    "html/strict-on/tables/boundary-grid-then-rule.html": "1738a510070ea2931299880394a000ebd77bde991a059bf38d7aa2f73ffa67d0",
+    "html/strict-on/tables/boundary-grid-then-spaces.html": "f6e25683330448fca80fde1a862e7f72a95b7cfc734333dec1f2d0cd283ff218",
+    "html/strict-on/tables/boundary-grid-then-tab.html": "f6e25683330448fca80fde1a862e7f72a95b7cfc734333dec1f2d0cd283ff218",
+    "html/strict-on/tables/boundary-grid-three-backslashes-and-pipe.html": "994d609f689600c4fac7dbb8be3013a9bc4bc5aa481c37e6a012736bbfaf1f4b",
+    "html/strict-on/tables/boundary-grid-two-backslashes-and-pipe.html": "71272523635655a9c8451e9f96ac7fa5e0299b509ee9d0f785fc1f2277100ce6",
+    "html/strict-on/tables/boundary-grid-two-pipes-together.html": "7179e5c7272386e49bf814c6c677cd6a604b7477c8ba505ffb1bcce7e6bf59cd",
+    "html/strict-on/tables/boundary-grid-wikilink-beside-code.html": "dbe54a87293ec811fa1de2cd16a5116ffbbb9cc5b10d7444b235f37d48168a88",
+    "html/strict-on/tables/boundary-grid-wikilinks-in-first-row.html": "c77b55222dc9a9368e75e52ed7b6366276bdc4f7ac97cabf471eab279b6742e6",
+    "html/strict-on/tables/boundary-grid-wikilinks-in-later-row.html": "b023a1d3571173162f02ba57a116458c8b1455954b1dcc7a2461efcbf3260960",
     "html/strict-on/tables/boundary-in-list.html": "76e0a5bf0b11fc3edabaa355c038a1e495d6a135de71a2cc0912a4954acce5a2",
     "html/strict-on/tables/boundary-in-quote.html": "e042b451505462637cb26ae5efbf040f5b2d82e751f734868070461aaf8e2211",
     "html/strict-on/tables/boundary-indented-four.html": "2a8155b81935aee6b32da79edc18ba1e14b2afda17aef28da3f875dd107cc16b",
@@ -14404,12 +16523,29 @@
     "html/strict-on/tables/boundary-pipe-in-code.html": "260c2a599825eabdeb8e281e18e3ef58a2e01ba89df9f3baf2ea5057aec78ae5",
     "html/strict-on/tables/malformed-colons-only.html": "5fc192dea2b92df40513630159b4ddc9dd84ff1b7e6eaa94e722390cf60a55b4",
     "html/strict-on/tables/malformed-delimiter-only.html": "a942787f5b21dd39b2d804d3d3df0b3ef0531671ab27b4ab15b5c24dbcea910e",
+    "html/strict-on/tables/malformed-grid-code-over-two-cells.html": "260c2a599825eabdeb8e281e18e3ef58a2e01ba89df9f3baf2ea5057aec78ae5",
+    "html/strict-on/tables/malformed-grid-escaped-pipe-in-delimiter-row.html": "8ff15efedc2ff91772840cbb262b760a8f345f894e1ebeba0db53514b142fab4",
+    "html/strict-on/tables/malformed-grid-link-over-two-cells.html": "08d11d8cf5db6007d6774ab87a051fea722cd2ac0043ba864fb2771c1d27f906",
+    "html/strict-on/tables/malformed-grid-marks-over-two-cells.html": "1b7465817518915d1b1302366dd24fa72d8a2783bc2d3b062a87c2c1f517fff9",
+    "html/strict-on/tables/malformed-grid-math-over-two-cells.html": "456e6bf3421d7392402962be65b46f9de49c37e8eb46de5f3c13c9fa774396cf",
+    "html/strict-on/tables/malformed-grid-more-delimiters-than-cells.html": "734b29d27fa68664e1e2dbf710bdf4e7dcf2f45bd4b530f2db91a6bdd4588679",
+    "html/strict-on/tables/malformed-grid-row-out-of-item.html": "76e0a5bf0b11fc3edabaa355c038a1e495d6a135de71a2cc0912a4954acce5a2",
+    "html/strict-on/tables/malformed-grid-row-without-quote-mark.html": "e042b451505462637cb26ae5efbf040f5b2d82e751f734868070461aaf8e2211",
+    "html/strict-on/tables/malformed-grid-space-after-colon.html": "5fc192dea2b92df40513630159b4ddc9dd84ff1b7e6eaa94e722390cf60a55b4",
+    "html/strict-on/tables/malformed-grid-space-between-dashes.html": "4f945f512395b90be520f7af5bf73274f399e58e942ecd971d1e22239134b772",
+    "html/strict-on/tables/malformed-grid-tag-over-two-cells.html": "f5c2df855d78e52c8df6144bc400793c026b921dc9ffc0fc054b96ca93550696",
+    "html/strict-on/tables/malformed-grid-text-behind-delimiter-row.html": "1cd75f13f7bc2b6383c64f6fa21b5d3ed20f4f9513e0bdc8e3764f913d2d7372",
+    "html/strict-on/tables/malformed-grid-wikilink-below-no-delimiter-row.html": "fd7158c87b55a3d56a14d9e59d55d0ae1aa95cd78d8d57e24a364020c20938b0",
     "html/strict-on/tables/malformed-letters-in-delimiter.html": "ac05b235563e4168e7bacf0ae499e577e3ce172755b8c074443fcd221644b03f",
     "html/strict-on/tables/malformed-no-pipes.html": "e5d67835e9b113ff386dd85cccae6e465500bad96ca88ad944059c9872c866d4",
     "html/strict-on/tables/minimal-no-body.html": "94663667a4940fa63533baff6dbd16e3d559c801754af7a0e56a090b3dada991",
     "html/strict-on/tables/minimal-one-column.html": "4f945f512395b90be520f7af5bf73274f399e58e942ecd971d1e22239134b772",
     "html/strict-on/tables/minimal-two-by-two.html": "1239eb6506f22af0299a3bea27857056fc5efd6155fb455432406f3023d2c136",
     "html/strict-on/tables/unicode-cells.html": "198470a1fef965e062aa28bfc48c0a7640ab13b6a80dfa5a38c216ff05d2efd3",
+    "html/strict-on/tables/unicode-grid-ideographic-space-around-text.html": "c30b42c175f5202c9bc1c9bfbc6921929a5de0d17dfdaad1560a4b04601ee9e6",
+    "html/strict-on/tables/unicode-grid-link-and-tag-behind-emoji.html": "8ad87c4f774190cbe62eed17c70067a65a355e7a542ac184f60d4da5a0ab5cb3",
+    "html/strict-on/tables/unicode-grid-nbsp-around-text.html": "e312c6cf8c3635ea4aa433f0a7be5e67e409dd2f731323ca49ad044e9aabba53",
+    "html/strict-on/tables/unicode-grid-nbsp-in-delimiter-row.html": "4f945f512395b90be520f7af5bf73274f399e58e942ecd971d1e22239134b772",
     "html/strict-on/tables/unicode-nbsp-cells.html": "5ed6be8496a05266b37915eb21220b18422613886aa5b922a5c42ee0f201e3cf",
     "html/strict-on/tabs/boundary-after-quote-marker.html": "c45a73a4300b63ade04e0b85ca66aca58e77df36963aecb933365f0575171bdc",
     "html/strict-on/tabs/boundary-at-line-end.html": "8add20b37c0754ffc4ebd240ac776303fd2a4438df5774a93359a9c6dc5a4c93",
@@ -14530,6 +16666,46 @@
     "metadata/autolinks/boundary-address-file-in-angle.json": "74db33c55b806b8943f5dc274dfb3afe6cee58cbc3f2a2ef61ee7fabde8719b0",
     "metadata/autolinks/boundary-address-view-source-in-angle.json": "715cb2e5d8a3e46151ab1672b807b85d78eaa4ef4175fca09753ff4b40b5abc5",
     "metadata/autolinks/boundary-after-punctuation.json": "6675c118a605899496af10b7e3de069c0edfb13da830d82729fab84da624c2cb",
+    "metadata/autolinks/boundary-bare-between-link-tags.json": "e8539825abfd5c6a4db80fba19944359ec292d7506520f07b323411345ce3512",
+    "metadata/autolinks/boundary-bare-between-marks.json": "233443b731238e4f60a773ed3b813fd7cf7cfac74536fa6832053155db231914",
+    "metadata/autolinks/boundary-bare-code-inside.json": "452d85c49f22523626fd78dca2ac3238b224fa37fa4d64e1b03c60e2322ce6c4",
+    "metadata/autolinks/boundary-bare-comment-inside.json": "34c8413a59eb7a4009bed4a57bd74f56549268eea15d5b3e6909b9bd96b4706d",
+    "metadata/autolinks/boundary-bare-cut-by-line-ending.json": "800c4ecf45a8425741972d022950c598c4f6d23c95b322082a2319b336168679",
+    "metadata/autolinks/boundary-bare-https-after-digit-or-mark.json": "6f10c3ef26def5b3b0be83e1c1f385b82e887e620b16dc613130aa0a08c12f98",
+    "metadata/autolinks/boundary-bare-https-after-underscore.json": "11e0e9d6ff570611018c6facbb6cdc75a9bb06b42bfc56cbb33c5161cb28d3aa",
+    "metadata/autolinks/boundary-bare-in-heading-item-quote.json": "bb71efaa084f042036882aa1412b269174126e292ee9d04b17d49de0b863fa4b",
+    "metadata/autolinks/boundary-bare-in-picture-text.json": "0e5f2e2cac8c856fa8712a2edfbcacd907da9cbaebc54a6eca90fbee49514196",
+    "metadata/autolinks/boundary-bare-inside-parentheses.json": "4609efcd0c962f5cdac6557e193bc9e8bf0870f89f7babe488648c990258039f",
+    "metadata/autolinks/boundary-bare-ip-addresses.json": "f97555437aee153e2372cd5af44094e893bdf2dbe55ce2281d50e49718c8ac75",
+    "metadata/autolinks/boundary-bare-mail-after-mark.json": "36fa509edd809fced1fb87f4050be8a8183d0650ee7330901f939afaf512437c",
+    "metadata/autolinks/boundary-bare-mail-last-character.json": "e5b728835bcbe61e575ee9db21716a225b7e00b40c8ecdd57b23d758339f7c8b",
+    "metadata/autolinks/boundary-bare-mail-plus-and-dots.json": "f97555437aee153e2372cd5af44094e893bdf2dbe55ce2281d50e49718c8ac75",
+    "metadata/autolinks/boundary-bare-mail-then-mark.json": "255dc6b6e7d1bd6cc2ca00755c1524c81bd2b09d692a77805d3249eb291101f9",
+    "metadata/autolinks/boundary-bare-mailto-in-sentence.json": "e4a3719285fa3b2b52877f340d7eb1a10df614c28585b5bc2662fdc61a712e46",
+    "metadata/autolinks/boundary-bare-math-inside.json": "452d85c49f22523626fd78dca2ac3238b224fa37fa4d64e1b03c60e2322ce6c4",
+    "metadata/autolinks/boundary-bare-other-brackets-in-path.json": "b2230475ada15db45837b97ba97522f05b9e1f841fba223eaab9c92453f63b91",
+    "metadata/autolinks/boundary-bare-parentheses-in-path.json": "02b711c2e1f6b54782026704ee9d59ef0ee0ce186b9b6efcdd1ebcff554db3df",
+    "metadata/autolinks/boundary-bare-pipe-and-backslash.json": "bbad1f0f61803dd4935fd43f2f64b391c8c84154f8d9a92e1900876a216c3c97",
+    "metadata/autolinks/boundary-bare-reference-at-the-end.json": "e33f2816749ce9484d45512235307849dc99fbea3699fed1f3ed62bb1ef6087d",
+    "metadata/autolinks/boundary-bare-reference-in-the-middle.json": "e4a3719285fa3b2b52877f340d7eb1a10df614c28585b5bc2662fdc61a712e46",
+    "metadata/autolinks/boundary-bare-tag-inside.json": "cda962e0d741a64076349d5b7e72005c84702b800649def5d36e306e019e96e2",
+    "metadata/autolinks/boundary-bare-then-exclamation-or-question.json": "1a56ad86da98674fcda8e4c2be44037b86474a085d35cfc4b01307a335fd98ae",
+    "metadata/autolinks/boundary-bare-then-quotes.json": "a1a7d01c01549cb2537c4a3f92b5cc16602eeb1b967d4ab22e58ad9011c3712b",
+    "metadata/autolinks/boundary-bare-then-several-marks.json": "38f2bd1916ac8048ba34e07e7320859a8a33dc8c54ea7f02c33a2aa5fc5e6031",
+    "metadata/autolinks/boundary-bare-then-stop-and-line-ending.json": "3833bf8739105d843528b118efbf8057d658c03604d24236f5c4ee52a258d603",
+    "metadata/autolinks/boundary-bare-then-stop-or-comma.json": "b001288c254d189c59aec4d68d808459255549d842d869fbdcc8a942c4a0fa91",
+    "metadata/autolinks/boundary-bare-two-with-comma.json": "43e4d3db877ba2d8776be098c2a40f7ccf59af1639236181d3d8437a822e3ae1",
+    "metadata/autolinks/boundary-bare-underscore-in-host.json": "e4766ba4127c24bbbaa8daef3c5353c060e7c8b06f439180c9e26496b01b645c",
+    "metadata/autolinks/boundary-bare-user-in-host.json": "bbad1f0f61803dd4935fd43f2f64b391c8c84154f8d9a92e1900876a216c3c97",
+    "metadata/autolinks/boundary-bare-wikilink-inside.json": "34c8413a59eb7a4009bed4a57bd74f56549268eea15d5b3e6909b9bd96b4706d",
+    "metadata/autolinks/boundary-bare-www-after-digit-or-mark.json": "b20a7c0392830beb3cb4974b9732ad43f1d4b2775e61e61dbd05e92f82703f69",
+    "metadata/autolinks/boundary-bare-www-after-letter-or-underscore.json": "fef91f6254a5c7eff711f76297d6e54737f555e97bb316e512e777ba8efdb069",
+    "metadata/autolinks/boundary-bare-www-and-mail-in-link-text.json": "b3953b57e8bf392f02210a9379c06c15addeeb75bfbc3b66a1e533789c4ce836",
+    "metadata/autolinks/boundary-bare-www-and-mail-in-parentheses.json": "4432e7c36874ac70e65d7e7d245cfea93e1975cbd83e31421b04cd61f8cdde62",
+    "metadata/autolinks/boundary-bare-www-behind-scheme.json": "bbad1f0f61803dd4935fd43f2f64b391c8c84154f8d9a92e1900876a216c3c97",
+    "metadata/autolinks/boundary-bare-www-one-name.json": "452d85c49f22523626fd78dca2ac3238b224fa37fa4d64e1b03c60e2322ce6c4",
+    "metadata/autolinks/boundary-bare-www-port-query-fragment.json": "cf8c9cb3ff743bf0ca0d72df09e289d4d52561a22be8d488e00a06138c1c3b7b",
+    "metadata/autolinks/boundary-bare-www-uppercase.json": "8910916bf58665a7c4beb38fb16e9e65d90ce4555f820cc0f1709ae7ba0c108e",
     "metadata/autolinks/boundary-custom-scheme-in-brackets.json": "093e842a5641de0c3b6520a3ba03e3b84cf628592b777e93470957273f9a8fd4",
     "metadata/autolinks/boundary-escaped-star-in-path.json": "6e6c60034e7056e5c8db935c5eba44b3e516add2e9a206b64320fabca50a9f34",
     "metadata/autolinks/boundary-followed-by-tag.json": "78cdccd11d4bb23e7bcfee3135dc418e4256d316f32f11377034d62cc0420aa8",
@@ -14546,10 +16722,20 @@
     "metadata/autolinks/boundary-uppercase-scheme.json": "5ef4409eb04c8a5d4892559ff805330a75a4f2afef0bb74d28531d639e9d721f",
     "metadata/autolinks/boundary-uppercase.json": "e7cd6dcb754a0f36caf45963247e5723c30ee28d2b436e6efd22535a7f5a2190",
     "metadata/autolinks/malformed-address-exclamation-mark-in-angle.json": "fa6d58c34c39ea759f2c2df0556856239ffced236f860966fbd8e01822a8626a",
+    "metadata/autolinks/malformed-bare-after-open-bracket.json": "727c151328cec88bbc0ed52dc84c1651259265bd1f8e6f9945adc22042832ef0",
+    "metadata/autolinks/malformed-bare-dots-in-host.json": "4354efdd6db1d2fd3bfd122a0557dd475720c9d209abb4db3d73ae2e8cfe2422",
+    "metadata/autolinks/malformed-bare-mail-two-at-signs.json": "49967c24b4e188ebf7d3274a232d8382641e019f88c159fe931a9f14b81560c8",
+    "metadata/autolinks/malformed-bare-mail-without-dot.json": "74db33c55b806b8943f5dc274dfb3afe6cee58cbc3f2a2ef61ee7fabde8719b0",
+    "metadata/autolinks/malformed-bare-parentheses-in-path.json": "a1a7d01c01549cb2537c4a3f92b5cc16602eeb1b967d4ab22e58ad9011c3712b",
+    "metadata/autolinks/malformed-bare-port.json": "51aa1256069c748f5cbb2c2ef6f4cba18e60c27cd700c06b6fed5a81986bade7",
+    "metadata/autolinks/malformed-bare-reference-without-semicolon.json": "e8539825abfd5c6a4db80fba19944359ec292d7506520f07b323411345ce3512",
+    "metadata/autolinks/malformed-bare-www-without-host.json": "6e6c60034e7056e5c8db935c5eba44b3e516add2e9a206b64320fabca50a9f34",
     "metadata/autolinks/malformed-less-than-inside.json": "6e6c60034e7056e5c8db935c5eba44b3e516add2e9a206b64320fabca50a9f34",
     "metadata/autolinks/malformed-no-host.json": "6929ede62be21c800d7a8d6ccb6ac2da79d55fd5937791bfaea7992b0a4a1e29",
     "metadata/autolinks/malformed-one-slash.json": "5ef4409eb04c8a5d4892559ff805330a75a4f2afef0bb74d28531d639e9d721f",
     "metadata/autolinks/malformed-quote-and-percent-in-angle-brackets.json": "5da111eb269d881441b89059a4c94ec4dcec90e4fd6ca081b35a255662e95586",
+    "metadata/autolinks/malformed-reference-before-at-sign.json": "fa6d58c34c39ea759f2c2df0556856239ffced236f860966fbd8e01822a8626a",
+    "metadata/autolinks/malformed-reference-in-mail.json": "cbef5293ed6f54d9b607670ddba3e7b37f72e010b81a9a4958170e927a64438b",
     "metadata/autolinks/malformed-space-in-angle.json": "11e0e9d6ff570611018c6facbb6cdc75a9bb06b42bfc56cbb33c5161cb28d3aa",
     "metadata/autolinks/malformed-unclosed-angle.json": "6929ede62be21c800d7a8d6ccb6ac2da79d55fd5937791bfaea7992b0a4a1e29",
     "metadata/autolinks/minimal-angle-brackets.json": "279a5405d4e4b92995af660caebc144d13e13cae71107f8f9b0301ed88670084",
@@ -14557,6 +16743,8 @@
     "metadata/autolinks/minimal-bare-url.json": "e7cd6dcb754a0f36caf45963247e5723c30ee28d2b436e6efd22535a7f5a2190",
     "metadata/autolinks/unicode-address-scheme-in-angle.json": "fbe873ecc535ece19c4f6bb35a22a90d002a91995297e2a40e50ea87967a43c5",
     "metadata/autolinks/unicode-after-cjk.json": "6e6c60034e7056e5c8db935c5eba44b3e516add2e9a206b64320fabca50a9f34",
+    "metadata/autolinks/unicode-bare-after-emoji.json": "e8539825abfd5c6a4db80fba19944359ec292d7506520f07b323411345ce3512",
+    "metadata/autolinks/unicode-bare-www-beside-cjk.json": "fef91f6254a5c7eff711f76297d6e54737f555e97bb316e512e777ba8efdb069",
     "metadata/autolinks/unicode-before-cjk.json": "727c151328cec88bbc0ed52dc84c1651259265bd1f8e6f9945adc22042832ef0",
     "metadata/autolinks/unicode-email-after-accent.json": "a8c7ae15f63b91441da285513a6138927e1336993947fc3390111c28eee6be55",
     "metadata/autolinks/unicode-email.json": "5ef4409eb04c8a5d4892559ff805330a75a4f2afef0bb74d28531d639e9d721f",
@@ -14718,7 +16906,7 @@
     "metadata/comments/boundary-percent-marks-dollar-on-opening-line.json": "5f7548c474f69646a9f2c50a2953b20836916f57ef626a7ff09be36a8eeb48bb",
     "metadata/comments/boundary-percent-marks-end-behind-heading.json": "cbf4aef38c4b6c7c22b6a348b9751bf2577ac80deb111ffbb4d2d50f443baf2a",
     "metadata/comments/boundary-percent-marks-heading-after-blank-lines.json": "4d9ce9868716f7250cccc512384e6fae8ed68736cc5e67f02f1abfd8734329f7",
-    "metadata/comments/boundary-percent-marks-link-tag-then-address.json": "e33f2816749ce9484d45512235307849dc99fbea3699fed1f3ed62bb1ef6087d",
+    "metadata/comments/boundary-percent-marks-link-tag-then-address.json": "46c78710f0c5a86f536627a79fc31954c147cc985d92327277eeec274cb116c5",
     "metadata/comments/boundary-percent-marks-marks-below-text.json": "f044deca3c42567beb2face191d3dfde87ada57b45a7fbf9cc09f2da3071218d",
     "metadata/comments/boundary-percent-marks-tag-with-spaces.json": "74db33c55b806b8943f5dc274dfb3afe6cee58cbc3f2a2ef61ee7fabde8719b0",
     "metadata/comments/boundary-percent-marks-text-beside-opening-mark.json": "2c16bd0a0cc404600c7f1653592614de900251252bbc69aba7e35a8b35d4e199",
@@ -14760,6 +16948,8 @@
     "metadata/diagrams/unicode-no-break-space-between-words.json": "d21f7a12f0543f0007ac0e4842d4440661ea9b50971744bcf54dde76d7b8200a",
     "metadata/diagrams/unicode-no-break-space-in-label.json": "faa8e3935c58a7fd48caf99fe30d712fd6590e5ebe5cf4b4d774d82bd5ad5b8d",
     "metadata/emphasis/boundary-all-kinds-in-one-another.json": "3e3b7acb4af26a638334886c62759e214a45cd9edf82801e7d6c939fdb102bde",
+    "metadata/emphasis/boundary-hard-break-then-star.json": "e5a4c42b588dab5624136c56506cba38904516a4c0495b1e6180605782c7cd8f",
+    "metadata/emphasis/boundary-hard-break-then-underscore-and-space.json": "7166cce93cc6589256e31f99fe82123287987a27f4d1dc6c8ca2120ed10e4a07",
     "metadata/emphasis/boundary-stars-around-address.json": "bbad1f0f61803dd4935fd43f2f64b391c8c84154f8d9a92e1900876a216c3c97",
     "metadata/emphasis/boundary-stars-quotes-and-brackets-at-edges.json": "cbef5293ed6f54d9b607670ddba3e7b37f72e010b81a9a4958170e927a64438b",
     "metadata/emphasis/boundary-stars-star-as-reference.json": "5ef4409eb04c8a5d4892559ff805330a75a4f2afef0bb74d28531d639e9d721f",
@@ -14770,6 +16960,7 @@
     "metadata/emphasis/boundary-stars-three-stars-in-two-parts.json": "e7cd6dcb754a0f36caf45963247e5723c30ee28d2b436e6efd22535a7f5a2190",
     "metadata/emphasis/boundary-stars-within-words.json": "452d85c49f22523626fd78dca2ac3238b224fa37fa4d64e1b03c60e2322ce6c4",
     "metadata/emphasis/boundary-strong-after-two-stars.json": "918d8da938fcbf296d2c622734c87f231b5e329173c3c1821eb3f1634e5d2dba",
+    "metadata/emphasis/boundary-underscore-over-hard-break.json": "3bc00594e024a09a2ea42ab3f0ca01f4e5380824c8a97fc548869fca2f1b442b",
     "metadata/emphasis/malformed-stars-across-blank-line.json": "81ab05790280431986e13794098fec6ecf0201ede00364cd0b72c94073ee7161",
     "metadata/emphasis/malformed-stars-crossing-each-other.json": "4b5c78be3c7d364945f2d8d25f85ddbc48c98d113b64c261de399988c8bbe4c3",
     "metadata/emphasis/malformed-stars-crossing-link.json": "5da111eb269d881441b89059a4c94ec4dcec90e4fd6ca081b35a255662e95586",
@@ -14786,6 +16977,8 @@
     "metadata/entities/boundary-ampersand-after-entity-in-destination.json": "fef91f6254a5c7eff711f76297d6e54737f555e97bb316e512e777ba8efdb069",
     "metadata/entities/boundary-ampersand-after-entity.json": "918d8da938fcbf296d2c622734c87f231b5e329173c3c1821eb3f1634e5d2dba",
     "metadata/entities/boundary-escaped-in-language.json": "0fb1830f59d98a29110cafa2d580512cc4755cc508a567db1a61174a74adfd60",
+    "metadata/entities/boundary-hard-break-then-space-and-reference.json": "92e6388ce20236cbfb3b78579f4257e8e86eabe5adf6d1ed4c594bda4cfa9b04",
+    "metadata/entities/boundary-hard-break-then-two-spaces.json": "4a458e9fa8f64c953fb9c293aca2de3924f78d448b3aca3727e71e47ccc788a8",
     "metadata/entities/boundary-in-angle.json": "651619286e013be9b46096dbbb9dc5daa542783c5519833f9d7bee52a8f628e8",
     "metadata/entities/boundary-in-destination.json": "e5b728835bcbe61e575ee9db21716a225b7e00b40c8ecdd57b23d758339f7c8b",
     "metadata/entities/boundary-in-wikilink.json": "d4be12036953c00d74ebd3af1be63429a2fef77b24c42e85d8e4c849e49e6943",
@@ -14915,7 +17108,9 @@
     "metadata/highlights/unicode-fullwidth-punctuation.json": "a8c7ae15f63b91441da285513a6138927e1336993947fc3390111c28eee6be55",
     "metadata/highlights/unicode-nbsp-inside.json": "fbe873ecc535ece19c4f6bb35a22a90d002a91995297e2a40e50ea87967a43c5",
     "metadata/highlights/unicode-right-to-left.json": "4b5c78be3c7d364945f2d8d25f85ddbc48c98d113b64c261de399988c8bbe4c3",
+    "metadata/large-inputs/boundary-bare-address-of-10000-letters.json": "4f318e039bf8fc14e84ca2a888282201ccd5e93b17e69d8aee592e5806f6dae0",
     "metadata/large-inputs/boundary-code-block.json": "8092f1a87a5bd000290ed5be10853bb4e60096c2c93798285a5e1224e9473f3c",
+    "metadata/large-inputs/boundary-grid-of-300-columns.json": "d6b9a361a4100924b9a0d2706b97baa963a4e9057374bc7f7c3ff117ee994661",
     "metadata/large-inputs/boundary-long-comment.json": "c013e78415261db5b5cd7691717a2477a0f288bca67f370826babe9f6ad11185",
     "metadata/large-inputs/boundary-long-word.json": "00107d117ed1ec4d5902bc67cd8146083161344eeea6333007e9609648e47b5d",
     "metadata/large-inputs/boundary-many-footnotes.json": "c2cc4b0f6409d619fa5a2bd5e996cde514a58eeda7043becf8d78ec20026640e",
@@ -14938,6 +17133,9 @@
     "metadata/large-inputs/boundary-table-columns.json": "7ec4748c9d725d1694d9357cc5d814643f886b6e38ead00415cd6061ab6e0cef",
     "metadata/large-inputs/boundary-table-rows.json": "d4dde7f250fc86e44d09dd858045225e7bad5374a1f1ec6397e08e426eefb54b",
     "metadata/large-inputs/malformed-backticks.json": "6a2093784a48f26d3fe274c6b7bb3764b433ccc92b667eceec95db2b3e964b27",
+    "metadata/large-inputs/malformed-bare-at-signs-2000-times.json": "68eaf236320aa03caea4e4c3ca0d54179e5de1dec8f4eae6644cd0d449039dfc",
+    "metadata/large-inputs/malformed-bare-www-2000-times.json": "aee6a356865584cf3fcdced29e71c1e22897820e2014f2c4a04b7ea12c796514",
+    "metadata/large-inputs/malformed-grid-row-of-3000-pipes.json": "130e5cc66381b38fa0a0210856b8f86d99dde360d4d0ac4865f3fdb27505f2cd",
     "metadata/large-inputs/malformed-open-brackets.json": "09d8ddaf2fde7b06e67cffb250dece39099640158d587d8a9d90113284ad2330",
     "metadata/large-inputs/malformed-open-emphasis.json": "c3de36c2ccddfac3b97ca7643246cf55f32a6ba671eb454707d5b811a9ecabc9",
     "metadata/large-inputs/malformed-open-highlights.json": "604e4d4537a4146145e86401a25ce647ebc245d9d9c44f29525780bdf747ff50",
@@ -15264,12 +17462,15 @@
     "metadata/strikethrough/boundary-escaped.json": "4b5c78be3c7d364945f2d8d25f85ddbc48c98d113b64c261de399988c8bbe4c3",
     "metadata/strikethrough/boundary-in-code.json": "fbe873ecc535ece19c4f6bb35a22a90d002a91995297e2a40e50ea87967a43c5",
     "metadata/strikethrough/boundary-inside-word.json": "fbe873ecc535ece19c4f6bb35a22a90d002a91995297e2a40e50ea87967a43c5",
+    "metadata/strikethrough/boundary-only-space-after-start.json": "a2e8fc1a92a8c0997c8071e08ba1a5524a3d8607eac7f0a1beb7a7a7b13dab27",
     "metadata/strikethrough/boundary-tildes-beside-each-other.json": "d96c25746b8125de3de3a86d457ea22fbb34dcfd560025f9da7476f33e969098",
     "metadata/strikethrough/boundary-tildes-one-in-another.json": "4b5c78be3c7d364945f2d8d25f85ddbc48c98d113b64c261de399988c8bbe4c3",
     "metadata/strikethrough/boundary-tildes-over-two-lines.json": "f24cb2e54fcbb95b5d45ace68f48670f4b7ab383bea68940b48f543b8e161a8a",
     "metadata/strikethrough/boundary-tildes-spaces-at-edges.json": "715cb2e5d8a3e46151ab1672b807b85d78eaa4ef4175fca09753ff4b40b5abc5",
     "metadata/strikethrough/malformed-across-paragraphs.json": "6ad20f076eb60340fd563700caef809209e8d2e73875beafb2a959ba4ec4b4ab",
     "metadata/strikethrough/malformed-empty.json": "5d36771b1d7dcd6022b7f5c0a66606702d5fcd372f68b050a47292fdc1f0d0bd",
+    "metadata/strikethrough/malformed-four-in-sentence.json": "fa6d58c34c39ea759f2c2df0556856239ffced236f860966fbd8e01822a8626a",
+    "metadata/strikethrough/malformed-space-then-three-at-end.json": "fbe873ecc535ece19c4f6bb35a22a90d002a91995297e2a40e50ea87967a43c5",
     "metadata/strikethrough/malformed-three-tildes-in-line.json": "74db33c55b806b8943f5dc274dfb3afe6cee58cbc3f2a2ef61ee7fabde8719b0",
     "metadata/strikethrough/malformed-three-tildes.json": "f40a2d9730ab5c59816941503398c768d7c072221835306cf8d716c7d1c20052",
     "metadata/strikethrough/malformed-tildes-crossing-emphasis.json": "4b5c78be3c7d364945f2d8d25f85ddbc48c98d113b64c261de399988c8bbe4c3",
@@ -15288,6 +17489,57 @@
     "metadata/tables/boundary-ended-by-text.json": "bbd397b82cc73a77591b0fe28f96f0352642bbd0d8a9e3f3dc83ed0bd8c42ba7",
     "metadata/tables/boundary-escaped-pipe.json": "f19854317b79c0f88cfa868da58864bf24467796e59c3eb03ffb1df8e997cade",
     "metadata/tables/boundary-fewer-cells.json": "e5ad4917b4fda16e4e73e4b70166063e6a50b309ad5c48259790bfc9bbe9ca7b",
+    "metadata/tables/boundary-grid-aligned-with-other-cell-counts.json": "e5ad4917b4fda16e4e73e4b70166063e6a50b309ad5c48259790bfc9bbe9ca7b",
+    "metadata/tables/boundary-grid-at-end-of-note.json": "9cf5f5ce728f664beb11b924ea7e9473c9c500cda48175bb55b269d752cf7990",
+    "metadata/tables/boundary-grid-backslash-then-space.json": "ac4f8408db44a5d53b9e79dfc91390ab23da7c6fb68e435ff1d86ca8d4314bf0",
+    "metadata/tables/boundary-grid-below-task.json": "8f944508781b197d38b78773a023daaab901c81548c2fb21efe7b3023754063f",
+    "metadata/tables/boundary-grid-block-id-in-cell.json": "e78ba6e08dd7fa9bf46111f21fbf49a3979e99e5df11e723f71d64df2225b3b1",
+    "metadata/tables/boundary-grid-cell-like-fence.json": "a9adb1cb9bd00855bc9cdbaf5d0518a9a9d4b893366e36baa35c60b2310e43c2",
+    "metadata/tables/boundary-grid-cells-like-blocks.json": "6bc821a9b5ada80b72fac10339345a11e19832c4dddc33596b91c0fd61c16d2f",
+    "metadata/tables/boundary-grid-cells-like-tasks.json": "978edfbb5ed468cc508c57f54561dbba16da40b881c239d6e6913d30cee9e0ca",
+    "metadata/tables/boundary-grid-crlf.json": "2cb9ddeae8ace3602aee5053b9313f44bb00590f963c05b2b7d31653bb9a6769",
+    "metadata/tables/boundary-grid-escaped-pipe-at-end-of-row.json": "96c8374cd7f8362fee43abf1c574174f6ffff64711876b119878d35f8c79f0d3",
+    "metadata/tables/boundary-grid-footnote-in-cell.json": "3c1f34ccbdbe702e60dcecb5ad26b39cd2657f3e90266e5145259cba8aec3288",
+    "metadata/tables/boundary-grid-in-callout.json": "cd55c1f30cca6dc7d5055889cad19e5d13c20b30e718d65b5464e6505541d4e7",
+    "metadata/tables/boundary-grid-in-footnote.json": "254fd7b9a3d56017f2817ba7015454a06782b8e9f84c73bc5dad28f2a2060464",
+    "metadata/tables/boundary-grid-in-nested-item.json": "4a9750dbaa9c5c882f68ba3a5b2f2b36ae11ace52e9924b6ba6dcdf7ddabc0ce",
+    "metadata/tables/boundary-grid-one-column-pipe-behind.json": "45db9dae7ca3b2a36bcdf46d2fa8f6ff7c81feb121ee8848a501bb025001b7dd",
+    "metadata/tables/boundary-grid-only-pipes-behind.json": "d4bfc1408f19bfa7cff53ac0f1da4cd54dec8d1b34b9efef082d9fe422ef3d39",
+    "metadata/tables/boundary-grid-only-pipes-in-front.json": "d4bfc1408f19bfa7cff53ac0f1da4cd54dec8d1b34b9efef082d9fe422ef3d39",
+    "metadata/tables/boundary-grid-pipe-as-reference.json": "ff049e3696f1428f3493b956567957dd390c6d6e22dc19e45fc0706b15441d73",
+    "metadata/tables/boundary-grid-pipe-in-attribute.json": "c53a4ec217ab6a49d311db60fe8dee10f8d21c50dc9bd66f320652a5792ab512",
+    "metadata/tables/boundary-grid-pipe-in-comment.json": "978edfbb5ed468cc508c57f54561dbba16da40b881c239d6e6913d30cee9e0ca",
+    "metadata/tables/boundary-grid-pipe-in-destination.json": "ff049e3696f1428f3493b956567957dd390c6d6e22dc19e45fc0706b15441d73",
+    "metadata/tables/boundary-grid-pipe-in-link-title.json": "523a96865b256fe5ffca34c474143beb8290beea260c6861f6a22a1033d8376b",
+    "metadata/tables/boundary-grid-pipe-in-picture-size.json": "9bc196a8b46492c1d12fd26232f148e624f1d43150182e17b3619efd17d5e417",
+    "metadata/tables/boundary-grid-references-in-cells.json": "523a96865b256fe5ffca34c474143beb8290beea260c6861f6a22a1033d8376b",
+    "metadata/tables/boundary-grid-right-below-comment.json": "bd1f2ff3285910c02a7d60b6fa602347a3fafb973f0b8815812ae25c4016e25e",
+    "metadata/tables/boundary-grid-right-below-heading.json": "2c59c1f0a988678fe89c9f94078cb17195b1ef97035f98b623929fc976b87178",
+    "metadata/tables/boundary-grid-right-below-html.json": "e4072fe4fc2b5c8726f9b950df517c5c0ed594d3259e200707c1d7c61deb3390",
+    "metadata/tables/boundary-grid-right-below-item.json": "3ccffa7979be191cf3ebb33d4f33e7c3fc1e7f11f623b5ce4f5fe7eca86c0503",
+    "metadata/tables/boundary-grid-right-below-text.json": "774454a8c5aaa0cf135794058fcc4a84ac7bfd183b0663626af12591c5b4f997",
+    "metadata/tables/boundary-grid-right-below-two-lines.json": "9bbe0f2a324cb0d12953230d54ac419c688872b0d4831af057d6c05c7052af60",
+    "metadata/tables/boundary-grid-short-delimiters-with-colons.json": "86e5ae0bc5539d6aaf4e8eb0abf5590b932524f77903ec9ca71c103ccc66c195",
+    "metadata/tables/boundary-grid-tabs-around-pipes.json": "ac4f8408db44a5d53b9e79dfc91390ab23da7c6fb68e435ff1d86ca8d4314bf0",
+    "metadata/tables/boundary-grid-tabs-in-delimiter-row.json": "56129a217b4abf4ec79197af9de1999dd8bf68c84eed0df73015c8b81c9c6395",
+    "metadata/tables/boundary-grid-then-block-id-after-blank-line.json": "defeab5979ff806bfc6cfcd5e18fc6cc8bb75863f4cc4bf0062f586786f60b41",
+    "metadata/tables/boundary-grid-then-comment.json": "4a3b7248564ea04e74ffe40b55b24cf9fbbb702d7a78648fcda116294e4063a3",
+    "metadata/tables/boundary-grid-then-div.json": "cc9c625241c379e41a6cdcfb4a5e3266a06744b788b31ffe5c78299b2928dec1",
+    "metadata/tables/boundary-grid-then-fence.json": "83258260462624087b1fb8255762713d6abf4bb73e786c8cb298170ce469f5e4",
+    "metadata/tables/boundary-grid-then-heading.json": "9323d314283921c08c780e34e9a720ab74f535a84d479d86acf0324959753010",
+    "metadata/tables/boundary-grid-then-item.json": "17d8d1b431a510e3e2ba190251b682eb05156ea027fe5726dde4bcbed462cfde",
+    "metadata/tables/boundary-grid-then-many-blank-lines.json": "a6883b134ad32a2ebad5c8a8da9503f98c17948bf0546b4df7f0d12b49ca7f2b",
+    "metadata/tables/boundary-grid-then-math.json": "c6fc20b4a12d66d3c6633a323ff09c0c18d34fe0ff53b67bb3b02f5d2b4694b5",
+    "metadata/tables/boundary-grid-then-row-indented-four.json": "cac595823ff0d744b7af720b16da2b977eb4882b5e4648feb620218e40e2619b",
+    "metadata/tables/boundary-grid-then-rule.json": "602e54220ac6ace68daefd83db8bc934b83c481c651dfe6f628edca2c613f5b4",
+    "metadata/tables/boundary-grid-then-spaces.json": "7f211e3e548bdca38a64753a6e27342a27563136771b163c1fca4228dd460145",
+    "metadata/tables/boundary-grid-then-tab.json": "c7a5a026709da5d95d4c8489c8953406f2ac21fc7fadfb3015342b3c43970aea",
+    "metadata/tables/boundary-grid-three-backslashes-and-pipe.json": "f7de9781e74033febbcf7d01b45b845715240dc189149aee87af0b3589828d2f",
+    "metadata/tables/boundary-grid-two-backslashes-and-pipe.json": "a9adb1cb9bd00855bc9cdbaf5d0518a9a9d4b893366e36baa35c60b2310e43c2",
+    "metadata/tables/boundary-grid-two-pipes-together.json": "135444222d0974408ab9b790f19ad77a59fd101c3f6c1aea51f4757052e049bf",
+    "metadata/tables/boundary-grid-wikilink-beside-code.json": "929c600d1ca30aafb14bfbf143fadac3ff2fe62e59f7878a2051c467e6e28df3",
+    "metadata/tables/boundary-grid-wikilinks-in-first-row.json": "36e408c2143ad71904318fb7c8f3d0008eb2d4dacba706aeff7b7aa3604cbb6a",
+    "metadata/tables/boundary-grid-wikilinks-in-later-row.json": "673b69eff15ba7c74e7a9db2ecf05b14fa05277d41dadbf3a8aa1fdd6312ef30",
     "metadata/tables/boundary-in-list.json": "f8587fe9551c1871fe1b234d456e26ea1b6b09293d69107c2e532f3bcbbfa3fd",
     "metadata/tables/boundary-in-quote.json": "186063427c6cb6bfffbc3a1f3708926e664f39283a2976159c8489532499605b",
     "metadata/tables/boundary-indented-four.json": "1215eab5990382a5d7fd9d36a1f4b865745f177d1b6f2012758d08fab3c7803d",
@@ -15299,12 +17551,29 @@
     "metadata/tables/boundary-pipe-in-code.json": "1cebb5ee810a32afac4ca90b76165315cdc5679bede12e5370b772765eed0725",
     "metadata/tables/malformed-colons-only.json": "62ce4bba721d0e47c845c8d8367ebbacdcd48b77e2e25021d7a5072b7c1ee444",
     "metadata/tables/malformed-delimiter-only.json": "f159a81ec4afe376f50c24d47edec02ce06f930e9d3e048b598d053eb21b73ce",
+    "metadata/tables/malformed-grid-code-over-two-cells.json": "a9adb1cb9bd00855bc9cdbaf5d0518a9a9d4b893366e36baa35c60b2310e43c2",
+    "metadata/tables/malformed-grid-escaped-pipe-in-delimiter-row.json": "15e26d101dd0e88b4f4b706d90df2a7eab53d33919cc2d0e0b954fcab2952a0b",
+    "metadata/tables/malformed-grid-link-over-two-cells.json": "69ca55027bac93c97f320d16a5005d2b9d354c04f7a128d8aa07050217f95709",
+    "metadata/tables/malformed-grid-marks-over-two-cells.json": "4a6247326ff10216210bcffe62405abf096129712fac67535eb1532b478d0ba6",
+    "metadata/tables/malformed-grid-math-over-two-cells.json": "a9adb1cb9bd00855bc9cdbaf5d0518a9a9d4b893366e36baa35c60b2310e43c2",
+    "metadata/tables/malformed-grid-more-delimiters-than-cells.json": "7d15bc97584822ba4c14a720c803163be3736b03c81e0332162c407ab3cbfd49",
+    "metadata/tables/malformed-grid-row-out-of-item.json": "2536021666480f7057ac421a2f7993ca5354477386d7956f8fa87af5b1aa6d03",
+    "metadata/tables/malformed-grid-row-without-quote-mark.json": "22e97228f4a6595f1fef14ffc9f924b2a1327eba296ff2846710147b4dbd4c73",
+    "metadata/tables/malformed-grid-space-after-colon.json": "535568432ee021f2b8ffd5eb5f89ab690169477937482c4b89506fcdb8cc4118",
+    "metadata/tables/malformed-grid-space-between-dashes.json": "56129a217b4abf4ec79197af9de1999dd8bf68c84eed0df73015c8b81c9c6395",
+    "metadata/tables/malformed-grid-tag-over-two-cells.json": "ff049e3696f1428f3493b956567957dd390c6d6e22dc19e45fc0706b15441d73",
+    "metadata/tables/malformed-grid-text-behind-delimiter-row.json": "2c692dbf9adc0c473f45545c1acc1cd617bf3ea607398c5a8e523d9a844fbed6",
+    "metadata/tables/malformed-grid-wikilink-below-no-delimiter-row.json": "606ffeb932aace0aedf8de76ff22b13a255be4cd985cbe3eae0b1197cc2c24a4",
     "metadata/tables/malformed-letters-in-delimiter.json": "5ef64d0d03fe5d6fa69072f61eee383359350bc0e9120f3187b2f52536659375",
     "metadata/tables/malformed-no-pipes.json": "413eb9bddc6d657f0ca39c4d6a612cb56927200c5bcbef4011485ff5a0b2468c",
     "metadata/tables/minimal-no-body.json": "dc2e321bb51a563ec4fd36a5b0fbcdf851d9a2c37504e9478ccfb033d4094eab",
     "metadata/tables/minimal-one-column.json": "56129a217b4abf4ec79197af9de1999dd8bf68c84eed0df73015c8b81c9c6395",
     "metadata/tables/minimal-two-by-two.json": "9cf5f5ce728f664beb11b924ea7e9473c9c500cda48175bb55b269d752cf7990",
     "metadata/tables/unicode-cells.json": "00e3b2569009e887e926758bcf28bd7720c86cfb807ca4dc54791952ff4cfeef",
+    "metadata/tables/unicode-grid-ideographic-space-around-text.json": "9cf5f5ce728f664beb11b924ea7e9473c9c500cda48175bb55b269d752cf7990",
+    "metadata/tables/unicode-grid-link-and-tag-behind-emoji.json": "f65a184589a3bfd186b4d7cb349a88579efd1a708d1e302405cf0f82eeadd508",
+    "metadata/tables/unicode-grid-nbsp-around-text.json": "9cf5f5ce728f664beb11b924ea7e9473c9c500cda48175bb55b269d752cf7990",
+    "metadata/tables/unicode-grid-nbsp-in-delimiter-row.json": "56129a217b4abf4ec79197af9de1999dd8bf68c84eed0df73015c8b81c9c6395",
     "metadata/tables/unicode-nbsp-cells.json": "35c8feda95a7d4dae265c1f8dcb6a939fa8d22cd4a62bd4df739ce6eb221e2bc",
     "metadata/tabs/boundary-after-quote-marker.json": "ff96d586ba0440027607c6461a02392cdd2e18f163d3623b89e5d5561711ea7d",
     "metadata/tabs/boundary-at-line-end.json": "f3fdd56911cb89e32d05df1e12070ff88771ea134ea28cb922ac85c9686f439e",

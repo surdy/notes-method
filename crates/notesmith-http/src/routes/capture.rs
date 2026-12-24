@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 use crate::events::{self, EventType, VaultEvent};
 use crate::server::SharedAppState;
 
-use super::helpers::{WriteNoteResponse, sanitize_slug, write_note};
+use super::helpers::{WriteNoteResponse, create_note_file, sanitize_slug};
 
 #[derive(Debug, Deserialize)]
 pub struct CaptureNoteRequest {
@@ -51,13 +51,12 @@ pub async fn capture_note(
     } else {
         VaultPath::new(format!("{capture_folder}/{filename}"))
     };
-    let content = request.text.clone();
-    let response = write_note(&vault.engine, &vault.root, &note_path, None, &content)?;
+    let response = create_note_file(&vault.root, &note_path, &request.text)?;
 
     events::emit(
         &state.event_tx,
         &state.event_buffer,
-        VaultEvent::new(&vault_name, EventType::NoteCaptured, note_path.as_str()),
+        VaultEvent::new(&vault_name, EventType::NoteCaptured, &response.path),
     );
 
     Ok((StatusCode::CREATED, Json(response)))
