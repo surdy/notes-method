@@ -28,7 +28,8 @@ pub const THIRD_PARTY: &str = include_str!("../THIRD-PARTY.md");
 
 - **Strict line breaks** are an option of the writer. The tree is the same for both.
 - **Metadata** has the shape of Obsidian's cache, but each position has the byte beside
-  Obsidian's line, column and UTF-16 offset. All of them are counted in one pass over the note.
+  Obsidian's line, column and UTF-16 offset. In the order of the note they are counted in one pass,
+  and out of order each from the nearest of the marks that are 256 bytes apart.
 - **Dependencies**: none for the parser, except one for YAML once #320 needs it.
 
 ## The tree
@@ -74,14 +75,17 @@ Found in the captures, by #316. `tools/ofm-compare` compares each byte with them
 - **Colours of code** are not written. The judge does not count them (`code-highlighting`), and
   programs that make them are large. Whether Notesmith wants colours is a question for the UI.
 - **Diagrams**: code with the language `mermaid`, in this spelling only, is a `div` with its source,
-  as the judge expects (`mermaid-source`).
+  as the judge expects (`mermaid-source`). Whoever draws it has to set Mermaid's `securityLevel` to
+  `strict`, since the source is the note's.
 - **Frontmatter** is hidden code with the YAML as it stands, except that U+00A0 becomes a space.
 - **Escaping** is a browser's: `&`, `<`, `>` and U+00A0, and `"` in attributes. NUL is dropped from
   text. In a class, NUL and white space become U+FFFD, so that no note can add a class. For a form
   feed this may differ from Obsidian.
 - **Size.** An empty block of code is 5 to 8 bytes and becomes more than 400, because of the button.
   The most is about 76 bytes of HTML for each byte of the note. A page of more than 128 MiB is
-  refused. While it grows there can be two copies, so 256 MiB.
+  refused, and the caller can allow less (`Options::most_html`). While it grows there can be two
+  copies, so 256 MiB. Without the memory for it, or for a language as long as the note, the writer
+  returns an error. It never aborts.
 - **Metadata.** `sections` is left out if a note has no block. The section `yaml` is always there,
   but `frontmatter`, `frontmatterPosition` and `frontmatterLinks` only if the YAML is a mapping that
   is not empty. So they wait for #320. Until then there is the text of the YAML and its place.
@@ -269,6 +273,17 @@ An answer behind the limit counts as no answer. There are three traps:
 So each table gets a test that compares it with the rule written out literally, on random texts and
 on all short texts of the characters that matter, as the proof of concept has it.
 
+## What later steps have to settle
+
+- **Embeds** (#318) take in other notes, so they need more than the cap on HTML: a budget of work for
+  all of them together, a limit of depth, and a check for notes that embed one another. Links in an
+  embedded note start at that note, not at the one that is shown.
+- **Blocks in blocks** (#317, #319). The line ending between two blocks, and what the writer forgets
+  at the start of a block (`trim`, `is_after_line`), now hang on the parent being the document.
+  Quotes, lists and callouts need the same for any parent.
+- **HTML in notes** (#322) is made safe node by node as it is written, not in the whole page
+  afterwards. Otherwise a note could forge elements that the writer makes itself.
+
 ## Obsidian's own syntax
 
 There is no interface for plugins. Each construct is an entry in the ordered lists of what can start
@@ -415,6 +430,10 @@ then.
 | ends the paragraph, starts one | `a`, a line with U+00A0, `b` |
 | a class with U+FFFD, a guess | ` ``` ` and `a`, a form feed, `b`; the same with U+00A0 in the place of the form feed |
 | U+00A0 stays | ` ```js `, a line `a` U+00A0 `b`: the colours cost frontmatter its U+00A0 |
+| the same in YAML | U+00A0 in frontmatter elsewhere than before a value: in a key, at the end of a line, in quotes, in a comment |
+| code keeps its space | `a`, two spaces, line ending, U+00A0, then `` ` b` `` |
+| an empty line of text | `a`, a backslash, line ending, U+00A0, line ending, `b` |
+| a class in lower case | ` ```Objective_C ` and ` ```a-B ` |
 | frontmatter, a guess | `---` with spaces, or with a tab, after the first fence and after the last; two byte order marks before it |
 
 What wins where Obsidian's own syntax meets the rest, `%%`, `$` and `==` against emphasis, code,
