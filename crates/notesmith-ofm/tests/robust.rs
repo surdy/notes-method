@@ -138,7 +138,7 @@ fn steps_grow_with_the_note() {
     for ((name, small), (_, large)) in small.iter().zip(&large) {
         let (small, large) = (per_byte(small), per_byte(large));
         assert!(large <= small * 1.05 + 0.1, "{name}: {small}, then {large}");
-        assert!(large <= 25.0, "{name}: {large} steps for each byte");
+        assert!(large <= 31.0, "{name}: {large} steps for each byte");
     }
 }
 

@@ -8,7 +8,7 @@ use std::ops::Range;
 /// as two, itself and its item. What would open one more is not tried, so its marker is text.
 ///
 /// Together with [`DEEPEST_INLINE`] it keeps a page within what a browser nests: Chrome puts elements that
-/// are deeper than 512 beside each other, by `large-inputs/boundary-nested-quotes-1000`. Obsidian itself
+/// are deeper than 512 beside each other, as captures of 1,000 quotes show. Obsidian itself
 /// has no such limit, but does not index a note with 10,000 quotes or 1,000 lists in one another.
 pub const DEEPEST_BLOCK: usize = 400;
 

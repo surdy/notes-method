@@ -58,11 +58,10 @@ pub(crate) struct Item {
     /// Its first line and the one after its last, as numbers in the lines of the list.
     pub(crate) first: u32,
     pub(crate) after: u32,
-    /// Where it is in the file, with its marker.
+    /// Where it is in the file, with its marker. If there are blank lines between it and the next item, it
+    /// also has the line ending before them.
     pub(crate) start: u32,
     pub(crate) end: u32,
-    /// Its last line has its line ending, because blank lines and another item come after it.
-    pub(crate) is_ended: bool,
 }
 
 /// What a list has, besides its items.
@@ -162,7 +161,6 @@ fn find_items(
                     // It ends where the first of the blank lines starts, behind what is taken off that.
                     let blank = lines.get(item.after as usize);
                     item.end = blank.map_or(item.end, |line| line.start);
-                    item.is_ended = true;
                     is_loose = true;
                 }
                 items.try_reserve(1).map_err(|_| Refusal::OutOfMemory)?;
@@ -174,7 +172,6 @@ fn find_items(
                 after: number + 1,
                 start: line.start,
                 end: line.text_end,
-                is_ended: false,
             });
             continue;
         }

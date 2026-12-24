@@ -125,10 +125,11 @@ pub(crate) fn blocks(
             } => {
                 if let Some(item) = items.get(*next).filter(|_| *next < *after) {
                     *next += 1;
+                    let after_it = items.get(*next).filter(|_| *next < *after);
                     let blocks = Container {
                         next: *first_line + item.first as usize,
                         after: *first_line + item.after as usize,
-                        is_ended: item.is_ended,
+                        is_ended: after_it.is_some_and(|next| next.first > item.after),
                         is_hidden: false,
                         end: item.end,
                     };

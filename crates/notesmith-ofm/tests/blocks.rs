@@ -405,6 +405,12 @@ fn headings_in_comments() {
     // Its end is the first line of a block, as in in-comments/task--numbered-with-blank-lines.
     assert_eq!(short("%%\n\na\n\n%%\n# b\n\n# c"), "%% a %% (1 b) (1 c)");
     assert_eq!(short("%%\n\n%%\n\n# c\n---"), "%% %% (1 c) ---");
+    // The line that closes it is still in it. A guess, as is the rest of this test.
+    assert_eq!(short("%%\n# a %%\n# b"), "%%/# a %% (1 b)");
+    assert_eq!(short("%%\n\n# a %%\n# b"), "%% # a %% (1 b)");
+    // Quotes and lists are text in a comment, and one that is in a quote ends with it.
+    assert_eq!(short("%%\n> a\n\n- b\n%%\n- c"), "%%/> a - b/%% -‹c›");
+    assert_eq!(short("> %%\n> # a\n\n# b"), "«%%/# a» (1 b)");
 }
 
 #[test]
