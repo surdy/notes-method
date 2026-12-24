@@ -1,0 +1,27 @@
+{
+ "cache": {
+  "embeds": [
+   {
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 0, "col": 31, "offset": 31}
+    },
+    "link": "../shared/cellar.png",
+    "original": "![cellar](../shared/cellar.png)",
+    "displayText": "cellar"
+   }
+  ],
+  "sections": [
+   {
+    "type": "paragraph",
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 0, "col": 31, "offset": 31}
+    }
+   }
+  ],
+  "v": 2
+ },
+ "resolvedLinks": {},
+ "unresolvedLinks": {"../shared/cellar.png": 1}
+}

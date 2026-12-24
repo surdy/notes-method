@@ -1,0 +1,27 @@
+{
+ "cache": {
+  "links": [
+   {
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 0, "col": 53, "offset": 53}
+    },
+    "link": "灯台の歴史.md",
+    "original": "[h](%E7%81%AF%E5%8F%B0%E3%81%AE%E6%AD%B4%E5%8F%B2.md)",
+    "displayText": "h"
+   }
+  ],
+  "sections": [
+   {
+    "type": "paragraph",
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 0, "col": 53, "offset": 53}
+    }
+   }
+  ],
+  "v": 2
+ },
+ "resolvedLinks": {"shared/灯台の歴史.md": 1},
+ "unresolvedLinks": {}
+}

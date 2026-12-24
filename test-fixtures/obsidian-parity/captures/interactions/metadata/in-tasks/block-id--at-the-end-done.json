@@ -1,0 +1,36 @@
+{
+ "cache": {
+  "sections": [
+   {
+    "type": "list",
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 0, "col": 20, "offset": 20}
+    }
+   }
+  ],
+  "listItems": [
+   {
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 0, "col": 20, "offset": 20}
+    },
+    "parent": -1,
+    "task": "x",
+    "id": "stairs"
+   }
+  ],
+  "blocks": {
+   "stairs": {
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 0, "col": 20, "offset": 20}
+    },
+    "id": "stairs"
+   }
+  },
+  "v": 2
+ },
+ "resolvedLinks": {},
+ "unresolvedLinks": {}
+}

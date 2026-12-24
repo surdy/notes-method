@@ -1,0 +1,48 @@
+{
+ "cache": {
+  "tags": [
+   {
+    "position": {
+     "start": {"line": 0, "col": 3, "offset": 3},
+     "end": {"line": 0, "col": 7, "offset": 7}
+    },
+    "tag": "#oil"
+   },
+   {
+    "position": {
+     "start": {"line": 0, "col": 8, "offset": 8},
+     "end": {"line": 0, "col": 14, "offset": 14}
+    },
+    "tag": "#glass"
+   }
+  ],
+  "sections": [
+   {
+    "type": "list",
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 1, "col": 7, "offset": 22}
+    }
+   }
+  ],
+  "listItems": [
+   {
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 0, "col": 14, "offset": 14}
+    },
+    "parent": -1
+   },
+   {
+    "position": {
+     "start": {"line": 1, "col": 0, "offset": 15},
+     "end": {"line": 1, "col": 7, "offset": 22}
+    },
+    "parent": -1
+   }
+  ],
+  "v": 2
+ },
+ "resolvedLinks": {},
+ "unresolvedLinks": {}
+}

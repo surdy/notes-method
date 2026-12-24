@@ -1,0 +1,27 @@
+{
+ "cache": {
+  "links": [
+   {
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 0, "col": 20, "offset": 20}
+    },
+    "link": "Sea chart.png.md",
+    "original": "[[Sea chart.png.md]]",
+    "displayText": "Sea chart.png.md"
+   }
+  ],
+  "sections": [
+   {
+    "type": "paragraph",
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 0, "col": 20, "offset": 20}
+    }
+   }
+  ],
+  "v": 2
+ },
+ "resolvedLinks": {"shared/Sea chart.png.md": 1},
+ "unresolvedLinks": {}
+}

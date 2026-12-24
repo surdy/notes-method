@@ -1,0 +1,27 @@
+{
+ "cache": {
+  "embeds": [
+   {
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 0, "col": 27, "offset": 27}
+    },
+    "link": "logbook.pdf#height=150",
+    "original": "![[logbook.pdf#height=150]]",
+    "displayText": "logbook.pdf > height=150"
+   }
+  ],
+  "sections": [
+   {
+    "type": "paragraph",
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 0, "col": 27, "offset": 27}
+    }
+   }
+  ],
+  "v": 2
+ },
+ "resolvedLinks": {"shared/logbook.pdf": 1},
+ "unresolvedLinks": {}
+}

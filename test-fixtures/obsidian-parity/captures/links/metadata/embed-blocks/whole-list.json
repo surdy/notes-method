@@ -1,0 +1,27 @@
+{
+ "cache": {
+  "embeds": [
+   {
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 0, "col": 28, "offset": 28}
+    },
+    "link": "Tools#^all-small-things",
+    "original": "![[Tools#^all-small-things]]",
+    "displayText": "Tools > ^all-small-things"
+   }
+  ],
+  "sections": [
+   {
+    "type": "paragraph",
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 0, "col": 28, "offset": 28}
+    }
+   }
+  ],
+  "v": 2
+ },
+ "resolvedLinks": {"shared/Tools.md": 1},
+ "unresolvedLinks": {}
+}

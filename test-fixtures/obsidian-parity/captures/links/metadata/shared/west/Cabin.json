@@ -1,0 +1,41 @@
+{
+ "cache": {
+  "embeds": [
+   {
+    "position": {
+     "start": {"line": 2, "col": 0, "offset": 15},
+     "end": {"line": 2, "col": 23, "offset": 38}
+    },
+    "link": "logbook.pdf#page=2",
+    "original": "![[logbook.pdf#page=2]]",
+    "displayText": "logbook.pdf > page=2"
+   }
+  ],
+  "sections": [
+   {
+    "type": "paragraph",
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 0, "col": 13, "offset": 13}
+    }
+   },
+   {
+    "type": "paragraph",
+    "position": {
+     "start": {"line": 2, "col": 0, "offset": 15},
+     "end": {"line": 2, "col": 23, "offset": 38}
+    }
+   },
+   {
+    "type": "paragraph",
+    "position": {
+     "start": {"line": 4, "col": 0, "offset": 40},
+     "end": {"line": 4, "col": 11, "offset": 51}
+    }
+   }
+  ],
+  "v": 2
+ },
+ "resolvedLinks": {"shared/logbook.pdf": 1},
+ "unresolvedLinks": {}
+}

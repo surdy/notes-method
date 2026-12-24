@@ -1,0 +1,27 @@
+{
+ "cache": {
+  "embeds": [
+   {
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 0, "col": 13, "offset": 13}
+    },
+    "link": "wave.bmp",
+    "original": "![[wave.bmp]]",
+    "displayText": "wave.bmp"
+   }
+  ],
+  "sections": [
+   {
+    "type": "paragraph",
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 0, "col": 13, "offset": 13}
+    }
+   }
+  ],
+  "v": 2
+ },
+ "resolvedLinks": {"shared/wave.bmp": 1},
+ "unresolvedLinks": {}
+}

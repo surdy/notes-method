@@ -1,0 +1,27 @@
+{
+ "cache": {
+  "links": [
+   {
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 0, "col": 22, "offset": 22}
+    },
+    "link": "Signs#Open: 9 to 5",
+    "original": "[[Signs#Open: 9 to 5]]",
+    "displayText": "Signs > Open: 9 to 5"
+   }
+  ],
+  "sections": [
+   {
+    "type": "paragraph",
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 0, "col": 22, "offset": 22}
+    }
+   }
+  ],
+  "v": 2
+ },
+ "resolvedLinks": {"shared/Signs.md": 1},
+ "unresolvedLinks": {}
+}

@@ -1,0 +1,37 @@
+{
+ "cache": {
+  "embeds": [
+   {
+    "position": {
+     "start": {"line": 0, "col": 5, "offset": 5},
+     "end": {"line": 0, "col": 16, "offset": 16}
+    },
+    "link": "#^here",
+    "original": "![[#^here]]",
+    "displayText": "^here"
+   }
+  ],
+  "sections": [
+   {
+    "type": "paragraph",
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 0, "col": 22, "offset": 22}
+    },
+    "id": "here"
+   }
+  ],
+  "blocks": {
+   "here": {
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 0, "col": 22, "offset": 22}
+    },
+    "id": "here"
+   }
+  },
+  "v": 2
+ },
+ "resolvedLinks": {"embed-cycles/own-block-from-within.md": 1},
+ "unresolvedLinks": {}
+}

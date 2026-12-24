@@ -1,0 +1,31 @@
+{
+ "cache": {
+  "sections": [
+   {
+    "type": "yaml",
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 2, "col": 3, "offset": 38}
+    }
+   },
+   {
+    "type": "paragraph",
+    "position": {
+     "start": {"line": 3, "col": 0, "offset": 39},
+     "end": {"line": 3, "col": 4, "offset": 43}
+    }
+   }
+  ],
+  "v": 2,
+  "frontmatter": {"see": "[t](../shared/Tower.md)"},
+  "frontmatterPosition": {
+   "start": {"line": 0, "col": 0, "offset": 0},
+   "end": {"line": 2, "col": 3, "offset": 38}
+  },
+  "frontmatterLinks": [
+   {"key": "see", "link": "../shared/Tower.md", "original": "[t](../shared/Tower.md)", "displayText": "t"}
+  ]
+ },
+ "resolvedLinks": {"shared/Tower.md": 1},
+ "unresolvedLinks": {}
+}

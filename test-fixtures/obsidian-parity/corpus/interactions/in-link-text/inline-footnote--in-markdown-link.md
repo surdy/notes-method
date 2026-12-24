@@ -1,0 +1,1 @@
+[bell^[It rings.]](https://example.com/bell)

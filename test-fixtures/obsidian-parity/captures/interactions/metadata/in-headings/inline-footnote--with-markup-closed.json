@@ -1,0 +1,49 @@
+{
+ "cache": {
+  "headings": [
+   {
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 0, "col": 40, "offset": 40}
+    },
+    "heading": "Night rope^[**strong** and `long`]",
+    "level": 2
+   }
+  ],
+  "footnotes": [
+   {
+    "position": {
+     "start": {"line": 0, "col": 15, "offset": 15},
+     "end": {"line": 0, "col": 36, "offset": 36}
+    },
+    "id": "[inline0"
+   }
+  ],
+  "sections": [
+   {
+    "type": "heading",
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 0, "col": 40, "offset": 40}
+    }
+   },
+   {
+    "type": "text",
+    "position": {
+     "start": {"line": 1, "col": 0, "offset": 40},
+     "end": {"line": 1, "col": 0, "offset": 40}
+    }
+   },
+   {
+    "type": "element",
+    "position": {
+     "start": {"line": 1, "col": 0, "offset": 40},
+     "end": {"line": 1, "col": 0, "offset": 40}
+    }
+   }
+  ],
+  "v": 2
+ },
+ "resolvedLinks": {},
+ "unresolvedLinks": {}
+}

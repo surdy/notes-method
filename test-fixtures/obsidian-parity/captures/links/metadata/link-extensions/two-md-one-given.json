@@ -1,0 +1,27 @@
+{
+ "cache": {
+  "links": [
+   {
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 0, "col": 12, "offset": 12}
+    },
+    "link": "Tides.md",
+    "original": "[[Tides.md]]",
+    "displayText": "Tides.md"
+   }
+  ],
+  "sections": [
+   {
+    "type": "paragraph",
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 0, "col": 12, "offset": 12}
+    }
+   }
+  ],
+  "v": 2
+ },
+ "resolvedLinks": {"shared/Tides.md.md": 1},
+ "unresolvedLinks": {}
+}

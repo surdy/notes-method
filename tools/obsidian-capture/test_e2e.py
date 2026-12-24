@@ -179,6 +179,20 @@ class EndToEndTest(unittest.TestCase):
         self.assertNotEqual(offset, source.index("[[m1]]"))
         self.assertEqual(self.metadata("first", "comment.md")["unresolvedLinks"], {})
 
+    def test_a_name_in_decomposed_letters(self):
+        """Obsidian finds the file, and calls it by the composed name."""
+        vault = self.tmp / "decomposed"
+        vault.mkdir()
+        (vault / capture.MADE_NOTES).write_text(json.dumps({"Bu\u0308cher.md": "shelf\n"}))
+        for name, link in (("composed", "B\u00fccher"), ("decomposed", "Bu\u0308cher")):
+            (vault / f"{name}.md").write_text(f"![[{link}]]\n")
+        run = self.start("decomposed-out", "--reading-view=0", vault=vault)
+        self.assertEqual(run.wait(timeout=300), 0, run.stderr.read())
+        run.stderr.close()
+        for name in ("composed", "decomposed"):
+            self.assertEqual(self.metadata("decomposed-out", f"{name}.md")["resolvedLinks"], {"B\u00fccher.md": 1})
+            self.assertIn("shelf", (self.tmp / f"decomposed-out/html/strict-off/{name}.html").read_text())
+
     def test_metadata_is_complete_in_a_larger_vault(self):
         """Obsidian indexes one note after the other, and is not done when the plugin starts."""
         vault = self.tmp / "many"

@@ -1,0 +1,26 @@
+{
+ "cache": {
+  "sections": [
+   {
+    "type": "blockquote",
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 1, "col": 31, "offset": 48}
+    },
+    "id": "stairs"
+   }
+  ],
+  "blocks": {
+   "stairs": {
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 1, "col": 31, "offset": 48}
+    },
+    "id": "stairs"
+   }
+  },
+  "v": 2
+ },
+ "resolvedLinks": {},
+ "unresolvedLinks": {}
+}

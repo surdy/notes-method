@@ -1,0 +1,32 @@
+{
+ "cache": {
+  "tags": [
+   {
+    "position": {
+     "start": {"line": 0, "col": 20, "offset": 20},
+     "end": {"line": 0, "col": 24, "offset": 24}
+    },
+    "tag": "#oil"
+   },
+   {
+    "position": {
+     "start": {"line": 0, "col": 41, "offset": 41},
+     "end": {"line": 0, "col": 45, "offset": 45}
+    },
+    "tag": "#oil"
+   }
+  ],
+  "sections": [
+   {
+    "type": "paragraph",
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 0, "col": 58, "offset": 58}
+    }
+   }
+  ],
+  "v": 2
+ },
+ "resolvedLinks": {},
+ "unresolvedLinks": {}
+}

@@ -1,0 +1,27 @@
+{
+ "cache": {
+  "links": [
+   {
+    "position": {
+     "start": {"line": 0, "col": 14, "offset": 14},
+     "end": {"line": 0, "col": 27, "offset": 27}
+    },
+    "link": "Lamp room",
+    "original": "[[Lamp room]]",
+    "displayText": "Lamp room"
+   }
+  ],
+  "sections": [
+   {
+    "type": "paragraph",
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 0, "col": 35, "offset": 35}
+    }
+   }
+  ],
+  "v": 2
+ },
+ "resolvedLinks": {"shared/Lamp room.md": 1},
+ "unresolvedLinks": {}
+}

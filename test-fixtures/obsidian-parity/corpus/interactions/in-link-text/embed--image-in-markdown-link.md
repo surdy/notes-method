@@ -1,0 +1,1 @@
+[![[buoy.png]]](https://example.com/buoy)

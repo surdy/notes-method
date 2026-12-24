@@ -1,0 +1,27 @@
+{
+ "cache": {
+  "links": [
+   {
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 0, "col": 39, "offset": 39}
+    },
+    "link": "Harbour#Harbour#Cranes#Paint#Primer",
+    "original": "[[Harbour#Harbour#Cranes#Paint#Primer]]",
+    "displayText": "Harbour > Harbour > Cranes > Paint > Primer"
+   }
+  ],
+  "sections": [
+   {
+    "type": "paragraph",
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 0, "col": 39, "offset": 39}
+    }
+   }
+  ],
+  "v": 2
+ },
+ "resolvedLinks": {"shared/Harbour.md": 1},
+ "unresolvedLinks": {}
+}

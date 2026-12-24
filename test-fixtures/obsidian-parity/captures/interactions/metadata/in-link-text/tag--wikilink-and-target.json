@@ -1,0 +1,45 @@
+{
+ "cache": {
+  "links": [
+   {
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 0, "col": 24, "offset": 24}
+    },
+    "link": "Harbour#visit",
+    "original": "[[Harbour#visit|#visit]]",
+    "displayText": "#visit"
+   },
+   {
+    "position": {
+     "start": {"line": 0, "col": 29, "offset": 29},
+     "end": {"line": 0, "col": 45, "offset": 45}
+    },
+    "link": "#visit",
+    "original": "[#visit](#visit)",
+    "displayText": "#visit"
+   }
+  ],
+  "tags": [
+   {
+    "position": {
+     "start": {"line": 0, "col": 30, "offset": 30},
+     "end": {"line": 0, "col": 36, "offset": 36}
+    },
+    "tag": "#visit"
+   }
+  ],
+  "sections": [
+   {
+    "type": "paragraph",
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 0, "col": 45, "offset": 45}
+    }
+   }
+  ],
+  "v": 2
+ },
+ "resolvedLinks": {"shared/Harbour.md": 1, "in-link-text/tag--wikilink-and-target.md": 1},
+ "unresolvedLinks": {}
+}

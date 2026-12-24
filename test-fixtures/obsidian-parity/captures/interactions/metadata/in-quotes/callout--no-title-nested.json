@@ -1,0 +1,25 @@
+{
+ "cache": {
+  "sections": [
+   {
+    "type": "blockquote",
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 3, "col": 14, "offset": 38}
+    }
+   }
+  ],
+  "listItems": [
+   {
+    "position": {
+     "start": {"line": 3, "col": 6, "offset": 30},
+     "end": {"line": 3, "col": 14, "offset": 38}
+    },
+    "parent": -3
+   }
+  ],
+  "v": 2
+ },
+ "resolvedLinks": {},
+ "unresolvedLinks": {}
+}

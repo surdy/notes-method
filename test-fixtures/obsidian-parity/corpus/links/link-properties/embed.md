@@ -1,0 +1,4 @@
+---
+cover: "![[buoy.png]]"
+---
+Text

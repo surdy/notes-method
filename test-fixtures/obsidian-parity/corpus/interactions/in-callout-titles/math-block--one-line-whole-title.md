@@ -1,0 +1,2 @@
+> [!note] $$s = vt$$
+> Text

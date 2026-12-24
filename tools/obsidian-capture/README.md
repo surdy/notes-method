@@ -48,6 +48,34 @@ A document may render to nothing, for example one that holds only a block commen
 is then saved as an empty file and marked `"empty": true`. For the 20 fixtures that is
 a failure.
 
+### Notes that git cannot carry
+
+A name such as `Bücher.md` can be written with `ü` as one character (NFC) or as `u` and a
+combining mark (NFD), and Obsidian has rules for either. Git on macOS turns NFD names into NFC
+when it reads a folder, so there a checkout with an NFD name never looks clean. So such notes
+are not files in the repository: the hidden file `.made-notes.json` in `FOLDER` lists them, and
+they are made in the copy that Obsidian sees:
+
+```json
+{"shared/Bu\u0308cher.md": "The text of the note\n"}
+```
+
+Paths must end in `.md` and not exist yet. These notes can be linked to and embedded, but are no
+documents, so they have no output of their own. Obsidian calls them by the NFC name, also in
+`resolvedLinks`. `capture.json` has the hash of the list as `made_notes_sha256`.
+
+A name with a no-break space belongs there, too. Obsidian has a plain space in its place, so the
+note is not found under its own name, and as a document it would fail the run.
+
+**Do not use this for two names in one folder that differ only in case or in NFC and NFD**, which
+macOS and Windows take for the same file. On Linux both can exist. For a pair in NFC and NFD,
+Obsidian has no stable answer: in 96 launches it once showed the other file, and that note was
+rejected. A pair that differs in case was stable, with the same file for either spelling of a link.
+
+A name that is in two folders is fine if their paths differ in length: Obsidian takes the shorter
+one, unless one is in the folder of the note with the link, or below it. With equally long paths it
+takes either, and notes were rejected for that, too.
+
 ### Diagrams
 
 The HTML holds only the drawn diagram. If there are any, `mermaid` in `capture.json`

@@ -1,0 +1,36 @@
+{
+ "cache": {
+  "links": [
+   {
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 0, "col": 10, "offset": 10}
+    },
+    "link": "a=b; c",
+    "original": "[[a=b; c]]",
+    "displayText": "a=b; c"
+   },
+   {
+    "position": {
+     "start": {"line": 0, "col": 15, "offset": 15},
+     "end": {"line": 0, "col": 31, "offset": 31}
+    },
+    "link": "a=b; c.md",
+    "original": "[s](<a=b; c.md>)",
+    "displayText": "s"
+   }
+  ],
+  "sections": [
+   {
+    "type": "paragraph",
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 0, "col": 31, "offset": 31}
+    }
+   }
+  ],
+  "v": 2
+ },
+ "resolvedLinks": {"shared/a=b; c.md": 2},
+ "unresolvedLinks": {}
+}

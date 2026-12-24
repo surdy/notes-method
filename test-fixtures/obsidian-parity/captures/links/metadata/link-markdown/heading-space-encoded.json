@@ -1,0 +1,27 @@
+{
+ "cache": {
+  "links": [
+   {
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 0, "col": 32, "offset": 32}
+    },
+    "link": "Signs.md#No entry today",
+    "original": "[b](Signs.md#No%20entry%20today)",
+    "displayText": "b"
+   }
+  ],
+  "sections": [
+   {
+    "type": "paragraph",
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 0, "col": 32, "offset": 32}
+    }
+   }
+  ],
+  "v": 2
+ },
+ "resolvedLinks": {"shared/Signs.md": 1},
+ "unresolvedLinks": {}
+}
