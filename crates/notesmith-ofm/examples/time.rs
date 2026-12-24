@@ -15,7 +15,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         None => 1 << 20,
     };
     let mut rows = Vec::new();
-    for (name, text) in [common::all(bytes), common::lazy(bytes)].concat() {
+    for (name, text) in [common::all(bytes), common::deep(bytes)].concat() {
         let mut best = [f64::MAX; 3];
         let mut per_byte = 0.0;
         for _ in 0..5 {

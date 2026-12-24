@@ -4,12 +4,12 @@ use std::fmt;
 use std::num::NonZeroU32;
 use std::ops::Range;
 
-/// How many blocks can be inside of each other, without the document and the innermost block. What would
-/// open one more is not tried, so its marker is text.
+/// How many blocks can be inside of each other, without the document and the innermost block. A list counts
+/// as two, itself and its item. What would open one more is not tried, so its marker is text.
 ///
 /// Together with [`DEEPEST_INLINE`] it keeps a page within what a browser nests: Chrome puts elements that
 /// are deeper than 512 beside each other, by `large-inputs/boundary-nested-quotes-1000`. Obsidian itself
-/// has no such limit, but does not index a note with 10,000 quotes in one another.
+/// has no such limit, but does not index a note with 10,000 quotes or 1,000 lists in one another.
 pub const DEEPEST_BLOCK: usize = 400;
 
 /// How many inlines can be inside of each other in a block, without the innermost one.
@@ -32,6 +32,16 @@ pub enum Kind {
     Heading(u8),
     /// Lines with `>` before them, and lines of text that go on without it. Its children are blocks.
     Quote,
+    /// Its children are its items.
+    List {
+        /// With numbers. That of the first item is the first in its text.
+        is_ordered: bool,
+        /// There is a blank line between two of its items or in one of them. So its paragraphs stand apart.
+        is_loose: bool,
+    },
+    /// One of a list, with its marker. Its children are blocks. If a blank line and another item come after
+    /// it, it ends after its last line ending.
+    Item,
     /// A line of `***`, `---` or `___`.
     ThematicBreak,
     /// Its children are its lines, without their indentation, and their endings.

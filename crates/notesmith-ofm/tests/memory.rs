@@ -11,8 +11,9 @@ use std::cell::Cell;
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 
 const SIZE: usize = 1 << 18;
-/// Bytes for each byte of the note: three nodes of 24 for each four, and little else.
-const KEPT: f64 = 19.0;
+/// Bytes for each byte of the note: one node of 24 for each, as in `>>>>`, or two for each two, as in
+/// `- - - -`.
+const KEPT: f64 = 24.5;
 /// The same. A piece of a line with 12 more.
 const PEAK: f64 = 26.0;
 /// Whatever the note is, by the budgets of lines, of nodes and of markers.
@@ -89,7 +90,9 @@ fn memory_is_bounded() {
     assert_eq!(PEAK_USED.load(Relaxed) - before, 3000, "both places count");
     assert_eq!(USED.load(Relaxed) - before, 2000);
 
-    let mut patterns = [common::all(SIZE), common::lazy(SIZE)].concat();
+    let deep = common::deep(SIZE);
+    let mut patterns = [common::all(SIZE), deep.clone()].concat();
+    let deep: Vec<_> = deep.iter().map(|(name, _)| *name).collect();
     patterns.push(("20 MiB in one line", "iVBORw0KGgo".repeat((20 << 20) / 11)));
     // Its second part of nodes is not half full, and must be cut to size.
     patterns.push(("a small note", "\\*".repeat(6_000)));
@@ -98,11 +101,8 @@ fn memory_is_bounded() {
         let per_byte = |bytes: usize| bytes as f64 / text.len() as f64;
         let (kept, peak) = (per_byte(kept), per_byte(peak));
         println!("{name:<30} keeps {kept:5.2} and takes {peak:5.2} for each byte");
-        let is_lazy = name.starts_with("lazy");
-        assert!(
-            result.is_ok() || (is_lazy && result == Err(Refusal::TooMuchWork)),
-            "{name}"
-        );
+        let is_refused = result == Err(Refusal::TooMuchWork) && deep.contains(name);
+        assert!(result.is_ok() || is_refused, "{name}");
         assert!(kept <= KEPT, "{name} keeps {kept}");
         // A small note takes a whole part of nodes for a moment.
         assert!(text.len() < SIZE / 2 || peak <= PEAK, "{name} takes {peak}");
@@ -154,7 +154,7 @@ fn without_memory() {
             "{name}: {refused} for {needed}"
         );
     }
-    let mut patterns = [common::all(1 << 14), common::lazy(1 << 14)].concat();
+    let mut patterns = [common::all(1 << 14), common::deep(1 << 13)].concat();
     patterns.push(("a long language", format!("```{}", "aB".repeat(1 << 16))));
     patterns.push(("a long name", format!("```{}", "é\\*".repeat(1 << 16))));
     let long = "e\u{301}#\u{a0}".repeat(1 << 14);

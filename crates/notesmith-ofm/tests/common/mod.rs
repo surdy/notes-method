@@ -105,19 +105,35 @@ pub fn all(bytes: usize) -> Vec<(&'static str, String)> {
         lists.push_str("- a\n");
     }
     patterns.push(("deep lists", lists));
+    let line = "- ".repeat(100) + "a\n";
+    patterns.push(("100 lists in each line", repeat(&line, bytes)));
     patterns
 }
 
-/// Lines without a marker belong to all the quotes above them, and each quote looks at all of them. So the
-/// parser may refuse such a note, if it is long.
-pub fn lazy(bytes: usize) -> Vec<(&'static str, String)> {
-    let lines = [
-        ("lazy lines", "b\n"),
-        ("lazy lines with a space", " b\n"),
-        ("lazy lines with a marker", "*b\n"),
-        ("lazy lines that are nearly rules", "***b\n"),
-    ];
+/// Here each level of blocks looks at all of the text again. The parser may refuse such a note, if it is
+/// long.
+pub fn deep(bytes: usize) -> Vec<(&'static str, String)> {
     let quotes = ">".repeat(100) + " a\n";
-    let after = |line: &str| quotes.clone() + &line.repeat(bytes / line.len());
-    lines.map(|(name, line)| (name, after(line))).to_vec()
+    let lists = "- ".repeat(100) + "a\n";
+    let both = "> - ".repeat(100) + "a\n";
+    let after = |start: &str, line: &str| format!("{start}{}", line.repeat(bytes / line.len()));
+    vec![
+        ("lazy lines below quotes", after(&quotes, "b\n")),
+        ("lazy lines with a space", after(&quotes, " b\n")),
+        ("lazy lines with a marker", after(&quotes, "*b\n")),
+        ("lazy lines nearly across", after(&quotes, "***b\n")),
+        (
+            "lazy lines of digits",
+            after(&both, &("1".repeat(99) + "\n")),
+        ),
+        (
+            "lazy lines of backticks",
+            after(&both, &("`".repeat(98) + "a`\n")),
+        ),
+        ("lazy lines below lists", after(&lists, "b\n")),
+        ("lazy lines below both", after(&both, "b\n")),
+        ("indented lines below lists", after(&lists, "    b\n")),
+        // Each of its marks starts a list, until there are too many, but only its end shows that.
+        ("a long line that is no rule", after("", "* ") + "a *"),
+    ]
 }

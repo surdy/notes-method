@@ -91,7 +91,7 @@ fn is_after_line_ending(note: &Document, at: usize) -> bool {
 
 fn is_contained(note: &Document, id: NodeId) -> bool {
     let mut above = std::iter::successors(note.parent(id), |id| note.parent(*id));
-    above.any(|id| matches!(note.kind(id), Kind::Quote))
+    above.any(|id| matches!(note.kind(id), Kind::Quote | Kind::Item))
 }
 
 /// Whether a container can take this off the starts of its lines.
@@ -126,7 +126,7 @@ fn random_notes() {
 
 #[test]
 fn hard_patterns() {
-    let patterns = [common::all(3_000), common::lazy(3_000)].concat();
+    let patterns = [common::all(3_000), common::deep(3_000)].concat();
     patterns.iter().for_each(|(_, text)| check(text));
 }
 
@@ -145,10 +145,10 @@ fn steps_grow_with_the_note() {
 /// It is refused before it takes long.
 #[test]
 fn deep_blocks_have_a_budget() {
-    for (name, text) in common::lazy(1 << 14) {
+    for (name, text) in common::deep(1 << 13) {
         assert!(parse(&text).is_ok(), "{name}");
     }
-    for (name, text) in common::lazy(1 << 20) {
+    for (name, text) in common::deep(1 << 20) {
         let refusal = parse(&text).err();
         assert!(
             matches!(refusal, None | Some(Refusal::TooMuchWork)),

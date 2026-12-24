@@ -1,7 +1,7 @@
 //! Which lines make which block.
 
 use crate::chars::{is_blank, is_white_space};
-use crate::container::{quote, starts_quote};
+use crate::container::{Item, interrupts_with_list, list, quote, starts_list, starts_quote};
 use crate::inline::{Inlines, add_unescaped};
 use crate::source::{Lines, Piece, Steps, offset};
 use crate::tree::{Builder, Kind, Refusal};
@@ -40,7 +40,22 @@ pub(crate) fn frontmatter<'p>(
     lines.get_mut(count + 2..).unwrap_or_default()
 }
 
-/// Something with blocks inside, of which some are still to be read: the note, or a quote.
+/// What is open, from the note to the innermost container.
+enum Open {
+    Blocks(Container),
+    /// A list, and those of its items that are still to be read.
+    List {
+        /// Numbers in the list of items: its first one, the next one to read, and the one after its last.
+        first: usize,
+        next: usize,
+        after: usize,
+        /// Where its first line is in the list of pieces.
+        first_line: usize,
+        end: u32,
+    },
+}
+
+/// Something with blocks inside, of which some are still to be read: the note, a quote, or an item.
 struct Container {
     /// The first line that is still to be read, and the one after the last. They are numbers in the list
     /// of pieces, where what belongs to the container is taken off their starts.
@@ -68,13 +83,15 @@ pub(crate) fn blocks(
     steps: &mut Steps,
 ) {
     let mut open = Vec::new();
-    let mut opened = Some(Container {
+    // Those of all open lists, one list after the other.
+    let mut items = Vec::new();
+    let mut opened = Some(Open::Blocks(Container {
         next: 0,
         after: pieces.len(),
         is_ended: true,
         is_hidden: false,
         end: offset(source.len()),
-    });
+    }));
     loop {
         if let Some(container) = opened.take() {
             if open.try_reserve(1).is_err() {
@@ -86,17 +103,45 @@ pub(crate) fn blocks(
         if steps.count() > most_steps {
             tree.refuse(Refusal::TooMuchWork);
         }
-        let Some(container) = open.last_mut().filter(|_| !tree.is_refused()) else {
+        let Some(last) = open.last_mut().filter(|_| !tree.is_refused()) else {
             return;
         };
-        let lines = pieces.get_mut(container.next..container.after);
-        let lines = lines.unwrap_or_default();
-        if Lines::new(lines, container.is_ended).get(0).is_none() {
-            tree.close(container.end);
-            open.pop();
-        } else {
-            opened = block(source, lines, container, inlines, tree, steps);
-        }
+        let end = match last {
+            Open::Blocks(container) => {
+                let lines = pieces.get_mut(container.next..container.after);
+                let lines = lines.unwrap_or_default();
+                if Lines::new(lines, container.is_ended).get(0).is_some() {
+                    opened = block(source, lines, container, &mut items, inlines, tree, steps);
+                    continue;
+                }
+                container.end
+            }
+            Open::List {
+                first,
+                next,
+                after,
+                first_line,
+                end,
+            } => {
+                if let Some(item) = items.get(*next).filter(|_| *next < *after) {
+                    *next += 1;
+                    let blocks = Container {
+                        next: *first_line + item.first as usize,
+                        after: *first_line + item.after as usize,
+                        is_ended: item.is_ended,
+                        is_hidden: false,
+                        end: item.end,
+                    };
+                    let is_open = tree.open(Kind::Item, item.start);
+                    opened = is_open.then_some(Open::Blocks(blocks));
+                    continue;
+                }
+                items.truncate(*first);
+                *end
+            }
+        };
+        tree.close(end);
+        open.pop();
     }
 }
 
@@ -106,10 +151,11 @@ fn block(
     source: &str,
     pieces: &mut [Piece],
     within: &mut Container,
+    items: &mut Vec<Item>,
     inlines: &mut Inlines,
     tree: &mut Builder,
     steps: &mut Steps,
-) -> Option<Container> {
+) -> Option<Open> {
     let lines = Lines::new(pieces, within.is_ended);
     let first = lines.get(0)?;
     let text = first.text(source);
@@ -127,7 +173,7 @@ fn block(
         1
     } else if let Some(count) = indented_code(source, lines, tree, steps) {
         count
-    } else if let Some(count) = fenced_code(source, lines, tree, steps) {
+    } else if let Some(count) = fenced_code(source, lines, within.end, tree, steps) {
         count
     } else if !is_first_hidden && starts_quote(text) && tree.has_room_for(1) {
         let count = quote(source, pieces, steps);
@@ -140,13 +186,23 @@ fn block(
             end: last.text_end,
         };
         within.next = quote.after;
-        return tree.open(Kind::Quote, first.start).then_some(quote);
-    } else if let Some(heading) = heading(source, lines, steps).filter(|_| !is_first_hidden) {
+        let is_open = tree.open(Kind::Quote, first.start);
+        return is_open.then_some(Open::Blocks(quote));
+    } else if let Some(heading) = atx_heading(source, &first, steps).filter(|_| !is_first_hidden) {
         add_heading(source, lines, &heading, inlines, tree, steps);
-        heading.count
+        1
     } else if !is_first_hidden && is_thematic_break(text, steps) {
         tree.leaf(Kind::ThematicBreak, first.start, first.text_end);
         1
+    } else if !is_first_hidden && starts_list(text, steps) && tree.has_room_for(2) {
+        return open_list(source, pieces, first.start, within, items, tree, steps);
+    } else if let Some(heading) = lines
+        .get(1)
+        .and_then(|below| setext_heading(source, &first, &below, steps))
+        .filter(|_| !is_first_hidden)
+    {
+        add_heading(source, lines, &heading, inlines, tree, steps);
+        heading.count
     } else {
         paragraph(source, lines, is_hidden, inlines, tree, steps)
     };
@@ -154,6 +210,39 @@ fn block(
     within.is_hidden = is_hidden && !more.any(|line| closes_comment(&line, source, steps));
     within.next += count.max(1);
     None
+}
+
+fn open_list(
+    source: &str,
+    pieces: &mut [Piece],
+    start: u32,
+    within: &mut Container,
+    items: &mut Vec<Item>,
+    tree: &mut Builder,
+    steps: &mut Steps,
+) -> Option<Open> {
+    let first = items.len();
+    let list = match list(source, pieces, items, steps) {
+        Ok(list) => list?,
+        Err(refusal) => {
+            tree.refuse(refusal);
+            return None;
+        }
+    };
+    let last = items.last()?;
+    let first_line = within.next;
+    within.next += last.after as usize;
+    let kind = Kind::List {
+        is_ordered: list.is_ordered,
+        is_loose: list.is_loose,
+    };
+    tree.open(kind, start).then_some(Open::List {
+        first,
+        next: first,
+        after: items.len(),
+        first_line,
+        end: last.end,
+    })
 }
 
 /// Whether a line that has no `>` ends the quote before it instead of going on with it. The lines after
@@ -166,20 +255,29 @@ pub(crate) fn interrupts_quote(source: &str, lines: &[Piece], steps: &mut Steps)
         return false;
     };
     let text = line.text(source);
-    // Most lines cannot start anything, and each quote in another one looks at all of them again.
-    let interrupts = match text.trim_start_matches([' ', '\t']).as_bytes().first() {
-        Some(b'`' | b'~') => opening_fence(text).is_some(),
-        Some(b'#') => opening_hashes(text).is_some(),
-        Some(b'*' | b'-' | b'_' | b'+' | b'0'..=b'9') => {
-            is_thematic_break(text, steps) || interrupts_with_list(text)
-        }
-        _ => false,
-    };
-    interrupts
+    interrupts_list(text, steps)
+        || interrupts_with_list(text)
         || code_indentation(text).is_some()
         || lines
             .get(1)
             .is_some_and(|below| setext_heading(source, line, below, steps).is_some())
+}
+
+/// Whether a line that belongs to an item only because it follows one of its lines ends the list instead.
+///
+/// The list is that of remark-parse 8.0.3, `interruptList` in `lib/parser.js`, © Titus Wormer,
+/// © Christopher Jeffrey, MIT, see THIRD-PARTY.md.
+pub(crate) fn interrupts_list(line: &str, steps: &mut Steps) -> bool {
+    let marks = line.trim_start_matches([' ', '\t']).as_bytes();
+    let Some(first @ (b'`' | b'~' | b'#' | b'*' | b'-' | b'_')) = marks.first() else {
+        return false;
+    };
+    steps.add(marks.iter().take_while(|byte| *byte == first).count());
+    match first {
+        b'`' | b'~' => opening_fence(line).is_some(),
+        b'#' => opening_hashes(line).is_some(),
+        _ => is_thematic_break(line, steps),
+    }
 }
 
 /// How long the indentation is that makes a line code.
@@ -272,11 +370,17 @@ impl Fence {
     }
 }
 
-/// Returns how many lines it has.
+/// Returns how many lines it has. `end` is that of the block that the lines are in.
 ///
 /// Based on remark-parse 8.0.3, `lib/tokenize/code-fenced.js`, © Titus Wormer, © Christopher
 /// Jeffrey, MIT, see THIRD-PARTY.md. Changed: ported to work on lines.
-fn fenced_code(source: &str, lines: Lines, tree: &mut Builder, steps: &mut Steps) -> Option<usize> {
+fn fenced_code(
+    source: &str,
+    lines: Lines,
+    end: u32,
+    tree: &mut Builder,
+    steps: &mut Steps,
+) -> Option<usize> {
     let first = lines.get(0)?;
     let rest = lines.skip(1);
     let text = first.text(source);
@@ -292,10 +396,11 @@ fn fenced_code(source: &str, lines: Lines, tree: &mut Builder, steps: &mut Steps
     };
     let closing = rest.iter().position(is_closing);
     let content = rest.take(closing.unwrap_or(rest.len()));
-    // Without a closing fence it has all of the rest, with its last line ending.
+    // Without a closing fence it has all of the rest, with its last line ending, and with what a container
+    // takes off an empty last line.
     let end = match closing.and_then(|index| rest.get(index)) {
         Some(line) => line.text_end,
-        None => lines.get(lines.len() - 1)?.end,
+        None => end,
     };
     if tree.open(Kind::FencedCode, first.start) {
         if !info.is_empty() {
@@ -347,13 +452,6 @@ fn content(line: &Piece, start: usize, end: usize) -> Piece {
         text_end: end,
         end,
     }
-}
-
-/// Of both kinds. What starts with marks has only one line, whatever is below it.
-fn heading(source: &str, lines: Lines, steps: &mut Steps) -> Option<Heading> {
-    let line = lines.get(0)?;
-    atx_heading(source, &line, steps)
-        .or_else(|| setext_heading(source, &line, &lines.get(1)?, steps))
 }
 
 fn add_heading(
@@ -415,7 +513,7 @@ fn setext_heading(source: &str, line: &Piece, below: &Piece, steps: &mut Steps) 
     let count = underline.iter().take_while(|byte| **byte == marker).count();
     steps.add(count);
     let text = line.text(source);
-    if count < underline.len() || starts_list(text) || is_thematic_break(text, steps) {
+    if count < underline.len() || is_thematic_break(text, steps) {
         return None;
     }
     steps.add(2 * text.len());
@@ -431,39 +529,24 @@ fn setext_heading(source: &str, line: &Piece, below: &Piece, steps: &mut Steps) 
 
 /// Based on remark-parse 8.0.3, `lib/tokenize/thematic-break.js`, © Titus Wormer, © Christopher
 /// Jeffrey, MIT, see THIRD-PARTY.md. Changed: ported to work on lines.
-fn is_thematic_break(line: &str, steps: &mut Steps) -> bool {
+pub(crate) fn is_thematic_break(line: &str, steps: &mut Steps) -> bool {
     let marks = line.trim_start_matches([' ', '\t']).as_bytes();
     let Some(marker @ (b'*' | b'-' | b'_')) = marks.first() else {
         return false;
     };
+    // Cheaper than to look at all of it, which each list in a line of markers would do again.
+    if marks
+        .last()
+        .is_some_and(|last| last != marker && *last != b' ')
+    {
+        return false;
+    }
     // Tabs are only allowed before the first one.
     let end = marks
         .iter()
         .position(|byte| byte != marker && *byte != b' ');
     steps.add(2 * end.unwrap_or(marks.len()));
     end.is_none() && marks.iter().filter(|byte| *byte == marker).count() >= 3
-}
-
-/// Whether a list starts here, which the parser does not read yet. Until it does, what is in one must
-/// not be taken for a heading of the note. To go with the next change.
-fn starts_list(line: &str) -> bool {
-    let marker = line.trim_start_matches([' ', '\t']);
-    let digits = marker.bytes().take_while(u8::is_ascii_digit).count();
-    let after = match marker.as_bytes().get(digits..).unwrap_or_default() {
-        [b'-' | b'*' | b'+', after @ ..] if digits == 0 => after,
-        [b'.' | b')', after @ ..] if digits > 0 => after,
-        _ => return false,
-    };
-    matches!(after, [] | [b' ' | b'\t', ..])
-}
-
-/// Only a bullet or the number 1 can interrupt something.
-fn interrupts_with_list(line: &str) -> bool {
-    let marker = line.trim_start_matches([' ', '\t']);
-    starts_list(line)
-        && (!marker.starts_with(|first: char| first.is_ascii_digit())
-            || marker.starts_with("1.")
-            || marker.starts_with("1)"))
 }
 
 /// `%%` alone on a line. Until #321 reads comments, what is in one is text, and must not be taken for a
@@ -488,11 +571,9 @@ fn paragraph(
     tree: &mut Builder,
     steps: &mut Steps,
 ) -> usize {
-    let first = lines.get(0).map_or("", |line| line.text(source));
-    let is_list = starts_list(first);
     let more = lines.skip(1).iter();
     let continues = |line: &Piece| {
-        let is_unread = is_list || is_hidden;
+        let is_unread = is_hidden;
         is_hidden = is_hidden && !closes_comment(line, source, steps);
         continues_paragraph(line, source, is_unread, steps)
     };
@@ -511,8 +592,8 @@ fn paragraph(
 ///
 /// Based on remark-parse 8.0.3, `lib/tokenize/paragraph.js` with the option `commonmark`, © Titus
 /// Wormer, © Christopher Jeffrey, and on trim 0.0.1, © TJ Holowaychuk, both MIT, see
-/// THIRD-PARTY.md. Changed: ported to work on one line at a time. Lists and HTML do not interrupt
-/// a paragraph yet, and nothing but code interrupts what will be a list or a comment.
+/// THIRD-PARTY.md. Changed: ported to work on one line at a time. HTML does not interrupt a
+/// paragraph yet, and nothing but code interrupts what will be a comment.
 fn continues_paragraph(line: &Piece, source: &str, is_unread: bool, steps: &mut Steps) -> bool {
     let text = line.text(source);
     steps.add(2 * text.len());
@@ -525,6 +606,7 @@ fn continues_paragraph(line: &Piece, source: &str, is_unread: bool, steps: &mut 
         Some(b'>') if !is_unread => false,
         Some(b'#') if !is_unread && opening_hashes(text).is_some() => false,
         Some(b'*' | b'-' | b'_') if !is_unread && is_thematic_break(text, steps) => false,
+        Some(b'*' | b'-' | b'+' | b'1') if !is_unread && interrupts_with_list(text) => false,
         // The end of the note goes along with its last line.
         _ if !line.is_ended() => true,
         _ => !text.chars().all(is_white_space),
