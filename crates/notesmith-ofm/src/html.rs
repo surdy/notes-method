@@ -288,11 +288,8 @@ impl Writer<'_> {
                 self.table.cells = 0;
             }
             Kind::TableColumn(_) => {}
-            Kind::TableCell => {
-                self.open_cell();
-                self.trim = Trim::No;
-                self.is_after_line = false;
-            }
+            // It is one line, so nothing in it is after a line break.
+            Kind::TableCell => self.open_cell(),
             Kind::IndentedCode => {
                 self.code = Code::Block;
                 self.html.push("<pre><code>");
