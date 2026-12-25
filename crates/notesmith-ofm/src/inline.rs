@@ -290,19 +290,27 @@ impl Inlines {
                     place.at += 2;
                 }
                 [first @ (b'*' | b'_' | b'~'), ..] | [first @ b'%', b'%', ..] => {
-                    // Without room it is not even asked for.
-                    let found = Some(()).filter(|()| tree.has_room(Kind::Emphasis));
-                    let found = found.and_then(|()| match first {
+                    let has_room = tree.has_room(Kind::Emphasis);
+                    let found = match first {
                         // In maths it is a part of that.
                         b'%' if place.at < around.no_tags_until => None,
-                        b'%' => Some((Kind::Comment, comment(&content, place, steps)?)),
+                        b'%' => comment(&content, place, steps).map(|it| (Kind::Comment, it)),
+                        // Without room it is not even asked for.
+                        _ if !has_room => None,
                         _ => self.marks.find(&content, place, steps),
-                    });
+                    };
                     let Some((kind, found)) = found else {
                         place.at += 1;
                         continue;
                     };
                     add_text(lines, text, place, tree);
+                    if !has_room {
+                        // The text of a comment is hidden also where nothing in it is read.
+                        tree.leaf(kind, place.at, found.after.at);
+                        place = found.after;
+                        text = place;
+                        continue;
+                    }
                     if around_it.try_reserve(1).is_err() {
                         tree.refuse(Refusal::OutOfMemory);
                     }
