@@ -177,6 +177,8 @@ test('streams an agent turn through a write-permission grant to completion', asy
 	await expect(prompt).toBeVisible();
 	await expect(prompt).toContainText('Write');
 	await expect(prompt).toContainText('edit');
+	// The chat starts read-only, where a grant cannot be saved.
+	await expect(prompt.getByRole('button', { name: 'Always allow' })).toHaveCount(0);
 
 	// Grant once → prompt disappears and the decision is recorded by the bridge.
 	await prompt.getByRole('button', { name: 'Allow once' }).click();

@@ -391,7 +391,8 @@ export class ChatStore {
 			// Pre-seed the session with the user's persisted "Always Allow" grants
 			// for this vault (issue #189) so granted tools never re-prompt — even
 			// after a daemon/app restart. Best-effort: a fetch failure must not
-			// block the session, so fall back to no seed.
+			// block the session, so fall back to no seed. The agent layer ignores
+			// them while the session is read-only.
 			let persistedGrants: string[] = [];
 			try {
 				persistedGrants = await this.permissions.listGrants(this.vault);
@@ -629,8 +630,9 @@ export class ChatStore {
 		// (issue #189). Best-effort: a persistence failure must never block the
 		// agent, so swallow it — the in-session grant still suppresses re-prompts
 		// for the rest of this session. "allow_session" suppresses for this
-		// session only; "allow_once"/"deny" persist nothing.
-		if (decision === 'allow_always') {
+		// session only; "allow_once"/"deny" persist nothing. Nor does a read-only
+		// session, where the prompt does not offer it.
+		if (decision === 'allow_always' && !this.readOnly) {
 			try {
 				await this.permissions.grant(this.vault, pending.request.tool);
 			} catch {

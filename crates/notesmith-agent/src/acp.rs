@@ -404,10 +404,15 @@ fn permission_request_diff(req: &RequestPermissionRequest) -> Option<DiffPreview
 /// policy: an already-granted tool is allowed silently; anything else is
 /// delegated to the `decider` (allow once / allow always / deny), with "allow
 /// always" remembered on `state` for the rest of the session.
+///
+/// An agent that is told "always" may save that in settings of its own, where it
+/// outlives the session. A read-only session therefore tells it "once" and
+/// answers the later requests itself.
 async fn answer_permission(
     req: &RequestPermissionRequest,
     state: &PermissionState,
     decider: &Arc<dyn PermissionDecider>,
+    read_only: bool,
 ) -> RequestPermissionOutcome {
     let info = permission_request_info(req);
     let already_always = state.is_always(&info.tool);
@@ -420,7 +425,8 @@ async fn answer_permission(
     if resolution.remember {
         state.remember(&info.tool);
     }
-    select_permission_option(&req.options, resolution.allow, resolution.remember)
+    let tell_always = resolution.remember && !read_only;
+    select_permission_option(&req.options, resolution.allow, tell_always)
 }
 
 /// Report the handshake outcome through the ready slot, at most once.
@@ -599,7 +605,8 @@ pub struct AcpSession {
     vault_name: Option<String>,
     vault_summary: Option<VaultSummary>,
     decider: Arc<dyn PermissionDecider>,
-    permission_state: PermissionState,
+    /// Tools with a saved "Always allow" (see [`Self::with_granted_tools`]).
+    granted_tools: Vec<String>,
     model_picker: ModelSlot,
     /// The agent's ACP `sessionId` to resume via `session/load` at handshake,
     /// when set and the agent advertises the `loadSession` capability (#262).
@@ -639,7 +646,7 @@ impl AcpSession {
             vault_name: None,
             vault_summary: None,
             decider: Arc::new(DenyAll),
-            permission_state: PermissionState::new(),
+            granted_tools: Vec::new(),
             model_picker: Arc::new(Mutex::new(None)),
             resume_session_id: None,
             session_id_slot: Arc::new(Mutex::new(None)),
@@ -857,11 +864,24 @@ impl AcpSession {
     /// even across a daemon/app restart — never re-prompts. The persisted list
     /// is supplied by the frontend (which owns the daemon HTTP grant store); the
     /// agent/ACP layer stays HTTP-free and only consumes the names.
-    pub fn with_granted_tools(self, tools: Vec<String>) -> Self {
-        for tool in tools {
-            self.permission_state.remember(&tool);
-        }
+    ///
+    /// They do not count in a read-only session. A grant goes by the title that
+    /// the agent gives to a request, and it was given in a session that may
+    /// write.
+    pub fn with_granted_tools(mut self, tools: Vec<String>) -> Self {
+        self.granted_tools = tools;
         self
+    }
+
+    /// The grants that a new connection starts with.
+    fn starting_permissions(&self) -> PermissionState {
+        let state = PermissionState::new();
+        if !self.read_only {
+            for tool in &self.granted_tools {
+                state.remember(tool);
+            }
+        }
+        state
     }
 
     /// Set environment variables applied to the spawned agent process. Used by
@@ -1096,7 +1116,7 @@ impl AcpSession {
         let local_io = self.local_io;
         let read_only = self.read_only;
         let decider = self.decider.clone();
-        let permission_state = self.permission_state.clone();
+        let permission_state = self.starting_permissions();
         let model_slot = self.model_picker.clone();
         let resume_id = self.resume_session_id.clone();
         let session_id_slot = self.session_id_slot.clone();
@@ -1188,7 +1208,8 @@ impl AcpSession {
                 )
                 .on_receive_request(
                     async move |req: RequestPermissionRequest, responder, _cx| {
-                        let outcome = answer_permission(&req, &permission_state, &decider).await;
+                        let outcome =
+                            answer_permission(&req, &permission_state, &decider, read_only).await;
                         if let Some(log) = &diag_perm {
                             let info = permission_request_info(&req);
                             let kind = info.kind.as_deref().unwrap_or("other");
@@ -2430,9 +2451,12 @@ mod tests {
     async fn with_granted_tools_auto_allows_seeded_tools() {
         // A session seeded with a persisted grant (issue #189) auto-allows that
         // tool without consulting the decider — even a deny-everything decider.
-        let session = AcpSession::new("copilot", vec![]).with_granted_tools(vec!["Write".into()]);
-        assert!(session.permission_state.is_always("Write"));
-        assert!(!session.permission_state.is_always("create_note"));
+        let state = AcpSession::new("copilot", vec![])
+            .with_granted_tools(vec!["Write".into()])
+            .read_only(false)
+            .starting_permissions();
+        assert!(state.is_always("Write"));
+        assert!(!state.is_always("create_note"));
 
         let req = permission_req(json!({
             "sessionId": "s",
@@ -2443,11 +2467,51 @@ mod tests {
             ],
         }));
         let deny: Arc<dyn PermissionDecider> = Arc::new(FixedDecider(PermissionDecision::Deny));
-        let outcome = answer_permission(&req, &session.permission_state, &deny).await;
+        let outcome = answer_permission(&req, &state, &deny, false).await;
         assert_eq!(
             selected_id(&outcome).map(|id| id.0.to_string()),
             Some("yes".to_string())
         );
+    }
+
+    #[tokio::test]
+    async fn saved_grants_do_not_count_in_a_read_only_session() {
+        // Whichever is set first.
+        for session in [
+            AcpSession::new("copilot", vec![])
+                .with_granted_tools(vec!["Write".into()])
+                .read_only(true),
+            AcpSession::new("copilot", vec![])
+                .read_only(true)
+                .with_granted_tools(vec!["Write".into()]),
+        ] {
+            assert!(!session.starting_permissions().is_always("Write"));
+        }
+    }
+
+    #[tokio::test]
+    async fn a_read_only_session_does_not_let_the_agent_save_a_grant() {
+        let req = permission_req(json!({
+            "sessionId": "s",
+            "toolCall": { "toolCallId": "t1", "title": "run" },
+            "options": [
+                { "optionId": "always", "name": "Always", "kind": "allow_always" },
+                { "optionId": "yes", "name": "Allow", "kind": "allow_once" },
+                { "optionId": "no", "name": "Reject", "kind": "reject_once" },
+            ],
+        }));
+        let state = PermissionState::new();
+        let always: Arc<dyn PermissionDecider> =
+            Arc::new(FixedDecider(PermissionDecision::AllowAlways));
+        let deny: Arc<dyn PermissionDecider> = Arc::new(FixedDecider(PermissionDecision::Deny));
+        // The second request is answered by what this session remembers.
+        for decider in [&always, &deny] {
+            let outcome = answer_permission(&req, &state, decider, true).await;
+            assert_eq!(
+                selected_id(&outcome).map(|id| id.0.to_string()),
+                Some("yes".to_string())
+            );
+        }
     }
 
     #[tokio::test]
@@ -2466,7 +2530,7 @@ mod tests {
             (PermissionDecision::AllowOnce, "yes"),
         ] {
             let decider: Arc<dyn PermissionDecider> = Arc::new(FixedDecider(decision));
-            let outcome = answer_permission(&req, &state, &decider).await;
+            let outcome = answer_permission(&req, &state, &decider, false).await;
             assert_eq!(
                 selected_id(&outcome).map(|id| id.0.to_string()),
                 Some(expected.to_string())
@@ -2490,7 +2554,7 @@ mod tests {
         let decider: Arc<dyn PermissionDecider> =
             Arc::new(FixedDecider(PermissionDecision::AllowAlways));
 
-        let first = answer_permission(&req, &state, &decider).await;
+        let first = answer_permission(&req, &state, &decider, false).await;
         assert_eq!(
             selected_id(&first).map(|id| id.0.to_string()),
             Some("always".to_string())
@@ -2501,7 +2565,7 @@ mod tests {
         // (which here would still allow) is bypassed, and "once" is selected
         // because the grant is already recorded.
         let deny: Arc<dyn PermissionDecider> = Arc::new(FixedDecider(PermissionDecision::Deny));
-        let second = answer_permission(&req, &state, &deny).await;
+        let second = answer_permission(&req, &state, &deny, false).await;
         assert_eq!(
             selected_id(&second).map(|id| id.0.to_string()),
             Some("yes".to_string())

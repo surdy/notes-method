@@ -31,7 +31,7 @@ implemented** so the checklist stays exhaustive.
 - [ ] **Diff preview before agent writes + tiered permissions** ([#189](https://github.com/surdy/notes-method/issues/189)) — Ref: [docs/ai-permissions.md](ai-permissions.md)
   - Ask the agent (read-write session) to create/update/append/archive a note.
   - **Verify:** a **diff/preview** of the proposed change appears *before* it is applied.
-  - **Verify:** the permission prompt offers **Allow Once / Allow This Session / Always Allow**.
+  - **Verify:** the permission prompt offers **Allow Once / Allow This Session / Always Allow**; in a read-only session it does not offer **Always Allow**, and asks although one is saved.
   - **Hint — Session scope:** pick *Allow This Session*, ask for a second write → it should apply with **no** re-prompt for the rest of the session.
   - **Hint — Always scope:** pick *Always Allow*, then fully **quit and relaunch the app** → the same write type should still be auto-approved (persisted across restart).
 

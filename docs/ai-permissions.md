@@ -13,7 +13,7 @@ When the agent program asks for permission (for a write, or for another tool cal
 1. The agent pauses.
 2. A **permission card** appears in the chat pane, describing what the agent wants to do.
 3. For file edits, the card includes a **diff preview** showing what will change.
-4. You choose one of four responses: **Allow once**, **Allow this session**, **Always allow**, or **Deny**.
+4. You choose one of these responses: **Allow once**, **Allow this session**, **Always allow** (only in read-write mode), or **Deny**.
 5. The agent proceeds (or stops) based on your answer.
 
 Until you make a choice, nothing happens. The agent does not time out and retry on its own.
@@ -55,20 +55,20 @@ Nothing is written until you respond to the card.
 
 ## Permission choices
 
-Four buttons appear on every permission card:
+These buttons appear on a permission card. **Always allow** is there only in read-write mode:
 
 | Button | Decision | What it means | How long it lasts |
 |---|---|---|---|
 | **Allow once** | `allow_once` | Approve this single call. | This call only — you will be asked again next time. |
 | **Allow this session** | `allow_session` | Approve and suppress further prompts for this tool for the rest of the current chat session. | Until you close Chat or start a new conversation. |
-| **Always allow** | `allow_always` | Approve and save the grant so this tool is never re-prompted, even after a restart. | Permanently, across all future sessions for this vault. |
+| **Always allow** | `allow_always` | Approve and save the grant so this tool is never re-prompted, even after a restart. | Across all future read-write sessions for this vault, until you revoke it. |
 | **Deny** | `deny` | Refuse this call. The agent is told the action was denied and will respond accordingly. | This call only — does not prevent you from allowing it later. |
 
 ### Where decisions are remembered
 
 - **Allow once** and **Deny** persist nothing. The next call from the same tool will prompt again.
 - **Allow this session** is held in memory for the duration of the current chat session only. Closing Chat or reopening the app clears it.
-- **Always allow** writes a persistent grant to the daemon. When you start a new session, these grants are loaded and seeded in automatically, so you never see a prompt for that tool again. To revoke an Always allow grant, use **Settings → AI → Permissions**.
+- **Always allow** writes a persistent grant to the daemon. When you start a new session, these grants are loaded and seeded in automatically, so you do not see a prompt for that tool again in read-write mode. Read-only sessions, and runs without the chat, do not use them. To revoke an Always allow grant, use **Settings → AI → Permissions**.
 
 ## Read-only vs read-write
 
@@ -81,6 +81,8 @@ The permission flow described in this guide is active in both. The read-only mod
 
 **Reading notes in read-only mode.** GitHub Copilot and Claude Code are told at the start of a read-only session that they may use the tools of this vault without asking, so that you are not asked for each note. This covers only Notesmith's read-only server for the vault, which gets a new name for each session, such as `notesmith-work-1f0c2a9b7d3e`. It covers no other MCP server, companion memory included. Other agents, agents that you start with a command of your own, and Claude Code while filesystem and terminal access is turned on in the settings, ask as they always do. Use **Allow this session** then.
 
+**Saved grants do not count in read-only mode.** You are asked even about a tool with an **Always allow** grant, and the card does not offer to save one.
+
 You toggle between modes using the **read/write switch** in the Chat header. The mode is locked in when the session starts; if you toggle it while a session is active the change takes effect at the next session start.
 
 See [AI Chat](ai-chat.md) for details on enabling read-write mode.
@@ -89,7 +91,12 @@ See [AI Chat](ai-chat.md) for details on enabling read-write mode.
 
 The agent is a program on your computer that runs with your rights. Notesmith can only answer what the program asks about. What it does without asking depends on the program and on its own settings.
 
-It also runs in the folder of the vault, so it reads files there that are meant for agents: instruction files such as `CLAUDE.md` and `AGENTS.md`, and its own settings, such as those in `.claude/`, which can allow actions beforehand. Look at such files when you open a vault that somebody else made or can change.
+It also runs in the folder of the vault, so it reads files there that are meant for agents: instruction files such as `CLAUDE.md` and `AGENTS.md`, and its own settings. **Rules and hooks in these settings can allow actions beforehand. Notesmith then gets no question to show you or to refuse, in read-only mode and in jobs as well:**
+
+- **Claude Code** reads `.claude/settings.json` and `.claude/settings.local.json`. It also saves grants there itself when you choose **Allow this session** or **Always allow** in read-write mode, and these stay when the session ends. Delete them from `.claude/settings.local.json` to be asked again. In read-only mode Notesmith never lets it save one. Claude Code can leave these files out only together with `CLAUDE.md`, so Notesmith does not turn them off.
+- **GitHub Copilot** reads hooks, among others from `.github/hooks/`. It has no option to leave them out.
+
+Look at such files when you open a vault that somebody else made or can change.
 
 ## Walkthrough: adding a heading to a note
 
@@ -128,6 +135,6 @@ Because you chose Allow once, the next edit to any note will prompt again.
 
 - What the agent asks about does not happen until you click an allow button.
 - Read-only mode gives the agent no Notesmith tools that change notes. For everything else that it asks about, you see a card.
-- A headless run or a job without write permission has nobody to ask, so every request is refused.
+- A headless run or a job without write permission has nobody to ask, so every request is refused, whatever is granted in the chat. What the agent's own settings allow is not asked (see above).
 - Denying a call does not break the session; the agent can attempt a different approach if you ask.
-- Always allow grants are per-vault, not global — granting a tool in one vault does not affect other vaults.
+- Always allow grants are per-vault, not global — granting a tool in one vault does not affect other vaults. They count only in read-write sessions.

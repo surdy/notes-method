@@ -21,3 +21,11 @@ export const ALLOW_OPTIONS: readonly AllowOption[] = [
 	{ decision: 'allow_session', label: 'Allow this session' },
 	{ decision: 'allow_always', label: 'Always allow' }
 ];
+
+/**
+ * The tiers for one session. Saved grants do not count in a read-only session,
+ * so it does not offer to save one.
+ */
+export function allowOptions(readOnly: boolean): readonly AllowOption[] {
+	return readOnly ? ALLOW_OPTIONS.filter((o) => o.decision !== 'allow_always') : ALLOW_OPTIONS;
+}

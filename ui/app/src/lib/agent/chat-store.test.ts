@@ -463,6 +463,7 @@ describe('ChatStore orchestration', () => {
 		const { api } = fakeTranscripts();
 		const perms = fakePermissions();
 		const store = new ChatStore('work', client, { transcripts: api, permissions: perms.api });
+		await store.setReadOnly(false);
 		store.start();
 
 		client.emitPermission({
@@ -475,6 +476,24 @@ describe('ChatStore orchestration', () => {
 		expect(client.answered).toEqual([{ requestId: 'req-1', decision: 'allow_always' }]);
 		expect(perms.api.grant).toHaveBeenCalledWith('work', 'Write');
 		expect(perms.granted).toEqual(['Write']);
+	});
+
+	it('a read-only session persists no grant', async () => {
+		const client = new MockAgentClient();
+		const { api } = fakeTranscripts();
+		const perms = fakePermissions();
+		const store = new ChatStore('work', client, { transcripts: api, permissions: perms.api });
+		store.start();
+
+		client.emitPermission({
+			sessionId: 'sess-1',
+			requestId: 'req-1',
+			request: { tool: 'Write', kind: 'edit' }
+		});
+		await store.answerPermission('allow_always');
+
+		expect(client.answered).toEqual([{ requestId: 'req-1', decision: 'allow_always' }]);
+		expect(perms.api.grant).not.toHaveBeenCalled();
 	});
 
 	it('deny answers deny and persists nothing', async () => {

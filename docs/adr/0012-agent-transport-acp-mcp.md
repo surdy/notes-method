@@ -368,3 +368,15 @@ The rule goes by the name of the server, and the configuration of the agent, som
 of which is in the vault folder, can define servers as well. So the name gets a
 random part for each session. It applies only if the session **and** the binding
 are read-only.
+
+Saved "Always Allow" grants do not count in a read-only session, and its prompt
+does not offer to save one. A grant goes by a title that the agent sends, and it
+was given in a session that may write. Such a session also answers the agent with
+"once" at most and remembers "Allow This Session" itself, because the Claude Code
+adapter saves an "always" in `.claude/settings.local.json` of the vault.
+
+What the agent's own settings in the vault folder allow is still not asked.
+The Claude Code adapter can be told to leave out the settings of the project
+(`settingSources`), but then it leaves out `CLAUDE.md` too. Copilot has no option
+to leave out the hooks of the folder. Notesmith changes neither, and the user
+documentation says so.

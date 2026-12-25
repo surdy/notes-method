@@ -2,13 +2,15 @@
 	import type { PermissionEvent } from '$lib/agent/agent-client';
 	import type { PermissionDecision } from '$lib/agent/types';
 	import { formatDiffLines } from '$lib/agent/diff-preview';
-	import { ALLOW_OPTIONS } from '$lib/agent/permission-options';
+	import { allowOptions } from '$lib/agent/permission-options';
 
 	let {
 		request,
+		readOnly,
 		ondecide
 	}: {
 		request: PermissionEvent;
+		readOnly: boolean;
 		ondecide: (decision: PermissionDecision) => void;
 	} = $props();
 
@@ -32,7 +34,7 @@
 	{/if}
 
 	<div class="actions">
-		{#each ALLOW_OPTIONS as option (option.decision)}
+		{#each allowOptions(readOnly) as option (option.decision)}
 			<button
 				class="btn {option.decision === 'allow_always' ? 'allow-always' : 'allow'}"
 				type="button"

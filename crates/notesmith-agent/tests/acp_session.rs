@@ -54,6 +54,7 @@ for line in sys.stdin:
                     "toolCall": {"toolCallId": "perm-1", "title": "create_note"},
                     "options": [
                         {"optionId": "yes", "name": "Allow", "kind": "allow_once"},
+                        {"optionId": "always", "name": "Always", "kind": "allow_always"},
                         {"optionId": "no", "name": "Reject", "kind": "reject_once"},
                     ],
                 },
@@ -189,6 +190,20 @@ async fn a_read_only_session_asks_as_well() {
         ),
         (
             fake_agent_session_with_decider(true, PermissionDecision::AllowOnce),
+            "CHOICE:yes",
+        ),
+        // The agent does not get to save it.
+        (
+            fake_agent_session_with_decider(true, PermissionDecision::AllowAlways),
+            "CHOICE:yes",
+        ),
+        // A saved grant answers only in a session that may write.
+        (
+            fake_agent_session(true).with_granted_tools(vec!["create_note".into()]),
+            "CHOICE:no",
+        ),
+        (
+            fake_agent_session(false).with_granted_tools(vec!["create_note".into()]),
             "CHOICE:yes",
         ),
     ] {
