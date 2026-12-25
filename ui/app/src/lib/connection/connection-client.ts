@@ -63,7 +63,10 @@ export interface ConnectionInput {
 	token?: string | null;
 }
 
-/** Partial update; omitted fields are left unchanged. A blank token clears it. */
+/**
+ * Partial update; omitted fields are left unchanged. A blank token clears it, and so does a URL
+ * with another scheme, host or port.
+ */
 export interface ConnectionPatch {
 	name?: string | null;
 	url?: string | null;
@@ -266,6 +269,15 @@ export function validateConnectionForm(input: { name: string; url: string }): st
 		return 'Server URL must start with http:// or https://';
 	}
 	return null;
+}
+
+/**
+ * Whether the stored token of `server` is still used at `url`. The shell removes it when the
+ * origin changes. An unfinished URL counts as the same.
+ */
+export function keepsToken(server: ServerView, url: string): boolean {
+	if (!URL.canParse(url.trim())) return true;
+	return new URL(server.url).origin === new URL(url.trim()).origin;
 }
 
 /** Summarize a test result as a short status line for the UI. */

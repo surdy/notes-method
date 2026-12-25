@@ -1240,11 +1240,14 @@ pub async fn agent_config_get() -> Result<AgentsConfigDto, String> {
 /// surfaces to the UI as an `Err` — this is an explicit user action, not a hot
 /// path, so an error is the correct outcome (not a panic, per ADR 0009).
 #[tauri::command]
-pub async fn agent_config_set(config: AgentsConfigDto) -> Result<(), String> {
+pub async fn agent_config_set(app: AppHandle, config: AgentsConfigDto) -> Result<(), String> {
     let path = notesmith_config::GlobalConfig::default_path()
         .ok_or_else(|| "could not determine the config directory".to_string())?;
+    let agents = dto_to_agents_config(config);
+    let changes = crate::approval::new_agent_programs(&load_agents_config(), &agents);
+    crate::approval::ask(&app, changes).await?;
     let mut global = notesmith_config::GlobalConfig::load().unwrap_or_default();
-    global.agents = dto_to_agents_config(config);
+    global.agents = agents;
     global.save_to(&path).map_err(|error| error.to_string())
 }
 
@@ -1266,11 +1269,18 @@ pub async fn mcp_servers_get() -> Result<McpConfigDto, String> {
 /// being replaced (#283). A write failure surfaces to the UI as an `Err` — an
 /// explicit user action, not a hot path (ADR 0009).
 #[tauri::command]
-pub async fn mcp_servers_set(config: McpConfigDto) -> Result<(), String> {
+pub async fn mcp_servers_set(app: AppHandle, config: McpConfigDto) -> Result<(), String> {
     let path = notesmith_config::GlobalConfig::default_path()
         .ok_or_else(|| "could not determine the config directory".to_string())?;
+    let old = notesmith_config::GlobalConfig::load()
+        .unwrap_or_default()
+        .mcp;
+    let mcp = dto_to_mcp_config(config, &old);
+    let servers = app.state::<crate::ServersState>();
+    let ask = |changes| crate::approval::ask(&app, changes);
+    crate::server_edits::allow_mcp(&servers, &old, &mcp, ask).await?;
     let mut global = notesmith_config::GlobalConfig::load().unwrap_or_default();
-    global.mcp = dto_to_mcp_config(config, &global.mcp);
+    global.mcp = mcp;
     global.save_to(&path).map_err(|error| error.to_string())
 }
 
@@ -1997,7 +2007,10 @@ mod tests {
         );
         // And it is still redacted on the way back out.
         let json = serde_json::to_string(&mcp_config_to_dto(&merged)).unwrap();
-        assert!(!json.contains("super-secret"), "header value leaked: {json}");
+        assert!(
+            !json.contains("super-secret"),
+            "header value leaked: {json}"
+        );
     }
 
     #[test]

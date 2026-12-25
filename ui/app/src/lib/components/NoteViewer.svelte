@@ -9,12 +9,14 @@
 	import { resolveWikilink, splitWikilinkTarget } from '$lib/editor/wikilink-resolver';
 	import { stripFirstH1IfMatchesTitle } from '$lib/duplicate-h1';
 	import { localLink, NOTE_CLASS, noteHtml } from '$lib/safe-html';
+	import { matchTasks } from '$lib/reading-tasks';
 	import { settingsStore } from '$lib/settings.svelte';
 	import { tabStore } from '$lib/tab-store.svelte';
 	import { toastStore } from '$lib/toast-store.svelte';
 	import { vaultStore } from '$lib/stores.svelte';
 
 	let html = $state('');
+	let source = $state('');
 	let frontmatter = $state<Record<string, unknown>>({});
 	let tasks = $state<NoteTask[]>([]);
 	let loading = $state(false);
@@ -34,7 +36,8 @@
 		noteHtml(
 			(settingsStore.draftConfig?.editor.hide_duplicate_h1 ?? true)
 				? stripFirstH1IfMatchesTitle(html, title)
-				: html
+				: html,
+			source
 		)
 	);
 
@@ -43,6 +46,7 @@
 			void loadNote(path);
 		} else {
 			html = '';
+			source = '';
 			frontmatter = {};
 			tasks = [];
 		}
@@ -64,6 +68,13 @@
 			});
 	});
 
+	// The filter disables every checkbox. Those of tasks can be clicked.
+	$effect(() => {
+		void renderedHtml;
+		const matches = contentElement ? matchTasks(contentElement, tasks) : new Map();
+		for (const box of matches.keys()) box.disabled = false;
+	});
+
 	async function loadNote(notePath: string) {
 		loading = true;
 		error = null;
@@ -76,6 +87,7 @@
 			if (path !== notePath) return;
 
 			html = htmlRes;
+			source = noteRes.body;
 			frontmatter = noteRes.frontmatter ?? {};
 			tasks = noteRes.tasks ?? [];
 		} catch (cause) {
@@ -133,7 +145,7 @@
 
 	// A link inside the vault must not load another page into the window.
 	function handlePlainLink(event: MouseEvent, link: HTMLAnchorElement | SVGAElement | null) {
-		const href = localLink(link?.getAttribute('href') ?? '');
+		const href = link?.getAttribute('data-path') ?? localLink(link?.getAttribute('href') ?? '');
 		if (!href) return;
 
 		event.preventDefault();
@@ -174,15 +186,7 @@
 	async function handleTaskToggle(checkbox: HTMLInputElement) {
 		if (!path) return;
 
-		// Find this checkbox's index among all checkboxes in the rendered HTML
-		const container = checkbox.closest('.content');
-		if (!container) return;
-
-		const allCheckboxes = Array.from(container.querySelectorAll('input[type="checkbox"]'));
-		const checkboxIndex = allCheckboxes.indexOf(checkbox);
-		if (checkboxIndex < 0 || checkboxIndex >= tasks.length) return;
-
-		const task = tasks[checkboxIndex];
+		const task = contentElement ? matchTasks(contentElement, tasks).get(checkbox) : undefined;
 		if (!task?.content_hash) return;
 
 		const newStatus: TaskMutationStatus = task.status === 'done' ? 'todo' : 'done';
@@ -487,7 +491,7 @@
 		--callout-icon: '❝';
 	}
 
-	.content :global(input[type='checkbox']) {
+	.content :global(input[type='checkbox']:enabled) {
 		cursor: pointer;
 		pointer-events: auto;
 	}
