@@ -31,6 +31,9 @@ pub enum NotesmithError {
     #[error("nothing was saved: {path} is read-only")]
     ReadOnly { path: VaultPath },
 
+    #[error("{path} may not be read")]
+    NotReadable { path: VaultPath },
+
     /// No file can be created, replaced or removed in the folder of the note.
     #[error("nothing was saved at {path}: its folder may not be written to")]
     FolderReadOnly { path: VaultPath },

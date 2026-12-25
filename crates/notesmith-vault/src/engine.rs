@@ -212,8 +212,11 @@ fn conflict(
     let actual = match fs::read(note) {
         Ok(existing) => blake3::hash(&existing).to_hex().to_string(),
         Err(err) if err.kind() == ErrorKind::NotFound => String::new(),
-        // Of the note, not of its folder.
-        Err(err) if err.kind() == ErrorKind::PermissionDenied => return Err(err.into()),
+        // A note that nobody may read is mostly one that nobody may write either.
+        Err(err) if err.kind() == ErrorKind::PermissionDenied => {
+            refuse_read_only(note, path)?;
+            return Err(NotesmithError::NotReadable { path: path.clone() });
+        }
         Err(err) => return Err(write_error(err, path)),
     };
     Ok((actual != expected).then(|| WriteResult::Conflict {
@@ -235,6 +238,7 @@ fn read_error(err: io::Error, path: &VaultPath) -> NotesmithError {
         ErrorKind::NotFound | ErrorKind::NotADirectory | ErrorKind::IsADirectory => {
             NotesmithError::NoteNotFound { path: path.clone() }
         }
+        ErrorKind::PermissionDenied => NotesmithError::NotReadable { path: path.clone() },
         _ => name_error(err, path),
     }
 }
@@ -634,6 +638,50 @@ mod tests {
             fs::remove_file(dir.path().join("In/n.md")).unwrap();
         })
         .unwrap();
+    }
+
+    /// With and without a hash, so also whether or not the text has to be read first.
+    #[cfg(unix)]
+    #[test]
+    fn a_note_that_nobody_may_open_is_refused_with_a_reason() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        fs::create_dir(root.join("In")).unwrap();
+        let note = root.join("In/n.md");
+        fs::write(&note, NOTE).unwrap();
+        let hash = blake3::hash(NOTE.as_bytes()).to_hex();
+        let allow = |mode| fs::set_permissions(&note, fs::Permissions::from_mode(mode)).unwrap();
+        let (path, engine) = (VaultPath::new("In/n.md"), NativeVaultEngine);
+        allow(0);
+        for result in [
+            engine.write(root, &path, None, "new"),
+            engine.write(root, &path, Some(&hash), "new"),
+            move_with(root, "n.md", false, || {}),
+        ] {
+            assert!(
+                matches!(result, Err(NotesmithError::ReadOnly { .. })),
+                "{result:?}"
+            );
+        }
+        let is_root = fs::read(&note).is_ok();
+        let read = engine.read(root, &path);
+        // One that may be written but not read is not read-only.
+        allow(0o200);
+        let blind = engine.write(root, &path, Some(&hash), "new");
+        if !is_root {
+            assert!(
+                matches!(read, Err(NotesmithError::NotReadable { .. })),
+                "{read:?}"
+            );
+            assert!(
+                matches!(blind, Err(NotesmithError::NotReadable { .. })),
+                "{blind:?}"
+            );
+            allow(0o600);
+            assert_eq!(fs::read_to_string(&note).unwrap(), NOTE);
+        }
     }
 
     #[cfg(unix)]
