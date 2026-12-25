@@ -1,7 +1,8 @@
 //! The tree. Its nodes are in one vector, so neither walking nor dropping it recurses.
 
 use crate::chars::is_white_space;
-use crate::definition::{Name, Names};
+use crate::definition::{Name, Names, Taken};
+use crate::source::Steps;
 use std::fmt;
 use std::num::NonZeroU32;
 use std::ops::Range;
@@ -123,6 +124,12 @@ pub enum Kind {
     /// `[label]: address "title"`, a block that a page does not show. Has a [`Kind::Label`], a
     /// [`Kind::Destination`], and, if it is there, a [`Kind::Title`].
     Definition,
+    /// `[^label]`, which leads to a footnote if [`Document::footnote`] has something for it. It has no children.
+    FootnoteReference,
+    /// `^[text]`, a footnote with its text in place. Its children are inlines.
+    InlineFootnote,
+    /// `[^label]:` and the blocks that a footnote consists of, which are its children. A page has them below everything else.
+    FootnoteDefinition,
     /// The address of a link, without its angle brackets. Like the next two it has texts, escapes and entities
     /// in it, or nothing. It can be one that runs a program.
     Destination,
@@ -198,7 +205,7 @@ impl std::error::Error for Refusal {}
 
 /// Names a node of the document that gave it. In another document it can be a wrong node, or none.
 /// None is like an empty text without a parent.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct NodeId(u32);
 
 #[derive(Clone, Copy, Debug)]
@@ -237,6 +244,8 @@ impl Kind {
                 | Self::Image
                 | Self::Reference
                 | Self::ImageReference
+                | Self::FootnoteReference
+                | Self::InlineFootnote
         )
     }
 
@@ -334,6 +343,8 @@ pub(crate) struct Nodes {
     nodes: Parts<Node>,
     /// The references that have a definition, and that, in the order of the references.
     definitions: Vec<(u32, u32)>,
+    /// The same for footnotes.
+    footnotes: Vec<(u32, u32)>,
 }
 
 /// A parsed note, together with its text.
@@ -392,7 +403,16 @@ impl<'s> Document<'s> {
     /// The [`Kind::Definition`] that a reference stands for. The first with its label counts, wherever it is in
     /// the note.
     pub fn definition(&self, reference: NodeId) -> Option<NodeId> {
-        let all = &self.nodes.definitions;
+        Self::defined(&self.nodes.definitions, reference)
+    }
+
+    /// The [`Kind::FootnoteDefinition`] that a [`Kind::FootnoteReference`] leads to. The last with its label counts,
+    /// wherever it is in the note.
+    pub fn footnote(&self, reference: NodeId) -> Option<NodeId> {
+        Self::defined(&self.nodes.footnotes, reference)
+    }
+
+    fn defined(all: &[(u32, u32)], reference: NodeId) -> Option<NodeId> {
         let index = all.binary_search_by_key(&reference.0, |(reference, _)| *reference);
         let (_, definition) = all.get(index.ok()?)?;
         Some(NodeId(*definition))
@@ -436,6 +456,7 @@ impl<'s> Document<'s> {
 pub(crate) struct Builder {
     nodes: Parts<Node>,
     names: Names,
+    footnotes: Names,
     most: usize,
     refusal: Option<Refusal>,
     /// From the document to the node that is being filled.
@@ -486,6 +507,7 @@ impl Builder {
         Self {
             nodes,
             names: Names::default(),
+            footnotes: Names::default(),
             most,
             refusal,
             open,
@@ -601,6 +623,26 @@ impl Builder {
         }
     }
 
+    /// The node that is open is the definition of a footnote with this label.
+    pub(crate) fn define_footnote(&mut self, label: &str, steps: &mut Steps) {
+        let node = self.open.last().map_or(0, |open| open.id);
+        let name = self.footnotes.name_of_footnote(label, steps);
+        if let Err(refusal) = name.and_then(|name| self.footnotes.define(name, node)) {
+            self.refuse(refusal);
+        }
+    }
+
+    /// Adds a reference to the footnote with this label.
+    pub(crate) fn refer_to_footnote(&mut self, label: &str, span: Range<u32>, steps: &mut Steps) {
+        let Some(node) = self.add(Kind::FootnoteReference, span.start, span.end) else {
+            return;
+        };
+        let name = self.footnotes.name_of_footnote(label, steps);
+        if let Err(refusal) = name.and_then(|name| self.footnotes.refer(name, node.get())) {
+            self.refuse(refusal);
+        }
+    }
+
     fn add(&mut self, kind: Kind, start: u32, end: u32) -> Option<NonZeroU32> {
         if self.nodes.count >= self.most {
             self.refuse(Refusal::TooManyNodes);
@@ -638,7 +680,8 @@ impl Builder {
         }
         Ok(Nodes {
             nodes: self.nodes,
-            definitions: self.names.resolved()?,
+            definitions: self.names.resolved(Taken::First)?,
+            footnotes: self.footnotes.resolved(Taken::Last)?,
         })
     }
 }

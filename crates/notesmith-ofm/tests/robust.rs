@@ -69,7 +69,11 @@ fn check_text(note: &Document, id: NodeId) {
             let after = after.or((text.len() - spaces.len() >= 2).then_some(spaces));
             assert!(after.is_some_and(is_line_ending));
         }
-        Kind::Escape => assert!(text.len() == 2 && text.starts_with('\\')),
+        Kind::Escape => {
+            // In a title, a line ending can be what is escaped.
+            let is_one = text.starts_with('\\') && (text.len() == 2 || text == "\\\r\n");
+            assert!(is_one, "{text:?} in {:?}", note.source(note.root()));
+        }
         // It is one, has nothing else in it, and has no `;` that is left behind.
         Kind::Entity => {
             let name = text.strip_prefix('&').unwrap();
@@ -121,7 +125,12 @@ fn is_after_line_ending(note: &Document, at: usize) -> bool {
 
 fn is_contained(note: &Document, id: NodeId) -> bool {
     let mut above = std::iter::successors(note.parent(id), |id| note.parent(*id));
-    above.any(|id| matches!(note.kind(id), Kind::Quote | Kind::Item))
+    above.any(|id| {
+        matches!(
+            note.kind(id),
+            Kind::Quote | Kind::Item | Kind::FootnoteDefinition
+        )
+    })
 }
 
 /// Whether a container can take this off the starts of its lines.
@@ -132,7 +141,11 @@ fn is_marker(note: &Document, id: NodeId, text: &str) -> bool {
 
 #[test]
 fn random_notes() {
-    const PIECES: [&str; 100] = [
+    const PIECES: [&str; 104] = [
+        "[^1]",
+        "^[",
+        "\n[^1]: ",
+        "\n\n[^2]: ",
         "[",
         "[",
         "]",
@@ -330,6 +343,8 @@ fn steps_are_counted() {
         ("==www.a.b/c==d www.e\n", 156),
         ("a %%b%% %%c\n", 84),
         ("a $b$ $$c$$ $d $$e\n", 113),
+        ("a[^1] ^[b `c`] ^[d\n\n", 272),
+        ("[^1]: a\nb\n\n\n    c\n\n", 220),
         ("a\n$$ b\n\nc $$\n$$d\n", 125),
         ("a\n%% b\n\nc %% d\n", 153),
         ("a|b\n-|:-\n c\\||d|\n", 127),

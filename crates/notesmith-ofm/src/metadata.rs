@@ -5,6 +5,7 @@
 //! there if the YAML is a mapping that is not empty, while the section `yaml` always is.
 
 use crate::address::{in_vault, meaning, part, shown};
+use crate::footnote::{self, Footnotes, lower_case};
 use crate::properties::{Data, List, Mapping, Properties};
 use crate::source::{Steps, offset};
 use crate::wikilink::{self, Wikilink};
@@ -38,12 +39,27 @@ pub struct Metadata<'s> {
     pub block_ids: Vec<BlockId<'s>>,
     /// All definitions, whether or not something refers to them, and also those whose name is taken. In order too.
     pub reference_links: Vec<ReferenceLink>,
+    /// All definitions of footnotes, and those with their text in place, by where they start. Not those within one of the
+    /// latter.
+    pub footnotes: Vec<Footnote>,
+    /// What leads to a footnote, or would, if there was one with this label. In order too, and without those within a footnote
+    /// that has its text in place.
+    pub footnote_references: Vec<Footnote>,
     /// How many links lead to each file, by the path that the resolver gave, and in the order of the
     /// paths.
     pub resolved_links: Vec<(String, u32)>,
     /// How many links lead to no file, by what they say without a heading or a block, and without `.md`. In order
     /// too.
     pub unresolved_links: Vec<(String, u32)>,
+}
+
+/// A footnote, or a reference to one.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Footnote {
+    /// The label in lower case. One with its text in place has `[inline` and a number.
+    pub id: String,
+    /// All of it. Of one with its text in place, only the text.
+    pub position: Position,
 }
 
 /// A heading.
@@ -175,6 +191,12 @@ pub enum SectionKind {
     Comment,
     /// `$$…$$`, if it is a block.
     Math,
+    /// What a footnote consists of.
+    FootnoteDefinition,
+    /// Nothing, at the start of the line below the last section, if the page has footnotes.
+    FootnoteText,
+    /// The same, right after it. An id in a footnote names it.
+    FootnoteElement,
 }
 
 impl SectionKind {
@@ -193,6 +215,9 @@ impl SectionKind {
             Self::Html => "html",
             Self::Comment => "comment",
             Self::Math => "math",
+            Self::FootnoteDefinition => "footnoteDefinition",
+            Self::FootnoteText => "text",
+            Self::FootnoteElement => "element",
         }
     }
 }
@@ -242,6 +267,13 @@ pub struct Point {
     pub line: u32,
     /// From 0.
     pub column: u32,
+}
+
+fn is_footnote(kind: Kind) -> bool {
+    matches!(
+        kind,
+        Kind::FootnoteDefinition | Kind::FootnoteReference | Kind::InlineFootnote
+    )
 }
 
 /// How long all links and embeds can be together: this, and [`TIMES_IN_LINKS`] the note. That is more than the
@@ -310,6 +342,11 @@ pub fn extract<'s>(
     let source = note.source(note.root());
     let most_in_links = MOST_IN_LINKS + TIMES_IN_LINKS * source.len();
     let mut in_links = 0;
+    let footnotes = Footnotes::of(note)?;
+    // Where the last footnote with its text in place ends.
+    let mut in_place = 0;
+    // The number of the last footnote with an id, and that.
+    let mut of_footnotes: Option<(u32, NodeId)> = None;
     let mut points = Points::new(source)?;
     add_list_items(note, &mut metadata.list_items, &mut points)?;
     for id in note.children(note.root()) {
@@ -325,6 +362,42 @@ pub fn extract<'s>(
         let ids_before = metadata.block_ids.len();
         let start = points.point(note.span(id).start);
         for id in std::iter::once(id).chain(note.descendants(id)) {
+            let is_inner = note.span(id).start < in_place;
+            let kind = note.kind(id);
+            if !is_inner && is_footnote(kind) {
+                let is_inline = kind == Kind::InlineFootnote;
+                let is_empty = is_inline && note.first_child(id).is_none();
+                let mut position = points.position(note, id);
+                let name = match footnotes.number(id).filter(|_| is_inline) {
+                    // It counts as a reference.
+                    Some(_) if is_empty => String::new(),
+                    Some(number) => {
+                        let span = note.span(id);
+                        in_place = span.end;
+                        let [start, end] = [span.start + 2, span.end - 1];
+                        position = Position {
+                            start: points.point(start),
+                            end: points.point(end),
+                        };
+                        footnote::name_of_inline(number)?
+                    }
+                    None => match lower_case(footnote::label(note, id))? {
+                        Cow::Borrowed(label) => {
+                            let mut copy = String::new();
+                            wikilink::push(&mut copy, label)?;
+                            copy
+                        }
+                        Cow::Owned(label) => label,
+                    },
+                };
+                let list = if kind == Kind::FootnoteReference || is_empty {
+                    &mut metadata.footnote_references
+                } else {
+                    &mut metadata.footnotes
+                };
+                list.try_reserve(1).map_err(out_of_memory)?;
+                list.push(Footnote { id: name, position });
+            }
             if is_definition(&id) {
                 let text =
                     |kind| part(note, id, kind).map_or(Ok(String::new()), |it| meaning(note, it));
@@ -335,7 +408,31 @@ pub fn extract<'s>(
                 });
             }
             if is_block_id(&id) {
-                let mut above = std::iter::successors(note.parent(id), |id| note.parent(*id));
+                let above = || std::iter::successors(note.parent(id), |id| note.parent(*id));
+                // The outermost of those with their text in place, or else the innermost definition.
+                let mut footnote = None;
+                for id in above() {
+                    match note.kind(id) {
+                        Kind::InlineFootnote => footnote = Some(id),
+                        Kind::FootnoteDefinition => {
+                            footnote = footnote.or(Some(id));
+                            break;
+                        }
+                        _ => {}
+                    }
+                }
+                if let Some(footnote) = footnote {
+                    if let Some(number) = footnotes.number(footnote) {
+                        let is_last = |(last, _): (u32, _)| last <= number;
+                        if of_footnotes.is_none_or(is_last) {
+                            of_footnotes = Some((number, id));
+                        }
+                    }
+                    if note.kind(footnote) == Kind::InlineFootnote {
+                        continue;
+                    }
+                }
+                let mut above = above();
                 let item = above.find(|id| note.kind(*id) == Kind::Item);
                 let item = item.and_then(|id| {
                     let start = note.span(id).start;
@@ -429,9 +526,40 @@ pub fn extract<'s>(
             Kind::Html => SectionKind::Html,
             Kind::Comment => SectionKind::Comment,
             Kind::MathBlock => SectionKind::Math,
+            Kind::FootnoteDefinition => SectionKind::FootnoteDefinition,
             _ => SectionKind::Paragraph,
         };
         metadata.sections.push(Section { kind, position });
+    }
+    if let Some(last) = metadata
+        .sections
+        .last()
+        .filter(|_| !footnotes.all.is_empty())
+    {
+        // An id below that names a block counts too, although it is no section.
+        let end = note.children(note.root()).last();
+        let end = end.map_or(last.position.end, |id| points.position(note, id).end);
+        let below = Point {
+            line: end.line + 1,
+            column: 0,
+            ..last.position.end
+        };
+        let position = Position {
+            start: below,
+            end: below,
+        };
+        for kind in [SectionKind::FootnoteText, SectionKind::FootnoteElement] {
+            metadata.sections.try_reserve(1).map_err(out_of_memory)?;
+            metadata.sections.push(Section { kind, position });
+        }
+        if let Some((_, id)) = of_footnotes {
+            metadata.block_ids.try_reserve(1).map_err(out_of_memory)?;
+            metadata.block_ids.push(BlockId {
+                id: note.source(id).trim_start_matches('^'),
+                block: Named::Section(metadata.sections.len() - 1),
+                position,
+            });
+        }
     }
     // An item can go on after one that is in it.
     of_items.sort_unstable_by_key(|it| (it.position.start.byte, it.id.as_ptr()));

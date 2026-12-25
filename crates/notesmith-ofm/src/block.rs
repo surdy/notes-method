@@ -2,11 +2,12 @@
 
 use crate::chars::{is_blank, is_white_space};
 use crate::container::{Item, interrupts_with_list, list, quote, starts_list, starts_quote};
-use crate::definition::Ahead;
+use crate::definition::{Ahead, Definition};
+use crate::footnote;
 use crate::inline::{Inlines, Reading, add_part, add_parts};
 use crate::raw_html::{self, End};
 use crate::source::{Content, Lines, Piece, Place, Steps, offset};
-use crate::table::table;
+use crate::table::{starts_table, table};
 use crate::tag;
 use crate::tree::{Builder, Kind, Refusal};
 
@@ -208,6 +209,24 @@ fn block(
         heading.count
     } else if let Some(count) = html(source, lines, within.end, tree, steps) {
         count
+    } else if tree.has_room_for(1) && footnote::opening(text, steps).is_some() {
+        let is_ended = within.is_ended;
+        let count = footnote::definition(source, pieces, is_ended, &mut within.ahead, steps)?;
+        let last = pieces.get(count.checked_sub(1)?)?;
+        let blocks = Container {
+            next: within.next,
+            after: within.next + count,
+            is_ended: false,
+            ahead: Ahead::default(),
+            end: last.text_end,
+        };
+        within.next = blocks.after;
+        if !tree.open(Kind::FootnoteDefinition, first.start) {
+            return None;
+        }
+        let label = footnote::opening(text, steps).and_then(|(label, _)| text.get(label));
+        tree.define_footnote(label.unwrap_or_default(), steps);
+        return Some(Open::Blocks(blocks));
     } else if let Some(count) = definition(source, lines, &mut within.ahead, tree, steps) {
         count
     } else if let Some(count) = table(source, lines, inlines, tree, steps) {
@@ -497,17 +516,8 @@ fn definition(
     steps: &mut Steps,
 ) -> Option<usize> {
     let first = lines.get(0)?;
-    let text = first.text(source).trim_start_matches([' ', '\t']);
-    // One of a footnote starts with `^`. Until #321 reads it, it is text.
-    if !text.starts_with('[') || text.starts_with("[^") {
-        return None;
-    }
+    let found = starts_definition(source, lines, ahead, steps)?;
     let content = Content::of_block(source, lines.pieces())?;
-    let open = Place {
-        line: 0,
-        at: first.text_end - offset(text.len()),
-    };
-    let found = ahead.definition(&content, open, steps)?;
     if tree.open(Kind::Definition, first.start) {
         let name = tree.names().name(&content, found.label, steps);
         tree.define(name);
@@ -523,6 +533,57 @@ fn definition(
         tree.close(found.end.at);
     }
     Some(found.end.line + 1)
+}
+
+/// The definition of a link that starts in the first of these lines.
+fn starts_definition(
+    source: &str,
+    lines: Lines,
+    ahead: &mut Ahead,
+    steps: &mut Steps,
+) -> Option<Definition> {
+    let first = lines.get(0)?;
+    let text = first.text(source).trim_start_matches([' ', '\t']);
+    // That of a footnote is another block, by `footnotes/malformed-space-in-label` also if it is none.
+    if !text.starts_with('[') || text.starts_with("[^") {
+        return None;
+    }
+    let content = Content::of_block(source, lines.pieces())?;
+    let open = Place {
+        line: 0,
+        at: first.text_end - offset(text.len()),
+    };
+    ahead.definition(&content, open, steps)
+}
+
+/// Whether the first of these lines goes on with the definition of a footnote that the line above belongs to: if it
+/// could not end a paragraph. A comment does not end it, unlike a paragraph, by captures that are not in the corpus yet, and
+/// neither is it a line that is further in.
+pub(crate) fn continues_footnote(
+    source: &str,
+    lines: Lines,
+    ahead: &mut Ahead,
+    steps: &mut Steps,
+) -> bool {
+    let Some(line) = lines.get(0) else {
+        return false;
+    };
+    let text = line.text(source);
+    if opens_comment(text, steps).is_some() {
+        return true;
+    }
+    if !continues_paragraph(&line, source, steps) {
+        return false;
+    }
+    let below = lines.get(1);
+    let is_two = |below| {
+        setext_heading(source, &line, below, steps).is_some()
+            || starts_table(source, &line, below, steps)
+    };
+    if below.as_ref().is_some_and(is_two) || footnote::opening(text, steps).is_some() {
+        return false;
+    }
+    starts_definition(source, lines, ahead, steps).is_none()
 }
 
 /// Whether a block of HTML starts here that can interrupt something.

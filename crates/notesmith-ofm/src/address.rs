@@ -160,13 +160,18 @@ fn each_shown(note: &Document, link: NodeId, take: &mut Take) -> Result<bool, Re
         let goes_on = match kind {
             Kind::Wikilink => take(&Wikilink::of(note, id)?.shown)?,
             Kind::HardBreak => take("\n")?,
+            // All of it is elsewhere on the page.
+            Kind::InlineFootnote => true,
             _ if is_text => take("[")?,
             _ => take_meaning(note, id, take)?,
         };
         if !goes_on {
             return Ok(false);
         }
-        let is_hidden = matches!(kind, Kind::Comment | Kind::InlineHtml);
+        let is_hidden = matches!(
+            kind,
+            Kind::Comment | Kind::InlineHtml | Kind::InlineFootnote
+        );
         let has_more = !is_hidden && kind != Kind::Wikilink && !kind.is_part();
         next = note.first_child(id).filter(|_| has_more);
         let mut last = next.is_none().then_some(id);

@@ -210,6 +210,9 @@ fn short_node(note: &Document, id: NodeId) -> String {
         Kind::Emphasis => format!("/{}/", children()),
         Kind::Strong => format!("+{}+", children()),
         Kind::Strikethrough => format!("-{}-", children()),
+        Kind::FootnoteReference => format!("‹{text}›"),
+        Kind::InlineFootnote => format!("‹^{}›", children()),
+        Kind::FootnoteDefinition => format!("‹{} {}›", text.split(']').next().unwrap(), children()),
         Kind::Highlight => format!("={}=", children()),
         Kind::Link | Kind::Definition => format!("⦅{}⦆", children()),
         Kind::Image => format!("!⦅{}⦆", children()),
@@ -1385,7 +1388,7 @@ fn text_of_links() {
     assert_eq!(short("**[a](b)** ~~[c](d)~~"), "+⦅a→b⦆+ -⦅c→d⦆-");
 }
 
-/// Until #321 there are no footnotes. A link that is not there is worse than one that is missed.
+/// A link that is not there is worse than one that is missed.
 #[test]
 fn footnotes_are_no_links() {
     // Captured, but not in the corpus yet, for `[a][^1]` and `![^1]`: the first is text, and the second a footnote.
@@ -1396,7 +1399,7 @@ fn footnotes_are_no_links() {
         assert!(!kinds.any(|it| matches!(it, Kind::Reference | Kind::ImageReference)));
     }
     let source = "a[^1] b^[c] ^[d](e)\n\n[^1]: f\n\n[c]: g";
-    assert_eq!(short(source), "a[^1] b^[c] ^[d](e) [^1]: f ⦅[c]→g⦆");
+    assert_eq!(short(source), "a‹[^1]› b‹^c› ‹^d›(e) ‹[^1 f› ⦅[c]→g⦆");
     assert_eq!(short("a\\^[d](e)"), "a^^⦅d→e⦆");
 }
 
