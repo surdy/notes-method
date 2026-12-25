@@ -891,6 +891,7 @@ fn blank_lines_at_the_end_of_maths() {
     }
     // One with spaces is not blank.
     assert_eq!(short("$$\nx\n  \n$$\n"), "∫x/  ∫");
+    assert_eq!(short("$$\nx\n\t\n\n$$\n"), "∫x/\t//∫");
     assert_eq!(short("$$\nx\t$$\n"), "∫x\t∫");
 }
 
@@ -908,8 +909,8 @@ fn as_many_marks_end_maths() {
     assert_eq!(short("$$$$$\nx\n"), "∫x∫");
     assert_eq!(short("$$$\n"), "∫∫");
     assert_eq!(short("a\n$$$$\n"), "a ∫∫");
-    // Not captured: with text before them, all marks at the end are taken.
     assert_eq!(short("$$\nx$$$\ny\n"), "∫x∫ y");
+    assert_eq!(short("$$$\nx$$\ny\n"), "∫x$$/y∫");
 }
 
 /// Captured, but not in the corpus yet, except where it says otherwise.
