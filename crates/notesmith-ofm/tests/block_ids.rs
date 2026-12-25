@@ -113,6 +113,8 @@ fn an_id_at_the_end_of_what_is_in_an_inline_names_the_block() {
     );
     check("*a ^b*\n", &[("b", "s0 0:0-0:6")]);
     check("[a ^b](c)\n", &[("b", "s0 0:0-0:9")]);
+    // Right at the start of the text of a link, although it looks like a footnote.
+    check("[^b](c)\n", &[("b", "s0 0:0-0:7")]);
     let shown = |source| {
         let note = parse(source).unwrap();
         let metadata = extract(&note, "a.md", &NoFiles).unwrap();

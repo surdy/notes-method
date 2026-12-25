@@ -886,6 +886,11 @@ impl<'s> Reader<'s, '_> {
                     self.open_block(block)?;
                     return Ok(Next::Inside(self.after_mark(column, true)));
                 }
+                // As in the package, also behind blank lines and comments.
+                let line = self.text.get(self.line..self.at).unwrap_or_default();
+                if next.is_none() && line.starts_with('\t') {
+                    return Err(Stop::Malformed);
+                }
                 let value = self.empty(Marks::default(), end)?;
                 self.keep([key, value])?;
                 // What does not belong there is dropped, by properties/boundary-yaml-explicit-key-then-list.
@@ -1755,6 +1760,25 @@ mod tests {
         assert_eq!(stop(&long(64)), Some(Stop::TooLarge));
         assert_eq!(stop("[a, bcd]: 1"), None);
         assert_eq!(stop("[a, bcd]: 1\n[a, bce]: 1"), Some(Stop::TooLarge));
+    }
+
+    /// Each line of a text in a name has the spaces of all lists around it. They count before they are written.
+    #[test]
+    fn many_lines_far_in_are_too_large() {
+        let names = |names| Budget { names, ..BUDGET };
+        let words = "ab ".repeat(100);
+        let key = format!("? {}{words}{}", "[".repeat(20), "]".repeat(20));
+        let read = |most| {
+            let mut steps = Steps::default();
+            let found = read(&key, 0..key.len(), names(most), &mut steps);
+            (found.err(), steps.count())
+        };
+        let (found, all) = read(BUDGET.names);
+        assert_eq!(found, None);
+        // What is before the text has less than 2,000 bytes, and with its lines the text has more.
+        let (found, count) = read(2_000);
+        assert_eq!(found, Some(Stop::TooLarge));
+        assert!(count + 1_000 < all, "{count} of {all}");
     }
 
     /// Wherever it ends. No part of the reader goes on for long after that.

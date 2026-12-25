@@ -548,6 +548,40 @@ fn keys() {
         "a:\n  b: 1\n  b: 2",
         "a: 1\n\"a\": 1",
     ]);
+    // The rest is by the package `yaml`. A `:` right below a `?` is that of a key of nothing.
+    check_all(&[
+        ("?\n: a\nb: 1", r#"{: "a", b: 1}"#),
+        ("? a\n:\n? b", "{a: null, b: null}"),
+        (
+            r#"? [!<tag:yaml.org,2002:str> 1, !<tag:yaml.org,2002:int> 2]"#,
+            r#"{[ !!str "1", !!int 2 ]: null}"#,
+        ),
+        (
+            r#"? ['a"b''c', "d'e", 'f"g', "h'i\"j", 'k''l']"#,
+            r#"{[ 'a"b''c', "d'e", 'f"g', "h'i\"j", 'k''l' ]: null}"#,
+        ),
+        // Without quotes in the note, and with both kinds in the text.
+        (
+            "? - a\"b, 'c\n  - d\"e, f\n  - d'e, f",
+            r#"{[ "a\"b, 'c", 'd"e, f', "d'e, f" ]: null}"#,
+        ),
+        // A tab behind the `#` is as a space.
+        ("a:\n#\tb\n  c\nd: 1", r#"{a: "c", d: 1}"#),
+        // A tab alone below a key is wrong only at the end.
+        ("?\n\t\nb: 1", "{: null, b: 1}"),
+        ("? a\n\t\nb: 1", "{a: null, b: 1}"),
+        ("? a\n \t", "{a: null}"),
+        ("? a\n- b\n\t", "{a: null}"),
+        ("? a\n: b\n\t", r#"{a: "b"}"#),
+    ]);
+    are_malformed(&[
+        "?\n\t",
+        "? a\n\t",
+        "? a\n\n# b\n\t",
+        "a:\n  ? b\n\t",
+        "? a\n:\n\t",
+        "? a\n:\n\t\nb: 1",
+    ]);
     let long = "é".repeat(1024);
     assert_eq!(read(&format!("{long}: 1")), format!("{{{long}: 1}}"));
     are_malformed(&[&format!("{long}é: 1"), &format!("a: [{long}é: 1]")]);
@@ -557,6 +591,16 @@ fn keys() {
 /// The first of each is captured, but not in the corpus yet. The others are by the package `yaml`.
 #[test]
 fn names_of_keys_have_lines() {
+    // What is wider than 80, where each comma counts twice.
+    let name = |last: &str| {
+        let parts = "b, ".repeat(18) + last;
+        (format!("? [{parts}]"), format!("{{[ {parts} ]: null}}"))
+    };
+    let (yaml, expected) = name("bbbb");
+    assert_eq!(read(&yaml), expected);
+    let (yaml, expected) = name("bbbbb");
+    let in_lines = expected.replace(", ", ",\n  ").replace("[ ", "[\n  ");
+    assert_eq!(read(&yaml), in_lines.replace(" ]", "\n]"));
     let word = |count: usize| vec!["abcd"; count].join(" ");
     let (long, end) = (word(15), word(2));
     let check_name = |yaml: &str, name: &str| {
