@@ -29,19 +29,7 @@ pub(crate) struct Known {
     /// Before these places no `www.` starts an address, and no name of a mail does.
     host: u32,
     mail: u32,
-    /// Before this, nothing starts an address: it is all in one that would go on over the end of what is around it.
-    cut: u32,
     path: Option<Path>,
-}
-
-impl Known {
-    /// For what is in this content. Its end is another one, but it is in the same address.
-    pub(crate) fn inside(&self) -> Self {
-        Self {
-            cut: self.cut,
-            ..Self::default()
-        }
-    }
 }
 
 impl Bare {
@@ -60,20 +48,19 @@ impl Bare {
         next.filter(|at| *at < content.end.at)
     }
 
-    /// Where the address ends that starts here. One that would go on over `limit` is none.
+    /// Where the address ends that starts here.
     pub(crate) fn find(
         &mut self,
         content: &Content,
         start: Place,
-        limit: u32,
         known: &mut Known,
         steps: &mut Steps,
     ) -> Option<u32> {
-        if let Some(end) = web_end(content, start, limit, known, steps) {
+        if let Some(end) = web_end(content, start, known, steps) {
             return Some(end);
         }
         let mail = self.mail(content, start, steps)?;
-        if mail.start > start.at || mail.sign <= known.mail || mail.sign < known.cut {
+        if mail.start > start.at || mail.sign <= known.mail {
             return None;
         }
         let after = start.after(mail.sign + 1 - start.at);
@@ -190,13 +177,7 @@ pub(crate) fn missing_scheme(address: &str) -> &'static str {
 }
 
 /// Where an address of the web ends that starts here.
-fn web_end(
-    content: &Content,
-    start: Place,
-    limit: u32,
-    known: &mut Known,
-    steps: &mut Steps,
-) -> Option<u32> {
+fn web_end(content: &Content, start: Place, known: &mut Known, steps: &mut Steps) -> Option<u32> {
     let text = content.text(start);
     let before_host = if text.starts_with(WWW) {
         // A scheme can only be at the end of a host, so what comes after it is read once.
@@ -206,9 +187,6 @@ fn web_end(
     } else {
         return None;
     };
-    if start.at < known.cut {
-        return None;
-    }
     let is_last = content.next_line(start).is_none();
     let host = host(text.get(before_host..)?.as_bytes(), is_last);
     let (Ok(length) | Err(length)) = host;
@@ -222,11 +200,8 @@ fn web_end(
     let path = if let Some(mut path) = path {
         path.skip_to(content, after.at, steps);
         path
-    } else if let Some(path) = Path::read(content, after, limit, steps) {
-        path
     } else {
-        known.cut = limit;
-        return None;
+        Path::read(content, after, steps)
     };
     known.path = Some(path);
     let end = path.address_end(content, steps);
@@ -283,26 +258,17 @@ struct Path {
 }
 
 impl Path {
-    /// None, if it goes on over `limit`.
-    fn read(content: &Content, start: Place, limit: u32, steps: &mut Steps) -> Option<Self> {
-        // Nothing behind the limit is read.
-        let before_limit = |text: &&str| start.at + offset(text.len()) > limit;
-        let rest = content.text(start);
-        let before_limit = Some(rest).filter(before_limit);
-        let before_limit = before_limit.and_then(|it| it.get(..(limit - start.at) as usize));
+    fn read(content: &Content, start: Place, steps: &mut Steps) -> Self {
         let is_end = |character| character == '<' || is_white_space(character);
-        let text = before_limit.unwrap_or(rest).split(is_end).next()?;
+        let text = content.text(start).split(is_end).next().unwrap_or_default();
         steps.add(4 * text.len());
-        if before_limit == Some(text) {
-            return None;
-        }
         let path = text.trim_end_matches(['!', '*', ',', '.', ':', '?', '_', '~']);
-        Some(Self {
+        Self {
             start: start.at,
             end: start.at + offset(path.len()),
             read_to: start.at + offset(text.len()),
             open: open(path.as_bytes()),
-        })
+        }
     }
 
     /// The same for an address that starts later.

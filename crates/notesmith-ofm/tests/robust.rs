@@ -302,7 +302,7 @@ fn blank_lines_in_lists_take_the_most() {
 fn steps_are_counted() {
     let expected = [
         ("a b\n", 40),
-        ("# a\n===\n***\n a\n--\n", 174),
+        ("# a\n===\n***\n a\n--\n", 177),
         ("%%\na\n%%\na\n$$\nb\n$$\n", 134),
         ("```a\nb\n```\n\tc\n\n", 104),
         ("a ` `b` ``\\*\n", 119),
@@ -327,7 +327,7 @@ fn steps_are_counted() {
         ("www.a.b/c)(d)www.e.f\n", 172),
         ("a #b_c#1 #2 $d$ #e\n", 121),
         ("a ^b ^c\n\n^d\n", 123),
-        ("==www.a.b/c==d www.e\n", 163),
+        ("==www.a.b/c==d www.e\n", 156),
         ("a %%b%% %%c\n", 84),
         ("a $b$ $$c$$ $d $$e\n", 113),
         ("a\n$$ b\n\nc $$\n$$d\n", 125),

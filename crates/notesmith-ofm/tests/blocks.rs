@@ -210,6 +210,7 @@ fn short_node(note: &Document, id: NodeId) -> String {
         Kind::Emphasis => format!("/{}/", children()),
         Kind::Strong => format!("+{}+", children()),
         Kind::Strikethrough => format!("-{}-", children()),
+        Kind::Highlight => format!("={}=", children()),
         Kind::Link | Kind::Definition => format!("⦅{}⦆", children()),
         Kind::Image => format!("!⦅{}⦆", children()),
         Kind::Reference | Kind::ImageReference => {
