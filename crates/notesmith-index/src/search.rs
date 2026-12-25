@@ -18,6 +18,7 @@ use tantivy::{
 use crate::indexer::extract_note_metadata;
 use crate::wait::{InUse, WaitBudget};
 
+const WAIT_FOR_NOTE: Duration = Duration::from_secs(10);
 const INDEX_WRITER_MEMORY_BUDGET_BYTES: usize = 50_000_000;
 const TITLE_BOOST: f32 = 2.0;
 
@@ -114,6 +115,27 @@ impl SearchIndex {
     pub fn remove_note(&self, _vault_name: &str, path: &str) -> anyhow::Result<()> {
         let mut writer = self.writer()?;
         writer.delete_term(Term::from_field_text(self.path_field, path));
+        writer.commit()?;
+        self.reader.reload()?;
+        Ok(())
+    }
+
+    /// Takes out the notes at `removed`, and indexes `changed` anew, all at once.
+    pub fn apply(
+        &self,
+        vault_name: &str,
+        removed: &[String],
+        changed: &[Note],
+    ) -> anyhow::Result<()> {
+        // A single note can be on its way into the index right now.
+        let mut writer = self.wait_for_writer(WAIT_FOR_NOTE)?;
+        let changed_paths = changed.iter().map(|note| note.path.as_str());
+        for path in removed.iter().map(String::as_str).chain(changed_paths) {
+            writer.delete_term(Term::from_field_text(self.path_field, path));
+        }
+        for note in changed {
+            writer.add_document(self.document_for(vault_name, note))?;
+        }
         writer.commit()?;
         self.reader.reload()?;
         Ok(())

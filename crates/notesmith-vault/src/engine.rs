@@ -15,44 +15,7 @@ pub struct NativeVaultEngine;
 
 impl VaultEngine for NativeVaultEngine {
     fn scan(&self, root: &Path) -> Result<Vec<Note>> {
-        let vault_name = root
-            .file_name()
-            .and_then(|name| name.to_str())
-            .map(VaultName::new)
-            .unwrap_or_else(|| VaultName::new("vault"));
-
-        let mut notes = WalkDir::new(root)
-            .into_iter()
-            .filter_entry(|entry| !should_skip_entry(entry))
-            .filter_map(|entry| match entry {
-                Ok(entry) => Some(entry),
-                Err(err) => {
-                    tracing::warn!("skipping unreadable entry: {err}");
-                    None
-                }
-            })
-            .filter(|entry| is_markdown_file(entry.path()))
-            .filter_map(|entry| {
-                // Per ADR 0009, a single unreadable/malformed note (e.g. a
-                // non-UTF-8 file) must not abort the whole vault scan. Skip it
-                // with a structured warning and keep indexing the rest.
-                match load_note(root, &vault_name, entry.path()) {
-                    Ok(note) => Some(note),
-                    Err(err) => {
-                        tracing::warn!(
-                            note = %entry.path().display(),
-                            stage = "read",
-                            reason = %err,
-                            "skipping note that failed to load during scan"
-                        );
-                        None
-                    }
-                }
-            })
-            .collect::<Vec<_>>();
-
-        notes.sort_by(|left, right| left.path.as_str().cmp(right.path.as_str()));
-        Ok(notes)
+        Ok(read_notes(root, root))
     }
 
     fn read(&self, root: &Path, path: &VaultPath) -> Result<String> {
@@ -171,6 +134,94 @@ fn name_error(err: io::Error, path: &VaultPath) -> NotesmithError {
     }
 }
 
+/// The notes in a folder of the vault and the folders in it, as [`VaultEngine::scan`] would
+/// find them there. None if a scan does not go into this folder.
+pub fn notes_in_folder(root: &Path, folder: &str) -> Vec<Note> {
+    real_folder(root, folder).map_or_else(Vec::new, |start| read_notes(root, &start))
+}
+
+/// The paths of all files that [`VaultEngine::scan`] would read.
+pub fn note_paths(root: &Path) -> Vec<String> {
+    note_files(root)
+        .filter_map(|entry| relative_vault_path(root, entry.path()).ok())
+        .map(|path| path.to_string())
+        .collect()
+}
+
+/// Where a folder is on the disk, if there is one with exactly this name that a scan of the
+/// vault goes into: not a link, and none that belongs to Notesmith, Obsidian or git.
+pub fn real_folder(root: &Path, folder: &str) -> Option<PathBuf> {
+    let mut path = root.to_path_buf();
+    for name in folder.split('/').filter(|name| !name.is_empty()) {
+        if matches!(name, "." | "..") || is_reserved_folder(name) {
+            return None;
+        }
+        path.push(name);
+        let is_folder = fs::symlink_metadata(&path).is_ok_and(|metadata| metadata.is_dir());
+        if !is_folder || !has_this_name(&path) {
+            return None;
+        }
+    }
+    path.is_dir().then_some(path)
+}
+
+/// Whether the name is not only another spelling, on a disk where `a` and `A` are the same.
+fn has_this_name(path: &Path) -> bool {
+    let (Some(name), Some(parent)) = (path.file_name(), path.parent()) else {
+        return false;
+    };
+    // Faster than to read the whole folder around it.
+    path.canonicalize()
+        .is_ok_and(|real| real.file_name() == Some(name))
+        || fs::read_dir(parent).is_ok_and(|mut entries| {
+            entries.any(|entry| entry.is_ok_and(|e| e.file_name() == name))
+        })
+}
+
+fn note_files(start: &Path) -> impl Iterator<Item = DirEntry> {
+    WalkDir::new(start)
+        .into_iter()
+        .filter_entry(|entry| !should_skip_entry(entry))
+        .filter_map(|entry| match entry {
+            Ok(entry) => Some(entry),
+            Err(err) => {
+                tracing::warn!("skipping unreadable entry: {err}");
+                None
+            }
+        })
+        .filter(|entry| is_markdown_file(entry.path()))
+}
+
+fn read_notes(root: &Path, start: &Path) -> Vec<Note> {
+    let vault_name = root
+        .file_name()
+        .and_then(|name| name.to_str())
+        .map(VaultName::new)
+        .unwrap_or_else(|| VaultName::new("vault"));
+
+    let mut notes = note_files(start)
+        .filter_map(|entry| {
+            // Per ADR 0009, a single unreadable/malformed note (e.g. a
+            // non-UTF-8 file) must not abort the whole vault scan. Skip it
+            // with a structured warning and keep indexing the rest.
+            match load_note(root, &vault_name, entry.path()) {
+                Ok(note) => Some(note),
+                Err(err) => {
+                    tracing::warn!(
+                        note = %entry.path().display(),
+                        stage = "read",
+                        reason = %err,
+                        "skipping note that failed to load during scan"
+                    );
+                    None
+                }
+            }
+        })
+        .collect::<Vec<_>>();
+    notes.sort_by(|left, right| left.path.as_str().cmp(right.path.as_str()));
+    notes
+}
+
 fn load_note(root: &Path, vault_name: &VaultName, absolute_path: &Path) -> Result<Note> {
     let path = relative_vault_path(root, absolute_path)?;
     let content = read_note_file(absolute_path, &path)?;
@@ -272,6 +323,53 @@ mod tests {
         let paths: Vec<_> = notes.iter().map(|note| note.path.as_str()).collect();
 
         assert_eq!(paths, vec!["alpha.md", "nested/beta.MD"]);
+    }
+
+    #[test]
+    fn notes_in_folder_are_those_that_a_scan_finds_there() {
+        let root = TempDir::new().unwrap();
+        for path in [
+            "a.md",
+            "f/b.md",
+            "f/g/c.md",
+            "f/.git/d.md",
+            ".hidden/e.md",
+            "f.md/h.md",
+        ] {
+            write_file(&root, path, "x");
+        }
+        let paths = |notes: Vec<Note>| -> Vec<String> {
+            notes.iter().map(|note| note.path.to_string()).collect()
+        };
+        let all = paths(NativeVaultEngine.scan(root.path()).unwrap());
+        assert_eq!(paths(notes_in_folder(root.path(), "")), all);
+        for folder in ["f", "f/g", ".hidden", "f.md"] {
+            let mut expected = all.clone();
+            expected.retain(|path| path.starts_with(&format!("{folder}/")));
+            assert!(!expected.is_empty(), "{folder}");
+            assert_eq!(paths(notes_in_folder(root.path(), folder)), expected);
+        }
+        for folder in ["none", "a.md", "f/.git", "F", "../f", "f/../f"] {
+            assert!(notes_in_folder(root.path(), folder).is_empty(), "{folder}");
+        }
+
+        let mut listed = note_paths(root.path());
+        listed.sort();
+        assert_eq!(listed, all);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_to_a_folder_is_no_folder_of_the_vault() {
+        let root = TempDir::new().unwrap();
+        write_file(&root, "f/g/a.md", "x");
+        std::os::unix::fs::symlink(root.path().join("f"), root.path().join("link")).unwrap();
+        assert_eq!(real_folder(root.path(), "link"), None);
+        assert_eq!(real_folder(root.path(), "link/g"), None);
+        assert_eq!(
+            real_folder(root.path(), "f/g"),
+            Some(root.path().join("f/g"))
+        );
     }
 
     #[test]

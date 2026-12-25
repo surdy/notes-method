@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
@@ -204,6 +205,48 @@ impl VaultCache {
         let conn = self.connection();
         let indexer = CacheIndexer::with_periodic_config(&conn, periodic);
         indexer.index_note(vault_name, note)
+    }
+
+    /// Takes out the notes at `removed`, and indexes `changed` anew, all at once.
+    pub fn apply(
+        &self,
+        vault_name: &str,
+        removed: &[String],
+        changed: &[Note],
+        periodic: &PeriodicConfig,
+    ) -> anyhow::Result<()> {
+        let conn = self.connection();
+        CacheIndexer::with_periodic_config(&conn, periodic).apply(vault_name, removed, changed)
+    }
+
+    /// The path of each note in a folder and the folders in it, with the hash of its content.
+    /// No folder is the whole vault.
+    pub fn hashes_in_folder(
+        &self,
+        vault_name: &str,
+        folder: &str,
+    ) -> anyhow::Result<HashMap<String, String>> {
+        let conn = self.connection();
+        let mut select = "SELECT path, content_hash FROM notes WHERE vault_name = ?1".to_string();
+        let mut values = vec![vault_name.to_string()];
+        if !folder.is_empty() {
+            // `0` follows `/`. Unlike `LIKE` this has no wildcards, and uses the index.
+            select.push_str(" AND path > ?2 AND path < ?3");
+            values.extend([format!("{folder}/"), format!("{folder}0")]);
+        }
+        let mut statement = conn.prepare_cached(&select)?;
+        let rows = statement.query_map(rusqlite::params_from_iter(values), |row| {
+            Ok((row.get(0)?, row.get(1)?))
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    pub fn hash_of_note(&self, vault_name: &str, path: &str) -> anyhow::Result<Option<String>> {
+        let conn = self.connection();
+        let mut statement = conn
+            .prepare_cached("SELECT content_hash FROM notes WHERE vault_name = ?1 AND path = ?2")?;
+        let mut rows = statement.query([vault_name, path])?;
+        Ok(rows.next()?.map(|row| row.get(0)).transpose()?)
     }
 
     pub fn remove_note(&self, vault_name: &str, path: &str) -> anyhow::Result<()> {

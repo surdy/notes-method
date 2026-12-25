@@ -37,33 +37,32 @@ impl<'a> CacheIndexer<'a> {
         vault_name: &str,
         notes: &[Note],
     ) -> anyhow::Result<()> {
-        let result = (|| -> anyhow::Result<()> {
+        self.commit(|| {
             self.clear_vault(vault_name)?;
-            for (index, note) in notes.iter().enumerate() {
-                let savepoint = format!("note_{index}");
-                self.conn
-                    .execute_batch(&format!("SAVEPOINT {savepoint};"))?;
-                match self.index_note_inner(vault_name, note) {
-                    Ok(()) => {
-                        self.conn.execute_batch(&format!("RELEASE {savepoint};"))?;
-                    }
-                    Err(error) => {
-                        warn!(
-                            note = %note.path.as_str(),
-                            stage = "index",
-                            reason = %error,
-                            "skipping note during cache index"
-                        );
-                        self.conn.execute_batch(&format!(
-                            "ROLLBACK TO {savepoint}; RELEASE {savepoint};"
-                        ))?;
-                    }
-                }
-            }
-            Ok(())
-        })();
+            self.index_each(vault_name, notes)
+        })
+    }
 
-        match result {
+    /// Takes out the notes at `removed`, and indexes `changed` anew, all at once.
+    pub(crate) fn apply(
+        &self,
+        vault_name: &str,
+        removed: &[String],
+        changed: &[Note],
+    ) -> anyhow::Result<()> {
+        self.conn.execute_batch("BEGIN IMMEDIATE TRANSACTION;")?;
+        self.commit(|| {
+            let changed_paths = changed.iter().map(|note| note.path.as_str());
+            for path in removed.iter().map(String::as_str).chain(changed_paths) {
+                self.remove_note(vault_name, path)?;
+            }
+            self.index_each(vault_name, changed)
+        })
+    }
+
+    /// Ends the transaction that the caller began, after `work`, or takes everything back.
+    fn commit(&self, work: impl FnOnce() -> anyhow::Result<()>) -> anyhow::Result<()> {
+        match work() {
             Ok(()) => {
                 self.conn.execute_batch("COMMIT;")?;
                 Ok(())
@@ -73,6 +72,31 @@ impl<'a> CacheIndexer<'a> {
                 Err(err)
             }
         }
+    }
+
+    /// Indexes notes, and leaves out one that fails.
+    fn index_each(&self, vault_name: &str, notes: &[Note]) -> anyhow::Result<()> {
+        for (index, note) in notes.iter().enumerate() {
+            let savepoint = format!("note_{index}");
+            self.conn
+                .execute_batch(&format!("SAVEPOINT {savepoint};"))?;
+            match self.index_note_inner(vault_name, note) {
+                Ok(()) => {
+                    self.conn.execute_batch(&format!("RELEASE {savepoint};"))?;
+                }
+                Err(error) => {
+                    warn!(
+                        note = %note.path.as_str(),
+                        stage = "index",
+                        reason = %error,
+                        "skipping note during cache index"
+                    );
+                    self.conn
+                        .execute_batch(&format!("ROLLBACK TO {savepoint}; RELEASE {savepoint};"))?;
+                }
+            }
+        }
+        Ok(())
     }
 
     pub fn index_note(&self, vault_name: &str, note: &Note) -> anyhow::Result<()> {

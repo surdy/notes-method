@@ -8,7 +8,7 @@ pub mod parser;
 pub mod save_pipeline;
 pub mod wikilink_rewrite;
 
-pub use engine::NativeVaultEngine;
+pub use engine::{NativeVaultEngine, note_paths, notes_in_folder, real_folder};
 pub use frontmatter::extract_frontmatter;
 pub use managed_section::{
     ManagedSectionError, ManagedSectionUpdate, begin_marker, end_marker, update_managed_section,
