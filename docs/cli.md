@@ -302,7 +302,7 @@ Execute read-only SQL against the daemon's SQLite cache. The CLI auto-starts the
 notesmith query sql "SELECT title, updated_at FROM v_notes LIMIT 10"
 ```
 
-Text output renders a formatted table. JSON output returns the full `QueryResult` object.
+Text output renders a formatted table, with a last line that says so if there were more rows. JSON output returns the full `QueryResult` object. See [the limits of a query](sql-views.md#limits-of-a-query).
 
 **Examples:**
 
@@ -310,11 +310,11 @@ Text output renders a formatted table. JSON output returns the full `QueryResult
 # List active customers
 notesmith query sql "SELECT n.title, state.value AS state FROM v_notes n JOIN v_fields note_type ON note_type.vault_name = n.vault_name AND note_type.note_path = n.path AND note_type.key = 'type' LEFT JOIN v_fields state ON state.vault_name = n.vault_name AND state.note_path = n.path AND state.key = 'state' WHERE note_type.value = 'customer' AND state.value = 'Active'"
 
-# Find blocked tasks
-notesmith query sql "SELECT text, note_path FROM v_tasks WHERE status = 'blocked'" --format json | jq '.'
+# Find open tasks
+notesmith query sql "SELECT text, note_path FROM v_tasks WHERE status_group = 'open'" --format json | jq '.'
 
 # Count notes by type
-notesmith query sql "SELECT type, COUNT(*) as count FROM v_notes GROUP BY type ORDER BY count DESC"
+notesmith query sql "SELECT value AS type, COUNT(*) AS count FROM v_fields WHERE key = 'type' GROUP BY value ORDER BY count DESC"
 ```
 
 ---
@@ -644,7 +644,8 @@ score a run by what it actually did to the vault (ADR 0025 amendment):
 
   A non-empty result (or a single truthy scalar) is **success**; an empty /
   false result is a **failure** (reason `success_when predicate not
-  satisfied`); a SQL error or a non-SELECT statement is a job-config failure
+  satisfied`); a SQL error, a non-SELECT statement or a query that takes longer
+  than 10 seconds is a job-config failure
   carrying the error. When present, `success_when` **overrides** the default
   write-attribution verdict (including `no_writes`) — the write metadata is
   still recorded. It is SELECT-only, reusing the same read-only guard as prompt
@@ -1172,6 +1173,8 @@ notesmith url-open "notesmith://user/standup?date=2026-05-10"
 | `notesmith://user/{action}?params…` | Run a user-defined action from `.notesmith/url-actions.yaml` |
 
 A note path that leads out of the vault, such as one with `..`, is refused.
+
+In `url-actions.yaml`, a `{parameter}` in the `path` of an `api` step stays in its place: characters such as `/`, `?` and `&` are encoded, so that a link cannot choose another route or add to the query. Values that are empty or have `..` in them are refused in a path. Bodies take values as text.
 
 **Captures save at once.** In the desktop app, a capture link only fills in a form, because any
 website can open it. Whoever runs `url-open` has asked for it, so it saves the text right away

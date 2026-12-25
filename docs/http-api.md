@@ -993,6 +993,12 @@ curl http://127.0.0.1:27183/api/v/work/embeddings/stats
 
 Execute read-only SQL against the SQLite cache. Only `SELECT` and `WITH` statements are allowed.
 
+A query runs on a connection of its own, so nothing else waits for it. It sees all changes that
+were saved before it started. The answer comes after 10 seconds at the latest: an error, if the
+query has not ended. An answer also ends, with `truncated: true`, when its values take 32 MiB.
+Up to 4 queries run at once; more wait up to 5 seconds for one of them to end. See
+[the limits of a query](sql-views.md#limits-of-a-query).
+
 **Request body:**
 ```json
 {
@@ -1034,7 +1040,8 @@ Execute read-only SQL against the SQLite cache. Only `SELECT` and `WITH` stateme
 **Errors:**
 - `400` — non-SELECT statement attempted
 - `404` — vault not found
-- `422` — SQL syntax or execution error
+- `422` — SQL syntax or execution error, or a query that took longer than 10 seconds or needed too much memory; `error` says which
+- `503` — too many queries are running. Try again later
 
 **Example:**
 ```bash

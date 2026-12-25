@@ -908,6 +908,80 @@ async fn execute_sql_refuses_a_statement_that_writes() {
     server.server.abort();
 }
 
+async fn sql(server: &TestServer, sql: &str) -> (u16, serde_json::Value) {
+    let response = reqwest::Client::new()
+        .post(server.url("/api/v/test-vault/query/sql"))
+        .json(&serde_json::json!({ "sql": sql }))
+        .send()
+        .await
+        .unwrap();
+    (response.status().as_u16(), response.json().await.unwrap())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn execute_sql_says_that_a_query_needs_too_much_memory() {
+    let server = TestServer::with_files(&[("a.md", "a")]).await;
+    let sum = vec!["upper(t)"; 100].join(" || ");
+    let (status, body) = sql(
+        &server,
+        &format!(
+            "SELECT {} FROM (SELECT hex(zeroblob(4000000)) AS t)",
+            vec![sum; 20].join(", ")
+        ),
+    )
+    .await;
+    assert_eq!(status, 422, "{body}");
+    server.server.abort();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn notes_with_very_long_lines_can_be_queried() {
+    let picture = "A".repeat(3_000_000);
+    let server = TestServer::with_files(&[
+        (
+            "a.md",
+            &format!("---\nicon: {picture}\n---\n- [ ] ![x](data:image/png;base64,{picture})\n"),
+        ),
+        ("b.md", &format!("[[a]] and [[{picture}]]\n- [ ] Short\n")),
+    ])
+    .await;
+    for (query, rows) in [
+        ("SELECT * FROM v_tasks ORDER BY note_path", 2),
+        ("SELECT text FROM v_tasks WHERE text LIKE '%short%'", 1),
+        ("SELECT * FROM v_backlinks", 2),
+        ("SELECT key, value FROM v_fields WHERE key = 'icon'", 1),
+        ("SELECT * FROM v_field_values WHERE key = 'icon'", 1),
+        ("SELECT * FROM v_notes", 2),
+    ] {
+        let (status, body) = sql(&server, query).await;
+        assert_eq!(status, 200, "{query}: {}", body["error"]);
+        assert_eq!(body["row_count"], rows, "{query}");
+        assert_eq!(body["truncated"], false, "{query}");
+    }
+    server.server.abort();
+}
+
+#[tokio::test]
+async fn execute_sql_answers_with_text_that_is_not_utf8() {
+    let server = TestServer::with_files(&[("a.md", "a")]).await;
+
+    let response = reqwest::Client::new()
+        .post(server.url("/api/v/test-vault/query/sql"))
+        .json(&serde_json::json!({ "sql": "SELECT CAST(x'61ff' AS TEXT)" }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), reqwest::StatusCode::OK);
+    let body = response.json::<serde_json::Value>().await.unwrap();
+    assert_eq!(body["rows"], serde_json::json!([["a\u{fffd}"]]));
+
+    let notes = reqwest::get(server.url("/api/v/test-vault/notes"))
+        .await
+        .unwrap();
+    assert_eq!(notes.status(), reqwest::StatusCode::OK);
+    server.server.abort();
+}
+
 #[tokio::test]
 async fn get_sidebar_config_returns_configured_views() {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();

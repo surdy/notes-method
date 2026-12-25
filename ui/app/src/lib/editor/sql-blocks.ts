@@ -8,7 +8,7 @@ import {
 	WidgetType
 } from '@codemirror/view';
 
-import { executeSql, type SqlQueryResult } from '../api';
+import { executeSql, truncationNotice, type SqlQueryResult } from '../api';
 import { findSqlBlocks, type SqlBlock } from './sql-blocks-helpers.ts';
 
 interface SqlBlockQueryState {
@@ -284,6 +284,14 @@ class SqlResultWidget extends WidgetType {
 		}
 		table.appendChild(tbody);
 		container.appendChild(table);
+
+		const notice = truncationNotice(this.result);
+		if (notice) {
+			const more = document.createElement('div');
+			more.className = 'cm-sql-truncated';
+			more.textContent = notice;
+			container.appendChild(more);
+		}
 
 		return container;
 	}
