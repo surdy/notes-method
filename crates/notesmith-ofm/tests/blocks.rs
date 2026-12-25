@@ -201,6 +201,8 @@ fn short_node(note: &Document, id: NodeId) -> String {
         Kind::Html => format!("⟦{}⟧", children()),
         Kind::InlineHtml => format!("⟨{}⟩", children()),
         Kind::Address => format!("@({})", children()),
+        Kind::Tag => format!("‹{text}›"),
+        Kind::BlockId => format!("‹{text}›"),
         Kind::Emphasis => format!("/{}/", children()),
         Kind::Strong => format!("+{}+", children()),
         Kind::Strikethrough => format!("-{}-", children()),
@@ -237,7 +239,7 @@ fn headings_with_marks() {
     // commonmark/atx-headings
     assert_eq!(short("# a\n## a\n###### a\n"), "(1 a) (2 a) (6 a)");
     assert_eq!(short("####### foo\n"), "####### foo");
-    assert_eq!(short("#5 bolt\n\n#hash\n"), "#5 bolt #hash");
+    assert_eq!(short("#5 bolt\n\n#hash\n"), "#5 bolt ‹#hash›");
     assert_eq!(short("\\## foo\n"), "^## foo");
     assert_eq!(short("#      foo     \n"), "(1 foo)");
     assert_eq!(
@@ -1381,6 +1383,8 @@ fn lines_of_a_table_start_alike() {
     assert_eq!(short("|a|\n|-|\n\t|b|\n    |c|"), "⟨a⟩⟨-⟩⟨b⟩⟨c⟩");
     assert_eq!(short("  |a|\n|-|\n |b|"), "⟨a⟩⟨-⟩⟨b⟩");
     assert_eq!(short("|a|\n   |-|\nb|"), "⟨a⟩⟨-⟩ b|");
+    // From remark-parse 8 alone: a line with no column is not the second one of a table.
+    assert_eq!(short("|a|\n |"), "|a|/ |");
     is_text("|a|\n -|\n|b|");
     is_text("a|\n |-|\n|b|");
     assert_eq!(short("> |a|\n>|-|\n>  |b|\n> c|"), "«⟨a⟩⟨-⟩⟨b⟩ c|»");
