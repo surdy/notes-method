@@ -1,0 +1,27 @@
+{
+ "cache": {
+  "embeds": [
+   {
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 0, "col": 27, "offset": 27}
+    },
+    "link": "buoy.png",
+    "original": "![[buoy.png|30|a red buoy]]",
+    "displayText": "30|a red buoy"
+   }
+  ],
+  "sections": [
+   {
+    "type": "paragraph",
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 0, "col": 27, "offset": 27}
+    }
+   }
+  ],
+  "v": 2
+ },
+ "resolvedLinks": {"shared/buoy.png": 1},
+ "unresolvedLinks": {}
+}
