@@ -210,7 +210,14 @@ loginctl enable-linger $USER
 systemctl --user enable notesmith
 ```
 
+`UserNS=keep-id` in the unit makes you uid 1000 in the container, so that the daemon can write
+to your notes and to its configuration. Without that line, it can only read them. If you add the
+line to a unit that you use already, [change the owner of the volumes](#the-daemon-cannot-write-to-its-volumes).
+
 ### System-wide install (root)
+
+Remove the line with `UserNS=` first: `keep-id` is only possible without root. The mounted
+folders must belong to uid 1000.
 
 ```bash
 sudo cp deploy/notesmith.container /etc/containers/systemd/
@@ -278,6 +285,24 @@ The root file system can be read-only, as in both files here, with a small tmpfs
 Nothing else is written, unless an agent or a script of yours does. If your own compose file
 sets `XDG_CACHE_HOME`, that still counts. Earlier images kept the caches in
 `/home/notesmith/.cache`: a mount there is not needed anymore, and the caches are built anew once.
+
+### The daemon cannot write to its volumes
+
+In earlier images, `/data` and `/logs` belonged to root, and a volume keeps the owner
+that it was created with. If the daemon stops with `Permission denied` for a file in `/data`, or
+says that no log file is written, stop it and give the volumes to its user once:
+
+```bash
+# Docker Compose; `docker volume ls` shows the names of the volumes
+docker run --rm --user 0 --entrypoint chown \
+  -v notesmith_notesmith-data:/data -v notesmith_notesmith-logs:/logs \
+  ghcr.io/surdy/notesmith:latest -R 1000:1000 /data /logs
+
+# Quadlet, per-user
+podman run --rm --user 0 --userns keep-id:uid=1000,gid=1000 --entrypoint chown \
+  -v notesmith-data:/data -v notesmith-logs:/logs \
+  ghcr.io/surdy/notesmith:latest -R 1000:1000 /data /logs
+```
 
 ---
 

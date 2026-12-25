@@ -52,6 +52,9 @@ Environment=RUST_LOG=info
 # Adjust if your notes directory is owned by a different user.
 User=1000
 Group=1000
+# Lets this user write to your folders: inside, you are uid 1000. Only for a per-user install;
+# remove the line for a system-wide one, where the folders must belong to uid 1000 themselves.
+UserNS=keep-id:uid=1000,gid=1000
 
 ReadOnly=true
 Tmpfs=/tmp:size=64m
