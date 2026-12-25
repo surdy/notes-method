@@ -1388,17 +1388,20 @@ class SlowDesktop extends MockAgentClient {
 	/** Those that are not there yet, which get no commands. */
 	private starting = new Set<string>();
 	private ended = new Set<string>();
-	private ends = new Map<string, (error: Error) => void>();
-	private open = new Map<string, () => void>();
-	private go: () => void = () => {};
+	/** What an agent does, which ends with it. */
+	private ends = new Map<string, Array<(error: Error) => void>>();
+	private open = new Map<string, { sessionId: string; answer: (allowed: boolean) => void }>();
+	private choices = new Map<string, Promise<void>>();
+	private go: Array<() => void> = [];
 	private requests = 0;
 	/** The point to stay at, and whether the agent asks there. */
 	hold: { point: 'start' | 'mode' | 'model' | 'turn'; asks: boolean } | null = null;
 	reached = false;
+	onPrompt: () => void = () => {};
 
 	goOn(): void {
 		this.hold = null;
-		this.go();
+		for (const go of this.go) go();
 	}
 
 	override async listAgents(): Promise<AgentInfo[]> {
@@ -1409,20 +1412,24 @@ class SlowDesktop extends MockAgentClient {
 		if (this.hold?.point !== point) return;
 		const { asks } = this.hold;
 		this.hold = null;
-		const ended = new Promise<void>((_, reject) => this.ends.set(sessionId, reject));
-		const free = new Promise<void>((resolve) => {
-			this.go = resolve;
-			if (!asks) return;
+		const ended = new Promise<void>((_, reject) =>
+			this.ends.set(sessionId, [...(this.ends.get(sessionId) ?? []), reject])
+		);
+		const free = new Promise<void>((resolve, reject) => {
+			// Only an answer helps if it asks.
+			if (!asks) return void this.go.push(resolve);
 			const requestId = `req-${(this.requests += 1)}`;
-			this.open.set(requestId, resolve);
+			const answer = (allowed: boolean) => {
+				if (allowed || point !== 'model') resolve();
+				else reject(new Error('the model was refused'));
+			};
+			this.open.set(requestId, { sessionId, answer });
 			this.emitPermission({
 				sessionId,
 				requestId,
 				readOnly: this.agents.get(sessionId)!.readOnly,
 				request: { tool: 'Write', kind: 'edit' }
 			});
-			// Only an answer helps.
-			this.go = () => {};
 		});
 		this.reached = true;
 		await Promise.race([free, ended]);
@@ -1444,26 +1451,36 @@ class SlowDesktop extends MockAgentClient {
 		if (this.ended.has(sessionId)) throw new Error('ended before');
 		this.agents.set(sessionId, { readOnly, model: 'a', agent });
 		await this.startUp('start', sessionId);
-		const options = ['a', 'b'].map((id) => ({ id, name: id }));
+		const options = ['a', 'b', 'c'].map((id) => ({ id, name: id }));
 		return { sessionId, models: { current: 'a', options }, acpSessionId: `acp-${sessionId}` };
 	}
 
 	override async setReadOnly(sessionId: string, readOnly: boolean): Promise<string | null> {
 		const { agent } = this.running(sessionId);
+		this.endAgent(sessionId);
 		this.agents.set(sessionId, { readOnly, model: 'a', agent });
 		await this.startUp('mode', sessionId);
 		return `acp-${sessionId}-${readOnly}`;
 	}
 
 	override async selectModel(sessionId: string, value: string): Promise<void> {
-		this.running(sessionId);
-		await this.stay('model', sessionId);
-		this.running(sessionId).model = value;
+		const agent = this.running(sessionId);
+		// One after the other.
+		const before = this.choices.get(sessionId);
+		const choice = (async () => {
+			await before?.catch(() => {});
+			await this.stay('model', sessionId);
+			if (this.agents.get(sessionId) !== agent) throw new Error('the session was ended');
+			agent.model = value;
+		})();
+		this.choices.set(sessionId, choice);
+		await choice;
 	}
 
 	override async sendPrompt(sessionId: string, text: string): Promise<void> {
 		this.running(sessionId);
 		this.prompts.push({ sessionId, text });
+		this.onPrompt();
 		void this.stay('turn', sessionId).then(
 			() => {
 				this.emit(sessionId, { type: 'agent_message_delta', text: `to ${text}` });
@@ -1475,16 +1492,25 @@ class SlowDesktop extends MockAgentClient {
 
 	override async answerPermission(requestId: string, decision: PermissionDecision) {
 		this.answered.push({ requestId, decision });
-		this.open.get(requestId)?.();
+		this.open.get(requestId)?.answer(decision !== 'deny');
 		return this.open.delete(requestId);
 	}
 
 	override async stop(sessionId: string): Promise<void> {
 		this.stopped.push(sessionId);
 		this.ended.add(sessionId);
+		this.endAgent(sessionId);
+	}
+
+	/** With its turn, its requests, and the commands that wait for it. */
+	private endAgent(sessionId: string): void {
 		this.agents.delete(sessionId);
-		this.open.clear();
-		this.ends.get(sessionId)?.(new Error('the session was ended'));
+		this.choices.delete(sessionId);
+		for (const [id, request] of this.open) {
+			if (request.sessionId === sessionId) this.open.delete(id);
+		}
+		for (const end of this.ends.get(sessionId) ?? []) end(new Error('the session was ended'));
+		this.ends.delete(sessionId);
 	}
 
 	private running(sessionId: string) {
@@ -1597,7 +1623,26 @@ describe('every action in every phase of a session', () => {
 			await store.prepareSession();
 			hold('model', true);
 			begin(store.selectModel('b'));
+		},
+		'another choice of a model asks': async ({ store, hold, begin }) => {
+			await store.prepareSession();
+			await store.selectModel('b');
+			hold('model', true);
+			begin(store.selectModel('c'));
+		},
+		'the model asks in the new mode': async ({ store, hold, begin }) => {
+			await store.prepareSession();
+			await store.selectModel('b');
+			hold('model', true);
+			begin(store.setReadOnly(false));
 		}
+	};
+
+	/** The model that the agent asks about, and the one that it has until then. */
+	const models: Record<string, [string, string]> = {
+		'the choice of a model asks': ['b', 'a'],
+		'another choice of a model asks': ['c', 'b'],
+		'the model asks in the new mode': ['b', 'a']
 	};
 
 	/** The ones that end what runs, except `stop` where there is nothing to stop. */
@@ -1614,11 +1659,15 @@ describe('every action in every phase of a session', () => {
 		allow: ({ store }) => store.answerPermission('allow_once'),
 		refuse: ({ store }) => store.answerPermission('deny'),
 		'change the mode': ({ store }) => store.toggleReadOnly(),
-		'choose a model': ({ store }) => store.selectModel('b'),
+		'choose a model': ({ store }) => store.selectModel('c'),
 		'send a message': ({ send }) => send('second')
 	};
-	const table = (actions: Record<string, unknown>) =>
-		Object.keys(phases).flatMap((phase) => Object.keys(actions).map((name) => [phase, name]));
+	const table = <T>(actions: Record<string, unknown>, last: T[]) =>
+		Object.keys(phases).flatMap((phase) =>
+			Object.keys(actions).flatMap((name) =>
+				last.map((value): [string, string, T] => [phase, name, value])
+			)
+		);
 
 	async function reach(phase: string): Promise<Chat> {
 		const chat = await openChat();
@@ -1653,7 +1702,7 @@ describe('every action in every phase of a session', () => {
 		expect(store.errorMessage).toBeNull();
 	}
 
-	it.each(table(leaving))('%s: %s', async (phase, name) => {
+	it.each(table(leaving, ['later', 'at once']))('%s: %s, next message %s', async (phase, name, next) => {
 		const chat = await reach(phase);
 		const { client, store, appended, api } = chat;
 		const first = phase.startsWith('first');
@@ -1670,49 +1719,75 @@ describe('every action in every phase of a session', () => {
 				expect(store.pendingPermission).toBeNull();
 				expect(store.busy).toBe(false);
 			}
-			await settle();
-			for (const id of before) expect(client.stopped).toContain(id);
 		}
+		if (name === 'delete the chat') await left;
+		// While everything slow is still on its way.
+		const atOnce = next === 'at once';
+		if (atOnce) chat.begin(chat.send('second'));
+		await settle();
+		if (!keepsAgent) for (const id of before) expect(client.stopped).toContain(id);
 		await left;
 		client.goOn();
 		await store.answerPermission('allow_once');
 		await settle();
 		if (!keepsAgent) {
-			expect(client.prompts).toHaveLength(sent);
+			const texts = client.prompts.slice(sent).map((prompt) => prompt.text);
+			expect(texts).toEqual(atOnce ? ['second'] : []);
 			// Only another agent is prepared at once.
-			const more = name === 'choose another agent' ? 1 : 0;
+			const more = atOnce || name === 'choose another agent' ? 1 : 0;
 			expect(client.startCalls).toHaveLength(starts + more);
 		}
-		if (first && name === 'stop') {
+		if (atOnce && !store.pendingPermission && client.prompts.at(-1)?.text === 'second') {
+			const saved = appended.find((message) => message.content === 'second');
+			expect(saved?.threadId).toBe(store.currentThreadId);
+			expect(store.conversation.items.at(-1)).toMatchObject({ text: 'to second' });
+		}
+		if (first && name === 'stop' && !atOnce) {
 			expect(store.currentThreadId).toBe('t-new-1');
 			expect(appended).toEqual([{ threadId: 't-new-1', role: 'user', content: 'first' }]);
 		}
-		if (name === 'new chat') expect(store.currentThreadId).toBeNull();
+		if (name === 'new chat' && !atOnce) expect(store.currentThreadId).toBeNull();
 		if (name === 'open another chat') expect(store.currentThreadId).toBe('t-existing');
 		await expectToWork(chat);
-		if (first && name === 'stop') expect(api.createThread).toHaveBeenCalledTimes(1);
+		if (first && name === 'stop' && !atOnce) expect(api.createThread).toHaveBeenCalledTimes(1);
 	});
 
-	it.each(table(staying))('%s: %s', async (phase, name) => {
+	const answers: PermissionDecision[] = ['allow_once', 'deny'];
+	it.each(table(staying, answers))('%s: %s, then %s', async (phase, name, answer) => {
 		const chat = await reach(phase);
 		const { client, store } = chat;
-		const chosen = name === 'choose a model' || phase === 'the choice of a model asks';
+		const asked = phase in models;
+		const [wanted, old] = models[phase] ?? ['a', 'a'];
+		client.onPrompt = () => expect(store.busy).toBe(true);
 		const readOnly = store.readOnly !== (name === 'change the mode');
 		const wasBusy = store.busy;
 		const done = staying[name](chat);
 		await settle();
 		// An agent of the other mode is stopped, and the one that takes its place asks no more.
 		client.goOn();
-		await store.answerPermission('allow_once');
+		await store.answerPermission(answer);
 		await done;
 		await settle();
+		// A newer choice counts, and a new agent gets the choice that the old one did not answer.
+		// Where the mode still changes, the agent that asks stays until it has its answer.
+		const denied = ['nothing', 'send a message'].includes(name) ||
+			(name === 'change the mode' && phase === 'the model asks in the new mode');
+		const refused = asked && (name === 'refuse' || (answer === 'deny' && denied));
+		if (refused) {
+			expect(store.errorMessage).toBe('the model was refused');
+			store.errorMessage = null;
+		}
+		const model = name === 'choose a model' ? 'c' : refused ? old : wanted;
 		const texts = client.prompts.map((prompt) => prompt.text);
 		const sent = name === 'send a message' && !wasBusy ? ['second'] : [];
 		expect(texts).toEqual(phase.startsWith('first') ? ['first'] : sent);
 		expect(client.stopped).toEqual([]);
 		expect(store.readOnly).toBe(readOnly);
 		await expectToWork(chat);
-		if (chosen) expect(store.selectedModel).toBe('b');
+		expect(store.selectedModel).toBe(model);
+		store.newThread();
+		await expectToWork(chat);
+		expect(store.selectedModel).toBe(model);
 	});
 
 	it('shows the chat that was opened last', async () => {

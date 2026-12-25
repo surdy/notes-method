@@ -147,8 +147,18 @@ export class ChatStore {
 	private leftStarts = new Set<string>();
 	/** Counts the conversations that were shown, to notice when the user went to another. */
 	private chat = 0;
+	/** Counts the messages that were sent, to notice that there is a newer one. */
+	private turn = 0;
+	/** Whether the agent has got the message of this turn. */
+	private prompted = false;
 	/** The model that the user or a persona chose. Each new session gets it. */
 	private chosenModel: string | null = null;
+	/** Counts the choices of a model, to notice that there is a newer one. */
+	private choice = 0;
+	/** The model that the agent has confirmed. */
+	private agentModel: string | null = null;
+	/** Counts how often the agent was built anew for the other mode. */
+	private builds = 0;
 	/** Nobody listens any more, so no agent may start. */
 	private disposed = false;
 	/**
@@ -287,6 +297,7 @@ export class ChatStore {
 		if (persona?.model) {
 			this.selectedModel = persona.model;
 			this.chosenModel = persona.model;
+			this.choice += 1;
 		}
 		// A persona carries its own read/write capability. Apply it synchronously
 		// here so the fresh session below is prepared with the right scope (the
@@ -523,6 +534,7 @@ export class ChatStore {
 			this.liveAcpSessionId = result.acpSessionId;
 			this.folderCommands = result.folderCommands ?? [];
 			this.modelPicker = result.models;
+			this.agentModel = result.models?.current ?? null;
 			this.selectedModel = result.models?.current ?? this.selectedModel;
 			// Link the live agent session to the current thread so reopening it
 			// later resumes this conversation (#262).
@@ -601,6 +613,9 @@ export class ChatStore {
 		const generation = this.sessionStartGeneration;
 		const isLeft = () => generation !== this.sessionStartGeneration;
 		const chat = this.chat;
+		this.turn += 1;
+		const turn = this.turn;
+		this.prompted = false;
 
 		// Render the user's message immediately. ACP agents do not echo the
 		// prompt back as a session/update, so the UI owns this turn's user bubble.
@@ -618,7 +633,8 @@ export class ChatStore {
 				);
 				threadId = thread.id;
 				this.threads = [thread, ...this.threads];
-				if (chat === this.chat) {
+				// After a stop, a newer message can have another thread already.
+				if (chat === this.chat && turn === this.turn) {
 					this.currentThreadId = thread.id;
 					// A session may already be live from eager prepareSession (started
 					// before this thread existed); link it so the thread can resume (#262).
@@ -631,6 +647,7 @@ export class ChatStore {
 			if (this.sessionId && !isLeft()) {
 				const preamble = contextPreamble?.trim();
 				const outgoing = preamble ? `${preamble}\n\n${text}` : text;
+				this.prompted = true;
 				await this.client.sendPrompt(this.sessionId, outgoing, editor);
 			}
 		} catch (err) {
@@ -675,15 +692,24 @@ export class ChatStore {
 	async selectModel(value: string): Promise<void> {
 		this.selectedModel = value;
 		this.chosenModel = value;
-		const sessionId = this.sessionId;
+		this.choice += 1;
 		// An agent that starts gets it when it is there.
-		if (!sessionId || this.modeSwitch) return;
+		if (this.sessionId && !this.modeSwitch) await this.giveModel(this.sessionId, value);
+	}
+
+	/** If the agent refuses, the choice is taken back, unless there is a newer one. */
+	private async giveModel(sessionId: string, value: string): Promise<void> {
+		const { builds, choice } = this;
+		const isSameAgent = () => this.sessionId === sessionId && this.builds === builds;
 		try {
 			await this.client.selectModel(sessionId, value);
+			if (isSameAgent()) this.agentModel = value;
 		} catch (err) {
-			if (this.sessionId !== sessionId) return;
-			this.chosenModel = null;
-			throw err;
+			// An agent that was stopped also ends here. The next one gets the choice.
+			if (!isSameAgent() || this.choice !== choice) return;
+			this.chosenModel = this.agentModel;
+			this.selectedModel = this.agentModel;
+			this.errorMessage = err instanceof Error ? err.message : String(err);
 		}
 	}
 
@@ -693,14 +719,7 @@ export class ChatStore {
 		if (!value || value === current) return;
 		if (!this.modelPicker?.options.some((option) => option.id === value)) return;
 		this.selectedModel = value;
-		try {
-			await this.client.selectModel(sessionId, value);
-		} catch (err) {
-			if (this.sessionId !== sessionId) return;
-			this.chosenModel = null;
-			this.selectedModel = this.modelPicker.current;
-			this.errorMessage = err instanceof Error ? err.message : String(err);
-		}
+		await this.giveModel(sessionId, value);
 	}
 
 	/**
@@ -755,6 +774,13 @@ export class ChatStore {
 			const sessionId = this.sessionId;
 			const readOnly = this.readOnly;
 			let acpSessionId: string | null;
+			this.builds += 1;
+			this.agentModel = this.modelPicker?.current ?? null;
+			// Nor does the turn that it had go on. A message that still waits goes to the new one.
+			if (this.busy && this.prompted) {
+				this.pendingInlineApply = null;
+				this.conversation = reduce(this.conversation, { type: 'done', result: null });
+			}
 			// An open card is from the agent of the other mode, which is stopped.
 			this.refusePending();
 			try {
@@ -785,7 +811,10 @@ export class ChatStore {
 				this.liveAcpSessionId = acpSessionId;
 				await this.persistAcpSessionId();
 			}
-			if (this.sessionId === sessionId && this.sessionReadOnly === this.readOnly) {
+			// Again if another model is chosen meanwhile.
+			for (let choice = -1; choice !== this.choice; ) {
+				if (this.sessionId !== sessionId || this.sessionReadOnly !== this.readOnly) break;
+				choice = this.choice;
 				await this.applyModel(sessionId, null);
 			}
 		}

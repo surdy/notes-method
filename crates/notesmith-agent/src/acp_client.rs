@@ -16,7 +16,7 @@
 //! error response, never a panic.
 
 use std::collections::HashMap;
-use std::io::{ErrorKind, Read};
+use std::io::{self, ErrorKind, Read};
 use std::ops::Range;
 use std::path::{Component, Path, PathBuf};
 use std::process::Stdio;
@@ -156,8 +156,9 @@ impl LocalIoHandler {
             .get(&path)
             .map(|known| (known.hash, known.is_whole()));
         // Asked again under the lock, as a folder can become a link while the write waits for
-        // it. What is left is the moment between this look and the rename right after it. The
-        // new text can also be for a moment in a file of its own beside the other one.
+        // it. What is left is the moment between this look and the rename right after it. Before
+        // the lock, the new text can also be for a moment in a file of its own where the link
+        // leads, and the folders for a new file can be made there.
         let moved = std::cell::Cell::new(None);
         let changed = change_file(&path, req.content.as_bytes(), |existing| {
             let real = real_path(&path).map_err(unresolved);
@@ -413,38 +414,61 @@ impl LocalIoHandler {
     ///
     /// Most files have one name, and nothing is looked up for them. For the others this looks
     /// at the first levels of the settings folders right in the vault, where the settings,
-    /// hooks and plugins are, but not at the data of git.
+    /// hooks and plugins are, but not at the data right in `.git`.
     #[cfg(unix)]
     fn check_other_names(&self, metadata: &std::fs::Metadata) -> Result<(), Error> {
+        use std::fs::Metadata;
         use std::os::unix::fs::MetadataExt;
 
         const DEPTH: usize = 3;
         const DATA_OF_GIT: [&str; 4] = ["objects", "refs", "logs", "lfs"];
 
-        fn has(folder: &Path, depth: usize, file: &std::fs::Metadata) -> bool {
-            let entries = std::fs::read_dir(folder).into_iter().flatten().flatten();
-            entries.into_iter().any(|entry| {
-                let name = entry.file_name();
-                match entry.metadata() {
-                    Ok(entry_data) if entry_data.is_dir() => {
-                        depth > 1
-                            && !DATA_OF_GIT.iter().any(|data| name == *data)
-                            && has(&entry.path(), depth - 1, file)
-                    }
-                    Ok(entry_data) => is_same_file(&entry_data, file),
-                    Err(_) => false,
+        /// Whether the file is at the path or below it. What was removed meanwhile does not
+        /// count, but what cannot be looked at is an error.
+        fn has(path: &Path, depth: usize, skip: &[&str], file: &Metadata) -> io::Result<bool> {
+            let found = || {
+                let metadata = std::fs::symlink_metadata(path)?;
+                if !metadata.is_dir() {
+                    return Ok(is_same_file(&metadata, file));
                 }
+                if depth == 0 {
+                    return Ok(false);
+                }
+                for entry in std::fs::read_dir(path)? {
+                    let entry = entry?;
+                    if !skip.iter().any(|name| entry.file_name() == *name)
+                        && has(&entry.path(), depth - 1, &[], file)?
+                    {
+                        return Ok(true);
+                    }
+                }
+                Ok(false)
+            };
+            found().or_else(|error: io::Error| match error.kind() {
+                ErrorKind::NotFound => Ok(false),
+                _ => Err(error),
             })
         }
 
         if metadata.is_dir() || metadata.nlink() < 2 {
             return Ok(());
         }
-        if self
-            .settings_folders()
-            .any(|folder| has(&folder, DEPTH, metadata))
-        {
-            return Err(in_settings_folder());
+        let unknown = |error| {
+            internal(format!(
+                "the file has several names, and whether one of them is in a settings folder \
+                 cannot be seen: {error}"
+            ))
+        };
+        for (name, folder) in self.settings_folders().map_err(unknown)? {
+            let folder = match folder {
+                Err(error) if error.kind() == ErrorKind::NotFound => continue,
+                folder => folder.map_err(unknown)?,
+            };
+            let is_git = name.eq_ignore_ascii_case(".git");
+            let skip: &[&str] = if is_git { &DATA_OF_GIT } else { &[] };
+            if has(&folder, DEPTH, skip, metadata).map_err(unknown)? {
+                return Err(in_settings_folder());
+            }
         }
         Ok(())
     }
@@ -458,16 +482,21 @@ impl LocalIoHandler {
     /// Only for those right in the vault: to find the others, each access would have to go
     /// through all folders.
     fn is_in_linked_settings(&self, real: &Path) -> bool {
-        self.settings_folders()
-            .any(|settings| real.starts_with(settings))
+        let mut folders = self.settings_folders().into_iter().flatten();
+        folders.any(|(_, folder)| folder.is_ok_and(|folder| real.starts_with(folder)))
     }
 
-    /// The settings folders right in the vault, without links.
-    fn settings_folders(&self) -> impl Iterator<Item = PathBuf> {
-        let entries = std::fs::read_dir(&self.cwd).into_iter().flatten().flatten();
-        entries
-            .filter(|entry| is_reserved_folder(&entry.file_name().to_string_lossy()))
-            .filter_map(|entry| entry.path().canonicalize().ok())
+    /// The settings folders right in the vault: the name, and the path without links.
+    fn settings_folders(&self) -> io::Result<Vec<(String, io::Result<PathBuf>)>> {
+        let mut folders = Vec::new();
+        for entry in std::fs::read_dir(&self.cwd)? {
+            let entry = entry?;
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if is_reserved_folder(&name) {
+                folders.push((name, entry.path().canonicalize()));
+            }
+        }
+        Ok(folders)
     }
 }
 
@@ -1206,6 +1235,10 @@ mod tests {
             ".git/hooks/pre-commit",
             ".notesmith/vault.toml",
             ".obsidian/plugins/a/main.js",
+            // Only right in `.git` do these names stand for data.
+            ".obsidian/plugins/refs/main.js",
+            ".notesmith/objects/config.toml",
+            ".git/hooks/refs/hook",
         ]
         .iter()
         .enumerate()
@@ -1221,6 +1254,53 @@ mod tests {
         std::fs::hard_link(root.join("n.md"), root.join("copy.md")).unwrap();
         assert_eq!(files.read("copy.md").unwrap(), "text");
         files.write("copy.md", "new").unwrap();
+    }
+
+    /// Nobody can tell then whether the file is a setting.
+    #[cfg(unix)]
+    #[test]
+    fn a_file_with_several_names_needs_settings_that_can_be_looked_at() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let files = Files::new();
+        let root = files.dir.path();
+        std::fs::create_dir_all(root.join(".git/hooks")).unwrap();
+        files.save(".git/hooks/hook", "a setting");
+        // Harmless: a link that leads nowhere.
+        std::os::unix::fs::symlink("gone", root.join(".obsidian")).unwrap();
+        files.save("n.md", "text");
+        std::fs::hard_link(root.join("n.md"), root.join("copy.md")).unwrap();
+        std::fs::hard_link(root.join(".git/hooks/hook"), root.join("hook.md")).unwrap();
+        files.save("one.md", "text");
+        assert_eq!(files.read("copy.md").unwrap(), "text");
+        let set_mode = |folder: &str, mode| {
+            let mode = std::fs::Permissions::from_mode(mode);
+            std::fs::set_permissions(root.join(folder), mode).unwrap();
+        };
+        for folder in [".git", ".git/hooks"] {
+            // It cannot be listed, or its files cannot be looked at.
+            for mode in [0o300, 0o600] {
+                set_mode(folder, mode);
+                let closed = std::fs::read_dir(root.join(folder))
+                    .and_then(|mut entries| entries.next().unwrap()?.metadata());
+                let results = ["copy.md", "hook.md"].map(|name| files.read(name));
+                let one = files.read("one.md");
+                set_mode(folder, 0o700);
+                if closed.is_ok() {
+                    return; // An administrator can look at everything.
+                }
+                for result in results {
+                    let error = result.expect_err("unknown");
+                    assert!(error.message.contains("several names"), "{error}");
+                }
+                assert_eq!(one.unwrap(), "text");
+            }
+        }
+        assert_eq!(files.read("copy.md").unwrap(), "text");
+        // In a worktree of git, this is a file.
+        std::fs::remove_dir_all(root.join(".git")).unwrap();
+        files.save(".git", "gitdir: elsewhere");
+        assert_eq!(files.read("copy.md").unwrap(), "text");
     }
 
     /// A folder becomes a link after the path was found to be allowed.

@@ -104,7 +104,7 @@ The toggle button switches between two modes:
 
 **Commands in the vault.** GitHub Copilot runs hooks that it finds in the vault by itself, and they can allow actions without asking you, also in a read-only chat. If Notesmith finds such files, the panel names them above the conversation. See [What the agent program does by itself](ai-permissions.md#what-the-agent-program-does-by-itself).
 
-Click the toggle to switch. The badge updates immediately and the running session is reconfigured on the fly.
+Click the toggle to switch. The badge updates immediately and the running session is reconfigured on the fly. An answer that is under way ends, as another agent process takes over.
 
 > **Important:** Enabling read-write lets the agent modify your vault notes. Review the agent's proposed actions before enabling it for a new or unfamiliar task. See [AI Permissions](ai-permissions.md) for the full permission model.
 
