@@ -98,29 +98,48 @@ function showLineNumbers(): boolean {
 	return settingsStore.draftConfig?.editor.show_line_numbers ?? true;
 }
 
-function applyExternalChangeOutcome(
-	changedPath: string,
-	outcome: ReturnType<typeof externalChangeDedup.handle>,
-	hash?: string
-) {
-	switch (outcome.kind) {
-		case 'suppress':
-		case 'buffered':
-			return;
-		case 'reload':
-			void loadNote(changedPath);
-			return;
-		case 'conflict':
-			conflictBanner = { show: true, path: changedPath, hash };
-	}
+function isOfOthers({ kind }: ReturnType<typeof externalChangeDedup.handle>): boolean {
+	return kind === 'reload' || kind === 'conflict';
 }
 
 function drainOutcomes(outcomes: ReturnType<typeof externalChangeDedup.recordSavedHash>) {
-	if (!currentPath) {
+	// Once for all of them: the first look can already replace the open note.
+	if (outcomes.some(isOfOthers)) void lookAtDisk();
+}
+
+let looks = 0;
+
+/**
+ * After a change that may be of others. `hash` is its version, if known. Only the disk can tell
+ * whether it is a text of our own, or not there any more.
+ */
+async function lookAtDisk(hash?: string) {
+	const note = openNote;
+	if (!note) return;
+	const look = (looks += 1);
+	const isOver = () => note !== openNote || look !== looks;
+	let theirs: string | null;
+	try {
+		theirs = await note.changeByOthers();
+	} catch (cause) {
+		if (isOver()) return;
+		if (note.isUnsaved()) conflictBanner = { show: true, path: note.path, hash };
+		else setSaveError(cause, 'note-detail', () => void lookAtDisk(hash));
 		return;
 	}
-	for (const outcome of outcomes) {
-		applyExternalChangeOutcome(currentPath, outcome);
+	if (isOver()) return;
+	if (theirs === null) {
+		externalChangeDedup.rememberHash(note.hash);
+		conflictBanner = null;
+		dirty = note.isUnsaved();
+		tabStore.markDirty(note.path, dirty);
+		// `onError` tells about a failure.
+		if (dirty) flushSave().catch(() => {});
+		else clearSaveError();
+	} else if (note.isUnsaved()) {
+		conflictBanner = { show: true, path: note.path, hash: theirs };
+	} else {
+		void loadNote(note.path);
 	}
 }
 
@@ -196,9 +215,9 @@ function openNoteText(vault: string, path: string, hash: string, id?: string): N
 		markSaved();
 		ifOpen(() => {
 			dirty = note.isUnsaved();
-			// Another window sent our text, and we saw the change before we heard of it.
-			if (conflictBanner?.hash === hash) conflictBanner = null;
 			drainOutcomes(externalChangeDedup.recordSavedHash(hash, dirty));
+			// It can be about our own text, or over. But a later change by others stays.
+			if (conflictBanner) void lookAtDisk(conflictBanner.hash);
 		});
 	};
 	const note: NoteText = noteTexts.openNote(
@@ -444,24 +463,44 @@ function syncDuplicateH1Title() {
 	view.dispatch({ effects: setDuplicateH1TitleEffect.of(title) });
 }
 
-async function loadNote(path: string) {
+/**
+ * Shows a note. One that is open stays on the screen until it is read again, and also if that
+ * fails. `discard` is for changes that the user does not want any more.
+ */
+async function loadNote(path: string, discard = false) {
 const token = Symbol(path);
+const vault = vaultStore.currentVault;
+const opened = openNote?.path === path && openNote.vault === vault ? openNote : null;
 activeLoadToken = token;
 loadingPath = path;
-leaveNote();
-loading = true;
-error = null;
 clearApiError();
-currentFrontmatter = null;
-currentTaskHashes = new Map();
-setDashboardMode(false);
+if (opened) {
+	saveError = null;
+	if (discard) setReadOnly(true);
+} else {
+	leaveNote();
+	loading = true;
+	error = null;
+	currentFrontmatter = null;
+	currentTaskHashes = new Map();
+	setDashboardMode(false);
+}
 
 try {
-const vault = vaultStore.currentVault;
-await noteTexts.settled(vault, (candidate) => candidate === path);
+if (!opened) await noteTexts.settled(vault, (candidate) => candidate === path);
 const note = await getNote(vault, path);
 if (activeLoadToken !== token || tabStore.selectedPath !== path || vaultStore.currentVault !== vault) {
 return;
+}
+if (opened) {
+	if (discard) {
+		opened.discard();
+	} else if (opened.isUnsaved()) {
+		// Typed meanwhile.
+		void lookAtDisk(note.hash);
+		return;
+	}
+	leaveNote();
 }
 
 currentPath = path;
@@ -489,7 +528,12 @@ if (kept && view) {
 if (activeLoadToken !== token) {
 return;
 }
-	setEditorError(cause, 'note-detail', () => void loadNote(path));
+	if (opened && opened === openNote) {
+		setReadOnly(false);
+		setSaveError(cause, 'note-detail', () => void loadNote(path, discard));
+	} else {
+		setEditorError(cause, 'note-detail', () => void loadNote(path));
+	}
 loading = false;
 } finally {
 if (activeLoadToken === token) {
@@ -522,7 +566,7 @@ return;
 }
 // Remember the hash the server just wrote so the watcher's NoteUpdated
 // echo for this toggle is suppressed when it arrives.
-note.hash = response.hash;
+// The open text is still that of before, so it must not count as made from this version.
 externalChangeDedup.rememberHash(response.hash);
 await loadNote(note.path);
 } catch (cause) {
@@ -544,7 +588,7 @@ if (changedPath !== currentPath) {
 return;
 }
 const outcome = externalChangeDedup.handle({ path: changedPath, hash: changedHash }, dirty);
-applyExternalChangeOutcome(changedPath, outcome, changedHash);
+if (isOfOthers(outcome)) void lookAtDisk(changedHash);
 }
 
 export function refreshSqlBlocks() {
@@ -566,9 +610,7 @@ const path = currentPath;
 if (!path) {
 return;
 }
-openNote?.discard();
-tabStore.markDirty(path, false);
-await loadNote(path);
+await loadNote(path, true);
 }
 
 async function handleKeepMine() {
