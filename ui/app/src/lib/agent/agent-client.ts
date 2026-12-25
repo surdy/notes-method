@@ -114,6 +114,10 @@ export function resolveTauriBridge(): TauriBridge | null {
 export class TauriAgentClient implements AgentClient {
 	/** Settled when the page gets the events that it asked for. */
 	private readonly listening: Promise<void>[] = [];
+	/** Sessions whose start waits for that. */
+	private readonly waiting = new Set<string>();
+	/** How many want to know what an agent asks. */
+	private asked = 0;
 
 	constructor(private readonly bridge: TauriBridge) {}
 
@@ -127,7 +131,17 @@ export class TauriAgentClient implements AgentClient {
 
 	async startSession(opts: StartSessionOptions): Promise<StartSessionResult> {
 		// The agent may ask for something at once, and waits until the page answers.
-		await Promise.all(this.listening);
+		this.waiting.add(opts.sessionId);
+		try {
+			await Promise.all(this.listening);
+		} catch (err) {
+			this.waiting.delete(opts.sessionId);
+			throw err;
+		}
+		// Nobody would answer the agent if the chat was left meanwhile.
+		if (!this.waiting.delete(opts.sessionId) || this.asked === 0) {
+			throw new Error('The chat was left before the agent started.');
+		}
 		return (await this.bridge.invoke('agent_start', { opts })) as StartSessionResult;
 	}
 
@@ -154,6 +168,8 @@ export class TauriAgentClient implements AgentClient {
 	}
 
 	async stop(sessionId: string): Promise<void> {
+		// The desktop app does not know a session yet that was not started.
+		if (this.waiting.delete(sessionId)) return;
 		await this.bridge.invoke('agent_stop', { sessionId });
 	}
 
@@ -197,10 +213,17 @@ export class TauriAgentClient implements AgentClient {
 	}
 
 	onPermission(cb: (event: PermissionEvent) => void): () => void {
-		return this.subscribe(AGENT_PERMISSION, (payload) => {
+		const unsubscribe = this.subscribe(AGENT_PERMISSION, (payload) => {
 			const p = payload as PermissionEvent | undefined;
 			if (p) cb(p);
 		});
+		let disposed = false;
+		this.asked += 1;
+		return () => {
+			if (!disposed) this.asked -= 1;
+			disposed = true;
+			unsubscribe();
+		};
 	}
 
 	private subscribe(event: string, handler: (payload: unknown) => void): () => void {

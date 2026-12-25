@@ -1332,3 +1332,393 @@ describe('ChatStore customizations & persona routing (#210/#212)', () => {
 		expect(store.threads.find((t) => t.id === 't-new-1')?.acp_session_id).toBe('acp-after-toggle');
 	});
 });
+
+/** A desktop app that can stay at a point until `goOn`, where the agent may also ask. */
+class SlowDesktop extends MockAgentClient {
+	/** The agents that run or start, by the session. */
+	agents = new Map<string, { readOnly: boolean; model: string; agent: string }>();
+	/** Those that are not there yet, which get no commands. */
+	private starting = new Set<string>();
+	private ended = new Set<string>();
+	private ends = new Map<string, (error: Error) => void>();
+	private open = new Map<string, () => void>();
+	private go: () => void = () => {};
+	private requests = 0;
+	/** The point to stay at, and whether the agent asks there. */
+	hold: { point: 'start' | 'mode' | 'model' | 'turn'; asks: boolean } | null = null;
+	reached = false;
+
+	goOn(): void {
+		this.hold = null;
+		this.go();
+	}
+
+	override async listAgents(): Promise<AgentInfo[]> {
+		return ['copilot', 'claude'].map((id) => ({ id, name: id, available: true }));
+	}
+
+	private async stay(point: string, sessionId: string): Promise<void> {
+		if (this.hold?.point !== point) return;
+		const { asks } = this.hold;
+		this.hold = null;
+		const ended = new Promise<void>((_, reject) => this.ends.set(sessionId, reject));
+		const free = new Promise<void>((resolve) => {
+			this.go = resolve;
+			if (!asks) return;
+			const requestId = `req-${(this.requests += 1)}`;
+			this.open.set(requestId, resolve);
+			this.emitPermission({
+				sessionId,
+				requestId,
+				readOnly: this.agents.get(sessionId)!.readOnly,
+				request: { tool: 'Write', kind: 'edit' }
+			});
+			// Only an answer helps.
+			this.go = () => {};
+		});
+		this.reached = true;
+		await Promise.race([free, ended]);
+	}
+
+	private async startUp(point: string, sessionId: string): Promise<void> {
+		this.starting.add(sessionId);
+		await this.stay(point, sessionId);
+		this.starting.delete(sessionId);
+	}
+
+	override async startSession(opts: unknown): Promise<StartSessionResult> {
+		const { sessionId, readOnly, agent } = opts as {
+			sessionId: string;
+			readOnly: boolean;
+			agent: string;
+		};
+		this.startCalls.push(opts);
+		if (this.ended.has(sessionId)) throw new Error('ended before');
+		this.agents.set(sessionId, { readOnly, model: 'a', agent });
+		await this.startUp('start', sessionId);
+		const options = ['a', 'b'].map((id) => ({ id, name: id }));
+		return { sessionId, models: { current: 'a', options }, acpSessionId: `acp-${sessionId}` };
+	}
+
+	override async setReadOnly(sessionId: string, readOnly: boolean): Promise<string | null> {
+		const { agent } = this.running(sessionId);
+		this.agents.set(sessionId, { readOnly, model: 'a', agent });
+		await this.startUp('mode', sessionId);
+		return `acp-${sessionId}-${readOnly}`;
+	}
+
+	override async selectModel(sessionId: string, value: string): Promise<void> {
+		this.running(sessionId);
+		await this.stay('model', sessionId);
+		this.running(sessionId).model = value;
+	}
+
+	override async sendPrompt(sessionId: string, text: string): Promise<void> {
+		this.running(sessionId);
+		this.prompts.push({ sessionId, text });
+		void this.stay('turn', sessionId).then(
+			() => {
+				this.emit(sessionId, { type: 'agent_message_delta', text: `to ${text}` });
+				this.emit(sessionId, { type: 'done', result: null });
+			},
+			() => {}
+		);
+	}
+
+	override async answerPermission(requestId: string, decision: PermissionDecision) {
+		this.answered.push({ requestId, decision });
+		this.open.get(requestId)?.();
+		return this.open.delete(requestId);
+	}
+
+	override async stop(sessionId: string): Promise<void> {
+		this.stopped.push(sessionId);
+		this.ended.add(sessionId);
+		this.agents.delete(sessionId);
+		this.open.clear();
+		this.ends.get(sessionId)?.(new Error('the session was ended'));
+	}
+
+	private running(sessionId: string) {
+		const agent = this.agents.get(sessionId);
+		if (!agent) throw new Error(`no such session '${sessionId}'`);
+		if (this.starting.has(sessionId)) throw new Error('the agent still starts');
+		return agent;
+	}
+}
+
+describe('every action in every phase of a session', () => {
+	const settle = () => new Promise((resolve) => setTimeout(resolve, 5));
+
+	async function openChat() {
+		const client = new SlowDesktop();
+		const { api, appended } = fakeTranscripts();
+		const perms = fakePermissions();
+		const store = new ChatStore('work', client, { transcripts: api, permissions: perms.api });
+		await store.loadThreads();
+		await store.loadAgents();
+		store.start();
+		/** Lets a call of the daemon wait until `goOn`. */
+		const holdBack = (mock: unknown) => {
+			const { goOn } = client;
+			const gate = new Promise<void>((resolve) => {
+				client.goOn = () => {
+					resolve();
+					goOn.call(client);
+				};
+			});
+			const fn = mock as ReturnType<typeof vi.fn>;
+			const original = fn.getMockImplementation() as (...args: unknown[]) => unknown;
+			fn.mockImplementationOnce(async (...args: unknown[]) => {
+				client.reached = true;
+				await gate;
+				return original(...args);
+			});
+		};
+		const send = (text: string) => {
+			store.input = text;
+			return store.send();
+		};
+		const hold = (point: 'start' | 'mode' | 'model' | 'turn', asks: boolean) => {
+			client.hold = { point, asks };
+		};
+		const errors: unknown[] = [];
+		/** What the panel calls without waiting for it. */
+		const begin = (work: Promise<unknown>) => void work.catch((error) => errors.push(error));
+		return { client, store, api, perms, appended, holdBack, hold, send, begin, errors };
+	}
+	type Chat = Awaited<ReturnType<typeof openChat>>;
+
+	/** What has begun when the action comes. Those with `first` have sent that message. */
+	const phases: Record<string, (chat: Chat) => unknown> = {
+		'no session': () => {},
+		'the grants are read': ({ store, holdBack, perms, begin }) => {
+			holdBack(perms.api.listGrants);
+			begin(store.prepareSession());
+		},
+		'the agent starts': ({ store, hold, begin }) => {
+			hold('start', false);
+			begin(store.prepareSession());
+		},
+		'the agent asks at the start': ({ store, hold, begin }) => {
+			hold('start', true);
+			begin(store.prepareSession());
+		},
+		'first: the thread is made': ({ send, holdBack, api, begin }) => {
+			holdBack(api.createThread);
+			begin(send('first'));
+		},
+		'first: the message is saved': ({ send, holdBack, api, begin }) => {
+			holdBack(api.appendMessage);
+			begin(send('first'));
+		},
+		'first: the agent starts': ({ send, hold, begin }) => {
+			hold('start', false);
+			begin(send('first'));
+		},
+		'first: the agent asks at the start': ({ send, hold, begin }) => {
+			hold('start', true);
+			begin(send('first'));
+		},
+		'no message yet': ({ store }) => store.prepareSession(),
+		'first: the turn runs': ({ send, hold, begin }) => {
+			hold('turn', false);
+			begin(send('first'));
+		},
+		'first: the agent asks in the turn': ({ send, hold, begin }) => {
+			hold('turn', true);
+			begin(send('first'));
+		},
+		'the mode changes': async ({ store, hold, begin }) => {
+			await store.prepareSession();
+			hold('mode', false);
+			begin(store.setReadOnly(false));
+		},
+		'the new mode asks': async ({ store, hold, begin }) => {
+			await store.prepareSession();
+			hold('mode', true);
+			begin(store.setReadOnly(false));
+		},
+		'first: the mode changes': async ({ store, hold, send, begin }) => {
+			await store.prepareSession();
+			hold('mode', true);
+			begin(store.setReadOnly(false));
+			begin(send('first'));
+		},
+		'the choice of a model asks': async ({ store, hold, begin }) => {
+			await store.prepareSession();
+			hold('model', true);
+			begin(store.selectModel('b'));
+		}
+	};
+
+	/** The ones that end what runs, except `stop` where there is nothing to stop. */
+	const leaving: Record<string, (chat: Chat) => unknown> = {
+		stop: ({ store }) => store.stop(),
+		'new chat': ({ store }) => store.newThread(),
+		'open another chat': ({ store }) => store.openThread('t-existing'),
+		'delete the chat': ({ store }) => store.deleteThread(store.currentThreadId ?? 't-existing'),
+		'choose another agent': ({ store }) => store.selectAgent('claude'),
+		'end the session': ({ store }) => store.endSession()
+	};
+	const staying: Record<string, (chat: Chat) => unknown> = {
+		nothing: () => {},
+		allow: ({ store }) => store.answerPermission('allow_once'),
+		refuse: ({ store }) => store.answerPermission('deny'),
+		'change the mode': ({ store }) => store.toggleReadOnly(),
+		'choose a model': ({ store }) => store.selectModel('b'),
+		'send a message': ({ send }) => send('second')
+	};
+	const table = (actions: Record<string, unknown>) =>
+		Object.keys(phases).flatMap((phase) => Object.keys(actions).map((name) => [phase, name]));
+
+	async function reach(phase: string): Promise<Chat> {
+		const chat = await openChat();
+		await phases[phase](chat);
+		if (!['no session', 'no message yet'].includes(phase)) {
+			await vi.waitFor(() => expect(chat.client.reached).toBe(true));
+		}
+		return chat;
+	}
+
+	/** Only the agent of the chat runs, as the chat shows it, and a message gets to it. */
+	async function expectToWork({ client, store, send, appended, errors }: Chat): Promise<void> {
+		expect(errors).toEqual([]);
+		expect(store.pendingPermission).toBeNull();
+		expect(store.busy).toBe(false);
+		expect(store.errorMessage).toBeNull();
+		expect([...client.agents.keys()]).toEqual(store.sessionId ? [store.sessionId] : []);
+		await send('last');
+		await settle();
+		expect(client.prompts.at(-1)).toEqual({ sessionId: store.sessionId, text: 'last' });
+		expect(appended.slice(-2).map(({ threadId, content }) => [threadId, content])).toEqual([
+			[store.currentThreadId, 'last'],
+			[store.currentThreadId, 'to last']
+		]);
+		expect([...client.agents.entries()]).toEqual([
+			[
+				store.sessionId,
+				{ readOnly: store.readOnly, model: store.selectedModel, agent: store.selectedAgent }
+			]
+		]);
+		expect(store.busy).toBe(false);
+		expect(store.errorMessage).toBeNull();
+	}
+
+	it.each(table(leaving))('%s: %s', async (phase, name) => {
+		const chat = await reach(phase);
+		const { client, store, appended, api } = chat;
+		const first = phase.startsWith('first');
+		const goesOn = name === 'delete the chat' && !store.currentThreadId;
+		const keepsAgent =
+			goesOn || (name === 'stop' && !store.busy && !/agent (starts|asks)/.test(phase));
+		const before = [...client.agents.keys()];
+		const sent = client.prompts.length;
+		const starts = client.startCalls.length;
+		const left = leaving[name](chat);
+		if (!keepsAgent) {
+			// At once, without waiting for anything that is slow.
+			if (name !== 'delete the chat') {
+				expect(store.pendingPermission).toBeNull();
+				expect(store.busy).toBe(false);
+			}
+			await settle();
+			for (const id of before) expect(client.stopped).toContain(id);
+		}
+		await left;
+		client.goOn();
+		await store.answerPermission('allow_once');
+		await settle();
+		if (!keepsAgent) {
+			expect(client.prompts).toHaveLength(sent);
+			// Only another agent is prepared at once.
+			const more = name === 'choose another agent' ? 1 : 0;
+			expect(client.startCalls).toHaveLength(starts + more);
+		}
+		if (first && name === 'stop') {
+			expect(store.currentThreadId).toBe('t-new-1');
+			expect(appended).toEqual([{ threadId: 't-new-1', role: 'user', content: 'first' }]);
+		}
+		if (name === 'new chat') expect(store.currentThreadId).toBeNull();
+		if (name === 'open another chat') expect(store.currentThreadId).toBe('t-existing');
+		await expectToWork(chat);
+		if (first && name === 'stop') expect(api.createThread).toHaveBeenCalledTimes(1);
+	});
+
+	it.each(table(staying))('%s: %s', async (phase, name) => {
+		const chat = await reach(phase);
+		const { client, store } = chat;
+		const chosen = name === 'choose a model' || phase === 'the choice of a model asks';
+		const readOnly = store.readOnly !== (name === 'change the mode');
+		const wasBusy = store.busy;
+		const done = staying[name](chat);
+		await settle();
+		// An agent of the other mode is stopped, and the one that takes its place asks no more.
+		client.goOn();
+		await store.answerPermission('allow_once');
+		await done;
+		await settle();
+		const texts = client.prompts.map((prompt) => prompt.text);
+		const sent = name === 'send a message' && !wasBusy ? ['second'] : [];
+		expect(texts).toEqual(phase.startsWith('first') ? ['first'] : sent);
+		expect(client.stopped).toEqual([]);
+		expect(store.readOnly).toBe(readOnly);
+		await expectToWork(chat);
+		if (chosen) expect(store.selectedModel).toBe('b');
+	});
+
+	it('shows the chat that was opened last', async () => {
+		const { client, store, api, holdBack } = await openChat();
+		holdBack(api.listMessages);
+		const opened = store.openThread('t-existing');
+		store.newThread();
+		client.goOn();
+		await opened;
+		expect(store.conversation.items).toEqual([]);
+	});
+
+	it('says nothing in a new chat about an answer in the old one', async () => {
+		const { client, store, hold, send } = await openChat();
+		hold('turn', true);
+		await send('first');
+		let reply!: (open: boolean) => void;
+		client.answerPermission = () => new Promise((resolve) => (reply = resolve));
+		const answered = store.answerPermission('allow_once');
+		store.newThread();
+		reply(false);
+		await answered;
+		expect(store.errorMessage).toBeNull();
+	});
+
+	it('does not apply a later answer for an inline command that was stopped', async () => {
+		const client = new SlowDesktop();
+		const applied: string[] = [];
+		const store = new ChatStore('work', client, {
+			transcripts: fakeTranscripts().api,
+			applyToEditor: (_mode, text) => applied.push(text) > 0
+		});
+		await store.loadAgents();
+		store.start();
+		client.hold = { point: 'turn', asks: false };
+		await store.runInlineCommand({ instruction: 'shorten', selection: 'text' });
+		await store.stop();
+		store.input = 'hi';
+		await store.send();
+		await settle();
+		expect(client.prompts.map((prompt) => prompt.text)).toEqual(['shorten', 'hi']);
+		expect(applied).toEqual([]);
+	});
+
+	it.each(Object.keys(phases))('%s: leave the panel', async (phase) => {
+		const chat = await reach(phase);
+		const { client, store } = chat;
+		void store.endSession();
+		store.dispose();
+		await settle();
+		client.goOn();
+		await settle();
+		void store.prepareSession();
+		await settle();
+		expect([...client.agents.keys()]).toEqual([]);
+	});
+});

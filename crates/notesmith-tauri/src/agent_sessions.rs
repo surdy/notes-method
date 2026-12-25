@@ -3,7 +3,7 @@
 //! A session belongs to the window that started it, from the moment it starts. The maps are
 //! private here, so that a command can reach a session only with the label of its window.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
@@ -11,7 +11,12 @@ use notesmith_agent::PermissionDecision;
 use tokio::sync::{oneshot, watch};
 
 /// The sessions of all windows, with what the bridge keeps for each.
-pub struct Sessions<T>(HashMap<String, Session<T>>);
+pub struct Sessions<T> {
+    running: HashMap<String, Session<T>>,
+    /// The windows and ids of the sessions that a page has ended. The command that starts one,
+    /// or builds it anew, can come after the one that ends it.
+    ended: HashSet<(String, String)>,
+}
 
 struct Session<T> {
     /// The label of the window that it belongs to.
@@ -35,16 +40,27 @@ fn is_over(session: &SessionState) -> bool {
 
 impl<T> Default for Sessions<T> {
     fn default() -> Self {
-        Self(HashMap::new())
+        Self {
+            running: HashMap::new(),
+            ended: HashSet::new(),
+        }
     }
 }
 
 impl<T> Sessions<T> {
     /// Add a session before its agent starts. One of the window with the same id ends. The
-    /// page can choose the id, but not that of a session of another window.
+    /// page can choose the id, but not that of a session of another window. Refused also if
+    /// the page has ended the session already.
     pub fn begin(&mut self, window: &str, id: &str, data: T) -> Result<SessionState, String> {
-        if self.0.get(id).is_some_and(|other| other.window != window) {
+        if self
+            .running
+            .get(id)
+            .is_some_and(|other| other.window != window)
+        {
             return Err(format!("the session '{id}' cannot be started"));
+        }
+        if self.ended.contains(&(window.to_string(), id.to_string())) {
+            return Err("the session was ended before the agent started".to_string());
         }
         let (alive, state) = watch::channel(());
         let window = window.to_string();
@@ -53,7 +69,7 @@ impl<T> Sessions<T> {
             alive,
             data,
         };
-        self.0.insert(id.to_string(), session);
+        self.running.insert(id.to_string(), session);
         Ok(state)
     }
 
@@ -64,7 +80,7 @@ impl<T> Sessions<T> {
 
     /// The session that `begin` returned this state for, unless it is over.
     pub fn started(&mut self, id: &str, state: &SessionState) -> Option<&mut T> {
-        let session = self.0.get_mut(id)?;
+        let session = self.running.get_mut(id)?;
         (!is_over(state) && session.alive.subscribe().same_channel(state))
             .then_some(&mut session.data)
     }
@@ -72,17 +88,19 @@ impl<T> Sessions<T> {
     /// End the session, if it belongs to the window.
     pub fn end(&mut self, window: &str, id: &str) {
         if self.session(window, id).is_ok() {
-            self.0.remove(id);
+            self.running.remove(id);
         }
+        self.ended.insert((window.to_string(), id.to_string()));
     }
 
     /// The window is closed or loads another page.
     pub fn leave_page(&mut self, window: &str) {
-        self.0.retain(|_, session| session.window != window);
+        self.running.retain(|_, session| session.window != window);
+        self.ended.retain(|(ended, _)| ended != window);
     }
 
     fn session(&mut self, window: &str, id: &str) -> Result<&mut Session<T>, String> {
-        self.0
+        self.running
             .get_mut(id)
             .filter(|session| session.window == window)
             .ok_or_else(|| format!("no such session '{id}'"))
@@ -193,6 +211,21 @@ mod tests {
         sessions.end("a", "s");
         assert!(sessions.of("a", "s").is_err());
         assert!(is_over(&state));
+    }
+
+    #[test]
+    fn a_session_that_the_page_ended_does_not_start() {
+        let mut sessions = Sessions::default();
+        // Another window cannot prevent it.
+        sessions.end("b", "early");
+        assert!(sessions.begin("a", "early", ()).is_ok());
+        for id in ["early", "unknown"] {
+            sessions.end("a", id);
+            assert!(sessions.begin("a", id, ()).is_err(), "{id}");
+            assert!(sessions.of("a", id).is_err(), "{id}");
+        }
+        sessions.leave_page("a");
+        assert!(sessions.ended.iter().all(|(window, _)| window == "b"));
     }
 
     #[test]
