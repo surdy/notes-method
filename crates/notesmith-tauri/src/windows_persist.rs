@@ -11,6 +11,7 @@
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, PoisonError};
 
 use serde::{Deserialize, Serialize};
 
@@ -86,7 +87,10 @@ pub fn load(path: &Path) -> io::Result<Option<WindowsFile>> {
 }
 
 /// Atomically write `windows.json` by serialising to a sibling `.tmp` file
-/// and renaming. The parent directory must already exist.
+/// and renaming. Missing parent directories are created.
+///
+/// Several windows can change at once, and all write the same `.tmp` file, so one save waits
+/// for the other.
 pub fn save(path: &Path, file: &WindowsFile) -> io::Result<()> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)?;
@@ -101,6 +105,8 @@ pub fn save(path: &Path, file: &WindowsFile) -> io::Result<()> {
     };
     let bytes = serde_json::to_vec_pretty(file)
         .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
+    static SAVING: Mutex<()> = Mutex::new(());
+    let _one_at_a_time = SAVING.lock().unwrap_or_else(PoisonError::into_inner);
     fs::write(&tmp_path, bytes)?;
     fs::rename(&tmp_path, path)?;
     Ok(())
@@ -250,6 +256,29 @@ mod tests {
         let tmp = path.with_extension("json.tmp");
         assert!(!tmp.exists(), "leftover tmp file: {tmp:?}");
         assert!(path.exists());
+    }
+
+    #[test]
+    fn saves_at_the_same_time_all_succeed_and_the_file_is_always_whole() {
+        const THREADS: usize = 4;
+        let path = windows_file_path(&tmp_dir());
+        let start = std::sync::Barrier::new(THREADS);
+        std::thread::scope(|scope| {
+            for thread in 0..THREADS {
+                let (path, start) = (&path, &start);
+                scope.spawn(move || {
+                    // Of different lengths, so that a mix of two is no valid JSON.
+                    let mut file = sample_file();
+                    file.windows[0].vault = "v".repeat(1 + 5000 * thread);
+                    start.wait();
+                    for _ in 0..300 {
+                        save(path, &file).unwrap();
+                        let loaded = load(path).unwrap().expect("a whole file");
+                        assert_eq!(loaded.windows.len(), 2);
+                    }
+                });
+            }
+        });
     }
 
     #[test]
