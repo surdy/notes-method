@@ -17,6 +17,7 @@ use std::time::Duration;
 use notesmith_embed::{EmbedWorker, Embedder, EmbeddingStore, WorkerReport};
 use tokio::task::JoinHandle;
 
+use crate::changed_folders::in_place;
 use crate::server::SharedAppState;
 use crate::vault_folder::VaultProblems;
 
@@ -180,7 +181,9 @@ fn spawn_embed_worker(
                     continue;
                 }
             };
-            match run_embed_pass(&vault_name_inner, &root, &db_path, embedder.as_ref()) {
+            let pass =
+                in_place(|| run_embed_pass(&vault_name_inner, &root, &db_path, embedder.as_ref()));
+            match pass {
                 Ok(report) => {
                     if report.embedded > 0
                         || report.moved > 0

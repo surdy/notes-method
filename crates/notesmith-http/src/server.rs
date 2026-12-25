@@ -7,6 +7,7 @@ use std::{
         Arc, Mutex,
         atomic::{AtomicBool, AtomicUsize},
     },
+    time::Duration,
 };
 
 use anyhow::{Context, anyhow};
@@ -488,16 +489,21 @@ pub async fn serve_shared_with_listener(
     state: SharedAppState,
     remove_lockfile_on_shutdown: bool,
 ) -> anyhow::Result<()> {
-    let (shutdown_rx, access) = {
+    let (shutdown_tx, shutdown_rx, access) = {
         let state = state.read().await;
-        (state.shutdown_rx.clone(), state.access.clone())
+        (
+            state.shutdown_tx.clone(),
+            state.shutdown_rx.clone(),
+            state.access.clone(),
+        )
     };
 
     let router = GuardedRouter::new(routes(state.clone(), app_build_dir()), access);
 
     // With the address of the peer, for `FromThisComputer`.
     let service = ServiceExt::<Request>::into_make_service_with_connect_info::<SocketAddr>(router);
-    axum::serve(listener, service)
+    let (stopping, is_stopping) = tokio::sync::oneshot::channel();
+    let served = axum::serve(listener, service)
         .with_graceful_shutdown(async move {
             if let Err(error) = wait_for_shutdown_signal(shutdown_rx).await {
                 tracing::warn!("graceful shutdown signal listener failed: {error}");
@@ -507,11 +513,31 @@ pub async fn serve_shared_with_listener(
                 if let Err(error) = DaemonLockfile::remove() {
                     tracing::warn!("failed to remove daemon lockfile during shutdown: {error}");
                 }
+                notesmith_index::stop_indexing();
             }
+            // The streams of events end with this. Nobody else would end them.
+            let _ = shutdown_tx.send(true);
+            let _ = stopping.send(());
         })
-        .await
-        .context("failed to serve notesmith-http")
+        .into_future();
+    let too_long = async {
+        if is_stopping.await.is_err() {
+            std::future::pending::<()>().await;
+        }
+        tokio::time::sleep(LONGEST_STOP).await;
+    };
+    tokio::select! {
+        served = served => served.context("failed to serve notesmith-http"),
+        () = too_long => {
+            tracing::warn!("stopping, although some requests are not answered yet");
+            Ok(())
+        }
+    }
 }
+
+/// How long requests that are under way may take when the daemon stops. A drive that hangs
+/// would keep them for good.
+const LONGEST_STOP: Duration = Duration::from_secs(30);
 
 pub async fn serve_with_listener(listener: TcpListener, state: AppState) -> anyhow::Result<()> {
     serve_shared_with_listener(listener, Arc::new(RwLock::new(state)), false).await
@@ -963,7 +989,7 @@ fn default_global_config_path() -> PathBuf {
 
 #[cfg(test)]
 mod tests {
-    use std::{collections::BTreeMap, fs, path::PathBuf, time::Duration};
+    use std::{collections::BTreeMap, fs, path::PathBuf};
 
     use axum::{body::Body, http::Request};
     use notesmith_config::{GlobalConfig, VaultConfig, VaultRegistration};

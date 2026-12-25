@@ -16,6 +16,7 @@ use tantivy::{
 };
 
 use crate::indexer::extract_note_metadata;
+use crate::stop::check_not_stopping;
 use crate::wait::{InUse, WaitBudget};
 
 /// Others are done sooner, except for a reindex of a big vault.
@@ -85,6 +86,7 @@ impl SearchIndex {
         writer.delete_term(Term::from_field_text(self.vault_name_field, vault_name));
 
         for note in notes {
+            check_not_stopping()?;
             writer.add_document(self.document_for(vault_name, note))?;
         }
 
@@ -123,6 +125,7 @@ impl SearchIndex {
             writer.delete_term(Term::from_field_text(self.path_field, path));
         }
         for note in changed {
+            check_not_stopping()?;
             writer.add_document(self.document_for(vault_name, note))?;
         }
         self.commit(writer)
