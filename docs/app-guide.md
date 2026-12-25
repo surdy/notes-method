@@ -409,6 +409,8 @@ Connections are **per window** (ADR 0017): a local and a remote vault can be ope
 
 The saved server list persists in `servers.json` (next to `windows.json` in the app config dir) and survives restarts. The default server (drives which connection new windows prefer) is non-destructive — it never re-points open windows. **Removing a server, or changing its URL, is blocked while a window is still open against it** — close those windows first.
 
+The desktop app asks in a dialog of the system before it adds a server or changes the address of one, and shows the address. Allow it only if you just made that change. A saved token belongs to the scheme, host and port it was entered for: when one of them changes, the token is removed and has to be entered again.
+
 ### Migrating from `NOTESMITH_DESKTOP_DAEMON_URL`
 
 Earlier builds used the `NOTESMITH_DESKTOP_DAEMON_URL` environment variable to force a remote daemon. **It is no longer supported and is ignored.** Add your server in **Settings → Connection** and open it from the **New Window** menu instead — the saved server list is now the only way to configure remote connections.

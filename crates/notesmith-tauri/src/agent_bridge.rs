@@ -1276,27 +1276,9 @@ pub async fn mcp_servers_set(app: AppHandle, config: McpConfigDto) -> Result<(),
         .unwrap_or_default()
         .mcp;
     let mcp = dto_to_mcp_config(config, &old);
-    let mut changes = crate::approval::new_mcp_servers(&old, &mcp);
-    let companion = &mcp.companion_memory;
-    let address = || {
-        let servers = app.state::<crate::ServersState>().snapshot();
-        let id = companion.server_id.as_deref()?;
-        servers.get(id).map(|server| server.url.clone())
-    };
-    let asked = address();
-    if companion.enabled && *companion != old.companion_memory {
-        // A server that is not there is asked when it is added.
-        if let Some(url) = &asked {
-            let vault = companion.vault.as_deref();
-            changes.push(crate::approval::companion_server(url, vault));
-        }
-    }
-    crate::approval::ask(&app, changes).await?;
-    if companion.enabled && address() != asked {
-        return Err(
-            "Not saved: the address of the companion server changed meanwhile.".to_string(),
-        );
-    }
+    let servers = app.state::<crate::ServersState>();
+    let ask = |changes| crate::approval::ask(&app, changes);
+    crate::server_edits::allow_mcp(&servers, &old, &mcp, ask).await?;
     let mut global = notesmith_config::GlobalConfig::load().unwrap_or_default();
     global.mcp = mcp;
     global.save_to(&path).map_err(|error| error.to_string())

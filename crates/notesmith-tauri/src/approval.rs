@@ -80,6 +80,25 @@ pub fn new_mcp_servers(old: &McpConfig, new: &McpConfig) -> Vec<String> {
         .collect()
 }
 
+/// A server that is not in the list yet.
+pub fn new_server(name: &str, url: &str) -> String {
+    format!(
+        "New server {} at the address\n{}",
+        quoted(name),
+        quoted(url)
+    )
+}
+
+/// Another address for a server in the list.
+pub fn moved_server(name: &str, old_url: &str, new_url: &str) -> String {
+    format!(
+        "Server {} moves from the address\n{}\nto\n{}",
+        quoted(name),
+        quoted(old_url),
+        quoted(new_url)
+    )
+}
+
 /// The vault of a saved server that agents get besides the open one.
 pub fn companion_server(url: &str, vault: Option<&str>) -> String {
     let vault = quoted(vault.unwrap_or_default());

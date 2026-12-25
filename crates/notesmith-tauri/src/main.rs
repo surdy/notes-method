@@ -52,6 +52,7 @@ mod approval;
 mod deep_link;
 mod dialog;
 mod navigation;
+mod server_edits;
 
 use deep_link::{CheckedAction, LinkAction, PageMessage, Refusal};
 
@@ -3031,7 +3032,9 @@ async fn open_folder_as_vault(
         body["kit"] = serde_json::Value::String(kit.to_string());
     }
 
-    let client = reqwest::Client::new();
+    let client = server_edits::client_builder()
+        .build()
+        .map_err(|error| error.to_string())?;
     let response = with_bearer(client.post(&url), target.token.as_deref())
         .json(&body)
         .send()
@@ -3277,10 +3280,8 @@ fn connection_cached_vaults(app: tauri::AppHandle) -> Vec<ConnectionCachedVaults
     cached_vaults_for_settings(&servers, &cache, SystemTime::now(), VAULT_CACHE_TTL)
 }
 
-/// Add a new server. Validates the name and URL; returns the created entry.
-///
-/// The id comes from the name. If the companion vault names a server with this id that is not
-/// there, the new one becomes the server of the agents, which is asked.
+/// Add a new server after the user allowed it. Validates the name and URL; returns the created
+/// entry.
 #[tauri::command]
 async fn connection_add(
     app: tauri::AppHandle,
@@ -3288,25 +3289,22 @@ async fn connection_add(
     url: String,
     token: Option<String>,
 ) -> Result<ServerView, String> {
-    let input = ServerInput { name, url, token };
-    let mut preview = app.state::<ServersState>().snapshot();
-    let new_id = preview
-        .add(input.clone())
-        .map_err(|error| error.to_string())?;
-    let new_url = &preview.get(&new_id).expect("entry was just added").url;
-    approval::ask(&app, companion_address_change(&new_id, new_url)).await?;
-    let view = app.state::<ServersState>().mutate(|file| {
-        // On a copy, because `mutate` saves what it gets, also after an error.
-        let mut next = file.clone();
-        let id = next.add(input).map_err(|error| error.to_string())?;
-        if id != new_id {
-            return Err("The list of servers changed meanwhile. Try again.".to_string());
-        }
-        *file = next;
-        Ok::<_, String>(file.get(&id).expect("entry was just added").view())
-    })?;
+    let view = server_edits::add(
+        &app.state::<ServersState>(),
+        &companion_memory(),
+        ServerInput { name, url, token },
+        |changes| approval::ask(&app, changes),
+    )
+    .await?;
     tauri::async_runtime::spawn(refresh_vault_cache(app.clone()));
     Ok(view)
+}
+
+fn companion_memory() -> notesmith_config::CompanionMemoryConfig {
+    notesmith_config::GlobalConfig::load()
+        .unwrap_or_default()
+        .mcp
+        .companion_memory
 }
 
 /// User-facing message for the open-window guard on destructive server edits
@@ -3317,11 +3315,11 @@ fn open_windows_guard_message(name: &str, count: usize, action: &str) -> String 
 }
 
 /// Update an existing server. Omitted fields are left unchanged; a blank
-/// `token` clears the stored credential.
+/// `token` clears the stored credential, and so does a URL with another origin.
 ///
-/// **URL changes are blocked while windows are open** against this server, so a
-/// live window never silently swaps the daemon it talks to (ADR 0017 Phase D).
-/// Rename and token edits are always allowed.
+/// **URL changes are asked, and blocked while windows are open** against this
+/// server, so a live window never silently swaps the daemon it talks to (ADR
+/// 0017 Phase D). Rename and token edits are always allowed.
 #[tauri::command]
 async fn connection_update(
     app: tauri::AppHandle,
@@ -3330,44 +3328,22 @@ async fn connection_update(
     url: Option<String>,
     token: Option<String>,
 ) -> Result<ServerView, String> {
-    let mut preview = app.state::<ServersState>().snapshot();
-    if let Some(current) = preview.get(&id) {
-        let view = current.view();
-        if servers::update_changes_url(&view.url, &url) {
-            let open = app.state::<WindowConnections>().windows_for_server(&id);
-            if !open.is_empty() {
-                return Err(open_windows_guard_message(
-                    &view.name,
-                    open.len(),
-                    "changing its URL",
-                ));
-            }
-            preview
-                .update(&id, None, url.clone(), None)
-                .map_err(|error| error.to_string())?;
-            let new_url = &preview.get(&id).expect("entry exists").url;
-            approval::ask(&app, companion_address_change(&id, new_url)).await?;
-        }
-    }
-    let view = app.state::<ServersState>().mutate(|file| {
-        file.update(&id, name, url, token)
-            .map_err(|error| error.to_string())?;
-        Ok::<_, String>(file.get(&id).expect("entry exists after update").view())
-    })?;
+    let open_windows = || {
+        app.state::<WindowConnections>()
+            .windows_for_server(&id)
+            .len()
+    };
+    let view = server_edits::update(
+        &app.state::<ServersState>(),
+        &companion_memory(),
+        &id,
+        server_edits::Patch { name, url, token },
+        open_windows,
+        |changes| approval::ask(&app, changes),
+    )
+    .await?;
     tauri::async_runtime::spawn(refresh_vault_cache(app.clone()));
     Ok(view)
-}
-
-/// Agents use the companion vault of a saved server, so its address is that of an MCP server.
-fn companion_address_change(server_id: &str, new_url: &str) -> Vec<String> {
-    let companion = notesmith_config::GlobalConfig::load()
-        .unwrap_or_default()
-        .mcp
-        .companion_memory;
-    (companion.enabled && companion.server_id.as_deref() == Some(server_id))
-        .then(|| approval::companion_server(new_url, companion.vault.as_deref()))
-        .into_iter()
-        .collect()
 }
 
 /// Remove a server. Blocked while windows are open against it, so an open
@@ -3400,6 +3376,8 @@ fn connection_remove(app: tauri::AppHandle, id: String) -> Result<(), String> {
 /// for a remote daemon. When switching the default to local, the local daemon
 /// is started if it isn't already running so the default connection is live;
 /// switching to remote never spawns one.
+///
+/// This is not asked, because the user allowed every address in the list when it was saved.
 #[tauri::command]
 async fn connection_set_active(
     app: tauri::AppHandle,
@@ -3463,7 +3441,7 @@ const VAULT_REFRESH_TIMEOUT: Duration = Duration::from_secs(4);
 const VAULT_FOCUS_REFRESH_DEBOUNCE: Duration = Duration::from_secs(5);
 
 fn build_vault_refresh_client() -> Option<reqwest::Client> {
-    match reqwest::Client::builder()
+    match server_edits::client_builder()
         .timeout(VAULT_REFRESH_TIMEOUT)
         .build()
     {
@@ -3596,7 +3574,7 @@ async fn probe_daemon(url: &str, token: Option<&str>) -> ConnectionTestResult {
     if base.is_empty() {
         return ConnectionTestResult::unreachable("Enter a server URL");
     }
-    let client = match reqwest::Client::builder()
+    let client = match server_edits::client_builder()
         .timeout(CONNECTION_PROBE_TIMEOUT)
         .build()
     {
