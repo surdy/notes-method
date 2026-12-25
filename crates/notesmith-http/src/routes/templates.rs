@@ -99,10 +99,7 @@ pub async fn instantiate_template(
     })?;
 
     let prompts = request.prompts.unwrap_or_default();
-    match vault
-        .template_engine
-        .instantiate(&template_name, &prompts, &vault.engine)
-    {
+    match vault.template_engine.instantiate(&template_name, &prompts) {
         Ok(rendered) => {
             let hash = blake3::hash(rendered.content.as_bytes())
                 .to_hex()

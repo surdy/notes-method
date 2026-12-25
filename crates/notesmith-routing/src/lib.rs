@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 
 use globset::Glob;
 use minijinja::Environment;
+use notesmith_core::{NotesmithError, VaultEngine, VaultPath};
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_yaml::{Mapping, Value};
 
@@ -266,21 +267,25 @@ impl RoutingEngine {
         let content = engine.read(vault_root, &vault_path)?;
 
         let plan = self.plan_route(note_path, &content, stamp_archived)?;
-        let destination =
+        let mut destination =
             resolve_destination(vault_root, note_path, &plan.destination, &plan.on_exists)?;
 
         engine.write(vault_root, &vault_path, None, &plan.updated_content)?;
 
         if destination != note_path {
-            if matches!(plan.on_exists, OnExists::Overwrite)
-                && file_exists(vault_root, &destination)?
-            {
-                let destination_path = notesmith_core::VaultPath::new(destination.clone());
-                engine.delete(vault_root, &destination_path)?;
-            }
-
-            let destination_path = notesmith_core::VaultPath::new(destination.clone());
-            engine.move_path(vault_root, &vault_path, &destination_path)?;
+            destination = move_to_destination(
+                vault_root,
+                &vault_path,
+                destination,
+                &plan.on_exists,
+                engine,
+            )
+            .inspect_err(|_| {
+                // The note stays where it was, so it also stays as it was.
+                if let Err(error) = engine.write(vault_root, &vault_path, None, &content) {
+                    tracing::error!("{note_path} keeps the changes of a rule: {error}");
+                }
+            })?;
         }
 
         let route_log = RouteLogEntry {
@@ -664,12 +669,43 @@ fn build_route_log(
     }
 }
 
+/// Move the note, and return where it is. What is in the way counts at the moment of the move,
+/// not only when the destination was chosen.
+fn move_to_destination(
+    vault_root: &Path,
+    from: &VaultPath,
+    destination: String,
+    on_exists: &OnExists,
+    engine: &dyn VaultEngine,
+) -> Result<String, RoutingError> {
+    let mut to = VaultPath::new(destination.clone());
+    loop {
+        match engine.move_path(vault_root, from, &to) {
+            Ok(()) => return Ok(to.to_string()),
+            Err(NotesmithError::AlreadyExists { path }) => match on_exists {
+                OnExists::Skip => {
+                    return Err(RoutingError::DestinationExists {
+                        path: path.to_string(),
+                    });
+                }
+                OnExists::Overwrite => match engine.delete(vault_root, &to) {
+                    Ok(()) | Err(NotesmithError::NoteNotFound { .. }) => {}
+                    Err(error) => return Err(error.into()),
+                },
+                OnExists::Rename => {
+                    to = VaultPath::new(next_available_destination(vault_root, &destination)?);
+                }
+            },
+            Err(error) => return Err(error.into()),
+        }
+    }
+}
+
 /// Whether a file is in the way of a move to `path`. Fails when a note must not go there, so
 /// that a refused move leaves the note as it was.
 fn file_exists(vault_root: &Path, path: &str) -> Result<bool, RoutingError> {
-    Ok(notesmith_core::VaultPath::new(path)
-        .resolve_for_writing(vault_root)?
-        .exists())
+    let path = VaultPath::new(path).resolve_for_writing(vault_root)?;
+    Ok(path.symlink_metadata().is_ok())
 }
 
 fn resolve_destination(
@@ -1185,6 +1221,79 @@ tags: [meeting, inbox]
         assert_eq!(result.to, "General/idea (1).md");
         assert!(root.join("General/idea (1).md").exists());
         assert!(root.join("General/idea.md").exists());
+    }
+
+    /// Something else creates a note at the destination, just before the first move.
+    struct Taken;
+
+    impl VaultEngine for Taken {
+        fn scan(&self, root: &Path) -> Result<Vec<notesmith_core::Note>, NotesmithError> {
+            notesmith_vault::NativeVaultEngine.scan(root)
+        }
+        fn read(&self, root: &Path, path: &VaultPath) -> Result<String, NotesmithError> {
+            notesmith_vault::NativeVaultEngine.read(root, path)
+        }
+        fn write(
+            &self,
+            root: &Path,
+            path: &VaultPath,
+            expected_hash: Option<&str>,
+            content: &str,
+        ) -> Result<notesmith_core::WriteResult, NotesmithError> {
+            notesmith_vault::NativeVaultEngine.write(root, path, expected_hash, content)
+        }
+        fn delete(&self, root: &Path, path: &VaultPath) -> Result<(), NotesmithError> {
+            notesmith_vault::NativeVaultEngine.delete(root, path)
+        }
+        fn move_path(
+            &self,
+            root: &Path,
+            from: &VaultPath,
+            to: &VaultPath,
+        ) -> Result<(), NotesmithError> {
+            if to.as_str() == "General/idea.md" && !root.join("General").exists() {
+                std::fs::create_dir(root.join("General")).unwrap();
+                std::fs::write(root.join("General/idea.md"), "other").unwrap();
+            }
+            notesmith_vault::NativeVaultEngine.move_path(root, from, to)
+        }
+    }
+
+    #[test]
+    fn a_destination_that_is_taken_meanwhile_counts_as_taken() {
+        const NOTE: &str = "---\ntype: note\n---\n# Idea\n";
+        let route = |on_exists| {
+            let tmp = tempfile::tempdir().unwrap();
+            std::fs::write(tmp.path().join("idea.md"), NOTE).unwrap();
+            let mut rule = make_rule("general", &[("type", "note")], "General/");
+            rule.then.add_tags = vec!["filed".to_string()];
+            let routing = RoutingEngine::from_config(RoutingConfig {
+                version: 1,
+                defaults: Defaults { on_exists },
+                rules: vec![rule],
+            });
+            let result = routing.apply(tmp.path(), "idea.md", &Taken);
+            let read = move |path| std::fs::read_to_string(tmp.path().join(path)).ok();
+            (result, read)
+        };
+
+        let (result, read) = route(OnExists::Skip);
+        assert!(matches!(
+            result,
+            Err(RoutingError::DestinationExists { .. })
+        ));
+        assert_eq!(read("idea.md").unwrap(), NOTE, "left as it was");
+        assert_eq!(read("General/idea.md").unwrap(), "other");
+
+        let (result, read) = route(OnExists::Rename);
+        assert_eq!(result.unwrap().to, "General/idea (1).md");
+        assert!(read("General/idea (1).md").unwrap().contains("# Idea"));
+        assert_eq!(read("General/idea.md").unwrap(), "other");
+
+        let (result, read) = route(OnExists::Overwrite);
+        assert_eq!(result.unwrap().to, "General/idea.md");
+        assert!(read("General/idea.md").unwrap().contains("# Idea"));
+        assert_eq!(read("idea.md"), None);
     }
 
     #[test]

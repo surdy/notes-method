@@ -15,7 +15,9 @@ use crate::commands::vault::OutputFormat;
 #[derive(Debug, Args)]
 pub struct ClipCommand {
     /// URL of the page to clip
-    url: String,
+    // Not named `url`: the global `--url` has that name, and would get the page.
+    #[arg(value_name = "URL")]
+    link: String,
     /// Extra tag to add alongside the mandatory `inbox` tag (repeatable)
     #[arg(long = "tag")]
     tags: Vec<String>,
@@ -34,7 +36,7 @@ impl ClipCommand {
             global_config,
             explicit_vault,
             cwd,
-            &self.url,
+            &self.link,
             &self.tags,
             format,
         )

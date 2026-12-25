@@ -3727,6 +3727,7 @@ dependencies = [
  "serde_yaml",
  "tempfile",
  "thiserror 2.0.18",
+ "tracing",
 ]
 
 [[package]]
@@ -3768,6 +3769,8 @@ dependencies = [
  "chrono",
  "dirs",
  "hound",
+ "notesmith-core",
+ "notesmith-vault",
  "rusqlite",
  "serde",
  "serde_json",
@@ -3803,6 +3806,7 @@ dependencies = [
  "notify",
  "pretty_assertions",
  "regex",
+ "rustix 1.1.4",
  "serde",
  "serde_json",
  "serde_yaml",
