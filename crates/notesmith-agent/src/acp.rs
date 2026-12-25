@@ -2191,6 +2191,9 @@ mod tests {
         for session in [
             copilot,
             AcpSession::copilot(None),
+            crate::descriptor("copilot")
+                .unwrap()
+                .session(Some("/opt/wrapper")),
             AcpSession::new("/opt/wrapper", vec![]).for_agent("copilot"),
             AcpSession::new("/opt/copilot", vec![]),
         ] {
