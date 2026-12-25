@@ -3,7 +3,7 @@ use std::{
     ffi::CString,
     path::{Path, PathBuf},
     sync::{
-        Arc, Mutex, MutexGuard, PoisonError,
+        Arc, Mutex,
         atomic::{AtomicU8, Ordering},
     },
     time::Duration,
@@ -17,7 +17,7 @@ use notify::{
     event::{CreateKind, ModifyKind, RemoveKind},
 };
 use tokio::{
-    sync::{mpsc, watch},
+    sync::{OwnedMutexGuard, mpsc, watch},
     task::JoinHandle,
     time::timeout,
 };
@@ -60,7 +60,7 @@ impl WatcherHealth {
 pub struct WatcherState {
     health: Arc<AtomicU8>,
     message: Arc<Mutex<Option<String>>>,
-    turn: Arc<Mutex<()>>,
+    turn: Arc<tokio::sync::Mutex<()>>,
 }
 
 impl WatcherState {
@@ -73,8 +73,8 @@ impl WatcherState {
     }
 
     /// Lets one at a time bring the vault's indexes in line with whole folders.
-    pub(crate) fn turn(&self) -> MutexGuard<'_, ()> {
-        self.turn.lock().unwrap_or_else(PoisonError::into_inner)
+    pub(crate) async fn turn(&self) -> OwnedMutexGuard<()> {
+        self.turn.clone().lock_owned().await
     }
 
     pub fn health(&self) -> WatcherHealth {
@@ -246,7 +246,7 @@ pub async fn watch_vault(
     let task_root = root.clone();
     let task = tokio::spawn(async move {
         // What changed after the vault was read and before the watcher was there.
-        if let Err(error) = follow_missed(&task_state, &task_vault_name, &task_root).await {
+        if let Err(error) = follow_missed(&task_state, &task_vault_name).await {
             tracing::warn!("first comparison failed for {task_vault_name}: {error}");
         }
 
@@ -268,7 +268,6 @@ pub async fn watch_vault(
     let canary_task = Some(spawn_canary_check(
         state.clone(),
         vault_name.clone(),
-        root.clone(),
         watcher_state.clone(),
         shutdown_rx,
     ));
@@ -284,7 +283,6 @@ pub async fn watch_vault(
 fn spawn_canary_check(
     state: SharedAppState,
     vault_name: String,
-    root: PathBuf,
     watcher_state: WatcherState,
     mut shutdown_rx: watch::Receiver<bool>,
 ) -> JoinHandle<()> {
@@ -299,7 +297,7 @@ fn spawn_canary_check(
                         break;
                     }
 
-                    if let Err(error) = run_canary_check_once(&state, &vault_name, &root, &watcher_state).await {
+                    if let Err(error) = run_canary_check_once(&state, &vault_name, &watcher_state).await {
                         tracing::warn!("canary check failed for {vault_name}: {error}");
                     }
                 }
@@ -316,18 +314,13 @@ fn spawn_canary_check(
 async fn run_canary_check_once(
     state: &SharedAppState,
     vault_name: &str,
-    root: &Path,
     watcher_state: &WatcherState,
 ) -> anyhow::Result<()> {
     // By name: after a rename there are as many notes as before.
-    let Some(follower) = Follower::new(&*state.read().await, vault_name, root) else {
+    let Some((follower, missed)) = find_missed(state, vault_name).await? else {
         return Ok(());
     };
-    let diff = follower.missed()?.len();
-
-    if diff == 0 {
-        return Ok(());
-    }
+    let diff = missed.len();
 
     tracing::warn!(
         "canary check for {vault_name}: {diff} notes are only on the disk or only in the cache; triggering rescan"
@@ -508,7 +501,7 @@ async fn process_pending(
     root: &Path,
     pending: Pending,
 ) -> anyhow::Result<()> {
-    let Some(follower) = Follower::new(&*state.read().await, vault_name, root) else {
+    let Some(follower) = Follower::new(state, vault_name).await else {
         return Ok(());
     };
     let mut changed = Changed::default();
@@ -572,17 +565,36 @@ async fn process_pending(
     Ok(())
 }
 
-/// Finds notes that came or went without the watcher, and updates only those.
-async fn follow_missed(
+/// The notes that came or went without the watcher, and what can update them.
+async fn find_missed(
     state: &SharedAppState,
     vault_name: &str,
-    root: &Path,
-) -> anyhow::Result<()> {
-    let Some(follower) = Follower::new(&*state.read().await, vault_name, root) else {
+) -> anyhow::Result<Option<(Follower, BTreeSet<String>)>> {
+    let mut waited = false;
+    loop {
+        let Some(follower) = Follower::new(state, vault_name).await else {
+            return Ok(None);
+        };
+        let missed = follower.missed()?;
+        if missed.is_empty() {
+            return Ok(None);
+        }
+        if waited {
+            return Ok(Some((follower, missed)));
+        }
+        // A folder that is renamed while the disk is read can be found under neither name.
+        drop(follower);
+        tokio::time::sleep(DEBOUNCE_WINDOW).await;
+        waited = true;
+    }
+}
+
+async fn follow_missed(state: &SharedAppState, vault_name: &str) -> anyhow::Result<()> {
+    let Some((follower, notes)) = find_missed(state, vault_name).await? else {
         return Ok(());
     };
     follower.follow(&Changed {
-        notes: follower.missed()?,
+        notes,
         ..Changed::default()
     })
 }
@@ -959,7 +971,7 @@ mod tests {
             access: Default::default(),
         }));
 
-        run_canary_check_once(&state, "work", &vault_root, &watcher_state)
+        run_canary_check_once(&state, "work", &watcher_state)
             .await
             .unwrap();
 

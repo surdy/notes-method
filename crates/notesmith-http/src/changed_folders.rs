@@ -7,18 +7,18 @@
 //! changed and announced. To do the same again changes nothing.
 
 use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use notesmith_config::VaultConfig;
 use notesmith_core::{Note, VaultEngine, VaultName, VaultPath};
 use notesmith_index::{SearchIndex, VaultCache};
 use notesmith_vault::{NativeVaultEngine, notes_in_folder, parse_note, real_folder};
+use tokio::sync::OwnedMutexGuard;
 
 use crate::events::{self, EVENT_BUFFER_CAPACITY, EventBuffer, EventSender, EventType, VaultEvent};
 use crate::parse_warnings::ParseWarnings;
-use crate::server::AppState;
-use crate::watcher::WatcherState;
+use crate::server::SharedAppState;
 
 /// How many notes are announced one by one. Clients that are slower would miss the rest, and
 /// for more notes than this all of them are read again anyway.
@@ -50,7 +50,10 @@ impl Changed {
 }
 
 /// The parts of a vault that follow the disk. A copy, so that nobody waits for the lock of the
-/// [`AppState`] while thousands of notes are read.
+/// state while thousands of notes are read.
+///
+/// There is only one at a time for each vault, and others wait for it. So who reads the disk
+/// first does not write to the cache last, and nobody sees a request that is half done.
 pub(crate) struct Follower {
     vault_name: String,
     root: PathBuf,
@@ -58,24 +61,31 @@ pub(crate) struct Follower {
     search_index: Arc<SearchIndex>,
     config: Arc<VaultConfig>,
     parse_warnings: Arc<ParseWarnings>,
-    watcher_state: WatcherState,
     event_tx: EventSender,
     event_buffer: Arc<EventBuffer>,
+    _turn: OwnedMutexGuard<()>,
 }
 
 impl Follower {
-    pub fn new(state: &AppState, vault_name: &str, root: &Path) -> Option<Self> {
+    /// Waits for its turn. Whoever calls this must not hold the lock of the state.
+    pub async fn new(state: &SharedAppState, vault_name: &str) -> Option<Self> {
+        let watcher_state = {
+            let state = state.read().await;
+            state.vaults.get(vault_name)?.watcher_state.clone()
+        };
+        let turn = watcher_state.turn().await;
+        let state = state.read().await;
         let vault = state.vaults.get(vault_name)?;
         Some(Self {
             vault_name: vault_name.to_string(),
-            root: root.to_path_buf(),
+            root: std::fs::canonicalize(&vault.root).unwrap_or_else(|_| vault.root.clone()),
             cache: vault.cache.clone(),
             search_index: vault.search_index.clone(),
             config: vault.vault_config.load_full(),
             parse_warnings: vault.parse_warnings.clone(),
-            watcher_state: vault.watcher_state.clone(),
             event_tx: state.event_tx.clone(),
             event_buffer: state.event_buffer.clone(),
+            _turn: turn,
         })
     }
 
@@ -118,9 +128,6 @@ impl Follower {
     }
 
     fn follow_now(&self, changed: &Changed) -> anyhow::Result<()> {
-        // One after the other: who reads the disk first must not write to the cache last.
-        let _turn = self.watcher_state.turn();
-
         // If the disk of the vault is gone for a moment, its notes are not deleted.
         anyhow::ensure!(self.root.is_dir(), "the folder of the vault is not there");
         let mut before = HashMap::new();
@@ -279,6 +286,7 @@ fn moves<'a>(
 #[cfg(test)]
 mod tests {
     use std::fs;
+    use std::path::Path;
     use std::time::{Duration, Instant};
 
     use axum::{
@@ -289,8 +297,8 @@ mod tests {
     use tokio::sync::RwLock;
 
     use super::*;
-    use crate::server::{SharedAppState, VaultState};
-    use crate::watcher::{VaultWatcher, watch_vault};
+    use crate::server::{AppState, VaultState};
+    use crate::watcher::{VaultWatcher, WatcherState, watch_vault};
 
     struct Vault {
         dir: TempDir,
@@ -489,6 +497,25 @@ mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread")]
+    async fn the_watcher_does_not_see_a_request_that_is_half_done() {
+        let mut vault = Vault::watched(&[("old/old.md", "word"), ("old/a.md", "word a")]).await;
+        // Long enough for the watcher to want to compare the folder and its note.
+        let turn = Follower::new(&vault.state, "v").await.unwrap();
+        vault.rename("old", "new");
+        assert_eq!(vault.events().await, [""; 0]);
+        vault.rename("new/old.md", "new/new.md");
+        drop(turn);
+        vault.wait_until_indexed("when it is done").await;
+        assert_eq!(
+            vault.events().await,
+            [
+                "note.moved old/a.md -> new/a.md",
+                "note.moved old/old.md -> new/new.md"
+            ]
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
     async fn links_to_notes_in_a_renamed_folder_resolve_by_name_and_not_by_the_old_path() {
         let vault = Vault::read(&[("old/b.md", "x"), ("a.md", "[[b]] [[old/b]] [[new/b]]")]);
         let dangling = async || -> String {
@@ -617,7 +644,7 @@ mod tests {
     #[tokio::test(flavor = "multi_thread")]
     async fn a_folder_renamed_before_the_watcher_is_there_is_found_by_it() {
         let mut vault = Vault::read(&[("a/n.md", NOTE), ("a/b.md", "word"), ("c.md", "word")]);
-        // It cannot be read, and must not count as missed again and again.
+        // It cannot be read, and must not keep the others from being found.
         fs::write(vault.root.join("bad.md"), [0xff, 0xfe]).unwrap();
         vault.rename("a", "b");
         vault.watch().await;
@@ -671,7 +698,7 @@ mod tests {
         let vault = Vault::read(&[("a/n.md", "word")]);
         let before = vault.indexed().await;
         fs::rename(&vault.root, vault.dir.path().join("elsewhere")).unwrap();
-        let follower = Follower::new(&*vault.state.read().await, "v", &vault.root).unwrap();
+        let follower = Follower::new(&vault.state, "v").await.unwrap();
         for folder in ["", "a"] {
             let changed = Changed {
                 folders: [folder.to_string()].into(),
