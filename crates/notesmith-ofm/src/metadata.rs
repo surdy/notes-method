@@ -5,18 +5,23 @@
 //! there if the YAML is a mapping that is not empty, while the section `yaml` always is.
 
 use crate::address::{in_vault, meaning, part, shown};
-use crate::source::offset;
+use crate::properties::{Data, List, Mapping, Properties};
+use crate::source::{Steps, offset};
 use crate::wikilink::{self, Wikilink};
-use crate::{Document, Kind, NodeId, Refusal, Resolver};
+use crate::yaml::{self, Stop};
+use crate::{Budget, Document, Kind, NodeId, Refusal, Resolver};
 use std::borrow::Cow;
+use std::ops::Range;
 
 /// Made by [`extract`].
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Metadata<'s> {
     /// The outermost blocks, in the order of the note.
     pub sections: Vec<Section>,
     /// Also there if its YAML is empty or wrong.
     pub frontmatter: Option<Frontmatter<'s>>,
+    /// Those that are all of a text in the properties, in the order of these. They count in no list of files.
+    pub frontmatter_links: Vec<PropertyLink>,
     /// Those that are outermost blocks, not in a quote or a list.
     pub headings: Vec<Heading<'s>>,
     /// Those of all lists, also in quotes and in other lists. An item is before those that are inside.
@@ -75,6 +80,22 @@ pub struct Link<'s> {
     pub shown: Cow<'s, str>,
     /// With its brackets and its address.
     pub position: Position,
+}
+
+/// A property, or an item in one, that is a link to a file of the vault.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PropertyLink {
+    /// The names of all properties that it is in, and its own, or its number if it is in a list. With a `.` between
+    /// each.
+    pub key: String,
+    /// As in [`Link::link`].
+    pub link: String,
+    /// All of the text, which can differ from what stands in the note.
+    pub original: String,
+    /// As in [`Link::shown`].
+    pub shown: String,
+    /// That of the value in bytes, with its quotes.
+    pub span: Range<usize>,
 }
 
 /// A tag in a text.
@@ -170,13 +191,28 @@ impl SectionKind {
     }
 }
 
-/// Where the frontmatter is. The YAML is not read here.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// Where the frontmatter is, and what it says.
+#[derive(Clone, Debug, PartialEq)]
 pub struct Frontmatter<'s> {
     /// From the first fence to the last.
     pub position: Position,
     /// The lines in between, with the line endings of the file.
     pub yaml: &'s str,
+    /// Obsidian has no properties if there is anything wrong in the YAML. The rest of the note counts as ever.
+    pub properties: Result<Properties<'s>, NoProperties>,
+}
+
+/// Why a note with frontmatter has no properties.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum NoProperties {
+    /// There is nothing in it, or not a mapping, such as a list or a text.
+    Nothing,
+    /// It is no YAML, or a key is there twice.
+    Malformed,
+    /// It is beyond the budget: too long or too deep, or its aliases stand for too much. Obsidian may have
+    /// properties for it.
+    TooLarge,
 }
 
 /// From a point up to, and without, another one.
@@ -356,7 +392,18 @@ pub fn extract<'s>(
         let kind = match note.kind(id) {
             Kind::Frontmatter => {
                 let yaml = note.first_child(id).map_or("", |yaml| note.source(yaml));
-                metadata.frontmatter = Some(Frontmatter { position, yaml });
+                let place = note.first_child(id).map_or(0..0, |yaml| note.span(yaml));
+                let found = properties(source, place, &mut Steps::default())?;
+                let (properties, links) = match found {
+                    Ok((properties, links)) => (Ok(properties), links),
+                    Err(reason) => (Err(reason), Vec::new()),
+                };
+                metadata.frontmatter_links = links;
+                metadata.frontmatter = Some(Frontmatter {
+                    position,
+                    yaml,
+                    properties,
+                });
                 SectionKind::Yaml
             }
             Kind::IndentedCode | Kind::FencedCode => SectionKind::Code,
@@ -410,6 +457,193 @@ pub fn extract<'s>(
         });
     }
     Ok(metadata)
+}
+
+/// For each text of the properties that can be a link. They are short.
+const LINK_BUDGET: Budget = Budget {
+    steps: 1 << 12,
+    ..crate::BUDGET
+};
+
+/// How many bytes are looked at for the properties of a note that is only YAML, and why it has none. For tests.
+#[doc(hidden)]
+pub fn count_for_yaml(yaml: &str) -> Result<(Option<NoProperties>, u64), Refusal> {
+    let mut steps = Steps::default();
+    let reason = properties(yaml, 0..yaml.len(), &mut steps)?.err();
+    Ok((reason, steps.count()))
+}
+
+type Found<'s> = Result<(Properties<'s>, Vec<PropertyLink>), NoProperties>;
+
+/// Whatever is wrong with them, only a lack of memory concerns the note.
+fn properties<'s>(
+    source: &'s str,
+    yaml: Range<usize>,
+    steps: &mut Steps,
+) -> Result<Found<'s>, Refusal> {
+    let most_in_links = MOST_IN_LINKS + TIMES_IN_LINKS * yaml.len();
+    let reason = |stop| match stop {
+        Stop::Malformed => Ok(Err(NoProperties::Malformed)),
+        Stop::TooLarge => Ok(Err(NoProperties::TooLarge)),
+        Stop::OutOfMemory => Err(Refusal::OutOfMemory),
+    };
+    let properties = match yaml::read(source, yaml, yaml::BUDGET, steps) {
+        Ok(properties) => properties,
+        Err(stop) => return reason(stop),
+    };
+    if properties.iter().len() == 0 {
+        return Ok(Err(NoProperties::Nothing));
+    }
+    let mut links = PropertyLinks {
+        key: String::new(),
+        rest: most_in_links,
+        found: Vec::new(),
+        steps,
+    };
+    if let Err(stop) = links.find(&properties) {
+        return reason(stop);
+    }
+    let links = links.found;
+    Ok(Ok((properties, links)))
+}
+
+/// The links in properties.
+struct PropertyLinks<'b> {
+    key: String,
+    /// How many more bytes there can be. The same long key can be in many.
+    rest: usize,
+    found: Vec<PropertyLink>,
+    steps: &'b mut Steps,
+}
+
+impl PropertyLinks<'_> {
+    fn find(&mut self, properties: &Properties) -> Result<(), Stop> {
+        // What is left of each value that has others, with the length of its key.
+        let mut open = Vec::new();
+        open.try_reserve(1).map_err(|_| Stop::OutOfMemory)?;
+        open.push((0, Inside::Mapping(properties.iter())));
+        while let Some((length, rest)) = open.last_mut() {
+            self.key.truncate(*length);
+            if *length > 0 {
+                yaml::push(&mut self.key, ".")?;
+            }
+            let value = match rest {
+                Inside::List(items) => items.next().map(|(at, item)| {
+                    push_digits(&mut self.key, at)?;
+                    Ok(item)
+                }),
+                Inside::Mapping(entries) => entries.next().map(|(key, value)| {
+                    let key = key.text().unwrap_or_default();
+                    self.steps.add(key.len());
+                    yaml::push(&mut self.key, key)?;
+                    Ok(value)
+                }),
+            };
+            self.steps.add(1);
+            if self.steps.are_too_many() {
+                return Err(Stop::TooLarge);
+            }
+            let Some(value) = value.transpose()? else {
+                open.pop();
+                continue;
+            };
+            let inside = match value.data() {
+                Data::Text(text) => {
+                    let link = whole_link(text, self.steps).map_err(|_| Stop::OutOfMemory)?;
+                    if let Some([link, shown]) = link {
+                        self.push(text, link, shown, value.span())?;
+                    }
+                    continue;
+                }
+                Data::List(items) => Inside::List(items.enumerate()),
+                Data::Mapping(entries) => Inside::Mapping(entries),
+                _ => continue,
+            };
+            open.try_reserve(1).map_err(|_| Stop::OutOfMemory)?;
+            open.push((self.key.len(), inside));
+        }
+        Ok(())
+    }
+
+    fn push(
+        &mut self,
+        text: &str,
+        link: String,
+        shown: String,
+        span: Range<usize>,
+    ) -> Result<(), Stop> {
+        let bytes = self.key.len() + text.len() + link.len() + shown.len();
+        self.rest = self.rest.checked_sub(bytes).ok_or(Stop::TooLarge)?;
+        let own = |text: &str| {
+            let mut own = String::new();
+            yaml::push(&mut own, text).map(|()| own)
+        };
+        let link = PropertyLink {
+            key: own(&self.key)?,
+            link,
+            original: own(text)?,
+            shown,
+            span,
+        };
+        let room = self.found.try_reserve(1);
+        room.map_err(|_| Stop::OutOfMemory)?;
+        self.found.push(link);
+        Ok(())
+    }
+}
+
+enum Inside<'a> {
+    List(std::iter::Enumerate<List<'a>>),
+    Mapping(Mapping<'a>),
+}
+
+fn push_digits(text: &mut String, number: usize) -> Result<(), Stop> {
+    let mut unit = 1;
+    while number / unit > 9 {
+        unit *= 10;
+    }
+    while unit > 0 {
+        let digit = char::from_digit(offset(number / unit % 10), 10).unwrap_or_default();
+        yaml::push(text, digit.encode_utf8(&mut [0; 4]))?;
+        unit /= 10;
+    }
+    Ok(())
+}
+
+/// If all of a text is a link, as `links/link-properties/text-with-more` and `embed` are not. It is read like a note,
+/// so there is only one rule for what a link is.
+fn whole_link(text: &str, steps: &mut Steps) -> Result<Option<[String; 2]>, Refusal> {
+    if !text.starts_with('[') || !text.ends_with([']', ')']) {
+        return Ok(None);
+    }
+    let mut own_steps = Steps::default();
+    let note = crate::parse_within(text, LINK_BUDGET, &mut own_steps);
+    steps.add(usize::try_from(own_steps.count()).unwrap_or(usize::MAX));
+    let note = match note {
+        Ok(note) => note,
+        Err(Refusal::OutOfMemory) => return Err(Refusal::OutOfMemory),
+        Err(_) => return Ok(None),
+    };
+    let only = |id| {
+        let child = note.first_child(id)?;
+        (note.span(child) == (0..text.len())).then_some(child)
+    };
+    let inside = only(note.root()).filter(|id| note.kind(*id) == Kind::Paragraph);
+    let inside = inside.and_then(only);
+    let Some(id) = inside.filter(|id| matches!(note.kind(*id), Kind::Wikilink | Kind::Link)) else {
+        return Ok(None);
+    };
+    let Some(found) = link(&note, id)? else {
+        return Ok(None);
+    };
+    let mut own = [String::new(), String::new()];
+    for (own, text) in own.iter_mut().zip(found) {
+        match text {
+            Cow::Owned(text) => *own = text,
+            Cow::Borrowed(text) => wikilink::push(own, text)?,
+        }
+    }
+    Ok(Some(own))
 }
 
 /// Where it leads, and its text. None if that is out of the vault.

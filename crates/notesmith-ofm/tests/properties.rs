@@ -1,0 +1,635 @@
+//! What the YAML of a note says. Names of cases are in `test-fixtures/obsidian-parity`. What has none is by the
+//! public npm package `yaml` 2.9.1, and waits for a capture: see "Open" in `plans/ofm-parser-design.md`.
+
+#[path = "common/slow.rs"]
+mod slow;
+#[path = "common/yaml.rs"]
+mod yaml;
+
+use notesmith_ofm::metadata::{Metadata, NoProperties, count_for_yaml, extract};
+use notesmith_ofm::properties::{Data, Mapping, Value};
+use notesmith_ofm::{NoFiles, parse};
+
+fn note(yaml: &str) -> String {
+    format!("---\n{yaml}\n---\n")
+}
+
+fn with<T>(yaml: &str, take: impl FnOnce(&Metadata) -> T) -> T {
+    let source = note(yaml);
+    let note = parse(&source).unwrap();
+    take(&extract(&note, "a.md", &NoFiles).unwrap())
+}
+
+/// In the way of JSON, or why there is nothing.
+fn read(yaml: &str) -> String {
+    with(yaml, |metadata| {
+        match &metadata.frontmatter.as_ref().unwrap().properties {
+            Ok(properties) => mapping(properties.iter()),
+            Err(reason) => format!("{reason:?}"),
+        }
+    })
+}
+
+fn mapping(entries: Mapping) -> String {
+    let entry = |(key, value): (Value, _)| format!("{}: {}", key.text().unwrap(), show(value));
+    format!("{{{}}}", entries.map(entry).collect::<Vec<_>>().join(", "))
+}
+
+fn show(value: Value) -> String {
+    match value.data() {
+        Data::Null => "null".into(),
+        Data::Bool(value) => value.to_string(),
+        Data::Number(number) => number.to_string(),
+        Data::Text(text) => format!("{text:?}"),
+        Data::List(items) => format!("[{}]", items.map(show).collect::<Vec<_>>().join(", ")),
+        Data::Mapping(entries) => mapping(entries),
+        _ => unreachable!(),
+    }
+}
+
+/// Of the only property, `a`.
+fn check(value: &str, expected: &str) {
+    assert_eq!(read(&format!("a: {value}")), format!("{{a: {expected}}}"));
+}
+
+fn check_all(cases: &[(&str, &str)]) {
+    for (yaml, expected) in cases {
+        assert_eq!(read(yaml), *expected, "{yaml:?}");
+    }
+}
+
+fn are_malformed(cases: &[&str]) {
+    for yaml in cases {
+        assert_eq!(read(yaml), "Malformed", "{yaml:?}");
+    }
+}
+
+#[test]
+fn values() {
+    // properties/boundary-numbers
+    for (text, number) in [
+        ("0", "0"),
+        ("-0", "-0"),
+        ("1e3", "1000"),
+        ("0x1F", "31"),
+        ("010", "10"),
+        (".5", "0.5"),
+        ("12345678901234567890", "12345678901234567000"),
+        (".inf", "inf"),
+        (".nan", "NaN"),
+    ] {
+        let number: f64 = number.parse().unwrap();
+        check(text, &number.to_string());
+    }
+    check("1_000", "\"1_000\"");
+    // Those of YAML 1.1 are texts, by properties/boundary-booleans, and so are dates, by boundary-dates and
+    // malformed-impossible-date.
+    for text in ["yes", "no", "on", "y", "10:30", "2023-02-30", "2024-02-29"] {
+        check(text, &format!("{text:?}"));
+    }
+    for (text, value) in [("True", "true"), ("FALSE", "false"), ("true", "true")] {
+        check(text, value);
+    }
+    // properties/boundary-nulls
+    for text in ["", "null", "~"] {
+        check(text, "null");
+    }
+    check("\"\"", "\"\"");
+    // No capture.
+    for (text, value) in [
+        ("0o17", "15"),
+        ("0o8", "\"0o8\""),
+        ("0x", "\"0x\""),
+        ("1.", "1"),
+        ("+.5", "0.5"),
+        ("1e+3", "1000"),
+        ("-.inf", "-inf"),
+        ("-", "Malformed"),
+        ("+", "\"+\""),
+        (".", "\".\""),
+        ("1e", "\"1e\""),
+        ("+0x1", "\"+0x1\""),
+        ("tRue", "\"tRue\""),
+        ("NULL", "null"),
+        ("1 2", "\"1 2\""),
+    ] {
+        if value == "Malformed" {
+            are_malformed(&[&format!("a: {text}")]);
+        } else {
+            check(text, value);
+        }
+    }
+}
+
+#[test]
+fn texts() {
+    // frontmatter/unicode-escapes, tabs/boundary-in-frontmatter-value
+    check(r#""\u00e9\U0001F600""#, "\"é😀\"");
+    check(r"'\u00e9'", r#""\\u00e9""#);
+    check("\tb", "\"b\"");
+    // No capture.
+    check("b#c", "\"b#c\"");
+    check("b # c", "\"b\"");
+    check("b :c", "\"b :c\"");
+    check("\"b\n\n  c \\\n  d\\\n\n  e\"", r#""b\nc d e""#);
+    check("\"b \t\n  c\"", "\"b c\"");
+    check(r#""\x41\ud83d\ude00\ud83d\/\ \t""#, "\"A😀\u{fffd}/ \\t\"");
+    check("'it''s'", "\"it's\"");
+    check("'b\n\n\n  c'", r#""b\n\nc""#);
+    check("b\n  c\n\n  d # e", r#""b c\nd""#);
+    check("b\n  - c", "\"b - c\"");
+    check("b\rc", r#""b\rc""#);
+    check("\"b\rc\"", r#""b\rc""#);
+    are_malformed(&[
+        r#"a: "\q""#,
+        r#"a: "\u00g0""#,
+        r#"a: "\U00110000""#,
+        r#"a: "b" c"#,
+        r#"a: "b"#,
+        r#"a: "b"#,
+        "a: \"b\nc\"",
+        "a: \"b\\\nc\"",
+        "a: 'b",
+        "a: b\n c # d\n e",
+        "a: @b",
+        "a: `b`",
+        "a: %b",
+        "a: ,b",
+        "a: \"b\"#c",
+    ]);
+}
+
+#[test]
+fn block_texts() {
+    // line-endings/boundary-crlf-properties, frontmatter/boundary-dashes-inside-value
+    check("|\r\n  c\r\n  d", r#""c\nd\n""#);
+    check("|\n  b\n  ---\n  c", r#""b\n---\nc\n""#);
+    // No capture.
+    check("|-\n b", "\"b\"");
+    check("|+\n b\n\n", r#""b\n\n""#);
+    check("|\n b\n\n", r#""b\n""#);
+    check("|2\n   b", r#"" b\n""#);
+    check("|-2 # c\n   b", "\" b\"");
+    check("|\n \n  b", r#""\nb\n""#);
+    check("|\n  b\n   \n  c", r#""b\n \nc\n""#);
+    check("|", "\"\"");
+    check("|1\n  \n \n", "\"\"");
+    check("|+1\n  \n\n", r#""\n\n""#);
+    check("|\n b\n   \n", r#""b\n  \n""#);
+    check(
+        ">\n b\n c\n\n d\n  e\n f\n\n  g\n\n\n h",
+        r#""b c\nd\n e\nf\n\n g\n\n\nh\n""#,
+    );
+    check(">\n\n b\n c", r#""\nb c\n""#);
+    check(">\n \tb\n c", r#""\tb\nc\n""#);
+    check_all(&[
+        ("a: |\n b\n# c\nd: 1", r#"{a: "b\n", d: 1}"#),
+        ("a: |\nb: 1", r#"{a: "", b: 1}"#),
+        ("a:\n  - |\n   b\n  - c", r#"{a: ["b\n", "c"]}"#),
+    ]);
+    are_malformed(&[
+        "a: |0\n b",
+        "a: |2+3\n b",
+        "a: |# c\n b",
+        "a: | b",
+        "a: |9\n   b",
+        "a: |\n   \n  b",
+        "a: |\n  b\n c",
+        "a: |\n\tb",
+        "a: |\n\t\nb: 1",
+        "a: |\n  b\n \t# c",
+    ]);
+}
+
+#[test]
+fn blocks() {
+    check_all(&[
+        // properties/malformed-tags-map, malformed-aliases-nested, frontmatter/unicode-nbsp-in-key
+        ("a:\n  b: c", r#"{a: {b: "c"}}"#),
+        ("a:\n  - [b, c]\n  - d: e", r#"{a: [["b", "c"], {d: "e"}]}"#),
+        ("a\u{a0}b: 1", "{a\u{a0}b: 1}"),
+        // No capture.
+        ("a:\n  b:\n    - 1\n    - c: 2", "{a: {b: [1, {c: 2}]}}"),
+        ("a:\n- b\n- c\nd: 1", r#"{a: ["b", "c"], d: 1}"#),
+        ("# b\na: 1 # c\n\n# d", "{a: 1}"),
+        (
+            "a:\n - b: 1\n   c: 2\n -\n   d: 3\n - - e",
+            r#"{a: [{b: 1, c: 2}, {d: 3}, ["e"]]}"#,
+        ),
+        ("? a\n: b\n? c\nd : 1", r#"{a: "b", c: null, d: 1}"#),
+        ("? - a\n: - b", r#"{[ a ]: ["b"]}"#),
+        (": a", r#"{: "a"}"#),
+        (" a: 1\n b: 2", "{a: 1, b: 2}"),
+        ("a:\n \tb", r#"{a: "b"}"#),
+        ("a: 1\n\t\nb: 2\n\t# c", "{a: 1, b: 2}"),
+        ("a: 1\n...\n# b", "{a: 1}"),
+        ("a: 1\n...b: 1", "{a: 1, ...b: 1}"),
+        ("\u{feff}a: 1", "{a: 1}"),
+        ("---x: 1", "{---x: 1}"),
+        ("a:\u{a0}b: 1", "{a:\u{a0}b: 1}"),
+        ("\"a\": 1\n'b' : 2", "{a: 1, b: 2}"),
+    ]);
+    // frontmatter/malformed-colon-in-value, malformed-tab-indent, malformed-duplicate-key, unicode-nbsp-alone-in-line,
+    // and broken-yaml of the malformed vault
+    are_malformed(&[
+        "a: b: c",
+        "a:\n\tb: 1",
+        "a: 1\na: 2",
+        "a: b\n\u{a0}",
+        "type: note\nnested:\n  key: value\n    bad-indent: broken",
+    ]);
+    // No capture.
+    are_malformed(&[
+        "a: 1\n...\nb: 1",
+        "a: 1\n---  b\nc: 1",
+        "a: - b",
+        "a: ? b",
+        "a: : b",
+        "a:\n  b: 1\n c: 2",
+        "a:\n  b: 1\n   c: 2",
+        "a:\n - b\n- c",
+        "a:\n  - b\n  c: 1",
+        " a: 1\nb: 2",
+        "-\ta: 1",
+        "a: b\n  c: d",
+        "a: b\n\tc",
+        "\"a\":1",
+        "a\nb: 1",
+        "%YAML 1.2\na: 1",
+    ]);
+    // frontmatter/boundary-empty, boundary-comment-only, malformed-list-document, malformed-no-space-after-colon,
+    // unicode-nbsp-before-value. The others have no capture.
+    for yaml in [
+        "",
+        " ",
+        "\n",
+        "# a",
+        "a",
+        "a:1",
+        "a:\u{a0}b",
+        "- a",
+        "[a]",
+        "{}",
+        "...",
+    ] {
+        assert_eq!(read(yaml), "Nothing", "{yaml:?}");
+    }
+}
+
+#[test]
+fn brackets() {
+    check_all(&[
+        // frontmatter/malformed-json
+        (
+            r#"{"a": 1, "b": [1, {"c": null}]}"#,
+            "{a: 1, b: [1, {c: null}]}",
+        ),
+        ("a: [b, c]\nd: {e: 1}", r#"{a: ["b", "c"], d: {e: 1}}"#),
+        // link-properties/without-quotes
+        ("see: [[Tower]]", r#"{see: [["Tower"]]}"#),
+        // No capture.
+        (
+            "a: [b: 1, ? c, d:, : e]",
+            r#"{a: [{b: 1}, {c: null}, {d: null}, {: "e"}]}"#,
+        ),
+        (
+            r#"a: ["b":1, c:1, :d, ::]"#,
+            r#"{a: [{b: 1}, "c:1", ":d", {:: null}]}"#,
+        ),
+        ("a: {b, c: , \"d\" :1, }", "{a: {b: null, c: null, d: 1}}"),
+        ("a: [b\n c, # d\n]", r#"{a: ["b c"]}"#),
+        ("a: [[b]\n]", r#"{a: [["b"]]}"#),
+        ("a:\n  b: [\n  ]", "{a: {b: []}}"),
+        ("a: {b\n : c}", r#"{a: {b: "c"}}"#),
+        ("a: [-b, b#c]", r#"{a: ["-b", "b#c"]}"#),
+        ("title: {{title}}", "{title: {{ title }: null}}"),
+    ]);
+    // frontmatter/malformed-unclosed-list
+    are_malformed(&["a: [1, 2", "a: [b\nc: d"]);
+    are_malformed(&[
+        "a: [b,, c]",
+        "a: [,]",
+        "a: {,}",
+        "a: [-]",
+        "a: [- b]",
+        "a: [b\n : c]",
+        "a: [\n1\n]",
+        "a: [\n\tb]",
+        "a: [b] c",
+        "a: [b]# c",
+        "a: [b}",
+        "a: [[b\n]]",
+        "a:\n  b: [\n ]",
+        "a: {b: 1, b: 2}",
+        "a: [|b]",
+        "a: [#b\n ]",
+        "[a]:1",
+    ]);
+}
+
+/// No capture has any of these.
+#[test]
+fn anchors_aliases_and_tags() {
+    check_all(&[
+        ("a: &x 1\nb: *x", "{a: 1, b: 1}"),
+        ("a: &x [1]\nb: [*x, *x]", "{a: [1], b: [[1], [1]]}"),
+        ("a: &x\n  c: 1\n<<: *x", "{a: {c: 1}, <<: {c: 1}}"),
+        ("&x a: 1\nb: *x", r#"{a: 1, b: "a"}"#),
+        // The key becomes a text, but not what it was.
+        ("&x 1: a\nb:\n  c: *x", r#"{1: "a", b: {c: 1}}"#),
+        ("&x\na: 1", "{a: 1}"),
+        ("a: &x\nb: *x", "{a: null, b: null}"),
+        (
+            "a: &x 1\nb: &x 2\nc: *x\n*x : 3",
+            "{2: 3, a: 1, b: 2, c: 2}",
+        ),
+        ("a: &x\n  !y 1\nb: *x", r#"{a: "1", b: "1"}"#),
+        (
+            "a: !!str 1\nb: !!int \"1\"\nc: !!int b\nd: !!null",
+            r#"{a: "1", b: 1, c: "b", d: null}"#,
+        ),
+        (
+            "a: !!float 1\nb: !!float 1.5\nc: !!bool \"true\"",
+            r#"{a: "1", b: 1.5, c: true}"#,
+        ),
+        (
+            "a: !<tag:yaml.org,2002:str> 1\nb: !x\nc: ! 1",
+            r#"{a: "1", b: "", c: "1"}"#,
+        ),
+        (
+            "a: [&b[1], !x\"c\", !é, !é d]",
+            r#"{a: [[1], "c", "é", "é d"]}"#,
+        ),
+        ("a:\n  &x\n  ? b", "{a: {b: null}}"),
+        ("a: [!x, &b , !!str]", r#"{a: ["", null, ""]}"#),
+        ("a: !x [b]", r#"{a: ["b"]}"#),
+    ]);
+    are_malformed(&[
+        "a: *x",
+        "a: *x\nb: &x 1",
+        "a: &x [*x]",
+        "a: &x 1\nb: &x [*x]",
+        "a: &x 1\n*x: 2",
+        "a: &x 1\nb: !y *x",
+        "a: &x &y 1",
+        "a: &x\n  &y 1",
+        "a: !x !y 1",
+        "a: &",
+        "a: *",
+        "a: !e!x 1",
+        "a: !<x",
+        "a: ![[b]]",
+        "a: &\"[[b]]\"",
+        "a: !é",
+        "a: [!é: b]",
+        "a: !!",
+        "a: [!! b]",
+        "&x ? a",
+        "a: 1\n!x ? b",
+        "a: &x - b",
+    ]);
+}
+
+#[test]
+fn keys() {
+    check_all(&[
+        // properties/boundary-numeric-keys
+        ("b: 1\n10: 2\na: 3\n2: 4", "{2: 4, 10: 2, b: 1, a: 3}"),
+        // No capture. Only the first ten digits can be such numbers.
+        (
+            "-1: a\n4294967295: b\n4294967294: c\n01: d\n1.5: e\n\"02\": f\n0: g",
+            r#"{0: "g", 1: "d", 4294967294: "c", -1: "a", 4294967295: "b", 1.5: "e", 02: "f"}"#,
+        ),
+        (
+            "0x1F: a\n1e21: b\n1e-7: c\n1e6: d",
+            r#"{31: "a", 1000000: "d", 1e+21: "b", 1e-7: "c"}"#,
+        ),
+        ("-0: 1\na: 2\n[-0]: 3", "{0: 1, a: 2, [ -0 ]: 3}"),
+        (
+            "True: 1\n~: 2\n.inf: 3\n.nan: 4\n.NaN: 5",
+            "{true: 1, : 2, Infinity: 3, NaN: 5}",
+        ),
+        // The first gives the place, and the last the value.
+        ("true: 1\na: 2\n\"true\": 3", "{true: 3, a: 2}"),
+        ("\"\": 1\na: 2\n~: 3", "{: 3, a: 2}"),
+        ("[a, \"b\", 'c', 010]: 1", "{[ a, \"b\", 'c', 10 ]: 1}"),
+        (
+            "[]: 1\n{}: 2\n[a]: 3\n? [a]\n: 4",
+            "{[]: 1, {}: 2, [ a ]: 4}",
+        ),
+        ("{{a: b}: c}: 1", "{{ ? { a: b } : c }: 1}"),
+        ("{{a}}: 1", "{{ ? { a } }: 1}"),
+        (
+            "? - a, b\n  - |\n   c\"\\\n: 1",
+            r#"{[ "a, b", "c\"\\\n" ]: 1}"#,
+        ),
+    ]);
+    are_malformed(&[
+        "1: a\n1.0: b",
+        "~: 1\nnull: 2",
+        "a:\n  b: 1\n  b: 2",
+        "a: 1\n\"a\": 1",
+    ]);
+    let long = "é".repeat(1024);
+    assert_eq!(read(&format!("{long}: 1")), format!("{{{long}: 1}}"));
+    are_malformed(&[&format!("{long}é: 1"), &format!("a: [{long}é: 1]")]);
+    assert_eq!(read(&format!("? {long}é\n: 1")), format!("{{{long}é: 1}}"));
+}
+
+#[test]
+fn values_have_places() {
+    let source = "\u{feff}---\r\né: \"b\" # c\r\nd:\r\n  - !x e\r\n  - |\r\n   f\r\n  - \r\ng: &a [1, h]\r\ni: *a\r\n---\r\n";
+    let note = parse(source).unwrap();
+    let metadata = extract(&note, "a.md", &NoFiles).unwrap();
+    let properties = metadata.frontmatter.unwrap().properties.unwrap();
+    let mut places = Vec::new();
+    fn add<'s>(value: Value, source: &'s str, places: &mut Vec<&'s str>) {
+        places.push(&source[value.span()]);
+        match value.data() {
+            Data::List(items) => items.for_each(|it| add(it, source, places)),
+            Data::Mapping(entries) => entries.for_each(|(key, value)| {
+                add(key, source, places);
+                add(value, source, places);
+            }),
+            _ => {}
+        }
+    }
+    for (key, value) in properties.iter() {
+        add(key, source, &mut places);
+        add(value, source, &mut places);
+    }
+    let expected = [
+        "é",
+        "\"b\"",
+        "d",
+        "- !x e\r\n  - |\r\n   f\r\n  -",
+        "e",
+        "|\r\n   f",
+        "",
+        "g",
+        "[1, h]",
+        "1",
+        "h",
+        "i",
+        "*a",
+        "1",
+        "h",
+    ];
+    assert_eq!(places, expected);
+    let shown = format!("{properties:?}");
+    assert!(
+        shown.contains(r#"Text("d"): List([Text("e"), Text("f\n"), Null])"#),
+        "{shown}"
+    );
+}
+
+#[test]
+fn links() {
+    let links = |yaml: &str| {
+        with(yaml, |metadata| {
+            assert_eq!(metadata.resolved_links, []);
+            assert_eq!(metadata.unresolved_links, []);
+            assert_eq!(metadata.links, []);
+            let links = metadata.frontmatter_links.iter();
+            let source = note(yaml);
+            let shown = links.map(|it| {
+                let place = &source[it.span.clone()];
+                format!(
+                    "{} {} {} {} {place}",
+                    it.key, it.link, it.original, it.shown
+                )
+            });
+            shown.collect::<Vec<_>>()
+        })
+    };
+    // properties/boundary-link-in-list, boundary-link-nested, links/link-properties/markdown
+    let yaml = "related:\n  - \"[[target]]\"\n  - '[[target|Shown]]'\n  - \"see [[target]]\"";
+    let expected = [
+        "related.0 target [[target]] target \"[[target]]\"",
+        "related.1 target [[target|Shown]] Shown '[[target|Shown]]'",
+    ];
+    assert_eq!(links(yaml), expected);
+    let yaml = "a:\n  b:\n    - \"[[target#Part]]\"\nc: \"[t](../shared/Tower.md)\"";
+    let expected = [
+        "a.b.0 target#Part [[target#Part]] target > Part \"[[target#Part]]\"",
+        "c ../shared/Tower.md [t](../shared/Tower.md) t \"[t](../shared/Tower.md)\"",
+    ];
+    assert_eq!(links(yaml), expected);
+    let items = "a: [".to_string() + &"b, ".repeat(123) + "'[[c]]']";
+    assert_eq!(links(&items), ["a.123 c [[c]] c '[[c]]'"]);
+    // links/link-properties/embed, text-with-more and without-quotes, properties/malformed-unclosed-link,
+    // boundary-markdown-link
+    for value in [
+        "\"![[buoy.png]]\"",
+        "\"at [[Tower]]\"",
+        "[[Tower]]",
+        "\"[[target\"",
+        "https://example.com",
+        // No capture.
+        "\"[[a]] [[b]]\"",
+        "\"[a](https://example.com)\"",
+        "\"[a]\"",
+        "\"[a](b) \"",
+        "\"[a]: b)\"",
+        "\"- [[a]]\"",
+    ] {
+        assert!(links(&format!("a: {value}")).is_empty(), "{value}");
+    }
+}
+
+/// Whatever is wrong in the YAML, the rest of the note counts, and its text is there.
+#[test]
+fn a_note_does_not_fail_with_its_yaml() {
+    let deep = "[".repeat(300) + &"]".repeat(300);
+    let more = deep.replace('[', "[&b ");
+    let nested = |levels: usize| format!("a: {}{}", "[".repeat(levels), "]".repeat(levels));
+    for (yaml, reason) in [
+        ("a: [".to_string(), NoProperties::Malformed),
+        (format!("a: {deep}"), NoProperties::TooLarge),
+        (format!("a: {more}"), NoProperties::TooLarge),
+        (nested(256), NoProperties::TooLarge),
+        // Each is not deep, but what they stand for is.
+        (
+            format!(
+                "{}\nb: {}*a{}",
+                nested(200).replace(": ", ": &a "),
+                "[".repeat(200),
+                "]".repeat(200)
+            ),
+            NoProperties::TooLarge,
+        ),
+        (
+            format!("a: [{}]", "b,".repeat(1 << 20)),
+            NoProperties::TooLarge,
+        ),
+    ] {
+        let source = note(&yaml) + "# b\n[[c]]\n";
+        let parsed = parse(&source).unwrap();
+        let metadata = extract(&parsed, "a.md", &NoFiles).unwrap();
+        let frontmatter = metadata.frontmatter.unwrap();
+        assert_eq!(frontmatter.properties, Err(reason));
+        assert_eq!(frontmatter.yaml, yaml);
+        assert_eq!(metadata.frontmatter_links, []);
+        assert_eq!((metadata.headings.len(), metadata.links.len()), (1, 1));
+        assert_eq!(metadata.sections.len(), 3);
+    }
+    // large-inputs/malformed-yaml-nesting has 200.
+    assert!(read(&nested(255)).starts_with("{a: ["));
+}
+
+/// Counted, as in `tests/robust.rs`.
+#[test]
+fn steps_grow_with_the_yaml() {
+    let (small, large) = (yaml::all(1 << 13), yaml::all(1 << 17));
+    for ((name, has_properties, small), (_, _, large)) in small.iter().zip(&large) {
+        let per_byte = |yaml: &str| {
+            let (reason, steps) = count_for_yaml(yaml).unwrap();
+            (reason, steps as f64 / yaml.len() as f64)
+        };
+        let ((_, small), (reason, large)) = (per_byte(small), per_byte(large));
+        assert_eq!(reason.is_none(), *has_properties, "{name}: {reason:?}");
+        assert!(large <= small * 1.5 + 0.1, "{name}: {small}, then {large}");
+        println!("{large:5.1} {name}");
+        assert!(large <= 30.0, "{name}: {large} steps for each byte");
+    }
+}
+
+/// The example `slow` does this with more texts and longer ones, and with their times.
+#[test]
+fn random_yaml_takes_no_longer_if_it_is_longer() {
+    let per_byte = |yaml: &str| Some(count_for_yaml(yaml).unwrap().1 as f64 / yaml.len() as f64);
+    let mut have_properties = 0;
+    for text in slow::yaml(1).take(3_000) {
+        let growth = text.growth([1 << 12, 1 << 15], per_byte).1;
+        assert!(growth <= 3.0, "{text:?}: {growth} times as much");
+        have_properties += usize::from(count_for_yaml(&text.of_length(1)).unwrap().0.is_none());
+    }
+    assert!(have_properties > 50, "{have_properties}");
+}
+
+/// Nothing calls itself. So even without optimizing, this is enough, with the parser for the links.
+#[test]
+fn the_deepest_takes_little_stack() {
+    let deep = |start: &str, end: &str| format!("{}1{}", start.repeat(300), end.repeat(300));
+    let mut texts = vec![
+        deep("[", "]"),
+        deep("{a: ", "}"),
+        deep("- ", ""),
+        deep("? ", ""),
+    ];
+    texts.push((0..300).map(|it| " ".repeat(it) + "a:\n").collect());
+    texts.push((0..256).map(|it| " ".repeat(it) + "a:\n").collect());
+    texts.push(format!("a: {}'[[b]]'{}", "[".repeat(255), "]".repeat(255)));
+    texts.push(format!("{}b{}: 1", "{".repeat(255), "}".repeat(255)));
+    let run = move || {
+        texts
+            .iter()
+            .map(|it| count_for_yaml(it).unwrap().0)
+            .collect::<Vec<_>>()
+    };
+    let thread = std::thread::Builder::new().stack_size(64 << 10);
+    let found = thread.spawn(run).unwrap().join().unwrap();
+    let too_large = Some(NoProperties::TooLarge);
+    assert_eq!(found[..5], [too_large; 5]);
+    assert_eq!(found[5..], [None; 3]);
+}
