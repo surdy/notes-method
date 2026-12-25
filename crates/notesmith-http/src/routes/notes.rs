@@ -159,8 +159,10 @@ pub struct RenameNoteResponse {
     pub from: String,
     pub to: String,
     pub references_rewritten: usize,
-    /// Notes that still have links to the old name.
+    /// Notes, and folders that cannot be read, that may still have links to the old name.
     pub notes_not_updated: Vec<String>,
+    /// Why no links were updated at all, although the note has its new name.
+    pub links_error: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -880,14 +882,16 @@ pub async fn rename_note(
             to,
             references_rewritten: 0,
             notes_not_updated: Vec::new(),
+            links_error: None,
         }));
     }
 
     rename_new(&from_abs, &to_abs)
         .map_err(|error| rename_error(error, "a note with that name already exists", &to))?;
 
-    // Rewrite wikilinks vault-wide. Best-effort: if rewrite fails we log and
+    // Rewrite wikilinks vault-wide. Best-effort: if rewrite fails we say so and
     // continue — the rename has already succeeded and is not rolled back.
+    let mut links_error = None;
     let old_stem = from_path.file_stem().and_then(|s| s.to_str()).unwrap_or("");
     let rewritten = if old_stem.is_empty() || old_stem == new_name {
         WikilinkRewriteResult::default()
@@ -896,6 +900,8 @@ pub async fn rename_note(
             Ok(result) => result,
             Err(error) => {
                 tracing::warn!("wikilink rewrite after rename failed for {from} -> {to}: {error}");
+                // Not the error itself, which has the path of the vault on this computer.
+                links_error = Some("the vault folder could not be read".to_string());
                 WikilinkRewriteResult::default()
             }
         }
@@ -912,6 +918,7 @@ pub async fn rename_note(
         to,
         references_rewritten: rewritten.references_rewritten,
         notes_not_updated: rewritten.not_updated,
+        links_error,
     }))
 }
 

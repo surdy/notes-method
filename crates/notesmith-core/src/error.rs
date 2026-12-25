@@ -27,6 +27,10 @@ pub enum NotesmithError {
     #[error("Invalid path {path:?}: {reason}")]
     InvalidPath { path: String, reason: &'static str },
 
+    /// Another request or program moved the folder of a note while the note was written.
+    #[error("nothing was saved at {path}: its folder was moved or deleted in the meantime")]
+    FolderGone { path: VaultPath },
+
     #[error("IO error: {0}")]
     Io(#[from] std::io::Error),
 

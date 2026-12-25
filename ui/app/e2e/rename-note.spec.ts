@@ -4,6 +4,7 @@ test('a rename says how many notes still link to the old name', async ({ page })
 	// The dev server compiles the whole app for the first page that needs it.
 	test.setTimeout(90_000);
 	let name = 'Old';
+	const long = `${'longname'.repeat(15)}.md`;
 	await page.route(/^https?:\/\/[^/]+\/api\//, (route) => {
 		const path = decodeURIComponent(new URL(route.request().url()).pathname);
 		if (path.endsWith('/api/app/vaults')) {
@@ -16,7 +17,7 @@ test('a rename says how many notes still link to the old name', async ({ page })
 					from: 'Old.md',
 					to: `${name}.md`,
 					references_rewritten: 3,
-					notes_not_updated: ['Busy.md', 'Closed.md']
+					notes_not_updated: [long, 'Closed.md']
 				}
 			});
 		}
@@ -41,8 +42,11 @@ test('a rename says how many notes still link to the old name', async ({ page })
 	const input = page.getByRole('textbox', { name: 'Note name' });
 	await input.fill('New');
 	await input.press('Enter');
-	await expect(
-		page.getByText('2 notes still link to the old name: Busy.md, Closed.md')
-	).toBeVisible();
+	const notice = page.getByText(`2 notes may still link to the old name: ${long}, Closed.md`);
+	await expect(notice).toBeVisible();
 	await expect(page.locator('.title-header')).toHaveText('New');
+	expect(await notice.evaluate((text) => text.scrollWidth - text.clientWidth)).toBe(0);
+	// Other notices are gone after 4 seconds.
+	await page.waitForTimeout(6000);
+	await expect(notice).toBeVisible();
 });

@@ -88,9 +88,7 @@ export async function readErrorBody(res: Response): Promise<{ code?: string; mes
 	try {
 		const data = await res.clone().json();
 		if (data && typeof data === 'object') {
-			const code = typeof data.error === 'string' ? data.error : undefined;
-			const message = typeof data.message === 'string' ? data.message : undefined;
-			return { code, message };
+			return { code: textOf(data.error), message: textOf(data.message) };
 		}
 	} catch {
 		// Body wasn't JSON — fall through.
@@ -98,10 +96,22 @@ export async function readErrorBody(res: Response): Promise<{ code?: string; mes
 	return {};
 }
 
+function textOf(value: unknown): string | undefined {
+	return typeof value === 'string' && value.trim() ? value : undefined;
+}
+
+/** `error` is a sentence in some answers, and in others a word for programs, such as `vault_not_found`. */
+const BARE_CODE_RE = /^[a-z0-9]+(_[a-z0-9]+)*$/;
+
+/** The reason of the daemon, if there is one that people can read. */
+export function reasonIn({ code, message }: { code?: string; message?: string }): string | undefined {
+	return message ?? (code && !BARE_CODE_RE.test(code) ? code : undefined);
+}
+
 /** The error for an answer that is not OK, with the reason of the daemon if there is one. */
 export async function refusal(res: Response, what: string): Promise<ApiError> {
-	const { code, message } = await readErrorBody(res);
-	return new ApiError(message ?? code ?? `${what}: ${res.status}`, res.status, code);
+	const body = await readErrorBody(res);
+	return new ApiError(reasonIn(body) ?? `${what}: ${res.status}`, res.status, body.code);
 }
 
 /** What to tell the user: the reason of the daemon, or `general` if it did not answer. */

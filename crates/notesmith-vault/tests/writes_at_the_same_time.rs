@@ -1,9 +1,19 @@
 //! Several requests save notes at the same moment, each through an engine of its own.
 
-use std::{collections::HashSet, fs, path::Path, sync::Barrier, thread, time::Duration};
+use std::{
+    collections::HashSet,
+    fs,
+    path::Path,
+    sync::{
+        Barrier,
+        atomic::{AtomicBool, Ordering},
+    },
+    thread,
+    time::{Duration, Instant},
+};
 
-use notesmith_core::{VaultEngine, VaultPath, WriteResult};
-use notesmith_vault::{NativeVaultEngine, rewrite_wikilinks};
+use notesmith_core::{NotesmithError, VaultEngine, VaultPath, WriteResult};
+use notesmith_vault::{NativeVaultEngine, create_note, rename_new, rewrite_wikilinks};
 
 const THREADS: usize = 8;
 const ROUNDS: usize = 300;
@@ -215,12 +225,13 @@ fn of_several_saves_with_the_same_hash_one_succeeds() {
 #[test]
 fn a_note_moved_or_deleted_during_a_save_does_not_come_back() {
     let root = tempfile::tempdir().unwrap();
-    let (path, moved) = (VaultPath::new("n.md"), VaultPath::new("moved.md"));
+    let path = VaultPath::new("n.md");
+    fs::create_dir(root.path().join("folder")).unwrap();
     // Looking at a long text takes a while.
     let old = "x".repeat(200_000);
     let hash = blake3::hash(old.as_bytes()).to_hex().to_string();
     for round in 0..ROUNDS {
-        let delete = round % 2 == 0;
+        let to = [None, Some("moved.md"), Some("folder/moved.md")][round % 3];
         fs::write(root.path().join("n.md"), &old).unwrap();
         let start = Barrier::new(2);
         thread::scope(|scope| {
@@ -232,19 +243,96 @@ fn a_note_moved_or_deleted_during_a_save_does_not_come_back() {
             });
             start.wait();
             // Another moment in each round.
-            thread::sleep(Duration::from_micros(10 * (round as u64 / 2)));
-            if delete {
-                NativeVaultEngine.delete(root.path(), &path).unwrap();
-            } else {
-                NativeVaultEngine
-                    .move_path(root.path(), &path, &moved)
-                    .unwrap();
+            thread::sleep(Duration::from_micros(10 * (round as u64 / 3)));
+            match to {
+                None => NativeVaultEngine.delete(root.path(), &path),
+                Some(to) => NativeVaultEngine.move_path(root.path(), &path, &to.into()),
             }
+            .unwrap();
         });
         assert!(!root.path().join("n.md").exists(), "round {round}");
-        if !delete {
-            fs::remove_file(root.path().join("moved.md")).unwrap();
+        if let Some(to) = to {
+            fs::remove_file(root.path().join(to)).unwrap();
         }
+        assert_eq!(files(root.path()), 1);
+        assert_eq!(files(&root.path().join("folder")), 0);
+    }
+}
+
+#[test]
+fn notes_deleted_while_links_are_rewritten_are_not_listed() {
+    for _ in 0..10 {
+        let root = tempfile::tempdir().unwrap();
+        for number in 0..300 {
+            fs::write(root.path().join(format!("{number}.md")), "[[old]]").unwrap();
+        }
+        let start = Barrier::new(2);
+        let result = thread::scope(|scope| {
+            scope.spawn(|| {
+                let notes: Vec<_> = fs::read_dir(root.path()).unwrap().collect();
+                start.wait();
+                for note in notes {
+                    let name = note.unwrap().file_name().into_string().unwrap();
+                    NativeVaultEngine
+                        .delete(root.path(), &name.as_str().into())
+                        .unwrap();
+                }
+            });
+            start.wait();
+            rewrite_wikilinks(root.path(), "old", "new").unwrap()
+        });
+        assert!(result.not_updated.is_empty(), "{:?}", result.not_updated);
         assert_eq!(files(root.path()), 0);
+    }
+}
+
+/// A folder is renamed again and again while notes are saved and created in it.
+#[test]
+fn a_folder_renamed_during_a_save_keeps_no_hidden_file() {
+    let root = tempfile::tempdir().unwrap();
+    let text = "x".repeat(100_000);
+    let stop = AtomicBool::new(false);
+    let end = Instant::now() + Duration::from_secs(20);
+    let mut failed = 0;
+    thread::scope(|scope| {
+        scope.spawn(|| {
+            for number in 0.. {
+                if stop.load(Ordering::Relaxed) {
+                    break;
+                }
+                let to = root.path().join(format!("renamed {}", number % 50));
+                let _ = fs::remove_dir_all(&to);
+                // There is nothing to rename until the next save.
+                let _ = rename_new(&root.path().join("folder"), &to);
+            }
+        });
+        for round in 0.. {
+            let saved = if round % 2 == 0 {
+                NativeVaultEngine
+                    .write(root.path(), &"folder/n.md".into(), None, &text)
+                    .map(drop)
+            } else {
+                create_note(root.path(), &"folder/new.md".into(), &text).map(drop)
+            };
+            match saved {
+                Ok(()) => {}
+                Err(NotesmithError::FolderGone { .. }) => failed += 1,
+                Err(error) => {
+                    stop.store(true, Ordering::Relaxed);
+                    panic!("{error}");
+                }
+            }
+            if failed == 30 || Instant::now() > end {
+                break;
+            }
+        }
+        stop.store(true, Ordering::Relaxed);
+    });
+    assert!(failed > 0, "no folder was renamed at the right moment");
+    for folder in fs::read_dir(root.path()).unwrap() {
+        for file in fs::read_dir(folder.unwrap().path()).unwrap() {
+            let name = file.unwrap().file_name().into_string().unwrap();
+            assert!(!name.starts_with('.'), "{name}");
+        }
     }
 }

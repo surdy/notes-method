@@ -30,6 +30,17 @@ describe('toastStore', () => {
 		expect(toastStore.toasts).toEqual([]);
 	});
 
+	it('keeps a toast as long as it is told to', async () => {
+		const { LONG_TOAST_MS, toastStore } = await import('./toast-store.svelte.ts');
+
+		toastStore.add('Names of notes', 'warning', LONG_TOAST_MS);
+
+		await vi.advanceTimersByTimeAsync(LONG_TOAST_MS - 1);
+		expect(toastStore.toasts).toHaveLength(1);
+		await vi.advanceTimersByTimeAsync(1);
+		expect(toastStore.toasts).toEqual([]);
+	});
+
 	it('dismisses a toast immediately when requested', async () => {
 		const { toastStore } = await import('./toast-store.svelte.ts');
 

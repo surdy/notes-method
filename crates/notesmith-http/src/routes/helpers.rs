@@ -85,7 +85,7 @@ pub(crate) fn render_prompt_error(
 
 pub(crate) fn note_error(error: NotesmithError) -> (StatusCode, Json<Value>) {
     let status = match error {
-        NotesmithError::AlreadyExists { ref path } => {
+        NotesmithError::AlreadyExists { ref path } | NotesmithError::FolderGone { ref path } => {
             return (
                 StatusCode::CONFLICT,
                 Json(json!({ "error": error.to_string(), "path": path.as_str() })),
