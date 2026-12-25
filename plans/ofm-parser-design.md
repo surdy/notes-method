@@ -656,7 +656,8 @@ remark-parse 8 has none. By the captures in `handwritten/tags` and `interactions
 - A link around a tag ends where the tag starts, as with a link in a link. The page and the metadata have the tag as the note
   has it, in its case and its Unicode form. Tags in properties are not in `tags`.
 - **In maths and in code there is none.** Maths is still text (#321), so `Around::start_maths` finds where it ends, only
-  for tags. And `starts_code_in_task` finds a fence behind the mark of a task, until #319. Between `==` and `==`, only a tag after white
+  for tags. And `starts_code_after_box` finds a fence behind
+  the mark of a task, until #319, also in a paragraph that is in no item. Between `==` and `==`, only a tag after white
   space is found, until #321.
 
 ### Block ids
@@ -668,7 +669,7 @@ remark-parse 8 has none either. By `handwritten/block-ids`, and by captures that
 - **It names the innermost item that it is in, or else the outermost block.** So below a list, where the line belongs
   to the last item, it names that item, and below a quote it names the quote. In a cell it names the table.
 - **Alone in a paragraph, it names the block before**, whether or not a blank line is between them. That paragraph is then
-  no section and not on the page. Without a block before it, it is text. Frontmatter does not count as one, which is a guess.
+  no section and not on the page. Without a block before it, it is text, also behind indentation. Frontmatter does not count as one, which is a guess.
 - The metadata of the library lists all ids, so nothing is lost if two are the same. The last one counts in `blocks`, whatever its case, by
   `block-ids/malformed-duplicate`.
 - In a comment they are still text (#321). `comments/boundary-with-markdown` has one at the end of `%%…%%` that
@@ -846,11 +847,21 @@ then.
 | a line without the marker of its quote or item stays in it, if it does not start like the table | `> \|a\|`, `> \|-\|`, `b \| c`: is the last line a paragraph in the quote? |
 | only six characters of U+2000 to U+206F are captured, and all of them end a tag | `#a\u2020b #a\u2030b` |
 | punctuation of other blocks is part of a tag | `#a\u2e3ab #a\u00a7b #a\u3000b` |
-| a tag starts behind all that is no text, such as code, a link, an escape, or a tag of HTML | `` `a`#b `` and `[a](b)#c`, `\\*#d`, `<b>#e</b>`, `[[f]]#g` |
-| white space before a tag is `\s` as in JavaScript | `a\u00a0#b a\u3000#c` |
+| a tag starts behind all that is no text, such as code, a link, an escape, or a tag of HTML | `` `a`#b `` and `[a](b)#c`, `\\*#d`, `<b>#e</b>`, `[[f]]#g`, `$x$#a` |
+| a mark that starts nothing is text, so there is no tag behind it | `a[#b`, `![#a]`, `*#a`, `a_#b c_`, `\\#d`, `a&nbsp;#b` |
+| what a tag can be made of | `#a⸺b`, `#_ #- #/ #-1 #1-`, `#a##b`, and one with NUL in it |
+| a tag ends the link around it, and goes before an address | `[a #b c](u)`, `#www.example.com`, `#https://example.com`, `#a@b.c`, `a@b.c#d` |
+| maths goes on over cells, but not for tags | <code>&#124; $a #t &#124; b$ &#124;</code> in a table |
+| a fence behind `[ ] ` hides tags in a paragraph too | `` [ ] ``` `` above `#a`, alone and in an item |
+| white space before a tag is `\s` as in JavaScript | `a\u00a0#b a\u3000#c`, and a tab before `#b` |
 
-| an id at the end of emphasis or of a link's text is text | `**a ^b**`, and `[a ^b](c)` |
+| an id at the end of emphasis or of a link's text is text | `**a ^b**`, `*a ^b*`, `==a ^b==`, and `[a ^b](c)` |
+| an id in a heading is before its end | `# a ^id #` |
+| one after the mark of a task is one | `- [ ] ^b` |
+| behind the last cell it is in no cell | <code>&#124; b &#124; ^id</code> in a table |
+| each cell can have one | <code>&#124; a ^x &#124; b ^y &#124;</code> |
 | an id alone names the paragraph before it, like any other block | `a`, a blank line, `^b` |
+| an id behind only white space is alone | ` ^id` at the start of a note, `>  ^b`, and ` ^id` above `===` |
 | in an item it names the item, in a quote the quote | `- a`, a blank line, `  ^b`. And `> a`, `>`, `> ^b` |
 | it names no frontmatter, and is text there | `---`, `a: 1`, `---`, `^b` |
 | of several ids of one block, `blocks` has all and the section the last | the lines `> a ^b`, `>`, `> c ^d` |

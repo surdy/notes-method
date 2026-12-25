@@ -287,9 +287,17 @@ impl Text {
         let one_more = small + self.repeated.concat().len();
         let small = [small, one_more].map(|bytes| per_byte(&self.of_length(bytes)));
         let small = small.into_iter().flatten().reduce(f64::max);
-        let large = per_byte(&self.of_length(large));
-        let growth = small.zip(large).map_or(0.0, |(small, large)| large / small);
-        (large, growth)
+        let answer = per_byte(&self.of_length(large));
+        // If it is refused only because it is longer, the longest that is not shows how it grows.
+        let shorter = std::iter::successors(Some(large), |bytes| Some(bytes / 8 * 7));
+        let mut shorter = shorter.take_while(|bytes| *bytes > one_more);
+        let longest = answer.or_else(|| shorter.find_map(|bytes| per_byte(&self.of_length(bytes))));
+        let growth = match (small, longest) {
+            (Some(small), Some(longest)) => longest / small,
+            (Some(_), None) => f64::INFINITY,
+            (None, _) => 0.0,
+        };
+        (answer, growth)
     }
 
     /// Whether blocks can be in blocks, where a note can be refused for its work.
