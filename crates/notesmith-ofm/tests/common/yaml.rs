@@ -79,7 +79,7 @@ pub fn all(bytes: usize) -> Vec<(&'static str, bool, String)> {
         (
             "aliases",
             true,
-            format!("a: &a b\nb: [{}]", repeat("*a, ", bytes.min(200_000))),
+            numbered(|it| format!("k{it}: &a{it} b\nl{it}: [*a{it}, *a{it}]\n")),
         ),
         (
             "aliases of a long list",
@@ -117,6 +117,29 @@ pub fn all(bytes: usize) -> Vec<(&'static str, bool, String)> {
             )),
         ),
         (
+            "short lines far in, in a key",
+            false,
+            format!("? {}{}{}\n", "[".repeat(500), r("ab "), "]".repeat(500)),
+        ),
+        (
+            "a long word far in, in a key",
+            false,
+            format!("? {}\"{}\"{}\n", "[".repeat(500), r("ab"), "]".repeat(500)),
+        ),
+        (
+            "long words in a key",
+            true,
+            format!(
+                "? [{}]\n",
+                r(&format!("{{b: \"{}\"}}, ", "a\\\"".repeat(40)))
+            ),
+        ),
+        (
+            "comments in a key",
+            true,
+            format!("? {}\n", r("- a # b\n\n  # c\n  ")),
+        ),
+        (
             "keys that are lists",
             true,
             numbered(|it| format!("[a, {it}]: b\n")),
@@ -139,7 +162,7 @@ pub fn all(bytes: usize) -> Vec<(&'static str, bool, String)> {
         ("spaces", true, format!("a:{}b", r(" "))),
         ("hashes in a text", true, format!("a: {}", r("b#"))),
         ("colons in a text", true, format!("a: {}", r(":a"))),
-        ("lone CR", true, format!("a: {}", r("\rb"))),
+        ("lone CR", true, format!("a: {}", r("\r b"))),
         (
             "a key twice, far apart",
             false,

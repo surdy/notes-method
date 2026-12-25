@@ -16,12 +16,12 @@ pub(crate) fn length(text: &str, steps: &mut Steps) -> Option<usize> {
     (!is_number).then_some(1 + end)
 }
 
-/// All of General Punctuation, of which six characters are captured, but not the punctuation of other blocks, by
-/// `tags/unicode-punctuation`.
+/// All of General Punctuation and of Supplemental Punctuation, of which seven characters and one are captured, but not the
+/// punctuation of other blocks, by `tags/unicode-punctuation` and `tags/boundary-sign-two-em-dash-section-ideographic-space`.
 fn ends(character: char) -> bool {
     match character {
         '-' | '_' | '/' => false,
-        '\u{2000}'..='\u{206f}' => true,
+        '\u{2000}'..='\u{206f}' | '\u{2e00}'..='\u{2e7f}' => true,
         _ => character.is_ascii_punctuation() || is_white_space(character),
     }
 }

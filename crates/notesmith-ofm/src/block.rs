@@ -600,7 +600,7 @@ fn add_heading(
     let (first, last) = (lines.get(0), lines.get(heading.count - 1));
     if let (Some(first), Some(last)) = (first, last) {
         if tree.open(Kind::Heading(heading.level), first.start) {
-            inlines.parse(source, &[heading.content], tree, steps);
+            inlines.parse(source, &[heading.content], true, tree, steps);
             tree.close(last.text_end);
         }
     }
@@ -723,6 +723,8 @@ fn comment(
         Some((index + 1, line.start + offset(at?)))
     });
     let count = end.map_or(lines.len(), |(count, _)| count);
+    // By `comments/boundary-around-id-in-one-never-closed`, but captured since: without a line ending there is one.
+    let can_have_id = end.is_some() || !lines.iter().last().is_some_and(|line| line.is_ended());
     let inside = pieces.get_mut(..count)?;
     inside.first_mut()?.start += offset(mark);
     let last = inside.last_mut()?;
@@ -732,7 +734,7 @@ fn comment(
         rest.start = at + 2;
     }
     if tree.open(Kind::Comment, start) {
-        inlines.parse(source, inside, tree, steps);
+        inlines.parse(source, inside, can_have_id, tree, steps);
         tree.close(end.map_or(within.end, |(_, at)| at + 2));
     }
     if end.is_some() && rest.start < rest.text_end {
@@ -781,23 +783,22 @@ fn paragraph(
     };
     let count = 1 + more.take_while(continues).count();
     let lines = lines.take(count).pieces();
+    let mut is_all_id = false;
     if let [line] = lines {
-        // The block before it has this id. Without one it is text, by `block-ids/boundary-alone`.
-        let has_before = !matches!(tree.last(), None | Some(Kind::Frontmatter));
-        let text = line.text(source);
-        let id = text.trim_start_matches([' ', '\t']);
-        if has_before && !is_hidden && tag::is_block_id(id, steps) {
-            tree.leaf(
-                Kind::BlockId,
-                line.text_end - offset(id.len()),
-                line.text_end,
-            );
-            return count;
+        // The block before it has this id, also if that is the frontmatter, by `block-ids/boundary-caret-after-frontmatter`.
+        // Without one it is text, by `block-ids/boundary-alone`, or else names the item or the quote that it is in. After
+        // white space it is in a paragraph of its own, by `block-ids/boundary-caret-indented-after-paragraph`.
+        if !is_hidden && tag::is_block_id(line.text(source), steps) {
+            if tree.last().is_some() || !tree.is_outermost() {
+                tree.leaf(Kind::BlockId, line.start, line.text_end);
+                return count;
+            }
+            is_all_id = true;
         }
     }
     if let (Some(first), Some(last)) = (lines.first(), lines.last()) {
         if tree.open(Kind::Paragraph, first.start) {
-            inlines.parse(source, lines, tree, steps);
+            inlines.parse(source, lines, !is_all_id, tree, steps);
             tree.close(last.text_end);
         }
     }

@@ -6,7 +6,7 @@ mod slow;
 
 use notesmith_ofm::html::{Options, write};
 use notesmith_ofm::metadata::extract;
-use notesmith_ofm::{Document, Kind, NoFiles, NodeId, Refusal, parse, parse_counting};
+use notesmith_ofm::{Document, Kind, NoFiles, NodeId, Refusal, count_all, parse, parse_counting};
 use std::time::Instant;
 
 /// Spans are on characters, inside of their parent and in order, and blocks have all of the text but
@@ -273,14 +273,12 @@ fn steps_grow_with_the_note() {
 /// The example `slow` does this with more texts and longer ones, and with their times.
 #[test]
 fn random_texts_take_no_longer_if_they_are_longer() {
-    let per_byte = |text: &str| Some(parse_counting(text).ok()?.1 as f64 / text.len() as f64);
+    let per_byte = |text: &str| count_all(text).unwrap() as f64 / text.len() as f64;
     for text in slow::texts(1).take(1_000) {
-        let (large, growth) = text.growth([1 << 12, 1 << 15], per_byte);
-        let is_refused = large.is_none() && !text.has_containers();
-        assert!(
-            growth <= 3.0 && !is_refused,
-            "{text:?}: {growth} times as much, {large:?}"
-        );
+        let growth = text.growth([1 << 12, 1 << 15], per_byte).1;
+        assert!(growth <= 3.0, "{text:?}: {growth} times as much");
+        let is_refused = parse(&text.of_length(1 << 15)).is_err();
+        assert!(!is_refused || text.has_containers(), "{text:?} is refused");
     }
 }
 

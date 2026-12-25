@@ -58,6 +58,8 @@ fn a_tag_goes_up_to_the_first_character_that_ends_it() {
         "#a’b #a… #「引用」 #a、b",
         "{#a}’b {#a}… {#「引用」} {#a、b}",
     );
+    // Captured, but not in the corpus yet: boundary-sign-two-em-dash-section-ideographic-space
+    check_paragraph("#a⸺b #a§b #a\u{3000}b", "{#a}⸺b {#a§b} {#a}\u{3000}b");
 }
 
 #[test]
@@ -133,6 +135,9 @@ fn maths_and_code_in_a_task_have_no_tags() {
     assert_eq!(tags("$a #tag b$\n"), []);
     assert_eq!(tags("$$\n#tag\n$$\n"), []);
     assert_eq!(tags("- [ ] ~~~\n  #no-tag\n  ~~~\n"), []);
+    // Captured, but not in the corpus yet: in a paragraph that is boundary-sign-box-and-fence-in-paragraph
+    assert_eq!(tags("[ ] ```\n#a\n").len(), 1);
+    assert_eq!(tags("- b\n\n  > [ ] ```\n  > #a\n").len(), 1);
     // Captured, but not in the corpus yet: where maths ends.
     assert_eq!(tags("$a\\$ #b\n#c$ #d").len(), 1);
     assert_eq!(tags("From $5 #a to $10, or US$3 and 4$ each. #b").len(), 1);

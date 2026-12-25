@@ -7,8 +7,8 @@
 //! One pass, and nothing is read twice but the blank lines after a text. Nothing calls itself: what is open is in
 //! lists, [`Block`] for lines and [`Flow`] for brackets.
 
-use crate::properties::{Kept, Properties};
-use crate::source::Steps;
+use crate::properties::{Kept, MarkPlaces, Properties};
+use crate::source::{Steps, offset};
 use std::collections::HashMap;
 use std::ops::Range;
 
@@ -45,11 +45,14 @@ pub(crate) const BUDGET: Budget = Budget {
     // The most that was found is 23, for random texts with `? ` and `{{a}}` in turn.
     steps_per_byte: 64,
     nodes: 1 << 20,
-    // `large-inputs/malformed-yaml-nesting` has 200.
-    depth: 256,
+    // `large-inputs/boundary-size-lists-300` has values, and `properties/boundary-yaml-lists-1000` has none.
+    depth: 512,
     aliased: 100_000,
     names: 1 << 20,
 };
+
+/// For how much each anchor can count, see [`Reader::is_used_too_often`].
+const MOST_ALIASES: u32 = 100;
 
 /// A key that is not marked by a `?` ends in its line, and is no longer.
 const LONGEST_KEY: usize = 1024;
@@ -74,12 +77,15 @@ pub(crate) fn read<'s>(
         at: start,
         line: start,
         has_tab: false,
+        comment: None,
         blocks: Vec::new(),
         flow: 0,
         is_joined: false,
         tree: Properties::new(source, budget),
         open: Vec::new(),
         anchors: HashMap::new(),
+        used: HashMap::new(),
+        aliases: Vec::new(),
         aliased: 0,
         steps,
         budget,
@@ -100,7 +106,8 @@ fn document_end(source: &str, yaml: Range<usize>, steps: &mut Steps) -> Read<usi
     for line in source
         .get(yaml.clone())
         .unwrap_or_default()
-        .split_inclusive('\n')
+        // A CRLF ends two then, the second with nothing in it.
+        .split_inclusive(['\n', '\r'])
     {
         steps.add(line.len());
         let line_end = line.trim_end_matches(['\n', '\r']);
@@ -134,6 +141,7 @@ fn document_end(source: &str, yaml: Range<usize>, steps: &mut Steps) -> Read<usi
 struct Marks<'s> {
     anchor: Option<&'s str>,
     tag: Option<&'s str>,
+    places: MarkPlaces,
 }
 
 impl<'s> Marks<'s> {
@@ -151,6 +159,10 @@ impl<'s> Marks<'s> {
         Ok(Self {
             anchor: self.anchor.or(more.anchor),
             tag: self.tag.or(more.tag),
+            places: std::array::from_fn(|at| {
+                let [own, more] = [self.places, more.places].map(|places| places.get(at).copied());
+                own.flatten().or(more.flatten())
+            }),
         })
     }
 }
@@ -218,6 +230,8 @@ struct Before {
     parent: isize,
     can_nest: bool,
     is_value: bool,
+    /// It is after a `?`.
+    is_key: bool,
 }
 
 /// What was found there.
@@ -239,6 +253,9 @@ struct Reader<'s, 'b> {
     line: usize,
     /// There is a tab between the start of the line, or its last mark, and here.
     has_tab: bool,
+    /// The column of the comment that is the furthest out, of those before the value that is read, on lines of their own and
+    /// without white space behind their `#`.
+    comment: Option<isize>,
     blocks: Vec<Block<'s>>,
     /// `[` and `{` in one another.
     flow: usize,
@@ -248,6 +265,10 @@ struct Reader<'s, 'b> {
     /// The parts of all lists and mappings that are not at their end yet. In a list both are the same.
     open: Vec<[u32; 2]>,
     anchors: HashMap<&'s str, u32>,
+    /// How often each value with an anchor counts, and the most that is in it. Only for those that have an alias.
+    used: HashMap<u32, [u32; 2]>,
+    /// Where each alias is, and its value.
+    aliases: Vec<[u32; 2]>,
     aliased: u32,
     steps: &'b mut Steps,
     budget: Budget,
@@ -264,11 +285,12 @@ impl<'s> Reader<'s, '_> {
         self.at >= self.text.len()
     }
 
-    /// How long the line ending is that is so far ahead. A lone CR is none.
+    /// How long the line ending is that is so far ahead. A lone CR is one.
     fn line_ending(&self, after: usize) -> Option<usize> {
         match self.byte(after)? {
             b'\n' => Some(1),
             b'\r' if self.byte(after + 1) == Some(b'\n') => Some(2),
+            b'\r' => Some(1),
             _ => None,
         }
     }
@@ -277,7 +299,7 @@ impl<'s> Reader<'s, '_> {
         self.is_end() || self.line_ending(0).is_some()
     }
 
-    /// Whether a mark can end there. A lone CR is in no line ending, but a mark can be before it.
+    /// Whether a mark can end there.
     fn is_space(&self, after: usize) -> bool {
         matches!(self.byte(after), None | Some(b' ' | b'\t' | b'\n' | b'\r'))
     }
@@ -340,6 +362,10 @@ impl<'s> Reader<'s, '_> {
                 self.next_line(ending);
                 is_new = true;
             } else if self.byte(0) == Some(b'#') && self.is_after_space() {
+                if is_new && !matches!(self.byte(1), None | Some(b' ' | b'\t' | b'\r' | b'\n')) {
+                    let least = self.comment.unwrap_or(isize::MAX);
+                    self.comment = Some(self.column().min(least));
+                }
                 self.rest_of_line()?;
             } else {
                 return Ok(is_new);
@@ -355,8 +381,7 @@ impl<'s> Reader<'s, '_> {
     /// Up to its line ending.
     fn rest_of_line(&mut self) -> Read<&'s str> {
         let rest = self.text.get(self.at..).unwrap_or_default();
-        let line = rest.split_once('\n').map(|(line, _)| line);
-        let line = line.map_or(rest, |line| line.strip_suffix('\r').unwrap_or(line));
+        let line = rest.split(['\n', '\r']).next().unwrap_or_default();
         self.work(line.len() + 1)?;
         self.at += line.len();
         Ok(line)
@@ -385,7 +410,8 @@ impl<'s> Reader<'s, '_> {
         let is_inside = self.column() > parent;
         self.spaces()?;
         self.work(1)?;
-        Ok(is_inside || self.is_line_end())
+        // As in the package, a tab does not make a blank line.
+        Ok(is_inside || (self.is_line_end() && !self.has_tab))
     }
 
     // Anchors, tags and aliases.
@@ -402,6 +428,7 @@ impl<'s> Reader<'s, '_> {
                     Marks {
                         anchor: Some(name),
                         tag: None,
+                        places: [Some([offset(from), offset(self.at)]), None],
                     }
                 }
                 Some(b'!') => {
@@ -409,6 +436,7 @@ impl<'s> Reader<'s, '_> {
                     Marks {
                         anchor: None,
                         tag: self.text.get(from..self.at),
+                        places: [None, Some([offset(from), offset(self.at)])],
                     }
                 }
                 _ => return Ok(marks),
@@ -446,7 +474,7 @@ impl<'s> Reader<'s, '_> {
         self.at += 1;
         if self.byte(0) == Some(b'<') {
             while self.byte(0) != Some(b'>') {
-                if self.is_line_end() {
+                if self.is_space(0) {
                     return Err(Stop::Malformed);
                 }
                 self.work(1)?;
@@ -463,6 +491,14 @@ impl<'s> Reader<'s, '_> {
         }
         // Only `!` and `!!` have a meaning without a line that gives them one.
         let name = self.text.get(from..self.at).unwrap_or_default();
+        let mut codes = name.split('%').skip(1);
+        let is_code = |code: &str| {
+            let digits = code.as_bytes().get(..2);
+            digits.is_some_and(|digits| digits.iter().all(u8::is_ascii_hexdigit))
+        };
+        if !codes.all(is_code) {
+            return Err(Stop::Malformed);
+        }
         let after = name.strip_prefix("!!").or(name.strip_prefix('!'));
         if name == "!!" || after.is_some_and(|name| name.contains('!')) {
             return Err(Stop::Malformed);
@@ -475,10 +511,48 @@ impl<'s> Reader<'s, '_> {
         let name = self.name()?;
         let target = self.anchors.get(name).copied().ok_or(Stop::Malformed)?;
         self.aliased = self.aliased.saturating_add(self.tree.size(target));
-        if self.aliased > self.budget.aliased {
+        if self.aliased > self.budget.aliased || self.is_used_too_often(target, offset(from))? {
             return Err(Stop::TooLarge);
         }
-        self.tree.copy(target, from..self.at)
+        self.tree.copy(target, from..self.at, true)
+    }
+
+    /// Each anchor counts for the times that it is used, and for what the anchors count for that are used in it. More than
+    /// 100 are too many, by properties/boundary-yaml-alias-99-times and -100-times. How those count that are in one another is
+    /// what the package answers.
+    fn is_used_too_often(&mut self, target: u32, at: u32) -> Read<bool> {
+        let used = match self.used.get(&target) {
+            Some([times, inside]) => [times + 1, *inside],
+            None => [2, self.most_inside(target)?],
+        };
+        let room = self.used.try_reserve(1);
+        room.map_err(|_| Stop::OutOfMemory)?;
+        self.used.insert(target, used);
+        let room = self.aliases.try_reserve(1);
+        room.map_err(|_| Stop::OutOfMemory)?;
+        self.aliases.push([at, target]);
+        Ok(used[0].saturating_mul(used[1]) > MOST_ALIASES)
+    }
+
+    /// The most that an alias in it counts for, 1 for any other text, and 0 for nothing.
+    fn most_inside(&mut self, target: u32) -> Read<u32> {
+        let span = self.tree.span(target);
+        let first = self
+            .aliases
+            .partition_point(|[at, _]| *at < offset(span.start));
+        let mut most = u32::from(self.tree.has_text(target));
+        for at in first..self.aliases.len() {
+            self.work(1)?;
+            let Some([at, other]) = self.aliases.get(at).copied() else {
+                break;
+            };
+            if at >= offset(span.end) {
+                break;
+            }
+            let [times, inside] = self.used.get(&other).copied().unwrap_or_default();
+            most = most.max(times.saturating_mul(inside));
+        }
+        Ok(most)
     }
 
     // Values.
@@ -499,6 +573,9 @@ impl<'s> Reader<'s, '_> {
                 }
             }
         };
+        if !marks.are_none() {
+            self.tree.set_marks(id, marks.places)?;
+        }
         if let Some(name) = marks.anchor {
             let room = self.anchors.try_reserve(1);
             room.map_err(|_| Stop::OutOfMemory)?;
@@ -511,7 +588,9 @@ impl<'s> Reader<'s, '_> {
     fn add_key(&mut self, marks: Marks<'s>, found: Found, span: Range<usize>) -> Read<u32> {
         let key = self.add(marks, found, span.clone())?;
         if marks.anchor.is_some() {
-            return self.tree.copy(key, span);
+            let copy = self.tree.copy(key, span, false)?;
+            self.tree.set_marks(copy, marks.places)?;
+            return Ok(copy);
         }
         Ok(key)
     }
@@ -549,7 +628,9 @@ impl<'s> Reader<'s, '_> {
             parent: -1,
             can_nest: true,
             is_value: false,
+            is_key: false,
         };
+        self.byte_order_mark()?;
         loop {
             let mut next = self.value(before)?;
             before = loop {
@@ -577,15 +658,32 @@ impl<'s> Reader<'s, '_> {
             parent,
             mut can_nest,
             is_value,
+            is_key,
         } = before;
         // Those on lines of their own are of the whole value, and others of its first key.
         let mut outer = Marks::default();
+        self.comment = None;
+        // The lines after the first of a value have to be further in than a `:` that is the first in the line.
+        let line = self.text.get(self.line..self.at).unwrap_or_default();
+        let before = line.strip_suffix(':');
+        let is_first = before.is_some_and(|it| it.trim_start_matches([' ', '\t']).is_empty());
+        let mut line_parent = if is_first { self.column() - 1 } else { parent };
         loop {
             let from = self.at;
             if self.skip()? {
                 can_nest = true;
+                // Such a comment that is less far in has the lines after the first go on where it is.
+                line_parent = self.comment.map_or(parent, |it| parent.min(it - 1));
                 let is_list = is_value && self.column() == parent && self.is_mark(b'-');
                 if self.is_end() || (self.column() <= parent && !is_list) {
+                    let is_wrong = parent == 0 && !is_key && (is_value || self.is_end());
+                    if is_wrong && self.is_tab_below(from) {
+                        return Err(Stop::Malformed);
+                    }
+                    return self.empty(outer, from).map(Next::Value);
+                }
+                // The `:` of a key of nothing.
+                if is_key && self.is_mark(b':') {
                     return self.empty(outer, from).map(Next::Value);
                 }
                 self.check_tab(parent)?;
@@ -593,12 +691,46 @@ impl<'s> Reader<'s, '_> {
                 return self.empty(outer, from).map(Next::Value);
             }
             let start = self.at;
+            let has_tab = self.has_tab;
             let marks = self.marks()?;
+            // As in the package, a tab after a `-` is wrong before an anchor or a tag.
+            if has_tab && can_nest && !marks.are_none() {
+                return Err(Stop::Malformed);
+            }
+            let can_nest = can_nest && !has_tab;
             if marks.are_none() || !(self.is_line_end() || self.byte(0) == Some(b'#')) {
-                return self.node(parent, start, can_nest, [outer, marks]);
+                return self.node(line_parent, start, can_nest, [outer, marks]);
             }
             outer = outer.and(marks)?;
         }
+    }
+
+    /// The next line has a tab at its start and nothing else, by properties/boundary-yaml-tab-alone. At the end that
+    /// is wrong only without a line ending.
+    fn is_tab_below(&self, from: usize) -> bool {
+        let below = self.text.get(from..self.at).unwrap_or_default();
+        let ending = below.find(['\n', '\r']).unwrap_or(below.len());
+        let below = below.get(ending..).unwrap_or_default();
+        let after_ending = below.strip_prefix("\r\n").or(below.get(1..));
+        let below = after_ending.unwrap_or_default();
+        below.starts_with('\t') && {
+            let after = below.trim_start_matches([' ', '\t']);
+            after.is_empty() || !self.is_end() && after.starts_with(['\n', '\r'])
+        }
+    }
+
+    /// One below blank lines and comments is not part of the first key.
+    fn byte_order_mark(&mut self) -> Read<()> {
+        let start = self.mark();
+        let is_there = self.skip()?;
+        let rest = self.text.get(self.at..).unwrap_or_default();
+        if is_there && self.at == self.line && rest.starts_with('\u{feff}') {
+            self.at += '\u{feff}'.len_utf8();
+            self.line = self.at;
+        } else {
+            self.back(start);
+        }
+        Ok(())
     }
 
     /// Tabs do not count as indentation.
@@ -628,7 +760,6 @@ impl<'s> Reader<'s, '_> {
             marks: outer,
             waits_for: Wait::Item,
         };
-        let can_nest = can_nest && !self.has_tab;
         if self.is_mark(b'-') {
             if !can_nest || !inner.are_none() {
                 return Err(Stop::Malformed);
@@ -655,11 +786,16 @@ impl<'s> Reader<'s, '_> {
         self.spaces()?;
         if self.is_mark(b':') {
             let is_key = self.line == line && self.is_short(from, after.0)?;
-            if !can_nest || !is_key {
+            if can_nest && is_key {
+                let first = Some((first, from..after.0));
+                return self.entry(block, inner, first);
+            }
+            if can_nest || !matches!(self.text.as_bytes().get(from), Some(b'[' | b'{')) {
                 return Err(Stop::Malformed);
             }
-            let first = Some((first, from..after.0));
-            return self.entry(block, inner, first);
+            return self
+                .add(outer.and(inner)?, first, from..after.0)
+                .map(Next::Value);
         }
         self.back(after);
         let marks = outer.and(inner)?;
@@ -705,6 +841,7 @@ impl<'s> Reader<'s, '_> {
             parent,
             can_nest: true,
             is_value,
+            is_key: false,
         }
     }
 
@@ -715,7 +852,11 @@ impl<'s> Reader<'s, '_> {
         let is_over = match block.waits_for {
             Wait::Item => {
                 self.keep([id, id])?;
-                if !self.is_after(column)? && self.is_mark(b'-') {
+                let next = self.next(column)?;
+                if next.is_some_and(|next| next > column) {
+                    return Err(Stop::Malformed);
+                }
+                if next.is_some() && self.is_mark(b'-') {
                     return self.item(block);
                 }
                 let list = self
@@ -727,19 +868,34 @@ impl<'s> Reader<'s, '_> {
             }
             Wait::Key(from) => {
                 let key = self.add_key(Marks::default(), Found::Node(id), from..from)?;
-                let is_over = self.is_after(column)?;
-                if !is_over && self.is_mark(b':') {
+                let mut next = self.next(column)?;
+                if next.is_some() && self.is_mark(b':') {
                     block.waits_for = Wait::Value(key);
                     self.open_block(block)?;
                     return Ok(Next::Inside(self.after_mark(column, true)));
                 }
                 let value = self.empty(Marks::default(), end)?;
                 self.keep([key, value])?;
-                is_over
+                // What does not belong there is dropped, by properties/boundary-yaml-explicit-key-then-list.
+                let is_list = next == Some(column) && self.is_mark(b'-');
+                // But a `:` has a key of nothing again, except behind such a list.
+                while (is_list || !self.is_mark(b':'))
+                    && next.is_some_and(|next| next > column || (is_list && self.is_mark(b'-')))
+                {
+                    self.rest_of_line()?;
+                    next = self.next(column)?;
+                }
+                next.is_none()
             }
             Wait::Value(key) => {
                 self.keep([key, id])?;
-                self.is_after(column)?
+                let next = self.next(column)?;
+                // A `:` further in, or behind brackets, belongs to a key of nothing, by
+                // properties/boundary-yaml-colon-after-list.
+                if next.is_some_and(|next| next > column) && !self.is_mark(b':') {
+                    return Err(Stop::Malformed);
+                }
+                next.is_none()
             }
         };
         if !is_over {
@@ -772,12 +928,18 @@ impl<'s> Reader<'s, '_> {
             }
             block.waits_for = Wait::Key(self.at);
             self.open_block(block)?;
-            return Ok(Next::Inside(self.after_mark(column, true)));
+            return Ok(Next::Inside(Before {
+                is_key: true,
+                ..self.after_mark(column, true)
+            }));
         }
         let line = self.line;
         let (key, span) = match key {
             Some(key) => key,
             None => {
+                if matches!(self.byte(0), Some(b'[' | b'{')) && self.is_apart(&block)? {
+                    return Err(Stop::Malformed);
+                }
                 let from = self.at;
                 let key = if self.is_mark(b':') {
                     Found::Plain(Text::There(from..from))
@@ -790,30 +952,59 @@ impl<'s> Reader<'s, '_> {
             }
         };
         let is_key = self.line == line && self.is_short(span.start, span.end)?;
+        // After another entry it can be on a later line, further in.
+        let can_be_below = is_key && self.open.len() > block.first && span.start < span.end;
+        let is_below = can_be_below && !self.is_mark(b':');
+        if is_below && self.next(column)?.is_none_or(|next| next == column) {
+            return Err(Stop::Malformed);
+        }
         if !is_key || !self.is_mark(b':') {
             return Err(Stop::Malformed);
         }
         self.check_alias(span.start, marks)?;
         block.waits_for = Wait::Value(self.add_key(marks, key, span)?);
         self.open_block(block)?;
+        if is_below {
+            return Ok(Next::Inside(self.after_mark(column, true)));
+        }
         self.at += 1;
         Ok(Next::Inside(Before {
             parent: column,
             can_nest: false,
             is_value: true,
+            is_key: false,
         }))
     }
 
-    /// Goes to the next line with something, and says whether that is further out than this.
-    fn is_after(&mut self, column: isize) -> Read<bool> {
+    /// Whether something was before the key, and a blank line or a comment in between. No key in brackets can be there, by
+    /// properties/boundary-yaml-key-list-behind-blank-line.
+    fn is_apart(&mut self, block: &Block) -> Read<bool> {
+        let before = self.open.get(block.first..).and_then(<[_]>::last);
+        let Some([_, value]) = before.copied() else {
+            return Ok(false);
+        };
+        let between = self.text.get(self.tree.span(value).end..self.at);
+        let between = between.unwrap_or_default().as_bytes();
+        self.steps.add(between.len());
+        let endings = between.iter().enumerate().filter(|(at, byte)| {
+            **byte == b'\n' || (**byte == b'\r' && between.get(at + 1) != Some(&b'\n'))
+        });
+        let has_comment = between.contains(&b'#');
+        Ok(endings.count() > 1 && self.tree.ends_with_text(value, has_comment, self.steps))
+    }
+
+    /// Goes to the next that is something, and says its column. None if that is further out than this.
+    fn next(&mut self, column: isize) -> Read<Option<isize>> {
         self.skip()?;
         if self.is_end() || self.column() < column {
-            return Ok(true);
+            return Ok(None);
         }
-        if self.column() > column || self.has_tab {
+        let before = self.text.as_bytes().get(self.line..self.at);
+        let mut before = before.unwrap_or_default().iter();
+        if self.has_tab && before.all(|byte| matches!(byte, b' ' | b'\t')) {
             return Err(Stop::Malformed);
         }
-        Ok(false)
+        Ok(Some(self.column()))
     }
 
     // Texts.
@@ -891,7 +1082,7 @@ impl<'s> Reader<'s, '_> {
                 endings += 1;
             }
             let is_other = self.byte(0) == Some(b'#') || self.is_flow_mark(0);
-            let is_value = self.flow > 0 && self.is_mark(b':');
+            let is_value = self.is_mark(b':');
             // In brackets it is wrong if it is not further in, wherever that is found.
             let is_over = endings == 0 || self.is_end() || is_other || is_value;
             if is_over || !is_inside {
@@ -919,18 +1110,22 @@ impl<'s> Reader<'s, '_> {
         }
     }
 
+    /// As in the package, one that is not closed is still a text if its last character is an escaped quote, but not in
+    /// brackets. It goes on to the end of all, or up to a line that is not further in, if there is a quote below that.
+    /// By properties/boundary-yaml-quote-escaped-at-end and boundary-yaml-single-quote-never-closed-then-empty.
     fn quoted(&mut self, quote: u8, parent: isize) -> Read<Text> {
         self.at += 1;
         let from = self.at;
         // As long as it is as it stands there.
         let mut all = Text::There(from..from);
+        // No quote closes it.
+        let mut is_open = false;
         loop {
-            let rest = self.text.as_bytes().get(self.at..).unwrap_or_default();
-            let is_special = |byte: &u8| {
-                matches!(byte, b'\n' | b'\r') || *byte == quote || (*byte == b'\\' && quote == b'"')
+            let length = match self.next_special(self.at, quote)? {
+                Some(length) => length,
+                None if self.is_end() && self.ends_with(from, quote) => return Ok(all),
+                None => return Err(Stop::Malformed),
             };
-            let length = rest.iter().position(is_special).ok_or(Stop::Malformed)?;
-            self.work(length + 1)?;
             let part = self.at..self.at + length;
             self.at = part.end;
             let is_quote = self.byte(0) == Some(quote);
@@ -943,46 +1138,83 @@ impl<'s> Reader<'s, '_> {
                 return Ok(Text::There(from..part.end));
             }
             let part = self.text.get(part).unwrap_or_default();
-            let ending = self.line_ending(0);
-            let text = self.own(&mut all)?;
-            if let Some(ending) = ending {
-                push(text, part.trim_end_matches([' ', '\t']))?;
-                let mut endings = 0;
-                let mut next = Some(ending);
-                while let Some(ending) = next {
-                    if !self.next_line_of_text(ending, parent)? {
-                        return Err(Stop::Malformed);
-                    }
-                    endings += 1;
-                    next = self.line_ending(0);
-                }
-                fold(text, endings)?;
-                continue;
-            }
-            push(text, part)?;
-            match self.byte(0) {
-                Some(b'\\') => self.escape(text, parent)?,
-                Some(b'\r') => {
-                    push(text, "\r")?;
-                    self.at += 1;
-                }
-                // Two single quotes are one.
-                _ => {
+            let before = self.mark();
+            let mut ending = self.line_ending(0);
+            if ending.is_none() {
+                let text = self.own(&mut all)?;
+                push(text, part)?;
+                if quote == b'\'' {
+                    // Two single quotes are one.
                     push(text, "'")?;
                     self.at += 2;
+                    continue;
                 }
+                self.at += 1;
+                ending = self.line_ending(0);
+                if ending.is_none() {
+                    self.escape(text)?;
+                    continue;
+                }
+            }
+            let is_escaped = self.at > before.0;
+            let mut endings = 0;
+            while let Some(ending) = self.line_ending(0).filter(|_| endings == 0 || !is_escaped) {
+                if !self.next_line_of_text(ending, parent)? && !is_open {
+                    is_open = self.flow == 0 && !self.is_closed_below(quote)?;
+                    if !is_open {
+                        self.back(before);
+                        let is_text = self.flow == 0 && self.ends_with(from, quote);
+                        return if is_text {
+                            Ok(all)
+                        } else {
+                            Err(Stop::Malformed)
+                        };
+                    }
+                }
+                endings += 1;
+            }
+            let text = self.own(&mut all)?;
+            if !is_escaped {
+                push(text, part.trim_end_matches([' ', '\t']))?;
+                fold(text, endings)?;
             }
         }
     }
 
-    fn escape(&mut self, text: &mut String, parent: isize) -> Read<()> {
-        self.at += 1;
-        if let Some(ending) = self.line_ending(0) {
-            if !self.next_line_of_text(ending, parent)? {
-                return Err(Stop::Malformed);
+    /// How far it is to the next that is more than a character in quotes.
+    fn next_special(&mut self, from: usize, quote: u8) -> Read<Option<usize>> {
+        let rest = self.text.as_bytes().get(from..).unwrap_or_default();
+        let is_special = |byte: &u8| {
+            matches!(byte, b'\n' | b'\r') || *byte == quote || (*byte == b'\\' && quote == b'"')
+        };
+        let length = rest.iter().position(is_special);
+        self.work(length.unwrap_or(rest.len()) + 1)?;
+        Ok(length)
+    }
+
+    /// Whether the text up to here, without its first quote, ends with one.
+    fn ends_with(&self, from: usize, quote: u8) -> bool {
+        let text = self.text.as_bytes().get(from..self.at);
+        self.flow == 0 && text.and_then(<[u8]>::last) == Some(&quote)
+    }
+
+    /// The same quotes are never looked at twice, because the next text with them starts there.
+    fn is_closed_below(&mut self, quote: u8) -> Read<bool> {
+        let mut at = self.at;
+        while let Some(length) = self.next_special(at, quote)? {
+            at += length;
+            let next = |after: usize| self.text.as_bytes().get(at + after).copied();
+            if next(0) == Some(quote) && (quote == b'"' || next(1) != Some(quote)) {
+                return Ok(true);
             }
-            return Ok(());
+            let is_pair = matches!(next(0), Some(b'\\' | b'\''));
+            at += 1 + usize::from(is_pair);
         }
+        Ok(false)
+    }
+
+    /// After its backslash.
+    fn escape(&mut self, text: &mut String) -> Read<()> {
         let code = self.byte(0).ok_or(Stop::Malformed)?;
         self.at += 1;
         let character = match code {
@@ -1040,7 +1272,7 @@ impl<'s> Reader<'s, '_> {
         u32::from_str_radix(digits, 16).ok().filter(|_| is_number)
     }
 
-    /// After `|` and `>`. Returns the end of its last line too, and is at the start of the next then.
+    /// After `|` and `>`. Returns the end of its last line too, which is a blank one after a `+`, and is at the start of the next then.
     fn literal(&mut self, parent: isize) -> Read<(String, usize)> {
         let is_folded = self.byte(0) == Some(b'>');
         self.at += 1;
@@ -1117,6 +1349,8 @@ impl<'s> Reader<'s, '_> {
             push(&mut text, "\n")?;
         }
         if chomping == Some(b'+') {
+            // They are part of it, so a key in brackets can be right below.
+            end = self.at;
             push_line_endings(&mut text, empty)?;
         }
         Ok((text, end))
@@ -1162,6 +1396,10 @@ impl<'s> Reader<'s, '_> {
                 self.is_joined = false;
                 flow.marks = self.marks()?;
                 flow.is_joined = self.is_joined;
+                // By properties/boundary-yaml-tag-touching-list-in-brackets and -in-mapping.
+                if self.is_joined && (flow.is_mapping || flow.is_marked || flow.key.is_some()) {
+                    return Err(Stop::Malformed);
+                }
                 self.skip_in_flow(parent)?;
                 is_open = matches!(self.byte(0), Some(b'[' | b'{'));
                 if !is_open {
@@ -1363,7 +1601,7 @@ fn is_whole(text: &str) -> bool {
     text.starts_with("0x") || text.starts_with("0o") || !text.contains(['.', 'e', 'E'])
 }
 
-fn plain_value(text: &str) -> Option<Kept> {
+pub(crate) fn plain_value(text: &str) -> Option<Kept> {
     match text {
         "" | "~" | "null" | "Null" | "NULL" => return Some(Kept::Null),
         "true" | "True" | "TRUE" => return Some(Kept::Bool(true)),
@@ -1446,6 +1684,10 @@ mod tests {
         let long = |length| format!("a: &a {}\nb: *a", "b".repeat(length));
         assert_eq!(stop(&long(64 * 6 - 1)), None);
         assert_eq!(stop(&long(64 * 6)), Some(Stop::TooLarge));
+        // Also as a key.
+        let long = |length| format!("a: &a {{{}: 1}}\nb: *a\nc: *a", "d".repeat(length));
+        assert_eq!(stop(&long(63)), None);
+        assert_eq!(stop(&long(64)), Some(Stop::TooLarge));
         assert_eq!(stop("[a, bcd]: 1"), None);
         assert_eq!(stop("[a, bcd]: 1\n[a, bce]: 1"), Some(Stop::TooLarge));
     }

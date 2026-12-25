@@ -172,12 +172,19 @@ fn ids_beside_comments() {
     assert_eq!(found("%%\na\n%%\n\n^id\n"), "^id 0:0-2:2");
     // in-comments/block-id--at-the-end-in-line
     assert_eq!(found("Seen %%not stairs ^stairs here%% by all.\n"), "");
-    // Guesses: at the end of a comment that is a block, in one in an item, and in emphasis.
+    // comments/boundary-around-id-at-the-end-within, -id-then-line-ending-within, -id-in-one-never-closed
     assert_eq!(found("%%\na ^id%%\n\nb\n"), "^id 0:0-1:7");
     assert_eq!(found("%%\na ^id\n%%\n"), "");
+    assert_eq!(found("%%\na ^id\n"), "");
+    // boundary-around-id-alone-within-at-start, -id-alone-within-behind-text
+    assert_eq!(found("%% ^id%% b\n"), "^id 0:0-0:10");
+    assert_eq!(found("c %%^id%%\n"), "^id 0:0-0:9");
+    // boundary-around-id-behind: in a paragraph of its own.
+    assert_eq!(found("%%\na\n%% ^id\n"), "^id 2:2-2:6");
+    // Guesses: in a comment in an item, and with emphasis.
     assert_eq!(found("- %%a ^id%% b\n"), "^id 0:0-0:13");
     assert_eq!(found("*%%a ^id%%* b\n"), "^id 0:0-0:13");
-    assert_eq!(found("%%*a ^id*%% b\n"), "");
+    assert_eq!(found("%%*a ^id*%% b\n"), "^id 0:0-0:13");
 }
 
 #[test]
