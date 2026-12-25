@@ -707,6 +707,7 @@ of the package are there too, so they are rules here:
 - An unclosed text whose last character is an escaped quote ends there: `a: "b\"`, and `a: 'two / empty: ''`.
 - A key in brackets behind a blank line or a comment is malformed, but not as the first key, or below a key without a value.
 - A tab alone on the line below a key without a value is malformed.
+- A comment without a space, `#b`, between a key and its text lets that go on as far out as the comment is. So `a: / #b / __c / d: 1` is malformed, and with `# b` it is not.
 - An alias counts: a hundred of one anchor are too many, and one in an anchor counts for each alias of that. So does an empty value, but not a list or a mapping without any text in it, such as `[]`.
 - A key that is a list or a mapping is written out as `[ a, b ]`, with its anchors and tags, its numbers as they stand, and in lines if it is wider than 80, or has comments or blank lines, which it keeps.
   Its long texts are broken at spaces, and in double quotes also in a word, with a `\` at the end of the line. `title: {{…}}` with a long template is such a key.
@@ -716,7 +717,7 @@ The package was run, and **its source was not read**. `tools/ofm-compare` compar
 - In the name of a key that is a list or a mapping, a comment is in another place if there are two behind one part, or if it is on its own line further in, below a list or an empty value.
   And in double quotes, a line ending is written as `\n`. The package has a blank line for it if the text is longer than 40.
 - In such a name that is 20 or more lists deep, the package writes `undefined` into texts in double quotes. That is a mistake of it which no note needs.
-- What is dropped after a key with a `?` is not looked at, so a mistake in it is none. The package sees some.
+- What is dropped after a key with a `?` is not looked at, so a mistake in it is none, and a `:` below a mapping there is a key of nothing. The package sees some mistakes, and drops that `:` too.
 - The tags `!!set`, `!!omap`, `!!binary` and `!!timestamp` do nothing here, as in Obsidian. Half a surrogate pair is U+FFFD, as Rust has none. Obsidian has the half.
 - A value that has an alias for itself, as in `a: &x [*x]`, is malformed. The package gives a list that contains itself, and Obsidian never indexes that note.
 - Lists and mappings can be 511 deep. The package has 1,000 and not 2,000. **Obsidian has no fixed limit**: it depends on what it read before, and looks like a stack that is used up. By captures it always
@@ -881,6 +882,8 @@ then.
 
 What wins where Obsidian's own syntax meets the rest, `%%`, `$` and `==` against emphasis, code,
 links and tables, is for #314.
+
+And for the properties, where the package was asked and no capture is there, with `/` for a line ending and `_` for a space: `a: / #b / __c / d: 1` has none, and `? [a] / __b: 2 / __: c` has a second key here, but not in the package.
 
 And one for the maintainer: the repository says that it is under the MIT licence, but has no file
 with its text.
