@@ -639,7 +639,7 @@ After the rename succeeds, the daemon rewrites every `[[wikilink]]` and `![[embe
 }
 ```
 
-`notes_not_updated` lists the paths of notes that may still link to the old name, because they could not be read or written, are not UTF-8, or were saved again and again meanwhile. A folder that cannot be read is listed by its own path. Notes deleted meanwhile are not listed.
+`notes_not_updated` lists the paths of notes that may still link to the old name, because they could not be read or written, are marked as read-only, are not UTF-8, or were saved again and again meanwhile. A folder that cannot be read is listed by its own path, with `/` at the end. Notes deleted meanwhile are not listed.
 
 `links_error` is `null`, or says why no links were updated at all. The note has its new name nevertheless.
 
@@ -1505,7 +1505,7 @@ Apply routing rules to move notes to their destinations. Routing applies configu
 }
 ```
 
-A text that somebody saves at the same moment is never replaced by an older one: it is read again, and filed by the rule that matches it.
+A text that somebody saves at the same moment is never replaced by an older one: it is read again, and filed by the rule that matches it. With `on_exists: overwrite`, the note at the destination is replaced in one step, and stays if the move fails.
 
 **Errors:** as for `route/preview`, and
 - `409` — there is a file at the destination already, or the note was saved again each time it was to be filed; it stays as it is. Notes of the request that were filed before it stay filed

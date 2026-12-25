@@ -57,19 +57,22 @@ pub(crate) struct TempFile {
 }
 
 impl TempFile {
-    /// Write `content` to a new file next to `destination`.
+    /// Write `content` to a new file next to `destination`. If there is a note already, the
+    /// file may be read and written by the same users.
     pub(crate) fn write(destination: &Path, content: &[u8]) -> io::Result<Self> {
-        Self::write_to_one_of(iter::repeat_with(|| temp_path(destination)), content)
+        let names = iter::repeat_with(|| temp_path(destination));
+        Self::write_to_one_of(names, content, mode_of(destination))
     }
 
     fn write_to_one_of(
         names: impl IntoIterator<Item = PathBuf>,
         content: &[u8],
+        mode: Option<u32>,
     ) -> io::Result<Self> {
         for path in names.into_iter().take(MAX_NAMES) {
             // Opened first: after the file is written, another folder may be at this path.
             let folder = OpenFolder::of(&path);
-            match write_new(&path, content) {
+            match write_new_with(&path, content, mode) {
                 // Left behind, or of a process on another computer that shares this folder.
                 Err(error) if error.kind() == ErrorKind::AlreadyExists => {}
                 result => return result.map(|()| Self { path, folder }),
@@ -133,11 +136,56 @@ impl OpenFolder {
 
 /// Write a file that must not exist yet, and leave no part of it behind on failure.
 pub(crate) fn write_new(path: &Path, content: &[u8]) -> io::Result<()> {
-    let mut file = OpenOptions::new().write(true).create_new(true).open(path)?;
+    write_new_with(path, content, None)
+}
+
+/// Like [`write_new`], with the permissions of another file.
+fn write_new_with(path: &Path, content: &[u8], mode: Option<u32>) -> io::Result<()> {
+    let mut options = OpenOptions::new();
+    options.write(true).create_new(true);
+    // From the start, as nobody else may read the text of a private note for a moment.
+    #[cfg(unix)]
+    if let Some(mode) = mode {
+        std::os::unix::fs::OpenOptionsExt::mode(&mut options, mode);
+    }
+    let mut file = options.open(path)?;
+    set_mode(&file, path, mode);
     file.write_all(content).inspect_err(|_| {
         let _ = fs::remove_file(path);
     })
 }
+
+/// Who may read and write a file, if there is one.
+#[cfg(unix)]
+fn mode_of(path: &Path) -> Option<u32> {
+    use std::os::unix::fs::PermissionsExt;
+
+    let file = fs::metadata(path).ok().filter(fs::Metadata::is_file)?;
+    Some(file.permissions().mode() & 0o777)
+}
+
+#[cfg(not(unix))]
+fn mode_of(_: &Path) -> Option<u32> {
+    None
+}
+
+/// Give a new file what the umask took away. Not every file system can do this. The file then
+/// has fewer permissions than the old one, which is no reason to lose its text.
+#[cfg(unix)]
+fn set_mode(file: &fs::File, path: &Path, mode: Option<u32>) {
+    use std::os::unix::fs::PermissionsExt;
+
+    let Some(mode) = mode else { return };
+    let is_set = |file: fs::Metadata| file.permissions().mode() & 0o777 == mode;
+    if !file.metadata().is_ok_and(is_set)
+        && let Err(error) = file.set_permissions(fs::Permissions::from_mode(mode))
+    {
+        tracing::warn!("{} does not get the mode {mode:o}: {error}", path.display());
+    }
+}
+
+#[cfg(not(unix))]
+fn set_mode(_: &fs::File, _: &Path, _: Option<u32>) {}
 
 /// A hidden name next to `destination` that no other call uses.
 pub(crate) fn temp_path(destination: &Path) -> PathBuf {
@@ -241,7 +289,7 @@ mod tests {
         let (taken, free) = (dir.path().join("taken"), dir.path().join("free"));
         fs::write(&taken, "other").unwrap();
         let names = [taken.clone(), free.clone()];
-        let temp = TempFile::write_to_one_of(names, b"text").unwrap();
+        let temp = TempFile::write_to_one_of(names, b"text", None).unwrap();
         assert_eq!(temp.path(), free);
 
         let mut tries = 0;
@@ -250,7 +298,9 @@ mod tests {
             assert!(tries <= MAX_NAMES);
             taken.clone()
         });
-        let error = TempFile::write_to_one_of(endless, b"text").err().unwrap();
+        let error = TempFile::write_to_one_of(endless, b"text", None)
+            .err()
+            .unwrap();
         assert_ne!(error.kind(), ErrorKind::AlreadyExists);
         assert_eq!(fs::read_to_string(&taken).unwrap(), "other");
     }

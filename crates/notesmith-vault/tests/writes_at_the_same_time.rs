@@ -336,3 +336,54 @@ fn a_folder_renamed_during_a_save_keeps_no_hidden_file() {
         }
     }
 }
+
+/// Somebody saves the note again and again while it is moved: only the expected text moves.
+#[test]
+fn a_text_saved_during_a_move_is_not_moved_unseen() {
+    let root = tempfile::tempdir().unwrap();
+    let (from, to) = (VaultPath::new("n.md"), VaultPath::new("to.md"));
+    let (old, new) = ("o".repeat(200_000), "n".repeat(200_000));
+    let hash = blake3::hash(old.as_bytes()).to_hex().to_string();
+    for round in 0..ROUNDS {
+        fs::write(root.path().join("n.md"), &old).unwrap();
+        fs::write(root.path().join("to.md"), "in the way").unwrap();
+        let start = Barrier::new(2);
+        let moved = thread::scope(|scope| {
+            scope.spawn(|| {
+                start.wait();
+                NativeVaultEngine
+                    .write(root.path(), &from, None, &new)
+                    .unwrap();
+            });
+            start.wait();
+            thread::sleep(Duration::from_micros(10 * round as u64));
+            NativeVaultEngine
+                .move_unchanged(root.path(), &from, &to, &hash, true)
+                .unwrap()
+        });
+        let there = fs::read_to_string(root.path().join("to.md")).unwrap();
+        match moved {
+            WriteResult::Written { .. } => assert!(there == old, "round {round}: {there:.9}"),
+            WriteResult::Conflict { .. } => assert_eq!(there, "in the way", "round {round}"),
+        }
+        assert!(fs::read_to_string(root.path().join("n.md")).is_ok_and(|text| text == new));
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_save_keeps_who_may_read_and_write_a_note() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let root = tempfile::tempdir().unwrap();
+    let note = root.path().join("n.md");
+    fs::write(&note, "old").unwrap();
+    for mode in [0o600, 0o666, 0o644, 0o444] {
+        fs::set_permissions(&note, fs::Permissions::from_mode(mode)).unwrap();
+        NativeVaultEngine
+            .write(root.path(), &"n.md".into(), None, "new")
+            .unwrap();
+        let saved = fs::metadata(&note).unwrap().permissions().mode() & 0o777;
+        assert_eq!(format!("{saved:o}"), format!("{mode:o}"));
+    }
+}
