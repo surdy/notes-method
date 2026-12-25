@@ -1,7 +1,15 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { ApiError, reasonOr } from './core.ts';
-import { createNote, getNote, putNote, renameFolder, renameNote, SAVE_LIMIT_MS } from './notes.ts';
+import {
+	createNote,
+	getNote,
+	putNote,
+	renameFolder,
+	renameNote,
+	SAVE_LIMIT_MS,
+	toggleTaskStatus
+} from './notes.ts';
 
 afterEach(() => {
 	vi.unstubAllGlobals();
@@ -11,7 +19,9 @@ describe('a refused change of a note or folder', () => {
 	const changes = [
 		['create note', () => createNote('work', 'A', '')],
 		['rename folder', () => renameFolder('work', 'F', 'G')],
-		['rename note', () => renameNote('work', 'A.md', 'B')]
+		['rename note', () => renameNote('work', 'A.md', 'B')],
+		['save note', () => putNote('work', 'A.md', '')],
+		['toggle task', () => toggleTaskStatus('work', 'A.md', 'h', 'done')]
 	] as const;
 
 	it.each(changes)('says why: %s', async (what, change) => {

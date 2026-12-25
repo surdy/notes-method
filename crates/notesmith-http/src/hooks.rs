@@ -308,7 +308,12 @@ mod tests {
             "---\nkind: stream\nstatus: active\n---\n# Renewal\n",
         )
         .unwrap();
-        std::fs::write(root.join("hook.sh"), "cat > hook-out.json\n").unwrap();
+        // The file is there only when all of it is, as the test reads it at once.
+        std::fs::write(
+            root.join("hook.sh"),
+            "cat > hook-out.part && mv hook-out.part hook-out.json\n",
+        )
+        .unwrap();
 
         let cache = Arc::new(VaultCache::open_in_memory().unwrap());
         reindex(&cache, root);

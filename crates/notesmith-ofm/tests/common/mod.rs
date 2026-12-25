@@ -43,6 +43,12 @@ pub fn all(bytes: usize) -> Vec<(&'static str, String)> {
         ("maths without an end", "$a "),
         ("maths of two marks without an end", "$$$a "),
         ("marks that open no comment", "%%a %b\n"),
+        ("comments in one line", "%%a%% "),
+        ("comments behind each other", "a%%%%b\n"),
+        ("percent signs", "%"),
+        ("percent signs in lines", "a %%\n"),
+        ("comments in items", "- %%a\n"),
+        ("comments in quotes", "> %%a\n\n"),
         ("open emphasis", "_a "),
         ("open emphasis of all kinds", "**a *b __c _d ~~e "),
         ("emphasis of all kinds", "*a*b_c_**d**~~e~~"),
@@ -158,6 +164,8 @@ pub fn all(bytes: usize) -> Vec<(&'static str, String)> {
         ("tags of Obsidian, apart", "#a "),
         ("tags of Obsidian in links", "[#a](b)"),
         ("numbers that are no tags", " #1"),
+        ("dollars before digits", "$1"),
+        ("dollars that stay open", "a $b "),
         ("mail signs", "@ "),
         ("code", "`a`"),
         ("code and text", "`a` "),
@@ -385,6 +393,10 @@ pub fn all(bytes: usize) -> Vec<(&'static str, String)> {
     patterns.push(("a long line below, with an end", after("a\n", "-") + "a"));
     patterns.push(("a long line across", after("a\nb\n", "* ") + "a"));
     patterns.push(("a comment without an end", after("%%\n", "# a\n---\n")));
+    patterns.push(("a comment of blank lines", after("%%\n", "\n")));
+    patterns.push(("a comment of open links", after("%%\n", "[a](\n\n")));
+    patterns.push(("a comment of open code", after("%%\n", "`a\n\n``")));
+    patterns.push(("ends of comments", after("%%\n", "%%a\n")));
     patterns.push(("a tag without an end", after("a <b ", "c ")));
     patterns.push(("a tag of spaces", after("<b", " ")));
     patterns.push(("a tag of U+00A0", after("a <b c=", "\u{a0}")));

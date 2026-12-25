@@ -35,7 +35,7 @@ export interface RenameNoteResponse {
 	from: string;
 	to: string;
 	references_rewritten: number;
-	/** Notes that may still link to the old name. Older daemons do not say. */
+	/** Notes that may still link to the old name, and folders, which end in `/`. Older daemons do not say. */
 	notes_not_updated?: string[];
 	/** Why no links were updated at all. Older daemons do not say. */
 	links_error?: string | null;
@@ -183,7 +183,7 @@ export async function putNote(
 		// With its version it replaces only the text that the first one would have replaced.
 		{ repeat: Boolean(expectedHash) }
 	);
-	if (!res.ok) throw new ApiError(`Failed to save note: ${res.status}`, res.status);
+	if (!res.ok) throw await refusal(res, 'Failed to save note');
 	return res.json();
 }
 
@@ -202,7 +202,7 @@ export async function toggleTaskStatus(
 			status
 		})
 	});
-	if (!res.ok) throw new ApiError(`Failed to toggle task: ${res.status}`, res.status);
+	if (!res.ok) throw await refusal(res, 'Failed to toggle task');
 	return res.json();
 }
 

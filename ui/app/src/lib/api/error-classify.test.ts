@@ -1,11 +1,12 @@
 import { afterEach, describe, expect, it } from 'vitest';
 
-import { ApiError, versionMismatch } from './core.ts';
+import { accessRefusal, ApiError, versionMismatch } from './core.ts';
 import { classifyError } from './error-classify.ts';
 
 const SAFETY_HINT = 'Your markdown files are safe on disk.';
 
 afterEach(() => {
+	accessRefusal.set(null);
 	versionMismatch.set(null);
 });
 
@@ -22,6 +23,17 @@ describe('classifyError', () => {
 
 		expect(classified.category).toBe('connection-lost');
 		expect(classified.hint).toBe(SAFETY_HINT);
+	});
+
+	it.each(['note_read_only', 'folder_read_only'])('gives the reason, also after a refused page: %s', (code) => {
+		accessRefusal.set({ code: 'origin_not_allowed', message: 'not this page', onlyWrites: true });
+		const error = new ApiError('nothing was saved: a.md is read-only', 403, code);
+		const classified = classifyError(error, 'save-note');
+
+		expect(classified).toMatchObject({ category: 'read-only', retryable: false });
+		expect(classified.message).toContain('a.md is read-only');
+		// Trying again does not help.
+		expect(classified.action).toBeUndefined();
 	});
 
 	it('classifies known 404 responses as endpoint-not-found', () => {

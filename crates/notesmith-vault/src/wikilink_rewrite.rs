@@ -25,7 +25,7 @@ pub struct WikilinkRewriteResult {
     pub files_modified: usize,
     pub references_rewritten: usize,
     /// The paths in the vault of the notes that may still have links to the old name, and of
-    /// folders that could not be looked into.
+    /// folders that could not be looked into. Those end in `/`.
     pub not_updated: Vec<String>,
 }
 
@@ -152,7 +152,8 @@ pub fn rewrite_wikilinks(
                 let is_gone =
                     (err.io_error()).is_some_and(|err| err.kind() == io::ErrorKind::NotFound);
                 if let Some(path) = err.path().filter(|_| !is_gone) {
-                    result.not_updated.push(path_in_vault(path));
+                    let end = if path.is_dir() { "/" } else { "" };
+                    result.not_updated.push(path_in_vault(path) + end);
                 }
                 continue;
             }
@@ -199,6 +200,10 @@ fn rewrite_note(
         let (new_content, count) = rewrite(&content);
         if count == 0 {
             return Ok(0);
+        }
+        // A note marked as read-only is not for us to change unasked.
+        if fs::metadata(path)?.permissions().readonly() {
+            return Err(io::Error::other("it is read-only"));
         }
         let temp = TempFile::write(path, new_content.as_bytes())?;
         let _lock = lock_changes(path);
@@ -509,6 +514,33 @@ mod tests {
         }
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn a_read_only_note_is_left_alone_and_others_keep_their_mode() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let root = tempfile::tempdir().unwrap();
+        let notes = [
+            ("read-only.md", "[[Foo]]", 0o444),
+            ("read-only-no-link.md", "text", 0o444),
+            ("private.md", "[[Foo]]", 0o600),
+            ("shared.md", "[[Foo]]", 0o666),
+        ];
+        for (name, text, mode) in notes {
+            fs::write(root.path().join(name), text).unwrap();
+            fs::set_permissions(root.path().join(name), fs::Permissions::from_mode(mode)).unwrap();
+        }
+        let result = rewrite_wikilinks(root.path(), "Foo", "Bar").unwrap();
+        assert_eq!(result.not_updated, ["read-only.md"]);
+        assert_eq!(result.files_modified, 2);
+        for (name, _, mode) in notes {
+            let file = fs::metadata(root.path().join(name)).unwrap();
+            assert_eq!(file.permissions().mode() & 0o777, mode, "{name}");
+        }
+        let left = fs::read_to_string(root.path().join("read-only.md")).unwrap();
+        assert_eq!(left, "[[Foo]]");
+    }
+
     #[test]
     fn a_note_that_is_not_utf_8_may_still_have_old_links() {
         let root = tempfile::tempdir().unwrap();
@@ -557,7 +589,7 @@ mod tests {
         allow(&folder, 0o755).unwrap();
         if !is_root {
             result.not_updated.sort();
-            assert_eq!(result.not_updated, ["a.md", "closed"]);
+            assert_eq!(result.not_updated, ["a.md", "closed/"]);
         }
     }
 }

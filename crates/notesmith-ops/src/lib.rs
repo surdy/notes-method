@@ -3916,6 +3916,18 @@ mod tests {
             }
             NativeVaultEngine.move_path(root, from, to)
         }
+
+        fn move_changed(
+            &self,
+            root: &Path,
+            from: &VaultPath,
+            to: &VaultPath,
+            expected_hash: &str,
+            content: &str,
+            replace: bool,
+        ) -> std::result::Result<WriteResult, NotesmithError> {
+            NativeVaultEngine.move_changed(root, from, to, expected_hash, content, replace)
+        }
     }
 
     fn preview_token_parts(token: &str) -> (&str, &str) {

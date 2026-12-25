@@ -9,6 +9,7 @@ export type ErrorCategory =
 	| 'endpoint-not-found'
 	| 'server-error'
 	| 'conflict'
+	| 'read-only'
 	| 'rate-limited'
 	| 'unknown';
 
@@ -69,6 +70,18 @@ export function classifyError(error: unknown, endpointHint?: string): Classified
 	}
 
 	if (error instanceof ApiError) {
+		// Before `accessRefusal`, which stays after a refusal that is over.
+		if (error.code === 'note_read_only' || error.code === 'folder_read_only') {
+			const what = error.code === 'note_read_only' ? 'file' : 'folder';
+			return {
+				category: 'read-only',
+				title: 'Not allowed to save',
+				message: `${error.message}. Allow writing to the ${what} to change the note here.`,
+				hint: 'What you typed is kept, also when you leave this note.',
+				retryable: false,
+				retryCount
+			};
+		}
 		const refusal = get(accessRefusal);
 		if (error.status === 403 && refusal) {
 			return {

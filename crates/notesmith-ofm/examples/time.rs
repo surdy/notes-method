@@ -3,6 +3,8 @@
 
 #[path = "../tests/common/mod.rs"]
 mod common;
+#[path = "../tests/common/yaml.rs"]
+mod yaml;
 
 use notesmith_ofm::html::{Options, write};
 use notesmith_ofm::metadata::extract;
@@ -15,7 +17,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         None => 1 << 20,
     };
     let mut rows = Vec::new();
-    for (name, text) in [common::all(bytes), common::deep(bytes)].concat() {
+    let yaml = yaml::all(bytes).into_iter();
+    let yaml = yaml.map(|(name, _, yaml)| {
+        let name: &str = format!("YAML: {name}").leak();
+        (name, format!("---\n{yaml}\n---\n"))
+    });
+    for (name, text) in [common::all(bytes), common::deep(bytes), yaml.collect()].concat() {
         let mut best = [f64::MAX; 3];
         let mut per_byte = 0.0;
         for _ in 0..5 {
@@ -35,7 +42,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             // A page can be refused for its length, which also takes time.
             let page = write(&note, "a.md", &Options::default(), &NoFiles);
             let write = lap();
-            let metadata = extract(&note, "a.md", &NoFiles)?;
+            // So can its metadata, for links in links.
+            let metadata = extract(&note, "a.md", &NoFiles);
             let times = [parse, write, lap()];
             drop((page, metadata));
             for (best, time) in best.iter_mut().zip(times) {

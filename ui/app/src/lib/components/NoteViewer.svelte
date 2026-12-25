@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { tick } from 'svelte';
+	import { reasonOr } from '$lib/api/core';
 	import { createNote, getNote, getNoteHtml, toggleTaskStatus, type NoteTask, type TaskMutationStatus } from '$lib/api';
 	import { applySyntaxHighlighting } from '$lib/editor/code-highlighting';
 	import { displayTitleFor } from '$lib/display-title';
@@ -198,6 +199,7 @@
 			await toggleTaskStatus(vaultStore.currentVault, path, task.content_hash, newStatus);
 			await loadNote(path);
 		} catch (cause) {
+			toastStore.add(reasonOr('Failed to toggle task.', cause), 'error');
 			console.error('Failed to toggle task', cause);
 		}
 	}
