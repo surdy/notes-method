@@ -6,6 +6,10 @@ pub enum NotesmithError {
     #[error("Note not found: {path}")]
     NoteNotFound { path: VaultPath },
 
+    /// Something is in the way of a note that should be created or moved.
+    #[error("note already exists: {path}")]
+    AlreadyExists { path: VaultPath },
+
     #[error("Vault not found: {name}")]
     VaultNotFound { name: String },
 

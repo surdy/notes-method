@@ -59,6 +59,12 @@ pub(crate) fn render_prompt_error(
 
 pub(crate) fn note_error(error: NotesmithError) -> (StatusCode, Json<Value>) {
     let status = match error {
+        NotesmithError::AlreadyExists { ref path } => {
+            return (
+                StatusCode::CONFLICT,
+                Json(json!({ "error": error.to_string(), "path": path.as_str() })),
+            );
+        }
         NotesmithError::NoteNotFound { .. } => StatusCode::NOT_FOUND,
         NotesmithError::InvalidPath { .. } => StatusCode::BAD_REQUEST,
         _ => StatusCode::INTERNAL_SERVER_ERROR,

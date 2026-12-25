@@ -11,6 +11,8 @@ use reqwest::Url;
 
 const DAEMON_HEALTH_TIMEOUT: Duration = Duration::from_secs(2);
 const DAEMON_STARTUP_TIMEOUT: Duration = Duration::from_secs(10);
+/// The daemon puts this header on every answer.
+const DAEMON_HEADER: &str = "X-Notesmith-Server-Version";
 const DAEMON_POLL_INTERVAL: Duration = Duration::from_millis(250);
 
 /// Base URL of a remote daemon, resolved from `--url` / `NOTESMITH_URL`.
@@ -73,31 +75,58 @@ pub fn daemon_url(config: &GlobalConfig) -> Result<Url> {
         .with_context(|| format!("invalid daemon bind address: {}", config.daemon.bind))
 }
 
-pub async fn is_daemon_running(config: &GlobalConfig) -> bool {
-    let Ok(base_url) = daemon_url(config) else {
-        return false;
-    };
-    let Ok(status_url) = base_url.join("api/status") else {
-        return false;
-    };
+/// What answers at the address of the daemon.
+#[derive(Debug, PartialEq, Eq)]
+enum Answer {
+    Nothing,
+    Daemon { ready: bool },
+    SomethingElse,
+}
 
-    reqwest::Client::new()
+async fn ask(base: &Url) -> Answer {
+    let Ok(status_url) = base.join("api/status") else {
+        return Answer::Nothing;
+    };
+    let response = reqwest::Client::new()
         .get(status_url)
         .timeout(DAEMON_HEALTH_TIMEOUT)
         .send()
-        .await
-        .is_ok_and(|response| response.status().is_success())
+        .await;
+    match response {
+        Err(_) => Answer::Nothing,
+        Ok(response) if response.headers().contains_key(DAEMON_HEADER) => Answer::Daemon {
+            ready: response.status().is_success(),
+        },
+        Ok(_) => Answer::SomethingElse,
+    }
+}
+
+fn not_the_daemon(base: &Url) -> anyhow::Error {
+    anyhow::anyhow!("what answers at {base} is not a Notesmith daemon; check the address")
+}
+
+pub async fn is_daemon_running(config: &GlobalConfig) -> bool {
+    match daemon_url(config) {
+        Ok(base) => ask(&base).await == Answer::Daemon { ready: true },
+        Err(_) => false,
+    }
 }
 
 pub async fn ensure_daemon(config: &GlobalConfig) -> Result<Url> {
     if let Some(base) = remote_override() {
         // A remote daemon is managed externally; never auto-start it locally.
-        return Ok(base);
+        return match ask(&base).await {
+            Answer::SomethingElse => Err(not_the_daemon(&base)),
+            // If nothing answers, the request of the command says why.
+            Answer::Daemon { .. } | Answer::Nothing => Ok(base),
+        };
     }
 
     let url = daemon_url(config)?;
-    if is_daemon_running(config).await {
-        return Ok(url);
+    match ask(&url).await {
+        Answer::Daemon { ready: true } => return Ok(url),
+        Answer::SomethingElse => return Err(not_the_daemon(&url)),
+        Answer::Daemon { ready: false } | Answer::Nothing => {}
     }
 
     if DaemonLockfile::read_active()?.is_some() {

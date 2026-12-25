@@ -15,9 +15,7 @@ use std::sync::Arc;
 use anyhow::Context;
 use chrono::{Local, NaiveDate, NaiveDateTime};
 use notesmith_config::{PeriodicConfig, VaultConfig};
-use notesmith_core::{
-    Note, NotesmithError, PeriodKind, VaultEngine, VaultName, VaultPath, WriteResult,
-};
+use notesmith_core::{Note, PeriodKind, VaultEngine, VaultName, VaultPath, WriteResult};
 use notesmith_index::{SearchIndex, VaultCache};
 use notesmith_query::execute_sql;
 use notesmith_routing::RoutingEngine;
@@ -25,7 +23,8 @@ use notesmith_tasks::toggle_task;
 use notesmith_templates::TemplateEngine;
 use notesmith_vault::managed_section::update_managed_section as splice_managed_section;
 use notesmith_vault::{
-    NativeVaultEngine, apply_save_pipeline, apply_save_pipeline_with_timestamp, parse_note,
+    NativeVaultEngine, apply_save_pipeline, apply_save_pipeline_with_timestamp, create_note_at,
+    parse_note,
 };
 use rusqlite::{Connection, params};
 use serde::{Deserialize, Serialize};
@@ -1410,7 +1409,6 @@ impl LocalOps {
 
         let from = VaultPath::new(from_path.to_string());
         let to = VaultPath::new(to_path.to_string());
-        self.ensure_note_missing(&to)?;
         self.engine.move_path(&self.vault_root, &from, &to)?;
         let write_result = self.write_content(&to, Some(expected_hash), content);
         if let Err(error) = write_result {
@@ -1577,14 +1575,6 @@ impl LocalOps {
             path,
             &content,
         ))
-    }
-
-    fn ensure_note_missing(&self, path: &VaultPath) -> Result<()> {
-        match self.engine.read(&self.vault_root, path) {
-            Ok(_) => anyhow::bail!("note already exists: {}", path.as_str()),
-            Err(NotesmithError::NoteNotFound { .. }) => Ok(()),
-            Err(error) => Err(error.into()),
-        }
     }
 
     fn write_content(
@@ -2288,11 +2278,9 @@ impl Ops for LocalOps {
         } else {
             VaultPath::new(format!("{folder}/{title}.md"))
         };
-        self.ensure_note_missing(&note_path)?;
-
         let initial_content = build_note_document(frontmatter, content)?;
         let content = apply_save_pipeline(&initial_content);
-        let hash = self.write_content(&note_path, None, &content)?;
+        let hash = create_note_at(&self.vault_root, &note_path, &content)?.hash;
         self.refresh_indexes(&note_path)?;
 
         Ok(json!({
@@ -2463,11 +2451,9 @@ impl Ops for LocalOps {
         template_name: &str,
         prompts: Option<HashMap<String, String>>,
     ) -> Result<Value> {
-        let rendered = self.template_engine.instantiate(
-            template_name,
-            &prompts.unwrap_or_default(),
-            self.engine.as_ref(),
-        )?;
+        let rendered = self
+            .template_engine
+            .instantiate(template_name, &prompts.unwrap_or_default())?;
         let note_path = VaultPath::new(rendered.path.clone());
         self.refresh_indexes(&note_path)?;
 
@@ -2525,8 +2511,12 @@ impl Ops for LocalOps {
             return Ok(preview);
         }
 
-        self.ensure_note_missing(&VaultPath::new(path.clone()))?;
-        let hash = self.write_content(&VaultPath::new(path.clone()), None, &proposed.content)?;
+        let hash = create_note_at(
+            &self.vault_root,
+            &VaultPath::new(path.clone()),
+            &proposed.content,
+        )?
+        .hash;
         self.refresh_indexes(&VaultPath::new(path.clone()))?;
         Ok(json!({
             "applied": true,
@@ -2709,9 +2699,12 @@ impl Ops for LocalOps {
             return Ok(preview);
         }
 
-        self.ensure_note_missing(&VaultPath::new(new_path.clone()))?;
-        let new_hash =
-            self.write_content(&VaultPath::new(new_path.clone()), None, &proposed.content)?;
+        let new_hash = create_note_at(
+            &self.vault_root,
+            &VaultPath::new(new_path.clone()),
+            &proposed.content,
+        )?
+        .hash;
         let old_mapping = update_fact_frontmatter(
             current.frontmatter.clone(),
             None,
@@ -3571,6 +3564,7 @@ fn parse_flexible_date(raw: &str) -> Option<NaiveDate> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use notesmith_core::NotesmithError;
     use std::path::Path;
     use std::sync::{Arc, Mutex};
     use tempfile::TempDir;
@@ -5309,6 +5303,34 @@ mod tests {
             .memory_delete("facts/nested/Valid.md", &nested_hash, true)
             .unwrap();
         assert_eq!(deleted["path"], "facts/nested/Valid.md");
+    }
+
+    #[test]
+    fn a_name_taken_after_the_check_is_not_replaced() {
+        let temp_dir = TempDir::new().unwrap();
+        write_note(temp_dir.path(), "facts/One.md", "one\n");
+        write_note(temp_dir.path(), "facts/Two.md", "two\n");
+        let ops = build_test_ops(temp_dir.path());
+        let hash = ops.get_note("facts/One.md").unwrap()["hash"]
+            .as_str()
+            .unwrap()
+            .to_string();
+
+        let errors = [
+            ops.write_or_rename_fact("facts/One.md", "facts/Two.md", &hash, "new\n")
+                .unwrap_err(),
+            ops.create_note("Two", Some("new"), Some("facts"), None)
+                .unwrap_err(),
+        ];
+        for error in errors {
+            assert_eq!(error.to_string(), "note already exists: facts/Two.md");
+        }
+        for (path, content) in [("facts/One.md", "one\n"), ("facts/Two.md", "two\n")] {
+            assert_eq!(
+                std::fs::read_to_string(temp_dir.path().join(path)).unwrap(),
+                content
+            );
+        }
     }
 
     #[test]
