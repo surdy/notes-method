@@ -2,8 +2,9 @@
 	import { tick } from 'svelte';
 	import { ApiError, renameNote } from '$lib/api';
 	import { displayTitleFor } from '$lib/display-title';
-	import { computeStem, hasFrontmatterTitle, validateName } from '$lib/title-rename';
+	import { computeStem, hasFrontmatterTitle, oldLinksNotice, validateName } from '$lib/title-rename';
 	import { tabStore } from '$lib/tab-store.svelte';
+	import { toastStore } from '$lib/toast-store.svelte';
 	import { vaultStore } from '$lib/stores.svelte';
 
 	interface Props {
@@ -59,6 +60,8 @@
 		try {
 			const response = await renameNote(vaultStore.currentVault, path, trimmed);
 			tabStore.rewritePaths((p) => (p === response.from ? response.to : p));
+			const notice = oldLinksNotice(response.notes_not_updated);
+			if (notice) toastStore.add(notice, 'warning');
 			await vaultStore.loadNotes();
 			editing = false;
 		} catch (err) {

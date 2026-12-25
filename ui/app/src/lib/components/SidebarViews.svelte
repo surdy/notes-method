@@ -3,6 +3,7 @@ import type { CustomItem, SidebarSection, SidebarView } from '$lib/api';
 import { classifyError } from '$lib/api/error-classify';
 import ErrorBanner from '$lib/components/ErrorBanner.svelte';
 import { executeSql, getSidebarConfig, reindexVault, createNote, searchNotes } from '$lib/api';
+import { reasonOr } from '$lib/api/core';
 import { createOrOpenFolderNote, folderNotePath } from '$lib/folder-notes';
 import { inputPalette } from '$lib/input-palette.svelte';
 import FileTree from './FileTree.svelte';
@@ -193,6 +194,7 @@ async function createFilteredNote() {
 		tabStore.selectNote(created.path);
 	} catch (error) {
 		console.error('Failed to create note from sidebar search', error);
+		toastStore.add(reasonOr('Failed to create note.', error), 'error');
 	}
 }
 
@@ -228,7 +230,7 @@ function openNewNotePalette() {
 				tabStore.selectNote(created.path);
 			} catch (cause) {
 				console.error('Failed to create note from files toolbar', cause);
-				toastStore.add('Failed to create note.', 'error');
+				toastStore.add(reasonOr('Failed to create note.', cause), 'error');
 			}
 		}
 	});
@@ -290,7 +292,7 @@ function openNewFolderPalette() {
 				}
 			} catch (cause) {
 				console.error('Failed to create folder from files toolbar', cause);
-				toastStore.add('Failed to create folder.', 'error');
+				toastStore.add(reasonOr('Failed to create folder.', cause), 'error');
 			}
 		}
 	});

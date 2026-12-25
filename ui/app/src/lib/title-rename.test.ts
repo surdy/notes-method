@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { computeStem, hasFrontmatterTitle, validateName } from './title-rename';
+import { computeStem, hasFrontmatterTitle, oldLinksNotice, validateName } from './title-rename';
 
 describe('computeStem', () => {
 	it('returns the basename without extension', () => {
@@ -75,5 +75,19 @@ describe('hasFrontmatterTitle', () => {
 	it('returns false for non-string title values', () => {
 		expect(hasFrontmatterTitle({ title: 42 })).toBe(false);
 		expect(hasFrontmatterTitle({ title: ['a'] })).toBe(false);
+	});
+});
+
+describe('oldLinksNotice', () => {
+	it('says how many notes still have old links, and names some', () => {
+		expect(oldLinksNotice(['a.md'])).toBe('1 note still links to the old name: a.md');
+		expect(oldLinksNotice(['a.md', 'b.md', 'c.md', 'd.md', 'e.md'])).toBe(
+			'5 notes still link to the old name: a.md, b.md, c.md and 2 more'
+		);
+	});
+
+	it('says nothing if there are none, or if the daemon is too old to say', () => {
+		expect(oldLinksNotice([])).toBeNull();
+		expect(oldLinksNotice(undefined)).toBeNull();
 	});
 });

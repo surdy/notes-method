@@ -23,3 +23,12 @@ export function hasFrontmatterTitle(frontmatter: Record<string, unknown> | null 
 		typeof frontmatter?.title === 'string' && (frontmatter.title as string).trim() !== ''
 	);
 }
+
+/** What to say after a rename if some notes still link to the old name. */
+export function oldLinksNotice(paths: string[] | undefined): string | null {
+	if (!paths?.length) return null;
+	const named = paths.slice(0, 3).join(', ');
+	const more = paths.length > 3 ? ` and ${paths.length - 3} more` : '';
+	const who = paths.length === 1 ? '1 note still links' : `${paths.length} notes still link`;
+	return `${who} to the old name: ${named}${more}`;
+}
