@@ -392,7 +392,15 @@ fn files_to_leave_out(
     };
     let (mut held, deleted): (BTreeSet<_>, BTreeSet<_>) =
         with(git2::Status::WT_DELETED).partition(|path| missing.contains(*path));
-    let mut new: BTreeSet<_> = with(git2::Status::WT_NEW).collect();
+    // All empty files look the same, which says nothing about where one comes from.
+    let is_empty = |path: &str| {
+        let file = repo.workdir().map(|root| root.join(path));
+        file.and_then(|file| file.metadata().ok())
+            .is_some_and(|metadata| metadata.len() == 0)
+    };
+    let mut new: BTreeSet<_> = with(git2::Status::WT_NEW)
+        .filter(|path| !is_empty(path))
+        .collect();
     if !held.is_empty() && !new.is_empty() {
         // A file that was renamed since is committed under both names, even if one of the
         // missing files looks like it, too.
@@ -1017,6 +1025,14 @@ mod tests {
         fs::write(path.join("a3.md"), POEM).unwrap();
         let (files, left_out) = commit_files(&path, &HeldDeletions::default());
         assert_eq!((files, left_out), (names(&["a.md", "a3.md"]), vec![]));
+    }
+
+    #[test]
+    fn a_new_empty_file_does_not_wait_for_a_missing_one() {
+        let (_dir, path, held) = loaded_without(&[("a.md", ""), ("b.md", LIST)], &["a.md"]);
+        fs::write(path.join("new.md"), "").unwrap();
+        let expected = (names(&["new.md"]), names(&["a.md"]));
+        assert_eq!(commit_files(&path, &held), expected);
     }
 
     #[test]

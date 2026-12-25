@@ -410,12 +410,13 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn an_inactivity_commit_follows_a_deletion() {
+    async fn an_inactivity_commit_follows_every_kind_of_change() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
         git2::Repository::init(root).unwrap();
-        for name in ["held.md", "deleted.md"] {
-            std::fs::write(root.join(name), name).unwrap();
+        for name in ["held", "deleted", "renamed", "moved", "edited"] {
+            let text = format!("the text of the note {name}\n");
+            std::fs::write(root.join(name).with_extension("md"), text).unwrap();
         }
         crate::ops::commit_all(root, None).unwrap();
         std::fs::remove_file(root.join("held.md")).unwrap();
@@ -432,15 +433,32 @@ mod tests {
         };
         let handles = start_git_timers(vec![config]).await;
 
-        std::fs::remove_file(root.join("deleted.md")).unwrap();
-        for _ in 0..200 {
-            if crate::ops::log(root, 9).unwrap().len() > 1 {
-                break;
+        let rename = |from: &str, to: &str| {
+            std::fs::rename(root.join(from), root.join(to)).unwrap();
+        };
+        let changes: [(&str, &dyn Fn()); 3] = [
+            ("a deletion", &|| {
+                std::fs::remove_file(root.join("deleted.md")).unwrap();
+            }),
+            ("a rename", &|| rename("renamed.md", "new name.md")),
+            ("an edit next to a rename", &|| {
+                rename("moved.md", "moved away.md");
+                std::fs::write(root.join("edited.md"), "changed").unwrap();
+            }),
+        ];
+        for (what, change) in changes {
+            change();
+            let is_committed = || crate::ops::status(root).unwrap().changed == ["held.md"];
+            for _ in 0..200 {
+                if is_committed() {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(100)).await;
             }
-            tokio::time::sleep(Duration::from_millis(100)).await;
+            assert!(is_committed(), "{what}");
+            let status = crate::ops::status(root).unwrap();
+            assert!(status.untracked.is_empty(), "{what}");
         }
-        assert_eq!(crate::ops::log(root, 9).unwrap().len(), 2);
-        assert_eq!(crate::ops::status(root).unwrap().changed, ["held.md"]);
         for handle in handles {
             handle.abort();
         }
