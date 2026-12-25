@@ -118,7 +118,7 @@ pub async fn start_git_timers(configs: Vec<GitTimerConfig>) -> Vec<tokio::task::
                         if !is_ready().await {
                             continue;
                         }
-                        match crate::ops::newest_change_mtime(&vault_root) {
+                        match crate::ops::newest_change_mtime(&vault_root, &held) {
                             Ok(Some(mtime)) => {
                                 let age = SystemTime::now()
                                     .duration_since(mtime)
@@ -406,6 +406,43 @@ mod tests {
 
         for h in handles {
             h.abort();
+        }
+    }
+
+    #[tokio::test]
+    async fn an_inactivity_commit_follows_a_deletion() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        git2::Repository::init(root).unwrap();
+        for name in ["held.md", "deleted.md"] {
+            std::fs::write(root.join(name), name).unwrap();
+        }
+        crate::ops::commit_all(root, None).unwrap();
+        std::fs::remove_file(root.join("held.md")).unwrap();
+        let config = GitTimerConfig {
+            vault_name: "test".into(),
+            vault_root: root.to_path_buf(),
+            config: GitConfig {
+                enabled: true,
+                commit_on_inactivity: Some("1s".into()),
+                ..Default::default()
+            },
+            is_ready: Arc::new(|| Box::pin(async { true })),
+            held_deletions: HeldDeletions::at_load(root),
+        };
+        let handles = start_git_timers(vec![config]).await;
+
+        std::fs::remove_file(root.join("deleted.md")).unwrap();
+        for _ in 0..200 {
+            if crate::ops::log(root, 9).unwrap().len() > 1 {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        assert_eq!(crate::ops::log(root, 9).unwrap().len(), 2);
+        assert_eq!(crate::ops::status(root).unwrap().changed, ["held.md"]);
+        for handle in handles {
+            handle.abort();
         }
     }
 }

@@ -472,10 +472,11 @@ pub fn generate_commit_message(files: &[String]) -> String {
 }
 
 /// Return the newest modification time among changed, stageable working-tree
-/// files, or `None` when the tree has no stageable changes. Used to gate
+/// files, or `None` when the tree has no stageable changes. Missing files that are `held`
+/// do not count, because a commit leaves them out. Used to gate
 /// inactivity checkpoints: a commit fires only once the newest change is older
 /// than the configured inactivity window.
-pub fn newest_change_mtime(path: &Path) -> Result<Option<SystemTime>> {
+pub fn newest_change_mtime(path: &Path, held: &HeldDeletions) -> Result<Option<SystemTime>> {
     let repo = git2::Repository::open(path).context("failed to open git repo")?;
 
     let mut opts = git2::StatusOptions::new();
@@ -487,6 +488,7 @@ pub fn newest_change_mtime(path: &Path) -> Result<Option<SystemTime>> {
         .statuses(Some(&mut opts))
         .context("failed to get status")?;
 
+    let missing = held.look(path);
     let mut newest: Option<SystemTime> = None;
     for entry in statuses.iter() {
         let Some(file_path) = entry.path() else {
@@ -505,12 +507,16 @@ pub fn newest_change_mtime(path: &Path) -> Result<Option<SystemTime>> {
         if !is_stageable(file_path) {
             continue;
         }
-        // Deleted files have no mtime; treat the change as "just happened" so a
-        // deletion still gates the inactivity window rather than being ignored.
-        let mtime = match std::fs::metadata(path.join(file_path)).and_then(|m| m.modified()) {
-            Ok(mtime) => mtime,
-            Err(_) => SystemTime::now(),
-        };
+        if s.contains(git2::Status::WT_DELETED) && missing.contains(file_path) {
+            continue;
+        }
+        // To delete a file changes the folder that it was in, or the next one that is left.
+        let file = path.join(file_path);
+        let mtime = file
+            .ancestors()
+            .take_while(|ancestor| ancestor.starts_with(path))
+            .find_map(|ancestor| ancestor.metadata().and_then(|m| m.modified()).ok())
+            .unwrap_or_else(SystemTime::now);
         newest = Some(match newest {
             Some(current) if current >= mtime => current,
             _ => mtime,
@@ -1425,7 +1431,11 @@ mod tests {
     fn newest_change_mtime_none_when_clean() {
         let (_dir, path) = init_test_repo();
         make_initial_commit(&path);
-        assert!(newest_change_mtime(&path).unwrap().is_none());
+        assert!(
+            newest_change_mtime(&path, &HeldDeletions::default())
+                .unwrap()
+                .is_none()
+        );
     }
 
     #[test]
@@ -1433,7 +1443,37 @@ mod tests {
         let (_dir, path) = init_test_repo();
         make_initial_commit(&path);
         fs::write(path.join("dirty.md"), "changed").unwrap();
-        assert!(newest_change_mtime(&path).unwrap().is_some());
+        assert!(
+            newest_change_mtime(&path, &HeldDeletions::default())
+                .unwrap()
+                .is_some()
+        );
+    }
+
+    #[test]
+    fn newest_change_mtime_of_a_deletion_is_that_of_its_folder() {
+        let (_dir, path) = init_test_repo();
+        make_initial_commit(&path);
+        fs::create_dir_all(path.join("a/b")).unwrap();
+        fs::write(path.join("a/b/c.md"), "c").unwrap();
+        commit_all(&path, None).unwrap();
+        let newest = |held: &HeldDeletions| newest_change_mtime(&path, held).unwrap();
+        let long_ago = SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000_000);
+        let age = |folder: &str| {
+            let folder = fs::File::open(path.join(folder)).unwrap();
+            folder.set_modified(long_ago).unwrap();
+        };
+
+        fs::remove_file(path.join("a/b/c.md")).unwrap();
+        assert!(newest(&HeldDeletions::default()) > Some(long_ago));
+        age("a/b");
+        assert_eq!(newest(&HeldDeletions::default()), Some(long_ago));
+        fs::remove_dir(path.join("a/b")).unwrap();
+        assert!(newest(&HeldDeletions::default()) > Some(long_ago));
+        age("a");
+        assert_eq!(newest(&HeldDeletions::default()), Some(long_ago));
+
+        assert_eq!(newest(&HeldDeletions::at_load(&path)), None);
     }
 
     #[test]
@@ -1441,7 +1481,11 @@ mod tests {
         let (_dir, path) = init_test_repo();
         make_initial_commit(&path);
         fs::write(path.join("ignore.sh"), "x").unwrap();
-        assert!(newest_change_mtime(&path).unwrap().is_none());
+        assert!(
+            newest_change_mtime(&path, &HeldDeletions::default())
+                .unwrap()
+                .is_none()
+        );
     }
 
     #[test]
