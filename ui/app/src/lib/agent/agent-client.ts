@@ -101,7 +101,8 @@ export function resolveTauriBridge(): TauriBridge | null {
 	const invoke = w.__TAURI__?.core?.invoke;
 	const events = w.__TAURI__?.event;
 	if (!invoke || !events?.listen) return null;
-	// Without its own window as the target, a page also gets what is sent to the others.
+	// Without its own window as the target, a page also gets what is sent to the others. This
+	// only sorts the events: the desktop app checks the window of commands and answers.
 	const label = w.__TAURI__?.webviewWindow?.getCurrentWebviewWindow?.().label;
 	return {
 		invoke: invoke.bind(w.__TAURI__!.core),
@@ -111,6 +112,9 @@ export function resolveTauriBridge(): TauriBridge | null {
 
 /** Agent client backed by Tauri IPC commands + events. */
 export class TauriAgentClient implements AgentClient {
+	/** Settled when the page gets the events that it asked for. */
+	private readonly listening: Promise<void>[] = [];
+
 	constructor(private readonly bridge: TauriBridge) {}
 
 	available(): boolean {
@@ -122,6 +126,8 @@ export class TauriAgentClient implements AgentClient {
 	}
 
 	async startSession(opts: StartSessionOptions): Promise<StartSessionResult> {
+		// The agent may ask for something at once, and waits until the page answers.
+		await Promise.all(this.listening);
 		return (await this.bridge.invoke('agent_start', { opts })) as StartSessionResult;
 	}
 
@@ -184,35 +190,29 @@ export class TauriAgentClient implements AgentClient {
 	}
 
 	onEvent(cb: (sessionId: string, event: AgentEvent) => void): () => void {
-		let unlisten: (() => void) | null = null;
-		let disposed = false;
-		void this.bridge
-			.listen(AGENT_EVENT, (event) => {
-				const p = eventPayload(event) as { sessionId: string; event: AgentEvent } | undefined;
-				if (p) cb(p.sessionId, p.event);
-			})
-			.then((fn) => {
-				if (disposed) fn();
-				else unlisten = fn;
-			});
-		return () => {
-			disposed = true;
-			unlisten?.();
-		};
+		return this.subscribe(AGENT_EVENT, (payload) => {
+			const p = payload as { sessionId: string; event: AgentEvent } | undefined;
+			if (p) cb(p.sessionId, p.event);
+		});
 	}
 
 	onPermission(cb: (event: PermissionEvent) => void): () => void {
+		return this.subscribe(AGENT_PERMISSION, (payload) => {
+			const p = payload as PermissionEvent | undefined;
+			if (p) cb(p);
+		});
+	}
+
+	private subscribe(event: string, handler: (payload: unknown) => void): () => void {
 		let unlisten: (() => void) | null = null;
 		let disposed = false;
-		void this.bridge
-			.listen(AGENT_PERMISSION, (event) => {
-				const p = eventPayload(event) as PermissionEvent | undefined;
-				if (p) cb(p);
-			})
-			.then((fn) => {
-				if (disposed) fn();
-				else unlisten = fn;
-			});
+		const listening = this.bridge.listen(event, (e) => handler(eventPayload(e))).then((fn) => {
+			if (disposed) fn();
+			else unlisten = fn;
+		});
+		// The start of a session tells the error.
+		listening.catch(() => {});
+		this.listening.push(listening);
 		return () => {
 			disposed = true;
 			unlisten?.();

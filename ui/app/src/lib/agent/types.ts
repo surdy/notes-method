@@ -86,6 +86,11 @@ export interface EditorContext {
 }
 
 export interface StartSessionOptions {
+	/**
+	 * The id of the new session. The chat chooses it, so that it knows the session when the
+	 * agent asks for something while it starts.
+	 */
+	sessionId: string;
 	vault: string;
 	agent: string;
 	readOnly: boolean;

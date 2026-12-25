@@ -37,7 +37,8 @@ import type {
 	AgentInfo,
 	EditorContext,
 	ModelPicker,
-	PermissionDecision
+	PermissionDecision,
+	StartSessionResult
 } from './types.ts';
 
 /** The subset of the transcript API the store needs; injectable for tests. */
@@ -134,6 +135,10 @@ export class ChatStore {
 	private pendingInlineApply: ApplyMode | null = null;
 	private unsubscribers: Array<() => void> = [];
 	private sessionStartPromise: Promise<void> | null = null;
+	/** The session whose agent starts. It can already ask for permission. */
+	private startingSessionId: string | null = null;
+	/** Sessions that were left while their agent started, until that has ended. */
+	private leftStarts = new Set<string>();
 	/**
 	 * Monotonic token bumped on every explicit context switch (new/open thread,
 	 * agent/persona change). An in-flight {@link ensureSession} captures it and
@@ -185,7 +190,12 @@ export class ChatStore {
 		this.unsubscribers.push(
 			this.client.onPermission((p) => {
 				// Not one of a chat that was left.
-				if (p.sessionId === this.sessionId) this.pendingPermission = p;
+				if (p.sessionId === (this.sessionId ?? this.startingSessionId)) {
+					this.pendingPermission = p;
+				} else if (this.leftStarts.has(p.sessionId)) {
+					// It was told to stop before it was there.
+					this.stopQuietly(p.sessionId);
+				}
 			})
 		);
 	}
@@ -282,6 +292,7 @@ export class ChatStore {
 	 */
 	private leaveSession(): void {
 		this.refusePending();
+		this.leaveStart();
 		const sessionId = this.sessionId;
 		this.sessionId = null;
 		this.liveAcpSessionId = null;
@@ -291,6 +302,15 @@ export class ChatStore {
 		this.stopQuietly(sessionId);
 		// Its last event does not arrive any more.
 		if (this.busy) this.conversation = reduce(this.conversation, { type: 'done', result: null });
+	}
+
+	/** Stop an agent that still starts, which may wait for an answer. */
+	private leaveStart(): void {
+		const sessionId = this.startingSessionId;
+		if (!sessionId) return;
+		this.startingSessionId = null;
+		this.leftStarts.add(sessionId);
+		this.stopQuietly(sessionId);
 	}
 
 	private stopQuietly(sessionId: string): void {
@@ -422,7 +442,12 @@ export class ChatStore {
 			} catch {
 				persistedGrants = [];
 			}
-			const result = await this.client.startSession({
+			// The user went on to something else meanwhile.
+			if (startGeneration !== this.sessionStartGeneration) return;
+			const sessionId = crypto.randomUUID();
+			this.startingSessionId = sessionId;
+			const starting = this.client.startSession({
+				sessionId,
 				vault: this.vault,
 				agent: this.selectedAgent!,
 				readOnly: startedReadOnly,
@@ -434,6 +459,18 @@ export class ChatStore {
 				// agent-side session recorded (#262); a fresh thread has none.
 				resumeAcpSessionId: this.currentThread?.acp_session_id ?? null
 			});
+			let result: StartSessionResult;
+			try {
+				result = await starting;
+			} catch (err) {
+				// It was stopped because the user left it.
+				if (startGeneration !== this.sessionStartGeneration) return;
+				this.refusePending();
+				throw err;
+			} finally {
+				this.leftStarts.delete(sessionId);
+				if (this.startingSessionId === sessionId) this.startingSessionId = null;
+			}
 			// If the user switched thread/agent/persona while this (possibly slow)
 			// start was in flight, the resolved session belongs to a stale context.
 			// Discard it — binding it now would attach it to the wrong thread or
@@ -544,6 +581,9 @@ export class ChatStore {
 			}
 		} catch (err) {
 			this.errorMessage = err instanceof Error ? err.message : String(err);
+			// The agent did not get the message, so nothing ends this turn. The user can try again.
+			this.pendingInlineApply = null;
+			this.conversation = reduce(this.conversation, { type: 'done', result: null });
 		}
 	}
 
@@ -602,10 +642,10 @@ export class ChatStore {
 	 */
 	async endSession(): Promise<void> {
 		this.refusePending();
+		this.leaveStart();
 		const sessionId = this.sessionId;
 		this.sessionId = null;
 		this.sessionStartPromise = null;
-		// A session that is still starting is stopped when it is there.
 		this.sessionStartGeneration += 1;
 		this.modelPicker = null;
 		if (!sessionId) return;
@@ -628,8 +668,6 @@ export class ChatStore {
 	async setReadOnly(value: boolean): Promise<void> {
 		if (this.readOnly === value) return;
 		this.readOnly = value;
-		// An open card is from the agent of the other mode, which is stopped.
-		this.refusePending();
 		await this.switchMode();
 	}
 
@@ -653,6 +691,8 @@ export class ChatStore {
 			const sessionId = this.sessionId;
 			const readOnly = this.readOnly;
 			let acpSessionId: string | null;
+			// An open card is from the agent of the other mode, which is stopped.
+			this.refusePending();
 			try {
 				acpSessionId = await this.client.setReadOnly(sessionId, readOnly);
 			} catch (err) {
@@ -666,8 +706,8 @@ export class ChatStore {
 				continue;
 			}
 			this.sessionReadOnly = readOnly;
-			// The new agent had no prompt yet, so this is from the old one.
-			this.refusePending();
+			// The new agent may have asked already, but the old one gets no answer any more.
+			if (this.pendingPermission?.readOnly !== readOnly) this.refusePending();
 			// The new agent has a fresh context under a new ACP sessionId; re-bind the
 			// thread to it so a later reopen resumes the post-toggle conversation, not
 			// the discarded pre-toggle one (#262). `null` means that it has no resumable

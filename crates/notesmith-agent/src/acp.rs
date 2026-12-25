@@ -1208,6 +1208,11 @@ impl AcpSession {
             let label_term = agent_label.clone();
             let label_main = agent_label.clone();
 
+            // Whether a request was refused while the agent loaded a session.
+            let refused_load = Arc::new(AtomicBool::new(false));
+            let refused_load_perm = refused_load.clone();
+            let loading = replaying.clone();
+
             let result = Client
                 .builder()
                 .name(CLIENT_NAME)
@@ -1236,6 +1241,9 @@ impl AcpSession {
                             answer_permission(&req, &permission_state, &decider, read_only).await;
                         if let Some(message) = refused {
                             let _ = perm_event_tx.send(AgentEvent::Error { message });
+                        }
+                        if loading.load(Ordering::SeqCst) && outcome_is_denial(&req, &outcome) {
+                            refused_load_perm.store(true, Ordering::SeqCst);
                         }
                         if let Some(log) = &diag_perm {
                             let info = permission_request_info(&req);
@@ -1366,8 +1374,8 @@ impl AcpSession {
 
                     // Resume the prior conversation via `session/load` when the
                     // caller supplied an agent sessionId and the agent advertises
-                    // `loadSession`; otherwise (or on failure) fall through to a
-                    // fresh `session/new`. The load's history-replay burst is
+                    // `loadSession`; otherwise (or on failure, unless a request was
+                    // refused) fall through to a fresh `session/new`. The load's history-replay burst is
                     // suppressed by the `replaying` gate so it does not duplicate
                     // Notesmith's own persisted transcript (#262).
                     let mut resumed: Option<SessionId> = None;
@@ -1396,6 +1404,21 @@ impl AcpSession {
                                         }
                                     }
                                     resumed = Some(SessionId::new(resume));
+                                }
+                                // The session is still there, and a new one would take
+                                // its place where the caller keeps the id.
+                                Err(error) if refused_load.load(Ordering::SeqCst) => {
+                                    if let Some(log) = &diag_main {
+                                        log.record_error(
+                                            Some(&label_main),
+                                            format!("session/load failed after a refusal: {error}"),
+                                            None,
+                                        );
+                                    }
+                                    let message = "the saved conversation was not loaded, \
+                                                   because a request of the agent was refused";
+                                    signal_ready(&ready_main, Err(message.to_string()));
+                                    return Err(error);
                                 }
                                 Err(error) => {
                                     // Stale / unknown / never-persisted (empty)
