@@ -858,6 +858,8 @@ mod tests {
         let (event_tx, _) = crate::events::create_event_channel();
         let (shutdown_tx, shutdown_rx) = tokio::sync::watch::channel(false);
 
+        let mut problems = crate::vault_folder::VaultProblems::default();
+        problems.answer_time = Some(std::time::Duration::from_secs(2));
         let state = Arc::new(RwLock::new(AppState {
             vaults: HashMap::from([(
                 "work".to_string(),
@@ -894,13 +896,29 @@ mod tests {
             transcripts: Default::default(),
             permissions: Default::default(),
             vault_watchers: Default::default(),
-            vault_problems: Default::default(),
+            vault_problems: problems.clone(),
             access: Default::default(),
         }));
 
         run_canary_check_once(&state, "work", &watcher_state)
             .await
             .unwrap();
+
+        // A drive that hangs does not get the turn, which others would wait for.
+        let (release, hang) = std::sync::mpsc::channel::<()>();
+        let check = move || {
+            let _ = hang.recv();
+            Ok(())
+        };
+        let stuck = problems.check("work", &vault_root, check).await;
+        stuck.unwrap_err();
+        run_canary_check_once(&state, "work", &watcher_state)
+            .await
+            .unwrap_err();
+        drop(release);
+        while problems.no_answer("work", &vault_root).is_some() {
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
 
         let shared = state;
         let state = shared.read().await;

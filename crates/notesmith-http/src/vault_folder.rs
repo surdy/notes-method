@@ -315,7 +315,7 @@ impl VaultProblems {
 
     /// Run `check` in time. While one for the same folder still waits for the drive, no other
     /// is started: each would keep a thread.
-    async fn check(
+    pub(crate) async fn check(
         &self,
         vault_name: &str,
         path: &Path,
@@ -498,6 +498,57 @@ mod tests {
         assert!(!has_note_below(&cache, "work", &[]));
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn a_vault_is_not_emptied_if_its_notes_cannot_be_read_now() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = tempfile::tempdir().unwrap();
+        let set_mode = |path: &Path, mode| {
+            fs::set_permissions(path, fs::Permissions::from_mode(mode)).unwrap();
+        };
+        set_mode(dir.path(), 0o755);
+        let cache = VaultCache::open_in_memory().unwrap();
+        let id = notesmith_core::VaultName::new("work");
+        let path = notesmith_core::VaultPath::new("a/n.md");
+        cache
+            .reindex("work", &[notesmith_vault::parse_note(&id, &path, "# A")])
+            .unwrap();
+        for (name, is_there) in [("other", false), ("a", true)] {
+            let folder = dir.path().join(name);
+            fs::create_dir(&folder).unwrap();
+            set_mode(&folder, 0);
+            let (listed, checked) = as_somebody_else(|| {
+                let listed = fs::read_dir(&folder).map(drop);
+                let checked = check_indexed_vault_folder(dir.path(), "work", &cache);
+                (listed, checked)
+            });
+            set_mode(&folder, 0o755);
+            fs::remove_dir(&folder).unwrap();
+            if listed.is_ok() {
+                eprintln!("NOT TESTED: no folder that this user cannot read");
+                return;
+            }
+            assert_eq!(checked.is_ok(), is_there, "{name}");
+        }
+    }
+
+    /// Root may read every folder. This runs `look` in a thread that goes on as another user.
+    #[cfg(unix)]
+    fn as_somebody_else<T: Send>(look: impl FnOnce() -> T + Send) -> T {
+        let look = || {
+            #[cfg(target_os = "linux")]
+            // SAFETY: it changes nothing but what this thread may do with files.
+            unsafe {
+                if libc::geteuid() == 0 {
+                    libc::setfsuid(65534);
+                }
+            }
+            look()
+        };
+        thread::scope(|scope| scope.spawn(look).join().unwrap())
+    }
+
     #[tokio::test]
     async fn a_check_does_not_take_the_answer_of_an_earlier_one() {
         let dir = tempfile::tempdir().unwrap();
@@ -622,20 +673,9 @@ mod tests {
         fs::create_dir(&folder).unwrap();
         // It can be looked at, but not into.
         set_mode(&folder, 0o000);
-        let (metadata, listed, checked) = thread::scope(|scope| {
-            let look = || {
-                // Root may read every folder. This thread goes on as somebody else.
-                #[cfg(target_os = "linux")]
-                // SAFETY: it changes nothing but what this thread may do with files.
-                unsafe {
-                    if libc::geteuid() == 0 {
-                        libc::setfsuid(65534);
-                    }
-                }
-                let listed = fs::read_dir(&folder).map(drop);
-                (fs::metadata(&folder), listed, check_vault_folder(&folder))
-            };
-            scope.spawn(look).join().unwrap()
+        let (metadata, listed, checked) = as_somebody_else(|| {
+            let listed = fs::read_dir(&folder).map(drop);
+            (fs::metadata(&folder), listed, check_vault_folder(&folder))
         });
         set_mode(&folder, 0o700);
         if metadata.is_err() || listed.is_ok() {
