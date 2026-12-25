@@ -319,6 +319,19 @@ impl Writer<'_> {
             Kind::FencedCode => {
                 self.fence(id);
             }
+            // Whoever draws it finds the LaTeX there. The class is what Obsidian adds when it has drawn it.
+            Kind::Math { is_display } => {
+                self.code = Code::Block;
+                self.html.push(if is_display {
+                    r#"<span class="math math-block is-loaded">"#
+                } else {
+                    r#"<span class="math math-inline is-loaded">"#
+                });
+            }
+            Kind::MathBlock => {
+                self.code = Code::Block;
+                self.html.push(r#"<div class="math math-block is-loaded">"#);
+            }
             Kind::CodeSpan => {
                 self.code = Code::Span;
                 if self.trim == Trim::Text {
@@ -702,6 +715,14 @@ impl Writer<'_> {
                 } else {
                     self.end_code();
                 }
+            }
+            Kind::Math { .. } => {
+                self.code = Code::No;
+                self.close_inline("</span>");
+            }
+            Kind::MathBlock => {
+                self.code = Code::No;
+                self.html.push("</div>");
             }
             Kind::CodeSpan => {
                 self.code = Code::No;

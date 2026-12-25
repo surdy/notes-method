@@ -69,8 +69,6 @@ struct Container {
     after: usize,
     /// Whether its last line has its line ending.
     is_ended: bool,
-    /// The next line is in maths that started before it. Until #321 reads it.
-    is_in_maths: bool,
     ahead: Ahead,
     /// Where it ends in the file.
     end: u32,
@@ -93,7 +91,6 @@ pub(crate) fn blocks(
         next: 0,
         after: pieces.len(),
         is_ended: true,
-        is_in_maths: false,
         ahead: Ahead::default(),
         end: offset(source.len()),
     }));
@@ -136,7 +133,6 @@ pub(crate) fn blocks(
                         next: *first_line + item.first as usize,
                         after: *first_line + item.after as usize,
                         is_ended: after_it.is_some_and(|next| next.first > item.after),
-                        is_in_maths: false,
                         ahead: Ahead::default(),
                         end: item.end,
                     };
@@ -171,14 +167,6 @@ fn block(
     // the same line again.
     let after_blank = text.trim_start_matches([' ', '\t']);
     steps.add(text.len() - after_blank.len() + 20);
-    let is_first_hidden = within.is_in_maths || opens_maths(text, steps);
-    // And what is after it.
-    let is_in_maths = if within.is_in_maths {
-        !ends_maths(text, steps)
-    } else {
-        is_first_hidden
-    };
-    let mut is_paragraph = false;
     // The order decides what a line is that could be several of them.
     let count = if after_blank.is_empty() {
         1
@@ -186,63 +174,47 @@ fn block(
         count
     } else if let Some(count) = fenced_code(source, lines, within.end, tree, steps) {
         count
-    } else if !is_first_hidden && opens_comment(text, steps).is_some() {
+    } else if opens_comment(text, steps).is_some() {
         within.next += comment(source, pieces, within, inlines, tree, steps)?;
         return None;
-    } else if !is_first_hidden && starts_quote(text) && tree.has_room_for(1) {
+    } else if let Some(count) = maths(source, lines, within.end, tree, steps) {
+        count
+    } else if starts_quote(text) && tree.has_room_for(1) {
         let count = quote(source, pieces, steps);
         let last = pieces.get(count.checked_sub(1)?)?;
         let quote = Container {
             next: within.next,
             after: within.next + count,
             is_ended: false,
-            is_in_maths: false,
             ahead: Ahead::default(),
             end: last.text_end,
         };
         within.next = quote.after;
         let is_open = tree.open(Kind::Quote, first.start);
         return is_open.then_some(Open::Blocks(quote));
-    } else if let Some(heading) = atx_heading(source, &first, steps).filter(|_| !is_first_hidden) {
+    } else if let Some(heading) = atx_heading(source, &first, steps) {
         add_heading(source, lines, &heading, inlines, tree, steps);
         1
-    } else if !is_first_hidden && is_thematic_break(text, steps) {
+    } else if is_thematic_break(text, steps) {
         tree.leaf(Kind::ThematicBreak, first.start, first.text_end);
         1
-    } else if !is_first_hidden && starts_list(text, steps) && tree.has_room_for(2) {
+    } else if starts_list(text, steps) && tree.has_room_for(2) {
         return open_list(source, pieces, first.start, within, items, tree, steps);
     } else if let Some(heading) = lines
         .get(1)
         .and_then(|below| setext_heading(source, &first, &below, steps))
-        .filter(|_| !is_first_hidden)
     {
         add_heading(source, lines, &heading, inlines, tree, steps);
         heading.count
-    } else if let Some(count) = html(source, lines, within.end, tree, steps, is_first_hidden) {
+    } else if let Some(count) = html(source, lines, within.end, tree, steps) {
         count
-    } else if let Some(count) = (!is_first_hidden)
-        .then(|| definition(source, lines, &mut within.ahead, tree, steps))
-        .flatten()
-    {
+    } else if let Some(count) = definition(source, lines, &mut within.ahead, tree, steps) {
         count
-    } else if let Some(count) = (!is_first_hidden)
-        .then(|| table(source, lines, inlines, tree, steps))
-        .flatten()
-    {
+    } else if let Some(count) = table(source, lines, inlines, tree, steps) {
         count
     } else {
-        is_paragraph = true;
-        paragraph(source, lines, is_in_maths, inlines, tree, steps)
+        paragraph(source, lines, inlines, tree, steps)
     };
-    let more = lines.take(count).iter().skip(1);
-    within.is_in_maths = more.fold(is_in_maths, |is_in_maths, line| {
-        let text = line.text(source);
-        if is_in_maths {
-            !ends_maths(text, steps)
-        } else {
-            is_paragraph && opens_maths(text, steps)
-        }
-    });
     within.next += count.max(1);
     None
 }
@@ -300,13 +272,14 @@ pub(crate) fn interrupts_quote(source: &str, lines: &[Piece], steps: &mut Steps)
 }
 
 /// Whether a line that belongs to an item only because it follows one of its lines ends the list instead. So does a
-/// comment, by `in-lists/comment--around-items`. That it ends a quote too is a guess.
+/// comment, by `in-lists/comment--around-items`. That it ends a quote too is a guess, and so is all of it for maths.
 ///
 /// The list is that of remark-parse 8.0.3, `interruptList` in `lib/parser.js`, © Titus Wormer,
 /// © Christopher Jeffrey, MIT, see THIRD-PARTY.md.
 pub(crate) fn interrupts_list(line: &str, steps: &mut Steps) -> bool {
     let marks = line.trim_start_matches([' ', '\t']).as_bytes();
-    let Some(first @ (b'`' | b'~' | b'#' | b'*' | b'-' | b'_' | b'%')) = marks.first() else {
+    let Some(first @ (b'`' | b'~' | b'#' | b'*' | b'-' | b'_' | b'%' | b'$')) = marks.first()
+    else {
         return false;
     };
     steps.add(marks.iter().take_while(|byte| *byte == first).count());
@@ -314,6 +287,7 @@ pub(crate) fn interrupts_list(line: &str, steps: &mut Steps) -> bool {
         b'`' | b'~' => opening_fence(line).is_some(),
         b'#' => opening_hashes(line).is_some(),
         b'%' => opens_comment(line, steps).is_some(),
+        b'$' => opens_maths(line, steps).is_some(),
         _ => is_thematic_break(line, steps),
     }
 }
@@ -468,11 +442,10 @@ fn html(
     end: u32,
     tree: &mut Builder,
     steps: &mut Steps,
-    is_hidden: bool,
 ) -> Option<usize> {
     let first = lines.get(0)?;
     let text = first.text(source).trim_start_matches([' ', '\t']);
-    if is_hidden || !text.starts_with('<') {
+    if !text.starts_with('<') {
         return None;
     }
     let start = first.text_end - offset(text.len());
@@ -744,43 +717,76 @@ fn comment(
     Some(count)
 }
 
-/// Whether a line opens maths. Until #321 reads that, what is in it is text, and must not be taken for a block of the
-/// note, by `math/boundary-block-list-inside`. The line can also be one of a paragraph, by
-/// `math/boundary-text-around-block`, but not one of code.
-fn opens_maths(line: &str, steps: &mut Steps) -> bool {
-    opening_mark(line, "$$", steps).is_some()
+/// Where the mark ends that opens maths.
+fn opens_maths(line: &str, steps: &mut Steps) -> Option<usize> {
+    opening_mark(line, "$$", steps)
 }
 
-/// Only at the end of the line, by `math/boundary-heading-right-after-the-end`. Spaces can follow, but no tab.
-fn ends_maths(line: &str, steps: &mut Steps) -> bool {
+/// Where the mark starts that ends maths. Only spaces can follow, and no tab, by `math/boundary-dollar-marks-tab-after-end`
+/// and `math/boundary-heading-right-after-the-end`.
+fn ends_maths(line: &str, steps: &mut Steps) -> Option<usize> {
     steps.add(line.len());
-    line.trim_end_matches(' ').ends_with("$$")
+    let content = line.trim_end_matches(' ').strip_suffix("$$")?;
+    Some(content.len())
+}
+
+/// Adds maths of its own lines. Returns how many it has.
+///
+/// Its content is what is between the marks, without the spaces right after the first one, by
+/// `math/boundary-dollar-marks-percent-on-opening-line`, and without the line endings next to the marks. But the last
+/// one stays if there is nothing in its line, by `math/boundary-dollar-marks-marks-below-text`, which is alone.
+fn maths(
+    source: &str,
+    lines: Lines,
+    end: u32,
+    tree: &mut Builder,
+    steps: &mut Steps,
+) -> Option<usize> {
+    let first = lines.get(0)?;
+    let mark = opens_maths(first.text(source), steps)?;
+    let closing = lines.iter().enumerate().skip(1).find_map(|(index, line)| {
+        let length = ends_maths(line.text(source), steps)?;
+        Some((index, line.start + offset(length), line.text_end))
+    });
+    let count = closing.map_or(lines.len(), |(index, ..)| index + 1);
+    if !tree.open(Kind::MathBlock, first.start) {
+        return Some(count);
+    }
+    let content = lines.iter().take(count).enumerate().map(|(index, line)| {
+        let mut part = line;
+        if index == 0 {
+            let rest = line.text(source).get(mark..).unwrap_or_default();
+            let rest = rest.trim_start_matches([' ', '\t']);
+            part.start = line.text_end - offset(rest.len());
+            if rest.is_empty() {
+                part.start = line.end;
+            }
+        }
+        if let Some((_, at, _)) = closing.filter(|(last, ..)| *last == index) {
+            (part.text_end, part.end) = (at, at);
+        }
+        part
+    });
+    let mut content = content.filter(|part| part.start < part.end).peekable();
+    while let Some(part) = content.next() {
+        let is_last = content.peek().is_none() && part.start < part.text_end;
+        tree.text(part.start, if is_last { part.text_end } else { part.end });
+    }
+    tree.close(closing.map_or(end, |(.., end)| end));
+    Some(count)
 }
 
 /// Returns how many lines it has. The first is part of it, whatever it is.
 fn paragraph(
     source: &str,
     lines: Lines,
-    mut is_in_maths: bool,
     inlines: &mut Inlines,
     tree: &mut Builder,
     steps: &mut Steps,
 ) -> usize {
-    let is_hidden = is_in_maths;
     let more = lines.skip(1).iter();
-    let continues = |line: &Piece| {
-        if steps.are_too_many() {
-            return false;
-        }
-        let is_unread = is_in_maths;
-        let text = line.text(source);
-        is_in_maths = if is_in_maths {
-            !ends_maths(text, steps)
-        } else {
-            opens_maths(text, steps)
-        };
-        continues_paragraph(line, source, is_unread, steps)
-    };
+    let continues =
+        |line: &Piece| !steps.are_too_many() && continues_paragraph(line, source, steps);
     let count = 1 + more.take_while(continues).count();
     let lines = lines.take(count).pieces();
     let mut is_all_id = false;
@@ -788,7 +794,7 @@ fn paragraph(
         // The block before it has this id, also if that is the frontmatter, by `block-ids/boundary-caret-after-frontmatter`.
         // Without one it is text, by `block-ids/boundary-alone`, or else names the item or the quote that it is in. After
         // white space it is in a paragraph of its own, by `block-ids/boundary-caret-indented-after-paragraph`.
-        if !is_hidden && tag::is_block_id(line.text(source), steps) {
+        if tag::is_block_id(line.text(source), steps) {
             if tree.last().is_some() || !tree.is_outermost() {
                 tree.leaf(Kind::BlockId, line.start, line.text_end);
                 return count;
@@ -814,9 +820,9 @@ pub(crate) fn starts_fence(line: &str) -> bool {
 ///
 /// Based on remark-parse 8.0.3, `lib/tokenize/paragraph.js` with the option `commonmark`, © Titus
 /// Wormer, © Christopher Jeffrey, and on trim 0.0.1, © TJ Holowaychuk, both MIT, see
-/// THIRD-PARTY.md. Changed: ported to work on one line at a time. A comment interrupts it too, by
-/// `comments/boundary-percent-marks-marks-below-text`. Nothing but code interrupts what will be maths.
-fn continues_paragraph(line: &Piece, source: &str, is_unread: bool, steps: &mut Steps) -> bool {
+/// THIRD-PARTY.md. Changed: ported to work on one line at a time. A comment and maths interrupt it too, by
+/// `comments/boundary-percent-marks-marks-below-text` and `math/boundary-text-around-block`.
+fn continues_paragraph(line: &Piece, source: &str, steps: &mut Steps) -> bool {
     let text = line.text(source);
     steps.add(2 * text.len());
     let spaces = text.bytes().take_while(|byte| *byte == b' ').count();
@@ -825,12 +831,13 @@ fn continues_paragraph(line: &Piece, source: &str, is_unread: bool, steps: &mut 
         Some(b'\t') => true,
         Some(_) if spaces >= 4 => true,
         Some(b'`' | b'~') if opening_fence(text).is_some() => false,
-        Some(b'>') if !is_unread => false,
-        Some(b'%') if !is_unread && opens_comment(text, steps).is_some() => false,
-        Some(b'#') if !is_unread && opening_hashes(text).is_some() => false,
-        Some(b'*' | b'-' | b'_') if !is_unread && is_thematic_break(text, steps) => false,
-        Some(b'*' | b'-' | b'+' | b'1') if !is_unread && interrupts_with_list(text) => false,
-        Some(b'<') if !is_unread && interrupts_with_html(text, steps) => false,
+        Some(b'>') => false,
+        Some(b'%') if opens_comment(text, steps).is_some() => false,
+        Some(b'$') if opens_maths(text, steps).is_some() => false,
+        Some(b'#') if opening_hashes(text).is_some() => false,
+        Some(b'*' | b'-' | b'_') if is_thematic_break(text, steps) => false,
+        Some(b'*' | b'-' | b'+' | b'1') if interrupts_with_list(text) => false,
+        Some(b'<') if interrupts_with_html(text, steps) => false,
         // The end of the note goes along with its last line.
         _ if !line.is_ended() => true,
         _ => !text.chars().all(is_white_space),

@@ -1,0 +1,108 @@
+//! Maths, on the page and in the metadata. Which there is is in `blocks.rs`. Names in comments are cases of the parity
+//! corpus. What Obsidian draws is compared there by its LaTeX.
+
+use notesmith_ofm::html::{Options, write};
+use notesmith_ofm::metadata::{Metadata, extract};
+use notesmith_ofm::{NoFiles, parse};
+
+/// An `¶` stands for a paragraph right below the note, an `∑` for the start of maths in a line.
+#[track_caller]
+fn check_pages(source: &str, strict: &str, not_strict: &str) {
+    for (strict_line_breaks, expected) in [(true, strict), (false, not_strict)] {
+        let options = Options {
+            strict_line_breaks,
+            ..Options::default()
+        };
+        let page = write(&parse(source).unwrap(), "a.md", &options, &NoFiles).unwrap();
+        let expected = expected
+            .replace('¶', "<p dir=\"auto\">")
+            .replace("∑∑", "<span class=\"math math-block is-loaded\">")
+            .replace('∑', "<span class=\"math math-inline is-loaded\">")
+            .replace('∫', "<div class=\"math math-block is-loaded\">");
+        assert_eq!(page, expected, "{source:?}");
+    }
+}
+
+#[track_caller]
+fn check_page(source: &str, expected: &str) {
+    check_pages(source, expected, expected);
+}
+
+fn with_metadata(source: &str, look: impl FnOnce(&Metadata)) {
+    look(&extract(&parse(source).unwrap(), "a.md", &NoFiles).unwrap());
+}
+
+/// What Obsidian calls each section, and its lines and columns.
+fn sections(source: &str) -> String {
+    let mut all = String::new();
+    with_metadata(source, |it| {
+        let texts = it.sections.iter().map(|it| {
+            let (start, end) = (&it.position.start, &it.position.end);
+            let [from, to] = [start, end].map(|it| format!("{}:{}", it.line, it.column));
+            format!("{} {from}-{to}", it.kind.name())
+        });
+        all = texts.collect::<Vec<_>>().join(", ");
+    });
+    all
+}
+
+#[test]
+fn maths_on_the_page() {
+    // math/minimal-in-sentence, boundary-block-in-line, minimal-block
+    check_page("Let $x$ be.\n", "¶Let ∑x</span> be.</p>");
+    check_page("a $$x$$ b\n", "¶a ∑∑x</span> b</p>");
+    check_page("$$\nx^2\n$$\n", "∫x^2</div>");
+    // math/boundary-text-around-block, malformed-empty-block
+    check_page("a\n$$\nx\n$$\nb\n", "¶a</p>\n∫x</div>\n¶b</p>");
+    check_page("$$\n$$\n", "∫</div>");
+    // math/boundary-in-list: it does not make a paragraph of the text before it.
+    let list = "<ul>\n<li dir=\"auto\">a\n∫x\ny</div>\n</li>\n</ul>";
+    check_page("- a\n  $$\n  x\n  y\n  $$\n", list);
+    // All of it is text, and line endings are none that break a line: math/boundary-html-inside, line-endings/boundary-crlf-math
+    let escaped = "∑&lt;b&gt;c&lt;/b&gt; &amp;amp; \"</span>";
+    check_page("$<b>c</b> &amp; \"$\n", &format!("¶{escaped}</p>"));
+    check_page("$$\r\n<b>\r\n&\r\n$$\r\n", "∫&lt;b&gt;\n&amp;</div>");
+    check_page("a $x\n  y$ b\n", "¶a ∑x\n  y</span> b</p>");
+    check_page("a $x  \ny$ b\n", "¶a ∑x  \ny</span> b</p>");
+    // The white space after a line break goes from the next node, which it is. A guess.
+    check_pages(
+        "a\n$x$ b\n",
+        "¶a\n∑x</span> b</p>",
+        "¶a<br>\n∑x</span> b</p>",
+    );
+    check_page("a  \n $x$ b\n", "¶a<br>\n∑x</span> b</p>");
+}
+
+#[test]
+fn maths_in_the_metadata() {
+    // math/minimal-block, malformed-unclosed-block, boundary-dollar-marks-spaces-after-end
+    assert_eq!(sections("$$\nx^2\n$$\n"), "math 0:0-2:2");
+    assert_eq!(sections("$$\nx\n\na\n"), "math 0:0-4:0");
+    assert_eq!(
+        sections("$$\nx\n$$  \n# h\n"),
+        "math 0:0-2:4, heading 3:0-3:3"
+    );
+    // math/boundary-block-in-line
+    assert_eq!(sections("a $$x$$ b\n"), "paragraph 0:0-0:9");
+    // math/boundary-block-wikilink-inside, -block-id-inside, boundary-tag-inside
+    for source in ["$[[a]] ![[a]] #b ^c$", "$$\n[[a]] ![[a]]\n# d\n- #b ^c\n$$"] {
+        with_metadata(source, |it| {
+            assert!(it.links.is_empty() && it.embeds.is_empty() && it.tags.is_empty());
+            assert!(it.block_ids.is_empty() && it.headings.is_empty() && it.list_items.is_empty());
+        });
+    }
+    // Captured, but not in the corpus yet.
+    with_metadata("$$\nx\n$$\n^id\n", |it| {
+        assert_eq!(
+            (it.block_ids[0].id, it.block_ids[0].position.end.line),
+            ("id", 2)
+        );
+    });
+    // in-link-text/inline-math--simple-note-link, in-headings/inline-math--with-braces-in-the-middle
+    with_metadata("[by $h = 2r$](a)", |it| {
+        assert_eq!(it.links[0].shown, "by h = 2r")
+    });
+    with_metadata("# The $x$ room", |it| {
+        assert_eq!(it.headings[0].heading, "The $x$ room")
+    });
+}

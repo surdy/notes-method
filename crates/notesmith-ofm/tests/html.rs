@@ -1041,7 +1041,11 @@ fn text_of(page: &str) -> String {
             "</th>",
             "</td>",
             "<div class=\"mermaid node-insert-event\">",
+            "<div class=\"math math-block is-loaded\">",
             "</div>",
+            "<span class=\"math math-block is-loaded\">",
+            "<span class=\"math math-inline is-loaded\">",
+            "</span>",
         ];
         if let Some(tag) = tags.iter().find(|tag| rest.starts_with(**tag)) {
             rest = &rest[tag.len()..];

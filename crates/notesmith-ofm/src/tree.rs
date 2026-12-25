@@ -81,6 +81,13 @@ pub enum Kind {
     /// `%%…%%` in a line, or as a block of its own, which can have any lines in it, and lack its end. Its children are
     /// its inlines. It is not on the page, but the links and tags in it count.
     Comment,
+    /// Maths in a text. Its children are its LaTeX, as it stands in the note. Nothing says whether it is right.
+    Math {
+        /// `$$…$$`, to be shown on a line of its own, and not `$…$`.
+        is_display: bool,
+    },
+    /// The same as a block, with `$$`. It can lack its end.
+    MathBlock,
     /// Code in a line. Its children are its content, without a space or a line ending that is only
     /// there to keep the backticks apart from it.
     CodeSpan,
@@ -219,6 +226,7 @@ impl Kind {
                 | Self::Tag
                 | Self::BlockId
                 | Self::Comment
+                | Self::Math { .. }
                 | Self::Emphasis
                 | Self::Strong
                 | Self::Strikethrough

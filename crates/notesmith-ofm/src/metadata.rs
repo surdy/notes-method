@@ -173,6 +173,8 @@ pub enum SectionKind {
     Html,
     /// `%%` and all up to the next one, if it is a block of its own.
     Comment,
+    /// `$$…$$`, if it is a block.
+    Math,
 }
 
 impl SectionKind {
@@ -190,6 +192,7 @@ impl SectionKind {
             Self::Table => "table",
             Self::Html => "html",
             Self::Comment => "comment",
+            Self::Math => "math",
         }
     }
 }
@@ -425,6 +428,7 @@ pub fn extract<'s>(
             Kind::Table => SectionKind::Table,
             Kind::Html => SectionKind::Html,
             Kind::Comment => SectionKind::Comment,
+            Kind::MathBlock => SectionKind::Math,
             _ => SectionKind::Paragraph,
         };
         metadata.sections.push(Section { kind, position });
