@@ -1,9 +1,14 @@
-export function createAutoSave(options: {
+/**
+ * `note` is the note that is open when a save begins. Another one can be open when the save ends,
+ * so all callbacks are told which note it was for.
+ */
+export function createAutoSave<Note>(options: {
 delay?: number;
-save: (content: string) => Promise<{ hash: string }>;
-onSaving?: () => void;
-onSaved?: (hash: string) => void;
-onError?: (error: unknown) => void;
+note: () => Note;
+save: (content: string, note: Note) => Promise<{ hash: string }>;
+onSaving?: (note: Note) => void;
+onSaved?: (hash: string, note: Note) => void;
+onError?: (error: unknown, note: Note) => void;
 }) {
 const delay = options.delay ?? 1000;
 let timer: ReturnType<typeof setTimeout> | null = null;
@@ -29,16 +34,17 @@ async function saveAll() {
 while (pendingContent !== null) {
 const content: string = pendingContent;
 const cancelledBefore = cancelled;
+const note = options.note();
 pendingContent = null;
-options.onSaving?.();
+options.onSaving?.(note);
 try {
-const result = await options.save(content);
-options.onSaved?.(result.hash);
+const result = await options.save(content, note);
+options.onSaved?.(result.hash, note);
 } catch (error) {
 if (cancelled === cancelledBefore) {
 pendingContent ??= content;
 }
-options.onError?.(error);
+options.onError?.(error, note);
 throw error;
 }
 }

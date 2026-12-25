@@ -8,7 +8,12 @@ describe('createAutoSave', () => {
 
 	function setup() {
 		const calls: { content: string; resolve: () => void; reject: () => void }[] = [];
+		const told: string[] = [];
+		const open = { note: 'a' };
 		const autoSave = createAutoSave({
+			note: () => open.note,
+			onSaved: (hash, note) => told.push(`${note} saved ${hash}`),
+			onError: (_error, note) => told.push(`${note} failed`),
 			save: (content) =>
 				new Promise((resolve, reject) => {
 					calls.push({
@@ -18,7 +23,7 @@ describe('createAutoSave', () => {
 					});
 				})
 		});
-		return { autoSave, calls };
+		return { autoSave, calls, open, told };
 	}
 
 	it('waits in flush for a save that runs already', async () => {
@@ -46,6 +51,20 @@ describe('createAutoSave', () => {
 		await vi.advanceTimersByTimeAsync(0);
 		calls[1].reject();
 		await flush;
+	});
+
+	it('tells which note a save was for, also when another one is open by then', async () => {
+		const { autoSave, calls, open, told } = setup();
+		for (const answer of ['resolve', 'reject'] as const) {
+			open.note = 'a';
+			void autoSave.flush('of a').catch(() => {});
+			await vi.advanceTimersByTimeAsync(0);
+			open.note = 'b';
+			autoSave.cancel();
+			calls.at(-1)?.[answer]();
+			await vi.advanceTimersByTimeAsync(0);
+		}
+		expect(told).toEqual(['a saved of a', 'a failed']);
 	});
 
 	it('does not try the same text again on its own', async () => {
