@@ -1,0 +1,37 @@
+{
+ "cache": {
+  "embeds": [
+   {
+    "position": {
+     "start": {"line": 0, "col": 9, "offset": 9},
+     "end": {"line": 0, "col": 19, "offset": 19}
+    },
+    "link": "Trunk",
+    "original": "![[Trunk]]",
+    "displayText": "Trunk"
+   }
+  ],
+  "headings": [
+   {
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 0, "col": 19, "offset": 19}
+    },
+    "heading": "About ![[Trunk]]",
+    "level": 2
+   }
+  ],
+  "sections": [
+   {
+    "type": "heading",
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 0, "col": 19, "offset": 19}
+    }
+   }
+  ],
+  "v": 2
+ },
+ "resolvedLinks": {"shared/old/attic/Trunk.md": 1},
+ "unresolvedLinks": {}
+}
