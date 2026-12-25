@@ -123,7 +123,7 @@ fn rename_unlocked(from: &Path, to: &Path) -> io::Result<()> {
 }
 
 #[cfg(any(target_os = "linux", target_os = "android", target_vendor = "apple"))]
-fn rename_unless_taken(from: &Path, to: &Path) -> io::Result<()> {
+pub(crate) fn rename_unless_taken(from: &Path, to: &Path) -> io::Result<()> {
     use rustix::fs::{CWD, RenameFlags, renameat_with};
 
     match renameat_with(CWD, from, CWD, to, RenameFlags::NOREPLACE).map_err(io::Error::from) {
@@ -141,7 +141,7 @@ fn rename_unless_taken(from: &Path, to: &Path) -> io::Result<()> {
 }
 
 #[cfg(not(any(target_os = "linux", target_os = "android", target_vendor = "apple")))]
-fn rename_unless_taken(from: &Path, to: &Path) -> io::Result<()> {
+pub(crate) fn rename_unless_taken(from: &Path, to: &Path) -> io::Result<()> {
     move_in_two_steps(from, to)
 }
 

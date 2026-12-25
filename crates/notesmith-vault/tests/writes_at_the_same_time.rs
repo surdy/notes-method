@@ -13,7 +13,7 @@ use std::{
 };
 
 use notesmith_core::{NotesmithError, VaultEngine, VaultPath, WriteResult};
-use notesmith_vault::{NativeVaultEngine, create_note, rename_new, rewrite_wikilinks};
+use notesmith_vault::{NativeVaultEngine, change_file, create_note, rename_new, rewrite_wikilinks};
 
 const THREADS: usize = 8;
 const ROUNDS: usize = 300;
@@ -55,6 +55,61 @@ fn write_at_once(
             .flat_map(|writer| writer.join().unwrap())
             .collect()
     })
+}
+
+/// The daemon and the desktop app are two processes, which change the same files.
+#[cfg(any(target_os = "linux", target_vendor = "apple"))]
+#[test]
+fn two_processes_do_not_undo_each_others_saves() {
+    const OTHER: &str = "NOTESMITH_TEST_OTHER_PROCESS";
+    const LINES: usize = 1500;
+
+    /// Read the note, add a line and save it, again if somebody else saved it meanwhile.
+    fn add_lines(line: &str, save: impl Fn(&str, &str) -> bool, note: &Path) {
+        for _ in 0..LINES {
+            loop {
+                let old = fs::read_to_string(note).unwrap();
+                if save(&old, &format!("{old}{line}\n")) {
+                    break;
+                }
+            }
+        }
+    }
+
+    if let Some(root) = std::env::var_os(OTHER) {
+        let root = Path::new(&root);
+        fs::write(root.join("ready"), "").unwrap();
+        let save = |old: &str, new: &str| {
+            let hash = blake3::hash(old.as_bytes()).to_hex();
+            let result = NativeVaultEngine.write(root, &"n.md".into(), Some(&hash), new);
+            matches!(result.unwrap(), WriteResult::Written { .. })
+        };
+        return add_lines("daemon", save, &root.join("n.md"));
+    }
+
+    let root = tempfile::tempdir().unwrap();
+    let note = root.path().join("n.md");
+    fs::write(&note, "").unwrap();
+    let mut other = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "two_processes_do_not_undo_each_others_saves"])
+        .env(OTHER, root.path())
+        .spawn()
+        .unwrap();
+    while !root.path().join("ready").exists() {
+        assert!(other.try_wait().unwrap().is_none(), "the other one failed");
+        thread::sleep(Duration::from_millis(1));
+    }
+    let save = |old: &str, new: &str| {
+        let is_same = |now: Option<&[u8]>| now == Some(old.as_bytes());
+        change_file(&note, new.as_bytes(), is_same).unwrap()
+    };
+    add_lines("app", save, &note);
+    assert!(other.wait().unwrap().success());
+    let saved = fs::read_to_string(&note).unwrap();
+    for line in ["app", "daemon"] {
+        let count = saved.lines().filter(|saved| *saved == line).count();
+        assert_eq!(count, LINES, "lines of the {line}");
+    }
 }
 
 fn files(root: &Path) -> usize {

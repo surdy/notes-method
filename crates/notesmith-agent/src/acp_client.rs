@@ -6,18 +6,20 @@
 //! `terminal/*` requests itself rather than leaving them unadvertised. Every
 //! path is **scoped to the vault directory** and writes/terminals are refused
 //! in read-only sessions, so enabling local I/O never escapes the active vault
-//! or defeats the read-only scope. When local I/O is off, every handler reports
+//! or defeats the read-only scope. A file is only replaced if the agent has read
+//! all of it and nobody changed it since. When local I/O is off, every handler reports
 //! "method not found" — defense in depth behind the unadvertised capabilities.
 //!
 //! Per ADR 0009 every handler is tolerant: malformed params yield a JSON-RPC
 //! error response, never a panic.
 
 use std::collections::HashMap;
-use std::io::{ErrorKind, Write};
+use std::io::ErrorKind;
+use std::ops::Range;
 use std::path::{Component, Path, PathBuf};
 use std::process::Stdio;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, PoisonError};
 use std::time::Duration;
 
 use agent_client_protocol::Error;
@@ -27,6 +29,7 @@ use agent_client_protocol::schema::{
     TerminalExitStatus, TerminalId, TerminalOutputRequest, TerminalOutputResponse,
     WaitForTerminalExitRequest, WriteTextFileRequest, WriteTextFileResponse,
 };
+use notesmith_vault::change_file;
 use tokio::io::AsyncReadExt;
 use tokio::process::Command;
 use tokio::sync::{Mutex, Notify};
@@ -70,6 +73,8 @@ pub(crate) struct LocalIoHandler {
     cwd: PathBuf,
     terminals: Mutex<HashMap<String, Terminal>>,
     next_terminal: AtomicU64,
+    /// The files that the agent has read or written in this session.
+    known: std::sync::Mutex<HashMap<PathBuf, KnownFile>>,
     /// [`OUTPUT_GRACE`], except in tests.
     output_grace: Duration,
 }
@@ -85,6 +90,7 @@ impl LocalIoHandler {
             cwd,
             terminals: Mutex::new(HashMap::new()),
             next_terminal: AtomicU64::new(1),
+            known: std::sync::Mutex::default(),
             output_grace: OUTPUT_GRACE,
         }
     }
@@ -110,8 +116,16 @@ impl LocalIoHandler {
     pub(crate) fn fs_read(&self, req: &ReadTextFileRequest) -> Result<ReadTextFileResponse, Error> {
         self.require_local_io("fs/read_text_file")?;
         let path = self.resolve_within_vault(&req.path)?;
-        let content = std::fs::read_to_string(&path)
-            .map_err(|error| internal(format!("read failed: {error}")))?;
+        let failed = |error| internal(format!("read failed: {error}"));
+        let path = real_path(&path).map_err(failed)?;
+        let content = std::fs::read_to_string(&path).map_err(|error| {
+            if error.kind() == ErrorKind::NotFound {
+                // Now the agent knows that it is gone, and may create a new one.
+                self.known_files().remove(&path);
+            }
+            failed(error)
+        })?;
+        self.learn(path, &content, req.line, req.limit);
         let sliced = slice_lines(&content, req.line, req.limit);
         Ok(ReadTextFileResponse::new(sliced))
     }
@@ -123,13 +137,56 @@ impl LocalIoHandler {
         self.require_local_io("fs/write_text_file")?;
         self.require_writable("fs/write_text_file")?;
         let path = self.resolve_within_vault(&req.path)?;
-        if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent)
-                .map_err(|error| internal(format!("write failed: {error}")))?;
+        let failed = |error| internal(format!("write failed: {error}"));
+        let path = real_path(&path).map_err(failed)?;
+        // The whole file is replaced, so the agent must know all that it takes away.
+        let known = self
+            .known_files()
+            .get(&path)
+            .map(|known| (known.hash, known.is_whole()));
+        let changed = change_file(&path, req.content.as_bytes(), |existing| {
+            match (existing, known) {
+                (Some(existing), Some((hash, true))) => blake3::hash(existing) == hash,
+                (None, None) => true,
+                _ => false,
+            }
+        })
+        .map_err(failed)?;
+        if !changed {
+            return Err(internal(match known {
+                None => {
+                    "write refused: the file exists, and this session has not read it. Read it first"
+                }
+                Some((_, false)) => {
+                    "write refused: this session has read only a part of the file. Read all of it first"
+                }
+                Some((_, true)) => {
+                    "write refused: the file was changed, moved or deleted since this session read it. Read it again, and then make the change in the new text"
+                }
+            }));
         }
-        replace_file(&path, req.content.as_bytes())
-            .map_err(|error| internal(format!("write failed: {error}")))?;
+        // Where the case of letters does not matter, a new file can have another path now.
+        let path = real_path(&path).unwrap_or(path);
+        self.learn(path, &req.content, None, None);
         Ok(WriteTextFileResponse::new())
+    }
+
+    fn known_files(&self) -> std::sync::MutexGuard<'_, HashMap<PathBuf, KnownFile>> {
+        self.known.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// The agent gets these lines of a file with this content.
+    fn learn(&self, path: PathBuf, content: &str, line: Option<u32>, limit: Option<u32>) {
+        let mut file = KnownFile::new(content);
+        let mut files = self.known_files();
+        if let Some(before) = files.remove(&path)
+            && before.hash == file.hash
+        {
+            file = before;
+        }
+        let count = file.lines.len();
+        file.lines[line_range(count, line, limit)].fill(true);
+        files.insert(path, file);
     }
 
     pub(crate) async fn terminal_create(
@@ -436,36 +493,43 @@ fn normalize_lexical(path: &Path) -> PathBuf {
     out
 }
 
-/// Give a file new content in one step, so that nobody reads half of it and a failure leaves the
-/// old one. The file keeps its permissions, and a link keeps leading to it.
-fn replace_file(path: &Path, content: &[u8]) -> std::io::Result<()> {
-    let path = match path.canonicalize() {
-        Ok(real) => real,
-        Err(error) if error.kind() == ErrorKind::NotFound => path.to_path_buf(),
-        Err(error) => return Err(error),
-    };
-    // Replacing a file needs no right to write to it, but this must not write more than before.
-    let permissions = match std::fs::OpenOptions::new().write(true).open(&path) {
-        Ok(file) => Some(file.metadata()?.permissions()),
-        Err(error) if error.kind() == ErrorKind::NotFound => None,
-        Err(error) => return Err(error),
-    };
-    let mut builder = tempfile::Builder::new();
-    // Hidden and not a note, as the temporary files of the vault.
-    builder.prefix(".new-note.notesmith-").suffix(".tmp");
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        // As for any new file. The umask takes away what it takes from others.
-        builder.permissions(std::fs::Permissions::from_mode(0o666));
+/// The path without links, also for a file that is not there yet. Two spellings of a name that
+/// lead to one file get the same path, where the case of letters does not matter.
+fn real_path(path: &Path) -> std::io::Result<PathBuf> {
+    match path.canonicalize() {
+        Err(error) if error.kind() == ErrorKind::NotFound => {}
+        result => return result,
     }
-    let mut temp = builder.tempfile_in(path.parent().unwrap_or(Path::new(".")))?;
-    temp.write_all(content)?;
-    if let Some(permissions) = permissions {
-        temp.as_file().set_permissions(permissions)?;
+    match (path.parent(), path.file_name()) {
+        (Some(folder), Some(name)) => Ok(real_path(folder)?.join(name)),
+        _ => Ok(path.to_path_buf()),
     }
-    temp.persist(&path)?;
-    Ok(())
+}
+
+/// What the agent knows of a file: which content it was, and which lines of it it has got.
+struct KnownFile {
+    hash: blake3::Hash,
+    lines: Vec<bool>,
+}
+
+impl KnownFile {
+    fn new(content: &str) -> Self {
+        Self {
+            hash: blake3::hash(content.as_bytes()),
+            lines: vec![false; content.lines().count()],
+        }
+    }
+
+    fn is_whole(&self) -> bool {
+        self.lines.iter().all(|known| *known)
+    }
+}
+
+/// The lines that are asked for, of a file with so many of them.
+fn line_range(count: usize, line: Option<u32>, limit: Option<u32>) -> Range<usize> {
+    let start = (line.unwrap_or(1).max(1) as usize - 1).min(count);
+    let end = limit.map_or(count, |limit| start.saturating_add(limit as usize));
+    start..end.min(count)
 }
 
 /// Return at most `limit` lines starting at 1-based `line` from `content`.
@@ -473,12 +537,8 @@ fn slice_lines(content: &str, line: Option<u32>, limit: Option<u32>) -> String {
     if line.is_none() && limit.is_none() {
         return content.to_string();
     }
-    let start = line.unwrap_or(1).max(1) as usize - 1;
     let lines: Vec<&str> = content.lines().collect();
-    let selected: Vec<&str> = match limit {
-        Some(limit) => lines.into_iter().skip(start).take(limit as usize).collect(),
-        None => lines.into_iter().skip(start).collect(),
-    };
+    let selected = &lines[line_range(lines.len(), line, limit)];
     selected.join("\n")
 }
 
@@ -585,6 +645,10 @@ mod tests {
         let elsewhere = tempfile::tempdir().unwrap();
         let handler = LocalIoHandler::new(true, false, dir.path().to_path_buf());
         let write = |path: &str, content: &str| {
+            if dir.path().join(path).exists() {
+                let json = json!({ "sessionId": "s", "path": path });
+                handler.fs_read(&read_req(json)).expect("read ok");
+            }
             let json = json!({ "sessionId": "s", "path": path, "content": content });
             handler.fs_write(&write_req(json)).expect("write ok");
         };
@@ -627,12 +691,177 @@ mod tests {
         std::fs::set_permissions(&note, permissions).unwrap();
         let is_root = std::fs::OpenOptions::new().write(true).open(&note).is_ok();
 
+        let json = json!({ "sessionId": "s", "path": "n.md" });
+        handler.fs_read(&read_req(json)).expect("read ok");
         let json = json!({ "sessionId": "s", "path": "n.md", "content": "new" });
         let result = handler.fs_write(&write_req(json));
         if !is_root {
             result.expect_err("read-only");
             assert_eq!(std::fs::read_to_string(&note).unwrap(), "old");
         }
+    }
+
+    /// A session with local files in a vault, and what it does there.
+    struct Files {
+        dir: tempfile::TempDir,
+        handler: LocalIoHandler,
+    }
+
+    impl Files {
+        fn new() -> Self {
+            let dir = tempfile::tempdir().unwrap();
+            let root = dir.path().canonicalize().unwrap();
+            let handler = LocalIoHandler::new(true, false, root);
+            Self { dir, handler }
+        }
+
+        /// Not by the agent.
+        fn save(&self, path: &str, content: &str) {
+            std::fs::write(self.dir.path().join(path), content).unwrap();
+        }
+
+        fn saved(&self, path: &str) -> String {
+            std::fs::read_to_string(self.dir.path().join(path)).unwrap()
+        }
+
+        fn read(&self, path: &str) -> Result<String, Error> {
+            self.read_lines(path, None, None)
+        }
+
+        fn read_lines(
+            &self,
+            path: &str,
+            line: Option<u32>,
+            limit: Option<u32>,
+        ) -> Result<String, Error> {
+            let json = json!({ "sessionId": "s", "path": path, "line": line, "limit": limit });
+            let response = self.handler.fs_read(&read_req(json));
+            response.map(|response| response.content)
+        }
+
+        fn write(&self, path: &str, content: &str) -> Result<(), Error> {
+            let json = json!({ "sessionId": "s", "path": path, "content": content });
+            self.handler.fs_write(&write_req(json)).map(drop)
+        }
+
+        /// The write is refused with this reason, and leaves the file alone.
+        fn refuses(&self, path: &str, reason: &str) {
+            let before = std::fs::read(self.dir.path().join(path)).ok();
+            let error = self.write(path, "of the agent").expect_err("refused");
+            assert!(error.message.contains(reason), "{}", error.message);
+            let after = std::fs::read(self.dir.path().join(path)).ok();
+            assert_eq!(before, after);
+        }
+    }
+
+    #[test]
+    fn fs_write_does_not_undo_what_others_saved() {
+        let files = Files::new();
+        files.save("n.md", "old");
+        files.refuses("n.md", "has not read it");
+        assert_eq!(files.read("n.md").unwrap(), "old");
+        files.save("n.md", "of the user");
+        files.refuses("n.md", "Read it again");
+        files.refuses("n.md", "Read it again");
+        files.read("n.md").unwrap();
+        files.write("n.md", "first").unwrap();
+        // Its own text is known, also that of a new file.
+        files.write("n.md", "second").unwrap();
+        files.write("sub/new.md", "first").unwrap();
+        files.write("sub/new.md", "second").unwrap();
+        assert_eq!(files.saved("n.md"), "second");
+        assert_eq!(files.saved("sub/new.md"), "second");
+        files.save("n.md", "of the user");
+        files.refuses("n.md", "Read it again");
+        // Another session has read nothing.
+        let other = LocalIoHandler::new(true, false, files.handler.cwd.clone());
+        let json = json!({ "sessionId": "s", "path": "sub/new.md", "content": "x" });
+        other.fs_write(&write_req(json)).expect_err("never read");
+    }
+
+    #[test]
+    fn a_file_that_was_read_in_part_is_not_replaced() {
+        let files = Files::new();
+        files.save("n.md", "1\n2\n3\n4\n");
+        assert_eq!(files.read_lines("n.md", None, Some(2)).unwrap(), "1\n2");
+        files.refuses("n.md", "only a part");
+        assert_eq!(files.read_lines("n.md", Some(4), None).unwrap(), "4");
+        files.refuses("n.md", "only a part");
+        assert_eq!(files.read_lines("n.md", Some(9), Some(9)).unwrap(), "");
+        files.refuses("n.md", "only a part");
+        assert_eq!(files.read_lines("n.md", Some(2), Some(2)).unwrap(), "2\n3");
+        files.write("n.md", "1\n2\n").unwrap();
+
+        // Parts of two different texts are not the whole of one.
+        files.save("n.md", "1\n2\n");
+        files.read_lines("n.md", Some(1), Some(1)).unwrap();
+        files.save("n.md", "one\n2\n");
+        files.read_lines("n.md", Some(2), Some(1)).unwrap();
+        files.refuses("n.md", "only a part");
+        // A part of a text that is known as a whole changes nothing.
+        files.read("n.md").unwrap();
+        files.read_lines("n.md", Some(2), Some(1)).unwrap();
+        files.write("n.md", "new").unwrap();
+    }
+
+    #[test]
+    fn a_note_that_was_moved_is_not_written_at_either_place() {
+        let files = Files::new();
+        let move_note = |from: &str, to: &str| {
+            std::fs::rename(files.dir.path().join(from), files.dir.path().join(to)).unwrap();
+        };
+        files.save("old.md", "text");
+        files.read("old.md").unwrap();
+        move_note("old.md", "new.md");
+        files.refuses("old.md", "moved or deleted");
+        files.refuses("new.md", "has not read it");
+        files.read("new.md").unwrap();
+        files.write("new.md", "changed").unwrap();
+        // When the agent has seen that it is gone, it may create another one.
+        files.read("old.md").expect_err("gone");
+        files.write("old.md", "another").unwrap();
+        // Another note at a known path is not the known one.
+        files.save("third.md", "of the user");
+        move_note("third.md", "old.md");
+        files.refuses("old.md", "Read it again");
+    }
+
+    #[test]
+    fn other_spellings_of_a_path_are_the_same_file() {
+        let files = Files::new();
+        files.save("Note.md", "text");
+        files.read("x/../Note.md").unwrap();
+        let absolute = files.handler.cwd.join("Note.md");
+        files.write(absolute.to_str().unwrap(), "changed").unwrap();
+        // One file or two, that depends on the system. What was not read is not replaced.
+        if files.dir.path().join("note.md").exists() {
+            files.write("note.md", "again").unwrap();
+            assert_eq!(files.saved("Note.md"), "again");
+        } else {
+            files.save("note.md", "another");
+            files.refuses("note.md", "has not read it");
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_is_known_by_the_file_that_it_leads_to() {
+        let files = Files::new();
+        let link = files.dir.path().join("link.md");
+        files.save("a.md", "a");
+        files.save("b.md", "b");
+        std::os::unix::fs::symlink("a.md", &link).unwrap();
+        files.read("link.md").unwrap();
+        files.write("a.md", "changed").unwrap();
+        files.write("link.md", "again").unwrap();
+        assert_eq!(files.saved("a.md"), "again");
+        std::fs::remove_file(&link).unwrap();
+        std::os::unix::fs::symlink("b.md", &link).unwrap();
+        files.refuses("link.md", "has not read it");
+        std::fs::remove_file(&link).unwrap();
+        std::os::unix::fs::symlink("gone.md", &link).unwrap();
+        files.write("link.md", "x").expect_err("leads nowhere");
+        assert!(!files.dir.path().join("gone.md").exists());
     }
 
     #[tokio::test]

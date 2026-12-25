@@ -18,14 +18,38 @@ use std::{
 /// How many names to try for a hidden file. Not even the first one should be taken.
 const MAX_NAMES: usize = 100;
 
-/// Hold this to look at a note and then replace, move or delete it, so that no other request of
-/// this process changes the note in between. Other programs do not know this lock: what they
-/// save between the look and the change is still lost.
+/// Hold this to look at a note and then replace, move or delete it, so that no other request
+/// changes the note in between, in this process or in another one that uses this crate. Other
+/// programs do not know this lock: what they save between the look and the change is still lost.
 ///
 /// Do nothing slow with it, and take no other lock: write a [`TempFile`] before. There is one
-/// lock for each file system, as the same note can have several paths, and as one that does not
-/// answer must not stop the others.
-pub(crate) fn lock_changes(path: &Path) -> MutexGuard<'static, ()> {
+/// lock in this process for each file system, as the same note can have several paths, and as
+/// one that does not answer must not stop the others.
+pub(crate) fn lock_changes(path: &Path) -> ChangeLock {
+    let process = lock_process(path);
+    ChangeLock {
+        _folders: [FolderLock::of(path), None],
+        _process: process,
+    }
+}
+
+/// [`lock_changes`] for both places of a move on one file system.
+pub(crate) fn lock_move(from: &Path, to: &Path) -> ChangeLock {
+    let process = lock_process(from);
+    ChangeLock {
+        _folders: FolderLock::of_both(from, to),
+        _process: process,
+    }
+}
+
+#[must_use]
+pub(crate) struct ChangeLock {
+    // Given back first, so that this process never waits for itself.
+    _folders: [Option<FolderLock>; 2],
+    _process: MutexGuard<'static, ()>,
+}
+
+fn lock_process(path: &Path) -> MutexGuard<'static, ()> {
     static LOCKS: Mutex<Option<HashMap<u64, &'static Mutex<()>>>> = Mutex::new(None);
     let file_system = path.parent().map_or(0, file_system_of);
     let lock = *LOCKS
@@ -35,6 +59,73 @@ pub(crate) fn lock_changes(path: &Path) -> MutexGuard<'static, ()> {
         .entry(file_system)
         .or_insert_with(|| Box::leak(Box::default()));
     lock.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Keeps other processes from changing a file in a folder, such as the desktop app while the
+/// daemon saves a note. The system gives it back if this process ends.
+///
+/// There is none where folders cannot be opened or locked, such as on Windows and on some
+/// network drives. The processes then do not know of each other.
+#[cfg(any(target_os = "linux", target_os = "android", target_vendor = "apple"))]
+struct FolderLock(#[expect(dead_code, reason = "it is locked as long as it is open")] fs::File);
+
+#[cfg(any(target_os = "linux", target_os = "android", target_vendor = "apple"))]
+impl FolderLock {
+    /// Longer than any change takes. A process that was stopped must not stop the others.
+    const PATIENCE: std::time::Duration = std::time::Duration::from_secs(2);
+
+    fn of(file: &Path) -> Option<Self> {
+        Self::lock(fs::File::open(file.parent()?).ok()?)
+    }
+
+    fn of_both(from: &Path, to: &Path) -> [Option<Self>; 2] {
+        use std::os::unix::fs::MetadataExt;
+
+        let open = |file: &Path| {
+            let folder = fs::File::open(file.parent()?).ok()?;
+            let inode = folder.metadata().ok()?.ino();
+            Some((inode, folder))
+        };
+        let mut folders: Vec<_> = [from, to].into_iter().filter_map(open).collect();
+        // Always in the same order, or two moves could wait for each other. The same folder
+        // twice would wait for itself.
+        folders.sort_by_key(|(inode, _)| *inode);
+        folders.dedup_by_key(|(inode, _)| *inode);
+        let mut locks = folders.into_iter().map(|(_, folder)| Self::lock(folder));
+        [locks.next().flatten(), locks.next().flatten()]
+    }
+
+    fn lock(folder: fs::File) -> Option<Self> {
+        use rustix::fs::{FlockOperation, flock};
+
+        let start = std::time::Instant::now();
+        loop {
+            match flock(&folder, FlockOperation::NonBlockingLockExclusive) {
+                Ok(()) => return Some(Self(folder)),
+                Err(error) if error.kind() == ErrorKind::Interrupted => {}
+                Err(error) if error.kind() != ErrorKind::WouldBlock => return None,
+                Err(_) if start.elapsed() > Self::PATIENCE => {
+                    tracing::warn!("another process keeps a folder locked; going on without it");
+                    return None;
+                }
+                Err(_) => std::thread::sleep(std::time::Duration::from_millis(1)),
+            }
+        }
+    }
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "android", target_vendor = "apple")))]
+struct FolderLock;
+
+#[cfg(not(any(target_os = "linux", target_os = "android", target_vendor = "apple")))]
+impl FolderLock {
+    fn of(_: &Path) -> Option<Self> {
+        None
+    }
+
+    fn of_both(_: &Path, _: &Path) -> [Option<Self>; 2] {
+        [None, None]
+    }
 }
 
 #[cfg(unix)]
@@ -336,5 +427,63 @@ mod tests {
             .unwrap();
         assert_ne!(error.kind(), ErrorKind::AlreadyExists);
         assert_eq!(fs::read_to_string(&taken).unwrap(), "other");
+    }
+
+    /// Another open file has a lock of its own, as that of another process.
+    #[cfg(any(target_os = "linux", target_os = "android", target_vendor = "apple"))]
+    #[test]
+    fn a_change_waits_for_other_processes_in_its_folders() {
+        use std::{sync::mpsc, time::Duration};
+
+        let root = tempfile::tempdir().unwrap();
+        let [a, b] = ["a", "b"].map(|name| root.path().join(name));
+        for folder in [&a, &b] {
+            fs::create_dir(folder).unwrap();
+        }
+        let (from, to, beside) = (a.join("n.md"), b.join("n.md"), a.join("m.md"));
+        type Lock<'a> = &'a (dyn Fn() -> ChangeLock + Sync);
+        let one: Lock = &|| lock_changes(&from);
+        let both: Lock = &|| lock_move(&from, &to);
+        let back: Lock = &|| lock_move(&to, &from);
+        let same: Lock = &|| lock_move(&from, &beside);
+        let others = [
+            (&a, one),
+            (&a, both),
+            (&b, both),
+            (&a, back),
+            (&b, back),
+            (&a, same),
+        ];
+        for (held, lock) in others {
+            let other = FolderLock::of(&held.join("x")).unwrap();
+            let (done, is_done) = mpsc::channel();
+            thread::scope(|scope| {
+                scope.spawn(move || {
+                    drop(lock());
+                    done.send(()).unwrap();
+                });
+                let early = is_done.recv_timeout(Duration::from_millis(100));
+                drop(other);
+                assert!(early.is_err(), "did not wait for {}", held.display());
+                // Much less than the patience: it got the lock and did not go on without it.
+                is_done.recv_timeout(Duration::from_millis(1000)).unwrap();
+            });
+        }
+        // Not the folder next to it.
+        let _other = FolderLock::of(&to).unwrap();
+        let start = std::time::Instant::now();
+        drop(one());
+        assert!(start.elapsed() < FolderLock::PATIENCE);
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "android", target_vendor = "apple"))]
+    #[test]
+    fn a_process_that_hangs_does_not_stop_the_others() {
+        let root = tempfile::tempdir().unwrap();
+        let note = root.path().join("n.md");
+        let _other = FolderLock::of(&note).unwrap();
+        let start = std::time::Instant::now();
+        drop(lock_changes(&note));
+        assert!(start.elapsed() >= FolderLock::PATIENCE);
     }
 }

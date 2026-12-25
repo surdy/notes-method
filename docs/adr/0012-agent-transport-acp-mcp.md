@@ -380,3 +380,17 @@ The Claude Code adapter can be told to leave out the settings of the project
 (`settingSources`), but then it leaves out `CLAUDE.md` too. Copilot has no option
 to leave out the hooks of the folder. Notesmith changes neither, and the user
 documentation says so.
+
+## Amendment (2026-12-25) — local writes replace only what was read
+
+`fs/write_text_file` carries the whole new text and nothing about the text it was
+made from, so a write could undo what the user saved meanwhile. The client now
+remembers for each session which files the agent has read or written (a hash, and
+which lines it got), and refuses to replace a file that is unknown, known only in
+part, or changed since. New files are allowed.
+
+The agent's client runs in the desktop app and most other writes in the daemon, so
+the lock for changes in `notesmith-vault` now also holds between processes: beside
+the lock of the process it takes an advisory `flock` on the folder of the file.
+Folders that cannot be locked are changed without it, and a process waits two
+seconds at most, so that one that hangs does not stop the others.
