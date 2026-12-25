@@ -81,12 +81,20 @@ fn anywhere_else_it_is_text() {
         "[a ^b](https://example.com)\n",
         "- ^b\n",
         "---\na: 1\n---\n\n^b\n",
-        // In a comment, until #321.
-        "%%\n\na\n\n^b\n\n%%\n",
+        // Captured as `^id`, without white space before it.
+        " ^id\n",
+        "  ^id\n",
+        "\u{a0}^id\n",
+        "a\n\n\u{a0}^id\n",
+        ">  ^b\n",
+        " ^id\n===\n",
+        "---\na: 1\n---\n ^b\n",
     ] {
         check(source, &[]);
         assert!(page(source).contains('^'), "{source:?}");
     }
+    // Something follows it in its comment.
+    check("%%\n\na\n\n^b\n\n%%\n", &[]);
 }
 
 /// Captured, but not in the corpus yet.
@@ -135,6 +143,8 @@ fn an_id_alone_names_the_block_before_it() {
     assert_eq!(page("> a\n\n^id\n"), expected);
     let table = "| a |\n| --- |\n| b |\n^table\n";
     check(table, &[("table", "s0 0:0-2:5")]);
+    // A guess: with indentation it is the same.
+    check("a\n\n  ^b\n", &[("b", "s0 0:0-0:1")]);
     // It is not on the page, so the table is alone there.
     assert!(page(table).ends_with("<td dir=\"ltr\">b</td>\n</tr>\n</tbody>\n</table>"));
     // tables/boundary-grid-then-block-id-after-blank-line: and it is no section.
@@ -143,6 +153,12 @@ fn an_id_alone_names_the_block_before_it() {
     // Captured, but not in the corpus yet.
     check("a\n\n---\n\n^id\n", &[("id", "s1 2:0-2:3")]);
     assert_eq!(page("a\n\n---\n\n^id\n"), "<p dir=\"auto\">a</p>\n<hr>");
+}
+
+#[test]
+fn ids_of_sections_come_before_those_of_items() {
+    let expected = [("b", "s1 3:0-3:4"), ("a", "i0 0:0-0:6")];
+    check("- a ^a\n\n\nb ^b\n", &expected);
 }
 
 /// Which one of them counts is for the user of the list to say, see `Metadata::block_ids`.

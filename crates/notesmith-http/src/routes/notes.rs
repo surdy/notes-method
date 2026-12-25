@@ -160,7 +160,8 @@ pub struct RenameNoteResponse {
     pub from: String,
     pub to: String,
     pub references_rewritten: usize,
-    /// Notes, and folders that cannot be read, that may still have links to the old name.
+    /// Notes that may still have links to the old name, and folders that cannot be read. Those
+    /// end in `/`.
     pub notes_not_updated: Vec<String>,
     /// Why no links were updated at all, although the note has its new name.
     pub links_error: Option<String>,

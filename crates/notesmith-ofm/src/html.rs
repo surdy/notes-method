@@ -102,7 +102,7 @@ pub fn write(
 /// Without a look at its children.
 fn is_written_at_once(kind: Kind) -> bool {
     let is_image = matches!(kind, Kind::Image | Kind::ImageReference);
-    is_image || matches!(kind, Kind::Info | Kind::Wikilink | Kind::Definition) || kind.is_part()
+    is_image || !is_shown(kind) || matches!(kind, Kind::Info | Kind::Wikilink) || kind.is_part()
 }
 
 struct Writer<'a> {
@@ -181,7 +181,12 @@ impl Writer<'_> {
         let kind = self.note.kind(id);
         let text = self.note.source(id);
         let parent = self.note.parent(id).map(|parent| self.note.kind(parent));
-        if matches!(kind, Kind::Definition | Kind::BlockId) {
+        if !is_shown(kind) {
+            // In a text, it is the node after a line break, as in `comments/boundary-hidden-at-end-of-item-line`.
+            if kind == Kind::Comment {
+                self.trim = Trim::No;
+                self.is_after_line = false;
+            }
             return;
         }
         if matches!(
@@ -200,6 +205,7 @@ impl Writer<'_> {
             Kind::Document | Kind::Info | Kind::Target | Kind::Fragment | Kind::Alias => {}
             Kind::Definition
             | Kind::BlockId
+            | Kind::Comment
             | Kind::Destination
             | Kind::Title
             | Kind::Alt
@@ -903,9 +909,9 @@ impl Writer<'_> {
     }
 }
 
-/// Whether the page has anything of this block.
-fn is_shown(block: Kind) -> bool {
-    !matches!(block, Kind::Definition | Kind::BlockId)
+/// Whether the page has anything of this node.
+fn is_shown(kind: Kind) -> bool {
+    !matches!(kind, Kind::Definition | Kind::BlockId | Kind::Comment)
 }
 
 /// Whether a table is all that the page has, by `tables/boundary-grid-then-comment` and the like. The frontmatter

@@ -91,11 +91,36 @@ pub(crate) fn note_error(error: NotesmithError) -> (StatusCode, Json<Value>) {
                 Json(json!({ "error": error.to_string(), "path": path.as_str() })),
             );
         }
+        // Not a conflict: reading the note again does not help.
+        NotesmithError::ReadOnly { ref path } => {
+            return with_code(StatusCode::FORBIDDEN, "note_read_only", &error, path);
+        }
+        NotesmithError::FolderReadOnly { ref path } => {
+            return with_code(StatusCode::FORBIDDEN, "folder_read_only", &error, path);
+        }
+        NotesmithError::OldNoteLeft { ref to, .. } => {
+            return with_code(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "old_note_left",
+                &error,
+                to,
+            );
+        }
         NotesmithError::NoteNotFound { .. } => StatusCode::NOT_FOUND,
         NotesmithError::InvalidPath { .. } => StatusCode::BAD_REQUEST,
         _ => StatusCode::INTERNAL_SERVER_ERROR,
     };
     (status, Json(json!({ "error": error.to_string() })))
+}
+
+fn with_code(
+    status: StatusCode,
+    code: &str,
+    error: &NotesmithError,
+    path: &VaultPath,
+) -> (StatusCode, Json<Value>) {
+    let body = json!({ "error": code, "message": error.to_string(), "path": path.as_str() });
+    (status, Json(body))
 }
 
 /// Like [`note_error`], for functions that also fail in other ways.
@@ -256,6 +281,19 @@ pub(crate) fn change_note(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_note_that_is_there_twice_is_told() {
+        let (status, Json(body)) = note_error(NotesmithError::OldNoteLeft {
+            from: VaultPath::new("In/n.md"),
+            to: VaultPath::new("Out/n.md"),
+            reason: std::io::Error::other("busy"),
+        });
+        assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+        assert_eq!(body["error"], "old_note_left");
+        assert_eq!(body["path"], "Out/n.md");
+        assert!(body["message"].as_str().unwrap().contains("both are there"));
+    }
 
     #[test]
     fn a_change_that_never_fits_says_why() {

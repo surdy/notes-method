@@ -9,15 +9,76 @@ use std::{
     path::Path,
 };
 
-use crate::temp_file::{lock_changes, temp_path, write_new};
+use crate::temp_file::{TempFile, lock_changes, temp_path, write_new};
 
 /// Move `from` to `to`; `AlreadyExists` if there is anything else at `to`. A move onto itself
 /// changes nothing, and one that only changes the case of letters works everywhere.
 pub fn rename_new(from: &Path, to: &Path) -> io::Result<()> {
+    let _lock = lock_changes(from);
+    rename_unlocked(from, to)
+}
+
+pub(crate) enum ChangeFailed {
+    /// Nothing is lost, and nothing new is there.
+    NotSaved(io::Error),
+    /// The new file is there, and so is the old one.
+    NotRemoved(io::Error),
+}
+
+/// Put `changed` at `to` in place of the file at `from`. Hold [`lock_changes`].
+///
+/// The old file is removed last, after the call of `between`. So whatever fails, and if this
+/// process ends, at least one of the two is there. Without `replace` it fails with
+/// `AlreadyExists` if there is anything else at `to`.
+pub(crate) fn change_and_move(
+    changed: TempFile,
+    from: &Path,
+    to: &Path,
+    replace: bool,
+    between: impl FnOnce(),
+) -> Result<(), ChangeFailed> {
+    if is_same_name(from, to) {
+        // There is only one file, so there is none to remove.
+        rename_unlocked(from, to).map_err(ChangeFailed::NotSaved)?;
+        between();
+        return changed.replace(to).map_err(ChangeFailed::NotSaved);
+    }
+    let saved = if replace {
+        changed.replace(to)
+    } else {
+        rename_unless_taken(changed.path(), to)
+    };
+    saved.map_err(ChangeFailed::NotSaved)?;
+    between();
+    if same_entry(from, to) {
+        // Two spellings of one name, which was not to be seen before because of another link.
+        return rename_unlocked(from, to).map_err(ChangeFailed::NotRemoved);
+    }
+    match fs::remove_file(from) {
+        Err(error) if error.kind() != ErrorKind::NotFound => Err(ChangeFailed::NotRemoved(error)),
+        _ => Ok(()),
+    }
+}
+
+/// Whether both are spellings of one name, such as `a.md` and `A.md` where the case of letters
+/// does not matter, or lead to it through a linked folder. Hard links to one file are not.
+fn is_same_name(left: &Path, right: &Path) -> bool {
+    #[cfg(unix)]
+    let has_one_name = {
+        use std::os::unix::fs::MetadataExt;
+
+        fs::symlink_metadata(left).is_ok_and(|file| file.nlink() == 1)
+    };
+    #[cfg(not(unix))]
+    let has_one_name = true;
+    left == right || (has_one_name && same_entry(left, right))
+}
+
+/// [`rename_new`] for callers that hold [`lock_changes`].
+fn rename_unlocked(from: &Path, to: &Path) -> io::Result<()> {
     if from == to {
         return fs::symlink_metadata(from).map(drop);
     }
-    let _lock = lock_changes(from);
     match rename_unless_taken(from, to) {
         // Where the case of letters does not matter, `a.md` is in the way of `A.md`.
         Err(error) if error.kind() == ErrorKind::AlreadyExists && same_entry(from, to) => {
@@ -123,6 +184,98 @@ mod tests {
             .collect();
         names.sort();
         names
+    }
+
+    fn change(dir: &Path, from: &str, to: &str, replace: bool) -> Result<(), io::Error> {
+        let (from, to) = (dir.join(from), dir.join(to));
+        let changed = TempFile::write(&to, b"new").unwrap();
+        change_and_move(changed, &from, &to, replace, || {}).map_err(|failed| match failed {
+            ChangeFailed::NotSaved(error) => error,
+            ChangeFailed::NotRemoved(error) => panic!("both are there: {error}"),
+        })
+    }
+
+    #[test]
+    fn a_changed_file_takes_the_place_of_both_or_nothing_changes() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = |name: &str| dir.path().join(name);
+        let text = |name: &str| fs::read_to_string(path(name)).unwrap();
+        for name in ["from", "to"] {
+            fs::write(path(name), name).unwrap();
+        }
+        fs::create_dir(path("folder")).unwrap();
+        for replace in [false, true] {
+            change(dir.path(), "from", "folder", replace).unwrap_err();
+        }
+        let error = change(dir.path(), "from", "to", false).unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::AlreadyExists);
+        assert_eq!(names(dir.path()), ["folder", "from", "to"]);
+        assert_eq!((text("from").as_str(), text("to").as_str()), ("from", "to"));
+
+        change(dir.path(), "from", "to", true).unwrap();
+        change(dir.path(), "to", "free", false).unwrap();
+        assert_eq!(names(dir.path()), ["folder", "free"]);
+        assert_eq!(text("free"), "new");
+    }
+
+    #[test]
+    fn a_change_at_the_same_name_does_not_remove_the_file() {
+        for replace in [false, true] {
+            let dir = tempfile::tempdir().unwrap();
+            fs::write(dir.path().join("n.md"), "old").unwrap();
+            change(dir.path(), "n.md", "n.md", replace).unwrap();
+            assert_eq!(fs::read_to_string(dir.path().join("n.md")).unwrap(), "new");
+            assert_eq!(names(dir.path()), ["n.md"]);
+        }
+    }
+
+    /// One file has two paths here. That is so for `a.md` and `A.md` on some file systems too.
+    #[cfg(unix)]
+    #[test]
+    fn a_change_through_a_linked_folder_does_not_remove_the_file() {
+        for links in [1, 2] {
+            for replace in [false, true] {
+                let dir = tempfile::tempdir().unwrap();
+                fs::create_dir(dir.path().join("real")).unwrap();
+                std::os::unix::fs::symlink("real", dir.path().join("linked")).unwrap();
+                fs::write(dir.path().join("real/n.md"), "old").unwrap();
+                if links == 2 {
+                    fs::hard_link(dir.path().join("real/n.md"), dir.path().join("other")).unwrap();
+                }
+                let result = change(dir.path(), "linked/n.md", "real/n.md", replace);
+                // With another link it cannot be told from two names, which may be in the way.
+                let is_refused = links == 2 && !replace;
+                assert_eq!(result.is_err(), is_refused);
+                let text = fs::read_to_string(dir.path().join("real/n.md")).unwrap();
+                assert_eq!(text, if is_refused { "old" } else { "new" });
+                assert_eq!(names(&dir.path().join("real")), ["n.md"]);
+            }
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn links_between_the_two_files_lose_no_text() {
+        use std::os::unix::fs::symlink;
+
+        for hard in [false, true] {
+            for (from, to) in [("link", "file"), ("file", "link")] {
+                let dir = tempfile::tempdir().unwrap();
+                let path = |name: &str| dir.path().join(name);
+                fs::write(path("file"), "old").unwrap();
+                if hard {
+                    fs::hard_link(path("file"), path("link")).unwrap();
+                } else {
+                    symlink("file", path("link")).unwrap();
+                }
+                change(dir.path(), from, to, false).unwrap_err();
+                assert_eq!(names(dir.path()), ["file", "link"]);
+                change(dir.path(), from, to, true).unwrap();
+                assert_eq!(names(dir.path()), [to]);
+                assert!(!fs::symlink_metadata(path(to)).unwrap().is_symlink());
+                assert_eq!(fs::read_to_string(path(to)).unwrap(), "new");
+            }
+        }
     }
 
     #[test]
