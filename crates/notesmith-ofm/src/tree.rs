@@ -791,10 +791,15 @@ mod tests {
         assert_eq!(open(Kind::Comment), DEEPEST_INLINE + 1);
         // Or there would be room for as many again in each comment.
         assert_eq!(open(Kind::CodeSpan), 0);
-        assert_eq!(open(Kind::Highlight), 0);
         assert_eq!(open(Kind::Math { is_display: false }), 0);
         tree.close(1);
         assert!(tree.has_room(Kind::CodeSpan));
+        for kind in [Kind::Highlight, Kind::InlineFootnote] {
+            let mut tree = Builder::new(1, 999);
+            let opened = (0..999).filter(|_| tree.open(kind, 0)).count();
+            assert_eq!(opened, DEEPEST_INLINE + 1);
+            assert!(!tree.has_room(Kind::FootnoteReference));
+        }
     }
 
     #[test]
