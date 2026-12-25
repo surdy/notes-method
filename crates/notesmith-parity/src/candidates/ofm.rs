@@ -6,8 +6,9 @@ use crate::json::Json;
 use crate::metadata::Fields;
 use anyhow::{Context, anyhow};
 use notesmith_ofm::html::{self, Options};
-use notesmith_ofm::metadata::{self, Position};
+use notesmith_ofm::metadata::{self, Named, Position};
 use notesmith_ofm::{Files, parse};
+use std::collections::{BTreeMap, HashMap};
 
 pub struct Ofm;
 
@@ -42,11 +43,22 @@ impl Renderer for Open {
     fn metadata(&self, document: &Document) -> anyhow::Result<Fields> {
         let note = parse(text(document)?)?;
         let metadata = metadata::extract(&note, &document.path, &self.files)?;
-        let sections = metadata.sections.iter().map(|section| {
-            Json::object([
+        // The last id of a block counts, and the last block with an id.
+        let ids = metadata.block_ids.iter();
+        let ids: HashMap<_, _> = ids.map(|it| (it.block, it.id)).collect();
+        let with_id = |block, fields: Json| {
+            let Json::Object(mut fields) = fields else {
+                return fields;
+            };
+            fields.extend(ids.get(&block).map(|id| ("id".into(), Json::text(id))));
+            Json::Object(fields)
+        };
+        let sections = metadata.sections.iter().enumerate().map(|(at, section)| {
+            let fields = Json::object([
                 ("type", Json::text(section.kind.name())),
                 ("position", position(section.position)),
-            ])
+            ]);
+            with_id(Named::Section(at), fields)
         });
         let headings = metadata.headings.iter().map(|heading| {
             Json::object([
@@ -55,12 +67,27 @@ impl Renderer for Open {
                 ("position", position(heading.position)),
             ])
         });
-        let items = metadata.list_items.iter().map(|item| {
-            Json::object([
+        let items = metadata.list_items.iter().enumerate().map(|(at, item)| {
+            let fields = Json::object([
                 ("position", position(item.position)),
                 ("parent", Json::integer(item.parent.into())),
-            ])
+            ]);
+            with_id(Named::Item(at), fields)
         });
+        let blocks: BTreeMap<_, _> = metadata
+            .block_ids
+            .iter()
+            .map(|block| {
+                let fields = [
+                    ("id", Json::text(block.id)),
+                    ("position", position(block.position)),
+                ];
+                (
+                    block.id.to_ascii_lowercase().as_str().into(),
+                    Json::object(fields),
+                )
+            })
+            .collect();
         let link = |link: &metadata::Link| {
             Json::object([
                 ("link", Json::text(&*link.link)),
@@ -71,6 +98,12 @@ impl Renderer for Open {
         };
         let links = metadata.links.iter().map(link);
         let embeds = metadata.embeds.iter().map(link);
+        let tags = metadata.tags.iter().map(|tag| {
+            Json::object([
+                ("tag", Json::text(tag.tag)),
+                ("position", position(tag.position)),
+            ])
+        });
         let references = metadata.reference_links.iter().map(|definition| {
             Json::object([
                 ("id", Json::text(&*definition.id)),
@@ -84,6 +117,11 @@ impl Renderer for Open {
             ("listItems".into(), list(items.collect())),
             ("links".into(), list(links.collect())),
             ("embeds".into(), list(embeds.collect())),
+            ("tags".into(), list(tags.collect())),
+            (
+                "blocks".into(),
+                (!blocks.is_empty()).then_some(Json::Object(blocks.into_iter().collect())),
+            ),
             ("referenceLinks".into(), list(references.collect())),
             ("resolvedLinks".into(), counts(&metadata.resolved_links)),
             ("unresolvedLinks".into(), counts(&metadata.unresolved_links)),
@@ -121,7 +159,7 @@ mod tests {
     use super::*;
     use crate::corpus::Page;
     use crate::report::{self, Outcome};
-    use std::collections::{BTreeMap, BTreeSet};
+    use std::collections::BTreeSet;
 
     /// A note for which Obsidian has this page twice, and a cache with nothing in it.
     fn vault(note: &[u8], html: &str) -> Vault {
@@ -177,6 +215,40 @@ mod tests {
             Some(r#"[{heading: "*a*", level: 2, position: {start: 3, end: 11}}]"#)
         );
         assert_eq!(headings("a\n"), None);
+    }
+
+    #[test]
+    fn has_the_tags_of_a_note_that_has_any() {
+        let tags = |note: &str| {
+            let vault = vault(note.as_bytes(), "");
+            let fields = Ofm.open(&vault).metadata(&vault.documents[0]).unwrap();
+            fields["tags"].as_ref().map(ToString::to_string)
+        };
+        assert_eq!(
+            tags("é #b\n").as_deref(),
+            Some(r##"[{tag: "#b", position: {start: 3, end: 5}}]"##)
+        );
+        assert_eq!(tags("#1\n"), None);
+    }
+
+    #[test]
+    fn has_the_ids_of_blocks_and_of_items() {
+        let vault = vault(b"- a ^b\n\n^C\n\nd ^c\n", "");
+        let fields = Ofm.open(&vault).metadata(&vault.documents[0]).unwrap();
+        let ids = |field: &str| fields[field].as_ref().map(ToString::to_string).unwrap();
+        // The last one with an id has it, and a list gives its own to no item.
+        let list = r#"{type: "list", position: {start: 0, end: 6}, id: "C"}"#;
+        let text = r#"{type: "paragraph", position: {start: 12, end: 16}, id: "c"}"#;
+        assert_eq!(ids("sections"), format!("[{list}, {text}]"));
+        assert_eq!(
+            ids("listItems"),
+            r#"[{position: {start: 0, end: 6}, parent: -1, id: "b"}]"#
+        );
+        let blocks = [
+            r#"b: {id: "b", position: {start: 0, end: 6}}"#,
+            r#"c: {id: "c", position: {start: 12, end: 16}}"#,
+        ];
+        assert_eq!(ids("blocks"), format!("{{{}}}", blocks.join(", ")));
     }
 
     #[test]
