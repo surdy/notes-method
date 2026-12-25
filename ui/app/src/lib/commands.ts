@@ -294,12 +294,12 @@ return;
 
 try {
 const path = tabStore.selectedPath;
-const response = await renameWhenSaved({
+await renameWhenSaved({
 	isMoved: (candidate) => candidate === path,
 	hasUnsaved: (isMoved) => noteTexts.hasUnsaved(currentVault, isMoved),
-	rename: () => routeApply(currentVault, [path])
+	rename: () => routeApply(currentVault, [path]),
+	open: ({ results }) => reloadAndNavigate(results[0]?.to, onNavigate)
 });
-await reloadAndNavigate(response.results[0]?.to, onNavigate);
 } catch (cause) {
 notifyError(
 	cause instanceof NotSavedError ? cause.message : 'Failed to archive the current note.',

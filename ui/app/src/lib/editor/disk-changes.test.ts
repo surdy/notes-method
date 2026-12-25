@@ -33,7 +33,9 @@ function setup({ unsaved = false } = {}) {
 		note: () => open.note,
 		show: (notice) => (state.notice = notice),
 		upToDate: () => state.log.push('up to date'),
-		load: () => state.log.push('load'),
+		load: async (_note, discard) => void state.log.push(discard ? 'discard and load' : 'load'),
+		stopLoad: () => state.log.push('stop load'),
+		lock: () => {},
 		failed: (_cause, again) => {
 			state.log.push('failed');
 			state.again = again;
@@ -69,8 +71,6 @@ describe('changes of the open note on the disk', () => {
 		const { state, changes } = setup();
 		changes.heard('b.md', 'v1');
 		changes.heard('a.md', 'v0');
-		changes.wrote('v2');
-		changes.heard('a.md', 'v2');
 		await settle();
 		expect(state.log).toEqual([]);
 	});
@@ -287,28 +287,202 @@ describe('changes of the open note on the disk', () => {
 			expect(state.log).toEqual(['look', 'failed']);
 		});
 
-		it('says nothing while this window moves the note', async () => {
-			const { state, open, changes, newNote } = setup();
-			state.disk = GONE;
-			changes.pause();
-			changes.heard('a.md');
-			changes.resume();
-			changes.listed(['b.md']);
+		it('looks when a list has it again', async () => {
+			const { state, changes } = setup();
+			changes.gone();
+			changes.listed(['a.md']);
 			await settle();
-			open.note = newNote('b.md');
-			changes.reset();
-			await vi.advanceTimersByTimeAsync(5_000);
 			expect(state.notice).toBeNull();
-			expect(state.log).toEqual([]);
 		});
 
-		it('says it afterwards if the note does not come back', async () => {
+		it('looks again if a list came while it looked', async () => {
+			const { state, open, changes } = setup();
+			open.note?.changeByOthers.mockImplementationOnce(async () => {
+				// Back again after the daemon read it.
+				changes.listed(['a.md']);
+				throw GONE;
+			});
+			changes.heard('a.md');
+			await settle();
+			expect(state.notice).toBeNull();
+		});
+
+		it('looks again if it was heard that the note is back while it looked', async () => {
+			const { state, open, changes } = setup();
+			open.note?.changeByOthers.mockImplementationOnce(async () => {
+				changes.heard('a.md', 'v0');
+				throw GONE;
+			});
+			changes.heard('a.md');
+			await settle();
+			expect(state.notice).toBeNull();
+		});
+
+		it('says so also while a save has no answer', async () => {
+			const { state, changes } = setup({ unsaved: true });
+			changes.saving();
+			state.disk = GONE;
+			changes.heard('a.md');
+			await settle();
+			expect(state.notice).toEqual({ kind: 'gone' });
+		});
+	});
+
+	it('waits for the save if a replaced note may be the text that is saved', async () => {
+		const { state, changes } = setup({ unsaved: true });
+		changes.saving();
+		state.disk = 'v1';
+		changes.heard('a.md');
+		await settle();
+		expect(state.notice).toBeNull();
+		state.disk = 'v2';
+		changes.saved('v1');
+		await settle();
+		expect(state.notice).toEqual({ kind: 'changed', hash: 'v2' });
+	});
+
+	it('looks also when an older version of its own is back', async () => {
+		const { state, changes } = setup();
+		changes.saving();
+		changes.saved('v0');
+		state.disk = 'older';
+		changes.heard('a.md', 'older');
+		await settle();
+		expect(state.log).toEqual(['look', 'load']);
+	});
+
+	describe('while the version of others is loaded', () => {
+		it.each([
+			['deleted', undefined, GONE, { kind: 'gone' }, []],
+			['back to the version on the screen', 'v0', null, null, ['up to date']],
+			['changed again', 'v2', 'v2', null, ['load']]
+		])('it stops the load if the note is %s', async (_how, hash, disk, notice, log) => {
+			const { state, changes } = setup();
+			state.disk = 'v1';
+			changes.heard('a.md', 'v1');
+			await settle();
+			state.log.length = 0;
+			state.disk = disk;
+			changes.heard('a.md', hash);
+			await settle();
+			expect(state.log.slice(0, 2)).toEqual(['stop load', 'look']);
+			expect(state.log.filter((step) => !['look', 'stop load'].includes(step))).toEqual(log);
+			expect(state.notice).toEqual(notice);
+		});
+
+		it('it still discards what the user does not want', async () => {
+			const { state, changes } = setup({ unsaved: true });
+			void changes.reload(true);
+			expect(changes.isLocked('a.md')).toBe(true);
+			state.disk = 'v2';
+			changes.heard('a.md', 'v2');
+			await settle();
+			expect(state.log).toEqual(['discard and load', 'stop load', 'look', 'discard and load']);
+			expect(changes.isLocked('a.md')).toBe(true);
+			state.disk = GONE;
+			changes.heard('a.md');
+			await settle();
+			expect(state.notice).toEqual({ kind: 'gone' });
+			expect(changes.isLocked('a.md')).toBe(false);
+		});
+	});
+
+	describe('while a note is opened', () => {
+		function opening() {
+			const test = setup();
+			const { note } = test.open;
+			test.open.note = null;
+			test.changes.reset();
+			const end = async () => {
+				test.open.note = note;
+				test.changes.opened();
+				await settle();
+			};
+			return { ...test, end };
+		}
+
+		it.each([
+			['its deletion', (changes: DiskChanges<WatchedNote>) => changes.heard('a.md')],
+			['a list without it', (changes: DiskChanges<WatchedNote>) => changes.listed(['b.md'])]
+		])('it does not miss %s', async (_what, hear) => {
+			const { state, changes, end } = opening();
+			state.disk = GONE;
+			hear(changes);
+			await end();
+			expect(state.notice).toEqual({ kind: 'gone' });
+		});
+
+		it('it does not look for what concerns others', async () => {
+			const { state, changes, end } = opening();
+			changes.heard('b.md');
+			changes.listed(['a.md']);
+			await end();
+			expect(state.log).toEqual([]);
+		});
+	});
+
+	it('does not replace what a look has shown meanwhile', async () => {
+		const { state, open, changes } = setup({ unsaved: true });
+		changes.saveFailed(new ApiError('conflict', 409));
+		const end = changes.keepMine();
+		changes.gone();
+		await end;
+		expect(open.note?.replace).not.toHaveBeenCalled();
+		expect(state.notice).toEqual({ kind: 'gone' });
+	});
+
+	describe('while this window moves the note', () => {
+		const isMoved = (path: string) => path === 'a.md';
+
+		it('says nothing, however long it takes', async () => {
+			const { state, open, changes, newNote } = setup();
+			state.disk = GONE;
+			const end = changes.moving(isMoved);
+			expect(changes.isLocked('a.md')).toBe(true);
+			changes.heard('a.md');
+			changes.listed(['b.md']);
+			changes.gone();
+			await vi.advanceTimersByTimeAsync(600_000);
+			expect(state.notice).toBeNull();
+			open.note = newNote('b.md');
+			changes.reset();
+			end();
+			await settle();
+			expect(state.notice).toBeNull();
+			expect(state.log).toEqual([]);
+			expect(changes.isLocked('a.md')).toBe(false);
+		});
+
+		it('says it at the end if the note is still open and gone', async () => {
 			const { state, changes } = setup();
 			state.disk = GONE;
-			changes.pause();
+			const end = changes.moving(isMoved);
 			changes.heard('a.md');
-			changes.resume();
-			await vi.advanceTimersByTimeAsync(5_000);
+			end();
+			await settle();
+			expect(state.notice).toEqual({ kind: 'gone' });
+		});
+
+		it('waits for the last of two moves', async () => {
+			const { state, changes } = setup();
+			state.disk = GONE;
+			const ends = [changes.moving(isMoved), changes.moving(isMoved)];
+			changes.heard('a.md');
+			ends[0]();
+			await settle();
+			expect(state.notice).toBeNull();
+			ends[1]();
+			await settle();
+			expect(state.notice).toEqual({ kind: 'gone' });
+		});
+
+		it('still tells about notes that do not move', async () => {
+			const { state, open, changes, newNote } = setup();
+			changes.moving(isMoved);
+			open.note = newNote('b.md');
+			state.disk = GONE;
+			changes.heard('b.md');
+			await settle();
 			expect(state.notice).toEqual({ kind: 'gone' });
 		});
 	});

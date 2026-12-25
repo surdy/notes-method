@@ -64,8 +64,12 @@
 		saving = true;
 		error = null;
 		try {
-			const response = await renameNoteWhenSaved(vaultStore.currentVault, path, trimmed);
-			tabStore.rewritePaths((p) => (p === response.from ? response.to : p));
+			const response = await renameNoteWhenSaved(
+				vaultStore.currentVault,
+				path,
+				trimmed,
+				({ from, to }) => tabStore.rewritePaths((p) => (p === from ? to : p))
+			);
 			const notice = oldLinksNotice(response);
 			if (notice) toastStore.add(notice, 'warning', LONG_TOAST_MS);
 			await vaultStore.loadNotes();

@@ -106,7 +106,12 @@ const diskChanges = new DiskChanges<NoteText>({
 		tabStore.markDirty(note.path, dirty);
 		if (!dirty) clearSaveError();
 	},
-	load: (note) => void loadNote(note.path),
+	load: (note, discard) => loadNote(note.path, discard),
+	stopLoad: () => {
+		activeLoadToken = null;
+		loadingPath = null;
+	},
+	lock: applyLock,
 	failed: (cause, again) => setSaveError(cause, 'note-detail', again),
 	currentHash: async (note) => (await getNote(note.vault, note.path)).hash
 });
@@ -332,7 +337,7 @@ const documentText = noteSource(note);
 const state = EditorState.create({
 doc: documentText,
 extensions: [
-readOnlyCompartment.of([]),
+readOnlyCompartment.of(EditorState.readOnly.of(isLocked())),
 lineNumbersCompartment.of(createLineNumberExtensions(showLineNumbers())),
 highlightActiveLine(),
 drawSelection(),
@@ -429,18 +434,18 @@ function syncDuplicateH1Title() {
 
 /**
  * Shows a note. One that is open stays on the screen until it is read again, and also if that
- * fails. `discard` is for changes that the user does not want any more.
+ * fails. For that one use `diskChanges.reload`, so that a later change is not missed.
  */
 async function loadNote(path: string, discard = false) {
 const token = Symbol(path);
 const vault = vaultStore.currentVault;
 const opened = openNote?.path === path && openNote.vault === vault ? openNote : null;
+const openedHash = opened?.hash;
 activeLoadToken = token;
 loadingPath = path;
 clearApiError();
 if (opened) {
 	saveError = null;
-	if (discard) setReadOnly(true);
 } else {
 	leaveNote();
 	loading = true;
@@ -459,8 +464,8 @@ return;
 if (opened) {
 	if (discard) {
 		opened.discard();
-	} else if (opened.isUnsaved()) {
-		// Typed meanwhile.
+	} else if (opened.isUnsaved() || opened.hash !== openedHash) {
+		// Typed meanwhile, and maybe saved. So this answer can be the older one.
 		void diskChanges.look(note.hash);
 		return;
 	}
@@ -488,13 +493,14 @@ if (kept && view) {
 	view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: kept.text } });
 	openNote.keep();
 }
+diskChanges.opened();
 } catch (cause) {
 if (activeLoadToken !== token) {
 return;
 }
 	if (opened && opened === openNote) {
-		setReadOnly(false);
-		setSaveError(cause, 'note-detail', () => void loadNote(path, discard));
+		diskChanges.notLoaded();
+		setSaveError(cause, 'note-detail', () => void diskChanges.reload(discard));
 	} else {
 		setEditorError(cause, 'note-detail', () => void loadNote(path));
 	}
@@ -514,7 +520,8 @@ return;
 }
 
 // The note is loaded again afterwards, so nobody may type meanwhile.
-setReadOnly(true);
+isTogglingTask = true;
+applyLock();
 try {
 try {
 await flushSave();
@@ -524,38 +531,48 @@ return;
 if (note !== openNote) {
 return;
 }
-const response = await toggleTaskStatus(note.vault, note.path, taskHash, status);
+await toggleTaskStatus(note.vault, note.path, taskHash, status);
 if (note !== openNote) {
 return;
 }
-// Remember the hash the server just wrote so the watcher's NoteUpdated
-// echo for this toggle is suppressed when it arrives.
-// The open text is still that of before, so it must not count as made from this version.
-diskChanges.wrote(response.hash);
-await loadNote(note.path);
+await diskChanges.reload(false);
 } catch (cause) {
 	setSaveError(cause, 'toggle-task', () => void handleTaskToggle(taskHash, status));
 console.error('Failed to toggle task', cause);
 } finally {
-setReadOnly(false);
+isTogglingTask = false;
+applyLock();
 }
 }
 
-function setReadOnly(readOnly: boolean) {
+let isTogglingTask = false;
+
+function isLocked(): boolean {
+	return isTogglingTask || diskChanges.isLocked(currentPath ?? '');
+}
+
+function applyLock() {
 	view?.dispatch({
-		effects: readOnlyCompartment.reconfigure(EditorState.readOnly.of(readOnly))
+		effects: readOnlyCompartment.reconfigure(EditorState.readOnly.of(isLocked()))
 	});
 }
 
 export function handleExternalChange(path: string, hash?: string) {
 	diskChanges.heard(path, hash);
+	if (hash !== undefined) openIfBack((candidate) => candidate === path);
 }
 
 /** The list of notes was read again. */
 export function handleNotesListed() {
-	if (openNote?.vault === vaultStore.currentVault) {
-		diskChanges.listed(vaultStore.notes.map(({ path }) => path));
-	}
+	const paths = new Set(vaultStore.notes.map(({ path }) => path));
+	if (!openNote || openNote.vault === vaultStore.currentVault) diskChanges.listed(paths);
+	openIfBack((path) => paths.has(path));
+}
+
+/** The selected note was not there when it should be opened. */
+function openIfBack(isThere: (path: string) => boolean) {
+	const path = tabStore.selectedPath;
+	if (path && !openNote && error && isNoteGone(error.cause) && isThere(path)) void loadNote(path);
 }
 
 export function refreshSqlBlocks() {
@@ -577,7 +594,7 @@ const path = currentPath;
 if (!path) {
 return;
 }
-await loadNote(path, true);
+await diskChanges.reload(true);
 }
 
 async function handleKeepMine() {
@@ -681,12 +698,7 @@ onMount(() => {
 const unregister = registerOpenEditor({
 	path: () => currentPath,
 	save: flushSave,
-	// Only for as long as this window moves the note.
-	setReadOnly: (readOnly) => {
-		if (readOnly) diskChanges.pause();
-		else diskChanges.resume();
-		setReadOnly(readOnly);
-	},
+	moving: (isMoved) => diskChanges.moving(isMoved),
 	changedElsewhere: (vault, path) => {
 		if (vault === openNote?.vault) handleExternalChange(path);
 	}

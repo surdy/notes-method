@@ -90,7 +90,7 @@ describe('renameNoteWhenSaved', () => {
 	afterEach(() => unregister());
 
 	function setup(save: () => Promise<void>, queued: string[] = []) {
-		unregister = registerOpenEditor({ path: () => 'a/n.md', save, setReadOnly: () => {} });
+		unregister = registerOpenEditor({ path: () => 'a/n.md', save, moving: () => () => {} });
 		const rename = vi.fn(async (_vault: string, from: string, name: string) => ({
 			from,
 			to: `a/${name}.md`,
@@ -98,7 +98,10 @@ describe('renameNoteWhenSaved', () => {
 		}));
 		const hasUnsaved = async (_vault: string, isAsked: (path: string) => boolean) =>
 			queued.some(isAsked);
-		return { rename, run: () => renameNoteWhenSaved('v', 'a/n.md', 'new', { rename, hasUnsaved }) };
+		return {
+			rename,
+			run: () => renameNoteWhenSaved('v', 'a/n.md', 'new', () => {}, { rename, hasUnsaved })
+		};
 	}
 
 	it('saves the open note before it gets its new name', async () => {
