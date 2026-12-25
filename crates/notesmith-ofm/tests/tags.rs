@@ -134,6 +134,8 @@ fn maths_and_code_in_a_task_have_no_tags() {
     // Captured, but not in the corpus yet: where maths ends.
     assert_eq!(tags("$a\\$ #b\n#c$ #d").len(), 1);
     assert_eq!(tags("From $5 #a to $10, or US$3 and 4$ each. #b").len(), 1);
+    // Nothing starts in it.
+    assert_eq!(tags("$a $$1 b$ #c $$").len(), 1);
     // And a price alone is none.
     assert_eq!(tags("It costs $5 #a, not $ 6 #b or $$7 #c.").len(), 3);
 }
