@@ -989,7 +989,7 @@ fn default_global_config_path() -> PathBuf {
 
 #[cfg(test)]
 mod tests {
-    use std::{collections::BTreeMap, fs, path::PathBuf};
+    use std::{collections::BTreeMap, fs, path::PathBuf, time::Duration};
 
     use axum::{body::Body, http::Request};
     use notesmith_config::{GlobalConfig, VaultConfig, VaultRegistration};
