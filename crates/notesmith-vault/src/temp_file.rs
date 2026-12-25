@@ -4,29 +4,90 @@
 //! and two requests that read the same time would write into one file.
 
 use std::{
+    collections::HashMap,
     fs::{self, OpenOptions},
     io::{self, ErrorKind, Write},
+    iter,
     path::{Path, PathBuf},
-    sync::atomic::{AtomicU64, Ordering},
+    sync::{
+        Mutex, MutexGuard, PoisonError,
+        atomic::{AtomicU64, Ordering},
+    },
 };
 
-/// Give `destination` the content `content`, whether or not it exists, in one step.
-pub(crate) fn replace_file(destination: &Path, content: &[u8]) -> io::Result<()> {
-    let temp = write_temp(destination, content)?;
-    fs::rename(&temp, destination).inspect_err(|_| {
-        let _ = fs::remove_file(&temp);
-    })
+/// How many names to try for a hidden file. Not even the first one should be taken.
+const MAX_NAMES: usize = 100;
+
+/// Hold this to look at a note and then replace, move or delete it, so that no other request of
+/// this process changes the note in between. Other programs do not know this lock: what they
+/// save between the look and the change is still lost.
+///
+/// Do nothing slow with it, and take no other lock: write a [`TempFile`] before. There is one
+/// lock for each file system, as the same note can have several paths, and as one that does not
+/// answer must not stop the others.
+pub(crate) fn lock_changes(path: &Path) -> MutexGuard<'static, ()> {
+    static LOCKS: Mutex<Option<HashMap<u64, &'static Mutex<()>>>> = Mutex::new(None);
+    let file_system = path.parent().map_or(0, file_system_of);
+    let lock = *LOCKS
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .get_or_insert_default()
+        .entry(file_system)
+        .or_insert_with(|| Box::leak(Box::default()));
+    lock.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// Write `content` to a new hidden file next to `destination`, and return where it is.
-pub(crate) fn write_temp(destination: &Path, content: &[u8]) -> io::Result<PathBuf> {
-    loop {
-        let temp = temp_path(destination);
-        match write_new(&temp, content) {
-            // Left behind, or of a process on another computer that shares this folder.
-            Err(error) if error.kind() == ErrorKind::AlreadyExists => {}
-            result => return result.map(|()| temp),
+#[cfg(unix)]
+fn file_system_of(folder: &Path) -> u64 {
+    use std::os::unix::fs::MetadataExt;
+
+    fs::metadata(folder).map_or(0, |folder| folder.dev())
+}
+
+#[cfg(not(unix))]
+fn file_system_of(_: &Path) -> u64 {
+    0
+}
+
+/// A hidden file next to a note, with the text that the note is to get. It is removed if the
+/// note does not get it.
+pub(crate) struct TempFile(PathBuf);
+
+impl TempFile {
+    /// Write `content` to a new file next to `destination`.
+    pub(crate) fn write(destination: &Path, content: &[u8]) -> io::Result<Self> {
+        Self::write_to_one_of(iter::repeat_with(|| temp_path(destination)), content)
+    }
+
+    fn write_to_one_of(
+        names: impl IntoIterator<Item = PathBuf>,
+        content: &[u8],
+    ) -> io::Result<Self> {
+        for name in names.into_iter().take(MAX_NAMES) {
+            match write_new(&name, content) {
+                // Left behind, or of a process on another computer that shares this folder.
+                Err(error) if error.kind() == ErrorKind::AlreadyExists => {}
+                result => return result.map(|()| Self(name)),
+            }
         }
+        // Not `AlreadyExists`: that would mean that the note is there.
+        Err(io::Error::other("no free name for a temporary file"))
+    }
+
+    pub(crate) fn path(&self) -> &Path {
+        &self.0
+    }
+
+    /// Put the file at `destination`, whether or not there is one, in one step.
+    pub(crate) fn replace(self, destination: &Path) -> io::Result<()> {
+        fs::rename(&self.0, destination)
+    }
+}
+
+impl Drop for TempFile {
+    fn drop(&mut self) {
+        // After a replacement there is nothing at this name, and nobody else uses it.
+        let _ = fs::remove_file(&self.0);
     }
 }
 
@@ -76,5 +137,57 @@ mod tests {
                 .collect()
         });
         assert_eq!(names.len(), THREADS * CALLS);
+    }
+
+    fn files(dir: &Path) -> Vec<PathBuf> {
+        let mut files: Vec<_> = fs::read_dir(dir)
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .collect();
+        files.sort();
+        files
+    }
+
+    /// Otherwise the scan, the watcher and Obsidian would take it for a note.
+    #[test]
+    fn a_temporary_file_is_hidden_and_no_note() {
+        let dir = tempfile::tempdir().unwrap();
+        for note in ["n.md", ".n.md", "N.MD"] {
+            let temp = TempFile::write(&dir.path().join(note), b"text").unwrap();
+            assert_eq!(files(dir.path()), [temp.path()]);
+            let name = temp.path().file_name().unwrap().to_str().unwrap();
+            assert!(name.starts_with('.'), "{name}");
+            assert!(!name.to_lowercase().ends_with(".md"), "{name}");
+        }
+    }
+
+    #[test]
+    fn a_failed_replacement_leaves_nothing_behind() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("folder.md");
+        fs::create_dir_all(folder.join("full")).unwrap();
+        let temp = TempFile::write(&folder, b"text").unwrap();
+        temp.replace(&folder).unwrap_err();
+        assert_eq!(files(dir.path()), [folder]);
+    }
+
+    #[test]
+    fn taken_names_are_left_alone_and_not_tried_forever() {
+        let dir = tempfile::tempdir().unwrap();
+        let (taken, free) = (dir.path().join("taken"), dir.path().join("free"));
+        fs::write(&taken, "other").unwrap();
+        let names = [taken.clone(), free.clone()];
+        let temp = TempFile::write_to_one_of(names, b"text").unwrap();
+        assert_eq!(temp.path(), free);
+
+        let mut tries = 0;
+        let endless = iter::repeat_with(|| {
+            tries += 1;
+            assert!(tries <= MAX_NAMES);
+            taken.clone()
+        });
+        let error = TempFile::write_to_one_of(endless, b"text").err().unwrap();
+        assert_ne!(error.kind(), ErrorKind::AlreadyExists);
+        assert_eq!(fs::read_to_string(&taken).unwrap(), "other");
     }
 }

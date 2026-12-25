@@ -11,7 +11,9 @@ use axum::{
 };
 use notesmith_core::{Note, VaultEngine, VaultName, VaultPath};
 use notesmith_index::SearchResult;
-use notesmith_vault::{apply_save_pipeline, parse_note, rename_new, same_entry};
+use notesmith_vault::{
+    WikilinkRewriteResult, apply_save_pipeline, parse_note, rename_new, same_entry,
+};
 use rusqlite::{Connection, params};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
@@ -157,6 +159,8 @@ pub struct RenameNoteResponse {
     pub from: String,
     pub to: String,
     pub references_rewritten: usize,
+    /// Notes that still have links to the old name.
+    pub notes_not_updated: Vec<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -870,6 +874,7 @@ pub async fn rename_note(
             from,
             to,
             references_rewritten: 0,
+            notes_not_updated: Vec::new(),
         }));
     }
 
@@ -879,14 +884,14 @@ pub async fn rename_note(
     // Rewrite wikilinks vault-wide. Best-effort: if rewrite fails we log and
     // continue — the rename has already succeeded and is not rolled back.
     let old_stem = from_path.file_stem().and_then(|s| s.to_str()).unwrap_or("");
-    let references_rewritten = if old_stem.is_empty() || old_stem == new_name {
-        0
+    let rewritten = if old_stem.is_empty() || old_stem == new_name {
+        WikilinkRewriteResult::default()
     } else {
         match notesmith_vault::rewrite_wikilinks(&vault.root, old_stem, &new_name) {
-            Ok(result) => result.references_rewritten,
+            Ok(result) => result,
             Err(error) => {
                 tracing::warn!("wikilink rewrite after rename failed for {from} -> {to}: {error}");
-                0
+                WikilinkRewriteResult::default()
             }
         }
     };
@@ -900,7 +905,8 @@ pub async fn rename_note(
     Ok(Json(RenameNoteResponse {
         from,
         to,
-        references_rewritten,
+        references_rewritten: rewritten.references_rewritten,
+        notes_not_updated: rewritten.not_updated,
     }))
 }
 

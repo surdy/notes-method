@@ -623,9 +623,12 @@ After the rename succeeds, the daemon rewrites every `[[wikilink]]` and `![[embe
 {
   "from": "Inbox/Old Name.md",
   "to": "Inbox/New Name.md",
-  "references_rewritten": 3
+  "references_rewritten": 3,
+  "notes_not_updated": []
 }
 ```
+
+`notes_not_updated` lists the paths of notes that still link to the old name, because they could not be written or were saved again and again meanwhile. A text saved while the links are rewritten is never replaced by an older one.
 
 **Errors:**
 - `400` — empty name, contains `/`, `\`, or reserved chars (`:`, `*`, `?`, `"`, `<`, `>`, `|`).
