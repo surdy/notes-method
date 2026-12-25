@@ -396,7 +396,7 @@ pub fn extract<'s>(
             Kind::Frontmatter => {
                 let yaml = note.first_child(id).map_or("", |yaml| note.source(yaml));
                 let place = note.first_child(id).map_or(0..0, |yaml| note.span(yaml));
-                let found = properties(source, place, &mut Steps::default())?;
+                let found = properties(source, place, yaml::BUDGET, &mut Steps::default())?;
                 let (properties, links) = match found {
                     Ok((properties, links)) => (Ok(properties), links),
                     Err(reason) => (Err(reason), Vec::new()),
@@ -469,11 +469,17 @@ const LINK_BUDGET: Budget = Budget {
     ..crate::BUDGET
 };
 
-/// How many bytes are looked at for the properties of a note that is only YAML, and why it has none. For tests.
+/// How many bytes are looked at for the properties of a note that is only YAML, and why it has none. For tests that the
+/// time grows linearly, so there is no limit on the bytes, which would hide it.
 #[doc(hidden)]
 pub fn count_for_yaml(yaml: &str) -> Result<(Option<NoProperties>, u64), Refusal> {
     let mut steps = Steps::default();
-    let reason = properties(yaml, 0..yaml.len(), &mut steps)?.err();
+    let budget = yaml::Budget {
+        steps: u64::MAX,
+        steps_per_byte: 0,
+        ..yaml::BUDGET
+    };
+    let reason = properties(yaml, 0..yaml.len(), budget, &mut steps)?.err();
     Ok((reason, steps.count()))
 }
 
@@ -483,6 +489,7 @@ type Found<'s> = Result<(Properties<'s>, Vec<PropertyLink>), NoProperties>;
 fn properties<'s>(
     source: &'s str,
     yaml: Range<usize>,
+    budget: yaml::Budget,
     steps: &mut Steps,
 ) -> Result<Found<'s>, Refusal> {
     let most_in_links = MOST_IN_LINKS + TIMES_IN_LINKS * yaml.len();
@@ -491,7 +498,7 @@ fn properties<'s>(
         Stop::TooLarge => Ok(Err(NoProperties::TooLarge)),
         Stop::OutOfMemory => Err(Refusal::OutOfMemory),
     };
-    let properties = match yaml::read(source, yaml, yaml::BUDGET, steps) {
+    let properties = match yaml::read(source, yaml, budget, steps) {
         Ok(properties) => properties,
         Err(stop) => return reason(stop),
     };

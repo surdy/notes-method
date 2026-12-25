@@ -1446,6 +1446,10 @@ mod tests {
         let long = |length| format!("a: &a {}\nb: *a", "b".repeat(length));
         assert_eq!(stop(&long(64 * 6 - 1)), None);
         assert_eq!(stop(&long(64 * 6)), Some(Stop::TooLarge));
+        // Also as a key.
+        let long = |length| format!("a: &a {{{}: 1}}\nb: *a\nc: *a", "d".repeat(length));
+        assert_eq!(stop(&long(63)), None);
+        assert_eq!(stop(&long(64)), Some(Stop::TooLarge));
         assert_eq!(stop("[a, bcd]: 1"), None);
         assert_eq!(stop("[a, bcd]: 1\n[a, bce]: 1"), Some(Stop::TooLarge));
     }

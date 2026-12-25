@@ -260,6 +260,35 @@ const YAML: &[&str] = &[
     "[[a]]",
 ];
 
+/// What can be an item, also in brackets.
+const VALUES: &[&str] = &[
+    "b",
+    "1",
+    "1.5e3",
+    "~",
+    "2025-01-01",
+    "b c",
+    "\"b\"",
+    "'b'",
+    "\"\\\"b\\n\"",
+    "\"[[b]]\"",
+    "\"[b](c)\"",
+    "\"[[b\"",
+    "[]",
+    "[b, 1]",
+    "{b: 1, 2: c}",
+    "{{b}}",
+    "{[b, c]: 1}",
+    "&b c",
+    "!!str 1",
+    "[[b]]",
+];
+
+/// What can be in double quotes.
+const IN_QUOTES: &[&str] = &[
+    "b", "\u{e9}", " ", "'", ": ", "\\n", "\\\"", "\\\\", "\\u00e9", "\\ud83d", "\n ", "\n\n ", "\\\n ",
+];
+
 /// Any piece, in any place.
 #[derive(Clone, Debug)]
 pub struct Text {
@@ -278,30 +307,17 @@ impl Text {
         format!("{}{first}{second}{}", self.before, self.after)
     }
 
-    /// The steps for each byte at the large length, and how many times those at the small one that is. None, if the note is
-    /// refused.
+    /// The steps for each byte at the large length, and how many times those at the small one that is.
+    ///
+    /// They have to be counted without a limit. With one, a text that takes the square of its length is refused before that shows.
     ///
     /// An odd number of fences hides what is after them, and an even one does not. So the small length is that of two
     /// numbers in a row, and the one that takes more counts.
-    pub fn growth(
-        &self,
-        [small, large]: [usize; 2],
-        per_byte: impl Fn(&str) -> Option<f64>,
-    ) -> (Option<f64>, f64) {
+    pub fn growth(&self, [small, large]: [usize; 2], per_byte: impl Fn(&str) -> f64) -> (f64, f64) {
         let one_more = small + self.repeated.concat().len();
-        let small = [small, one_more].map(|bytes| per_byte(&self.of_length(bytes)));
-        let small = small.into_iter().flatten().reduce(f64::max);
-        let answer = per_byte(&self.of_length(large));
-        // If it is refused only because it is longer, the longest that is not shows how it grows.
-        let shorter = std::iter::successors(Some(large), |bytes| Some(bytes / 8 * 7));
-        let mut shorter = shorter.take_while(|bytes| *bytes > one_more);
-        let longest = answer.or_else(|| shorter.find_map(|bytes| per_byte(&self.of_length(bytes))));
-        let growth = match (small, longest) {
-            (Some(small), Some(longest)) => longest / small,
-            (Some(_), None) => f64::INFINITY,
-            (None, _) => 0.0,
-        };
-        (answer, growth)
+        let [small, one_more, large] =
+            [small, one_more, large].map(|bytes| per_byte(&self.of_length(bytes)));
+        (large, large / small.max(one_more))
     }
 
     /// Whether blocks can be in blocks, where a note can be refused for its work.
@@ -349,12 +365,30 @@ fn made_of(
             after: some(0, 3),
         };
         if !is_note {
-            // Most of these end at their first mistake, so some are short items of a list.
-            if text.repeated[1].is_empty() {
-                text.before = "a:".to_string();
-                text.repeated = [some(1, 2), some(1, 1)].map(|it| format!("\n- {it}"));
-            }
-            return Some(text);
+            // Most of these end at their first mistake, so most are something right that goes on for long.
+            let mut one = |pieces: &[&str]| pieces[below(pieces.len())].to_string();
+            let kind = one(&["", "", "list", "list", "flow", "pairs", "\"", "\"", "'", "|", "b"]);
+            let (before, after) = match &*kind {
+                "" => return Some(text),
+                "list" | "pairs" => ("a:".to_string(), ""),
+                "flow" => ("a: [".to_string(), "]"),
+                "|" => (one(&["a: |\n", "a: >\n", "a: |2+\n"]), ""),
+                quote => (format!("a: {quote}"), if quote == "b" { "" } else { quote }),
+            };
+            let mut part = || match &*kind {
+                "list" => format!("\n- {}", one(VALUES)),
+                "pairs" => format!("\n- a: {}\n  b: {}", one(VALUES), one(VALUES)),
+                "flow" => one(VALUES) + ", ",
+                "\"" => (0..3).map(|_| one(IN_QUOTES)).collect(),
+                "'" => one(&["b", " ", "''", "\"", "\\", "\n ", "\n\n ", ": "]),
+                "|" => one(&["  b\n", "  b\n", "\n", "   b\n", "  # b\n"]),
+                _ => one(&[" b", "\n c", "\n\n c", "#", "\n  - c", "\n  d\te"]),
+            };
+            return Some(Text {
+                before,
+                repeated: [part(), part()],
+                after: after.to_string(),
+            });
         }
         // What is found in these is often dropped, and must not be read again for all that start later: in a
         // comment, in a table, and where no level is left.

@@ -104,6 +104,8 @@ fn values() {
         ("+.5", "0.5"),
         ("1e+3", "1000"),
         ("-.inf", "-inf"),
+        ("+.inf", "inf"),
+        ("+.INF", "inf"),
         ("-", "Malformed"),
         ("+", "\"+\""),
         (".", "\".\""),
@@ -134,6 +136,10 @@ fn texts() {
     check("\"b\n\n  c \\\n  d\\\n\n  e\"", r#""b\nc d e""#);
     check("\"b \t\n  c\"", "\"b c\"");
     check(r#""\x41\ud83d\ude00\ud83d\/\ \t""#, "\"A😀\u{fffd}/ \\t\"");
+    check(r#""b\nc \"d\" \\ e""#, r#""b\nc \"d\" \\ e""#);
+    let others = "\"\\0\\a\\b\\t\\\t\\v\\f\\r\\e\\ \\N\\_\\L\\P\"";
+    let expected = "\0\u{7}\u{8}\t\t\u{b}\u{c}\r\u{1b} \u{85}\u{a0}\u{2028}\u{2029}";
+    check(others, &format!("{expected:?}"));
     check(r#""\ud83d\u0041""#, "\"\u{fffd}A\"");
     check("'it''s'", "\"it's\"");
     check("'b\n\n\n  c'", r#""b\n\nc""#);
@@ -612,14 +618,17 @@ fn steps_grow_with_the_yaml() {
 /// The example `slow` does this with more texts and longer ones, and with their times.
 #[test]
 fn random_yaml_takes_no_longer_if_it_is_longer() {
-    let per_byte = |yaml: &str| Some(count_for_yaml(yaml).unwrap().1 as f64 / yaml.len() as f64);
     let mut have_properties = 0;
     for text in slow::yaml(1).take(3_000) {
-        let growth = text.growth([1 << 12, 1 << 15], per_byte).1;
+        let per_byte = |yaml: &str| count_for_yaml(yaml).unwrap().1 as f64 / yaml.len() as f64;
+        let (steps, growth) = text.growth([1 << 12, 1 << 15], per_byte);
         assert!(growth <= 3.0, "{text:?}: {growth} times as much");
-        have_properties += usize::from(count_for_yaml(&text.of_length(1)).unwrap().0.is_none());
+        // As much as there may be, without what is allowed for short ones.
+        assert!(steps <= 64.0, "{text:?}: {steps} steps for each byte");
+        let reason = count_for_yaml(&text.of_length(1 << 12)).unwrap().0;
+        have_properties += usize::from(reason.is_none());
     }
-    assert!(have_properties > 50, "{have_properties}");
+    assert!(have_properties > 1_000, "{have_properties}");
 }
 
 /// Nothing calls itself. So even without optimizing, this is enough, with the parser for the links.

@@ -78,6 +78,9 @@ remark-parse itself:
 | `collapse-white-space` 1.0.6, `trim` 0.0.1, `trim-trailing-lines` 1.1.4, `ccount` 1.1.0, `repeat-string` 1.6.1, `vfile-location` 3.2.0 | small helpers |
 | `state-toggle` 1.0.3, `unherit` 1.1.3, `inherits` 2.0.4, `xtend` 4.0.2, `unist-util-remove-position` 2.0.1, `unist-util-visit` 2.0.3, `unist-util-visit-parents` 3.1.1, `unist-util-is` 4.1.0, `@types/unist` 2.0.11 | JavaScript plumbing, nothing to port |
 
+The reader of the YAML in properties is a part of the crate too (`yaml.rs`), and no port: the npm package `yaml` was
+only run to compare answers, and its source not read.
+
 Nothing else is covered: no other version of remark-parse, not micromark, and no plugin for remark,
 such as those for math, footnotes or frontmatter, although they are public. To use one, ask the
 maintainer and change this list first. Archives are unpacked outside the repository, and are never
