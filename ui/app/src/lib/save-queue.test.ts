@@ -1,3 +1,4 @@
+import { get } from 'svelte/store';
 import { describe, expect, it } from 'vitest';
 
 import { ApiError } from './api/core.ts';
@@ -109,7 +110,10 @@ describe('what the queue sends', () => {
 				notes[path] = { body: content, hash: `${notes[path].hash}+` };
 				return { path, hash: notes[path].hash };
 			},
-			getNote: async (_vault, path) => notes[path] as NoteDetail,
+			getNote: async (_vault, path) => {
+				if (!notes[path]) throw new ApiError('gone', 404);
+				return notes[path] as NoteDetail;
+			},
 			keepRefused: ({ path, content }, error) =>
 				void kept.push(`${path} ${content} ${(error as ApiError).status}`),
 			schedule: () => 0,
@@ -132,6 +136,75 @@ describe('what the queue sends', () => {
 		expect(notes['a.md'].body).toBe('theirs');
 		expect(kept).toEqual(['a.md mine 409']);
 		expect(await waiting()).toEqual([]);
+	});
+
+	it('tries again after a 429', async () => {
+		const { queue, state, kept, save, waiting } = await setup();
+		state.refuse = () => 429;
+		expect((await save('a.md')).queued).toBe(true);
+		await queue.flushOnReconnect();
+		expect(kept).toEqual([]);
+		expect(await waiting()).toEqual(['a.md']);
+	});
+
+	it('sends nothing behind a save that got no answer', async () => {
+		const { queue, state, sent, save } = await setup();
+		for (const path of ['a.md', 'b.md']) await save(path);
+		sent.length = 0;
+		state.refuse = (path) => (path === 'a.md' ? 503 : null);
+		await queue.flushOnReconnect();
+		expect(sent).toEqual(['a.md v0']);
+	});
+
+	it('keeps a newer text that comes while the older one is sent, with the new version', async () => {
+		const { queue, notes, state, save, sent } = await setup();
+		await save('a.md', 'one');
+		state.refuse = () => {
+			// Typed meanwhile. The version of the older text is not known yet.
+			void offlineQueue.enqueue({
+				vault: 'v',
+				path: 'a.md',
+				content: 'two',
+				timestamp: 1,
+				retryCount: 0,
+				expectedHash: 'v0'
+			});
+			return null;
+		};
+		await queue.flushOnReconnect();
+		expect(notes['a.md'].body).toBe('one');
+		expect(await offlineQueue.getAll()).toMatchObject([{ content: 'two', expectedHash: 'v0+' }]);
+		state.refuse = () => null;
+		await queue.flushOnReconnect();
+		expect(sent.at(-1)).toBe('a.md v0+');
+		expect(notes['a.md'].body).toBe('two');
+	});
+
+	it('drops the older text of a note once a newer one is saved', async () => {
+		const { state, save, waiting } = await setup();
+		await save('a.md', 'one');
+		state.refuse = () => null;
+		await save('a.md', 'two');
+		expect(await waiting()).toEqual([]);
+	});
+
+	it('leaves nothing to click on after a refusal', async () => {
+		const { queue, state, save } = await setup();
+		await save('a.md');
+		state.refuse = () => 422;
+		await queue.flushOnReconnect();
+		expect(get(queue.saveState)).toBe('idle');
+		await expect(save('b.md')).rejects.toThrow('refused');
+		expect(get(queue.saveState)).toBe('idle');
+	});
+
+	it('says that a note is gone, and not that it was changed', async () => {
+		const { queue, notes, state, kept, save } = await setup();
+		await save('a.md');
+		delete notes['a.md'];
+		state.refuse = () => 409;
+		await queue.flushOnReconnect();
+		expect(kept).toEqual(['a.md mine 404']);
 	});
 
 	it.each([403, 404, 409, 422])('goes on with the next save after a %i', async (status) => {
@@ -176,6 +249,20 @@ describe('what the queue sends', () => {
 		expect(notes['a.md'].body).toBe('old');
 	});
 
+	it('keeps a refused save of an earlier version as one that may replace nothing', async () => {
+		for (const { id } of await offlineQueue.getAll()) await offlineQueue.dequeue(id);
+		for (const { id } of keptTexts.all()) keptTexts.remove(id);
+		const queue = new SaveQueue({
+			autoInit: false,
+			getNote: async () => ({ hash: 'v0', body: 'old' }) as NoteDetail
+		});
+		const old = { vault: 'v', path: 'a.md', content: 'mine', timestamp: 0, retryCount: 0 };
+		await offlineQueue.enqueue(old);
+		await queue.flushOnReconnect();
+		expect(keptTexts.all()).toMatchObject([{ text: 'mine', hash: '', failed: { kind: 'changed' } }]);
+		for (const { id } of keptTexts.all()) keptTexts.remove(id);
+	});
+
 	it('gives the text of a page that is gone to the user, once', async () => {
 		for (const { id } of await offlineQueue.getAll()) await offlineQueue.dequeue(id);
 		const queue = new SaveQueue({
@@ -197,5 +284,102 @@ describe('what the queue sends', () => {
 			['a.md', 'mine', 'v0', failed],
 			['b.md', 'mine too', 'v0', failed]
 		]);
+	});
+});
+
+describe('two windows with one queue', () => {
+	/** A daemon with two notes, and the queues of two windows that hear of each other. */
+	async function setup() {
+		for (const { id } of await offlineQueue.getAll()) await offlineQueue.dequeue(id);
+		const notes: Record<string, { body: string; hash: string }> = {
+			'a.md': { body: 'old', hash: 'v0' },
+			'b.md': { body: 'old', hash: 'v0' }
+		};
+		const state = { isDown: true };
+		const sent: string[] = [];
+		const told: string[] = [];
+		const channels: Pick<BroadcastChannel, 'postMessage' | 'onmessage'>[] = [];
+		let last: Promise<void> = Promise.resolve();
+		const windows = ['A', 'B'].map((name) => {
+			const channel: (typeof channels)[number] = {
+				onmessage: null,
+				postMessage(data: unknown) {
+					for (const other of channels) {
+						const event = { data: structuredClone(data) } as MessageEvent;
+						if (other !== channel) other.onmessage?.call(other as BroadcastChannel, event);
+					}
+				}
+			};
+			channels.push(channel);
+			const queue = new SaveQueue({
+				autoInit: false,
+				channel,
+				alone: (work) => (last = last.then(work)),
+				putNote: async (_vault, path, content, expectedHash) => {
+					await Promise.resolve();
+					if (state.isDown) throw new ApiError('down', 503);
+					sent.push(`${name} ${path} ${content}`);
+					if (expectedHash !== notes[path].hash) throw new ApiError('conflict', 409);
+					notes[path] = { body: content, hash: `${notes[path].hash}+` };
+					return { path, hash: notes[path].hash };
+				},
+				getNote: async (_vault, path) => notes[path] as NoteDetail,
+				keepRefused: ({ content }) => void told.push(`${name} keeps ${content}`),
+				schedule: () => 0,
+				cancel: () => {}
+			});
+			const save = (path: string, text: string) =>
+				queue.save('v', path, text, {
+					expectedHash: notes[path].hash,
+					later: {
+						onSending: () => {},
+						onSent: (hash) => told.push(`${name} ${text} sent ${hash}`),
+						onError: () => {},
+						onGivenUp: (error) => told.push(`${name} ${text} ${(error as ApiError).status}`)
+					}
+				});
+			return { queue, save };
+		});
+		const settle = () => new Promise((resolve) => setTimeout(resolve, 20));
+		return { a: windows[0], b: windows[1], notes, state, sent, told, settle };
+	}
+
+	it('sends each save once, and both hear of theirs', async () => {
+		const { a, b, state, sent, told, settle } = await setup();
+		await a.save('a.md', 'of A');
+		await b.save('b.md', 'of B');
+		state.isDown = false;
+		await Promise.all([a.queue.flushOnReconnect(), b.queue.flushOnReconnect()]);
+		await settle();
+		expect(sent).toHaveLength(2);
+		expect(told.sort()).toEqual(['A of A sent v0+', 'B of B sent v0+']);
+		for (const { queue } of [a, b]) {
+			expect(get(queue.queuedCount)).toBe(0);
+			expect(['saved', 'idle']).toContain(get(queue.saveState));
+		}
+	});
+
+	it('do not say "Save failed" any more when the other one saved it', async () => {
+		const { a, b, state, told, settle } = await setup();
+		await a.save('a.md', 'of A');
+		expect(get(a.queue.saveState)).toBe('failed-retrying');
+		state.isDown = false;
+		await b.queue.retryAll();
+		await settle();
+		expect(told).toEqual(['A of A sent v0+']);
+		expect(get(a.queue.saveState)).toBe('idle');
+	});
+
+	it('hear of a refusal, and of a text that took the place of theirs', async () => {
+		const { a, b, notes, state, told, settle } = await setup();
+		await a.save('a.md', 'of A');
+		await b.save('a.md', 'of B');
+		await b.save('b.md', 'late');
+		notes['b.md'].hash = 'v7';
+		state.isDown = false;
+		await a.queue.flushOnReconnect();
+		await settle();
+		expect(notes['a.md'].body).toBe('of B');
+		expect(told.sort()).toEqual(['A keeps late', 'A of A 409', 'B late 409', 'B of B sent v0+']);
 	});
 });

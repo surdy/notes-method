@@ -123,7 +123,8 @@ export async function dequeue(id: number): Promise<void> {
 
 export async function getAll(): Promise<QueuedSaveRecord[]> {
 	if (!canUseIndexedDb()) {
-		return [...memoryQueue].sort((left, right) => left.timestamp - right.timestamp);
+		// Copies, as the database gives them: a newer text changes the record itself.
+		return memoryQueue.map((record) => ({ ...record })).sort((left, right) => left.timestamp - right.timestamp);
 	}
 
 	const records = await withDatabase('readonly', async (store) => {
@@ -153,7 +154,8 @@ export async function clear(): Promise<void> {
 
 export async function get(id: number): Promise<QueuedSaveRecord | undefined> {
 	if (!canUseIndexedDb()) {
-		return memoryQueue.find((record) => record.id === id);
+		const record = memoryQueue.find((record) => record.id === id);
+		return record && { ...record };
 	}
 
 	const record = await withDatabase('readonly', async (store) => {

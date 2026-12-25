@@ -196,6 +196,8 @@ function openNoteText(vault: string, path: string, hash: string, id?: string): N
 		markSaved();
 		ifOpen(() => {
 			dirty = note.isUnsaved();
+			// Another window sent our text, and we saw the change before we heard of it.
+			if (conflictBanner?.hash === hash) conflictBanner = null;
 			drainOutcomes(externalChangeDedup.recordSavedHash(hash, dirty));
 		});
 	};

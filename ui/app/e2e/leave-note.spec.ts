@@ -1,4 +1,7 @@
-import { expect, test, type Page, type Route } from '@playwright/test';
+import { expect as expectSoon, test, type Page, type Route } from '@playwright/test';
+
+// Pages are loaded again here, which takes a while when other tests run too.
+const expect = expectSoon.configure({ timeout: 20_000 });
 
 type Note = { body: string; hash: string; raw_frontmatter?: string };
 
@@ -456,4 +459,55 @@ test('without locks, a second window leaves the texts of the first alone', async
 
 	await page.goto('about:blank');
 	await expect.poll(() => daemon.text('made-up/First.md'), { timeout: 20_000 }).toBe('first changed');
+});
+
+test('two windows send what waits once, and both go on', async ({ page, context }) => {
+	const daemon = await open(page);
+	const second = await context.newPage();
+	await second.goto('/app/?vault=made-up');
+	await expect(editor(second)).toHaveText('first');
+	await second.getByRole('tab', { name: 'Second' }).click();
+	await expect(editor(second)).toHaveText('second');
+
+	daemon.answer = () => 503;
+	await type(page, ' of one');
+	await type(second, ' of two');
+	const retry = (window: Page) => window.getByText('Save failed - Click to retry');
+	await expect(retry(page)).toBeVisible();
+	await expect(retry(second)).toBeVisible();
+
+	daemon.saves = [];
+	daemon.answer = () => 200;
+	await retry(second).click();
+	await expect.poll(() => daemon.saves.length).toBe(2);
+	await expect(retry(page)).toHaveCount(0);
+	await expect(retry(second)).toHaveCount(0);
+
+	await type(page, ' and more');
+	await type(second, ' and more');
+	await expect.poll(() => daemon.text('made-up/First.md')).toBe('first of one and more');
+	await expect.poll(() => daemon.text('made-up/Second.md')).toBe('second of two and more');
+	expect(daemon.saves.filter((save) => !save.endsWith('200'))).toEqual([]);
+	expect(daemon.saves).toHaveLength(4);
+	for (const window of [page, second]) {
+		await expect(window.getByText('changed on disk')).toHaveCount(0);
+		await expect(notice(window)).toHaveCount(0);
+	}
+});
+
+test('a text for a note that is gone says so', async ({ page }) => {
+	const daemon = await open(page);
+	daemon.answer = () => 503;
+	await type(page, ' changed');
+	await page.getByRole('tab', { name: 'Second' }).click();
+	await expect(notice(page)).toContainText('First.md');
+	await page.route('**/notes/First.md', (route) =>
+		route.fulfill({
+			status: route.request().method() === 'PUT' ? 409 : 404,
+			json: { error: 'made up' }
+		})
+	);
+	await page.getByText('Save failed - Click to retry').click();
+	await expect(notice(page)).toContainText('not there any more');
+	await expect(page.getByText('Save failed')).toHaveCount(0);
 });
