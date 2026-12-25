@@ -629,7 +629,7 @@ captures. The places below are a first proposal.
 | Wikilinks, embeds | inline, before links | #316, #318 |
 | Callouts | a quote whose first line starts with `[!type]`, decided on the pieces, before the inlines | #319 |
 | Tasks | the start of an item, with any character | #319 |
-| Tags | inline at `#`, depending on the character before it | #320 |
+| Tags | inline at `#`, after white space or where a text starts, see "Tags" | #320 |
 | Block ids | the end of a leaf block's content, cut off before the inlines | #320 |
 | Comments `%%` | a start of a block **and** of an inline, as they can go across blank lines | #321 |
 | Math `$$`, `$` | the same | #321 |
@@ -639,6 +639,24 @@ captures. The places below are a first proposal.
 Notesmith's own syntax, configured task statuses and inline fields, is not Obsidian's and stays out.
 An adapter finds it in the tree: the statuses from the character of the task, the fields in nodes of
 text (#319).
+
+### Tags
+
+remark-parse 8 has none. By the captures in `handwritten/tags` and `interactions/beside-text`:
+
+- **A `#` starts one after white space, and where a text starts**: at the start of a block, a cell, emphasis or
+  the text of a link, and behind anything that is no text. So `#one#two` are two, `[x]#urgent` has one because `[x]`
+  is a reference, and `[#tag]` has one. After a letter, a digit, an emoji or any punctuation there is none. An escape
+  or an entity is no `#`, and an entity before it is text.
+- **It goes on** to white space, to ASCII punctuation other than `-`, `_` and `/`, and to General Punctuation,
+  U+2000 to U+206F. That has the zero width joiner, so an emoji of several ends after the first (`tags/unicode-emoji-tags`),
+  but not `。` and `、`. It takes a `_` that would start or end emphasis, unless the tag is in that emphasis.
+- **Digits of ASCII alone are none**: `#2024`, `#000`. With anything else they are, also `#12/34` and `#١٢٣`.
+- A link around a tag ends where the tag starts, as with a link in a link. The page and the metadata have the tag as the note
+  has it, in its case and its Unicode form. Tags in properties are not in `tags`.
+- **In maths and in code there is none.** Maths is still text (#321), so `Around::start_maths` finds where it ends, only
+  for tags. And `starts_code_in_task` finds a fence behind the mark of a task, until #319. Between `==` and `==`, only a tag after white
+  space is found, until #321.
 
 ## What is slow or unsafe in remark-parse 8
 
@@ -740,7 +758,7 @@ Each is a branch and a review of its own, on top of the one before.
 | 7 | Addresses without markers | only where links are not switched off | `Around::is_highlight`, which came with it, goes with #321 |
 | 8 | Tables | the content of a cell needs all inlines | `Around::is_table`, which is gone |
 
-`hides` in `block.rs`, for comments and maths, and `Around::is_comment` stay until #321. `hides` is asked in
+`hides` in `block.rs`, for comments and maths, and `Around::is_comment` and `start_maths` stay until #321. `hides` is asked in
 three places that have to agree, and that go together: for the first line of a block (`block`), for the later
 lines of a paragraph (`paragraph`), and again for those lines when `block` works out what is hidden after it.
 
@@ -772,6 +790,14 @@ then.
 |---|---|
 | links count at any size | a note of one line, longer than 4 MiB, with one link |
 | no `href`, as for one that is not there (`wikilinks/boundary-square-brackets-data-as-target`) | a link to a note that is there, and is called `data: a` |
+
+| each line that ends a table can start the next one | the lines `a\|`, `-\|`, `\|b\|`, `\|-\|`, `\|c\|`: two tables? |
+| spaces and tabs before a `\|` are nothing | `  \|a\|` above `\|-\|`: a table? |
+| a line without the marker of its quote or item stays in it, if it does not start like the table | `> \|a\|`, `> \|-\|`, `b \| c`: is the last line a paragraph in the quote? |
+| only six characters of U+2000 to U+206F are captured, and all of them end a tag | `#a\u2020b #a\u2030b` |
+| punctuation of other blocks is part of a tag | `#a\u2e3ab #a\u00a7b #a\u3000b` |
+| a tag starts behind all that is no text, such as code, a link, an escape, or a tag of HTML | `` `a`#b `` and `[a](b)#c`, `\\*#d`, `<b>#e</b>`, `[[f]]#g` |
+| white space before a tag is `\s` as in JavaScript | `a\u00a0#b a\u3000#c` |
 
 What wins where Obsidian's own syntax meets the rest, `%%`, `$` and `==` against emphasis, code,
 links and tables, is for #314.

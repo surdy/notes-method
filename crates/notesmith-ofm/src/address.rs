@@ -32,7 +32,7 @@ fn each_meant(note: &Document, part: NodeId, take: &mut Take) -> Result<bool, Re
 fn take_meaning(note: &Document, id: NodeId, take: &mut Take) -> Result<bool, Refusal> {
     let source = note.source(id);
     let text = match note.kind(id) {
-        Kind::Text => source,
+        Kind::Text | Kind::Tag => source,
         Kind::Escape => source.get(1..).unwrap_or_default(),
         Kind::Entity => {
             // An address has none without `;`, where both rules are the same.

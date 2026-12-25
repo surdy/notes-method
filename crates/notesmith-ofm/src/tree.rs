@@ -71,6 +71,8 @@ pub enum Kind {
     ///
     /// Or an address as it is in a text: `https://…`, `www.…`, or that of a mail. The last two lack their scheme.
     Address,
+    /// `#name`, or `#name/name`. It has no children, and what it says is all of its text.
+    Tag,
     /// Code in a line. Its children are its content, without a space or a line ending that is only
     /// there to keep the backticks apart from it.
     CodeSpan,
@@ -205,6 +207,7 @@ impl Kind {
                 | Self::Wikilink
                 | Self::InlineHtml
                 | Self::Address
+                | Self::Tag
                 | Self::Emphasis
                 | Self::Strong
                 | Self::Strikethrough

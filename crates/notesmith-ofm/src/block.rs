@@ -744,6 +744,11 @@ fn paragraph(
     count
 }
 
+/// Whether a block of code starts here.
+pub(crate) fn starts_fence(line: &str) -> bool {
+    opening_fence(line).is_some()
+}
+
 /// Whether a line that follows one of a paragraph belongs to it too.
 ///
 /// Based on remark-parse 8.0.3, `lib/tokenize/paragraph.js` with the option `commonmark`, © Titus

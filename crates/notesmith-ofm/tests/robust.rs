@@ -304,7 +304,7 @@ fn steps_are_counted() {
     let expected = [
         ("a b\n", 40),
         ("# a\n===\n***\n a\n--\n", 174),
-        ("%%\na\n%%\na\n$$\nb\n$$\n", 144),
+        ("%%\na\n%%\na\n$$\nb\n$$\n", 147),
         ("```a\nb\n```\n\tc\n\n", 104),
         ("a ` `b` ``\\*\n", 119),
         ("a   \nb\n", 65),
@@ -326,6 +326,7 @@ fn steps_are_counted() {
         ("a_b@c.d e@f www.g_h &copy@ &lt;\n", 263),
         ("https://a.b/c(d)).;&lt; www.e.f\n", 228),
         ("www.a.b/c)(d)www.e.f\n", 172),
+        ("a #b_c#1 #2 $d$ #e\n", 123),
         ("==www.a.b/c==d www.e\n", 163),
         ("a|b\n-|:-\n c\\||d|\n", 127),
         ("[a]: b\n[c d]: <e> 'f'\n\n[a][c D] [e]\n", 251),

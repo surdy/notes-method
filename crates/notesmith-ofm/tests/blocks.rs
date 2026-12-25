@@ -201,6 +201,7 @@ fn short_node(note: &Document, id: NodeId) -> String {
         Kind::Html => format!("⟦{}⟧", children()),
         Kind::InlineHtml => format!("⟨{}⟩", children()),
         Kind::Address => format!("@({})", children()),
+        Kind::Tag => format!("‹{text}›"),
         Kind::Emphasis => format!("/{}/", children()),
         Kind::Strong => format!("+{}+", children()),
         Kind::Strikethrough => format!("-{}-", children()),
@@ -237,7 +238,7 @@ fn headings_with_marks() {
     // commonmark/atx-headings
     assert_eq!(short("# a\n## a\n###### a\n"), "(1 a) (2 a) (6 a)");
     assert_eq!(short("####### foo\n"), "####### foo");
-    assert_eq!(short("#5 bolt\n\n#hash\n"), "#5 bolt #hash");
+    assert_eq!(short("#5 bolt\n\n#hash\n"), "#5 bolt ‹#hash›");
     assert_eq!(short("\\## foo\n"), "^## foo");
     assert_eq!(short("#      foo     \n"), "(1 foo)");
     assert_eq!(

@@ -26,6 +26,8 @@ pub struct Metadata<'s> {
     /// What stands in the note itself, such as pictures of the vault. In order too. So far it lacks those in
     /// double brackets.
     pub embeds: Vec<Link<'s>>,
+    /// Those in texts, in order. Not those that properties name.
+    pub tags: Vec<Tag<'s>>,
     /// All definitions, whether or not something refers to them, and also those whose name is taken. In order too.
     pub reference_links: Vec<ReferenceLink>,
     /// How many links lead to each file, by the path that the resolver gave, and in the order of the
@@ -69,6 +71,15 @@ pub struct Link<'s> {
     /// The text that the page shows. Of an embed it has the size too.
     pub shown: Cow<'s, str>,
     /// With its brackets and its address.
+    pub position: Position,
+}
+
+/// A tag in a text.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Tag<'s> {
+    /// With its `#`, and as it stands in the note, also if another one differs only in case.
+    pub tag: &'s str,
+    /// All of it.
     pub position: Position,
 }
 
@@ -186,12 +197,14 @@ pub fn extract<'s>(
     let is_link = |id: &NodeId| matches!(note.kind(*id), Kind::Wikilink | Kind::Link);
     let is_embed = |id: &NodeId| note.kind(*id) == Kind::Image;
     let is_definition = |id: &NodeId| note.kind(*id) == Kind::Definition;
+    let is_tag = |id: &NodeId| note.kind(*id) == Kind::Tag;
     let is_heading = |id: &NodeId| matches!(note.kind(*id), Kind::Heading(_));
-    let (sections, headings, links, embeds, definitions) = (
+    let (sections, headings, links, embeds, tags, definitions) = (
         note.children(note.root()).count(),
         note.children(note.root()).filter(is_heading).count(),
         note.walk().filter(is_link).count(),
         note.walk().filter(is_embed).count(),
+        note.walk().filter(is_tag).count(),
         note.walk().filter(is_definition).count(),
     );
     let out_of_memory = |_| Refusal::OutOfMemory;
@@ -212,6 +225,10 @@ pub fn extract<'s>(
         .try_reserve_exact(embeds)
         .map_err(out_of_memory)?;
     metadata
+        .tags
+        .try_reserve_exact(tags)
+        .map_err(out_of_memory)?;
+    metadata
         .reference_links
         .try_reserve_exact(definitions)
         .map_err(out_of_memory)?;
@@ -229,6 +246,12 @@ pub fn extract<'s>(
                 metadata.reference_links.push(ReferenceLink {
                     id: text(Kind::Label)?,
                     link: text(Kind::Destination)?,
+                    position: points.position(note, id),
+                });
+            }
+            if is_tag(&id) {
+                metadata.tags.push(Tag {
+                    tag: note.source(id),
                     position: points.position(note, id),
                 });
             }

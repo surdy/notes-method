@@ -1,4 +1,4 @@
-//! What is inside of a text: escapes, entities, line breaks, code, wikilinks, tags, images, and emphasis and
+//! What is inside of a text: escapes, entities, line breaks, code, wikilinks, tags, HTML, images, and emphasis and
 //! links, which can have all of them in them.
 //!
 //! Based on remark-parse 8.0.3, `lib/tokenize/escape.js` and `lib/tokenize/code-inline.js`, © Titus
@@ -6,13 +6,15 @@
 //! THIRD-PARTY.md. Changed: ported to work on pieces of the file, and where code ends is looked up.
 
 use crate::bare::{self, Bare, Known};
+use crate::block::starts_fence;
+use crate::chars::is_white_space;
 use crate::entity::{self, Rules};
 use crate::link::{Found, Links, Span};
 use crate::marks::Marks;
 use crate::raw_html::{self, Finder};
 use crate::source::{Answer, Content, Piece, Place, Steps, offset, parts};
 use crate::tree::{Builder, Kind, Refusal};
-use crate::wikilink;
+use crate::{tag, wikilink};
 use std::ops::Range;
 
 /// Goes through all inlines of a note, in the order of the note.
@@ -69,6 +71,9 @@ impl Inlines {
         // Everything from here to `place` is text.
         let mut text = place;
         let mut around = Around::default();
+        if starts_code_in_task(first.text(source)) {
+            around.no_tags_until = u32::MAX;
+        }
         let mut known = Known::default();
         // An entity is text too, so no other inline is tried because of it.
         let mut after_entity = None;
@@ -243,6 +248,26 @@ impl Inlines {
                         place.at += 1;
                     }
                 }
+                [b'#', ..] => {
+                    // After white space, or where a text starts, which is behind a tag too. An entity is text.
+                    let before = source.get(line.start as usize..place.at as usize);
+                    let before = before.and_then(|it| it.chars().next_back());
+                    let is_start = place.at == text.at && after_entity != Some(place.at);
+                    let can_be_tag = is_start || before.is_none_or(is_white_space);
+                    let is_in_maths = place.at < around.no_tags_until;
+                    let found = Some(()).filter(|()| can_be_tag && !is_in_maths);
+                    let found = found.and_then(|()| tag::length(content.text(place), steps));
+                    if let Some(length) = found {
+                        add_text(lines, text, place, tree);
+                        let end = place.at + offset(length);
+                        tree.leaf(Kind::Tag, place.at, end);
+                        place.at = end;
+                        text = place;
+                    } else {
+                        place.at += 1;
+                    }
+                }
+                [b'$', ..] => place.at += around.start_maths(&content, place, steps),
                 [b'%', b'%', ..] => {
                     around.is_comment = !around.is_comment;
                     place.at += 2;
@@ -418,6 +443,11 @@ struct Around {
     /// Until #321.
     is_highlight: bool,
     equal: Answer<u32>,
+    /// What is before this is maths, by `math/boundary-tag-inside`, until #321. Or code in a task, until #319.
+    no_tags_until: u32,
+    /// Where maths ends that starts with one `$`, and with two.
+    dollar: Answer<u32>,
+    dollars: Answer<u32>,
 }
 
 impl Around {
@@ -438,6 +468,26 @@ impl Around {
         ends.into_iter().flatten().min().unwrap_or(u32::MAX)
     }
 
+    /// Returns how long its mark is, or 1 if it starts nothing.
+    fn start_maths(&mut self, content: &Content, place: Place, steps: &mut Steps) -> u32 {
+        if place.at < self.no_tags_until {
+            return 1;
+        }
+        let (length, end) = match content.rest(place) {
+            [b'$', b'$', ..] => {
+                let find = || find_pair(content, place.after(2), b"$$", steps);
+                (2, self.dollars.get(place.after(2), find))
+            }
+            [b'$', next, ..] if !matches!(next, b' ' | b'\t') => {
+                let find = || find_dollar(content, place.after(1), steps);
+                (1, self.dollar.get(place.after(1), find))
+            }
+            _ => return 1,
+        };
+        self.no_tags_until = end.unwrap_or(self.no_tags_until);
+        length
+    }
+
     fn percent(&mut self, content: &Content, start: Place, steps: &mut Steps) -> Option<u32> {
         if !self.is_comment {
             return None;
@@ -445,6 +495,40 @@ impl Around {
         self.percent
             .get(start, || find_pair(content, start, b"%%", steps))
     }
+}
+
+/// As [`find_pair`], for the `$` that ends maths. It has no space before it, no digit after it, and is not escaped.
+fn find_dollar(content: &Content, start: Place, steps: &mut Steps) -> (u32, Option<u32>) {
+    let block = Content::of_block(content.source, content.lines).unwrap_or(*content);
+    let mut place = Some(start);
+    while let Some(from) = place {
+        let text = block.rest(from);
+        let before = std::iter::once(&b'a').chain(text);
+        let after = text.iter().skip(1).chain([&b' ']);
+        let ends = |((before, it), after): ((&u8, &u8), &u8)| {
+            *it == b'$' && !matches!(before, b' ' | b'\t' | b'\\') && !after.is_ascii_digit()
+        };
+        let at = before.zip(text).zip(after).position(ends);
+        steps.add(at.unwrap_or(text.len()) + 1);
+        if let Some(at) = at {
+            let at = from.at + offset(at);
+            return (at, Some(at));
+        }
+        place = block.next_line(from);
+    }
+    (block.block_end(), None)
+}
+
+/// Whether an item is a task with a fence right after its mark. Tasks are not read until #319, so that is text, but
+/// what is in it is none, by `in-tasks/code-block--tildes-at-once`.
+fn starts_code_in_task(line: &str) -> bool {
+    let after = line.strip_prefix('[').map(|it| {
+        let mut characters = it.chars();
+        characters.next();
+        characters.as_str()
+    });
+    let after = after.and_then(|it| it.strip_prefix("] "));
+    after.is_some_and(starts_fence)
 }
 
 /// The next of these marks in the block, and up to where that is known.
@@ -720,7 +804,7 @@ fn is_escapable(byte: u8) -> bool {
 fn can_start(byte: &u8) -> bool {
     matches!(
         byte,
-        b'\\' | b'`' | b'[' | b'!' | b'%' | b'=' | b'<' | b'&' | b'*' | b'_' | b'~'
+        b'\\' | b'`' | b'[' | b'!' | b'#' | b'$' | b'%' | b'=' | b'<' | b'&' | b'*' | b'_' | b'~'
     )
 }
 

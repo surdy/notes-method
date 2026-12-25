@@ -241,6 +241,17 @@ impl Writer<'_> {
                 self.trim = Trim::No;
                 self.is_after_line = false;
             }
+            Kind::Tag => {
+                self.leave_link(id);
+                self.html.push(r#"<a class="tag""#);
+                self.html.push_attribute("href", text);
+                self.html
+                    .push(r#" target="_blank" rel="noopener nofollow">"#);
+                self.html.push_text(text);
+                self.html.push("</a>");
+                self.trim = Trim::No;
+                self.is_after_line = false;
+            }
             // Until it is made safe (#322), HTML is text, like all that is in it.
             Kind::InlineHtml => {}
             Kind::Html if parent == Some(Kind::Document) => {

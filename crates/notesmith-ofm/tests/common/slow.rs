@@ -107,6 +107,14 @@ const PIECES: &[&str] = &[
     "<a://b>",
     "<a@b",
     "<div>",
+    // Tags.
+    "#",
+    "#a",
+    "$",
+    "$$",
+    "$a$",
+    " #a/",
+    " #1",
     // Addresses without markers.
     "@",
     "a@",

@@ -101,7 +101,7 @@ function parse(texts) {
 const value = ({ kind, source, children }) =>
   kind === 'Escape' ? source.slice(1).replace(/\r\n?/g, '\n')
   : kind === 'Entity' ? decode(source)
-  : kind === 'Text' ? source.replace(/\r\n?/g, '\n')
+  : kind === 'Text' || kind === 'Tag' ? source.replace(/\r\n?/g, '\n')
   : children.filter((child) => child.kind !== 'Info').map(value).join('')
 
 // A part of a link, or nothing.
@@ -341,9 +341,10 @@ const texts = (pieces, starts) =>
   })
 // Obsidian's comments can hide blocks, and remark-parse 8 has none. A `==` ends an address without markers, if there
 // was one before it. In a table, remark-parse 8 keeps a space after a backslash at the end of a cell, unlike the
-// captures.
+// captures. A tag takes a `_`, and what would be an address, both of which are something else without tags.
+const isAddress = /www\.|:\/\/|@/i
 const isOther = (text) =>
-  /%%/.test(text) || (/==[^]*==/.test(text) && /www\.|:\/\/|@/i.test(text)) || (/\|/.test(text) && /\\[ \t]+(\||[\r\n]|$)/.test(text))
+  /%%/.test(text) || /#\S*_/.test(text) || (/#\S/.test(text) && isAddress.test(text)) || (/==[^]*==/.test(text) && isAddress.test(text)) || (/\|/.test(text) && /\\[ \t]+(\||[\r\n]|$)/.test(text))
 const random = (pieces, starts) =>
   texts(pieces, starts).map((text) => ({ text, expected: isOther(text) ? undefined : theirs(text) }))
 const lines = report(`remark-parse 8, any text, seed ${seed}`, random(general, ['a', '', 'a\n', mark]))
@@ -502,15 +503,15 @@ function undrawn(text, html) {
 
 // The captured page without the colours of code. Nothing, if it has more than we cover.
 function page(text, setting, html) {
-  // Footnotes and block ids, comments, embeds, and tags in a text.
+  // Footnotes and block ids, comments and embeds.
   const outside = text.replace(/^[ >]*(```+|~~~+)[^]*?^[ >]*\1/gm, '').replace(/^\ufeff?---\r?\n[^]*?^---/, '')
   // Addresses without brackets come later. Until HTML is made safe (#322), it is text here.
   const rest = outside.replace(/<[^\s<>*]*(:\/\/|@)[^\s<>*]*>/g, '')
   if (html.includes('external-link') && /:\/\/|@|www\./.test(rest.replace(/(?<!\])\](\(|:)\s*<?\S*/g, ']'))) return
   if (/\^|%%|!\[\[|<[!?/a-z]/i.test(rest) || /internal-embed|src="app:/.test(html)) return
-  // Tasks are items with a class of their own, and tags are not read yet.
-  if (html.includes('task-list') || html.includes('class="tag"')) return
+  // Tasks are items with a class of their own.
+  if (html.includes('task-list')) return
   html = undrawn(text, html)
-  if (/<(?!\/?(?:(?:p|h\d|hr|pre|code|br|blockquote|[uo]l|li|span|button|svg|rect|path|em|strong|del|table|thead|tbody|tr|t[hd])\b|a class="internal-link"|a (?:href="[^"]*" )?(?:data-href|title|class)="|img src=|\/a>|div class="mermaid |div>))/.test(html)) return
+  if (/<(?!\/?(?:(?:p|h\d|hr|pre|code|br|blockquote|[uo]l|li|span|button|svg|rect|path|em|strong|del|table|thead|tbody|tr|t[hd])\b|a class="(?:internal-link|tag)"|a (?:href="[^"]*" )?(?:data-href|title|class)="|img src=|\/a>|div class="mermaid |div>))/.test(html)) return
   return html.replace(/<span class="token[^>]*>|<\/span>/g, '')
 }

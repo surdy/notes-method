@@ -71,6 +71,12 @@ impl Renderer for Open {
         };
         let links = metadata.links.iter().map(link);
         let embeds = metadata.embeds.iter().map(link);
+        let tags = metadata.tags.iter().map(|tag| {
+            Json::object([
+                ("tag", Json::text(tag.tag)),
+                ("position", position(tag.position)),
+            ])
+        });
         let references = metadata.reference_links.iter().map(|definition| {
             Json::object([
                 ("id", Json::text(&*definition.id)),
@@ -84,6 +90,7 @@ impl Renderer for Open {
             ("listItems".into(), list(items.collect())),
             ("links".into(), list(links.collect())),
             ("embeds".into(), list(embeds.collect())),
+            ("tags".into(), list(tags.collect())),
             ("referenceLinks".into(), list(references.collect())),
             ("resolvedLinks".into(), counts(&metadata.resolved_links)),
             ("unresolvedLinks".into(), counts(&metadata.unresolved_links)),
@@ -177,6 +184,20 @@ mod tests {
             Some(r#"[{heading: "*a*", level: 2, position: {start: 3, end: 11}}]"#)
         );
         assert_eq!(headings("a\n"), None);
+    }
+
+    #[test]
+    fn has_the_tags_of_a_note_that_has_any() {
+        let tags = |note: &str| {
+            let vault = vault(note.as_bytes(), "");
+            let fields = Ofm.open(&vault).metadata(&vault.documents[0]).unwrap();
+            fields["tags"].as_ref().map(ToString::to_string)
+        };
+        assert_eq!(
+            tags("é #b\n").as_deref(),
+            Some(r##"[{tag: "#b", position: {start: 3, end: 5}}]"##)
+        );
+        assert_eq!(tags("#1\n"), None);
     }
 
     #[test]
