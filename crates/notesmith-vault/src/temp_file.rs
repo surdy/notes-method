@@ -608,6 +608,45 @@ mod tests {
         }
     }
 
+    /// Tokio refuses to block in place in a runtime with one thread, such as that of most tests.
+    #[test]
+    fn a_change_can_wait_with_and_without_a_runtime() {
+        use tokio::runtime::Builder;
+
+        let root = tempfile::tempdir().unwrap();
+        let note = root.path().join("n.md");
+        // Waits for another thread, and then again for another process where there are locks.
+        let wait = || {
+            let (held, is_held) = std::sync::mpsc::channel();
+            thread::scope(|scope| {
+                scope.spawn(|| {
+                    let lock = lock_changes(&note);
+                    held.send(()).unwrap();
+                    thread::sleep(std::time::Duration::from_millis(50));
+                    drop(lock);
+                });
+                is_held.recv().unwrap();
+                drop(lock_changes(&note));
+            });
+            #[cfg(any(target_os = "linux", target_os = "android", target_vendor = "apple"))]
+            {
+                let other = lock_elsewhere(root.path());
+                thread::scope(|scope| {
+                    scope.spawn(|| {
+                        thread::sleep(std::time::Duration::from_millis(50));
+                        drop(other);
+                    });
+                    drop(lock_changes(&note));
+                });
+            }
+        };
+        wait();
+        let one = Builder::new_current_thread().build().unwrap();
+        one.block_on(async { wait() });
+        let several = Builder::new_multi_thread().build().unwrap();
+        several.block_on(async { wait() });
+    }
+
     /// Many threads want the folders of moves in both directions.
     #[test]
     fn moves_between_two_folders_do_not_wait_for_each_other() {
