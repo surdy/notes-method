@@ -7,6 +7,7 @@ mod new_note;
 pub mod parser;
 mod rename;
 pub mod save_pipeline;
+mod temp_file;
 pub mod wikilink_rewrite;
 
 pub use engine::NativeVaultEngine;

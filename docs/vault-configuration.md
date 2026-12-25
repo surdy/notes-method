@@ -143,6 +143,15 @@ FOO = "bar"
 A user entry always wins over auto-detection; these settings are also editable
 from **Settings → AI Agent** without hand-editing the file.
 
+When a change adds or alters a program, its arguments or its environment, the desktop app asks in
+a dialog of the system before it saves, and shows exactly what will run. Allow it only if you just
+made that change. The same goes for the address and the headers of an MCP server, and for the
+server of a companion memory vault. Switching something off, or removing it, is not asked.
+
+In that dialog `\n` or `\u{…}` stands for a character that cannot be seen or that changes the order
+of the text, and `↩` at the end of a line means that the text goes on without a space. What is too
+long to be shown completely is not saved: change fewer entries at a time, or edit `config.toml`.
+
 ### External MCP servers (`[mcp]`)
 
 Every chat session always exposes the **active vault's notes** to the agent over

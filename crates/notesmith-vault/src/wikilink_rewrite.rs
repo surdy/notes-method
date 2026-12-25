@@ -8,8 +8,9 @@
 
 use crate::frontmatter::extract_frontmatter;
 use crate::parser::find_code_block_ranges;
+use crate::temp_file::replace_file;
 use std::ops::Range;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use tracing::warn;
 use walkdir::WalkDir;
 
@@ -156,7 +157,7 @@ pub fn rewrite_wikilinks(
 
         let (new_content, count) = rewrite_content(&content, old_target, new_target);
         if count > 0 {
-            if let Err(err) = atomic_write(path, &new_content) {
+            if let Err(err) = replace_file(path, new_content.as_bytes()) {
                 warn!(path = %path.display(), error = %err, "failed to write rewritten note");
                 continue;
             }
@@ -170,19 +171,6 @@ pub fn rewrite_wikilinks(
 fn is_skipped_dir(path: &Path) -> bool {
     path.file_name()
         .is_some_and(|name| notesmith_core::is_reserved_folder(&name.to_string_lossy()))
-}
-
-fn atomic_write(path: &Path, content: &str) -> std::io::Result<()> {
-    let dir = path.parent().unwrap_or_else(|| Path::new("."));
-    let mut tmp = PathBuf::from(dir);
-    let file_name = path
-        .file_name()
-        .and_then(|n| n.to_str())
-        .unwrap_or("note.md");
-    tmp.push(format!(".{file_name}.notesmith-tmp"));
-    std::fs::write(&tmp, content)?;
-    std::fs::rename(&tmp, path)?;
-    Ok(())
 }
 
 /// Splits a wikilink interior `target#anchor|display` into target and the
