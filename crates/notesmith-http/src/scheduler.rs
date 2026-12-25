@@ -116,7 +116,7 @@ pub(crate) async fn renderer(state: &SharedAppState, vault_name: &str) -> Option
         (vault, state.vault_problems.clone())
     };
     // The note must not be written where a drive belongs.
-    let checked = problems.check_served(vault_name, &vault.root, &vault.cache);
+    let checked = problems.check_there(vault_name, &vault.root, &vault.cache);
     checked.await.is_ok().then_some(vault)
 }
 

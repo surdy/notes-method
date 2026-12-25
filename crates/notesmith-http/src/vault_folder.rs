@@ -15,7 +15,7 @@ use std::{
 
 use notesmith_git::HeldDeletions;
 use notesmith_index::VaultCache;
-use rusqlite::{Connection, OpenFlags, OptionalExtension};
+use rusqlite::{Connection, OpenFlags};
 use tokio::{
     sync::watch,
     time::{Instant, timeout_at},
@@ -36,6 +36,10 @@ enum Kind {
     Missing,
     NoFolder,
     Unreadable(String),
+    /// This user may not list it.
+    NotAllowed(String),
+    /// The same, but a look at single files shows that it is the folder of the vault.
+    NotListed(String),
     NoAnswer,
     /// The thread of the check panicked.
     CheckFailed,
@@ -53,7 +57,9 @@ impl fmt::Display for FolderProblem {
                 "The folder {path} does not exist. If it is on another drive, connect that."
             ),
             Kind::NoFolder => write!(f, "{path} is not a folder."),
-            Kind::Unreadable(reason) => write!(f, "The folder {path} cannot be read: {reason}"),
+            Kind::Unreadable(reason) | Kind::NotAllowed(reason) | Kind::NotListed(reason) => {
+                write!(f, "The folder {path} cannot be read: {reason}")
+            }
             Kind::NoAnswer => write!(
                 f,
                 "The folder {path} does not answer. If it is on a network drive, check the connection."
@@ -105,6 +111,9 @@ pub(crate) fn check_vault_folder(path: &Path) -> Result<(), FolderProblem> {
         {
             Kind::Missing
         }
+        Err(error) if error.kind() == io::ErrorKind::PermissionDenied => {
+            Kind::NotAllowed(error.to_string())
+        }
         Err(error) => Kind::Unreadable(error.to_string()),
     };
     Err(problem(path, kind))
@@ -138,13 +147,18 @@ pub(crate) fn check_indexed_vault_folder(
     vault_name: &str,
     cache: &VaultCache,
 ) -> Result<(), FolderProblem> {
-    check_vault_folder(path)?;
+    check_vault_folder(path).map_err(|folder| match folder.kind {
+        Kind::NotAllowed(reason) if has_known_file(path, vault_name, cache) => {
+            problem(path, Kind::NotListed(reason))
+        }
+        kind => problem(path, kind),
+    })?;
     // This is asked for before each request that writes, and to look for any note can mean to
     // walk through many other files. So look for one that is known first.
     if path.join(".notesmith").exists() {
         return Ok(());
     }
-    let Some(note) = indexed_note(cache, vault_name) else {
+    let Some(note) = find_indexed_note(cache, vault_name, |_| true) else {
         return Ok(());
     };
     if path.join(note).is_file() {
@@ -156,6 +170,13 @@ pub(crate) fn check_indexed_vault_folder(
         }
         _ => Ok(()),
     }
+}
+
+/// Whether the settings folder or a note of the index is there. This also works in a folder
+/// that cannot be listed, and tells it from the place of a drive.
+fn has_known_file(path: &Path, vault_name: &str, cache: &VaultCache) -> bool {
+    path.join(".notesmith").exists()
+        || find_indexed_note(cache, vault_name, |note| path.join(note).is_file()).is_some()
 }
 
 fn problem(path: &Path, kind: Kind) -> FolderProblem {
@@ -182,15 +203,26 @@ fn has_note_below(cache: &VaultCache, vault_name: &str, paths: &[String]) -> boo
     })
 }
 
-/// A note of the index. On a connection of its own: the one of the vault can be in use for long.
-fn indexed_note(cache: &VaultCache, vault_name: &str) -> Option<String> {
+/// A note of the index that `is_it`. On a connection of its own: the one of the vault can be
+/// in use for long.
+fn find_indexed_note(
+    cache: &VaultCache,
+    vault_name: &str,
+    is_it: impl Fn(&str) -> bool,
+) -> Option<String> {
     let flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_URI;
-    let sql = "SELECT path FROM notes WHERE vault_name = ?1 LIMIT 1";
-    let note = Connection::open_with_flags(cache.address(), flags).and_then(|connection| {
-        let note = connection.query_row(sql, [vault_name], |row| row.get(0));
-        note.optional()
-    });
-    note.unwrap_or_else(|error| {
+    let find = || -> rusqlite::Result<Option<String>> {
+        let connection = Connection::open_with_flags(cache.address(), flags)?;
+        let mut paths = connection.prepare("SELECT path FROM notes WHERE vault_name = ?1")?;
+        for path in paths.query_map([vault_name], |row| row.get::<_, String>(0))? {
+            let path = path?;
+            if is_it(&path) {
+                return Ok(Some(path));
+            }
+        }
+        Ok(None)
+    };
+    find().unwrap_or_else(|error| {
         tracing::warn!(vault = %vault_name, "cannot tell whether the index has notes: {error}");
         None
     })
@@ -278,6 +310,25 @@ impl VaultProblems {
         let (name, folder, cache) = (vault_name.to_string(), root.to_path_buf(), cache.clone());
         let check = move || check_indexed_vault_folder(&folder, &name, &cache);
         self.check(vault_name, root, check).await
+    }
+
+    /// [`Self::check_served`] for what does not need to list the folder, such as to write a
+    /// note: the user may be allowed only to use the files in it.
+    pub(crate) async fn check_there(
+        &self,
+        vault_name: &str,
+        root: &Path,
+        cache: &Arc<VaultCache>,
+    ) -> Result<(), FolderProblem> {
+        let mut checked = self.check_served(vault_name, root, cache).await;
+        if matches!(&checked, Err(problem) if matches!(problem.kind, Kind::NotAllowed(_))) {
+            // It can be the answer for `is_usable`, which does not know the notes.
+            checked = self.check_served(vault_name, root, cache).await;
+        }
+        match checked {
+            Err(problem) if matches!(problem.kind, Kind::NotListed(_)) => Ok(()),
+            checked => checked,
+        }
     }
 
     /// Whether the tasks of a vault that is served may use its folder now. Their file access
@@ -531,6 +582,72 @@ mod tests {
             }
             assert_eq!(checked.is_ok(), is_there, "{name}");
         }
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_folder_that_cannot_be_listed_is_there_if_a_known_file_is() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = tempfile::tempdir().unwrap();
+        let set_mode = |path: &Path, mode| {
+            fs::set_permissions(path, fs::Permissions::from_mode(mode)).unwrap();
+        };
+        set_mode(dir.path(), 0o755);
+        let root = dir.path().join("vault");
+        fs::create_dir(&root).unwrap();
+        let cache = Arc::new(VaultCache::open_in_memory().unwrap());
+        let id = notesmith_core::VaultName::new("work");
+        let notes = ["gone.md", "n.md", "other.md"].map(|path| {
+            notesmith_vault::parse_note(&id, &notesmith_core::VaultPath::new(path), "# A")
+        });
+        cache.reindex("work", &notes).unwrap();
+        for (file, mode, is_there) in [
+            ("n.md", 0o311, true),
+            ("other.md", 0o311, true),
+            (".notesmith", 0o311, true),
+            // Nothing in it can be looked at.
+            ("n.md", 0, false),
+            // The place of a drive can look like that, too.
+            (".DS_Store", 0o311, false),
+        ] {
+            fs::write(root.join(file), "").unwrap();
+            set_mode(&root, mode);
+            let checked = as_somebody_else(|| {
+                (
+                    fs::read_dir(&root).map(drop),
+                    check_indexed_vault_folder(&root, "work", &cache),
+                )
+            });
+            set_mode(&root, 0o755);
+            fs::remove_file(root.join(file)).unwrap();
+            let (listed, checked) = checked;
+            assert!(listed.is_err());
+            // Who needs the list does not take it for good in any case.
+            let problem = checked.unwrap_err();
+            assert_eq!(
+                matches!(problem.kind, Kind::NotListed(_)),
+                is_there,
+                "{file} {mode:o}"
+            );
+            assert!(problem.to_string().contains("cannot be read"), "{problem}");
+
+            let problems = VaultProblems::default();
+            let sender = problems.has_check("work", &root, Duration::ZERO, None);
+            let there = problems.check_there("work", &root, &cache);
+            let answer = async { sender.send(Some(Err(problem))).unwrap() };
+            // The folder can be listed by now, and is emptied. So only the answer counts.
+            let (there, ()) = tokio::join!(biased; there, answer);
+            assert_eq!(there.is_ok(), is_there, "{file} {mode:o}");
+        }
+        // Another error is one of the drive.
+        let problems = VaultProblems::default();
+        let sender = problems.has_check("work", &root, Duration::ZERO, None);
+        let there = problems.check_there("work", &root, &cache);
+        let failed = problem(&root, Kind::Unreadable("I/O error".to_string()));
+        let answer = async { sender.send(Some(Err(failed.clone()))).unwrap() };
+        let (there, ()) = tokio::join!(biased; there, answer);
+        assert_eq!(there, Err(failed));
     }
 
     /// Root may read every folder. This runs `look` in a thread that goes on as another user.

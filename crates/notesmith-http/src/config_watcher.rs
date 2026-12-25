@@ -433,7 +433,7 @@ async fn look_at_folder(
         load_with_folder(state, vault_watchers, vault_name).await;
         return;
     };
-    if let Err(problem) = problems.check_served(vault_name, &root, &cache).await {
+    if let Err(problem) = problems.check_there(vault_name, &root, &cache).await {
         unload(state, vault_watchers, vault_name, &cache, problem).await;
         return;
     }
@@ -1294,6 +1294,39 @@ mod tests {
         let (reindexed, ()) = tokio::join!(biased; reindex, answer);
         assert_eq!(reindexed.unwrap_err().0, 503);
         assert_eq!(indexed(&state).await, 1);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_vault_whose_folder_cannot_be_listed_stays_and_commits_no_deletions() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let temp_dir = tempfile::tempdir().unwrap();
+        let (config, state, vault_watchers) = unserved_vault(temp_dir.path());
+        let path = config.vaults["work"].path.clone();
+        fs::create_dir(path.join(".notesmith")).unwrap();
+        let settings = "name = \"work\"\n[git]\nenabled = true\n";
+        fs::write(path.join(".notesmith/vault.toml"), settings).unwrap();
+        notesmith_git::ops::init_repo(&path).unwrap();
+        notesmith_git::ops::commit_all(&path, None).unwrap();
+        add_vault_live(&state, &vault_watchers, "work", &path)
+            .await
+            .unwrap();
+        let allow = |mode| fs::set_permissions(&path, fs::Permissions::from_mode(mode)).unwrap();
+        allow(0o300);
+        let is_listed = fs::read_dir(&path).is_ok();
+        look(&state, &vault_watchers).await;
+        let is_served = state.read().await.vaults.contains_key("work");
+        let (shared, name) = (State(state.clone()), UrlPath("work".to_string()));
+        let done = crate::routes::git::git_commit(shared, name, None).await;
+        allow(0o755);
+        assert!(is_served);
+        if !is_listed {
+            let committed = done.map(|answer| answer.0["committed"].clone());
+            assert_ne!(committed.ok(), Some(serde_json::json!(true)));
+        }
+        let changed = notesmith_git::ops::status(&path).unwrap().changed;
+        assert!(changed.is_empty(), "{changed:?}");
     }
 
     /// Unloading gives up while a request keeps the lock, because all others would wait too.

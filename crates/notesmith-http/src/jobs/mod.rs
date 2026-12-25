@@ -270,7 +270,7 @@ async fn runner_pass(
             }
         }
         // Without its folder, the vault is closed soon, and the job is due when it is back.
-        let checked = problems.check_served(&ctx.vault_name, &root, &cache);
+        let checked = problems.check_there(&ctx.vault_name, &root, &cache);
         if checked.await.is_err() {
             return;
         }

@@ -364,7 +364,7 @@ async fn explain_missing_vault(
                 problem.map(|problem| problem.to_string())
             }
             Some((root, cache)) => {
-                let checked = problems.check_served(vault, &root, &cache).await;
+                let checked = problems.check_there(vault, &root, &cache).await;
                 checked.err().map(|problem| problem.to_string())
             }
         };
