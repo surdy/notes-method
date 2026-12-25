@@ -48,6 +48,7 @@ use std::os::unix::process::ExitStatusExt;
 mod agent_bridge;
 mod agent_diag;
 mod agent_path;
+mod agent_sessions;
 mod approval;
 mod deep_link;
 mod dialog;

@@ -88,13 +88,25 @@ export function resolveTauriBridge(): TauriBridge | null {
 	const w = globalThis as unknown as {
 		__TAURI__?: {
 			core?: { invoke?: TauriBridge['invoke'] };
-			event?: { listen?: TauriBridge['listen'] };
+			event?: {
+				listen?: (
+					event: string,
+					handler: (event: unknown) => void,
+					options?: { target: string }
+				) => Promise<() => void>;
+			};
+			webviewWindow?: { getCurrentWebviewWindow?: () => { label?: string } };
 		};
 	};
 	const invoke = w.__TAURI__?.core?.invoke;
-	const listen = w.__TAURI__?.event?.listen;
-	if (!invoke || !listen) return null;
-	return { invoke: invoke.bind(w.__TAURI__!.core), listen: listen.bind(w.__TAURI__!.event) };
+	const events = w.__TAURI__?.event;
+	if (!invoke || !events?.listen) return null;
+	// Without its own window as the target, a page also gets what is sent to the others.
+	const label = w.__TAURI__?.webviewWindow?.getCurrentWebviewWindow?.().label;
+	return {
+		invoke: invoke.bind(w.__TAURI__!.core),
+		listen: (event, handler) => events.listen!(event, handler, label ? { target: label } : undefined)
+	};
 }
 
 /** Agent client backed by Tauri IPC commands + events. */
