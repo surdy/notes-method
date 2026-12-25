@@ -75,6 +75,17 @@ fn maths_on_the_page() {
         "¶a<br>\n∑x</span> b</p>",
     );
     check_page("a  \n $x$ b\n", "¶a<br>\n∑x</span> b</p>");
+    // After maths, text is as elsewhere. By the rules of text.
+    check_pages(
+        "$x$ a\nb\n",
+        "¶∑x</span> a\nb</p>",
+        "¶∑x</span> a<br>\nb</p>",
+    );
+    check_page("$x$ a\u{a0}b\n", "¶∑x</span> a&nbsp;b</p>");
+    // One `$` does not end `$$`, also not at the end of a line. A guess.
+    check_pages("$$a$\nb\n", "¶$∑a</span>\nb</p>", "¶$∑a</span><br>\nb</p>");
+    // A line with spaces is not blank, by a capture that is not in the corpus yet.
+    check_page("$$\nx\n  \n$$\n", "∫x\n  </div>");
 }
 
 /// Until #319, the code in a task is text.

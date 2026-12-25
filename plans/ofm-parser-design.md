@@ -679,7 +679,8 @@ remark-parse 8 has none. By the captures in `comments/`, `in-comments/` and `acr
 
 ### Maths
 
-remark-parse 8 has none. By the captures in `math/`, `beside-text/` and the `in-…/` sets, and by some that come with batches 5 and 7 to 9 of #309:
+remark-parse 8 has none. By the captures in `math/`, `beside-text/` and the `in-…/` sets, and by some that come with batches 5 and 7 to 9 of #309.
+So `tools/ofm-compare` does not compare a note that has two `$` anywhere, and the tests and the captures are all there is for them:
 
 - **It is a block or an inline by the same rule as a comment**, with `$$`: a line that has the mark first and no other `$` behind it opens a block. The mark can be longer, `$$$`, and then it takes as many to end it, or more. So `$$x$$` alone in its line is in a
   paragraph. The first of the two counts, by `math/boundary-block-comment-across-the-end` and `comments/boundary-open-math-block-within`.
