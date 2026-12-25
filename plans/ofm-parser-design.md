@@ -886,7 +886,6 @@ then.
 | it names no frontmatter, and is text there | `---`, `a: 1`, `---`, `^b` |
 | of several ids of one block, `blocks` has all and the section the last | the lines `> a ^b`, `>`, `> c ^d` |
 | at the start of a cell or an item it is text | <code>&#124; ^b &#124;</code> in a table, and `- ^b` |
-
 | a comment ends a quote | `> a`, `%%`, `> b`, `%%` |
 | a line indented by four opens none below text | `a`, `    %%`, `# b` |
 | a row that starts with `%%` is one | <code>a&#124;b</code>, <code>-&#124;-</code>, <code>%% c&#124;d</code>, `%%` |
