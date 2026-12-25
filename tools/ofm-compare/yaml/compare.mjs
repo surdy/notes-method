@@ -59,8 +59,8 @@ const nameless = (value) =>
 // text that differs has to be one of these, and those that do not differ do not matter here.
 const known = Object.entries({
   'what does not belong after a key with a `?`': (text, expected, got) => !(expected && got) && /^[\s-]*\?\s/m.test(text),
-  'comments, blank lines and long texts in a name of a key that is a list or a mapping': (_, expected, got) =>
-    expected && got && keys(expected).some((key) => isWritten(key) && key.includes('\n')) && same(nameless(expected), nameless(got)),
+  'comments, blank lines and line endings of texts in a name of a key that is a list or a mapping': (_, expected, got) =>
+    expected && got && keys(expected).some((key) => isWritten(key) && /#|\n\s*\n/.test(key)) && same(nameless(expected), nameless(got)),
 })
 function report(name, cases) {
   const got = ask(cases.map(({ text }) => text))
@@ -119,6 +119,7 @@ const lines = [
   '...', 'a:\t', '\ta: 1', '\ta', 'a: "b" c', 'v: {a', 'n: 0o7', 'n: +1', 'n: 1.', 'n: -.5', 'n: 1e21', '1: a', '"1": a', '2: b', 'true: a',
   'null: a', 'a: ,b', 'a: b,c', 'a: [a,,b]', 'a: [a,]', 'a: ~', '- - a', '- a: 1', '  b: 2', 'a: !x b', 'é: "\\u00e9"', 'a: ? b', 'tags: #x',
   't: |2', 'a: "x', '  y"', 'k: "b\\nc"', 'k: "\\"b\\" \\\\"', 'title: {{title}}', '[b]: 1', '{{b}}: 1', '? [b]', '\ufeffb: 1', '? [a, # n\n   b]', '? - a\n\n  - b', '{{long name long name long name long name long name long name long name long name long name }}: 1', '  : c', '{a: 1, b: ![true]}', '- "[[A]]"', '  - "[[A]]"', '  - "[A](b.md)"', '  - \'[[A|b]]\'', "a: 'it''s'", '<<: {b: 1}', 'a: *x', 'b: &x {c: 1}', '&x k: 1', '&x', '!x', 'a: "x\\', 'n: 010', 'n: 0x1F',
+  `? ["${'long'.repeat(30)}"]`, `? {"${'long '.repeat(15)}${'word'.repeat(20)}": b}`, `? {${'key'.repeat(19)}: "${'long '.repeat(20)}"}`,
 ]
 const marks = [...' \n\t:-[]{}"\'#&*!|>,?a1%@`\\', '\r\n', ': ', '\n  ', '\n- ']
 const changed = (text) => {

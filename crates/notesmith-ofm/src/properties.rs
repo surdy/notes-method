@@ -51,6 +51,12 @@ impl Node {
     fn is_alias(&self) -> bool {
         self.is & IS_ALIAS != 0
     }
+
+    /// And was none of the others before it became a key.
+    fn is_text(&self) -> bool {
+        let is_text = matches!(self.kept, Kept::There(_) | Kept::Own(_));
+        is_text && !self.is_alias() && matches!(self.was, Was::Text | Was::Other)
+    }
 }
 
 /// Where its anchor and its tag are.
@@ -568,8 +574,13 @@ impl<'s> Properties<'s> {
                     // The outermost is a key itself, and its marks are not in its name.
                     Kept::List(parts) | Kept::Mapping(parts) if !node.is_alias() => parts,
                     _ => {
+                        let key = open.last().map_or(0, |open| open.before_value);
+                        let before = name.len();
                         let from = self.push_scalar(name, id, node, steps)?;
-                        break_lines(name, from, open.len() * 4, self.budget.names, steps)?;
+                        if node.is_text() {
+                            let spaces = open.len() * 4;
+                            self.break_lines(name, [before, from], key, spaces, steps)?;
+                        }
                         continue;
                     }
                 };
@@ -604,6 +615,7 @@ impl<'s> Properties<'s> {
                     ends_with: End::Nothing,
                     has_lines: false,
                     is_in_key: None,
+                    before_value: 0,
                 });
                 count += 1;
                 if !is_second {
@@ -616,10 +628,9 @@ impl<'s> Properties<'s> {
                 return Ok(());
             };
             if let Some([key, value]) = last.is_in_key.take() {
-                last.is_after_key = false;
-                next = self
-                    .end_key(name, [key, value], true, depth, steps)?
-                    .then_some(value);
+                (last.is_after_key, last.before_value) = (false, 0);
+                let (has_value, _) = self.end_key(name, [key, value], true, depth, steps)?;
+                next = has_value.then_some(value);
                 continue;
             }
             let is_first = name.len() == last.start + 1;
@@ -688,16 +699,19 @@ impl<'s> Properties<'s> {
                     continue;
                 }
                 let from = name.len();
-                let has_value = self.end_key(name, [*key, *value], is_marked, depth, steps)?;
-                last.is_after_key =
-                    has_value && !name.get(from..).unwrap_or_default().contains('\n');
+                let (has_value, width) =
+                    self.end_key(name, [*key, *value], is_marked, depth, steps)?;
+                let written = name.get(from..).unwrap_or_default();
+                last.is_after_key = has_value && !written.contains('\n');
+                last.before_value = width;
                 next = next.filter(|_| has_value);
             }
         }
     }
 
     /// The key, if it is no list and no mapping, for which `is_marked` says whether it is after a `?`, and what is up to its
-    /// value. `depth` is the indentation of what is in the key, if it has lines. Says whether there is a value.
+    /// value. `depth` is the indentation of what is in the key, if it has lines. Says whether there is a value, and how
+    /// much is before that on the line, which also counts if a comment is in between.
     fn end_key(
         &self,
         name: &mut String,
@@ -705,9 +719,9 @@ impl<'s> Properties<'s> {
         is_marked: bool,
         depth: usize,
         steps: &mut Steps,
-    ) -> Read<bool> {
+    ) -> Read<(bool, usize)> {
         let Some(node) = self.node(key) else {
-            return Ok(false);
+            return Ok((false, 0));
         };
         let has_marks = self.marks_of(value) != [None; 2];
         let has_value = has_marks || self.node(value).is_some_and(|node| node.start < node.end);
@@ -723,17 +737,24 @@ impl<'s> Properties<'s> {
             if !has_colon && name.len() == before {
                 push(name, "?")?;
             }
-            if !has_colon {
-                break_lines(name, from, depth, self.budget.names, steps)?;
+            if !has_colon && node.is_text() {
+                self.break_lines(name, [before, from], 0, depth, steps)?;
             }
         }
         if !has_colon {
-            return Ok(false);
+            return Ok((false, 0));
         }
         if is_marked {
             push_line(name, depth - 2, steps)?;
         }
         push(name, ":")?;
+        let written = name.get(before..).unwrap_or_default();
+        steps.add(written.len());
+        let width = if is_marked {
+            0
+        } else {
+            written.encode_utf16().count() + 1
+        };
         if has_value {
             let from = name.len();
             push_gap(name, between, Gap::Value, depth, steps)?;
@@ -743,7 +764,7 @@ impl<'s> Properties<'s> {
                 push(name, " ")?;
             }
         }
-        Ok(has_value)
+        Ok((has_value, width))
     }
 
     /// Of a key that was a list or a mapping, this is that.
@@ -788,6 +809,61 @@ impl<'s> Properties<'s> {
             return Ok(true);
         }
         Ok(false)
+    }
+
+    /// Breaks the text behind `from`, if it is too long: at single spaces, and in double quotes also in a word, with a `\`
+    /// at the end of the line. `before` is where its anchor and its tag start, and `key` how wide the key before it is.
+    ///
+    /// As the package does it. But it writes the line endings of a text in double quotes as they are, breaks characters
+    /// of two halves in the middle, and writes `undefined` where a first line has no room, all of which it does not here.
+    fn break_lines(
+        &self,
+        name: &mut String,
+        [before, from]: [usize; 2],
+        key: usize,
+        spaces: usize,
+        steps: &mut Steps,
+    ) -> Read<()> {
+        let most = WIDEST.saturating_sub(spaces).max(LEAST_ROOM);
+        let text = name.get(from..).unwrap_or_default();
+        steps.add(text.len());
+        if text.encode_utf16().take(most + 2).count() <= most + 1 {
+            return Ok(());
+        }
+        let marks = name.get(before..from).unwrap_or_default();
+        let taken = key + marks.encode_utf16().count();
+        let is_own_line = taken > WIDEST - LEAST_ROOM;
+        let first = if is_own_line || taken == 0 {
+            spaces
+        } else {
+            taken
+        };
+        let breaks = breaks(text, [WIDEST.saturating_sub(first), most])?;
+        // Many short lines that are far in can be longer than the note.
+        if text.len() + (breaks.len() + 1) * spaces > self.budget.names {
+            return Err(Stop::TooLarge);
+        }
+        let mut all = String::new();
+        if is_own_line {
+            push_line(&mut all, spaces, steps)?;
+        }
+        let mut start = 0;
+        for Break { end, next } in breaks {
+            push(&mut all, text.get(start..end).unwrap_or_default())?;
+            push(&mut all, if end == next { "\\" } else { "" })?;
+            push_line(&mut all, spaces, steps)?;
+            if steps.are_too_many() {
+                return Err(Stop::TooLarge);
+            }
+            start = next;
+        }
+        push(&mut all, text.get(start..).unwrap_or_default())?;
+        name.truncate(from);
+        // The space after the key was for something on its line.
+        if is_own_line && before == from && name.ends_with(": ") {
+            name.pop();
+        }
+        push(name, &all)
     }
 
     /// The anchor and the tag, each with a space.
@@ -892,6 +968,8 @@ struct Open<'a> {
     ends_with: End,
     /// The key that is written now, if that is a list or a mapping, and its value.
     is_in_key: Option<[u32; 2]>,
+    /// How wide the key is that its next part comes after, with its `: `.
+    before_value: usize,
     /// Something in it cannot be on one line with the rest.
     has_lines: bool,
 }
@@ -1002,67 +1080,75 @@ fn push_gap(
     Ok(is_behind.is_some())
 }
 
-/// Breaks what is there from `from` at single spaces, if it is too long. As the package does it, but in double quotes it
-/// also breaks words, and has line endings as they are.
-///
-/// `longest` is how long all of a name can be. Many short lines that are far in can be longer than the note.
-fn break_lines(
-    name: &mut String,
-    from: usize,
-    spaces: usize,
-    longest: usize,
-    steps: &mut Steps,
-) -> Read<()> {
-    let most = WIDEST.saturating_sub(spaces).max(20);
-    let text = name.get(from..).unwrap_or_default();
-    steps.add(text.len());
-    if text.encode_utf16().count() <= most + 1 {
-        return Ok(());
-    }
-    // Where a line can start, and the last place where one can end.
-    let (mut start, mut end) = (0, None);
-    let mut at = 0;
-    let mut before = '"';
+/// A line of a text ends at `end`, and the next one starts at `next`. A space is in between, or nothing.
+struct Break {
+    end: usize,
+    next: usize,
+}
+
+/// Where to break a text for lines that have room for so much, the first one and the others.
+fn breaks(text: &str, [first, most]: [usize; 2]) -> Read<Vec<Break>> {
+    let is_quoted = text.starts_with('"');
+    let is_space = |it: char| matches!(it, ' ' | '\t');
     let mut breaks = Vec::new();
+    // The places are those of JavaScript, except in a [`Break`].
+    let (mut start, mut limit) = (0, first);
+    let mut space = None;
+    let mut before = (0, 0, '"');
+    // The last escape: where it starts, and its last character.
+    let mut escape = None;
+    let mut at = 0;
     let mut rest = text.char_indices().peekable();
     while let Some((byte, character)) = rest.next() {
-        let is_space = |it: char| matches!(it, ' ' | '\t');
-        let is_text = rest.peek().is_some_and(|(_, next)| !is_space(*next));
-        if character == ' ' && !is_space(before) && is_text {
-            end = Some((byte, at));
-        }
-        if at - start >= most
-            && let Some((byte, place)) = end.take()
-        {
-            breaks.try_reserve(1).map_err(|_| Stop::OutOfMemory)?;
-            breaks.push(byte);
-            start = place + 1;
-        }
+        let place = at;
         at += character.len_utf16();
-        before = character;
-    }
-    if breaks.is_empty() {
-        return Ok(());
-    }
-    if text.len() + breaks.len() * spaces > longest {
-        return Err(Stop::TooLarge);
-    }
-    let mut all = String::new();
-    let mut start = 0;
-    for end in breaks {
-        push(&mut all, text.get(start..end).unwrap_or_default())?;
-        push_line(&mut all, spaces, steps)?;
-        if steps.are_too_many() {
-            return Err(Stop::TooLarge);
+        let is_text = rest.peek().is_some_and(|(_, next)| !is_space(*next));
+        if character == ' ' && !is_space(before.2) && is_text {
+            space = Some((byte, place));
         }
-        start = end + 1;
+        if is_quoted && character == '\\' {
+            let more = match rest.peek() {
+                Some((_, 'x')) => 3,
+                Some((_, 'u')) => 5,
+                Some((_, 'U')) => 9,
+                _ => 1,
+            };
+            for _ in 0..more {
+                at += usize::from(rest.next().is_some());
+            }
+            escape = Some((byte, place, at - 1));
+        }
+        let last = at - 1;
+        if last >= limit {
+            let found = if let Some((byte, place)) = space.take() {
+                Some((byte, byte + 1, place + 1))
+            } else if !is_quoted {
+                None
+            } else if is_space(before.2) {
+                // Behind all of them, so not yet if this is one more.
+                (!is_space(character)).then_some((byte, byte, place))
+            } else {
+                let (byte, place) = match escape {
+                    Some((byte, place, last_of_it)) if last <= last_of_it + 1 => (byte, place),
+                    _ if place < limit => (byte, place),
+                    _ => (before.0, before.1),
+                };
+                Some((byte, byte, place))
+            };
+            if let Some((end, next, place)) = found.filter(|(.., place)| *place > start) {
+                breaks.try_reserve(1).map_err(|_| Stop::OutOfMemory)?;
+                breaks.push(Break { end, next });
+                (start, limit) = (place, place + most);
+            }
+        }
+        before = (byte, place, character);
     }
-    push(&mut all, text.get(start..).unwrap_or_default())?;
-    name.truncate(from);
-    push(name, &all)
+    Ok(breaks)
 }
 
 const WIDEST: usize = 80;
+/// What a line has room for at least, however far in it is.
+const LEAST_ROOM: usize = 20;
 
 fn push_line(text: &mut String, spaces: usize, steps: &mut Steps) -> Read<()> {
     steps.add(spaces);

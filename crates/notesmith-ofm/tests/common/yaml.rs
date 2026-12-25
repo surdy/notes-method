@@ -122,6 +122,19 @@ pub fn all(bytes: usize) -> Vec<(&'static str, bool, String)> {
             format!("? {}{}{}\n", "[".repeat(500), r("ab "), "]".repeat(500)),
         ),
         (
+            "a long word far in, in a key",
+            false,
+            format!("? {}\"{}\"{}\n", "[".repeat(500), r("ab"), "]".repeat(500)),
+        ),
+        (
+            "long words in a key",
+            true,
+            format!(
+                "? [{}]\n",
+                r(&format!("{{b: \"{}\"}}, ", "a\\\"".repeat(40)))
+            ),
+        ),
+        (
             "comments in a key",
             true,
             format!("? {}\n", r("- a # b\n\n  # c\n  ")),

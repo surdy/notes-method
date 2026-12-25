@@ -252,6 +252,7 @@ fn blocks() {
         ("a: b\n  : c\n  d", "Malformed"),
         ("a: b\n  : c\n   d", r#"{a: "b", : "c d"}"#),
         ("a: b\n  :\n c", r#"{a: "b", : "c"}"#),
+        ("b\n  : c", "Malformed"),
         // What does not belong below a key is dropped, but not a `:`.
         ("? a\n  b\n  - c\n  : d", r#"{a b - c: "d"}"#),
         ("? [a]\n  b\n  : c", r#"{[ a ]: null, : "c"}"#),
@@ -268,6 +269,10 @@ fn blocks() {
         ("a:\n- \tb", r#"{a: ["b"]}"#),
         // A line with a tab is not blank.
         ("a: b\n\n \t\n  c", r#"{a: "b\n\nc"}"#),
+        ("a: b\n \t\n  c", r#"{a: "b\nc"}"#),
+        ("a: b\n\t\n  c", "Malformed"),
+        ("a: 'b\n\t\n c'", "Malformed"),
+        ("a:\n  b: c\n \t\n   d", "Malformed"),
         // Only below something it is dropped, or else the note has it before its first `---`.
         ("\u{feff}\u{feff}a: 1", "{\u{feff}a: 1}"),
         (" a: 1\n b: 2", "{a: 1, b: 2}"),
@@ -590,9 +595,105 @@ fn names_of_keys_have_lines() {
         ),
         ("? a:\n\n    - 1\n", "{\n  a:\n\n    [ 1 ]\n}"),
         ("? [&a#b c]\n", "[ &a#b c ]"),
+        ("? [!t [b], &x {b: 1}]\n", "[ !t [ b ], &x { b: 1 } ]"),
         ("? b\":: c\n", "{ 'b\":': c }"),
+        (
+            "? [-.inf, .inf, 0.1000000000000000055511]\n",
+            "[ -.inf, .inf, 0.1 ]",
+        ),
+        ("? {a: &x }\n", "{ a: &x  }"),
     ] {
         check_name(yaml, name);
+    }
+}
+
+/// The first one is captured, but not in the corpus yet. The others are by the package `yaml`.
+#[test]
+fn long_words_in_names_of_keys_are_broken() {
+    // `~a9` is nine letters.
+    let long = |text: &str| {
+        let (mut all, mut rest) = (String::new(), text);
+        while let Some((before, after)) = rest.split_once('~') {
+            let letter = &after[..after.chars().next().unwrap().len_utf8()];
+            let count = &after[letter.len()..];
+            let end = count.find(|it: char| !it.is_ascii_digit()).unwrap();
+            all += before;
+            all += &letter.repeat(count[..end].parse().unwrap());
+            rest = &count[end..];
+        }
+        all + rest
+    };
+    for (yaml, name) in [
+        (r#"["~a100", b]"#, "[\n  \"~a74\\\n    ~a26\",\n  b\n]"),
+        (
+            r#"["~a150", b]"#,
+            "[\n  \"~a74\\\n    ~a75\\\n    a\",\n  b\n]",
+        ),
+        (r#"["~a75", b]"#, "[\n  \"~a75\",\n  b\n]"),
+        (r#"["~a76", b]"#, "[\n  \"~a74\\\n    aa\",\n  b\n]"),
+        ("['~a100', b]", "[\n  '~a100',\n  b\n]"),
+        // At a space before that, if there is one.
+        (r#"["~a75 bb", b]"#, "[\n  \"~a75\n    bb\",\n  b\n]"),
+        (r#"["~a76 bb", b]"#, "[\n  \"~a74\\\n    aa bb\",\n  b\n]"),
+        (r#"["~a74  "]"#, "[\n  \"~a74  \\\n    \"\n]"),
+        // Not in an escape, and not in a character.
+        (
+            r#"["~a72\"~b9", b]"#,
+            "[\n  \"~a72\\\"\\\n    ~b9\",\n  b\n]",
+        ),
+        (
+            r#"["~a75\"~b9", b]"#,
+            "[\n  \"~a75\\\n    \\\"~b9\",\n  b\n]",
+        ),
+        (
+            r#"["~a76\"~b9", b]"#,
+            "[\n  \"~a74\\\n    aa\\\"~b9\",\n  b\n]",
+        ),
+        (
+            r#"["~a70\x01~b9", b]"#,
+            "[\n  \"~a70\\x01\\\n    ~b9\",\n  b\n]",
+        ),
+        (
+            r#"["~a71\x01~b9", b]"#,
+            "[\n  \"~a71\\\n    \\x01~b9\",\n  b\n]",
+        ),
+        (r#"["~é73🎉🎉", b]"#, "[\n  \"~é73\\\n    🎉🎉\",\n  b\n]"),
+        // A tag, an anchor and a key before it count, but not for whether it is too long.
+        (r#"[!t "~a75", b]"#, "[\n  !t \"~a75\",\n  b\n]"),
+        (r#"[!t "~a76", b]"#, "[\n  !t \"~a75\\\n    a\",\n  b\n]"),
+        (r#"{~k10: "~a100"}"#, "{\n  ~k10: \"~a66\\\n    ~a34\"\n}"),
+        (
+            r#"{~k40: !t "~a100"}"#,
+            "{\n  ~k40: !t \"~a33\\\n    ~a67\"\n}",
+        ),
+        (
+            "{~k58: ~a16 ~b16 ~c50}",
+            "{\n  ~k58: ~a16\n    ~b16 ~c50\n}",
+        ),
+        (
+            r#"{? [b] : "~a100"}"#,
+            "{\n  ? [ b ]\n  : \"~a74\\\n    ~a26\"\n}",
+        ),
+        // With more than 60 of them it has its own line.
+        (
+            r#"{~k58: "~a100"}"#,
+            "{\n  ~k58: \"~a18\\\n    ~a75\\\n    ~a7\"\n}",
+        ),
+        (
+            r#"{~k59: "~a100"}"#,
+            "{\n  ~k59:\n    \"~a74\\\n    ~a26\"\n}",
+        ),
+        ("{~k59: ~a77}", "{\n  ~k59: ~a77\n}"),
+        ("{~k59: ~a78}", "{\n  ~k59:\n    ~a78\n}"),
+        ("{~k59: !t ~a78}", "{\n  ~k59: !t \n    ~a78\n}"),
+        ("[!~t59 ~a78]", "[\n  !~t59 \n    ~a78\n]"),
+        (
+            "{~k59:\n # n\n ~a78}",
+            "{\n  ~k59:\n    # n\n    \n    ~a78\n}",
+        ),
+    ] {
+        let read = read(&long(&format!("? {yaml}\n: 1")));
+        assert_eq!(read, long(&format!("{{{name}: 1}}")), "{yaml:?}");
     }
 }
 
@@ -754,7 +855,9 @@ fn aliases_have_a_limit() {
     assert!(times("a: &x [1]", "x", 99).starts_with("{a: [1]"));
     assert_eq!(times("a: &x [1]", "x", 100), "TooLarge");
     assert_eq!(times("a: &x 1", "x", 100), "TooLarge");
-    // Not captured: aliases of aliases count for each other, and what is empty does not count.
+    // Captured with 150, but not in the corpus yet.
+    assert_eq!(times("a: &x", "x", 100), "TooLarge");
+    // Not captured: aliases of aliases count for each other, and an empty list does not count.
     let twice = "a: &x [1]\nb: &y [*x, *x]";
     assert!(times(twice, "y", 32).starts_with("{a: [1]"));
     assert_eq!(times(twice, "y", 33), "TooLarge");
