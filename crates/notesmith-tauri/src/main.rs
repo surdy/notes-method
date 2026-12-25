@@ -412,6 +412,7 @@ impl WindowConnections {
 /// flush. The timestamp gates noisy geometry-change writes during a drag.
 #[derive(Default)]
 struct WindowsPersistState {
+    saver: windows_persist::WindowsSaver,
     inner: Mutex<WindowsPersistInner>,
 }
 
@@ -1731,12 +1732,11 @@ fn persist_open_windows<R: Runtime>(app: &AppHandle<R>) -> io::Result<()> {
         return Ok(());
     };
 
-    let entries = snapshot_window_entries(app);
-    let file = WindowsFile {
+    let saver = &app.state::<WindowsPersistState>().inner().saver;
+    saver.save(&path, || WindowsFile {
         version: windows_persist::SCHEMA_VERSION,
-        windows: dedupe_latest_per_vault(entries),
-    };
-    windows_persist::save(&path, &file)
+        windows: dedupe_latest_per_vault(snapshot_window_entries(app)),
+    })
 }
 
 fn snapshot_window_entries<R: Runtime>(app: &AppHandle<R>) -> Vec<WindowEntry> {
