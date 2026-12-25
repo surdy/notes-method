@@ -22,7 +22,7 @@ Every answer has `X-Content-Type-Options: nosniff` and a `Content-Security-Polic
 
 curl, the CLI and other programs send neither `Origin` nor `Sec-Fetch-Site`. MCP clients that do send an `Origin`, such as MCP Inspector or VS Code, must be listed in `daemon.allowed_origins`. Allowed origins other than the daemon's own get CORS headers. See [Who may use the daemon](vault-configuration.md#who-may-use-the-daemon) for the settings.
 
-Adding a vault, `POST /api/app/vaults`, is only possible from the computer on which the daemon runs, because it makes a folder readable. The request must come from a loopback address, name one in `Host` (or `localhost`), and carry no header of a proxy: `Forwarded`, `Via`, `X-Forwarded-*`, `X-Real-IP`, `Tailscale-*`. Otherwise the answer is `403` with `"error": "only_from_this_computer"`. See [Who may add a vault](vault-configuration.md#who-may-add-a-vault).
+Adding a vault, `POST /api/app/vaults`, is only possible from the computer on which the daemon runs, because it makes a folder readable. The same holds for deleting the files of a vault, `DELETE /api/app/vaults/{name}?delete_files=true`. The request must come from a loopback address, name one in `Host` (or `localhost`), and carry no header of a proxy: `Forwarded`, `Via`, `X-Forwarded-*`, `X-Real-IP`, `Tailscale-*`. Otherwise the answer is `403` with `"error": "only_from_this_computer"`. See [Who may add a vault](vault-configuration.md#who-may-add-a-vault).
 
 ## Note paths
 
@@ -152,6 +152,7 @@ Returns server capabilities and deployment mode. Used by the frontend to determi
   "folder_picker": false,
   "vaults_root": null,
   "add_vault_refusal": null,
+  "delete_vault_files_refusal": null,
   "embeddings": {
     "compiled_in": false,
     "model": "bge-small-en-v1.5",
@@ -163,7 +164,7 @@ Returns server capabilities and deployment mode. Used by the frontend to determi
 }
 ```
 
-`add_vault_refusal` is the reason why `POST /api/app/vaults` would refuse this client, as text to show, or `null`.
+`add_vault_refusal` is the reason why `POST /api/app/vaults` would refuse this client, as text to show, or `null`. `delete_vault_files_refusal` is the same for `DELETE /api/app/vaults/{name}?delete_files=true`.
 
 The `embeddings` block advertises process-global facts only: `compiled_in` is
 `true` when the daemon was built with the `local-embed` feature (embed-capable),
@@ -2310,11 +2311,13 @@ Unregisters a vault. Does not delete files by default.
 
 **Query parameters:**
 - `delete_files` (optional, default `false`) — when `true`, recursively deletes
-  the vault folder on the daemon host after unregistering the vault.
+  the vault folder on the daemon host after unregistering the vault. Only from
+  the computer on which the daemon runs. Without it, every client may remove a vault.
 
 **Response:** `204 No Content`
 
 **Errors:**
+- `403 only_from_this_computer` — `delete_files=true`, and the request came from elsewhere or through a proxy
 - `404` — vault not found
 - `422` — file deletion failed, or the registered path is not a directory when
   `delete_files=true`

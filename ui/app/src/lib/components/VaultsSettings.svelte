@@ -28,6 +28,7 @@
 
 	let { capabilities }: Props = $props();
 	let addRefusal = $derived(capabilities?.add_vault_refusal);
+	let deleteFilesRefusal = $derived(capabilities?.delete_vault_files_refusal);
 
 	let vaults = $state<VaultInfo[]>([]);
 	let status = $state<'idle' | 'loading'>('idle');
@@ -534,7 +535,7 @@
 				<input
 					type="checkbox"
 					checked={confirmRemove.deleteFiles}
-					disabled={removing}
+					disabled={removing || !!deleteFilesRefusal}
 					onchange={(event) => {
 						if (!confirmRemove) return;
 						confirmRemove = {
@@ -546,8 +547,8 @@
 				<span>
 					Also delete files on disk
 					<small class="hint">
-						Off by default. If enabled, Notesmith recursively deletes the vault folder
-						from the machine running the daemon.
+						{deleteFilesRefusal ??
+							'Off by default. If enabled, Notesmith recursively deletes the vault folder from the machine running the daemon.'}
 					</small>
 				</span>
 			</label>

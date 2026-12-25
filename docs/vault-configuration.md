@@ -94,6 +94,9 @@ The daemon takes this over without a restart. It is also the way to give a vault
 folder, to add one when `daemon.bind` is a single address of the network, and to add one in a
 container ([Deploying](../deploy/README.md#add-a-vault)).
 
+The files of a vault can only be deleted there too. Without its files, a vault can be removed
+from everywhere.
+
 A proxy on the same computer looks like a local program, unless it passes the `Host` of the
 client on, or adds a header such as `X-Forwarded-For`. Tailscale Serve and Caddy do both.
 **nginx does neither by default**: whoever may use such a proxy can add vaults. Set both:

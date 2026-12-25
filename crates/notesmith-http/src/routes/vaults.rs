@@ -244,11 +244,17 @@ pub async fn update_vault(
     Ok(Json(json!({ "name": new_name, "status": "updated" })))
 }
 
+/// Everyone may take a vault off the list. Its files are deleted only for requests from this
+/// computer.
 pub async fn remove_vault(
+    local: Result<FromThisComputer, (StatusCode, Json<Value>)>,
     State(state): State<SharedAppState>,
     Path(vault_name): Path<String>,
     Query(query): Query<RemoveVaultQuery>,
 ) -> Result<StatusCode, (StatusCode, Json<Value>)> {
+    if query.delete_files && local.is_err() {
+        return Err(FromThisComputer::refusal(FromThisComputer::DELETE_REFUSAL));
+    }
     let config_path = {
         let state = state.read().await;
         state.global_config_path.clone()
@@ -659,6 +665,7 @@ mod tests {
         let state = minimal_state(config_path.clone());
 
         let status = remove_vault(
+            Ok(FromThisComputer::assumed()),
             State(state),
             Path("work".to_string()),
             Query(RemoveVaultQuery::default()),
@@ -683,6 +690,7 @@ mod tests {
         let state = minimal_state(config_path.clone());
 
         let status = remove_vault(
+            Ok(FromThisComputer::assumed()),
             State(state),
             Path("work".to_string()),
             Query(RemoveVaultQuery { delete_files: true }),
