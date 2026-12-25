@@ -80,14 +80,20 @@ describe('hasFrontmatterTitle', () => {
 
 describe('oldLinksNotice', () => {
 	it('says how many notes still have old links, and names some', () => {
-		expect(oldLinksNotice(['a.md'])).toBe('1 note still links to the old name: a.md');
-		expect(oldLinksNotice(['a.md', 'b.md', 'c.md', 'd.md', 'e.md'])).toBe(
-			'5 notes still link to the old name: a.md, b.md, c.md and 2 more'
+		expect(oldLinksNotice({ notes_not_updated: ['a.md'] })).toBe('1 note may still link to the old name: a.md');
+		const five = ['a.md', 'b.md', 'c.md', 'd.md', 'e.md'];
+		expect(oldLinksNotice({ notes_not_updated: five })).toBe(
+			'5 notes may still link to the old name: a.md, b.md, c.md and 2 more'
 		);
 	});
 
+	it('says that no links were updated, and why', () => {
+		const notice = oldLinksNotice({ notes_not_updated: [], links_error: 'closed' });
+		expect(notice).toMatch(/new name.*not updated: closed$/);
+	});
+
 	it('says nothing if there are none, or if the daemon is too old to say', () => {
-		expect(oldLinksNotice([])).toBeNull();
-		expect(oldLinksNotice(undefined)).toBeNull();
+		expect(oldLinksNotice({ notes_not_updated: [], links_error: null })).toBeNull();
+		expect(oldLinksNotice({})).toBeNull();
 	});
 });

@@ -4,6 +4,8 @@
  * Kept as pure functions so they can be unit-tested without DOM/jsdom.
  */
 
+import type { RenameNoteResponse } from './api/notes.ts';
+
 export function computeStem(notePath: string): string | null {
 	if (!notePath) return null;
 	const filename = notePath.split('/').pop() ?? '';
@@ -24,11 +26,17 @@ export function hasFrontmatterTitle(frontmatter: Record<string, unknown> | null 
 	);
 }
 
-/** What to say after a rename if some notes still link to the old name. */
-export function oldLinksNotice(paths: string[] | undefined): string | null {
+/** What to say after a rename if some notes may still link to the old name. */
+export function oldLinksNotice(
+	response: Pick<RenameNoteResponse, 'notes_not_updated' | 'links_error'>
+): string | null {
+	if (response.links_error) {
+		return `The note has its new name, but links to the old name were not updated: ${response.links_error}`;
+	}
+	const paths = response.notes_not_updated;
 	if (!paths?.length) return null;
 	const named = paths.slice(0, 3).join(', ');
 	const more = paths.length > 3 ? ` and ${paths.length - 3} more` : '';
-	const who = paths.length === 1 ? '1 note still links' : `${paths.length} notes still link`;
+	const who = paths.length === 1 ? '1 note may still link' : `${paths.length} notes may still link`;
 	return `${who} to the old name: ${named}${more}`;
 }

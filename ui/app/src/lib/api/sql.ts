@@ -1,4 +1,4 @@
-import { API_BASE, ApiError, apiFetch, readErrorBody } from './core.ts';
+import { API_BASE, apiFetch, refusal } from './core.ts';
 
 export interface SqlQueryResult {
 	columns: string[];
@@ -25,11 +25,8 @@ export async function executeSql(vault: string, sql: string): Promise<SqlQueryRe
 		headers: { 'Content-Type': 'application/json' },
 		body: JSON.stringify({ sql })
 	});
-	if (!res.ok) {
-		// The daemon says why in `error`: the message is for whoever wrote the query.
-		const { code } = await readErrorBody(res);
-		throw new ApiError(code ?? `SQL query failed: ${res.status}`, res.status, code);
-	}
+	// The daemon says why in `error`: the message is for whoever wrote the query.
+	if (!res.ok) throw await refusal(res, 'SQL query failed');
 
 	const raw = (await res.json()) as RawSqlQueryResult;
 	return {
