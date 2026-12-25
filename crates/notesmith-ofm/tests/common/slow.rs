@@ -369,12 +369,13 @@ fn made_of(
             // Most of these end at their first mistake, so most are something right that goes on for long.
             let mut one = |pieces: &[&str]| pieces[below(pieces.len())].to_string();
             let kind = one(&[
-                "", "", "list", "list", "flow", "pairs", "\"", "\"", "'", "|", "b",
+                "", "", "list", "list", "flow", "pairs", "\"", "\"", "'", "|", "b", "dropped",
             ]);
             let (before, after) = match &*kind {
                 "" => return Some(text),
                 "list" | "pairs" => ("a:".to_string(), ""),
                 "flow" => ("a: [".to_string(), "]"),
+                "dropped" => (one(&["? [a]\n  ", "? \"a\"\n  b"]), ""),
                 "|" => (one(&["a: |\n", "a: >\n", "a: |2+\n"]), ""),
                 quote => (format!("a: {quote}"), if quote == "b" { "" } else { quote }),
             };
@@ -384,6 +385,9 @@ fn made_of(
                 "flow" => one(VALUES) + ", ",
                 "\"" => (0..3).map(|_| one(IN_QUOTES)).collect(),
                 "'" => one(&["b", " ", "''", "\"", "\\", "\n ", "\n\n ", ": "]),
+                "dropped" => one(&[
+                    "b", " ", " ", "\t", "\"b\"", "'", "[b]", "\n  ", ":b", "&a ",
+                ]),
                 "|" => one(&["  b\n", "  b\n", "\n", "   b\n", "  # b\n"]),
                 _ => one(&[" b", "\n c", "\n\n c", "#", "\n  - c", "\n  d\te"]),
             };
