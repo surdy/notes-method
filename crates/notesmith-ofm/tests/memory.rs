@@ -3,6 +3,8 @@
 //! See the numbers with `cargo test -p notesmith-ofm --test memory -- --nocapture`.
 
 mod common;
+#[path = "common/yaml.rs"]
+mod yaml;
 
 use notesmith_ofm::html::{self, Options};
 use notesmith_ofm::{Files, NoFiles, Refusal, metadata, parse};
@@ -154,6 +156,7 @@ fn memory_is_bounded() {
     let (_, _, peak) = measure(&text);
     assert!(peak <= text.len(), "{peak} for {}", text.len());
     pages();
+    properties();
     files();
     without_memory();
 }
@@ -206,6 +209,9 @@ fn without_memory() {
     // The lists of files grow with each that is new.
     let different = (0..1 << 12).map(|it| format!("[[{it:x}]]")).collect();
     patterns.push(("wikilinks to many files", different));
+    for (name, _, yaml) in yaml::all(SIZE) {
+        patterns.push((name, format!("---\n{yaml}\n---\n")));
+    }
     for (name, text) in &patterns {
         try_all(name, || parse(text));
         let note = parse(text).unwrap();
@@ -216,6 +222,35 @@ fn without_memory() {
         if metadata().map(drop) != Err(Refusal::TooMuchMetadata) {
             try_all(name, metadata);
         }
+    }
+}
+
+/// A value takes 32 bytes, and 8 in what it is in, in lists that grow by a copy. The shortest take two bytes. A
+/// link has four texts of its own, and there is one for each 10 bytes at most.
+fn properties() {
+    const SIZE: usize = if IS_SLOW { 1 << 14 } else { 1 << 18 };
+    for (name, _, yaml) in yaml::all(SIZE) {
+        let source = format!("---\n{yaml}\n---\n");
+        let note = parse(&source).unwrap();
+        let before = USED.get();
+        PEAK_USED.set(before);
+        let metadata = metadata::extract(&note, "a.md", &NoFiles).unwrap();
+        let (kept, peak) = (USED.get() - before, PEAK_USED.get() - before);
+        drop(metadata);
+        let [kept, peak] = [kept, peak].map(|it| it as f64 / source.len() as f64);
+        println!("YAML: {name:<36} keeps {kept:5.1} and takes {peak:5.1} for each byte");
+        assert!(kept <= 60.0 && peak <= 80.0, "{name} takes {peak}");
+    }
+    // Whatever it is, by the budgets.
+    for part in ["b,", "[],", "'[[b]]',", "{a},", "\"\\n\",", "&a b,"] {
+        let source = format!("---\na: [{}]\n---\n", part.repeat((12 << 20) / part.len()));
+        let note = parse(&source).unwrap();
+        let before = USED.get();
+        PEAK_USED.set(before);
+        metadata::extract(&note, "a.md", &NoFiles).unwrap();
+        let peak = PEAK_USED.get() - before;
+        println!("12 MiB of {part} take {} MiB", peak >> 20);
+        assert!(peak <= 256 << 20, "{part} takes {peak}");
     }
 }
 
