@@ -1,5 +1,6 @@
 //! notesmith-vault: VaultEngine trait and native filesystem adapters
 
+mod change_note;
 pub mod engine;
 mod frontmatter;
 pub mod managed_section;
@@ -7,8 +8,10 @@ mod new_note;
 pub mod parser;
 mod rename;
 pub mod save_pipeline;
+mod temp_file;
 pub mod wikilink_rewrite;
 
+pub use change_note::change_note;
 pub use engine::NativeVaultEngine;
 pub use frontmatter::extract_frontmatter;
 pub use managed_section::{

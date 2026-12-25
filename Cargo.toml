@@ -4,6 +4,7 @@ members = [
     "crates/notesmith-vault",
     "crates/notesmith-index",
     "crates/notesmith-embed",
+    "crates/notesmith-sqlite",
     "crates/notesmith-query",
     "crates/notesmith-templates",
     "crates/notesmith-routing",
@@ -47,6 +48,7 @@ notesmith-core = { path = "crates/notesmith-core" }
 notesmith-vault = { path = "crates/notesmith-vault" }
 notesmith-index = { path = "crates/notesmith-index" }
 notesmith-embed = { path = "crates/notesmith-embed" }
+notesmith-sqlite = { path = "crates/notesmith-sqlite" }
 notesmith-query = { path = "crates/notesmith-query" }
 notesmith-templates = { path = "crates/notesmith-templates" }
 notesmith-routing = { path = "crates/notesmith-routing" }

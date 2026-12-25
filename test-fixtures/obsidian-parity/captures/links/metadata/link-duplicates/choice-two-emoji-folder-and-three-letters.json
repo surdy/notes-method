@@ -1,0 +1,38 @@
+{
+ "cache": {
+  "links": [
+   {
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 0, "col": 9, "offset": 9}
+    },
+    "link": "Inlet",
+    "original": "[[Inlet]]",
+    "displayText": "Inlet"
+   }
+  ],
+  "embeds": [
+   {
+    "position": {
+     "start": {"line": 0, "col": 10, "offset": 10},
+     "end": {"line": 0, "col": 20, "offset": 20}
+    },
+    "link": "Inlet",
+    "original": "![[Inlet]]",
+    "displayText": "Inlet"
+   }
+  ],
+  "sections": [
+   {
+    "type": "paragraph",
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 0, "col": 20, "offset": 20}
+    }
+   }
+  ],
+  "v": 2
+ },
+ "resolvedLinks": {"shared/xyz/Inlet.md": 2},
+ "unresolvedLinks": {}
+}

@@ -3,7 +3,7 @@ use axum::{
     extract::{Path, Query, State},
     http::StatusCode,
 };
-use notesmith_core::{VaultEngine, VaultPath};
+use notesmith_core::VaultPath;
 use notesmith_tasks::{AddTaskOptions, ToggleError, add_task, toggle_task};
 use notesmith_vault::apply_save_pipeline;
 use serde::{Deserialize, Serialize};
@@ -13,7 +13,7 @@ use std::collections::HashMap;
 use crate::events::{self, EventType, VaultEvent};
 use crate::server::SharedAppState;
 
-use super::helpers::{WriteNoteResponse, internal_error, note_error, write_note};
+use super::helpers::{WriteNoteResponse, change_note, internal_error};
 
 #[derive(Debug, Deserialize)]
 pub struct TaskFilters {
@@ -191,11 +191,6 @@ pub async fn create_task(
     })?;
 
     let note_path = VaultPath::new(request.note_path);
-    let current_content = vault
-        .engine
-        .read(&vault.root, &note_path)
-        .map_err(note_error)?;
-
     if let Some(fields) = &request.fields {
         if let Some(due) = fields.get("due") {
             validate_due_string(due).map_err(|err| {
@@ -226,9 +221,10 @@ pub async fn create_task(
         fields: request.fields.unwrap_or_default(),
     };
 
-    let updated = add_task(&current_content, &request.description, &opts);
-    let content = apply_save_pipeline(&updated);
-    let response = write_note(&vault.engine, &vault.root, &note_path, None, &content)?;
+    let response = change_note(&vault.engine, &vault.root, &note_path, |current_content| {
+        let updated = add_task(current_content, &request.description, &opts);
+        Ok(apply_save_pipeline(&updated))
+    })?;
 
     events::emit(
         &state.event_tx,
@@ -268,21 +264,17 @@ pub async fn toggle_task_status(
     })?;
 
     let note_path = VaultPath::new(request.note_path);
-    let current_content = vault
-        .engine
-        .read(&vault.root, &note_path)
-        .map_err(note_error)?;
-
-    let updated = toggle_task(&current_content, &request.task_hash, new_status).map_err(|err| {
-        let (status, msg) = match &err {
-            ToggleError::TaskNotFound { .. } => (StatusCode::NOT_FOUND, err.to_string()),
-            ToggleError::HashCollision { .. } => (StatusCode::CONFLICT, err.to_string()),
-        };
-        (status, Json(json!({ "error": msg })))
+    let response = change_note(&vault.engine, &vault.root, &note_path, |current_content| {
+        let updated =
+            toggle_task(current_content, &request.task_hash, new_status).map_err(|err| {
+                let (status, msg) = match &err {
+                    ToggleError::TaskNotFound { .. } => (StatusCode::NOT_FOUND, err.to_string()),
+                    ToggleError::HashCollision { .. } => (StatusCode::CONFLICT, err.to_string()),
+                };
+                (status, Json(json!({ "error": msg })))
+            })?;
+        Ok(apply_save_pipeline(&updated))
     })?;
-
-    let content = apply_save_pipeline(&updated);
-    let response = write_note(&vault.engine, &vault.root, &note_path, None, &content)?;
 
     events::emit(
         &state.event_tx,

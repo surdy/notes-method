@@ -1,6 +1,7 @@
 """Behaves like `podman`, as far as capture.py uses it. test_capture.py puts it on PATH.
 
-FAKE_MODE picks what goes wrong. Where that concerns one document it is a.md.
+FAKE_MODE picks what goes wrong. Where that concerns one document it is a.md. After as many
+launches as they say, FAKE_CRASH_AT ends the container and FAKE_WAIT_AT waits for the pause.
 """
 
 import json
@@ -102,11 +103,24 @@ def turn_report(turn):
     return outcome
 
 
-turns = [turn_report(turn) for turn in job["turns"]]
-(out / "report.json").write_text(json.dumps({
-    "turns": turns[:-1] if mode == "unreported" else turns,
-    "runtime": {
-        "obsidian": {"app": os.environ.get("FAKE_APP", version), "installer": version, "electron": "1", "chrome": "1"},
-        "environment": {"viewport": job["viewport"], "render_width": job["render_width"],
-                        "theme": "dark" if mode == "environment" and first_worker else "light"},
-    }}))
+runtime = {
+    "obsidian": {"app": os.environ.get("FAKE_APP", version), "installer": version, "electron": "1", "chrome": "1"},
+    "environment": {"viewport": job["viewport"], "render_width": job["render_width"],
+                    "theme": "dark" if mode == "environment" and first_worker else "light"},
+}
+for number, turn in enumerate(job["turns"]):
+    while number == int(os.environ.get("FAKE_WAIT_AT", -1)) and not (mounts["/job"] / "pause").exists():
+        if not mounts["/job"].exists():
+            sys.exit(1)  # the run is over
+        time.sleep(0.02)
+    if (mounts["/job"] / "pause").exists():
+        break
+    if number == int(os.environ.get("FAKE_CRASH_AT", -1)):
+        sys.exit(3)
+    time.sleep(float(os.environ.get("FAKE_SECONDS", 0)))
+    outcome = turn_report(turn)
+    if mode == "unreported" and number == len(job["turns"]) - 1:
+        break
+    partial = out / "outcomes" / f"{number}.tmp"
+    partial.write_text(json.dumps({"outcome": outcome, "runtime": runtime}))
+    partial.rename(partial.with_suffix(".json"))

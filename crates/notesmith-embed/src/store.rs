@@ -36,14 +36,11 @@ impl EmbeddingStore {
             std::fs::create_dir_all(parent)?;
         }
         let conn = Connection::open(path)?;
-        conn.pragma_update(None, "journal_mode", "WAL")?;
-        conn.pragma_update(None, "synchronous", "NORMAL")?;
-        let store = Self {
+        notesmith_sqlite::set_up(&conn, "PRAGMA synchronous=NORMAL;", ensure_schema)?;
+        Ok(Self {
             conn: Mutex::new(conn),
             read_only: false,
-        };
-        store.ensure_schema()?;
-        Ok(store)
+        })
     }
 
     /// Open the store **read-only** (the daemon's access mode, ADR 0018 §2/§7).
@@ -63,58 +60,6 @@ impl EmbeddingStore {
     pub(crate) fn with_conn<T>(&self, f: impl FnOnce(&Connection) -> Result<T>) -> Result<T> {
         let conn = self.conn.lock().expect("embeddings store mutex poisoned");
         f(&conn)
-    }
-
-    fn ensure_schema(&self) -> Result<()> {
-        self.with_conn(|conn| {
-            conn.execute_batch(
-                "CREATE TABLE IF NOT EXISTS _meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);",
-            )?;
-            let current: Option<i64> = conn
-                .query_row(
-                    "SELECT CAST(value AS INTEGER) FROM _meta WHERE key = ?1",
-                    [META_SCHEMA_VERSION],
-                    |row| row.get(0),
-                )
-                .ok();
-
-            if current != Some(SCHEMA_VERSION) {
-                conn.execute_batch(
-                    "DROP TABLE IF EXISTS chunks;
-                     DELETE FROM _meta WHERE key IN ('embedder_id', 'dim');",
-                )?;
-            }
-
-            conn.execute_batch(
-                "CREATE TABLE IF NOT EXISTS chunks (
-                    vault_name     TEXT NOT NULL,
-                    path           TEXT NOT NULL,
-                    chunk_id       INTEGER NOT NULL,
-                    char_start     INTEGER NOT NULL,
-                    char_end       INTEGER NOT NULL,
-                    media_ts_start REAL,
-                    media_ts_end   REAL,
-                    content_hash   TEXT NOT NULL,
-                    vector         BLOB NOT NULL,
-                    PRIMARY KEY (vault_name, path, chunk_id)
-                );
-                CREATE INDEX IF NOT EXISTS idx_chunks_path ON chunks(vault_name, path);
-                CREATE INDEX IF NOT EXISTS idx_chunks_hash ON chunks(vault_name, path, content_hash);
-                CREATE TABLE IF NOT EXISTS embed_metrics (
-                    date         TEXT PRIMARY KEY,
-                    vault_name   TEXT NOT NULL,
-                    vector_count INTEGER NOT NULL,
-                    db_bytes     INTEGER NOT NULL,
-                    p95_ms       REAL NOT NULL
-                );",
-            )?;
-
-            conn.execute(
-                "INSERT OR REPLACE INTO _meta (key, value) VALUES (?1, ?2)",
-                rusqlite::params![META_SCHEMA_VERSION, SCHEMA_VERSION.to_string()],
-            )?;
-            Ok(())
-        })
     }
 
     /// The persisted schema version, or `None` on a store with no `_meta`.
@@ -386,6 +331,56 @@ impl EmbeddingStore {
     }
 }
 
+fn ensure_schema(conn: &Connection) -> rusqlite::Result<()> {
+    conn.execute_batch(
+        "CREATE TABLE IF NOT EXISTS _meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);",
+    )?;
+    let current: Option<i64> = conn
+        .query_row(
+            "SELECT CAST(value AS INTEGER) FROM _meta WHERE key = ?1",
+            [META_SCHEMA_VERSION],
+            |row| row.get(0),
+        )
+        .ok();
+
+    if current != Some(SCHEMA_VERSION) {
+        conn.execute_batch(
+            "DROP TABLE IF EXISTS chunks;
+             DELETE FROM _meta WHERE key IN ('embedder_id', 'dim');",
+        )?;
+    }
+
+    conn.execute_batch(
+        "CREATE TABLE IF NOT EXISTS chunks (
+            vault_name     TEXT NOT NULL,
+            path           TEXT NOT NULL,
+            chunk_id       INTEGER NOT NULL,
+            char_start     INTEGER NOT NULL,
+            char_end       INTEGER NOT NULL,
+            media_ts_start REAL,
+            media_ts_end   REAL,
+            content_hash   TEXT NOT NULL,
+            vector         BLOB NOT NULL,
+            PRIMARY KEY (vault_name, path, chunk_id)
+        );
+        CREATE INDEX IF NOT EXISTS idx_chunks_path ON chunks(vault_name, path);
+        CREATE INDEX IF NOT EXISTS idx_chunks_hash ON chunks(vault_name, path, content_hash);
+        CREATE TABLE IF NOT EXISTS embed_metrics (
+            date         TEXT PRIMARY KEY,
+            vault_name   TEXT NOT NULL,
+            vector_count INTEGER NOT NULL,
+            db_bytes     INTEGER NOT NULL,
+            p95_ms       REAL NOT NULL
+        );",
+    )?;
+
+    conn.execute(
+        "INSERT OR REPLACE INTO _meta (key, value) VALUES (?1, ?2)",
+        rusqlite::params![META_SCHEMA_VERSION, SCHEMA_VERSION.to_string()],
+    )?;
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -511,5 +506,53 @@ mod tests {
         assert_eq!(hashes, vec![("a.md".to_string(), "hash-a".to_string())]);
         store.delete_note("v", "a.md").unwrap();
         assert_eq!(store.chunk_count("v").unwrap(), 0);
+    }
+
+    /// SQLite does not apply its busy timeout to the switch of a new database to WAL.
+    #[test]
+    fn a_new_database_waits_for_another_program_that_uses_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("any.db");
+        let other = Connection::open(&path).unwrap();
+        other
+            .execute_batch("CREATE TABLE other (a); BEGIN IMMEDIATE;")
+            .unwrap();
+        std::thread::scope(|scope| {
+            let opening = scope.spawn(|| EmbeddingStore::open(&path).map(|_| ()));
+            std::thread::sleep(std::time::Duration::from_millis(300));
+            other.execute_batch("COMMIT;").unwrap();
+            opening.join().unwrap().unwrap();
+        });
+    }
+
+    /// A program that finds no version yet must not replace the tables of the one that writes it.
+    #[test]
+    fn opening_keeps_what_another_program_saves_meanwhile() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("any.db");
+        let other = Connection::open(&path).unwrap();
+        other.execute_batch("PRAGMA journal_mode=WAL;").unwrap();
+        ensure_schema(&other).unwrap();
+        // The moment before the first program has written the version.
+        other
+            .execute_batch("DELETE FROM _meta; BEGIN IMMEDIATE;")
+            .unwrap();
+        ensure_schema(&other).unwrap();
+        other
+            .execute(
+                "INSERT INTO chunks VALUES ('work', 'a.md', 0, 0, 1, NULL, NULL, 'x', x'00')",
+                [],
+            )
+            .unwrap();
+        std::thread::scope(|scope| {
+            let opening = scope.spawn(|| EmbeddingStore::open(&path).map(|_| ()));
+            std::thread::sleep(std::time::Duration::from_millis(300));
+            other.execute_batch("COMMIT;").unwrap();
+            opening.join().unwrap().unwrap();
+        });
+        let rows: i64 = other
+            .query_row("SELECT count(*) FROM chunks", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(rows, 1);
     }
 }

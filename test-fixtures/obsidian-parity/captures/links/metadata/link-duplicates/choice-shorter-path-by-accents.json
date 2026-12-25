@@ -1,0 +1,38 @@
+{
+ "cache": {
+  "links": [
+   {
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 0, "col": 8, "offset": 8}
+    },
+    "link": "Cove",
+    "original": "[[Cove]]",
+    "displayText": "Cove"
+   }
+  ],
+  "embeds": [
+   {
+    "position": {
+     "start": {"line": 0, "col": 9, "offset": 9},
+     "end": {"line": 0, "col": 18, "offset": 18}
+    },
+    "link": "Cove",
+    "original": "![[Cove]]",
+    "displayText": "Cove"
+   }
+  ],
+  "sections": [
+   {
+    "type": "paragraph",
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 0, "col": 18, "offset": 18}
+    }
+   }
+  ],
+  "v": 2
+ },
+ "resolvedLinks": {"shared/éé/Cove.md": 2},
+ "unresolvedLinks": {}
+}

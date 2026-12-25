@@ -98,6 +98,17 @@ export async function readErrorBody(res: Response): Promise<{ code?: string; mes
 	return {};
 }
 
+/** The error for an answer that is not OK, with the reason of the daemon if there is one. */
+export async function refusal(res: Response, what: string): Promise<ApiError> {
+	const { code, message } = await readErrorBody(res);
+	return new ApiError(message ?? code ?? `${what}: ${res.status}`, res.status, code);
+}
+
+/** What to tell the user: the reason of the daemon, or `general` if it did not answer. */
+export function reasonOr(general: string, cause: unknown): string {
+	return cause instanceof ApiError ? cause.message : general;
+}
+
 const NETWORK_ERROR_RE =
 	/aborted|connection refused|connection reset|econnrefused|econnreset|failed to fetch|fetch failed|load failed|network(?:error| connection was lost| request failed)?/i;
 

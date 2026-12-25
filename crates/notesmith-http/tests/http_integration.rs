@@ -2119,6 +2119,7 @@ async fn rename_note_renames_file_and_rewrites_wikilinks() {
     assert_eq!(body["from"], "Inbox/Old Name.md");
     assert_eq!(body["to"], "Inbox/New Name.md");
     assert_eq!(body["references_rewritten"], 3);
+    assert_eq!(body["notes_not_updated"], serde_json::json!([]));
 
     let old_resp = client
         .get(server.url("/api/v/test-vault/notes/Inbox/Old Name.md"))
@@ -4584,4 +4585,81 @@ async fn clip_youtube_disabled_vault_returns_forbidden() {
     assert_eq!(response.status(), reqwest::StatusCode::FORBIDDEN);
 
     server.server.abort();
+}
+
+/// Somebody saves a note with the hash of the text they read, while requests change it that do
+/// not name such a hash.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn changes_without_a_hash_lose_nothing_that_is_saved_meanwhile() {
+    use notesmith_core::WriteResult;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    let task = |mark: &str| notesmith_tasks::task_content_hash(&format!("- [{mark}] task"));
+    let toggle = |from: &str, to: &str| serde_json::json!({ "note_path": "n.md", "task_hash": task(from), "status": to });
+    let requests = [
+        (
+            "POST",
+            "notes-append/n.md",
+            vec![serde_json::json!({ "content": "mine" })],
+        ),
+        (
+            "PATCH",
+            "notes/n.md",
+            vec![serde_json::json!({ "frontmatter": { "mine": 1 } })],
+        ),
+        (
+            "POST",
+            "tasks",
+            vec![serde_json::json!({ "note_path": "n.md", "description": "mine" })],
+        ),
+        (
+            "POST",
+            "tasks/toggle",
+            vec![toggle(" ", "done"), toggle("x", "todo")],
+        ),
+    ];
+    for (method, route, bodies) in requests {
+        let server = TestServer::with_files(&[("n.md", "- [ ] task\n")]).await;
+        let client = reqwest::Client::new();
+        let done = Arc::new(AtomicBool::new(false));
+        let saver = std::thread::spawn({
+            let (root, done) = (server.root.clone(), done.clone());
+            move || {
+                let mut lines = 0;
+                // Not without end, as each line makes the next save slower.
+                while !done.load(Ordering::Relaxed) && lines < 1000 {
+                    let text = NativeVaultEngine.read(&root, &"n.md".into()).unwrap();
+                    let hash = blake3::hash(text.as_bytes()).to_hex();
+                    let text = format!("{text}theirs {lines}\n");
+                    let saved = NativeVaultEngine
+                        .write(&root, &"n.md".into(), Some(hash.as_str()), &text)
+                        .unwrap();
+                    lines += usize::from(matches!(saved, WriteResult::Written { .. }));
+                    std::thread::sleep(std::time::Duration::from_millis(1));
+                }
+                lines
+            }
+        });
+        let mut changed = 0;
+        for round in 0..200 {
+            let response = client
+                .request(
+                    method.parse().unwrap(),
+                    server.url(&format!("/api/v/test-vault/{route}")),
+                )
+                .json(&bodies[round % bodies.len()])
+                .send()
+                .await
+                .unwrap();
+            changed += usize::from(response.status().is_success());
+        }
+        done.store(true, Ordering::Relaxed);
+        let lines = saver.join().unwrap();
+        let text = fs::read_to_string(server.root.join("n.md")).unwrap();
+        let kept: std::collections::HashSet<_> = text.lines().collect();
+        let lost = (0..lines).filter(|line| !kept.contains(format!("theirs {line}").as_str()));
+        assert_eq!(lost.count(), 0, "of {lines} lines during {method} {route}");
+        assert!(changed > 0 && lines > 0, "{changed} and {lines}");
+        server.server.abort();
+    }
 }

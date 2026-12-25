@@ -229,3 +229,54 @@ pub(crate) fn write_note(
         )),
     }
 }
+
+/// Save what `change` makes of the text of a note, for requests that do not say which text they
+/// have read. A text saved meanwhile is changed as well, and never replaced.
+pub(crate) fn change_note(
+    engine: &impl VaultEngine,
+    root: &std::path::Path,
+    path: &VaultPath,
+    change: impl FnMut(&str) -> Result<String, (StatusCode, Json<Value>)>,
+) -> Result<WriteNoteResponse, (StatusCode, Json<Value>)> {
+    match notesmith_vault::change_note(engine, root, path, note_error, change)? {
+        WriteResult::Written { hash } => Ok(WriteNoteResponse {
+            path: path.to_string(),
+            hash,
+        }),
+        WriteResult::Conflict { .. } => Err((
+            StatusCode::CONFLICT,
+            Json(json!({
+                "error": "the note was saved again each time this change was tried, so the change was not made",
+                "path": path.as_str(),
+            })),
+        )),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_change_that_never_fits_says_why() {
+        let root = tempfile::tempdir().unwrap();
+        let note = root.path().join("n.md");
+        std::fs::write(&note, "a").unwrap();
+        let path = VaultPath::new("n.md");
+        let (status, Json(body)) = change_note(
+            &notesmith_vault::NativeVaultEngine,
+            root.path(),
+            &path,
+            |content| {
+                std::fs::write(&note, format!("{content}a")).unwrap();
+                Ok("changed".to_string())
+            },
+        )
+        .err()
+        .unwrap();
+        assert_eq!(status, StatusCode::CONFLICT);
+        assert_eq!(body["path"], "n.md");
+        let reason = body["error"].as_str().unwrap();
+        assert!(reason.contains("saved again each time"), "{reason}");
+    }
+}

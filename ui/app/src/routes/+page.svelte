@@ -18,12 +18,13 @@
 	import StatusBar from '$lib/components/StatusBar.svelte';
 	import TabBar from '$lib/components/TabBar.svelte';
 	import ToastStack from '$lib/components/ToastStack.svelte';
+	import { toastStore } from '$lib/toast-store.svelte';
 	import UnifiedPalette from '$lib/components/UnifiedPalette.svelte';
 	import VaultMenu from '$lib/components/VaultMenu.svelte';
 	import VersionBanner from '$lib/components/VersionBanner.svelte';
 	import OpenFolderAsVaultModal from '$lib/components/OpenFolderAsVaultModal.svelte';
 	import GitHistoryModal from '$lib/components/GitHistoryModal.svelte';
-	import { accessRefusal, versionMismatch } from '$lib/api/core';
+	import { accessRefusal, reasonOr, versionMismatch } from '$lib/api/core';
 	import { inputPalette } from '$lib/input-palette.svelte';
 	import { tabStore } from '$lib/tab-store.svelte';
 	import { vaultStore } from '$lib/stores.svelte';
@@ -452,6 +453,7 @@ onClose={() => (activeMiddlePaneItem = null)}
 			tabStore.selectNote(created.path);
 		} catch (error) {
 			console.error('Failed to create note from palette', error);
+			toastStore.add(reasonOr('Failed to create note.', error), 'error');
 		}
 	}}
 />

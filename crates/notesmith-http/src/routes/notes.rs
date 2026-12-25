@@ -11,7 +11,9 @@ use axum::{
 };
 use notesmith_core::{Note, VaultEngine, VaultName, VaultPath};
 use notesmith_index::SearchResult;
-use notesmith_vault::{apply_save_pipeline, parse_note, rename_new, same_entry};
+use notesmith_vault::{
+    WikilinkRewriteResult, apply_save_pipeline, parse_note, rename_new, same_entry,
+};
 use rusqlite::{Connection, params};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
@@ -20,8 +22,8 @@ use crate::events::{self, EventType, VaultEvent};
 use crate::server::SharedAppState;
 
 use super::helpers::{
-    WriteNoteResponse, build_note_document, build_note_document_from_yaml, internal_error,
-    merge_frontmatter, note_error, raw_frontmatter_to_mapping, write_note,
+    WriteNoteResponse, build_note_document, build_note_document_from_yaml, change_note,
+    internal_error, merge_frontmatter, note_error, raw_frontmatter_to_mapping, write_note,
 };
 
 #[derive(Debug, Serialize)]
@@ -157,6 +159,8 @@ pub struct RenameNoteResponse {
     pub from: String,
     pub to: String,
     pub references_rewritten: usize,
+    /// Notes that still have links to the old name.
+    pub notes_not_updated: Vec<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -607,24 +611,32 @@ pub async fn patch_note(
 
     let note_path = VaultPath::new(note_path);
     let vault_id = VaultName::new(vault_name.clone());
-    let current_content = vault
-        .engine
-        .read(&vault.root, &note_path)
-        .map_err(note_error)?;
-    let parsed = parse_note(&vault_id, &note_path, &current_content);
-    let mut merged_frontmatter =
-        raw_frontmatter_to_mapping(parsed.raw_frontmatter.as_deref()).map_err(internal_error)?;
-    merge_frontmatter(&mut merged_frontmatter, &request.frontmatter).map_err(internal_error)?;
-    let merged_content =
-        build_note_document_from_yaml(&merged_frontmatter, &parsed.body).map_err(internal_error)?;
-    let content = apply_save_pipeline(&merged_content);
-    let response = write_note(
-        &vault.engine,
-        &vault.root,
-        &note_path,
-        request.expected_hash.as_deref(),
-        &content,
-    )?;
+    let patched = |current_content: &str| {
+        let parsed = parse_note(&vault_id, &note_path, current_content);
+        let mut merged_frontmatter = raw_frontmatter_to_mapping(parsed.raw_frontmatter.as_deref())
+            .map_err(internal_error)?;
+        merge_frontmatter(&mut merged_frontmatter, &request.frontmatter).map_err(internal_error)?;
+        let merged_content = build_note_document_from_yaml(&merged_frontmatter, &parsed.body)
+            .map_err(internal_error)?;
+        Ok(apply_save_pipeline(&merged_content))
+    };
+    let response = match request.expected_hash.as_deref() {
+        // The caller knows the text, so it is for them to look at another one.
+        Some(expected_hash) => {
+            let current_content = vault
+                .engine
+                .read(&vault.root, &note_path)
+                .map_err(note_error)?;
+            write_note(
+                &vault.engine,
+                &vault.root,
+                &note_path,
+                Some(expected_hash),
+                &patched(&current_content)?,
+            )?
+        }
+        None => change_note(&vault.engine, &vault.root, &note_path, patched)?,
+    };
 
     events::emit(
         &state.event_tx,
@@ -677,18 +689,15 @@ pub async fn append_note(
     })?;
 
     let note_path = VaultPath::new(note_path);
-    let current_content = vault
-        .engine
-        .read(&vault.root, &note_path)
-        .map_err(note_error)?;
-    let separator = if current_content.ends_with('\n') {
-        ""
-    } else {
-        "\n"
-    };
-    let appended_content = format!("{current_content}{separator}{}", request.content);
-    let content = apply_save_pipeline(&appended_content);
-    let response = write_note(&vault.engine, &vault.root, &note_path, None, &content)?;
+    let response = change_note(&vault.engine, &vault.root, &note_path, |current_content| {
+        let separator = if current_content.ends_with('\n') {
+            ""
+        } else {
+            "\n"
+        };
+        let appended_content = format!("{current_content}{separator}{}", request.content);
+        Ok(apply_save_pipeline(&appended_content))
+    })?;
 
     events::emit(
         &state.event_tx,
@@ -870,6 +879,7 @@ pub async fn rename_note(
             from,
             to,
             references_rewritten: 0,
+            notes_not_updated: Vec::new(),
         }));
     }
 
@@ -879,14 +889,14 @@ pub async fn rename_note(
     // Rewrite wikilinks vault-wide. Best-effort: if rewrite fails we log and
     // continue — the rename has already succeeded and is not rolled back.
     let old_stem = from_path.file_stem().and_then(|s| s.to_str()).unwrap_or("");
-    let references_rewritten = if old_stem.is_empty() || old_stem == new_name {
-        0
+    let rewritten = if old_stem.is_empty() || old_stem == new_name {
+        WikilinkRewriteResult::default()
     } else {
         match notesmith_vault::rewrite_wikilinks(&vault.root, old_stem, &new_name) {
-            Ok(result) => result.references_rewritten,
+            Ok(result) => result,
             Err(error) => {
                 tracing::warn!("wikilink rewrite after rename failed for {from} -> {to}: {error}");
-                0
+                WikilinkRewriteResult::default()
             }
         }
     };
@@ -900,7 +910,8 @@ pub async fn rename_note(
     Ok(Json(RenameNoteResponse {
         from,
         to,
-        references_rewritten,
+        references_rewritten: rewritten.references_rewritten,
+        notes_not_updated: rewritten.not_updated,
     }))
 }
 

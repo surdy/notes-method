@@ -4,15 +4,17 @@
 //! can take it. Here the file system decides, in one step.
 
 use std::{
-    fs::{self, OpenOptions},
-    io::{self, ErrorKind, Write},
-    path::{Path, PathBuf},
-    sync::atomic::{AtomicU64, Ordering},
+    fs,
+    io::{self, ErrorKind},
+    path::Path,
 };
 
 use notesmith_core::{NotesmithError, VaultPath};
 
-use crate::engine::write_error;
+use crate::{
+    engine::write_error,
+    temp_file::{TempFile, write_new},
+};
 
 /// Where [`create_note`] put a note.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -74,9 +76,8 @@ pub fn numbered(path: &VaultPath, number: u64) -> VaultPath {
 /// Create `destination` with `content`; `AlreadyExists` if there is anything at that name.
 fn create_file(destination: &Path, content: &[u8]) -> io::Result<()> {
     // A link to a finished file appears at once, so nobody reads half a note.
-    let temp = temp_path(destination);
-    let linked = write_new(&temp, content).and_then(|()| fs::hard_link(&temp, destination));
-    let _ = fs::remove_file(&temp);
+    let linked = TempFile::write(destination, content)
+        .and_then(|temp| fs::hard_link(temp.path(), destination));
     match linked {
         Err(error) if error.kind() != ErrorKind::AlreadyExists => {
             // Some file systems have no hard links.
@@ -84,25 +85,6 @@ fn create_file(destination: &Path, content: &[u8]) -> io::Result<()> {
         }
         result => result,
     }
-}
-
-/// Write a file that must not exist yet, and leave no part of it behind on failure.
-pub(crate) fn write_new(path: &Path, content: &[u8]) -> io::Result<()> {
-    let mut file = OpenOptions::new().write(true).create_new(true).open(path)?;
-    file.write_all(content).inspect_err(|_| {
-        let _ = fs::remove_file(path);
-    })
-}
-
-/// A hidden name next to `destination` that no other call uses.
-pub(crate) fn temp_path(destination: &Path) -> PathBuf {
-    static NEXT: AtomicU64 = AtomicU64::new(0);
-    destination.with_file_name(format!(
-        ".new-note.notesmith-{}-{}-{}.tmp",
-        std::process::id(),
-        chrono::Utc::now().timestamp_micros(),
-        NEXT.fetch_add(1, Ordering::Relaxed),
-    ))
 }
 
 #[cfg(test)]

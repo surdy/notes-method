@@ -474,6 +474,10 @@ Merge frontmatter fields into the current note, then run the save pipeline befor
 }
 ```
 
+**Errors:**
+- `404` — vault or note not found
+- `409` — with `expected_hash`: the note has another text. Without it, a text that is saved at the same moment is read again and gets the fields as well; the answer is `409` only if that happens again and again
+
 ### `DELETE /api/v/{vault}/notes/{path...}`
 
 Delete a note.
@@ -498,6 +502,10 @@ Append content to an existing note, then run the save pipeline.
   "hash": "0f18d0..."
 }
 ```
+
+**Errors:**
+- `404` — vault or note not found
+- `409` — the note was saved again each time the content was to be appended, so it was not
 
 ### `POST /api/v/{vault}/notes-section/{path...}`
 
@@ -623,9 +631,12 @@ After the rename succeeds, the daemon rewrites every `[[wikilink]]` and `![[embe
 {
   "from": "Inbox/Old Name.md",
   "to": "Inbox/New Name.md",
-  "references_rewritten": 3
+  "references_rewritten": 3,
+  "notes_not_updated": []
 }
 ```
+
+`notes_not_updated` lists the paths of notes that still link to the old name, because they could not be written or were saved again and again meanwhile. A text saved while the links are rewritten is never replaced by an older one.
 
 **Errors:**
 - `400` — empty name, contains `/`, `\`, or reserved chars (`:`, `*`, `?`, `"`, `<`, `>`, `|`).
@@ -1211,6 +1222,11 @@ Only `note_path` and `description` are required. `fields` is an optional object 
 { "path": "Projects/Migration to v2.md", "hash": "2d7d0d..." }
 ```
 
+**Errors:**
+- `404` — vault or note not found
+- `409` — the note was saved again each time the task was to be added, so it was not
+- `422` — invalid `due` or `priority`
+
 ### `POST /api/v/{vault}/tasks/toggle`
 
 Toggle a task to a new status using its content hash (blake3 of the raw task line). The engine finds the matching line, rewrites its checkbox marker in place, and runs the save pipeline.
@@ -1233,7 +1249,7 @@ Toggle a task to a new status using its content hash (blake3 of the raw task lin
 
 **Errors:**
 - `404` — task hash not found in the note
-- `409` — hash matches more than one task (collision)
+- `409` — hash matches more than one task (collision), or the note was saved again each time the change was tried; `error` says which
 - `422` — invalid status string
 
 ---
