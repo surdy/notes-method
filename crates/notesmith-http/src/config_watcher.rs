@@ -1204,6 +1204,22 @@ mod tests {
         let started = build_app_state(&config, &dirs).unwrap();
         let held = started.vault_problems.held_deletions("work");
         assert_eq!(held.look(&path), ["Other.md".to_string()].into());
+
+        // The user can say that it was deleted.
+        let state = Arc::new(RwLock::new(started));
+        let commit = async |body: &str| {
+            let (state, path) = (State(state.clone()), UrlPath("work".to_string()));
+            let body = Some(axum::Json(serde_json::from_str(body).unwrap()));
+            crate::routes::git::git_commit(state, path, body)
+                .await
+                .unwrap()
+                .0
+        };
+        let done = commit("{}").await;
+        assert_eq!(done["held"], serde_json::json!(["Other.md"]));
+        let done = commit(r#"{"include_held":true}"#).await;
+        assert_eq!(done["files"], serde_json::json!(["Other.md"]));
+        assert_eq!(done["held"], serde_json::json!([]));
     }
 
     #[tokio::test]

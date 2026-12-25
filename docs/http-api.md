@@ -2101,6 +2101,8 @@ vault.
 - `message` (optional) — explicit commit message. When omitted, the vault's
   configured `commit_message` is used; if that is also unset, a message is
   generated from the changed-file list (e.g. `"Update note-a.md, note-b.md and 3 more"`).
+- `include_held` (optional, default `false`) — commit the files, too, that would be listed in
+  `held`. Only for files that were deleted on purpose.
 
 **Response (200) — committed:**
 ```json

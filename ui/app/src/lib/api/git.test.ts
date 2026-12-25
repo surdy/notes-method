@@ -89,6 +89,16 @@ describe('git api client', () => {
 		expect(fetchMock.mock.calls[0][1]!.body).toBe(JSON.stringify({ message: 'manual checkpoint' }));
 	});
 
+	it('commitCheckpoint can include held files', async () => {
+		const fetchMock = vi
+			.fn<typeof fetch>()
+			.mockResolvedValue(jsonResponse({ committed: true, sha: 'abc', files: [], held: [] }));
+		vi.stubGlobal('fetch', fetchMock);
+
+		await commitCheckpoint('work', undefined, true);
+		expect(fetchMock.mock.calls[0][1]!.body).toBe(JSON.stringify({ include_held: true }));
+	});
+
 	it('getGitLog GETs the log endpoint with a limit', async () => {
 		const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(jsonResponse([]));
 		vi.stubGlobal('fetch', fetchMock);

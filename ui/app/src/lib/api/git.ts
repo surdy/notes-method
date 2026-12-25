@@ -52,16 +52,17 @@ export async function getGitStatus(vault: string): Promise<GitStatus> {
 /**
  * Stage and commit the working tree (a "checkpoint"). When `message` is omitted,
  * the daemon uses the vault's configured message or generates one from the
- * changed-file list.
+ * changed-file list. `includeHeld` also commits the files that are `held` otherwise.
  */
 export async function commitCheckpoint(
 	vault: string,
-	message?: string
+	message?: string,
+	includeHeld = false
 ): Promise<GitCommitResult> {
 	const res = await apiFetch(`${API_BASE}/api/v/${encodeURIComponent(vault)}/git/commit`, {
 		method: 'POST',
 		headers: { 'Content-Type': 'application/json' },
-		body: JSON.stringify(message ? { message } : {})
+		body: JSON.stringify({ message, include_held: includeHeld || undefined })
 	});
 	if (!res.ok) {
 		throw new ApiError(`Failed to commit: ${res.status}`, res.status);

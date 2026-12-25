@@ -81,7 +81,7 @@ describe('GitCheckpointController', () => {
 
 		await vi.advanceTimersByTimeAsync(120_000);
 		expect(order).toEqual(['flush', 'commit']);
-		expect(commitCheckpoint).toHaveBeenCalledWith('work', undefined);
+		expect(commitCheckpoint).toHaveBeenCalledWith('work', undefined, false);
 	});
 
 	it('resets the countdown on subsequent activity', async () => {

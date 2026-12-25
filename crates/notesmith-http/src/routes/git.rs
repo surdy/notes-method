@@ -3,6 +3,7 @@ use axum::{
     extract::{Path, Query, State},
     http::StatusCode,
 };
+use notesmith_git::HeldDeletions;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -114,6 +115,10 @@ pub struct GitCommitRequest {
     /// from the changed-file list.
     #[serde(default)]
     pub message: Option<String>,
+    /// Commit the files, too, that would be left out because they have been missing since the
+    /// vault was opened: the user says that they were deleted.
+    #[serde(default)]
+    pub include_held: bool,
 }
 
 /// Stage and commit the working tree (a "checkpoint"). Used by the desktop
@@ -152,10 +157,16 @@ pub async fn git_commit(
     }
 
     // Body message takes precedence; else fall back to the configured template.
-    let requested = body.and_then(|Json(req)| req.message);
-    let message = requested.or_else(|| vault_config.git.commit_message.clone());
+    let request = body.map(|Json(request)| request).unwrap_or_default();
+    let message = request
+        .message
+        .or_else(|| vault_config.git.commit_message.clone());
     let root = vault.root.clone();
-    let held = state.vault_problems.held_deletions(&vault_name);
+    let held = if request.include_held {
+        HeldDeletions::default()
+    } else {
+        state.vault_problems.held_deletions(&vault_name)
+    };
     drop(state);
 
     let done = notesmith_git::ops::commit_holding(&root, message.as_deref(), &held)
