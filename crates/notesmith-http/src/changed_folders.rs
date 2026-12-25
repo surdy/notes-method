@@ -586,6 +586,20 @@ mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread")]
+    async fn a_vault_that_is_read_all_the_time_is_still_followed() {
+        let vault = Vault::watched(&[("a/n.md", "word"), ("c.md", "word")]).await;
+        vault.rename("a", "b");
+        write(&vault.root, "c.md", "word and more");
+        let started = Instant::now();
+        while vault.count("b").await == 0 {
+            assert!(started.elapsed() < Duration::from_secs(10));
+            fs::read(vault.root.join("c.md")).unwrap();
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        vault.wait_until_indexed("the note as well").await;
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
     async fn a_folder_can_have_the_name_of_a_note() {
         let vault = Vault::watched(&[("n.md", "word"), ("f/a.md", "word"), ("z.md", "word")]).await;
         fs::remove_file(vault.root.join("n.md")).unwrap();

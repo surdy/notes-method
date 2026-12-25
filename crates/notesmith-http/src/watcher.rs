@@ -230,8 +230,12 @@ pub async fn watch_vault(
 
     let (sender, mut receiver) = mpsc::unbounded_channel();
     let mut watcher = RecommendedWatcher::new(
-        move |event| {
-            let _ = sender.send(event);
+        move |event: notify::Result<Event>| {
+            // Linux also tells of every file that is only opened. If those counted, nothing
+            // would be updated for as long as somebody reads the vault.
+            if event.as_ref().is_ok_and(is_change) {
+                let _ = sender.send(event);
+            }
         },
         notify::Config::default(),
     )?;
@@ -484,6 +488,10 @@ impl Pending {
             }
         }
     }
+}
+
+fn is_change(event: &Event) -> bool {
+    event.need_rescan() || classify_event(&event.kind).is_some()
 }
 
 fn classify_event(kind: &EventKind) -> Option<ChangeAction> {
