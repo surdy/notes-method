@@ -273,6 +273,13 @@ fn blocks() {
         ("a: b\n\t\n  c", "Malformed"),
         ("a: 'b\n\t\n c'", "Malformed"),
         ("a:\n  b: c\n \t\n   d", "Malformed"),
+        // Behind a blank line no key in brackets can be, but these lines are in the text.
+        ("a: |+\n  b\n\n\n[c]: 1", r#"{a: "b\n\n\n", [ c ]: 1}"#),
+        (
+            "a:\n  b: >+\n    c\n\n[d]: 1",
+            r#"{a: {b: "c\n\n"}, [ d ]: 1}"#,
+        ),
+        ("a: |\n  b\n\n[c]: 1", "Malformed"),
         // As in the package, a comment without a space can be further out than its value, and then the text goes on there.
         ("a:\n#b\n  c\nd: 1", "Malformed"),
         ("a:\n# b\n  c\nd: 1", r#"{a: "c", d: 1}"#),

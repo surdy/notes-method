@@ -1272,7 +1272,7 @@ impl<'s> Reader<'s, '_> {
         u32::from_str_radix(digits, 16).ok().filter(|_| is_number)
     }
 
-    /// After `|` and `>`. Returns the end of its last line too, and is at the start of the next then.
+    /// After `|` and `>`. Returns the end of its last line too, which is a blank one after a `+`, and is at the start of the next then.
     fn literal(&mut self, parent: isize) -> Read<(String, usize)> {
         let is_folded = self.byte(0) == Some(b'>');
         self.at += 1;
@@ -1349,6 +1349,8 @@ impl<'s> Reader<'s, '_> {
             push(&mut text, "\n")?;
         }
         if chomping == Some(b'+') {
+            // They are part of it, so a key in brackets can be right below.
+            end = self.at;
             push_line_endings(&mut text, empty)?;
         }
         Ok((text, end))
