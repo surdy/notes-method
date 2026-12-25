@@ -593,7 +593,7 @@ impl<'s> Properties<'s> {
                     push_line(name, open.len() * 4, steps)?;
                 }
                 if !open.is_empty() {
-                    self.push_marks(name, id)?;
+                    self.push_marks(name, id, if is_mapping { "!!map" } else { "!!seq" })?;
                 }
                 let start = name.len();
                 push(name, if is_mapping { "{" } else { "[" })?;
@@ -866,8 +866,8 @@ impl<'s> Properties<'s> {
         push(name, &all)
     }
 
-    /// The anchor and the tag, each with a space.
-    fn push_marks(&self, name: &mut String, id: u32) -> Read<()> {
+    /// The anchor and the tag, each with a space. `lone` is what a `!` alone stands for.
+    fn push_marks(&self, name: &mut String, id: u32, lone: &str) -> Read<()> {
         let [anchor, tag] = self.marks_of(id).map(|place| {
             let place = place.map(|[start, end]| start as usize..end as usize);
             place.and_then(|place| self.source.get(place))
@@ -877,6 +877,7 @@ impl<'s> Properties<'s> {
             push(name, " ")?;
         }
         if let Some(tag) = tag {
+            let tag = if tag == "!" { lone } else { tag };
             let long = tag.strip_prefix("!<").and_then(|tag| tag.strip_suffix('>'));
             let known = long.and_then(|tag| tag.strip_prefix("tag:yaml.org,2002:"));
             push(name, if known.is_some() { "!!" } else { "" })?;
@@ -896,7 +897,7 @@ impl<'s> Properties<'s> {
         steps: &mut Steps,
     ) -> Read<usize> {
         if !node.is_alias() {
-            self.push_marks(name, id)?;
+            self.push_marks(name, id, "!")?;
         }
         let from = name.len();
         self.push_text(name, id, node, steps)?;

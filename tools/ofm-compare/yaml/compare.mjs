@@ -24,11 +24,13 @@ function ask(texts) {
 const encoded = (value) => {
   if (value === undefined) return null
   if (typeof value === 'number') return { $number: (Object.is(value, -0) ? '-0' : `${value}`).replace('Infinity', 'inf') }
+  // Half of a surrogate pair is no text for the library, which has U+FFFD then.
+  if (typeof value === 'string') return value.toWellFormed()
   if (Array.isArray(value)) return value.map(encoded)
   if (value === null || typeof value !== 'object') return value
   // Infinite numbers in the captures.
   if (typeof value.$number === 'string') return { $number: value.$number.replace('Infinity', 'inf') }
-  return { $mapping: Object.entries(value).map(([key, it]) => [key, encoded(it)]) }
+  return { $mapping: Object.entries(value).map(([key, it]) => [key.toWellFormed(), encoded(it)]) }
 }
 const theirs = (text) => {
   try {
@@ -97,6 +99,7 @@ const known = Object.entries({
   'a mistake in what is dropped after a key with a `?`': (text, expected, got) => !expected && got && dropped(text).some((rest) => same(theirs(rest), got)),
   'what is right behind the text of a key with a `?`, which the package drops and which is malformed here': (text, expected, got) =>
     expected && !got && cut(text).some((rest) => same(theirs(rest), expected)),
+  'a tab behind spaces and before a `:` that has no key': (text, expected, got) => expected && !got && /^ +\t[ \t]*:(?=\s|$)/m.test(text),
   'lines in a name with an anchor or a tag before a list or a mapping': (_, expected, got) =>
     expected && got && keys(expected).some((key) => isWritten(key) && /[&!][^\s,\[\]{}]* [[{]/.test(key)) && same(joined(expected), joined(got)),
   'comments, blank lines and line endings of texts in a name of a key that is a list or a mapping': (_, expected, got) =>
@@ -130,9 +133,7 @@ for (const set of readdirSync(join(parity, 'captures'))) {
     const name = file.slice(corpus.length + 1, -3)
     const metadata = join(parity, 'captures', set, 'metadata', `${name}.json`)
     if (!existsSync(metadata)) continue
-    // Half of a surrogate pair is no text for the library, which has U+FFFD then.
-    const captured = readFileSync(metadata, 'utf8').replace(/\\ud[89ab]..(?!\\ud[c-f])/gi, '\ufffd')
-    const { sections = [], frontmatter } = JSON.parse(captured).cache ?? {}
+    const { sections = [], frontmatter } = JSON.parse(readFileSync(metadata, 'utf8')).cache ?? {}
     if (sections[0]?.type !== 'yaml') continue
     const text = fences.exec(readFileSync(file, 'utf8'))?.[1]
     if (text === undefined) throw new Error(`${name} has no fences`)

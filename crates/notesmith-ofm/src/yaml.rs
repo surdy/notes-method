@@ -254,7 +254,7 @@ struct Reader<'s, 'b> {
     /// There is a tab between the start of the line, or its last mark, and here.
     has_tab: bool,
     /// The column of the comment that is the furthest out, of those before the value that is read, on lines of their own and
-    /// without white space behind their `#`.
+    /// either without white space behind their `#` or at the start of the line below an empty one.
     comment: Option<isize>,
     blocks: Vec<Block<'s>>,
     /// `[` and `{` in one another.
@@ -362,7 +362,11 @@ impl<'s> Reader<'s, '_> {
                 self.next_line(ending);
                 is_new = true;
             } else if self.byte(0) == Some(b'#') && self.is_after_space() {
-                if is_new && !matches!(self.byte(1), None | Some(b' ' | b'\t' | b'\r' | b'\n')) {
+                let touches = !self.is_space(1);
+                // One at the start of a line, and right below an empty one.
+                let above = self.text.get(..self.at).unwrap_or_default();
+                let is_apart = self.at == self.line && above.ends_with("\n\n");
+                if is_new && (touches || is_apart) {
                     let least = self.comment.unwrap_or(isize::MAX);
                     self.comment = Some(self.column().min(least));
                 }
@@ -680,14 +684,19 @@ impl<'s> Reader<'s, '_> {
         let mut line_parent = if is_first { self.column() - 1 } else { parent };
         loop {
             let from = self.at;
-            if self.skip()? {
+            let is_below = self.skip()?;
+            if is_below {
                 can_nest = true;
                 // Such a comment that is less far in has the lines after the first go on where it is.
                 line_parent = self.comment.map_or(parent, |it| parent.min(it - 1));
                 let is_list = is_value && self.column() == parent && self.is_mark(b'-');
                 if self.is_end() || (self.column() <= parent && !is_list) {
-                    let is_wrong = parent == 0 && !is_key && (is_value || self.is_end());
-                    if is_wrong && self.is_tab_below(from) {
+                    // A last line of white space alone counts as if there were something in it.
+                    if self.is_end() && !is_key && self.starts_line(self.at)? {
+                        self.check_tab(parent)?;
+                    }
+                    let can_be_wrong = parent == 0 && !is_key && is_value && !self.is_end();
+                    if can_be_wrong && self.is_tab_below(from) {
                         return Err(Stop::Malformed);
                     }
                     return self.empty(outer, from).map(Next::Value);
@@ -707,6 +716,10 @@ impl<'s> Reader<'s, '_> {
             if has_tab && can_nest && !marks.are_none() {
                 return Err(Stop::Malformed);
             }
+            // Also behind an anchor or a tag of that key.
+            if is_key && is_below && self.is_mark(b':') {
+                return self.empty(outer.and(marks)?, self.at).map(Next::Value);
+            }
             let can_nest = can_nest && !has_tab;
             if marks.are_none() || !(self.is_line_end() || self.byte(0) == Some(b'#')) {
                 return self.node(line_parent, start, can_nest, [outer, marks]);
@@ -715,8 +728,7 @@ impl<'s> Reader<'s, '_> {
         }
     }
 
-    /// The next line has a tab at its start and nothing else, by properties/boundary-yaml-tab-alone. At the end that
-    /// is wrong only without a line ending.
+    /// The next line has a tab at its start and nothing else, by properties/boundary-yaml-tab-alone.
     fn is_tab_below(&mut self, from: usize) -> bool {
         self.steps.add(self.at - from);
         let below = self.text.get(from..self.at).unwrap_or_default();
@@ -726,7 +738,7 @@ impl<'s> Reader<'s, '_> {
         let below = after_ending.unwrap_or_default();
         below.starts_with('\t') && {
             let after = below.trim_start_matches([' ', '\t']);
-            after.is_empty() || !self.is_end() && after.starts_with(['\n', '\r'])
+            after.starts_with(['\n', '\r'])
         }
     }
 
@@ -1192,7 +1204,8 @@ impl<'s> Reader<'s, '_> {
                     is_open = self.flow == 0 && !self.is_closed_below(quote)?;
                     if !is_open {
                         self.back(before);
-                        let is_text = self.flow == 0 && self.ends_with(from, quote);
+                        // A blank line is part of the text then, and it has no end.
+                        let is_text = endings == 0 && self.flow == 0 && self.ends_with(from, quote);
                         return if is_text {
                             Ok(all)
                         } else {

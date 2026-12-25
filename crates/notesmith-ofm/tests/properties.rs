@@ -280,7 +280,8 @@ fn blocks() {
         ("? [a]\n   b: 2\n  : c", r#"{[ a ]: null, : "c"}"#),
         ("? [a]\n  b\n   c: 2\n  : c\nd: 1", "{[ a ]: null, d: 1}"),
         ("? [a]\n  \"b\\\" # \" : 2\n  : c", "{[ a ]: null}"),
-        // Quotes in a word are none.
+        // Quotes and brackets in a word are none.
+        ("? [a]\n  b [c: d]\n  : e", "{[ a ]: null}"),
         ("? [a]\n  b 'c: d'\n  : e", "{[ a ]: null}"),
         ("? [a]\n  b '  : d\n  : e", "{[ a ]: null}"),
         ("? [a]\n  'c: d'\n  : e", r#"{[ a ]: null, : "e"}"#),
@@ -302,6 +303,17 @@ fn blocks() {
         ("a:\n#b\n  c\nd: 1", "Malformed"),
         ("a:\n# b\n  c\nd: 1", r#"{a: "c", d: 1}"#),
         ("a:\n #b\n  c\nd: 1", r#"{a: "c", d: 1}"#),
+        // Nor can a text go on where one is that is right below an empty line.
+        ("a:\n\n# b\n  c\nd: 1", "Malformed"),
+        ("a:\n\n#\n  1\nd: 1", "Malformed"),
+        ("a: &x\n# b\n\n# c\n# d\n  !t e\nf: 1", "Malformed"),
+        ("a:\n\n# b\n  c\nd", r#"{a: "c d"}"#),
+        ("a:\n  -\n\n# b\n    c\n  - d", r#"{a: ["c - d"]}"#),
+        ("a:\n\n# b\n  \"c\"\nd: 1", r#"{a: "c", d: 1}"#),
+        ("a:\n\n # b\n  c\nd: 1", r#"{a: "c", d: 1}"#),
+        ("a:\n \n# b\n  c\nd: 1", r#"{a: "c", d: 1}"#),
+        ("a:\n# b\n\n  c\nd: 1", r#"{a: "c", d: 1}"#),
+        ("a:\r\n\r\n# b\r\n  c\r\nd: 1", r#"{a: "c", d: 1}"#),
         ("a:\n#b\n  - c\nd: 1", r#"{a: ["c"], d: 1}"#),
         ("a:\n#b\n  c\nd", r#"{a: "c d"}"#),
         (
@@ -560,6 +572,11 @@ fn keys() {
             r#"? ['a"b''c', "d'e", 'f"g', "h'i\"j", 'k''l']"#,
             r#"{[ 'a"b''c', "d'e", 'f"g', "h'i\"j", 'k''l' ]: null}"#,
         ),
+        // A `!` alone has a name before a list or a mapping.
+        (
+            "? [! [a], &x ! {b: ! 1}]",
+            r#"{[ !!seq [ a ], &x !!map { b: ! "1" } ]: null}"#,
+        ),
         // Without quotes in the note, and with both kinds in the text.
         (
             "? - a\"b, 'c\n  - d\"e, f\n  - d'e, f",
@@ -567,14 +584,27 @@ fn keys() {
         ),
         // A tab behind the `#` is as a space.
         ("a:\n#\tb\n  c\nd: 1", r#"{a: "c", d: 1}"#),
+        ("?\n  !!str : a", r#"{: "a"}"#),
+        ("?\n  &b : a\nc: *b", r#"{: "a", c: null}"#),
+        ("? !!str : a", r#"{{ !!str "": a }: null}"#),
         // A tab alone below a key is wrong only at the end.
         ("?\n\t\nb: 1", "{: null, b: 1}"),
         ("? a\n\t\nb: 1", "{a: null, b: 1}"),
         ("? a\n \t", "{a: null}"),
         ("? a\n- b\n\t", "{a: null}"),
+        ("a:\n  b:\n   \t", "{a: {b: null}}"),
+        ("a:\n\n\t# b", "{a: null}"),
+        ("a:\n\t\n\n", "{a: null}"),
         ("? a\n: b\n\t", r#"{a: "b"}"#),
     ]);
     are_malformed(&[
+        // An open text goes on over a blank line, so an escaped quote before that is not its last character.
+        "a: \"b\\\"\n\nd: \"e\"",
+        "a: 'b''\n\nd: 'e'",
+        "a:\n\n\t",
+        "a:\r\n# b\r\n\t ",
+        "a:\n  b:\n  \t",
+        "a:\n  -\n \t",
         "?\n\t",
         "? a\n\t",
         "? a\n\n# b\n\t",

@@ -794,8 +794,9 @@ of the package are there too, so they are rules here:
 - `? a` with a list below has only the key, and the list is dropped.
 - An unclosed text whose last character is an escaped quote ends there: `a: "b\"`, and `a: 'two / empty: ''`.
 - A key in brackets behind a blank line or a comment is malformed, but not as the first key, or below a key without a value.
-- A tab alone on the line below a key without a value is malformed.
-- A comment without a space, `#b`, between a key and its text lets that go on as far out as the comment is. So `a: / #b / __c / d: 1` is malformed, and with `# b` it is not. Obsidian does the same, by the captures of batch 9 of #309.
+- A tab alone on the line below a key without a value is malformed. So is a last line of white space, below blank lines and comments too, if its tab is no further in than the key. That is by the package, and no capture has it.
+- A comment without a space, `#b`, between a key and its text lets that go on as far out as the comment is. So `a: / #b / __c / d: 1` is malformed, and with `# b` it is not. Obsidian does the same, by `properties/malformed-yaml-comment-touching-below-key` and its neighbours.
+  In the package any comment that is right below an empty line, at the start of its line, does so too: `a:`, an empty line, `# b`, `  c`, `d: 1`. **No capture shows that yet.** With a CRLF it does not.
 - An alias counts: a hundred of one anchor are too many, and one in an anchor counts for each alias of that. So does an empty value, but not a list or a mapping without any text in it, such as `[]`.
 - A key that is a list or a mapping is written out as `[ a, b ]`, with its anchors and tags, its numbers as they stand, and in lines if it is wider than 80, or has comments or blank lines, which it keeps.
   Its long texts are broken at spaces, and in double quotes also in a word, with a `\` at the end of the line. `title: {{…}}` with a long template is such a key.
@@ -807,6 +808,7 @@ The package was run, and **its source was not read**. `tools/ofm-compare` compar
 - In such a name that is 20 or more lists deep, the package writes `undefined` into texts in double quotes. That is a mistake of it which no note needs.
 - What is dropped after a key with a `?` is not looked at, but for whether it is a mapping, because a `:` below that is dropped with it. So a mistake in it is none. The package sees some.
   But what is right behind a key in quotes or a key of lines, as in `? "a" b`, is malformed. The package drops it.
+- A tab can be before a `:` without a key if enough spaces are before the tab: `a: 1`, and ` `, a tab and `: c` below. Here that is malformed.
 - A name with an anchor or a tag before a list or a mapping, as in `? [[[[[&x [b, c]]]]]]`, has its lines in other places if it is wide. The package seems to count what it writes before the anchor another way.
 - The tags `!!set`, `!!omap`, `!!binary` and `!!timestamp` do nothing here, as in Obsidian. Half a surrogate pair is U+FFFD, as Rust has none. Obsidian has the half.
 - A value that has an alias for itself, as in `a: &x [*x]`, is malformed. The package gives a list that contains itself, and Obsidian never indexes that note.
@@ -815,6 +817,14 @@ The package was run, and **its source was not read**. `tools/ofm-compare` compar
 
 On random characters, a few texts in a million differ otherwise, such as `a: | :`, which has an empty text and an empty key there. **So a seed can fail without a new mistake.** Of 200,000 texts, seed 2 has one, `?  1|`, `  [&`, a blank line, `? : ?*`, `  #`,
 and seed 9 has two: `#-#`, `?`, `- >`, `  :   `, and `? :`, `- a{:`, `  'a`, `:`. All are about a `?` with nothing or a `:` behind it, and no note needs them.
+
+On changed properties of the corpus, about five texts in 20,000 differ. The tool does not know these by name, so it fails with many texts. No capture has them:
+
+- A comment behind a tab at the start of a line, between a key and its text, seems to count as one without a space does: `a:`, a tab and `# b`, `  c`, `d: 1`. Here it does not.
+- A key in brackets can be behind one comment that is further in than the key, if nothing else is between: `a: 1`, ` # n`, `[b]: c`. Here that is malformed.
+- A mapping in brackets that starts with one, as in `{{b}` and `}: a` below, can be a key if only the last bracket is on another line. Here that is malformed.
+- `a: |+` with spaces alone on the last line is a line ending in the package, and an empty text here.
+- Most of the others have a mistake in what is dropped after a key with a `?`, where the reason above does not match the text.
 
 **Budgets**, in `yaml::BUDGET`: 2²⁰ steps and 64 more for each byte, 2²⁰ values, fewer than 512 lists and mappings in one another, 100,000 values that
 aliases stand for, 1 MiB for the names of keys that are not texts, and a limit for the texts of links, which repeat the names of all keys around them. Beyond them a note has no properties, as with malformed YAML, and all
