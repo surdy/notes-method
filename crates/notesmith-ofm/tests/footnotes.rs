@@ -133,6 +133,9 @@ fn labels() {
     for label in ["", "b c", "b\tc", "b\nc"] {
         assert!(!is_one(label), "{label}");
     }
+    check("a[^]\n\n[^]: b\n", "<p>a[^]</p>\n<p>[^]: b</p>");
+    // Behind a `]` the first is none, and the second is empty. A guess, and `[b][c[d]` loses that `[` in `remark-parse` too.
+    check("[b][^c[^]\n", "<p>[b]^c[^]</p>");
     // The first `]` ends one, also behind a backslash.
     check("a[^b\\]c]\n", "<p>a(?b\\)c]</p>");
     check("a[^&amp;]\n", "<p>a(?&amp;amp;)</p>");
@@ -224,6 +227,12 @@ fn where_definitions_start() {
     }
     check("a[^1]\n\n[^1]:     b\n", "<p>a(1)</p>|<1><p> b^1</p>");
     check("a[^1]\n\n[^1]:\nb\n", "<p>a(1)</p>\n<p>b</p>|<1>^1");
+    // No capture, as `remark-parse`.
+    check("a[^1]\n\n[^1]: \nb\n", "<p>a(1)</p>\n<p>b</p>|<1>^1");
+    check(
+        "a[^1]\n\n[^1]: b\n     \nc\n",
+        "<p>a(1)</p>\n<p>c</p>|<1><p>b^1</p>",
+    );
     check("a[^1]\n\n[^1] : b\n", "<p>a(?1)</p>\n<p>(?1) : b</p>");
     assert!(short("a[^1]\n\n    [^1]: b\n").starts_with("<p>a(?1)</p>\n<pre>"));
     // Not in a paragraph.
@@ -346,6 +355,11 @@ fn footnotes_in_the_text() {
     for (source, inside, after) in [
         ("a^[b `]` c] d", "b <code>]</code> c", " d"),
         ("a^[b ``]`` c] d", "b <code>]</code> c", " d"),
+        (
+            "a^[b ``c]`` `d]` ``e]`` `f]` g] h",
+            "b <code>c]</code> <code>d]</code> <code>e]</code> <code>f]</code> g",
+            " h",
+        ),
         ("a^[b \\] c] d", "b ] c", " d"),
         ("a^[b \\[ c] d", "b [ c", " d"),
         ("a^[b [c](d]e) f] g", "b [c](d", "e) f] g"),

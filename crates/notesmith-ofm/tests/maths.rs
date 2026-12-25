@@ -89,12 +89,15 @@ fn maths_on_the_page() {
 }
 
 #[test]
-fn no_maths_and_no_comment_in_the_code_of_a_task() {
+fn no_maths_comment_or_highlight_in_the_code_of_a_task() {
     // in-tasks/code-block--tildes-at-once
     let options = Options::default();
-    let note = parse("- [ ] ~~~\n  $a$ %%b%%\n  ~~~\n").unwrap();
+    let note = parse("- [ ] ~~~\n  $a$ %%b%% ==c==\n  ~~~\n").unwrap();
     let page = write(&note, "a.md", &options, &NoFiles).unwrap();
-    assert!(page.contains("<pre><code>$a$ %%b%%\n</code>"), "{page}");
+    assert!(
+        page.contains("<pre><code>$a$ %%b%% ==c==\n</code>"),
+        "{page}"
+    );
 }
 
 #[test]
