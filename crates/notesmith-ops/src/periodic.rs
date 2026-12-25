@@ -111,12 +111,14 @@ pub fn ensure_periodic_note(
         None => String::new(),
     };
     let content = notesmith_vault::apply_save_pipeline(&content);
-    engine.write(vault_root, &vault_path, None, &content)?;
+    let created_path = match notesmith_vault::create_note_at(vault_root, &vault_path, &content) {
+        Ok(created) => Some(created.path.to_string()),
+        // Another request was faster: its note is the one of this period.
+        Err(NotesmithError::AlreadyExists { .. }) => None,
+        Err(error) => return Err(error.into()),
+    };
 
-    Ok(EnsurePeriodicResult {
-        created_path: Some(note.path.clone()),
-        note,
-    })
+    Ok(EnsurePeriodicResult { created_path, note })
 }
 
 fn periodic_template_context(kind: PeriodKind, date: NaiveDate) -> HashMap<String, String> {

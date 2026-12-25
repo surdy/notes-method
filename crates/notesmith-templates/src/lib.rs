@@ -237,23 +237,24 @@ impl TemplateEngine {
         Ok(RenderedTemplate { path, content })
     }
 
+    /// Render a template and save it as a new note. If the name is taken, the note gets a
+    /// number behind it: the `path` of the result is the one used.
     pub fn instantiate(
         &self,
         name: &str,
         prompts: &HashMap<String, String>,
-        engine: &dyn notesmith_core::VaultEngine,
     ) -> Result<RenderedTemplate, TemplateError> {
-        let rendered = self.render(name, prompts)?;
+        let mut rendered = self.render(name, prompts)?;
         let note_path = notesmith_core::VaultPath::new(rendered.path.clone());
         let content = notesmith_vault::apply_save_pipeline(&rendered.content);
-        engine
-            .write(&self.vault_root, &note_path, None, &content)
+        let created = notesmith_vault::create_note(&self.vault_root, &note_path, &content)
             .map_err(|error| match error {
                 notesmith_core::NotesmithError::InvalidPath { .. } => {
                     TemplateError::InvalidPath(error)
                 }
                 other => TemplateError::RenderError(other.to_string()),
             })?;
+        rendered.path = created.path.to_string();
         Ok(rendered)
     }
 }

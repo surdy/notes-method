@@ -3,7 +3,7 @@ use axum::{
     extract::{Path, State},
     http::StatusCode,
 };
-use notesmith_core::{NotesmithError, PeriodKind, VaultEngine, VaultName, VaultPath, WriteResult};
+use notesmith_core::{NotesmithError, PeriodKind, VaultEngine, VaultName, VaultPath};
 use notesmith_vault::parse_note;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -120,51 +120,31 @@ pub async fn agent_create_daily(
     if let Some(content) = request.content {
         let state = state.read().await;
         let vault = vault(&state, &vault_name)?;
-        match vault.engine.read(&vault.root, &note_path) {
-            Ok(_) => {
-                return Err((
+        notesmith_vault::create_note_at(&vault.root, &note_path, &content).map_err(|error| {
+            match error {
+                NotesmithError::AlreadyExists { path } => (
                     StatusCode::CONFLICT,
                     Json(json!({
                         "error": "daily note already exists",
-                        "path": note_path.as_str(),
+                        "path": path.as_str(),
                     })),
-                ));
+                ),
+                error => note_error(error),
             }
-            Err(NotesmithError::NoteNotFound { .. }) => {}
-            Err(error) => return Err(note_error(error)),
-        }
-
-        match vault
-            .engine
-            .write(&vault.root, &note_path, None, &content)
-            .map_err(note_error)?
-        {
-            WriteResult::Written { .. } => {
-                refresh_daily_indexes(vault, &vault_name, note_path.as_str())
-                    .map_err(internal_error)?;
-                events::emit(
-                    &state.event_tx,
-                    &state.event_buffer,
-                    VaultEvent::new(&vault_name, EventType::DailyCreated, note_path.as_str()),
-                );
-                Ok((
-                    StatusCode::CREATED,
-                    Json(json!({
-                        "path": note_path.as_str(),
-                        "created": true,
-                    })),
-                ))
-            }
-            WriteResult::Conflict { expected, actual } => Err((
-                StatusCode::CONFLICT,
-                Json(json!({
-                    "error": "write conflict",
-                    "path": note_path.as_str(),
-                    "expected": expected,
-                    "actual": actual,
-                })),
-            )),
-        }
+        })?;
+        refresh_daily_indexes(vault, &vault_name, note_path.as_str()).map_err(internal_error)?;
+        events::emit(
+            &state.event_tx,
+            &state.event_buffer,
+            VaultEvent::new(&vault_name, EventType::DailyCreated, note_path.as_str()),
+        );
+        Ok((
+            StatusCode::CREATED,
+            Json(json!({
+                "path": note_path.as_str(),
+                "created": true,
+            })),
+        ))
     } else {
         // Shared with `GET /api/v/{vault}/agent-prompts/{name}` (issue #282):
         // the daily agent prompt is just the `daily-note` template.

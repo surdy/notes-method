@@ -48,8 +48,9 @@ every route added later: the result is a `GuardedRouter`, which takes no more ro
 5. A refusal is a `403` with a message that names the setting, logged once per host or
    origin. An allowed origin gets CORS headers, also on a refusal of the host name. The app
    shows the message, and starts over when it is no longer refused.
-6. `frame-ancestors 'self'` on every answer keeps other sites from framing the app where
-   browsers send no `Sec-Fetch-Site`.
+6. Every answer has a content security policy. `frame-ancestors 'none'` keeps other sites from
+   framing the app where browsers send no `Sec-Fetch-Site`. The app may run its own script
+   only, and everything else, such as a rendered note, none at all when it is opened as a page.
 7. The app uses `?apiBase=` only when it is embedded in the desktop shell or runs in the dev
    server. In the app of a daemon, a link could otherwise make it show the content of any
    server, with the rights of the app.

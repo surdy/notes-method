@@ -87,10 +87,7 @@ pub async fn instantiate_template(
     let renderer = renderer(&state, &vault_name).await?;
 
     let prompts = request.prompts.unwrap_or_default();
-    match renderer
-        .templates
-        .instantiate(&template_name, &prompts, &renderer.engine)
-    {
+    match renderer.templates.instantiate(&template_name, &prompts) {
         Ok(rendered) => {
             let state = state.read().await;
             let hash = blake3::hash(rendered.content.as_bytes())

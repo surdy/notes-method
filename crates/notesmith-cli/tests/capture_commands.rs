@@ -185,3 +185,46 @@ async fn url_open_saves_a_capture_link_as_it_is_and_changes_no_task() {
         "- [ ] A task\n"
     );
 }
+
+/// A web server that answers everything with JSON is not a daemon.
+#[test]
+fn an_answer_of_another_program_is_no_success() {
+    use std::io::{Read, Write};
+
+    let temp_dir = TempDir::new().unwrap();
+    let vault_root = temp_dir.path().join("work");
+    create_vault(&vault_root, "work");
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap().to_string();
+    let config_home = temp_dir.path().join("config-home");
+    write_global_config(&config_home, "work", &vault_root, address.clone());
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let mut stream = stream.unwrap();
+            let _ = stream.read(&mut [0; 4096]);
+            let _ = stream.write_all(
+                b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\
+                  Content-Length: 15\r\nConnection: close\r\n\r\n{\"path\":\"a.md\"}",
+            );
+        }
+    });
+
+    let remote = format!("http://{address}");
+    for before in [vec![], vec!["--url", &remote]] {
+        for command in [
+            vec!["clip", "https://example.com/page"],
+            vec!["capture", "Text"],
+            vec!["note", "get", "a.md"],
+        ] {
+            let output = common::notesmith(temp_dir.path())
+                .current_dir(&vault_root)
+                .args(before.iter().chain(&command))
+                .output()
+                .unwrap();
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            assert!(!output.status.success(), "{command:?}");
+            assert!(stderr.contains("not a Notesmith daemon"), "{stderr}");
+            assert!(output.stdout.is_empty(), "{output:?}");
+        }
+    }
+}

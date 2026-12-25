@@ -289,3 +289,62 @@ async fn main() -> anyhow::Result<()> {
 
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use clap::{Arg, CommandFactory};
+
+    use super::*;
+
+    /// An argument that shares its name with a global one gets the same value: `--url` of the
+    /// daemon would be the URL of the page to clip.
+    #[test]
+    fn no_command_reuses_the_name_of_a_global_option() {
+        fn names(arg: &Arg) -> Vec<String> {
+            let mut names = vec![format!("id {}", arg.get_id())];
+            let long = arg.get_long_and_visible_aliases().unwrap_or_default();
+            names.extend(long.iter().map(|name| format!("--{name}")));
+            let short = arg.get_short_and_visible_aliases().unwrap_or_default();
+            names.extend(short.iter().map(|name| format!("-{name}")));
+            names
+        }
+        fn check(command: &clap::Command, path: &str, global: &[String], seen: &mut usize) {
+            for sub in command.get_subcommands() {
+                let path = format!("{path} {}", sub.get_name());
+                for arg in sub.get_arguments() {
+                    for name in names(arg) {
+                        assert!(!global.contains(&name), "{path}: {name} is global");
+                    }
+                }
+                *seen += 1;
+                check(sub, &path, global, seen);
+            }
+        }
+
+        let command = Cli::command();
+        let global: Vec<_> = command
+            .get_arguments()
+            .filter(|arg| arg.is_global_set())
+            .flat_map(names)
+            .collect();
+        assert!(global.contains(&"id url".to_string()), "{global:?}");
+        let mut seen = 0;
+        check(&command, "notesmith", &global, &mut seen);
+        assert!(seen > 40, "only {seen} commands");
+        command.debug_assert();
+    }
+
+    #[test]
+    fn the_page_to_clip_is_not_the_daemon() {
+        let page = "https://example.com/page";
+        let cli = Cli::parse_from(["notesmith", "clip", page]);
+        assert_eq!(cli.url, None);
+
+        let cli = Cli::parse_from(["notesmith", "--url", "http://localhost:1", "clip", page]);
+        assert_eq!(cli.url.as_deref(), Some("http://localhost:1"));
+        let Command::Clip(clip) = cli.command else {
+            panic!("another command");
+        };
+        assert!(format!("{clip:?}").contains(page));
+    }
+}

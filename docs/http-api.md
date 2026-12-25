@@ -14,11 +14,13 @@ Every request, whatever its path and method, is checked before it is handled ([A
 
 Without `Sec-Fetch-Site`, `GET` requests below `/app/` are answered for every `Origin`. They are the static files of the app.
 
+Every answer has `X-Content-Type-Options: nosniff` and a `Content-Security-Policy`: opened as a page in a browser, only the app runs script.
+
 ```json
 { "error": "host_not_allowed", "message": "This daemon does not know the host name 'server:27183'. …" }
 ```
 
-curl, the CLI and other programs send neither `Origin` nor `Sec-Fetch-Site`. Allowed origins other than the daemon's own get CORS headers. See [Who may use the daemon](vault-configuration.md#who-may-use-the-daemon) for the settings.
+curl, the CLI and other programs send neither `Origin` nor `Sec-Fetch-Site`. MCP clients that do send an `Origin`, such as MCP Inspector or VS Code, must be listed in `daemon.allowed_origins`. Allowed origins other than the daemon's own get CORS headers. See [Who may use the daemon](vault-configuration.md#who-may-use-the-daemon) for the settings.
 
 Adding a vault, `POST /api/app/vaults`, is only possible from the computer on which the daemon runs, because it makes a folder readable. The request must come from a loopback address, name one in `Host` (or `localhost`), and carry no header of a proxy: `Forwarded`, `Via`, `X-Forwarded-*`, `X-Real-IP`, `Tailscale-*`. Otherwise the answer is `403` with `"error": "only_from_this_computer"`. See [Who may add a vault](vault-configuration.md#who-may-add-a-vault).
 
@@ -393,6 +395,8 @@ curl "http://127.0.0.1:27183/api/v/work/html/Customers/Acme%20Corp/Acme%20Corp.m
 
 **Response:** `200 OK` — HTML markup as `text/html`
 
+HTML in the note is passed through as it is, script included. A client that puts the answer into a page of its own must filter it first, as the app does.
+
 **Errors:**
 - `404` — vault or note not found
 
@@ -421,7 +425,7 @@ Create a new note. The server writes `{folder}/{title}.md`, defaults `folder` to
 ```
 
 **Errors:**
-- `409` — note already exists
+- `409` — note already exists; `path` has its name, and it stays as it is. Of several requests for one name that arrive at once, one is successful.
 
 ### `PUT /api/v/{vault}/notes/{path...}`
 
@@ -588,6 +592,17 @@ Move a note to another vault-relative path.
   "from": "Follow Up.md",
   "to": "Customers/Acme/Follow Up.md"
 }
+```
+
+A move never replaces anything. A move onto the same path changes nothing and answers `200`, and one that only changes the case of letters works on file systems that ignore case.
+
+**Errors:**
+- `400` — a path that is not allowed
+- `404` — source note does not exist
+- `409` — there is a file or folder at the destination already; both notes stay as they are
+
+```json
+{ "error": "note already exists: Customers/Acme/Follow Up.md", "path": "Customers/Acme/Follow Up.md" }
 ```
 
 ### `POST /api/v/{vault}/notes-rename/{path...}`
@@ -1279,6 +1294,8 @@ Render a template with the given prompt values without creating a file.
 ### `POST /api/v/{vault}/templates/{name}/instantiate`
 
 Render a template and create the note at the computed output path. The save pipeline runs on the rendered content.
+
+An existing note is never replaced. If the name is taken, the new note gets a number, such as `Q2 Check-in (1).md`; `path` in the response is the name it has.
 
 **Request body:**
 ```json

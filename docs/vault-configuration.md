@@ -66,6 +66,7 @@ You need to add something when you
 | reach the daemon under a host name, for example `http://server:27183`, a Tailscale MagicDNS name, or a proxy that passes `Host` on | `allowed_hosts = ["server"]` |
 | use the app in a browser through a proxy **without HTTPS** that sends its own address as `Host` (the default of nginx) or drops the port | `allowed_origins = ["http://notes.example.com"]` |
 | use the [web clipper extension](../ui/extension/README.md) | `allowed_origins = ["chrome-extension://<id>"]` |
+| use an MCP client that sends an origin, such as MCP Inspector or VS Code | the origin that the refusal names, for example `allowed_origins = ["http://localhost:6274"]` |
 | run the frontend with `vite dev` against a daemon | `allowed_origins = ["http://localhost:5173"]` |
 
 Proxies should pass `Host` on (for nginx `proxy_set_header Host $http_host;`). The app works
@@ -544,7 +545,7 @@ pre_render_hook: ".notesmith/scripts/template-context.sh"
 Template metadata fields:
 - `name` — template identifier used in CLI and API
 - `description` — optional human-readable description
-- `output_path` — Minijinja expression for the output file path
+- `output_path` — Minijinja expression for the output file path. If there is a note at that path, the new one gets a number behind its name
 - `prompts` — list of user inputs required to render the template
 - `prompts[].name` — prompt identifier
 - `prompts[].type` — `text` (free input) or `field-picker` (searchable list of the field's existing values; a value not in the list is still accepted, so a new customer can be named on first use)

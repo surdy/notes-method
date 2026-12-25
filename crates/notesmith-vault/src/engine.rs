@@ -1,4 +1,4 @@
-use crate::parse_note;
+use crate::{parse_note, rename_new};
 use notesmith_core::{
     Note, NotesmithError, VaultEngine, VaultName, VaultPath, WriteResult, is_markdown_file_name,
     is_reserved_folder, traits::Result,
@@ -129,7 +129,8 @@ impl VaultEngine for NativeVaultEngine {
         if let Some(parent) = to_abs.parent() {
             fs::create_dir_all(parent).map_err(|err| write_error(err, to))?;
         }
-        fs::rename(from_abs, to_abs).map_err(|err| match err.kind() {
+        rename_new(&from_abs, &to_abs).map_err(|err| match err.kind() {
+            ErrorKind::AlreadyExists => NotesmithError::AlreadyExists { path: to.clone() },
             ErrorKind::NotFound => NotesmithError::NoteNotFound { path: from.clone() },
             _ => write_error(err, to),
         })
