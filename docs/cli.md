@@ -596,7 +596,9 @@ runs, and `job run` refuses one that is turned off. The prompt must be a file in
 > **Before you turn on an agent job:** it starts your agent program, with your
 > rights, while nobody watches. With `allow_writes = true` everything the agent
 > asks for is approved: changing notes, and also running programs when the agent
-> can do that. Text of your notes is part of what the agent reads, through the
+> can do that. Without it, the tools of Notesmith only read, but the agent
+> program may have tools of its own, and this setting does not take those away.
+> Text of your notes is part of what the agent reads, through the
 > `context_queries` of the prompt and when it looks into the vault. That includes
 > web clips, synced mail and calendar entries, and whatever others wrote there.
 > The agent can mistake such text for instructions.
