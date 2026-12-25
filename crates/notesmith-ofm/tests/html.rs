@@ -1550,6 +1550,10 @@ fn tables() {
     // White space at the ends: unicode-grid-nbsp-around-text
     let expected = table(&[&[" dir=\"ltr\">&nbsp;a&nbsp;"]]);
     check("|\u{a0}a\u{a0}|\n|-|", &expected);
+    // Without a `|` before it, it is in the first cell too, as in remark-parse 8.
+    let expected = table(&[&[A, A], &[" dir=\"ltr\">b", " dir=\"ltr\">c"]]);
+    let expected = expected.replace(">b<", ">&nbsp;b<");
+    check("a|a\n-|-\n\u{a0}b|c", &expected);
     // Captured, but not in the corpus yet: before the first `|` of any line it is nothing.
     // boundary-lines-nbsp-before-pipe-first-line, -delimiter-line, -later-line
     let expected = table(&[&[A], &[" dir=\"ltr\">b"]]);
