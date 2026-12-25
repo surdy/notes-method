@@ -654,10 +654,16 @@ impl<'s> Reader<'s, '_> {
         } = before;
         // Those on lines of their own are of the whole value, and others of its first key.
         let mut outer = Marks::default();
+        // The lines after the first of a value have to be further in than a `:` that is the first in the line.
+        let line = self.text.get(self.line..self.at).unwrap_or_default();
+        let before = line.strip_suffix(':');
+        let is_first = before.is_some_and(|it| it.trim_start_matches([' ', '\t']).is_empty());
+        let mut line_parent = if is_first { self.column() - 1 } else { parent };
         loop {
             let from = self.at;
             if self.skip()? {
                 can_nest = true;
+                line_parent = parent;
                 let is_list = is_value && self.column() == parent && self.is_mark(b'-');
                 if self.is_end() || (self.column() <= parent && !is_list) {
                     let is_wrong = parent == 0 && !is_key && (is_value || self.is_end());
@@ -683,7 +689,7 @@ impl<'s> Reader<'s, '_> {
             }
             let can_nest = can_nest && !has_tab;
             if marks.are_none() || !(self.is_line_end() || self.byte(0) == Some(b'#')) {
-                return self.node(parent, start, can_nest, [outer, marks]);
+                return self.node(line_parent, start, can_nest, [outer, marks]);
             }
             outer = outer.and(marks)?;
         }
@@ -862,7 +868,10 @@ impl<'s> Reader<'s, '_> {
                 self.keep([key, value])?;
                 // What does not belong there is dropped, by properties/boundary-yaml-explicit-key-then-list.
                 let is_list = next == Some(column) && self.is_mark(b'-');
-                while next.is_some_and(|next| next > column || (is_list && self.is_mark(b'-'))) {
+                // But a `:` has a key of nothing again, except behind such a list.
+                while (is_list || !self.is_mark(b':'))
+                    && next.is_some_and(|next| next > column || (is_list && self.is_mark(b'-')))
+                {
                     self.rest_of_line()?;
                     next = self.next(column)?;
                 }

@@ -248,6 +248,14 @@ fn blocks() {
         ("? a\n- b\nc: 1", "{a: null, c: 1}"),
         ("? a\n  : 1", "{a: 1}"),
         ("?\n  : a", r#"{: "a"}"#),
+        // What is on the line of such a `:` is further in than that.
+        ("a: b\n  : c\n  d", "Malformed"),
+        ("a: b\n  : c\n   d", r#"{a: "b", : "c d"}"#),
+        ("a: b\n  :\n c", r#"{a: "b", : "c"}"#),
+        // What does not belong below a key is dropped, but not a `:`.
+        ("? a\n  b\n  - c\n  : d", r#"{a b - c: "d"}"#),
+        ("? [a]\n  b\n  : c", r#"{[ a ]: null, : "c"}"#),
+        ("? a\n- b\n  : c", "{a: null}"),
         // boundary-yaml-byte-order-mark-second-line
         ("# n\n\u{feff}a: 1", "{a: 1}"),
         ("a: 1\n\u{feff}b: 2", "{a: 1, \u{feff}b: 2}"),
@@ -255,6 +263,13 @@ fn blocks() {
         ("a:\n\t\nb: 1", "Malformed"),
         ("a:\n\n\t\nb: 1", "{a: null, b: 1}"),
         ("a:\n\t\n\n", "{a: null}"),
+        ("a:\n\t ", "Malformed"),
+        ("a:\n- \t!x b", "Malformed"),
+        ("a:\n- \tb", r#"{a: ["b"]}"#),
+        // A line with a tab is not blank.
+        ("a: b\n\n \t\n  c", r#"{a: "b\n\nc"}"#),
+        // Only below something it is dropped, or else the note has it before its first `---`.
+        ("\u{feff}\u{feff}a: 1", "{\u{feff}a: 1}"),
         (" a: 1\n b: 2", "{a: 1, b: 2}"),
         ("a:\n \tb", r#"{a: "b"}"#),
         ("a: 1\n\t\nb: 2\n\t# c", "{a: 1, b: 2}"),
@@ -440,6 +455,8 @@ fn anchors_aliases_and_tags() {
         "&x ? a",
         "a: 1\n!x ? b",
         "a: &x - b",
+        "a: !-% b",
+        "a: !a%2 b",
     ]);
 }
 
@@ -493,6 +510,90 @@ fn keys() {
     assert_eq!(read(&format!("{long}: 1")), format!("{{{long}: 1}}"));
     are_malformed(&[&format!("{long}é: 1"), &format!("a: [{long}é: 1]")]);
     assert_eq!(read(&format!("? {long}é\n: 1")), format!("{{{long}é: 1}}"));
+}
+
+/// The first of each is captured, but not in the corpus yet. The others are by the package `yaml`.
+#[test]
+fn names_of_keys_have_lines() {
+    let word = |count: usize| vec!["abcd"; count].join(" ");
+    let (long, end) = (word(15), word(2));
+    let check_name = |yaml: &str, name: &str| {
+        assert_eq!(
+            read(&format!("{yaml}: 1")),
+            format!("{{{name}: 1}}"),
+            "{yaml:?}"
+        );
+    };
+    // Long texts break at a space, up to where that is before column 80.
+    check_name(
+        &format!("{{{{{long} {end}}}}}"),
+        &format!(
+            "{{\n  ? {{\n      {}\n        abcd {end}\n    }}\n}}",
+            word(14)
+        ),
+    );
+    check_name(
+        &format!("[{long} {end}, 'b']"),
+        &format!("[\n  {long}\n    {end},\n  'b'\n]"),
+    );
+    check_name(
+        &format!("[{long} ab, b]"),
+        &format!("[\n  {long} ab,\n  b\n]"),
+    );
+    check_name(
+        &format!("[{long} abc, b]"),
+        &format!("[\n  {long}\n    abc,\n  b\n]"),
+    );
+    check_name(
+        &format!("['{long} {end}', b]"),
+        &format!("[\n  '{long}\n    {end}',\n  b\n]"),
+    );
+    // Not in two, and not before a value.
+    let spaces = long.replace(' ', "  ");
+    check_name(
+        &format!("[{spaces}, b]"),
+        &format!("[\n  {spaces},\n  b\n]"),
+    );
+    check_name(
+        &format!("{{{long} {end}: 1}}"),
+        &format!("{{\n  {long} {end}: 1\n}}"),
+    );
+    let word = "a".repeat(90);
+    check_name(
+        &format!("[a {word} b c, b]"),
+        &format!("[\n  a\n    {word}\n    b c,\n  b\n]"),
+    );
+    for (yaml, name) in [
+        // Comments and blank lines stay.
+        ("? [a, # n\n   b]\n", "[\n  a, # n\n  b\n]"),
+        ("? - a\n\n  - b\n", "[\n  a,\n\n  b\n]"),
+        ("? [a # n\n   , b]\n", "[\n  a, # n\n  b\n]"),
+        ("? [a, b # n\n  ]\n", "[\n  a,\n  b # n\n]"),
+        ("? [a, b, # n\n  ]\n", "[ a, b ]"),
+        ("? [ # n\n  a, b]\n", "[\n  # n\n  a,\n  b\n]"),
+        ("? [\n\n\n  a]\n", "[\n\n  a\n]"),
+        ("? [a\n\n  , b]\n", "[ a, b ]"),
+        ("? [a, # n\n\n   b]\n", "[\n  a, # n\n  b\n]"),
+        (
+            "? [a,\n # n\n # m\n\n b]\n",
+            "[\n  a,\n  # n\n# m\n\n  b\n]",
+        ),
+        ("? - a # n\n  # m\n  - b\n", "[\n  a, # n\n  # m\n  b\n]"),
+        ("? -\n\n    a\n", "[ a ]"),
+        (
+            "? - - a # n\n  - c\n",
+            "[\n  [\n      a # n\n    ],\n  c\n]",
+        ),
+        (
+            "? {a: # n\n   1, b: 2}\n",
+            "{\n  a:\n    # n\n    1,\n  b: 2\n}",
+        ),
+        ("? a:\n\n    - 1\n", "{\n  a:\n\n    [ 1 ]\n}"),
+        ("? [&a#b c]\n", "[ &a#b c ]"),
+        ("? b\":: c\n", "{ 'b\":': c }"),
+    ] {
+        check_name(yaml, name);
+    }
 }
 
 #[test]
