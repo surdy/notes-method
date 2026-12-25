@@ -385,7 +385,7 @@ pub async fn reindex_vault(
     check().await?;
     // The watcher waits, so that it does not write in between what it read before, and the
     // vault is not unloaded.
-    let _follower = Follower::new(&state, &vault_name).await;
+    let follower = Follower::new(&state, &vault_name).await;
     let InFolder {
         found: notes,
         unreadable,
@@ -404,6 +404,8 @@ pub async fn reindex_vault(
         .store(true, std::sync::atomic::Ordering::Relaxed);
     let _rebuild_guard = RebuildGuard(&vault.rebuilding);
 
+    let writing = follower.as_ref().map(Follower::writing).transpose();
+    let _writing = writing.map_err(internal_error)?;
     let unread = in_place(|| {
         let unread = vault.cache.unread(&vault_name, &unreadable, &notes)?;
         if !query.search_only {

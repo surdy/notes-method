@@ -3,7 +3,7 @@ use std::{
     ffi::CString,
     path::Path,
     sync::{
-        Arc, Mutex,
+        Arc, Mutex, MutexGuard,
         atomic::{AtomicU8, Ordering},
     },
     time::Duration,
@@ -62,6 +62,8 @@ pub struct WatcherState {
     health: Arc<AtomicU8>,
     message: Arc<Mutex<Option<String>>>,
     turn: Arc<tokio::sync::Mutex<()>>,
+    /// Whether another vault has the name and the indexes of this one now.
+    is_replaced: Arc<Mutex<bool>>,
 }
 
 impl WatcherState {
@@ -70,12 +72,32 @@ impl WatcherState {
             health: Arc::new(AtomicU8::new(WatcherHealth::Healthy as u8)),
             message: Arc::new(Mutex::new(None)),
             turn: Arc::default(),
+            is_replaced: Arc::default(),
         }
     }
 
     /// Whether both are of the same vault, and not of one that was loaded anew.
     pub(crate) fn is_same(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.turn, &other.turn)
+    }
+
+    /// To be kept while the indexes are changed. An error if they belong to another vault now.
+    pub(crate) fn writing(&self) -> anyhow::Result<MutexGuard<'_, bool>> {
+        let is_replaced = self.is_replaced.lock();
+        let is_replaced = is_replaced.unwrap_or_else(std::sync::PoisonError::into_inner);
+        anyhow::ensure!(!*is_replaced, "the vault was replaced by another one");
+        Ok(is_replaced)
+    }
+
+    /// Waits until the change of the indexes that is under way is over. After that there is
+    /// none, also not by who has its turn for long because of a drive that hangs.
+    pub(crate) async fn set_replaced(&self, value: bool) {
+        let is_replaced = self.is_replaced.clone();
+        let set = move || {
+            let guard = is_replaced.lock();
+            *guard.unwrap_or_else(std::sync::PoisonError::into_inner) = value;
+        };
+        let _ = tokio::task::spawn_blocking(set).await;
     }
 
     /// Lets one at a time bring the vault's indexes in line with whole folders.

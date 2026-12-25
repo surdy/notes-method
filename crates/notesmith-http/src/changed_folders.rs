@@ -8,7 +8,7 @@
 
 use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, MutexGuard};
 
 use anyhow::Context;
 use notesmith_config::VaultConfig;
@@ -23,6 +23,7 @@ use crate::events::{self, EVENT_BUFFER_CAPACITY, EventBuffer, EventSender, Event
 use crate::parse_warnings::ParseWarnings;
 use crate::server::SharedAppState;
 use crate::vault_folder::{check_indexed_vault_folder, check_vault_folder};
+use crate::watcher::WatcherState;
 
 /// How many notes are announced one by one. Clients that are slower would miss the rest, and
 /// for more notes than this all of them are read again anyway.
@@ -69,6 +70,7 @@ pub(crate) struct Follower {
     search_index: Arc<SearchIndex>,
     config: Arc<VaultConfig>,
     parse_warnings: Arc<ParseWarnings>,
+    watcher_state: WatcherState,
     event_tx: EventSender,
     event_buffer: Arc<EventBuffer>,
     _turn: OwnedMutexGuard<()>,
@@ -98,6 +100,7 @@ impl Follower {
             search_index: vault.search_index.clone(),
             config: vault.vault_config.load_full(),
             parse_warnings: vault.parse_warnings.clone(),
+            watcher_state: vault.watcher_state.clone(),
             event_tx: state.event_tx.clone(),
             event_buffer: state.event_buffer.clone(),
             _turn: turn,
@@ -118,6 +121,11 @@ impl Follower {
     fn check_there(&self) -> anyhow::Result<()> {
         check_indexed_vault_folder(&self.root, &self.vault_name, &self.cache)
             .context("the notes of the vault are not there")
+    }
+
+    /// See [`WatcherState::writing`].
+    pub fn writing(&self) -> anyhow::Result<MutexGuard<'_, bool>> {
+        self.watcher_state.writing()
     }
 
     /// The notes that are only on the disk or only in the cache.
@@ -188,6 +196,7 @@ impl Follower {
         removed.sort();
         now.sort_by(|left, right| left.path.as_str().cmp(right.path.as_str()));
 
+        let writing = self.writing()?;
         let paths: Vec<_> = removed.iter().map(|(path, _)| path.clone()).collect();
         if !paths.is_empty() || !now.is_empty() {
             // The cache comes last: if one of them fails, the next comparison tries again.
@@ -195,6 +204,7 @@ impl Follower {
             self.cache
                 .apply(&self.vault_name, &paths, &now, &self.config.periodic)?;
         }
+        drop(writing);
         for path in &paths {
             self.parse_warnings.clear_path(path);
         }
@@ -359,7 +369,7 @@ mod tests {
 
     use super::*;
     use crate::server::{AppState, VaultState};
-    use crate::watcher::{VaultWatcher, WatcherState, watch_vault};
+    use crate::watcher::{VaultWatcher, watch_vault};
 
     struct Vault {
         dir: TempDir,
@@ -1100,5 +1110,30 @@ mod tests {
         allow(0o755);
         rebuilt.unwrap();
         assert_eq!(vault.indexed().await, expected.indexed().await);
+    }
+
+    #[tokio::test]
+    async fn nothing_is_written_for_a_vault_that_was_replaced() {
+        let vault = Vault::read(&[("n.md", "word")]);
+        let before = vault.indexed().await;
+        write(&vault.root, "new.md", "word");
+        let follower = Follower::new(&vault.state, "v").await.unwrap();
+        let changed = Changed {
+            folders: ["".to_string()].into(),
+            ..Changed::default()
+        };
+        follower.watcher_state.set_replaced(true).await;
+        follower.follow(&changed).unwrap_err();
+        assert_eq!(vault.indexed().await, before);
+        follower.watcher_state.set_replaced(false).await;
+
+        // What is written already is waited for.
+        let writing = follower.writing().unwrap();
+        let mut replaced = std::pin::pin!(follower.watcher_state.set_replaced(true));
+        let waited = tokio::time::timeout(Duration::from_millis(100), &mut replaced).await;
+        assert!(waited.is_err());
+        drop(writing);
+        replaced.await;
+        assert!(follower.writing().is_err());
     }
 }

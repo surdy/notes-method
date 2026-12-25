@@ -21,7 +21,7 @@ use crate::{
     events::{self, EventType},
     server::{AppState, SharedAppState, VaultState, create_vault_state_within},
     vault_folder::FolderProblem,
-    watcher::{VaultWatcher, watch_vault},
+    watcher::{VaultWatcher, WatcherState, watch_vault},
 };
 
 pub type SharedVaultWatchers = Arc<Mutex<HashMap<String, VaultWatcher>>>;
@@ -45,7 +45,7 @@ const FOLDER_INTERVAL: Duration = Duration::from_secs(5);
 const UNLOAD_WAIT: Duration = Duration::from_secs(1);
 
 /// How long a vault that is replaced may take to end what it does with its indexes.
-const REPLACE_WAIT: Duration = Duration::from_secs(10);
+const REPLACE_WAIT: Duration = Duration::from_secs(if cfg!(test) { 1 } else { 10 });
 
 pub struct GlobalConfigWatcher {
     _watcher: RecommendedWatcher,
@@ -208,6 +208,39 @@ async fn load_live(
     vault_watchers: &SharedVaultWatchers,
     vault_name: &str,
     vault_path: &Path,
+    budget: WaitBudget,
+) -> anyhow::Result<Loaded> {
+    // A vault with another path has the same indexes. It ends its turn first, unless its
+    // drive hangs, and does not change them after this one was indexed.
+    let old = live(state, vault_name).await;
+    let old = old.and_then(|(root, old)| (root != vault_path).then_some(old));
+    let mut _turn = None;
+    if let Some(old) = &old {
+        _turn = tokio::time::timeout(REPLACE_WAIT, old.turn()).await.ok();
+        old.set_replaced(true).await;
+    }
+    let loaded = load_and_insert(state, vault_watchers, vault_name, vault_path, budget).await;
+    if let Some(old) = old
+        && let Some((_, live)) = live(state, vault_name).await
+        && live.is_same(&old)
+    {
+        old.set_replaced(false).await;
+    }
+    loaded
+}
+
+/// Where the vault is that is served now, and the state of its watcher.
+async fn live(state: &SharedAppState, vault_name: &str) -> Option<(PathBuf, WatcherState)> {
+    let state = state.read().await;
+    let live = state.vaults.get(vault_name)?;
+    Some((live.root.clone(), live.watcher_state.clone()))
+}
+
+async fn load_and_insert(
+    state: &SharedAppState,
+    vault_watchers: &SharedVaultWatchers,
+    vault_name: &str,
+    vault_path: &Path,
     mut budget: WaitBudget,
 ) -> anyhow::Result<Loaded> {
     let dirs = state.read().await.dirs.clone();
@@ -225,8 +258,6 @@ async fn load_live(
     // does that saves the configuration first and removes the live vault later, so a look at
     // the file under the lock that the removal needs misses nothing. The lock on the watchers
     // is kept until this one is recorded. Everyone takes it before the one on the state.
-    // A vault with another path that is replaced ends its turn first, unless its drive hangs.
-    let _turn = wait_for_turn(state, vault_name, REPLACE_WAIT).await;
     let mut watchers = vault_watchers.lock().await;
     {
         let mut state = state.write().await;
@@ -484,13 +515,8 @@ async fn wait_for_turn(
     vault_name: &str,
     time: Duration,
 ) -> Result<Option<OwnedMutexGuard<()>>, tokio::time::error::Elapsed> {
-    let watcher_state = {
-        let state = state.read().await;
-        let vault = state.vaults.get(vault_name);
-        vault.map(|vault| vault.watcher_state.clone())
-    };
-    match watcher_state {
-        Some(watcher_state) => tokio::time::timeout(time, watcher_state.turn())
+    match live(state, vault_name).await {
+        Some((_, watcher_state)) => tokio::time::timeout(time, watcher_state.turn())
             .await
             .map(Some),
         None => Ok(None),
@@ -575,6 +601,12 @@ async fn reconcile_vaults(
 
     for vault_name in &plan.to_remove {
         tracing::info!("removing vault: {vault_name}");
+        if let Some((root, old)) = live(state, vault_name).await
+            && Some(&root) == current_vaults.get(vault_name)
+        {
+            // Another vault may get its name and its indexes below.
+            old.set_replaced(true).await;
+        }
         let mut watchers = vault_watchers.lock().await;
         let mut state = state.write().await;
         // It may have been replaced since by the vault that the configuration has now.
@@ -1369,6 +1401,53 @@ mod tests {
         look(&state, &vault_watchers).await;
         assert!(state.read().await.vaults.is_empty());
         assert_eq!(indexed(&state).await, 1);
+    }
+
+    /// Its drive can hang for longer than anybody waits.
+    #[tokio::test]
+    async fn an_old_turn_writes_nothing_to_the_indexes_of_the_vault_that_replaced_it() {
+        for is_removed_first in [true, false] {
+            let temp_dir = tempfile::tempdir().unwrap();
+            let (mut config, state, vault_watchers) = unserved_vault(temp_dir.path());
+            let old = config.vaults["work"].path.clone();
+            add_vault_live(&state, &vault_watchers, "work", &old)
+                .await
+                .unwrap();
+            let follower = crate::changed_folders::Follower::new(&state, "work").await;
+            let follower = follower.unwrap();
+            fs::write(old.join("Old.md"), "# Old\n").unwrap();
+
+            let new = temp_dir.path().join("vaults/new");
+            fs::create_dir(&new).unwrap();
+            fs::write(new.join("New.md"), "# New\n").unwrap();
+            // One that cannot be loaded does not replace it.
+            let missing = temp_dir.path().join("missing");
+            let failed = add_vault_live(&state, &vault_watchers, "work", &missing).await;
+            failed.unwrap_err();
+            drop(follower.writing().unwrap());
+
+            config.vaults.get_mut("work").unwrap().path = new.clone();
+            let config_path = state.read().await.global_config_path.clone();
+            config.save_to(&config_path).unwrap();
+            if is_removed_first {
+                reconcile_vaults(&state, &vault_watchers, &config_path)
+                    .await
+                    .unwrap();
+            } else {
+                add_vault_live(&state, &vault_watchers, "work", &new)
+                    .await
+                    .unwrap();
+            }
+            assert_eq!(state.read().await.vaults["work"].root, new);
+            let changed = crate::changed_folders::Changed {
+                notes: ["Old.md".to_string()].into(),
+                ..Default::default()
+            };
+            follower.follow(&changed).unwrap_err();
+            let state = state.read().await;
+            let notes = state.vaults["work"].cache.hashes_in_folder("work", "");
+            assert_eq!(notes.unwrap().into_keys().collect::<Vec<_>>(), ["New.md"]);
+        }
     }
 
     #[test]
