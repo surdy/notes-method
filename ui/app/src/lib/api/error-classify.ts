@@ -9,6 +9,7 @@ export type ErrorCategory =
 	| 'endpoint-not-found'
 	| 'server-error'
 	| 'conflict'
+	| 'read-only'
 	| 'rate-limited'
 	| 'unknown';
 
@@ -78,6 +79,17 @@ export function classifyError(error: unknown, endpointHint?: string): Classified
 				hint: SAFETY_HINT,
 				action: { label: 'Try again', type: 'retry' },
 				retryable: true,
+				retryCount
+			};
+		}
+		if (error.code === 'note_read_only') {
+			return {
+				category: 'read-only',
+				title: 'Note is read-only',
+				message: `${error.message}. Allow writing to the file to change it here.`,
+				hint: 'Copy your changes before you leave this note.',
+				action: { label: 'Try again', type: 'retry' },
+				retryable: false,
 				retryCount
 			};
 		}

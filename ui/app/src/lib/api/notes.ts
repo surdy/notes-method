@@ -164,7 +164,7 @@ export async function putNote(
 		headers: { 'Content-Type': 'application/json' },
 		body: JSON.stringify({ content, expected_hash: expectedHash ?? undefined })
 	});
-	if (!res.ok) throw new ApiError(`Failed to save note: ${res.status}`, res.status);
+	if (!res.ok) throw await refusal(res, 'Failed to save note');
 	return res.json();
 }
 
@@ -183,7 +183,7 @@ export async function toggleTaskStatus(
 			status
 		})
 	});
-	if (!res.ok) throw new ApiError(`Failed to toggle task: ${res.status}`, res.status);
+	if (!res.ok) throw await refusal(res, 'Failed to toggle task');
 	return res.json();
 }
 

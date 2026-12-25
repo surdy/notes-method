@@ -24,6 +24,14 @@ describe('classifyError', () => {
 		expect(classified.hint).toBe(SAFETY_HINT);
 	});
 
+	it('gives the reason for a read-only note, which trying again does not help', () => {
+		const error = new ApiError('nothing was saved: a.md is read-only', 403, 'note_read_only');
+		const classified = classifyError(error, 'save-note');
+
+		expect(classified).toMatchObject({ category: 'read-only', retryable: false });
+		expect(classified.message).toContain('a.md is read-only');
+	});
+
 	it('classifies known 404 responses as endpoint-not-found', () => {
 		const classified = classifyError(new ApiError('Missing endpoint', 404), 'note-detail');
 
