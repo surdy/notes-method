@@ -2,7 +2,7 @@ import { ApiError } from './api/core.ts';
 import { getNote, type NoteDetail } from './api/notes.ts';
 import { createAutoSave } from './editor/auto-save.ts';
 import { keptTexts, type KeptFailure, type KeptText, type KeptTexts } from './kept-texts.ts';
-import { noteSource } from './note-source.ts';
+import { isSavedAs } from './note-source.ts';
 import { saveQueue, type SaveQueue } from './save-queue.ts';
 
 /** Told about the saves of one note, also of those that end after the note was left. */
@@ -100,7 +100,7 @@ export class NoteTexts {
 		await queue.forget(vault, path);
 		let back: KeptText | null = null;
 		for (const candidate of found.reverse()) {
-			if (candidate.text === noteSource(note)) {
+			if (isSavedAs(candidate.text, note)) {
 				kept.remove(candidate.id);
 			} else if (!back && isMadeFrom(candidate, note)) {
 				back = candidate;
@@ -125,7 +125,7 @@ export class NoteTexts {
 			const note = await this.deps.getNote(vault, path);
 			// Opened meanwhile: then the editor goes on with it.
 			if ([...this.open].some((open) => open.id === id)) return false;
-			if (text.text === noteSource(note)) {
+			if (isSavedAs(text.text, note)) {
 				await queue.forget(vault, path);
 				kept.remove(id);
 				return true;
@@ -196,7 +196,8 @@ function failureOf(error: unknown): KeptFailure {
 }
 
 function isMadeFrom(kept: KeptText, note: NoteDetail): boolean {
-	return kept.hash === null || kept.hash === note.hash || kept.sending === noteSource(note);
+	if (kept.hash === null || kept.hash === note.hash) return true;
+	return kept.sending !== undefined && isSavedAs(kept.sending, note);
 }
 
 /** The text of a note that was opened, from its first change until it is saved. */
@@ -349,7 +350,7 @@ export class NoteText {
 		if (!(error instanceof ApiError && error.status === 409)) return null;
 		try {
 			const note = await this.texts.deps.getNote(this.vault, this.path);
-			return noteSource(note) === content ? note.hash : null;
+			return isSavedAs(content, note) ? note.hash : null;
 		} catch {
 			return null;
 		}

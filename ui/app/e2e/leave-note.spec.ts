@@ -1,6 +1,6 @@
 import { expect, test, type Page, type Route } from '@playwright/test';
 
-type Note = { body: string; hash: string };
+type Note = { body: string; hash: string; raw_frontmatter?: string };
 
 /** A daemon with two vaults of two notes. It outlives the pages that a test opens. */
 class Daemon {
@@ -16,6 +16,10 @@ class Daemon {
 				this.notes[`${vault}/${name}.md`] = { body, hash: `${vault}-${name}-0` };
 			}
 		}
+	}
+
+	text(id: string): string {
+		return this.notes[id].body.trimEnd();
 	}
 
 	async serve(page: Page) {
@@ -66,8 +70,10 @@ class Daemon {
 		if (status !== 200) {
 			return route.fulfill({ status, json: { error: 'made up' } }).catch(() => {});
 		}
-		note.body = content;
+		// As the real one: it adds dates, and an end to the last line.
+		note.body = `${content.replace(/^---\n[^]*?\n---\n/, '').trimEnd()}\n`;
 		note.hash += '+';
+		note.raw_frontmatter = `updated: ${note.hash.length}`;
 		return route.fulfill({ json: { path, hash: note.hash } }).catch(() => {});
 	}
 }
@@ -128,12 +134,12 @@ const ways: Record<string, (page: Page) => Promise<unknown>> = {
 	},
 	'a reload': async (page) => {
 		await page.reload();
-		await expect(editor(page)).toHaveText('first changed');
+		await expect(editor(page)).toContainText('first changed');
 	},
 	'another address': async (page) => {
 		await page.goto('about:blank');
 		await page.goBack();
-		await expect(editor(page)).toHaveText('first changed');
+		await expect(editor(page)).toContainText('first changed');
 	}
 };
 
@@ -142,9 +148,9 @@ for (const [name, leave] of Object.entries(ways)) {
 		const daemon = await open(page);
 		await type(page, ' changed');
 		await leave(page);
-		await expect.poll(() => daemon.notes['made-up/First.md'].body).toBe('first changed');
-		expect(daemon.notes['made-up/Second.md'].body).toBe('second');
-		expect(daemon.notes['other/First.md'].body).toBe('first of other');
+		await expect.poll(() => daemon.text('made-up/First.md')).toBe('first changed');
+		expect(daemon.text('made-up/Second.md')).toBe('second');
+		expect(daemon.text('other/First.md')).toBe('first of other');
 		await expect(notice(page)).toHaveCount(0);
 	});
 }
@@ -154,7 +160,22 @@ test('changes are saved when the only tab is closed', async ({ page }) => {
 	await type(page, ' changed');
 	await page.keyboard.press('Meta+w');
 	await expect(editor(page)).toHaveCount(0);
-	await expect.poll(() => daemon.notes['made-up/First.md'].body).toBe('first changed');
+	await expect.poll(() => daemon.text('made-up/First.md')).toBe('first changed');
+});
+
+test('a save that arrives when its page is gone is no change by someone else', async ({ page }) => {
+	const daemon = await open(page);
+	await type(page, ' changed');
+	// Saved, but the page does not hear of it.
+	daemon.answer = async () => {
+		await new Promise((resolve) => setTimeout(resolve, 300));
+		return 200;
+	};
+	await page.reload();
+	await expect(editor(page)).toContainText('first changed');
+	await expect(notice(page)).toHaveCount(0);
+	expect(daemon.text('made-up/First.md')).toBe('first changed');
+	expect(await page.evaluate(() => Object.keys(localStorage).join())).not.toContain('kept-text');
 });
 
 test('changes are saved before a note is archived', async ({ page }) => {
@@ -171,7 +192,7 @@ test('a note whose changes cannot be saved is not archived', async ({ page }) =>
 	await page.keyboard.press('Meta+Shift+a');
 	await expect(page.getByText('changes that could not be saved')).toBeVisible();
 	expect(daemon.saves).not.toContain('archive');
-	await expect(editor(page)).toHaveText('first changed');
+	await expect(editor(page)).toContainText('first changed');
 });
 
 test('changes are saved by the next window when a window is closed', async ({ page }) => {
@@ -184,8 +205,8 @@ test('changes are saved by the next window when a window is closed', async ({ pa
 	await expect.poll(() => page.isClosed()).toBe(true);
 	daemon.answer = () => 200;
 	await next.goto('/app/?vault=made-up');
-	await expect.poll(() => daemon.notes['made-up/First.md'].body).toBe('first changed');
-	await expect(editor(next)).toHaveText('first changed');
+	await expect.poll(() => daemon.text('made-up/First.md')).toBe('first changed');
+	await expect(editor(next)).toContainText('first changed');
 });
 
 test('changes are saved by the next window when the page got no chance to do anything', async ({
@@ -203,7 +224,7 @@ test('changes are saved by the next window when the page got no chance to do any
 	await crashed;
 	daemon.answer = () => 200;
 	await next.goto('/app/?vault=made-up');
-	await expect.poll(() => daemon.notes['made-up/First.md'].body).toBe('first changed');
+	await expect.poll(() => daemon.text('made-up/First.md')).toBe('first changed');
 });
 
 test('a second window leaves alone what is typed in the first', async ({ page }) => {
@@ -225,11 +246,11 @@ test('leaving does not wait for the save, but opening the note again does', asyn
 	await type(page, ' changed');
 	await page.getByRole('tab', { name: 'Second' }).click();
 	await expect(editor(page)).toHaveText('second');
-	expect(daemon.notes['made-up/First.md'].body).toBe('first');
+	expect(daemon.text('made-up/First.md')).toBe('first');
 	await page.getByRole('tab', { name: 'First' }).click();
 	await expect(page.getByText('Loading...')).toBeVisible();
 	answer(200);
-	await expect(editor(page)).toHaveText('first changed');
+	await expect(editor(page)).toContainText('first changed');
 });
 
 test('a text that could not be saved can be copied and saved again', async ({ page, context }) => {
@@ -249,7 +270,7 @@ test('a text that could not be saved can be copied and saved again', async ({ pa
 
 	daemon.answer = () => 200;
 	await notice(page).getByRole('button', { name: 'Save again' }).click();
-	await expect.poll(() => daemon.notes['made-up/First.md'].body).toBe('first changed');
+	await expect.poll(() => daemon.text('made-up/First.md')).toBe('first changed');
 	await expect(notice(page)).toHaveCount(0);
 });
 
@@ -263,9 +284,9 @@ test('a text that could not be saved is in the editor when its note is opened ag
 	await expect(notice(page)).toContainText('First.md');
 	daemon.answer = () => 200;
 	await page.getByRole('tab', { name: 'First' }).click();
-	await expect(editor(page)).toHaveText('first changed');
+	await expect(editor(page)).toContainText('first changed');
 	await expect(notice(page)).toHaveCount(0);
-	await expect.poll(() => daemon.notes['made-up/First.md'].body).toBe('first changed');
+	await expect.poll(() => daemon.text('made-up/First.md')).toBe('first changed');
 });
 
 test('a text replaces that of someone else only if the user says so', async ({ page }) => {
@@ -280,7 +301,7 @@ test('a text replaces that of someone else only if the user says so', async ({ p
 	expect(first.body).toBe('theirs');
 	page.once('dialog', (dialog) => void dialog.accept());
 	await notice(page).getByRole('button', { name: 'Save again' }).click();
-	await expect.poll(() => first.body).toBe('first changed');
+	await expect.poll(() => first.body.trimEnd()).toBe('first changed');
 	await expect(notice(page)).toHaveCount(0);
 });
 
@@ -316,5 +337,5 @@ test('closing asks only if a text can neither be saved nor kept', async ({ page 
 	const dialog = await asked;
 	expect(dialog.type()).toBe('beforeunload');
 	await dialog.dismiss();
-	await expect(editor(page)).toHaveText('first changed');
+	await expect(editor(page)).toContainText('first changed');
 });
