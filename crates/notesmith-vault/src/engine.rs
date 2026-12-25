@@ -63,31 +63,17 @@ impl VaultEngine for NativeVaultEngine {
     fn delete(&self, root: &Path, path: &VaultPath) -> Result<()> {
         let note = path.resolve_for_writing(root)?;
         let _lock = lock_changes(&note);
-        fs::remove_file(note).map_err(|err| read_error(err, path))
+        fs::remove_file(&note).map_err(|err| match err.kind() {
+            // Some systems also say this of a folder.
+            ErrorKind::PermissionDenied | ErrorKind::ReadOnlyFilesystem if !note.is_dir() => {
+                folder_closed(path)
+            }
+            _ => read_error(err, path),
+        })
     }
 
     fn move_path(&self, root: &Path, from: &VaultPath, to: &VaultPath) -> Result<()> {
-        let from_abs = from.resolve_for_writing(root)?;
-        let to_abs = to.resolve_for_writing(root)?;
-        if from_abs.is_dir() {
-            return Err(refused(from, "it is a folder, not a note"));
-        }
-        let metadata = fs::symlink_metadata(&from_abs).map_err(|err| read_error(err, from))?;
-        // The target of a relative link counts from the folder of the link. In another folder
-        // the link would lead elsewhere, possibly out of the vault.
-        if metadata.is_symlink()
-            && from_abs.parent() != to_abs.parent()
-            && fs::read_link(&from_abs).is_ok_and(|target| target.is_relative())
-        {
-            return Err(refused(
-                from,
-                "it is a relative link, which cannot move to another folder",
-            ));
-        }
-        if let Some(parent) = to_abs.parent() {
-            create_folders(parent).map_err(|err| write_error(err, to))?;
-        }
-        rename_new(&from_abs, &to_abs).map_err(|err| move_error(err, from, to))
+        move_path_with(root, from, to, || {})
     }
 
     fn move_changed(
@@ -101,6 +87,37 @@ impl VaultEngine for NativeVaultEngine {
     ) -> Result<WriteResult> {
         move_changed_with(root, from, to, expected_hash, content, replace, || {})
     }
+}
+
+/// [`VaultEngine::move_path`], which calls `between` when the folder of the new place is there.
+fn move_path_with(
+    root: &Path,
+    from: &VaultPath,
+    to: &VaultPath,
+    between: impl FnOnce(),
+) -> Result<()> {
+    let from_abs = from.resolve_for_writing(root)?;
+    let to_abs = to.resolve_for_writing(root)?;
+    if from_abs.is_dir() {
+        return Err(refused(from, "it is a folder, not a note"));
+    }
+    let metadata = fs::symlink_metadata(&from_abs).map_err(|err| read_error(err, from))?;
+    // The target of a relative link counts from the folder of the link. In another folder
+    // the link would lead elsewhere, possibly out of the vault.
+    if metadata.is_symlink()
+        && from_abs.parent() != to_abs.parent()
+        && fs::read_link(&from_abs).is_ok_and(|target| target.is_relative())
+    {
+        return Err(refused(
+            from,
+            "it is a relative link, which cannot move to another folder",
+        ));
+    }
+    if let Some(parent) = to_abs.parent() {
+        create_folders(parent).map_err(|err| write_error(err, to))?;
+    }
+    between();
+    rename_new(&from_abs, &to_abs).map_err(|err| move_error(err, &from_abs, from, to))
 }
 
 /// [`VaultEngine::move_changed`], which calls `between` when the new note is there and the old
@@ -148,7 +165,7 @@ fn move_changed_with(
         if let Some(conflict) = conflict(&from_abs, from, Some(expected_hash))? {
             return Ok(conflict);
         }
-        change_and_move(temp, &from_abs, &to_abs, replace, between).map_err(
+        change_and_move(temp, &from_abs, expected_hash, &to_abs, replace, between).map_err(
             |failed| match failed {
                 ChangeFailed::NotSaved(err) if err.kind() == ErrorKind::AlreadyExists => {
                     NotesmithError::AlreadyExists { path: to.clone() }
@@ -212,8 +229,11 @@ fn conflict(
     let actual = match fs::read(note) {
         Ok(existing) => blake3::hash(&existing).to_hex().to_string(),
         Err(err) if err.kind() == ErrorKind::NotFound => String::new(),
-        // Of the note, not of its folder.
-        Err(err) if err.kind() == ErrorKind::PermissionDenied => return Err(err.into()),
+        // A note that nobody may read is mostly one that nobody may write either.
+        Err(err) if err.kind() == ErrorKind::PermissionDenied => {
+            refuse_read_only(note, path)?;
+            return Err(NotesmithError::NotReadable { path: path.clone() });
+        }
         Err(err) => return Err(write_error(err, path)),
     };
     Ok((actual != expected).then(|| WriteResult::Conflict {
@@ -235,16 +255,23 @@ fn read_error(err: io::Error, path: &VaultPath) -> NotesmithError {
         ErrorKind::NotFound | ErrorKind::NotADirectory | ErrorKind::IsADirectory => {
             NotesmithError::NoteNotFound { path: path.clone() }
         }
+        ErrorKind::PermissionDenied => NotesmithError::NotReadable { path: path.clone() },
         _ => name_error(err, path),
     }
 }
 
 /// An error of a note that should get another path.
-fn move_error(err: io::Error, from: &VaultPath, to: &VaultPath) -> NotesmithError {
+fn move_error(err: io::Error, from_abs: &Path, from: &VaultPath, to: &VaultPath) -> NotesmithError {
     match err.kind() {
         ErrorKind::AlreadyExists => NotesmithError::AlreadyExists { path: to.clone() },
-        ErrorKind::NotFound => NotesmithError::NoteNotFound { path: from.clone() },
+        // If the note is still there, it is the folder of the new place that is not.
+        ErrorKind::NotFound if fs::symlink_metadata(from_abs).is_err() => {
+            NotesmithError::NoteNotFound { path: from.clone() }
+        }
         ErrorKind::CrossesDevices => refused(to, OTHER_FILE_SYSTEM),
+        ErrorKind::PermissionDenied if !from_abs.parent().is_some_and(may_change_folder) => {
+            folder_closed(from)
+        }
         _ => write_error(err, to),
     }
 }
@@ -573,6 +600,57 @@ mod tests {
         );
     }
 
+    #[test]
+    fn an_old_note_that_was_saved_again_is_kept() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::create_dir(dir.path().join("In")).unwrap();
+        let from = dir.path().join("In/n.md");
+        fs::write(&from, NOTE).unwrap();
+        // As an editor does it, which does not know the lock.
+        let error = move_with(dir.path(), "n.md", false, || {
+            fs::write(&from, "theirs").unwrap()
+        });
+        let error = error.unwrap_err();
+        assert!(
+            matches!(&error, NotesmithError::OldNoteLeft { .. }),
+            "{error}"
+        );
+        assert!(
+            error
+                .to_string()
+                .ends_with("it was saved again in the meantime"),
+            "{error}"
+        );
+        assert_eq!(fs::read_to_string(&from).unwrap(), "theirs");
+        assert_eq!(
+            fs::read_to_string(dir.path().join("n.md")).unwrap(),
+            "new text"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_old_note_in_a_folder_that_was_closed_is_told() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("In");
+        fs::create_dir(&folder).unwrap();
+        fs::write(folder.join("n.md"), NOTE).unwrap();
+        let allow = |mode| fs::set_permissions(&folder, fs::Permissions::from_mode(mode)).unwrap();
+        let result = move_with(dir.path(), "n.md", false, || allow(0o555));
+        allow(0o755);
+        // Root may remove it.
+        if folder.join("n.md").exists() {
+            assert!(
+                matches!(result, Err(NotesmithError::OldNoteLeft { .. })),
+                "{result:?}"
+            );
+        } else {
+            result.unwrap();
+        }
+    }
+
     /// The old name can be gone before it is removed, which is as good.
     #[test]
     fn an_old_note_that_somebody_else_removed_is_no_error() {
@@ -583,6 +661,128 @@ mod tests {
             fs::remove_file(dir.path().join("In/n.md")).unwrap();
         })
         .unwrap();
+    }
+
+    fn vault_with_note() -> tempfile::TempDir {
+        let dir = tempfile::tempdir().unwrap();
+        fs::create_dir(dir.path().join("In")).unwrap();
+        fs::write(dir.path().join("In/n.md"), NOTE).unwrap();
+        dir
+    }
+
+    /// Runs `change` when `create_folders` finds twice that the folder was renamed.
+    fn while_renamed(change: impl FnOnce(&Path)) {
+        use crate::new_folder::tests::RENAMED;
+
+        let dir = vault_with_note();
+        RENAMED.set(2);
+        change(dir.path());
+        assert_eq!(
+            RENAMED.get(),
+            0,
+            "the folder was not made by create_folders"
+        );
+        assert!(dir.path().join("Out/n.md").exists());
+    }
+
+    #[test]
+    fn a_save_goes_on_if_a_folder_is_renamed() {
+        while_renamed(|root| {
+            let path = VaultPath::new("Out/n.md");
+            NativeVaultEngine.write(root, &path, None, "new").unwrap();
+        });
+    }
+
+    #[test]
+    fn a_new_note_is_created_if_a_folder_is_renamed() {
+        while_renamed(|root| {
+            crate::create_note(root, &"Out/n.md".into(), "new").unwrap();
+        });
+    }
+
+    #[test]
+    fn a_move_goes_on_if_a_folder_is_renamed() {
+        while_renamed(|root| {
+            let (from, to) = (VaultPath::new("In/n.md"), VaultPath::new("Out/n.md"));
+            NativeVaultEngine.move_path(root, &from, &to).unwrap();
+        });
+        while_renamed(|root| {
+            move_with(root, "Out/n.md", false, || {}).unwrap();
+        });
+    }
+
+    #[test]
+    fn a_move_says_whether_the_note_or_the_new_folder_is_gone() {
+        for gone in ["In/n.md", "Out"] {
+            let dir = vault_with_note();
+            let (from, to) = (VaultPath::new("In/n.md"), VaultPath::new("Out/n.md"));
+            let error = move_path_with(dir.path(), &from, &to, || {
+                let path = dir.path().join(gone);
+                if path.is_dir() {
+                    fs::remove_dir(path).unwrap();
+                } else {
+                    fs::remove_file(path).unwrap();
+                }
+            })
+            .unwrap_err();
+            match gone {
+                "Out" => {
+                    assert!(
+                        matches!(&error, NotesmithError::FolderGone { path } if *path == to),
+                        "{error}"
+                    );
+                    assert!(dir.path().join("In/n.md").exists());
+                }
+                _ => assert!(
+                    matches!(&error, NotesmithError::NoteNotFound { path } if *path == from),
+                    "{error}"
+                ),
+            }
+        }
+    }
+
+    /// With and without a hash, so also whether or not the text has to be read first.
+    #[cfg(unix)]
+    #[test]
+    fn a_note_that_nobody_may_open_is_refused_with_a_reason() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        fs::create_dir(root.join("In")).unwrap();
+        let note = root.join("In/n.md");
+        fs::write(&note, NOTE).unwrap();
+        let hash = blake3::hash(NOTE.as_bytes()).to_hex();
+        let allow = |mode| fs::set_permissions(&note, fs::Permissions::from_mode(mode)).unwrap();
+        let (path, engine) = (VaultPath::new("In/n.md"), NativeVaultEngine);
+        allow(0);
+        for result in [
+            engine.write(root, &path, None, "new"),
+            engine.write(root, &path, Some(&hash), "new"),
+            move_with(root, "n.md", false, || {}),
+        ] {
+            assert!(
+                matches!(result, Err(NotesmithError::ReadOnly { .. })),
+                "{result:?}"
+            );
+        }
+        let is_root = fs::read(&note).is_ok();
+        let read = engine.read(root, &path);
+        // One that may be written but not read is not read-only.
+        allow(0o200);
+        let blind = engine.write(root, &path, Some(&hash), "new");
+        if !is_root {
+            assert!(
+                matches!(read, Err(NotesmithError::NotReadable { .. })),
+                "{read:?}"
+            );
+            assert!(
+                matches!(blind, Err(NotesmithError::NotReadable { .. })),
+                "{blind:?}"
+            );
+            allow(0o600);
+            assert_eq!(fs::read_to_string(&note).unwrap(), NOTE);
+        }
     }
 
     #[cfg(unix)]
@@ -604,7 +804,18 @@ mod tests {
             write("In/sub/new.md").err(),
             crate::create_note(dir.path(), &"In/new.md".into(), "new").err(),
             move_with(dir.path(), "n.md", false, || {}).err(),
+            NativeVaultEngine
+                .delete(dir.path(), &"In/n.md".into())
+                .err(),
+            NativeVaultEngine
+                .move_path(dir.path(), &"In/n.md".into(), &"n.md".into())
+                .err(),
         ];
+        // Named is the folder that is closed, and not always the new one.
+        for error in &errors {
+            let error = error.as_ref().map(ToString::to_string).unwrap_or_default();
+            assert!(is_root || error.contains("at In/"), "{error}");
+        }
         allow(0o755);
         if is_root {
             return;

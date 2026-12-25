@@ -21,6 +21,29 @@ export type LinkCapture = {
 export const MAX_WAITING = 20;
 
 const EVENT = 'notesmith://capture';
+const STORAGE_KEY = 'notesmith:link-captures';
+
+/** What this window had before it was loaded again. It still needs the answer of the user. */
+function stored(): LinkCapture[] {
+	try {
+		const found: unknown = JSON.parse(sessionStorage.getItem(STORAGE_KEY) ?? '[]');
+		if (!Array.isArray(found)) return [];
+		return found
+			.filter((capture) =>
+				['vault', 'original', 'text', 'title'].every((key) => typeof capture?.[key] === 'string')
+			)
+			.map(({ vault, original, text, title, changes }) => ({
+				id: 0,
+				vault,
+				original,
+				text,
+				title,
+				changes: Array.isArray(changes) ? changes.map(String) : []
+			}));
+	} catch {
+		return [];
+	}
+}
 
 type CaptureWindow = EventTarget & { notesmithCaptures?: unknown };
 
@@ -65,10 +88,17 @@ class LinkCaptureStore {
 	waiting = $state<LinkCapture[]>([]);
 	/** How many links were dropped because too many are waiting. */
 	dropped = $state(0);
+	/** The user looks at the notes first. What waits is shown again when they ask for it. */
+	aside = $state(false);
 	private nextId = 0;
 
 	/** Take what the desktop shell left in `target`, now and whenever more arrives. */
 	listen(target: CaptureWindow): () => void {
+		if (this.waiting.length === 0) {
+			this.waiting = stored()
+				.slice(0, MAX_WAITING)
+				.map((capture) => ({ ...capture, id: this.nextId++ }));
+		}
 		const take = () => {
 			const captures = target.notesmithCaptures;
 			target.notesmithCaptures = [];
@@ -91,16 +121,35 @@ class LinkCaptureStore {
 		}
 		const { text, changes } = textFromLink(raw);
 		this.waiting.push({ id: this.nextId++, vault, original: text, text, title: '', changes });
+		this.keep();
+	}
+
+	/**
+	 * Writes down what waits, for the case that the page is loaded again. Only this window
+	 * gets it back, and only into the form that asks: nothing here saves a note.
+	 */
+	keep() {
+		try {
+			if (this.waiting.length === 0) sessionStorage.removeItem(STORAGE_KEY);
+			else sessionStorage.setItem(STORAGE_KEY, JSON.stringify(this.waiting));
+		} catch {
+			// Then it is only in this page.
+		}
 	}
 
 	remove(id: number) {
 		this.waiting = this.waiting.filter((capture) => capture.id !== id);
-		if (this.waiting.length === 0) this.dropped = 0;
+		if (this.waiting.length === 0) {
+			this.dropped = 0;
+			this.aside = false;
+		}
+		this.keep();
 	}
 
 	clear() {
 		this.waiting = [];
 		this.dropped = 0;
+		this.keep();
 	}
 }
 

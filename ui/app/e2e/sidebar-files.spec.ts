@@ -138,6 +138,8 @@ test('a refused note or folder name shows the reason of the daemon', async ({ pa
 	await expect(input).toHaveValue('Inbox');
 	await input.press('Enter');
 	await expect(page.getByText('note already exists: Inbox/Roadmap.md')).toBeVisible();
+	await expect(input).toHaveValue('Roadmap');
+	await input.press('Escape');
 
 	await page.getByRole('button', { name: 'Projects', exact: true }).click({ button: 'right' });
 	await page.getByRole('menuitem', { name: 'Rename Folder' }).click();

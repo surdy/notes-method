@@ -15,10 +15,12 @@ use std::sync::Arc;
 use anyhow::Context;
 use chrono::{Local, NaiveDate, NaiveDateTime};
 use notesmith_config::{PeriodicConfig, VaultConfig};
-use notesmith_core::{Note, PeriodKind, VaultEngine, VaultName, VaultPath, WriteResult};
+use notesmith_core::{
+    Note, NotesmithError, PeriodKind, VaultEngine, VaultName, VaultPath, WriteResult,
+};
 use notesmith_index::{SearchIndex, VaultCache};
 use notesmith_query::execute_sql;
-use notesmith_routing::RoutingEngine;
+use notesmith_routing::{RoutingEngine, RoutingError};
 use notesmith_tasks::toggle_task;
 use notesmith_templates::TemplateEngine;
 use notesmith_vault::managed_section::update_managed_section as splice_managed_section;
@@ -2391,7 +2393,19 @@ impl Ops for LocalOps {
 
     fn archive_note(&self, path: &str) -> Result<Value> {
         let routing = RoutingEngine::load(&self.vault_root)?;
-        let result = routing.apply_archive(&self.vault_root, path, self.engine.as_ref())?;
+        let result = match routing.apply_archive(&self.vault_root, path, self.engine.as_ref()) {
+            Ok(result) => result,
+            Err(RoutingError::Note(NotesmithError::OldNoteLeft { from, to, reason })) => {
+                // Both are there, and the old one can have another text than before.
+                for path in [&to, &from] {
+                    if let Err(error) = self.refresh_indexes(path) {
+                        tracing::warn!("{path} is not indexed yet: {error}");
+                    }
+                }
+                return Err(NotesmithError::OldNoteLeft { from, to, reason }.into());
+            }
+            Err(error) => return Err(error.into()),
+        };
         self.remove_from_indexes(path)?;
         self.refresh_indexes(&VaultPath::new(result.to.clone()))?;
         Ok(serde_json::to_value(result)?)
@@ -3590,7 +3604,6 @@ fn parse_flexible_date(raw: &str) -> Option<NaiveDate> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use notesmith_core::NotesmithError;
     use std::path::Path;
     use std::sync::{Arc, Mutex};
     use tempfile::TempDir;
@@ -3832,6 +3845,8 @@ mod tests {
         move_failures: Vec<(String, String, String)>,
         /// How often somebody else saves a note right after it was read.
         saves_after_read: usize,
+        /// Whether somebody else saves the old note while it is moved.
+        saves_during_move: bool,
     }
 
     impl FailingVaultEngine {
@@ -3926,6 +3941,15 @@ mod tests {
             content: &str,
             replace: bool,
         ) -> std::result::Result<WriteResult, NotesmithError> {
+            if self.failures.lock().unwrap().saves_during_move {
+                NativeVaultEngine.write(root, to, None, content)?;
+                std::fs::write(root.join(from.as_str()), "saved again")?;
+                return Err(NotesmithError::OldNoteLeft {
+                    from: from.clone(),
+                    to: to.clone(),
+                    reason: std::io::Error::other("it was saved again"),
+                });
+            }
             NativeVaultEngine.move_changed(root, from, to, expected_hash, content, replace)
         }
     }
@@ -4616,6 +4640,33 @@ mod tests {
                 .to_string()
                 .contains("inferred facts require explicit acknowledgement")
         );
+    }
+
+    /// The watcher may be slow, or there is none.
+    #[test]
+    fn both_notes_are_indexed_if_the_old_one_is_left() {
+        let root = TempDir::new().unwrap();
+        std::fs::create_dir(root.path().join(".notesmith")).unwrap();
+        std::fs::write(
+            root.path().join(".notesmith/routing.yaml"),
+            "version: 1\nrules:\n  - id: all\n    when:\n      field.type: note\n    then:\n      move_to: \"Archive/{{ filename }}\"\n",
+        )
+        .unwrap();
+        std::fs::write(root.path().join("n.md"), "---\ntype: note\n---\ntext\n").unwrap();
+        let engine = FailingVaultEngine::default();
+        engine.failures.lock().unwrap().saves_during_move = true;
+        let ops = build_test_ops_with_engine(root.path(), Arc::new(engine));
+
+        let error = ops.archive_note("n.md").unwrap_err().to_string();
+        assert!(error.contains("both are there"), "{error}");
+        for path in ["Archive/n.md", "n.md"] {
+            let text = std::fs::read(root.path().join(path)).unwrap();
+            let hash = blake3::hash(&text).to_hex().to_string();
+            let cached = ops.cache.hash_of_note(&ops.vault_name, path).unwrap();
+            assert_eq!(cached, Some(hash), "{path}");
+        }
+        let found = ops.search_index.search("again", 10).unwrap();
+        assert_eq!(found.len(), 1);
     }
 
     #[test]

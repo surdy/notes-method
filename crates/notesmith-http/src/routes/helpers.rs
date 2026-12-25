@@ -95,6 +95,9 @@ pub(crate) fn note_error(error: NotesmithError) -> (StatusCode, Json<Value>) {
         NotesmithError::ReadOnly { ref path } => {
             return with_code(StatusCode::FORBIDDEN, "note_read_only", &error, path);
         }
+        NotesmithError::NotReadable { ref path } => {
+            return with_code(StatusCode::FORBIDDEN, "note_not_readable", &error, path);
+        }
         NotesmithError::FolderReadOnly { ref path } => {
             return with_code(StatusCode::FORBIDDEN, "folder_read_only", &error, path);
         }

@@ -114,8 +114,20 @@ export async function refusal(res: Response, what: string): Promise<ApiError> {
 	return new ApiError(reasonIn(body) ?? `${what}: ${res.status}`, res.status, body.code);
 }
 
-/** What to tell the user: the reason of the daemon, or `general` if it did not answer. */
+/** The daemon may have done what it was asked to do. Nobody can tell from here. */
+export const NO_ANSWER =
+	'Notesmith did not answer, and may have done it even so. Look first before you do it again.';
+
+/** Requests that failed without an answer, though they may have changed something. */
+const unanswered = new WeakSet<object>();
+
+export function isNoAnswer(cause: unknown): boolean {
+	return typeof cause === 'object' && cause !== null && unanswered.has(cause);
+}
+
+/** What to tell the user: the reason of the daemon, that it did not answer, or `general`. */
 export function reasonOr(general: string, cause: unknown): string {
+	if (isNoAnswer(cause)) return NO_ANSWER;
 	return cause instanceof ApiError ? cause.message : general;
 }
 
@@ -201,7 +213,15 @@ async function checkAccess(response: Response, method: string): Promise<void> {
 	}
 }
 
-export async function apiFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
+/**
+ * Without an answer nobody knows whether the daemon got the request. So it is sent again only if
+ * it reads, or if the caller says that a `repeat` changes nothing more than the first one did.
+ */
+export async function apiFetch(
+	input: RequestInfo | URL,
+	init?: RequestInit,
+	{ repeat = false } = {}
+): Promise<Response> {
 	const headers = new Headers(input instanceof Request ? input.headers : undefined);
 	if (init?.headers) {
 		for (const [key, value] of new Headers(init.headers).entries()) {
@@ -213,8 +233,10 @@ export async function apiFetch(input: RequestInfo | URL, init?: RequestInit): Pr
 	const method = (
 		init?.method ?? (input instanceof Request ? input.method : 'GET')
 	).toUpperCase();
+	const isHarmless = repeat || method === 'GET' || method === 'HEAD';
+	const retries = isHarmless ? MAX_SILENT_RETRIES : 0;
 	let lastError: unknown;
-	for (let attempt = 0; attempt <= MAX_SILENT_RETRIES; attempt += 1) {
+	for (let attempt = 0; attempt <= retries; attempt += 1) {
 		try {
 			const response = await fetch(input, { ...init, headers });
 			checkVersionHeaders(response);
@@ -222,7 +244,8 @@ export async function apiFetch(input: RequestInfo | URL, init?: RequestInit): Pr
 			return response;
 		} catch (error) {
 			lastError = annotateRetryCount(error, attempt);
-			if (!isNetworkError(error) || attempt === MAX_SILENT_RETRIES) {
+			if (!isHarmless && error instanceof Error) unanswered.add(error);
+			if (!isNetworkError(error) || attempt === retries) {
 				throw lastError;
 			}
 			await delay(RETRY_DELAYS[attempt] ?? RETRY_DELAYS.at(-1) ?? 2000);

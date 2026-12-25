@@ -1,6 +1,6 @@
 import { renameNote } from './api/notes.ts';
 import { renameWhenSaved } from './open-editor.ts';
-import { saveQueue } from './save-queue.ts';
+import { noteTexts } from './note-text.ts';
 
 /**
  * Helpers for the title-header rename UX (issue #100).
@@ -37,13 +37,13 @@ export function renameNoteWhenSaved(
 	name: string,
 	{
 		rename = renameNote,
-		hasQueued = (vault: string, isAsked: (path: string) => boolean) =>
-			saveQueue.hasQueued(vault, isAsked)
+		hasUnsaved = (vault: string, isAsked: (path: string) => boolean) =>
+			noteTexts.hasUnsaved(vault, isAsked)
 	} = {}
 ) {
 	return renameWhenSaved({
 		isMoved: (candidate) => candidate === path,
-		hasQueuedSaves: (isMoved) => hasQueued(vault, isMoved),
+		hasUnsaved: (isMoved) => hasUnsaved(vault, isMoved),
 		rename: () => rename(vault, path, name)
 	});
 }

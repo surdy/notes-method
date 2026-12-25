@@ -1807,6 +1807,7 @@ async fn a_closed_folder_is_the_reason_and_no_io_error() {
             "notes",
             serde_json::json!({ "title": "New", "content": "new", "folder": "In" }),
         ),
+        (Method::DELETE, "notes/In/n.md", serde_json::json!({})),
     ] {
         let response = client
             .request(method, server.url(&format!("/api/v/test-vault/{path}")))
@@ -1830,6 +1831,75 @@ async fn a_closed_folder_is_the_reason_and_no_io_error() {
             );
         }
         assert_eq!(stored_note(&server, "In/n.md"), "old");
+    }
+
+    server.server.abort();
+}
+
+/// A note with mode 0000. Some requests read it first, and others do not.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_note_that_nobody_may_open_is_no_io_error() {
+    use reqwest::Method;
+    use std::os::unix::fs::PermissionsExt;
+
+    const NOTE: &str = "---\ntype: note\n---\ntext\n";
+    let server = TestServer::with_files(&[("n.md", NOTE)]).await;
+    write_routing_config(&server.root);
+    let note = server.root.join("n.md");
+    fs::set_permissions(&note, fs::Permissions::from_mode(0)).unwrap();
+    let is_root = fs::read(&note).is_ok();
+    let client = reqwest::Client::new();
+    let hash = blake3::hash(NOTE.as_bytes()).to_hex().to_string();
+    let mut answers = Vec::new();
+    for (method, path, body, code) in [
+        (
+            Method::PUT,
+            "notes/n.md",
+            serde_json::json!({ "content": "new" }),
+            "note_read_only",
+        ),
+        (
+            Method::PUT,
+            "notes/n.md",
+            serde_json::json!({ "content": "new", "expected_hash": hash }),
+            "note_read_only",
+        ),
+        (
+            Method::POST,
+            "notes-append/n.md",
+            serde_json::json!({ "content": "new" }),
+            "note_not_readable",
+        ),
+        (
+            Method::POST,
+            "route/apply",
+            serde_json::json!({ "paths": ["n.md"] }),
+            "note_not_readable",
+        ),
+        (
+            Method::GET,
+            "notes/n.md",
+            serde_json::json!({}),
+            "note_not_readable",
+        ),
+    ] {
+        let response = client
+            .request(method, server.url(&format!("/api/v/test-vault/{path}")))
+            .json(&body)
+            .send()
+            .await
+            .unwrap();
+        let status = response.status();
+        answers.push((path, code, status, response.text().await.unwrap()));
+    }
+    if !is_root {
+        for (path, code, status, body) in answers {
+            assert_eq!(status, reqwest::StatusCode::FORBIDDEN, "{path}: {body}");
+            assert!(body.contains(code), "{path}: {body}");
+        }
+        fs::set_permissions(&note, fs::Permissions::from_mode(0o600)).unwrap();
+        assert_eq!(stored_note(&server, "n.md"), NOTE);
     }
 
     server.server.abort();

@@ -2,6 +2,7 @@ import { createAppShell as createCoreAppShell, type AppShellCallbacks } from './
 import { listVaults } from './api';
 import { registerHotkeys } from './hotkeys';
 import { connectSSE } from './sse';
+import { noteTexts } from './note-text.ts';
 import { saveQueue } from './save-queue.ts';
 import { tabStore } from './tab-store.svelte';
 import { vaultStore } from './stores.svelte';
@@ -16,12 +17,16 @@ export function createAppShell(callbacks: AppShellCallbacks) {
 	// down hook because the listener should live for the lifetime of the
 	// window. In tests the adapter resolves to null and this is a no-op.
 	void attachWindowCloseConfirm({
-		hasDirtyWork: () => tabStore.tabs.some((tab) => tab.dirty),
+		hasDirtyWork: () => {
+			noteTexts.saveAll();
+			// What is kept is saved when the app is opened again.
+			return !noteTexts.keepAll();
+		},
 		confirmDiscard: () =>
 			typeof window !== 'undefined' &&
 			typeof window.confirm === 'function'
 				? window.confirm(
-						'You have unsaved changes in this vault. Close the window and discard them?'
+						'Some changes in this window are not saved and cannot be kept. Close the window and discard them?'
 					)
 				: true
 	});
@@ -49,7 +54,10 @@ export function createAppShell(callbacks: AppShellCallbacks) {
 				window.removeEventListener('notesmith://wake', handleWake);
 			};
 		},
-		flushQueuedSaves: () => saveQueue.flushOnReconnect(),
+		flushQueuedSaves: async () => {
+			await saveQueue.flushOnReconnect();
+			await noteTexts.saveFailed();
+		},
 		logger: console
 	});
 }
