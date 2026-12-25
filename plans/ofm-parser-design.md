@@ -806,12 +806,15 @@ The package was run, and **its source was not read**. `tools/ofm-compare` compar
   And in double quotes, a line ending is written as `\n`. The package has a blank line for it if the text is longer than 40.
 - In such a name that is 20 or more lists deep, the package writes `undefined` into texts in double quotes. That is a mistake of it which no note needs.
 - What is dropped after a key with a `?` is not looked at, but for whether it is a mapping, because a `:` below that is dropped with it. So a mistake in it is none. The package sees some.
+  But what is right behind a key in quotes or a key of lines, as in `? "a" b`, is malformed. The package drops it.
+- A name with an anchor or a tag before a list or a mapping, as in `? [[[[[&x [b, c]]]]]]`, has its lines in other places if it is wide. The package seems to count what it writes before the anchor another way.
 - The tags `!!set`, `!!omap`, `!!binary` and `!!timestamp` do nothing here, as in Obsidian. Half a surrogate pair is U+FFFD, as Rust has none. Obsidian has the half.
 - A value that has an alias for itself, as in `a: &x [*x]`, is malformed. The package gives a list that contains itself, and Obsidian never indexes that note.
 - Lists and mappings can be 511 deep. The package has 1,000 and not 2,000. **Obsidian has no fixed limit**: it depends on what it read before, and looks like a stack that is used up. By captures it always
   has 300 and never 1,000, and alone in a vault 386 in brackets and 456 on lines. So no fixture should be between these two. Ours is a number, because nothing here calls itself. It is far below what a serializer that does call itself can take.
 
-On random characters, a few texts in a million differ otherwise, such as `a: | :`, which has an empty text and an empty key there.
+On random characters, a few texts in a million differ otherwise, such as `a: | :`, which has an empty text and an empty key there. **So a seed can fail without a new mistake.** Of 200,000 texts, seed 2 has one, `?  1|`, `  [&`, a blank line, `? : ?*`, `  #`,
+and seed 9 has two: `#-#`, `?`, `- >`, `  :   `, and `? :`, `- a{:`, `  'a`, `:`. All are about a `?` with nothing or a `:` behind it, and no note needs them.
 
 **Budgets**, in `yaml::BUDGET`: 2²⁰ steps and 64 more for each byte, 2²⁰ values, fewer than 512 lists and mappings in one another, 100,000 values that
 aliases stand for, 1 MiB for the names of keys that are not texts, and a limit for the texts of links, which repeat the names of all keys around them. Beyond them a note has no properties, as with malformed YAML, and all
