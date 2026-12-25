@@ -13,7 +13,7 @@ use notesmith_core::{NotesmithError, VaultPath};
 
 use crate::{
     engine::write_error,
-    temp_file::{write_new, write_temp},
+    temp_file::{TempFile, write_new},
 };
 
 /// Where [`create_note`] put a note.
@@ -76,11 +76,8 @@ pub fn numbered(path: &VaultPath, number: u64) -> VaultPath {
 /// Create `destination` with `content`; `AlreadyExists` if there is anything at that name.
 fn create_file(destination: &Path, content: &[u8]) -> io::Result<()> {
     // A link to a finished file appears at once, so nobody reads half a note.
-    let linked = write_temp(destination, content).and_then(|temp| {
-        let linked = fs::hard_link(&temp, destination);
-        let _ = fs::remove_file(&temp);
-        linked
-    });
+    let linked = TempFile::write(destination, content)
+        .and_then(|temp| fs::hard_link(temp.path(), destination));
     match linked {
         Err(error) if error.kind() != ErrorKind::AlreadyExists => {
             // Some file systems have no hard links.

@@ -617,6 +617,8 @@ Scripts receive a JSON payload on stdin:
 
 Hook failures are logged but do not fail the originating operation.
 
+If more than 100 notes change in one round, for example after a `git pull`, no hooks run for them.
+
 ---
 ## Skill File
 `.notesmith/skill.md` is an AI instruction file that tells AI agents how to interact with the vault. Print it with:

@@ -1,4 +1,4 @@
-import { API_BASE, ApiError, apiFetch, readErrorBody } from './core.ts';
+import { API_BASE, ApiError, apiFetch, readErrorBody, refusal } from './core.ts';
 
 export interface VaultInfo {
 	name: string;
@@ -96,14 +96,7 @@ export async function removeVault(
 	if (res.status === 404) {
 		throw new ApiError('Vault not found', 404);
 	}
-	if (!res.ok) {
-		const data = await readErrorBody(res);
-		throw new ApiError(
-			data.message ?? data.code ?? `Failed to remove vault: ${res.status}`,
-			res.status,
-			data.code
-		);
-	}
+	if (!res.ok) throw await refusal(res, 'Failed to remove vault');
 }
 
 export async function setDefaultVault(name: string): Promise<void> {

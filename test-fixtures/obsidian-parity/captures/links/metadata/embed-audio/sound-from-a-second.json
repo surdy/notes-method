@@ -1,0 +1,27 @@
+{
+ "cache": {
+  "embeds": [
+   {
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 0, "col": 19, "offset": 19}
+    },
+    "link": "bell.mp3#t=0.2",
+    "original": "![[bell.mp3#t=0.2]]",
+    "displayText": "bell.mp3 > t=0.2"
+   }
+  ],
+  "sections": [
+   {
+    "type": "paragraph",
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 0, "col": 19, "offset": 19}
+    }
+   }
+  ],
+  "v": 2
+ },
+ "resolvedLinks": {"shared/bell.mp3": 1},
+ "unresolvedLinks": {}
+}

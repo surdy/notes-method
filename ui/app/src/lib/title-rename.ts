@@ -1,8 +1,14 @@
+import { renameNote } from './api/notes.ts';
+import { renameWhenSaved } from './open-editor.ts';
+import { saveQueue } from './save-queue.ts';
+
 /**
  * Helpers for the title-header rename UX (issue #100).
  *
  * Kept as pure functions so they can be unit-tested without DOM/jsdom.
  */
+
+import type { RenameNoteResponse } from './api/notes.ts';
 
 export function computeStem(notePath: string): string | null {
 	if (!notePath) return null;
@@ -22,4 +28,37 @@ export function hasFrontmatterTitle(frontmatter: Record<string, unknown> | null 
 	return (
 		typeof frontmatter?.title === 'string' && (frontmatter.title as string).trim() !== ''
 	);
+}
+
+/** Renames a note by its title, once nothing is left to save under its old path. */
+export function renameNoteWhenSaved(
+	vault: string,
+	path: string,
+	name: string,
+	{
+		rename = renameNote,
+		hasQueued = (vault: string, isAsked: (path: string) => boolean) =>
+			saveQueue.hasQueued(vault, isAsked)
+	} = {}
+) {
+	return renameWhenSaved({
+		isMoved: (candidate) => candidate === path,
+		hasQueuedSaves: (isMoved) => hasQueued(vault, isMoved),
+		rename: () => rename(vault, path, name)
+	});
+}
+
+/** What to say after a rename if some notes may still link to the old name. */
+export function oldLinksNotice(
+	response: Pick<RenameNoteResponse, 'notes_not_updated' | 'links_error'>
+): string | null {
+	if (response.links_error) {
+		return `The note has its new name, but links to the old name were not updated: ${response.links_error}`;
+	}
+	const paths = response.notes_not_updated;
+	if (!paths?.length) return null;
+	const named = paths.slice(0, 3).join(', ');
+	const more = paths.length > 3 ? ` and ${paths.length - 3} more` : '';
+	const who = paths.length === 1 ? '1 note may still link' : `${paths.length} notes may still link`;
+	return `${who} to the old name: ${named}${more}`;
 }

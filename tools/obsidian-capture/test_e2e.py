@@ -13,9 +13,11 @@ import os
 import pathlib
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from unittest import mock
 
@@ -141,6 +143,21 @@ class EndToEndTest(unittest.TestCase):
 
     def test_output_does_not_depend_on_jobs_or_concurrent_runs(self):
         self.assert_same_capture("first", "second")
+
+    def test_output_does_not_depend_on_pauses(self):
+        work = self.tmp / "work"
+        for turn, resume in enumerate(([], ["--resume"])):
+            run = self.start("paused", "--jobs=2", "--work", work, *resume)
+            deadline = time.monotonic() + 200
+            while len([*work.glob("results/*/record.json")]) < 15 * (turn + 1) and time.monotonic() < deadline:
+                time.sleep(0.1)
+            run.send_signal(signal.SIGUSR1)
+            _, stderr = run.communicate(timeout=100)
+            self.assertEqual(run.returncode, capture.EXIT_PAUSED, stderr)
+        run = self.start("paused", "--jobs=3", "--work", work, "--resume")
+        _, stderr = run.communicate(timeout=300)
+        self.assertEqual(run.returncode, 0, stderr)
+        self.assert_same_capture("first", "paused")
 
     def test_output_does_not_depend_on_other_documents(self):
         run = self.start("reversed", *sorted(DOCUMENTS, reverse=True)[:-2])

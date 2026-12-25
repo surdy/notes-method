@@ -12,6 +12,7 @@ import io
 import json
 import os
 import pathlib
+import re
 import shutil
 import signal
 import subprocess
@@ -97,13 +98,13 @@ class CaptureTest(unittest.TestCase):
     def vault_seen_by_obsidian(self):
         return json.loads(pathlib.Path(str(self.podman_log) + ".vault").read_text())
 
-    def spawn(self, *docs, **env):
+    def spawn(self, *docs, stderr=subprocess.DEVNULL, **env):
         """Run capture.py's main in its own process, for tests that need signals or locks."""
         script = (f"import sys, json; sys.path.insert(0, {str(HERE)!r}); import capture\n"
                   f"sys.exit(capture.main(sys.argv[1:], json.loads({json.dumps(self.pins)!r})))")
         child = subprocess.Popen(
             [sys.executable, "-c", script, "--out", str(self.out), "--vault", str(self.vault), "--jobs=2", *docs],
-            env={**os.environ, **env}, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            env={**os.environ, **env}, stdout=subprocess.DEVNULL, stderr=stderr, text=True)
         self.addCleanup(lambda: (child.kill(), child.wait()))
         return child
 
@@ -628,6 +629,170 @@ class CaptureTest(unittest.TestCase):
         self.assertEqual((self.cache / "run-notes.txt").read_text(), "mine")
         self.assertNotIn("my-experiments", self.podman_log.read_text())
 
+    def results(self):
+        """The launches of which the work folder has the results."""
+        return sorted(int(path.name) for path in (self.tmp / "work/results").glob("[0-9]*") if path.name.isdecimal())
+
+    def wait_for_results(self, count):
+        deadline = time.monotonic() + 30
+        while len(self.results()) < count:
+            self.assertLess(time.monotonic(), deadline, "too few results")
+            time.sleep(0.02)
+
+    def contents(self):
+        """The files of the capture, without the ids that are new in each launch."""
+        def fixed(text):
+            text = re.sub(r"[0-9a-f]{32}[12]|(?<=-)[0-9a-f]{16}|(?<=pele-)[0-9a-f]{5}", "ID", text)
+            return re.sub(r'height="[0-9]+"|height: [0-9.]+%|min-height: [0-9]+px', "HEIGHT", text)
+
+        contents = {name: fixed((self.out / name).read_text()) for name in self.files()}
+        contents["capture.json"] = {**json.loads(contents["capture.json"]), "files": self.record()["files"].keys()}
+        return contents
+
+    def test_a_run_can_be_paused_and_go_on(self):
+        for i in range(4):
+            (self.vault / f"n{i}.md").write_text("n")
+        for mode, status in (("ok", 0), ("unstable", 3), ("error-once", 3), ("metadata-error", 3)):
+            with self.subTest(mode):
+                self.out = self.tmp / f"{mode} at once"
+                self.assertEqual(self.run_main("--reading-view=2", docs=(), FAKE_MODE=mode)[0], status)
+                at_once = self.contents()
+                self.out = self.tmp / f"{mode} with pauses"
+                work = ["--work", str(self.tmp / "work"), "--reading-view=2"]
+                pathlib.Path(str(self.podman_log) + ".turns").unlink()
+                for more, done in ([], 6), (["--resume"], 12):
+                    run = self.spawn(*work, *more, FAKE_WAIT_AT="3", stderr=subprocess.PIPE)
+                    self.wait_for_results(done)
+                    run.send_signal(signal.SIGUSR1)
+                    _, stderr = run.communicate(timeout=10)
+                    self.assertEqual(run.returncode, capture.EXIT_PAUSED, stderr)
+                    self.assertIn(f"paused: {done} of 30 launches are done", stderr)
+                    self.assertFalse(self.out.exists())
+                    self.assertEqual(list(self.cache.glob("run-*")), [])
+                # Another number of jobs is fine.
+                code, stderr = self.run_main(*work, "--resume", "--jobs=3", docs=())
+                self.assertEqual(code, status, stderr)
+                self.assertIn(f"(30 launches, 12 of them before, 3 at a time)", stderr)
+                self.assertEqual(self.contents(), at_once)
+                self.assertFalse((self.tmp / "work").exists())
+
+    def test_what_was_done_when_a_run_died_is_not_done_again(self):
+        work = ["--work", str(self.tmp / "work")]
+        self.assert_failed(self.run_main(*work, FAKE_CRASH_AT="2"), "status 3")
+        done = self.results()
+        self.assertTrue(0 < len(done) <= 4, done)
+        killed = self.spawn(*work, "--reading-view=0", "--resume", "a.md", "Sub/b c.md", FAKE_CRASH_AT="-1", FAKE_WAIT_AT="1")
+        self.wait_for_results(len(done) + 2)
+        killed.kill()
+        killed.wait()
+        done = self.results()
+        log = pathlib.Path(str(self.podman_log) + ".turns")
+        log.unlink()
+        code, stderr = self.run_main(*work, "--resume", FAKE_CRASH_AT="-1")
+        self.assertEqual(code, 0, stderr)
+        self.assertEqual(len(self.turns()), 10 - len(done))
+        self.assertEqual(len(self.files()), 7)
+
+    def stopped(self, *arguments):
+        """The options to go on with a run of which some is done."""
+        work = ["--work", str(self.tmp / "work"), *arguments]
+        self.assert_failed(self.run_main(*work, FAKE_CRASH_AT="3"), "status 3")
+        os.environ["FAKE_CRASH_AT"] = "-1"
+        return [*work, "--resume"]
+
+    def test_only_the_same_run_can_go_on(self):
+        resume = self.stopped()
+        done = self.results()
+        self.podman_log.unlink()
+        note = self.vault / "Sub/b c.md"
+
+        def differs(what, *extra, **options):
+            with self.subTest(what):
+                self.assert_failed(self.run_main(*resume, *extra, **options), f"not the same as then: {what}")
+
+        note.write_text("changed")
+        differs("vault")
+        note.write_text("b")
+        (self.vault / "empty").mkdir()
+        differs("vault")
+        (self.vault / "empty").rmdir()
+        (self.vault / capture.MADE_NOTES).write_text("{}")
+        differs("vault")
+        (self.vault / capture.MADE_NOTES).unlink()
+        differs("documents", docs=("a.md",))
+        differs("Reading view", "--reading-view=1")
+        with mock.patch.object(capture, "tool_hashes", return_value={}):
+            differs("tool")
+        with mock.patch.object(capture, "ensure_obsidian"), mock.patch.dict(self.pins, unpacked={"sha256": "other"}):
+            differs("Obsidian")
+        self.assertNotIn("run", [call[0] for call in self.podman_calls()])
+        self.assertEqual(self.results(), done)
+        self.assertEqual(self.run_main(*resume)[0], 0)
+
+    def test_a_run_in_another_environment_cannot_go_on(self):
+        resume = self.stopped()
+        done = self.results()
+        self.assert_failed(self.run_main(*resume, "--jobs=1", FAKE_MODE="environment"), "environment changed")
+        self.assertEqual(self.results(), done)
+
+    def test_damaged_results_are_made_again(self):
+        resume = self.stopped("--jobs=1")
+        at = self.tmp / "work/results"
+        self.assertEqual(self.results(), [0, 1, 2])
+        (at / "0/out/page/a.json").write_text("")
+        (at / "1/record.json").write_text('{"outcome"')
+        (at / "2").rename(at / "2.partial")
+        log = pathlib.Path(str(self.podman_log) + ".turns")
+        log.unlink()
+        self.assertEqual(self.run_main(*resume)[0], 0)
+        self.assertEqual(len(self.turns()), 10)
+        self.assertEqual((self.out / "metadata/a.json").read_text(), "{}")
+
+    def test_what_fails_the_run_is_not_kept(self):
+        """Or it would fail each time the run goes on."""
+        for mode in ("setting-ignored", "metadata-missing", "missing", "lost"):
+            with self.subTest(mode):
+                work = ["--work", str(self.tmp / "work")]
+                self.assert_failed(self.run_main(*work, FAKE_MODE=mode), "")
+                self.assertEqual(self.run_main(*work, "--resume", FAKE_MODE="ok")[0], 0)
+                shutil.rmtree(self.out)
+
+    def test_the_work_folder_is_never_overwritten(self):
+        work = self.tmp / "work"
+        work.mkdir()
+        self.assert_failed(self.run_main("--work", str(work), "--resume"), "nothing to go on from")
+        (work / "mine").touch()
+        self.assert_failed(self.run_main("--work", str(work)), "Go on from there with --resume, or delete it")
+        self.assert_failed(self.run_main("--work", str(work), "--resume"), "nothing to go on from")
+        self.assertEqual([path.name for path in work.iterdir()], ["mine"])
+
+    def test_the_work_folder_must_be_apart(self):
+        """It is deleted in the end."""
+        for folder in (self.out, self.out / "work", self.tmp, self.vault, self.vault / "work"):
+            with self.subTest(folder):
+                self.assert_failed(self.run_main("--work", str(folder)), "must be apart")
+        self.assertEqual(self.podman_calls(), [])
+
+    def test_two_runs_cannot_share_a_work_folder(self):
+        resume = self.stopped()
+        with (self.tmp / "work/lock").open("w") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            self.assert_failed(self.run_main(*resume), "another run uses")
+
+    def test_a_pause_without_a_work_folder_is_ignored(self):
+        run = self.spawn("a.md", "--reading-view=0", FAKE_SECONDS="1", stderr=subprocess.PIPE)
+        self.wait_for_container()
+        run.send_signal(signal.SIGUSR1)
+        _, stderr = run.communicate(timeout=10)
+        self.assertEqual(run.returncode, 0, stderr)
+        self.assertEqual(stderr.count("cannot pause without --work"), 1)
+
+    def test_progress_is_reported(self):
+        with mock.patch.object(capture, "PROGRESS_SECONDS", 0.3):
+            code, stderr = self.run_main(FAKE_SECONDS="0.2")
+        self.assertEqual(code, 0, stderr)
+        self.assertRegex(stderr, r"(?m)^[1-9] of 10 launches are done, about \d+ min left$")
+
     def test_numbers_that_are_too_small_are_usage_errors(self):
         for option, value in (("--timeout", "0"), ("--timeout", "-1"), ("--jobs", "0"),
                               ("--reading-view", "-1")):
@@ -694,8 +859,10 @@ class DriverTest(unittest.TestCase):
         with mock.patch.multiple(driver, HOME=root / "home", PROFILE=root / "home/profile", OUT=root / "out",
                                  CONFIG=root / "config", VAULT_CONFIG=root / "vault-config",
                                  Obsidian=Obsidian, end_all_processes=mock.Mock()):
-            return driver.run_turns({"turns": turns, "launch_seconds": 0.01, "render_width": 1, "viewport": [1, 1]},
-                                    time.monotonic() + job.get("timeout", 60))[0]
+            saved = []
+            driver.run_turns({"turns": turns, "launch_seconds": 0.01, "render_width": 1, "viewport": [1, 1]},
+                             time.monotonic() + job.get("timeout", 60), lambda *entry: saved.append(entry))
+            return [outcome for _, outcome, _ in saved]
 
     def test_launches_that_reach_their_limit_count(self):
         turns = self.launch("abcdefghi")
@@ -719,16 +886,31 @@ class DriverTest(unittest.TestCase):
                    "t": ({"error": "timed out", "timed_out": True}, None)}
         turns = [{"output": f"{i}.html", "document": document}
                  for i, document in enumerate(documents or range(len(outcomes)))]
+        self.saved, saved = "", []
+
+        def save(number, outcome, _):
+            self.assertEqual(number, len(saved))
+            saved.append(outcome)
+            self.saved += outcomes[number]
+
         with mock.patch.object(driver, "capture", side_effect=[copy.deepcopy(results[o]) for o in outcomes]) as launches:
             try:
-                return driver.run_turns({"turns": turns}, 0)[0]
+                driver.run_turns({"turns": turns}, 0, save)
             finally:
                 self.launches = launches.call_count
+        return saved
 
     def test_gives_up_when_every_document_times_out(self):
         with self.assertRaisesRegex(driver.Failure, "10 different documents in a row timed out"):
             self.run_turns("." + "t" * 500)
         self.assertEqual(self.launches, 11)
+        # A later run may go on from there, and must not take them for bad documents.
+        self.assertEqual(self.saved, ".")
+
+    def test_a_pause_ends_the_turns_and_saves_all_so_far(self):
+        with mock.patch.object(driver, "PAUSE", mock.Mock(exists=mock.Mock(side_effect=[False] * 3 + [True]))):
+            self.run_turns(".tt..")
+        self.assertEqual((self.launches, self.saved), (3, ".tt"))
 
     def test_a_few_bad_documents_never_end_the_run(self):
         """Even if a container is given nothing else. The tenth one does, at the latest after 55 launches."""

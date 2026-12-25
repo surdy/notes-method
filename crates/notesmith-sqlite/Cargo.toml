@@ -1,0 +1,12 @@
+[package]
+name = "notesmith-sqlite"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+rusqlite = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }

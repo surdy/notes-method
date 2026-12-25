@@ -76,7 +76,8 @@ impl FolderProblem {
     /// Whether it makes sense to load the vault again, which takes a while.
     fn is_over(&self, path: &Path) -> Result<(), FolderProblem> {
         check_vault_folder(path)?;
-        if self.kind == Kind::Emptied && self.path == path && looks_emptied(path) {
+        let is_emptied = || unreadable_if_emptied(path).is_some_and(|paths| paths.is_empty());
+        if self.kind == Kind::Emptied && self.path == path && is_emptied() {
             return Err(self.clone());
         }
         Ok(())
@@ -84,7 +85,7 @@ impl FolderProblem {
 }
 
 /// Whether `path` is a folder that can be read. Waits for a drive as long as that takes.
-fn check_vault_folder(path: &Path) -> Result<(), FolderProblem> {
+pub(crate) fn check_vault_folder(path: &Path) -> Result<(), FolderProblem> {
     let is_folder = fs::metadata(path).and_then(|metadata| {
         if metadata.is_dir() {
             // A network drive that is gone can still be mounted.
@@ -146,10 +147,15 @@ pub(crate) fn check_indexed_vault_folder(
     let Some(note) = indexed_note(cache, vault_name) else {
         return Ok(());
     };
-    if path.join(note).is_file() || !looks_emptied(path) {
+    if path.join(note).is_file() {
         return Ok(());
     }
-    Err(problem(path, Kind::Emptied))
+    match unreadable_if_emptied(path) {
+        Some(unreadable) if !has_note_below(cache, vault_name, &unreadable) => {
+            Err(problem(path, Kind::Emptied))
+        }
+        _ => Ok(()),
+    }
 }
 
 fn problem(path: &Path, kind: Kind) -> FolderProblem {
@@ -157,19 +163,23 @@ fn problem(path: &Path, kind: Kind) -> FolderProblem {
     FolderProblem { path, kind }
 }
 
+/// `None` if there is a note or a settings folder, else what cannot be read in the folder.
 /// Systems leave files of their own in folders, so those do not count.
-fn looks_emptied(folder: &Path) -> bool {
+fn unreadable_if_emptied(folder: &Path) -> Option<Vec<String>> {
     if folder.join(".notesmith").exists() {
-        return false;
+        return None;
     }
-    let is_reserved = |entry: &walkdir::DirEntry| {
-        notesmith_core::is_reserved_folder(&entry.file_name().to_string_lossy())
-    };
-    let mut entries = walkdir::WalkDir::new(folder)
-        .into_iter()
-        .filter_entry(|entry| entry.depth() == 0 || !is_reserved(entry))
-        .flatten();
-    !entries.any(|entry| notesmith_core::is_markdown_file_name(entry.path()))
+    let notes = notesmith_vault::note_paths(folder);
+    notes.found.is_empty().then_some(notes.unreadable)
+}
+
+/// Whether the index has notes at one of `paths` or below. They can still be there.
+fn has_note_below(cache: &VaultCache, vault_name: &str, paths: &[String]) -> bool {
+    paths.iter().any(|path| {
+        let below = cache.hashes_in_folder(vault_name, path);
+        let itself = cache.hash_of_note(vault_name, path);
+        below.map_or(true, |notes| !notes.is_empty()) || itself.map_or(true, |note| note.is_some())
+    })
 }
 
 /// A note of the index. On a connection of its own: the one of the vault can be in use for long.
@@ -461,9 +471,24 @@ mod tests {
         let note = notesmith_vault::parse_note(&id, &path, "# A");
         cache.reindex("work", &[note]).unwrap();
         fs::write(dir.path().join("known.txt"), "").unwrap();
-        assert!(looks_emptied(dir.path()));
+        assert!(unreadable_if_emptied(dir.path()).is_some());
         let check = check_indexed_vault_folder(dir.path(), "work", &cache);
         assert_eq!(check, Ok(()));
+    }
+
+    #[test]
+    fn notes_below_a_folder_that_cannot_be_read_can_still_be_there() {
+        let cache = VaultCache::open_in_memory().unwrap();
+        let id = notesmith_core::VaultName::new("work");
+        let path = notesmith_core::VaultPath::new("a/n.md");
+        cache
+            .reindex("work", &[notesmith_vault::parse_note(&id, &path, "# A")])
+            .unwrap();
+        let has = |path: &str| has_note_below(&cache, "work", &[path.to_string()]);
+        assert!(has("") && has("a") && has("a/n.md"));
+        // Such a folder is at the root of a drive.
+        assert!(!has("lost+found") && !has("a/n"));
+        assert!(!has_note_below(&cache, "work", &[]));
     }
 
     #[tokio::test]

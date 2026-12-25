@@ -13,7 +13,7 @@ use notify::{
     event::{AccessKind, AccessMode},
 };
 use tokio::{
-    sync::{Mutex, mpsc},
+    sync::{Mutex, OwnedMutexGuard, mpsc},
     task::JoinHandle,
 };
 
@@ -43,6 +43,9 @@ const FOLDER_INTERVAL: Duration = Duration::from_secs(5);
 /// How long the unloading of a vault waits for requests that are under way. New ones wait
 /// behind it, also those for other vaults, and a request may wait for the drive.
 const UNLOAD_WAIT: Duration = Duration::from_secs(1);
+
+/// How long a vault that is replaced may take to end what it does with its indexes.
+const REPLACE_WAIT: Duration = Duration::from_secs(10);
 
 pub struct GlobalConfigWatcher {
     _watcher: RecommendedWatcher,
@@ -222,6 +225,8 @@ async fn load_live(
     // does that saves the configuration first and removes the live vault later, so a look at
     // the file under the lock that the removal needs misses nothing. The lock on the watchers
     // is kept until this one is recorded. Everyone takes it before the one on the state.
+    // A vault with another path that is replaced ends its turn first, unless its drive hangs.
+    let _turn = wait_for_turn(state, vault_name, REPLACE_WAIT).await;
     let mut watchers = vault_watchers.lock().await;
     {
         let mut state = state.write().await;
@@ -449,6 +454,12 @@ async fn unload(
     problem: FolderProblem,
 ) {
     {
+        // Not in the middle of a comparison with the disk, or of a request that renames a
+        // folder. Everyone takes the turn before the locks.
+        let turn = wait_for_turn(state, vault_name, UNLOAD_WAIT).await;
+        if turn.is_err() {
+            return;
+        }
         let mut watchers = vault_watchers.lock().await;
         let Ok(mut state) = tokio::time::timeout(UNLOAD_WAIT, state.write()).await else {
             return;
@@ -465,6 +476,25 @@ async fn unload(
     }
     tracing::warn!(vault = %vault_name, "stopped serving a vault: {problem}");
     emit_vaults_changed(state, vault_name).await;
+}
+
+/// Until this is dropped, nobody else changes the indexes of the vault, if it is served.
+async fn wait_for_turn(
+    state: &SharedAppState,
+    vault_name: &str,
+    time: Duration,
+) -> Result<Option<OwnedMutexGuard<()>>, tokio::time::error::Elapsed> {
+    let watcher_state = {
+        let state = state.read().await;
+        let vault = state.vaults.get(vault_name);
+        vault.map(|vault| vault.watcher_state.clone())
+    };
+    match watcher_state {
+        Some(watcher_state) => tokio::time::timeout(time, watcher_state.turn())
+            .await
+            .map(Some),
+        None => Ok(None),
+    }
 }
 
 async fn load_with_folder(
@@ -1287,6 +1317,25 @@ mod tests {
         drop(hangs);
         look(&state, &vault_watchers).await;
         assert!(state.read().await.vaults.is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_vault_is_not_unloaded_in_the_middle_of_a_turn() {
+        let temp_dir = tempfile::tempdir().unwrap();
+        let (config, state, vault_watchers) = unserved_vault(temp_dir.path());
+        let path = config.vaults["work"].path.clone();
+        add_vault_live(&state, &vault_watchers, "work", &path)
+            .await
+            .unwrap();
+        let turn = crate::changed_folders::Follower::new(&state, "work").await;
+        assert!(turn.is_some());
+        fs::remove_dir_all(&path).unwrap();
+        look(&state, &vault_watchers).await;
+        assert!(state.read().await.vaults.contains_key("work"));
+        drop(turn);
+        look(&state, &vault_watchers).await;
+        assert!(state.read().await.vaults.is_empty());
+        assert_eq!(indexed(&state).await, 1);
     }
 
     #[test]

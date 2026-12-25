@@ -629,8 +629,8 @@ captures. The places below are a first proposal.
 | Wikilinks, embeds | inline, before links | #316, #318 |
 | Callouts | a quote whose first line starts with `[!type]`, decided on the pieces, before the inlines | #319 |
 | Tasks | the start of an item, with any character | #319 |
-| Tags | inline at `#`, depending on the character before it | #320 |
-| Block ids | the end of a leaf block's content, cut off before the inlines | #320 |
+| Tags | inline at `#`, after white space or where a text starts, see "Tags" | #320 |
+| Block ids | inline at `^`, at the end of a block, and as a block of its own, see "Block ids" | #320 |
 | Comments `%%` | a start of a block **and** of an inline, as they can go across blank lines | #321 |
 | Math `$$`, `$` | the same | #321 |
 | Highlights | inline, like strikethrough | #321 |
@@ -639,6 +639,39 @@ captures. The places below are a first proposal.
 Notesmith's own syntax, configured task statuses and inline fields, is not Obsidian's and stays out.
 An adapter finds it in the tree: the statuses from the character of the task, the fields in nodes of
 text (#319).
+
+### Tags
+
+remark-parse 8 has none. By the captures in `handwritten/tags` and `interactions/beside-text`:
+
+- **A `#` starts one after white space, and where a text starts**: at the start of a block, a cell, emphasis or
+  the text of a link, and behind anything that is no text. So `#one#two` are two, `[x]#urgent` has one because `[x]`
+  is a reference, and `[#tag]` has one. After a letter, a digit, an emoji or any punctuation there is none. An escape
+  or an entity is no `#`, and an entity before it is text.
+- **It goes on** to white space, to ASCII punctuation other than `-`, `_` and `/`, and to General Punctuation,
+  U+2000 to U+206F. That has the zero width joiner, so an emoji of several ends after the first (`tags/unicode-emoji-tags`),
+  but not `。` and `、`. It takes a `_` that would start or end emphasis, unless the tag is in that emphasis.
+- **Digits of ASCII alone are none**: `#2024`, `#000`. With anything else they are, also `#12/34` and `#١٢٣`.
+- A link around a tag ends where the tag starts, as with a link in a link. The page and the metadata have the tag as the note
+  has it, in its case and its Unicode form. Tags in properties are not in `tags`.
+- **In maths and in code there is none.** Maths is still text (#321), so `Around::start_maths` finds where it ends, only
+  for tags. And `starts_code_in_task` finds a fence behind the mark of a task, until #319. Between `==` and `==`, only a tag after white
+  space is found, until #321.
+
+### Block ids
+
+remark-parse 8 has none either. By `handwritten/block-ids`, and by captures that come with batch 5 of #309:
+
+- **`^` and letters, digits and `-` of ASCII, at the end of a paragraph, a heading or a cell.** White space or a line ending has
+  to be before it, and nothing may follow, not even a space. What is before it stays on the page, also the line break.
+- **It names the innermost item that it is in, or else the outermost block.** So below a list, where the line belongs
+  to the last item, it names that item, and below a quote it names the quote. In a cell it names the table.
+- **Alone in a paragraph, it names the block before**, whether or not a blank line is between them. That paragraph is then
+  no section and not on the page. Without a block before it, it is text. Frontmatter does not count as one, which is a guess.
+- The metadata of the library lists all ids, so nothing is lost if two are the same. The last one counts in `blocks`, whatever its case, by
+  `block-ids/malformed-duplicate`.
+- In a comment they are still text (#321). `comments/boundary-with-markdown` has one at the end of `%%…%%` that
+  counts, although text follows. It is the only capture of an id that is at the end of something in a text.
 
 ## What is slow or unsafe in remark-parse 8
 
@@ -740,7 +773,7 @@ Each is a branch and a review of its own, on top of the one before.
 | 7 | Addresses without markers | only where links are not switched off | `Around::is_highlight`, which came with it, goes with #321 |
 | 8 | Tables | the content of a cell needs all inlines | `Around::is_table`, which is gone |
 
-`hides` in `block.rs`, for comments and maths, and `Around::is_comment` stay until #321. `hides` is asked in
+`hides` in `block.rs`, for comments and maths, and `Around::is_comment` and `start_maths` stay until #321. `hides` is asked in
 three places that have to agree, and that go together: for the first line of a block (`block`), for the later
 lines of a paragraph (`paragraph`), and again for those lines when `block` works out what is hidden after it.
 
@@ -772,6 +805,21 @@ then.
 |---|---|
 | links count at any size | a note of one line, longer than 4 MiB, with one link |
 | no `href`, as for one that is not there (`wikilinks/boundary-square-brackets-data-as-target`) | a link to a note that is there, and is called `data: a` |
+
+| each line that ends a table can start the next one | the lines `a\|`, `-\|`, `\|b\|`, `\|-\|`, `\|c\|`: two tables? |
+| spaces and tabs before a `\|` are nothing | `  \|a\|` above `\|-\|`: a table? |
+| a line without the marker of its quote or item stays in it, if it does not start like the table | `> \|a\|`, `> \|-\|`, `b \| c`: is the last line a paragraph in the quote? |
+| only six characters of U+2000 to U+206F are captured, and all of them end a tag | `#a\u2020b #a\u2030b` |
+| punctuation of other blocks is part of a tag | `#a\u2e3ab #a\u00a7b #a\u3000b` |
+| a tag starts behind all that is no text, such as code, a link, an escape, or a tag of HTML | `` `a`#b `` and `[a](b)#c`, `\\*#d`, `<b>#e</b>`, `[[f]]#g` |
+| white space before a tag is `\s` as in JavaScript | `a\u00a0#b a\u3000#c` |
+
+| an id at the end of emphasis or of a link's text is text | `**a ^b**`, and `[a ^b](c)` |
+| an id alone names the paragraph before it, like any other block | `a`, a blank line, `^b` |
+| in an item it names the item, in a quote the quote | `- a`, a blank line, `  ^b`. And `> a`, `>`, `> ^b` |
+| it names no frontmatter, and is text there | `---`, `a: 1`, `---`, `^b` |
+| of several ids of one block, `blocks` has all and the section the last | the lines `> a ^b`, `>`, `> c ^d` |
+| at the start of a cell or an item it is text | <code>&#124; ^b &#124;</code> in a table, and `- ^b` |
 
 What wins where Obsidian's own syntax meets the rest, `%%`, `$` and `==` against emphasis, code,
 links and tables, is for #314.

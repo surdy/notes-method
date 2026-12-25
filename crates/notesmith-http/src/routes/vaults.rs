@@ -12,6 +12,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::access::FromThisComputer;
+use crate::changed_folders::{Follower, in_place};
 use crate::events::{self, EventType, VaultEvent};
 use crate::server::{AppState, SharedAppState, VaultState, vault_unavailable};
 
@@ -383,7 +384,10 @@ pub async fn reindex_vault(
     };
     // Without the lock, because a drive can take long to answer.
     check().await?;
-    let notes = NativeVaultEngine.scan(&root).map_err(internal_error)?;
+    // The watcher waits, so that it does not write in between what it read before, and the
+    // vault is not unloaded.
+    let _follower = Follower::new(&state, &vault_name).await;
+    let notes = in_place(|| NativeVaultEngine.scan(&root)).map_err(internal_error)?;
     // Again, because it can go while the notes are read.
     check().await?;
 
@@ -398,18 +402,16 @@ pub async fn reindex_vault(
         .store(true, std::sync::atomic::Ordering::Relaxed);
     let _rebuild_guard = RebuildGuard(&vault.rebuilding);
 
-    if !query.search_only {
-        vault
-            .cache
-            .reindex(&vault_name, &notes)
-            .map_err(internal_error)?;
-    }
-    if !query.cache_only {
-        vault
-            .search_index
-            .reindex(&vault_name, &notes)
-            .map_err(internal_error)?;
-    }
+    in_place(|| {
+        if !query.search_only {
+            vault.cache.reindex(&vault_name, &notes)?;
+        }
+        if !query.cache_only {
+            vault.search_index.reindex(&vault_name, &notes)?;
+        }
+        anyhow::Ok(())
+    })
+    .map_err(internal_error)?;
 
     let now = chrono::Utc::now();
     vault.parse_warnings.replace_all(

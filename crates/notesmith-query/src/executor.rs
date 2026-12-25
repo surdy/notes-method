@@ -291,7 +291,10 @@ fn open(database: &Path, until: Instant) -> rusqlite::Result<Connection> {
         database,
         OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_URI,
     )?;
-    conn.busy_timeout(until.saturating_duration_since(Instant::now()))?;
+    // SQLite drops the fraction of a millisecond. If it gave up before the time is over, the
+    // answer would be that the database is locked, and not that the query took too long.
+    let left = until.saturating_duration_since(Instant::now());
+    conn.busy_timeout(left + Duration::from_millis(1))?;
     // What a query sorts counts as its memory, and does not fill the disk.
     conn.execute_batch("PRAGMA temp_store=MEMORY;")?;
     for (limit, value) in SQLITE_LIMITS {
@@ -479,6 +482,12 @@ mod tests {
         let error = execute_within(&path, "SELECT * FROM t", in_time(200), slots).unwrap_err();
         assert!(matches!(error, QueryError::TookTooLong(_)), "{error}");
         assert!(started.elapsed() < Duration::from_secs(2));
+
+        // SQLite counts its wait in whole milliseconds, and must not give up too early.
+        for _ in 0..100 {
+            let error = execute_within(&path, "SELECT * FROM t", in_time(8), slots).unwrap_err();
+            assert!(matches!(error, QueryError::TookTooLong(_)), "{error}");
+        }
     }
 
     #[test]

@@ -14,7 +14,7 @@
     "pins.json": "72cad811f0cc6d743d8d359bec2e41bd2cb8c69086bd89fc6d24134f6cd41e91",
     "Containerfile": "1c5ea3f8f4e7cc5dd6bcb5b686b315698f95bbb008580f40f41419ae19241554"
   },
-  "corpus_sha256": "722d7b4d1ac6f87cbd9ec388db92aebb043e8406a21984ae49598660941eb58e",
+  "corpus_sha256": "acb6a452080ddbb5dcab4a7926e22a1b33bb7d8f3dddfc43867f24bdba4a0e50",
   "made_notes_sha256": "178db9f9125160cad0aacf762b802ca0f1a0362e187ca310edda1e5fab59d378",
   "environment": {
     "render_width": 700,
@@ -55,14 +55,14 @@
           "ignored": [
             "vault-id"
           ],
-          "vault_id": "8be3f4c32b81e9fe6bc531ec4872cb055d7f"
+          "vault_id": "626dbcf23490a9091de642aea2536a8ac1e9"
         },
         "html/strict-on": {
           "empty": false,
           "ignored": [
             "vault-id"
           ],
-          "vault_id": "edc8f32a6ef0cff9c5adab682f53490bbbb4"
+          "vault_id": "3e873295e6c7052a33ecb77ed42e0db87ce6"
         },
         "metadata": {}
       }
@@ -89,14 +89,14 @@
           "ignored": [
             "vault-id"
           ],
-          "vault_id": "37e8462ce907af4aebed406d865a4c662bbc"
+          "vault_id": "fad9ec9f2cd70eba36065b6b03b94b7db1f4"
         },
         "html/strict-on": {
           "empty": false,
           "ignored": [
             "vault-id"
           ],
-          "vault_id": "f074da26cecf3622c7f1f77b4cf43058182f"
+          "vault_id": "cbee3e4b3b63799f1b6b982bd63487576f56"
         },
         "metadata": {}
       }
@@ -109,14 +109,14 @@
           "ignored": [
             "vault-id"
           ],
-          "vault_id": "7415cad1869392d3dcd87ea64cb42a6a09e6"
+          "vault_id": "8993623b08b39e79a3fa2a1bc24061fd4691"
         },
         "html/strict-on": {
           "empty": false,
           "ignored": [
             "vault-id"
           ],
-          "vault_id": "4e3dd7a600cdbd9c1a8332d47731162f6271"
+          "vault_id": "72e39387a95869ec7e618e2b8992e2200f95"
         },
         "metadata": {}
       }
@@ -129,14 +129,14 @@
           "ignored": [
             "vault-id"
           ],
-          "vault_id": "32f3d29a2cb610ff455aa81e69c1d1de0154"
+          "vault_id": "336f6e9e56c2b4f84e40e75af17057a548ac"
         },
         "html/strict-on": {
           "empty": false,
           "ignored": [
             "vault-id"
           ],
-          "vault_id": "54eb71b2bd49212e142369c2afe6876eeb0f"
+          "vault_id": "d3f362ea99eb7ff77d4c237fa0d5ffd40145"
         },
         "metadata": {}
       }
@@ -149,14 +149,74 @@
           "ignored": [
             "vault-id"
           ],
-          "vault_id": "4f9a0a78bdcfd497c37cd16b58483bd86708"
+          "vault_id": "e583ff63c8e6540182230421e476bffb85c7"
         },
         "html/strict-on": {
           "empty": false,
           "ignored": [
             "vault-id"
           ],
-          "vault_id": "da6ecf5054121f80f3840def20d86a9a2cb2"
+          "vault_id": "0a5c77e60b4fb6e6e1d6f496f71291a7811a"
+        },
+        "metadata": {}
+      }
+    },
+    {
+      "path": "embed-audio/sound-flac.md",
+      "captures": {
+        "html/strict-off": {
+          "empty": false,
+          "ignored": [
+            "vault-id"
+          ],
+          "vault_id": "6a5898f71265d88b164ba378c1f1db3f80f7"
+        },
+        "html/strict-on": {
+          "empty": false,
+          "ignored": [
+            "vault-id"
+          ],
+          "vault_id": "32743f3c852d51186af0cc62ca06fdb7d9ec"
+        },
+        "metadata": {}
+      }
+    },
+    {
+      "path": "embed-audio/sound-from-a-second.md",
+      "captures": {
+        "html/strict-off": {
+          "empty": false,
+          "ignored": [
+            "vault-id"
+          ],
+          "vault_id": "eed11853374a18b04373f1ef84211df72d12"
+        },
+        "html/strict-on": {
+          "empty": false,
+          "ignored": [
+            "vault-id"
+          ],
+          "vault_id": "560de6f6f52ebc93d8517d47ecfd97020e04"
+        },
+        "metadata": {}
+      }
+    },
+    {
+      "path": "embed-audio/sound-three-gp.md",
+      "captures": {
+        "html/strict-off": {
+          "empty": false,
+          "ignored": [
+            "vault-id"
+          ],
+          "vault_id": "4b15f2b612029d60f42e2e9fd4f0759a01d1"
+        },
+        "html/strict-on": {
+          "empty": false,
+          "ignored": [
+            "vault-id"
+          ],
+          "vault_id": "e2e1bc1f611302b9f09545cbed11f3eb055b"
         },
         "metadata": {}
       }
@@ -169,14 +229,14 @@
           "ignored": [
             "vault-id"
           ],
-          "vault_id": "efc581feacb20ce7622fff69c800d0b675da"
+          "vault_id": "94f2c25f6c28e65edce0df4222954daeac43"
         },
         "html/strict-on": {
           "empty": false,
           "ignored": [
             "vault-id"
           ],
-          "vault_id": "80f5ca68153650e4acf5f26aa15351cb399a"
+          "vault_id": "73be72a8ee9406852bdd23f8e250789c893a"
         },
         "metadata": {}
       }
@@ -253,6 +313,48 @@
     },
     {
       "path": "embed-blocks/nested-item.md",
+      "captures": {
+        "html/strict-off": {
+          "empty": false,
+          "ignored": []
+        },
+        "html/strict-on": {
+          "empty": false,
+          "ignored": []
+        },
+        "metadata": {}
+      }
+    },
+    {
+      "path": "embed-blocks/one-callout.md",
+      "captures": {
+        "html/strict-off": {
+          "empty": false,
+          "ignored": []
+        },
+        "html/strict-on": {
+          "empty": false,
+          "ignored": []
+        },
+        "metadata": {}
+      }
+    },
+    {
+      "path": "embed-blocks/one-numbered-item.md",
+      "captures": {
+        "html/strict-off": {
+          "empty": false,
+          "ignored": []
+        },
+        "html/strict-on": {
+          "empty": false,
+          "ignored": []
+        },
+        "metadata": {}
+      }
+    },
+    {
+      "path": "embed-blocks/one-quote.md",
       "captures": {
         "html/strict-off": {
           "empty": false,
@@ -462,6 +564,48 @@
       }
     },
     {
+      "path": "embed-files/other-base.md",
+      "captures": {
+        "html/strict-off": {
+          "empty": false,
+          "ignored": []
+        },
+        "html/strict-on": {
+          "empty": false,
+          "ignored": []
+        },
+        "metadata": {}
+      }
+    },
+    {
+      "path": "embed-files/other-canvas.md",
+      "captures": {
+        "html/strict-off": {
+          "empty": false,
+          "ignored": []
+        },
+        "html/strict-on": {
+          "empty": false,
+          "ignored": []
+        },
+        "metadata": {}
+      }
+    },
+    {
+      "path": "embed-files/other-csv.md",
+      "captures": {
+        "html/strict-off": {
+          "empty": false,
+          "ignored": []
+        },
+        "html/strict-on": {
+          "empty": false,
+          "ignored": []
+        },
+        "metadata": {}
+      }
+    },
+    {
       "path": "embed-images/alternative-text.md",
       "captures": {
         "html/strict-off": {
@@ -469,14 +613,14 @@
           "ignored": [
             "vault-id"
           ],
-          "vault_id": "6bb986530bd508dbd46d0da3f40536509bbb"
+          "vault_id": "92f136333e7977f0acde283ead8e163ee4d5"
         },
         "html/strict-on": {
           "empty": false,
           "ignored": [
             "vault-id"
           ],
-          "vault_id": "66aacf3716cda015d07be2b6a2cf82d23cbe"
+          "vault_id": "16b58dc1fadd9a2994da77d034443b7f8c52"
         },
         "metadata": {}
       }
@@ -489,14 +633,14 @@
           "ignored": [
             "vault-id"
           ],
-          "vault_id": "79c908617ff501bb0805164c405dcbccd901"
+          "vault_id": "1a23e55162bf6993066f7571d25f3c4d2e74"
         },
         "html/strict-on": {
           "empty": false,
           "ignored": [
             "vault-id"
           ],
-          "vault_id": "b554e9d6d1df997c94d78b86b6ad90224bbc"
+          "vault_id": "ec3bea1ec906eeae7437ba130d97fa7f5710"
         },
         "metadata": {}
       }
@@ -509,14 +653,14 @@
           "ignored": [
             "vault-id"
           ],
-          "vault_id": "20d43076c6d69888b876cbaa6dfe3484c698"
+          "vault_id": "baaa2ce91a7baab8df065ba2c778009156c7"
         },
         "html/strict-on": {
           "empty": false,
           "ignored": [
             "vault-id"
           ],
-          "vault_id": "250c8f63169e0a2c0e0842659f8d3ef5cc0a"
+          "vault_id": "6ee1897d697c72d9f32f7dfe817d93c53589"
         },
         "metadata": {}
       }
@@ -529,14 +673,14 @@
           "ignored": [
             "vault-id"
           ],
-          "vault_id": "dc91a684314090886275ac6b770452cd31bf"
+          "vault_id": "d78f4f6d585de4438cd363c3301971283142"
         },
         "html/strict-on": {
           "empty": false,
           "ignored": [
             "vault-id"
           ],
-          "vault_id": "9912db4d6c5b3f59794b0a86eb14a550ac71"
+          "vault_id": "10236f34603a1bdf7a0f7b9c2bc57c285c82"
         },
         "metadata": {}
       }
@@ -549,14 +693,14 @@
           "ignored": [
             "vault-id"
           ],
-          "vault_id": "836b41f84dbacbd80db1c3ad3bcdc612e484"
+          "vault_id": "13936c146315603e51be6b2511182ae56e81"
         },
         "html/strict-on": {
           "empty": false,
           "ignored": [
             "vault-id"
           ],
-          "vault_id": "be9bf0c08d5a4fa49ccc587cd3540678e7d2"
+          "vault_id": "24c77259e3676f8337098d1f3ef87f175eb2"
         },
         "metadata": {}
       }
@@ -583,14 +727,14 @@
           "ignored": [
             "vault-id"
           ],
-          "vault_id": "2a033bc6abcd5a2deb915de63f5eb6b7d4b5"
+          "vault_id": "1e8727b83b4bba1221fdab174805de215d51"
         },
         "html/strict-on": {
           "empty": false,
           "ignored": [
             "vault-id"
           ],
-          "vault_id": "cf79232b7e4942c508e67359aecbc7aa13fb"
+          "vault_id": "c035ed40cd4310890b227b2e01926318e364"
         },
         "metadata": {}
       }
@@ -603,14 +747,14 @@
           "ignored": [
             "vault-id"
           ],
-          "vault_id": "0abfd70ee815db7eee662fdd3b34878cdf77"
+          "vault_id": "c0c6983cecf7b80de3a125b9b89cbb27125b"
         },
         "html/strict-on": {
           "empty": false,
           "ignored": [
             "vault-id"
           ],
-          "vault_id": "cddeb3f43ed0086ca85c4ef9fd5a00118efb"
+          "vault_id": "b1c666ec8980bbe5210b91eadffed8ef5122"
         },
         "metadata": {}
       }
@@ -623,14 +767,14 @@
           "ignored": [
             "vault-id"
           ],
-          "vault_id": "49252bb70a86c8424aec11c286a09b52aca9"
+          "vault_id": "6eab2ba8b0f2c49089ee0a0c7224d8c20560"
         },
         "html/strict-on": {
           "empty": false,
           "ignored": [
             "vault-id"
           ],
-          "vault_id": "efc5e4ae60d0f362cfdc0de4f4421eae5bbd"
+          "vault_id": "085d36d6bd3f34f2c0e13834abab4d64a7a1"
         },
         "metadata": {}
       }
@@ -664,6 +808,300 @@
       }
     },
     {
+      "path": "embed-images/picture-avif.md",
+      "captures": {
+        "html/strict-off": {
+          "empty": false,
+          "ignored": [
+            "vault-id"
+          ],
+          "vault_id": "272da810a40dcfa4e855434b65dd51c4c6a7"
+        },
+        "html/strict-on": {
+          "empty": false,
+          "ignored": [
+            "vault-id"
+          ],
+          "vault_id": "64eccd988500bb842e4034575aaef7360688"
+        },
+        "metadata": {}
+      }
+    },
+    {
+      "path": "embed-images/picture-in-heading.md",
+      "captures": {
+        "html/strict-off": {
+          "empty": false,
+          "ignored": [
+            "vault-id"
+          ],
+          "vault_id": "6543c3016146580fbfffdf29e72cb2f86c77"
+        },
+        "html/strict-on": {
+          "empty": false,
+          "ignored": [
+            "vault-id"
+          ],
+          "vault_id": "0ade0d43539982165b9a47040e7566f5a91e"
+        },
+        "metadata": {}
+      }
+    },
+    {
+      "path": "embed-images/picture-in-quote.md",
+      "captures": {
+        "html/strict-off": {
+          "empty": false,
+          "ignored": [
+            "vault-id"
+          ],
+          "vault_id": "bf23e66bdddb0250d961930ce90143cadd16"
+        },
+        "html/strict-on": {
+          "empty": false,
+          "ignored": [
+            "vault-id"
+          ],
+          "vault_id": "2c76615ca06f9ab4bf683aae112ffe050e0d"
+        },
+        "metadata": {}
+      }
+    },
+    {
+      "path": "embed-images/picture-jpeg.md",
+      "captures": {
+        "html/strict-off": {
+          "empty": false,
+          "ignored": [
+            "vault-id"
+          ],
+          "vault_id": "c44ddf9c5d5a012d5e5ca91ead2862da67fe"
+        },
+        "html/strict-on": {
+          "empty": false,
+          "ignored": [
+            "vault-id"
+          ],
+          "vault_id": "ad6497abf3be9cdb5cf2c3a544039c74684c"
+        },
+        "metadata": {}
+      }
+    },
+    {
+      "path": "embed-images/picture-jpg.md",
+      "captures": {
+        "html/strict-off": {
+          "empty": false,
+          "ignored": [
+            "vault-id"
+          ],
+          "vault_id": "b18dc5976577b77015ec596dd399433b89b8"
+        },
+        "html/strict-on": {
+          "empty": false,
+          "ignored": [
+            "vault-id"
+          ],
+          "vault_id": "1136b2cde2c6487e4d877145ae8cfea92a99"
+        },
+        "metadata": {}
+      }
+    },
+    {
+      "path": "embed-images/picture-markdown-angle-brackets.md",
+      "captures": {
+        "html/strict-off": {
+          "empty": false,
+          "ignored": [
+            "vault-id"
+          ],
+          "vault_id": "8ed210f66f53a61661f6b86bc9c451777d26"
+        },
+        "html/strict-on": {
+          "empty": false,
+          "ignored": [
+            "vault-id"
+          ],
+          "vault_id": "53a528cc71b3ca1d489b8ba17d7bac1ee6d4"
+        },
+        "metadata": {}
+      }
+    },
+    {
+      "path": "embed-images/picture-markdown-percent-code.md",
+      "captures": {
+        "html/strict-off": {
+          "empty": false,
+          "ignored": [
+            "vault-id"
+          ],
+          "vault_id": "06e3bb9fd783069fb46885dde7ccddc83180"
+        },
+        "html/strict-on": {
+          "empty": false,
+          "ignored": [
+            "vault-id"
+          ],
+          "vault_id": "a67bbf06675c4a40cd046d5cf4e34bcd31c0"
+        },
+        "metadata": {}
+      }
+    },
+    {
+      "path": "embed-images/picture-markdown-pipe-and-width-only.md",
+      "captures": {
+        "html/strict-off": {
+          "empty": false,
+          "ignored": [
+            "vault-id"
+          ],
+          "vault_id": "84f00806992b5d10a08dbaf04dc56e2f9a00"
+        },
+        "html/strict-on": {
+          "empty": false,
+          "ignored": [
+            "vault-id"
+          ],
+          "vault_id": "af3a580896047b4b72d009a895520b868c28"
+        },
+        "metadata": {}
+      }
+    },
+    {
+      "path": "embed-images/picture-markdown-title.md",
+      "captures": {
+        "html/strict-off": {
+          "empty": false,
+          "ignored": [
+            "vault-id"
+          ],
+          "vault_id": "be3a79589a1b5087f6ac2d5b6a2900fd6451"
+        },
+        "html/strict-on": {
+          "empty": false,
+          "ignored": [
+            "vault-id"
+          ],
+          "vault_id": "e0cc1efc10ef8bf9e03624b6c321493ff66b"
+        },
+        "metadata": {}
+      }
+    },
+    {
+      "path": "embed-images/picture-markdown-width-only.md",
+      "captures": {
+        "html/strict-off": {
+          "empty": false,
+          "ignored": [
+            "vault-id"
+          ],
+          "vault_id": "b86c2d592363b6d4f3c9f9e712de2ec8e2d9"
+        },
+        "html/strict-on": {
+          "empty": false,
+          "ignored": [
+            "vault-id"
+          ],
+          "vault_id": "427fd418933baf6502057b8777f11cd4a0ae"
+        },
+        "metadata": {}
+      }
+    },
+    {
+      "path": "embed-images/picture-spaces-around-pipe.md",
+      "captures": {
+        "html/strict-off": {
+          "empty": false,
+          "ignored": [
+            "vault-id"
+          ],
+          "vault_id": "331e0dcf589a6495eccf05137bd24535bcab"
+        },
+        "html/strict-on": {
+          "empty": false,
+          "ignored": [
+            "vault-id"
+          ],
+          "vault_id": "d89b058d86d9210c82de6b0b6c9027b0d0b3"
+        },
+        "metadata": {}
+      }
+    },
+    {
+      "path": "embed-images/picture-text-right-below.md",
+      "captures": {
+        "html/strict-off": {
+          "empty": false,
+          "ignored": [
+            "vault-id"
+          ],
+          "vault_id": "1ed8437e10f85aae2b069e1b4a9565e81698"
+        },
+        "html/strict-on": {
+          "empty": false,
+          "ignored": [
+            "vault-id"
+          ],
+          "vault_id": "9f840f2e9b7d341e1c93328acc5d6607ad34"
+        },
+        "metadata": {}
+      }
+    },
+    {
+      "path": "embed-images/picture-touching-text.md",
+      "captures": {
+        "html/strict-off": {
+          "empty": false,
+          "ignored": [
+            "vault-id"
+          ],
+          "vault_id": "9a401eb06fda4ed9f1f877945f223855a514"
+        },
+        "html/strict-on": {
+          "empty": false,
+          "ignored": [
+            "vault-id"
+          ],
+          "vault_id": "d7055c0362a47ce437d24e89fefecbf8a5ea"
+        },
+        "metadata": {}
+      }
+    },
+    {
+      "path": "embed-images/picture-web-address.md",
+      "captures": {
+        "html/strict-off": {
+          "empty": false,
+          "ignored": []
+        },
+        "html/strict-on": {
+          "empty": false,
+          "ignored": []
+        },
+        "metadata": {}
+      }
+    },
+    {
+      "path": "embed-images/picture-width-and-text.md",
+      "captures": {
+        "html/strict-off": {
+          "empty": false,
+          "ignored": [
+            "vault-id"
+          ],
+          "vault_id": "9a5d3febbe639cf22aa27c80f182199bcb32"
+        },
+        "html/strict-on": {
+          "empty": false,
+          "ignored": [
+            "vault-id"
+          ],
+          "vault_id": "059a636d4ee17b2f9bc749facf344f2d7c7e"
+        },
+        "metadata": {}
+      }
+    },
+    {
       "path": "embed-images/pipe-only.md",
       "captures": {
         "html/strict-off": {
@@ -671,14 +1109,14 @@
           "ignored": [
             "vault-id"
           ],
-          "vault_id": "9608c9ce21e838da4b976777bc9dbdaeeaf9"
+          "vault_id": "b940503535c9590bd941d77b6b8d22750283"
         },
         "html/strict-on": {
           "empty": false,
           "ignored": [
             "vault-id"
           ],
-          "vault_id": "8b7ea0ae22b9d4799c6c3b1d83f5a9793fb7"
+          "vault_id": "72f2dbfe65fd8aabb7b7650ecd0281e3e4cc"
         },
         "metadata": {}
       }
@@ -691,14 +1129,14 @@
           "ignored": [
             "vault-id"
           ],
-          "vault_id": "99fc01d3d72cd482c274c5d2cd0fa659b94a"
+          "vault_id": "015a13f1b286da9cefbfd6388fa3287f1cec"
         },
         "html/strict-on": {
           "empty": false,
           "ignored": [
             "vault-id"
           ],
-          "vault_id": "7ff1434e128b7380c345c484bc28d881948b"
+          "vault_id": "9a258674a436bd34f6042e6a2255b79a6d54"
         },
         "metadata": {}
       }
@@ -711,14 +1149,14 @@
           "ignored": [
             "vault-id"
           ],
-          "vault_id": "b06004924c5c5e2f9d0ebbd792a35afafd5d"
+          "vault_id": "5b28acd22eaf41acbcabfbeb480d54f0bf0a"
         },
         "html/strict-on": {
           "empty": false,
           "ignored": [
             "vault-id"
           ],
-          "vault_id": "ad10ff99e728fceb409ed57e8aa021eca5bb"
+          "vault_id": "b9b7996f314722d068fe5ebd8558994e0651"
         },
         "metadata": {}
       }
@@ -731,14 +1169,14 @@
           "ignored": [
             "vault-id"
           ],
-          "vault_id": "ac323ee0c4e5d36c394b455ef55072fe7e09"
+          "vault_id": "6fe3f5c290dde90a351b4726901e36829de8"
         },
         "html/strict-on": {
           "empty": false,
           "ignored": [
             "vault-id"
           ],
-          "vault_id": "332fefe7b3760e699ea741a419c2c00c3ad3"
+          "vault_id": "79fb88b2b5fc528e9734d812d94c3d01965e"
         },
         "metadata": {}
       }
@@ -751,14 +1189,14 @@
           "ignored": [
             "vault-id"
           ],
-          "vault_id": "2dad6d34e88482feff189e75654cd92f7e69"
+          "vault_id": "e361ce1a206b1956ca3bb8658990fa7d800d"
         },
         "html/strict-on": {
           "empty": false,
           "ignored": [
             "vault-id"
           ],
-          "vault_id": "91b29f2563d76d9b9ff9a8a6aa7bb5454816"
+          "vault_id": "ed25a9618e29c96ad5e3d9b5b093781c8ad0"
         },
         "metadata": {}
       }
@@ -771,14 +1209,14 @@
           "ignored": [
             "vault-id"
           ],
-          "vault_id": "aed03d0f58b4d6f7b098b9268e2ce2a1c34b"
+          "vault_id": "76fe9cd37519796f36a96b2be04d89be3adc"
         },
         "html/strict-on": {
           "empty": false,
           "ignored": [
             "vault-id"
           ],
-          "vault_id": "8684f84feab2bafefdb2933ee4655bf003c5"
+          "vault_id": "11c467cf5612e64a98d56d95e0b5c1ca24f5"
         },
         "metadata": {}
       }
@@ -791,14 +1229,14 @@
           "ignored": [
             "vault-id"
           ],
-          "vault_id": "b71a13cf66bbfcc0aa8084b7272560d1133b"
+          "vault_id": "458320df8801267bf952de7dd038f0a473fa"
         },
         "html/strict-on": {
           "empty": false,
           "ignored": [
             "vault-id"
           ],
-          "vault_id": "14bfce545a9332bc27d9f192a90e5cb7b47f"
+          "vault_id": "8a7e9b677749b52d87fe6fbffe40dc86ab3a"
         },
         "metadata": {}
       }
@@ -811,14 +1249,14 @@
           "ignored": [
             "vault-id"
           ],
-          "vault_id": "3a70139061c1495cf8af1bb6c35dcd603f4e"
+          "vault_id": "63934047bbb9bb7f85d878382b889f3bfd1d"
         },
         "html/strict-on": {
           "empty": false,
           "ignored": [
             "vault-id"
           ],
-          "vault_id": "607457848814a9edead414c57a08cbcfdf64"
+          "vault_id": "99ab2a66035832b5523151c48d7aa00117db"
         },
         "metadata": {}
       }
@@ -831,14 +1269,14 @@
           "ignored": [
             "vault-id"
           ],
-          "vault_id": "470b8179caa5f917f27cfd60ed58829d9c6f"
+          "vault_id": "e4c603f2f86d037169218a90474a72677768"
         },
         "html/strict-on": {
           "empty": false,
           "ignored": [
             "vault-id"
           ],
-          "vault_id": "80e44a516356fcb48a660ce51b85b8ab7ab9"
+          "vault_id": "15fdeb4b69a2fcd42b8a05063a65cc9b2093"
         },
         "metadata": {}
       }
@@ -851,14 +1289,14 @@
           "ignored": [
             "vault-id"
           ],
-          "vault_id": "d05acb62787ead1222d630297244ed361a08"
+          "vault_id": "10acbe5b13089fcb2f894529dffca475e2ef"
         },
         "html/strict-on": {
           "empty": false,
           "ignored": [
             "vault-id"
           ],
-          "vault_id": "544ee1d534dbcb100e152529e8a503d460ef"
+          "vault_id": "31518c2cc9bd37a4ca3aebe6ea0683fee32e"
         },
         "metadata": {}
       }
@@ -871,14 +1309,14 @@
           "ignored": [
             "vault-id"
           ],
-          "vault_id": "c634e92d3dc15e49335ca077f3409637fcc4"
+          "vault_id": "a1b0cea7ab673e969ef707693a9de2664463"
         },
         "html/strict-on": {
           "empty": false,
           "ignored": [
             "vault-id"
           ],
-          "vault_id": "a656217eba40da4790390ed99aa5ab4aa24a"
+          "vault_id": "b17e0062e1b0907fdaf655a7682bca09535f"
         },
         "metadata": {}
       }
@@ -891,14 +1329,14 @@
           "ignored": [
             "vault-id"
           ],
-          "vault_id": "7f614202f9fcb9374798109dae2b04457ff6"
+          "vault_id": "162cfa467fdeaab85f12341f830e814b0b82"
         },
         "html/strict-on": {
           "empty": false,
           "ignored": [
             "vault-id"
           ],
-          "vault_id": "a6933d53616dcb8c56408173bdf3c20f64a8"
+          "vault_id": "1ea8bf42dbc72dcd043224ae498165ae72c9"
         },
         "metadata": {}
       }
@@ -911,14 +1349,14 @@
           "ignored": [
             "vault-id"
           ],
-          "vault_id": "ef2449f950b72e350a88be1899ab3f51e334"
+          "vault_id": "431ccfa7888baceeae23c556902bbb07493a"
         },
         "html/strict-on": {
           "empty": false,
           "ignored": [
             "vault-id"
           ],
-          "vault_id": "32896c9f80a2ef7969b0dcc57ce47f31aecc"
+          "vault_id": "cc1eaf8d676e023609f821a51ac937fae62e"
         },
         "metadata": {}
       }
@@ -931,14 +1369,14 @@
           "ignored": [
             "vault-id"
           ],
-          "vault_id": "27e1615830b76135a2f20b5e96b5f8c9e068"
+          "vault_id": "651c1bf9dffe06282f5895285def8e3657b1"
         },
         "html/strict-on": {
           "empty": false,
           "ignored": [
             "vault-id"
           ],
-          "vault_id": "e3bf84b93711be0f1862862cdc84f3fef847"
+          "vault_id": "e5c42b2cefa30c6a55667f88c81430f88e4f"
         },
         "metadata": {}
       }
@@ -1225,6 +1663,62 @@
     },
     {
       "path": "embed-notes/two-in-a-line.md",
+      "captures": {
+        "html/strict-off": {
+          "empty": false,
+          "ignored": []
+        },
+        "html/strict-on": {
+          "empty": false,
+          "ignored": []
+        },
+        "metadata": {}
+      }
+    },
+    {
+      "path": "embed-notes/whole-in-heading.md",
+      "captures": {
+        "html/strict-off": {
+          "empty": false,
+          "ignored": []
+        },
+        "html/strict-on": {
+          "empty": false,
+          "ignored": []
+        },
+        "metadata": {}
+      }
+    },
+    {
+      "path": "embed-notes/whole-in-quote.md",
+      "captures": {
+        "html/strict-off": {
+          "empty": false,
+          "ignored": []
+        },
+        "html/strict-on": {
+          "empty": false,
+          "ignored": []
+        },
+        "metadata": {}
+      }
+    },
+    {
+      "path": "embed-notes/whole-text-right-below.md",
+      "captures": {
+        "html/strict-off": {
+          "empty": false,
+          "ignored": []
+        },
+        "html/strict-on": {
+          "empty": false,
+          "ignored": []
+        },
+        "metadata": {}
+      }
+    },
+    {
+      "path": "embed-notes/whole-touching-text.md",
       "captures": {
         "html/strict-off": {
           "empty": false,
@@ -1534,6 +2028,32 @@
       }
     },
     {
+      "path": "embed-pdf/pages-page-and-height.md",
+      "captures": {
+        "html/strict-off": {
+          "empty": false,
+          "ignored": [
+            "pdf-canvas-height",
+            "pdf-page-attribute-order"
+          ],
+          "opened_pdfs": [
+            "shared/logbook.pdf"
+          ]
+        },
+        "html/strict-on": {
+          "empty": false,
+          "ignored": [
+            "pdf-canvas-height",
+            "pdf-page-attribute-order"
+          ],
+          "opened_pdfs": [
+            "shared/logbook.pdf"
+          ]
+        },
+        "metadata": {}
+      }
+    },
+    {
       "path": "embed-pdf/plain.md",
       "captures": {
         "html/strict-off": {
@@ -1806,6 +2326,20 @@
       }
     },
     {
+      "path": "embed-sections/part-shown-text.md",
+      "captures": {
+        "html/strict-off": {
+          "empty": false,
+          "ignored": []
+        },
+        "html/strict-on": {
+          "empty": false,
+          "ignored": []
+        },
+        "metadata": {}
+      }
+    },
+    {
       "path": "embed-sections/question-mark-left-out.md",
       "captures": {
         "html/strict-off": {
@@ -1890,6 +2424,66 @@
       }
     },
     {
+      "path": "embed-video/film-mov.md",
+      "captures": {
+        "html/strict-off": {
+          "empty": false,
+          "ignored": [
+            "vault-id"
+          ],
+          "vault_id": "bba576730dc1c2728d1320ed64d62f992b5d"
+        },
+        "html/strict-on": {
+          "empty": false,
+          "ignored": [
+            "vault-id"
+          ],
+          "vault_id": "0ecb798c5e287dbf90a6b7f65faa42a003d3"
+        },
+        "metadata": {}
+      }
+    },
+    {
+      "path": "embed-video/film-ogv.md",
+      "captures": {
+        "html/strict-off": {
+          "empty": false,
+          "ignored": [
+            "vault-id"
+          ],
+          "vault_id": "2c7f48060ee46e917bbec2e8a13c3b14b516"
+        },
+        "html/strict-on": {
+          "empty": false,
+          "ignored": [
+            "vault-id"
+          ],
+          "vault_id": "dea52a1aa511c8debade4b35735dcc485c72"
+        },
+        "metadata": {}
+      }
+    },
+    {
+      "path": "embed-video/film-width.md",
+      "captures": {
+        "html/strict-off": {
+          "empty": false,
+          "ignored": [
+            "vault-id"
+          ],
+          "vault_id": "7c8b3cb3c07cc6b70b4f0ff2c1622e8da95d"
+        },
+        "html/strict-on": {
+          "empty": false,
+          "ignored": [
+            "vault-id"
+          ],
+          "vault_id": "97aa22a0d279bc11f1fab37c39aabd175ca9"
+        },
+        "metadata": {}
+      }
+    },
+    {
       "path": "embed-video/from-a-second.md",
       "captures": {
         "html/strict-off": {
@@ -1897,14 +2491,14 @@
           "ignored": [
             "vault-id"
           ],
-          "vault_id": "642bff8348de056e253ef375dc091cdc1d99"
+          "vault_id": "c8676e4dc15c58726539e91a53d477699c3d"
         },
         "html/strict-on": {
           "empty": false,
           "ignored": [
             "vault-id"
           ],
-          "vault_id": "5d20e32d16c8d401b1e2b35b40b5e71ad82a"
+          "vault_id": "93c9d5c685d4a3e0b7c0da50f65d41bf574d"
         },
         "metadata": {}
       }
@@ -1917,14 +2511,14 @@
           "ignored": [
             "vault-id"
           ],
-          "vault_id": "72754aec7b518271a3c2202b28b66eba51bb"
+          "vault_id": "34c208b644be09fd2a7297858bbac9239b80"
         },
         "html/strict-on": {
           "empty": false,
           "ignored": [
             "vault-id"
           ],
-          "vault_id": "423a914b5a001c7cc9a2b8a1b520b9f594b1"
+          "vault_id": "9a8f76257227cbc18d8e2dbcbf8c6724d364"
         },
         "metadata": {}
       }
@@ -1951,14 +2545,14 @@
           "ignored": [
             "vault-id"
           ],
-          "vault_id": "48f5d381bd41ed3239ba5076536b932fada3"
+          "vault_id": "e0fc5d200b5c93abd99a2d9c2c408f8d8cf9"
         },
         "html/strict-on": {
           "empty": false,
           "ignored": [
             "vault-id"
           ],
-          "vault_id": "b48511dc785581ad50466223c5452d8a1e61"
+          "vault_id": "ad7918b365138385e6d73818314f3174cbab"
         },
         "metadata": {}
       }
@@ -1971,14 +2565,14 @@
           "ignored": [
             "vault-id"
           ],
-          "vault_id": "c3174f5290f6dd790d60ebf4d2b8fa2d230c"
+          "vault_id": "05f1caece5c5a8e29490cbad003c4130c6c2"
         },
         "html/strict-on": {
           "empty": false,
           "ignored": [
             "vault-id"
           ],
-          "vault_id": "2fa3646b71acfed21f3aba93d416b5539a8b"
+          "vault_id": "74b1e8b39998e78893545b5d96bcaf4a2c50"
         },
         "metadata": {}
       }
@@ -1991,14 +2585,14 @@
           "ignored": [
             "vault-id"
           ],
-          "vault_id": "b8151970051781ee7a7a851252c6fe1346ff"
+          "vault_id": "90bdb67a7b0c3b30e6c2a2415d333f142a4f"
         },
         "html/strict-on": {
           "empty": false,
           "ignored": [
             "vault-id"
           ],
-          "vault_id": "54ae3e83c8f3e102bc4980692a3b2868fb8b"
+          "vault_id": "684c576d34b1457e194fea1235497b9729e6"
         },
         "metadata": {}
       }
@@ -2529,14 +3123,14 @@
           "ignored": [
             "vault-id"
           ],
-          "vault_id": "118f942162ff3dfd45b56e3ff351ecd6babc"
+          "vault_id": "ef97c581f44af4eea5b0b050418676aa7211"
         },
         "html/strict-on": {
           "empty": false,
           "ignored": [
             "vault-id"
           ],
-          "vault_id": "c50de4712f2f8feb6dae2ad2f020f8d9e654"
+          "vault_id": "6bca6c6ec391edbc0507f188f1d876593a07"
         },
         "metadata": {}
       }
@@ -2948,6 +3542,48 @@
       }
     },
     {
+      "path": "link-duplicates/choice-shorter-path-by-accents.md",
+      "captures": {
+        "html/strict-off": {
+          "empty": false,
+          "ignored": []
+        },
+        "html/strict-on": {
+          "empty": false,
+          "ignored": []
+        },
+        "metadata": {}
+      }
+    },
+    {
+      "path": "link-duplicates/choice-two-emoji-folder-and-three-letters.md",
+      "captures": {
+        "html/strict-off": {
+          "empty": false,
+          "ignored": []
+        },
+        "html/strict-on": {
+          "empty": false,
+          "ignored": []
+        },
+        "metadata": {}
+      }
+    },
+    {
+      "path": "link-duplicates/choice-whole-path-before-near-in-embedded-note.md",
+      "captures": {
+        "html/strict-off": {
+          "empty": false,
+          "ignored": []
+        },
+        "html/strict-on": {
+          "empty": false,
+          "ignored": []
+        },
+        "metadata": {}
+      }
+    },
+    {
       "path": "link-duplicates/end-of-a-folder-name.md",
       "captures": {
         "html/strict-off": {
@@ -3025,14 +3661,14 @@
           "ignored": [
             "vault-id"
           ],
-          "vault_id": "94d7316a16c298abf4f3a657cfcc03debe83"
+          "vault_id": "45d7233dd7b0909d6adb9608dd5a2bd7e1da"
         },
         "html/strict-on": {
           "empty": false,
           "ignored": [
             "vault-id"
           ],
-          "vault_id": "24ce610c49601102f3163a05fd0782260313"
+          "vault_id": "55738e9e9190bd8746c777e658a5aaab9a1a"
         },
         "metadata": {}
       }
@@ -3500,6 +4136,94 @@
       }
     },
     {
+      "path": "link-html/tag-note-as-the-app-writes-it.md",
+      "captures": {
+        "html/strict-off": {
+          "empty": false,
+          "ignored": []
+        },
+        "html/strict-on": {
+          "empty": false,
+          "ignored": []
+        },
+        "metadata": {}
+      }
+    },
+    {
+      "path": "link-html/tag-note.md",
+      "captures": {
+        "html/strict-off": {
+          "empty": false,
+          "ignored": []
+        },
+        "html/strict-on": {
+          "empty": false,
+          "ignored": []
+        },
+        "metadata": {}
+      }
+    },
+    {
+      "path": "link-html/tag-picture-from-the-top.md",
+      "captures": {
+        "html/strict-off": {
+          "empty": false,
+          "ignored": [
+            "vault-id"
+          ],
+          "vault_id": "2c2dda3ff91cd100d456233a50ad95c93d2e"
+        },
+        "html/strict-on": {
+          "empty": false,
+          "ignored": [
+            "vault-id"
+          ],
+          "vault_id": "b78a3887512b03729b517539a9fb1595b735"
+        },
+        "metadata": {}
+      }
+    },
+    {
+      "path": "link-html/tag-picture-name-only.md",
+      "captures": {
+        "html/strict-off": {
+          "empty": false,
+          "ignored": [
+            "vault-id"
+          ],
+          "vault_id": "004dd169b07240439d966591709efcd90bdb"
+        },
+        "html/strict-on": {
+          "empty": false,
+          "ignored": [
+            "vault-id"
+          ],
+          "vault_id": "6dd248f20681ff974825e7bce531019461cb"
+        },
+        "metadata": {}
+      }
+    },
+    {
+      "path": "link-html/tag-picture.md",
+      "captures": {
+        "html/strict-off": {
+          "empty": false,
+          "ignored": [
+            "vault-id"
+          ],
+          "vault_id": "eac5f9fb30def0bdfd18b6ef11db4aecd36f"
+        },
+        "html/strict-on": {
+          "empty": false,
+          "ignored": [
+            "vault-id"
+          ],
+          "vault_id": "1e5141103bf557491dc2f619f43acac78c88"
+        },
+        "metadata": {}
+      }
+    },
+    {
       "path": "link-markdown/angle-brackets-without-text.md",
       "captures": {
         "html/strict-off": {
@@ -3521,14 +4245,14 @@
           "ignored": [
             "vault-id"
           ],
-          "vault_id": "fd4331e25bc63e7ead58055576c5e553f828"
+          "vault_id": "ece7b902fba9f51dd557cc7b0bffe55a69a1"
         },
         "html/strict-on": {
           "empty": false,
           "ignored": [
             "vault-id"
           ],
-          "vault_id": "589b1a1b90a4fb1ea769735ae50b022eccdd"
+          "vault_id": "ac429f55b00e376a548824f6303d58eb7696"
         },
         "metadata": {}
       }
@@ -4644,7 +5368,49 @@
       }
     },
     {
+      "path": "shared/Pier/Pilot.md",
+      "captures": {
+        "html/strict-off": {
+          "empty": false,
+          "ignored": []
+        },
+        "html/strict-on": {
+          "empty": false,
+          "ignored": []
+        },
+        "metadata": {}
+      }
+    },
+    {
+      "path": "shared/Pier/shared/Quay.md",
+      "captures": {
+        "html/strict-off": {
+          "empty": false,
+          "ignored": []
+        },
+        "html/strict-on": {
+          "empty": false,
+          "ignored": []
+        },
+        "metadata": {}
+      }
+    },
+    {
       "path": "shared/Q&A (draft).md",
+      "captures": {
+        "html/strict-off": {
+          "empty": false,
+          "ignored": []
+        },
+        "html/strict-on": {
+          "empty": false,
+          "ignored": []
+        },
+        "metadata": {}
+      }
+    },
+    {
+      "path": "shared/Quay.md",
       "captures": {
         "html/strict-off": {
           "empty": false,
@@ -5328,7 +6094,49 @@
       }
     },
     {
+      "path": "shared/xyz/Cove.md",
+      "captures": {
+        "html/strict-off": {
+          "empty": false,
+          "ignored": []
+        },
+        "html/strict-on": {
+          "empty": false,
+          "ignored": []
+        },
+        "metadata": {}
+      }
+    },
+    {
+      "path": "shared/xyz/Inlet.md",
+      "captures": {
+        "html/strict-off": {
+          "empty": false,
+          "ignored": []
+        },
+        "html/strict-on": {
+          "empty": false,
+          "ignored": []
+        },
+        "metadata": {}
+      }
+    },
+    {
       "path": "shared/Ölkanne.md",
+      "captures": {
+        "html/strict-off": {
+          "empty": false,
+          "ignored": []
+        },
+        "html/strict-on": {
+          "empty": false,
+          "ignored": []
+        },
+        "metadata": {}
+      }
+    },
+    {
+      "path": "shared/éé/Cove.md",
       "captures": {
         "html/strict-off": {
           "empty": false,
@@ -5396,23 +6204,43 @@
         },
         "metadata": {}
       }
+    },
+    {
+      "path": "shared/🐚🐚/Inlet.md",
+      "captures": {
+        "html/strict-off": {
+          "empty": false,
+          "ignored": []
+        },
+        "html/strict-on": {
+          "empty": false,
+          "ignored": []
+        },
+        "metadata": {}
+      }
     }
   ],
   "rejected": [],
   "files": {
-    "html/strict-off/embed-audio/in-text.html": "c7a71c5bd2dbb8aaf351bbc0d826319330fbd6e33c158fef479cd3f168405341",
+    "html/strict-off/embed-audio/in-text.html": "bfeef15841a3cd4e10e975fc8b81ec703c2520f40316a0a9f7d42cba72a4db0a",
     "html/strict-off/embed-audio/link-not-embed.html": "a7ea57404989f9a4667d08a9d931188a4726c7fd04e24471413a598b4a94090e",
-    "html/strict-off/embed-audio/m4a.html": "d900cc3f118f3144a9e88e72f473653230ce04a0c8105500523ac90c102de470",
-    "html/strict-off/embed-audio/markdown.html": "e40b0a41de394ada030e3d0ed9813e87bfb7f9098456e1e5d178f189884df2e2",
-    "html/strict-off/embed-audio/mp3.html": "1074a96b7f5f0e96ee5ae3f87018217187274d835a41579c7023b54adf58a198",
-    "html/strict-off/embed-audio/shown-text.html": "fb525e928b5ec04f3b4d3d07a8b96d1f218d065c1227e76ae94b9652efdb096b",
-    "html/strict-off/embed-audio/wav.html": "e470bceef906b8ea2353c02328716590febbb53b714708e1e159157ef0961865",
+    "html/strict-off/embed-audio/m4a.html": "839b107c7691a942c36b5dd5f76f82b72d8717db5f73fb4534becb4d4aa0bc8e",
+    "html/strict-off/embed-audio/markdown.html": "11b5fbe6d8aa83f8f4e54c5ae52684848309a737ab94f0bb624e600f4db9bf30",
+    "html/strict-off/embed-audio/mp3.html": "b78b81df79420143424cb2511e884724c8f83d824419b0b07306b1a75a9da7ef",
+    "html/strict-off/embed-audio/shown-text.html": "bd5c23fbc3e551702ab8e9008ec93ea2746cf2f46d80746f1e2fb832ab52981f",
+    "html/strict-off/embed-audio/sound-flac.html": "d07ff7dbe47c6d02439965205a22523fe342bbcf6e93d564496b9765cd98c77f",
+    "html/strict-off/embed-audio/sound-from-a-second.html": "03ed37b64dd254e8a0cd18c41809fa65e449f81c22bf60eb58e7e1ef2bb9b2bd",
+    "html/strict-off/embed-audio/sound-three-gp.html": "402e08d309e2eed591986923b81edb0ae38ada4edd5960229c7f729acd9258f4",
+    "html/strict-off/embed-audio/wav.html": "b75acc8cdffc75ee268d5fa27c84eda4539f52160aa8d1ffad1354e6df87bfdf",
     "html/strict-off/embed-blocks/code.html": "be809a87fe1fa307eb6dabfe811ad857e705cc518bb1b720d560a7b9ae2340dc",
     "html/strict-off/embed-blocks/formula.html": "0f2917c5558af00beb3bbdda0caae6174e023b62e87acbf8e0dbb9e8923a7795",
     "html/strict-off/embed-blocks/heading.html": "5eaeddf9b6671e6b5cc5af99a58878cb9be002f0ef9a99fee058667cdf11ea4e",
     "html/strict-off/embed-blocks/in-text.html": "3eeecba82d9d6fbe994b436b271d378d0d6668bf1447ab9c3ce07d9d9b6cedec",
     "html/strict-off/embed-blocks/missing.html": "92bd159d7eb2202e3e723aa7c0ed299ff543a62ba83b9c02fc3471d57e805273",
     "html/strict-off/embed-blocks/nested-item.html": "c252386b5819d82f4d14a9dda33a129e37ec7c6e3c49b6a9bf598b136ca6b7db",
+    "html/strict-off/embed-blocks/one-callout.html": "1f3f1b3e661a861661087d94a65238af0becab82072d2c4c00f8e9a97d1cfc09",
+    "html/strict-off/embed-blocks/one-numbered-item.html": "dfb7e54b0b123c4f4059a858abdd4bfe1be664785cd16ad0d4fa607db555c03f",
+    "html/strict-off/embed-blocks/one-quote.html": "23492db57ef9a3d3edfc1f640b468e63f87c8aed0a5e6c708c8f418261446ec5",
     "html/strict-off/embed-blocks/shown-text.html": "8985b8c302deb6fb596fbd6d6a7b4bfde7b08db9b1e9e34358c3e0afab5fb14e",
     "html/strict-off/embed-blocks/table.html": "88c9d9ad37069644dbc9cea0de562cbf2d37160a1794650094ec78fa5f570d9a",
     "html/strict-off/embed-blocks/two-with-one-id.html": "4c593400b9b6ad5b578da17b6ce5a60701d9d4b50a467df115c2c7e167ffbd47",
@@ -5427,31 +6255,49 @@
     "html/strict-off/embed-cycles/ring-of-two-from-the-other-side.html": "bffc90414dab408209fba6714b3e3f4798aadf2c8e70dfe553f5a8c2116e3ac6",
     "html/strict-off/embed-cycles/same-twice-is-no-cycle.html": "9eb54efafbf9b003ce08959cc69e2229610b860bbb16133537bf295a516ea2cb",
     "html/strict-off/embed-cycles/sections-of-one-note.html": "969c09bf027b84b37651af3ae096535af05776046e30729bdcaf38409c5c0fea",
-    "html/strict-off/embed-images/alternative-text.html": "14a36f95caf149666fd1a0b134cb3de12b3d1b073355252cf16fb38cce228d11",
-    "html/strict-off/embed-images/bmp.html": "8c98972e75ed2897f0967831f90d2afbc0bdb7d4b48967608f57c82d618e4868",
-    "html/strict-off/embed-images/gif.html": "fc5ea1df3aae1853c2db44d6a76ae94e117cd0bedd00390c658fcaaf193f6c9e",
-    "html/strict-off/embed-images/height-only.html": "621888a06d218e848e7752f2c6333403c85a1ddbfccd0e42f6dc0d6e06d9537c",
-    "html/strict-off/embed-images/in-text.html": "7255b82f4b187bf7ff0fd2724593973e82875da08b7857839fbfa0552cc14899",
+    "html/strict-off/embed-files/other-base.html": "fe19224fa42b921eb8fb2050de3eac1584fd4821fd1c52d582d8a33ae04243ce",
+    "html/strict-off/embed-files/other-canvas.html": "f8858a86cceb4af4784c17fb3f31a2de03f71206217e0d830c1816348a546786",
+    "html/strict-off/embed-files/other-csv.html": "698781122595a160a563193dbc632f1695d6c3f8564b90d9287ca12872a3eb6e",
+    "html/strict-off/embed-images/alternative-text.html": "d104500c86bdc6587cd46d1711d19845b84942e5ab8767d3ef6b893d2bd99eb5",
+    "html/strict-off/embed-images/bmp.html": "f4c1dd387fc5a802d9ebefc275c8709d4e9b9c071828f99e7675652b86ca0afe",
+    "html/strict-off/embed-images/gif.html": "989748e4e1b9495def257df7927d3db7f9450b1a1f827eee8054240462451299",
+    "html/strict-off/embed-images/height-only.html": "9d71243e1bd0bba4cd2f9ae308295869a2ea77be7a4e41d6f3974216a091c091",
+    "html/strict-off/embed-images/in-text.html": "30cbb4d6ead52a4a810682f8f49ec716842820dd0c6f16411915aa77c90a5736",
     "html/strict-off/embed-images/link-not-embed.html": "e6a7e7aad04166e86836ec3e1d9d05902f1086dd8fa23568a77ee629680e4674",
-    "html/strict-off/embed-images/markdown-text-and-size.html": "3a39e922a2370af7e313e20cbbc69606f254ac6043876d1a61124061a061b4f5",
-    "html/strict-off/embed-images/markdown.html": "80e7c38df4d55572dcc21f39d078ee21874643c5184c90d31ac464d173211d46",
-    "html/strict-off/embed-images/not-a-picture.html": "2ef3bd522e8c7216fdb31e61a70c4d30b64bee953c3bec84e8d643269977ad96",
+    "html/strict-off/embed-images/markdown-text-and-size.html": "6876bdc76ec99d0906b9592a57252236b90192069e7a6bc648c5a4de0cf6ddb1",
+    "html/strict-off/embed-images/markdown.html": "3232ad3509931f6dfd51936d5a2e250aefab8907f70206ac5e466ebdf906ee1f",
+    "html/strict-off/embed-images/not-a-picture.html": "701dce4649c62e7b2970a04edf48af45ce64e6f877db03cfb975af2dd5525fbe",
     "html/strict-off/embed-images/other-site-width.html": "2bae9d6750024e36afd782b2bd00d8dbc127dd081565584216e708960ea3cf1f",
     "html/strict-off/embed-images/other-site.html": "ef8209b2c3bfc49f676cb677ee7864da7bde747c0ceea2b010bdf6a23b2f3c04",
-    "html/strict-off/embed-images/pipe-only.html": "8f45cdcfca3d036d39ec2c39b96c7a2aa802cac48c6fcd91abdeb99a031d8c7a",
-    "html/strict-off/embed-images/plain.html": "1221cc2b8a616ba66f7d8c8ae605c629420ef2e25f71a831d668107c825ce9bd",
-    "html/strict-off/embed-images/svg.html": "d5a21897b5ff21c3fe25b59f85eeeefa7b24baf731d10cfba630c8febc44257e",
-    "html/strict-off/embed-images/text-and-width.html": "06f33d705df7f4ff0292a37b2d9dddfc92d99585f0f1283d40fcd4122ea01abc",
-    "html/strict-off/embed-images/two-in-a-row.html": "251ac77b6137d3453896a6cd759cc88d23a23ef8f49545bd129c62edf9f4dc3e",
-    "html/strict-off/embed-images/upper-case-extension.html": "fddab3e430146eab48b11548ddb4195f97f5a866ca7fa8b05ccde0e74f31dcdf",
-    "html/strict-off/embed-images/webp.html": "42166bcb799ab3db77aa72cd47aeb2217e4d2640f349b60ec78be36ae1425eb6",
-    "html/strict-off/embed-images/width-and-height.html": "2974867da38fa75a9c8692e01af20a47542254bcd98e67ab513d85dc0d56a0be",
-    "html/strict-off/embed-images/width-upper-x.html": "c9d34e7b9bed9875dc142d1405c8fe856064043df66ee6441058a278cce30c3b",
-    "html/strict-off/embed-images/width-with-unit.html": "df9a0c5aa85431467db53e806b321e409cc112d60d1e1037eb2d74b5e2bae763",
-    "html/strict-off/embed-images/width-with-x-only.html": "902bef061fe3e062822ac25539759b617c11b912f0c7c69d6489d2061aa81ae0",
-    "html/strict-off/embed-images/width-zero.html": "d36ec2c0d8364b7e09543601d052f00a36ca545842d2b6d353d8f15e9c0034af",
-    "html/strict-off/embed-images/width.html": "affac090512d87964d7c80927076ab259a8bb776a338a005e74908a45a1011c8",
-    "html/strict-off/embed-images/with-fragment.html": "51125b0d32ec6f76130fac321694ee2b02bd4fee1fae041fad12abb8a97dba7f",
+    "html/strict-off/embed-images/picture-avif.html": "5ba9f2f254d93f419eb3b6bf5efdb058cdfd039837c981d5c0e9bce3b9a77d03",
+    "html/strict-off/embed-images/picture-in-heading.html": "e1a9b4dbf911b98a820083f7e395f071f45b374972171e5e53b7b620f32abb7e",
+    "html/strict-off/embed-images/picture-in-quote.html": "1743723c415fd11cbed9a5f5827923ea15fc0f521b4d979337cd635ade6b84a0",
+    "html/strict-off/embed-images/picture-jpeg.html": "f3f1493f3e9f327fa4f16df17dca4071ea7d08cef272016fd02d12d6bded5070",
+    "html/strict-off/embed-images/picture-jpg.html": "55fec90895e2eb240e797a11ee2b1916a6ce404c7f6f17d93faa8d37f5379bb7",
+    "html/strict-off/embed-images/picture-markdown-angle-brackets.html": "69894c24163db96328ee85696e9cc00d9e8d828c85a8ccbbdd2f45804c4c19c4",
+    "html/strict-off/embed-images/picture-markdown-percent-code.html": "294fc7022e64df379615fe39020caccc616c210cfe914f7b0ecb0f53b5314d79",
+    "html/strict-off/embed-images/picture-markdown-pipe-and-width-only.html": "45c60ae00182c27859c521a8963eacfa02ec364d1d2466fb5381bc69d5853c32",
+    "html/strict-off/embed-images/picture-markdown-title.html": "2da503af5b4e1b41ce0d66c0bcf511dd6a68c77b0a17bb6d6d931cfd9592f7fe",
+    "html/strict-off/embed-images/picture-markdown-width-only.html": "b2b9459691ce2dd52cdaab99a0e31d7235f1a9fffd758508fa460860339522ab",
+    "html/strict-off/embed-images/picture-spaces-around-pipe.html": "840437e17a729037efd41535b24be10838f9ea218d04fa512ad681f24a382ce6",
+    "html/strict-off/embed-images/picture-text-right-below.html": "1f5437a05e82a803d3196d555584632f0b0ca06f0af7eb146a3e711654101865",
+    "html/strict-off/embed-images/picture-touching-text.html": "f560072409781185d1c866334e5d47bc829c7778dd698d4d0807d5dac83d52c1",
+    "html/strict-off/embed-images/picture-web-address.html": "c53d17d56ef29db569b991ad376843f46aeef83932d731f75a2f9f1338fbb4d5",
+    "html/strict-off/embed-images/picture-width-and-text.html": "d376857dc5cefba7d88d9c7d99fbec9475ac102c67c168fba4c29aa6cfb5dd12",
+    "html/strict-off/embed-images/pipe-only.html": "a8be56c6e3eadb85883c9de102f16ed90c72f3aa1ab3d03b946d3fcda3c7baab",
+    "html/strict-off/embed-images/plain.html": "9da8f6f0c1147a45e20e9429029125668f21265792d1b1b70d23d29d9efa67e0",
+    "html/strict-off/embed-images/svg.html": "f7ab8631c14d720954cb9441c66e51ddcadf2bd6e781d4ced1b374d19d4b823b",
+    "html/strict-off/embed-images/text-and-width.html": "62d4e656eea5743eb83f4e715a5d820dd88f41e082105e1a2dda27dc94f28e0f",
+    "html/strict-off/embed-images/two-in-a-row.html": "d7f0ceea6882e4bf243818ecbd1406a2c264cb22c22ee7a56edd33b21378408b",
+    "html/strict-off/embed-images/upper-case-extension.html": "a344229ea386b4cc631e26b6a647216810d1e5049e1f6559c174c9d4e29a7cb7",
+    "html/strict-off/embed-images/webp.html": "5bb38e1b9aebabd2c4870f59f3439aa62f6c65836bcc2dedbc141f0f1be8f57b",
+    "html/strict-off/embed-images/width-and-height.html": "e3840d6c74063732ece8eec795a78a0448bd7dd00839479e75169a6f861d8dd8",
+    "html/strict-off/embed-images/width-upper-x.html": "64342e9b3f18e8313de72afda3db4cb4cb82c1ca137d711d30b2a702184d6b97",
+    "html/strict-off/embed-images/width-with-unit.html": "14efeeb1111d93087b2673bf6379db9482f05b96d6cd74e33e1cfa9c9fccb8b3",
+    "html/strict-off/embed-images/width-with-x-only.html": "a4fe6223930cc222baefede4a576947aed99337cb6bcb2cf67453e5fd1e25ef5",
+    "html/strict-off/embed-images/width-zero.html": "a67e4e01d8cca4b4e511fcb3884cc00ec0266068d968ad46514db953deb84ba7",
+    "html/strict-off/embed-images/width.html": "0b6dd1b9e0696afa9207a34d2d8dd144241ed2a6fb83155a4abcfe3b63f22b8e",
+    "html/strict-off/embed-images/with-fragment.html": "22f9c3dbbdcb01c24ca4adbef3bcfa5cb1b9224a214ea0783508815d908bc463",
     "html/strict-off/embed-missing/heading-of-this-note.html": "426fb04e54ec54d5a33814fc2afec81c74c4bcd82a468a6bd07e6b6db3e65713",
     "html/strict-off/embed-missing/markdown-note.html": "9f5a108d9f64dade588edb301fbaf6477191c8ba904686f8f638064931b5387d",
     "html/strict-off/embed-missing/markdown-picture.html": "b31cf2aa214fe2417bd3529436d88e0c1b1427163f968e15baaef6ff623e3c90",
@@ -5473,6 +6319,10 @@
     "html/strict-off/embed-notes/shown-text.html": "9538fbcbbef8eafe115d8c5715cc04e7744ba450946150fa6c065371effc9082",
     "html/strict-off/embed-notes/twice.html": "8ac6eae61e3e31c4ef25f76be2c4dee10ac4cf4803757a80c8508a8267a06612",
     "html/strict-off/embed-notes/two-in-a-line.html": "283adc976c2dd8811e3a077d2aae31a0969906b1c8935e3283cb8a236cce5805",
+    "html/strict-off/embed-notes/whole-in-heading.html": "a5359d56ebca3540acbec7c727abe460f704cce1dc4d48f9988d37454b186790",
+    "html/strict-off/embed-notes/whole-in-quote.html": "e9e7ac0a8bde9419e6a9c49ee5e1f5e516a163a7daa6545788b2f625cfa357a5",
+    "html/strict-off/embed-notes/whole-text-right-below.html": "bcdd4ac34a6a9671a91976ef89f748e9e899869e893ecf7cd466fb8d6fa89768",
+    "html/strict-off/embed-notes/whole-touching-text.html": "770994a67fe9c96b9f6377f6eccbeb7b029d75766eab19600207de890eb6b07c",
     "html/strict-off/embed-notes/with-everything.html": "53e661f50ff06e0097d8cdd81bb1d1ddb7352e0770c84ed48eb4f2620d0d58f3",
     "html/strict-off/embed-notes/with-own-footnote.html": "e20c1dbf0aa4198090c80488ee6bb84089ec4e516d5d4ee5cb955b247e402772",
     "html/strict-off/embed-notes/with-properties.html": "85f6ba204f0c87784637ee61864e2fdcbc89a16a5be50634d8288a09f72c4080",
@@ -5483,9 +6333,10 @@
     "html/strict-off/embed-pdf/in-text.html": "c751f17928aa6ed6c4be349860aea6b8e42bb1c11c872bea841c6ef785794562",
     "html/strict-off/embed-pdf/link-to-page.html": "6f10f3930208ff47c5926b32673c8defc2f52dba79f4eafe4d69887e3826c7bf",
     "html/strict-off/embed-pdf/markdown.html": "5a9418984d2c3f8393e203a65205afc856b96a4cc5e96e7e0a3167c162a953ab",
-    "html/strict-off/embed-pdf/page-and-text.html": "89f459d4b62ae7f0a2c1ac4c0257fb422edc440a87fd455c7af4a0618420d7b1",
+    "html/strict-off/embed-pdf/page-and-text.html": "8a1353b3735fa212a9584b29ceed6b7d3547e8f88e7af4515d11a05dca2f8aeb",
     "html/strict-off/embed-pdf/page-that-is-not-there.html": "c07f5882468e136e2cc7ba8a79e820c1cc6ca1dcfac7c2d92ca631ab486f6d51",
     "html/strict-off/embed-pdf/page.html": "b03d3c66f1f979e62ff1461e16292a8b8a92f5433e717e0e66d70e119ee0ecb6",
+    "html/strict-off/embed-pdf/pages-page-and-height.html": "e1fc8bb1b1b086794360a89f34e2615e8a6819e01b5a0a5d179ca1b4044dee70",
     "html/strict-off/embed-pdf/plain.html": "6878fd25ced40faee3b1ace5cdb02e985bb2ee257c8d22ba785f13e5c2fa8896",
     "html/strict-off/embed-pdf/shown-text.html": "fdf1d597643b9c03707fa38e34e088db21bb5e4310ca370236f04fadc224e2ce",
     "html/strict-off/embed-pdf/width-and-height.html": "3997826caf15ec1efa41dc1cc0189aa75d6bae5b6e95e19ca40d9423d89fbd06",
@@ -5502,18 +6353,22 @@
     "html/strict-off/embed-sections/missing.html": "671b6e70a01e0fd4761aa04802b7bddd30204bef8edbf2f283e05f7bc16e8b56",
     "html/strict-off/embed-sections/nested-wrong-parent.html": "163e145c3da512972bc25b67c75bbe45e658e43385a160044832b6876844e5d8",
     "html/strict-off/embed-sections/other-letters.html": "c0338906ad879647f205cb39b6c580e247eda541143482b0fb3b9585dc1cb0e4",
+    "html/strict-off/embed-sections/part-shown-text.html": "78918996c2a7abb068220e2482ea52f65fcefbd1fbdeb36d1f7a9b9b28150230",
     "html/strict-off/embed-sections/question-mark-left-out.html": "8065b2a2b6909832d2eac1a110e1c359cb7a2e90466d013d1dff2f5614f40e66",
     "html/strict-off/embed-sections/question-mark.html": "2df5a4f2ce07e990c600484a4017a4e20cabebd899aa0edd73f8aa6320139ca5",
     "html/strict-off/embed-sections/tag-in-heading.html": "9d98b5b564e4c6fb706ce943776da86b8a5feca68b5d1b3296ae06c7c454fa49",
     "html/strict-off/embed-sections/two-with-one-name.html": "a1a6918367daab806105414d2cf8b6389171367cf4cf88b1d9c36370cf52251b",
     "html/strict-off/embed-sections/whole-note-by-title.html": "0c0278160f7b733302bbcbb82e659d4ef7447edde88693b2afa1f1e5a0d3bacf",
     "html/strict-off/embed-sections/with-deeper-ones.html": "a1fd1504b33f2449b680540153f39c706667c1129c08cb7b9a82c4c4dd74978e",
-    "html/strict-off/embed-video/from-a-second.html": "96728c99faa4c5b924529a8a095857fdc60b6c03ddb7e9b8ec5af6f031e41dd2",
-    "html/strict-off/embed-video/in-text.html": "9a3a595c712a6660bd17a47e9b18824569194c8e4d73632699eda8a210096586",
+    "html/strict-off/embed-video/film-mov.html": "48c6683b87c3237c0743acc455b46879af93c2b2317f290b6ab4767cc5ccd6e4",
+    "html/strict-off/embed-video/film-ogv.html": "3c68d7cc7c28f4b2b55168652e670009f8dc7e787ee01f23c6f464528f47f0b1",
+    "html/strict-off/embed-video/film-width.html": "aef66927d45bea3d7d319deddb0990e7d559e806ff5fec5cfd5b95c70317d534",
+    "html/strict-off/embed-video/from-a-second.html": "aa495452bc9f6ccca33d58a91fa65cfd9f60b57ec3d9ff4a6fd7fc24c37f0057",
+    "html/strict-off/embed-video/in-text.html": "5def0bc46f2cb768101990428f5267a0a972248c31e312c5b50940815196f0c7",
     "html/strict-off/embed-video/link-not-embed.html": "5ea763595799b61761f2fa76ab98060a6d08ad4bbdcbe27c5a93398726a59f60",
-    "html/strict-off/embed-video/markdown.html": "bc0b1968ebffa03468614e708a9e3d098073d984201aff97fa49c661c1b23aff",
-    "html/strict-off/embed-video/mkv.html": "3fcfe33e3de1aa8b4c055fa0ba75f274153b6678b760d332da230eadef218733",
-    "html/strict-off/embed-video/webm.html": "52c79bf65b8f683afb4aced4bc7e7c384cacbde0db95935d67c27b1d51e2c02f",
+    "html/strict-off/embed-video/markdown.html": "2d03109fd963f5880a5500260bc49d2d894d20a39965236593eef47771cf9e21",
+    "html/strict-off/embed-video/mkv.html": "81809f43c7cb0f63eaf400663b7f3b67e768a6f791fb444b57bc574fcd63061c",
+    "html/strict-off/embed-video/webm.html": "c3fc7027b7c2dbcdba26cf34630c97c1a9a3bdb2f76bb27d998e681777e14123",
     "html/strict-off/link-accents/decomposed-embedded.html": "ed5815820a70bb440ba89e88ea859f262df94f7d19b88d25d0748ff3dd2deb49",
     "html/strict-off/link-accents/decomposed-markdown.html": "f2b3a27329b1d40a65ce44cad4a115c0d2cd69e46d7329d423d7615f957eb688",
     "html/strict-off/link-accents/decomposed-to-decomposed.html": "2fb404ac25c0bfdc99338846afda1f9efab7f4bb191acc6c56fb9725d6cf6058",
@@ -5551,7 +6406,7 @@
     "html/strict-off/link-case/lower.html": "aaa0f4d8d9d7402bc42c4500ea441d8f84ce36a7d0ffe9878a4ac777c96537c1",
     "html/strict-off/link-case/markdown.html": "de5b5a26bd91ad2d84b05cfaf375082c4c7cfb9a0d6f7e86cb524b21e61d2694",
     "html/strict-off/link-case/missing-in-two-ways.html": "31d12bfad22fc2721d7ada443dfa7fbf6127ec1df223a50eec65fbf528042cf8",
-    "html/strict-off/link-case/picture.html": "8a6a10700c308a4186233954aced60fd4da64ee56342cdb858ced1e53fc11319",
+    "html/strict-off/link-case/picture.html": "08404e8777f3b4a3fc09025d592805775e02d46a5afc9d82266b515b4730cf58",
     "html/strict-off/link-case/sharp-s-capital.html": "f0df9b237e60e52634fc31494059c8eb0ec5fac1fa29775f05df4969ac018ead",
     "html/strict-off/link-case/sharp-s.html": "a973269324e22ef1bb3de47c917a20eacf3baa609c9aae6412ad2f2992171e5d",
     "html/strict-off/link-case/two-notes-small.html": "b1bc3049df314f410a8c91103d8d41bf64da60788f8527445d814392e60c0065",
@@ -5581,12 +6436,15 @@
     "html/strict-off/link-characters/two-spaces.html": "28fa468dea580327af27eebd38b23f79df15decb9cdc625d2840c3ec2c05163b",
     "html/strict-off/link-characters/underscores.html": "a53b32cfdf050cc63ed60efe4a70ed5d5d540aef7b621af594b8aa374f90bcbf",
     "html/strict-off/link-duplicates/all-in-one-line.html": "95949c0b0031d6921421d60c57c425e90bdb1c8aeeb3c1a30bcbc5e5bd307932",
+    "html/strict-off/link-duplicates/choice-shorter-path-by-accents.html": "59c33b37d5c2726d96a691b58482cb9691d168a7a889c65ac5f1f0a44672a945",
+    "html/strict-off/link-duplicates/choice-two-emoji-folder-and-three-letters.html": "ec1385ca91ca8f4c76263d60bc736c36c6a9e4ae48c8b454c464ef420682b09c",
+    "html/strict-off/link-duplicates/choice-whole-path-before-near-in-embedded-note.html": "757e953fccdf5df4a2a38fec02eba5881c42e6c4aa1db0b50de698c5b9b6cca1",
     "html/strict-off/link-duplicates/end-of-a-folder-name.html": "3c338b3575d0f0294bdac756b1b4b627ef2eb635c7419474f768ec24efa6f85c",
     "html/strict-off/link-duplicates/in-embedded-note-one-folder-up.html": "173169d2467c2da78d7a16e0d17cd5a6b7b3fef0c354c9c2b405f1206a9b6f8a",
     "html/strict-off/link-duplicates/in-embedded-note.html": "6172a1dd0f54296f0c90cb31fa06e8d27f812b2763dc6bc1d8328e36dd5bd661",
     "html/strict-off/link-duplicates/last-folder.html": "4b8230c726b9d8de1db9fa18bb074d2aa342aff45ea53c9c5ce293f9c6fea91c",
     "html/strict-off/link-duplicates/name-only.html": "81c3e018903f1f0de0b9eeb649989e3f448aae6e25987adc6bc9f641b0ef6acf",
-    "html/strict-off/link-duplicates/picture-in-folder.html": "04d38a64a12bcfee393612c3a4b41c341cf64645b6815154feca4eb0b7680578",
+    "html/strict-off/link-duplicates/picture-in-folder.html": "b36dc0c32e98eea5b71707865b7990cfcb60fb514b28fa96334dfd5ffa420850",
     "html/strict-off/link-duplicates/shorter-path-later-in-alphabet.html": "f8c83459ccc8ec27dd2bdce37da91373383ea41eb6be3247218ae79222a8ff0a",
     "html/strict-off/link-duplicates/skipped-folder.html": "82839793bcbca3bbbbe96918d7f195358b38af37bb2eed57e22fec32f101c7d9",
     "html/strict-off/link-duplicates/whole-path-with-text.html": "66f818dce0d09741849a6a4a50f00feeb6b02bb764b8682e78a104a857a9b360",
@@ -5620,8 +6478,13 @@
     "html/strict-off/link-headings/title-of-the-note.html": "c3344a8533f0390c69867d387aee95542052477596ed83e2543d421b61382637",
     "html/strict-off/link-headings/two-with-one-name.html": "bed0bb3e56c49545a6021e08f170c8a741b138a33e67db1a74780c3fbf637724",
     "html/strict-off/link-headings/with-hashes.html": "a2191f7ad04f88bdf7dbe4769e00e4e70b4f1f8b3cf70d44e3aec6d2b580a290",
+    "html/strict-off/link-html/tag-note-as-the-app-writes-it.html": "1ada127d65000e09b671a43a25fae188da7dd2ca540a946909568a2f4e2ab300",
+    "html/strict-off/link-html/tag-note.html": "8d0030b68196cdb7ca86c9593381bdce2b395793e7dd3204a2decbb86c55c5ae",
+    "html/strict-off/link-html/tag-picture-from-the-top.html": "800c5acfa2ebc1590b2cb1c3dd1283ac49273a0966bce4c838b61f431e7f22a7",
+    "html/strict-off/link-html/tag-picture-name-only.html": "5470e88b879bd067d6632fe0c3849a9121d57542a86805cac191e8cdc14643e8",
+    "html/strict-off/link-html/tag-picture.html": "2bd5e5881832ec65b7f3eaafa3e73dea3ada1fbff3cfd6a62ceba9abd7620920",
     "html/strict-off/link-markdown/angle-brackets-without-text.html": "1112af318e474d7198d2afa44e2e4f453d390aa26f72fbcdf3e853a2b81b2a24",
-    "html/strict-off/link-markdown/by-reference-embedded.html": "f2601f4cee3ef8667a651a47dc5ea4a97edab70035243f136815ac49b62ab799",
+    "html/strict-off/link-markdown/by-reference-embedded.html": "ac0a3144ff780ba59f82de3e85a2a169c1469616f2b373d1a24b9423b48eab13",
     "html/strict-off/link-markdown/empty-text.html": "8f6c8d467a4c49abd336636324b700eaab856b92b2657c7597becc491eb7a3b2",
     "html/strict-off/link-markdown/heading-nested.html": "25334d08d7afc0bd48e6c407f0a99a3d17fda22a7e1a60cf099ebdf52eba74d6",
     "html/strict-off/link-markdown/heading-space-encoded.html": "a6ee0e8b13d90caff60783af7cbb00de7bfb27841a83f264c91a54833e094171",
@@ -5701,7 +6564,10 @@
     "html/strict-off/shared/Letter.html": "c96fcb842fd2a556cb0e3ffc37d0806fb0478b94bd8a59ee55b6e256d74754f4",
     "html/strict-off/shared/Mole%20crane.html": "9c01fca6b9a2f7742fea055f530a1d91f1237f1e72e123e8615af69d6894484c",
     "html/strict-off/shared/Old.html": "a2aa32baaf1f8e2bd6bcc470843112ece3054e695308accbd4f057e96dbefc08",
+    "html/strict-off/shared/Pier/Pilot.html": "f6bf58d9c6baf8f78c03a48e9db9fd1e60922c3e269cd3009c77a86df6681a2b",
+    "html/strict-off/shared/Pier/shared/Quay.html": "efe61bca7e930e0dff13039eaf4f782ef6fe96ad96876cb85eefabbc234b5ca4",
     "html/strict-off/shared/Q&A (draft).html": "0f720a3b054c48ce9aff9bf2c286eeada168254a9513d3b035e4591748c6d63e",
+    "html/strict-off/shared/Quay.html": "e5a1584b0e6f2ab2bab248ed1f3160ed9910d34c14197988e366e94d9294ccfd",
     "html/strict-off/shared/Release 1.2.html": "f84a03a8b27437402ed0192e27b29701ca3d19d285771cce4d8c1c76c292e0bd",
     "html/strict-off/shared/Ring/Ebb.html": "fd430e2bbdf85de1c3c0ea4d4f9a5f5d98d1dbe8710ff0c6ac91e576198bf1f7",
     "html/strict-off/shared/Ring/Flood.html": "2e919509ce73b815ab60a0a06864a4723bae182afb237d71f7481048fedbf8cc",
@@ -5742,31 +6608,41 @@
     "html/strict-off/shared/old/attic/Tower.html": "a16513e652fdf607018bd6e4a82281525de81284dcc89b3f42034efd987c7ba0",
     "html/strict-off/shared/old/attic/Trunk.html": "741bde0eff0dcaad806b2eb2dff627eea7db38a62d1f79fadc20c13b30d010dd",
     "html/strict-off/shared/snake_case_name.html": "ae1883997e14e60fe20410f69cf326dc178d104f28b80e7c188f3e7dbb9a384b",
-    "html/strict-off/shared/west/Cabin.html": "541195451a965e7ada6b1a39b2bb25b4944ec714361be4272c8dd131feb97f53",
+    "html/strict-off/shared/west/Cabin.html": "533fa53fcab9fc4062cb46f39a22c5f00ba0bbf568800b0370135955cc4116be",
     "html/strict-off/shared/west/Deck.html": "07c7783a5c1c482d2031a9b9514940bfcb8a63bd1d3d541ba61d56fd18671256",
     "html/strict-off/shared/west/Fog.html": "e9300e1598760993b52112955fcc31cc97503dbe28b1169e1f05f5026b1b1e19",
     "html/strict-off/shared/west/Fähre.html": "fdc5b1223434bce85aa20ead2b30af53eeaf9e7f51bc7280d9a537f48de3903a",
     "html/strict-off/shared/west/Lantern.html": "faae4aef039a51d0bdd730408cbe3e5ceb8fc3906a4d870bf8ac8bd56ec5752a",
     "html/strict-off/shared/west/below/Hatch.html": "d55014cf91f036ec472d6cc3712b30236576cce6be5b79200502b69d5b33f204",
     "html/strict-off/shared/x^2.html": "2325f417ec9caab37f764dfa07b28c15abf0cfc2b52760994a700a9ff616fd2e",
+    "html/strict-off/shared/xyz/Cove.html": "3ccbf3e4838b13667dafca5354e1c20286dda2aaa9be16358908fbd8767b2fac",
+    "html/strict-off/shared/xyz/Inlet.html": "9e72b5a3d9eb8e98a551cd044f86796ce9c52fb607eb27c278587bccd583a78e",
     "html/strict-off/shared/Ölkanne.html": "a3068a41aa3a23cc4050a9f092c4161b8a25804d7c58bf1c3dc1d498a0c1ad09",
+    "html/strict-off/shared/éé/Cove.html": "e39c3c701031bc65d13863542364a36ef556d17288fdbfea4f1dc2db74eced7d",
     "html/strict-off/shared/İzmir.html": "1d00f6dbb2b7a6c0966ad28e0c25a62ec1ab80f98e792d9d4703eca95e579616",
     "html/strict-off/shared/灯台の歴史.html": "dba5d20f8d71082dfff4fc37b70c517a98ae272e5d81b5654a3310f090aa1aff",
     "html/strict-off/shared/등대.html": "c21c2e7bc1c29a653884b1f07ea270ea3f29cd5a2c06c32c40b9071fa3016c22",
     "html/strict-off/shared/🐚 Shells.html": "4b8ebea06ad11abe9814c884fb90c5fcdbb15aea1f6c3c92e3164c7dd303fd1c",
-    "html/strict-on/embed-audio/in-text.html": "0fe135991a1cb27f6f57cb1a57d7ddd1233a7a23a2df7bb72d5add997059e80e",
+    "html/strict-off/shared/🐚🐚/Inlet.html": "1c53cfc45d2fca7f6fe10d9b0c5d29ef6b275572bc8cce2a0b970c50d2acc12a",
+    "html/strict-on/embed-audio/in-text.html": "bb47d50f874af5ef2551d5d5ccb9bd3b98bd3f43b12f171a6bcde7328ec6dc97",
     "html/strict-on/embed-audio/link-not-embed.html": "a7ea57404989f9a4667d08a9d931188a4726c7fd04e24471413a598b4a94090e",
-    "html/strict-on/embed-audio/m4a.html": "d4feb12196f9675af9b2eb68c1388076564f013e0fb233b99490956fa65321da",
-    "html/strict-on/embed-audio/markdown.html": "1395e4081ecc7e6da1f462153373cf2f5607463ea671d06e1c4c71b7714bbc3b",
-    "html/strict-on/embed-audio/mp3.html": "1d61d256cc90642a543fd8409ed30d10ca8e09ed170b34dc425d347854ca9b01",
-    "html/strict-on/embed-audio/shown-text.html": "b8249aef79f900005b980bef0c5b043d2fb2f734b0161ba0983b6bba83cfcbe1",
-    "html/strict-on/embed-audio/wav.html": "e9e21c173a803549d945738ed006ab47ac3271f7557dadb8f1e3976f749f272e",
+    "html/strict-on/embed-audio/m4a.html": "2a8137388d4142a0eb8b765decf42cb1d882d727d4ce3adcfca84dabd149b7a6",
+    "html/strict-on/embed-audio/markdown.html": "d79a0616c147866355d9203da501e35bc52f99f73ad4377e5d0c4a5c8bdca081",
+    "html/strict-on/embed-audio/mp3.html": "e281472c41f33a96454ce905bffa9c93ce0f542dbf33fd8591ca67f030565e3c",
+    "html/strict-on/embed-audio/shown-text.html": "57d46130a3aedc15e3650d823efb262dfffae78f16528a748da634a788f2965d",
+    "html/strict-on/embed-audio/sound-flac.html": "9dfd6c6a6aa8e40f16c88b310d6574a3f4c9076323ead801909d4fea60209099",
+    "html/strict-on/embed-audio/sound-from-a-second.html": "ddef23550daa6230e27b11fefc33e86319764e84a87d7a8be03ab76aa5269877",
+    "html/strict-on/embed-audio/sound-three-gp.html": "2e0d3ce9b865661f8d082dab56b86cbc0d2e2e31faa42c720ad8fc4a7d07575a",
+    "html/strict-on/embed-audio/wav.html": "3d3b8d7b17689b890b374b0e69fa3a8cdd41e9239f29de3f5a12f777ea169e23",
     "html/strict-on/embed-blocks/code.html": "be809a87fe1fa307eb6dabfe811ad857e705cc518bb1b720d560a7b9ae2340dc",
     "html/strict-on/embed-blocks/formula.html": "0f2917c5558af00beb3bbdda0caae6174e023b62e87acbf8e0dbb9e8923a7795",
     "html/strict-on/embed-blocks/heading.html": "5eaeddf9b6671e6b5cc5af99a58878cb9be002f0ef9a99fee058667cdf11ea4e",
     "html/strict-on/embed-blocks/in-text.html": "2e86d2e8fe9ff4ffabca19dd165751988e86644a54aff678976e4bfb24e3c86e",
     "html/strict-on/embed-blocks/missing.html": "3a6aafa4716575f059f74450fb433c6ec8734009a277e829b62f092710e2ecba",
     "html/strict-on/embed-blocks/nested-item.html": "c252386b5819d82f4d14a9dda33a129e37ec7c6e3c49b6a9bf598b136ca6b7db",
+    "html/strict-on/embed-blocks/one-callout.html": "1f3f1b3e661a861661087d94a65238af0becab82072d2c4c00f8e9a97d1cfc09",
+    "html/strict-on/embed-blocks/one-numbered-item.html": "dfb7e54b0b123c4f4059a858abdd4bfe1be664785cd16ad0d4fa607db555c03f",
+    "html/strict-on/embed-blocks/one-quote.html": "23492db57ef9a3d3edfc1f640b468e63f87c8aed0a5e6c708c8f418261446ec5",
     "html/strict-on/embed-blocks/shown-text.html": "f5237db0bae8fe5ad18f1473421fed3eee77debef64e40b079f3f2c1a3cac043",
     "html/strict-on/embed-blocks/table.html": "88c9d9ad37069644dbc9cea0de562cbf2d37160a1794650094ec78fa5f570d9a",
     "html/strict-on/embed-blocks/two-with-one-id.html": "4c593400b9b6ad5b578da17b6ce5a60701d9d4b50a467df115c2c7e167ffbd47",
@@ -5781,31 +6657,49 @@
     "html/strict-on/embed-cycles/ring-of-two-from-the-other-side.html": "bffc90414dab408209fba6714b3e3f4798aadf2c8e70dfe553f5a8c2116e3ac6",
     "html/strict-on/embed-cycles/same-twice-is-no-cycle.html": "9eb54efafbf9b003ce08959cc69e2229610b860bbb16133537bf295a516ea2cb",
     "html/strict-on/embed-cycles/sections-of-one-note.html": "969c09bf027b84b37651af3ae096535af05776046e30729bdcaf38409c5c0fea",
-    "html/strict-on/embed-images/alternative-text.html": "bcc80ed965c4d308c7ee4fbb0e22fb91abfb9956552ab176d0e818cda33d41e7",
-    "html/strict-on/embed-images/bmp.html": "d6c7156b1a2f8b94242eae05886ea19040ff86491b9de5ea02a3f27f9952a8ea",
-    "html/strict-on/embed-images/gif.html": "cef86000e9bd826bb7cd6e30c9a37f808f63cf9ef0e94a9edc92fd9b6649613a",
-    "html/strict-on/embed-images/height-only.html": "3027a6e3e192d45d5cfacb2fbbd59a23b13e124eff59c9cd24cd47a76a3ba7d0",
-    "html/strict-on/embed-images/in-text.html": "a77c152a61567a8f823e9254c532b5e2b0272ca58d3b5ca1237a0142b394f56f",
+    "html/strict-on/embed-files/other-base.html": "fe19224fa42b921eb8fb2050de3eac1584fd4821fd1c52d582d8a33ae04243ce",
+    "html/strict-on/embed-files/other-canvas.html": "f8858a86cceb4af4784c17fb3f31a2de03f71206217e0d830c1816348a546786",
+    "html/strict-on/embed-files/other-csv.html": "698781122595a160a563193dbc632f1695d6c3f8564b90d9287ca12872a3eb6e",
+    "html/strict-on/embed-images/alternative-text.html": "adfcd1cebc35bfc8cae46a3d35e244509fd4e26a0b16d21f12d9aeab1954db1f",
+    "html/strict-on/embed-images/bmp.html": "44cb3c011a9dd725cf2512d47e15eff9f8f3f550d4d54b5c76124fa25e9fde15",
+    "html/strict-on/embed-images/gif.html": "8e438df7f1b7f36ccf31eebb65dcf12ab9c77be05231fe4e8ce455b38959289c",
+    "html/strict-on/embed-images/height-only.html": "190ffa606d02223e801afff1116089eddc2d7043d29a0c0b6dd7840c8c2d96a0",
+    "html/strict-on/embed-images/in-text.html": "278f5e6cb02fc62608c48556419fe91b0ef6e8d376ff31524d4d438b3c90efca",
     "html/strict-on/embed-images/link-not-embed.html": "e6a7e7aad04166e86836ec3e1d9d05902f1086dd8fa23568a77ee629680e4674",
-    "html/strict-on/embed-images/markdown-text-and-size.html": "fae55ecbec70f3aa8acb5f4ba79821bde4ff8c08936eb141499bf68e1cc4da42",
-    "html/strict-on/embed-images/markdown.html": "bc8462d761650ebe76f67cfdd5d8346d82e2195ca082702cf38e91ea38e0148c",
-    "html/strict-on/embed-images/not-a-picture.html": "1f7edd6e66346073e351823c7ecaf20ab778af55b480c3bf0fb7f8b138881750",
+    "html/strict-on/embed-images/markdown-text-and-size.html": "d2c9f9bc6ded81b49b6e85d858be16cea0d3adaedcfa7e50f6ca33b5847d9e79",
+    "html/strict-on/embed-images/markdown.html": "ec1f85148d666ea72305d66f3d1f118afc0053aae35c24d25d49f75a285aa67c",
+    "html/strict-on/embed-images/not-a-picture.html": "30d5e3454f98ee0054d21334124121a0ad2427a9186ea41a588ff4d20fb84727",
     "html/strict-on/embed-images/other-site-width.html": "2bae9d6750024e36afd782b2bd00d8dbc127dd081565584216e708960ea3cf1f",
     "html/strict-on/embed-images/other-site.html": "ef8209b2c3bfc49f676cb677ee7864da7bde747c0ceea2b010bdf6a23b2f3c04",
-    "html/strict-on/embed-images/pipe-only.html": "a1f8cd0bffd8ff6196a853099b76717a233174206952e6fd45adc02bac78c1b2",
-    "html/strict-on/embed-images/plain.html": "093abc2dd3c49572eaf298e67277183c5eb2edeeb014e4891c1b7e3e3fb3de4e",
-    "html/strict-on/embed-images/svg.html": "e6dd46092f34c95a952c49938ed12fafcaa550347f60b31c90ef4c4eb6bc1976",
-    "html/strict-on/embed-images/text-and-width.html": "c11815b79c903cc26f4243bdf31ab369fc8b190235a6b76787f91e1b02092d57",
-    "html/strict-on/embed-images/two-in-a-row.html": "96d2afadc7a4dcb0b8b6f3d9a48e87a871c9221dee2ad28ba09bca17f85f6a62",
-    "html/strict-on/embed-images/upper-case-extension.html": "16a09b13d9dd38107e33423d2ccdb58f66e96d20d90e5a1e0281b2d0a65e1286",
-    "html/strict-on/embed-images/webp.html": "2674922ba89b8307b84b334e795c4ce2383f6ff008117100c5e219585aab1097",
-    "html/strict-on/embed-images/width-and-height.html": "c595de1851999f676c3b871af950eadc3d00a4c91ba273108e5564e7d7882150",
-    "html/strict-on/embed-images/width-upper-x.html": "ec69cb24ac90e0d6eecba32c57f8559187c7f98f312a0520a8bd21daa732d17e",
-    "html/strict-on/embed-images/width-with-unit.html": "e4a580a998fffe33a77311c9ebb1f570a167c9064edf6db9d0542b9ae99206c5",
-    "html/strict-on/embed-images/width-with-x-only.html": "2ebe4ce255e2ac25f180eb84a9e9399a563d9f7efb941f444e15501231f33021",
-    "html/strict-on/embed-images/width-zero.html": "3a4efb11483cfb512a7a5e70a69290cdef9ef1414586958297034a56ab23c127",
-    "html/strict-on/embed-images/width.html": "58e03b9da13fcc6a23f85c939ed7042e91ebcc02d989554b7516ef47d04f12fe",
-    "html/strict-on/embed-images/with-fragment.html": "51b4ad28761b2f41cccac9ddae169fefe1d93a8ef2737e05a208d157c977fc11",
+    "html/strict-on/embed-images/picture-avif.html": "db4ccda8df100191198c84b323283c807995a1ba34b777b507aa0c220c79e27e",
+    "html/strict-on/embed-images/picture-in-heading.html": "81490754d78bf4f2a8525e97a79e8ca455321ccfdb331d9666eb5235ca00ce35",
+    "html/strict-on/embed-images/picture-in-quote.html": "dff9ebda8aeb347fcb197944b89c61a8d09670af8ae3317dd7e1d13b296637be",
+    "html/strict-on/embed-images/picture-jpeg.html": "a52b72945ee329454c23efa13709581c05f7dc33c24b2882a1732e6c258c8009",
+    "html/strict-on/embed-images/picture-jpg.html": "344f4c305b294847a5951906d5e1d257c930244725e11ea5c933be4787ecdba7",
+    "html/strict-on/embed-images/picture-markdown-angle-brackets.html": "d2f1cbf9049c2c1d62056ae50c931ee9a07e37b459859f19571743a7b5d65553",
+    "html/strict-on/embed-images/picture-markdown-percent-code.html": "bd2e5a25beba70f6f6dc4b18d55d034363177bb09320b1a6cb1976be01035720",
+    "html/strict-on/embed-images/picture-markdown-pipe-and-width-only.html": "82e2bdfbf8e56d76969a32bbfc854845b8de1b766d0107684bd8d36d07ebec72",
+    "html/strict-on/embed-images/picture-markdown-title.html": "259ed4c7f22d4309010504c2ec678ab382fccf47fd4f02047bcf60ec685b06d6",
+    "html/strict-on/embed-images/picture-markdown-width-only.html": "8b178c3a0aa174a40027a78a3781d4f851124ed48bdfd68b0e87a45523936082",
+    "html/strict-on/embed-images/picture-spaces-around-pipe.html": "922cc0713a5d61876c076d9007da46df78e7f8c334ceec254dc23b5a6f519302",
+    "html/strict-on/embed-images/picture-text-right-below.html": "6384d35ad6bc85fb321490dcb979f64d099131dc77c99a23c73bdf263a164a59",
+    "html/strict-on/embed-images/picture-touching-text.html": "082f64030ac8397a3b75df920651c34300ac2bcb5d3ef70ab380eab1d4688016",
+    "html/strict-on/embed-images/picture-web-address.html": "c53d17d56ef29db569b991ad376843f46aeef83932d731f75a2f9f1338fbb4d5",
+    "html/strict-on/embed-images/picture-width-and-text.html": "f7a83fdceffe08693787d97de5f316c19a99657c1829c6c7ed5c0783de438a32",
+    "html/strict-on/embed-images/pipe-only.html": "05c0141ae386477ddeb6f2e6b79e60c5c7bdbd632481383d5cec51f609c394ec",
+    "html/strict-on/embed-images/plain.html": "79d196fc4fe9c0b89ac8c30e6ace03b337588bd09ebdbaa4901bd590400d5f68",
+    "html/strict-on/embed-images/svg.html": "a0be308d44fe8204b55bf82ba4a7ddc5cb6be45fa82982c0a996dca32935e049",
+    "html/strict-on/embed-images/text-and-width.html": "0104b1201d96bac01844cd343e59a2a18ce9804316647d19a8642a250f9883cd",
+    "html/strict-on/embed-images/two-in-a-row.html": "14b06093bc592667f6acf11b5064a3e24cf6988000b3aa029af5a4dc604b760e",
+    "html/strict-on/embed-images/upper-case-extension.html": "f818c38c95164ed0d65aaa36b21ae8b91dc8e46a8a8be0280559a164936d71c8",
+    "html/strict-on/embed-images/webp.html": "ce570f3782f2b06ab67b41ba3bb99b1fe194a5b4f0889eb80b4ea07a49b807be",
+    "html/strict-on/embed-images/width-and-height.html": "8bc63967e8a06d4cf8c1dec4d37b0d40060cef62e1c69f6c86d23bb1fe7757d3",
+    "html/strict-on/embed-images/width-upper-x.html": "7e80bbd599d36681ff0918f11d748dbcd621e9d243579cce99f9442b22c6ba71",
+    "html/strict-on/embed-images/width-with-unit.html": "ff0bbcc8add1ba472efbd111f7fabf0fcef558170f31fa481e79894dfeef6b79",
+    "html/strict-on/embed-images/width-with-x-only.html": "cd22cc4c8d2e3bcc56b35487ba49e1487825cf89136bc4f9d9c27e7cbf675046",
+    "html/strict-on/embed-images/width-zero.html": "bf91c2cd23e4dd42bda1136937b11f520c1839072b04be0caff73598f99a7c75",
+    "html/strict-on/embed-images/width.html": "e9f37e6c8549265f494bea95062bee5903cde5bc469322bcac94bf111ad91bfe",
+    "html/strict-on/embed-images/with-fragment.html": "5047d8d3fc718df4d7a9ab9b3f88aaf5ac94f6b7abcb444ee02370481ba6176b",
     "html/strict-on/embed-missing/heading-of-this-note.html": "426fb04e54ec54d5a33814fc2afec81c74c4bcd82a468a6bd07e6b6db3e65713",
     "html/strict-on/embed-missing/markdown-note.html": "9f5a108d9f64dade588edb301fbaf6477191c8ba904686f8f638064931b5387d",
     "html/strict-on/embed-missing/markdown-picture.html": "b31cf2aa214fe2417bd3529436d88e0c1b1427163f968e15baaef6ff623e3c90",
@@ -5827,19 +6721,24 @@
     "html/strict-on/embed-notes/shown-text.html": "9538fbcbbef8eafe115d8c5715cc04e7744ba450946150fa6c065371effc9082",
     "html/strict-on/embed-notes/twice.html": "8ac6eae61e3e31c4ef25f76be2c4dee10ac4cf4803757a80c8508a8267a06612",
     "html/strict-on/embed-notes/two-in-a-line.html": "283adc976c2dd8811e3a077d2aae31a0969906b1c8935e3283cb8a236cce5805",
+    "html/strict-on/embed-notes/whole-in-heading.html": "a5359d56ebca3540acbec7c727abe460f704cce1dc4d48f9988d37454b186790",
+    "html/strict-on/embed-notes/whole-in-quote.html": "e9e7ac0a8bde9419e6a9c49ee5e1f5e516a163a7daa6545788b2f625cfa357a5",
+    "html/strict-on/embed-notes/whole-text-right-below.html": "2f91d427e2e35aad12ffb6c3199c00870cfb2721acba02e856a0654d4045c5ed",
+    "html/strict-on/embed-notes/whole-touching-text.html": "770994a67fe9c96b9f6377f6eccbeb7b029d75766eab19600207de890eb6b07c",
     "html/strict-on/embed-notes/with-everything.html": "53e661f50ff06e0097d8cdd81bb1d1ddb7352e0770c84ed48eb4f2620d0d58f3",
     "html/strict-on/embed-notes/with-own-footnote.html": "e20c1dbf0aa4198090c80488ee6bb84089ec4e516d5d4ee5cb955b247e402772",
     "html/strict-on/embed-notes/with-properties.html": "85f6ba204f0c87784637ee61864e2fdcbc89a16a5be50634d8288a09f72c4080",
     "html/strict-on/embed-pdf/height.html": "5b8748b6565e5cd46e116200883cca69d2f1e133ba4e560f6b1cea61cba18413",
     "html/strict-on/embed-pdf/in-callout.html": "0cd2c3656860501fe1caf5124e9148c880e34141cd5eedbd07af9deb5c371824",
-    "html/strict-on/embed-pdf/in-embedded-note.html": "3ed9346884859f95cf199f4100abd1ba5c6f7f0fb3a72a4e9d867483e69ac386",
+    "html/strict-on/embed-pdf/in-embedded-note.html": "885b6d1ec2d543488a866a5c0b12a46433cef7cd552d555a8db91f5dbec67513",
     "html/strict-on/embed-pdf/in-list.html": "c87be09b311b1c3ba9431cf4dd714bdceda0a762bd08386a1f7f216aa295cd93",
     "html/strict-on/embed-pdf/in-text.html": "c751f17928aa6ed6c4be349860aea6b8e42bb1c11c872bea841c6ef785794562",
     "html/strict-on/embed-pdf/link-to-page.html": "6f10f3930208ff47c5926b32673c8defc2f52dba79f4eafe4d69887e3826c7bf",
     "html/strict-on/embed-pdf/markdown.html": "5a9418984d2c3f8393e203a65205afc856b96a4cc5e96e7e0a3167c162a953ab",
-    "html/strict-on/embed-pdf/page-and-text.html": "89f459d4b62ae7f0a2c1ac4c0257fb422edc440a87fd455c7af4a0618420d7b1",
+    "html/strict-on/embed-pdf/page-and-text.html": "8a1353b3735fa212a9584b29ceed6b7d3547e8f88e7af4515d11a05dca2f8aeb",
     "html/strict-on/embed-pdf/page-that-is-not-there.html": "c07f5882468e136e2cc7ba8a79e820c1cc6ca1dcfac7c2d92ca631ab486f6d51",
-    "html/strict-on/embed-pdf/page.html": "b03d3c66f1f979e62ff1461e16292a8b8a92f5433e717e0e66d70e119ee0ecb6",
+    "html/strict-on/embed-pdf/page.html": "fae0e627a68aca0cf04933cef1dcb6af0481993859662ef8bd100221fc57059d",
+    "html/strict-on/embed-pdf/pages-page-and-height.html": "4d7b3bfdd3ac9429a7484eaec9c440f5ebc74341a84562e756fde4229ac7eb10",
     "html/strict-on/embed-pdf/plain.html": "6878fd25ced40faee3b1ace5cdb02e985bb2ee257c8d22ba785f13e5c2fa8896",
     "html/strict-on/embed-pdf/shown-text.html": "fdf1d597643b9c03707fa38e34e088db21bb5e4310ca370236f04fadc224e2ce",
     "html/strict-on/embed-pdf/width-and-height.html": "3997826caf15ec1efa41dc1cc0189aa75d6bae5b6e95e19ca40d9423d89fbd06",
@@ -5856,18 +6755,22 @@
     "html/strict-on/embed-sections/missing.html": "671b6e70a01e0fd4761aa04802b7bddd30204bef8edbf2f283e05f7bc16e8b56",
     "html/strict-on/embed-sections/nested-wrong-parent.html": "163e145c3da512972bc25b67c75bbe45e658e43385a160044832b6876844e5d8",
     "html/strict-on/embed-sections/other-letters.html": "c0338906ad879647f205cb39b6c580e247eda541143482b0fb3b9585dc1cb0e4",
+    "html/strict-on/embed-sections/part-shown-text.html": "78918996c2a7abb068220e2482ea52f65fcefbd1fbdeb36d1f7a9b9b28150230",
     "html/strict-on/embed-sections/question-mark-left-out.html": "8065b2a2b6909832d2eac1a110e1c359cb7a2e90466d013d1dff2f5614f40e66",
     "html/strict-on/embed-sections/question-mark.html": "2df5a4f2ce07e990c600484a4017a4e20cabebd899aa0edd73f8aa6320139ca5",
     "html/strict-on/embed-sections/tag-in-heading.html": "9d98b5b564e4c6fb706ce943776da86b8a5feca68b5d1b3296ae06c7c454fa49",
     "html/strict-on/embed-sections/two-with-one-name.html": "a1a6918367daab806105414d2cf8b6389171367cf4cf88b1d9c36370cf52251b",
     "html/strict-on/embed-sections/whole-note-by-title.html": "0c0278160f7b733302bbcbb82e659d4ef7447edde88693b2afa1f1e5a0d3bacf",
     "html/strict-on/embed-sections/with-deeper-ones.html": "a1fd1504b33f2449b680540153f39c706667c1129c08cb7b9a82c4c4dd74978e",
-    "html/strict-on/embed-video/from-a-second.html": "f7eb5ee10751f392095df79a8a3ec8504b2685038e26bbb6a8ad8fd756f84db0",
-    "html/strict-on/embed-video/in-text.html": "37b6544f5693e275a533146cf8ff376b779462560b6124f2267d8c43d9f03c66",
+    "html/strict-on/embed-video/film-mov.html": "2ac2361298c6092522186ba20db9efb194b07623ab3a8bd9d8a26f3972a7e5f2",
+    "html/strict-on/embed-video/film-ogv.html": "5de7a83c6d6fcf514642c41a6f5efc9b28b67a69b1523133b62096a470284dc4",
+    "html/strict-on/embed-video/film-width.html": "bce19a24b0c67e0faa25efcf821c601975fd707c328584c7a2792727f559a14e",
+    "html/strict-on/embed-video/from-a-second.html": "4a77d565a51532c2c8db536fbdfde231f349311160d04821280e695da903bf64",
+    "html/strict-on/embed-video/in-text.html": "5e6034ca4daf4943fd25faccbcb1787426b1d1d7d7efe4d9c15bef546a33ec8c",
     "html/strict-on/embed-video/link-not-embed.html": "5ea763595799b61761f2fa76ab98060a6d08ad4bbdcbe27c5a93398726a59f60",
-    "html/strict-on/embed-video/markdown.html": "8674cbaa9b1477eee8d576c53dfeaa27088111b81dc992b6f5c179a3b4833993",
-    "html/strict-on/embed-video/mkv.html": "158256ed2c4fac83ce4e24a83d9a0609bed3b297afecf0c03365b8206792f4c0",
-    "html/strict-on/embed-video/webm.html": "f3ba117b67ed132b9548c210d56f72809e9aad05a6196f4f8ed5cd8d0206e8b1",
+    "html/strict-on/embed-video/markdown.html": "5f7a307c852432db35397ce0e8e5d220c9485726694f52dd0d9e9efbafd2b04b",
+    "html/strict-on/embed-video/mkv.html": "e387fc5e5a3bfc8ffc958f67b3d636842ffb63889eaca29bedf696bbffec785e",
+    "html/strict-on/embed-video/webm.html": "7add20858174b452d633762702b3f9800163c8da5e1373a3fa0a33d95fd2d0df",
     "html/strict-on/link-accents/decomposed-embedded.html": "ed5815820a70bb440ba89e88ea859f262df94f7d19b88d25d0748ff3dd2deb49",
     "html/strict-on/link-accents/decomposed-markdown.html": "f2b3a27329b1d40a65ce44cad4a115c0d2cd69e46d7329d423d7615f957eb688",
     "html/strict-on/link-accents/decomposed-to-decomposed.html": "2fb404ac25c0bfdc99338846afda1f9efab7f4bb191acc6c56fb9725d6cf6058",
@@ -5905,7 +6808,7 @@
     "html/strict-on/link-case/lower.html": "aaa0f4d8d9d7402bc42c4500ea441d8f84ce36a7d0ffe9878a4ac777c96537c1",
     "html/strict-on/link-case/markdown.html": "de5b5a26bd91ad2d84b05cfaf375082c4c7cfb9a0d6f7e86cb524b21e61d2694",
     "html/strict-on/link-case/missing-in-two-ways.html": "31d12bfad22fc2721d7ada443dfa7fbf6127ec1df223a50eec65fbf528042cf8",
-    "html/strict-on/link-case/picture.html": "90c408847cefd947db679a14ece5a68553f18b1d7d057a99d82fa6fcbca798eb",
+    "html/strict-on/link-case/picture.html": "eab5072d1f1c55c9ad69e4ee7f64ecb681483dcb801ee56d9d4642b67431e1e6",
     "html/strict-on/link-case/sharp-s-capital.html": "f0df9b237e60e52634fc31494059c8eb0ec5fac1fa29775f05df4969ac018ead",
     "html/strict-on/link-case/sharp-s.html": "a973269324e22ef1bb3de47c917a20eacf3baa609c9aae6412ad2f2992171e5d",
     "html/strict-on/link-case/two-notes-small.html": "b1bc3049df314f410a8c91103d8d41bf64da60788f8527445d814392e60c0065",
@@ -5935,12 +6838,15 @@
     "html/strict-on/link-characters/two-spaces.html": "28fa468dea580327af27eebd38b23f79df15decb9cdc625d2840c3ec2c05163b",
     "html/strict-on/link-characters/underscores.html": "a53b32cfdf050cc63ed60efe4a70ed5d5d540aef7b621af594b8aa374f90bcbf",
     "html/strict-on/link-duplicates/all-in-one-line.html": "95949c0b0031d6921421d60c57c425e90bdb1c8aeeb3c1a30bcbc5e5bd307932",
+    "html/strict-on/link-duplicates/choice-shorter-path-by-accents.html": "59c33b37d5c2726d96a691b58482cb9691d168a7a889c65ac5f1f0a44672a945",
+    "html/strict-on/link-duplicates/choice-two-emoji-folder-and-three-letters.html": "ec1385ca91ca8f4c76263d60bc736c36c6a9e4ae48c8b454c464ef420682b09c",
+    "html/strict-on/link-duplicates/choice-whole-path-before-near-in-embedded-note.html": "757e953fccdf5df4a2a38fec02eba5881c42e6c4aa1db0b50de698c5b9b6cca1",
     "html/strict-on/link-duplicates/end-of-a-folder-name.html": "3c338b3575d0f0294bdac756b1b4b627ef2eb635c7419474f768ec24efa6f85c",
     "html/strict-on/link-duplicates/in-embedded-note-one-folder-up.html": "173169d2467c2da78d7a16e0d17cd5a6b7b3fef0c354c9c2b405f1206a9b6f8a",
     "html/strict-on/link-duplicates/in-embedded-note.html": "6172a1dd0f54296f0c90cb31fa06e8d27f812b2763dc6bc1d8328e36dd5bd661",
     "html/strict-on/link-duplicates/last-folder.html": "4b8230c726b9d8de1db9fa18bb074d2aa342aff45ea53c9c5ce293f9c6fea91c",
     "html/strict-on/link-duplicates/name-only.html": "81c3e018903f1f0de0b9eeb649989e3f448aae6e25987adc6bc9f641b0ef6acf",
-    "html/strict-on/link-duplicates/picture-in-folder.html": "3147e82bbc7d93d69b9ef6589f1f61e21c5509a917e54156474d56e9ba474cff",
+    "html/strict-on/link-duplicates/picture-in-folder.html": "0b163236fb0425ce98a4c6375e8c86b4364a819eab252562fe2435b374771f01",
     "html/strict-on/link-duplicates/shorter-path-later-in-alphabet.html": "f8c83459ccc8ec27dd2bdce37da91373383ea41eb6be3247218ae79222a8ff0a",
     "html/strict-on/link-duplicates/skipped-folder.html": "82839793bcbca3bbbbe96918d7f195358b38af37bb2eed57e22fec32f101c7d9",
     "html/strict-on/link-duplicates/whole-path-with-text.html": "66f818dce0d09741849a6a4a50f00feeb6b02bb764b8682e78a104a857a9b360",
@@ -5974,8 +6880,13 @@
     "html/strict-on/link-headings/title-of-the-note.html": "c3344a8533f0390c69867d387aee95542052477596ed83e2543d421b61382637",
     "html/strict-on/link-headings/two-with-one-name.html": "bed0bb3e56c49545a6021e08f170c8a741b138a33e67db1a74780c3fbf637724",
     "html/strict-on/link-headings/with-hashes.html": "a2191f7ad04f88bdf7dbe4769e00e4e70b4f1f8b3cf70d44e3aec6d2b580a290",
+    "html/strict-on/link-html/tag-note-as-the-app-writes-it.html": "1ada127d65000e09b671a43a25fae188da7dd2ca540a946909568a2f4e2ab300",
+    "html/strict-on/link-html/tag-note.html": "8d0030b68196cdb7ca86c9593381bdce2b395793e7dd3204a2decbb86c55c5ae",
+    "html/strict-on/link-html/tag-picture-from-the-top.html": "891fc1332243f49652e403d6d08d2d0bb304454f2a05f112d82ac554e582d0c5",
+    "html/strict-on/link-html/tag-picture-name-only.html": "c8e5060de2271d2a938fee2eef1dc31f47f5d1f0a10e95285ad450f21638bcd4",
+    "html/strict-on/link-html/tag-picture.html": "6f7eba61b51d4049dd93f7a40aa6ee057c0124d23bcb575262721b932d28c30d",
     "html/strict-on/link-markdown/angle-brackets-without-text.html": "1112af318e474d7198d2afa44e2e4f453d390aa26f72fbcdf3e853a2b81b2a24",
-    "html/strict-on/link-markdown/by-reference-embedded.html": "416053bcfbe7b11de6de48b774f465a070e6423d13d55ae4d6e1516e9598c24a",
+    "html/strict-on/link-markdown/by-reference-embedded.html": "69a968fee249f65a9557f09857e8e7ffff26e813aa8d4f9036b4b94ad2fb02b0",
     "html/strict-on/link-markdown/empty-text.html": "8f6c8d467a4c49abd336636324b700eaab856b92b2657c7597becc491eb7a3b2",
     "html/strict-on/link-markdown/heading-nested.html": "25334d08d7afc0bd48e6c407f0a99a3d17fda22a7e1a60cf099ebdf52eba74d6",
     "html/strict-on/link-markdown/heading-space-encoded.html": "a6ee0e8b13d90caff60783af7cbb00de7bfb27841a83f264c91a54833e094171",
@@ -6055,7 +6966,10 @@
     "html/strict-on/shared/Letter.html": "c96fcb842fd2a556cb0e3ffc37d0806fb0478b94bd8a59ee55b6e256d74754f4",
     "html/strict-on/shared/Mole%20crane.html": "9c01fca6b9a2f7742fea055f530a1d91f1237f1e72e123e8615af69d6894484c",
     "html/strict-on/shared/Old.html": "a2aa32baaf1f8e2bd6bcc470843112ece3054e695308accbd4f057e96dbefc08",
+    "html/strict-on/shared/Pier/Pilot.html": "f6bf58d9c6baf8f78c03a48e9db9fd1e60922c3e269cd3009c77a86df6681a2b",
+    "html/strict-on/shared/Pier/shared/Quay.html": "efe61bca7e930e0dff13039eaf4f782ef6fe96ad96876cb85eefabbc234b5ca4",
     "html/strict-on/shared/Q&A (draft).html": "0f720a3b054c48ce9aff9bf2c286eeada168254a9513d3b035e4591748c6d63e",
+    "html/strict-on/shared/Quay.html": "e5a1584b0e6f2ab2bab248ed1f3160ed9910d34c14197988e366e94d9294ccfd",
     "html/strict-on/shared/Release 1.2.html": "f84a03a8b27437402ed0192e27b29701ca3d19d285771cce4d8c1c76c292e0bd",
     "html/strict-on/shared/Ring/Ebb.html": "fd430e2bbdf85de1c3c0ea4d4f9a5f5d98d1dbe8710ff0c6ac91e576198bf1f7",
     "html/strict-on/shared/Ring/Flood.html": "2e919509ce73b815ab60a0a06864a4723bae182afb237d71f7481048fedbf8cc",
@@ -6103,17 +7017,24 @@
     "html/strict-on/shared/west/Lantern.html": "faae4aef039a51d0bdd730408cbe3e5ceb8fc3906a4d870bf8ac8bd56ec5752a",
     "html/strict-on/shared/west/below/Hatch.html": "d55014cf91f036ec472d6cc3712b30236576cce6be5b79200502b69d5b33f204",
     "html/strict-on/shared/x^2.html": "2325f417ec9caab37f764dfa07b28c15abf0cfc2b52760994a700a9ff616fd2e",
+    "html/strict-on/shared/xyz/Cove.html": "3ccbf3e4838b13667dafca5354e1c20286dda2aaa9be16358908fbd8767b2fac",
+    "html/strict-on/shared/xyz/Inlet.html": "9e72b5a3d9eb8e98a551cd044f86796ce9c52fb607eb27c278587bccd583a78e",
     "html/strict-on/shared/Ölkanne.html": "a3068a41aa3a23cc4050a9f092c4161b8a25804d7c58bf1c3dc1d498a0c1ad09",
+    "html/strict-on/shared/éé/Cove.html": "e39c3c701031bc65d13863542364a36ef556d17288fdbfea4f1dc2db74eced7d",
     "html/strict-on/shared/İzmir.html": "1d00f6dbb2b7a6c0966ad28e0c25a62ec1ab80f98e792d9d4703eca95e579616",
     "html/strict-on/shared/灯台の歴史.html": "dba5d20f8d71082dfff4fc37b70c517a98ae272e5d81b5654a3310f090aa1aff",
     "html/strict-on/shared/등대.html": "c21c2e7bc1c29a653884b1f07ea270ea3f29cd5a2c06c32c40b9071fa3016c22",
     "html/strict-on/shared/🐚 Shells.html": "4b8ebea06ad11abe9814c884fb90c5fcdbb15aea1f6c3c92e3164c7dd303fd1c",
+    "html/strict-on/shared/🐚🐚/Inlet.html": "1c53cfc45d2fca7f6fe10d9b0c5d29ef6b275572bc8cce2a0b970c50d2acc12a",
     "metadata/embed-audio/in-text.json": "6cb01a4fb113c598cfac5cd446a01eae2a22a95a61c02c35f82eb95549580e49",
     "metadata/embed-audio/link-not-embed.json": "a4343c643dd8fa012c117ee32897550e5a0e0553e5de5aa6269d1236cd446a27",
     "metadata/embed-audio/m4a.json": "c4e24f8753d2a40d5bda5adf2882d4e1cd460c7a639492268e6d1f51870315f9",
     "metadata/embed-audio/markdown.json": "636ce1ac9a98865f10cc6840e20bc40a87d1abbfe649755522b31fb462b21b0b",
     "metadata/embed-audio/mp3.json": "df17fab332cab8eee4cc45170c38b13f1fb67f8487869472adef1462f5210bfe",
     "metadata/embed-audio/shown-text.json": "bd08fab01a3dcd01d4e95925b5b67cb9a0992fe74fcb62e37e65f0794ce2b010",
+    "metadata/embed-audio/sound-flac.json": "4093d6e9bf7f172e5fb08164cf4fc6fc41c5d2027969093ad7377afe114d6d9b",
+    "metadata/embed-audio/sound-from-a-second.json": "5a962c461751eb3a34dadd87244d1495ae1c86a99666765f5e2dcdfe64fdd51e",
+    "metadata/embed-audio/sound-three-gp.json": "61b1cae975ca84d77cb24e33ba3cc887d2aeab3cd5f02afc4f27b34232fbf23f",
     "metadata/embed-audio/wav.json": "15270adcbf088ae21eb03827367f09ee30306457d02ca871b4481f4d8c219424",
     "metadata/embed-blocks/code.json": "ef6e7ac3e15d5e9de5712251deb5aa479356e456787e39b3708d8cf35423123c",
     "metadata/embed-blocks/formula.json": "bb7ebcccfb6eb0a6ec181147eec23600a0704f3288ae40ea1426f4835014d9a6",
@@ -6121,6 +7042,9 @@
     "metadata/embed-blocks/in-text.json": "75b3d82f8ca45aa3524f52f33f3fb0904c83736741a4488a0171b646d4ea27ad",
     "metadata/embed-blocks/missing.json": "f9e5b15da60a18dc025c6f92998e149e8e0d8846924eb16687e745665cf9e853",
     "metadata/embed-blocks/nested-item.json": "2f6fdf39254108c0b42cd6b85bd57bfdc97764b702c6520253e21e554eb4e4d7",
+    "metadata/embed-blocks/one-callout.json": "101c676d3abc58c3ee0f26bcfdc42d2d62d0538ca40a3fda9877c3a4ad17c18e",
+    "metadata/embed-blocks/one-numbered-item.json": "15cc01f406705742bfbc3dc1ba7caccd151bd3d442e85b8b95f6c64f698a433c",
+    "metadata/embed-blocks/one-quote.json": "3b0d6e9a0ce5b22190e862d7d66d7b216e29c52d87b83e1234639c3c03a3ead2",
     "metadata/embed-blocks/shown-text.json": "319e7daa6e286c2fa429624662966a8571f1621560c99fd9aea89658f874e1db",
     "metadata/embed-blocks/table.json": "b8b860b1482a77cbfed01284d2e9023a698191acf13fe79744f7a901cc82e112",
     "metadata/embed-blocks/two-with-one-id.json": "5a99d4a7c811a88d524bd6ebcdd23b53ea2fdff28faadd1c8e86225e0c6d5104",
@@ -6135,6 +7059,9 @@
     "metadata/embed-cycles/ring-of-two-from-the-other-side.json": "747dfeba164c3ec45597b4588af0d3e6ae421c4b1a170d8c34d60aaa90b0824b",
     "metadata/embed-cycles/same-twice-is-no-cycle.json": "acc0cec9cfe3c8e377436e7c21ed8b802558a431bdc70abdcaeaa81f5a801cba",
     "metadata/embed-cycles/sections-of-one-note.json": "682a3ef750cb6e51bdb7070b7c251b7b8423087ed56e736921069d433d9f0fce",
+    "metadata/embed-files/other-base.json": "f570bc68b0fb09f1e2d4866afdde4145858bab307e2cb4920311e71d0d60a963",
+    "metadata/embed-files/other-canvas.json": "d4a369dd5820bf94775fb5a1bc1ddedb7bf5f0535e6ff6f0f41d3c119fcf5b27",
+    "metadata/embed-files/other-csv.json": "5596bcc1d2f42ef386b16611d1045c342d8425011f28e4db878415c109a24a14",
     "metadata/embed-images/alternative-text.json": "3ef7e54db439582efb8ba422fbea23028e4d8ca933efb72f1ec404c341a92324",
     "metadata/embed-images/bmp.json": "c1973c29bbf5df9af001b8fa5ec0fc54af987f3030a17678860224a3c01f4bd0",
     "metadata/embed-images/gif.json": "39d33124341f9fbc75795a26e01f25efb67f2b1b4e949d4027ac0ac487a31e19",
@@ -6146,6 +7073,21 @@
     "metadata/embed-images/not-a-picture.json": "d368fc45a44a91094777fb4ba57068a7181302b92fda7359907271552ce429c6",
     "metadata/embed-images/other-site-width.json": "c4ec0618c517a704d42cf3d772cc13189120e1137a8a52734ad5cd6dd7ba2f6e",
     "metadata/embed-images/other-site.json": "19c4ce7ed62b31c18136f494d5ac4c2e2b02fa07313723026df1639692f5bb46",
+    "metadata/embed-images/picture-avif.json": "8d313beb6c21b84324d27b3d6dc7191d0ffdeb90905e11904e9e9e9e8a914bae",
+    "metadata/embed-images/picture-in-heading.json": "c120bab35a521bfbba8339ed8539e0aa7767f76f15465859664338ca9b4cd88e",
+    "metadata/embed-images/picture-in-quote.json": "8deb47e988d133779afaeb08660a90c7538f4a11d358eccdffa76465cf8f2604",
+    "metadata/embed-images/picture-jpeg.json": "00854ea8a417365d9f96bd134e92bc26d2ecb83bddada181cef2711cfe062190",
+    "metadata/embed-images/picture-jpg.json": "456d8b3bce0a5cf8268ceef8ca91c124c397a26da80607d4210e4ff332bc4191",
+    "metadata/embed-images/picture-markdown-angle-brackets.json": "37b7426bb6a9f0d9b99c8c8afced93dacf4d6ce6d132412948747cf614030dba",
+    "metadata/embed-images/picture-markdown-percent-code.json": "483e9ba7122469217f4c3a2703839189ded66e3ab45ce656b4e81fa936add48b",
+    "metadata/embed-images/picture-markdown-pipe-and-width-only.json": "d6cfcc8464370add2b81e9f2db02ebafa0303d8f7ca8f858fb8cb92c39af8233",
+    "metadata/embed-images/picture-markdown-title.json": "21819db8ccb325ce4fee861bb6fdf9a09448b5632d0fde82b69777ee38538d72",
+    "metadata/embed-images/picture-markdown-width-only.json": "ad5c2ee92bb9788347303475f9f1f5bcd06bb48796cdd3cf51e8291f823421e5",
+    "metadata/embed-images/picture-spaces-around-pipe.json": "0dbd8544460914af177b1bd1c1a1024cef4af931c0cd12f0c2005178beec0d38",
+    "metadata/embed-images/picture-text-right-below.json": "a8ad63ff038deddc6b8cbaf979189f60800e219c39c845cc9dc7da9a804e5d54",
+    "metadata/embed-images/picture-touching-text.json": "473ec82e9d28b2e2626d39e01b75874fcf695892fad012bdded2edcc5467af46",
+    "metadata/embed-images/picture-web-address.json": "5d16605d280394a1d58860de044b1b6858c6539c848373ef91df242a34f524fc",
+    "metadata/embed-images/picture-width-and-text.json": "891852319c5b2bdeb28faa3e67823279450ee4bf1934f956025c6e9ad1efcb0f",
     "metadata/embed-images/pipe-only.json": "87cb006110bfcb640f23c01232d38704f2cc67c47fefbd29bfb269f04d57ade2",
     "metadata/embed-images/plain.json": "3b35a8a7cb28da9574ce3c983fecf184d3df017c012f985ae5183d66e318d6c5",
     "metadata/embed-images/svg.json": "79928eccf26749c71d21d29b148ae64bf3ef8b4f89cdefaf477c24e44ddfc02e",
@@ -6181,6 +7123,10 @@
     "metadata/embed-notes/shown-text.json": "84e6fc8e264efb2189b0f0b20b2583599b5f2b44b2a1ccc27d4719ca8d0d3031",
     "metadata/embed-notes/twice.json": "ee6eb18004b6b7a80036edc8627f851c3a01aec5cfe619647eeb2f8eae737d77",
     "metadata/embed-notes/two-in-a-line.json": "bb53169edf3a045e6154abf2c79b09a85f7810d37530d831da42f36752918f29",
+    "metadata/embed-notes/whole-in-heading.json": "18b932cb3f333696a43d71ad6ccbff5308ad8fc1974fa61781c424ff07157028",
+    "metadata/embed-notes/whole-in-quote.json": "c658a4c6afd61cf571a09f6b34a191b7a331b604dd836c5c95a1a6a6ea35de3e",
+    "metadata/embed-notes/whole-text-right-below.json": "67bef2aa1fa3771e9869f16323185489c49f85ab43717bc38ad54a58e69cff44",
+    "metadata/embed-notes/whole-touching-text.json": "e04924cb2273f8b4e456950b6a9d75f088691e3f5d326fc607ffaaa9567412f5",
     "metadata/embed-notes/with-everything.json": "1c0bc4fd7bd9480d01d0adf31b75813159406642711b146db8f8c196d6ab256c",
     "metadata/embed-notes/with-own-footnote.json": "1d3f34dd438b72ff277a81b99344129f51441b7535422bf26a5b0b1298410829",
     "metadata/embed-notes/with-properties.json": "845142fd3c0ff2a95dbf9db3c213d5be030fddeb7ebb32fa4489ce23f56b1e08",
@@ -6194,6 +7140,7 @@
     "metadata/embed-pdf/page-and-text.json": "28a6bfefe7f143c7a94c0dbc14a1bd1aeb0aa7e3db8624e7f4b9e9f341dfafdc",
     "metadata/embed-pdf/page-that-is-not-there.json": "eb65d684eebf7edff610748bd94048d79dc5525d41a4050d7b411108ab064b80",
     "metadata/embed-pdf/page.json": "6203c85286d211aebaefaf5af3086840380897a2f7247809fde921f137f02922",
+    "metadata/embed-pdf/pages-page-and-height.json": "b949f5b37bc70c04e4b5b9eb267f6bffa64433a1b1bae50038afc5a8d624ca51",
     "metadata/embed-pdf/plain.json": "ca00b267326d78ceda3a4bb0a92efa592c02c06703c7f2e31cee4e07be17a461",
     "metadata/embed-pdf/shown-text.json": "d058902f37e8cad5f5fee1d120718afdf905dc67f4953d7dff9f5684e489e0c1",
     "metadata/embed-pdf/width-and-height.json": "b1914153f02b2f227ebb64734100ea52d949f8b803ec438b6ce46e92ce021f9d",
@@ -6210,12 +7157,16 @@
     "metadata/embed-sections/missing.json": "624d1624412ec55c4784d736c6e749e36276b9b03c33046006ea681918ef0bee",
     "metadata/embed-sections/nested-wrong-parent.json": "3f99f12214fb8496cf642d687e5d04f4d00e47ba311dc2296e15f006b97bfb23",
     "metadata/embed-sections/other-letters.json": "f34b8e302da4d5bb50a19b7de87e3696a86f1bb24c20e9bd5f54ff8414c16cec",
+    "metadata/embed-sections/part-shown-text.json": "6345535f8a41d3c993785470f6781ba00c982386f8e94e625f7ae6dd2aa5f0d0",
     "metadata/embed-sections/question-mark-left-out.json": "1ae45061fb2508eb4ad62a62d634907119560f7d8673cf99563864865c9ed2d9",
     "metadata/embed-sections/question-mark.json": "94f8eb6d6475ae5ed94f598d3673c4c7e93be943d978893026744669b9a9170c",
     "metadata/embed-sections/tag-in-heading.json": "bfd71cb6bf7eca4652c887c5e11a1db7e58a8289f4f39fc1c25f3c22f27b6066",
     "metadata/embed-sections/two-with-one-name.json": "ab8882b0a9414391e7c5729de4f18965d6df01bb1fc270f05f77c2b1f842bbff",
     "metadata/embed-sections/whole-note-by-title.json": "2d930e629b00da4fc120e333ba9ea0a4611cff8bb3654b6bfe6782aa892b1561",
     "metadata/embed-sections/with-deeper-ones.json": "70d4e589683d574d8e2f0fd8be19a29dd8275e5a4705beb11e988eacb3390898",
+    "metadata/embed-video/film-mov.json": "32a330670e8efc65fd31badf41986fa4505e20b8e1871931755f1a93935acedc",
+    "metadata/embed-video/film-ogv.json": "8c01b3dd11e960a2ecdfe86527b7518c1d2f42372aaa5ce58905ffa4e0ac0dd1",
+    "metadata/embed-video/film-width.json": "cffd20bf407671828ecfb2d179dcf308c0da7de0c803eb3cc04cae68ab004736",
     "metadata/embed-video/from-a-second.json": "ca7d8c56f3d84507dae5eff026942d448638d988f9a29fac2d81d9773ef9273a",
     "metadata/embed-video/in-text.json": "616e5d38508b3ebe79a3e383addd3b99f74b5feec3a516d7e5dbd6054e0b2b12",
     "metadata/embed-video/link-not-embed.json": "77e9af9d1c07162fa8b09cd269d71fff843fb4ec2144f5cb9751a8f469d29baf",
@@ -6289,6 +7240,9 @@
     "metadata/link-characters/two-spaces.json": "db8f28ba9586b6087e9389231672451cb9e64ff7f5013c6f3af29bd5fa7ceb06",
     "metadata/link-characters/underscores.json": "f9b199a3a10c501b41b77f6c226f067b0cd9b11df8a502d674a09759ba586ba9",
     "metadata/link-duplicates/all-in-one-line.json": "fc89ae9f73ce29a8874d8181fba9b3a5d9354179fa18e28952eb15fc30fee02c",
+    "metadata/link-duplicates/choice-shorter-path-by-accents.json": "0f3b84425c6bb8e374b1c084705a00049f394da7a6f835806b3fef10c7e05553",
+    "metadata/link-duplicates/choice-two-emoji-folder-and-three-letters.json": "965ef914fa573b1fc16d4c3de452e10a1e63052ba18b322559608600322ddced",
+    "metadata/link-duplicates/choice-whole-path-before-near-in-embedded-note.json": "87adcbd9a55dabee967c4346caaffa923710f317dab805d49bb86def3bce8adf",
     "metadata/link-duplicates/end-of-a-folder-name.json": "11427c9801dbe4ed08094ea5823dd3fa1542b8e0d8beb859bed72925c27f5b08",
     "metadata/link-duplicates/in-embedded-note-one-folder-up.json": "c0309c7af2d652c64d13104e7a2c707980f3ed6598d56e434fc5ed6de740c695",
     "metadata/link-duplicates/in-embedded-note.json": "b3db9c536e2e27f2091c66ee6910aa98266c1c9090e4017ec07df0393bd3dbe5",
@@ -6328,6 +7282,11 @@
     "metadata/link-headings/title-of-the-note.json": "9e48cfdc07cacbbe49f7d71545b4aa95c40a9b7eca3456262cfb4534357689ce",
     "metadata/link-headings/two-with-one-name.json": "e15ae2c08745b8b14cb3a7faca628258c4055f4e0ef369a76a113f58acbf5dfb",
     "metadata/link-headings/with-hashes.json": "255e20ad57ebf60dfccf58acbf1d73f1e2fff73ab5ef47c1a808f1a991c4eca1",
+    "metadata/link-html/tag-note-as-the-app-writes-it.json": "6675c118a605899496af10b7e3de069c0edfb13da830d82729fab84da624c2cb",
+    "metadata/link-html/tag-note.json": "46c78710f0c5a86f536627a79fc31954c147cc985d92327277eeec274cb116c5",
+    "metadata/link-html/tag-picture-from-the-top.json": "833dbc692d81004ff026294d7df37d997e5117e6e5dee2463bc7348dafa7ee7f",
+    "metadata/link-html/tag-picture-name-only.json": "ddbad13279365e790c7315903f94b38c6cec804797f1a36f77433da2b83c5be0",
+    "metadata/link-html/tag-picture.json": "c37d0f97a71c28857b30ca24c4f4dabd52d8191d8ab23fb869aa7328665e5b69",
     "metadata/link-markdown/angle-brackets-without-text.json": "6929ede62be21c800d7a8d6ccb6ac2da79d55fd5937791bfaea7992b0a4a1e29",
     "metadata/link-markdown/by-reference-embedded.json": "e887b7a2661c736d7efc29f7b3c67a218c9cc396a0cbea498bb4acb574121fa6",
     "metadata/link-markdown/empty-text.json": "8cbdf3378ab1c860e4baab35805a42cd47486388d1bc1f6b29443a82f3be979b",
@@ -6409,7 +7368,10 @@
     "metadata/shared/Letter.json": "b6008abf60c8ac3d7f9abc3db76d6daae937dcf5a5b7c8277647d6fce8934674",
     "metadata/shared/Mole%20crane.json": "49967c24b4e188ebf7d3274a232d8382641e019f88c159fe931a9f14b81560c8",
     "metadata/shared/Old.json": "19c4ce7ed62b31c18136f494d5ac4c2e2b02fa07313723026df1639692f5bb46",
+    "metadata/shared/Pier/Pilot.json": "cf9d2c3bb808892c7ce0feb2fe961ca4dd3d800afa48f2704b1df3d60694139b",
+    "metadata/shared/Pier/shared/Quay.json": "6e6c60034e7056e5c8db935c5eba44b3e516add2e9a206b64320fabca50a9f34",
     "metadata/shared/Q&A (draft).json": "37a0036060d269bb879c3744f920f2c0f2a28d80553a09f7f97fb4a79c825c03",
+    "metadata/shared/Quay.json": "452d85c49f22523626fd78dca2ac3238b224fa37fa4d64e1b03c60e2322ce6c4",
     "metadata/shared/Release 1.2.json": "6e6c60034e7056e5c8db935c5eba44b3e516add2e9a206b64320fabca50a9f34",
     "metadata/shared/Ring/Ebb.json": "10d1c9741879eb257424100721a3debd48fe7fd8aae09bb966babcda1f78b413",
     "metadata/shared/Ring/Flood.json": "38b9b8a3d1b7e7fed359dfb2c9bc516428219faf4b4f2c33a4dec6915de71207",
@@ -6457,10 +7419,14 @@
     "metadata/shared/west/Lantern.json": "cb56252e68725e8e75ed19bc03cb6fc170c80c3582b6c8bd2ad9817eceb13d1a",
     "metadata/shared/west/below/Hatch.json": "279a5405d4e4b92995af660caebc144d13e13cae71107f8f9b0301ed88670084",
     "metadata/shared/x^2.json": "4b5c78be3c7d364945f2d8d25f85ddbc48c98d113b64c261de399988c8bbe4c3",
+    "metadata/shared/xyz/Cove.json": "11e0e9d6ff570611018c6facbb6cdc75a9bb06b42bfc56cbb33c5161cb28d3aa",
+    "metadata/shared/xyz/Inlet.json": "34c8413a59eb7a4009bed4a57bd74f56549268eea15d5b3e6909b9bd96b4706d",
     "metadata/shared/Ölkanne.json": "74db33c55b806b8943f5dc274dfb3afe6cee58cbc3f2a2ef61ee7fabde8719b0",
+    "metadata/shared/éé/Cove.json": "37a0036060d269bb879c3744f920f2c0f2a28d80553a09f7f97fb4a79c825c03",
     "metadata/shared/İzmir.json": "34c8413a59eb7a4009bed4a57bd74f56549268eea15d5b3e6909b9bd96b4706d",
     "metadata/shared/灯台の歴史.json": "fa6d58c34c39ea759f2c2df0556856239ffced236f860966fbd8e01822a8626a",
     "metadata/shared/등대.json": "e7cd6dcb754a0f36caf45963247e5723c30ee28d2b436e6efd22535a7f5a2190",
-    "metadata/shared/🐚 Shells.json": "a8c7ae15f63b91441da285513a6138927e1336993947fc3390111c28eee6be55"
+    "metadata/shared/🐚 Shells.json": "a8c7ae15f63b91441da285513a6138927e1336993947fc3390111c28eee6be55",
+    "metadata/shared/🐚🐚/Inlet.json": "c7f2f6f38076a46a72d9eee46c089f1f2b9087096cca685c9c5b961215c86d81"
   }
 }

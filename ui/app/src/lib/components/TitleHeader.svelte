@@ -1,9 +1,16 @@
 <script lang="ts">
 	import { tick } from 'svelte';
-	import { ApiError, renameNote } from '$lib/api';
+	import { ApiError } from '$lib/api';
 	import { displayTitleFor } from '$lib/display-title';
-	import { computeStem, hasFrontmatterTitle, validateName } from '$lib/title-rename';
+	import {
+		computeStem,
+		hasFrontmatterTitle,
+		oldLinksNotice,
+		renameNoteWhenSaved,
+		validateName
+	} from '$lib/title-rename';
 	import { tabStore } from '$lib/tab-store.svelte';
+	import { LONG_TOAST_MS, toastStore } from '$lib/toast-store.svelte';
 	import { vaultStore } from '$lib/stores.svelte';
 
 	interface Props {
@@ -57,8 +64,10 @@
 		saving = true;
 		error = null;
 		try {
-			const response = await renameNote(vaultStore.currentVault, path, trimmed);
+			const response = await renameNoteWhenSaved(vaultStore.currentVault, path, trimmed);
 			tabStore.rewritePaths((p) => (p === response.from ? response.to : p));
+			const notice = oldLinksNotice(response);
+			if (notice) toastStore.add(notice, 'warning', LONG_TOAST_MS);
 			await vaultStore.loadNotes();
 			editing = false;
 		} catch (err) {

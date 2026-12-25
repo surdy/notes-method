@@ -38,6 +38,8 @@ The answer is the same whether or not such a file exists. Paths that come from a
 { "error": "Invalid path \"../a.md\": it must stay inside the vault folder" }
 ```
 
+A request that creates or replaces a note answers `409` if the folder of the note is moved or deleted at the same moment. Nothing was saved then.
+
 ## Version Negotiation
 
 All daemon API and admin responses include compatibility headers:
@@ -475,6 +477,10 @@ Merge frontmatter fields into the current note, then run the save pipeline befor
 }
 ```
 
+**Errors:**
+- `404` — vault or note not found
+- `409` — with `expected_hash`: the note has another text. Without it, a text that is saved at the same moment is read again and gets the fields as well; the answer is `409` only if that happens again and again
+
 ### `DELETE /api/v/{vault}/notes/{path...}`
 
 Delete a note.
@@ -499,6 +505,10 @@ Append content to an existing note, then run the save pipeline.
   "hash": "0f18d0..."
 }
 ```
+
+**Errors:**
+- `404` — vault or note not found
+- `409` — the note was saved again each time the content was to be appended, so it was not
 
 ### `POST /api/v/{vault}/notes-section/{path...}`
 
@@ -610,7 +620,7 @@ A move never replaces anything. A move onto the same path changes nothing and an
 
 Rename a note within its current folder. The `.md` extension is added automatically; users supply only the bare name. Case-only renames (e.g. `Foo.md` → `foo.md`) are supported on case-insensitive filesystems.
 
-After the rename succeeds, the daemon rewrites every `[[wikilink]]` and `![[embed]]` whose target matches the old basename across the vault. Frontmatter, fenced code blocks, and inline code spans are left untouched. The wikilink rewrite is best-effort: if it fails, the rename still succeeds and an error is logged.
+After the rename succeeds, the daemon rewrites every `[[wikilink]]` and `![[embed]]` whose target matches the old basename across the vault. Frontmatter, fenced code blocks, and inline code spans are left untouched. The wikilink rewrite is best-effort: if it fails, the rename still succeeds, and the answer says what was not updated.
 
 **Request body:**
 ```json
@@ -624,9 +634,17 @@ After the rename succeeds, the daemon rewrites every `[[wikilink]]` and `![[embe
 {
   "from": "Inbox/Old Name.md",
   "to": "Inbox/New Name.md",
-  "references_rewritten": 3
+  "references_rewritten": 3,
+  "notes_not_updated": [],
+  "links_error": null
 }
 ```
+
+`notes_not_updated` lists the paths of notes that may still link to the old name, because they could not be read or written, are not UTF-8, or were saved again and again meanwhile. A folder that cannot be read is listed by its own path. Notes deleted meanwhile are not listed.
+
+`links_error` is `null`, or says why no links were updated at all. The note has its new name nevertheless.
+
+A text saved while the links are rewritten is never replaced by an older one.
 
 **Errors:**
 - `400` — empty name, contains `/`, `\`, or reserved chars (`:`, `*`, `?`, `"`, `<`, `>`, `|`).
@@ -635,7 +653,9 @@ After the rename succeeds, the daemon rewrites every `[[wikilink]]` and `![[embe
 
 ### `POST /api/v/{vault}/folders-rename/{path...}`
 
-Rename a folder within its current parent folder. If the folder contains a same-name folder note, the daemon also renames that note to match the new folder name. Wikilinks and embeds are not rewritten.
+Rename a folder within its current parent folder. If the folder contains a same-name folder note, the daemon also renames that note to match the new folder name. Wikilinks and embeds are not rewritten: a link by name, such as `[[Kickoff]]`, still leads to its note, and one with the old folder in its path does not.
+
+When the answer comes, queries, search and links know the new paths. Semantic search follows with the next embedding pass, without computing the vectors again. Each note in the folder is announced with a `note.moved` event, or all of them with one `cache.rebuilt` event if there are more than 100. The daemon does the same for folders that are renamed, moved, deleted or added outside of Notesmith.
 
 **Request body:**
 ```json
@@ -1212,6 +1232,11 @@ Only `note_path` and `description` are required. `fields` is an optional object 
 { "path": "Projects/Migration to v2.md", "hash": "2d7d0d..." }
 ```
 
+**Errors:**
+- `404` — vault or note not found
+- `409` — the note was saved again each time the task was to be added, so it was not
+- `422` — invalid `due` or `priority`
+
 ### `POST /api/v/{vault}/tasks/toggle`
 
 Toggle a task to a new status using its content hash (blake3 of the raw task line). The engine finds the matching line, rewrites its checkbox marker in place, and runs the save pipeline.
@@ -1234,7 +1259,7 @@ Toggle a task to a new status using its content hash (blake3 of the raw task lin
 
 **Errors:**
 - `404` — task hash not found in the note
-- `409` — hash matches more than one task (collision)
+- `409` — hash matches more than one task (collision), or the note was saved again each time the change was tried; `error` says which
 - `422` — invalid status string
 
 ---
@@ -1482,6 +1507,11 @@ Apply routing rules to move notes to their destinations. Routing applies configu
   ]
 }
 ```
+
+A text that somebody saves at the same moment is never replaced by an older one: it is read again, and filed by the rule that matches it.
+
+**Errors:** as for `route/preview`, and
+- `409` — there is a file at the destination already, or the note was saved again each time it was to be filed; it stays as it is. Notes of the request that were filed before it stay filed
 
 ---
 
@@ -1834,12 +1864,12 @@ The daemon keeps a ring buffer of the most recent 100 SSE events. Clients may al
 |-------|-------------|
 | `note.created` | New note created |
 | `note.updated` | Note content changed |
-| `note.moved` | Note path changed (move or route) |
+| `note.moved` | Note path changed (move, route, with its folder, or outside of Notesmith) |
 | `note.deleted` | Note removed |
 | `task.updated` | Task added or status toggled |
 | `note.captured` | New note captured |
 | `daily.created` | Daily note created |
-| `cache.rebuilt` | Cache rebuild completed |
+| `cache.rebuilt` | Cache rebuild completed, or more than 100 notes changed at once |
 | `search.reindexed` | Search index rebuilt |
 | `config.changed` | Config file modified and parsed successfully |
 | `config.removed` | Config file deleted |
@@ -1868,6 +1898,12 @@ this to the hash returned by their preceding write to recognise echoes of
 their own saves and suppress spurious "file changed on disk" warnings.
 Events that do not announce a content change (e.g. `note.deleted`,
 `note.moved`, `task.updated`) omit the field.
+
+The `from` field is present on `note.moved` events of notes that moved with
+their folder or outside of Notesmith, and holds the path that the note had
+before.
+
+Hooks do not run for `cache.rebuilt`.
 
 **Config event payloads:**
 

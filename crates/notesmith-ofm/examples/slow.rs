@@ -20,9 +20,8 @@ use std::time::Instant;
 
 const SMALL: usize = 1 << 13;
 const LARGE: usize = 1 << 17;
-/// How much more is still no sign. Of texts of two parts, a fence without an end hides the second in one length and
-/// not in the other, which is up to 4.6 times as much. What grows by the square takes 16 times as much.
-const MOST_GROWTH: f64 = 6.0;
+/// How much more is still no sign. What grows by the square takes 16 times as much.
+const MOST_GROWTH: f64 = 3.0;
 
 struct Found {
     text: slow::Text,
@@ -62,12 +61,11 @@ fn main() {
 }
 
 fn measure(text: slow::Text) -> Found {
-    let per_byte = |bytes| {
-        let source = text.of_length(bytes);
-        let steps = parse_counting(&source).ok()?.1;
+    let per_byte = |source: &str| {
+        let steps = parse_counting(source).ok()?.1;
         Some(steps as f64 / source.len() as f64)
     };
-    let (small, steps) = (per_byte(SMALL), per_byte(LARGE));
+    let (steps, growth) = text.growth([SMALL, LARGE], per_byte);
     let source = text.of_length(LARGE);
     let mut times = [f64::MAX; 3];
     for _ in 0..2 {
@@ -84,7 +82,6 @@ fn measure(text: slow::Text) -> Found {
         black_box(extract(&note, "a.md", &NoFiles)).ok();
         stop(2);
     }
-    let growth = small.zip(steps).map_or(0.0, |(small, large)| large / small);
     let times = times.map(|time| if time == f64::MAX { 0.0 } else { time });
     Found {
         text,

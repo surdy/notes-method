@@ -26,8 +26,12 @@ VAULT_CONFIG = pathlib.Path("/vault/.obsidian")
 # Untouched copy of what capture.py prepared; Obsidian rewrites its settings files.
 CONFIG = pathlib.Path("/tmp/vault-config")
 LOG = pathlib.Path("/tmp/obsidian-stdio.log")
-# Tells capture.py why there is no report.json.
+# Tells capture.py why this failed.
 FAILURE = "failure.txt"
+# What became of each launch, for capture.py to collect while this goes on.
+OUTCOMES = "outcomes"
+# When capture.py makes this file, no further launch is begun.
+PAUSE = pathlib.Path("/job/pause")
 
 CLICK_TRUST = """(() => {
   const button = [...document.querySelectorAll(".modal-container button")]
@@ -202,39 +206,60 @@ def packages_sha256():
     return hashlib.sha256(b"".join(sorted(listing.splitlines(keepends=True)))).hexdigest()
 
 
-def run_turns(job, deadline):
-    """Returns what became of each turn, and Obsidian's description of itself, if it ever gave one."""
-    turns, common, timed_out = [], None, set()
-    for turn in job["turns"]:
+def run_turns(job, deadline, save):
+    """Calls `save` with the number of each turn, what became of it, and Obsidian's description of
+    itself, if it gave one. Launches that timed out are held back until it is known that they
+    do not end the run, because what is saved counts, also when a later run goes on from there."""
+    common, timed_out, held_back = None, set(), []
+    for number, turn in enumerate(job["turns"]):
+        if PAUSE.exists():
+            break
         outcome, described = capture(turn, job, deadline)
         timed_out = timed_out | {turn["document"]} if outcome.pop("timed_out", False) else set()
         if len(timed_out) == GIVE_UP_AFTER:
             raise Failure(f"{GIVE_UP_AFTER} different documents in a row timed out, "
                           f"the last while capturing {turn['output']}")
-        turns.append({"output": turn["output"], **outcome})
         if described and common not in (None, described):
             raise Failure(f"{turn['output']}: the environment changed from {common} to {described}")
         common = described or common
-    return turns, common
+        held_back.append((number, {"output": turn["output"], **outcome}, described))
+        if not timed_out:
+            save_all(held_back, save)
+    save_all(held_back, save)
+
+
+def save_all(held_back, save):
+    for entry in held_back:
+        save(*entry)
+    held_back.clear()
+
+
+def describe(common, packages):
+    installer = re.search(r"\bobsidian/(\S+)", common["userAgent"])
+    return {
+        "obsidian": {
+            "app": common["app"],
+            "installer": installer and installer.group(1),
+            "electron": common["electron"],
+            "chrome": common["chrome"],
+        },
+        "environment": {**common["environment"], "image_packages_sha256": packages},
+    }
 
 
 def run(job):
     require_no_network()
     shutil.copytree(VAULT_CONFIG, CONFIG)
-    turns, common = run_turns(job, time.monotonic() + job["timeout"])
-    report = {"turns": turns}
-    if common:  # otherwise Obsidian did not survive any of this worker's documents
-        installer = re.search(r"\bobsidian/(\S+)", common["userAgent"])
-        report["runtime"] = {
-            "obsidian": {
-                "app": common["app"],
-                "installer": installer and installer.group(1),
-                "electron": common["electron"],
-                "chrome": common["chrome"],
-            },
-            "environment": {**common["environment"], "image_packages_sha256": packages_sha256()},
-        }
-    (OUT / "report.json").write_text(json.dumps(report))
+    packages = packages_sha256()
+
+    def save(number, outcome, common):
+        """The page is there already. This appears in one step, and says that both are complete."""
+        path = OUT / OUTCOMES / f"{number}.json"
+        partial = path.with_suffix(".tmp")
+        partial.write_text(json.dumps({"outcome": outcome, "runtime": common and describe(common, packages)}))
+        partial.rename(path)
+
+    run_turns(job, time.monotonic() + job["timeout"], save)
 
 
 def main():

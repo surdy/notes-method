@@ -1,7 +1,7 @@
 use std::{
-    collections::HashMap,
+    collections::{BTreeSet, HashMap},
     ffi::CString,
-    path::{Path, PathBuf},
+    path::Path,
     sync::{
         Arc, Mutex,
         atomic::{AtomicU8, Ordering},
@@ -10,20 +10,25 @@ use std::{
 };
 
 use anyhow::Context;
-use notesmith_core::{Note, VaultEngine, VaultName, VaultPath};
-use notesmith_vault::parse_note;
-use notify::{Event, EventKind, RecommendedWatcher, RecursiveMode, Watcher};
+use notesmith_core::VaultPath;
+use notify::{
+    Event, EventKind, RecommendedWatcher, RecursiveMode, Watcher,
+    event::{CreateKind, ModifyKind, RemoveKind},
+};
 use tokio::{
-    sync::{mpsc, watch},
+    sync::{OwnedMutexGuard, mpsc, watch},
     task::JoinHandle,
-    time::timeout,
+    time::{Instant, timeout},
 };
 
+use crate::changed_folders::{Changed, Follower};
 use crate::events::{ConfigDetail, EventType};
 use crate::server::SharedAppState;
 use notesmith_config::migration;
 
 const DEBOUNCE_WINDOW: Duration = Duration::from_millis(300);
+/// Somebody who writes all the time must not hold up everything else.
+const LONGEST_WAIT: Duration = Duration::from_secs(2);
 const CANARY_INTERVAL: Duration = Duration::from_secs(300);
 const NETWORK_DRIVE_MESSAGE: &str = "Network drive detected — updates may take up to 30s";
 
@@ -56,6 +61,7 @@ impl WatcherHealth {
 pub struct WatcherState {
     health: Arc<AtomicU8>,
     message: Arc<Mutex<Option<String>>>,
+    turn: Arc<tokio::sync::Mutex<()>>,
 }
 
 impl WatcherState {
@@ -63,7 +69,18 @@ impl WatcherState {
         Self {
             health: Arc::new(AtomicU8::new(WatcherHealth::Healthy as u8)),
             message: Arc::new(Mutex::new(None)),
+            turn: Arc::default(),
         }
+    }
+
+    /// Whether both are of the same vault, and not of one that was loaded anew.
+    pub(crate) fn is_same(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.turn, &other.turn)
+    }
+
+    /// Lets one at a time bring the vault's indexes in line with whole folders.
+    pub(crate) async fn turn(&self) -> OwnedMutexGuard<()> {
+        self.turn.clone().lock_owned().await
     }
 
     pub fn health(&self) -> WatcherHealth {
@@ -123,7 +140,7 @@ pub(crate) enum WatchTarget {
     Config(ConfigKey),
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) enum ConfigKey {
     Sidebar,
     Vault,
@@ -219,8 +236,12 @@ pub async fn watch_vault(
 
     let (sender, mut receiver) = mpsc::unbounded_channel();
     let mut watcher = RecommendedWatcher::new(
-        move |event| {
-            let _ = sender.send(event);
+        move |event: notify::Result<Event>| {
+            // Linux also tells of every file that is only opened. If those counted, nothing
+            // would be updated for as long as somebody reads the vault.
+            if event.as_ref().is_ok_and(is_change) {
+                let _ = sender.send(event);
+            }
         },
         notify::Config::default(),
     )?;
@@ -230,25 +251,33 @@ pub async fn watch_vault(
     let task_vault_name = vault_name.clone();
     let task_root = root.clone();
     let task = tokio::spawn(async move {
-        while let Some(event) = receiver.recv().await {
-            let mut pending = HashMap::new();
-            record_event(&mut pending, &task_root, event);
+        // What changed after the vault was read and before the watcher was there.
+        if let Err(error) = follow_missed(&task_state, &task_vault_name).await {
+            tracing::warn!("first comparison failed for {task_vault_name}: {error}");
+        }
 
-            while let Ok(Some(event)) = timeout(DEBOUNCE_WINDOW, receiver.recv()).await {
-                record_event(&mut pending, &task_root, event);
+        let mut pending = Pending::default();
+        while let Some(event) = receiver.recv().await {
+            pending.record(&task_root, event);
+
+            let until = Instant::now() + LONGEST_WAIT;
+            while Instant::now() < until {
+                match timeout(DEBOUNCE_WINDOW, receiver.recv()).await {
+                    Ok(Some(event)) => pending.record(&task_root, event),
+                    _ => break,
+                }
             }
 
             if let Err(error) =
-                process_pending(&task_state, &task_vault_name, &task_root, pending).await
+                process_pending(&task_state, &task_vault_name, &task_root, &mut pending).await
             {
-                tracing::warn!("watcher update failed for {task_vault_name}: {error}");
+                tracing::warn!("watcher update failed for {task_vault_name}: {error:#}");
             }
         }
     });
     let canary_task = Some(spawn_canary_check(
         state.clone(),
         vault_name.clone(),
-        root.clone(),
         watcher_state.clone(),
         shutdown_rx,
     ));
@@ -264,7 +293,6 @@ pub async fn watch_vault(
 fn spawn_canary_check(
     state: SharedAppState,
     vault_name: String,
-    root: PathBuf,
     watcher_state: WatcherState,
     mut shutdown_rx: watch::Receiver<bool>,
 ) -> JoinHandle<()> {
@@ -279,7 +307,7 @@ fn spawn_canary_check(
                         break;
                     }
 
-                    if let Err(error) = run_canary_check_once(&state, &vault_name, &root, &watcher_state).await {
+                    if let Err(error) = run_canary_check_once(&state, &vault_name, &watcher_state).await {
                         tracing::warn!("canary check failed for {vault_name}: {error}");
                     }
                 }
@@ -296,20 +324,18 @@ fn spawn_canary_check(
 async fn run_canary_check_once(
     state: &SharedAppState,
     vault_name: &str,
-    root: &Path,
     watcher_state: &WatcherState,
 ) -> anyhow::Result<()> {
+    // In time, as a drive that hangs would keep the comparison and its turn.
     check_folder(state, vault_name).await?;
-    let disk_count = count_md_files(root)?;
-    let cached_count = cached_note_count(state, vault_name).await;
-    let diff = disk_count.abs_diff(cached_count);
-
-    if diff == 0 {
+    // By name: after a rename there are as many notes as before.
+    let Some((follower, missed)) = find_missed(state, vault_name).await? else {
         return Ok(());
-    }
+    };
+    let diff = missed.len();
 
     tracing::warn!(
-        "canary check for {vault_name}: disk has {disk_count} notes, cache has {cached_count} (diff: {diff}); triggering rescan"
+        "canary check for {vault_name}: {diff} notes are only on the disk or only in the cache; triggering rescan"
     );
 
     let previous_health = watcher_state.health();
@@ -319,7 +345,11 @@ async fn run_canary_check_once(
         Some(format!("Detected {diff} missed changes, resyncing…")),
     );
 
-    match trigger_rescan(state, vault_name, root).await {
+    let whole_vault = Changed {
+        folders: [String::new()].into(),
+        ..Changed::default()
+    };
+    match follower.follow(&whole_vault) {
         Ok(()) => {
             watcher_state.set_health(previous_health, previous_message);
             Ok(())
@@ -340,48 +370,6 @@ async fn vault_exists(state: &SharedAppState, vault_name: &str) -> bool {
     state.read().await.vaults.contains_key(vault_name)
 }
 
-fn count_md_files(root: &Path) -> anyhow::Result<usize> {
-    let mut count = 0;
-    for entry in walkdir::WalkDir::new(root)
-        .into_iter()
-        .filter_entry(|entry| {
-            entry.depth() == 0 || !entry.file_name().to_string_lossy().starts_with('.')
-        })
-    {
-        let entry = entry?;
-        if entry.file_type().is_file()
-            && entry
-                .path()
-                .extension()
-                .and_then(|ext| ext.to_str())
-                .is_some_and(|ext| ext.eq_ignore_ascii_case("md"))
-        {
-            count += 1;
-        }
-    }
-    Ok(count)
-}
-
-async fn cached_note_count(state: &SharedAppState, vault_name: &str) -> usize {
-    let state = state.read().await;
-    state
-        .vaults
-        .get(vault_name)
-        .and_then(|vault| {
-            vault
-                .cache
-                .connection()
-                .query_row(
-                    "SELECT COUNT(*) FROM notes WHERE vault_name = ?1",
-                    [vault_name],
-                    |row| row.get::<_, i64>(0),
-                )
-                .ok()
-        })
-        .and_then(|count| usize::try_from(count).ok())
-        .unwrap_or(0)
-}
-
 /// Without its folder, a vault seems to have no notes, and the index would lose them. Such a
 /// vault is unloaded by [`crate::config_watcher::follow_vault_folders`].
 async fn check_folder(state: &SharedAppState, vault_name: &str) -> anyhow::Result<()> {
@@ -396,35 +384,6 @@ async fn check_folder(state: &SharedAppState, vault_name: &str) -> anyhow::Resul
         )
     };
     Ok(problems.check_served(vault_name, &root, &cache).await?)
-}
-
-async fn trigger_rescan(
-    state: &SharedAppState,
-    vault_name: &str,
-    root: &Path,
-) -> anyhow::Result<()> {
-    let engine = notesmith_vault::NativeVaultEngine;
-    let notes = engine
-        .scan(root)
-        .with_context(|| format!("failed to rescan vault {vault_name}"))?;
-    // Again, because the drive can go while the notes are read.
-    check_folder(state, vault_name).await?;
-    let state = state.read().await;
-    let vault = state
-        .vaults
-        .get(vault_name)
-        .with_context(|| format!("vault not found: {vault_name}"))?;
-    vault
-        .cache
-        .reindex_with_periodic(vault_name, &notes, &vault.vault_config.load().periodic)?;
-    vault.search_index.reindex(vault_name, &notes)?;
-    let now = chrono::Utc::now();
-    vault.parse_warnings.replace_all(
-        notes
-            .iter()
-            .filter_map(|note| crate::parse_warnings::note_parse_warning(note, now)),
-    );
-    Ok(())
 }
 
 #[cfg(target_os = "macos")]
@@ -507,25 +466,64 @@ fn log_watch_limits() {
     }
 }
 
-fn record_event(
-    pending: &mut HashMap<PathBuf, (ChangeAction, WatchTarget)>,
-    root: &Path,
-    event: notify::Result<Event>,
-) {
-    let Ok(event) = event else {
-        return;
-    };
-    let Some(action) = classify_event(&event.kind) else {
-        return;
-    };
+/// What the system told since the last time.
+#[derive(Default)]
+struct Pending {
+    configs: HashMap<ConfigKey, ChangeAction>,
+    /// Relative to the vault. Whether they are there now shows the disk.
+    notes: BTreeSet<String>,
+    /// What can be a folder that was renamed, moved, deleted or that appeared, relative to the
+    /// vault. The system does not tell of the notes in it, and not always that it is a folder.
+    folders: BTreeSet<String>,
+}
 
-    for path in event.paths {
-        if path.starts_with(root) {
-            if let Some(target) = classify_path(root, &path) {
-                pending.insert(path, (action, target));
+impl Pending {
+    fn record(&mut self, root: &Path, event: notify::Result<Event>) {
+        let Ok(event) = event else {
+            return;
+        };
+        if event.need_rescan() {
+            // Events were lost.
+            self.folders.insert(String::new());
+        }
+        let Some(action) = classify_event(&event.kind) else {
+            return;
+        };
+        let can_be_folder = matches!(
+            event.kind,
+            EventKind::Create(CreateKind::Any | CreateKind::Folder | CreateKind::Other)
+                | EventKind::Modify(ModifyKind::Name(_))
+                | EventKind::Remove(RemoveKind::Any | RemoveKind::Folder | RemoveKind::Other)
+        );
+
+        for path in event.paths {
+            let Ok(relative) = path.strip_prefix(root) else {
+                continue;
+            };
+            let relative_path = relative.to_string_lossy().replace('\\', "/");
+            match classify_path(root, &path) {
+                Some(WatchTarget::Note) => {
+                    self.notes.insert(relative_path.clone());
+                }
+                Some(WatchTarget::Config(key)) => {
+                    self.configs.insert(key, action);
+                }
+                None => {}
+            }
+            let is_reserved = || {
+                relative_path
+                    .split('/')
+                    .any(notesmith_core::is_reserved_folder)
+            };
+            if can_be_folder && !is_reserved() {
+                self.folders.insert(relative_path);
             }
         }
     }
+}
+
+fn is_change(event: &Event) -> bool {
+    event.need_rescan() || classify_event(&event.kind).is_some()
 }
 
 fn classify_event(kind: &EventKind) -> Option<ChangeAction> {
@@ -536,130 +534,81 @@ fn classify_event(kind: &EventKind) -> Option<ChangeAction> {
     }
 }
 
+/// Takes from `pending` what is done. The rest is tried again with the next change.
 async fn process_pending(
     state: &SharedAppState,
     vault_name: &str,
     root: &Path,
-    pending: HashMap<PathBuf, (ChangeAction, WatchTarget)>,
+    pending: &mut Pending,
 ) -> anyhow::Result<()> {
-    let state = state.read().await;
-    let Some(vault) = state.vaults.get(vault_name) else {
-        return Ok(());
-    };
-    let event_context = EventContext {
-        vault_name,
-        event_tx: &state.event_tx,
-        event_buffer: &state.event_buffer,
-    };
-    for (absolute_path, (action, target)) in pending {
-        let relative_path = absolute_path
-            .strip_prefix(root)
-            .map(|path| path.to_string_lossy().replace('\\', "/"))
-            .with_context(|| {
-                format!(
-                    "failed to compute relative path for {}",
-                    absolute_path.display()
-                )
-            })?;
-
-        match target {
-            WatchTarget::Note => {
-                handle_note_change(
-                    vault,
-                    &event_context,
-                    &absolute_path,
-                    &relative_path,
-                    root,
-                    action,
-                )?;
-            }
-            WatchTarget::Config(key) => {
-                handle_config_change(vault, &event_context, root, key, action);
-            }
+    if !pending.configs.is_empty() {
+        let state = state.read().await;
+        let Some(vault) = state.vaults.get(vault_name) else {
+            return Ok(());
+        };
+        let event_context = EventContext {
+            vault_name,
+            event_tx: &state.event_tx,
+            event_buffer: &state.event_buffer,
+        };
+        for (key, action) in std::mem::take(&mut pending.configs) {
+            handle_config_change(vault, &event_context, root, key, action);
         }
     }
 
+    if pending.notes.is_empty() && pending.folders.is_empty() {
+        return Ok(());
+    }
+    let Some(follower) = Follower::new(state, vault_name).await else {
+        return Ok(());
+    };
+    let mut changed = Changed {
+        notes: pending.notes.clone(),
+        ..Changed::default()
+    };
+    for path in &pending.folders {
+        // To compare too much does no harm.
+        if follower.is_folder(path).unwrap_or(true) {
+            changed.folders.insert(path.clone());
+        }
+    }
+    follower.follow(&changed)?;
+    *pending = Pending::default();
     Ok(())
 }
 
-fn handle_note_change(
-    vault: &crate::server::VaultState,
-    event_context: &EventContext<'_>,
-    absolute_path: &Path,
-    relative_path: &str,
-    root: &Path,
-    action: ChangeAction,
-) -> anyhow::Result<()> {
-    match action {
-        ChangeAction::Delete => {
-            vault
-                .cache
-                .remove_note(event_context.vault_name, relative_path)?;
-            vault
-                .search_index
-                .remove_note(event_context.vault_name, relative_path)?;
-            vault.parse_warnings.clear_path(relative_path);
-            crate::events::emit(
-                event_context.event_tx,
-                event_context.event_buffer,
-                crate::events::VaultEvent::new(
-                    event_context.vault_name,
-                    EventType::NoteDeleted,
-                    relative_path,
-                ),
-            );
+/// The notes that came or went without the watcher, and what can update them.
+pub(crate) async fn find_missed(
+    state: &SharedAppState,
+    vault_name: &str,
+) -> anyhow::Result<Option<(Follower, BTreeSet<String>)>> {
+    let mut waited = false;
+    loop {
+        let Some(follower) = Follower::new(state, vault_name).await else {
+            return Ok(None);
+        };
+        let missed = follower.missed()?;
+        if missed.is_empty() {
+            return Ok(None);
         }
-        ChangeAction::Upsert => {
-            if !absolute_path.exists() {
-                vault
-                    .cache
-                    .remove_note(event_context.vault_name, relative_path)?;
-                vault
-                    .search_index
-                    .remove_note(event_context.vault_name, relative_path)?;
-                vault.parse_warnings.clear_path(relative_path);
-                crate::events::emit(
-                    event_context.event_tx,
-                    event_context.event_buffer,
-                    crate::events::VaultEvent::new(
-                        event_context.vault_name,
-                        EventType::NoteDeleted,
-                        relative_path,
-                    ),
-                );
-                return Ok(());
-            }
-
-            let note = read_note(
-                event_context.vault_name,
-                root,
-                &vault_path(relative_path.to_string()),
-                &vault.engine,
-            )?;
-            vault.cache.update_note_with_periodic(
-                event_context.vault_name,
-                &note,
-                &vault.vault_config.load().periodic,
-            )?;
-            vault
-                .search_index
-                .update_note(event_context.vault_name, &note)?;
-            vault
-                .parse_warnings
-                .update_for_note(&note, chrono::Utc::now());
-            crate::events::emit(
-                event_context.event_tx,
-                event_context.event_buffer,
-                crate::events::VaultEvent::new(
-                    event_context.vault_name,
-                    EventType::NoteUpdated,
-                    relative_path,
-                )
-                .with_hash(note.hash.clone()),
-            );
+        if waited {
+            return Ok(Some((follower, missed)));
         }
+        // A folder that is renamed while the disk is read can be found under neither name.
+        drop(follower);
+        tokio::time::sleep(DEBOUNCE_WINDOW).await;
+        waited = true;
     }
-    Ok(())
+}
+
+async fn follow_missed(state: &SharedAppState, vault_name: &str) -> anyhow::Result<()> {
+    let Some((follower, notes)) = find_missed(state, vault_name).await? else {
+        return Ok(());
+    };
+    follower.follow(&Changed {
+        notes,
+        ..Changed::default()
+    })
 }
 
 fn handle_config_change(
@@ -761,21 +710,6 @@ fn handle_config_change(
             },
         },
     }
-}
-
-fn read_note(
-    vault_name: &str,
-    root: &Path,
-    path: &VaultPath,
-    engine: &impl VaultEngine,
-) -> anyhow::Result<Note> {
-    let content = engine.read(root, path).map_err(anyhow::Error::from)?;
-    let vault_id = VaultName::new(vault_name.to_string());
-    Ok(parse_note(&vault_id, path, &content))
-}
-
-fn vault_path(path: String) -> VaultPath {
-    VaultPath::new(path)
 }
 
 #[cfg(test)]
@@ -907,22 +841,8 @@ mod tests {
         assert!(!is_network_mount(temp_dir.path()));
     }
 
-    #[test]
-    fn count_md_files_ignores_hidden_entries() {
-        let temp_dir = tempfile::tempdir().unwrap();
-        fs::create_dir_all(temp_dir.path().join("Inbox")).unwrap();
-        fs::create_dir_all(temp_dir.path().join(".git")).unwrap();
-        fs::write(temp_dir.path().join("Inbox/One.md"), "# One\n").unwrap();
-        fs::write(temp_dir.path().join("Inbox/Two.MD"), "# Two\n").unwrap();
-        fs::write(temp_dir.path().join("Inbox/skip.txt"), "skip").unwrap();
-        fs::write(temp_dir.path().join(".hidden.md"), "# Hidden\n").unwrap();
-        fs::write(temp_dir.path().join(".git/ignored.md"), "# Ignored\n").unwrap();
-
-        assert_eq!(count_md_files(temp_dir.path()).unwrap(), 2);
-    }
-
     #[tokio::test]
-    async fn run_canary_check_once_reindexes_when_counts_drift() {
+    async fn run_canary_check_once_reindexes_when_notes_are_missing() {
         let temp_dir = tempfile::tempdir().unwrap();
         let vault_root = temp_dir.path().join("vault");
         fs::create_dir_all(vault_root.join("Inbox")).unwrap();
@@ -978,7 +898,7 @@ mod tests {
             access: Default::default(),
         }));
 
-        run_canary_check_once(&state, "work", &vault_root, &watcher_state)
+        run_canary_check_once(&state, "work", &watcher_state)
             .await
             .unwrap();
 
@@ -1011,15 +931,55 @@ mod tests {
         fs::remove_dir_all(&vault_root).unwrap();
         fs::create_dir(&vault_root).unwrap();
         fs::write(vault_root.join(".DS_Store"), "").unwrap();
-        run_canary_check_once(&shared, "work", &vault_root, &watcher_state)
+        run_canary_check_once(&shared, "work", &watcher_state)
             .await
             .unwrap_err();
-        // Or it goes while the notes are read.
-        trigger_rescan(&shared, "work", &vault_root)
-            .await
-            .unwrap_err();
-        assert_eq!(cached_note_count(&shared, "work").await, 1);
+        let state = shared.read().await;
+        let cache = &state.vaults["work"].cache;
+        assert_eq!(cache.hashes_in_folder("work", "").unwrap().len(), 1);
         assert_eq!(watcher_state.health(), WatcherHealth::Healthy);
+    }
+
+    #[test]
+    fn what_can_be_a_folder_is_noted_however_the_system_calls_it() {
+        use notify::event::{CreateKind, DataChange, Flag, ModifyKind, RemoveKind, RenameMode};
+
+        let root = Path::new("/vault");
+        let folders = |kind: EventKind, path: &str| {
+            let mut pending = Pending::default();
+            pending.record(root, Ok(Event::new(kind).add_path(root.join(path))));
+            pending.folders.into_iter().collect::<Vec<_>>()
+        };
+        for kind in [
+            // One half of a rename on Linux, if the other is late or outside of the vault.
+            EventKind::Modify(ModifyKind::Name(RenameMode::From)),
+            EventKind::Modify(ModifyKind::Name(RenameMode::To)),
+            // How FSEvents of macOS names both halves, each in an event of its own.
+            EventKind::Modify(ModifyKind::Name(RenameMode::Any)),
+            EventKind::Create(CreateKind::Folder),
+            EventKind::Remove(RemoveKind::Folder),
+            // Windows does not say what it was.
+            EventKind::Create(CreateKind::Any),
+            EventKind::Remove(RemoveKind::Any),
+        ] {
+            assert_eq!(folders(kind, "a/b"), ["a/b"], "{kind:?}");
+            assert_eq!(folders(kind, "a/b.md"), ["a/b.md"], "{kind:?}");
+            assert_eq!(folders(kind, "a/.git/refs"), [""; 0], "{kind:?}");
+        }
+        for kind in [
+            EventKind::Modify(ModifyKind::Data(DataChange::Any)),
+            EventKind::Create(CreateKind::File),
+            EventKind::Remove(RemoveKind::File),
+        ] {
+            assert_eq!(folders(kind, "a/b.png"), [""; 0], "{kind:?}");
+        }
+
+        let mut pending = Pending::default();
+        pending.record(
+            root,
+            Ok(Event::new(EventKind::Other).set_flag(Flag::Rescan)),
+        );
+        assert!(pending.folders.contains(""), "lost events");
     }
 
     #[test]

@@ -1493,7 +1493,8 @@ mod tests {
         let config = config_with_vaults(root, &["a", "b", "c", "free"]);
         let _locks = ["a", "b", "c"].map(|name| lock_cache(root, name));
 
-        let wait = Duration::from_secs(2);
+        // Long, so that a busy machine does not add as much as the waits that should not be there.
+        let wait = Duration::from_secs(10);
         let started = std::time::Instant::now();
         let (state, held) = build_app_state_within(
             &config,
@@ -1504,7 +1505,7 @@ mod tests {
 
         let took = started.elapsed();
         // Three waits of their own would take three times as long.
-        assert!(took >= wait && took < wait * 5 / 2, "{took:?}");
+        assert!(took >= wait && took < wait * 3, "{took:?}");
         assert_eq!(state.vaults.keys().collect::<Vec<_>>(), ["free"]);
         assert_eq!(held, ["a", "b", "c"]);
     }

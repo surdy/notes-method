@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 use globset::Glob;
 use minijinja::Environment;
-use notesmith_core::{NotesmithError, VaultEngine, VaultPath};
+use notesmith_core::{NotesmithError, VaultEngine, VaultPath, WriteResult};
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_yaml::{Mapping, Value};
 
@@ -164,13 +164,15 @@ pub enum RoutingError {
     InvalidFrontmatter { path: String, reason: String },
     #[error("note already archived: {path}")]
     AlreadyArchived { path: String },
+    #[error("the note was saved again each time it was to be filed, so it was not: {path}")]
+    SavedMeanwhile { path: String },
     #[error("render error: {0}")]
     RenderError(String),
     #[error("io error: {0}")]
     Io(#[from] std::io::Error),
     #[error("vault error: {0}")]
     VaultError(String),
-    /// The note is not there, or its path was refused.
+    /// The note or its folder is not there, or its path was refused.
     #[error(transparent)]
     Note(notesmith_core::NotesmithError),
 }
@@ -179,6 +181,7 @@ impl From<notesmith_core::NotesmithError> for RoutingError {
     fn from(error: notesmith_core::NotesmithError) -> Self {
         match error {
             notesmith_core::NotesmithError::NoteNotFound { .. }
+            | notesmith_core::NotesmithError::FolderGone { .. }
             | notesmith_core::NotesmithError::InvalidPath { .. } => Self::Note(error),
             other => Self::VaultError(other.to_string()),
         }
@@ -264,13 +267,31 @@ impl RoutingEngine {
         stamp_archived: bool,
     ) -> Result<RouteResult, RoutingError> {
         let vault_path = notesmith_core::VaultPath::new(note_path.to_string());
-        let content = engine.read(vault_root, &vault_path)?;
 
-        let plan = self.plan_route(note_path, &content, stamp_archived)?;
-        let mut destination =
-            resolve_destination(vault_root, note_path, &plan.destination, &plan.on_exists)?;
-
-        engine.write(vault_root, &vault_path, None, &plan.updated_content)?;
+        // Somebody may save the note meanwhile. Their text may belong elsewhere, so it gets a
+        // plan of its own.
+        let mut planned = None;
+        let written = notesmith_vault::change_note(
+            engine,
+            vault_root,
+            &vault_path,
+            RoutingError::from,
+            |content| {
+                let plan = self.plan_route(note_path, content, stamp_archived)?;
+                let destination =
+                    resolve_destination(vault_root, note_path, &plan.destination, &plan.on_exists)?;
+                let updated_content = plan.updated_content.clone();
+                planned = Some((plan, destination, content.to_string()));
+                Ok(updated_content)
+            },
+        )?;
+        let (Some((plan, mut destination, content)), WriteResult::Written { hash }) =
+            (planned, written)
+        else {
+            return Err(RoutingError::SavedMeanwhile {
+                path: note_path.to_string(),
+            });
+        };
 
         if destination != note_path {
             destination = move_to_destination(
@@ -281,9 +302,16 @@ impl RoutingEngine {
                 engine,
             )
             .inspect_err(|_| {
-                // The note stays where it was, so it also stays as it was.
-                if let Err(error) = engine.write(vault_root, &vault_path, None, &content) {
-                    tracing::error!("{note_path} keeps the changes of a rule: {error}");
+                // The note stays where it was, so it also stays as it was, unless somebody
+                // saved, moved or deleted it since.
+                match engine.write(vault_root, &vault_path, Some(&hash), &content) {
+                    Ok(WriteResult::Written { .. }) => {}
+                    Ok(WriteResult::Conflict { .. }) => {
+                        tracing::warn!("{note_path} was changed meanwhile and is left as it is");
+                    }
+                    Err(error) => {
+                        tracing::error!("{note_path} keeps the changes of a rule: {error}");
+                    }
                 }
             })?;
         }
@@ -1223,10 +1251,17 @@ tags: [meeting, inbox]
         assert!(root.join("General/idea.md").exists());
     }
 
-    /// Something else creates a note at the destination, just before the first move.
-    struct Taken;
+    /// Something else happens just before a note is written or moved.
+    struct Meanwhile<W, M> {
+        before_write: W,
+        before_move: M,
+    }
 
-    impl VaultEngine for Taken {
+    impl<W, M> VaultEngine for Meanwhile<W, M>
+    where
+        W: Fn(&Path) + Send + Sync,
+        M: Fn(&Path, &VaultPath) + Send + Sync,
+    {
         fn scan(&self, root: &Path) -> Result<Vec<notesmith_core::Note>, NotesmithError> {
             notesmith_vault::NativeVaultEngine.scan(root)
         }
@@ -1240,6 +1275,7 @@ tags: [meeting, inbox]
             expected_hash: Option<&str>,
             content: &str,
         ) -> Result<notesmith_core::WriteResult, NotesmithError> {
+            (self.before_write)(root);
             notesmith_vault::NativeVaultEngine.write(root, path, expected_hash, content)
         }
         fn delete(&self, root: &Path, path: &VaultPath) -> Result<(), NotesmithError> {
@@ -1251,11 +1287,111 @@ tags: [meeting, inbox]
             from: &VaultPath,
             to: &VaultPath,
         ) -> Result<(), NotesmithError> {
-            if to.as_str() == "General/idea.md" && !root.join("General").exists() {
-                std::fs::create_dir(root.join("General")).unwrap();
-                std::fs::write(root.join("General/idea.md"), "other").unwrap();
-            }
+            (self.before_move)(root, to);
             notesmith_vault::NativeVaultEngine.move_path(root, from, to)
+        }
+    }
+
+    fn take_destination(root: &Path, to: &VaultPath) {
+        if to.as_str() == "General/idea.md" && !root.join("General").exists() {
+            std::fs::create_dir(root.join("General")).unwrap();
+            std::fs::write(root.join("General/idea.md"), "other").unwrap();
+        }
+    }
+
+    /// Notes go to General, meetings to Meetings, and both get the tag `filed`.
+    fn filing() -> RoutingEngine {
+        let rules = [("note", "General/"), ("meeting", "Meetings/")].map(|(kind, folder)| {
+            let mut rule = make_rule(kind, &[("type", kind)], folder);
+            rule.then.add_tags = vec!["filed".to_string()];
+            rule
+        });
+        RoutingEngine::from_config(make_config(rules.into()))
+    }
+
+    #[test]
+    fn a_text_saved_meanwhile_is_filed_and_not_the_old_one() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        let tmp = tempfile::tempdir().unwrap();
+        let note = tmp.path().join("idea.md");
+        std::fs::write(&note, "---\ntype: note\n---\nold\n").unwrap();
+        let writes = AtomicUsize::new(0);
+        let engine = Meanwhile {
+            before_write: |_: &Path| {
+                if writes.fetch_add(1, Ordering::Relaxed) == 0 {
+                    std::fs::write(&note, "---\ntype: meeting\n---\ntheirs\n").unwrap();
+                }
+            },
+            before_move: |_: &Path, _: &VaultPath| {},
+        };
+        let result = filing().apply(tmp.path(), "idea.md", &engine).unwrap();
+        assert_eq!(
+            (result.to.as_str(), result.rule_id.as_str()),
+            ("Meetings/idea.md", "meeting")
+        );
+        assert_eq!(result.route_log.rule_id.as_deref(), Some("meeting"));
+        let filed = std::fs::read_to_string(tmp.path().join("Meetings/idea.md")).unwrap();
+        assert!(
+            filed.contains("theirs") && filed.contains("filed"),
+            "{filed}"
+        );
+        assert!(!note.exists());
+    }
+
+    #[test]
+    fn a_note_that_is_saved_each_time_is_not_filed() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        let tmp = tempfile::tempdir().unwrap();
+        let note = tmp.path().join("idea.md");
+        let saves = AtomicUsize::new(0);
+        let save = |_: &Path| {
+            let number = saves.fetch_add(1, Ordering::Relaxed);
+            std::fs::write(&note, format!("---\ntype: note\n---\nsave {number}\n")).unwrap();
+        };
+        save(tmp.path());
+        let engine = Meanwhile {
+            before_write: save,
+            before_move: |_: &Path, _: &VaultPath| panic!("moved"),
+        };
+        for archive in [false, true] {
+            let result = if archive {
+                filing().apply_archive(tmp.path(), "idea.md", &engine)
+            } else {
+                filing().apply(tmp.path(), "idea.md", &engine)
+            };
+            let is_told =
+                matches!(&result, Err(RoutingError::SavedMeanwhile { path }) if path == "idea.md");
+            assert!(is_told, "{result:?}");
+            let last = saves.load(Ordering::Relaxed) - 1;
+            assert_eq!(
+                std::fs::read_to_string(&note).unwrap(),
+                format!("---\ntype: note\n---\nsave {last}\n")
+            );
+        }
+    }
+
+    #[test]
+    fn a_failed_move_does_not_bring_back_a_text_that_was_replaced() {
+        for deleted in [false, true] {
+            let tmp = tempfile::tempdir().unwrap();
+            let note = tmp.path().join("idea.md");
+            std::fs::write(&note, "---\ntype: note\n---\nold\n").unwrap();
+            let engine = Meanwhile {
+                before_write: |_: &Path| {},
+                before_move: |root: &Path, to: &VaultPath| {
+                    if deleted {
+                        std::fs::remove_file(&note).unwrap();
+                    } else {
+                        std::fs::write(&note, "theirs").unwrap();
+                        take_destination(root, to);
+                    }
+                },
+            };
+            filing().apply(tmp.path(), "idea.md", &engine).unwrap_err();
+            let left = std::fs::read_to_string(&note).ok();
+            assert_eq!(left.as_deref(), (!deleted).then_some("theirs"));
         }
     }
 
@@ -1272,7 +1408,11 @@ tags: [meeting, inbox]
                 defaults: Defaults { on_exists },
                 rules: vec![rule],
             });
-            let result = routing.apply(tmp.path(), "idea.md", &Taken);
+            let engine = Meanwhile {
+                before_write: |_: &Path| {},
+                before_move: take_destination,
+            };
+            let result = routing.apply(tmp.path(), "idea.md", &engine);
             let read = move |path| std::fs::read_to_string(tmp.path().join(path)).ok();
             (result, read)
         };

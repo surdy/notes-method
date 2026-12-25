@@ -816,6 +816,7 @@ pub async fn start_job_runners(state: SharedAppState, bind: &str) -> JobRunners 
 
 #[cfg(test)]
 mod tests {
+    use super::run::tests::write_executable;
     use super::*;
     use crate::server::{build_app_state, create_vault_state};
     use notesmith_config::GlobalConfig;
@@ -824,17 +825,6 @@ mod tests {
     use std::sync::Arc;
     use tempfile::TempDir;
     use tokio::sync::RwLock;
-
-    fn write_executable(path: &Path, content: &str) {
-        std::fs::write(path, content).unwrap();
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            let mut permissions = std::fs::metadata(path).unwrap().permissions();
-            permissions.set_mode(0o755);
-            std::fs::set_permissions(path, permissions).unwrap();
-        }
-    }
 
     fn write_vault_config(root: &Path, body: &str) {
         let dir = root.join(".notesmith");
