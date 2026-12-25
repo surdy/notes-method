@@ -1029,6 +1029,8 @@ fn text_of(page: &str) -> String {
             "<strong>",
             "</strong>",
             "<del>",
+            "<mark data-highlight=\"\">",
+            "</mark>",
             "</del>",
             "<table>",
             "</table>",

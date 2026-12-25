@@ -105,6 +105,8 @@ pub enum Kind {
     Strong,
     /// Text in `~~`. It can be empty.
     Strikethrough,
+    /// Text in `==`. Its children are inlines.
+    Highlight,
     /// A backslash and a character, which stands for itself.
     Escape,
     /// `[text](address "title")`. Its children are inlines, and after them a [`Kind::Destination`] and, if it is
@@ -230,6 +232,7 @@ impl Kind {
                 | Self::Emphasis
                 | Self::Strong
                 | Self::Strikethrough
+                | Self::Highlight
                 | Self::Link
                 | Self::Image
                 | Self::Reference

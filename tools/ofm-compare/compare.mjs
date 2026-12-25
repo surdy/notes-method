@@ -185,6 +185,8 @@ function theirs(note) {
   if (/\[\[[^\r\n]*\]\]/.test(note)) return
   // Nor maths, in which nothing else is read.
   if (/\$[^]*\$/.test(note)) return
+  // Nor highlights.
+  if (/==[^\s][^]*==/.test(note)) return
   // Nor frontmatter.
   if (/^\ufeff?---[\r\n]/.test(note)) return
   // Nor footnotes, which are not read yet.
@@ -499,6 +501,7 @@ for (const [setting, cases] of Object.entries(pages)) {
   const compared = report(`Obsidian, pages, ${setting}`, cases, (texts) => ask(setting, texts))
   console.log(`  ${compared.filter(({ expected }) => expected.includes('<code')).length} of them with code`)
   console.log(`  ${compared.filter(({ expected }) => expected.includes('class="math ')).length} of them with maths`)
+  console.log(`  ${compared.filter(({ expected }) => expected.includes('<mark')).length} of them with highlights`)
 }
 
 // Formulas are drawn too. Their LaTeX is there.
@@ -539,6 +542,6 @@ function page(text, setting, html) {
   html = undrawn(text, html)
   const formulas = []
   html = html.replace(/<mjx-container[^]*?<\/mjx-container>(<\/span>)?/g, (drawn, end = '') => `\0${formulas.push(formula(drawn) + end) - 1}\0`)
-  if (/<(?!\/?(?:(?:p|h\d|hr|pre|code|br|blockquote|[uo]l|li|span|button|svg|rect|path|em|strong|del|table|thead|tbody|tr|t[hd])\b|a class="(?:internal-link|tag)"|a (?:href="[^"]*" )?(?:data-href|title|class)="|img src=|\/a>|div class="(?:mermaid|math) |div>))/.test(html)) return
+  if (/<(?!\/?(?:(?:p|h\d|hr|pre|code|br|blockquote|[uo]l|li|span|button|svg|rect|path|em|strong|del|mark|table|thead|tbody|tr|t[hd])\b|a class="(?:internal-link|tag)"|a (?:href="[^"]*" )?(?:data-href|title|class)="|img src=|\/a>|div class="(?:mermaid|math) |div>))/.test(html)) return
   return html.replace(/<span class="token[^>]*>|<\/span>/g, '').replace(/\0(\d+)\0/g, (_, index) => formulas[index])
 }

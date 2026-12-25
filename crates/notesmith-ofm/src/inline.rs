@@ -74,10 +74,12 @@ impl Inlines {
         let mut text = place;
         // Where what is in the last inline starts, or all. Behind that one nothing is there any more.
         let mut start_inside = place.at;
-        let mut around = Around::default();
         let mut dollars = Dollars::default();
+        let mut equals = Answer::default();
+        // All of it is code in a task, until #319.
+        let mut is_code = false;
         if tree.is_in_item() && starts_code_after_box(first.text(source)) {
-            around.is_code = true;
+            is_code = true;
         }
         let mut known = Known::default();
         // An entity is text too, so no other inline is tried because of it.
@@ -102,8 +104,7 @@ impl Inlines {
             }
             place.at += plain as u32;
             if bare == Some(place.at) && tree.has_room(Kind::Address) {
-                let limit = around.next_end(&content, place, steps);
-                let end = self.bare.find(&content, place, limit, &mut known, steps);
+                let end = self.bare.find(&content, place, &mut known, steps);
                 if let Some(end) = end {
                     add_text(lines, text, place, tree);
                     if !tree.open(Kind::Address, place.at) {
@@ -251,7 +252,7 @@ impl Inlines {
                     let before = before.and_then(|it| it.chars().next_back());
                     let is_start = place.at == text.at && after_entity != Some(place.at);
                     let can_be_tag = is_start || before.is_none_or(is_white_space);
-                    let found = Some(()).filter(|()| can_be_tag && !around.is_code);
+                    let found = Some(()).filter(|()| can_be_tag && !is_code);
                     let found = found.and_then(|()| tag::length(content.text(place), steps));
                     if let Some(length) = found {
                         add_text(lines, text, place, tree);
@@ -283,7 +284,7 @@ impl Inlines {
                         place.at += 1;
                     }
                 }
-                [b'$', ..] if !around.is_code => {
+                [b'$', ..] if !is_code => {
                     let (length, found) = dollars.find(&content, place, steps);
                     let is_display = length == 2;
                     let kind = Kind::Math { is_display };
@@ -301,17 +302,17 @@ impl Inlines {
                     place = found.after;
                     text = place;
                 }
-                [b'=', b'=', ..] => {
-                    around.is_highlight = !around.is_highlight;
-                    place.at += 2;
-                }
-                [first @ (b'*' | b'_' | b'~'), ..] | [first @ b'%', b'%', ..] => {
+                [first @ (b'*' | b'_' | b'~'), ..]
+                | [first @ b'%', b'%', ..]
+                | [first @ b'=', b'=', ..] => {
                     let has_room = tree.has_room(Kind::Emphasis);
                     let found = match first {
-                        b'%' if around.is_code => None,
+                        b'%' | b'=' if is_code => None,
                         b'%' => comment(&content, place, steps).map(|it| (Kind::Comment, it)),
                         // Without room it is not even asked for.
                         _ if !has_room => None,
+                        b'=' => highlight(&content, place, &mut equals, steps)
+                            .map(|it| (Kind::Highlight, it)),
                         _ => self.marks.find(&content, place, steps),
                     };
                     let Some((kind, found)) = found else {
@@ -338,7 +339,7 @@ impl Inlines {
                         known,
                         link: None,
                     });
-                    known = known.inside();
+                    known = Known::default();
                     content.end = found.to;
                     place = found.from;
                     start_inside = place.at;
@@ -473,26 +474,23 @@ fn add_code(
     tree.close(code.after.at);
 }
 
-/// What is around a link or a tag that the parser does not read yet, but that takes the marks in it for itself.
-#[derive(Default)]
-struct Around {
-    /// There was a `==`, which ends an address without markers, by `autolinks/boundary-bare-between-marks`.
-    /// Until #321.
-    is_highlight: bool,
-    equal: Answer<Place>,
-    /// All of it is code in a task, until #319.
-    is_code: bool,
-}
-
-impl Around {
-    /// Where something ends that is around the address without markers that starts here.
-    fn next_end(&mut self, content: &Content, start: Place, steps: &mut Steps) -> u32 {
-        if !self.is_highlight {
-            return u32::MAX;
-        }
-        let find = || find_pair(content, start, b"==", steps);
-        self.equal.get(start, find).map_or(u32::MAX, |it| it.at)
+/// The highlight that starts here. No white space and no other `==` can be right behind its start, and nothing is looked
+/// over for its end, not even code. By `highlights/boundary-…`, and by captures that are not in the corpus yet.
+fn highlight(
+    content: &Content,
+    start: Place,
+    equals: &mut Answer<Place>,
+    steps: &mut Steps,
+) -> Option<marks::Found> {
+    let from = start.after(2);
+    let inside = content.text(from);
+    if inside.is_empty() || inside.starts_with("==") || inside.starts_with(is_white_space) {
+        return None;
     }
+    let to = equals.get(from, || find_equals(content, from, steps))?;
+    let after = to.after(2);
+    let is_inside = after.at <= content.end.at;
+    is_inside.then_some(marks::Found { from, to, after })
 }
 
 /// Finds maths in a text.
@@ -597,19 +595,20 @@ fn starts_code_after_box(line: &str) -> bool {
     after.is_some_and(starts_fence)
 }
 
-/// The next of these marks in the block, and up to where that is known.
-fn find_pair(
-    content: &Content,
-    start: Place,
-    pair: &[u8; 2],
-    steps: &mut Steps,
-) -> (u32, Option<Place>) {
+/// As in [`Dollars`], for the `==` that ends a highlight: the next one that has no white space before it.
+fn find_equals(content: &Content, start: Place, steps: &mut Steps) -> (u32, Option<Place>) {
     let block = Content::of_block(content.source, content.lines).unwrap_or(*content);
     let mut place = Some(start);
     while let Some(from) = place {
-        let text = block.rest(from);
-        let at = text.windows(2).position(|it| it == pair);
-        steps.add(at.unwrap_or(text.len()) + 1);
+        let line = block.text(from);
+        let is_end = |at: usize| {
+            let before = line.get(..at).and_then(|it| it.chars().next_back());
+            before.is_some_and(|it| !is_white_space(it))
+        };
+        let pairs = line.as_bytes().windows(2).enumerate();
+        let mut ends = pairs.filter(|(at, it)| *it == b"==" && is_end(*at));
+        let at = ends.next().map(|(at, _)| at);
+        steps.add(at.unwrap_or(line.len()) + 1);
         if let Some(at) = at {
             let found = from.after(offset(at));
             return (found.at, Some(found));

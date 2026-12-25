@@ -412,9 +412,8 @@ folder are in `autolinks/`.
   there. The end of the paragraph is by remark-parse 8 alone.
 - **`aria-label`**, as in links, is there if the page adds a scheme, or if the address is not the shown text.
 - **None** in the text of a link or a reference, between `<a …>` and `</a>`, and in the text of an image.
-- **Until #321**, one that goes on over a `==` with another one before it is text, and
-  so is a mail in it. A link to a wrong place is worse than none. In Obsidian the address ends there, by captures
-  that come with batch 5 of #309. After a pair, `==a==`, such a mark belongs to the address, as here.
+- **A `==` ends one only in a highlight**, because what is in that is read on its own. An address that starts first has
+  the marks in it.
 
 **One flag goes along through the whole note**: whether links are off. `<a ` in running text sets it
 and `</a>` clears it. Entering the text of a link sets it too, and leaving the link brings back the
@@ -463,7 +462,7 @@ port (`raw-html/malformed-open-link-tag-then-address`).
 | Where does `**` or `__` close? | at the last two markers of the next run of two or more, unless there is only white space before them |
 | Where does `*` or `_` close? | at the next run of an odd length, if it is one marker. If it is longer, or right behind an escaped one, nowhere. A `_` before a word character does not count. A single marker opens nothing if a run of an odd length is next, or only white space is between |
 | Where does `~~` close? | at the next two without white space before them, also after a backslash |
-| Where do `==`, `%%`, `$` and `$$` close? | next pair or single that can close |
+| Where do `==`, `%%`, `$` and `$$` close? | the next pair or single that can close, whatever it is in |
 | Which `]` belongs to this `[`? | the partner of each, from one pass with a stack. remark-parse 8 counts brackets in code too, which makes this possible |
 | Where does the destination after `](` end? | see below |
 | Where does this run of backticks close? | for each length, the next run of it. The longest length up to that of this run counts |
@@ -616,7 +615,7 @@ captures. The places below are a first proposal.
 | Block ids | inline at `^`, at the end of a block, and as a block of its own, see "Block ids" | #320 |
 | Comments `%%` | a start of a block, after code and before quotes, **and** of an inline, see "Comments" | #321 |
 | Math `$$`, `$` | the same, right after comments, see "Maths" | #321 |
-| Highlights | inline, like strikethrough | #321 |
+| Highlights | inline, like strikethrough, see "Highlights" | #321 |
 | Footnotes | `[^a]:` starts a block, like a definition; `[^a]` and `^[…]` are inlines | #321 |
 
 Notesmith's own syntax, configured task statuses and inline fields, is not Obsidian's and stays out.
@@ -638,8 +637,22 @@ remark-parse 8 has none. By the captures in `handwritten/tags` and `interactions
 - A link around a tag ends where the tag starts, as with a link in a link. The page and the metadata have the tag as the note
   has it, in its case and its Unicode form. Tags in properties are not in `tags`.
 - **In maths and in code there is none.** `starts_code_after_box` finds a fence behind
-  the mark of a task, until #319. In a paragraph that is in no item, a fence there hides no tag. Between `==` and `==`, only a tag after white
-  space is found, until #321.
+  the mark of a task, until #319. In a paragraph that is in no item, a fence there hides no tag.
+- A highlight ends a tag, and a tag can be right behind the `==` that starts one.
+
+### Highlights
+
+remark-parse 8 has none. By `handwritten/highlights` and `interactions/in-highlights`, and by captures that come with batch 10 of
+#309, 97 of them for this:
+
+- **`==` starts one if neither white space nor another `==` is right behind it**, and the next `==` with no white space before it ends
+  it. So the last three of `====a==` start it, with `=a` in it. White space is that of JavaScript, U+00A0 too. An entity is none.
+- **Nothing is looked over for the end**: not code, links, maths or comments, and no backslash. A backslash before the first `=` hides
+  only that one.
+- **What starts first counts.** An emphasis, a link, code, maths, a comment or a tag of HTML that starts before keeps its marks.
+- What is in it is read on its own: an address without markers ends there. It goes on over line endings, but not over the end of its block, its cell or
+  what else it is in.
+- `Dollars` and `highlight` in `inline.rs` keep the next end that they found, so none is looked for twice.
 
 ### Block ids
 
@@ -844,7 +857,7 @@ Each is a branch and a review of its own, on top of the one before.
 | 4 | Entities | small, and links need them for their address | |
 | 5 | Emphasis, strong, strikethrough | the first inlines with others inside, so the limits come here, first without links | that code always wins |
 | 6 | Links, images, references, definitions | need the limits, entities, and HTML | `Around::has_bracket`, which is gone |
-| 7 | Addresses without markers | only where links are not switched off | `Around::is_highlight`, which came with it, goes with #321 |
+| 7 | Addresses without markers | only where links are not switched off | `Around::is_highlight`, which is gone |
 | 8 | Tables | the content of a cell needs all inlines | `Around::is_table`, which is gone |
 
 ### #321, in parts
@@ -856,7 +869,7 @@ so maths comes before highlights: one rule hid the blocks of comments and of mat
 |---|---|---|
 | 1 | Comments, see above | half of `hides` in `block.rs`, and `Around::cuts` and `percent`, which are gone |
 | 2 | Maths, see above | the other half, `is_in_maths`, with the exceptions for hidden lines in `block` and `paragraph`, and `Around::start_maths`, which are gone. `starts_code_after_box` is for tasks and stays until #319 |
-| 3 | Highlights | `Around` as a whole, with `is_highlight` and `next_end` |
+| 3 | Highlights, see above | `Around` as a whole, with `is_highlight` and `next_end`, and `Known::cut`, which are gone |
 | 4 | Footnotes | that `[^` starts no reference and no definition, and `^[` no link |
 
 ### After it
