@@ -134,6 +134,7 @@ fn texts() {
     check("\"b\n\n  c \\\n  d\\\n\n  e\"", r#""b\nc d e""#);
     check("\"b \t\n  c\"", "\"b c\"");
     check(r#""\x41\ud83d\ude00\ud83d\/\ \t""#, "\"A😀\u{fffd}/ \\t\"");
+    check(r#""\ud83d\u0041""#, "\"\u{fffd}A\"");
     check("'it''s'", "\"it's\"");
     check("'b\n\n\n  c'", r#""b\n\nc""#);
     check("b\n  c\n\n  d # e", r#""b c\nd""#);
@@ -184,6 +185,7 @@ fn block_texts() {
     check(">\n \tb\n c", r#""\tb\nc\n""#);
     check_all(&[
         ("a: |\n b\n# c\nd: 1", r#"{a: "b\n", d: 1}"#),
+        ("a:\n  b: |2\n     c", r#"{a: {b: " c\n"}}"#),
         ("a: |\nb: 1", r#"{a: "", b: 1}"#),
         ("a:\n  - |\n   b\n  - c", r#"{a: ["b\n", "c"]}"#),
     ]);
@@ -216,6 +218,7 @@ fn blocks() {
             "a:\n - b: 1\n   c: 2\n -\n   d: 3\n - - e",
             r#"{a: [{b: 1, c: 2}, {d: 3}, ["e"]]}"#,
         ),
+        ("a:\n-\n- b", r#"{a: [null, "b"]}"#),
         ("? a\n: b\n? c\nd : 1", r#"{a: "b", c: null, d: 1}"#),
         ("? - a\n: - b", r#"{[ a ]: ["b"]}"#),
         (": a", r#"{: "a"}"#),
@@ -242,6 +245,11 @@ fn blocks() {
     are_malformed(&[
         "a: 1\n...\nb: 1",
         "a: 1\n---  b\nc: 1",
+        "a: 1\n--- b: c",
+        "a:\n  &x - b",
+        "\"a\n  b\": 1",
+        "a: 1\n\"b\n  c\": 1",
+        "  a: 1\n \tb: 2",
         "a: - b",
         "a: ? b",
         "a: : b",
@@ -337,6 +345,7 @@ fn anchors_aliases_and_tags() {
         ("&x a: 1\nb: *x", r#"{a: 1, b: "a"}"#),
         // The key becomes a text, but not what it was.
         ("&x 1: a\nb:\n  c: *x", r#"{1: "a", b: {c: 1}}"#),
+        ("a:\n  &x 1: b\nc: *x", r#"{a: {1: "b"}, c: 1}"#),
         ("&x\na: 1", "{a: 1}"),
         ("a: &x\nb: *x", "{a: null, b: null}"),
         (
@@ -361,6 +370,8 @@ fn anchors_aliases_and_tags() {
             r#"{a: [[1], "c", "é", "é d"]}"#,
         ),
         ("a:\n  &x\n  ? b", "{a: {b: null}}"),
+        ("a: !!int 1.5", r#"{a: "1.5"}"#),
+        ("a: [? b\n  : c]", r#"{a: [{b: "c"}]}"#),
         ("a: [!x, &b , !!str]", r#"{a: ["", null, ""]}"#),
         ("a: !x [b]", r#"{a: ["b"]}"#),
     ]);
@@ -382,6 +393,7 @@ fn anchors_aliases_and_tags() {
         "a: &\"[[b]]\"",
         "a: !é",
         "a: [!é: b]",
+        "a: [&x[b]: c]",
         "a: !!",
         "a: [!! b]",
         "&x ? a",
@@ -517,6 +529,8 @@ fn links() {
     assert_eq!(links(yaml), expected);
     let items = "a: [".to_string() + &"b, ".repeat(123) + "'[[c]]']";
     assert_eq!(links(&items), ["a.123 c [[c]] c '[[c]]'"]);
+    let items = "a: [".to_string() + &"b, ".repeat(10) + "'[[c]]']";
+    assert_eq!(links(&items), ["a.10 c [[c]] c '[[c]]'"]);
     // links/link-properties/embed, text-with-more and without-quotes, properties/malformed-unclosed-link,
     // boundary-markdown-link
     for value in [
@@ -547,6 +561,7 @@ fn a_note_does_not_fail_with_its_yaml() {
         ("a: [".to_string(), NoProperties::Malformed),
         (format!("a: {deep}"), NoProperties::TooLarge),
         (format!("a: {more}"), NoProperties::TooLarge),
+        (format!("a: {}", "[".repeat(300)), NoProperties::TooLarge),
         (nested(256), NoProperties::TooLarge),
         // Each is not deep, but what they stand for is.
         (

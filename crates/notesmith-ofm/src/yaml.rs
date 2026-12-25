@@ -904,12 +904,6 @@ impl<'s> Reader<'s, '_> {
             let text = self.own(&mut all)?;
             fold(text, endings)?;
             push(text, line)?;
-            let end = self.mark();
-            self.spaces()?;
-            if self.flow == 0 && self.is_mark(b':') {
-                return Err(Stop::Malformed);
-            }
-            self.back(end);
         }
     }
 
