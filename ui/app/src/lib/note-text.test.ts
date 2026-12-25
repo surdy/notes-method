@@ -413,6 +413,137 @@ describe('the text of a note', () => {
 		});
 	});
 
+	describe('when the note has another version than expected', () => {
+		/** The first text is sent and arrives, but nobody hears of it. */
+		async function loseAnswer() {
+			const answer = setup();
+			const { texts, state, server } = answer;
+			const givenUp: unknown[] = [];
+			const text = texts.openNote('v', 'a.md', 'v0', { onGivenUp: (e) => givenUp.push(e) });
+			state.queue = true;
+			text.changed('one');
+			await text.flush();
+			state.queue = false;
+			Object.assign(server, { body: 'one\n', version: 1 });
+			return { ...answer, text, givenUp };
+		}
+
+		it('goes on from its own late text', async () => {
+			const { text, server, sent, kept } = await loseAnswer();
+			text.changed('one two');
+			await text.flush();
+			expect(sent.map(({ options }) => options.expectedHash)).toEqual(['v0', 'v0', 'v1']);
+			expect(server.body).toBe('one two');
+			expect(kept.all()).toEqual([]);
+		});
+
+		it('goes on from it also if the queue is refused', async () => {
+			const { text, texts, state, server, sent, kept, givenUp } = await loseAnswer();
+			state.queue = true;
+			text.changed('one two');
+			await text.flush();
+			await text.leave();
+			state.queue = false;
+			sent[1].options.later?.onGivenUp?.(new ApiError('conflict', 409));
+			await vi.advanceTimersByTimeAsync(0);
+			await texts.settled('v', isA);
+			expect(server.body).toBe('one two');
+			expect(givenUp).toEqual([]);
+			expect(kept.all()).toEqual([]);
+		});
+
+		it('does not go back when the first answer comes last', async () => {
+			const { text, server, sent, kept } = await loseAnswer();
+			text.changed('one two');
+			await text.flush();
+			sent[0].options.later?.onSent('v1');
+			expect(text.hash).toBe('v2');
+			text.changed('one two three');
+			await text.flush();
+			expect(server.body).toBe('one two three');
+			expect(kept.all()).toEqual([]);
+		});
+
+		it('is not alarmed by its own late text', async () => {
+			const { text, server } = await loseAnswer();
+			expect(await text.changeByOthers()).toBeNull();
+			expect(text.hash).toBe('v1');
+			expect(server.body).toBe('one\n');
+		});
+
+		it('does not replace what others made of its late text', async () => {
+			const { text, texts, server, kept, failed } = await loseAnswer();
+			Object.assign(server, { body: 'one, and theirs', version: 2 });
+			expect(await text.changeByOthers()).toBe('v2');
+			text.changed('one two');
+			await expect(text.flush()).rejects.toThrow('conflict');
+			await text.leave();
+			expect(server.body).toBe('one, and theirs');
+			expect(failed(kept)).toEqual(['one two: changed']);
+			expect(texts.sent.size).toBe(1);
+		});
+
+		it('knows that others brought back an older text of its own', async () => {
+			const { texts, server } = setup();
+			const text = texts.openNote('v', 'a.md', 'v0');
+			for (const typed of ['one', 'one two']) {
+				text.changed(typed);
+				await text.flush();
+			}
+			Object.assign(server, { body: 'one', version: 3 });
+			expect(await text.changeByOthers()).toBe('v3');
+			text.changed('one two three');
+			await expect(text.flush()).rejects.toThrow('conflict');
+			expect(server.body).toBe('one');
+		});
+
+		it('is not sent again if nobody can tell what is on the disk', async () => {
+			const { text, server, sent } = await loseAnswer();
+			server.isGone = true;
+			text.changed('one two');
+			await expect(text.flush()).rejects.toThrow('conflict');
+			expect(sent).toHaveLength(2);
+			expect(server.body).toBe('one\n');
+		});
+
+		it('does not take a text for sent that was only typed', async () => {
+			const { texts, server } = setup();
+			const text = texts.openNote('v', 'a.md', 'v0');
+			text.changed('one');
+			Object.assign(server, { body: 'one', version: 1 });
+			expect(await text.changeByOthers()).toBe('v1');
+		});
+
+		it('looks again if a save ends while it looks', async () => {
+			const { kept, texts: { deps } } = setup();
+			const answers = ['v0', 'v1'];
+			const texts = new NoteTexts({
+				kept,
+				queue: deps.queue,
+				getNote: async (_vault, path) => {
+					const hash = answers.shift() ?? 'none';
+					if (hash === 'v0') await new Promise((resolve) => setTimeout(resolve, 100));
+					return { path, body: hash, frontmatter: null, hash };
+				}
+			});
+			const text = texts.openNote('v', 'a.md', 'older');
+			const look = text.changeByOthers();
+			text.hash = 'v1';
+			await vi.advanceTimersByTimeAsync(100);
+			expect(await look).toBeNull();
+		});
+
+		it('is known by the next page if its older text arrived', async () => {
+			const { text, texts, server, page } = await loseAnswer();
+			text.changed('one two');
+			texts.keepAll();
+			const next = page();
+			next.texts.saveLeftBehind(async () => {});
+			await next.texts.settled('v', isA);
+			expect(server.body).toBe('one two');
+		});
+	});
+
 	it('leaves the queue too when its kept copy is discarded', async () => {
 		const { kept } = setup();
 		const queue = new SaveQueue({
