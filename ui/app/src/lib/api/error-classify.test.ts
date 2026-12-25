@@ -36,6 +36,15 @@ describe('classifyError', () => {
 		expect(classified.action).toBeUndefined();
 	});
 
+	it('gives the reason for a note that may not be read', () => {
+		accessRefusal.set({ code: 'origin_not_allowed', message: 'not this page', onlyWrites: true });
+		const error = new ApiError('a.md may not be read', 403, 'note_not_readable');
+		const classified = classifyError(error, 'note-detail');
+
+		expect(classified).toMatchObject({ category: 'not-readable', retryable: false });
+		expect(classified.message).toContain('a.md may not be read');
+	});
+
 	it('classifies known 404 responses as endpoint-not-found', () => {
 		const classified = classifyError(new ApiError('Missing endpoint', 404), 'note-detail');
 

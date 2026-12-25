@@ -10,6 +10,7 @@ export type ErrorCategory =
 	| 'server-error'
 	| 'conflict'
 	| 'read-only'
+	| 'not-readable'
 	| 'rate-limited'
 	| 'unknown';
 
@@ -78,6 +79,16 @@ export function classifyError(error: unknown, endpointHint?: string): Classified
 				title: 'Not allowed to save',
 				message: `${error.message}. Allow writing to the ${what} to change the note here.`,
 				hint: 'Copy your changes before you leave this note.',
+				retryable: false,
+				retryCount
+			};
+		}
+		if (error.code === 'note_not_readable') {
+			return {
+				category: 'not-readable',
+				title: 'Not allowed to read',
+				message: `${error.message}. Allow reading the file to open the note here.`,
+				hint: SAFETY_HINT,
 				retryable: false,
 				retryCount
 			};
