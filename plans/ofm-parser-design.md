@@ -640,7 +640,7 @@ remark-parse 8 has none. By the captures in `handwritten/tags` and `interactions
   is a reference, and `[#tag]` has one. After a letter, a digit, an emoji or any punctuation there is none. An escape
   or an entity is no `#`, and an entity before it is text.
 - **It goes on** to white space, to ASCII punctuation other than `-`, `_` and `/`, to General Punctuation,
-  U+2000 to U+206F, and to Supplemental Punctuation, U+2E00 to U+2E7F, of which only U+2E3A is captured. That has the zero width joiner, so an emoji of several ends after the first (`tags/unicode-emoji-tags`),
+  U+2000 to U+206F, and to Supplemental Punctuation, U+2E00 to U+2E7F, of which five characters are captured. That has the zero width joiner, so an emoji of several ends after the first (`tags/unicode-emoji-tags`),
   but not `。` and `、`. It takes a `_` that would start or end emphasis, unless the tag is in that emphasis.
 - **Digits of ASCII alone are none**: `#2024`, `#000`. With anything else they are, also `#12/34` and `#١٢٣`.
 - A link around a tag ends where the tag starts, as with a link in a link. The page and the metadata have the tag as the note
@@ -652,7 +652,7 @@ remark-parse 8 has none. By the captures in `handwritten/tags` and `interactions
 
 ### Block ids
 
-remark-parse 8 has none either. By `handwritten/block-ids`, and by captures that come with batches 5 and 6 of #309:
+remark-parse 8 has none either. By `handwritten/block-ids`, and by captures that come with batches 5 to 7 of #309:
 
 - **`^` and letters, digits and `-` of ASCII, at the end of a paragraph, a heading, a cell, or anything in them**: emphasis, the text of a link,
   a comment. Text can follow behind that. White space, a line ending or the start of what it is in has to be before the `^`, and nothing may follow, not even
@@ -660,9 +660,9 @@ remark-parse 8 has none either. By `handwritten/block-ids`, and by captures that
 - **It names the innermost item that it is in, or else the outermost block.** So below a list, where the line belongs
   to the last item, it names that item, and below a quote it names the quote. In a cell, or behind the last `|` of a row, it names the table.
 - **Alone in a paragraph, without white space before it, it names the block before**, whether or not a blank line is between them. That can also be the frontmatter.
-  That paragraph is then no section and not on the page. Without a block before it, it is text, but at the start of an item, a quote or a cell it is an id of that.
-- **Behind white space it is in a paragraph of its own**, which it names, and which has that white space. In an item, the indentation of the item is none.
-- The metadata of the library has one id for each block, the last, as in Obsidian. Two blocks can have the same, whatever its case: the last one counts in `blocks`, by
+  That paragraph is then no section and not on the page. Without a block before it, it is text, but at the start of an item, a quote or a cell it is an id of that, and there is no paragraph.
+- **Behind white space it is in a paragraph of its own**, which it names, and which has that white space. In an item, the indentation of the item is none. With more it is in such a paragraph, and names the item.
+- The metadata of the library has one id for each block, as in Obsidian: the last of a section, but the first of an item. Two blocks can have the same, whatever its case: the last one counts in `blocks`, by
   `block-ids/malformed-duplicate`.
 - **In a comment that is not closed there is none**, and none at the end of a comment behind a line ending.
 
@@ -683,6 +683,7 @@ remark-parse 8 has none. By the captures in `comments/`, `in-comments/` and `acr
   With a line ending in between, both marks are text. `%%%%` is an empty one.
 - **What is in it, of either kind, is one content with inlines**, also over blank lines. So it is in the tree. The page leaves it out, and the metadata has
   its links, embeds, tags and ids. Headings, items, tasks and definitions are none there, because no blocks are read in it. An `<a ` in it switches links off.
+- **Beyond the limit of inlines in one another it is hidden all the same**, but nothing in it is read. Quotes beyond theirs are text, so a `%%` behind their marks opens no block.
 - **After a line break it is the next node**, so the white space after it stays. Only the line break is captured, by a note of batch 5.
 
 ### Properties
@@ -698,8 +699,8 @@ By the captures in `handwritten/properties`, `handwritten/frontmatter` and `link
   `a.b.0`. They count in `resolvedLinks` and `unresolvedLinks` like those of the note.
 
 **The rest follows the public npm package `yaml` 2.9.1**: anchors, aliases, tags, `>`, `|+`, texts of several lines, and keys that are not
-texts. If a lone CR ends a line, which the package does not do, it gives what Obsidian does on all 120 notes of the corpus with frontmatter, and in the 94 captures of batch 6 of #309 that are about YAML, but for what is named below. The oddities
-of the package are there too, so they are rules here. Those without a capture are under "Open":
+texts. If a lone CR ends a line, which the package does not do, it gives what Obsidian does on all 120 notes of the corpus with frontmatter, and in the 154 captures of batches 6 and 7 of #309 that are about YAML, but for what is named below. The oddities
+of the package are there too, so they are rules here:
 
 - `x: [1, 2]: y`, and a line further in that starts with `:`, have a second key with an empty name.
 - `? a` with a list below has only the key, and the list is dropped.
@@ -707,15 +708,18 @@ of the package are there too, so they are rules here. Those without a capture ar
 - A key in brackets behind a blank line or a comment is malformed, but not as the first key, or below a key without a value.
 - A tab alone on the line below a key without a value is malformed.
 - An alias counts: a hundred of one anchor are too many, and one in an anchor counts for each alias of that. A value without a text in it does not count.
-- A key that is a list or a mapping is written out as `[ a, b ]`, with its anchors and tags, its numbers as they stand, and in lines if it is wider than 80.
+- A key that is a list or a mapping is written out as `[ a, b ]`, with its anchors and tags, its numbers as they stand, and in lines if it is wider than 80, or has comments or blank lines, which it keeps.
+  Its long texts are broken at spaces. `title: {{…}}` with a long template is such a key.
 
 The package was run, and **its source was not read**. `tools/ofm-compare` compares it on the corpus and on random YAML, and allows no difference but these, by name:
 
-- The name of a key that is a list or a mapping lacks its comments and blank lines, and its long texts are not broken into lines.
+- In the name of a key that is a list or a mapping, a comment is in another place if there are two behind one part, or if it is on its own line further in, below a list or an empty value.
+  And in double quotes, a word that is longer than a line is not broken, nor is a text with line endings.
 - What is dropped after a key with a `?` is not looked at, so a mistake in it is none. The package sees some.
 - The tags `!!set`, `!!omap`, `!!binary` and `!!timestamp` do nothing here, as in Obsidian. Half a surrogate pair is U+FFFD, as Rust has none. Obsidian has the half.
 - A value that has an alias for itself, as in `a: &x [*x]`, is malformed. The package gives a list that contains itself, and Obsidian never indexes that note.
-- Lists and mappings can be 511 deep. The package has 1,000 and not 2,000, and Obsidian has 300 and not 1,000.
+- Lists and mappings can be 511 deep. The package has 1,000 and not 2,000. **Obsidian has no fixed limit**: it depends on what it read before, and looks like a stack that is used up. By captures it always
+  has 300 and never 1,000, and alone in a vault 386 in brackets and 456 on lines. So no fixture should be between these two. Ours is a number, because nothing here calls itself. It is far below what a serializer that does call itself can take.
 
 On random characters, a few texts in a million differ otherwise, such as `a: | :`, which has an empty text and an empty key there.
 
@@ -871,37 +875,20 @@ then.
 
 | remark-parse 8, or a guess | Question, with a text that shows it |
 |---|---|
-| all white space of JavaScript before the first `\|` of a row is nothing | `a\|b`, `-\|-`, and a line `\|c\|d` behind U+3000 or U+2003. And U+FEFF before `\|a\|` at the start of a note |
-| Supplemental Punctuation ends a tag | `#a\u2e00b #a\u2e2eb #a\u2e42b` |
-| an id is one at the end of emphasis or a link's text, also if text follows, and the last one counts | `**a ^b** c`, `[a ^b](c) d`, `*a ^b* c ^d` |
-| an id at the start of emphasis or a link's text is one, as in a comment | `**^b** c`, `a*^b*`, `[^b](c)` |
-| an id behind a tab or more spaces than its item has is in a paragraph of its own | `a`, a blank line, `\t^b`. And `- a`, a blank line, `   ^b`. And `# a`, `   ^b` |
-| an id that is all of a quote names it, also with more after it | `> ^b`. And `> ^b`, `>`, `> a` |
-| behind the last cell only an id alone is in no cell, and it leaves out a cell that the row lacks | <code>&#124; b &#124; ^c d</code>, and <code>&#124; b &#124; ^c</code> in a table with two columns |
-| one item can have several ids, and the last counts, also after an item in it | `- a ^b`, a blank line, `  c ^d`. And `- a ^b`, `  - c ^d`, a blank line, `  e ^f` |
+| all white space of JavaScript before the first `\|` of a row is nothing | `\|a\|`, `\|-\|`, and a line `\|b\|` behind U+3000 or U+2003 |
+| behind the last `\|`, an id leaves the cell empty that the row lacks | <code>&#124; b &#124; ^c</code> in a table with two columns |
+| the first id of an item counts, also of two in the cells of a table in it | `- `<code>&#124; a ^b &#124; c ^d &#124;</code>, and the line of delimiters below |
+| an id behind a comment never closed, in an item, is none | `- a`, `  %%`, `  b ^c` |
 
-Those on properties are the answers of the package `yaml`, except where it says otherwise. The text stands between two fences, with `/` for a line ending.
+Those on properties are the answers of the package `yaml`. The text stands between two fences, with `/` for a line ending.
 
 | The library | Question, with a text that shows it |
 |---|---|
-| fewer than 512 lists or mappings in one another have properties | `a: ` with 400, 500, 520, 700 and 900 in brackets |
-| aliases in what has an anchor count for each alias of that | `a: &x [1] / b: &y [*x, *x] / c: [*y, …]` with 32 and with 33 of them |
-| aliases of an empty list have no limit, and those of a text have | `a: &x [] / b: [*x, …]` with 150, and the same with `&x t` |
-| a lone CR ends a line in quotes and after `\|` too | `a: "b\rc"`, and `a: \|\r  b\rc: 1` |
-| a fence does not end with a lone CR | `---\ra: 1\r---\rText` |
-| a long text in the name of a key is one line, and the package breaks it | `title: {{…}}` with more than 80 characters |
-| the name of a key lacks comments and blank lines, and in the package it has them | `? [a, # n / ___b] / : 1`, and `? - a / / __- b / : 1`, with spaces for `_` |
-| an empty key, or an empty name | `a: b / __: c`, and `a: 1 / b / __: c`, and `? a / __: 1`, and `? ::` |
-| `? ?` has the name `{ ? }`, and in the package it has lines | `? ?` |
-| a text ends with a quote that is escaped, but only at the end of all | `a: "b c\" / d: "e"`, and `a: 'b'' / c: 1` |
-| what does not belong below a key with a `?` is dropped | `? a / - b / c: 1`, and `? [a] / _b: c` |
-| anchors, tags and aliases are in the name of a key | `[&x a]: b`, and `a: &x [1] / *x : 1` |
-| a tab after an anchor is white space, and after a `-` it is wrong before a tag | `&x\ta: 1`, and `a: / - \t!x b` |
-| a `%` in a tag needs two digits | `a: !-% b` |
-| a byte order mark is dropped below a comment, and below a key it is in the name | `# n / \ufeffa: 1`, and `a: 1 / \ufeffb: 2` |
-| a number in a name stays as it is written | `[1e3]: b`, `[0x1F]: b`, `[1.50]: b` |
-| a tab alone is wrong only right below a key without a value | `a: / / \t / b: 1`, and `a: 1 / \t / b: 1`, and `a: / \t` at the end |
-| a key in brackets can be behind a blank line if the key before has no value | `a: / / [b]: c`, and `[b]: c / / [d]: e` |
+| the value on the line of a `:` that is the first there has its later lines further in than that | `a: b / __: c / __d`, malformed, and `a: b / __: c / ___d`, with spaces for `_` |
+| `*x` for a text counts like one for a list, and for `null` not at all | `a: &x / b: [*x, …]` with 150 |
+| comments in the name of a key: the first is indented, those below it are not | `? [a, / # n / # m / b] / : 1` |
+| a comment before the `,` is behind it in the name, and one after the last `,` is dropped | `? [a # n / , b] / : 1`, and `? [a, b, # n / ] / : 1` |
+| a comment between a key and its value has a line | `? {a: # n / 1} / : 1` |
 
 What wins where Obsidian's own syntax meets the rest, `%%`, `$` and `==` against emphasis, code,
 links and tables, is for #314.
