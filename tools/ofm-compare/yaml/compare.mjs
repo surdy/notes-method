@@ -32,7 +32,8 @@ const encoded = (value) => {
 }
 const theirs = (text) => {
   try {
-    const found = encoded(parse(text, { logLevel: 'error' }))
+    // A CR alone ends a line for Obsidian, by properties/boundary-yaml-cr-in-text.
+    const found = encoded(parse(text.replace(/\r(?!\n)/g, '\n'), { logLevel: 'error' }))
     return found?.$mapping?.length ? found : null
   } catch {
     // Also for a list or a mapping that has an alias for itself. The package gives it, but a tree cannot.
@@ -54,36 +55,12 @@ const nameless = (value) =>
   Array.isArray(value) ? value.map(nameless)
   : value?.$mapping ? { $mapping: value.$mapping.map(([key, it]) => [isWritten(key) ? '' : key, nameless(it)]) }
   : value
-// And without the marks in them, which leaves the texts.
-const unmarked = (value) =>
-  Array.isArray(value) ? value.map(unmarked)
-  : value?.$mapping ? { $mapping: value.$mapping.map(([key, it]) => [key.replace(/[?:"'\\{}\s]/g, ''), unmarked(it)]) }
-  : value
 // Where the library differs from the package, and no capture says what Obsidian does. Each is under "Open" in the design. A
 // text that differs has to be one of these, and those that do not differ do not matter here.
-const isLess = (rule) => (text, expected, got) => expected && !got && rule.test(text)
-const isMore = (rule) => (text, expected, got) => !expected && got && rule.test(text)
 const known = Object.entries({
-  'a name of a key that has several lines, an anchor or a tag': (_, expected, got) =>
-    expected && got && keys(expected).some((key) => isWritten(key) && /[\n&!]/.test(key)) && same(nameless(expected), nameless(got)),
-  'the marks in a name of a key that is a list or a mapping': (_, expected, got) =>
-    expected && got && [expected, got].some((it) => keys(it).some(isWritten)) && same(unmarked(expected), unmarked(got)),
-  'a key with its `:` in the next line': isLess(/\n[ \t]+:(\s|$)/),
-  'a `:` further in than its `?`, which has nothing': (text, expected, got) => expected && got && /\?[ \t]*\r?\n\s+:(\s|$)/.test(text),
-  // It is a part of the key here, so that can also be there twice or not.
-  'a byte order mark after blank lines and comments': (text) => /^([ \t]*(#.*)?\r?\n)+\uFEFF/.test(text),
-  'a mapping with an alias for itself as a key': isLess(/&(\S+)\s[^]*\*\1/),
-  'an empty key after the brackets or quotes of a value': (_, expected, got) => expected && !got && keys(expected).includes(''),
-  'what is wrong after a key with a `?`': isLess(/^[ -]*\?[ \t\r]*(\s|$)/m),
-  'an escaped quote for the last one of a line': isLess(/(\\"|\'\')[ \t]*\r?$/m),
-  'a tab after an anchor or a tag': isLess(/[&!]\S*\t/),
-  'a tab before an anchor or a tag, or a lone CR after it': isMore(/\t[&!]|[&!]\S*\r(?!\n)/),
-  'a blank line or a comment before a key in brackets': isMore(/^[ \t]*(#.*)?\r?\n[ \t-]*[[{]/m),
-  'a line with only a tab': isMore(/^[ \t]*\t[ \t]*\r?$/m),
-  'a comment after a lone CR': isMore(/\r(?!\n)[ \t]*#/),
-  'a `%` in a tag that is no code': isMore(/!\S*%(?![\da-f]{2})/i),
-  'an anchor or a tag next to brackets or quotes': isMore(/[&!][^\s[\]{},]*[[{"\']/),
-  'a `?` alone in brackets': isMore(/[[{,]\s*\?\s/),
+  'what does not belong after a key with a `?`': (text, expected, got) => !(expected && got) && /^[\s-]*\?\s/m.test(text),
+  'the lines in a name of a key that is a list or a mapping': (_, expected, got) =>
+    expected && got && keys(expected).some((key) => isWritten(key) && key.includes('\n')) && same(nameless(expected), nameless(got)),
 })
 function report(name, cases) {
   const got = ask(cases.map(({ text }) => text))

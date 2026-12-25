@@ -286,7 +286,8 @@ const VALUES: &[&str] = &[
 
 /// What can be in double quotes.
 const IN_QUOTES: &[&str] = &[
-    "b", "\u{e9}", " ", "'", ": ", "\\n", "\\\"", "\\\\", "\\u00e9", "\\ud83d", "\n ", "\n\n ", "\\\n ",
+    "b", "\u{e9}", " ", "'", ": ", "\\n", "\\\"", "\\\\", "\\u00e9", "\\ud83d", "\n ", "\n\n ",
+    "\\\n ",
 ];
 
 /// Any piece, in any place.
@@ -367,7 +368,9 @@ fn made_of(
         if !is_note {
             // Most of these end at their first mistake, so most are something right that goes on for long.
             let mut one = |pieces: &[&str]| pieces[below(pieces.len())].to_string();
-            let kind = one(&["", "", "list", "list", "flow", "pairs", "\"", "\"", "'", "|", "b"]);
+            let kind = one(&[
+                "", "", "list", "list", "flow", "pairs", "\"", "\"", "'", "|", "b",
+            ]);
             let (before, after) = match &*kind {
                 "" => return Some(text),
                 "list" | "pairs" => ("a:".to_string(), ""),

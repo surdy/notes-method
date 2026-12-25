@@ -79,7 +79,7 @@ pub fn all(bytes: usize) -> Vec<(&'static str, bool, String)> {
         (
             "aliases",
             true,
-            format!("a: &a b\nb: [{}]", repeat("*a, ", bytes.min(200_000))),
+            numbered(|it| format!("k{it}: &a{it} b\nl{it}: [*a{it}, *a{it}]\n")),
         ),
         (
             "aliases of a long list",
@@ -139,7 +139,7 @@ pub fn all(bytes: usize) -> Vec<(&'static str, bool, String)> {
         ("spaces", true, format!("a:{}b", r(" "))),
         ("hashes in a text", true, format!("a: {}", r("b#"))),
         ("colons in a text", true, format!("a: {}", r(":a"))),
-        ("lone CR", true, format!("a: {}", r("\rb"))),
+        ("lone CR", true, format!("a: {}", r("\r b"))),
         (
             "a key twice, far apart",
             false,

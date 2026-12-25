@@ -119,9 +119,7 @@ fn measure_yaml(text: slow::Text) -> Yaml {
 }
 
 fn measure(text: slow::Text) -> Found {
-    let per_byte = |source: &str| {
-        count_all(source).unwrap() as f64 / source.len() as f64
-    };
+    let per_byte = |source: &str| count_all(source).unwrap() as f64 / source.len() as f64;
     let (steps, growth) = text.growth([SMALL, LARGE], per_byte);
     let source = text.of_length(LARGE);
     let mut times = [f64::MAX; 3];

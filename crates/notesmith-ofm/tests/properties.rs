@@ -1,5 +1,6 @@
-//! What the YAML of a note says. Names of cases are in `test-fixtures/obsidian-parity`. What has none is by the
-//! public npm package `yaml` 2.9.1, and waits for a capture: see "Open" in `plans/ofm-parser-design.md`.
+//! What the YAML of a note says. Names of cases are in `test-fixtures/obsidian-parity`, but those of
+//! `properties/boundary-yaml-…` are captured and not in the corpus yet. What has none is by the public npm package `yaml`
+//! 2.9.1, with which all captures agree if a lone CR ends a line. See "Open" in `plans/ofm-parser-design.md`.
 
 #[path = "common/slow.rs"]
 mod slow;
@@ -145,15 +146,25 @@ fn texts() {
     check("'b\n\n\n  c'", r#""b\n\nc""#);
     check("b\n  c\n\n  d # e", r#""b c\nd""#);
     check("b\n  - c", "\"b - c\"");
-    check("b\rc", r#""b\rc""#);
-    check("\"b\rc\"", r#""b\rc""#);
+    // boundary-yaml-quote-escaped-at-end, boundary-yaml-single-quote-never-closed-then-empty
+    check("'two\nempty: ''", r#""two empty: '""#);
+    check_all(&[
+        ("a: \"b\\\"", "{a: \"b\\\"\"}"),
+        ("a: \"b c\\\"\nd: \"e\"", r#"{a: "b c\"", d: "e"}"#),
+        // boundary-yaml-cr-in-text
+        ("a: b\rc: d", r#"{a: "b", c: "d"}"#),
+        ("a: |\r  b\rc: 1", r#"{a: "b\n", c: 1}"#),
+        ("# a\rb: 1", "{b: 1}"),
+    ]);
     are_malformed(&[
         r#"a: "\q""#,
         r#"a: "\u00g0""#,
         r#"a: "\U00110000""#,
         r#"a: "b" c"#,
         r#"a: "b"#,
-        r#"a: "b"#,
+        "a: \"b\rc\"",
+        "a: [\"b\\\"",
+        "a: 'b''\nc: 1",
         "a: \"b\nc\"",
         "a: \"b\\\nc\"",
         "a: 'b",
@@ -227,7 +238,23 @@ fn blocks() {
         ("a:\n-\n- b", r#"{a: [null, "b"]}"#),
         ("? a\n: b\n? c\nd : 1", r#"{a: "b", c: null, d: 1}"#),
         ("? - a\n: - b", r#"{[ a ]: ["b"]}"#),
+        // boundary-yaml-key-empty, boundary-yaml-colon-on-next-line, boundary-yaml-colon-after-list
         (": a", r#"{: "a"}"#),
+        ("a: 1\na\n  : b", "Malformed"),
+        ("a: b\n  : c", r#"{a: "b", : "c"}"#),
+        ("a: 1\nb\n  : c", r#"{a: 1, b: "c"}"#),
+        ("x: [1, 2]: y", r#"{x: [1, 2], : "y"}"#),
+        // What does not belong after a key with a `?` is nothing: boundary-yaml-explicit-key-then-list
+        ("? a\n- b\nc: 1", "{a: null, c: 1}"),
+        ("? a\n  : 1", "{a: 1}"),
+        ("?\n  : a", r#"{: "a"}"#),
+        // boundary-yaml-byte-order-mark-second-line
+        ("# n\n\u{feff}a: 1", "{a: 1}"),
+        ("a: 1\n\u{feff}b: 2", "{a: 1, \u{feff}b: 2}"),
+        // boundary-yaml-tab-alone
+        ("a:\n\t\nb: 1", "Malformed"),
+        ("a:\n\n\t\nb: 1", "{a: null, b: 1}"),
+        ("a:\n\t\n\n", "{a: null}"),
         (" a: 1\n b: 2", "{a: 1, b: 2}"),
         ("a:\n \tb", r#"{a: "b"}"#),
         ("a: 1\n\t\nb: 2\n\t# c", "{a: 1, b: 2}"),
@@ -317,6 +344,14 @@ fn brackets() {
         ("a: {b\n : c}", r#"{a: {b: "c"}}"#),
         ("a: [-b, b#c]", r#"{a: ["-b", "b#c"]}"#),
         ("title: {{title}}", "{title: {{ title }: null}}"),
+        // boundary-yaml-tag-touching-list-in-brackets
+        ("a: [![b]]", r#"{a: [["b"]]}"#),
+    ]);
+    // boundary-yaml-tag-touching-list-in-mapping, boundary-yaml-key-list-behind-blank-line
+    are_malformed(&["{a: 1, b: ![true]}", "a: 1\n\n[b]: c", "a: 1\n# n\n[b]: c"]);
+    check_all(&[
+        ("a:\n\n[b]: c", r#"{a: null, [ b ]: "c"}"#),
+        ("a: 1\n[b]: c", r#"{a: 1, [ b ]: "c"}"#),
     ]);
     // frontmatter/malformed-unclosed-list
     are_malformed(&["a: [1, 2", "a: [b\nc: d"]);
@@ -341,7 +376,7 @@ fn brackets() {
     ]);
 }
 
-/// No capture has any of these.
+/// Only `boundary-yaml-alias-…`, `-tag-…` and `-merge-key` have captures, for the usual ones.
 #[test]
 fn anchors_aliases_and_tags() {
     check_all(&[
@@ -435,8 +470,14 @@ fn keys() {
             "[]: 1\n{}: 2\n[a]: 3\n? [a]\n: 4",
             "{[]: 1, {}: 2, [ a ]: 4}",
         ),
-        ("{{a: b}: c}: 1", "{{ ? { a: b } : c }: 1}"),
+        // As the package writes them: boundary-yaml-template-as-key, boundary-yaml-key-list-with-tag,
+        // boundary-yaml-key-list-long
+        ("{{a: b}: c}: 1", "{{\n  ? { a: b }\n  : c\n}: 1}"),
         ("{{a}}: 1", "{{ ? { a } }: 1}"),
+        ("[!a]: b\n[&a c]: d", r#"{[ !a "" ]: "b", [ &a c ]: "d"}"#),
+        ("a: &x [1]\n*x : 2\n[*x]: 3", "{a: [1], *x: 2, [ *x ]: 3}"),
+        ("[1e3, 0x1F, 1.50]: b", r#"{[ 1e+3, 0x1f, 1.50 ]: "b"}"#),
+        ("a:\n  ? ::", "{a: {{ \":\": }: null}}"),
         (
             "? - a, b\n  - |\n   c\"\\\n: 1",
             r#"{[ "a, b", "c\"\\\n" ]: 1}"#,
@@ -560,22 +601,22 @@ fn links() {
 /// Whatever is wrong in the YAML, the rest of the note counts, and its text is there.
 #[test]
 fn a_note_does_not_fail_with_its_yaml() {
-    let deep = "[".repeat(300) + &"]".repeat(300);
+    let deep = "[".repeat(600) + &"]".repeat(600);
     let more = deep.replace('[', "[&b ");
     let nested = |levels: usize| format!("a: {}{}", "[".repeat(levels), "]".repeat(levels));
     for (yaml, reason) in [
         ("a: [".to_string(), NoProperties::Malformed),
         (format!("a: {deep}"), NoProperties::TooLarge),
         (format!("a: {more}"), NoProperties::TooLarge),
-        (format!("a: {}", "[".repeat(300)), NoProperties::TooLarge),
-        (nested(256), NoProperties::TooLarge),
+        (format!("a: {}", "[".repeat(600)), NoProperties::TooLarge),
+        (nested(512), NoProperties::TooLarge),
         // Each is not deep, but what they stand for is.
         (
             format!(
                 "{}\nb: {}*a{}",
-                nested(200).replace(": ", ": &a "),
-                "[".repeat(200),
-                "]".repeat(200)
+                nested(300).replace(": ", ": &a "),
+                "[".repeat(300),
+                "]".repeat(300)
             ),
             NoProperties::TooLarge,
         ),
@@ -594,8 +635,26 @@ fn a_note_does_not_fail_with_its_yaml() {
         assert_eq!((metadata.headings.len(), metadata.links.len()), (1, 1));
         assert_eq!(metadata.sections.len(), 3);
     }
-    // large-inputs/malformed-yaml-nesting has 200.
-    assert!(read(&nested(255)).starts_with("{a: ["));
+    // large-inputs/malformed-yaml-nesting has 200, and boundary-size-lists-300 is captured, but not in the corpus yet. With
+    // 1,000 there are no properties: properties/boundary-yaml-lists-1000
+    assert!(read(&nested(511)).starts_with("{a: ["));
+}
+
+/// `boundary-yaml-alias-99-times` has properties, and `boundary-yaml-alias-100-times` has none.
+#[test]
+fn aliases_have_a_limit() {
+    let times = |anchor: &str, name: &str, count: usize| {
+        let list = vec![format!("*{name}"); count].join(", ");
+        read(&format!("{anchor}\nz: [{list}]"))
+    };
+    assert!(times("a: &x [1]", "x", 99).starts_with("{a: [1]"));
+    assert_eq!(times("a: &x [1]", "x", 100), "TooLarge");
+    assert_eq!(times("a: &x 1", "x", 100), "TooLarge");
+    // Not captured: aliases of aliases count for each other, and what is empty does not count.
+    let twice = "a: &x [1]\nb: &y [*x, *x]";
+    assert!(times(twice, "y", 32).starts_with("{a: [1]"));
+    assert_eq!(times(twice, "y", 33), "TooLarge");
+    assert!(times("a: &x []", "x", 150).starts_with("{a: []"));
 }
 
 /// Counted, as in `tests/robust.rs`.
@@ -634,17 +693,17 @@ fn random_yaml_takes_no_longer_if_it_is_longer() {
 /// Nothing calls itself. So even without optimizing, this is enough, with the parser for the links.
 #[test]
 fn the_deepest_takes_little_stack() {
-    let deep = |start: &str, end: &str| format!("{}1{}", start.repeat(300), end.repeat(300));
+    let deep = |start: &str, end: &str| format!("{}1{}", start.repeat(600), end.repeat(600));
     let mut texts = vec![
         deep("[", "]"),
         deep("{a: ", "}"),
         deep("- ", ""),
         deep("? ", ""),
     ];
-    texts.push((0..300).map(|it| " ".repeat(it) + "a:\n").collect());
-    texts.push((0..256).map(|it| " ".repeat(it) + "a:\n").collect());
-    texts.push(format!("a: {}'[[b]]'{}", "[".repeat(255), "]".repeat(255)));
-    texts.push(format!("{}b{}: 1", "{".repeat(255), "}".repeat(255)));
+    texts.push((0..600).map(|it| " ".repeat(it) + "a:\n").collect());
+    texts.push((0..511).map(|it| " ".repeat(it) + "a:\n").collect());
+    texts.push(format!("a: {}'[[b]]'{}", "[".repeat(511), "]".repeat(511)));
+    texts.push(format!("{}b{}: 1", "[".repeat(511), "]".repeat(511)));
     let run = move || {
         texts
             .iter()
