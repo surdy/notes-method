@@ -86,7 +86,8 @@ for the active target.
 - `servers.json` is desktop-only state; the daemon and CLI are unaffected.
 - Tauri command registration still requires the three-place wiring
   (`generate_handler!`, `build.rs commands()`, and `allow-*` grants in **both**
-  capability files under the `remote` URL context).
+  capability files). The files name no address: pages of the local daemon get the same
+  grants at run time, for its actual port only (`src/navigation.rs`).
 
 ## Alternatives considered
 

@@ -107,11 +107,16 @@ fn append_query(base: String, vault: Option<&str>, api_base: Option<&str>) -> St
     format!("{base}?{query}")
 }
 
+/// The daemon that the page at `url` was opened for.
+pub fn api_base(url: &tauri::Url) -> Option<String> {
+    let (_, base) = url.query_pairs().find(|(key, _)| key == "apiBase")?;
+    Some(base.into_owned())
+}
+
 /// The origin of the daemon that the embedded app was opened for, from `?apiBase=`.
 pub fn api_base_origin(query: Option<&str>) -> Option<String> {
     let url = tauri::Url::parse(&format!("{APP_PROTOCOL}://localhost/?{}", query?)).ok()?;
-    let (_, api_base) = url.query_pairs().find(|(key, _)| key == "apiBase")?;
-    let api_base = tauri::Url::parse(api_base.trim()).ok()?;
+    let api_base = tauri::Url::parse(api_base(&url)?.trim()).ok()?;
     matches!(api_base.scheme(), "http" | "https").then(|| api_base.origin().ascii_serialization())
 }
 

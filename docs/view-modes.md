@@ -128,7 +128,7 @@ A note can come from anywhere: a web clip, a shared vault, another server. So Re
 | Pictures, sound and video | shown |
 | `<style>` | applies to this note only. Rules other than plain ones, `@media` and `@supports` are dropped, and so are selectors that could look at the rest of the page: `:has()`, `&`, and `:is()`, `:where()` or `:not()` with more than one element in them, such as `:is(ul li)` |
 | `<iframe>` with an `https://` address of another site | shown, but it cannot leave its frame. Other frames are dropped |
-| Links to other sites | open in the browser, or in another tab of it. |
+| Links to other sites | open in the browser, or in another tab of it. The windows of the desktop app never leave the app |
 | `mailto:`, `tel:`, `sms:`, `obsidian:`, `notesmith:` and `zotero:` links | open the program that the system has for them. Links with any other scheme do nothing |
 | Links to a path, such as `[text](Other%20note.md)` | open that note |
 | Elements with more than 200 attributes, or nested more than 500 deep | the note is shown as text, with the reason |
