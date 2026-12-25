@@ -21,6 +21,7 @@ import {
 	type InlineCommandId
 } from './agent/inline-commands';
 import { inputPalette } from './input-palette.svelte';
+import { noteDocument } from './safe-html';
 import { tabStore } from './tab-store.svelte';
 import { toastStore } from './toast-store.svelte';
 import { vaultStore } from './stores.svelte';
@@ -257,7 +258,9 @@ execute: async () => {
 	}
 
 	try {
-		const html = await getNoteHtmlInline(currentVault, tabStore.selectedPath);
+		const html = noteDocument(
+			await getNoteHtmlInline(currentVault, tabStore.selectedPath)
+		);
 		await navigator.clipboard.write([
 			new ClipboardItem({
 				'text/html': new Blob([html], { type: 'text/html' }),

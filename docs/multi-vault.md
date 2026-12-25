@@ -15,6 +15,7 @@ Each vault gets a dedicated native window. Opening a vault that already has an a
 Vaults are registered via:
 - **File menu → Open Folder as Vault** — select a folder containing markdown files
 - **Name-this-vault modal** — appears when a new folder is opened, prompting for a display name
+- **`config.toml`** — the only way for a daemon on another computer or in a container, see [Who may add a vault](vault-configuration.md#who-may-add-a-vault)
 
 Registered vaults appear in:
 - The **File** menu under a vault list

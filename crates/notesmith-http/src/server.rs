@@ -1,6 +1,7 @@
 use std::{
     collections::HashMap,
     future::Future,
+    net::SocketAddr,
     path::{Path, PathBuf},
     sync::{
         Arc, Mutex,
@@ -291,6 +292,7 @@ pub(crate) fn routes(state: SharedAppState, app_dir: PathBuf) -> Router {
         .nest_service("/app", app_service)
         .layer(middleware::map_response(set_version_headers))
         .layer(middleware::map_response(set_cache_headers))
+        .layer(middleware::map_response(crate::page_policy::set_app_policy))
         .with_state(state)
 }
 
@@ -409,7 +411,9 @@ pub async fn serve_shared_with_listener(
 
     let router = GuardedRouter::new(routes(state.clone(), app_build_dir()), access);
 
-    axum::serve(listener, ServiceExt::<Request>::into_make_service(router))
+    // With the address of the peer, for `FromThisComputer`.
+    let service = ServiceExt::<Request>::into_make_service_with_connect_info::<SocketAddr>(router);
+    axum::serve(listener, service)
         .with_graceful_shutdown(async move {
             if let Err(error) = wait_for_shutdown_signal(shutdown_rx).await {
                 tracing::warn!("graceful shutdown signal listener failed: {error}");
@@ -990,11 +994,15 @@ mod tests {
         for path in &paths {
             let response = send("GET", path, &own).await.unwrap();
             assert_ne!(response.status(), 403, "{path}");
-            assert_eq!(
-                response.headers()["content-security-policy"],
-                "frame-ancestors 'self'",
-                "{path}"
-            );
+            assert_eq!(response.headers()["x-content-type-options"], "nosniff");
+            let policy = response.headers()["content-security-policy"]
+                .to_str()
+                .unwrap();
+            if path == "/app" || path.starts_with("/app/") {
+                assert!(policy.starts_with("default-src 'self'; "), "{path}");
+            } else {
+                assert_eq!(policy, crate::page_policy::INERT, "{path}");
+            }
         }
     }
 

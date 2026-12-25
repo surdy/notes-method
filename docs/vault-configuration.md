@@ -66,6 +66,7 @@ You need to add something when you
 | reach the daemon under a host name, for example `http://server:27183`, a Tailscale MagicDNS name, or a proxy that passes `Host` on | `allowed_hosts = ["server"]` |
 | use the app in a browser through a proxy **without HTTPS** that sends its own address as `Host` (the default of nginx) or drops the port | `allowed_origins = ["http://notes.example.com"]` |
 | use the [web clipper extension](../ui/extension/README.md) | `allowed_origins = ["chrome-extension://<id>"]` |
+| use an MCP client that sends an origin, such as MCP Inspector or VS Code | the origin that the refusal names, for example `allowed_origins = ["http://localhost:6274"]` |
 | run the frontend with `vite dev` against a daemon | `allowed_origins = ["http://localhost:5173"]` |
 
 Proxies should pass `Host` on (for nginx `proxy_set_header Host $http_host;`). The app works
@@ -76,6 +77,34 @@ the proxy has to.
 An origin in `allowed_origins` can do everything the app can: read, change and delete
 notes, and run jobs. An entry that cannot match is ignored, with an error in the log. See
 [ADR 0028](adr/0028-one-access-check-for-the-daemon.md).
+
+### Who may add a vault
+
+Every client can read the folder of a vault. So a vault can only be added, with the app or
+`POST /api/app/vaults`, on the computer on which the daemon runs. Everywhere else, and
+through a proxy, the daemon answers `403`, and the app shows the reason in place of the form.
+Open the app at `localhost` or `127.0.0.1`, or edit `config.toml` on that computer:
+
+```toml
+[vaults.work]
+path = "/srv/notes/work"
+```
+
+The daemon takes this over without a restart. It is also the way to give a vault another
+folder, to add one when `daemon.bind` is a single address of the network, and to add one in a
+container ([Deploying](../deploy/README.md#add-a-vault)).
+
+A proxy on the same computer looks like a local program, unless it passes the `Host` of the
+client on, or adds a header such as `X-Forwarded-For`. Tailscale Serve and Caddy do both.
+**nginx does neither by default**: whoever may use such a proxy can add vaults. Set both:
+
+```nginx
+proxy_set_header Host $http_host;
+proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+```
+
+The same holds for whatever forwards plain connections to `127.0.0.1`, such as `ssh -L` or
+`tailscale serve --tcp`: its clients count as local when they ask for `localhost`.
 
 ### AI agent discovery (`[agents]`)
 
@@ -259,9 +288,11 @@ commit_message = "vault sync" # Custom commit message (optional)
 enabled = false               # Enable semantic (vector) search for this vault (default: false)
 
 [hooks]
-on_note_create = "scripts/on-create.sh"   # Script to run when a note is created (optional)
-on_daily_create = "scripts/on-daily.sh"   # Script to run when a daily note is created (optional)
+on_note_create = ".notesmith/scripts/on-create.sh"   # Script to run when a note is created (optional)
+on_daily_create = ".notesmith/scripts/on-daily.sh"   # Script to run when a daily note is created (optional)
 ```
+
+All folders for notes, documents and images (`capture`, `daily`, `periodic`, `clip`, `ingest`, `transcribe`) are relative to the vault and must be inside it, but not in `.notesmith`, `.obsidian` or `.git`. A folder outside, such as `../Other` or `/home/me/Other`, no longer works: nothing is saved there. To keep notes elsewhere, put a symbolic link to that folder into the vault.
 
 Top-level fields:
 - `schema_version` — vault config schema version. Existing files without this field default to `1`, and daemon/runtime loads reject newer unknown versions.
@@ -524,7 +555,7 @@ Template metadata fields:
 
 Suggestions come from the field's `values` or `suggest_from` query (see [Field Registry](#field-registry)). If neither yields anything — a fresh vault, or an unregistered field — the prompt degrades to a text input rather than blocking.
 - `context_queries` — map of template variable names to read-only SQL queries; each result becomes an array of row objects
-- `pre_render_hook` — optional script path, relative to the vault root; it receives the current context as JSON on stdin and returns extra context JSON on stdout
+- `pre_render_hook` — optional script path, relative to the vault root; it receives the current context as JSON on stdin and returns extra context JSON on stdout. It must lie in `.notesmith/scripts/` and cannot be a note, an image or a settings file, because other programs may write templates and those files. A template that names another file is refused
 
 The hook is invoked as `sh <script>` with the vault root as its working
 directory, so the configured file must be shell — a script in another language
@@ -539,6 +570,8 @@ without it.
 ---
 ## Hooks
 Hook scripts run as subprocesses when certain events occur. Configure them in `vault.toml` under `[hooks]`.
+
+Whoever edits `vault.toml` may name any script. The settings of the app and `PUT /api/v/{vault}/config` take only scripts in `.notesmith/scripts/` or `.notesmith/connectors/` for hooks and job commands, and keep the ones that `vault.toml` already has.
 
 Scripts receive a JSON payload on stdin:
 

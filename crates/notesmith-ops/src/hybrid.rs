@@ -15,6 +15,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use notesmith_core::VaultPath;
 use notesmith_embed::{EmbeddingSearch, ScoredChunk};
 use notesmith_index::{SearchIndex, SearchResult};
 use serde::Serialize;
@@ -183,7 +184,9 @@ impl HybridSearch {
         let (Some(start), Some(end)) = (hit.char_start, hit.char_end) else {
             return String::new();
         };
-        let path = self.vault_root.join(&hit.path);
+        let Ok(path) = VaultPath::new(&hit.path).resolve(&self.vault_root) else {
+            return String::new();
+        };
         read_span(&path, start as usize, end as usize)
     }
 }

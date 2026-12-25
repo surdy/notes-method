@@ -19,6 +19,10 @@ pub enum NotesmithError {
         actual: String,
     },
 
+    /// The path was refused for its text alone, whatever is on the disk.
+    #[error("Invalid path {path:?}: {reason}")]
+    InvalidPath { path: String, reason: &'static str },
+
     #[error("IO error: {0}")]
     Io(#[from] std::io::Error),
 

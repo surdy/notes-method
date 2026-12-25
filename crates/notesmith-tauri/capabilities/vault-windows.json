@@ -8,6 +8,7 @@
   },
   "permissions": [
     "core:default",
+    "shell:allow-open",
     "allow-open-vault-window",
     "allow-open-vault-on-server",
     "allow-set-window-title",

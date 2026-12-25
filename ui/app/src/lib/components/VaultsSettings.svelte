@@ -27,6 +27,7 @@
 	}
 
 	let { capabilities }: Props = $props();
+	let addRefusal = $derived(capabilities?.add_vault_refusal);
 
 	let vaults = $state<VaultInfo[]>([]);
 	let status = $state<'idle' | 'loading'>('idle');
@@ -320,12 +321,14 @@
 		<div class="empty-state">
 			<h3 class="empty-title">No vaults yet</h3>
 			<p class="empty-message">
-				A vault is a folder where Notesmith stores your notes. Add an existing
-				folder or create a new one to get started.
+				A vault is a folder where Notesmith stores your notes.
+				{addRefusal ?? 'Add an existing folder or create a new one to get started.'}
 			</p>
-			<button type="button" class="btn-add-vault primary" onclick={openAddForm}>
-				+ Add Vault
-			</button>
+			{#if !addRefusal}
+				<button type="button" class="btn-add-vault primary" onclick={openAddForm}>
+					+ Add Vault
+				</button>
+			{/if}
 		</div>
 	{:else}
 		<div class="vaults-list">
@@ -483,6 +486,8 @@
 				<button type="button" class="btn-revert" onclick={cancelAdd}>Cancel</button>
 			</div>
 		</div>
+	{:else if vaults.length > 0 && addRefusal}
+		<p class="add-refusal">{addRefusal}</p>
 	{:else if vaults.length > 0}
 		<button type="button" class="btn-add-vault" onclick={openAddForm}>+ Add Vault</button>
 	{/if}
@@ -742,6 +747,12 @@
 		font-size: 11px;
 		display: block;
 		margin-top: 2px;
+	}
+
+	.add-refusal {
+		margin: 12px 0 0;
+		font-size: 12px;
+		color: var(--text-muted);
 	}
 
 	.add-form {

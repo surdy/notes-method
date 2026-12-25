@@ -8,6 +8,8 @@ export interface Capabilities {
 	restart_required_fields: string[];
 	folder_picker: boolean;
 	vaults_root: string | null;
+	/** Why the daemon would refuse to add a vault for this client; older daemons leave it out. */
+	add_vault_refusal?: string | null;
 	embeddings: {
 		compiled_in: boolean;
 		model: string;
