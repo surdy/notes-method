@@ -212,19 +212,60 @@ test('changes are saved by the next window when a window is closed', async ({ pa
 	await expect(editor(next)).toContainText('first changed');
 });
 
+/**
+ * Kills the processes of all open pages, as `kill -9` does. A crash that the browser is asked for
+ * is not the same: its handler can hang, and then the page lives on.
+ */
+async function killRenderers(page: Page) {
+	const browser = page.context().browser();
+	const session = await browser!.newBrowserCDPSession();
+	const { processInfo } = await session.send('SystemInfo.getProcessInfo');
+	const renderers = processInfo.filter(({ type }) => type === 'renderer');
+	expect(renderers.length).toBeGreaterThan(0);
+	for (const { id } of renderers) process.kill(id, 'SIGKILL');
+	await session.detach();
+}
+
+const locksOfPages = (page: Page) =>
+	page.evaluate(async () => {
+		const { held = [] } = await navigator.locks.query();
+		return held.filter(({ name }) => name?.startsWith('notesmith:page:')).length;
+	});
+
 test('changes are saved by the next window when the page got no chance to do anything', async ({
 	page
 }) => {
 	const daemon = await open(page);
-	daemon.answer = () => new Promise(() => {});
+	let sent = 0;
+	daemon.answer = () => {
+		sent += 1;
+		return new Promise(() => {});
+	};
+	await page.evaluate(() => {
+		for (const event of ['beforeunload', 'pagehide', 'visibilitychange']) {
+			window.addEventListener(event, () => localStorage.setItem(`test:${event}`, 'seen'), true);
+		}
+	});
 	await type(page, ' changed');
 	await expect
 		.poll(() => page.evaluate(() => Object.values(localStorage).join().includes('first changed')))
 		.toBe(true);
+	await expect.poll(() => sent).toBe(1);
+	expect(await locksOfPages(page)).toBe(1);
+
+	await killRenderers(page);
+	// A page that is gone holds no lock, which a page without the app can see.
 	const next = await page.context().newPage();
-	const crashed = page.waitForEvent('crash');
-	void page.goto('chrome://crash').catch(() => {});
-	await crashed;
+	await page.context().route('**/without-the-app', (route) =>
+		route.fulfill({ contentType: 'text/html', body: '' })
+	);
+	await next.goto('/without-the-app');
+	await expect.poll(() => locksOfPages(next)).toBe(0);
+	const seen = () => Object.keys(localStorage).filter((key) => key.startsWith('test:'));
+	expect(await next.evaluate(seen)).toEqual([]);
+	expect(sent).toBe(1);
+	expect(daemon.text('made-up/First.md')).toBe('first');
+
 	daemon.answer = () => 200;
 	await next.goto('/app/?vault=made-up');
 	await expect.poll(() => daemon.text('made-up/First.md')).toBe('first changed');
