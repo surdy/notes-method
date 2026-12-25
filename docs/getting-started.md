@@ -183,7 +183,7 @@ Use templates for daily notes, meetings, customer records, and repeated workflow
 Notesmith lets you query your notes like a database:
 
 ```bash
-notesmith query sql "SELECT title, status FROM v_tasks WHERE status = 'todo'"
+notesmith query sql "SELECT text, note_title FROM v_tasks WHERE status_group = 'open'"
 ```
 
 This is useful for dashboards, reporting, and agent automation.

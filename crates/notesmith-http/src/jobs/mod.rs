@@ -533,14 +533,15 @@ async fn execute_job(
     // after the subprocess exited). The write/section metadata is still kept.
     let (status, failure) = match success_when {
         Some(sql) => {
-            let result = {
+            // Released before the query, which can take seconds.
+            let cache = {
                 let app = state.read().await;
                 app.vaults
                     .get(&ctx.vault_name)
-                    .map(|vault| notesmith_query::execute_sql(&vault.cache, sql))
+                    .map(|vault| vault.cache.clone())
             };
-            match result {
-                Some(result) => evaluate_success_when(result),
+            match cache {
+                Some(cache) => evaluate_success_when(notesmith_query::execute_sql(&cache, sql)),
                 None => (
                     JobRunStatus::Failed,
                     Some("vault removed before success_when could be evaluated".to_string()),

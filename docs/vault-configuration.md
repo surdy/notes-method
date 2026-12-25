@@ -143,6 +143,15 @@ FOO = "bar"
 A user entry always wins over auto-detection; these settings are also editable
 from **Settings → AI Agent** without hand-editing the file.
 
+When a change adds or alters a program, its arguments or its environment, the desktop app asks in
+a dialog of the system before it saves, and shows exactly what will run. Allow it only if you just
+made that change. The same goes for the address and the headers of an MCP server, and for the
+server of a companion memory vault. Switching something off, or removing it, is not asked.
+
+In that dialog `\n` or `\u{…}` stands for a character that cannot be seen or that changes the order
+of the text, and `↩` at the end of a line means that the text goes on without a space. What is too
+long to be shown completely is not saved: change fewer entries at a time, or edit `config.toml`.
+
 ### External MCP servers (`[mcp]`)
 
 Every chat session always exposes the **active vault's notes** to the agent over
@@ -554,7 +563,7 @@ Template metadata fields:
 - `prompts[].default` — optional default value used when the prompt is omitted
 
 Suggestions come from the field's `values` or `suggest_from` query (see [Field Registry](#field-registry)). If neither yields anything — a fresh vault, or an unregistered field — the prompt degrades to a text input rather than blocking.
-- `context_queries` — map of template variable names to read-only SQL queries; each result becomes an array of row objects
+- `context_queries` — map of template variable names to read-only SQL queries; each result becomes an array of row objects. A query that fails or takes longer than 10 seconds gives an empty array and a warning in the daemon's log; at most 10,000 rows are used
 - `pre_render_hook` — optional script path, relative to the vault root; it receives the current context as JSON on stdin and returns extra context JSON on stdout. It must lie in `.notesmith/scripts/` and cannot be a note, an image or a settings file, because other programs may write templates and those files. A template that names another file is refused
 
 The hook is invoked as `sh <script>` with the vault root as its working
@@ -609,7 +618,7 @@ It typically contains command cheat sheets, vault structure, note type schemas, 
 ---
 context_queries:
   - name: open_tasks
-    sql: "SELECT text, due, customer FROM v_tasks WHERE status IN ('todo', 'in_progress')"
+    sql: "SELECT text, note_title FROM v_tasks WHERE status_group = 'open'"
 ---
 # Daily Note Prompt
 Today's date: {{ today }}
@@ -618,7 +627,7 @@ Today's date: {{ today }}
 ```
 
 Fields:
-- `context_queries` — list of SQL queries whose results are injected into the prompt
+- `context_queries` — list of SQL queries whose results are injected into the prompt, each with at most 10,000 rows. A query that fails or takes longer than 10 seconds fails the prompt
 - `context_queries[].name` — variable name for the rendered markdown table
 - `context_queries[].sql` — read-only SQL query to execute
 

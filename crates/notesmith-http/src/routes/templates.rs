@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 use crate::events::{self, EventType, VaultEvent};
 use crate::server::SharedAppState;
 
-use super::helpers::{internal_error, note_error};
+use super::helpers::{internal_error, note_error, renderer};
 
 pub async fn list_templates(
     State(state): State<SharedAppState>,
@@ -58,16 +58,10 @@ pub async fn render_template(
     Path((vault_name, template_name)): Path<(String, String)>,
     Json(request): Json<TemplateRenderRequest>,
 ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
-    let state = state.read().await;
-    let vault = state.vaults.get(&vault_name).ok_or_else(|| {
-        (
-            StatusCode::NOT_FOUND,
-            Json(json!({ "error": format!("vault not found: {vault_name}") })),
-        )
-    })?;
+    let renderer = renderer(&state, &vault_name).await?;
 
     let prompts = request.prompts.unwrap_or_default();
-    match vault.template_engine.render(&template_name, &prompts) {
+    match renderer.templates.render(&template_name, &prompts) {
         Ok(rendered) => Ok(Json(json!({
             "path": rendered.path,
             "content": rendered.content,
@@ -90,17 +84,12 @@ pub async fn instantiate_template(
     Path((vault_name, template_name)): Path<(String, String)>,
     Json(request): Json<TemplateRenderRequest>,
 ) -> Result<(StatusCode, Json<Value>), (StatusCode, Json<Value>)> {
-    let state = state.read().await;
-    let vault = state.vaults.get(&vault_name).ok_or_else(|| {
-        (
-            StatusCode::NOT_FOUND,
-            Json(json!({ "error": format!("vault not found: {vault_name}") })),
-        )
-    })?;
+    let renderer = renderer(&state, &vault_name).await?;
 
     let prompts = request.prompts.unwrap_or_default();
-    match vault.template_engine.instantiate(&template_name, &prompts) {
+    match renderer.templates.instantiate(&template_name, &prompts) {
         Ok(rendered) => {
+            let state = state.read().await;
             let hash = blake3::hash(rendered.content.as_bytes())
                 .to_hex()
                 .to_string();

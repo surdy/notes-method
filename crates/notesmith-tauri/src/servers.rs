@@ -456,6 +456,9 @@ impl ServersFile {
 
     /// Update an existing server in place. Empty optional fields are ignored
     /// (name/url stay unchanged); `token: Some("")` clears the token.
+    ///
+    /// A token belongs to the origin it was entered for. A `url` with another
+    /// origin removes it, unless a new token comes along.
     pub fn update(
         &mut self,
         id: &str,
@@ -487,6 +490,9 @@ impl ServersFile {
             entry.name = n;
         }
         if let Some(u) = new_url {
+            if !same_origin(&entry.url, &u) {
+                entry.token = None;
+            }
             entry.url = u;
         }
         if let Some(t) = token {
@@ -575,6 +581,12 @@ fn normalize_url(raw: &str) -> Result<String, ServerStoreError> {
         return Err(ServerStoreError::InvalidUrl);
     }
     Ok(trimmed.trim_end_matches('/').to_string())
+}
+
+/// Whether both URLs have the same scheme, host and port.
+pub fn same_origin(a: &str, b: &str) -> bool {
+    let origin = |url: &str| reqwest::Url::parse(url).map(|url| url.origin()).ok();
+    origin(a).is_some_and(|a| Some(a) == origin(b))
 }
 
 /// Whether an update patch would change the daemon **endpoint URL** the server
@@ -1049,6 +1061,37 @@ mod tests {
             file.resolve_target("ghost", "http://127.0.0.1:27183").token,
             None
         );
+    }
+
+    #[test]
+    fn a_token_stays_with_the_origin_it_was_entered_for() {
+        let updated = |url: &str, token: Option<&str>| {
+            let mut file = ServersFile::default();
+            let mut server = input("Home", "https://home.example/notes");
+            server.token = Some("secret".into());
+            let id = file.add(server).unwrap();
+            file.update(&id, None, Some(url.into()), token.map(Into::into))
+                .unwrap();
+            file.get(&id).unwrap().token.clone()
+        };
+        for same in [
+            "https://home.example/notes/",
+            "https://home.example/other",
+            "https://HOME.example:443",
+        ] {
+            assert_eq!(updated(same, None).as_deref(), Some("secret"), "{same}");
+        }
+        for other in [
+            "http://home.example/notes",
+            "https://home.example:8443/notes",
+            "https://site.example/notes",
+            "https://home.example.site.example/notes",
+            "https://home.example@site.example/notes",
+        ] {
+            assert_eq!(updated(other, None), None, "{other}");
+            assert_eq!(updated(other, Some("")), None, "{other}");
+            assert_eq!(updated(other, Some("new")).as_deref(), Some("new"));
+        }
     }
 
     #[test]

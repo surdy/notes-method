@@ -5,6 +5,8 @@ use serde::Serialize;
 use serde_json::{Value, json};
 use serde_yaml::{Mapping, Value as YamlValue};
 
+use crate::server::{AppState, Renderer, SharedAppState, VaultState};
+
 #[derive(Debug, Serialize)]
 pub struct WriteNoteResponse {
     pub path: String,
@@ -33,10 +35,34 @@ pub(crate) fn internal_error(error: impl std::fmt::Display) -> (StatusCode, Json
     )
 }
 
+/// What renders templates of a vault, without holding the lock of the state.
+pub(crate) async fn renderer(
+    state: &SharedAppState,
+    vault_name: &str,
+) -> Result<Renderer, (StatusCode, Json<Value>)> {
+    let state = state.read().await;
+    Ok(vault(&state, vault_name)?.renderer())
+}
+
+pub(crate) fn vault<'a>(
+    state: &'a AppState,
+    name: &str,
+) -> Result<&'a VaultState, (StatusCode, Json<Value>)> {
+    state.vaults.get(name).ok_or_else(|| {
+        (
+            StatusCode::NOT_FOUND,
+            Json(json!({ "error": format!("vault not found: {name}") })),
+        )
+    })
+}
+
 pub(crate) fn query_error(error: QueryError) -> (StatusCode, Json<Value>) {
     let status = match error {
         QueryError::NotReadOnly => StatusCode::BAD_REQUEST,
-        QueryError::ExecutionError(_) => StatusCode::UNPROCESSABLE_ENTITY,
+        QueryError::ExecutionError(_) | QueryError::TookTooLong(_) | QueryError::TooMuchMemory => {
+            StatusCode::UNPROCESSABLE_ENTITY
+        }
+        QueryError::Busy => StatusCode::SERVICE_UNAVAILABLE,
     };
     (status, Json(json!({ "error": error.to_string() })))
 }

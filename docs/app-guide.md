@@ -217,10 +217,10 @@ Example:
 
 ````markdown
 ```sql
-SELECT status, COUNT(*) AS count
+SELECT status_group, COUNT(*) AS count
 FROM v_tasks
-GROUP BY status
-ORDER BY status;
+GROUP BY status_group
+ORDER BY status_group;
 ```
 ````
 
@@ -364,10 +364,10 @@ Example:
 
 ````markdown
 ```sql
-SELECT title, state
+SELECT n.title, note_type.value AS type
 FROM v_notes n
 JOIN v_fields note_type ON note_type.vault_name = n.vault_name AND note_type.note_path = n.path AND note_type.key = 'type'
-ORDER BY title;
+ORDER BY n.title;
 ```
 ````
 
@@ -408,6 +408,8 @@ By default the desktop app runs against the local daemon on your Mac — no setu
 Connections are **per window** (ADR 0017): a local and a remote vault can be open side by side, each window keeping its own connection for its lifetime. The badge is **indicator-only** — clicking it shows the current connection (name, local/remote, live/offline + latency, URL) and a **Manage servers…** link. To open a vault on a different server, use **File → New Window**, which lists each server's real vaults. Remote windows are titled "Notesmith — <server>".
 
 The saved server list persists in `servers.json` (next to `windows.json` in the app config dir) and survives restarts. The default server (drives which connection new windows prefer) is non-destructive — it never re-points open windows. **Removing a server, or changing its URL, is blocked while a window is still open against it** — close those windows first.
+
+The desktop app asks in a dialog of the system before it adds a server or changes the address of one, and shows the address. Allow it only if you just made that change. A saved token belongs to the scheme, host and port it was entered for: when one of them changes, the token is removed and has to be entered again.
 
 ### Migrating from `NOTESMITH_DESKTOP_DAEMON_URL`
 

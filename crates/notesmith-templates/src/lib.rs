@@ -6,6 +6,7 @@ use std::process::Stdio;
 use std::time::Duration;
 
 use chrono::{Datelike, Local};
+use notesmith_query::QueryError;
 use serde::{Deserialize, Serialize};
 use serde_json::Value as JsonValue;
 
@@ -362,19 +363,16 @@ fn build_static_context_json() -> JsonContext {
 }
 
 pub fn execute_context_queries(
-    conn: &rusqlite::Connection,
+    database: &Path,
     queries: &HashMap<String, String>,
 ) -> HashMap<String, minijinja::Value> {
-    json_context_to_minijinja(&execute_context_queries_json(conn, queries))
+    json_context_to_minijinja(&execute_context_queries_json(database, queries))
 }
 
-fn execute_context_queries_json(
-    conn: &rusqlite::Connection,
-    queries: &HashMap<String, String>,
-) -> JsonContext {
+fn execute_context_queries_json(database: &Path, queries: &HashMap<String, String>) -> JsonContext {
     let mut results = HashMap::new();
     for (name, sql) in queries {
-        match execute_readonly_query(conn, sql) {
+        match execute_readonly_query(database, sql) {
             Ok(rows) => {
                 results.insert(
                     name.clone(),
@@ -391,39 +389,21 @@ fn execute_context_queries_json(
 }
 
 fn execute_readonly_query(
-    conn: &rusqlite::Connection,
+    database: &Path,
     sql: &str,
-) -> Result<Vec<HashMap<String, JsonValue>>, rusqlite::Error> {
-    let trimmed = sql.trim_start();
-    if !(trimmed.starts_with("SELECT")
-        || trimmed.starts_with("select")
-        || trimmed.starts_with("WITH")
-        || trimmed.starts_with("with"))
-    {
-        return Err(rusqlite::Error::InvalidQuery);
+) -> Result<Vec<HashMap<String, JsonValue>>, QueryError> {
+    let result = notesmith_query::execute_sql_at(database, sql)?;
+    if result.truncated {
+        tracing::warn!(
+            rows = result.row_count,
+            "a template's query found more rows"
+        );
     }
-
-    let mut stmt = conn.prepare(sql)?;
-    if !stmt.readonly() {
-        return Err(rusqlite::Error::InvalidQuery);
-    }
-    let column_names: Vec<String> = stmt.column_names().iter().map(|s| s.to_string()).collect();
-    let rows = stmt.query_map([], |row| {
-        let mut map = HashMap::new();
-        for (i, name) in column_names.iter().enumerate() {
-            let value: rusqlite::types::Value = row.get(i)?;
-            let json_val = match value {
-                rusqlite::types::Value::Null => JsonValue::Null,
-                rusqlite::types::Value::Integer(n) => serde_json::json!(n),
-                rusqlite::types::Value::Real(f) => serde_json::json!(f),
-                rusqlite::types::Value::Text(s) => serde_json::json!(s),
-                rusqlite::types::Value::Blob(_) => JsonValue::Null,
-            };
-            map.insert(name.clone(), json_val);
-        }
-        Ok(map)
-    })?;
-    rows.collect()
+    Ok(result
+        .rows
+        .into_iter()
+        .map(|row| result.columns.iter().cloned().zip(row).collect())
+        .collect())
 }
 
 pub async fn run_pre_render_hook(
@@ -608,17 +588,12 @@ fn title_case(s: String) -> String {
 }
 
 fn query_db(db_path: &Path, sql: &str) -> minijinja::Value {
-    let conn = match rusqlite::Connection::open_with_flags(
-        db_path,
-        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
-    ) {
-        Ok(conn) => conn,
-        Err(_) => return minijinja::Value::from_serialize(Vec::<JsonValue>::new()),
-    };
-
-    match execute_readonly_query(&conn, sql) {
+    match execute_readonly_query(db_path, sql) {
         Ok(rows) => minijinja::Value::from_serialize(rows),
-        Err(_) => minijinja::Value::from_serialize(Vec::<JsonValue>::new()),
+        Err(error) => {
+            tracing::warn!(error = %error, "a template's query failed");
+            minijinja::Value::from_serialize(Vec::<JsonValue>::new())
+        }
     }
 }
 
@@ -680,16 +655,7 @@ fn extend_sql_context(
     }
 
     let query_results = match db_path {
-        Some(path) => match rusqlite::Connection::open_with_flags(
-            path,
-            rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
-        ) {
-            Ok(conn) => execute_context_queries_json(&conn, queries),
-            Err(error) => {
-                tracing::warn!(error = %error, "failed to open template context database");
-                empty_context_query_results(queries)
-            }
-        },
+        Some(path) => execute_context_queries_json(path, queries),
         None => empty_context_query_results(queries),
     };
 
@@ -856,7 +822,9 @@ mod tests {
 
     #[test]
     fn execute_context_queries_returns_row_objects() {
-        let conn = Connection::open_in_memory().unwrap();
+        let folder = tempfile::tempdir().unwrap();
+        let database = folder.path().join("cache.db");
+        let conn = Connection::open(&database).unwrap();
         conn.execute("CREATE TABLE tasks (text TEXT, status_group TEXT)", [])
             .unwrap();
         conn.execute(
@@ -869,7 +837,7 @@ mod tests {
             "open_tasks".to_string(),
             "SELECT text, status_group FROM tasks WHERE status_group = 'open'".to_string(),
         )]);
-        let results = execute_context_queries(&conn, &queries);
+        let results = execute_context_queries(&database, &queries);
 
         let mut env = minijinja::Environment::new();
         env.add_global("open_tasks", results.get("open_tasks").unwrap().clone());
@@ -884,20 +852,36 @@ mod tests {
     }
 
     #[test]
+    fn a_context_query_takes_text_that_is_not_utf8() {
+        let rows = execute_readonly_query(
+            Path::new(":memory:"),
+            "SELECT CAST(x'61ff' AS TEXT) AS value",
+        )
+        .unwrap();
+        assert_eq!(rows[0]["value"], serde_json::json!("a\u{fffd}"));
+    }
+
+    #[test]
     fn execute_readonly_query_rejects_non_select_queries() {
-        let conn = Connection::open_in_memory().unwrap();
-        let error = execute_readonly_query(&conn, "DELETE FROM tasks").unwrap_err();
-        assert!(matches!(error, rusqlite::Error::InvalidQuery));
+        let error = execute_readonly_query(Path::new(":memory:"), "DELETE FROM tasks").unwrap_err();
+        assert!(matches!(error, QueryError::NotReadOnly));
+    }
+
+    #[test]
+    fn a_context_query_without_an_end_is_cut_off() {
+        let endless = "WITH RECURSIVE c(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM c) \
+                       SELECT n FROM c";
+        let rows = execute_readonly_query(Path::new(":memory:"), endless).unwrap();
+        assert_eq!(rows.len(), notesmith_query::DEFAULT_MAX_ROWS);
     }
 
     #[test]
     fn execute_context_queries_failed_query_returns_empty_array() {
-        let conn = Connection::open_in_memory().unwrap();
         let queries = HashMap::from([(
             "broken".to_string(),
             "SELECT missing_column FROM missing_table".to_string(),
         )]);
-        let results = execute_context_queries(&conn, &queries);
+        let results = execute_context_queries(Path::new(":memory:"), &queries);
 
         let mut env = minijinja::Environment::new();
         env.add_global("broken", results.get("broken").unwrap().clone());

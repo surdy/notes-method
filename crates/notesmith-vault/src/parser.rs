@@ -75,10 +75,14 @@ fn parse_links(body: &str) -> Vec<Link> {
 
 fn parse_links_excluding(body: &str, excluded: &[Range<usize>]) -> Vec<Link> {
     let line_starts = line_starts(body);
+    let mut comments = Comments::new(body, excluded);
     wikilink_regex()
         .captures_iter(body)
         .filter_map(|captures| {
             let full = captures.get(0)?;
+            if comments.end_in(full.range()) {
+                return None;
+            }
             if overlaps_excluded(full.start(), full.end(), excluded) {
                 return None;
             }
@@ -107,6 +111,74 @@ fn parse_links_excluding(body: &str, excluded: &[Range<usize>]) -> Vec<Link> {
             })
         })
         .collect()
+}
+
+/// Finds the wikilinks that Obsidian does not see, because a comment ends inside of them: in
+/// `%%a [[b%%c]]` the comment is `a [[b`. Without a comment before it, `[[b%%c]]` is a link.
+///
+/// Only for comments that begin on the line of the link. Links that are in a comment as a whole
+/// are still taken for links, as everywhere in this parser.
+struct Comments<'a> {
+    body: &'a [u8],
+    /// Code, in which `%%` is text. Sorted.
+    code: &'a [Range<usize>],
+    /// Up to where the marks are read.
+    at: usize,
+    /// Whether a comment has begun and not ended there.
+    open: bool,
+}
+
+impl<'a> Comments<'a> {
+    fn new(body: &'a str, code: &'a [Range<usize>]) -> Self {
+        Self {
+            body: body.as_bytes(),
+            code,
+            at: 0,
+            open: false,
+        }
+    }
+
+    /// Whether a comment ends inside `link`. The links must come in their order.
+    fn end_in(&mut self, link: Range<usize>) -> bool {
+        self.read(link.start, false);
+        if self.open && self.read(link.end, true) {
+            return true;
+        }
+        // The marks in a link are part of it.
+        self.at = self.at.max(link.end);
+        false
+    }
+
+    /// Reads the marks up to `end`, or only the rest of the open comment. Whether that ended at
+    /// a mark.
+    fn read(&mut self, end: usize, only_comment: bool) -> bool {
+        while self.at < end && (self.open || !only_comment) {
+            while self.code.first().is_some_and(|code| code.end <= self.at) {
+                self.code = &self.code[1..];
+            }
+            match self.code.first() {
+                Some(code) if code.start <= self.at => {
+                    // A fence ends the line, too, and code within a line does not.
+                    self.open &= !self.body[self.at..code.end].contains(&b'\n');
+                    self.at = code.end;
+                    continue;
+                }
+                _ => {}
+            }
+            if self.body[self.at] == b'\n' {
+                self.open = false;
+            } else if self.body[self.at..].starts_with(b"%%") {
+                self.open = !self.open;
+                self.at += 2;
+                if only_comment {
+                    return true;
+                }
+                continue;
+            }
+            self.at += 1;
+        }
+        false
+    }
 }
 
 fn parse_embeds(body: &str) -> Vec<Link> {
@@ -631,6 +703,48 @@ mod tests {
         assert_eq!(links.len(), 1);
         assert_eq!(links[0].target, "Acme Corp");
         assert_eq!(links[0].display_text, Some("Acme".to_string()));
+    }
+
+    #[test]
+    fn a_wikilink_in_which_a_comment_ends_is_none() {
+        let targets = |body: &str| -> Vec<String> {
+            let links = parse_links(body);
+            links.into_iter().map(|link| link.target).collect()
+        };
+        // Obsidian has no link in these.
+        for body in ["Go %%to [[Harb%%our]] now", "%%a [[b|c%%d]] e"] {
+            assert_eq!(targets(body), [""; 0], "{body}");
+        }
+        for (body, expected) in [
+            // No comment is open, so the marks are part of the link.
+            ("Go to [[Harbour|the %% to check %% place]] now.", "Harbour"),
+            ("[[b%%c]]", "b%%c"),
+            ("[[b|%%]] [[c%%d]]", "b c%%d"),
+            ("%%a%% [[b%%c]]", "b%%c"),
+            ("%%%%[[b%%c]]", "b%%c"),
+            ("`%%` [[b%%c]]", "b%%c"),
+            ("%% `%%` ```x``` [[b%%c]] [[d%%e]]", "d%%e"),
+            ("a %%b\n[[c%%d]]", "c%%d"),
+            ("a %%b\n```\nx\n```\n[[c%%d]]", "c%%d"),
+            ("50 % [[b%%c]]", "b%%c"),
+            // A comment is open and does not end in the link.
+            ("%%a [[b]]%% [[c]]", "b c"),
+            ("%%a [[b\nc]]", "b\nc"),
+            // The rest of the link is text, and can open the next comment.
+            ("%%a [[b%%c]] [[d%%e]]", "d%%e"),
+            ("%%a [[b%%c%%]] [[d%%e]] [[f]]", "f"),
+            ("ä %%ö [[ü%%]] 🦀 [[é]]", "é"),
+        ] {
+            assert_eq!(targets(body).join(" "), expected, "{body}");
+        }
+    }
+
+    #[test]
+    fn many_comments_take_time_that_grows_with_the_text() {
+        let body = "`a` %%b [[c%%d]] [[e|%%]]\n".repeat(40_000);
+        let started = std::time::Instant::now();
+        assert_eq!(parse_links(&body).len(), 40_000);
+        assert!(started.elapsed() < std::time::Duration::from_secs(20));
     }
 
     #[test]

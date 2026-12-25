@@ -160,6 +160,7 @@ enum Command {
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
+    notesmith_index::prepare_sqlite();
     let cli = Cli::parse();
     let global_config = GlobalConfig::load().unwrap_or_default();
     let cwd = std::env::current_dir()?;

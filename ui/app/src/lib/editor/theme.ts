@@ -332,6 +332,10 @@ accentColor: '#ffb347'
 '.cm-sql-loading': {
 	color: 'var(--text-muted)'
 },
+'.cm-sql-truncated': {
+	color: 'var(--text-muted)',
+	paddingTop: '8px'
+},
 '.cm-sql-empty': {
 	color: 'var(--text-muted)',
 	fontStyle: 'italic'
