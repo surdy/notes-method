@@ -1,7 +1,7 @@
-import { ApiError } from './api/core.ts';
 import { getNote, type NoteDetail } from './api/notes.ts';
 import { createAutoSave } from './editor/auto-save.ts';
-import { keptTexts, type KeptFailure, type KeptText, type KeptTexts } from './kept-texts.ts';
+import { CHANGED, failureOf } from './kept-failure.ts';
+import { keptTexts, type KeptText, type KeptTexts } from './kept-texts.ts';
 import { isSavedAs } from './note-source.ts';
 import { saveQueue, type SaveQueue } from './save-queue.ts';
 
@@ -13,6 +13,8 @@ export interface NoteTextEvents {
 	/** The same for a save that the queue sends later. */
 	onSentLater?: (hash: string) => void;
 	onLaterError?: () => void;
+	/** The queue does not send it any more, so it is unsaved again. */
+	onGivenUp?: (error: unknown) => void;
 }
 
 export interface NoteTextDependencies {
@@ -183,18 +185,6 @@ export class NoteTexts {
 	}
 }
 
-const CHANGED: KeptFailure = {
-	kind: 'changed',
-	message: 'The note was changed somewhere else meanwhile.'
-};
-
-function failureOf(error: unknown): KeptFailure {
-	const status = error instanceof ApiError ? error.status : null;
-	if (status === 409) return CHANGED;
-	if (status === 404) return { kind: 'other', message: 'The note is not there any more.' };
-	return { kind: 'other', message: error instanceof Error ? error.message : 'Unknown reason.' };
-}
-
 function isMadeFrom(kept: KeptText, note: NoteDetail): boolean {
 	if (kept.hash === null || kept.hash === note.hash) return true;
 	return kept.sending !== undefined && isSavedAs(kept.sending, note);
@@ -246,12 +236,12 @@ export class NoteText {
 	}
 
 	isUnsaved(): boolean {
-		return this.autoSave.isUnsaved();
+		return this.autoSave.isUnsaved() || this.givenUp !== null;
 	}
 
 	/** Saves now, and rejects if that fails. `text` is saved also if it is the last one again. */
 	flush(text?: string): Promise<void> {
-		return this.autoSave.flush(text);
+		return this.autoSave.flush(text ?? (this.givenUp ? (this.text ?? undefined) : undefined));
 	}
 
 	/** Writes the text down for the case that it cannot be saved from here. */
@@ -288,7 +278,7 @@ export class NoteText {
 
 	private async end(): Promise<void> {
 		try {
-			if (this.isUnsaved()) await this.flush();
+			if (this.autoSave.isUnsaved()) await this.flush();
 			else if (this.givenUp) throw this.givenUp.error;
 		} catch (error) {
 			this.texts.deps.kept.fail(this.id, failureOf(error));
@@ -300,6 +290,7 @@ export class NoteText {
 		this.isLeft = true;
 		this.stopKeepTimer();
 		this.autoSave.cancel();
+		this.givenUp = null;
 		const { kept, queue } = this.texts.deps;
 		kept.remove(this.id);
 		const end = this.flush().then(() => queue.forget(this.vault, this.path));
@@ -324,8 +315,8 @@ export class NoteText {
 					onGivenUp: (error) => {
 						this.givenUp = { error };
 						if (this.isLeft) this.texts.deps.kept.fail(this.id, failureOf(error));
-					},
-					onDiscarded: () => this.texts.deps.kept.remove(this.id)
+						this.events.onGivenUp?.(error);
+					}
 				}
 			});
 			// The queue lives longer than this page, but does not show its texts to anyone.
@@ -335,24 +326,8 @@ export class NoteText {
 				this.arrived(content, result.hash);
 			}
 			return result;
-		} catch (error) {
-			const hash = await this.hashIfThere(content, error);
-			if (hash === null) throw error;
-			this.arrived(content, hash);
-			return { hash };
 		} finally {
 			this.sending = null;
-		}
-	}
-
-	/** After a conflict: an answer can get lost, and then the note has this text already. */
-	private async hashIfThere(content: string, error: unknown): Promise<string | null> {
-		if (!(error instanceof ApiError && error.status === 409)) return null;
-		try {
-			const note = await this.texts.deps.getNote(this.vault, this.path);
-			return isSavedAs(content, note) ? note.hash : null;
-		} catch {
-			return null;
 		}
 	}
 

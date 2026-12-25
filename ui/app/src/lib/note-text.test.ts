@@ -149,15 +149,19 @@ describe('the text of a note', () => {
 		expect(server.body).toBe('mine');
 	});
 
-	it('counts as saved if the note has it already', async () => {
-		const { texts, kept, server } = setup();
+	it('is unsaved again when the queue does not send it any more', async () => {
+		const { texts, state, server, sent } = setup();
+		state.queue = true;
 		const text = texts.openNote('v', 'a.md', 'v0');
 		text.changed('new');
-		server.body = 'new';
-		server.version = 1;
-		await text.leave();
-		expect(kept.all()).toEqual([]);
-		expect(text.hash).toBe('v1');
+		await text.flush();
+		expect(text.isUnsaved()).toBe(false);
+		sent[0].options.later?.onGivenUp?.(new ApiError('conflict', 409));
+		expect(text.isUnsaved()).toBe(true);
+		state.queue = false;
+		await text.flush();
+		expect(text.isUnsaved()).toBe(false);
+		expect(server.body).toBe('new');
 	});
 
 	it('is written down while the user types, and not only when the page goes', async () => {

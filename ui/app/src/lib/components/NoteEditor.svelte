@@ -212,23 +212,31 @@ function openNoteText(vault: string, path: string, hash: string, id?: string): N
 				ifOpen(clearSaveError);
 				saved(hash);
 			},
-			onError: (cause) =>
-				ifOpen(() => {
-					const outcomes = externalChangeDedup.cancelSave();
-					if (cause instanceof ApiError && cause.status === 409) {
-						conflictBanner = { show: true, path };
-						return;
-					}
-					drainOutcomes(outcomes);
-					setSaveError(cause, 'save-note', () => void retryCurrentSave().catch(() => {}));
-					console.error('Auto-save failed', cause);
-				}),
+			onError: (cause) => ifOpen(() => showFailure(cause, path)),
 			onSentLater: saved,
-			onLaterError: () => ifOpen(() => drainOutcomes(externalChangeDedup.cancelSave()))
+			onLaterError: () => ifOpen(() => drainOutcomes(externalChangeDedup.cancelSave())),
+			onGivenUp: (cause) => {
+				markSaved();
+				ifOpen(() => {
+					dirty = true;
+					showFailure(cause, path);
+				});
+			}
 		},
 		id
 	);
 	return note;
+}
+
+function showFailure(cause: unknown, path: string) {
+	const outcomes = externalChangeDedup.cancelSave();
+	if (cause instanceof ApiError && cause.status === 409) {
+		conflictBanner = { show: true, path };
+		return;
+	}
+	drainOutcomes(outcomes);
+	setSaveError(cause, 'save-note', () => void retryCurrentSave().catch(() => {}));
+	console.error('Auto-save failed', cause);
 }
 
 /** Whatever takes the open note from the screen comes through here first. */
@@ -559,14 +567,24 @@ tabStore.markDirty(path, false);
 await loadNote(path);
 }
 
-function handleKeepMine() {
-conflictBanner = null;
-if (!openNote) {
+async function handleKeepMine() {
+const note = openNote;
+if (!note) {
 return;
 }
-openNote.hash = null;
-// `onError` tells about a failure.
-flushSave().catch(() => {});
+try {
+	// Replaces what is there now, and not what comes after it.
+	const { hash } = await getNote(note.vault, note.path);
+	if (note !== openNote) {
+		return;
+	}
+	note.hash = hash;
+	conflictBanner = null;
+	// `onError` tells about a failure.
+	flushSave().catch(() => {});
+} catch (cause) {
+	setSaveError(cause, 'save-note', () => void handleKeepMine());
+}
 }
 
 function handleScrollTo(event: CustomEvent<{ from: number }>) {

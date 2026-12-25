@@ -1,14 +1,10 @@
 import { get, writable, type Readable } from 'svelte/store';
 
 import { ApiError } from './api/core.ts';
-import {
-	getNote,
-	listNotes,
-	putNote,
-	type NoteDetail,
-	type NoteSummary,
-	type WriteNoteResponse
-} from './api/notes.ts';
+import { getNote, putNote, type NoteDetail, type WriteNoteResponse } from './api/notes.ts';
+import { failureOf } from './kept-failure.ts';
+import { keptTexts } from './kept-texts.ts';
+import { isSavedAs } from './note-source.ts';
 import * as offlineQueue from './offline-queue.ts';
 import type { QueuedSaveRecord } from './offline-queue.ts';
 
@@ -20,9 +16,12 @@ export interface QueuedSave {
 	content: string;
 	timestamp: number;
 	retryCount: number;
+	/**
+	 * The version that the text was made from, as the daemon refuses to replace another one.
+	 * `null` means any. Saves that an earlier version of the app queued do not say it.
+	 */
+	expectedHash?: string | null;
 }
-
-export type ConflictDecision = 'overwrite' | 'keep-server';
 
 type TimerHandle = ReturnType<typeof setTimeout> | number;
 type ScheduledCallback = () => void | Promise<void>;
@@ -38,8 +37,6 @@ interface SaveQueueAdapter {
 	removeByPath(vault: string, path: string): Promise<void>;
 }
 
-interface SaveSummaryMap extends Map<string, NoteSummary> {}
-
 export interface SaveQueueDependencies {
 	putNote: (
 		vault: string,
@@ -49,9 +46,9 @@ export interface SaveQueueDependencies {
 		keepalive?: boolean
 	) => Promise<WriteNoteResponse>;
 	getNote: (vault: string, path: string) => Promise<NoteDetail>;
-	listNotes: (vault: string) => Promise<NoteSummary[]>;
 	queue: SaveQueueAdapter;
-	confirmConflict: (save: QueuedSaveRecord, currentNote: NoteDetail) => Promise<ConflictDecision>;
+	/** Gets the text of a refused save if nobody else in this page has it. */
+	keepRefused: (save: QueuedSaveRecord, error: unknown) => void;
 	schedule: (callback: ScheduledCallback, delay: number) => TimerHandle;
 	cancel: (handle: TimerHandle) => void;
 	autoInit?: boolean;
@@ -62,10 +59,11 @@ export interface SentLater {
 	onSending: () => void;
 	onSent: (hash: string) => void;
 	onError: () => void;
-	/** After the last try. The queue sends it again only if it is asked to. */
+	/**
+	 * After the last try. The queue sends it again only if it is asked to, and not at all if
+	 * the daemon refused it.
+	 */
 	onGivenUp?: (error: unknown) => void;
-	/** The user chose the text of the server instead. */
-	onDiscarded?: () => void;
 }
 
 export interface SaveOptions {
@@ -85,17 +83,19 @@ const MAX_RETRIES = 3;
 const SAVE_CLEAR_MS = 2_000;
 const BASE_RETRY_MS = 1_000;
 
-function defaultConfirmConflict(save: QueuedSaveRecord): Promise<ConflictDecision> {
-	if (typeof window === 'undefined' || typeof window.confirm !== 'function') {
-		return Promise.resolve('overwrite');
-	}
-
-	const overwrite = window.confirm(
-		`This note was modified while offline:\n\n${save.path}\n\nPress OK to overwrite the server version, or Cancel to keep the server version.`
-	);
-	return Promise.resolve(overwrite ? 'overwrite' : 'keep-server');
+/** For a save of a page that is gone, or that the storage did not take there. */
+function keepRefused({ vault, path, content, expectedHash }: QueuedSaveRecord, error: unknown) {
+	const same = keptTexts
+		.of(vault, (candidate) => candidate === path)
+		.find(({ text }) => text === content);
+	const id = same?.id ?? keptTexts.newId();
+	// Unknown is no version at all, and not any.
+	const hash = expectedHash === undefined ? '' : expectedHash;
+	if (!same) keptTexts.put({ id, vault, path, text: content, hash });
+	keptTexts.fail(id, failureOf(error));
 }
 
+/** Whether the same save can succeed later. All others would only hold up those behind them. */
 function isRetryable(error: unknown): boolean {
 	if (error instanceof ApiError) {
 		if (error.status === 408 || error.status === 429) {
@@ -110,14 +110,6 @@ function isConflict(error: unknown): boolean {
 	return error instanceof ApiError && error.status === 409;
 }
 
-function toMillis(value?: string): number | null {
-	if (!value) {
-		return null;
-	}
-	const millis = Date.parse(value);
-	return Number.isNaN(millis) ? null : millis;
-}
-
 export class SaveQueue {
 	readonly saveState = writable<SaveState>('idle');
 	readonly queuedCount = writable(0);
@@ -125,6 +117,7 @@ export class SaveQueue {
 	private readonly dependencies: SaveQueueDependencies;
 	private readonly retryTimers = new Map<number, TimerHandle>();
 	private readonly sentLater = new Map<number, SentLater>();
+	private readonly lastErrors = new Map<number, unknown>();
 	private clearStateTimer: TimerHandle | null = null;
 	private flushing = false;
 
@@ -132,9 +125,8 @@ export class SaveQueue {
 		this.dependencies = {
 			putNote,
 			getNote,
-			listNotes,
 			queue: offlineQueue,
-			confirmConflict: defaultConfirmConflict,
+			keepRefused,
 			schedule: (callback, delay) => setTimeout(callback, delay),
 			cancel: (handle) => clearTimeout(handle as ReturnType<typeof setTimeout>),
 			autoInit: true,
@@ -161,7 +153,7 @@ export class SaveQueue {
 		this.setState('saving');
 
 		try {
-			const result = await this.dependencies.putNote(
+			const result = await this.put(
 				vault,
 				path,
 				content,
@@ -186,7 +178,8 @@ export class SaveQueue {
 				path,
 				content,
 				timestamp: Date.now(),
-				retryCount: 0
+				retryCount: 0,
+				expectedHash: options.expectedHash ?? null
 			});
 			// The queue keeps only the last text of a note, and so only who sent that one.
 			this.sentLater.delete(id);
@@ -279,23 +272,69 @@ export class SaveQueue {
 		}
 	}
 
-	private async send(save: QueuedSaveRecord, expectedHash?: string | null): Promise<void> {
-		const later = this.sentLater.get(save.id);
+	/** An answer can get lost. Then the note has the text already, which is no conflict. */
+	private async put(
+		vault: string,
+		path: string,
+		content: string,
+		expectedHash?: string | null,
+		keepalive?: boolean
+	): Promise<WriteNoteResponse> {
+		try {
+			return await this.dependencies.putNote(vault, path, content, expectedHash, keepalive);
+		} catch (error) {
+			if (!isConflict(error)) throw error;
+			const note = await this.dependencies.getNote(vault, path).catch(() => null);
+			if (!note || !isSavedAs(content, note)) throw error;
+			return { path, hash: note.hash };
+		}
+	}
+
+	/** Sends a queued save, and tells what became of it. Only `failed` ones stay queued. */
+	private async send(save: QueuedSaveRecord): Promise<'sent' | 'refused' | 'failed'> {
+		const { id, vault, path, content, expectedHash } = save;
+		const later = this.sentLater.get(id);
 		later?.onSending();
 		try {
-			const { hash } = await this.dependencies.putNote(
-				save.vault,
-				save.path,
-				save.content,
-				expectedHash
-			);
+			// Without a version it could replace the text of someone else.
+			const { hash } =
+				expectedHash === undefined
+					? await this.findSaved(save)
+					: await this.put(vault, path, content, expectedHash);
+			await this.dequeue(save, hash);
 			later?.onSent(hash);
+			return 'sent';
 		} catch (error) {
 			later?.onError();
-			throw error;
+			if (isRetryable(error)) {
+				this.lastErrors.set(id, error);
+				return 'failed';
+			}
+			// First kept, then taken out: it must be in one of the two places at any time.
+			if (later?.onGivenUp) later.onGivenUp(error);
+			else this.dependencies.keepRefused(save, error);
+			await this.dequeue(save);
+			this.setState(isConflict(error) ? 'idle' : 'failed');
+			return 'refused';
 		}
-		this.sentLater.delete(save.id);
-		await this.dependencies.queue.dequeue(save.id);
+	}
+
+	private async findSaved({ vault, path, content }: QueuedSaveRecord) {
+		const note = await this.dependencies.getNote(vault, path);
+		if (!isSavedAs(content, note)) throw new ApiError('The note may have changed.', 409);
+		return note;
+	}
+
+	private async dequeue({ id, content }: QueuedSaveRecord, hash?: string): Promise<void> {
+		const now = await this.dependencies.queue.get(id);
+		if (now && now.content !== content) {
+			// A newer text took its place meanwhile. It was made from the one that is sent now.
+			if (hash) await this.dependencies.queue.update(id, { expectedHash: hash });
+			return;
+		}
+		this.sentLater.delete(id);
+		this.lastErrors.delete(id);
+		await this.dependencies.queue.dequeue(id);
 	}
 
 	private async retryQueuedSave(id: number): Promise<void> {
@@ -306,27 +345,22 @@ export class SaveQueue {
 		}
 
 		this.setState('failed-retrying');
-		try {
-			await this.send(save);
+		const outcome = await this.send(save);
+		if (outcome !== 'failed') {
 			await this.refreshQueuedCount();
-			this.setState('saved');
-		} catch (error) {
-			if (!isRetryable(error)) {
-				this.setState('failed');
-				this.sentLater.get(id)?.onGivenUp?.(error);
-				return;
-			}
-
-			const nextRetryCount = save.retryCount + 1;
-			await this.dependencies.queue.update(id, { retryCount: nextRetryCount });
-			if (nextRetryCount >= MAX_RETRIES) {
-				this.setState('failed');
-				this.sentLater.get(id)?.onGivenUp?.(error);
-				return;
-			}
-
-			this.scheduleRetry(id, nextRetryCount);
+			if (outcome === 'sent') this.setState('saved');
+			return;
 		}
+
+		const nextRetryCount = save.retryCount + 1;
+		await this.dependencies.queue.update(id, { retryCount: nextRetryCount });
+		if (nextRetryCount >= MAX_RETRIES) {
+			this.setState('failed');
+			this.sentLater.get(id)?.onGivenUp?.(this.lastErrors.get(id));
+			return;
+		}
+
+		this.scheduleRetry(id, nextRetryCount);
 	}
 
 	private async flushQueuedRecords(): Promise<void> {
@@ -337,82 +371,30 @@ export class SaveQueue {
 		this.setState('saving');
 
 		try {
-			const saves = await this.dependencies.queue.getAll();
-			if (saves.length === 0) {
-				this.setState('idle');
-				return;
-			}
-
-			const summariesByVault = await this.loadSummaries(saves);
-			let flushedAny = false;
-			for (const save of saves) {
-				const result = await this.flushQueuedSave(save, summariesByVault.get(save.vault) ?? new Map());
-				if (result === 'stopped') {
+			let refused = false;
+			let sent = false;
+			for (const save of await this.dependencies.queue.getAll()) {
+				this.cancelRetryTimer(save.id);
+				const outcome = await this.send(save);
+				if (outcome === 'failed') {
+					// The daemon does not answer, or not well. The others can wait too.
+					await this.refreshQueuedCount();
+					this.setState('failed-retrying');
+					this.scheduleRetry(save.id, 0);
 					return;
 				}
-				if (result === 'saved') {
-					flushedAny = true;
-				}
+				refused ||= outcome === 'refused';
+				sent ||= outcome === 'sent';
 			}
 
 			const remaining = await this.refreshQueuedCount();
 			if (remaining > 0) {
 				this.setState('failed-retrying');
-				return;
+			} else if (!refused) {
+				this.setState(sent ? 'saved' : 'idle');
 			}
-			this.setState(flushedAny ? 'saved' : 'idle');
 		} finally {
 			this.flushing = false;
-		}
-	}
-
-	private async loadSummaries(saves: QueuedSaveRecord[]): Promise<Map<string, SaveSummaryMap>> {
-		const summariesByVault = new Map<string, SaveSummaryMap>();
-		for (const vault of [...new Set(saves.map((save) => save.vault))]) {
-			const summaries = await this.dependencies.listNotes(vault);
-			summariesByVault.set(
-				vault,
-				new Map(summaries.map((summary) => [summary.path, summary]))
-			);
-		}
-		return summariesByVault;
-	}
-
-	private async flushQueuedSave(
-		save: QueuedSaveRecord,
-		summaries: SaveSummaryMap
-	): Promise<'saved' | 'skipped' | 'stopped'> {
-		this.cancelRetryTimer(save.id);
-		const currentNote = await this.dependencies.getNote(save.vault, save.path);
-		const summary = summaries.get(save.path);
-		const serverUpdatedAt = toMillis(summary?.updated_at ?? summary?.created_at);
-
-		if (serverUpdatedAt !== null && serverUpdatedAt > save.timestamp) {
-			const decision = await this.dependencies.confirmConflict(save, currentNote);
-			if (decision === 'keep-server') {
-				this.sentLater.get(save.id)?.onDiscarded?.();
-				this.sentLater.delete(save.id);
-				await this.dependencies.queue.dequeue(save.id);
-				await this.refreshQueuedCount();
-				this.setState('idle');
-				return 'skipped';
-			}
-		}
-
-		try {
-			await this.send(save, currentNote.hash);
-			await this.refreshQueuedCount();
-			return 'saved';
-		} catch (error) {
-			if (!isRetryable(error)) {
-				this.setState('failed');
-				this.sentLater.get(save.id)?.onGivenUp?.(error);
-				return 'stopped';
-			}
-			await this.dependencies.queue.update(save.id, { retryCount: 0 });
-			this.setState('failed-retrying');
-			this.scheduleRetry(save.id, 0);
-			return 'stopped';
 		}
 	}
 }

@@ -339,3 +339,41 @@ test('closing asks only if a text can neither be saved nor kept', async ({ page 
 	await dialog.dismiss();
 	await expect(editor(page)).toContainText('first changed');
 });
+
+test('a save that waits in the queue does not replace a change made elsewhere', async ({ page }) => {
+	const daemon = await open(page);
+	const first = daemon.notes['made-up/First.md'];
+	daemon.answer = () => 503;
+	await type(page, ' changed');
+	await expect.poll(() => daemon.saves.length).toBe(1);
+	Object.assign(first, { body: 'theirs', hash: 'theirs' });
+	daemon.answer = () => 200;
+	await expect(page.getByText('changed on disk')).toBeVisible();
+	await expect(editor(page)).toHaveText('first changed');
+	expect(first.body).toBe('theirs');
+
+	// The text is not lost with the note, and the queue does not send it any more.
+	await page.getByRole('tab', { name: 'Second' }).click();
+	await expect(notice(page)).toContainText('First.md');
+	const saves = daemon.saves.length;
+	await page.waitForTimeout(3000);
+	expect(daemon.saves).toHaveLength(saves);
+	expect(first.body).toBe('theirs');
+
+	await page.getByRole('tab', { name: 'First' }).click();
+	await expect(editor(page)).toHaveText('theirs');
+	await expect(notice(page).locator('textarea')).toHaveValue('first changed');
+});
+
+test('“Keep mine” saves a text of the queue that was refused', async ({ page }) => {
+	const daemon = await open(page);
+	const first = daemon.notes['made-up/First.md'];
+	daemon.answer = () => 503;
+	await type(page, ' changed');
+	await expect.poll(() => daemon.saves.length).toBe(1);
+	Object.assign(first, { body: 'theirs', hash: 'theirs' });
+	daemon.answer = () => 200;
+	await page.getByRole('button', { name: 'Keep mine' }).click();
+	await expect.poll(() => daemon.text('made-up/First.md')).toBe('first changed');
+	await expect(page.getByText('changed on disk')).toHaveCount(0);
+});
