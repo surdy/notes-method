@@ -81,6 +81,9 @@ pub struct VaultEvent {
     pub config: Option<ConfigDetail>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub hash: Option<String>,
+    /// Where a note was that moved with its folder.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub from: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -171,6 +174,7 @@ impl VaultEvent {
             timestamp: Local::now().format("%Y-%m-%dT%H:%M:%S%.3f%z").to_string(),
             config: None,
             hash: None,
+            from: None,
         }
     }
 
@@ -180,6 +184,12 @@ impl VaultEvent {
     #[must_use]
     pub fn with_hash(mut self, hash: impl Into<String>) -> Self {
         self.hash = Some(hash.into());
+        self
+    }
+
+    #[must_use]
+    pub fn with_from(mut self, from: impl Into<String>) -> Self {
+        self.from = Some(from.into());
         self
     }
 
@@ -197,6 +207,7 @@ impl VaultEvent {
             timestamp: Local::now().format("%Y-%m-%dT%H:%M:%S%.3f%z").to_string(),
             config: Some(detail),
             hash: None,
+            from: None,
         }
     }
 }
