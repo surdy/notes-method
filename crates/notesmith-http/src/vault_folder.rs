@@ -442,6 +442,13 @@ mod tests {
         assert!(problems.is_over("work", other.path()).await);
         assert!(!problems.is_over("work", &dir.path().join("missing")).await);
 
+        // What the message of the problem advises for an empty vault.
+        let settings = dir.path().join(".notesmith");
+        fs::create_dir(&settings).unwrap();
+        assert!(problems.is_over("work", dir.path()).await);
+        fs::remove_dir(&settings).unwrap();
+        assert!(!problems.is_over("work", dir.path()).await);
+
         fs::write(dir.path().join("Note.md"), "").unwrap();
         assert!(problems.is_over("work", dir.path()).await);
         assert!(!problems.is_over("unknown", dir.path()).await);
