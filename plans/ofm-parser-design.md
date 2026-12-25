@@ -370,18 +370,21 @@ U+2028.
 
 As in remark-parse 8 (`table.rs`), after all other blocks and before paragraphs:
 
-- A table is at least two lines in a row with a `|` that is **not their first character**. It ends at the first line
-  without one, whatever that line is, and any line with one goes on: `# a |` and a line that is indented by four
-  too. It does not interrupt a paragraph.
+- A table is at least two lines in a row with a `|` that is **not their first character**. It does not
+  interrupt a paragraph.
+- **All its lines start with a `|`, or none does**, after spaces and tabs. The first line decides, and this is not in
+  remark-parse 8. If the second is not like it, there is no table. A later line that is not, or that has no `|`, ends
+  the table and starts a block of its own. Any other goes on, whatever it is: `# a | b`, or a line that is indented by
+  four. By captures that come with batch 5 of #309, and `gfm/tables/d9f084a5a0`.
 - The second line has only `|`, `-`, `:` and white space, `\s` as in JavaScript, and there may be nothing between
-  two `|` but at the start. `:` alone is a column. If that line starts with `:` and the first one with `|`, it is a
-  paragraph. One capture shows that and stands alone, `gfm/tables/d9f084a5a0`.
+  two `|` but at the start. `:` alone is a column.
 - **Cells are cut before anything in them is read.** A `|` ends one also in code, in a link and in `[[a|b]]`, unless
   a backslash is before it. A backslash takes the next character with it, so `\\|` ends a cell. In code the backslash
-  stays on the page. Each cell is a content of its own for the inlines, without the spaces and tabs around it.
+  stays on the page. Each cell is a content of its own for the inlines, without the spaces and tabs around it,
+  also after a backslash.
 - **The tree has the note as it is**: a row has the cells that are there. The writer adds those that are missing and
-  leaves out those without a column. Their links are in the metadata, which is a guess.
-- **`dir`** is on cells only if the page has nothing else, by all captures of tables. It is that of the first letter
+  leaves out those without a column. Their links are in the metadata.
+- **`dir`** is on cells only if the page has nothing else, by all captures of tables. A definition is not on the page, and frontmatter is. It is that of the first letter
   that is shown, `ltr` or `rtl`, and `auto` without one. It is known at the end of a cell, but stands at its start.
   To change it there would move what is copied from later (`Written`), so the places are kept, 4 bytes each, and
   changed at the end, in place.
@@ -700,7 +703,7 @@ Obsidian's**: look for a case in the corpus before relying on one.
 Where it is already known to differ from Obsidian, on 8 of the 553 visible notes of the
 specifications: frontmatter and wikilinks, which it does not know (two notes each), labels that only
 match by case folding (`[ẞ]` and `[SS]`), `foo&#10;&#10;bar`, a `<textarea>` in HTML, and a table
-whose second line does not start with `|`.
+whose second line does not start with `|`, as its first does.
 
 ## Pull requests
 
@@ -767,11 +770,6 @@ then.
 
 | remark-parse 8, or a guess | Question, with a text that shows it |
 |---|---|
-| a paragraph only if both are so, because of one capture, `gfm/tables/d9f084a5a0` | a table whose second line starts with `:` and the first without a `|`: `a \| b`, `:-: \| --:`, `c \| d`. One whose first line starts with a `|` and the second with `-`: `\| a \| b \|`, `--- \| ---`, `c \| d` |
-| white space goes, by one capture, `tables/boundary-grid-backslash-then-space` | a backslash and a tab, or two spaces, before the `\|` of a cell, and before the end of a line without one |
-| the table counts as alone, so its cells have `dir` | a table and a definition, and nothing else |
-| the direction of what the page shows | a cell with `<b title="a">` before a letter of Hebrew, with `&copy;` or a number before it, and one with only a wikilink |
-| links in cells without a column count in the metadata | a row with more cells than columns, and `[[a]]` in the last |
 | links count at any size | a note of one line, longer than 4 MiB, with one link |
 | no `href`, as for one that is not there (`wikilinks/boundary-square-brackets-data-as-target`) | a link to a note that is there, and is called `data: a` |
 

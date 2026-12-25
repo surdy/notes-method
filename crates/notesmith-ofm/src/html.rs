@@ -888,7 +888,7 @@ impl Writer<'_> {
 }
 
 /// Whether a table is all that the page has, by `tables/boundary-grid-then-comment` and the like. The frontmatter
-/// counts as something else, by a capture that is not in the corpus yet. That a definition does not is a guess.
+/// counts as something else, and a definition does not, by captures that are not in the corpus yet.
 fn is_alone(note: &Document) -> bool {
     let blocks = note.children(note.root()).map(|id| note.kind(id));
     let mut shown = blocks.filter(|kind| *kind != Kind::Definition);

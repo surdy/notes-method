@@ -2,8 +2,7 @@
 //!
 //! Based on remark-parse 8.0.3, `lib/tokenize/table.js`, © Titus Wormer, © Christopher Jeffrey, MIT, see
 //! THIRD-PARTY.md. Changed: ported to work on lines, and white space after a backslash is at the end of its cell like
-//! any other, by `tables/boundary-grid-backslash-then-space`. A first line that starts with `|` and a second that starts
-//! with `:` are no table.
+//! any other, by `tables/boundary-grid-backslash-then-space`. All lines start with a `|`, or none does.
 
 use crate::chars::is_white_space;
 use crate::inline::Inlines;
@@ -20,7 +19,11 @@ pub(crate) fn table(
     steps: &mut Steps,
 ) -> Option<usize> {
     let (first, second) = (lines.get(0)?, lines.get(1)?);
+    let has_pipe_first = starts_with_pipe(source, &first);
     let is_row = |line: &Piece, steps: &mut Steps| {
+        if starts_with_pipe(source, line) != has_pipe_first {
+            return false;
+        }
         // One at the start is not enough.
         let mut text = line.text(source).bytes().skip(1);
         let pipe = text.position(|byte| byte == b'|');
@@ -31,12 +34,6 @@ pub(crate) fn table(
         return None;
     }
     let delimiters = second.text(source);
-    // By `gfm/tables/d9f084a5a0`, which stands alone. Whether one of the two is enough needs a capture.
-    let [is_after_pipe, is_after_colon] = [(first.text(source), '|'), (delimiters, ':')]
-        .map(|(line, mark)| line.trim_start_matches([' ', '\t']).starts_with(mark));
-    if is_after_pipe && is_after_colon {
-        return None;
-    }
     if !columns(delimiters, steps, |_, _| {}) {
         return None;
     }
@@ -60,6 +57,13 @@ pub(crate) fn table(
     }
     tree.close(last.text_end);
     Some(count)
+}
+
+/// After spaces and tabs. A line that is not like the first of its table is not in it: `gfm/tables/d9f084a5a0`, and
+/// captures that are not in the corpus yet.
+fn starts_with_pipe(source: &str, line: &Piece) -> bool {
+    let text = line.text(source);
+    text.trim_start_matches([' ', '\t']).starts_with('|')
 }
 
 /// Goes over the row that has only `|`, `-`, `:` and white space, and gives the place and the alignment of each

@@ -1574,7 +1574,19 @@ fn cells_have_the_direction_of_their_first_letter() {
     check_cell("\u{1f389}", "\u{1f389}", "auto");
     check_cell("\u{5e9}\u{5dc}", "\u{5e9}\u{5dc}", "rtl");
     check_cell("\u{a0}", "&nbsp;", "auto");
-    // Guesses: marks and entities have no letters of their own.
+    // Captured, but not in the corpus yet: what is shown counts, also after an entity and of a wikilink.
+    check_cell("&copy; \u{5d0}", "\u{a9} \u{5d0}", "rtl");
+    check_cell("1 \u{5d0}", "1 \u{5d0}", "rtl");
+    let link = |text: &str, direction: &str| {
+        let page = page(&format!("|[[target{text}]]|\n|-|"), false);
+        assert!(
+            page.contains(&format!("<th dir=\"{direction}\"><a ")),
+            "{page}"
+        );
+    };
+    link("", "ltr");
+    link("\\|\u{5d0}", "rtl");
+    // The same for marks. A guess.
     check_cell("1 **\u{5e9}** a", "1 <strong>\u{5e9}</strong> a", "rtl");
     check_cell("&lt; \u{627}", "&lt; \u{627}", "rtl");
     check_cell("**1** < 2", "<strong>1</strong> &lt; 2", "auto");
@@ -1586,7 +1598,8 @@ fn cells_have_the_direction_of_their_first_letter() {
     let link = page_of("[1](https://b.c/>d \"e>f\") \u{5d0}");
     assert!(link.contains("<th dir=\"rtl\"><a "), "{link}");
 
-    // Only if the page has nothing else. A definition is not on it, which is a guess.
+    // Only if the page has nothing else. A definition is not on it, by a capture that is not in
+    // the corpus yet.
     let (alone, not) = (table(&[&[" dir=\"ltr\">a"]]), table(&[&[">a"]]));
     check("a|\n-|\n\n[b]: c", &alone);
     // boundary-ended-by-quote, boundary-grid-right-below-heading, boundary-in-quote

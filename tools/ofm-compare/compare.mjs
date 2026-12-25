@@ -214,6 +214,10 @@ function theirBlocks(parent, text, definitions) {
     if (block.type === 'html') return ['html', ...place, block.value]
     if (block.type === 'definition') return ['definition', ...place, block.url, block.title ?? '']
     if (block.type === 'table') {
+      // In Obsidian all lines of a table start with a `|`, or none does. Else it has another table, or none.
+      const firsts = block.children.map((row) => text.slice(row.position.start.offset))
+      firsts.push(text.slice(block.children[0].position.end.offset).replace(/^[ \t]*(\r\n?|\n)[> \t]*/, ''))
+      if (new Set(firsts.map((line) => /^[ \t]*\|/.test(line))).size > 1) return
       const rows = block.children.map((row) => [
         row.position.start.offset, row.position.end.offset, row.children.map((cell) => theirInlines(cell, text, definitions)),
       ])
@@ -336,10 +340,10 @@ const texts = (pieces, starts) =>
     return start + Array.from({ length: next(16) }, () => pieces[next(pieces.length)]).join('')
   })
 // Obsidian's comments can hide blocks, and remark-parse 8 has none. A `==` ends an address without markers, if there
-// was one before it. In a table, remark-parse 8 keeps a space after a backslash at the end of a cell, and takes a
-// second line that starts with `:` below a `|`, both unlike the captures.
+// was one before it. In a table, remark-parse 8 keeps a space after a backslash at the end of a cell, unlike the
+// captures.
 const isOther = (text) =>
-  /%%/.test(text) || (/==[^]*==/.test(text) && /www\.|:\/\/|@/i.test(text)) || (/\|/.test(text) && (/\\[ \t]+(\||[\r\n]|$)/.test(text) || /(^|[\r\n]).*\|.*(\r\n?|\n)[-+*>.)\d \t]*:/.test(text)))
+  /%%/.test(text) || (/==[^]*==/.test(text) && /www\.|:\/\/|@/i.test(text)) || (/\|/.test(text) && /\\[ \t]+(\||[\r\n]|$)/.test(text))
 const random = (pieces, starts) =>
   texts(pieces, starts).map((text) => ({ text, expected: isOther(text) ? undefined : theirs(text) }))
 const lines = report(`remark-parse 8, any text, seed ${seed}`, random(general, ['a', '', 'a\n', mark]))

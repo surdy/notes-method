@@ -376,3 +376,17 @@ fn frontmatter() {
         ],
     );
 }
+
+/// They are not on the page. Captured, but not in the corpus yet.
+#[test]
+fn links_beyond_the_last_column_count() {
+    let note = parse("| a | b |\n| --- | --- |\n| c | d | [[target]] #e [f](g) |\n").unwrap();
+    let metadata = extract(&note, "a.md", &NoFiles).unwrap();
+    let links = metadata.links.iter();
+    let links: Vec<_> = links.map(|it| (it.original, place(it.position))).collect();
+    let expected = [
+        ("[[target]]", [[2, 10, 34], [2, 20, 44]]),
+        ("[f](g)", [[2, 24, 48], [2, 30, 54]]),
+    ];
+    assert_eq!(links, expected);
+}
