@@ -1168,6 +1168,8 @@ notesmith url-open "notesmith://user/standup?date=2026-05-10"
 
 A note path that leads out of the vault, such as one with `..`, is refused.
 
+In `url-actions.yaml`, a `{parameter}` in the `path` of an `api` step stays in its place: characters such as `/`, `?` and `&` are encoded, so that a link cannot choose another route or add to the query. Values that are empty or have `..` in them are refused in a path. Bodies take values as text.
+
 **Captures save at once.** In the desktop app, a capture link only fills in a form, because any
 website can open it. Whoever runs `url-open` has asked for it, so it saves the text right away
 and exactly as it is in the link, frontmatter included. That makes it the way to go for
