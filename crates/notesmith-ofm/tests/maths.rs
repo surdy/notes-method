@@ -73,6 +73,25 @@ fn maths_on_the_page() {
     check_page("a  \n $x$ b\n", "¶a<br>\n∑x</span> b</p>");
 }
 
+/// Until #319, the code in a task is text.
+#[test]
+fn no_maths_and_no_comment_in_the_code_of_a_task() {
+    // in-tasks/code-block--tildes-at-once
+    let options = Options::default();
+    let note = parse("- [ ] ~~~\n  $a$ %%b%%\n  ~~~\n").unwrap();
+    let page = write(&note, "a.md", &options, &NoFiles).unwrap();
+    assert!(page.contains("$a$ %%b%%"), "{page}");
+}
+
+#[test]
+fn text_after_a_block_of_maths_is_text() {
+    check_pages(
+        "$$\nx\n$$\na  b\n c",
+        "∫x</div>\n¶a b\nc</p>",
+        "∫x</div>\n¶a b<br>\nc</p>",
+    );
+}
+
 #[test]
 fn maths_in_the_metadata() {
     // math/minimal-block, malformed-unclosed-block, boundary-dollar-marks-spaces-after-end
