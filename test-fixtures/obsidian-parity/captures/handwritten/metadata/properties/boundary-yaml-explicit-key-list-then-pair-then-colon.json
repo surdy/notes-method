@@ -1,0 +1,29 @@
+{
+ "cache": {
+  "sections": [
+   {
+    "type": "yaml",
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 4, "col": 3, "offset": 26}
+    }
+   },
+   {
+    "type": "paragraph",
+    "position": {
+     "start": {"line": 5, "col": 0, "offset": 27},
+     "end": {"line": 5, "col": 1, "offset": 28}
+    }
+   }
+  ],
+  "v": 2,
+  "frontmatter": {"[ a ]": null},
+  "frontmatterPosition": {
+   "start": {"line": 0, "col": 0, "offset": 0},
+   "end": {"line": 4, "col": 3, "offset": 26}
+  },
+  "frontmatterLinks": []
+ },
+ "resolvedLinks": {},
+ "unresolvedLinks": {}
+}

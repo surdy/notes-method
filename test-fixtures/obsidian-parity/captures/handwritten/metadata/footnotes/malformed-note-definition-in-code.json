@@ -1,0 +1,32 @@
+{
+ "cache": {
+  "footnoteRefs": [
+   {
+    "position": {
+     "start": {"line": 3, "col": 1, "offset": 17},
+     "end": {"line": 3, "col": 5, "offset": 21}
+    },
+    "id": "1"
+   }
+  ],
+  "sections": [
+   {
+    "type": "code",
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 2, "col": 3, "offset": 15}
+    }
+   },
+   {
+    "type": "paragraph",
+    "position": {
+     "start": {"line": 3, "col": 0, "offset": 16},
+     "end": {"line": 3, "col": 5, "offset": 21}
+    }
+   }
+  ],
+  "v": 2
+ },
+ "resolvedLinks": {},
+ "unresolvedLinks": {}
+}
