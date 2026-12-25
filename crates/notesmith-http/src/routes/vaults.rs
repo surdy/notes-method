@@ -6,8 +6,7 @@ use axum::{
     http::StatusCode,
 };
 use notesmith_config::GlobalConfig;
-use notesmith_core::VaultEngine;
-use notesmith_vault::NativeVaultEngine;
+use notesmith_vault::{InFolder, notes_in_folder};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -387,7 +386,10 @@ pub async fn reindex_vault(
     // The watcher waits, so that it does not write in between what it read before, and the
     // vault is not unloaded.
     let _follower = Follower::new(&state, &vault_name).await;
-    let notes = in_place(|| NativeVaultEngine.scan(&root)).map_err(internal_error)?;
+    let InFolder {
+        found: notes,
+        unreadable,
+    } = in_place(|| notes_in_folder(&root, ""));
     // Again, because it can go while the notes are read.
     check().await?;
 
@@ -402,23 +404,31 @@ pub async fn reindex_vault(
         .store(true, std::sync::atomic::Ordering::Relaxed);
     let _rebuild_guard = RebuildGuard(&vault.rebuilding);
 
-    in_place(|| {
+    let unread = in_place(|| {
+        let unread = vault.cache.unread(&vault_name, &unreadable, &notes)?;
         if !query.search_only {
-            vault.cache.reindex(&vault_name, &notes)?;
+            let periodic = &vault.vault_config.load().periodic;
+            vault
+                .cache
+                .reindex_except(&vault_name, &unread, &notes, periodic)?;
         }
         if !query.cache_only {
-            vault.search_index.reindex(&vault_name, &notes)?;
+            vault
+                .search_index
+                .reindex_except(&vault_name, &unread, &notes)?;
         }
-        anyhow::Ok(())
+        anyhow::Ok(unread)
     })
     .map_err(internal_error)?;
 
     let now = chrono::Utc::now();
-    vault.parse_warnings.replace_all(
-        notes
-            .iter()
-            .filter_map(|note| crate::parse_warnings::note_parse_warning(note, now)),
-    );
+    let mut warnings = vault.parse_warnings.snapshot().warnings;
+    warnings.retain(|warning| unread.contains(&warning.path));
+    let new = notes
+        .iter()
+        .filter_map(|note| crate::parse_warnings::note_parse_warning(note, now));
+    warnings.extend(new);
+    vault.parse_warnings.replace_all(warnings);
 
     Ok(reindexed(&vault_name, notes.len()))
 }

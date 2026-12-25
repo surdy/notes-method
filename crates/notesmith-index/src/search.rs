@@ -10,8 +10,11 @@ use tantivy::{
     collector::TopDocs,
     directory::error::LockError,
     doc,
-    query::{BooleanQuery, Occur, Query, QueryParser, TermSetQuery},
-    schema::{Field, STORED, STRING, Schema, SchemaBuilder, TEXT, TantivyDocument, Value},
+    query::{BooleanQuery, Occur, Query, QueryParser, TermQuery, TermSetQuery},
+    schema::{
+        Field, IndexRecordOption, STORED, STRING, Schema, SchemaBuilder, TEXT, TantivyDocument,
+        Value,
+    },
     snippet::SnippetGenerator,
 };
 
@@ -62,7 +65,22 @@ impl SearchIndex {
     }
 
     pub fn reindex(&self, vault_name: &str, notes: &[Note]) -> anyhow::Result<()> {
-        self.reindex_with(self.wait_for_writer(Duration::ZERO)?, vault_name, notes)
+        self.reindex_except(vault_name, &[], notes)
+    }
+
+    /// Replaces all notes, except for those at `kept`, by `notes`.
+    pub fn reindex_except(
+        &self,
+        vault_name: &str,
+        kept: &[String],
+        notes: &[Note],
+    ) -> anyhow::Result<()> {
+        self.reindex_with(
+            self.wait_for_writer(Duration::ZERO)?,
+            vault_name,
+            kept,
+            notes,
+        )
     }
 
     /// [`Self::reindex`] for an index that was just opened: it waits for another process
@@ -74,16 +92,28 @@ impl SearchIndex {
         budget: &mut WaitBudget,
     ) -> anyhow::Result<()> {
         let writer = budget.spend(|timeout| self.wait_for_writer(timeout))?;
-        self.reindex_with(writer, vault_name, notes)
+        self.reindex_with(writer, vault_name, &[], notes)
     }
 
     fn reindex_with(
         &self,
         writer: IndexWriter,
         vault_name: &str,
+        kept: &[String],
         notes: &[Note],
     ) -> anyhow::Result<()> {
-        writer.delete_term(Term::from_field_text(self.vault_name_field, vault_name));
+        let vault = Term::from_field_text(self.vault_name_field, vault_name);
+        if kept.is_empty() {
+            writer.delete_term(vault);
+        } else {
+            let kept = kept
+                .iter()
+                .map(|path| Term::from_field_text(self.path_field, path));
+            let vault: Box<dyn Query> = Box::new(TermQuery::new(vault, IndexRecordOption::Basic));
+            let kept: Box<dyn Query> = Box::new(TermSetQuery::new(kept));
+            let others = BooleanQuery::new(vec![(Occur::Must, vault), (Occur::MustNot, kept)]);
+            writer.delete_query(Box::new(others))?;
+        }
 
         for note in notes {
             check_not_stopping()?;

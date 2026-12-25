@@ -2,11 +2,10 @@
 
 use clap::Subcommand;
 use notesmith_config::{DetectionSource, GlobalConfig, VaultConfig, detect_vault};
-use notesmith_core::VaultEngine;
 use notesmith_http::StorageDirs;
 use notesmith_http::vault_folder::check_vault_folder_in_time;
 use notesmith_index::{SearchIndex, VaultCache};
-use notesmith_vault::NativeVaultEngine;
+use notesmith_vault::{InFolder, notes_in_folder};
 use std::path::Path;
 
 #[derive(Debug, Subcommand)]
@@ -231,18 +230,21 @@ fn cmd_reindex(
     cwd: &Path,
 ) -> anyhow::Result<()> {
     let detected = detect_vault(cwd, explicit_vault, global_config)?;
-    let engine = NativeVaultEngine;
-    let notes = engine.scan(&detected.root)?;
+    let InFolder {
+        found: notes,
+        unreadable,
+    } = notes_in_folder(&detected.root, "");
     // After the notes were read. Without its folder, a vault has no configuration, and what was
     // read must not replace the index.
     let vault_config = VaultConfig::load_from_vault(&detected.root)?;
     let dirs = StorageDirs::standard();
     let cache_path = dirs.cache_path_for_vault(&detected.name)?;
     let cache = VaultCache::open_for_vault(&cache_path, &detected.root)?;
-    cache.reindex_with_periodic(&detected.name, &notes, &vault_config.periodic)?;
+    let unread = cache.unread(&detected.name, &unreadable, &notes)?;
+    cache.reindex_except(&detected.name, &unread, &notes, &vault_config.periodic)?;
     let search_index_path = dirs.search_index_path_for_vault(&detected.name)?;
     let search_index = SearchIndex::open(&search_index_path)?;
-    search_index.reindex(&detected.name, &notes)?;
+    search_index.reindex_except(&detected.name, &unread, &notes)?;
 
     println!(
         "Reindexed {} notes for {} into {} and {}",

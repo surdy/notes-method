@@ -1075,4 +1075,30 @@ mod tests {
         drop(new_turn);
         assert!(next.await.unwrap());
     }
+
+    #[cfg(unix)]
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_rebuild_keeps_the_notes_that_cannot_be_read_now() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let files = [("a/n.md", "one"), ("b.md", "two"), ("c.md", "three")];
+        let vault = Vault::read(&files);
+        let closed = vault.root.join("a");
+        let allow = |mode| fs::set_permissions(&closed, fs::Permissions::from_mode(mode)).unwrap();
+        fs::remove_file(vault.root.join("b.md")).unwrap();
+        // Not UTF-8, so this one cannot be read by root either.
+        fs::write(vault.root.join("c.md"), [0xff]).unwrap();
+        write(&vault.root, "d.md", "four");
+        let expected = Vault::read(&[files[0], files[2], ("d.md", "four")]);
+        allow(0);
+        let rebuilt = crate::routes::vaults::reindex_vault(
+            State(vault.state.clone()),
+            UrlPath("v".to_string()),
+            axum::extract::Query(serde_json::from_str("{}").unwrap()),
+        )
+        .await;
+        allow(0o755);
+        rebuilt.unwrap();
+        assert_eq!(vault.indexed().await, expected.indexed().await);
+    }
 }
