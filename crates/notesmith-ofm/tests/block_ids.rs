@@ -76,6 +76,13 @@ fn anywhere_else_it_is_text() {
         "```\na ^b\n```\n",
         // in-emphasis/block-id--with-digits-underscores
         "It is __count them ^step-99 time__ now.\n",
+        // Guesses, see "Open" in the design.
+        "**a ^b**\n",
+        "[a ^b](https://example.com)\n",
+        "- ^b\n",
+        "---\na: 1\n---\n\n^b\n",
+        // In a comment, until #321.
+        "%%\n\na\n\n^b\n\n%%\n",
     ] {
         check(source, &[]);
         assert!(page(source).contains('^'), "{source:?}");
