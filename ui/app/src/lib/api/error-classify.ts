@@ -78,7 +78,7 @@ export function classifyError(error: unknown, endpointHint?: string): Classified
 				category: 'read-only',
 				title: 'Not allowed to save',
 				message: `${error.message}. Allow writing to the ${what} to change the note here.`,
-				hint: 'Copy your changes before you leave this note.',
+				hint: 'What you typed is kept, also when you leave this note.',
 				retryable: false,
 				retryCount
 			};

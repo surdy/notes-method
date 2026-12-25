@@ -1989,7 +1989,7 @@ curl -N http://127.0.0.1:27183/api/v/work/events
 
 ### `POST /admin/shutdown`
 
-Emit a `shutting_down` SSE event for each configured vault, trigger graceful shutdown, and return `200 OK`. The daemon stops accepting new connections and drains in-flight requests before exiting.
+Emit a `shutting_down` SSE event for each configured vault, trigger graceful shutdown, and return `200 OK`. The daemon stops accepting new connections, ends the event streams, and drains in-flight requests before exiting. SIGTERM and Ctrl+C do the same without the event, so a client has to connect again whenever its stream ends.
 
 **Response:** `200 OK`
 

@@ -73,8 +73,15 @@ export async function listNotes(vault: string): Promise<NoteSummary[]> {
 	return res.json();
 }
 
-export async function getNote(vault: string, path: string): Promise<NoteDetail> {
-	const res = await apiFetch(`${API_BASE}/api/v/${encodeURIComponent(vault)}/notes/${encodePath(path)}`);
+/** How long a save may take. It can have arrived even so, which the queue finds out. */
+export const SAVE_LIMIT_MS = 30_000;
+
+/** `limitMs`: how long to wait for the whole answer. */
+export async function getNote(vault: string, path: string, limitMs?: number): Promise<NoteDetail> {
+	const res = await apiFetch(
+		`${API_BASE}/api/v/${encodeURIComponent(vault)}/notes/${encodePath(path)}`,
+		limitMs === undefined ? undefined : { signal: AbortSignal.timeout(limitMs) }
+	);
 	if (!res.ok) {
 		const { code, message } = await readErrorBody(res);
 		throw new ApiError(message ?? `Failed to get note: ${res.status}`, res.status, code);
@@ -153,17 +160,29 @@ export async function renameNote(
 	return res.json();
 }
 
+/** Browsers refuse more than 64 KiB for all requests together that outlive their page. */
+const MAX_KEEPALIVE_BYTES = 60 * 1024;
+
 export async function putNote(
 	vault: string,
 	path: string,
 	content: string,
-	expectedHash?: string | null
+	expectedHash?: string | null,
+	keepalive = false
 ): Promise<WriteNoteResponse> {
-	const res = await apiFetch(`${API_BASE}/api/v/${encodeURIComponent(vault)}/notes/${encodePath(path)}`, {
-		method: 'PUT',
-		headers: { 'Content-Type': 'application/json' },
-		body: JSON.stringify({ content, expected_hash: expectedHash ?? undefined })
-	});
+	const body = JSON.stringify({ content, expected_hash: expectedHash ?? undefined });
+	const res = await apiFetch(
+		`${API_BASE}/api/v/${encodeURIComponent(vault)}/notes/${encodePath(path)}`,
+		{
+			method: 'PUT',
+			headers: { 'Content-Type': 'application/json' },
+			body,
+			signal: AbortSignal.timeout(SAVE_LIMIT_MS),
+			keepalive: keepalive && new Blob([body]).size <= MAX_KEEPALIVE_BYTES
+		},
+		// With its version it replaces only the text that the first one would have replaced.
+		{ repeat: Boolean(expectedHash) }
+	);
 	if (!res.ok) throw await refusal(res, 'Failed to save note');
 	return res.json();
 }

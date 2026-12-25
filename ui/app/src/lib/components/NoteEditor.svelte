@@ -25,7 +25,6 @@ type TaskMutationStatus
 import { classifyError } from '$lib/api/error-classify';
 import ErrorBanner from '$lib/components/ErrorBanner.svelte';
 import { countWords, editorStatus, getCursorPosition } from '$lib/editor-status.svelte';
-import { createAutoSave } from '$lib/editor/auto-save';
 import { registerOpenEditor } from '$lib/open-editor';
 import { createExternalChangeDedup } from '$lib/editor/external-change-dedup';
 import { findActiveHeadingIndex, parseHeadings } from '$lib/editor/headings';
@@ -50,6 +49,8 @@ import TitleHeader from '$lib/components/TitleHeader.svelte';
 import WorkspaceStart from '$lib/components/WorkspaceStart.svelte';
 import { headingStore } from '$lib/heading-store.svelte';
 import { shouldLoadSelectedNote } from '$lib/note-loading';
+import { noteSource } from '$lib/note-source';
+import { noteTexts, type NoteText } from '$lib/note-text';
 import { isDashboardNote } from '$lib/right-rail';
 import { saveQueue } from '$lib/save-queue';
 import { gitCheckpoint } from '$lib/git-checkpoint.svelte';
@@ -75,15 +76,15 @@ let view: EditorView | null = null;
 let currentPath: string | null = null;
 let loadingPath = $state<string | null>(null);
 let activeLoadToken: symbol | null = null;
-let currentHash: string | null = null;
 let currentTaskHashes = new Map<string, string>();
 let loading = $state(false);
 let error = $state<EditorErrorState | null>(null);
-let conflictBanner = $state<{ show: boolean; path: string } | null>(null);
+// `hash` is the version on the disk, if it is known.
+let conflictBanner = $state<{ show: boolean; path: string; hash?: string } | null>(null);
 let dirty = $state(false);
 let saveError = $state<EditorErrorState | null>(null);
 let currentFrontmatter = $state<Record<string, unknown> | null>(null);
-const externalChangeDedup = createExternalChangeDedup(() => currentHash);
+const externalChangeDedup = createExternalChangeDedup(() => openNote?.hash ?? null);
 let headingTimer: number | null = null;
 let wordCountTimer: number | null = null;
 let loadBanner = $derived(error ? classifyError(error.cause, error.endpointHint) : null);
@@ -99,7 +100,8 @@ function showLineNumbers(): boolean {
 
 function applyExternalChangeOutcome(
 	changedPath: string,
-	outcome: ReturnType<typeof externalChangeDedup.handle>
+	outcome: ReturnType<typeof externalChangeDedup.handle>,
+	hash?: string
 ) {
 	switch (outcome.kind) {
 		case 'suppress':
@@ -109,7 +111,7 @@ function applyExternalChangeOutcome(
 			void loadNote(changedPath);
 			return;
 		case 'conflict':
-			conflictBanner = { show: true, path: changedPath };
+			conflictBanner = { show: true, path: changedPath, hash };
 	}
 }
 
@@ -151,12 +153,12 @@ function clearSaveError() {
 }
 
 async function retryCurrentSave() {
-	if (!view) {
+	if (!view || !openNote) {
 		await saveQueue.retryAll();
 		return;
 	}
 
-	await autoSave.flush(view.state.doc.toString());
+	await openNote.flush(view.state.doc.toString());
 }
 
 function handleLoadErrorAction() {
@@ -179,74 +181,82 @@ function handleSaveErrorAction() {
 
 // What is open since the last load. A save can end when it is no longer that, and then its hash
 // and its failure belong to a note that is closed.
-let openNote: { vault: string; path: string } | null = null;
+let openNote: NoteText | null = null;
 
-function setSavedHash(hash: string) {
-	currentHash = hash;
-	drainOutcomes(externalChangeDedup.recordSavedHash(hash));
+function openNoteText(vault: string, path: string, hash: string, id?: string): NoteText {
+	const ifOpen = (tell: () => void) => {
+		if (note === openNote) tell();
+	};
+	const markSaved = () => {
+		if (vault === vaultStore.currentVault && (note === openNote || currentPath !== path)) {
+			tabStore.markDirty(path, note.isUnsaved());
+		}
+	};
+	const saved = (hash: string) => {
+		markSaved();
+		ifOpen(() => {
+			dirty = note.isUnsaved();
+			// Another window sent our text, and we saw the change before we heard of it.
+			if (conflictBanner?.hash === hash) conflictBanner = null;
+			drainOutcomes(externalChangeDedup.recordSavedHash(hash, dirty));
+		});
+	};
+	const note: NoteText = noteTexts.openNote(
+		vault,
+		path,
+		hash,
+		{
+			onSaving: () =>
+				ifOpen(() => {
+					externalChangeDedup.beginSave();
+					clearSaveError();
+				}),
+			onSaved: (hash) => {
+				gitCheckpoint.notifySaved();
+				ifOpen(clearSaveError);
+				saved(hash);
+			},
+			onError: (cause) => ifOpen(() => showFailure(cause, path)),
+			onSentLater: saved,
+			onLaterError: () => ifOpen(() => drainOutcomes(externalChangeDedup.cancelSave())),
+			onGivenUp: (cause) => {
+				markSaved();
+				ifOpen(() => {
+					dirty = true;
+					showFailure(cause, path);
+				});
+			}
+		},
+		id
+	);
+	return note;
 }
 
-const autoSave = createAutoSave({
-delay: 1000,
-note: () => openNote,
-save: async (content, note) => {
-if (!note) {
-throw new Error('No note selected');
-}
-const ifOpen = (tell: () => void) => () => {
-	if (note === openNote) tell();
-};
-return saveQueue.save(note.vault, note.path, content, {
-	expectedHash: currentHash,
-	fallbackHash: currentHash,
-	later: {
-		onSending: ifOpen(() => externalChangeDedup.beginSave()),
-		onSent: (hash) => ifOpen(() => setSavedHash(hash))(),
-		onError: ifOpen(() => drainOutcomes(externalChangeDedup.cancelSave()))
+function showFailure(cause: unknown, path: string) {
+	const outcomes = externalChangeDedup.cancelSave();
+	if (cause instanceof ApiError && cause.status === 409) {
+		conflictBanner = { show: true, path, hash: conflictBanner?.hash };
+		return;
 	}
-});
-},
-onSaving: () => {
-externalChangeDedup.beginSave();
-saveError = null;
-clearApiError();
-},
-onSaved: (hash, note) => {
-if (note?.vault === vaultStore.currentVault) {
-tabStore.markDirty(note.path, false);
+	drainOutcomes(outcomes);
+	setSaveError(cause, 'save-note', () => void retryCurrentSave().catch(() => {}));
+	console.error('Auto-save failed', cause);
 }
-gitCheckpoint.notifySaved();
-if (note !== openNote) {
-return;
+
+/** Whatever takes the open note from the screen comes through here first. */
+function leaveNote() {
+	void openNote?.leave();
+	openNote = null;
+	currentPath = null;
+	dirty = false;
+	conflictBanner = null;
+	saveError = null;
+	externalChangeDedup.reset();
+	destroyEditor();
 }
-dirty = false;
-saveError = null;
-clearApiError();
-setSavedHash(hash);
-},
-onError: (cause, note) => {
-if (note !== openNote) {
-console.error('Auto-save of a closed note failed', cause);
-toastStore.add(`The last changes to ${note?.path} could not be saved.`, 'error');
-return;
-}
-const outcomes = externalChangeDedup.cancelSave();
-if (cause instanceof ApiError && cause.status === 409) {
-if (currentPath) {
-conflictBanner = { show: true, path: currentPath };
-}
-return;
-}
-drainOutcomes(outcomes);
-setSaveError(cause, 'save-note', () => void retryCurrentSave());
-console.error('Auto-save failed', cause);
-}
-});
 
 gitCheckpoint.registerFlush(async () => {
-	if (view) {
-		await autoSave.flush(view.state.doc.toString());
-	}
+	await flushSave();
 });
 
 function destroyEditor() {
@@ -310,13 +320,6 @@ function setDashboardMode(enabled: boolean) {
 editorContainer?.classList.toggle('dashboard-mode', enabled);
 }
 
-function buildEditorDocument(note: NoteDetail): string {
-if (!note.raw_frontmatter) {
-return note.body;
-}
-return `---\n${note.raw_frontmatter}\n---\n${note.body}`;
-}
-
 function buildTaskHashes(note: NoteDetail): Map<string, string> {
 const hashes = new Map<string, string>();
 const tasks = note.tasks ?? [];
@@ -342,7 +345,7 @@ return;
 }
 
 currentTaskHashes = buildTaskHashes(note);
-const documentText = buildEditorDocument(note);
+const documentText = noteSource(note);
 const state = EditorState.create({
 doc: documentText,
 extensions: [
@@ -372,7 +375,7 @@ indentWithTab,
 key: 'Mod-s',
 run: () => {
 if (view) {
-void autoSave.flush(view.state.doc.toString());
+void openNote?.flush(view.state.doc.toString()).catch(() => {});
 }
 return true;
 }
@@ -408,7 +411,7 @@ EditorView.updateListener.of((update) => {
 			tabStore.markDirty(currentPath, true);
 		}
 		gitCheckpoint.activity();
-		autoSave.schedule(update.state.doc.toString());
+		openNote?.changed(update.state.doc.toString());
 		scheduleWordCountUpdate();
 		clearHeadingTimer();
 		headingTimer = window.setTimeout(() => {
@@ -445,32 +448,23 @@ async function loadNote(path: string) {
 const token = Symbol(path);
 activeLoadToken = token;
 loadingPath = path;
-autoSave.cancel();
+leaveNote();
 loading = true;
 error = null;
-saveError = null;
 clearApiError();
-conflictBanner = null;
-dirty = false;
-externalChangeDedup.reset();
-destroyEditor();
-openNote = null;
-currentPath = null;
-currentHash = null;
 currentFrontmatter = null;
 currentTaskHashes = new Map();
 setDashboardMode(false);
 
 try {
 const vault = vaultStore.currentVault;
+await noteTexts.settled(vault, (candidate) => candidate === path);
 const note = await getNote(vault, path);
 if (activeLoadToken !== token || tabStore.selectedPath !== path || vaultStore.currentVault !== vault) {
 return;
 }
 
-openNote = { vault, path };
 currentPath = path;
-currentHash = note.hash;
 currentFrontmatter = note.frontmatter ?? null;
 currentTaskHashes = buildTaskHashes(note);
 loading = false;
@@ -478,9 +472,19 @@ await tick();
 if (activeLoadToken !== token || tabStore.selectedPath !== path || vaultStore.currentVault !== vault) {
 return;
 }
+const kept = await noteTexts.takeBack(vault, path, note);
+if (activeLoadToken !== token || tabStore.selectedPath !== path || vaultStore.currentVault !== vault) {
+return;
+}
+openNote = openNoteText(vault, path, note.hash, kept?.id);
 setDashboardMode(isDashboardNote(note.frontmatter));
 createEditor(note);
 tabStore.markDirty(path, false);
+if (kept && view) {
+	// As a change, so that undo leads to what is saved.
+	view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: kept.text } });
+	openNote.keep();
+}
 } catch (cause) {
 if (activeLoadToken !== token) {
 return;
@@ -496,29 +500,43 @@ activeLoadToken = null;
 }
 
 async function handleTaskToggle(taskHash: string, status: TaskMutationStatus) {
-if (!currentPath) {
+const note = openNote;
+if (!note) {
 return;
 }
 
-if (dirty && view) {
+// The note is loaded again afterwards, so nobody may type meanwhile.
+setReadOnly(true);
 try {
-await autoSave.flush(view.state.doc.toString());
+try {
+await flushSave();
 } catch {
 return;
 }
+if (note !== openNote) {
+return;
 }
-
-try {
-const response = await toggleTaskStatus(vaultStore.currentVault, currentPath, taskHash, status);
+const response = await toggleTaskStatus(note.vault, note.path, taskHash, status);
+if (note !== openNote) {
+return;
+}
 // Remember the hash the server just wrote so the watcher's NoteUpdated
 // echo for this toggle is suppressed when it arrives.
-currentHash = response.hash;
+note.hash = response.hash;
 externalChangeDedup.rememberHash(response.hash);
-await loadNote(currentPath);
+await loadNote(note.path);
 } catch (cause) {
 	setSaveError(cause, 'toggle-task', () => void handleTaskToggle(taskHash, status));
 console.error('Failed to toggle task', cause);
+} finally {
+setReadOnly(false);
 }
+}
+
+function setReadOnly(readOnly: boolean) {
+	view?.dispatch({
+		effects: readOnlyCompartment.reconfigure(EditorState.readOnly.of(readOnly))
+	});
 }
 
 export function handleExternalChange(changedPath: string, changedHash?: string) {
@@ -526,7 +544,7 @@ if (changedPath !== currentPath) {
 return;
 }
 const outcome = externalChangeDedup.handle({ path: changedPath, hash: changedHash }, dirty);
-applyExternalChangeOutcome(changedPath, outcome);
+applyExternalChangeOutcome(changedPath, outcome, changedHash);
 }
 
 export function refreshSqlBlocks() {
@@ -538,27 +556,39 @@ view.dispatch({ effects: refreshSqlBlockResults.of(Date.now()) });
 }
 
 export async function flushSave() {
-if (!view || !dirty) {
-	return;
+if (openNote?.isUnsaved()) {
+	await openNote.flush();
 }
-await autoSave.flush(view.state.doc.toString());
 }
 
 async function handleReload() {
-if (!currentPath) {
+const path = currentPath;
+if (!path) {
 return;
 }
-conflictBanner = null;
-dirty = false;
-saveError = null;
-clearApiError();
-tabStore.markDirty(currentPath, false);
-await loadNote(currentPath);
+openNote?.discard();
+tabStore.markDirty(path, false);
+await loadNote(path);
 }
 
-function handleKeepMine() {
-currentHash = null;
-conflictBanner = null;
+async function handleKeepMine() {
+const note = openNote;
+if (!note) {
+return;
+}
+try {
+	// Replaces the version that the user was told about, and not what comes after it.
+	const hash = conflictBanner?.hash ?? (await getNote(note.vault, note.path)).hash;
+	if (note !== openNote) {
+		return;
+	}
+	note.replace(hash);
+	conflictBanner = null;
+	// `onError` tells about a failure.
+	flushSave().catch(() => {});
+} catch (cause) {
+	setSaveError(cause, 'save-note', () => void handleKeepMine());
+}
 }
 
 function handleScrollTo(event: CustomEvent<{ from: number }>) {
@@ -576,33 +606,28 @@ function handleScrollTo(event: CustomEvent<{ from: number }>) {
 
 $effect(() => {
 const path = tabStore.selectedPath;
+const vault = vaultStore.currentVault;
 untrack(() => {
 	if (
 	path &&
+	((openNote && vault && openNote.vault !== vault) ||
 	shouldLoadSelectedNote({
 		selectedPath: path,
 		currentPath,
 		loadingPath
-	})
+	}))
 	) {
 	void loadNote(path);
 	return;
 	}
 
 	if (!path) {
-	autoSave.cancel();
-	destroyEditor();
-	openNote = null;
-	currentPath = null;
-	currentHash = null;
+	leaveNote();
 	currentTaskHashes = new Map();
-	dirty = false;
 	loading = false;
 	loadingPath = null;
 	activeLoadToken = null;
 	error = null;
-	saveError = null;
-	conflictBanner = null;
 	setDashboardMode(false);
 	}
 });
@@ -649,17 +674,18 @@ onMount(() => {
 const unregister = registerOpenEditor({
 	path: () => currentPath,
 	save: flushSave,
-	setReadOnly: (readOnly) =>
-		view?.dispatch({
-			effects: readOnlyCompartment.reconfigure(EditorState.readOnly.of(readOnly))
-		})
+	setReadOnly,
+	changedElsewhere: (vault, path) => {
+		if (vault === openNote?.vault) handleExternalChange(path);
+	}
 });
 
 return () => {
 	unregister();
 	window.removeEventListener('notesmith:scroll-to', scrollListener);
-autoSave.cancel();
-destroyEditor();
+activeLoadToken = null;
+gitCheckpoint.registerFlush(null);
+leaveNote();
 };
 });
 

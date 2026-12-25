@@ -429,9 +429,13 @@ pub async fn serve_shared_with_listener(
     state: SharedAppState,
     remove_lockfile_on_shutdown: bool,
 ) -> anyhow::Result<()> {
-    let (shutdown_rx, access) = {
+    let (shutdown_tx, shutdown_rx, access) = {
         let state = state.read().await;
-        (state.shutdown_rx.clone(), state.access.clone())
+        (
+            state.shutdown_tx.clone(),
+            state.shutdown_rx.clone(),
+            state.access.clone(),
+        )
     };
 
     let router = GuardedRouter::new(routes(state.clone(), app_build_dir()), access);
@@ -443,6 +447,10 @@ pub async fn serve_shared_with_listener(
             if let Err(error) = wait_for_shutdown_signal(shutdown_rx).await {
                 tracing::warn!("graceful shutdown signal listener failed: {error}");
             }
+
+            // A signal of the system does not tell the event streams. While one is open, this
+            // process does not end, and the page at its other end does not look for the next one.
+            let _ = shutdown_tx.send(true);
 
             if remove_lockfile_on_shutdown {
                 if let Err(error) = DaemonLockfile::remove() {

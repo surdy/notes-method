@@ -20,11 +20,16 @@ interface RawSqlQueryResult {
 }
 
 export async function executeSql(vault: string, sql: string): Promise<SqlQueryResult> {
-	const res = await apiFetch(`${API_BASE}/api/v/${encodeURIComponent(vault)}/query/sql`, {
-		method: 'POST',
-		headers: { 'Content-Type': 'application/json' },
-		body: JSON.stringify({ sql })
-	});
+	const res = await apiFetch(
+		`${API_BASE}/api/v/${encodeURIComponent(vault)}/query/sql`,
+		{
+			method: 'POST',
+			headers: { 'Content-Type': 'application/json' },
+			body: JSON.stringify({ sql })
+		},
+		// The daemon runs only queries that read.
+		{ repeat: true }
+	);
 	// The daemon says why in `error`: the message is for whoever wrote the query.
 	if (!res.ok) throw await refusal(res, 'SQL query failed');
 

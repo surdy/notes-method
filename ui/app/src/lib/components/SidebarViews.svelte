@@ -224,15 +224,11 @@ function openNewNotePalette() {
 			const trimmedTitle = title?.trim();
 			if (!trimmedTitle) return;
 
-			try {
-				const created = await createNote(vault, trimmedTitle, '', folder?.trim() || undefined);
-				await vaultStore.loadNotes();
-				tabStore.selectNote(created.path);
-			} catch (cause) {
-				console.error('Failed to create note from files toolbar', cause);
-				toastStore.add(reasonOr('Failed to create note.', cause), 'error');
-			}
-		}
+			const created = await createNote(vault, trimmedTitle, '', folder?.trim() || undefined);
+			await vaultStore.loadNotes();
+			tabStore.selectNote(created.path);
+		},
+		draft: { key: `new-note:${vault}`, failure: 'Failed to create note.' }
 	});
 }
 

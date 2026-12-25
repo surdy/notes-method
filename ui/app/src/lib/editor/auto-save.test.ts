@@ -9,11 +9,9 @@ describe('createAutoSave', () => {
 	function setup() {
 		const calls: { content: string; resolve: () => void; reject: () => void }[] = [];
 		const told: string[] = [];
-		const open = { note: 'a' };
-		const autoSave = createAutoSave({
-			note: () => open.note,
-			onSaved: (hash, note) => told.push(`${note} saved ${hash}`),
-			onError: (_error, note) => told.push(`${note} failed`),
+		const autoSave: ReturnType<typeof createAutoSave> = createAutoSave({
+			onSaved: (hash) => told.push(`saved ${hash}, unsaved: ${autoSave.isUnsaved()}`),
+			onError: () => told.push('failed'),
 			save: (content) =>
 				new Promise((resolve, reject) => {
 					calls.push({
@@ -23,7 +21,7 @@ describe('createAutoSave', () => {
 					});
 				})
 		});
-		return { autoSave, calls, open, told };
+		return { autoSave, calls, told };
 	}
 
 	it('waits in flush for a save that runs already', async () => {
@@ -53,18 +51,30 @@ describe('createAutoSave', () => {
 		await flush;
 	});
 
-	it('tells which note a save was for, also when another one is open by then', async () => {
-		const { autoSave, calls, open, told } = setup();
-		for (const answer of ['resolve', 'reject'] as const) {
-			open.note = 'a';
-			void autoSave.flush('of a').catch(() => {});
-			await vi.advanceTimersByTimeAsync(0);
-			open.note = 'b';
-			autoSave.cancel();
-			calls.at(-1)?.[answer]();
-			await vi.advanceTimersByTimeAsync(0);
-		}
-		expect(told).toEqual(['a saved of a', 'a failed']);
+	it('counts as saved only what was sent', async () => {
+		const { autoSave, calls, told } = setup();
+		expect(autoSave.isUnsaved()).toBe(false);
+		autoSave.schedule('one');
+		void autoSave.flush();
+		await vi.advanceTimersByTimeAsync(0);
+		autoSave.schedule('two');
+		calls[0].resolve();
+		await vi.advanceTimersByTimeAsync(0);
+		calls[1].resolve();
+		await vi.advanceTimersByTimeAsync(0);
+		expect(told).toEqual(['saved one, unsaved: true', 'saved two, unsaved: false']);
+	});
+
+	it('counts a failed text as unsaved until it is saved or cancelled', async () => {
+		const { autoSave, calls, told } = setup();
+		autoSave.schedule('one');
+		await vi.advanceTimersByTimeAsync(1000);
+		calls[0].reject();
+		await vi.advanceTimersByTimeAsync(0);
+		expect(told).toEqual(['failed']);
+		expect(autoSave.isUnsaved()).toBe(true);
+		autoSave.cancel();
+		expect(autoSave.isUnsaved()).toBe(false);
 	});
 
 	it('does not try the same text again on its own', async () => {
