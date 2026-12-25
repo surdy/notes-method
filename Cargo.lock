@@ -3421,6 +3421,7 @@ dependencies = [
  "dirs",
  "fastembed",
  "notesmith-core",
+ "notesmith-sqlite",
  "notesmith-vault",
  "rusqlite",
  "serde",
@@ -3676,6 +3677,7 @@ name = "notesmith-permission"
 version = "0.1.0"
 dependencies = [
  "chrono",
+ "notesmith-sqlite",
  "rusqlite",
  "tempfile",
  "thiserror 2.0.18",
@@ -3732,6 +3734,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "notesmith-sqlite"
+version = "0.1.0"
+dependencies = [
+ "rusqlite",
+ "tempfile",
+]
+
+[[package]]
 name = "notesmith-tasks"
 version = "0.1.0"
 dependencies = [
@@ -3773,6 +3783,7 @@ dependencies = [
  "dirs",
  "hound",
  "notesmith-core",
+ "notesmith-sqlite",
  "notesmith-vault",
  "rusqlite",
  "serde",
@@ -3789,6 +3800,7 @@ name = "notesmith-transcript"
 version = "0.1.0"
 dependencies = [
  "chrono",
+ "notesmith-sqlite",
  "rusqlite",
  "serde",
  "tempfile",

@@ -13,10 +13,9 @@
 
 use std::path::Path;
 use std::sync::Mutex;
-use std::time::{Duration, Instant};
 
 use chrono::{DateTime, Utc};
-use rusqlite::{Connection, ErrorCode};
+use rusqlite::Connection;
 use serde::Serialize;
 
 /// Errors returned by [`TranscriptStore`].
@@ -121,6 +120,27 @@ CREATE TABLE IF NOT EXISTS messages (
 CREATE INDEX IF NOT EXISTS idx_messages_thread ON messages(thread_id, seq);
 ";
 
+fn create_schema(conn: &Connection) -> rusqlite::Result<()> {
+    conn.execute_batch(SCHEMA)?;
+    // Best-effort migration for stores created before `acp_session_id`
+    // existed: `CREATE TABLE IF NOT EXISTS` above never alters an existing
+    // table, so add the column here. SQLite reports "duplicate column name"
+    // when the column is already present (the normal case), which is fine to
+    // ignore; any other failure (I/O, disk full, corruption) is a real error
+    // and must not leave a store missing the column, so it is propagated.
+    match conn.execute("ALTER TABLE threads ADD COLUMN acp_session_id TEXT", []) {
+        Err(error)
+            if !error
+                .to_string()
+                .to_ascii_lowercase()
+                .contains("duplicate column name") =>
+        {
+            Err(error)
+        }
+        _ => Ok(()),
+    }
+}
+
 /// Daemon-owned, per-vault transcript store backed by a single SQLite database.
 ///
 /// All methods are vault-scoped: passing a `vault` only ever observes or mutates
@@ -146,24 +166,7 @@ impl TranscriptStore {
     }
 
     fn from_connection(conn: Connection) -> Result<Self> {
-        enable_wal(&conn)?;
-        conn.execute_batch("PRAGMA foreign_keys=ON;")?;
-        conn.execute_batch(SCHEMA)?;
-        // Best-effort migration for stores created before `acp_session_id`
-        // existed: `CREATE TABLE IF NOT EXISTS` above never alters an existing
-        // table, so add the column here. SQLite reports "duplicate column name"
-        // when the column is already present (the normal case), which is fine to
-        // ignore; any other failure (I/O, disk full, corruption) is a real error
-        // and must not leave a store missing the column, so it is propagated.
-        if let Err(error) = conn.execute("ALTER TABLE threads ADD COLUMN acp_session_id TEXT", []) {
-            let already_exists = error
-                .to_string()
-                .to_ascii_lowercase()
-                .contains("duplicate column name");
-            if !already_exists {
-                return Err(error.into());
-            }
-        }
+        notesmith_sqlite::set_up(&conn, "PRAGMA foreign_keys=ON;", create_schema)?;
         Ok(Self {
             conn: Mutex::new(conn),
         })
@@ -370,28 +373,6 @@ impl TranscriptStore {
             }
         }
         Ok(out)
-    }
-}
-
-/// Switch to WAL, waiting for another process that is doing the same.
-///
-/// SQLite's busy timeout, which rusqlite sets to five seconds, does not cover
-/// this: two connections that switch a new database at once each hold a lock the
-/// other needs, so SQLite fails one of them right away. Two daemons started
-/// together do that, because the lock file that keeps one of them out is written
-/// only once it serves.
-fn enable_wal(conn: &Connection) -> rusqlite::Result<()> {
-    let deadline = Instant::now() + Duration::from_secs(5);
-    loop {
-        match conn.execute_batch("PRAGMA journal_mode=WAL;") {
-            Err(error)
-                if error.sqlite_error_code() == Some(ErrorCode::DatabaseBusy)
-                    && Instant::now() < deadline =>
-            {
-                std::thread::sleep(Duration::from_millis(5));
-            }
-            result => return result,
-        }
     }
 }
 

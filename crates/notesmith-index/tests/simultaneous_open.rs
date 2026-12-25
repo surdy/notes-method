@@ -82,13 +82,13 @@ fn opener() {
     wait_for(&folder, "the other openers", || {
         (0..OPENERS).all(|other| folder.join(format!("indexed-{other}")).exists())
     });
-    cache
-        .connection()
-        .execute(
-            "INSERT INTO _meta (key, value) VALUES (?1, '')",
-            [format!("opener-{number}")],
-        )
-        .unwrap();
+    let conn = cache.connection();
+    conn.busy_timeout(PATIENCE).unwrap();
+    conn.execute(
+        "INSERT INTO _meta (key, value) VALUES (?1, '')",
+        [format!("opener-{number}")],
+    )
+    .unwrap();
 }
 
 fn note(index: i64) -> Note {
