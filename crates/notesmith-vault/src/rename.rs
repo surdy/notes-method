@@ -9,7 +9,7 @@ use std::{
     path::Path,
 };
 
-use crate::new_note::{temp_path, write_new};
+use crate::temp_file::{lock_changes, temp_path, write_new};
 
 /// Move `from` to `to`; `AlreadyExists` if there is anything else at `to`. A move onto itself
 /// changes nothing, and one that only changes the case of letters works everywhere.
@@ -17,6 +17,7 @@ pub fn rename_new(from: &Path, to: &Path) -> io::Result<()> {
     if from == to {
         return fs::symlink_metadata(from).map(drop);
     }
+    let _lock = lock_changes(from);
     match rename_unless_taken(from, to) {
         // Where the case of letters does not matter, `a.md` is in the way of `A.md`.
         Err(error) if error.kind() == ErrorKind::AlreadyExists && same_entry(from, to) => {

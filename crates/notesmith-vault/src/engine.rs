@@ -1,4 +1,7 @@
-use crate::{parse_note, rename_new};
+use crate::{
+    parse_note, rename_new,
+    temp_file::{TempFile, lock_changes},
+};
 use notesmith_core::{
     Note, NotesmithError, VaultEngine, VaultName, VaultPath, WriteResult, is_markdown_file_name,
     is_reserved_folder, traits::Result,
@@ -7,7 +10,6 @@ use std::{
     fs,
     io::{self, ErrorKind},
     path::{Path, PathBuf},
-    time::{SystemTime, UNIX_EPOCH},
 };
 use walkdir::{DirEntry, WalkDir};
 
@@ -30,36 +32,23 @@ impl VaultEngine for NativeVaultEngine {
         content: &str,
     ) -> Result<WriteResult> {
         let destination = path.resolve_for_writing(root)?;
-        if let Some(expected_hash) = expected_hash {
-            match fs::read_to_string(&destination) {
-                Ok(existing) => {
-                    let actual = blake3::hash(existing.as_bytes()).to_hex().to_string();
-                    if actual != expected_hash {
-                        return Ok(WriteResult::Conflict {
-                            expected: expected_hash.to_string(),
-                            actual,
-                        });
-                    }
-                }
-                Err(err) if err.kind() == ErrorKind::NotFound => {
-                    return Ok(WriteResult::Conflict {
-                        expected: expected_hash.to_string(),
-                        actual: String::new(),
-                    });
-                }
-                Err(err) => return Err(write_error(err, path)),
-            }
+        // Before anything is written, as a refused save must not create folders.
+        if let Some(conflict) = conflict(&destination, path, expected_hash)? {
+            return Ok(conflict);
         }
-
         if let Some(parent) = destination.parent() {
             fs::create_dir_all(parent).map_err(|err| write_error(err, path))?;
         }
-
-        let temp_path = sibling_temp_path(&destination);
-        fs::write(&temp_path, content).map_err(|err| write_error(err, path))?;
-        if let Err(err) = fs::rename(&temp_path, &destination) {
-            let _ = fs::remove_file(&temp_path);
-            return Err(write_error(err, path));
+        let temp = TempFile::write(&destination, content.as_bytes())
+            .map_err(|err| write_error(err, path))?;
+        {
+            // Of several saves with the same hash only one may succeed.
+            let _lock = lock_changes(&destination);
+            if let Some(conflict) = conflict(&destination, path, expected_hash)? {
+                return Ok(conflict);
+            }
+            temp.replace(&destination)
+                .map_err(|err| write_error(err, path))?;
         }
 
         Ok(WriteResult::Written {
@@ -68,7 +57,9 @@ impl VaultEngine for NativeVaultEngine {
     }
 
     fn delete(&self, root: &Path, path: &VaultPath) -> Result<()> {
-        fs::remove_file(path.resolve_for_writing(root)?).map_err(|err| read_error(err, path))
+        let note = path.resolve_for_writing(root)?;
+        let _lock = lock_changes(&note);
+        fs::remove_file(note).map_err(|err| read_error(err, path))
     }
 
     fn move_path(&self, root: &Path, from: &VaultPath, to: &VaultPath) -> Result<()> {
@@ -98,6 +89,26 @@ impl VaultEngine for NativeVaultEngine {
             _ => write_error(err, to),
         })
     }
+}
+
+/// Whether a save must be refused, as the note is not the one that the caller has read.
+fn conflict(
+    note: &Path,
+    path: &VaultPath,
+    expected_hash: Option<&str>,
+) -> Result<Option<WriteResult>> {
+    let Some(expected) = expected_hash else {
+        return Ok(None);
+    };
+    let actual = match fs::read(note) {
+        Ok(existing) => blake3::hash(&existing).to_hex().to_string(),
+        Err(err) if err.kind() == ErrorKind::NotFound => String::new(),
+        Err(err) => return Err(write_error(err, path)),
+    };
+    Ok((actual != expected).then(|| WriteResult::Conflict {
+        expected: expected.to_string(),
+        actual,
+    }))
 }
 
 fn refused(path: &VaultPath, reason: &'static str) -> NotesmithError {
@@ -318,26 +329,6 @@ fn should_skip_entry(entry: &DirEntry) -> bool {
     entry.file_type().is_dir()
         && entry.depth() > 0
         && is_reserved_folder(&entry.file_name().to_string_lossy())
-}
-
-fn sibling_temp_path(destination: &Path) -> PathBuf {
-    let timestamp = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_nanos();
-    let filename = destination
-        .file_name()
-        .and_then(|name| name.to_str())
-        // The suffix must not make a long name too long.
-        .filter(|name| name.len() <= 100)
-        .unwrap_or("note.md");
-    destination
-        .parent()
-        .unwrap_or_else(|| Path::new("."))
-        .join(format!(
-            ".{filename}.notesmith-{}-{timestamp}.tmp",
-            std::process::id()
-        ))
 }
 
 #[cfg(test)]

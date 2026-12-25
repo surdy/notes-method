@@ -2119,6 +2119,7 @@ async fn rename_note_renames_file_and_rewrites_wikilinks() {
     assert_eq!(body["from"], "Inbox/Old Name.md");
     assert_eq!(body["to"], "Inbox/New Name.md");
     assert_eq!(body["references_rewritten"], 3);
+    assert_eq!(body["notes_not_updated"], serde_json::json!([]));
 
     let old_resp = client
         .get(server.url("/api/v/test-vault/notes/Inbox/Old Name.md"))

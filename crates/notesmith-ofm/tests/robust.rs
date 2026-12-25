@@ -275,11 +275,12 @@ fn steps_grow_with_the_note() {
 fn random_texts_take_no_longer_if_they_are_longer() {
     let per_byte = |text: &str| Some(parse_counting(text).ok()?.1 as f64 / text.len() as f64);
     for text in slow::texts(1).take(1_000) {
-        let [small, large] = [1 << 12, 1 << 15].map(|bytes| per_byte(&text.of_length(bytes)));
-        // Its two parts can differ by the number of their marks.
-        let grows = matches!((small, large), (Some(small), Some(large)) if large > 3.0 * small);
+        let (large, growth) = text.growth([1 << 12, 1 << 15], per_byte);
         let is_refused = large.is_none() && !text.has_containers();
-        assert!(!grows && !is_refused, "{text:?}: {small:?}, then {large:?}");
+        assert!(
+            growth <= 3.0 && !is_refused,
+            "{text:?}: {growth} times as much, {large:?}"
+        );
     }
 }
 
@@ -304,7 +305,7 @@ fn steps_are_counted() {
     let expected = [
         ("a b\n", 40),
         ("# a\n===\n***\n a\n--\n", 174),
-        ("%%\na\n%%\na\n$$\nb\n$$\n", 144),
+        ("%%\na\n%%\na\n$$\nb\n$$\n", 147),
         ("```a\nb\n```\n\tc\n\n", 104),
         ("a ` `b` ``\\*\n", 119),
         ("a   \nb\n", 65),
@@ -326,6 +327,8 @@ fn steps_are_counted() {
         ("a_b@c.d e@f www.g_h &copy@ &lt;\n", 263),
         ("https://a.b/c(d)).;&lt; www.e.f\n", 228),
         ("www.a.b/c)(d)www.e.f\n", 172),
+        ("a #b_c#1 #2 $d$ #e\n", 123),
+        ("a ^b ^c\n\n^d\n", 121),
         ("==www.a.b/c==d www.e\n", 163),
         ("a|b\n-|:-\n c\\||d|\n", 127),
         ("[a]: b\n[c d]: <e> 'f'\n\n[a][c D] [e]\n", 251),

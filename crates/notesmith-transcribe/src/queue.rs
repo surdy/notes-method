@@ -127,57 +127,11 @@ impl TranscriptionQueue {
             std::fs::create_dir_all(parent).map_err(|e| TranscribeError::Io(e.to_string()))?;
         }
         let conn = Connection::open(path).map_err(map_sql)?;
-        conn.pragma_update(None, "journal_mode", "WAL")
+        notesmith_sqlite::set_up(&conn, "PRAGMA synchronous=NORMAL;", ensure_schema)
             .map_err(map_sql)?;
-        conn.pragma_update(None, "synchronous", "NORMAL")
-            .map_err(map_sql)?;
-        let queue = Self {
+        Ok(Self {
             conn: Mutex::new(conn),
-        };
-        queue.ensure_schema()?;
-        Ok(queue)
-    }
-
-    fn ensure_schema(&self) -> Result<()> {
-        let conn = self.conn.lock().expect("queue mutex poisoned");
-        conn.execute_batch(
-            "CREATE TABLE IF NOT EXISTS _meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);",
-        )
-        .map_err(map_sql)?;
-        let current: Option<i64> = conn
-            .query_row(
-                "SELECT CAST(value AS INTEGER) FROM _meta WHERE key = 'schema_version'",
-                [],
-                |row| row.get(0),
-            )
-            .optional()
-            .map_err(map_sql)?;
-        if current != Some(SCHEMA_VERSION) {
-            conn.execute_batch("DROP TABLE IF EXISTS pending_transcription;")
-                .map_err(map_sql)?;
-        }
-        conn.execute_batch(
-            "CREATE TABLE IF NOT EXISTS pending_transcription (
-                id           INTEGER PRIMARY KEY,
-                source_url   TEXT NOT NULL UNIQUE,
-                source_type  TEXT NOT NULL,
-                audio_path   TEXT,
-                meta_json    TEXT NOT NULL DEFAULT '{}',
-                status       TEXT NOT NULL DEFAULT 'pending',
-                attempts     INTEGER NOT NULL DEFAULT 0,
-                last_error   TEXT,
-                note_path    TEXT,
-                created_at   TEXT NOT NULL,
-                updated_at   TEXT NOT NULL
-            );",
-        )
-        .map_err(map_sql)?;
-        conn.execute(
-            "INSERT OR REPLACE INTO _meta (key, value) VALUES ('schema_version', ?1)",
-            params![SCHEMA_VERSION],
-        )
-        .map_err(map_sql)?;
-        Ok(())
+        })
     }
 
     /// Append an intent row, keyed by `source_url`. Idempotent: a second enqueue
@@ -283,6 +237,42 @@ impl TranscriptionQueue {
     }
 }
 
+fn ensure_schema(conn: &Connection) -> rusqlite::Result<()> {
+    conn.execute_batch(
+        "CREATE TABLE IF NOT EXISTS _meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);",
+    )?;
+    let current: Option<i64> = conn
+        .query_row(
+            "SELECT CAST(value AS INTEGER) FROM _meta WHERE key = 'schema_version'",
+            [],
+            |row| row.get(0),
+        )
+        .optional()?;
+    if current != Some(SCHEMA_VERSION) {
+        conn.execute_batch("DROP TABLE IF EXISTS pending_transcription;")?;
+    }
+    conn.execute_batch(
+        "CREATE TABLE IF NOT EXISTS pending_transcription (
+            id           INTEGER PRIMARY KEY,
+            source_url   TEXT NOT NULL UNIQUE,
+            source_type  TEXT NOT NULL,
+            audio_path   TEXT,
+            meta_json    TEXT NOT NULL DEFAULT '{}',
+            status       TEXT NOT NULL DEFAULT 'pending',
+            attempts     INTEGER NOT NULL DEFAULT 0,
+            last_error   TEXT,
+            note_path    TEXT,
+            created_at   TEXT NOT NULL,
+            updated_at   TEXT NOT NULL
+        );",
+    )?;
+    conn.execute(
+        "INSERT OR REPLACE INTO _meta (key, value) VALUES ('schema_version', ?1)",
+        params![SCHEMA_VERSION],
+    )?;
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -343,5 +333,56 @@ mod tests {
         q.mark_failed(item.id, "boom").unwrap();
         assert!(q.claim(10, 3).unwrap().is_empty());
         assert_eq!(q.count(QueueStatus::Failed).unwrap(), 1);
+    }
+
+    /// SQLite does not apply its busy timeout to the switch of a new database to WAL.
+    #[test]
+    fn a_new_database_waits_for_another_program_that_uses_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("any.db");
+        let other = Connection::open(&path).unwrap();
+        other
+            .execute_batch("CREATE TABLE other (a); BEGIN IMMEDIATE;")
+            .unwrap();
+        std::thread::scope(|scope| {
+            let opening = scope.spawn(|| TranscriptionQueue::open(&path).map(|_| ()));
+            std::thread::sleep(std::time::Duration::from_millis(300));
+            other.execute_batch("COMMIT;").unwrap();
+            opening.join().unwrap().unwrap();
+        });
+    }
+
+    /// A program that finds no version yet must not replace the tables of the one that writes it.
+    #[test]
+    fn opening_keeps_what_another_program_saves_meanwhile() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("any.db");
+        let other = Connection::open(&path).unwrap();
+        other.execute_batch("PRAGMA journal_mode=WAL;").unwrap();
+        ensure_schema(&other).unwrap();
+        // The moment before the first program has written the version.
+        other
+            .execute_batch("DELETE FROM _meta; BEGIN IMMEDIATE;")
+            .unwrap();
+        ensure_schema(&other).unwrap();
+        other
+            .execute(
+                "INSERT INTO pending_transcription (source_url, source_type, created_at, updated_at)
+                 VALUES ('file:///a.wav', 'local_audio', '', '')",
+                [],
+            )
+            .unwrap();
+        std::thread::scope(|scope| {
+            let opening = scope.spawn(|| TranscriptionQueue::open(&path).map(|_| ()));
+            std::thread::sleep(std::time::Duration::from_millis(300));
+            other.execute_batch("COMMIT;").unwrap();
+            opening.join().unwrap().unwrap();
+        });
+        let rows: i64 = other
+            .query_row("SELECT count(*) FROM pending_transcription", [], |row| {
+                row.get(0)
+            })
+            .unwrap();
+        assert_eq!(rows, 1);
     }
 }
