@@ -48,6 +48,7 @@ use std::os::unix::process::ExitStatusExt;
 mod agent_bridge;
 mod agent_diag;
 mod agent_path;
+mod approval;
 mod deep_link;
 mod navigation;
 
@@ -3307,7 +3308,7 @@ fn open_windows_guard_message(name: &str, count: usize, action: &str) -> String 
 /// live window never silently swaps the daemon it talks to (ADR 0017 Phase D).
 /// Rename and token edits are always allowed.
 #[tauri::command]
-fn connection_update(
+async fn connection_update(
     app: tauri::AppHandle,
     id: String,
     name: Option<String>,
@@ -3325,6 +3326,8 @@ fn connection_update(
                     "changing its URL",
                 ));
             }
+            let new_url = url.as_deref().unwrap_or_default();
+            approval::ask(&app, companion_address_change(&id, new_url)).await?;
         }
     }
     let view = app.state::<ServersState>().mutate(|file| {
@@ -3334,6 +3337,18 @@ fn connection_update(
     })?;
     tauri::async_runtime::spawn(refresh_vault_cache(app.clone()));
     Ok(view)
+}
+
+/// Agents use the companion vault of a saved server, so its address is that of an MCP server.
+fn companion_address_change(server_id: &str, new_url: &str) -> Vec<String> {
+    let companion = notesmith_config::GlobalConfig::load()
+        .unwrap_or_default()
+        .mcp
+        .companion_memory;
+    (companion.enabled && companion.server_id.as_deref() == Some(server_id))
+        .then(|| approval::companion_server(new_url, companion.vault.as_deref()))
+        .into_iter()
+        .collect()
 }
 
 /// Remove a server. Blocked while windows are open against it, so an open

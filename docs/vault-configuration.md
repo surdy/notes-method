@@ -143,6 +143,11 @@ FOO = "bar"
 A user entry always wins over auto-detection; these settings are also editable
 from **Settings → AI Agent** without hand-editing the file.
 
+When a change adds or alters a program, its arguments or its environment, the desktop app asks in
+a dialog of the system before it saves, and shows exactly what will run. Allow it only if you just
+made that change. The same goes for the address and the headers of an MCP server, and for the
+server of a companion memory vault. Switching something off, or removing it, is not asked.
+
 ### External MCP servers (`[mcp]`)
 
 Every chat session always exposes the **active vault's notes** to the agent over

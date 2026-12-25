@@ -27,6 +27,8 @@ Changes are saved to your global `~/.config/notesmith/config.toml` and apply acr
 
 ## Adding an external server
 
+When you save a new or changed server, the desktop app asks in a dialog of the system, which shows exactly what will run, or the address. Allow it only if you just made that change.
+
 Fill in the **Add MCP server** form at the bottom of the External MCP servers section:
 
 | Field | Required | Description |
