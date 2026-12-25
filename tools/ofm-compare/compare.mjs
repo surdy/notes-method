@@ -228,8 +228,8 @@ function theirBlocks(parent, text, definitions) {
       const firsts = block.children.map((row) => text.slice(row.position.start.offset))
       firsts.push(text.slice(block.children[0].position.end.offset).replace(/^[ \t]*(\r\n?|\n)[> \t]*/, ''))
       if (new Set(firsts.map((line) => /^[ \t]*\|/.test(line))).size > 1) return
-      // And other white space before it is nothing.
-      if (firsts.some((line) => /^[^\S\r\n]*[^\S \t\r\n][^\S\r\n]*\|/.test(line))) return
+      // And other white space at the start of a line is nothing.
+      if (firsts.some((line) => /^[ \t]*[^\S \t\r\n]/.test(line))) return
       const rows = block.children.map((row) => [
         row.position.start.offset, row.position.end.offset, row.children.map((cell) => theirInlines(cell, text, definitions)),
       ])

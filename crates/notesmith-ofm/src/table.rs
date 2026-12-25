@@ -123,11 +123,8 @@ fn row(source: &str, line: &Piece, inlines: &mut Inlines, tree: &mut Builder, st
     }
     let text = line.text(source);
     steps.add(3 * text.len());
-    // Other white space is only dropped before a `|`. Else it is in the first cell, as it is in all others.
-    let inside = Some(text.trim_start_matches(is_white_space)).filter(|it| it.starts_with('|'));
-    let inside = inside.unwrap_or_else(|| text.trim_start_matches([' ', '\t']));
-    let start = text.len() - inside.len();
-    let mut has_cell = false;
+    // All white space, also without a `|` behind it. In a cell, only spaces and tabs are dropped.
+    let start = text.len() - text.trim_start_matches(is_white_space).len();
     let mut at = start + usize::from(text.as_bytes().get(start) == Some(&b'|'));
     while !steps.are_too_many() && !tree.is_refused() {
         let rest = text.get(at..).unwrap_or_default();
@@ -140,7 +137,7 @@ fn row(source: &str, line: &Piece, inlines: &mut Inlines, tree: &mut Builder, st
         // After the last `|`, nothing is no cell, and an id neither, by `block-ids/boundary-caret-behind-last-cell`.
         if !is_ended {
             let last = text.get(start..end).unwrap_or_default();
-            let is_id = has_cell && tag::is_block_id(last, steps);
+            let is_id = tag::is_block_id(last, steps);
             if is_id {
                 tree.leaf(Kind::BlockId, from, to);
             }
@@ -148,7 +145,6 @@ fn row(source: &str, line: &Piece, inlines: &mut Inlines, tree: &mut Builder, st
                 break;
             }
         }
-        has_cell = true;
         if tree.open(Kind::TableCell, from) {
             // Only to save time.
             if start < end {
