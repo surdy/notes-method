@@ -1112,7 +1112,7 @@ mod tests {
         )
         .await;
         allow(0o755);
-        rebuilt.unwrap();
+        drop(rebuilt.unwrap());
         assert_eq!(vault.indexed().await, expected.indexed().await);
     }
 

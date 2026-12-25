@@ -1377,7 +1377,7 @@ mod tests {
         tokio::time::timeout(within, look(&state, &vault_watchers))
             .await
             .unwrap();
-        tokio::time::timeout(within, state.read()).await.unwrap();
+        drop(tokio::time::timeout(within, state.read()).await.unwrap());
         assert!(hangs.vaults.contains_key("work"));
         drop(hangs);
         look(&state, &vault_watchers).await;
