@@ -488,6 +488,7 @@ openNote = openNoteText(vault, path, note.hash, kept?.id);
 setDashboardMode(isDashboardNote(note.frontmatter));
 createEditor(note);
 tabStore.markDirty(path, false);
+tabStore.noteRead(path, note.frontmatter ?? null);
 if (kept && view) {
 	// As a change, so that undo leads to what is saved.
 	view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: kept.text } });

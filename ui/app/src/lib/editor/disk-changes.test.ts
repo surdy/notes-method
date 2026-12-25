@@ -13,7 +13,8 @@ function setup({ unsaved = false } = {}) {
 		notice: null as DiskNotice | null,
 		/** What happened, in this order. */
 		log: [] as string[],
-		again: () => {}
+		again: () => {},
+		currentHash: async () => 'now'
 	};
 	const newNote = (path = 'a.md') => ({
 		path,
@@ -40,7 +41,7 @@ function setup({ unsaved = false } = {}) {
 			state.log.push('failed');
 			state.again = again;
 		},
-		currentHash: async () => 'now'
+		currentHash: () => state.currentHash()
 	});
 	return { state, open, changes, newNote };
 }
@@ -209,6 +210,73 @@ describe('changes of the open note on the disk', () => {
 		expect(note?.replace).not.toHaveBeenCalled();
 		expect(open.note.replace).not.toHaveBeenCalled();
 		expect(state.log).toEqual([]);
+	});
+
+	describe('does not replace what is heard of after “Keep mine”', () => {
+		function agree() {
+			const test = setup({ unsaved: true });
+			test.changes.saveFailed(new ApiError('conflict', 409));
+			let answer = (_hash: string) => {};
+			test.state.currentHash = () => new Promise((resolve) => (answer = resolve));
+			// The look takes longer than the request for the hash.
+			test.open.note?.changeByOthers.mockImplementation(() => new Promise(() => {}));
+			return { ...test, answer: (hash: string) => answer(hash) };
+		}
+
+		const ways: Record<string, (changes: DiskChanges<WatchedNote>) => unknown> = {
+			'a change': (changes) => changes.heard('a.md', 'v2'),
+			'a change without a version': (changes) => changes.heard('a.md'),
+			'a change during a save': (changes) => {
+				changes.saving();
+				changes.heard('a.md', 'v2');
+			},
+			'a list without the note': (changes) => changes.listed([]),
+			'a load': (changes) => changes.reload(true)
+		};
+
+		it.each(Object.keys(ways))('%s', async (way) => {
+			const { state, open, changes, answer } = agree();
+			const end = changes.keepMine();
+			ways[way](changes);
+			answer('v2');
+			await end;
+			expect(open.note?.replace).not.toHaveBeenCalled();
+			expect(state.notice).toEqual({ kind: 'changed', hash: undefined });
+		});
+
+		it('a change while an older look still runs', async () => {
+			const { open, changes, answer } = agree();
+			void changes.look();
+			const end = changes.keepMine();
+			changes.heard('a.md', 'v2');
+			answer('v2');
+			await end;
+			expect(open.note?.replace).not.toHaveBeenCalled();
+		});
+
+		it('what a look that already ran tells meanwhile', async () => {
+			const { state, open, changes, answer } = agree();
+			let found = (_hash: string) => {};
+			open.note?.changeByOthers.mockImplementation(
+				() => new Promise((resolve) => (found = resolve))
+			);
+			void changes.look();
+			const end = changes.keepMine();
+			found('v1');
+			await settle();
+			answer('v2');
+			await end;
+			expect(open.note?.replace).not.toHaveBeenCalled();
+			expect(state.notice).toEqual({ kind: 'changed', hash: 'v1' });
+		});
+
+		it('but it does replace if nothing is heard', async () => {
+			const { open, changes, answer } = agree();
+			const end = changes.keepMine();
+			answer('v1');
+			await end;
+			expect(open.note?.replace).toHaveBeenCalledWith('v1');
+		});
 	});
 
 	describe('when a look is overtaken', () => {

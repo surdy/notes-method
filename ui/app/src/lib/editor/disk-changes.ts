@@ -45,6 +45,8 @@ export class DiskChanges<Note extends WatchedNote> {
 	/** The number of the last look, and of the one that runs. */
 	private looks = 0;
 	private runningLook = 0;
+	/** How often something was heard or asked for that may change what the user agreed to. */
+	private news = 0;
 	/** The version of others is being loaded, or will be after the look that runs. */
 	private load: { discard: boolean } | null = null;
 	/** Which paths this window is moving. */
@@ -123,8 +125,10 @@ export class DiskChanges<Note extends WatchedNote> {
 		const isNews = this.notice?.kind === 'gone' || this.isLooking() || this.load !== null;
 		if (isNews || hash === undefined) void this.look();
 		else if (hash === note.hash) return;
-		else if (this.isSaving) this.heardInSave.add(hash);
-		else void this.look();
+		else if (this.isSaving) {
+			this.news += 1;
+			this.heardInSave.add(hash);
+		} else void this.look();
 	}
 
 	/** The list of notes was read again. */
@@ -218,6 +222,8 @@ export class DiskChanges<Note extends WatchedNote> {
 	async look(): Promise<void> {
 		const note = this.host.note();
 		if (!note) return;
+		// Also if it has to wait.
+		this.news += 1;
 		if (this.isMoving(note.path)) {
 			this.later.move = true;
 			return;
@@ -290,10 +296,11 @@ export class DiskChanges<Note extends WatchedNote> {
 		if (!note) return;
 		let hash = this.changedHash();
 		if (hash === undefined) {
-			const { notice } = this;
+			const { notice, news, looks } = this;
 			hash = await this.host.currentHash(note);
-			// The user is told something else by now.
+			// The user agreed to replace what was there then, and not what was heard of since.
 			if (note !== this.host.note() || notice !== this.notice) return;
+			if (news !== this.news || looks !== this.looks) return;
 		}
 		note.replace(hash);
 		this.show(null);

@@ -301,7 +301,7 @@ await renameWhenSaved({
 	open: ({ results }) => {
 		const to = results[0]?.to;
 		if (!to) return;
-		// The list may take long, or never come. Only the path is another one.
+		// The list may take long, or never come. The editor corrects the title.
 		vaultStore.notes = vaultStore.notes.map((note) => (note.path === path ? { ...note, path: to } : note));
 		onNavigate(to);
 	}

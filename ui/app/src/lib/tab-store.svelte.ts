@@ -1,6 +1,6 @@
 import type { NoteSummary } from './api';
 import { displayTitleFor } from './display-title';
-import { recordView } from './recently-viewed';
+import { recordView, retitleView } from './recently-viewed';
 import {
 closeTab as closeTabState,
 closeOtherTabs as closeOtherTabsState,
@@ -96,6 +96,15 @@ this._persistTabs();
 
 setViewMode(mode: ViewMode) {
 this._applyTabState(setViewModeState(this._tabState(), mode));
+this._persistTabs();
+}
+
+/** The note was read. The list of notes can be older, for one that was just moved. */
+noteRead(path: string, frontmatter: Record<string, unknown> | null) {
+const title = displayTitleFor({ path, frontmatter });
+retitleView(vaultStore.currentVault, path, title);
+if (!this.tabs.some((tab) => tab.path === path && tab.title !== title)) return;
+this.tabs = this.tabs.map((tab) => (tab.path === path ? { ...tab, title } : tab));
 this._persistTabs();
 }
 

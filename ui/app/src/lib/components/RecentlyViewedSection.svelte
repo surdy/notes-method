@@ -16,6 +16,8 @@ let items = $state<Item[]>([]);
 $effect(() => {
 const vault = vaultStore.currentVault;
 const _path = tabStore.selectedPath;
+// It can be corrected when the note is read.
+const _title = tabStore.activeTab?.title;
 if (!vault) return;
 void loadItems(vault);
 });
