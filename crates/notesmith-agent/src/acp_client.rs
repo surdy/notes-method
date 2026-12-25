@@ -516,7 +516,7 @@ impl KnownFile {
     fn new(content: &str) -> Self {
         Self {
             hash: blake3::hash(content.as_bytes()),
-            lines: vec![false; content.lines().count()],
+            lines: vec![false; content.split_inclusive('\n').count()],
         }
     }
 
@@ -532,14 +532,14 @@ fn line_range(count: usize, line: Option<u32>, limit: Option<u32>) -> Range<usiz
     start..end.min(count)
 }
 
-/// Return at most `limit` lines starting at 1-based `line` from `content`.
+/// Return at most `limit` lines starting at 1-based `line` from `content`, with their ends as
+/// they are in the file: an agent that has got all parts can write back the same text.
 fn slice_lines(content: &str, line: Option<u32>, limit: Option<u32>) -> String {
     if line.is_none() && limit.is_none() {
         return content.to_string();
     }
-    let lines: Vec<&str> = content.lines().collect();
-    let selected = &lines[line_range(lines.len(), line, limit)];
-    selected.join("\n")
+    let lines: Vec<&str> = content.split_inclusive('\n').collect();
+    lines[line_range(lines.len(), line, limit)].concat()
 }
 
 #[cfg(test)]
@@ -577,7 +577,7 @@ mod tests {
                 json!({ "sessionId": "s", "path": "n.md", "line": 2, "limit": 2 }),
             ))
             .expect("read ok");
-        assert_eq!(response.content, "b\nc");
+        assert_eq!(response.content, "b\nc\n");
     }
 
     #[test]
@@ -783,13 +783,16 @@ mod tests {
     fn a_file_that_was_read_in_part_is_not_replaced() {
         let files = Files::new();
         files.save("n.md", "1\n2\n3\n4\n");
-        assert_eq!(files.read_lines("n.md", None, Some(2)).unwrap(), "1\n2");
+        assert_eq!(files.read_lines("n.md", None, Some(2)).unwrap(), "1\n2\n");
         files.refuses("n.md", "only a part");
-        assert_eq!(files.read_lines("n.md", Some(4), None).unwrap(), "4");
+        assert_eq!(files.read_lines("n.md", Some(4), None).unwrap(), "4\n");
         files.refuses("n.md", "only a part");
         assert_eq!(files.read_lines("n.md", Some(9), Some(9)).unwrap(), "");
         files.refuses("n.md", "only a part");
-        assert_eq!(files.read_lines("n.md", Some(2), Some(2)).unwrap(), "2\n3");
+        assert_eq!(
+            files.read_lines("n.md", Some(2), Some(2)).unwrap(),
+            "2\n3\n"
+        );
         files.write("n.md", "1\n2\n").unwrap();
 
         // Parts of two different texts are not the whole of one.
@@ -802,6 +805,30 @@ mod tests {
         files.read("n.md").unwrap();
         files.read_lines("n.md", Some(2), Some(1)).unwrap();
         files.write("n.md", "new").unwrap();
+    }
+
+    /// An agent puts the parts together, adds something, and writes the file.
+    #[test]
+    fn parts_of_a_file_are_the_text_as_it_is() {
+        let files = Files::new();
+        for text in [
+            "# Title\n",
+            "# Title",
+            "a\r\nb\r\n",
+            "a\r\nb",
+            "\n\na\n\n",
+            "a\rb\n",
+            "",
+        ] {
+            files.save("n.md", text);
+            assert_eq!(files.read_lines("n.md", None, Some(2000)).unwrap(), text);
+            let parts: String = (1..6)
+                .map(|line| files.read_lines("n.md", Some(line), Some(1)).unwrap())
+                .collect();
+            assert_eq!(parts, text);
+            files.write("n.md", &format!("{parts}more")).unwrap();
+            assert_eq!(files.saved("n.md"), format!("{text}more"));
+        }
     }
 
     #[test]

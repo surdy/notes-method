@@ -104,10 +104,11 @@ Look at such files when you open a vault that somebody else made or can change.
 
 **Allow filesystem & terminal access** in **Settings → AI** is off by default. When it is on, agents can read files of the vault through Notesmith, and in read-write mode also write files and run commands. Not every agent uses this. Some only use tools of their own, which this setting does not switch on or off.
 
-**The agent does not undo your changes.** It gets to replace a file only if it has read all of it in this session, and the file is still the same. Otherwise the write is refused, and the agent is told to read the file again. What it wrote itself counts as read, and it may create new files. Notesmith looks at the file and replaces it in one step, so that no save in Notesmith gets lost in between. Three limits remain:
+**The agent does not undo your changes.** It gets to replace a file only if it has read all of it in this session, and the file is still the same. Otherwise the write is refused, and the agent is told to read the file again. What it wrote itself counts as read, and it may create new files. Notesmith looks at the file and replaces it in one step, so that no save in Notesmith gets lost in between. Four limits remain:
 
 - Another program that saves the file at that very moment can still be overwritten.
 - On Windows, and on network drives that cannot lock folders, that is also true for a save in Notesmith.
+- If another process keeps the folder of the file locked for more than two seconds, for example because it hangs, the write goes on without waiting any longer.
 - Commands in the terminal, and the agent's own tools, do not go through this check.
 
 ## Walkthrough: adding a heading to a note
