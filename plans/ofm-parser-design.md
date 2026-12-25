@@ -32,7 +32,7 @@ pub const THIRD_PARTY: &str = include_str!("../THIRD-PARTY.md");
   Obsidian's line, column and UTF-16 offset. In the order of the note they are counted in one pass,
   and out of order each from the nearest of the marks that are 256 bytes apart.
 - **Dependencies**: `unicode-normalization` for links and paths, which Obsidian compares in Unicode's
-  form C. comrak needs it too, so nothing new is built. One for YAML once #320 needs it.
+  form C. comrak needs it too, so nothing new is built. YAML has a reader of our own, see "Properties".
 
 ## The tree
 
@@ -102,7 +102,8 @@ Found in the captures, by #316. `tools/ofm-compare` compares each byte with them
   returns an error. It never aborts.
 - **Metadata.** `sections` is left out if a note has no block. The section `yaml` is always there,
   but `frontmatter`, `frontmatterPosition` and `frontmatterLinks` only if the YAML is a mapping that
-  is not empty. So they wait for #320. Until then there is the text of the YAML and its place.
+  is not empty. The library also gives the text of the YAML and its place, and why it has no properties: there are none,
+  it is malformed, or it is too large.
 
 ## Wikilinks
 
@@ -625,7 +626,7 @@ captures. The places below are a first proposal.
 
 | Construct | Where it attaches | Issue |
 |---|---|---|
-| Frontmatter | before all blocks, only at the start of the file. #316 finds where it ends, #320 reads it | #316, #320 |
+| Frontmatter | before all blocks, only at the start of the file. Its YAML is read for the metadata alone, see "Properties" | #316, #320 |
 | Wikilinks, embeds | inline, before links | #316, #318 |
 | Callouts | a quote whose first line starts with `[!type]`, decided on the pieces, before the inlines | #319 |
 | Tasks | the start of an item, with any character | #319 |
@@ -672,6 +673,40 @@ remark-parse 8 has none either. By `handwritten/block-ids`, and by captures that
   `block-ids/malformed-duplicate`.
 - In a comment they are still text (#321). `comments/boundary-with-markdown` has one at the end of `%%…%%` that
   counts, although text follows. It is the only capture of an id that is at the end of something in a text.
+
+### Properties
+
+The YAML between the fences, read by `src/yaml.rs` when the metadata is asked for, not with the note. `src/properties.rs` has the values.
+By the captures in `handwritten/properties`, `handwritten/frontmatter` and `links/link-properties`:
+
+- **Values are those of YAML 1.2.** `yes`, `on`, `1_000`, dates and times are texts, `010` is 10, `0x1F` is 31, and -0 stays that.
+- **A mistake anywhere, or a key that is there twice, and the note has no properties.** So it is if the YAML is empty, a list or one text.
+  A no-break space is no white space, and a tab does not indent.
+- **Keys are in the order of a JavaScript object:** whole numbers first, from the lowest, and then the others as they stand.
+- **`frontmatterLinks` has a text only if all of it is a link** to the vault, in double brackets or of Markdown, and no embed. The key is the path to it, as in
+  `a.b.0`. They count in no list of files.
+
+**What no capture shows follows the public npm package `yaml` 2.9.1**: anchors, aliases, tags, `>`, `|+`, texts of several lines, and keys that are not
+texts. It gives what Obsidian does on all 120 notes of the corpus with frontmatter, but which version Obsidian has is not known. The package was run, and **its source was not
+read**. `tools/ofm-compare` compares it on the corpus and on random YAML, leaving out the following. What remains is one text in 20,000:
+
+- `? a` with a list below, which the package drops, and `x: [1, 2]: y`, which gives it an empty second key.
+- Keys that are lists or mappings: the package breaks a long one into lines, and writes some numbers in another way.
+- The tags `!!set`, `!!omap`, `!!binary` and `!!timestamp` do nothing here. Half a surrogate pair is U+FFFD, as Rust has none.
+- A tab alone on the last line, or on the line after a key without a value.
+- A line further in that starts with `: `, which the package takes for one that is not: `a` above `  : b` is `a: b` there, and malformed here.
+- An escaped quote at the end of all, as in `a: "b\"`, ends the text for the package. Here it is malformed.
+- A value that has an alias for itself, as in `a: &x [*x]`, is malformed. The package gives a list that contains itself.
+
+**Budgets**, in `yaml::BUDGET`: 2²⁰ steps and 64 more for each byte, 2²⁰ values, 256 lists and mappings in one another (a capture has 200), 100,000 values that
+aliases stand for, 1 MiB for the names of keys that are not texts, and a limit for the texts of links, which repeat the names of all keys around them. Beyond them a note has no properties, as with malformed YAML, and all
+else of it counts. Only a lack of memory refuses the metadata. Nothing calls itself.
+
+**Why no crate.** In December 2026 `saphyr-parser` 0.4.1, `granit-parser` 3.1.1, `yaml-rust2` 0.13.2 and `serde_yaml` 0.9.34 were compared with a prototype. The first
+two agreed with all captures too, but on random texts they differed from the package two to three times as often, among others because they take lone CRs for line endings and tabs for
+indentation. Their worst case took nearly three times as long. None allocates fallibly, the
+first three have calls that can panic, and `serde_yaml` is archived. The prototype had a quadratic mistake that they did not,
+a block text after many blank lines, which is now in `tests/common/yaml.rs`.
 
 ## What is slow or unsafe in remark-parse 8
 
@@ -820,6 +855,34 @@ then.
 | it names no frontmatter, and is text there | `---`, `a: 1`, `---`, `^b` |
 | of several ids of one block, `blocks` has all and the section the last | the lines `> a ^b`, `>`, `> c ^d` |
 | at the start of a cell or an item it is text | <code>&#124; ^b &#124;</code> in a table, and `- ^b` |
+
+Those on properties are the answers of the package `yaml`, except where it says otherwise. The text stands between two fences, with `/` for a line ending.
+
+| The library | Question, with a text that shows it |
+|---|---|
+| an alias is what its anchor has | `a: &x 1 / b: *x`, and `a: &x [1] / b: [*x, *x]` |
+| a value that contains itself is malformed | `a: &x [*x]` |
+| aliases have a limit | `a: &x [1]`, and `b:` with 150 times `*x` in brackets |
+| `<<` is a key like others | `a: &x {c: 1} / b: / __<<: *x / __d: 2`, with spaces for `_` |
+| in brackets, an anchor or a tag needs no space after it | `a: [![[b]]]`, and `a: [!é]` |
+| a line with only spaces is part of a text after `\|` if it is further in | `a: \|1 / __ / b: 1`, and `a: \| / _b / ___ / c: 1` |
+| tags of YAML change the kind, others make a text | `a: !!str 1 / b: !!int "1" / c: !x 1`, and `a: !!set {b, c}`, where the package gives a set |
+| a picture without quotes is malformed | `see: ![[Tower]]` |
+| a key that is a list or a mapping is written out | `[a, b]: c`, and `? - a / : b`, and the `title: {{title}}` of templates |
+| the same, and not as in the package | a key in brackets that is longer than 80 characters |
+| lines of a text are joined, and a blank one is a line ending | `a: b / __c / / __d`, the same in quotes, and after `a: >` |
+| `\|-`, `\|+` and `\|2` | `a: \|- / __b`, and `a: \|+ / __b / / c: 1`, and the same with `\|+` as the last value, and `a: \|2 / ____b` |
+| after `...` there can only be comments | `a: b / ...`, and `a: b / ... / c: 1` |
+| a CR alone is part of a text | `a: b\rc: d` |
+| a tab before the first key, or before a comment, or alone on a line | `\ta: 1`, and `a: 1 / \t# b`, and `a: / \t / b: 1` |
+| malformed, but not in the package | `x: [1, 2]: y`, and `a / __: b`, and `a: "b\"` |
+| the list is the value, which the package drops | `? a / - b` |
+| an empty key | `: a`, and `~: a`, and both |
+| keys that differ only by kind are one, and the last value counts | `1: a / "1": b` |
+| numbers | `a: 0o7 / b: +1 / c: 1. / d: -.5 / e: 0b1` |
+| half a surrogate pair is U+FFFD, and the half in the package | `a: "\ud83d"` |
+| lists more than 256 deep give no properties, and have no limit in the package | `a: ` with 300 lists in brackets, and with 3,000 |
+| a text in a list of properties is a link only if it is all of it | `a: "[[b]] "`, `a: " [[b]]"`, `a: "[b](<c d>)"` and `a: "[b](c \"d\")"` |
 
 What wins where Obsidian's own syntax meets the rest, `%%`, `$` and `==` against emphasis, code,
 links and tables, is for #314.
