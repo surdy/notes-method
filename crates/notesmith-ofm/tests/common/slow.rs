@@ -2,6 +2,7 @@
 //! `slow` and by a test.
 
 /// Something of each rule, and what other rules look for in it. **A new rule adds its marks here.**
+#[allow(dead_code)]
 const PIECES: &[&str] = &[
     // Text, white space and what ends lines and blocks.
     "a",
@@ -162,9 +163,131 @@ const PIECES: &[&str] = &[
     "![[",
     "|",
     "%%",
+    "%%",
+    "%%\n",
+    "\n%%\n",
+    "%",
     "==",
     "$$",
     "^",
+];
+
+/// The same for the YAML of properties, which is no note.
+#[allow(dead_code)]
+const YAML: &[&str] = &[
+    "a",
+    "a",
+    "1",
+    "\u{e9}",
+    " ",
+    " ",
+    "  ",
+    "\t",
+    "\n",
+    "\n",
+    "\n ",
+    "\n  ",
+    "\n\n",
+    "\r",
+    "\r\n",
+    ":",
+    ": ",
+    "a: ",
+    "\na: ",
+    "\n  a: ",
+    ":\n",
+    "- ",
+    "\n- ",
+    "\n  - ",
+    "-",
+    "? ",
+    "\n? ",
+    "?",
+    "\n: ",
+    "[",
+    "[",
+    "]",
+    "]",
+    "{",
+    "{",
+    "}",
+    "}",
+    ",",
+    ", ",
+    "[a]",
+    "{a: b}",
+    "[a, b]: ",
+    "[]",
+    "{{a}}",
+    "\"",
+    "\"",
+    "'",
+    "'",
+    "''",
+    "\"a\"",
+    "'a'",
+    "\\",
+    "\\\n",
+    "\\n",
+    "\\u00e9",
+    "|",
+    "|\n",
+    "|+\n",
+    ">\n",
+    ">-\n",
+    "|2\n",
+    "#",
+    " # a\n",
+    "\n# a",
+    "...",
+    "\n...\n",
+    "%",
+    "&a ",
+    "&b ",
+    "*a",
+    "*a ",
+    "*b, ",
+    "!",
+    "!a ",
+    "!!str ",
+    "0x1",
+    "1.5",
+    "null",
+    "~",
+    ".nan",
+    "\"[[a]]\"",
+    "\"[a](b)\"",
+    "[[a]]",
+];
+
+/// What can be an item, also in brackets.
+const VALUES: &[&str] = &[
+    "b",
+    "1",
+    "1.5e3",
+    "~",
+    "2025-01-01",
+    "b c",
+    "\"b\"",
+    "'b'",
+    "\"\\\"b\\n\"",
+    "\"[[b]]\"",
+    "\"[b](c)\"",
+    "\"[[b\"",
+    "[]",
+    "[b, 1]",
+    "{b: 1, 2: c}",
+    "{{b}}",
+    "{[b, c]: 1}",
+    "&b c",
+    "!!str 1",
+    "[[b]]",
+];
+
+/// What can be in double quotes.
+const IN_QUOTES: &[&str] = &[
+    "b", "\u{e9}", " ", "'", ": ", "\\n", "\\\"", "\\\\", "\\u00e9", "\\ud83d", "\n ", "\n\n ",
+    "\\\n ",
 ];
 
 /// Any piece, in any place.
@@ -185,25 +308,21 @@ impl Text {
         format!("{}{first}{second}{}", self.before, self.after)
     }
 
-    /// The steps for each byte at the large length, and how many times those at the small one that is. None, if the note is
-    /// refused.
+    /// The steps for each byte at the large length, and how many times those at the small one that is.
+    ///
+    /// They have to be counted without a limit. With one, a text that takes the square of its length is refused before that shows.
     ///
     /// An odd number of fences hides what is after them, and an even one does not. So the small length is that of two
     /// numbers in a row, and the one that takes more counts.
-    pub fn growth(
-        &self,
-        [small, large]: [usize; 2],
-        per_byte: impl Fn(&str) -> Option<f64>,
-    ) -> (Option<f64>, f64) {
+    pub fn growth(&self, [small, large]: [usize; 2], per_byte: impl Fn(&str) -> f64) -> (f64, f64) {
         let one_more = small + self.repeated.concat().len();
-        let small = [small, one_more].map(|bytes| per_byte(&self.of_length(bytes)));
-        let small = small.into_iter().flatten().reduce(f64::max);
-        let large = per_byte(&self.of_length(large));
-        let growth = small.zip(large).map_or(0.0, |(small, large)| large / small);
-        (large, growth)
+        let [small, one_more, large] =
+            [small, one_more, large].map(|bytes| per_byte(&self.of_length(bytes)));
+        (large, large / small.max(one_more))
     }
 
     /// Whether blocks can be in blocks, where a note can be refused for its work.
+    #[allow(dead_code)]
     pub fn has_containers(&self) -> bool {
         let all = self.of_length(1);
         ['>', '-', '*', '1']
@@ -213,7 +332,22 @@ impl Text {
 }
 
 /// The same ones for the same seed.
+#[allow(dead_code)]
 pub fn texts(seed: u64) -> impl Iterator<Item = Text> {
+    made_of(PIECES, seed, true)
+}
+
+/// YAML without its fences.
+#[allow(dead_code)]
+pub fn yaml(seed: u64) -> impl Iterator<Item = Text> {
+    made_of(YAML, seed, false)
+}
+
+fn made_of(
+    pieces: &'static [&'static str],
+    seed: u64,
+    is_note: bool,
+) -> impl Iterator<Item = Text> {
     let mut state = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1;
     let mut below = move |count: usize| {
         state ^= state << 13;
@@ -224,13 +358,41 @@ pub fn texts(seed: u64) -> impl Iterator<Item = Text> {
     std::iter::from_fn(move || {
         let mut some = |least: usize, most: usize| -> String {
             let count = least + below(most - least + 1);
-            (0..count).map(|_| PIECES[below(PIECES.len())]).collect()
+            (0..count).map(|_| pieces[below(pieces.len())]).collect()
         };
         let mut text = Text {
             before: some(0, 3),
             repeated: [some(1, 6), some(0, 4)],
             after: some(0, 3),
         };
+        if !is_note {
+            // Most of these end at their first mistake, so most are something right that goes on for long.
+            let mut one = |pieces: &[&str]| pieces[below(pieces.len())].to_string();
+            let kind = one(&[
+                "", "", "list", "list", "flow", "pairs", "\"", "\"", "'", "|", "b",
+            ]);
+            let (before, after) = match &*kind {
+                "" => return Some(text),
+                "list" | "pairs" => ("a:".to_string(), ""),
+                "flow" => ("a: [".to_string(), "]"),
+                "|" => (one(&["a: |\n", "a: >\n", "a: |2+\n"]), ""),
+                quote => (format!("a: {quote}"), if quote == "b" { "" } else { quote }),
+            };
+            let mut part = || match &*kind {
+                "list" => format!("\n- {}", one(VALUES)),
+                "pairs" => format!("\n- a: {}\n  b: {}", one(VALUES), one(VALUES)),
+                "flow" => one(VALUES) + ", ",
+                "\"" => (0..3).map(|_| one(IN_QUOTES)).collect(),
+                "'" => one(&["b", " ", "''", "\"", "\\", "\n ", "\n\n ", ": "]),
+                "|" => one(&["  b\n", "  b\n", "\n", "   b\n", "  # b\n"]),
+                _ => one(&[" b", "\n c", "\n\n c", "#", "\n  - c", "\n  d\te"]),
+            };
+            return Some(Text {
+                before,
+                repeated: [part(), part()],
+                after: after.to_string(),
+            });
+        }
         // What is found in these is often dropped, and must not be read again for all that start later: in a
         // comment, in a table, and where no level is left.
         let run = "*".repeat(400);

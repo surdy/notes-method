@@ -41,6 +41,14 @@
 	let cfg = $derived(settingsStore.draftConfig);
 	let status = $derived(settingsStore.status);
 	let fieldErrors = $derived(settingsStore.fieldErrors);
+	// No section shows the jobs, but they are saved along with every section.
+	let jobErrors = $derived([
+		...new Set(
+			Object.keys(fieldErrors)
+				.filter((key) => key.startsWith('jobs['))
+				.map((key) => fieldErrors[key])
+		)
+	]);
 	let warnings = $derived(settingsStore.warnings);
 	let conflict = $derived(settingsStore.conflict);
 	let dirty = $derived(settingsStore.dirtySections);
@@ -274,6 +282,10 @@
 		{#if settingsStore.error}
 			<div class="error-banner">{settingsStore.error}</div>
 		{/if}
+
+		{#each jobErrors as message (message)}
+			<div class="error-banner" role="alert">{message}</div>
+		{/each}
 
 		{#if conflict}
 			<div class="conflict-banner">

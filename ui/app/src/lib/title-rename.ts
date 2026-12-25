@@ -1,6 +1,6 @@
 import { renameNote } from './api/notes.ts';
 import { renameWhenSaved } from './open-editor.ts';
-import { saveQueue } from './save-queue.ts';
+import { noteTexts } from './note-text.ts';
 
 /**
  * Helpers for the title-header rename UX (issue #100).
@@ -37,13 +37,13 @@ export function renameNoteWhenSaved(
 	name: string,
 	{
 		rename = renameNote,
-		hasQueued = (vault: string, isAsked: (path: string) => boolean) =>
-			saveQueue.hasQueued(vault, isAsked)
+		hasUnsaved = (vault: string, isAsked: (path: string) => boolean) =>
+			noteTexts.hasUnsaved(vault, isAsked)
 	} = {}
 ) {
 	return renameWhenSaved({
 		isMoved: (candidate) => candidate === path,
-		hasQueuedSaves: (isMoved) => hasQueued(vault, isMoved),
+		hasUnsaved: (isMoved) => hasUnsaved(vault, isMoved),
 		rename: () => rename(vault, path, name)
 	});
 }
@@ -59,6 +59,13 @@ export function oldLinksNotice(
 	if (!paths?.length) return null;
 	const named = paths.slice(0, 3).join(', ');
 	const more = paths.length > 3 ? ` and ${paths.length - 3} more` : '';
-	const who = paths.length === 1 ? '1 note may still link' : `${paths.length} notes may still link`;
-	return `${who} to the old name: ${named}${more}`;
+	const folders = paths.filter((path) => path.endsWith('/')).length;
+	const notes = paths.length - folders;
+	const who = [
+		notes ? `${notes} ${notes === 1 ? 'note' : 'notes'}` : '',
+		folders ? `the notes in ${folders} ${folders === 1 ? 'folder' : 'folders'}` : ''
+	]
+		.filter(Boolean)
+		.join(' and ');
+	return `${who.charAt(0).toUpperCase()}${who.slice(1)} may still link to the old name: ${named}${more}`;
 }

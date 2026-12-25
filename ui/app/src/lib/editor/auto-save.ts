@@ -1,20 +1,19 @@
-/**
- * `note` is the note that is open when a save begins. Another one can be open when the save ends,
- * so all callbacks are told which note it was for.
- */
-export function createAutoSave<Note>(options: {
+/** Saves the text of one note a while after its last change. */
+export function createAutoSave(options: {
 delay?: number;
-note: () => Note;
-save: (content: string, note: Note) => Promise<{ hash: string }>;
-onSaving?: (note: Note) => void;
-onSaved?: (hash: string, note: Note) => void;
-onError?: (error: unknown, note: Note) => void;
+save: (content: string) => Promise<{ hash: string }>;
+onSaving?: () => void;
+onSaved?: (hash: string) => void;
+onError?: (error: unknown) => void;
 }) {
 const delay = options.delay ?? 1000;
 let timer: ReturnType<typeof setTimeout> | null = null;
 let running: Promise<void> | null = null;
 let pendingContent: string | null = null;
 let cancelled = 0;
+// Counted, because a text can change while an older one is being saved.
+let changes = 0;
+let savedChanges = 0;
 
 function runSave(): Promise<void> {
 if (running) {
@@ -34,17 +33,18 @@ async function saveAll() {
 while (pendingContent !== null) {
 const content: string = pendingContent;
 const cancelledBefore = cancelled;
-const note = options.note();
+const sentChanges = changes;
 pendingContent = null;
-options.onSaving?.(note);
+options.onSaving?.();
 try {
-const result = await options.save(content, note);
-options.onSaved?.(result.hash, note);
+const result = await options.save(content);
+savedChanges = Math.max(savedChanges, sentChanges);
+options.onSaved?.(result.hash);
 } catch (error) {
 if (cancelled === cancelledBefore) {
 pendingContent ??= content;
 }
-options.onError?.(error, note);
+options.onError?.(error);
 throw error;
 }
 }
@@ -56,6 +56,7 @@ runSave().catch(() => {});
 }
 
 function schedule(content: string) {
+changes += 1;
 pendingContent = content;
 if (timer) {
 clearTimeout(timer);
@@ -81,6 +82,7 @@ await runSave();
 
 function cancel() {
 cancelled += 1;
+savedChanges = changes;
 if (timer) {
 clearTimeout(timer);
 timer = null;
@@ -88,5 +90,10 @@ timer = null;
 pendingContent = null;
 }
 
-return { schedule, flush, cancel };
+/** Whether there are changes that no finished save contained. */
+function isUnsaved(): boolean {
+return savedChanges !== changes;
+}
+
+return { schedule, flush, cancel, isUnsaved };
 }

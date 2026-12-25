@@ -6,7 +6,7 @@ mod slow;
 
 use notesmith_ofm::html::{Options, write};
 use notesmith_ofm::metadata::extract;
-use notesmith_ofm::{Document, Kind, NoFiles, NodeId, Refusal, parse, parse_counting};
+use notesmith_ofm::{Document, Kind, NoFiles, NodeId, Refusal, count_all, parse, parse_counting};
 use std::time::Instant;
 
 /// Spans are on characters, inside of their parent and in order, and blocks have all of the text but
@@ -273,14 +273,12 @@ fn steps_grow_with_the_note() {
 /// The example `slow` does this with more texts and longer ones, and with their times.
 #[test]
 fn random_texts_take_no_longer_if_they_are_longer() {
-    let per_byte = |text: &str| Some(parse_counting(text).ok()?.1 as f64 / text.len() as f64);
+    let per_byte = |text: &str| count_all(text).unwrap() as f64 / text.len() as f64;
     for text in slow::texts(1).take(1_000) {
-        let (large, growth) = text.growth([1 << 12, 1 << 15], per_byte);
-        let is_refused = large.is_none() && !text.has_containers();
-        assert!(
-            growth <= 3.0 && !is_refused,
-            "{text:?}: {growth} times as much, {large:?}"
-        );
+        let growth = text.growth([1 << 12, 1 << 15], per_byte).1;
+        assert!(growth <= 3.0, "{text:?}: {growth} times as much");
+        let is_refused = parse(&text.of_length(1 << 15)).is_err();
+        assert!(!is_refused || text.has_containers(), "{text:?} is refused");
     }
 }
 
@@ -305,7 +303,7 @@ fn steps_are_counted() {
     let expected = [
         ("a b\n", 40),
         ("# a\n===\n***\n a\n--\n", 174),
-        ("%%\na\n%%\na\n$$\nb\n$$\n", 147),
+        ("%%\na\n%%\na\n$$\nb\n$$\n", 150),
         ("```a\nb\n```\n\tc\n\n", 104),
         ("a ` `b` ``\\*\n", 119),
         ("a   \nb\n", 65),
@@ -328,8 +326,10 @@ fn steps_are_counted() {
         ("https://a.b/c(d)).;&lt; www.e.f\n", 228),
         ("www.a.b/c)(d)www.e.f\n", 172),
         ("a #b_c#1 #2 $d$ #e\n", 123),
-        ("a ^b ^c\n\n^d\n", 121),
+        ("a ^b ^c\n\n^d\n", 123),
         ("==www.a.b/c==d www.e\n", 163),
+        ("a %%b%% %%c\n", 84),
+        ("a\n%% b\n\nc %% d\n", 153),
         ("a|b\n-|:-\n c\\||d|\n", 127),
         ("[a]: b\n[c d]: <e> 'f'\n\n[a][c D] [e]\n", 251),
     ];

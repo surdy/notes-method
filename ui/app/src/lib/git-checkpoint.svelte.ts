@@ -96,13 +96,13 @@ export class GitCheckpointController {
 	 * failures are swallowed (the badge reflects the resulting state). Safe to
 	 * call manually (e.g. a "commit now" action).
 	 */
-	async commitNow(message?: string): Promise<GitCommitResult | null> {
+	async commitNow(message?: string, includeHeld = false): Promise<GitCommitResult | null> {
 		if (!this.vault || this.committing) return null;
 		this.committing = true;
 		let result: GitCommitResult | null = null;
 		try {
 			await this.flushFn?.();
-			result = await commitCheckpoint(this.vault, message);
+			result = await commitCheckpoint(this.vault, message, includeHeld);
 		} catch (err) {
 			this.committing = false;
 			await this.refreshStatus();

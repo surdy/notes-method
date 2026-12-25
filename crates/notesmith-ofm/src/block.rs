@@ -69,8 +69,8 @@ struct Container {
     after: usize,
     /// Whether its last line has its line ending.
     is_ended: bool,
-    /// If the next line is in a comment or in maths that started before it, what ends that.
-    hidden_until: Option<&'static str>,
+    /// The next line is in maths that started before it. Until #321 reads it.
+    is_in_maths: bool,
     ahead: Ahead,
     /// Where it ends in the file.
     end: u32,
@@ -93,7 +93,7 @@ pub(crate) fn blocks(
         next: 0,
         after: pieces.len(),
         is_ended: true,
-        hidden_until: None,
+        is_in_maths: false,
         ahead: Ahead::default(),
         end: offset(source.len()),
     }));
@@ -136,7 +136,7 @@ pub(crate) fn blocks(
                         next: *first_line + item.first as usize,
                         after: *first_line + item.after as usize,
                         is_ended: after_it.is_some_and(|next| next.first > item.after),
-                        hidden_until: None,
+                        is_in_maths: false,
                         ahead: Ahead::default(),
                         end: item.end,
                     };
@@ -171,13 +171,12 @@ fn block(
     // the same line again.
     let after_blank = text.trim_start_matches([' ', '\t']);
     steps.add(text.len() - after_blank.len() + 20);
-    // Of the first line, and then of what is after it.
-    let (is_first_hidden, hidden_until) = match within.hidden_until {
-        Some(mark) => (true, still_hidden(Some(mark), &first, source, steps)),
-        None => {
-            let mark = hides(text, steps);
-            (mark.is_some(), mark)
-        }
+    let is_first_hidden = within.is_in_maths || opens_maths(text, steps);
+    // And what is after it.
+    let is_in_maths = if within.is_in_maths {
+        !ends_maths(text, steps)
+    } else {
+        is_first_hidden
     };
     let mut is_paragraph = false;
     // The order decides what a line is that could be several of them.
@@ -187,6 +186,9 @@ fn block(
         count
     } else if let Some(count) = fenced_code(source, lines, within.end, tree, steps) {
         count
+    } else if !is_first_hidden && opens_comment(text, steps).is_some() {
+        within.next += comment(source, pieces, within, inlines, tree, steps)?;
+        return None;
     } else if !is_first_hidden && starts_quote(text) && tree.has_room_for(1) {
         let count = quote(source, pieces, steps);
         let last = pieces.get(count.checked_sub(1)?)?;
@@ -194,7 +196,7 @@ fn block(
             next: within.next,
             after: within.next + count,
             is_ended: false,
-            hidden_until: None,
+            is_in_maths: false,
             ahead: Ahead::default(),
             end: last.text_end,
         };
@@ -230,12 +232,16 @@ fn block(
         count
     } else {
         is_paragraph = true;
-        paragraph(source, lines, hidden_until, inlines, tree, steps)
+        paragraph(source, lines, is_in_maths, inlines, tree, steps)
     };
     let more = lines.take(count).iter().skip(1);
-    within.hidden_until = more.fold(hidden_until, |mark, line| match mark {
-        None if is_paragraph => hides(line.text(source), steps),
-        _ => still_hidden(mark, &line, source, steps),
+    within.is_in_maths = more.fold(is_in_maths, |is_in_maths, line| {
+        let text = line.text(source);
+        if is_in_maths {
+            !ends_maths(text, steps)
+        } else {
+            is_paragraph && opens_maths(text, steps)
+        }
     });
     within.next += count.max(1);
     None
@@ -293,19 +299,21 @@ pub(crate) fn interrupts_quote(source: &str, lines: &[Piece], steps: &mut Steps)
             .is_some_and(|below| setext_heading(source, line, below, steps).is_some())
 }
 
-/// Whether a line that belongs to an item only because it follows one of its lines ends the list instead.
+/// Whether a line that belongs to an item only because it follows one of its lines ends the list instead. So does a
+/// comment, by `in-lists/comment--around-items`. That it ends a quote too is a guess.
 ///
 /// The list is that of remark-parse 8.0.3, `interruptList` in `lib/parser.js`, © Titus Wormer,
 /// © Christopher Jeffrey, MIT, see THIRD-PARTY.md.
 pub(crate) fn interrupts_list(line: &str, steps: &mut Steps) -> bool {
     let marks = line.trim_start_matches([' ', '\t']).as_bytes();
-    let Some(first @ (b'`' | b'~' | b'#' | b'*' | b'-' | b'_')) = marks.first() else {
+    let Some(first @ (b'`' | b'~' | b'#' | b'*' | b'-' | b'_' | b'%')) = marks.first() else {
         return false;
     };
     steps.add(marks.iter().take_while(|byte| *byte == first).count());
     match first {
         b'`' | b'~' => opening_fence(line).is_some(),
         b'#' => opening_hashes(line).is_some(),
+        b'%' => opens_comment(line, steps).is_some(),
         _ => is_thematic_break(line, steps),
     }
 }
@@ -592,7 +600,7 @@ fn add_heading(
     let (first, last) = (lines.get(0), lines.get(heading.count - 1));
     if let (Some(first), Some(last)) = (first, last) {
         if tree.open(Kind::Heading(heading.level), first.start) {
-            inlines.parse(source, &[heading.content], tree, steps);
+            inlines.parse(source, &[heading.content], true, tree, steps);
             tree.close(last.text_end);
         }
     }
@@ -676,84 +684,121 @@ pub(crate) fn is_thematic_break(line: &str, steps: &mut Steps) -> bool {
     end.is_none() && marks.iter().filter(|byte| *byte == marker).count() >= 3
 }
 
-/// The `%%` or `$$` at the start of a line that opens a comment or maths, which is also what ends it. Until
-/// #321 reads them, what is in one is text, and must not be taken for a block of the note, by
-/// `in-comments/heading--then-text-whole-block` and `math/boundary-block-list-inside`. The line can also be
-/// one of a paragraph, by `math/boundary-text-around-block`, but not one of code.
-///
-/// Text can follow on the line, by `math/boundary-across-paragraphs`, but not the character of the mark: a
-/// single `$` is enough, by `math/malformed-empty-inline`, and so is a single `%`, by
-/// `comments/malformed-percent-marks-one-percent-on-opening-line`.
-fn hides(line: &str, steps: &mut Steps) -> Option<&'static str> {
-    let line = line.trim_start_matches([' ', '\t']);
-    let starts = |(mark, character)| Some((mark, character, line.strip_prefix(mark)?));
-    let (mark, character, rest) = [("%%", '%'), ("$$", '$')].into_iter().find_map(starts)?;
+/// Whether a line starts with `mark`, which is two of one character, and has no other one. Then the mark opens a block.
+/// Returns where it ends. Text can follow on the line, by `comments/boundary-percent-marks-text-beside-opening-mark`,
+/// but not even one such character, by `comments/malformed-percent-marks-one-percent-on-opening-line` and
+/// `math/malformed-empty-inline`.
+fn opening_mark(line: &str, mark: &str, steps: &mut Steps) -> Option<usize> {
+    let rest = line.trim_start_matches([' ', '\t']).strip_prefix(mark)?;
     steps.add(line.len());
-    (!rest.contains(character)).then_some(mark)
+    let character = mark.chars().next()?;
+    (!rest.contains(character)).then_some(line.len() - rest.len())
 }
 
-/// What still ends the comment or the maths after this line. `%%` does so anywhere in it, but `$$` only at its
-/// end, by `math/boundary-heading-right-after-the-end`. Spaces can follow, but no tab.
+fn opens_comment(line: &str, steps: &mut Steps) -> Option<usize> {
+    opening_mark(line, "%%", steps)
+}
+
+/// Adds the comment that the first line opens, and returns how many lines are done with it. If there is something
+/// right after its end, that line is left, but starts there: what follows can be any block, by
+/// `comments/boundary-heading-right-after-the-end` and its neighbours.
 ///
-/// What follows the `%%` on its line can be a block, by `comments/boundary-heading-right-after-the-end`. That is
-/// left to #321, which has to divide the line.
-fn still_hidden(
-    mark: Option<&'static str>,
-    line: &Piece,
+/// It ends at the next `%%`, whatever that is in, by `in-comments/code-block--percents-in-code`, or with what it is
+/// in. All of it is one text, so there are no blocks in it, by `in-comments/footnote--definition-inside`.
+fn comment(
     source: &str,
+    pieces: &mut [Piece],
+    within: &Container,
+    inlines: &mut Inlines,
+    tree: &mut Builder,
     steps: &mut Steps,
-) -> Option<&'static str> {
-    let text = line.text(source);
-    mark.filter(|mark| {
-        steps.add(text.len());
-        match *mark {
-            "$$" => !text.trim_end_matches(' ').ends_with("$$"),
-            mark => !text.contains(mark),
-        }
-    })
+) -> Option<usize> {
+    let lines = Lines::new(pieces, within.is_ended);
+    let start = lines.get(0)?.start;
+    let mark = opens_comment(lines.get(0)?.text(source), steps)?;
+    let end = lines.iter().enumerate().skip(1).find_map(|(index, line)| {
+        let text = line.text(source);
+        let at = text.find("%%");
+        steps.add(at.unwrap_or(text.len()) + 1);
+        Some((index + 1, line.start + offset(at?)))
+    });
+    let count = end.map_or(lines.len(), |(count, _)| count);
+    // By `comments/boundary-around-id-in-one-never-closed`, but captured since: without a line ending there is one.
+    let can_have_id = end.is_some() || !lines.iter().last().is_some_and(|line| line.is_ended());
+    let inside = pieces.get_mut(..count)?;
+    inside.first_mut()?.start += offset(mark);
+    let last = inside.last_mut()?;
+    let mut rest = *last;
+    if let Some((_, at)) = end {
+        (last.text_end, last.end) = (at, at);
+        rest.start = at + 2;
+    }
+    if tree.open(Kind::Comment, start) {
+        inlines.parse(source, inside, can_have_id, tree, steps);
+        tree.close(end.map_or(within.end, |(_, at)| at + 2));
+    }
+    if end.is_some() && rest.start < rest.text_end {
+        *inside.last_mut()? = rest;
+        return Some(count - 1);
+    }
+    Some(count)
+}
+
+/// Whether a line opens maths. Until #321 reads that, what is in it is text, and must not be taken for a block of the
+/// note, by `math/boundary-block-list-inside`. The line can also be one of a paragraph, by
+/// `math/boundary-text-around-block`, but not one of code.
+fn opens_maths(line: &str, steps: &mut Steps) -> bool {
+    opening_mark(line, "$$", steps).is_some()
+}
+
+/// Only at the end of the line, by `math/boundary-heading-right-after-the-end`. Spaces can follow, but no tab.
+fn ends_maths(line: &str, steps: &mut Steps) -> bool {
+    steps.add(line.len());
+    line.trim_end_matches(' ').ends_with("$$")
 }
 
 /// Returns how many lines it has. The first is part of it, whatever it is.
 fn paragraph(
     source: &str,
     lines: Lines,
-    mut hidden_until: Option<&'static str>,
+    mut is_in_maths: bool,
     inlines: &mut Inlines,
     tree: &mut Builder,
     steps: &mut Steps,
 ) -> usize {
-    let is_hidden = hidden_until.is_some();
+    let is_hidden = is_in_maths;
     let more = lines.skip(1).iter();
     let continues = |line: &Piece| {
         if steps.are_too_many() {
             return false;
         }
-        let is_unread = hidden_until.is_some();
-        hidden_until = match hidden_until {
-            None => hides(line.text(source), steps),
-            _ => still_hidden(hidden_until, line, source, steps),
+        let is_unread = is_in_maths;
+        let text = line.text(source);
+        is_in_maths = if is_in_maths {
+            !ends_maths(text, steps)
+        } else {
+            opens_maths(text, steps)
         };
         continues_paragraph(line, source, is_unread, steps)
     };
     let count = 1 + more.take_while(continues).count();
     let lines = lines.take(count).pieces();
+    let mut is_all_id = false;
     if let [line] = lines {
-        // The block before it has this id. Without one it is text, by `block-ids/boundary-alone`.
-        let has_before = !matches!(tree.last(), None | Some(Kind::Frontmatter));
-        let text = line.text(source);
-        let id = text.trim_start_matches([' ', '\t']);
-        if has_before && !is_hidden && tag::is_block_id(id, steps) {
-            tree.leaf(
-                Kind::BlockId,
-                line.text_end - offset(id.len()),
-                line.text_end,
-            );
-            return count;
+        // The block before it has this id, also if that is the frontmatter, by `block-ids/boundary-caret-after-frontmatter`.
+        // Without one it is text, by `block-ids/boundary-alone`, or else names the item or the quote that it is in. After
+        // white space it is in a paragraph of its own, by `block-ids/boundary-caret-indented-after-paragraph`.
+        if !is_hidden && tag::is_block_id(line.text(source), steps) {
+            if tree.last().is_some() || !tree.is_outermost() {
+                tree.leaf(Kind::BlockId, line.start, line.text_end);
+                return count;
+            }
+            is_all_id = true;
         }
     }
     if let (Some(first), Some(last)) = (lines.first(), lines.last()) {
         if tree.open(Kind::Paragraph, first.start) {
-            inlines.parse(source, lines, tree, steps);
+            inlines.parse(source, lines, !is_all_id, tree, steps);
             tree.close(last.text_end);
         }
     }
@@ -769,8 +814,8 @@ pub(crate) fn starts_fence(line: &str) -> bool {
 ///
 /// Based on remark-parse 8.0.3, `lib/tokenize/paragraph.js` with the option `commonmark`, © Titus
 /// Wormer, © Christopher Jeffrey, and on trim 0.0.1, © TJ Holowaychuk, both MIT, see
-/// THIRD-PARTY.md. Changed: ported to work on one line at a time. Nothing but
-/// code interrupts what will be a comment or maths.
+/// THIRD-PARTY.md. Changed: ported to work on one line at a time. A comment interrupts it too, by
+/// `comments/boundary-percent-marks-marks-below-text`. Nothing but code interrupts what will be maths.
 fn continues_paragraph(line: &Piece, source: &str, is_unread: bool, steps: &mut Steps) -> bool {
     let text = line.text(source);
     steps.add(2 * text.len());
@@ -781,6 +826,7 @@ fn continues_paragraph(line: &Piece, source: &str, is_unread: bool, steps: &mut 
         Some(_) if spaces >= 4 => true,
         Some(b'`' | b'~') if opening_fence(text).is_some() => false,
         Some(b'>') if !is_unread => false,
+        Some(b'%') if !is_unread && opens_comment(text, steps).is_some() => false,
         Some(b'#') if !is_unread && opening_hashes(text).is_some() => false,
         Some(b'*' | b'-' | b'_') if !is_unread && is_thematic_break(text, steps) => false,
         Some(b'*' | b'-' | b'+' | b'1') if !is_unread && interrupts_with_list(text) => false,

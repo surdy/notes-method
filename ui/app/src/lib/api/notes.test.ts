@@ -1,7 +1,15 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { ApiError, reasonOr } from './core.ts';
-import { createNote, renameFolder, renameNote } from './notes.ts';
+import {
+	createNote,
+	getNote,
+	putNote,
+	renameFolder,
+	renameNote,
+	SAVE_LIMIT_MS,
+	toggleTaskStatus
+} from './notes.ts';
 
 afterEach(() => {
 	vi.unstubAllGlobals();
@@ -11,7 +19,9 @@ describe('a refused change of a note or folder', () => {
 	const changes = [
 		['create note', () => createNote('work', 'A', '')],
 		['rename folder', () => renameFolder('work', 'F', 'G')],
-		['rename note', () => renameNote('work', 'A.md', 'B')]
+		['rename note', () => renameNote('work', 'A.md', 'B')],
+		['save note', () => putNote('work', 'A.md', '')],
+		['toggle task', () => toggleTaskStatus('work', 'A.md', 'h', 'done')]
 	] as const;
 
 	it.each(changes)('says why: %s', async (what, change) => {
@@ -42,6 +52,28 @@ describe('a refused change of a note or folder', () => {
 
 	it('is told in general words if there was no answer', () => {
 		expect(reasonOr('Failed.', new ApiError('taken', 409))).toBe('taken');
-		expect(reasonOr('Failed.', new TypeError('failed to fetch'))).toBe('Failed.');
+		expect(reasonOr('Failed.', new TypeError('not a request'))).toBe('Failed.');
+	});
+});
+
+describe('a request without an answer', () => {
+	afterEach(() => void vi.restoreAllMocks());
+
+	it('of a save ends after a while', async () => {
+		const limit = new AbortController();
+		const timeout = vi.spyOn(AbortSignal, 'timeout').mockReturnValue(limit.signal);
+		vi.stubGlobal(
+			'fetch',
+			(_url: string, { signal }: RequestInit) =>
+				new Promise((_resolve, reject) =>
+					signal?.addEventListener('abort', () => reject(signal.reason))
+				)
+		);
+		const requests = [putNote('v', 'a.md', 'x', 'v0'), getNote('v', 'a.md', SAVE_LIMIT_MS)];
+		limit.abort(new DOMException('late', 'TimeoutError'));
+		for (const request of requests) {
+			await expect(request).rejects.toMatchObject({ name: 'TimeoutError' });
+		}
+		expect(timeout.mock.calls).toEqual([[SAVE_LIMIT_MS], [SAVE_LIMIT_MS]]);
 	});
 });

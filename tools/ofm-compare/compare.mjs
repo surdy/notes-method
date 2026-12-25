@@ -89,6 +89,14 @@ function parse(texts) {
       const [depth, kind, start, end, definition] = line.split(' ')
       const source = bytes.subarray(+start, +end).toString()
       const node = { kind, start: units(+start), end: units(+end), source, children: [] }
+      // One that is a block has its indentation in remark-parse 8, but not in an item, and not the space of a `>`.
+      const parent = open[depth - 1].kind
+      const before = () => text.slice(0, node.start + (text.startsWith(mark) ? 1 : 0))
+      const isIndented = parent === 'Quote' ? /(?<!>)[ \t]$/ : /[ \t]$/
+      while (kind === 'BlockId' && [undefined, 'Quote'].includes(parent) && isIndented.test(before())) {
+        node.start -= 1
+        node.source = ` ${node.source}`
+      }
       if (definition) node.definition = units(+definition)
       open[depth - 1].children.push(node)
       open[depth] = node
@@ -101,7 +109,7 @@ function parse(texts) {
 const value = ({ kind, source, children }) =>
   kind === 'Escape' ? source.slice(1).replace(/\r\n?/g, '\n')
   : kind === 'Entity' ? decode(source)
-  : kind === 'Text' || kind === 'Tag' ? source.replace(/\r\n?/g, '\n')
+  : ['Text', 'Tag', 'BlockId'].includes(kind) ? source.replace(/\r\n?/g, '\n')
   : children.filter((child) => child.kind !== 'Info').map(value).join('')
 
 // A part of a link, or nothing.
@@ -137,6 +145,8 @@ function ours(blocks) {
       const [, lang, meta] = /^([ \t]?[^ \t]*)[ \t]*([^]*)$/.exec(info ? value(info) : '')
       return ['code', start, end, lang, withoutEnd(meta), value(block)]
     }
+    // For remark-parse 8, a paragraph of its own.
+    if (kind === 'BlockId') return ['text', 0, start, end, [source]]
     // `Heading(1)`
     const level = /\d/.exec(kind)?.[0] ?? 0
     return ['text', +level, start, end, ourInlines(children)]
@@ -218,6 +228,8 @@ function theirBlocks(parent, text, definitions) {
       const firsts = block.children.map((row) => text.slice(row.position.start.offset))
       firsts.push(text.slice(block.children[0].position.end.offset).replace(/^[ \t]*(\r\n?|\n)[> \t]*/, ''))
       if (new Set(firsts.map((line) => /^[ \t]*\|/.test(line))).size > 1) return
+      // And other white space at the start of a line is nothing.
+      if (firsts.some((line) => /^[ \t]*[^\S \t\r\n]/.test(line))) return
       const rows = block.children.map((row) => [
         row.position.start.offset, row.position.end.offset, row.children.map((cell) => theirInlines(cell, text, definitions)),
       ])
@@ -287,7 +299,7 @@ function next(below) {
 const general = [
   'a', 'b c', 'é', '🎉', ' ', '  ', '   ', '    ', '\t', '\n', '\n', '\n\n', '\r\n', '\r', '\u00a0',
   '\u000b', '\f', '\u2028', '\u0085', '\ufeff', '*', '_', '`', '[', ']', '\\', '|', '$', '~',
-  '#', '# ', '\n## ', ' ##', '\n===', '\n---', '\n***\n', '- - -', '_ __',
+  '#', '^', ' ^b', '\n^b', '# ', '\n## ', ' ##', '\n===', '\n---', '\n***\n', '- - -', '_ __',
 ]
 const code = [
   '`', '`', '``', '```', '````', '\n```', '\n~~~', '\n  ```', '~~~~', '\n', '\n', '\r\n', '\r', '\n    ',
@@ -313,7 +325,7 @@ const names = [
   '<x://', '<a@b', '<mailto:', '<b c="', '">', '\n> ', '- ', '\n# ', '\n    ', '&amp;', '&lt', '&#106;', '&#0;', '&Aacute', '&hellip',
 ]
 const marks = [
-  '*', '*', '*', '**', '**', '***', '****', '_', '_', '__', '__', '___', '~~', '~~', '~', '~~~', '\\', '\\', '\\*', '\\_', '\\~',
+  '^', ' ^b', '*', '*', '*', '**', '**', '***', '****', '_', '_', '__', '__', '___', '~~', '~~', '~', '~~~', '\\', '\\', '\\*', '\\_', '\\~',
   'a', 'a', 'b', '1', 'é', '🎉', ' ', ' ', '  ', '\t', '\u00a0', '\u2028', '\n', '\n', '  \n', '\r\n', '\\\n', '\n> ', '\n\n',
   '`', '`', '``', '<b c="', '">', '<b>', '</b>', '<!--', '-->', '<x://', '<a@b>', '>', '<?', '?>', '&amp', '&lt;', '[', ']', '!', '|',
 ]
@@ -342,8 +354,11 @@ const texts = (pieces, starts) =>
 // Obsidian's comments can hide blocks, and remark-parse 8 has none. A `==` ends an address without markers, if there
 // was one before it. A tag takes a `_`, and what would be an address, both of which are something else without tags.
 const isAddress = /www\.|:\/\/|@/i
+// It can be behind an address or an escape too, so only what an entity has is none.
+const inTag = '(?:[-_/]|[^\\s\\u2000-\\u206f!-/:-@[-`{-~])'
+const isTag = new RegExp(`(?<!(?<!\\\\)&)#${inTag}*(?:_|(?<=www)\\.|://|[\\w.+-]*@)`, 'iu')
 const isOther = (text) =>
-  /%%/.test(text) || /#\S*_/.test(text) || (/#\S/.test(text) && isAddress.test(text)) || (/==[^]*==/.test(text) && isAddress.test(text))
+  /%%/.test(text) || isTag.test(text) || (/==[^]*==/.test(text) && isAddress.test(text))
 const hasTable = (blocks) => blocks.some((block) => block[0] === 'table' || (Array.isArray(block.at(-1)) && ['quote', 'item', 'list'].includes(block[0]) && hasTable(block.at(-1))))
 // In a table, remark-parse 8 keeps a space after a backslash at the end of a cell, unlike the captures.
 const isOtherTable = (text, blocks) => /\\[ \t]+(\||[\r\n]|$)/.test(text) && hasTable(blocks)
@@ -457,7 +472,7 @@ for (const least of [1, 3, 5]) {
 
 const sections = []
 const pages = { 'strict-on': [], 'strict-off': [] }
-const known = ['paragraph', 'code', 'yaml', 'heading', 'thematicBreak', 'blockquote', 'list', 'table', 'html', 'definition']
+const known = ['paragraph', 'code', 'yaml', 'heading', 'thematicBreak', 'blockquote', 'list', 'table', 'html', 'definition', 'comment']
 for (const set of ['commonmark', 'gfm', 'handwritten', 'interactions', 'links']) {
   const corpus = join(parity, 'corpus', set)
   const captures = join(parity, 'captures', set)
@@ -507,12 +522,12 @@ function undrawn(text, html) {
 
 // The captured page without the colours of code. Nothing, if it has more than we cover.
 function page(text, setting, html) {
-  // Footnotes, comments and embeds.
+  // Footnotes and embeds.
   const outside = text.replace(/^[ >]*(```+|~~~+)[^]*?^[ >]*\1/gm, '').replace(/^\ufeff?---\r?\n[^]*?^---/, '')
   // Addresses without brackets come later. Until HTML is made safe (#322), it is text here.
   const rest = outside.replace(/<[^\s<>*]*(:\/\/|@)[^\s<>*]*>/g, '')
   if (html.includes('external-link') && /:\/\/|@|www\./.test(rest.replace(/(?<!\])\](\(|:)\s*<?\S*/g, ']'))) return
-  if (/\[\^|\^\[|%%|!\[\[|<[!?/a-z]/i.test(rest) || /internal-embed|src="app:/.test(html)) return
+  if (/\[\^|\^\[|!\[\[|<[!?/a-z]/i.test(rest) || /internal-embed|src="app:/.test(html)) return
   // Tasks are items with a class of their own.
   if (html.includes('task-list')) return
   html = undrawn(text, html)

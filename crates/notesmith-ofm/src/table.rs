@@ -7,6 +7,7 @@
 use crate::chars::is_white_space;
 use crate::inline::Inlines;
 use crate::source::{Lines, Piece, Steps, offset};
+use crate::tag;
 use crate::tree::{Alignment, Builder, Kind};
 use std::ops::Range;
 
@@ -59,11 +60,11 @@ pub(crate) fn table(
     Some(count)
 }
 
-/// After spaces and tabs. A line that is not like the first of its table is not in it: `gfm/tables/d9f084a5a0`, and
-/// captures that are not in the corpus yet.
+/// After white space, by `tables/boundary-lines-nbsp-before-pipe-first-line` and its neighbours. A line that is not like
+/// the first of its table is not in it: `gfm/tables/d9f084a5a0`, and captures that are not in the corpus yet.
 fn starts_with_pipe(source: &str, line: &Piece) -> bool {
     let text = line.text(source);
-    text.trim_start_matches([' ', '\t']).starts_with('|')
+    text.trim_start_matches(is_white_space).starts_with('|')
 }
 
 /// Goes over the row that has only `|`, `-`, `:` and white space, and gives the place and the alignment of each
@@ -122,7 +123,8 @@ fn row(source: &str, line: &Piece, inlines: &mut Inlines, tree: &mut Builder, st
     }
     let text = line.text(source);
     steps.add(3 * text.len());
-    let start = text.len() - text.trim_start_matches([' ', '\t']).len();
+    // All white space, also without a `|` behind it. In a cell, only spaces and tabs are dropped.
+    let start = text.len() - text.trim_start_matches(is_white_space).len();
     let mut at = start + usize::from(text.as_bytes().get(start) == Some(&b'|'));
     while !steps.are_too_many() && !tree.is_refused() {
         let rest = text.get(at..).unwrap_or_default();
@@ -131,11 +133,18 @@ fn row(source: &str, line: &Piece, inlines: &mut Inlines, tree: &mut Builder, st
         let inside = rest.get(..length).unwrap_or_default();
         let end = at + inside.trim_end_matches([' ', '\t']).len();
         let start = end.min(at + length - inside.trim_start_matches([' ', '\t']).len());
-        // Nothing after the last `|` is no cell.
-        if start == end && !is_ended {
-            break;
-        }
         let [from, to] = [start, end].map(|at| line.start + offset(at));
+        // After the last `|`, nothing is no cell, and an id neither, by `block-ids/boundary-caret-behind-last-cell`.
+        if !is_ended {
+            let last = text.get(start..end).unwrap_or_default();
+            let is_id = tag::is_block_id(last, steps);
+            if is_id {
+                tree.leaf(Kind::BlockId, from, to);
+            }
+            if is_id || last.is_empty() {
+                break;
+            }
+        }
         if tree.open(Kind::TableCell, from) {
             // Only to save time.
             if start < end {
@@ -144,7 +153,7 @@ fn row(source: &str, line: &Piece, inlines: &mut Inlines, tree: &mut Builder, st
                     text_end: to,
                     end: to,
                 };
-                inlines.parse(source, &[content], tree, steps);
+                inlines.parse(source, &[content], true, tree, steps);
             }
             tree.close(to);
         }

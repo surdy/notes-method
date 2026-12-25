@@ -73,11 +73,14 @@ pub enum Kind {
     Address,
     /// `#name`, or `#name/name`. It has no children, and what it says is all of its text.
     Tag,
-    /// `^id` at the end of a paragraph, a heading or a cell. It names the innermost item that it is in, or else the
+    /// `^id` at the end of a paragraph, a heading, a cell or a comment. It names the innermost item that it is in, or else the
     /// outermost block. It is not on the page.
     ///
     /// Or a block of its own with nothing else in it. Then it names the block before it, by the same rule.
     BlockId,
+    /// `%%…%%` in a line, or as a block of its own, which can have any lines in it, and lack its end. Its children are
+    /// its inlines. It is not on the page, but the links and tags in it count.
+    Comment,
     /// Code in a line. Its children are its content, without a space or a line ending that is only
     /// there to keep the backticks apart from it.
     CodeSpan,
@@ -204,6 +207,7 @@ pub(crate) struct Node {
 const _: () = assert!(size_of::<Node>() <= 24);
 
 impl Kind {
+    /// A comment too, because no block can be in one.
     fn is_inline(self) -> bool {
         matches!(
             self,
@@ -214,6 +218,7 @@ impl Kind {
                 | Self::Address
                 | Self::Tag
                 | Self::BlockId
+                | Self::Comment
                 | Self::Emphasis
                 | Self::Strong
                 | Self::Strikethrough
@@ -435,6 +440,18 @@ struct Open {
 }
 
 impl Builder {
+    /// Whether the block that is open is directly in an item.
+    pub(crate) fn is_in_item(&self) -> bool {
+        let around = self.open.iter().rev().nth(1);
+        let node = around.and_then(|open| self.nodes.get(open.id));
+        node.is_some_and(|node| node.kind == Kind::Item)
+    }
+
+    /// Whether nothing but the note is open.
+    pub(crate) fn is_outermost(&self) -> bool {
+        self.open.len() == 1
+    }
+
     /// The last node in the one that is open.
     pub(crate) fn last(&self) -> Option<Kind> {
         let last = self.open.last()?.last_child?;
@@ -671,7 +688,9 @@ mod tests {
         let mut tree = Builder::new(1, 999);
         let mut open = |kind| (0..999).filter(|_| tree.open(kind, 0)).count();
         assert_eq!(open(Kind::Paragraph), DEEPEST_BLOCK + 1);
-        assert_eq!(open(Kind::CodeSpan), DEEPEST_INLINE + 1);
+        assert_eq!(open(Kind::Comment), DEEPEST_INLINE + 1);
+        // Or there would be room for as many again in each comment.
+        assert_eq!(open(Kind::CodeSpan), 0);
         tree.close(1);
         assert!(tree.has_room(Kind::CodeSpan));
     }

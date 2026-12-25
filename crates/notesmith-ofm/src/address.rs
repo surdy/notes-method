@@ -166,7 +166,8 @@ fn each_shown(note: &Document, link: NodeId, take: &mut Take) -> Result<bool, Re
         if !goes_on {
             return Ok(false);
         }
-        let has_more = !matches!(kind, Kind::Wikilink | Kind::InlineHtml) && !kind.is_part();
+        let is_hidden = matches!(kind, Kind::Comment | Kind::InlineHtml);
+        let has_more = !is_hidden && kind != Kind::Wikilink && !kind.is_part();
         next = note.first_child(id).filter(|_| has_more);
         let mut last = next.is_none().then_some(id);
         while let Some(id) = last.filter(|id| *id != link) {

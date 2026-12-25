@@ -17,7 +17,9 @@ use std::time::Duration;
 use notesmith_embed::{EmbedWorker, Embedder, EmbeddingStore, WorkerReport};
 use tokio::task::JoinHandle;
 
+use crate::changed_folders::in_place;
 use crate::server::SharedAppState;
+use crate::vault_folder::VaultProblems;
 
 /// Default interval between embed passes. Overridable via
 /// `NOTESMITH_EMBED_INTERVAL_SECS` (mostly for tests / tuning).
@@ -122,7 +124,12 @@ fn vault_embed_enabled(root: &Path) -> bool {
 /// re-reading the vault's `embed.enabled` flag each tick so runtime toggling
 /// takes effect within one interval. A pass that errors is logged and the loop
 /// continues (supervision).
-fn spawn_embed_worker(vault_name: String, root: PathBuf, interval: Duration) -> JoinHandle<()> {
+fn spawn_embed_worker(
+    vault_name: String,
+    root: PathBuf,
+    problems: VaultProblems,
+    interval: Duration,
+) -> JoinHandle<()> {
     tokio::spawn(async move {
         tokio::time::sleep(Duration::from_secs(INITIAL_DELAY_SECS)).await;
         let mut ticker = tokio::time::interval(interval);
@@ -138,7 +145,7 @@ fn spawn_embed_worker(vault_name: String, root: PathBuf, interval: Duration) -> 
             // Re-read the per-vault flag each tick so runtime toggling takes
             // effect within one interval. A disabled vault does no embed
             // work and never loads the model.
-            if !vault_embed_enabled(&root) {
+            if !problems.is_usable(&vault_name, &root).await || !vault_embed_enabled(&root) {
                 continue;
             }
 
@@ -174,7 +181,9 @@ fn spawn_embed_worker(vault_name: String, root: PathBuf, interval: Duration) -> 
                     continue;
                 }
             };
-            match run_embed_pass(&vault_name_inner, &root, &db_path, embedder.as_ref()) {
+            let pass =
+                in_place(|| run_embed_pass(&vault_name_inner, &root, &db_path, embedder.as_ref()));
+            match pass {
                 Ok(report) => {
                     if report.embedded > 0
                         || report.moved > 0
@@ -232,6 +241,7 @@ async fn supervise_once(
     interval: Duration,
 ) {
     let desired = desired_vaults(state).await;
+    let problems = state.read().await.vault_problems.clone();
 
     // Reap: vault gone, or its task exited unexpectedly (so it respawns below).
     workers.retain(|name, handle| {
@@ -251,7 +261,7 @@ async fn supervise_once(
     for (name, root) in desired {
         workers.entry(name.clone()).or_insert_with(|| {
             tracing::info!(vault = %name, "starting embed worker");
-            spawn_embed_worker(name.clone(), root, interval)
+            spawn_embed_worker(name.clone(), root, problems.clone(), interval)
         });
     }
 }

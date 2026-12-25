@@ -6,6 +6,8 @@ use serde_yaml::Value;
 use std::{collections::HashSet, ops::Range, sync::OnceLock};
 use tracing::warn;
 
+use crate::stop::check_not_stopping;
+
 pub struct CacheIndexer<'a> {
     conn: &'a Connection,
     periodic_config: Option<&'a PeriodicConfig>,
@@ -54,6 +56,7 @@ impl<'a> CacheIndexer<'a> {
         self.commit(|| {
             let changed_paths = changed.iter().map(|note| note.path.as_str());
             for path in removed.iter().map(String::as_str).chain(changed_paths) {
+                check_not_stopping()?;
                 self.remove_note(vault_name, path)?;
             }
             self.index_each(vault_name, changed)
@@ -77,6 +80,7 @@ impl<'a> CacheIndexer<'a> {
     /// Indexes notes, and leaves out one that fails.
     fn index_each(&self, vault_name: &str, notes: &[Note]) -> anyhow::Result<()> {
         for (index, note) in notes.iter().enumerate() {
+            check_not_stopping()?;
             let savepoint = format!("note_{index}");
             self.conn
                 .execute_batch(&format!("SAVEPOINT {savepoint};"))?;

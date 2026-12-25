@@ -48,7 +48,8 @@ capture.py --out DIR --vault FOLDER --work WORK --resume   # goes on
   could see, also empty folders. `--jobs` and `--timeout` may change.
 - **A result is kept whole or not at all.** It appears in `WORK` in one step, with a hash. What is
   damaged all the same, say by a power cut, is made again. What would fail the run is not kept.
-- **`DIR` is the same** as from one go, and also appears only at the end. Then `WORK` is deleted. All
+- **`DIR` is the same** as from one go, and also appears only at the end. Then `WORK` is deleted; if
+  that fails, there is a warning, and the exit status stays as it is. All
   documents are judged only then, by the same rules. A document that failed or timed out is not tried
   again. Only the count of [10 documents that time out in a row](#what-is-rejected) begins again, as it
   does in each container.
@@ -60,7 +61,8 @@ one go and with two pauses, and compares them.
 Every minute, a line on standard error says how many launches are done.
 
 `WORK` must be apart from `DIR` and `FOLDER`. It holds the captured text of the notes, so treat it like
-them. Delete it if you do not go on.
+them. If the tool makes it, only its owner can read it; a folder that is there already keeps its mode.
+Do not put files of your own into it. Delete it if you do not go on.
 
 ## Output
 

@@ -8,7 +8,7 @@
 
 use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, MutexGuard};
 
 use anyhow::Context;
 use notesmith_config::VaultConfig;
@@ -22,6 +22,8 @@ use tokio::sync::OwnedMutexGuard;
 use crate::events::{self, EVENT_BUFFER_CAPACITY, EventBuffer, EventSender, EventType, VaultEvent};
 use crate::parse_warnings::ParseWarnings;
 use crate::server::SharedAppState;
+use crate::vault_folder::{check_indexed_vault_folder, check_vault_folder};
+use crate::watcher::WatcherState;
 
 /// How many notes are announced one by one. Clients that are slower would miss the rest, and
 /// for more notes than this all of them are read again anyway.
@@ -68,6 +70,7 @@ pub(crate) struct Follower {
     search_index: Arc<SearchIndex>,
     config: Arc<VaultConfig>,
     parse_warnings: Arc<ParseWarnings>,
+    watcher_state: WatcherState,
     event_tx: EventSender,
     event_buffer: Arc<EventBuffer>,
     _turn: OwnedMutexGuard<()>,
@@ -76,12 +79,19 @@ pub(crate) struct Follower {
 impl Follower {
     /// Waits for its turn. Whoever calls this must not hold the lock of the state.
     pub async fn new(state: &SharedAppState, vault_name: &str) -> Option<Self> {
-        let watcher_state = {
+        let (turn, state) = loop {
+            let watcher_state = {
+                let state = state.read().await;
+                state.vaults.get(vault_name)?.watcher_state.clone()
+            };
+            let turn = watcher_state.turn().await;
             let state = state.read().await;
-            state.vaults.get(vault_name)?.watcher_state.clone()
+            // It may have been loaded anew meanwhile, and has turns of its own then.
+            let vault = state.vaults.get(vault_name)?;
+            if vault.watcher_state.is_same(&watcher_state) {
+                break (turn, state);
+            }
         };
-        let turn = watcher_state.turn().await;
-        let state = state.read().await;
         let vault = state.vaults.get(vault_name)?;
         Some(Self {
             vault_name: vault_name.to_string(),
@@ -90,6 +100,7 @@ impl Follower {
             search_index: vault.search_index.clone(),
             config: vault.vault_config.load_full(),
             parse_warnings: vault.parse_warnings.clone(),
+            watcher_state: vault.watcher_state.clone(),
             event_tx: state.event_tx.clone(),
             event_buffer: state.event_buffer.clone(),
             _turn: turn,
@@ -105,11 +116,16 @@ impl Follower {
                 .is_empty())
     }
 
-    /// An error if the folder of the vault is not there, or cannot be read: its notes are not
-    /// deleted then.
-    pub fn check_there(&self) -> anyhow::Result<()> {
-        std::fs::read_dir(&self.root).context("the folder of the vault cannot be read")?;
-        Ok(())
+    /// An error if the folder of the vault is not there, cannot be read, or seems to be only
+    /// the place of a drive: its notes are not deleted then.
+    fn check_there(&self) -> anyhow::Result<()> {
+        check_indexed_vault_folder(&self.root, &self.vault_name, &self.cache)
+            .context("the notes of the vault are not there")
+    }
+
+    /// See [`WatcherState::writing`].
+    pub fn writing(&self) -> anyhow::Result<MutexGuard<'_, bool>> {
+        self.watcher_state.writing()
     }
 
     /// The notes that are only on the disk or only in the cache.
@@ -128,14 +144,7 @@ impl Follower {
     }
 
     pub fn follow(&self, changed: &Changed) -> anyhow::Result<()> {
-        let runtime = tokio::runtime::Handle::try_current().map(|handle| handle.runtime_flavor());
-        match runtime {
-            // With many notes this takes seconds, in which others use this thread's place.
-            Ok(tokio::runtime::RuntimeFlavor::MultiThread) => {
-                tokio::task::block_in_place(|| self.follow_now(changed))
-            }
-            _ => self.follow_now(changed),
-        }
+        in_place(|| self.follow_now(changed))
     }
 
     fn follow_now(&self, changed: &Changed) -> anyhow::Result<()> {
@@ -169,7 +178,12 @@ impl Follower {
         // What cannot be read below the vault does not stop the rest: at the root of a drive
         // there can be a `lost+found` that only the system may read.
         // After the reading, because the drive can be gone in the middle of it.
-        self.check_there()?;
+        if changed.folders.is_empty() && changed.notes.len() == 1 {
+            // Somebody may delete the last note of a vault. A drive takes all of them with it.
+            check_vault_folder(&self.root)?;
+        } else {
+            self.check_there()?;
+        }
         let unreadable = Changed::everything_at(unreadable);
 
         let there: HashSet<_> = now.iter().map(|note| note.path.to_string()).collect();
@@ -182,6 +196,7 @@ impl Follower {
         removed.sort();
         now.sort_by(|left, right| left.path.as_str().cmp(right.path.as_str()));
 
+        let writing = self.writing()?;
         let paths: Vec<_> = removed.iter().map(|(path, _)| path.clone()).collect();
         if !paths.is_empty() || !now.is_empty() {
             // The cache comes last: if one of them fails, the next comparison tries again.
@@ -189,6 +204,7 @@ impl Follower {
             self.cache
                 .apply(&self.vault_name, &paths, &now, &self.config.periodic)?;
         }
+        drop(writing);
         for path in &paths {
             self.parse_warnings.clear_path(path);
         }
@@ -277,6 +293,15 @@ impl Follower {
     }
 }
 
+/// Runs what takes seconds with many notes. Others use this thread's place meanwhile.
+pub(crate) fn in_place<T>(work: impl FnOnce() -> T) -> T {
+    let runtime = tokio::runtime::Handle::try_current().map(|handle| handle.runtime_flavor());
+    match runtime {
+        Ok(tokio::runtime::RuntimeFlavor::MultiThread) => tokio::task::block_in_place(work),
+        _ => work(),
+    }
+}
+
 /// From where the notes that appeared came, by their new path. Those with the same content
 /// belong together, and if there are several, those with the same name.
 fn moves<'a>(
@@ -344,7 +369,7 @@ mod tests {
 
     use super::*;
     use crate::server::{AppState, VaultState};
-    use crate::watcher::{VaultWatcher, WatcherState, watch_vault};
+    use crate::watcher::{VaultWatcher, watch_vault};
 
     struct Vault {
         dir: TempDir,
@@ -999,5 +1024,120 @@ mod tests {
         }
         assert!(follower.missed().is_err());
         assert_eq!(vault.indexed().await, before);
+    }
+
+    /// The place of a drive that is not connected anymore. The system can tell of that, too.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn notes_of_an_emptied_vault_stay() {
+        let vault = Vault::read(&[("a/n.md", "one"), ("m.md", "two")]);
+        let before = vault.indexed().await;
+        fs::remove_dir_all(vault.root.join("a")).unwrap();
+        fs::remove_file(vault.root.join("m.md")).unwrap();
+        fs::write(vault.root.join(".DS_Store"), "").unwrap();
+        let follower = Follower::new(&vault.state, "v").await.unwrap();
+        assert!(follower.missed().is_err());
+        let set = |paths: &[&str]| paths.iter().map(|path| path.to_string()).collect();
+        for (folders, notes) in [
+            (set(&[""]), set(&[])),
+            (set(&["a"]), set(&[])),
+            (set(&[]), set(&["a/n.md", "m.md"])),
+        ] {
+            let changed = Changed { folders, notes };
+            assert!(follower.follow(&changed).is_err(), "{changed:?}");
+        }
+        assert_eq!(vault.indexed().await, before);
+        // The user can empty the vault after all.
+        fs::create_dir(vault.root.join(".notesmith")).unwrap();
+        let folders = set(&[""]);
+        let changed = Changed {
+            folders,
+            ..Changed::default()
+        };
+        follower.follow(&changed).unwrap();
+        assert_eq!(vault.count("").await, 0);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn the_last_note_can_be_deleted() {
+        let vault = Vault::watched(&[("n.md", "word")]).await;
+        // Until the first comparison is over.
+        tokio::time::sleep(Duration::from_millis(600)).await;
+        fs::remove_file(vault.root.join("n.md")).unwrap();
+        vault.wait_until_indexed("deleted").await;
+        assert_eq!(vault.count("").await, 0);
+    }
+
+    #[tokio::test]
+    async fn who_waited_for_a_vault_that_was_loaded_anew_waits_for_the_new_one() {
+        let vault = Vault::read(&[("n.md", "word")]);
+        let turn = Follower::new(&vault.state, "v").await.unwrap();
+        let state = vault.state.clone();
+        let mut next = tokio::spawn(async move { Follower::new(&state, "v").await.is_some() });
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        let anew = WatcherState::new();
+        let new_turn = anew.turn().await;
+        let mut state = vault.state.write().await;
+        state.vaults.get_mut("v").unwrap().watcher_state = anew;
+        drop(state);
+        drop(turn);
+        let waited = tokio::time::timeout(Duration::from_millis(200), &mut next).await;
+        assert!(waited.is_err());
+        drop(new_turn);
+        assert!(next.await.unwrap());
+    }
+
+    #[cfg(unix)]
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_rebuild_keeps_the_notes_that_cannot_be_read_now() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let files = [
+            ("a/n.md", "word one"),
+            ("b.md", "word two"),
+            ("c.md", "word three"),
+        ];
+        let vault = Vault::read(&files);
+        let closed = vault.root.join("a");
+        let allow = |mode| fs::set_permissions(&closed, fs::Permissions::from_mode(mode)).unwrap();
+        fs::remove_file(vault.root.join("b.md")).unwrap();
+        // Not UTF-8, so this one cannot be read by root either.
+        fs::write(vault.root.join("c.md"), [0xff]).unwrap();
+        write(&vault.root, "d.md", "word four");
+        let expected = Vault::read(&[files[0], files[2], ("d.md", "word four")]);
+        allow(0);
+        let rebuilt = crate::routes::vaults::reindex_vault(
+            State(vault.state.clone()),
+            UrlPath("v".to_string()),
+            axum::extract::Query(serde_json::from_str("{}").unwrap()),
+        )
+        .await;
+        allow(0o755);
+        drop(rebuilt.unwrap());
+        assert_eq!(vault.indexed().await, expected.indexed().await);
+    }
+
+    #[tokio::test]
+    async fn nothing_is_written_for_a_vault_that_was_replaced() {
+        let vault = Vault::read(&[("n.md", "word")]);
+        let before = vault.indexed().await;
+        write(&vault.root, "new.md", "word");
+        let follower = Follower::new(&vault.state, "v").await.unwrap();
+        let changed = Changed {
+            folders: ["".to_string()].into(),
+            ..Changed::default()
+        };
+        follower.watcher_state.set_replaced(true).await;
+        follower.follow(&changed).unwrap_err();
+        assert_eq!(vault.indexed().await, before);
+        follower.watcher_state.set_replaced(false).await;
+
+        // What is written already is waited for.
+        let writing = follower.writing().unwrap();
+        let mut replaced = std::pin::pin!(follower.watcher_state.set_replaced(true));
+        let waited = tokio::time::timeout(Duration::from_millis(100), &mut replaced).await;
+        assert!(waited.is_err());
+        drop(writing);
+        replaced.await;
+        assert!(follower.writing().is_err());
     }
 }

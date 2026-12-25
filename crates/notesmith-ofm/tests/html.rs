@@ -1223,7 +1223,7 @@ fn text_in(note: &Document, id: NodeId) -> String {
         Kind::Text | Kind::Tag | Kind::Yaml => text.to_string(),
         Kind::Escape => text[1..].to_string(),
         Kind::Entity => meaning(text).to_string(),
-        Kind::Info | Kind::Definition | Kind::BlockId => String::new(),
+        Kind::Info | Kind::Definition | Kind::BlockId | Kind::Comment => String::new(),
         Kind::Link => children(&parts, false),
         Kind::TableRow => {
             // Those without a column are not shown.
@@ -1298,7 +1298,7 @@ fn visible(text: &str) -> String {
 
 #[test]
 fn hostile_notes_stay_text() {
-    const PIECES: [&str; 84] = [
+    const PIECES: [&str; 85] = [
         "&#x26;",
         "&#106;avascript",
         "&#106",
@@ -1341,6 +1341,7 @@ fn hostile_notes_stay_text() {
         "](data:image/svg,",
         "](data:text/html,",
         "%",
+        "%%",
         "%41",
         "*",
         "<",
@@ -1549,6 +1550,21 @@ fn tables() {
     // White space at the ends: unicode-grid-nbsp-around-text
     let expected = table(&[&[" dir=\"ltr\">&nbsp;a&nbsp;"]]);
     check("|\u{a0}a\u{a0}|\n|-|", &expected);
+    // At the start of a row it is nothing, also without a `|` there. Captured too.
+    let expected = table(&[&[A, A], &[" dir=\"ltr\">b", " dir=\"ltr\">c"]]);
+    check("a|a\n-|-\n\u{a0}b|c", &expected);
+    // Captured, but not in the corpus yet: before the first `|` of any line it is nothing.
+    // boundary-lines-nbsp-before-pipe-first-line, -delimiter-line, -later-line
+    let expected = table(&[&[A], &[" dir=\"ltr\">b"]]);
+    for source in [
+        "\u{a0}|a|\n|-|\n|b|",
+        "|a|\n\u{a0}|-|\n|b|",
+        "|a|\n|-|\n\u{a0}|b|",
+        // A guess.
+        "\u{3000}|a|\n|-|\n \u{feff}|b|",
+    ] {
+        check(source, &expected);
+    }
 }
 
 /// What a block before the table leaves out at its start stays in a cell.
@@ -1573,7 +1589,6 @@ fn cells_have_the_direction_of_their_first_letter() {
     check_cell("\u{65e5}\u{672c}", "\u{65e5}\u{672c}", "ltr");
     check_cell("\u{1f389}", "\u{1f389}", "auto");
     check_cell("\u{5e9}\u{5dc}", "\u{5e9}\u{5dc}", "rtl");
-    check_cell("\u{a0}", "&nbsp;", "auto");
     // Captured, but not in the corpus yet: what is shown counts, also after an entity and of a wikilink.
     check_cell("&copy; \u{5d0}", "\u{a9} \u{5d0}", "rtl");
     check_cell("1 \u{5d0}", "1 \u{5d0}", "rtl");

@@ -85,6 +85,7 @@ fn build_test_state_with_vaults(
         transcripts: Default::default(),
         permissions: Default::default(),
         vault_watchers: Default::default(),
+        vault_problems: Default::default(),
         access: Default::default(),
     }
 }
@@ -233,12 +234,14 @@ async fn list_vaults_returns_all_registered_vaults() {
             {
                 "name": "alpha",
                 "path": first_root.to_string_lossy(),
-                "is_default": false
+                "is_default": false,
+                "problem": null
             },
             {
                 "name": "beta",
                 "path": second_root.to_string_lossy(),
-                "is_default": true
+                "is_default": true,
+                "problem": null
             }
         ])
     );
@@ -371,16 +374,84 @@ async fn only_this_computer_sets_the_folder_of_a_vault() {
     }
 }
 
+#[tokio::test]
+async fn only_this_computer_deletes_the_files_of_a_vault() {
+    let temp_dir = TempDir::new().unwrap();
+    let vaults = ["alpha", "beta"].map(|name| (name.to_string(), temp_dir.path().join(name)));
+    for (_, root) in &vaults {
+        fs::create_dir_all(root).unwrap();
+    }
+    let config_path = temp_dir.path().join("config/notesmith/config.toml");
+    write_global_config(&config_path, &vaults, Some("alpha"));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let state = build_test_state_with_vaults(&vaults, config_path.clone());
+    let server = tokio::spawn(async move {
+        serve_with_listener(listener, state).await.unwrap();
+    });
+    let client = reqwest::Client::new();
+    let url = format!("http://{address}/api");
+    let (header, value) = ("x-forwarded-for", "192.168.1.5");
+
+    // The answer does not say which vaults there are.
+    for name in ["alpha", "missing"] {
+        let response = client
+            .delete(format!("{url}/app/vaults/{name}?delete_files=true"))
+            .header(header, value)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), reqwest::StatusCode::FORBIDDEN);
+        let body = response.json::<serde_json::Value>().await.unwrap();
+        assert_eq!(body["error"], "only_from_this_computer");
+        let response = client
+            .get(format!("{url}/capabilities"))
+            .header(header, value)
+            .send()
+            .await
+            .unwrap();
+        let capabilities = response.json::<serde_json::Value>().await.unwrap();
+        assert_eq!(capabilities["delete_vault_files_refusal"], body["message"]);
+    }
+    let config = GlobalConfig::load_from(&config_path).unwrap();
+    assert_eq!(config.vaults.len(), 2);
+
+    // Without its files a vault can be removed from everywhere.
+    let response = client
+        .delete(format!("{url}/app/vaults/alpha"))
+        .header(header, value)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), reqwest::StatusCode::NO_CONTENT);
+    assert!(vaults[0].1.exists());
+
+    let response = client
+        .get(format!("{url}/capabilities"))
+        .send()
+        .await
+        .unwrap();
+    let capabilities = response.json::<serde_json::Value>().await.unwrap();
+    assert!(capabilities["delete_vault_files_refusal"].is_null());
+    let response = client
+        .delete(format!("{url}/app/vaults/beta?delete_files=true"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), reqwest::StatusCode::NO_CONTENT);
+    assert!(!vaults[1].1.exists());
+    server.abort();
+}
+
 /// A request that reaches the daemon from another address of the network.
 #[tokio::test]
 async fn a_peer_of_the_network_adds_no_vault() {
     // Sends nothing; finds the address of this computer in its network, if it has one.
     let probe = std::net::UdpSocket::bind("0.0.0.0:0").unwrap();
-    if probe.connect("192.0.2.1:9").is_err() {
-        return;
-    }
+    let connected = probe.connect("192.0.2.1:9").is_ok();
     let ip = probe.local_addr().unwrap().ip();
-    if ip.is_loopback() || ip.is_unspecified() {
+    if !connected || ip.is_loopback() || ip.is_unspecified() {
+        eprintln!("NOT TESTED: this computer has no address in a network");
         return;
     }
     let temp_dir = TempDir::new().unwrap();
@@ -1702,6 +1773,203 @@ async fn patch_note_conflicts_on_a_stale_hash() {
     let response = patch(hash(EDITED)).await.unwrap();
     assert_eq!(response.status(), reqwest::StatusCode::OK);
     assert!(stored_note(&server, "Example.md").contains("owner: me"));
+
+    server.server.abort();
+}
+
+/// A folder that nobody may write to. Root may, so the test says nothing then.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_closed_folder_is_the_reason_and_no_io_error() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let server = TestServer::with_files(&[("In/n.md", "old")]).await;
+    let folder = server.root.join("In");
+    let allow = |mode| fs::set_permissions(&folder, fs::Permissions::from_mode(mode)).unwrap();
+    allow(0o555);
+    let is_root = fs::write(folder.join("probe"), "").is_ok();
+    let client = reqwest::Client::new();
+    use reqwest::Method;
+    let mut answers = Vec::new();
+    for (method, path, body) in [
+        (
+            Method::PUT,
+            "notes/In/n.md",
+            serde_json::json!({ "content": "new" }),
+        ),
+        (
+            Method::POST,
+            "notes-append/In/n.md",
+            serde_json::json!({ "content": "new" }),
+        ),
+        (
+            Method::POST,
+            "notes",
+            serde_json::json!({ "title": "New", "content": "new", "folder": "In" }),
+        ),
+        (Method::DELETE, "notes/In/n.md", serde_json::json!({})),
+    ] {
+        let response = client
+            .request(method, server.url(&format!("/api/v/test-vault/{path}")))
+            .json(&body)
+            .send()
+            .await
+            .unwrap();
+        let status = response.status();
+        answers.push((path, status, response.text().await.unwrap()));
+    }
+    allow(0o755);
+    if !is_root {
+        for (path, status, body) in answers {
+            assert_eq!(status, reqwest::StatusCode::FORBIDDEN, "{path}: {body}");
+            let body: serde_json::Value = serde_json::from_str(&body).unwrap();
+            assert_eq!(body["error"], "folder_read_only", "{path}");
+            let reason = body["message"].as_str().unwrap();
+            assert!(
+                reason.contains("its folder may not be written to"),
+                "{reason}"
+            );
+        }
+        assert_eq!(stored_note(&server, "In/n.md"), "old");
+    }
+
+    server.server.abort();
+}
+
+/// A note with mode 0000. Some requests read it first, and others do not.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_note_that_nobody_may_open_is_no_io_error() {
+    use reqwest::Method;
+    use std::os::unix::fs::PermissionsExt;
+
+    const NOTE: &str = "---\ntype: note\n---\ntext\n";
+    let server = TestServer::with_files(&[("n.md", NOTE)]).await;
+    write_routing_config(&server.root);
+    let note = server.root.join("n.md");
+    fs::set_permissions(&note, fs::Permissions::from_mode(0)).unwrap();
+    let is_root = fs::read(&note).is_ok();
+    let client = reqwest::Client::new();
+    let hash = blake3::hash(NOTE.as_bytes()).to_hex().to_string();
+    let mut answers = Vec::new();
+    for (method, path, body, code) in [
+        (
+            Method::PUT,
+            "notes/n.md",
+            serde_json::json!({ "content": "new" }),
+            "note_read_only",
+        ),
+        (
+            Method::PUT,
+            "notes/n.md",
+            serde_json::json!({ "content": "new", "expected_hash": hash }),
+            "note_read_only",
+        ),
+        (
+            Method::POST,
+            "notes-append/n.md",
+            serde_json::json!({ "content": "new" }),
+            "note_not_readable",
+        ),
+        (
+            Method::POST,
+            "route/apply",
+            serde_json::json!({ "paths": ["n.md"] }),
+            "note_not_readable",
+        ),
+        (
+            Method::GET,
+            "notes/n.md",
+            serde_json::json!({}),
+            "note_not_readable",
+        ),
+    ] {
+        let response = client
+            .request(method, server.url(&format!("/api/v/test-vault/{path}")))
+            .json(&body)
+            .send()
+            .await
+            .unwrap();
+        let status = response.status();
+        answers.push((path, code, status, response.text().await.unwrap()));
+    }
+    if !is_root {
+        for (path, code, status, body) in answers {
+            assert_eq!(status, reqwest::StatusCode::FORBIDDEN, "{path}: {body}");
+            assert!(body.contains(code), "{path}: {body}");
+        }
+        fs::set_permissions(&note, fs::Permissions::from_mode(0o600)).unwrap();
+        assert_eq!(stored_note(&server, "n.md"), NOTE);
+    }
+
+    server.server.abort();
+}
+
+/// Every request that would change the text of a read-only note is told why it may not.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_read_only_note_is_not_changed() {
+    use std::os::unix::fs::PermissionsExt;
+
+    const NOTE: &str = "---\ntype: note\n---\n- [ ] task\n<!-- notesmith:section:begin a/b -->\n<!-- notesmith:section:end a/b -->\n";
+    let server = TestServer::with_files(&[("n.md", NOTE)]).await;
+    write_routing_config(&server.root);
+    let note = server.root.join("n.md");
+    fs::set_permissions(&note, fs::Permissions::from_mode(0o444)).unwrap();
+    let client = reqwest::Client::new();
+    let detail = client
+        .get(server.url("/api/v/test-vault/notes/n.md"))
+        .send()
+        .await
+        .unwrap()
+        .json::<serde_json::Value>()
+        .await
+        .unwrap();
+    let task = &detail["tasks"][0]["content_hash"];
+    let json = |text: &str| serde_json::from_str::<serde_json::Value>(text).unwrap();
+    use reqwest::Method;
+    for (method, path, body) in [
+        (Method::PUT, "notes/n.md", json(r#"{ "content": "new" }"#)),
+        (
+            Method::PATCH,
+            "notes/n.md",
+            json(r#"{ "frontmatter": { "a": 1 } }"#),
+        ),
+        (
+            Method::POST,
+            "notes-append/n.md",
+            json(r#"{ "content": "new" }"#),
+        ),
+        (
+            Method::POST,
+            "notes-section/n.md",
+            json(r#"{ "section_id": "a/b", "content": "new" }"#),
+        ),
+        (
+            Method::POST,
+            "tasks/toggle",
+            serde_json::json!({ "note_path": "n.md", "task_hash": task, "status": "done" }),
+        ),
+        (
+            Method::POST,
+            "route/apply",
+            json(r#"{ "paths": ["n.md"] }"#),
+        ),
+    ] {
+        let response = client
+            .request(method, server.url(&format!("/api/v/test-vault/{path}")))
+            .json(&body)
+            .send()
+            .await
+            .unwrap();
+        let status = response.status();
+        let body = response.text().await.unwrap();
+        assert_eq!(status, reqwest::StatusCode::FORBIDDEN, "{path}: {body}");
+        let body = json(&body);
+        assert_eq!(body["error"], "note_read_only", "{path}");
+        assert_eq!(body["message"], "nothing was saved: n.md is read-only");
+        assert_eq!(stored_note(&server, "n.md"), NOTE, "{path}");
+    }
 
     server.server.abort();
 }

@@ -154,7 +154,7 @@ fn what_is_no_frontmatter() {
 /// headings as `(level content)`, lines across the page as `---`, quotes in `«»`, lists as
 /// `-` or `1` with their items in `‹›`, twice if they are loose, escapes as `^` and the character, and line endings as `/`, or as `!/` if they are hard.
 /// A table is its rows and the marks of its columns, each in `⟨⟩`. HTML is in `⟦⟧` as a block and in `⟨⟩` in a text, and what is shown of an address in `@()`. Links are
-/// `⦅text→address"title"⦆`, images the same after a `!`, references `⦅text⇒[label]⦆`, with `?` instead of the
+/// `⦅text→address"title"⦆`, comments are in `⟪⟫`, images the same after a `!`, references `⦅text⇒[label]⦆`, with `?` instead of the
 /// arrow if there is no definition, and definitions `⦅[label]→address"title"⦆`. Blocks are apart by a space.
 fn short(source: &str) -> String {
     let note = parse(source).unwrap();
@@ -201,6 +201,7 @@ fn short_node(note: &Document, id: NodeId) -> String {
         Kind::Html => format!("⟦{}⟧", children()),
         Kind::InlineHtml => format!("⟨{}⟩", children()),
         Kind::Address => format!("@({})", children()),
+        Kind::Comment => format!("⟪{}⟫", children()),
         Kind::Tag => format!("‹{text}›"),
         Kind::BlockId => format!("‹{text}›"),
         Kind::Emphasis => format!("/{}/", children()),
@@ -514,33 +515,186 @@ fn line_endings_belong_to_the_block() {
     assert_eq!(short(">\n> a\n>  \n"), "«a/ »");
 }
 
-/// Comments are not read yet, but must not have headings of the note in them.
+/// What they say, and what the metadata has of them, is in `comments.rs`.
 #[test]
-fn headings_in_comments() {
+fn comments_as_blocks() {
     // in-comments/heading--then-text-whole-block, comments/malformed-unclosed-block
     let source = "Above\n\n%%\n### Stairs\nText\n%%\n# Below\n";
-    assert_eq!(short(source), "Above %%/### Stairs/Text/%% (1 Below)");
-    assert_eq!(short("%%\na\n\n# b\n\n---\nc\n=\n"), "%%/a # b ---/c/=");
-    assert_eq!(short("%%\n\n\ta%%\n# b\n"), "%% [a%%] (1 b)");
-    // Nor is its first line one, as in in-comments/divider--stars-whole-block.
-    assert_eq!(short("%%\n---\na\n%%\n# b"), "%%/---/a/%% (1 b)");
-    // Its end is the first line of a block, as in in-comments/task--numbered-with-blank-lines.
-    assert_eq!(short("%%\n\na\n\n%%\n# b\n\n# c"), "%% a %% (1 b) (1 c)");
-    assert_eq!(short("%%\n\n%%\n\n# c\n---"), "%% %% (1 c) ---");
-    // The line that closes it is still in it. A guess, as is the rest of this test.
-    assert_eq!(short("%%\n# a %%\n# b"), "%%/# a %% (1 b)");
-    assert_eq!(short("%%\n\n# a %%\n# b"), "%% # a %% (1 b)");
-    // Quotes and lists are text in a comment, and one that is in a quote ends with it.
-    assert_eq!(short("%%\n> a\n\n- b\n%%\n- c"), "%%/> a - b/%% -‹c›");
-    assert_eq!(short("%%\n\n> a\n- b\n%%\n> c"), "%% > a/- b/%% «c»");
-    assert_eq!(short("> %%\n> # a\n\n# b"), "«%%/# a» (1 b)");
+    assert_eq!(short(source), "Above ⟪/### Stairs/Text/⟫ (1 Below)");
+    assert_eq!(short("%%\na\n\n# b\n\n---\nc\n=\n"), "⟪/a//# b//---/c/=⟫");
+    // in-comments/divider--stars-whole-block, task--numbered-with-blank-lines
+    assert_eq!(short("%%\n***\n%%\n\n# b"), "⟪/***/⟫ (1 b)");
+    assert_eq!(short("%%\n\n1. [ ] a\n\n%%\n\nb"), "⟪//1. ⦅ ?⦆ a//⟫ b");
+    assert_eq!(short("%%\n\n%%\n\n# c\n---"), "⟪//⟫ (1 c) ---");
+    // It ends right behind the next `%%`: comments/boundary-percent-marks-end-behind-heading,
+    // in-comments/code-block--percents-in-code
+    assert_eq!(short("%%\n# a %%\n# b"), "⟪/# a ⟫ (1 b)");
+    assert_eq!(
+        short("%%\n```\n%%\n```\nafter\n%%\n"),
+        "⟪/```/⟫ [after/%%/]"
+    );
+    assert_eq!(short("%%\n\n\ta%%\n# b\n"), "⟪//\ta⟫ (1 b)");
+    // Or with what it is in: comments/malformed-never-closed-in-quote, malformed-never-closed-in-item,
+    // across-blocks/comment--from-one-list-to-the-next
+    assert_eq!(short("> %%\n> a\n>\n> # b\n\n# d"), "«⟪/a//# b⟫» (1 d)");
+    assert_eq!(
+        short("- %%\n  a\n\n  # b\n\n  - c\n- d\n\n# e\n"),
+        "--‹⟪/a//# b//- c⟫›‹d› (1 e)"
+    );
+    let source = "- iron\n- %% brass\n\nText\n\n- tin %%\n- lead";
+    assert_eq!(short(source), "-‹iron›‹⟪ brass⟫› Text -‹tin %%›‹lead›");
+    // comments/boundary-open-math-block-within
+    assert_eq!(short("%%\n$$\nx\n%%\n\n# a"), "⟪/$$/x/⟫ (1 a)");
+    // line-endings/boundary-crlf-comment
+    assert_eq!(short("%%\r\na\r\n%%\r\nb\r\n"), "⟪/a/⟫ b");
 }
 
 #[test]
-fn what_ends_comments_and_maths() {
-    // comments/boundary-heading-right-after-the-end and its neighbours: `%%` ends one wherever it is. That a block
-    // can start right after it is left to #321.
-    assert_eq!(short("%%\na\n%% # b\n\n# c"), "%%/a/%% # b (1 c)");
+fn what_starts_a_comment_as_a_block() {
+    // comments/boundary-percent-marks-text-beside-opening-mark, malformed-percent-marks-note-to-self,
+    // boundary-indented-opening, boundary-percent-marks-dollar-on-opening-line
+    let source = "%% TODO: check\nthe date\n%%\n\n# H\n\n- a";
+    assert_eq!(short(source), "⟪ TODO: check/the date/⟫ (1 H) -‹a›");
+    assert_eq!(short("%% note to self\n\n# H"), "⟪ note to self//# H⟫");
+    assert_eq!(
+        short("  %%\n  hidden\n  %%\nshown\n"),
+        "⟪/  hidden/  ⟫ shown"
+    );
+    assert_eq!(short("%% 5 $\n# b\n"), "⟪ 5 $/# b⟫");
+    // It interrupts a paragraph, a list and a table: comments/boundary-percent-marks-marks-below-text,
+    // in-lists/comment--around-items, in-comments/table--between-rows
+    assert_eq!(short("a\n%%\nx\n\n%%\n\n# H\n"), "a ⟪/x//⟫ (1 H)");
+    assert_eq!(
+        short("- iron\n%%\n- hidden\n%%\n- brass\n"),
+        "-‹iron› ⟪/- hidden/⟫ -‹brass›"
+    );
+    let source = "|S|Y|\n|-|-|\n%%\n|T|1|\n%%\n|G|2|\n";
+    assert_eq!(short(source), "⟨S|Y⟩⟨-⟩⟨-⟩ ⟪/|T|1|/⟫ |G|2|");
+    // And a quote, which is a guess.
+    assert_eq!(short("> a\n%%\n> b\n%%\n> c"), "«a» ⟪/> b/⟫ «c»");
+    // Not with another `%` on its line, one is enough: malformed-percent-marks-one-percent-on-opening-line,
+    // malformed-percent-marks-three-percent-then-two, malformed-five-percent
+    assert_eq!(short("%% 5 % a\n# b\n%%"), "%% 5 % a (1 b) ⟪⟫");
+    assert_eq!(short("%%%\n# a\n%%"), "%%% (1 a) ⟪⟫");
+    assert_eq!(short("%%%%%\na\n%%\nb\n"), "⟪⟫%/a ⟪/b⟫");
+    // Nor after text, or in code: malformed-percent-marks-opened-in-text-closed-below, in-comments/list--opened-in-item
+    assert_eq!(short("a %% b\n%%\n\n# H\n"), "a %% b ⟪//# H⟫");
+    assert_eq!(
+        short("- iron %%\n- brass\n- tin %% end\n"),
+        "-‹iron %%›‹brass›‹tin %% end›"
+    );
+    assert_eq!(short("    %%\n# a"), "[%%] (1 a)");
+    // An indented line goes on with a paragraph. Not captured with `%%`.
+    assert_eq!(short("a\n    %%\n# b"), "a/    %% (1 b)");
+    assert_eq!(short("a\n   %%\n# b"), "a ⟪/# b⟫");
+}
+
+#[test]
+fn a_block_can_start_right_after_a_comment() {
+    // comments/boundary-heading-right-after-the-end, boundary-heading-stuck-to-the-end, boundary-text-after-closing
+    assert_eq!(short("%%\na\n%% # b\n\nc\n"), "⟪/a/⟫ (1 b) c");
+    assert_eq!(short("%%\na\n%%# b\n\nc\n"), "⟪/a/⟫ (1 b) c");
+    assert_eq!(short("%%\nhidden\n%% shown\n"), "⟪/hidden/⟫  shown");
+    // boundary-list-right-after-the-end, boundary-quote-right-after-the-end
+    assert_eq!(short("%%\na\n%% - b\n- c\n"), "⟪/a/⟫ -‹b›‹c›");
+    assert_eq!(short("%%\na\n%% > b\n> c\n"), "⟪/a/⟫ «b/c»");
+    // The same names with -in-quote and -in-item.
+    assert_eq!(short("> %%\n> a\n> %% # b\n>\n> c\n"), "«⟪/a/⟫ (1 b) c»");
+    assert_eq!(short("> %%\n> a\n> %% - b\n> - c\n"), "«⟪/a/⟫ -‹b›‹c›»");
+    assert_eq!(short("- %%\n  a\n  %% > b\n  > c\n"), "-‹⟪/a/⟫ «b/c»›");
+    assert_eq!(short("- %%\n  a\n  %% - b\n  - c\n"), "-‹⟪/a/⟫ -‹b›‹c››");
+    // No capture: any other block, also the next comment, and only white space.
+    assert_eq!(short("%%\n%%```\na\n```\nb"), "⟪/⟫ [a] b");
+    assert_eq!(short("%%\n%%    a\nb"), "⟪/⟫ [a] b");
+    assert_eq!(short("%%\n%%|a|\n|-|\n|b|"), "⟪/⟫ ⟨a⟩⟨-⟩⟨b⟩");
+    assert_eq!(short("%%\n%%a\n===\nb"), "⟪/⟫ (1 a) b");
+    assert_eq!(short("%%\na%%%%b\nc\n%%d"), "⟪/a⟫ ⟪b/c/⟫ d");
+    assert_eq!(short("%%\n%% %%a%% b"), "⟪/⟫  ⟪a⟫ b");
+    assert_eq!(short("%%\n%%  \n\nb"), "⟪/⟫ b");
+    assert_eq!(short("> %%\n> %%\nb"), "«⟪/⟫ b»");
+    // The places are those in the file.
+    let note = parse("%%\né\n%% # b\n").unwrap();
+    let spans: Vec<_> = note.children(note.root()).map(|id| note.span(id)).collect();
+    assert_eq!(spans, [0..8, 8..12]);
+}
+
+#[test]
+fn comments_in_a_text() {
+    // comments/minimal-inline, boundary-empty, boundary-space-only, boundary-two-in-line, unicode-touching-cjk
+    assert_eq!(short("a %%hidden%% b"), "a ⟪hidden⟫ b");
+    assert_eq!(short("a %%%% b"), "a ⟪⟫ b");
+    assert_eq!(short("a %% %% b"), "a ⟪ ⟫ b");
+    assert_eq!(short("%%a%% b %%c%% d"), "⟪a⟫ b ⟪c⟫ d");
+    assert_eq!(short("文%%字%%列"), "文⟪字⟫列");
+    // malformed-three-percent, beside-text/comment--percent-signs, malformed-single-percent
+    assert_eq!(short("a %%%b%%% c"), "a ⟪%b⟫% c");
+    assert_eq!(
+        short("50%%% and 50 %% of 100 %% left"),
+        "50⟪% and 50 ⟫ of 100 %% left"
+    );
+    assert_eq!(short("50% a %b% c"), "50% a %b% c");
+    // boundary-percent-marks-closed-then-opened-in-line
+    assert_eq!(short("%%a%% b %%c\n# d\n"), "⟪a⟫ b %%c (1 d)");
+    // It ends on its line: boundary-across-lines, boundary-across-paragraphs
+    assert_eq!(short("a %%hidden\nstill%% b"), "a %%hidden/still%% b");
+    assert_eq!(short("a %%hidden\n\nstill%% b"), "a %%hidden still%% b");
+    // in-comments/tag--plain-between-lines, highlight--word-in-line
+    assert_eq!(short("One %%two\n#a\nb%% c"), "One %%two/‹#a›/b%% c");
+    // In a heading, a cell, a link and emphasis: boundary-in-heading, boundary-in-link-text,
+    // tables/boundary-comment-in-cell, in-emphasis/comment--word-italic
+    assert_eq!(short("# a %%b%% c"), "(1 a ⟪b⟫ c)");
+    assert_eq!(short("[a %%b%% c](d)"), "⦅a ⟪b⟫ c→d⦆");
+    assert_eq!(
+        short("|a %%x%%|b|\n|-|-|\n|%%c%%|d|"),
+        "⟨a ⟪x⟫|b⟩⟨-⟩⟨-⟩⟨⟪c⟫|d⟩"
+    );
+    assert_eq!(short("*%%secret%%* with"), "/⟪secret⟫/ with");
+    // in-tables/comment--over-two-cells
+    assert_eq!(
+        short("|A|B|\n|-|-|\n|a %%b|c%% d|"),
+        "⟨A|B⟩⟨-⟩⟨-⟩⟨a %%b|c%% d⟩"
+    );
+}
+
+#[test]
+fn what_starts_first_counts_beside_a_comment() {
+    // comments/malformed-closing-in-code, boundary-in-code, boundary-escaped
+    assert_eq!(short("a %%b `%%` c"), "a ⟪b `⟫` c");
+    assert_eq!(short("`%%a%%`"), "<%%a%%>");
+    assert_eq!(short("\\%\\%a%% and \\%%b%%"), "^%^%a⟪ and \\⟫b%%");
+    // emphasis/boundary-stars-star-in-comment, links/malformed-link-end-in-comment
+    assert_eq!(short("*a %%b* c%% d* e"), "/a %%b/ c%% d* e");
+    assert_eq!(short("[a %%b](c)%% d](e)"), "⦅a %%b→c⦆%% d](e)");
+    // boundary-html-within, boundary-open-html-within, malformed-percent-marks-html-comment-across-the-end,
+    // in-html/comment--in-attribute
+    assert_eq!(short("a %%<b>c</b>%% d"), "a ⟪⟨<b>⟩c⟨</b>⟩⟫ d");
+    assert_eq!(short("a %%<b>c%% d"), "a ⟪⟨<b>⟩c⟫ d");
+    assert_eq!(short("%% <!-- %% --> x"), "⟪ <!-- ⟫ --> x");
+    assert_eq!(
+        short("<b c=\"%%x%%\">d</b> <!-- %%y -->e%%"),
+        "⟨<b c=\"%%x%%\">⟩d⟨</b>⟩ ⟨<!-- %%y -->⟩e%%"
+    );
+    // What is in it does not go on over its end: in-comments/wikilink--closing-in-target. The others are guesses.
+    assert_eq!(
+        short("Go %%to [[Harb%%our]] now"),
+        "Go ⟪to [[Harb⟫our]] now"
+    );
+    assert_eq!(short("%%a [b%%c](d) [e](f)"), "⟪a [b⟫c](d) ⦅e→f⦆");
+    assert_eq!(short("%%*a%%b*"), "⟪*a⟫b*");
+    assert_eq!(short("%% <b c=\"%%\"> d"), "⟪ <b c=\"⟫\"> d");
+    assert_eq!(
+        short("%% www.a.bc %% www.a.bc/%%"),
+        "⟪ @(www.a.bc) ⟫ @(www.a.bc/%%)"
+    );
+    // Nor over its end that comes after what is in it: in-link-text/comment--with-spaces-wikilink
+    assert_eq!(short("%%a [[b]]%% [[c|%% d %%]]"), "⟪a {b}⟫ {c|%% d %%}");
+    // math/boundary-comment-inside: it is a part of the maths, which is text until it is read.
+    assert_eq!(short("$a %%c%% b$ %%d%%"), "$a %%c%% b$ ⟪d⟫");
+    assert_eq!(short("a %%$x%% b$ c"), "a ⟪$x⟫ b$ c");
+}
+
+#[test]
+fn what_ends_maths() {
     // math/boundary-heading-right-after-the-end, …-stuck-to-the-end, boundary-list-right-after-the-end: with
     // something after it, `$$` ends nothing.
     assert_eq!(short("$$\nx\n$$ # b\n\n# c"), "$$/x/$$ # b # c");
@@ -556,66 +710,40 @@ fn what_ends_comments_and_maths() {
     assert_eq!(short("$$\nx\n$$  \n\n# c"), "$$/x/$$   (1 c)");
     assert_eq!(short("$$\nx\n$$\t\n\n# c"), "$$/x/$$\t # c");
     assert_eq!(short("$$\nx\n$$ y\n\n# c"), "$$/x/$$ y # c");
-    // comments/malformed-never-closed-in-quote, math/malformed-never-closed-in-item
-    assert_eq!(short("> %%\n> a\n>\n> # b\n\n# d"), "«%%/a # b» (1 d)");
+    // math/malformed-never-closed-in-item
     assert_eq!(short("- $$\n  x\n\n  # b\n\n# e"), "--‹$$/x # b› (1 e)");
-    // comments/boundary-open-math-block-within, math/boundary-block-comment-across-the-end: the first one counts.
-    assert_eq!(short("%%\n$$\nx\n%%\n\n# a"), "%%/$$/x/%% (1 a)");
+    // math/boundary-block-comment-across-the-end: the first one counts.
     assert_eq!(short("$$\nx\n%%\n$$\n\n# a"), "$$/x/%%/$$ (1 a)");
+    assert_eq!(short("$$\n\n%%\nx\n$$\n\n# a"), "$$ %%/x/$$ (1 a)");
 }
 
 #[test]
-fn comments_and_maths_with_text_after_the_mark() {
+fn maths_with_text_after_the_mark() {
     // Not in the corpus yet, but captured: a mark at the start of a line opens one, text after it or not.
-    let source = "%% TODO: check\nthe date\n%%\n\n# H\n\n- a";
-    assert_eq!(short(source), "%% TODO: check/the date/%% (1 H) -‹a›");
     let source = "$$\\begin{aligned}\na &= b\n\\end{aligned}\n$$\n\n# H\n\n- a";
     let expected = "$$\\begin{aligned}/a &= b/\\end{aligned}/$$ (1 H) -‹a›";
     assert_eq!(short(source), expected);
     // Text before it keeps it from that, so the last line opens one.
     assert_eq!(short("So $$x\n= 1\n$$\n\n# H"), "So $$x/= 1/$$ # H");
     // The same in quotes and lists, which end what is open.
-    let source = "> %% a\n> # b\n>\n> - c\n> %%\n>\n> # H\n\n# I";
-    assert_eq!(short(source), "«%% a/# b - c/%% (1 H)» (1 I)");
     let source = "- $$x\n  > y\n  $$\n\n  # H\n- So $$x\n  $$\n\n  # y\n\n# I";
     let expected = "--‹$$x/> y/$$ (1 H)›‹So $$x/$$ # y› (1 I)";
     assert_eq!(short(source), expected);
-    // across-blocks/comment--from-one-list-to-the-next
-    let source = "- iron\n- %% brass\n\nText\n\n- tin %%\n- lead";
-    let expected = "-‹iron›‹%% brass› Text -‹tin %%›‹lead›";
-    assert_eq!(short(source), expected);
-    // math/boundary-across-paragraphs, comments/malformed-five-percent
+    // math/boundary-across-paragraphs
     assert_eq!(short("$$a\n\n# b$$\n# c"), "$$a # b$$ (1 c)");
-    assert_eq!(short("%%%%%\n# a\n%%\n# b"), "%%%%% (1 a) %%/# b");
-    // Not if its character is in the rest of the line, once is enough: comments/boundary-with-markdown,
-    // boundary-two-in-line, math/malformed-empty-inline, malformed-uneven, malformed-triple-dollars
-    for line in [
-        "%%a%% b",
-        "%%a%% b %%c%% d",
-        "$$x$$",
-        "$$ and $ $",
-        "$$x$ and $y$$",
-        "$$$x$$$",
-    ] {
+    // Not if its character is in the rest of the line, once is enough: math/malformed-empty-inline,
+    // malformed-uneven, malformed-triple-dollars
+    for line in ["$$x$$", "$$ and $ $", "$$x$ and $y$$", "$$$x$$$"] {
         assert_eq!(short(&format!("{line}\n# b")), format!("{line} (1 b)"));
         let source = format!("a\n{line}\n# b");
         assert_eq!(short(&source), format!("a/{line} (1 b)"));
     }
-    // comments/boundary-indented-opening
-    assert_eq!(short("  %% a\n# b\n  %%\nc"), "  %% a/# b/  %%/c");
     // Not in the corpus yet, but captured.
-    assert_eq!(short("%%a%% b %%c\n# d"), "%%a%% b %%c (1 d)");
     assert_eq!(short("$$a $b\n# c"), "$$a $b (1 c)");
     assert_eq!(short("$$x$$ and more\n# H"), "$$x$$ and more (1 H)");
-    assert_eq!(short("%% 5 % a\n# b\n%%"), "%% 5 % a (1 b) %%");
-    assert_eq!(short("%%%\n# a\n%%"), "%%% (1 a) %%");
-    assert_eq!(short("a %% b\n%%\n\n# H"), "a %% b/%% # H");
     // Without an end, all is hidden.
-    let source = "%% note to self\n\n# H\n\n- a";
-    assert_eq!(short(source), "%% note to self # H - a");
     assert_eq!(short("$$ 5\n\n# H\n\n- a"), "$$ 5 # H - a");
     // The character of the other mark has no meaning. A guess.
-    assert_eq!(short("%% 5 $\n# b"), "%% 5 $/# b");
     assert_eq!(short("$$ 5 %\n# b"), "$$ 5 %/# b");
 }
 
@@ -627,11 +755,9 @@ fn blocks_in_maths() {
     assert_eq!(short("$$\n- c\n$$\n"), "$$/- c/$$");
     // Each ends with its own mark. A guess.
     assert_eq!(short("$$\n%%\n- a\n$$\n- b"), "$$/%%/- a/$$ -‹b›");
-    assert_eq!(short("%%\n$$\n- a\n%%\n- b"), "%%/$$/- a/%% -‹b›");
     // Also in a paragraph, by math/boundary-text-around-block, and then it goes on over blank lines.
     let source = "a\n$$\nx\n\n$$\n\n# b\n\n- c\n";
     assert_eq!(short(source), "a/$$/x $$ (1 b) -‹c›");
-    assert_eq!(short("a\n%%\n# b\n\n- c\n%%\n# d"), "a/%%/# b - c/%% (1 d)");
     assert_eq!(short("a\n$$\n- b\n$$\n- c"), "a/$$/- b/$$ -‹c›");
     // But not in code: code-blocks/boundary-open-math-block-inside
     assert_eq!(short("```\n$$\n```\n# a"), "[$$] (1 a)");
@@ -928,10 +1054,8 @@ fn entities_after_a_fence_and_in_addresses() {
     // commonmark/entity-and-numeric-character-references/977eed4b55
     let source = "``` f&ouml;&ouml;\nfoo\n```";
     assert_eq!(short(source), "[f‘&ouml;’‘&ouml;’|foo]");
-    // What takes an address or a tag for itself: a link, and a comment, whose syntax is not read yet. A guess until
-    // then, so that nothing is cut in two.
+    // A link takes an address for itself.
     assert_eq!(short("[a](<https://a.b>)"), "⦅a→https://a.b⦆");
-    assert_eq!(short("%% <b c=\"%%\"> d"), "%% <b c=\"%%\"> d");
     // Without that, each is one.
     assert_eq!(short("a <https://a.b/|c>"), "a @(https://a.b/|c)");
     assert_eq!(short("a <b c=\"%%\"> d"), "a ⟨<b c=\"%%\">⟩ d");
@@ -967,12 +1091,7 @@ fn wikilinks() {
     // Whichever starts first counts.
     assert_eq!(short("`[[a]]` [[b `c]] d`"), "<[[a]]> {b `c} d`");
     assert_eq!(short("    [[a]]"), "[[[a]]]");
-    // In comments, whose syntax is not read yet.
     assert_eq!(short("| a |\n| b |\n| [[b|c]] |"), "| a |/| b |/| {b|c} |");
-    // in-comments/wikilink--closing-in-target, comments/boundary-with-markdown,
-    // in-link-text/comment--with-spaces-wikilink
-    assert_eq!(short("%%a [[b%%c]] d"), "%%a [[b%%c]] d");
-    assert_eq!(short("%%a [[b]]%% [[c|%% d %%]]"), "%%a {b}%% {c|%% d %%}");
     // note-links/malformed-wikilink-inside, wikilinks/boundary-followed-by-parentheses
     assert_eq!(short("[a]([[b]])"), "⦅a→[[b]]⦆");
     assert_eq!(short("[[a]]([[b]]) ]([[c]])"), "{a}({b}) ]({c})");
@@ -1258,14 +1377,8 @@ fn definitions() {
     assert_eq!(short("[a]: b 'c\n \nd'\t\ne"), "⦅[a]→b\"c/ /d\"⦆ e");
     assert_eq!(short("[a]: b&copy=c '&copy'"), "⦅[a]→b&copy=c\"‘&copy’\"⦆");
     assert_eq!(short("[a]: b\\*c '\\*\\\nd'"), "⦅[a]→b^*c\"^*^\nd\"⦆");
-    // A comment hides them: the rule is that of blocks, see `headings_in_comments`.
-    assert_eq!(short("%%\n[a]: b\n%%"), "%%/⦅a?⦆: b/%%");
-}
-
-/// Limits of what else is not read yet. See `wikilinks` for the captures.
-#[test]
-fn links_in_tables_and_comments() {
-    assert_eq!(short("%%a [b%%c](d) [e](f)"), "%%a [b%%c](d) ⦅e→f⦆");
+    // A comment hides them: the rule is that of blocks, see `comments_as_blocks`.
+    assert_eq!(short("%%\n[a]: b\n%%"), "⟪/⦅a?⦆: b/⟫");
 }
 
 /// The columns and the rows, with a `|` between cells.
@@ -1532,6 +1645,7 @@ fn links_have_a_limit() {
         ("*c*", "/c/"),
         ("**c**", "+c+"),
         ("~~c~~", "-c-"),
+        ("%%c%%", "⟪c⟫"),
     ] {
         for depth in [2, DEEPEST_INLINE] {
             let last = format!("⦅a ⟨</a>⟩ {expected}→b⦆");
@@ -1540,6 +1654,11 @@ fn links_have_a_limit() {
         let text = nested(DEEPEST_INLINE + 1, inside);
         assert!(!text.contains(expected), "{text}");
         assert_eq!(text.matches('⦅').count(), DEEPEST_INLINE + 1, "{text}");
+        if inside == "%%c%%" {
+            // It stays hidden, but nothing in it is read.
+            assert!(text.contains("⦅a </a> ⟪⟫→b⦆"), "{text}");
+            continue;
+        }
         // The tag before it needs room too.
         assert!(text.contains(&format!("⦅a </a> {inside}→b⦆")), "{text}");
     }
@@ -1667,11 +1786,11 @@ fn what_html_interrupts() {
 }
 
 #[test]
-fn html_in_comments_and_maths_is_no_block() {
+fn html_in_comments_is_no_block() {
     // No capture has this. It follows from the headings and lists there.
     assert_eq!(
         short("%%\n<div>\n\n<b>\n%%\n\n<b>"),
-        "%%/⟨<div>⟩ ⟨<b>⟩/%% ⟦<b>⟧"
+        "⟪/⟨<div>⟩//⟨<b>⟩/⟫ ⟦<b>⟧"
     );
 }
 
