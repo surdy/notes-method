@@ -5,13 +5,24 @@
 //! would create the folder where the drive belongs.
 
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, HashMap},
     fmt, fs, io,
     path::{Path, PathBuf},
-    sync::{Arc, Mutex, MutexGuard},
+    sync::{Arc, Mutex, MutexGuard, PoisonError, mpsc},
+    thread,
+    time::Duration,
 };
 
+use notesmith_git::HeldDeletions;
 use notesmith_index::VaultCache;
+use rusqlite::{Connection, OpenFlags};
+use tokio::{
+    sync::watch,
+    time::{Instant, timeout_at},
+};
+
+/// How long a folder has to answer. A disk that sleeps needs some seconds to start.
+const ANSWER_TIME: Duration = Duration::from_secs(10);
 
 /// Why a folder cannot be used as a vault now, as text for the user.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -25,8 +36,9 @@ enum Kind {
     Missing,
     NoFolder,
     Unreadable(String),
-    /// There were notes, and now there is not even a settings folder. The place where a drive
-    /// is connected looks like that without the drive.
+    NoAnswer,
+    /// There were notes, and now there are none, and not even a settings folder. The place
+    /// where a drive is connected looks like that without the drive.
     Emptied,
 }
 
@@ -40,9 +52,13 @@ impl fmt::Display for FolderProblem {
             ),
             Kind::NoFolder => write!(f, "{path} is not a folder."),
             Kind::Unreadable(reason) => write!(f, "The folder {path} cannot be read: {reason}"),
+            Kind::NoAnswer => write!(
+                f,
+                "The folder {path} does not answer. If it is on a network drive, check the connection."
+            ),
             Kind::Emptied => write!(
                 f,
-                "The folder {path} had notes and is empty now. If it is on another drive, connect that. To use it as an empty vault, create a folder named .notesmith in it."
+                "The folder {path} had notes and has none now. If it is on another drive, connect that. To use it as an empty vault, create a folder named .notesmith in it."
             ),
         }
     }
@@ -52,14 +68,17 @@ impl std::error::Error for FolderProblem {}
 
 impl FolderProblem {
     /// Whether it makes sense to load the vault again, which takes a while.
-    fn may_be_over(&self, path: &Path) -> bool {
-        check_vault_folder(path).is_ok()
-            && (self.path != path || self.kind != Kind::Emptied || !is_empty(path))
+    fn is_over(&self, path: &Path) -> Result<(), FolderProblem> {
+        check_vault_folder(path)?;
+        if self.kind == Kind::Emptied && self.path == path && looks_emptied(path) {
+            return Err(self.clone());
+        }
+        Ok(())
     }
 }
 
-/// Whether `path` is a folder that can be read.
-pub fn check_vault_folder(path: &Path) -> Result<(), FolderProblem> {
+/// Whether `path` is a folder that can be read. Waits for a drive as long as that takes.
+fn check_vault_folder(path: &Path) -> Result<(), FolderProblem> {
     let is_folder = fs::metadata(path).and_then(|metadata| {
         if metadata.is_dir() {
             // A network drive that is gone can still be mounted.
@@ -81,43 +100,86 @@ pub fn check_vault_folder(path: &Path) -> Result<(), FolderProblem> {
         }
         Err(error) => Kind::Unreadable(error.to_string()),
     };
-    Err(FolderProblem {
-        path: path.to_path_buf(),
-        kind,
-    })
+    Err(problem(path, kind))
+}
+
+/// Whether `path` is a folder that can be read, and answers in time.
+pub fn check_vault_folder_in_time(path: &Path) -> Result<(), FolderProblem> {
+    let folder = path.to_path_buf();
+    in_time(path, ANSWER_TIME, move || check_vault_folder(&folder))
+}
+
+/// A thread that waits for a drive cannot be stopped, so it must not be one of the runtime,
+/// which waits for all of its threads at the end.
+fn in_time(
+    path: &Path,
+    time: Duration,
+    check: impl FnOnce() -> Result<(), FolderProblem> + Send + 'static,
+) -> Result<(), FolderProblem> {
+    let (sender, receiver) = mpsc::channel();
+    thread::spawn(move || sender.send(check()));
+    match receiver.recv_timeout(time) {
+        Err(mpsc::RecvTimeoutError::Timeout) => Err(problem(path, Kind::NoAnswer)),
+        answer => answer.unwrap_or(Ok(())),
+    }
 }
 
 /// [`check_vault_folder`] for a vault whose notes may have been indexed before.
-pub fn check_indexed_vault_folder(
+pub(crate) fn check_indexed_vault_folder(
     path: &Path,
     vault_name: &str,
     cache: &VaultCache,
 ) -> Result<(), FolderProblem> {
     check_vault_folder(path)?;
-    if is_empty(path) && has_notes(cache, vault_name) {
-        return Err(FolderProblem {
-            path: path.to_path_buf(),
-            kind: Kind::Emptied,
-        });
+    if looks_emptied(path) && has_notes(cache, vault_name) {
+        return Err(problem(path, Kind::Emptied));
     }
     Ok(())
 }
 
-pub(crate) fn is_empty(folder: &Path) -> bool {
-    fs::read_dir(folder).is_ok_and(|mut entries| entries.next().is_none())
+fn problem(path: &Path, kind: Kind) -> FolderProblem {
+    let path = path.to_path_buf();
+    FolderProblem { path, kind }
 }
 
+/// Systems leave files of their own in folders, so those do not count.
+fn looks_emptied(folder: &Path) -> bool {
+    if folder.join(".notesmith").exists() {
+        return false;
+    }
+    let is_reserved = |entry: &walkdir::DirEntry| {
+        notesmith_core::is_reserved_folder(&entry.file_name().to_string_lossy())
+    };
+    let mut entries = walkdir::WalkDir::new(folder)
+        .into_iter()
+        .filter_entry(|entry| entry.depth() == 0 || !is_reserved(entry))
+        .flatten();
+    !entries.any(|entry| notesmith_core::is_markdown_file_name(entry.path()))
+}
+
+/// On a connection of its own: the one of the vault can be in use for long.
 fn has_notes(cache: &VaultCache, vault_name: &str) -> bool {
+    let flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_URI;
     let sql = "SELECT EXISTS (SELECT 1 FROM notes WHERE vault_name = ?1)";
-    let found = cache
-        .connection()
-        .query_row(sql, [vault_name], |row| row.get(0));
-    found.unwrap_or(false)
+    let found = Connection::open_with_flags(cache.address(), flags)
+        .and_then(|connection| connection.query_row(sql, [vault_name], |row| row.get(0)));
+    found.unwrap_or_else(|error| {
+        tracing::warn!(vault = %vault_name, "cannot tell whether the index has notes: {error}");
+        false
+    })
 }
 
-/// Why registered vaults are not served, by name.
+/// What is known about the folders of the vaults, by the name of the vault.
 #[derive(Debug, Clone, Default)]
-pub struct VaultProblems(Arc<Mutex<BTreeMap<String, VaultProblem>>>);
+pub struct VaultProblems {
+    /// Why registered vaults are not served.
+    problems: Arc<Mutex<BTreeMap<String, VaultProblem>>>,
+    checks: Arc<Mutex<HashMap<String, RunningCheck>>>,
+    /// For the vaults that are served.
+    held_deletions: Arc<Mutex<HashMap<String, HeldDeletions>>>,
+    #[cfg(test)]
+    pub(crate) answer_time: Option<Duration>,
+}
 
 #[derive(Debug, Clone)]
 struct VaultProblem {
@@ -126,45 +188,140 @@ struct VaultProblem {
     folder: Option<FolderProblem>,
 }
 
+#[derive(Debug, Clone)]
+struct RunningCheck {
+    started: Instant,
+    /// Closed when the check is over.
+    answer: watch::Receiver<Option<Result<(), FolderProblem>>>,
+}
+
 impl VaultProblems {
     pub(crate) fn record(&self, vault_name: &str, error: &anyhow::Error) {
-        let folder = error
-            .chain()
-            .find_map(|cause| cause.downcast_ref::<FolderProblem>())
-            .cloned();
+        let folder = folder_problem(error).cloned();
         let message = match &folder {
             Some(problem) => problem.to_string(),
             None => format!("{error:#}"),
         };
         let problem = VaultProblem { message, folder };
-        self.lock().insert(vault_name.to_string(), problem);
+        lock(&self.problems).insert(vault_name.to_string(), problem);
     }
 
     pub(crate) fn clear(&self, vault_name: &str) {
-        self.lock().remove(vault_name);
+        lock(&self.problems).remove(vault_name);
     }
 
     pub(crate) fn message(&self, vault_name: &str) -> Option<String> {
-        Some(self.lock().get(vault_name)?.message.clone())
+        Some(lock(&self.problems).get(vault_name)?.message.clone())
     }
 
     /// The vaults that wait for their folder.
     pub(crate) fn waiting(&self) -> Vec<String> {
-        let problems = self.lock();
+        let problems = lock(&self.problems);
         let waiting = problems.iter().filter(|(_, p)| p.folder.is_some());
         waiting.map(|(name, _)| name.clone()).collect()
     }
 
-    pub(crate) fn may_be_over(&self, vault_name: &str, path: &Path) -> bool {
-        let problem = self.lock().get(vault_name).cloned();
-        problem
-            .and_then(|problem| problem.folder)
-            .is_some_and(|folder| folder.may_be_over(path))
+    /// Whether the folder of a vault that is not served may be usable now.
+    pub(crate) async fn is_over(&self, vault_name: &str, path: &Path) -> bool {
+        let problem = lock(&self.problems).get(vault_name).cloned();
+        let Some(problem) = problem.and_then(|problem| problem.folder) else {
+            return false;
+        };
+        let folder = path.to_path_buf();
+        let check = move || problem.is_over(&folder);
+        self.check(vault_name, path, check).await.is_ok()
     }
 
-    fn lock(&self) -> MutexGuard<'_, BTreeMap<String, VaultProblem>> {
-        self.0.lock().expect("vault problems poisoned")
+    /// Whether the folder of a vault that is served is still there. Do not hold a lock
+    /// meanwhile: a drive can take long to answer.
+    pub(crate) async fn check_served(
+        &self,
+        vault_name: &str,
+        root: &Path,
+        cache: &Arc<VaultCache>,
+    ) -> Result<(), FolderProblem> {
+        let (name, folder, cache) = (vault_name.to_string(), root.to_path_buf(), cache.clone());
+        let check = move || check_indexed_vault_folder(&folder, &name, &cache);
+        self.check(vault_name, root, check).await
     }
+
+    /// `error`, or the problem of the folder that explains it.
+    pub(crate) async fn explain(
+        &self,
+        vault_name: &str,
+        path: &Path,
+        error: anyhow::Error,
+    ) -> anyhow::Error {
+        if folder_problem(&error).is_some() {
+            return error;
+        }
+        let folder = path.to_path_buf();
+        let check = move || check_vault_folder(&folder);
+        let checked = self.check(vault_name, path, check).await;
+        checked.err().map_or(error, anyhow::Error::from)
+    }
+
+    /// Run `check` in time. While one for the vault still waits for the drive, no other is
+    /// started: each would keep a thread.
+    async fn check(
+        &self,
+        vault_name: &str,
+        path: &Path,
+        check: impl FnOnce() -> Result<(), FolderProblem> + Send + 'static,
+    ) -> Result<(), FolderProblem> {
+        let mut running = {
+            let mut checks = lock(&self.checks);
+            let running = checks.get(vault_name).cloned();
+            running
+                .filter(|running| running.answer.has_changed().is_ok())
+                .unwrap_or_else(|| {
+                    let (sender, answer) = watch::channel(None);
+                    thread::spawn(move || sender.send(Some(check())));
+                    let started = Instant::now();
+                    let running = RunningCheck { started, answer };
+                    checks.insert(vault_name.to_string(), running.clone());
+                    running
+                })
+        };
+        let end = running.started + self.answer_time();
+        match timeout_at(end, running.answer.wait_for(Option::is_some)).await {
+            Ok(Ok(answer)) => answer.clone().unwrap_or(Ok(())),
+            Ok(Err(_)) => Ok(()),
+            Err(_) => Err(problem(path, Kind::NoAnswer)),
+        }
+    }
+
+    #[cfg(not(test))]
+    fn answer_time(&self) -> Duration {
+        ANSWER_TIME
+    }
+
+    #[cfg(test)]
+    fn answer_time(&self) -> Duration {
+        self.answer_time.unwrap_or(ANSWER_TIME)
+    }
+
+    /// Which deletions the commits of a vault leave out for now.
+    pub(crate) fn held_deletions(&self, vault_name: &str) -> HeldDeletions {
+        let mut held = lock(&self.held_deletions);
+        held.entry(vault_name.to_string()).or_default().clone()
+    }
+
+    /// To be called when a vault is not served anymore. Its folder can be another one, or
+    /// incomplete, when it is loaded again.
+    pub(crate) fn forget_held_deletions(&self, vault_name: &str) {
+        lock(&self.held_deletions).remove(vault_name);
+    }
+}
+
+fn folder_problem(error: &anyhow::Error) -> Option<&FolderProblem> {
+    error
+        .chain()
+        .find_map(|cause| cause.downcast_ref::<FolderProblem>())
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 #[cfg(test)]
@@ -189,17 +346,102 @@ mod tests {
     }
 
     /// Loading takes a while, so it is not tried again without a reason.
-    #[test]
-    fn an_emptied_folder_is_waited_for_until_something_is_in_it() {
+    #[tokio::test]
+    async fn an_emptied_folder_is_waited_for_until_a_note_is_in_it() {
         let dir = tempfile::tempdir().unwrap();
         let problems = VaultProblems::default();
-        let path = dir.path().to_path_buf();
-        let kind = Kind::Emptied;
-        problems.record("work", &FolderProblem { path, kind }.into());
+        problems.record("work", &problem(dir.path(), Kind::Emptied).into());
         assert_eq!(problems.waiting(), ["work"]);
-        assert!(!problems.may_be_over("work", dir.path()));
+        fs::write(dir.path().join(".DS_Store"), "").unwrap();
+        assert!(!problems.is_over("work", dir.path()).await);
+        // The registration may have another path meanwhile, of a vault without notes.
+        let other = tempfile::tempdir().unwrap();
+        assert!(problems.is_over("work", other.path()).await);
+        assert!(!problems.is_over("work", &dir.path().join("missing")).await);
+
         fs::write(dir.path().join("Note.md"), "").unwrap();
-        assert!(problems.may_be_over("work", dir.path()));
+        assert!(problems.is_over("work", dir.path()).await);
+        assert!(!problems.is_over("unknown", dir.path()).await);
+    }
+
+    #[test]
+    fn a_folder_is_emptied_only_if_the_index_has_notes() {
+        let cache = VaultCache::open_in_memory().unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let check = || check_indexed_vault_folder(root, "work", &cache);
+        assert_eq!(check(), Ok(()));
+
+        let id = notesmith_core::VaultName::new("work");
+        let path = notesmith_core::VaultPath::new("a.md");
+        let note = notesmith_vault::parse_note(&id, &path, "# A");
+        cache.reindex("work", &[note]).unwrap();
+        // It is not asked for with the connection of the vault, which can be in use for long.
+        let in_use = cache.connection();
+        assert_eq!(check().unwrap_err().kind, Kind::Emptied);
+        assert_eq!(check_indexed_vault_folder(root, "other", &cache), Ok(()));
+        drop(in_use);
+
+        // What systems and programs leave behind.
+        fs::write(root.join(".DS_Store"), "").unwrap();
+        fs::create_dir_all(root.join("folder/.obsidian")).unwrap();
+        fs::write(root.join("folder/.obsidian/a.md"), "").unwrap();
+        assert_eq!(check().unwrap_err().kind, Kind::Emptied);
+
+        fs::write(root.join("folder/b.MD"), "").unwrap();
+        assert_eq!(check(), Ok(()));
+        fs::remove_file(root.join("folder/b.MD")).unwrap();
+        fs::create_dir(root.join(".notesmith")).unwrap();
+        assert_eq!(check(), Ok(()));
+    }
+
+    #[tokio::test]
+    async fn a_drive_that_hangs_holds_up_only_its_own_vault() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut problems = VaultProblems::default();
+        problems.answer_time = Some(Duration::from_millis(300));
+        let (release, hang) = mpsc::channel::<()>();
+        let check = move || {
+            hang.recv().unwrap();
+            Ok(())
+        };
+        let path = dir.path();
+        let began = std::time::Instant::now();
+        let stuck = problems.check("stuck", path, check).await;
+        assert!(began.elapsed() < Duration::from_secs(10));
+        assert_eq!(stuck.unwrap_err().kind, Kind::NoAnswer);
+
+        // The next ones do not wait again, and start no other thread.
+        let began = std::time::Instant::now();
+        for _ in 0..50 {
+            let check = || panic!("a second check was started");
+            let again = problems.check("stuck", path, check).await;
+            assert_eq!(again.unwrap_err().kind, Kind::NoAnswer);
+        }
+        assert!(began.elapsed() < Duration::from_millis(250));
+        assert_eq!(problems.check("other", path, || Ok(())).await, Ok(()));
+
+        release.send(()).unwrap();
+        while lock(&problems.checks)["stuck"].answer.has_changed().is_ok() {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        let missing = path.join("missing");
+        let check = move || check_vault_folder(&missing);
+        let next = problems.check("stuck", path, check).await;
+        assert_eq!(next.unwrap_err().kind, Kind::Missing);
+    }
+
+    #[test]
+    fn a_folder_has_limited_time_to_answer() {
+        let path = Path::new("/drive");
+        let (_keep, hang) = mpsc::channel::<()>();
+        let wait = move || {
+            let _ = hang.recv();
+            Ok(())
+        };
+        let answer = in_time(path, Duration::from_millis(50), wait);
+        assert_eq!(answer.unwrap_err().kind, Kind::NoAnswer);
+        assert_eq!(in_time(path, ANSWER_TIME, || Ok(())), Ok(()));
     }
 
     #[cfg(unix)]
@@ -207,15 +449,35 @@ mod tests {
     fn a_folder_without_permission_is_a_problem() {
         use std::os::unix::fs::PermissionsExt;
         let dir = tempfile::tempdir().unwrap();
+        let set_mode = |path: &Path, mode| {
+            fs::set_permissions(path, fs::Permissions::from_mode(mode)).unwrap();
+        };
+        set_mode(dir.path(), 0o755);
         let folder = dir.path().join("closed");
         fs::create_dir(&folder).unwrap();
-        fs::set_permissions(&folder, fs::Permissions::from_mode(0o000)).unwrap();
-        if fs::read_dir(&folder).is_ok() {
-            eprintln!("NOT TESTED: this user, probably root, may read every folder");
-        } else {
-            let problem = check_vault_folder(&folder).unwrap_err().to_string();
-            assert!(problem.contains("cannot be read"), "{problem}");
+        // It can be looked at, but not into.
+        set_mode(&folder, 0o000);
+        let (metadata, listed, checked) = thread::scope(|scope| {
+            let look = || {
+                // Root may read every folder. This thread goes on as somebody else.
+                #[cfg(target_os = "linux")]
+                // SAFETY: it changes nothing but what this thread may do with files.
+                unsafe {
+                    if libc::geteuid() == 0 {
+                        libc::setfsuid(65534);
+                    }
+                }
+                let listed = fs::read_dir(&folder).map(drop);
+                (fs::metadata(&folder), listed, check_vault_folder(&folder))
+            };
+            scope.spawn(look).join().unwrap()
+        });
+        set_mode(&folder, 0o700);
+        if metadata.is_err() || listed.is_ok() {
+            eprintln!("NOT TESTED: no folder that this user can see and not read");
+            return;
         }
-        fs::set_permissions(&folder, fs::Permissions::from_mode(0o700)).unwrap();
+        let problem = checked.unwrap_err().to_string();
+        assert!(problem.contains("cannot be read"), "{problem}");
     }
 }

@@ -299,6 +299,7 @@ async fn run_canary_check_once(
     root: &Path,
     watcher_state: &WatcherState,
 ) -> anyhow::Result<()> {
+    check_folder(state, vault_name).await?;
     let disk_count = count_md_files(root)?;
     let cached_count = cached_note_count(state, vault_name).await;
     let diff = disk_count.abs_diff(cached_count);
@@ -381,6 +382,22 @@ async fn cached_note_count(state: &SharedAppState, vault_name: &str) -> usize {
         .unwrap_or(0)
 }
 
+/// Without its folder, a vault seems to have no notes, and the index would lose them. Such a
+/// vault is unloaded by [`crate::config_watcher::follow_vault_folders`].
+async fn check_folder(state: &SharedAppState, vault_name: &str) -> anyhow::Result<()> {
+    let (root, cache, problems) = {
+        let state = state.read().await;
+        let vault = state.vaults.get(vault_name);
+        let vault = vault.with_context(|| format!("vault not found: {vault_name}"))?;
+        (
+            vault.root.clone(),
+            vault.cache.clone(),
+            state.vault_problems.clone(),
+        )
+    };
+    Ok(problems.check_served(vault_name, &root, &cache).await?)
+}
+
 async fn trigger_rescan(
     state: &SharedAppState,
     vault_name: &str,
@@ -390,6 +407,8 @@ async fn trigger_rescan(
     let notes = engine
         .scan(root)
         .with_context(|| format!("failed to rescan vault {vault_name}"))?;
+    // Again, because the drive can go while the notes are read.
+    check_folder(state, vault_name).await?;
     let state = state.read().await;
     let vault = state
         .vaults
@@ -963,7 +982,8 @@ mod tests {
             .await
             .unwrap();
 
-        let state = state.read().await;
+        let shared = state;
+        let state = shared.read().await;
         let vault = state.vaults.get("work").unwrap();
         let count: i64 = vault
             .cache
@@ -985,6 +1005,21 @@ mod tests {
         );
         assert_eq!(watcher_state.health(), WatcherHealth::Healthy);
         assert_eq!(watcher_state.message(), None);
+        drop(state);
+
+        // The place of a drive that is not connected anymore.
+        fs::remove_dir_all(&vault_root).unwrap();
+        fs::create_dir(&vault_root).unwrap();
+        fs::write(vault_root.join(".DS_Store"), "").unwrap();
+        run_canary_check_once(&shared, "work", &vault_root, &watcher_state)
+            .await
+            .unwrap_err();
+        // Or it goes while the notes are read.
+        trigger_rescan(&shared, "work", &vault_root)
+            .await
+            .unwrap_err();
+        assert_eq!(cached_note_count(&shared, "work").await, 1);
+        assert_eq!(watcher_state.health(), WatcherHealth::Healthy);
     }
 
     #[test]

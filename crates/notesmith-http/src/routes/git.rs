@@ -155,10 +155,12 @@ pub async fn git_commit(
     let requested = body.and_then(|Json(req)| req.message);
     let message = requested.or_else(|| vault_config.git.commit_message.clone());
     let root = vault.root.clone();
+    // The app commits by itself, too.
+    let held = state.vault_problems.held_deletions(&vault_name);
     drop(state);
 
-    let outcome =
-        notesmith_git::ops::commit_all(&root, message.as_deref()).map_err(internal_error)?;
+    let outcome = notesmith_git::ops::commit_holding(&root, message.as_deref(), &held)
+        .map_err(internal_error)?;
 
     match outcome {
         Some(commit) => Ok(Json(json!({

@@ -108,9 +108,16 @@ pub(crate) fn start_daily_scheduler(
     }))
 }
 
-async fn renderer(state: &SharedAppState, vault_name: &str) -> Option<Renderer> {
-    let state = state.read().await;
-    state.vaults.get(vault_name).map(VaultState::renderer)
+/// What renders the daily note, if the folder of the vault is there.
+pub(crate) async fn renderer(state: &SharedAppState, vault_name: &str) -> Option<Renderer> {
+    let (vault, problems) = {
+        let state = state.read().await;
+        let vault = state.vaults.get(vault_name).map(VaultState::renderer)?;
+        (vault, state.vault_problems.clone())
+    };
+    // The note must not be written where a drive belongs.
+    let checked = problems.check_served(vault_name, &vault.root, &vault.cache);
+    checked.await.is_ok().then_some(vault)
 }
 
 async fn run_catch_up(state: &SharedAppState, vault_name: &str) {

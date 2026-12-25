@@ -9,7 +9,7 @@ use std::{
     sync::{Arc, Weak},
 };
 
-use notesmith_git::timers::{GitTimerConfig, start_git_timers};
+use notesmith_git::timers::{GitTimerConfig, IsReady, start_git_timers};
 use notesmith_index::VaultCache;
 use tokio::{sync::broadcast::error::RecvError, task::JoinHandle};
 
@@ -48,7 +48,7 @@ pub(crate) async fn start_vault_tasks(state: SharedAppState) -> JoinHandle<()> {
 
 async fn follow_vaults(state: &SharedAppState, running: &mut HashMap<String, VaultTasks>) {
     let mut new = Vec::new();
-    {
+    let problems = {
         let app = state.read().await;
         running.retain(|name, tasks| {
             let live = app.vaults.get(name);
@@ -57,16 +57,38 @@ async fn follow_vaults(state: &SharedAppState, running: &mut HashMap<String, Vau
         for (name, vault) in &app.vaults {
             if !running.contains_key(name) {
                 let config = vault.vault_config.load_full();
-                let cache = Arc::downgrade(&vault.cache);
-                new.push((name.clone(), vault.root.clone(), config, cache));
+                new.push((
+                    name.clone(),
+                    vault.root.clone(),
+                    config,
+                    vault.cache.clone(),
+                ));
             }
         }
-    }
+        app.vault_problems.clone()
+    };
     for (name, root, config, cache) in new {
+        let is_ready: IsReady = {
+            let cache = Arc::downgrade(&cache);
+            let (problems, name, root) = (problems.clone(), name.clone(), root.clone());
+            Arc::new(move || {
+                let cache = cache.clone();
+                let (problems, name, root) = (problems.clone(), name.clone(), root.clone());
+                Box::pin(async move {
+                    let Some(cache) = cache.upgrade() else {
+                        return false;
+                    };
+                    problems.check_served(&name, &root, &cache).await.is_ok()
+                })
+            })
+        };
+        let cache = Arc::downgrade(&cache);
         let git = GitTimerConfig {
             vault_name: name.clone(),
             vault_root: root,
             config: config.git.clone(),
+            is_ready,
+            held_deletions: problems.held_deletions(&name),
         };
         let mut tasks = start_git_timers(vec![git]).await;
         tasks.extend(start_daily_scheduler(state.clone(), &name, &config.daily));
@@ -76,7 +98,7 @@ async fn follow_vaults(state: &SharedAppState, running: &mut HashMap<String, Vau
 
 #[cfg(test)]
 mod tests {
-    use std::{fs, path::Path};
+    use std::{fs, path::Path, time::Duration};
 
     use notesmith_config::GlobalConfig;
     use tokio::sync::RwLock;
@@ -122,5 +144,49 @@ mod tests {
         state.write().await.vaults.clear();
         follow_vaults(&state, &mut running).await;
         assert!(running.is_empty());
+    }
+
+    /// What is left of a vault with its repository elsewhere, for example.
+    #[tokio::test]
+    async fn git_commits_nothing_while_the_vault_has_a_problem() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("vault");
+        let config = "name = \"late\"\n[git]\nenabled = true\nauto_commit_every = \"1s\"\n";
+        fs::create_dir_all(root.join(".notesmith")).unwrap();
+        fs::write(root.join(".notesmith/vault.toml"), config).unwrap();
+        fs::write(root.join("a.md"), "a").unwrap();
+        notesmith_git::ops::init_repo(&root).unwrap();
+        let commits = || notesmith_git::ops::log(&root, 9).unwrap().len();
+        let dirs = StorageDirs::under(&dir.path().join("storage"));
+        let state = build_app_state(&GlobalConfig::default(), &dirs).unwrap();
+        let state = Arc::new(RwLock::new(state));
+        load(&state, &root).await;
+        let mut running = HashMap::new();
+
+        fs::rename(root.join("a.md"), dir.path().join("a.md")).unwrap();
+        fs::rename(root.join(".notesmith"), dir.path().join("settings")).unwrap();
+        fs::write(root.join("left.json"), "{}").unwrap();
+        follow_vaults(&state, &mut running).await;
+        tokio::time::sleep(Duration::from_millis(3500)).await;
+        assert_eq!(commits(), 1);
+
+        // Half of it is there again: what is new counts, and nothing as deleted.
+        fs::rename(dir.path().join("settings"), root.join(".notesmith")).unwrap();
+        for _ in 0..200 {
+            if commits() > 1 {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        let status = notesmith_git::ops::status(&root).unwrap();
+        assert_eq!(status.changed, ["a.md"]);
+        assert!(status.untracked.is_empty());
+
+        // The same for the commits that the app asks for.
+        let commit = crate::routes::git::git_commit;
+        let path = axum::extract::Path("late".to_string());
+        let answer = commit(axum::extract::State(state.clone()), path, None).await;
+        assert_eq!(answer.unwrap().0["committed"], false);
+        assert_eq!(commits(), 2);
     }
 }

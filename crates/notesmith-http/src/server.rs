@@ -40,7 +40,7 @@ use crate::{
     config_watcher::{SharedVaultWatchers, watch_global_config},
     events,
     storage::StorageDirs,
-    vault_folder::{VaultProblems, check_indexed_vault_folder, check_vault_folder, is_empty},
+    vault_folder::{VaultProblems, check_indexed_vault_folder, check_vault_folder_in_time},
     watcher::WatcherState,
 };
 
@@ -111,7 +111,7 @@ pub struct AppState {
     /// (see `routes::vaults::add_vault`) instead of waiting for the config
     /// watcher's debounce window.
     pub vault_watchers: SharedVaultWatchers,
-    /// Why registered vaults are not in `vaults`.
+    /// Why registered vaults are not in `vaults`, and what else is known about their folders.
     pub vault_problems: VaultProblems,
     /// The host names and origins that may use the daemon.
     pub access: Arc<AccessPolicy>,
@@ -333,6 +333,9 @@ pub(crate) fn routes(state: SharedAppState, app_dir: PathBuf) -> Router {
 
 /// Answer requests for a registered vault that is not loaded with the reason. The handlers
 /// only know that there is no such vault.
+///
+/// A vault stays loaded for some seconds after its drive is gone. What is written meanwhile
+/// would land where the drive belongs, so look at the folder before that.
 async fn explain_missing_vault(
     State(state): State<SharedAppState>,
     params: Result<RawPathParams, RawPathParamsRejection>,
@@ -345,10 +348,21 @@ async fn explain_missing_vault(
         .flatten()
         .find_map(|(name, value)| (name == "vault").then_some(value));
     if let Some(vault) = vault {
-        let state = state.read().await;
-        if !state.vaults.contains_key(vault)
-            && let Some(message) = state.vault_problems.message(vault)
-        {
+        let (live, problems) = {
+            let state = state.read().await;
+            let live = state.vaults.get(vault);
+            let live = live.map(|vault| (vault.root.clone(), vault.cache.clone()));
+            (live, state.vault_problems.clone())
+        };
+        let problem = match live {
+            None => problems.message(vault),
+            Some(_) if request.method().is_safe() => None,
+            Some((root, cache)) => {
+                let checked = problems.check_served(vault, &root, &cache).await;
+                checked.err().map(|problem| problem.to_string())
+            }
+        };
+        if let Some(message) = problem {
             return vault_unavailable(message).into_response();
         }
     }
@@ -695,12 +709,7 @@ pub async fn serve_configured_vaults(
         state.vaults.keys().cloned().collect::<Vec<_>>()
     };
     for vault_name in vault_names {
-        let mut watchers = vault_watchers.lock().await;
-        crate::config_watcher::watch_live(&state, &mut watchers, &vault_name)
-            .await
-            .unwrap_or_else(|error| {
-                tracing::error!(vault = %vault_name, "skipping vault that cannot be watched: {error:#}");
-            });
+        crate::config_watcher::watch_loaded(&state, &vault_watchers, &vault_name).await;
     }
     let _config_watcher = watch_global_config(state.clone(), vault_watchers.clone()).await?;
     let _vault_tasks = crate::vault_tasks::start_vault_tasks(state.clone()).await;
@@ -751,12 +760,8 @@ pub(crate) fn create_vault_state_within(
     dirs: &StorageDirs,
     budget: &mut WaitBudget,
 ) -> anyhow::Result<VaultState> {
-    check_vault_folder(vault_path)?;
+    check_vault_folder_in_time(vault_path)?;
     let cache_path = dirs.cache_path_for_vault(vault_name)?;
-    if is_empty(vault_path) && cache_path.exists() {
-        let cache = VaultCache::open_or_repair(&cache_path, vault_path, budget)?;
-        check_indexed_vault_folder(vault_path, vault_name, &cache)?;
-    }
     let engine = NativeVaultEngine;
     let notes = engine
         .scan(vault_path)
@@ -818,6 +823,8 @@ fn open_or_repair_cache(
     budget: &mut WaitBudget,
 ) -> anyhow::Result<VaultCache> {
     let cache = VaultCache::open_or_repair(cache_path, vault_root, budget)?;
+    // After the notes were read, because the drive can go meanwhile, too.
+    check_indexed_vault_folder(vault_root, vault_name, &cache)?;
     cache.first_reindex(vault_name, notes, &vault_config.periodic, budget)?;
     Ok(cache)
 }

@@ -6,7 +6,7 @@ use std::{
 };
 
 use notesmith_config::GlobalConfig;
-use notesmith_index::{InUse, WaitBudget};
+use notesmith_index::{InUse, VaultCache, WaitBudget};
 use notify::{
     EventKind, RecommendedWatcher, RecursiveMode, Watcher,
     event::{AccessKind, AccessMode},
@@ -19,7 +19,7 @@ use tokio::{
 use crate::{
     events::{self, EventType},
     server::{AppState, SharedAppState, VaultState, create_vault_state_within},
-    vault_folder::check_vault_folder,
+    vault_folder::FolderProblem,
     watcher::{VaultWatcher, watch_vault},
 };
 
@@ -35,9 +35,13 @@ const RETRY_WAIT: Duration = Duration::from_millis(500);
 
 const CONFIG_DEBOUNCE_WINDOW: Duration = Duration::from_millis(500);
 
-/// How often missing folders of vaults are looked for. Nothing tells when a drive is connected
-/// that works for every drive and system.
+/// How often the folders of the vaults are looked at. Nothing tells when a drive is connected
+/// or goes that works for every drive and system.
 const FOLDER_INTERVAL: Duration = Duration::from_secs(5);
+
+/// How long the unloading of a vault waits for requests that are under way. New ones wait
+/// behind it, also those for other vaults, and a request may wait for the drive.
+const UNLOAD_WAIT: Duration = Duration::from_secs(1);
 
 pub struct GlobalConfigWatcher {
     _watcher: RecommendedWatcher,
@@ -181,8 +185,12 @@ async fn add_vault_live_within(
     vault_path: &Path,
     budget: WaitBudget,
 ) -> anyhow::Result<Loaded> {
-    let loaded = load_live(state, vault_watchers, vault_name, vault_path, budget).await;
+    let mut loaded = load_live(state, vault_watchers, vault_name, vault_path, budget).await;
     let problems = state.read().await.vault_problems.clone();
+    if let Err(error) = loaded {
+        // It may have gone since it was read.
+        loaded = Err(problems.explain(vault_name, vault_path, error).await);
+    }
     match &loaded {
         Ok(Loaded::Added | Loaded::AlreadyLive) => problems.clear(vault_name),
         Ok(Loaded::Outdated) => {}
@@ -238,8 +246,29 @@ async fn load_live(
     Ok(Loaded::Added)
 }
 
+/// Watch the files of a vault that was loaded at the start.
+pub(crate) async fn watch_loaded(
+    state: &SharedAppState,
+    vault_watchers: &SharedVaultWatchers,
+    vault_name: &str,
+) {
+    let (root, problems) = {
+        let state = state.read().await;
+        let Some(vault) = state.vaults.get(vault_name) else {
+            return;
+        };
+        (vault.root.clone(), state.vault_problems.clone())
+    };
+    let watched = watch_live(state, &mut *vault_watchers.lock().await, vault_name).await;
+    if let Err(error) = watched {
+        let error = problems.explain(vault_name, &root, error).await;
+        problems.record(vault_name, &error);
+        tracing::error!(vault = %vault_name, "skipping vault that cannot be watched: {error:#}");
+    }
+}
+
 /// Watch the files of a loaded vault. One that cannot be watched is not served.
-pub(crate) async fn watch_live(
+async fn watch_live(
     state: &SharedAppState,
     watchers: &mut HashMap<String, VaultWatcher>,
     vault_name: &str,
@@ -250,15 +279,6 @@ pub(crate) async fn watch_live(
             Ok(())
         }
         Err(error) => {
-            // It may have gone since it was read.
-            let root = state
-                .read()
-                .await
-                .vaults
-                .get(vault_name)
-                .map(|v| v.root.clone());
-            let folder = root.map_or(Ok(()), |root| check_vault_folder(&root));
-            let error = folder.err().map_or(error, anyhow::Error::from);
             let mut state = state.write().await;
             remove_live(&mut state, vault_name);
             state.vault_problems.record(vault_name, &error);
@@ -275,6 +295,7 @@ fn registered_path(config: &GlobalConfig, vault_name: &str) -> Option<PathBuf> {
 /// Stop serving a vault. Its watcher is up to the caller.
 fn remove_live(state: &mut AppState, vault_name: &str) -> Option<VaultState> {
     let removed = state.vaults.remove(vault_name)?;
+    state.vault_problems.forget_held_deletions(vault_name);
     if let Ok(mut services) = state.mcp_services.lock() {
         services.remove(&(vault_name.to_string(), true));
         services.remove(&(vault_name.to_string(), false));
@@ -354,18 +375,93 @@ async fn emit_vaults_changed(state: &SharedAppState, vault_name: &str) {
     );
 }
 
-/// Load vaults that are not served because their folder was missing, when it is there.
+/// Stop serving vaults whose folder is gone, such as one on a drive that was disconnected,
+/// and load them when it is there.
 pub(crate) async fn follow_vault_folders(
     state: SharedAppState,
     vault_watchers: SharedVaultWatchers,
 ) {
+    let mut running = HashMap::new();
     loop {
         tokio::time::sleep(FOLDER_INTERVAL).await;
-        load_with_folder(&state, &vault_watchers).await;
+        look_at_folders(&state, &vault_watchers, &mut running).await;
     }
 }
 
-async fn load_with_folder(state: &SharedAppState, vault_watchers: &SharedVaultWatchers) {
+/// Each vault in a task of its own, so that a drive that does not answer, or a large vault
+/// that is loaded, does not hold up the others.
+async fn look_at_folders(
+    state: &SharedAppState,
+    vault_watchers: &SharedVaultWatchers,
+    running: &mut HashMap<String, JoinHandle<()>>,
+) {
+    running.retain(|_, task| !task.is_finished());
+    let vault_names: BTreeSet<_> = {
+        let state = state.read().await;
+        let waiting = state.vault_problems.waiting();
+        state.vaults.keys().cloned().chain(waiting).collect()
+    };
+    for vault_name in vault_names {
+        let (state, watchers, name) = (state.clone(), vault_watchers.clone(), vault_name.clone());
+        running.entry(vault_name).or_insert_with(|| {
+            tokio::spawn(async move { look_at_folder(&state, &watchers, &name).await })
+        });
+    }
+}
+
+async fn look_at_folder(
+    state: &SharedAppState,
+    vault_watchers: &SharedVaultWatchers,
+    vault_name: &str,
+) {
+    let (live, problems) = {
+        let state = state.read().await;
+        let live = state.vaults.get(vault_name);
+        let live = live.map(|vault| (vault.root.clone(), vault.cache.clone()));
+        (live, state.vault_problems.clone())
+    };
+    let Some((root, cache)) = live else {
+        load_with_folder(state, vault_watchers, vault_name).await;
+        return;
+    };
+    if let Err(problem) = problems.check_served(vault_name, &root, &cache).await {
+        unload(state, vault_watchers, vault_name, &cache, problem).await;
+    }
+}
+
+/// Stop serving a vault because of its folder. If that is not possible soon, the next look at
+/// the folder tries again.
+async fn unload(
+    state: &SharedAppState,
+    vault_watchers: &SharedVaultWatchers,
+    vault_name: &str,
+    cache: &Arc<VaultCache>,
+    problem: FolderProblem,
+) {
+    {
+        let mut watchers = vault_watchers.lock().await;
+        let Ok(mut state) = tokio::time::timeout(UNLOAD_WAIT, state.write()).await else {
+            return;
+        };
+        let live = state.vaults.get(vault_name);
+        // It may have been replaced since.
+        if !live.is_some_and(|vault| Arc::ptr_eq(&vault.cache, cache)) {
+            return;
+        }
+        remove_live(&mut state, vault_name);
+        watchers.remove(vault_name);
+        let error = anyhow::Error::from(problem.clone());
+        state.vault_problems.record(vault_name, &error);
+    }
+    tracing::warn!(vault = %vault_name, "stopped serving a vault: {problem}");
+    emit_vaults_changed(state, vault_name).await;
+}
+
+async fn load_with_folder(
+    state: &SharedAppState,
+    vault_watchers: &SharedVaultWatchers,
+    vault_name: &str,
+) {
     let (problems, config_path) = {
         let state = state.read().await;
         (
@@ -373,36 +469,30 @@ async fn load_with_folder(state: &SharedAppState, vault_watchers: &SharedVaultWa
             state.global_config_path.clone(),
         )
     };
-    for vault_name in problems.waiting() {
-        let vault_path = match path_in_config(&config_path, &vault_name).await {
-            Ok(Some(path)) => path,
-            Ok(None) => {
-                problems.clear(&vault_name);
-                continue;
-            }
-            Err(_) => continue,
-        };
-        // Off the threads that serve requests, because a drive can take long to answer.
-        let is_there = {
-            let (problems, name, path) = (problems.clone(), vault_name.clone(), vault_path.clone());
-            tokio::task::spawn_blocking(move || problems.may_be_over(&name, &path)).await
-        };
-        if !is_there.unwrap_or(false) {
-            continue;
+    let vault_path = match path_in_config(&config_path, vault_name).await {
+        Ok(Some(path)) => path,
+        Ok(None) => {
+            problems.clear(vault_name);
+            return;
         }
-        let budget = WaitBudget::new(RETRY_WAIT);
-        match add_vault_live_within(state, vault_watchers, &vault_name, &vault_path, budget).await {
-            Ok(Loaded::Added) => {
-                tracing::info!(vault = %vault_name, "loaded a vault whose folder is there now");
-                emit_vaults_changed(state, &vault_name).await;
-            }
-            Ok(Loaded::AlreadyLive | Loaded::Outdated) => {}
-            Err(error) => {
-                tracing::error!(vault = %vault_name, "failed to load vault: {error:#}");
-                if InUse::caused(&error) {
-                    let (state, watchers) = (state.clone(), vault_watchers.clone());
-                    tokio::spawn(retry_held_vaults(state, watchers, vec![vault_name]));
-                }
+        Err(_) => return,
+    };
+    if !problems.is_over(vault_name, &vault_path).await {
+        return;
+    }
+    let budget = WaitBudget::new(RETRY_WAIT);
+    match add_vault_live_within(state, vault_watchers, vault_name, &vault_path, budget).await {
+        Ok(Loaded::Added) => {
+            tracing::info!(vault = %vault_name, "loaded a vault whose folder is there now");
+            emit_vaults_changed(state, vault_name).await;
+        }
+        Ok(Loaded::AlreadyLive | Loaded::Outdated) => {}
+        Err(error) => {
+            tracing::error!(vault = %vault_name, "failed to load vault: {error:#}");
+            if InUse::caused(&error) {
+                let (state, watchers) = (state.clone(), vault_watchers.clone());
+                let held = vec![vault_name.to_string()];
+                tokio::spawn(retry_held_vaults(state, watchers, held));
             }
         }
     }
@@ -508,8 +598,9 @@ mod tests {
     use tower::ServiceExt;
 
     use super::*;
-    use crate::vault_folder::FolderProblem;
+    use crate::vault_folder::check_vault_folder_in_time;
     use crate::{EventType, StorageDirs, access::GuardedRouter, build_app_state, watch_vault};
+    use axum::extract::{Path as UrlPath, State};
 
     #[test]
     fn plan_vault_changes_detects_additions_and_removals() {
@@ -711,6 +802,23 @@ mod tests {
         (config, Arc::new(RwLock::new(app_state)), Default::default())
     }
 
+    /// One round of [`follow_vault_folders`], to its end.
+    async fn look(state: &SharedAppState, vault_watchers: &SharedVaultWatchers) {
+        let mut running = HashMap::new();
+        look_at_folders(state, vault_watchers, &mut running).await;
+        for (_, task) in running {
+            task.await.unwrap();
+        }
+    }
+
+    async fn indexed(state: &SharedAppState) -> i64 {
+        let dirs = state.read().await.dirs.clone();
+        let path = dirs.cache_path_for_vault("work").unwrap();
+        let cache = rusqlite::Connection::open(path).unwrap();
+        let sql = "SELECT COUNT(*) FROM notes";
+        cache.query_row(sql, [], |row| row.get(0)).unwrap()
+    }
+
     /// Keep the cache of a vault locked, as a process does that is indexing it.
     fn lock_cache(root: &Path, vault_name: &str) -> rusqlite::Connection {
         let path = StorageDirs::under(root)
@@ -818,6 +926,8 @@ mod tests {
             .await
             .unwrap()
             .unwrap();
+        // If the folder was seen to be gone in between, whoever follows the folders goes on.
+        look(&state, &vault_watchers).await;
         assert_eq!(state.read().await.vaults["work"].root, moved);
     }
 
@@ -832,14 +942,6 @@ mod tests {
         let away = root.join("away");
         let mut event_rx = state.read().await.event_tx.subscribe();
         let problem = async || state.read().await.vault_problems.message("work");
-        let indexed = || {
-            let path = dirs.cache_path_for_vault("work").unwrap();
-            let cache = rusqlite::Connection::open(path).unwrap();
-            let sql = "SELECT COUNT(*) FROM notes";
-            let count: i64 = cache.query_row(sql, [], |row| row.get(0)).unwrap();
-            count
-        };
-
         // What is there without the drive: nothing, an empty folder, or a file.
         for left in ["nothing", "nothing", "folder", "file"] {
             fs::rename(&path, &away).unwrap();
@@ -855,7 +957,7 @@ mod tests {
             let error = add_vault_live(&state, &vault_watchers, "work", &path).await;
             assert!(error.unwrap_err().is::<FolderProblem>(), "{left}");
             assert!(problem().await.is_some(), "{left}");
-            load_with_folder(&state, &vault_watchers).await;
+            look(&state, &vault_watchers).await;
             assert!(state.read().await.vaults.is_empty(), "{left}");
             assert_eq!(path.exists(), left != "nothing", "a folder was created");
 
@@ -865,15 +967,15 @@ mod tests {
                 _ => {}
             }
             if left != "nothing" {
-                assert_eq!(indexed(), 1, "{left}");
+                assert_eq!(indexed(&state).await, 1, "{left}");
             }
             fs::rename(&away, &path).unwrap();
-            load_with_folder(&state, &vault_watchers).await;
+            look(&state, &vault_watchers).await;
             assert!(state.read().await.vaults.contains_key("work"), "{left}");
             assert!(vault_watchers.lock().await.contains_key("work"), "{left}");
             assert_eq!(problem().await, None, "{left}");
             assert_eq!(event_rx.try_recv().unwrap().vault, "work");
-            assert_eq!(indexed(), 1, "{left}");
+            assert_eq!(indexed(&state).await, 1, "{left}");
             // As after another start.
             vault_watchers.lock().await.clear();
             state.write().await.vaults.clear();
@@ -887,12 +989,12 @@ mod tests {
 
         // A vault that is removed is not waited for.
         state.write().await.vaults.clear();
-        let missing = check_vault_folder(&root.join("missing")).unwrap_err();
+        let missing = check_vault_folder_in_time(&root.join("missing")).unwrap_err();
         let problems = state.read().await.vault_problems.clone();
         problems.record("work", &missing.into());
         let config_path = state.read().await.global_config_path.clone();
         GlobalConfig::default().save_to(&config_path).unwrap();
-        load_with_folder(&state, &vault_watchers).await;
+        look(&state, &vault_watchers).await;
         assert_eq!(problem().await, None);
     }
 
@@ -932,23 +1034,164 @@ mod tests {
         }
         assert!(!path.exists(), "a request created the folder");
 
-        // The folder goes after the vault was loaded.
+        // The folder goes after the vault was loaded, and nobody has noticed yet.
         fs::create_dir(path).unwrap();
         fs::write(path.join("Note.md"), "# Note\n").unwrap();
-        load_with_folder(&state, &vault_watchers).await;
+        look(&state, &vault_watchers).await;
         vault_watchers.lock().await.clear();
         fs::remove_dir_all(path).unwrap();
-        let request = Request::post("/api/app/vaults/work/reindex")
-            .header("host", "localhost")
-            .body(Body::empty())
+        for left in ["nothing", "folder"] {
+            if left == "folder" {
+                fs::create_dir(path).unwrap();
+            }
+            for (method, uri, body) in [
+                // Answered by the index.
+                ("GET", "/api/v/work/notes", ""),
+                ("POST", "/api/app/vaults/work/reindex", ""),
+                (
+                    "POST",
+                    "/api/v/work/notes",
+                    r##"{"path":"New.md","content":"# New"}"##,
+                ),
+                (
+                    "PUT",
+                    "/api/v/work/notes/Note.md",
+                    r##"{"content":"# Changed"}"##,
+                ),
+                ("POST", "/api/v/work/daily/2026-01-02", ""),
+                ("POST", "/mcp/work", "{}"),
+            ] {
+                let request = Request::builder()
+                    .method(method)
+                    .uri(uri)
+                    .header("host", "localhost")
+                    .header("content-type", "application/json")
+                    .body(Body::from(body))
+                    .unwrap();
+                let response = router.clone().oneshot(request).await.unwrap();
+                let status = if method == "GET" { 200 } else { 503 };
+                assert_eq!(response.status(), status, "{left}: {method} {uri}");
+            }
+            assert_eq!(path.exists(), left == "folder");
+        }
+        assert_eq!(fs::read_dir(path).unwrap().count(), 0);
+        assert!(state.read().await.vaults.contains_key("work"));
+        assert_eq!(indexed(&state).await, 1);
+    }
+
+    #[tokio::test]
+    async fn a_vault_is_unloaded_when_its_folder_goes() {
+        let temp_dir = tempfile::tempdir().unwrap();
+        let root = temp_dir.path();
+        let (config, state, vault_watchers) = unserved_vault(root);
+        let path = config.vaults["work"].path.clone();
+        let away = root.join("away");
+        let is_live = async || state.read().await.vaults.contains_key("work");
+        let loaded = add_vault_live(&state, &vault_watchers, "work", &path).await;
+        assert_eq!(loaded.unwrap(), Loaded::Added);
+        let mut event_rx = state.read().await.event_tx.subscribe();
+
+        look(&state, &vault_watchers).await;
+        assert!(is_live().await);
+        assert!(crate::scheduler::renderer(&state, "work").await.is_some());
+        assert!(event_rx.try_recv().is_err());
+
+        for left in ["nothing", "folder", "file"] {
+            fs::rename(&path, &away).unwrap();
+            match left {
+                "folder" => {
+                    fs::create_dir(&path).unwrap();
+                    fs::write(path.join(".DS_Store"), "").unwrap();
+                }
+                "file" => fs::write(&path, "").unwrap(),
+                _ => {}
+            }
+            let renderer = crate::scheduler::renderer(&state, "work").await;
+            assert!(renderer.is_none(), "a daily note would be written: {left}");
+            look(&state, &vault_watchers).await;
+            assert!(!is_live().await, "{left}");
+            assert!(vault_watchers.lock().await.is_empty(), "{left}");
+            assert_eq!(event_rx.try_recv().unwrap().vault, "work");
+            let problems = state.read().await.vault_problems.clone();
+            assert_eq!(problems.waiting(), ["work"], "{left}");
+
+            // Neither the next look nor another start takes what is there for the vault.
+            look(&state, &vault_watchers).await;
+            assert!(!is_live().await, "{left}");
+            let started = build_app_state(&config, &StorageDirs::under(root)).unwrap();
+            assert_eq!(started.vault_problems.waiting(), ["work"], "{left}");
+            assert_eq!(indexed(&state).await, 1, "{left}");
+
+            match left {
+                "folder" => fs::remove_dir_all(&path).unwrap(),
+                "file" => fs::remove_file(&path).unwrap(),
+                _ => {}
+            }
+            fs::rename(&away, &path).unwrap();
+            look(&state, &vault_watchers).await;
+            assert!(is_live().await, "{left}");
+            assert!(vault_watchers.lock().await.contains_key("work"), "{left}");
+            assert_eq!(event_rx.try_recv().unwrap().vault, "work");
+        }
+    }
+
+    /// It may come back with only some of its notes, when somebody still copies them.
+    #[tokio::test]
+    async fn a_vault_that_comes_back_does_not_commit_missing_notes_as_deleted() {
+        let temp_dir = tempfile::tempdir().unwrap();
+        let (config, state, vault_watchers) = unserved_vault(temp_dir.path());
+        let path = config.vaults["work"].path.clone();
+        let away = temp_dir.path().join("away");
+        fs::create_dir(path.join(".notesmith")).unwrap();
+        let settings = "name = \"work\"\n[git]\nenabled = true\n";
+        fs::write(path.join(".notesmith/vault.toml"), settings).unwrap();
+        notesmith_git::ops::init_repo(&path).unwrap();
+        let commit = async || {
+            let (state, path) = (State(state.clone()), UrlPath("work".to_string()));
+            let answer = crate::routes::git::git_commit(state, path, None).await;
+            answer.unwrap().0["committed"].clone()
+        };
+        look(&state, &vault_watchers).await;
+        add_vault_live(&state, &vault_watchers, "work", &path)
+            .await
             .unwrap();
-        let response = router.oneshot(request).await.unwrap();
-        assert_eq!(response.status(), 503);
-        let state = state.read().await;
-        let cache = state.vaults["work"].cache.connection();
-        let sql = "SELECT COUNT(*) FROM notes";
-        let count: i64 = cache.query_row(sql, [], |row| row.get(0)).unwrap();
-        assert_eq!(count, 1);
+        assert_eq!(commit().await, false);
+
+        fs::rename(&path, &away).unwrap();
+        look(&state, &vault_watchers).await;
+        fs::remove_file(away.join("Note.md")).unwrap();
+        fs::rename(&away, &path).unwrap();
+        look(&state, &vault_watchers).await;
+        assert_eq!(commit().await, false);
+
+        // The folder was complete, so what goes now was deleted.
+        fs::write(path.join("Note.md"), "# Note\n").unwrap();
+        assert_eq!(commit().await, false);
+        fs::remove_file(path.join("Note.md")).unwrap();
+        assert_eq!(commit().await, true);
+    }
+
+    /// Unloading gives up while a request keeps the lock, because all others would wait too.
+    #[tokio::test]
+    async fn a_request_that_hangs_does_not_block_the_others() {
+        let temp_dir = tempfile::tempdir().unwrap();
+        let (config, state, vault_watchers) = unserved_vault(temp_dir.path());
+        let path = config.vaults["work"].path.clone();
+        add_vault_live(&state, &vault_watchers, "work", &path)
+            .await
+            .unwrap();
+        fs::remove_dir_all(&path).unwrap();
+
+        let hangs = state.read().await;
+        let within = Duration::from_secs(20);
+        tokio::time::timeout(within, look(&state, &vault_watchers))
+            .await
+            .unwrap();
+        tokio::time::timeout(within, state.read()).await.unwrap();
+        assert!(hangs.vaults.contains_key("work"));
+        drop(hangs);
+        look(&state, &vault_watchers).await;
+        assert!(state.read().await.vaults.is_empty());
     }
 
     #[test]

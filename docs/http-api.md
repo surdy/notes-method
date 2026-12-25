@@ -2112,6 +2112,9 @@ vault.
 { "committed": false, "sha": null, "files": [] }
 ```
 
+Files that are missing since the vault was opened are left out at first; see
+`[git]` in the [vault configuration](vault-configuration.md#vaulttoml).
+
 **Errors:**
 - `400` — git integration is not enabled, or vault is not a git repository
 - `404` — vault not found

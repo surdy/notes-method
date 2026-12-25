@@ -6,6 +6,8 @@ use std::time::SystemTime;
 use anyhow::{Context, Result};
 use serde::Serialize;
 
+use crate::HeldDeletions;
+
 /// File extensions we auto-stage for commits.
 const STAGEABLE_EXTENSIONS: &[&str] = &[
     "md", "yaml", "yml", "toml", "json", "png", "jpg", "jpeg", "gif", "svg", "pdf",
@@ -246,10 +248,27 @@ pub fn auto_commit(path: &Path, message: &str) -> Result<Option<String>> {
 /// (see [`generate_commit_message`]). Returns `None` when there is nothing to
 /// commit.
 pub fn commit_all(path: &Path, message: Option<&str>) -> Result<Option<CommitOutcome>> {
+    commit(path, message, None)
+}
+
+/// [`commit_all`], but deleted files stay out of the commit as long as `held` says so.
+pub fn commit_holding(
+    path: &Path,
+    message: Option<&str>,
+    held: &HeldDeletions,
+) -> Result<Option<CommitOutcome>> {
+    commit(path, message, Some(held))
+}
+
+fn commit(
+    path: &Path,
+    message: Option<&str>,
+    held: Option<&HeldDeletions>,
+) -> Result<Option<CommitOutcome>> {
     let repo = git2::Repository::open(path).context("failed to open git repo")?;
 
     let mut index = repo.index().context("failed to get repo index")?;
-    let staged = stage_changes(&repo, &mut index)?;
+    let staged = stage_changes(&repo, &mut index, held)?;
 
     if staged.is_empty() {
         return Ok(None);
@@ -291,7 +310,11 @@ pub fn commit_all(path: &Path, message: Option<&str>) -> Result<Option<CommitOut
 
 /// Stage every changed, stageable working-tree file into `index` and return the
 /// staged relative paths (deletions included).
-fn stage_changes(repo: &git2::Repository, index: &mut git2::Index) -> Result<Vec<String>> {
+fn stage_changes(
+    repo: &git2::Repository,
+    index: &mut git2::Index,
+    held: Option<&HeldDeletions>,
+) -> Result<Vec<String>> {
     let mut opts = git2::StatusOptions::new();
     opts.include_untracked(true)
         .include_ignored(false)
@@ -301,12 +324,26 @@ fn stage_changes(repo: &git2::Repository, index: &mut git2::Index) -> Result<Vec
         .statuses(Some(&mut opts))
         .context("failed to get status")?;
 
+    let commit_deletions = held.is_none_or(|held| {
+        let deleted = statuses
+            .iter()
+            .filter(|entry| entry.status().contains(git2::Status::WT_DELETED));
+        held.may_commit(
+            deleted
+                .filter_map(|entry| Some(entry.path()?.to_string()))
+                .collect(),
+        )
+    });
+
     let mut staged = Vec::new();
     for entry in statuses.iter() {
         let Some(file_path) = entry.path() else {
             continue;
         };
         let s = entry.status();
+        if s.contains(git2::Status::WT_DELETED) && !commit_deletions {
+            continue;
+        }
         let dominated = s.intersects(
             git2::Status::WT_MODIFIED
                 | git2::Status::WT_NEW
@@ -815,6 +852,23 @@ mod tests {
         let tree = repo.find_tree(tree_oid).unwrap();
         repo.commit(Some("HEAD"), &sig, &sig, "initial commit", &tree, &[])
             .unwrap();
+    }
+
+    #[test]
+    fn commit_holding_leaves_out_deleted_files() {
+        let (_dir, path) = init_test_repo();
+        make_initial_commit(&path);
+        fs::write(path.join("a.md"), "a").unwrap();
+        commit_all(&path, None).unwrap();
+
+        fs::remove_file(path.join("README.md")).unwrap();
+        fs::write(path.join("a.md"), "b").unwrap();
+        let held = HeldDeletions::default();
+        let outcome = commit_holding(&path, None, &held).unwrap().unwrap();
+        assert_eq!(outcome.files, ["a.md"]);
+        assert!(commit_holding(&path, None, &held).unwrap().is_none());
+        let outcome = commit_all(&path, None).unwrap().unwrap();
+        assert_eq!(outcome.files, ["README.md"]);
     }
 
     #[test]

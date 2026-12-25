@@ -1,16 +1,26 @@
 //! Timer management for auto-commit, auto-pull, and auto-push.
 
+use std::future::Future;
 use std::path::PathBuf;
+use std::pin::Pin;
+use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
 use notesmith_config::GitConfig;
 
+use crate::HeldDeletions;
+
+/// Whether the folder of the vault can be used now. Asked before each use.
+pub type IsReady = Arc<dyn Fn() -> Pin<Box<dyn Future<Output = bool> + Send>> + Send + Sync>;
+
 /// Configuration needed to start git timers for a single vault.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct GitTimerConfig {
     pub vault_name: String,
     pub vault_root: PathBuf,
     pub config: GitConfig,
+    pub is_ready: IsReady,
+    pub held_deletions: HeldDeletions,
 }
 
 /// Parse a human-friendly duration string like "5m", "30s", "1h".
@@ -55,14 +65,19 @@ pub async fn start_git_timers(configs: Vec<GitTimerConfig>) -> Vec<tokio::task::
             if let Some(interval) = parse_duration(interval_str) {
                 let vault_name = cfg.vault_name.clone();
                 let vault_root = cfg.vault_root.clone();
+                let is_ready = cfg.is_ready.clone();
                 let interval_display = interval_str.clone();
                 let message = cfg.config.commit_message.clone();
+                let held = cfg.held_deletions.clone();
 
                 handles.push(tokio::spawn(async move {
                     tracing::info!(vault = %vault_name, every = %interval_display, "starting auto-commit timer");
                     loop {
                         tokio::time::sleep(interval).await;
-                        match crate::ops::commit_all(&vault_root, message.as_deref()) {
+                        if !is_ready().await {
+                            continue;
+                        }
+                        match crate::ops::commit_holding(&vault_root, message.as_deref(), &held) {
                             Ok(Some(outcome)) => {
                                 tracing::info!(vault = %vault_name, sha = %outcome.sha, files = outcome.files.len(), "auto-committed");
                             }
@@ -87,8 +102,10 @@ pub async fn start_git_timers(configs: Vec<GitTimerConfig>) -> Vec<tokio::task::
             if let Some(window) = parse_duration(&interval_str) {
                 let vault_name = cfg.vault_name.clone();
                 let vault_root = cfg.vault_root.clone();
+                let is_ready = cfg.is_ready.clone();
                 let interval_display = interval_str;
                 let message = cfg.config.commit_message.clone();
+                let held = cfg.held_deletions.clone();
                 // Poll several times within the window, bounded to a sane range.
                 let tick = window
                     .min(Duration::from_secs(30))
@@ -98,6 +115,9 @@ pub async fn start_git_timers(configs: Vec<GitTimerConfig>) -> Vec<tokio::task::
                     tracing::info!(vault = %vault_name, after = %interval_display, "starting inactivity-commit timer");
                     loop {
                         tokio::time::sleep(tick).await;
+                        if !is_ready().await {
+                            continue;
+                        }
                         match crate::ops::newest_change_mtime(&vault_root) {
                             Ok(Some(mtime)) => {
                                 let age = SystemTime::now()
@@ -106,7 +126,7 @@ pub async fn start_git_timers(configs: Vec<GitTimerConfig>) -> Vec<tokio::task::
                                 if age < window {
                                     continue;
                                 }
-                                match crate::ops::commit_all(&vault_root, message.as_deref()) {
+                                match crate::ops::commit_holding(&vault_root, message.as_deref(), &held) {
                                     Ok(Some(outcome)) => {
                                         tracing::info!(vault = %vault_name, sha = %outcome.sha, files = outcome.files.len(), "inactivity checkpoint committed");
                                     }
@@ -131,12 +151,16 @@ pub async fn start_git_timers(configs: Vec<GitTimerConfig>) -> Vec<tokio::task::
             if let Some(interval) = parse_duration(&interval_str) {
                 let vault_name = cfg.vault_name.clone();
                 let vault_root = cfg.vault_root.clone();
+                let is_ready = cfg.is_ready.clone();
                 let interval_display = interval_str;
 
                 handles.push(tokio::spawn(async move {
                     tracing::info!(vault = %vault_name, every = %interval_display, "starting auto-pull timer");
                     loop {
                         tokio::time::sleep(interval).await;
+                        if !is_ready().await {
+                            continue;
+                        }
                         match crate::ops::pull_ff(&vault_root, "origin") {
                             Ok(result) => {
                                 if result.conflict {
@@ -161,12 +185,16 @@ pub async fn start_git_timers(configs: Vec<GitTimerConfig>) -> Vec<tokio::task::
             if let Some(interval) = parse_duration(&interval_str) {
                 let vault_name = cfg.vault_name.clone();
                 let vault_root = cfg.vault_root.clone();
+                let is_ready = cfg.is_ready.clone();
                 let interval_display = interval_str;
 
                 handles.push(tokio::spawn(async move {
                     tracing::info!(vault = %vault_name, every = %interval_display, "starting auto-push timer");
                     loop {
                         tokio::time::sleep(interval).await;
+                        if !is_ready().await {
+                            continue;
+                        }
 
                         // Pull first to minimize conflicts
                         match crate::ops::pull_ff(&vault_root, "origin") {
@@ -255,6 +283,8 @@ mod tests {
                 auto_push_every: None,
                 commit_message: None,
             },
+            is_ready: Arc::new(|| Box::pin(async { true })),
+            held_deletions: HeldDeletions::default(),
         };
 
         let handles = start_git_timers(vec![config]).await;
@@ -279,6 +309,8 @@ mod tests {
                 auto_push_every: None,
                 commit_message: None,
             },
+            is_ready: Arc::new(|| Box::pin(async { true })),
+            held_deletions: HeldDeletions::default(),
         };
 
         let handles = start_git_timers(vec![config]).await;
@@ -304,6 +336,8 @@ mod tests {
                 auto_push_every: Some("15m".into()),
                 commit_message: None,
             },
+            is_ready: Arc::new(|| Box::pin(async { true })),
+            held_deletions: HeldDeletions::default(),
         };
 
         let handles = start_git_timers(vec![config]).await;
@@ -335,6 +369,8 @@ mod tests {
                 auto_push_every: None,
                 commit_message: None,
             },
+            is_ready: Arc::new(|| Box::pin(async { true })),
+            held_deletions: HeldDeletions::default(),
         };
 
         let handles = start_git_timers(vec![config]).await;
@@ -361,6 +397,8 @@ mod tests {
                 auto_push_every: None,
                 commit_message: None,
             },
+            is_ready: Arc::new(|| Box::pin(async { true })),
+            held_deletions: HeldDeletions::default(),
         };
 
         let handles = start_git_timers(vec![config]).await;

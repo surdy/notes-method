@@ -115,16 +115,16 @@ local when they ask for `localhost`.
 
 ### When the folder of a vault is missing
 
-The daemon starts and runs without a vault whose folder is missing, cannot be read, or is a
-file, and without one that had notes and is completely empty now, as the place of a drive that
-is not connected is. It creates no folder and keeps the index. The log, **Settings → Vaults**
-and `notesmith vault list` name the vault and the reason.
+The daemon starts and runs without a vault whose folder is missing, cannot be read, does not
+answer within ten seconds, or is a file. The same holds for a folder that had notes and now has
+neither notes nor a folder `.notesmith`, as the place of a drive that is not connected. The
+daemon creates no folder and keeps the index. The log, **Settings → Vaults** and `notesmith
+vault list` name the vault and the reason.
 
-It looks for such folders every five seconds. So a vault opens by itself soon after its drive is
-connected, with its hooks, daily note, jobs and git sync. To use a folder that you emptied
-yourself, create a folder `.notesmith` in it.
-
-If the drive goes while the vault is open, restart the daemon when the drive is back.
+It looks at the folders every five seconds, and before it writes for a request. So a vault
+closes soon after its drive is gone, and opens by itself when the drive is back, with its hooks,
+daily note, jobs and git sync. To use a folder that you emptied yourself, create a folder
+`.notesmith` in it.
 
 ### AI agent discovery (`[agents]`)
 
@@ -365,6 +365,7 @@ Legacy `[daily]` settings are still read and mapped to `periodic.daily` for back
 - `enabled` — enable per-vault git integration (default: `false`)
 - `auto_commit_every` — auto-commit interval such as `5m` or `1h` (local, no remote needed)
 - `commit_on_inactivity` — commit a checkpoint once the working tree has been idle for this long, e.g. `120s` or `2m` (local, no remote needed). The desktop editor flushes unsaved buffers to disk before committing; the daemon also runs a headless fallback based on file modification times.
+- Deleted files are committed only when the same files have been missing for ten minutes since the vault was opened, or none was missing before. A folder that is still being copied, or that a cloud drive still fetches, looks as if files were deleted. Other changes are committed as usual
 - `auto_pull_every` — auto-pull interval (remote sync)
 - `auto_push_every` — auto-push interval (remote sync)
 - `commit_message` — commit message used by automatic commits. When unset, a message is generated from the changed-file list (e.g. `Update note-a.md, note-b.md and 3 more`).

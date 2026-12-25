@@ -4,7 +4,7 @@ use clap::Subcommand;
 use notesmith_config::{DetectionSource, GlobalConfig, VaultConfig, detect_vault};
 use notesmith_core::VaultEngine;
 use notesmith_http::StorageDirs;
-use notesmith_http::vault_folder::{check_indexed_vault_folder, check_vault_folder};
+use notesmith_http::vault_folder::check_vault_folder_in_time;
 use notesmith_index::{SearchIndex, VaultCache};
 use notesmith_vault::NativeVaultEngine;
 use std::path::Path;
@@ -60,7 +60,7 @@ fn cmd_list(global_config: &GlobalConfig, format: OutputFormat) -> anyhow::Resul
                     ""
                 };
                 println!("{name}{marker}  {}", reg.path.display());
-                if let Err(problem) = check_vault_folder(&reg.path) {
+                if let Err(problem) = check_vault_folder_in_time(&reg.path) {
                     println!("  not available: {problem}");
                 }
             }
@@ -74,7 +74,7 @@ fn cmd_list(global_config: &GlobalConfig, format: OutputFormat) -> anyhow::Resul
                         "name": name,
                         "path": reg.path,
                         "default": Some(name.as_str()) == default_name,
-                        "problem": check_vault_folder(&reg.path).err().map(|p| p.to_string()),
+                        "problem": check_vault_folder_in_time(&reg.path).err().map(|p| p.to_string()),
                     })
                 })
                 .collect();
@@ -231,14 +231,14 @@ fn cmd_reindex(
     cwd: &Path,
 ) -> anyhow::Result<()> {
     let detected = detect_vault(cwd, explicit_vault, global_config)?;
-    check_vault_folder(&detected.root)?;
     let engine = NativeVaultEngine;
     let notes = engine.scan(&detected.root)?;
+    // After the notes were read. Without its folder, a vault has no configuration, and what was
+    // read must not replace the index.
     let vault_config = VaultConfig::load_from_vault(&detected.root)?;
     let dirs = StorageDirs::standard();
     let cache_path = dirs.cache_path_for_vault(&detected.name)?;
     let cache = VaultCache::open_for_vault(&cache_path, &detected.root)?;
-    check_indexed_vault_folder(&detected.root, &detected.name, &cache)?;
     cache.reindex_with_periodic(&detected.name, &notes, &vault_config.periodic)?;
     let search_index_path = dirs.search_index_path_for_vault(&detected.name)?;
     let search_index = SearchIndex::open(&search_index_path)?;

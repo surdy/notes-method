@@ -7,13 +7,13 @@ use axum::{
 };
 use notesmith_config::GlobalConfig;
 use notesmith_core::VaultEngine;
+use notesmith_vault::NativeVaultEngine;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::access::FromThisComputer;
 use crate::events::{self, EventType, VaultEvent};
-use crate::server::{SharedAppState, vault_unavailable};
-use crate::vault_folder::check_indexed_vault_folder;
+use crate::server::{AppState, SharedAppState, VaultState, vault_unavailable};
 
 use super::helpers::internal_error;
 
@@ -368,25 +368,35 @@ pub async fn reindex_vault(
         ));
     }
 
+    let (root, cache, problems) = {
+        let state = state.read().await;
+        let vault = served(&state, &vault_name)?;
+        (
+            vault.root.clone(),
+            vault.cache.clone(),
+            state.vault_problems.clone(),
+        )
+    };
+    let check = async || {
+        let checked = problems.check_served(&vault_name, &root, &cache).await;
+        checked.map_err(|problem| vault_unavailable(problem.to_string()))
+    };
+    // Without the lock, because a drive can take long to answer.
+    check().await?;
+    let notes = NativeVaultEngine.scan(&root).map_err(internal_error)?;
+    // Again, because it can go while the notes are read.
+    check().await?;
+
     let state = state.read().await;
-    let vault = state.vaults.get(&vault_name).ok_or_else(|| {
-        match state.vault_problems.message(&vault_name) {
-            Some(problem) => vault_unavailable(problem),
-            None => (
-                StatusCode::NOT_FOUND,
-                Json(json!({ "error": "vault_not_found" })),
-            ),
-        }
-    })?;
-
-    check_indexed_vault_folder(&vault.root, &vault_name, &vault.cache)
-        .map_err(|problem| vault_unavailable(problem.to_string()))?;
-
+    let vault = served(&state, &vault_name)?;
+    if !std::sync::Arc::ptr_eq(&vault.cache, &cache) {
+        // Loaded anew meanwhile, and indexed with that.
+        return Ok(reindexed(&vault_name, notes.len()));
+    }
     vault
         .rebuilding
         .store(true, std::sync::atomic::Ordering::Relaxed);
     let _rebuild_guard = RebuildGuard(&vault.rebuilding);
-    let notes = vault.engine.scan(&vault.root).map_err(internal_error)?;
 
     if !query.search_only {
         vault
@@ -408,9 +418,27 @@ pub async fn reindex_vault(
             .filter_map(|note| crate::parse_warnings::note_parse_warning(note, now)),
     );
 
-    Ok(Json(
-        json!({ "vault": vault_name, "status": "reindexed", "notes": notes.len() }),
-    ))
+    Ok(reindexed(&vault_name, notes.len()))
+}
+
+fn reindexed(vault_name: &str, notes: usize) -> Json<Value> {
+    Json(json!({ "vault": vault_name, "status": "reindexed", "notes": notes }))
+}
+
+fn served<'a>(
+    state: &'a AppState,
+    vault_name: &str,
+) -> Result<&'a VaultState, (StatusCode, Json<Value>)> {
+    state
+        .vaults
+        .get(vault_name)
+        .ok_or_else(|| match state.vault_problems.message(vault_name) {
+            Some(problem) => vault_unavailable(problem),
+            None => (
+                StatusCode::NOT_FOUND,
+                Json(json!({ "error": "vault_not_found" })),
+            ),
+        })
 }
 
 struct RebuildGuard<'a>(&'a std::sync::atomic::AtomicBool);
