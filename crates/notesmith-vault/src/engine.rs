@@ -172,6 +172,8 @@ pub(crate) fn write_error(err: io::Error, path: &VaultPath) -> NotesmithError {
             refused(path, "one of its folders is a file")
         }
         ErrorKind::IsADirectory => refused(path, "a folder has this name"),
+        // The folder was there or was created just before.
+        ErrorKind::NotFound => NotesmithError::FolderGone { path: path.clone() },
         _ => name_error(err, path),
     }
 }

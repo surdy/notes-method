@@ -50,8 +50,11 @@ fn file_system_of(_: &Path) -> u64 {
 }
 
 /// A hidden file next to a note, with the text that the note is to get. It is removed if the
-/// note does not get it.
-pub(crate) struct TempFile(PathBuf);
+/// note does not get it, also if somebody renamed the folder meanwhile.
+pub(crate) struct TempFile {
+    path: PathBuf,
+    folder: OpenFolder,
+}
 
 impl TempFile {
     /// Write `content` to a new file next to `destination`.
@@ -63,11 +66,13 @@ impl TempFile {
         names: impl IntoIterator<Item = PathBuf>,
         content: &[u8],
     ) -> io::Result<Self> {
-        for name in names.into_iter().take(MAX_NAMES) {
-            match write_new(&name, content) {
+        for path in names.into_iter().take(MAX_NAMES) {
+            // Opened first: after the file is written, another folder may be at this path.
+            let folder = OpenFolder::of(&path);
+            match write_new(&path, content) {
                 // Left behind, or of a process on another computer that shares this folder.
                 Err(error) if error.kind() == ErrorKind::AlreadyExists => {}
-                result => return result.map(|()| Self(name)),
+                result => return result.map(|()| Self { path, folder }),
             }
         }
         // Not `AlreadyExists`: that would mean that the note is there.
@@ -75,20 +80,55 @@ impl TempFile {
     }
 
     pub(crate) fn path(&self) -> &Path {
-        &self.0
+        &self.path
     }
 
     /// Put the file at `destination`, whether or not there is one, in one step.
     pub(crate) fn replace(self, destination: &Path) -> io::Result<()> {
-        fs::rename(&self.0, destination)
+        fs::rename(&self.path, destination)
     }
 }
 
 impl Drop for TempFile {
     fn drop(&mut self) {
         // After a replacement there is nothing at this name, and nobody else uses it.
-        let _ = fs::remove_file(&self.0);
+        self.folder.remove(&self.path);
+        let _ = fs::remove_file(&self.path);
     }
+}
+
+/// The folder of a file, which stays the same one when it gets another path.
+///
+/// Empty if the folder cannot be opened, such as one that may not be listed, and on systems
+/// that have no such thing. The file is then only found at its first path.
+#[cfg(any(target_os = "linux", target_os = "android", target_vendor = "apple"))]
+struct OpenFolder(Option<fs::File>);
+
+#[cfg(any(target_os = "linux", target_os = "android", target_vendor = "apple"))]
+impl OpenFolder {
+    fn of(file: &Path) -> Self {
+        Self(file.parent().and_then(|folder| fs::File::open(folder).ok()))
+    }
+
+    fn remove(&self, file: &Path) {
+        use rustix::fs::{AtFlags, unlinkat};
+
+        if let (Some(folder), Some(name)) = (&self.0, file.file_name()) {
+            let _ = unlinkat(folder, name, AtFlags::empty());
+        }
+    }
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "android", target_vendor = "apple")))]
+struct OpenFolder;
+
+#[cfg(not(any(target_os = "linux", target_os = "android", target_vendor = "apple")))]
+impl OpenFolder {
+    fn of(_: &Path) -> Self {
+        Self
+    }
+
+    fn remove(&self, _: &Path) {}
 }
 
 /// Write a file that must not exist yet, and leave no part of it behind on failure.
@@ -169,6 +209,30 @@ mod tests {
         let temp = TempFile::write(&folder, b"text").unwrap();
         temp.replace(&folder).unwrap_err();
         assert_eq!(files(dir.path()), [folder]);
+    }
+
+    /// The new folder has the old path, and must not be mistaken for the old one.
+    #[cfg(any(target_os = "linux", target_os = "android", target_vendor = "apple"))]
+    #[test]
+    fn a_file_in_a_folder_that_was_renamed_is_removed() {
+        let dir = tempfile::tempdir().unwrap();
+        let [old, new] = ["old", "new"].map(|name| dir.path().join(name));
+        for replaced in [false, true] {
+            fs::create_dir(&old).unwrap();
+            let temp = TempFile::write(&old.join("n.md"), b"text").unwrap();
+            fs::rename(&old, &new).unwrap();
+            fs::create_dir(&old).unwrap();
+            if replaced {
+                let error = temp.replace(&old.join("n.md")).unwrap_err();
+                assert_eq!(error.kind(), ErrorKind::NotFound);
+            } else {
+                drop(temp);
+            }
+            for folder in [&old, &new] {
+                assert!(files(folder).is_empty(), "{:?}", files(folder));
+                fs::remove_dir(folder).unwrap();
+            }
+        }
     }
 
     #[test]

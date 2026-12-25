@@ -25,6 +25,7 @@ fn map_routing_error(error: notesmith_routing::RoutingError) -> (StatusCode, Jso
             Json(json!({ "error": error.to_string() })),
         ),
         notesmith_routing::RoutingError::AlreadyArchived { .. }
+        | notesmith_routing::RoutingError::SavedMeanwhile { .. }
         | notesmith_routing::RoutingError::DestinationExists { .. } => (
             StatusCode::CONFLICT,
             Json(json!({ "error": error.to_string() })),
@@ -108,4 +109,24 @@ pub async fn route_apply(
     }
 
     Ok(Json(json!({ "routed": results.len(), "results": results })))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_note_that_changed_meanwhile_is_a_conflict() {
+        let path = VaultPath::new("In/n.md");
+        for error in [
+            notesmith_routing::RoutingError::SavedMeanwhile {
+                path: path.to_string(),
+            },
+            notesmith_core::NotesmithError::FolderGone { path }.into(),
+        ] {
+            let (status, Json(body)) = map_routing_error(error);
+            assert_eq!(status, StatusCode::CONFLICT);
+            assert!(body["error"].as_str().unwrap().contains("In/n.md"));
+        }
+    }
 }
