@@ -10,6 +10,7 @@ mod yaml;
 use notesmith_ofm::metadata::{Metadata, NoProperties, count_for_yaml, extract};
 use notesmith_ofm::properties::{Data, Mapping, Value};
 use notesmith_ofm::{NoFiles, parse};
+use std::time::Instant;
 
 fn note(yaml: &str) -> String {
     format!("---\n{yaml}\n---\n")
@@ -273,6 +274,23 @@ fn blocks() {
         ("a: b\n\t\n  c", "Malformed"),
         ("a: 'b\n\t\n c'", "Malformed"),
         ("a:\n  b: c\n \t\n   d", "Malformed"),
+        // Captured, but not in the corpus yet: one below a mapping there is dropped with it. The others are by the package.
+        ("? [a]\n  b: 2\n  : c", "{[ a ]: null}"),
+        ("? [a]\n  b: 2\n: c", r#"{[ a ]: null, : "c"}"#),
+        ("? [a]\n   b: 2\n  : c", r#"{[ a ]: null, : "c"}"#),
+        ("? [a]\n  b\n   c: 2\n  : c\nd: 1", "{[ a ]: null, d: 1}"),
+        ("? [a]\n  \"b\\\" # \" : 2\n  : c", "{[ a ]: null}"),
+        // Quotes in a word are none.
+        ("? [a]\n  b 'c: d'\n  : e", "{[ a ]: null}"),
+        ("? [a]\n  b '  : d\n  : e", "{[ a ]: null}"),
+        ("? [a]\n  'c: d'\n  : e", r#"{[ a ]: null, : "e"}"#),
+        ("? [a]\n  b  \t : d\n  : e", "{[ a ]: null}"),
+        ("? [a]\n  !t &x [b, \"]\"]: 2\n  : c", "{[ a ]: null}"),
+        ("? [a]\n  {b: 2}\n  : c", r#"{[ a ]: null, : "c"}"#),
+        ("? [a]\n  b # d: 2\n   : c", r#"{[ a ]: null, : "c"}"#),
+        ("? [a]\n  - b: 2\n  : c", r#"{[ a ]: null, : "c"}"#),
+        ("? [a]\n  - b\n   : c", "{[ a ]: null}"),
+        ("? [a]\n  ? b\n  : c", "{[ a ]: null}"),
         // Behind a blank line no key in brackets can be, but these lines are in the text.
         ("a: |+\n  b\n\n\n[c]: 1", r#"{a: "b\n\n\n", [ c ]: 1}"#),
         (
@@ -897,6 +915,25 @@ fn steps_grow_with_the_yaml() {
         assert!(large <= small * 1.5 + 0.1, "{name}: {small}, then {large}");
         println!("{large:5.1} {name}");
         assert!(large <= 30.0, "{name}: {large} steps for each byte");
+    }
+}
+
+/// Coarse, for work that nobody counted. YAML that is 16 times as long may take 64 times as long on a busy machine. If the
+/// time was quadratic, it would be 256.
+#[test]
+fn time_grows_with_the_yaml() {
+    let time = |yaml: &str, times: usize| {
+        let run = |_| {
+            let start = Instant::now();
+            count_for_yaml(yaml).unwrap();
+            start.elapsed().as_secs_f64()
+        };
+        (0..times).map(run).fold(f64::MAX, f64::min)
+    };
+    let (small, large) = (yaml::all(1 << 13), yaml::all(1 << 17));
+    for ((name, _, small), (_, _, large)) in small.iter().zip(&large) {
+        let ratio = time(large, 2) / time(small, 5);
+        assert!(ratio <= 64.0, "{name} takes {ratio} times as long");
     }
 }
 

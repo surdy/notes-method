@@ -75,8 +75,9 @@ impl Inlines {
         // Where what is in the last inline starts, or all. Behind that one nothing is there any more.
         let mut start_inside = place.at;
         let mut around = Around::default();
+        let mut dollars = Dollars::default();
         if tree.is_in_item() && starts_code_after_box(first.text(source)) {
-            around.no_tags_until = u32::MAX;
+            around.is_code = true;
         }
         let mut known = Known::default();
         // An entity is text too, so no other inline is tried because of it.
@@ -250,8 +251,7 @@ impl Inlines {
                     let before = before.and_then(|it| it.chars().next_back());
                     let is_start = place.at == text.at && after_entity != Some(place.at);
                     let can_be_tag = is_start || before.is_none_or(is_white_space);
-                    let is_in_maths = place.at < around.no_tags_until;
-                    let found = Some(()).filter(|()| can_be_tag && !is_in_maths);
+                    let found = Some(()).filter(|()| can_be_tag && !around.is_code);
                     let found = found.and_then(|()| tag::length(content.text(place), steps));
                     if let Some(length) = found {
                         add_text(lines, text, place, tree);
@@ -283,7 +283,24 @@ impl Inlines {
                         place.at += 1;
                     }
                 }
-                [b'$', ..] => place.at += around.start_maths(&content, place, steps),
+                [b'$', ..] if !around.is_code => {
+                    let (length, found) = dollars.find(&content, place, steps);
+                    let is_display = length == 2;
+                    let kind = Kind::Math { is_display };
+                    let Some(found) = found.filter(|_| tree.has_room(kind)) else {
+                        // After a `$$` without an end, one `$` can start here.
+                        place.at += 1;
+                        continue;
+                    };
+                    add_text(lines, text, place, tree);
+                    if !tree.open(kind, place.at) {
+                        return;
+                    }
+                    add_text(lines, found.from, found.to, tree);
+                    tree.close(found.after.at);
+                    place = found.after;
+                    text = place;
+                }
                 [b'=', b'=', ..] => {
                     around.is_highlight = !around.is_highlight;
                     place.at += 2;
@@ -291,8 +308,7 @@ impl Inlines {
                 [first @ (b'*' | b'_' | b'~'), ..] | [first @ b'%', b'%', ..] => {
                     let has_room = tree.has_room(Kind::Emphasis);
                     let found = match first {
-                        // In maths it is a part of that.
-                        b'%' if place.at < around.no_tags_until => None,
+                        b'%' if around.is_code => None,
                         b'%' => comment(&content, place, steps).map(|it| (Kind::Comment, it)),
                         // Without room it is not even asked for.
                         _ if !has_room => None,
@@ -458,18 +474,14 @@ fn add_code(
 }
 
 /// What is around a link or a tag that the parser does not read yet, but that takes the marks in it for itself.
-/// There they stay text, because a link that is not there is worse than one that is missed.
 #[derive(Default)]
 struct Around {
     /// There was a `==`, which ends an address without markers, by `autolinks/boundary-bare-between-marks`.
     /// Until #321.
     is_highlight: bool,
-    equal: Answer<u32>,
-    /// What is before this is maths, by `math/boundary-tag-inside`, until #321. Or code in a task, until #319.
-    no_tags_until: u32,
-    /// Where maths ends that starts with one `$`, and with two.
-    dollar: Answer<u32>,
-    dollars: Answer<u32>,
+    equal: Answer<Place>,
+    /// All of it is code in a task, until #319.
+    is_code: bool,
 }
 
 impl Around {
@@ -479,27 +491,46 @@ impl Around {
             return u32::MAX;
         }
         let find = || find_pair(content, start, b"==", steps);
-        self.equal.get(start, find).unwrap_or(u32::MAX)
+        self.equal.get(start, find).map_or(u32::MAX, |it| it.at)
     }
+}
 
-    /// Returns how long its mark is, or 1 if it starts nothing.
-    fn start_maths(&mut self, content: &Content, place: Place, steps: &mut Steps) -> u32 {
-        if place.at < self.no_tags_until {
-            return 1;
-        }
-        let (length, end) = match content.rest(place) {
-            [b'$', b'$', ..] => {
-                let find = || find_pair(content, place.after(2), b"$$", steps);
-                (2, self.dollars.get(place.after(2), find))
-            }
-            [b'$', next, ..] if !matches!(next, b' ' | b'\t') => {
-                let find = || find_dollar(content, place.after(1), steps);
-                (1, self.dollar.get(place.after(1), find))
-            }
-            _ => return 1,
+/// Finds maths in a text.
+#[derive(Default)]
+struct Dollars {
+    /// Where the next `$` is that can end it. For `$$` that need not be kept: behind one without an end there is no other,
+    /// or it is behind the end of what the first is in.
+    one: Answer<Place>,
+}
+
+impl Dollars {
+    /// The maths that starts here, and how long its marks are. With `$$` it can have white space next to them, and be
+    /// empty.
+    fn find(
+        &mut self,
+        content: &Content,
+        start: Place,
+        steps: &mut Steps,
+    ) -> (u32, Option<marks::Found>) {
+        let length = match content.rest(start) {
+            [b'$', b'$', ..] => 2,
+            [_, b' ' | b'\t', ..] => return (1, None),
+            _ => 1,
         };
-        self.no_tags_until = end.unwrap_or(self.no_tags_until);
-        length
+        let from = start.after(length);
+        let to = if length == 2 {
+            find_dollars(content, from, true, steps).1
+        } else {
+            let find = || find_dollars(content, from, false, steps);
+            self.one.get(from, find)
+        };
+        let to = to.filter(|to| to.at + length <= content.end.at);
+        let found = to.map(|to| marks::Found {
+            from: start.after(length),
+            to,
+            after: to.after(length),
+        });
+        (length, found)
     }
 }
 
@@ -516,22 +547,37 @@ fn comment(content: &Content, start: Place, steps: &mut Steps) -> Option<marks::
     Some(marks::Found { from, to, after })
 }
 
-/// As [`find_pair`], for the `$` that ends maths. It has no space before it, no digit after it, and is not escaped.
-fn find_dollar(content: &Content, start: Place, steps: &mut Steps) -> (u32, Option<u32>) {
+/// As [`find_pair`], for the `$` or the `$$` that ends maths and is not escaped. One `$` has no space before it, and no
+/// digit after it, by `beside-text/inline-math--digit-after`. A line ending can be there, by captures that are not in
+/// the corpus yet.
+fn find_dollars(
+    content: &Content,
+    start: Place,
+    is_display: bool,
+    steps: &mut Steps,
+) -> (u32, Option<Place>) {
     let block = Content::of_block(content.source, content.lines).unwrap_or(*content);
     let mut place = Some(start);
     while let Some(from) = place {
         let text = block.rest(from);
-        let before = std::iter::once(&b'a').chain(text);
-        let after = text.iter().skip(1).chain([&b' ']);
-        let ends = |((before, it), after): ((&u8, &u8), &u8)| {
-            *it == b'$' && !matches!(before, b' ' | b'\t' | b'\\') && !after.is_ascii_digit()
-        };
-        let at = before.zip(text).zip(after).position(ends);
+        let mut before = b'a';
+        let mut is_escaped = false;
+        let at = text.iter().enumerate().position(|(at, byte)| {
+            let after = text.get(at + 1);
+            let ends = if is_display {
+                after == Some(&b'$')
+            } else {
+                !matches!(before, b' ' | b'\t') && !after.is_some_and(u8::is_ascii_digit)
+            };
+            let is_end = *byte == b'$' && !is_escaped && ends;
+            is_escaped = *byte == b'\\' && !is_escaped;
+            before = *byte;
+            is_end
+        });
         steps.add(at.unwrap_or(text.len()) + 1);
         if let Some(at) = at {
-            let at = from.at + offset(at);
-            return (at, Some(at));
+            let found = from.after(offset(at));
+            return (found.at, Some(found));
         }
         place = block.next_line(from);
     }
@@ -557,7 +603,7 @@ fn find_pair(
     start: Place,
     pair: &[u8; 2],
     steps: &mut Steps,
-) -> (u32, Option<u32>) {
+) -> (u32, Option<Place>) {
     let block = Content::of_block(content.source, content.lines).unwrap_or(*content);
     let mut place = Some(start);
     while let Some(from) = place {
@@ -565,8 +611,8 @@ fn find_pair(
         let at = text.windows(2).position(|it| it == pair);
         steps.add(at.unwrap_or(text.len()) + 1);
         if let Some(at) = at {
-            let at = from.at + offset(at);
-            return (at, Some(at));
+            let found = from.after(offset(at));
+            return (found.at, Some(found));
         }
         place = block.next_line(from);
     }

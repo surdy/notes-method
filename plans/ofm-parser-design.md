@@ -313,14 +313,6 @@ started. On a busy machine all that was tried for 1 MiB was read or refused in l
 0.1 to 0.3. The answers for lazy lines could stay with their pieces, so that only the first level pays for them.
 That was not done: it would help only notes that nobody writes, and indentation can change the answer.
 
-- **A `$$` at the start of a line hides blocks** up to the next one, over blank lines, and without
-  one to the end of what it is in (`opens_maths` in `block.rs`), until #321 reads maths. Text can follow on the line, by
-  `math/boundary-across-paragraphs`, but no other `$`, not even one, by `math/malformed-empty-inline`. With text before it on its line, it
-  opens nothing here, by `beside-text/math-block--aligned-before-comma`. So the line that was meant to
-  close it opens one. It ends maths only at the end of its line, by
-  `math/boundary-heading-right-after-the-end`, where spaces can follow, but no tab: `$$ # b` lets it go on to the end of the note, the quote or
-  the item. Of maths and a comment the one that opens first counts, by `math/boundary-block-comment-across-the-end` and
-  `comments/boundary-open-math-block-within`.
 - **A comment can end in the middle of a line, and a block can start there.** See "Comments".
 
 **The limit on nesting** is 400 for blocks and, counted apart, 100 for inlines in a leaf block. What would
@@ -623,7 +615,7 @@ captures. The places below are a first proposal.
 | Tags | inline at `#`, after white space or where a text starts, see "Tags" | #320 |
 | Block ids | inline at `^`, at the end of a block, and as a block of its own, see "Block ids" | #320 |
 | Comments `%%` | a start of a block, after code and before quotes, **and** of an inline, see "Comments" | #321 |
-| Math `$$`, `$` | the same | #321 |
+| Math `$$`, `$` | the same, right after comments, see "Maths" | #321 |
 | Highlights | inline, like strikethrough | #321 |
 | Footnotes | `[^a]:` starts a block, like a definition; `[^a]` and `^[…]` are inlines | #321 |
 
@@ -645,8 +637,7 @@ remark-parse 8 has none. By the captures in `handwritten/tags` and `interactions
 - **Digits of ASCII alone are none**: `#2024`, `#000`. With anything else they are, also `#12/34` and `#١٢٣`.
 - A link around a tag ends where the tag starts, as with a link in a link. The page and the metadata have the tag as the note
   has it, in its case and its Unicode form. Tags in properties are not in `tags`.
-- **In maths and in code there is none.** Maths is still text (#321), so `Around::start_maths` finds where it ends, only
-  for tags. And `starts_code_after_box` finds a fence behind
+- **In maths and in code there is none.** `starts_code_after_box` finds a fence behind
   the mark of a task, until #319. In a paragraph that is in no item, a fence there hides no tag. Between `==` and `==`, only a tag after white
   space is found, until #321.
 
@@ -664,7 +655,7 @@ remark-parse 8 has none either. By `handwritten/block-ids`, and by captures that
 - **Behind white space it is in a paragraph of its own**, which it names, and which has that white space. In an item, the indentation of the item is none. With more it is in such a paragraph, and names the item.
 - The metadata of the library has one id for each block, as in Obsidian: the last of a section, but the first of an item. Two blocks can have the same, whatever its case: the last one counts in `blocks`, by
   `block-ids/malformed-duplicate`.
-- **At the end of a comment it is right before the last `%%`**, not behind a line ending. In one that is not closed it is where the comment ends, so there is none if a line ending of the note, or of the item, follows.
+- **At the end of a comment it is right before the last `%%`**, not behind a line ending. In one that is not closed it is where the comment ends, so there is none if a line ending of the note, or of the item, follows, or in a quote another line with `>`.
 
 ### Comments
 
@@ -685,6 +676,27 @@ remark-parse 8 has none. By the captures in `comments/`, `in-comments/` and `acr
   its links, embeds, tags and ids. Headings, items, tasks and definitions are none there, because no blocks are read in it. An `<a ` in it switches links off.
 - **Beyond the limit of inlines in one another it is hidden all the same**, but nothing in it is read. Quotes beyond theirs are text, so a `%%` behind their marks opens no block.
 - **After a line break it is the next node**, so the white space after it stays. Only the line break is captured, by a note of batch 5.
+
+### Maths
+
+remark-parse 8 has none. By the captures in `math/`, `beside-text/` and the `in-…/` sets, and by some that come with batches 5 and 7 to 9 of #309.
+So `tools/ofm-compare` does not compare a note that has two `$` anywhere, and the tests and the captures are all there is for them:
+
+- **It is a block or an inline by the same rule as a comment**, with `$$`: a line that has the mark first and no other `$` behind it opens a block. The mark can be longer, `$$$`, and then it takes as many to end it, or more. So `$$x$$` alone in its line is in a
+  paragraph. The first of the two counts, by `math/boundary-block-comment-across-the-end` and `comments/boundary-open-math-block-within`.
+- **A block ends only at the end of a line**, unlike a comment: at the next such mark with nothing but spaces after it. Text can be before it. With text or a tab after it, it is
+  a part of the maths, which then often has all of the note, the quote or the item. That is what Obsidian does. Without an end it does the same.
+- **It interrupts** a paragraph and a table, and it ends a quote. But below a line of a list it stays in the item, also without any indentation, and so does what follows it.
+- **Its LaTeX** is what is between the marks, without the spaces after the first one or before the second, and without the line endings next to them. Blank lines at the end
+  stay, with their endings, but of an even number of them one goes. A line with spaces or a tab is not blank. U+00A0 is the six characters `&nbsp;` in the LaTeX, for which MathJax has an error.
+- **In a text there are two kinds.** `$…$` has no space or tab next to its marks, but it can have a line ending there. It has no digit after the second one. `$$…$$` can have spaces there, and be empty.
+  `\$` ends neither, but `\\$` does. A `$$` without an end is a `$` as text, and one behind it that can start maths.
+  Neither has to be apart from letters. Both can go over a line ending, but not over the end of what they are in, such as emphasis, a link or a cell.
+- **Nothing is read in it**, neither links nor tags nor ids. As an inline, it has the place of code: what starts first counts.
+- **So prices can be maths**: `$5 #a to $10, or US$3 and 4$` is. That is what Obsidian shows, and no place to be better than it.
+- **The page has the LaTeX as text**, in `span.math-inline`, `span.math-block` or `div.math-block`, and the text of a link in the metadata has it without its marks. Whoever shows the page draws it, as with
+  diagrams. The library has no engine for it, and does not say whether it is right. The page also has the class `is-loaded`, which Obsidian adds after drawing, because the page of the
+  captures is compared as it is. For #325: whoever draws it must not take that for done.
 
 ### Properties
 
@@ -707,7 +719,7 @@ of the package are there too, so they are rules here:
 - An unclosed text whose last character is an escaped quote ends there: `a: "b\"`, and `a: 'two / empty: ''`.
 - A key in brackets behind a blank line or a comment is malformed, but not as the first key, or below a key without a value.
 - A tab alone on the line below a key without a value is malformed.
-- A comment without a space, `#b`, between a key and its text lets that go on as far out as the comment is. So `a: / #b / __c / d: 1` is malformed, and with `# b` it is not.
+- A comment without a space, `#b`, between a key and its text lets that go on as far out as the comment is. So `a: / #b / __c / d: 1` is malformed, and with `# b` it is not. Obsidian does the same, by the captures of batch 9 of #309.
 - An alias counts: a hundred of one anchor are too many, and one in an anchor counts for each alias of that. So does an empty value, but not a list or a mapping without any text in it, such as `[]`.
 - A key that is a list or a mapping is written out as `[ a, b ]`, with its anchors and tags, its numbers as they stand, and in lines if it is wider than 80, or has comments or blank lines, which it keeps.
   Its long texts are broken at spaces, and in double quotes also in a word, with a `\` at the end of the line. `title: {{…}}` with a long template is such a key.
@@ -717,7 +729,7 @@ The package was run, and **its source was not read**. `tools/ofm-compare` compar
 - In the name of a key that is a list or a mapping, a comment is in another place if there are two behind one part, or if it is on its own line further in, below a list or an empty value.
   And in double quotes, a line ending is written as `\n`. The package has a blank line for it if the text is longer than 40.
 - In such a name that is 20 or more lists deep, the package writes `undefined` into texts in double quotes. That is a mistake of it which no note needs.
-- What is dropped after a key with a `?` is not looked at, so a mistake in it is none, and a `:` below a mapping there is a key of nothing. The package sees some mistakes, and drops that `:` too.
+- What is dropped after a key with a `?` is not looked at, but for whether it is a mapping, because a `:` below that is dropped with it. So a mistake in it is none. The package sees some.
 - The tags `!!set`, `!!omap`, `!!binary` and `!!timestamp` do nothing here, as in Obsidian. Half a surrogate pair is U+FFFD, as Rust has none. Obsidian has the half.
 - A value that has an alias for itself, as in `a: &x [*x]`, is malformed. The package gives a list that contains itself, and Obsidian never indexes that note.
 - Lists and mappings can be 511 deep. The package has 1,000 and not 2,000. **Obsidian has no fixed limit**: it depends on what it read before, and looks like a stack that is used up. By captures it always
@@ -835,10 +847,6 @@ Each is a branch and a review of its own, on top of the one before.
 | 7 | Addresses without markers | only where links are not switched off | `Around::is_highlight`, which came with it, goes with #321 |
 | 8 | Tables | the content of a cell needs all inlines | `Around::is_table`, which is gone |
 
-`opens_maths` in `block.rs`, and `Around::start_maths` stay until #321. `opens_maths` is asked in
-three places that have to agree, and that go together: for the first line of a block (`block`), for the later
-lines of a paragraph (`paragraph`), and again for those lines when `block` works out what is hidden after it.
-
 ### #321, in parts
 
 Each is a branch and a review of its own, on top of the one before. **The order is that in which the most provisional rules go**, and
@@ -847,7 +855,7 @@ so maths comes before highlights: one rule hid the blocks of comments and of mat
 | | Part | What is provisional and goes |
 |---|---|---|
 | 1 | Comments, see above | half of `hides` in `block.rs`, and `Around::cuts` and `percent`, which are gone |
-| 2 | Maths | the other half, `opens_maths` and `is_in_maths`, with the exceptions for hidden lines in `block` and `paragraph`, and `Around::start_maths`. `starts_code_after_box` is for tasks and stays until #319 |
+| 2 | Maths, see above | the other half, `is_in_maths`, with the exceptions for hidden lines in `block` and `paragraph`, and `Around::start_maths`, which are gone. `starts_code_after_box` is for tasks and stays until #319 |
 | 3 | Highlights | `Around` as a whole, with `is_highlight` and `next_end` |
 | 4 | Footnotes | that `[^` starts no reference and no definition, and `^[` no link |
 
@@ -877,13 +885,9 @@ then.
 
 | remark-parse 8, or a guess | Question, with a text that shows it |
 |---|---|
-| an id alone in the text of a link is one, as in emphasis | `[^b](c)` |
-| in a quote too, an id at the end of a comment never closed is one | `> %%`, `> a ^b`, and a line ending |
 
 What wins where Obsidian's own syntax meets the rest, `%%`, `$` and `==` against emphasis, code,
 links and tables, is for #314.
-
-And for the properties, where the package was asked and no capture is there, with `/` for a line ending and `_` for a space: `a: / #b / __c / d: 1` has none, and `? [a] / __b: 2 / __: c` has a second key here, but not in the package.
 
 And one for the maintainer: the repository says that it is under the MIT licence, but has no file
 with its text.

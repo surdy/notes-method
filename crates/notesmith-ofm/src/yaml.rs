@@ -666,7 +666,9 @@ impl<'s> Reader<'s, '_> {
         // The lines after the first of a value have to be further in than a `:` that is the first in the line.
         let line = self.text.get(self.line..self.at).unwrap_or_default();
         let before = line.strip_suffix(':');
-        let is_first = before.is_some_and(|it| it.trim_start_matches([' ', '\t']).is_empty());
+        let text = before.map(|it| it.trim_start_matches([' ', '\t']));
+        self.work(text.map_or(0, |text| line.len() - text.len()))?;
+        let is_first = text == Some("");
         let mut line_parent = if is_first { self.column() - 1 } else { parent };
         loop {
             let from = self.at;
@@ -707,7 +709,8 @@ impl<'s> Reader<'s, '_> {
 
     /// The next line has a tab at its start and nothing else, by properties/boundary-yaml-tab-alone. At the end that
     /// is wrong only without a line ending.
-    fn is_tab_below(&self, from: usize) -> bool {
+    fn is_tab_below(&mut self, from: usize) -> bool {
+        self.steps.add(self.at - from);
         let below = self.text.get(from..self.at).unwrap_or_default();
         let ending = below.find(['\n', '\r']).unwrap_or(below.len());
         let below = below.get(ending..).unwrap_or_default();
@@ -734,10 +737,11 @@ impl<'s> Reader<'s, '_> {
     }
 
     /// Tabs do not count as indentation.
-    fn check_tab(&self, parent: isize) -> Read<()> {
+    fn check_tab(&mut self, parent: isize) -> Read<()> {
         let indentation = self.text.as_bytes().get(self.line..self.at);
         let mut bytes = indentation.unwrap_or_default().iter();
         let spaces = bytes.position(|byte| *byte != b' ');
+        self.work(spaces.unwrap_or(self.at - self.line))?;
         if spaces.is_some_and(|spaces| column(0, spaces) <= parent) {
             return Err(Stop::Malformed);
         }
@@ -878,11 +882,25 @@ impl<'s> Reader<'s, '_> {
                 self.keep([key, value])?;
                 // What does not belong there is dropped, by properties/boundary-yaml-explicit-key-then-list.
                 let is_list = next == Some(column) && self.is_mark(b'-');
-                // But a `:` has a key of nothing again, except behind such a list.
-                while (is_list || !self.is_mark(b':'))
-                    && next.is_some_and(|next| next > column || (is_list && self.is_mark(b'-')))
-                {
-                    self.rest_of_line()?;
+                // But a `:` has a key of nothing again, unless it is in what is dropped.
+                let has_parts = matches!(self.byte(0), Some(b'-' | b'|' | b'>'));
+                let start = next;
+                let mut has_key = false;
+                while next.is_some_and(|next| next > column || (is_list && self.is_mark(b'-'))) {
+                    let is_inside = if has_key {
+                        next >= start
+                    } else {
+                        has_parts && next > start
+                    };
+                    if self.is_mark(b':') && !is_inside {
+                        break;
+                    }
+                    let line = self.rest_of_line()?;
+                    if !has_parts && !has_key {
+                        // The white space behind each word is read again.
+                        self.work(2 * line.len())?;
+                        has_key = starts_with_key(line);
+                    }
                     next = self.next(column)?;
                 }
                 next.is_none()
@@ -999,10 +1017,14 @@ impl<'s> Reader<'s, '_> {
         if self.is_end() || self.column() < column {
             return Ok(None);
         }
-        let before = self.text.as_bytes().get(self.line..self.at);
-        let mut before = before.unwrap_or_default().iter();
-        if self.has_tab && before.all(|byte| matches!(byte, b' ' | b'\t')) {
-            return Err(Stop::Malformed);
+        if self.has_tab {
+            let before = self.text.as_bytes().get(self.line..self.at);
+            let mut before = before.unwrap_or_default().iter();
+            let text = before.position(|byte| !matches!(byte, b' ' | b'\t'));
+            self.work(text.unwrap_or(self.at - self.line))?;
+            if text.is_none() {
+                return Err(Stop::Malformed);
+            }
         }
         Ok(Some(self.column()))
     }
@@ -1552,6 +1574,47 @@ impl Flow<'_> {
 /// Before the first is -1.
 fn column(line: usize, at: usize) -> isize {
     isize::try_from(at.saturating_sub(line)).unwrap_or(isize::MAX)
+}
+
+/// Whether a line of what is dropped starts with a key. One that goes on below is not looked for.
+fn starts_with_key(mut line: &str) -> bool {
+    while line.starts_with(['&', '!']) {
+        let end = line.find([' ', '\t']).unwrap_or(line.len());
+        line = line.get(end..).unwrap_or_default().trim_start();
+    }
+    let is_key = |after: &str| {
+        let after = after.trim_start_matches([' ', '\t']).strip_prefix(':');
+        after.is_some_and(|it| it.is_empty() || it.starts_with([' ', '\t']))
+    };
+    let mut quote = None;
+    let mut depth = 0;
+    let mut before = ' ';
+    for (at, character) in line.char_indices() {
+        let is_escaped = quote == Some('"') && before == '\\';
+        let after = line.get(at + character.len_utf8()..).unwrap_or_default();
+        let was_open = quote.is_some() || depth > 0;
+        match (quote, character) {
+            (Some(open), _) if character == open && !is_escaped => quote = None,
+            (Some(_), _) => {}
+            (None, '"' | '\'') if at == 0 || depth > 0 => quote = Some(character),
+            (None, '[' | '{') if at == 0 || depth > 0 => depth += 1,
+            (None, ']' | '}') if depth > 0 => depth -= 1,
+            (None, '#') if before == ' ' || before == '\t' => return false,
+            (None, '?') if at == 0 && (after.is_empty() || after.starts_with(' ')) => return true,
+            _ => {}
+        }
+        before = if is_escaped { ' ' } else { character };
+        // What is behind white space was looked at before that.
+        let is_word = at == 0 || !matches!(character, ' ' | '\t');
+        if is_word
+            && quote.is_none()
+            && depth == 0
+            && (is_key(after) || (!was_open && at == 0 && is_key(line)))
+        {
+            return true;
+        }
+    }
+    false
 }
 
 fn is_flow_mark(byte: u8) -> bool {
