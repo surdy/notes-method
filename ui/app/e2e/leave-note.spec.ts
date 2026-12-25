@@ -514,6 +514,12 @@ test('two windows send what waits once, and both go on', async ({ page, context 
 	await type(page, ' of one');
 	await type(second, ' of two');
 	const retry = (window: Page) => window.getByText('Save failed - Click to retry');
+	// A window also shows it when only the other one gave up. Once each text was sent for the first
+	// time and three times again, no timer is left that could be faster than the click.
+	for (const name of ['First', 'Second']) {
+		const refused = () => daemon.saves.filter((save) => save === `made-up/${name}.md 503`);
+		await expect.poll(() => refused().length).toBe(4);
+	}
 	await expect(retry(page)).toBeVisible();
 	await expect(retry(second)).toBeVisible();
 
