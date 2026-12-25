@@ -434,3 +434,26 @@ test('a save without an answer holds up neither its note nor a rename', async ({
 	await expect(page.getByText('changes that are not saved yet')).toBeVisible({ timeout: 10_000 });
 	expect(daemon.saves).not.toContain('archive');
 });
+
+test('without locks, a second window leaves the texts of the first alone', async ({ page, context }) => {
+	await context.addInitScript(() =>
+		Object.defineProperty(navigator, 'locks', { value: undefined })
+	);
+	const daemon = await open(page);
+	let isAsked = false;
+	daemon.answer = () => {
+		isAsked = true;
+		return new Promise(() => {});
+	};
+	await type(page, ' changed');
+	await expect.poll(() => isAsked).toBe(true);
+	daemon.answer = () => 200;
+	const second = await context.newPage();
+	await second.goto('/app/?vault=made-up');
+	await expect(editor(second)).toHaveText('first');
+	await second.waitForTimeout(2000);
+	expect(daemon.saves).toEqual([]);
+
+	await page.goto('about:blank');
+	await expect.poll(() => daemon.text('made-up/First.md'), { timeout: 20_000 }).toBe('first changed');
+});
