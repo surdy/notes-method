@@ -3,7 +3,7 @@ use crate::{
     parse_note,
     rename::{ChangeFailed, change_and_move},
     rename_new,
-    temp_file::{TempFile, file_system_of, lock_changes},
+    temp_file::{TempFile, file_system_of, lock_changes, lock_move},
 };
 use notesmith_core::{
     Note, NotesmithError, VaultEngine, VaultName, VaultPath, WriteResult, is_markdown_file_name,
@@ -161,7 +161,7 @@ fn move_changed_with(
         .map_err(|err| write_error(err, to))?;
     {
         // Nobody may save the note between the look at it and its removal.
-        let _lock = lock_changes(&from_abs);
+        let _lock = lock_move(&from_abs, &to_abs);
         if let Some(conflict) = conflict(&from_abs, from, Some(expected_hash))? {
             return Ok(conflict);
         }

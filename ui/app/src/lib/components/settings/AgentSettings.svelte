@@ -544,10 +544,11 @@
 				onchange={(e) => breakGlassStore.set(e.currentTarget.checked)}
 			/>
 			<span class="field-description">
-				When off (default), agents can only reach your vault through Notesmith's vetted
-				operations. When on, agents may additionally request raw filesystem and terminal
-				access, scoped to the active vault. Every write is still permission-gated and is
-				blocked entirely in read-only mode. Leave this off unless you trust the agent.
+				When off (default), Notesmith offers agents only its own operations on notes. When
+				on, agents may also read and write files of the active vault through Notesmith,
+				except in the folders .notesmith, .obsidian and .git, and run commands. Commands
+				are not limited to the vault. In read-only mode Notesmith refuses to write files and
+				to run commands. Leave this off unless you trust the agent.
 			</span>
 		</label>
 	</section>

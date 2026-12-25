@@ -10,7 +10,7 @@ use std::{
     iter,
     path::{Path, PathBuf},
     sync::{
-        Mutex, MutexGuard, PoisonError,
+        Mutex, MutexGuard, PoisonError, TryLockError,
         atomic::{AtomicU64, Ordering},
     },
 };
@@ -18,23 +18,185 @@ use std::{
 /// How many names to try for a hidden file. Not even the first one should be taken.
 const MAX_NAMES: usize = 100;
 
-/// Hold this to look at a note and then replace, move or delete it, so that no other request of
-/// this process changes the note in between. Other programs do not know this lock: what they
-/// save between the look and the change is still lost.
+/// Hold this to look at a note and then replace, move or delete it, so that no other request
+/// changes the note in between, in this process or in another one that uses this crate. Other
+/// programs do not know this lock: what they save between the look and the change is still lost.
 ///
-/// Do nothing slow with it, and take no other lock: write a [`TempFile`] before. There is one
-/// lock for each file system, as the same note can have several paths, and as one that does not
-/// answer must not stop the others.
-pub(crate) fn lock_changes(path: &Path) -> MutexGuard<'static, ()> {
+/// Do nothing slow with it, and take no other lock: write a [`TempFile`] before. It consists of
+/// a lock for each folder, for which a slow or stopped process can make this one wait, and then
+/// one in this process for the file system, as the same note can have several paths. Whoever has
+/// the last one waits for nothing more, so a folder does not hold up the others.
+pub(crate) fn lock_changes(path: &Path) -> ChangeLock {
+    lock_folders_of(&[path])
+}
+
+/// [`lock_changes`] for both places of a move on one file system.
+pub(crate) fn lock_move(from: &Path, to: &Path) -> ChangeLock {
+    lock_folders_of(&[from, to])
+}
+
+#[must_use]
+pub(crate) struct ChangeLock {
+    _file_system: MutexGuard<'static, ()>,
+    _folders: Vec<FolderLock>,
+}
+
+fn lock_folders_of(files: &[&Path]) -> ChangeLock {
+    let folders = FolderLock::of_all(files);
+    ChangeLock {
+        _file_system: lock_file_system(files[0]),
+        _folders: folders,
+    }
+}
+
+fn lock_file_system(path: &Path) -> MutexGuard<'static, ()> {
     static LOCKS: Mutex<Option<HashMap<u64, &'static Mutex<()>>>> = Mutex::new(None);
     let file_system = path.parent().map_or(0, file_system_of);
-    let lock = *LOCKS
+    let lock: &'static Mutex<()> = LOCKS
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
         .get_or_insert_default()
         .entry(file_system)
         .or_insert_with(|| Box::leak(Box::default()));
-    lock.lock().unwrap_or_else(PoisonError::into_inner)
+    match lock.try_lock() {
+        Ok(guard) => guard,
+        Err(TryLockError::Poisoned(error)) => error.into_inner(),
+        Err(TryLockError::WouldBlock) => {
+            waiting(|| lock.lock().unwrap_or_else(PoisonError::into_inner))
+        }
+    }
+}
+
+/// Runs what waits for another thread or process, and lets the async runtime use this thread's
+/// place meanwhile.
+fn waiting<T>(wait: impl FnOnce() -> T) -> T {
+    let runtime = tokio::runtime::Handle::try_current().map(|handle| handle.runtime_flavor());
+    match runtime {
+        Ok(tokio::runtime::RuntimeFlavor::MultiThread) => tokio::task::block_in_place(wait),
+        _ => wait(),
+    }
+}
+
+/// Keeps others from changing a file in a folder: the other threads, and other processes, such
+/// as the desktop app while the daemon saves a note. The system gives back the lock for
+/// processes if this one ends.
+///
+/// There is none where folders cannot be opened, such as on Windows. Some network drives have
+/// no locks for processes. The processes then do not know of each other.
+#[cfg(any(target_os = "linux", target_os = "android", target_vendor = "apple"))]
+struct FolderLock {
+    // Closed first, so that the next thread does not have to wait for this process.
+    _folder: fs::File,
+    _turn: Turn,
+}
+
+#[cfg(any(target_os = "linux", target_os = "android", target_vendor = "apple"))]
+impl FolderLock {
+    /// Longer than any change takes. A process that was stopped must not stop the others.
+    const PATIENCE: std::time::Duration = std::time::Duration::from_secs(2);
+
+    fn of_all(files: &[&Path]) -> Vec<Self> {
+        use std::os::unix::fs::MetadataExt;
+
+        let open = |file: &&Path| {
+            let folder = fs::File::open(file.parent()?).ok()?;
+            let metadata = folder.metadata().ok()?;
+            Some(((metadata.dev(), metadata.ino()), folder))
+        };
+        let mut folders: Vec<_> = files.iter().filter_map(open).collect();
+        // Always in the same order, or two moves could wait for each other. The same folder
+        // twice would wait for itself.
+        folders.sort_by_key(|(id, _)| *id);
+        folders.dedup_by_key(|(id, _)| *id);
+        let lock = |(id, folder)| {
+            let turn = Turn::wait_for(id);
+            Self::lock_for_processes(&folder);
+            Self {
+                _folder: folder,
+                _turn: turn,
+            }
+        };
+        folders.into_iter().map(lock).collect()
+    }
+
+    fn lock_for_processes(folder: &fs::File) {
+        use rustix::fs::{FlockOperation, flock};
+
+        /// Whether there is nothing to wait for.
+        fn is_done(folder: &fs::File) -> bool {
+            match flock(folder, FlockOperation::NonBlockingLockExclusive) {
+                Err(error) => {
+                    !matches!(error.kind(), ErrorKind::WouldBlock | ErrorKind::Interrupted)
+                }
+                Ok(()) => true,
+            }
+        }
+
+        if is_done(folder) {
+            return;
+        }
+        waiting(|| {
+            let start = std::time::Instant::now();
+            while !is_done(folder) {
+                if start.elapsed() > Self::PATIENCE {
+                    tracing::warn!("another process keeps a folder locked; going on without it");
+                    return;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(1));
+            }
+        });
+    }
+}
+
+/// The device and the number of a folder that a thread of this process changes. The threads
+/// wait for each other here, where they get their turn at once, and only one at a time waits
+/// for other processes.
+#[cfg(any(target_os = "linux", target_os = "android", target_vendor = "apple"))]
+struct Turn((u64, u64));
+
+#[cfg(any(target_os = "linux", target_os = "android", target_vendor = "apple"))]
+static TAKEN: Mutex<std::collections::BTreeSet<(u64, u64)>> =
+    Mutex::new(std::collections::BTreeSet::new());
+#[cfg(any(target_os = "linux", target_os = "android", target_vendor = "apple"))]
+static GIVEN_BACK: std::sync::Condvar = std::sync::Condvar::new();
+
+#[cfg(any(target_os = "linux", target_os = "android", target_vendor = "apple"))]
+impl Turn {
+    fn wait_for(folder: (u64, u64)) -> Self {
+        let taken = || TAKEN.lock().unwrap_or_else(PoisonError::into_inner);
+        // Not in the condition below, which would keep the lock.
+        let is_free = taken().insert(folder);
+        if !is_free {
+            waiting(|| {
+                let mut taken = taken();
+                while !taken.insert(folder) {
+                    taken = GIVEN_BACK
+                        .wait(taken)
+                        .unwrap_or_else(PoisonError::into_inner);
+                }
+            });
+        }
+        Self(folder)
+    }
+}
+
+#[cfg(any(target_os = "linux", target_os = "android", target_vendor = "apple"))]
+impl Drop for Turn {
+    fn drop(&mut self) {
+        let mut taken = TAKEN.lock().unwrap_or_else(PoisonError::into_inner);
+        taken.remove(&self.0);
+        GIVEN_BACK.notify_all();
+    }
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "android", target_vendor = "apple")))]
+struct FolderLock;
+
+#[cfg(not(any(target_os = "linux", target_os = "android", target_vendor = "apple")))]
+impl FolderLock {
+    fn of_all(_: &[&Path]) -> Vec<Self> {
+        Vec::new()
+    }
 }
 
 #[cfg(unix)]
@@ -336,5 +498,179 @@ mod tests {
             .unwrap();
         assert_ne!(error.kind(), ErrorKind::AlreadyExists);
         assert_eq!(fs::read_to_string(&taken).unwrap(), "other");
+    }
+
+    /// The lock of another process: another open file has one of its own.
+    #[cfg(any(target_os = "linux", target_os = "android", target_vendor = "apple"))]
+    fn lock_elsewhere(folder: &Path) -> fs::File {
+        let folder = fs::File::open(folder).unwrap();
+        rustix::fs::flock(
+            &folder,
+            rustix::fs::FlockOperation::NonBlockingLockExclusive,
+        )
+        .unwrap();
+        folder
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "android", target_vendor = "apple"))]
+    #[test]
+    fn a_change_waits_for_other_processes_in_its_folders() {
+        use std::{sync::mpsc, time::Duration};
+
+        let root = tempfile::tempdir().unwrap();
+        let [a, b] = ["a", "b"].map(|name| root.path().join(name));
+        for folder in [&a, &b] {
+            fs::create_dir(folder).unwrap();
+        }
+        let (from, to, beside) = (a.join("n.md"), b.join("n.md"), a.join("m.md"));
+        type Lock<'a> = &'a (dyn Fn() -> ChangeLock + Sync);
+        let one: Lock = &|| lock_changes(&from);
+        let both: Lock = &|| lock_move(&from, &to);
+        let back: Lock = &|| lock_move(&to, &from);
+        let same: Lock = &|| lock_move(&from, &beside);
+        let others = [
+            (&a, one),
+            (&a, both),
+            (&b, both),
+            (&a, back),
+            (&b, back),
+            (&a, same),
+        ];
+        for (held, lock) in others {
+            let other = lock_elsewhere(held);
+            let (done, is_done) = mpsc::channel();
+            thread::scope(|scope| {
+                scope.spawn(move || {
+                    drop(lock());
+                    done.send(()).unwrap();
+                });
+                let early = is_done.recv_timeout(Duration::from_millis(100));
+                drop(other);
+                assert!(early.is_err(), "did not wait for {}", held.display());
+                // Much less than the patience: it got the lock and did not go on without it.
+                is_done.recv_timeout(Duration::from_millis(1000)).unwrap();
+            });
+        }
+        // Not the folder next to it.
+        let _other = lock_elsewhere(&b);
+        let start = std::time::Instant::now();
+        drop(one());
+        assert!(start.elapsed() < FolderLock::PATIENCE);
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "android", target_vendor = "apple"))]
+    #[test]
+    fn a_process_that_hangs_does_not_stop_the_others() {
+        let root = tempfile::tempdir().unwrap();
+        let note = root.path().join("n.md");
+        let _other = lock_elsewhere(root.path());
+        let start = std::time::Instant::now();
+        drop(lock_changes(&note));
+        assert!(start.elapsed() >= FolderLock::PATIENCE);
+    }
+
+    /// Neither those of the other folders nor other tasks, also if there are as many of them
+    /// as threads of the runtime.
+    #[cfg(any(target_os = "linux", target_os = "android", target_vendor = "apple"))]
+    #[test]
+    fn a_locked_folder_does_not_hold_up_the_others() {
+        use std::time::{Duration, Instant};
+
+        let root = tempfile::tempdir().unwrap();
+        let [locked, free] = ["locked", "free"].map(|name| root.path().join(name));
+        for folder in [&locked, &free] {
+            fs::create_dir(folder).unwrap();
+        }
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .build()
+            .unwrap();
+        let other = lock_elsewhere(&locked);
+        let start = Instant::now();
+        let change = |file: PathBuf| {
+            runtime.spawn(async move {
+                drop(lock_changes(&file));
+                start.elapsed()
+            })
+        };
+        let held: Vec<_> = (0..4)
+            .map(|n| change(locked.join(format!("{n}.md"))))
+            .collect();
+        // All of them wait.
+        thread::sleep(Duration::from_millis(200));
+        let small = runtime.block_on(change(free.join("n.md"))).unwrap();
+        // Time limits of the runtime do not work if all of its threads wait.
+        assert!(small < FolderLock::PATIENCE / 2, "it took {small:?}");
+        drop(other);
+        for held in held {
+            let took = runtime.block_on(held).unwrap();
+            assert!(took >= Duration::from_millis(200), "it did not wait");
+        }
+    }
+
+    /// Tokio refuses to block in place in a runtime with one thread, such as that of most tests.
+    #[test]
+    fn a_change_can_wait_with_and_without_a_runtime() {
+        use tokio::runtime::Builder;
+
+        let root = tempfile::tempdir().unwrap();
+        let note = root.path().join("n.md");
+        // Waits for another thread, and then again for another process where there are locks.
+        let wait = || {
+            let (held, is_held) = std::sync::mpsc::channel();
+            thread::scope(|scope| {
+                scope.spawn(|| {
+                    let lock = lock_changes(&note);
+                    held.send(()).unwrap();
+                    thread::sleep(std::time::Duration::from_millis(50));
+                    drop(lock);
+                });
+                is_held.recv().unwrap();
+                drop(lock_changes(&note));
+            });
+            #[cfg(any(target_os = "linux", target_os = "android", target_vendor = "apple"))]
+            {
+                let other = lock_elsewhere(root.path());
+                thread::scope(|scope| {
+                    scope.spawn(|| {
+                        thread::sleep(std::time::Duration::from_millis(50));
+                        drop(other);
+                    });
+                    drop(lock_changes(&note));
+                });
+            }
+        };
+        wait();
+        let one = Builder::new_current_thread().build().unwrap();
+        one.block_on(async { wait() });
+        let several = Builder::new_multi_thread().build().unwrap();
+        several.block_on(async { wait() });
+    }
+
+    /// Many threads want the folders of moves in both directions.
+    #[test]
+    fn moves_between_two_folders_do_not_wait_for_each_other() {
+        let root = tempfile::tempdir().unwrap();
+        let [a, b] = ["a", "b"].map(|name| root.path().join(name).join("n.md"));
+        for file in [&a, &b] {
+            fs::create_dir(file.parent().unwrap()).unwrap();
+        }
+        let inside = Mutex::new(());
+        thread::scope(|scope| {
+            for thread in 0..8 {
+                let (a, b, inside) = (&a, &b, &inside);
+                scope.spawn(move || {
+                    for _ in 0..200 {
+                        let _lock = match thread % 4 {
+                            0 => lock_changes(a),
+                            1 => lock_changes(b),
+                            2 => lock_move(a, b),
+                            _ => lock_move(b, a),
+                        };
+                        drop(inside.try_lock().expect("somebody else changes files"));
+                    }
+                });
+            }
+        });
     }
 }

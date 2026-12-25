@@ -100,6 +100,21 @@ It also runs in the folder of the vault, so it reads files there that are meant 
 
 Look at such files when you open a vault that somebody else made or can change.
 
+## Filesystem and terminal access
+
+**Allow filesystem & terminal access** in **Settings → AI** is off by default. When it is on, agents can read files of the vault through Notesmith, and in read-write mode also write files and run commands. Not every agent uses this. Some only use tools of their own, which this setting does not switch on or off.
+
+**The agent does not undo your changes.** It gets to replace a file only if it has read all of it in this session, and the file is still the same. Otherwise the write is refused, and the agent is told to read the file again. What it wrote itself counts as read, and it may create new files. Notesmith looks at the file and replaces it in one step, so that no save in Notesmith gets lost in between. Four limits remain:
+
+- Another program that saves the file at that very moment can still be overwritten.
+- On Windows, and on network drives that cannot lock folders, that is also true for a save in Notesmith.
+- If another process keeps the folder of the file locked for more than two seconds, for example because it hangs, the write goes on without waiting any longer.
+- Commands in the terminal, and the agent's own tools, do not go through this check.
+
+**Settings folders are out of reach for this file access.** The agent can neither read nor write anything in `.notesmith`, `.obsidian` and `.git` through it, wherever in the vault they are, and also not by another spelling or an ordinary link to them. Links to other folders outside the vault are followed. Notesmith does not search the whole vault for unusual links: if a settings folder in a subfolder is itself a link, another link to the same place is not recognized, and neither is every hard link to a file in a settings folder.
+
+**This does not limit commands.** A command in the terminal runs with your rights. It starts in the vault, but it can read and change these folders and everything else that you can. The same goes for the agent's own tools, whether this setting is on or off. Notesmith does not ask before it runs a command or writes a file for the agent; the agent program asks if it is made to. Leave this setting off if the agent should not have that much.
+
 ## Walkthrough: adding a heading to a note
 
 Here is a complete example of the approval flow.

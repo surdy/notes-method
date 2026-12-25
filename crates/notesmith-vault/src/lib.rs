@@ -1,5 +1,6 @@
 //! notesmith-vault: VaultEngine trait and native filesystem adapters
 
+mod change_file;
 mod change_note;
 pub mod engine;
 mod frontmatter;
@@ -12,6 +13,7 @@ pub mod save_pipeline;
 mod temp_file;
 pub mod wikilink_rewrite;
 
+pub use change_file::change_file;
 pub use change_note::change_note;
 pub use engine::{InFolder, NativeVaultEngine, is_gone, note_paths, notes_in_folder, real_folder};
 pub use frontmatter::extract_frontmatter;

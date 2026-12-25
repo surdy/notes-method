@@ -398,3 +398,34 @@ Only the window that started a session can use it: commands and answers are chec
 for their window. Events are sent to that window so that they do not show up in the
 others. That is no protection from a page that listens for them on purpose. All windows
 show the pages of the app.
+
+## Amendment (2026-12-25) — local writes replace only what was read
+
+`fs/write_text_file` carries the whole new text and nothing about the text it was
+made from, so a write could undo what the user saved meanwhile. The client now
+remembers for each session which files the agent has read or written (a hash, and
+which lines it got), and refuses to replace a file that is unknown, known only in
+part, or changed since. New files are allowed.
+
+The agent's client runs in the desktop app and most other writes in the daemon, so
+the lock for changes in `notesmith-vault` now also holds between processes: before
+the lock of the process it takes an advisory `flock` on the folder of the file.
+Folders that cannot be locked are changed without it, and a process waits two
+seconds at most, so that one that hangs does not stop the others. Only changes in the
+same folder wait meanwhile, and the async runtime goes on with other tasks.
+
+A read of some lines returns them with their line ends as they are in the file, the
+last one too, so that all parts together are the text that may be replaced.
+
+## Amendment (2026-12-25) — local files without the settings folders
+
+`fs/read_text_file` and `fs/write_text_file` refuse everything in `.notesmith`,
+`.obsidian` and `.git`, at any depth. These folders hold scripts and hooks that
+other programs run. The path is checked as it was sent and again without links,
+with the rule for names that the note API uses (`is_reserved_folder`), and once more
+where it counts: on the file that was opened, and under the lock right before a file
+is replaced. A file with several names is compared with the files in the first levels
+of the settings folders right in the vault. A full search of the vault for links is
+not made, as each access would need it. A terminal
+cannot start in one of these folders either, but what a command then does cannot
+be limited here. The setting for local access therefore stays off by default.
