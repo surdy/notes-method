@@ -71,7 +71,7 @@ impl Inlines {
         // Everything from here to `place` is text.
         let mut text = place;
         let mut around = Around::default();
-        if starts_code_in_task(first.text(source)) {
+        if starts_code_after_box(first.text(source)) {
             around.no_tags_until = u32::MAX;
         }
         let mut known = Known::default();
@@ -267,11 +267,16 @@ impl Inlines {
                         place.at += 1;
                     }
                 }
-                // At the end of the block, behind white space or at the start of a line but the first.
+                // At the end of the block, behind white space or at the start of a line. Before it there has to be more
+                // than white space, or it is alone, as in `block-ids/boundary-alone`.
                 [b'^', ..] => {
                     let before = source.get(line.start as usize..place.at as usize);
-                    let before = before.and_then(|it| it.chars().next_back());
-                    let can_be_id = before.map_or(place.line > 0, is_white_space)
+                    let before = before.unwrap_or_default();
+                    let words = before.trim_end_matches(is_white_space);
+                    steps.add(before.len() - words.len());
+                    let is_apart = words.len() < before.len() || before.is_empty();
+                    let can_be_id = is_apart
+                        && (place.line > 0 || !words.is_empty())
                         && around_it.is_empty()
                         && content.next_line(place).is_none();
                     if can_be_id && tag::is_block_id(content.text(place), steps) {
@@ -535,9 +540,10 @@ fn find_dollar(content: &Content, start: Place, steps: &mut Steps) -> (u32, Opti
     (block.block_end(), None)
 }
 
-/// Whether an item is a task with a fence right after its mark. Tasks are not read until #319, so that is text, but
-/// what is in it is none, by `in-tasks/code-block--tildes-at-once`.
-fn starts_code_in_task(line: &str) -> bool {
+/// Whether a block starts with `[ ] ` and a fence. In a task that is code, by `in-tasks/code-block--tildes-at-once`. Tasks
+/// are not read until #319, so it is text, but without tags. A paragraph that is in no item has none either, which is
+/// a guess.
+fn starts_code_after_box(line: &str) -> bool {
     let after = line.strip_prefix('[').map(|it| {
         let mut characters = it.chars();
         characters.next();

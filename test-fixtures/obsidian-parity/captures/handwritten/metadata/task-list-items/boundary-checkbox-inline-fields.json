@@ -1,0 +1,59 @@
+{
+ "cache": {
+  "links": [
+   {
+    "position": {
+     "start": {"line": 2, "col": 12, "offset": 67},
+     "end": {"line": 2, "col": 22, "offset": 77}
+    },
+    "link": "target",
+    "original": "[[target]]",
+    "displayText": "target"
+   }
+  ],
+  "sections": [
+   {
+    "type": "list",
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 2, "col": 23, "offset": 78}
+    }
+   },
+   {
+    "type": "paragraph",
+    "position": {
+     "start": {"line": 4, "col": 0, "offset": 80},
+     "end": {"line": 4, "col": 8, "offset": 88}
+    }
+   }
+  ],
+  "listItems": [
+   {
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 0, "col": 26, "offset": 26}
+    },
+    "parent": -1,
+    "task": " "
+   },
+   {
+    "position": {
+     "start": {"line": 1, "col": 0, "offset": 27},
+     "end": {"line": 1, "col": 27, "offset": 54}
+    },
+    "parent": -1,
+    "task": "x"
+   },
+   {
+    "position": {
+     "start": {"line": 2, "col": 0, "offset": 55},
+     "end": {"line": 2, "col": 23, "offset": 78}
+    },
+    "parent": -1
+   }
+  ],
+  "v": 2
+ },
+ "resolvedLinks": {"shared/target.md": 1},
+ "unresolvedLinks": {}
+}

@@ -429,13 +429,14 @@ def check_work_folder(folder, vault, out):
 
 
 @contextlib.contextmanager
-def work_folder(args, fingerprint):
-    """The folder in --work for the results, if they are for the same `fingerprint`. Only one run may use it."""
-    folder, name = args.work.resolve(), "fingerprint.json"
-    if not args.resume:
+def locked(folder, resume, fingerprint):
+    """Make the work folder, or with `resume` go on with it if it is for the same `fingerprint`.
+    Only one run may use it."""
+    name = "fingerprint.json"
+    if not resume:
         if folder.exists() and (not folder.is_dir() or any(folder.iterdir())):
             raise CaptureError(f"{folder} exists and is not empty. Go on from there with --resume, or delete it")
-        folder.mkdir(parents=True, exist_ok=True)
+        folder.mkdir(mode=0o700, parents=True, exist_ok=True)  # the notes may be private
     elif not (folder / name).is_file():
         raise CaptureError(f"{folder} holds nothing to go on from")
     with (folder / "lock").open("w") as lock:
@@ -443,7 +444,7 @@ def work_folder(args, fingerprint):
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             raise CaptureError(f"another run uses {folder}") from None
-        if args.resume:
+        if resume:
             before = json.loads((folder / name).read_text())
             changed = [key for key in fingerprint if before.get(key) != fingerprint[key]]
             if changed or before.keys() != fingerprint.keys():
@@ -451,7 +452,15 @@ def work_folder(args, fingerprint):
         else:
             (folder / f"{name}.tmp").write_text(json.dumps(fingerprint, indent=2))
             (folder / f"{name}.tmp").rename(folder / name)
-        yield folder / "results"
+        yield
+
+
+def delete_work_folder(folder):
+    """Everything in it is in the finished capture, which a problem here does not make worse."""
+    try:
+        shutil.rmtree(folder)
+    except OSError as error:
+        print(f"warning: {folder} is no longer needed, but could not be deleted: {error}", file=sys.stderr)
 
 
 class Results:
@@ -465,8 +474,10 @@ class Results:
         for path in sorted(folder.iterdir()):
             if record := self.read(path):
                 self.accept(int(path.name), record, path)
-            else:
+            elif path.is_dir() and not path.is_symlink():
                 shutil.rmtree(path)  # it was cut off, so this launch is made again
+            else:
+                path.unlink()
 
     @staticmethod
     def read(path):
@@ -720,8 +731,10 @@ def capture(args, pins):
         raise CaptureError(f"the pinned Obsidian build is x86_64, this machine is {platform.machine()}")
     if out.exists() and (not out.is_dir() or any(out.iterdir())):
         raise CaptureError(f"{out} exists and is not empty")
-    if args.work:
-        check_work_folder(args.work.resolve(), vault, out)
+    # Only once, so that what is deleted in the end is what was checked and locked.
+    kept = args.work and args.work.resolve()
+    if kept:
+        check_work_folder(kept, vault, out)
     check_vault(vault)
     made_notes, made_notes_sha256 = read_made_notes(vault)
     cache = cache_dir()
@@ -740,15 +753,16 @@ def capture(args, pins):
             image = ensure_image()
 
         turns = plan(documents, args.reading_view)
-        folder = stack.enter_context(work_folder(args, {
-            "tool": tool_hashes(),
-            "Obsidian": pins["unpacked"]["sha256"],
-            "vault": [tree_sha256(corpus), made_notes_sha256],
-            "documents": documents,
-            "Reading view": args.reading_view,
-            "fixtures": fixtures,
-        })) if args.work else work / "results"
-        results = Results(folder, turns, pins["version"],
+        if kept:
+            stack.enter_context(locked(kept, args.resume, {
+                "tool": tool_hashes(),
+                "Obsidian": pins["unpacked"]["sha256"],
+                "vault": [tree_sha256(corpus), made_notes_sha256],
+                "documents": documents,
+                "Reading view": args.reading_view,
+                "fixtures": fixtures,
+            }))
+        results = Results((kept or work) / "results", turns, pins["version"],
                           lambda result: check(result, documents, allow_empty=not fixtures))
         before = len(results.done)
         started = time.monotonic()
@@ -784,8 +798,8 @@ def capture(args, pins):
                           for document in documents if document in accepted],
             "rejected": [{key: entry[key] for key in ("path", "capture", "reason")} for entry in rejected],
         })
-        if args.work:
-            shutil.rmtree(args.work.resolve())  # all of it is in `out` now
+        if kept:
+            delete_work_folder(kept)
     launched = len(turns) - before
     if launched:
         per_minute = len(documents) * launched / len(turns) * 60 / seconds

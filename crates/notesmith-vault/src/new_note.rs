@@ -13,6 +13,7 @@ use notesmith_core::{NotesmithError, VaultPath};
 
 use crate::{
     engine::write_error,
+    new_folder::create_folders,
     temp_file::{TempFile, write_new},
 };
 
@@ -33,7 +34,7 @@ pub fn create_note_at(
 ) -> Result<CreatedNote, NotesmithError> {
     let destination = path.resolve_for_writing(root)?;
     if let Some(parent) = destination.parent() {
-        fs::create_dir_all(parent).map_err(|error| write_error(error, path))?;
+        create_folders(parent).map_err(|error| write_error(error, path))?;
     }
     match create_file(&destination, content.as_bytes()) {
         Ok(()) => Ok(CreatedNote {

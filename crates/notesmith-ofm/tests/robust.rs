@@ -328,7 +328,7 @@ fn steps_are_counted() {
         ("https://a.b/c(d)).;&lt; www.e.f\n", 228),
         ("www.a.b/c)(d)www.e.f\n", 172),
         ("a #b_c#1 #2 $d$ #e\n", 123),
-        ("a ^b ^c\n\n^d\n", 121),
+        ("a ^b ^c\n\n^d\n", 123),
         ("==www.a.b/c==d www.e\n", 163),
         ("a|b\n-|:-\n c\\||d|\n", 127),
         ("[a]: b\n[c d]: <e> 'f'\n\n[a][c D] [e]\n", 251),

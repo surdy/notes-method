@@ -2,6 +2,7 @@
 //! `slow` and by a test.
 
 /// Something of each rule, and what other rules look for in it. **A new rule adds its marks here.**
+#[allow(dead_code)]
 const PIECES: &[&str] = &[
     // Text, white space and what ends lines and blocks.
     "a",
@@ -167,6 +168,94 @@ const PIECES: &[&str] = &[
     "^",
 ];
 
+/// The same for the YAML of properties, which is no note.
+#[allow(dead_code)]
+const YAML: &[&str] = &[
+    "a",
+    "a",
+    "1",
+    "\u{e9}",
+    " ",
+    " ",
+    "  ",
+    "\t",
+    "\n",
+    "\n",
+    "\n ",
+    "\n  ",
+    "\n\n",
+    "\r",
+    "\r\n",
+    ":",
+    ": ",
+    "a: ",
+    "\na: ",
+    "\n  a: ",
+    ":\n",
+    "- ",
+    "\n- ",
+    "\n  - ",
+    "-",
+    "? ",
+    "\n? ",
+    "?",
+    "\n: ",
+    "[",
+    "[",
+    "]",
+    "]",
+    "{",
+    "{",
+    "}",
+    "}",
+    ",",
+    ", ",
+    "[a]",
+    "{a: b}",
+    "[a, b]: ",
+    "[]",
+    "{{a}}",
+    "\"",
+    "\"",
+    "'",
+    "'",
+    "''",
+    "\"a\"",
+    "'a'",
+    "\\",
+    "\\\n",
+    "\\n",
+    "\\u00e9",
+    "|",
+    "|\n",
+    "|+\n",
+    ">\n",
+    ">-\n",
+    "|2\n",
+    "#",
+    " # a\n",
+    "\n# a",
+    "...",
+    "\n...\n",
+    "%",
+    "&a ",
+    "&b ",
+    "*a",
+    "*a ",
+    "*b, ",
+    "!",
+    "!a ",
+    "!!str ",
+    "0x1",
+    "1.5",
+    "null",
+    "~",
+    ".nan",
+    "\"[[a]]\"",
+    "\"[a](b)\"",
+    "[[a]]",
+];
+
 /// Any piece, in any place.
 #[derive(Clone, Debug)]
 pub struct Text {
@@ -198,12 +287,21 @@ impl Text {
         let one_more = small + self.repeated.concat().len();
         let small = [small, one_more].map(|bytes| per_byte(&self.of_length(bytes)));
         let small = small.into_iter().flatten().reduce(f64::max);
-        let large = per_byte(&self.of_length(large));
-        let growth = small.zip(large).map_or(0.0, |(small, large)| large / small);
-        (large, growth)
+        let answer = per_byte(&self.of_length(large));
+        // If it is refused only because it is longer, the longest that is not shows how it grows.
+        let shorter = std::iter::successors(Some(large), |bytes| Some(bytes / 8 * 7));
+        let mut shorter = shorter.take_while(|bytes| *bytes > one_more);
+        let longest = answer.or_else(|| shorter.find_map(|bytes| per_byte(&self.of_length(bytes))));
+        let growth = match (small, longest) {
+            (Some(small), Some(longest)) => longest / small,
+            (Some(_), None) => f64::INFINITY,
+            (None, _) => 0.0,
+        };
+        (answer, growth)
     }
 
     /// Whether blocks can be in blocks, where a note can be refused for its work.
+    #[allow(dead_code)]
     pub fn has_containers(&self) -> bool {
         let all = self.of_length(1);
         ['>', '-', '*', '1']
@@ -213,7 +311,22 @@ impl Text {
 }
 
 /// The same ones for the same seed.
+#[allow(dead_code)]
 pub fn texts(seed: u64) -> impl Iterator<Item = Text> {
+    made_of(PIECES, seed, true)
+}
+
+/// YAML without its fences.
+#[allow(dead_code)]
+pub fn yaml(seed: u64) -> impl Iterator<Item = Text> {
+    made_of(YAML, seed, false)
+}
+
+fn made_of(
+    pieces: &'static [&'static str],
+    seed: u64,
+    is_note: bool,
+) -> impl Iterator<Item = Text> {
     let mut state = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1;
     let mut below = move |count: usize| {
         state ^= state << 13;
@@ -224,13 +337,21 @@ pub fn texts(seed: u64) -> impl Iterator<Item = Text> {
     std::iter::from_fn(move || {
         let mut some = |least: usize, most: usize| -> String {
             let count = least + below(most - least + 1);
-            (0..count).map(|_| PIECES[below(PIECES.len())]).collect()
+            (0..count).map(|_| pieces[below(pieces.len())]).collect()
         };
         let mut text = Text {
             before: some(0, 3),
             repeated: [some(1, 6), some(0, 4)],
             after: some(0, 3),
         };
+        if !is_note {
+            // Most of these end at their first mistake, so some are short items of a list.
+            if text.repeated[1].is_empty() {
+                text.before = "a:".to_string();
+                text.repeated = [some(1, 2), some(1, 1)].map(|it| format!("\n- {it}"));
+            }
+            return Some(text);
+        }
         // What is found in these is often dropped, and must not be read again for all that start later: in a
         // comment, in a table, and where no level is left.
         let run = "*".repeat(400);

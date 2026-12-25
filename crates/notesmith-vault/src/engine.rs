@@ -1,4 +1,5 @@
 use crate::{
+    new_folder::create_folders,
     parse_note,
     rename::{rename_over, rename_unlocked},
     rename_new,
@@ -40,7 +41,7 @@ impl VaultEngine for NativeVaultEngine {
         }
         refuse_read_only(&destination, path)?;
         if let Some(parent) = destination.parent() {
-            fs::create_dir_all(parent).map_err(|err| write_error(err, path))?;
+            create_folders(parent).map_err(|err| write_error(err, path))?;
         }
         let temp = TempFile::write(&destination, content.as_bytes())
             .map_err(|err| write_error(err, path))?;
@@ -84,7 +85,7 @@ impl VaultEngine for NativeVaultEngine {
             ));
         }
         if let Some(parent) = to_abs.parent() {
-            fs::create_dir_all(parent).map_err(|err| write_error(err, to))?;
+            create_folders(parent).map_err(|err| write_error(err, to))?;
         }
         rename_new(&from_abs, &to_abs).map_err(|err| move_error(err, from, to))
     }
@@ -112,7 +113,7 @@ impl VaultEngine for NativeVaultEngine {
             refuse_read_only(&to_abs, to)?;
         }
         if let Some(parent) = to_abs.parent() {
-            fs::create_dir_all(parent).map_err(|err| write_error(err, to))?;
+            create_folders(parent).map_err(|err| write_error(err, to))?;
         }
         // All that is slow, or that a full disk stops, comes before anything changes.
         let temp = TempFile::write_like(&from_abs, &to_abs, content.as_bytes())
