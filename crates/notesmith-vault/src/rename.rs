@@ -14,10 +14,31 @@ use crate::temp_file::{lock_changes, temp_path, write_new};
 /// Move `from` to `to`; `AlreadyExists` if there is anything else at `to`. A move onto itself
 /// changes nothing, and one that only changes the case of letters works everywhere.
 pub fn rename_new(from: &Path, to: &Path) -> io::Result<()> {
+    let _lock = lock_changes(from);
+    rename_unlocked(from, to)
+}
+
+/// Like [`rename_new`], but a file at `to` is replaced in one step. It stays if the move fails.
+/// Hold [`lock_changes`].
+pub(crate) fn rename_over(from: &Path, to: &Path) -> io::Result<()> {
+    match rename_unlocked(from, to) {
+        Err(error) if error.kind() == ErrorKind::AlreadyExists => {
+            if same_entry(from, to) {
+                // Hard links to one file: a rename would leave both names.
+                fs::remove_file(from)
+            } else {
+                fs::rename(from, to)
+            }
+        }
+        result => result,
+    }
+}
+
+/// [`rename_new`] for callers that hold [`lock_changes`].
+pub(crate) fn rename_unlocked(from: &Path, to: &Path) -> io::Result<()> {
     if from == to {
         return fs::symlink_metadata(from).map(drop);
     }
-    let _lock = lock_changes(from);
     match rename_unless_taken(from, to) {
         // Where the case of letters does not matter, `a.md` is in the way of `A.md`.
         Err(error) if error.kind() == ErrorKind::AlreadyExists && same_entry(from, to) => {
@@ -123,6 +144,27 @@ mod tests {
             .collect();
         names.sort();
         names
+    }
+
+    #[test]
+    fn a_replacing_move_leaves_one_file_or_changes_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = |name: &str| dir.path().join(name);
+        fs::write(path("from"), "from").unwrap();
+        fs::write(path("to"), "to").unwrap();
+        fs::create_dir(path("folder")).unwrap();
+        rename_over(&path("from"), &path("folder")).unwrap_err();
+        assert_eq!(names(dir.path()), ["folder", "from", "to"]);
+        rename_over(&path("from"), &path("to")).unwrap();
+        assert_eq!(names(dir.path()), ["folder", "to"]);
+        assert_eq!(fs::read_to_string(path("to")).unwrap(), "from");
+
+        rename_over(&path("gone"), &path("to")).unwrap_err();
+        assert_eq!(fs::read_to_string(path("to")).unwrap(), "from");
+
+        fs::hard_link(path("to"), path("link")).unwrap();
+        rename_over(&path("link"), &path("to")).unwrap();
+        assert_eq!(names(dir.path()), ["folder", "to"]);
     }
 
     #[test]

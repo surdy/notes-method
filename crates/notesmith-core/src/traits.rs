@@ -20,6 +20,18 @@ pub trait VaultEngine: Send + Sync {
     fn delete(&self, root: &Path, path: &VaultPath) -> Result<()>;
     /// Fails with [`NotesmithError::AlreadyExists`] if there is anything at `to`, except `from`.
     fn move_path(&self, root: &Path, from: &VaultPath, to: &VaultPath) -> Result<()>;
+    /// Like [`VaultEngine::move_path`], but only if the note still has the text with
+    /// `expected_hash`; otherwise nothing changes and the result is a
+    /// [`WriteResult::Conflict`]. With `replace`, a note at `to` is replaced in one step, and
+    /// stays there if the move fails.
+    fn move_unchanged(
+        &self,
+        root: &Path,
+        from: &VaultPath,
+        to: &VaultPath,
+        expected_hash: &str,
+        replace: bool,
+    ) -> Result<WriteResult>;
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

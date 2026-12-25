@@ -204,6 +204,9 @@ struct RoutePlan {
     route_log: RouteLogEntry,
 }
 
+/// How often to file a note that is saved again each time before it is moved.
+const MAX_TRIES: usize = 5;
+
 // ── Engine ────────────────────────────────────────────────────────────────────
 
 pub struct RoutingEngine {
@@ -270,33 +273,36 @@ impl RoutingEngine {
 
         // Somebody may save the note meanwhile. Their text may belong elsewhere, so it gets a
         // plan of its own.
-        let mut planned = None;
-        let written = notesmith_vault::change_note(
-            engine,
-            vault_root,
-            &vault_path,
-            RoutingError::from,
-            |content| {
-                let plan = self.plan_route(note_path, content, stamp_archived)?;
-                let destination =
-                    resolve_destination(vault_root, note_path, &plan.destination, &plan.on_exists)?;
-                let updated_content = plan.updated_content.clone();
-                planned = Some((plan, destination, content.to_string()));
-                Ok(updated_content)
-            },
-        )?;
-        let (Some((plan, mut destination, content)), WriteResult::Written { hash }) =
-            (planned, written)
-        else {
-            return Err(RoutingError::SavedMeanwhile {
-                path: note_path.to_string(),
-            });
-        };
-
-        if destination != note_path {
-            destination = move_to_destination(
+        for _ in 0..MAX_TRIES {
+            let mut planned = None;
+            let written = notesmith_vault::change_note(
+                engine,
                 vault_root,
                 &vault_path,
+                RoutingError::from,
+                |content| {
+                    let plan = self.plan_route(note_path, content, stamp_archived)?;
+                    let destination = resolve_destination(
+                        vault_root,
+                        note_path,
+                        &plan.destination,
+                        &plan.on_exists,
+                    )?;
+                    let updated_content = plan.updated_content.clone();
+                    planned = Some((plan, destination, content.to_string()));
+                    Ok(updated_content)
+                },
+            )?;
+            let (Some((plan, destination, content)), WriteResult::Written { hash }) =
+                (planned, written)
+            else {
+                break;
+            };
+
+            let moved = move_to_destination(
+                vault_root,
+                &vault_path,
+                &hash,
                 destination,
                 &plan.on_exists,
                 engine,
@@ -314,19 +320,24 @@ impl RoutingEngine {
                     }
                 }
             })?;
+            let Some(destination) = moved else {
+                continue;
+            };
+
+            let route_log = RouteLogEntry {
+                to_path: destination.clone(),
+                note_path: destination.clone(),
+                ..plan.route_log
+            };
+            return Ok(RouteResult {
+                from: note_path.to_string(),
+                to: destination,
+                rule_id: plan.rule_id,
+                route_log,
+            });
         }
-
-        let route_log = RouteLogEntry {
-            to_path: destination.clone(),
-            note_path: destination.clone(),
-            ..plan.route_log
-        };
-
-        Ok(RouteResult {
-            from: note_path.to_string(),
-            to: destination,
-            rule_id: plan.rule_id,
-            route_log,
+        Err(RoutingError::SavedMeanwhile {
+            path: note_path.to_string(),
         })
     }
 
@@ -697,33 +708,34 @@ fn build_route_log(
     }
 }
 
-/// Move the note, and return where it is. What is in the way counts at the moment of the move,
-/// not only when the destination was chosen.
+/// Move the note, and return where it is, or `None` if it no longer has the text with `hash`.
+/// What is in the way counts at the moment of the move, not only when the destination was
+/// chosen.
 fn move_to_destination(
     vault_root: &Path,
     from: &VaultPath,
+    hash: &str,
     destination: String,
     on_exists: &OnExists,
     engine: &dyn VaultEngine,
-) -> Result<String, RoutingError> {
+) -> Result<Option<String>, RoutingError> {
+    if destination == from.as_str() {
+        return Ok(Some(destination));
+    }
     let mut to = VaultPath::new(destination.clone());
+    let replace = matches!(on_exists, OnExists::Overwrite);
     loop {
-        match engine.move_path(vault_root, from, &to) {
-            Ok(()) => return Ok(to.to_string()),
-            Err(NotesmithError::AlreadyExists { path }) => match on_exists {
-                OnExists::Skip => {
-                    return Err(RoutingError::DestinationExists {
-                        path: path.to_string(),
-                    });
-                }
-                OnExists::Overwrite => match engine.delete(vault_root, &to) {
-                    Ok(()) | Err(NotesmithError::NoteNotFound { .. }) => {}
-                    Err(error) => return Err(error.into()),
-                },
-                OnExists::Rename => {
-                    to = VaultPath::new(next_available_destination(vault_root, &destination)?);
-                }
-            },
+        match engine.move_unchanged(vault_root, from, &to, hash, replace) {
+            Ok(WriteResult::Written { .. }) => return Ok(Some(to.to_string())),
+            Ok(WriteResult::Conflict { .. }) => return Ok(None),
+            Err(NotesmithError::AlreadyExists { .. }) if *on_exists == OnExists::Rename => {
+                to = VaultPath::new(next_available_destination(vault_root, &destination)?);
+            }
+            Err(NotesmithError::AlreadyExists { path }) => {
+                return Err(RoutingError::DestinationExists {
+                    path: path.to_string(),
+                });
+            }
             Err(error) => return Err(error.into()),
         }
     }
@@ -1279,6 +1291,7 @@ tags: [meeting, inbox]
             notesmith_vault::NativeVaultEngine.write(root, path, expected_hash, content)
         }
         fn delete(&self, root: &Path, path: &VaultPath) -> Result<(), NotesmithError> {
+            (self.before_move)(root, path);
             notesmith_vault::NativeVaultEngine.delete(root, path)
         }
         fn move_path(
@@ -1289,6 +1302,23 @@ tags: [meeting, inbox]
         ) -> Result<(), NotesmithError> {
             (self.before_move)(root, to);
             notesmith_vault::NativeVaultEngine.move_path(root, from, to)
+        }
+        fn move_unchanged(
+            &self,
+            root: &Path,
+            from: &VaultPath,
+            to: &VaultPath,
+            expected_hash: &str,
+            replace: bool,
+        ) -> Result<WriteResult, NotesmithError> {
+            (self.before_move)(root, to);
+            notesmith_vault::NativeVaultEngine.move_unchanged(
+                root,
+                from,
+                to,
+                expected_hash,
+                replace,
+            )
         }
     }
 
@@ -1370,6 +1400,134 @@ tags: [meeting, inbox]
                 format!("---\ntype: note\n---\nsave {last}\n")
             );
         }
+    }
+
+    fn overwriting() -> RoutingEngine {
+        let mut routing = filing();
+        routing.config.defaults.on_exists = OnExists::Overwrite;
+        routing
+    }
+
+    /// A second request files the same note before each single step of the first one.
+    #[test]
+    fn a_note_filed_twice_at_once_is_not_lost() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        for step in 0..5 {
+            let tmp = tempfile::tempdir().unwrap();
+            let root = tmp.path();
+            std::fs::create_dir(root.join("General")).unwrap();
+            std::fs::write(root.join("General/idea.md"), "in the way").unwrap();
+            std::fs::write(root.join("idea.md"), "---\ntype: note\n---\nmine\n").unwrap();
+            let steps = AtomicUsize::new(0);
+            let second = || {
+                if steps.fetch_add(1, Ordering::Relaxed) == step {
+                    let engine = notesmith_vault::NativeVaultEngine;
+                    overwriting().apply(root, "idea.md", &engine).unwrap();
+                }
+            };
+            let engine = Meanwhile {
+                before_write: |_: &Path| second(),
+                before_move: |_: &Path, _: &VaultPath| second(),
+            };
+            let first = overwriting().apply(root, "idea.md", &engine);
+            if steps.load(Ordering::Relaxed) > step {
+                let is_gone = matches!(
+                    first,
+                    Err(RoutingError::Note(NotesmithError::NoteNotFound { .. }))
+                );
+                assert!(is_gone, "{first:?}");
+            } else {
+                assert!(step > 1, "there is a write and a move");
+                first.unwrap();
+            }
+            let filed = std::fs::read_to_string(root.join("General/idea.md")).unwrap();
+            assert!(filed.contains("mine"), "before step {step}: {filed}");
+            assert!(!root.join("idea.md").exists());
+        }
+    }
+
+    #[test]
+    fn a_text_saved_before_the_move_is_not_filed_by_the_old_plan() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        const THEIRS: &str = "---\ntype: meeting\n---\ntheirs\n";
+        for always in [false, true] {
+            for routing in [filing(), overwriting()] {
+                let tmp = tempfile::tempdir().unwrap();
+                let note = tmp.path().join("idea.md");
+                std::fs::write(&note, "---\ntype: note\n---\nold\n").unwrap();
+                let moves = AtomicUsize::new(0);
+                let engine = Meanwhile {
+                    before_write: |_: &Path| {},
+                    before_move: |_: &Path, _: &VaultPath| {
+                        if moves.fetch_add(1, Ordering::Relaxed) == 0 || always {
+                            std::fs::write(&note, THEIRS).unwrap();
+                        }
+                    },
+                };
+                let result = routing.apply(tmp.path(), "idea.md", &engine);
+                assert!(!tmp.path().join("General/idea.md").exists());
+                if always {
+                    assert!(matches!(result, Err(RoutingError::SavedMeanwhile { .. })));
+                    assert_eq!(moves.load(Ordering::Relaxed), MAX_TRIES);
+                    assert_eq!(std::fs::read_to_string(&note).unwrap(), THEIRS);
+                } else {
+                    assert_eq!(result.unwrap().to, "Meetings/idea.md");
+                    assert!(!note.exists());
+                }
+            }
+        }
+    }
+
+    /// The note cannot leave a folder that is closed.
+    #[cfg(unix)]
+    #[test]
+    fn a_failed_move_leaves_the_note_in_the_way() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let tmp = tempfile::tempdir().unwrap();
+        for folder in ["In", "General"] {
+            std::fs::create_dir(tmp.path().join(folder)).unwrap();
+        }
+        std::fs::write(
+            tmp.path().join("In/idea.md"),
+            "---\ntype: note\n---\nmine\n",
+        )
+        .unwrap();
+        std::fs::write(tmp.path().join("General/idea.md"), "in the way").unwrap();
+        let allow = |mode| {
+            let mode = std::fs::Permissions::from_mode(mode);
+            std::fs::set_permissions(tmp.path().join("In"), mode).unwrap();
+        };
+        let engine = Meanwhile {
+            before_write: |_: &Path| {},
+            before_move: |_: &Path, _: &VaultPath| allow(0o555),
+        };
+        let result = overwriting().apply(tmp.path(), "In/idea.md", &engine);
+        let is_root = std::fs::write(tmp.path().join("In/probe"), "").is_ok();
+        allow(0o755);
+        if !is_root {
+            result.unwrap_err();
+            let there = std::fs::read_to_string(tmp.path().join("General/idea.md")).unwrap();
+            assert_eq!(there, "in the way");
+        }
+    }
+
+    #[test]
+    fn a_folder_in_the_way_is_not_replaced() {
+        let tmp = tempfile::tempdir().unwrap();
+        const NOTE: &str = "---\ntype: note\n---\nmine\n";
+        std::fs::write(tmp.path().join("idea.md"), NOTE).unwrap();
+        std::fs::create_dir_all(tmp.path().join("General/idea.md")).unwrap();
+        let engine = notesmith_vault::NativeVaultEngine;
+        overwriting()
+            .apply(tmp.path(), "idea.md", &engine)
+            .unwrap_err();
+        assert_eq!(
+            std::fs::read_to_string(tmp.path().join("idea.md")).unwrap(),
+            NOTE
+        );
     }
 
     #[test]
