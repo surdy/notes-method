@@ -1,18 +1,20 @@
-//! What is inside of a text: escapes, entities, line breaks, code, wikilinks, tags, images, and emphasis and
-//! links, which can have all of them in them.
+//! What is inside of a text: escapes, entities, line breaks, code, wikilinks, tags, HTML, images, and emphasis,
+//! links and comments, which can have all of them in them.
 //!
 //! Based on remark-parse 8.0.3, `lib/tokenize/escape.js` and `lib/tokenize/code-inline.js`, © Titus
 //! Wormer, © Christopher Jeffrey, and on markdown-escapes 1.0.4, © Titus Wormer, both MIT, see
 //! THIRD-PARTY.md. Changed: ported to work on pieces of the file, and where code ends is looked up.
 
 use crate::bare::{self, Bare, Known};
+use crate::block::starts_fence;
+use crate::chars::is_white_space;
 use crate::entity::{self, Rules};
 use crate::link::{Found, Links, Span};
-use crate::marks::Marks;
+use crate::marks::{self, Marks};
 use crate::raw_html::{self, Finder};
 use crate::source::{Answer, Content, Piece, Place, Steps, offset, parts};
 use crate::tree::{Builder, Kind, Refusal};
-use crate::wikilink;
+use crate::{tag, wikilink};
 use std::ops::Range;
 
 /// Goes through all inlines of a note, in the order of the note.
@@ -47,11 +49,13 @@ impl Inlines {
         }
     }
 
-    /// Adds what is in the lines of a block. The ending of the last one is not part of it.
+    /// Adds what is in the lines of a block. The ending of the last one is not part of it. `can_have_id` says whether an
+    /// id at its end is one.
     pub(crate) fn parse(
         &mut self,
         source: &str,
         lines: &[Piece],
+        can_have_id: bool,
         tree: &mut Builder,
         steps: &mut Steps,
     ) {
@@ -68,7 +72,12 @@ impl Inlines {
         };
         // Everything from here to `place` is text.
         let mut text = place;
-        let mut around = Around::new(source, lines, steps);
+        // Where what is in the last inline starts, or all. Behind that one nothing is there any more.
+        let mut start_inside = place.at;
+        let mut around = Around::default();
+        if tree.is_in_item() && starts_code_after_box(first.text(source)) {
+            around.no_tags_until = u32::MAX;
+        }
         let mut known = Known::default();
         // An entity is text too, so no other inline is tried because of it.
         let mut after_entity = None;
@@ -138,11 +147,7 @@ impl Inlines {
                         place.at += 1 + length;
                         continue;
                     }
-                    let is_link = |length: &u32| {
-                        !around.cuts(&content, place, place.at + length, steps)
-                            && tree.has_room(Kind::Wikilink)
-                    };
-                    if let Some(length) = length.filter(is_link) {
+                    if let Some(length) = length.filter(|_| tree.has_room(Kind::Wikilink)) {
                         add_text(lines, text, place, tree);
                         add_wikilink(source, place.at, length, tree, steps);
                         place.at += length;
@@ -154,11 +159,9 @@ impl Inlines {
                     let found = if is_image || can_be_link {
                         let open = place.after(is_image.into());
                         // Until #321 reads footnotes, they are text, as that in `^[…]` is above.
-                        let is_taken = |kind, end, steps: &mut Steps| {
+                        let is_taken = |kind| {
                             let is_footnote = kind == Kind::Reference && opening.starts_with(b"[^");
-                            !is_footnote
-                                && !around.cuts(&content, place, end, steps)
-                                && tree.has_room(kind)
+                            !is_footnote && tree.has_room(kind)
                         };
                         match self.links.find(&content, open, is_image, is_taken, steps) {
                             Ok(found) => found,
@@ -198,21 +201,20 @@ impl Inlines {
                         around_it.push(Outer {
                             end: content.end,
                             after: found.after,
-                            known: std::mem::take(&mut known),
+                            known,
                             link: Some(found),
                         });
                         self.is_link_open = true;
+                        // `known` stays: no address starts here before a `</a>`, which is the end of all that is known.
                         (place, content.end) = found.content;
+                        start_inside = place.at;
                     }
                     text = place;
                 }
                 [b'<', ..] => {
                     let is_in_link = self.is_link_open;
                     let found = self.tags.find(&content, place, is_in_link, steps);
-                    let is_taken = |found: &raw_html::Found| {
-                        let (kind, end) = found.node();
-                        !around.cuts(&content, place, end.at, steps) && tree.has_room(kind)
-                    };
+                    let is_taken = |found: &raw_html::Found| tree.has_room(found.node().0);
                     if let Some(found) = found.filter(is_taken) {
                         add_text(lines, text, place, tree);
                         let end = add_found(source, lines, place, &found, tree, steps);
@@ -242,23 +244,72 @@ impl Inlines {
                         place.at += 1;
                     }
                 }
-                [b'%', b'%', ..] => {
-                    around.is_comment = !around.is_comment;
-                    place.at += 2;
+                [b'#', ..] => {
+                    // After white space, or where a text starts, which is behind a tag too. An entity is text.
+                    let before = source.get(line.start as usize..place.at as usize);
+                    let before = before.and_then(|it| it.chars().next_back());
+                    let is_start = place.at == text.at && after_entity != Some(place.at);
+                    let can_be_tag = is_start || before.is_none_or(is_white_space);
+                    let is_in_maths = place.at < around.no_tags_until;
+                    let found = Some(()).filter(|()| can_be_tag && !is_in_maths);
+                    let found = found.and_then(|()| tag::length(content.text(place), steps));
+                    if let Some(length) = found {
+                        add_text(lines, text, place, tree);
+                        let end = place.at + offset(length);
+                        tree.leaf(Kind::Tag, place.at, end);
+                        place.at = end;
+                        text = place;
+                    } else {
+                        place.at += 1;
+                    }
                 }
+                // At the end of the block or of what is in an inline, behind white space or at the start of a line or of
+                // that, by `block-ids/boundary-caret-in-strong` and `comments/boundary-around-id-alone-within-behind-text`.
+                [b'^', ..] => {
+                    let before = source.get(line.start as usize..place.at as usize);
+                    let before = before.unwrap_or_default();
+                    let words = before.trim_end_matches(is_white_space);
+                    steps.add(before.len() - words.len());
+                    let is_apart = words.len() < before.len() || before.is_empty();
+                    let can_be_id = can_have_id
+                        && (is_apart || place.at == start_inside)
+                        && content.next_line(place).is_none();
+                    if can_be_id && tag::is_block_id(content.text(place), steps) {
+                        add_text(lines, text, place, tree);
+                        tree.leaf(Kind::BlockId, place.at, content.end.at);
+                        place = content.end;
+                        text = place;
+                    } else {
+                        place.at += 1;
+                    }
+                }
+                [b'$', ..] => place.at += around.start_maths(&content, place, steps),
                 [b'=', b'=', ..] => {
                     around.is_highlight = !around.is_highlight;
                     place.at += 2;
                 }
-                [b'*' | b'_' | b'~', ..] => {
-                    // Without room it is not even asked for.
-                    let found = Some(()).filter(|()| tree.has_room(Kind::Emphasis));
-                    let found = found.and_then(|()| self.marks.find(&content, place, steps));
+                [first @ (b'*' | b'_' | b'~'), ..] | [first @ b'%', b'%', ..] => {
+                    let has_room = tree.has_room(Kind::Emphasis);
+                    let found = match first {
+                        // In maths it is a part of that.
+                        b'%' if place.at < around.no_tags_until => None,
+                        b'%' => comment(&content, place, steps).map(|it| (Kind::Comment, it)),
+                        // Without room it is not even asked for.
+                        _ if !has_room => None,
+                        _ => self.marks.find(&content, place, steps),
+                    };
                     let Some((kind, found)) = found else {
                         place.at += 1;
                         continue;
                     };
                     add_text(lines, text, place, tree);
+                    if !has_room {
+                        // The text of a comment is hidden also where nothing in it is read.
+                        tree.leaf(kind, place.at, found.after.at);
+                        place = found.after;
+                        text = place;
+                        continue;
+                    }
                     if around_it.try_reserve(1).is_err() {
                         tree.refuse(Refusal::OutOfMemory);
                     }
@@ -268,11 +319,13 @@ impl Inlines {
                     around_it.push(Outer {
                         end: content.end,
                         after: found.after,
-                        known: std::mem::take(&mut known),
+                        known,
                         link: None,
                     });
+                    known = known.inside();
                     content.end = found.to;
                     place = found.from;
+                    start_inside = place.at;
                     text = place;
                 }
                 // One that starts nothing, or an address that is none.
@@ -404,85 +457,98 @@ fn add_code(
     tree.close(code.after.at);
 }
 
-/// What is around a link that the parser does not read yet, but that takes the marks in it for itself. There
-/// they stay text, because a link that is not there is worse than one that is missed.
+/// What is around a link or a tag that the parser does not read yet, but that takes the marks in it for itself.
+/// There they stay text, because a link that is not there is worse than one that is missed.
+#[derive(Default)]
 struct Around {
-    /// `[[a|b]]` is in two cells, by `in-tables/wikilink--shown-text-bare-pipe`. Until #317.
-    is_table: bool,
-    pipe: Answer<u32>,
-    /// `%%` ends in a link, but not in one that is outside of a comment, by
-    /// `in-comments/wikilink--closing-in-target`. A link that is all in a comment counts. Until #321.
-    is_comment: bool,
-    percent: Answer<u32>,
     /// There was a `==`, which ends an address without markers, by `autolinks/boundary-bare-between-marks`.
     /// Until #321.
     is_highlight: bool,
     equal: Answer<u32>,
+    /// What is before this is maths, by `math/boundary-tag-inside`, until #321. Or code in a task, until #319.
+    no_tags_until: u32,
+    /// Where maths ends that starts with one `$`, and with two.
+    dollar: Answer<u32>,
+    dollars: Answer<u32>,
 }
 
 impl Around {
-    fn new(source: &str, lines: &[Piece], steps: &mut Steps) -> Self {
-        let line = lines.get(1).map_or("", |line| line.text(source));
-        steps.add(line.len());
-        let is_table = line.contains('|')
-            && line.contains('-')
-            && line
-                .bytes()
-                .all(|byte| matches!(byte, b'|' | b'-' | b':' | b' ' | b'\t'));
-        Self {
-            is_table,
-            pipe: Answer::default(),
-            is_comment: false,
-            percent: Answer::default(),
-            is_highlight: false,
-            equal: Answer::default(),
-        }
-    }
-
-    /// Whether something ends before `end` that is around what starts here.
-    fn cuts(&mut self, content: &Content, start: Place, end: u32, steps: &mut Steps) -> bool {
-        self.pipe(content, start, steps).is_some_and(|at| at < end)
-            || self
-                .percent(content, start, steps)
-                .is_some_and(|at| at + 1 < end)
-    }
-
     /// Where something ends that is around the address without markers that starts here.
     fn next_end(&mut self, content: &Content, start: Place, steps: &mut Steps) -> u32 {
-        let equal = self.is_highlight.then(|| {
-            let find = || find_pair(content, start, b"==", steps);
-            self.equal.get(start, find)
-        });
-        let pipe = self.pipe(content, start, steps);
-        let percent = self.percent(content, start, steps);
-        let ends = [equal.flatten(), pipe, percent];
-        ends.into_iter().flatten().min().unwrap_or(u32::MAX)
+        if !self.is_highlight {
+            return u32::MAX;
+        }
+        let find = || find_pair(content, start, b"==", steps);
+        self.equal.get(start, find).unwrap_or(u32::MAX)
     }
 
-    fn pipe(&mut self, content: &Content, start: Place, steps: &mut Steps) -> Option<u32> {
-        if !self.is_table {
-            return None;
+    /// Returns how long its mark is, or 1 if it starts nothing.
+    fn start_maths(&mut self, content: &Content, place: Place, steps: &mut Steps) -> u32 {
+        if place.at < self.no_tags_until {
+            return 1;
         }
-        let block = Content::of_block(content.source, content.lines)?;
-        // A cell also ends with its line.
-        self.pipe.get(start, || {
-            let text = block.rest(start);
-            let mut pairs = text.windows(2);
-            let is_pipe = |pair: &[u8]| matches!(pair, [before, b'|'] if *before != b'\\');
-            let at = pairs.position(is_pipe).map_or(text.len(), |at| at + 1);
-            steps.add(at);
-            let at = start.at + offset(at);
-            (at, Some(at))
-        })
+        let (length, end) = match content.rest(place) {
+            [b'$', b'$', ..] => {
+                let find = || find_pair(content, place.after(2), b"$$", steps);
+                (2, self.dollars.get(place.after(2), find))
+            }
+            [b'$', next, ..] if !matches!(next, b' ' | b'\t') => {
+                let find = || find_dollar(content, place.after(1), steps);
+                (1, self.dollar.get(place.after(1), find))
+            }
+            _ => return 1,
+        };
+        self.no_tags_until = end.unwrap_or(self.no_tags_until);
+        length
     }
+}
 
-    fn percent(&mut self, content: &Content, start: Place, steps: &mut Steps) -> Option<u32> {
-        if !self.is_comment {
-            return None;
+/// The comment that starts here. It ends at the next `%%` on its line, whatever that is in, by
+/// `comments/malformed-closing-in-code` and `boundary-across-lines`. One that has no end is not looked for twice: what
+/// comes after it on the line has no `%%`.
+fn comment(content: &Content, start: Place, steps: &mut Steps) -> Option<marks::Found> {
+    let from = start.after(2);
+    let rest = content.rest(from);
+    let length = rest.windows(2).position(|it| it == b"%%");
+    steps.add(length.unwrap_or(rest.len()) + 2);
+    let to = from.after(offset(length?));
+    let after = to.after(2);
+    Some(marks::Found { from, to, after })
+}
+
+/// As [`find_pair`], for the `$` that ends maths. It has no space before it, no digit after it, and is not escaped.
+fn find_dollar(content: &Content, start: Place, steps: &mut Steps) -> (u32, Option<u32>) {
+    let block = Content::of_block(content.source, content.lines).unwrap_or(*content);
+    let mut place = Some(start);
+    while let Some(from) = place {
+        let text = block.rest(from);
+        let before = std::iter::once(&b'a').chain(text);
+        let after = text.iter().skip(1).chain([&b' ']);
+        let ends = |((before, it), after): ((&u8, &u8), &u8)| {
+            *it == b'$' && !matches!(before, b' ' | b'\t' | b'\\') && !after.is_ascii_digit()
+        };
+        let at = before.zip(text).zip(after).position(ends);
+        steps.add(at.unwrap_or(text.len()) + 1);
+        if let Some(at) = at {
+            let at = from.at + offset(at);
+            return (at, Some(at));
         }
-        self.percent
-            .get(start, || find_pair(content, start, b"%%", steps))
+        place = block.next_line(from);
     }
+    (block.block_end(), None)
+}
+
+/// Whether a block starts with `[ ] ` and a fence. In a task that is code, by `in-tasks/code-block--tildes-at-once`. Tasks
+/// are not read until #319, so it is text, but without tags. A paragraph that is in no item has them, by
+/// `tags/boundary-sign-box-and-fence-in-paragraph`.
+fn starts_code_after_box(line: &str) -> bool {
+    let after = line.strip_prefix('[').map(|it| {
+        let mut characters = it.chars();
+        characters.next();
+        characters.as_str()
+    });
+    let after = after.and_then(|it| it.strip_prefix("] "));
+    after.is_some_and(starts_fence)
 }
 
 /// The next of these marks in the block, and up to where that is known.
@@ -758,7 +824,20 @@ fn is_escapable(byte: u8) -> bool {
 fn can_start(byte: &u8) -> bool {
     matches!(
         byte,
-        b'\\' | b'`' | b'[' | b'!' | b'%' | b'=' | b'<' | b'&' | b'*' | b'_' | b'~'
+        b'\\'
+            | b'`'
+            | b'['
+            | b'!'
+            | b'#'
+            | b'^'
+            | b'$'
+            | b'%'
+            | b'='
+            | b'<'
+            | b'&'
+            | b'*'
+            | b'_'
+            | b'~'
     )
 }
 
@@ -905,7 +984,7 @@ mod tests {
         let mut steps = Steps::default();
         let lines = pieces(source, 0, MOST, &mut steps).unwrap();
         let mut tree = Builder::new(source.len() as u32, MOST);
-        Inlines::new(MOST).parse(source, &lines, &mut tree, &mut steps);
+        Inlines::new(MOST).parse(source, &lines, true, &mut tree, &mut steps);
         let note = Document::new(source, tree.finish().unwrap());
         let mut found = Vec::new();
         for id in note.children(note.root()) {
@@ -1033,7 +1112,7 @@ mod tests {
             for _ in 0..depth {
                 assert!(tree.open(Kind::CodeSpan, 0));
             }
-            Inlines::new(MOST).parse(source, &lines, &mut tree, &mut Steps::default());
+            Inlines::new(MOST).parse(source, &lines, true, &mut tree, &mut Steps::default());
             (0..depth).for_each(|_| tree.close(source.len() as u32));
             let note = Document::new(source, tree.finish().unwrap());
             let kinds: Vec<_> = note
@@ -1055,9 +1134,9 @@ mod tests {
             let mut steps = Steps::default();
             let lines = pieces(source, 0, MOST, &mut steps).unwrap();
             let mut tree = Builder::new(source.len() as u32, MOST);
-            inlines.parse(source, &lines, &mut tree, &mut steps);
+            inlines.parse(source, &lines, true, &mut tree, &mut steps);
             let mut fresh = Builder::new(source.len() as u32, MOST);
-            Inlines::new(MOST).parse(source, &lines, &mut fresh, &mut steps);
+            Inlines::new(MOST).parse(source, &lines, true, &mut fresh, &mut steps);
             let spans = |tree: Builder| {
                 let note = Document::new(source, tree.finish().unwrap());
                 let spans: Vec<_> = note

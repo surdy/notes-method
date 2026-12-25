@@ -39,7 +39,16 @@ pub fn all(bytes: usize) -> Vec<(&'static str, String)> {
         ("comments in a line", "%%a%% b\n"),
         ("maths with text after the mark", "$$a\n- b\n\n"),
         ("marks that open no maths", "$$a $b\n"),
+        ("maths", "$a$ #b "),
+        ("maths without an end", "$a "),
+        ("maths of two marks without an end", "$$$a "),
         ("marks that open no comment", "%%a %b\n"),
+        ("comments in one line", "%%a%% "),
+        ("comments behind each other", "a%%%%b\n"),
+        ("percent signs", "%"),
+        ("percent signs in lines", "a %%\n"),
+        ("comments in items", "- %%a\n"),
+        ("comments in quotes", "> %%a\n\n"),
         ("open emphasis", "_a "),
         ("open emphasis of all kinds", "**a *b __c _d ~~e "),
         ("emphasis of all kinds", "*a*b_c_**d**~~e~~"),
@@ -147,6 +156,16 @@ pub fn all(bytes: usize) -> Vec<(&'static str, String)> {
         ("items with a list", "- a\n  - b\n"),
         ("quotes apart", ">\n\n"),
         ("nested emphasis", "*a **b "),
+        ("block ids", "a ^b\n\n"),
+        ("block ids of items", "- a ^b\n"),
+        ("block ids alone", "a\n\n^b\n\n"),
+        ("carets", " ^a"),
+        ("tags of Obsidian", "#a"),
+        ("tags of Obsidian, apart", "#a "),
+        ("tags of Obsidian in links", "[#a](b)"),
+        ("numbers that are no tags", " #1"),
+        ("dollars before digits", "$1"),
+        ("dollars that stay open", "a $b "),
         ("mail signs", "@ "),
         ("code", "`a`"),
         ("code and text", "`a` "),
@@ -160,6 +179,10 @@ pub fn all(bytes: usize) -> Vec<(&'static str, String)> {
         ("fences that are no fences", "```a`\n"),
         ("short blocks of code", "\ta\n~~~\n~~~\n"),
         ("addresses without markers", "https://a.b "),
+        ("tables", "|a|\n|-|\n\n"),
+        ("tables without rows", "||\n|-\n\n"),
+        ("tables in quotes", "> |a\n> |-\n> |b\n\n"),
+        ("lines that are nearly a table", "|a|\n|-|b\n\n"),
         ("open addresses without markers", "https://a.b/"),
         ("open hosts", "www."),
         ("hosts that are none", "www.a_b"),
@@ -342,6 +365,22 @@ pub fn all(bytes: usize) -> Vec<(&'static str, String)> {
     patterns.push(("100 levels of strong", repeat(&format!("a{run} "), bytes)));
     let line = format!("*a __b ~~c {run} d~~ e__ f*\n");
     patterns.push(("100 levels of strong in others", repeat(&line, bytes)));
+    patterns.push(("cells without columns", after("|a\n|-\n", "|")));
+    patterns.push(("cells with a letter", after("a|\n-|\n", "a|")));
+    patterns.push(("escaped cells", after("a|\n-|\n", "\\|")));
+    patterns.push(("empty rows", after("|a\n|-\n", "||\n")));
+    patterns.push(("short rows", after("a|\n-|\n", "a|\n")));
+    patterns.push(("rows from right to left", after("a|\n:-:|\n", "\u{5d0}|\n")));
+    patterns.push((
+        "rows with links",
+        after("a|b|c\n-|-|-\n", "[a](b)|[[c|d]]\n"),
+    ));
+    patterns.push(("columns", half("|") + "\n" + &half("|-")));
+    patterns.push(("rows in turns", after("", "a|\n-|\n|b|\n|-|\n")));
+    patterns.push((
+        "columns that are none",
+        half("|") + "\n" + &half("|-") + "a",
+    ));
     patterns.push(("a long name", after("a &", "a")));
     patterns.push(("a long number", after("a &#", "1") + ";"));
     patterns.push(("an address of entities", after("<a://", "&lt") + ">"));
@@ -354,6 +393,10 @@ pub fn all(bytes: usize) -> Vec<(&'static str, String)> {
     patterns.push(("a long line below, with an end", after("a\n", "-") + "a"));
     patterns.push(("a long line across", after("a\nb\n", "* ") + "a"));
     patterns.push(("a comment without an end", after("%%\n", "# a\n---\n")));
+    patterns.push(("a comment of blank lines", after("%%\n", "\n")));
+    patterns.push(("a comment of open links", after("%%\n", "[a](\n\n")));
+    patterns.push(("a comment of open code", after("%%\n", "`a\n\n``")));
+    patterns.push(("ends of comments", after("%%\n", "%%a\n")));
     patterns.push(("a tag without an end", after("a <b ", "c ")));
     patterns.push(("a tag of spaces", after("<b", " ")));
     patterns.push(("a tag of U+00A0", after("a <b c=", "\u{a0}")));

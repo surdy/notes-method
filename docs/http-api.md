@@ -22,7 +22,7 @@ Every answer has `X-Content-Type-Options: nosniff` and a `Content-Security-Polic
 
 curl, the CLI and other programs send neither `Origin` nor `Sec-Fetch-Site`. MCP clients that do send an `Origin`, such as MCP Inspector or VS Code, must be listed in `daemon.allowed_origins`. Allowed origins other than the daemon's own get CORS headers. See [Who may use the daemon](vault-configuration.md#who-may-use-the-daemon) for the settings.
 
-Adding a vault, `POST /api/app/vaults`, is only possible from the computer on which the daemon runs, because it makes a folder readable. The request must come from a loopback address, name one in `Host` (or `localhost`), and carry no header of a proxy: `Forwarded`, `Via`, `X-Forwarded-*`, `X-Real-IP`, `Tailscale-*`. Otherwise the answer is `403` with `"error": "only_from_this_computer"`. See [Who may add a vault](vault-configuration.md#who-may-add-a-vault).
+Adding a vault, `POST /api/app/vaults`, is only possible from the computer on which the daemon runs, because it makes a folder readable. The same holds for deleting the files of a vault, `DELETE /api/app/vaults/{name}?delete_files=true`. The request must come from a loopback address, name one in `Host` (or `localhost`), and carry no header of a proxy: `Forwarded`, `Via`, `X-Forwarded-*`, `X-Original-*`, `X-Real-IP`, `X-Client-IP`, `X-Envoy-*`, `CF-Connecting-IP`, `True-Client-IP`, `Fly-Client-IP`, `Tailscale-*`. Otherwise the answer is `403` with `"error": "only_from_this_computer"`. See [Who may add a vault](vault-configuration.md#who-may-add-a-vault).
 
 ## Note paths
 
@@ -37,6 +37,20 @@ The answer is the same whether or not such a file exists. Paths that come from a
 ```json
 { "error": "Invalid path \"../a.md\": it must stay inside the vault folder" }
 ```
+
+A request that creates, replaces or moves a note answers `409` if the folder of the note is moved or deleted at the same moment. Nothing was saved then.
+
+A request that would change the text of a note answers `403` if the note is marked as read-only, which means that nobody has the right to write to the file. The same is true for a routing rule that would replace such a note. Nothing is changed then. Moving, renaming and deleting such a note works.
+
+```json
+{ "error": "note_read_only", "message": "nothing was saved: a.md is read-only", "path": "a.md" }
+```
+
+A request that has to read a note first answers `403` with `"error": "note_not_readable"` if the daemon may not read it.
+
+If the folder of the note may not be written to, the answer is `403` with `"error": "folder_read_only"`. Some drives and network shares show all files as read-only. Every save, move and deletion there fails with one of these two reasons, until the drive is connected with the right to write.
+
+A note cannot be moved into a linked folder that is on another disk or file system: `400`.
 
 ## Version Negotiation
 
@@ -152,6 +166,7 @@ Returns server capabilities and deployment mode. Used by the frontend to determi
   "folder_picker": false,
   "vaults_root": null,
   "add_vault_refusal": null,
+  "delete_vault_files_refusal": null,
   "embeddings": {
     "compiled_in": false,
     "model": "bge-small-en-v1.5",
@@ -163,7 +178,7 @@ Returns server capabilities and deployment mode. Used by the frontend to determi
 }
 ```
 
-`add_vault_refusal` is the reason why `POST /api/app/vaults` would refuse this client, as text to show, or `null`.
+`add_vault_refusal` is the reason why `POST /api/app/vaults` would refuse this client, as text to show, or `null`. `delete_vault_files_refusal` is the same for `DELETE /api/app/vaults/{name}?delete_files=true`.
 
 The `embeddings` block advertises process-global facts only: `compiled_in` is
 `true` when the daemon was built with the `local-embed` feature (embed-capable),
@@ -426,7 +441,7 @@ Create a new note. The server writes `{folder}/{title}.md`, defaults `folder` to
 ```
 
 **Errors:**
-- `409` — note already exists
+- `409` — note already exists; `path` has its name, and it stays as it is. Of several requests for one name that arrive at once, one is successful.
 
 ### `PUT /api/v/{vault}/notes/{path...}`
 
@@ -475,6 +490,10 @@ Merge frontmatter fields into the current note, then run the save pipeline befor
 }
 ```
 
+**Errors:**
+- `404` — vault or note not found
+- `409` — with `expected_hash`: the note has another text. Without it, a text that is saved at the same moment is read again and gets the fields as well; the answer is `409` only if that happens again and again
+
 ### `DELETE /api/v/{vault}/notes/{path...}`
 
 Delete a note.
@@ -499,6 +518,10 @@ Append content to an existing note, then run the save pipeline.
   "hash": "0f18d0..."
 }
 ```
+
+**Errors:**
+- `404` — vault or note not found
+- `409` — the note was saved again each time the content was to be appended, so it was not
 
 ### `POST /api/v/{vault}/notes-section/{path...}`
 
@@ -595,11 +618,22 @@ Move a note to another vault-relative path.
 }
 ```
 
+A move never replaces anything. A move onto the same path changes nothing and answers `200`, and one that only changes the case of letters works on file systems that ignore case.
+
+**Errors:**
+- `400` — a path that is not allowed
+- `404` — source note does not exist
+- `409` — there is a file or folder at the destination already; both notes stay as they are
+
+```json
+{ "error": "note already exists: Customers/Acme/Follow Up.md", "path": "Customers/Acme/Follow Up.md" }
+```
+
 ### `POST /api/v/{vault}/notes-rename/{path...}`
 
 Rename a note within its current folder. The `.md` extension is added automatically; users supply only the bare name. Case-only renames (e.g. `Foo.md` → `foo.md`) are supported on case-insensitive filesystems.
 
-After the rename succeeds, the daemon rewrites every `[[wikilink]]` and `![[embed]]` whose target matches the old basename across the vault. Frontmatter, fenced code blocks, and inline code spans are left untouched. The wikilink rewrite is best-effort: if it fails, the rename still succeeds and an error is logged.
+After the rename succeeds, the daemon rewrites every `[[wikilink]]` and `![[embed]]` whose target matches the old basename across the vault. Frontmatter, fenced code blocks, and inline code spans are left untouched. The wikilink rewrite is best-effort: if it fails, the rename still succeeds, and the answer says what was not updated.
 
 **Request body:**
 ```json
@@ -613,9 +647,17 @@ After the rename succeeds, the daemon rewrites every `[[wikilink]]` and `![[embe
 {
   "from": "Inbox/Old Name.md",
   "to": "Inbox/New Name.md",
-  "references_rewritten": 3
+  "references_rewritten": 3,
+  "notes_not_updated": [],
+  "links_error": null
 }
 ```
+
+`notes_not_updated` lists the paths of notes that may still link to the old name, because they could not be read or written, are marked as read-only, are not UTF-8, or were saved again and again meanwhile. A folder that cannot be read is listed by its own path, with `/` at the end. Notes deleted meanwhile are not listed.
+
+`links_error` is `null`, or says why no links were updated at all. The note has its new name nevertheless.
+
+A text saved while the links are rewritten is never replaced by an older one.
 
 **Errors:**
 - `400` — empty name, contains `/`, `\`, or reserved chars (`:`, `*`, `?`, `"`, `<`, `>`, `|`).
@@ -624,7 +666,9 @@ After the rename succeeds, the daemon rewrites every `[[wikilink]]` and `![[embe
 
 ### `POST /api/v/{vault}/folders-rename/{path...}`
 
-Rename a folder within its current parent folder. If the folder contains a same-name folder note, the daemon also renames that note to match the new folder name. Wikilinks and embeds are not rewritten.
+Rename a folder within its current parent folder. If the folder contains a same-name folder note, the daemon also renames that note to match the new folder name. Wikilinks and embeds are not rewritten: a link by name, such as `[[Kickoff]]`, still leads to its note, and one with the old folder in its path does not.
+
+When the answer comes, queries, search and links know the new paths. Semantic search follows with the next embedding pass, without computing the vectors again. Each note in the folder is announced with a `note.moved` event, or all of them with one `cache.rebuilt` event if there are more than 100. The daemon does the same for folders that are renamed, moved, deleted or added outside of Notesmith.
 
 **Request body:**
 ```json
@@ -982,6 +1026,12 @@ curl http://127.0.0.1:27183/api/v/work/embeddings/stats
 
 Execute read-only SQL against the SQLite cache. Only `SELECT` and `WITH` statements are allowed.
 
+A query runs on a connection of its own, so nothing else waits for it. It sees all changes that
+were saved before it started. The answer comes after 10 seconds at the latest: an error, if the
+query has not ended. An answer also ends, with `truncated: true`, when its values take 32 MiB.
+Up to 4 queries run at once; more wait up to 5 seconds for one of them to end. See
+[the limits of a query](sql-views.md#limits-of-a-query).
+
 **Request body:**
 ```json
 {
@@ -1023,7 +1073,8 @@ Execute read-only SQL against the SQLite cache. Only `SELECT` and `WITH` stateme
 **Errors:**
 - `400` — non-SELECT statement attempted
 - `404` — vault not found
-- `422` — SQL syntax or execution error
+- `422` — SQL syntax or execution error, or a query that took longer than 10 seconds or needed too much memory; `error` says which
+- `503` — too many queries are running. Try again later
 
 **Example:**
 ```bash
@@ -1194,6 +1245,11 @@ Only `note_path` and `description` are required. `fields` is an optional object 
 { "path": "Projects/Migration to v2.md", "hash": "2d7d0d..." }
 ```
 
+**Errors:**
+- `404` — vault or note not found
+- `409` — the note was saved again each time the task was to be added, so it was not
+- `422` — invalid `due` or `priority`
+
 ### `POST /api/v/{vault}/tasks/toggle`
 
 Toggle a task to a new status using its content hash (blake3 of the raw task line). The engine finds the matching line, rewrites its checkbox marker in place, and runs the save pipeline.
@@ -1216,7 +1272,7 @@ Toggle a task to a new status using its content hash (blake3 of the raw task lin
 
 **Errors:**
 - `404` — task hash not found in the note
-- `409` — hash matches more than one task (collision)
+- `409` — hash matches more than one task (collision), or the note was saved again each time the change was tried; `error` says which
 - `422` — invalid status string
 
 ---
@@ -1277,6 +1333,8 @@ Render a template with the given prompt values without creating a file.
 ### `POST /api/v/{vault}/templates/{name}/instantiate`
 
 Render a template and create the note at the computed output path. The save pipeline runs on the rendered content.
+
+An existing note is never replaced. If the name is taken, the new note gets a number, such as `Q2 Check-in (1).md`; `path` in the response is the name it has.
 
 **Request body:**
 ```json
@@ -1462,6 +1520,11 @@ Apply routing rules to move notes to their destinations. Routing applies configu
   ]
 }
 ```
+
+A text that somebody saves at the same moment is never replaced by an older one: it is read again, and filed by the rule that matches it. With `on_exists: overwrite`, the note at the destination is replaced in one step, and stays if the move fails. The note is saved with its changes at the destination before the old one is removed, so requests that fail leave it unchanged at its old place. If the old one cannot be removed, or another program saved it again in the meantime, the answer is `500` with `"error": "old_note_left"`, and both are there.
+
+**Errors:** as for `route/preview`, and
+- `409` — there is a file at the destination already, or the note was saved again each time it was to be filed; it stays as it is. Notes of the request that were filed before it stay filed
 
 ---
 
@@ -1815,12 +1878,12 @@ The daemon keeps a ring buffer of the most recent 100 SSE events. Clients may al
 |-------|-------------|
 | `note.created` | New note created |
 | `note.updated` | Note content changed |
-| `note.moved` | Note path changed (move or route) |
+| `note.moved` | Note path changed (move, route, with its folder, or outside of Notesmith) |
 | `note.deleted` | Note removed |
 | `task.updated` | Task added or status toggled |
 | `note.captured` | New note captured |
 | `daily.created` | Daily note created |
-| `cache.rebuilt` | Cache rebuild completed |
+| `cache.rebuilt` | Cache rebuild completed, or more than 100 notes changed at once |
 | `search.reindexed` | Search index rebuilt |
 | `config.changed` | Config file modified and parsed successfully |
 | `config.removed` | Config file deleted |
@@ -1849,6 +1912,12 @@ this to the hash returned by their preceding write to recognise echoes of
 their own saves and suppress spurious "file changed on disk" warnings.
 Events that do not announce a content change (e.g. `note.deleted`,
 `note.moved`, `task.updated`) omit the field.
+
+The `from` field is present on `note.moved` events of notes that moved with
+their folder or outside of Notesmith, and holds the path that the note had
+before.
+
+Hooks do not run for `cache.rebuilt`.
 
 **Config event payloads:**
 
@@ -1923,7 +1992,7 @@ curl -N http://127.0.0.1:27183/api/v/work/events
 
 ### `POST /admin/shutdown`
 
-Emit a `shutting_down` SSE event for each configured vault, trigger graceful shutdown, and return `200 OK`. The daemon stops accepting new connections and drains in-flight requests before exiting.
+Emit a `shutting_down` SSE event for each configured vault, trigger graceful shutdown, and return `200 OK`. The daemon stops accepting new connections, ends the event streams and those on which MCP clients listen, and waits up to 30 seconds for in-flight requests before exiting. While notes are indexed it stops between two of them, and the index stays as it was. SIGTERM and Ctrl+C do the same without the event, so a client has to connect again whenever its stream ends.
 
 **Response:** `200 OK`
 
@@ -2082,16 +2151,21 @@ vault.
 - `message` (optional) — explicit commit message. When omitted, the vault's
   configured `commit_message` is used; if that is also unset, a message is
   generated from the changed-file list (e.g. `"Update note-a.md, note-b.md and 3 more"`).
+- `include_held` (optional, default `false`) — commit the files, too, that would be listed in
+  `held`. Only for files that were deleted on purpose.
 
 **Response (200) — committed:**
 ```json
-{ "committed": true, "sha": "abc1234...", "files": ["note-a.md", "note-b.md"] }
+{ "committed": true, "sha": "abc1234...", "files": ["note-a.md", "note-b.md"], "held": [] }
 ```
 
 **Response (200) — nothing to commit:**
 ```json
-{ "committed": false, "sha": null, "files": [] }
+{ "committed": false, "sha": null, "files": [], "held": [] }
 ```
+
+`held` lists changed files that were left out: those that are missing since the vault was
+opened, and new files that look like one of them under another name. See `[git]` in the [vault configuration](vault-configuration.md#vaulttoml).
 
 **Errors:**
 - `400` — git integration is not enabled, or vault is not a git repository
@@ -2190,10 +2264,12 @@ Lists all registered vaults with default indicator.
 **Response:** `200 OK`
 ```json
 [
-  { "name": "work", "path": "/home/user/vaults/work", "is_default": true },
-  { "name": "personal", "path": "/home/user/vaults/personal", "is_default": false }
+  { "name": "work", "path": "/home/user/vaults/work", "is_default": true, "problem": null },
+  { "name": "archive", "path": "/media/usb/archive", "is_default": false, "problem": "The folder /media/usb/archive does not exist. If it is on another drive, connect that." }
 ]
 ```
+
+`problem` is the reason why the daemon does not serve the vault now, or `null`. Requests for such a vault, `/api/v/{vault}/…`, `/mcp/{vault}`, `/mcp-ro/{vault}` and its reindex, get `503` with `"error": "vault_unavailable"` and the reason as `message`. See [When the folder of a vault is missing](vault-configuration.md#when-the-folder-of-a-vault-is-missing).
 
 ### `GET /api/app/kits`
 
@@ -2299,11 +2375,13 @@ Unregisters a vault. Does not delete files by default.
 
 **Query parameters:**
 - `delete_files` (optional, default `false`) — when `true`, recursively deletes
-  the vault folder on the daemon host after unregistering the vault.
+  the vault folder on the daemon host after unregistering the vault. Only from
+  the computer on which the daemon runs. Without it, every client may remove a vault.
 
 **Response:** `204 No Content`
 
 **Errors:**
+- `403 only_from_this_computer` — `delete_files=true`, and the request came from elsewhere or through a proxy
 - `404` — vault not found
 - `422` — file deletion failed, or the registered path is not a directory when
   `delete_files=true`
@@ -2343,6 +2421,7 @@ Triggers a full reindex of the vault cache and search index.
 **Errors:**
 - `404` — vault not found
 - `422` — invalid reindex mode
+- `503 vault_unavailable` — the folder of the vault cannot be read now
 
 ---
 

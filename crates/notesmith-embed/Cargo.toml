@@ -12,6 +12,7 @@ local-embed = ["dep:fastembed"]
 
 [dependencies]
 notesmith-core = { workspace = true }
+notesmith-sqlite = { workspace = true }
 notesmith-vault = { workspace = true }
 rusqlite = { workspace = true }
 serde = { workspace = true }

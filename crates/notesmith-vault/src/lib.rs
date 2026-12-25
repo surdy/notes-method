@@ -1,20 +1,26 @@
 //! notesmith-vault: VaultEngine trait and native filesystem adapters
 
+mod change_note;
 pub mod engine;
 mod frontmatter;
 pub mod managed_section;
+mod new_folder;
 mod new_note;
 pub mod parser;
+mod rename;
 pub mod save_pipeline;
+mod temp_file;
 pub mod wikilink_rewrite;
 
-pub use engine::NativeVaultEngine;
+pub use change_note::change_note;
+pub use engine::{InFolder, NativeVaultEngine, is_gone, note_paths, notes_in_folder, real_folder};
 pub use frontmatter::extract_frontmatter;
 pub use managed_section::{
     ManagedSectionError, ManagedSectionUpdate, begin_marker, end_marker, update_managed_section,
 };
-pub use new_note::{CreatedNote, create_note};
+pub use new_note::{CreatedNote, create_note, create_note_at, numbered};
 pub use parser::parse_note;
+pub use rename::{rename_new, same_entry};
 pub use save_pipeline::{
     apply_save_pipeline, apply_save_pipeline_with_timestamp, parse_frontmatter_mapping,
     serialize_frontmatter, sort_mapping,

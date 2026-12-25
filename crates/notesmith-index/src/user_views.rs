@@ -33,11 +33,11 @@ pub fn load_user_views(conn: &Connection, vault_root: &Path) -> Vec<String> {
             continue;
         }
 
-        let upper = stmt.to_uppercase();
+        let upper = stmt.to_ascii_uppercase();
         if !upper.starts_with("CREATE VIEW") && !upper.starts_with("CREATE OR REPLACE VIEW") {
             tracing::warn!(
                 "Skipping non-CREATE VIEW statement in views.sql: {}",
-                &stmt[..stmt.len().min(80)]
+                start_of(stmt)
             );
             continue;
         }
@@ -55,7 +55,7 @@ pub fn load_user_views(conn: &Connection, vault_root: &Path) -> Vec<String> {
             Err(error) => {
                 tracing::warn!(
                     "Failed to create user view: {error} — statement: {}",
-                    &stmt[..stmt.len().min(100)]
+                    start_of(stmt)
                 );
             }
         }
@@ -66,6 +66,11 @@ pub fn load_user_views(conn: &Connection, vault_root: &Path) -> Vec<String> {
         return Vec::new();
     }
     loaded_views
+}
+
+/// Enough of a statement to recognise it in the log.
+fn start_of(stmt: &str) -> String {
+    stmt.chars().take(100).collect()
 }
 
 /// Drop all previously loaded user views (for hot-reload).
@@ -79,14 +84,14 @@ pub fn drop_user_views(conn: &Connection, view_names: &[String]) {
 
 /// Extract the view name from a CREATE VIEW statement.
 fn extract_view_name(stmt: &str) -> Option<String> {
-    let upper = stmt.to_uppercase();
+    let upper = stmt.to_ascii_uppercase();
     let after_view = {
         let index = upper.find("VIEW")?;
         &stmt[index + 4..]
     };
 
     let trimmed = after_view.trim_start();
-    let trimmed = if trimmed.to_uppercase().starts_with("IF NOT EXISTS") {
+    let trimmed = if trimmed.to_ascii_uppercase().starts_with("IF NOT EXISTS") {
         trimmed[13..].trim_start()
     } else {
         trimmed
@@ -99,7 +104,7 @@ fn extract_view_name(stmt: &str) -> Option<String> {
 }
 
 fn normalize_create_view_statement(stmt: &str, view_name: Option<&str>) -> String {
-    let upper = stmt.to_uppercase();
+    let upper = stmt.to_ascii_uppercase();
     if upper.starts_with("CREATE OR REPLACE VIEW") {
         let after_view = &stmt[upper.find("VIEW").expect("view keyword present") + 4..];
         match view_name {
@@ -125,6 +130,42 @@ mod tests {
 
     fn golden_vault() -> std::path::PathBuf {
         std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../golden-vault")
+    }
+
+    struct Listener;
+
+    impl tracing::Subscriber for Listener {
+        fn enabled(&self, _: &tracing::Metadata<'_>) -> bool {
+            true
+        }
+        fn new_span(&self, _: &tracing::span::Attributes<'_>) -> tracing::span::Id {
+            tracing::span::Id::from_u64(1)
+        }
+        fn record(&self, _: &tracing::span::Id, _: &tracing::span::Record<'_>) {}
+        fn record_follows_from(&self, _: &tracing::span::Id, _: &tracing::span::Id) {}
+        fn event(&self, _: &tracing::Event<'_>) {}
+        fn enter(&self, _: &tracing::span::Id) {}
+        fn exit(&self, _: &tracing::span::Id) {}
+    }
+
+    #[test]
+    fn skips_bad_statements_of_any_script() {
+        let dir = tempfile::tempdir().unwrap();
+        let long = "ਨੋ".repeat(100);
+        write_views_file(
+            dir.path(),
+            &format!(
+                "a{long}; CREATE VIEW ab{long}; CREATE VIEW if not exiſts x AS SELECT 1; \
+                 create v\u{131}ew y AS SELECT 1; CREATE VIEW good AS SELECT 'ß' AS name;"
+            ),
+        );
+        let conn = Connection::open_in_memory().unwrap();
+
+        // Without a subscriber, the messages are not written out.
+        let views =
+            tracing::subscriber::with_default(Listener, || load_user_views(&conn, dir.path()));
+
+        assert_eq!(views, vec!["good"]);
     }
 
     #[test]

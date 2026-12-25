@@ -43,9 +43,10 @@ export interface ExternalChangeDedup {
 	/**
 	 * Mark a save as complete with the hash the server wrote. Drains any
 	 * buffered events through `handle` and returns the resulting outcomes
-	 * for them (without buffering — `beginSave` is over).
+	 * for them (without buffering — `beginSave` is over). `dirty` tells whether
+	 * the editor has newer changes than those the server just accepted.
 	 */
-	recordSavedHash(hash: string): ExternalChangeOutcome[];
+	recordSavedHash(hash: string, dirty?: boolean): ExternalChangeOutcome[];
 	/**
 	 * Abort an in-flight save without a hash (e.g. save failed). Drains
 	 * the buffer and returns the outcomes for the drained events.
@@ -115,14 +116,12 @@ export function createExternalChangeDedup(
 		beginSave() {
 			saveInFlight = true;
 		},
-		recordSavedHash(hash: string) {
+		recordSavedHash(hash: string, dirty = false) {
 			remember(hash);
 			saveInFlight = false;
-			// After a successful save the editor is no longer dirty for the
-			// content the server just accepted; treat drained events as
-			// against a clean editor so any non-echo events trigger a reload
-			// rather than a conflict.
-			return drain(false);
+			// Without newer changes, a drained event that is not an echo
+			// triggers a reload rather than a conflict.
+			return drain(dirty);
 		},
 		cancelSave() {
 			saveInFlight = false;

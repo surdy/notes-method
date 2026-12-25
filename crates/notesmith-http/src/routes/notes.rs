@@ -1,6 +1,6 @@
 use std::{
     fs,
-    path::{Component, Path as StdPath, PathBuf},
+    path::{Component, Path as StdPath},
 };
 
 use axum::{
@@ -9,19 +9,22 @@ use axum::{
     http::StatusCode,
     response::Html,
 };
-use notesmith_core::{Note, NotesmithError, VaultEngine, VaultName, VaultPath};
+use notesmith_core::{Note, VaultEngine, VaultName, VaultPath};
 use notesmith_index::SearchResult;
-use notesmith_vault::{apply_save_pipeline, parse_note};
+use notesmith_vault::{
+    WikilinkRewriteResult, apply_save_pipeline, parse_note, rename_new, same_entry,
+};
 use rusqlite::{Connection, params};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
+use crate::changed_folders::{Changed, Follower};
 use crate::events::{self, EventType, VaultEvent};
 use crate::server::SharedAppState;
 
 use super::helpers::{
-    WriteNoteResponse, build_note_document, build_note_document_from_yaml, internal_error,
-    merge_frontmatter, note_error, raw_frontmatter_to_mapping, write_note,
+    WriteNoteResponse, build_note_document, build_note_document_from_yaml, change_note,
+    internal_error, merge_frontmatter, note_error, raw_frontmatter_to_mapping, write_note,
 };
 
 #[derive(Debug, Serialize)]
@@ -157,6 +160,11 @@ pub struct RenameNoteResponse {
     pub from: String,
     pub to: String,
     pub references_rewritten: usize,
+    /// Notes that may still have links to the old name, and folders that cannot be read. Those
+    /// end in `/`.
+    pub notes_not_updated: Vec<String>,
+    /// Why no links were updated at all, although the note has its new name.
+    pub links_error: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -488,34 +496,27 @@ pub async fn create_note(
     } else {
         VaultPath::new(format!("{folder}/{}.md", request.title))
     };
-    match vault.engine.read(&vault.root, &note_path) {
-        Ok(_) => {
-            return Err((
-                StatusCode::CONFLICT,
-                Json(json!({
-                    "error": "note already exists",
-                    "path": note_path.as_str(),
-                })),
-            ));
-        }
-        Err(NotesmithError::NoteNotFound { .. }) => {}
-        Err(error) => return Err(note_error(error)),
-    }
-
     let initial_content =
         build_note_document(request.frontmatter.as_ref(), request.content.as_deref())
             .map_err(internal_error)?;
     let content = apply_save_pipeline(&initial_content);
-    let response = write_note(&vault.engine, &vault.root, &note_path, None, &content)?;
+    let created =
+        notesmith_vault::create_note_at(&vault.root, &note_path, &content).map_err(note_error)?;
 
     events::emit(
         &state.event_tx,
         &state.event_buffer,
         VaultEvent::new(&vault_name, EventType::NoteCreated, note_path.as_str())
-            .with_hash(response.hash.clone()),
+            .with_hash(created.hash.clone()),
     );
 
-    Ok((StatusCode::CREATED, Json(response)))
+    Ok((
+        StatusCode::CREATED,
+        Json(WriteNoteResponse {
+            path: created.path.to_string(),
+            hash: created.hash,
+        }),
+    ))
 }
 
 pub async fn get_note(
@@ -614,24 +615,32 @@ pub async fn patch_note(
 
     let note_path = VaultPath::new(note_path);
     let vault_id = VaultName::new(vault_name.clone());
-    let current_content = vault
-        .engine
-        .read(&vault.root, &note_path)
-        .map_err(note_error)?;
-    let parsed = parse_note(&vault_id, &note_path, &current_content);
-    let mut merged_frontmatter =
-        raw_frontmatter_to_mapping(parsed.raw_frontmatter.as_deref()).map_err(internal_error)?;
-    merge_frontmatter(&mut merged_frontmatter, &request.frontmatter).map_err(internal_error)?;
-    let merged_content =
-        build_note_document_from_yaml(&merged_frontmatter, &parsed.body).map_err(internal_error)?;
-    let content = apply_save_pipeline(&merged_content);
-    let response = write_note(
-        &vault.engine,
-        &vault.root,
-        &note_path,
-        request.expected_hash.as_deref(),
-        &content,
-    )?;
+    let patched = |current_content: &str| {
+        let parsed = parse_note(&vault_id, &note_path, current_content);
+        let mut merged_frontmatter = raw_frontmatter_to_mapping(parsed.raw_frontmatter.as_deref())
+            .map_err(internal_error)?;
+        merge_frontmatter(&mut merged_frontmatter, &request.frontmatter).map_err(internal_error)?;
+        let merged_content = build_note_document_from_yaml(&merged_frontmatter, &parsed.body)
+            .map_err(internal_error)?;
+        Ok(apply_save_pipeline(&merged_content))
+    };
+    let response = match request.expected_hash.as_deref() {
+        // The caller knows the text, so it is for them to look at another one.
+        Some(expected_hash) => {
+            let current_content = vault
+                .engine
+                .read(&vault.root, &note_path)
+                .map_err(note_error)?;
+            write_note(
+                &vault.engine,
+                &vault.root,
+                &note_path,
+                Some(expected_hash),
+                &patched(&current_content)?,
+            )?
+        }
+        None => change_note(&vault.engine, &vault.root, &note_path, patched)?,
+    };
 
     events::emit(
         &state.event_tx,
@@ -684,18 +693,15 @@ pub async fn append_note(
     })?;
 
     let note_path = VaultPath::new(note_path);
-    let current_content = vault
-        .engine
-        .read(&vault.root, &note_path)
-        .map_err(note_error)?;
-    let separator = if current_content.ends_with('\n') {
-        ""
-    } else {
-        "\n"
-    };
-    let appended_content = format!("{current_content}{separator}{}", request.content);
-    let content = apply_save_pipeline(&appended_content);
-    let response = write_note(&vault.engine, &vault.root, &note_path, None, &content)?;
+    let response = change_note(&vault.engine, &vault.root, &note_path, |current_content| {
+        let separator = if current_content.ends_with('\n') {
+            ""
+        } else {
+            "\n"
+        };
+        let appended_content = format!("{current_content}{separator}{}", request.content);
+        Ok(apply_save_pipeline(&appended_content))
+    })?;
 
     events::emit(
         &state.event_tx,
@@ -877,26 +883,28 @@ pub async fn rename_note(
             from,
             to,
             references_rewritten: 0,
+            notes_not_updated: Vec::new(),
+            links_error: None,
         }));
     }
 
-    if to_abs.exists() && !paths_reference_same_entry(&from_abs, &to_abs).unwrap_or(false) {
-        return Err(conflict("a note with that name already exists", to));
-    }
+    rename_new(&from_abs, &to_abs)
+        .map_err(|error| rename_error(error, "a note with that name already exists", &to))?;
 
-    rename_path_with_case_support(&from_abs, &to_abs).map_err(rename_error)?;
-
-    // Rewrite wikilinks vault-wide. Best-effort: if rewrite fails we log and
+    // Rewrite wikilinks vault-wide. Best-effort: if rewrite fails we say so and
     // continue — the rename has already succeeded and is not rolled back.
+    let mut links_error = None;
     let old_stem = from_path.file_stem().and_then(|s| s.to_str()).unwrap_or("");
-    let references_rewritten = if old_stem.is_empty() || old_stem == new_name {
-        0
+    let rewritten = if old_stem.is_empty() || old_stem == new_name {
+        WikilinkRewriteResult::default()
     } else {
         match notesmith_vault::rewrite_wikilinks(&vault.root, old_stem, &new_name) {
-            Ok(result) => result.references_rewritten,
+            Ok(result) => result,
             Err(error) => {
                 tracing::warn!("wikilink rewrite after rename failed for {from} -> {to}: {error}");
-                0
+                // Not the error itself, which has the path of the vault on this computer.
+                links_error = Some("the vault folder could not be read".to_string());
+                WikilinkRewriteResult::default()
             }
         }
     };
@@ -910,7 +918,9 @@ pub async fn rename_note(
     Ok(Json(RenameNoteResponse {
         from,
         to,
-        references_rewritten,
+        references_rewritten: rewritten.references_rewritten,
+        notes_not_updated: rewritten.not_updated,
+        links_error,
     }))
 }
 
@@ -919,6 +929,8 @@ pub async fn rename_folder(
     Path((vault_name, folder_path)): Path<(String, String)>,
     Json(request): Json<RenameFolderRequest>,
 ) -> Result<Json<RenameFolderResponse>, (StatusCode, Json<Value>)> {
+    // The watcher waits until the folder, its note and the indexes have the new name.
+    let follower = Follower::new(&state, &vault_name).await;
     let state = state.read().await;
     let vault = state.vaults.get(&vault_name).ok_or_else(|| {
         (
@@ -957,22 +969,24 @@ pub async fn rename_folder(
         .resolve(&vault.root)
         .map_err(note_error)?;
 
-    preflight_folder_destination(&from_abs, &to_abs, &to)?;
-
     let source_folder_note_name = format!("{from_name}.md");
     let target_folder_note_name = format!("{new_name}.md");
     let source_folder_note_abs = from_abs.join(&source_folder_note_name);
     let source_folder_note_rel = format!("{from}/{source_folder_note_name}");
     let folder_note_exists = source_folder_note_abs.is_file();
     if folder_note_exists {
-        preflight_folder_note_destination(
-            &source_folder_note_abs,
-            &from_abs.join(&target_folder_note_name),
-            &format!("{from}/{target_folder_note_name}"),
-        )?;
+        // Known before anything moves. The rename below still never replaces a note.
+        let target = from_abs.join(&target_folder_note_name);
+        if fs::symlink_metadata(&target).is_ok() && !same_entry(&source_folder_note_abs, &target) {
+            return Err(conflict(
+                FOLDER_NOTE_TAKEN,
+                format!("{from}/{target_folder_note_name}"),
+            ));
+        }
     }
 
-    rename_path_with_case_support(&from_abs, &to_abs).map_err(rename_error)?;
+    rename_new(&from_abs, &to_abs)
+        .map_err(|error| rename_error(error, "destination folder already exists", &to))?;
 
     let mut folder_note_from = None;
     let mut folder_note_to = None;
@@ -980,10 +994,8 @@ pub async fn rename_folder(
         let moved_folder_note_abs = to_abs.join(&source_folder_note_name);
         let target_folder_note_abs = to_abs.join(&target_folder_note_name);
         let target_folder_note_rel = format!("{to}/{target_folder_note_name}");
-        if let Err(error) =
-            rename_path_with_case_support(&moved_folder_note_abs, &target_folder_note_abs)
-        {
-            match fs::rename(&to_abs, &from_abs) {
+        if let Err(error) = rename_new(&moved_folder_note_abs, &target_folder_note_abs) {
+            match rename_new(&to_abs, &from_abs) {
                 Ok(()) => {}
                 Err(rollback_error) => {
                     tracing::error!(
@@ -995,18 +1007,25 @@ pub async fn rename_folder(
                     );
                 }
             }
-            return Err(internal_error(format!(
-                "folder renamed but folder note rename failed: {error}"
-            )));
+            return Err(rename_error(
+                error,
+                FOLDER_NOTE_TAKEN,
+                &format!("{from}/{target_folder_note_name}"),
+            ));
         }
 
         folder_note_from = Some(source_folder_note_rel);
-        folder_note_to = Some(target_folder_note_rel.clone());
-        events::emit(
-            &state.event_tx,
-            &state.event_buffer,
-            VaultEvent::new(&vault_name, EventType::NoteMoved, &target_folder_note_rel),
-        );
+        folder_note_to = Some(target_folder_note_rel);
+    }
+
+    // The watcher hears only of the folder, and later. The folder is renamed in any case.
+    drop(state);
+    let changed = Changed {
+        folders: [from.clone(), to.clone()].into(),
+        ..Changed::default()
+    };
+    if let Some(Err(error)) = follower.map(|follower| follower.follow(&changed)) {
+        tracing::warn!("index update after renaming {from} to {to} failed: {error}");
     }
 
     Ok(Json(RenameFolderResponse {
@@ -1017,8 +1036,17 @@ pub async fn rename_folder(
     }))
 }
 
-fn rename_error(error: std::io::Error) -> (StatusCode, Json<Value>) {
+const FOLDER_NOTE_TAKEN: &str = "folder note target already exists";
+
+/// `taken` is the message for a name that is in use: `to`.
+fn rename_error(error: std::io::Error, taken: &str, to: &str) -> (StatusCode, Json<Value>) {
     match error.kind() {
+        std::io::ErrorKind::AlreadyExists => conflict(taken, to),
+        // It was there a moment ago: another request moved or deleted it.
+        std::io::ErrorKind::NotFound => (
+            StatusCode::NOT_FOUND,
+            Json(json!({ "error": "it was moved or deleted in the meantime" })),
+        ),
         std::io::ErrorKind::InvalidFilename => bad_request("the new name is too long"),
         _ => internal_error(error),
     }
@@ -1094,72 +1122,6 @@ fn validate_note_name(name: &str) -> Result<String, (StatusCode, Json<Value>)> {
         return Err(bad_request("note name must not be empty"));
     }
     Ok(stripped.to_string())
-}
-
-fn preflight_folder_destination(
-    from_abs: &StdPath,
-    to_abs: &StdPath,
-    to: &str,
-) -> Result<(), (StatusCode, Json<Value>)> {
-    if !to_abs.exists() {
-        return Ok(());
-    }
-    if paths_reference_same_entry(from_abs, to_abs).map_err(internal_error)? {
-        return Ok(());
-    }
-
-    Err(conflict("destination folder already exists", to))
-}
-
-fn preflight_folder_note_destination(
-    source_abs: &StdPath,
-    target_abs: &StdPath,
-    target: &str,
-) -> Result<(), (StatusCode, Json<Value>)> {
-    if !target_abs.exists() {
-        return Ok(());
-    }
-    if paths_reference_same_entry(source_abs, target_abs).map_err(internal_error)? {
-        return Ok(());
-    }
-
-    Err(conflict("folder note target already exists", target))
-}
-
-fn paths_reference_same_entry(left: &StdPath, right: &StdPath) -> std::io::Result<bool> {
-    Ok(fs::canonicalize(left)? == fs::canonicalize(right)?)
-}
-
-fn rename_path_with_case_support(from: &StdPath, to: &StdPath) -> std::io::Result<()> {
-    if from == to || paths_reference_same_entry(from, to).unwrap_or(false) {
-        let temp = sibling_temp_path(from);
-        fs::rename(from, &temp)?;
-        if let Err(error) = fs::rename(&temp, to) {
-            let _ = fs::rename(&temp, from);
-            return Err(error);
-        }
-        return Ok(());
-    }
-
-    fs::rename(from, to)
-}
-
-fn sibling_temp_path(path: &StdPath) -> PathBuf {
-    let parent = path.parent().unwrap_or_else(|| StdPath::new(""));
-    let file_name = path
-        .file_name()
-        .and_then(|name| name.to_str())
-        .unwrap_or("folder");
-    let process_id = std::process::id();
-    for index in 0..1000 {
-        let candidate = parent.join(format!(
-            ".notesmith-rename-{process_id}-{index}-{file_name}"
-        ));
-        if !candidate.exists() {
-            return candidate;
-        }
-    }
-    parent.join(format!(".notesmith-rename-{process_id}-{file_name}"))
 }
 
 fn collect_visible_directories(

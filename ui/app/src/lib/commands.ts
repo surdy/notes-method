@@ -8,6 +8,7 @@ import {
 	routeApply,
 	suggestFieldValues
 } from './api';
+import { reasonOr } from './api/core';
 import { buildPromptSteps } from './template-prompts';
 import { goto } from '$app/navigation';
 import { base } from '$app/paths';
@@ -21,6 +22,8 @@ import {
 	type InlineCommandId
 } from './agent/inline-commands';
 import { inputPalette } from './input-palette.svelte';
+import { noteTexts } from './note-text';
+import { NotSavedError, renameWhenSaved } from './open-editor';
 import { noteDocument } from './safe-html';
 import { tabStore } from './tab-store.svelte';
 import { toastStore } from './toast-store.svelte';
@@ -44,7 +47,7 @@ execute: () => void | Promise<void>;
 
 function notifyError(message: string, cause: unknown) {
 console.error(message, cause);
-toastStore.add(message, 'error');
+toastStore.add(reasonOr(message, cause), 'error');
 }
 
 /**
@@ -113,6 +116,15 @@ onNavigate(path);
 }
 }
 
+/** Shows a note that was just created. It is there, also if this fails. */
+async function openCreated(path: string, onNavigate: (path: string) => void) {
+	try {
+		await reloadAndNavigate(path, onNavigate);
+	} catch (cause) {
+		notifyError('The note was created, but could not be opened.', cause);
+	}
+}
+
 export function buildCommands(vault: string, onNavigate: (path: string) => void): Command[] {
 const requireVault = (): string | null => {
 if (!vault) {
@@ -150,18 +162,15 @@ steps: [
 onComplete: async ([title, folder]) => {
 	if (!title?.trim()) return;
 
-	try {
-		const created = await createNote(
-			currentVault,
-			title.trim(),
-			'',
-			folder?.trim() || undefined
-		);
-		await reloadAndNavigate(created.path, onNavigate);
-	} catch (cause) {
-		notifyError('Failed to create note.', cause);
-	}
-}
+	const created = await createNote(
+		currentVault,
+		title.trim(),
+		'',
+		folder?.trim() || undefined
+	);
+	await openCreated(created.path, onNavigate);
+},
+draft: { key: `new-note:${currentVault}`, failure: 'Failed to create note.' }
 });
 }
 },
@@ -191,13 +200,10 @@ steps: [
 onComplete: async ([content, title]) => {
 	if (!content?.trim()) return;
 
-	try {
-		const created = await capture(currentVault, content.trim(), title?.trim() || undefined);
-		await reloadAndNavigate(created.path, onNavigate);
-	} catch (cause) {
-		notifyError('Failed to capture note.', cause);
-	}
-}
+	const created = await capture(currentVault, content.trim(), title?.trim() || undefined);
+	await openCreated(created.path, onNavigate);
+},
+draft: { key: `capture:${currentVault}`, failure: 'Failed to capture note.' }
 });
 }
 },
@@ -287,10 +293,18 @@ return;
 }
 
 try {
-const response = await routeApply(currentVault, [tabStore.selectedPath]);
+const path = tabStore.selectedPath;
+const response = await renameWhenSaved({
+	isMoved: (candidate) => candidate === path,
+	hasUnsaved: (isMoved) => noteTexts.hasUnsaved(currentVault, isMoved),
+	rename: () => routeApply(currentVault, [path])
+});
 await reloadAndNavigate(response.results[0]?.to, onNavigate);
 } catch (cause) {
-notifyError('Failed to archive the current note.', cause);
+notifyError(
+	cause instanceof NotSavedError ? cause.message : 'Failed to archive the current note.',
+	cause
+);
 }
 }
 },
@@ -361,16 +375,12 @@ if (template.prompts.length > 0) {
 				}
 			});
 
-			try {
-				const created = await instantiateTemplate(
-					currentVault,
-					template.name,
-					values
-				);
-				await reloadAndNavigate(created.path, onNavigate);
-			} catch (cause) {
-				notifyError('Failed to create note from template.', cause);
-			}
+			const created = await instantiateTemplate(currentVault, template.name, values);
+			await openCreated(created.path, onNavigate);
+		},
+		draft: {
+			key: `template:${currentVault}:${template.name}`,
+			failure: 'Failed to create note from template.'
 		}
 	});
 	return;

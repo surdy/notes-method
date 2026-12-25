@@ -52,6 +52,7 @@ export type {
 export {
 	changedFileCount,
 	commitCheckpoint,
+	describeCommit,
 	getCommitDiff,
 	getGitLog,
 	getGitStatus
@@ -98,7 +99,7 @@ export type { TemplatePrompt, TemplateSummary } from './templates.ts';
 export { routeApply } from './routing.ts';
 export type { RouteApplyResponse, RouteResult } from './routing.ts';
 
-export { executeSql } from './sql.ts';
+export { executeSql, truncationNotice } from './sql.ts';
 export type { SqlQueryResult } from './sql.ts';
 
 export { getRelatedNotes } from './related.ts';

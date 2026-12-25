@@ -13,6 +13,9 @@ repository.workspace = true
 local-whisper = ["dep:whisper-rs", "dep:hound"]
 
 [dependencies]
+notesmith-core = { workspace = true }
+notesmith-sqlite = { workspace = true }
+notesmith-vault = { workspace = true }
 serde = { workspace = true }
 serde_yaml = { workspace = true }
 serde_json = { workspace = true }

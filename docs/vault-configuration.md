@@ -94,6 +94,9 @@ The daemon takes this over without a restart. It is also the way to give a vault
 folder, to add one when `daemon.bind` is a single address of the network, and to add one in a
 container ([Deploying](../deploy/README.md#add-a-vault)).
 
+The files of a vault can only be deleted there too. Without its files, a vault can be removed
+from everywhere.
+
 A proxy on the same computer looks like a local program, unless it passes the `Host` of the
 client on, or adds a header such as `X-Forwarded-For`. Tailscale Serve and Caddy do both.
 **nginx does neither by default**: whoever may use such a proxy can add vaults. Set both:
@@ -103,8 +106,30 @@ proxy_set_header Host $http_host;
 proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
 ```
 
+In nginx, a `location` with a `proxy_set_header` of its own takes over none of those outside it.
+So repeat both lines in every such `location`.
+
 The same holds for whatever forwards plain connections to `127.0.0.1`, such as `ssh -L` or
-`tailscale serve --tcp`: its clients count as local when they ask for `localhost`.
+`tailscale serve --tcp`, and for HAProxy without `option forwardfor`: its clients count as
+local when they ask for `localhost`.
+
+### When the folder of a vault is missing
+
+The daemon starts and runs without a vault whose folder is missing, cannot be read, does not
+answer within ten seconds, or is a file. The same holds for a folder that had notes and now has
+neither notes nor a folder `.notesmith`, as the place of a drive that is not connected. The
+daemon creates no folder and keeps the index. The log, **Settings → Vaults** and `notesmith
+vault list` name the vault and the reason.
+
+It looks at the folders every five seconds, and before it writes for a request. So a vault
+closes soon after its drive is gone, and opens by itself when the drive is back, with its hooks,
+daily note, jobs and git sync.
+
+A vault without a folder `.notesmith` also closes when you delete or move away all of its notes
+at once, because that looks the same as a drive that is gone. If it was on purpose, create an
+empty folder `.notesmith` in the folder of the vault, for example with
+`mkdir /path/to/vault/.notesmith`. Within five seconds it opens as an empty vault. A new note in
+the folder does the same.
 
 ### AI agent discovery (`[agents]`)
 
@@ -142,6 +167,15 @@ FOO = "bar"
 
 A user entry always wins over auto-detection; these settings are also editable
 from **Settings → AI Agent** without hand-editing the file.
+
+When a change adds or alters a program, its arguments or its environment, the desktop app asks in
+a dialog of the system before it saves, and shows exactly what will run. Allow it only if you just
+made that change. The same goes for the address and the headers of an MCP server, and for the
+server of a companion memory vault. Switching something off, or removing it, is not asked.
+
+In that dialog `\n` or `\u{…}` stands for a character that cannot be seen or that changes the order
+of the text, and `↩` at the end of a line means that the text goes on without a space. What is too
+long to be shown completely is not saved: change fewer entries at a time, or edit `config.toml`.
 
 ### External MCP servers (`[mcp]`)
 
@@ -336,6 +370,7 @@ Legacy `[daily]` settings are still read and mapped to `periodic.daily` for back
 - `enabled` — enable per-vault git integration (default: `false`)
 - `auto_commit_every` — auto-commit interval such as `5m` or `1h` (local, no remote needed)
 - `commit_on_inactivity` — commit a checkpoint once the working tree has been idle for this long, e.g. `120s` or `2m` (local, no remote needed). The desktop editor flushes unsaved buffers to disk before committing; the daemon also runs a headless fallback based on file modification times.
+- Files that are missing when the vault is opened are not committed as deleted until none of them has arrived for ten minutes. The folder may still be copied, or a cloud drive may still fetch it. A new file that looks like a missing one under another name waits with it; with thousands of missing files, a moved one can be committed under its new name first. What you delete or rename while the vault is open is committed as usual. If you deleted files while the daemon was not running, **Commit now** in the history lists them and can commit them at once
 - `auto_pull_every` — auto-pull interval (remote sync)
 - `auto_push_every` — auto-push interval (remote sync)
 - `commit_message` — commit message used by automatic commits. When unset, a message is generated from the changed-file list (e.g. `Update note-a.md, note-b.md and 3 more`).
@@ -545,7 +580,7 @@ pre_render_hook: ".notesmith/scripts/template-context.sh"
 Template metadata fields:
 - `name` — template identifier used in CLI and API
 - `description` — optional human-readable description
-- `output_path` — Minijinja expression for the output file path
+- `output_path` — Minijinja expression for the output file path. If there is a note at that path, the new one gets a number behind its name
 - `prompts` — list of user inputs required to render the template
 - `prompts[].name` — prompt identifier
 - `prompts[].type` — `text` (free input) or `field-picker` (searchable list of the field's existing values; a value not in the list is still accepted, so a new customer can be named on first use)
@@ -554,7 +589,7 @@ Template metadata fields:
 - `prompts[].default` — optional default value used when the prompt is omitted
 
 Suggestions come from the field's `values` or `suggest_from` query (see [Field Registry](#field-registry)). If neither yields anything — a fresh vault, or an unregistered field — the prompt degrades to a text input rather than blocking.
-- `context_queries` — map of template variable names to read-only SQL queries; each result becomes an array of row objects
+- `context_queries` — map of template variable names to read-only SQL queries; each result becomes an array of row objects. A query that fails or takes longer than 10 seconds gives an empty array and a warning in the daemon's log; at most 10,000 rows are used
 - `pre_render_hook` — optional script path, relative to the vault root; it receives the current context as JSON on stdin and returns extra context JSON on stdout. It must lie in `.notesmith/scripts/` and cannot be a note, an image or a settings file, because other programs may write templates and those files. A template that names another file is refused
 
 The hook is invoked as `sh <script>` with the vault root as its working
@@ -587,6 +622,8 @@ Scripts receive a JSON payload on stdin:
 
 Hook failures are logged but do not fail the originating operation.
 
+If more than 100 notes change in one round, for example after a `git pull`, no hooks run for them.
+
 ---
 ## Skill File
 `.notesmith/skill.md` is an AI instruction file that tells AI agents how to interact with the vault. Print it with:
@@ -609,7 +646,7 @@ It typically contains command cheat sheets, vault structure, note type schemas, 
 ---
 context_queries:
   - name: open_tasks
-    sql: "SELECT text, due, customer FROM v_tasks WHERE status IN ('todo', 'in_progress')"
+    sql: "SELECT text, note_title FROM v_tasks WHERE status_group = 'open'"
 ---
 # Daily Note Prompt
 Today's date: {{ today }}
@@ -618,7 +655,7 @@ Today's date: {{ today }}
 ```
 
 Fields:
-- `context_queries` — list of SQL queries whose results are injected into the prompt
+- `context_queries` — list of SQL queries whose results are injected into the prompt, each with at most 10,000 rows. A query that fails or takes longer than 10 seconds fails the prompt
 - `context_queries[].name` — variable name for the rendered markdown table
 - `context_queries[].sql` — read-only SQL query to execute
 

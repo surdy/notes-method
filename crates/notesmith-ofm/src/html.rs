@@ -4,17 +4,17 @@
 //! colours of code, which need another program. To add a kind of node, say in `Writer::start` what
 //! comes before its children, and in `Writer::end` what comes after them.
 
-use crate::address::{in_vault, meaning, part};
+use crate::address::{in_vault, meaning, part, shows};
 use crate::bare::missing_scheme;
 use crate::chars::is_white_space;
 use crate::entity::{self, Rules};
 use crate::raw_html::{is_mail, without_scheme};
-use crate::source::{Steps, lines};
+use crate::source::{Steps, lines, offset};
 use crate::wikilink::Wikilink;
 use std::borrow::Cow;
 use std::collections::HashMap;
 
-use crate::{Document, Kind, NodeId, Refusal, Resolver};
+use crate::{Alignment, Document, Kind, NodeId, Refusal, Resolver};
 
 /// The settings of Obsidian that change a page.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -69,16 +69,21 @@ pub fn write(
         trim: Trim::No,
         is_after_line: false,
         is_after_bare_text: false,
+        item: 0,
         open_link: None,
         lost: Vec::new(),
         definitions: HashMap::new(),
+        table: Table {
+            is_alone: is_alone(note),
+            ..Table::default()
+        },
     };
     let mut next = Some(note.root());
     while let Some(id) = next.filter(|_| writer.html.refusal.is_none()) {
         writer.start(id);
         next = note
             .first_child(id)
-            .filter(|_| !is_written_at_once(note.kind(id)));
+            .filter(|_| !is_written_at_once(note.kind(id)) && !writer.is_beyond(id));
         // What has no children left ends, and with the last child its parent.
         let mut last = next.is_none().then_some(id);
         while let Some(id) = last {
@@ -87,13 +92,17 @@ pub fn write(
             last = note.parent(id).filter(|_| next.is_none());
         }
     }
-    writer.html.finish()
+    let Writer {
+        mut html, table, ..
+    } = writer;
+    html.text = with_directions(html.text, &table.directions);
+    html.finish()
 }
 
 /// Without a look at its children.
 fn is_written_at_once(kind: Kind) -> bool {
     let is_image = matches!(kind, Kind::Image | Kind::ImageReference);
-    is_image || matches!(kind, Kind::Info | Kind::Wikilink | Kind::Definition) || kind.is_part()
+    is_image || !is_shown(kind) || matches!(kind, Kind::Info | Kind::Wikilink) || kind.is_part()
 }
 
 struct Writer<'a> {
@@ -106,6 +115,8 @@ struct Writer<'a> {
     is_after_line: bool,
     /// The last block that ended was a paragraph without its element.
     is_after_bare_text: bool,
+    /// Where the content of the last item starts. A definition is not on the page, so what is after it can be there.
+    item: usize,
     /// The link whose element is open.
     open_link: Option<NodeId>,
     /// What had to end with a link before its own end, see [`Writer::leave_link`]. The innermost is last.
@@ -113,9 +124,28 @@ struct Writer<'a> {
     /// Where the page has what a definition says, for links and for images. A definition stands in the note once, but
     /// each reference writes it again. So it is only read for the first, and copied for all others.
     definitions: HashMap<(NodeId, bool), Written>,
+    table: Table,
 }
 
-/// Two parts of the page: its start and its end for each. A link has only the first.
+/// The table that is open. There is no other one in it.
+#[derive(Default)]
+struct Table {
+    columns: Vec<Alignment>,
+    /// How many cells the row has so far.
+    cells: usize,
+    is_head: bool,
+    has_body: bool,
+    /// The page has nothing else. Then its cells have directions, and only then.
+    is_alone: bool,
+    /// Where the page has `auto` for the open cell.
+    direction: usize,
+    /// Where it has to be another one, twice, and one more if that is from right to left. A page is not longer than
+    /// 128 MiB.
+    directions: Vec<u32>,
+}
+
+/// Two parts of the page: its start and its end for each. An image has its address and its title. A link has all up
+/// to its class, and only the address, which can be in the first or after it.
 type Written = [(usize, usize); 2];
 
 /// What an external link or an image says besides its text.
@@ -151,18 +181,20 @@ impl Writer<'_> {
         let kind = self.note.kind(id);
         let text = self.note.source(id);
         let parent = self.note.parent(id).map(|parent| self.note.kind(parent));
-        if kind == Kind::Definition {
+        if !is_shown(kind) {
+            // In a text, it is the node after a line break, as in `comments/boundary-hidden-at-end-of-item-line`.
+            if kind == Kind::Comment {
+                self.trim = Trim::No;
+                self.is_after_line = false;
+            }
             return;
         }
         if matches!(
             parent,
             Some(Kind::Document | Kind::Quote | Kind::List { .. } | Kind::Item)
         ) {
-            let first = self
-                .note
-                .parent(id)
-                .and_then(|id| self.note.first_child(id));
-            if !self.html.text.is_empty() && !(self.is_bare(id) && first == Some(id)) {
+            let is_first = self.html.text.len() == self.item;
+            if !self.html.text.is_empty() && !(is_first && self.is_bare(id)) {
                 self.html.push("\n");
             }
             self.trim = Trim::No;
@@ -171,7 +203,13 @@ impl Writer<'_> {
         }
         match kind {
             Kind::Document | Kind::Info | Kind::Target | Kind::Fragment | Kind::Alias => {}
-            Kind::Definition | Kind::Destination | Kind::Title | Kind::Alt | Kind::Label => {}
+            Kind::Definition
+            | Kind::BlockId
+            | Kind::Comment
+            | Kind::Destination
+            | Kind::Title
+            | Kind::Alt
+            | Kind::Label => {}
             Kind::Link | Kind::Image => {
                 if let Some((address, title)) = self.target(id) {
                     match in_vault(&address) {
@@ -214,6 +252,17 @@ impl Writer<'_> {
                 self.trim = Trim::No;
                 self.is_after_line = false;
             }
+            Kind::Tag => {
+                self.leave_link(id);
+                self.html.push(r#"<a class="tag""#);
+                self.html.push_attribute("href", text);
+                self.html
+                    .push(r#" target="_blank" rel="noopener nofollow">"#);
+                self.html.push_text(text);
+                self.html.push("</a>");
+                self.trim = Trim::No;
+                self.is_after_line = false;
+            }
             // Until it is made safe (#322), HTML is text, like all that is in it.
             Kind::InlineHtml => {}
             Kind::Html if parent == Some(Kind::Document) => {
@@ -239,7 +288,10 @@ impl Writer<'_> {
                 }
                 self.html.push(">");
             }
-            Kind::Item => self.html.push(r#"<li dir="auto">"#),
+            Kind::Item => {
+                self.html.push(r#"<li dir="auto">"#);
+                self.item = self.html.text.len();
+            }
             Kind::Heading(level) => {
                 self.html.push("<h");
                 self.html.push(digit(level));
@@ -248,6 +300,18 @@ impl Writer<'_> {
                 self.html.push(r#" dir="auto">"#);
             }
             Kind::ThematicBreak => self.html.push("<hr>"),
+            Kind::Table => self.open_table(id),
+            Kind::TableRow => {
+                if !self.table.is_head && !self.table.has_body {
+                    self.table.has_body = true;
+                    self.html.push("<tbody>\n");
+                }
+                self.html.push("<tr>\n");
+                self.table.cells = 0;
+            }
+            Kind::TableColumn(_) => {}
+            // It is one line, so nothing in it is after a line break.
+            Kind::TableCell => self.open_cell(),
             Kind::IndentedCode => {
                 self.code = Code::Block;
                 self.html.push("<pre><code>");
@@ -401,24 +465,44 @@ impl Writer<'_> {
         self.html.push("<a");
         let (known, address, title) = match target {
             Target::New(address, title) => (None, address, title),
-            Target::Again([place, _]) => (Some(place), "", &None),
+            Target::Again(known) => (Some(known), "", &None),
         };
-        let place = self.write_or_copy(known, |html| {
+        let mut href = None;
+        let start = self.write_or_copy(known.map(|[start, _]| start), |html| {
             if !is_program(address.chars()) {
                 html.push(" href=\"");
+                let at = html.text.len();
                 html.push_address(address);
+                href = Some((at, html.text.len()));
                 html.push("\"");
             }
             if let Some(title) = title {
                 html.push_attribute("title", title);
             }
-            html.push(r#" class="external-link" rel="noopener nofollow" aria-label=""#);
-            html.push_address(address);
-            html.push(r#"" data-tooltip-position="top" target="_blank""#);
+            html.push(r#" class="external-link" rel="noopener nofollow""#);
         });
+        // A browser shows it above the link, so there is none if the text says the same, by a capture that is not in
+        // the corpus yet. One that runs a program is only there.
+        let mut place = known.map(|[_, address]| address).or(href);
+        let in_start = place.filter(|(from, _)| *from < start.1);
+        let is_shown = in_start.map_or(Ok(false), |(from, to)| {
+            let address = self.html.text.get(from..to).unwrap_or_default();
+            shows(self.note, id, address)
+        });
+        match is_shown {
+            Ok(true) => {}
+            Ok(false) => {
+                self.html.push(" aria-label=\"");
+                let label = self.write_or_copy(place, |html| html.push_address(address));
+                place = place.or(Some(label));
+                self.html.push(r#"" data-tooltip-position="top""#);
+            }
+            Err(refusal) => self.html.refusal = Some(refusal),
+        }
+        self.html.push(r#" target="_blank""#);
         self.open_inline(">");
         self.open_link = Some(id);
-        [place, (0, 0)]
+        [start, place.unwrap_or_default()]
     }
 
     /// From another site, or by reference. As in Obsidian, a browser loads it as soon as it has the page.
@@ -472,6 +556,75 @@ impl Writer<'_> {
         self.html.push_attribute("data-href", address);
     }
 
+    fn open_table(&mut self, id: NodeId) {
+        let table = &mut self.table;
+        (table.is_head, table.has_body) = (true, false);
+        table.columns.clear();
+        let after_head = self.note.children(id).skip(1);
+        for column in after_head.map_while(|id| match self.note.kind(id) {
+            Kind::TableColumn(alignment) => Some(alignment),
+            _ => None,
+        }) {
+            if table.columns.try_reserve(1).is_err() {
+                self.html.refusal = Some(Refusal::OutOfMemory);
+                return;
+            }
+            table.columns.push(column);
+        }
+        self.html.push("<table>\n<thead>\n");
+    }
+
+    /// Whether it is a cell that the page has not, because there is no column for it.
+    fn is_beyond(&self, id: NodeId) -> bool {
+        self.note.kind(id) == Kind::TableCell && self.table.cells > self.table.columns.len()
+    }
+
+    fn open_cell(&mut self) {
+        let alignment = self.table.columns.get(self.table.cells).copied();
+        self.table.cells += 1;
+        let Some(alignment) = alignment else {
+            return;
+        };
+        self.html
+            .push(if self.table.is_head { "<th" } else { "<td" });
+        self.html.push(match alignment {
+            Alignment::None => "",
+            Alignment::Left => r#" align="left""#,
+            Alignment::Center => r#" align="center""#,
+            Alignment::Right => r#" align="right""#,
+        });
+        if self.table.is_alone {
+            self.html.push(" dir=\"");
+            self.table.direction = self.html.text.len();
+            self.html.push("auto\"");
+        }
+        self.html.push(">");
+    }
+
+    fn close_cell(&mut self) {
+        if self.table.cells > self.table.columns.len() {
+            return;
+        }
+        if self.table.is_alone {
+            let cell = self.html.text.get(self.table.direction..);
+            // Without the end of its own tag.
+            let cell = cell.and_then(|it| it.split_once('>')).unwrap_or_default().1;
+            if let Some(is_from_right) = is_from_right(cell) {
+                let directions = &mut self.table.directions;
+                if directions.try_reserve(1).is_err() {
+                    self.html.refusal = Some(Refusal::OutOfMemory);
+                    return;
+                }
+                directions.push(offset(self.table.direction) * 2 + u32::from(is_from_right));
+            }
+        }
+        self.html.push(if self.table.is_head {
+            "</th>\n"
+        } else {
+            "</td>\n"
+        });
+    }
+
     /// The paragraphs of a list without blank lines have no element.
     fn is_bare(&self, id: NodeId) -> bool {
         let mut above = std::iter::successors(self.note.parent(id), |id| self.note.parent(*id));
@@ -485,7 +638,7 @@ impl Writer<'_> {
         let kind = self.note.kind(id);
         if kind == Kind::Item {
             // Not if there are only definitions, by `links/boundary-link-definition-in-item-and-quote`.
-            let is_shown = |id| self.note.kind(id) != Kind::Definition;
+            let is_shown = |id| is_shown(self.note.kind(id));
             if self.note.children(id).any(is_shown) && !self.is_after_bare_text {
                 self.html.push("\n");
             }
@@ -517,6 +670,22 @@ impl Writer<'_> {
                 self.close_inline(if is_open { "</a>" } else { "" });
             }
             Kind::Quote => self.html.push("\n</blockquote>"),
+            Kind::Table => self.html.push(if self.table.has_body {
+                "</tbody>\n</table>"
+            } else {
+                "</table>"
+            }),
+            Kind::TableRow => {
+                while self.table.cells < self.table.columns.len() && self.html.refusal.is_none() {
+                    self.open_cell();
+                    self.close_cell();
+                }
+                self.html.push("</tr>\n");
+                if std::mem::take(&mut self.table.is_head) {
+                    self.html.push("</thead>\n");
+                }
+            }
+            Kind::TableCell => self.close_cell(),
             Kind::Heading(level) => {
                 self.html.push("</h");
                 self.html.push(digit(level));
@@ -572,25 +741,34 @@ impl Writer<'_> {
     }
 
     /// The classes are those that Prism, which colours the code in Obsidian, leaves behind. It takes
-    /// any language of ASCII word characters and `-`, also if it does not know it.
+    /// any language of ASCII word characters and `-`, also if it does not know it. For it the name also ends at a
+    /// form feed or U+00A0. What is after that is a class too, by `code-blocks/malformed-language-with-form-feed`
+    /// and `unicode-language-with-nbsp`.
     fn fence(&mut self, code: NodeId) {
         self.code = Code::Block;
         let language = || language(self.note, code);
+        let name = || language().take_while(|it| !is_white_space(*it));
+        let is_known = |it: char| it.is_ascii_alphanumeric() || matches!(it, '_' | '-');
         if language().next().is_none() {
             self.html.push("<pre><code>");
         } else if language().eq("mermaid".chars()) {
             self.html.push(r#"<div class="mermaid node-insert-event">"#);
-        } else if language().all(|it| it.is_ascii_alphanumeric() || matches!(it, '_' | '-')) {
-            for start in [r#"<pre class="language-"#, r#""><code class="language-"#] {
-                self.html.push(start);
-                language().for_each(|it| self.html.push_lower_case(it));
+        } else if name().next().is_some() && name().all(is_known) {
+            self.html.push(r#"<pre class="language-"#);
+            name().for_each(|it| self.html.push_lower_case(it));
+            self.html.push(r#""><code class=""#);
+            if self.html.push_classes(language().skip(name().count())) {
+                self.html.push(" ");
             }
+            self.html.push("language-");
+            name().for_each(|it| self.html.push_lower_case(it));
             self.html.push(r#" is-loaded">"#);
             self.code = Code::Coloured;
         } else {
             self.html
-                .push(r#"<pre class="language-none"><code class="language-"#);
-            language().for_each(|it| self.html.push_class(it));
+                .push(r#"<pre class="language-none"><code class=""#);
+            let classes = "language-".chars().chain(language());
+            self.html.push_classes(classes);
             self.html.push(r#" language-none is-loaded">"#);
             self.code = Code::Coloured;
         }
@@ -731,6 +909,79 @@ impl Writer<'_> {
     }
 }
 
+/// Whether the page has anything of this node.
+fn is_shown(kind: Kind) -> bool {
+    !matches!(kind, Kind::Definition | Kind::BlockId | Kind::Comment)
+}
+
+/// Whether a table is all that the page has, by `tables/boundary-grid-then-comment` and the like. The frontmatter
+/// counts as something else, and a definition does not, by captures that are not in the corpus yet.
+fn is_alone(note: &Document) -> bool {
+    let blocks = note.children(note.root()).map(|id| note.kind(id));
+    let mut shown = blocks.filter(|kind| is_shown(*kind));
+    shown.next() == Some(Kind::Table) && shown.next().is_none()
+}
+
+/// Whether the text of a part of the page is written from right to left, by its first letter. None without any, by
+/// `tables/unicode-cells`.
+fn is_from_right(html: &str) -> Option<bool> {
+    // What a tag or a character reference ends with, while in one. A `>` in an attribute is always escaped.
+    let mut end = None;
+    let letter = html.chars().find(|character| {
+        if end.is_some() {
+            end = end.filter(|end| end != character);
+            return false;
+        }
+        end = match character {
+            '<' => Some('>'),
+            '&' => Some(';'),
+            _ => None,
+        };
+        character.is_alphabetic()
+    })?;
+    Some(matches!(
+        letter,
+        '\u{590}'..='\u{8ff}'
+            | '\u{fb1d}'..='\u{fdff}'
+            | '\u{fe70}'..='\u{fefc}'
+            | '\u{10800}'..='\u{10fff}'
+            | '\u{1e800}'..='\u{1efff}'
+    ))
+}
+
+/// The page with other directions than `auto` where they are known, each a letter shorter. A cell is only known when
+/// it is written, and to change it there would move what [`Written`] says. In place, because a page can be long.
+fn with_directions(page: String, directions: &[u32]) -> String {
+    if directions.is_empty() {
+        return page;
+    }
+    let mut page = page.into_bytes();
+    let (mut from, mut to) = (0, 0);
+    let ends = directions.iter().map(|it| ((it / 2) as usize, it % 2 == 1));
+    for (at, is_from_right) in ends {
+        move_back(&mut page, from..at, to);
+        to += at - from;
+        let direction = if is_from_right { b"rtl" } else { b"ltr" };
+        if let Some(place) = page.get_mut(to..to + direction.len()) {
+            place.copy_from_slice(direction);
+        }
+        to += direction.len();
+        from = at + "auto".len();
+    }
+    let end = page.len();
+    move_back(&mut page, from..end, to);
+    page.truncate(to + end - from);
+    // Whole characters are moved, so there is always one.
+    String::from_utf8(page).unwrap_or_default()
+}
+
+/// Of ranges that are in it, and go to a place before them.
+fn move_back(page: &mut [u8], range: std::ops::Range<usize>, to: usize) {
+    if to < range.start {
+        page.copy_within(range, to);
+    }
+}
+
 /// Of an ordered list, as JavaScript writes it: without the zeros before it, and with more than 15 digits as
 /// the nearest number of 64 bits, by `lists/malformed-start-of-…-digits`.
 fn first_number(list: &str) -> Cow<'_, str> {
@@ -868,7 +1119,8 @@ impl Html {
         }
     }
 
-    /// What the page has between two places.
+    /// What the page has between two places. By a copy, because `String::extend_from_within` needs Rust 1.87, and
+    /// asks for memory without a way to refuse.
     fn push_again(&mut self, (start, end): (usize, usize)) {
         let text = self.text.get(start..end).unwrap_or_default();
         let mut copy = String::new();
@@ -948,7 +1200,22 @@ impl Html {
         self.push(character.to_ascii_lowercase().encode_utf8(&mut [0; 4]));
     }
 
-    /// A part of a class, in double quotes. No character of it can start another class.
+    /// In double quotes, as a browser writes a list of them: with one space between two, whatever white space of
+    /// ASCII there is. Returns whether there is any.
+    fn push_classes(&mut self, classes: impl Iterator<Item = char>) -> bool {
+        let is_between = |it: &char| matches!(it, '\t' | '\n' | '\u{c}' | '\r' | ' ');
+        let mut classes = classes.skip_while(is_between).peekable();
+        let is_any = classes.peek().is_some();
+        while let Some(character) = classes.next() {
+            if !is_between(&character) {
+                self.push_class(character);
+            } else if classes.peek().is_some_and(|next| !is_between(next)) {
+                self.push(" ");
+            }
+        }
+        is_any
+    }
+
     fn push_class(&mut self, character: char) {
         self.push_escaped(character.encode_utf8(&mut [0; 4]), |it| match it {
             '&' => Some("&amp;"),
@@ -956,7 +1223,7 @@ impl Html {
             '>' => Some("&gt;"),
             '"' => Some("&quot;"),
             '\u{a0}' => Some("&nbsp;"),
-            '\0' | '\t' | '\n' | '\u{c}' | '\r' | ' ' => Some("\u{fffd}"),
+            '\0' => Some("\u{fffd}"),
             _ => None,
         });
     }

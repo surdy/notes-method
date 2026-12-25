@@ -6,6 +6,8 @@ use serde_yaml::Value;
 use std::{collections::HashSet, ops::Range, sync::OnceLock};
 use tracing::warn;
 
+use crate::stop::check_not_stopping;
+
 pub struct CacheIndexer<'a> {
     conn: &'a Connection,
     periodic_config: Option<&'a PeriodicConfig>,
@@ -37,33 +39,33 @@ impl<'a> CacheIndexer<'a> {
         vault_name: &str,
         notes: &[Note],
     ) -> anyhow::Result<()> {
-        let result = (|| -> anyhow::Result<()> {
+        self.commit(|| {
             self.clear_vault(vault_name)?;
-            for (index, note) in notes.iter().enumerate() {
-                let savepoint = format!("note_{index}");
-                self.conn
-                    .execute_batch(&format!("SAVEPOINT {savepoint};"))?;
-                match self.index_note_inner(vault_name, note) {
-                    Ok(()) => {
-                        self.conn.execute_batch(&format!("RELEASE {savepoint};"))?;
-                    }
-                    Err(error) => {
-                        warn!(
-                            note = %note.path.as_str(),
-                            stage = "index",
-                            reason = %error,
-                            "skipping note during cache index"
-                        );
-                        self.conn.execute_batch(&format!(
-                            "ROLLBACK TO {savepoint}; RELEASE {savepoint};"
-                        ))?;
-                    }
-                }
-            }
-            Ok(())
-        })();
+            self.index_each(vault_name, notes)
+        })
+    }
 
-        match result {
+    /// Takes out the notes at `removed`, and indexes `changed` anew, all at once.
+    pub(crate) fn apply(
+        &self,
+        vault_name: &str,
+        removed: &[String],
+        changed: &[Note],
+    ) -> anyhow::Result<()> {
+        self.conn.execute_batch("BEGIN IMMEDIATE TRANSACTION;")?;
+        self.commit(|| {
+            let changed_paths = changed.iter().map(|note| note.path.as_str());
+            for path in removed.iter().map(String::as_str).chain(changed_paths) {
+                check_not_stopping()?;
+                self.remove_note(vault_name, path)?;
+            }
+            self.index_each(vault_name, changed)
+        })
+    }
+
+    /// Ends the transaction that the caller began, after `work`, or takes everything back.
+    fn commit(&self, work: impl FnOnce() -> anyhow::Result<()>) -> anyhow::Result<()> {
+        match work() {
             Ok(()) => {
                 self.conn.execute_batch("COMMIT;")?;
                 Ok(())
@@ -73,6 +75,32 @@ impl<'a> CacheIndexer<'a> {
                 Err(err)
             }
         }
+    }
+
+    /// Indexes notes, and leaves out one that fails.
+    fn index_each(&self, vault_name: &str, notes: &[Note]) -> anyhow::Result<()> {
+        for (index, note) in notes.iter().enumerate() {
+            check_not_stopping()?;
+            let savepoint = format!("note_{index}");
+            self.conn
+                .execute_batch(&format!("SAVEPOINT {savepoint};"))?;
+            match self.index_note_inner(vault_name, note) {
+                Ok(()) => {
+                    self.conn.execute_batch(&format!("RELEASE {savepoint};"))?;
+                }
+                Err(error) => {
+                    warn!(
+                        note = %note.path.as_str(),
+                        stage = "index",
+                        reason = %error,
+                        "skipping note during cache index"
+                    );
+                    self.conn
+                        .execute_batch(&format!("ROLLBACK TO {savepoint}; RELEASE {savepoint};"))?;
+                }
+            }
+        }
+        Ok(())
     }
 
     pub fn index_note(&self, vault_name: &str, note: &Note) -> anyhow::Result<()> {
@@ -126,6 +154,10 @@ impl<'a> CacheIndexer<'a> {
             params![vault_name, path],
         )?;
         self.conn.execute(
+            "DELETE FROM note_suffixes WHERE vault_name = ?1 AND note_path = ?2",
+            params![vault_name, path],
+        )?;
+        self.conn.execute(
             "DELETE FROM notes WHERE vault_name = ?1 AND path = ?2",
             params![vault_name, path],
         )?;
@@ -141,6 +173,7 @@ impl<'a> CacheIndexer<'a> {
             "tags",
             "links",
             "periodic_notes",
+            "note_suffixes",
             "notes",
         ] {
             self.conn.execute(
@@ -172,6 +205,7 @@ impl<'a> CacheIndexer<'a> {
             ],
         )?;
 
+        self.index_suffixes(vault_name, note.path.as_str())?;
         self.index_frontmatter_fields(vault_name, note)?;
         self.index_inline_fields(vault_name, note)?;
         self.index_tags(vault_name, note)?;
@@ -180,6 +214,17 @@ impl<'a> CacheIndexer<'a> {
         self.index_tasks(vault_name, note)?;
         self.index_periodic_note(vault_name, note, &note_type)?;
 
+        Ok(())
+    }
+
+    fn index_suffixes(&self, vault_name: &str, path: &str) -> anyhow::Result<()> {
+        for (slash, _) in path.match_indices('/') {
+            self.conn.execute(
+                "INSERT OR IGNORE INTO note_suffixes (vault_name, suffix, note_path)
+                 VALUES (?1, ?2, ?3)",
+                params![vault_name, &path[slash + 1..], path],
+            )?;
+        }
         Ok(())
     }
 

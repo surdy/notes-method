@@ -5,6 +5,8 @@ use serde::Serialize;
 use serde_json::{Value, json};
 use serde_yaml::{Mapping, Value as YamlValue};
 
+use crate::server::{AppState, Renderer, SharedAppState, VaultState};
+
 #[derive(Debug, Serialize)]
 pub struct WriteNoteResponse {
     pub path: String,
@@ -33,10 +35,34 @@ pub(crate) fn internal_error(error: impl std::fmt::Display) -> (StatusCode, Json
     )
 }
 
+/// What renders templates of a vault, without holding the lock of the state.
+pub(crate) async fn renderer(
+    state: &SharedAppState,
+    vault_name: &str,
+) -> Result<Renderer, (StatusCode, Json<Value>)> {
+    let state = state.read().await;
+    Ok(vault(&state, vault_name)?.renderer())
+}
+
+pub(crate) fn vault<'a>(
+    state: &'a AppState,
+    name: &str,
+) -> Result<&'a VaultState, (StatusCode, Json<Value>)> {
+    state.vaults.get(name).ok_or_else(|| {
+        (
+            StatusCode::NOT_FOUND,
+            Json(json!({ "error": format!("vault not found: {name}") })),
+        )
+    })
+}
+
 pub(crate) fn query_error(error: QueryError) -> (StatusCode, Json<Value>) {
     let status = match error {
         QueryError::NotReadOnly => StatusCode::BAD_REQUEST,
-        QueryError::ExecutionError(_) => StatusCode::UNPROCESSABLE_ENTITY,
+        QueryError::ExecutionError(_) | QueryError::TookTooLong(_) | QueryError::TooMuchMemory => {
+            StatusCode::UNPROCESSABLE_ENTITY
+        }
+        QueryError::Busy => StatusCode::SERVICE_UNAVAILABLE,
     };
     (status, Json(json!({ "error": error.to_string() })))
 }
@@ -59,11 +85,45 @@ pub(crate) fn render_prompt_error(
 
 pub(crate) fn note_error(error: NotesmithError) -> (StatusCode, Json<Value>) {
     let status = match error {
+        NotesmithError::AlreadyExists { ref path } | NotesmithError::FolderGone { ref path } => {
+            return (
+                StatusCode::CONFLICT,
+                Json(json!({ "error": error.to_string(), "path": path.as_str() })),
+            );
+        }
+        // Not a conflict: reading the note again does not help.
+        NotesmithError::ReadOnly { ref path } => {
+            return with_code(StatusCode::FORBIDDEN, "note_read_only", &error, path);
+        }
+        NotesmithError::NotReadable { ref path } => {
+            return with_code(StatusCode::FORBIDDEN, "note_not_readable", &error, path);
+        }
+        NotesmithError::FolderReadOnly { ref path } => {
+            return with_code(StatusCode::FORBIDDEN, "folder_read_only", &error, path);
+        }
+        NotesmithError::OldNoteLeft { ref to, .. } => {
+            return with_code(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "old_note_left",
+                &error,
+                to,
+            );
+        }
         NotesmithError::NoteNotFound { .. } => StatusCode::NOT_FOUND,
         NotesmithError::InvalidPath { .. } => StatusCode::BAD_REQUEST,
         _ => StatusCode::INTERNAL_SERVER_ERROR,
     };
     (status, Json(json!({ "error": error.to_string() })))
+}
+
+fn with_code(
+    status: StatusCode,
+    code: &str,
+    error: &NotesmithError,
+    path: &VaultPath,
+) -> (StatusCode, Json<Value>) {
+    let body = json!({ "error": code, "message": error.to_string(), "path": path.as_str() });
+    (status, Json(body))
 }
 
 /// Like [`note_error`], for functions that also fail in other ways.
@@ -195,5 +255,69 @@ pub(crate) fn write_note(
                 "actual": actual,
             })),
         )),
+    }
+}
+
+/// Save what `change` makes of the text of a note, for requests that do not say which text they
+/// have read. A text saved meanwhile is changed as well, and never replaced.
+pub(crate) fn change_note(
+    engine: &impl VaultEngine,
+    root: &std::path::Path,
+    path: &VaultPath,
+    change: impl FnMut(&str) -> Result<String, (StatusCode, Json<Value>)>,
+) -> Result<WriteNoteResponse, (StatusCode, Json<Value>)> {
+    match notesmith_vault::change_note(engine, root, path, note_error, change)? {
+        WriteResult::Written { hash } => Ok(WriteNoteResponse {
+            path: path.to_string(),
+            hash,
+        }),
+        WriteResult::Conflict { .. } => Err((
+            StatusCode::CONFLICT,
+            Json(json!({
+                "error": "the note was saved again each time this change was tried, so the change was not made",
+                "path": path.as_str(),
+            })),
+        )),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_note_that_is_there_twice_is_told() {
+        let (status, Json(body)) = note_error(NotesmithError::OldNoteLeft {
+            from: VaultPath::new("In/n.md"),
+            to: VaultPath::new("Out/n.md"),
+            reason: std::io::Error::other("busy"),
+        });
+        assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+        assert_eq!(body["error"], "old_note_left");
+        assert_eq!(body["path"], "Out/n.md");
+        assert!(body["message"].as_str().unwrap().contains("both are there"));
+    }
+
+    #[test]
+    fn a_change_that_never_fits_says_why() {
+        let root = tempfile::tempdir().unwrap();
+        let note = root.path().join("n.md");
+        std::fs::write(&note, "a").unwrap();
+        let path = VaultPath::new("n.md");
+        let (status, Json(body)) = change_note(
+            &notesmith_vault::NativeVaultEngine,
+            root.path(),
+            &path,
+            |content| {
+                std::fs::write(&note, format!("{content}a")).unwrap();
+                Ok("changed".to_string())
+            },
+        )
+        .err()
+        .unwrap();
+        assert_eq!(status, StatusCode::CONFLICT);
+        assert_eq!(body["path"], "n.md");
+        let reason = body["error"].as_str().unwrap();
+        assert!(reason.contains("saved again each time"), "{reason}");
     }
 }

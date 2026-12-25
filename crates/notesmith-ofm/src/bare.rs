@@ -29,9 +29,19 @@ pub(crate) struct Known {
     /// Before these places no `www.` starts an address, and no name of a mail does.
     host: u32,
     mail: u32,
-    /// The same for all of the web: something around them ends here, and each goes on to it.
+    /// Before this, nothing starts an address: it is all in one that would go on over the end of what is around it.
     cut: u32,
     path: Option<Path>,
+}
+
+impl Known {
+    /// For what is in this content. Its end is another one, but it is in the same address.
+    pub(crate) fn inside(&self) -> Self {
+        Self {
+            cut: self.cut,
+            ..Self::default()
+        }
+    }
 }
 
 impl Bare {
@@ -63,7 +73,7 @@ impl Bare {
             return Some(end);
         }
         let mail = self.mail(content, start, steps)?;
-        if mail.start > start.at || mail.sign <= known.mail {
+        if mail.start > start.at || mail.sign <= known.mail || mail.sign < known.cut {
             return None;
         }
         let after = start.after(mail.sign + 1 - start.at);

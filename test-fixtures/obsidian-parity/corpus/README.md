@@ -53,13 +53,14 @@ are made from the examples and are under the same licence, CC BY-SA 4.0.
 of the notes. They are here only to test how compatible Notesmith is. Beside the text of the notes,
 the pages have parts by others, which keep their own terms:
 
-- the markup that Obsidian puts around the notes, for example of callouts and of its PDF viewer
+- the markup that Obsidian puts around the notes, for example of callouts, of its PDF viewer and of a base
 - the markup of MathJax for formulas, and the diagrams that Mermaid drew
 - icons of [Lucide](https://github.com/lucide-icons/lucide), some of which come from Feather. Their class
-  is `lucide-` and the name: `alert-triangle`, `arrow-down`, `arrow-up`, `bug`, `check`,
-  `check-circle-2`, `chevron-down`, `clipboard-list`, `copy`, `file`, `flame`, `help-circle`, `info`,
-  `layout-list`, `list`, `more-vertical`, `pencil`, `quote`, `sliders-horizontal`, `x`, `zap`, `zoom-in`
-  and `zoom-out`. All have the shapes of `lucide-static` 1.15.0. The buttons that zoom a diagram have no
+  is `lucide-` and the name: `alert-triangle`, `arrow-down`, `arrow-up`, `arrow-up-down`, `bug`, `check`,
+  `check-circle-2`, `chevron-down`, `chevrons-up-down`, `clipboard-list`, `copy`, `file`, `flame`,
+  `help-circle`, `info`, `layout-dashboard`, `layout-list`, `list`, `list-filter`, `more-vertical`, `pencil`,
+  `plus`, `quote`, `search`, `settings`, `sliders-horizontal`, `stretch-horizontal`, `table`,
+  `text-align-start`, `x`, `zap`, `zoom-in` and `zoom-out`. All have the shapes of `lucide-static` 1.15.0. The buttons that zoom a diagram have no
   such class, but the shapes of `minus`, `plus` and `rotate-ccw`. The licences of Lucide and Feather are
   in [the notices of the app](../../../ui/app/static/THIRD-PARTY.txt).
 
@@ -105,10 +106,11 @@ well-known example of a Mermaid diagram in `tools/obsidian-capture/test_e2e.py`.
 - `large-inputs` stays far below what makes Obsidian give up. Every launch reads the whole vault,
   so one note that takes Obsidian seconds would slow down the capture of all the others.
 - The captures of `commonmark` and `gfm` were made with the capture tool as of `c271dab`, those of
-  `golden-vault`, `obsidian-sandbox` and `obsidian-export-vault` as of `a5e0a61`, and those of
-  `handwritten`, `interactions`, `links`, `malformed-vault` and the held-back cases as of `3fd820b`. So
-  `tool_sha256` in `capture.json` differs. The first two save the same. The last can also capture more PDFs, and notes
-  that git cannot carry. With it, the score of the older held-back cases stayed the same.
+  `golden-vault`, `obsidian-sandbox` and `obsidian-export-vault` as of `0605d5f`, those of
+  `interactions`, `links`, `malformed-vault` and the held-back cases as of `3fd820b`, and those of `handwritten`
+  as of `cffc85d`. So `tool_sha256` in `capture.json` differs. The second can also capture raw HTML with the class
+  `mermaid`. The third can also capture more PDFs, and notes that git cannot carry. With it, the score of the older
+  held-back cases stayed the same. The last can also pause, and captured the older notes of `handwritten` as before.
 - **How deep things nest** is in `large-inputs/boundary-nested-…`. Obsidian does not index a note with
   10,000 quotes or 1,000 lists in one another, so these are not here. In the page of 1,000
   quotes, those from the 512th on are beside each other, because Chrome puts no element deeper. The
@@ -246,7 +248,8 @@ that:
 | `interactions` | 296 | 73 |
 | `links` | 284 | 72 |
 
-Since then, 35 cases, then 121, 85, 127 and 133 more were added to `handwritten` without a split.
+Since then, 35 cases, then 121, 85, 127, 133 and 195 more were added to `handwritten`, and 41 to `links`,
+without a split.
 
 The held-back cases are in `$XDG_DATA_HOME/notesmith-parity-held-back`, usually
 `~/.local/share/notesmith-parity-held-back`, or wherever `NOTESMITH_PARITY_HELD_BACK` says. Beside

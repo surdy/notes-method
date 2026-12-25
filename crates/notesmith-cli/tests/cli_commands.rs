@@ -98,6 +98,47 @@ async fn top_level_reindex_auto_starts_daemon() {
     assert!(shutdown.status().is_success());
 }
 
+#[test]
+fn vault_reindex_keeps_the_index_of_a_vault_without_its_folder() {
+    let temp_dir = TempDir::new().unwrap();
+    let vault_root = temp_dir.path().join("work");
+    create_vault(&vault_root, "work");
+    fs::write(vault_root.join("Note.md"), "# Note\n").unwrap();
+    let config_home = temp_dir.path().join("config-home");
+    write_global_config(&config_home, "work", &vault_root, None);
+    let reindex = || {
+        let output = common::notesmith(temp_dir.path())
+            .args(["--vault", "work", "vault", "reindex"])
+            .output()
+            .unwrap();
+        let text = String::from_utf8_lossy(&output.stderr).to_string();
+        (output.status.success(), text)
+    };
+    let indexed = || {
+        let path = temp_dir
+            .path()
+            .join("cache-home/notesmith/work/cache.sqlite");
+        assert!(path.exists());
+        let cache = notesmith_index::VaultCache::open(&path).unwrap();
+        let count: i64 = cache
+            .connection()
+            .query_row("SELECT COUNT(*) FROM notes", [], |row| row.get(0))
+            .unwrap();
+        count
+    };
+    let (is_done, text) = reindex();
+    assert!(is_done, "{text}");
+    assert_eq!(indexed(), 1);
+
+    fs::remove_dir_all(&vault_root).unwrap();
+    assert!(!reindex().0);
+    assert!(!vault_root.exists());
+    // The place where its drive is connected.
+    fs::create_dir(&vault_root).unwrap();
+    assert!(!reindex().0);
+    assert_eq!(indexed(), 1);
+}
+
 #[tokio::test]
 async fn daemon_start_serves_ping_endpoint() {
     let temp_dir = TempDir::new().unwrap();

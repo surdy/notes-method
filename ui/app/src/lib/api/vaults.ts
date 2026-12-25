@@ -1,9 +1,11 @@
-import { API_BASE, ApiError, apiFetch, readErrorBody } from './core.ts';
+import { API_BASE, ApiError, apiFetch, readErrorBody, refusal } from './core.ts';
 
 export interface VaultInfo {
 	name: string;
 	path: string;
 	is_default: boolean;
+	/** Why the daemon does not serve this vault now; older daemons leave it out. */
+	problem?: string | null;
 }
 
 export async function listVaults(): Promise<VaultInfo[]> {
@@ -94,14 +96,7 @@ export async function removeVault(
 	if (res.status === 404) {
 		throw new ApiError('Vault not found', 404);
 	}
-	if (!res.ok) {
-		const data = await readErrorBody(res);
-		throw new ApiError(
-			data.message ?? data.code ?? `Failed to remove vault: ${res.status}`,
-			res.status,
-			data.code
-		);
-	}
+	if (!res.ok) throw await refusal(res, 'Failed to remove vault');
 }
 
 export async function setDefaultVault(name: string): Promise<void> {
@@ -117,6 +112,9 @@ export async function reindexVault(name: string): Promise<{ notes: number }> {
 	const res = await apiFetch(`${API_BASE}/api/app/vaults/${encodeURIComponent(name)}/reindex`, {
 		method: 'POST'
 	});
-	if (!res.ok) throw new ApiError(`Failed to reindex vault: ${res.status}`, res.status);
+	if (!res.ok) {
+		const { code, message } = await readErrorBody(res);
+		throw new ApiError(message ?? `Failed to reindex vault: ${res.status}`, res.status, code);
+	}
 	return res.json();
 }

@@ -14,6 +14,21 @@ export interface GitCommitResult {
 	committed: boolean;
 	sha: string | null;
 	files: string[];
+	/** Changed files that were left out. Older daemons do not send it. */
+	held?: string[];
+}
+
+/** What a commit did, as text for the user. */
+export function describeCommit(result: GitCommitResult | null): string {
+	const count = (files: string[]) => `${files.length} ${files.length === 1 ? 'file' : 'files'}`;
+	const held = result?.held ?? [];
+	const done = result?.committed
+		? `Checkpoint committed (${count(result.files)})`
+		: held.length > 0
+			? 'Nothing committed'
+			: 'Nothing to commit';
+	if (held.length === 0) return done;
+	return `${done}. Left out for now: ${count(held)} missing since the vault was opened, or renamed before that. If they do not arrive, they are committed as deleted after about ten minutes.`;
 }
 
 /**
@@ -37,16 +52,17 @@ export async function getGitStatus(vault: string): Promise<GitStatus> {
 /**
  * Stage and commit the working tree (a "checkpoint"). When `message` is omitted,
  * the daemon uses the vault's configured message or generates one from the
- * changed-file list.
+ * changed-file list. `includeHeld` also commits the files that are `held` otherwise.
  */
 export async function commitCheckpoint(
 	vault: string,
-	message?: string
+	message?: string,
+	includeHeld = false
 ): Promise<GitCommitResult> {
 	const res = await apiFetch(`${API_BASE}/api/v/${encodeURIComponent(vault)}/git/commit`, {
 		method: 'POST',
 		headers: { 'Content-Type': 'application/json' },
-		body: JSON.stringify(message ? { message } : {})
+		body: JSON.stringify({ message, include_held: includeHeld || undefined })
 	});
 	if (!res.ok) {
 		throw new ApiError(`Failed to commit: ${res.status}`, res.status);

@@ -8,16 +8,25 @@
 
 use crate::frontmatter::extract_frontmatter;
 use crate::parser::find_code_block_ranges;
+use crate::temp_file::{TempFile, lock_changes};
+use std::fs;
+use std::io;
 use std::ops::Range;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use tracing::warn;
 use walkdir::WalkDir;
+
+/// How often to rewrite a note that is saved again each time.
+const MAX_TRIES: usize = 5;
 
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct WikilinkRewriteResult {
     pub files_scanned: usize,
     pub files_modified: usize,
     pub references_rewritten: usize,
+    /// The paths in the vault of the notes that may still have links to the old name, and of
+    /// folders that could not be looked into. Those end in `/`.
+    pub not_updated: Vec<String>,
 }
 
 /// Rewrites `[[old]]` / `![[old]]` references to `new` inside a single note's
@@ -115,25 +124,37 @@ pub fn rewrite_content(content: &str, old_target: &str, new_target: &str) -> (St
 ///
 /// Resilience: notes that fail to read or write are logged and skipped — the
 /// rewrite continues for other files. This matches ADR 0009 (resilience to
-/// malformed content).
+/// malformed content) — and are in [`WikilinkRewriteResult::not_updated`]. Notes deleted
+/// meanwhile are not. It is an error if the vault folder itself cannot be read.
 pub fn rewrite_wikilinks(
     vault_root: &Path,
     old_target: &str,
     new_target: &str,
-) -> std::io::Result<WikilinkRewriteResult> {
+) -> io::Result<WikilinkRewriteResult> {
     let mut result = WikilinkRewriteResult::default();
     if old_target == new_target {
         return Ok(result);
     }
 
+    let path_in_vault = |path: &Path| {
+        let path = path.strip_prefix(vault_root).unwrap_or(path);
+        path.to_string_lossy().replace('\\', "/")
+    };
     for entry in WalkDir::new(vault_root)
         .into_iter()
         .filter_entry(|e| !is_skipped_dir(e.path()))
     {
         let entry = match entry {
             Ok(e) => e,
+            Err(err) if err.depth() == 0 => return Err(err.into()),
             Err(err) => {
                 warn!(error = %err, "skipping vault entry during wikilink rewrite");
+                let is_gone =
+                    (err.io_error()).is_some_and(|err| err.kind() == io::ErrorKind::NotFound);
+                if let Some(path) = err.path().filter(|_| !is_gone) {
+                    let end = if path.is_dir() { "/" } else { "" };
+                    result.not_updated.push(path_in_vault(path) + end);
+                }
                 continue;
             }
         };
@@ -146,43 +167,59 @@ pub fn rewrite_wikilinks(
         }
         result.files_scanned += 1;
 
-        let content = match std::fs::read_to_string(path) {
-            Ok(c) => c,
+        let rewritten = fs::read_to_string(path).and_then(|content| {
+            rewrite_note(path, content, |content| {
+                rewrite_content(content, old_target, new_target)
+            })
+        });
+        match rewritten {
+            Ok(0) => {}
+            Ok(count) => {
+                result.files_modified += 1;
+                result.references_rewritten += count;
+            }
+            // Deleted or moved meanwhile.
+            Err(err) if err.kind() == io::ErrorKind::NotFound => {}
             Err(err) => {
-                warn!(path = %path.display(), error = %err, "skipping unreadable note during wikilink rewrite");
-                continue;
+                warn!(path = %path.display(), error = %err, "links in this note were not updated");
+                result.not_updated.push(path_in_vault(path));
             }
-        };
-
-        let (new_content, count) = rewrite_content(&content, old_target, new_target);
-        if count > 0 {
-            if let Err(err) = atomic_write(path, &new_content) {
-                warn!(path = %path.display(), error = %err, "failed to write rewritten note");
-                continue;
-            }
-            result.files_modified += 1;
-            result.references_rewritten += count;
         }
     }
     Ok(result)
 }
 
+/// Replace a note, which had the text `content`, by what `rewrite` makes of it, and return how
+/// many links that changed. If somebody saved the note meanwhile, their text is rewritten.
+fn rewrite_note(
+    path: &Path,
+    mut content: String,
+    mut rewrite: impl FnMut(&str) -> (String, usize),
+) -> io::Result<usize> {
+    for _ in 0..MAX_TRIES {
+        let (new_content, count) = rewrite(&content);
+        if count == 0 {
+            return Ok(0);
+        }
+        // A note marked as read-only is not for us to change unasked.
+        if fs::metadata(path)?.permissions().readonly() {
+            return Err(io::Error::other("it is read-only"));
+        }
+        let temp = TempFile::write(path, new_content.as_bytes())?;
+        let _lock = lock_changes(path);
+        let current = fs::read_to_string(path)?;
+        if current == content {
+            temp.replace(path)?;
+            return Ok(count);
+        }
+        content = current;
+    }
+    Err(io::Error::other("it was saved again each time"))
+}
+
 fn is_skipped_dir(path: &Path) -> bool {
     path.file_name()
         .is_some_and(|name| notesmith_core::is_reserved_folder(&name.to_string_lossy()))
-}
-
-fn atomic_write(path: &Path, content: &str) -> std::io::Result<()> {
-    let dir = path.parent().unwrap_or_else(|| Path::new("."));
-    let mut tmp = PathBuf::from(dir);
-    let file_name = path
-        .file_name()
-        .and_then(|n| n.to_str())
-        .unwrap_or("note.md");
-    tmp.push(format!(".{file_name}.notesmith-tmp"));
-    std::fs::write(&tmp, content)?;
-    std::fs::rename(&tmp, path)?;
-    Ok(())
 }
 
 /// Splits a wikilink interior `target#anchor|display` into target and the
@@ -418,5 +455,141 @@ mod tests {
         std::fs::write(dir.path().join("a.md"), "[[Foo]]").unwrap();
         let result = rewrite_wikilinks(dir.path(), "Foo", "Foo").expect("rewrite");
         assert_eq!(result, WikilinkRewriteResult::default());
+    }
+
+    #[test]
+    fn a_text_saved_meanwhile_is_kept_and_rewritten() {
+        let dir = tempfile::tempdir().unwrap();
+        let note = dir.path().join("n.md");
+        let rewrite = |content: &str| rewrite_content(content, "old", "new");
+        fs::write(&note, "[[old]] [[old]] saved meanwhile").unwrap();
+        let count = rewrite_note(&note, "[[old]] as read".to_string(), rewrite).unwrap();
+        assert_eq!(count, 2);
+        let saved = fs::read_to_string(&note).unwrap();
+        assert_eq!(saved, "[[new]] [[new]] saved meanwhile");
+
+        fs::write(&note, "no link any more").unwrap();
+        let count = rewrite_note(&note, "[[old]] as read".to_string(), rewrite).unwrap();
+        assert_eq!(count, 0);
+        assert_eq!(fs::read_to_string(&note).unwrap(), "no link any more");
+    }
+
+    #[test]
+    fn a_note_that_is_saved_again_each_time_is_left_as_it_is() {
+        let dir = tempfile::tempdir().unwrap();
+        let note = dir.path().join("n.md");
+        let mut saves = 0;
+        let result = rewrite_note(&note, "[[old]]".to_string(), |content| {
+            saves += 1;
+            fs::write(&note, format!("[[old]] save {saves}")).unwrap();
+            rewrite_content(content, "old", "new")
+        });
+        result.unwrap_err();
+        assert_eq!(saves, MAX_TRIES);
+        let last = format!("[[old]] save {MAX_TRIES}");
+        assert_eq!(fs::read_to_string(&note).unwrap(), last);
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
+    }
+
+    /// In a folder that takes no new files, a note cannot be replaced.
+    #[cfg(unix)]
+    #[test]
+    fn says_which_notes_still_have_old_links() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let root = tempfile::tempdir().unwrap();
+        let folder = root.path().join("closed");
+        fs::create_dir(&folder).unwrap();
+        fs::write(folder.join("a.md"), "[[Foo]]").unwrap();
+        fs::write(folder.join("b.md"), "no link").unwrap();
+        fs::write(root.path().join("c.md"), "[[Foo]]").unwrap();
+        let allow = |mode| fs::set_permissions(&folder, fs::Permissions::from_mode(mode)).unwrap();
+        allow(0o555);
+        let is_root = fs::write(folder.join("probe"), "").is_ok();
+        let result = rewrite_wikilinks(root.path(), "Foo", "Bar").unwrap();
+        allow(0o755);
+        if !is_root {
+            assert_eq!(result.not_updated, ["closed/a.md"]);
+            assert_eq!(result.files_modified, 1);
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_read_only_note_is_left_alone_and_others_keep_their_mode() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let root = tempfile::tempdir().unwrap();
+        let notes = [
+            ("read-only.md", "[[Foo]]", 0o444),
+            ("read-only-no-link.md", "text", 0o444),
+            ("private.md", "[[Foo]]", 0o600),
+            ("shared.md", "[[Foo]]", 0o666),
+        ];
+        for (name, text, mode) in notes {
+            fs::write(root.path().join(name), text).unwrap();
+            fs::set_permissions(root.path().join(name), fs::Permissions::from_mode(mode)).unwrap();
+        }
+        let result = rewrite_wikilinks(root.path(), "Foo", "Bar").unwrap();
+        assert_eq!(result.not_updated, ["read-only.md"]);
+        assert_eq!(result.files_modified, 2);
+        for (name, _, mode) in notes {
+            let file = fs::metadata(root.path().join(name)).unwrap();
+            assert_eq!(file.permissions().mode() & 0o777, mode, "{name}");
+        }
+        let left = fs::read_to_string(root.path().join("read-only.md")).unwrap();
+        assert_eq!(left, "[[Foo]]");
+    }
+
+    #[test]
+    fn a_note_that_is_not_utf_8_may_still_have_old_links() {
+        let root = tempfile::tempdir().unwrap();
+        fs::write(root.path().join("latin.md"), b"caf\xe9 [[Foo]]").unwrap();
+        fs::write(root.path().join("ok.md"), "[[Foo]]").unwrap();
+        let result = rewrite_wikilinks(root.path(), "Foo", "Bar").unwrap();
+        assert_eq!(result.not_updated, ["latin.md"]);
+        assert_eq!(result.files_modified, 1);
+    }
+
+    #[test]
+    fn a_note_deleted_meanwhile_does_not_come_back() {
+        let dir = tempfile::tempdir().unwrap();
+        let note = dir.path().join("n.md");
+        fs::write(&note, "[[old]]").unwrap();
+        let result = rewrite_note(&note, "[[old]]".to_string(), |content| {
+            fs::remove_file(&note).unwrap();
+            rewrite_content(content, "old", "new")
+        });
+        assert_eq!(result.unwrap_err().kind(), io::ErrorKind::NotFound);
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 0);
+    }
+
+    /// Neither the notes nor the folders of a vault that is gone or closed.
+    #[test]
+    fn a_vault_that_cannot_be_read_is_an_error() {
+        let root = tempfile::tempdir().unwrap();
+        rewrite_wikilinks(&root.path().join("gone"), "Foo", "Bar").unwrap_err();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn says_what_could_not_be_read() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let root = tempfile::tempdir().unwrap();
+        let (note, folder) = (root.path().join("a.md"), root.path().join("closed"));
+        fs::create_dir(&folder).unwrap();
+        fs::write(&note, "[[Foo]]").unwrap();
+        fs::write(folder.join("b.md"), "[[Foo]]").unwrap();
+        let allow = |path, mode| fs::set_permissions(path, fs::Permissions::from_mode(mode));
+        allow(&note, 0).unwrap();
+        allow(&folder, 0).unwrap();
+        let is_root = fs::read(&note).is_ok();
+        let mut result = rewrite_wikilinks(root.path(), "Foo", "Bar").unwrap();
+        allow(&folder, 0o755).unwrap();
+        if !is_root {
+            result.not_updated.sort();
+            assert_eq!(result.not_updated, ["a.md", "closed/"]);
+        }
     }
 }

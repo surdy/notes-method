@@ -10,14 +10,20 @@ use tantivy::{
     collector::TopDocs,
     directory::error::LockError,
     doc,
-    query::{BooleanQuery, Occur, Query, QueryParser, TermSetQuery},
-    schema::{Field, STORED, STRING, Schema, SchemaBuilder, TEXT, TantivyDocument, Value},
+    query::{BooleanQuery, Occur, Query, QueryParser, TermQuery, TermSetQuery},
+    schema::{
+        Field, IndexRecordOption, STORED, STRING, Schema, SchemaBuilder, TEXT, TantivyDocument,
+        Value,
+    },
     snippet::SnippetGenerator,
 };
 
 use crate::indexer::extract_note_metadata;
+use crate::stop::check_not_stopping;
 use crate::wait::{InUse, WaitBudget};
 
+/// Others are done sooner, except for a reindex of a big vault.
+const WAIT_FOR_NOTE: Duration = Duration::from_secs(10);
 const INDEX_WRITER_MEMORY_BUDGET_BYTES: usize = 50_000_000;
 const TITLE_BOOST: f32 = 2.0;
 
@@ -59,7 +65,22 @@ impl SearchIndex {
     }
 
     pub fn reindex(&self, vault_name: &str, notes: &[Note]) -> anyhow::Result<()> {
-        self.reindex_with(self.writer()?, vault_name, notes)
+        self.reindex_except(vault_name, &[], notes)
+    }
+
+    /// Replaces all notes, except for those at `kept`, by `notes`.
+    pub fn reindex_except(
+        &self,
+        vault_name: &str,
+        kept: &[String],
+        notes: &[Note],
+    ) -> anyhow::Result<()> {
+        self.reindex_with(
+            self.wait_for_writer(Duration::ZERO)?,
+            vault_name,
+            kept,
+            notes,
+        )
     }
 
     /// [`Self::reindex`] for an index that was just opened: it waits for another process
@@ -71,24 +92,35 @@ impl SearchIndex {
         budget: &mut WaitBudget,
     ) -> anyhow::Result<()> {
         let writer = budget.spend(|timeout| self.wait_for_writer(timeout))?;
-        self.reindex_with(writer, vault_name, notes)
+        self.reindex_with(writer, vault_name, &[], notes)
     }
 
     fn reindex_with(
         &self,
-        mut writer: IndexWriter,
+        writer: IndexWriter,
         vault_name: &str,
+        kept: &[String],
         notes: &[Note],
     ) -> anyhow::Result<()> {
-        writer.delete_term(Term::from_field_text(self.vault_name_field, vault_name));
+        let vault = Term::from_field_text(self.vault_name_field, vault_name);
+        if kept.is_empty() {
+            writer.delete_term(vault);
+        } else {
+            let kept = kept
+                .iter()
+                .map(|path| Term::from_field_text(self.path_field, path));
+            let vault: Box<dyn Query> = Box::new(TermQuery::new(vault, IndexRecordOption::Basic));
+            let kept: Box<dyn Query> = Box::new(TermSetQuery::new(kept));
+            let others = BooleanQuery::new(vec![(Occur::Must, vault), (Occur::MustNot, kept)]);
+            writer.delete_query(Box::new(others))?;
+        }
 
         for note in notes {
+            check_not_stopping()?;
             writer.add_document(self.document_for(vault_name, note))?;
         }
 
-        writer.commit()?;
-        self.reader.reload()?;
-        Ok(())
+        self.commit(writer)
     }
 
     pub fn check_integrity(&self) -> anyhow::Result<bool> {
@@ -103,20 +135,30 @@ impl SearchIndex {
     }
 
     pub fn update_note(&self, vault_name: &str, note: &Note) -> anyhow::Result<()> {
-        let mut writer = self.writer()?;
-        writer.delete_term(Term::from_field_text(self.path_field, note.path.as_str()));
-        writer.add_document(self.document_for(vault_name, note))?;
-        writer.commit()?;
-        self.reader.reload()?;
-        Ok(())
+        self.apply(vault_name, &[], std::slice::from_ref(note))
     }
 
-    pub fn remove_note(&self, _vault_name: &str, path: &str) -> anyhow::Result<()> {
-        let mut writer = self.writer()?;
-        writer.delete_term(Term::from_field_text(self.path_field, path));
-        writer.commit()?;
-        self.reader.reload()?;
-        Ok(())
+    pub fn remove_note(&self, vault_name: &str, path: &str) -> anyhow::Result<()> {
+        self.apply(vault_name, &[path.to_string()], &[])
+    }
+
+    /// Takes out the notes at `removed`, and indexes `changed` anew, all at once.
+    pub fn apply(
+        &self,
+        vault_name: &str,
+        removed: &[String],
+        changed: &[Note],
+    ) -> anyhow::Result<()> {
+        let writer = self.wait_for_writer(WAIT_FOR_NOTE)?;
+        let changed_paths = changed.iter().map(|note| note.path.as_str());
+        for path in removed.iter().map(String::as_str).chain(changed_paths) {
+            writer.delete_term(Term::from_field_text(self.path_field, path));
+        }
+        for note in changed {
+            check_not_stopping()?;
+            writer.add_document(self.document_for(vault_name, note))?;
+        }
+        self.commit(writer)
     }
 
     pub fn search(&self, query: &str, limit: usize) -> anyhow::Result<Vec<SearchResult>> {
@@ -173,10 +215,16 @@ impl SearchIndex {
         })
     }
 
-    fn writer(&self) -> anyhow::Result<IndexWriter> {
-        self.index
-            .writer(INDEX_WRITER_MEMORY_BUDGET_BYTES)
-            .map_err(anyhow::Error::from)
+    /// Commits, and waits for the segments that are merged after it. A writer that is dropped
+    /// lets the next one start, but a merge that is about to end can still write its older list
+    /// of segments over what the next one commits.
+    fn commit(&self, mut writer: IndexWriter) -> anyhow::Result<()> {
+        writer.commit()?;
+        if let Err(error) = writer.wait_merging_threads() {
+            tracing::warn!("segments of the full-text index were not merged: {error}");
+        }
+        self.reader.reload()?;
+        Ok(())
     }
 
     fn wait_for_writer(&self, timeout: Duration) -> anyhow::Result<IndexWriter> {
@@ -328,7 +376,7 @@ mod tests {
         let other = SearchIndex::open(dir.path()).unwrap();
         let index = SearchIndex::open(dir.path()).unwrap();
         let notes = [sample_note("Inbox/a.md", "some words")];
-        let writer = other.writer().unwrap();
+        let writer = other.wait_for_writer(Duration::ZERO).unwrap();
 
         assert!(index.reindex("work", &notes).is_err());
         let error = index
@@ -347,6 +395,38 @@ mod tests {
                 .unwrap();
         });
         assert_eq!(index.search("words", 10).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn a_single_update_waits_for_another_writer() {
+        let dir = tempfile::tempdir().unwrap();
+        let other = SearchIndex::open(dir.path()).unwrap();
+        let index = SearchIndex::open(dir.path()).unwrap();
+        let writer = other.wait_for_writer(Duration::ZERO).unwrap();
+        std::thread::scope(|scope| {
+            scope.spawn(move || {
+                std::thread::sleep(Duration::from_millis(200));
+                drop(writer);
+            });
+            index
+                .update_note("work", &sample_note("a.md", "word"))
+                .unwrap();
+        });
+        assert_eq!(index.search("word", 10).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn no_merge_is_left_behind_for_the_next_writer() {
+        let dir = tempfile::tempdir().unwrap();
+        let index = SearchIndex::open(dir.path()).unwrap();
+        for number in 0..30 {
+            index
+                .update_note("work", &sample_note(&format!("{number}.md"), "word"))
+                .unwrap();
+            // As soon as there are eight, they are merged.
+            assert!(index.index.searchable_segment_ids().unwrap().len() < 8);
+        }
+        assert_eq!(index.search("word", 100).unwrap().len(), 30);
     }
 
     fn sample_note(path: &str, body: &str) -> Note {

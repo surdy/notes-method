@@ -3,7 +3,6 @@
 use std::collections::HashMap;
 use std::path::Path;
 
-use anyhow::Context;
 use clap::Args;
 use notesmith_config::{GlobalConfig, detect_vault};
 use notesmith_core::url_actions::{self, ActionStep, UrlActionsError};
@@ -144,10 +143,11 @@ async fn run_user_action(
     for step in &action.steps {
         match step {
             ActionStep::ApiCall { method, path, body } => {
-                let interpolated_path = url_actions::interpolate(path, params);
-                let url = crate::daemon_client::daemon_url(global_config)?
-                    .join(&interpolated_path)
-                    .with_context(|| format!("invalid URL path: {interpolated_path}"))?;
+                let address = url_actions::interpolate_address(path, params)?;
+                // Not `join`, which would take a path such as `//host/x` for another server.
+                let mut url = crate::daemon_client::daemon_url(global_config)?;
+                url.set_path(&address.path);
+                url.set_query(address.query.as_deref());
 
                 let client = reqwest::Client::new();
                 let request = match method.to_uppercase().as_str() {
@@ -222,6 +222,14 @@ fn build_vault_url(
     vault_name: &str,
     segments: &[&str],
 ) -> anyhow::Result<Url> {
+    // The URL would leave these out, and lead to another route.
+    if [vault_name]
+        .iter()
+        .chain(segments)
+        .any(|s| matches!(*s, "." | ".." | ""))
+    {
+        anyhow::bail!("the link has an empty or invalid part");
+    }
     let mut url = crate::daemon_client::daemon_url(global_config)?;
     let mut path_segments = url
         .path_segments_mut()

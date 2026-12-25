@@ -73,6 +73,7 @@ async fn watcher_indexes_new_markdown_files() {
         transcripts: Default::default(),
         permissions: Default::default(),
         vault_watchers: Default::default(),
+        vault_problems: Default::default(),
         access: Default::default(),
     }));
 

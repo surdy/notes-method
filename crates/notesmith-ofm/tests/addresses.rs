@@ -422,6 +422,30 @@ fn as_in_remark_parse() {
     );
 }
 
+/// Captured, but not in the corpus yet.
+#[test]
+fn ends_of_addresses() {
+    check("https://example.com/a_ b", "⟨https://example.com/a⟩_ b");
+    check("https://example.com/a__", "⟨https://example.com/a⟩__");
+    let href = "http://www.example.com/a_b";
+    let expected = format!("⟨www.example.com/a_b → {href}⟩_ c");
+    check("www.example.com/a_b_ c", &expected);
+    let expected = "see ⟨www.example.com. → http://www.example.com.⟩ Next";
+    check("see www.example.com. Next", expected);
+    // Highlights are not read yet, but the address behind one is whole.
+    let expected = "==a== ⟨https://example.com/b==c⟩";
+    check("==a== https://example.com/b==c", expected);
+    let shown = "https://example.com/?m=me@example.org";
+    let expected = format!(" ⟨{shown}%%b → {shown}%25%25b⟩");
+    check(&format!("%%a%% {shown}%%b"), &expected);
+    // A `|` ends the address in a cell, and a mail in it is no link of its own.
+    let source = format!("|a|b|\n|-|-|\n| {shown}|x |");
+    let note = parse(&source).unwrap();
+    let addresses = note.walk().filter(|id| note.kind(*id) == Kind::Address);
+    let shown_in: Vec<_> = addresses.map(|id| note.source(id)).collect();
+    assert_eq!(shown_in, [shown]);
+}
+
 /// The text of a link has none, nor what is between `<a …>` and `</a>`, or an image.
 #[test]
 fn where_there_are_none() {
@@ -446,14 +470,20 @@ fn where_there_are_none() {
         ("[a](b)www.a.bc", 1),
         ("`www.a.bc` [[www.a.bc]] ![[www.a.bc]]", 0),
         ("[&copy@](b) www.a.bc", 1),
-        // They belong to what is around them. Until #317 reads tables, and #321 the others.
-        ("%%www.a.bc%%", 0),
+        // In a comment, and right after it.
+        ("%%www.a.bc%%", 1),
         ("%% www.a.bc %% www.a.bc/%%", 2),
+        // They belong to what is around them, until #321 reads it.
         ("==www.a.bc==", 0),
         ("== www.a.bc == www.a.bc/==", 2),
-        ("a|b\n-|-\nwww.a.bc|d", 0),
-        ("a|b\n-|-\nc|www.a.bc|", 0),
-        ("a|b\n-|-\nwww.a.bc | www.a.bc|www.a.bc", 2),
+        // Nothing in an address that is none: not a mail, nor what is in marks.
+        ("==https://example.com/u/me@example.org==", 0),
+        ("==https://a.b/*c@d.ef*g==", 0),
+        ("==https://a.b/*www.c.d*==", 0),
+        ("%%https://a.b/me@c.de%% me@c.de", 2),
+        ("==a me@c.de https://a.b/c==", 1),
+        // in-tables/external-link--bare-twice-in-a-row
+        ("a|b\n-|-\nwww.a.bc | www.a.bc|www.a.bc", 3),
     ] {
         assert_eq!(count(source), expected, "{source:?}");
     }

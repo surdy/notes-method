@@ -117,3 +117,33 @@ test('new folder refreshes stale notes and opens an existing folder note', async
 	await expect(page.getByRole('button', { name: 'Projects', exact: true })).toHaveClass(/selected/);
 	expect(api.created).toHaveLength(0);
 });
+
+test('a refused note or folder name shows the reason of the daemon', async ({ page }) => {
+	await stubSidebarApi(page);
+	const refuse = (error: string) => ({ status: 409, json: { error } });
+	await page.route('**/api/v/harness/notes', (route) =>
+		route.request().method() === 'POST'
+			? route.fulfill(refuse('note already exists: Inbox/Roadmap.md'))
+			: route.fallback()
+	);
+	await page.route('**/api/v/harness/folders-rename/Projects', (route) =>
+		route.fulfill(refuse('destination folder already exists'))
+	);
+	await page.goto('/app/sidebar-files-harness');
+
+	await page.getByRole('button', { name: 'New note' }).click();
+	const input = page.getByRole('dialog').getByRole('textbox');
+	await input.fill('Roadmap');
+	await input.press('Enter');
+	await expect(input).toHaveValue('Inbox');
+	await input.press('Enter');
+	await expect(page.getByText('note already exists: Inbox/Roadmap.md')).toBeVisible();
+	await expect(input).toHaveValue('Roadmap');
+	await input.press('Escape');
+
+	await page.getByRole('button', { name: 'Projects', exact: true }).click({ button: 'right' });
+	await page.getByRole('menuitem', { name: 'Rename Folder' }).click();
+	await input.fill('Archive');
+	await input.press('Enter');
+	await expect(page.getByText('destination folder already exists')).toBeVisible();
+});

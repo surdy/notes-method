@@ -7,7 +7,7 @@ use notesmith_config::VaultConfig;
 use notesmith_core::{PeriodKind, VaultEngine};
 use tokio::task::JoinHandle;
 
-use crate::server::SharedAppState;
+use crate::server::{Renderer, SharedAppState, VaultState};
 
 // Periodic-note path resolution and creation moved to `notesmith_ops::periodic`
 // (issue #279) so ops/MCP, HTTP routes, and the scheduler share one path
@@ -15,10 +15,6 @@ use crate::server::SharedAppState;
 pub use notesmith_ops::periodic::{
     EnsurePeriodicResult, ResolvedPeriodicNote, ensure_periodic_note, resolve_periodic_note,
 };
-
-pub struct DailyScheduler {
-    _tasks: Vec<JoinHandle<()>>,
-}
 
 /// Ensure a daily note exists for the given date, using the vault's effective
 /// `[periodic.daily]` config (folder, template, and filename pattern — issue
@@ -64,79 +60,69 @@ pub fn catch_up_daily_notes(
     Ok(created)
 }
 
-/// Start daily schedulers for all vaults that have `generate_at` configured.
-pub async fn start_daily_schedulers(state: SharedAppState) -> Vec<DailyScheduler> {
-    let vault_configs: Vec<(String, notesmith_config::DailyConfig)> = {
-        let state = state.read().await;
-        state
-            .vaults
-            .iter()
-            .map(|(name, vs)| (name.clone(), vs.vault_config.load().daily.clone()))
-            .collect()
-    };
+/// Start the daily scheduler of a vault that has `generate_at` configured.
+pub(crate) fn start_daily_scheduler(
+    state: SharedAppState,
+    vault_name: &str,
+    daily_config: &notesmith_config::DailyConfig,
+) -> Option<JoinHandle<()>> {
+    let generate_at = daily_config.generate_at.clone()?;
+    let timezone = daily_config.timezone.clone();
+    let catch_up = daily_config.catch_up;
+    let vault_name = vault_name.to_string();
 
-    let mut schedulers = Vec::new();
+    Some(tokio::spawn(async move {
+        if catch_up {
+            run_catch_up(&state, &vault_name).await;
+        }
 
-    for (vault_name, daily_config) in vault_configs {
-        let Some(ref generate_at) = daily_config.generate_at else {
-            continue;
-        };
+        loop {
+            let delay = compute_delay_until(&generate_at, timezone.as_deref());
+            tokio::time::sleep(delay).await;
 
-        let generate_at = generate_at.clone();
-        let timezone = daily_config.timezone.clone();
-        let catch_up = daily_config.catch_up;
-        let state_clone = state.clone();
-        let vault_name_clone = vault_name.clone();
-
-        let task = tokio::spawn(async move {
-            if catch_up {
-                run_catch_up(&state_clone, &vault_name_clone).await;
-            }
-
-            loop {
-                let delay = compute_delay_until(&generate_at, timezone.as_deref());
-                tokio::time::sleep(delay).await;
-
-                let today = Local::now().date_naive();
-                let state = state_clone.read().await;
-                if let Some(vault) = state.vaults.get(&vault_name_clone) {
-                    let vault_config = vault.vault_config.load();
-                    if let Ok(Some(path)) = ensure_daily_note(
-                        &vault.root,
-                        &vault_config,
-                        today,
-                        &vault.template_engine,
-                        &vault.engine,
-                    ) {
-                        crate::events::emit(
-                            &state.event_tx,
-                            &state.event_buffer,
-                            crate::events::VaultEvent::new(
-                                &vault_name_clone,
-                                crate::events::EventType::DailyCreated,
-                                &path,
-                            ),
-                        );
-                    }
+            let today = Local::now().date_naive();
+            if let Some(vault) = renderer(&state, &vault_name).await {
+                if let Ok(Some(path)) = ensure_daily_note(
+                    &vault.root,
+                    &vault.config,
+                    today,
+                    &vault.templates,
+                    &vault.engine,
+                ) {
+                    let state = state.read().await;
+                    crate::events::emit(
+                        &state.event_tx,
+                        &state.event_buffer,
+                        crate::events::VaultEvent::new(
+                            &vault_name,
+                            crate::events::EventType::DailyCreated,
+                            &path,
+                        ),
+                    );
                 }
-                drop(state);
-
-                // Prevent firing twice in the same minute
-                tokio::time::sleep(std::time::Duration::from_secs(60)).await;
             }
-        });
 
-        schedulers.push(DailyScheduler { _tasks: vec![task] });
-    }
+            // Prevent firing twice in the same minute
+            tokio::time::sleep(std::time::Duration::from_secs(60)).await;
+        }
+    }))
+}
 
-    schedulers
+/// What renders the daily note, if the folder of the vault is there.
+pub(crate) async fn renderer(state: &SharedAppState, vault_name: &str) -> Option<Renderer> {
+    let (vault, problems) = {
+        let state = state.read().await;
+        let vault = state.vaults.get(vault_name).map(VaultState::renderer)?;
+        (vault, state.vault_problems.clone())
+    };
+    // The note must not be written where a drive belongs.
+    let checked = problems.check_there(vault_name, &vault.root, &vault.cache);
+    checked.await.is_ok().then_some(vault)
 }
 
 async fn run_catch_up(state: &SharedAppState, vault_name: &str) {
-    let state = state.read().await;
-    if let Some(vault) = state.vaults.get(vault_name) {
-        let config = vault.vault_config.load();
-        match catch_up_daily_notes(&vault.root, &config, &vault.template_engine, &vault.engine) {
+    if let Some(vault) = renderer(state, vault_name).await {
+        match catch_up_daily_notes(&vault.root, &vault.config, &vault.templates, &vault.engine) {
             Ok(created) => {
                 if !created.is_empty() {
                     tracing::info!(

@@ -52,6 +52,15 @@ pub enum Kind {
     FencedCode,
     /// The language of code and whatever is after it, with texts, escapes and entities.
     Info,
+    /// Its first child is a [`Kind::TableRow`], the head. After that comes a [`Kind::TableColumn`] for each column, and
+    /// then all other rows. A row can have fewer cells than there are columns, or more, which a page does not show.
+    Table,
+    /// A line of a table. Its children are its cells.
+    TableRow,
+    /// The marks of a column in the second line, such as `:-:`.
+    TableColumn(Alignment),
+    /// What is between two `|`, without the spaces and tabs around it. It can be empty. Its children are its inlines.
+    TableCell,
     /// Lines of HTML, as they stand in the note. Its children are its lines, and their endings. It is not
     /// safe to give them to a browser.
     Html,
@@ -62,6 +71,16 @@ pub enum Kind {
     ///
     /// Or an address as it is in a text: `https://…`, `www.…`, or that of a mail. The last two lack their scheme.
     Address,
+    /// `#name`, or `#name/name`. It has no children, and what it says is all of its text.
+    Tag,
+    /// `^id` at the end of a paragraph, a heading, a cell or a comment. It names the innermost item that it is in, or else the
+    /// outermost block. It is not on the page.
+    ///
+    /// Or a block of its own with nothing else in it. Then it names the block before it, by the same rule.
+    BlockId,
+    /// `%%…%%` in a line, or as a block of its own, which can have any lines in it, and lack its end. Its children are
+    /// its inlines. It is not on the page, but the links and tags in it count.
+    Comment,
     /// Code in a line. Its children are its content, without a space or a line ending that is only
     /// there to keep the backticks apart from it.
     CodeSpan,
@@ -111,6 +130,19 @@ pub enum Kind {
     /// Stands in the file exactly as it is, with its line endings. Only where the file has something
     /// in between that is no text, such as the indentation of code, another one starts.
     Text,
+}
+
+/// Where the text of a column of a table stands.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Alignment {
+    /// The note does not say it.
+    None,
+    /// `:--`
+    Left,
+    /// `:-:`
+    Center,
+    /// `--:`
+    Right,
 }
 
 /// Why a note was not parsed, or not written. It has to be reported as such, and never as a note
@@ -175,6 +207,7 @@ pub(crate) struct Node {
 const _: () = assert!(size_of::<Node>() <= 24);
 
 impl Kind {
+    /// A comment too, because no block can be in one.
     fn is_inline(self) -> bool {
         matches!(
             self,
@@ -183,6 +216,9 @@ impl Kind {
                 | Self::Wikilink
                 | Self::InlineHtml
                 | Self::Address
+                | Self::Tag
+                | Self::BlockId
+                | Self::Comment
                 | Self::Emphasis
                 | Self::Strong
                 | Self::Strikethrough
@@ -199,6 +235,11 @@ impl Kind {
             self,
             Self::Destination | Self::Title | Self::Alt | Self::Label
         )
+    }
+
+    /// No block can be in it, so it takes no room besides that of the table.
+    fn is_in_table(self) -> bool {
+        matches!(self, Self::TableRow | Self::TableCell)
     }
 }
 
@@ -399,6 +440,24 @@ struct Open {
 }
 
 impl Builder {
+    /// Whether the block that is open is directly in an item.
+    pub(crate) fn is_in_item(&self) -> bool {
+        let around = self.open.iter().rev().nth(1);
+        let node = around.and_then(|open| self.nodes.get(open.id));
+        node.is_some_and(|node| node.kind == Kind::Item)
+    }
+
+    /// Whether nothing but the note is open.
+    pub(crate) fn is_outermost(&self) -> bool {
+        self.open.len() == 1
+    }
+
+    /// The last node in the one that is open.
+    pub(crate) fn last(&self) -> Option<Kind> {
+        let last = self.open.last()?.last_child?;
+        self.nodes.get(last.get()).map(|node| node.kind)
+    }
+
     /// `most` is how many nodes it takes.
     pub(crate) fn new(end: u32, most: usize) -> Self {
         let mut nodes = Parts::default();
@@ -434,7 +493,7 @@ impl Builder {
     /// Whether one more can be opened. Blocks and inlines count apart.
     pub(crate) fn has_room(&self, kind: Kind) -> bool {
         let inlines = self.inlines();
-        if kind.is_part() {
+        if kind.is_part() || kind.is_in_table() {
             true
         } else if kind.is_inline() {
             inlines <= DEEPEST_INLINE
@@ -629,7 +688,9 @@ mod tests {
         let mut tree = Builder::new(1, 999);
         let mut open = |kind| (0..999).filter(|_| tree.open(kind, 0)).count();
         assert_eq!(open(Kind::Paragraph), DEEPEST_BLOCK + 1);
-        assert_eq!(open(Kind::CodeSpan), DEEPEST_INLINE + 1);
+        assert_eq!(open(Kind::Comment), DEEPEST_INLINE + 1);
+        // Or there would be room for as many again in each comment.
+        assert_eq!(open(Kind::CodeSpan), 0);
         tree.close(1);
         assert!(tree.has_room(Kind::CodeSpan));
     }

@@ -1,0 +1,37 @@
+{
+ "cache": {
+  "embeds": [
+   {
+    "position": {
+     "start": {"line": 0, "col": 8, "offset": 8},
+     "end": {"line": 0, "col": 24, "offset": 24}
+    },
+    "link": "buoy.png",
+    "original": "![[buoy.png|20]]",
+    "displayText": "20"
+   }
+  ],
+  "headings": [
+   {
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 0, "col": 24, "offset": 24}
+    },
+    "heading": "Buoy ![[buoy.png|20]]",
+    "level": 2
+   }
+  ],
+  "sections": [
+   {
+    "type": "heading",
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 0, "col": 24, "offset": 24}
+    }
+   }
+  ],
+  "v": 2
+ },
+ "resolvedLinks": {"shared/buoy.png": 1},
+ "unresolvedLinks": {}
+}

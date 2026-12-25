@@ -1,0 +1,62 @@
+{
+ "cache": {
+  "links": [
+   {
+    "position": {
+     "start": {"line": 9, "col": 0, "offset": 38},
+     "end": {"line": 9, "col": 10, "offset": 48}
+    },
+    "link": "target",
+    "original": "[[target]]",
+    "displayText": "target"
+   }
+  ],
+  "sections": [
+   {
+    "type": "html",
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 2, "col": 4, "offset": 17}
+    }
+   },
+   {
+    "type": "paragraph",
+    "position": {
+     "start": {"line": 4, "col": 0, "offset": 19},
+     "end": {"line": 4, "col": 5, "offset": 24}
+    }
+   },
+   {
+    "type": "html",
+    "position": {
+     "start": {"line": 6, "col": 0, "offset": 26},
+     "end": {"line": 7, "col": 4, "offset": 36}
+    }
+   },
+   {
+    "type": "paragraph",
+    "position": {
+     "start": {"line": 9, "col": 0, "offset": 38},
+     "end": {"line": 9, "col": 10, "offset": 48}
+    }
+   },
+   {
+    "type": "html",
+    "position": {
+     "start": {"line": 11, "col": 0, "offset": 50},
+     "end": {"line": 13, "col": 8, "offset": 70}
+    }
+   },
+   {
+    "type": "paragraph",
+    "position": {
+     "start": {"line": 15, "col": 0, "offset": 72},
+     "end": {"line": 15, "col": 1, "offset": 73}
+    }
+   }
+  ],
+  "v": 2
+ },
+ "resolvedLinks": {"shared/target.md": 1},
+ "unresolvedLinks": {}
+}

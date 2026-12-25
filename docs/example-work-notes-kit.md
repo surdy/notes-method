@@ -506,6 +506,8 @@ on_periodic_create = "scripts/daily-briefing.py"
 ```
 
 Hook config is read at daemon startup — restart the daemon after changing it.
+If more than 100 notes change in one round, for example after a `git pull`, no
+hooks run for them.
 
 ### Blocked-stream notification (`scripts/notify-blocked.py`)
 

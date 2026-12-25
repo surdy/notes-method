@@ -8,10 +8,7 @@ pub async fn ping() -> Json<serde_json::Value> {
 }
 
 pub async fn get_capabilities(request: Parts) -> Json<Value> {
-    let add_vault_refusal = match FromThisComputer::check(&request) {
-        Some(_) => None,
-        None => Some(FromThisComputer::REFUSAL),
-    };
+    let elsewhere = FromThisComputer::check(&request).is_none();
     Json(json!({
         "deployment_mode": "desktop",
         "can_edit_global_config": true,
@@ -20,7 +17,8 @@ pub async fn get_capabilities(request: Parts) -> Json<Value> {
         "restart_required_fields": ["daemon.bind"],
         "folder_picker": false,
         "vaults_root": null,
-        "add_vault_refusal": add_vault_refusal,
+        "add_vault_refusal": elsewhere.then_some(FromThisComputer::ADD_REFUSAL),
+        "delete_vault_files_refusal": elsewhere.then_some(FromThisComputer::DELETE_REFUSAL),
         "embeddings": {
             "compiled_in": notesmith_embed::LOCAL_EMBED_COMPILED,
             "model": notesmith_embed::CANONICAL_MODEL_ID,

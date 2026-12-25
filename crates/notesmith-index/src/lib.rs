@@ -3,14 +3,18 @@
 pub mod cache;
 pub mod field_registry;
 pub mod indexer;
+mod memory;
 mod open_lock;
 pub mod schema;
 pub mod search;
+mod stop;
 pub mod user_views;
 mod wait;
 
 pub use cache::VaultCache;
 pub use field_registry::{FieldDefinition, FieldRegistry, FieldType};
 pub use indexer::CacheIndexer;
+pub use memory::{prepare_sqlite, with_budget};
 pub use search::{SearchIndex, SearchResult};
+pub use stop::stop_indexing;
 pub use wait::{InUse, WaitBudget, with_advice};

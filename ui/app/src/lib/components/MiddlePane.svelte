@@ -6,7 +6,7 @@ FolderSource,
 QuerySource,
 SqlQueryResult
 } from '$lib/api';
-import { executeSql, getFolderNotes } from '$lib/api';
+import { executeSql, truncationNotice, getFolderNotes } from '$lib/api';
 import { tabStore } from '$lib/tab-store.svelte';
 import { vaultStore } from '$lib/stores.svelte';
 
@@ -33,6 +33,7 @@ badgeCols?: string[];
 let listItems = $state<ListItem[]>([]);
 let loading = $state(false);
 let error = $state<string | null>(null);
+let notice = $state<string | null>(null);
 
 const STORAGE_WIDTH_PREFIX = 'notesmith:middle-pane-width';
 const DEFAULT_WIDTH = 300;
@@ -67,6 +68,7 @@ void loadData(currentVault, currentItem);
 async function loadData(currentVault: string, currentItem: CustomItem) {
 loading = true;
 error = null;
+notice = null;
 listItems = [];
 try {
 const source = currentItem.source;
@@ -82,6 +84,7 @@ listItems = notes.map((note) => ({ kind: 'folder' as const, note }));
 } else {
 const querySource = source as QuerySource;
 const result: SqlQueryResult = await executeSql(currentVault, querySource.query);
+notice = truncationNotice(result);
 const titleCol = querySource.title_column ?? result.columns[0] ?? 'title';
 const subtitleCol = querySource.subtitle_column;
 const badgeCols = querySource.badge_columns;
@@ -203,6 +206,9 @@ type="button"
 </button>
 {/if}
 {/each}
+{#if notice}
+<div class="state-msg">{notice}</div>
+{/if}
 {/if}
 </div>
 

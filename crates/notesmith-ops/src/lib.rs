@@ -20,12 +20,13 @@ use notesmith_core::{
 };
 use notesmith_index::{SearchIndex, VaultCache};
 use notesmith_query::execute_sql;
-use notesmith_routing::RoutingEngine;
+use notesmith_routing::{RoutingEngine, RoutingError};
 use notesmith_tasks::toggle_task;
 use notesmith_templates::TemplateEngine;
 use notesmith_vault::managed_section::update_managed_section as splice_managed_section;
 use notesmith_vault::{
-    NativeVaultEngine, apply_save_pipeline, apply_save_pipeline_with_timestamp, parse_note,
+    NativeVaultEngine, apply_save_pipeline, apply_save_pipeline_with_timestamp, change_note,
+    create_note_at, parse_note,
 };
 use rusqlite::{Connection, params};
 use serde::{Deserialize, Serialize};
@@ -1410,7 +1411,6 @@ impl LocalOps {
 
         let from = VaultPath::new(from_path.to_string());
         let to = VaultPath::new(to_path.to_string());
-        self.ensure_note_missing(&to)?;
         self.engine.move_path(&self.vault_root, &from, &to)?;
         let write_result = self.write_content(&to, Some(expected_hash), content);
         if let Err(error) = write_result {
@@ -1579,11 +1579,20 @@ impl LocalOps {
         ))
     }
 
-    fn ensure_note_missing(&self, path: &VaultPath) -> Result<()> {
-        match self.engine.read(&self.vault_root, path) {
-            Ok(_) => anyhow::bail!("note already exists: {}", path.as_str()),
-            Err(NotesmithError::NoteNotFound { .. }) => Ok(()),
-            Err(error) => Err(error.into()),
+    /// Save what `change` makes of the text of a note, also of one that is saved meanwhile.
+    fn change_content(
+        &self,
+        path: &VaultPath,
+        change: impl FnMut(&str) -> Result<String>,
+    ) -> Result<String> {
+        let engine = self.engine.as_ref();
+        match change_note(engine, &self.vault_root, path, anyhow::Error::from, change)? {
+            WriteResult::Written { hash } => Ok(hash),
+            WriteResult::Conflict { .. } => anyhow::bail!(
+                "write conflict for {}: the note was saved again each time this change was tried, \
+                 so the change was not made",
+                path.as_str()
+            ),
         }
     }
 
@@ -2146,17 +2155,26 @@ impl Ops for LocalOps {
         // Wikilink targets are stored as raw link text (e.g. "Acme Corp"), not
         // note paths, so resolve each target to a note by title (which the
         // indexer defaults to the filename stem) or by an explicit path form.
-        // `resolved` holds distinct source→target *note* edges, from which
-        // backlink counts and orphan detection follow.
-        const RESOLVED_CTE: &str = "WITH resolved AS ( \
-             SELECT DISTINCT l.source_path AS src, n.path AS dst \
-             FROM links l \
-             JOIN notes n ON n.path <> l.source_path AND ( \
-                 n.title = l.target_path \
-                 OR n.path = l.target_path \
-                 OR n.path = l.target_path || '.md' \
-                 OR n.path LIKE '%/' || l.target_path || '.md') \
-             WHERE l.target_path IS NOT NULL )";
+        // `resolved_links` holds distinct source→target *note* edges, from which
+        // backlink counts and orphan detection follow. It is a table and not a part of
+        // each query, because finding the edges takes longer than all the rest.
+        // `v_dangling_links` in notesmith-index resolves links in the same four ways.
+        const RESOLVE_LINKS: &str = "DROP TABLE IF EXISTS temp.resolved_links; \
+             CREATE TEMP TABLE resolved_links AS \
+             SELECT l.source_path AS src, n.path AS dst FROM links l \
+             JOIN notes n ON n.vault_name = l.vault_name AND n.title = l.target_path \
+             WHERE n.path <> l.source_path \
+             UNION \
+             SELECT l.source_path, n.path FROM links l \
+             JOIN notes n ON n.vault_name = l.vault_name \
+                 AND n.path IN (l.target_path, l.target_path || '.md') \
+             WHERE n.path <> l.source_path \
+             UNION \
+             SELECT l.source_path, s.note_path FROM links l \
+             JOIN note_suffixes s ON s.vault_name = l.vault_name \
+                 AND s.suffix = l.target_path || '.md' \
+             WHERE s.note_path <> l.source_path;";
+        conn.execute_batch(RESOLVE_LINKS)?;
 
         let scalar =
             |sql: &str| -> Result<i64> { Ok(conn.query_row(sql, [], |row| row.get::<_, i64>(0))?) };
@@ -2165,12 +2183,12 @@ impl Ops for LocalOps {
         let total_tasks = scalar("SELECT COUNT(*) FROM tasks")?;
         let total_words = scalar("SELECT COALESCE(SUM(word_count), 0) FROM notes")?;
         let distinct_tags = scalar("SELECT COUNT(DISTINCT tag) FROM tags")?;
-        let resolved_links = scalar(&format!("{RESOLVED_CTE} SELECT COUNT(*) FROM resolved"))?;
-        let orphan_count = scalar(&format!(
-            "{RESOLVED_CTE} SELECT COUNT(*) FROM notes \
-             WHERE path NOT IN (SELECT src FROM resolved) \
-               AND path NOT IN (SELECT dst FROM resolved)"
-        ))?;
+        let resolved_links = scalar("SELECT COUNT(*) FROM resolved_links")?;
+        let orphan_count = scalar(
+            "SELECT COUNT(*) FROM notes \
+             WHERE path NOT IN (SELECT src FROM resolved_links) \
+               AND path NOT IN (SELECT dst FROM resolved_links)",
+        )?;
 
         let mut tag_stmt = conn.prepare(
             "SELECT tag, COUNT(*) AS c FROM tags \
@@ -2185,12 +2203,11 @@ impl Ops for LocalOps {
             })?
             .collect::<std::result::Result<Vec<_>, _>>()?;
 
-        let mut backlink_stmt = conn.prepare(&format!(
-            "{RESOLVED_CTE} \
-             SELECT r.dst, n.title, COUNT(*) AS c \
-             FROM resolved r JOIN notes n ON n.path = r.dst \
-             GROUP BY r.dst ORDER BY c DESC, r.dst ASC LIMIT ?1"
-        ))?;
+        let mut backlink_stmt = conn.prepare(
+            "SELECT r.dst, n.title, COUNT(*) AS c \
+             FROM resolved_links r JOIN notes n ON n.path = r.dst \
+             GROUP BY r.dst ORDER BY c DESC, r.dst ASC LIMIT ?1",
+        )?;
         let backlinks = backlink_stmt
             .query_map([top], |row| {
                 Ok(json!({
@@ -2201,13 +2218,12 @@ impl Ops for LocalOps {
             })?
             .collect::<std::result::Result<Vec<_>, _>>()?;
 
-        let mut orphan_stmt = conn.prepare(&format!(
-            "{RESOLVED_CTE} \
-             SELECT path, title FROM notes \
-             WHERE path NOT IN (SELECT src FROM resolved) \
-               AND path NOT IN (SELECT dst FROM resolved) \
-             ORDER BY path ASC LIMIT ?1"
-        ))?;
+        let mut orphan_stmt = conn.prepare(
+            "SELECT path, title FROM notes \
+             WHERE path NOT IN (SELECT src FROM resolved_links) \
+               AND path NOT IN (SELECT dst FROM resolved_links) \
+             ORDER BY path ASC LIMIT ?1",
+        )?;
         let orphans = orphan_stmt
             .query_map([top], |row| {
                 Ok(json!({
@@ -2216,6 +2232,8 @@ impl Ops for LocalOps {
                 }))
             })?
             .collect::<std::result::Result<Vec<_>, _>>()?;
+        drop((tag_stmt, backlink_stmt, orphan_stmt));
+        conn.execute_batch("DROP TABLE temp.resolved_links;")?;
 
         Ok(json!({
             "vault": self.vault_name(),
@@ -2288,11 +2306,9 @@ impl Ops for LocalOps {
         } else {
             VaultPath::new(format!("{folder}/{title}.md"))
         };
-        self.ensure_note_missing(&note_path)?;
-
         let initial_content = build_note_document(frontmatter, content)?;
         let content = apply_save_pipeline(&initial_content);
-        let hash = self.write_content(&note_path, None, &content)?;
+        let hash = create_note_at(&self.vault_root, &note_path, &content)?.hash;
         self.refresh_indexes(&note_path)?;
 
         Ok(json!({
@@ -2358,15 +2374,15 @@ impl Ops for LocalOps {
 
     fn append_to_note(&self, path: &str, content: &str) -> Result<Value> {
         let note_path = VaultPath::new(path.to_string());
-        let current_content = self.engine.read(&self.vault_root, &note_path)?;
-        let separator = if current_content.ends_with('\n') {
-            ""
-        } else {
-            "\n"
-        };
-        let appended = format!("{current_content}{separator}{content}");
-        let content = apply_save_pipeline(&appended);
-        let hash = self.write_content(&note_path, None, &content)?;
+        let hash = self.change_content(&note_path, |current_content| {
+            let separator = if current_content.ends_with('\n') {
+                ""
+            } else {
+                "\n"
+            };
+            let appended = format!("{current_content}{separator}{content}");
+            Ok(apply_save_pipeline(&appended))
+        })?;
         self.refresh_indexes(&note_path)?;
 
         Ok(json!({
@@ -2377,7 +2393,19 @@ impl Ops for LocalOps {
 
     fn archive_note(&self, path: &str) -> Result<Value> {
         let routing = RoutingEngine::load(&self.vault_root)?;
-        let result = routing.apply_archive(&self.vault_root, path, self.engine.as_ref())?;
+        let result = match routing.apply_archive(&self.vault_root, path, self.engine.as_ref()) {
+            Ok(result) => result,
+            Err(RoutingError::Note(NotesmithError::OldNoteLeft { from, to, reason })) => {
+                // Both are there, and the old one can have another text than before.
+                for path in [&to, &from] {
+                    if let Err(error) = self.refresh_indexes(path) {
+                        tracing::warn!("{path} is not indexed yet: {error}");
+                    }
+                }
+                return Err(NotesmithError::OldNoteLeft { from, to, reason }.into());
+            }
+            Err(error) => return Err(error.into()),
+        };
         self.remove_from_indexes(path)?;
         self.refresh_indexes(&VaultPath::new(result.to.clone()))?;
         Ok(serde_json::to_value(result)?)
@@ -2386,10 +2414,10 @@ impl Ops for LocalOps {
     fn update_task_status(&self, note_path: &str, task_hash: &str, status: &str) -> Result<Value> {
         let new_status = parse_status_str(status).map_err(anyhow::Error::msg)?;
         let note_path = VaultPath::new(note_path.to_string());
-        let current_content = self.engine.read(&self.vault_root, &note_path)?;
-        let updated = toggle_task(&current_content, task_hash, new_status)?;
-        let content = apply_save_pipeline(&updated);
-        let hash = self.write_content(&note_path, None, &content)?;
+        let hash = self.change_content(&note_path, |current_content| {
+            let updated = toggle_task(current_content, task_hash, new_status)?;
+            Ok(apply_save_pipeline(&updated))
+        })?;
         self.refresh_indexes(&note_path)?;
 
         Ok(json!({
@@ -2463,11 +2491,9 @@ impl Ops for LocalOps {
         template_name: &str,
         prompts: Option<HashMap<String, String>>,
     ) -> Result<Value> {
-        let rendered = self.template_engine.instantiate(
-            template_name,
-            &prompts.unwrap_or_default(),
-            self.engine.as_ref(),
-        )?;
+        let rendered = self
+            .template_engine
+            .instantiate(template_name, &prompts.unwrap_or_default())?;
         let note_path = VaultPath::new(rendered.path.clone());
         self.refresh_indexes(&note_path)?;
 
@@ -2525,8 +2551,12 @@ impl Ops for LocalOps {
             return Ok(preview);
         }
 
-        self.ensure_note_missing(&VaultPath::new(path.clone()))?;
-        let hash = self.write_content(&VaultPath::new(path.clone()), None, &proposed.content)?;
+        let hash = create_note_at(
+            &self.vault_root,
+            &VaultPath::new(path.clone()),
+            &proposed.content,
+        )?
+        .hash;
         self.refresh_indexes(&VaultPath::new(path.clone()))?;
         Ok(json!({
             "applied": true,
@@ -2709,9 +2739,12 @@ impl Ops for LocalOps {
             return Ok(preview);
         }
 
-        self.ensure_note_missing(&VaultPath::new(new_path.clone()))?;
-        let new_hash =
-            self.write_content(&VaultPath::new(new_path.clone()), None, &proposed.content)?;
+        let new_hash = create_note_at(
+            &self.vault_root,
+            &VaultPath::new(new_path.clone()),
+            &proposed.content,
+        )?
+        .hash;
         let old_mapping = update_fact_frontmatter(
             current.frontmatter.clone(),
             None,
@@ -3810,6 +3843,10 @@ mod tests {
     struct FailurePlan {
         write_failures: Vec<(String, String)>,
         move_failures: Vec<(String, String, String)>,
+        /// How often somebody else saves a note right after it was read.
+        saves_after_read: usize,
+        /// Whether somebody else saves the old note while it is moved.
+        saves_during_move: bool,
     }
 
     impl FailingVaultEngine {
@@ -3857,7 +3894,13 @@ mod tests {
         }
 
         fn read(&self, root: &Path, path: &VaultPath) -> notesmith_core::traits::Result<String> {
-            NativeVaultEngine.read(root, path)
+            let content = NativeVaultEngine.read(root, path)?;
+            let saves = &mut self.failures.lock().unwrap().saves_after_read;
+            if *saves > 0 {
+                *saves -= 1;
+                std::fs::write(root.join(path.as_str()), format!("{content}theirs\n"))?;
+            }
+            Ok(content)
         }
 
         fn write(
@@ -3887,6 +3930,27 @@ mod tests {
                 return Err(NotesmithError::Other(message));
             }
             NativeVaultEngine.move_path(root, from, to)
+        }
+
+        fn move_changed(
+            &self,
+            root: &Path,
+            from: &VaultPath,
+            to: &VaultPath,
+            expected_hash: &str,
+            content: &str,
+            replace: bool,
+        ) -> std::result::Result<WriteResult, NotesmithError> {
+            if self.failures.lock().unwrap().saves_during_move {
+                NativeVaultEngine.write(root, to, None, content)?;
+                std::fs::write(root.join(from.as_str()), "saved again")?;
+                return Err(NotesmithError::OldNoteLeft {
+                    from: from.clone(),
+                    to: to.clone(),
+                    reason: std::io::Error::other("it was saved again"),
+                });
+            }
+            NativeVaultEngine.move_changed(root, from, to, expected_hash, content, replace)
         }
     }
 
@@ -4576,6 +4640,63 @@ mod tests {
                 .to_string()
                 .contains("inferred facts require explicit acknowledgement")
         );
+    }
+
+    /// The watcher may be slow, or there is none.
+    #[test]
+    fn both_notes_are_indexed_if_the_old_one_is_left() {
+        let root = TempDir::new().unwrap();
+        std::fs::create_dir(root.path().join(".notesmith")).unwrap();
+        std::fs::write(
+            root.path().join(".notesmith/routing.yaml"),
+            "version: 1\nrules:\n  - id: all\n    when:\n      field.type: note\n    then:\n      move_to: \"Archive/{{ filename }}\"\n",
+        )
+        .unwrap();
+        std::fs::write(root.path().join("n.md"), "---\ntype: note\n---\ntext\n").unwrap();
+        let engine = FailingVaultEngine::default();
+        engine.failures.lock().unwrap().saves_during_move = true;
+        let ops = build_test_ops_with_engine(root.path(), Arc::new(engine));
+
+        let error = ops.archive_note("n.md").unwrap_err().to_string();
+        assert!(error.contains("both are there"), "{error}");
+        for path in ["Archive/n.md", "n.md"] {
+            let text = std::fs::read(root.path().join(path)).unwrap();
+            let hash = blake3::hash(&text).to_hex().to_string();
+            let cached = ops.cache.hash_of_note(&ops.vault_name, path).unwrap();
+            assert_eq!(cached, Some(hash), "{path}");
+        }
+        let found = ops.search_index.search("again", 10).unwrap();
+        assert_eq!(found.len(), 1);
+    }
+
+    #[test]
+    fn a_note_saved_while_it_is_changed_keeps_both() {
+        type Change = fn(&LocalOps) -> Result<Value>;
+        let append: Change = |ops| ops.append_to_note("n.md", "mine");
+        let toggle: Change = |ops| {
+            let hash = notesmith_tasks::task_content_hash("- [ ] task");
+            ops.update_task_status("n.md", &hash, "done")
+        };
+        for (change, mine) in [(append, "mine\n"), (toggle, "- [x] task\n")] {
+            let root = TempDir::new().unwrap();
+            let note = root.path().join("n.md");
+            std::fs::write(&note, "- [ ] task\n").unwrap();
+            let engine = FailingVaultEngine::default();
+            let ops = build_test_ops_with_engine(root.path(), Arc::new(engine.clone()));
+
+            engine.failures.lock().unwrap().saves_after_read = 2;
+            change(&ops).unwrap();
+            let saved = std::fs::read_to_string(&note).unwrap();
+            assert!(saved.contains(mine), "{saved}");
+            assert_eq!(saved.matches("theirs\n").count(), 2, "{saved}");
+
+            std::fs::write(&note, "- [ ] task\n").unwrap();
+            engine.failures.lock().unwrap().saves_after_read = usize::MAX;
+            let error = change(&ops).unwrap_err().to_string();
+            assert!(error.contains("write conflict for n.md"), "{error}");
+            assert!(error.contains("saved again each time"), "{error}");
+            assert!(!std::fs::read_to_string(&note).unwrap().contains(mine));
+        }
     }
 
     #[test]
@@ -5309,6 +5430,34 @@ mod tests {
             .memory_delete("facts/nested/Valid.md", &nested_hash, true)
             .unwrap();
         assert_eq!(deleted["path"], "facts/nested/Valid.md");
+    }
+
+    #[test]
+    fn a_name_taken_after_the_check_is_not_replaced() {
+        let temp_dir = TempDir::new().unwrap();
+        write_note(temp_dir.path(), "facts/One.md", "one\n");
+        write_note(temp_dir.path(), "facts/Two.md", "two\n");
+        let ops = build_test_ops(temp_dir.path());
+        let hash = ops.get_note("facts/One.md").unwrap()["hash"]
+            .as_str()
+            .unwrap()
+            .to_string();
+
+        let errors = [
+            ops.write_or_rename_fact("facts/One.md", "facts/Two.md", &hash, "new\n")
+                .unwrap_err(),
+            ops.create_note("Two", Some("new"), Some("facts"), None)
+                .unwrap_err(),
+        ];
+        for error in errors {
+            assert_eq!(error.to_string(), "note already exists: facts/Two.md");
+        }
+        for (path, content) in [("facts/One.md", "one\n"), ("facts/Two.md", "two\n")] {
+            assert_eq!(
+                std::fs::read_to_string(temp_dir.path().join(path)).unwrap(),
+                content
+            );
+        }
     }
 
     #[test]

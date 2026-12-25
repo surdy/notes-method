@@ -1,6 +1,9 @@
 <script lang="ts">
 	import FileTree from './FileTree.svelte';
 	import { createNote, renameFolder, type NoteSummary } from '$lib/api';
+	import { reasonOr } from '$lib/api/core';
+	import { NotSavedError, renameWhenSaved } from '$lib/open-editor';
+	import { noteTexts } from '$lib/note-text';
 	import {
 		createOrOpenFolderNote,
 		folderNotePath,
@@ -74,7 +77,7 @@
 			tabStore.selectNote(result.path);
 		} catch (cause) {
 			console.error('Failed to create folder note', cause);
-			toastStore.add('Failed to create folder note.', 'error');
+			toastStore.add(reasonOr('Failed to create folder note.', cause), 'error');
 		}
 	}
 
@@ -100,13 +103,23 @@
 				if (!nextName || nextName === node.name) return;
 
 				try {
-					const result = await renameFolder(vaultStore.currentVault, node.path, nextName);
+					const vault = vaultStore.currentVault;
+					const result = await renameWhenSaved({
+						isMoved: (path) => path.startsWith(`${node.path}/`),
+						hasUnsaved: (isMoved) => noteTexts.hasUnsaved(vault, isMoved),
+						rename: () => renameFolder(vault, node.path, nextName)
+					});
 					tabStore.rewritePaths((path) => remapPathAfterFolderRename(path, result));
 					await vaultStore.loadNotes();
 					toastStore.add('Folder renamed.', 'success');
 				} catch (cause) {
 					console.error('Failed to rename folder', cause);
-					toastStore.add('Failed to rename folder.', 'error');
+					toastStore.add(
+						cause instanceof NotSavedError
+							? cause.message
+							: reasonOr('Failed to rename folder.', cause),
+						'error'
+					);
 				}
 			}
 		});

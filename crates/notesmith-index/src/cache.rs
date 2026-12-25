@@ -1,6 +1,8 @@
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, MutexGuard};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use anyhow::Context;
@@ -9,6 +11,7 @@ use notesmith_core::Note;
 use rusqlite::{Connection, ErrorCode};
 
 use crate::indexer::CacheIndexer;
+use crate::memory::prepare_sqlite;
 use crate::open_lock::OpenLock;
 use crate::schema::create_schema;
 use crate::user_views::load_user_views;
@@ -19,7 +22,9 @@ const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
 
 pub struct VaultCache {
     conn: Mutex<Connection>,
+    touched: Mutex<HashSet<String>>,
     cache_path: PathBuf,
+    address: PathBuf,
 }
 
 impl VaultCache {
@@ -97,12 +102,22 @@ impl VaultCache {
     }
 
     pub fn open_in_memory() -> anyhow::Result<Self> {
-        let conn = Connection::open_in_memory()?;
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+
+        prepare_sqlite();
+        // With a name, so that queries can open it, too. It is gone with its last connection.
+        let name = format!(
+            "file:/notesmith-cache-{}?vfs=memdb",
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        );
+        let conn = Connection::open(&name)?;
         create_schema(&conn)?;
 
         Ok(Self {
+            touched: Mutex::default(),
             conn: Mutex::new(conn),
             cache_path: PathBuf::from(":memory:"),
+            address: PathBuf::from(name),
         })
     }
 
@@ -121,6 +136,7 @@ impl VaultCache {
         vault_root: Option<&Path>,
         timeout: Duration,
     ) -> rusqlite::Result<Self> {
+        prepare_sqlite();
         let deadline = Instant::now() + timeout;
         let conn = Connection::open(cache_path)?;
         enable_wal(&conn, deadline)?;
@@ -134,8 +150,10 @@ impl VaultCache {
         conn.busy_timeout(BUSY_TIMEOUT)?;
 
         Ok(Self {
+            touched: Mutex::default(),
             conn: Mutex::new(conn),
             cache_path: cache_path.to_path_buf(),
+            address: cache_path.to_path_buf(),
         })
     }
 
@@ -143,6 +161,45 @@ impl VaultCache {
         let conn = self.connection();
         let indexer = CacheIndexer::new(&conn);
         indexer.index_all(vault_name, notes)
+    }
+
+    /// The notes at `unreadable` or below that are not among `notes`. They can still be there.
+    pub fn unread(
+        &self,
+        vault_name: &str,
+        unreadable: &[String],
+        notes: &[Note],
+    ) -> anyhow::Result<Vec<String>> {
+        let mut unread = BTreeSet::new();
+        for path in unreadable {
+            unread.extend(self.hashes_in_folder(vault_name, path)?.into_keys());
+            if self.hash_of_note(vault_name, path)?.is_some() {
+                unread.insert(path.clone());
+            }
+        }
+        for note in notes {
+            unread.remove(note.path.as_str());
+        }
+        Ok(unread.into_iter().collect())
+    }
+
+    /// Replaces all notes, except for those at `kept`, by `notes`.
+    pub fn reindex_except(
+        &self,
+        vault_name: &str,
+        kept: &[String],
+        notes: &[Note],
+        periodic: &PeriodicConfig,
+    ) -> anyhow::Result<()> {
+        if kept.is_empty() {
+            return self.reindex_with_periodic(vault_name, notes, periodic);
+        }
+        let mut removed = self.hashes_in_folder(vault_name, "")?;
+        for path in kept {
+            removed.remove(path);
+        }
+        let removed: Vec<_> = removed.into_keys().collect();
+        self.apply(vault_name, &removed, notes, periodic)
     }
 
     pub fn reindex_with_periodic(
@@ -191,8 +248,7 @@ impl VaultCache {
 
     pub fn update_note(&self, vault_name: &str, note: &Note) -> anyhow::Result<()> {
         let conn = self.connection();
-        let indexer = CacheIndexer::new(&conn);
-        indexer.index_note(vault_name, note)
+        self.index_note(&conn, &CacheIndexer::new(&conn), vault_name, note)
     }
 
     pub fn update_note_with_periodic(
@@ -203,21 +259,119 @@ impl VaultCache {
     ) -> anyhow::Result<()> {
         let conn = self.connection();
         let indexer = CacheIndexer::with_periodic_config(&conn, periodic);
-        indexer.index_note(vault_name, note)
+        self.index_note(&conn, &indexer, vault_name, note)
+    }
+
+    fn index_note(
+        &self,
+        conn: &Connection,
+        indexer: &CacheIndexer,
+        vault_name: &str,
+        note: &Note,
+    ) -> anyhow::Result<()> {
+        // With the same text there is nothing to announce, or the watcher was first.
+        let is_known =
+            hash_of_note(conn, vault_name, note.path.as_str())?.as_ref() == Some(&note.hash);
+        indexer.index_note(vault_name, note)?;
+        if !is_known {
+            self.touch(note.path.as_str());
+        }
+        Ok(())
+    }
+
+    fn touch(&self, path: &str) {
+        self.touched().insert(path.to_string());
+    }
+
+    fn touched(&self) -> MutexGuard<'_, HashSet<String>> {
+        self.touched.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// The notes that were updated or removed one by one since the last call, among those that
+    /// `is_asked` is true for. The cache has them already, so a comparison with the disk does
+    /// not find them, but nobody may have announced them yet.
+    pub fn take_touched(&self, is_asked: impl Fn(&str) -> bool) -> Vec<String> {
+        let mut touched = self.touched();
+        let (asked, others) = touched.drain().partition(|path| is_asked(path));
+        *touched = others;
+        let asked: HashSet<String> = asked;
+        asked.into_iter().collect()
+    }
+
+    /// Takes out the notes at `removed`, and indexes `changed` anew, all at once.
+    pub fn apply(
+        &self,
+        vault_name: &str,
+        removed: &[String],
+        changed: &[Note],
+        periodic: &PeriodicConfig,
+    ) -> anyhow::Result<()> {
+        let conn = self.connection();
+        CacheIndexer::with_periodic_config(&conn, periodic).apply(vault_name, removed, changed)
+    }
+
+    /// The path of each note in a folder and the folders in it, with the hash of its content.
+    /// No folder is the whole vault.
+    pub fn hashes_in_folder(
+        &self,
+        vault_name: &str,
+        folder: &str,
+    ) -> anyhow::Result<HashMap<String, String>> {
+        let conn = self.connection();
+        let mut select = "SELECT path, content_hash FROM notes WHERE vault_name = ?1".to_string();
+        let mut values = vec![vault_name.to_string()];
+        if !folder.is_empty() {
+            // `0` follows `/`. Unlike `LIKE` this has no wildcards, and uses the index.
+            select.push_str(" AND path > ?2 AND path < ?3");
+            values.extend([format!("{folder}/"), format!("{folder}0")]);
+        }
+        let mut statement = conn.prepare_cached(&select)?;
+        let rows = statement.query_map(rusqlite::params_from_iter(values), |row| {
+            Ok((row.get(0)?, row.get(1)?))
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    pub fn hash_of_note(&self, vault_name: &str, path: &str) -> anyhow::Result<Option<String>> {
+        hash_of_note(&self.connection(), vault_name, path)
     }
 
     pub fn remove_note(&self, vault_name: &str, path: &str) -> anyhow::Result<()> {
         let conn = self.connection();
-        let indexer = CacheIndexer::new(&conn);
-        indexer.remove_note(vault_name, path)
+        let is_known = hash_of_note(&conn, vault_name, path)?.is_some();
+        CacheIndexer::new(&conn).remove_note(vault_name, path)?;
+        if is_known {
+            self.touch(path);
+        }
+        Ok(())
     }
 
+    /// The connection, for one caller at a time.
+    ///
+    /// A panic of an earlier caller does not close the vault for good: what it had not
+    /// committed is taken back.
     pub fn connection(&self) -> MutexGuard<'_, Connection> {
-        self.conn.lock().expect("vault cache mutex poisoned")
+        self.conn.lock().unwrap_or_else(|poisoned| {
+            let conn = poisoned.into_inner();
+            tracing::error!("a task panicked while it used the vault's cache");
+            if !conn.is_autocommit() {
+                if let Err(error) = conn.execute_batch("ROLLBACK;") {
+                    tracing::error!("could not take back its unfinished change: {error}");
+                }
+            }
+            self.conn.clear_poison();
+            conn
+        })
     }
 
     pub fn cache_path(&self) -> &Path {
         &self.cache_path
+    }
+
+    /// What SQLite opens this cache with, also one in memory. A new connection sees all that
+    /// was committed before, without waiting for this one: a cache in a file is in WAL mode.
+    pub fn address(&self) -> &Path {
+        &self.address
     }
 }
 
@@ -353,6 +507,13 @@ fn exists(path: &Path) -> io::Result<bool> {
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
         Err(error) => Err(error),
     }
+}
+
+fn hash_of_note(conn: &Connection, vault_name: &str, path: &str) -> anyhow::Result<Option<String>> {
+    let mut statement =
+        conn.prepare_cached("SELECT content_hash FROM notes WHERE vault_name = ?1 AND path = ?2")?;
+    let mut rows = statement.query([vault_name, path])?;
+    Ok(rows.next()?.map(|row| row.get(0)).transpose()?)
 }
 
 #[cfg(test)]
@@ -625,6 +786,37 @@ mod tests {
     }
 
     #[test]
+    fn a_panic_during_a_change_leaves_a_usable_cache() {
+        let cache = VaultCache::open_in_memory().unwrap();
+        cache.reindex("work", &[sample_note("a.md", "a")]).unwrap();
+
+        let panicked = std::thread::scope(|scope| {
+            scope
+                .spawn(|| {
+                    let conn = cache.connection();
+                    conn.execute_batch("BEGIN IMMEDIATE; SAVEPOINT note; DELETE FROM notes;")
+                        .unwrap();
+                    panic!("on purpose");
+                })
+                .join()
+        });
+        assert!(panicked.is_err());
+
+        let count = || -> i64 {
+            cache
+                .connection()
+                .query_row("SELECT COUNT(*) FROM notes", [], |row| row.get(0))
+                .unwrap()
+        };
+        assert_eq!(count(), 1);
+        assert!(!cache.conn.is_poisoned());
+        cache
+            .update_note("work", &sample_note("b.md", "b"))
+            .unwrap();
+        assert_eq!(count(), 2);
+    }
+
+    #[test]
     fn check_integrity_reports_healthy_database() {
         let temp_dir = tempfile::tempdir().unwrap();
         let cache_path = temp_dir.path().join("cache.sqlite");
@@ -670,7 +862,9 @@ mod tests {
                 .unwrap();
         }
         let cache = VaultCache {
+            touched: std::sync::Mutex::default(),
             conn: std::sync::Mutex::new(Connection::open(&cache_path).unwrap()),
+            address: cache_path.clone(),
             cache_path,
         };
 

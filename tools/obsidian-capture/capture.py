@@ -3,6 +3,7 @@
 
     tools/obsidian-capture/capture.py --out DIR
     tools/obsidian-capture/capture.py --out DIR --vault FOLDER [DOCUMENT...]
+    tools/obsidian-capture/capture.py --out DIR --vault FOLDER --work WORK [--resume]
 
 See README.md next to this file. Needs Python 3.12+ and rootless podman, nothing else.
 """
@@ -24,6 +25,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import threading
 import time
 import urllib.request
 import uuid
@@ -78,9 +80,15 @@ PDF_PAGE_ATTRIBUTES = re.compile(
     rb'data-l10n-args="[^"]*")(?: data-loaded="true"( style="[^"]*")|( style="[^"]*") data-loaded="true")>')
 EXIT_FAILED = 1
 EXIT_REJECTED = 3
+EXIT_PAUSED = 4
+PROGRESS_SECONDS = 60
 
 
 class CaptureError(Exception):
+    pass
+
+
+class Paused(Exception):
     pass
 
 
@@ -354,7 +362,7 @@ def file_name(capture_name, document):
 
 def prepare_worker(worker, corpus, made_notes, job):
     prepare_vault(corpus, made_notes, worker / "vault")
-    (worker / "out").mkdir()
+    (worker / "out/outcomes").mkdir(parents=True)
     (worker / "job").mkdir()
     shutil.copyfile(HERE / "driver.py", worker / "job/driver.py")
     (worker / "job/job.json").write_text(json.dumps(job))
@@ -380,15 +388,17 @@ def container_command(image, app, worker):
     ]
 
 
-def run_containers(image, app, work, workers, timeout):
-    """Run one container per worker. The first failure stops all of them."""
+def run_containers(image, app, work, workers, timeout, watch):
+    """Run one container per worker, and call `watch` all the time. The first failure stops all of them."""
     deadline = time.monotonic() + timeout + GRACE_SECONDS
     running = []
     try:
         for worker in workers:
             running.append(subprocess.Popen(container_command(image, app, worker), stdout=sys.__stderr__))
-        while any(status is None for status in [process.poll() for process in running]):
-            if any(process.returncode for process in running) or time.monotonic() > deadline:
+        while True:
+            ended = all([process.poll() is not None for process in running])
+            watch()  # after looking whether they ended, so that nothing is missed
+            if ended or any(process.returncode for process in running) or time.monotonic() > deadline:
                 break
             time.sleep(0.05)
         for worker, process in zip(workers, running):
@@ -410,26 +420,145 @@ def reason_for_failure(worker):
     return path.read_text().partition("\n")[0] if path.exists() else None
 
 
-def read_results(workers, turns_by_worker, version):
-    """Return (runtime, results): what every launch agreed on, and the turns with what became of them."""
-    runtime, results = None, []
-    for worker, turns in zip(workers, turns_by_worker, strict=True):
-        report = json.loads((worker / "out/report.json").read_text())
-        asked, reported = [[turn["output"] for turn in some] for some in (turns, report["turns"])]
-        if asked != reported:
-            raise CaptureError(f"no report on {', '.join(sorted(set(asked) - set(reported))) or asked}")
-        results += [{**turn, **outcome, "file": worker / "out" / turn["output"]}
-                    for turn, outcome in zip(turns, report["turns"])]
-        described = report.get("runtime")
-        if described is None:
-            continue  # Obsidian did not survive any of this worker's documents
-        for part in ("installer", "app"):
-            if described["obsidian"][part] != version:
-                raise CaptureError(f"running {part} version is {described['obsidian'][part]}, expected {version}")
-        if runtime not in (None, described):
-            raise CaptureError(f"the environment changed from {runtime} to {described}")
-        runtime = described
-    return runtime, results
+def check_work_folder(folder, vault, out):
+    """It is deleted in the end, and the vault must not change."""
+    if folder == out or folder in out.parents or out in folder.parents:
+        raise CaptureError(f"{folder}: the work folder and {out} must be apart")
+    if folder == vault or folder in vault.parents or vault in folder.parents:
+        raise CaptureError(f"{folder}: the work folder and the vault must be apart")
+
+
+@contextlib.contextmanager
+def locked(folder, resume, fingerprint):
+    """Make the work folder, or with `resume` go on with it if it is for the same `fingerprint`.
+    Only one run may use it."""
+    name = "fingerprint.json"
+    if not resume:
+        if folder.exists() and (not folder.is_dir() or any(folder.iterdir())):
+            raise CaptureError(f"{folder} exists and is not empty. Go on from there with --resume, or delete it")
+        folder.mkdir(mode=0o700, parents=True, exist_ok=True)  # the notes may be private
+    elif not (folder / name).is_file():
+        raise CaptureError(f"{folder} holds nothing to go on from")
+    with (folder / "lock").open("w") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise CaptureError(f"another run uses {folder}") from None
+        if resume:
+            before = json.loads((folder / name).read_text())
+            changed = [key for key in fingerprint if before.get(key) != fingerprint[key]]
+            if changed or before.keys() != fingerprint.keys():
+                raise CaptureError(f"cannot go on from {folder}, not the same as then: {', '.join(changed) or 'the tool'}")
+        else:
+            (folder / f"{name}.tmp").write_text(json.dumps(fingerprint, indent=2))
+            (folder / f"{name}.tmp").rename(folder / name)
+        yield
+
+
+def delete_work_folder(folder):
+    """Everything in it is in the finished capture, which a problem here does not make worse."""
+    try:
+        shutil.rmtree(folder)
+    except OSError as error:
+        print(f"warning: {folder} is no longer needed, but could not be deleted: {error}", file=sys.stderr)
+
+
+class Results:
+    """What became of each launch that is done, by its number in `turns`. Each has a folder of its own
+    in `folder`, which appears in one step when both the page and the record in it are complete."""
+
+    def __init__(self, folder, turns, version, check):
+        self.folder, self.turns, self.version, self.check = folder, turns, version, check
+        self.runtime, self.done = None, {}
+        folder.mkdir(exist_ok=True)
+        for path in sorted(folder.iterdir()):
+            if record := self.read(path):
+                self.accept(int(path.name), record, path)
+            elif path.is_dir() and not path.is_symlink():
+                shutil.rmtree(path)  # it was cut off, so this launch is made again
+            else:
+                path.unlink()
+
+    @staticmethod
+    def read(path):
+        """The record in this folder, or None if anything is missing or damaged, say by a power cut."""
+        try:
+            record = json.loads((path / "record.json").read_text())
+            return record if path.name.isdecimal() and record["sha256"] == tree_sha256(path / "out") else None
+        except (OSError, ValueError, KeyError, TypeError):
+            return None
+
+    def accept(self, number, record, path):
+        turn, outcome, runtime = self.turns[number], record["outcome"], record["runtime"]
+        if outcome["output"] != turn["output"]:
+            raise CaptureError(f"a report on {outcome['output']} instead of {turn['output']}")
+        if runtime is not None:  # otherwise Obsidian did not survive the document
+            for part in ("installer", "app"):
+                if runtime["obsidian"][part] != self.version:
+                    raise CaptureError(f"running {part} version is {runtime['obsidian'][part]}, expected {self.version}")
+            if self.runtime not in (None, runtime):
+                raise CaptureError(f"the environment changed from {self.runtime} to {runtime}")
+        self.check({**turn, **outcome, "file": path / "out/page"})
+        self.runtime = runtime or self.runtime
+        self.done[number] = {**turn, **outcome, "file": self.folder / str(number) / "out/page"}
+
+    def collect(self, worker, numbers):
+        """Take over what this worker has finished. `numbers` are those of its turns."""
+        for report in (worker / "out/outcomes").glob("*.json"):
+            number, record = numbers[int(report.stem)], json.loads(report.read_text())
+            partial = self.folder / f"{number}.partial"
+            (partial / "out").mkdir(parents=True)
+            page = worker / "out" / self.turns[number]["output"]
+            if page.exists():
+                shutil.move(page, partial / "out/page")
+            self.accept(number, record, partial)
+            record["sha256"] = tree_sha256(partial / "out")
+            (partial / "record.json").write_text(json.dumps(record))
+            partial.rename(self.folder / str(number))
+            report.unlink()
+
+    def missing(self):
+        return [number for number in range(len(self.turns)) if number not in self.done]
+
+    def in_order(self):
+        return [self.done[number] for number in sorted(self.done)]
+
+
+def run_missing(args, results, image, app, work, prepare):
+    """Make every launch that is not done yet. Returns how many there were at a time."""
+    missing = results.missing()
+    shares = [missing[i::args.jobs] for i in range(min(args.jobs, len(missing)))]
+    if not shares:
+        return 0
+    timeout = args.timeout or default_timeout(len(shares[0]))
+    workers = [work / f"worker-{i}" for i in range(len(shares))]
+    for worker, share in zip(workers, shares):
+        prepare(worker, {"turns": [results.turns[number] for number in share], "timeout": timeout,
+                         "launch_seconds": LAUNCH_SECONDS, "render_width": RENDER_WIDTH, "viewport": VIEWPORT})
+    started = said = time.monotonic()
+
+    def watch():
+        nonlocal said
+        for worker, share in zip(workers, shares):
+            results.collect(worker, share)
+            if args.pause.is_set() and args.work:
+                (worker / "job/pause").touch()
+        if args.pause.is_set() and not args.work:
+            args.pause.clear()
+            print("cannot pause without --work", file=sys.stderr, flush=True)
+        now = time.monotonic()
+        if now - said >= PROGRESS_SECONDS:
+            said, left = now, len(results.missing())
+            launched = len(missing) - left
+            rest = f", about {left * (now - started) / launched / 60:.0f} min left" if launched else ""
+            print(f"{len(results.done)} of {len(results.turns)} launches are done{rest}", file=sys.stderr, flush=True)
+
+    run_containers(image, app, work, workers, timeout, watch)
+    if left := results.missing():
+        if args.pause.is_set() and args.work:
+            raise Paused(f"paused: {len(results.done)} of {len(results.turns)} launches are done, go on with --resume")
+        raise CaptureError(f"no report on {', '.join(results.turns[number]['output'] for number in left)}")
+    return len(workers)
 
 
 def one_per_document(results, documents):
@@ -440,7 +569,7 @@ def one_per_document(results, documents):
             continue
         for document in documents:
             single = {**result, "document": document, "output": f"{result['round']}/{file_name('metadata', document)}"}
-            single["file"] = result["file"].parent / file_name("metadata", document)
+            single["file"] = result["file"] / pathlib.PurePosixPath(document).with_suffix(".json")
             if document in result["errors"]:
                 single["error"] = result["errors"][document]
             elif not single["file"].is_file():
@@ -526,14 +655,19 @@ def reason_to_reject(pair):
     return f"unstable: two captures differ from byte {at} on"
 
 
-def judge(results, documents, allow_empty):
+def check(result, documents, allow_empty):
+    """Fail if this result cannot be what Obsidian made of the document."""
+    for single in one_per_document([result], documents):
+        if "error" not in single:
+            check_setting(single)
+            if single["capture"] != "metadata":
+                check_page(single, allow_empty)
+
+
+def judge(results, documents):
     """Split the results into {document: {capture: result to publish}} and a list of rejected pairs."""
     pairs = {}
     for result in one_per_document(results, documents):
-        if "error" not in result:
-            check_setting(result)
-            if result["capture"] != "metadata":
-                check_page(result, allow_empty)
         pairs.setdefault((result["document"], result["capture"]), []).append(result)
     accepted, rejected = {}, []
     for (document, name), pair in sorted(pairs.items()):
@@ -597,10 +731,15 @@ def capture(args, pins):
         raise CaptureError(f"the pinned Obsidian build is x86_64, this machine is {platform.machine()}")
     if out.exists() and (not out.is_dir() or any(out.iterdir())):
         raise CaptureError(f"{out} exists and is not empty")
+    # Only once, so that what is deleted in the end is what was checked and locked.
+    kept = args.work and args.work.resolve()
+    if kept:
+        check_work_folder(kept, vault, out)
     check_vault(vault)
     made_notes, made_notes_sha256 = read_made_notes(vault)
     cache = cache_dir()
-    with run_directory(cache) as work:
+    with contextlib.ExitStack() as stack:
+        work = stack.enter_context(run_directory(cache))
         # The source may be edited while this runs, so everything from here on uses one copy.
         corpus = work / "corpus"
         shutil.copytree(vault, corpus, ignore=without_hidden, symlinks=True)
@@ -614,17 +753,24 @@ def capture(args, pins):
             image = ensure_image()
 
         turns = plan(documents, args.reading_view)
-        turns_by_worker = [turns[i::args.jobs] for i in range(min(args.jobs, len(turns)))]
-        timeout = args.timeout or default_timeout(len(turns_by_worker[0]))
-        workers = [work / f"worker-{i}" for i in range(len(turns_by_worker))]
-        for worker, share in zip(workers, turns_by_worker):
-            prepare_worker(worker, corpus, made_notes, {"turns": share, "timeout": timeout, "launch_seconds": LAUNCH_SECONDS,
-                                                        "render_width": RENDER_WIDTH, "viewport": VIEWPORT})
+        if kept:
+            stack.enter_context(locked(kept, args.resume, {
+                "tool": tool_hashes(),
+                "Obsidian": pins["unpacked"]["sha256"],
+                "vault": [tree_sha256(corpus), made_notes_sha256],
+                "documents": documents,
+                "Reading view": args.reading_view,
+                "fixtures": fixtures,
+            }))
+        results = Results((kept or work) / "results", turns, pins["version"],
+                          lambda result: check(result, documents, allow_empty=not fixtures))
+        before = len(results.done)
         started = time.monotonic()
-        run_containers(image, app, work, workers, timeout)
+        jobs = run_missing(args, results, image, app, work,
+                           lambda worker, job: prepare_worker(worker, corpus, made_notes, job))
         seconds = time.monotonic() - started
-        runtime, results = read_results(workers, turns_by_worker, pins["version"])
-        accepted, rejected = judge(results, documents, allow_empty=not fixtures)
+        runtime = results.runtime
+        accepted, rejected = judge(results.in_order(), documents)
         if not accepted:
             raise CaptureError("every document was rejected:\n" + "\n".join(map(explain, rejected)))
         # Nothing here may differ between two runs of the same input, name this machine,
@@ -652,8 +798,13 @@ def capture(args, pins):
                           for document in documents if document in accepted],
             "rejected": [{key: entry[key] for key in ("path", "capture", "reason")} for entry in rejected],
         })
-    print(f"{len(documents)} documents in {seconds:.0f} s, {len(documents) * 60 / seconds:.0f} per minute "
-          f"({len(turns)} launches, {len(workers)} at a time)", file=sys.stderr)
+        if kept:
+            delete_work_folder(kept)
+    launched = len(turns) - before
+    if launched:
+        per_minute = len(documents) * launched / len(turns) * 60 / seconds
+        print(f"{len(documents)} documents in {seconds:.0f} s, {per_minute:.0f} per minute ({len(turns)} launches, "
+              + (f"{before} of them before, " if before else "") + f"{jobs} at a time)", file=sys.stderr)
     return rejected
 
 
@@ -681,6 +832,9 @@ def main(argv=None, pins=None):
                         help="how many Obsidians to run at a time; does not change the output (default: %(default)s)")
     parser.add_argument("--reading-view", type=int, default=200, metavar="COUNT",
                         help="also capture this many of the documents from Reading view (default: %(default)s)")
+    parser.add_argument("--work", type=pathlib.Path, metavar="WORK",
+                        help="new or empty folder that keeps what is done, so that a run that was stopped can go on")
+    parser.add_argument("--resume", action="store_true", help="go on with what is in WORK")
     parser.add_argument("documents", nargs="*", metavar="DOCUMENT",
                         help="paths inside the vault (default: every .md file, or the 20 formatting fixtures without --vault)")
     args = parser.parse_args(argv)
@@ -690,6 +844,10 @@ def main(argv=None, pins=None):
         parser.error("--reading-view must not be negative")
     if args.timeout is not None and args.timeout < 1:
         parser.error("--timeout must be at least 1")
+    if args.resume and not args.work:
+        parser.error("--resume needs --work")
+    args.pause = threading.Event()
+    signal.signal(signal.SIGUSR1, lambda *_: args.pause.set())
     for number in (signal.SIGTERM, signal.SIGHUP):
         signal.signal(number, lambda received, _: sys.exit(128 + received))
     try:
@@ -697,6 +855,9 @@ def main(argv=None, pins=None):
     except (CaptureError, OSError) as error:
         print(f"capture failed: {error}", file=sys.stderr)
         return EXIT_FAILED
+    except Paused as paused:
+        print(paused, file=sys.stderr)
+        return EXIT_PAUSED
     print(f"captured to {args.out}")
     if rejected:
         print(*map(explain, rejected), sep="\n", file=sys.stderr)

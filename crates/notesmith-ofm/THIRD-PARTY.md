@@ -18,7 +18,8 @@ rules for this are in ADR 0027 of the Notesmith repository.
   addresses in `<…>` (`lib/tokenize/auto-link.js`), and those without (`url.js` and `email.js` there and in
   `lib/locate/`), emphasis, strong and strikethrough (`emphasis.js`,
   `strong.js` and `delete.js` there), breaks of two spaces (`break.js`), and links, images, references and
-  definitions (`link.js`, `reference.js` and `definition.js` there, `lib/util/normalize.js`)
+  definitions (`link.js`, `reference.js` and `definition.js` there, `lib/util/normalize.js`), and tables
+  (`table.js` there)
 
 The npm package has no licence file. This is the file `license` of the commit.
 
@@ -304,4 +305,28 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+```
+
+## yaml 2.9.1
+
+- Source: <https://github.com/eemeli/yaml>, npm package <https://www.npmjs.com/package/yaml/v/2.9.1>
+- Taken: nothing. Its source was not read. `src/yaml.rs` gives the same results where no capture of Obsidian says otherwise, which
+  `tools/ofm-compare` checks by running the package.
+
+This is its file `LICENSE`.
+
+```text
+Copyright Eemeli Aro <eemeli@gmail.com>
+
+Permission to use, copy, modify, and/or distribute this software for any purpose
+with or without fee is hereby granted, provided that the above copyright notice
+and this permission notice appear in all copies.
+
+THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES WITH
+REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF MERCHANTABILITY AND
+FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR ANY SPECIAL, DIRECT,
+INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES WHATSOEVER RESULTING FROM LOSS
+OF USE, DATA OR PROFITS, WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE OR OTHER
+TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF
+THIS SOFTWARE.
 ```

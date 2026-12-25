@@ -23,6 +23,46 @@ new or empty.
 | `--jobs N` | Obsidians to run at a time. Default: half the CPUs, at most 8. Does not change the output |
 | `--reading-view N` | documents to capture from Reading view as well. Default: 200 |
 | `--timeout SECONDS` | limit for the capture itself, without the first-time setup. By default every launch may use up its own 60 s, so bad documents cannot end the run |
+| `--work WORK` | folder that keeps what is done until the end. See [below](#stopping-and-going-on) |
+| `--resume` | go on with what is in `WORK` |
+
+## Stopping and going on
+
+Without `--work`, a run that ends early leaves nothing. With it, `WORK` keeps the result of every
+launch of Obsidian that is done, and a later run makes only the others:
+
+```
+capture.py --out DIR --vault FOLDER --work WORK            # begins; WORK must be new or empty
+kill -USR1 PID                                             # pauses
+capture.py --out DIR --vault FOLDER --work WORK --resume   # goes on
+```
+
+- **To pause**, send `SIGUSR1` to `capture.py`, and to no other process. It finishes the launches
+  under way, which takes at most a minute, and exits with 4. If nothing was left to do, it ends as
+  usual.
+- **After any other end**, such as `SIGTERM`, a crash or a failure, `--resume` works too. Only the
+  launches under way are lost. So are launches that timed out right before, as long as no other
+  launch had followed in the same container.
+- **`--resume` refuses** if this tool, Obsidian, the vault, the documents, or `--reading-view` is not
+  the same as at the beginning, and names what differs. Everything in the vault counts that Obsidian
+  could see, also empty folders. `--jobs` and `--timeout` may change.
+- **A result is kept whole or not at all.** It appears in `WORK` in one step, with a hash. What is
+  damaged all the same, say by a power cut, is made again. What would fail the run is not kept.
+- **`DIR` is the same** as from one go, and also appears only at the end. Then `WORK` is deleted; if
+  that fails, there is a warning, and the exit status stays as it is. All
+  documents are judged only then, by the same rules. A document that failed or timed out is not tried
+  again. Only the count of [10 documents that time out in a row](#what-is-rejected) begins again, as it
+  does in each container.
+
+Every launch is for one capture, in a new process with a new profile, and no result depends on
+another. A container that goes on is like one more job. `test_e2e.py` captures the same documents in
+one go and with two pauses, and compares them.
+
+Every minute, a line on standard error says how many launches are done.
+
+`WORK` must be apart from `DIR` and `FOLDER`. It holds the captured text of the notes, so treat it like
+them. If the tool makes it, only its owner can read it; a folder that is there already keeps its mode.
+Do not put files of your own into it. Delete it if you do not go on.
 
 ## Output
 
@@ -42,7 +82,8 @@ new or empty.
 what was captured; do not go by the files.
 
 **Exit status:** 0 if everything was captured. 3 if some captures were rejected: `DIR`
-is there, but lacks them. 1 if the run failed: there is no `DIR`.
+is there, but lacks them. 1 if the run failed: there is no `DIR`. 4 if it was paused: there is
+no `DIR` yet.
 
 A document may render to nothing, for example one that holds only a block comment. It
 is then saved as an empty file and marked `"empty": true`. For the 20 fixtures that is
@@ -224,7 +265,8 @@ has only a loopback interface and its own copy of the vault with the plugin in `
 added. Inside, `driver.py` refuses to start if it finds any other interface, launches
 Obsidian with Chromium's `headless` display backend, and presses "Trust author and
 enable plugins". The plugin then makes one capture, and `driver.py` starts over with a
-new process, profile and settings for the next. Runs can overlap.
+new process, profile and settings for the next. `capture.py` collects each result as soon as it
+is complete. Runs can overlap.
 
 What matters for the output:
 
@@ -328,7 +370,7 @@ python3 -m unittest discover tools/obsidian-capture
 ```
 
 They cover everything around Obsidian (hashes, versions, timeout, missing output,
-rejection) with a stub `podman`, `fake_podman.py`, and take about ten seconds. Set
-`NOTESMITH_CAPTURE_E2E=1` to also run real captures, which takes about three minutes
+rejection) with a stub `podman`, `fake_podman.py`, and take about half a minute. Set
+`NOTESMITH_CAPTURE_E2E=1` to also run real captures, which takes about four minutes
 more and needs an earlier capture to have done the setup. For those, `test-plugin/`
 provides code blocks that finish late, differ each time or crash.

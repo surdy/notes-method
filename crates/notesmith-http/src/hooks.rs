@@ -8,7 +8,10 @@ use notesmith_hooks::{HookEvent, HookPayload, HookRunner, diff_fields, fire_hook
 use notesmith_index::VaultCache;
 use tokio::sync::broadcast;
 
-use crate::events::{EventReceiver, EventType, VaultEvent};
+use crate::{
+    events::{EventReceiver, EventType, VaultEvent},
+    server::SharedAppState,
+};
 
 #[derive(Clone)]
 pub struct HookVaultContext {
@@ -25,32 +28,93 @@ pub struct HookVaultContext {
 type FieldBaselines = HashMap<String, HashMap<String, HashMap<String, String>>>;
 
 pub fn start_hook_listener(
-    mut event_rx: EventReceiver,
+    event_rx: EventReceiver,
     vaults: Vec<HookVaultContext>,
     runner: HookRunner,
 ) -> tokio::task::JoinHandle<()> {
-    tokio::spawn(async move {
-        let mut baselines: FieldBaselines = vaults
-            .iter()
-            .filter(|ctx| ctx.hooks_config.on_field_change.is_some())
-            .map(|ctx| (ctx.vault_name.clone(), load_vault_fields(ctx)))
-            .collect();
+    tokio::spawn(run_hooks(event_rx, vaults, runner, None))
+}
 
-        loop {
-            match event_rx.recv().await {
-                Ok(event) => {
-                    handle_event(&event, &vaults, &runner, &mut baselines).await;
-                }
-                Err(broadcast::error::RecvError::Lagged(skipped)) => {
-                    tracing::warn!(skipped, "hook listener lagged behind event stream");
-                }
-                Err(broadcast::error::RecvError::Closed) => {
-                    tracing::info!("event channel closed, stopping hook listener");
-                    break;
-                }
+/// Run the hooks of every loaded vault, also of those that are loaded later.
+pub(crate) async fn start_vault_hooks(
+    state: SharedAppState,
+    runner: HookRunner,
+) -> tokio::task::JoinHandle<()> {
+    // Before the first look, so that no change is missed.
+    let event_rx = state.read().await.event_tx.subscribe();
+    let mut vaults = Vec::new();
+    follow_vaults(&state, &mut vaults).await;
+    tokio::spawn(run_hooks(event_rx, vaults, runner, Some(state)))
+}
+
+/// Bring `vaults` up to date with the loaded ones, and return the names of the others.
+async fn follow_vaults(state: &SharedAppState, vaults: &mut Vec<HookVaultContext>) -> Vec<String> {
+    let state = state.read().await;
+    let mut gone = Vec::new();
+    vaults.retain(|known| {
+        let live = state.vaults.get(&known.vault_name);
+        let is_live = live.is_some_and(|vault| Arc::ptr_eq(&vault.cache, &known.cache));
+        if !is_live {
+            gone.push(known.vault_name.clone());
+        }
+        is_live
+    });
+    for (name, vault) in &state.vaults {
+        if !vaults.iter().any(|known| known.vault_name == *name) {
+            vaults.push(HookVaultContext {
+                vault_name: name.clone(),
+                vault_root: vault.root.clone(),
+                hooks_config: vault.vault_config.load().hooks.clone(),
+                cache: vault.cache.clone(),
+            });
+        }
+    }
+    gone
+}
+
+/// Remember the fields of the notes of vaults that are new here.
+fn add_baselines(vaults: &[HookVaultContext], baselines: &mut FieldBaselines) {
+    for ctx in vaults {
+        if ctx.hooks_config.on_field_change.is_some() && !baselines.contains_key(&ctx.vault_name) {
+            baselines.insert(ctx.vault_name.clone(), load_vault_fields(ctx));
+        }
+    }
+}
+
+/// With `state`, `vaults` follow the ones that are loaded.
+async fn run_hooks(
+    mut event_rx: EventReceiver,
+    mut vaults: Vec<HookVaultContext>,
+    runner: HookRunner,
+    state: Option<SharedAppState>,
+) {
+    let mut baselines = FieldBaselines::new();
+    add_baselines(&vaults, &mut baselines);
+
+    loop {
+        let received = event_rx.recv().await;
+        let vaults_changed = match &received {
+            Ok(event) => event.event_type == EventType::VaultsChanged,
+            Err(broadcast::error::RecvError::Lagged(_)) => true,
+            Err(broadcast::error::RecvError::Closed) => false,
+        };
+        if vaults_changed && let Some(state) = &state {
+            for name in follow_vaults(state, &mut vaults).await {
+                baselines.remove(&name);
+            }
+            add_baselines(&vaults, &mut baselines);
+        }
+        match received {
+            Ok(event) => handle_event(&event, &vaults, &runner, &mut baselines).await,
+            Err(broadcast::error::RecvError::Lagged(skipped)) => {
+                tracing::warn!(skipped, "hook listener lagged behind event stream");
+            }
+            Err(broadcast::error::RecvError::Closed) => {
+                tracing::info!("event channel closed, stopping hook listener");
+                break;
             }
         }
-    })
+    }
 }
 
 async fn handle_event(
@@ -139,7 +203,22 @@ async fn dispatch_field_change(
             vault_baseline.insert(event.path.clone(), fields);
             return;
         }
+        // It moved with its folder, and its fields are the same as before.
+        EventType::NoteMoved if event.from.is_some() => {
+            let fields = event
+                .from
+                .as_ref()
+                .and_then(|from| vault_baseline.remove(from))
+                .unwrap_or_else(|| load_note_fields(ctx, &event.path));
+            vault_baseline.insert(event.path.clone(), fields);
+            return;
+        }
         EventType::NoteUpdated | EventType::NoteMoved => {}
+        // Too many notes changed at once to name them.
+        EventType::CacheRebuilt => {
+            *vault_baseline = load_vault_fields(ctx);
+            return;
+        }
         _ => return,
     }
 
@@ -269,6 +348,7 @@ mod tests {
             timestamp: "2026-07-19T00:00:00Z".to_string(),
             config: None,
             hash: None,
+            from: None,
         }
     }
 
@@ -292,7 +372,12 @@ mod tests {
             "---\nkind: stream\nstatus: active\n---\n# Renewal\n",
         )
         .unwrap();
-        std::fs::write(root.join("hook.sh"), "cat > hook-out.json\n").unwrap();
+        // The file is there only when all of it is, as the test reads it at once.
+        std::fs::write(
+            root.join("hook.sh"),
+            "cat > hook-out.part && mv hook-out.part hook-out.json\n",
+        )
+        .unwrap();
 
         let cache = Arc::new(VaultCache::open_in_memory().unwrap());
         reindex(&cache, root);
@@ -351,5 +436,122 @@ mod tests {
         assert_eq!(changes[0]["old"], "active");
         assert_eq!(changes[0]["new"], "blocked");
         assert_eq!(changes[0]["action"], "change");
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn the_hooks_of_a_vault_that_is_loaded_late_run() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("vault");
+        let script = root.join(".notesmith/scripts/hook.sh");
+        std::fs::create_dir_all(script.parent().unwrap()).unwrap();
+        let config = "name = \"late\"\n[hooks]\non_note_create = \".notesmith/scripts/hook.sh\"\n\
+                      on_field_change = \".notesmith/scripts/hook.sh\"\n";
+        std::fs::write(root.join(".notesmith/vault.toml"), config).unwrap();
+        std::fs::write(&script, "#!/bin/sh\ntouch ran\n").unwrap();
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::fs::write(root.join("a.md"), "---\nkey: one\n---\n").unwrap();
+
+        let dirs = crate::StorageDirs::under(&dir.path().join("storage"));
+        let state = crate::build_app_state(&Default::default(), &dirs).unwrap();
+        let state = Arc::new(tokio::sync::RwLock::new(state));
+        let mut vaults = Vec::new();
+        assert!(follow_vaults(&state, &mut vaults).await.is_empty());
+        assert!(vaults.is_empty());
+
+        let vault = crate::create_vault_state("late", &root, &dirs).unwrap();
+        let mut app = state.write().await;
+        app.vaults.insert("late".to_string(), vault);
+        drop(app);
+        let mut baselines = FieldBaselines::new();
+        follow_vaults(&state, &mut vaults).await;
+        add_baselines(&vaults, &mut baselines);
+        assert_eq!(baselines["late"]["a.md"]["key"], "one");
+        // Loaded anew, for example with another path.
+        let cache = Arc::new(notesmith_index::VaultCache::open_in_memory().unwrap());
+        state.write().await.vaults.get_mut("late").unwrap().cache = cache.clone();
+        assert_eq!(follow_vaults(&state, &mut vaults).await, ["late"]);
+        assert!(Arc::ptr_eq(&vaults[0].cache, &cache));
+        state.write().await.vaults.clear();
+        assert_eq!(follow_vaults(&state, &mut vaults).await, ["late"]);
+
+        // The whole way: the listener starts first, then the vault is loaded.
+        let listener = start_vault_hooks(state.clone(), HookRunner::default()).await;
+        let vault = crate::create_vault_state("late", &root, &dirs).unwrap();
+        let mut app = state.write().await;
+        app.vaults.insert("late".to_string(), vault);
+        let events = app.event_tx.clone();
+        drop(app);
+        let send = |kind, path| events.send(VaultEvent::new("late", kind, path)).unwrap();
+        send(EventType::VaultsChanged, "");
+        for _ in 0..40 {
+            // More than once: the system refuses to run a script that another test, which
+            // starts a program at the same moment, still has open.
+            send(EventType::NoteCreated, "a.md");
+            tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+            if root.join("ran").exists() {
+                break;
+            }
+        }
+        assert!(root.join("ran").exists());
+        listener.abort();
+    }
+
+    #[tokio::test]
+    async fn notes_that_moved_with_their_folder_run_no_hook_and_keep_their_fields() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let write = |path: &str, status: &str| {
+            std::fs::create_dir_all(root.join(path).parent().unwrap()).unwrap();
+            std::fs::write(root.join(path), format!("---\nstatus: {status}\n---\n")).unwrap();
+        };
+        write("a/n.md", "active");
+        std::fs::write(root.join("hook.sh"), "cat >> out.json; echo >> out.json\n").unwrap();
+        let cache = Arc::new(VaultCache::open_in_memory().unwrap());
+        reindex(&cache, root);
+        let ctx = HookVaultContext {
+            vault_name: "test-vault".to_string(),
+            vault_root: root.to_path_buf(),
+            hooks_config: HooksConfig {
+                on_note_create: Some("hook.sh".to_string()),
+                on_note_update: Some("hook.sh".to_string()),
+                on_periodic_create: Some("hook.sh".to_string()),
+                on_field_change: Some("hook.sh".to_string()),
+                ..Default::default()
+            },
+            cache: cache.clone(),
+        };
+        let (tx, rx) = broadcast::channel(16);
+        let _listener = start_hook_listener(rx, vec![ctx], HookRunner::default());
+        // It reads the fields when it starts, not before.
+        tokio::time::sleep(Duration::from_millis(150)).await;
+
+        std::fs::rename(root.join("a"), root.join("b")).unwrap();
+        reindex(&cache, root);
+        let event = |event_type, path| VaultEvent::new("test-vault", event_type, path);
+        tx.send(event(EventType::NoteMoved, "b/n.md").with_from("a/n.md"))
+            .unwrap();
+        tokio::time::sleep(Duration::from_millis(150)).await;
+        // So many notes at once that they are not named.
+        std::fs::rename(root.join("b"), root.join("c")).unwrap();
+        reindex(&cache, root);
+        tx.send(event(EventType::CacheRebuilt, "")).unwrap();
+        tokio::time::sleep(Duration::from_millis(400)).await;
+        assert!(!root.join("out.json").exists());
+
+        write("c/n.md", "blocked");
+        reindex(&cache, root);
+        tx.send(event(EventType::NoteUpdated, "c/n.md")).unwrap();
+        assert!(wait_for(&root.join("out.json"), true).await);
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        let out = std::fs::read_to_string(root.join("out.json")).unwrap();
+        assert!(out.contains("\"old\":\"active\""), "{out}");
+        assert_eq!(
+            out.lines().filter(|line| !line.is_empty()).count(),
+            2,
+            "{out}"
+        );
     }
 }

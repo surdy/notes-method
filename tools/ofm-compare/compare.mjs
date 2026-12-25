@@ -89,6 +89,14 @@ function parse(texts) {
       const [depth, kind, start, end, definition] = line.split(' ')
       const source = bytes.subarray(+start, +end).toString()
       const node = { kind, start: units(+start), end: units(+end), source, children: [] }
+      // One that is a block has its indentation in remark-parse 8, but not in an item, and not the space of a `>`.
+      const parent = open[depth - 1].kind
+      const before = () => text.slice(0, node.start + (text.startsWith(mark) ? 1 : 0))
+      const isIndented = parent === 'Quote' ? /(?<!>)[ \t]$/ : /[ \t]$/
+      while (kind === 'BlockId' && [undefined, 'Quote'].includes(parent) && isIndented.test(before())) {
+        node.start -= 1
+        node.source = ` ${node.source}`
+      }
       if (definition) node.definition = units(+definition)
       open[depth - 1].children.push(node)
       open[depth] = node
@@ -101,7 +109,7 @@ function parse(texts) {
 const value = ({ kind, source, children }) =>
   kind === 'Escape' ? source.slice(1).replace(/\r\n?/g, '\n')
   : kind === 'Entity' ? decode(source)
-  : kind === 'Text' ? source.replace(/\r\n?/g, '\n')
+  : ['Text', 'Tag', 'BlockId'].includes(kind) ? source.replace(/\r\n?/g, '\n')
   : children.filter((child) => child.kind !== 'Info').map(value).join('')
 
 // A part of a link, or nothing.
@@ -126,12 +134,19 @@ function ours(blocks) {
     }
     if (kind === 'ThematicBreak') return ['break', start, end]
     if (kind === 'Html') return ['html', start, end, value(block)]
+    if (kind === 'Table') {
+      const aligned = children.map((child) => /^TableColumn\((\w+)\)$/.exec(child.kind)?.[1].toLowerCase()).filter(Boolean)
+      const rows = children.filter((child) => child.kind === 'TableRow')
+      return ['table', start, end, aligned, rows.map((row) => [row.start, row.end, row.children.map((cell) => ourInlines(cell.children))])]
+    }
     if (kind === 'Definition') return ['definition', start, end, part(block, 'Destination'), part(block, 'Title') || '']
     if (/Code$/.test(kind)) {
       const info = children.find((child) => child.kind === 'Info')
       const [, lang, meta] = /^([ \t]?[^ \t]*)[ \t]*([^]*)$/.exec(info ? value(info) : '')
       return ['code', start, end, lang, withoutEnd(meta), value(block)]
     }
+    // For remark-parse 8, a paragraph of its own.
+    if (kind === 'BlockId') return ['text', 0, start, end, [source]]
     // `Heading(1)`
     const level = /\d/.exec(kind)?.[0] ?? 0
     return ['text', +level, start, end, ourInlines(children)]
@@ -171,7 +186,7 @@ function joined(inlines) {
 function theirs(note) {
   if (/\[\[[^\r\n]*\]\]/.test(note)) return
   // Nor maths, where what is in it is no block.
-  if (/(^|[\r\n\ufeff])[-+*>.) \t\d]*\$\$/.test(note)) return
+  if (/(^|[\r\n\ufeff])([-+*> \t]|\d+[.)])*\$\$/.test(note)) return
   // Nor frontmatter.
   if (/^\ufeff?---[\r\n]/.test(note)) return
   // Nor footnotes, which are not read yet.
@@ -208,6 +223,19 @@ function theirBlocks(parent, text, definitions) {
     if (block.type === 'thematicBreak') return ['break', ...place]
     if (block.type === 'html') return ['html', ...place, block.value]
     if (block.type === 'definition') return ['definition', ...place, block.url, block.title ?? '']
+    if (block.type === 'table') {
+      // In Obsidian all lines of a table start with a `|`, or none does. Else it has another table, or none.
+      const firsts = block.children.map((row) => text.slice(row.position.start.offset))
+      firsts.push(text.slice(block.children[0].position.end.offset).replace(/^[ \t]*(\r\n?|\n)[> \t]*/, ''))
+      if (new Set(firsts.map((line) => /^[ \t]*\|/.test(line))).size > 1) return
+      // And other white space at the start of a line is nothing.
+      if (firsts.some((line) => /^[ \t]*[^\S \t\r\n]/.test(line))) return
+      const rows = block.children.map((row) => [
+        row.position.start.offset, row.position.end.offset, row.children.map((cell) => theirInlines(cell, text, definitions)),
+      ])
+      if (rows.some(([, , cells]) => cells.includes(undefined))) return
+      return ['table', ...place, block.align.map((it) => it ?? 'none'), rows]
+    }
     if (!['paragraph', 'heading'].includes(block.type)) return
     const inlines = theirInlines(block, text, definitions)
     if (inlines) return ['text', block.depth ?? 0, ...place, inlines]
@@ -240,8 +268,6 @@ function theirInlines(parent, text, definitions) {
 // What needs more than the library has, and what is chosen to be different.
 const waiting = new Map([
   ['handwritten/large-inputs/boundary-nested-quotes-1000', 'nothing: 400 is the limit'],
-  ['handwritten/code-blocks/malformed-language-with-form-feed', 'nothing: no note may add a class'],
-  ['handwritten/code-blocks/unicode-language-with-nbsp', 'nothing: no note may add a class'],
 ])
 
 const strings = (value) => JSON.stringify(value)
@@ -273,7 +299,7 @@ function next(below) {
 const general = [
   'a', 'b c', 'é', '🎉', ' ', '  ', '   ', '    ', '\t', '\n', '\n', '\n\n', '\r\n', '\r', '\u00a0',
   '\u000b', '\f', '\u2028', '\u0085', '\ufeff', '*', '_', '`', '[', ']', '\\', '|', '$', '~',
-  '#', '# ', '\n## ', ' ##', '\n===', '\n---', '\n***\n', '- - -', '_ __',
+  '#', '^', ' ^b', '\n^b', '# ', '\n## ', ' ##', '\n===', '\n---', '\n***\n', '- - -', '_ __',
 ]
 const code = [
   '`', '`', '``', '```', '````', '\n```', '\n~~~', '\n  ```', '~~~~', '\n', '\n', '\r\n', '\r', '\n    ',
@@ -299,7 +325,7 @@ const names = [
   '<x://', '<a@b', '<mailto:', '<b c="', '">', '\n> ', '- ', '\n# ', '\n    ', '&amp;', '&lt', '&#106;', '&#0;', '&Aacute', '&hellip',
 ]
 const marks = [
-  '*', '*', '*', '**', '**', '***', '****', '_', '_', '__', '__', '___', '~~', '~~', '~', '~~~', '\\', '\\', '\\*', '\\_', '\\~',
+  '^', ' ^b', '*', '*', '*', '**', '**', '***', '****', '_', '_', '__', '__', '___', '~~', '~~', '~', '~~~', '\\', '\\', '\\*', '\\_', '\\~',
   'a', 'a', 'b', '1', 'é', '🎉', ' ', ' ', '  ', '\t', '\u00a0', '\u2028', '\n', '\n', '  \n', '\r\n', '\\\n', '\n> ', '\n\n',
   '`', '`', '``', '<b c="', '">', '<b>', '</b>', '<!--', '-->', '<x://', '<a@b>', '>', '<?', '?>', '&amp', '&lt;', '[', ']', '!', '|',
 ]
@@ -315,17 +341,32 @@ const bare = [
   '&#38', '&x;', '=', '*', '*', '**', '~~', '`', '\\', '\\_', '<', '<', '>', '<b>', '<a b>', '</a>', '[', ']', '](b)', '![', '][', '|', 'é', '文', '🎉', '…',
   ' ', ' ', ' ', '\t', '\u00a0', '\u2028', '\ufeff', '\n', '\n', '\r\n', '  \n', '\n\n', '\n> ', '\n- ',
 ]
+const tables = [
+  '|', '|', '|', '|', '|', '||', ' | ', '|\n', '\n|', '\n|', '\n', '\n', '\r\n', '\r', '\n\n', '\n-|-\n', '\n|-|\n', '\n-|', '\n|:-:|--:|\n',
+  '-', '--', ':', ':-', '-:', '\n> ', '\n  ', '\n    ', '\n- ', '\n# ', '\n===', '\n---', ' ', ' ', '  ', '\t', '\u00a0', '\u2028', '\ufeff',
+  'a', 'a', 'b', 'é', '🎉', '\\', '\\', '\\|', '`', '`', '*', '**', '~~', '_', '[', ']', '](b)', '[a]', '![', '<b>', '<x://', '>', '&amp;', 'www.a.b',
+]
 const texts = (pieces, starts) =>
   Array.from({ length: +count }, (_, index) => {
     const start = starts[index % starts.length]
     return start + Array.from({ length: next(16) }, () => pieces[next(pieces.length)]).join('')
   })
-// Obsidian's comments can hide blocks, and remark-parse 8 has none. With such a line there may be a table, which is
-// not read yet, and for the time until then more texts count as one than in remark-parse 8. A `==` ends an address
-// without markers, if there was one before it.
-const isOther = (text) => /%%|==[^]*==/.test(text) || /[\r\n][-:|> \t]*-[-:|> \t]*\|[-:| \t]*([\r\n]|$)|[\r\n][-:|> \t]*\|[-:| \t]*-[-:| \t]*([\r\n]|$)/.test(text)
+// Obsidian's comments can hide blocks, and remark-parse 8 has none. A `==` ends an address without markers, if there
+// was one before it. A tag takes a `_`, and what would be an address, both of which are something else without tags.
+const isAddress = /www\.|:\/\/|@/i
+// It can be behind an address or an escape too, so only what an entity has is none.
+const inTag = '(?:[-_/]|[^\\s\\u2000-\\u206f!-/:-@[-`{-~])'
+const isTag = new RegExp(`(?<!(?<!\\\\)&)#${inTag}*(?:_|(?<=www)\\.|://|[\\w.+-]*@)`, 'iu')
+const isOther = (text) =>
+  /%%/.test(text) || isTag.test(text) || (/==[^]*==/.test(text) && isAddress.test(text))
+const hasTable = (blocks) => blocks.some((block) => block[0] === 'table' || (Array.isArray(block.at(-1)) && ['quote', 'item', 'list'].includes(block[0]) && hasTable(block.at(-1))))
+// In a table, remark-parse 8 keeps a space after a backslash at the end of a cell, unlike the captures.
+const isOtherTable = (text, blocks) => /\\[ \t]+(\||[\r\n]|$)/.test(text) && hasTable(blocks)
 const random = (pieces, starts) =>
-  texts(pieces, starts).map((text) => ({ text, expected: isOther(text) ? undefined : theirs(text) }))
+  texts(pieces, starts).map((text) => {
+    const expected = isOther(text) ? undefined : theirs(text)
+    return { text, expected: expected && isOtherTable(text, expected) ? undefined : expected }
+  })
 const lines = report(`remark-parse 8, any text, seed ${seed}`, random(general, ['a', '', 'a\n', mark]))
 const compared = report(`remark-parse 8, code, seed ${seed}`, random(code, ['a', '', '```', '    a', '~~~', '`']))
 const deep = report(`remark-parse 8, quotes and lists, seed ${seed}`, random(containers, ['', '', 'a', '> ', '- ', '1. ', mark]))
@@ -344,6 +385,11 @@ const marked = report(
   `remark-parse 8, emphasis, seed ${seed}`,
   random(marks, ['', '*', '**', '_', 'a__', '~~', '***', 'a ~~~', '> *', '- _a ', '# ', mark]),
 )
+const grids = report(
+  `remark-parse 8, tables, seed ${seed}`,
+  random(tables, ['a|b\n-|-\n', '|a|b|\n|-|-|\n', '|', 'a|\n-|', 'a|b\n', '> |a|\n> |-|\n> ', '- a|b\n  -|-\n  ', 'a\n\n|a|\n|', mark]),
+)
+console.log(`  ${grids.filter(({ expected }) => hasTable(expected)).length} of them with a table`)
 const linked = report(
   `remark-parse 8, links, seed ${seed}`,
   random(links, ['[', '[', '[a](', '[a](b ', '[a]: ', '[a]: b ', '![', '[a][', '[a]\n\n[', '> [', '- [a]: b', '<a b>[', '[a [b](', mark]),
@@ -389,11 +435,12 @@ const read = report(`remark-parse 8, where addresses lead, seed ${seed}`, addres
   ask('strict-on', all).map((page) => /<a (?:href="([^"]*)")?/.exec(page)?.[1] ?? 'none'),
 )
 console.log(`  ${read.filter(({ expected }) => expected === 'none').length} of them run a program`)
-// The same for those without markers. The texts have no other links.
+// The same for those without markers. The texts have no other links. Not in tables, where a page lacks the cells that
+// have no column.
 const leadsTo = ({ url: address, children = [] }) =>
   address === undefined ? children.flatMap(leadsTo) : [encodeURI(address).replace(/%25([0-9a-f]{2})/gi, '%$1').replaceAll('&', '&amp;')]
 const leading = random(bare.filter((it) => !/[[<]/.test(it)), ['', 'www.', 'https://a.b/', 'a@b.c', '*', 'HTTP://a.b/&', 'www.a.b/%'])
-  .map(({ text, expected }) => ({ text, expected: expected && leadsTo(unified().use(remark, { commonmark: true }).parse(text)) }))
+  .map(({ text, expected }) => ({ text, expected: expected && !hasTable(expected) ? leadsTo(unified().use(remark, { commonmark: true }).parse(text)) : undefined }))
 const led = report(`remark-parse 8, where addresses without markers lead, seed ${seed}`, leading, (all) =>
   ask('strict-on', all).map((page) => [...page.matchAll(/<a href="([^"]*)" class="external-link"/g)].map(([, href]) => href)),
 )
@@ -425,7 +472,7 @@ for (const least of [1, 3, 5]) {
 
 const sections = []
 const pages = { 'strict-on': [], 'strict-off': [] }
-const known = ['paragraph', 'code', 'yaml', 'heading', 'thematicBreak', 'blockquote', 'list', 'html', 'definition']
+const known = ['paragraph', 'code', 'yaml', 'heading', 'thematicBreak', 'blockquote', 'list', 'table', 'html', 'definition', 'comment']
 for (const set of ['commonmark', 'gfm', 'handwritten', 'interactions', 'links']) {
   const corpus = join(parity, 'corpus', set)
   const captures = join(parity, 'captures', set)
@@ -435,12 +482,11 @@ for (const set of ['commonmark', 'gfm', 'handwritten', 'interactions', 'links'])
     const name = file.slice(corpus.length + 1, -3)
     const metadata = join(captures, 'metadata', `${name}.json`)
     if (!existsSync(metadata)) continue
-    const { sections: found = [], blocks } = JSON.parse(readFileSync(metadata, 'utf8')).cache ?? {}
+    const { sections: found = [] } = JSON.parse(readFileSync(metadata, 'utf8')).cache ?? {}
     const it = { id: `${set}/${name}`, text: readFileSync(file, 'utf8') }
     const place = ({ line, col, offset }) => `${line} ${col} ${offset}`
     const all = found.map(({ type, position }) => `${type} ${place(position.start)} ${place(position.end)}`)
-    // `blocks` has those with a block id.
-    const isKnown = !blocks && found.every(({ type }) => known.includes(type))
+    const isKnown = found.every(({ type }) => known.includes(type))
     sections.push({ ...it, expected: isKnown ? all.join(',') : undefined })
     for (const [setting, cases] of Object.entries(pages)) {
       const html = join(captures, 'html', setting, `${name}.html`)
@@ -476,15 +522,15 @@ function undrawn(text, html) {
 
 // The captured page without the colours of code. Nothing, if it has more than we cover.
 function page(text, setting, html) {
-  // Footnotes and block ids, comments, embeds, and tags in a text.
+  // Footnotes and embeds.
   const outside = text.replace(/^[ >]*(```+|~~~+)[^]*?^[ >]*\1/gm, '').replace(/^\ufeff?---\r?\n[^]*?^---/, '')
   // Addresses without brackets come later. Until HTML is made safe (#322), it is text here.
   const rest = outside.replace(/<[^\s<>*]*(:\/\/|@)[^\s<>*]*>/g, '')
   if (html.includes('external-link') && /:\/\/|@|www\./.test(rest.replace(/(?<!\])\](\(|:)\s*<?\S*/g, ']'))) return
-  if (/\^|%%|!\[\[|<[!?/a-z]/i.test(rest) || /internal-embed|src="app:/.test(html)) return
-  // Tasks are items with a class of their own, and tags are not read yet.
-  if (html.includes('task-list') || html.includes('class="tag"')) return
+  if (/\[\^|\^\[|!\[\[|<[!?/a-z]/i.test(rest) || /internal-embed|src="app:/.test(html)) return
+  // Tasks are items with a class of their own.
+  if (html.includes('task-list')) return
   html = undrawn(text, html)
-  if (/<(?!\/?(?:(?:p|h\d|hr|pre|code|br|blockquote|[uo]l|li|span|button|svg|rect|path|em|strong|del)\b|a class="internal-link"|a (?:href="[^"]*" )?(?:data-href|title|class)="|img src=|\/a>|div class="mermaid |div>))/.test(html)) return
+  if (/<(?!\/?(?:(?:p|h\d|hr|pre|code|br|blockquote|[uo]l|li|span|button|svg|rect|path|em|strong|del|table|thead|tbody|tr|t[hd])\b|a class="(?:internal-link|tag)"|a (?:href="[^"]*" )?(?:data-href|title|class)="|img src=|\/a>|div class="mermaid |div>))/.test(html)) return
   return html.replace(/<span class="token[^>]*>|<\/span>/g, '')
 }

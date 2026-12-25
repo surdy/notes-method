@@ -3421,6 +3421,7 @@ dependencies = [
  "dirs",
  "fastembed",
  "notesmith-core",
+ "notesmith-sqlite",
  "notesmith-vault",
  "rusqlite",
  "serde",
@@ -3676,6 +3677,7 @@ name = "notesmith-permission"
 version = "0.1.0"
 dependencies = [
  "chrono",
+ "notesmith-sqlite",
  "rusqlite",
  "tempfile",
  "thiserror 2.0.18",
@@ -3709,6 +3711,7 @@ dependencies = [
  "serde_yaml",
  "tempfile",
  "thiserror 2.0.18",
+ "tokio",
 ]
 
 [[package]]
@@ -3716,6 +3719,7 @@ name = "notesmith-routing"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "blake3",
  "chrono",
  "globset",
  "minijinja",
@@ -3727,6 +3731,15 @@ dependencies = [
  "serde_yaml",
  "tempfile",
  "thiserror 2.0.18",
+ "tracing",
+]
+
+[[package]]
+name = "notesmith-sqlite"
+version = "0.1.0"
+dependencies = [
+ "rusqlite",
+ "tempfile",
 ]
 
 [[package]]
@@ -3751,11 +3764,13 @@ dependencies = [
  "insta",
  "minijinja",
  "notesmith-core",
+ "notesmith-query",
  "notesmith-vault",
  "rusqlite",
  "serde",
  "serde_json",
  "serde_yaml",
+ "tempfile",
  "thiserror 2.0.18",
  "tokio",
  "tracing",
@@ -3768,6 +3783,9 @@ dependencies = [
  "chrono",
  "dirs",
  "hound",
+ "notesmith-core",
+ "notesmith-sqlite",
+ "notesmith-vault",
  "rusqlite",
  "serde",
  "serde_json",
@@ -3783,6 +3801,7 @@ name = "notesmith-transcript"
 version = "0.1.0"
 dependencies = [
  "chrono",
+ "notesmith-sqlite",
  "rusqlite",
  "serde",
  "tempfile",
@@ -3803,6 +3822,7 @@ dependencies = [
  "notify",
  "pretty_assertions",
  "regex",
+ "rustix 1.1.4",
  "serde",
  "serde_json",
  "serde_yaml",

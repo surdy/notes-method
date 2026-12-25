@@ -204,6 +204,11 @@ What that means for daily use:
 - you usually do not need to save manually
 - the current note stays up to date as you work
 - the tab can show unsaved state while edits are still pending
+- you can leave a note at any time, also right after typing: its last changes are still saved
+- if the page, the window or the app closes first, the changes are kept on this computer and saved
+  when you open Notesmith again
+- if changes cannot be saved after you left a note, a notice names the note and lets you save them
+  again, copy or discard them
 
 Conflict handling is designed for a live vault:
 
@@ -217,10 +222,10 @@ Example:
 
 ````markdown
 ```sql
-SELECT status, COUNT(*) AS count
+SELECT status_group, COUNT(*) AS count
 FROM v_tasks
-GROUP BY status
-ORDER BY status;
+GROUP BY status_group
+ORDER BY status_group;
 ```
 ````
 
@@ -249,6 +254,12 @@ Available commands include:
 - **Global Search** (**⌘⇧F**) — open the quick switcher for search
 - **Reload Vault** — refresh the note list from the daemon
 - **Toggle View Mode** (**⌘E**) — cycle through source, live preview, and reading
+
+Quick Capture, New Note and the prompts of a template keep what you type until the note is saved. If
+you close the form or saving fails, your text is there when you open it again.
+
+If Notesmith does not answer, nobody can tell whether the note was made. The form says so and does
+not try again by itself. Look for the note first, then save again or choose **Start over**.
 
 Tips:
 
@@ -364,10 +375,10 @@ Example:
 
 ````markdown
 ```sql
-SELECT title, state
+SELECT n.title, note_type.value AS type
 FROM v_notes n
 JOIN v_fields note_type ON note_type.vault_name = n.vault_name AND note_type.note_path = n.path AND note_type.key = 'type'
-ORDER BY title;
+ORDER BY n.title;
 ```
 ````
 
@@ -409,6 +420,8 @@ Connections are **per window** (ADR 0017): a local and a remote vault can be ope
 
 The saved server list persists in `servers.json` (next to `windows.json` in the app config dir) and survives restarts. The default server (drives which connection new windows prefer) is non-destructive — it never re-points open windows. **Removing a server, or changing its URL, is blocked while a window is still open against it** — close those windows first.
 
+The desktop app asks in a dialog of the system before it adds a server or changes the address of one, and shows the address. Allow it only if you just made that change. A saved token belongs to the scheme, host and port it was entered for: when one of them changes, the token is removed and has to be entered again.
+
 ### Migrating from `NOTESMITH_DESKTOP_DAEMON_URL`
 
 Earlier builds used the `NOTESMITH_DESKTOP_DAEMON_URL` environment variable to force a remote daemon. **It is no longer supported and is ignored.** Add your server in **Settings → Connection** and open it from the **New Window** menu instead — the saved server list is now the only way to configure remote connections.
@@ -442,6 +455,8 @@ A capture link shows its text in a form, with the vault that it names:
   backslash if you want the properties.
 - Invisible characters are removed, and the form says so.
 - Several links wait in line. While you write a quick capture of your own, they wait as well.
+- A text that waits is there again after a reload, and still needs your **Save**.
+- If saving gets no answer, **Look first** puts the form aside until you choose **Show it**.
 - A link with more than 20,000 characters is not opened.
 
 Earlier versions saved the text without asking. For an automation that needs that, use

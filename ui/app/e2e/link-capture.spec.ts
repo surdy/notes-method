@@ -137,8 +137,53 @@ test('a text that could not be saved stays', async ({ page }) => {
 	await expect(save(page)).toBeEnabled();
 });
 
+test('after a lost answer the user can look first, and nothing is saved twice', async ({ page }) => {
+	await openApp(page);
+	let requests = 0;
+	await page.route('**/capture', (route) => {
+		requests += 1;
+		return route.abort('connectionreset');
+	});
+	await openLink(page, 'one');
+	await expect(text(page)).toHaveValue('one', { timeout: 60_000 });
+	await save(page).click();
+	await expect(form(page).getByRole('alert')).toContainText('may have done it even so');
+	await form(page).getByRole('button', { name: 'Look first' }).click();
+	await expect(form(page)).toHaveCount(0);
+	await page.waitForTimeout(1500);
+	expect(requests).toBe(1);
+	await page.getByRole('button', { name: 'Show it' }).click();
+	await expect(text(page)).toHaveValue('one');
+});
+
 test('a link also reaches the settings page', async ({ page }) => {
 	await openApp(page, '/app/settings?vault=made-up');
 	await openLink(page, 'one');
 	await expect(text(page)).toHaveValue('one', { timeout: 60_000 });
+});
+
+test('texts of links wait again after a reload, and are still not saved', async ({ page }) => {
+	const saved = await openApp(page);
+	await openLink(page, 'one', 'other vault');
+	await expect(text(page)).toHaveValue('one', { timeout: 60_000 });
+	await openLink(page, 'two');
+	await text(page).fill('one, edited');
+	await page.reload();
+	await expect(text(page)).toHaveValue('one, edited');
+	await expect(form(page)).toContainText('comes from a link');
+	await expect(form(page)).toContainText('other vault');
+	await expect(save(page)).toBeDisabled();
+	await page.keyboard.press('Escape');
+	await expect(text(page)).toHaveValue('one, edited');
+
+	// It never gets into the form of the user's own captures.
+	await form(page).getByRole('button', { name: 'Discard', exact: true }).click();
+	await expect(text(page)).toHaveValue('two');
+	await form(page).getByRole('button', { name: 'Discard', exact: true }).click();
+	await page.reload();
+	await expect(page.getByText('made-up').first()).toBeVisible();
+	await expect(form(page)).toHaveCount(0);
+	await page.keyboard.press('Meta+Shift+n');
+	await expect(page.getByPlaceholder("What's on your mind?")).toHaveValue('');
+	expect(saved).toEqual([]);
 });

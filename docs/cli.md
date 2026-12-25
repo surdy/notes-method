@@ -14,7 +14,9 @@ notesmith [--vault <name|path>] [--url <daemon-url>] [--format text|json] <comma
 | `--url <daemon-url>` | Target a daemon base URL (e.g. `https://host:8443`) instead of the local daemon. Also settable via the `NOTESMITH_URL` env var (the flag wins). A remote daemon is used as-is and never auto-started; terminate TLS with a reverse proxy. The daemon must know the host name ([`allowed_hosts`](vault-configuration.md#who-may-use-the-daemon)), unless the proxy replaces it. Reverse-proxy subpaths are supported (`https://host/notesmith`). | local daemon |
 | `--format text\|json` | Output format | `text` (JSON when piped) |
 
-`--url` / `NOTESMITH_URL` applies to all daemon-backed commands (query, note, search, reindex, task, capture, template, route, daily, periodic, url-open, ai, and `mcp start`). The `daemon` lifecycle subcommands always manage the **local** daemon and ignore the override.
+`--url` / `NOTESMITH_URL` applies to all daemon-backed commands (query, note, search, reindex, task, capture, template, route, daily, periodic, clip, url-open, ai, and `mcp start`). The `daemon` lifecycle subcommands always manage the **local** daemon and ignore the override.
+
+If something other than a Notesmith daemon answers at the address, remote or local, these commands fail with `what answers at <address> is not a Notesmith daemon`, and do nothing.
 
 ---
 
@@ -68,9 +70,11 @@ It also writes daily-rotated daemon logs to the platform log directory (`~/Libra
 On startup it also runs SQLite/Tantivy integrity checks and automatically rebuilds corrupted cache artifacts from markdown files.
 A corrupt `cache.sqlite` is kept next to the new one as `cache.sqlite.corrupt.<YYYYMMDDhhmmss>`, and can be deleted. The empty `cache.sqlite.lock` belongs to the cache; leave it in place.
 
+When the folder of a vault is missing or cannot be read, the daemon runs without that vault and [opens it later](vault-configuration.md#when-the-folder-of-a-vault-is-missing).
+
 When the cache or the search index of a vault cannot be used, the daemon starts without that vault and logs the reason:
 
-- **Another process keeps it locked.** The daemon waits up to 5 seconds, for all vaults together. It tries the vault again later, at least once a minute, and loads it as soon as the other process is done. Hooks, the automatic daily note and git sync stay off for such a vault until you restart the daemon.
+- **Another process keeps it locked.** The daemon waits up to 5 seconds, for all vaults together. It tries the vault again later, at least once a minute, and loads it as soon as the other process is done.
 - **Any other error.** Check the permissions of the file named in the log and the free space on the disk. If that does not help, stop Notesmith and delete that file (`cache.sqlite`) or folder (`tantivy`). It is rebuilt from the notes, which are not touched.
 
 Daemon-backed CLI commands auto-start the daemon when `[daemon].auto_start = true` (the default). Set `auto_start = false` to require manual `notesmith daemon start`.
@@ -177,6 +181,9 @@ List all registered vaults from `~/.config/notesmith/config.toml`.
 ```bash
 notesmith vault list
 ```
+
+A vault whose folder is missing or cannot be read has a second line with the reason; with
+`--format json` that is `problem`. This looks at the folders itself, without the daemon.
 
 ### `vault detect`
 
@@ -295,7 +302,7 @@ Execute read-only SQL against the daemon's SQLite cache. The CLI auto-starts the
 notesmith query sql "SELECT title, updated_at FROM v_notes LIMIT 10"
 ```
 
-Text output renders a formatted table. JSON output returns the full `QueryResult` object.
+Text output renders a formatted table, with a last line that says so if there were more rows. JSON output returns the full `QueryResult` object. See [the limits of a query](sql-views.md#limits-of-a-query).
 
 **Examples:**
 
@@ -303,11 +310,11 @@ Text output renders a formatted table. JSON output returns the full `QueryResult
 # List active customers
 notesmith query sql "SELECT n.title, state.value AS state FROM v_notes n JOIN v_fields note_type ON note_type.vault_name = n.vault_name AND note_type.note_path = n.path AND note_type.key = 'type' LEFT JOIN v_fields state ON state.vault_name = n.vault_name AND state.note_path = n.path AND state.key = 'state' WHERE note_type.value = 'customer' AND state.value = 'Active'"
 
-# Find blocked tasks
-notesmith query sql "SELECT text, note_path FROM v_tasks WHERE status = 'blocked'" --format json | jq '.'
+# Find open tasks
+notesmith query sql "SELECT text, note_path FROM v_tasks WHERE status_group = 'open'" --format json | jq '.'
 
 # Count notes by type
-notesmith query sql "SELECT type, COUNT(*) as count FROM v_notes GROUP BY type ORDER BY count DESC"
+notesmith query sql "SELECT value AS type, COUNT(*) AS count FROM v_fields WHERE key = 'type' GROUP BY value ORDER BY count DESC"
 ```
 
 ---
@@ -383,6 +390,10 @@ Each pass is incremental and content-hash driven:
 - **new** documents are extracted into a fresh sidecar note (`status: ingested`)
 - **unchanged** documents (same content hash) are skipped
 - **changed** documents are re-extracted (reingested)
+- a document's note is named after it, without the extension. If another note has
+  that name (one of yours, or the one of `report.docx` next to `report.pdf`), the
+  new note gets a number, such as `report (1).md`. It keeps that name in later
+  passes: `source_path` in its frontmatter says which document it belongs to
 - a **renamed** raw file (same content at a new path) moves its note without
   re-extraction
 - **failed** extractions (`status: failed`) are recorded and retried next pass
@@ -530,7 +541,8 @@ notesmith transcribe --drain --format json   # machine-readable report
   instead of a text summary.
 
 Each drained item becomes a note under the vault's `[transcribe] notes_dir`
-(default `transcribed/`). YouTube items with no captions are acquired by
+(default `transcribed/`). If there is a note with the same name, the new one gets
+a number. YouTube items with no captions are acquired by
 downloading the audio-only stream and transcribing it — this requires a build
 with the `youtube-audio` feature (and `local-whisper` for a real transcript);
 lean builds report such items as `failed` with an `Unsupported` reason and retry
@@ -651,7 +663,8 @@ score a run by what it actually did to the vault (ADR 0025 amendment):
 
   A non-empty result (or a single truthy scalar) is **success**; an empty /
   false result is a **failure** (reason `success_when predicate not
-  satisfied`); a SQL error or a non-SELECT statement is a job-config failure
+  satisfied`); a SQL error, a non-SELECT statement or a query that takes longer
+  than 10 seconds is a job-config failure
   carrying the error. When present, `success_when` **overrides** the default
   write-attribution verdict (including `no_writes`) — the write metadata is
   still recorded. It is SELECT-only, reusing the same read-only guard as prompt
@@ -706,6 +719,8 @@ Create a note in the vault root by default.
 notesmith note create "Follow Up" [--folder Customers/Acme] [--content "Body text"]
 ```
 
+Fails if there is a note with that name; the note stays as it is.
+
 ### `note get`
 
 Fetch a note by vault-relative path.
@@ -748,6 +763,8 @@ Move a note to a new vault-relative path.
 ```bash
 notesmith note move General/Follow\ Up.md Customers/Acme/Follow\ Up.md
 ```
+
+Fails if there is something at the new path already; both notes stay as they are.
 
 All create/put/append writes run through the save pipeline, which trims trailing whitespace, normalizes the trailing newline, and auto-maintains `created`/`updated` frontmatter fields when frontmatter is present.
 
@@ -969,7 +986,9 @@ Text output prints just the rendered content. JSON output returns `{ path, conte
 
 ### `template instantiate <name> [--prompt KEY=VALUE ...]`
 
-Render and create the note at the computed output path.
+Render and create the note at the computed output path, and print the path.
+
+An existing note is never replaced. If the name is taken, the new note gets a number, such as `Acme (1).md`. `url-open` with a `new` link does the same.
 
 ```bash
 notesmith template instantiate external-meeting --prompt customer=Acme --prompt title="Q2 Check-in"
@@ -1174,6 +1193,8 @@ notesmith url-open "notesmith://user/standup?date=2026-05-10"
 | `notesmith://user/{action}?params…` | Run a user-defined action from `.notesmith/url-actions.yaml` |
 
 A note path that leads out of the vault, such as one with `..`, is refused.
+
+In `url-actions.yaml`, a `{parameter}` in the `path` of an `api` step stays in its place: characters such as `/`, `?` and `&` are encoded, so that a link cannot choose another route or add to the query. Values that are empty or have `..` in them are refused in a path. Bodies take values as text.
 
 **Captures save at once.** In the desktop app, a capture link only fills in a form, because any
 website can open it. Whoever runs `url-open` has asked for it, so it saves the text right away

@@ -6,7 +6,7 @@ mod slow;
 
 use notesmith_ofm::html::{Options, write};
 use notesmith_ofm::metadata::extract;
-use notesmith_ofm::{Document, Kind, NoFiles, NodeId, Refusal, parse, parse_counting};
+use notesmith_ofm::{Document, Kind, NoFiles, NodeId, Refusal, count_all, parse, parse_counting};
 use std::time::Instant;
 
 /// Spans are on characters, inside of their parent and in order, and blocks have all of the text but
@@ -30,6 +30,7 @@ fn check(source: &str) {
                         | Kind::Title
                         | Kind::Alt
                         | Kind::Label
+                        | Kind::TableCell
                 )
         );
         if let Some(parent) = note.parent(id) {
@@ -131,7 +132,7 @@ fn is_marker(note: &Document, id: NodeId, text: &str) -> bool {
 
 #[test]
 fn random_notes() {
-    const PIECES: [&str; 96] = [
+    const PIECES: [&str; 100] = [
         "[",
         "[",
         "]",
@@ -219,6 +220,10 @@ fn random_notes() {
         "---",
         "---\n",
         "|",
+        "\\|",
+        "|\n",
+        "a|\n-|\n",
+        "\n|-|:-:|\n",
         "$$",
         "%%",
         "\\",
@@ -268,13 +273,12 @@ fn steps_grow_with_the_note() {
 /// The example `slow` does this with more texts and longer ones, and with their times.
 #[test]
 fn random_texts_take_no_longer_if_they_are_longer() {
-    let per_byte = |text: &str| Some(parse_counting(text).ok()?.1 as f64 / text.len() as f64);
+    let per_byte = |text: &str| count_all(text).unwrap() as f64 / text.len() as f64;
     for text in slow::texts(1).take(1_000) {
-        let [small, large] = [1 << 12, 1 << 15].map(|bytes| per_byte(&text.of_length(bytes)));
-        // Its two parts can differ by the number of their marks.
-        let grows = matches!((small, large), (Some(small), Some(large)) if large > 3.0 * small);
-        let is_refused = large.is_none() && !text.has_containers();
-        assert!(!grows && !is_refused, "{text:?}: {small:?}, then {large:?}");
+        let growth = text.growth([1 << 12, 1 << 15], per_byte).1;
+        assert!(growth <= 3.0, "{text:?}: {growth} times as much");
+        let is_refused = parse(&text.of_length(1 << 15)).is_err();
+        assert!(!is_refused || text.has_containers(), "{text:?} is refused");
     }
 }
 
@@ -298,14 +302,14 @@ fn blank_lines_in_lists_take_the_most() {
 fn steps_are_counted() {
     let expected = [
         ("a b\n", 40),
-        ("# a\n===\n***\n a\n--\n", 170),
-        ("%%\na\n%%\na\n$$\nb\n$$\n", 145),
+        ("# a\n===\n***\n a\n--\n", 174),
+        ("%%\na\n%%\na\n$$\nb\n$$\n", 150),
         ("```a\nb\n```\n\tc\n\n", 104),
         ("a ` `b` ``\\*\n", 119),
-        ("a   \nb\n", 61),
+        ("a   \nb\n", 65),
         ("[[a#b|c]] ![[a]]\n", 114),
-        ("> a\n  > b\nc\n1\n\n", 214),
-        ("- a\n  b\n\n   \n- c\nd\n12. e\n", 468),
+        ("> a\n  > b\nc\n1\n\n", 215),
+        ("- a\n  b\n\n   \n- c\nd\n12. e\n", 470),
         ("-   a\n\n\u{a0}b\n", 190),
         ("<b>\n\n<p>\nc\n\n<!--\n-->", 199),
         ("a <b c='d'> </b> <e\n", 143),
@@ -321,7 +325,12 @@ fn steps_are_counted() {
         ("a_b@c.d e@f www.g_h &copy@ &lt;\n", 263),
         ("https://a.b/c(d)).;&lt; www.e.f\n", 228),
         ("www.a.b/c)(d)www.e.f\n", 172),
+        ("a #b_c#1 #2 $d$ #e\n", 123),
+        ("a ^b ^c\n\n^d\n", 123),
         ("==www.a.b/c==d www.e\n", 163),
+        ("a %%b%% %%c\n", 84),
+        ("a\n%% b\n\nc %% d\n", 153),
+        ("a|b\n-|:-\n c\\||d|\n", 127),
         ("[a]: b\n[c d]: <e> 'f'\n\n[a][c D] [e]\n", 251),
     ];
     let counted = expected.map(|(source, _)| (source, parse_counting(source).unwrap().1));

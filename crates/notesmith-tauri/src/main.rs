@@ -48,7 +48,11 @@ use std::os::unix::process::ExitStatusExt;
 mod agent_bridge;
 mod agent_diag;
 mod agent_path;
+mod approval;
 mod deep_link;
+mod dialog;
+mod navigation;
+mod server_edits;
 
 use deep_link::{CheckedAction, LinkAction, PageMessage, Refusal};
 
@@ -408,6 +412,7 @@ impl WindowConnections {
 /// flush. The timestamp gates noisy geometry-change writes during a drag.
 #[derive(Default)]
 struct WindowsPersistState {
+    saver: windows_persist::WindowsSaver,
     inner: Mutex<WindowsPersistInner>,
 }
 
@@ -472,8 +477,10 @@ fn main() {
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_deep_link::init())
         .plugin(tauri_plugin_notification::init())
-        .plugin(tauri_plugin_shell::init())
         .manage(ExitState::default())
+        .manage(navigation::TrustedDaemons::default())
+        .manage(navigation::WindowServers::default())
+        .manage(PickedFolders::default())
         .manage(LastQuitAttempt::default())
         .manage(DaemonProcessState::default())
         .manage(ServersState::default())
@@ -1531,7 +1538,7 @@ fn ensure_main_window<R: Runtime>(app: &AppHandle<R>) -> Result<(), DynError> {
 
     if let Some(window) = app.get_webview_window(MAIN_WINDOW_LABEL) {
         if window.url()?.as_str() != app_url.as_str() {
-            window.navigate(app_url)?;
+            navigation::go_to(&window, app_url)?;
         }
         return Ok(());
     }
@@ -1546,7 +1553,12 @@ fn ensure_main_window<R: Runtime>(app: &AppHandle<R>) -> Result<(), DynError> {
         .ok_or_else(|| std::io::Error::other("missing main window config"))?;
 
     window_config.url = webview_url_for_app(app_url);
-    WebviewWindowBuilder::from_config(app, &window_config)?.build()?;
+    navigation::build_window(
+        app,
+        &window_config.label,
+        &window_config.url,
+        WebviewWindowBuilder::from_config(app, &window_config)?,
+    )?;
     Ok(())
 }
 
@@ -1555,7 +1567,7 @@ fn ensure_settings_window<R: Runtime>(app: &AppHandle<R>) -> Result<(), DynError
 
     if let Some(window) = app.get_webview_window(SETTINGS_WINDOW_LABEL) {
         if window.url()?.as_str() != settings_url.as_str() {
-            window.navigate(settings_url)?;
+            navigation::go_to(&window, settings_url)?;
         }
         return Ok(());
     }
@@ -1572,7 +1584,12 @@ fn ensure_settings_window<R: Runtime>(app: &AppHandle<R>) -> Result<(), DynError
     window_config.label = SETTINGS_WINDOW_LABEL.to_string();
     window_config.url = webview_url_for_app(settings_url);
     window_config.title = "Notesmith Settings".to_string();
-    WebviewWindowBuilder::from_config(app, &window_config)?.build()?;
+    navigation::build_window(
+        app,
+        &window_config.label,
+        &window_config.url,
+        WebviewWindowBuilder::from_config(app, &window_config)?,
+    )?;
     Ok(())
 }
 
@@ -1613,7 +1630,7 @@ fn ensure_vault_window_for<R: Runtime>(
 
     if let Some(window) = app.get_webview_window(&label) {
         if window.url()?.as_str() != target_url.as_str() {
-            window.navigate(target_url)?;
+            navigation::go_to(&window, target_url)?;
         }
         app.state::<WindowConnections>()
             .insert(label.clone(), window_context);
@@ -1632,7 +1649,12 @@ fn ensure_vault_window_for<R: Runtime>(
     window_config.label = label.clone();
     window_config.url = webview_url_for_app(target_url);
     window_config.title = "Notesmith".to_string();
-    WebviewWindowBuilder::from_config(app, &window_config)?.build()?;
+    navigation::build_window(
+        app,
+        &window_config.label,
+        &window_config.url,
+        WebviewWindowBuilder::from_config(app, &window_config)?,
+    )?;
 
     app.state::<WindowConnections>()
         .insert(label.clone(), window_context);
@@ -1710,12 +1732,11 @@ fn persist_open_windows<R: Runtime>(app: &AppHandle<R>) -> io::Result<()> {
         return Ok(());
     };
 
-    let entries = snapshot_window_entries(app);
-    let file = WindowsFile {
+    let saver = &app.state::<WindowsPersistState>().inner().saver;
+    saver.save(&path, || WindowsFile {
         version: windows_persist::SCHEMA_VERSION,
-        windows: dedupe_latest_per_vault(entries),
-    };
-    windows_persist::save(&path, &file)
+        windows: dedupe_latest_per_vault(snapshot_window_entries(app)),
+    })
 }
 
 fn snapshot_window_entries<R: Runtime>(app: &AppHandle<R>) -> Vec<WindowEntry> {
@@ -2013,15 +2034,19 @@ async fn handle_startup_state<R: Runtime>(
 
 fn show_splash_window<R: Runtime>(app: &AppHandle<R>) -> Result<(), DynError> {
     if app.get_webview_window(SPLASH_WINDOW_LABEL).is_none() {
-        WebviewWindowBuilder::new(app, SPLASH_WINDOW_LABEL, internal_url("/splash"))
-            .title("Notesmith")
-            .inner_size(320.0, 220.0)
-            .resizable(false)
-            .decorations(false)
-            .center()
-            .visible(true)
-            .skip_taskbar(true)
-            .build()?;
+        navigation::build_window(
+            app,
+            SPLASH_WINDOW_LABEL,
+            &internal_url("/splash"),
+            WebviewWindowBuilder::new(app, SPLASH_WINDOW_LABEL, internal_url("/splash"))
+                .title("Notesmith")
+                .inner_size(320.0, 220.0)
+                .resizable(false)
+                .decorations(false)
+                .center()
+                .visible(true)
+                .skip_taskbar(true),
+        )?;
     }
 
     if let Some(window) = app.get_webview_window(SPLASH_WINDOW_LABEL) {
@@ -2048,13 +2073,17 @@ fn show_fallback_window<R: Runtime>(
         .expect("internal html state poisoned")
         .fallback = Some(fallback_html(&view));
 
-    WebviewWindowBuilder::new(app, FALLBACK_WINDOW_LABEL, internal_url("/fallback"))
-        .title("Notesmith")
-        .inner_size(width, height)
-        .resizable(resizable)
-        .center()
-        .skip_taskbar(true)
-        .build()?;
+    navigation::build_window(
+        app,
+        FALLBACK_WINDOW_LABEL,
+        &internal_url("/fallback"),
+        WebviewWindowBuilder::new(app, FALLBACK_WINDOW_LABEL, internal_url("/fallback"))
+            .title("Notesmith")
+            .inner_size(width, height)
+            .resizable(resizable)
+            .center()
+            .skip_taskbar(true),
+    )?;
 
     Ok(())
 }
@@ -2107,7 +2136,21 @@ fn app_url_for_server<R: Runtime>(
     let settings = settings_for_server(app, server_id);
     let (_mode, url) =
         connection_window_url(&settings.daemon_url, settings.external_url, route, vault);
-    Url::parse(&url).map_err(Into::into)
+    let url = Url::parse(&url)?;
+    navigation::trust_daemon(app, &url)?;
+    Ok(url)
+}
+
+/// The page of the app that belongs in the window `label`.
+fn home_url<R: Runtime>(app: &AppHandle<R>, label: &str) -> Result<Url, DynError> {
+    match app.state::<WindowConnections>().context_for_label(label) {
+        Some(WindowContext::VaultScoped { server_id, vault }) => {
+            app_url_for_server(app, &server_id, "/", Some(&vault))
+        }
+        _ if label == SETTINGS_WINDOW_LABEL => current_settings_app_url(app),
+        _ if label == MAIN_WINDOW_LABEL => current_app_url(app),
+        _ => Err(io::Error::other("this window has no page of the app").into()),
+    }
 }
 
 /// Daemon settings for the **active connection** — the default used by Global
@@ -2731,22 +2774,23 @@ fn daemon_log_file_path() -> Option<PathBuf> {
     }
 }
 
-fn open_with_system_app(path: &Path) -> Result<(), DynError> {
+/// `target` is a path, or a web address that starts with its scheme.
+fn open_with_system_app(target: impl AsRef<std::ffi::OsStr>) -> Result<(), DynError> {
     #[cfg(target_os = "macos")]
     {
-        std::process::Command::new("open").arg(path).spawn()?;
+        std::process::Command::new("open").arg(target).spawn()?;
         return Ok(());
     }
 
     #[cfg(target_os = "linux")]
     {
-        std::process::Command::new("xdg-open").arg(path).spawn()?;
+        std::process::Command::new("xdg-open").arg(target).spawn()?;
         return Ok(());
     }
 
     #[cfg(target_os = "windows")]
     {
-        std::process::Command::new("explorer").arg(path).spawn()?;
+        std::process::Command::new("explorer").arg(target).spawn()?;
         return Ok(());
     }
 
@@ -2964,6 +3008,11 @@ async fn open_folder_as_vault(
     // window falls back to the active connection.
     let target = window_connection_target(&app, window.label());
 
+    let picked = app.state::<PickedFolders>();
+    if !target.remote && !picked.allow(Path::new(&path), create.unwrap_or(false)) {
+        return Err("Choose the folder with the folder picker first.".to_string());
+    }
+
     let existing: Vec<String> = if !target.remote {
         notesmith_config::GlobalConfig::load()
             .map_err(|error| error.to_string())?
@@ -2983,7 +3032,9 @@ async fn open_folder_as_vault(
         body["kit"] = serde_json::Value::String(kit.to_string());
     }
 
-    let client = reqwest::Client::new();
+    let client = server_edits::client_builder()
+        .build()
+        .map_err(|error| error.to_string())?;
     let response = with_bearer(client.post(&url), target.token.as_deref())
         .json(&body)
         .send()
@@ -3102,6 +3153,50 @@ fn show_folder_dialog() -> Option<std::path::PathBuf> {
         .pick_folder()
 }
 
+/// Folders the user chose in the picker. A page cannot make up others.
+#[derive(Default)]
+struct PickedFolders(Mutex<Vec<PathBuf>>);
+
+impl PickedFolders {
+    fn add(&self, folder: PathBuf) {
+        self.0.lock().expect("picked folders poisoned").push(folder);
+    }
+
+    /// Whether the user chose `folder`, or the folder in which it will be created.
+    fn allow(&self, folder: &Path, create: bool) -> bool {
+        let picked = self.0.lock().expect("picked folders poisoned");
+        let is_picked = |path: &Path| picked.iter().any(|folder| folder == path);
+        is_picked(folder)
+            || create && folder.file_name().is_some() && folder.parent().is_some_and(is_picked)
+    }
+}
+
+/// Run a dialog of rfd where the platform needs it; see [`pick_vault_folder`].
+async fn on_dialog_thread<T: Send + 'static>(
+    app: &tauri::AppHandle,
+    dialog: impl FnOnce() -> T + Send + 'static,
+) -> Result<T, String> {
+    #[cfg(target_os = "linux")]
+    {
+        let _ = app; // only needed to reach the main thread
+        tauri::async_runtime::spawn_blocking(dialog)
+            .await
+            .map_err(|error| format!("The dialog failed: {error}"))
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    {
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        app.run_on_main_thread(move || {
+            // Receiver may have been dropped if the command was cancelled; ignore.
+            let _ = tx.send(dialog());
+        })
+        .map_err(|error| format!("Failed to open a dialog on the main thread: {error}"))?;
+        rx.await
+            .map_err(|error| format!("The dialog was dropped before it answered: {error}"))
+    }
+}
+
 /// Open a native folder picker and return the absolute path the user selected.
 ///
 /// Returns `Ok(None)` when the user cancels the dialog. The path is validated
@@ -3119,25 +3214,7 @@ fn show_folder_dialog() -> Option<std::path::PathBuf> {
 /// main thread would freeze the app. We call it from a worker thread instead.
 #[tauri::command]
 async fn pick_vault_folder(app: tauri::AppHandle) -> Result<Option<String>, String> {
-    #[cfg(target_os = "linux")]
-    let picked = {
-        let _ = app; // only needed to reach the main thread
-        tauri::async_runtime::spawn_blocking(show_folder_dialog)
-            .await
-            .map_err(|error| format!("Folder picker failed: {error}"))?
-    };
-
-    #[cfg(not(target_os = "linux"))]
-    let picked = {
-        let (tx, rx) = tokio::sync::oneshot::channel::<Option<std::path::PathBuf>>();
-        app.run_on_main_thread(move || {
-            // Receiver may have been dropped if the command was cancelled; ignore.
-            let _ = tx.send(show_folder_dialog());
-        })
-        .map_err(|error| format!("Failed to dispatch folder picker to main thread: {error}"))?;
-        rx.await
-            .map_err(|error| format!("Folder picker dropped before returning: {error}"))?
-    };
+    let picked = on_dialog_thread(&app, show_folder_dialog).await?;
 
     let Some(path) = picked else {
         return Ok(None);
@@ -3149,6 +3226,7 @@ async fn pick_vault_folder(app: tauri::AppHandle) -> Result<Option<String>, Stri
         .to_str()
         .ok_or_else(|| "Selected path contains invalid UTF-8".to_string())?
         .to_string();
+    app.state::<PickedFolders>().add(path);
     Ok(Some(path_str))
 }
 
@@ -3202,22 +3280,31 @@ fn connection_cached_vaults(app: tauri::AppHandle) -> Vec<ConnectionCachedVaults
     cached_vaults_for_settings(&servers, &cache, SystemTime::now(), VAULT_CACHE_TTL)
 }
 
-/// Add a new server. Validates the name and URL; returns the created entry.
+/// Add a new server after the user allowed it. Validates the name and URL; returns the created
+/// entry.
 #[tauri::command]
-fn connection_add(
+async fn connection_add(
     app: tauri::AppHandle,
     name: String,
     url: String,
     token: Option<String>,
 ) -> Result<ServerView, String> {
-    let view = app.state::<ServersState>().mutate(|file| {
-        let id = file
-            .add(ServerInput { name, url, token })
-            .map_err(|error| error.to_string())?;
-        Ok::<_, String>(file.get(&id).expect("entry was just added").view())
-    })?;
+    let view = server_edits::add(
+        &app.state::<ServersState>(),
+        &companion_memory(),
+        ServerInput { name, url, token },
+        |changes| approval::ask(&app, changes),
+    )
+    .await?;
     tauri::async_runtime::spawn(refresh_vault_cache(app.clone()));
     Ok(view)
+}
+
+fn companion_memory() -> notesmith_config::CompanionMemoryConfig {
+    notesmith_config::GlobalConfig::load()
+        .unwrap_or_default()
+        .mcp
+        .companion_memory
 }
 
 /// User-facing message for the open-window guard on destructive server edits
@@ -3228,37 +3315,33 @@ fn open_windows_guard_message(name: &str, count: usize, action: &str) -> String 
 }
 
 /// Update an existing server. Omitted fields are left unchanged; a blank
-/// `token` clears the stored credential.
+/// `token` clears the stored credential, and so does a URL with another origin.
 ///
-/// **URL changes are blocked while windows are open** against this server, so a
-/// live window never silently swaps the daemon it talks to (ADR 0017 Phase D).
-/// Rename and token edits are always allowed.
+/// **URL changes are asked, and blocked while windows are open** against this
+/// server, so a live window never silently swaps the daemon it talks to (ADR
+/// 0017 Phase D). Rename and token edits are always allowed.
 #[tauri::command]
-fn connection_update(
+async fn connection_update(
     app: tauri::AppHandle,
     id: String,
     name: Option<String>,
     url: Option<String>,
     token: Option<String>,
 ) -> Result<ServerView, String> {
-    if let Some(current) = app.state::<ServersState>().snapshot().get(&id) {
-        let view = current.view();
-        if servers::update_changes_url(&view.url, &url) {
-            let open = app.state::<WindowConnections>().windows_for_server(&id);
-            if !open.is_empty() {
-                return Err(open_windows_guard_message(
-                    &view.name,
-                    open.len(),
-                    "changing its URL",
-                ));
-            }
-        }
-    }
-    let view = app.state::<ServersState>().mutate(|file| {
-        file.update(&id, name, url, token)
-            .map_err(|error| error.to_string())?;
-        Ok::<_, String>(file.get(&id).expect("entry exists after update").view())
-    })?;
+    let open_windows = || {
+        app.state::<WindowConnections>()
+            .windows_for_server(&id)
+            .len()
+    };
+    let view = server_edits::update(
+        &app.state::<ServersState>(),
+        &companion_memory(),
+        &id,
+        server_edits::Patch { name, url, token },
+        open_windows,
+        |changes| approval::ask(&app, changes),
+    )
+    .await?;
     tauri::async_runtime::spawn(refresh_vault_cache(app.clone()));
     Ok(view)
 }
@@ -3293,6 +3376,8 @@ fn connection_remove(app: tauri::AppHandle, id: String) -> Result<(), String> {
 /// for a remote daemon. When switching the default to local, the local daemon
 /// is started if it isn't already running so the default connection is live;
 /// switching to remote never spawns one.
+///
+/// This is not asked, because the user allowed every address in the list when it was saved.
 #[tauri::command]
 async fn connection_set_active(
     app: tauri::AppHandle,
@@ -3356,7 +3441,7 @@ const VAULT_REFRESH_TIMEOUT: Duration = Duration::from_secs(4);
 const VAULT_FOCUS_REFRESH_DEBOUNCE: Duration = Duration::from_secs(5);
 
 fn build_vault_refresh_client() -> Option<reqwest::Client> {
-    match reqwest::Client::builder()
+    match server_edits::client_builder()
         .timeout(VAULT_REFRESH_TIMEOUT)
         .build()
     {
@@ -3489,7 +3574,7 @@ async fn probe_daemon(url: &str, token: Option<&str>) -> ConnectionTestResult {
     if base.is_empty() {
         return ConnectionTestResult::unreachable("Enter a server URL");
     }
-    let client = match reqwest::Client::builder()
+    let client = match server_edits::client_builder()
         .timeout(CONNECTION_PROBE_TIMEOUT)
         .build()
     {
@@ -3571,6 +3656,24 @@ mod tests {
     };
     use notesmith_tauri::servers::{ServerEntry, ServersFile};
     use notesmith_tauri::vault_cache::RefreshOutcome;
+
+    #[test]
+    fn only_picked_folders_become_vaults() {
+        let picked = super::PickedFolders::default();
+        picked.add("/home/me/Notes".into());
+        let allow = |folder: &str, create| picked.allow(std::path::Path::new(folder), create);
+        assert!(allow("/home/me/Notes", false));
+        assert!(allow("/home/me/Notes/New", true));
+        for (folder, create) in [
+            ("/home/me/Notes/New", false),
+            ("/home/me", true),
+            ("/home/me/Notes/..", true),
+            ("/home/me/Notes/a/b", true),
+            ("/etc", false),
+        ] {
+            assert!(!allow(folder, create), "{folder}");
+        }
+    }
 
     #[test]
     fn refusal_message_is_the_text_of_the_daemon() {

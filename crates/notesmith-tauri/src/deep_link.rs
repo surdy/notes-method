@@ -391,8 +391,8 @@ mod tests {
             }
             let source = std::fs::read_to_string(&path).unwrap();
             for name in ["eval", "eval_with_callback", "initialization_script"] {
-                let call = format!(".{name}(");
-                for line in source.lines().filter(|line| line.contains(&call)) {
+                // Also `WebviewWindow::eval(&window, …)`, or the function without a call.
+                for line in source.lines().filter(|line| names(line, name)) {
                     calls.push(line.trim().to_string());
                 }
             }
@@ -401,5 +401,20 @@ mod tests {
             calls,
             ["if let Err(error) = window.eval(message.script()) {"]
         );
+        for call in [
+            "w.eval(x)",
+            "WebviewWindow::eval(&w, x)",
+            "<_>::eval (x)",
+            "let f = Webview::eval;",
+        ] {
+            assert!(names(call, "eval"), "{call}");
+        }
+        assert!(!names("// evaluate the medieval", "eval"));
+    }
+
+    /// Whether `line` has `name` as a word of its own.
+    fn names(line: &str, name: &str) -> bool {
+        line.split(|c: char| !c.is_alphanumeric() && c != '_')
+            .any(|word| word == name)
     }
 }

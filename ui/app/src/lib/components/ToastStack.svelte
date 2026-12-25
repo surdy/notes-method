@@ -66,6 +66,7 @@
 		margin: 0;
 		font-size: 14px;
 		line-height: 1.4;
+		overflow-wrap: anywhere;
 	}
 
 	.toast-dismiss {
