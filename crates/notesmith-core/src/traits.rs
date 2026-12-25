@@ -22,8 +22,9 @@ pub trait VaultEngine: Send + Sync {
     fn move_path(&self, root: &Path, from: &VaultPath, to: &VaultPath) -> Result<()>;
     /// Move a note and give it the text `content`, but only if it still has the text with
     /// `expected_hash`; otherwise nothing changes and the result is a
-    /// [`WriteResult::Conflict`]. No other request can save or move the note between the two
-    /// steps, and the new text is never at the old place. With `replace`, a note at `to` is replaced, and stays if the move fails.
+    /// [`WriteResult::Conflict`]. The new note is saved first and the old one removed last, so if
+    /// this ends in the middle, both are there. No other request can save the old one in between.
+    /// With `replace`, a note at `to` is replaced, and stays if the new one cannot be saved.
     fn move_changed(
         &self,
         root: &Path,

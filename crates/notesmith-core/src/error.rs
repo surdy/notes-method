@@ -31,6 +31,20 @@ pub enum NotesmithError {
     #[error("nothing was saved: {path} is read-only")]
     ReadOnly { path: VaultPath },
 
+    /// No file can be created, replaced or removed in the folder of the note.
+    #[error("nothing was saved at {path}: its folder may not be written to")]
+    FolderReadOnly { path: VaultPath },
+
+    /// A note was moved and changed, but the one at the old place is still there as well.
+    #[error(
+        "the note is saved at {to}, but {from} could not be removed, so both are there: {reason}"
+    )]
+    OldNoteLeft {
+        from: VaultPath,
+        to: VaultPath,
+        reason: std::io::Error,
+    },
+
     /// Another request or program moved the folder of a note while the note was written.
     #[error("nothing was saved at {path}: its folder was moved or deleted in the meantime")]
     FolderGone { path: VaultPath },

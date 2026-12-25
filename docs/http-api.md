@@ -46,6 +46,8 @@ A request that would change the text of a note answers `403` if the note is mark
 { "error": "note_read_only", "message": "nothing was saved: a.md is read-only", "path": "a.md" }
 ```
 
+If the folder of the note may not be written to, the answer is `403` with `"error": "folder_read_only"`. Some drives and network shares show all files as read-only. Every save there fails with one of these two reasons, until the drive is connected with the right to write.
+
 A note cannot be moved into a linked folder that is on another disk or file system: `400`.
 
 ## Version Negotiation
@@ -1515,7 +1517,7 @@ Apply routing rules to move notes to their destinations. Routing applies configu
 }
 ```
 
-A text that somebody saves at the same moment is never replaced by an older one: it is read again, and filed by the rule that matches it. With `on_exists: overwrite`, the note at the destination is replaced in one step, and stays if the move fails. A note is moved and changed at once: requests that fail leave it unchanged at its old place.
+A text that somebody saves at the same moment is never replaced by an older one: it is read again, and filed by the rule that matches it. With `on_exists: overwrite`, the note at the destination is replaced in one step, and stays if the move fails. The note is saved with its changes at the destination before the old one is removed, so requests that fail leave it unchanged at its old place. If the old one cannot be removed, the answer is `500` with `"error": "old_note_left"`, and both are there.
 
 **Errors:** as for `route/preview`, and
 - `409` — there is a file at the destination already, or the note was saved again each time it was to be filed; it stays as it is. Notes of the request that were filed before it stay filed

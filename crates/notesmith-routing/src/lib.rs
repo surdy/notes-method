@@ -183,6 +183,8 @@ impl From<notesmith_core::NotesmithError> for RoutingError {
             notesmith_core::NotesmithError::NoteNotFound { .. }
             | notesmith_core::NotesmithError::FolderGone { .. }
             | notesmith_core::NotesmithError::ReadOnly { .. }
+            | notesmith_core::NotesmithError::FolderReadOnly { .. }
+            | notesmith_core::NotesmithError::OldNoteLeft { .. }
             | notesmith_core::NotesmithError::InvalidPath { .. } => Self::Note(error),
             other => Self::VaultError(other.to_string()),
         }

@@ -1706,6 +1706,64 @@ async fn patch_note_conflicts_on_a_stale_hash() {
     server.server.abort();
 }
 
+/// A folder that nobody may write to. Root may, so the test says nothing then.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_closed_folder_is_the_reason_and_no_io_error() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let server = TestServer::with_files(&[("In/n.md", "old")]).await;
+    let folder = server.root.join("In");
+    let allow = |mode| fs::set_permissions(&folder, fs::Permissions::from_mode(mode)).unwrap();
+    allow(0o555);
+    let is_root = fs::write(folder.join("probe"), "").is_ok();
+    let client = reqwest::Client::new();
+    use reqwest::Method;
+    let mut answers = Vec::new();
+    for (method, path, body) in [
+        (
+            Method::PUT,
+            "notes/In/n.md",
+            serde_json::json!({ "content": "new" }),
+        ),
+        (
+            Method::POST,
+            "notes-append/In/n.md",
+            serde_json::json!({ "content": "new" }),
+        ),
+        (
+            Method::POST,
+            "notes",
+            serde_json::json!({ "title": "New", "content": "new", "folder": "In" }),
+        ),
+    ] {
+        let response = client
+            .request(method, server.url(&format!("/api/v/test-vault/{path}")))
+            .json(&body)
+            .send()
+            .await
+            .unwrap();
+        let status = response.status();
+        answers.push((path, status, response.text().await.unwrap()));
+    }
+    allow(0o755);
+    if !is_root {
+        for (path, status, body) in answers {
+            assert_eq!(status, reqwest::StatusCode::FORBIDDEN, "{path}: {body}");
+            let body: serde_json::Value = serde_json::from_str(&body).unwrap();
+            assert_eq!(body["error"], "folder_read_only", "{path}");
+            let reason = body["message"].as_str().unwrap();
+            assert!(
+                reason.contains("its folder may not be written to"),
+                "{reason}"
+            );
+        }
+        assert_eq!(stored_note(&server, "In/n.md"), "old");
+    }
+
+    server.server.abort();
+}
+
 /// Every request that would change the text of a read-only note is told why it may not.
 #[cfg(unix)]
 #[tokio::test]

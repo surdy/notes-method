@@ -38,14 +38,14 @@ pub(crate) fn lock_changes(path: &Path) -> MutexGuard<'static, ()> {
 }
 
 #[cfg(unix)]
-fn file_system_of(folder: &Path) -> u64 {
+pub(crate) fn file_system_of(folder: &Path) -> u64 {
     use std::os::unix::fs::MetadataExt;
 
     fs::metadata(folder).map_or(0, |folder| folder.dev())
 }
 
 #[cfg(not(unix))]
-fn file_system_of(_: &Path) -> u64 {
+pub(crate) fn file_system_of(_: &Path) -> u64 {
     0
 }
 
