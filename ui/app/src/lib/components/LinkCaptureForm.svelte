@@ -78,6 +78,7 @@
 			<textarea
 				bind:this={textArea}
 				bind:value={capture.text}
+				oninput={() => linkCaptures.keep()}
 				autocapitalize="off"
 				readonly={saving}
 				rows="12"
@@ -101,6 +102,7 @@
 			<span class="label">Title (optional)</span>
 			<input
 				bind:value={capture.title}
+				oninput={() => linkCaptures.keep()}
 				autocapitalize="off"
 				placeholder="From the text if empty"
 				readonly={saving}

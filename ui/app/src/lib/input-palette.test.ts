@@ -75,4 +75,75 @@ describe('inputPalette', () => {
 		expect(inputPalette.request).toBeNull();
 		expect(inputPalette.values).toEqual([]);
 	});
+
+	it('keeps a draft until it is saved, and gives it back', async () => {
+		vi.spyOn(console, 'error').mockImplementation(() => {});
+		const { inputPalette } = await import('./input-palette.svelte.ts');
+		const answers: { resolve: () => void; reject: (cause: Error) => void }[] = [];
+		const open = (key = 'capture:v') =>
+			inputPalette.open({
+				steps: [
+					{ mode: 'text', label: 'Text', required: true },
+					{ mode: 'text', label: 'Folder', defaultValue: 'Inbox' }
+				],
+				onComplete: () =>
+					new Promise<void>((resolve, reject) => answers.push({ resolve, reject })),
+				draft: { key, failure: 'Failed to capture note.' }
+			});
+		open();
+		expect(inputPalette.restored).toBe(false);
+		inputPalette.type('a thought');
+		inputPalette.cancel();
+		expect(inputPalette.request).toBeNull();
+		open('capture:other');
+		expect(inputPalette.typed).toEqual({});
+
+		open();
+		expect(inputPalette.typed).toEqual({ Text: 'a thought' });
+		expect(inputPalette.restored).toBe(true);
+		await inputPalette.submitStep('a thought');
+		let saving = inputPalette.submitStep('Inbox');
+		expect(inputPalette.saving).toBe(true);
+		inputPalette.cancel();
+		await inputPalette.submitStep('Inbox');
+		expect(answers).toHaveLength(1);
+		answers[0].reject(new Error('down'));
+		await saving;
+		expect(inputPalette.currentStep).toBe(0);
+		expect(inputPalette.typed).toEqual({ Text: 'a thought' });
+		expect(inputPalette.error).toContain('Failed to capture note.');
+
+		await inputPalette.submitStep('a thought');
+		saving = inputPalette.submitStep('Inbox');
+		answers[1].resolve();
+		await saving;
+		expect(inputPalette.request).toBeNull();
+		open();
+		expect(inputPalette.typed).toEqual({});
+	});
+
+	it('leaves the form alone that was opened while another one was being saved', async () => {
+		vi.spyOn(console, 'error').mockImplementation(() => {});
+		const { inputPalette } = await import('./input-palette.svelte.ts');
+		const { toastStore } = await import('./toast-store.svelte.ts');
+		const answers: { resolve: () => void; reject: (cause: Error) => void }[] = [];
+		const open = (key: string) =>
+			inputPalette.open({
+				steps: [{ mode: 'text', label: 'Text' }],
+				onComplete: () =>
+					new Promise<void>((resolve, reject) => answers.push({ resolve, reject })),
+				draft: { key, failure: 'Failed.' }
+			});
+		open('a');
+		const saving = inputPalette.submitStep('of a');
+		open('b');
+		inputPalette.type('of b');
+		answers[0].reject(new Error('down'));
+		await saving;
+		expect(inputPalette.typed).toEqual({ Text: 'of b' });
+		expect(inputPalette.error).toBe('');
+		expect(toastStore.toasts).toHaveLength(1);
+		open('a');
+		expect(inputPalette.typed).toEqual({ Text: 'of a' });
+	});
 });

@@ -255,6 +255,9 @@ Available commands include:
 - **Reload Vault** — refresh the note list from the daemon
 - **Toggle View Mode** (**⌘E**) — cycle through source, live preview, and reading
 
+Quick Capture, New Note and the prompts of a template keep what you type until the note is saved. If
+you close the form or saving fails, your text is there when you open it again.
+
 Tips:
 
 - type a few letters from the command name instead of browsing the full list
@@ -449,6 +452,7 @@ A capture link shows its text in a form, with the vault that it names:
   backslash if you want the properties.
 - Invisible characters are removed, and the form says so.
 - Several links wait in line. While you write a quick capture of your own, they wait as well.
+- A text that waits is there again after a reload, and still needs your **Save**.
 - A link with more than 20,000 characters is not opened.
 
 Earlier versions saved the text without asking. For an automation that needs that, use

@@ -116,6 +116,15 @@ onNavigate(path);
 }
 }
 
+/** Shows a note that was just created. It is there, also if this fails. */
+async function openCreated(path: string, onNavigate: (path: string) => void) {
+	try {
+		await reloadAndNavigate(path, onNavigate);
+	} catch (cause) {
+		notifyError('The note was created, but could not be opened.', cause);
+	}
+}
+
 export function buildCommands(vault: string, onNavigate: (path: string) => void): Command[] {
 const requireVault = (): string | null => {
 if (!vault) {
@@ -153,18 +162,15 @@ steps: [
 onComplete: async ([title, folder]) => {
 	if (!title?.trim()) return;
 
-	try {
-		const created = await createNote(
-			currentVault,
-			title.trim(),
-			'',
-			folder?.trim() || undefined
-		);
-		await reloadAndNavigate(created.path, onNavigate);
-	} catch (cause) {
-		notifyError('Failed to create note.', cause);
-	}
-}
+	const created = await createNote(
+		currentVault,
+		title.trim(),
+		'',
+		folder?.trim() || undefined
+	);
+	await openCreated(created.path, onNavigate);
+},
+draft: { key: `new-note:${currentVault}`, failure: 'Failed to create note.' }
 });
 }
 },
@@ -194,13 +200,10 @@ steps: [
 onComplete: async ([content, title]) => {
 	if (!content?.trim()) return;
 
-	try {
-		const created = await capture(currentVault, content.trim(), title?.trim() || undefined);
-		await reloadAndNavigate(created.path, onNavigate);
-	} catch (cause) {
-		notifyError('Failed to capture note.', cause);
-	}
-}
+	const created = await capture(currentVault, content.trim(), title?.trim() || undefined);
+	await openCreated(created.path, onNavigate);
+},
+draft: { key: `capture:${currentVault}`, failure: 'Failed to capture note.' }
 });
 }
 },
@@ -372,16 +375,12 @@ if (template.prompts.length > 0) {
 				}
 			});
 
-			try {
-				const created = await instantiateTemplate(
-					currentVault,
-					template.name,
-					values
-				);
-				await reloadAndNavigate(created.path, onNavigate);
-			} catch (cause) {
-				notifyError('Failed to create note from template.', cause);
-			}
+			const created = await instantiateTemplate(currentVault, template.name, values);
+			await openCreated(created.path, onNavigate);
+		},
+		draft: {
+			key: `template:${currentVault}:${template.name}`,
+			failure: 'Failed to create note from template.'
 		}
 	});
 	return;
