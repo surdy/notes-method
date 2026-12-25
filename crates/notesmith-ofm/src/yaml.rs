@@ -77,6 +77,7 @@ pub(crate) fn read<'s>(
         at: start,
         line: start,
         has_tab: false,
+        comment: None,
         blocks: Vec::new(),
         flow: 0,
         is_joined: false,
@@ -252,6 +253,9 @@ struct Reader<'s, 'b> {
     line: usize,
     /// There is a tab between the start of the line, or its last mark, and here.
     has_tab: bool,
+    /// The column of the comment that is the furthest out, of those before the value that is read, on lines of their own and
+    /// without white space behind their `#`.
+    comment: Option<isize>,
     blocks: Vec<Block<'s>>,
     /// `[` and `{` in one another.
     flow: usize,
@@ -358,6 +362,10 @@ impl<'s> Reader<'s, '_> {
                 self.next_line(ending);
                 is_new = true;
             } else if self.byte(0) == Some(b'#') && self.is_after_space() {
+                if is_new && !matches!(self.byte(1), None | Some(b' ' | b'\t' | b'\r' | b'\n')) {
+                    let least = self.comment.unwrap_or(isize::MAX);
+                    self.comment = Some(self.column().min(least));
+                }
                 self.rest_of_line()?;
             } else {
                 return Ok(is_new);
@@ -654,6 +662,7 @@ impl<'s> Reader<'s, '_> {
         } = before;
         // Those on lines of their own are of the whole value, and others of its first key.
         let mut outer = Marks::default();
+        self.comment = None;
         // The lines after the first of a value have to be further in than a `:` that is the first in the line.
         let line = self.text.get(self.line..self.at).unwrap_or_default();
         let before = line.strip_suffix(':');
@@ -663,7 +672,8 @@ impl<'s> Reader<'s, '_> {
             let from = self.at;
             if self.skip()? {
                 can_nest = true;
-                line_parent = parent;
+                // Such a comment that is less far in has the lines after the first go on where it is.
+                line_parent = self.comment.map_or(parent, |it| parent.min(it - 1));
                 let is_list = is_value && self.column() == parent && self.is_mark(b'-');
                 if self.is_end() || (self.column() <= parent && !is_list) {
                     let is_wrong = parent == 0 && !is_key && (is_value || self.is_end());

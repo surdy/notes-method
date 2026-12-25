@@ -273,6 +273,18 @@ fn blocks() {
         ("a: b\n\t\n  c", "Malformed"),
         ("a: 'b\n\t\n c'", "Malformed"),
         ("a:\n  b: c\n \t\n   d", "Malformed"),
+        // As in the package, a comment without a space can be further out than its value, and then the text goes on there.
+        ("a:\n#b\n  c\nd: 1", "Malformed"),
+        ("a:\n# b\n  c\nd: 1", r#"{a: "c", d: 1}"#),
+        ("a:\n #b\n  c\nd: 1", r#"{a: "c", d: 1}"#),
+        ("a:\n#b\n  - c\nd: 1", r#"{a: ["c"], d: 1}"#),
+        ("a:\n#b\n  c\nd", r#"{a: "c d"}"#),
+        (
+            "x:\n  a:\n #b\n   #c\n # d\n    e\n f",
+            r#"{x: {a: "e f"}}"#,
+        ),
+        ("x:\n  a:\n #b\n    e\nf", "Malformed"),
+        ("a:\n#b\n !t\n c\nd", r#"{a: "c d"}"#),
         // Only below something it is dropped, or else the note has it before its first `---`.
         ("\u{feff}\u{feff}a: 1", "{\u{feff}a: 1}"),
         (" a: 1\n b: 2", "{a: 1, b: 2}"),
