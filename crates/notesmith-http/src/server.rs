@@ -15,7 +15,7 @@ use arc_swap::ArcSwap;
 use axum::extract::{
     Path as AxumPath, RawPathParams, Request, State, rejection::RawPathParamsRejection,
 };
-use axum::http::{StatusCode, header};
+use axum::http::{Method, StatusCode, header};
 use axum::middleware;
 use axum::response::{IntoResponse, Response};
 use axum::{
@@ -23,6 +23,7 @@ use axum::{
     routing::{any, delete, get, post},
 };
 use chrono::{DateTime, Utc};
+use futures::StreamExt;
 use notesmith_config::{DaemonLockfile, GlobalConfig, VaultConfig, migration};
 use notesmith_core::VaultEngine;
 use notesmith_git::HeldDeletions;
@@ -509,14 +510,16 @@ pub async fn serve_shared_with_listener(
                 tracing::warn!("graceful shutdown signal listener failed: {error}");
             }
 
+            // A signal of the system does not tell the event streams. While one is open, this
+            // process does not end, and the page at its other end does not look for the next one.
+            let _ = shutdown_tx.send(true);
+
             if remove_lockfile_on_shutdown {
                 if let Err(error) = DaemonLockfile::remove() {
                     tracing::warn!("failed to remove daemon lockfile during shutdown: {error}");
                 }
                 notesmith_index::stop_indexing();
             }
-            // The streams of events end with this. Nobody else would end them.
-            let _ = shutdown_tx.send(true);
             let _ = stopping.send(());
         })
         .into_future();
@@ -592,10 +595,23 @@ async fn dispatch_mcp(
     read_only: bool,
     request: Request,
 ) -> Response {
-    match resolve_mcp_service(&state, &vault, read_only).await {
-        Some(service) => service.handle(request).await.map(axum::body::Body::new),
-        None => (StatusCode::NOT_FOUND, format!("unknown vault: {vault}")).into_response(),
+    let Some(service) = resolve_mcp_service(&state, &vault, read_only).await else {
+        return (StatusCode::NOT_FOUND, format!("unknown vault: {vault}")).into_response();
+    };
+    // With GET a client listens for as long as it runs. Other requests get their answer.
+    let is_listening = request.method() == Method::GET;
+    let response = service.handle(request).await.map(axum::body::Body::new);
+    if !is_listening {
+        return response;
     }
+    let mut shutdown_rx = state.read().await.shutdown_rx.clone();
+    let shutdown = async move {
+        let _ = shutdown_rx.wait_for(|is_stopping| *is_stopping).await;
+    };
+    response.map(|body| {
+        let until_shutdown = body.into_data_stream().take_until(Box::pin(shutdown));
+        axum::body::Body::from_stream(until_shutdown)
+    })
 }
 
 async fn mcp_service_handler(
