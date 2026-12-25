@@ -344,7 +344,8 @@ the note is refused with `TooMuchWork`. So a text that takes too long by a mista
 within a second for 8 MiB, and not after minutes, as `<?a?>` did in one long line until that was found. **A new loop
 that tries rules has to ask too,** as that over the cells of a table does. A test ends the budget within each of
 the hard patterns. `cargo run --release -p notesmith-ofm --example slow` looks for such texts at random. It has
-marks of all rules, and a new rule adds its own.
+marks of all rules, and a new rule adds its own. It counts without the budget, which would end a text before it
+shows that it takes the square of its length.
 
 **White space is two different classes**, and confusing them changes rules:
 
@@ -903,7 +904,7 @@ Those on properties are the answers of the package `yaml`, except where it says 
 | The library | Question, with a text that shows it |
 |---|---|
 | an alias is what its anchor has | `a: &x 1 / b: *x`, and `a: &x [1] / b: [*x, *x]` |
-| a value that contains itself is malformed | `a: &x [*x]` |
+| a value that contains itself is malformed | `a: &x [*x]`, and `&x a: / __*x : 1`, with spaces for `_` |
 | aliases have a limit | `a: &x [1]`, and `b:` with 150 times `*x` in brackets |
 | `<<` is a key like others | `a: &x {c: 1} / b: / __<<: *x / __d: 2`, with spaces for `_` |
 | in brackets, an anchor or a tag needs no space after it | `a: [![[b]]]`, and `a: [!é]` |
@@ -917,8 +918,16 @@ Those on properties are the answers of the package `yaml`, except where it says 
 | after `...` there can only be comments | `a: b / ...`, and `a: b / ... / c: 1` |
 | a CR alone is part of a text | `a: b\rc: d` |
 | a tab before the first key, or before a comment, or alone on a line | `\ta: 1`, and `a: 1 / \t# b`, and `a: / \t / b: 1` |
-| malformed, but not in the package | `x: [1, 2]: y`, and `a / __: b`, and `a: "b\"` |
+| malformed, but not in the package | `x: [1, 2]: y`, and `a: 1 / a / __: b`, and `a: "b\"` as the last line |
+| a text whose last quote is escaped goes on to the end, and is malformed | `a: 'two / empty: ''` |
+| a tab after an anchor or a tag is malformed, but not in the package | `&x\ta: 1`, and `!x\ta: 1` |
+| the other way round: malformed in the package only | `a: 1 / / [b]: c`, and `a: 1 / # d / [b]: c`, and `{a: 1, b: ![true]}`, and `a: !-% b`, and `a: / __- \t!x b`, and `a: !x\rb`, and `a:\r# b`, and `{? , a}` |
+| an anchor or a tag is not in the name of a key that is a list | `[!a]: b`, and `[&a c]: b`, where the package gives `[ !a "" ]` and `[ &a c ]` |
+| two keys that are lists with the same name are one, and the last value counts | `[a]: b / [a]: c` |
+| a byte order mark in the second line is a part of the key, and the package drops it if there is nothing above | `# n / \ufeffa: 1`, and `a: 1 / \ufeffb: 2` |
+| a key of nothing or of marks, as it is written out | `? :`, and `? ?`, and `? ::`, and `? / __: a`, and the `title: {{title: }}` of templates |
 | the list is the value, which the package drops | `? a / - b` |
+| what does not belong below a key with a `?` makes all malformed | `? [a] / b`, which is malformed in the package too, and `? a / # n / __b: c`, where the package gives only `a` |
 | an empty key | `: a`, and `~: a`, and both |
 | keys that differ only by kind are one, and the last value counts | `1: a / "1": b` |
 | numbers | `a: 0o7 / b: +1 / c: 1. / d: -.5 / e: 0b1` |
