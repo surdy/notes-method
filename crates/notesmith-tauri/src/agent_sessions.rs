@@ -3,7 +3,7 @@
 //! A session belongs to the window that started it, from the moment it starts. The maps are
 //! private here, so that a command can reach a session only with the label of its window.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
@@ -13,10 +13,13 @@ use tokio::sync::{oneshot, watch};
 /// The sessions of all windows, with what the bridge keeps for each.
 pub struct Sessions<T> {
     running: HashMap<String, Session<T>>,
-    /// The windows and ids of the sessions that a page has ended. The command that starts one,
-    /// or builds it anew, can come after the one that ends it.
-    ended: HashSet<(String, String)>,
+    /// For each window, the ids of the last [`ENDED`] sessions that its page has ended. The
+    /// command that starts one, or builds it anew, can come after the one that ends it.
+    ended: HashMap<String, VecDeque<String>>,
 }
+
+/// Far more than a page can have on their way.
+const ENDED: usize = 256;
 
 struct Session<T> {
     /// The label of the window that it belongs to.
@@ -42,7 +45,7 @@ impl<T> Default for Sessions<T> {
     fn default() -> Self {
         Self {
             running: HashMap::new(),
-            ended: HashSet::new(),
+            ended: HashMap::new(),
         }
     }
 }
@@ -59,7 +62,8 @@ impl<T> Sessions<T> {
         {
             return Err(format!("the session '{id}' cannot be started"));
         }
-        if self.ended.contains(&(window.to_string(), id.to_string())) {
+        let ended = self.ended.get(window);
+        if ended.is_some_and(|ended| ended.iter().any(|ended| ended == id)) {
             return Err("the session was ended before the agent started".to_string());
         }
         let (alive, state) = watch::channel(());
@@ -90,13 +94,17 @@ impl<T> Sessions<T> {
         if self.session(window, id).is_ok() {
             self.running.remove(id);
         }
-        self.ended.insert((window.to_string(), id.to_string()));
+        let ended = self.ended.entry(window.to_string()).or_default();
+        ended.push_back(id.to_string());
+        if ended.len() > ENDED {
+            ended.pop_front();
+        }
     }
 
     /// The window is closed or loads another page.
     pub fn leave_page(&mut self, window: &str) {
         self.running.retain(|_, session| session.window != window);
-        self.ended.retain(|(ended, _)| ended != window);
+        self.ended.remove(window);
     }
 
     fn session(&mut self, window: &str, id: &str) -> Result<&mut Session<T>, String> {
@@ -224,8 +232,14 @@ mod tests {
             assert!(sessions.begin("a", id, ()).is_err(), "{id}");
             assert!(sessions.of("a", id).is_err(), "{id}");
         }
+        for n in 0..1000 {
+            sessions.end("b", &n.to_string());
+        }
+        assert_eq!(sessions.ended["b"].len(), ENDED);
+        assert!(sessions.begin("b", "999", ()).is_err());
+        assert!(sessions.begin("a", "early", ()).is_err());
         sessions.leave_page("a");
-        assert!(sessions.ended.iter().all(|(window, _)| window == "b"));
+        assert!(!sessions.ended.contains_key("a"));
     }
 
     #[test]

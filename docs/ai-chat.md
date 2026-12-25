@@ -102,7 +102,7 @@ The toggle button switches between two modes:
 
 **Read-only is the safe default.** The agent can answer most questions — "summarize this note", "what tasks are open?", "find notes about Acme" — without needing write access. Only unlock read-write when you specifically want the agent to make changes. The agent program can have tools of its own. When it asks to use one, you decide, in both modes: see [AI Permissions](ai-permissions.md#read-only-vs-read-write).
 
-Click the toggle to switch. The badge updates immediately and the running session is reconfigured on the fly.
+Click the toggle to switch. The badge updates immediately and the running session is reconfigured on the fly. An answer that is under way ends, as another agent process takes over.
 
 > **Important:** Enabling read-write lets the agent modify your vault notes. Review the agent's proposed actions before enabling it for a new or unfamiliar task. See [AI Permissions](ai-permissions.md) for the full permission model.
 
