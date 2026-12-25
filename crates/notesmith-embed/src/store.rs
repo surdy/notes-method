@@ -318,6 +318,17 @@ impl EmbeddingStore {
         })
     }
 
+    /// Gives the chunks of a note that moved their new path.
+    pub fn move_note(&self, vault_name: &str, from: &str, to: &str) -> Result<()> {
+        self.with_conn(|conn| {
+            conn.execute(
+                "UPDATE chunks SET path = ?3 WHERE vault_name = ?1 AND path = ?2",
+                rusqlite::params![vault_name, from, to],
+            )?;
+            Ok(())
+        })
+    }
+
     /// Delete all chunks for a note path (e.g. the note was removed).
     pub fn delete_note(&self, vault_name: &str, path: &str) -> Result<()> {
         self.with_conn(|conn| {

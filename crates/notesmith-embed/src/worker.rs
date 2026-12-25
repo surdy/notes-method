@@ -28,6 +28,8 @@ pub struct WorkerReport {
     pub embedded: usize,
     /// Notes unchanged since last run (skipped).
     pub skipped: usize,
+    /// Notes whose chunks got a new path, because the same content is elsewhere now.
+    pub moved: usize,
     /// Notes whose chunks were removed (file deleted).
     pub deleted: usize,
     /// Notes that errored and were skipped with a WARN.
@@ -115,8 +117,15 @@ impl<'a> EmbedWorker<'a> {
         let progress = crate::progress_for(&self.vault_name);
         progress.begin(notes.len() as u64);
 
+        // By their content, so that a renamed folder is not embedded again.
+        let mut gone: HashMap<&str, Vec<&str>> = HashMap::new();
+        for (path, hash) in stored.iter().filter(|(path, _)| !seen.contains(*path)) {
+            gone.entry(hash).or_default().push(path);
+        }
+
         for (abs_path, rel) in &notes {
-            match self.process_note(abs_path, rel, &stored) {
+            match self.process_note(abs_path, rel, &stored, &mut gone) {
+                Ok(Outcome::Moved) => report.moved += 1,
                 Ok(Outcome::Skipped) => report.skipped += 1,
                 Ok(Outcome::Embedded { chunks }) => {
                     report.embedded += 1;
@@ -136,13 +145,11 @@ impl<'a> EmbedWorker<'a> {
         }
 
         // Notes present in the store but no longer on disk → delete.
-        for path in stored.keys() {
-            if !seen.contains(path) {
-                if let Err(error) = self.store.delete_note(&self.vault_name, path) {
-                    tracing::warn!(note = %path, stage = "delete", reason = %error, "delete failed");
-                } else {
-                    report.deleted += 1;
-                }
+        for path in gone.into_values().flatten() {
+            if let Err(error) = self.store.delete_note(&self.vault_name, path) {
+                tracing::warn!(note = %path, stage = "delete", reason = %error, "delete failed");
+            } else {
+                report.deleted += 1;
             }
         }
 
@@ -155,11 +162,18 @@ impl<'a> EmbedWorker<'a> {
         abs_path: &Path,
         rel: &str,
         stored: &HashMap<String, String>,
+        gone: &mut HashMap<&str, Vec<&str>>,
     ) -> Result<Outcome> {
         let bytes = std::fs::read(abs_path)?;
         let content_hash = blake3::hash(&bytes).to_hex().to_string();
         if stored.get(rel) == Some(&content_hash) {
             return Ok(Outcome::Skipped);
+        }
+        if !stored.contains_key(rel) {
+            if let Some(from) = gone.get_mut(content_hash.as_str()).and_then(Vec::pop) {
+                self.store.move_note(&self.vault_name, from, rel)?;
+                return Ok(Outcome::Moved);
+            }
         }
 
         let content = String::from_utf8_lossy(&bytes);
@@ -212,6 +226,7 @@ impl<'a> EmbedWorker<'a> {
 
 enum Outcome {
     Skipped,
+    Moved,
     Embedded { chunks: usize },
 }
 
@@ -288,6 +303,37 @@ mod tests {
             .unwrap();
         assert_eq!(report.embedded, 1, "only changed note re-embedded");
         assert_eq!(report.skipped, 1, "unchanged note skipped");
+    }
+
+    #[test]
+    fn notes_of_a_renamed_folder_keep_their_vectors() {
+        let vault = TempDir::new().unwrap();
+        write(vault.path(), "a/x.md", "alpha content");
+        write(vault.path(), "a/y.md", "beta content");
+        write(vault.path(), "a/z.md", "beta content");
+        write(vault.path(), "gone.md", "gamma content");
+        let data = TempDir::new().unwrap();
+        let store = open_store(&data);
+        let emb = HashEmbedder::new(64);
+        let run = || {
+            EmbedWorker::new("v", vault.path(), &store, &emb)
+                .run()
+                .unwrap()
+        };
+        run();
+        let before = store.load_chunks("v").unwrap();
+
+        std::fs::rename(vault.path().join("a"), vault.path().join("b")).unwrap();
+        std::fs::remove_file(vault.path().join("gone.md")).unwrap();
+        write(vault.path(), "b/x2.md", "alpha content");
+        let report = run();
+        assert_eq!((report.moved, report.embedded, report.deleted), (3, 1, 1));
+
+        let after = store.load_chunks("v").unwrap();
+        let paths: Vec<_> = after.iter().map(|chunk| chunk.path.as_str()).collect();
+        assert_eq!(paths, ["b/x.md", "b/x2.md", "b/y.md", "b/z.md"]);
+        assert_eq!(after[2].vector, before[1].vector);
+        assert_eq!(run().skipped, 4);
     }
 
     #[test]
