@@ -676,7 +676,9 @@ mod tests {
         let mut tree = Builder::new(1, 999);
         let mut open = |kind| (0..999).filter(|_| tree.open(kind, 0)).count();
         assert_eq!(open(Kind::Paragraph), DEEPEST_BLOCK + 1);
-        assert_eq!(open(Kind::CodeSpan), DEEPEST_INLINE + 1);
+        assert_eq!(open(Kind::Comment), DEEPEST_INLINE + 1);
+        // Or there would be room for as many again in each comment.
+        assert_eq!(open(Kind::CodeSpan), 0);
         tree.close(1);
         assert!(tree.has_room(Kind::CodeSpan));
     }
