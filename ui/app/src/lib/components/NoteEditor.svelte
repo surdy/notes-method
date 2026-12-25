@@ -79,7 +79,8 @@ let activeLoadToken: symbol | null = null;
 let currentTaskHashes = new Map<string, string>();
 let loading = $state(false);
 let error = $state<EditorErrorState | null>(null);
-let conflictBanner = $state<{ show: boolean; path: string } | null>(null);
+// `hash` is the version on the disk, if it is known.
+let conflictBanner = $state<{ show: boolean; path: string; hash?: string } | null>(null);
 let dirty = $state(false);
 let saveError = $state<EditorErrorState | null>(null);
 let currentFrontmatter = $state<Record<string, unknown> | null>(null);
@@ -99,7 +100,8 @@ function showLineNumbers(): boolean {
 
 function applyExternalChangeOutcome(
 	changedPath: string,
-	outcome: ReturnType<typeof externalChangeDedup.handle>
+	outcome: ReturnType<typeof externalChangeDedup.handle>,
+	hash?: string
 ) {
 	switch (outcome.kind) {
 		case 'suppress':
@@ -109,7 +111,7 @@ function applyExternalChangeOutcome(
 			void loadNote(changedPath);
 			return;
 		case 'conflict':
-			conflictBanner = { show: true, path: changedPath };
+			conflictBanner = { show: true, path: changedPath, hash };
 	}
 }
 
@@ -231,7 +233,7 @@ function openNoteText(vault: string, path: string, hash: string, id?: string): N
 function showFailure(cause: unknown, path: string) {
 	const outcomes = externalChangeDedup.cancelSave();
 	if (cause instanceof ApiError && cause.status === 409) {
-		conflictBanner = { show: true, path };
+		conflictBanner = { show: true, path, hash: conflictBanner?.hash };
 		return;
 	}
 	drainOutcomes(outcomes);
@@ -540,7 +542,7 @@ if (changedPath !== currentPath) {
 return;
 }
 const outcome = externalChangeDedup.handle({ path: changedPath, hash: changedHash }, dirty);
-applyExternalChangeOutcome(changedPath, outcome);
+applyExternalChangeOutcome(changedPath, outcome, changedHash);
 }
 
 export function refreshSqlBlocks() {
@@ -573,12 +575,12 @@ if (!note) {
 return;
 }
 try {
-	// Replaces what is there now, and not what comes after it.
-	const { hash } = await getNote(note.vault, note.path);
+	// Replaces the version that the user was told about, and not what comes after it.
+	const hash = conflictBanner?.hash ?? (await getNote(note.vault, note.path)).hash;
 	if (note !== openNote) {
 		return;
 	}
-	note.hash = hash;
+	note.replace(hash);
 	conflictBanner = null;
 	// `onError` tells about a failure.
 	flushSave().catch(() => {});

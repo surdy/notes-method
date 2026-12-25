@@ -73,8 +73,15 @@ export async function listNotes(vault: string): Promise<NoteSummary[]> {
 	return res.json();
 }
 
-export async function getNote(vault: string, path: string): Promise<NoteDetail> {
-	const res = await apiFetch(`${API_BASE}/api/v/${encodeURIComponent(vault)}/notes/${encodePath(path)}`);
+/** How long a save may take. It can have arrived even so, which the queue finds out. */
+export const SAVE_LIMIT_MS = 30_000;
+
+/** `limitMs`: how long to wait for the whole answer. */
+export async function getNote(vault: string, path: string, limitMs?: number): Promise<NoteDetail> {
+	const res = await apiFetch(
+		`${API_BASE}/api/v/${encodeURIComponent(vault)}/notes/${encodePath(path)}`,
+		limitMs === undefined ? undefined : { signal: AbortSignal.timeout(limitMs) }
+	);
 	if (!res.ok) {
 		const { code, message } = await readErrorBody(res);
 		throw new ApiError(message ?? `Failed to get note: ${res.status}`, res.status, code);
@@ -168,6 +175,7 @@ export async function putNote(
 		method: 'PUT',
 		headers: { 'Content-Type': 'application/json' },
 		body,
+		signal: AbortSignal.timeout(SAVE_LIMIT_MS),
 		keepalive: keepalive && new Blob([body]).size <= MAX_KEEPALIVE_BYTES
 	});
 	if (!res.ok) throw new ApiError(`Failed to save note: ${res.status}`, res.status);

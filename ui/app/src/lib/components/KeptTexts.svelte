@@ -55,7 +55,7 @@
 
 	function discard(kept: KeptText) {
 		if (!window.confirm(`Discard your unsaved changes to ${nameOf(kept)}?`)) return;
-		keptTexts.remove(kept.id);
+		void noteTexts.discardKept(kept.id);
 		markGone(kept);
 	}
 </script>

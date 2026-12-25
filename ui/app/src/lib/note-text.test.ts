@@ -1,10 +1,11 @@
+import { get } from 'svelte/store';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ApiError } from './api/core.ts';
 import type { NoteDetail } from './api/notes.ts';
 import { KeptTexts } from './kept-texts.ts';
 import { NoteTexts } from './note-text.ts';
-import type { SaveOptions, SaveResult } from './save-queue.ts';
+import { SaveQueue, type SaveOptions, type SaveResult } from './save-queue.ts';
 
 function memoryStorage(entries = new Map<string, string>(), isFull = () => false) {
 	return {
@@ -256,6 +257,190 @@ describe('the text of a note', () => {
 		next.texts.saveLeftBehind(async () => {});
 		await next.texts.settled('v', isA);
 		expect(server.body).toBe('two');
+	});
+
+	it('stays kept while a newer one waits for the save that runs', async () => {
+		const { texts, kept, server, hold } = setup();
+		const release = hold();
+		const next = hold();
+		const text = texts.openNote('v', 'a.md', 'v0');
+		text.changed('one');
+		void text.flush();
+		await vi.advanceTimersByTimeAsync(0);
+		text.changed('two');
+		release();
+		await vi.advanceTimersByTimeAsync(0);
+		expect(server.body).toBe('one');
+		expect(kept.all()).toMatchObject([{ text: 'two', hash: 'v1' }]);
+		next();
+		await text.leave();
+		expect(server.body).toBe('two');
+	});
+
+	it('is not written down again once it is saved', async () => {
+		const { texts, kept } = setup();
+		const text = texts.openNote('v', 'a.md', 'v0');
+		text.changed('new');
+		await text.flush();
+		texts.keepAll();
+		expect(kept.all()).toEqual([]);
+	});
+
+	it('is not sent again on its own when the note was changed elsewhere', async () => {
+		const { texts, kept, state, server, sent, failed } = setup();
+		state.refuse = 409;
+		const text = texts.openNote('v', 'a.md', 'v0');
+		text.changed('mine');
+		await text.leave();
+		// Also if the note is as it was: the user was asked, and did not answer yet.
+		state.refuse = null;
+		sent.length = 0;
+		await texts.saveFailed();
+		expect(sent).toEqual([]);
+		expect(server.body).toBe('old');
+		expect(failed(kept)).toEqual(['mine: changed']);
+	});
+
+	it('is left to the editor that opens it while it is about to be saved', async () => {
+		const { texts, kept, state, sent } = setup();
+		state.refuse = 422;
+		const text = texts.openNote('v', 'a.md', 'v0');
+		text.changed('new');
+		await text.leave();
+		state.refuse = null;
+		sent.length = 0;
+		const { id } = kept.all()[0];
+		const saved = texts.saveKept(id);
+		texts.openNote('v', 'a.md', 'v0', {}, id);
+		expect(await saved).toBe(false);
+		expect(sent).toEqual([]);
+		expect(kept.get(id)?.text).toBe('new');
+	});
+
+	it('is dropped when the note is opened and has it already', async () => {
+		const { texts, kept, state } = setup();
+		state.refuse = 422;
+		const text = texts.openNote('v', 'a.md', 'v0');
+		text.changed('new');
+		await text.leave();
+		const now = { path: 'a.md', body: 'new', frontmatter: null, hash: 'v0' };
+		expect(await texts.takeBack('v', 'a.md', now)).toBeNull();
+		expect(kept.all()).toEqual([]);
+	});
+
+	it('replaces the version that the user was told about, and no later one', async () => {
+		const { texts, kept, state, server, page, failed } = setup();
+		const text = texts.openNote('v', 'a.md', 'v0');
+		text.changed('mine');
+		text.keep();
+		Object.assign(server, { body: 'theirs', version: 1 });
+		state.queue = true;
+		text.replace('v1');
+		await text.flush();
+		expect(kept.all()).toMatchObject([{ text: 'mine', hash: 'v1' }]);
+
+		// The page is closed, and the note changes once more.
+		state.queue = false;
+		Object.assign(server, { body: 'theirs again', version: 2 });
+		const next = page();
+		next.texts.saveLeftBehind(async () => {});
+		await next.texts.settled('v', isA);
+		expect(server.body).toBe('theirs again');
+		expect(failed(next.kept)).toEqual(['mine: changed']);
+	});
+
+	describe('when a save gets no answer', () => {
+		async function leaveWithout(answer = setup()) {
+			const release = answer.hold();
+			const text = answer.texts.openNote('v', 'a.md', 'v0');
+			text.changed('one');
+			void text.leave();
+			const settled = answer.texts.settled('v', isA);
+			await vi.advanceTimersByTimeAsync(5000);
+			expect(await settled).toBe(false);
+			const now = { path: 'a.md', body: 'old', frontmatter: null, hash: 'v0' };
+			const back = await answer.texts.takeBack('v', 'a.md', now);
+			expect(back?.text).toBe('one');
+			const again = answer.texts.openNote('v', 'a.md', 'v0', {}, back?.id);
+			again.changed('one two');
+			again.keep();
+			return { ...answer, release, again };
+		}
+
+		it('opens the note with it, and goes on from a late answer', async () => {
+			const { release, again, server, kept } = await leaveWithout();
+			release();
+			await vi.advanceTimersByTimeAsync(0);
+			expect(server.body).toBe('one');
+			expect(kept.all()).toMatchObject([{ text: 'one two', hash: 'v1' }]);
+			await again.leave();
+			expect(server.body).toBe('one two');
+			expect(kept.all()).toEqual([]);
+		});
+
+		it('does not queue the older text when it fails in the end', async () => {
+			const { release, state, sent, kept, failed } = await leaveWithout();
+			expect(sent[0].options.isWanted?.()).toBe(false);
+			state.refuse = 422;
+			release();
+			await vi.advanceTimersByTimeAsync(0);
+			expect(failed(kept)).toEqual(['one two: waiting']);
+		});
+
+		it('can still change the note, also if the text was discarded', async () => {
+			const { texts, kept, hold } = setup();
+			hold();
+			const text = texts.openNote('v', 'a.md', 'v0');
+			text.changed('one');
+			void text.flush();
+			await vi.advanceTimersByTimeAsync(0);
+			text.discard();
+			expect(kept.all()).toEqual([]);
+			const unsaved = texts.hasUnsaved('v', isA);
+			await vi.advanceTimersByTimeAsync(5000);
+			expect(await unsaved).toBe(true);
+		});
+
+		it('counts as unsaved', async () => {
+			const { texts, hold } = setup();
+			hold();
+			const text = texts.openNote('v', 'a.md', 'v0');
+			text.changed('one');
+			void text.leave();
+			const unsaved = texts.hasUnsaved('v', isA);
+			await vi.advanceTimersByTimeAsync(5000);
+			expect(await unsaved).toBe(true);
+		});
+	});
+
+	it('leaves the queue too when its kept copy is discarded', async () => {
+		const { kept } = setup();
+		const queue = new SaveQueue({
+			autoInit: false,
+			putNote: async () => {
+				throw new ApiError('down', 503);
+			},
+			schedule: () => 0,
+			cancel: () => {}
+		});
+		const texts = new NoteTexts({ kept, queue });
+		const text = texts.openNote('v', 'a.md', 'v0');
+		text.changed('mine');
+		await text.leave();
+		expect(await queue.hasQueued('v', isA)).toBe(true);
+
+		// What the queue has can also be the text of another window.
+		kept.put({ id: 'other', vault: 'v', path: 'a.md', text: 'other', hash: 'v0' });
+		await queue.save('v', 'a.md', 'other', { expectedHash: 'v0' });
+		await texts.discardKept(text.id);
+		expect(kept.all().map(({ id }) => id)).toEqual(['other']);
+		expect(await queue.hasQueued('v', isA)).toBe(true);
+		expect(get(queue.saveState)).toBe('failed-retrying');
+
+		await texts.discardKept('other');
+		expect(await queue.hasQueued('v', isA)).toBe(false);
+		// Nothing is left that a click on "retry" could send.
+		expect(get(queue.saveState)).toBe('idle');
 	});
 
 	it('tells when it would go with the page', async () => {

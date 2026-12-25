@@ -1,3 +1,5 @@
+import { endsWithin } from './time-limit.ts';
+
 /** The editor of the open note, for those who are about to move its file. */
 export interface OpenEditor {
 	path: () => string | null;
@@ -15,10 +17,13 @@ export function openEditor(): OpenEditor | null {
 
 export class NotSavedError extends Error {
 	constructor() {
-		super('An open note has changes that could not be saved. Save them first.');
+		super('A note has changes that are not saved yet. Save them first, or try again later.');
 		this.name = 'NotSavedError';
 	}
 }
+
+/** After that the user is told, and not left without a word. */
+export const SAVED_WITHIN_MS = 5_000;
 
 let current: OpenEditor | null = null;
 
@@ -46,7 +51,7 @@ export async function renameWhenSaved<T>(options: {
 	editor?.setReadOnly(true);
 	try {
 		try {
-			await editor?.save();
+			if (editor && !(await endsWithin(editor.save(), SAVED_WITHIN_MS))) throw new NotSavedError();
 		} catch {
 			throw new NotSavedError();
 		}

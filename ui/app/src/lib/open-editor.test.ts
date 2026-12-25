@@ -1,6 +1,11 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { NotSavedError, registerOpenEditor, renameWhenSaved } from './open-editor.ts';
+import {
+	NotSavedError,
+	registerOpenEditor,
+	renameWhenSaved,
+	SAVED_WITHIN_MS
+} from './open-editor.ts';
 
 describe('renameWhenSaved', () => {
 	let unregister = () => {};
@@ -42,6 +47,16 @@ describe('renameWhenSaved', () => {
 		});
 		await expect(run()).rejects.toBeInstanceOf(NotSavedError);
 		expect(steps).toEqual(['lock', 'save', 'unlock']);
+	});
+
+	it('does not wait for ever for a save that gets no answer', async () => {
+		vi.useFakeTimers();
+		const { steps, run } = setup({ save: () => new Promise(() => {}) });
+		const refused = expect(run()).rejects.toBeInstanceOf(NotSavedError);
+		await vi.advanceTimersByTimeAsync(SAVED_WITHIN_MS);
+		await refused;
+		expect(steps).toEqual(['lock', 'save', 'unlock']);
+		vi.useRealTimers();
 	});
 
 	it('does not rename while a save waits for the daemon', async () => {

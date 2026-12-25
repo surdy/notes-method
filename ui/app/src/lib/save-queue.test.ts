@@ -71,6 +71,13 @@ describe('a save that is sent later', () => {
 		expect(told.at(-1)).toBe('two given up');
 	});
 
+	it('is not queued if nobody wants it by then', async () => {
+		const { queue } = setup();
+		const save = queue.save('v', 'left.md', 'old', { expectedHash: 'v0', isWanted: () => false });
+		await expect(save).rejects.toThrow('refused');
+		expect(await queue.hasQueued('v', (path) => path === 'left.md')).toBe(false);
+	});
+
 	it('sends nothing that was forgotten', async () => {
 		const { queue, answers, told, save, retry } = setup();
 		answers.push(500, 'new');

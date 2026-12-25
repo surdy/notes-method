@@ -1,7 +1,7 @@
 import { get, writable, type Readable } from 'svelte/store';
 
 import { ApiError } from './api/core.ts';
-import { getNote, putNote, type NoteDetail, type WriteNoteResponse } from './api/notes.ts';
+import { getNote, putNote, SAVE_LIMIT_MS, type NoteDetail, type WriteNoteResponse } from './api/notes.ts';
 import { failureOf } from './kept-failure.ts';
 import { keptTexts } from './kept-texts.ts';
 import { isSavedAs } from './note-source.ts';
@@ -72,6 +72,8 @@ export interface SaveOptions {
 	fallbackHash?: string | null;
 	/** Send it also if the page goes away meanwhile. */
 	keepalive?: boolean;
+	/** Asked before a save that failed is queued. It can take the place of a newer one there. */
+	isWanted?: () => boolean;
 }
 
 export interface SaveResult extends WriteNoteResponse {
@@ -89,8 +91,8 @@ function keepRefused({ vault, path, content, expectedHash }: QueuedSaveRecord, e
 		.of(vault, (candidate) => candidate === path)
 		.find(({ text }) => text === content);
 	const id = same?.id ?? keptTexts.newId();
-	// Unknown is no version at all, and not any.
-	const hash = expectedHash === undefined ? '' : expectedHash;
+	// Without a version nobody knows what it would replace.
+	const hash = expectedHash ?? '';
 	if (!same) keptTexts.put({ id, vault, path, text: content, hash });
 	keptTexts.fail(id, failureOf(error));
 }
@@ -124,7 +126,7 @@ export class SaveQueue {
 	constructor(dependencies?: Partial<SaveQueueDependencies>) {
 		this.dependencies = {
 			putNote,
-			getNote,
+			getNote: (vault, path) => getNote(vault, path, SAVE_LIMIT_MS),
 			queue: offlineQueue,
 			keepRefused,
 			schedule: (callback, delay) => setTimeout(callback, delay),
@@ -172,6 +174,10 @@ export class SaveQueue {
 				this.setState('failed');
 				throw error;
 			}
+			if (options.isWanted && !options.isWanted()) {
+				this.setState('idle');
+				throw error;
+			}
 
 			const id = await this.dependencies.queue.enqueue({
 				vault,
@@ -196,11 +202,21 @@ export class SaveQueue {
 		}
 	}
 
-	/** Drops what waits for this note. Someone else has a newer text of it, or the same. */
-	async forget(vault: string, path: string): Promise<void> {
+	/**
+	 * Drops what waits for this note, unless it is one of `others`. Someone else has a newer text
+	 * of it, or the same, or the user does not want it.
+	 */
+	async forget(vault: string, path: string, others: string[] = []): Promise<void> {
+		const saves = await this.dependencies.queue.getAll();
+		const waiting = saves.filter((save) => save.vault === vault && save.path === path);
+		if (waiting.some(({ content }) => others.includes(content))) return;
 		await this.cancelRetryTimerForPath(vault, path);
 		await this.dependencies.queue.removeByPath(vault, path);
-		await this.refreshQueuedCount();
+		const count = await this.refreshQueuedCount();
+		// Nothing is left that a click on "retry" could send.
+		if (waiting.length > 0 && count === 0 && get(this.saveState).startsWith('failed')) {
+			this.setState('idle');
+		}
 	}
 
 	/** Whether saves of such notes still wait to be sent. */

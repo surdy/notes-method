@@ -190,7 +190,7 @@ test('a note whose changes cannot be saved is not archived', async ({ page }) =>
 	daemon.answer = () => 422;
 	await type(page, ' changed');
 	await page.keyboard.press('Meta+Shift+a');
-	await expect(page.getByText('changes that could not be saved')).toBeVisible();
+	await expect(page.getByText('changes that are not saved yet')).toBeVisible();
 	expect(daemon.saves).not.toContain('archive');
 	await expect(editor(page)).toContainText('first changed');
 });
@@ -376,4 +376,61 @@ test('“Keep mine” saves a text of the queue that was refused', async ({ page
 	await page.getByRole('button', { name: 'Keep mine' }).click();
 	await expect.poll(() => daemon.text('made-up/First.md')).toBe('first changed');
 	await expect(page.getByText('changed on disk')).toHaveCount(0);
+});
+
+test('a text that is discarded in the notice is not sent by the queue either', async ({ page }) => {
+	const daemon = await open(page);
+	daemon.answer = () => 503;
+	await type(page, ' changed');
+	await page.getByRole('tab', { name: 'Second' }).click();
+	await expect(notice(page)).toContainText('First.md', { timeout: 20_000 });
+	const retry = page.getByText('Save failed - Click to retry');
+	await expect(retry).toBeVisible();
+	page.once('dialog', (dialog) => void dialog.accept());
+	await notice(page).getByRole('button', { name: 'Discard' }).click();
+	await expect(notice(page)).toHaveCount(0);
+	await expect(retry).toHaveCount(0);
+
+	daemon.answer = () => 200;
+	const saves = daemon.saves.length;
+	await page.evaluate(() => window.dispatchEvent(new Event('notesmith://wake')));
+	await page.reload();
+	await expect(editor(page)).toHaveText('second');
+	await page.waitForTimeout(1500);
+	expect(daemon.saves).toHaveLength(saves);
+	expect(daemon.text('made-up/First.md')).toBe('first');
+});
+
+test('“Keep mine” replaces no change that comes after it', async ({ page, context }) => {
+	const daemon = await open(page);
+	const first = daemon.notes['made-up/First.md'];
+	Object.assign(first, { body: 'theirs', hash: 'theirs' });
+	await type(page, ' changed');
+	await expect(page.getByText('changed on disk')).toBeVisible();
+	daemon.answer = () => 503;
+	const saves = daemon.saves.length;
+	await page.getByRole('button', { name: 'Keep mine' }).click();
+	await expect.poll(() => daemon.saves.length).toBeGreaterThan(saves);
+	await page.goto('about:blank');
+
+	Object.assign(first, { body: 'theirs again', hash: 'theirs-again' });
+	daemon.answer = () => 200;
+	const next = await context.newPage();
+	await next.goto('/app/?vault=made-up');
+	await expect(notice(next)).toContainText('First.md');
+	await expect(notice(next).locator('textarea')).toHaveValue('first changed');
+	expect(first.body).toBe('theirs again');
+});
+
+test('a save without an answer holds up neither its note nor a rename', async ({ page }) => {
+	const daemon = await open(page);
+	daemon.answer = () => new Promise(() => {});
+	await type(page, ' changed');
+	await page.getByRole('tab', { name: 'Second' }).click();
+	await expect(editor(page)).toHaveText('second');
+	await page.getByRole('tab', { name: 'First' }).click();
+	await expect(editor(page)).toHaveText('first changed', { timeout: 10_000 });
+	await page.keyboard.press('Meta+Shift+a');
+	await expect(page.getByText('changes that are not saved yet')).toBeVisible({ timeout: 10_000 });
+	expect(daemon.saves).not.toContain('archive');
 });

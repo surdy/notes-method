@@ -16,8 +16,8 @@ export interface KeptText {
 	vault: string;
 	path: string;
 	text: string;
-	/** The version of the note that was changed. None replaces every version. */
-	hash: string | null;
+	/** The version of the note that was changed, or empty if nobody knows it. */
+	hash: string;
 	/** An older text that was on its way. The note has it if that save arrived. */
 	sending?: string;
 	/** Set once the text waits for the user. */
