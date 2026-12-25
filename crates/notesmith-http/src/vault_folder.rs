@@ -190,9 +190,17 @@ struct VaultProblem {
 
 #[derive(Debug, Clone)]
 struct RunningCheck {
+    path: PathBuf,
     started: Instant,
-    /// Closed when the check is over.
     answer: watch::Receiver<Option<Result<(), FolderProblem>>>,
+}
+
+impl RunningCheck {
+    /// An answer is there shortly before its channel is closed. Without one, a closed channel
+    /// means that the check panicked.
+    fn is_waiting(&self) -> bool {
+        self.answer.borrow().is_none() && self.answer.has_changed().is_ok()
+    }
 }
 
 impl VaultProblems {
@@ -257,9 +265,9 @@ impl VaultProblems {
     /// wait and starts no check.
     pub(crate) fn no_answer(&self, vault_name: &str, root: &Path) -> Option<FolderProblem> {
         let running = lock(&self.checks).get(vault_name).cloned()?;
-        let is_late =
-            running.started.elapsed() >= self.answer_time() && running.answer.has_changed().is_ok();
-        is_late.then(|| problem(root, Kind::NoAnswer))
+        let is_late = running.started.elapsed() >= self.answer_time();
+        (is_late && running.is_waiting() && running.path == root)
+            .then(|| problem(root, Kind::NoAnswer))
     }
 
     /// `error`, or the problem of the folder that explains it.
@@ -278,8 +286,8 @@ impl VaultProblems {
         checked.err().map_or(error, anyhow::Error::from)
     }
 
-    /// Run `check` in time. While one for the vault still waits for the drive, no other is
-    /// started: each would keep a thread.
+    /// Run `check` in time. While one for the same folder still waits for the drive, no other
+    /// is started: each would keep a thread.
     async fn check(
         &self,
         vault_name: &str,
@@ -290,12 +298,17 @@ impl VaultProblems {
             let mut checks = lock(&self.checks);
             let running = checks.get(vault_name).cloned();
             running
-                .filter(|running| running.answer.has_changed().is_ok())
+                .filter(|running| running.path == path && running.is_waiting())
                 .unwrap_or_else(|| {
                     let (sender, answer) = watch::channel(None);
                     thread::spawn(move || sender.send(Some(check())));
                     let started = Instant::now();
-                    let running = RunningCheck { started, answer };
+                    let path = path.to_path_buf();
+                    let running = RunningCheck {
+                        path,
+                        started,
+                        answer,
+                    };
                     checks.insert(vault_name.to_string(), running.clone());
                     running
                 })
@@ -379,6 +392,38 @@ mod tests {
         fs::write(dir.path().join("Note.md"), "").unwrap();
         assert!(problems.is_over("work", dir.path()).await);
         assert!(!problems.is_over("unknown", dir.path()).await);
+    }
+
+    #[tokio::test]
+    async fn a_check_does_not_take_the_answer_of_an_earlier_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path();
+        let problems = VaultProblems::default();
+        let earlier = |path: &Path, answer| {
+            let (sender, answer) = watch::channel(answer);
+            let (path, started) = (path.to_path_buf(), Instant::now() - ANSWER_TIME);
+            let running = RunningCheck {
+                path,
+                started,
+                answer,
+            };
+            lock(&problems.checks).insert("work".to_string(), running);
+            sender
+        };
+
+        // It is over, but its thread is not yet.
+        let _sender = earlier(path, Some(Err(problem(path, Kind::Missing))));
+        assert!(problems.no_answer("work", path).is_none());
+        assert!(problems.is_usable("work", path).await);
+
+        // It still waits, for the folder that the vault had before.
+        let _sender = earlier(&path.join("before"), None);
+        assert!(problems.no_answer("work", path).is_none());
+        assert!(problems.is_usable("work", path).await);
+
+        let _sender = earlier(path, None);
+        assert!(problems.no_answer("work", path).is_some());
+        assert!(!problems.is_usable("work", path).await);
     }
 
     #[test]
