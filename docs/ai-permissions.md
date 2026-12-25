@@ -18,6 +18,8 @@ When the agent program asks for permission (for a write, or for another tool cal
 
 Until you make a choice, nothing happens. The agent does not time out and retry on its own.
 
+A request belongs to the conversation, mode, and window that it came from. If you switch between read-only and read-write, start or open another conversation, close the window, or load it again, the agent of that session is stopped and its open request is refused.
+
 ## Tool-call cards
 
 Alongside permission cards, the chat also shows **tool-call cards** for actions the agent runs. A card looks like:
@@ -79,7 +81,7 @@ The agent runs in one of two permission scopes set when the session starts:
 
 The permission flow described in this guide is active in both. The read-only mode limits what Notesmith gives to the agent, but agent programs also have tools of their own, for example to run a command or to edit a file. When the agent program asks about one of these, you see a permission card in the read-only mode too, and it runs if you allow it.
 
-**Reading notes in read-only mode.** GitHub Copilot and Claude Code are told at the start of a read-only session that they may use the tools of this vault without asking, so that you are not asked for each note. This covers only Notesmith's read-only server for the vault, which gets a new name for each session, such as `notesmith-work-1f0c2a9b7d3e`. It covers no other MCP server, companion memory included. Other agents, agents that you start with a command of your own, and Claude Code while filesystem and terminal access is turned on in the settings, ask as they always do. Use **Allow this session** then.
+**Reading notes in read-only mode.** GitHub Copilot and Claude Code are told at the start of a read-only session that they may use the tools of this vault without asking, so that you are not asked for each note. This covers only Notesmith's read-only server for the vault, which gets a new name for each session, such as `notesmith-1f0c2a9b7d3e`. It covers no other MCP server, companion memory included. Other agents, agents that you start with a command of your own, and Claude Code while filesystem and terminal access is turned on in the settings, ask as they always do. Use **Allow this session** then.
 
 **Saved grants do not count in read-only mode.** You are asked even about a tool with an **Always allow** grant, and the card does not offer to save one.
 
@@ -93,7 +95,7 @@ The agent is a program on your computer that runs with your rights. Notesmith ca
 
 It also runs in the folder of the vault, so it reads files there that are meant for agents: instruction files such as `CLAUDE.md` and `AGENTS.md`, and its own settings. **Rules and hooks in these settings can allow actions beforehand. Notesmith then gets no question to show you or to refuse, in read-only mode and in jobs as well:**
 
-- **Claude Code** reads `.claude/settings.json` and `.claude/settings.local.json`. It also saves grants there itself when you choose **Allow this session** or **Always allow** in read-write mode, and these stay when the session ends. Delete them from `.claude/settings.local.json` to be asked again. In read-only mode Notesmith never lets it save one. Claude Code can leave these files out only together with `CLAUDE.md`, so Notesmith does not turn them off.
+- **Claude Code** reads `.claude/settings.json` and `.claude/settings.local.json`. It also saves grants there itself when you choose **Allow this session** or **Always allow** in read-write mode, and these stay when the session ends. Delete them from `.claude/settings.local.json` to be asked again. In read-only mode Notesmith never lets it save one. If the agent offers only a permanent permission there, the request is refused and the chat says why. Claude Code can leave these files out only together with `CLAUDE.md`, so Notesmith does not turn them off.
 - **GitHub Copilot** reads hooks, among others from `.github/hooks/`. It has no option to leave them out.
 
 Look at such files when you open a vault that somebody else made or can change.

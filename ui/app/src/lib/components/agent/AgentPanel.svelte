@@ -683,7 +683,6 @@
 			{#if store.pendingPermission}
 				<PermissionPrompt
 					request={store.pendingPermission}
-					readOnly={store.readOnly}
 					ondecide={(d) => void store?.answerPermission(d)}
 				/>
 			{/if}

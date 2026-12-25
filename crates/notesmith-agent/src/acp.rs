@@ -406,14 +406,17 @@ fn permission_request_diff(req: &RequestPermissionRequest) -> Option<DiffPreview
 /// always" remembered on `state` for the rest of the session.
 ///
 /// An agent that is told "always" may save that in settings of its own, where it
-/// outlives the session. A read-only session therefore tells it "once" and
-/// answers the later requests itself.
+/// outlives the session. A read-only session therefore never chooses such an
+/// option, and answers the later requests itself. If the agent offers no other way
+/// to allow, the request is refused.
+///
+/// Also returns why a request was refused that the user allowed.
 async fn answer_permission(
     req: &RequestPermissionRequest,
     state: &PermissionState,
     decider: &Arc<dyn PermissionDecider>,
     read_only: bool,
-) -> RequestPermissionOutcome {
+) -> (RequestPermissionOutcome, Option<String>) {
     let info = permission_request_info(req);
     let already_always = state.is_always(&info.tool);
     let decision = if already_always {
@@ -422,11 +425,32 @@ async fn answer_permission(
         Some(decider.decide(info.clone()).await)
     };
     let resolution = resolve_permission(already_always, decision);
+    let mut options = req.options.clone();
+    if read_only {
+        options.retain(|option| option.kind != PermissionOptionKind::AllowAlways);
+    }
+    let can_allow = options.iter().any(|option| {
+        matches!(
+            option.kind,
+            PermissionOptionKind::AllowOnce | PermissionOptionKind::AllowAlways
+        )
+    });
+    if resolution.allow && !can_allow {
+        let reason = if read_only {
+            "the agent can only allow it permanently, which a read-only session does not do"
+        } else {
+            "the agent offered no way to allow it"
+        };
+        return (
+            select_permission_option(&options, false, false),
+            Some(format!("\"{}\" was refused: {reason}.", info.tool)),
+        );
+    }
     if resolution.remember {
         state.remember(&info.tool);
     }
-    let tell_always = resolution.remember && !read_only;
-    select_permission_option(&req.options, resolution.allow, tell_always)
+    let outcome = select_permission_option(&options, resolution.allow, resolution.remember);
+    (outcome, None)
 }
 
 /// Report the handshake outcome through the ready slot, at most once.
@@ -968,15 +992,14 @@ impl AcpSession {
             return;
         }
         let random = uuid::Uuid::new_v4().simple().to_string();
-        let mut approved = None;
         let own = [&mut self.mcp, &mut self.mcp_stdio_fallback];
+        // Without the name of the vault. The programs split such rules at `__`, for one.
+        let name = format!("{}-{}", crate::mcp::MCP_SERVER_NAME, &random[..12]);
+        // Both lead to the same vault, and only one of them is used.
         for binding in own.into_iter().flatten() {
-            let name = format!("{}-{}", binding.name(), &random[..12]);
-            // Both lead to the same vault, and only one of them is used.
-            let name = approved.get_or_insert(name).clone();
-            binding.rename(name);
+            binding.rename(name.clone());
         }
-        self.approved_server = approved;
+        self.approved_server = Some(name);
     }
 
     /// What `session/new` and `session/load` say beside the standard fields.
@@ -1146,6 +1169,7 @@ impl AcpSession {
         );
 
         let notif_event_tx = event_tx.clone();
+        let perm_event_tx = event_tx.clone();
         let main_event_tx = event_tx.clone();
         let outer_event_tx = event_tx;
 
@@ -1208,8 +1232,11 @@ impl AcpSession {
                 )
                 .on_receive_request(
                     async move |req: RequestPermissionRequest, responder, _cx| {
-                        let outcome =
+                        let (outcome, refused) =
                             answer_permission(&req, &permission_state, &decider, read_only).await;
+                        if let Some(message) = refused {
+                            let _ = perm_event_tx.send(AgentEvent::Error { message });
+                        }
                         if let Some(log) = &diag_perm {
                             let info = permission_request_info(&req);
                             let kind = info.kind.as_deref().unwrap_or("other");
@@ -1987,14 +2014,18 @@ mod tests {
     }
 
     fn vault_session(approval: ServerApproval, read_only: bool) -> AcpSession {
+        session_with_vault("work", approval, read_only)
+    }
+
+    fn session_with_vault(vault: &str, approval: ServerApproval, read_only: bool) -> AcpSession {
         AcpSession::new("agent", vec!["--acp".to_string()])
             .with_server_approval(approval)
             .with_mcp(McpBinding::daemon_http(
                 "http://127.0.0.1:1",
-                "work",
+                vault,
                 read_only,
             ))
-            .with_mcp_stdio_fallback(McpBinding::local_bridge("notesmith", "work", read_only))
+            .with_mcp_stdio_fallback(McpBinding::local_bridge("notesmith", vault, read_only))
             .with_extra_mcp(stdio_and_http_extras())
     }
 
@@ -2002,14 +2033,16 @@ mod tests {
     fn a_read_only_session_may_use_the_server_of_the_vault() {
         let mut names = Vec::new();
         for approval in [ServerApproval::AllowToolFlag, ServerApproval::ClaudeOptions] {
-            let mut session = vault_session(approval, true);
+            // An underscore in the rule would lead the programs astray.
+            let mut session = session_with_vault("a__b_", approval, true);
             session.approve_reading();
             session.approve_reading();
             let own = own_servers(&session);
             assert_eq!(own[0], own[1]);
             // Nobody can know the name before, and it is not the one of another server.
-            let random = own[0].strip_prefix("notesmith-work-").expect("a new name");
+            let random = own[0].strip_prefix("notesmith-").expect("a new name");
             assert_eq!(random.len(), 12);
+            assert!(random.chars().all(|c| c.is_ascii_hexdigit()), "{random}");
             let extra = session.advertised_extra_mcp();
             assert!(extra.iter().all(|extra| extra.name() != own[0]));
 
@@ -2467,7 +2500,7 @@ mod tests {
             ],
         }));
         let deny: Arc<dyn PermissionDecider> = Arc::new(FixedDecider(PermissionDecision::Deny));
-        let outcome = answer_permission(&req, &state, &deny, false).await;
+        let (outcome, _) = answer_permission(&req, &state, &deny, false).await;
         assert_eq!(
             selected_id(&outcome).map(|id| id.0.to_string()),
             Some("yes".to_string())
@@ -2506,12 +2539,43 @@ mod tests {
         let deny: Arc<dyn PermissionDecider> = Arc::new(FixedDecider(PermissionDecision::Deny));
         // The second request is answered by what this session remembers.
         for decider in [&always, &deny] {
-            let outcome = answer_permission(&req, &state, decider, true).await;
+            let (outcome, _) = answer_permission(&req, &state, decider, true).await;
             assert_eq!(
                 selected_id(&outcome).map(|id| id.0.to_string()),
                 Some("yes".to_string())
             );
         }
+    }
+
+    #[tokio::test]
+    async fn a_read_only_session_never_chooses_a_permanent_option() {
+        let req = permission_req(json!({
+            "sessionId": "s",
+            "toolCall": { "toolCallId": "t1", "title": "run" },
+            "options": [
+                { "optionId": "always", "name": "Always", "kind": "allow_always" },
+                { "optionId": "no", "name": "Reject", "kind": "reject_once" },
+            ],
+        }));
+        for decision in [
+            PermissionDecision::AllowOnce,
+            PermissionDecision::AllowAlways,
+        ] {
+            for (read_only, choice) in [(true, "no"), (false, "always")] {
+                let state = PermissionState::new();
+                let decider: Arc<dyn PermissionDecider> = Arc::new(FixedDecider(decision));
+                let (outcome, refused) = answer_permission(&req, &state, &decider, read_only).await;
+                let id = selected_id(&outcome).map(|id| id.0.to_string());
+                assert_eq!(id.as_deref(), Some(choice));
+                // The user allowed it, and learns why it does not happen.
+                assert_eq!(refused.is_some_and(|why| why.contains("run")), read_only);
+                assert!(!(read_only && state.is_always("run")));
+            }
+        }
+        // Nothing to explain when the user refused.
+        let deny: Arc<dyn PermissionDecider> = Arc::new(FixedDecider(PermissionDecision::Deny));
+        let (_, refused) = answer_permission(&req, &PermissionState::new(), &deny, true).await;
+        assert_eq!(refused, None);
     }
 
     #[tokio::test]
@@ -2530,7 +2594,7 @@ mod tests {
             (PermissionDecision::AllowOnce, "yes"),
         ] {
             let decider: Arc<dyn PermissionDecider> = Arc::new(FixedDecider(decision));
-            let outcome = answer_permission(&req, &state, &decider, false).await;
+            let (outcome, _) = answer_permission(&req, &state, &decider, false).await;
             assert_eq!(
                 selected_id(&outcome).map(|id| id.0.to_string()),
                 Some(expected.to_string())
@@ -2554,7 +2618,7 @@ mod tests {
         let decider: Arc<dyn PermissionDecider> =
             Arc::new(FixedDecider(PermissionDecision::AllowAlways));
 
-        let first = answer_permission(&req, &state, &decider, false).await;
+        let (first, _) = answer_permission(&req, &state, &decider, false).await;
         assert_eq!(
             selected_id(&first).map(|id| id.0.to_string()),
             Some("always".to_string())
@@ -2565,7 +2629,7 @@ mod tests {
         // (which here would still allow) is bypassed, and "once" is selected
         // because the grant is already recorded.
         let deny: Arc<dyn PermissionDecider> = Arc::new(FixedDecider(PermissionDecision::Deny));
-        let second = answer_permission(&req, &state, &deny, false).await;
+        let (second, _) = answer_permission(&req, &state, &deny, false).await;
         assert_eq!(
             selected_id(&second).map(|id| id.0.to_string()),
             Some("yes".to_string())
