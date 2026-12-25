@@ -40,6 +40,16 @@ The answer is the same whether or not such a file exists. Paths that come from a
 
 A request that creates or replaces a note answers `409` if the folder of the note is moved or deleted at the same moment. Nothing was saved then.
 
+A request that would change the text of a note answers `403` if the note is marked as read-only, which means that nobody has the right to write to the file. The same is true for a routing rule that would replace such a note. Nothing is changed then. Moving, renaming and deleting such a note works.
+
+```json
+{ "error": "note_read_only", "message": "nothing was saved: a.md is read-only", "path": "a.md" }
+```
+
+If the folder of the note may not be written to, the answer is `403` with `"error": "folder_read_only"`. Some drives and network shares show all files as read-only. Every save there fails with one of these two reasons, until the drive is connected with the right to write.
+
+A note cannot be moved into a linked folder that is on another disk or file system: `400`.
+
 ## Version Negotiation
 
 All daemon API and admin responses include compatibility headers:
@@ -639,7 +649,7 @@ After the rename succeeds, the daemon rewrites every `[[wikilink]]` and `![[embe
 }
 ```
 
-`notes_not_updated` lists the paths of notes that may still link to the old name, because they could not be read or written, are not UTF-8, or were saved again and again meanwhile. A folder that cannot be read is listed by its own path. Notes deleted meanwhile are not listed.
+`notes_not_updated` lists the paths of notes that may still link to the old name, because they could not be read or written, are marked as read-only, are not UTF-8, or were saved again and again meanwhile. A folder that cannot be read is listed by its own path, with `/` at the end. Notes deleted meanwhile are not listed.
 
 `links_error` is `null`, or says why no links were updated at all. The note has its new name nevertheless.
 
@@ -1507,7 +1517,7 @@ Apply routing rules to move notes to their destinations. Routing applies configu
 }
 ```
 
-A text that somebody saves at the same moment is never replaced by an older one: it is read again, and filed by the rule that matches it.
+A text that somebody saves at the same moment is never replaced by an older one: it is read again, and filed by the rule that matches it. With `on_exists: overwrite`, the note at the destination is replaced in one step, and stays if the move fails. The note is saved with its changes at the destination before the old one is removed, so requests that fail leave it unchanged at its old place. If the old one cannot be removed, the answer is `500` with `"error": "old_note_left"`, and both are there.
 
 **Errors:** as for `route/preview`, and
 - `409` — there is a file at the destination already, or the note was saved again each time it was to be filed; it stays as it is. Notes of the request that were filed before it stay filed
