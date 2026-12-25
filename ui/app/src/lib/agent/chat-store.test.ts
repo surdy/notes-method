@@ -637,6 +637,146 @@ describe('ChatStore orchestration', () => {
 		}
 	});
 
+	/** An agent that starts when `go` is called, with a chat that prepares its session. */
+	async function startingChat() {
+		const client = new MockAgentClient();
+		let go!: (error?: Error) => void;
+		const gate = new Promise<void>((resolve, reject) => {
+			go = (error) => (error ? reject(error) : resolve());
+		});
+		const startSession = client.startSession.bind(client);
+		client.startSession = async (opts) => {
+			const { sessionId } = opts as { sessionId: string };
+			const result = await startSession(opts);
+			await gate;
+			return { ...result, sessionId };
+		};
+		const { api, sessionsSet } = fakeTranscripts();
+		const store = new ChatStore('work', client, { transcripts: api });
+		await store.loadAgents();
+		store.start();
+		store.threads = [makeThread('t-existing', 'Old chat', 'acp-saved')];
+		await store.openThread('t-existing');
+		const started = () => (client.startCalls.at(-1) as { sessionId: string }).sessionId;
+		const ask = (requestId: string, readOnly = true, sessionId = started()) =>
+			client.emitPermission({
+				sessionId,
+				requestId,
+				readOnly,
+				request: { tool: 'Write', kind: 'edit' }
+			});
+		return { client, store, go, ask, started, sessionsSet };
+	}
+
+	it('shows what the agent asks while it starts', async () => {
+		const { client, store, go, ask, started } = await startingChat();
+		const prepare = store.prepareSession();
+		await vi.waitFor(() => expect(client.startCalls).toHaveLength(1));
+		ask('req-1');
+		expect(store.pendingPermission?.requestId).toBe('req-1');
+		// The agent is still the one that starts.
+		void store.setReadOnly(false);
+		expect(store.pendingPermission?.requestId).toBe('req-1');
+		await store.answerPermission('allow_once');
+		expect(client.answered).toEqual([{ requestId: 'req-1', decision: 'allow_once' }]);
+		go();
+		await prepare;
+		expect(store.sessionId).toBe(started());
+	});
+
+	it('shows what the agent asks when a model is chosen before the first message', async () => {
+		const { client, store, go, ask } = await startingChat();
+		go();
+		await store.prepareSession();
+		client.selectModel = async () => ask('req-1');
+		await store.selectModel('opus');
+		expect(store.pendingPermission?.requestId).toBe('req-1');
+	});
+
+	it('shows what the agent of the new mode asks while it starts', async () => {
+		const { client, store, go, ask } = await startingChat();
+		go();
+		await store.prepareSession();
+		client.setReadOnly = async () => {
+			ask('old', true);
+			ask('new', false);
+			return null;
+		};
+		await store.setReadOnly(false);
+		expect(store.pendingPermission?.requestId).toBe('new');
+		expect(client.answered).toEqual([]);
+	});
+
+	it('stops an agent that still starts when the chat is left', async () => {
+		for (const leave of ['newThread', 'endSession'] as const) {
+			const { client, store, go, ask, started } = await startingChat();
+			const prepare = store.prepareSession();
+			await vi.waitFor(() => expect(client.startCalls).toHaveLength(1));
+			ask('req-1');
+			await store[leave]();
+			expect(store.pendingPermission).toBeNull();
+			expect(client.answered).toEqual([{ requestId: 'req-1', decision: 'deny' }]);
+			expect(client.stopped).toEqual([started()]);
+			// It asks again: it was not there yet when it was told to stop.
+			ask('req-2');
+			expect(store.pendingPermission).toBeNull();
+			expect(client.stopped).toEqual([started(), started()]);
+			go(new Error('the session was ended'));
+			await prepare;
+			expect(store.errorMessage).toBeNull();
+			expect(store.sessionId).toBeNull();
+		}
+	});
+
+	it('says nothing in a new chat about the start that it left', async () => {
+		const { client, store, go } = await startingChat();
+		store.input = 'hi';
+		const send = store.send();
+		await vi.waitFor(() => expect(client.startCalls).toHaveLength(1));
+		store.newThread();
+		go(new Error('the session was ended'));
+		await send;
+		expect(store.errorMessage).toBeNull();
+		expect(client.prompts).toEqual([]);
+	});
+
+	it('keeps the saved session if its start fails, and lets the user try again', async () => {
+		const { store, go, ask, client, sessionsSet } = await startingChat();
+		store.input = 'hi';
+		const send = store.send();
+		await vi.waitFor(() => expect(client.startCalls).toHaveLength(1));
+		ask('req-1');
+		go(new Error('a request of the agent was refused'));
+		await send;
+		expect(store.errorMessage).toContain('was refused');
+		expect(store.pendingPermission).toBeNull();
+		expect(store.busy).toBe(false);
+		expect(sessionsSet).toEqual([]);
+		expect(store.threads[0].acp_session_id).toBe('acp-saved');
+	});
+
+	it('does not apply a later answer for an inline command that was not sent', async () => {
+		const client = new MockAgentClient();
+		const applied: string[] = [];
+		const store = new ChatStore('work', client, {
+			transcripts: fakeTranscripts().api,
+			applyToEditor: (_mode, text) => applied.push(text) > 0
+		});
+		await store.loadAgents();
+		store.start();
+		const startSession = client.startSession.bind(client);
+		client.startSession = async () => {
+			throw new Error('it does not start');
+		};
+		await store.runInlineCommand({ instruction: 'shorten', selection: 'text' });
+		client.startSession = startSession;
+		store.input = 'hi';
+		await store.send();
+		client.emit('sess-1', { type: 'agent_message_delta', text: 'Hello' });
+		client.emit('sess-1', { type: 'done', result: null });
+		expect(applied).toEqual([]);
+	});
+
 	it('ends in the mode that was chosen last', async () => {
 		const client = new MockAgentClient();
 		const store = new ChatStore('work', client, { transcripts: fakeTranscripts().api });
@@ -1145,7 +1285,9 @@ describe('ChatStore customizations & persona routing (#210/#212)', () => {
 			release = resolve;
 		});
 		const orig = client.startSession.bind(client);
+		let entered = false;
 		client.startSession = async (opts: unknown) => {
+			entered = true;
 			await gate;
 			return orig(opts);
 		};
@@ -1158,6 +1300,7 @@ describe('ChatStore customizations & persona routing (#210/#212)', () => {
 		// Eager start begins with no thread, then the user opens a different thread
 		// before it resolves.
 		const prepare = store.prepareSession();
+		await vi.waitFor(() => expect(entered).toBe(true));
 		await store.openThread('t-existing');
 		release();
 		await prepare;

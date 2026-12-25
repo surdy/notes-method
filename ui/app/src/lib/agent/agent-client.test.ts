@@ -25,6 +25,26 @@ describe('the bridge to the desktop app', () => {
 		]);
 	});
 
+	it('starts an agent only when the page can show what it asks', async () => {
+		let heard!: () => void;
+		const listen = vi.fn(
+			(..._args: unknown[]) =>
+				new Promise<() => void>((resolve) => {
+					heard = () => resolve(() => {});
+				})
+		);
+		const invoke = vi.fn(async () => ({}));
+		const client = withTauri({ core: { invoke }, event: { listen } });
+		client.onPermission(() => {});
+		const opts = { sessionId: 's', vault: 'work', agent: 'copilot', readOnly: true };
+		const start = client.startSession(opts);
+		await new Promise((resolve) => setTimeout(resolve));
+		expect(invoke).not.toHaveBeenCalled();
+		heard();
+		await start;
+		expect(invoke).toHaveBeenCalledWith('agent_start', { opts });
+	});
+
 	it('still listens if the window has no known name', () => {
 		const listen = vi.fn(async (..._args: unknown[]) => () => {});
 		withTauri({ core: { invoke: vi.fn() }, event: { listen } }).onEvent(() => {});

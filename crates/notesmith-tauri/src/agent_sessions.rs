@@ -16,14 +16,13 @@ pub struct Sessions<T>(HashMap<String, Session<T>>);
 struct Session<T> {
     /// The label of the window that it belongs to.
     window: String,
-    /// Whether the page has used the session. Dropped with it, which ends its start and
-    /// refuses its requests.
-    used: watch::Sender<bool>,
+    /// Dropped with the session, which ends its start and refuses its requests.
+    alive: watch::Sender<()>,
     data: T,
 }
 
 /// How the agent of a session learns what became of it.
-pub type SessionState = watch::Receiver<bool>;
+pub type SessionState = watch::Receiver<()>;
 
 /// Wait until the session is over.
 pub async fn ended(mut session: SessionState) {
@@ -41,13 +40,21 @@ impl<T> Default for Sessions<T> {
 }
 
 impl<T> Sessions<T> {
-    /// Add a session before its agent starts. One of the window with the same id ends.
-    pub fn begin(&mut self, window: &str, id: &str, data: T) -> SessionState {
-        let (used, state) = watch::channel(false);
+    /// Add a session before its agent starts. One of the window with the same id ends. The
+    /// page can choose the id, but not that of a session of another window.
+    pub fn begin(&mut self, window: &str, id: &str, data: T) -> Result<SessionState, String> {
+        if self.0.get(id).is_some_and(|other| other.window != window) {
+            return Err(format!("the session '{id}' cannot be started"));
+        }
+        let (alive, state) = watch::channel(());
         let window = window.to_string();
-        let session = Session { window, used, data };
+        let session = Session {
+            window,
+            alive,
+            data,
+        };
         self.0.insert(id.to_string(), session);
-        state
+        Ok(state)
     }
 
     /// The session, if it belongs to the window. Another window learns nothing about it.
@@ -55,18 +62,10 @@ impl<T> Sessions<T> {
         self.session(window, id).map(|session| &mut session.data)
     }
 
-    /// Like [`Self::of`], for a message of the user. From now on the agent may ask for
-    /// permission: the page knows the session, so it shows the requests.
-    pub fn of_user(&mut self, window: &str, id: &str) -> Result<&mut T, String> {
-        let session = self.session(window, id)?;
-        session.used.send_replace(true);
-        Ok(&mut session.data)
-    }
-
     /// The session that `begin` returned this state for, unless it is over.
     pub fn started(&mut self, id: &str, state: &SessionState) -> Option<&mut T> {
         let session = self.0.get_mut(id)?;
-        (!is_over(state) && session.used.subscribe().same_channel(state))
+        (!is_over(state) && session.alive.subscribe().same_channel(state))
             .then_some(&mut session.data)
     }
 
@@ -109,8 +108,8 @@ impl PendingPermissions {
     }
 
     /// `show` a request in `window` and wait for the answer, however long the user takes.
-    /// Refused if it cannot be shown, before the page has used the session, and as soon as
-    /// the session ends.
+    /// Refused if it cannot be shown, and as soon as the session ends. The agent can ask
+    /// while it still starts: the page knows the id of the session before.
     ///
     /// Whoever takes the request out of the map decides about it: this function, or
     /// [`Self::answer`].
@@ -128,9 +127,6 @@ impl PendingPermissions {
             }
         }
 
-        if !*session.borrow() {
-            return PermissionDecision::Deny;
-        }
         let (answer, mut answered) = oneshot::channel();
         let id = format!("perm-{}", self.next_id.fetch_add(1, Ordering::Relaxed));
         let pending = Pending {
@@ -186,16 +182,14 @@ mod tests {
     #[test]
     fn a_window_reaches_only_its_own_sessions() {
         let mut sessions = Sessions::default();
-        let state = sessions.begin("a", "s", 1);
+        let state = sessions.begin("a", "s", 1).unwrap();
         assert!(sessions.of("b", "s").is_err());
-        assert!(sessions.of_user("b", "s").is_err());
-        assert!(!*state.borrow());
+        assert!(sessions.begin("b", "s", 2).is_err());
         sessions.end("b", "s");
         sessions.leave_page("b");
         assert_eq!(sessions.of("a", "s"), Ok(&mut 1));
         assert_eq!(sessions.of("b", "s"), Err("no such session 's'".into()));
-        assert!(sessions.of_user("a", "s").is_ok());
-        assert!(*state.borrow());
+        assert!(!is_over(&state));
         sessions.end("a", "s");
         assert!(sessions.of("a", "s").is_err());
         assert!(is_over(&state));
@@ -204,8 +198,8 @@ mod tests {
     #[test]
     fn a_start_counts_only_for_its_own_session() {
         let mut sessions = Sessions::default();
-        let old = sessions.begin("a", "s", 1);
-        let new = sessions.begin("a", "s", 2);
+        let old = sessions.begin("a", "s", 1).unwrap();
+        let new = sessions.begin("a", "s", 2).unwrap();
         assert_eq!(sessions.started("s", &old), None);
         assert_eq!(sessions.started("s", &new), Some(&mut 2));
         sessions.leave_page("a");
@@ -216,12 +210,7 @@ mod tests {
     async fn a_request_waits_only_while_the_page_has_the_session() {
         let pending = PendingPermissions::default();
         let mut sessions = Sessions::default();
-        let state = sessions.begin("a", "s", ());
-        // Nobody knows the session yet, so the page would not show the card.
-        let early = pending.ask("a", state.clone(), |_| panic!("not shown"));
-        assert_eq!(soon(early).await, DENY);
-
-        sessions.of_user("a", "s").unwrap();
+        let state = sessions.begin("a", "s", ()).unwrap();
         let allowed = pending.ask("a", state.clone(), |id| {
             // Not from another window, and only once.
             assert!(!pending.answer("b", &id, ONCE));
@@ -250,8 +239,7 @@ mod tests {
         for ends_first in [true, false] {
             let pending = PendingPermissions::default();
             let mut sessions = Sessions::default();
-            let state = sessions.begin("a", "s", ());
-            sessions.of_user("a", "s").unwrap();
+            let state = sessions.begin("a", "s", ()).unwrap();
             let mut request = String::new();
             let mut asked = Box::pin(pending.ask("a", state, |id| {
                 request = id;
@@ -278,8 +266,7 @@ mod tests {
     async fn an_answer_to_nobody_is_not_accepted() {
         let pending = PendingPermissions::default();
         let mut sessions = Sessions::default();
-        let state = sessions.begin("a", "s", ());
-        sessions.of_user("a", "s").unwrap();
+        let state = sessions.begin("a", "s", ()).unwrap();
         let mut asked = Box::pin(pending.ask("a", state, |_| true));
         assert_eq!(poll(pin!(&mut asked)), Poll::Pending);
         drop(asked);

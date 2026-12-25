@@ -915,3 +915,37 @@ async fn agent_session_id_is_exposed_after_a_fresh_session() {
         "a fresh session should expose the agent's new sessionId for later resume"
     );
 }
+
+/// A session that the agent does not know any more gives a new one, but not one that it could
+/// not load because a request was refused: the caller would save the new id over the old one.
+#[tokio::test]
+async fn a_refused_load_does_not_start_a_new_session() {
+    let ask = r#"send({"jsonrpc": "2.0", "id": "q", "method": "session/request_permission",
+            "params": {"sessionId": sid, "toolCall": {"toolCallId": "t", "title": "Read"},
+            "options": [{"optionId": "no", "name": "No", "kind": "reject_once"}]}})
+        sys.stdin.readline()"#;
+    let fail = r#"send({"jsonrpc": "2.0", "id": mid, "error": {"code": -1, "message": "no"}})"#;
+    let loaded = r#"send({"jsonrpc": "2.0", "id": mid, "result": {}})"#;
+    assert_eq!(RESUME_AGENT.matches(loaded).count(), 1);
+    for refused in [true, false] {
+        let answer = if refused {
+            format!("{ask}\n        {fail}")
+        } else {
+            fail.to_string()
+        };
+        let agent = RESUME_AGENT.replace(loaded, &answer);
+        let args = ["-u", "-c", agent.as_str()].map(String::from);
+        let mut session = AcpSession::new("python3", args.to_vec())
+            .with_permission_decider(Arc::new(FixedDecider(PermissionDecision::Deny)))
+            .resume_from(Some("saved".to_string()));
+        let started = session.start().await;
+        if refused {
+            let error = started.expect_err("refused").to_string();
+            assert!(error.contains("was refused"), "{error}");
+            assert_eq!(session.agent_session_id(), None);
+        } else {
+            started.expect("a new session");
+            assert_eq!(session.agent_session_id().as_deref(), Some("new-session"));
+        }
+    }
+}
