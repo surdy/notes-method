@@ -31,7 +31,7 @@ implemented** so the checklist stays exhaustive.
 - [ ] **Diff preview before agent writes + tiered permissions** ([#189](https://github.com/surdy/notes-method/issues/189)) — Ref: [docs/ai-permissions.md](ai-permissions.md)
   - Ask the agent (read-write session) to create/update/append/archive a note.
   - **Verify:** a **diff/preview** of the proposed change appears *before* it is applied.
-  - **Verify:** the permission prompt offers **Allow Once / Allow This Session / Always Allow**.
+  - **Verify:** the permission prompt offers **Allow Once / Allow This Session / Always Allow**; in a read-only session it does not offer **Always Allow**, and asks although one is saved.
   - **Hint — Session scope:** pick *Allow This Session*, ask for a second write → it should apply with **no** re-prompt for the rest of the session.
   - **Hint — Always scope:** pick *Always Allow*, then fully **quit and relaunch the app** → the same write type should still be auto-approved (persisted across restart).
 
@@ -42,7 +42,8 @@ implemented** so the checklist stays exhaustive.
 
 - [ ] **Model/mode pickers + Stop / Regenerate / New chat** ([#191](https://github.com/surdy/notes-method/issues/191)) — Ref: [docs/ai-chat.md](ai-chat.md)
   - **Verify model picker:** it lists models actually advertised by the selected agent; switching applies the choice.
-  - **Verify mode toggle:** read-only ↔ read-write stays in sync with the session's MCP scope (read-only sessions can't write).
+  - **Verify mode toggle:** read-only ↔ read-write stays in sync with the session's MCP scope (read-only sessions get no write tools).
+  - **Verify read-only prompts:** in read-only mode, Copilot and Claude read a note without a card, and show one when asked to run a command.
   - **Hint — Stop:** start a long generation, hit **Stop** → it cancels mid-stream and the UI returns to idle.
   - **Hint — Regenerate:** re-runs the **previous user turn** (not a duplicate send). **New chat** opens a fresh empty thread.
 

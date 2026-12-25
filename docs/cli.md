@@ -608,8 +608,10 @@ runs, and `job run` refuses one that is turned off. The prompt must be a file in
 > **Before you turn on an agent job:** it starts your agent program, with your
 > rights, while nobody watches. With `allow_writes = true` everything the agent
 > asks for is approved: changing notes, and also running programs when the agent
-> can do that. Without it, the tools of Notesmith only read, but the agent
-> program may have tools of its own, and this setting does not take those away.
+> can do that. Without it, the tools of Notesmith only read, and everything the
+> agent asks for is refused. What the agent program does without asking depends
+> on that program and its settings. It also reads instruction files such as
+> `CLAUDE.md` and `AGENTS.md`, and settings of its own, in the folder of the vault.
 > Text of your notes is part of what the agent reads, through the
 > `context_queries` of the prompt and when it looks into the vault. That includes
 > web clips, synced mail and calendar entries, and whatever others wrote there.
@@ -1222,7 +1224,7 @@ Your enabled external `[[mcp.servers]]` entries ride along in the same session. 
 
 ### Headless permission safety
 
-There is no human present to answer the agent's per-write permission prompts, so a headless run is **read-only by default**: the agent binds the daemon's read-only MCP scope (`/mcp-ro/<vault>`) and a deny-by-default decider refuses every write or permission request. Pass `--allow-writes` only to explicitly opt in — it flips the bridge to the read-write scope and auto-approves every action the agent requests **without review**. Granting writes to an unattended agent is dangerous; use it sparingly and only against trusted prompts.
+There is no human present to answer the agent's per-write permission prompts, so a headless run is **read-only by default**: the agent binds the daemon's read-only MCP scope (`/mcp-ro/<vault>`) and every permission request of the agent is refused, whatever it is about. GitHub Copilot and Claude Code are told at the start that they may use the read-only tools of the vault, so they need not ask for those. Another agent that asks before it reads notes gets a refusal, and cannot do its work without `--allow-writes`, unless its own settings allow these tools. Pass `--allow-writes` only to explicitly opt in — it flips the bridge to the read-write scope and auto-approves every action the agent requests **without review**. Granting writes to an unattended agent is dangerous; use it sparingly and only against trusted prompts.
 
 ### `ai summarize <path|today>`
 

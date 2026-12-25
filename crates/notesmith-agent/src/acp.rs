@@ -20,10 +20,10 @@
 //!    answers the request with a `stopReason`.
 //!
 //! While a prompt is in flight the agent may call back with
-//! `session/request_permission`. A read-only session only ever exposes safe
-//! reads, so it allows those callbacks silently; a read-write session resolves
-//! each prompt through the per-write permission policy (allow once / allow
-//! always-session / deny).
+//! `session/request_permission`. Every session resolves these through the
+//! permission policy (allow once / allow always-session / deny), a read-only one
+//! too: the agent program has tools of its own, which the read-only scope does
+//! not limit, and nothing in a request says reliably which tool it is about.
 //!
 //! Per ADR 0009 the mapping is tolerant: unrecognized updates are ignored and a
 //! malformed turn becomes an [`AgentEvent::Error`] on the stream rather than a
@@ -40,7 +40,7 @@ use std::sync::{Arc, Mutex};
 use agent_client_protocol::schema::{
     ClientCapabilities, ContentBlock, CreateTerminalRequest, EnvVariable, FileSystemCapabilities,
     Implementation, InitializeRequest, KillTerminalRequest, LoadSessionRequest, McpServer,
-    McpServerStdio, NewSessionRequest, PermissionOption, PermissionOptionKind, PromptRequest,
+    McpServerStdio, Meta, NewSessionRequest, PermissionOption, PermissionOptionKind, PromptRequest,
     ProtocolVersion, ReadTextFileRequest, ReleaseTerminalRequest, RequestPermissionOutcome,
     RequestPermissionRequest, RequestPermissionResponse, SelectedPermissionOutcome, SessionId,
     SessionNotification, SessionUpdate, SetSessionConfigOptionRequest, SetSessionModeRequest,
@@ -57,7 +57,7 @@ use crate::context::{EditorContext, VaultSummary, assemble_preamble};
 use crate::diag_log::AgentDiagnosticsLog;
 use crate::error::AgentError;
 use crate::event::{AgentEvent, ToolCall, ToolResult};
-use crate::mcp::McpBinding;
+use crate::mcp::{McpBinding, ServerApproval};
 use crate::model::{ModelPicker, parse_model_picker};
 use crate::permission::{
     DenyAll, DiffPreview, PermissionDecider, PermissionRequest, PermissionState, resolve_permission,
@@ -191,10 +191,13 @@ fn new_session_request(
     cwd: &str,
     mcp: Option<&McpBinding>,
     extra: &[McpBinding],
+    meta: Option<Meta>,
 ) -> NewSessionRequest {
     let mut servers: Vec<McpServer> = mcp.map(|m| vec![m.to_mcp_server()]).unwrap_or_default();
     servers.extend(extra.iter().map(|m| m.to_mcp_server()));
-    NewSessionRequest::new(PathBuf::from(cwd)).mcp_servers(servers)
+    NewSessionRequest::new(PathBuf::from(cwd))
+        .mcp_servers(servers)
+        .meta(meta)
 }
 
 /// Choose the MCP binding to advertise based on the agent's declared transport
@@ -398,28 +401,56 @@ fn permission_request_diff(req: &RequestPermissionRequest) -> Option<DiffPreview
 }
 
 /// Answer a `session/request_permission` callback using the session permission
-/// policy: read-only allows silently (it can only request safe reads); an
-/// already-granted tool is allowed silently; anything else is delegated to the
-/// `decider` (allow once / allow always / deny), with "allow always" remembered
-/// on `state` for the rest of the session.
+/// policy: an already-granted tool is allowed silently; anything else is
+/// delegated to the `decider` (allow once / allow always / deny), with "allow
+/// always" remembered on `state` for the rest of the session.
+///
+/// An agent that is told "always" may save that in settings of its own, where it
+/// outlives the session. A read-only session therefore never chooses such an
+/// option, and answers the later requests itself. If the agent offers no other way
+/// to allow, the request is refused.
+///
+/// Also returns why a request was refused that the user allowed.
 async fn answer_permission(
     req: &RequestPermissionRequest,
-    read_only: bool,
     state: &PermissionState,
     decider: &Arc<dyn PermissionDecider>,
-) -> RequestPermissionOutcome {
+    read_only: bool,
+) -> (RequestPermissionOutcome, Option<String>) {
     let info = permission_request_info(req);
-    let already_always = !read_only && state.is_always(&info.tool);
-    let decision = if read_only || already_always {
+    let already_always = state.is_always(&info.tool);
+    let decision = if already_always {
         None
     } else {
         Some(decider.decide(info.clone()).await)
     };
-    let resolution = resolve_permission(read_only, already_always, decision);
+    let resolution = resolve_permission(already_always, decision);
+    let mut options = req.options.clone();
+    if read_only {
+        options.retain(|option| option.kind != PermissionOptionKind::AllowAlways);
+    }
+    let can_allow = options.iter().any(|option| {
+        matches!(
+            option.kind,
+            PermissionOptionKind::AllowOnce | PermissionOptionKind::AllowAlways
+        )
+    });
+    if resolution.allow && !can_allow {
+        let reason = if read_only {
+            "the agent can only allow it permanently, which a read-only session does not do"
+        } else {
+            "the agent offered no way to allow it"
+        };
+        return (
+            select_permission_option(&options, false, false),
+            Some(format!("\"{}\" was refused: {reason}.", info.tool)),
+        );
+    }
     if resolution.remember {
         state.remember(&info.tool);
     }
-    select_permission_option(&req.options, resolution.allow, resolution.remember)
+    let outcome = select_permission_option(&options, resolution.allow, resolution.remember);
+    (outcome, None)
 }
 
 /// Report the handshake outcome through the ready slot, at most once.
@@ -548,10 +579,13 @@ fn load_session_request(
     cwd: &str,
     mcp: Option<&McpBinding>,
     extra: &[McpBinding],
+    meta: Option<Meta>,
 ) -> LoadSessionRequest {
     let mut servers: Vec<McpServer> = mcp.map(|m| vec![m.to_mcp_server()]).unwrap_or_default();
     servers.extend(extra.iter().map(|m| m.to_mcp_server()));
-    LoadSessionRequest::new(SessionId::new(session_id), PathBuf::from(cwd)).mcp_servers(servers)
+    LoadSessionRequest::new(SessionId::new(session_id), PathBuf::from(cwd))
+        .mcp_servers(servers)
+        .meta(meta)
 }
 
 /// An [`AgentSession`] driven over the Agent Client Protocol.
@@ -581,6 +615,12 @@ pub struct AcpSession {
     /// here ties the file's lifetime to the session: it is deleted when the
     /// session is dropped.
     spawn_mcp_config: Option<SpawnMcpConfig>,
+    /// How this agent can be told to use an MCP server without asking.
+    pub(crate) server_approval: ServerApproval,
+    /// The name of the vault's own read-only server that the agent need not ask
+    /// about, once the session starts (see
+    /// [`approve_reading`](Self::approve_reading)).
+    approved_server: Option<String>,
     has_companion_memory: bool,
     read_only: bool,
     local_io: bool,
@@ -589,7 +629,8 @@ pub struct AcpSession {
     vault_name: Option<String>,
     vault_summary: Option<VaultSummary>,
     decider: Arc<dyn PermissionDecider>,
-    permission_state: PermissionState,
+    /// Tools with a saved "Always allow" (see [`Self::with_granted_tools`]).
+    granted_tools: Vec<String>,
     model_picker: ModelSlot,
     /// The agent's ACP `sessionId` to resume via `session/load` at handshake,
     /// when set and the agent advertises the `loadSession` capability (#262).
@@ -619,6 +660,8 @@ impl AcpSession {
             extra_mcp: Vec::new(),
             inject_stdio_mcp_at_spawn: false,
             spawn_mcp_config: None,
+            server_approval: ServerApproval::Ask,
+            approved_server: None,
             has_companion_memory: false,
             read_only: true,
             local_io: false,
@@ -627,7 +670,7 @@ impl AcpSession {
             vault_name: None,
             vault_summary: None,
             decider: Arc::new(DenyAll),
-            permission_state: PermissionState::new(),
+            granted_tools: Vec::new(),
             model_picker: Arc::new(Mutex::new(None)),
             resume_session_id: None,
             session_id_slot: Arc::new(Mutex::new(None)),
@@ -648,7 +691,9 @@ impl AcpSession {
     /// [`with_spawn_stdio_mcp_config`](Self::with_spawn_stdio_mcp_config)).
     pub fn copilot(bin: Option<&str>) -> Self {
         let program = bin.filter(|b| !b.is_empty()).unwrap_or(DEFAULT_COPILOT_BIN);
-        Self::new(program, vec!["--acp".to_string()]).with_spawn_stdio_mcp_config(true)
+        Self::new(program, vec!["--acp".to_string()])
+            .with_spawn_stdio_mcp_config(true)
+            .with_server_approval(ServerApproval::AllowToolFlag)
     }
 
     /// Build an ACP session for Claude Code via its ACP adapter.
@@ -664,6 +709,7 @@ impl AcpSession {
                 vec!["--yes".to_string(), CLAUDE_ACP_PACKAGE.to_string()],
             ),
         };
+        let session = session.with_server_approval(ServerApproval::ClaudeOptions);
         session.with_setup_hint(format!(
             "Claude Code over ACP needs its adapter. Install Node.js and run \
              `npx --yes {CLAUDE_ACP_PACKAGE}` once, or set the agent binary to a \
@@ -803,6 +849,15 @@ impl AcpSession {
         self
     }
 
+    /// Say how this agent can be told, before the session starts, to use an MCP
+    /// server without asking. It is used only for the vault's own server, and
+    /// only if the session and that server are read-only. The flag comes from
+    /// the agent registry, as the one above; without it the agent asks.
+    pub fn with_server_approval(mut self, approval: ServerApproval) -> Self {
+        self.server_approval = approval;
+        self
+    }
+
     /// Mark that this session carries a companion fact-memory MCP server so the
     /// preamble can inject bounded scope guidance.
     pub fn with_companion_memory(mut self, enabled: bool) -> Self {
@@ -833,11 +888,24 @@ impl AcpSession {
     /// even across a daemon/app restart — never re-prompts. The persisted list
     /// is supplied by the frontend (which owns the daemon HTTP grant store); the
     /// agent/ACP layer stays HTTP-free and only consumes the names.
-    pub fn with_granted_tools(self, tools: Vec<String>) -> Self {
-        for tool in tools {
-            self.permission_state.remember(&tool);
-        }
+    ///
+    /// They do not count in a read-only session. A grant goes by the title that
+    /// the agent gives to a request, and it was given in a session that may
+    /// write.
+    pub fn with_granted_tools(mut self, tools: Vec<String>) -> Self {
+        self.granted_tools = tools;
         self
+    }
+
+    /// The grants that a new connection starts with.
+    fn starting_permissions(&self) -> PermissionState {
+        let state = PermissionState::new();
+        if !self.read_only {
+            for tool in &self.granted_tools {
+                state.remember(tool);
+            }
+        }
+        state
     }
 
     /// Set environment variables applied to the spawned agent process. Used by
@@ -894,7 +962,56 @@ impl AcpSession {
         if let Some(config) = &self.spawn_mcp_config {
             args.push(config.flag_arg());
         }
+        if let (ServerApproval::AllowToolFlag, Some(server)) =
+            (self.server_approval, &self.approved_server)
+        {
+            args.push(format!("--allow-tool={server}"));
+        }
         args
+    }
+
+    /// Let the agent read notes without asking each time, in a read-only session
+    /// whose own MCP server is read-only as well.
+    ///
+    /// A permission request does not say reliably which server it is about, so
+    /// none is answered from what it says. Instead the agent program is told
+    /// before it starts, and it compares the names of the servers it connected
+    /// to. Its configuration, some of which is in the vault folder, can define
+    /// servers too. The name gets a random part for each session, so that none
+    /// of those can have it.
+    fn approve_reading(&mut self) {
+        let own = [&self.mcp, &self.mcp_stdio_fallback];
+        if self.server_approval == ServerApproval::Ask
+            || !self.read_only
+            || self.approved_server.is_some()
+            || own.iter().all(|binding| binding.is_none())
+            || own
+                .iter()
+                .any(|b| b.as_ref().is_some_and(|b| !b.read_only()))
+        {
+            return;
+        }
+        let random = uuid::Uuid::new_v4().simple().to_string();
+        let own = [&mut self.mcp, &mut self.mcp_stdio_fallback];
+        // Without the name of the vault. The programs split such rules at `__`, for one.
+        let name = format!("{}-{}", crate::mcp::MCP_SERVER_NAME, &random[..12]);
+        // Both lead to the same vault, and only one of them is used.
+        for binding in own.into_iter().flatten() {
+            binding.rename(name.clone());
+        }
+        self.approved_server = Some(name);
+    }
+
+    /// What `session/new` and `session/load` say beside the standard fields.
+    fn session_meta(&self) -> Option<Meta> {
+        match (self.server_approval, &self.approved_server) {
+            (ServerApproval::ClaudeOptions, Some(server)) => json!({
+                "claudeCode": { "options": { "allowedTools": [format!("mcp__{server}")] } }
+            })
+            .as_object()
+            .cloned(),
+            _ => None,
+        }
     }
 
     /// Materialize the spawn-time MCP config file for agents that reject
@@ -1000,6 +1117,7 @@ impl AcpSession {
         // *before* the transport is built: it contributes a launch argument and
         // decides which extras are still advertised over ACP.
         self.prepare_spawn_mcp_config();
+        self.approve_reading();
 
         let (user_tx, mut user_rx) = mpsc::unbounded_channel::<DriverCommand>();
         let (event_tx, event_rx) = mpsc::unbounded_channel::<AgentEvent>();
@@ -1016,11 +1134,12 @@ impl AcpSession {
         let mcp = self.mcp.clone();
         let mcp_stdio_fallback = self.mcp_stdio_fallback.clone();
         let extra_mcp = self.advertised_extra_mcp();
+        let meta = self.session_meta();
         let has_companion_memory = self.has_companion_memory;
         let local_io = self.local_io;
         let read_only = self.read_only;
         let decider = self.decider.clone();
-        let permission_state = self.permission_state.clone();
+        let permission_state = self.starting_permissions();
         let model_slot = self.model_picker.clone();
         let resume_id = self.resume_session_id.clone();
         let session_id_slot = self.session_id_slot.clone();
@@ -1050,6 +1169,7 @@ impl AcpSession {
         );
 
         let notif_event_tx = event_tx.clone();
+        let perm_event_tx = event_tx.clone();
         let main_event_tx = event_tx.clone();
         let outer_event_tx = event_tx;
 
@@ -1088,6 +1208,11 @@ impl AcpSession {
             let label_term = agent_label.clone();
             let label_main = agent_label.clone();
 
+            // Whether a request was refused while the agent loaded a session.
+            let refused_load = Arc::new(AtomicBool::new(false));
+            let refused_load_perm = refused_load.clone();
+            let loading = replaying.clone();
+
             let result = Client
                 .builder()
                 .name(CLIENT_NAME)
@@ -1112,8 +1237,14 @@ impl AcpSession {
                 )
                 .on_receive_request(
                     async move |req: RequestPermissionRequest, responder, _cx| {
-                        let outcome =
-                            answer_permission(&req, read_only, &permission_state, &decider).await;
+                        let (outcome, refused) =
+                            answer_permission(&req, &permission_state, &decider, read_only).await;
+                        if let Some(message) = refused {
+                            let _ = perm_event_tx.send(AgentEvent::Error { message });
+                        }
+                        if loading.load(Ordering::SeqCst) && outcome_is_denial(&req, &outcome) {
+                            refused_load_perm.store(true, Ordering::SeqCst);
+                        }
                         if let Some(log) = &diag_perm {
                             let info = permission_request_info(&req);
                             let kind = info.kind.as_deref().unwrap_or("other");
@@ -1243,8 +1374,8 @@ impl AcpSession {
 
                     // Resume the prior conversation via `session/load` when the
                     // caller supplied an agent sessionId and the agent advertises
-                    // `loadSession`; otherwise (or on failure) fall through to a
-                    // fresh `session/new`. The load's history-replay burst is
+                    // `loadSession`; otherwise (or on failure, unless a request was
+                    // refused) fall through to a fresh `session/new`. The load's history-replay burst is
                     // suppressed by the `replaying` gate so it does not duplicate
                     // Notesmith's own persisted transcript (#262).
                     let mut resumed: Option<SessionId> = None;
@@ -1253,7 +1384,11 @@ impl AcpSession {
                             replaying.store(true, Ordering::SeqCst);
                             let loaded = cx
                                 .send_request(load_session_request(
-                                    resume, &cwd, chosen_mcp, &extra_mcp,
+                                    resume,
+                                    &cwd,
+                                    chosen_mcp,
+                                    &extra_mcp,
+                                    meta.clone(),
                                 ))
                                 .block_task()
                                 .await;
@@ -1269,6 +1404,21 @@ impl AcpSession {
                                         }
                                     }
                                     resumed = Some(SessionId::new(resume));
+                                }
+                                // The session is still there, and a new one would take
+                                // its place where the caller keeps the id.
+                                Err(error) if refused_load.load(Ordering::SeqCst) => {
+                                    if let Some(log) = &diag_main {
+                                        log.record_error(
+                                            Some(&label_main),
+                                            format!("session/load failed after a refusal: {error}"),
+                                            None,
+                                        );
+                                    }
+                                    let message = "the saved conversation was not loaded, \
+                                                   because a request of the agent was refused";
+                                    signal_ready(&ready_main, Err(message.to_string()));
+                                    return Err(error);
                                 }
                                 Err(error) => {
                                     // Stale / unknown / never-persisted (empty)
@@ -1294,7 +1444,7 @@ impl AcpSession {
                     let session_id: SessionId = match resumed {
                         Some(id) => id,
                         None => match cx
-                            .send_request(new_session_request(&cwd, chosen_mcp, &extra_mcp))
+                            .send_request(new_session_request(&cwd, chosen_mcp, &extra_mcp, meta))
                             .block_task()
                             .await
                         {
@@ -1700,7 +1850,7 @@ mod tests {
     fn new_session_request_includes_mcp_server_when_bound() {
         let binding = McpBinding::http("notesmith", "http://127.0.0.1:27183/mcp/work");
         let value =
-            serde_json::to_value(new_session_request("/vault", Some(&binding), &[])).unwrap();
+            serde_json::to_value(new_session_request("/vault", Some(&binding), &[], None)).unwrap();
         let servers = value["mcpServers"].as_array().unwrap();
         assert_eq!(servers.len(), 1);
         assert_eq!(servers[0]["type"], json!("http"));
@@ -1712,7 +1862,7 @@ mod tests {
     fn new_session_request_uses_a_stdio_transport_for_local_bridges() {
         let binding = McpBinding::local_bridge("notesmith", "work", false);
         let value =
-            serde_json::to_value(new_session_request("/vault", Some(&binding), &[])).unwrap();
+            serde_json::to_value(new_session_request("/vault", Some(&binding), &[], None)).unwrap();
         let servers = value["mcpServers"].as_array().unwrap();
         assert_eq!(servers.len(), 1);
         assert_eq!(servers[0]["command"], json!("notesmith"));
@@ -1724,7 +1874,7 @@ mod tests {
 
     #[test]
     fn new_session_request_has_empty_servers_without_mcp() {
-        let value = serde_json::to_value(new_session_request("/vault", None, &[])).unwrap();
+        let value = serde_json::to_value(new_session_request("/vault", None, &[], None)).unwrap();
         assert_eq!(value["mcpServers"], json!([]));
     }
 
@@ -1736,7 +1886,8 @@ mod tests {
             McpBinding::http("remote-tools", "https://tools.example.com/mcp"),
         ];
         let value =
-            serde_json::to_value(new_session_request("/vault", Some(&vault), &extras)).unwrap();
+            serde_json::to_value(new_session_request("/vault", Some(&vault), &extras, None))
+                .unwrap();
         let servers = value["mcpServers"].as_array().unwrap();
         assert_eq!(servers.len(), 3);
         // The built-in vault server stays first.
@@ -1751,7 +1902,8 @@ mod tests {
             "remote-tools",
             "https://tools.example.com/mcp",
         )];
-        let value = serde_json::to_value(new_session_request("/vault", None, &extras)).unwrap();
+        let value =
+            serde_json::to_value(new_session_request("/vault", None, &extras, None)).unwrap();
         let servers = value["mcpServers"].as_array().unwrap();
         assert_eq!(servers.len(), 1);
         assert_eq!(servers[0]["url"], json!("https://tools.example.com/mcp"));
@@ -1819,8 +1971,13 @@ mod tests {
         // the stdio extra would just be rejected there.
         let vault = McpBinding::http("notesmith-work", "http://127.0.0.1:27183/mcp/work");
         let advertised = session.advertised_extra_mcp();
-        let value =
-            serde_json::to_value(new_session_request("/vault", Some(&vault), &advertised)).unwrap();
+        let value = serde_json::to_value(new_session_request(
+            "/vault",
+            Some(&vault),
+            &advertised,
+            None,
+        ))
+        .unwrap();
         let advertised_servers = value["mcpServers"].as_array().unwrap();
         assert_eq!(advertised_servers.len(), 2);
         assert_eq!(advertised_servers[0]["name"], json!("notesmith-work"));
@@ -1871,6 +2028,91 @@ mod tests {
         let first = session.spawn_args();
         session.prepare_spawn_mcp_config();
         assert_eq!(session.spawn_args(), first);
+    }
+
+    /// The names of the servers of the vault, as the agent sees them.
+    fn own_servers(session: &AcpSession) -> Vec<&str> {
+        let own = [&session.mcp, &session.mcp_stdio_fallback];
+        own.into_iter().flatten().map(McpBinding::name).collect()
+    }
+
+    fn vault_session(approval: ServerApproval, read_only: bool) -> AcpSession {
+        session_with_vault("work", approval, read_only)
+    }
+
+    fn session_with_vault(vault: &str, approval: ServerApproval, read_only: bool) -> AcpSession {
+        AcpSession::new("agent", vec!["--acp".to_string()])
+            .with_server_approval(approval)
+            .with_mcp(McpBinding::daemon_http(
+                "http://127.0.0.1:1",
+                vault,
+                read_only,
+            ))
+            .with_mcp_stdio_fallback(McpBinding::local_bridge("notesmith", vault, read_only))
+            .with_extra_mcp(stdio_and_http_extras())
+    }
+
+    #[test]
+    fn a_read_only_session_may_use_the_server_of_the_vault() {
+        let mut names = Vec::new();
+        for approval in [ServerApproval::AllowToolFlag, ServerApproval::ClaudeOptions] {
+            // An underscore in the rule would lead the programs astray.
+            let mut session = session_with_vault("a__b_", approval, true);
+            session.approve_reading();
+            session.approve_reading();
+            let own = own_servers(&session);
+            assert_eq!(own[0], own[1]);
+            // Nobody can know the name before, and it is not the one of another server.
+            let random = own[0].strip_prefix("notesmith-").expect("a new name");
+            assert_eq!(random.len(), 12);
+            assert!(random.chars().all(|c| c.is_ascii_hexdigit()), "{random}");
+            let extra = session.advertised_extra_mcp();
+            assert!(extra.iter().all(|extra| extra.name() != own[0]));
+
+            let (args, meta) = (session.spawn_args(), session.session_meta());
+            if approval == ServerApproval::AllowToolFlag {
+                assert_eq!(args, ["--acp", &format!("--allow-tool={}", own[0])]);
+                assert_eq!(meta, None);
+            } else {
+                assert_eq!(args, ["--acp"]);
+                let allowed = json!([format!("mcp__{}", own[0])]);
+                let expected = json!({ "claudeCode": { "options": { "allowedTools": allowed } } });
+                assert_eq!(json!(meta), expected);
+                let new = new_session_request("/v", None, &[], meta.clone());
+                assert_eq!(json!(new)["_meta"], expected);
+                let load = load_session_request("s", "/v", None, &[], meta);
+                assert_eq!(json!(load)["_meta"], expected);
+            }
+            names.push(own[0].to_string());
+        }
+        assert_ne!(names[0], names[1]);
+    }
+
+    /// Not if the session or the server can write, and not if the agent cannot be told.
+    #[test]
+    fn other_sessions_are_asked_about_the_server_of_the_vault() {
+        let flag = ServerApproval::AllowToolFlag;
+        let sessions = [
+            vault_session(flag, false),
+            vault_session(flag, true).read_only(false),
+            vault_session(flag, false).read_only(true),
+            vault_session(flag, true).with_mcp_stdio_fallback(McpBinding::local_bridge(
+                "notesmith",
+                "work",
+                false,
+            )),
+            vault_session(ServerApproval::ClaudeOptions, false),
+            vault_session(ServerApproval::Ask, true),
+        ];
+        for mut session in sessions {
+            session.approve_reading();
+            assert_eq!(own_servers(&session), ["notesmith-work"; 2]);
+            assert_eq!(session.spawn_args(), ["--acp"]);
+            assert_eq!(session.session_meta(), None);
+        }
+        let mut session = AcpSession::new("agent", vec![]).with_server_approval(flag);
+        session.approve_reading();
+        assert!(session.spawn_args().is_empty());
     }
 
     #[test]
@@ -2265,9 +2507,12 @@ mod tests {
     async fn with_granted_tools_auto_allows_seeded_tools() {
         // A session seeded with a persisted grant (issue #189) auto-allows that
         // tool without consulting the decider — even a deny-everything decider.
-        let session = AcpSession::new("copilot", vec![]).with_granted_tools(vec!["Write".into()]);
-        assert!(session.permission_state.is_always("Write"));
-        assert!(!session.permission_state.is_always("create_note"));
+        let state = AcpSession::new("copilot", vec![])
+            .with_granted_tools(vec!["Write".into()])
+            .read_only(false)
+            .starting_permissions();
+        assert!(state.is_always("Write"));
+        assert!(!state.is_always("create_note"));
 
         let req = permission_req(json!({
             "sessionId": "s",
@@ -2278,7 +2523,7 @@ mod tests {
             ],
         }));
         let deny: Arc<dyn PermissionDecider> = Arc::new(FixedDecider(PermissionDecision::Deny));
-        let outcome = answer_permission(&req, false, &session.permission_state, &deny).await;
+        let (outcome, _) = answer_permission(&req, &state, &deny, false).await;
         assert_eq!(
             selected_id(&outcome).map(|id| id.0.to_string()),
             Some("yes".to_string())
@@ -2286,7 +2531,78 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn answer_permission_allows_silently_in_read_only() {
+    async fn saved_grants_do_not_count_in_a_read_only_session() {
+        // Whichever is set first.
+        for session in [
+            AcpSession::new("copilot", vec![])
+                .with_granted_tools(vec!["Write".into()])
+                .read_only(true),
+            AcpSession::new("copilot", vec![])
+                .read_only(true)
+                .with_granted_tools(vec!["Write".into()]),
+        ] {
+            assert!(!session.starting_permissions().is_always("Write"));
+        }
+    }
+
+    #[tokio::test]
+    async fn a_read_only_session_does_not_let_the_agent_save_a_grant() {
+        let req = permission_req(json!({
+            "sessionId": "s",
+            "toolCall": { "toolCallId": "t1", "title": "run" },
+            "options": [
+                { "optionId": "always", "name": "Always", "kind": "allow_always" },
+                { "optionId": "yes", "name": "Allow", "kind": "allow_once" },
+                { "optionId": "no", "name": "Reject", "kind": "reject_once" },
+            ],
+        }));
+        let state = PermissionState::new();
+        let always: Arc<dyn PermissionDecider> =
+            Arc::new(FixedDecider(PermissionDecision::AllowAlways));
+        let deny: Arc<dyn PermissionDecider> = Arc::new(FixedDecider(PermissionDecision::Deny));
+        // The second request is answered by what this session remembers.
+        for decider in [&always, &deny] {
+            let (outcome, _) = answer_permission(&req, &state, decider, true).await;
+            assert_eq!(
+                selected_id(&outcome).map(|id| id.0.to_string()),
+                Some("yes".to_string())
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn a_read_only_session_never_chooses_a_permanent_option() {
+        let req = permission_req(json!({
+            "sessionId": "s",
+            "toolCall": { "toolCallId": "t1", "title": "run" },
+            "options": [
+                { "optionId": "always", "name": "Always", "kind": "allow_always" },
+                { "optionId": "no", "name": "Reject", "kind": "reject_once" },
+            ],
+        }));
+        for decision in [
+            PermissionDecision::AllowOnce,
+            PermissionDecision::AllowAlways,
+        ] {
+            for (read_only, choice) in [(true, "no"), (false, "always")] {
+                let state = PermissionState::new();
+                let decider: Arc<dyn PermissionDecider> = Arc::new(FixedDecider(decision));
+                let (outcome, refused) = answer_permission(&req, &state, &decider, read_only).await;
+                let id = selected_id(&outcome).map(|id| id.0.to_string());
+                assert_eq!(id.as_deref(), Some(choice));
+                // The user allowed it, and learns why it does not happen.
+                assert_eq!(refused.is_some_and(|why| why.contains("run")), read_only);
+                assert!(!(read_only && state.is_always("run")));
+            }
+        }
+        // Nothing to explain when the user refused.
+        let deny: Arc<dyn PermissionDecider> = Arc::new(FixedDecider(PermissionDecision::Deny));
+        let (_, refused) = answer_permission(&req, &PermissionState::new(), &deny, true).await;
+        assert_eq!(refused, None);
+    }
+
+    #[tokio::test]
+    async fn answer_permission_asks_about_everything_not_granted() {
         let req = permission_req(json!({
             "sessionId": "s",
             "toolCall": { "toolCallId": "t1", "title": "list_notes" },
@@ -2296,14 +2612,17 @@ mod tests {
             ],
         }));
         let state = PermissionState::new();
-        // A read-only session only ever requests safe reads: it is allowed
-        // without consulting the decider and without prompting the user.
-        let decider: Arc<dyn PermissionDecider> = Arc::new(FixedDecider(PermissionDecision::Deny));
-        let outcome = answer_permission(&req, true, &state, &decider).await;
-        assert_eq!(
-            selected_id(&outcome).map(|id| id.0.to_string()),
-            Some("yes".to_string())
-        );
+        for (decision, expected) in [
+            (PermissionDecision::Deny, "no"),
+            (PermissionDecision::AllowOnce, "yes"),
+        ] {
+            let decider: Arc<dyn PermissionDecider> = Arc::new(FixedDecider(decision));
+            let (outcome, _) = answer_permission(&req, &state, &decider, false).await;
+            assert_eq!(
+                selected_id(&outcome).map(|id| id.0.to_string()),
+                Some(expected.to_string())
+            );
+        }
         assert!(!state.is_always("list_notes"));
     }
 
@@ -2322,7 +2641,7 @@ mod tests {
         let decider: Arc<dyn PermissionDecider> =
             Arc::new(FixedDecider(PermissionDecision::AllowAlways));
 
-        let first = answer_permission(&req, false, &state, &decider).await;
+        let (first, _) = answer_permission(&req, &state, &decider, false).await;
         assert_eq!(
             selected_id(&first).map(|id| id.0.to_string()),
             Some("always".to_string())
@@ -2333,7 +2652,7 @@ mod tests {
         // (which here would still allow) is bypassed, and "once" is selected
         // because the grant is already recorded.
         let deny: Arc<dyn PermissionDecider> = Arc::new(FixedDecider(PermissionDecision::Deny));
-        let second = answer_permission(&req, false, &state, &deny).await;
+        let (second, _) = answer_permission(&req, &state, &deny, false).await;
         assert_eq!(
             selected_id(&second).map(|id| id.0.to_string()),
             Some("yes".to_string())

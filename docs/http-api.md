@@ -2491,7 +2491,8 @@ agent panel gates every write behind a permission prompt offering **Allow Once**
 the daemon's durable store (alongside transcripts, separate from the rebuildable
 index cache — see [ADR 0012](adr/0012-agent-transport-acp-mcp.md) Decision 5), so
 a future session — even after a daemon/app restart — pre-seeds the grant and
-never re-prompts.
+does not re-prompt. Read-only sessions neither offer **Always Allow** nor use
+the saved grants.
 
 Persistence is **frontend-orchestrated**: the chat store fetches a vault's grants
 at session start (to pre-seed the ACP session) and POSTs a new grant when the user

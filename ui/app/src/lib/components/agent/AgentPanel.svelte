@@ -755,7 +755,7 @@
 							aria-haspopup="menu"
 							aria-expanded={modeOpen}
 							title={store.readOnly
-								? 'Ask — read-only, the agent can search and answer but never writes'
+								? 'Ask — the agent gets no tools to change notes, and asks before it uses others'
 								: 'Agent — read-write, the agent can modify the vault (prompts per write)'}
 							onclick={() => (modeOpen = !modeOpen)}
 						>
@@ -787,7 +787,7 @@
 									</span>
 									<span class="mi-text">
 										<span class="mi-title">Ask <span class="mi-tag">· read-only</span></span>
-										<span class="mi-desc">Search &amp; answer questions. Never modifies the vault.</span>
+										<span class="mi-desc">Search &amp; answer questions. Asks before anything else.</span>
 									</span>
 								</button>
 
