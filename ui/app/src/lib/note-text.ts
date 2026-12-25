@@ -1,3 +1,4 @@
+import { ApiError } from './api/core.ts';
 import { getNote, SAVE_LIMIT_MS, type NoteDetail } from './api/notes.ts';
 import { createAutoSave } from './editor/auto-save.ts';
 import { CHANGED, failureOf } from './kept-failure.ts';
@@ -21,7 +22,7 @@ export interface NoteTextEvents {
 export interface NoteTextDependencies {
 	queue: Pick<SaveQueue, 'save' | 'forget' | 'hasQueued'>;
 	kept: KeptTexts;
-	getNote: (vault: string, path: string) => Promise<NoteDetail>;
+	getNote: (vault: string, path: string, limitMs?: number) => Promise<NoteDetail>;
 }
 
 /** So often a text that changes is written down. */
@@ -30,6 +31,10 @@ const KEEP_MS = 200;
 const LEFT_BEHIND_MS = 500;
 /** How long a note that is opened waits for a save of it that still runs. */
 const SETTLED_MS = 5_000;
+/** How long to look at the note on the disk before the user is told of a change. */
+const LOOK_MS = 5_000;
+/** So many texts of a note are remembered while no answer says that one of them is saved. */
+const MAX_SENT = 20;
 
 /**
  * The texts of notes on their way to the daemon. They belong to their notes and not to what is
@@ -44,12 +49,17 @@ export class NoteTexts {
 	/** Pages that are gone. What they left can be saved from here. */
 	private readonly gonePages = new Set<string>();
 	pageIsLeaving = false;
+	/**
+	 * Texts that this page sent, the oldest first, until it hears that one of them or a later one
+	 * is saved. Each can be on the disk by now. By the ids of their texts.
+	 */
+	readonly sent = new Map<string, string[]>();
 
 	constructor(dependencies: Partial<NoteTextDependencies> = {}) {
 		this.deps = {
 			queue: saveQueue,
 			kept: keptTexts,
-			getNote: (vault, path) => getNote(vault, path, SAVE_LIMIT_MS),
+			getNote: (vault, path, limitMs = SAVE_LIMIT_MS) => getNote(vault, path, limitMs),
 			...dependencies
 		};
 	}
@@ -216,6 +226,10 @@ export class NoteTexts {
 	}
 }
 
+function isConflict(error: unknown): boolean {
+	return error instanceof ApiError && error.status === 409;
+}
+
 function isMadeFrom(kept: KeptText, note: NoteDetail): boolean {
 	if (kept.hash === note.hash) return true;
 	return kept.sending !== undefined && isSavedAs(kept.sending, note);
@@ -231,7 +245,6 @@ export class NoteText {
 	private readonly texts: NoteTexts;
 	private readonly events: NoteTextEvents;
 	private text: string | null = null;
-	private sending: string | null = null;
 	private keepTimer: ReturnType<typeof setTimeout> | null = null;
 	private isLeft = false;
 	/** Why the queue does not send it any more. */
@@ -292,13 +305,15 @@ export class NoteText {
 	keep() {
 		this.stopKeepTimer();
 		if (this.text === null || !this.isUnsaved()) return;
+		// The next page has to know it again if it arrived.
+		const older = this.texts.sent.get(this.id)?.findLast((text) => text !== this.text);
 		this.texts.deps.kept.put({
 			id: this.id,
 			vault: this.vault,
 			path: this.path,
 			text: this.text,
 			hash: this.hash,
-			...(this.sending !== null && this.sending !== this.text ? { sending: this.sending } : {})
+			...(older === undefined ? {} : { sending: older })
 		});
 	}
 
@@ -337,52 +352,113 @@ export class NoteText {
 		this.givenUp = null;
 		const { kept, queue } = this.texts.deps;
 		kept.remove(this.id);
+		this.texts.sent.delete(this.id);
 		const end = this.flush().then(() => queue.forget(this.vault, this.path));
 		this.texts.left(this, end.catch(() => {}));
 	}
 
-	private async send(content: string): Promise<{ hash: string }> {
-		this.sending = content;
-		this.givenUp = null;
-		try {
-			const result = await this.texts.deps.queue.save(this.vault, this.path, content, {
-				expectedHash: this.hash,
-				fallbackHash: this.hash,
-				keepalive: this.texts.pageIsLeaving,
-				isWanted: () => this.isWanted(),
-				later: {
-					onSending: () => this.events.onSaving?.(),
-					onSent: (hash) => {
-						this.arrived(content, hash);
-						this.events.onSentLater?.(hash);
-					},
-					onError: () => this.events.onLaterError?.(),
-					onGivenUp: (error) => {
-						this.givenUp = { error };
-						if (this.isLeft && this.isWanted()) {
-							this.texts.deps.kept.fail(this.id, failureOf(error));
-						}
-						this.events.onGivenUp?.(error);
-					}
-				}
-			});
-			// The queue lives longer than this page, but does not show its texts to anyone.
-			if (result.queued) {
-				if (!this.texts.deps.kept.get(this.id)) this.keep();
-			} else {
-				this.arrived(content, result.hash);
-			}
-			return result;
-		} finally {
-			this.sending = null;
+	/**
+	 * Looks at the note on the disk after a change that this page did not hear of. It can be a text
+	 * of our own, whose answer got lost or which another window saved: then this text goes on from
+	 * there. Returns the version of anyone else, or null.
+	 */
+	async changeByOthers(): Promise<string | null> {
+		for (let tries = 0; ; tries += 1) {
+			const before = this.hash;
+			const note = await this.texts.deps.getNote(this.vault, this.path, LOOK_MS);
+			if (note.hash === this.hash) return null;
+			// A save ended meanwhile, so this can be the version before that.
+			if (this.hash !== before && tries < 3) continue;
+			const own = this.texts.sent.get(this.id)?.find((text) => isSavedAs(text, note));
+			if (own === undefined) return note.hash;
+			this.arrived(own, note.hash);
+			return null;
 		}
 	}
 
+	private async isChangedByOthers(): Promise<boolean> {
+		return (await this.changeByOthers().catch(() => '')) !== null;
+	}
+
+	private rememberSent(content: string) {
+		const sent = (this.texts.sent.get(this.id) ?? []).filter((text) => text !== content);
+		this.texts.sent.set(this.id, [...sent, content].slice(-MAX_SENT));
+	}
+
+	/** Older texts cannot arrive any more: the version that they were made from is gone. */
+	private forgetSentUntil(content: string) {
+		const sent = this.texts.sent.get(this.id) ?? [];
+		const later = sent.slice(sent.indexOf(content) + 1);
+		if (later.length > 0) this.texts.sent.set(this.id, later);
+		else this.texts.sent.delete(this.id);
+	}
+
+	private gaveUp(error: unknown) {
+		this.givenUp = { error };
+		if (this.isLeft && this.isWanted()) this.texts.deps.kept.fail(this.id, failureOf(error));
+		this.events.onGivenUp?.(error);
+	}
+
+	/** The queue was told that the note has another version. */
+	private async refused(error: unknown) {
+		this.givenUp = { error };
+		if (!(await this.isChangedByOthers()) && this.isWanted()) {
+			try {
+				await this.flush();
+				return;
+			} catch (cause) {
+				error = cause;
+			}
+		}
+		if (this.isWanted()) this.gaveUp(error);
+	}
+
+	private async send(content: string): Promise<{ hash: string }> {
+		try {
+			return await this.sendOnce(content);
+		} catch (error) {
+			if (!isConflict(error) || (await this.isChangedByOthers())) throw error;
+			return await this.sendOnce(content);
+		}
+	}
+
+	private async sendOnce(content: string): Promise<{ hash: string }> {
+		this.givenUp = null;
+		this.rememberSent(content);
+		const result = await this.texts.deps.queue.save(this.vault, this.path, content, {
+			expectedHash: this.hash,
+			fallbackHash: this.hash,
+			keepalive: this.texts.pageIsLeaving,
+			isWanted: () => this.isWanted(),
+			later: {
+				onSending: () => this.events.onSaving?.(),
+				onSent: (hash) => {
+					this.arrived(content, hash);
+					this.events.onSentLater?.(hash);
+				},
+				onError: () => this.events.onLaterError?.(),
+				onGivenUp: (error) => {
+					if (isConflict(error)) void this.refused(error);
+					else this.gaveUp(error);
+				}
+			}
+		});
+		// The queue lives longer than this page, but does not show its texts to anyone.
+		if (result.queued) {
+			if (!this.texts.deps.kept.get(this.id)) this.keep();
+		} else {
+			this.arrived(content, result.hash);
+		}
+		return result;
+	}
+
 	private arrived(content: string, hash: string) {
+		// An answer that comes after a newer text was saved says nothing new.
+		if (!this.texts.sent.get(this.id)?.includes(content)) return;
 		const before = this.hash;
 		this.hash = hash;
-		this.givenUp = null;
-		this.sending = null;
+		this.forgetSentUntil(content);
+		if (this.text === null || this.text === content) this.givenUp = null;
 		if (this.isLeft && !this.isWanted()) {
 			// Opened again before the answer came: that text was made from the one saved now.
 			const next = this.texts.opened(this.id);
