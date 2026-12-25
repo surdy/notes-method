@@ -106,10 +106,11 @@ well-known example of a Mermaid diagram in `tools/obsidian-capture/test_e2e.py`.
 - `large-inputs` stays far below what makes Obsidian give up. Every launch reads the whole vault,
   so one note that takes Obsidian seconds would slow down the capture of all the others.
 - The captures of `commonmark` and `gfm` were made with the capture tool as of `c271dab`, those of
-  `golden-vault`, `obsidian-sandbox` and `obsidian-export-vault` as of `a5e0a61`, and those of
-  `handwritten`, `interactions`, `links`, `malformed-vault` and the held-back cases as of `3fd820b`. So
-  `tool_sha256` in `capture.json` differs. The first two save the same. The last can also capture more PDFs, and notes
-  that git cannot carry. With it, the score of the older held-back cases stayed the same.
+  `golden-vault`, `obsidian-sandbox` and `obsidian-export-vault` as of `a5e0a61`, those of
+  `interactions`, `links`, `malformed-vault` and the held-back cases as of `3fd820b`, and those of `handwritten`
+  as of `cffc85d`. So `tool_sha256` in `capture.json` differs. The first two save the same. The third can also capture
+  more PDFs, and notes that git cannot carry. With it, the score of the older held-back cases stayed the same. The last
+  can also pause, and captured the older notes of `handwritten` as before.
 - **How deep things nest** is in `large-inputs/boundary-nested-…`. Obsidian does not index a note with
   10,000 quotes or 1,000 lists in one another, so these are not here. In the page of 1,000
   quotes, those from the 512th on are beside each other, because Chrome puts no element deeper. The
