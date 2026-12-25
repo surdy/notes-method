@@ -7,6 +7,7 @@ export type ErrorCategory =
 	| 'service-not-running'
 	| 'connection-lost'
 	| 'endpoint-not-found'
+	| 'note-gone'
 	| 'server-error'
 	| 'conflict'
 	| 'vault-unavailable'
@@ -35,6 +36,13 @@ const SAFETY_HINT = 'Your markdown files are safe on disk.';
 function isVaultNotFoundCode(code: string | undefined): boolean {
 	if (!code) return false;
 	return code === 'vault_not_found' || code.startsWith('vault not found');
+}
+
+/** The daemon knows the request, but there is no note at that path. */
+export function isNoteGone(error: unknown): boolean {
+	return (
+		error instanceof ApiError && error.status === 404 && /^note not found\b/i.test(error.code ?? '')
+	);
 }
 
 const SERVICE_NOT_RUNNING_RE =
@@ -134,6 +142,18 @@ export function classifyError(error: unknown, endpointHint?: string): Classified
 					retryCount
 				};
 			}
+			if (isNoteGone(error)) {
+				return {
+					category: 'note-gone',
+					title: 'The note is not there',
+					message:
+						'Notesmith does not find this note any more. It was probably deleted, moved or renamed.',
+					hint: 'If it was moved or renamed, open it under its new name.',
+					action: { label: 'Try again', type: 'retry' },
+					retryable: false,
+					retryCount
+				};
+			}
 			if (endpointHint) {
 				return classifyEndpointNotFound(endpointHint, retryCount);
 			}
@@ -227,6 +247,8 @@ function describeOperation(endpointHint?: string): string {
 			return 'load your notes list';
 		case 'note-detail':
 			return 'open this note';
+		case 'note-check':
+			return 'check this note on the disk';
 		case 'save-note':
 			return 'save your latest changes';
 		case 'toggle-task':

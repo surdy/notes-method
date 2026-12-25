@@ -114,4 +114,16 @@ describe('classifyError', () => {
 
 		expect(classified.title).toBe('Version mismatch detected');
 	});
+
+	it('says that a note is gone, and does not blame the version', () => {
+		for (const hint of ['note-detail', 'save-note', 'toggle-task']) {
+			const gone = new ApiError('Note not found: a.md', 404, 'Note not found: a.md');
+			expect(classifyError(gone, hint)).toMatchObject({
+				category: 'note-gone',
+				action: { type: 'retry' }
+			});
+			const unknown = classifyError(new ApiError('Failed: 404', 404), hint);
+			expect(unknown.category).toBe('endpoint-not-found');
+		}
+	});
 });

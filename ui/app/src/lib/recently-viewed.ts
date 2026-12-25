@@ -36,6 +36,15 @@ all[vault] = filtered.slice(0, MAX_ENTRIES);
 saveAll(all);
 }
 
+/** Corrects the title of a note that was viewed. */
+export function retitleView(vault: string, path: string, title: string): void {
+const all = loadAll();
+const entry = all[vault]?.find((candidate) => candidate.path === path);
+if (!entry || entry.title === title) return;
+entry.title = title;
+saveAll(all);
+}
+
 export function getRecentlyViewed(vault: string, limit: number): ViewedEntry[] {
 const all = loadAll();
 return (all[vault] ?? []).slice(0, limit);

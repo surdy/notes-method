@@ -54,6 +54,9 @@ vi.mock('./stores.svelte', () => ({
 		get notes() {
 			return vaultNotes;
 		},
+		set notes(notes: unknown[]) {
+			vaultNotes = notes;
+		},
 		get tree() {
 			return vaultTree;
 		},
@@ -180,6 +183,27 @@ describe('buildCommands', () => {
 		expect(createNote).toHaveBeenCalledWith('vault-a', 'Acme', '# Acme\n', 'Customers/Acme');
 		expect(loadNotes).toHaveBeenCalledOnce();
 		expect(onNavigate).toHaveBeenCalledWith('Customers/Acme/Acme.md');
+	});
+
+	it('opens an archived note at its new path without waiting for the list', async () => {
+		vaultNotes = [{ path: 'a.md', title: 'Titled', tags: [] }];
+		loadNotes.mockReturnValue(new Promise(() => {}));
+		const api = await import('./api');
+		vi.mocked(api.routeApply).mockResolvedValue({
+			routed: 1,
+			results: [{ from: 'a.md', to: 'done/a.md' }]
+		} as Awaited<ReturnType<typeof api.routeApply>>);
+		const { tabStore } = await import('./tab-store.svelte');
+		tabStore.selectedPath = 'a.md';
+		const seen: unknown[] = [];
+		const { buildCommands } = await import('./commands.ts');
+		const commands = buildCommands('vault-a', (path) => seen.push(path, ...vaultNotes));
+
+		void commands.find((command) => command.id === 'archive-current')?.execute();
+
+		await vi.waitFor(() =>
+			expect(seen).toEqual(['done/a.md', { path: 'done/a.md', title: 'Titled', tags: [] }])
+		);
 	});
 
 	it('opens an existing folder note from the command without overwriting it', async () => {
