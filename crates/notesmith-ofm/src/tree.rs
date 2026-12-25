@@ -440,6 +440,18 @@ struct Open {
 }
 
 impl Builder {
+    /// Whether the block that is open is directly in an item.
+    pub(crate) fn is_in_item(&self) -> bool {
+        let around = self.open.iter().rev().nth(1);
+        let node = around.and_then(|open| self.nodes.get(open.id));
+        node.is_some_and(|node| node.kind == Kind::Item)
+    }
+
+    /// Whether nothing but the note is open.
+    pub(crate) fn is_outermost(&self) -> bool {
+        self.open.len() == 1
+    }
+
     /// The last node in the one that is open.
     pub(crate) fn last(&self) -> Option<Kind> {
         let last = self.open.last()?.last_child?;

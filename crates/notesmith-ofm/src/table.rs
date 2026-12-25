@@ -59,11 +59,11 @@ pub(crate) fn table(
     Some(count)
 }
 
-/// After spaces and tabs. A line that is not like the first of its table is not in it: `gfm/tables/d9f084a5a0`, and
-/// captures that are not in the corpus yet.
+/// After white space, by `tables/boundary-lines-nbsp-before-pipe-first-line` and its neighbours. A line that is not like
+/// the first of its table is not in it: `gfm/tables/d9f084a5a0`, and captures that are not in the corpus yet.
 fn starts_with_pipe(source: &str, line: &Piece) -> bool {
     let text = line.text(source);
-    text.trim_start_matches([' ', '\t']).starts_with('|')
+    text.trim_start_matches(is_white_space).starts_with('|')
 }
 
 /// Goes over the row that has only `|`, `-`, `:` and white space, and gives the place and the alignment of each
@@ -122,7 +122,8 @@ fn row(source: &str, line: &Piece, inlines: &mut Inlines, tree: &mut Builder, st
     }
     let text = line.text(source);
     steps.add(3 * text.len());
-    let start = text.len() - text.trim_start_matches([' ', '\t']).len();
+    let start = text.len() - text.trim_start_matches(is_white_space).len();
+    let mut has_cell = false;
     let mut at = start + usize::from(text.as_bytes().get(start) == Some(&b'|'));
     while !steps.are_too_many() && !tree.is_refused() {
         let rest = text.get(at..).unwrap_or_default();

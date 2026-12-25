@@ -71,7 +71,7 @@ impl Inlines {
         // Everything from here to `place` is text.
         let mut text = place;
         let mut around = Around::default();
-        if starts_code_after_box(first.text(source)) {
+        if tree.is_in_item() && starts_code_after_box(first.text(source)) {
             around.no_tags_until = u32::MAX;
         }
         let mut known = Known::default();
@@ -529,8 +529,8 @@ fn find_dollar(content: &Content, start: Place, steps: &mut Steps) -> (u32, Opti
 }
 
 /// Whether a block starts with `[ ] ` and a fence. In a task that is code, by `in-tasks/code-block--tildes-at-once`. Tasks
-/// are not read until #319, so it is text, but without tags. A paragraph that is in no item has none either, which is
-/// a guess.
+/// are not read until #319, so it is text, but without tags. A paragraph that is in no item has them, by
+/// `tags/boundary-sign-box-and-fence-in-paragraph`.
 fn starts_code_after_box(line: &str) -> bool {
     let after = line.strip_prefix('[').map(|it| {
         let mut characters = it.chars();
