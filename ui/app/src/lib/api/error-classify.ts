@@ -247,6 +247,8 @@ function describeOperation(endpointHint?: string): string {
 			return 'load your notes list';
 		case 'note-detail':
 			return 'open this note';
+		case 'note-check':
+			return 'check this note on the disk';
 		case 'save-note':
 			return 'save your latest changes';
 		case 'toggle-task':

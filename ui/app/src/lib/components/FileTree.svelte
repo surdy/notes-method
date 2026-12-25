@@ -111,8 +111,8 @@
 						open: (result) =>
 							tabStore.rewritePaths((path) => remapPathAfterFolderRename(path, result))
 					});
-					await vaultStore.loadNotes();
 					toastStore.add('Folder renamed.', 'success');
+					await vaultStore.loadNotes();
 				} catch (cause) {
 					console.error('Failed to rename folder', cause);
 					toastStore.add(

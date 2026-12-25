@@ -121,10 +121,10 @@ export class DiskChanges<Note extends WatchedNote> {
 		// Whatever is known or being read is older than this, so that also the version of the text
 		// on the screen can be news. And without a version it cannot be an echo of a save.
 		const isNews = this.notice?.kind === 'gone' || this.isLooking() || this.load !== null;
-		if (isNews || hash === undefined) void this.look(hash);
+		if (isNews || hash === undefined) void this.look();
 		else if (hash === note.hash) return;
 		else if (this.isSaving) this.heardInSave.add(hash);
-		else void this.look(hash);
+		else void this.look();
 	}
 
 	/** The list of notes was read again. */
@@ -136,9 +136,7 @@ export class DiskChanges<Note extends WatchedNote> {
 			return;
 		}
 		if (list.has(path) && this.notice?.kind !== 'gone' && !this.isLooking()) return;
-		// Lists can come one after the other, so they do not overtake a look.
-		if (this.isLooking()) this.later.look = true;
-		else void this.look();
+		void this.look();
 	}
 
 	saving() {
@@ -147,7 +145,7 @@ export class DiskChanges<Note extends WatchedNote> {
 
 	saved(hash: string) {
 		// The notice can be about our own text, or over. But a later change by others stays.
-		if (this.endSave(hash) || this.notice) void this.look(this.changedHash());
+		if (this.endSave(hash) || this.notice) void this.look();
 	}
 
 	/** Tells whether the user is told about it here. */
@@ -214,14 +212,18 @@ export class DiskChanges<Note extends WatchedNote> {
 	}
 
 	/**
-	 * After a change that may be of others. `hash` is its version, if known. Only the disk can
-	 * tell whether it is a text of our own, or not there any more.
+	 * After a change that may be of others. Only the disk can tell whether it is a text of our
+	 * own, or not there any more. One look runs at a time, and at most one more waits for it.
 	 */
-	async look(hash?: string): Promise<void> {
+	async look(): Promise<void> {
 		const note = this.host.note();
 		if (!note) return;
 		if (this.isMoving(note.path)) {
 			this.later.move = true;
+			return;
+		}
+		if (this.isLooking()) {
+			this.later.look = true;
 			return;
 		}
 		this.later.move = false;
@@ -233,16 +235,18 @@ export class DiskChanges<Note extends WatchedNote> {
 		const isOver = () => note !== this.host.note() || look !== this.looks;
 		try {
 			const theirs = await note.changeByOthers();
-			if (isOver()) return;
-			this.runningLook = 0;
-			this.found(note, theirs);
+			if (!isOver()) {
+				this.runningLook = 0;
+				this.found(note, theirs);
+			}
 		} catch (cause) {
-			if (isOver()) return;
-			this.runningLook = 0;
-			this.notFound(note, cause, hash);
+			if (!isOver()) {
+				this.runningLook = 0;
+				this.notFound(cause);
+			}
 		}
 		// A load reads the note again anyway.
-		if (this.later.look && !this.load) void this.look(hash);
+		if (this.later.look && !this.load && note === this.host.note()) void this.look();
 	}
 
 	private found(note: Note, theirs: string | null) {
@@ -262,17 +266,18 @@ export class DiskChanges<Note extends WatchedNote> {
 		}
 	}
 
-	private notFound(note: Note, cause: unknown, hash?: string) {
+	private notFound(cause: unknown) {
 		if (isNoteGone(cause)) {
 			this.gone();
 			return;
 		}
 		this.stopLoad();
-		if (note.isUnsaved() && this.notice?.kind !== 'gone') this.tellChanged(hash);
-		else this.host.failed(cause, () => void this.look(hash));
+		// Nobody knows whether something changed. A save that succeeds is a reason to look again.
+		this.later.save = true;
+		this.host.failed(cause, () => void this.look());
 	}
 
-	private tellChanged(hash?: string) {
+	private tellChanged(hash: string) {
 		// It can be the text that is being saved, in the words of the daemon. The end of the save
 		// tells its version.
 		if (this.isSaving && this.notice === null) this.later.save = true;
@@ -285,10 +290,10 @@ export class DiskChanges<Note extends WatchedNote> {
 		if (!note) return;
 		let hash = this.changedHash();
 		if (hash === undefined) {
-			const { looks } = this;
+			const { notice } = this;
 			hash = await this.host.currentHash(note);
 			// The user is told something else by now.
-			if (note !== this.host.note() || looks !== this.looks) return;
+			if (note !== this.host.note() || notice !== this.notice) return;
 		}
 		note.replace(hash);
 		this.show(null);

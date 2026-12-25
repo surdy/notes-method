@@ -62,7 +62,7 @@ const TASK_LINE_RE = /^\s*[-*+]\s+\[[ xX/\-bwhBWH]\]/;
 const WORD_COUNT_DEBOUNCE_MS = 150;
 type EditorErrorState = {
 cause: unknown;
-endpointHint: 'note-detail' | 'save-note' | 'toggle-task';
+endpointHint: 'note-detail' | 'note-check' | 'save-note' | 'toggle-task';
 onAction?: () => void;
 };
 
@@ -112,7 +112,7 @@ const diskChanges = new DiskChanges<NoteText>({
 		loadingPath = null;
 	},
 	lock: applyLock,
-	failed: (cause, again) => setSaveError(cause, 'note-detail', again),
+	failed: (cause, again) => setSaveError(cause, 'note-check', again),
 	currentHash: async (note) => (await getNote(note.vault, note.path)).hash
 });
 
@@ -466,7 +466,7 @@ if (opened) {
 		opened.discard();
 	} else if (opened.isUnsaved() || opened.hash !== openedHash) {
 		// Typed meanwhile, and maybe saved. So this answer can be the older one.
-		void diskChanges.look(note.hash);
+		void diskChanges.look();
 		return;
 	}
 	leaveNote();

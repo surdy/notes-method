@@ -108,13 +108,35 @@ describe('changes of the open note on the disk', () => {
 		expect(state.log).toEqual([]);
 	});
 
-	it('asks the user if the note cannot be read and there is unsaved text', async () => {
+	it('claims no change if the note cannot be read, and looks again after the next save', async () => {
 		const { state, changes } = setup({ unsaved: true });
 		state.disk = new ApiError('down', 500);
 		changes.heard('a.md', 'v1');
 		await settle();
-		expect(state.notice).toEqual({ kind: 'changed', hash: 'v1' });
-		expect(state.log).toEqual(['look']);
+		expect(state.notice).toBeNull();
+		expect(state.log).toEqual(['look', 'failed']);
+		state.disk = 'v3';
+		changes.saving();
+		changes.saved('v2');
+		await settle();
+		expect(state.notice).toEqual({ kind: 'changed', hash: 'v3' });
+	});
+
+	it('runs one look at a time, and one more for all that is heard meanwhile', async () => {
+		const { state, open, changes } = setup({ unsaved: true });
+		let end = () => {};
+		open.note?.changeByOthers.mockImplementationOnce(async () => {
+			await new Promise<void>((resolve) => (end = resolve));
+			return null;
+		});
+		for (let i = 0; i < 100; i += 1) changes.heard('a.md', `v${i}`);
+		await settle();
+		expect(open.note?.changeByOthers).toHaveBeenCalledTimes(1);
+		state.disk = 'v99';
+		end();
+		await settle();
+		expect(open.note?.changeByOthers).toHaveBeenCalledTimes(2);
+		expect(state.notice).toEqual({ kind: 'changed', hash: 'v99' });
 	});
 
 	it('looks again when asked to if the note could not be read', async () => {
@@ -205,20 +227,28 @@ describe('changes of the open note on the disk', () => {
 			};
 		}
 
-		it.each([null, 'v1', GONE, new ApiError('down', 500)])(
-			'by a newer one, it does nothing (%s)',
+		it.each([null, 'v1', new ApiError('down', 500)])(
+			'by a save that finds the note gone, it does nothing (%s)',
 			async (found) => {
 				const test = setup({ unsaved: true });
 				const { state, changes } = test;
 				const end = slowLook(test, found);
-				state.disk = 'v2';
-				await changes.look();
-				const before = [...state.log];
+				changes.saveFailed(GONE);
 				await end();
-				expect(state.notice).toEqual({ kind: 'changed', hash: 'v2' });
-				expect(state.log).toEqual(before);
+				expect(state.notice).toEqual({ kind: 'gone' });
+				expect(state.log).toEqual([]);
 			}
 		);
+
+		it('by such a save, it still looks for what was heard meanwhile', async () => {
+			const test = setup({ unsaved: true });
+			const { state, changes } = test;
+			const end = slowLook(test, 'v1');
+			changes.heard('a.md', 'v0');
+			changes.saveFailed(GONE);
+			await end();
+			expect(state.notice).toBeNull();
+		});
 
 		it.each([null, 'v1', GONE, new ApiError('down', 500)])(
 			'by another note, it does nothing (%s)',

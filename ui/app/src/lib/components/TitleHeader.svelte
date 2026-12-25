@@ -72,8 +72,9 @@
 			);
 			const notice = oldLinksNotice(response);
 			if (notice) toastStore.add(notice, 'warning', LONG_TOAST_MS);
-			await vaultStore.loadNotes();
 			editing = false;
+			// It can take long, and the new name is shown already.
+			void vaultStore.loadNotes();
 		} catch (err) {
 			if (err instanceof ApiError) {
 				error = err.message || `Failed to rename (status ${err.status})`;

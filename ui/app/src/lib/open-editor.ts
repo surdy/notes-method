@@ -49,7 +49,8 @@ export async function renameWhenSaved<T>(options: {
 	/** Whether other texts of notes that move are not saved. */
 	hasUnsaved: (isMoved: (path: string) => boolean) => Promise<boolean>;
 	rename: () => Promise<T>;
-	open: (result: T) => void | Promise<void>;
+	/** Must not wait for anything: until it is done the note is locked. */
+	open: (result: T) => void;
 }): Promise<T> {
 	const path = current?.path() ?? null;
 	const editor = path !== null && options.isMoved(path) ? current : null;
@@ -64,7 +65,7 @@ export async function renameWhenSaved<T>(options: {
 			throw new NotSavedError();
 		}
 		const result = await options.rename();
-		await options.open(result);
+		options.open(result);
 		return result;
 	} finally {
 		end?.();

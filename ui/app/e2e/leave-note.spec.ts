@@ -624,7 +624,11 @@ test.describe('a change of the open note that the page hears of', () => {
 		});
 		const daemon = await open(page);
 		// The real one often tells the same change twice.
-		const tell = (type = 'note.updated', path = 'First.md') =>
+		const tell = (
+			type = 'note.updated',
+			path = 'First.md',
+			hash = daemon.notes[id]?.hash
+		) =>
 			page.evaluate(
 				(data) => {
 					const { tell } = window as unknown as { tell: (data: string) => void };
@@ -636,7 +640,7 @@ test.describe('a change of the open note that the page hears of', () => {
 					type,
 					path,
 					timestamp: '',
-					hash: daemon.notes[id]?.hash
+					hash: type === 'note.deleted' ? undefined : hash
 				})
 			);
 		return { daemon, tell };
@@ -849,37 +853,56 @@ test.describe('a change of the open note that the page hears of', () => {
 		await expect(editor(page)).toHaveText('first one');
 	});
 
-	for (const isThere of [true, false]) {
-		test(`it is archived here, with a slow list, and ${isThere ? 'opens' : 'is lost'}`, async ({
-			page
-		}) => {
-			const { daemon, tell } = await openWithEvents(page);
-			daemon.isMoving = true;
-			const held: (() => void)[] = (daemon.heldLists = []);
-			await editor(page).click();
-			await page.keyboard.press('Meta+Shift+a');
-			await expect.poll(() => daemon.saves).toEqual(['archive']);
-			await expect.poll(() => held.length).toBeGreaterThan(0);
-			await tell('note.deleted');
-			await page.keyboard.insertText('typed in vain');
-			await page.waitForTimeout(3500);
-			await expect(gone(page)).toHaveCount(0);
-			await expect(editor(page)).toHaveText('first');
-			if (!isThere) delete daemon.notes['made-up/Renamed.md'];
-			daemon.heldLists = null;
-			for (const go of held) go();
-			await expect(page.getByRole('tab', { name: 'Renamed' })).toBeVisible();
-			if (isThere) {
-				await expect(editor(page)).toHaveText('first');
-				await type(page, ' more');
-				await expect.poll(() => daemon.text('made-up/Renamed.md')).toBe('first more');
-				await expect(page.getByRole('alert')).toHaveCount(0);
-			} else {
-				await expect(page.getByRole('alert')).toContainText('does not find this note any more');
-			}
-			expect(daemon.notes[id]).toBeUndefined();
-		});
-	}
+	test('it is archived here, and the list never comes', async ({ page }) => {
+		const { daemon, tell } = await openWithEvents(page);
+		daemon.isMoving = true;
+		daemon.heldLists = [];
+		await editor(page).click();
+		await page.keyboard.press('Meta+Shift+a');
+		await expect(page.getByRole('tab', { name: 'Renamed' })).toBeVisible({ timeout: 5_000 });
+		await tell('note.deleted');
+		await expect(editor(page)).toHaveText('first');
+		await type(page, ' more');
+		await expect.poll(() => daemon.text('made-up/Renamed.md')).toBe('first more');
+		await expect(page.getByRole('alert')).toHaveCount(0);
+		expect(daemon.notes[id]).toBeUndefined();
+	});
+
+	test('a late event of an own save, and the note cannot be read', async ({ page }) => {
+		const { daemon, tell } = await openWithEvents(page);
+		await type(page, ' one');
+		await expect.poll(() => daemon.text(id)).toBe('first one');
+		const { hash } = daemon.notes[id];
+		await type(page, ' two');
+		await expect.poll(() => daemon.text(id)).toBe('first one two');
+		await page.waitForTimeout(500);
+		daemon.readAnswer = 500;
+		await type(page, ' three');
+		await tell('note.updated', 'First.md', hash);
+		await expect.poll(() => daemon.text(id)).toBe('first one two three');
+		// Looked again after the save, which also failed.
+		await expect(page.getByRole('alert')).toContainText('check this note on the disk');
+		await expect(banner(page)).toHaveCount(0);
+		daemon.readAnswer = 200;
+		await page.getByRole('button', { name: 'Try again' }).click();
+		await expect(page.getByRole('alert')).toHaveCount(0);
+		await expect(banner(page)).toHaveCount(0);
+	});
+
+	test('it is deleted while it is opened', async ({ page }) => {
+		const { daemon, tell } = await openWithEvents(page);
+		const held: (() => void)[] = (daemon.heldReads = []);
+		await page.getByRole('tab', { name: 'Second' }).click();
+		await expect.poll(() => held.length).toBeGreaterThan(0);
+		await page.waitForTimeout(500);
+		daemon.heldLists = [];
+		delete daemon.notes['made-up/Second.md'];
+		await tell('note.deleted', 'Second.md');
+		daemon.heldReads = null;
+		for (const go of held) go();
+		await expect(editor(page)).toHaveText('second');
+		await expect(gone(page)).toBeVisible();
+	});
 
 	test('it is back after it could not be opened', async ({ page }) => {
 		const { daemon, tell } = await openWithEvents(page);

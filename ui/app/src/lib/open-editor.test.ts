@@ -13,7 +13,7 @@ describe('renameWhenSaved', () => {
 
 	function setup({
 		save = async () => {},
-		open = async () => {},
+		open = () => {},
 		queued = false,
 		path = 'a/n.md'
 	} = {}) {
@@ -38,8 +38,8 @@ describe('renameWhenSaved', () => {
 					steps.push('rename');
 					return 'done';
 				},
-				open: async (result) => {
-					await open();
+				open: (result) => {
+					open();
 					steps.push(`open ${result}`);
 				}
 			});
@@ -85,20 +85,12 @@ describe('renameWhenSaved', () => {
 		expect(steps).toEqual(['rename', 'open done']);
 	});
 
-	it('ends only when the new path is open, however long that takes', async () => {
-		let end = () => {};
-		const { steps, run } = setup({ open: () => new Promise((resolve) => (end = resolve)) });
-		const renamed = run();
-		await vi.waitFor(() => expect(steps).toContain('rename'));
-		await new Promise((resolve) => setTimeout(resolve, 20));
-		expect(steps).not.toContain('unlock');
-		end();
-		await renamed;
-		expect(steps.at(-1)).toBe('unlock');
-	});
-
 	it('ends when the new path cannot be opened', async () => {
-		const { steps, run } = setup({ open: () => Promise.reject(new Error('no')) });
+		const { steps, run } = setup({
+			open: () => {
+				throw new Error('no');
+			}
+		});
 		await expect(run()).rejects.toThrow('no');
 		expect(steps).toEqual(['lock', 'save', 'rename', 'unlock']);
 	});

@@ -298,8 +298,15 @@ await renameWhenSaved({
 	isMoved: (candidate) => candidate === path,
 	hasUnsaved: (isMoved) => noteTexts.hasUnsaved(currentVault, isMoved),
 	rename: () => routeApply(currentVault, [path]),
-	open: ({ results }) => reloadAndNavigate(results[0]?.to, onNavigate)
+	open: ({ results }) => {
+		const to = results[0]?.to;
+		if (!to) return;
+		// The list may take long, or never come. Only the path is another one.
+		vaultStore.notes = vaultStore.notes.map((note) => (note.path === path ? { ...note, path: to } : note));
+		onNavigate(to);
+	}
 });
+await vaultStore.loadNotes();
 } catch (cause) {
 notifyError(
 	cause instanceof NotSavedError ? cause.message : 'Failed to archive the current note.',
