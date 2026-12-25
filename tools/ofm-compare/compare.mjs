@@ -538,6 +538,8 @@ function page(text, setting, html) {
   const rest = outside.replace(/<[^\s<>*]*(:\/\/|@)[^\s<>*]*>/g, '')
   if (html.includes('external-link') && /:\/\/|@|www\./.test(rest.replace(/(?<!\])\](\(|:)\s*<?\S*/g, ']'))) return
   if (/!\[\[|<[!?/a-z]/i.test(rest) || /internal-embed|src="app:/.test(html)) return
+  // The library reads no more than 100 inlines in one another.
+  if (/(\^\[){101}/.test(rest)) return
   // Tasks are items with a class of their own.
   if (html.includes('task-list')) return
   html = undrawn(text, html)
