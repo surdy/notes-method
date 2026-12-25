@@ -3,6 +3,7 @@
 	import {
 		createConnectionClient,
 		describeTestResult,
+		keepsToken,
 		validateConnectionForm,
 		LOCAL_ID,
 		type ConnectionList,
@@ -16,6 +17,8 @@
 	let list = $state<ConnectionList>({ active_id: LOCAL_ID, servers: [] });
 	let error = $state<string | null>(null);
 	let busy = $state(false);
+	/** The server whose token went away with its old address. */
+	let withoutToken = $state<string | null>(null);
 
 	// Add/edit form state. `editingId === null` while adding; a server id while editing.
 	let formOpen = $state(false);
@@ -32,6 +35,7 @@
 	let editingServer = $derived(
 		editingId ? (list.servers.find((s) => s.id === editingId) ?? null) : null
 	);
+	let tokenStays = $derived(!editingServer || keepsToken(editingServer, draftUrl));
 
 	onMount(() => {
 		if (!available) return;
@@ -100,13 +104,17 @@
 		if (formError) return;
 		busy = true;
 		try {
+			withoutToken = null;
 			if (editingId) {
-				// A blank token field leaves the stored credential untouched.
-				await client.update(editingId, {
+				const hadToken = editingServer?.has_token;
+				// A blank token field leaves the stored credential untouched, unless the
+				// server moves to another origin.
+				const saved = await client.update(editingId, {
 					name: draftName.trim(),
 					url: draftUrl.trim(),
 					token: draftToken.trim().length > 0 ? draftToken.trim() : null
 				});
+				if (hadToken && !saved.has_token) withoutToken = saved.name;
 			} else {
 				await client.add({
 					name: draftName.trim(),
@@ -149,6 +157,12 @@
 	{:else}
 		{#if error}
 			<div class="error-banner" role="alert">{error}</div>
+		{/if}
+		{#if withoutToken}
+			<div class="error-banner" role="alert">
+				The saved token of {withoutToken} was for its old address and has been removed. If the new
+				address needs one, enter it under Edit.
+			</div>
 		{/if}
 
 		<section class="config-section">
@@ -215,13 +229,17 @@
 					<span class="field-label">Access token (optional)</span>
 					<input
 						type="password"
-						placeholder={editingServer?.has_token
+						placeholder={editingServer?.has_token && tokenStays
 							? 'Leave blank to keep the saved token'
 							: 'Paste a token to authenticate'}
 						bind:value={draftToken}
 					/>
 					{#if editingServer?.has_token}
-						<span class="field-description">A token is currently set. Clear the field and save to remove it.</span>
+						<span class="field-description">
+							{tokenStays
+								? 'A token is saved for this address.'
+								: 'The saved token is for the old address and will be removed. Enter the one for the new address.'}
+						</span>
 					{/if}
 				</label>
 

@@ -1,0 +1,219 @@
+//! Queries that do not end hold up nothing but other queries. A test of its own, because the
+//! number of queries that run at once counts for the whole process.
+
+use std::{
+    fs,
+    path::PathBuf,
+    sync::{Arc, atomic::AtomicUsize},
+    time::{Duration, Instant},
+};
+
+use notesmith_config::migration;
+use notesmith_core::VaultEngine;
+use notesmith_http::{AppState, StorageDirs, VaultState, serve_with_listener};
+use notesmith_index::{SearchIndex, VaultCache};
+use notesmith_vault::NativeVaultEngine;
+use serde_json::{Value, json};
+use tempfile::TempDir;
+
+const ENDLESS: &str =
+    "WITH RECURSIVE c(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM c) SELECT COUNT(*) FROM c";
+
+struct Server {
+    dir: TempDir,
+    address: String,
+    task: tokio::task::JoinHandle<()>,
+}
+
+impl Drop for Server {
+    fn drop(&mut self) {
+        self.task.abort();
+    }
+}
+
+fn load(dir: &TempDir, name: &str, root: PathBuf) -> VaultState {
+    let vault_config = migration::load_and_migrate(&root).unwrap();
+    let cache_path = dir.path().join(format!("{name}.db"));
+    let cache = VaultCache::open(&cache_path).unwrap();
+    cache
+        .reindex(name, &NativeVaultEngine.scan(&root).unwrap())
+        .unwrap();
+    VaultState {
+        cache: Arc::new(cache),
+        search_index: Arc::new(SearchIndex::open_in_memory().unwrap()),
+        engine: NativeVaultEngine,
+        vault_config: arc_swap::ArcSwap::from_pointee(vault_config),
+        watcher_state: notesmith_http::watcher::WatcherState::new(),
+        rebuilding: Default::default(),
+        template_engine: Arc::new(notesmith_templates::TemplateEngine::new(
+            root.clone(),
+            Some(cache_path),
+        )),
+        root,
+        preview_signing_key: notesmith_ops::LocalOps::new_preview_signing_key(),
+        parse_warnings: Default::default(),
+    }
+}
+
+impl Server {
+    async fn start() -> Self {
+        let dir = TempDir::new().unwrap();
+        let root = dir.path().join("vault");
+        let fields = format!(
+            "version = 1\n[fields.customer]\ntype = \"string\"\nsuggest_from = \"{ENDLESS}\"\n"
+        );
+        let template = format!(
+            "---\nname: slow\ncontext_queries:\n  rows: \"{ENDLESS}\"\noutput_path: slow.md\n---\n{{{{ rows | length }}}}\n"
+        );
+        for (path, content) in [
+            (".notesmith/vault.toml", "name = \"vault\"\n"),
+            (".notesmith/fields.toml", &fields),
+            (".notesmith/templates/slow.md", &template),
+            ("a.md", "a"),
+        ] {
+            let path = root.join(path);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, content).unwrap();
+        }
+
+        let vault = load(&dir, "vault", root);
+        let (event_tx, _) = notesmith_http::create_event_channel();
+        let (shutdown_tx, shutdown_rx) = tokio::sync::watch::channel(false);
+        let state = AppState {
+            vaults: [("vault".to_string(), vault)].into_iter().collect(),
+            event_tx,
+            event_buffer: Arc::new(notesmith_http::EventBuffer::new(
+                notesmith_http::events::EVENT_BUFFER_CAPACITY,
+            )),
+            dirs: StorageDirs::under(&dir.path().join("storage")),
+            global_config_path: dir.path().join("config.toml"),
+            started_at: chrono::Utc::now(),
+            sse_connection_count: Arc::new(AtomicUsize::new(0)),
+            shutdown_tx,
+            shutdown_rx,
+            mcp_services: Default::default(),
+            transcripts: Default::default(),
+            permissions: Default::default(),
+            vault_watchers: Default::default(),
+            access: Default::default(),
+        };
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap().to_string();
+        let task = tokio::spawn(async move { serve_with_listener(listener, state).await.unwrap() });
+        Self { dir, address, task }
+    }
+
+    fn request(&self, method: reqwest::Method, path: &str) -> reqwest::RequestBuilder {
+        reqwest::Client::new().request(method, format!("http://{}{path}", self.address))
+    }
+
+    fn sql(&self, sql: &str) -> reqwest::RequestBuilder {
+        self.request(reqwest::Method::POST, "/api/v/vault/query/sql")
+            .json(&json!({ "sql": sql }))
+    }
+}
+
+/// The status and the text of the error, when it comes.
+fn answer(request: reqwest::RequestBuilder) -> tokio::task::JoinHandle<(u16, String)> {
+    tokio::spawn(async move {
+        let response = request.send().await.unwrap();
+        let status = response.status().as_u16();
+        let body: Value = response.json().await.unwrap();
+        let error = body.get("error").and_then(Value::as_str);
+        (status, error.unwrap_or_default().to_string())
+    })
+}
+
+/// Reads, saves and changes the list of vaults, for a few seconds.
+async fn use_the_vault(server: &Server, name: &str) {
+    let started = Instant::now();
+    let mut round = 0;
+    while started.elapsed() < Duration::from_secs(4) {
+        let asked = Instant::now();
+        for path in ["/ping", "/api/v/vault/notes", "/api/v/vault/tasks"] {
+            let response = server.request(reqwest::Method::GET, path).send().await;
+            assert!(response.unwrap().status().is_success(), "{path}");
+        }
+        let saved = server
+            .request(reqwest::Method::PUT, "/api/v/vault/notes/a.md")
+            .json(&json!({ "content": format!("{round}") }))
+            .send()
+            .await
+            .unwrap();
+        assert!(saved.status().is_success());
+        // This waits until no one reads the list of vaults.
+        let added = server
+            .request(reqwest::Method::POST, "/api/app/vaults")
+            .json(&json!({
+                "name": format!("{name}-{round}"),
+                "path": server.dir.path().join(format!("{name}-{round}")),
+                "create": true,
+            }))
+            .send()
+            .await
+            .unwrap();
+        assert!(
+            added.status().is_success(),
+            "{}",
+            added.text().await.unwrap()
+        );
+        assert!(
+            asked.elapsed() < Duration::from_secs(3),
+            "{:?}",
+            asked.elapsed()
+        );
+        round += 1;
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn endless_queries_hold_up_nothing_and_are_stopped() {
+    let server = Server::start().await;
+
+    // More than there are threads for requests, and more than may run at once.
+    let started = Instant::now();
+    let queries: Vec<_> = (0..6).map(|_| answer(server.sql(ENDLESS))).collect();
+    use_the_vault(&server, "more").await;
+    let mut answers = Vec::new();
+    for query in queries {
+        answers.push(query.await.unwrap());
+    }
+    assert!(started.elapsed() < Duration::from_secs(14));
+    answers.sort();
+    let stopped = "The query took longer than 10 seconds and was stopped";
+    let busy = "Too many queries are running; try again when they have ended";
+    let expected = [
+        vec![(422, stopped.to_string()); 4],
+        vec![(503, busy.to_string()); 2],
+    ]
+    .concat();
+    assert_eq!(answers, expected);
+
+    // The same for the queries of fields and templates, whose errors are only in the log.
+    let started = Instant::now();
+    let others = [
+        answer_status(server.request(reqwest::Method::GET, "/api/v/vault/fields/customer/suggest")),
+        answer_status(
+            server
+                .request(
+                    reqwest::Method::POST,
+                    "/api/v/vault/templates/slow/instantiate",
+                )
+                .json(&json!({})),
+        ),
+    ];
+    use_the_vault(&server, "other").await;
+    for other in others {
+        assert!((200..300).contains(&other.await.unwrap()));
+    }
+    let took = started.elapsed().as_secs();
+    assert!((9..14).contains(&took), "{took}");
+
+    let next = server.sql("SELECT path FROM v_notes").send().await.unwrap();
+    assert_eq!(next.status(), 200);
+}
+
+fn answer_status(request: reqwest::RequestBuilder) -> tokio::task::JoinHandle<u16> {
+    tokio::spawn(async move { request.send().await.unwrap().status().as_u16() })
+}

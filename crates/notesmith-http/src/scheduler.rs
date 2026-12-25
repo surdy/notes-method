@@ -7,7 +7,7 @@ use notesmith_config::VaultConfig;
 use notesmith_core::{PeriodKind, VaultEngine};
 use tokio::task::JoinHandle;
 
-use crate::server::SharedAppState;
+use crate::server::{Renderer, SharedAppState, VaultState};
 
 // Periodic-note path resolution and creation moved to `notesmith_ops::periodic`
 // (issue #279) so ops/MCP, HTTP routes, and the scheduler share one path
@@ -98,16 +98,15 @@ pub async fn start_daily_schedulers(state: SharedAppState) -> Vec<DailyScheduler
                 tokio::time::sleep(delay).await;
 
                 let today = Local::now().date_naive();
-                let state = state_clone.read().await;
-                if let Some(vault) = state.vaults.get(&vault_name_clone) {
-                    let vault_config = vault.vault_config.load();
+                if let Some(vault) = renderer(&state_clone, &vault_name_clone).await {
                     if let Ok(Some(path)) = ensure_daily_note(
                         &vault.root,
-                        &vault_config,
+                        &vault.config,
                         today,
-                        &vault.template_engine,
+                        &vault.templates,
                         &vault.engine,
                     ) {
+                        let state = state_clone.read().await;
                         crate::events::emit(
                             &state.event_tx,
                             &state.event_buffer,
@@ -119,8 +118,6 @@ pub async fn start_daily_schedulers(state: SharedAppState) -> Vec<DailyScheduler
                         );
                     }
                 }
-                drop(state);
-
                 // Prevent firing twice in the same minute
                 tokio::time::sleep(std::time::Duration::from_secs(60)).await;
             }
@@ -132,11 +129,14 @@ pub async fn start_daily_schedulers(state: SharedAppState) -> Vec<DailyScheduler
     schedulers
 }
 
-async fn run_catch_up(state: &SharedAppState, vault_name: &str) {
+async fn renderer(state: &SharedAppState, vault_name: &str) -> Option<Renderer> {
     let state = state.read().await;
-    if let Some(vault) = state.vaults.get(vault_name) {
-        let config = vault.vault_config.load();
-        match catch_up_daily_notes(&vault.root, &config, &vault.template_engine, &vault.engine) {
+    state.vaults.get(vault_name).map(VaultState::renderer)
+}
+
+async fn run_catch_up(state: &SharedAppState, vault_name: &str) {
+    if let Some(vault) = renderer(state, vault_name).await {
+        match catch_up_daily_notes(&vault.root, &vault.config, &vault.templates, &vault.engine) {
             Ok(created) => {
                 if !created.is_empty() {
                     tracing::info!(

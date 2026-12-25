@@ -50,6 +50,12 @@ fn sections() {
     check(source, &[("html", [[0, 0, 0], [2, 17, 34]])]);
     let source = "<style\n  type=\"text/css\">\n\nfoo\n";
     check(source, &[("html", [[0, 0, 0], [4, 0, 31]])]);
+    // tables/boundary-grid-then-div, minimal-no-body
+    let source = "| a | b |\n| --- | --- |\n| c | d |\n<div>x</div>\n";
+    let html = ("html", [[3, 0, 34], [3, 12, 46]]);
+    check(source, &[("table", [[0, 0, 0], [2, 9, 33]]), html]);
+    let source = "| a | b |\n| --- | --- |\n";
+    check(source, &[("table", [[0, 0, 0], [1, 13, 23]])]);
     // Nothing at all: line-breaks/malformed-only-newlines, byte-order-mark/boundary-only
     check("\n\n\n", &[]);
     check("\u{feff}", &[]);
@@ -369,4 +375,18 @@ fn frontmatter() {
             ("paragraph", [[2, 0, 8], [2, 4, 12]]),
         ],
     );
+}
+
+/// They are not on the page. Captured, but not in the corpus yet.
+#[test]
+fn links_beyond_the_last_column_count() {
+    let note = parse("| a | b |\n| --- | --- |\n| c | d | [[target]] #e [f](g) |\n").unwrap();
+    let metadata = extract(&note, "a.md", &NoFiles).unwrap();
+    let links = metadata.links.iter();
+    let links: Vec<_> = links.map(|it| (it.original, place(it.position))).collect();
+    let expected = [
+        ("[[target]]", [[2, 10, 34], [2, 20, 44]]),
+        ("[f](g)", [[2, 24, 48], [2, 30, 54]]),
+    ];
+    assert_eq!(links, expected);
 }

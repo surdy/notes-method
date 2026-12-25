@@ -29,17 +29,11 @@ pub struct ClipRequest {
 
 /// Look up an existing note whose `source_url` field equals `canonical`.
 fn find_existing(cache: &notesmith_index::VaultCache, canonical: &str) -> Option<String> {
-    let escaped = canonical.replace('\'', "''");
-    let sql = format!(
-        "SELECT note_path FROM v_fields WHERE key = 'source_url' AND value = '{escaped}' LIMIT 1"
-    );
-    let result = notesmith_query::execute_sql_with_options(cache, &sql, Some(1)).ok()?;
-    result
-        .rows
-        .first()
-        .and_then(|row| row.first())
-        .and_then(|value| value.as_str())
-        .map(str::to_string)
+    let sql = "SELECT note_path FROM v_fields WHERE key = 'source_url' AND value = ?1 LIMIT 1";
+    cache
+        .connection()
+        .query_row(sql, [canonical], |row| row.get(0))
+        .ok()
 }
 
 pub async fn clip_note(

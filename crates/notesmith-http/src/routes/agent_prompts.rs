@@ -16,7 +16,7 @@ use axum::{
 use serde::Deserialize;
 use serde_json::json;
 
-use super::helpers::render_prompt_error;
+use super::helpers::{render_prompt_error, renderer};
 use crate::prompt_render::{is_valid_prompt_name, render_prompt};
 use crate::server::SharedAppState;
 
@@ -55,16 +55,12 @@ pub async fn render_agent_prompt(
         None => chrono::Local::now().format("%Y-%m-%d").to_string(),
     };
 
-    let state = state.read().await;
-    let Some(vault) = state.vaults.get(&vault_name) else {
-        return (
-            StatusCode::NOT_FOUND,
-            Json(json!({ "error": format!("vault not found: {vault_name}") })),
-        )
-            .into_response();
+    let renderer = match renderer(&state, &vault_name).await {
+        Ok(renderer) => renderer,
+        Err(error) => return error.into_response(),
     };
 
-    match render_prompt(vault, &prompt_name, &date_str) {
+    match render_prompt(&renderer, &prompt_name, &date_str) {
         Ok(prompt) => Json(json!({
             "name": prompt_name,
             "date": date_str,

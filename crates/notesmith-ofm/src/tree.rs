@@ -52,6 +52,15 @@ pub enum Kind {
     FencedCode,
     /// The language of code and whatever is after it, with texts, escapes and entities.
     Info,
+    /// Its first child is a [`Kind::TableRow`], the head. After that comes a [`Kind::TableColumn`] for each column, and
+    /// then all other rows. A row can have fewer cells than there are columns, or more, which a page does not show.
+    Table,
+    /// A line of a table. Its children are its cells.
+    TableRow,
+    /// The marks of a column in the second line, such as `:-:`.
+    TableColumn(Alignment),
+    /// What is between two `|`, without the spaces and tabs around it. It can be empty. Its children are its inlines.
+    TableCell,
     /// Lines of HTML, as they stand in the note. Its children are its lines, and their endings. It is not
     /// safe to give them to a browser.
     Html,
@@ -111,6 +120,19 @@ pub enum Kind {
     /// Stands in the file exactly as it is, with its line endings. Only where the file has something
     /// in between that is no text, such as the indentation of code, another one starts.
     Text,
+}
+
+/// Where the text of a column of a table stands.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Alignment {
+    /// The note does not say it.
+    None,
+    /// `:--`
+    Left,
+    /// `:-:`
+    Center,
+    /// `--:`
+    Right,
 }
 
 /// Why a note was not parsed, or not written. It has to be reported as such, and never as a note
@@ -199,6 +221,11 @@ impl Kind {
             self,
             Self::Destination | Self::Title | Self::Alt | Self::Label
         )
+    }
+
+    /// No block can be in it, so it takes no room besides that of the table.
+    fn is_in_table(self) -> bool {
+        matches!(self, Self::TableRow | Self::TableCell)
     }
 }
 
@@ -434,7 +461,7 @@ impl Builder {
     /// Whether one more can be opened. Blocks and inlines count apart.
     pub(crate) fn has_room(&self, kind: Kind) -> bool {
         let inlines = self.inlines();
-        if kind.is_part() {
+        if kind.is_part() || kind.is_in_table() {
             true
         } else if kind.is_inline() {
             inlines <= DEEPEST_INLINE

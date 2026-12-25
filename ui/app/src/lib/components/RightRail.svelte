@@ -89,7 +89,7 @@
 	}
 
 	function emptySqlResult(): SqlQueryResult {
-		return { columns: [], rows: [] };
+		return { columns: [], rows: [], truncated: false };
 	}
 
 	function toRailLinks(

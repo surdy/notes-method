@@ -18,7 +18,7 @@ use notesmith_query::{QueryError, execute_sql, format_query_as_markdown_table};
 use notesmith_vault::extract_frontmatter;
 use serde::Deserialize;
 
-use crate::server::VaultState;
+use crate::server::Renderer;
 
 /// One named SQL context query declared in a prompt template's frontmatter.
 #[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
@@ -73,11 +73,7 @@ pub fn parse_prompt_template(content: &str) -> Result<(Vec<ContextQuery>, String
 /// Render the vault's `.notesmith/prompts/<name>.md` for `date_str`
 /// (`YYYY-MM-DD`, substituted for `{{ today }}`): execute every context query
 /// against the vault index and splice the markdown tables in.
-pub fn render_prompt(
-    vault: &VaultState,
-    name: &str,
-    date_str: &str,
-) -> Result<String, RenderError> {
+pub fn render_prompt(vault: &Renderer, name: &str, date_str: &str) -> Result<String, RenderError> {
     let prompt_path = vault
         .root
         .join(".notesmith")
