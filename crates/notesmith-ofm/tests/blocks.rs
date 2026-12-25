@@ -714,6 +714,7 @@ fn what_ends_maths() {
     assert_eq!(short("- $$\n  x\n\n  # b\n\n# e"), "--‹$$/x # b› (1 e)");
     // math/boundary-block-comment-across-the-end: the first one counts.
     assert_eq!(short("$$\nx\n%%\n$$\n\n# a"), "$$/x/%%/$$ (1 a)");
+    assert_eq!(short("$$\n\n%%\nx\n$$\n\n# a"), "$$ %%/x/$$ (1 a)");
 }
 
 #[test]
