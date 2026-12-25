@@ -567,6 +567,9 @@ fn main() {
                     // edits can be lost.
                 }
                 tauri::WindowEvent::Destroyed => {
+                    window
+                        .state::<agent_bridge::AgentBridge>()
+                        .leave_page(&label);
                     if is_vault_window_label(&label) {
                         handle_vault_window_destroyed(window.app_handle(), &label);
                     }

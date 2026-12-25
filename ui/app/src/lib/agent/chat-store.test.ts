@@ -63,8 +63,11 @@ class MockAgentClient implements AgentClient {
 		this.readOnlyCalls.push({ sessionId, readOnly });
 		return this.readOnlyAcpSessionId;
 	}
-	async answerPermission(requestId: string, decision: PermissionDecision): Promise<void> {
+	/** Whether requests are still open when they are answered. */
+	permissionOpen = true;
+	async answerPermission(requestId: string, decision: PermissionDecision): Promise<boolean> {
 		this.answered.push({ requestId, decision });
+		return this.permissionOpen;
 	}
 	async stop(sessionId: string): Promise<void> {
 		this.stopped.push(sessionId);
@@ -119,6 +122,15 @@ function makeThread(id: string, title: string, acpSessionId: string | null = nul
 		created_at: '2026-01-01T00:00:00Z',
 		updated_at: '2026-01-01T00:00:00Z'
 	};
+}
+
+/** A chat with a live session `sess-1` in this mode. */
+async function startChat(store: ChatStore, readOnly: boolean): Promise<void> {
+	await store.setReadOnly(readOnly);
+	store.start();
+	await store.loadAgents();
+	await store.prepareSession();
+	expect(store.sessionId).toBe('sess-1');
 }
 
 /** Fake transcript API capturing persistence calls. */
@@ -424,11 +436,12 @@ describe('ChatStore orchestration', () => {
 		const { api } = fakeTranscripts();
 		const perms = fakePermissions();
 		const store = new ChatStore('work', client, { transcripts: api, permissions: perms.api });
-		store.start();
+		await startChat(store, false);
 
 		client.emitPermission({
 			sessionId: 'sess-1',
 			requestId: 'req-1',
+			readOnly: false,
 			request: { tool: 'Write', kind: 'edit' }
 		});
 		expect(store.pendingPermission?.request.tool).toBe('Write');
@@ -443,11 +456,12 @@ describe('ChatStore orchestration', () => {
 		const { api } = fakeTranscripts();
 		const perms = fakePermissions();
 		const store = new ChatStore('work', client, { transcripts: api, permissions: perms.api });
-		store.start();
+		await startChat(store, false);
 
 		client.emitPermission({
 			sessionId: 'sess-1',
 			requestId: 'req-1',
+			readOnly: false,
 			request: { tool: 'Write', kind: 'edit' }
 		});
 		await store.answerPermission('allow_session');
@@ -463,12 +477,12 @@ describe('ChatStore orchestration', () => {
 		const { api } = fakeTranscripts();
 		const perms = fakePermissions();
 		const store = new ChatStore('work', client, { transcripts: api, permissions: perms.api });
-		await store.setReadOnly(false);
-		store.start();
+		await startChat(store, false);
 
 		client.emitPermission({
 			sessionId: 'sess-1',
 			requestId: 'req-1',
+			readOnly: false,
 			request: { tool: 'Write', kind: 'edit' }
 		});
 		await store.answerPermission('allow_always');
@@ -483,11 +497,12 @@ describe('ChatStore orchestration', () => {
 		const { api } = fakeTranscripts();
 		const perms = fakePermissions();
 		const store = new ChatStore('work', client, { transcripts: api, permissions: perms.api });
-		store.start();
+		await startChat(store, true);
 
 		client.emitPermission({
 			sessionId: 'sess-1',
 			requestId: 'req-1',
+			readOnly: true,
 			request: { tool: 'Write', kind: 'edit' }
 		});
 		await store.answerPermission('allow_always');
@@ -501,11 +516,12 @@ describe('ChatStore orchestration', () => {
 		const { api } = fakeTranscripts();
 		const perms = fakePermissions();
 		const store = new ChatStore('work', client, { transcripts: api, permissions: perms.api });
-		store.start();
+		await startChat(store, false);
 
 		client.emitPermission({
 			sessionId: 'sess-1',
 			requestId: 'req-1',
+			readOnly: false,
 			request: { tool: 'Write', kind: 'edit' }
 		});
 		await store.answerPermission('deny');
@@ -513,6 +529,121 @@ describe('ChatStore orchestration', () => {
 		expect(client.answered).toEqual([{ requestId: 'req-1', decision: 'deny' }]);
 		expect(perms.api.grant).not.toHaveBeenCalled();
 	});
+	it('refuses an open request when the mode is switched, and saves nothing', async () => {
+		const client = new MockAgentClient();
+		const perms = fakePermissions();
+		const store = new ChatStore('work', client, {
+			transcripts: fakeTranscripts().api,
+			permissions: perms.api
+		});
+		await startChat(store, true);
+		const ask = (requestId: string) =>
+			client.emitPermission({
+				sessionId: 'sess-1',
+				requestId,
+				readOnly: true,
+				request: { tool: 'Write', kind: 'edit' }
+			});
+		ask('before');
+		const switched = store.setReadOnly(false);
+		expect(store.pendingPermission).toBeNull();
+		// The old agent asks once more before it is stopped.
+		ask('during');
+		await switched;
+		expect(store.pendingPermission).toBeNull();
+		expect(client.answered).toEqual([
+			{ requestId: 'before', decision: 'deny' },
+			{ requestId: 'during', decision: 'deny' }
+		]);
+		await store.answerPermission('allow_always');
+		expect(perms.api.grant).not.toHaveBeenCalled();
+	});
+
+	it('goes by the mode of the request, not of the chat', async () => {
+		const client = new MockAgentClient();
+		const perms = fakePermissions();
+		const store = new ChatStore('work', client, {
+			transcripts: fakeTranscripts().api,
+			permissions: perms.api
+		});
+		await startChat(store, false);
+		client.emitPermission({
+			sessionId: 'sess-1',
+			requestId: 'req-1',
+			readOnly: true,
+			request: { tool: 'Write', kind: 'edit' }
+		});
+		await store.answerPermission('allow_always');
+		expect(perms.api.grant).not.toHaveBeenCalled();
+	});
+
+	it('saves nothing for a request that is no longer open, and says so', async () => {
+		const client = new MockAgentClient();
+		client.permissionOpen = false;
+		const perms = fakePermissions();
+		const store = new ChatStore('work', client, {
+			transcripts: fakeTranscripts().api,
+			permissions: perms.api
+		});
+		await startChat(store, false);
+		client.emitPermission({
+			sessionId: 'sess-1',
+			requestId: 'req-1',
+			readOnly: false,
+			request: { tool: 'Write', kind: 'edit' }
+		});
+		await store.answerPermission('allow_always');
+		expect(perms.api.grant).not.toHaveBeenCalled();
+		expect(store.errorMessage).toContain('nothing was allowed');
+	});
+
+	it('shows only the requests of its own session', async () => {
+		const client = new MockAgentClient();
+		const store = new ChatStore('work', client, { transcripts: fakeTranscripts().api });
+		await startChat(store, true);
+		client.emitPermission({
+			sessionId: 'sess-9',
+			requestId: 'req-1',
+			readOnly: true,
+			request: { tool: 'Write', kind: 'edit' }
+		});
+		expect(store.pendingPermission).toBeNull();
+		expect(client.answered).toEqual([]);
+	});
+
+	it('refuses the request and stops the agent when the session is left', async () => {
+		const leave: Array<(store: ChatStore) => unknown> = [
+			(store) => store.newThread(),
+			(store) => store.openThread('t-1'),
+			(store) => store.selectAgent('claude'),
+			(store) => store.endSession()
+		];
+		for (const go of leave) {
+			const client = new MockAgentClient();
+			const store = new ChatStore('work', client, { transcripts: fakeTranscripts().api });
+			await startChat(store, true);
+			client.emitPermission({
+				sessionId: 'sess-1',
+				requestId: 'req-1',
+				readOnly: true,
+				request: { tool: 'Write', kind: 'edit' }
+			});
+			await go(store);
+			expect(store.pendingPermission).toBeNull();
+			expect(client.answered).toEqual([{ requestId: 'req-1', decision: 'deny' }]);
+			expect(client.stopped).toEqual(['sess-1']);
+		}
+	});
+
+	it('ends in the mode that was chosen last', async () => {
+		const client = new MockAgentClient();
+		const store = new ChatStore('work', client, { transcripts: fakeTranscripts().api });
+		await startChat(store, true);
+		// The second click comes while the agent is built anew.
+		await Promise.all([store.setReadOnly(false), store.setReadOnly(true)]);
+		expect(client.readOnlyCalls.map((call) => call.readOnly)).toEqual([false, true]);
+	});
+
 
 	it('seeds persisted grants from listGrants into the new session', async () => {
 		const client = new MockAgentClient();

@@ -365,14 +365,17 @@ a tool belongs to, and the descriptor says how to tell them
 - other agents, and commands of the user, are not told and ask.
 
 The rule goes by the name of the server, and the configuration of the agent, some
-of which is in the vault folder, can define servers as well. So the name gets a
-random part for each session. It applies only if the session **and** the binding
+of which is in the vault folder, can define servers as well. So each session
+gives the server a random name (`notesmith-<12 hex digits>`), without the name of
+the vault, which could contain the `__` at which Claude Code splits its rules. It
+applies only if the session **and** the binding
 are read-only.
 
 Saved "Always Allow" grants do not count in a read-only session, and its prompt
 does not offer to save one. A grant goes by a title that the agent sends, and it
 was given in a session that may write. Such a session also answers the agent with
-"once" at most and remembers "Allow This Session" itself, because the Claude Code
+"once" at most and remembers "Allow This Session" itself, and refuses if the agent
+offers only a permanent option, because the Claude Code
 adapter saves an "always" in `.claude/settings.local.json` of the vault.
 
 What the agent's own settings in the vault folder allow is still not asked.
@@ -380,3 +383,7 @@ The Claude Code adapter can be told to leave out the settings of the project
 (`settingSources`), but then it leaves out `CLAUDE.md` too. Copilot has no option
 to leave out the hooks of the folder. Notesmith changes neither, and the user
 documentation says so.
+
+A request belongs to the session, mode, and window that it came from. The desktop
+bridge refuses it when that session ends, which it also does when the window is
+destroyed or loads another page. There is no time limit for the user's answer.

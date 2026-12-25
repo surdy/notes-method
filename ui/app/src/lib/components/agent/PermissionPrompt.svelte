@@ -6,11 +6,9 @@
 
 	let {
 		request,
-		readOnly,
 		ondecide
 	}: {
 		request: PermissionEvent;
-		readOnly: boolean;
 		ondecide: (decision: PermissionDecision) => void;
 	} = $props();
 
@@ -34,7 +32,7 @@
 	{/if}
 
 	<div class="actions">
-		{#each allowOptions(readOnly) as option (option.decision)}
+		{#each allowOptions(request.readOnly) as option (option.decision)}
 			<button
 				class="btn {option.decision === 'allow_always' ? 'allow-always' : 'allow'}"
 				type="button"

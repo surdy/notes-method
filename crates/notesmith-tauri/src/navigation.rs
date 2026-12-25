@@ -161,6 +161,10 @@ pub fn build_window<R: Runtime>(
         })
         .on_page_load(|window, payload| {
             if payload.event() == PageLoadEvent::Started {
+                // The page that could answer the agents of this window is gone.
+                if let Some(agents) = window.try_state::<crate::agent_bridge::AgentBridge>() {
+                    agents.leave_page(window.label());
+                }
                 leave_foreign_page(&window, payload.url());
             }
         })

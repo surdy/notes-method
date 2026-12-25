@@ -268,7 +268,10 @@ async fn an_agent_is_told_that_it_may_read_the_vault_when_it_starts() {
             let method = resume.as_ref().map_or("session/new", |_| "session/load");
             assert_eq!(opened["method"], method);
             let own = opened["servers"][0].as_str().unwrap();
-            assert!(own.starts_with("notesmith-work-"), "{own}");
+            assert!(
+                own.starts_with("notesmith-") && own != "notesmith-work",
+                "{own}"
+            );
             assert_eq!(opened["servers"][1], "other");
             let (flag, meta) = match approval {
                 ServerApproval::AllowToolFlag => (vec![format!("--allow-tool={own}")], None),
