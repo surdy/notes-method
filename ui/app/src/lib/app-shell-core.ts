@@ -124,11 +124,15 @@ export function classifyAppShellEvent(event: VaultEvent): AppShellEvent {
 		}
 	}
 
-	const isExternalNoteEvent = event.type === 'note.updated' || event.type === 'note.created';
+	const isExternalNoteEvent =
+		event.type === 'note.updated' ||
+		event.type === 'note.created' ||
+		event.type === 'note.deleted';
+	const movedFrom = event.type === 'note.moved' ? (event.from ?? null) : null;
 
 	return {
 		refreshNotes,
-		externalNotePath: isExternalNoteEvent ? event.path : null,
+		externalNotePath: isExternalNoteEvent ? event.path : movedFrom,
 		externalNoteHash: isExternalNoteEvent ? (event.hash ?? null) : null,
 		taskUpdated: event.type === 'task.updated',
 		sidebarConfigChanged,

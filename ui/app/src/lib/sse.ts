@@ -24,6 +24,8 @@ export interface VaultEvent {
 	 * suppress spurious "file changed on disk" warnings.
 	 */
 	hash?: string;
+	/** Where a note was that moved, if the daemon knows. */
+	from?: string;
 }
 
 const NAMED_EVENT_TYPES = [
