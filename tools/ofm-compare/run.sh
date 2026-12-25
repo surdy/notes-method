@@ -24,5 +24,5 @@ cp "$repo"/spikes/parser-bakeoff/reference/package*.json "$repo/tools/ofm-compar
 in_container docker.io/library/rust:1.97.1-bookworm \
     cargo build --quiet --release --locked -p notesmith-ofm --example tree --target-dir "$work/build"
 in_container docker.io/library/node:22-bookworm-slim@sha256:c88745c2d38bc82ba20d2bdfdb18423b1d2b8968dbcfc6dbae140044ed14b31e \
-    sh -c "cd $work && npm ci --silent --ignore-scripts && node compare.mjs \
+    sh -c "cd $work && npm ci --silent --ignore-scripts && node --max-old-space-size=4096 compare.mjs \
         build/release/examples/tree /repo/test-fixtures/obsidian-parity ${1:-200000} ${2:-1}"
