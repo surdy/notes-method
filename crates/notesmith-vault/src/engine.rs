@@ -1,4 +1,5 @@
 use crate::{
+    new_folder::create_folders,
     parse_note, rename_new,
     temp_file::{TempFile, lock_changes},
 };
@@ -37,7 +38,7 @@ impl VaultEngine for NativeVaultEngine {
             return Ok(conflict);
         }
         if let Some(parent) = destination.parent() {
-            fs::create_dir_all(parent).map_err(|err| write_error(err, path))?;
+            create_folders(parent).map_err(|err| write_error(err, path))?;
         }
         let temp = TempFile::write(&destination, content.as_bytes())
             .map_err(|err| write_error(err, path))?;
@@ -81,7 +82,7 @@ impl VaultEngine for NativeVaultEngine {
             ));
         }
         if let Some(parent) = to_abs.parent() {
-            fs::create_dir_all(parent).map_err(|err| write_error(err, to))?;
+            create_folders(parent).map_err(|err| write_error(err, to))?;
         }
         rename_new(&from_abs, &to_abs).map_err(|err| match err.kind() {
             ErrorKind::AlreadyExists => NotesmithError::AlreadyExists { path: to.clone() },
