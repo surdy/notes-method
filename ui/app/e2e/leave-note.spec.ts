@@ -15,6 +15,8 @@ class Daemon {
 	texts: string[] = [];
 	/** Its answer to who reads a note, or 200. */
 	readAnswer = 200;
+	/** How many reads of notes have their answer, also those of a note that is not there. */
+	reads = 0;
 	/** If set, who reads a note waits until its function here is called. */
 	heldReads: (() => void)[] | null = null;
 	/** The same for the list of notes. */
@@ -101,6 +103,7 @@ class Daemon {
 		const path = id.slice((vault ?? '').length + 1);
 		if (!note && path) {
 			if (route.request().method() === 'PUT') this.saves.push(`${id} 404`);
+			else this.reads += 1;
 			return route.fulfill({ status: 404, json: { error: `Note not found: ${path}` } });
 		}
 		if (!note) return route.fulfill({ json: [] });
@@ -109,6 +112,7 @@ class Daemon {
 			// What the note was when it was asked for.
 			const before = { ...note };
 			if (held) await new Promise<void>((resolve) => held.push(resolve));
+			this.reads += 1;
 			if (this.readAnswer !== 200) return route.fulfill({ status: this.readAnswer, json: {} });
 			const frontmatter = before.title ? { title: before.title } : null;
 			return route.fulfill({ json: { path, frontmatter, tasks: [], ...before } });
@@ -626,11 +630,15 @@ test.describe('a change of the open note that the page hears of', () => {
 			const tell = (data: string) =>
 				streams.at(-1)?.dispatchEvent(new MessageEvent(JSON.parse(data).type, { data }));
 			const disconnect = () => (streams.at(-1) as Stream).onerror?.();
-			Object.assign(window, { EventSource: Stream, tell, disconnect });
+			Object.assign(window, { EventSource: Stream, streams, tell, disconnect });
 			const timeout = AbortSignal.timeout.bind(AbortSignal);
 			AbortSignal.timeout = (ms) => timeout(Math.min(ms, 3000));
 		});
 		const daemon = await open(page);
+		// The page listens only once it has the list of notes.
+		await page.waitForFunction(
+			() => (window as unknown as { streams: EventTarget[] }).streams.length > 0
+		);
 		// The real one often tells the same change twice.
 		const tell = (
 			type = 'note.updated',
@@ -652,6 +660,18 @@ test.describe('a change of the open note that the page hears of', () => {
 				})
 			);
 		return { daemon, tell };
+	}
+
+	/**
+	 * `tell` tells twice, which makes two looks at the disk, one after the other. Waits until both
+	 * have their answer, so that none of them sees what the test does next. No list may come
+	 * meanwhile, as it can lead to one more look.
+	 */
+	async function tellAndLook(daemon: Daemon, tell: () => Promise<void>) {
+		daemon.heldLists = [];
+		const { reads } = daemon;
+		await tell();
+		await expect.poll(() => daemon.reads).toBe(reads + 2);
 	}
 
 	/** The daemon writes the text at the last moment, and its answer is lost. */
@@ -715,7 +735,7 @@ test.describe('a change of the open note that the page hears of', () => {
 		const { daemon, tell } = await openWithEvents(page);
 		daemon.write(id, 'theirs');
 		daemon.readAnswer = 500;
-		await tell();
+		await tellAndLook(daemon, tell);
 		await expect(page.getByRole('alert')).toBeVisible();
 		await expect(editor(page)).toHaveText('first');
 		daemon.readAnswer = 200;
@@ -730,7 +750,7 @@ test.describe('a change of the open note that the page hears of', () => {
 		await type(page, ' mine');
 		await expect(page.getByRole('alert')).toBeVisible();
 		daemon.write(id, 'theirs');
-		await tell();
+		await tellAndLook(daemon, tell);
 		await expect(banner(page)).toBeVisible();
 		daemon.readAnswer = 500;
 		await page.getByRole('button', { name: 'Reload' }).click();
@@ -806,9 +826,10 @@ test.describe('a change of the open note that the page hears of', () => {
 		const { daemon, tell } = await openWithEvents(page);
 		const note = daemon.notes[id];
 		delete daemon.notes[id];
-		await tell('note.deleted');
+		await tellAndLook(daemon, () => tell('note.deleted'));
 		await expect(gone(page)).toBeVisible();
 		await type(page, ' more');
+		await expect.poll(() => daemon.saves).toContain(`${id} 404`);
 		daemon.notes[id] = note;
 		await tell('note.created');
 		await expect.poll(() => daemon.text(id)).toBe('first more');
@@ -819,8 +840,9 @@ test.describe('a change of the open note that the page hears of', () => {
 		const { daemon, tell } = await openWithEvents(page);
 		const note = daemon.notes[id];
 		delete daemon.notes[id];
-		await tell('note.deleted');
+		await tellAndLook(daemon, () => tell('note.deleted'));
 		await expect(gone(page)).toBeVisible();
+		daemon.heldLists = null;
 		daemon.notes[id] = note;
 		await page.evaluate(() => (window as unknown as { disconnect: () => void }).disconnect());
 		await expect(gone(page)).toHaveCount(0);
@@ -934,12 +956,28 @@ test.describe('a change of the open note that the page hears of', () => {
 		const { hash } = daemon.notes[id];
 		await type(page, ' two');
 		await expect.poll(() => daemon.text(id)).toBe('first one two');
-		await page.waitForTimeout(500);
-		daemon.readAnswer = 500;
-		await type(page, ' three');
+		await expect(page.locator('.dirty-dot')).toHaveCount(0);
+
+		// Two looks: one waits for its answer here, and one for the first.
+		daemon.heldLists = [];
+		const held: (() => void)[] = (daemon.heldReads = []);
+		const { reads } = daemon;
 		await tell('note.updated', 'First.md', hash);
+		await expect.poll(() => held.length).toBe(1);
+		let save = () => {};
+		daemon.answer = () => new Promise((resolve) => (save = () => resolve(200)));
+		daemon.readAnswer = 500;
+		daemon.heldReads = null;
+		await type(page, ' three');
+		held[0]();
+		await expect.poll(() => daemon.reads).toBe(reads + 2);
+		await expect(page.getByRole('alert')).toContainText('check this note on the disk');
+		await expect(banner(page)).toHaveCount(0);
+		await expect.poll(() => daemon.texts.at(-1)).toContain('first one two three');
+		save();
 		await expect.poll(() => daemon.text(id)).toBe('first one two three');
-		// Looked again after the save, which also failed.
+		// Looks again after the save, which also fails.
+		await expect.poll(() => daemon.reads).toBe(reads + 3);
 		await expect(page.getByRole('alert')).toContainText('check this note on the disk');
 		await expect(banner(page)).toHaveCount(0);
 		daemon.readAnswer = 200;
