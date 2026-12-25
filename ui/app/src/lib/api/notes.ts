@@ -153,16 +153,22 @@ export async function renameNote(
 	return res.json();
 }
 
+/** Browsers refuse more than 64 KiB for all requests together that outlive their page. */
+const MAX_KEEPALIVE_BYTES = 60 * 1024;
+
 export async function putNote(
 	vault: string,
 	path: string,
 	content: string,
-	expectedHash?: string | null
+	expectedHash?: string | null,
+	keepalive = false
 ): Promise<WriteNoteResponse> {
+	const body = JSON.stringify({ content, expected_hash: expectedHash ?? undefined });
 	const res = await apiFetch(`${API_BASE}/api/v/${encodeURIComponent(vault)}/notes/${encodePath(path)}`, {
 		method: 'PUT',
 		headers: { 'Content-Type': 'application/json' },
-		body: JSON.stringify({ content, expected_hash: expectedHash ?? undefined })
+		body,
+		keepalive: keepalive && new Blob([body]).size <= MAX_KEEPALIVE_BYTES
 	});
 	if (!res.ok) throw new ApiError(`Failed to save note: ${res.status}`, res.status);
 	return res.json();

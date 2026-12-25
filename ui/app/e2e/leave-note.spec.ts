@@ -1,0 +1,320 @@
+import { expect, test, type Page, type Route } from '@playwright/test';
+
+type Note = { body: string; hash: string };
+
+/** A daemon with two vaults of two notes. It outlives the pages that a test opens. */
+class Daemon {
+	readonly notes: Record<string, Note> = {};
+	/** Its answer to the next saves of notes, or 200. */
+	answer: (path: string) => number | Promise<number> = () => 200;
+	saves: string[] = [];
+
+	constructor() {
+		for (const vault of ['made-up', 'other']) {
+			for (const name of ['First', 'Second']) {
+				const body = vault === 'made-up' ? name.toLowerCase() : `${name.toLowerCase()} of other`;
+				this.notes[`${vault}/${name}.md`] = { body, hash: `${vault}-${name}-0` };
+			}
+		}
+	}
+
+	async serve(page: Page) {
+		await page.context().route(/^https?:\/\/[^/]+\/api\//, (route) => this.reply(route));
+	}
+
+	private async reply(route: Route) {
+		const url = decodeURIComponent(new URL(route.request().url()).pathname);
+		if (url.endsWith('/api/app/vaults')) {
+			return route.fulfill({
+				json: ['made-up', 'other'].map((name) => ({
+					name,
+					path: `/${name}`,
+					is_default: name === 'made-up'
+				}))
+			});
+		}
+		const [, vault, rest] = /\/api\/v\/([^/]+)\/(.*)$/.exec(url) ?? [];
+		if (rest === 'notes') {
+			return route.fulfill({
+				json: ['First', 'Second'].map((title) => ({ path: `${title}.md`, title, tags: [] }))
+			});
+		}
+		if (rest === 'route/apply') {
+			this.saves.push('archive');
+			return route.fulfill({
+				json: { routed: 1, results: [{ from: 'First.md', to: 'Second.md' }] }
+			});
+		}
+		if (rest?.startsWith('html/')) {
+			return route.fulfill({
+				contentType: 'text/html',
+				body: `<p>${this.notes[`${vault}/${rest.slice(5)}`]?.body}</p>`
+			});
+		}
+		const id = rest?.startsWith('notes/') ? `${vault}/${rest.slice(6)}` : '';
+		const note = this.notes[id];
+		if (!note) return route.fulfill({ json: [] });
+		const path = id.slice(vault.length + 1);
+		if (route.request().method() !== 'PUT') {
+			return route.fulfill({ json: { path, frontmatter: null, tasks: [], ...note } });
+		}
+		const { content, expected_hash } = route.request().postDataJSON();
+		let status = await this.answer(id);
+		if (status === 200 && expected_hash && expected_hash !== note.hash) status = 409;
+		this.saves.push(`${id} ${status}`);
+		// The page can be gone by now.
+		if (status !== 200) {
+			return route.fulfill({ status, json: { error: 'made up' } }).catch(() => {});
+		}
+		note.body = content;
+		note.hash += '+';
+		return route.fulfill({ json: { path, hash: note.hash } }).catch(() => {});
+	}
+}
+
+async function open(page: Page, tabs = ['First', 'Second']) {
+	const daemon = new Daemon();
+	await daemon.serve(page);
+	await page.addInitScript((titles) => {
+		const key = 'notesmith:tabs:made-up';
+		if (localStorage.getItem(key)) return;
+		const tabs = titles.map((title) => ({ path: `${title}.md`, title, viewMode: 'source' }));
+		localStorage.setItem(key, JSON.stringify({ tabs, activeIndex: 0 }));
+	}, tabs);
+	await page.goto('/app/?vault=made-up');
+	await expect(editor(page)).toHaveText('first', { timeout: 30_000 });
+	return daemon;
+}
+
+const editor = (page: Page) => page.locator('.cm-content');
+const notice = (page: Page) => page.getByRole('region', { name: 'Changes that are not saved' });
+
+async function type(page: Page, text: string) {
+	await editor(page).click();
+	await page.keyboard.press('Control+End');
+	await page.keyboard.insertText(text);
+}
+
+// The dev server compiles the whole app for the first page that needs it.
+test.describe.configure({ timeout: 90_000 });
+
+/** Each has code of its own. Links, search and palettes select a note as the tree does. */
+const ways: Record<string, (page: Page) => Promise<unknown>> = {
+	'another tab': async (page) => {
+		await page.getByRole('tab', { name: 'Second' }).click();
+		await expect(editor(page)).toHaveText('second');
+	},
+	'the file tree': async (page) => {
+		await page.locator('#left-sidebar').getByText('Second', { exact: true }).first().click();
+		await expect(editor(page)).toHaveText('second');
+	},
+	'closing the tab': async (page) => {
+		await page.keyboard.press('Meta+w');
+		await expect(editor(page)).toHaveText('second');
+	},
+	'the reading view': async (page) => {
+		await page.getByRole('button', { name: 'Reading View' }).click();
+		await expect(page.getByText('first changed')).toBeVisible();
+	},
+	'the settings': async (page) => {
+		await page.keyboard.press('Meta+,');
+		await expect(page).toHaveURL(/settings/);
+		await expect(editor(page)).toHaveCount(0);
+	},
+	'another vault': async (page) => {
+		await page.locator('.vault-trigger').click();
+		await page.getByRole('menuitem', { name: 'other' }).click();
+		await expect(page).toHaveURL(/vault=other/);
+	},
+	'a reload': async (page) => {
+		await page.reload();
+		await expect(editor(page)).toHaveText('first changed');
+	},
+	'another address': async (page) => {
+		await page.goto('about:blank');
+		await page.goBack();
+		await expect(editor(page)).toHaveText('first changed');
+	}
+};
+
+for (const [name, leave] of Object.entries(ways)) {
+	test(`changes are saved when the note is left at once by ${name}`, async ({ page }) => {
+		const daemon = await open(page);
+		await type(page, ' changed');
+		await leave(page);
+		await expect.poll(() => daemon.notes['made-up/First.md'].body).toBe('first changed');
+		expect(daemon.notes['made-up/Second.md'].body).toBe('second');
+		expect(daemon.notes['other/First.md'].body).toBe('first of other');
+		await expect(notice(page)).toHaveCount(0);
+	});
+}
+
+test('changes are saved when the only tab is closed', async ({ page }) => {
+	const daemon = await open(page, ['First']);
+	await type(page, ' changed');
+	await page.keyboard.press('Meta+w');
+	await expect(editor(page)).toHaveCount(0);
+	await expect.poll(() => daemon.notes['made-up/First.md'].body).toBe('first changed');
+});
+
+test('changes are saved before a note is archived', async ({ page }) => {
+	const daemon = await open(page);
+	await type(page, ' changed');
+	await page.keyboard.press('Meta+Shift+a');
+	await expect.poll(() => daemon.saves).toEqual(['made-up/First.md 200', 'archive']);
+});
+
+test('a note whose changes cannot be saved is not archived', async ({ page }) => {
+	const daemon = await open(page);
+	daemon.answer = () => 422;
+	await type(page, ' changed');
+	await page.keyboard.press('Meta+Shift+a');
+	await expect(page.getByText('changes that could not be saved')).toBeVisible();
+	expect(daemon.saves).not.toContain('archive');
+	await expect(editor(page)).toHaveText('first changed');
+});
+
+test('changes are saved by the next window when a window is closed', async ({ page }) => {
+	const daemon = await open(page);
+	// No save gets through any more, as if the app was quit.
+	daemon.answer = () => new Promise(() => {});
+	await type(page, ' changed');
+	const next = await page.context().newPage();
+	await page.close({ runBeforeUnload: true });
+	await expect.poll(() => page.isClosed()).toBe(true);
+	daemon.answer = () => 200;
+	await next.goto('/app/?vault=made-up');
+	await expect.poll(() => daemon.notes['made-up/First.md'].body).toBe('first changed');
+	await expect(editor(next)).toHaveText('first changed');
+});
+
+test('changes are saved by the next window when the page got no chance to do anything', async ({
+	page
+}) => {
+	const daemon = await open(page);
+	daemon.answer = () => new Promise(() => {});
+	await type(page, ' changed');
+	await expect
+		.poll(() => page.evaluate(() => Object.values(localStorage).join().includes('first changed')))
+		.toBe(true);
+	const next = await page.context().newPage();
+	const crashed = page.waitForEvent('crash');
+	void page.goto('chrome://crash').catch(() => {});
+	await crashed;
+	daemon.answer = () => 200;
+	await next.goto('/app/?vault=made-up');
+	await expect.poll(() => daemon.notes['made-up/First.md'].body).toBe('first changed');
+});
+
+test('a second window leaves alone what is typed in the first', async ({ page }) => {
+	const daemon = await open(page);
+	daemon.answer = () => 422;
+	await type(page, ' changed');
+	await expect.poll(() => daemon.saves.length).toBe(1);
+	const next = await page.context().newPage();
+	await next.goto('/app/?vault=made-up');
+	await expect(editor(next)).toHaveText('first');
+	await next.waitForTimeout(1500);
+	expect(daemon.saves).toHaveLength(1);
+});
+
+test('leaving does not wait for the save, but opening the note again does', async ({ page }) => {
+	const daemon = await open(page);
+	let answer = (_status: number) => {};
+	daemon.answer = () => new Promise((resolve) => (answer = resolve));
+	await type(page, ' changed');
+	await page.getByRole('tab', { name: 'Second' }).click();
+	await expect(editor(page)).toHaveText('second');
+	expect(daemon.notes['made-up/First.md'].body).toBe('first');
+	await page.getByRole('tab', { name: 'First' }).click();
+	await expect(page.getByText('Loading...')).toBeVisible();
+	answer(200);
+	await expect(editor(page)).toHaveText('first changed');
+});
+
+test('a text that could not be saved can be copied and saved again', async ({ page, context }) => {
+	await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+	const daemon = await open(page);
+	daemon.answer = () => 422;
+	await type(page, ' changed');
+	await page.getByRole('tab', { name: 'Second' }).click();
+	await expect(notice(page)).toContainText('First.md');
+	await expect(editor(page)).toHaveText('second');
+
+	// It is still there after a reload.
+	await page.reload();
+	await expect(notice(page)).toContainText('First.md');
+	await notice(page).getByRole('button', { name: 'Copy' }).click();
+	expect(await page.evaluate(() => navigator.clipboard.readText())).toBe('first changed');
+
+	daemon.answer = () => 200;
+	await notice(page).getByRole('button', { name: 'Save again' }).click();
+	await expect.poll(() => daemon.notes['made-up/First.md'].body).toBe('first changed');
+	await expect(notice(page)).toHaveCount(0);
+});
+
+test('a text that could not be saved is in the editor when its note is opened again', async ({
+	page
+}) => {
+	const daemon = await open(page);
+	daemon.answer = () => 422;
+	await type(page, ' changed');
+	await page.getByRole('tab', { name: 'Second' }).click();
+	await expect(notice(page)).toContainText('First.md');
+	daemon.answer = () => 200;
+	await page.getByRole('tab', { name: 'First' }).click();
+	await expect(editor(page)).toHaveText('first changed');
+	await expect(notice(page)).toHaveCount(0);
+	await expect.poll(() => daemon.notes['made-up/First.md'].body).toBe('first changed');
+});
+
+test('a text replaces that of someone else only if the user says so', async ({ page }) => {
+	const daemon = await open(page);
+	const first = daemon.notes['made-up/First.md'];
+	await type(page, ' changed');
+	Object.assign(first, { body: 'theirs', hash: 'theirs' });
+	await page.getByRole('tab', { name: 'Second' }).click();
+	await expect(notice(page)).toContainText('changed somewhere else');
+	page.once('dialog', (dialog) => void dialog.dismiss());
+	await notice(page).getByRole('button', { name: 'Save again' }).click();
+	expect(first.body).toBe('theirs');
+	page.once('dialog', (dialog) => void dialog.accept());
+	await notice(page).getByRole('button', { name: 'Save again' }).click();
+	await expect.poll(() => first.body).toBe('first changed');
+	await expect(notice(page)).toHaveCount(0);
+});
+
+test('what is typed while a save runs is not taken for saved', async ({ page }) => {
+	const daemon = await open(page);
+	const answers: ((status: number) => void)[] = [];
+	daemon.answer = () => new Promise((resolve) => answers.push(resolve));
+	await type(page, ' one');
+	await expect.poll(() => answers.length).toBe(1);
+	await type(page, ' two');
+	answers[0](200);
+	await expect.poll(() => answers.length).toBe(2);
+	await expect(page.getByRole('tab', { name: 'First' }).locator('..')).toContainText('●');
+	await page.getByRole('tab', { name: 'Second' }).click();
+	answers[1](422);
+	await expect.poll(() => answers.length).toBe(3);
+	answers[2](422);
+	await expect(notice(page)).toContainText('First.md');
+	await expect(notice(page).locator('textarea')).toHaveValue('first one two');
+});
+
+test('closing asks only if a text can neither be saved nor kept', async ({ page }) => {
+	const daemon = await open(page);
+	daemon.answer = () => 422;
+	await page.evaluate(() => {
+		Storage.prototype.setItem = () => {
+			throw new Error('full');
+		};
+	});
+	await type(page, ' changed');
+	const asked = page.waitForEvent('dialog');
+	await page.close({ runBeforeUnload: true });
+	const dialog = await asked;
+	expect(dialog.type()).toBe('beforeunload');
+	await dialog.dismiss();
+	await expect(editor(page)).toHaveText('first changed');
+});

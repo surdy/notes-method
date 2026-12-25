@@ -4,6 +4,13 @@ export interface OpenEditor {
 	/** Rejects if the text could not be saved. */
 	save: () => Promise<void>;
 	setReadOnly: (readOnly: boolean) => void;
+	/** A text of this note was saved, but not by this editor. */
+	changedElsewhere?: (vault: string, path: string) => void;
+}
+
+/** The editor on the screen, if there is one. */
+export function openEditor(): OpenEditor | null {
+	return current;
 }
 
 export class NotSavedError extends Error {
@@ -30,8 +37,8 @@ export function registerOpenEditor(editor: OpenEditor): () => void {
  */
 export async function renameWhenSaved<T>(options: {
 	isMoved: (path: string) => boolean;
-	/** Whether saves of notes that move still wait for the daemon to answer again. */
-	hasQueuedSaves: (isMoved: (path: string) => boolean) => Promise<boolean>;
+	/** Whether other texts of notes that move are not saved. */
+	hasUnsaved: (isMoved: (path: string) => boolean) => Promise<boolean>;
 	rename: () => Promise<T>;
 }): Promise<T> {
 	const path = current?.path() ?? null;
@@ -43,7 +50,7 @@ export async function renameWhenSaved<T>(options: {
 		} catch {
 			throw new NotSavedError();
 		}
-		if (await options.hasQueuedSaves(options.isMoved)) {
+		if (await options.hasUnsaved(options.isMoved)) {
 			throw new NotSavedError();
 		}
 		return await options.rename();

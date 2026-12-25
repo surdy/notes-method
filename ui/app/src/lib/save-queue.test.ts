@@ -29,7 +29,8 @@ describe('a save that is sent later', () => {
 				later: {
 					onSending: () => told.push(`${text} sending`),
 					onSent: (hash) => told.push(`${text} sent ${hash}`),
-					onError: () => told.push(`${text} failed`)
+					onError: () => told.push(`${text} failed`),
+					onGivenUp: () => told.push(`${text} given up`)
 				}
 			});
 		const retry = () => timers.at(-1)?.();
@@ -53,5 +54,29 @@ describe('a save that is sent later', () => {
 		await save('two');
 		await queue.flushOnReconnect();
 		expect(told).toEqual(['two sending', 'two sent new']);
+	});
+
+	it('tells when it does not try any more', async () => {
+		const { answers, told, save, retry } = setup();
+		answers.push(500, 500, 500, 500);
+		expect((await save('one')).queued).toBe(true);
+		for (let tries = 0; tries < 3; tries += 1) await retry();
+		expect(told.filter((line) => line === 'one given up')).toHaveLength(1);
+		expect(told.at(-1)).toBe('one given up');
+
+		answers.push(500, 422);
+		await save('two');
+		await retry();
+		expect(told.at(-1)).toBe('two given up');
+	});
+
+	it('sends nothing that was forgotten', async () => {
+		const { queue, answers, told, save, retry } = setup();
+		answers.push(500, 'new');
+		await save('one');
+		await queue.forget('v', 'a.md');
+		await retry();
+		await queue.flushOnReconnect();
+		expect(told).toEqual([]);
 	});
 });

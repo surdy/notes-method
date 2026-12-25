@@ -19,7 +19,7 @@ describe('renameWhenSaved', () => {
 		const run = () =>
 			renameWhenSaved({
 				isMoved: (candidate) => candidate.startsWith('a/'),
-				hasQueuedSaves: async () => queued,
+				hasUnsaved: async () => queued,
 				rename: async () => {
 					steps.push('rename');
 					return 'done';

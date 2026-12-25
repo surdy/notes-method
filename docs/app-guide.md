@@ -204,6 +204,11 @@ What that means for daily use:
 - you usually do not need to save manually
 - the current note stays up to date as you work
 - the tab can show unsaved state while edits are still pending
+- you can leave a note at any time, also right after typing: its last changes are still saved
+- if the page, the window or the app closes first, the changes are kept on this computer and saved
+  when you open Notesmith again
+- if changes cannot be saved after you left a note, a notice names the note and lets you save them
+  again, copy or discard them
 
 Conflict handling is designed for a live vault:
 

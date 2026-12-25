@@ -45,7 +45,8 @@ export interface SaveQueueDependencies {
 		vault: string,
 		path: string,
 		content: string,
-		expectedHash?: string | null
+		expectedHash?: string | null,
+		keepalive?: boolean
 	) => Promise<WriteNoteResponse>;
 	getNote: (vault: string, path: string) => Promise<NoteDetail>;
 	listNotes: (vault: string) => Promise<NoteSummary[]>;
@@ -61,12 +62,23 @@ export interface SentLater {
 	onSending: () => void;
 	onSent: (hash: string) => void;
 	onError: () => void;
+	/** After the last try. The queue sends it again only if it is asked to. */
+	onGivenUp?: (error: unknown) => void;
+	/** The user chose the text of the server instead. */
+	onDiscarded?: () => void;
 }
 
 export interface SaveOptions {
 	later?: SentLater;
 	expectedHash?: string | null;
 	fallbackHash?: string | null;
+	/** Send it also if the page goes away meanwhile. */
+	keepalive?: boolean;
+}
+
+export interface SaveResult extends WriteNoteResponse {
+	/** The text could not be sent yet, and waits in the queue. */
+	queued?: boolean;
 }
 
 const MAX_RETRIES = 3;
@@ -145,14 +157,18 @@ export class SaveQueue {
 		path: string,
 		content: string,
 		options: SaveOptions = {}
-	): Promise<WriteNoteResponse> {
+	): Promise<SaveResult> {
 		this.setState('saving');
 
 		try {
-			const result = await this.dependencies.putNote(vault, path, content, options.expectedHash);
-			await this.cancelRetryTimerForPath(vault, path);
-			await this.dependencies.queue.removeByPath(vault, path);
-			await this.refreshQueuedCount();
+			const result = await this.dependencies.putNote(
+				vault,
+				path,
+				content,
+				options.expectedHash,
+				options.keepalive
+			);
+			await this.forget(vault, path);
 			this.setState('saved');
 			return result;
 		} catch (error) {
@@ -181,9 +197,17 @@ export class SaveQueue {
 
 			return {
 				path,
-				hash: options.fallbackHash ?? options.expectedHash ?? ''
+				hash: options.fallbackHash ?? options.expectedHash ?? '',
+				queued: true
 			};
 		}
+	}
+
+	/** Drops what waits for this note. Someone else has a newer text of it, or the same. */
+	async forget(vault: string, path: string): Promise<void> {
+		await this.cancelRetryTimerForPath(vault, path);
+		await this.dependencies.queue.removeByPath(vault, path);
+		await this.refreshQueuedCount();
 	}
 
 	/** Whether saves of such notes still wait to be sent. */
@@ -289,6 +313,7 @@ export class SaveQueue {
 		} catch (error) {
 			if (!isRetryable(error)) {
 				this.setState('failed');
+				this.sentLater.get(id)?.onGivenUp?.(error);
 				return;
 			}
 
@@ -296,6 +321,7 @@ export class SaveQueue {
 			await this.dependencies.queue.update(id, { retryCount: nextRetryCount });
 			if (nextRetryCount >= MAX_RETRIES) {
 				this.setState('failed');
+				this.sentLater.get(id)?.onGivenUp?.(error);
 				return;
 			}
 
@@ -364,6 +390,7 @@ export class SaveQueue {
 		if (serverUpdatedAt !== null && serverUpdatedAt > save.timestamp) {
 			const decision = await this.dependencies.confirmConflict(save, currentNote);
 			if (decision === 'keep-server') {
+				this.sentLater.get(save.id)?.onDiscarded?.();
 				this.sentLater.delete(save.id);
 				await this.dependencies.queue.dequeue(save.id);
 				await this.refreshQueuedCount();
@@ -379,6 +406,7 @@ export class SaveQueue {
 		} catch (error) {
 			if (!isRetryable(error)) {
 				this.setState('failed');
+				this.sentLater.get(save.id)?.onGivenUp?.(error);
 				return 'stopped';
 			}
 			await this.dependencies.queue.update(save.id, { retryCount: 0 });

@@ -22,6 +22,8 @@ import {
 	type InlineCommandId
 } from './agent/inline-commands';
 import { inputPalette } from './input-palette.svelte';
+import { noteTexts } from './note-text';
+import { NotSavedError, renameWhenSaved } from './open-editor';
 import { noteDocument } from './safe-html';
 import { tabStore } from './tab-store.svelte';
 import { toastStore } from './toast-store.svelte';
@@ -288,10 +290,18 @@ return;
 }
 
 try {
-const response = await routeApply(currentVault, [tabStore.selectedPath]);
+const path = tabStore.selectedPath;
+const response = await renameWhenSaved({
+	isMoved: (candidate) => candidate === path,
+	hasUnsaved: (isMoved) => noteTexts.hasUnsaved(currentVault, isMoved),
+	rename: () => routeApply(currentVault, [path])
+});
 await reloadAndNavigate(response.results[0]?.to, onNavigate);
 } catch (cause) {
-notifyError('Failed to archive the current note.', cause);
+notifyError(
+	cause instanceof NotSavedError ? cause.message : 'Failed to archive the current note.',
+	cause
+);
 }
 }
 },
