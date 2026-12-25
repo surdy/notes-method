@@ -247,7 +247,7 @@ that:
 | `interactions` | 296 | 73 |
 | `links` | 284 | 72 |
 
-Since then, 35 cases, then 121, 85, 127 and 133 more were added to `handwritten`, and 41 to `links`,
+Since then, 35 cases, then 121, 85, 127, 133 and 195 more were added to `handwritten`, and 41 to `links`,
 without a split.
 
 The held-back cases are in `$XDG_DATA_HOME/notesmith-parity-held-back`, usually
