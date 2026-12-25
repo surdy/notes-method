@@ -110,6 +110,8 @@ export function connectSSE(
 		source.onerror = () => {
 			source?.close();
 			source = null;
+			// Whatever was loaded before the connection opens may have failed too.
+			isFirstOpen = false;
 
 			if (closed || retryTimer) {
 				return;

@@ -2202,10 +2202,12 @@ Lists all registered vaults with default indicator.
 **Response:** `200 OK`
 ```json
 [
-  { "name": "work", "path": "/home/user/vaults/work", "is_default": true },
-  { "name": "personal", "path": "/home/user/vaults/personal", "is_default": false }
+  { "name": "work", "path": "/home/user/vaults/work", "is_default": true, "problem": null },
+  { "name": "archive", "path": "/media/usb/archive", "is_default": false, "problem": "The folder /media/usb/archive does not exist. If it is on another drive, connect that." }
 ]
 ```
+
+`problem` is the reason why the daemon does not serve the vault now, or `null`. Requests for such a vault, `/api/v/{vault}/…`, `/mcp/{vault}`, `/mcp-ro/{vault}` and its reindex, get `503` with `"error": "vault_unavailable"` and the reason as `message`. See [When the folder of a vault is missing](vault-configuration.md#when-the-folder-of-a-vault-is-missing).
 
 ### `GET /api/app/kits`
 
@@ -2357,6 +2359,7 @@ Triggers a full reindex of the vault cache and search index.
 **Errors:**
 - `404` — vault not found
 - `422` — invalid reindex mode
+- `503 vault_unavailable` — the folder of the vault cannot be read now
 
 ---
 

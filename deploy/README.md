@@ -150,7 +150,9 @@ proxy there that [does not say for whom it asks](../docs/vault-configuration.md#
 Without it, add vaults here:
 
 1. Mount the folder, for example `/home/user/work:/vaults/work:rw`, and recreate the
-   container. This is not needed for a folder below one that is mounted already.
+   container. This is not needed for a folder below one that is mounted already. Until the
+   container has the folder, the daemon leaves the vault out, and says so in its log and in
+   **Settings → Vaults**.
 2. Add it to `config.toml` on the server:
 
    ```toml

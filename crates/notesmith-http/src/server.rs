@@ -11,12 +11,14 @@ use std::{
 
 use anyhow::{Context, anyhow};
 use arc_swap::ArcSwap;
-use axum::extract::{Path as AxumPath, Request, State};
+use axum::extract::{
+    Path as AxumPath, RawPathParams, Request, State, rejection::RawPathParamsRejection,
+};
 use axum::http::{StatusCode, header};
 use axum::middleware;
 use axum::response::{IntoResponse, Response};
 use axum::{
-    Router, ServiceExt,
+    Json, Router, ServiceExt,
     routing::{any, delete, get, post},
 };
 use chrono::{DateTime, Utc};
@@ -38,6 +40,7 @@ use crate::{
     config_watcher::{SharedVaultWatchers, watch_global_config},
     events,
     storage::StorageDirs,
+    vault_folder::{VaultProblems, check_indexed_vault_folder, check_vault_folder, is_empty},
     watcher::WatcherState,
 };
 
@@ -83,6 +86,8 @@ pub struct AppState {
     /// (see `routes::vaults::add_vault`) instead of waiting for the config
     /// watcher's debounce window.
     pub vault_watchers: SharedVaultWatchers,
+    /// Why registered vaults are not in `vaults`.
+    pub vault_problems: VaultProblems,
     /// The host names and origins that may use the daemon.
     pub access: Arc<AccessPolicy>,
 }
@@ -111,6 +116,7 @@ impl Default for AppState {
                     .expect("in-memory permission store should always open"),
             ),
             vault_watchers: Default::default(),
+            vault_problems: Default::default(),
             access: Default::default(),
         }
     }
@@ -290,10 +296,44 @@ pub(crate) fn routes(state: SharedAppState, app_dir: PathBuf) -> Router {
         .route("/mcp/{vault}", any(mcp_service_handler))
         .route("/mcp-ro/{vault}", any(mcp_ro_service_handler))
         .nest_service("/app", app_service)
+        .layer(middleware::from_fn_with_state(
+            state.clone(),
+            explain_missing_vault,
+        ))
         .layer(middleware::map_response(set_version_headers))
         .layer(middleware::map_response(set_cache_headers))
         .layer(middleware::map_response(crate::page_policy::set_app_policy))
         .with_state(state)
+}
+
+/// Answer requests for a registered vault that is not loaded with the reason. The handlers
+/// only know that there is no such vault.
+async fn explain_missing_vault(
+    State(state): State<SharedAppState>,
+    params: Result<RawPathParams, RawPathParamsRejection>,
+    request: Request,
+    next: middleware::Next,
+) -> Response {
+    let params = params.ok();
+    let vault = params
+        .iter()
+        .flatten()
+        .find_map(|(name, value)| (name == "vault").then_some(value));
+    if let Some(vault) = vault {
+        let state = state.read().await;
+        if !state.vaults.contains_key(vault)
+            && let Some(message) = state.vault_problems.message(vault)
+        {
+            return vault_unavailable(message).into_response();
+        }
+    }
+    next.run(request).await
+}
+
+/// The answer for a registered vault that cannot be used now.
+pub(crate) fn vault_unavailable(message: String) -> (StatusCode, Json<serde_json::Value>) {
+    let body = serde_json::json!({ "error": "vault_unavailable", "message": message });
+    (StatusCode::SERVICE_UNAVAILABLE, Json(body))
 }
 
 async fn set_cache_headers(
@@ -630,54 +670,23 @@ pub async fn serve_configured_vaults(
         state.vaults.keys().cloned().collect::<Vec<_>>()
     };
     for vault_name in vault_names {
-        let watcher = crate::watcher::watch_vault(state.clone(), vault_name.clone()).await?;
-        vault_watchers.lock().await.insert(vault_name, watcher);
+        let mut watchers = vault_watchers.lock().await;
+        crate::config_watcher::watch_live(&state, &mut watchers, &vault_name)
+            .await
+            .unwrap_or_else(|error| {
+                tracing::error!(vault = %vault_name, "skipping vault that cannot be watched: {error:#}");
+            });
     }
     let _config_watcher = watch_global_config(state.clone(), vault_watchers.clone()).await?;
-    let _schedulers = crate::scheduler::start_daily_schedulers(state.clone()).await;
+    let _vault_tasks = crate::vault_tasks::start_vault_tasks(state.clone()).await;
     let _job_runners = crate::jobs::start_job_runners(state.clone(), bind).await;
     let _embed_schedulers = crate::embed_scheduler::start_embed_workers(state.clone()).await;
     let _ingest_schedulers = crate::ingest_scheduler::start_ingest_workers(state.clone()).await;
     let _transcribe_schedulers =
         crate::transcribe_scheduler::start_transcribe_workers(state.clone()).await;
-    let hook_vaults: Vec<crate::hooks::HookVaultContext> = {
-        let state = state.read().await;
-        state
-            .vaults
-            .iter()
-            .map(|(name, vault)| crate::hooks::HookVaultContext {
-                vault_name: name.clone(),
-                vault_root: vault.root.clone(),
-                hooks_config: vault.vault_config.load().hooks.clone(),
-                cache: vault.cache.clone(),
-            })
-            .collect()
-    };
-    let hook_rx = {
-        let state = state.read().await;
-        state.event_tx.subscribe()
-    };
-    let _hook_listener = crate::hooks::start_hook_listener(
-        hook_rx,
-        hook_vaults,
-        notesmith_hooks::HookRunner::default(),
-    );
-
-    // Start git timers for vaults with git enabled
-    let git_configs: Vec<notesmith_git::timers::GitTimerConfig> = {
-        let state = state.read().await;
-        state
-            .vaults
-            .iter()
-            .filter(|(_, v)| v.vault_config.load().git.enabled)
-            .map(|(name, v)| notesmith_git::timers::GitTimerConfig {
-                vault_name: name.clone(),
-                vault_root: v.root.clone(),
-                config: v.vault_config.load().git.clone(),
-            })
-            .collect()
-    };
-    let _git_timers = notesmith_git::timers::start_git_timers(git_configs).await;
+    let _hook_listener =
+        crate::hooks::start_vault_hooks(state.clone(), notesmith_hooks::HookRunner::default())
+            .await;
 
     let listener = TcpListener::bind(bind)
         .await
@@ -691,8 +700,12 @@ pub async fn serve_configured_vaults(
     let _lockfile_guard = DaemonLockfileGuard;
     let _held_vaults = tokio::spawn(crate::config_watcher::retry_held_vaults(
         state.clone(),
-        vault_watchers,
+        vault_watchers.clone(),
         held_vaults,
+    ));
+    let _vault_folders = tokio::spawn(crate::config_watcher::follow_vault_folders(
+        state.clone(),
+        vault_watchers,
     ));
 
     serve_shared_with_listener(listener, state, true).await
@@ -713,6 +726,12 @@ pub(crate) fn create_vault_state_within(
     dirs: &StorageDirs,
     budget: &mut WaitBudget,
 ) -> anyhow::Result<VaultState> {
+    check_vault_folder(vault_path)?;
+    let cache_path = dirs.cache_path_for_vault(vault_name)?;
+    if is_empty(vault_path) && cache_path.exists() {
+        let cache = VaultCache::open_or_repair(&cache_path, vault_path, budget)?;
+        check_indexed_vault_folder(vault_path, vault_name, &cache)?;
+    }
     let engine = NativeVaultEngine;
     let notes = engine
         .scan(vault_path)
@@ -721,7 +740,6 @@ pub(crate) fn create_vault_state_within(
         tracing::warn!("Failed to load/migrate vault config for {vault_name}: {error}");
         default_vault_config(vault_name)
     });
-    let cache_path = dirs.cache_path_for_vault(vault_name)?;
     let cache = open_or_repair_cache(
         vault_name,
         vault_path,
@@ -843,6 +861,7 @@ fn build_app_state_within(
     let (shutdown_tx, shutdown_rx) = watch::channel(false);
     let mut vaults = HashMap::new();
     let mut held = Vec::new();
+    let vault_problems = VaultProblems::default();
 
     for (vault_name, registration) in &config.vaults {
         // Per ADR 0009, a single unloadable vault must not abort daemon startup
@@ -859,6 +878,7 @@ fn build_app_state_within(
                     reason = format!("{error:#}"),
                     "skipping vault that failed to initialize during startup"
                 );
+                vault_problems.record(vault_name, &error);
                 if InUse::caused(&error) {
                     held.push(vault_name.clone());
                 }
@@ -880,6 +900,7 @@ fn build_app_state_within(
         transcripts: Arc::new(open_transcript_store(dirs)?),
         permissions: Arc::new(open_permission_store(dirs)?),
         vault_watchers: Default::default(),
+        vault_problems,
         access: Arc::new(AccessPolicy::new(&config.daemon)),
     };
     Ok((state, held))

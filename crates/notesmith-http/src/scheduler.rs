@@ -16,10 +16,6 @@ pub use notesmith_ops::periodic::{
     EnsurePeriodicResult, ResolvedPeriodicNote, ensure_periodic_note, resolve_periodic_note,
 };
 
-pub struct DailyScheduler {
-    _tasks: Vec<JoinHandle<()>>,
-}
-
 /// Ensure a daily note exists for the given date, using the vault's effective
 /// `[periodic.daily]` config (folder, template, and filename pattern — issue
 /// #279: the scheduler must resolve the same path as ops/MCP and the REST
@@ -64,42 +60,30 @@ pub fn catch_up_daily_notes(
     Ok(created)
 }
 
-/// Start daily schedulers for all vaults that have `generate_at` configured.
-pub async fn start_daily_schedulers(state: SharedAppState) -> Vec<DailyScheduler> {
-    let vault_configs: Vec<(String, notesmith_config::DailyConfig)> = {
-        let state = state.read().await;
-        state
-            .vaults
-            .iter()
-            .map(|(name, vs)| (name.clone(), vs.vault_config.load().daily.clone()))
-            .collect()
-    };
+/// Start the daily scheduler of a vault that has `generate_at` configured.
+pub(crate) fn start_daily_scheduler(
+    state: SharedAppState,
+    vault_name: &str,
+    daily_config: &notesmith_config::DailyConfig,
+) -> Option<JoinHandle<()>> {
+    let generate_at = daily_config.generate_at.clone()?;
+    let timezone = daily_config.timezone.clone();
+    let catch_up = daily_config.catch_up;
+    let vault_name = vault_name.to_string();
 
-    let mut schedulers = Vec::new();
+    Some(tokio::spawn(async move {
+        if catch_up {
+            run_catch_up(&state, &vault_name).await;
+        }
 
-    for (vault_name, daily_config) in vault_configs {
-        let Some(ref generate_at) = daily_config.generate_at else {
-            continue;
-        };
+        loop {
+            let delay = compute_delay_until(&generate_at, timezone.as_deref());
+            tokio::time::sleep(delay).await;
 
-        let generate_at = generate_at.clone();
-        let timezone = daily_config.timezone.clone();
-        let catch_up = daily_config.catch_up;
-        let state_clone = state.clone();
-        let vault_name_clone = vault_name.clone();
-
-        let task = tokio::spawn(async move {
-            if catch_up {
-                run_catch_up(&state_clone, &vault_name_clone).await;
-            }
-
-            loop {
-                let delay = compute_delay_until(&generate_at, timezone.as_deref());
-                tokio::time::sleep(delay).await;
-
-                let today = Local::now().date_naive();
-                let state = state_clone.read().await;
-                if let Some(vault) = state.vaults.get(&vault_name_clone) {
+            let today = Local::now().date_naive();
+            {
+                let state = state.read().await;
+                if let Some(vault) = state.vaults.get(&vault_name) {
                     let vault_config = vault.vault_config.load();
                     if let Ok(Some(path)) = ensure_daily_note(
                         &vault.root,
@@ -112,24 +96,19 @@ pub async fn start_daily_schedulers(state: SharedAppState) -> Vec<DailyScheduler
                             &state.event_tx,
                             &state.event_buffer,
                             crate::events::VaultEvent::new(
-                                &vault_name_clone,
+                                &vault_name,
                                 crate::events::EventType::DailyCreated,
                                 &path,
                             ),
                         );
                     }
                 }
-                drop(state);
-
-                // Prevent firing twice in the same minute
-                tokio::time::sleep(std::time::Duration::from_secs(60)).await;
             }
-        });
 
-        schedulers.push(DailyScheduler { _tasks: vec![task] });
-    }
-
-    schedulers
+            // Prevent firing twice in the same minute
+            tokio::time::sleep(std::time::Duration::from_secs(60)).await;
+        }
+    }))
 }
 
 async fn run_catch_up(state: &SharedAppState, vault_name: &str) {

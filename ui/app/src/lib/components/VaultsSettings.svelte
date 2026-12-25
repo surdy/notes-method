@@ -372,6 +372,9 @@
 								</span>
 							{/if}
 							<span class="vault-path">{vault.path}</span>
+							{#if vault.problem}
+								<span class="inline-error">Not available: {vault.problem}</span>
+							{/if}
 						</div>
 						<div class="vault-actions">
 							<button

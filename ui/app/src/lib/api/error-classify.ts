@@ -9,6 +9,7 @@ export type ErrorCategory =
 	| 'endpoint-not-found'
 	| 'server-error'
 	| 'conflict'
+	| 'vault-unavailable'
 	| 'rate-limited'
 	| 'unknown';
 
@@ -69,6 +70,17 @@ export function classifyError(error: unknown, endpointHint?: string): Classified
 	}
 
 	if (error instanceof ApiError) {
+		if (error.code === 'vault_unavailable') {
+			return {
+				category: 'vault-unavailable',
+				title: 'Vault not available',
+				message: error.message,
+				hint: 'Notesmith opens the vault by itself when its folder is there.',
+				action: { label: 'Try again', type: 'retry' },
+				retryable: true,
+				retryCount
+			};
+		}
 		const refusal = get(accessRefusal);
 		if (error.status === 403 && refusal) {
 			return {

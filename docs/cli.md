@@ -70,9 +70,11 @@ It also writes daily-rotated daemon logs to the platform log directory (`~/Libra
 On startup it also runs SQLite/Tantivy integrity checks and automatically rebuilds corrupted cache artifacts from markdown files.
 A corrupt `cache.sqlite` is kept next to the new one as `cache.sqlite.corrupt.<YYYYMMDDhhmmss>`, and can be deleted. The empty `cache.sqlite.lock` belongs to the cache; leave it in place.
 
+When the folder of a vault is missing or cannot be read, the daemon runs without that vault and [opens it later](vault-configuration.md#when-the-folder-of-a-vault-is-missing).
+
 When the cache or the search index of a vault cannot be used, the daemon starts without that vault and logs the reason:
 
-- **Another process keeps it locked.** The daemon waits up to 5 seconds, for all vaults together. It tries the vault again later, at least once a minute, and loads it as soon as the other process is done. Hooks, the automatic daily note and git sync stay off for such a vault until you restart the daemon.
+- **Another process keeps it locked.** The daemon waits up to 5 seconds, for all vaults together. It tries the vault again later, at least once a minute, and loads it as soon as the other process is done.
 - **Any other error.** Check the permissions of the file named in the log and the free space on the disk. If that does not help, stop Notesmith and delete that file (`cache.sqlite`) or folder (`tantivy`). It is rebuilt from the notes, which are not touched.
 
 Daemon-backed CLI commands auto-start the daemon when `[daemon].auto_start = true` (the default). Set `auto_start = false` to require manual `notesmith daemon start`.
@@ -179,6 +181,9 @@ List all registered vaults from `~/.config/notesmith/config.toml`.
 ```bash
 notesmith vault list
 ```
+
+A vault whose folder is missing or cannot be read has a second line with the reason; with
+`--format json` that is `problem`. This looks at the folders itself, without the daemon.
 
 ### `vault detect`
 

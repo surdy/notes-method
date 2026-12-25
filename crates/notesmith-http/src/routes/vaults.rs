@@ -12,7 +12,8 @@ use serde_json::{Value, json};
 
 use crate::access::FromThisComputer;
 use crate::events::{self, EventType, VaultEvent};
-use crate::server::SharedAppState;
+use crate::server::{SharedAppState, vault_unavailable};
+use crate::vault_folder::check_indexed_vault_folder;
 
 use super::helpers::internal_error;
 
@@ -59,9 +60,12 @@ pub struct ReindexVaultQuery {
 pub async fn list_vaults(
     State(state): State<SharedAppState>,
 ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
-    let config_path = {
+    let (config_path, problems) = {
         let state = state.read().await;
-        state.global_config_path.clone()
+        (
+            state.global_config_path.clone(),
+            state.vault_problems.clone(),
+        )
     };
     let config = GlobalConfig::load_from(&config_path).map_err(internal_error)?;
     let default_vault = config.effective_default().map(str::to_string);
@@ -73,6 +77,7 @@ pub async fn list_vaults(
                 "name": name,
                 "path": registration.path,
                 "is_default": default_vault.as_deref() == Some(name.as_str()),
+                "problem": problems.message(name),
             })
         })
         .collect();
@@ -365,11 +370,17 @@ pub async fn reindex_vault(
 
     let state = state.read().await;
     let vault = state.vaults.get(&vault_name).ok_or_else(|| {
-        (
-            StatusCode::NOT_FOUND,
-            Json(json!({ "error": "vault_not_found" })),
-        )
+        match state.vault_problems.message(&vault_name) {
+            Some(problem) => vault_unavailable(problem),
+            None => (
+                StatusCode::NOT_FOUND,
+                Json(json!({ "error": "vault_not_found" })),
+            ),
+        }
     })?;
+
+    check_indexed_vault_folder(&vault.root, &vault_name, &vault.cache)
+        .map_err(|problem| vault_unavailable(problem.to_string()))?;
 
     vault
         .rebuilding
@@ -454,6 +465,7 @@ mod tests {
             transcripts: Default::default(),
             permissions: Default::default(),
             vault_watchers: Default::default(),
+            vault_problems: Default::default(),
             access: Default::default(),
         }))
     }
@@ -764,6 +776,7 @@ mod tests {
             transcripts: Default::default(),
             permissions: Default::default(),
             vault_watchers: Default::default(),
+            vault_problems: Default::default(),
             access: Default::default(),
         }));
 

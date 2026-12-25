@@ -85,6 +85,7 @@ fn build_test_state_with_vaults(
         transcripts: Default::default(),
         permissions: Default::default(),
         vault_watchers: Default::default(),
+        vault_problems: Default::default(),
         access: Default::default(),
     }
 }
@@ -233,12 +234,14 @@ async fn list_vaults_returns_all_registered_vaults() {
             {
                 "name": "alpha",
                 "path": first_root.to_string_lossy(),
-                "is_default": false
+                "is_default": false,
+                "problem": null
             },
             {
                 "name": "beta",
                 "path": second_root.to_string_lossy(),
-                "is_default": true
+                "is_default": true,
+                "problem": null
             }
         ])
     );

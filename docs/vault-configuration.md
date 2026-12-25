@@ -113,6 +113,19 @@ The same holds for whatever forwards plain connections to `127.0.0.1`, such as `
 `tailscale serve --tcp`, and for HAProxy without `option forwardfor`: its clients count as
 local when they ask for `localhost`.
 
+### When the folder of a vault is missing
+
+The daemon starts and runs without a vault whose folder is missing, cannot be read, or is a
+file, and without one that had notes and is completely empty now, as the place of a drive that
+is not connected is. It creates no folder and keeps the index. The log, **Settings → Vaults**
+and `notesmith vault list` name the vault and the reason.
+
+It looks for such folders every five seconds. So a vault opens by itself soon after its drive is
+connected, with its hooks, daily note, jobs and git sync. To use a folder that you emptied
+yourself, create a folder `.notesmith` in it.
+
+If the drive goes while the vault is open, restart the daemon when the drive is back.
+
 ### AI agent discovery (`[agents]`)
 
 The desktop app auto-detects external agent CLIs (Copilot, Claude, Codex,

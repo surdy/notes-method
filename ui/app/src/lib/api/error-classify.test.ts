@@ -52,6 +52,15 @@ describe('classifyError', () => {
 		expect(classified.hint).toBe(SAFETY_HINT);
 	});
 
+	it('says why a vault is not available', () => {
+		const reason = 'The folder /x does not exist.';
+		const error = new ApiError(reason, 503, 'vault_unavailable');
+		const classified = classifyError(error, 'list-notes');
+
+		expect(classified.category).toBe('vault-unavailable');
+		expect(classified.message).toBe(reason);
+	});
+
 	it('falls back to unknown for unrecognized errors', () => {
 		const classified = classifyError(new Error('Unexpected'), 'list-notes');
 
