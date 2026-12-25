@@ -813,6 +813,32 @@ Each is a branch and a review of its own, on top of the one before.
 three places that have to agree, and that go together: for the first line of a block (`block`), for the later
 lines of a paragraph (`paragraph`), and again for those lines when `block` works out what is hidden after it.
 
+### #321, in parts
+
+Each is a branch and a review of its own, on top of the one before. **The order is that in which the most provisional rules go**, and
+so maths comes before highlights: `hides` is one rule for comments and maths, and half of it would else go on through two more parts.
+
+| | Part | What is provisional and goes |
+|---|---|---|
+| 1 | Comments | `%%` in `hides` and `still_hidden`, and the search for its end, `Around::cuts` and `percent` |
+| 2 | Maths | the rest of `hides`, `still_hidden` and `hidden_until`, the exceptions for hidden lines in `block`, and `Around::start_maths`. `starts_code_after_box` is for tasks and stays until #319 |
+| 3 | Highlights | `Around` as a whole, with `is_highlight` and `next_end` |
+| 4 | Footnotes | that `[^` starts no reference and no definition, and `^[` no link |
+
+**What decides where a comment is**, by the captures in `comments/`, `in-comments/` and `across-blocks/`:
+
+- **Blocks come first, and a comment never goes on from a block to the next.** There are two kinds, and which one it is, is known from
+  the line where it starts. So no pass before the blocks is needed, against what "Blocks" feared.
+- **A block of its own** starts with a line that has `%%` first and no other `%`. It ends right behind the next `%%`, wherever that is, over
+  blank lines and in code, or with the container that it is in. It is a start of a block like others: it is tried where a block starts, and it
+  interrupts a paragraph, a table, a list and a quote.
+- **In a text**, it is `%%…%%` on one line, in a paragraph, a heading, a cell or another inline. It is an inline like emphasis: the one that starts first
+  counts, and nothing in it goes on over its end.
+- **A block that starts in the middle of a line.** What is left of the line behind the `%%` stays in the list of pieces as a piece of its own, with
+  a later start. So the next block is read like any other, in the comment's container, and its place is exact. An empty rest is dropped with its line ending.
+- **What is in it**, of either kind, is a content with inlines, also over blank lines. So it is in the tree, the page leaves it out, and the metadata has the links,
+  embeds, tags and ids. Headings, items, tasks and definitions are none there, because no blocks are read in it. A tag `<a ` in it goes on switching links off.
+
 ### After it
 
 | Issue | Pull requests | Lines |
