@@ -1,0 +1,315 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { ApiError } from '../api/core.ts';
+import { DiskChanges, type DiskNotice, type WatchedNote } from './disk-changes.ts';
+
+const GONE = new ApiError('Note not found: a.md', 404, 'Note not found: a.md');
+
+/** An editor with one note. `disk` answers who looks: null, the version of others, or an error. */
+function setup({ unsaved = false } = {}) {
+	const state = {
+		unsaved,
+		disk: null as string | null | Error,
+		notice: null as DiskNotice | null,
+		/** What happened, in this order. */
+		log: [] as string[],
+		again: () => {}
+	};
+	const newNote = (path = 'a.md') => ({
+		path,
+		hash: 'v0',
+		isUnsaved: () => state.unsaved,
+		changeByOthers: vi.fn(async () => {
+			state.log.push('look');
+			const { disk } = state;
+			if (disk instanceof Error) throw disk;
+			return disk;
+		}),
+		replace: vi.fn((hash: string) => void state.log.push(`replace ${hash}`)),
+		flush: vi.fn(async () => void state.log.push('flush'))
+	});
+	const open = { note: newNote() as ReturnType<typeof newNote> | null };
+	const changes = new DiskChanges<WatchedNote>({
+		note: () => open.note,
+		show: (notice) => (state.notice = notice),
+		upToDate: () => state.log.push('up to date'),
+		load: () => state.log.push('load'),
+		failed: (_cause, again) => {
+			state.log.push('failed');
+			state.again = again;
+		},
+		currentHash: async () => 'now'
+	});
+	return { state, open, changes, newNote };
+}
+
+const settle = () => vi.advanceTimersByTimeAsync(0);
+
+describe('changes of the open note on the disk', () => {
+	beforeEach(() => void vi.useFakeTimers());
+	afterEach(() => void vi.useRealTimers());
+
+	it('loads a change by others only after a look', async () => {
+		const { state, changes } = setup();
+		state.disk = 'v1';
+		changes.heard('a.md', 'v1');
+		expect(state.log).toEqual(['look']);
+		await settle();
+		expect(state.log).toEqual(['look', 'load']);
+	});
+
+	it('does not load again what turns out to be an own text', async () => {
+		const { state, changes } = setup();
+		changes.heard('a.md', 'v1');
+		await settle();
+		expect(state.log).toEqual(['look', 'up to date']);
+	});
+
+	it('ignores other notes and its own version', async () => {
+		const { state, changes } = setup();
+		changes.heard('b.md', 'v1');
+		changes.heard('a.md', 'v0');
+		changes.wrote('v2');
+		changes.heard('a.md', 'v2');
+		await settle();
+		expect(state.log).toEqual([]);
+	});
+
+	it('asks the user if there is unsaved text', async () => {
+		const { state, changes } = setup({ unsaved: true });
+		state.disk = 'v2';
+		changes.heard('a.md', 'v1');
+		await settle();
+		expect(state.notice).toEqual({ kind: 'changed', hash: 'v2' });
+		expect(state.log).toEqual(['look']);
+	});
+
+	it.each(['saved', 'failed'])('looks once at changes heard while a save ran that %s', async (end) => {
+		const { state, changes } = setup({ unsaved: end === 'failed' });
+		state.disk = 'v2';
+		changes.saving();
+		changes.heard('a.md', 'v1');
+		changes.heard('a.md', 'v2');
+		await settle();
+		expect(state.log).toEqual([]);
+		if (end === 'saved') changes.saved('v1');
+		else expect(changes.saveFailed(new ApiError('down', 503))).toBe(false);
+		await settle();
+		expect(state.log).toEqual(end === 'saved' ? ['look', 'load'] : ['look']);
+		expect(state.notice).toEqual(end === 'saved' ? null : { kind: 'changed', hash: 'v2' });
+	});
+
+	it('does not look after a save if only that save was heard of', async () => {
+		const { state, changes } = setup();
+		changes.saving();
+		changes.heard('a.md', 'v1');
+		changes.saved('v1');
+		await settle();
+		expect(state.log).toEqual([]);
+	});
+
+	it('asks the user if the note cannot be read and there is unsaved text', async () => {
+		const { state, changes } = setup({ unsaved: true });
+		state.disk = new ApiError('down', 500);
+		changes.heard('a.md', 'v1');
+		await settle();
+		expect(state.notice).toEqual({ kind: 'changed', hash: 'v1' });
+		expect(state.log).toEqual(['look']);
+	});
+
+	it('looks again when asked to if the note could not be read', async () => {
+		const { state, changes } = setup();
+		state.disk = new ApiError('down', 500);
+		changes.heard('a.md', 'v1');
+		await settle();
+		expect(state.notice).toBeNull();
+		expect(state.log).toEqual(['look', 'failed']);
+		state.disk = 'v1';
+		state.again();
+		await settle();
+		expect(state.log).toEqual(['look', 'failed', 'look', 'load']);
+	});
+
+	it('saves the newer text and takes the notice away after an own text', async () => {
+		const { state, changes } = setup({ unsaved: true });
+		state.disk = 'v1';
+		changes.heard('a.md', 'v1');
+		await settle();
+		expect(state.notice).not.toBeNull();
+		state.disk = null;
+		changes.heard('a.md', 'v2');
+		await settle();
+		expect(state.notice).toBeNull();
+		expect(state.log).toEqual(['look', 'look', 'up to date', 'flush']);
+	});
+
+	it.each([
+		[null, null],
+		['v3', { kind: 'changed', hash: 'v3' }]
+	])('looks after a save if a notice is open, and finds %s', async (disk, notice) => {
+		const { state, changes } = setup({ unsaved: true });
+		changes.saveFailed(new ApiError('conflict', 409));
+		expect(state.notice).toEqual({ kind: 'changed', hash: undefined });
+		state.disk = disk;
+		changes.saved('v2');
+		await settle();
+		expect(state.notice).toEqual(notice);
+	});
+
+	it('keeps the version of the notice when a save is refused', async () => {
+		const { state, changes } = setup({ unsaved: true });
+		state.disk = 'v1';
+		changes.heard('a.md', 'v1');
+		await settle();
+		changes.saveFailed(new ApiError('conflict', 409));
+		expect(state.notice).toEqual({ kind: 'changed', hash: 'v1' });
+	});
+
+	it('replaces only the version of the notice', async () => {
+		const { state, changes } = setup({ unsaved: true });
+		state.disk = 'v1';
+		changes.heard('a.md', 'v1');
+		await settle();
+		// Changed once more, which the user was not told.
+		state.disk = 'v2';
+		await changes.keepMine();
+		expect(state.log).toEqual(['look', 'replace v1', 'flush']);
+		expect(state.notice).toBeNull();
+	});
+
+	it('does not replace anything once another note is open', async () => {
+		const { state, open, changes, newNote } = setup({ unsaved: true });
+		changes.saveFailed(new ApiError('conflict', 409));
+		const { note } = open;
+		const end = changes.keepMine();
+		open.note = newNote('b.md');
+		await end;
+		expect(note?.replace).not.toHaveBeenCalled();
+		expect(open.note.replace).not.toHaveBeenCalled();
+		expect(state.log).toEqual([]);
+	});
+
+	describe('when a look is overtaken', () => {
+		/** A look that waits, and then finds `found`. */
+		function slowLook({ open, changes }: ReturnType<typeof setup>, found: string | null | Error) {
+			let end = () => {};
+			open.note?.changeByOthers.mockImplementationOnce(async () => {
+				await new Promise<void>((resolve) => (end = resolve));
+				if (found instanceof Error) throw found;
+				return found;
+			});
+			void changes.look();
+			return async () => {
+				end();
+				await settle();
+			};
+		}
+
+		it.each([null, 'v1', GONE, new ApiError('down', 500)])(
+			'by a newer one, it does nothing (%s)',
+			async (found) => {
+				const test = setup({ unsaved: true });
+				const { state, changes } = test;
+				const end = slowLook(test, found);
+				state.disk = 'v2';
+				await changes.look();
+				const before = [...state.log];
+				await end();
+				expect(state.notice).toEqual({ kind: 'changed', hash: 'v2' });
+				expect(state.log).toEqual(before);
+			}
+		);
+
+		it.each([null, 'v1', GONE, new ApiError('down', 500)])(
+			'by another note, it does nothing (%s)',
+			async (found) => {
+				const test = setup();
+				const { state, open, changes, newNote } = test;
+				const end = slowLook(test, found);
+				open.note = newNote('b.md');
+				changes.reset();
+				await end();
+				expect(state.notice).toBeNull();
+				expect(state.log).toEqual([]);
+			}
+		);
+	});
+
+	describe('when the note is gone', () => {
+		it.each([true, false])('says so at once (unsaved text: %s)', async (unsaved) => {
+			const { state, changes } = setup({ unsaved });
+			state.disk = GONE;
+			changes.heard('a.md');
+			await settle();
+			expect(state.notice).toEqual({ kind: 'gone' });
+			expect(state.log).toEqual(['look']);
+		});
+
+		it('says so when a save finds out', () => {
+			const { state, changes } = setup({ unsaved: true });
+			expect(changes.saveFailed(GONE)).toBe(true);
+			expect(state.notice).toEqual({ kind: 'gone' });
+		});
+
+		it('looks if the list of notes does not have it', async () => {
+			const { state, changes } = setup();
+			changes.listed(['a.md', 'b.md']);
+			expect(state.log).toEqual([]);
+			state.disk = GONE;
+			changes.listed(['b.md']);
+			await settle();
+			expect(state.notice).toEqual({ kind: 'gone' });
+		});
+
+		it('believes the disk and not the list', async () => {
+			const { state, changes } = setup();
+			changes.listed([]);
+			await settle();
+			expect(state.notice).toBeNull();
+		});
+
+		it('goes on once the note is back', async () => {
+			const { state, changes } = setup({ unsaved: true });
+			changes.saveFailed(GONE);
+			state.disk = null;
+			changes.heard('a.md', 'v0');
+			await settle();
+			expect(state.notice).toBeNull();
+			expect(state.log).toEqual(['look', 'up to date', 'flush']);
+		});
+
+		it('still says so if the next look fails', async () => {
+			const { state, changes } = setup({ unsaved: true });
+			changes.saveFailed(GONE);
+			state.disk = new ApiError('down', 500);
+			await changes.look();
+			expect(state.notice).toEqual({ kind: 'gone' });
+			expect(state.log).toEqual(['look', 'failed']);
+		});
+
+		it('says nothing while this window moves the note', async () => {
+			const { state, open, changes, newNote } = setup();
+			state.disk = GONE;
+			changes.pause();
+			changes.heard('a.md');
+			changes.resume();
+			changes.listed(['b.md']);
+			await settle();
+			open.note = newNote('b.md');
+			changes.reset();
+			await vi.advanceTimersByTimeAsync(5_000);
+			expect(state.notice).toBeNull();
+			expect(state.log).toEqual([]);
+		});
+
+		it('says it afterwards if the note does not come back', async () => {
+			const { state, changes } = setup();
+			state.disk = GONE;
+			changes.pause();
+			changes.heard('a.md');
+			changes.resume();
+			await vi.advanceTimersByTimeAsync(5_000);
+			expect(state.notice).toEqual({ kind: 'gone' });
+		});
+	});
+});

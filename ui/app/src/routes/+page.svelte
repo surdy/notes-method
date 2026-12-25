@@ -121,6 +121,7 @@
 	let noteEditorRef = $state<
 		| {
 				handleExternalChange: (path: string, hash?: string) => void;
+				handleNotesListed: () => void;
 				refreshSqlBlocks: () => void;
 				flushSave: () => Promise<void>;
 		  }
@@ -203,7 +204,10 @@
 		onToggleRightRail: toggleRightRail,
 		onOpenSettings: () =>
 			void goto(`${base}/settings?vault=${encodeURIComponent(vaultStore.currentVault)}`),
-		onNotesChanged: refreshContextPanels,
+		onNotesChanged: () => {
+			noteEditorRef?.handleNotesListed();
+			refreshContextPanels();
+		},
 		onExternalNoteChange: (path, hash) => {
 			noteEditorRef?.handleExternalChange(path, hash);
 		},
