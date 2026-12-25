@@ -64,6 +64,10 @@ fn maths_on_the_page() {
     check_page("$$\r\n<b>\r\n&\r\n$$\r\n", "∫&lt;b&gt;\n&amp;</div>");
     check_page("a $x\n  y$ b\n", "¶a ∑x\n  y</span> b</p>");
     check_page("a $x  \ny$ b\n", "¶a ∑x  \ny</span> b</p>");
+    // Captured, but not in the corpus yet: it is as if Obsidian wrote U+00A0 out twice.
+    check_page("a $x\u{a0}y$ b\n", "¶a ∑x&amp;nbsp;y</span> b</p>");
+    check_page("a $$x\u{a0}y$$ b\n", "¶a ∑∑x&amp;nbsp;y</span> b</p>");
+    check_page("$$\n\u{a0}x\n$$\n", "∫&amp;nbsp;x</div>");
     // The white space after a line break goes from the next node, which it is. A guess.
     check_pages(
         "a\n$x$ b\n",

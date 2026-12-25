@@ -658,19 +658,25 @@ pub(crate) fn is_thematic_break(line: &str, steps: &mut Steps) -> bool {
     end.is_none() && marks.iter().filter(|byte| *byte == marker).count() >= 3
 }
 
-/// Whether a line starts with `mark`, which is two of one character, and has no other one. Then the mark opens a block.
-/// Returns where it ends. Text can follow on the line, by `comments/boundary-percent-marks-text-beside-opening-mark`,
-/// but not even one such character, by `comments/malformed-percent-marks-one-percent-on-opening-line` and
-/// `math/malformed-empty-inline`.
-fn opening_mark(line: &str, mark: &str, steps: &mut Steps) -> Option<usize> {
-    let rest = line.trim_start_matches([' ', '\t']).strip_prefix(mark)?;
-    steps.add(line.len());
-    let character = mark.chars().next()?;
-    (!rest.contains(character)).then_some(line.len() - rest.len())
+/// Whether a line starts with such a mark, `%%`, and has no other `%`. Then it opens a comment. Returns where it ends.
+/// Text can follow on the line, by `comments/boundary-percent-marks-text-beside-opening-mark`, but not even one `%`, by
+/// `comments/malformed-percent-marks-one-percent-on-opening-line`.
+fn opens_comment(line: &str, steps: &mut Steps) -> Option<usize> {
+    let (end, length) = opening_mark(line, '%', steps)?;
+    (length == 2).then_some(end)
 }
 
-fn opens_comment(line: &str, steps: &mut Steps) -> Option<usize> {
-    opening_mark(line, "%%", steps)
+/// The marks at the start of a line, two or more, if it has no other one: where they end, and how many they are.
+fn opening_mark(line: &str, mark: char, steps: &mut Steps) -> Option<(usize, usize)> {
+    let marks = line.trim_start_matches([' ', '\t']);
+    let rest = marks.trim_start_matches(mark);
+    let length = marks.len() - rest.len();
+    // Most lines end here. The rest of them must not count, because each quote in another one gets the same line again.
+    if length < 2 {
+        return None;
+    }
+    steps.add(line.len());
+    (!rest.contains(mark)).then_some((line.len() - rest.len(), length))
 }
 
 /// Adds the comment that the first line opens, and returns how many lines are done with it. If there is something
@@ -718,31 +724,28 @@ fn comment(
     Some(count)
 }
 
-/// Where the mark ends that opens maths. `$$$$` alone in its line does too, by one capture that is not in the corpus yet.
-/// What that is with more or less of them, and what ends it, is open.
-fn opens_maths(line: &str, steps: &mut Steps) -> Option<usize> {
-    let content = line.trim_end_matches(' ');
-    if content.trim_start_matches([' ', '\t']) == "$$$$" {
-        return Some(content.len());
-    }
-    opening_mark(line, "$$", steps)
+/// As a comment, but with two or more `$`, by captures that are not in the corpus yet. Says how many they are, too.
+/// With another `$` behind them they open nothing, by `math/malformed-empty-inline`.
+fn opens_maths(line: &str, steps: &mut Steps) -> Option<(usize, usize)> {
+    opening_mark(line, '$', steps)
 }
 
-/// Where the mark starts that ends maths. Only spaces can follow, and no tab, by `math/boundary-dollar-marks-tab-after-end`
-/// and `math/boundary-heading-right-after-the-end`.
-fn ends_maths(line: &str, steps: &mut Steps) -> Option<usize> {
+/// Where the marks start that end maths, which are at least as many as those that opened it, by such captures. Only spaces
+/// can follow, and no tab, by `math/boundary-dollar-marks-tab-after-end` and `math/boundary-heading-right-after-the-end`.
+fn ends_maths(line: &str, least: usize, steps: &mut Steps) -> Option<usize> {
     steps.add(line.len());
-    let content = line.trim_end_matches(' ').strip_suffix("$$")?;
+    let marks = line.trim_end_matches(' ');
+    let content = marks.trim_end_matches('$');
     // The LaTeX ends before the spaces there.
-    Some(content.trim_end_matches(' ').len())
+    (marks.len() - content.len() >= least).then(|| content.trim_end_matches(' ').len())
 }
 
 /// Adds maths of its own lines. Returns how many it has.
 ///
 /// Its content is what is between the marks, without the spaces right after the first one, by
-/// `math/boundary-dollar-marks-percent-on-opening-line`, and without the line endings next to the marks. But the last
-/// one stays if there is nothing in its line, by `math/boundary-dollar-marks-marks-below-text`. Of two such lines only
-/// one counts, by a capture that is not in the corpus yet.
+/// `math/boundary-dollar-marks-percent-on-opening-line`, and without the line endings next to the marks. But those of
+/// blank lines at its end stay, by `math/boundary-dollar-marks-marks-below-text`, and of an even number of them all but one,
+/// by captures of up to six that are not in the corpus yet. A line with spaces is not blank.
 fn maths(
     source: &str,
     lines: Lines,
@@ -751,20 +754,24 @@ fn maths(
     steps: &mut Steps,
 ) -> Option<usize> {
     let first = lines.get(0)?;
-    let mark = opens_maths(first.text(source), steps)?;
+    let (mark, least) = opens_maths(first.text(source), steps)?;
     let closing = lines.iter().enumerate().skip(1).find_map(|(index, line)| {
-        let length = ends_maths(line.text(source), steps)?;
+        let length = ends_maths(line.text(source), least, steps)?;
         Some((index, line.start + offset(length), line.text_end))
     });
     let count = closing.map_or(lines.len(), |(index, ..)| index + 1);
-    let is_empty = |index: usize| lines.get(index).is_some_and(|it| it.start == it.text_end);
-    // Without the line that ends it, if there is nothing before the mark.
-    let is_mark =
-        |(index, at, _): (usize, u32, u32)| lines.get(index).is_some_and(|it| it.start == at);
-    let mut after = count - usize::from(closing.is_some_and(is_mark));
-    let ends_with_text = closing.is_some() && after == count;
-    while !ends_with_text && after > 2 && is_empty(after - 1) && is_empty(after - 2) {
-        steps.add(1);
+    // Without the line that ends it, if there is nothing before the mark, or with nothing after the last line ending.
+    let is_nothing = |index: usize| {
+        let is_mark = closing.is_some_and(|(last, at, _)| {
+            index == last && lines.get(index).is_some_and(|it| it.start == at)
+        });
+        is_mark || lines.get(index).is_some_and(|it| it.start == it.end)
+    };
+    let mut after = count - usize::from(count > 1 && is_nothing(count - 1));
+    let is_blank = |index: &usize| lines.get(*index).is_some_and(|it| it.start == it.text_end);
+    let blank = (1..after).rev().take_while(is_blank).count();
+    steps.add(blank);
+    if blank > 0 && blank % 2 == 0 {
         after -= 1;
     }
     if !tree.open(Kind::MathBlock, first.start) {

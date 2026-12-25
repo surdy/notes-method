@@ -163,6 +163,7 @@ enum Code {
     Block,
     /// A block with a language.
     Coloured,
+    Maths,
     Span,
 }
 
@@ -321,7 +322,7 @@ impl Writer<'_> {
             }
             // Whoever draws it finds the LaTeX there. The class is what Obsidian adds when it has drawn it.
             Kind::Math { is_display } => {
-                self.code = Code::Block;
+                self.code = Code::Maths;
                 self.html.push(if is_display {
                     r#"<span class="math math-block is-loaded">"#
                 } else {
@@ -329,7 +330,7 @@ impl Writer<'_> {
                 });
             }
             Kind::MathBlock => {
-                self.code = Code::Block;
+                self.code = Code::Maths;
                 self.html.push(r#"<div class="math math-block is-loaded">"#);
             }
             Kind::CodeSpan => {
@@ -886,6 +887,7 @@ impl Writer<'_> {
         match self.code {
             Code::Block => return self.html.push_text(text),
             Code::Coloured => return self.html.push_coloured(text),
+            Code::Maths => return self.html.push_maths(text),
             Code::No | Code::Span => {}
         }
         if self.trim != Trim::No {
@@ -912,7 +914,7 @@ impl Writer<'_> {
 
     fn line_ending(&mut self) {
         match self.code {
-            Code::Block | Code::Coloured => self.html.push("\n"),
+            Code::Block | Code::Coloured | Code::Maths => self.html.push("\n"),
             Code::No if !self.strict => self.line_break(),
             _ if self.trim != Trim::No => self.trim = Trim::Text,
             Code::Span => self.html.push(" "),
@@ -1172,6 +1174,17 @@ impl Html {
         for (index, part) in text.split('\u{a0}').enumerate() {
             if index > 0 {
                 self.push(" ");
+            }
+            self.push_text(part);
+        }
+    }
+
+    /// As LaTeX, each U+00A0 is the six characters `&nbsp;` in Obsidian, by captures that are not in the corpus yet. MathJax
+    /// has an error for it, but else the LaTeX would not be the same.
+    fn push_maths(&mut self, text: &str) {
+        for (index, part) in text.split('\u{a0}').enumerate() {
+            if index > 0 {
+                self.push("&amp;nbsp;");
             }
             self.push_text(part);
         }

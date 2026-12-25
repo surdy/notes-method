@@ -777,17 +777,6 @@ fn what_is_in_maths_as_a_block() {
     // The spaces after the first mark go, but no others. Those of an item are none of the maths.
     assert_eq!(short("$$ \t x \n  y \n z $$ \n"), "∫x /  y / z∫");
     assert_eq!(short("$$\n  x\n  y  $$\n"), "∫  x/  y∫");
-    // Of empty lines at its end one counts.
-    for source in [
-        "$$\nx\n\n$$\n",
-        "$$\nx\n\n\n$$\n",
-        "$$\nx\n\n\n\n$$\n",
-        "$$\nx\n\n",
-        "$$\nx\n\n\n",
-    ] {
-        assert_eq!(short(source), "∫x//∫", "{source:?}");
-    }
-    assert_eq!(short("$$\n\n$$\n"), "∫/∫");
     assert_eq!(short("$$\n\n\nx\n\n\ny$$\n"), "∫//x///y∫");
     assert_eq!(short("$$$$\n"), "∫∫");
     assert_eq!(short("- $$\n  x\n    y\n  $$\n"), "-‹∫x/  y∫›");
@@ -869,6 +858,58 @@ fn maths_from_a_trial() {
     assert_eq!(short("[[target|a $x$ b]]"), "{target|a $x$ b}");
     assert_eq!(short("$x\n+ y$"), "$x -‹y$›");
     assert_eq!(short("- $$x$$\n- a $$y$$ b"), "-‹∑∑x∑∑›‹a ∑∑y∑∑ b›");
+}
+
+/// Captured, but not in the corpus yet, except where it says otherwise.
+#[test]
+fn blank_lines_at_the_end_of_maths() {
+    // How many line endings there are then, behind a text and without one.
+    for (blank, behind, alone) in [
+        (0, 0, 0),
+        (1, 2, 1),
+        (2, 2, 1),
+        (3, 4, 3),
+        (4, 4, 3),
+        (5, 6, 5),
+        (6, 6, 5),
+    ] {
+        let lines = "\n".repeat(blank);
+        let [behind, alone] = [behind, alone].map(|it| "/".repeat(it));
+        for source in [
+            format!("$$\nx\n{lines}$$\n"),
+            format!("$$\nx\n{lines}"),
+            format!("$$ x\n{lines}$$\n"),
+            format!("$$\r\nx\r\n{}$$", lines.replace('\n', "\r\n")),
+        ] {
+            assert_eq!(short(&source), format!("∫x{behind}∫"), "{source:?}");
+        }
+        assert_eq!(short(&format!("$$\n{lines}$$\n")), format!("∫{alone}∫"));
+        // Not captured: one never closed, and one in an item.
+        assert_eq!(short(&format!("$$\n{lines}")), format!("∫{alone}∫"));
+        let item = short(&format!("- $$\n  x\n{lines}  $$\n"));
+        assert!(item.ends_with(&format!("-‹∫x{behind}∫›")), "{item}");
+    }
+    // One with spaces is not blank.
+    assert_eq!(short("$$\nx\n  \n$$\n"), "∫x/  ∫");
+    assert_eq!(short("$$\nx\t$$\n"), "∫x\t∫");
+}
+
+/// Captured, but not in the corpus yet, except where it says otherwise.
+#[test]
+fn as_many_marks_end_maths() {
+    assert_eq!(short("$$$$\nx\n$$\ny\n"), "∫x/$$/y∫");
+    assert_eq!(short("$$$$\nx\n$$$\ny\n"), "∫x/$$$/y∫");
+    assert_eq!(short("$$$$\nx\n$$$$\ny\n"), "∫x∫ y");
+    assert_eq!(short("$$$$  \nx\n"), "∫x∫");
+    assert_eq!(short("$$$\nx\n$$$\ny\n"), "∫x∫ y");
+    assert_eq!(short("$$$\nx\n$$\nz\n$$$\ny\n"), "∫x/$$/z∫ y");
+    assert_eq!(short("$$$ x\ny\n$$$\nz\n"), "∫x/y∫ z");
+    assert_eq!(short("$$\nx\n$$$$\ny\n"), "∫x∫ y");
+    assert_eq!(short("$$$$$\nx\n"), "∫x∫");
+    assert_eq!(short("$$$\n"), "∫∫");
+    assert_eq!(short("a\n$$$$\n"), "a ∫∫");
+    // Not captured: with text before them, all marks at the end are taken.
+    assert_eq!(short("$$\nx$$$\ny\n"), "∫x∫ y");
 }
 
 /// Captured, but not in the corpus yet, except where it says otherwise.
