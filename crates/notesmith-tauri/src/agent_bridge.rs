@@ -1272,19 +1272,31 @@ pub async fn mcp_servers_get() -> Result<McpConfigDto, String> {
 pub async fn mcp_servers_set(app: AppHandle, config: McpConfigDto) -> Result<(), String> {
     let path = notesmith_config::GlobalConfig::default_path()
         .ok_or_else(|| "could not determine the config directory".to_string())?;
-    let old = notesmith_config::GlobalConfig::load().unwrap_or_default().mcp;
+    let old = notesmith_config::GlobalConfig::load()
+        .unwrap_or_default()
+        .mcp;
     let mcp = dto_to_mcp_config(config, &old);
     let mut changes = crate::approval::new_mcp_servers(&old, &mcp);
     let companion = &mcp.companion_memory;
-    if companion.enabled && *companion != old.companion_memory {
+    let address = || {
         let servers = app.state::<crate::ServersState>().snapshot();
-        let server = companion.server_id.as_deref().and_then(|id| servers.get(id));
-        if let Some(server) = server {
+        let id = companion.server_id.as_deref()?;
+        servers.get(id).map(|server| server.url.clone())
+    };
+    let asked = address();
+    if companion.enabled && *companion != old.companion_memory {
+        // A server that is not there is asked when it is added.
+        if let Some(url) = &asked {
             let vault = companion.vault.as_deref();
-            changes.push(crate::approval::companion_server(&server.url, vault));
+            changes.push(crate::approval::companion_server(url, vault));
         }
     }
     crate::approval::ask(&app, changes).await?;
+    if companion.enabled && address() != asked {
+        return Err(
+            "Not saved: the address of the companion server changed meanwhile.".to_string(),
+        );
+    }
     let mut global = notesmith_config::GlobalConfig::load().unwrap_or_default();
     global.mcp = mcp;
     global.save_to(&path).map_err(|error| error.to_string())
@@ -2013,7 +2025,10 @@ mod tests {
         );
         // And it is still redacted on the way back out.
         let json = serde_json::to_string(&mcp_config_to_dto(&merged)).unwrap();
-        assert!(!json.contains("super-secret"), "header value leaked: {json}");
+        assert!(
+            !json.contains("super-secret"),
+            "header value leaked: {json}"
+        );
     }
 
     #[test]

@@ -5,9 +5,7 @@
 
 use notesmith_config::{AgentsConfig, McpConfig, McpServerEntry};
 
-/// More than this does not fit on a screen, and the user could not see what is asked.
-const MAX_CHARS: usize = 1500;
-const MAX_LINES: usize = 30;
+use crate::dialog::{self, quoted};
 
 static ASKING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
@@ -20,73 +18,39 @@ pub async fn ask(app: &tauri::AppHandle, changes: Vec<String>) -> Result<(), Str
     let Ok(_asking) = ASKING.try_lock() else {
         return Err("Not saved: answer the open question first.".to_string());
     };
-    let allowed = crate::on_dialog_thread(app, move || {
-        rfd::MessageDialog::new()
-            .set_level(rfd::MessageLevel::Warning)
-            .set_title("Notesmith")
-            .set_description(text)
-            .set_buttons(buttons())
-            .show()
-    })
-    .await?;
-    if is_allowed(&allowed) {
+    if crate::on_dialog_thread(app, move || dialog::allows(&text)).await? {
         Ok(())
     } else {
         Err("Not saved, because it was not allowed.".to_string())
     }
 }
 
-const ALLOW: &str = "Allow";
-
-/// The first button is the one that Return and Space press. A page chooses when the question
-/// comes, and that can be in the middle of typing, so the first button must not allow anything.
-/// Windows shows its own labels whatever they are here, so there the order has to stay.
-fn buttons() -> rfd::MessageButtons {
-    if cfg!(windows) {
-        rfd::MessageButtons::OkCancel
-    } else {
-        rfd::MessageButtons::OkCancelCustom("Cancel".to_string(), ALLOW.to_string())
-    }
-}
-
-/// Closing the question is `Cancel` on every system.
-fn is_allowed(answer: &rfd::MessageDialogResult) -> bool {
-    match answer {
-        rfd::MessageDialogResult::Custom(button) => button == ALLOW,
-        rfd::MessageDialogResult::Ok => cfg!(windows),
-        _ => false,
-    }
-}
-
 fn question(changes: &[String]) -> Result<String, String> {
-    let list = changes.join("\n\n");
-    if list.chars().count() > MAX_CHARS || list.lines().count() > MAX_LINES {
-        return Err(
-            "Not saved: this is too long to be shown in a question. Change fewer entries at a time, or edit config.toml."
-                .to_string(),
-        );
-    }
+    let list = dialog::fit(&changes.join("\n\n")).ok_or(
+        "Not saved: this is too long to be shown in a question. Change fewer entries at a time, or edit config.toml.",
+    )?;
     Ok(format!(
         "Allow Notesmith to use this from now on?\n\n{list}\n\nAllow it only if you just set this up yourself."
     ))
 }
 
-/// The programs in `new` that could not run with `old`.
+/// What agents in `new` run that they could not run with `old`.
+///
+/// Arguments and environment without a program count too: the app does not use them now, but they
+/// would be in the file without anybody having seen them.
 pub fn new_agent_programs(old: &AgentsConfig, new: &AgentsConfig) -> Vec<String> {
     let mut changes = Vec::new();
     for (id, entry) in &new.entries {
-        let Some(command) = entry.command.as_deref().filter(|c| !c.is_empty()) else {
-            continue; // what the app knows itself
-        };
         let known = old.entries.get(id).is_some_and(|before| {
             (&before.command, &before.args, &before.env)
                 == (&entry.command, &entry.args, &entry.env)
                 && (before.enabled || !entry.enabled)
         });
         if !known {
-            changes.push(program(
-                &format!("Agent {}", quoted(id)),
-                command,
+            let name = format!("Agent {}", quoted(id));
+            changes.extend(program(
+                &name,
+                entry.command.as_deref(),
                 &entry.args,
                 &entry.env,
             ));
@@ -127,45 +91,52 @@ pub fn companion_server(url: &str, vault: Option<&str>) -> String {
 
 fn mcp_server(entry: &McpServerEntry) -> Option<String> {
     let name = format!("MCP server {}", quoted(&entry.id));
-    let mut parts = Vec::new();
-    if let Some(command) = entry.command.as_deref().filter(|c| !c.is_empty()) {
-        parts.push(program(&name, command, &entry.args, &entry.env));
-    }
+    let mut parts = Vec::from_iter(program(
+        &name,
+        entry.command.as_deref(),
+        &entry.args,
+        &entry.env,
+    ));
     if let Some(url) = entry.url.as_deref().filter(|url| !url.is_empty()) {
-        let mut text = format!("{name} at the address\n{}", quoted(url));
-        if !entry.headers.is_empty() {
-            let names: Vec<_> = entry.headers.keys().map(|name| quoted(name)).collect();
-            text.push_str(&format!("\nwith the headers {}", names.join(", ")));
-        }
-        parts.push(text);
+        parts.push(format!("{name} at the address\n{}", quoted(url)));
+    }
+    if !entry.headers.is_empty() {
+        let names: Vec<_> = entry.headers.keys().map(|name| quoted(name)).collect();
+        parts.push(format!("{name} with the headers\n{}", names.join(" ")));
     }
     (!parts.is_empty()).then(|| parts.join("\n"))
 }
 
+/// `None` if there is neither a program nor anything for one.
 fn program<'a>(
     name: &str,
-    command: &str,
+    command: Option<&str>,
     args: &[String],
     env: impl IntoIterator<Item = (&'a String, &'a String)>,
-) -> String {
-    let mut text = format!("{name} runs the program\n{}", quoted(command));
-    for arg in args {
-        text.push(' ');
-        text.push_str(&quoted(arg));
-    }
+) -> Option<String> {
+    let command = command.filter(|command| !command.is_empty());
+    let words: Vec<_> = command
+        .into_iter()
+        .chain(args.iter().map(String::as_str))
+        .map(quoted)
+        .collect();
     let env: Vec<_> = env
         .into_iter()
         .map(|(key, value)| format!("{}={}", quoted(key), quoted(value)))
         .collect();
-    if !env.is_empty() {
-        text.push_str(&format!("\nwith {}", env.join(" ")));
+    let mut parts = Vec::new();
+    if !words.is_empty() {
+        let what = if command.is_some() {
+            "runs the program"
+        } else {
+            "has no program, but the arguments"
+        };
+        parts.push(format!("{name} {what}\n{}", words.join(" ")));
     }
-    text
-}
-
-/// With quotes, and with characters that are invisible or turn the text around written out.
-fn quoted(text: &str) -> String {
-    format!("{text:?}")
+    if !env.is_empty() {
+        parts.push(format!("{name} has the environment\n{}", env.join(" ")));
+    }
+    (!parts.is_empty()).then(|| parts.join("\n"))
 }
 
 #[cfg(test)]
@@ -196,12 +167,17 @@ mod tests {
         let old = agents("tool", |_| {});
         assert_eq!(
             new_agent_programs(&AgentsConfig::default(), &old),
-            ["Agent \"mine\" runs the program\n\"tool\" \"--acp\"\nwith \"KEY\"=\"value\""]
+            [
+                "Agent \"mine\" runs the program\n\"tool\" \"--acp\"\nAgent \"mine\" has the environment\n\"KEY\"=\"value\""
+            ]
         );
         for new in [
             agents("other", |_| {}),
             agents("tool", |entry| entry.args.push("x".to_string())),
             agents("tool", |entry| entry.env.clear()),
+            agents("", |_| {}),
+            agents("", |entry| entry.args.clear()),
+            agents("", |entry| entry.env.clear()),
         ] {
             assert_eq!(new_agent_programs(&old, &new).len(), 1, "{new:?}");
         }
@@ -210,7 +186,10 @@ mod tests {
 
         for new in [
             agents("tool", |entry| entry.display_name = Some("x".to_string())),
-            agents("", |entry| entry.args.clear()),
+            agents("", |entry| {
+                entry.args.clear();
+                entry.env.clear();
+            }),
             AgentsConfig::default(),
             disabled,
         ] {
@@ -239,13 +218,18 @@ mod tests {
         assert_eq!(
             first,
             [
-                "MCP server \"tools\" at the address\n\"https://tools.example/mcp\"\nwith the headers \"Authorization\""
+                "MCP server \"tools\" at the address\n\"https://tools.example/mcp\"\nMCP server \"tools\" with the headers\n\"Authorization\""
             ]
         );
         for new in [
             config(|entry| entry.id = "other".to_string()),
             config(|entry| entry.url = Some("https://site.example/".to_string())),
             config(|entry| entry.command = Some("tool".to_string())),
+            config(|entry| entry.args.push("x".to_string())),
+            config(|entry| {
+                entry.env.insert("KEY".to_string(), "x".to_string());
+            }),
+            config(|entry| entry.url = None),
             config(|entry| {
                 entry
                     .headers
@@ -266,34 +250,30 @@ mod tests {
         }
     }
 
-    #[cfg(not(windows))]
     #[test]
-    fn only_the_second_button_allows() {
-        let rfd::MessageButtons::OkCancelCustom(first, second) = buttons() else {
-            panic!("other buttons");
+    fn the_question_has_everything_or_is_not_asked() {
+        let asked = |args: Vec<String>| {
+            let new = agents("tool", |entry| entry.args = args);
+            question(&new_agent_programs(&AgentsConfig::default(), &new))
         };
-        let answer = |button| is_allowed(&rfd::MessageDialogResult::Custom(button));
-        assert!(!answer(first));
-        assert!(answer(second));
-        assert!(!is_allowed(&rfd::MessageDialogResult::Cancel));
-        assert!(!is_allowed(&rfd::MessageDialogResult::Ok));
-    }
-
-    #[test]
-    fn the_question_hides_nothing() {
-        let sneaky = agents("tool", |entry| {
-            entry.args = vec!["a\nb".to_string(), "\u{202e}x\u{200b}".to_string()];
-            entry.env.clear();
-        });
-        let changes = new_agent_programs(&AgentsConfig::default(), &sneaky);
-        let text = question(&changes).unwrap();
+        let text = asked(vec!["a\nb".to_string(), "\u{202e}x\u{200b}".to_string()]).unwrap();
         assert!(
             text.contains(r#""tool" "a\nb" "\u{202e}x\u{200b}""#),
             "{text}"
         );
 
-        let long = agents("tool", |entry| entry.args = vec![" ".repeat(MAX_CHARS)]);
-        assert!(question(&new_agent_programs(&AgentsConfig::default(), &long)).is_err());
-        assert!(question(&vec!["x".to_string(); MAX_LINES]).is_err());
+        let long = asked(vec![format!("{}end", "x".repeat(600))]).unwrap();
+        assert!(
+            long.replace("\u{21a9}\n", "").contains("xxxend\""),
+            "{long}"
+        );
+        for args in [
+            vec![" ".repeat(1500)],
+            vec!["x".repeat(3000)],
+            vec!["\n".repeat(1000)],
+            vec!["an argument of a few words".to_string(); 100],
+        ] {
+            assert!(asked(args).unwrap_err().starts_with("Not saved"));
+        }
     }
 }

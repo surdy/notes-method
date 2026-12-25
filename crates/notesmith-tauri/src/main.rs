@@ -50,6 +50,7 @@ mod agent_diag;
 mod agent_path;
 mod approval;
 mod deep_link;
+mod dialog;
 mod navigation;
 
 use deep_link::{CheckedAction, LinkAction, PageMessage, Refusal};
@@ -2043,7 +2044,7 @@ fn show_splash_window<R: Runtime>(app: &AppHandle<R>) -> Result<(), DynError> {
                 .decorations(false)
                 .center()
                 .visible(true)
-                .skip_taskbar(true)
+                .skip_taskbar(true),
         )?;
     }
 
@@ -2080,7 +2081,7 @@ fn show_fallback_window<R: Runtime>(
             .inner_size(width, height)
             .resizable(resizable)
             .center()
-            .skip_taskbar(true)
+            .skip_taskbar(true),
     )?;
 
     Ok(())
@@ -3277,17 +3278,31 @@ fn connection_cached_vaults(app: tauri::AppHandle) -> Vec<ConnectionCachedVaults
 }
 
 /// Add a new server. Validates the name and URL; returns the created entry.
+///
+/// The id comes from the name. If the companion vault names a server with this id that is not
+/// there, the new one becomes the server of the agents, which is asked.
 #[tauri::command]
-fn connection_add(
+async fn connection_add(
     app: tauri::AppHandle,
     name: String,
     url: String,
     token: Option<String>,
 ) -> Result<ServerView, String> {
+    let input = ServerInput { name, url, token };
+    let mut preview = app.state::<ServersState>().snapshot();
+    let new_id = preview
+        .add(input.clone())
+        .map_err(|error| error.to_string())?;
+    let new_url = &preview.get(&new_id).expect("entry was just added").url;
+    approval::ask(&app, companion_address_change(&new_id, new_url)).await?;
     let view = app.state::<ServersState>().mutate(|file| {
-        let id = file
-            .add(ServerInput { name, url, token })
-            .map_err(|error| error.to_string())?;
+        // On a copy, because `mutate` saves what it gets, also after an error.
+        let mut next = file.clone();
+        let id = next.add(input).map_err(|error| error.to_string())?;
+        if id != new_id {
+            return Err("The list of servers changed meanwhile. Try again.".to_string());
+        }
+        *file = next;
         Ok::<_, String>(file.get(&id).expect("entry was just added").view())
     })?;
     tauri::async_runtime::spawn(refresh_vault_cache(app.clone()));
@@ -3315,7 +3330,8 @@ async fn connection_update(
     url: Option<String>,
     token: Option<String>,
 ) -> Result<ServerView, String> {
-    if let Some(current) = app.state::<ServersState>().snapshot().get(&id) {
+    let mut preview = app.state::<ServersState>().snapshot();
+    if let Some(current) = preview.get(&id) {
         let view = current.view();
         if servers::update_changes_url(&view.url, &url) {
             let open = app.state::<WindowConnections>().windows_for_server(&id);
@@ -3326,7 +3342,10 @@ async fn connection_update(
                     "changing its URL",
                 ));
             }
-            let new_url = url.as_deref().unwrap_or_default();
+            preview
+                .update(&id, None, url.clone(), None)
+                .map_err(|error| error.to_string())?;
+            let new_url = &preview.get(&id).expect("entry exists").url;
             approval::ask(&app, companion_address_change(&id, new_url)).await?;
         }
     }
