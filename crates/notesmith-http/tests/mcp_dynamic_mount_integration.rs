@@ -92,6 +92,7 @@ fn empty_shared_state(config_root: &Path) -> SharedAppState {
         transcripts: Default::default(),
         permissions: Default::default(),
         vault_watchers: Default::default(),
+        vault_problems: Default::default(),
         access: Default::default(),
     }))
 }
@@ -252,4 +253,69 @@ async fn strict_client_receives_object_structured_content() {
     client.cancel().await.unwrap();
     bridge.await.unwrap();
     server.abort();
+}
+
+/// A client keeps its stream open for as long as it runs, and connects again when it ends.
+#[tokio::test]
+async fn a_client_that_listens_does_not_keep_a_daemon_that_stops() {
+    let temp_dir = TempDir::new().unwrap();
+    let root = temp_dir.path().join("alpha");
+    write_vault(&root, "alpha");
+    let state = empty_shared_state(temp_dir.path());
+    let vault = build_vault_state("alpha", &root);
+    state
+        .write()
+        .await
+        .vaults
+        .insert("alpha".to_string(), vault);
+    let (address, server) = start(state.clone()).await;
+
+    let endpoint = format!("http://{address}/mcp/alpha");
+    let client = reqwest::Client::new();
+    let accept = "application/json, text/event-stream";
+    let initialize = serde_json::json!({
+        "jsonrpc": "2.0", "id": 1, "method": "initialize",
+        "params": {
+            "protocolVersion": "2025-06-18", "capabilities": {},
+            "clientInfo": { "name": "test", "version": "1" }
+        }
+    });
+    let initialized = client
+        .post(&endpoint)
+        .header("accept", accept)
+        .json(&initialize)
+        .send()
+        .await
+        .unwrap();
+    let session = initialized.headers()["mcp-session-id"].clone();
+    initialized.text().await.unwrap();
+    let ready = serde_json::json!({ "jsonrpc": "2.0", "method": "notifications/initialized" });
+    let answer = client
+        .post(&endpoint)
+        .header("accept", accept)
+        .header("mcp-session-id", &session)
+        .json(&ready)
+        .send()
+        .await
+        .unwrap();
+    assert!(answer.status().is_success());
+    let listening = client
+        .get(&endpoint)
+        .header("accept", "text/event-stream")
+        .header("mcp-session-id", &session)
+        .send()
+        .await
+        .unwrap();
+    assert!(listening.status().is_success());
+    let mut listening = Box::pin(listening.text());
+    let time = std::time::Duration::from_millis(300);
+    let waited = tokio::time::timeout(time, &mut listening).await;
+    assert!(waited.is_err(), "the stream has ended by itself");
+
+    state.read().await.shutdown_tx.send(true).unwrap();
+    let time = std::time::Duration::from_secs(10);
+    let ended = tokio::time::timeout(time, listening).await;
+    ended.expect("the stream is still open").unwrap();
+    let stopped = tokio::time::timeout(time, server).await;
+    stopped.expect("the daemon still runs").unwrap();
 }

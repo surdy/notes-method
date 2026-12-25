@@ -94,6 +94,9 @@ The daemon takes this over without a restart. It is also the way to give a vault
 folder, to add one when `daemon.bind` is a single address of the network, and to add one in a
 container ([Deploying](../deploy/README.md#add-a-vault)).
 
+The files of a vault can only be deleted there too. Without its files, a vault can be removed
+from everywhere.
+
 A proxy on the same computer looks like a local program, unless it passes the `Host` of the
 client on, or adds a header such as `X-Forwarded-For`. Tailscale Serve and Caddy do both.
 **nginx does neither by default**: whoever may use such a proxy can add vaults. Set both:
@@ -103,8 +106,30 @@ proxy_set_header Host $http_host;
 proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
 ```
 
+In nginx, a `location` with a `proxy_set_header` of its own takes over none of those outside it.
+So repeat both lines in every such `location`.
+
 The same holds for whatever forwards plain connections to `127.0.0.1`, such as `ssh -L` or
-`tailscale serve --tcp`: its clients count as local when they ask for `localhost`.
+`tailscale serve --tcp`, and for HAProxy without `option forwardfor`: its clients count as
+local when they ask for `localhost`.
+
+### When the folder of a vault is missing
+
+The daemon starts and runs without a vault whose folder is missing, cannot be read, does not
+answer within ten seconds, or is a file. The same holds for a folder that had notes and now has
+neither notes nor a folder `.notesmith`, as the place of a drive that is not connected. The
+daemon creates no folder and keeps the index. The log, **Settings → Vaults** and `notesmith
+vault list` name the vault and the reason.
+
+It looks at the folders every five seconds, and before it writes for a request. So a vault
+closes soon after its drive is gone, and opens by itself when the drive is back, with its hooks,
+daily note, jobs and git sync.
+
+A vault without a folder `.notesmith` also closes when you delete or move away all of its notes
+at once, because that looks the same as a drive that is gone. If it was on purpose, create an
+empty folder `.notesmith` in the folder of the vault, for example with
+`mkdir /path/to/vault/.notesmith`. Within five seconds it opens as an empty vault. A new note in
+the folder does the same.
 
 ### AI agent discovery (`[agents]`)
 
@@ -345,6 +370,7 @@ Legacy `[daily]` settings are still read and mapped to `periodic.daily` for back
 - `enabled` — enable per-vault git integration (default: `false`)
 - `auto_commit_every` — auto-commit interval such as `5m` or `1h` (local, no remote needed)
 - `commit_on_inactivity` — commit a checkpoint once the working tree has been idle for this long, e.g. `120s` or `2m` (local, no remote needed). The desktop editor flushes unsaved buffers to disk before committing; the daemon also runs a headless fallback based on file modification times.
+- Files that are missing when the vault is opened are not committed as deleted until none of them has arrived for ten minutes. The folder may still be copied, or a cloud drive may still fetch it. A new file that looks like a missing one under another name waits with it; with thousands of missing files, a moved one can be committed under its new name first. What you delete or rename while the vault is open is committed as usual. If you deleted files while the daemon was not running, **Commit now** in the history lists them and can commit them at once
 - `auto_pull_every` — auto-pull interval (remote sync)
 - `auto_push_every` — auto-push interval (remote sync)
 - `commit_message` — commit message used by automatic commits. When unset, a message is generated from the changed-file list (e.g. `Update note-a.md, note-b.md and 3 more`).

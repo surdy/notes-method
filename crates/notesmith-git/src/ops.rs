@@ -1,10 +1,13 @@
 //! Pure git2 operations: status, commit, pull, push, log.
 
+use std::collections::BTreeSet;
 use std::path::Path;
 use std::time::SystemTime;
 
 use anyhow::{Context, Result};
 use serde::Serialize;
+
+use crate::HeldDeletions;
 
 /// File extensions we auto-stage for commits.
 const STAGEABLE_EXTENSIONS: &[&str] = &[
@@ -246,13 +249,41 @@ pub fn auto_commit(path: &Path, message: &str) -> Result<Option<String>> {
 /// (see [`generate_commit_message`]). Returns `None` when there is nothing to
 /// commit.
 pub fn commit_all(path: &Path, message: Option<&str>) -> Result<Option<CommitOutcome>> {
+    Ok(commit(path, message, None)?.commit)
+}
+
+/// What [`commit_holding`] did.
+#[derive(Debug, Clone, Default)]
+pub struct HoldingCommit {
+    /// `None` when there was nothing to commit.
+    pub commit: Option<CommitOutcome>,
+    /// The changed files that were left out.
+    pub held: Vec<String>,
+}
+
+/// [`commit_all`], but without the missing files that are held, and without new files that
+/// look like one of these under another name.
+pub fn commit_holding(
+    path: &Path,
+    message: Option<&str>,
+    held: &HeldDeletions,
+) -> Result<HoldingCommit> {
+    commit(path, message, Some(held))
+}
+
+fn commit(
+    path: &Path,
+    message: Option<&str>,
+    held: Option<&HeldDeletions>,
+) -> Result<HoldingCommit> {
     let repo = git2::Repository::open(path).context("failed to open git repo")?;
 
     let mut index = repo.index().context("failed to get repo index")?;
-    let staged = stage_changes(&repo, &mut index)?;
+    let missing = held.map(|held| held.look(path)).unwrap_or_default();
+    let (staged, held) = stage_changes(&repo, &mut index, &missing)?;
 
     if staged.is_empty() {
-        return Ok(None);
+        return Ok(HoldingCommit { commit: None, held });
     }
 
     let message = match message {
@@ -283,15 +314,24 @@ pub fn commit_all(path: &Path, message: Option<&str>) -> Result<Option<CommitOut
     let parents: Vec<&git2::Commit<'_>> = parent_commit.iter().collect();
     let oid = repo.commit(Some("HEAD"), &sig, &sig, &message, &tree, &parents)?;
 
-    Ok(Some(CommitOutcome {
+    let commit = CommitOutcome {
         sha: oid.to_string(),
         files: staged,
-    }))
+    };
+    Ok(HoldingCommit {
+        commit: Some(commit),
+        held,
+    })
 }
 
 /// Stage every changed, stageable working-tree file into `index` and return the
-/// staged relative paths (deletions included).
-fn stage_changes(repo: &git2::Repository, index: &mut git2::Index) -> Result<Vec<String>> {
+/// relative paths (deletions included): of the staged files, and of those that are left out
+/// because of the `missing` ones.
+fn stage_changes(
+    repo: &git2::Repository,
+    index: &mut git2::Index,
+    missing: &BTreeSet<String>,
+) -> Result<(Vec<String>, Vec<String>)> {
     let mut opts = git2::StatusOptions::new();
     opts.include_untracked(true)
         .include_ignored(false)
@@ -301,7 +341,7 @@ fn stage_changes(repo: &git2::Repository, index: &mut git2::Index) -> Result<Vec
         .statuses(Some(&mut opts))
         .context("failed to get status")?;
 
-    let mut staged = Vec::new();
+    let mut changes = Vec::new();
     for entry in statuses.iter() {
         let Some(file_path) = entry.path() else {
             continue;
@@ -314,22 +354,102 @@ fn stage_changes(repo: &git2::Repository, index: &mut git2::Index) -> Result<Vec
                 | git2::Status::WT_RENAMED
                 | git2::Status::WT_TYPECHANGE,
         );
-        if !dominated {
-            continue;
+        if dominated && is_stageable(file_path) {
+            changes.push((file_path.to_string(), s));
         }
-        if !is_stageable(file_path) {
-            continue;
-        }
-
-        if s.contains(git2::Status::WT_DELETED) {
-            index.remove_path(Path::new(file_path)).ok();
-        } else {
-            index.add_path(Path::new(file_path))?;
-        }
-        staged.push(file_path.to_string());
     }
 
-    Ok(staged)
+    let left_out = files_to_leave_out(repo, index, &changes, missing)?;
+    let mut staged = Vec::new();
+    let mut held = Vec::new();
+    for (file_path, s) in changes {
+        if left_out.contains(&file_path) {
+            held.push(file_path);
+            continue;
+        }
+        if s.contains(git2::Status::WT_DELETED) {
+            index.remove_path(Path::new(&file_path)).ok();
+        } else {
+            index.add_path(Path::new(&file_path))?;
+        }
+        staged.push(file_path);
+    }
+
+    Ok((staged, held))
+}
+
+/// The deleted files that are `missing`, and the new names of those that were renamed. With
+/// only the new name, the repository would have the file twice.
+fn files_to_leave_out(
+    repo: &git2::Repository,
+    index: &git2::Index,
+    changes: &[(String, git2::Status)],
+    missing: &BTreeSet<String>,
+) -> Result<BTreeSet<String>> {
+    let with = |status| {
+        let changes = changes.iter().filter(move |(_, s)| s.contains(status));
+        changes.map(|(path, _)| path.as_str())
+    };
+    let (mut held, deleted): (BTreeSet<_>, BTreeSet<_>) =
+        with(git2::Status::WT_DELETED).partition(|path| missing.contains(*path));
+    // All empty files look the same, which says nothing about where one comes from.
+    let is_empty = |path: &str| {
+        let file = repo.workdir().map(|root| root.join(path));
+        file.and_then(|file| file.metadata().ok())
+            .is_some_and(|metadata| metadata.len() == 0)
+    };
+    let mut new: BTreeSet<_> = with(git2::Status::WT_NEW)
+        .filter(|path| !is_empty(path))
+        .collect();
+    if !held.is_empty() && !new.is_empty() {
+        // A file that was renamed since is committed under both names, even if one of the
+        // missing files looks like it, too.
+        for path in renamed_to(repo, index, &deleted, &new)? {
+            new.remove(path.as_str());
+        }
+        // Each time, only one new file is found for a missing one.
+        let missing = held.clone();
+        loop {
+            let renamed = renamed_to(repo, index, &missing, &new)?;
+            if renamed.is_empty() {
+                break;
+            }
+            let (found, others) = new.into_iter().partition(|path| renamed.contains(*path));
+            new = others;
+            held.extend::<BTreeSet<_>>(found);
+        }
+    }
+    Ok(held.into_iter().map(str::to_string).collect())
+}
+
+/// Which of the `new` files look like one of the `deleted` ones.
+fn renamed_to(
+    repo: &git2::Repository,
+    index: &git2::Index,
+    deleted: &BTreeSet<&str>,
+    new: &BTreeSet<&str>,
+) -> Result<BTreeSet<String>> {
+    if deleted.is_empty() || new.is_empty() {
+        return Ok(BTreeSet::new());
+    }
+    let mut opts = git2::DiffOptions::new();
+    opts.include_untracked(true)
+        .recurse_untracked_dirs(true)
+        .disable_pathspec_match(true);
+    for path in deleted.iter().chain(new) {
+        opts.pathspec(path);
+    }
+    let mut diff = repo
+        .diff_index_to_workdir(Some(index), Some(&mut opts))
+        .context("failed to compare the renamed files")?;
+    let mut find = git2::DiffFindOptions::new();
+    diff.find_similar(Some(find.renames(true).for_untracked(true)))
+        .context("failed to find the renamed files")?;
+    Ok(diff
+        .deltas()
+        .filter(|delta| delta.status() == git2::Delta::Renamed)
+        .filter_map(|delta| Some(delta.new_file().path()?.to_str()?.to_string()))
+        .collect())
 }
 
 /// Build a commit message from a changed-file list (list-summary format), e.g.
@@ -360,10 +480,11 @@ pub fn generate_commit_message(files: &[String]) -> String {
 }
 
 /// Return the newest modification time among changed, stageable working-tree
-/// files, or `None` when the tree has no stageable changes. Used to gate
+/// files, or `None` when the tree has no stageable changes. Missing files that are `held`
+/// do not count, because a commit leaves them out. Used to gate
 /// inactivity checkpoints: a commit fires only once the newest change is older
 /// than the configured inactivity window.
-pub fn newest_change_mtime(path: &Path) -> Result<Option<SystemTime>> {
+pub fn newest_change_mtime(path: &Path, held: &HeldDeletions) -> Result<Option<SystemTime>> {
     let repo = git2::Repository::open(path).context("failed to open git repo")?;
 
     let mut opts = git2::StatusOptions::new();
@@ -375,6 +496,7 @@ pub fn newest_change_mtime(path: &Path) -> Result<Option<SystemTime>> {
         .statuses(Some(&mut opts))
         .context("failed to get status")?;
 
+    let missing = held.look(path);
     let mut newest: Option<SystemTime> = None;
     for entry in statuses.iter() {
         let Some(file_path) = entry.path() else {
@@ -393,12 +515,16 @@ pub fn newest_change_mtime(path: &Path) -> Result<Option<SystemTime>> {
         if !is_stageable(file_path) {
             continue;
         }
-        // Deleted files have no mtime; treat the change as "just happened" so a
-        // deletion still gates the inactivity window rather than being ignored.
-        let mtime = match std::fs::metadata(path.join(file_path)).and_then(|m| m.modified()) {
-            Ok(mtime) => mtime,
-            Err(_) => SystemTime::now(),
-        };
+        if s.contains(git2::Status::WT_DELETED) && missing.contains(file_path) {
+            continue;
+        }
+        // To delete a file changes the folder that it was in, or the next one that is left.
+        let file = path.join(file_path);
+        let mtime = file
+            .ancestors()
+            .take_while(|ancestor| ancestor.starts_with(path))
+            .find_map(|ancestor| ancestor.metadata().and_then(|m| m.modified()).ok())
+            .unwrap_or_else(SystemTime::now);
         newest = Some(match newest {
             Some(current) if current >= mtime => current,
             _ => mtime,
@@ -763,7 +889,7 @@ fn build_diff_lines(patch: &mut git2::Patch) -> Result<(usize, usize, Vec<DiffLi
     Ok((added, removed, lines))
 }
 
-fn is_stageable(file_path: &str) -> bool {
+pub(crate) fn is_stageable(file_path: &str) -> bool {
     let path = Path::new(file_path);
     if let Some(name) = path.file_name().and_then(|n| n.to_str()) {
         if STAGEABLE_FILENAMES.contains(&name) {
@@ -815,6 +941,126 @@ mod tests {
         let tree = repo.find_tree(tree_oid).unwrap();
         repo.commit(Some("HEAD"), &sig, &sig, "initial commit", &tree, &[])
             .unwrap();
+    }
+
+    /// A repository with these files, of which some are missing when the vault is loaded.
+    fn loaded_without(
+        files: &[(&str, &str)],
+        missing: &[&str],
+    ) -> (tempfile::TempDir, PathBuf, HeldDeletions) {
+        let (dir, path) = init_test_repo();
+        for (name, text) in files {
+            fs::write(path.join(name), text).unwrap();
+        }
+        commit_all(&path, None).unwrap();
+        for name in missing {
+            fs::remove_file(path.join(name)).unwrap();
+        }
+        let held = HeldDeletions::at_load(&path);
+        (dir, path, held)
+    }
+
+    fn commit_files(path: &Path, held: &HeldDeletions) -> (Vec<String>, Vec<String>) {
+        let done = commit_holding(path, None, held).unwrap();
+        let files = done.commit.map(|commit| commit.files).unwrap_or_default();
+        (files, done.held)
+    }
+
+    fn names(names: &[&str]) -> Vec<String> {
+        names.iter().map(|name| name.to_string()).collect()
+    }
+
+    const POEM: &str = "one line\nand another one\nand a third\nand the last\n";
+    const LIST: &str = "- milk\n- bread\n- a new bicycle\n- three lemons\n";
+
+    #[test]
+    fn what_goes_after_the_load_is_committed_at_once() {
+        for missing in [&["c.md"] as &[_], &[]] {
+            let files = [("a.md", POEM), ("b.md", LIST), ("c.md", "c")];
+            let (_dir, path, held) = loaded_without(&files, missing);
+            fs::remove_file(path.join("a.md")).unwrap();
+            assert_eq!(
+                commit_files(&path, &held),
+                (names(&["a.md"]), names(missing))
+            );
+
+            fs::rename(path.join("b.md"), path.join("d.md")).unwrap();
+            let both = names(&["b.md", "d.md"]);
+            assert_eq!(commit_files(&path, &held), (both, names(missing)));
+            assert_eq!(commit_files(&path, &held), (vec![], names(missing)));
+        }
+    }
+
+    #[test]
+    fn a_missing_file_is_held_until_it_arrives() {
+        let (_dir, path, held) = loaded_without(&[("a.md", POEM), ("b.md", LIST)], &["a.md"]);
+        fs::write(path.join("b.md"), "changed").unwrap();
+        let expected = (names(&["b.md"]), names(&["a.md"]));
+        assert_eq!(commit_files(&path, &held), expected);
+
+        fs::write(path.join("a.md"), POEM).unwrap();
+        assert_eq!(commit_files(&path, &held), (vec![], vec![]));
+        fs::remove_file(path.join("a.md")).unwrap();
+        assert_eq!(commit_files(&path, &held), (names(&["a.md"]), vec![]));
+    }
+
+    #[test]
+    fn both_names_of_a_renamed_file_are_committed_or_none() {
+        let files = [("a.md", POEM), ("b.md", LIST), ("same.md", POEM)];
+        let (_dir, path, held) = loaded_without(&files, &["a.md"]);
+        // Renamed and changed a little before the vault was loaded.
+        fs::write(path.join("a2.md"), format!("{POEM}more\n")).unwrap();
+        fs::write(path.join("new.md"), "something else").unwrap();
+        fs::write(path.join("copy.md"), POEM).unwrap();
+        fs::write(path.join("a.bin"), POEM).unwrap();
+        let expected = (names(&["new.md"]), names(&["a.md", "a2.md", "copy.md"]));
+        assert_eq!(commit_files(&path, &held), expected);
+        fs::remove_file(path.join("a2.md")).unwrap();
+        fs::remove_file(path.join("copy.md")).unwrap();
+
+        // The missing file looks like this one, too, but this one was renamed since.
+        fs::rename(path.join("same.md"), path.join("same2.md")).unwrap();
+        let expected = (names(&["same.md", "same2.md"]), names(&["a.md"]));
+        assert_eq!(commit_files(&path, &held), expected);
+        fs::write(path.join("a3.md"), POEM).unwrap();
+        let (files, left_out) = commit_files(&path, &HeldDeletions::default());
+        assert_eq!((files, left_out), (names(&["a.md", "a3.md"]), vec![]));
+    }
+
+    #[test]
+    fn a_new_empty_file_does_not_wait_for_a_missing_one() {
+        let (_dir, path, held) = loaded_without(&[("a.md", ""), ("b.md", LIST)], &["a.md"]);
+        fs::write(path.join("new.md"), "").unwrap();
+        let expected = (names(&["new.md"]), names(&["a.md"]));
+        assert_eq!(commit_files(&path, &held), expected);
+    }
+
+    #[test]
+    fn only_files_that_a_commit_would_delete_are_held() {
+        let (_dir, path, _) = loaded_without(&[("a.md", "a")], &[]);
+        fs::write(path.join("b.bin"), "b").unwrap();
+        let repo = git2::Repository::open(&path).unwrap();
+        let mut index = repo.index().unwrap();
+        index.add_path(Path::new("b.bin")).unwrap();
+        index.write().unwrap();
+        fs::remove_file(path.join("b.bin")).unwrap();
+        assert!(HeldDeletions::at_load(&path).look(&path).is_empty());
+
+        fs::remove_file(path.join("a.md")).unwrap();
+        assert_eq!(HeldDeletions::at_load(&path).look(&path).len(), 1);
+        let mut entry = index.get_path(Path::new("a.md"), 0).unwrap();
+        entry.flags |= git2::IndexEntryFlag::EXTENDED.bits();
+        entry.flags_extended |= git2::IndexEntryExtendedFlag::SKIP_WORKTREE.bits();
+        index.add(&entry).unwrap();
+        index.write().unwrap();
+        assert!(HeldDeletions::at_load(&path).look(&path).is_empty());
+        // No repository.
+        let empty = tempfile::tempdir().unwrap();
+        assert!(
+            HeldDeletions::at_load(empty.path())
+                .look(empty.path())
+                .is_empty()
+        );
     }
 
     #[test]
@@ -1201,7 +1447,11 @@ mod tests {
     fn newest_change_mtime_none_when_clean() {
         let (_dir, path) = init_test_repo();
         make_initial_commit(&path);
-        assert!(newest_change_mtime(&path).unwrap().is_none());
+        assert!(
+            newest_change_mtime(&path, &HeldDeletions::default())
+                .unwrap()
+                .is_none()
+        );
     }
 
     #[test]
@@ -1209,7 +1459,37 @@ mod tests {
         let (_dir, path) = init_test_repo();
         make_initial_commit(&path);
         fs::write(path.join("dirty.md"), "changed").unwrap();
-        assert!(newest_change_mtime(&path).unwrap().is_some());
+        assert!(
+            newest_change_mtime(&path, &HeldDeletions::default())
+                .unwrap()
+                .is_some()
+        );
+    }
+
+    #[test]
+    fn newest_change_mtime_of_a_deletion_is_that_of_its_folder() {
+        let (_dir, path) = init_test_repo();
+        make_initial_commit(&path);
+        fs::create_dir_all(path.join("a/b")).unwrap();
+        fs::write(path.join("a/b/c.md"), "c").unwrap();
+        commit_all(&path, None).unwrap();
+        let newest = |held: &HeldDeletions| newest_change_mtime(&path, held).unwrap();
+        let long_ago = SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000_000);
+        let age = |folder: &str| {
+            let folder = fs::File::open(path.join(folder)).unwrap();
+            folder.set_modified(long_ago).unwrap();
+        };
+
+        fs::remove_file(path.join("a/b/c.md")).unwrap();
+        assert!(newest(&HeldDeletions::default()) > Some(long_ago));
+        age("a/b");
+        assert_eq!(newest(&HeldDeletions::default()), Some(long_ago));
+        fs::remove_dir(path.join("a/b")).unwrap();
+        assert!(newest(&HeldDeletions::default()) > Some(long_ago));
+        age("a");
+        assert_eq!(newest(&HeldDeletions::default()), Some(long_ago));
+
+        assert_eq!(newest(&HeldDeletions::at_load(&path)), None);
     }
 
     #[test]
@@ -1217,7 +1497,11 @@ mod tests {
         let (_dir, path) = init_test_repo();
         make_initial_commit(&path);
         fs::write(path.join("ignore.sh"), "x").unwrap();
-        assert!(newest_change_mtime(&path).unwrap().is_none());
+        assert!(
+            newest_change_mtime(&path, &HeldDeletions::default())
+                .unwrap()
+                .is_none()
+        );
     }
 
     #[test]

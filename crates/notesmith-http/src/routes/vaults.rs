@@ -6,14 +6,14 @@ use axum::{
     http::StatusCode,
 };
 use notesmith_config::GlobalConfig;
-use notesmith_core::VaultEngine;
+use notesmith_vault::{InFolder, notes_in_folder};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::access::FromThisComputer;
-use crate::changed_folders::Follower;
+use crate::changed_folders::{Follower, in_place};
 use crate::events::{self, EventType, VaultEvent};
-use crate::server::SharedAppState;
+use crate::server::{AppState, SharedAppState, VaultState, vault_unavailable};
 
 use super::helpers::internal_error;
 
@@ -60,9 +60,12 @@ pub struct ReindexVaultQuery {
 pub async fn list_vaults(
     State(state): State<SharedAppState>,
 ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
-    let config_path = {
+    let (config_path, problems) = {
         let state = state.read().await;
-        state.global_config_path.clone()
+        (
+            state.global_config_path.clone(),
+            state.vault_problems.clone(),
+        )
     };
     let config = GlobalConfig::load_from(&config_path).map_err(internal_error)?;
     let default_vault = config.effective_default().map(str::to_string);
@@ -74,6 +77,7 @@ pub async fn list_vaults(
                 "name": name,
                 "path": registration.path,
                 "is_default": default_vault.as_deref() == Some(name.as_str()),
+                "problem": problems.message(name),
             })
         })
         .collect();
@@ -245,11 +249,17 @@ pub async fn update_vault(
     Ok(Json(json!({ "name": new_name, "status": "updated" })))
 }
 
+/// Everyone may take a vault off the list. Its files are deleted only for requests from this
+/// computer.
 pub async fn remove_vault(
+    local: Result<FromThisComputer, (StatusCode, Json<Value>)>,
     State(state): State<SharedAppState>,
     Path(vault_name): Path<String>,
     Query(query): Query<RemoveVaultQuery>,
 ) -> Result<StatusCode, (StatusCode, Json<Value>)> {
+    if query.delete_files && local.is_err() {
+        return Err(FromThisComputer::refusal(FromThisComputer::DELETE_REFUSAL));
+    }
     let config_path = {
         let state = state.read().await;
         state.global_config_path.clone()
@@ -358,48 +368,91 @@ pub async fn reindex_vault(
         ));
     }
 
-    // The watcher waits, so that it does not write in between what it read before.
-    let follower = Follower::new(&state, &vault_name).await;
-    let state = state.read().await;
-    let vault = state.vaults.get(&vault_name).ok_or_else(|| {
+    let (root, cache, problems) = {
+        let state = state.read().await;
+        let vault = served(&state, &vault_name)?;
         (
-            StatusCode::NOT_FOUND,
-            Json(json!({ "error": "vault_not_found" })),
+            vault.root.clone(),
+            vault.cache.clone(),
+            state.vault_problems.clone(),
         )
-    })?;
-    if let Some(follower) = &follower {
-        follower.check_there().map_err(internal_error)?;
-    }
+    };
+    let check = async || {
+        let checked = problems.check_served(&vault_name, &root, &cache).await;
+        checked.map_err(|problem| vault_unavailable(problem.to_string()))
+    };
+    // Without the lock, because a drive can take long to answer.
+    check().await?;
+    // The watcher waits, so that it does not write in between what it read before, and the
+    // vault is not unloaded.
+    let follower = Follower::new(&state, &vault_name).await;
+    let InFolder {
+        found: notes,
+        unreadable,
+    } = in_place(|| notes_in_folder(&root, ""));
+    // Again, because it can go while the notes are read.
+    check().await?;
 
+    let state = state.read().await;
+    let vault = served(&state, &vault_name)?;
+    if !std::sync::Arc::ptr_eq(&vault.cache, &cache) {
+        // Loaded anew meanwhile, and indexed with that.
+        return Ok(reindexed(&vault_name, notes.len()));
+    }
     vault
         .rebuilding
         .store(true, std::sync::atomic::Ordering::Relaxed);
     let _rebuild_guard = RebuildGuard(&vault.rebuilding);
-    let notes = vault.engine.scan(&vault.root).map_err(internal_error)?;
 
-    if !query.search_only {
-        vault
-            .cache
-            .reindex(&vault_name, &notes)
-            .map_err(internal_error)?;
-    }
-    if !query.cache_only {
-        vault
-            .search_index
-            .reindex(&vault_name, &notes)
-            .map_err(internal_error)?;
-    }
+    let writing = follower.as_ref().map(Follower::writing).transpose();
+    let _writing = writing.map_err(internal_error)?;
+    let unread = in_place(|| {
+        let unread = vault.cache.unread(&vault_name, &unreadable, &notes)?;
+        if !query.search_only {
+            let periodic = &vault.vault_config.load().periodic;
+            vault
+                .cache
+                .reindex_except(&vault_name, &unread, &notes, periodic)?;
+        }
+        if !query.cache_only {
+            vault
+                .search_index
+                .reindex_except(&vault_name, &unread, &notes)?;
+        }
+        anyhow::Ok(unread)
+    })
+    .map_err(internal_error)?;
 
     let now = chrono::Utc::now();
-    vault.parse_warnings.replace_all(
-        notes
-            .iter()
-            .filter_map(|note| crate::parse_warnings::note_parse_warning(note, now)),
-    );
+    let mut warnings = vault.parse_warnings.snapshot().warnings;
+    warnings.retain(|warning| unread.contains(&warning.path));
+    let new = notes
+        .iter()
+        .filter_map(|note| crate::parse_warnings::note_parse_warning(note, now));
+    warnings.extend(new);
+    vault.parse_warnings.replace_all(warnings);
 
-    Ok(Json(
-        json!({ "vault": vault_name, "status": "reindexed", "notes": notes.len() }),
-    ))
+    Ok(reindexed(&vault_name, notes.len()))
+}
+
+fn reindexed(vault_name: &str, notes: usize) -> Json<Value> {
+    Json(json!({ "vault": vault_name, "status": "reindexed", "notes": notes }))
+}
+
+fn served<'a>(
+    state: &'a AppState,
+    vault_name: &str,
+) -> Result<&'a VaultState, (StatusCode, Json<Value>)> {
+    state
+        .vaults
+        .get(vault_name)
+        .ok_or_else(|| match state.vault_problems.message(vault_name) {
+            Some(problem) => vault_unavailable(problem),
+            None => (
+                StatusCode::NOT_FOUND,
+                Json(json!({ "error": "vault_not_found" })),
+            ),
+        })
 }
 
 struct RebuildGuard<'a>(&'a std::sync::atomic::AtomicBool);
@@ -454,6 +507,7 @@ mod tests {
             transcripts: Default::default(),
             permissions: Default::default(),
             vault_watchers: Default::default(),
+            vault_problems: Default::default(),
             access: Default::default(),
         }))
     }
@@ -665,6 +719,7 @@ mod tests {
         let state = minimal_state(config_path.clone());
 
         let status = remove_vault(
+            Ok(FromThisComputer::assumed()),
             State(state),
             Path("work".to_string()),
             Query(RemoveVaultQuery::default()),
@@ -689,6 +744,7 @@ mod tests {
         let state = minimal_state(config_path.clone());
 
         let status = remove_vault(
+            Ok(FromThisComputer::assumed()),
             State(state),
             Path("work".to_string()),
             Query(RemoveVaultQuery { delete_files: true }),
@@ -762,6 +818,7 @@ mod tests {
             transcripts: Default::default(),
             permissions: Default::default(),
             vault_watchers: Default::default(),
+            vault_problems: Default::default(),
             access: Default::default(),
         }));
 

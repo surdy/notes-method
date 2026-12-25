@@ -1,5 +1,6 @@
 use std::path::{Path, PathBuf};
 
+use anyhow::Context;
 use tracing_appender::rolling;
 use tracing_subscriber::{EnvFilter, fmt, layer::SubscriberExt, util::SubscriberInitExt};
 
@@ -38,22 +39,19 @@ pub fn init_logging() -> Option<LogGuard> {
         .with_ansi(true)
         .with_target(true);
 
-    let log_directory = match log_dir() {
-        Some(path) => path,
-        None => {
+    // Without a file, the daemon still works, and its console still tells.
+    let file_appender = match open_log_file(log_dir()) {
+        Ok(file_appender) => file_appender,
+        Err(error) => {
             tracing_subscriber::registry()
                 .with(env_filter)
                 .with(console_layer)
                 .try_init()
                 .ok()?;
+            tracing::warn!("no log file is written: {error:#}");
             return None;
         }
     };
-
-    std::fs::create_dir_all(&log_directory).ok()?;
-    cleanup_old_logs(&log_directory, 7);
-
-    let file_appender = rolling::daily(&log_directory, "daemon.log");
     let (non_blocking_file, file_guard) = tracing_appender::non_blocking(file_appender);
     let file_layer = fmt::layer()
         .with_writer(non_blocking_file)
@@ -70,6 +68,18 @@ pub fn init_logging() -> Option<LogGuard> {
     Some(LogGuard {
         _file_guard: file_guard,
     })
+}
+
+fn open_log_file(log_directory: Option<PathBuf>) -> anyhow::Result<rolling::RollingFileAppender> {
+    let log_directory = log_directory.context("there is no home folder")?;
+    let failed = || format!("cannot write to the folder {}", log_directory.display());
+    std::fs::create_dir_all(&log_directory).with_context(failed)?;
+    cleanup_old_logs(&log_directory, 7);
+    rolling::Builder::new()
+        .rotation(rolling::Rotation::DAILY)
+        .filename_prefix("daemon.log")
+        .build(&log_directory)
+        .with_context(failed)
 }
 
 pub fn cleanup_old_logs(log_directory: &Path, retention_days: u64) {
@@ -197,6 +207,25 @@ mod tests {
         assert!(active.exists(), "active log file should be retained");
 
         fs::remove_dir_all(&log_dir).unwrap();
+    }
+
+    #[test]
+    fn a_log_folder_that_cannot_be_written_is_an_error() {
+        let dir = tempfile::tempdir().unwrap();
+        let log_dir = dir.path().join("logs");
+        open_log_file(Some(log_dir.clone())).unwrap();
+        let today = Utc::now().date_naive();
+        assert!(log_dir.join(format!("daemon.log.{today}")).is_file());
+
+        fs::remove_dir_all(&log_dir).unwrap();
+        for date in [today, today + Duration::days(1)] {
+            fs::create_dir_all(log_dir.join(format!("daemon.log.{date}"))).unwrap();
+        }
+        let error = open_log_file(Some(log_dir.clone())).unwrap_err();
+        assert!(error.to_string().contains("cannot write to the folder"));
+        fs::write(dir.path().join("file"), "").unwrap();
+        open_log_file(Some(dir.path().join("file/logs"))).unwrap_err();
+        open_log_file(None).unwrap_err();
     }
 
     fn test_log_dir() -> PathBuf {

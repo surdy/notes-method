@@ -20,6 +20,7 @@ use std::time::Duration;
 use tokio::task::JoinHandle;
 
 use crate::server::SharedAppState;
+use crate::vault_folder::VaultProblems;
 
 /// Default interval between transcription passes. Overridable via
 /// `NOTESMITH_TRANSCRIBE_INTERVAL_SECS` (mostly for tests / tuning).
@@ -143,6 +144,7 @@ fn summarise_report(report: &serde_json::Value) -> (u64, u64, u64) {
 fn spawn_transcribe_worker(
     vault_name: String,
     root: PathBuf,
+    problems: VaultProblems,
     interval: Duration,
 ) -> JoinHandle<()> {
     tokio::spawn(async move {
@@ -154,7 +156,7 @@ fn spawn_transcribe_worker(
 
             // Re-read the per-vault flag each tick so runtime toggling takes
             // effect within one interval. A disabled vault does no work.
-            if !vault_transcribe_enabled(&root) {
+            if !problems.is_usable(&vault_name, &root).await || !vault_transcribe_enabled(&root) {
                 continue;
             }
 
@@ -203,6 +205,7 @@ async fn supervise_once(
     interval: Duration,
 ) {
     let desired = desired_vaults(state).await;
+    let problems = state.read().await.vault_problems.clone();
 
     workers.retain(|name, handle| {
         if !desired.contains_key(name) {
@@ -220,7 +223,7 @@ async fn supervise_once(
     for (name, root) in desired {
         workers.entry(name.clone()).or_insert_with(|| {
             tracing::info!(vault = %name, "starting transcribe scheduler");
-            spawn_transcribe_worker(name.clone(), root, interval)
+            spawn_transcribe_worker(name.clone(), root, problems.clone(), interval)
         });
     }
 }

@@ -85,6 +85,7 @@ fn build_test_state_with_vaults(
         transcripts: Default::default(),
         permissions: Default::default(),
         vault_watchers: Default::default(),
+        vault_problems: Default::default(),
         access: Default::default(),
     }
 }
@@ -233,12 +234,14 @@ async fn list_vaults_returns_all_registered_vaults() {
             {
                 "name": "alpha",
                 "path": first_root.to_string_lossy(),
-                "is_default": false
+                "is_default": false,
+                "problem": null
             },
             {
                 "name": "beta",
                 "path": second_root.to_string_lossy(),
-                "is_default": true
+                "is_default": true,
+                "problem": null
             }
         ])
     );
@@ -371,16 +374,84 @@ async fn only_this_computer_sets_the_folder_of_a_vault() {
     }
 }
 
+#[tokio::test]
+async fn only_this_computer_deletes_the_files_of_a_vault() {
+    let temp_dir = TempDir::new().unwrap();
+    let vaults = ["alpha", "beta"].map(|name| (name.to_string(), temp_dir.path().join(name)));
+    for (_, root) in &vaults {
+        fs::create_dir_all(root).unwrap();
+    }
+    let config_path = temp_dir.path().join("config/notesmith/config.toml");
+    write_global_config(&config_path, &vaults, Some("alpha"));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let state = build_test_state_with_vaults(&vaults, config_path.clone());
+    let server = tokio::spawn(async move {
+        serve_with_listener(listener, state).await.unwrap();
+    });
+    let client = reqwest::Client::new();
+    let url = format!("http://{address}/api");
+    let (header, value) = ("x-forwarded-for", "192.168.1.5");
+
+    // The answer does not say which vaults there are.
+    for name in ["alpha", "missing"] {
+        let response = client
+            .delete(format!("{url}/app/vaults/{name}?delete_files=true"))
+            .header(header, value)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), reqwest::StatusCode::FORBIDDEN);
+        let body = response.json::<serde_json::Value>().await.unwrap();
+        assert_eq!(body["error"], "only_from_this_computer");
+        let response = client
+            .get(format!("{url}/capabilities"))
+            .header(header, value)
+            .send()
+            .await
+            .unwrap();
+        let capabilities = response.json::<serde_json::Value>().await.unwrap();
+        assert_eq!(capabilities["delete_vault_files_refusal"], body["message"]);
+    }
+    let config = GlobalConfig::load_from(&config_path).unwrap();
+    assert_eq!(config.vaults.len(), 2);
+
+    // Without its files a vault can be removed from everywhere.
+    let response = client
+        .delete(format!("{url}/app/vaults/alpha"))
+        .header(header, value)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), reqwest::StatusCode::NO_CONTENT);
+    assert!(vaults[0].1.exists());
+
+    let response = client
+        .get(format!("{url}/capabilities"))
+        .send()
+        .await
+        .unwrap();
+    let capabilities = response.json::<serde_json::Value>().await.unwrap();
+    assert!(capabilities["delete_vault_files_refusal"].is_null());
+    let response = client
+        .delete(format!("{url}/app/vaults/beta?delete_files=true"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), reqwest::StatusCode::NO_CONTENT);
+    assert!(!vaults[1].1.exists());
+    server.abort();
+}
+
 /// A request that reaches the daemon from another address of the network.
 #[tokio::test]
 async fn a_peer_of_the_network_adds_no_vault() {
     // Sends nothing; finds the address of this computer in its network, if it has one.
     let probe = std::net::UdpSocket::bind("0.0.0.0:0").unwrap();
-    if probe.connect("192.0.2.1:9").is_err() {
-        return;
-    }
+    let connected = probe.connect("192.0.2.1:9").is_ok();
     let ip = probe.local_addr().unwrap().ip();
-    if ip.is_loopback() || ip.is_unspecified() {
+    if !connected || ip.is_loopback() || ip.is_unspecified() {
+        eprintln!("NOT TESTED: this computer has no address in a network");
         return;
     }
     let temp_dir = TempDir::new().unwrap();

@@ -66,7 +66,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates
 
 # Run as a non-root user
 RUN groupadd --gid 1000 notesmith && \
-    useradd --uid 1000 --gid 1000 --create-home notesmith
+    useradd --uid 1000 --gid 1000 --create-home notesmith && \
+    install --directory --owner=notesmith --group=notesmith /data /logs
+# A new named volume takes the owner of the folder it is mounted on.
 USER notesmith
 
 COPY --from=rust-builder \
@@ -84,9 +86,13 @@ VOLUME ["/vaults", "/config", "/data", "/logs"]
 EXPOSE 27183
 
 # XDG env vars point into the bind-mount paths so config/data/logs are
-# persisted on the host regardless of the container's home directory.
+# persisted on the host regardless of the container's home directory, which is
+# read-only as deploy/ starts the image. The caches are rebuilt from the notes
+# when they are lost, but that reads the whole vault, and in a tmpfs they would
+# need memory. So they are in /data too.
 ENV XDG_CONFIG_HOME=/config \
     XDG_DATA_HOME=/data \
+    XDG_CACHE_HOME=/data/cache \
     XDG_STATE_HOME=/logs \
     XDG_RUNTIME_DIR=/data/run \
     RUST_LOG=info

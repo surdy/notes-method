@@ -22,7 +22,7 @@ Every answer has `X-Content-Type-Options: nosniff` and a `Content-Security-Polic
 
 curl, the CLI and other programs send neither `Origin` nor `Sec-Fetch-Site`. MCP clients that do send an `Origin`, such as MCP Inspector or VS Code, must be listed in `daemon.allowed_origins`. Allowed origins other than the daemon's own get CORS headers. See [Who may use the daemon](vault-configuration.md#who-may-use-the-daemon) for the settings.
 
-Adding a vault, `POST /api/app/vaults`, is only possible from the computer on which the daemon runs, because it makes a folder readable. The request must come from a loopback address, name one in `Host` (or `localhost`), and carry no header of a proxy: `Forwarded`, `Via`, `X-Forwarded-*`, `X-Real-IP`, `Tailscale-*`. Otherwise the answer is `403` with `"error": "only_from_this_computer"`. See [Who may add a vault](vault-configuration.md#who-may-add-a-vault).
+Adding a vault, `POST /api/app/vaults`, is only possible from the computer on which the daemon runs, because it makes a folder readable. The same holds for deleting the files of a vault, `DELETE /api/app/vaults/{name}?delete_files=true`. The request must come from a loopback address, name one in `Host` (or `localhost`), and carry no header of a proxy: `Forwarded`, `Via`, `X-Forwarded-*`, `X-Original-*`, `X-Real-IP`, `X-Client-IP`, `X-Envoy-*`, `CF-Connecting-IP`, `True-Client-IP`, `Fly-Client-IP`, `Tailscale-*`. Otherwise the answer is `403` with `"error": "only_from_this_computer"`. See [Who may add a vault](vault-configuration.md#who-may-add-a-vault).
 
 ## Note paths
 
@@ -166,6 +166,7 @@ Returns server capabilities and deployment mode. Used by the frontend to determi
   "folder_picker": false,
   "vaults_root": null,
   "add_vault_refusal": null,
+  "delete_vault_files_refusal": null,
   "embeddings": {
     "compiled_in": false,
     "model": "bge-small-en-v1.5",
@@ -177,7 +178,7 @@ Returns server capabilities and deployment mode. Used by the frontend to determi
 }
 ```
 
-`add_vault_refusal` is the reason why `POST /api/app/vaults` would refuse this client, as text to show, or `null`.
+`add_vault_refusal` is the reason why `POST /api/app/vaults` would refuse this client, as text to show, or `null`. `delete_vault_files_refusal` is the same for `DELETE /api/app/vaults/{name}?delete_files=true`.
 
 The `embeddings` block advertises process-global facts only: `compiled_in` is
 `true` when the daemon was built with the `local-embed` feature (embed-capable),
@@ -1989,7 +1990,7 @@ curl -N http://127.0.0.1:27183/api/v/work/events
 
 ### `POST /admin/shutdown`
 
-Emit a `shutting_down` SSE event for each configured vault, trigger graceful shutdown, and return `200 OK`. The daemon stops accepting new connections, ends the event streams, and drains in-flight requests before exiting. SIGTERM and Ctrl+C do the same without the event, so a client has to connect again whenever its stream ends.
+Emit a `shutting_down` SSE event for each configured vault, trigger graceful shutdown, and return `200 OK`. The daemon stops accepting new connections, ends the event streams and those on which MCP clients listen, and waits up to 30 seconds for in-flight requests before exiting. While notes are indexed it stops between two of them, and the index stays as it was. SIGTERM and Ctrl+C do the same without the event, so a client has to connect again whenever its stream ends.
 
 **Response:** `200 OK`
 
@@ -2148,16 +2149,21 @@ vault.
 - `message` (optional) — explicit commit message. When omitted, the vault's
   configured `commit_message` is used; if that is also unset, a message is
   generated from the changed-file list (e.g. `"Update note-a.md, note-b.md and 3 more"`).
+- `include_held` (optional, default `false`) — commit the files, too, that would be listed in
+  `held`. Only for files that were deleted on purpose.
 
 **Response (200) — committed:**
 ```json
-{ "committed": true, "sha": "abc1234...", "files": ["note-a.md", "note-b.md"] }
+{ "committed": true, "sha": "abc1234...", "files": ["note-a.md", "note-b.md"], "held": [] }
 ```
 
 **Response (200) — nothing to commit:**
 ```json
-{ "committed": false, "sha": null, "files": [] }
+{ "committed": false, "sha": null, "files": [], "held": [] }
 ```
+
+`held` lists changed files that were left out: those that are missing since the vault was
+opened, and new files that look like one of them under another name. See `[git]` in the [vault configuration](vault-configuration.md#vaulttoml).
 
 **Errors:**
 - `400` — git integration is not enabled, or vault is not a git repository
@@ -2256,10 +2262,12 @@ Lists all registered vaults with default indicator.
 **Response:** `200 OK`
 ```json
 [
-  { "name": "work", "path": "/home/user/vaults/work", "is_default": true },
-  { "name": "personal", "path": "/home/user/vaults/personal", "is_default": false }
+  { "name": "work", "path": "/home/user/vaults/work", "is_default": true, "problem": null },
+  { "name": "archive", "path": "/media/usb/archive", "is_default": false, "problem": "The folder /media/usb/archive does not exist. If it is on another drive, connect that." }
 ]
 ```
+
+`problem` is the reason why the daemon does not serve the vault now, or `null`. Requests for such a vault, `/api/v/{vault}/…`, `/mcp/{vault}`, `/mcp-ro/{vault}` and its reindex, get `503` with `"error": "vault_unavailable"` and the reason as `message`. See [When the folder of a vault is missing](vault-configuration.md#when-the-folder-of-a-vault-is-missing).
 
 ### `GET /api/app/kits`
 
@@ -2365,11 +2373,13 @@ Unregisters a vault. Does not delete files by default.
 
 **Query parameters:**
 - `delete_files` (optional, default `false`) — when `true`, recursively deletes
-  the vault folder on the daemon host after unregistering the vault.
+  the vault folder on the daemon host after unregistering the vault. Only from
+  the computer on which the daemon runs. Without it, every client may remove a vault.
 
 **Response:** `204 No Content`
 
 **Errors:**
+- `403 only_from_this_computer` — `delete_files=true`, and the request came from elsewhere or through a proxy
 - `404` — vault not found
 - `422` — file deletion failed, or the registered path is not a directory when
   `delete_files=true`
@@ -2409,6 +2419,7 @@ Triggers a full reindex of the vault cache and search index.
 **Errors:**
 - `404` — vault not found
 - `422` — invalid reindex mode
+- `503 vault_unavailable` — the folder of the vault cannot be read now
 
 ---
 

@@ -158,8 +158,15 @@ enum Command {
     },
 }
 
-#[tokio::main]
-async fn main() -> anyhow::Result<()> {
+fn main() -> anyhow::Result<()> {
+    let runtime = tokio::runtime::Runtime::new()?;
+    let result = runtime.block_on(run());
+    // What still waits for a drive that hangs, for example, must not keep the process.
+    runtime.shutdown_timeout(std::time::Duration::from_secs(5));
+    result
+}
+
+async fn run() -> anyhow::Result<()> {
     notesmith_index::prepare_sqlite();
     let cli = Cli::parse();
     let global_config = GlobalConfig::load().unwrap_or_default();
