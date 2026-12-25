@@ -273,6 +273,18 @@ fn blocks() {
         ("a: b\n\t\n  c", "Malformed"),
         ("a: 'b\n\t\n c'", "Malformed"),
         ("a:\n  b: c\n \t\n   d", "Malformed"),
+        // Captured, but not in the corpus yet: one below a mapping there is dropped with it. The others are by the package.
+        ("? [a]\n  b: 2\n  : c", "{[ a ]: null}"),
+        ("? [a]\n  b: 2\n: c", r#"{[ a ]: null, : "c"}"#),
+        ("? [a]\n   b: 2\n  : c", r#"{[ a ]: null, : "c"}"#),
+        ("? [a]\n  b\n   c: 2\n  : c\nd: 1", "{[ a ]: null, d: 1}"),
+        ("? [a]\n  \"b\\\" # \" : 2\n  : c", "{[ a ]: null}"),
+        ("? [a]\n  !t &x [b, \"]\"]: 2\n  : c", "{[ a ]: null}"),
+        ("? [a]\n  {b: 2}\n  : c", r#"{[ a ]: null, : "c"}"#),
+        ("? [a]\n  b # d: 2\n   : c", r#"{[ a ]: null, : "c"}"#),
+        ("? [a]\n  - b: 2\n  : c", r#"{[ a ]: null, : "c"}"#),
+        ("? [a]\n  - b\n   : c", "{[ a ]: null}"),
+        ("? [a]\n  ? b\n  : c", "{[ a ]: null}"),
         // Behind a blank line no key in brackets can be, but these lines are in the text.
         ("a: |+\n  b\n\n\n[c]: 1", r#"{a: "b\n\n\n", [ c ]: 1}"#),
         (

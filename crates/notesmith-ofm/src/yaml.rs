@@ -878,11 +878,21 @@ impl<'s> Reader<'s, '_> {
                 self.keep([key, value])?;
                 // What does not belong there is dropped, by properties/boundary-yaml-explicit-key-then-list.
                 let is_list = next == Some(column) && self.is_mark(b'-');
-                // But a `:` has a key of nothing again, except behind such a list.
-                while (is_list || !self.is_mark(b':'))
-                    && next.is_some_and(|next| next > column || (is_list && self.is_mark(b'-')))
-                {
-                    self.rest_of_line()?;
+                // But a `:` has a key of nothing again, unless it is in what is dropped.
+                let has_parts = matches!(self.byte(0), Some(b'-' | b'|' | b'>'));
+                let start = next;
+                let mut has_key = false;
+                while next.is_some_and(|next| next > column || (is_list && self.is_mark(b'-'))) {
+                    let is_inside = if has_key {
+                        next >= start
+                    } else {
+                        has_parts && next > start
+                    };
+                    if self.is_mark(b':') && !is_inside {
+                        break;
+                    }
+                    let line = self.rest_of_line()?;
+                    has_key |= !has_parts && starts_with_key(line);
                     next = self.next(column)?;
                 }
                 next.is_none()
@@ -1552,6 +1562,44 @@ impl Flow<'_> {
 /// Before the first is -1.
 fn column(line: usize, at: usize) -> isize {
     isize::try_from(at.saturating_sub(line)).unwrap_or(isize::MAX)
+}
+
+/// Whether a line of what is dropped starts with a key. One that goes on below is not looked for.
+fn starts_with_key(mut line: &str) -> bool {
+    while line.starts_with(['&', '!']) {
+        let end = line.find([' ', '\t']).unwrap_or(line.len());
+        line = line.get(end..).unwrap_or_default().trim_start();
+    }
+    let is_key = |after: &str| {
+        let after = after.trim_start_matches([' ', '\t']).strip_prefix(':');
+        after.is_some_and(|it| it.is_empty() || it.starts_with([' ', '\t']))
+    };
+    let mut quote = None;
+    let mut depth = 0;
+    let mut before = ' ';
+    for (at, character) in line.char_indices() {
+        let is_escaped = quote == Some('"') && before == '\\';
+        let after = line.get(at + character.len_utf8()..).unwrap_or_default();
+        let was_open = quote.is_some() || depth > 0;
+        match (quote, character) {
+            (Some(open), _) if character == open && !is_escaped => quote = None,
+            (Some(_), _) => {}
+            (None, '"' | '\'') if at == 0 || depth > 0 => quote = Some(character),
+            (None, '[' | '{') if at == 0 || depth > 0 => depth += 1,
+            (None, ']' | '}') if depth > 0 => depth -= 1,
+            (None, '#') if before == ' ' || before == '\t' => return false,
+            (None, '?') if at == 0 && (after.is_empty() || after.starts_with(' ')) => return true,
+            _ => {}
+        }
+        before = if is_escaped { ' ' } else { character };
+        if quote.is_none()
+            && depth == 0
+            && (is_key(after) || (!was_open && at == 0 && is_key(line)))
+        {
+            return true;
+        }
+    }
+    false
 }
 
 fn is_flow_mark(byte: u8) -> bool {

@@ -55,16 +55,10 @@ const nameless = (value) =>
   Array.isArray(value) ? value.map(nameless)
   : value?.$mapping ? { $mapping: value.$mapping.map(([key, it]) => [isWritten(key) ? '' : key, nameless(it)]) }
   : value
-// Without what has only a `:` before it.
-const withoutColons = (value) =>
-  Array.isArray(value) ? value.map(withoutColons)
-  : value?.$mapping ? { $mapping: value.$mapping.filter(([key]) => key).map(([key, it]) => [key, withoutColons(it)]) }
-  : value
 // Where the library differs from the package, and no capture says what Obsidian does. Each is under "Open" in the design. A
 // text that differs has to be one of these, and those that do not differ do not matter here.
 const known = Object.entries({
-  'what does not belong after a key with a `?`': (text, expected, got) =>
-    /^[\s-]*\?\s/m.test(text) && (!(expected && got) || same(withoutColons(expected), withoutColons(got))),
+  'what does not belong after a key with a `?`': (text, expected, got) => !(expected && got) && /^[\s-]*\?\s/m.test(text),
   'comments, blank lines and line endings of texts in a name of a key that is a list or a mapping': (_, expected, got) =>
     expected && got && keys(expected).some((key) => isWritten(key) && /#|\n\s*\n/.test(key)) && same(nameless(expected), nameless(got)),
 })
