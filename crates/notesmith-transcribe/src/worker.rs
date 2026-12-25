@@ -11,6 +11,7 @@
 use std::path::{Path, PathBuf};
 
 use chrono::Local;
+use notesmith_core::VaultPath;
 
 use crate::queue::{QueueItem, SOURCE_TYPE_AUDIO, SOURCE_TYPE_YOUTUBE, TranscriptionQueue};
 use crate::{
@@ -225,20 +226,22 @@ impl TranscribeWorker {
     }
 
     /// Write `note` under `notes_dir`, returning its vault-relative path. The
-    /// filename is a slug of `stem` plus the queue id for uniqueness (the queue
-    /// itself dedups repeated work by canonical `source_url`).
+    /// filename is a slug of `stem` plus the queue id (the queue itself dedups
+    /// repeated work by canonical `source_url`). A new queue counts from 1 again,
+    /// so a name that is taken gets a number.
     fn write_note(&self, stem: &str, id: i64, note: &str) -> Result<String, String> {
         std::fs::create_dir_all(&self.notes_dir).map_err(|e| format!("create notes dir: {e}"))?;
         let filename = format!("{}-{id}.md", slugify(stem));
-        let full = self.notes_dir.join(&filename);
-        std::fs::write(&full, note).map_err(|e| format!("write note: {e}"))?;
+        let created =
+            notesmith_vault::create_note(&self.notes_dir, &VaultPath::new(filename), note)
+                .map_err(|e| format!("write note: {e}"))?;
         Ok(format!(
             "{}/{}",
             self.notes_dir
                 .file_name()
                 .and_then(|s| s.to_str())
                 .unwrap_or("transcribed"),
-            filename
+            created.path
         ))
     }
 }
@@ -390,6 +393,32 @@ mod tests {
         assert!(body.contains("source_type: audio"));
         assert!(body.contains("[0:00] hello world"));
         assert!(body.contains("[1:05] second line"));
+    }
+
+    #[test]
+    fn a_new_queue_does_not_replace_the_notes_of_the_old_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let audio = dir.path().join("meeting.wav");
+        std::fs::write(&audio, b"audio").unwrap();
+        let notes_dir = dir.path().join("transcribed");
+        std::fs::create_dir(&notes_dir).unwrap();
+        std::fs::write(notes_dir.join("meeting-1.md"), "with my changes").unwrap();
+
+        let queue = TranscriptionQueue::open(&dir.path().join("new.db")).unwrap();
+        queue
+            .enqueue(&NewQueueEntry::local_audio(
+                "file:///meeting.wav",
+                audio.to_str().unwrap(),
+            ))
+            .unwrap();
+        let report = TranscribeWorker::new(queue, stub_with_text(), &notes_dir)
+            .run()
+            .unwrap();
+
+        assert_eq!(report.notes, ["transcribed/meeting-1 (1).md"]);
+        let read = |name| std::fs::read_to_string(notes_dir.join(name)).unwrap();
+        assert_eq!(read("meeting-1.md"), "with my changes");
+        assert!(read("meeting-1 (1).md").contains("hello world"));
     }
 
     #[test]

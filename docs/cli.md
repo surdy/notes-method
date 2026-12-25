@@ -14,7 +14,9 @@ notesmith [--vault <name|path>] [--url <daemon-url>] [--format text|json] <comma
 | `--url <daemon-url>` | Target a daemon base URL (e.g. `https://host:8443`) instead of the local daemon. Also settable via the `NOTESMITH_URL` env var (the flag wins). A remote daemon is used as-is and never auto-started; terminate TLS with a reverse proxy. The daemon must know the host name ([`allowed_hosts`](vault-configuration.md#who-may-use-the-daemon)), unless the proxy replaces it. Reverse-proxy subpaths are supported (`https://host/notesmith`). | local daemon |
 | `--format text\|json` | Output format | `text` (JSON when piped) |
 
-`--url` / `NOTESMITH_URL` applies to all daemon-backed commands (query, note, search, reindex, task, capture, template, route, daily, periodic, url-open, ai, and `mcp start`). The `daemon` lifecycle subcommands always manage the **local** daemon and ignore the override.
+`--url` / `NOTESMITH_URL` applies to all daemon-backed commands (query, note, search, reindex, task, capture, template, route, daily, periodic, clip, url-open, ai, and `mcp start`). The `daemon` lifecycle subcommands always manage the **local** daemon and ignore the override.
+
+If something other than a Notesmith daemon answers at the address, remote or local, these commands fail with `what answers at <address> is not a Notesmith daemon`, and do nothing.
 
 ---
 
@@ -383,6 +385,10 @@ Each pass is incremental and content-hash driven:
 - **new** documents are extracted into a fresh sidecar note (`status: ingested`)
 - **unchanged** documents (same content hash) are skipped
 - **changed** documents are re-extracted (reingested)
+- a document's note is named after it, without the extension. If another note has
+  that name (one of yours, or the one of `report.docx` next to `report.pdf`), the
+  new note gets a number, such as `report (1).md`. It keeps that name in later
+  passes: `source_path` in its frontmatter says which document it belongs to
 - a **renamed** raw file (same content at a new path) moves its note without
   re-extraction
 - **failed** extractions (`status: failed`) are recorded and retried next pass
@@ -530,7 +536,8 @@ notesmith transcribe --drain --format json   # machine-readable report
   instead of a text summary.
 
 Each drained item becomes a note under the vault's `[transcribe] notes_dir`
-(default `transcribed/`). YouTube items with no captions are acquired by
+(default `transcribed/`). If there is a note with the same name, the new one gets
+a number. YouTube items with no captions are acquired by
 downloading the audio-only stream and transcribing it — this requires a build
 with the `youtube-audio` feature (and `local-whisper` for a real transcript);
 lean builds report such items as `failed` with an `Unsupported` reason and retry
@@ -686,6 +693,8 @@ Create a note in the vault root by default.
 notesmith note create "Follow Up" [--folder Customers/Acme] [--content "Body text"]
 ```
 
+Fails if there is a note with that name; the note stays as it is.
+
 ### `note get`
 
 Fetch a note by vault-relative path.
@@ -728,6 +737,8 @@ Move a note to a new vault-relative path.
 ```bash
 notesmith note move General/Follow\ Up.md Customers/Acme/Follow\ Up.md
 ```
+
+Fails if there is something at the new path already; both notes stay as they are.
 
 All create/put/append writes run through the save pipeline, which trims trailing whitespace, normalizes the trailing newline, and auto-maintains `created`/`updated` frontmatter fields when frontmatter is present.
 
@@ -949,7 +960,9 @@ Text output prints just the rendered content. JSON output returns `{ path, conte
 
 ### `template instantiate <name> [--prompt KEY=VALUE ...]`
 
-Render and create the note at the computed output path.
+Render and create the note at the computed output path, and print the path.
+
+An existing note is never replaced. If the name is taken, the new note gets a number, such as `Acme (1).md`. `url-open` with a `new` link does the same.
 
 ```bash
 notesmith template instantiate external-meeting --prompt customer=Acme --prompt title="Q2 Check-in"

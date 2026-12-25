@@ -18,6 +18,7 @@ pub trait VaultEngine: Send + Sync {
         content: &str,
     ) -> Result<WriteResult>;
     fn delete(&self, root: &Path, path: &VaultPath) -> Result<()>;
+    /// Fails with [`NotesmithError::AlreadyExists`] if there is anything at `to`, except `from`.
     fn move_path(&self, root: &Path, from: &VaultPath, to: &VaultPath) -> Result<()>;
 }
 
