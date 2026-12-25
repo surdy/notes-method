@@ -123,8 +123,11 @@ export interface StartSessionResult {
 	 * agent returned no session id.
 	 */
 	acpSessionId: string | null;
-	/** Files in the vault folder with commands that the agent runs by itself. */
-	folderCommands: string[];
+	/**
+	 * Files in the vault folder with commands that the agent runs by itself. An older
+	 * desktop app does not send it.
+	 */
+	folderCommands?: string[];
 }
 
 /**

@@ -33,7 +33,7 @@ class MockAgentClient implements AgentClient {
 	models: StartSessionResult['models'] = null;
 	/** The agent-side ACP sessionId returned from startSession (#262). */
 	acpSessionId: string | null = null;
-	folderCommands: string[] = [];
+	folderCommands: string[] | undefined = [];
 	/** The (rebuilt) ACP sessionId returned from setReadOnly (#262). */
 	readOnlyAcpSessionId: string | null = null;
 
@@ -1211,7 +1211,7 @@ describe('commands that the agent runs from the vault', () => {
 		expect(store.sessionId).toBeNull();
 		expect(store.folderCommands).toEqual(['.github/hooks/a.json']);
 		// They are looked for again when a session starts.
-		client.folderCommands = [];
+		client.folderCommands = undefined;
 		await store.prepareSession();
 		expect(store.folderCommands).toEqual([]);
 	});

@@ -647,7 +647,7 @@
 					run only if you have marked the folder as trusted in {store.currentAgentName}.
 					Look at these files if you did not write them:
 					<ul>
-						{#each store.folderCommands as file (file)}
+						{#each store.folderCommands as file}
 							<li><code>{file}</code></li>
 						{/each}
 					</ul>

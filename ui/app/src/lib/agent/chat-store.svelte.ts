@@ -455,7 +455,7 @@ export class ChatStore {
 			this.sessionId = result.sessionId;
 			this.sessionReadOnly = startedReadOnly;
 			this.liveAcpSessionId = result.acpSessionId;
-			this.folderCommands = result.folderCommands;
+			this.folderCommands = result.folderCommands ?? [];
 			this.modelPicker = result.models;
 			this.selectedModel = result.models?.current ?? this.selectedModel;
 			// Link the live agent session to the current thread so reopening it
