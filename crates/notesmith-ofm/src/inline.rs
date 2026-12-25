@@ -49,11 +49,13 @@ impl Inlines {
         }
     }
 
-    /// Adds what is in the lines of a block. The ending of the last one is not part of it.
+    /// Adds what is in the lines of a block. The ending of the last one is not part of it. `can_have_id` says whether an
+    /// id at its end is one.
     pub(crate) fn parse(
         &mut self,
         source: &str,
         lines: &[Piece],
+        can_have_id: bool,
         tree: &mut Builder,
         steps: &mut Steps,
     ) {
@@ -70,6 +72,8 @@ impl Inlines {
         };
         // Everything from here to `place` is text.
         let mut text = place;
+        // Where what is in the innermost inline starts, or all.
+        let mut start_inside = place.at;
         let mut around = Around::default();
         if tree.is_in_item() && starts_code_after_box(first.text(source)) {
             around.no_tags_until = u32::MAX;
@@ -199,11 +203,12 @@ impl Inlines {
                             after: found.after,
                             known,
                             link: Some(found),
-                            is_comment: false,
+                            start_inside,
                         });
                         self.is_link_open = true;
                         // `known` stays: no address starts here before a `</a>`, which is the end of all that is known.
                         (place, content.end) = found.content;
+                        start_inside = place.at;
                     }
                     text = place;
                 }
@@ -259,17 +264,16 @@ impl Inlines {
                         place.at += 1;
                     }
                 }
-                // At the end of the block or of a comment, behind white space or at the start of a line. Before it there
-                // has to be more than white space, or it is alone, as in `block-ids/boundary-alone`.
+                // At the end of the block or of what is in an inline, behind white space or at the start of a line or of
+                // that, by `block-ids/boundary-caret-in-strong` and `comments/boundary-around-id-alone-within-behind-text`.
                 [b'^', ..] => {
                     let before = source.get(line.start as usize..place.at as usize);
                     let before = before.unwrap_or_default();
                     let words = before.trim_end_matches(is_white_space);
                     steps.add(before.len() - words.len());
                     let is_apart = words.len() < before.len() || before.is_empty();
-                    let can_be_id = is_apart
-                        && (place.line > 0 || !words.is_empty())
-                        && around_it.last().is_none_or(|it| it.is_comment)
+                    let can_be_id = can_have_id
+                        && (is_apart || place.at == start_inside)
                         && content.next_line(place).is_none();
                     if can_be_id && tag::is_block_id(content.text(place), steps) {
                         add_text(lines, text, place, tree);
@@ -310,11 +314,12 @@ impl Inlines {
                         after: found.after,
                         known,
                         link: None,
-                        is_comment: kind == Kind::Comment,
+                        start_inside,
                     });
                     known = known.inside();
                     content.end = found.to;
                     place = found.from;
+                    start_inside = place.at;
                     text = place;
                 }
                 // One that starts nothing, or an address that is none.
@@ -327,6 +332,7 @@ impl Inlines {
                         };
                         content.end = outer.end;
                         known = outer.known;
+                        start_inside = outer.start_inside;
                         if let Some(link) = outer.link {
                             add_rest(&content, &link, tree, steps);
                             // It was not set before, or there would be no link.
@@ -419,7 +425,8 @@ struct Outer {
     known: Known,
     /// What the content belongs to, if it is a link.
     link: Option<Found>,
-    is_comment: bool,
+    /// Where all that is in it starts.
+    start_inside: u32,
 }
 
 /// Where the content of code starts and ends, and where the markers after it end.
@@ -974,7 +981,7 @@ mod tests {
         let mut steps = Steps::default();
         let lines = pieces(source, 0, MOST, &mut steps).unwrap();
         let mut tree = Builder::new(source.len() as u32, MOST);
-        Inlines::new(MOST).parse(source, &lines, &mut tree, &mut steps);
+        Inlines::new(MOST).parse(source, &lines, true, &mut tree, &mut steps);
         let note = Document::new(source, tree.finish().unwrap());
         let mut found = Vec::new();
         for id in note.children(note.root()) {
@@ -1102,7 +1109,7 @@ mod tests {
             for _ in 0..depth {
                 assert!(tree.open(Kind::CodeSpan, 0));
             }
-            Inlines::new(MOST).parse(source, &lines, &mut tree, &mut Steps::default());
+            Inlines::new(MOST).parse(source, &lines, true, &mut tree, &mut Steps::default());
             (0..depth).for_each(|_| tree.close(source.len() as u32));
             let note = Document::new(source, tree.finish().unwrap());
             let kinds: Vec<_> = note
@@ -1124,9 +1131,9 @@ mod tests {
             let mut steps = Steps::default();
             let lines = pieces(source, 0, MOST, &mut steps).unwrap();
             let mut tree = Builder::new(source.len() as u32, MOST);
-            inlines.parse(source, &lines, &mut tree, &mut steps);
+            inlines.parse(source, &lines, true, &mut tree, &mut steps);
             let mut fresh = Builder::new(source.len() as u32, MOST);
-            Inlines::new(MOST).parse(source, &lines, &mut fresh, &mut steps);
+            Inlines::new(MOST).parse(source, &lines, true, &mut fresh, &mut steps);
             let spans = |tree: Builder| {
                 let note = Document::new(source, tree.finish().unwrap());
                 let spans: Vec<_> = note

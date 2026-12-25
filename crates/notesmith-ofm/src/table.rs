@@ -7,6 +7,7 @@
 use crate::chars::is_white_space;
 use crate::inline::Inlines;
 use crate::source::{Lines, Piece, Steps, offset};
+use crate::tag;
 use crate::tree::{Alignment, Builder, Kind};
 use std::ops::Range;
 
@@ -132,11 +133,19 @@ fn row(source: &str, line: &Piece, inlines: &mut Inlines, tree: &mut Builder, st
         let inside = rest.get(..length).unwrap_or_default();
         let end = at + inside.trim_end_matches([' ', '\t']).len();
         let start = end.min(at + length - inside.trim_start_matches([' ', '\t']).len());
-        // Nothing after the last `|` is no cell.
-        if start == end && !is_ended {
-            break;
-        }
         let [from, to] = [start, end].map(|at| line.start + offset(at));
+        // After the last `|`, nothing is no cell, and an id neither, by `block-ids/boundary-caret-behind-last-cell`.
+        if !is_ended {
+            let last = text.get(start..end).unwrap_or_default();
+            let is_id = has_cell && tag::is_block_id(last, steps);
+            if is_id {
+                tree.leaf(Kind::BlockId, from, to);
+            }
+            if is_id || last.is_empty() {
+                break;
+            }
+        }
+        has_cell = true;
         if tree.open(Kind::TableCell, from) {
             // Only to save time.
             if start < end {
@@ -145,7 +154,7 @@ fn row(source: &str, line: &Piece, inlines: &mut Inlines, tree: &mut Builder, st
                     text_end: to,
                     end: to,
                 };
-                inlines.parse(source, &[content], tree, steps);
+                inlines.parse(source, &[content], true, tree, steps);
             }
             tree.close(to);
         }

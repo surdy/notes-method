@@ -429,7 +429,17 @@ pub fn extract<'s>(
         };
         metadata.sections.push(Section { kind, position });
     }
+    // An item can go on after one that is in it.
+    of_items.sort_unstable_by_key(|it| (it.position.start.byte, it.id.as_ptr()));
     metadata.block_ids.extend(of_items);
+    // Of several ids of a block only the last is in `blocks`, by `block-ids/boundary-caret-two-in-one-quote`.
+    metadata.block_ids.dedup_by(|next, first| {
+        let is_same = next.block == first.block;
+        if is_same {
+            *first = *next;
+        }
+        is_same
+    });
     let mut paths = Vec::new();
     paths
         .try_reserve_exact(links + embeds + metadata.frontmatter_links.len())
