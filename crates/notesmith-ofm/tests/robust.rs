@@ -275,11 +275,12 @@ fn steps_grow_with_the_note() {
 fn random_texts_take_no_longer_if_they_are_longer() {
     let per_byte = |text: &str| Some(parse_counting(text).ok()?.1 as f64 / text.len() as f64);
     for text in slow::texts(1).take(1_000) {
-        let [small, large] = [1 << 12, 1 << 15].map(|bytes| per_byte(&text.of_length(bytes)));
-        // Its two parts can differ by the number of their marks.
-        let grows = matches!((small, large), (Some(small), Some(large)) if large > 3.0 * small);
+        let (large, growth) = text.growth([1 << 12, 1 << 15], per_byte);
         let is_refused = large.is_none() && !text.has_containers();
-        assert!(!grows && !is_refused, "{text:?}: {small:?}, then {large:?}");
+        assert!(
+            growth <= 3.0 && !is_refused,
+            "{text:?}: {growth} times as much, {large:?}"
+        );
     }
 }
 

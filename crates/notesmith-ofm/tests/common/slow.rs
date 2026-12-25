@@ -181,6 +181,24 @@ impl Text {
         format!("{}{first}{second}{}", self.before, self.after)
     }
 
+    /// The steps for each byte at the large length, and how many times those at the small one that is. None, if the note is
+    /// refused.
+    ///
+    /// An odd number of fences hides what is after them, and an even one does not. So the small length is that of two
+    /// numbers in a row, and the one that takes more counts.
+    pub fn growth(
+        &self,
+        [small, large]: [usize; 2],
+        per_byte: impl Fn(&str) -> Option<f64>,
+    ) -> (Option<f64>, f64) {
+        let one_more = small + self.repeated.concat().len();
+        let small = [small, one_more].map(|bytes| per_byte(&self.of_length(bytes)));
+        let small = small.into_iter().flatten().reduce(f64::max);
+        let large = per_byte(&self.of_length(large));
+        let growth = small.zip(large).map_or(0.0, |(small, large)| large / small);
+        (large, growth)
+    }
+
     /// Whether blocks can be in blocks, where a note can be refused for its work.
     pub fn has_containers(&self) -> bool {
         let all = self.of_length(1);

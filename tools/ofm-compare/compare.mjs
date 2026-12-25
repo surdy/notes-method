@@ -340,13 +340,18 @@ const texts = (pieces, starts) =>
     return start + Array.from({ length: next(16) }, () => pieces[next(pieces.length)]).join('')
   })
 // Obsidian's comments can hide blocks, and remark-parse 8 has none. A `==` ends an address without markers, if there
-// was one before it. In a table, remark-parse 8 keeps a space after a backslash at the end of a cell, unlike the
-// captures. A tag takes a `_`, and what would be an address, both of which are something else without tags.
+// was one before it. A tag takes a `_`, and what would be an address, both of which are something else without tags.
 const isAddress = /www\.|:\/\/|@/i
 const isOther = (text) =>
-  /%%/.test(text) || /#\S*_/.test(text) || (/#\S/.test(text) && isAddress.test(text)) || (/==[^]*==/.test(text) && isAddress.test(text)) || (/\|/.test(text) && /\\[ \t]+(\||[\r\n]|$)/.test(text))
+  /%%/.test(text) || /#\S*_/.test(text) || (/#\S/.test(text) && isAddress.test(text)) || (/==[^]*==/.test(text) && isAddress.test(text))
+const hasTable = (blocks) => blocks.some((block) => block[0] === 'table' || (Array.isArray(block.at(-1)) && ['quote', 'item', 'list'].includes(block[0]) && hasTable(block.at(-1))))
+// In a table, remark-parse 8 keeps a space after a backslash at the end of a cell, unlike the captures.
+const isOtherTable = (text, blocks) => /\\[ \t]+(\||[\r\n]|$)/.test(text) && hasTable(blocks)
 const random = (pieces, starts) =>
-  texts(pieces, starts).map((text) => ({ text, expected: isOther(text) ? undefined : theirs(text) }))
+  texts(pieces, starts).map((text) => {
+    const expected = isOther(text) ? undefined : theirs(text)
+    return { text, expected: expected && isOtherTable(text, expected) ? undefined : expected }
+  })
 const lines = report(`remark-parse 8, any text, seed ${seed}`, random(general, ['a', '', 'a\n', mark]))
 const compared = report(`remark-parse 8, code, seed ${seed}`, random(code, ['a', '', '```', '    a', '~~~', '`']))
 const deep = report(`remark-parse 8, quotes and lists, seed ${seed}`, random(containers, ['', '', 'a', '> ', '- ', '1. ', mark]))
@@ -369,7 +374,6 @@ const grids = report(
   `remark-parse 8, tables, seed ${seed}`,
   random(tables, ['a|b\n-|-\n', '|a|b|\n|-|-|\n', '|', 'a|\n-|', 'a|b\n', '> |a|\n> |-|\n> ', '- a|b\n  -|-\n  ', 'a\n\n|a|\n|', mark]),
 )
-const hasTable = (blocks) => blocks.some((block) => block[0] === 'table' || (Array.isArray(block.at(-1)) && ['quote', 'item', 'list'].includes(block[0]) && hasTable(block.at(-1))))
 console.log(`  ${grids.filter(({ expected }) => hasTable(expected)).length} of them with a table`)
 const linked = report(
   `remark-parse 8, links, seed ${seed}`,
@@ -416,11 +420,12 @@ const read = report(`remark-parse 8, where addresses lead, seed ${seed}`, addres
   ask('strict-on', all).map((page) => /<a (?:href="([^"]*)")?/.exec(page)?.[1] ?? 'none'),
 )
 console.log(`  ${read.filter(({ expected }) => expected === 'none').length} of them run a program`)
-// The same for those without markers. The texts have no other links.
+// The same for those without markers. The texts have no other links. Not in tables, where a page lacks the cells that
+// have no column.
 const leadsTo = ({ url: address, children = [] }) =>
   address === undefined ? children.flatMap(leadsTo) : [encodeURI(address).replace(/%25([0-9a-f]{2})/gi, '%$1').replaceAll('&', '&amp;')]
 const leading = random(bare.filter((it) => !/[[<]/.test(it)), ['', 'www.', 'https://a.b/', 'a@b.c', '*', 'HTTP://a.b/&', 'www.a.b/%'])
-  .map(({ text, expected }) => ({ text, expected: expected && leadsTo(unified().use(remark, { commonmark: true }).parse(text)) }))
+  .map(({ text, expected }) => ({ text, expected: expected && !hasTable(expected) ? leadsTo(unified().use(remark, { commonmark: true }).parse(text)) : undefined }))
 const led = report(`remark-parse 8, where addresses without markers lead, seed ${seed}`, leading, (all) =>
   ask('strict-on', all).map((page) => [...page.matchAll(/<a href="([^"]*)" class="external-link"/g)].map(([, href]) => href)),
 )
