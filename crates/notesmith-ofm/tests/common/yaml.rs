@@ -117,6 +117,16 @@ pub fn all(bytes: usize) -> Vec<(&'static str, bool, String)> {
             )),
         ),
         (
+            "short lines far in, in a key",
+            false,
+            format!("? {}{}{}\n", "[".repeat(500), r("ab "), "]".repeat(500)),
+        ),
+        (
+            "comments in a key",
+            true,
+            format!("? {}\n", r("- a # b\n\n  # c\n  ")),
+        ),
+        (
             "keys that are lists",
             true,
             numbered(|it| format!("[a, {it}]: b\n")),

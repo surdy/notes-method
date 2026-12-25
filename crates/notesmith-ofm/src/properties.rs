@@ -569,7 +569,7 @@ impl<'s> Properties<'s> {
                     Kept::List(parts) | Kept::Mapping(parts) if !node.is_alias() => parts,
                     _ => {
                         let from = self.push_scalar(name, id, node, steps)?;
-                        break_lines(name, from, open.len() * 4, steps)?;
+                        break_lines(name, from, open.len() * 4, self.budget.names, steps)?;
                         continue;
                     }
                 };
@@ -724,7 +724,7 @@ impl<'s> Properties<'s> {
                 push(name, "?")?;
             }
             if !has_colon {
-                break_lines(name, from, depth, steps)?;
+                break_lines(name, from, depth, self.budget.names, steps)?;
             }
         }
         if !has_colon {
@@ -1004,7 +1004,15 @@ fn push_gap(
 
 /// Breaks what is there from `from` at single spaces, if it is too long. As the package does it, but in double quotes it
 /// also breaks words, and has line endings as they are.
-fn break_lines(name: &mut String, from: usize, spaces: usize, steps: &mut Steps) -> Read<()> {
+///
+/// `longest` is how long all of a name can be. Many short lines that are far in can be longer than the note.
+fn break_lines(
+    name: &mut String,
+    from: usize,
+    spaces: usize,
+    longest: usize,
+    steps: &mut Steps,
+) -> Read<()> {
     let most = WIDEST.saturating_sub(spaces).max(20);
     let text = name.get(from..).unwrap_or_default();
     steps.add(text.len());
@@ -1036,11 +1044,17 @@ fn break_lines(name: &mut String, from: usize, spaces: usize, steps: &mut Steps)
     if breaks.is_empty() {
         return Ok(());
     }
+    if text.len() + breaks.len() * spaces > longest {
+        return Err(Stop::TooLarge);
+    }
     let mut all = String::new();
     let mut start = 0;
     for end in breaks {
         push(&mut all, text.get(start..end).unwrap_or_default())?;
         push_line(&mut all, spaces, steps)?;
+        if steps.are_too_many() {
+            return Err(Stop::TooLarge);
+        }
         start = end + 1;
     }
     push(&mut all, text.get(start..).unwrap_or_default())?;
