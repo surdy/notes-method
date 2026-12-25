@@ -421,6 +421,10 @@ last one too, so that all parts together are the text that may be replaced.
 `fs/read_text_file` and `fs/write_text_file` refuse everything in `.notesmith`,
 `.obsidian` and `.git`, at any depth. These folders hold scripts and hooks that
 other programs run. The path is checked as it was sent and again without links,
-with the rule for names that the note API uses (`is_reserved_folder`). A terminal
+with the rule for names that the note API uses (`is_reserved_folder`), and once more
+where it counts: on the file that was opened, and under the lock right before a file
+is replaced. A file with several names is compared with the files in the first levels
+of the settings folders right in the vault. A full search of the vault for links is
+not made, as each access would need it. A terminal
 cannot start in one of these folders either, but what a command then does cannot
 be limited here. The setting for local access therefore stays off by default.

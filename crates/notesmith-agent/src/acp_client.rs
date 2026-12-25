@@ -16,7 +16,7 @@
 //! error response, never a panic.
 
 use std::collections::HashMap;
-use std::io::ErrorKind;
+use std::io::{ErrorKind, Read};
 use std::ops::Range;
 use std::path::{Component, Path, PathBuf};
 use std::process::Stdio;
@@ -118,18 +118,28 @@ impl LocalIoHandler {
 
     pub(crate) fn fs_read(&self, req: &ReadTextFileRequest) -> Result<ReadTextFileResponse, Error> {
         self.require_local_io("fs/read_text_file")?;
-        let failed = |error| internal(format!("read failed: {error}"));
         let path = self.resolve_within_vault(&req.path)?;
-        let content = std::fs::read_to_string(&path).map_err(|error| {
-            if error.kind() == ErrorKind::NotFound {
-                // Now the agent knows that it is gone, and may create a new one.
-                self.known_files().remove(&path);
-            }
-            failed(error)
-        })?;
+        let content = self.read_resolved(&path)?;
         self.learn(path, &content, req.line, req.limit);
         let sliced = slice_lines(&content, req.line, req.limit);
         Ok(ReadTextFileResponse::new(sliced))
+    }
+
+    /// The content of the file at a path that [`Self::resolve_within_vault`] returned.
+    fn read_resolved(&self, path: &Path) -> Result<String, Error> {
+        let failed = |error| internal(format!("read failed: {error}"));
+        let mut file = std::fs::File::open(path).map_err(|error| {
+            if error.kind() == ErrorKind::NotFound {
+                // Now the agent knows that it is gone, and may create a new one.
+                self.known_files().remove(path);
+            }
+            failed(error)
+        })?;
+        // A folder can have become a link since the path was resolved.
+        self.check_opened(&file, path)?;
+        let mut content = String::new();
+        file.read_to_string(&mut content).map_err(failed)?;
+        Ok(content)
     }
 
     pub(crate) fn fs_write(
@@ -145,7 +155,16 @@ impl LocalIoHandler {
             .known_files()
             .get(&path)
             .map(|known| (known.hash, known.is_whole()));
+        // Asked again under the lock, as a folder can become a link while the write waits for
+        // it. What is left is the moment between this look and the rename right after it. The
+        // new text can also be for a moment in a file of its own beside the other one.
+        let moved = std::cell::Cell::new(None);
         let changed = change_file(&path, req.content.as_bytes(), |existing| {
+            let real = real_path(&path).map_err(unresolved);
+            if let Err(error) = real.and_then(|real| self.check_real(&real)) {
+                moved.set(Some(error));
+                return false;
+            }
             match (existing, known) {
                 (Some(existing), Some((hash, true))) => blake3::hash(existing) == hash,
                 (None, None) => true,
@@ -153,6 +172,9 @@ impl LocalIoHandler {
             }
         })
         .map_err(failed)?;
+        if let Some(error) = moved.take() {
+            return Err(error);
+        }
         if !changed {
             return Err(internal(match known {
                 None => {
@@ -327,7 +349,8 @@ impl LocalIoHandler {
     /// against `..` traversal even for paths that do not yet exist.
     ///
     /// The answer has no links in it, see [`real_path`]. Links may lead out of the
-    /// vault, but neither they nor the path itself into a settings folder.
+    /// vault, but neither they nor the path itself into a settings folder, as far as
+    /// [`Self::check_real`] can tell.
     fn resolve_within_vault(&self, raw: &Path) -> Result<PathBuf, Error> {
         let joined = if raw.is_absolute() {
             raw.to_path_buf()
@@ -338,31 +361,134 @@ impl LocalIoHandler {
         let Ok(inside) = normalized.strip_prefix(&self.cwd) else {
             return Err(invalid("path escapes the vault directory"));
         };
-        let unresolved = |error| internal(format!("cannot resolve the path: {error}"));
-        let real = real_path(&normalized).map_err(unresolved)?;
-        let root = real_path(&self.cwd).map_err(unresolved)?;
-        // The vault itself may be in such a folder.
-        let real_inside = real.strip_prefix(&root).unwrap_or(&real);
-        if has_settings_folder(inside)
-            || has_settings_folder(real_inside)
-            || self.is_in_linked_settings(&real)
-        {
-            return Err(invalid(
-                "agents have no access to the settings folders of Notesmith, Obsidian and git",
-            ));
+        if has_settings_folder(inside) {
+            return Err(in_settings_folder());
         }
+        let real = real_path(&normalized).map_err(unresolved)?;
+        self.check_real(&real)?;
         Ok(real)
     }
 
-    /// Whether `real` is in a settings folder of the vault that is a link to a folder with
-    /// another name.
+    /// Guard: a path without links does not lead to a settings folder.
+    fn check_real(&self, real: &Path) -> Result<(), Error> {
+        let root = real_path(&self.cwd).map_err(unresolved)?;
+        // The vault itself may be in such a folder.
+        let inside = real.strip_prefix(&root).unwrap_or(real);
+        if has_settings_folder(inside) || self.is_in_linked_settings(real) {
+            return Err(in_settings_folder());
+        }
+        match std::fs::metadata(real) {
+            Ok(metadata) => self.check_other_names(&metadata),
+            // There is no file yet, or reading it tells the error.
+            Err(_) => Ok(()),
+        }
+    }
+
+    /// [`Self::check_real`] for a file that was opened at `path`, whatever is there now.
+    fn check_opened(&self, file: &std::fs::File, path: &Path) -> Result<(), Error> {
+        let opened = file.metadata().map_err(unresolved)?;
+        self.check_other_names(&opened)?;
+        #[cfg(target_os = "linux")]
+        {
+            use std::os::fd::AsRawFd;
+
+            let link = format!("/proc/self/fd/{}", file.as_raw_fd());
+            if let Ok(real) = std::fs::read_link(link) {
+                return self.check_real(&real);
+            }
+        }
+        // The path must still lead to this file. A folder that is a link only for the moment of
+        // the opening is not noticed here.
+        let real = real_path(path).map_err(unresolved)?;
+        self.check_real(&real)?;
+        let now = std::fs::metadata(&real).map_err(unresolved)?;
+        if is_same_file(&opened, &now) {
+            Ok(())
+        } else {
+            Err(internal("the file was replaced meanwhile. Read it again"))
+        }
+    }
+
+    /// Guard: the file is not also one of a settings folder, by a hard link.
+    ///
+    /// Most files have one name, and nothing is looked up for them. For the others this looks
+    /// at the first levels of the settings folders right in the vault, where the settings,
+    /// hooks and plugins are, but not at the data of git.
+    #[cfg(unix)]
+    fn check_other_names(&self, metadata: &std::fs::Metadata) -> Result<(), Error> {
+        use std::os::unix::fs::MetadataExt;
+
+        const DEPTH: usize = 3;
+        const DATA_OF_GIT: [&str; 4] = ["objects", "refs", "logs", "lfs"];
+
+        fn has(folder: &Path, depth: usize, file: &std::fs::Metadata) -> bool {
+            let entries = std::fs::read_dir(folder).into_iter().flatten().flatten();
+            entries.into_iter().any(|entry| {
+                let name = entry.file_name();
+                match entry.metadata() {
+                    Ok(entry_data) if entry_data.is_dir() => {
+                        depth > 1
+                            && !DATA_OF_GIT.iter().any(|data| name == *data)
+                            && has(&entry.path(), depth - 1, file)
+                    }
+                    Ok(entry_data) => is_same_file(&entry_data, file),
+                    Err(_) => false,
+                }
+            })
+        }
+
+        if metadata.is_dir() || metadata.nlink() < 2 {
+            return Ok(());
+        }
+        if self
+            .settings_folders()
+            .any(|folder| has(&folder, DEPTH, metadata))
+        {
+            return Err(in_settings_folder());
+        }
+        Ok(())
+    }
+
+    #[cfg(not(unix))]
+    fn check_other_names(&self, _: &std::fs::Metadata) -> Result<(), Error> {
+        Ok(())
+    }
+
+    /// Whether `real` is in a settings folder that is a link to a folder with another name.
+    /// Only for those right in the vault: to find the others, each access would have to go
+    /// through all folders.
     fn is_in_linked_settings(&self, real: &Path) -> bool {
+        self.settings_folders()
+            .any(|settings| real.starts_with(settings))
+    }
+
+    /// The settings folders right in the vault, without links.
+    fn settings_folders(&self) -> impl Iterator<Item = PathBuf> {
         let entries = std::fs::read_dir(&self.cwd).into_iter().flatten().flatten();
         entries
             .filter(|entry| is_reserved_folder(&entry.file_name().to_string_lossy()))
             .filter_map(|entry| entry.path().canonicalize().ok())
-            .any(|settings| real.starts_with(settings))
     }
+}
+
+fn unresolved(error: std::io::Error) -> Error {
+    internal(format!("cannot resolve the path: {error}"))
+}
+
+fn in_settings_folder() -> Error {
+    invalid("agents have no access to the settings folders of Notesmith, Obsidian and git")
+}
+
+#[cfg(unix)]
+fn is_same_file(a: &std::fs::Metadata, b: &std::fs::Metadata) -> bool {
+    use std::os::unix::fs::MetadataExt;
+
+    (a.dev(), a.ino()) == (b.dev(), b.ino())
+}
+
+#[cfg(not(unix))]
+fn is_same_file(a: &std::fs::Metadata, b: &std::fs::Metadata) -> bool {
+    (a.len(), a.modified().ok()) == (b.len(), b.modified().ok())
 }
 
 /// Whether the path leads into a folder of Notesmith, Obsidian or git, at any depth.
@@ -1009,7 +1135,8 @@ mod tests {
         std::fs::write(elsewhere.join("settings/config.toml"), "of notesmith").unwrap();
         // The settings folder itself is a link, to a folder with another name.
         symlink(elsewhere.join("settings"), root.join(".notesmith")).unwrap();
-        symlink(elsewhere.join("plain"), root.join("sub/.git")).unwrap();
+        std::fs::create_dir(elsewhere.join("nested")).unwrap();
+        symlink(elsewhere.join("nested"), root.join("sub/.git")).unwrap();
         symlink(".git", root.join("folder")).unwrap();
         symlink("../folder", root.join("sub/twice")).unwrap();
         symlink(".git/config", root.join("file.md")).unwrap();
@@ -1050,6 +1177,101 @@ mod tests {
         symlink(elsewhere.join("plain"), root.join("plain")).unwrap();
         files.write("plain/n.md", "text").unwrap();
         assert_eq!(files.read("plain/n.md").unwrap(), "text");
+    }
+
+    /// What the docs say about links that nobody looks for: a settings folder further down can
+    /// be a link, and another link can lead to the same place.
+    #[cfg(unix)]
+    #[test]
+    fn a_link_beside_a_nested_settings_folder_is_followed() {
+        use std::os::unix::fs::symlink;
+
+        let files = Files::new();
+        let elsewhere = tempfile::tempdir().unwrap();
+        let root = files.dir.path();
+        std::fs::create_dir(root.join("sub")).unwrap();
+        symlink(elsewhere.path(), root.join("sub/.git")).unwrap();
+        symlink(elsewhere.path(), root.join("ordinary")).unwrap();
+        files.is_out_of_reach("sub/.git/new");
+        files.write("ordinary/new", "text").unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn hard_links_do_not_lead_to_settings() {
+        let files = Files::new();
+        let root = files.dir.path();
+        for (n, setting) in [
+            ".git/config",
+            ".git/hooks/pre-commit",
+            ".notesmith/vault.toml",
+            ".obsidian/plugins/a/main.js",
+        ]
+        .iter()
+        .enumerate()
+        {
+            std::fs::create_dir_all(root.join(setting).parent().unwrap()).unwrap();
+            files.save(setting, "a setting");
+            let name = format!("{n}.md");
+            std::fs::hard_link(root.join(setting), root.join(&name)).unwrap();
+            files.is_out_of_reach(&name);
+        }
+        // Backups and some programs that sync give notes more names too.
+        files.save("n.md", "text");
+        std::fs::hard_link(root.join("n.md"), root.join("copy.md")).unwrap();
+        assert_eq!(files.read("copy.md").unwrap(), "text");
+        files.write("copy.md", "new").unwrap();
+    }
+
+    /// A folder becomes a link after the path was found to be allowed.
+    #[cfg(unix)]
+    #[test]
+    fn a_folder_that_becomes_a_link_leads_nowhere_else() {
+        use std::os::unix::fs::symlink;
+
+        let files = Files::new();
+        let root = files.dir.path();
+        for folder in [".git", "ordinary"] {
+            std::fs::create_dir(root.join(folder)).unwrap();
+        }
+        files.save(".git/config", "of git");
+        files.save("ordinary/config", "text");
+        let path = files
+            .handler
+            .resolve_within_vault(Path::new("ordinary/config"));
+        let path = path.unwrap();
+        assert_eq!(files.handler.read_resolved(&path).unwrap(), "text");
+
+        // The write waits for the folder. Its new text is there already.
+        let folder = std::fs::File::open(root.join("ordinary")).unwrap();
+        folder.lock().unwrap();
+        std::thread::scope(|scope| {
+            let write = scope.spawn(|| files.write("ordinary/new", "of the agent"));
+            let temp = loop {
+                let mut entries = std::fs::read_dir(root.join("ordinary")).unwrap().flatten();
+                if let Some(entry) = entries.find(|entry| entry.file_name() != "config") {
+                    let is_written = entry.metadata().is_ok_and(|data| data.len() > 0);
+                    if is_written {
+                        break entry.file_name();
+                    }
+                }
+                std::thread::sleep(Duration::from_millis(1));
+            };
+            std::fs::rename(
+                root.join("ordinary").join(&temp),
+                root.join(".git").join(&temp),
+            )
+            .unwrap();
+            std::fs::rename(root.join("ordinary"), root.join("before")).unwrap();
+            symlink(".git", root.join("ordinary")).unwrap();
+            folder.unlock().unwrap();
+            let error = write.join().unwrap().expect_err("it leads to git");
+            assert!(error.message.contains("settings folders"), "{error}");
+        });
+        assert!(!root.join(".git/new").exists());
+
+        let error = files.handler.read_resolved(&path).expect_err("of git");
+        assert!(error.message.contains("settings folders"), "{error}");
     }
 
     /// The vault can be reached through a link, and be in a folder with such a name.
