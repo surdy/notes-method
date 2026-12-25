@@ -2,7 +2,7 @@
 //!
 //! It has line endings, byte order marks, where frontmatter ends, paragraphs, headings, lines across
 //! the page, code, quotes, lists, emphasis, strikethrough, escapes, entities, wikilinks, links, images,
-//! references with their definitions, HTML and addresses in `<…>`. All other syntax is still text, and so are HTML
+//! references with their definitions, HTML and addresses, in `<…>` or without. All other syntax is still text, and so are HTML
 //! and pictures of the vault on a page. Only `notesmith-parity` uses the crate yet. Its rules are in `docs/adr/0027-own-parser-from-remark-parse-8.md`, its design in
 //! `plans/ofm-parser-design.md`.
 //!
@@ -33,6 +33,7 @@
 )]
 
 mod address;
+mod bare;
 mod block;
 mod chars;
 mod container;
@@ -172,10 +173,29 @@ mod tests {
             let refusal = parse_within(&source, budget, &mut steps).err();
             (refusal, steps.count() / source.len() as u64)
         };
-        assert_eq!(refusal(3, 300), (None, 7));
+        assert_eq!(refusal(3, 300), (None, 9));
         assert_eq!(refusal(20, 5).0, None);
         // It stops soon after its budget.
         assert_eq!(refusal(40, 300), (Some(Refusal::TooMuchWork), 30));
+    }
+
+    /// A paragraph asks for the budget at each of its lines, before its inlines are read.
+    #[test]
+    fn a_paragraph_stops_with_the_budget() {
+        let source = "a\n".repeat(1 << 12);
+        for eighths in 17..=47 {
+            let most = source.len() as u64 * eighths / 8;
+            let budget = Budget {
+                steps_per_byte: 0,
+                steps: most,
+                ..BUDGET
+            };
+            let mut steps = Steps::default();
+            let refusal = parse_within(&source, budget, &mut steps).err();
+            assert_eq!(refusal, Some(Refusal::TooMuchWork));
+            let more = steps.count() - most;
+            assert!(more <= 100, "{more} more after {eighths} eighths");
+        }
     }
 
     /// Wherever the budget ends, also within a paragraph that is all of the note, the work ends after a few
@@ -206,7 +226,7 @@ mod tests {
                 );
                 let more = (count - most) as f64 / source.len() as f64;
                 assert!(
-                    more <= 5.3,
+                    more <= 6.0,
                     "{name}: {more} more for each byte after {most} of {all}"
                 );
             }

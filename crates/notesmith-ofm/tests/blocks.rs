@@ -1257,6 +1257,17 @@ fn links_in_tables_and_comments() {
         "| a |/| - |/| [b|c](d) ⦅b^|c→d⦆ ![e|f](g) |"
     );
     assert_eq!(short("%%a [b%%c](d) [e](f)"), "%%a [b%%c](d) ⦅e→f⦆");
+    // The `?>` that ends the first is too near to end the second.
+    assert_eq!(short("a|b\n-|-\nc <?|<?> x|"), "a|b/-|-/c <?|<?> x|");
+    assert_eq!(short("a|b\n-|-\nc <?|<?> x?>"), "a|b/-|-/c <?|⟨<?> x?>⟩");
+}
+
+/// A backslash in the label of a reference takes the next character with it. From remark-parse 8 alone.
+#[test]
+fn escapes_in_labels() {
+    assert_eq!(short("[a][b\\]c]\n\n[b\\]c]: d"), "⦅a⇒[b\\]c]⦆ ⦅[b\\]c]→d⦆");
+    assert_eq!(short("[a][b\\[c]\n\n[b\\[c]: d"), "⦅a⇒[b\\[c]⦆ ⦅[b\\[c]→d⦆");
+    assert_eq!(short("[a][b\\]"), "⦅a?⦆b^]");
 }
 
 /// More than one level needs a tag that switches links on again.
@@ -1278,6 +1289,7 @@ fn links_have_a_limit() {
         ("[[c]]", "{c}"),
         ("<c>", "⟨<c>⟩"),
         ("<c://d>", "@(c://d)"),
+        ("www.c.d", "@(www.c.d)"),
         ("*c*", "/c/"),
         ("**c**", "+c+"),
         ("~~c~~", "-c-"),
@@ -1492,20 +1504,26 @@ fn addresses_in_brackets() {
     for text in [
         "<a+b+c:d>",
         "<m:abc>",
-        "< https://foo.bar >",
         "<localhost:5001/foo>",
         "<>",
-        "<https://foo.bar/baz bim>",
         "<foo.bar.baz>",
     ] {
         assert_eq!(short(text), text);
     }
-    // autolinks/boundary-custom-scheme-in-brackets, malformed-unclosed-angle
+    // What is left is one without markers.
+    for (text, expected) in [
+        ("< https://foo.bar >", "< @(https://foo.bar) >"),
+        ("<https://foo.bar/baz bim>", "<@(https://foo.bar/baz) bim>"),
+        // autolinks/malformed-unclosed-angle
+        ("<https://example.com\n", "<@(https://example.com)"),
+    ] {
+        assert_eq!(short(text), expected);
+    }
+    // autolinks/boundary-custom-scheme-in-brackets
     assert_eq!(
         short("<obsidian://open?vault=x> <made-up:thing> <a@example.com>\n"),
         "@(obsidian://open?vault=x) <made-up:thing> @(a@example.com)"
     );
-    assert_eq!(short("<https://example.com\n"), "<https://example.com");
     // From remark-parse 8 alone.
     assert_eq!(short("<MailTo:a@b> <mailto:a>"), "@(a@b) <mailto:a>");
     assert_eq!(

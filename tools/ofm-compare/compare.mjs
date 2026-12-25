@@ -171,7 +171,7 @@ function joined(inlines) {
 function theirs(note) {
   if (/\[\[[^\r\n]*\]\]/.test(note)) return
   // Nor maths, where what is in it is no block.
-  if (/(^|[\r\n\ufeff])[ \t]*\$\$/.test(note)) return
+  if (/(^|[\r\n\ufeff])[-+*>.) \t\d]*\$\$/.test(note)) return
   // Nor frontmatter.
   if (/^\ufeff?---[\r\n]/.test(note)) return
   // Nor footnotes, which are not read yet.
@@ -221,8 +221,7 @@ function theirInlines(parent, text, definitions) {
     if (child.type === 'text') return child.value
     if (child.type === 'inlineCode') return ['code', ...place, child.value]
     if (child.type === 'html') return ['html', ...place, child.value]
-    // Those without `<…>` are not covered.
-    if (child.type === 'link' && text[place[0]] === '<') return ['address', ...place, child.children.map((it) => it.value).join('')]
+    if (child.type === 'link' && text[place[0]] !== '[') return ['address', ...place, child.children.map((it) => it.value).join('')]
     const inner = () => theirInlines(child, text, definitions)
     const definition = definitions.get(child.identifier) ?? -1
     if (child.type === 'link' && text[place[0]] === '[') return inner() && ['link', ...place, child.url, child.title ?? '', inner()]
@@ -310,14 +309,21 @@ const links = [
   '\n', '\n', '\r\n', '\r', '  \n', '\n\n', '\n\n', '\n> ', '\n  ', '\n    ', ']: ', ']:', ':', ']: b\n', '\n[a]: ', '\n\n[a]: b', '\n[b]: <',
   '\\', '\\', '\\[', '\\]', '\\)', '\\(', '\\"', '&amp;', '&copy', '&', '*', '**', '`', '`', '<a b>', '</a>', '<x://y>', '%', '%20', '/', '#', '|',
 ]
+const bare = [
+  'www.', 'www.', 'WWW.', 'http://', 'https://', 'https://', 'HTTP://', 'Https://', 'mailto:', '://', '@', '@', '@', 'a@', 'a@b.c', 'www.a.b', 'https://a.b/',
+  'a', 'b', 'w', 'h', '1', '.', '.', '.', '-', '_', '_', '+', '/', ':', ':80', '?', '#', ',', ';', '!', '"', "'", '(', '(', ')', ')', ')', '&', '&copy', '&copy;', '&amp;',
+  '&#38', '&x;', '=', '*', '*', '**', '~~', '`', '\\', '\\_', '<', '<', '>', '<b>', '<a b>', '</a>', '[', ']', '](b)', '![', '][', '|', 'é', '文', '🎉', '…',
+  ' ', ' ', ' ', '\t', '\u00a0', '\u2028', '\ufeff', '\n', '\n', '\r\n', '  \n', '\n\n', '\n> ', '\n- ',
+]
 const texts = (pieces, starts) =>
   Array.from({ length: +count }, (_, index) => {
     const start = starts[index % starts.length]
     return start + Array.from({ length: next(16) }, () => pieces[next(pieces.length)]).join('')
   })
 // Obsidian's comments can hide blocks, and remark-parse 8 has none. With such a line there may be a table, which is
-// not read yet, and for the time until then more texts count as one than in remark-parse 8.
-const isOther = (text) => text.includes('%%') || /[\r\n][-:|> \t]*-[-:|> \t]*\|[-:| \t]*([\r\n]|$)|[\r\n][-:|> \t]*\|[-:| \t]*-[-:| \t]*([\r\n]|$)/.test(text)
+// not read yet, and for the time until then more texts count as one than in remark-parse 8. A `==` ends an address
+// without markers, if there was one before it.
+const isOther = (text) => /%%|==[^]*==/.test(text) || /[\r\n][-:|> \t]*-[-:|> \t]*\|[-:| \t]*([\r\n]|$)|[\r\n][-:|> \t]*\|[-:| \t]*-[-:| \t]*([\r\n]|$)/.test(text)
 const random = (pieces, starts) =>
   texts(pieces, starts).map((text) => ({ text, expected: isOther(text) ? undefined : theirs(text) }))
 const lines = report(`remark-parse 8, any text, seed ${seed}`, random(general, ['a', '', 'a\n', mark]))
@@ -350,6 +356,12 @@ const isFound = (node) => Array.isArray(node) && ((['reference', 'picture'].incl
 console.log(`  ${linked.filter(({ expected }) => expected.some(isFound)).length} of them with a reference that has a definition`)
 const isLong = (node) => Array.isArray(node) && ((['link', 'image', 'definition'].includes(node[0]) && node[4]) || node.some(isLong))
 console.log(`  ${linked.filter(({ expected }) => expected.some(isLong)).length} of them with a title`)
+const addressed = report(
+  `remark-parse 8, addresses without markers, seed ${seed}`,
+  random(bare, ['', 'www.', 'https://a.b', 'a@b.c', 'a@', '*', '_', 'HTTP://a.b', '&copy', '> www.a.b', '- a@b.c', '[a](b)', '# https://', mark]),
+)
+const isMail = (node) => Array.isArray(node) && ((node[0] === 'address' && /^[^:/]*@/.test(node[3])) || node.some(isMail))
+console.log(`  ${addressed.filter(({ expected }) => expected.some(has('address'))).length} of them with an address, ${addressed.filter(({ expected }) => expected.some(isMail)).length} with a mail`)
 const nested = ([kind, ...rest]) => (['emphasis', 'strong', 'delete'].includes(kind) ? 1 + Math.max(0, ...rest.at(-1).map(nested)) : 0)
 for (const least of [1, 2, 4]) {
   const has = ({ expected }) => expected.some((block) => block[0] === 'text' && block[4].some((it) => nested(it) >= least))
@@ -377,6 +389,15 @@ const read = report(`remark-parse 8, where addresses lead, seed ${seed}`, addres
   ask('strict-on', all).map((page) => /<a (?:href="([^"]*)")?/.exec(page)?.[1] ?? 'none'),
 )
 console.log(`  ${read.filter(({ expected }) => expected === 'none').length} of them run a program`)
+// The same for those without markers. The texts have no other links.
+const leadsTo = ({ url: address, children = [] }) =>
+  address === undefined ? children.flatMap(leadsTo) : [encodeURI(address).replace(/%25([0-9a-f]{2})/gi, '%$1').replaceAll('&', '&amp;')]
+const leading = random(bare.filter((it) => !/[[<]/.test(it)), ['', 'www.', 'https://a.b/', 'a@b.c', '*', 'HTTP://a.b/&', 'www.a.b/%'])
+  .map(({ text, expected }) => ({ text, expected: expected && leadsTo(unified().use(remark, { commonmark: true }).parse(text)) }))
+const led = report(`remark-parse 8, where addresses without markers lead, seed ${seed}`, leading, (all) =>
+  ask('strict-on', all).map((page) => [...page.matchAll(/<a href="([^"]*)" class="external-link"/g)].map(([, href]) => href)),
+)
+console.log(`  ${led.filter(({ expected }) => expected.length).length} of them have one`)
 // Each name, and each number up to beyond the last character.
 const escaped = (text) =>
   text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('\u00a0', '&nbsp;')

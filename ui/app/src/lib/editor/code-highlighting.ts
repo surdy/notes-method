@@ -1,6 +1,7 @@
 import { LanguageDescription } from '@codemirror/language';
 import { languages } from '@codemirror/language-data';
 import { classHighlighter, highlightTree } from '@lezer/highlight';
+import { codeHtml } from '../safe-html';
 
 type HighlightRange = {
 	from: number;
@@ -61,7 +62,7 @@ export async function highlightCodeElement(
 	language = languageFromClassName(codeElement.className)
 ): Promise<void> {
 	codeElement.classList.add('ns-highlighted-code');
-	codeElement.innerHTML = await highlightCodeToHtml(code, language);
+	codeElement.innerHTML = codeHtml(await highlightCodeToHtml(code, language));
 }
 
 export async function applySyntaxHighlighting(root: ParentNode): Promise<void> {

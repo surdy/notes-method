@@ -9,13 +9,15 @@ use notesmith_ofm::{Files, NoFiles, Refusal, metadata, parse};
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 
-const SIZE: usize = 1 << 18;
+/// Whether the test is not optimized. Then it says the same on shorter notes, because it would take minutes.
+const IS_SLOW: bool = cfg!(debug_assertions);
+const SIZE: usize = if IS_SLOW { 1 << 16 } else { 1 << 18 };
 /// Bytes for each byte of the note: one node of 24 for each, as in `>>>>`, or two for each two, as in
 /// `- - - -`.
 const KEPT: f64 = 24.5;
 /// The same. A line takes 12 more, an item 16, and a bracket 16 with 8 while it waits for its end, in a list that
-/// grows by a copy.
-const PEAK: f64 = 29.5;
+/// grows by a copy. In a short note the last part of the nodes, which is not full yet, counts for more.
+const PEAK: f64 = if IS_SLOW { 31.0 } else { 29.5 };
 /// Whatever the note is, by the budgets of lines, of nodes and of markers. Each line can be an item.
 const MOST: usize = 210 << 20;
 
@@ -114,6 +116,8 @@ fn memory_is_bounded() {
     let deep = common::deep(SIZE);
     let mut patterns = [common::all(SIZE), deep.clone()].concat();
     let deep: Vec<_> = deep.iter().map(|(name, _)| *name).collect();
+    // What is dropped is only text, but there are many of them.
+    patterns.retain(|(name, _)| !IS_SLOW || !name.starts_with("dropped"));
     patterns.push(("20 MiB in one line", "iVBORw0KGgo".repeat((20 << 20) / 11)));
     // Its second part of nodes is not half full, and must be cut to size.
     patterns.push(("a small note", "\\*".repeat(6_000)));
@@ -157,8 +161,8 @@ fn memory_is_bounded() {
 /// Each step says that there is no memory, however little there is. Otherwise the program would abort,
 /// and this test with it.
 fn without_memory() {
-    // More of them, or longer patterns, take minutes if the test is not optimized.
-    const PARTS: usize = 16;
+    const PARTS: usize = if IS_SLOW { 8 } else { 16 };
+    const SIZE: usize = if IS_SLOW { 1 << 11 } else { 1 << 13 };
     fn try_all<T>(name: &str, make: impl Fn() -> Result<T, Refusal>) {
         let before = USED.get();
         PEAK_USED.set(before);
@@ -179,7 +183,7 @@ fn without_memory() {
             "{name}: {refused} for {needed}"
         );
     }
-    let mut patterns = [common::all(1 << 13), common::deep(1 << 13)].concat();
+    let mut patterns = [common::all(SIZE), common::deep(SIZE)].concat();
     // What is dropped takes no memory of its own, and this test is long.
     patterns.retain(|(name, _)| !name.starts_with("dropped"));
     patterns.push(("a long language", format!("```{}", "aB".repeat(1 << 16))));
@@ -247,6 +251,7 @@ fn files() {
 
 /// A page may have 128 MiB. It grows by a copy, so for a moment there can be nearly two of it.
 fn pages() {
+    const SIZE: usize = if IS_SLOW { 1 << 14 } else { 1 << 18 };
     let take = |text: &str| {
         let note = parse(text).unwrap();
         let before = USED.get();
@@ -276,8 +281,9 @@ fn pages() {
             peak <= 3 * page + 2 * text.len() + 1024,
             "{name} takes {peak}"
         );
-        // An empty heading of two bytes is in two lists.
-        assert!(metadata <= 47.0, "{name} takes {metadata} for its metadata");
+        // An empty heading of two bytes is in two lists. The links of any note may have 8 MiB.
+        let most = 47.0_f64.max(8.0 * f64::from(1 << 20) / text.len() as f64 + 9.0);
+        assert!(metadata <= most, "{name} takes {metadata} for its metadata");
         longest = longest.max(ratio);
     }
     assert!(longest <= 80.0, "{longest}");

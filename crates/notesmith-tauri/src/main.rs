@@ -12,7 +12,8 @@ use std::sync::{
 use std::time::{Duration, Instant, SystemTime};
 
 use notesmith_tauri::app_url::{
-    APP_PROTOCOL, app_asset_path, connection_window_url, should_fallback_to_index,
+    APP_PROTOCOL, api_base_origin, app_asset_path, connection_window_url, policy_with_daemon,
+    should_fallback_to_index,
 };
 use notesmith_tauri::daemon::{self, DaemonSettings, DaemonState, DynError};
 use notesmith_tauri::new_window_menu::{
@@ -2647,8 +2648,9 @@ fn handle_app_protocol<R: Runtime>(
         return not_found_response();
     };
 
+    let daemon = api_base_origin(request.uri().query());
     if let Some(asset) = ctx.app_handle().asset_resolver().get(asset_path) {
-        return asset_response(asset);
+        return asset_response(asset, daemon.as_deref());
     }
 
     if should_fallback_to_index(path)
@@ -2657,16 +2659,22 @@ fn handle_app_protocol<R: Runtime>(
             .asset_resolver()
             .get("index.html".to_string())
     {
-        return asset_response(asset);
+        return asset_response(asset, daemon.as_deref());
     }
 
     not_found_response()
 }
 
-fn asset_response(asset: tauri::Asset) -> tauri::http::Response<Cow<'static, [u8]>> {
-    let mut builder = tauri::http::Response::builder().header("Content-Type", asset.mime_type);
+/// The embedded app may talk to the shell and to the one daemon it was opened for.
+fn asset_response(
+    asset: tauri::Asset,
+    daemon: Option<&str>,
+) -> tauri::http::Response<Cow<'static, [u8]>> {
+    let mut builder = tauri::http::Response::builder()
+        .header("Content-Type", asset.mime_type)
+        .header("X-Content-Type-Options", "nosniff");
     if let Some(csp) = asset.csp_header {
-        builder = builder.header("Content-Security-Policy", csp);
+        builder = builder.header("Content-Security-Policy", policy_with_daemon(&csp, daemon));
     }
     builder
         .body(Cow::Owned(asset.bytes))

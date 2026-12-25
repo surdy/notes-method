@@ -131,7 +131,7 @@ fn is_marker(note: &Document, id: NodeId, text: &str) -> bool {
 
 #[test]
 fn random_notes() {
-    const PIECES: [&str; 90] = [
+    const PIECES: [&str; 96] = [
         "[",
         "[",
         "]",
@@ -175,6 +175,12 @@ fn random_notes() {
         "'",
         "://",
         "@",
+        "www.",
+        "a.b",
+        "HTTPS://",
+        "https://a.b/",
+        "a@b.c",
+        ".",
         "<x://y>",
         "<a@b",
         "\n===\n",
@@ -290,32 +296,36 @@ fn blank_lines_in_lists_take_the_most() {
 /// meant.
 #[test]
 fn steps_are_counted() {
-    for (source, expected) in [
-        ("a b\n", 32),
-        ("# a\n===\n***\n a\n--\n", 155),
-        ("%%\na\n%%\na\n$$\nb\n$$\n", 109),
+    let expected = [
+        ("a b\n", 40),
+        ("# a\n===\n***\n a\n--\n", 170),
+        ("%%\na\n%%\na\n$$\nb\n$$\n", 145),
         ("```a\nb\n```\n\tc\n\n", 104),
-        ("a ` `b` ``\\*\n", 93),
-        ("a   \nb\n", 47),
-        ("[[a#b|c]] ![[a]]\n", 81),
-        ("> a\n  > b\nc\n1\n\n", 198),
-        ("- a\n  b\n\n   \n- c\nd\n12. e\n", 448),
-        ("-   a\n\n\u{a0}b\n", 178),
+        ("a ` `b` ``\\*\n", 119),
+        ("a   \nb\n", 61),
+        ("[[a#b|c]] ![[a]]\n", 114),
+        ("> a\n  > b\nc\n1\n\n", 214),
+        ("- a\n  b\n\n   \n- c\nd\n12. e\n", 468),
+        ("-   a\n\n\u{a0}b\n", 190),
         ("<b>\n\n<p>\nc\n\n<!--\n-->", 199),
-        ("a <b c='d'> </b> <e\n", 103),
-        ("a <!--b--> <!c d> <?e?> <![CDATA[f]]>\n", 140),
-        ("<a://b> <a@b> <c\n", 87),
-        ("a &amp; &copyb &c; &#65; & b\n", 156),
-        ("```&amp;\\&#65\n```\n<a://b&amp;c&d>\n", 224),
-        ("a *b **c** _d* ***e\n", 128),
-        ("a ~~b ~~~ __c d_e__ _ f\n", 131),
-        ("a ** ******** b\n", 114),
-        ("[a](b 'c') ![d](<e>)\n", 136),
-        ("[a](b(c) \"d [e] [f][g [h\n", 173),
-        ("[a]: b\n[c d]: <e> 'f'\n\n[a][c D] [e]\n", 225),
-    ] {
-        assert_eq!(parse_counting(source).unwrap().1, expected, "{source:?}");
-    }
+        ("a <b c='d'> </b> <e\n", 143),
+        ("a <!--b--> <!c d> <?e?> <![CDATA[f]]>\n", 216),
+        ("<a://b> <a@b> <c\n", 120),
+        ("a &amp; &copyb &c; &#65; & b\n", 214),
+        ("```&amp;\\&#65\n```\n<a://b&amp;c&d>\n", 256),
+        ("a *b **c** _d* ***e\n", 168),
+        ("a ~~b ~~~ __c d_e__ _ f\n", 179),
+        ("a ** ******** b\n", 146),
+        ("[a](b 'c') ![d](<e>)\n", 178),
+        ("[a](b(c) \"d [e] [f][g [h\n", 223),
+        ("a_b@c.d e@f www.g_h &copy@ &lt;\n", 263),
+        ("https://a.b/c(d)).;&lt; www.e.f\n", 228),
+        ("www.a.b/c)(d)www.e.f\n", 172),
+        ("==www.a.b/c==d www.e\n", 163),
+        ("[a]: b\n[c d]: <e> 'f'\n\n[a][c D] [e]\n", 251),
+    ];
+    let counted = expected.map(|(source, _)| (source, parse_counting(source).unwrap().1));
+    assert_eq!(counted, expected);
 }
 
 /// What each level looks at again has to be counted, or the budget does not hold.

@@ -99,6 +99,19 @@ const PIECES: &[&str] = &[
     "<a://b>",
     "<a@b",
     "<div>",
+    // Addresses without markers.
+    "@",
+    "a@",
+    "a@b.c",
+    ".",
+    "+",
+    "www.",
+    "www.a.b",
+    "https://",
+    "https://a.b/",
+    "HTTP://",
+    ")",
+    "&copy;",
     // Links, images, references and definitions.
     "[",
     "[",
@@ -129,6 +142,7 @@ const PIECES: &[&str] = &[
     "![[",
     "|",
     "%%",
+    "==",
     "$$",
     "^",
 ];

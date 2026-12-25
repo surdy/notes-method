@@ -69,15 +69,15 @@ impl Place {
 /// So a text is read once for all of them, if they come in the order of the note.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Answer<T> {
-    /// For questions from here on it is not known.
-    known_to: u32,
+    /// For questions after this place it is not known, and for none before the first.
+    known_to: Option<u32>,
     found: Option<T>,
 }
 
 impl<T> Default for Answer<T> {
     fn default() -> Self {
         Self {
-            known_to: 0,
+            known_to: None,
             found: None,
         }
     }
@@ -91,8 +91,9 @@ impl<T: Copy> Answer<T> {
         from: Place,
         find: impl FnOnce() -> (u32, Option<T>),
     ) -> Option<T> {
-        if from.at > self.known_to {
-            (self.known_to, self.found) = find();
+        if self.known_to.is_none_or(|known_to| from.at > known_to) {
+            let (known_to, found) = find();
+            (self.known_to, self.found) = (Some(known_to), found);
         }
         self.found
     }
