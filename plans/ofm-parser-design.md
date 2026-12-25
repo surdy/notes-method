@@ -313,14 +313,6 @@ started. On a busy machine all that was tried for 1 MiB was read or refused in l
 0.1 to 0.3. The answers for lazy lines could stay with their pieces, so that only the first level pays for them.
 That was not done: it would help only notes that nobody writes, and indentation can change the answer.
 
-- **A `$$` at the start of a line hides blocks** up to the next one, over blank lines, and without
-  one to the end of what it is in (`opens_maths` in `block.rs`), until #321 reads maths. Text can follow on the line, by
-  `math/boundary-across-paragraphs`, but no other `$`, not even one, by `math/malformed-empty-inline`. With text before it on its line, it
-  opens nothing here, by `beside-text/math-block--aligned-before-comma`. So the line that was meant to
-  close it opens one. It ends maths only at the end of its line, by
-  `math/boundary-heading-right-after-the-end`, where spaces can follow, but no tab: `$$ # b` lets it go on to the end of the note, the quote or
-  the item. Of maths and a comment the one that opens first counts, by `math/boundary-block-comment-across-the-end` and
-  `comments/boundary-open-math-block-within`.
 - **A comment can end in the middle of a line, and a block can start there.** See "Comments".
 
 **The limit on nesting** is 400 for blocks and, counted apart, 100 for inlines in a leaf block. What would
@@ -623,7 +615,7 @@ captures. The places below are a first proposal.
 | Tags | inline at `#`, after white space or where a text starts, see "Tags" | #320 |
 | Block ids | inline at `^`, at the end of a block, and as a block of its own, see "Block ids" | #320 |
 | Comments `%%` | a start of a block, after code and before quotes, **and** of an inline, see "Comments" | #321 |
-| Math `$$`, `$` | the same | #321 |
+| Math `$$`, `$` | the same, right after comments, see "Maths" | #321 |
 | Highlights | inline, like strikethrough | #321 |
 | Footnotes | `[^a]:` starts a block, like a definition; `[^a]` and `^[…]` are inlines | #321 |
 
@@ -645,8 +637,7 @@ remark-parse 8 has none. By the captures in `handwritten/tags` and `interactions
 - **Digits of ASCII alone are none**: `#2024`, `#000`. With anything else they are, also `#12/34` and `#١٢٣`.
 - A link around a tag ends where the tag starts, as with a link in a link. The page and the metadata have the tag as the note
   has it, in its case and its Unicode form. Tags in properties are not in `tags`.
-- **In maths and in code there is none.** Maths is still text (#321), so `Around::start_maths` finds where it ends, only
-  for tags. And `starts_code_after_box` finds a fence behind
+- **In maths and in code there is none.** `starts_code_after_box` finds a fence behind
   the mark of a task, until #319. In a paragraph that is in no item, a fence there hides no tag. Between `==` and `==`, only a tag after white
   space is found, until #321.
 
@@ -685,6 +676,25 @@ remark-parse 8 has none. By the captures in `comments/`, `in-comments/` and `acr
   its links, embeds, tags and ids. Headings, items, tasks and definitions are none there, because no blocks are read in it. An `<a ` in it switches links off.
 - **Beyond the limit of inlines in one another it is hidden all the same**, but nothing in it is read. Quotes beyond theirs are text, so a `%%` behind their marks opens no block.
 - **After a line break it is the next node**, so the white space after it stays. Only the line break is captured, by a note of batch 5.
+
+### Maths
+
+remark-parse 8 has none. By the captures in `math/`, `beside-text/` and the `in-…/` sets, and by some that come with batch 5 of #309:
+
+- **It is a block or an inline by the same rule as a comment**, with `$$`: a line that has the mark first and no other `$` opens a block. So `$$x$$` alone in its line is in a
+  paragraph. The first of the two counts, by `math/boundary-block-comment-across-the-end` and `comments/boundary-open-math-block-within`.
+- **A block ends only at the end of a line**, unlike a comment: at the next `$$` with nothing but spaces after it. Text can be before it. With text or a tab after it, it is
+  a part of the maths, which then often has all of the note, the quote or the item. That is what Obsidian does. Without an end it does the same.
+- **It interrupts** a paragraph and a table. That it ends a list and a quote as a comment does is a guess.
+- **Its LaTeX** is what is between the marks, without the spaces after the first one and without the line endings next to them. If the last line is empty its ending stays,
+  by `math/boundary-dollar-marks-marks-below-text`. That is one capture, and nothing says why.
+- **In a text there are two kinds.** `$…$` has no white space next to its marks, no digit after the second one, and `\$` does not end it. `$$…$$` ends at the next `$$`, and cannot be empty.
+  Neither has to be apart from letters. Both can go over a line ending, but not over the end of what they are in, such as emphasis, a link or a cell.
+- **Nothing is read in it**, neither links nor tags nor ids. As an inline, it has the place of code: what starts first counts.
+- **So prices can be maths**: `$5 #a to $10, or US$3 and 4$` is. That is what Obsidian shows, and no place to be better than it.
+- **The page has the LaTeX as text**, in `span.math-inline`, `span.math-block` or `div.math-block`, and the text of a link in the metadata has it without its marks. Whoever shows the page draws it, as with
+  diagrams. The library has no engine for it, and does not say whether it is right. The page also has the class `is-loaded`, which Obsidian adds after drawing, because the page of the
+  captures is compared as it is. For #325: whoever draws it must not take that for done.
 
 ### Properties
 
@@ -835,10 +845,6 @@ Each is a branch and a review of its own, on top of the one before.
 | 7 | Addresses without markers | only where links are not switched off | `Around::is_highlight`, which came with it, goes with #321 |
 | 8 | Tables | the content of a cell needs all inlines | `Around::is_table`, which is gone |
 
-`opens_maths` in `block.rs`, and `Around::start_maths` stay until #321. `opens_maths` is asked in
-three places that have to agree, and that go together: for the first line of a block (`block`), for the later
-lines of a paragraph (`paragraph`), and again for those lines when `block` works out what is hidden after it.
-
 ### #321, in parts
 
 Each is a branch and a review of its own, on top of the one before. **The order is that in which the most provisional rules go**, and
@@ -847,7 +853,7 @@ so maths comes before highlights: one rule hid the blocks of comments and of mat
 | | Part | What is provisional and goes |
 |---|---|---|
 | 1 | Comments, see above | half of `hides` in `block.rs`, and `Around::cuts` and `percent`, which are gone |
-| 2 | Maths | the other half, `opens_maths` and `is_in_maths`, with the exceptions for hidden lines in `block` and `paragraph`, and `Around::start_maths`. `starts_code_after_box` is for tasks and stays until #319 |
+| 2 | Maths, see above | the other half, `is_in_maths`, with the exceptions for hidden lines in `block` and `paragraph`, and `Around::start_maths`, which are gone. `starts_code_after_box` is for tasks and stays until #319 |
 | 3 | Highlights | `Around` as a whole, with `is_highlight` and `next_end` |
 | 4 | Footnotes | that `[^` starts no reference and no definition, and `^[` no link |
 
