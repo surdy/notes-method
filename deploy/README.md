@@ -271,8 +271,13 @@ notesmith --vault notes note list
 |-------|---------|----------------------|
 | `/vaults/<name>` | Vault markdown files | `/home/user/notes` |
 | `/config` | Global config (`notesmith/config.toml`); must be writable for vault registry updates | `/etc/notesmith` |
-| `/data` | SQLite caches, Tantivy indexes, lockfile | Named volume |
+| `/data` | Chats, saved permissions, state of the jobs, embeddings and their model, lockfile; the SQLite caches and Tantivy indexes in `/data/cache` | Named volume |
 | `/logs` | Daemon log files (7-day rolling) | Named volume |
+
+The root file system can be read-only, as in both files here, with a small tmpfs for `/tmp`.
+Nothing else is written, unless an agent or a script of yours does. If your own compose file
+sets `XDG_CACHE_HOME`, that still counts. Earlier images kept the caches in
+`/home/notesmith/.cache`: a mount there is not needed anymore, and the caches are built anew once.
 
 ---
 
@@ -288,5 +293,5 @@ systemctl --user restart notesmith       # Quadlet
 ```
 
 The SQLite caches and Tantivy indexes are stored in the `notesmith-data`
-volume and will be rebuilt automatically from your markdown files on first
+volume, in `cache`, and will be rebuilt automatically from your markdown files on first
 startup after an update.
