@@ -288,7 +288,8 @@ impl Inlines {
                     let is_display = length == 2;
                     let kind = Kind::Math { is_display };
                     let Some(found) = found.filter(|_| tree.has_room(kind)) else {
-                        place.at += length;
+                        // After a `$$` without an end, one `$` can start here.
+                        place.at += 1;
                         continue;
                     };
                     add_text(lines, text, place, tree);
@@ -503,27 +504,21 @@ struct Dollars {
 }
 
 impl Dollars {
-    /// The maths that starts here, and how long its marks are. If there is none, all of them are text, which is a guess.
-    ///
-    /// With `$$` it can have white space next to them, which is a guess too, but it cannot be empty.
+    /// The maths that starts here, and how long its marks are. With `$$` it can have white space next to them, and be
+    /// empty.
     fn find(
         &mut self,
         content: &Content,
         start: Place,
         steps: &mut Steps,
     ) -> (u32, Option<marks::Found>) {
-        let (length, to) = match content.rest(start) {
-            [b'$', b'$', ..] => {
-                let from = start.after(2);
-                let find = || find_pair(content, from, b"$$", steps);
-                (2, self.two.get(from, find).filter(|to| to.at > from.at))
-            }
-            [b'$', next, ..] if !matches!(next, b' ' | b'\t') => {
-                let from = start.after(1);
-                (1, self.one.get(from, || find_dollar(content, from, steps)))
-            }
-            _ => (1, None),
+        let (length, answer) = match content.rest(start) {
+            [b'$', b'$', ..] => (2, &mut self.two),
+            [_, b' ' | b'\t', ..] => return (1, None),
+            _ => (1, &mut self.one),
         };
+        let from = start.after(length);
+        let to = answer.get(from, || find_dollars(content, from, length == 2, steps));
         let to = to.filter(|to| to.at + length <= content.end.at);
         let found = to.map(|to| marks::Found {
             from: start.after(length),
@@ -547,19 +542,33 @@ fn comment(content: &Content, start: Place, steps: &mut Steps) -> Option<marks::
     Some(marks::Found { from, to, after })
 }
 
-/// As [`find_pair`], for the `$` that ends maths. It has no white space before it, no digit after it, by
-/// `beside-text/inline-math--digit-after`, and is not escaped.
-fn find_dollar(content: &Content, start: Place, steps: &mut Steps) -> (u32, Option<Place>) {
+/// As [`find_pair`], for the `$` or the `$$` that ends maths and is not escaped. One `$` has no space before it, and no
+/// digit after it, by `beside-text/inline-math--digit-after`. A line ending can be there, by captures that are not in
+/// the corpus yet.
+fn find_dollars(
+    content: &Content,
+    start: Place,
+    is_display: bool,
+    steps: &mut Steps,
+) -> (u32, Option<Place>) {
     let block = Content::of_block(content.source, content.lines).unwrap_or(*content);
     let mut place = Some(start);
     while let Some(from) = place {
         let text = block.rest(from);
-        let before = std::iter::once(&b' ').chain(text);
-        let after = text.iter().skip(1).chain([&b' ']);
-        let ends = |((before, it), after): ((&u8, &u8), &u8)| {
-            *it == b'$' && !matches!(before, b' ' | b'\t' | b'\\') && !after.is_ascii_digit()
-        };
-        let at = before.zip(text).zip(after).position(ends);
+        let mut before = b'a';
+        let mut is_escaped = false;
+        let at = text.iter().enumerate().position(|(at, byte)| {
+            let after = text.get(at + 1);
+            let ends = if is_display {
+                after == Some(&b'$')
+            } else {
+                !matches!(before, b' ' | b'\t') && !after.is_some_and(u8::is_ascii_digit)
+            };
+            let is_end = *byte == b'$' && !is_escaped && ends;
+            is_escaped = *byte == b'\\' && !is_escaped;
+            before = *byte;
+            is_end
+        });
         steps.add(at.unwrap_or(text.len()) + 1);
         if let Some(at) = at {
             let found = from.after(offset(at));

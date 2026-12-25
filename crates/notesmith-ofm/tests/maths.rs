@@ -87,8 +87,8 @@ fn no_maths_and_no_comment_in_the_code_of_a_task() {
 fn text_after_a_block_of_maths_is_text() {
     check_pages(
         "$$\nx\n$$\na  b\n c",
-        "∫x</div>\n¶a b\nc</p>",
-        "∫x</div>\n¶a b<br>\nc</p>",
+        "∫x</div>\n¶a  b\nc</p>",
+        "∫x</div>\n¶a  b<br>\nc</p>",
     );
 }
 

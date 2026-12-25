@@ -263,6 +263,8 @@ pub(crate) fn interrupts_quote(source: &str, lines: &[Piece], steps: &mut Steps)
     };
     let text = line.text(source);
     interrupts_list(text, steps)
+        // Unlike a list, by captures that are not in the corpus yet.
+        || opens_maths(text, steps).is_some()
         || interrupts_with_list(text)
         || interrupts_with_html(text, steps)
         || code_indentation(text).is_some()
@@ -272,14 +274,14 @@ pub(crate) fn interrupts_quote(source: &str, lines: &[Piece], steps: &mut Steps)
 }
 
 /// Whether a line that belongs to an item only because it follows one of its lines ends the list instead. So does a
-/// comment, by `in-lists/comment--around-items`. That it ends a quote too is a guess, and so is all of it for maths.
+/// comment, by `in-lists/comment--around-items`. That it ends a quote too is a guess. Maths does not end the list, by
+/// captures that are not in the corpus yet.
 ///
 /// The list is that of remark-parse 8.0.3, `interruptList` in `lib/parser.js`, © Titus Wormer,
 /// © Christopher Jeffrey, MIT, see THIRD-PARTY.md.
 pub(crate) fn interrupts_list(line: &str, steps: &mut Steps) -> bool {
     let marks = line.trim_start_matches([' ', '\t']).as_bytes();
-    let Some(first @ (b'`' | b'~' | b'#' | b'*' | b'-' | b'_' | b'%' | b'$')) = marks.first()
-    else {
+    let Some(first @ (b'`' | b'~' | b'#' | b'*' | b'-' | b'_' | b'%')) = marks.first() else {
         return false;
     };
     steps.add(marks.iter().take_while(|byte| *byte == first).count());
@@ -287,7 +289,6 @@ pub(crate) fn interrupts_list(line: &str, steps: &mut Steps) -> bool {
         b'`' | b'~' => opening_fence(line).is_some(),
         b'#' => opening_hashes(line).is_some(),
         b'%' => opens_comment(line, steps).is_some(),
-        b'$' => opens_maths(line, steps).is_some(),
         _ => is_thematic_break(line, steps),
     }
 }
@@ -717,8 +718,13 @@ fn comment(
     Some(count)
 }
 
-/// Where the mark ends that opens maths.
+/// Where the mark ends that opens maths. `$$$$` alone in its line does too, by one capture that is not in the corpus yet.
+/// What that is with more or less of them, and what ends it, is open.
 fn opens_maths(line: &str, steps: &mut Steps) -> Option<usize> {
+    let content = line.trim_end_matches(' ');
+    if content.trim_start_matches([' ', '\t']) == "$$$$" {
+        return Some(content.len());
+    }
     opening_mark(line, "$$", steps)
 }
 
@@ -727,14 +733,16 @@ fn opens_maths(line: &str, steps: &mut Steps) -> Option<usize> {
 fn ends_maths(line: &str, steps: &mut Steps) -> Option<usize> {
     steps.add(line.len());
     let content = line.trim_end_matches(' ').strip_suffix("$$")?;
-    Some(content.len())
+    // The LaTeX ends before the spaces there.
+    Some(content.trim_end_matches(' ').len())
 }
 
 /// Adds maths of its own lines. Returns how many it has.
 ///
 /// Its content is what is between the marks, without the spaces right after the first one, by
 /// `math/boundary-dollar-marks-percent-on-opening-line`, and without the line endings next to the marks. But the last
-/// one stays if there is nothing in its line, by `math/boundary-dollar-marks-marks-below-text`, which is alone.
+/// one stays if there is nothing in its line, by `math/boundary-dollar-marks-marks-below-text`. Of two such lines only
+/// one counts, by a capture that is not in the corpus yet.
 fn maths(
     source: &str,
     lines: Lines,
@@ -749,10 +757,20 @@ fn maths(
         Some((index, line.start + offset(length), line.text_end))
     });
     let count = closing.map_or(lines.len(), |(index, ..)| index + 1);
+    let is_empty = |index: usize| lines.get(index).is_some_and(|it| it.start == it.text_end);
+    // Without the line that ends it, if there is nothing before the mark.
+    let is_mark =
+        |(index, at, _): (usize, u32, u32)| lines.get(index).is_some_and(|it| it.start == at);
+    let mut after = count - usize::from(closing.is_some_and(is_mark));
+    let ends_with_text = closing.is_some() && after == count;
+    while !ends_with_text && after > 2 && is_empty(after - 1) && is_empty(after - 2) {
+        steps.add(1);
+        after -= 1;
+    }
     if !tree.open(Kind::MathBlock, first.start) {
         return Some(count);
     }
-    let content = lines.iter().take(count).enumerate().map(|(index, line)| {
+    let content = lines.iter().take(after).enumerate().map(|(index, line)| {
         let mut part = line;
         if index == 0 {
             let rest = line.text(source).get(mark..).unwrap_or_default();

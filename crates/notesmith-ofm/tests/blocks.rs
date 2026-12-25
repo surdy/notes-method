@@ -754,10 +754,10 @@ fn what_starts_maths_as_a_block() {
     assert_eq!(short("    a\n    $$\n# a"), "[a/$$] (1 a)");
 }
 
-/// As a comment does. All of these are guesses.
+/// The list goes on, unlike below a comment. Captured, but not in the corpus yet.
 #[test]
 fn maths_ends_other_blocks() {
-    assert_eq!(short("- a\n$$\nx\n$$\nb"), "-‹a› ∫x∫ b");
+    assert_eq!(short("- a\n$$\nx\n$$\nb"), "-‹a ∫x∫ b›");
     assert_eq!(short("> a\n$$\nx\n$$\nb"), "«a» ∫x∫ b");
     assert_eq!(short("a\n    $$\nb"), "a/    $$/b");
 }
@@ -775,7 +775,21 @@ fn what_is_in_maths_as_a_block() {
     let source = "a\n$$\nx\n\n$$\n\n# b\n\n- c\n";
     assert_eq!(short(source), "a ∫x//∫ (1 b) -‹c›");
     // The spaces after the first mark go, but no others. Those of an item are none of the maths.
-    assert_eq!(short("$$ \t x \n  y \n z $$ \n"), "∫x /  y / z ∫");
+    assert_eq!(short("$$ \t x \n  y \n z $$ \n"), "∫x /  y / z∫");
+    assert_eq!(short("$$\n  x\n  y  $$\n"), "∫  x/  y∫");
+    // Of empty lines at its end one counts.
+    for source in [
+        "$$\nx\n\n$$\n",
+        "$$\nx\n\n\n$$\n",
+        "$$\nx\n\n\n\n$$\n",
+        "$$\nx\n\n",
+        "$$\nx\n\n\n",
+    ] {
+        assert_eq!(short(source), "∫x//∫", "{source:?}");
+    }
+    assert_eq!(short("$$\n\n$$\n"), "∫/∫");
+    assert_eq!(short("$$\n\n\nx\n\n\ny$$\n"), "∫//x///y∫");
+    assert_eq!(short("$$$$\n"), "∫∫");
     assert_eq!(short("- $$\n  x\n    y\n  $$\n"), "-‹∫x/  y∫›");
     // math/boundary-heading-right-after-the-end-in-quote
     assert_eq!(short("> $$\n> x\n> $$ # b\n>\n> c"), "«∫x/$$ # b//c∫»");
@@ -789,9 +803,7 @@ fn maths_in_a_text() {
     assert_eq!(short("a$x$b"), "a∑x∑b");
     assert_eq!(short("one$$s = vt$$two"), "one∑∑s = vt∑∑two");
     // math/boundary-space-after-opening, -space-before-closing, malformed-unclosed-inline
-    for source in [
-        "$ x$", "$x $", "$x", "$", "$$", "a $\tx$", "a $x\t$", "$$$$",
-    ] {
+    for source in ["$ x$", "$x $", "$x", "$", "$$", "a $\tx$", "a $x\t$", "$$$"] {
         assert_eq!(short(&format!("a c{source} b\n")), format!("a c{source} b"));
     }
     // beside-text/inline-math--digit-after, math/boundary-prices
@@ -821,6 +833,8 @@ fn maths_in_a_text() {
     assert_eq!(short("*a $x*y$ b*"), "/a $x/y$ b*");
     assert_eq!(short("$x %% y$ a %% b"), "∑x %% y∑ a %% b");
     assert_eq!(short("a %%$x%% b$ c"), "a ⟪$x⟫ b$ c");
+    // comments/boundary-open-math-within: what is in a comment has its end there, and the tag behind it counts.
+    assert_eq!(short("%%a $b%% #tag c$ #t2"), "⟪a $b⟫ ‹#tag› c$ ‹#t2›");
     // It ends with what it is in: in-emphasis/inline-math--with-underscores-bold, in-link-text/inline-math--simple-note-link,
     // in-tables/inline-math--pipe-escaped, math-block--pipes-bare
     assert_eq!(
@@ -857,19 +871,21 @@ fn maths_from_a_trial() {
     assert_eq!(short("- $$x$$\n- a $$y$$ b"), "-‹∑∑x∑∑›‹a ∑∑y∑∑ b›");
 }
 
-/// All of these are guesses.
+/// Captured, but not in the corpus yet, except where it says otherwise.
 #[test]
-fn maths_in_a_text_that_is_not_captured() {
+fn more_maths_in_a_text() {
     // White space next to `$$` is a part of it.
     assert_eq!(short("a $$ x $$ b"), "a ∑∑ x ∑∑ b");
-    // Marks without an end are text, both of them.
-    assert_eq!(short("$$x$ y"), "$$x$ y");
-    // A line ending is white space.
-    assert_eq!(short("a $x\n$ b"), "a $x/$ b");
-    assert_eq!(short("a $\nx$ b"), "a $/x$ b");
+    // One mark can start where two have no end. Two can have nothing in them.
+    assert_eq!(short("$$x$ y"), "$∑x∑ y");
+    assert_eq!(short("a $$$$ b$$"), "a ∑∑∑∑ b$$");
+    // A line ending is no white space.
+    assert_eq!(short("a $x\n$ b"), "a ∑x/∑ b");
+    assert_eq!(short("a $\nx$ b"), "a ∑/x∑ b");
     // `\\$` is escaped too.
-    assert_eq!(short("$x\\\\$ b$"), "∑x\\\\$ b∑");
-    assert_eq!(short("$$\\$$ a"), "∑∑\\∑∑ a");
+    assert_eq!(short("$x\\\\$ b$"), "∑x\\\\∑ b$");
+    assert_eq!(short("$$\\$$ a"), "$∑\\$∑ a");
+    assert_eq!(short("$$x\\\\$$ a"), "∑∑x\\\\∑∑ a");
     // The end of a link counts first.
     assert_eq!(short("[a $](b) c$"), "⦅a $→b⦆ c$");
 }
