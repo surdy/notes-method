@@ -70,7 +70,7 @@ impl fmt::Display for FolderProblem {
             ),
             Kind::Emptied => write!(
                 f,
-                "The folder {path} had notes and has none now. If it is on another drive, connect that. To use it as an empty vault, create a folder named .notesmith in it."
+                "The folder {path} had notes and has none now. If it is on another drive, connect that. If you deleted the notes on purpose, create a folder named .notesmith in it. It then opens as an empty vault."
             ),
         }
     }
@@ -494,6 +494,8 @@ mod tests {
         assert!(!problems.is_over("work", &dir.path().join("missing")).await);
 
         // What the message of the problem advises for an empty vault.
+        let message = problems.message("work").unwrap();
+        assert!(message.contains("on purpose, create a folder named .notesmith"));
         let settings = dir.path().join(".notesmith");
         fs::create_dir(&settings).unwrap();
         assert!(problems.is_over("work", dir.path()).await);

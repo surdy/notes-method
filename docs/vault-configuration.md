@@ -123,8 +123,13 @@ vault list` name the vault and the reason.
 
 It looks at the folders every five seconds, and before it writes for a request. So a vault
 closes soon after its drive is gone, and opens by itself when the drive is back, with its hooks,
-daily note, jobs and git sync. To use a folder that you emptied yourself, create a folder
-`.notesmith` in it.
+daily note, jobs and git sync.
+
+A vault without a folder `.notesmith` also closes when you delete or move away all of its notes
+at once, because that looks the same as a drive that is gone. If it was on purpose, create an
+empty folder `.notesmith` in the folder of the vault, for example with
+`mkdir /path/to/vault/.notesmith`. Within five seconds it opens as an empty vault. A new note in
+the folder does the same.
 
 ### AI agent discovery (`[agents]`)
 
