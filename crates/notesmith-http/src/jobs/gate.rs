@@ -162,6 +162,7 @@ mod tests {
             duration_ms: Some(1),
             writes: None,
             sections_written: None,
+            warning: None,
             last_success,
         }
     }

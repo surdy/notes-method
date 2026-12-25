@@ -93,12 +93,39 @@ See [AI Chat](ai-chat.md) for details on enabling read-write mode.
 
 The agent is a program on your computer that runs with your rights. Notesmith can only answer what the program asks about. What it does without asking depends on the program and on its own settings.
 
-It also runs in the folder of the vault, so it reads files there that are meant for agents: instruction files such as `CLAUDE.md` and `AGENTS.md`, and its own settings. **Rules and hooks in these settings can allow actions beforehand. Notesmith then gets no question to show you or to refuse, in read-only mode and in jobs as well:**
+It also runs in the folder of the vault, so it reads files there that are meant for agents: instruction files such as `CLAUDE.md` and `AGENTS.md`, and its own settings. **Rules and hooks in these settings can allow actions beforehand. Notesmith then gets no question to show you or to refuse.** What Notesmith can do about that depends on the program:
 
-- **Claude Code** reads `.claude/settings.json` and `.claude/settings.local.json`. It also saves grants there itself when you choose **Allow this session** or **Always allow** in read-write mode, and these stay when the session ends. Delete them from `.claude/settings.local.json` to be asked again. In read-only mode Notesmith never lets it save one. If the agent offers only a permanent permission there, the request is refused and the chat says why. Claude Code can leave these files out only together with `CLAUDE.md`, so Notesmith does not turn them off.
-- **GitHub Copilot** reads hooks, among others from `.github/hooks/`. It has no option to leave them out.
+- **Claude Code** reads `.claude/settings.json` and `.claude/settings.local.json`. In read-only sessions, headless runs and jobs without write permission included, Notesmith tells it to leave out the settings of the vault (see below). In read-write mode they count. It then also saves grants in them itself when you choose **Allow this session** or **Always allow**, and these stay when the session ends. Delete them from `.claude/settings.local.json` to be asked again. In read-only mode Notesmith never lets it save one. If the agent offers only a permanent permission there, the request is refused and the chat says why.
+- **GitHub Copilot** runs hooks and other commands that it finds in the folder, in every mode. It has no option to leave them out, so Notesmith only warns you (see below).
+- **Other agents** may have settings in the folder too. Notesmith neither turns these off nor warns about them.
 
 Look at such files when you open a vault that somebody else made or can change.
+
+### Claude Code in a read-only session
+
+These things in the vault do not count: the two settings files with their rules and hooks, the servers in `.mcp.json`, and the skills, commands, sub-agents, plugins and rules of the folder. Your own settings outside the vault, in `~/.claude`, still count, also a rule there that allows something.
+
+Claude Code then leaves out `CLAUDE.md` too, so Notesmith reads the text and passes it on:
+
+- `CLAUDE.md`, `.claude/CLAUDE.md` and `CLAUDE.local.md` of the vault folder, and the files that they import with `@path`, up to five steps deep. Paths in code do not count.
+- Only text files within the vault, and none in `.notesmith`, `.obsidian` or `.git`. Links that lead out of the vault are not followed, and neither are imports from your home folder.
+- At most 64 KiB and 50 files. The agent is told when something is left out.
+- Not `CLAUDE.md` in the folders below or above the vault folder, and not `.claude/rules/`. The agent can still read those in the vault as ordinary files.
+
+The text is read when the session starts. This was tested with version 0.16.2 of the adapter `@zed-industries/claude-code-acp`. Another adapter or version that does not know these options goes on as before: the session works, but the settings of the vault count.
+
+### GitHub Copilot and commands in the vault
+
+When a session starts, Notesmith looks for files with commands that Copilot runs by itself, and names them: in the chat panel, on the error output of a headless run, and in the log and the result of a job (`notesmith job list`). It blocks nothing. Some hooks can already run when the session starts, and the chat starts one when you open it.
+
+It looks in these places, which are those of Copilot CLI 1.0.129:
+
+- `.github/hooks/`, with the folders in it. Copilot runs these hooks without asking.
+- Hooks in `.github/copilot/settings.json` and `.claude/settings.json`, and in `settings.local.json` beside them, and servers with a command in `.mcp.json` and `.github/mcp.json`. Copilot runs these only if you have marked the folder as trusted in Copilot.
+
+If the vault is in a git repository, Copilot looks for these in the main folder of the repository, and for servers also in the folders between. Notesmith does the same.
+
+**No warning does not mean that a vault is safe.** Other versions can look in other places, and the instructions in a vault can still ask the agent for something you do not want.
 
 ## Filesystem and terminal access
 
@@ -151,6 +178,6 @@ Because you chose Allow once, the next edit to any note will prompt again.
 
 - What the agent asks about does not happen until you click an allow button.
 - Read-only mode gives the agent no Notesmith tools that change notes. For everything else that it asks about, you see a card.
-- A headless run or a job without write permission has nobody to ask, so every request is refused, whatever is granted in the chat. What the agent's own settings allow is not asked (see above).
+- A headless run or a job without write permission has nobody to ask, so every request is refused, whatever is granted in the chat. What the agent's own settings allow is not asked (see [above](#what-the-agent-program-does-by-itself)).
 - Denying a call does not break the session; the agent can attempt a different approach if you ask.
 - Always allow grants are per-vault, not global — granting a tool in one vault does not affect other vaults. They count only in read-write sessions.

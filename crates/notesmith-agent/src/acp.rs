@@ -53,10 +53,12 @@ use tokio::sync::{mpsc, oneshot};
 use tokio::task::JoinHandle;
 
 use crate::acp_client::{LocalIoHandler, await_exit};
+use crate::claude_md::vault_instructions;
 use crate::context::{EditorContext, VaultSummary, assemble_preamble};
 use crate::diag_log::AgentDiagnosticsLog;
 use crate::error::AgentError;
 use crate::event::{AgentEvent, ToolCall, ToolResult};
+use crate::folder_commands::{copilot_commands, starts_program};
 use crate::mcp::{McpBinding, ServerApproval};
 use crate::model::{ModelPicker, parse_model_picker};
 use crate::permission::{
@@ -598,6 +600,8 @@ pub struct AcpSession {
     pub(crate) program: String,
     pub(crate) args: Vec<String>,
     pub(crate) env: Vec<(String, String)>,
+    /// The built-in agent that this is, if it is one.
+    agent: Option<String>,
     working_dir: Option<PathBuf>,
     mcp: Option<McpBinding>,
     /// Stdio bridge used only when the agent does not advertise HTTP MCP
@@ -654,6 +658,7 @@ impl AcpSession {
             program: program.into(),
             args,
             env: Vec::new(),
+            agent: None,
             working_dir: None,
             mcp: None,
             mcp_stdio_fallback: None,
@@ -692,6 +697,7 @@ impl AcpSession {
     pub fn copilot(bin: Option<&str>) -> Self {
         let program = bin.filter(|b| !b.is_empty()).unwrap_or(DEFAULT_COPILOT_BIN);
         Self::new(program, vec!["--acp".to_string()])
+            .for_agent("copilot")
             .with_spawn_stdio_mcp_config(true)
             .with_server_approval(ServerApproval::AllowToolFlag)
     }
@@ -709,7 +715,9 @@ impl AcpSession {
                 vec!["--yes".to_string(), CLAUDE_ACP_PACKAGE.to_string()],
             ),
         };
-        let session = session.with_server_approval(ServerApproval::ClaudeOptions);
+        let session = session
+            .for_agent("claude")
+            .with_server_approval(ServerApproval::ClaudeOptions);
         session.with_setup_hint(format!(
             "Claude Code over ACP needs its adapter. Install Node.js and run \
              `npx --yes {CLAUDE_ACP_PACKAGE}` once, or set the agent binary to a \
@@ -742,6 +750,31 @@ impl AcpSession {
             "Gemini over ACP needs the Gemini CLI on your PATH; launch it with \
              `gemini --experimental-acp` (see https://github.com/google-gemini/gemini-cli).",
         )
+    }
+
+    /// Say which built-in agent this is. A command that the user set for it need not
+    /// show that.
+    pub fn for_agent(mut self, id: &str) -> Self {
+        self.agent = Some(id.to_string());
+        self
+    }
+
+    /// Whether this is the built-in agent with this id. The command tells for an agent
+    /// that the user added.
+    fn is_agent(&self, id: &str) -> bool {
+        match &self.agent {
+            Some(agent) => agent == id,
+            None => starts_program(&self.program, &self.args, id),
+        }
+    }
+
+    /// Files in the vault folder with commands that the agent program runs by itself, as
+    /// far as Notesmith knows them. They can allow actions without a question.
+    pub fn folder_commands(&self) -> Vec<String> {
+        match &self.working_dir {
+            Some(vault) if self.is_agent("copilot") => copilot_commands(vault),
+            _ => Vec::new(),
+        }
     }
 
     /// Run the agent in `working_dir` (the active vault's directory).
@@ -1003,15 +1036,29 @@ impl AcpSession {
     }
 
     /// What `session/new` and `session/load` say beside the standard fields.
+    ///
+    /// In a read-only session Claude Code leaves out the settings in the vault folder,
+    /// with their rules, hooks and servers, as these can allow actions beforehand. The
+    /// settings of the user still count. It then also leaves out `CLAUDE.md`, which
+    /// Notesmith passes itself. An adapter that does not know this ignores it.
     fn session_meta(&self) -> Option<Meta> {
-        match (self.server_approval, &self.approved_server) {
-            (ServerApproval::ClaudeOptions, Some(server)) => json!({
-                "claudeCode": { "options": { "allowedTools": [format!("mcp__{server}")] } }
-            })
-            .as_object()
-            .cloned(),
-            _ => None,
+        let mut meta = Meta::new();
+        let mut options = Meta::new();
+        if let (ServerApproval::ClaudeOptions, Some(server)) =
+            (self.server_approval, &self.approved_server)
+        {
+            options.insert("allowedTools".into(), json!([format!("mcp__{server}")]));
         }
+        if self.read_only && self.is_agent("claude") {
+            options.insert("settingSources".into(), json!(["user"]));
+            if let Some(text) = self.working_dir.as_deref().and_then(vault_instructions) {
+                meta.insert("systemPrompt".into(), json!({ "append": text }));
+            }
+        }
+        if !options.is_empty() {
+            meta.insert("claudeCode".into(), json!({ "options": options }));
+        }
+        (!meta.is_empty()).then_some(meta)
     }
 
     /// Materialize the spawn-time MCP config file for agents that reject
@@ -2090,6 +2137,67 @@ mod tests {
         let mut session = AcpSession::new("agent", vec![]).with_server_approval(flag);
         session.approve_reading();
         assert!(session.spawn_args().is_empty());
+    }
+
+    /// The settings of the vault folder can allow actions, those of the user stay.
+    #[test]
+    fn claude_leaves_out_the_settings_of_the_vault_in_read_only_sessions() {
+        let vault = tempfile::tempdir().unwrap();
+        std::fs::write(vault.path().join("CLAUDE.md"), "Be brief.").unwrap();
+        let in_vault = |session: AcpSession| session.in_dir(Some(vault.path().to_path_buf()));
+        let words = |words: &[&str]| words.iter().map(|w| w.to_string()).collect::<Vec<_>>();
+        let package = words(&["--yes", "@zed-industries/claude-code-acp"]);
+        let sessions = [
+            AcpSession::claude_code(None),
+            crate::descriptor("claude").unwrap().session(None),
+            // A command of the user, for the built-in agent and for one of their own.
+            AcpSession::new("/opt/wrapper", vec![]).for_agent("claude"),
+            AcpSession::new("npx", package),
+        ];
+        for session in sessions {
+            let session = in_vault(session.read_only(true));
+            let meta = json!(session.session_meta());
+            let options = json!({ "settingSources": ["user"] });
+            assert_eq!(meta["claudeCode"]["options"], options);
+            let text = meta["systemPrompt"]["append"].as_str().unwrap();
+            assert!(text.contains("Be brief."), "{text}");
+            assert_eq!(session.read_only(false).session_meta(), None);
+        }
+        // Together with the server that it need not ask about.
+        let mut session =
+            in_vault(vault_session(ServerApproval::ClaudeOptions, true)).for_agent("claude");
+        session.approve_reading();
+        let options = &json!(session.session_meta())["claudeCode"]["options"];
+        assert!(options["allowedTools"].is_array() && options["settingSources"].is_array());
+
+        for other in ["copilot", "codex", "gemini", "opencode"] {
+            let session = crate::descriptor(other).unwrap().session(None);
+            assert_eq!(in_vault(session).session_meta(), None);
+        }
+    }
+
+    #[test]
+    fn the_commands_in_the_vault_are_named_for_copilot_only() {
+        let vault = tempfile::tempdir().unwrap();
+        let hooks = vault.path().join(".github/hooks");
+        std::fs::create_dir_all(&hooks).unwrap();
+        std::fs::write(hooks.join("a.json"), "{}").unwrap();
+        let found = |session: AcpSession| {
+            let session = session.in_dir(Some(vault.path().to_path_buf()));
+            session.folder_commands()
+        };
+        let copilot = crate::descriptor("copilot").unwrap().session(None);
+        assert!(copilot.folder_commands().is_empty());
+        for session in [
+            copilot,
+            AcpSession::copilot(None),
+            AcpSession::new("/opt/wrapper", vec![]).for_agent("copilot"),
+            AcpSession::new("/opt/copilot", vec![]),
+        ] {
+            assert_eq!(found(session), [".github/hooks/a.json"]);
+        }
+        assert!(found(AcpSession::claude_code(None)).is_empty());
+        assert!(found(AcpSession::new("agent", vec![])).is_empty());
     }
 
     #[test]

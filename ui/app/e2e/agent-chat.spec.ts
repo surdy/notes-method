@@ -43,6 +43,7 @@ async function installFakeBridge(page: Page): Promise<void> {
 					calls.agent_start += 1;
 					return {
 						sessionId: SID,
+						folderCommands: ['.github/hooks/a.json'],
 						models: {
 							current: 'gpt-4o',
 							options: [
@@ -158,6 +159,11 @@ test('streams an agent turn through a write-permission grant to completion', asy
 	const agentPicker = page.getByLabel('Provider');
 	await expect(agentPicker).toBeVisible();
 	await expect(agentPicker).toHaveValue('copilot');
+
+	// Before the first message, the user learns what the agent runs by itself.
+	const note = page.getByRole('note').filter({ hasText: 'by itself' });
+	await expect(note).toContainText('Copilot runs commands from this vault by itself.');
+	await expect(note).toContainText('.github/hooks/a.json');
 
 	// Compose and send a prompt.
 	const composer = page.getByPlaceholder('Message the agent…');

@@ -378,11 +378,8 @@ was given in a session that may write. Such a session also answers the agent wit
 offers only a permanent option, because the Claude Code
 adapter saves an "always" in `.claude/settings.local.json` of the vault.
 
-What the agent's own settings in the vault folder allow is still not asked.
-The Claude Code adapter can be told to leave out the settings of the project
-(`settingSources`), but then it leaves out `CLAUDE.md` too. Copilot has no option
-to leave out the hooks of the folder. Notesmith changes neither, and the user
-documentation says so.
+What the agent's own settings in the vault folder allow is still not asked (see
+the amendment on these settings below).
 
 A request belongs to the session, mode, and window that it came from. The desktop
 bridge refuses it when that session ends, which it also does when the window is
@@ -413,3 +410,25 @@ other programs run. The path is checked as it was sent and again without links,
 with the rule for names that the note API uses (`is_reserved_folder`). A terminal
 cannot start in one of these folders either, but what a command then does cannot
 be limited here. The setting for local access therefore stays off by default.
+
+## Amendment (2026-12-25) — the agent's own settings in the vault folder
+
+The agent program runs in the vault folder and reads its own settings there. Rules
+and hooks in them can allow actions, and the client then gets no request.
+
+For Claude Code, a read-only session leaves them out. `session/new` and
+`session/load` carry `_meta.claudeCode.options.settingSources: ["user"]`, so the
+settings of the project and the local ones do not count, nor do its `.mcp.json`,
+skills, commands, sub-agents, plugins and rules. The settings of the user still do.
+`CLAUDE.md` is left out with them, so the client reads the instruction files of the
+vault folder with their imports and passes the text as `_meta.systemPrompt.append`.
+An option that keeps `CLAUDE.md` and leaves out the settings does not exist. An
+adapter that does not know these fields ignores them. Read-write sessions stay as
+they are, since the user approves there and may keep rules for that.
+
+Copilot has no such option. The client looks for files with commands in the places
+where Copilot reads them, and the desktop app, the CLI and the result of a job name
+them. This informs and does not block, and finding nothing proves nothing.
+
+Both go by the agent, also when the user has set another command for it. For an
+agent that the user added, the name of the program decides.

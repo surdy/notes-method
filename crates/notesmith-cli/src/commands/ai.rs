@@ -37,6 +37,7 @@ use notesmith_agent::{
     AgentEvent, AgentSession, McpBinding, PermissionDecider, PermissionDecision, PermissionRequest,
 };
 use notesmith_config::{GlobalConfig, detect_vault};
+use notesmith_http::jobs::run::WARNING_PREFIX;
 
 use crate::commands::vault::OutputFormat;
 
@@ -376,6 +377,10 @@ async fn drive_agent_turn(
         session = session.with_mcp_stdio_fallback(bridge);
     }
 
+    if let Some(warning) = notesmith_agent::folder_commands_warning(&session.folder_commands()) {
+        // The daemon takes this line into the result of a job.
+        eprintln!("{WARNING_PREFIX}{warning}");
+    }
     session.start().await?;
     session.send(prompt).await?;
 

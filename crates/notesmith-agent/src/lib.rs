@@ -16,10 +16,12 @@
 
 mod acp;
 mod acp_client;
+mod claude_md;
 mod context;
 mod diag_log;
 mod error;
 mod event;
+mod folder_commands;
 mod mcp;
 mod model;
 mod permission;
@@ -34,6 +36,7 @@ pub use context::{EditorContext, VaultSummary};
 pub use diag_log::{AgentDiagnosticsLog, DiagEntry, DiagKind};
 pub use error::AgentError;
 pub use event::{AgentEvent, ToolCall, ToolResult};
+pub use folder_commands::folder_commands_warning;
 pub use mcp::{
     McpBinding, RUN_ID_HEADER, ServerApproval, extra_mcp_bindings, load_mcp_config,
     server_name_for_namespaced_vault, server_name_for_vault,

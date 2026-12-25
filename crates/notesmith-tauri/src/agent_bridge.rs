@@ -582,6 +582,8 @@ pub struct StartSessionResult {
     /// thread so it can be resumed later (#262). `None` if the agent returned
     /// no session id.
     acp_session_id: Option<String>,
+    /// Files in the vault folder with commands that the agent runs by itself.
+    folder_commands: Vec<String>,
 }
 
 /// `notesmith://agent-event` payload.
@@ -717,9 +719,10 @@ impl AgentBridge {
         let state = self.sessions().begin(window, session_id, entry);
         let start = async {
             let mut session = build(state.clone()).await?;
+            let folder_commands = session.folder_commands();
             // Eagerly run the handshake so the model picker is available immediately.
             session.start().await.map_err(|e| e.to_string())?;
-            Ok(session)
+            Ok((session, folder_commands))
         };
         // Leaving `start` stops the agent.
         let started = tokio::select! {
@@ -730,13 +733,14 @@ impl AgentBridge {
         let mut sessions = self.sessions();
         let entry = sessions.started(session_id, &state);
         match (started, entry) {
-            (Ok(session), Some(entry)) => {
+            (Ok((session, folder_commands)), Some(entry)) => {
                 let result = StartSessionResult {
                     session_id: session_id.to_string(),
                     models: session.model_picker().as_ref().map(ModelPickerDto::from),
                     // The agent's resolved sessionId (fresh or resumed), so the caller can
                     // persist it per thread for later resume (#262).
                     acp_session_id: session.agent_session_id(),
+                    folder_commands,
                 };
                 let (commands, received) = mpsc::unbounded_channel();
                 let pump = tokio::spawn(run_session(session, received, emit));
@@ -1023,7 +1027,7 @@ fn resolve_session(agent: &str, cfg: &AgentsConfig) -> Result<AcpSession, String
             }
             match entry.command.as_deref().filter(|c| !c.is_empty()) {
                 Some(command) => {
-                    let mut session = custom_session(entry, command);
+                    let mut session = custom_session(entry, command).for_agent(agent);
                     if !descriptor.setup_hint.is_empty() {
                         session = session.with_setup_hint(descriptor.setup_hint);
                     }
@@ -1681,6 +1685,15 @@ mod tests {
         assert_eq!(session.env(), vec![("FOO".to_string(), "bar".to_string())]);
         // The descriptor's setup hint is preserved on an override.
         assert!(session.setup_hint().is_some());
+        // It is still known which agent this is, whatever the command is called.
+        let entry = cfg.entries.get_mut("copilot").unwrap();
+        entry.command = Some("/opt/wrapper".to_string());
+        let session = resolve_session("copilot", &cfg).expect("override resolves");
+        let vault = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(vault.path().join(".github/hooks")).unwrap();
+        std::fs::write(vault.path().join(".github/hooks/a.json"), "{}").unwrap();
+        let session = session.in_dir(Some(vault.path().to_path_buf()));
+        assert_eq!(session.folder_commands(), [".github/hooks/a.json"]);
     }
 
     #[test]

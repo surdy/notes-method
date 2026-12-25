@@ -71,6 +71,10 @@ pub struct JobRunRecord {
     /// no managed section (they may still have `writes >= 1`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sections_written: Option<Vec<String>>,
+    /// What the user should know about an agent run, whatever its outcome: that the vault
+    /// has commands which the agent program runs by itself.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub warning: Option<String>,
     /// When this job last SUCCEEDED (start time of that run), kept separately
     /// from `last_run` so a later failure does not erase it — same-day `after`
     /// gating (issue #282) needs "has this job succeeded today". Maintained by
@@ -192,6 +196,7 @@ mod tests {
             duration_ms: Some(1234),
             writes: None,
             sections_written: None,
+            warning: None,
             last_success: None,
         }
     }

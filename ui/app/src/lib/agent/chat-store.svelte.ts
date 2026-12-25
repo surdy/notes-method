@@ -115,6 +115,12 @@ export class ChatStore {
 	pendingPermission = $state<PermissionEvent | null>(null);
 	input = $state('');
 	errorMessage = $state<string | null>(null);
+	/**
+	 * Files in the vault with commands that the selected agent runs by itself, as found
+	 * at the last start of a session. They stay for a new chat with the same agent, whose
+	 * session starts only with the first message.
+	 */
+	folderCommands = $state<string[]>([]);
 
 	/** Discovered custom agents (personas), skills, and instructions (#210). */
 	customizations = $state<Customizations>(emptyCustomizations());
@@ -251,7 +257,10 @@ export class ChatStore {
 		const persona = this.activePersona;
 		if (persona?.backend) {
 			const backend = this.agents.find((a) => a.id === persona.backend && a.available);
-			if (backend) this.selectedAgent = backend.id;
+			if (backend && backend.id !== this.selectedAgent) {
+				this.selectedAgent = backend.id;
+				this.folderCommands = [];
+			}
 		}
 		if (persona?.model) this.selectedModel = persona.model;
 		// A persona carries its own read/write capability. Apply it synchronously
@@ -268,6 +277,7 @@ export class ChatStore {
 	selectAgent(id: string): void {
 		if (id === this.selectedAgent) return;
 		this.selectedAgent = id;
+		this.folderCommands = [];
 		// A different agent needs a fresh ACP session.
 		this.leaveSession();
 		this.modelPicker = null;
@@ -445,6 +455,7 @@ export class ChatStore {
 			this.sessionId = result.sessionId;
 			this.sessionReadOnly = startedReadOnly;
 			this.liveAcpSessionId = result.acpSessionId;
+			this.folderCommands = result.folderCommands;
 			this.modelPicker = result.models;
 			this.selectedModel = result.models?.current ?? this.selectedModel;
 			// Link the live agent session to the current thread so reopening it

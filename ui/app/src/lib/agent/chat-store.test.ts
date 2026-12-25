@@ -33,6 +33,7 @@ class MockAgentClient implements AgentClient {
 	models: StartSessionResult['models'] = null;
 	/** The agent-side ACP sessionId returned from startSession (#262). */
 	acpSessionId: string | null = null;
+	folderCommands: string[] = [];
 	/** The (rebuilt) ACP sessionId returned from setReadOnly (#262). */
 	readOnlyAcpSessionId: string | null = null;
 
@@ -50,7 +51,8 @@ class MockAgentClient implements AgentClient {
 		return {
 			sessionId: `sess-${this.startCalls.length}`,
 			models: this.models,
-			acpSessionId: this.acpSessionId
+			acpSessionId: this.acpSessionId,
+			folderCommands: this.folderCommands
 		};
 	}
 	async sendPrompt(sessionId: string, text: string, editor?: unknown): Promise<void> {
@@ -1187,5 +1189,51 @@ describe('ChatStore customizations & persona routing (#210/#212)', () => {
 		expect(client.readOnlyCalls).toEqual([{ sessionId: 'sess-1', readOnly: false }]);
 		expect(sessionsSet).toContainEqual({ threadId: 't-new-1', acpSessionId: 'acp-after-toggle' });
 		expect(store.threads.find((t) => t.id === 't-new-1')?.acp_session_id).toBe('acp-after-toggle');
+	});
+});
+
+describe('commands that the agent runs from the vault', () => {
+	async function openStore() {
+		const client = new MockAgentClient();
+		client.folderCommands = ['.github/hooks/a.json'];
+		const { api } = fakeTranscripts();
+		const store = new ChatStore('work', client, { transcripts: api });
+		await store.loadAgents();
+		await store.prepareSession();
+		return { client, store };
+	}
+
+	it('are known before the first message, also of the next chat', async () => {
+		const { client, store } = await openStore();
+		expect(client.prompts).toEqual([]);
+		expect(store.folderCommands).toEqual(['.github/hooks/a.json']);
+		store.newThread();
+		expect(store.sessionId).toBeNull();
+		expect(store.folderCommands).toEqual(['.github/hooks/a.json']);
+		// They are looked for again when a session starts.
+		client.folderCommands = [];
+		await store.prepareSession();
+		expect(store.folderCommands).toEqual([]);
+	});
+
+	it('are not shown for another agent', async () => {
+		const { store } = await openStore();
+		store.selectAgent('claude');
+		expect(store.folderCommands).toEqual([]);
+	});
+
+	it('are not shown for the other agent of a persona', async () => {
+		const { store } = await openStore();
+		store.agents = store.agents.map((agent) => ({ ...agent, available: true }));
+		const persona = { id: 'p', name: 'P', readOnly: true, backend: 'copilot', model: null };
+		const other = { ...persona, id: 'q', backend: 'claude' };
+		store.customizations = {
+			...store.customizations,
+			agents: [persona, other] as unknown as typeof store.customizations.agents
+		};
+		store.selectPersona('p');
+		expect(store.folderCommands).toEqual(['.github/hooks/a.json']);
+		store.selectPersona('q');
+		expect(store.folderCommands).toEqual([]);
 	});
 });
