@@ -4,6 +4,7 @@ use notesmith_config::{JobConfig, VaultConfig, migration};
 use notesmith_core::{NotesmithError, VaultPath, resolve_configured_script};
 use serde::{Deserialize, Serialize};
 
+use crate::prompt_render::is_valid_prompt_name;
 use crate::routes::{SidebarConfig, SidebarSection};
 
 // ── Sidebar config ───────────────────────────────────────────────────────────
@@ -220,6 +221,50 @@ pub fn refused_paths(
             let key = format!("jobs[{index}].command");
             check(key, resolve_configured_script(vault_root, command));
         }
+    }
+    errors.extend(refused_agent_jobs(&config.jobs, &saved.jobs));
+    errors
+}
+
+/// The agent jobs of `jobs` that are not in `saved`, do something else there, or are turned
+/// off there. By the setting that was changed.
+///
+/// An agent job starts a program that reads notes and acts on them while nobody watches. So
+/// only whoever can edit `vault.toml` decides that there is one. A request may still turn it
+/// off, remove it, and change when it runs.
+fn refused_agent_jobs(jobs: &[JobConfig], saved: &[JobConfig]) -> HashMap<String, String> {
+    let mut errors = HashMap::new();
+    let mut saved: Vec<&JobConfig> = saved.iter().filter(|job| job.agent.is_some()).collect();
+    for (index, job) in jobs.iter().enumerate() {
+        let Some(agent) = &job.agent else {
+            continue;
+        };
+        let does_the_same = |other: &&JobConfig| {
+            other.name == job.name && other.agent == job.agent && other.command == job.command
+        };
+        let is_allowed =
+            |other: &&JobConfig| does_the_same(other) && (other.enabled || !job.enabled);
+        if let Some(position) = saved.iter().position(is_allowed) {
+            // Each entry of the file stands for one job.
+            saved.remove(position);
+            continue;
+        }
+        let prompt = agent.config().map(|agent| agent.prompt.as_str());
+        let (key, message) = if saved.iter().any(does_the_same) {
+            (
+                "enabled",
+                "Agent jobs can only be turned on in the file .notesmith/vault.toml".to_string(),
+            )
+        } else if let Some(name) = prompt.filter(|name| !is_valid_prompt_name(name)) {
+            ("agent", format!("Invalid prompt name {name:?}"))
+        } else {
+            (
+                "agent",
+                "Agent jobs can only be added or changed in the file .notesmith/vault.toml"
+                    .to_string(),
+            )
+        };
+        errors.insert(format!("jobs[{index}].{key}"), message);
     }
     errors
 }

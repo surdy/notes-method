@@ -276,6 +276,7 @@ Update the vault configuration. Requires an `If-Match` header with the current c
 - Missing capture/daily folders produce warnings (non-blocking)
 - Folders must be inside the vault, and not in `.notesmith`, `.obsidian` or `.git`
 - Hook scripts and job commands must be in `.notesmith/scripts/` or `.notesmith/connectors/`
+- Agent jobs can only be added, changed and turned on in the file `.notesmith/vault.toml`. Turning one off, removing it, and changing `every`, `at`, `weekdays_only`, `timezone`, `after`, `timeout` and `success_when` is possible here too. See [Agent jobs](cli.md#job)
 - What `vault.toml` already has for the same setting may stay
 
 **Errors:**
@@ -1852,7 +1853,8 @@ returns `409` (the trigger is rejected, not queued).
 - `404` — vault or job not found
 - `409` — a run of this job is already in flight
 - `400` — the job has no runnable action (no `command`/`agent`, both at
-  once, or a malformed `agent` table)
+  once, a malformed `agent` table, or a prompt name that is no file name), or it
+  is an agent job that is turned off
 
 ---
 
