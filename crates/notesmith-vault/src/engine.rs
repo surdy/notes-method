@@ -1,6 +1,7 @@
 use crate::{
     parse_note,
     rename::{rename_over, rename_unlocked},
+    rename_new,
     temp_file::{TempFile, lock_changes},
 };
 use notesmith_core::{
@@ -74,6 +75,7 @@ impl VaultEngine for NativeVaultEngine {
         if let Some(conflict) = conflict(&destination, path, expected_hash)? {
             return Ok(conflict);
         }
+        refuse_read_only(&destination, path)?;
         if let Some(parent) = destination.parent() {
             fs::create_dir_all(parent).map_err(|err| write_error(err, path))?;
         }
@@ -101,73 +103,91 @@ impl VaultEngine for NativeVaultEngine {
     }
 
     fn move_path(&self, root: &Path, from: &VaultPath, to: &VaultPath) -> Result<()> {
-        move_note(root, from, to, None, false).map(drop)
+        let from_abs = from.resolve_for_writing(root)?;
+        let to_abs = to.resolve_for_writing(root)?;
+        if from_abs.is_dir() {
+            return Err(refused(from, "it is a folder, not a note"));
+        }
+        let metadata = fs::symlink_metadata(&from_abs).map_err(|err| read_error(err, from))?;
+        // The target of a relative link counts from the folder of the link. In another folder
+        // the link would lead elsewhere, possibly out of the vault.
+        if metadata.is_symlink()
+            && from_abs.parent() != to_abs.parent()
+            && fs::read_link(&from_abs).is_ok_and(|target| target.is_relative())
+        {
+            return Err(refused(
+                from,
+                "it is a relative link, which cannot move to another folder",
+            ));
+        }
+        if let Some(parent) = to_abs.parent() {
+            fs::create_dir_all(parent).map_err(|err| write_error(err, to))?;
+        }
+        rename_new(&from_abs, &to_abs).map_err(|err| move_error(err, from, to))
     }
 
-    fn move_unchanged(
+    fn move_changed(
         &self,
         root: &Path,
         from: &VaultPath,
         to: &VaultPath,
         expected_hash: &str,
+        content: &str,
         replace: bool,
     ) -> Result<WriteResult> {
-        let conflict = move_note(root, from, to, Some(expected_hash), replace)?;
-        Ok(conflict.unwrap_or_else(|| WriteResult::Written {
-            hash: expected_hash.to_string(),
-        }))
+        let from_abs = from.resolve_for_writing(root)?;
+        let to_abs = to.resolve_for_writing(root)?;
+        if from_abs.is_dir() {
+            return Err(refused(from, "it is a folder, not a note"));
+        }
+        // Before a folder is created for a move that is refused.
+        if let Some(conflict) = conflict(&from_abs, from, Some(expected_hash))? {
+            return Ok(conflict);
+        }
+        refuse_read_only(&from_abs, from)?;
+        if replace {
+            refuse_read_only(&to_abs, to)?;
+        }
+        if let Some(parent) = to_abs.parent() {
+            fs::create_dir_all(parent).map_err(|err| write_error(err, to))?;
+        }
+        // All that is slow, or that a full disk stops, comes before anything changes.
+        let temp = TempFile::write_like(&from_abs, &to_abs, content.as_bytes())
+            .map_err(|err| write_error(err, to))?;
+        {
+            // Nobody may save the note between the look at it and the second rename. If this process ends there, the note has moved with
+            // its old text, and the same change can be asked for again at its new place.
+            let _lock = lock_changes(&from_abs);
+            if let Some(conflict) = conflict(&from_abs, from, Some(expected_hash))? {
+                return Ok(conflict);
+            }
+            let rename = if replace {
+                rename_over
+            } else {
+                rename_unlocked
+            };
+            rename(&from_abs, &to_abs).map_err(|err| move_error(err, from, to))?;
+            temp.replace(&to_abs).map_err(|err| {
+                if let Err(error) = rename_unlocked(&to_abs, &from_abs) {
+                    tracing::error!("{from} is now {to}, without its changes: {error}");
+                }
+                write_error(err, to)
+            })?;
+        }
+        Ok(WriteResult::Written {
+            hash: blake3::hash(content.as_bytes()).to_hex().to_string(),
+        })
     }
 }
 
-/// Move a note, or return why its text is not the expected one.
-fn move_note(
-    root: &Path,
-    from: &VaultPath,
-    to: &VaultPath,
-    expected_hash: Option<&str>,
-    replace: bool,
-) -> Result<Option<WriteResult>> {
-    let from_abs = from.resolve_for_writing(root)?;
-    let to_abs = to.resolve_for_writing(root)?;
-    if from_abs.is_dir() {
-        return Err(refused(from, "it is a folder, not a note"));
+/// Fails if there is a note that nobody may write to. Replacing it would need no such right.
+fn refuse_read_only(note: &Path, path: &VaultPath) -> Result<()> {
+    match fs::metadata(note) {
+        Ok(file) if file.is_file() && file.permissions().readonly() => {
+            Err(NotesmithError::ReadOnly { path: path.clone() })
+        }
+        _ => Ok(()),
     }
-    // Before a folder is created for a move that is refused.
-    if let Some(conflict) = conflict(&from_abs, from, expected_hash)? {
-        return Ok(Some(conflict));
-    }
-    let metadata = fs::symlink_metadata(&from_abs).map_err(|err| read_error(err, from))?;
-    // The target of a relative link counts from the folder of the link. In another folder
-    // the link would lead elsewhere, possibly out of the vault.
-    if metadata.is_symlink()
-        && from_abs.parent() != to_abs.parent()
-        && fs::read_link(&from_abs).is_ok_and(|target| target.is_relative())
-    {
-        return Err(refused(
-            from,
-            "it is a relative link, which cannot move to another folder",
-        ));
-    }
-    if let Some(parent) = to_abs.parent() {
-        fs::create_dir_all(parent).map_err(|err| write_error(err, to))?;
-    }
-    // Nobody may save the note between the look at it and the move.
-    let _lock = lock_changes(&from_abs);
-    if let Some(conflict) = conflict(&from_abs, from, expected_hash)? {
-        return Ok(Some(conflict));
-    }
-    let rename = if replace {
-        rename_over
-    } else {
-        rename_unlocked
-    };
-    rename(&from_abs, &to_abs)
-        .map(|()| None)
-        .map_err(|err| match err.kind() {
-            ErrorKind::AlreadyExists => NotesmithError::AlreadyExists { path: to.clone() },
-            ErrorKind::NotFound => NotesmithError::NoteNotFound { path: from.clone() },
-            _ => write_error(err, to),
-        })
 }
 
 /// Whether a save must be refused, as the note is not the one that the caller has read.
@@ -204,6 +224,19 @@ fn read_error(err: io::Error, path: &VaultPath) -> NotesmithError {
             NotesmithError::NoteNotFound { path: path.clone() }
         }
         _ => name_error(err, path),
+    }
+}
+
+/// An error of a note that should get another path.
+fn move_error(err: io::Error, from: &VaultPath, to: &VaultPath) -> NotesmithError {
+    match err.kind() {
+        ErrorKind::AlreadyExists => NotesmithError::AlreadyExists { path: to.clone() },
+        ErrorKind::NotFound => NotesmithError::NoteNotFound { path: from.clone() },
+        ErrorKind::CrossesDevices => refused(
+            to,
+            "it is on another disk or file system, and notes cannot be moved between them",
+        ),
+        _ => write_error(err, to),
     }
 }
 

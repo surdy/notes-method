@@ -337,7 +337,7 @@ fn a_folder_renamed_during_a_save_keeps_no_hidden_file() {
     }
 }
 
-/// Somebody saves the note again and again while it is moved: only the expected text moves.
+/// Somebody saves the note while it is moved and changed: only the expected text is.
 #[test]
 fn a_text_saved_during_a_move_is_not_moved_unseen() {
     let root = tempfile::tempdir().unwrap();
@@ -348,42 +348,196 @@ fn a_text_saved_during_a_move_is_not_moved_unseen() {
         fs::write(root.path().join("n.md"), &old).unwrap();
         fs::write(root.path().join("to.md"), "in the way").unwrap();
         let start = Barrier::new(2);
-        let moved = thread::scope(|scope| {
-            scope.spawn(|| {
+        let (moved, saved) = thread::scope(|scope| {
+            let saver = scope.spawn(|| {
                 start.wait();
                 NativeVaultEngine
-                    .write(root.path(), &from, None, &new)
-                    .unwrap();
+                    .write(root.path(), &from, Some(&hash), &new)
+                    .unwrap()
             });
             start.wait();
-            thread::sleep(Duration::from_micros(10 * round as u64));
-            NativeVaultEngine
-                .move_unchanged(root.path(), &from, &to, &hash, true)
-                .unwrap()
+            thread::sleep(Duration::from_micros(5 * round as u64));
+            let moved = NativeVaultEngine
+                .move_changed(root.path(), &from, &to, &hash, "changed", true)
+                .unwrap();
+            (moved, saver.join().unwrap())
         });
-        let there = fs::read_to_string(root.path().join("to.md")).unwrap();
-        match moved {
-            WriteResult::Written { .. } => assert!(there == old, "round {round}: {there:.9}"),
-            WriteResult::Conflict { .. } => assert_eq!(there, "in the way", "round {round}"),
+        // One of the two is told that it came too late.
+        let is_moved = matches!(moved, WriteResult::Written { .. });
+        assert_ne!(is_moved, matches!(saved, WriteResult::Written { .. }));
+        let text = |name| fs::read_to_string(root.path().join(name)).ok();
+        if is_moved {
+            assert_eq!(
+                (text("n.md"), text("to.md").unwrap().as_str()),
+                (None, "changed")
+            );
+            assert_eq!(files(root.path()), 1);
+        } else {
+            assert!(text("n.md").unwrap() == new);
+            assert_eq!(text("to.md").unwrap(), "in the way");
+            assert_eq!(files(root.path()), 2);
         }
-        assert!(fs::read_to_string(root.path().join("n.md")).is_ok_and(|text| text == new));
     }
 }
 
-#[cfg(unix)]
+/// Whoever reads without the lock, and a crash, may find the old text at the new place, but never
+/// the new text at the old one: a rule may not match that any more.
 #[test]
-fn a_save_keeps_who_may_read_and_write_a_note() {
+fn a_moved_note_is_never_changed_at_its_old_place() {
+    let root = tempfile::tempdir().unwrap();
+    let hash = blake3::hash(b"old").to_hex().to_string();
+    let stop = AtomicBool::new(false);
+    thread::scope(|scope| {
+        let reader = scope.spawn(|| {
+            while !stop.load(Ordering::Relaxed) {
+                if let Ok(text) = fs::read_to_string(root.path().join("n.md"))
+                    && text == "changed"
+                {
+                    return false;
+                }
+            }
+            true
+        });
+        for _ in 0..ROUNDS {
+            fs::rename(write_beside(root.path()), root.path().join("n.md")).unwrap();
+            NativeVaultEngine
+                .move_changed(
+                    root.path(),
+                    &"n.md".into(),
+                    &"to.md".into(),
+                    &hash,
+                    "changed",
+                    true,
+                )
+                .unwrap();
+        }
+        stop.store(true, Ordering::Relaxed);
+        assert!(reader.join().unwrap(), "changed before it was moved");
+    });
+}
+
+fn write_beside(root: &Path) -> std::path::PathBuf {
+    let path = root.join("start");
+    fs::write(&path, "old").unwrap();
+    path
+}
+
+#[cfg(unix)]
+mod modes {
     use std::os::unix::fs::PermissionsExt;
 
-    let root = tempfile::tempdir().unwrap();
-    let note = root.path().join("n.md");
-    fs::write(&note, "old").unwrap();
-    for mode in [0o600, 0o666, 0o644, 0o444] {
-        fs::set_permissions(&note, fs::Permissions::from_mode(mode)).unwrap();
-        NativeVaultEngine
-            .write(root.path(), &"n.md".into(), None, "new")
-            .unwrap();
-        let saved = fs::metadata(&note).unwrap().permissions().mode() & 0o777;
-        assert_eq!(format!("{saved:o}"), format!("{mode:o}"));
+    use super::*;
+
+    fn set(note: &Path, mode: u32) {
+        fs::set_permissions(note, fs::Permissions::from_mode(mode)).unwrap();
     }
+
+    fn mode(note: &Path) -> String {
+        let mode = fs::metadata(note).unwrap().permissions().mode() & 0o777;
+        format!("{mode:o}")
+    }
+
+    #[test]
+    fn a_save_and_a_move_keep_who_may_read_and_write_a_note() {
+        let root = tempfile::tempdir().unwrap();
+        let (note, moved) = (root.path().join("n.md"), root.path().join("moved.md"));
+        let hash = blake3::hash(b"new").to_hex().to_string();
+        for wanted in [0o600, 0o666, 0o644] {
+            fs::write(&note, "old").unwrap();
+            fs::write(&moved, "in the way").unwrap();
+            set(&note, wanted);
+            NativeVaultEngine
+                .write(root.path(), &"n.md".into(), None, "new")
+                .unwrap();
+            assert_eq!(mode(&note), format!("{wanted:o}"));
+            NativeVaultEngine
+                .move_changed(
+                    root.path(),
+                    &"n.md".into(),
+                    &"moved.md".into(),
+                    &hash,
+                    "x",
+                    true,
+                )
+                .unwrap();
+            assert_eq!(mode(&moved), format!("{wanted:o}"));
+        }
+    }
+
+    #[test]
+    fn the_text_of_a_read_only_note_is_not_changed() {
+        let root = tempfile::tempdir().unwrap();
+        let (note, other) = (root.path().join("n.md"), root.path().join("other.md"));
+        let hash = blake3::hash(b"text").to_hex().to_string();
+        let (path, to) = (VaultPath::new("n.md"), VaultPath::new("other.md"));
+        for read_only in [&note, &other] {
+            for file in [&note, &other] {
+                let _ = fs::remove_file(file);
+                fs::write(file, "text").unwrap();
+            }
+            set(read_only, 0o444);
+            let name = read_only.file_name().unwrap().to_str().unwrap();
+            let engine = NativeVaultEngine;
+            for result in [
+                engine.write(root.path(), &name.into(), None, "new"),
+                engine.write(root.path(), &name.into(), Some(&hash), "new"),
+                engine.move_changed(root.path(), &path, &to, &hash, "new", true),
+            ] {
+                let error = result.unwrap_err();
+                assert!(
+                    matches!(&error, NotesmithError::ReadOnly { path } if path.as_str() == name),
+                    "{error}"
+                );
+            }
+            for file in [&note, &other] {
+                assert_eq!(fs::read_to_string(file).unwrap(), "text");
+            }
+            assert_eq!(mode(read_only), "444");
+            assert_eq!(files(root.path()), 2);
+        }
+    }
+}
+
+/// `/dev/shm` is in memory, and the folder for temporary files mostly is not.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_move_to_another_file_system_says_why_it_fails() {
+    use std::os::unix::fs::MetadataExt;
+
+    let Ok(elsewhere) = tempfile::tempdir_in("/dev/shm") else {
+        return;
+    };
+    let root = tempfile::tempdir().unwrap();
+    let device = |path: &Path| fs::metadata(path).unwrap().dev();
+    if device(elsewhere.path()) == device(root.path()) {
+        return;
+    }
+    std::os::unix::fs::symlink(elsewhere.path(), root.path().join("linked")).unwrap();
+    fs::write(root.path().join("n.md"), "text").unwrap();
+    fs::write(elsewhere.path().join("taken.md"), "in the way").unwrap();
+    let hash = blake3::hash(b"text").to_hex().to_string();
+    let (from, engine) = (VaultPath::new("n.md"), NativeVaultEngine);
+    for to in ["linked/n.md", "linked/taken.md"] {
+        let to = VaultPath::new(to);
+        let mut errors = vec![
+            engine
+                .move_changed(root.path(), &from, &to, &hash, "new", true)
+                .unwrap_err(),
+        ];
+        if to.as_str() == "linked/n.md" {
+            errors.push(engine.move_path(root.path(), &from, &to).unwrap_err());
+        }
+        for error in errors {
+            let error = error.to_string();
+            assert!(error.contains("another disk or file system"), "{error}");
+            assert!(!error.contains("os error"), "{error}");
+        }
+    }
+    assert_eq!(
+        fs::read_to_string(root.path().join("n.md")).unwrap(),
+        "text"
+    );
+    assert_eq!(files(elsewhere.path()), 1);
+    let there = fs::read_to_string(elsewhere.path().join("taken.md")).unwrap();
+    assert_eq!(there, "in the way");
 }

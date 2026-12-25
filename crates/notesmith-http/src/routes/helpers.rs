@@ -91,6 +91,17 @@ pub(crate) fn note_error(error: NotesmithError) -> (StatusCode, Json<Value>) {
                 Json(json!({ "error": error.to_string(), "path": path.as_str() })),
             );
         }
+        // Not a conflict: reading the note again does not help.
+        NotesmithError::ReadOnly { ref path } => {
+            return (
+                StatusCode::FORBIDDEN,
+                Json(json!({
+                    "error": "note_read_only",
+                    "message": error.to_string(),
+                    "path": path.as_str(),
+                })),
+            );
+        }
         NotesmithError::NoteNotFound { .. } => StatusCode::NOT_FOUND,
         NotesmithError::InvalidPath { .. } => StatusCode::BAD_REQUEST,
         _ => StatusCode::INTERNAL_SERVER_ERROR,

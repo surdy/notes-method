@@ -40,6 +40,14 @@ The answer is the same whether or not such a file exists. Paths that come from a
 
 A request that creates or replaces a note answers `409` if the folder of the note is moved or deleted at the same moment. Nothing was saved then.
 
+A request that would change the text of a note answers `403` if the note is marked as read-only, which means that nobody has the right to write to the file. The same is true for a routing rule that would replace such a note. Nothing is changed then. Moving, renaming and deleting such a note works.
+
+```json
+{ "error": "note_read_only", "message": "nothing was saved: a.md is read-only", "path": "a.md" }
+```
+
+A note cannot be moved into a linked folder that is on another disk or file system: `400`.
+
 ## Version Negotiation
 
 All daemon API and admin responses include compatibility headers:
@@ -1505,7 +1513,7 @@ Apply routing rules to move notes to their destinations. Routing applies configu
 }
 ```
 
-A text that somebody saves at the same moment is never replaced by an older one: it is read again, and filed by the rule that matches it. With `on_exists: overwrite`, the note at the destination is replaced in one step, and stays if the move fails.
+A text that somebody saves at the same moment is never replaced by an older one: it is read again, and filed by the rule that matches it. With `on_exists: overwrite`, the note at the destination is replaced in one step, and stays if the move fails. A note is moved and changed at once: requests that fail leave it unchanged at its old place.
 
 **Errors:** as for `route/preview`, and
 - `409` — there is a file at the destination already, or the note was saved again each time it was to be filed; it stays as it is. Notes of the request that were filed before it stay filed

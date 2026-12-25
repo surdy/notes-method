@@ -3917,15 +3917,16 @@ mod tests {
             NativeVaultEngine.move_path(root, from, to)
         }
 
-        fn move_unchanged(
+        fn move_changed(
             &self,
             root: &Path,
             from: &VaultPath,
             to: &VaultPath,
             expected_hash: &str,
+            content: &str,
             replace: bool,
         ) -> std::result::Result<WriteResult, NotesmithError> {
-            NativeVaultEngine.move_unchanged(root, from, to, expected_hash, replace)
+            NativeVaultEngine.move_changed(root, from, to, expected_hash, content, replace)
         }
     }
 

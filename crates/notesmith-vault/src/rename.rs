@@ -23,8 +23,9 @@ pub fn rename_new(from: &Path, to: &Path) -> io::Result<()> {
 pub(crate) fn rename_over(from: &Path, to: &Path) -> io::Result<()> {
     match rename_unlocked(from, to) {
         Err(error) if error.kind() == ErrorKind::AlreadyExists => {
-            if same_entry(from, to) {
-                // Hard links to one file: a rename would leave both names.
+            if same_entry(from, to) || is_link_to(from, to) {
+                // Of hard links to one file, a rename would leave both names. Of a link to the
+                // file itself, it would leave a link to nowhere, and no file.
                 fs::remove_file(from)
             } else {
                 fs::rename(from, to)
@@ -32,6 +33,16 @@ pub(crate) fn rename_over(from: &Path, to: &Path) -> io::Result<()> {
         }
         result => result,
     }
+}
+
+/// Whether `link` is a symbolic link that leads to `file`, which is none itself.
+fn is_link_to(link: &Path, file: &Path) -> bool {
+    fs::symlink_metadata(link).is_ok_and(|link| link.is_symlink())
+        && fs::symlink_metadata(file).is_ok_and(|file| !file.is_symlink())
+        && matches!(
+            (fs::canonicalize(link), fs::canonicalize(file)),
+            (Ok(link), Ok(file)) if link == file
+        )
 }
 
 /// [`rename_new`] for callers that hold [`lock_changes`].
@@ -165,6 +176,29 @@ mod tests {
         fs::hard_link(path("to"), path("link")).unwrap();
         rename_over(&path("link"), &path("to")).unwrap();
         assert_eq!(names(dir.path()), ["folder", "to"]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_to_the_replaced_file_does_not_become_a_link_to_itself() {
+        use std::os::unix::fs::symlink;
+
+        for (link, target) in [("link", "file"), ("folder/link", "../file")] {
+            let dir = tempfile::tempdir().unwrap();
+            let path = |name: &str| dir.path().join(name);
+            fs::create_dir(path("folder")).unwrap();
+            fs::write(path("file"), "text").unwrap();
+            symlink(target, path(link)).unwrap();
+            rename_over(&path(link), &path("file")).unwrap();
+            assert_eq!(fs::read_to_string(path("file")).unwrap(), "text");
+            fs::symlink_metadata(path(link)).unwrap_err();
+
+            // The other way round, the file takes the place of the link.
+            symlink(target, path(link)).unwrap();
+            rename_over(&path("file"), &path(link)).unwrap();
+            assert_eq!(fs::read_to_string(path(link)).unwrap(), "text");
+            fs::symlink_metadata(path("file")).unwrap_err();
+        }
     }
 
     #[test]

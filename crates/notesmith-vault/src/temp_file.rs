@@ -60,8 +60,13 @@ impl TempFile {
     /// Write `content` to a new file next to `destination`. If there is a note already, the
     /// file may be read and written by the same users.
     pub(crate) fn write(destination: &Path, content: &[u8]) -> io::Result<Self> {
+        Self::write_like(destination, destination, content)
+    }
+
+    /// Like [`TempFile::write`], for a file that takes the place of the note `like`.
+    pub(crate) fn write_like(like: &Path, destination: &Path, content: &[u8]) -> io::Result<Self> {
         let names = iter::repeat_with(|| temp_path(destination));
-        Self::write_to_one_of(names, content, mode_of(destination))
+        Self::write_to_one_of(names, content, mode_of(like))
     }
 
     fn write_to_one_of(
@@ -176,8 +181,17 @@ fn set_mode(file: &fs::File, path: &Path, mode: Option<u32>) {
     use std::os::unix::fs::PermissionsExt;
 
     let Some(mode) = mode else { return };
-    let is_set = |file: fs::Metadata| file.permissions().mode() & 0o777 == mode;
-    if !file.metadata().is_ok_and(is_set)
+    let current = file
+        .metadata()
+        .map(|file| file.permissions().mode() & 0o777);
+    // Too late to notice afterwards: others can open the file from the moment it is made.
+    #[cfg(test)]
+    assert_eq!(
+        *current.as_ref().unwrap() & !mode,
+        0,
+        "made with more rights"
+    );
+    if !current.is_ok_and(|current| current == mode)
         && let Err(error) = file.set_permissions(fs::Permissions::from_mode(mode))
     {
         tracing::warn!("{} does not get the mode {mode:o}: {error}", path.display());
@@ -246,6 +260,25 @@ mod tests {
             let name = temp.path().file_name().unwrap().to_str().unwrap();
             assert!(name.starts_with('.'), "{name}");
             assert!(!name.to_lowercase().ends_with(".md"), "{name}");
+        }
+    }
+
+    /// `set_mode` looks at the rights that the file has when it is made.
+    #[cfg(unix)]
+    #[test]
+    fn a_temporary_file_never_has_more_rights_than_the_note() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = tempfile::tempdir().unwrap();
+        let note = dir.path().join("n.md");
+        fs::write(&note, "old").unwrap();
+        for mode in [0o600, 0o400, 0o640, 0o666] {
+            fs::set_permissions(&note, fs::Permissions::from_mode(mode)).unwrap();
+            for destination in [&note, &dir.path().join("new.md")] {
+                let temp = TempFile::write_like(&note, destination, b"text").unwrap();
+                let made = fs::metadata(temp.path()).unwrap().permissions().mode() & 0o777;
+                assert_eq!(format!("{made:o}"), format!("{mode:o}"));
+            }
         }
     }
 

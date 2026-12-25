@@ -27,6 +27,10 @@ pub enum NotesmithError {
     #[error("Invalid path {path:?}: {reason}")]
     InvalidPath { path: String, reason: &'static str },
 
+    /// The user marked the note as read-only, so its text is not to be changed.
+    #[error("nothing was saved: {path} is read-only")]
+    ReadOnly { path: VaultPath },
+
     /// Another request or program moved the folder of a note while the note was written.
     #[error("nothing was saved at {path}: its folder was moved or deleted in the meantime")]
     FolderGone { path: VaultPath },
