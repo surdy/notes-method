@@ -387,9 +387,16 @@ documentation says so.
 A request belongs to the session, mode, and window that it came from. The desktop
 bridge refuses it when that session ends, which it also does when the window is
 destroyed or loads another page, also while the agent still starts. There is no time
-limit for the user's answer, but a request before the first message of the user is
-refused at once: the page does not know the session yet. Only the window that started
-a session can use it, and only that window gets its events.
+limit for the user's answer. The page chooses the id of a session and listens for its
+events before it starts the agent, so it also shows what the agent asks while it
+creates or loads a session. If the user refuses there and the agent cannot load the
+session, the start fails with that reason. A new session would take the place of the
+saved one.
+
+Only the window that started a session can use it: commands and answers are checked
+for their window. Events are sent to that window so that they do not show up in the
+others. That is no protection from a page that listens for them on purpose. All windows
+show the pages of the app.
 
 ## Amendment (2026-12-25) — local writes replace only what was read
 

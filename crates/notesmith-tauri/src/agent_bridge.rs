@@ -491,6 +491,10 @@ fn validate_companion_cache_entry(
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct StartSessionOptions {
+    /// The id of the session, which the page chooses so that it knows it before the agent
+    /// starts and asks for something. An older page leaves it out.
+    #[serde(default)]
+    session_id: Option<String>,
     vault: String,
     agent: String,
     read_only: bool,
@@ -714,7 +718,7 @@ impl AgentBridge {
         emit: impl Fn(AgentEvent) + Send + 'static,
     ) -> Result<StartSessionResult, String> {
         let entry = SessionEntry { opts, live: None };
-        let state = self.sessions().begin(window, session_id, entry);
+        let state = self.sessions().begin(window, session_id, entry)?;
         let start = async {
             let mut session = build(state.clone()).await?;
             // Eagerly run the handshake so the model picker is available immediately.
@@ -760,8 +764,10 @@ impl Default for AgentBridge {
     }
 }
 
-/// Send an event to the page of one window. The page listens for its own window too, as
-/// Tauri also gives such an event to those that listen for any.
+/// Send an event to the page of one window, so that it does not show up in the others. The
+/// page listens for its own window too, as Tauri also gives such an event to those that listen
+/// for any. This keeps nothing secret: a page can also listen for the events of another window.
+/// What protects a session is that commands and answers are checked for their window.
 fn send_to_window<R: Runtime>(
     app: &AppHandle<R>,
     window: &str,
@@ -1353,10 +1359,10 @@ pub async fn agent_start(
     bridge: tauri::State<'_, AgentBridge>,
     opts: StartSessionOptions,
 ) -> Result<StartSessionResult, String> {
-    let session_id = format!(
-        "sess-{}",
-        bridge.next_session.fetch_add(1, Ordering::Relaxed)
-    );
+    let session_id = opts.session_id.clone().unwrap_or_else(|| {
+        let number = bridge.next_session.fetch_add(1, Ordering::Relaxed);
+        format!("sess-{number}")
+    });
 
     spawn_session(&app, &bridge, &session_id, window.label(), opts).await
 }
@@ -1370,7 +1376,7 @@ pub async fn agent_prompt(
     editor: Option<EditorContextDto>,
 ) -> Result<(), String> {
     let mut sessions = bridge.sessions();
-    let session = sessions.of_user(window.label(), &session_id)?;
+    let session = sessions.of(window.label(), &session_id)?;
     session.send(SessionCommand::Prompt {
         text,
         editor: editor.map(EditorContext::from),
@@ -2074,8 +2080,9 @@ mod tests {
     }
 
     /// An agent that asks for permission as soon as it gets a session, and then again with
-    /// each message. It writes the answers to the file `answers`, and never answers
-    /// `session/new` if there is a file `hang`.
+    /// each message and choice of a mode. It loads a session only if that is allowed. It
+    /// writes the answers to the file `answers`, and never answers `session/new` if there is
+    /// a file `hang`.
     #[cfg(unix)]
     const ASKING_AGENT: &str = r#"
 cd "$0"
@@ -2087,9 +2094,14 @@ ask() {
 while read -r line; do
   id=$(echo "$line" | sed -E 's/.*"id":("[^"]*"|[0-9]+).*/\1/')
   case "$line" in
-    *'"initialize"'*) say "\"id\":$id,\"result\":{\"protocolVersion\":1,\"agentCapabilities\":{}}" ;;
+    *'"initialize"'*) say "\"id\":$id,\"result\":{\"protocolVersion\":1,\"agentCapabilities\":{\"loadSession\":true}}" ;;
     *'"session/new"'*) touch new; if [ -e hang ]; then exec sleep 1000; fi
-      ask; say "\"id\":$id,\"result\":{\"sessionId\":\"s\"}" ;;
+      ask; say "\"id\":$id,\"result\":{\"sessionId\":\"s\",\"modes\":{\"currentModeId\":\"x\",\"availableModes\":[{\"id\":\"x\",\"name\":\"X\"},{\"id\":\"y\",\"name\":\"Y\"}]}}" ;;
+    *'"session/load"'*|*'"session/set_mode"'*) ask
+      case "$answer" in
+        *'"yes"'*) say "\"id\":$id,\"result\":{}" ;;
+        *) say "\"id\":$id,\"error\":{\"code\":-32000,\"message\":\"not allowed\"}" ;;
+      esac ;;
     *'"session/prompt"'*) ask; say "\"id\":$id,\"result\":{\"stopReason\":\"end_turn\"}" ;;
   esac
 done
@@ -2110,18 +2122,21 @@ done
         }
     }
 
-    /// Start the agent above as `s` in the window `a`.
+    /// Start the agent above as `s` in the window `a`, and load the session `resume`.
     #[cfg(unix)]
     async fn host_asking_agent(
         bridge: &AgentBridge,
         dir: &std::path::Path,
         shown: mpsc::UnboundedSender<String>,
         events: mpsc::UnboundedSender<AgentEvent>,
+        resume: Option<&str>,
     ) -> Result<StartSessionResult, String> {
         let build = async |state| {
             let args = ["-c", ASKING_AGENT, dir.to_str().unwrap()].map(String::from);
             let decider = TestDecider(bridge.pending.clone(), state, shown);
-            Ok(AcpSession::new("sh", args.to_vec()).with_permission_decider(Arc::new(decider)))
+            Ok(AcpSession::new("sh", args.to_vec())
+                .with_permission_decider(Arc::new(decider))
+                .resume_from(resume.map(String::from)))
         };
         let emit = move |event| drop(events.send(event));
         let opts = session_opts("work", true);
@@ -2136,34 +2151,77 @@ done
 
     #[cfg(unix)]
     #[tokio::test]
-    async fn a_request_during_the_start_is_refused_and_later_ones_are_shown() {
+    async fn requests_are_shown_from_the_start_on() {
         let dir = tempfile::tempdir().unwrap();
         let bridge = AgentBridge::new();
-        let (shown, mut requests) = mpsc::unbounded_channel();
+        let (shown, mut requests) = mpsc::unbounded_channel::<String>();
         let (events, mut emitted) = mpsc::unbounded_channel();
-        let result = host_asking_agent(&bridge, dir.path(), shown, events).await;
+        let once = PermissionDecision::AllowOnce;
+        let mut allow = async || {
+            let request = soon(requests.recv()).await.unwrap();
+            assert!(!bridge.pending.answer("b", &request, once));
+            assert!(bridge.pending.answer("a", &request, once));
+        };
+        let start = host_asking_agent(&bridge, dir.path(), shown, events, None);
+        let (result, ()) = tokio::join!(start, allow());
         assert_eq!(result.unwrap().acp_session_id.as_deref(), Some("s"));
-        let answers = || std::fs::read_to_string(dir.path().join("answers")).unwrap();
-        assert!(answers().contains("\"no\""), "{}", answers());
-        assert!(requests.try_recv().is_err());
+
+        // Before the first message.
+        let (reply, chosen) = oneshot::channel();
+        let value = "y".to_string();
+        let choice = SessionCommand::SelectModel { value, reply };
+        let sent = bridge.sessions().of("a", "s").unwrap().send(choice);
+        sent.unwrap();
+        allow().await;
+        soon(chosen).await.unwrap().unwrap();
 
         let prompt = || SessionCommand::Prompt {
             text: "hi".to_string(),
             editor: None,
         };
-        assert!(bridge.sessions().of_user("b", "s").is_err());
-        let sent = bridge.sessions().of_user("a", "s").unwrap().send(prompt());
+        assert!(bridge.sessions().of("b", "s").is_err());
+        let sent = bridge.sessions().of("a", "s").unwrap().send(prompt());
         sent.unwrap();
-        let request = soon(requests.recv()).await.unwrap();
-        let once = PermissionDecision::AllowOnce;
-        assert!(bridge.pending.answer("a", &request, once));
+        allow().await;
         while !matches!(soon(emitted.recv()).await, Some(AgentEvent::Done { .. })) {}
-        assert!(answers().contains("\"yes\""), "{}", answers());
+        let answers = std::fs::read_to_string(dir.path().join("answers")).unwrap();
+        assert_eq!(answers.matches("\"yes\"").count(), 3, "{answers}");
 
         // The window is closed: the agent stops, and with it the events.
         bridge.leave_page("a");
         while soon(emitted.recv()).await.is_some() {}
         assert!(bridge.sessions().of("a", "s").is_err());
+    }
+
+    /// The page saves the id that it gets, so a new session would take the place of the
+    /// conversation that the agent still has.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_saved_session_is_loaded_if_that_is_allowed_and_kept_if_not() {
+        for allowed in [true, false] {
+            let dir = tempfile::tempdir().unwrap();
+            let bridge = AgentBridge::new();
+            let (shown, mut requests) = mpsc::unbounded_channel::<String>();
+            let (events, _emitted) = mpsc::unbounded_channel();
+            let start = host_asking_agent(&bridge, dir.path(), shown, events, Some("saved"));
+            let answer = async {
+                let request = soon(requests.recv()).await.unwrap();
+                let decision = if allowed {
+                    PermissionDecision::AllowOnce
+                } else {
+                    PermissionDecision::Deny
+                };
+                assert!(bridge.pending.answer("a", &request, decision));
+            };
+            let (result, ()) = tokio::join!(start, answer);
+            if allowed {
+                assert_eq!(result.unwrap().acp_session_id.as_deref(), Some("saved"));
+            } else {
+                let error = result.unwrap_err();
+                assert!(error.contains("was refused"), "{error}");
+            }
+            assert!(!dir.path().join("new").exists());
+        }
     }
 
     #[cfg(unix)]
@@ -2175,7 +2233,7 @@ done
             let bridge = AgentBridge::new();
             let (shown, _requests) = mpsc::unbounded_channel();
             let (events, mut emitted) = mpsc::unbounded_channel();
-            let start = host_asking_agent(&bridge, dir.path(), shown, events);
+            let start = host_asking_agent(&bridge, dir.path(), shown, events, None);
             let end = async {
                 while !dir.path().join("new").exists() {
                     tokio::time::sleep(std::time::Duration::from_millis(10)).await;
@@ -2222,6 +2280,7 @@ done
 
     fn session_opts(vault: &str, read_only: bool) -> StartSessionOptions {
         StartSessionOptions {
+            session_id: None,
             vault: vault.to_string(),
             agent: "copilot".to_string(),
             read_only,
