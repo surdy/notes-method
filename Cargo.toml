@@ -109,6 +109,7 @@ two_timer = "2"
 globset = "0.4"
 dirs = "6"
 tempfile = "3"
+rustix = { version = "1", features = ["fs"] }
 uuid = { version = "1", features = ["v4"] }
 subtle = "2"
 arboard = "3"

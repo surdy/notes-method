@@ -14,13 +14,15 @@
 //! `notesmith-document`, and a per-item failure logs a `WARN` and skips without
 //! aborting the batch (§9).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use chrono::{DateTime, SecondsFormat, Utc};
-use notesmith_core::{VaultEngine, VaultPath};
+use notesmith_core::{NotesmithError, VaultEngine, VaultName, VaultPath};
 use notesmith_document::{ChunkOptions, DocumentError, DocumentKind, parse_document};
-use notesmith_vault::{NativeVaultEngine, apply_save_pipeline};
+use notesmith_vault::{
+    NativeVaultEngine, apply_save_pipeline, create_note_at, numbered, parse_note,
+};
 use sha2::{Digest, Sha256};
 
 /// Frontmatter `status` for a successfully extracted document.
@@ -189,18 +191,19 @@ impl IngestWorker {
             .collect();
 
         let raw_files = self.scan_raw_files();
-        let raw_set: std::collections::HashSet<&str> =
-            raw_files.iter().map(|r| r.rel_path.as_str()).collect();
+        let raw_set: HashSet<&str> = raw_files.iter().map(|r| r.rel_path.as_str()).collect();
 
         let mut report = IngestReport::default();
+        // Notes that went along with a renamed raw file in this pass.
+        let mut followed = HashSet::new();
 
         for raw in &raw_files {
             let outcome = self.process_raw(
-                &engine,
                 raw,
                 &by_source_path,
                 &by_hash,
                 &raw_set,
+                &mut followed,
                 &mut report,
             );
             match outcome {
@@ -292,13 +295,14 @@ impl IngestWorker {
 
     fn process_raw(
         &self,
-        engine: &NativeVaultEngine,
         raw: &RawFile,
         by_source_path: &HashMap<&str, &Sidecar>,
         by_hash: &HashMap<&str, &Sidecar>,
-        raw_set: &std::collections::HashSet<&str>,
+        raw_set: &HashSet<&str>,
+        followed: &mut HashSet<String>,
         report: &mut IngestReport,
     ) -> Result<(), IngestError> {
+        let engine = &NativeVaultEngine;
         let bytes = match std::fs::read(&raw.abs_path) {
             Ok(bytes) => bytes,
             Err(error) => {
@@ -332,13 +336,13 @@ impl IngestWorker {
                 });
                 return Ok(());
             }
-            let outcome =
-                self.extract_and_write(engine, raw, &bytes, &current_hash, &sidecar.note_path)?;
+            let note = self.extract(raw, &bytes, &current_hash);
+            self.write_note(engine, &sidecar.note_path, &note.content)?;
             report.items.push(IngestItem {
                 source_path: raw.rel_path.clone(),
                 note_path: sidecar.note_path.clone(),
                 source_hash: current_hash.clone(),
-                outcome: promote_to_reingest(outcome),
+                outcome: promote_to_reingest(note.outcome),
             });
             return Ok(());
         }
@@ -346,11 +350,15 @@ impl IngestWorker {
         // Case 2: same content seen before at a path that no longer exists —
         // this is a rename/move; reuse the extracted body, don't re-extract.
         if let Some(sidecar) = by_hash.get(current_hash.as_str()) {
-            if !raw_set.contains(sidecar.source_path.as_str()) {
-                self.rename_note(engine, sidecar, raw, &current_hash, &expected_note)?;
+            // Only the first of several files with this content gets the old note.
+            if !raw_set.contains(sidecar.source_path.as_str())
+                && followed.insert(sidecar.note_path.clone())
+            {
+                let note_path =
+                    self.rename_note(engine, sidecar, raw, &current_hash, &expected_note)?;
                 report.items.push(IngestItem {
                     source_path: raw.rel_path.clone(),
-                    note_path: expected_note,
+                    note_path,
                     source_hash: current_hash.clone(),
                     outcome: ItemOutcome::Renamed,
                 });
@@ -359,27 +367,21 @@ impl IngestWorker {
         }
 
         // Case 3: a genuinely new raw file.
-        let outcome = self.extract_and_write(engine, raw, &bytes, &current_hash, &expected_note)?;
+        let note = self.extract(raw, &bytes, &current_hash);
+        let note_path = self.create_note(engine, &expected_note, &raw.rel_path, &note.content)?;
         report.items.push(IngestItem {
             source_path: raw.rel_path.clone(),
-            note_path: expected_note,
+            note_path,
             source_hash: current_hash.clone(),
-            outcome,
+            outcome: note.outcome,
         });
         Ok(())
     }
 
-    /// Extract `raw` and write its sidecar note. Returns the base outcome
+    /// Extract `raw` into the content of its sidecar note, with the base outcome
     /// (`Ingested` / `Failed` / `Unsupported`); callers map `Ingested` to
     /// `Reingested` when updating an existing note.
-    fn extract_and_write(
-        &self,
-        engine: &NativeVaultEngine,
-        raw: &RawFile,
-        bytes: &[u8],
-        current_hash: &str,
-        note_path: &str,
-    ) -> Result<ItemOutcome, IngestError> {
+    fn extract(&self, raw: &RawFile, bytes: &[u8], current_hash: &str) -> ExtractedNote {
         let mtime = file_mtime(&raw.abs_path);
         let filename = file_name(&raw.rel_path);
 
@@ -391,7 +393,7 @@ impl IngestWorker {
                 reason = "unsupported file type",
                 "recording unsupported raw file"
             );
-            let note = self.render_note(
+            let content = self.render_note(
                 filename,
                 &file_extension(&raw.rel_path),
                 &raw.rel_path,
@@ -402,8 +404,10 @@ impl IngestWorker {
                 Some("unsupported file type"),
                 "",
             );
-            self.write_note(engine, note_path, &note)?;
-            return Ok(ItemOutcome::Unsupported);
+            return ExtractedNote {
+                content,
+                outcome: ItemOutcome::Unsupported,
+            };
         };
 
         match parse_document(filename, bytes, &ChunkOptions::default()) {
@@ -414,7 +418,7 @@ impl IngestWorker {
                     .clone()
                     .unwrap_or_else(|| stem(filename).to_string());
                 let unit_field = format!("{}_count", parsed.meta.unit_label);
-                let note = self.render_note(
+                let content = self.render_note(
                     &title,
                     &parsed.meta.source_type,
                     &raw.rel_path,
@@ -425,8 +429,10 @@ impl IngestWorker {
                     None,
                     &parsed.text,
                 );
-                self.write_note(engine, note_path, &note)?;
-                Ok(ItemOutcome::Ingested)
+                ExtractedNote {
+                    content,
+                    outcome: ItemOutcome::Ingested,
+                }
             }
             Err(error) => {
                 let (status, outcome) = classify_error(&error);
@@ -437,7 +443,7 @@ impl IngestWorker {
                     status,
                     "recording failed/unsupported document"
                 );
-                let note = self.render_note(
+                let content = self.render_note(
                     stem(filename),
                     _kind.source_type(),
                     &raw.rel_path,
@@ -448,8 +454,7 @@ impl IngestWorker {
                     Some(&error.to_string()),
                     "",
                 );
-                self.write_note(engine, note_path, &note)?;
-                Ok(outcome)
+                ExtractedNote { content, outcome }
             }
         }
     }
@@ -463,7 +468,7 @@ impl IngestWorker {
         raw: &RawFile,
         current_hash: &str,
         new_note_path: &str,
-    ) -> Result<(), IngestError> {
+    ) -> Result<String, IngestError> {
         let mtime = file_mtime(&raw.abs_path);
         let note = self.render_note_with_body(
             file_name(&raw.rel_path),
@@ -473,11 +478,50 @@ impl IngestWorker {
             &sidecar.status,
             &sidecar.body,
         );
-        self.write_note(engine, new_note_path, &note)?;
-        if sidecar.note_path != new_note_path {
-            let _ = engine.delete(&self.vault_root, &VaultPath::new(sidecar.note_path.clone()));
+        if sidecar.note_path == new_note_path {
+            self.write_note(engine, new_note_path, &note)?;
+            return Ok(new_note_path.to_string());
         }
-        Ok(())
+        let note_path = self.create_note(engine, new_note_path, &raw.rel_path, &note)?;
+        let _ = engine.delete(&self.vault_root, &VaultPath::new(sidecar.note_path.clone()));
+        Ok(note_path)
+    }
+
+    /// Save the first note about `source_path`, and return where it is. A note that is about
+    /// something else keeps its name and its content; the new one gets a number then.
+    fn create_note(
+        &self,
+        engine: &NativeVaultEngine,
+        wanted: &str,
+        source_path: &str,
+        content: &str,
+    ) -> Result<String, IngestError> {
+        let content = apply_save_pipeline(content);
+        let wanted = VaultPath::new(wanted);
+        let mut path = wanted.clone();
+        for number in 1.. {
+            match create_note_at(&self.vault_root, &path, &content) {
+                Ok(_) => return Ok(path.to_string()),
+                Err(NotesmithError::AlreadyExists { .. }) => {}
+                Err(error) => return Err(write_error(&path, error)),
+            }
+            // Ours after all: another pass made it just now, or it is in a linked folder, which
+            // the scan does not enter. Without this, every pass would add one more.
+            if self.is_about(engine, &path, source_path) {
+                self.write_note(engine, path.as_str(), &content)?;
+                return Ok(path.to_string());
+            }
+            path = numbered(&wanted, number);
+        }
+        unreachable!("the numbers do not end")
+    }
+
+    fn is_about(&self, engine: &NativeVaultEngine, note: &VaultPath, source_path: &str) -> bool {
+        engine.read(&self.vault_root, note).is_ok_and(|content| {
+            parse_note(&VaultName::new(String::new()), note, &content)
+                .frontmatter
+                .is_some_and(|fields| fields.get_str("source_path") == Some(source_path))
+        })
     }
 
     fn write_note(
@@ -494,10 +538,7 @@ impl IngestWorker {
                 None,
                 &finalized,
             )
-            .map_err(|error| IngestError::Write {
-                path: note_path.to_string(),
-                reason: error.to_string(),
-            })?;
+            .map_err(|error| write_error(&VaultPath::new(note_path), error))?;
         Ok(())
     }
 
@@ -558,8 +599,8 @@ impl IngestWorker {
         format!("---\n{yaml}---\n\n{body}\n")
     }
 
-    /// Deterministic sidecar note path for a raw file: mirror its path under the
-    /// notes folder with the extension replaced by `.md`.
+    /// The sidecar note path wanted for a raw file: mirror its path under the
+    /// notes folder with the extension replaced by `.md`. [`Self::create_note`] adds a number if it is taken.
     fn note_path_for(&self, raw_rel: &str) -> String {
         let without_prefix = raw_rel
             .strip_prefix(&format!("{}/", self.raw_dir))
@@ -640,6 +681,19 @@ impl IngestWorker {
         }
         files.sort_by(|a, b| a.rel_path.cmp(&b.rel_path));
         files
+    }
+}
+
+/// The content of a sidecar note, and how the extraction went.
+struct ExtractedNote {
+    content: String,
+    outcome: ItemOutcome,
+}
+
+fn write_error(path: &VaultPath, error: NotesmithError) -> IngestError {
+    IngestError::Write {
+        path: path.to_string(),
+        reason: error.to_string(),
     }
 }
 

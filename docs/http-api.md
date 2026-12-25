@@ -425,7 +425,7 @@ Create a new note. The server writes `{folder}/{title}.md`, defaults `folder` to
 ```
 
 **Errors:**
-- `409` — note already exists
+- `409` — note already exists; `path` has its name, and it stays as it is. Of several requests for one name that arrive at once, one is successful.
 
 ### `PUT /api/v/{vault}/notes/{path...}`
 
@@ -592,6 +592,17 @@ Move a note to another vault-relative path.
   "from": "Follow Up.md",
   "to": "Customers/Acme/Follow Up.md"
 }
+```
+
+A move never replaces anything. A move onto the same path changes nothing and answers `200`, and one that only changes the case of letters works on file systems that ignore case.
+
+**Errors:**
+- `400` — a path that is not allowed
+- `404` — source note does not exist
+- `409` — there is a file or folder at the destination already; both notes stay as they are
+
+```json
+{ "error": "note already exists: Customers/Acme/Follow Up.md", "path": "Customers/Acme/Follow Up.md" }
 ```
 
 ### `POST /api/v/{vault}/notes-rename/{path...}`
@@ -1278,6 +1289,8 @@ Render a template with the given prompt values without creating a file.
 ### `POST /api/v/{vault}/templates/{name}/instantiate`
 
 Render a template and create the note at the computed output path. The save pipeline runs on the rendered content.
+
+An existing note is never replaced. If the name is taken, the new note gets a number, such as `Q2 Check-in (1).md`; `path` in the response is the name it has.
 
 **Request body:**
 ```json

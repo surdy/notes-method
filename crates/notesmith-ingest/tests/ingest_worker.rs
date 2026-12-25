@@ -376,3 +376,123 @@ fn ledger_records_failed_or_unsupported_for_broken_input() {
     }
     assert_eq!(ledger_entries(root).len(), 1);
 }
+
+fn note(root: &Path, name: &str) -> String {
+    fs::read_to_string(root.join("ingested").join(name)).unwrap()
+}
+
+fn notes(root: &Path) -> Vec<String> {
+    let mut names: Vec<_> = fs::read_dir(root.join("ingested"))
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+        .collect();
+    names.sort();
+    names
+}
+
+#[test]
+fn each_document_has_a_note_of_its_own() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    write_raw(root, "ingested/report.md", b"My own note\n");
+    write_raw(root, "raw/report.pdf", &sample_pdf(&["From the PDF"]));
+    write_raw(
+        root,
+        "raw/report.epub",
+        &sample_epub("Report", "Someone", "<p>From the EPUB</p>"),
+    );
+
+    let report = worker(root).run().unwrap();
+    assert_eq!(report.ingested(), 2);
+    assert_eq!(note(root, "report.md"), "My own note\n");
+    for item in &report.items {
+        let content = fs::read_to_string(root.join(&item.note_path)).unwrap();
+        assert!(
+            content.contains(&format!("source_path: {}\n", item.source_path)),
+            "{item:?}"
+        );
+    }
+    let all = ["report (1).md", "report (2).md", "report.md"];
+    assert_eq!(notes(root), all);
+
+    // The next pass has nothing to do, and a new version goes into the same note.
+    assert_eq!(worker(root).run().unwrap().unchanged(), 2);
+    write_raw(root, "raw/report.pdf", &sample_pdf(&["The second version"]));
+    let report = worker(root).run().unwrap();
+    assert_eq!((report.reingested(), report.unchanged()), (1, 1));
+    let item = report
+        .items
+        .iter()
+        .find(|item| item.outcome == ItemOutcome::Reingested)
+        .unwrap();
+    let content = fs::read_to_string(root.join(&item.note_path)).unwrap();
+    assert!(content.contains("The second version"), "{content}");
+    assert_eq!(notes(root), all);
+    assert_eq!(note(root, "report.md"), "My own note\n");
+}
+
+#[test]
+fn a_renamed_document_does_not_replace_a_note() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let pdf = sample_pdf(&["The text"]);
+    write_raw(root, "raw/draft.pdf", &pdf);
+    worker(root).run().unwrap();
+    write_raw(root, "ingested/final.md", b"My own note\n");
+
+    fs::rename(root.join("raw/draft.pdf"), root.join("raw/final.pdf")).unwrap();
+    let report = worker(root).run().unwrap();
+    assert_eq!(report.renamed(), 1);
+    assert_eq!(report.items[0].note_path, "ingested/final (1).md");
+    assert_eq!(notes(root), ["final (1).md", "final.md"]);
+    assert_eq!(note(root, "final.md"), "My own note\n");
+    assert!(note(root, "final (1).md").contains("The text"));
+
+    // Only one of two files with that content can take the note along.
+    fs::remove_file(root.join("raw/final.pdf")).unwrap();
+    write_raw(root, "raw/a.pdf", &pdf);
+    write_raw(root, "raw/final.pdf.pdf", &pdf);
+    let report = worker(root).run().unwrap();
+    assert_eq!((report.renamed(), report.ingested()), (1, 1));
+    assert_eq!(notes(root), ["a.md", "final.md", "final.pdf.md"]);
+    assert_eq!(worker(root).run().unwrap().unchanged(), 2);
+}
+
+/// As when somebody runs `ingest` while the daemon does.
+#[test]
+fn passes_at_the_same_time_make_one_note() {
+    const PASSES: usize = 4;
+    for _ in 0..10 {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        for number in 0..5 {
+            let text = format!("Talk {number}");
+            write_raw(root, &format!("raw/{number}.pdf"), &sample_pdf(&[&text]));
+        }
+        let start = std::sync::Barrier::new(PASSES);
+        std::thread::scope(|scope| {
+            for _ in 0..PASSES {
+                scope.spawn(|| {
+                    start.wait();
+                    worker(root).run().unwrap();
+                });
+            }
+        });
+        assert_eq!(notes(root), ["0.md", "1.md", "2.md", "3.md", "4.md"]);
+    }
+}
+
+/// The scan does not enter a linked folder. Its notes must not add up.
+#[cfg(unix)]
+#[test]
+fn a_note_in_a_linked_folder_is_updated() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("vault");
+    fs::create_dir(dir.path().join("elsewhere")).unwrap();
+    write_raw(&root, "raw/talk.pdf", &sample_pdf(&["Hello"]));
+    std::os::unix::fs::symlink("../elsewhere", root.join("ingested")).unwrap();
+    for _ in 0..3 {
+        worker(&root).run().unwrap();
+    }
+    assert_eq!(notes(&root), ["talk.md"]);
+}
