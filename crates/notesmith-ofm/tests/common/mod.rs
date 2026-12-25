@@ -158,6 +158,8 @@ pub fn all(bytes: usize) -> Vec<(&'static str, String)> {
         ("tags of Obsidian, apart", "#a "),
         ("tags of Obsidian in links", "[#a](b)"),
         ("numbers that are no tags", " #1"),
+        ("dollars before digits", "$1"),
+        ("dollars that stay open", "a $b "),
         ("mail signs", "@ "),
         ("code", "`a`"),
         ("code and text", "`a` "),

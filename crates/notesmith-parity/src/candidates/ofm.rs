@@ -3,10 +3,11 @@
 use super::{Candidate, Renderer};
 use crate::corpus::{Document, Vault};
 use crate::json::Json;
-use crate::metadata::Fields;
+use crate::metadata::{FRONTMATTER_ORDER, Fields, keys_in_order};
 use anyhow::{Context, anyhow};
 use notesmith_ofm::html::{self, Options};
 use notesmith_ofm::metadata::{self, Named, Position};
+use notesmith_ofm::properties::{Data, Mapping, Value};
 use notesmith_ofm::{Files, parse};
 use std::collections::{BTreeMap, HashMap};
 
@@ -111,7 +112,30 @@ impl Renderer for Open {
                 ("position", position(definition.position)),
             ])
         });
+        let frontmatter = metadata.frontmatter.as_ref();
+        let properties = frontmatter.and_then(|it| Some((it, it.properties.as_ref().ok()?)));
+        let names = metadata.frontmatter_links.iter().map(|link| {
+            Json::object([
+                ("key", Json::text(&link.key)),
+                ("link", Json::text(&link.link)),
+                ("original", Json::text(&link.original)),
+                ("displayText", Json::text(&link.shown)),
+            ])
+        });
+        let names = names.collect();
+        let values = properties.map(|(_, properties)| mapping(properties.iter()));
         Ok(Fields::from([
+            // Obsidian has a list for all notes with properties.
+            (
+                "frontmatterLinks".into(),
+                properties.map(|_| Json::List(names)),
+            ),
+            (
+                "frontmatterPosition".into(),
+                properties.map(|(frontmatter, _)| position(frontmatter.position)),
+            ),
+            (FRONTMATTER_ORDER.into(), values.as_ref().map(keys_in_order)),
+            ("frontmatter".into(), values),
             ("sections".into(), list(sections.collect())),
             ("headings".into(), list(headings.collect())),
             ("listItems".into(), list(items.collect())),
@@ -126,6 +150,22 @@ impl Renderer for Open {
             ("resolvedLinks".into(), counts(&metadata.resolved_links)),
             ("unresolvedLinks".into(), counts(&metadata.unresolved_links)),
         ]))
+    }
+}
+
+fn mapping(entries: Mapping) -> Json {
+    let entry = |(key, value): (Value, _)| (key.text().unwrap_or_default().into(), json(value));
+    Json::Object(entries.map(entry).collect())
+}
+
+fn json(value: Value) -> Json {
+    match value.data() {
+        Data::Bool(value) => Json::Bool(value),
+        Data::Number(number) => Json::float(number),
+        Data::Text(text) => Json::text(text),
+        Data::List(items) => Json::List(items.map(json).collect()),
+        Data::Mapping(entries) => mapping(entries),
+        _ => Json::Null,
     }
 }
 
@@ -229,6 +269,34 @@ mod tests {
             Some(r##"[{tag: "#b", position: {start: 3, end: 5}}]"##)
         );
         assert_eq!(tags("#1\n"), None);
+    }
+
+    #[test]
+    fn has_the_properties_of_a_note_that_has_any() {
+        let properties = |note: &str| {
+            let vault = vault(note.as_bytes(), "");
+            let fields = Ofm.open(&vault).metadata(&vault.documents[0]).unwrap();
+            let names = [
+                "frontmatter",
+                FRONTMATTER_ORDER,
+                "frontmatterPosition",
+                "frontmatterLinks",
+            ];
+            names.map(|name| fields[name].as_ref().map(ToString::to_string))
+        };
+        let note = "---\nb: [-0, ~, true]\n1: '[[c#d]]'\n---\n";
+        let expected = [
+            r#"{1: "[[c#d]]", b: [-0, null, true]}"#,
+            r#"["1", "b"]"#,
+            "{start: 0, end: 37}",
+            r#"[{key: "1", link: "c#d", original: "[[c#d]]", displayText: "c > d"}]"#,
+        ];
+        assert_eq!(properties(note).map(Option::unwrap_or_default), expected);
+        // Obsidian has a list also if there are no links.
+        let [.., links] = properties("---\na: 1\n---\n");
+        assert_eq!(links.as_deref(), Some("[]"));
+        assert_eq!(properties("---\na: [\n---\n"), [const { None }; 4]);
+        assert_eq!(properties("a: 1\n"), [const { None }; 4]);
     }
 
     #[test]

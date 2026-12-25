@@ -84,6 +84,8 @@ fn a_tag_starts_after_white_space_or_where_a_text_starts() {
         "(#one) -#three ,#four /#five",
     );
     check_paragraph("文字#tag 。#tag", "文字#tag 。#tag");
+    // No capture.
+    check_paragraph("a\t#b", "a\t{#b}");
     // tags/boundary-adjacent, boundary-emphasised, in-emphasis/tag--plain-underscores
     check_paragraph("#one#two", "{#one}{#two}");
     check_paragraph("*#one* **#two**", "<em>{#one}</em> <strong>{#two}</strong>");

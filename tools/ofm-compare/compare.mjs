@@ -89,6 +89,11 @@ function parse(texts) {
       const [depth, kind, start, end, definition] = line.split(' ')
       const source = bytes.subarray(+start, +end).toString()
       const node = { kind, start: units(+start), end: units(+end), source, children: [] }
+      // One that is a block has its indentation in remark-parse 8.
+      while (kind === 'BlockId' && depth === '1' && /[ \t]/.test(text[node.start - 1 + (text.startsWith(mark) ? 1 : 0)])) {
+        node.start -= 1
+        node.source = ` ${node.source}`
+      }
       if (definition) node.definition = units(+definition)
       open[depth - 1].children.push(node)
       open[depth] = node
@@ -101,7 +106,7 @@ function parse(texts) {
 const value = ({ kind, source, children }) =>
   kind === 'Escape' ? source.slice(1).replace(/\r\n?/g, '\n')
   : kind === 'Entity' ? decode(source)
-  : kind === 'Text' || kind === 'Tag' ? source.replace(/\r\n?/g, '\n')
+  : ['Text', 'Tag', 'BlockId'].includes(kind) ? source.replace(/\r\n?/g, '\n')
   : children.filter((child) => child.kind !== 'Info').map(value).join('')
 
 // A part of a link, or nothing.
@@ -137,6 +142,8 @@ function ours(blocks) {
       const [, lang, meta] = /^([ \t]?[^ \t]*)[ \t]*([^]*)$/.exec(info ? value(info) : '')
       return ['code', start, end, lang, withoutEnd(meta), value(block)]
     }
+    // For remark-parse 8, a paragraph of its own.
+    if (kind === 'BlockId') return ['text', 0, start, end, [source]]
     // `Heading(1)`
     const level = /\d/.exec(kind)?.[0] ?? 0
     return ['text', +level, start, end, ourInlines(children)]
@@ -287,7 +294,7 @@ function next(below) {
 const general = [
   'a', 'b c', 'é', '🎉', ' ', '  ', '   ', '    ', '\t', '\n', '\n', '\n\n', '\r\n', '\r', '\u00a0',
   '\u000b', '\f', '\u2028', '\u0085', '\ufeff', '*', '_', '`', '[', ']', '\\', '|', '$', '~',
-  '#', '# ', '\n## ', ' ##', '\n===', '\n---', '\n***\n', '- - -', '_ __',
+  '#', '^', ' ^b', '\n^b', '# ', '\n## ', ' ##', '\n===', '\n---', '\n***\n', '- - -', '_ __',
 ]
 const code = [
   '`', '`', '``', '```', '````', '\n```', '\n~~~', '\n  ```', '~~~~', '\n', '\n', '\r\n', '\r', '\n    ',
@@ -313,7 +320,7 @@ const names = [
   '<x://', '<a@b', '<mailto:', '<b c="', '">', '\n> ', '- ', '\n# ', '\n    ', '&amp;', '&lt', '&#106;', '&#0;', '&Aacute', '&hellip',
 ]
 const marks = [
-  '*', '*', '*', '**', '**', '***', '****', '_', '_', '__', '__', '___', '~~', '~~', '~', '~~~', '\\', '\\', '\\*', '\\_', '\\~',
+  '^', ' ^b', '*', '*', '*', '**', '**', '***', '****', '_', '_', '__', '__', '___', '~~', '~~', '~', '~~~', '\\', '\\', '\\*', '\\_', '\\~',
   'a', 'a', 'b', '1', 'é', '🎉', ' ', ' ', '  ', '\t', '\u00a0', '\u2028', '\n', '\n', '  \n', '\r\n', '\\\n', '\n> ', '\n\n',
   '`', '`', '``', '<b c="', '">', '<b>', '</b>', '<!--', '-->', '<x://', '<a@b>', '>', '<?', '?>', '&amp', '&lt;', '[', ']', '!', '|',
 ]
@@ -342,8 +349,11 @@ const texts = (pieces, starts) =>
 // Obsidian's comments can hide blocks, and remark-parse 8 has none. A `==` ends an address without markers, if there
 // was one before it. A tag takes a `_`, and what would be an address, both of which are something else without tags.
 const isAddress = /www\.|:\/\/|@/i
+// It can be behind an address or an escape too, so only what an entity has is none.
+const inTag = '(?:[-_/]|[^\\s\\u2000-\\u206f!-/:-@[-`{-~])'
+const isTag = new RegExp(`(?<!(?<!\\\\)&)#${inTag}*(?:_|(?<=www)\\.|://|[\\w.+-]*@)`, 'iu')
 const isOther = (text) =>
-  /%%/.test(text) || /#\S*_/.test(text) || (/#\S/.test(text) && isAddress.test(text)) || (/==[^]*==/.test(text) && isAddress.test(text))
+  /%%/.test(text) || isTag.test(text) || (/==[^]*==/.test(text) && isAddress.test(text))
 const hasTable = (blocks) => blocks.some((block) => block[0] === 'table' || (Array.isArray(block.at(-1)) && ['quote', 'item', 'list'].includes(block[0]) && hasTable(block.at(-1))))
 // In a table, remark-parse 8 keeps a space after a backslash at the end of a cell, unlike the captures.
 const isOtherTable = (text, blocks) => /\\[ \t]+(\||[\r\n]|$)/.test(text) && hasTable(blocks)
