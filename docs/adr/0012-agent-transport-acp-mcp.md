@@ -386,7 +386,8 @@ bridge refuses it when that session ends, which it also does when the window is
 destroyed or loads another page, also while the agent still starts. There is no time
 limit for the user's answer. The page chooses the id of a session and listens for its
 events before it starts the agent, so it also shows what the agent asks while it
-creates or loads a session. If the user refuses there and the agent cannot load the
+creates or loads a session. A session that the page has ended does not start any more,
+also if the command to end it comes first. If the user refuses there and the agent cannot load the
 session, the start fails with that reason. A new session would take the place of the
 saved one.
 
@@ -418,7 +419,11 @@ last one too, so that all parts together are the text that may be replaced.
 `fs/read_text_file` and `fs/write_text_file` refuse everything in `.notesmith`,
 `.obsidian` and `.git`, at any depth. These folders hold scripts and hooks that
 other programs run. The path is checked as it was sent and again without links,
-with the rule for names that the note API uses (`is_reserved_folder`). A terminal
+with the rule for names that the note API uses (`is_reserved_folder`), and once more
+where it counts: on the file that was opened, and under the lock right before a file
+is replaced. A file with several names is compared with the files in the first levels
+of the settings folders right in the vault. A full search of the vault for links is
+not made, as each access would need it. A terminal
 cannot start in one of these folders either, but what a command then does cannot
 be limited here. The setting for local access therefore stays off by default.
 

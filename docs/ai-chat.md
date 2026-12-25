@@ -71,7 +71,7 @@ Notesmith also establishes the session eagerly when the panel opens (so the mode
 
 ## Choosing a Model
 
-Once a session is connected, a **Model** dropdown appears next to the Agent dropdown. It shows the models available for the active agent. Select a different model and the change takes effect immediately for subsequent turns.
+Once a session is connected, a **Model** dropdown appears next to the Agent dropdown. It shows the models available for the active agent. Select a different model and the change takes effect immediately for subsequent turns, and also holds for new conversations with the same agent while the panel is open.
 
 The Model picker is only visible after the session connects successfully. If you don't see it yet, wait for the agent to connect or send your first message.
 
@@ -151,7 +151,7 @@ ones. Messages that weren't grounded in vault notes show no sources control.
 
 ## Stop and Regenerate
 
-While the agent is replying, the **Send** button becomes a **Stop** button. Click it to cancel the in-flight response immediately.
+While the agent is replying, the **Send** button becomes a **Stop** button. Click it to cancel the in-flight response immediately. This also works while the agent still starts or waits for a permission, which is then refused. It stops the agent program, and your next message starts it again. If the agent can load a conversation, it goes on where it was. What you allowed for the session has to be allowed again.
 
 Once a turn completes, a **↻ Regenerate** link appears below the composer. Click it to re-run the last user message and get a fresh response — useful when the first answer wasn't quite right.
 

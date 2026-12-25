@@ -145,6 +145,12 @@ export class ChatStore {
 	private startingSessionId: string | null = null;
 	/** Sessions that were left while their agent started, until that has ended. */
 	private leftStarts = new Set<string>();
+	/** Counts the conversations that were shown, to notice when the user went to another. */
+	private chat = 0;
+	/** The model that the user or a persona chose. Each new session gets it. */
+	private chosenModel: string | null = null;
+	/** Nobody listens any more, so no agent may start. */
+	private disposed = false;
 	/**
 	 * Monotonic token bumped on every explicit context switch (new/open thread,
 	 * agent/persona change). An in-flight {@link ensureSession} captures it and
@@ -196,17 +202,23 @@ export class ChatStore {
 		this.unsubscribers.push(
 			this.client.onPermission((p) => {
 				// Not one of a chat that was left.
-				if (p.sessionId === (this.sessionId ?? this.startingSessionId)) {
+				if (this.isCurrent(p.sessionId)) {
 					this.pendingPermission = p;
 				} else if (this.leftStarts.has(p.sessionId)) {
 					// It was told to stop before it was there.
-					this.stopQuietly(p.sessionId);
+					void this.stopQuietly(p.sessionId);
 				}
 			})
 		);
 	}
 
+	/** Whether this is the session of the chat, also while its agent starts. */
+	private isCurrent(sessionId: string): boolean {
+		return sessionId === (this.sessionId ?? this.startingSessionId);
+	}
+
 	dispose(): void {
+		this.disposed = true;
 		for (const u of this.unsubscribers) u();
 		this.unsubscribers = [];
 	}
@@ -272,14 +284,17 @@ export class ChatStore {
 				this.folderCommands = [];
 			}
 		}
-		if (persona?.model) this.selectedModel = persona.model;
+		if (persona?.model) {
+			this.selectedModel = persona.model;
+			this.chosenModel = persona.model;
+		}
 		// A persona carries its own read/write capability. Apply it synchronously
 		// here so the fresh session below is prepared with the right scope (the
 		// session reset below means there is no live session to forward to).
 		if (persona) this.readOnly = persona.readOnly;
 		// Persona/instructions change ⇒ fresh ACP session so the new preamble and
 		// any backend/model switch take effect on the next turn.
-		this.leaveSession();
+		void this.leaveSession();
 		this.modelPicker = null;
 		void this.prepareSession();
 	}
@@ -289,18 +304,20 @@ export class ChatStore {
 		this.selectedAgent = id;
 		this.folderCommands = [];
 		// A different agent needs a fresh ACP session.
-		this.leaveSession();
+		void this.leaveSession();
 		this.modelPicker = null;
 		this.selectedModel = null;
+		this.chosenModel = null;
 		// Re-establish eagerly so the model picker reflects the new agent.
 		void this.prepareSession();
 	}
 
 	/**
-	 * Go on without the live session: refuse what it still asks and stop its agent.
-	 * Nobody would answer its requests any more.
+	 * Go on without the session, also if its agent still starts: refuse what it asks, stop
+	 * it, and end the turn, whose last event does not arrive any more. Whoever waits for the
+	 * session notices by {@link sessionStartGeneration}.
 	 */
-	private leaveSession(): void {
+	private async leaveSession(): Promise<void> {
 		this.refusePending();
 		this.leaveStart();
 		const sessionId = this.sessionId;
@@ -308,10 +325,9 @@ export class ChatStore {
 		this.liveAcpSessionId = null;
 		this.sessionStartPromise = null;
 		this.sessionStartGeneration += 1;
-		if (!sessionId) return;
-		this.stopQuietly(sessionId);
-		// Its last event does not arrive any more.
+		this.pendingInlineApply = null;
 		if (this.busy) this.conversation = reduce(this.conversation, { type: 'done', result: null });
+		if (sessionId) await this.stopQuietly(sessionId);
 	}
 
 	/** Stop an agent that still starts, which may wait for an answer. */
@@ -320,11 +336,16 @@ export class ChatStore {
 		if (!sessionId) return;
 		this.startingSessionId = null;
 		this.leftStarts.add(sessionId);
-		this.stopQuietly(sessionId);
+		void this.stopQuietly(sessionId);
 	}
 
-	private stopQuietly(sessionId: string): void {
-		void Promise.resolve(this.client.stop(sessionId)).catch(() => {});
+	/** The process may be gone already. */
+	private async stopQuietly(sessionId: string): Promise<void> {
+		try {
+			await this.client.stop(sessionId);
+		} catch {
+			// Nothing to clean up.
+		}
 	}
 
 	/** Refuse the open request, if any, and take its card away. */
@@ -337,7 +358,8 @@ export class ChatStore {
 
 	/** Begin a brand-new conversation (no persisted thread yet). */
 	newThread(): void {
-		this.leaveSession();
+		void this.leaveSession();
+		this.chat += 1;
 		this.currentThreadId = null;
 		this.conversation = emptyConversation();
 		this.errorMessage = null;
@@ -345,10 +367,15 @@ export class ChatStore {
 
 	/** Reopen a persisted thread; the ACP session is re-established lazily on send. */
 	async openThread(threadId: string): Promise<void> {
-		this.leaveSession();
+		void this.leaveSession();
+		this.chat += 1;
+		const chat = this.chat;
 		this.currentThreadId = threadId;
+		this.conversation = emptyConversation();
 		this.errorMessage = null;
 		const messages = await this.transcripts.listMessages(this.vault, threadId);
+		// Another one was opened, or a message was sent already.
+		if (chat !== this.chat || this.conversation.items.length > 0) return;
 		this.conversation = fromMessages(messages);
 	}
 
@@ -433,8 +460,10 @@ export class ChatStore {
 
 	private async ensureSession(): Promise<void> {
 		// While the agent is built anew for the other mode, there is none to prompt.
+		const generation = this.sessionStartGeneration;
 		if (this.modeSwitch) await this.modeSwitch;
-		if (this.sessionId || !this.selectedAgent) return;
+		if (generation !== this.sessionStartGeneration) return;
+		if (this.sessionId || !this.selectedAgent || this.disposed) return;
 		// Dedupe concurrent starts (eager prepareSession + a quick send) so the
 		// agent process is spawned at most once per session.
 		if (this.sessionStartPromise) return this.sessionStartPromise;
@@ -486,7 +515,7 @@ export class ChatStore {
 			// Discard it — binding it now would attach it to the wrong thread or
 			// route prompts to a switched-away agent — and stop the orphaned agent.
 			if (startGeneration !== this.sessionStartGeneration) {
-				this.stopQuietly(result.sessionId);
+				void this.stopQuietly(result.sessionId);
 				return;
 			}
 			this.sessionId = result.sessionId;
@@ -498,6 +527,10 @@ export class ChatStore {
 			// Link the live agent session to the current thread so reopening it
 			// later resumes this conversation (#262).
 			await this.persistAcpSessionId();
+			if (this.sessionReadOnly === this.readOnly) {
+				await this.applyModel(result.sessionId, result.models?.current ?? null);
+				return;
+			}
 			// The session binds its MCP scope (read-only `/mcp-ro/` vs read-write
 			// `/mcp/`) at start. If the user flipped the toggle while this slow
 			// start was in flight, `setReadOnly` no-opped on the still-null
@@ -564,12 +597,18 @@ export class ChatStore {
 		this.input = '';
 		this.errorMessage = null;
 
+		// Whether the user stopped this turn or left it. Nothing goes to an agent then.
+		const generation = this.sessionStartGeneration;
+		const isLeft = () => generation !== this.sessionStartGeneration;
+		const chat = this.chat;
+
 		// Render the user's message immediately. ACP agents do not echo the
 		// prompt back as a session/update, so the UI owns this turn's user bubble.
 		this.conversation = reduce(this.conversation, { type: 'user_message', text });
 
 		try {
-			if (!this.currentThreadId) {
+			let threadId = this.currentThreadId;
+			if (!threadId) {
 				const title = text.length > 60 ? `${text.slice(0, 57)}…` : text;
 				const thread = await this.transcripts.createThread(
 					this.vault,
@@ -577,20 +616,26 @@ export class ChatStore {
 					this.selectedAgent,
 					this.selectedModel
 				);
-				this.currentThreadId = thread.id;
+				threadId = thread.id;
 				this.threads = [thread, ...this.threads];
-				// A session may already be live from eager prepareSession (started
-				// before this thread existed); link it so the thread can resume (#262).
-				await this.persistAcpSessionId();
+				if (chat === this.chat) {
+					this.currentThreadId = thread.id;
+					// A session may already be live from eager prepareSession (started
+					// before this thread existed); link it so the thread can resume (#262).
+					await this.persistAcpSessionId();
+				}
 			}
-			await this.transcripts.appendMessage(this.vault, this.currentThreadId, 'user', text);
+			await this.transcripts.appendMessage(this.vault, threadId, 'user', text);
+			if (isLeft()) return;
 			await this.ensureSession();
-			if (this.sessionId) {
+			if (this.sessionId && !isLeft()) {
 				const preamble = contextPreamble?.trim();
 				const outgoing = preamble ? `${preamble}\n\n${text}` : text;
 				await this.client.sendPrompt(this.sessionId, outgoing, editor);
 			}
 		} catch (err) {
+			// The turn has ended already.
+			if (isLeft()) return;
 			this.errorMessage = err instanceof Error ? err.message : String(err);
 			// The agent did not get the message, so nothing ends this turn. The user can try again.
 			this.pendingInlineApply = null;
@@ -618,25 +663,44 @@ export class ChatStore {
 	}
 
 	/**
-	 * Cancel the in-flight generation (issue #191). Asks the transport to stop the
-	 * current turn, then unlocks the composer even if the agent never emits a
-	 * terminal event by feeding a synthetic `done` through the reducer.
+	 * End the current turn (issue #191), also while the agent still starts or waits for an
+	 * answer. This stops the agent. The next message starts it again, and loads the
+	 * conversation if the agent can do that.
 	 */
 	async stop(): Promise<void> {
-		if (!this.sessionId || !this.busy) return;
-		this.refusePending();
-		try {
-			await this.client.stop(this.sessionId);
-		} catch (err) {
-			this.errorMessage = err instanceof Error ? err.message : String(err);
-		} finally {
-			this.conversation = reduce(this.conversation, { type: 'done', result: null });
-		}
+		if (!this.busy && !this.startingSessionId) return;
+		await this.leaveSession();
 	}
 
 	async selectModel(value: string): Promise<void> {
 		this.selectedModel = value;
-		if (this.sessionId) await this.client.selectModel(this.sessionId, value);
+		this.chosenModel = value;
+		const sessionId = this.sessionId;
+		// An agent that starts gets it when it is there.
+		if (!sessionId || this.modeSwitch) return;
+		try {
+			await this.client.selectModel(sessionId, value);
+		} catch (err) {
+			if (this.sessionId !== sessionId) return;
+			this.chosenModel = null;
+			throw err;
+		}
+	}
+
+	/** Give a new agent the model that was chosen before, if it has it. */
+	private async applyModel(sessionId: string, current: string | null): Promise<void> {
+		const value = this.chosenModel;
+		if (!value || value === current) return;
+		if (!this.modelPicker?.options.some((option) => option.id === value)) return;
+		this.selectedModel = value;
+		try {
+			await this.client.selectModel(sessionId, value);
+		} catch (err) {
+			if (this.sessionId !== sessionId) return;
+			this.chosenModel = null;
+			this.selectedModel = this.modelPicker.current;
+			this.errorMessage = err instanceof Error ? err.message : String(err);
+		}
 	}
 
 	/**
@@ -652,19 +716,8 @@ export class ChatStore {
 	 * swallows failures since the process may already be gone.
 	 */
 	async endSession(): Promise<void> {
-		this.refusePending();
-		this.leaveStart();
-		const sessionId = this.sessionId;
-		this.sessionId = null;
-		this.sessionStartPromise = null;
-		this.sessionStartGeneration += 1;
 		this.modelPicker = null;
-		if (!sessionId) return;
-		try {
-			await this.client.stop(sessionId);
-		} catch {
-			// Best-effort — nothing to clean up if the process already exited.
-		}
+		await this.leaveSession();
 	}
 
 	async toggleReadOnly(): Promise<void> {
@@ -707,13 +760,16 @@ export class ChatStore {
 			try {
 				acpSessionId = await this.client.setReadOnly(sessionId, readOnly);
 			} catch (err) {
+				// It was stopped because the user left it.
+				if (this.sessionId !== sessionId) continue;
 				// The old agent is stopped and there is no new one. The next turn starts one.
-				if (this.sessionId === sessionId) this.leaveSession();
+				void this.leaveSession();
+				this.errorMessage = err instanceof Error ? err.message : String(err);
 				throw err;
 			}
 			if (this.sessionId !== sessionId) {
 				// Left meanwhile, perhaps before the new agent was there to be stopped.
-				this.stopQuietly(sessionId);
+				void this.stopQuietly(sessionId);
 				continue;
 			}
 			this.sessionReadOnly = readOnly;
@@ -729,6 +785,9 @@ export class ChatStore {
 				this.liveAcpSessionId = acpSessionId;
 				await this.persistAcpSessionId();
 			}
+			if (this.sessionId === sessionId && this.sessionReadOnly === this.readOnly) {
+				await this.applyModel(sessionId, null);
+			}
 		}
 	}
 
@@ -736,9 +795,10 @@ export class ChatStore {
 		const pending = this.pendingPermission;
 		if (!pending) return;
 		this.pendingPermission = null;
+		const generation = this.sessionStartGeneration;
 		const open = await this.client.answerPermission(pending.requestId, decision);
 		if (!open) {
-			if (decision !== 'deny') {
+			if (decision !== 'deny' && generation === this.sessionStartGeneration) {
 				this.errorMessage = 'The agent no longer waits for this answer, so nothing was allowed.';
 			}
 			return;
@@ -767,7 +827,7 @@ export class ChatStore {
 
 	private handleEvent(sessionId: string, event: AgentEvent): void {
 		// Ignore events from a superseded session.
-		if (this.sessionId && sessionId !== this.sessionId) return;
+		if (!this.isCurrent(sessionId)) return;
 		this.conversation = reduce(this.conversation, event);
 		if (event.type === 'error') {
 			this.errorMessage = event.message;
