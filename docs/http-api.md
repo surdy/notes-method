@@ -652,7 +652,9 @@ A text saved while the links are rewritten is never replaced by an older one.
 
 ### `POST /api/v/{vault}/folders-rename/{path...}`
 
-Rename a folder within its current parent folder. If the folder contains a same-name folder note, the daemon also renames that note to match the new folder name. Wikilinks and embeds are not rewritten.
+Rename a folder within its current parent folder. If the folder contains a same-name folder note, the daemon also renames that note to match the new folder name. Wikilinks and embeds are not rewritten: a link by name, such as `[[Kickoff]]`, still leads to its note, and one with the old folder in its path does not.
+
+When the answer comes, queries, search and links know the new paths. Semantic search follows with the next embedding pass, without computing the vectors again. Each note in the folder is announced with a `note.moved` event, or all of them with one `cache.rebuilt` event if there are more than 100. The daemon does the same for folders that are renamed, moved, deleted or added outside of Notesmith.
 
 **Request body:**
 ```json
@@ -1861,12 +1863,12 @@ The daemon keeps a ring buffer of the most recent 100 SSE events. Clients may al
 |-------|-------------|
 | `note.created` | New note created |
 | `note.updated` | Note content changed |
-| `note.moved` | Note path changed (move or route) |
+| `note.moved` | Note path changed (move, route, with its folder, or outside of Notesmith) |
 | `note.deleted` | Note removed |
 | `task.updated` | Task added or status toggled |
 | `note.captured` | New note captured |
 | `daily.created` | Daily note created |
-| `cache.rebuilt` | Cache rebuild completed |
+| `cache.rebuilt` | Cache rebuild completed, or more than 100 notes changed at once |
 | `search.reindexed` | Search index rebuilt |
 | `config.changed` | Config file modified and parsed successfully |
 | `config.removed` | Config file deleted |
@@ -1895,6 +1897,12 @@ this to the hash returned by their preceding write to recognise echoes of
 their own saves and suppress spurious "file changed on disk" warnings.
 Events that do not announce a content change (e.g. `note.deleted`,
 `note.moved`, `task.updated`) omit the field.
+
+The `from` field is present on `note.moved` events of notes that moved with
+their folder or outside of Notesmith, and holds the path that the note had
+before.
+
+Hooks do not run for `cache.rebuilt`.
 
 **Config event payloads:**
 

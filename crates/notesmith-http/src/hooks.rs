@@ -139,7 +139,22 @@ async fn dispatch_field_change(
             vault_baseline.insert(event.path.clone(), fields);
             return;
         }
+        // It moved with its folder, and its fields are the same as before.
+        EventType::NoteMoved if event.from.is_some() => {
+            let fields = event
+                .from
+                .as_ref()
+                .and_then(|from| vault_baseline.remove(from))
+                .unwrap_or_else(|| load_note_fields(ctx, &event.path));
+            vault_baseline.insert(event.path.clone(), fields);
+            return;
+        }
         EventType::NoteUpdated | EventType::NoteMoved => {}
+        // Too many notes changed at once to name them.
+        EventType::CacheRebuilt => {
+            *vault_baseline = load_vault_fields(ctx);
+            return;
+        }
         _ => return,
     }
 
@@ -269,6 +284,7 @@ mod tests {
             timestamp: "2026-07-19T00:00:00Z".to_string(),
             config: None,
             hash: None,
+            from: None,
         }
     }
 
@@ -351,5 +367,61 @@ mod tests {
         assert_eq!(changes[0]["old"], "active");
         assert_eq!(changes[0]["new"], "blocked");
         assert_eq!(changes[0]["action"], "change");
+    }
+
+    #[tokio::test]
+    async fn notes_that_moved_with_their_folder_run_no_hook_and_keep_their_fields() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let write = |path: &str, status: &str| {
+            std::fs::create_dir_all(root.join(path).parent().unwrap()).unwrap();
+            std::fs::write(root.join(path), format!("---\nstatus: {status}\n---\n")).unwrap();
+        };
+        write("a/n.md", "active");
+        std::fs::write(root.join("hook.sh"), "cat >> out.json; echo >> out.json\n").unwrap();
+        let cache = Arc::new(VaultCache::open_in_memory().unwrap());
+        reindex(&cache, root);
+        let ctx = HookVaultContext {
+            vault_name: "test-vault".to_string(),
+            vault_root: root.to_path_buf(),
+            hooks_config: HooksConfig {
+                on_note_create: Some("hook.sh".to_string()),
+                on_note_update: Some("hook.sh".to_string()),
+                on_periodic_create: Some("hook.sh".to_string()),
+                on_field_change: Some("hook.sh".to_string()),
+                ..Default::default()
+            },
+            cache: cache.clone(),
+        };
+        let (tx, rx) = broadcast::channel(16);
+        let _listener = start_hook_listener(rx, vec![ctx], HookRunner::default());
+        // It reads the fields when it starts, not before.
+        tokio::time::sleep(Duration::from_millis(150)).await;
+
+        std::fs::rename(root.join("a"), root.join("b")).unwrap();
+        reindex(&cache, root);
+        let event = |event_type, path| VaultEvent::new("test-vault", event_type, path);
+        tx.send(event(EventType::NoteMoved, "b/n.md").with_from("a/n.md"))
+            .unwrap();
+        tokio::time::sleep(Duration::from_millis(150)).await;
+        // So many notes at once that they are not named.
+        std::fs::rename(root.join("b"), root.join("c")).unwrap();
+        reindex(&cache, root);
+        tx.send(event(EventType::CacheRebuilt, "")).unwrap();
+        tokio::time::sleep(Duration::from_millis(400)).await;
+        assert!(!root.join("out.json").exists());
+
+        write("c/n.md", "blocked");
+        reindex(&cache, root);
+        tx.send(event(EventType::NoteUpdated, "c/n.md")).unwrap();
+        assert!(wait_for(&root.join("out.json"), true).await);
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        let out = std::fs::read_to_string(root.join("out.json")).unwrap();
+        assert!(out.contains("\"old\":\"active\""), "{out}");
+        assert_eq!(
+            out.lines().filter(|line| !line.is_empty()).count(),
+            2,
+            "{out}"
+        );
     }
 }

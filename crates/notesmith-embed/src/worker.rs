@@ -28,6 +28,8 @@ pub struct WorkerReport {
     pub embedded: usize,
     /// Notes unchanged since last run (skipped).
     pub skipped: usize,
+    /// Notes whose chunks got a new path, because the same content is elsewhere now.
+    pub moved: usize,
     /// Notes whose chunks were removed (file deleted).
     pub deleted: usize,
     /// Notes that errored and were skipped with a WARN.
@@ -84,6 +86,9 @@ impl<'a> EmbedWorker<'a> {
         // total for the live progress signal (#260). This walk only reads
         // directory entries, not file contents.
         let mut notes: Vec<(PathBuf, String)> = Vec::new();
+        // To embed them again takes long, so vectors stay where it is not sure that the note
+        // is gone.
+        let mut unreadable: Vec<PathBuf> = Vec::new();
         for entry in WalkDir::new(&self.vault_root)
             .into_iter()
             .filter_entry(|e| e.depth() == 0 || !is_hidden(e.path()))
@@ -92,6 +97,11 @@ impl<'a> EmbedWorker<'a> {
                 Ok(e) => e,
                 Err(error) => {
                     tracing::warn!(stage = "walk", reason = %error, "skipping unreadable entry");
+                    let is_gone =
+                        error.depth() > 0 && error.io_error().is_some_and(notesmith_vault::is_gone);
+                    if !is_gone {
+                        unreadable.push(error.path().unwrap_or(&self.vault_root).to_path_buf());
+                    }
                     continue;
                 }
             };
@@ -109,14 +119,36 @@ impl<'a> EmbedWorker<'a> {
             notes.push((entry.path().to_path_buf(), rel));
         }
 
+        // The place where a drive is connected is an empty folder without the drive.
+        let is_emptied = || {
+            std::fs::read_dir(&self.vault_root).is_ok_and(|mut entries| entries.next().is_none())
+        };
+        if notes.is_empty() && !stored.is_empty() && is_emptied() {
+            unreadable.push(self.vault_root.clone());
+        }
+
         // Publish the live progress signal for the stats endpoint. `finish()`
         // below runs on every non-panicking exit path (the loops handle their
         // own errors, so no `?` escapes between here and there).
         let progress = crate::progress_for(&self.vault_name);
         progress.begin(notes.len() as u64);
 
+        // By their content, so that a renamed folder is not embedded again.
+        let mut gone: HashMap<&str, Vec<&str>> = HashMap::new();
+        let may_be_there = |path: &str| {
+            let path = self.vault_root.join(path);
+            unreadable.iter().any(|at| path.starts_with(at))
+        };
+        for (path, hash) in &stored {
+            if seen.contains(path) || may_be_there(path) {
+                continue;
+            }
+            gone.entry(hash).or_default().push(path);
+        }
+
         for (abs_path, rel) in &notes {
-            match self.process_note(abs_path, rel, &stored) {
+            match self.process_note(abs_path, rel, &stored, &mut gone) {
+                Ok(Outcome::Moved) => report.moved += 1,
                 Ok(Outcome::Skipped) => report.skipped += 1,
                 Ok(Outcome::Embedded { chunks }) => {
                     report.embedded += 1;
@@ -136,13 +168,11 @@ impl<'a> EmbedWorker<'a> {
         }
 
         // Notes present in the store but no longer on disk → delete.
-        for path in stored.keys() {
-            if !seen.contains(path) {
-                if let Err(error) = self.store.delete_note(&self.vault_name, path) {
-                    tracing::warn!(note = %path, stage = "delete", reason = %error, "delete failed");
-                } else {
-                    report.deleted += 1;
-                }
+        for path in gone.into_values().flatten() {
+            if let Err(error) = self.store.delete_note(&self.vault_name, path) {
+                tracing::warn!(note = %path, stage = "delete", reason = %error, "delete failed");
+            } else {
+                report.deleted += 1;
             }
         }
 
@@ -155,11 +185,18 @@ impl<'a> EmbedWorker<'a> {
         abs_path: &Path,
         rel: &str,
         stored: &HashMap<String, String>,
+        gone: &mut HashMap<&str, Vec<&str>>,
     ) -> Result<Outcome> {
         let bytes = std::fs::read(abs_path)?;
         let content_hash = blake3::hash(&bytes).to_hex().to_string();
         if stored.get(rel) == Some(&content_hash) {
             return Ok(Outcome::Skipped);
+        }
+        if !stored.contains_key(rel) {
+            if let Some(from) = gone.get_mut(content_hash.as_str()).and_then(Vec::pop) {
+                self.store.move_note(&self.vault_name, from, rel)?;
+                return Ok(Outcome::Moved);
+            }
         }
 
         let content = String::from_utf8_lossy(&bytes);
@@ -212,6 +249,7 @@ impl<'a> EmbedWorker<'a> {
 
 enum Outcome {
     Skipped,
+    Moved,
     Embedded { chunks: usize },
 }
 
@@ -288,6 +326,66 @@ mod tests {
             .unwrap();
         assert_eq!(report.embedded, 1, "only changed note re-embedded");
         assert_eq!(report.skipped, 1, "unchanged note skipped");
+    }
+
+    #[test]
+    fn notes_of_a_renamed_folder_keep_their_vectors() {
+        let vault = TempDir::new().unwrap();
+        write(vault.path(), "a/x.md", "alpha content");
+        write(vault.path(), "a/y.md", "beta content");
+        write(vault.path(), "a/z.md", "beta content");
+        write(vault.path(), "gone.md", "gamma content");
+        let data = TempDir::new().unwrap();
+        let store = open_store(&data);
+        let emb = HashEmbedder::new(64);
+        let run = || {
+            EmbedWorker::new("v", vault.path(), &store, &emb)
+                .run()
+                .unwrap()
+        };
+        run();
+        let before = store.load_chunks("v").unwrap();
+
+        std::fs::rename(vault.path().join("a"), vault.path().join("b")).unwrap();
+        std::fs::remove_file(vault.path().join("gone.md")).unwrap();
+        write(vault.path(), "b/x2.md", "alpha content");
+        let report = run();
+        assert_eq!((report.moved, report.embedded, report.deleted), (3, 1, 1));
+
+        let after = store.load_chunks("v").unwrap();
+        let paths: Vec<_> = after.iter().map(|chunk| chunk.path.as_str()).collect();
+        assert_eq!(paths, ["b/x.md", "b/x2.md", "b/y.md", "b/z.md"]);
+        assert_eq!(after[2].vector, before[1].vector);
+        assert_eq!(run().skipped, 4);
+    }
+
+    #[test]
+    fn vectors_stay_while_the_folder_of_the_vault_is_missing_or_empty() {
+        let parent = TempDir::new().unwrap();
+        let root = parent.path().join("vault");
+        write(&root, "a/x.md", "alpha content");
+        write(&root, "b.md", "beta content");
+        let data = TempDir::new().unwrap();
+        let store = open_store(&data);
+        let emb = HashEmbedder::new(64);
+        let run = || EmbedWorker::new("v", &root, &store, &emb).run().unwrap();
+        run();
+
+        let elsewhere = parent.path().join("elsewhere");
+        std::fs::rename(&root, &elsewhere).unwrap();
+        assert_eq!(run().deleted, 0);
+        std::fs::create_dir(&root).unwrap();
+        assert_eq!(run().deleted, 0);
+        assert_eq!(store.load_chunks("v").unwrap().len(), 2);
+
+        std::fs::remove_dir(&root).unwrap();
+        std::fs::rename(&elsewhere, &root).unwrap();
+        assert_eq!(run().skipped, 2);
+        // With its settings there it is the vault, and has no notes.
+        std::fs::remove_file(root.join("b.md")).unwrap();
+        std::fs::remove_dir_all(root.join("a")).unwrap();
+        std::fs::create_dir(root.join(".notesmith")).unwrap();
+        assert_eq!(run().deleted, 2);
     }
 
     #[test]

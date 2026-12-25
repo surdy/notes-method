@@ -1,37 +1,58 @@
-export function createAutoSave(options: {
+/**
+ * `note` is the note that is open when a save begins. Another one can be open when the save ends,
+ * so all callbacks are told which note it was for.
+ */
+export function createAutoSave<Note>(options: {
 delay?: number;
-save: (content: string) => Promise<{ hash: string }>;
-onSaving?: () => void;
-onSaved?: (hash: string) => void;
-onError?: (error: unknown) => void;
+note: () => Note;
+save: (content: string, note: Note) => Promise<{ hash: string }>;
+onSaving?: (note: Note) => void;
+onSaved?: (hash: string, note: Note) => void;
+onError?: (error: unknown, note: Note) => void;
 }) {
 const delay = options.delay ?? 1000;
 let timer: ReturnType<typeof setTimeout> | null = null;
-let saving = false;
+let running: Promise<void> | null = null;
 let pendingContent: string | null = null;
+let cancelled = 0;
 
-async function runSave() {
-if (saving || pendingContent === null) {
-return;
+function runSave(): Promise<void> {
+if (running) {
+return running;
+}
+if (pendingContent === null) {
+return Promise.resolve();
+}
+running = saveAll().finally(() => {
+running = null;
+});
+return running;
 }
 
-const content = pendingContent;
+/** Saves until nothing is left. A text that fails stays, for the next change or flush. */
+async function saveAll() {
+while (pendingContent !== null) {
+const content: string = pendingContent;
+const cancelledBefore = cancelled;
+const note = options.note();
 pendingContent = null;
-saving = true;
-options.onSaving?.();
+options.onSaving?.(note);
 try {
-const result = await options.save(content);
-options.onSaved?.(result.hash);
+const result = await options.save(content, note);
+options.onSaved?.(result.hash, note);
 } catch (error) {
+if (cancelled === cancelledBefore) {
 pendingContent ??= content;
-options.onError?.(error);
+}
+options.onError?.(error, note);
 throw error;
-} finally {
-saving = false;
-if (pendingContent !== null) {
-void runSave();
 }
 }
+}
+
+function runInBackground() {
+// `onError` tells about a failure.
+runSave().catch(() => {});
 }
 
 function schedule(content: string) {
@@ -41,7 +62,7 @@ clearTimeout(timer);
 }
 timer = setTimeout(() => {
 timer = null;
-void runSave();
+runInBackground();
 }, delay);
 }
 
@@ -53,10 +74,13 @@ if (timer) {
 clearTimeout(timer);
 timer = null;
 }
+// What runs already can have failed with an older text.
+await running?.catch(() => {});
 await runSave();
 }
 
 function cancel() {
+cancelled += 1;
 if (timer) {
 clearTimeout(timer);
 timer = null;

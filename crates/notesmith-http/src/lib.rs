@@ -1,6 +1,7 @@
 //! notesmith-http: Axum daemon, REST endpoints, SSE, and static app serving
 
 pub mod access;
+mod changed_folders;
 pub mod config_io;
 pub mod config_watcher;
 pub mod embed_scheduler;

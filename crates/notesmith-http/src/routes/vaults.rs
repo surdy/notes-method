@@ -11,6 +11,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::access::FromThisComputer;
+use crate::changed_folders::Follower;
 use crate::events::{self, EventType, VaultEvent};
 use crate::server::SharedAppState;
 
@@ -357,6 +358,8 @@ pub async fn reindex_vault(
         ));
     }
 
+    // The watcher waits, so that it does not write in between what it read before.
+    let follower = Follower::new(&state, &vault_name).await;
     let state = state.read().await;
     let vault = state.vaults.get(&vault_name).ok_or_else(|| {
         (
@@ -364,6 +367,9 @@ pub async fn reindex_vault(
             Json(json!({ "error": "vault_not_found" })),
         )
     })?;
+    if let Some(follower) = &follower {
+        follower.check_there().map_err(internal_error)?;
+    }
 
     vault
         .rebuilding
