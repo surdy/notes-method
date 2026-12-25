@@ -56,7 +56,15 @@ export interface SaveQueueDependencies {
 	autoInit?: boolean;
 }
 
+/** Told about a save that could not be sent at once, when it is sent later. */
+export interface SentLater {
+	onSending: () => void;
+	onSent: (hash: string) => void;
+	onError: () => void;
+}
+
 export interface SaveOptions {
+	later?: SentLater;
 	expectedHash?: string | null;
 	fallbackHash?: string | null;
 }
@@ -104,6 +112,7 @@ export class SaveQueue {
 
 	private readonly dependencies: SaveQueueDependencies;
 	private readonly retryTimers = new Map<number, TimerHandle>();
+	private readonly sentLater = new Map<number, SentLater>();
 	private clearStateTimer: TimerHandle | null = null;
 	private flushing = false;
 
@@ -163,6 +172,9 @@ export class SaveQueue {
 				timestamp: Date.now(),
 				retryCount: 0
 			});
+			// The queue keeps only the last text of a note, and so only who sent that one.
+			this.sentLater.delete(id);
+			if (options.later) this.sentLater.set(id, options.later);
 			await this.refreshQueuedCount();
 			this.setState('failed-retrying');
 			this.scheduleRetry(id, 0);
@@ -172,6 +184,12 @@ export class SaveQueue {
 				hash: options.fallbackHash ?? options.expectedHash ?? ''
 			};
 		}
+	}
+
+	/** Whether saves of such notes still wait to be sent. */
+	async hasQueued(vault: string, isAsked: (path: string) => boolean): Promise<boolean> {
+		const saves = await this.dependencies.queue.getAll();
+		return saves.some((save) => save.vault === vault && isAsked(save.path));
 	}
 
 	async retryAll(): Promise<void> {
@@ -232,8 +250,28 @@ export class SaveQueue {
 		for (const record of records) {
 			if (record.vault === vault && record.path === path) {
 				this.cancelRetryTimer(record.id);
+				this.sentLater.delete(record.id);
 			}
 		}
+	}
+
+	private async send(save: QueuedSaveRecord, expectedHash?: string | null): Promise<void> {
+		const later = this.sentLater.get(save.id);
+		later?.onSending();
+		try {
+			const { hash } = await this.dependencies.putNote(
+				save.vault,
+				save.path,
+				save.content,
+				expectedHash
+			);
+			later?.onSent(hash);
+		} catch (error) {
+			later?.onError();
+			throw error;
+		}
+		this.sentLater.delete(save.id);
+		await this.dependencies.queue.dequeue(save.id);
 	}
 
 	private async retryQueuedSave(id: number): Promise<void> {
@@ -245,11 +283,9 @@ export class SaveQueue {
 
 		this.setState('failed-retrying');
 		try {
-			const result = await this.dependencies.putNote(save.vault, save.path, save.content);
-			await this.dependencies.queue.dequeue(id);
+			await this.send(save);
 			await this.refreshQueuedCount();
 			this.setState('saved');
-			void result;
 		} catch (error) {
 			if (!isRetryable(error)) {
 				this.setState('failed');
@@ -328,6 +364,7 @@ export class SaveQueue {
 		if (serverUpdatedAt !== null && serverUpdatedAt > save.timestamp) {
 			const decision = await this.dependencies.confirmConflict(save, currentNote);
 			if (decision === 'keep-server') {
+				this.sentLater.delete(save.id);
 				await this.dependencies.queue.dequeue(save.id);
 				await this.refreshQueuedCount();
 				this.setState('idle');
@@ -336,8 +373,7 @@ export class SaveQueue {
 		}
 
 		try {
-			await this.dependencies.putNote(save.vault, save.path, save.content, currentNote.hash);
-			await this.dependencies.queue.dequeue(save.id);
+			await this.send(save, currentNote.hash);
 			await this.refreshQueuedCount();
 			return 'saved';
 		} catch (error) {

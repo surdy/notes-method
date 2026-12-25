@@ -18,6 +18,7 @@ use rusqlite::{Connection, params};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
+use crate::changed_folders::{Changed, Follower};
 use crate::events::{self, EventType, VaultEvent};
 use crate::server::SharedAppState;
 
@@ -928,6 +929,8 @@ pub async fn rename_folder(
     Path((vault_name, folder_path)): Path<(String, String)>,
     Json(request): Json<RenameFolderRequest>,
 ) -> Result<Json<RenameFolderResponse>, (StatusCode, Json<Value>)> {
+    // The watcher waits until the folder, its note and the indexes have the new name.
+    let follower = Follower::new(&state, &vault_name).await;
     let state = state.read().await;
     let vault = state.vaults.get(&vault_name).ok_or_else(|| {
         (
@@ -1012,12 +1015,17 @@ pub async fn rename_folder(
         }
 
         folder_note_from = Some(source_folder_note_rel);
-        folder_note_to = Some(target_folder_note_rel.clone());
-        events::emit(
-            &state.event_tx,
-            &state.event_buffer,
-            VaultEvent::new(&vault_name, EventType::NoteMoved, &target_folder_note_rel),
-        );
+        folder_note_to = Some(target_folder_note_rel);
+    }
+
+    // The watcher hears only of the folder, and later. The folder is renamed in any case.
+    drop(state);
+    let changed = Changed {
+        folders: [from.clone(), to.clone()].into(),
+        ..Changed::default()
+    };
+    if let Some(Err(error)) = follower.map(|follower| follower.follow(&changed)) {
+        tracing::warn!("index update after renaming {from} to {to} failed: {error}");
     }
 
     Ok(Json(RenameFolderResponse {

@@ -1,5 +1,12 @@
-import { describe, expect, it } from 'vitest';
-import { computeStem, hasFrontmatterTitle, oldLinksNotice, validateName } from './title-rename';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { NotSavedError, registerOpenEditor } from './open-editor';
+import {
+	computeStem,
+	hasFrontmatterTitle,
+	oldLinksNotice,
+	renameNoteWhenSaved,
+	validateName
+} from './title-rename';
 
 describe('computeStem', () => {
 	it('returns the basename without extension', () => {
@@ -75,6 +82,43 @@ describe('hasFrontmatterTitle', () => {
 	it('returns false for non-string title values', () => {
 		expect(hasFrontmatterTitle({ title: 42 })).toBe(false);
 		expect(hasFrontmatterTitle({ title: ['a'] })).toBe(false);
+	});
+});
+
+describe('renameNoteWhenSaved', () => {
+	let unregister = () => {};
+	afterEach(() => unregister());
+
+	function setup(save: () => Promise<void>, queued: string[] = []) {
+		unregister = registerOpenEditor({ path: () => 'a/n.md', save, setReadOnly: () => {} });
+		const rename = vi.fn(async (_vault: string, from: string, name: string) => ({
+			from,
+			to: `a/${name}.md`,
+			references_rewritten: 0
+		}));
+		const hasQueued = async (_vault: string, isAsked: (path: string) => boolean) =>
+			queued.some(isAsked);
+		return { rename, run: () => renameNoteWhenSaved('v', 'a/n.md', 'new', { rename, hasQueued }) };
+	}
+
+	it('saves the open note before it gets its new name', async () => {
+		const { rename, run } = setup(async () => expect(rename).not.toHaveBeenCalled(), ['a/other.md']);
+		await expect(run()).resolves.toMatchObject({ from: 'a/n.md', to: 'a/new.md' });
+		expect(rename).toHaveBeenCalledWith('v', 'a/n.md', 'new');
+	});
+
+	it('keeps the name when the text could not be saved', async () => {
+		const { rename, run } = setup(async () => {
+			throw new Error('conflict');
+		});
+		await expect(run()).rejects.toBeInstanceOf(NotSavedError);
+		expect(rename).not.toHaveBeenCalled();
+	});
+
+	it('keeps the name while a save of the note waits for the daemon', async () => {
+		const { rename, run } = setup(async () => {}, ['a/n.md']);
+		await expect(run()).rejects.toBeInstanceOf(NotSavedError);
+		expect(rename).not.toHaveBeenCalled();
 	});
 });
 

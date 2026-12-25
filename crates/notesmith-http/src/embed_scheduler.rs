@@ -176,11 +176,16 @@ fn spawn_embed_worker(vault_name: String, root: PathBuf, interval: Duration) -> 
             };
             match run_embed_pass(&vault_name_inner, &root, &db_path, embedder.as_ref()) {
                 Ok(report) => {
-                    if report.embedded > 0 || report.deleted > 0 || report.failed > 0 {
+                    if report.embedded > 0
+                        || report.moved > 0
+                        || report.deleted > 0
+                        || report.failed > 0
+                    {
                         tracing::info!(
                             vault = %vault_name_inner,
                             embedded = report.embedded,
                             skipped = report.skipped,
+                            moved = report.moved,
                             deleted = report.deleted,
                             failed = report.failed,
                             chunks = report.chunks_written,

@@ -26,6 +26,7 @@ import { classifyError } from '$lib/api/error-classify';
 import ErrorBanner from '$lib/components/ErrorBanner.svelte';
 import { countWords, editorStatus, getCursorPosition } from '$lib/editor-status.svelte';
 import { createAutoSave } from '$lib/editor/auto-save';
+import { registerOpenEditor } from '$lib/open-editor';
 import { createExternalChangeDedup } from '$lib/editor/external-change-dedup';
 import { findActiveHeadingIndex, parseHeadings } from '$lib/editor/headings';
 import { createLineNumberExtensions } from '$lib/editor/line-numbers';
@@ -90,6 +91,7 @@ let saveBanner = $derived(saveError ? classifyError(saveError.cause, saveError.e
 
 const livePreviewCompartment = new Compartment();
 const lineNumbersCompartment = new Compartment();
+const readOnlyCompartment = new Compartment();
 
 function showLineNumbers(): boolean {
 	return settingsStore.draftConfig?.editor.show_line_numbers ?? true;
@@ -175,15 +177,33 @@ function handleSaveErrorAction() {
 	void saveError?.onAction?.();
 }
 
+// What is open since the last load. A save can end when it is no longer that, and then its hash
+// and its failure belong to a note that is closed.
+let openNote: { vault: string; path: string } | null = null;
+
+function setSavedHash(hash: string) {
+	currentHash = hash;
+	drainOutcomes(externalChangeDedup.recordSavedHash(hash));
+}
+
 const autoSave = createAutoSave({
 delay: 1000,
-save: async (content: string) => {
-if (!currentPath) {
+note: () => openNote,
+save: async (content, note) => {
+if (!note) {
 throw new Error('No note selected');
 }
-return saveQueue.save(vaultStore.currentVault, currentPath, content, {
+const ifOpen = (tell: () => void) => () => {
+	if (note === openNote) tell();
+};
+return saveQueue.save(note.vault, note.path, content, {
 	expectedHash: currentHash,
-	fallbackHash: currentHash
+	fallbackHash: currentHash,
+	later: {
+		onSending: ifOpen(() => externalChangeDedup.beginSave()),
+		onSent: (hash) => ifOpen(() => setSavedHash(hash))(),
+		onError: ifOpen(() => drainOutcomes(externalChangeDedup.cancelSave()))
+	}
 });
 },
 onSaving: () => {
@@ -191,18 +211,25 @@ externalChangeDedup.beginSave();
 saveError = null;
 clearApiError();
 },
-onSaved: (hash) => {
-currentHash = hash;
+onSaved: (hash, note) => {
+if (note?.vault === vaultStore.currentVault) {
+tabStore.markDirty(note.path, false);
+}
+gitCheckpoint.notifySaved();
+if (note !== openNote) {
+return;
+}
 dirty = false;
 saveError = null;
 clearApiError();
-if (currentPath) {
-tabStore.markDirty(currentPath, false);
-}
-gitCheckpoint.notifySaved();
-drainOutcomes(externalChangeDedup.recordSavedHash(hash));
+setSavedHash(hash);
 },
-onError: (cause) => {
+onError: (cause, note) => {
+if (note !== openNote) {
+console.error('Auto-save of a closed note failed', cause);
+toastStore.add(`The last changes to ${note?.path} could not be saved.`, 'error');
+return;
+}
 const outcomes = externalChangeDedup.cancelSave();
 if (cause instanceof ApiError && cause.status === 409) {
 if (currentPath) {
@@ -319,6 +346,7 @@ const documentText = buildEditorDocument(note);
 const state = EditorState.create({
 doc: documentText,
 extensions: [
+readOnlyCompartment.of([]),
 lineNumbersCompartment.of(createLineNumberExtensions(showLineNumbers())),
 highlightActiveLine(),
 drawSelection(),
@@ -426,6 +454,7 @@ conflictBanner = null;
 dirty = false;
 externalChangeDedup.reset();
 destroyEditor();
+openNote = null;
 currentPath = null;
 currentHash = null;
 currentFrontmatter = null;
@@ -439,6 +468,7 @@ if (activeLoadToken !== token || tabStore.selectedPath !== path || vaultStore.cu
 return;
 }
 
+openNote = { vault, path };
 currentPath = path;
 currentHash = note.hash;
 currentFrontmatter = note.frontmatter ?? null;
@@ -562,6 +592,7 @@ untrack(() => {
 	if (!path) {
 	autoSave.cancel();
 	destroyEditor();
+	openNote = null;
 	currentPath = null;
 	currentHash = null;
 	currentTaskHashes = new Map();
@@ -615,7 +646,17 @@ onMount(() => {
 		handleScrollTo(event as CustomEvent<{ from: number }>);
 	window.addEventListener('notesmith:scroll-to', scrollListener);
 
+const unregister = registerOpenEditor({
+	path: () => currentPath,
+	save: flushSave,
+	setReadOnly: (readOnly) =>
+		view?.dispatch({
+			effects: readOnlyCompartment.reconfigure(EditorState.readOnly.of(readOnly))
+		})
+});
+
 return () => {
+	unregister();
 	window.removeEventListener('notesmith:scroll-to', scrollListener);
 autoSave.cancel();
 destroyEditor();
