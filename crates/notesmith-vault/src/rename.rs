@@ -30,9 +30,13 @@ pub(crate) enum ChangeFailed {
 /// The old file is removed last, after the call of `between`. So whatever fails, and if this
 /// process ends, at least one of the two is there. Without `replace` it fails with
 /// `AlreadyExists` if there is anything else at `to`.
+///
+/// Other programs do not know the lock. A text that one of them saves at `from` before the last
+/// look at it stays. One that is saved after that look is still lost.
 pub(crate) fn change_and_move(
     changed: TempFile,
     from: &Path,
+    old_hash: &str,
     to: &Path,
     replace: bool,
     between: impl FnOnce(),
@@ -54,10 +58,29 @@ pub(crate) fn change_and_move(
         // Two spellings of one name, which was not to be seen before because of another link.
         return rename_unlocked(from, to).map_err(ChangeFailed::NotRemoved);
     }
+    // Read through a link to the new file, the text is the new one.
+    if !leads_to(from, to) {
+        match fs::read(from) {
+            Ok(text) if blake3::hash(&text).to_hex().as_str() != old_hash => {
+                let reason = "it was saved again in the meantime";
+                return Err(ChangeFailed::NotRemoved(io::Error::other(reason)));
+            }
+            Ok(_) => {}
+            Err(error) if error.kind() == ErrorKind::NotFound => return Ok(()),
+            Err(error) => return Err(ChangeFailed::NotRemoved(error)),
+        }
+    }
     match fs::remove_file(from) {
         Err(error) if error.kind() != ErrorKind::NotFound => Err(ChangeFailed::NotRemoved(error)),
         _ => Ok(()),
     }
+}
+
+fn leads_to(link: &Path, file: &Path) -> bool {
+    matches!(
+        (fs::canonicalize(link), fs::canonicalize(file)),
+        (Ok(link), Ok(file)) if link == file
+    )
 }
 
 /// Whether both are spellings of one name, such as `a.md` and `A.md` where the case of letters
@@ -189,7 +212,8 @@ mod tests {
     fn change(dir: &Path, from: &str, to: &str, replace: bool) -> Result<(), io::Error> {
         let (from, to) = (dir.join(from), dir.join(to));
         let changed = TempFile::write(&to, b"new").unwrap();
-        change_and_move(changed, &from, &to, replace, || {}).map_err(|failed| match failed {
+        let hash = blake3::hash(&fs::read(&from).unwrap()).to_hex();
+        change_and_move(changed, &from, &hash, &to, replace, || {}).map_err(|failed| match failed {
             ChangeFailed::NotSaved(error) => error,
             ChangeFailed::NotRemoved(error) => panic!("both are there: {error}"),
         })

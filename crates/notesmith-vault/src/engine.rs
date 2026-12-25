@@ -148,7 +148,7 @@ fn move_changed_with(
         if let Some(conflict) = conflict(&from_abs, from, Some(expected_hash))? {
             return Ok(conflict);
         }
-        change_and_move(temp, &from_abs, &to_abs, replace, between).map_err(
+        change_and_move(temp, &from_abs, expected_hash, &to_abs, replace, between).map_err(
             |failed| match failed {
                 ChangeFailed::NotSaved(err) if err.kind() == ErrorKind::AlreadyExists => {
                     NotesmithError::AlreadyExists { path: to.clone() }
@@ -571,6 +571,57 @@ mod tests {
             fs::read_to_string(dir.path().join("n.md")).unwrap(),
             "new text"
         );
+    }
+
+    #[test]
+    fn an_old_note_that_was_saved_again_is_kept() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::create_dir(dir.path().join("In")).unwrap();
+        let from = dir.path().join("In/n.md");
+        fs::write(&from, NOTE).unwrap();
+        // As an editor does it, which does not know the lock.
+        let error = move_with(dir.path(), "n.md", false, || {
+            fs::write(&from, "theirs").unwrap()
+        });
+        let error = error.unwrap_err();
+        assert!(
+            matches!(&error, NotesmithError::OldNoteLeft { .. }),
+            "{error}"
+        );
+        assert!(
+            error
+                .to_string()
+                .ends_with("it was saved again in the meantime"),
+            "{error}"
+        );
+        assert_eq!(fs::read_to_string(&from).unwrap(), "theirs");
+        assert_eq!(
+            fs::read_to_string(dir.path().join("n.md")).unwrap(),
+            "new text"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_old_note_in_a_folder_that_was_closed_is_told() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("In");
+        fs::create_dir(&folder).unwrap();
+        fs::write(folder.join("n.md"), NOTE).unwrap();
+        let allow = |mode| fs::set_permissions(&folder, fs::Permissions::from_mode(mode)).unwrap();
+        let result = move_with(dir.path(), "n.md", false, || allow(0o555));
+        allow(0o755);
+        // Root may remove it.
+        if folder.join("n.md").exists() {
+            assert!(
+                matches!(result, Err(NotesmithError::OldNoteLeft { .. })),
+                "{result:?}"
+            );
+        } else {
+            result.unwrap();
+        }
     }
 
     /// The old name can be gone before it is removed, which is as good.
