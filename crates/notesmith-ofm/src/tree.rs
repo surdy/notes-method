@@ -73,11 +73,14 @@ pub enum Kind {
     Address,
     /// `#name`, or `#name/name`. It has no children, and what it says is all of its text.
     Tag,
-    /// `^id` at the end of a paragraph, a heading or a cell. It names the innermost item that it is in, or else the
+    /// `^id` at the end of a paragraph, a heading, a cell or a comment. It names the innermost item that it is in, or else the
     /// outermost block. It is not on the page.
     ///
     /// Or a block of its own with nothing else in it. Then it names the block before it, by the same rule.
     BlockId,
+    /// `%%…%%` in a line, or as a block of its own, which can have any lines in it, and lack its end. Its children are
+    /// its inlines. It is not on the page, but the links and tags in it count.
+    Comment,
     /// Code in a line. Its children are its content, without a space or a line ending that is only
     /// there to keep the backticks apart from it.
     CodeSpan,
@@ -204,6 +207,7 @@ pub(crate) struct Node {
 const _: () = assert!(size_of::<Node>() <= 24);
 
 impl Kind {
+    /// A comment too, because no block can be in one.
     fn is_inline(self) -> bool {
         matches!(
             self,
@@ -214,6 +218,7 @@ impl Kind {
                 | Self::Address
                 | Self::Tag
                 | Self::BlockId
+                | Self::Comment
                 | Self::Emphasis
                 | Self::Strong
                 | Self::Strikethrough

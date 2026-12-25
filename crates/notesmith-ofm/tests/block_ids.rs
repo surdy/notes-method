@@ -89,12 +89,12 @@ fn anywhere_else_it_is_text() {
         ">  ^b\n",
         " ^id\n===\n",
         "---\na: 1\n---\n ^b\n",
-        // In a comment, until #321.
-        "%%\n\na\n\n^b\n\n%%\n",
     ] {
         check(source, &[]);
         assert!(page(source).contains('^'), "{source:?}");
     }
+    // Something follows it in its comment.
+    check("%%\n\na\n\n^b\n\n%%\n", &[]);
 }
 
 /// Captured, but not in the corpus yet.
