@@ -1,6 +1,7 @@
 <script lang="ts">
 	import FileTree from './FileTree.svelte';
 	import { createNote, renameFolder, type NoteSummary } from '$lib/api';
+	import { reasonOr } from '$lib/api/core';
 	import {
 		createOrOpenFolderNote,
 		folderNotePath,
@@ -74,7 +75,7 @@
 			tabStore.selectNote(result.path);
 		} catch (cause) {
 			console.error('Failed to create folder note', cause);
-			toastStore.add('Failed to create folder note.', 'error');
+			toastStore.add(reasonOr('Failed to create folder note.', cause), 'error');
 		}
 	}
 
@@ -106,7 +107,7 @@
 					toastStore.add('Folder renamed.', 'success');
 				} catch (cause) {
 					console.error('Failed to rename folder', cause);
-					toastStore.add('Failed to rename folder.', 'error');
+					toastStore.add(reasonOr('Failed to rename folder.', cause), 'error');
 				}
 			}
 		});
