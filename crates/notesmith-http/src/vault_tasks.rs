@@ -109,7 +109,10 @@ mod tests {
     async fn load(state: &SharedAppState, root: &Path) {
         let dirs = state.read().await.dirs.clone();
         let vault = create_vault_state("late", root, &dirs).unwrap();
-        state.write().await.vaults.insert("late".to_string(), vault);
+        let mut state = state.write().await;
+        let held = notesmith_git::HeldDeletions::at_load(root);
+        state.vault_problems.hold_deletions("late", held);
+        state.vaults.insert("late".to_string(), vault);
     }
 
     #[tokio::test]
@@ -172,6 +175,8 @@ mod tests {
 
         // Half of it is there again: what is new counts, and nothing as deleted.
         fs::rename(dir.path().join("settings"), root.join(".notesmith")).unwrap();
+        load(&state, &root).await;
+        follow_vaults(&state, &mut running).await;
         for _ in 0..200 {
             if commits() > 1 {
                 break;
@@ -186,7 +191,9 @@ mod tests {
         let commit = crate::routes::git::git_commit;
         let path = axum::extract::Path("late".to_string());
         let answer = commit(axum::extract::State(state.clone()), path, None).await;
-        assert_eq!(answer.unwrap().0["committed"], false);
+        let answer = answer.unwrap().0;
+        assert_eq!(answer["committed"], false);
+        assert_eq!(answer["held"], serde_json::json!(["a.md"]));
         assert_eq!(commits(), 2);
     }
 }

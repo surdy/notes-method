@@ -155,25 +155,19 @@ pub async fn git_commit(
     let requested = body.and_then(|Json(req)| req.message);
     let message = requested.or_else(|| vault_config.git.commit_message.clone());
     let root = vault.root.clone();
-    // The app commits by itself, too.
     let held = state.vault_problems.held_deletions(&vault_name);
     drop(state);
 
-    let outcome = notesmith_git::ops::commit_holding(&root, message.as_deref(), &held)
+    let done = notesmith_git::ops::commit_holding(&root, message.as_deref(), &held)
         .map_err(internal_error)?;
-
-    match outcome {
-        Some(commit) => Ok(Json(json!({
-            "committed": true,
-            "sha": commit.sha,
-            "files": commit.files,
-        }))),
-        None => Ok(Json(json!({
-            "committed": false,
-            "sha": Value::Null,
-            "files": [],
-        }))),
-    }
+    let is_committed = done.commit.is_some();
+    let (sha, files) = done.commit.map(|commit| (commit.sha, commit.files)).unzip();
+    Ok(Json(json!({
+        "committed": is_committed,
+        "sha": sha,
+        "files": files.unwrap_or_default(),
+        "held": done.held,
+    })))
 }
 
 /// Initialize a git repository for the vault if one does not already exist

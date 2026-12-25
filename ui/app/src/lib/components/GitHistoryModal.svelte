@@ -4,6 +4,7 @@
 -->
 <script lang="ts">
 	import GitHistoryLive from '$lib/git-island/GitHistoryLive.svelte';
+	import { describeCommit } from '$lib/api';
 	import { gitCheckpoint } from '$lib/git-checkpoint.svelte';
 
 	let {
@@ -21,11 +22,9 @@
 	async function commitNow(): Promise<void> {
 		try {
 			const result = await gitCheckpoint.commitNow();
+			onToast(describeCommit(result), 'info');
 			if (result?.committed) {
-				onToast(`Checkpoint committed (${result.files.length} files)`, 'info');
 				reloadKey += 1; // Re-mount the live view so the new commit appears.
-			} else {
-				onToast('Nothing to commit', 'info');
 			}
 		} catch (err) {
 			onToast(`Checkpoint failed: ${err instanceof Error ? err.message : String(err)}`, 'error');

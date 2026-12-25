@@ -52,6 +52,7 @@ export type {
 export {
 	changedFileCount,
 	commitCheckpoint,
+	describeCommit,
 	getCommitDiff,
 	getGitLog,
 	getGitStatus

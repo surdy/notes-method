@@ -8,7 +8,7 @@ use std::time::{Duration, SystemTime};
 
 use notesmith_config::GitConfig;
 
-use crate::HeldDeletions;
+use crate::{HeldDeletions, ops::HoldingCommit};
 
 /// Whether the folder of the vault can be used now. Asked before each use.
 pub type IsReady = Arc<dyn Fn() -> Pin<Box<dyn Future<Output = bool> + Send>> + Send + Sync>;
@@ -78,11 +78,11 @@ pub async fn start_git_timers(configs: Vec<GitTimerConfig>) -> Vec<tokio::task::
                             continue;
                         }
                         match crate::ops::commit_holding(&vault_root, message.as_deref(), &held) {
-                            Ok(Some(outcome)) => {
-                                tracing::info!(vault = %vault_name, sha = %outcome.sha, files = outcome.files.len(), "auto-committed");
+                            Ok(HoldingCommit { commit: Some(outcome), held }) => {
+                                tracing::info!(vault = %vault_name, sha = %outcome.sha, files = outcome.files.len(), held = held.len(), "auto-committed");
                             }
-                            Ok(None) => {
-                                tracing::debug!(vault = %vault_name, "auto-commit: nothing to commit");
+                            Ok(HoldingCommit { commit: None, held }) => {
+                                tracing::debug!(vault = %vault_name, held = held.len(), "auto-commit: nothing to commit");
                             }
                             Err(e) => {
                                 tracing::warn!(vault = %vault_name, error = %e, "auto-commit failed");
@@ -127,10 +127,10 @@ pub async fn start_git_timers(configs: Vec<GitTimerConfig>) -> Vec<tokio::task::
                                     continue;
                                 }
                                 match crate::ops::commit_holding(&vault_root, message.as_deref(), &held) {
-                                    Ok(Some(outcome)) => {
-                                        tracing::info!(vault = %vault_name, sha = %outcome.sha, files = outcome.files.len(), "inactivity checkpoint committed");
+                                    Ok(HoldingCommit { commit: Some(outcome), held }) => {
+                                        tracing::info!(vault = %vault_name, sha = %outcome.sha, files = outcome.files.len(), held = held.len(), "inactivity checkpoint committed");
                                     }
-                                    Ok(None) => {}
+                                    Ok(HoldingCommit { commit: None, .. }) => {}
                                     Err(e) => {
                                         tracing::warn!(vault = %vault_name, error = %e, "inactivity commit failed");
                                     }

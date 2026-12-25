@@ -15,7 +15,7 @@ use std::{
 
 use notesmith_git::HeldDeletions;
 use notesmith_index::VaultCache;
-use rusqlite::{Connection, OpenFlags};
+use rusqlite::{Connection, OpenFlags, OptionalExtension};
 use tokio::{
     sync::watch,
     time::{Instant, timeout_at},
@@ -37,6 +37,8 @@ enum Kind {
     NoFolder,
     Unreadable(String),
     NoAnswer,
+    /// The thread of the check panicked.
+    CheckFailed,
     /// There were notes, and now there are none, and not even a settings folder. The place
     /// where a drive is connected looks like that without the drive.
     Emptied,
@@ -55,6 +57,10 @@ impl fmt::Display for FolderProblem {
             Kind::NoAnswer => write!(
                 f,
                 "The folder {path} does not answer. If it is on a network drive, check the connection."
+            ),
+            Kind::CheckFailed => write!(
+                f,
+                "The folder {path} could not be checked. The log of the daemon says more."
             ),
             Kind::Emptied => write!(
                 f,
@@ -119,8 +125,9 @@ fn in_time(
     let (sender, receiver) = mpsc::channel();
     thread::spawn(move || sender.send(check()));
     match receiver.recv_timeout(time) {
+        Ok(answer) => answer,
         Err(mpsc::RecvTimeoutError::Timeout) => Err(problem(path, Kind::NoAnswer)),
-        answer => answer.unwrap_or(Ok(())),
+        Err(mpsc::RecvTimeoutError::Disconnected) => Err(problem(path, Kind::CheckFailed)),
     }
 }
 
@@ -131,10 +138,18 @@ pub(crate) fn check_indexed_vault_folder(
     cache: &VaultCache,
 ) -> Result<(), FolderProblem> {
     check_vault_folder(path)?;
-    if looks_emptied(path) && has_notes(cache, vault_name) {
-        return Err(problem(path, Kind::Emptied));
+    // This is asked for before each request that writes, and to look for any note can mean to
+    // walk through many other files. So look for one that is known first.
+    if path.join(".notesmith").exists() {
+        return Ok(());
     }
-    Ok(())
+    let Some(note) = indexed_note(cache, vault_name) else {
+        return Ok(());
+    };
+    if path.join(note).is_file() || !looks_emptied(path) {
+        return Ok(());
+    }
+    Err(problem(path, Kind::Emptied))
 }
 
 fn problem(path: &Path, kind: Kind) -> FolderProblem {
@@ -157,15 +172,17 @@ fn looks_emptied(folder: &Path) -> bool {
     !entries.any(|entry| notesmith_core::is_markdown_file_name(entry.path()))
 }
 
-/// On a connection of its own: the one of the vault can be in use for long.
-fn has_notes(cache: &VaultCache, vault_name: &str) -> bool {
+/// A note of the index. On a connection of its own: the one of the vault can be in use for long.
+fn indexed_note(cache: &VaultCache, vault_name: &str) -> Option<String> {
     let flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_URI;
-    let sql = "SELECT EXISTS (SELECT 1 FROM notes WHERE vault_name = ?1)";
-    let found = Connection::open_with_flags(cache.address(), flags)
-        .and_then(|connection| connection.query_row(sql, [vault_name], |row| row.get(0)));
-    found.unwrap_or_else(|error| {
+    let sql = "SELECT path FROM notes WHERE vault_name = ?1 LIMIT 1";
+    let note = Connection::open_with_flags(cache.address(), flags).and_then(|connection| {
+        let note = connection.query_row(sql, [vault_name], |row| row.get(0));
+        note.optional()
+    });
+    note.unwrap_or_else(|error| {
         tracing::warn!(vault = %vault_name, "cannot tell whether the index has notes: {error}");
-        false
+        None
     })
 }
 
@@ -315,8 +332,10 @@ impl VaultProblems {
         };
         let end = running.started + self.answer_time();
         match timeout_at(end, running.answer.wait_for(Option::is_some)).await {
-            Ok(Ok(answer)) => answer.clone().unwrap_or(Ok(())),
-            Ok(Err(_)) => Ok(()),
+            Ok(Ok(answer)) => answer
+                .clone()
+                .unwrap_or_else(|| Err(problem(path, Kind::CheckFailed))),
+            Ok(Err(_)) => Err(problem(path, Kind::CheckFailed)),
             Err(_) => Err(problem(path, Kind::NoAnswer)),
         }
     }
@@ -350,10 +369,15 @@ impl VaultProblems {
         self.answer_time.unwrap_or(ANSWER_TIME)
     }
 
-    /// Which deletions the commits of a vault leave out for now.
+    /// To be called when a vault is loaded, before it is served.
+    pub(crate) fn hold_deletions(&self, vault_name: &str, held: HeldDeletions) {
+        lock(&self.held_deletions).insert(vault_name.to_string(), held);
+    }
+
+    /// Which missing files the commits of a vault leave out for now.
     pub(crate) fn held_deletions(&self, vault_name: &str) -> HeldDeletions {
-        let mut held = lock(&self.held_deletions);
-        held.entry(vault_name.to_string()).or_default().clone()
+        let held = lock(&self.held_deletions).get(vault_name).cloned();
+        held.unwrap_or_default()
     }
 
     /// To be called when a vault is not served anymore. Its folder can be another one, or
@@ -411,6 +435,35 @@ mod tests {
         fs::write(dir.path().join("Note.md"), "").unwrap();
         assert!(problems.is_over("work", dir.path()).await);
         assert!(!problems.is_over("unknown", dir.path()).await);
+    }
+
+    #[tokio::test]
+    async fn a_check_that_panics_does_not_say_that_the_folder_is_there() {
+        let path = Path::new("/vault");
+        let answer = in_time(path, ANSWER_TIME, || panic!("for the test"));
+        assert_eq!(answer.unwrap_err().kind, Kind::CheckFailed);
+        let problems = VaultProblems::default();
+        let check = || panic!("for the test");
+        let answer = problems.check("work", path, check).await;
+        assert_eq!(answer.unwrap_err().kind, Kind::CheckFailed);
+    }
+
+    /// To find any note can mean to walk through many other files.
+    #[test]
+    fn a_note_of_the_index_is_looked_for_first() {
+        let cache = VaultCache::open_in_memory().unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        // The search for any note does not look at such a name.
+        let (id, path) = (
+            notesmith_core::VaultName::new("work"),
+            notesmith_core::VaultPath::new("known.txt"),
+        );
+        let note = notesmith_vault::parse_note(&id, &path, "# A");
+        cache.reindex("work", &[note]).unwrap();
+        fs::write(dir.path().join("known.txt"), "").unwrap();
+        assert!(looks_emptied(dir.path()));
+        let check = check_indexed_vault_folder(dir.path(), "work", &cache);
+        assert_eq!(check, Ok(()));
     }
 
     #[tokio::test]

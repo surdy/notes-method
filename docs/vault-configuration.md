@@ -365,7 +365,7 @@ Legacy `[daily]` settings are still read and mapped to `periodic.daily` for back
 - `enabled` — enable per-vault git integration (default: `false`)
 - `auto_commit_every` — auto-commit interval such as `5m` or `1h` (local, no remote needed)
 - `commit_on_inactivity` — commit a checkpoint once the working tree has been idle for this long, e.g. `120s` or `2m` (local, no remote needed). The desktop editor flushes unsaved buffers to disk before committing; the daemon also runs a headless fallback based on file modification times.
-- Deleted files are committed only when the same files have been missing for ten minutes since the vault was opened, or none was missing before. A folder that is still being copied, or that a cloud drive still fetches, looks as if files were deleted. Other changes are committed as usual
+- Files that are missing when the vault is opened are not committed as deleted until none of them has arrived for ten minutes. The folder may still be copied, or a cloud drive may still fetch it. A new file that looks like a missing one under another name waits with it. What you delete or rename while the vault is open is committed as usual
 - `auto_pull_every` — auto-pull interval (remote sync)
 - `auto_push_every` — auto-push interval (remote sync)
 - `commit_message` — commit message used by automatic commits. When unset, a message is generated from the changed-file list (e.g. `Update note-a.md, note-b.md and 3 more`).

@@ -2104,16 +2104,16 @@ vault.
 
 **Response (200) — committed:**
 ```json
-{ "committed": true, "sha": "abc1234...", "files": ["note-a.md", "note-b.md"] }
+{ "committed": true, "sha": "abc1234...", "files": ["note-a.md", "note-b.md"], "held": [] }
 ```
 
 **Response (200) — nothing to commit:**
 ```json
-{ "committed": false, "sha": null, "files": [] }
+{ "committed": false, "sha": null, "files": [], "held": [] }
 ```
 
-Files that are missing since the vault was opened are left out at first; see
-`[git]` in the [vault configuration](vault-configuration.md#vaulttoml).
+`held` lists changed files that were left out: those that are missing since the vault was
+opened, and new files that look like one of them under another name. See `[git]` in the [vault configuration](vault-configuration.md#vaulttoml).
 
 **Errors:**
 - `400` — git integration is not enabled, or vault is not a git repository

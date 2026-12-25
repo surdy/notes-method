@@ -24,6 +24,7 @@ use axum::{
 use chrono::{DateTime, Utc};
 use notesmith_config::{DaemonLockfile, GlobalConfig, VaultConfig, migration};
 use notesmith_core::VaultEngine;
+use notesmith_git::HeldDeletions;
 use notesmith_index::{InUse, SearchIndex, VaultCache, WaitBudget, with_advice};
 use notesmith_permission::PermissionGrantStore;
 use notesmith_transcript::TranscriptStore;
@@ -905,6 +906,8 @@ fn build_app_state_within(
         // failing vault; the rest of the daemon comes up normally.
         match create_vault_state_within(vault_name, &registration.path, dirs, budget) {
             Ok(vault_state) => {
+                let held_deletions = HeldDeletions::at_load(&registration.path);
+                vault_problems.hold_deletions(vault_name, held_deletions);
                 vaults.insert(vault_name.clone(), vault_state);
             }
             Err(error) => {

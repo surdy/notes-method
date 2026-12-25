@@ -6,6 +6,7 @@ use std::{
 };
 
 use notesmith_config::GlobalConfig;
+use notesmith_git::HeldDeletions;
 use notesmith_index::{InUse, VaultCache, WaitBudget};
 use notify::{
     EventKind, RecommendedWatcher, RecursiveMode, Watcher,
@@ -207,11 +208,12 @@ async fn load_live(
     mut budget: WaitBudget,
 ) -> anyhow::Result<Loaded> {
     let dirs = state.read().await.dirs.clone();
-    let vault_state = {
+    let (vault_state, held_deletions) = {
         let (name, path) = (vault_name.to_string(), vault_path.to_path_buf());
         // It may wait for another process, so keep it off the threads that serve requests.
         tokio::task::spawn_blocking(move || {
-            create_vault_state_within(&name, &path, &dirs, &mut budget)
+            let vault_state = create_vault_state_within(&name, &path, &dirs, &mut budget)?;
+            anyhow::Ok((vault_state, HeldDeletions::at_load(&path)))
         })
         .await??
     };
@@ -239,6 +241,8 @@ async fn load_live(
             return Ok(Loaded::AlreadyLive);
         }
         remove_live(&mut state, vault_name);
+        let problems = &state.vault_problems;
+        problems.hold_deletions(vault_name, held_deletions);
         state.vaults.insert(vault_name.to_string(), vault_state);
     }
 
@@ -426,6 +430,12 @@ async fn look_at_folder(
     };
     if let Err(problem) = problems.check_served(vault_name, &root, &cache).await {
         unload(state, vault_watchers, vault_name, &cache, problem).await;
+        return;
+    }
+    let held = problems.held_deletions(vault_name);
+    if held.is_look_due() {
+        // Not on a thread of the runtime, for the same reason as the check of the folder.
+        std::thread::spawn(move || held.look(&root));
     }
 }
 
@@ -1164,26 +1174,80 @@ mod tests {
         let commit = async || {
             let (state, path) = (State(state.clone()), UrlPath("work".to_string()));
             let answer = crate::routes::git::git_commit(state, path, None).await;
-            answer.unwrap().0["committed"].clone()
+            answer.unwrap().0
         };
         look(&state, &vault_watchers).await;
         add_vault_live(&state, &vault_watchers, "work", &path)
             .await
             .unwrap();
-        assert_eq!(commit().await, false);
+        assert_eq!(commit().await["committed"], false);
 
         fs::rename(&path, &away).unwrap();
         look(&state, &vault_watchers).await;
         fs::remove_file(away.join("Note.md")).unwrap();
         fs::rename(&away, &path).unwrap();
+        fs::write(path.join("Other.md"), "# Other\n").unwrap();
         look(&state, &vault_watchers).await;
-        assert_eq!(commit().await, false);
+        let done = commit().await;
+        assert_eq!(done["files"], serde_json::json!(["Other.md"]));
+        assert_eq!(done["held"], serde_json::json!(["Note.md"]));
 
-        // The folder was complete, so what goes now was deleted.
+        // It is there now, so when it goes again, it was deleted.
         fs::write(path.join("Note.md"), "# Note\n").unwrap();
-        assert_eq!(commit().await, false);
+        assert_eq!(commit().await["held"], serde_json::json!([]));
         fs::remove_file(path.join("Note.md")).unwrap();
-        assert_eq!(commit().await, true);
+        assert_eq!(commit().await["files"], serde_json::json!(["Note.md"]));
+
+        // The same at a start.
+        fs::remove_file(path.join("Other.md")).unwrap();
+        let dirs = StorageDirs::under(&temp_dir.path().join("another"));
+        let started = build_app_state(&config, &dirs).unwrap();
+        let held = started.vault_problems.held_deletions("work");
+        assert_eq!(held.look(&path), ["Other.md".to_string()].into());
+    }
+
+    #[tokio::test]
+    async fn a_vault_that_was_loaded_anew_is_not_unloaded() {
+        let temp_dir = tempfile::tempdir().unwrap();
+        let (config, state, vault_watchers) = unserved_vault(temp_dir.path());
+        let path = &config.vaults["work"].path;
+        add_vault_live(&state, &vault_watchers, "work", path)
+            .await
+            .unwrap();
+        let checked = Arc::new(VaultCache::open_in_memory().unwrap());
+        let problem = check_vault_folder_in_time(&path.join("missing")).unwrap_err();
+        unload(&state, &vault_watchers, "work", &checked, problem.clone()).await;
+        assert!(vault_watchers.lock().await.contains_key("work"));
+        assert!(state.read().await.vault_problems.waiting().is_empty());
+
+        let checked = state.read().await.vaults["work"].cache.clone();
+        unload(&state, &vault_watchers, "work", &checked, problem).await;
+        assert!(state.read().await.vaults.is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_folder_that_goes_during_a_reindex_does_not_empty_the_index() {
+        let temp_dir = tempfile::tempdir().unwrap();
+        let (config, state, vault_watchers) = unserved_vault(temp_dir.path());
+        let path = &config.vaults["work"].path;
+        add_vault_live(&state, &vault_watchers, "work", path)
+            .await
+            .unwrap();
+        fs::remove_file(path.join("Note.md")).unwrap();
+
+        // The first check has begun before that, and is answered when it is waited for.
+        let problems = state.read().await.vault_problems.clone();
+        let sender = problems.has_check("work", path, Duration::ZERO, None);
+        let query = serde_json::from_str("{}").unwrap();
+        let reindex = crate::routes::vaults::reindex_vault(
+            State(state.clone()),
+            UrlPath("work".to_string()),
+            axum::extract::Query(query),
+        );
+        let answer = async { sender.send(Some(Ok(()))).unwrap() };
+        let (reindexed, ()) = tokio::join!(biased; reindex, answer);
+        assert_eq!(reindexed.unwrap_err().0, 503);
+        assert_eq!(indexed(&state).await, 1);
     }
 
     /// Unloading gives up while a request keeps the lock, because all others would wait too.

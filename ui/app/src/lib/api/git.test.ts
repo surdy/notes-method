@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
 	changedFileCount,
 	commitCheckpoint,
+	describeCommit,
 	getCommitDiff,
 	getGitLog,
 	getGitStatus,
@@ -18,6 +19,22 @@ function jsonResponse(body: unknown, status = 200): Response {
 
 afterEach(() => {
 	vi.unstubAllGlobals();
+});
+
+describe('describeCommit', () => {
+	it('says what was committed and what was left out', () => {
+		const nothing = { committed: false, sha: null, files: [] };
+		const one = { committed: true, sha: 'abc', files: ['a.md'] };
+		expect(describeCommit(null)).toBe('Nothing to commit');
+		expect(describeCommit(nothing)).toBe('Nothing to commit');
+		expect(describeCommit({ ...one, held: [] })).toBe('Checkpoint committed (1 file)');
+		expect(describeCommit({ ...nothing, held: ['b.md'] })).toMatch(
+			/^Nothing committed\. Left out for now: 1 file missing/
+		);
+		expect(describeCommit({ ...one, held: ['b.md', 'c.md'] })).toMatch(
+			/^Checkpoint committed \(1 file\)\. Left out for now: 2 files missing/
+		);
+	});
 });
 
 describe('changedFileCount', () => {
