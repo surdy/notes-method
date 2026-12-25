@@ -400,10 +400,14 @@ which lines it got), and refuses to replace a file that is unknown, known only i
 part, or changed since. New files are allowed.
 
 The agent's client runs in the desktop app and most other writes in the daemon, so
-the lock for changes in `notesmith-vault` now also holds between processes: beside
+the lock for changes in `notesmith-vault` now also holds between processes: before
 the lock of the process it takes an advisory `flock` on the folder of the file.
 Folders that cannot be locked are changed without it, and a process waits two
-seconds at most, so that one that hangs does not stop the others.
+seconds at most, so that one that hangs does not stop the others. Only changes in the
+same folder wait meanwhile, and the async runtime goes on with other tasks.
+
+A read of some lines returns them with their line ends as they are in the file, the
+last one too, so that all parts together are the text that may be replaced.
 
 ## Amendment (2026-12-25) — local files without the settings folders
 
