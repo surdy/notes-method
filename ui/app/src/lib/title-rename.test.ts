@@ -87,6 +87,15 @@ describe('oldLinksNotice', () => {
 		);
 	});
 
+	it('does not count folders as notes', () => {
+		expect(oldLinksNotice({ notes_not_updated: ['a.md', 'b/'] })).toBe(
+			'1 note and the notes in 1 folder may still link to the old name: a.md, b/'
+		);
+		expect(oldLinksNotice({ notes_not_updated: ['b/', 'c/'] })).toBe(
+			'The notes in 2 folders may still link to the old name: b/, c/'
+		);
+	});
+
 	it('says that no links were updated, and why', () => {
 		const notice = oldLinksNotice({ notes_not_updated: [], links_error: 'closed' });
 		expect(notice).toMatch(/new name.*not updated: closed$/);
