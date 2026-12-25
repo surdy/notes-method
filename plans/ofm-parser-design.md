@@ -679,16 +679,17 @@ remark-parse 8 has none. By the captures in `comments/`, `in-comments/` and `acr
 
 ### Maths
 
-remark-parse 8 has none. By the captures in `math/`, `beside-text/` and the `in-…/` sets, and by some that come with batch 5 of #309:
+remark-parse 8 has none. By the captures in `math/`, `beside-text/` and the `in-…/` sets, and by some that come with batches 5, 7 and 8 of #309:
 
-- **It is a block or an inline by the same rule as a comment**, with `$$`: a line that has the mark first and no other `$` opens a block. So `$$x$$` alone in its line is in a
+- **It is a block or an inline by the same rule as a comment**, with `$$`: a line that has the mark first and no other `$` behind it opens a block. The mark can be longer, `$$$`, and then it takes as many to end it, or more. So `$$x$$` alone in its line is in a
   paragraph. The first of the two counts, by `math/boundary-block-comment-across-the-end` and `comments/boundary-open-math-block-within`.
-- **A block ends only at the end of a line**, unlike a comment: at the next `$$` with nothing but spaces after it. Text can be before it. With text or a tab after it, it is
+- **A block ends only at the end of a line**, unlike a comment: at the next such mark with nothing but spaces after it. Text can be before it. With text or a tab after it, it is
   a part of the maths, which then often has all of the note, the quote or the item. That is what Obsidian does. Without an end it does the same.
-- **It interrupts** a paragraph and a table. That it ends a list and a quote as a comment does is a guess.
-- **Its LaTeX** is what is between the marks, without the spaces after the first one and without the line endings next to them. If the last line is empty its ending stays,
-  by `math/boundary-dollar-marks-marks-below-text`. That is one capture, and nothing says why.
-- **In a text there are two kinds.** `$…$` has no white space next to its marks, no digit after the second one, and `\$` does not end it. `$$…$$` ends at the next `$$`, and cannot be empty.
+- **It interrupts** a paragraph and a table, and it ends a quote. But below a line of a list it stays in the item, also without any indentation, and so does what follows it.
+- **Its LaTeX** is what is between the marks, without the spaces after the first one or before the second, and without the line endings next to them. Blank lines at the end
+  stay, with their endings, but of an even number of them one goes. In a line with only spaces these stay. U+00A0 is the six characters `&nbsp;` in the LaTeX, for which MathJax has an error.
+- **In a text there are two kinds.** `$…$` has no space or tab next to its marks, but it can have a line ending there. It has no digit after the second one. `$$…$$` can have spaces there, and be empty.
+  `\$` ends neither, but `\\$` does. A `$$` without an end is a `$` as text, and one behind it that can start maths.
   Neither has to be apart from letters. Both can go over a line ending, but not over the end of what they are in, such as emphasis, a link or a cell.
 - **Nothing is read in it**, neither links nor tags nor ids. As an inline, it has the place of code: what starts first counts.
 - **So prices can be maths**: `$5 #a to $10, or US$3 and 4$` is. That is what Obsidian shows, and no place to be better than it.
@@ -885,6 +886,8 @@ then.
 |---|---|
 | an id alone in the text of a link is one, as in emphasis | `[^b](c)` |
 | in a quote too, an id at the end of a comment never closed is one | `> %%`, `> a ^b`, and a line ending |
+| all `$` at the end of a line go with those that end maths, also behind text | `$$`, `x$$$`, `y` |
+| a tab alone in a line at the end of maths is not blank, as with spaces | `$$`, `x`, a tab, an empty line, `$$` |
 
 What wins where Obsidian's own syntax meets the rest, `%%`, `$` and `==` against emphasis, code,
 links and tables, is for #314.
