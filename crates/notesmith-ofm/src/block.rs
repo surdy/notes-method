@@ -782,22 +782,22 @@ fn paragraph(
     };
     let count = 1 + more.take_while(continues).count();
     let lines = lines.take(count).pieces();
-    let mut can_have_id = true;
+    let mut is_all_id = false;
     if let [line] = lines {
         // The block before it has this id, also if that is the frontmatter, by `block-ids/boundary-caret-after-frontmatter`.
-        // Without one it is text, by `block-ids/boundary-alone`, but not in an item or a quote. After white space it is
-        // in a paragraph of its own, by `block-ids/boundary-caret-indented-after-paragraph`.
+        // Without one it is text, by `block-ids/boundary-alone`, or else names the item or the quote that it is in. After
+        // white space it is in a paragraph of its own, by `block-ids/boundary-caret-indented-after-paragraph`.
         if !is_hidden && tag::is_block_id(line.text(source), steps) {
-            if tree.last().is_some() {
+            if tree.last().is_some() || !tree.is_outermost() {
                 tree.leaf(Kind::BlockId, line.start, line.text_end);
                 return count;
             }
-            can_have_id = !tree.is_outermost();
+            is_all_id = true;
         }
     }
     if let (Some(first), Some(last)) = (lines.first(), lines.last()) {
         if tree.open(Kind::Paragraph, first.start) {
-            inlines.parse(source, lines, can_have_id, tree, steps);
+            inlines.parse(source, lines, !is_all_id, tree, steps);
             tree.close(last.text_end);
         }
     }

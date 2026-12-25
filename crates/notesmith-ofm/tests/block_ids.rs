@@ -86,6 +86,14 @@ fn anywhere_else_it_is_text() {
     }
     // Something follows it in its comment.
     check("%%\n\na\n\n^b\n\n%%\n", &[]);
+    // Captured, but not in the corpus yet: only right before the mark at the end.
+    for source in ["%%\na ^b\n%%\n", "%%\na ^b\n", "%%\na ^b"] {
+        check(source, &[]);
+    }
+    check("%%\na ^b%%\n", &[("b", "s0 0:0-1:6")]);
+    for source in ["c %%^a%%\n", "c %% ^a%%\n", "%% ^a%% b\n"] {
+        assert_eq!(ids(source).len(), 1, "{source:?}");
+    }
 }
 
 /// Those of `block-ids/boundary-caret-…` that this file names are captured, but not in the corpus yet.
@@ -105,7 +113,7 @@ fn an_id_at_the_end_of_what_is_in_an_inline_names_the_block() {
         metadata.links[0].shown.to_string()
     };
     assert_eq!(shown("[a ^b](c)\n"), "a ");
-    // Guesses: with text behind it, and in more than one.
+    // Captured too: with text behind it, and in more than one.
     check("**a ^b** c\n", &[("b", "s0 0:0-0:10")]);
     check("**a [b ^c](d)**\n", &[("c", "s0 0:0-0:15")]);
     check("*a ^b* c ^d\n", &[("d", "s0 0:0-0:11")]);
@@ -159,7 +167,7 @@ fn an_id_behind_the_last_cell_is_in_none() {
     assert!(!page(source).contains('^'));
     let with_more = "| a | d |\n| - | - |\n| b | ^id\n";
     assert_eq!(page(with_more).matches("<td").count(), 2);
-    // Guesses: something else there is a cell, and so is an id without a `|` before it.
+    // Captured: something else there is a cell, and so is an id without a `|` before it.
     assert_eq!(page("a|b\n-|-\nc| ^d e\n").matches("<td").count(), 2);
     check("a|b\n-|-\n^c|d\n", &[("c", "s0 0:0-2:4")]);
 }
@@ -169,9 +177,31 @@ fn of_several_ids_of_a_block_the_last_counts() {
     // boundary-caret-in-two-cells, -in-two-header-cells, -two-in-one-quote
     check("| a ^x | b ^y |\n| - | - |\n", &[("y", "s0 0:0-1:9")]);
     check("> a ^b\n>\n> c ^d\n", &[("d", "s0 0:0-2:6")]);
-    // A guess: an item goes on after those in it.
+}
+
+/// Captured, but not in the corpus yet.
+#[test]
+fn of_several_ids_of_an_item_the_first_counts() {
+    check("- a ^b\n\n  c ^d\n", &[("b", "i0 0:0-2:6")]);
+    check("- > a ^b\n  >\n  > c ^d\n", &[("b", "i0 0:0-2:8")]);
     let source = "- a ^b\n  - c ^d\n\n  e ^f\n";
-    check(source, &[("f", "i0 0:0-3:6"), ("d", "i1 1:2-1:8")]);
+    check(source, &[("b", "i0 0:0-3:6"), ("d", "i1 1:2-1:8")]);
+}
+
+/// Captured, but not in the corpus yet.
+#[test]
+fn an_id_alone_at_the_start_of_a_quote_or_an_item_has_no_paragraph() {
+    check("> ^b\n", &[("b", "s0 0:0-0:4")]);
+    assert_eq!(page("> ^b\n"), "<blockquote dir=\"auto\">\n</blockquote>");
+    check("> ^b\n>\n> a\n", &[("b", "s0 0:0-2:3")]);
+    let expected = "<blockquote dir=\"auto\">\n<p>a</p>\n</blockquote>";
+    assert_eq!(page("> ^b\n>\n> a\n"), expected);
+    check("- ^b\n\n  a\n", &[("b", "i0 0:0-2:3")]);
+    let expected = "<ul>\n<li dir=\"auto\">\n<p>a</p>\n</li>\n</ul>";
+    assert_eq!(page("- ^b\n\n  a\n"), expected);
+    // With more white space than the item has, it is in a paragraph there.
+    check("- a\n\n   ^b\n", &[("b", "i0 0:0-2:5")]);
+    assert!(page("- a\n\n   ^b\n").contains("<p> </p>"));
 }
 
 /// Captured, but not in the corpus yet.

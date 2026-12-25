@@ -432,10 +432,11 @@ pub fn extract<'s>(
     // An item can go on after one that is in it.
     of_items.sort_unstable_by_key(|it| (it.position.start.byte, it.id.as_ptr()));
     metadata.block_ids.extend(of_items);
-    // Of several ids of a block only the last is in `blocks`, by `block-ids/boundary-caret-two-in-one-quote`.
+    // Of several ids of a section only the last is in `blocks`, by `block-ids/boundary-caret-two-in-one-quote`, but of those
+    // of an item only the first, by a capture that is not in the corpus yet.
     metadata.block_ids.dedup_by(|next, first| {
         let is_same = next.block == first.block;
-        if is_same {
+        if is_same && matches!(next.block, Named::Section(_)) {
             *first = *next;
         }
         is_same
