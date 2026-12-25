@@ -1645,6 +1645,7 @@ fn links_have_a_limit() {
         ("*c*", "/c/"),
         ("**c**", "+c+"),
         ("~~c~~", "-c-"),
+        ("%%c%%", "⟪c⟫"),
     ] {
         for depth in [2, DEEPEST_INLINE] {
             let last = format!("⦅a ⟨</a>⟩ {expected}→b⦆");
@@ -1653,6 +1654,11 @@ fn links_have_a_limit() {
         let text = nested(DEEPEST_INLINE + 1, inside);
         assert!(!text.contains(expected), "{text}");
         assert_eq!(text.matches('⦅').count(), DEEPEST_INLINE + 1, "{text}");
+        if inside == "%%c%%" {
+            // It stays hidden, but nothing in it is read.
+            assert!(text.contains("⦅a </a> ⟪⟫→b⦆"), "{text}");
+            continue;
+        }
         // The tag before it needs room too.
         assert!(text.contains(&format!("⦅a </a> {inside}→b⦆")), "{text}");
     }

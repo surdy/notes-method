@@ -344,7 +344,8 @@ the note is refused with `TooMuchWork`. So a text that takes too long by a mista
 within a second for 8 MiB, and not after minutes, as `<?a?>` did in one long line until that was found. **A new loop
 that tries rules has to ask too,** as that over the cells of a table does. A test ends the budget within each of
 the hard patterns. `cargo run --release -p notesmith-ofm --example slow` looks for such texts at random. It has
-marks of all rules, and a new rule adds its own.
+marks of all rules, and a new rule adds its own. It counts without the budget, which would end a text before it
+shows that it takes the square of its length.
 
 **White space is two different classes**, and confusing them changes rules:
 
@@ -362,7 +363,7 @@ As in remark-parse 8 (`table.rs`), after all other blocks and before paragraphs:
 
 - A table is at least two lines in a row with a `|` that is **not their first character**. It does not
   interrupt a paragraph.
-- **All its lines start with a `|`, or none does**, after spaces and tabs. The first line decides, and this is not in
+- **All its lines start with a `|`, or none does**, after white space, `\s` as in JavaScript (`boundary-lines-nbsp-before-pipe-…`, not in the corpus yet). The first line decides, and this is not in
   remark-parse 8. If the second is not like it, there is no table. A later line that is not, or that has no `|`, ends
   the table and starts a block of its own. Any other goes on, whatever it is: `# a | b`, or a line that is indented by
   four. By captures that come with batch 5 of #309, and `gfm/tables/d9f084a5a0`.
@@ -371,7 +372,7 @@ As in remark-parse 8 (`table.rs`), after all other blocks and before paragraphs:
 - **Cells are cut before anything in them is read.** A `|` ends one also in code, in a link and in `[[a|b]]`, unless
   a backslash is before it. A backslash takes the next character with it, so `\\|` ends a cell. In code the backslash
   stays on the page. Each cell is a content of its own for the inlines, without the spaces and tabs around it,
-  also after a backslash.
+  also after a backslash. At the start of a row all white space is dropped, `\s` as in JavaScript, also without a `|` behind it (batch 8 of #309).
 - **The tree has the note as it is**: a row has the cells that are there. The writer adds those that are missing and
   leaves out those without a column. Their links are in the metadata.
 - **`dir`** is on cells only if the page has nothing else, by all captures of tables. A definition is not on the page, and frontmatter is. It is that of the first letter
@@ -638,31 +639,32 @@ remark-parse 8 has none. By the captures in `handwritten/tags` and `interactions
   the text of a link, and behind anything that is no text. So `#one#two` are two, `[x]#urgent` has one because `[x]`
   is a reference, and `[#tag]` has one. After a letter, a digit, an emoji or any punctuation there is none. An escape
   or an entity is no `#`, and an entity before it is text.
-- **It goes on** to white space, to ASCII punctuation other than `-`, `_` and `/`, and to General Punctuation,
-  U+2000 to U+206F. That has the zero width joiner, so an emoji of several ends after the first (`tags/unicode-emoji-tags`),
+- **It goes on** to white space, to ASCII punctuation other than `-`, `_` and `/`, to General Punctuation,
+  U+2000 to U+206F, and to Supplemental Punctuation, U+2E00 to U+2E7F, of which five characters are captured. That has the zero width joiner, so an emoji of several ends after the first (`tags/unicode-emoji-tags`),
   but not `。` and `、`. It takes a `_` that would start or end emphasis, unless the tag is in that emphasis.
 - **Digits of ASCII alone are none**: `#2024`, `#000`. With anything else they are, also `#12/34` and `#١٢٣`.
 - A link around a tag ends where the tag starts, as with a link in a link. The page and the metadata have the tag as the note
   has it, in its case and its Unicode form. Tags in properties are not in `tags`.
 - **In maths and in code there is none.** Maths is still text (#321), so `Around::start_maths` finds where it ends, only
   for tags. And `starts_code_after_box` finds a fence behind
-  the mark of a task, until #319, also in a paragraph that is in no item. Between `==` and `==`, only a tag after white
+  the mark of a task, until #319. In a paragraph that is in no item, a fence there hides no tag. Between `==` and `==`, only a tag after white
   space is found, until #321.
 
 ### Block ids
 
-remark-parse 8 has none either. By `handwritten/block-ids`, and by captures that come with batch 5 of #309:
+remark-parse 8 has none either. By `handwritten/block-ids`, and by captures that come with batches 5 to 8 of #309:
 
-- **`^` and letters, digits and `-` of ASCII, at the end of a paragraph, a heading or a cell.** White space or a line ending has
-  to be before it, and nothing may follow, not even a space. What is before it stays on the page, also the line break.
+- **`^` and letters, digits and `-` of ASCII, at the end of a paragraph, a heading, a cell, or anything in them**: emphasis, the text of a link,
+  a comment. Text can follow behind that. White space, a line ending or the start of what it is in has to be before the `^`, and nothing may follow, not even
+  a space. What is before it stays on the page, also the line break.
 - **It names the innermost item that it is in, or else the outermost block.** So below a list, where the line belongs
-  to the last item, it names that item, and below a quote it names the quote. In a cell it names the table.
-- **Alone in a paragraph, it names the block before**, whether or not a blank line is between them. That paragraph is then
-  no section and not on the page. Without a block before it, it is text, also behind indentation. Frontmatter does not count as one, which is a guess.
-- The metadata of the library lists all ids, so nothing is lost if two are the same. The last one counts in `blocks`, whatever its case, by
+  to the last item, it names that item, and below a quote it names the quote. In a cell, or behind the last `|` of a row, it names the table.
+- **Alone in a paragraph, without white space before it, it names the block before**, whether or not a blank line is between them. That can also be the frontmatter.
+  That paragraph is then no section and not on the page. Without a block before it, it is text, but at the start of an item, a quote or a cell it is an id of that, and there is no paragraph.
+- **Behind white space it is in a paragraph of its own**, which it names, and which has that white space. In an item, the indentation of the item is none. With more it is in such a paragraph, and names the item.
+- The metadata of the library has one id for each block, as in Obsidian: the last of a section, but the first of an item. Two blocks can have the same, whatever its case: the last one counts in `blocks`, by
   `block-ids/malformed-duplicate`.
-- **At the end of a comment it counts too**, although text follows, by `comments/boundary-with-markdown`. It is the only capture of
-  an id that is at the end of something in a text. At the end of emphasis or of the text of a link it is text, which is a guess.
+- **At the end of a comment it is right before the last `%%`**, not behind a line ending. In one that is not closed it is where the comment ends, so there is none if a line ending of the note, or of the item, follows.
 
 ### Comments
 
@@ -671,7 +673,7 @@ remark-parse 8 has none. By the captures in `comments/`, `in-comments/` and `acr
 - **Blocks come first, and a comment never goes on from one block to the next.** There are two kinds, and the line where one starts
   says which it is. So no pass before the blocks is needed.
 - **A block of its own** starts with a line that has `%%` first and no other `%`, not even one. Text can follow. It is tried where a block starts, and it
-  interrupts a paragraph, a table and a list, and a quote too, which is a guess. A line that is indented by four is code, or goes on with its paragraph.
+  interrupts a paragraph, a table and a list, and a quote too. A line that is indented by four is code, or goes on with its paragraph.
 - **It ends right behind the next `%%`**, wherever that is: over blank lines, in code, at the end of a heading. Without one it has all of the container that it is in. In the metadata
   it is a section, `comment`.
 - **A block can start in the middle of a line**, right behind that `%%`: a heading, a list, a quote, or a paragraph, which keeps the space before it. For
@@ -681,6 +683,7 @@ remark-parse 8 has none. By the captures in `comments/`, `in-comments/` and `acr
   With a line ending in between, both marks are text. `%%%%` is an empty one.
 - **What is in it, of either kind, is one content with inlines**, also over blank lines. So it is in the tree. The page leaves it out, and the metadata has
   its links, embeds, tags and ids. Headings, items, tasks and definitions are none there, because no blocks are read in it. An `<a ` in it switches links off.
+- **Beyond the limit of inlines in one another it is hidden all the same**, but nothing in it is read. Quotes beyond theirs are text, so a `%%` behind their marks opens no block.
 - **After a line break it is the next node**, so the white space after it stays. Only the line break is captured, by a note of batch 5.
 
 ### Properties
@@ -693,26 +696,41 @@ By the captures in `handwritten/properties`, `handwritten/frontmatter` and `link
   A no-break space is no white space, and a tab does not indent.
 - **Keys are in the order of a JavaScript object:** whole numbers first, from the lowest, and then the others as they stand.
 - **`frontmatterLinks` has a text only if all of it is a link** to the vault, in double brackets or of Markdown, and no embed. The key is the path to it, as in
-  `a.b.0`. They count in no list of files.
+  `a.b.0`. They count in `resolvedLinks` and `unresolvedLinks` like those of the note.
 
-**What no capture shows follows the public npm package `yaml` 2.9.1**: anchors, aliases, tags, `>`, `|+`, texts of several lines, and keys that are not
-texts. It gives what Obsidian does on all 120 notes of the corpus with frontmatter, but which version Obsidian has is not known. The package was run, and **its source was not
-read**. `tools/ofm-compare` compares it on the corpus and on random YAML, leaving out the following. What remains is one text in 20,000:
+**The rest follows the public npm package `yaml` 2.9.1**: anchors, aliases, tags, `>`, `|+`, texts of several lines, and keys that are not
+texts. If a lone CR ends a line, which the package does not do, it gives what Obsidian does on all 120 notes of the corpus with frontmatter, and in the 163 captures of batches 6 to 8 of #309 that are about YAML, but for what is named below. The oddities
+of the package are there too, so they are rules here:
 
-- `? a` with a list below, which the package drops, and `x: [1, 2]: y`, which gives it an empty second key.
-- Keys that are lists or mappings: the package breaks a long one into lines, and writes some numbers in another way.
-- The tags `!!set`, `!!omap`, `!!binary` and `!!timestamp` do nothing here. Half a surrogate pair is U+FFFD, as Rust has none.
-- A tab alone on the last line, or on the line after a key without a value.
-- A line further in that starts with `: `, which the package takes for one that is not: `a` above `  : b` is `a: b` there, and malformed here.
-- An escaped quote at the end of all, as in `a: "b\"`, ends the text for the package. Here it is malformed.
-- A value that has an alias for itself, as in `a: &x [*x]`, is malformed. The package gives a list that contains itself.
+- `x: [1, 2]: y`, and a line further in that starts with `:`, have a second key with an empty name.
+- `? a` with a list below has only the key, and the list is dropped.
+- An unclosed text whose last character is an escaped quote ends there: `a: "b\"`, and `a: 'two / empty: ''`.
+- A key in brackets behind a blank line or a comment is malformed, but not as the first key, or below a key without a value.
+- A tab alone on the line below a key without a value is malformed.
+- A comment without a space, `#b`, between a key and its text lets that go on as far out as the comment is. So `a: / #b / __c / d: 1` is malformed, and with `# b` it is not.
+- An alias counts: a hundred of one anchor are too many, and one in an anchor counts for each alias of that. So does an empty value, but not a list or a mapping without any text in it, such as `[]`.
+- A key that is a list or a mapping is written out as `[ a, b ]`, with its anchors and tags, its numbers as they stand, and in lines if it is wider than 80, or has comments or blank lines, which it keeps.
+  Its long texts are broken at spaces, and in double quotes also in a word, with a `\` at the end of the line. `title: {{…}}` with a long template is such a key.
 
-**Budgets**, in `yaml::BUDGET`: 2²⁰ steps and 64 more for each byte, 2²⁰ values, 256 lists and mappings in one another (a capture has 200), 100,000 values that
+The package was run, and **its source was not read**. `tools/ofm-compare` compares it on the corpus and on random YAML, and allows no difference but these, by name:
+
+- In the name of a key that is a list or a mapping, a comment is in another place if there are two behind one part, or if it is on its own line further in, below a list or an empty value.
+  And in double quotes, a line ending is written as `\n`. The package has a blank line for it if the text is longer than 40.
+- In such a name that is 20 or more lists deep, the package writes `undefined` into texts in double quotes. That is a mistake of it which no note needs.
+- What is dropped after a key with a `?` is not looked at, so a mistake in it is none, and a `:` below a mapping there is a key of nothing. The package sees some mistakes, and drops that `:` too.
+- The tags `!!set`, `!!omap`, `!!binary` and `!!timestamp` do nothing here, as in Obsidian. Half a surrogate pair is U+FFFD, as Rust has none. Obsidian has the half.
+- A value that has an alias for itself, as in `a: &x [*x]`, is malformed. The package gives a list that contains itself, and Obsidian never indexes that note.
+- Lists and mappings can be 511 deep. The package has 1,000 and not 2,000. **Obsidian has no fixed limit**: it depends on what it read before, and looks like a stack that is used up. By captures it always
+  has 300 and never 1,000, and alone in a vault 386 in brackets and 456 on lines. So no fixture should be between these two. Ours is a number, because nothing here calls itself. It is far below what a serializer that does call itself can take.
+
+On random characters, a few texts in a million differ otherwise, such as `a: | :`, which has an empty text and an empty key there.
+
+**Budgets**, in `yaml::BUDGET`: 2²⁰ steps and 64 more for each byte, 2²⁰ values, fewer than 512 lists and mappings in one another, 100,000 values that
 aliases stand for, 1 MiB for the names of keys that are not texts, and a limit for the texts of links, which repeat the names of all keys around them. Beyond them a note has no properties, as with malformed YAML, and all
 else of it counts. Only a lack of memory refuses the metadata. Nothing calls itself.
 
 **Why no crate.** In December 2026 `saphyr-parser` 0.4.1, `granit-parser` 3.1.1, `yaml-rust2` 0.13.2 and `serde_yaml` 0.9.34 were compared with a prototype. The first
-two agreed with all captures too, but on random texts they differed from the package two to three times as often, among others because they take lone CRs for line endings and tabs for
+two agreed with all captures too, but on random texts they differed from the package two to three times as often, among others because they take lone CRs for line endings, as Obsidian does by batch 6, and tabs for
 indentation. Their worst case took nearly three times as long. None allocates fallibly, the
 first three have calls that can panic, and `serde_yaml` is archived. The prototype had a quadratic mistake that they did not,
 a block text after many blank lines, which is now in `tests/common/yaml.rs`.
@@ -859,75 +877,13 @@ then.
 
 | remark-parse 8, or a guess | Question, with a text that shows it |
 |---|---|
-| links count at any size | a note of one line, longer than 4 MiB, with one link |
-| no `href`, as for one that is not there (`wikilinks/boundary-square-brackets-data-as-target`) | a link to a note that is there, and is called `data: a` |
-
-| each line that ends a table can start the next one | the lines `a\|`, `-\|`, `\|b\|`, `\|-\|`, `\|c\|`: two tables? |
-| spaces and tabs before a `\|` are nothing | `  \|a\|` above `\|-\|`: a table? |
-| a line without the marker of its quote or item stays in it, if it does not start like the table | `> \|a\|`, `> \|-\|`, `b \| c`: is the last line a paragraph in the quote? |
-| only six characters of U+2000 to U+206F are captured, and all of them end a tag | `#a\u2020b #a\u2030b` |
-| punctuation of other blocks is part of a tag | `#a\u2e3ab #a\u00a7b #a\u3000b` |
-| a tag starts behind all that is no text, such as code, a link, an escape, a comment, or a tag of HTML | `` `a`#b `` and `[a](b)#c`, `\\*#d`, `<b>#e</b>`, `[[f]]#g`, `$x$#a`, `%%a%%#b` |
-| a mark that starts nothing is text, so there is no tag behind it | `a[#b`, `![#a]`, `*#a`, `a_#b c_`, `\\#d`, `a&nbsp;#b` |
-| what a tag can be made of | `#a⸺b`, `#_ #- #/ #-1 #1-`, `#a##b`, and one with NUL in it |
-| a tag ends the link around it, and goes before an address | `[a #b c](u)`, `#www.example.com`, `#https://example.com`, `#a@b.c`, `a@b.c#d` |
-| maths goes on over cells, but not for tags | <code>&#124; $a #t &#124; b$ &#124;</code> in a table |
-| a fence behind `[ ] ` hides tags in a paragraph too | `` [ ] ``` `` above `#a`, alone and in an item |
-| white space before a tag is `\s` as in JavaScript | `a\u00a0#b a\u3000#c`, and a tab before `#b` |
-
-| an id at the end of emphasis or of a link's text is text | `**a ^b**`, `*a ^b*`, `==a ^b==`, and `[a ^b](c)` |
-| an id in a heading is before its end | `# a ^id #` |
-| one after the mark of a task is one | `- [ ] ^b` |
-| behind the last cell it is in no cell | <code>&#124; b &#124; ^id</code> in a table |
-| each cell can have one | <code>&#124; a ^x &#124; b ^y &#124;</code> |
-| an id alone names the paragraph before it, like any other block | `a`, a blank line, `^b` |
-| an id behind only white space is alone | ` ^id` at the start of a note, `>  ^b`, and ` ^id` above `===` |
-| in an item it names the item, in a quote the quote | `- a`, a blank line, `  ^b`. And `> a`, `>`, `> ^b` |
-| it names no frontmatter, and is text there | `---`, `a: 1`, `---`, `^b` |
-| of several ids of one block, `blocks` has all and the section the last | the lines `> a ^b`, `>`, `> c ^d` |
-| at the start of a cell or an item it is text | <code>&#124; ^b &#124;</code> in a table, and `- ^b` |
-| a comment ends a quote | `> a`, `%%`, `> b`, `%%` |
-| a line indented by four opens none below text | `a`, `    %%`, `# b` |
-| a row that starts with `%%` is one | <code>a&#124;b</code>, <code>-&#124;-</code>, <code>%% c&#124;d</code>, `%%` |
-| white space after a comment stays below a line | `a`, `%%x%% b`, and the same with two spaces behind `a` |
-| any block can follow on the line where one ends | `%%`, `%%~~~`, `a`, `~~~`. And `%%`, `%%     a`. And `%%`, <code>%%&#124;a&#124;</code>, <code>&#124;-&#124;</code> |
-| the next comment too | `%%`, `a%%%%b`, `c`, `%%d` |
-| an id behind it names it | `%%`, `a`, `%% ^b` |
-| an id at the end of a comment that is a block names it, but not with a line ending after it | `%%`, `a ^b%%`. And `%%`, `a ^b`, `%%`. And one that is not closed |
-| an id alone in a comment is one | `%% ^a%% b`, and `c %%^a%%` |
-| the text of a link in the metadata lacks its comment | `[a %%b%% c](d)` |
-| lines in a comment in a quote or an item have no marker | `> %%`, `> #a`, `> [[b]]`, `> %%` |
-
-Those on properties are the answers of the package `yaml`, except where it says otherwise. The text stands between two fences, with `/` for a line ending.
-
-| The library | Question, with a text that shows it |
-|---|---|
-| an alias is what its anchor has | `a: &x 1 / b: *x`, and `a: &x [1] / b: [*x, *x]` |
-| a value that contains itself is malformed | `a: &x [*x]` |
-| aliases have a limit | `a: &x [1]`, and `b:` with 150 times `*x` in brackets |
-| `<<` is a key like others | `a: &x {c: 1} / b: / __<<: *x / __d: 2`, with spaces for `_` |
-| in brackets, an anchor or a tag needs no space after it | `a: [![[b]]]`, and `a: [!é]` |
-| a line with only spaces is part of a text after `\|` if it is further in | `a: \|1 / __ / b: 1`, and `a: \| / _b / ___ / c: 1` |
-| tags of YAML change the kind, others make a text | `a: !!str 1 / b: !!int "1" / c: !x 1`, and `a: !!set {b, c}`, where the package gives a set |
-| a picture without quotes is malformed | `see: ![[Tower]]` |
-| a key that is a list or a mapping is written out | `[a, b]: c`, and `? - a / : b`, and the `title: {{title}}` of templates |
-| the same, and not as in the package | a key in brackets that is longer than 80 characters |
-| lines of a text are joined, and a blank one is a line ending | `a: b / __c / / __d`, the same in quotes, and after `a: >` |
-| `\|-`, `\|+` and `\|2` | `a: \|- / __b`, and `a: \|+ / __b / / c: 1`, and the same with `\|+` as the last value, and `a: \|2 / ____b` |
-| after `...` there can only be comments | `a: b / ...`, and `a: b / ... / c: 1` |
-| a CR alone is part of a text | `a: b\rc: d` |
-| a tab before the first key, or before a comment, or alone on a line | `\ta: 1`, and `a: 1 / \t# b`, and `a: / \t / b: 1` |
-| malformed, but not in the package | `x: [1, 2]: y`, and `a / __: b`, and `a: "b\"` |
-| the list is the value, which the package drops | `? a / - b` |
-| an empty key | `: a`, and `~: a`, and both |
-| keys that differ only by kind are one, and the last value counts | `1: a / "1": b` |
-| numbers | `a: 0o7 / b: +1 / c: 1. / d: -.5 / e: 0b1` |
-| half a surrogate pair is U+FFFD, and the half in the package | `a: "\ud83d"` |
-| lists more than 256 deep give no properties, and have no limit in the package | `a: ` with 300 lists in brackets, and with 3,000 |
-| a text in a list of properties is a link only if it is all of it | `a: "[[b]] "`, `a: " [[b]]"`, `a: "[b](<c d>)"` and `a: "[b](c \"d\")"` |
+| an id alone in the text of a link is one, as in emphasis | `[^b](c)` |
+| in a quote too, an id at the end of a comment never closed is one | `> %%`, `> a ^b`, and a line ending |
 
 What wins where Obsidian's own syntax meets the rest, `%%`, `$` and `==` against emphasis, code,
 links and tables, is for #314.
+
+And for the properties, where the package was asked and no capture is there, with `/` for a line ending and `_` for a space: `a: / #b / __c / d: 1` has none, and `? [a] / __b: 2 / __: c` has a second key here, but not in the package.
 
 And one for the maintainer: the repository says that it is under the MIT licence, but has no file
 with its text.

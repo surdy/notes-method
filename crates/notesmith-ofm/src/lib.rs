@@ -107,6 +107,19 @@ pub fn parse_counting(source: &str) -> Result<(Document<'_>, u64), Refusal> {
     Ok((note, steps.count()))
 }
 
+/// How many bytes would be looked at without a limit on that, which hides how the time grows. For tests.
+#[doc(hidden)]
+pub fn count_all(source: &str) -> Result<u64, Refusal> {
+    let budget = Budget {
+        steps: u64::MAX,
+        steps_per_byte: 0,
+        ..BUDGET
+    };
+    let mut steps = Steps::default();
+    parse_within(source, budget, &mut steps)?;
+    Ok(steps.count())
+}
+
 fn parse_within<'s>(
     source: &'s str,
     budget: Budget,

@@ -127,6 +127,33 @@ describe('createAppShell — init with no vaults', () => {
 	});
 });
 
+describe('createAppShell — a vault whose folder was missing', () => {
+	it('loads the notes again only when that changes', async () => {
+		const vaultStore = makeVaultStore();
+		const vault = { name: 'work', is_default: true, problem: 'gone' as string | null };
+		const connectSSE = vi.fn().mockReturnValue({ close: vi.fn() });
+		const listVaults = vi.fn().mockImplementation(async () => [{ ...vault }]);
+		const shell = createAppShell(
+			makeCallbacks(),
+			makeDeps({ vaultStore, connectSSE, listVaults })
+		);
+		await shell.init(null, []);
+		const send = connectSSE.mock.calls[0][1];
+		const changed = async () => {
+			send({ type: 'vaults.changed', vault: 'work', path: '', timestamp: '' });
+			await new Promise((resolve) => setTimeout(resolve, 0));
+		};
+
+		await changed();
+		expect(vaultStore.loadNotes).toHaveBeenCalledTimes(1);
+		vault.problem = null;
+		await changed();
+		expect(vaultStore.loadNotes).toHaveBeenCalledTimes(2);
+		await changed();
+		expect(vaultStore.loadNotes).toHaveBeenCalledTimes(2);
+	});
+});
+
 describe('chooseRegisteredVault', () => {
 	it('keeps a URL-pinned vault only when it is registered', () => {
 		expect(

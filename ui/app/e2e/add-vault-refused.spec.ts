@@ -1,6 +1,7 @@
 import { expect, test } from '@playwright/test';
 
 const refusal = 'Vaults can only be added on the computer where the daemon runs';
+const deleteRefusal = 'Files can only be deleted on the computer where the daemon runs';
 
 // The dev server compiles the whole app for the first page that needs it.
 test.describe.configure({ timeout: 90_000 });
@@ -13,7 +14,9 @@ test.beforeEach(async ({ page }) => {
 			return route.fulfill({ json: [{ name: 'made-up', path: '/made-up', is_default: true }] });
 		}
 		return route.fulfill({
-			json: url.endsWith('/api/capabilities') ? { add_vault_refusal: refusal } : []
+			json: url.endsWith('/api/capabilities')
+				? { add_vault_refusal: refusal, delete_vault_files_refusal: deleteRefusal }
+				: []
 		});
 	});
 });
@@ -35,4 +38,13 @@ test('the settings say why no vault can be added', async ({ page }) => {
 	await page.goto('/app/settings?section=vaults');
 	await expect(page.getByText(refusal)).toBeVisible(firstLoad);
 	await expect(page.getByRole('button', { name: 'Add Vault' })).toHaveCount(0);
+});
+
+test('a vault can be removed, but not its files', async ({ page }) => {
+	await page.goto('/app/settings?section=vaults');
+	await page.getByRole('button', { name: 'Remove', exact: true }).click(firstLoad);
+	const dialog = page.getByRole('dialog');
+	await expect(dialog.getByText(deleteRefusal)).toBeVisible();
+	await expect(dialog.getByRole('checkbox')).toBeDisabled();
+	await expect(dialog.getByRole('button', { name: 'Remove', exact: true })).toBeEnabled();
 });

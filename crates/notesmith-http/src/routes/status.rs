@@ -432,6 +432,7 @@ mod tests {
             transcripts: Default::default(),
             permissions: Default::default(),
             vault_watchers: Default::default(),
+            vault_problems: Default::default(),
             access: Default::default(),
         }
     }

@@ -2,6 +2,10 @@
 # This file is read from $XDG_CONFIG_HOME/notesmith/config.toml
 # Inside the container that is /config/notesmith/config.toml
 
+# Set a default vault (used by CLI when --vault is not specified). It has to be above the
+# first [section].
+default_vault = "notes"
+
 [daemon]
 # Bind inside the container — Docker maps this to the Tailscale IP on the host
 bind = "0.0.0.0:27183"
@@ -24,6 +28,3 @@ path = "/vaults/notes"
 
 # [vaults.personal]
 # path = "/vaults/personal"
-
-# Set a default vault (used by CLI when --vault is not specified)
-default_vault = "notes"

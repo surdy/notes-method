@@ -32,7 +32,8 @@ const encoded = (value) => {
 }
 const theirs = (text) => {
   try {
-    const found = encoded(parse(text, { logLevel: 'error' }))
+    // A CR alone ends a line for Obsidian, by properties/boundary-yaml-cr-in-text.
+    const found = encoded(parse(text.replace(/\r(?!\n)/g, '\n'), { logLevel: 'error' }))
     return found?.$mapping?.length ? found : null
   } catch {
     // Also for a list or a mapping that has an alias for itself. The package gives it, but a tree cannot.
@@ -46,15 +47,41 @@ const same = (a, b) => {
   if (a?.$mapping && b?.$mapping) return same(a.$mapping, b.$mapping)
   return isDeepStrictEqual(a, b)
 }
-// Of random texts, one in 5,000 may differ, in ways too odd for the list below. They are printed all the same.
-function report(name, cases, allowed = 0) {
+const keys = (value) =>
+  Array.isArray(value) ? value.flatMap(keys) : (value?.$mapping ?? []).flatMap(([key, it]) => [key, ...keys(it)])
+const isWritten = (key) => /^[[{]/.test(key)
+// The same without the names of keys that are lists or mappings.
+const nameless = (value) =>
+  Array.isArray(value) ? value.map(nameless)
+  : value?.$mapping ? { $mapping: value.$mapping.map(([key, it]) => [isWritten(key) ? '' : key, nameless(it)]) }
+  : value
+// Without what has only a `:` before it.
+const withoutColons = (value) =>
+  Array.isArray(value) ? value.map(withoutColons)
+  : value?.$mapping ? { $mapping: value.$mapping.filter(([key]) => key).map(([key, it]) => [key, withoutColons(it)]) }
+  : value
+// Where the library differs from the package, and no capture says what Obsidian does. Each is under "Open" in the design. A
+// text that differs has to be one of these, and those that do not differ do not matter here.
+const known = Object.entries({
+  'what does not belong after a key with a `?`': (text, expected, got) =>
+    /^[\s-]*\?\s/m.test(text) && (!(expected && got) || same(withoutColons(expected), withoutColons(got))),
+  'comments, blank lines and line endings of texts in a name of a key that is a list or a mapping': (_, expected, got) =>
+    expected && got && keys(expected).some((key) => isWritten(key) && /#|\n\s*\n/.test(key)) && same(nameless(expected), nameless(got)),
+})
+function report(name, cases) {
   const got = ask(cases.map(({ text }) => text))
-  const wrong = cases.map((it, index) => ({ ...it, got: got[index] })).filter((it) => !same(it.expected, it.got))
+  const all = cases.map((it, index) => ({ ...it, got: got[index] })).filter((it) => !same(it.expected, it.got))
+  const why = ({ text, expected, got }) => known.find(([, is]) => is(text, expected, got))?.[0]
+  const wrong = all.filter((it) => it.id || !why(it))
   console.log(`${name}: ${cases.length} compared, ${wrong.length} differ, ${cases.filter((it) => it.expected).length} have properties`)
   for (const { id = '', text, expected, got } of wrong.slice(0, 10)) {
     console.log(`  ${id} ${JSON.stringify(text)}\n    expected ${JSON.stringify(expected)}\n    got      ${JSON.stringify(got)}`)
   }
-  if (wrong.length > allowed || !cases.length) process.exitCode = 1
+  for (const [reason] of known) {
+    const some = all.filter((it) => !wrong.includes(it) && why(it) === reason)
+    if (some.length) console.log(`  ${some.length} for a known reason, ${reason}, such as ${JSON.stringify(some[0].text)}`)
+  }
+  if (wrong.length || !cases.length) process.exitCode = 1
 }
 
 const notes = []
@@ -97,7 +124,8 @@ const lines = [
   'p: >-', 'p: |+', 'q: @me', 'q: `a`', 'q: %a', '"a b": 1', '? a', ': b', 'a : b', 'A: yes', 'v: "a', 'v: "a\\d"', 'v: a: b', 'v: [a', 'v: ]',
   '...', 'a:\t', '\ta: 1', '\ta', 'a: "b" c', 'v: {a', 'n: 0o7', 'n: +1', 'n: 1.', 'n: -.5', 'n: 1e21', '1: a', '"1": a', '2: b', 'true: a',
   'null: a', 'a: ,b', 'a: b,c', 'a: [a,,b]', 'a: [a,]', 'a: ~', '- - a', '- a: 1', '  b: 2', 'a: !x b', 'é: "\\u00e9"', 'a: ? b', 'tags: #x',
-  't: |2', 'a: "x', '  y"', "a: 'it''s'", '<<: {b: 1}', 'a: *x', 'b: &x {c: 1}', '&x k: 1', '&x', '!x', 'a: "x\\', 'n: 010', 'n: 0x1F',
+  't: |2', 'a: "x', '  y"', 'k: "b\\nc"', 'k: "\\"b\\" \\\\"', 'title: {{title}}', '[b]: 1', '{{b}}: 1', '? [b]', '\ufeffb: 1', '? [a, # n\n   b]', '? - a\n\n  - b', '{{long name long name long name long name long name long name long name long name long name }}: 1', '  : c', '{a: 1, b: ![true]}', '- "[[A]]"', '  - "[[A]]"', '  - "[A](b.md)"', '  - \'[[A|b]]\'', "a: 'it''s'", '<<: {b: 1}', 'a: *x', 'b: &x {c: 1}', '&x k: 1', '&x', '!x', 'a: "x\\', 'n: 010', 'n: 0x1F',
+  `? ["${'long'.repeat(30)}"]`, `? {"${'long '.repeat(15)}${'word'.repeat(20)}": b}`, `? {${'key'.repeat(19)}: "${'long '.repeat(20)}"}`,
 ]
 const marks = [...' \n\t:-[]{}"\'#&*!|>,?a1%@`\\', '\r\n', ': ', '\n  ', '\n- ']
 const changed = (text) => {
@@ -110,35 +138,12 @@ const changed = (text) => {
 }
 const real = notes.map(({ text }) => text).filter((text) => text.length < 600)
 const characters = [...'ab1:: -[]{},"\'|?\n\n&*!#>', '  ', ': ', '\n- ', '\n  ']
-// Where the library differs from the package, and no capture says what Obsidian does. See "Open" in the design.
-const isOpen = (text, expected) =>
-  // A `:` after the brackets of a value, which gives an empty key.
-  /[\]}"']:(\s|$)/.test(text) && JSON.stringify(expected)?.includes('["",') ||
-  // A list after a key with a `?`, which the package drops.
-  (/^ *\? /m.test(text) && /^ *-(\s|$)/m.test(text)) ||
-  // A `:` that starts a line below a key or its value, and is further in, which the package takes for one that is not.
-  /^[ \t]+:([ \t\r]|$)/m.test(text) ||
-  // An escaped quote for the last thing, which the package takes for the end of the text.
-  text.endsWith('\\"') ||
-  // A line with only a tab after a key, which is malformed for the package, but nowhere else.
-  /:[ \t]*(\r?\n)+[ \t]*\t[ \t]*(\r?\n|$)/.test(text) ||
-  // After a `?` alone on its line the package drops some that is wrong, and after a `>` or `|` in the line of a `:`.
-  (/^ *\?[ \t]*\r?$/m.test(text) && expected) ||
-  /[|>][-+\d]* :$/m.test(text) ||
-  // An anchor or a tag right after the `:` of a key in quotes.
-  /["'\]}]:[&!]/.test(text) ||
-  // A tab on the last line, and a CR that is no line ending at the end.
-  /(^|\n) *\t[ \t]*$|\r$/.test(text) ||
-  // Names of keys that are lists or mappings, which the package can break into lines, or write in another way.
-  /\["[[{]/.test(JSON.stringify(expected))
 const random = (make) => {
-  const texts = Array.from({ length: Math.ceil(count / 10) }, make).filter((text) => !/^---[ \t]*\r?$/m.test(text) && text.isWellFormed())
-  const cases = texts.map((text) => ({ text, expected: theirs(text) }))
-  const covered = cases.filter(({ text, expected }) => !isOpen(text, expected))
-  console.log(`  ${cases.length - covered.length} of ${cases.length} are open`)
-  return covered
+  // Without those that end the properties, or whose last CR gets the line ending below it.
+  const isYaml = (text) => !/^---[ \t]*\r?$|\r$(?!\n)/m.test(text) && text.isWellFormed()
+  const texts = Array.from({ length: Math.ceil(count / 10) }, make).filter(isYaml)
+  return texts.map((text) => ({ text, expected: theirs(text) }))
 }
-const few = Math.ceil(count / 10 / 5000)
-report(`yaml, lines, seed ${seed}`, random(() => some(6, () => one(lines)).join('\n')), few)
-report(`yaml, changed properties of the corpus, seed ${seed}`, random(() => changed(one(real))), few)
-report(`yaml, characters, seed ${seed}`, random(() => some(16, () => one(characters)).join('')), few)
+report(`yaml, lines, seed ${seed}`, random(() => some(6, () => one(lines)).join('\n')))
+report(`yaml, changed properties of the corpus, seed ${seed}`, random(() => changed(one(real))))
+report(`yaml, characters, seed ${seed}`, random(() => some(16, () => one(characters)).join('')))

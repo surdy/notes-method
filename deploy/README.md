@@ -144,10 +144,15 @@ vault changes from the desktop app or API.
 ### Add a vault
 
 Every client can read the folder of a vault, so the app and the API add vaults only on the
-computer of the daemon. The daemon in a container sees no client as such. Add vaults here:
+computer of the daemon. To the daemon in a container, every client is somewhere else, except
+with `--network host`: then programs on the server count as local, and so do the clients of a
+proxy there that [does not say for whom it asks](../docs/vault-configuration.md#who-may-add-a-vault).
+Without it, add vaults here:
 
 1. Mount the folder, for example `/home/user/work:/vaults/work:rw`, and recreate the
-   container. This is not needed for a folder below one that is mounted already.
+   container. This is not needed for a folder below one that is mounted already. Until the
+   container has the folder, the daemon leaves the vault out, and says so in its log and in
+   **Settings → Vaults**.
 2. Add it to `config.toml` on the server:
 
    ```toml
@@ -205,7 +210,14 @@ loginctl enable-linger $USER
 systemctl --user enable notesmith
 ```
 
+`UserNS=keep-id` in the unit makes you uid 1000 in the container, so that the daemon can write
+to your notes and to its configuration. Without that line, it can only read them. If you add the
+line to a unit that you use already, [change the owner of the volumes](#the-daemon-cannot-write-to-its-volumes).
+
 ### System-wide install (root)
+
+Remove the line with `UserNS=` first: `keep-id` is only possible without root. The mounted
+folders must belong to uid 1000.
 
 ```bash
 sudo cp deploy/notesmith.container /etc/containers/systemd/
@@ -266,8 +278,31 @@ notesmith --vault notes note list
 |-------|---------|----------------------|
 | `/vaults/<name>` | Vault markdown files | `/home/user/notes` |
 | `/config` | Global config (`notesmith/config.toml`); must be writable for vault registry updates | `/etc/notesmith` |
-| `/data` | SQLite caches, Tantivy indexes, lockfile | Named volume |
+| `/data` | Chats, saved permissions, state of the jobs, embeddings and their model, lockfile; the SQLite caches and Tantivy indexes in `/data/cache` | Named volume |
 | `/logs` | Daemon log files (7-day rolling) | Named volume |
+
+The root file system can be read-only, as in both files here, with a small tmpfs for `/tmp`.
+Nothing else is written, unless an agent or a script of yours does. If your own compose file
+sets `XDG_CACHE_HOME`, that still counts. Earlier images kept the caches in
+`/home/notesmith/.cache`: a mount there is not needed anymore, and the caches are built anew once.
+
+### The daemon cannot write to its volumes
+
+In earlier images, `/data` and `/logs` belonged to root, and a volume keeps the owner
+that it was created with. If the daemon stops with `Permission denied` for a file in `/data`, or
+says that no log file is written, stop it and give the volumes to its user once:
+
+```bash
+# Docker Compose; `docker volume ls` shows the names of the volumes
+docker run --rm --user 0 --entrypoint chown \
+  -v notesmith_notesmith-data:/data -v notesmith_notesmith-logs:/logs \
+  ghcr.io/surdy/notesmith:latest -R 1000:1000 /data /logs
+
+# Quadlet, per-user
+podman run --rm --user 0 --userns keep-id:uid=1000,gid=1000 --entrypoint chown \
+  -v notesmith-data:/data -v notesmith-logs:/logs \
+  ghcr.io/surdy/notesmith:latest -R 1000:1000 /data /logs
+```
 
 ---
 
@@ -283,5 +318,5 @@ systemctl --user restart notesmith       # Quadlet
 ```
 
 The SQLite caches and Tantivy indexes are stored in the `notesmith-data`
-volume and will be rebuilt automatically from your markdown files on first
+volume, in `cache`, and will be rebuilt automatically from your markdown files on first
 startup after an update.

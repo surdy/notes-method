@@ -10,6 +10,8 @@ export interface Capabilities {
 	vaults_root: string | null;
 	/** Why the daemon would refuse to add a vault for this client; older daemons leave it out. */
 	add_vault_refusal?: string | null;
+	/** The same for deleting the files of a vault. */
+	delete_vault_files_refusal?: string | null;
 	embeddings: {
 		compiled_in: boolean;
 		model: string;

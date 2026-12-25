@@ -89,8 +89,11 @@ function parse(texts) {
       const [depth, kind, start, end, definition] = line.split(' ')
       const source = bytes.subarray(+start, +end).toString()
       const node = { kind, start: units(+start), end: units(+end), source, children: [] }
-      // One that is a block has its indentation in remark-parse 8.
-      while (kind === 'BlockId' && depth === '1' && /[ \t]/.test(text[node.start - 1 + (text.startsWith(mark) ? 1 : 0)])) {
+      // One that is a block has its indentation in remark-parse 8, but not in an item, and not the space of a `>`.
+      const parent = open[depth - 1].kind
+      const before = () => text.slice(0, node.start + (text.startsWith(mark) ? 1 : 0))
+      const isIndented = parent === 'Quote' ? /(?<!>)[ \t]$/ : /[ \t]$/
+      while (kind === 'BlockId' && [undefined, 'Quote'].includes(parent) && isIndented.test(before())) {
         node.start -= 1
         node.source = ` ${node.source}`
       }
@@ -225,6 +228,8 @@ function theirBlocks(parent, text, definitions) {
       const firsts = block.children.map((row) => text.slice(row.position.start.offset))
       firsts.push(text.slice(block.children[0].position.end.offset).replace(/^[ \t]*(\r\n?|\n)[> \t]*/, ''))
       if (new Set(firsts.map((line) => /^[ \t]*\|/.test(line))).size > 1) return
+      // And other white space at the start of a line is nothing.
+      if (firsts.some((line) => /^[ \t]*[^\S \t\r\n]/.test(line))) return
       const rows = block.children.map((row) => [
         row.position.start.offset, row.position.end.offset, row.children.map((cell) => theirInlines(cell, text, definitions)),
       ])

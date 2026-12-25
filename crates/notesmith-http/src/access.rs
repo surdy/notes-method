@@ -377,7 +377,15 @@ fn preflight_response(request: &Request) -> Option<Response> {
 pub struct FromThisComputer(());
 
 impl FromThisComputer {
-    pub(crate) const REFUSAL: &str = "Vaults can only be added on the computer where the Notesmith daemon runs, and this request came from elsewhere or through a proxy. Add the vault with the app on that computer, or add a section [vaults.<name>] with the path of the folder to Notesmith's config.toml there. In a container only config.toml works. The daemon takes the change over without a restart.";
+    pub(crate) const ADD_REFUSAL: &str = "Vaults can only be added on the computer where the Notesmith daemon runs, and this request came from elsewhere or through a proxy. Add the vault with the app on that computer, or add a section [vaults.<name>] with the path of the folder to Notesmith's config.toml there. In a container only config.toml works. The daemon takes the change over without a restart.";
+
+    pub(crate) const DELETE_REFUSAL: &str = "The files of a vault can only be deleted on the computer where the Notesmith daemon runs, and this request came from elsewhere or through a proxy. Remove the vault without its files, and delete the folder on that computer.";
+
+    /// The answer to a request from elsewhere.
+    pub(crate) fn refusal(message: &str) -> (StatusCode, Json<serde_json::Value>) {
+        let body = serde_json::json!({ "error": "only_from_this_computer", "message": message });
+        (StatusCode::FORBIDDEN, Json(body))
+    }
 
     pub(crate) fn check(parts: &Parts) -> Option<Self> {
         let ConnectInfo(peer) = parts.extensions.get::<ConnectInfo<SocketAddr>>()?;
@@ -401,21 +409,24 @@ impl<S: Sync> FromRequestParts<S> for FromThisComputer {
     type Rejection = (StatusCode, Json<serde_json::Value>);
 
     async fn from_request_parts(parts: &mut Parts, _: &S) -> Result<Self, Self::Rejection> {
-        Self::check(parts).ok_or_else(|| {
-            let body = serde_json::json!({
-                "error": "only_from_this_computer",
-                "message": Self::REFUSAL,
-            });
-            (StatusCode::FORBIDDEN, Json(body))
-        })
+        Self::check(parts).ok_or_else(|| Self::refusal(Self::ADD_REFUSAL))
     }
 }
 
 /// Whether proxies send this header to say for whom they ask.
 fn added_by_proxy(header: &HeaderName) -> bool {
     let name = header.as_str();
-    ["forwarded", "via", "x-real-ip"].contains(&name)
-        || ["x-forwarded", "tailscale-"]
+    const NAMES: [&str; 7] = [
+        "forwarded",
+        "via",
+        "x-real-ip",
+        "x-client-ip",
+        "cf-connecting-ip",
+        "true-client-ip",
+        "fly-client-ip",
+    ];
+    NAMES.contains(&name)
+        || ["x-forwarded", "x-original-", "x-envoy-", "tailscale-"]
             .iter()
             .any(|prefix| name.starts_with(prefix))
 }
@@ -676,6 +687,13 @@ mod tests {
             "X-Forwarded-Host",
             "X-Forwarded-Proto",
             "X-Real-IP",
+            "X-Client-IP",
+            "X-Original-Forwarded-For",
+            "X-Original-Host",
+            "X-Envoy-External-Address",
+            "CF-Connecting-IP",
+            "True-Client-IP",
+            "Fly-Client-IP",
             "Tailscale-User-Login",
         ] {
             // Not even when it names this computer.

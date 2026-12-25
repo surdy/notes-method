@@ -108,6 +108,7 @@ impl Server {
             transcripts: Default::default(),
             permissions: Default::default(),
             vault_watchers: Default::default(),
+            vault_problems: Default::default(),
             access: Default::default(),
         };
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();

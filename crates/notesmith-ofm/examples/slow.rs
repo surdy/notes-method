@@ -15,7 +15,7 @@ mod slow;
 
 use notesmith_ofm::html::{Options, write};
 use notesmith_ofm::metadata::{NoProperties, count_for_yaml, extract};
-use notesmith_ofm::{NoFiles, parse, parse_counting};
+use notesmith_ofm::{NoFiles, count_all, parse};
 use std::hint::black_box;
 use std::time::Instant;
 
@@ -26,8 +26,9 @@ const MOST_GROWTH: f64 = 3.0;
 
 struct Found {
     text: slow::Text,
-    /// Bytes looked at, for each byte. None, if the note was refused.
-    steps: Option<f64>,
+    /// Bytes looked at, for each byte.
+    steps: f64,
+    is_refused: bool,
     growth: f64,
     /// For parsing, the page and the metadata.
     times: [f64; 3],
@@ -51,12 +52,14 @@ fn main() {
     print("time to parse", |it| it.times[0]);
     print("time for the page", |it| it.times[1]);
     print("time for the metadata", |it| it.times[2]);
-    print("bytes looked at", |it| it.steps.unwrap_or(0.0));
+    print("bytes looked at", |it| it.steps);
     print("bytes more than for a small note", |it| it.growth);
-    let is_refused = |it: &&Found| it.steps.is_none();
-    println!("{} are refused", all.iter().filter(is_refused).count());
+    println!(
+        "{} are refused",
+        all.iter().filter(|it| it.is_refused).count()
+    );
     let is_wrong =
-        |it: &&Found| it.growth > MOST_GROWTH || (it.steps.is_none() && !it.text.has_containers());
+        |it: &&Found| it.growth > MOST_GROWTH || (it.is_refused && !it.text.has_containers());
     let mut wrong: Vec<_> = all.iter().filter(is_wrong).map(|it| &it.text).collect();
     let mut yaml: Vec<_> = slow::yaml(seed)
         .take(count as usize)
@@ -94,8 +97,8 @@ struct Yaml {
 
 fn measure_yaml(text: slow::Text) -> Yaml {
     let per_byte = |yaml: &str| {
-        let (_, steps) = count_for_yaml(yaml).ok()?;
-        Some(steps as f64 / yaml.len() as f64)
+        let (_, steps) = count_for_yaml(yaml).unwrap();
+        steps as f64 / yaml.len() as f64
     };
     let (steps, growth) = text.growth([SMALL, LARGE], per_byte);
     let yaml = text.of_length(LARGE);
@@ -109,20 +112,18 @@ fn measure_yaml(text: slow::Text) -> Yaml {
     Yaml {
         text,
         reason,
-        steps: steps.unwrap_or(0.0),
+        steps,
         growth,
         time,
     }
 }
 
 fn measure(text: slow::Text) -> Found {
-    let per_byte = |source: &str| {
-        let steps = parse_counting(source).ok()?.1;
-        Some(steps as f64 / source.len() as f64)
-    };
+    let per_byte = |source: &str| count_all(source).unwrap() as f64 / source.len() as f64;
     let (steps, growth) = text.growth([SMALL, LARGE], per_byte);
     let source = text.of_length(LARGE);
     let mut times = [f64::MAX; 3];
+    let mut is_refused = false;
     for _ in 0..2 {
         let mut start = Instant::now();
         let mut stop = |at: usize| {
@@ -131,6 +132,7 @@ fn measure(text: slow::Text) -> Found {
         };
         let note = parse(&source);
         stop(0);
+        is_refused = note.is_err();
         let Ok(note) = note else { continue };
         black_box(write(&note, "a.md", &Options::default(), &NoFiles)).ok();
         stop(1);
@@ -141,6 +143,7 @@ fn measure(text: slow::Text) -> Found {
     Found {
         text,
         steps,
+        is_refused,
         growth,
         times,
     }

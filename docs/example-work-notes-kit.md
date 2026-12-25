@@ -666,7 +666,9 @@ teaching the connector means editing config, not code:
 The `daily-briefing` job declares `after = ["calendar-sync"]`, so when both are
 enabled the briefing waits for the day's events to sync before it composes
 "Today's meetings". Enable the two together — a briefing whose `after`
-prerequisite never runs stays held back.
+prerequisite never runs stays held back. The briefing is an agent job: turn it
+on in `vault.toml` itself, and read [what an agent job may do](cli.md#job)
+first. Until then `notesmith job run daily-briefing` refuses to run it.
 
 You can sanity-check the connector's pure logic offline with
 `python3 .notesmith/connectors/calendar-sync.py --self-test` (no network; prints

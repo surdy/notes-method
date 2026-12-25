@@ -1,5 +1,6 @@
-//! What the YAML of a note says. Names of cases are in `test-fixtures/obsidian-parity`. What has none is by the
-//! public npm package `yaml` 2.9.1, and waits for a capture: see "Open" in `plans/ofm-parser-design.md`.
+//! What the YAML of a note says. Names of cases are in `test-fixtures/obsidian-parity`, but those of
+//! `properties/boundary-yaml-…` are captured and not in the corpus yet. What has none is by the public npm package `yaml`
+//! 2.9.1, with which all captures agree if a lone CR ends a line. See "Open" in `plans/ofm-parser-design.md`.
 
 #[path = "common/slow.rs"]
 mod slow;
@@ -104,6 +105,8 @@ fn values() {
         ("+.5", "0.5"),
         ("1e+3", "1000"),
         ("-.inf", "-inf"),
+        ("+.inf", "inf"),
+        ("+.INF", "inf"),
         ("-", "Malformed"),
         ("+", "\"+\""),
         (".", "\".\""),
@@ -134,20 +137,34 @@ fn texts() {
     check("\"b\n\n  c \\\n  d\\\n\n  e\"", r#""b\nc d e""#);
     check("\"b \t\n  c\"", "\"b c\"");
     check(r#""\x41\ud83d\ude00\ud83d\/\ \t""#, "\"A😀\u{fffd}/ \\t\"");
+    check(r#""b\nc \"d\" \\ e""#, r#""b\nc \"d\" \\ e""#);
+    let others = "\"\\0\\a\\b\\t\\\t\\v\\f\\r\\e\\ \\N\\_\\L\\P\"";
+    let expected = "\0\u{7}\u{8}\t\t\u{b}\u{c}\r\u{1b} \u{85}\u{a0}\u{2028}\u{2029}";
+    check(others, &format!("{expected:?}"));
     check(r#""\ud83d\u0041""#, "\"\u{fffd}A\"");
     check("'it''s'", "\"it's\"");
     check("'b\n\n\n  c'", r#""b\n\nc""#);
     check("b\n  c\n\n  d # e", r#""b c\nd""#);
     check("b\n  - c", "\"b - c\"");
-    check("b\rc", r#""b\rc""#);
-    check("\"b\rc\"", r#""b\rc""#);
+    // boundary-yaml-quote-escaped-at-end, boundary-yaml-single-quote-never-closed-then-empty
+    check("'two\nempty: ''", r#""two empty: '""#);
+    check_all(&[
+        ("a: \"b\\\"", "{a: \"b\\\"\"}"),
+        ("a: \"b c\\\"\nd: \"e\"", r#"{a: "b c\"", d: "e"}"#),
+        // boundary-yaml-cr-in-text
+        ("a: b\rc: d", r#"{a: "b", c: "d"}"#),
+        ("a: |\r  b\rc: 1", r#"{a: "b\n", c: 1}"#),
+        ("# a\rb: 1", "{b: 1}"),
+    ]);
     are_malformed(&[
         r#"a: "\q""#,
         r#"a: "\u00g0""#,
         r#"a: "\U00110000""#,
         r#"a: "b" c"#,
         r#"a: "b"#,
-        r#"a: "b"#,
+        "a: \"b\rc\"",
+        "a: [\"b\\\"",
+        "a: 'b''\nc: 1",
         "a: \"b\nc\"",
         "a: \"b\\\nc\"",
         "a: 'b",
@@ -221,7 +238,62 @@ fn blocks() {
         ("a:\n-\n- b", r#"{a: [null, "b"]}"#),
         ("? a\n: b\n? c\nd : 1", r#"{a: "b", c: null, d: 1}"#),
         ("? - a\n: - b", r#"{[ a ]: ["b"]}"#),
+        // boundary-yaml-key-empty, boundary-yaml-colon-on-next-line, boundary-yaml-colon-after-list
         (": a", r#"{: "a"}"#),
+        ("a: 1\na\n  : b", "Malformed"),
+        ("a: b\n  : c", r#"{a: "b", : "c"}"#),
+        ("a: 1\nb\n  : c", r#"{a: 1, b: "c"}"#),
+        ("x: [1, 2]: y", r#"{x: [1, 2], : "y"}"#),
+        // What does not belong after a key with a `?` is nothing: boundary-yaml-explicit-key-then-list
+        ("? a\n- b\nc: 1", "{a: null, c: 1}"),
+        ("? a\n  : 1", "{a: 1}"),
+        ("?\n  : a", r#"{: "a"}"#),
+        // What is on the line of such a `:` is further in than that.
+        ("a: b\n  : c\n  d", "Malformed"),
+        ("a: b\n  : c\n   d", r#"{a: "b", : "c d"}"#),
+        ("a: b\n  :\n c", r#"{a: "b", : "c"}"#),
+        ("b\n  : c", "Malformed"),
+        // What does not belong below a key is dropped, but not a `:`.
+        ("? a\n  b\n  - c\n  : d", r#"{a b - c: "d"}"#),
+        ("? [a]\n  b\n  : c", r#"{[ a ]: null, : "c"}"#),
+        ("? a\n- b\n  : c", "{a: null}"),
+        // boundary-yaml-byte-order-mark-second-line
+        ("# n\n\u{feff}a: 1", "{a: 1}"),
+        ("a: 1\n\u{feff}b: 2", "{a: 1, \u{feff}b: 2}"),
+        // boundary-yaml-tab-alone
+        ("a:\n\t\nb: 1", "Malformed"),
+        ("a:\n\n\t\nb: 1", "{a: null, b: 1}"),
+        ("a:\n\t\n\n", "{a: null}"),
+        ("a:\n\t ", "Malformed"),
+        ("a:\n- \t!x b", "Malformed"),
+        ("a:\n- \tb", r#"{a: ["b"]}"#),
+        // A line with a tab is not blank.
+        ("a: b\n\n \t\n  c", r#"{a: "b\n\nc"}"#),
+        ("a: b\n \t\n  c", r#"{a: "b\nc"}"#),
+        ("a: b\n\t\n  c", "Malformed"),
+        ("a: 'b\n\t\n c'", "Malformed"),
+        ("a:\n  b: c\n \t\n   d", "Malformed"),
+        // Behind a blank line no key in brackets can be, but these lines are in the text.
+        ("a: |+\n  b\n\n\n[c]: 1", r#"{a: "b\n\n\n", [ c ]: 1}"#),
+        (
+            "a:\n  b: >+\n    c\n\n[d]: 1",
+            r#"{a: {b: "c\n\n"}, [ d ]: 1}"#,
+        ),
+        ("a: |\n  b\n\n[c]: 1", "Malformed"),
+        // As in the package, a comment without a space can be further out than its value, and then the text goes on there.
+        ("a:\n#b\n  c\nd: 1", "Malformed"),
+        ("a:\n# b\n  c\nd: 1", r#"{a: "c", d: 1}"#),
+        ("a:\n #b\n  c\nd: 1", r#"{a: "c", d: 1}"#),
+        ("a:\n#b\n  - c\nd: 1", r#"{a: ["c"], d: 1}"#),
+        ("a:\n#b\n  c\nd", r#"{a: "c d"}"#),
+        (
+            "x:\n  a:\n #b\n   #c\n # d\n    e\n f",
+            r#"{x: {a: "e f"}}"#,
+        ),
+        ("x:\n  a:\n #b\n    e\nf", "Malformed"),
+        ("a:\n#b\n !t\n c\nd", r#"{a: "c d"}"#),
+        // Only below something it is dropped, or else the note has it before its first `---`.
+        ("\u{feff}\u{feff}a: 1", "{\u{feff}a: 1}"),
         (" a: 1\n b: 2", "{a: 1, b: 2}"),
         ("a:\n \tb", r#"{a: "b"}"#),
         ("a: 1\n\t\nb: 2\n\t# c", "{a: 1, b: 2}"),
@@ -311,6 +383,14 @@ fn brackets() {
         ("a: {b\n : c}", r#"{a: {b: "c"}}"#),
         ("a: [-b, b#c]", r#"{a: ["-b", "b#c"]}"#),
         ("title: {{title}}", "{title: {{ title }: null}}"),
+        // boundary-yaml-tag-touching-list-in-brackets
+        ("a: [![b]]", r#"{a: [["b"]]}"#),
+    ]);
+    // boundary-yaml-tag-touching-list-in-mapping, boundary-yaml-key-list-behind-blank-line
+    are_malformed(&["{a: 1, b: ![true]}", "a: 1\n\n[b]: c", "a: 1\n# n\n[b]: c"]);
+    check_all(&[
+        ("a:\n\n[b]: c", r#"{a: null, [ b ]: "c"}"#),
+        ("a: 1\n[b]: c", r#"{a: 1, [ b ]: "c"}"#),
     ]);
     // frontmatter/malformed-unclosed-list
     are_malformed(&["a: [1, 2", "a: [b\nc: d"]);
@@ -335,7 +415,7 @@ fn brackets() {
     ]);
 }
 
-/// No capture has any of these.
+/// Only `boundary-yaml-alias-…`, `-tag-…` and `-merge-key` have captures, for the usual ones.
 #[test]
 fn anchors_aliases_and_tags() {
     check_all(&[
@@ -399,6 +479,8 @@ fn anchors_aliases_and_tags() {
         "&x ? a",
         "a: 1\n!x ? b",
         "a: &x - b",
+        "a: !-% b",
+        "a: !a%2 b",
     ]);
 }
 
@@ -429,8 +511,14 @@ fn keys() {
             "[]: 1\n{}: 2\n[a]: 3\n? [a]\n: 4",
             "{[]: 1, {}: 2, [ a ]: 4}",
         ),
-        ("{{a: b}: c}: 1", "{{ ? { a: b } : c }: 1}"),
+        // As the package writes them: boundary-yaml-template-as-key, boundary-yaml-key-list-with-tag,
+        // boundary-yaml-key-list-long
+        ("{{a: b}: c}: 1", "{{\n  ? { a: b }\n  : c\n}: 1}"),
         ("{{a}}: 1", "{{ ? { a } }: 1}"),
+        ("[!a]: b\n[&a c]: d", r#"{[ !a "" ]: "b", [ &a c ]: "d"}"#),
+        ("a: &x [1]\n*x : 2\n[*x]: 3", "{a: [1], *x: 2, [ *x ]: 3}"),
+        ("[1e3, 0x1F, 1.50]: b", r#"{[ 1e+3, 0x1f, 1.50 ]: "b"}"#),
+        ("a:\n  ? ::", "{a: {{ \":\": }: null}}"),
         (
             "? - a, b\n  - |\n   c\"\\\n: 1",
             r#"{[ "a, b", "c\"\\\n" ]: 1}"#,
@@ -446,6 +534,186 @@ fn keys() {
     assert_eq!(read(&format!("{long}: 1")), format!("{{{long}: 1}}"));
     are_malformed(&[&format!("{long}é: 1"), &format!("a: [{long}é: 1]")]);
     assert_eq!(read(&format!("? {long}é\n: 1")), format!("{{{long}é: 1}}"));
+}
+
+/// The first of each is captured, but not in the corpus yet. The others are by the package `yaml`.
+#[test]
+fn names_of_keys_have_lines() {
+    let word = |count: usize| vec!["abcd"; count].join(" ");
+    let (long, end) = (word(15), word(2));
+    let check_name = |yaml: &str, name: &str| {
+        assert_eq!(
+            read(&format!("{yaml}: 1")),
+            format!("{{{name}: 1}}"),
+            "{yaml:?}"
+        );
+    };
+    // Long texts break at a space, up to where that is before column 80.
+    check_name(
+        &format!("{{{{{long} {end}}}}}"),
+        &format!(
+            "{{\n  ? {{\n      {}\n        abcd {end}\n    }}\n}}",
+            word(14)
+        ),
+    );
+    check_name(
+        &format!("[{long} {end}, 'b']"),
+        &format!("[\n  {long}\n    {end},\n  'b'\n]"),
+    );
+    check_name(
+        &format!("[{long} ab, b]"),
+        &format!("[\n  {long} ab,\n  b\n]"),
+    );
+    check_name(
+        &format!("[{long} abc, b]"),
+        &format!("[\n  {long}\n    abc,\n  b\n]"),
+    );
+    check_name(
+        &format!("['{long} {end}', b]"),
+        &format!("[\n  '{long}\n    {end}',\n  b\n]"),
+    );
+    // Not in two, and not before a value.
+    let spaces = long.replace(' ', "  ");
+    check_name(
+        &format!("[{spaces}, b]"),
+        &format!("[\n  {spaces},\n  b\n]"),
+    );
+    check_name(
+        &format!("{{{long} {end}: 1}}"),
+        &format!("{{\n  {long} {end}: 1\n}}"),
+    );
+    let word = "a".repeat(90);
+    check_name(
+        &format!("[a {word} b c, b]"),
+        &format!("[\n  a\n    {word}\n    b c,\n  b\n]"),
+    );
+    for (yaml, name) in [
+        // Comments and blank lines stay.
+        ("? [a, # n\n   b]\n", "[\n  a, # n\n  b\n]"),
+        ("? - a\n\n  - b\n", "[\n  a,\n\n  b\n]"),
+        ("? [a # n\n   , b]\n", "[\n  a, # n\n  b\n]"),
+        ("? [a, b # n\n  ]\n", "[\n  a,\n  b # n\n]"),
+        ("? [a, b, # n\n  ]\n", "[ a, b ]"),
+        ("? [ # n\n  a, b]\n", "[\n  # n\n  a,\n  b\n]"),
+        ("? [\n\n\n  a]\n", "[\n\n  a\n]"),
+        ("? [a\n\n  , b]\n", "[ a, b ]"),
+        ("? [a, # n\n\n   b]\n", "[\n  a, # n\n  b\n]"),
+        (
+            "? [a,\n # n\n # m\n\n b]\n",
+            "[\n  a,\n  # n\n# m\n\n  b\n]",
+        ),
+        ("? - a # n\n  # m\n  - b\n", "[\n  a, # n\n  # m\n  b\n]"),
+        ("? -\n\n    a\n", "[ a ]"),
+        (
+            "? - - a # n\n  - c\n",
+            "[\n  [\n      a # n\n    ],\n  c\n]",
+        ),
+        (
+            "? {a: # n\n   1, b: 2}\n",
+            "{\n  a:\n    # n\n    1,\n  b: 2\n}",
+        ),
+        ("? a:\n\n    - 1\n", "{\n  a:\n\n    [ 1 ]\n}"),
+        ("? [&a#b c]\n", "[ &a#b c ]"),
+        ("? [!t [b], &x {b: 1}]\n", "[ !t [ b ], &x { b: 1 } ]"),
+        ("? b\":: c\n", "{ 'b\":': c }"),
+        (
+            "? [-.inf, .inf, 0.1000000000000000055511]\n",
+            "[ -.inf, .inf, 0.1 ]",
+        ),
+        ("? {a: &x }\n", "{ a: &x  }"),
+    ] {
+        check_name(yaml, name);
+    }
+}
+
+/// The first one is captured, but not in the corpus yet. The others are by the package `yaml`.
+#[test]
+fn long_words_in_names_of_keys_are_broken() {
+    // `~a9` is nine letters.
+    let long = |text: &str| {
+        let (mut all, mut rest) = (String::new(), text);
+        while let Some((before, after)) = rest.split_once('~') {
+            let letter = &after[..after.chars().next().unwrap().len_utf8()];
+            let count = &after[letter.len()..];
+            let end = count.find(|it: char| !it.is_ascii_digit()).unwrap();
+            all += before;
+            all += &letter.repeat(count[..end].parse().unwrap());
+            rest = &count[end..];
+        }
+        all + rest
+    };
+    for (yaml, name) in [
+        (r#"["~a100", b]"#, "[\n  \"~a74\\\n    ~a26\",\n  b\n]"),
+        (
+            r#"["~a150", b]"#,
+            "[\n  \"~a74\\\n    ~a75\\\n    a\",\n  b\n]",
+        ),
+        (r#"["~a75", b]"#, "[\n  \"~a75\",\n  b\n]"),
+        (r#"["~a76", b]"#, "[\n  \"~a74\\\n    aa\",\n  b\n]"),
+        ("['~a100', b]", "[\n  '~a100',\n  b\n]"),
+        // At a space before that, if there is one.
+        (r#"["~a75 bb", b]"#, "[\n  \"~a75\n    bb\",\n  b\n]"),
+        (r#"["~a76 bb", b]"#, "[\n  \"~a74\\\n    aa bb\",\n  b\n]"),
+        (r#"["~a74  "]"#, "[\n  \"~a74  \\\n    \"\n]"),
+        // Not in an escape, and not in a character.
+        (
+            r#"["~a72\"~b9", b]"#,
+            "[\n  \"~a72\\\"\\\n    ~b9\",\n  b\n]",
+        ),
+        (
+            r#"["~a75\"~b9", b]"#,
+            "[\n  \"~a75\\\n    \\\"~b9\",\n  b\n]",
+        ),
+        (
+            r#"["~a76\"~b9", b]"#,
+            "[\n  \"~a74\\\n    aa\\\"~b9\",\n  b\n]",
+        ),
+        (
+            r#"["~a70\x01~b9", b]"#,
+            "[\n  \"~a70\\x01\\\n    ~b9\",\n  b\n]",
+        ),
+        (
+            r#"["~a71\x01~b9", b]"#,
+            "[\n  \"~a71\\\n    \\x01~b9\",\n  b\n]",
+        ),
+        (r#"["~é73🎉🎉", b]"#, "[\n  \"~é73\\\n    🎉🎉\",\n  b\n]"),
+        // A tag, an anchor and a key before it count, but not for whether it is too long.
+        (r#"[!t "~a75", b]"#, "[\n  !t \"~a75\",\n  b\n]"),
+        (r#"[!t "~a76", b]"#, "[\n  !t \"~a75\\\n    a\",\n  b\n]"),
+        (r#"{~k10: "~a100"}"#, "{\n  ~k10: \"~a66\\\n    ~a34\"\n}"),
+        (
+            r#"{~k40: !t "~a100"}"#,
+            "{\n  ~k40: !t \"~a33\\\n    ~a67\"\n}",
+        ),
+        (
+            "{~k58: ~a16 ~b16 ~c50}",
+            "{\n  ~k58: ~a16\n    ~b16 ~c50\n}",
+        ),
+        (
+            r#"{? [b] : "~a100"}"#,
+            "{\n  ? [ b ]\n  : \"~a74\\\n    ~a26\"\n}",
+        ),
+        // With more than 60 of them it has its own line.
+        (
+            r#"{~k58: "~a100"}"#,
+            "{\n  ~k58: \"~a18\\\n    ~a75\\\n    ~a7\"\n}",
+        ),
+        (
+            r#"{~k59: "~a100"}"#,
+            "{\n  ~k59:\n    \"~a74\\\n    ~a26\"\n}",
+        ),
+        ("{~k59: ~a77}", "{\n  ~k59: ~a77\n}"),
+        ("{~k59: ~a78}", "{\n  ~k59:\n    ~a78\n}"),
+        ("{~k59: !t ~a78}", "{\n  ~k59: !t \n    ~a78\n}"),
+        ("[!~t59 ~a78]", "[\n  !~t59 \n    ~a78\n]"),
+        (
+            "{~k59:\n # n\n ~a78}",
+            "{\n  ~k59:\n    # n\n    \n    ~a78\n}",
+        ),
+    ] {
+        let read = read(&long(&format!("? {yaml}\n: 1")));
+        assert_eq!(read, long(&format!("{{{name}: 1}}")), "{yaml:?}");
+    }
 }
 
 #[test]
@@ -499,9 +767,12 @@ fn values_have_places() {
 fn links() {
     let links = |yaml: &str| {
         with(yaml, |metadata| {
-            assert_eq!(metadata.resolved_links, []);
-            assert_eq!(metadata.unresolved_links, []);
             assert_eq!(metadata.links, []);
+            // links/link-properties/list: they count like those in the text.
+            let count = metadata.unresolved_links.iter().map(|(_, count)| count);
+            let count = count.sum::<u32>() as usize;
+            assert_eq!(count, metadata.frontmatter_links.len());
+            assert_eq!(metadata.resolved_links, []);
             let links = metadata.frontmatter_links.iter();
             let source = note(yaml);
             let shown = links.map(|it| {
@@ -554,22 +825,22 @@ fn links() {
 /// Whatever is wrong in the YAML, the rest of the note counts, and its text is there.
 #[test]
 fn a_note_does_not_fail_with_its_yaml() {
-    let deep = "[".repeat(300) + &"]".repeat(300);
+    let deep = "[".repeat(600) + &"]".repeat(600);
     let more = deep.replace('[', "[&b ");
     let nested = |levels: usize| format!("a: {}{}", "[".repeat(levels), "]".repeat(levels));
     for (yaml, reason) in [
         ("a: [".to_string(), NoProperties::Malformed),
         (format!("a: {deep}"), NoProperties::TooLarge),
         (format!("a: {more}"), NoProperties::TooLarge),
-        (format!("a: {}", "[".repeat(300)), NoProperties::TooLarge),
-        (nested(256), NoProperties::TooLarge),
+        (format!("a: {}", "[".repeat(600)), NoProperties::TooLarge),
+        (nested(512), NoProperties::TooLarge),
         // Each is not deep, but what they stand for is.
         (
             format!(
                 "{}\nb: {}*a{}",
-                nested(200).replace(": ", ": &a "),
-                "[".repeat(200),
-                "]".repeat(200)
+                nested(300).replace(": ", ": &a "),
+                "[".repeat(300),
+                "]".repeat(300)
             ),
             NoProperties::TooLarge,
         ),
@@ -588,8 +859,28 @@ fn a_note_does_not_fail_with_its_yaml() {
         assert_eq!((metadata.headings.len(), metadata.links.len()), (1, 1));
         assert_eq!(metadata.sections.len(), 3);
     }
-    // large-inputs/malformed-yaml-nesting has 200.
-    assert!(read(&nested(255)).starts_with("{a: ["));
+    // large-inputs/malformed-yaml-nesting has 200, and boundary-size-lists-300 is captured, but not in the corpus yet. With
+    // 1,000 there are no properties: properties/boundary-yaml-lists-1000
+    assert!(read(&nested(511)).starts_with("{a: ["));
+}
+
+/// `boundary-yaml-alias-99-times` has properties, and `boundary-yaml-alias-100-times` has none.
+#[test]
+fn aliases_have_a_limit() {
+    let times = |anchor: &str, name: &str, count: usize| {
+        let list = vec![format!("*{name}"); count].join(", ");
+        read(&format!("{anchor}\nz: [{list}]"))
+    };
+    assert!(times("a: &x [1]", "x", 99).starts_with("{a: [1]"));
+    assert_eq!(times("a: &x [1]", "x", 100), "TooLarge");
+    assert_eq!(times("a: &x 1", "x", 100), "TooLarge");
+    // Captured with 150, but not in the corpus yet.
+    assert_eq!(times("a: &x", "x", 100), "TooLarge");
+    // Not captured: aliases of aliases count for each other, and an empty list does not count.
+    let twice = "a: &x [1]\nb: &y [*x, *x]";
+    assert!(times(twice, "y", 32).starts_with("{a: [1]"));
+    assert_eq!(times(twice, "y", 33), "TooLarge");
+    assert!(times("a: &x []", "x", 150).starts_with("{a: []"));
 }
 
 /// Counted, as in `tests/robust.rs`.
@@ -612,30 +903,33 @@ fn steps_grow_with_the_yaml() {
 /// The example `slow` does this with more texts and longer ones, and with their times.
 #[test]
 fn random_yaml_takes_no_longer_if_it_is_longer() {
-    let per_byte = |yaml: &str| Some(count_for_yaml(yaml).unwrap().1 as f64 / yaml.len() as f64);
     let mut have_properties = 0;
     for text in slow::yaml(1).take(3_000) {
-        let growth = text.growth([1 << 12, 1 << 15], per_byte).1;
+        let per_byte = |yaml: &str| count_for_yaml(yaml).unwrap().1 as f64 / yaml.len() as f64;
+        let (steps, growth) = text.growth([1 << 12, 1 << 15], per_byte);
         assert!(growth <= 3.0, "{text:?}: {growth} times as much");
-        have_properties += usize::from(count_for_yaml(&text.of_length(1)).unwrap().0.is_none());
+        // As much as there may be, without what is allowed for short ones.
+        assert!(steps <= 64.0, "{text:?}: {steps} steps for each byte");
+        let reason = count_for_yaml(&text.of_length(1 << 12)).unwrap().0;
+        have_properties += usize::from(reason.is_none());
     }
-    assert!(have_properties > 50, "{have_properties}");
+    assert!(have_properties > 1_000, "{have_properties}");
 }
 
 /// Nothing calls itself. So even without optimizing, this is enough, with the parser for the links.
 #[test]
 fn the_deepest_takes_little_stack() {
-    let deep = |start: &str, end: &str| format!("{}1{}", start.repeat(300), end.repeat(300));
+    let deep = |start: &str, end: &str| format!("{}1{}", start.repeat(600), end.repeat(600));
     let mut texts = vec![
         deep("[", "]"),
         deep("{a: ", "}"),
         deep("- ", ""),
         deep("? ", ""),
     ];
-    texts.push((0..300).map(|it| " ".repeat(it) + "a:\n").collect());
-    texts.push((0..256).map(|it| " ".repeat(it) + "a:\n").collect());
-    texts.push(format!("a: {}'[[b]]'{}", "[".repeat(255), "]".repeat(255)));
-    texts.push(format!("{}b{}: 1", "{".repeat(255), "}".repeat(255)));
+    texts.push((0..600).map(|it| " ".repeat(it) + "a:\n").collect());
+    texts.push((0..511).map(|it| " ".repeat(it) + "a:\n").collect());
+    texts.push(format!("a: {}'[[b]]'{}", "[".repeat(511), "]".repeat(511)));
+    texts.push(format!("{}b{}: 1", "[".repeat(511), "]".repeat(511)));
     let run = move || {
         texts
             .iter()

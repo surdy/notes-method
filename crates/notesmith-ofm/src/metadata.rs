@@ -20,7 +20,7 @@ pub struct Metadata<'s> {
     pub sections: Vec<Section>,
     /// Also there if its YAML is empty or wrong.
     pub frontmatter: Option<Frontmatter<'s>>,
-    /// Those that are all of a text in the properties, in the order of these. They count in no list of files.
+    /// Those that are all of a text in the properties, in the order of these.
     pub frontmatter_links: Vec<PropertyLink>,
     /// Those that are outermost blocks, not in a quote or a list.
     pub headings: Vec<Heading<'s>>,
@@ -396,7 +396,7 @@ pub fn extract<'s>(
             Kind::Frontmatter => {
                 let yaml = note.first_child(id).map_or("", |yaml| note.source(yaml));
                 let place = note.first_child(id).map_or(0..0, |yaml| note.span(yaml));
-                let found = properties(source, place, &mut Steps::default())?;
+                let found = properties(source, place, yaml::BUDGET, &mut Steps::default())?;
                 let (properties, links) = match found {
                     Ok((properties, links)) => (Ok(properties), links),
                     Err(reason) => (Err(reason), Vec::new()),
@@ -429,13 +429,26 @@ pub fn extract<'s>(
         };
         metadata.sections.push(Section { kind, position });
     }
+    // An item can go on after one that is in it.
+    of_items.sort_unstable_by_key(|it| (it.position.start.byte, it.id.as_ptr()));
     metadata.block_ids.extend(of_items);
+    // Of several ids of a section only the last is in `blocks`, by `block-ids/boundary-caret-two-in-one-quote`, but of those
+    // of an item only the first, by a capture that is not in the corpus yet.
+    metadata.block_ids.dedup_by(|next, first| {
+        let is_same = next.block == first.block;
+        if is_same && matches!(next.block, Named::Section(_)) {
+            *first = *next;
+        }
+        is_same
+    });
     let mut paths = Vec::new();
     paths
-        .try_reserve_exact(links + embeds)
+        .try_reserve_exact(links + embeds + metadata.frontmatter_links.len())
         .map_err(out_of_memory)?;
     let named = metadata.links.iter().chain(&metadata.embeds);
-    paths.extend(named.map(|link| wikilink::path(&link.link)));
+    let named = named.map(|link| &*link.link);
+    let of_properties = metadata.frontmatter_links.iter().map(|link| &*link.link);
+    paths.extend(named.chain(of_properties).map(wikilink::path));
     paths.sort_unstable();
     for same in paths.chunk_by(|a, b| a == b) {
         let link = same.first().copied().unwrap_or_default();
@@ -469,11 +482,17 @@ const LINK_BUDGET: Budget = Budget {
     ..crate::BUDGET
 };
 
-/// How many bytes are looked at for the properties of a note that is only YAML, and why it has none. For tests.
+/// How many bytes are looked at for the properties of a note that is only YAML, and why it has none. For tests that the
+/// time grows linearly, so there is no limit on the bytes, which would hide it.
 #[doc(hidden)]
 pub fn count_for_yaml(yaml: &str) -> Result<(Option<NoProperties>, u64), Refusal> {
     let mut steps = Steps::default();
-    let reason = properties(yaml, 0..yaml.len(), &mut steps)?.err();
+    let budget = yaml::Budget {
+        steps: u64::MAX,
+        steps_per_byte: 0,
+        ..yaml::BUDGET
+    };
+    let reason = properties(yaml, 0..yaml.len(), budget, &mut steps)?.err();
     Ok((reason, steps.count()))
 }
 
@@ -483,6 +502,7 @@ type Found<'s> = Result<(Properties<'s>, Vec<PropertyLink>), NoProperties>;
 fn properties<'s>(
     source: &'s str,
     yaml: Range<usize>,
+    budget: yaml::Budget,
     steps: &mut Steps,
 ) -> Result<Found<'s>, Refusal> {
     let most_in_links = MOST_IN_LINKS + TIMES_IN_LINKS * yaml.len();
@@ -491,7 +511,7 @@ fn properties<'s>(
         Stop::TooLarge => Ok(Err(NoProperties::TooLarge)),
         Stop::OutOfMemory => Err(Refusal::OutOfMemory),
     };
-    let properties = match yaml::read(source, yaml, yaml::BUDGET, steps) {
+    let properties = match yaml::read(source, yaml, budget, steps) {
         Ok(properties) => properties,
         Err(stop) => return reason(stop),
     };
