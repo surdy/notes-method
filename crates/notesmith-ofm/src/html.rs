@@ -181,7 +181,7 @@ impl Writer<'_> {
         let kind = self.note.kind(id);
         let text = self.note.source(id);
         let parent = self.note.parent(id).map(|parent| self.note.kind(parent));
-        if kind == Kind::Definition {
+        if matches!(kind, Kind::Definition | Kind::BlockId) {
             return;
         }
         if matches!(
@@ -198,7 +198,12 @@ impl Writer<'_> {
         }
         match kind {
             Kind::Document | Kind::Info | Kind::Target | Kind::Fragment | Kind::Alias => {}
-            Kind::Definition | Kind::Destination | Kind::Title | Kind::Alt | Kind::Label => {}
+            Kind::Definition
+            | Kind::BlockId
+            | Kind::Destination
+            | Kind::Title
+            | Kind::Alt
+            | Kind::Label => {}
             Kind::Link | Kind::Image => {
                 if let Some((address, title)) = self.target(id) {
                     match in_vault(&address) {
@@ -627,7 +632,7 @@ impl Writer<'_> {
         let kind = self.note.kind(id);
         if kind == Kind::Item {
             // Not if there are only definitions, by `links/boundary-link-definition-in-item-and-quote`.
-            let is_shown = |id| self.note.kind(id) != Kind::Definition;
+            let is_shown = |id| is_shown(self.note.kind(id));
             if self.note.children(id).any(is_shown) && !self.is_after_bare_text {
                 self.html.push("\n");
             }
@@ -898,11 +903,16 @@ impl Writer<'_> {
     }
 }
 
+/// Whether the page has anything of this block.
+fn is_shown(block: Kind) -> bool {
+    !matches!(block, Kind::Definition | Kind::BlockId)
+}
+
 /// Whether a table is all that the page has, by `tables/boundary-grid-then-comment` and the like. The frontmatter
 /// counts as something else, and a definition does not, by captures that are not in the corpus yet.
 fn is_alone(note: &Document) -> bool {
     let blocks = note.children(note.root()).map(|id| note.kind(id));
-    let mut shown = blocks.filter(|kind| *kind != Kind::Definition);
+    let mut shown = blocks.filter(|kind| is_shown(*kind));
     shown.next() == Some(Kind::Table) && shown.next().is_none()
 }
 

@@ -1,5 +1,5 @@
-//! Obsidian's tags. remark-parse 8 has none, so all of this is from captures, see "Tags" in
-//! `plans/ofm-parser-design.md`.
+//! Obsidian's tags and block ids. remark-parse 8 has none, so all of this is from captures, see "Tags" and "Block ids"
+//! in `plans/ofm-parser-design.md`.
 
 use crate::chars::is_white_space;
 use crate::source::Steps;
@@ -26,6 +26,17 @@ fn ends(character: char) -> bool {
     }
 }
 
+/// Whether this is `^id`, and nothing else.
+pub(crate) fn is_block_id(text: &str, steps: &mut Steps) -> bool {
+    let Some(id) = text.strip_prefix('^').map(str::as_bytes) else {
+        return false;
+    };
+    let is_part = |byte: &&u8| byte.is_ascii_alphanumeric() || **byte == b'-';
+    let length = id.iter().take_while(is_part).count();
+    steps.add(length + 1);
+    length > 0 && length == id.len()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -45,6 +56,19 @@ mod tests {
             .collect();
         let controls: String = (0..9_u8).chain(14..32).map(char::from).collect();
         assert_eq!(others, controls + "-/_\u{7f}");
+    }
+
+    #[test]
+    fn a_block_id_has_letters_digits_and_dashes() {
+        let is_id = |text: &str| is_block_id(text, &mut Steps::default());
+        for id in ["^id", "^ID", "^3f9a1c", "^all-small-things", "^-"] {
+            assert!(is_id(id), "{id}");
+        }
+        for none in [
+            "", "^", "id", "^my_id", "^id.", "^id ", "^ id", "^日本", "^größe", "^^id",
+        ] {
+            assert!(!is_id(none), "{none}");
+        }
     }
 
     #[test]

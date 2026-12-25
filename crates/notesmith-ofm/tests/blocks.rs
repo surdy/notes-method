@@ -202,6 +202,7 @@ fn short_node(note: &Document, id: NodeId) -> String {
         Kind::InlineHtml => format!("⟨{}⟩", children()),
         Kind::Address => format!("@({})", children()),
         Kind::Tag => format!("‹{text}›"),
+        Kind::BlockId => format!("‹{text}›"),
         Kind::Emphasis => format!("/{}/", children()),
         Kind::Strong => format!("+{}+", children()),
         Kind::Strikethrough => format!("-{}-", children()),

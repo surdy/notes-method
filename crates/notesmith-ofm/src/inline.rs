@@ -267,6 +267,22 @@ impl Inlines {
                         place.at += 1;
                     }
                 }
+                // At the end of the block, behind white space or at the start of a line but the first.
+                [b'^', ..] => {
+                    let before = source.get(line.start as usize..place.at as usize);
+                    let before = before.and_then(|it| it.chars().next_back());
+                    let can_be_id = before.map_or(place.line > 0, is_white_space)
+                        && around_it.is_empty()
+                        && content.next_line(place).is_none();
+                    if can_be_id && tag::is_block_id(content.text(place), steps) {
+                        add_text(lines, text, place, tree);
+                        tree.leaf(Kind::BlockId, place.at, content.end.at);
+                        place = content.end;
+                        text = place;
+                    } else {
+                        place.at += 1;
+                    }
+                }
                 [b'$', ..] => place.at += around.start_maths(&content, place, steps),
                 [b'%', b'%', ..] => {
                     around.is_comment = !around.is_comment;
@@ -804,7 +820,20 @@ fn is_escapable(byte: u8) -> bool {
 fn can_start(byte: &u8) -> bool {
     matches!(
         byte,
-        b'\\' | b'`' | b'[' | b'!' | b'#' | b'$' | b'%' | b'=' | b'<' | b'&' | b'*' | b'_' | b'~'
+        b'\\'
+            | b'`'
+            | b'['
+            | b'!'
+            | b'#'
+            | b'^'
+            | b'$'
+            | b'%'
+            | b'='
+            | b'<'
+            | b'&'
+            | b'*'
+            | b'_'
+            | b'~'
     )
 }
 

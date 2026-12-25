@@ -1223,7 +1223,7 @@ fn text_in(note: &Document, id: NodeId) -> String {
         Kind::Text | Kind::Tag | Kind::Yaml => text.to_string(),
         Kind::Escape => text[1..].to_string(),
         Kind::Entity => meaning(text).to_string(),
-        Kind::Info | Kind::Definition => String::new(),
+        Kind::Info | Kind::Definition | Kind::BlockId => String::new(),
         Kind::Link => children(&parts, false),
         Kind::TableRow => {
             // Those without a column are not shown.

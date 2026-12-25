@@ -73,6 +73,11 @@ pub enum Kind {
     Address,
     /// `#name`, or `#name/name`. It has no children, and what it says is all of its text.
     Tag,
+    /// `^id` at the end of a paragraph, a heading or a cell. It names the innermost item that it is in, or else the
+    /// outermost block. It is not on the page.
+    ///
+    /// Or a block of its own with nothing else in it. Then it names the block before it, by the same rule.
+    BlockId,
     /// Code in a line. Its children are its content, without a space or a line ending that is only
     /// there to keep the backticks apart from it.
     CodeSpan,
@@ -208,6 +213,7 @@ impl Kind {
                 | Self::InlineHtml
                 | Self::Address
                 | Self::Tag
+                | Self::BlockId
                 | Self::Emphasis
                 | Self::Strong
                 | Self::Strikethrough
@@ -429,6 +435,12 @@ struct Open {
 }
 
 impl Builder {
+    /// The last node in the one that is open.
+    pub(crate) fn last(&self) -> Option<Kind> {
+        let last = self.open.last()?.last_child?;
+        self.nodes.get(last.get()).map(|node| node.kind)
+    }
+
     /// `most` is how many nodes it takes.
     pub(crate) fn new(end: u32, most: usize) -> Self {
         let mut nodes = Parts::default();

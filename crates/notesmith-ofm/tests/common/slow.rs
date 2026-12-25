@@ -107,7 +107,11 @@ const PIECES: &[&str] = &[
     "<a://b>",
     "<a@b",
     "<div>",
-    // Tags.
+    // Tags and block ids.
+    "^",
+    " ^a",
+    " ^a\n\n",
+    "\n^a\n",
     "#",
     "#a",
     "$",
