@@ -642,6 +642,23 @@ mod tests {
             let (there, ()) = tokio::join!(biased; there, answer);
             assert_eq!(there.is_ok(), is_there, "{file} {mode:o}");
         }
+        // The answer can be one that was asked for without the notes of the index.
+        fs::write(root.join("n.md"), "").unwrap();
+        let problems = VaultProblems::default();
+        let sender = problems.has_check("work", &root, Duration::ZERO, None);
+        let there = problems.check_there("work", &root, &cache);
+        let answer = async {
+            let refused = problem(&root, Kind::NotAllowed("refused".to_string()));
+            sender.send(Some(Err(refused))).unwrap();
+        };
+        let (there, ()) = tokio::join!(biased; there, answer);
+        assert_eq!(there, Ok(()));
+
+        // Only a refusal is one.
+        let circle = dir.path().join("circle");
+        std::os::unix::fs::symlink(&circle, &circle).unwrap();
+        let failed = check_vault_folder(&circle).unwrap_err();
+        assert!(matches!(failed.kind, Kind::Unreadable(_)), "{failed}");
         // Another error is one of the drive.
         let problems = VaultProblems::default();
         let sender = problems.has_check("work", &root, Duration::ZERO, None);

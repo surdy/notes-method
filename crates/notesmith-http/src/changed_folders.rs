@@ -1091,15 +1091,19 @@ mod tests {
     async fn a_rebuild_keeps_the_notes_that_cannot_be_read_now() {
         use std::os::unix::fs::PermissionsExt;
 
-        let files = [("a/n.md", "one"), ("b.md", "two"), ("c.md", "three")];
+        let files = [
+            ("a/n.md", "word one"),
+            ("b.md", "word two"),
+            ("c.md", "word three"),
+        ];
         let vault = Vault::read(&files);
         let closed = vault.root.join("a");
         let allow = |mode| fs::set_permissions(&closed, fs::Permissions::from_mode(mode)).unwrap();
         fs::remove_file(vault.root.join("b.md")).unwrap();
         // Not UTF-8, so this one cannot be read by root either.
         fs::write(vault.root.join("c.md"), [0xff]).unwrap();
-        write(&vault.root, "d.md", "four");
-        let expected = Vault::read(&[files[0], files[2], ("d.md", "four")]);
+        write(&vault.root, "d.md", "word four");
+        let expected = Vault::read(&[files[0], files[2], ("d.md", "word four")]);
         allow(0);
         let rebuilt = crate::routes::vaults::reindex_vault(
             State(vault.state.clone()),
