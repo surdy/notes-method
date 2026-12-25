@@ -394,3 +394,12 @@ the lock for changes in `notesmith-vault` now also holds between processes: besi
 the lock of the process it takes an advisory `flock` on the folder of the file.
 Folders that cannot be locked are changed without it, and a process waits two
 seconds at most, so that one that hangs does not stop the others.
+
+## Amendment (2026-12-25) — local files without the settings folders
+
+`fs/read_text_file` and `fs/write_text_file` refuse everything in `.notesmith`,
+`.obsidian` and `.git`, at any depth. These folders hold scripts and hooks that
+other programs run. The path is checked as it was sent and again without links,
+with the rule for names that the note API uses (`is_reserved_folder`). A terminal
+cannot start in one of these folders either, but what a command then does cannot
+be limited here. The setting for local access therefore stays off by default.

@@ -108,6 +108,10 @@ Look at such files when you open a vault that somebody else made or can change.
 - On Windows, and on network drives that cannot lock folders, that is also true for a save in Notesmith.
 - Commands in the terminal, and the agent's own tools, do not go through this check.
 
+**Settings folders are out of reach for this file access.** The agent can neither read nor write anything in `.notesmith`, `.obsidian` and `.git` through it, wherever in the vault they are, and also not by a link or another spelling. A link to any other folder outside the vault is followed.
+
+**This does not limit commands.** A command in the terminal runs with your rights. It starts in the vault, but it can read and change these folders and everything else that you can. The same goes for the agent's own tools, whether this setting is on or off. Notesmith does not ask before it runs a command or writes a file for the agent; the agent program asks if it is made to. Leave this setting off if the agent should not have that much.
+
 ## Walkthrough: adding a heading to a note
 
 Here is a complete example of the approval flow.

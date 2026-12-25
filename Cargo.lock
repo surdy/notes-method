@@ -3285,6 +3285,7 @@ dependencies = [
  "blake3",
  "futures",
  "notesmith-config",
+ "notesmith-core",
  "notesmith-vault",
  "serde",
  "serde_json",

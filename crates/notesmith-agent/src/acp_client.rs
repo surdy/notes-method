@@ -7,7 +7,9 @@
 //! path is **scoped to the vault directory** and writes/terminals are refused
 //! in read-only sessions, so enabling local I/O never escapes the active vault
 //! or defeats the read-only scope. A file is only replaced if the agent has read
-//! all of it and nobody changed it since. When local I/O is off, every handler reports
+//! all of it and nobody changed it since. The settings folders of Notesmith,
+//! Obsidian and git are out of reach for `fs/*`, but not for the commands that
+//! run in a terminal. When local I/O is off, every handler reports
 //! "method not found" — defense in depth behind the unadvertised capabilities.
 //!
 //! Per ADR 0009 every handler is tolerant: malformed params yield a JSON-RPC
@@ -29,6 +31,7 @@ use agent_client_protocol::schema::{
     TerminalExitStatus, TerminalId, TerminalOutputRequest, TerminalOutputResponse,
     WaitForTerminalExitRequest, WriteTextFileRequest, WriteTextFileResponse,
 };
+use notesmith_core::is_reserved_folder;
 use notesmith_vault::change_file;
 use tokio::io::AsyncReadExt;
 use tokio::process::Command;
@@ -115,9 +118,8 @@ impl LocalIoHandler {
 
     pub(crate) fn fs_read(&self, req: &ReadTextFileRequest) -> Result<ReadTextFileResponse, Error> {
         self.require_local_io("fs/read_text_file")?;
-        let path = self.resolve_within_vault(&req.path)?;
         let failed = |error| internal(format!("read failed: {error}"));
-        let path = real_path(&path).map_err(failed)?;
+        let path = self.resolve_within_vault(&req.path)?;
         let content = std::fs::read_to_string(&path).map_err(|error| {
             if error.kind() == ErrorKind::NotFound {
                 // Now the agent knows that it is gone, and may create a new one.
@@ -136,9 +138,8 @@ impl LocalIoHandler {
     ) -> Result<WriteTextFileResponse, Error> {
         self.require_local_io("fs/write_text_file")?;
         self.require_writable("fs/write_text_file")?;
-        let path = self.resolve_within_vault(&req.path)?;
         let failed = |error| internal(format!("write failed: {error}"));
-        let path = real_path(&path).map_err(failed)?;
+        let path = self.resolve_within_vault(&req.path)?;
         // The whole file is replaced, so the agent must know all that it takes away.
         let known = self
             .known_files()
@@ -324,6 +325,9 @@ impl LocalIoHandler {
     /// Resolve `raw` (absolute or relative to the vault) and guarantee it stays
     /// within the vault directory; symlink-free lexical normalization defends
     /// against `..` traversal even for paths that do not yet exist.
+    ///
+    /// The answer has no links in it, see [`real_path`]. Links may lead out of the
+    /// vault, but neither they nor the path itself into a settings folder.
     fn resolve_within_vault(&self, raw: &Path) -> Result<PathBuf, Error> {
         let joined = if raw.is_absolute() {
             raw.to_path_buf()
@@ -331,12 +335,40 @@ impl LocalIoHandler {
             self.cwd.join(raw)
         };
         let normalized = normalize_lexical(&joined);
-        if normalized.starts_with(&self.cwd) {
-            Ok(normalized)
-        } else {
-            Err(invalid("path escapes the vault directory"))
+        let Ok(inside) = normalized.strip_prefix(&self.cwd) else {
+            return Err(invalid("path escapes the vault directory"));
+        };
+        let unresolved = |error| internal(format!("cannot resolve the path: {error}"));
+        let real = real_path(&normalized).map_err(unresolved)?;
+        let root = real_path(&self.cwd).map_err(unresolved)?;
+        // The vault itself may be in such a folder.
+        let real_inside = real.strip_prefix(&root).unwrap_or(&real);
+        if has_settings_folder(inside)
+            || has_settings_folder(real_inside)
+            || self.is_in_linked_settings(&real)
+        {
+            return Err(invalid(
+                "agents have no access to the settings folders of Notesmith, Obsidian and git",
+            ));
         }
+        Ok(real)
     }
+
+    /// Whether `real` is in a settings folder of the vault that is a link to a folder with
+    /// another name.
+    fn is_in_linked_settings(&self, real: &Path) -> bool {
+        let entries = std::fs::read_dir(&self.cwd).into_iter().flatten().flatten();
+        entries
+            .filter(|entry| is_reserved_folder(&entry.file_name().to_string_lossy()))
+            .filter_map(|entry| entry.path().canonicalize().ok())
+            .any(|settings| real.starts_with(settings))
+    }
+}
+
+/// Whether the path leads into a folder of Notesmith, Obsidian or git, at any depth.
+fn has_settings_folder(path: &Path) -> bool {
+    path.components()
+        .any(|component| is_reserved_folder(&component.as_os_str().to_string_lossy()))
 }
 
 /// Await a terminal's exit on its shared handles, off the connection's dispatch
@@ -862,6 +894,165 @@ mod tests {
         std::os::unix::fs::symlink("gone.md", &link).unwrap();
         files.write("link.md", "x").expect_err("leads nowhere");
         assert!(!files.dir.path().join("gone.md").exists());
+    }
+
+    impl Files {
+        fn is_out_of_reach(&self, path: &str) {
+            let file = self.dir.path().join(path);
+            let before = std::fs::read(&file).ok();
+            for result in [self.read(path).map(drop), self.write(path, "of the agent")] {
+                let error = result.expect_err(path);
+                assert!(
+                    error.message.contains("settings folders"),
+                    "{path}: {error}"
+                );
+            }
+            assert_eq!(before, std::fs::read(&file).ok(), "{path}");
+        }
+    }
+
+    #[test]
+    fn settings_folders_are_out_of_reach() {
+        let files = Files::new();
+        for folder in [".notesmith", ".obsidian", ".git", "sub/.git/hooks", "notes"] {
+            std::fs::create_dir_all(files.dir.path().join(folder)).unwrap();
+        }
+        files.save(".git/config", "of git");
+        files.save("sub/.git/hooks/there", "of git");
+        let absolute = files.handler.cwd.join(".git/config");
+        for path in [
+            ".git",
+            ".git/config",
+            ".git/new",
+            ".git/new/new",
+            ".notesmith/config.toml",
+            ".obsidian/app.json",
+            "sub/.git/hooks/there",
+            "sub/.git/hooks/new",
+            // A folder that is not there yet, and a file with such a name.
+            "notes/.git",
+            "notes/.obsidian/app.json",
+            "./notes/../.git/config",
+            "notes/new/../../.git/config",
+            ".GIT/config",
+            ".Notesmith/config.toml",
+            ".OBSIDIAN/app.json",
+            ".git./config",
+            ".g\u{200c}it/config",
+            absolute.to_str().unwrap(),
+        ] {
+            files.is_out_of_reach(path);
+        }
+        for path in [
+            ".gitignore",
+            ".github/a.yml",
+            "git/a",
+            "notes/.git.md",
+            ".git/../a",
+        ] {
+            files.write(path, "text").expect(path);
+            assert_eq!(files.read(path).expect(path), "text");
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn links_do_not_lead_to_settings_folders() {
+        use std::os::unix::fs::symlink;
+
+        let files = Files::new();
+        let elsewhere = tempfile::tempdir().unwrap();
+        let elsewhere = elsewhere.path().canonicalize().unwrap();
+        let root = files.dir.path();
+        for folder in [
+            root.join(".git/hooks"),
+            root.join("sub"),
+            elsewhere.join("other/.obsidian"),
+            elsewhere.join("settings"),
+            elsewhere.join("plain"),
+        ] {
+            std::fs::create_dir_all(folder).unwrap();
+        }
+        files.save(".git/config", "of git");
+        std::fs::write(elsewhere.join("settings/config.toml"), "of notesmith").unwrap();
+        // The settings folder itself is a link, to a folder with another name.
+        symlink(elsewhere.join("settings"), root.join(".notesmith")).unwrap();
+        symlink(elsewhere.join("plain"), root.join("sub/.git")).unwrap();
+        symlink(".git", root.join("folder")).unwrap();
+        symlink("../folder", root.join("sub/twice")).unwrap();
+        symlink(".git/config", root.join("file.md")).unwrap();
+        symlink(".git/hooks", root.join("hooks")).unwrap();
+        symlink(elsewhere.join("other"), root.join("other")).unwrap();
+        symlink(elsewhere.join("other/.obsidian"), root.join("outside")).unwrap();
+        symlink(elsewhere.join("settings"), root.join("settings")).unwrap();
+        for path in [
+            "folder/config",
+            "folder/new",
+            "folder/new/new",
+            "sub/twice/config",
+            "file.md",
+            "hooks/new",
+            "other/.obsidian/new",
+            "outside/new",
+            ".notesmith/config.toml",
+            "settings/config.toml",
+            "settings/new",
+            "sub/.git/new",
+        ] {
+            files.is_out_of_reach(path);
+        }
+        // What is not there yet cannot be made through a link either.
+        symlink(".git/later", root.join("later")).unwrap();
+        files
+            .write("later", "x")
+            .expect_err("a link that leads nowhere");
+        files
+            .write("later/new", "x")
+            .expect_err("a link that leads nowhere");
+        assert!(!root.join(".git/later").exists());
+        assert_eq!(
+            std::fs::read_dir(root.join(".git/hooks")).unwrap().count(),
+            0
+        );
+
+        symlink(elsewhere.join("plain"), root.join("plain")).unwrap();
+        files.write("plain/n.md", "text").unwrap();
+        assert_eq!(files.read("plain/n.md").unwrap(), "text");
+    }
+
+    /// The vault can be reached through a link, and be in a folder with such a name.
+    #[cfg(unix)]
+    #[test]
+    fn a_vault_may_be_in_a_folder_with_a_reserved_name() {
+        let dir = tempfile::tempdir().unwrap();
+        let vault = dir.path().join(".git/vault");
+        std::fs::create_dir_all(vault.join(".git")).unwrap();
+        let link = dir.path().join("link");
+        std::os::unix::fs::symlink(&vault, &link).unwrap();
+        for cwd in [vault, link] {
+            let handler = LocalIoHandler::new(true, false, cwd);
+            let write = |path: &str| {
+                let json = json!({ "sessionId": "s", "path": path, "content": "x" });
+                handler.fs_write(&write_req(json))
+            };
+            handler
+                .fs_read(&read_req(json!({ "sessionId": "s", "path": "n.md" })))
+                .expect_err("not there");
+            let name = format!("{}.md", handler.cwd.file_name().unwrap().to_str().unwrap());
+            write(&name).expect("an ordinary note");
+            write(".git/new").expect_err("a settings folder");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_command_does_not_start_in_a_settings_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir(dir.path().join(".git")).unwrap();
+        let handler = LocalIoHandler::new(true, false, dir.path().to_path_buf());
+        let json = json!({ "sessionId": "s", "command": "echo", "cwd": dir.path().join(".git") });
+        let req: CreateTerminalRequest = serde_json::from_value(json).unwrap();
+        let error = handler.terminal_create(&req).await.expect_err("refused");
+        assert!(error.message.contains("settings folders"));
     }
 
     #[tokio::test]
