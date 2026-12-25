@@ -221,7 +221,7 @@ meaningful for the **local** daemon. Split the UX:
   the phasing and the invariant-focused tests below.
 - Tauri command registration still needs the three-place wiring
   (`generate_handler!`, `build.rs commands()`, `allow-*` in **both** capability
-  files under the `remote` context).
+  files; see [ADR 0014](0014-desktop-connection-management.md)).
 
 ## Testing
 

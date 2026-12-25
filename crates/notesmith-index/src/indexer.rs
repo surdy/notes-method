@@ -150,6 +150,10 @@ impl<'a> CacheIndexer<'a> {
             params![vault_name, path],
         )?;
         self.conn.execute(
+            "DELETE FROM note_suffixes WHERE vault_name = ?1 AND note_path = ?2",
+            params![vault_name, path],
+        )?;
+        self.conn.execute(
             "DELETE FROM notes WHERE vault_name = ?1 AND path = ?2",
             params![vault_name, path],
         )?;
@@ -165,6 +169,7 @@ impl<'a> CacheIndexer<'a> {
             "tags",
             "links",
             "periodic_notes",
+            "note_suffixes",
             "notes",
         ] {
             self.conn.execute(
@@ -196,6 +201,7 @@ impl<'a> CacheIndexer<'a> {
             ],
         )?;
 
+        self.index_suffixes(vault_name, note.path.as_str())?;
         self.index_frontmatter_fields(vault_name, note)?;
         self.index_inline_fields(vault_name, note)?;
         self.index_tags(vault_name, note)?;
@@ -204,6 +210,17 @@ impl<'a> CacheIndexer<'a> {
         self.index_tasks(vault_name, note)?;
         self.index_periodic_note(vault_name, note, &note_type)?;
 
+        Ok(())
+    }
+
+    fn index_suffixes(&self, vault_name: &str, path: &str) -> anyhow::Result<()> {
+        for (slash, _) in path.match_indices('/') {
+            self.conn.execute(
+                "INSERT OR IGNORE INTO note_suffixes (vault_name, suffix, note_path)
+                 VALUES (?1, ?2, ?3)",
+                params![vault_name, &path[slash + 1..], path],
+            )?;
+        }
         Ok(())
     }
 

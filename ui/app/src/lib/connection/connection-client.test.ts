@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import {
 	describeTestResult,
+	keepsToken,
 	validateConnectionForm,
 	type ConnectionCachedVaults,
 	type ConnectionTestResult
@@ -31,6 +32,22 @@ describe('validateConnectionForm', () => {
 		expect(validateConnectionForm({ name: 'Home', url: 'ftp://host/x' })).toMatch(
 			/http:\/\/ or https:\/\//i
 		);
+	});
+});
+
+describe('keepsToken', () => {
+	const server = { id: 'a', name: 'A', url: 'https://a.example', has_token: true };
+
+	it('is true for the same scheme, host and port', () => {
+		for (const url of ['https://a.example/', ' https://A.example:443/x ', '', 'https:']) {
+			expect(keepsToken(server, url), url).toBe(true);
+		}
+	});
+
+	it('is false for another one', () => {
+		for (const url of ['http://a.example', 'https://a.example:8443', 'https://b.example']) {
+			expect(keepsToken(server, url), url).toBe(false);
+		}
 	});
 });
 

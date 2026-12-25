@@ -1,15 +1,15 @@
 {
   "$schema": "https://raw.githubusercontent.com/tauri-apps/tauri/dev/crates/tauri/schema.json",
   "identifier": "default",
-  "description": "Capability for the main window",
-  "windows": ["main", "startup-splash", "startup-fallback"],
-  "remote": {
-    "urls": ["http://127.0.0.1:*", "http://localhost:*"]
-  },
+  "description": "Capability for the main window Pages of the local daemon get the same, see src/navigation.rs.",
+  "windows": [
+    "main",
+    "startup-splash",
+    "startup-fallback"
+  ],
   "permissions": [
-    "core:default",
-    "shell:allow-open",
-    "deep-link:default",
+    "core:event:allow-listen",
+    "core:event:allow-unlisten",
     "allow-retry-daemon-connect",
     "allow-open-diagnostics",
     "allow-quit-app",
@@ -47,26 +47,6 @@
     "allow-connection-set-active",
     "allow-connection-test",
     "allow-refresh-remote-vaults",
-    "allow-window-connection-info",
-    {
-      "identifier": "shell:allow-spawn",
-      "allow": [
-        {
-          "name": "binaries/notesmith",
-          "sidecar": true,
-          "args": true
-        }
-      ]
-    },
-    {
-      "identifier": "shell:allow-execute",
-      "allow": [
-        {
-          "name": "binaries/notesmith",
-          "sidecar": true,
-          "args": true
-        }
-      ]
-    }
+    "allow-window-connection-info"
   ]
 }

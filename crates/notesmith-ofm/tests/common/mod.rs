@@ -160,6 +160,10 @@ pub fn all(bytes: usize) -> Vec<(&'static str, String)> {
         ("fences that are no fences", "```a`\n"),
         ("short blocks of code", "\ta\n~~~\n~~~\n"),
         ("addresses without markers", "https://a.b "),
+        ("tables", "|a|\n|-|\n\n"),
+        ("tables without rows", "||\n|-\n\n"),
+        ("tables in quotes", "> |a\n> |-\n> |b\n\n"),
+        ("lines that are nearly a table", "|a|\n|-|b\n\n"),
         ("open addresses without markers", "https://a.b/"),
         ("open hosts", "www."),
         ("hosts that are none", "www.a_b"),
@@ -342,6 +346,22 @@ pub fn all(bytes: usize) -> Vec<(&'static str, String)> {
     patterns.push(("100 levels of strong", repeat(&format!("a{run} "), bytes)));
     let line = format!("*a __b ~~c {run} d~~ e__ f*\n");
     patterns.push(("100 levels of strong in others", repeat(&line, bytes)));
+    patterns.push(("cells without columns", after("|a\n|-\n", "|")));
+    patterns.push(("cells with a letter", after("a|\n-|\n", "a|")));
+    patterns.push(("escaped cells", after("a|\n-|\n", "\\|")));
+    patterns.push(("empty rows", after("|a\n|-\n", "||\n")));
+    patterns.push(("short rows", after("a|\n-|\n", "a|\n")));
+    patterns.push(("rows from right to left", after("a|\n:-:|\n", "\u{5d0}|\n")));
+    patterns.push((
+        "rows with links",
+        after("a|b|c\n-|-|-\n", "[a](b)|[[c|d]]\n"),
+    ));
+    patterns.push(("columns", half("|") + "\n" + &half("|-")));
+    patterns.push(("rows in turns", after("", "a|\n-|\n|b|\n|-|\n")));
+    patterns.push((
+        "columns that are none",
+        half("|") + "\n" + &half("|-") + "a",
+    ));
     patterns.push(("a long name", after("a &", "a")));
     patterns.push(("a long number", after("a &#", "1") + ";"));
     patterns.push(("an address of entities", after("<a://", "&lt") + ">"));

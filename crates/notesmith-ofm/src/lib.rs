@@ -1,7 +1,7 @@
 //! Reads a note as Obsidian does, into a tree in which everything has its place in the file.
 //!
 //! It has line endings, byte order marks, where frontmatter ends, paragraphs, headings, lines across
-//! the page, code, quotes, lists, emphasis, strikethrough, escapes, entities, wikilinks, links, images,
+//! the page, code, quotes, lists, tables, emphasis, strikethrough, escapes, entities, wikilinks, links, images,
 //! references with their definitions, HTML and addresses, in `<…>` or without. All other syntax is still text, and so are HTML
 //! and pictures of the vault on a page. Only `notesmith-parity` uses the crate yet. Its rules are in `docs/adr/0027-own-parser-from-remark-parse-8.md`, its design in
 //! `plans/ofm-parser-design.md`.
@@ -48,11 +48,12 @@ pub mod metadata;
 mod raw_html;
 mod resolver;
 mod source;
+mod table;
 mod tree;
 mod wikilink;
 
 pub use resolver::{Files, NoFiles, Resolver};
-pub use tree::{DEEPEST_BLOCK, DEEPEST_INLINE, Document, Kind, NodeId, Refusal};
+pub use tree::{Alignment, DEEPEST_BLOCK, DEEPEST_INLINE, Document, Kind, NodeId, Refusal};
 
 use inline::Inlines;
 use source::{Steps, offset};

@@ -2136,17 +2136,26 @@ impl Ops for LocalOps {
         // Wikilink targets are stored as raw link text (e.g. "Acme Corp"), not
         // note paths, so resolve each target to a note by title (which the
         // indexer defaults to the filename stem) or by an explicit path form.
-        // `resolved` holds distinct source→target *note* edges, from which
-        // backlink counts and orphan detection follow.
-        const RESOLVED_CTE: &str = "WITH resolved AS ( \
-             SELECT DISTINCT l.source_path AS src, n.path AS dst \
-             FROM links l \
-             JOIN notes n ON n.path <> l.source_path AND ( \
-                 n.title = l.target_path \
-                 OR n.path = l.target_path \
-                 OR n.path = l.target_path || '.md' \
-                 OR n.path LIKE '%/' || l.target_path || '.md') \
-             WHERE l.target_path IS NOT NULL )";
+        // `resolved_links` holds distinct source→target *note* edges, from which
+        // backlink counts and orphan detection follow. It is a table and not a part of
+        // each query, because finding the edges takes longer than all the rest.
+        // `v_dangling_links` in notesmith-index resolves links in the same four ways.
+        const RESOLVE_LINKS: &str = "DROP TABLE IF EXISTS temp.resolved_links; \
+             CREATE TEMP TABLE resolved_links AS \
+             SELECT l.source_path AS src, n.path AS dst FROM links l \
+             JOIN notes n ON n.vault_name = l.vault_name AND n.title = l.target_path \
+             WHERE n.path <> l.source_path \
+             UNION \
+             SELECT l.source_path, n.path FROM links l \
+             JOIN notes n ON n.vault_name = l.vault_name \
+                 AND n.path IN (l.target_path, l.target_path || '.md') \
+             WHERE n.path <> l.source_path \
+             UNION \
+             SELECT l.source_path, s.note_path FROM links l \
+             JOIN note_suffixes s ON s.vault_name = l.vault_name \
+                 AND s.suffix = l.target_path || '.md' \
+             WHERE s.note_path <> l.source_path;";
+        conn.execute_batch(RESOLVE_LINKS)?;
 
         let scalar =
             |sql: &str| -> Result<i64> { Ok(conn.query_row(sql, [], |row| row.get::<_, i64>(0))?) };
@@ -2155,12 +2164,12 @@ impl Ops for LocalOps {
         let total_tasks = scalar("SELECT COUNT(*) FROM tasks")?;
         let total_words = scalar("SELECT COALESCE(SUM(word_count), 0) FROM notes")?;
         let distinct_tags = scalar("SELECT COUNT(DISTINCT tag) FROM tags")?;
-        let resolved_links = scalar(&format!("{RESOLVED_CTE} SELECT COUNT(*) FROM resolved"))?;
-        let orphan_count = scalar(&format!(
-            "{RESOLVED_CTE} SELECT COUNT(*) FROM notes \
-             WHERE path NOT IN (SELECT src FROM resolved) \
-               AND path NOT IN (SELECT dst FROM resolved)"
-        ))?;
+        let resolved_links = scalar("SELECT COUNT(*) FROM resolved_links")?;
+        let orphan_count = scalar(
+            "SELECT COUNT(*) FROM notes \
+             WHERE path NOT IN (SELECT src FROM resolved_links) \
+               AND path NOT IN (SELECT dst FROM resolved_links)",
+        )?;
 
         let mut tag_stmt = conn.prepare(
             "SELECT tag, COUNT(*) AS c FROM tags \
@@ -2175,12 +2184,11 @@ impl Ops for LocalOps {
             })?
             .collect::<std::result::Result<Vec<_>, _>>()?;
 
-        let mut backlink_stmt = conn.prepare(&format!(
-            "{RESOLVED_CTE} \
-             SELECT r.dst, n.title, COUNT(*) AS c \
-             FROM resolved r JOIN notes n ON n.path = r.dst \
-             GROUP BY r.dst ORDER BY c DESC, r.dst ASC LIMIT ?1"
-        ))?;
+        let mut backlink_stmt = conn.prepare(
+            "SELECT r.dst, n.title, COUNT(*) AS c \
+             FROM resolved_links r JOIN notes n ON n.path = r.dst \
+             GROUP BY r.dst ORDER BY c DESC, r.dst ASC LIMIT ?1",
+        )?;
         let backlinks = backlink_stmt
             .query_map([top], |row| {
                 Ok(json!({
@@ -2191,13 +2199,12 @@ impl Ops for LocalOps {
             })?
             .collect::<std::result::Result<Vec<_>, _>>()?;
 
-        let mut orphan_stmt = conn.prepare(&format!(
-            "{RESOLVED_CTE} \
-             SELECT path, title FROM notes \
-             WHERE path NOT IN (SELECT src FROM resolved) \
-               AND path NOT IN (SELECT dst FROM resolved) \
-             ORDER BY path ASC LIMIT ?1"
-        ))?;
+        let mut orphan_stmt = conn.prepare(
+            "SELECT path, title FROM notes \
+             WHERE path NOT IN (SELECT src FROM resolved_links) \
+               AND path NOT IN (SELECT dst FROM resolved_links) \
+             ORDER BY path ASC LIMIT ?1",
+        )?;
         let orphans = orphan_stmt
             .query_map([top], |row| {
                 Ok(json!({
@@ -2206,6 +2213,8 @@ impl Ops for LocalOps {
                 }))
             })?
             .collect::<std::result::Result<Vec<_>, _>>()?;
+        drop((tag_stmt, backlink_stmt, orphan_stmt));
+        conn.execute_batch("DROP TABLE temp.resolved_links;")?;
 
         Ok(json!({
             "vault": self.vault_name(),

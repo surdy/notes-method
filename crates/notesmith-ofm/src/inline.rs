@@ -68,7 +68,7 @@ impl Inlines {
         };
         // Everything from here to `place` is text.
         let mut text = place;
-        let mut around = Around::new(source, lines, steps);
+        let mut around = Around::default();
         let mut known = Known::default();
         // An entity is text too, so no other inline is tried because of it.
         let mut after_entity = None;
@@ -198,10 +198,11 @@ impl Inlines {
                         around_it.push(Outer {
                             end: content.end,
                             after: found.after,
-                            known: std::mem::take(&mut known),
+                            known,
                             link: Some(found),
                         });
                         self.is_link_open = true;
+                        // `known` stays: no address starts here before a `</a>`, which is the end of all that is known.
                         (place, content.end) = found.content;
                     }
                     text = place;
@@ -268,9 +269,10 @@ impl Inlines {
                     around_it.push(Outer {
                         end: content.end,
                         after: found.after,
-                        known: std::mem::take(&mut known),
+                        known,
                         link: None,
                     });
+                    known = known.inside();
                     content.end = found.to;
                     place = found.from;
                     text = place;
@@ -406,10 +408,8 @@ fn add_code(
 
 /// What is around a link that the parser does not read yet, but that takes the marks in it for itself. There
 /// they stay text, because a link that is not there is worse than one that is missed.
+#[derive(Default)]
 struct Around {
-    /// `[[a|b]]` is in two cells, by `in-tables/wikilink--shown-text-bare-pipe`. Until #317.
-    is_table: bool,
-    pipe: Answer<u32>,
     /// `%%` ends in a link, but not in one that is outside of a comment, by
     /// `in-comments/wikilink--closing-in-target`. A link that is all in a comment counts. Until #321.
     is_comment: bool,
@@ -421,30 +421,10 @@ struct Around {
 }
 
 impl Around {
-    fn new(source: &str, lines: &[Piece], steps: &mut Steps) -> Self {
-        let line = lines.get(1).map_or("", |line| line.text(source));
-        steps.add(line.len());
-        let is_table = line.contains('|')
-            && line.contains('-')
-            && line
-                .bytes()
-                .all(|byte| matches!(byte, b'|' | b'-' | b':' | b' ' | b'\t'));
-        Self {
-            is_table,
-            pipe: Answer::default(),
-            is_comment: false,
-            percent: Answer::default(),
-            is_highlight: false,
-            equal: Answer::default(),
-        }
-    }
-
     /// Whether something ends before `end` that is around what starts here.
     fn cuts(&mut self, content: &Content, start: Place, end: u32, steps: &mut Steps) -> bool {
-        self.pipe(content, start, steps).is_some_and(|at| at < end)
-            || self
-                .percent(content, start, steps)
-                .is_some_and(|at| at + 1 < end)
+        let percent = self.percent(content, start, steps);
+        percent.is_some_and(|at| at + 1 < end)
     }
 
     /// Where something ends that is around the address without markers that starts here.
@@ -453,27 +433,9 @@ impl Around {
             let find = || find_pair(content, start, b"==", steps);
             self.equal.get(start, find)
         });
-        let pipe = self.pipe(content, start, steps);
         let percent = self.percent(content, start, steps);
-        let ends = [equal.flatten(), pipe, percent];
+        let ends = [equal.flatten(), percent];
         ends.into_iter().flatten().min().unwrap_or(u32::MAX)
-    }
-
-    fn pipe(&mut self, content: &Content, start: Place, steps: &mut Steps) -> Option<u32> {
-        if !self.is_table {
-            return None;
-        }
-        let block = Content::of_block(content.source, content.lines)?;
-        // A cell also ends with its line.
-        self.pipe.get(start, || {
-            let text = block.rest(start);
-            let mut pairs = text.windows(2);
-            let is_pipe = |pair: &[u8]| matches!(pair, [before, b'|'] if *before != b'\\');
-            let at = pairs.position(is_pipe).map_or(text.len(), |at| at + 1);
-            steps.add(at);
-            let at = start.at + offset(at);
-            (at, Some(at))
-        })
     }
 
     fn percent(&mut self, content: &Content, start: Place, steps: &mut Steps) -> Option<u32> {

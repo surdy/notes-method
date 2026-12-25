@@ -126,6 +126,11 @@ function ours(blocks) {
     }
     if (kind === 'ThematicBreak') return ['break', start, end]
     if (kind === 'Html') return ['html', start, end, value(block)]
+    if (kind === 'Table') {
+      const aligned = children.map((child) => /^TableColumn\((\w+)\)$/.exec(child.kind)?.[1].toLowerCase()).filter(Boolean)
+      const rows = children.filter((child) => child.kind === 'TableRow')
+      return ['table', start, end, aligned, rows.map((row) => [row.start, row.end, row.children.map((cell) => ourInlines(cell.children))])]
+    }
     if (kind === 'Definition') return ['definition', start, end, part(block, 'Destination'), part(block, 'Title') || '']
     if (/Code$/.test(kind)) {
       const info = children.find((child) => child.kind === 'Info')
@@ -171,7 +176,7 @@ function joined(inlines) {
 function theirs(note) {
   if (/\[\[[^\r\n]*\]\]/.test(note)) return
   // Nor maths, where what is in it is no block.
-  if (/(^|[\r\n\ufeff])[-+*>.) \t\d]*\$\$/.test(note)) return
+  if (/(^|[\r\n\ufeff])([-+*> \t]|\d+[.)])*\$\$/.test(note)) return
   // Nor frontmatter.
   if (/^\ufeff?---[\r\n]/.test(note)) return
   // Nor footnotes, which are not read yet.
@@ -208,6 +213,17 @@ function theirBlocks(parent, text, definitions) {
     if (block.type === 'thematicBreak') return ['break', ...place]
     if (block.type === 'html') return ['html', ...place, block.value]
     if (block.type === 'definition') return ['definition', ...place, block.url, block.title ?? '']
+    if (block.type === 'table') {
+      // In Obsidian all lines of a table start with a `|`, or none does. Else it has another table, or none.
+      const firsts = block.children.map((row) => text.slice(row.position.start.offset))
+      firsts.push(text.slice(block.children[0].position.end.offset).replace(/^[ \t]*(\r\n?|\n)[> \t]*/, ''))
+      if (new Set(firsts.map((line) => /^[ \t]*\|/.test(line))).size > 1) return
+      const rows = block.children.map((row) => [
+        row.position.start.offset, row.position.end.offset, row.children.map((cell) => theirInlines(cell, text, definitions)),
+      ])
+      if (rows.some(([, , cells]) => cells.includes(undefined))) return
+      return ['table', ...place, block.align.map((it) => it ?? 'none'), rows]
+    }
     if (!['paragraph', 'heading'].includes(block.type)) return
     const inlines = theirInlines(block, text, definitions)
     if (inlines) return ['text', block.depth ?? 0, ...place, inlines]
@@ -240,8 +256,6 @@ function theirInlines(parent, text, definitions) {
 // What needs more than the library has, and what is chosen to be different.
 const waiting = new Map([
   ['handwritten/large-inputs/boundary-nested-quotes-1000', 'nothing: 400 is the limit'],
-  ['handwritten/code-blocks/malformed-language-with-form-feed', 'nothing: no note may add a class'],
-  ['handwritten/code-blocks/unicode-language-with-nbsp', 'nothing: no note may add a class'],
 ])
 
 const strings = (value) => JSON.stringify(value)
@@ -315,15 +329,21 @@ const bare = [
   '&#38', '&x;', '=', '*', '*', '**', '~~', '`', '\\', '\\_', '<', '<', '>', '<b>', '<a b>', '</a>', '[', ']', '](b)', '![', '][', '|', 'é', '文', '🎉', '…',
   ' ', ' ', ' ', '\t', '\u00a0', '\u2028', '\ufeff', '\n', '\n', '\r\n', '  \n', '\n\n', '\n> ', '\n- ',
 ]
+const tables = [
+  '|', '|', '|', '|', '|', '||', ' | ', '|\n', '\n|', '\n|', '\n', '\n', '\r\n', '\r', '\n\n', '\n-|-\n', '\n|-|\n', '\n-|', '\n|:-:|--:|\n',
+  '-', '--', ':', ':-', '-:', '\n> ', '\n  ', '\n    ', '\n- ', '\n# ', '\n===', '\n---', ' ', ' ', '  ', '\t', '\u00a0', '\u2028', '\ufeff',
+  'a', 'a', 'b', 'é', '🎉', '\\', '\\', '\\|', '`', '`', '*', '**', '~~', '_', '[', ']', '](b)', '[a]', '![', '<b>', '<x://', '>', '&amp;', 'www.a.b',
+]
 const texts = (pieces, starts) =>
   Array.from({ length: +count }, (_, index) => {
     const start = starts[index % starts.length]
     return start + Array.from({ length: next(16) }, () => pieces[next(pieces.length)]).join('')
   })
-// Obsidian's comments can hide blocks, and remark-parse 8 has none. With such a line there may be a table, which is
-// not read yet, and for the time until then more texts count as one than in remark-parse 8. A `==` ends an address
-// without markers, if there was one before it.
-const isOther = (text) => /%%|==[^]*==/.test(text) || /[\r\n][-:|> \t]*-[-:|> \t]*\|[-:| \t]*([\r\n]|$)|[\r\n][-:|> \t]*\|[-:| \t]*-[-:| \t]*([\r\n]|$)/.test(text)
+// Obsidian's comments can hide blocks, and remark-parse 8 has none. A `==` ends an address without markers, if there
+// was one before it. In a table, remark-parse 8 keeps a space after a backslash at the end of a cell, unlike the
+// captures.
+const isOther = (text) =>
+  /%%/.test(text) || (/==[^]*==/.test(text) && /www\.|:\/\/|@/i.test(text)) || (/\|/.test(text) && /\\[ \t]+(\||[\r\n]|$)/.test(text))
 const random = (pieces, starts) =>
   texts(pieces, starts).map((text) => ({ text, expected: isOther(text) ? undefined : theirs(text) }))
 const lines = report(`remark-parse 8, any text, seed ${seed}`, random(general, ['a', '', 'a\n', mark]))
@@ -344,6 +364,12 @@ const marked = report(
   `remark-parse 8, emphasis, seed ${seed}`,
   random(marks, ['', '*', '**', '_', 'a__', '~~', '***', 'a ~~~', '> *', '- _a ', '# ', mark]),
 )
+const grids = report(
+  `remark-parse 8, tables, seed ${seed}`,
+  random(tables, ['a|b\n-|-\n', '|a|b|\n|-|-|\n', '|', 'a|\n-|', 'a|b\n', '> |a|\n> |-|\n> ', '- a|b\n  -|-\n  ', 'a\n\n|a|\n|', mark]),
+)
+const hasTable = (blocks) => blocks.some((block) => block[0] === 'table' || (Array.isArray(block.at(-1)) && ['quote', 'item', 'list'].includes(block[0]) && hasTable(block.at(-1))))
+console.log(`  ${grids.filter(({ expected }) => hasTable(expected)).length} of them with a table`)
 const linked = report(
   `remark-parse 8, links, seed ${seed}`,
   random(links, ['[', '[', '[a](', '[a](b ', '[a]: ', '[a]: b ', '![', '[a][', '[a]\n\n[', '> [', '- [a]: b', '<a b>[', '[a [b](', mark]),
@@ -485,6 +511,6 @@ function page(text, setting, html) {
   // Tasks are items with a class of their own, and tags are not read yet.
   if (html.includes('task-list') || html.includes('class="tag"')) return
   html = undrawn(text, html)
-  if (/<(?!\/?(?:(?:p|h\d|hr|pre|code|br|blockquote|[uo]l|li|span|button|svg|rect|path|em|strong|del)\b|a class="internal-link"|a (?:href="[^"]*" )?(?:data-href|title|class)="|img src=|\/a>|div class="mermaid |div>))/.test(html)) return
+  if (/<(?!\/?(?:(?:p|h\d|hr|pre|code|br|blockquote|[uo]l|li|span|button|svg|rect|path|em|strong|del|table|thead|tbody|tr|t[hd])\b|a class="internal-link"|a (?:href="[^"]*" )?(?:data-href|title|class)="|img src=|\/a>|div class="mermaid |div>))/.test(html)) return
   return html.replace(/<span class="token[^>]*>|<\/span>/g, '')
 }

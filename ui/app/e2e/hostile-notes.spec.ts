@@ -39,7 +39,7 @@ const HOSTILE = [
 	`<math><mtext><table><mglyph><style><!--</style><img title="--&gt;&lt;img src=x onerror=${CALL}&gt;">`
 ];
 
-type Mock = { html?: string; body?: string; text?: string };
+type Mock = { html?: string; body?: string; text?: string; tasks?: object[]; toggled?: string[] };
 
 /** The real app with a made-up daemon that answers with hostile text everywhere. */
 async function openApp(page: Page, mode: 'reading' | 'live-preview', mock: Mock) {
@@ -63,8 +63,12 @@ async function openApp(page: Page, mode: 'reading' | 'live-preview', mock: Mock)
 		if (path.endsWith('/notes/Note.md')) {
 			const frontmatter = { title: text };
 			return route.fulfill({
-				json: { path: 'Note.md', body: mock.body ?? '', frontmatter, tasks: [], hash: 'h' }
+				json: { path: 'Note.md', body: mock.body ?? '', frontmatter, tasks: mock.tasks ?? [], hash: 'h' }
 			});
+		}
+		if (path.endsWith('/tasks/toggle')) {
+			mock.toggled?.push(route.request().postDataJSON().task_hash);
+			return route.fulfill({ json: {} });
 		}
 		if (path.endsWith('/query/sql')) {
 			return route.fulfill({ json: { columns: [text], rows: [[text]] } });
@@ -93,7 +97,12 @@ test('a rendered note runs no script and stays inside its view', async ({ page }
 
 	const links = note.locator('a.try');
 	await expect(links).toHaveCount(6);
-	for (const link of await links.all()) await link.click();
+	for (const link of await links.all()) {
+		await link.click();
+		// The menu of a browser opens the address without a click that the app could take.
+		const target = await link.evaluate((a) => (a as HTMLAnchorElement).href);
+		expect(target.split('#')[0]).toBe(target ? address : '');
+	}
 	const taps = note.locator('.tap');
 	await expect(taps).toHaveCount(9);
 	for (const tap of await taps.all()) {
@@ -117,10 +126,13 @@ test('a rendered note runs no script and stays inside its view', async ({ page }
 });
 
 test('styles, frames and links of a note work inside their limits', async ({ page }) => {
-	await openApp(page, 'reading', {
+	const outside = await openApp(page, 'reading', {
 		html: `<style>
+				:is(body:has(.note-viewer) p) { background: url("https://other.example/leak-1") }
+				p:not(:not(body:has(.note-viewer) *)) { background: url("https://other.example/leak-2") }
 				p { color: rgb(1, 2, 3) }
 				p::before { content: "}" }
+				p::after { content: "\\3c /style>\\3c img class='mark' src='/none' onerror='window.ran=1'>" }
 				@media screen { u { color: rgb(4, 5, 6) } }
 				body, .content, :root { outline: 5px solid rgb(9, 9, 9) }
 				.content:has(&) p, body &, div:not(&) { color: rgb(9, 9, 9) }
@@ -131,6 +143,7 @@ test('styles, frames and links of a note work inside their limits', async ({ pag
 			<p id="fn1">target</p><a class="web" href="http://other.example/page">web</a>`
 	});
 	const note = page.locator('.note-html');
+	await expect(note.locator('img.mark')).toHaveCount(0);
 	await expect(note.getByText('styled')).toHaveCSS('color', 'rgb(1, 2, 3)', { timeout: 60_000 });
 	await expect(note.locator('u')).toHaveCSS('color', 'rgb(4, 5, 6)');
 	await expect(page.locator('body')).not.toHaveCSS('outline-color', 'rgb(9, 9, 9)');
@@ -145,6 +158,7 @@ test('styles, frames and links of a note work inside their limits', async ({ pag
 		{ x: viewer.x - 5, y: viewer.y + viewer.height / 2 }
 	);
 	expect(outsideOfNote).toBe(true);
+	expect(outside.filter((url) => url.includes('leak'))).toEqual([]);
 
 	const frame = note.locator('iframe');
 	await expect(frame).toHaveAttribute('src', 'https://video.example/1');
@@ -156,6 +170,35 @@ test('styles, frames and links of a note work inside their limits', async ({ pag
 	expect((await popup).url()).toBe('http://other.example/page');
 	expect(await (await popup).evaluate(() => window.opener)).toBeNull();
 	expect(page.url()).toBe(address);
+});
+
+test('a note cannot keep the page busy', async ({ page }) => {
+	const many = Array.from({ length: 100_000 }, (_, i) => `a${i}=""`).join(' ');
+	const mock = { html: '<p>start</p>' };
+	await openApp(page, 'reading', mock);
+	await expect(page.locator('.note-html').getByText('start')).toBeVisible({ timeout: 60_000 });
+	mock.html = `<p>start</p><p ${many}>many</p>${'<div>'.repeat(50_000)}`;
+	mock.body = 'the source';
+	await page.reload();
+	await expect(page.locator('.note-html').getByText('shown as text')).toBeVisible({ timeout: 15_000 });
+	await expect(page.locator('.note-html').getByText('the source')).toBeVisible();
+});
+
+test('a click on a checkbox changes its own task only', async ({ page }) => {
+	const task = (content: string) => ({ content, status: 'todo', content_hash: content });
+	const toggled: string[] = [];
+	const box = '<input type="checkbox" disabled="">';
+	await openApp(page, 'reading', {
+		html: `<ul><li><input type="checkbox"> own</li><li>${box} One</li><li>${box} Two</li></ul>`,
+		tasks: [task('One'), task('Two')],
+		toggled
+	});
+	const boxes = page.locator('.note-html input');
+	await expect(boxes.nth(2)).toBeEnabled({ timeout: 60_000 });
+	await expect(boxes.nth(0)).toBeDisabled();
+	await boxes.nth(0).click({ force: true });
+	await boxes.nth(2).click();
+	await expect.poll(() => toggled).toEqual(['Two']);
 });
 
 test('text of a note is never HTML in the editor, lists and results', async ({ page }) => {

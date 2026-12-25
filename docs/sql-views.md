@@ -179,7 +179,8 @@ Wikilink-style references (`wikilink`, `embed`, `heading_ref`, `block_ref`)
 whose target does not resolve to any note in the vault — i.e. concepts referenced
 but with no page. This is the **dangling-links lint signal** (issue #265): the
 complement of `v_backlinks`, using the same target-resolution rules
-(match a note by `title`, exact `path`, `target + '.md'`, or `%/target.md'`).
+(match another note by `title`, exact `path`, `target + '.md'`, or a path that ends in
+`/target.md`, where the case of ASCII letters does not matter).
 External and inline Markdown links are never dangling (they carry no note target).
 
 | Column | Type | Description |
@@ -219,6 +220,27 @@ Example:
 ```sql
 SELECT note_path, period_kind FROM v_periodic ORDER BY period_start DESC;
 ```
+
+## Limits of a query
+
+Every query, wherever it comes from, runs on a connection of its own. Nothing else waits for it,
+and it sees what was saved before it started. A query:
+
+- gets an answer after 10 seconds at the latest. If it has not ended by then, that is an error, and
+  the query is told to end. SQLite cannot stop in the middle of a step, so the query can go on for
+  a moment, which no one waits for,
+- may use 256 MiB of memory, sorting included,
+- waits if 4 others are running, those that are told to end included. After 5 seconds, or if 60
+  are waiting already, the answer is an error,
+- answers with at most 10,000 rows (`max_rows` of the HTTP route changes this) and 32 MiB of
+  values; the answer says `truncated: true` if there is more,
+- cannot read or make a text or blob of more than 32 MiB (`string or blob too big`),
+- can have up to 100,000 bytes, 200 columns, 100 arguments for a function, 500 expressions inside
+  each other, and about 20,000 of SQLite's steps, the views it uses included,
+- cannot change anything, and cannot call `json_patch`, `jsonb_patch` or `unhex` with two
+  arguments.
+
+---
 
 ## User-defined views (`.notesmith/views.sql`)
 

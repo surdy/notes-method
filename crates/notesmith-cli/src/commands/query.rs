@@ -112,8 +112,11 @@ fn print_table(result: &QueryResult) {
             .collect::<Vec<_>>()
             .join("-+-")
     );
-    for row in rows {
-        println!("{}", format_row(&row, &widths));
+    for row in &rows {
+        println!("{}", format_row(row, &widths));
+    }
+    if result.truncated {
+        println!("(only the first {} rows)", rows.len());
     }
 }
 

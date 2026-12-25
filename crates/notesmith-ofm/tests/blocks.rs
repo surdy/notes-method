@@ -1,7 +1,9 @@
 //! Which blocks and inlines a note has, and where. Names in comments are cases of the parity corpus, whose
 //! captures of Obsidian say the same.
 
-use notesmith_ofm::{DEEPEST_INLINE, Document, Kind, NodeId, THIRD_PARTY, parse};
+use notesmith_ofm::{
+    Alignment, DEEPEST_BLOCK, DEEPEST_INLINE, Document, Kind, NodeId, THIRD_PARTY, parse,
+};
 
 /// The kind and the text of each block.
 fn blocks(source: &str) -> Vec<(Kind, &str)> {
@@ -151,7 +153,7 @@ fn what_is_no_frontmatter() {
 /// The tree in short: code blocks as `[info|content]`, code as `<content>`, wikilinks in `{}`,
 /// headings as `(level content)`, lines across the page as `---`, quotes in `«»`, lists as
 /// `-` or `1` with their items in `‹›`, twice if they are loose, escapes as `^` and the character, and line endings as `/`, or as `!/` if they are hard.
-/// HTML is in `⟦⟧` as a block and in `⟨⟩` in a text, and what is shown of an address in `@()`. Links are
+/// A table is its rows and the marks of its columns, each in `⟨⟩`. HTML is in `⟦⟧` as a block and in `⟨⟩` in a text, and what is shown of an address in `@()`. Links are
 /// `⦅text→address"title"⦆`, images the same after a `!`, references `⦅text⇒[label]⦆`, with `?` instead of the
 /// arrow if there is no definition, and definitions `⦅[label]→address"title"⦆`. Blocks are apart by a space.
 fn short(source: &str) -> String {
@@ -181,6 +183,13 @@ fn short_node(note: &Document, id: NodeId) -> String {
         }
         Kind::Item => format!("‹{}›", short_blocks(note, id)),
         Kind::Info => children() + "|",
+        Kind::Table => children(),
+        Kind::TableRow => {
+            let cells = note.children(id).map(|id| short_node(note, id));
+            format!("⟨{}⟩", cells.collect::<Vec<_>>().join("|"))
+        }
+        Kind::TableCell => children(),
+        Kind::TableColumn(_) => format!("⟨{text}⟩"),
         Kind::IndentedCode | Kind::FencedCode => format!("[{}]", children()),
         Kind::CodeSpan => format!("<{}>", children()),
         Kind::Escape => text.replace('\\', "^"),
@@ -917,11 +926,9 @@ fn entities_after_a_fence_and_in_addresses() {
     // commonmark/entity-and-numeric-character-references/977eed4b55
     let source = "``` f&ouml;&ouml;\nfoo\n```";
     assert_eq!(short(source), "[f‘&ouml;’‘&ouml;’|foo]");
-    // What takes an address or a tag for itself: a link, and a table and a comment, whose syntax is not read
-    // yet. Guesses until then, so that nothing is cut in two.
+    // What takes an address or a tag for itself: a link, and a comment, whose syntax is not read yet. A guess until
+    // then, so that nothing is cut in two.
     assert_eq!(short("[a](<https://a.b>)"), "⦅a→https://a.b⦆");
-    let source = "a | <https://a.b/|c> | d\n-|-";
-    assert_eq!(short(source), source.replace('\n', "/"));
     assert_eq!(short("%% <b c=\"%%\"> d"), "%% <b c=\"%%\"> d");
     // Without that, each is one.
     assert_eq!(short("a <https://a.b/|c>"), "a @(https://a.b/|c)");
@@ -958,10 +965,7 @@ fn wikilinks() {
     // Whichever starts first counts.
     assert_eq!(short("`[[a]]` [[b `c]] d`"), "<[[a]]> {b `c} d`");
     assert_eq!(short("    [[a]]"), "[[[a]]]");
-    // In tables, comments and addresses, whose syntax is not read yet.
-    // in-tables/wikilink--shown-text-bare-pipe, in-quotes/table--with-link-at-once
-    let source = "| a |\n| :-: |\n| [[b|c]] [[b\\|c]] [[d]] |";
-    assert_eq!(short(source), "| a |/| :-: |/| [[b|c]] {b|c} {d} |");
+    // In comments, whose syntax is not read yet.
     assert_eq!(short("| a |\n| b |\n| [[b|c]] |"), "| a |/| b |/| {b|c} |");
     // in-comments/wikilink--closing-in-target, comments/boundary-with-markdown,
     // in-link-text/comment--with-spaces-wikilink
@@ -1094,6 +1098,13 @@ fn text_of_links() {
 /// Until #321 there are no footnotes. A link that is not there is worse than one that is missed.
 #[test]
 fn footnotes_are_no_links() {
+    // Captured, but not in the corpus yet, for `[a][^1]` and `![^1]`: the first is text, and the second a footnote.
+    for source in ["[a][^1]", "![^1]", "[a][^1]\n\n[a]: b"] {
+        let source = format!("{source}\n\n[^1]: b");
+        let note = parse(&source).unwrap();
+        let mut kinds = note.walk().map(|id| note.kind(id));
+        assert!(!kinds.any(|it| matches!(it, Kind::Reference | Kind::ImageReference)));
+    }
     let source = "a[^1] b^[c] ^[d](e)\n\n[^1]: f\n\n[c]: g";
     assert_eq!(short(source), "a[^1] b^[c] ^[d](e) [^1]: f ⦅[c]→g⦆");
     assert_eq!(short("a\\^[d](e)"), "a^^⦅d→e⦆");
@@ -1252,14 +1263,238 @@ fn definitions() {
 /// Limits of what else is not read yet. See `wikilinks` for the captures.
 #[test]
 fn links_in_tables_and_comments() {
-    assert_eq!(
-        short("| a |\n| - |\n| [b|c](d) [b\\|c](d) ![e|f](g) |"),
-        "| a |/| - |/| [b|c](d) ⦅b^|c→d⦆ ![e|f](g) |"
-    );
     assert_eq!(short("%%a [b%%c](d) [e](f)"), "%%a [b%%c](d) ⦅e→f⦆");
-    // The `?>` that ends the first is too near to end the second.
-    assert_eq!(short("a|b\n-|-\nc <?|<?> x|"), "a|b/-|-/c <?|<?> x|");
-    assert_eq!(short("a|b\n-|-\nc <?|<?> x?>"), "a|b/-|-/c <?|⟨<?> x?>⟩");
+}
+
+/// The columns and the rows, with a `|` between cells.
+#[test]
+fn tables() {
+    // tables/minimal-two-by-two, minimal-one-column, minimal-no-body, boundary-no-outer-pipes,
+    // boundary-grid-only-pipes-behind, boundary-grid-only-pipes-in-front, boundary-grid-one-column-pipe-behind
+    let small = "⟨a|b⟩⟨---⟩⟨---⟩⟨c|d⟩";
+    assert_eq!(short("| a | b |\n| --- | --- |\n| c | d |\n"), small);
+    assert_eq!(short("| a |\n| --- |\n| b |\n"), "⟨a⟩⟨---⟩⟨b⟩");
+    assert_eq!(short("| a |\n| --- |"), "⟨a⟩⟨---⟩");
+    assert_eq!(short("a | b\n--- | ---\nc | d\n"), small);
+    assert_eq!(short("a | b |\n--- | --- |\nc | d |\n"), small);
+    assert_eq!(short("| a | b\n| --- | ---\n| c | d\n"), small);
+    assert_eq!(short("a |\n--- |\nb |\n"), "⟨a⟩⟨---⟩⟨b⟩");
+    // Three columns: boundary-alignment, boundary-grid-short-delimiters-with-colons, malformed-colons-only,
+    // malformed-grid-space-after-colon, malformed-grid-space-between-dashes, boundary-grid-tabs-in-delimiter-row,
+    // unicode-grid-nbsp-in-delimiter-row
+    let columns = |line: &str| {
+        let is_first = line.trim_start().starts_with('|');
+        let first = if is_first { "|" } else { "" };
+        let source = format!("{first}a|\n{line}");
+        let note = parse(&source).unwrap();
+        let columns = note.walk().filter_map(|id| match note.kind(id) {
+            Kind::TableColumn(alignment) => Some((alignment, note.source(id).to_string())),
+            _ => None,
+        });
+        columns.collect::<Vec<_>>()
+    };
+    let expect = |line: &str, expected: &[(Alignment, &str)]| {
+        let expected: Vec<_> = expected
+            .iter()
+            .map(|(a, it)| (*a, it.to_string()))
+            .collect();
+        assert_eq!(columns(line), expected, "{line:?}");
+    };
+    use Alignment::{Center, Left, None as Plain, Right};
+    let all = [
+        (Left, ":--"),
+        (Center, ":-:"),
+        (Right, "--:"),
+        (Plain, "---"),
+    ];
+    expect("| :-- | :-: | --: | --- |", &all);
+    expect(
+        "|:-:|:-|-:|",
+        &[(Center, ":-:"), (Left, ":-"), (Right, "-:")],
+    );
+    expect("| : |", &[(Left, ":")]);
+    expect("| : -- |", &[(Left, ": --")]);
+    expect("| - - |", &[(Plain, "- -")]);
+    expect("|\t---\t|", &[(Plain, "---")]);
+    expect("|\u{a0}---\u{a0}|", &[(Plain, "---")]);
+    // From remark-parse 8 alone.
+    expect(
+        "| :: | --:- | :-:: |",
+        &[(Center, "::"), (Right, "--:-"), (Left, ":-::")],
+    );
+    expect(" |-", &[(Plain, "-")]);
+    expect("-\u{2028}|", &[(Plain, "-")]);
+    // malformed-letters-in-delimiter, malformed-grid-text-behind-delimiter-row,
+    // malformed-grid-escaped-pipe-in-delimiter-row, and from remark-parse 8 alone.
+    for line in [
+        "| --- | x |",
+        "| --- | x",
+        "| --- \\|",
+        "|",
+        "| |",
+        "||-|",
+        "|-||",
+        "---",
+        "|-|\u{85}",
+    ] {
+        expect(line, &[]);
+    }
+}
+
+/// Either all lines of a table start with a `|`, or none does. Captured, but not in the corpus yet, except for
+/// `gfm/tables/d9f084a5a0`.
+#[test]
+fn lines_of_a_table_start_alike() {
+    let is_text = |source: &str| assert_eq!(short(source), source.replace('\n', "/"));
+    is_text("| abc | defghi |\n:-: | -----------:\nbar | baz");
+    for delimiters in [
+        ":-: | --:",
+        ":-: | --: |",
+        "--- | ---",
+        "--- | --- |",
+        "--- | --:",
+    ] {
+        is_text(&format!("| a | b |\n{delimiters}\nc | d"));
+    }
+    is_text("| a | b\n:-: | --:\nc | d");
+    is_text("| a | b |\n:-: | --:\n| c | d |");
+    is_text("a | b\n| --- | --- |\nc | d");
+    // Colons do not matter.
+    let row = "⟨a|b⟩⟨:-:⟩⟨--:⟩";
+    let source = "| a | b |\n|:-: | --:|\nc | d";
+    assert_eq!(short(source), format!("{row} c | d"));
+    let source = "a | b\n:-: | --:\nc | d";
+    assert_eq!(short(source), format!("{row}⟨c|d⟩"));
+    // The first row that is not like the others is a paragraph below them.
+    let row = "⟨a|b⟩⟨---⟩⟨---⟩";
+    let source = "| a | b |\n| --- | --- |\n| c | d |\ne | f";
+    assert_eq!(short(source), format!("{row}⟨c|d⟩ e | f"));
+    let source = "| a | b |\n| --- | --- |\nc | d |";
+    assert_eq!(short(source), format!("{row} c | d |"));
+    let source = "a | b\n--- | ---\n| c | d |\ne | f";
+    assert_eq!(short(source), format!("{row} | c | d |/e | f"));
+    let source = "a | b\n--- | ---\nc | d\n# e | f";
+    assert_eq!(short(source), format!("{row}⟨c|d⟩⟨# e|f⟩"));
+
+    // Spaces and tabs before the `|` make no difference: tables/boundary-grid-tabs-around-pipes,
+    // boundary-grid-then-row-indented-four, and guesses for the first lines. Nor do quotes and lists.
+    assert_eq!(short("|a|\n|-|\n\t|b|\n    |c|"), "⟨a⟩⟨-⟩⟨b⟩⟨c⟩");
+    assert_eq!(short("  |a|\n|-|\n |b|"), "⟨a⟩⟨-⟩⟨b⟩");
+    assert_eq!(short("|a|\n   |-|\nb|"), "⟨a⟩⟨-⟩ b|");
+    is_text("|a|\n -|\n|b|");
+    is_text("a|\n |-|\n|b|");
+    assert_eq!(short("> |a|\n>|-|\n>  |b|\n> c|"), "«⟨a⟩⟨-⟩⟨b⟩ c|»");
+    assert_eq!(short("> a|\n> -|\n> |b|"), "«⟨a⟩⟨-⟩ |b|»");
+    assert_eq!(short("- |a|\n  |-|\n  b|\n  |c|"), "-‹⟨a⟩⟨-⟩ b|/|c|›");
+    // A lazy line belongs to what is around the table, whether or not it is a row.
+    assert_eq!(short("> |a|\n> |-|\n|b|"), "«⟨a⟩⟨-⟩⟨b⟩»");
+    assert_eq!(short("> |a|\n> |-|\nb|"), "«⟨a⟩⟨-⟩ b|»");
+    assert_eq!(short("- a|\n  -|\n|b|"), "-‹⟨a⟩⟨-⟩ |b|›");
+    // What ends a table can start the next one. A guess.
+    assert_eq!(short("a|\n-|\n|b|\n|-|\n|c|"), "⟨a⟩⟨-⟩ ⟨b⟩⟨-⟩⟨c⟩");
+}
+
+/// A `|` counts before all else, but not after a backslash.
+#[test]
+fn cells_of_tables() {
+    let row = |line: &str| {
+        let is_first = line.trim_start().starts_with('|');
+        let first = if is_first { "|" } else { "" };
+        let page = short(&format!("{first}a|b\n{first}-|-\n{line}"));
+        page.strip_prefix("⟨a|b⟩⟨-⟩⟨-⟩").expect(&page).to_string()
+    };
+    // tables/boundary-empty-cells, boundary-fewer-cells, boundary-grid-two-pipes-together
+    assert_eq!(row("| | |"), "⟨|⟩");
+    assert_eq!(row("| c |"), "⟨c⟩");
+    assert_eq!(row("| d | e | f |"), "⟨d|e|f⟩");
+    assert_eq!(row("| c || d |"), "⟨c||d⟩");
+    // boundary-escaped-pipe, boundary-grid-two-backslashes-and-pipe, boundary-grid-three-backslashes-and-pipe,
+    // boundary-grid-escaped-pipe-at-end-of-row, boundary-grid-backslash-then-space
+    assert_eq!(row("| a \\| b | `c \\| d` |"), "⟨a ^| b|<c \\| d>⟩");
+    assert_eq!(row("| c \\\\| d |"), "⟨c ^^|d⟩");
+    assert_eq!(row("| b \\|"), "⟨b ^|⟩");
+    assert_eq!(row("c\\ | d"), "⟨c\\|d⟩");
+    // Captured, but not in the corpus yet.
+    for space in [" ", "  ", "\t"] {
+        assert_eq!(row(&format!("e\\{space}| f")), "⟨e\\|f⟩");
+        assert_eq!(row(&format!("e | f\\{space}")), "⟨e|f\\⟩");
+    }
+    // boundary-pipe-in-code, boundary-grid-pipe-in-destination, malformed-grid-marks-over-two-cells,
+    // boundary-grid-wikilinks-in-later-row, in-tables/wikilink--shown-text-bare-pipe
+    assert_eq!(row("| `c | d` | e |"), "⟨`c|d`|e⟩");
+    assert_eq!(row("| [c](d|e) | f |"), "⟨⦅c?⦆(d|e)|f⟩");
+    assert_eq!(row("| **c | d** |"), "⟨**c|d**⟩");
+    assert_eq!(row("| [[d|e]] | [[f\\|g]] |"), "⟨[[d|e]]|{f|g}⟩");
+    // boundary-grid-tabs-around-pipes, unicode-grid-nbsp-around-text
+    assert_eq!(row("\t| c\t|\td |"), "⟨c|d⟩");
+    assert_eq!(row("|\u{a0}c\u{a0}| d |"), "⟨\u{a0}c\u{a0}|d⟩");
+    // Not blocks: boundary-grid-cells-like-blocks, boundary-grid-cell-like-fence
+    assert_eq!(row("| > c | 1. d |"), "⟨> c|1. d⟩");
+    assert_eq!(row("| ``` | c |"), "⟨```|c⟩");
+    // From remark-parse 8 alone.
+    assert_eq!(row("c | d \\"), "⟨c|d \\⟩");
+    assert_eq!(row("c | \t"), "⟨c⟩");
+    assert_eq!(row("|| c"), "⟨|c⟩");
+    assert_eq!(row(" ||"), "⟨⟩");
+    // What ends in one cell does not end in another: in batch 5 of #309, so not in the corpus yet.
+    assert_eq!(row("| <?|<?> c |"), "⟨<?|<?> c⟩");
+}
+
+/// Its rows and cells need no levels of their own.
+#[test]
+fn tables_at_the_last_level() {
+    let count = |depth: usize| {
+        let marks = ">".repeat(depth);
+        let source = format!("{marks}a|b\n{marks}-|-\n{marks}c|d");
+        let note = parse(&source).unwrap();
+        note.walk()
+            .filter(|id| note.kind(*id) == Kind::TableCell)
+            .count()
+    };
+    assert_eq!(count(DEEPEST_BLOCK - 1), 4);
+}
+
+#[test]
+fn where_tables_start_and_end() {
+    let table = "| a |\n| --- |\n| b |\n";
+    let after = |text: &str| {
+        let page = short(&format!("{table}{text}"));
+        page.strip_prefix("⟨a⟩⟨---⟩⟨b⟩").expect(&page).to_string()
+    };
+    // tables/boundary-ended-by-text, boundary-ended-by-quote, boundary-grid-then-heading, -then-item, -then-rule,
+    // -then-fence, -then-spaces, -then-tab, -then-row-indented-four
+    assert_eq!(after("text\n\nmore"), " text more");
+    assert_eq!(after("> c"), " «c»");
+    assert_eq!(after("# x"), " (1 x)");
+    assert_eq!(after("- x"), " -‹x›");
+    assert_eq!(after("***"), " ---");
+    assert_eq!(after("```\nx\n```"), " [x]");
+    assert_eq!(after("  \n| e |"), " | e |");
+    assert_eq!(after("\t\n| e |"), " | e |");
+    assert_eq!(after("    | e | f |"), "⟨e|f⟩");
+    // From remark-parse 8 alone: all lines that start alike, with a `|` that is not their first character, go on.
+    let after_plain = |text: &str| {
+        let page = short(&format!("a|\n-|\n{text}"));
+        page.strip_prefix("⟨a⟩⟨-⟩").expect(&page).to_string()
+    };
+    assert_eq!(after_plain("> c | d"), "⟨> c|d⟩");
+    assert_eq!(after_plain("# c |"), "⟨# c⟩");
+    assert_eq!(after_plain("- c |"), "⟨- c⟩");
+    assert_eq!(after("|c"), " |c");
+    assert_eq!(after(" |c"), "⟨c⟩");
+    // boundary-grid-right-below-text, -right-below-two-lines, -right-below-heading, boundary-indented-four,
+    // boundary-indented-three
+    assert_eq!(short(&format!("x\n{table}")), "x/| a |/| --- |/| b |");
+    assert_eq!(short(&format!("# x\n{table}")), "(1 x) ⟨a⟩⟨---⟩⟨b⟩");
+    assert_eq!(short("    | a |\n    | --- |"), "[| a |/| --- |]");
+    assert_eq!(short("   | a |\n   | --- |\n   | b |"), "⟨a⟩⟨---⟩⟨b⟩");
+    // boundary-in-quote, boundary-in-list, malformed-grid-row-without-quote-mark, malformed-grid-row-out-of-item
+    assert_eq!(short("> | a |\n> | - |\n> | b |"), "«⟨a⟩⟨-⟩⟨b⟩»");
+    assert_eq!(short("- | a |\n  | - |\n  | b |"), "-‹⟨a⟩⟨-⟩⟨b⟩›");
+    assert_eq!(short("> | a |\n> | - |\n| b |"), "«⟨a⟩⟨-⟩⟨b⟩»");
+    assert_eq!(short("- | a |\n  | - |\n| b |"), "-‹⟨a⟩⟨-⟩⟨b⟩›");
+    // line-endings, boundary-grid-crlf
+    assert_eq!(short("| a |\r\n| - |\r| b |\r\n\r\nx"), "⟨a⟩⟨-⟩⟨b⟩ x");
 }
 
 /// A backslash in the label of a reference takes the next character with it. From remark-parse 8 alone.

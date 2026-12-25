@@ -30,6 +30,7 @@ fn check(source: &str) {
                         | Kind::Title
                         | Kind::Alt
                         | Kind::Label
+                        | Kind::TableCell
                 )
         );
         if let Some(parent) = note.parent(id) {
@@ -131,7 +132,7 @@ fn is_marker(note: &Document, id: NodeId, text: &str) -> bool {
 
 #[test]
 fn random_notes() {
-    const PIECES: [&str; 96] = [
+    const PIECES: [&str; 100] = [
         "[",
         "[",
         "]",
@@ -219,6 +220,10 @@ fn random_notes() {
         "---",
         "---\n",
         "|",
+        "\\|",
+        "|\n",
+        "a|\n-|\n",
+        "\n|-|:-:|\n",
         "$$",
         "%%",
         "\\",
@@ -298,14 +303,14 @@ fn blank_lines_in_lists_take_the_most() {
 fn steps_are_counted() {
     let expected = [
         ("a b\n", 40),
-        ("# a\n===\n***\n a\n--\n", 170),
-        ("%%\na\n%%\na\n$$\nb\n$$\n", 145),
+        ("# a\n===\n***\n a\n--\n", 174),
+        ("%%\na\n%%\na\n$$\nb\n$$\n", 144),
         ("```a\nb\n```\n\tc\n\n", 104),
         ("a ` `b` ``\\*\n", 119),
-        ("a   \nb\n", 61),
+        ("a   \nb\n", 65),
         ("[[a#b|c]] ![[a]]\n", 114),
-        ("> a\n  > b\nc\n1\n\n", 214),
-        ("- a\n  b\n\n   \n- c\nd\n12. e\n", 468),
+        ("> a\n  > b\nc\n1\n\n", 215),
+        ("- a\n  b\n\n   \n- c\nd\n12. e\n", 470),
         ("-   a\n\n\u{a0}b\n", 190),
         ("<b>\n\n<p>\nc\n\n<!--\n-->", 199),
         ("a <b c='d'> </b> <e\n", 143),
@@ -322,6 +327,7 @@ fn steps_are_counted() {
         ("https://a.b/c(d)).;&lt; www.e.f\n", 228),
         ("www.a.b/c)(d)www.e.f\n", 172),
         ("==www.a.b/c==d www.e\n", 163),
+        ("a|b\n-|:-\n c\\||d|\n", 127),
         ("[a]: b\n[c d]: <e> 'f'\n\n[a][c D] [e]\n", 251),
     ];
     let counted = expected.map(|(source, _)| (source, parse_counting(source).unwrap().1));
