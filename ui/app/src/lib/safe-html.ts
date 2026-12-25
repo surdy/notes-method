@@ -147,6 +147,8 @@ function cleanNote(html: string, { page }: { page: boolean }): HTMLElement {
 	}
 	for (const input of body.querySelectorAll('input')) {
 		if (input.getAttribute('type')?.toLowerCase() !== 'checkbox') input.remove();
+		// `NoteViewer` enables those that belong to a task.
+		else if (page) input.setAttribute('disabled', '');
 	}
 	for (const named of body.querySelectorAll('[id]')) {
 		// An id becomes a property of `window`, where the app looks for the desktop shell.

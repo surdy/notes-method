@@ -184,6 +184,23 @@ test('a note cannot keep the page busy', async ({ page }) => {
 	await expect(page.locator('.note-html').getByText('the source')).toBeVisible();
 });
 
+test('a click on a checkbox changes its own task only', async ({ page }) => {
+	const task = (content: string) => ({ content, status: 'todo', content_hash: content });
+	const toggled: string[] = [];
+	const box = '<input type="checkbox" disabled="">';
+	await openApp(page, 'reading', {
+		html: `<ul><li><input type="checkbox"> own</li><li>${box} One</li><li>${box} Two</li></ul>`,
+		tasks: [task('One'), task('Two')],
+		toggled
+	});
+	const boxes = page.locator('.note-html input');
+	await expect(boxes.nth(2)).toBeEnabled({ timeout: 60_000 });
+	await expect(boxes.nth(0)).toBeDisabled();
+	await boxes.nth(0).click({ force: true });
+	await boxes.nth(2).click();
+	await expect.poll(() => toggled).toEqual(['Two']);
+});
+
 test('text of a note is never HTML in the editor, lists and results', async ({ page }) => {
 	const text = `<img class="mark" src="/none" onerror="${CALL}">`;
 	const table = `| a | b |\n|---|---|\n| ${text} | [x](javascript:${CALL}) |`;

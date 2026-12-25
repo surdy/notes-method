@@ -117,6 +117,7 @@ describe('noteHtml', () => {
 			'<p style="color: red; text-align: center">x</p>',
 			'<kbd>Ctrl</kbd><sub>1</sub><u>x</u><font color="red">y</font>',
 			'<video controls="" src="https://site.example/a.mp4" width="300"></video>',
+			'<input type="checkbox" disabled=""> own',
 			'<audio controls="" src="a.mp3"></audio>',
 			'<img src="data:image/png;base64,AAAA" width="20">',
 			'<svg viewBox="0 0 1 1"><path d="M0 0"></path></svg>',

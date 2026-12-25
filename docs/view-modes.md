@@ -137,7 +137,7 @@ A note can come from anywhere: a web clip, a shared vault, another server. So Re
 
 ### Interactive task checkboxes
 
-Task checkboxes remain interactive in Reading View. Clicking a checkbox sends an update request to the daemon, then re-renders the note.
+Task checkboxes remain interactive in Reading View. Clicking a checkbox sends an update request to the daemon, then re-renders the note. A checkbox that a note has in HTML, without a task, cannot be clicked.
 
 | Markdown marker | Status |
 |-----------------|--------|
