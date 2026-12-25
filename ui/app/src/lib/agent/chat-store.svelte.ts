@@ -184,7 +184,7 @@ export class ChatStore {
 		this.unsubscribers.push(this.client.onEvent((sid, ev) => this.handleEvent(sid, ev)));
 		this.unsubscribers.push(
 			this.client.onPermission((p) => {
-				// Every window and every chat gets every request.
+				// Not one of a chat that was left.
 				if (p.sessionId === this.sessionId) this.pendingPermission = p;
 			})
 		);
