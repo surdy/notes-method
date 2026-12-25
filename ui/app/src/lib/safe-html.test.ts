@@ -5,7 +5,7 @@ vi.mock('./api/core', () => ({ API_BASE: 'https://notes.example/base' }));
 
 import { renderMarkdown } from './agent/markdown';
 import { highlightCodeToHtml } from './editor/code-highlighting';
-import { chatHtml, codeHtml, localLink, noteDocument, noteHtml } from './safe-html';
+import { chatHtml, codeHtml, localLink, noteDocument, noteHtml, staysInNote, tooLarge } from './safe-html';
 
 const HOSTILE = [
 	'<script>run()</script>',
@@ -100,7 +100,6 @@ describe('noteHtml', () => {
 	it('keeps what notesmith-html renders', () => {
 		for (const html of [
 			'<a class="wikilink" data-target="a: b#c">alias</a>',
-			'<div class="embed" data-target="Note"><a class="embed-link" href="Note">Note</a></div>',
 			'<img src="pic.png" alt="pic.png" class="embed-image">',
 			'<li class="task-list-item"><input type="checkbox" checked="" disabled="" data-task="?"> x</li>',
 			'<div class="callout callout-x" data-callout="x" data-callout-fold="-" data-fold="closed"><div class="callout-title">T</div><div class="callout-body"><p>B</p></div></div>',
@@ -118,6 +117,7 @@ describe('noteHtml', () => {
 			'<p style="color: red; text-align: center">x</p>',
 			'<kbd>Ctrl</kbd><sub>1</sub><u>x</u><font color="red">y</font>',
 			'<video controls="" src="https://site.example/a.mp4" width="300"></video>',
+			'<input type="checkbox" disabled=""> own',
 			'<audio controls="" src="a.mp3"></audio>',
 			'<img src="data:image/png;base64,AAAA" width="20">',
 			'<svg viewBox="0 0 1 1"><path d="M0 0"></path></svg>',
@@ -125,10 +125,34 @@ describe('noteHtml', () => {
 			'<math><mi>x</mi><mo>=</mo><mn>1</mn></math>',
 			'<a href="mailto:me@site.example">m</a>',
 			'<a href="obsidian://open?vault=x">o</a>',
-			'<a href="other%20note.md">n</a>'
+			'<a href="tel:123">t</a><a href="notesmith://app/open/x/A">a</a>'
 		]) {
 			expect(noteHtml(html)).toBe(html);
 		}
+	});
+
+	it('leaves the path of a note to the app, which opens it', () => {
+		for (const path of ['Note', 'other%20note.md', '../a.md#b', '/x', '?apiBase=https://x.example']) {
+			const link = `<a class="embed-link" href="${path}" data-path="forged">n</a>`;
+			expect(noteHtml(link)).toBe(`<a class="embed-link" href="#" data-path="${path}">n</a>`);
+			expect(noteDocument(link)).toContain(`<a class="embed-link" href="${path}">n</a>`);
+		}
+		expect(noteHtml('<a href="">n</a><a href=" ">n</a>')).toBe('<a>n</a><a>n</a>');
+		expect(noteHtml('<a href="#b" data-path="x">n</a>')).toBe('<a href="#b">n</a>');
+	});
+
+	it('drops links with a scheme that is not on the list', () => {
+		for (const href of ['ms-settings:x', 'x1:y', 'file:///etc', 'ftp://a.example/', 'about:blank', 's3://a']) {
+			expect(noteHtml(`<a href="${href}">x</a>`), href).toBe('<a>x</a>');
+		}
+	});
+
+	it('shows a note that is too much for the browser as text', () => {
+		const html = `<p ${'a '.repeat(300)}>x</p>`;
+		expect(noteHtml(html, '# <b>Source</b>')).toBe(
+			'<p><strong>This note is shown as text, because an element has too many attributes.</strong></p><pre># &lt;b&gt;Source&lt;/b&gt;</pre>'
+		);
+		expect(() => noteDocument(html)).toThrow('too many attributes');
 	});
 
 	it('opens other sites outside the window of the app', () => {
@@ -136,6 +160,7 @@ describe('noteHtml', () => {
 			['https://site.example/a', 'https://site.example/a'],
 			['//site.example/a', 'https://site.example/a'],
 			['/\\site.example/a', 'https://site.example/a'],
+			['https:site.example/a', 'https://site.example/a'],
 			['ht\ntps://site.example/a', 'https://site.example/a'],
 			[' http://127.0.0.1:9/', 'http://127.0.0.1:9/']
 		]) {
@@ -163,6 +188,78 @@ describe('noteHtml', () => {
 	});
 });
 
+describe('tooLarge', () => {
+	const many = (count: number, make: (i: number) => string) =>
+		Array.from({ length: count }, (_, i) => make(i)).join('');
+
+	it('lets large notes through', () => {
+		for (const html of [
+			many(20_000, (i) => `<p title="${i}" class='a b' hidden>x<br>y<img src="x">`),
+			`<table>${many(5000, () => '<tr><td>a<td>b')}</table>`,
+			`<ul>${many(20_000, (i) => `<li><b>${i}</b></li>`)}</ul>`,
+			`${'<div>'.repeat(400)}x`,
+			`<img src="data:image/png;base64,${'A'.repeat(3_000_000)}">`,
+			`<p ${many(150, (i) => `a${i}="<b>" `)}>x</p>`
+		]) {
+			expect(tooLarge(html), html.slice(0, 60)).toBeNull();
+		}
+	});
+
+	it('refuses the others at once', () => {
+		const start = performance.now();
+		for (const html of [
+			`<p ${many(100_000, (i) => `a${i} `)}>`,
+			`<p ${many(100_000, (i) => `a${i}=">" `)}>`,
+			`<p/${many(100_000, (i) => `a${i}='>'/`)}>`,
+			`<!-- <a b=" --><p ${many(300, (i) => `a${i}=x `)}>`,
+			'<div>'.repeat(50_000),
+			'<div></x>'.repeat(50_000),
+			'<table><tr><td>'.repeat(20_000),
+			'<ul><li>'.repeat(20_000),
+			`${'<div>'.repeat(600)}x`,
+			'<a/b='.repeat(100_000)
+		]) {
+			expect(tooLarge(html), html.slice(0, 60)).toMatch(/too|not well/);
+		}
+		expect(performance.now() - start).toBeLessThan(10_000);
+	});
+});
+
+describe('staysInNote', () => {
+	it('allows selectors that look at the note only', () => {
+		for (const selector of [
+			'p, .a > b + c ~ d::before',
+			'li:nth-child(2n + 1):not(.x):not([title="a (b) & c"])',
+			':is(h1, h2.a) em:lang(de)',
+			':not(:is(.a, :where(.b)))',
+			'.a\\:has\\(b\\):hover'
+		]) {
+			expect(staysInNote(selector), selector).toBe(true);
+		}
+	});
+
+	it('refuses those that can look at the rest of the page', () => {
+		for (const selector of [
+			'&',
+			':is(&)',
+			':not(&) p',
+			'p:has(a)',
+			':is(body:has(input[value^="a"]) p)',
+			':is(body p)',
+			':where(.x > p)',
+			':not(body.dark *)',
+			':not(:not(body *))',
+			':is(.a,body p)',
+			'p:nth-child(1 of body p)',
+			':host-context(.x)',
+			'p, :is(body p)',
+			'[title=")"]:is(body p)'
+		]) {
+			expect(staysInNote(selector), selector).toBe(false);
+		}
+	});
+});
+
 describe('noteDocument', () => {
 	const wrap = (body: string, css = 'p { margin: 0 }') =>
 		`<!DOCTYPE html>\n<html><head><meta charset="utf-8"><style>${css}</style></head><body>${body}</body></html>`;
@@ -182,6 +279,13 @@ describe('noteDocument', () => {
 			wrap('<iframe src="https://video.example/"></iframe>', '@import "https://site.example/x"')
 		);
 		expect(html).not.toMatch(/iframe|import/);
+		for (const css of [
+			'p{background:url(//site.example)}',
+			'p{background:u\\72l(//site.example)}',
+			'p{background:image-set("//site.example" 1x)}'
+		]) {
+			expect(noteDocument(wrap('x', css))).not.toContain('site.example');
+		}
 	});
 });
 
@@ -224,7 +328,7 @@ describe('localLink', () => {
 		for (const href of ['a.md', './a b.md', '/x/y', '#part', '?q=1', '../a']) {
 			expect(localLink(href)).toBe(href);
 		}
-		for (const href of ['https://a.example', '//a.example', '\\\\a.example', 'mailto:a@b', 'x:y']) {
+		for (const href of ['https://a.example', '//a.example', '\\\\a.example', 'mailto:a@b', 'x:y', 'https:a/b', 'x1:y']) {
 			expect(localLink(href)).toBeNull();
 		}
 	});

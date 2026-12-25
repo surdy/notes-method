@@ -17,7 +17,7 @@ const SIZE: usize = if IS_SLOW { 1 << 16 } else { 1 << 18 };
 const KEPT: f64 = 24.5;
 /// The same. A line takes 12 more, an item 16, and a bracket 16 with 8 while it waits for its end, in a list that
 /// grows by a copy. In a short note the last part of the nodes, which is not full yet, counts for more.
-const PEAK: f64 = if IS_SLOW { 31.0 } else { 29.5 };
+const PEAK: f64 = if IS_SLOW { 30.6 } else { 29.5 };
 /// Whatever the note is, by the budgets of lines, of nodes and of markers. Each line can be an item.
 const MOST: usize = 210 << 20;
 
@@ -290,4 +290,9 @@ fn pages() {
     let (page, peak, _) = take(&"\ta\n~~~\n~~~\n".repeat(200_000));
     assert_eq!(page, Err(Refusal::TooMuchHtml));
     assert!(peak <= 256 << 20, "{peak}");
+    // Each row gets all columns. A direction takes 4 bytes, in a list that grows by a copy.
+    let head = format!("{}\n{}\n", "a|".repeat(200_000), "-|".repeat(200_000));
+    let (page, peak, _) = take(&(head + &"a|\n".repeat(200_000)));
+    assert_eq!(page, Err(Refusal::TooMuchHtml));
+    assert!(peak <= 260 << 20, "{peak}");
 }

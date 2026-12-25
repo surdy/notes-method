@@ -327,7 +327,7 @@ pub(crate) fn routes(state: SharedAppState, app_dir: PathBuf) -> Router {
         ))
         .layer(middleware::map_response(set_version_headers))
         .layer(middleware::map_response(set_cache_headers))
-        .layer(middleware::map_response(crate::page_policy::set_app_policy))
+        .layer(middleware::from_fn(crate::page_policy::set_app_policy))
         .with_state(state)
 }
 
@@ -1049,6 +1049,33 @@ mod tests {
             } else {
                 assert_eq!(policy, crate::page_policy::INERT, "{path}");
             }
+        }
+    }
+
+    /// The answer "not modified" has no page and so no hashes, but a browser may take its policy.
+    #[tokio::test]
+    async fn a_page_of_the_app_always_comes_whole() {
+        let temp_dir = tempfile::tempdir().unwrap();
+        fs::write(temp_dir.path().join("index.html"), "<script>1</script>").unwrap();
+        let router = build_router_with_app_dir(AppState::default(), temp_dir.path().to_path_buf());
+        for path in ["/app", "/app/", "/app/index.html", "/app/settings"] {
+            let request = Request::builder()
+                .uri(path)
+                .header("host", "127.0.0.1:27183")
+                .header("if-modified-since", "Fri, 01 Jan 2100 00:00:00 GMT")
+                .header("range", "bytes=0-1")
+                .body(Body::empty())
+                .unwrap();
+            let response = router.clone().oneshot(request).await.unwrap();
+            if response.status().is_redirection() {
+                assert_eq!(path, "/app");
+                continue;
+            }
+            assert_eq!(response.status(), 200, "{path}");
+            let policy = response.headers()["content-security-policy"]
+                .to_str()
+                .unwrap();
+            assert!(policy.contains("'sha256-a4ayc/80/"), "{path}: {policy}");
         }
     }
 

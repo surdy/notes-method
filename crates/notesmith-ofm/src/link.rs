@@ -461,7 +461,9 @@ fn reference(
         return None;
     }
     let has_label = found.label.is_some_and(|(from, to)| from.at < to.at);
-    (has_label || !has_brackets).then_some(found)
+    // `[a][^1]` is text, whether or not there is a footnote, by a capture that is not in the corpus yet.
+    let is_footnote = content.rest(found.name().0).first() == Some(&b'^');
+    ((has_label || !has_brackets) && !is_footnote).then_some(found)
 }
 
 /// The `]` after a label, which has no brackets in it but for those with a backslash.

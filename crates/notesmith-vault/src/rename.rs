@@ -9,7 +9,7 @@ use std::{
     path::Path,
 };
 
-use crate::new_note::{temp_path, write_new};
+use crate::temp_file::{temp_path, write_new};
 
 /// Move `from` to `to`; `AlreadyExists` if there is anything else at `to`. A move onto itself
 /// changes nothing, and one that only changes the case of letters works everywhere.

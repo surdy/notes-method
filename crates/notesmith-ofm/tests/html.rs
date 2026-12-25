@@ -266,12 +266,17 @@ fn languages_are_classes() {
     let none = |info, class: &str| check(info, "language-none", &format!("{class} language-none"));
     none(" foo\\+bar", "language-foo+bar");
     none("größe", "language-größe");
-    // Not captured. No text can leave the attribute or add a class.
+    // code-blocks/malformed-language-with-form-feed, unicode-language-with-nbsp
+    check("a\u{c}b", "language-a", "b language-a");
+    check("a\u{a0}b", "language-a", "&nbsp;b language-a");
+    // Guesses, by how a browser reads a list of classes.
+    check("A\u{c}\u{c}b\u{c}\u{c}", "language-a", "b language-a");
+    check("a\u{c}", "language-a", "language-a");
+    none("a+\u{c}b\u{c}", "language-a+ b");
+    none("\u{a0}a", "language-&nbsp;a");
+    none("&#12;a", "language- a");
+    // Not captured. No text can leave the attribute.
     none("\"><img/src=x>", "language-&quot;&gt;&lt;img/src=x&gt;");
-    none(
-        "a\u{c}copy-code-button",
-        "language-a\u{fffd}copy-code-button",
-    );
     none("a\0&amp;quot;", "language-a\u{fffd}&amp;quot;");
 }
 
@@ -558,10 +563,7 @@ fn languages_can_have_entities() {
         "&#82;ust&#32;b",
         ["language-rust", "language-rust is-loaded"],
     );
-    let classes = [
-        "language-none",
-        "language-a\u{fffd}b language-none is-loaded",
-    ];
+    let classes = ["language-a", "b language-a is-loaded"];
     check("a&nbsp;b".replace("&nbsp;", "&NewLine;").as_str(), classes);
     // entities/boundary-escaped-in-language, boundary-number-in-language, boundary-space-in-language: no escape
     // is read before an entity, and a space ends the language at its start too.
@@ -1028,11 +1030,41 @@ fn text_of(page: &str) -> String {
             "</strong>",
             "<del>",
             "</del>",
+            "<table>",
+            "</table>",
+            "<thead>",
+            "</thead>",
+            "<tbody>",
+            "</tbody>",
+            "<tr>",
+            "</tr>",
+            "</th>",
+            "</td>",
             "<div class=\"mermaid node-insert-event\">",
             "</div>",
         ];
         if let Some(tag) = tags.iter().find(|tag| rest.starts_with(**tag)) {
             rest = &rest[tag.len()..];
+            continue;
+        }
+        if let Some(cell) = rest.strip_prefix("<th").or(rest.strip_prefix("<td")) {
+            let (attributes, after) = cell.split_once('>').unwrap();
+            let is_known = |it: &str| {
+                let known = [
+                    "align=\"left\"",
+                    "align=\"center\"",
+                    "align=\"right\"",
+                    "dir=\"ltr\"",
+                    "dir=\"rtl\"",
+                    "dir=\"auto\"",
+                ];
+                known.contains(&it)
+            };
+            assert!(
+                attributes.split(' ').skip(1).all(is_known),
+                "{attributes:?}"
+            );
+            rest = after;
             continue;
         }
         let heading = ('1'..='6').find_map(|level| {
@@ -1065,13 +1097,14 @@ fn text_of(page: &str) -> String {
             rest = after;
             continue;
         }
-        let class = rest
-            .strip_prefix("<pre class=\"")
-            .or_else(|| rest.strip_prefix("<code class=\""));
+        let class = rest.strip_prefix("<pre class=\"");
+        let is_code = class.is_none();
+        let class = class.or_else(|| rest.strip_prefix("<code class=\""));
         let (class, after) = class.expect(rest).split_once('"').unwrap();
         assert!(!class.contains(['<', '>', '\0']), "{class:?}");
-        let mut classes = class.split_ascii_whitespace();
-        assert!(classes.all(|it| it.starts_with("language-") || it == "is-loaded"));
+        // After a form feed, the language of code can give it any class, as in Obsidian.
+        assert!(is_code || class.starts_with("language-") && !class.contains(' '));
+        assert!(!is_code || class.ends_with(" is-loaded"));
         rest = after.strip_prefix('>').expect("another attribute");
     }
     text + rest
@@ -1192,6 +1225,15 @@ fn text_in(note: &Document, id: NodeId) -> String {
         Kind::Entity => meaning(text).to_string(),
         Kind::Info | Kind::Definition => String::new(),
         Kind::Link => children(&parts, false),
+        Kind::TableRow => {
+            // Those without a column are not shown.
+            let table = note.parent(id).unwrap();
+            let is_column = |id: &NodeId| matches!(note.kind(*id), Kind::TableColumn(_));
+            let columns = note.children(table).filter(is_column).count();
+            let cells = note.children(id).take(columns);
+            cells.map(|id| text_in(note, id)).collect()
+        }
+        Kind::TableColumn(_) => String::new(),
         Kind::Image => {
             let address = of(Kind::Destination);
             let mut codes = address.split('%').skip(1);
@@ -1372,4 +1414,241 @@ fn hard_patterns() {
         assert_eq!(visible(&text_of(&page)), expected);
         check_elements(&page);
     }
+}
+
+/// Captured, but not in the corpus yet, unless it says something else.
+#[test]
+fn an_address_that_is_the_text_has_no_label() {
+    let href = |address: &str| {
+        format!("<a href=\"{address}\" class=\"external-link\" rel=\"noopener nofollow\"")
+    };
+    let end = " target=\"_blank\">";
+    let label =
+        |address: &str| format!(" aria-label=\"{address}\" data-tooltip-position=\"top\"{end}");
+    let check = |source: &str, expected: &[String]| {
+        check_paragraph(source, &expected.concat(), &expected.concat());
+    };
+    let to = "https://example.com/a";
+    let plain = [href(to), end.into(), to.into(), "</a>".into()];
+    check(&format!("[{to}]({to})"), &plain);
+    let source = "[https://example.com/a]\n\n[https://example.com/a]: https://example.com/b";
+    let other = "https://example.com/b";
+    check(
+        source,
+        &[href(other), label(other), to.into(), "</a>".into()],
+    );
+
+    // Guesses. The text counts and not its marks, and the address as the page has it.
+    check(&format!("[{to}]\n\n[{to}]: {to}"), &plain);
+    check(
+        &format!("[https://*example*.com/&#97;]({to})"),
+        &[
+            href(to),
+            end.into(),
+            "https://<em>example</em>.com/a</a>".into(),
+        ],
+    );
+    let (address, on_page) = ("a:b?c&d&e", "a:b?c&amp;d&amp;e");
+    let same = [href(on_page), end.into(), format!("{on_page}</a>")].concat();
+    check(
+        &format!("[{address}]({address})"),
+        std::slice::from_ref(&same),
+    );
+    let other = |text: &str| [href(on_page), label(on_page), format!("{text}</a>")].concat();
+    for text in ["a:b?c&d", "a:b?c&d&e.", "a:b?c&d&f", "a:b?c"] {
+        check(
+            &format!("[{text}]({address})"),
+            &[other(&text.replace('&', "&amp;"))],
+        );
+    }
+    // Of several references each can have it or not, whichever is first.
+    let is_same = |same: &str, text: &str| {
+        let source = format!("{same}\n\n[1]: {address}");
+        check_paragraph(&source, text, text);
+    };
+    let (a, b) = (format!("[{address}][1]"), "[z][1]");
+    is_same(
+        &format!("{a} {a} {b} {b}"),
+        &[&same, &same, &other("z"), &other("z")]
+            .map(|it| it.as_str())
+            .join(" "),
+    );
+    is_same(
+        &format!("{b} {b} {a} {a}"),
+        &[&other("z"), &other("z"), &same, &same]
+            .map(|it| it.as_str())
+            .join(" "),
+    );
+    // One that runs a program is only in the label.
+    let program = "javascript:a";
+    let only = |text: &str| {
+        format!(
+            "<a class=\"external-link\" rel=\"noopener nofollow\"{}{text}</a>",
+            label(program)
+        )
+    };
+    let source = format!("[{program}] [z][{program}] [{program}]\n\n[{program}]: {program}");
+    let expected = [only(program), only("z"), only(program)].join(" ");
+    check_paragraph(&source, &expected, &expected);
+}
+
+/// Captured, but not in the corpus yet.
+#[test]
+fn a_definition_in_an_item_leaves_nothing() {
+    check("- [a]: b\nc", "<ul>\n<li dir=\"auto\">c</li>\n</ul>");
+}
+
+/// A table with these cells, each the attributes, `>` and the text. The first row is the head.
+fn table(rows: &[&[&str]]) -> String {
+    let rows: Vec<String> = rows
+        .iter()
+        .enumerate()
+        .map(|(row, cells)| {
+            let name = if row == 0 { "th" } else { "td" };
+            let cells: String = cells
+                .iter()
+                .map(|it| format!("<{name}{it}</{name}>\n"))
+                .collect();
+            format!("<tr>\n{cells}</tr>\n")
+        })
+        .collect();
+    let body = match &rows[1..] {
+        [] => String::new(),
+        rows => format!("<tbody>\n{}</tbody>\n", rows.concat()),
+    };
+    format!("<table>\n<thead>\n{}</thead>\n{body}</table>", rows[0])
+}
+
+#[test]
+fn tables() {
+    const A: &str = " dir=\"ltr\">a";
+    const B: &str = " dir=\"ltr\">b";
+    const EMPTY: &str = " dir=\"auto\">";
+    // tables/minimal-no-body, boundary-empty-cells, boundary-alignment
+    check("| a | b |\n| --- | --- |\n", &table(&[&[A, B]]));
+    check(
+        "| a | |\n| --- | --- |\n| | |\n",
+        &table(&[&[A, EMPTY], &[EMPTY, EMPTY]]),
+    );
+    let aligned = ["left", "center", "right"].map(|it| format!(" align=\"{it}\" dir=\"auto\">1"));
+    let [left, center, right] = aligned.each_ref().map(|it| it.as_str());
+    check("1|1|1|a\n:-|:-:|-:|-", &table(&[&[left, center, right, A]]));
+    // boundary-grid-aligned-with-other-cell-counts, boundary-fewer-cells, malformed-grid-more-delimiters-than-cells
+    let end = " align=\"right\" dir=\"auto\">";
+    let expected = table(&[
+        &[left, end],
+        &[left, end],
+        &[left, " align=\"right\" dir=\"ltr\">b"],
+    ]);
+    check("1|\n:-|-:\n1|\n1|b|c [d](e)|f", &expected);
+    // The next row is not lost, nor is what follows the table.
+    check(
+        "a|\n-|\na|b\na|b\n\nc",
+        &(table(&[&[">a"], &[">a"], &[">a"]]) + "\n<p dir=\"auto\">c</p>"),
+    );
+    // White space at the ends: unicode-grid-nbsp-around-text
+    let expected = table(&[&[" dir=\"ltr\">&nbsp;a&nbsp;"]]);
+    check("|\u{a0}a\u{a0}|\n|-|", &expected);
+}
+
+/// What a block before the table leaves out at its start stays in a cell.
+#[test]
+fn cells_start_anew() {
+    let start = "<h1 data-heading=\"\" dir=\"auto\"></h1>\n";
+    check(
+        "#\n|\u{a0}a|\n|-|",
+        &(start.to_string() + &table(&[&[">&nbsp;a"]])),
+    );
+}
+
+/// By `tables/unicode-cells` and `unicode-nbsp-cells`, if they do not say something else.
+#[test]
+fn cells_have_the_direction_of_their_first_letter() {
+    let check_cell = |text: &str, shown: &str, direction: &str| {
+        let cell = format!(" dir=\"{direction}\">{shown}");
+        let source = format!("{text}|\n-|\n{text}|");
+        check(&source, &table(&[&[&cell], &[&cell]]));
+    };
+    check_cell("\u{e9}", "\u{e9}", "ltr");
+    check_cell("\u{65e5}\u{672c}", "\u{65e5}\u{672c}", "ltr");
+    check_cell("\u{1f389}", "\u{1f389}", "auto");
+    check_cell("\u{5e9}\u{5dc}", "\u{5e9}\u{5dc}", "rtl");
+    check_cell("\u{a0}", "&nbsp;", "auto");
+    // Captured, but not in the corpus yet: what is shown counts, also after an entity and of a wikilink.
+    check_cell("&copy; \u{5d0}", "\u{a9} \u{5d0}", "rtl");
+    check_cell("1 \u{5d0}", "1 \u{5d0}", "rtl");
+    let link = |text: &str, direction: &str| {
+        let page = page(&format!("|[[target{text}]]|\n|-|"), false);
+        assert!(
+            page.contains(&format!("<th dir=\"{direction}\"><a ")),
+            "{page}"
+        );
+    };
+    link("", "ltr");
+    link("\\|\u{5d0}", "rtl");
+    // The same for marks. A guess.
+    check_cell("1 **\u{5e9}** a", "1 <strong>\u{5e9}</strong> a", "rtl");
+    check_cell("&lt; \u{627}", "&lt; \u{627}", "rtl");
+    check_cell("**1** < 2", "<strong>1</strong> &lt; 2", "auto");
+
+    // Nor have attributes.
+    let page_of = |text: &str| page(&format!("{text}|\n-|"), false);
+    let link = page_of("[1](https://b.c/>d \"e>f\") [[g\\|2]]");
+    assert!(link.contains("<th dir=\"auto\"><a "), "{link}");
+    let link = page_of("[1](https://b.c/>d \"e>f\") \u{5d0}");
+    assert!(link.contains("<th dir=\"rtl\"><a "), "{link}");
+
+    // Only if the page has nothing else. A definition is not on it, by a capture that is not in
+    // the corpus yet.
+    let (alone, not) = (table(&[&[" dir=\"ltr\">a"]]), table(&[&[">a"]]));
+    check("a|\n-|\n\n[b]: c", &alone);
+    // boundary-ended-by-quote, boundary-grid-right-below-heading, boundary-in-quote
+    check(
+        "a|\n-|\n> c",
+        &(not.clone() + "\n<blockquote dir=\"auto\">\n<p>c</p>\n</blockquote>"),
+    );
+    check(
+        "> a|\n> -|",
+        &format!("<blockquote dir=\"auto\">\n{not}\n</blockquote>"),
+    );
+    check("a|\n-|\n\na|\n-|", &format!("{not}\n{not}"));
+    // Captured, but not in the corpus yet.
+    let page = page("---\na: 1\n---\na|\n-|", false);
+    assert!(page.ends_with(&not), "{page}");
+}
+
+/// Each row gets all columns, so a page can grow by the square of the note. Its limit ends that in the row.
+#[test]
+fn missing_cells_have_a_limit() {
+    let note = |columns: usize, rows: usize| {
+        let head = format!("{}\n{}\n", "|".repeat(columns + 1), "|-".repeat(columns));
+        head + &"||\n".repeat(rows)
+    };
+    let write = |note: &str, most_html| {
+        let options = Options {
+            most_html,
+            ..Options::default()
+        };
+        write(&parse(note).unwrap(), "", &options, &NoFiles)
+    };
+    let (small, large) = (note(100, 100), note(20_000, 20_000));
+    let length = write(&small, usize::MAX).unwrap().len();
+    assert_eq!(write(&small, length).unwrap().len(), length);
+    assert_eq!(write(&small, length - 1), Err(Refusal::TooMuchHtml));
+    assert_eq!(write(&large, 1 << 20), Err(Refusal::TooMuchHtml));
+}
+
+/// What a definition gives is on the page once, and copied from there. The directions are only known later.
+#[test]
+fn directions_do_not_move_what_is_copied() {
+    let title = "t".repeat(40);
+    let source =
+        format!("a|b|c\n-|-|-\n[x][1]|[y][1]|\u{5d0}\n[x][1]|[y][1]|1\n\n[1]: d \"{title}\"");
+    let page = page(&source, false);
+    let of = |text: &str| page.matches(&format!(">{text}</a></td>")).count();
+    assert_eq!((of("x"), of("y")), (2, 2), "{page}");
+    let link = page.split_once("<a ").unwrap().1.split_once('>').unwrap().0;
+    assert_eq!(page.matches(link).count(), 4, "{page}");
+    assert_eq!(page.matches("dir=\"rtl\">\u{5d0}<").count(), 1, "{page}");
+    assert_eq!(page.matches("dir=\"auto\">1<").count(), 1, "{page}");
 }

@@ -1,4 +1,4 @@
-use crate::{parse_note, rename_new};
+use crate::{parse_note, rename_new, temp_file::replace_file};
 use notesmith_core::{
     Note, NotesmithError, VaultEngine, VaultName, VaultPath, WriteResult, is_markdown_file_name,
     is_reserved_folder, traits::Result,
@@ -6,8 +6,7 @@ use notesmith_core::{
 use std::{
     fs,
     io::{self, ErrorKind},
-    path::{Path, PathBuf},
-    time::{SystemTime, UNIX_EPOCH},
+    path::Path,
 };
 use walkdir::{DirEntry, WalkDir};
 
@@ -92,12 +91,7 @@ impl VaultEngine for NativeVaultEngine {
             fs::create_dir_all(parent).map_err(|err| write_error(err, path))?;
         }
 
-        let temp_path = sibling_temp_path(&destination);
-        fs::write(&temp_path, content).map_err(|err| write_error(err, path))?;
-        if let Err(err) = fs::rename(&temp_path, &destination) {
-            let _ = fs::remove_file(&temp_path);
-            return Err(write_error(err, path));
-        }
+        replace_file(&destination, content.as_bytes()).map_err(|err| write_error(err, path))?;
 
         Ok(WriteResult::Written {
             hash: blake3::hash(content.as_bytes()).to_hex().to_string(),
@@ -197,26 +191,6 @@ fn should_skip_entry(entry: &DirEntry) -> bool {
 
 fn is_markdown_file(path: &Path) -> bool {
     is_markdown_file_name(path) && path.is_file()
-}
-
-fn sibling_temp_path(destination: &Path) -> PathBuf {
-    let timestamp = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_nanos();
-    let filename = destination
-        .file_name()
-        .and_then(|name| name.to_str())
-        // The suffix must not make a long name too long.
-        .filter(|name| name.len() <= 100)
-        .unwrap_or("note.md");
-    destination
-        .parent()
-        .unwrap_or_else(|| Path::new("."))
-        .join(format!(
-            ".{filename}.notesmith-{}-{timestamp}.tmp",
-            std::process::id()
-        ))
 }
 
 #[cfg(test)]

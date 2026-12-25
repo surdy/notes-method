@@ -20,9 +20,9 @@ use std::time::Instant;
 
 const SMALL: usize = 1 << 13;
 const LARGE: usize = 1 << 17;
-/// How much more is still no sign: texts of two parts can differ by the number of their marks, and times differ
-/// on any machine.
-const MOST_GROWTH: f64 = 3.0;
+/// How much more is still no sign. Of texts of two parts, a fence without an end hides the second in one length and
+/// not in the other, which is up to 4.6 times as much. What grows by the square takes 16 times as much.
+const MOST_GROWTH: f64 = 6.0;
 
 struct Found {
     text: slow::Text,

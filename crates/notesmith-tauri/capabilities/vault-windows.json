@@ -1,14 +1,13 @@
 {
   "$schema": "https://raw.githubusercontent.com/tauri-apps/tauri/dev/crates/tauri/schema.json",
   "identifier": "vault-windows",
-  "description": "Capability granted to every per-vault window (main:*).",
-  "windows": ["main:*"],
-  "remote": {
-    "urls": ["http://127.0.0.1:*", "http://localhost:*"]
-  },
+  "description": "Capability granted to every per-vault window (main:*). Pages of the local daemon get the same, see src/navigation.rs.",
+  "windows": [
+    "main:*"
+  ],
   "permissions": [
-    "core:default",
-    "shell:allow-open",
+    "core:event:allow-listen",
+    "core:event:allow-unlisten",
     "allow-open-vault-window",
     "allow-open-vault-on-server",
     "allow-set-window-title",

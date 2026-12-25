@@ -6,6 +6,7 @@ use crate::definition::Ahead;
 use crate::inline::{Inlines, Reading, add_part, add_parts};
 use crate::raw_html::{self, End};
 use crate::source::{Content, Lines, Piece, Place, Steps, offset};
+use crate::table::table;
 use crate::tree::{Builder, Kind, Refusal};
 
 /// Adds the frontmatter, if there is any, and returns the lines after it.
@@ -218,6 +219,11 @@ fn block(
         count
     } else if let Some(count) = (!is_first_hidden)
         .then(|| definition(source, lines, &mut within.ahead, tree, steps))
+        .flatten()
+    {
+        count
+    } else if let Some(count) = (!is_first_hidden)
+        .then(|| table(source, lines, inlines, tree, steps))
         .flatten()
     {
         count
@@ -675,8 +681,8 @@ pub(crate) fn is_thematic_break(line: &str, steps: &mut Steps) -> bool {
 /// one of a paragraph, by `math/boundary-text-around-block`, but not one of code.
 ///
 /// Text can follow on the line, by `math/boundary-across-paragraphs`, but not the character of the mark: a
-/// single `$` is enough, by `math/malformed-empty-inline`, and so is a single `%`, by a capture that is not in
-/// the corpus yet.
+/// single `$` is enough, by `math/malformed-empty-inline`, and so is a single `%`, by
+/// `comments/malformed-percent-marks-one-percent-on-opening-line`.
 fn hides(line: &str, steps: &mut Steps) -> Option<&'static str> {
     let line = line.trim_start_matches([' ', '\t']);
     let starts = |(mark, character)| Some((mark, character, line.strip_prefix(mark)?));
