@@ -11,6 +11,7 @@
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, PoisonError};
 
 use serde::{Deserialize, Serialize};
@@ -86,12 +87,34 @@ pub fn load(path: &Path) -> io::Result<Option<WindowsFile>> {
     }
 }
 
+/// Saves the open windows. Several can change at once, each with a save of its own.
+#[derive(Debug, Default)]
+pub struct WindowsSaver {
+    started: AtomicU64,
+    /// The number of the save whose windows are in the file.
+    saved: Mutex<u64>,
+}
+
+impl WindowsSaver {
+    /// Write what `windows` returns, unless a save that started later was faster: its windows are
+    /// at least as new. Call this after each change, and the file ends up with all of them.
+    ///
+    /// `windows` runs without a lock, as it may have to wait for the main thread, which also saves.
+    pub fn save(&self, path: &Path, windows: impl FnOnce() -> WindowsFile) -> io::Result<()> {
+        let number = self.started.fetch_add(1, Ordering::SeqCst) + 1;
+        let file = windows();
+        let mut saved = self.saved.lock().unwrap_or_else(PoisonError::into_inner);
+        if number > *saved {
+            save(path, &file)?;
+            *saved = number;
+        }
+        Ok(())
+    }
+}
+
 /// Atomically write `windows.json` by serialising to a sibling `.tmp` file
 /// and renaming. Missing parent directories are created.
-///
-/// Several windows can change at once, and all write the same `.tmp` file, so one save waits
-/// for the other.
-pub fn save(path: &Path, file: &WindowsFile) -> io::Result<()> {
+fn save(path: &Path, file: &WindowsFile) -> io::Result<()> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)?;
     }
@@ -105,8 +128,6 @@ pub fn save(path: &Path, file: &WindowsFile) -> io::Result<()> {
     };
     let bytes = serde_json::to_vec_pretty(file)
         .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
-    static SAVING: Mutex<()> = Mutex::new(());
-    let _one_at_a_time = SAVING.lock().unwrap_or_else(PoisonError::into_inner);
     fs::write(&tmp_path, bytes)?;
     fs::rename(&tmp_path, path)?;
     Ok(())
@@ -262,23 +283,46 @@ mod tests {
     fn saves_at_the_same_time_all_succeed_and_the_file_is_always_whole() {
         const THREADS: usize = 4;
         let path = windows_file_path(&tmp_dir());
+        let saver = WindowsSaver::default();
         let start = std::sync::Barrier::new(THREADS);
         std::thread::scope(|scope| {
             for thread in 0..THREADS {
-                let (path, start) = (&path, &start);
+                let (path, start, saver) = (&path, &start, &saver);
                 scope.spawn(move || {
                     // Of different lengths, so that a mix of two is no valid JSON.
                     let mut file = sample_file();
                     file.windows[0].vault = "v".repeat(1 + 5000 * thread);
                     start.wait();
                     for _ in 0..300 {
-                        save(path, &file).unwrap();
+                        saver.save(path, || file.clone()).unwrap();
                         let loaded = load(path).unwrap().expect("a whole file");
                         assert_eq!(loaded.windows.len(), 2);
                     }
                 });
             }
         });
+    }
+
+    #[test]
+    fn an_older_position_does_not_replace_a_newer_one() {
+        let path = windows_file_path(&tmp_dir());
+        let saver = WindowsSaver::default();
+        let at = |x| {
+            let mut file = sample_file();
+            file.windows[0].x = x;
+            file
+        };
+        saver
+            .save(&path, || {
+                let older = at(1);
+                // Meanwhile the window moves, and that save is faster.
+                saver.save(&path, || at(2)).unwrap();
+                older
+            })
+            .unwrap();
+        assert_eq!(load(&path).unwrap().unwrap(), at(2));
+        saver.save(&path, || at(3)).unwrap();
+        assert_eq!(load(&path).unwrap().unwrap(), at(3));
     }
 
     #[test]

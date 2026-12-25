@@ -13,6 +13,7 @@
 //! error response, never a panic.
 
 use std::collections::HashMap;
+use std::io::{ErrorKind, Write};
 use std::path::{Component, Path, PathBuf};
 use std::process::Stdio;
 use std::sync::Arc;
@@ -126,7 +127,7 @@ impl LocalIoHandler {
             std::fs::create_dir_all(parent)
                 .map_err(|error| internal(format!("write failed: {error}")))?;
         }
-        std::fs::write(&path, &req.content)
+        replace_file(&path, req.content.as_bytes())
             .map_err(|error| internal(format!("write failed: {error}")))?;
         Ok(WriteTextFileResponse::new())
     }
@@ -435,6 +436,38 @@ fn normalize_lexical(path: &Path) -> PathBuf {
     out
 }
 
+/// Give a file new content in one step, so that nobody reads half of it and a failure leaves the
+/// old one. The file keeps its permissions, and a link keeps leading to it.
+fn replace_file(path: &Path, content: &[u8]) -> std::io::Result<()> {
+    let path = match path.canonicalize() {
+        Ok(real) => real,
+        Err(error) if error.kind() == ErrorKind::NotFound => path.to_path_buf(),
+        Err(error) => return Err(error),
+    };
+    // Replacing a file needs no right to write to it, but this must not write more than before.
+    let permissions = match std::fs::OpenOptions::new().write(true).open(&path) {
+        Ok(file) => Some(file.metadata()?.permissions()),
+        Err(error) if error.kind() == ErrorKind::NotFound => None,
+        Err(error) => return Err(error),
+    };
+    let mut builder = tempfile::Builder::new();
+    // Hidden and not a note, as the temporary files of the vault.
+    builder.prefix(".new-note.notesmith-").suffix(".tmp");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        // As for any new file. The umask takes away what it takes from others.
+        builder.permissions(std::fs::Permissions::from_mode(0o666));
+    }
+    let mut temp = builder.tempfile_in(path.parent().unwrap_or(Path::new(".")))?;
+    temp.write_all(content)?;
+    if let Some(permissions) = permissions {
+        temp.as_file().set_permissions(permissions)?;
+    }
+    temp.persist(&path)?;
+    Ok(())
+}
+
 /// Return at most `limit` lines starting at 1-based `line` from `content`.
 fn slice_lines(content: &str, line: Option<u32>, limit: Option<u32>) -> String {
     if line.is_none() && limit.is_none() {
@@ -541,6 +574,65 @@ mod tests {
             std::fs::read_to_string(dir.path().join("sub/n.md")).unwrap(),
             "hello"
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn fs_write_replaces_the_file_and_keeps_what_belongs_to_it() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = tempfile::tempdir().unwrap();
+        let elsewhere = tempfile::tempdir().unwrap();
+        let handler = LocalIoHandler::new(true, false, dir.path().to_path_buf());
+        let write = |path: &str, content: &str| {
+            let json = json!({ "sessionId": "s", "path": path, "content": content });
+            handler.fs_write(&write_req(json)).expect("write ok");
+        };
+        let read = |path: &Path| std::fs::read_to_string(path).unwrap();
+        let mode = |path: &Path| std::fs::metadata(path).unwrap().permissions().mode() & 0o777;
+
+        let script = dir.path().join("run.sh");
+        std::fs::write(&script, "old").unwrap();
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o750)).unwrap();
+        // Another name of the same file shows whether the file itself was changed.
+        let same_file = elsewhere.path().join("same");
+        std::fs::hard_link(&script, &same_file).unwrap();
+        write("run.sh", "new");
+        assert_eq!((read(&script).as_str(), mode(&script)), ("new", 0o750));
+        assert_eq!(read(&same_file), "old", "not written in place");
+
+        let link = dir.path().join("link.sh");
+        std::os::unix::fs::symlink("run.sh", &link).unwrap();
+        write("link.sh", "through the link");
+        assert!(std::fs::symlink_metadata(&link).unwrap().is_symlink());
+        assert_eq!(read(&script), "through the link");
+
+        write("new.md", "text");
+        let usual = elsewhere.path().join("usual");
+        std::fs::write(&usual, "").unwrap();
+        assert_eq!(mode(&dir.path().join("new.md")), mode(&usual));
+        let files = std::fs::read_dir(dir.path()).unwrap().count();
+        assert_eq!(files, 3, "nothing else left");
+    }
+
+    /// Its folder would allow a replacement.
+    #[test]
+    fn fs_write_does_not_replace_a_file_that_is_read_only() {
+        let dir = tempfile::tempdir().unwrap();
+        let handler = LocalIoHandler::new(true, false, dir.path().to_path_buf());
+        let note = dir.path().join("n.md");
+        std::fs::write(&note, "old").unwrap();
+        let mut permissions = std::fs::metadata(&note).unwrap().permissions();
+        permissions.set_readonly(true);
+        std::fs::set_permissions(&note, permissions).unwrap();
+        let is_root = std::fs::OpenOptions::new().write(true).open(&note).is_ok();
+
+        let json = json!({ "sessionId": "s", "path": "n.md", "content": "new" });
+        let result = handler.fs_write(&write_req(json));
+        if !is_root {
+            result.expect_err("read-only");
+            assert_eq!(std::fs::read_to_string(&note).unwrap(), "old");
+        }
     }
 
     #[tokio::test]

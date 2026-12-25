@@ -23,8 +23,8 @@ use notesmith_tasks::toggle_task;
 use notesmith_templates::TemplateEngine;
 use notesmith_vault::managed_section::update_managed_section as splice_managed_section;
 use notesmith_vault::{
-    NativeVaultEngine, apply_save_pipeline, apply_save_pipeline_with_timestamp, create_note_at,
-    parse_note,
+    NativeVaultEngine, apply_save_pipeline, apply_save_pipeline_with_timestamp, change_note,
+    create_note_at, parse_note,
 };
 use rusqlite::{Connection, params};
 use serde::{Deserialize, Serialize};
@@ -1577,6 +1577,23 @@ impl LocalOps {
         ))
     }
 
+    /// Save what `change` makes of the text of a note, also of one that is saved meanwhile.
+    fn change_content(
+        &self,
+        path: &VaultPath,
+        change: impl FnMut(&str) -> Result<String>,
+    ) -> Result<String> {
+        let engine = self.engine.as_ref();
+        match change_note(engine, &self.vault_root, path, anyhow::Error::from, change)? {
+            WriteResult::Written { hash } => Ok(hash),
+            WriteResult::Conflict { .. } => anyhow::bail!(
+                "write conflict for {}: the note was saved again each time this change was tried, \
+                 so the change was not made",
+                path.as_str()
+            ),
+        }
+    }
+
     fn write_content(
         &self,
         path: &VaultPath,
@@ -2355,15 +2372,15 @@ impl Ops for LocalOps {
 
     fn append_to_note(&self, path: &str, content: &str) -> Result<Value> {
         let note_path = VaultPath::new(path.to_string());
-        let current_content = self.engine.read(&self.vault_root, &note_path)?;
-        let separator = if current_content.ends_with('\n') {
-            ""
-        } else {
-            "\n"
-        };
-        let appended = format!("{current_content}{separator}{content}");
-        let content = apply_save_pipeline(&appended);
-        let hash = self.write_content(&note_path, None, &content)?;
+        let hash = self.change_content(&note_path, |current_content| {
+            let separator = if current_content.ends_with('\n') {
+                ""
+            } else {
+                "\n"
+            };
+            let appended = format!("{current_content}{separator}{content}");
+            Ok(apply_save_pipeline(&appended))
+        })?;
         self.refresh_indexes(&note_path)?;
 
         Ok(json!({
@@ -2383,10 +2400,10 @@ impl Ops for LocalOps {
     fn update_task_status(&self, note_path: &str, task_hash: &str, status: &str) -> Result<Value> {
         let new_status = parse_status_str(status).map_err(anyhow::Error::msg)?;
         let note_path = VaultPath::new(note_path.to_string());
-        let current_content = self.engine.read(&self.vault_root, &note_path)?;
-        let updated = toggle_task(&current_content, task_hash, new_status)?;
-        let content = apply_save_pipeline(&updated);
-        let hash = self.write_content(&note_path, None, &content)?;
+        let hash = self.change_content(&note_path, |current_content| {
+            let updated = toggle_task(current_content, task_hash, new_status)?;
+            Ok(apply_save_pipeline(&updated))
+        })?;
         self.refresh_indexes(&note_path)?;
 
         Ok(json!({
@@ -3813,6 +3830,8 @@ mod tests {
     struct FailurePlan {
         write_failures: Vec<(String, String)>,
         move_failures: Vec<(String, String, String)>,
+        /// How often somebody else saves a note right after it was read.
+        saves_after_read: usize,
     }
 
     impl FailingVaultEngine {
@@ -3860,7 +3879,13 @@ mod tests {
         }
 
         fn read(&self, root: &Path, path: &VaultPath) -> notesmith_core::traits::Result<String> {
-            NativeVaultEngine.read(root, path)
+            let content = NativeVaultEngine.read(root, path)?;
+            let saves = &mut self.failures.lock().unwrap().saves_after_read;
+            if *saves > 0 {
+                *saves -= 1;
+                std::fs::write(root.join(path.as_str()), format!("{content}theirs\n"))?;
+            }
+            Ok(content)
         }
 
         fn write(
@@ -4579,6 +4604,36 @@ mod tests {
                 .to_string()
                 .contains("inferred facts require explicit acknowledgement")
         );
+    }
+
+    #[test]
+    fn a_note_saved_while_it_is_changed_keeps_both() {
+        type Change = fn(&LocalOps) -> Result<Value>;
+        let append: Change = |ops| ops.append_to_note("n.md", "mine");
+        let toggle: Change = |ops| {
+            let hash = notesmith_tasks::task_content_hash("- [ ] task");
+            ops.update_task_status("n.md", &hash, "done")
+        };
+        for (change, mine) in [(append, "mine\n"), (toggle, "- [x] task\n")] {
+            let root = TempDir::new().unwrap();
+            let note = root.path().join("n.md");
+            std::fs::write(&note, "- [ ] task\n").unwrap();
+            let engine = FailingVaultEngine::default();
+            let ops = build_test_ops_with_engine(root.path(), Arc::new(engine.clone()));
+
+            engine.failures.lock().unwrap().saves_after_read = 2;
+            change(&ops).unwrap();
+            let saved = std::fs::read_to_string(&note).unwrap();
+            assert!(saved.contains(mine), "{saved}");
+            assert_eq!(saved.matches("theirs\n").count(), 2, "{saved}");
+
+            std::fs::write(&note, "- [ ] task\n").unwrap();
+            engine.failures.lock().unwrap().saves_after_read = usize::MAX;
+            let error = change(&ops).unwrap_err().to_string();
+            assert!(error.contains("write conflict for n.md"), "{error}");
+            assert!(error.contains("saved again each time"), "{error}");
+            assert!(!std::fs::read_to_string(&note).unwrap().contains(mine));
+        }
     }
 
     #[test]

@@ -8,6 +8,7 @@ import {
 	routeApply,
 	suggestFieldValues
 } from './api';
+import { reasonOr } from './api/core';
 import { buildPromptSteps } from './template-prompts';
 import { goto } from '$app/navigation';
 import { base } from '$app/paths';
@@ -44,7 +45,7 @@ execute: () => void | Promise<void>;
 
 function notifyError(message: string, cause: unknown) {
 console.error(message, cause);
-toastStore.add(message, 'error');
+toastStore.add(reasonOr(message, cause), 'error');
 }
 
 /**

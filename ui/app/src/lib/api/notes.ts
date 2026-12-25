@@ -1,4 +1,4 @@
-import { API_BASE, ApiError, readErrorBody, apiFetch, encodePath } from './core.ts';
+import { API_BASE, ApiError, readErrorBody, refusal, apiFetch, encodePath } from './core.ts';
 
 export interface NoteSummary {
 	path: string;
@@ -35,6 +35,8 @@ export interface RenameNoteResponse {
 	from: string;
 	to: string;
 	references_rewritten: number;
+	/** Notes that still link to the old name. Older daemons do not say. */
+	notes_not_updated?: string[];
 }
 
 export type TaskMutationStatus =
@@ -111,7 +113,7 @@ export async function createNote(
 		headers: { 'Content-Type': 'application/json' },
 		body: JSON.stringify({ title, content, folder })
 	});
-	if (!res.ok) throw new Error(`Failed to create note: ${res.status}`);
+	if (!res.ok) throw await refusal(res, 'Failed to create note');
 	return res.json();
 }
 
@@ -128,7 +130,7 @@ export async function renameFolder(
 			body: JSON.stringify({ name })
 		}
 	);
-	if (!res.ok) throw new ApiError(`Failed to rename folder: ${res.status}`, res.status);
+	if (!res.ok) throw await refusal(res, 'Failed to rename folder');
 	return res.json();
 }
 
@@ -145,18 +147,7 @@ export async function renameNote(
 			body: JSON.stringify({ name })
 		}
 	);
-	if (!res.ok) {
-		let message = `Failed to rename note: ${res.status}`;
-		try {
-			const body = (await res.json()) as { error?: string };
-			if (body && typeof body.error === 'string') {
-				message = body.error;
-			}
-		} catch {
-			// keep default message
-		}
-		throw new ApiError(message, res.status);
-	}
+	if (!res.ok) throw await refusal(res, 'Failed to rename note');
 	return res.json();
 }
 

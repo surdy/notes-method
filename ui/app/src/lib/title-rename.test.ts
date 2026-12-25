@@ -3,6 +3,7 @@ import { NotSavedError, registerOpenEditor } from './open-editor';
 import {
 	computeStem,
 	hasFrontmatterTitle,
+	oldLinksNotice,
 	renameNoteWhenSaved,
 	validateName
 } from './title-rename';
@@ -118,5 +119,19 @@ describe('renameNoteWhenSaved', () => {
 		const { rename, run } = setup(async () => {}, ['a/n.md']);
 		await expect(run()).rejects.toBeInstanceOf(NotSavedError);
 		expect(rename).not.toHaveBeenCalled();
+	});
+});
+
+describe('oldLinksNotice', () => {
+	it('says how many notes still have old links, and names some', () => {
+		expect(oldLinksNotice(['a.md'])).toBe('1 note still links to the old name: a.md');
+		expect(oldLinksNotice(['a.md', 'b.md', 'c.md', 'd.md', 'e.md'])).toBe(
+			'5 notes still link to the old name: a.md, b.md, c.md and 2 more'
+		);
+	});
+
+	it('says nothing if there are none, or if the daemon is too old to say', () => {
+		expect(oldLinksNotice([])).toBeNull();
+		expect(oldLinksNotice(undefined)).toBeNull();
 	});
 });
