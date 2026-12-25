@@ -506,6 +506,12 @@ impl<'s> Properties<'s> {
             return Ok(false);
         };
         let is_nothing = self.node(value).is_none_or(|node| node.start == node.end);
+        // Nothing can also have a `:` before it, which the name has too.
+        let start = self.node(value).map_or(node.end, |node| node.start);
+        let between = self.source.get(node.end as usize..start as usize);
+        let between = between.unwrap_or_default();
+        let has_mark = !is_nothing || between.contains(':');
+        steps.add(if is_nothing { between.len() } else { 0 });
         // A list or a mapping has its name already.
         let is_marked = node.was == Was::Other;
         if is_marked {
@@ -514,8 +520,11 @@ impl<'s> Properties<'s> {
         } else {
             self.push_scalar(name, node, steps)?;
         }
+        if has_mark {
+            push(name, if is_marked { " :" } else { ":" })?;
+        }
         if !is_nothing {
-            push(name, if is_marked { " : " } else { ": " })?;
+            push(name, " ")?;
         }
         Ok(!is_nothing)
     }
