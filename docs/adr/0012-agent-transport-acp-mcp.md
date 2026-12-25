@@ -111,7 +111,7 @@ injected into the prompt) is portable: route **everything through `Ops`**, and
    daemon rejects writes server-side and no fs-write/terminal capability is
    advertised), the session **allows read-only permission requests silently**
    rather than prompting or denying — otherwise the agent could not read the
-   vault at all.
+   vault at all. *(No longer: see the 2026-12-25 amendment.)*
 7. **Filesystem and terminal capabilities are OFF by default.** The client
    advertises **neither** `fs/read_text_file`/`fs/write_text_file` **nor**
    `terminal`, so all vault I/O flows through MCP tools over `Ops` (single access
@@ -343,3 +343,28 @@ flag is the single place to turn this off.
 The full narrative — the limitation, the two times it bit the project, and the
 mechanism — is written up in
 [`docs/copilot-acp-stdio-workaround.md`](../copilot-acp-stdio-workaround.md).
+
+## Amendment (2026-12-25) — read-only sessions ask as well
+
+Decision 6 allowed every permission request of a read-only session silently,
+because such a session could only ask for safe reads. That was wrong: agent
+programs have tools of their own, and ask for these with the same
+`session/request_permission`. A read-only session now resolves requests as any
+other: the user is asked, and a headless run refuses.
+
+To read notes without a prompt for each, the vault's read-only MCP server is
+allowed **before** the session starts, never by looking at a request. A request
+does not name the server reliably: its title and its input come from the agent,
+and Copilot sends the plain tool name. The programs themselves know which server
+a tool belongs to, and the descriptor says how to tell them
+(`AgentDescriptor::server_approval`):
+
+- Copilot gets the launch argument `--allow-tool=<server>`;
+- the Claude Code adapter gets `_meta.claudeCode.options.allowedTools`
+  (`mcp__<server>`) in `session/new` and `session/load`;
+- other agents, and commands of the user, are not told and ask.
+
+The rule goes by the name of the server, and the configuration of the agent, some
+of which is in the vault folder, can define servers as well. So the name gets a
+random part for each session. It applies only if the session **and** the binding
+are read-only.

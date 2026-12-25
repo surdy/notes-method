@@ -97,10 +97,10 @@ The toggle button switches between two modes:
 
 | Mode | What the agent can do |
 |---|---|
-| **Read-only** (default) | Read notes, list files, run search and SQL queries. Cannot create, edit, or delete notes. |
+| **Read-only** (default) | Read notes, list files, run search and SQL queries. Notesmith gives it no tools to create, edit, or delete notes. |
 | **Read-write** | Full access: create, edit, and delete notes in the vault. |
 
-**Read-only is the safe default.** The agent can answer most questions — "summarize this note", "what tasks are open?", "find notes about Acme" — without needing write access. Only unlock read-write when you specifically want the agent to make changes.
+**Read-only is the safe default.** The agent can answer most questions — "summarize this note", "what tasks are open?", "find notes about Acme" — without needing write access. Only unlock read-write when you specifically want the agent to make changes. The agent program can have tools of its own. When it asks to use one, you decide, in both modes: see [AI Permissions](ai-permissions.md#read-only-vs-read-write).
 
 Click the toggle to switch. The badge updates immediately and the running session is reconfigured on the fly.
 

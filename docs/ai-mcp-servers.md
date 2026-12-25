@@ -8,7 +8,7 @@ MCP (Model Context Protocol) is the interface through which the AI agent calls t
 
 Every chat session automatically exposes the active vault's notes to the agent. These tools are always on — they do not appear in the external servers list and cannot be removed. In the **Settings → MCP Servers** screen you will see them listed under **Built-in vault tools** as **Notesmith vault** with a green **✓ always on** badge.
 
-Whether the agent can write to your vault is controlled by the **scope toggle** in the chat panel, not here. Read-only mode limits the agent to vault read tools; read-write mode unlocks write tools. See [AI Chat](ai-chat.md) for the scope toggle.
+Whether the agent can write to your vault is controlled by the **scope toggle** in the chat panel, not here. Read-only mode limits the agent to vault read tools; read-write mode unlocks write tools. See [AI Chat](ai-chat.md) for the scope toggle. In a read-only session, the name of this server that the agent sees can end in a random part.
 
 > **Tip:** You never need to add the vault yourself — it is already there in every session.
 

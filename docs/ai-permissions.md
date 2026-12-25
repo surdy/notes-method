@@ -1,6 +1,6 @@
 # AI Agent Permissions
 
-The Notesmith AI agent can read your notes, search your vault, run queries, and — when you choose read-write mode — propose edits. **Nothing is written to disk until you approve it.** Every write action goes through an explicit approval step, and you can choose exactly how long that approval lasts.
+The Notesmith AI agent can read your notes, search your vault, run queries, and — when you choose read-write mode — propose edits. When the agent asks to do something, it waits until you allow it, and you can choose exactly how long that approval lasts.
 
 This guide explains the approval flow and how each choice works.
 
@@ -8,7 +8,7 @@ For the chat interface and mode toggle, see [AI Chat](ai-chat.md). For agent-ass
 
 ## The basic flow
 
-When the agent wants to perform an action it cannot do silently (any write, or a tool call the agent backend flags as requiring consent):
+When the agent program asks for permission (for a write, or for another tool call that it does not make by itself):
 
 1. The agent pauses.
 2. A **permission card** appears in the chat pane, describing what the agent wants to do.
@@ -26,7 +26,7 @@ Alongside permission cards, the chat also shows **tool-call cards** for actions 
 ▸  write_note                                    RUNNING…
 ```
 
-Click the card to expand it and see the arguments the agent passed and, once the call completes, the result. The status label reads **running…**, **done**, or **failed**. Tool-call cards are informational — they show what the agent did, not what it is about to do. Only write actions pause for your approval.
+Click the card to expand it and see the arguments the agent passed and, once the call completes, the result. The status label reads **running…**, **done**, or **failed**. Tool-call cards are informational — they show what the agent did, not what it is about to do. Only actions that the agent program asks about pause for your approval.
 
 ## The permission card
 
@@ -74,12 +74,22 @@ Four buttons appear on every permission card:
 
 The agent runs in one of two permission scopes set when the session starts:
 
-- **Read-only** (the default): the agent is connected to a read-only MCP endpoint. Write tools are simply not available — no permission card will appear because writes cannot be requested in the first place. This is the safest mode for exploration and Q&A.
-- **Read-write**: write tools become available, and the permission flow described in this guide is active.
+- **Read-only** (the default): the agent is connected to a read-only MCP endpoint, which has no tools that change notes. This is the safest mode for exploration and Q&A.
+- **Read-write**: Notesmith's tools that change notes become available.
+
+The permission flow described in this guide is active in both. The read-only mode limits what Notesmith gives to the agent, but agent programs also have tools of their own, for example to run a command or to edit a file. When the agent program asks about one of these, you see a permission card in the read-only mode too, and it runs if you allow it.
+
+**Reading notes in read-only mode.** GitHub Copilot and Claude Code are told at the start of a read-only session that they may use the tools of this vault without asking, so that you are not asked for each note. This covers only Notesmith's read-only server for the vault, which gets a new name for each session, such as `notesmith-work-1f0c2a9b7d3e`. It covers no other MCP server, companion memory included. Other agents, agents that you start with a command of your own, and Claude Code while filesystem and terminal access is turned on in the settings, ask as they always do. Use **Allow this session** then.
 
 You toggle between modes using the **read/write switch** in the Chat header. The mode is locked in when the session starts; if you toggle it while a session is active the change takes effect at the next session start.
 
 See [AI Chat](ai-chat.md) for details on enabling read-write mode.
+
+## What the agent program does by itself
+
+The agent is a program on your computer that runs with your rights. Notesmith can only answer what the program asks about. What it does without asking depends on the program and on its own settings.
+
+It also runs in the folder of the vault, so it reads files there that are meant for agents: instruction files such as `CLAUDE.md` and `AGENTS.md`, and its own settings, such as those in `.claude/`, which can allow actions beforehand. Look at such files when you open a vault that somebody else made or can change.
 
 ## Walkthrough: adding a heading to a note
 
@@ -116,7 +126,8 @@ Because you chose Allow once, the next edit to any note will prompt again.
 
 ## Safety summary
 
-- Nothing is written to disk until you click an allow button.
-- Read-only mode prevents writes entirely at the protocol level — no card, no approval needed.
+- What the agent asks about does not happen until you click an allow button.
+- Read-only mode gives the agent no Notesmith tools that change notes. For everything else that it asks about, you see a card.
+- A headless run or a job without write permission has nobody to ask, so every request is refused.
 - Denying a call does not break the session; the agent can attempt a different approach if you ask.
 - Always allow grants are per-vault, not global — granting a tool in one vault does not affect other vaults.

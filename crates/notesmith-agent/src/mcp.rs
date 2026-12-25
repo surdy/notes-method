@@ -89,6 +89,19 @@ pub fn server_name_for_namespaced_vault(namespace: &str, vault: &str) -> String 
     }
 }
 
+/// How an agent program can be told, before a session starts, that it may use
+/// all tools of one MCP server without asking.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ServerApproval {
+    /// No way that is known to work. The agent asks.
+    Ask,
+    /// The launch argument `--allow-tool=<server>`.
+    AllowToolFlag,
+    /// The `allowedTools` of the Claude Code adapter, sent with `session/new`.
+    /// The adapter leaves them out if local files are allowed, and asks then.
+    ClaudeOptions,
+}
+
 /// How a spawned agent reaches the active vault's MCP server.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum McpBinding {
@@ -237,6 +250,12 @@ impl McpBinding {
     pub fn name(&self) -> &str {
         match self {
             Self::Stdio { name, .. } | Self::Http { name, .. } => name,
+        }
+    }
+
+    pub(crate) fn rename(&mut self, new_name: String) {
+        match self {
+            Self::Stdio { name, .. } | Self::Http { name, .. } => *name = new_name,
         }
     }
 

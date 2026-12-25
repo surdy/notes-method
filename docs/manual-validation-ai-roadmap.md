@@ -42,7 +42,8 @@ implemented** so the checklist stays exhaustive.
 
 - [ ] **Model/mode pickers + Stop / Regenerate / New chat** ([#191](https://github.com/surdy/notes-method/issues/191)) — Ref: [docs/ai-chat.md](ai-chat.md)
   - **Verify model picker:** it lists models actually advertised by the selected agent; switching applies the choice.
-  - **Verify mode toggle:** read-only ↔ read-write stays in sync with the session's MCP scope (read-only sessions can't write).
+  - **Verify mode toggle:** read-only ↔ read-write stays in sync with the session's MCP scope (read-only sessions get no write tools).
+  - **Verify read-only prompts:** in read-only mode, Copilot and Claude read a note without a card, and show one when asked to run a command.
   - **Hint — Stop:** start a long generation, hit **Stop** → it cancels mid-stream and the UI returns to idle.
   - **Hint — Regenerate:** re-runs the **previous user turn** (not a duplicate send). **New chat** opens a fresh empty thread.
 

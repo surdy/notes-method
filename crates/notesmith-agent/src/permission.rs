@@ -2,21 +2,20 @@
 //!
 //! Every write an agent attempts flows through ACP's
 //! `session/request_permission` callback. The session resolves each prompt from
-//! three inputs, in order:
+//! two inputs, in order:
 //!
-//! 1. **Read-only scope** — a read-only session allows reads silently (it can
-//!    only ever request safe reads) and the user is never prompted; the daemon
-//!    rejects any write server-side and no fs-write/terminal capability is
-//!    advertised.
-//! 2. **Session-scoped "allow always" grants** — once the user picks "allow
+//! 1. **Session-scoped "allow always" grants** — once the user picks "allow
 //!    always" for a tool, later uses of that same tool are allowed silently for
 //!    the rest of the chat session (and only that session — nothing is
 //!    persisted).
-//! 3. **The user's decision** — anything not resolved by the two rules above is
-//!    delegated to a [`PermissionDecider`]; the desktop chat UI implements it
-//!    as a real prompt (Phase 8), while tests and headless callers inject a
-//!    fixed decision. The default decider denies, so a write can never slip
-//!    through unprompted.
+//! 2. **The user's decision** — anything else is delegated to a
+//!    [`PermissionDecider`]; the desktop chat UI implements it as a real prompt
+//!    (Phase 8), while tests and headless callers inject a fixed decision. The
+//!    default decider denies, so nothing can slip through unprompted.
+//!
+//! A read-only session is no exception. Its MCP server and the local files are
+//! read-only, but the agent program may have tools of its own, for which it asks
+//! here.
 
 use std::collections::HashSet;
 use std::sync::{Arc, Mutex};
@@ -76,8 +75,8 @@ impl PermissionRequest {
 }
 
 /// Decides how to answer a write-permission prompt that the session cannot
-/// resolve from its own state (i.e. not auto-allowed by read-only and not
-/// already granted "allow always" this session).
+/// resolve from its own state (i.e. not already granted "allow always" this
+/// session).
 pub trait PermissionDecider: Send + Sync + 'static {
     /// Resolve the prompt for `request` to a [`PermissionDecision`].
     fn decide(&self, request: PermissionRequest) -> BoxFuture<'static, PermissionDecision>;
@@ -135,29 +134,14 @@ pub struct PermissionResolution {
 
 /// Resolve a permission prompt without performing any I/O (the pure policy).
 ///
-/// - read-only sessions allow silently (the `decision` is ignored — the decider
-///   is never consulted; a read-only session can only ever request safe reads);
 /// - an already-granted "allow always" tool is allowed silently;
 /// - otherwise the user's `decision` selects the outcome.
 ///
-/// `decision` is [`None`] exactly when the decider was not consulted (the
-/// read-only and already-granted cases).
+/// `decision` is [`None`] exactly when the decider was not consulted.
 pub fn resolve_permission(
-    read_only: bool,
     already_always: bool,
     decision: Option<PermissionDecision>,
 ) -> PermissionResolution {
-    if read_only {
-        // A read-only session only ever exposes read tools: the agent binds the
-        // `/mcp-ro/` endpoint, the daemon rejects writes server-side, and no fs
-        // write / terminal capability is advertised. Any permission the agent
-        // asks for is therefore a safe read — allow it silently rather than
-        // denying (which would make the agent unable to read the vault at all).
-        return PermissionResolution {
-            allow: true,
-            remember: false,
-        };
-    }
     if already_always {
         return PermissionResolution {
             allow: true,
@@ -186,50 +170,36 @@ mod tests {
     use super::*;
 
     #[test]
-    fn read_only_allows_silently_regardless_of_decision() {
-        for decision in [
-            None,
-            Some(PermissionDecision::AllowOnce),
-            Some(PermissionDecision::AllowAlways),
-            Some(PermissionDecision::Deny),
-        ] {
-            let resolution = resolve_permission(true, false, decision);
-            assert!(resolution.allow, "read-only must allow for {decision:?}");
-            assert!(!resolution.remember);
-        }
-    }
-
-    #[test]
     fn already_granted_tool_is_allowed_without_prompting() {
-        let resolution = resolve_permission(false, true, None);
+        let resolution = resolve_permission(true, None);
         assert!(resolution.allow);
         assert!(!resolution.remember);
     }
 
     #[test]
     fn allow_once_allows_without_remembering() {
-        let resolution = resolve_permission(false, false, Some(PermissionDecision::AllowOnce));
+        let resolution = resolve_permission(false, Some(PermissionDecision::AllowOnce));
         assert!(resolution.allow);
         assert!(!resolution.remember);
     }
 
     #[test]
     fn allow_always_allows_and_remembers() {
-        let resolution = resolve_permission(false, false, Some(PermissionDecision::AllowAlways));
+        let resolution = resolve_permission(false, Some(PermissionDecision::AllowAlways));
         assert!(resolution.allow);
         assert!(resolution.remember);
     }
 
     #[test]
     fn deny_refuses_and_does_not_remember() {
-        let resolution = resolve_permission(false, false, Some(PermissionDecision::Deny));
+        let resolution = resolve_permission(false, Some(PermissionDecision::Deny));
         assert!(!resolution.allow);
         assert!(!resolution.remember);
     }
 
     #[test]
-    fn missing_decision_in_read_write_is_treated_as_denial() {
-        let resolution = resolve_permission(false, false, None);
+    fn missing_decision_is_treated_as_denial() {
+        let resolution = resolve_permission(false, None);
         assert!(!resolution.allow);
         assert!(!resolution.remember);
     }

@@ -11,6 +11,7 @@
 //! can panic on malformed input.
 
 use crate::acp::{AcpSession, CLAUDE_ACP_PACKAGE, DEFAULT_CODEX_ACP_BIN, DEFAULT_COPILOT_BIN};
+use crate::mcp::ServerApproval;
 
 /// One way to launch an agent: a `program` looked up on PATH (or an absolute
 /// path) plus the base `args` it is spawned with. The first candidate whose
@@ -66,6 +67,9 @@ pub struct AgentDescriptor {
     /// per-agent capability flag rather than an id check so the behavior lives
     /// with the agent's description, and no other agent's wiring changes.
     pub rejects_client_stdio_mcp: bool,
+    /// How the agent can be told to read notes in a read-only session without
+    /// asking each time (see [`AcpSession::with_server_approval`]).
+    pub server_approval: ServerApproval,
 }
 
 impl AgentDescriptor {
@@ -109,7 +113,8 @@ impl AgentDescriptor {
             ),
         };
         let session = AcpSession::new(program, args)
-            .with_spawn_stdio_mcp_config(self.rejects_client_stdio_mcp);
+            .with_spawn_stdio_mcp_config(self.rejects_client_stdio_mcp)
+            .with_server_approval(self.server_approval);
         if self.setup_hint.is_empty() {
             session
         } else {
@@ -170,6 +175,7 @@ static BUILTIN: &[AgentDescriptor] = &[
         // external stdio servers ride in via `--additional-mcp-config` at spawn
         // time instead (github/copilot-cli#3889; ADR 0012, 2026-09-03 addendum).
         rejects_client_stdio_mcp: true,
+        server_approval: ServerApproval::AllowToolFlag,
     },
     AgentDescriptor {
         id: "claude",
@@ -182,6 +188,7 @@ static BUILTIN: &[AgentDescriptor] = &[
         auth_hint: "Authenticate with your Anthropic / Claude account in Claude Code.",
         min_version: None,
         rejects_client_stdio_mcp: false,
+        server_approval: ServerApproval::ClaudeOptions,
     },
     AgentDescriptor {
         id: "codex",
@@ -193,6 +200,7 @@ static BUILTIN: &[AgentDescriptor] = &[
         auth_hint: "Authenticate with your OpenAI / Codex account in the Codex adapter.",
         min_version: None,
         rejects_client_stdio_mcp: false,
+        server_approval: ServerApproval::Ask,
     },
     AgentDescriptor {
         id: "gemini",
@@ -204,6 +212,7 @@ static BUILTIN: &[AgentDescriptor] = &[
         auth_hint: "Authenticate with your Google account in the Gemini CLI.",
         min_version: None,
         rejects_client_stdio_mcp: false,
+        server_approval: ServerApproval::Ask,
     },
     AgentDescriptor {
         id: "opencode",
@@ -215,6 +224,7 @@ static BUILTIN: &[AgentDescriptor] = &[
         auth_hint: "Authenticate with your configured provider in the OpenCode CLI.",
         min_version: None,
         rejects_client_stdio_mcp: false,
+        server_approval: ServerApproval::Ask,
     },
 ];
 
@@ -329,6 +339,24 @@ mod tests {
         // A binary override does not change the capability.
         let copilot = descriptor("copilot").unwrap().session(Some("/opt/copilot"));
         assert!(copilot.injects_stdio_mcp_at_spawn());
+    }
+
+    #[test]
+    fn only_agents_that_can_be_told_read_notes_without_asking() {
+        let told = [
+            ("copilot", ServerApproval::AllowToolFlag),
+            ("claude", ServerApproval::ClaudeOptions),
+        ];
+        for agent in builtin_registry() {
+            let expected = told.iter().find(|(id, _)| *id == agent.id);
+            let expected = expected.map_or(ServerApproval::Ask, |(_, approval)| *approval);
+            assert_eq!(
+                agent.session(None).server_approval,
+                expected,
+                "{}",
+                agent.id
+            );
+        }
     }
 
     #[test]
