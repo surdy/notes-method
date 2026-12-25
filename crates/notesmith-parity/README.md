@@ -220,7 +220,7 @@ corpus without its shared notes and the older fixtures:
 | Metadata, single fields that Obsidian fills | 275 of 4435 |
 | Metadata, whole notes | 0 of 2246 |
 
-In 257 more cases only Notesmith has something, most often unresolved links. The committed list of
-known failures is the exact record. It has 8889 cases: 4472 pages, 4160 fields and those 257. Most pages
+In 256 more cases only Notesmith has something, most often unresolved links. The committed list of
+known failures is the exact record. It has 8888 cases: 4472 pages, 4160 fields and those 256. Most pages
 already differ in their first element, because Obsidian gives it a `dir` and Notesmith does not.
 `report` has the scores of each set and each feature.
