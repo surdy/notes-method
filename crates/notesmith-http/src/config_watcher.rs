@@ -1034,10 +1034,25 @@ mod tests {
         }
         assert!(!path.exists(), "a request created the folder");
 
-        // The folder goes after the vault was loaded, and nobody has noticed yet.
+        // Reading would wait for a drive that is known to hang, but not for any other check.
         fs::create_dir(path).unwrap();
         fs::write(path.join("Note.md"), "# Note\n").unwrap();
         look(&state, &vault_watchers).await;
+        let problems = state.read().await.vault_problems.clone();
+        for (seconds, status) in [(60, 503), (0, 200)] {
+            let ago = Duration::from_secs(seconds);
+            let sender = problems.has_check("work", path, ago, None);
+            let request = Request::builder()
+                .uri("/api/v/work/notes/Note.md")
+                .header("host", "localhost")
+                .body(Body::empty())
+                .unwrap();
+            let response = router.clone().oneshot(request).await.unwrap();
+            assert_eq!(response.status(), status, "{seconds}");
+            drop(sender);
+        }
+
+        // The folder goes after the vault was loaded, and nobody has noticed yet.
         vault_watchers.lock().await.clear();
         fs::remove_dir_all(path).unwrap();
         for left in ["nothing", "folder"] {

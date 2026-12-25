@@ -321,6 +321,25 @@ impl VaultProblems {
         }
     }
 
+    /// As if a check of the folder had started `ago`, with this answer until now.
+    #[cfg(test)]
+    pub(crate) fn has_check(
+        &self,
+        vault_name: &str,
+        path: &Path,
+        ago: Duration,
+        answer: Option<Result<(), FolderProblem>>,
+    ) -> watch::Sender<Option<Result<(), FolderProblem>>> {
+        let (sender, answer) = watch::channel(answer);
+        let running = RunningCheck {
+            path: path.to_path_buf(),
+            started: Instant::now() - ago,
+            answer,
+        };
+        lock(&self.checks).insert(vault_name.to_string(), running);
+        sender
+    }
+
     #[cfg(not(test))]
     fn answer_time(&self) -> Duration {
         ANSWER_TIME
@@ -399,17 +418,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path();
         let problems = VaultProblems::default();
-        let earlier = |path: &Path, answer| {
-            let (sender, answer) = watch::channel(answer);
-            let (path, started) = (path.to_path_buf(), Instant::now() - ANSWER_TIME);
-            let running = RunningCheck {
-                path,
-                started,
-                answer,
-            };
-            lock(&problems.checks).insert("work".to_string(), running);
-            sender
-        };
+        let earlier = |path: &Path, answer| problems.has_check("work", path, ANSWER_TIME, answer);
 
         // It is over, but its thread is not yet.
         let _sender = earlier(path, Some(Err(problem(path, Kind::Missing))));
@@ -421,6 +430,11 @@ mod tests {
         assert!(problems.no_answer("work", path).is_none());
         assert!(problems.is_usable("work", path).await);
 
+        let _sender = problems.has_check("work", path, Duration::ZERO, None);
+        assert!(
+            problems.no_answer("work", path).is_none(),
+            "it has just begun"
+        );
         let _sender = earlier(path, None);
         assert!(problems.no_answer("work", path).is_some());
         assert!(!problems.is_usable("work", path).await);
