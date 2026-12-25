@@ -72,7 +72,7 @@ impl Inlines {
         };
         // Everything from here to `place` is text.
         let mut text = place;
-        // Where what is in the innermost inline starts, or all.
+        // Where what is in the last inline starts, or all. Behind that one nothing is there any more.
         let mut start_inside = place.at;
         let mut around = Around::default();
         if tree.is_in_item() && starts_code_after_box(first.text(source)) {
@@ -203,7 +203,6 @@ impl Inlines {
                             after: found.after,
                             known,
                             link: Some(found),
-                            start_inside,
                         });
                         self.is_link_open = true;
                         // `known` stays: no address starts here before a `</a>`, which is the end of all that is known.
@@ -322,7 +321,6 @@ impl Inlines {
                         after: found.after,
                         known,
                         link: None,
-                        start_inside,
                     });
                     known = known.inside();
                     content.end = found.to;
@@ -340,7 +338,6 @@ impl Inlines {
                         };
                         content.end = outer.end;
                         known = outer.known;
-                        start_inside = outer.start_inside;
                         if let Some(link) = outer.link {
                             add_rest(&content, &link, tree, steps);
                             // It was not set before, or there would be no link.
@@ -433,8 +430,6 @@ struct Outer {
     known: Known,
     /// What the content belongs to, if it is a link.
     link: Option<Found>,
-    /// Where all that is in it starts.
-    start_inside: u32,
 }
 
 /// Where the content of code starts and ends, and where the markers after it end.

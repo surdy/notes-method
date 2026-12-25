@@ -723,6 +723,8 @@ fn comment(
         Some((index + 1, line.start + offset(at?)))
     });
     let count = end.map_or(lines.len(), |(count, _)| count);
+    // By `comments/boundary-around-id-in-one-never-closed`, but captured since: without a line ending there is one.
+    let can_have_id = end.is_some() || !lines.iter().last().is_some_and(|line| line.is_ended());
     let inside = pieces.get_mut(..count)?;
     inside.first_mut()?.start += offset(mark);
     let last = inside.last_mut()?;
@@ -732,8 +734,7 @@ fn comment(
         rest.start = at + 2;
     }
     if tree.open(Kind::Comment, start) {
-        // By `comments/boundary-around-id-in-one-never-closed`.
-        inlines.parse(source, inside, end.is_some(), tree, steps);
+        inlines.parse(source, inside, can_have_id, tree, steps);
         tree.close(end.map_or(within.end, |(_, at)| at + 2));
     }
     if end.is_some() && rest.start < rest.text_end {

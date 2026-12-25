@@ -87,9 +87,13 @@ fn anywhere_else_it_is_text() {
     // Something follows it in its comment.
     check("%%\n\na\n\n^b\n\n%%\n", &[]);
     // Captured, but not in the corpus yet: only right before the mark at the end.
-    for source in ["%%\na ^b\n%%\n", "%%\na ^b\n", "%%\na ^b"] {
+    for source in ["%%\na ^b\n%%\n", "%%\na ^b\n", "- a\n  %%\n  b ^c\n\n- d\n"] {
         check(source, &[]);
     }
+    // Or at the end of one never closed, if no line ending of the note, or of the item, is behind it.
+    check("%%\na ^b", &[("b", "s0 0:0-1:4")]);
+    check("%%\n\n^e", &[("e", "s0 0:0-2:2")]);
+    check("- a\n  %%\n  b ^c\n", &[("c", "i0 0:0-2:6")]);
     check("%%\na ^b%%\n", &[("b", "s0 0:0-1:6")]);
     for source in ["c %%^a%%\n", "c %% ^a%%\n", "%% ^a%% b\n"] {
         assert_eq!(ids(source).len(), 1, "{source:?}");
