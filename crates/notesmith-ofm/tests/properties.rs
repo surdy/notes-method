@@ -546,9 +546,12 @@ fn values_have_places() {
 fn links() {
     let links = |yaml: &str| {
         with(yaml, |metadata| {
-            assert_eq!(metadata.resolved_links, []);
-            assert_eq!(metadata.unresolved_links, []);
             assert_eq!(metadata.links, []);
+            // links/link-properties/list: they count like those in the text.
+            let count = metadata.unresolved_links.iter().map(|(_, count)| count);
+            let count = count.sum::<u32>() as usize;
+            assert_eq!(count, metadata.frontmatter_links.len());
+            assert_eq!(metadata.resolved_links, []);
             let links = metadata.frontmatter_links.iter();
             let source = note(yaml);
             let shown = links.map(|it| {

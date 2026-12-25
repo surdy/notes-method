@@ -20,7 +20,7 @@ pub struct Metadata<'s> {
     pub sections: Vec<Section>,
     /// Also there if its YAML is empty or wrong.
     pub frontmatter: Option<Frontmatter<'s>>,
-    /// Those that are all of a text in the properties, in the order of these. They count in no list of files.
+    /// Those that are all of a text in the properties, in the order of these.
     pub frontmatter_links: Vec<PropertyLink>,
     /// Those that are outermost blocks, not in a quote or a list.
     pub headings: Vec<Heading<'s>>,
@@ -432,10 +432,12 @@ pub fn extract<'s>(
     metadata.block_ids.extend(of_items);
     let mut paths = Vec::new();
     paths
-        .try_reserve_exact(links + embeds)
+        .try_reserve_exact(links + embeds + metadata.frontmatter_links.len())
         .map_err(out_of_memory)?;
     let named = metadata.links.iter().chain(&metadata.embeds);
-    paths.extend(named.map(|link| wikilink::path(&link.link)));
+    let named = named.map(|link| &*link.link);
+    let of_properties = metadata.frontmatter_links.iter().map(|link| &*link.link);
+    paths.extend(named.chain(of_properties).map(wikilink::path));
     paths.sort_unstable();
     for same in paths.chunk_by(|a, b| a == b) {
         let link = same.first().copied().unwrap_or_default();
