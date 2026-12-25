@@ -3709,6 +3709,7 @@ dependencies = [
  "serde_yaml",
  "tempfile",
  "thiserror 2.0.18",
+ "tokio",
 ]
 
 [[package]]
@@ -3752,11 +3753,13 @@ dependencies = [
  "insta",
  "minijinja",
  "notesmith-core",
+ "notesmith-query",
  "notesmith-vault",
  "rusqlite",
  "serde",
  "serde_json",
  "serde_yaml",
+ "tempfile",
  "thiserror 2.0.18",
  "tokio",
  "tracing",

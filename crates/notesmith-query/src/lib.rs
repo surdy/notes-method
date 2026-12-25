@@ -2,6 +2,7 @@
 
 mod executor;
 mod formatter;
+mod functions;
 mod request;
 
 pub use executor::*;

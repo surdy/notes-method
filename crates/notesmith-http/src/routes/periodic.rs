@@ -14,7 +14,7 @@ use serde_json::{Value, json};
 use crate::events::{self, EventType, VaultEvent};
 use crate::server::{SharedAppState, VaultState};
 
-use super::helpers::{internal_error, note_error, note_or_internal_error};
+use super::helpers::{internal_error, note_error, note_or_internal_error, renderer, vault};
 
 #[derive(Debug, Default, Deserialize)]
 pub struct CurrentPeriodicQuery {
@@ -37,21 +37,16 @@ pub async fn get_current_periodic_note(
 ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
     let kind = parse_period_kind(&kind)?;
     let target_date = shift_period_date(kind, chrono::Local::now().date_naive(), query.offset);
-    let state = state.read().await;
-    let vault = state.vaults.get(&vault_name).ok_or_else(|| {
-        (
-            StatusCode::NOT_FOUND,
-            Json(json!({ "error": format!("vault not found: {vault_name}") })),
-        )
-    })?;
-
+    let renderer = renderer(&state, &vault_name).await?;
     let note = crate::scheduler::resolve_periodic_note(
-        &vault.vault_config.load().periodic,
+        &renderer.config.periodic,
         kind,
         target_date,
-        &vault.template_engine,
+        &renderer.templates,
     )
     .map_err(internal_error)?;
+    let state = state.read().await;
+    let vault = vault(&state, &vault_name)?;
     let absolute = VaultPath::new(&note.path)
         .resolve(&vault.root)
         .map_err(note_error)?;
@@ -75,24 +70,18 @@ pub async fn ensure_current_periodic_note(
 ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
     let kind = parse_period_kind(&kind)?;
     let target_date = shift_period_date(kind, chrono::Local::now().date_naive(), query.offset);
-    let state = state.read().await;
-    let vault = state.vaults.get(&vault_name).ok_or_else(|| {
-        (
-            StatusCode::NOT_FOUND,
-            Json(json!({ "error": format!("vault not found: {vault_name}") })),
-        )
-    })?;
-
-    let config = vault.vault_config.load();
+    let renderer = renderer(&state, &vault_name).await?;
     let ensured = crate::scheduler::ensure_periodic_note(
-        &vault.root,
-        &config.periodic,
+        &renderer.root,
+        &renderer.config.periodic,
         kind,
         target_date,
-        &vault.template_engine,
-        &vault.engine,
+        &renderer.templates,
+        &renderer.engine,
     )
     .map_err(note_or_internal_error)?;
+    let state = state.read().await;
+    let vault = vault(&state, &vault_name)?;
 
     if let Some(path) = ensured.created_path.as_deref() {
         refresh_indexes(vault, &vault_name, path).map_err(internal_error)?;
