@@ -15,6 +15,7 @@
 	import { vaultStore } from '$lib/stores.svelte';
 
 	let html = $state('');
+	let source = $state('');
 	let frontmatter = $state<Record<string, unknown>>({});
 	let tasks = $state<NoteTask[]>([]);
 	let loading = $state(false);
@@ -34,7 +35,8 @@
 		noteHtml(
 			(settingsStore.draftConfig?.editor.hide_duplicate_h1 ?? true)
 				? stripFirstH1IfMatchesTitle(html, title)
-				: html
+				: html,
+			source
 		)
 	);
 
@@ -43,6 +45,7 @@
 			void loadNote(path);
 		} else {
 			html = '';
+			source = '';
 			frontmatter = {};
 			tasks = [];
 		}
@@ -76,6 +79,7 @@
 			if (path !== notePath) return;
 
 			html = htmlRes;
+			source = noteRes.body;
 			frontmatter = noteRes.frontmatter ?? {};
 			tasks = noteRes.tasks ?? [];
 		} catch (cause) {
@@ -133,7 +137,7 @@
 
 	// A link inside the vault must not load another page into the window.
 	function handlePlainLink(event: MouseEvent, link: HTMLAnchorElement | SVGAElement | null) {
-		const href = localLink(link?.getAttribute('href') ?? '');
+		const href = link?.getAttribute('data-path') ?? localLink(link?.getAttribute('href') ?? '');
 		if (!href) return;
 
 		event.preventDefault();

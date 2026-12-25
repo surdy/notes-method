@@ -14,9 +14,28 @@ export const NOTE_CLASS = 'note-html';
 /** What the renderer of notesmith-html writes and `NoteViewer` reads. */
 const NOTE_DATA = ['data-target', 'data-task', 'data-callout', 'data-callout-fold', 'data-fold'];
 
-/** Addresses without a scheme, and schemes that only ever open another page or program. */
-const SAFE_ADDRESS =
-	/^(?:(?:https?|mailto|tel|sms|ftp|obsidian|notesmith|zotero|geo):|[^a-z]|[a-z+.-]+(?:[^a-z+.\-:]|$))/i;
+/** Links that open another page or program. The windows of the desktop app have the same list. */
+const OUTSIDE = ['http', 'https', 'mailto', 'tel', 'sms', 'obsidian', 'notesmith', 'zotero'];
+
+/** Those, and addresses without a scheme. */
+const SAFE_ADDRESS = new RegExp(
+	`^(?:(?:${OUTSIDE.join('|')}):|[^a-z]|[a-z+.-]+(?:[^a-z+.\\-:]|$))`,
+	'i'
+);
+
+/** No note needs more, and the time that browsers take grows with the square of these. */
+const MAX_ATTRIBUTES = 200;
+const MAX_UNCLOSED = 5000;
+const MAX_DEPTH = 500;
+
+/** One attribute of a tag, from where the last one ended. */
+const ATTRIBUTE = /[\s/]*(?:=?[^\s/>=]+|=)(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>"'][^\s>]*))?/y;
+
+/** Elements without an end tag, or that the next one closes. */
+const CLOSED_BY_ITSELF = new Set([
+	...['area', 'br', 'col', 'embed', 'hr', 'img', 'input', 'source', 'track', 'wbr'],
+	...['p', 'li', 'dt', 'dd', 'tr', 'td', 'th', 'thead', 'tbody', 'tfoot', 'colgroup']
+]);
 
 const NOTE: Config = {
 	USE_PROFILES: { html: true, svg: true, svgFilters: true, mathMl: true },
@@ -68,19 +87,27 @@ function purify(): DOMPurify {
 	return purifier;
 }
 
-/** The HTML of a note, for the page. */
-export function noteHtml(html: string): string {
-	return cleanNote(html, { styles: true, frames: true }).innerHTML;
+/** The HTML of a note, for the page. A note that is too much for the browser shows its `source`. */
+export function noteHtml(html: string, source = ''): string {
+	const reason = tooLarge(html);
+	if (reason !== null) {
+		const text = document.createElement('pre');
+		text.textContent = source;
+		return `<p><strong>This note is shown as text, because ${reason}.</strong></p>${text.outerHTML}`;
+	}
+	return cleanNote(html, { page: true }).innerHTML;
 }
 
 /** A note rendered as a whole document, for the clipboard. */
 export function noteDocument(html: string): string {
+	const reason = tooLarge(html);
+	if (reason !== null) throw new Error(`This note cannot be copied, because ${reason}.`);
 	const rendered = new DOMParser().parseFromString(html, 'text/html');
 	const styles = [...rendered.head.querySelectorAll('style')]
 		.map((style) => style.textContent ?? '')
-		.filter((css) => !/<|@import|url\(/i.test(css))
+		.filter((css) => !/[<\\]|@import|url\(|src\(|image-set/i.test(css))
 		.map((css) => `<style>${css}</style>`);
-	const body = cleanNote(rendered.body.innerHTML, { styles: false, frames: false }).innerHTML;
+	const body = cleanNote(rendered.body.innerHTML, { page: false }).innerHTML;
 	return `<!DOCTYPE html>\n<html>\n<head>\n<meta charset="utf-8">\n${styles.join('\n')}\n</head>\n<body>${body}</body>\n</html>`;
 }
 
@@ -96,6 +123,8 @@ export function codeHtml(html: string): string {
 
 /** The path of a link inside the vault or the note, or `null` when it leads elsewhere. */
 export function localLink(href: string): string | null {
+	// Such as `https:host`, which a base with the same scheme would take for a path.
+	if (URL.canParse(href)) return null;
 	const here = 'https://note.invalid';
 	try {
 		if (new URL(href, `${here}/note/`).origin !== here) return null;
@@ -105,13 +134,14 @@ export function localLink(href: string): string | null {
 	return href.trim();
 }
 
-function cleanNote(html: string, keep: { styles: boolean; frames: boolean }): HTMLElement {
+/** For the `page` of the app, or for other programs. */
+function cleanNote(html: string, { page }: { page: boolean }): HTMLElement {
 	// `RETURN_DOM` gives a document of its own, in which nothing loads.
 	const body = purify().sanitize(html, NOTE) as unknown as HTMLElement;
 
 	for (const style of body.querySelectorAll('style')) {
 		const css =
-			keep.styles && style instanceof HTMLStyleElement ? noteStyles(style.textContent ?? '') : '';
+			page && style instanceof HTMLStyleElement ? noteStyles(style.textContent ?? '') : '';
 		if (css) style.textContent = css;
 		else style.remove();
 	}
@@ -122,18 +152,67 @@ function cleanNote(html: string, keep: { styles: boolean; frames: boolean }): HT
 		// An id becomes a property of `window`, where the app looks for the desktop shell.
 		if (named.id.startsWith('__')) named.removeAttribute('id');
 	}
-	for (const element of body.querySelectorAll('*')) prepareAddress(element);
+	for (const element of body.querySelectorAll('*')) prepareAddress(element, page);
 	for (const frame of body.querySelectorAll('iframe')) {
-		if (!keep.frames || !prepareFrame(frame)) frame.remove();
+		if (!page || !prepareFrame(frame)) frame.remove();
 	}
 	return body;
+}
+
+/** Why the browser would need too long for a note, or `null`. */
+export function tooLarge(html: string): string | null {
+	// The parser alone can take minutes, so this looks at the text first. Every place where a tag
+	// could start counts, whether or not the parser would see one there.
+	const open = new Map<string, number>();
+	let unclosed = 0;
+	let steps = 0;
+	for (const { 0: tag, 1: slash, 2: name, index } of html.matchAll(/<(\/?)([a-z][^\s/>]*)/gi)) {
+		const element = name.toLowerCase();
+		if (slash) {
+			const count = open.get(element) ?? 0;
+			if (count > 0) {
+				open.set(element, count - 1);
+				unclosed -= 1;
+			}
+			continue;
+		}
+		if (!CLOSED_BY_ITSELF.has(element)) {
+			open.set(element, (open.get(element) ?? 0) + 1);
+			unclosed += 1;
+			if (unclosed > MAX_UNCLOSED) return 'its elements are nested too deeply';
+		}
+		let end = index + tag.length;
+		for (let count = 0; ; count += 1) {
+			ATTRIBUTE.lastIndex = end;
+			if (!ATTRIBUTE.test(html)) break;
+			if (count >= MAX_ATTRIBUTES) return 'an element has too many attributes';
+			end = ATTRIBUTE.lastIndex;
+		}
+		steps += end - index;
+		if (steps > 20 * html.length + 100_000) return 'its HTML is not well formed';
+	}
+
+	const { body } = new DOMParser().parseFromString(html, 'text/html');
+	const walker = document.createTreeWalker(body, NodeFilter.SHOW_ELEMENT);
+	let depth = 0;
+	for (;;) {
+		if (walker.firstChild()) {
+			depth += 1;
+			if (depth > MAX_DEPTH) return 'its elements are nested too deeply';
+			continue;
+		}
+		while (!walker.nextSibling()) {
+			if (!walker.parentNode() || depth === 0) return null;
+			depth -= 1;
+		}
+	}
 }
 
 /**
  * Only `a` of HTML is a link. In SVG and MathML other elements can be one too, any element of
  * MathML even, so an address stays only where it is known what it does.
  */
-function prepareAddress(element: Element) {
+function prepareAddress(element: Element, page: boolean) {
 	const isLink = element.namespaceURI === HTML && element.localName === 'a';
 	for (const attribute of [...element.attributes]) {
 		if (!/(?:^|:)href$/i.test(attribute.name)) continue;
@@ -145,18 +224,33 @@ function prepareAddress(element: Element) {
 		if (!keep) element.removeAttributeNode(attribute);
 	}
 	element.removeAttribute('target');
-	if (isLink) prepareLink(element);
+	if (isLink) prepareLink(element, page);
 }
 
-function prepareLink(link: Element) {
+function prepareLink(link: Element, page: boolean) {
 	link.removeAttribute('download');
 	const href = link.getAttribute('href');
 	if (href === null) return;
-	if (localLink(href) !== null) return;
+	const path = localLink(href);
+	if (path === '') link.removeAttribute('href');
+	if (path !== null) {
+		if (page && !/^(?:#|$)/.test(path)) {
+			// `NoteViewer` opens the note. As an address it would be a page of the app, and menus of
+			// the browser would load that.
+			link.setAttribute('data-path', path);
+			link.setAttribute('href', '#');
+		}
+		return;
+	}
 	// `//host` means the scheme of the page, which in the desktop app is its own.
-	const address = new URL(href, 'https://note.invalid/');
-	if (!['http:', 'https:', 'ftp:'].includes(address.protocol)) return;
-	if (!/^(?:https?|ftp):\/\//i.test(href)) link.setAttribute('href', address.href);
+	const address = URL.canParse(href) ? new URL(href) : new URL(href, 'https://note.invalid/');
+	const scheme = address.protocol.slice(0, -1);
+	if (!OUTSIDE.includes(scheme)) {
+		link.removeAttribute('href');
+		return;
+	}
+	if (!/^https?$/.test(scheme)) return;
+	if (!/^https?:\/\//i.test(href)) link.setAttribute('href', address.href);
 	// The window of the app stays where it is.
 	link.setAttribute('target', '_blank');
 	link.setAttribute('rel', 'noopener noreferrer');
@@ -197,13 +291,33 @@ function noteStyles(css: string): string {
 function noteRule(rule: CSSRule): string {
 	let text = '';
 	if (rule instanceof CSSStyleRule) {
-		// With `&` a selector could name what is outside the note.
-		if (rule.selectorText.includes('&')) return '';
+		if (!staysInNote(rule.selectorText)) return '';
 		text = `.${NOTE_CLASS} { ${rule.selectorText} { ${rule.style.cssText} } }`;
 	} else if (rule instanceof CSSMediaRule) {
 		text = `@media ${rule.media.mediaText} {\n${[...rule.cssRules].map(noteRule).join('\n')}\n}`;
 	} else if (rule instanceof CSSSupportsRule) {
 		text = `@supports ${rule.conditionText} {\n${[...rule.cssRules].map(noteRule).join('\n')}\n}`;
 	}
-	return /<|\/\*/.test(text) ? '' : text;
+	// Strings can hold anything, and `</style>` in one would end the element.
+	return text.includes('<') ? '' : text;
+}
+
+/**
+ * Whether a selector looks only at the note, below `.note-html`. `:is(body:has(…) p)` would match
+ * by what is anywhere in the page, and a picture in the rule could report it.
+ */
+export function staysInNote(selector: string): boolean {
+	let rest = selector
+		.replace(/\\[0-9a-f]{1,6}\s?|\\./gi, 'x')
+		.replace(/"[^"]*"/g, '')
+		.replace(/\[[^[\]]*\]/g, '');
+	if (rest.includes('&')) return false;
+	// From the inside out, drop what looks at one element or at its place among its siblings.
+	const harmless =
+		/:(?:(?:is|where|not)\([^()\s>+~|,]*(?:,\s*[^()\s>+~|,]*)*\)|nth-[a-z-]+\((?:[-+\dn\s]*|even|odd)\)|(?:lang|dir)\([^()]*\))/gi;
+	for (let before = ''; before !== rest; ) {
+		before = rest;
+		rest = rest.replace(harmless, 'x');
+	}
+	return !/[()[\]"]/.test(rest);
 }
