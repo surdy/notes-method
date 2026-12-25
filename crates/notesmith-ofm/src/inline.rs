@@ -496,9 +496,9 @@ fn highlight(
 /// Finds maths in a text.
 #[derive(Default)]
 struct Dollars {
-    /// Where the next `$` is that can end it, and the next `$$`.
+    /// Where the next `$` is that can end it. For `$$` that need not be kept: behind one without an end there is no other,
+    /// or it is behind the end of what the first is in.
     one: Answer<Place>,
-    two: Answer<Place>,
 }
 
 impl Dollars {
@@ -510,13 +510,18 @@ impl Dollars {
         start: Place,
         steps: &mut Steps,
     ) -> (u32, Option<marks::Found>) {
-        let (length, answer) = match content.rest(start) {
-            [b'$', b'$', ..] => (2, &mut self.two),
+        let length = match content.rest(start) {
+            [b'$', b'$', ..] => 2,
             [_, b' ' | b'\t', ..] => return (1, None),
-            _ => (1, &mut self.one),
+            _ => 1,
         };
         let from = start.after(length);
-        let to = answer.get(from, || find_dollars(content, from, length == 2, steps));
+        let to = if length == 2 {
+            find_dollars(content, from, true, steps).1
+        } else {
+            let find = || find_dollars(content, from, false, steps);
+            self.one.get(from, find)
+        };
         let to = to.filter(|to| to.at + length <= content.end.at);
         let found = to.map(|to| marks::Found {
             from: start.after(length),
