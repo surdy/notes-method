@@ -7,6 +7,7 @@ use crate::inline::{Inlines, Reading, add_part, add_parts};
 use crate::raw_html::{self, End};
 use crate::source::{Content, Lines, Piece, Place, Steps, offset};
 use crate::table::table;
+use crate::tag;
 use crate::tree::{Builder, Kind, Refusal};
 
 /// Adds the frontmatter, if there is any, and returns the lines after it.
@@ -721,6 +722,7 @@ fn paragraph(
     tree: &mut Builder,
     steps: &mut Steps,
 ) -> usize {
+    let is_hidden = hidden_until.is_some();
     let more = lines.skip(1).iter();
     let continues = |line: &Piece| {
         if steps.are_too_many() {
@@ -735,6 +737,20 @@ fn paragraph(
     };
     let count = 1 + more.take_while(continues).count();
     let lines = lines.take(count).pieces();
+    if let [line] = lines {
+        // The block before it has this id. Without one it is text, by `block-ids/boundary-alone`.
+        let has_before = !matches!(tree.last(), None | Some(Kind::Frontmatter));
+        let text = line.text(source);
+        let id = text.trim_start_matches([' ', '\t']);
+        if has_before && !is_hidden && tag::is_block_id(id, steps) {
+            tree.leaf(
+                Kind::BlockId,
+                line.text_end - offset(id.len()),
+                line.text_end,
+            );
+            return count;
+        }
+    }
     if let (Some(first), Some(last)) = (lines.first(), lines.last()) {
         if tree.open(Kind::Paragraph, first.start) {
             inlines.parse(source, lines, tree, steps);
@@ -742,6 +758,11 @@ fn paragraph(
         }
     }
     count
+}
+
+/// Whether a block of code starts here.
+pub(crate) fn starts_fence(line: &str) -> bool {
+    opening_fence(line).is_some()
 }
 
 /// Whether a line that follows one of a paragraph belongs to it too.

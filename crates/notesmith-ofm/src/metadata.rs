@@ -26,6 +26,11 @@ pub struct Metadata<'s> {
     /// What stands in the note itself, such as pictures of the vault. In order too. So far it lacks those in
     /// double brackets.
     pub embeds: Vec<Link<'s>>,
+    /// Those in texts, in order. Not those that properties name.
+    pub tags: Vec<Tag<'s>>,
+    /// First the ids of sections, and then those of items, each in the order of the note. Obsidian finds ids whatever
+    /// their case, and the last of those that are the same.
+    pub block_ids: Vec<BlockId<'s>>,
     /// All definitions, whether or not something refers to them, and also those whose name is taken. In order too.
     pub reference_links: Vec<ReferenceLink>,
     /// How many links lead to each file, by the path that the resolver gave, and in the order of the
@@ -70,6 +75,35 @@ pub struct Link<'s> {
     pub shown: Cow<'s, str>,
     /// With its brackets and its address.
     pub position: Position,
+}
+
+/// A tag in a text.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Tag<'s> {
+    /// With its `#`, and as it stands in the note, also if another one differs only in case.
+    pub tag: &'s str,
+    /// All of it.
+    pub position: Position,
+}
+
+/// A name that a link can have after `#^`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BlockId<'s> {
+    /// Without its `^`, and as it stands in the note.
+    pub id: &'s str,
+    /// What it names.
+    pub block: Named,
+    /// That of the block, not of the id.
+    pub position: Position,
+}
+
+/// What a [`BlockId`] names, by its place in a list.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Named {
+    /// One of [`Metadata::sections`].
+    Section(usize),
+    /// One of [`Metadata::list_items`].
+    Item(usize),
 }
 
 /// What a definition says about a name that references can have.
@@ -186,12 +220,16 @@ pub fn extract<'s>(
     let is_link = |id: &NodeId| matches!(note.kind(*id), Kind::Wikilink | Kind::Link);
     let is_embed = |id: &NodeId| note.kind(*id) == Kind::Image;
     let is_definition = |id: &NodeId| note.kind(*id) == Kind::Definition;
+    let is_tag = |id: &NodeId| note.kind(*id) == Kind::Tag;
+    let is_block_id = |id: &NodeId| note.kind(*id) == Kind::BlockId;
     let is_heading = |id: &NodeId| matches!(note.kind(*id), Kind::Heading(_));
-    let (sections, headings, links, embeds, definitions) = (
+    let (sections, headings, links, embeds, tags, block_ids, definitions) = (
         note.children(note.root()).count(),
         note.children(note.root()).filter(is_heading).count(),
         note.walk().filter(is_link).count(),
         note.walk().filter(is_embed).count(),
+        note.walk().filter(is_tag).count(),
+        note.walk().filter(is_block_id).count(),
         note.walk().filter(is_definition).count(),
     );
     let out_of_memory = |_| Refusal::OutOfMemory;
@@ -212,6 +250,18 @@ pub fn extract<'s>(
         .try_reserve_exact(embeds)
         .map_err(out_of_memory)?;
     metadata
+        .tags
+        .try_reserve_exact(tags)
+        .map_err(out_of_memory)?;
+    metadata
+        .block_ids
+        .try_reserve_exact(block_ids)
+        .map_err(out_of_memory)?;
+    let mut of_items = Vec::new();
+    of_items
+        .try_reserve_exact(block_ids)
+        .map_err(out_of_memory)?;
+    metadata
         .reference_links
         .try_reserve_exact(definitions)
         .map_err(out_of_memory)?;
@@ -221,6 +271,16 @@ pub fn extract<'s>(
     let mut points = Points::new(source)?;
     add_list_items(note, &mut metadata.list_items, &mut points)?;
     for id in note.children(note.root()) {
+        // It is no section, but names the one before it.
+        if let Some(section) = metadata.sections.last().filter(|_| is_block_id(&id)) {
+            metadata.block_ids.push(BlockId {
+                id: note.source(id).trim_start_matches('^'),
+                block: Named::Section(metadata.sections.len() - 1),
+                position: section.position,
+            });
+            continue;
+        }
+        let ids_before = metadata.block_ids.len();
         let start = points.point(note.span(id).start);
         for id in std::iter::once(id).chain(note.descendants(id)) {
             if is_definition(&id) {
@@ -229,6 +289,40 @@ pub fn extract<'s>(
                 metadata.reference_links.push(ReferenceLink {
                     id: text(Kind::Label)?,
                     link: text(Kind::Destination)?,
+                    position: points.position(note, id),
+                });
+            }
+            if is_block_id(&id) {
+                let mut above = std::iter::successors(note.parent(id), |id| note.parent(*id));
+                let item = above.find(|id| note.kind(*id) == Kind::Item);
+                let item = item.and_then(|id| {
+                    let start = note.span(id).start;
+                    let items = &metadata.list_items;
+                    let find = |it: &ListItem| (it.position.start.byte as usize).cmp(&start);
+                    let at = items.binary_search_by(find).ok()?;
+                    items.get(at).map(|item| (at, item.position))
+                });
+                let section = (metadata.sections.len(), Position { start, end: start });
+                let list = if item.is_some() {
+                    &mut of_items
+                } else {
+                    &mut metadata.block_ids
+                };
+                let block = if item.is_some() {
+                    Named::Item
+                } else {
+                    Named::Section
+                };
+                let (at, position) = item.unwrap_or(section);
+                list.push(BlockId {
+                    id: note.source(id).trim_start_matches('^'),
+                    block: block(at),
+                    position,
+                });
+            }
+            if is_tag(&id) {
+                metadata.tags.push(Tag {
+                    tag: note.source(id),
                     position: points.position(note, id),
                 });
             }
@@ -256,6 +350,9 @@ pub fn extract<'s>(
         }
         let end = points.point(note.span(id).end);
         let position = Position { start, end };
+        for block in metadata.block_ids.iter_mut().skip(ids_before) {
+            block.position = position;
+        }
         let kind = match note.kind(id) {
             Kind::Frontmatter => {
                 let yaml = note.first_child(id).map_or("", |yaml| note.source(yaml));
@@ -281,6 +378,7 @@ pub fn extract<'s>(
         };
         metadata.sections.push(Section { kind, position });
     }
+    metadata.block_ids.extend(of_items);
     let mut paths = Vec::new();
     paths
         .try_reserve_exact(links + embeds)
