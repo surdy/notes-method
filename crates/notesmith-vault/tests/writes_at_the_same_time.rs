@@ -1,8 +1,8 @@
 //! Several requests save notes at the same moment, each through an engine of its own.
 
-use std::{fs, path::Path, sync::Barrier, thread};
+use std::{collections::HashSet, fs, path::Path, sync::Barrier, thread, time::Duration};
 
-use notesmith_core::{VaultEngine, VaultPath};
+use notesmith_core::{VaultEngine, VaultPath, WriteResult};
 use notesmith_vault::{NativeVaultEngine, rewrite_wikilinks};
 
 const THREADS: usize = 8;
@@ -93,5 +93,158 @@ fn a_note_whose_links_are_rewritten_by_several_at_once_is_never_cut_off() {
             }
         });
         assert_eq!(files(root.path()), 1);
+    }
+}
+
+/// Whoever has the note open reads the old text to its end. The file itself never changes.
+#[cfg(unix)]
+#[test]
+fn a_save_never_writes_into_the_note_itself() {
+    let root = tempfile::tempdir().unwrap();
+    let path = VaultPath::new("n.md");
+    let note = root.path().join("n.md");
+    let kept = tempfile::tempdir().unwrap();
+    let before = kept.path().join("before");
+    let old = "[[old]] before";
+    for change in ["save", "rewrite"] {
+        fs::write(&note, old).unwrap();
+        // Another name of the same file.
+        let _ = fs::remove_file(&before);
+        fs::hard_link(&note, &before).unwrap();
+        if change == "save" {
+            NativeVaultEngine
+                .write(root.path(), &path, None, "after")
+                .unwrap();
+        } else {
+            rewrite_wikilinks(root.path(), "old", "new").unwrap();
+        }
+        assert_ne!(fs::read_to_string(&note).unwrap(), old, "{change}");
+        assert_eq!(fs::read_to_string(&before).unwrap(), old, "{change}");
+        assert_eq!(files(root.path()), 1);
+    }
+}
+
+/// Add a line as an editor does: again from the start if somebody else was faster.
+fn add_line(root: &Path, path: &VaultPath, line: &str) {
+    loop {
+        let read = NativeVaultEngine.read(root, path).unwrap();
+        let hash = blake3::hash(read.as_bytes()).to_hex().to_string();
+        let text = format!("{read}{line}\n");
+        match NativeVaultEngine
+            .write(root, path, Some(&hash), &text)
+            .unwrap()
+        {
+            WriteResult::Written { .. } => return,
+            WriteResult::Conflict { .. } => {}
+        }
+    }
+}
+
+#[test]
+fn no_line_is_lost_while_several_save_and_others_rewrite_the_links() {
+    const LINES: usize = 100;
+    let root = tempfile::tempdir().unwrap();
+    let path = VaultPath::new("n.md");
+    fs::write(root.path().join("n.md"), "[[a]]\n").unwrap();
+    let start = Barrier::new(THREADS + 1);
+    thread::scope(|scope| {
+        let savers: Vec<_> = (0..THREADS)
+            .map(|thread| {
+                let (start, path, root) = (&start, &path, root.path());
+                scope.spawn(move || {
+                    start.wait();
+                    for line in 0..LINES {
+                        add_line(root, path, &format!("{thread} {line}"));
+                    }
+                })
+            })
+            .collect();
+        start.wait();
+        while savers.iter().any(|saver| !saver.is_finished()) {
+            for (old, new) in [("a", "b"), ("b", "a")] {
+                rewrite_wikilinks(root.path(), old, new).unwrap();
+            }
+        }
+    });
+    let saved = NativeVaultEngine.read(root.path(), &path).unwrap();
+    let lines: HashSet<_> = saved.lines().collect();
+    let lost: Vec<_> = (0..THREADS)
+        .flat_map(|thread| (0..LINES).map(move |line| format!("{thread} {line}")))
+        .filter(|line| !lines.contains(line.as_str()))
+        .collect();
+    assert!(lost.is_empty(), "{} lost: {lost:?}", lost.len());
+    assert_eq!(files(root.path()), 1);
+}
+
+#[test]
+fn of_several_saves_with_the_same_hash_one_succeeds() {
+    let root = tempfile::tempdir().unwrap();
+    let path = VaultPath::new("n.md");
+    let mut hash = blake3::hash(b"").to_hex().to_string();
+    fs::write(root.path().join("n.md"), "").unwrap();
+    for round in 0..ROUNDS {
+        let start = Barrier::new(THREADS);
+        let written: Vec<String> = thread::scope(|scope| {
+            let savers: Vec<_> = (0..THREADS)
+                .map(|thread| {
+                    let (start, path, hash, root) = (&start, &path, &hash, root.path());
+                    scope.spawn(move || {
+                        let text = format!("{round} {thread}");
+                        start.wait();
+                        match NativeVaultEngine
+                            .write(root, path, Some(hash), &text)
+                            .unwrap()
+                        {
+                            WriteResult::Written { hash } => Some(hash),
+                            WriteResult::Conflict { .. } => None,
+                        }
+                    })
+                })
+                .collect();
+            savers
+                .into_iter()
+                .filter_map(|saver| saver.join().unwrap())
+                .collect()
+        });
+        assert_eq!(written.len(), 1, "round {round}");
+        hash = written[0].clone();
+    }
+}
+
+/// A save that follows a move or a deletion must not bring the note back at the old place.
+#[test]
+fn a_note_moved_or_deleted_during_a_save_does_not_come_back() {
+    let root = tempfile::tempdir().unwrap();
+    let (path, moved) = (VaultPath::new("n.md"), VaultPath::new("moved.md"));
+    // Looking at a long text takes a while.
+    let old = "x".repeat(200_000);
+    let hash = blake3::hash(old.as_bytes()).to_hex().to_string();
+    for round in 0..ROUNDS {
+        let delete = round % 2 == 0;
+        fs::write(root.path().join("n.md"), &old).unwrap();
+        let start = Barrier::new(2);
+        thread::scope(|scope| {
+            scope.spawn(|| {
+                start.wait();
+                NativeVaultEngine
+                    .write(root.path(), &path, Some(&hash), "new")
+                    .unwrap();
+            });
+            start.wait();
+            // Another moment in each round.
+            thread::sleep(Duration::from_micros(10 * (round as u64 / 2)));
+            if delete {
+                NativeVaultEngine.delete(root.path(), &path).unwrap();
+            } else {
+                NativeVaultEngine
+                    .move_path(root.path(), &path, &moved)
+                    .unwrap();
+            }
+        });
+        assert!(!root.path().join("n.md").exists(), "round {round}");
+        if !delete {
+            fs::remove_file(root.path().join("moved.md")).unwrap();
+        }
+        assert_eq!(files(root.path()), 0);
     }
 }
