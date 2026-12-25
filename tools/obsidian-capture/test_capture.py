@@ -773,6 +773,62 @@ class CaptureTest(unittest.TestCase):
                 self.assert_failed(self.run_main("--work", str(folder)), "must be apart")
         self.assertEqual(self.podman_calls(), [])
 
+    def test_only_the_owner_can_read_the_work_folder(self):
+        umask = os.umask(0o022)
+        self.addCleanup(os.umask, umask)
+        self.stopped()
+        self.assertEqual((self.tmp / "work").stat().st_mode & 0o777, 0o700)
+
+    def test_the_folder_that_was_locked_is_the_one_deleted(self):
+        """Even if --work is a link that someone changes meanwhile."""
+        link, real, other = (self.tmp / name for name in ("link", "real", "other"))
+        real.mkdir()
+        other.mkdir()
+        (other / "mine").touch()
+        link.symlink_to(real)
+        publish = capture.publish
+
+        def publish_and_change(*arguments):
+            publish(*arguments)
+            link.unlink()
+            link.symlink_to(other)
+
+        with mock.patch.object(capture, "publish", publish_and_change):
+            code, stderr = self.run_main("--work", str(link))
+        self.assertEqual(code, 0, stderr)
+        self.assertTrue((other / "mine").exists())
+        self.assertFalse(real.exists())
+
+    def test_a_work_folder_that_cannot_be_deleted_is_no_failure(self):
+        rmtree = shutil.rmtree
+
+        def refuse(path, *arguments, **options):
+            if pathlib.Path(path) == self.tmp / "work":
+                raise PermissionError("not allowed")
+            rmtree(path, *arguments, **options)
+
+        for mode, status in (("ok", 0), ("unstable", capture.EXIT_REJECTED)):
+            with self.subTest(mode), mock.patch("shutil.rmtree", refuse):
+                self.out = self.tmp / mode
+                code, stderr = self.run_main("--work", str(self.tmp / "work"), FAKE_MODE=mode)
+                self.assertEqual(code, status, stderr)
+                self.assertRegex(stderr, "warning: .*/work is no longer needed, but could not be deleted: not allowed")
+                self.assertTrue((self.out / "capture.json").exists())
+            rmtree(self.tmp / "work")
+
+    def test_other_files_among_the_results_do_not_stop_a_resume(self):
+        resume = self.stopped()
+        outside = self.tmp / "outside"
+        outside.mkdir()
+        (outside / "mine").touch()
+        at = self.tmp / "work/results"
+        (at / ".directory").write_text("left by a file manager")
+        (at / "9").write_text("")
+        (at / "link").symlink_to(outside)
+        code, stderr = self.run_main(*resume)
+        self.assertEqual(code, 0, stderr)
+        self.assertTrue((outside / "mine").exists())
+
     def test_two_runs_cannot_share_a_work_folder(self):
         resume = self.stopped()
         with (self.tmp / "work/lock").open("w") as lock:
