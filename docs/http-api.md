@@ -48,7 +48,7 @@ A request that would change the text of a note answers `403` if the note is mark
 
 A request that has to read a note first answers `403` with `"error": "note_not_readable"` if the daemon may not read it.
 
-If the folder of the note may not be written to, the answer is `403` with `"error": "folder_read_only"`. Some drives and network shares show all files as read-only. Every save there fails with one of these two reasons, until the drive is connected with the right to write.
+If the folder of the note may not be written to, the answer is `403` with `"error": "folder_read_only"`. Some drives and network shares show all files as read-only. Every save, move and deletion there fails with one of these two reasons, until the drive is connected with the right to write.
 
 A note cannot be moved into a linked folder that is on another disk or file system: `400`.
 

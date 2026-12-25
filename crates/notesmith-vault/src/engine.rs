@@ -63,7 +63,13 @@ impl VaultEngine for NativeVaultEngine {
     fn delete(&self, root: &Path, path: &VaultPath) -> Result<()> {
         let note = path.resolve_for_writing(root)?;
         let _lock = lock_changes(&note);
-        fs::remove_file(note).map_err(|err| read_error(err, path))
+        fs::remove_file(&note).map_err(|err| match err.kind() {
+            // Some systems also say this of a folder.
+            ErrorKind::PermissionDenied | ErrorKind::ReadOnlyFilesystem if !note.is_dir() => {
+                folder_closed(path)
+            }
+            _ => read_error(err, path),
+        })
     }
 
     fn move_path(&self, root: &Path, from: &VaultPath, to: &VaultPath) -> Result<()> {
@@ -263,6 +269,9 @@ fn move_error(err: io::Error, from_abs: &Path, from: &VaultPath, to: &VaultPath)
             NotesmithError::NoteNotFound { path: from.clone() }
         }
         ErrorKind::CrossesDevices => refused(to, OTHER_FILE_SYSTEM),
+        ErrorKind::PermissionDenied if !from_abs.parent().is_some_and(may_change_folder) => {
+            folder_closed(from)
+        }
         _ => write_error(err, to),
     }
 }
@@ -795,7 +804,18 @@ mod tests {
             write("In/sub/new.md").err(),
             crate::create_note(dir.path(), &"In/new.md".into(), "new").err(),
             move_with(dir.path(), "n.md", false, || {}).err(),
+            NativeVaultEngine
+                .delete(dir.path(), &"In/n.md".into())
+                .err(),
+            NativeVaultEngine
+                .move_path(dir.path(), &"In/n.md".into(), &"n.md".into())
+                .err(),
         ];
+        // Named is the folder that is closed, and not always the new one.
+        for error in &errors {
+            let error = error.as_ref().map(ToString::to_string).unwrap_or_default();
+            assert!(is_root || error.contains("at In/"), "{error}");
+        }
         allow(0o755);
         if is_root {
             return;

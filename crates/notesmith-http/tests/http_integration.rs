@@ -1736,6 +1736,7 @@ async fn a_closed_folder_is_the_reason_and_no_io_error() {
             "notes",
             serde_json::json!({ "title": "New", "content": "new", "folder": "In" }),
         ),
+        (Method::DELETE, "notes/In/n.md", serde_json::json!({})),
     ] {
         let response = client
             .request(method, server.url(&format!("/api/v/test-vault/{path}")))
