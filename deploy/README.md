@@ -144,7 +144,10 @@ vault changes from the desktop app or API.
 ### Add a vault
 
 Every client can read the folder of a vault, so the app and the API add vaults only on the
-computer of the daemon. The daemon in a container sees no client as such. Add vaults here:
+computer of the daemon. To the daemon in a container, every client is somewhere else, except
+with `--network host`: then programs on the server count as local, and so do the clients of a
+proxy there that [does not say for whom it asks](../docs/vault-configuration.md#who-may-add-a-vault).
+Without it, add vaults here:
 
 1. Mount the folder, for example `/home/user/work:/vaults/work:rw`, and recreate the
    container. This is not needed for a folder below one that is mounted already.

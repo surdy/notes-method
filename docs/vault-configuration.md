@@ -106,8 +106,12 @@ proxy_set_header Host $http_host;
 proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
 ```
 
+In nginx, a `location` with a `proxy_set_header` of its own takes over none of those outside it.
+So repeat both lines in every such `location`.
+
 The same holds for whatever forwards plain connections to `127.0.0.1`, such as `ssh -L` or
-`tailscale serve --tcp`: its clients count as local when they ask for `localhost`.
+`tailscale serve --tcp`, and for HAProxy without `option forwardfor`: its clients count as
+local when they ask for `localhost`.
 
 ### AI agent discovery (`[agents]`)
 

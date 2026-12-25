@@ -445,11 +445,10 @@ async fn only_this_computer_deletes_the_files_of_a_vault() {
 async fn a_peer_of_the_network_adds_no_vault() {
     // Sends nothing; finds the address of this computer in its network, if it has one.
     let probe = std::net::UdpSocket::bind("0.0.0.0:0").unwrap();
-    if probe.connect("192.0.2.1:9").is_err() {
-        return;
-    }
+    let connected = probe.connect("192.0.2.1:9").is_ok();
     let ip = probe.local_addr().unwrap().ip();
-    if ip.is_loopback() || ip.is_unspecified() {
+    if !connected || ip.is_loopback() || ip.is_unspecified() {
+        eprintln!("NOT TESTED: this computer has no address in a network");
         return;
     }
     let temp_dir = TempDir::new().unwrap();

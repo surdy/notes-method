@@ -416,8 +416,17 @@ impl<S: Sync> FromRequestParts<S> for FromThisComputer {
 /// Whether proxies send this header to say for whom they ask.
 fn added_by_proxy(header: &HeaderName) -> bool {
     let name = header.as_str();
-    ["forwarded", "via", "x-real-ip"].contains(&name)
-        || ["x-forwarded", "tailscale-"]
+    const NAMES: [&str; 7] = [
+        "forwarded",
+        "via",
+        "x-real-ip",
+        "x-client-ip",
+        "cf-connecting-ip",
+        "true-client-ip",
+        "fly-client-ip",
+    ];
+    NAMES.contains(&name)
+        || ["x-forwarded", "x-original-", "x-envoy-", "tailscale-"]
             .iter()
             .any(|prefix| name.starts_with(prefix))
 }
@@ -678,6 +687,13 @@ mod tests {
             "X-Forwarded-Host",
             "X-Forwarded-Proto",
             "X-Real-IP",
+            "X-Client-IP",
+            "X-Original-Forwarded-For",
+            "X-Original-Host",
+            "X-Envoy-External-Address",
+            "CF-Connecting-IP",
+            "True-Client-IP",
+            "Fly-Client-IP",
             "Tailscale-User-Login",
         ] {
             // Not even when it names this computer.
