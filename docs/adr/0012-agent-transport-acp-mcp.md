@@ -386,4 +386,7 @@ documentation says so.
 
 A request belongs to the session, mode, and window that it came from. The desktop
 bridge refuses it when that session ends, which it also does when the window is
-destroyed or loads another page. There is no time limit for the user's answer.
+destroyed or loads another page, also while the agent still starts. There is no time
+limit for the user's answer, but a request before the first message of the user is
+refused at once: the page does not know the session yet. Only the window that started
+a session can use it, and only that window gets its events.

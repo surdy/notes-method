@@ -1,0 +1,288 @@
+//! The live chat sessions, and the requests for permission that wait for the user.
+//!
+//! A session belongs to the window that started it, from the moment it starts. The maps are
+//! private here, so that a command can reach a session only with the label of its window.
+
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Mutex, MutexGuard, PoisonError};
+
+use notesmith_agent::PermissionDecision;
+use tokio::sync::{oneshot, watch};
+
+/// The sessions of all windows, with what the bridge keeps for each.
+pub struct Sessions<T>(HashMap<String, Session<T>>);
+
+struct Session<T> {
+    /// The label of the window that it belongs to.
+    window: String,
+    /// Whether the page has used the session. Dropped with it, which ends its start and
+    /// refuses its requests.
+    used: watch::Sender<bool>,
+    data: T,
+}
+
+/// How the agent of a session learns what became of it.
+pub type SessionState = watch::Receiver<bool>;
+
+/// Wait until the session is over.
+pub async fn ended(mut session: SessionState) {
+    while session.changed().await.is_ok() {}
+}
+
+fn is_over(session: &SessionState) -> bool {
+    session.has_changed().is_err()
+}
+
+impl<T> Default for Sessions<T> {
+    fn default() -> Self {
+        Self(HashMap::new())
+    }
+}
+
+impl<T> Sessions<T> {
+    /// Add a session before its agent starts. One of the window with the same id ends.
+    pub fn begin(&mut self, window: &str, id: &str, data: T) -> SessionState {
+        let (used, state) = watch::channel(false);
+        let window = window.to_string();
+        let session = Session { window, used, data };
+        self.0.insert(id.to_string(), session);
+        state
+    }
+
+    /// The session, if it belongs to the window. Another window learns nothing about it.
+    pub fn of(&mut self, window: &str, id: &str) -> Result<&mut T, String> {
+        self.session(window, id).map(|session| &mut session.data)
+    }
+
+    /// Like [`Self::of`], for a message of the user. From now on the agent may ask for
+    /// permission: the page knows the session, so it shows the requests.
+    pub fn of_user(&mut self, window: &str, id: &str) -> Result<&mut T, String> {
+        let session = self.session(window, id)?;
+        session.used.send_replace(true);
+        Ok(&mut session.data)
+    }
+
+    /// The session that `begin` returned this state for, unless it is over.
+    pub fn started(&mut self, id: &str, state: &SessionState) -> Option<&mut T> {
+        let session = self.0.get_mut(id)?;
+        (!is_over(state) && session.used.subscribe().same_channel(state))
+            .then_some(&mut session.data)
+    }
+
+    /// End the session, if it belongs to the window.
+    pub fn end(&mut self, window: &str, id: &str) {
+        if self.session(window, id).is_ok() {
+            self.0.remove(id);
+        }
+    }
+
+    /// The window is closed or loads another page.
+    pub fn leave_page(&mut self, window: &str) {
+        self.0.retain(|_, session| session.window != window);
+    }
+
+    fn session(&mut self, window: &str, id: &str) -> Result<&mut Session<T>, String> {
+        self.0
+            .get_mut(id)
+            .filter(|session| session.window == window)
+            .ok_or_else(|| format!("no such session '{id}'"))
+    }
+}
+
+/// The requests for permission that wait for an answer, by their id.
+#[derive(Default)]
+pub struct PendingPermissions {
+    open: Mutex<HashMap<String, Pending>>,
+    next_id: AtomicU64,
+}
+
+struct Pending {
+    window: String,
+    session: SessionState,
+    answer: oneshot::Sender<PermissionDecision>,
+}
+
+impl PendingPermissions {
+    fn open(&self) -> MutexGuard<'_, HashMap<String, Pending>> {
+        self.open.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// `show` a request in `window` and wait for the answer, however long the user takes.
+    /// Refused if it cannot be shown, before the page has used the session, and as soon as
+    /// the session ends.
+    ///
+    /// Whoever takes the request out of the map decides about it: this function, or
+    /// [`Self::answer`].
+    pub async fn ask(
+        &self,
+        window: &str,
+        session: SessionState,
+        show: impl FnOnce(String) -> bool,
+    ) -> PermissionDecision {
+        /// Takes the request back also if nobody waits for the answer any more.
+        struct Open<'a>(&'a PendingPermissions, String);
+        impl Drop for Open<'_> {
+            fn drop(&mut self) {
+                self.0.open().remove(&self.1);
+            }
+        }
+
+        if !*session.borrow() {
+            return PermissionDecision::Deny;
+        }
+        let (answer, mut answered) = oneshot::channel();
+        let id = format!("perm-{}", self.next_id.fetch_add(1, Ordering::Relaxed));
+        let pending = Pending {
+            window: window.to_string(),
+            session: session.clone(),
+            answer,
+        };
+        self.open().insert(id.clone(), pending);
+        let open = Open(self, id);
+        if show(open.1.clone()) {
+            tokio::select! {
+                _ = ended(session) => {}
+                decision = &mut answered => return decision.unwrap_or(PermissionDecision::Deny),
+            }
+        }
+        // An answer that came before this one counts, as it was reported so.
+        drop(open);
+        answered.try_recv().unwrap_or(PermissionDecision::Deny)
+    }
+
+    /// Whether the request was open, and so gets this answer. Only the window that has the
+    /// session can answer, and only while there is a session.
+    pub fn answer(&self, window: &str, request_id: &str, decision: PermissionDecision) -> bool {
+        let mut open = self.open();
+        let is_open = |pending: &Pending| pending.window == window && !is_over(&pending.session);
+        if !open.get(request_id).is_some_and(is_open) {
+            return false;
+        }
+        let pending = open.remove(request_id);
+        pending.is_some_and(|pending| pending.answer.send(decision).is_ok())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::pin::pin;
+    use std::task::{Context, Poll, Waker};
+
+    const ONCE: PermissionDecision = PermissionDecision::AllowOnce;
+    const DENY: PermissionDecision = PermissionDecision::Deny;
+
+    async fn soon<T>(what: impl Future<Output = T>) -> T {
+        let limit = std::time::Duration::from_secs(10);
+        let result = tokio::time::timeout(limit, what).await;
+        result.expect("it waits for ever")
+    }
+
+    fn poll<T>(what: std::pin::Pin<&mut impl Future<Output = T>>) -> Poll<T> {
+        what.poll(&mut Context::from_waker(Waker::noop()))
+    }
+
+    #[test]
+    fn a_window_reaches_only_its_own_sessions() {
+        let mut sessions = Sessions::default();
+        let state = sessions.begin("a", "s", 1);
+        assert!(sessions.of("b", "s").is_err());
+        assert!(sessions.of_user("b", "s").is_err());
+        assert!(!*state.borrow());
+        sessions.end("b", "s");
+        sessions.leave_page("b");
+        assert_eq!(sessions.of("a", "s"), Ok(&mut 1));
+        assert_eq!(sessions.of("b", "s"), Err("no such session 's'".into()));
+        assert!(sessions.of_user("a", "s").is_ok());
+        assert!(*state.borrow());
+        sessions.end("a", "s");
+        assert!(sessions.of("a", "s").is_err());
+        assert!(is_over(&state));
+    }
+
+    #[test]
+    fn a_start_counts_only_for_its_own_session() {
+        let mut sessions = Sessions::default();
+        let old = sessions.begin("a", "s", 1);
+        let new = sessions.begin("a", "s", 2);
+        assert_eq!(sessions.started("s", &old), None);
+        assert_eq!(sessions.started("s", &new), Some(&mut 2));
+        sessions.leave_page("a");
+        assert_eq!(sessions.started("s", &new), None);
+    }
+
+    #[tokio::test]
+    async fn a_request_waits_only_while_the_page_has_the_session() {
+        let pending = PendingPermissions::default();
+        let mut sessions = Sessions::default();
+        let state = sessions.begin("a", "s", ());
+        // Nobody knows the session yet, so the page would not show the card.
+        let early = pending.ask("a", state.clone(), |_| panic!("not shown"));
+        assert_eq!(soon(early).await, DENY);
+
+        sessions.of_user("a", "s").unwrap();
+        let allowed = pending.ask("a", state.clone(), |id| {
+            // Not from another window, and only once.
+            assert!(!pending.answer("b", &id, ONCE));
+            assert!(pending.answer("a", &id, ONCE));
+            assert!(!pending.answer("a", &id, DENY));
+            true
+        });
+        assert_eq!(soon(allowed).await, ONCE);
+        let unseen = pending.ask("a", state.clone(), |_| false);
+        assert_eq!(soon(unseen).await, DENY);
+        let gone = pending.ask("a", state.clone(), |_| {
+            sessions.leave_page("a");
+            true
+        });
+        assert_eq!(soon(gone).await, DENY);
+        // The old agent may still ask before it is stopped.
+        let late = pending.ask("a", state, |_| true);
+        assert_eq!(soon(late).await, DENY);
+        assert!(pending.open().is_empty());
+    }
+
+    /// What the page is told decides whether it saves a grant.
+    #[tokio::test]
+    async fn an_answer_is_accepted_only_if_the_agent_gets_it() {
+        let always = PermissionDecision::AllowAlways;
+        for ends_first in [true, false] {
+            let pending = PendingPermissions::default();
+            let mut sessions = Sessions::default();
+            let state = sessions.begin("a", "s", ());
+            sessions.of_user("a", "s").unwrap();
+            let mut request = String::new();
+            let mut asked = Box::pin(pending.ask("a", state, |id| {
+                request = id;
+                true
+            }));
+            assert_eq!(poll(pin!(&mut asked)), Poll::Pending);
+            // Both happen before the waiting side runs again.
+            let accepted = if ends_first {
+                sessions.end("a", "s");
+                pending.answer("a", "perm-0", always)
+            } else {
+                let accepted = pending.answer("a", "perm-0", always);
+                sessions.end("a", "s");
+                accepted
+            };
+            assert_eq!(accepted, !ends_first);
+            let expected = if accepted { always } else { DENY };
+            assert_eq!(soon(asked).await, expected);
+            assert_eq!(request, "perm-0");
+        }
+    }
+
+    #[tokio::test]
+    async fn an_answer_to_nobody_is_not_accepted() {
+        let pending = PendingPermissions::default();
+        let mut sessions = Sessions::default();
+        let state = sessions.begin("a", "s", ());
+        sessions.of_user("a", "s").unwrap();
+        let mut asked = Box::pin(pending.ask("a", state, |_| true));
+        assert_eq!(poll(pin!(&mut asked)), Poll::Pending);
+        drop(asked);
+        assert!(!pending.answer("a", "perm-0", ONCE));
+    }
+}
