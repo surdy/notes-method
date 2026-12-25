@@ -70,6 +70,18 @@ export function classifyError(error: unknown, endpointHint?: string): Classified
 	}
 
 	if (error instanceof ApiError) {
+		// Before `accessRefusal`, which stays after a refusal that is over.
+		if (error.code === 'note_read_only' || error.code === 'folder_read_only') {
+			const what = error.code === 'note_read_only' ? 'file' : 'folder';
+			return {
+				category: 'read-only',
+				title: 'Not allowed to save',
+				message: `${error.message}. Allow writing to the ${what} to change the note here.`,
+				hint: 'Copy your changes before you leave this note.',
+				retryable: false,
+				retryCount
+			};
+		}
 		const refusal = get(accessRefusal);
 		if (error.status === 403 && refusal) {
 			return {
@@ -79,17 +91,6 @@ export function classifyError(error: unknown, endpointHint?: string): Classified
 				hint: SAFETY_HINT,
 				action: { label: 'Try again', type: 'retry' },
 				retryable: true,
-				retryCount
-			};
-		}
-		if (error.code === 'note_read_only') {
-			return {
-				category: 'read-only',
-				title: 'Note is read-only',
-				message: `${error.message}. Allow writing to the file to change it here.`,
-				hint: 'Copy your changes before you leave this note.',
-				action: { label: 'Try again', type: 'retry' },
-				retryable: false,
 				retryCount
 			};
 		}
