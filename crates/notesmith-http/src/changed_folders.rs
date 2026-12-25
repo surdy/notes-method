@@ -588,10 +588,64 @@ mod tests {
             ["note.deleted a/gone.md", "note.updated b/new.md"]
         );
 
+        // Somebody else changes, moves or deletes the note before the watcher looks.
+        ops.update_note("a/n.md", "word two").unwrap();
+        fs::write(vault.root.join("a/n.md"), "word three").unwrap();
+        assert_eq!(vault.events().await, ["note.updated a/n.md"]);
+        ops.update_note("a/n.md", "word four").unwrap();
+        vault.rename("a/n.md", "b/n.md");
+        assert_eq!(vault.events().await, ["note.moved a/n.md -> b/n.md"]);
+        ops.update_note("b/new.md", "word five").unwrap();
+        fs::remove_file(vault.root.join("b/new.md")).unwrap();
+        assert_eq!(vault.events().await, ["note.deleted b/new.md"]);
+        vault.rename("b/n.md", "a/n.md");
+        assert_eq!(vault.events().await, ["note.moved b/n.md -> a/n.md"]);
+
         // The same text again is no change.
         let text = fs::read(vault.root.join("a/n.md")).unwrap();
         fs::write(vault.root.join("a/n.md"), text).unwrap();
         assert_eq!(vault.events().await, [""; 0]);
+    }
+
+    #[tokio::test]
+    async fn what_the_cache_is_told_after_the_watcher_is_not_announced_again() {
+        let mut vault = Vault::read(&[("a/n.md", "word"), ("a/gone.md", "word"), ("c.md", "word")]);
+        let follow = async |folder: &str| {
+            let changed = Changed {
+                folders: [folder.to_string()].into(),
+                ..Changed::default()
+            };
+            let follower = Follower::new(&vault.state, "v").await.unwrap();
+            follower.follow(&changed).unwrap();
+        };
+        let cache = vault.state.read().await.vaults["v"].cache.clone();
+        let parse = |path: &str, text: &str| {
+            let vault_name = VaultName::new("v".to_string());
+            parse_note(&vault_name, &VaultPath::new(path), text)
+        };
+
+        write(&vault.root, "a/n.md", "word two");
+        fs::remove_file(vault.root.join("a/gone.md")).unwrap();
+        follow("a").await;
+        cache
+            .update_note("v", &parse("a/n.md", "word two"))
+            .unwrap();
+        cache.remove_note("v", "a/gone.md").unwrap();
+        follow("a").await;
+
+        // What is in another folder waits until that one is compared.
+        write(&vault.root, "c.md", "word two");
+        cache.update_note("v", &parse("c.md", "word two")).unwrap();
+        follow("a").await;
+        follow("").await;
+        assert_eq!(
+            vault.events().await,
+            [
+                "note.deleted a/gone.md",
+                "note.updated a/n.md",
+                "note.updated c.md"
+            ]
+        );
     }
 
     #[tokio::test(flavor = "multi_thread")]
@@ -740,6 +794,15 @@ mod tests {
         assert!(!rebuild.is_finished());
         drop(turn);
         assert!(rebuild.await.unwrap().is_ok());
+
+        fs::rename(&vault.root, vault.dir.path().join("elsewhere")).unwrap();
+        let rebuild = crate::routes::vaults::reindex_vault(
+            State(vault.state.clone()),
+            UrlPath("v".to_string()),
+            axum::extract::Query(serde_json::from_str("{}").unwrap()),
+        );
+        assert!(rebuild.await.is_err());
+        assert_eq!(vault.count("").await, 1);
     }
 
     #[tokio::test(flavor = "multi_thread")]

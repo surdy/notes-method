@@ -209,10 +209,7 @@ impl VaultCache {
 
     pub fn update_note(&self, vault_name: &str, note: &Note) -> anyhow::Result<()> {
         let conn = self.connection();
-        let indexer = CacheIndexer::new(&conn);
-        indexer.index_note(vault_name, note)?;
-        self.touch(note.path.as_str());
-        Ok(())
+        self.index_note(&conn, &CacheIndexer::new(&conn), vault_name, note)
     }
 
     pub fn update_note_with_periodic(
@@ -223,8 +220,23 @@ impl VaultCache {
     ) -> anyhow::Result<()> {
         let conn = self.connection();
         let indexer = CacheIndexer::with_periodic_config(&conn, periodic);
+        self.index_note(&conn, &indexer, vault_name, note)
+    }
+
+    fn index_note(
+        &self,
+        conn: &Connection,
+        indexer: &CacheIndexer,
+        vault_name: &str,
+        note: &Note,
+    ) -> anyhow::Result<()> {
+        // With the same text there is nothing to announce, or the watcher was first.
+        let is_known =
+            hash_of_note(conn, vault_name, note.path.as_str())?.as_ref() == Some(&note.hash);
         indexer.index_note(vault_name, note)?;
-        self.touch(note.path.as_str());
+        if !is_known {
+            self.touch(note.path.as_str());
+        }
         Ok(())
     }
 
@@ -282,18 +294,16 @@ impl VaultCache {
     }
 
     pub fn hash_of_note(&self, vault_name: &str, path: &str) -> anyhow::Result<Option<String>> {
-        let conn = self.connection();
-        let mut statement = conn
-            .prepare_cached("SELECT content_hash FROM notes WHERE vault_name = ?1 AND path = ?2")?;
-        let mut rows = statement.query([vault_name, path])?;
-        Ok(rows.next()?.map(|row| row.get(0)).transpose()?)
+        hash_of_note(&self.connection(), vault_name, path)
     }
 
     pub fn remove_note(&self, vault_name: &str, path: &str) -> anyhow::Result<()> {
         let conn = self.connection();
-        let indexer = CacheIndexer::new(&conn);
-        indexer.remove_note(vault_name, path)?;
-        self.touch(path);
+        let is_known = hash_of_note(&conn, vault_name, path)?.is_some();
+        CacheIndexer::new(&conn).remove_note(vault_name, path)?;
+        if is_known {
+            self.touch(path);
+        }
         Ok(())
     }
 
@@ -458,6 +468,13 @@ fn exists(path: &Path) -> io::Result<bool> {
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
         Err(error) => Err(error),
     }
+}
+
+fn hash_of_note(conn: &Connection, vault_name: &str, path: &str) -> anyhow::Result<Option<String>> {
+    let mut statement =
+        conn.prepare_cached("SELECT content_hash FROM notes WHERE vault_name = ?1 AND path = ?2")?;
+    let mut rows = statement.query([vault_name, path])?;
+    Ok(rows.next()?.map(|row| row.get(0)).transpose()?)
 }
 
 #[cfg(test)]

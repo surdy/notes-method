@@ -365,6 +365,24 @@ mod tests {
     }
 
     #[test]
+    fn a_single_update_waits_for_another_writer() {
+        let dir = tempfile::tempdir().unwrap();
+        let other = SearchIndex::open(dir.path()).unwrap();
+        let index = SearchIndex::open(dir.path()).unwrap();
+        let writer = other.wait_for_writer(Duration::ZERO).unwrap();
+        std::thread::scope(|scope| {
+            scope.spawn(move || {
+                std::thread::sleep(Duration::from_millis(200));
+                drop(writer);
+            });
+            index
+                .update_note("work", &sample_note("a.md", "word"))
+                .unwrap();
+        });
+        assert_eq!(index.search("word", 10).unwrap().len(), 1);
+    }
+
+    #[test]
     fn no_merge_is_left_behind_for_the_next_writer() {
         let dir = tempfile::tempdir().unwrap();
         let index = SearchIndex::open(dir.path()).unwrap();
