@@ -126,10 +126,8 @@ gfm/task-list-items/0923b1da61.md :: html/strict-on
 gfm/task-list-items/0923b1da61.md :: metadata/listItems
 golden-vault/Calendar/2026/08/2026-08-04 0930 Acme Corp sync.md :: html/strict-off
 golden-vault/Calendar/2026/08/2026-08-04 0930 Acme Corp sync.md :: html/strict-on
-golden-vault/Calendar/2026/08/2026-08-04 0930 Acme Corp sync.md :: metadata/resolvedLinks
 golden-vault/Customers/Acme Corp/Account Info.md :: html/strict-off
 golden-vault/Customers/Acme Corp/Account Info.md :: html/strict-on
-golden-vault/Customers/Acme Corp/Account Info.md :: metadata/resolvedLinks
 golden-vault/Customers/Acme Corp/Account Info.md :: metadata/sections
 golden-vault/Customers/Acme Corp/Acme Corp.md :: html/strict-off
 golden-vault/Customers/Acme Corp/Acme Corp.md :: html/strict-on
@@ -137,12 +135,8 @@ golden-vault/Customers/Acme Corp/Acme Corp.md :: metadata/sections
 golden-vault/Customers/Acme Corp/Dates and Milestones.md :: html/strict-off
 golden-vault/Customers/Acme Corp/Dates and Milestones.md :: html/strict-on
 golden-vault/Customers/Acme Corp/Dates and Milestones.md :: metadata/listItems
-golden-vault/Customers/Acme Corp/Dates and Milestones.md :: metadata/resolvedLinks
-golden-vault/Customers/Acme Corp/Glossary.md :: metadata/resolvedLinks
 golden-vault/Customers/Acme Corp/Widget API.md :: html/strict-off
 golden-vault/Customers/Acme Corp/Widget API.md :: html/strict-on
-golden-vault/Customers/Acme Corp/Widget API.md :: metadata/resolvedLinks
-golden-vault/Customers/Globex/Account Info.md :: metadata/resolvedLinks
 golden-vault/Customers/Globex/Globex.md :: html/strict-off
 golden-vault/Customers/Globex/Globex.md :: html/strict-on
 golden-vault/Customers/Globex/Globex.md :: metadata/sections
@@ -170,46 +164,33 @@ golden-vault/Inbox/Quick Note.md :: metadata/listItems
 golden-vault/Meetings/2025/01/2025-01-08 - Globex Planning.md :: html/strict-off
 golden-vault/Meetings/2025/01/2025-01-08 - Globex Planning.md :: html/strict-on
 golden-vault/Meetings/2025/01/2025-01-08 - Globex Planning.md :: metadata/listItems
-golden-vault/Meetings/2025/01/2025-01-08 - Globex Planning.md :: metadata/resolvedLinks
-golden-vault/Meetings/2025/01/2025-01-08 - Globex Planning.md :: metadata/unresolvedLinks
 golden-vault/Meetings/2025/01/2025-01-14 - Acme Corp - Customer Check-in.md :: html/strict-off
 golden-vault/Meetings/2025/01/2025-01-14 - Acme Corp - Customer Check-in.md :: html/strict-on
 golden-vault/Meetings/2025/01/2025-01-14 - Acme Corp - Customer Check-in.md :: metadata/listItems
-golden-vault/Meetings/2025/01/2025-01-14 - Acme Corp - Customer Check-in.md :: metadata/resolvedLinks
 golden-vault/Meetings/2025/01/2025-01-14 - Acme Corp - Customer Check-in.md :: metadata/sections
 golden-vault/Meetings/2025/01/2025-01-15 - Internal Sync.md :: html/strict-off
 golden-vault/Meetings/2025/01/2025-01-15 - Internal Sync.md :: html/strict-on
 golden-vault/Meetings/2025/01/2025-01-15 - Internal Sync.md :: metadata/listItems
-golden-vault/Meetings/2025/01/2025-01-15 - Internal Sync.md :: metadata/resolvedLinks
 golden-vault/Meetings/2025/01/2025-01-15 - Internal Sync.md :: metadata/sections
-golden-vault/Meetings/2025/01/2025-01-15 - Internal Sync.md :: metadata/unresolvedLinks
 golden-vault/Meetings/2025/01/2025-01-16 - Cross-customer Migration Review.md :: html/strict-off
 golden-vault/Meetings/2025/01/2025-01-16 - Cross-customer Migration Review.md :: html/strict-on
 golden-vault/Meetings/2025/01/2025-01-16 - Cross-customer Migration Review.md :: metadata/listItems
-golden-vault/Meetings/2025/01/2025-01-16 - Cross-customer Migration Review.md :: metadata/resolvedLinks
-golden-vault/Meetings/2025/01/2025-01-16 - Cross-customer Migration Review.md :: metadata/unresolvedLinks
-golden-vault/People/Alex Rivera.md :: metadata/resolvedLinks
-golden-vault/People/Jane Doe.md :: metadata/resolvedLinks
-golden-vault/People/John Smith.md :: metadata/resolvedLinks
 golden-vault/Quarterly/2025-Q1.md :: html/strict-off
 golden-vault/Quarterly/2025-Q1.md :: html/strict-on
 golden-vault/Quarterly/2025-Q1.md :: metadata/listItems
 golden-vault/Streams/API Integration.md :: html/strict-off
 golden-vault/Streams/API Integration.md :: html/strict-on
 golden-vault/Streams/API Integration.md :: metadata/listItems
-golden-vault/Streams/API Integration.md :: metadata/resolvedLinks
 golden-vault/Streams/Internal - Support Process Redesign.md :: html/strict-off
 golden-vault/Streams/Internal - Support Process Redesign.md :: html/strict-on
 golden-vault/Streams/Internal - Support Process Redesign.md :: metadata/listItems
 golden-vault/Streams/Migration to v2.md :: html/strict-off
 golden-vault/Streams/Migration to v2.md :: html/strict-on
 golden-vault/Streams/Migration to v2.md :: metadata/listItems
-golden-vault/Streams/Migration to v2.md :: metadata/resolvedLinks
 golden-vault/Streams/Migration to v2.md :: metadata/sections
 golden-vault/Streams/Platform Rollout.md :: html/strict-off
 golden-vault/Streams/Platform Rollout.md :: html/strict-on
 golden-vault/Streams/Platform Rollout.md :: metadata/listItems
-golden-vault/Streams/Platform Rollout.md :: metadata/resolvedLinks
 golden-vault/Streams/Platform Rollout.md :: metadata/sections
 golden-vault/Weekly/Week 2025-W03.md :: html/strict-off
 golden-vault/Weekly/Week 2025-W03.md :: html/strict-on
@@ -845,11 +826,6 @@ handwritten/math/unicode-touching-cjk.md :: html/strict-off
 handwritten/math/unicode-touching-cjk.md :: html/strict-on
 handwritten/note-links/boundary-embed.md :: html/strict-off
 handwritten/note-links/boundary-embed.md :: html/strict-on
-handwritten/properties/boundary-link-in-list.md :: metadata/resolvedLinks
-handwritten/properties/boundary-link-nested.md :: metadata/resolvedLinks
-handwritten/properties/boundary-markdown-link.md :: metadata/resolvedLinks
-handwritten/properties/minimal-link.md :: metadata/resolvedLinks
-handwritten/properties/unicode-link.md :: metadata/resolvedLinks
 handwritten/raw-html/boundary-attributes.md :: html/strict-off
 handwritten/raw-html/boundary-attributes.md :: html/strict-on
 handwritten/raw-html/boundary-audio.md :: html/strict-off
@@ -2446,12 +2422,6 @@ links/link-paths/relative-embed.md :: html/strict-off
 links/link-paths/relative-embed.md :: html/strict-on
 links/link-paths/relative-embed.md :: metadata/embeds
 links/link-paths/relative-embed.md :: metadata/resolvedLinks
-links/link-properties/also-in-text.md :: metadata/resolvedLinks
-links/link-properties/heading.md :: metadata/resolvedLinks
-links/link-properties/list.md :: metadata/resolvedLinks
-links/link-properties/list.md :: metadata/unresolvedLinks
-links/link-properties/markdown.md :: metadata/resolvedLinks
-links/link-properties/text.md :: metadata/resolvedLinks
 links/link-same-note/block-embedded.md :: html/strict-off
 links/link-same-note/block-embedded.md :: html/strict-on
 links/link-same-note/block-embedded.md :: metadata/embeds
@@ -2466,7 +2436,6 @@ malformed-vault/deeply-nested-footnotes.md :: metadata/footnotes
 malformed-vault/deeply-nested-footnotes.md :: metadata/sections
 malformed-vault/deeply-nested-quotes.md :: html/strict-off
 malformed-vault/deeply-nested-quotes.md :: html/strict-on
-malformed-vault/malformed-date-field.md :: metadata/unresolvedLinks
 malformed-vault/no-frontmatter.md :: html/strict-off
 malformed-vault/no-frontmatter.md :: html/strict-on
 malformed-vault/no-frontmatter.md :: metadata/listItems
