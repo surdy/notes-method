@@ -45,6 +45,34 @@ describe('the bridge to the desktop app', () => {
 		expect(invoke).toHaveBeenCalledWith('agent_start', { opts });
 	});
 
+	it('does not start an agent for a chat that was left meanwhile', async () => {
+		const opts = { sessionId: 's', vault: 'work', agent: 'copilot', readOnly: true };
+		for (const leave of ['stop', 'dispose', 'both', 'neither'] as const) {
+			let register!: () => void;
+			const registered = new Promise<void>((resolve) => (register = resolve));
+			const listen = async () => {
+				await registered;
+				return () => {};
+			};
+			const invoke = vi.fn(async (..._args: unknown[]) => ({}));
+			const client = withTauri({ core: { invoke }, event: { listen } });
+			const dispose = client.onPermission(() => {});
+			const start = client.startSession(opts).then(
+				() => 'started',
+				() => 'refused'
+			);
+			if (leave === 'stop' || leave === 'both') await client.stop('s');
+			if (leave === 'dispose' || leave === 'both') dispose();
+			register();
+			expect(await start).toBe(leave === 'neither' ? 'started' : 'refused');
+			const commands = invoke.mock.calls.map(([command]) => command);
+			expect(commands).toEqual(leave === 'neither' ? ['agent_start'] : []);
+			// Once it has started, the desktop app stops it.
+			await client.stop('s');
+			expect(invoke).toHaveBeenLastCalledWith('agent_stop', { sessionId: 's' });
+		}
+	});
+
 	it('still listens if the window has no known name', () => {
 		const listen = vi.fn(async (..._args: unknown[]) => () => {});
 		withTauri({ core: { invoke: vi.fn() }, event: { listen } }).onEvent(() => {});
