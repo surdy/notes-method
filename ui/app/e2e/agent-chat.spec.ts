@@ -64,6 +64,7 @@ async function installFakeBridge(page: Page): Promise<void> {
 							emit('notesmith://agent-permission', {
 								sessionId: SID,
 								requestId: 'perm-1',
+								readOnly: true,
 								request: { tool: 'Write', kind: 'edit' }
 							}),
 						110
@@ -80,7 +81,7 @@ async function installFakeBridge(page: Page): Promise<void> {
 							}),
 						10
 					);
-					return null;
+					return true;
 				default:
 					return null;
 			}

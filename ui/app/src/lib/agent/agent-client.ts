@@ -24,6 +24,8 @@ import type {
 export interface PermissionEvent {
 	sessionId: string;
 	requestId: string;
+	/** The mode of the agent that asks. The chat may have another one by now. */
+	readOnly: boolean;
 	request: PermissionRequest;
 }
 
@@ -40,7 +42,8 @@ export interface AgentClient {
 	 * caller can re-bind the thread for resume, or `null` if there was no change.
 	 */
 	setReadOnly(sessionId: string, readOnly: boolean): Promise<string | null>;
-	answerPermission(requestId: string, decision: PermissionDecision): Promise<void>;
+	/** Resolves to `false` if the request is no longer open, so nothing was allowed. */
+	answerPermission(requestId: string, decision: PermissionDecision): Promise<boolean>;
 	stop(sessionId: string): Promise<void>;
 	/** Run on-demand agent-discovery diagnostics (ADR 0013, decision 5). */
 	agentDiagnostics(): Promise<DiagnosticsReport>;
@@ -125,8 +128,11 @@ export class TauriAgentClient implements AgentClient {
 		})) as string | null;
 	}
 
-	async answerPermission(requestId: string, decision: PermissionDecision): Promise<void> {
-		await this.bridge.invoke('agent_answer_permission', { requestId, decision });
+	async answerPermission(requestId: string, decision: PermissionDecision): Promise<boolean> {
+		return (await this.bridge.invoke('agent_answer_permission', {
+			requestId,
+			decision
+		})) as boolean;
 	}
 
 	async stop(sessionId: string): Promise<void> {
@@ -218,7 +224,9 @@ export class UnavailableAgentClient implements AgentClient {
 	async setReadOnly(): Promise<string | null> {
 		return null;
 	}
-	async answerPermission(): Promise<void> {}
+	async answerPermission(): Promise<boolean> {
+		return false;
+	}
 	async stop(): Promise<void> {}
 	async agentDiagnostics(): Promise<DiagnosticsReport> {
 		throw new Error('Agent diagnostics are unavailable outside the desktop app.');

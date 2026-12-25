@@ -148,6 +148,9 @@ export class ChatStore {
 	 * resumes the conversation via `session/load`.
 	 */
 	private liveAcpSessionId: string | null = null;
+	/** The mode that the live session has, which follows {@link readOnly}. */
+	private sessionReadOnly = true;
+	private modeSwitch: Promise<void> | null = null;
 
 	constructor(
 		private readonly vault: string,
@@ -181,7 +184,8 @@ export class ChatStore {
 		this.unsubscribers.push(this.client.onEvent((sid, ev) => this.handleEvent(sid, ev)));
 		this.unsubscribers.push(
 			this.client.onPermission((p) => {
-				this.pendingPermission = p;
+				// Every window and every chat gets every request.
+				if (p.sessionId === this.sessionId) this.pendingPermission = p;
 			})
 		);
 	}
@@ -256,10 +260,7 @@ export class ChatStore {
 		if (persona) this.readOnly = persona.readOnly;
 		// Persona/instructions change ⇒ fresh ACP session so the new preamble and
 		// any backend/model switch take effect on the next turn.
-		this.sessionId = null;
-		this.liveAcpSessionId = null;
-		this.sessionStartPromise = null;
-		this.sessionStartGeneration += 1;
+		this.leaveSession();
 		this.modelPicker = null;
 		void this.prepareSession();
 	}
@@ -268,34 +269,54 @@ export class ChatStore {
 		if (id === this.selectedAgent) return;
 		this.selectedAgent = id;
 		// A different agent needs a fresh ACP session.
-		this.sessionId = null;
-		this.liveAcpSessionId = null;
-		this.sessionStartPromise = null;
-		this.sessionStartGeneration += 1;
+		this.leaveSession();
 		this.modelPicker = null;
 		this.selectedModel = null;
 		// Re-establish eagerly so the model picker reflects the new agent.
 		void this.prepareSession();
 	}
 
-	/** Begin a brand-new conversation (no persisted thread yet). */
-	newThread(): void {
-		this.currentThreadId = null;
-		this.conversation = emptyConversation();
+	/**
+	 * Go on without the live session: refuse what it still asks and stop its agent.
+	 * Nobody would answer its requests any more.
+	 */
+	private leaveSession(): void {
+		this.refusePending();
+		const sessionId = this.sessionId;
 		this.sessionId = null;
 		this.liveAcpSessionId = null;
 		this.sessionStartPromise = null;
 		this.sessionStartGeneration += 1;
+		if (!sessionId) return;
+		this.stopQuietly(sessionId);
+		// Its last event does not arrive any more.
+		if (this.busy) this.conversation = reduce(this.conversation, { type: 'done', result: null });
+	}
+
+	private stopQuietly(sessionId: string): void {
+		void Promise.resolve(this.client.stop(sessionId)).catch(() => {});
+	}
+
+	/** Refuse the open request, if any, and take its card away. */
+	private refusePending(): void {
+		const pending = this.pendingPermission;
+		if (!pending) return;
+		this.pendingPermission = null;
+		void Promise.resolve(this.client.answerPermission(pending.requestId, 'deny')).catch(() => {});
+	}
+
+	/** Begin a brand-new conversation (no persisted thread yet). */
+	newThread(): void {
+		this.leaveSession();
+		this.currentThreadId = null;
+		this.conversation = emptyConversation();
 		this.errorMessage = null;
 	}
 
 	/** Reopen a persisted thread; the ACP session is re-established lazily on send. */
 	async openThread(threadId: string): Promise<void> {
+		this.leaveSession();
 		this.currentThreadId = threadId;
-		this.sessionId = null;
-		this.liveAcpSessionId = null;
-		this.sessionStartPromise = null;
-		this.sessionStartGeneration += 1;
 		this.errorMessage = null;
 		const messages = await this.transcripts.listMessages(this.vault, threadId);
 		this.conversation = fromMessages(messages);
@@ -381,6 +402,8 @@ export class ChatStore {
 	}
 
 	private async ensureSession(): Promise<void> {
+		// While the agent is built anew for the other mode, there is none to prompt.
+		if (this.modeSwitch) await this.modeSwitch;
 		if (this.sessionId || !this.selectedAgent) return;
 		// Dedupe concurrent starts (eager prepareSession + a quick send) so the
 		// agent process is spawned at most once per session.
@@ -416,10 +439,11 @@ export class ChatStore {
 			// Discard it — binding it now would attach it to the wrong thread or
 			// route prompts to a switched-away agent — and stop the orphaned agent.
 			if (startGeneration !== this.sessionStartGeneration) {
-				void Promise.resolve(this.client.stop(result.sessionId)).catch(() => {});
+				this.stopQuietly(result.sessionId);
 				return;
 			}
 			this.sessionId = result.sessionId;
+			this.sessionReadOnly = startedReadOnly;
 			this.liveAcpSessionId = result.acpSessionId;
 			this.modelPicker = result.models;
 			this.selectedModel = result.models?.current ?? this.selectedModel;
@@ -428,17 +452,11 @@ export class ChatStore {
 			await this.persistAcpSessionId();
 			// The session binds its MCP scope (read-only `/mcp-ro/` vs read-write
 			// `/mcp/`) at start. If the user flipped the toggle while this slow
-			// start was in flight, `toggleReadOnly` no-opped on the still-null
+			// start was in flight, `setReadOnly` no-opped on the still-null
 			// session id — so reconcile now, or writes would hit the read-only
 			// endpoint despite the UI showing read-write. The reconcile rebuilds
 			// under a new ACP sessionId, so re-bind the thread to it (#262).
-			if (this.readOnly !== startedReadOnly) {
-				const acpSessionId = await this.client.setReadOnly(this.sessionId, this.readOnly);
-				if (acpSessionId) {
-					this.liveAcpSessionId = acpSessionId;
-					await this.persistAcpSessionId();
-				}
-			}
+			await this.switchMode();
 		})();
 		const thisStart = this.sessionStartPromise;
 		try {
@@ -555,6 +573,7 @@ export class ChatStore {
 	 */
 	async stop(): Promise<void> {
 		if (!this.sessionId || !this.busy) return;
+		this.refusePending();
 		try {
 			await this.client.stop(this.sessionId);
 		} catch (err) {
@@ -582,9 +601,12 @@ export class ChatStore {
 	 * swallows failures since the process may already be gone.
 	 */
 	async endSession(): Promise<void> {
+		this.refusePending();
 		const sessionId = this.sessionId;
 		this.sessionId = null;
 		this.sessionStartPromise = null;
+		// A session that is still starting is stopped when it is there.
+		this.sessionStartGeneration += 1;
 		this.modelPicker = null;
 		if (!sessionId) return;
 		try {
@@ -606,14 +628,52 @@ export class ChatStore {
 	async setReadOnly(value: boolean): Promise<void> {
 		if (this.readOnly === value) return;
 		this.readOnly = value;
-		if (this.sessionId) {
-			// The toggle rebuilds the session with a fresh agent context under a new
-			// ACP sessionId; re-bind the thread to it so a later reopen resumes the
-			// post-toggle conversation, not the discarded pre-toggle one (#262). A
-			// null return means the rebuilt agent exposed no resumable id — keep the
-			// prior binding rather than clearing it, since resuming the (partial)
-			// pre-toggle session preserves more context than starting from scratch.
-			const acpSessionId = await this.client.setReadOnly(this.sessionId, value);
+		// An open card is from the agent of the other mode, which is stopped.
+		this.refusePending();
+		await this.switchMode();
+	}
+
+	/**
+	 * Build the live session anew until its mode is the chosen one, which can
+	 * change again meanwhile.
+	 */
+	private async switchMode(): Promise<void> {
+		if (this.modeSwitch) return this.modeSwitch;
+		if (!this.sessionId || this.sessionReadOnly === this.readOnly) return;
+		this.modeSwitch = this.followMode();
+		try {
+			await this.modeSwitch;
+		} finally {
+			this.modeSwitch = null;
+		}
+	}
+
+	private async followMode(): Promise<void> {
+		while (this.sessionId && this.sessionReadOnly !== this.readOnly) {
+			const sessionId = this.sessionId;
+			const readOnly = this.readOnly;
+			let acpSessionId: string | null;
+			try {
+				acpSessionId = await this.client.setReadOnly(sessionId, readOnly);
+			} catch (err) {
+				// The old agent is stopped and there is no new one. The next turn starts one.
+				if (this.sessionId === sessionId) this.leaveSession();
+				throw err;
+			}
+			if (this.sessionId !== sessionId) {
+				// Left meanwhile, perhaps before the new agent was there to be stopped.
+				this.stopQuietly(sessionId);
+				continue;
+			}
+			this.sessionReadOnly = readOnly;
+			// The new agent had no prompt yet, so this is from the old one.
+			this.refusePending();
+			// The new agent has a fresh context under a new ACP sessionId; re-bind the
+			// thread to it so a later reopen resumes the post-toggle conversation, not
+			// the discarded pre-toggle one (#262). `null` means that it has no resumable
+			// id — keep the prior binding rather than clearing it, since resuming the
+			// (partial) pre-toggle session preserves more context than starting from
+			// scratch.
 			if (acpSessionId) {
 				this.liveAcpSessionId = acpSessionId;
 				await this.persistAcpSessionId();
@@ -625,21 +685,27 @@ export class ChatStore {
 		const pending = this.pendingPermission;
 		if (!pending) return;
 		this.pendingPermission = null;
+		const open = await this.client.answerPermission(pending.requestId, decision);
+		if (!open) {
+			if (decision !== 'deny') {
+				this.errorMessage = 'The agent no longer waits for this answer, so nothing was allowed.';
+			}
+			return;
+		}
 		// "Always Allow" persists the grant to the daemon store so a future
 		// session (even after a restart) is pre-seeded and never re-prompts
 		// (issue #189). Best-effort: a persistence failure must never block the
 		// agent, so swallow it — the in-session grant still suppresses re-prompts
 		// for the rest of this session. "allow_session" suppresses for this
-		// session only; "allow_once"/"deny" persist nothing. Nor does a read-only
-		// session, where the prompt does not offer it.
-		if (decision === 'allow_always' && !this.readOnly) {
+		// session only; "allow_once"/"deny" persist nothing. Nor does a request of a
+		// read-only session, whose prompt does not offer it.
+		if (decision === 'allow_always' && !pending.readOnly) {
 			try {
 				await this.permissions.grant(this.vault, pending.request.tool);
 			} catch {
 				// Swallow: persistence is best-effort, the ACP answer still applies.
 			}
 		}
-		await this.client.answerPermission(pending.requestId, decision);
 	}
 
 	private lastAgentMessage(): MessageItem | undefined {
