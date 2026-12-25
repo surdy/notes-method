@@ -171,6 +171,8 @@ pub enum SectionKind {
     Table,
     /// Lines of HTML.
     Html,
+    /// `%%` and all up to the next one, if it is a block of its own.
+    Comment,
 }
 
 impl SectionKind {
@@ -187,6 +189,7 @@ impl SectionKind {
             Self::List => "list",
             Self::Table => "table",
             Self::Html => "html",
+            Self::Comment => "comment",
         }
     }
 }
@@ -421,6 +424,7 @@ pub fn extract<'s>(
             Kind::List { .. } => SectionKind::List,
             Kind::Table => SectionKind::Table,
             Kind::Html => SectionKind::Html,
+            Kind::Comment => SectionKind::Comment,
             _ => SectionKind::Paragraph,
         };
         metadata.sections.push(Section { kind, position });

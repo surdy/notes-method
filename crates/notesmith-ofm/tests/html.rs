@@ -1223,7 +1223,7 @@ fn text_in(note: &Document, id: NodeId) -> String {
         Kind::Text | Kind::Tag | Kind::Yaml => text.to_string(),
         Kind::Escape => text[1..].to_string(),
         Kind::Entity => meaning(text).to_string(),
-        Kind::Info | Kind::Definition | Kind::BlockId => String::new(),
+        Kind::Info | Kind::Definition | Kind::BlockId | Kind::Comment => String::new(),
         Kind::Link => children(&parts, false),
         Kind::TableRow => {
             // Those without a column are not shown.
@@ -1298,7 +1298,7 @@ fn visible(text: &str) -> String {
 
 #[test]
 fn hostile_notes_stay_text() {
-    const PIECES: [&str; 84] = [
+    const PIECES: [&str; 85] = [
         "&#x26;",
         "&#106;avascript",
         "&#106",
@@ -1341,6 +1341,7 @@ fn hostile_notes_stay_text() {
         "](data:image/svg,",
         "](data:text/html,",
         "%",
+        "%%",
         "%41",
         "*",
         "<",
