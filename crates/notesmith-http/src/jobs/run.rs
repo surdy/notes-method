@@ -246,12 +246,21 @@ fn apply_job_contract(command: &mut Command, vault_root: &Path, env: &JobEnv) {
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use super::*;
     use tempfile::TempDir;
 
-    fn write_executable(path: &Path, content: &str) {
-        std::fs::write(path, content).unwrap();
+    /// Another process writes the script. If this one did, a process that another test starts at
+    /// the same moment could inherit the open file, and running it fails with "Text file busy".
+    pub fn write_executable(path: &Path, content: &str) {
+        let draft = path.with_extension("draft");
+        std::fs::write(&draft, content).unwrap();
+        let copied = std::process::Command::new("cp")
+            .arg(&draft)
+            .arg(path)
+            .status();
+        assert!(copied.unwrap().success());
+        std::fs::remove_file(draft).unwrap();
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
