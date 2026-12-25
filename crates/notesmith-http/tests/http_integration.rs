@@ -1679,6 +1679,34 @@ async fn patch_note_merges_frontmatter() {
 }
 
 #[tokio::test]
+async fn patch_note_conflicts_on_a_stale_hash() {
+    const READ: &str = "---\nstatus: draft\n---\n# Example\n";
+    const EDITED: &str = "---\nstatus: draft\n---\n# Example, edited\n";
+    let server = TestServer::with_files(&[("Example.md", EDITED)]).await;
+    let client = reqwest::Client::new();
+    let hash = |text: &str| blake3::hash(text.as_bytes()).to_hex().to_string();
+    let patch = |hash: String| {
+        client
+            .patch(server.url("/api/v/test-vault/notes/Example.md"))
+            .json(&serde_json::json!({ "frontmatter": { "owner": "me" }, "expected_hash": hash }))
+            .send()
+    };
+
+    let response = patch(hash(READ)).await.unwrap();
+    assert_eq!(response.status(), reqwest::StatusCode::CONFLICT);
+    let body = response.json::<serde_json::Value>().await.unwrap();
+    assert_eq!(body["expected"], hash(READ));
+    assert_eq!(body["actual"], hash(EDITED));
+    assert_eq!(stored_note(&server, "Example.md"), EDITED);
+
+    let response = patch(hash(EDITED)).await.unwrap();
+    assert_eq!(response.status(), reqwest::StatusCode::OK);
+    assert!(stored_note(&server, "Example.md").contains("owner: me"));
+
+    server.server.abort();
+}
+
+#[tokio::test]
 async fn delete_note_removes_file() {
     let server = TestServer::with_files(&[("Inbox/Example.md", "# Delete me\n")]).await;
     let client = reqwest::Client::new();
@@ -2097,6 +2125,35 @@ async fn move_note_changes_path() {
     server.server.abort();
 }
 
+/// A folder that may be changed but not listed: the note gets its name, and no link does.
+#[cfg(unix)]
+#[tokio::test]
+async fn rename_note_says_if_no_links_were_updated() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let server = TestServer::with_files(&[("Old.md", "# Old\n"), ("A.md", "[[Old]]")]).await;
+    let allow = |mode| fs::set_permissions(&server.root, fs::Permissions::from_mode(mode)).unwrap();
+    allow(0o300);
+    let is_root = fs::read_dir(&server.root).is_ok();
+    let response = reqwest::Client::new()
+        .post(server.url("/api/v/test-vault/notes-rename/Old.md"))
+        .json(&serde_json::json!({ "name": "New" }))
+        .send()
+        .await
+        .unwrap();
+    allow(0o755);
+    assert_eq!(response.status(), reqwest::StatusCode::OK);
+    let body = response.json::<serde_json::Value>().await.unwrap();
+    assert!(server.root.join("New.md").exists());
+    if !is_root {
+        assert_eq!(stored_note(&server, "A.md"), "[[Old]]");
+        assert_eq!(body["references_rewritten"], 0);
+        assert_eq!(body["links_error"], "the vault folder could not be read");
+    }
+
+    server.server.abort();
+}
+
 #[tokio::test]
 async fn rename_note_renames_file_and_rewrites_wikilinks() {
     let server = TestServer::with_files(&[
@@ -2120,6 +2177,7 @@ async fn rename_note_renames_file_and_rewrites_wikilinks() {
     assert_eq!(body["to"], "Inbox/New Name.md");
     assert_eq!(body["references_rewritten"], 3);
     assert_eq!(body["notes_not_updated"], serde_json::json!([]));
+    assert_eq!(body["links_error"], serde_json::Value::Null);
 
     let old_resp = client
         .get(server.url("/api/v/test-vault/notes/Inbox/Old Name.md"))

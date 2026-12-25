@@ -35,8 +35,10 @@ export interface RenameNoteResponse {
 	from: string;
 	to: string;
 	references_rewritten: number;
-	/** Notes that still link to the old name. Older daemons do not say. */
+	/** Notes that may still link to the old name. Older daemons do not say. */
 	notes_not_updated?: string[];
+	/** Why no links were updated at all. Older daemons do not say. */
+	links_error?: string | null;
 }
 
 export type TaskMutationStatus =

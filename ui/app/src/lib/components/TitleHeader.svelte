@@ -10,7 +10,7 @@
 		validateName
 	} from '$lib/title-rename';
 	import { tabStore } from '$lib/tab-store.svelte';
-	import { toastStore } from '$lib/toast-store.svelte';
+	import { LONG_TOAST_MS, toastStore } from '$lib/toast-store.svelte';
 	import { vaultStore } from '$lib/stores.svelte';
 
 	interface Props {
@@ -66,8 +66,8 @@
 		try {
 			const response = await renameNoteWhenSaved(vaultStore.currentVault, path, trimmed);
 			tabStore.rewritePaths((p) => (p === response.from ? response.to : p));
-			const notice = oldLinksNotice(response.notes_not_updated);
-			if (notice) toastStore.add(notice, 'warning');
+			const notice = oldLinksNotice(response);
+			if (notice) toastStore.add(notice, 'warning', LONG_TOAST_MS);
 			await vaultStore.loadNotes();
 			editing = false;
 		} catch (err) {
