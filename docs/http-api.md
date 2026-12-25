@@ -38,7 +38,7 @@ The answer is the same whether or not such a file exists. Paths that come from a
 { "error": "Invalid path \"../a.md\": it must stay inside the vault folder" }
 ```
 
-A request that creates or replaces a note answers `409` if the folder of the note is moved or deleted at the same moment. Nothing was saved then.
+A request that creates, replaces or moves a note answers `409` if the folder of the note is moved or deleted at the same moment. Nothing was saved then.
 
 A request that would change the text of a note answers `403` if the note is marked as read-only, which means that nobody has the right to write to the file. The same is true for a routing rule that would replace such a note. Nothing is changed then. Moving, renaming and deleting such a note works.
 

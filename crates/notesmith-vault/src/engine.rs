@@ -67,27 +67,7 @@ impl VaultEngine for NativeVaultEngine {
     }
 
     fn move_path(&self, root: &Path, from: &VaultPath, to: &VaultPath) -> Result<()> {
-        let from_abs = from.resolve_for_writing(root)?;
-        let to_abs = to.resolve_for_writing(root)?;
-        if from_abs.is_dir() {
-            return Err(refused(from, "it is a folder, not a note"));
-        }
-        let metadata = fs::symlink_metadata(&from_abs).map_err(|err| read_error(err, from))?;
-        // The target of a relative link counts from the folder of the link. In another folder
-        // the link would lead elsewhere, possibly out of the vault.
-        if metadata.is_symlink()
-            && from_abs.parent() != to_abs.parent()
-            && fs::read_link(&from_abs).is_ok_and(|target| target.is_relative())
-        {
-            return Err(refused(
-                from,
-                "it is a relative link, which cannot move to another folder",
-            ));
-        }
-        if let Some(parent) = to_abs.parent() {
-            create_folders(parent).map_err(|err| write_error(err, to))?;
-        }
-        rename_new(&from_abs, &to_abs).map_err(|err| move_error(err, from, to))
+        move_path_with(root, from, to, || {})
     }
 
     fn move_changed(
@@ -101,6 +81,37 @@ impl VaultEngine for NativeVaultEngine {
     ) -> Result<WriteResult> {
         move_changed_with(root, from, to, expected_hash, content, replace, || {})
     }
+}
+
+/// [`VaultEngine::move_path`], which calls `between` when the folder of the new place is there.
+fn move_path_with(
+    root: &Path,
+    from: &VaultPath,
+    to: &VaultPath,
+    between: impl FnOnce(),
+) -> Result<()> {
+    let from_abs = from.resolve_for_writing(root)?;
+    let to_abs = to.resolve_for_writing(root)?;
+    if from_abs.is_dir() {
+        return Err(refused(from, "it is a folder, not a note"));
+    }
+    let metadata = fs::symlink_metadata(&from_abs).map_err(|err| read_error(err, from))?;
+    // The target of a relative link counts from the folder of the link. In another folder
+    // the link would lead elsewhere, possibly out of the vault.
+    if metadata.is_symlink()
+        && from_abs.parent() != to_abs.parent()
+        && fs::read_link(&from_abs).is_ok_and(|target| target.is_relative())
+    {
+        return Err(refused(
+            from,
+            "it is a relative link, which cannot move to another folder",
+        ));
+    }
+    if let Some(parent) = to_abs.parent() {
+        create_folders(parent).map_err(|err| write_error(err, to))?;
+    }
+    between();
+    rename_new(&from_abs, &to_abs).map_err(|err| move_error(err, &from_abs, from, to))
 }
 
 /// [`VaultEngine::move_changed`], which calls `between` when the new note is there and the old
@@ -244,10 +255,13 @@ fn read_error(err: io::Error, path: &VaultPath) -> NotesmithError {
 }
 
 /// An error of a note that should get another path.
-fn move_error(err: io::Error, from: &VaultPath, to: &VaultPath) -> NotesmithError {
+fn move_error(err: io::Error, from_abs: &Path, from: &VaultPath, to: &VaultPath) -> NotesmithError {
     match err.kind() {
         ErrorKind::AlreadyExists => NotesmithError::AlreadyExists { path: to.clone() },
-        ErrorKind::NotFound => NotesmithError::NoteNotFound { path: from.clone() },
+        // If the note is still there, it is the folder of the new place that is not.
+        ErrorKind::NotFound if fs::symlink_metadata(from_abs).is_err() => {
+            NotesmithError::NoteNotFound { path: from.clone() }
+        }
         ErrorKind::CrossesDevices => refused(to, OTHER_FILE_SYSTEM),
         _ => write_error(err, to),
     }
@@ -638,6 +652,84 @@ mod tests {
             fs::remove_file(dir.path().join("In/n.md")).unwrap();
         })
         .unwrap();
+    }
+
+    fn vault_with_note() -> tempfile::TempDir {
+        let dir = tempfile::tempdir().unwrap();
+        fs::create_dir(dir.path().join("In")).unwrap();
+        fs::write(dir.path().join("In/n.md"), NOTE).unwrap();
+        dir
+    }
+
+    /// Runs `change` when `create_folders` finds twice that the folder was renamed.
+    fn while_renamed(change: impl FnOnce(&Path)) {
+        use crate::new_folder::tests::RENAMED;
+
+        let dir = vault_with_note();
+        RENAMED.set(2);
+        change(dir.path());
+        assert_eq!(
+            RENAMED.get(),
+            0,
+            "the folder was not made by create_folders"
+        );
+        assert!(dir.path().join("Out/n.md").exists());
+    }
+
+    #[test]
+    fn a_save_goes_on_if_a_folder_is_renamed() {
+        while_renamed(|root| {
+            let path = VaultPath::new("Out/n.md");
+            NativeVaultEngine.write(root, &path, None, "new").unwrap();
+        });
+    }
+
+    #[test]
+    fn a_new_note_is_created_if_a_folder_is_renamed() {
+        while_renamed(|root| {
+            crate::create_note(root, &"Out/n.md".into(), "new").unwrap();
+        });
+    }
+
+    #[test]
+    fn a_move_goes_on_if_a_folder_is_renamed() {
+        while_renamed(|root| {
+            let (from, to) = (VaultPath::new("In/n.md"), VaultPath::new("Out/n.md"));
+            NativeVaultEngine.move_path(root, &from, &to).unwrap();
+        });
+        while_renamed(|root| {
+            move_with(root, "Out/n.md", false, || {}).unwrap();
+        });
+    }
+
+    #[test]
+    fn a_move_says_whether_the_note_or_the_new_folder_is_gone() {
+        for gone in ["In/n.md", "Out"] {
+            let dir = vault_with_note();
+            let (from, to) = (VaultPath::new("In/n.md"), VaultPath::new("Out/n.md"));
+            let error = move_path_with(dir.path(), &from, &to, || {
+                let path = dir.path().join(gone);
+                if path.is_dir() {
+                    fs::remove_dir(path).unwrap();
+                } else {
+                    fs::remove_file(path).unwrap();
+                }
+            })
+            .unwrap_err();
+            match gone {
+                "Out" => {
+                    assert!(
+                        matches!(&error, NotesmithError::FolderGone { path } if *path == to),
+                        "{error}"
+                    );
+                    assert!(dir.path().join("In/n.md").exists());
+                }
+                _ => assert!(
+                    matches!(&error, NotesmithError::NoteNotFound { path } if *path == from),
+                    "{error}"
+                ),
+            }
+        }
     }
 
     /// With and without a hash, so also whether or not the text has to be read first.
