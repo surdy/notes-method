@@ -14,7 +14,13 @@ const MAX_TRIES: usize = 5;
 /// `AlreadyExists` means that one of them is a file, and `NotFound` that somebody else moves or
 /// deletes them all the time.
 pub(crate) fn create_folders(folder: &Path) -> io::Result<()> {
-    create_folders_by(folder, |folder| fs::create_dir_all(folder))
+    create_folders_by(folder, |folder| {
+        #[cfg(test)]
+        if tests::RENAMED.replace(tests::RENAMED.get().saturating_sub(1)) > 0 {
+            return tests::renamed_meanwhile();
+        }
+        fs::create_dir_all(folder)
+    })
 }
 
 fn create_folders_by(
@@ -41,12 +47,17 @@ fn is_no_folder(path: &Path) -> bool {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
-    use std::{fs, thread};
+    use std::{cell::Cell, fs, thread};
+
+    thread_local! {
+        /// How often [`create_folders`] finds that the folder was renamed while it looked.
+        pub(crate) static RENAMED: Cell<usize> = const { Cell::new(0) };
+    }
 
     /// What `create_dir_all` answers when the folder is renamed while it looks.
-    fn renamed_meanwhile() -> io::Result<()> {
+    pub(super) fn renamed_meanwhile() -> io::Result<()> {
         Err(ErrorKind::AlreadyExists.into())
     }
 
@@ -64,6 +75,28 @@ mod tests {
         })
         .unwrap();
         assert!(folder.is_dir());
+    }
+
+    /// The link itself is no folder, but what it leads to is.
+    #[cfg(unix)]
+    #[test]
+    fn a_link_on_the_way_is_no_file_in_the_way() {
+        use std::os::unix::fs::symlink;
+
+        let root = tempfile::tempdir().unwrap();
+        fs::create_dir(root.path().join("folder")).unwrap();
+        symlink("folder", root.path().join("link")).unwrap();
+        RENAMED.set(2);
+        create_folders(&root.path().join("link/a/b")).unwrap();
+        assert_eq!(RENAMED.get(), 0);
+        assert!(root.path().join("folder/a/b").is_dir());
+
+        fs::write(root.path().join("file"), "x").unwrap();
+        symlink("file", root.path().join("wrong")).unwrap();
+        RENAMED.set(1);
+        let error = create_folders(&root.path().join("wrong/a")).unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::AlreadyExists);
+        assert_eq!(RENAMED.get(), 0);
     }
 
     #[test]

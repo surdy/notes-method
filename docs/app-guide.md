@@ -204,6 +204,11 @@ What that means for daily use:
 - you usually do not need to save manually
 - the current note stays up to date as you work
 - the tab can show unsaved state while edits are still pending
+- you can leave a note at any time, also right after typing: its last changes are still saved
+- if the page, the window or the app closes first, the changes are kept on this computer and saved
+  when you open Notesmith again
+- if changes cannot be saved after you left a note, a notice names the note and lets you save them
+  again, copy or discard them
 
 Conflict handling is designed for a live vault:
 
@@ -249,6 +254,12 @@ Available commands include:
 - **Global Search** (**⌘⇧F**) — open the quick switcher for search
 - **Reload Vault** — refresh the note list from the daemon
 - **Toggle View Mode** (**⌘E**) — cycle through source, live preview, and reading
+
+Quick Capture, New Note and the prompts of a template keep what you type until the note is saved. If
+you close the form or saving fails, your text is there when you open it again.
+
+If Notesmith does not answer, nobody can tell whether the note was made. The form says so and does
+not try again by itself. Look for the note first, then save again or choose **Start over**.
 
 Tips:
 
@@ -444,6 +455,8 @@ A capture link shows its text in a form, with the vault that it names:
   backslash if you want the properties.
 - Invisible characters are removed, and the form says so.
 - Several links wait in line. While you write a quick capture of your own, they wait as well.
+- A text that waits is there again after a reload, and still needs your **Save**.
+- If saving gets no answer, **Look first** puts the form aside until you choose **Show it**.
 - A link with more than 20,000 characters is not opened.
 
 Earlier versions saved the text without asking. For an automation that needs that, use

@@ -10,6 +10,7 @@
 	import { resolveWikilink, splitWikilinkTarget } from '$lib/editor/wikilink-resolver';
 	import { stripFirstH1IfMatchesTitle } from '$lib/duplicate-h1';
 	import { localLink, NOTE_CLASS, noteHtml } from '$lib/safe-html';
+	import { noteTexts } from '$lib/note-text';
 	import { matchTasks } from '$lib/reading-tasks';
 	import { settingsStore } from '$lib/settings.svelte';
 	import { tabStore } from '$lib/tab-store.svelte';
@@ -81,9 +82,11 @@
 		error = null;
 
 		try {
+			const vault = vaultStore.currentVault;
+			await noteTexts.settled(vault, (candidate) => candidate === notePath);
 			const [htmlRes, noteRes] = await Promise.all([
-				getNoteHtml(vaultStore.currentVault, notePath),
-				getNote(vaultStore.currentVault, notePath)
+				getNoteHtml(vault, notePath),
+				getNote(vault, notePath)
 			]);
 			if (path !== notePath) return;
 

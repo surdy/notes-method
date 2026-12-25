@@ -3,7 +3,7 @@
 	import { createNote, renameFolder, type NoteSummary } from '$lib/api';
 	import { reasonOr } from '$lib/api/core';
 	import { NotSavedError, renameWhenSaved } from '$lib/open-editor';
-	import { saveQueue } from '$lib/save-queue';
+	import { noteTexts } from '$lib/note-text';
 	import {
 		createOrOpenFolderNote,
 		folderNotePath,
@@ -106,7 +106,7 @@
 					const vault = vaultStore.currentVault;
 					const result = await renameWhenSaved({
 						isMoved: (path) => path.startsWith(`${node.path}/`),
-						hasQueuedSaves: (isMoved) => saveQueue.hasQueued(vault, isMoved),
+						hasUnsaved: (isMoved) => noteTexts.hasUnsaved(vault, isMoved),
 						rename: () => renameFolder(vault, node.path, nextName)
 					});
 					tabStore.rewritePaths((path) => remapPathAfterFolderRename(path, result));

@@ -4,6 +4,7 @@
 -->
 <script lang="ts">
 	import GitHistoryLive from '$lib/git-island/GitHistoryLive.svelte';
+	import { describeCommit } from '$lib/api';
 	import { gitCheckpoint } from '$lib/git-checkpoint.svelte';
 
 	let {
@@ -17,15 +18,16 @@
 	} = $props();
 
 	let reloadKey = $state(0);
+	/** What the last commit left out. */
+	let held = $state<string[]>([]);
 
-	async function commitNow(): Promise<void> {
+	async function commitNow(includeHeld = false): Promise<void> {
 		try {
-			const result = await gitCheckpoint.commitNow();
+			const result = await gitCheckpoint.commitNow(undefined, includeHeld);
+			held = result?.held ?? [];
+			onToast(describeCommit(result), 'info');
 			if (result?.committed) {
-				onToast(`Checkpoint committed (${result.files.length} files)`, 'info');
 				reloadKey += 1; // Re-mount the live view so the new commit appears.
-			} else {
-				onToast('Nothing to commit', 'info');
 			}
 		} catch (err) {
 			onToast(`Checkpoint failed: ${err instanceof Error ? err.message : String(err)}`, 'error');
@@ -64,6 +66,27 @@
 				<button type="button" class="btn-close" aria-label="Close" onclick={onClose}>✕</button>
 			</div>
 		</header>
+		{#if held.length > 0}
+			<div class="held" role="status">
+				<details>
+					<summary>Left out for now: {held.length} {held.length === 1 ? 'file' : 'files'}</summary>
+					<ul>
+						{#each held as file (file)}
+							<li>{file}</li>
+						{/each}
+					</ul>
+				</details>
+				<button
+					type="button"
+					class="btn-secondary"
+					title="Only if you deleted or renamed them yourself, and the folder is complete"
+					disabled={gitCheckpoint.committing}
+					onclick={() => void commitNow(true)}
+				>
+					Commit these too
+				</button>
+			</div>
+		{/if}
 		<div class="modal-body">
 			{#key reloadKey}
 				<GitHistoryLive {vault} />
@@ -116,6 +139,24 @@
 		display: flex;
 		align-items: center;
 		gap: 8px;
+	}
+
+	.held {
+		display: flex;
+		align-items: flex-start;
+		justify-content: space-between;
+		gap: 12px;
+		padding: 8px 16px;
+		border-bottom: 1px solid var(--border-default);
+		font-size: 12px;
+		flex-shrink: 0;
+	}
+
+	.held ul {
+		max-height: 30vh;
+		margin: 4px 0 0;
+		padding-left: 20px;
+		overflow: auto;
 	}
 
 	.modal-body {

@@ -1,0 +1,4 @@
+---
+created: {{date}} {{time}}
+---
+Text

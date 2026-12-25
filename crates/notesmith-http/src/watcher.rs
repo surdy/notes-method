@@ -3,7 +3,7 @@ use std::{
     ffi::CString,
     path::Path,
     sync::{
-        Arc, Mutex,
+        Arc, Mutex, MutexGuard,
         atomic::{AtomicU8, Ordering},
     },
     time::Duration,
@@ -62,6 +62,8 @@ pub struct WatcherState {
     health: Arc<AtomicU8>,
     message: Arc<Mutex<Option<String>>>,
     turn: Arc<tokio::sync::Mutex<()>>,
+    /// Whether another vault has the name and the indexes of this one now.
+    is_replaced: Arc<Mutex<bool>>,
 }
 
 impl WatcherState {
@@ -70,7 +72,32 @@ impl WatcherState {
             health: Arc::new(AtomicU8::new(WatcherHealth::Healthy as u8)),
             message: Arc::new(Mutex::new(None)),
             turn: Arc::default(),
+            is_replaced: Arc::default(),
         }
+    }
+
+    /// Whether both are of the same vault, and not of one that was loaded anew.
+    pub(crate) fn is_same(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.turn, &other.turn)
+    }
+
+    /// To be kept while the indexes are changed. An error if they belong to another vault now.
+    pub(crate) fn writing(&self) -> anyhow::Result<MutexGuard<'_, bool>> {
+        let is_replaced = self.is_replaced.lock();
+        let is_replaced = is_replaced.unwrap_or_else(std::sync::PoisonError::into_inner);
+        anyhow::ensure!(!*is_replaced, "the vault was replaced by another one");
+        Ok(is_replaced)
+    }
+
+    /// Waits until the change of the indexes that is under way is over. After that there is
+    /// none, also not by who has its turn for long because of a drive that hangs.
+    pub(crate) async fn set_replaced(&self, value: bool) {
+        let is_replaced = self.is_replaced.clone();
+        let set = move || {
+            let guard = is_replaced.lock();
+            *guard.unwrap_or_else(std::sync::PoisonError::into_inner) = value;
+        };
+        let _ = tokio::task::spawn_blocking(set).await;
     }
 
     /// Lets one at a time bring the vault's indexes in line with whole folders.
@@ -321,6 +348,8 @@ async fn run_canary_check_once(
     vault_name: &str,
     watcher_state: &WatcherState,
 ) -> anyhow::Result<()> {
+    // In time, as a drive that hangs would keep the comparison and its turn.
+    check_folder(state, vault_name).await?;
     // By name: after a rename there are as many notes as before.
     let Some((follower, missed)) = find_missed(state, vault_name).await? else {
         return Ok(());
@@ -361,6 +390,22 @@ async fn run_canary_check_once(
 
 async fn vault_exists(state: &SharedAppState, vault_name: &str) -> bool {
     state.read().await.vaults.contains_key(vault_name)
+}
+
+/// Without its folder, a vault seems to have no notes, and the index would lose them. Such a
+/// vault is unloaded by [`crate::config_watcher::follow_vault_folders`].
+async fn check_folder(state: &SharedAppState, vault_name: &str) -> anyhow::Result<()> {
+    let (root, cache, problems) = {
+        let state = state.read().await;
+        let vault = state.vaults.get(vault_name);
+        let vault = vault.with_context(|| format!("vault not found: {vault_name}"))?;
+        (
+            vault.root.clone(),
+            vault.cache.clone(),
+            state.vault_problems.clone(),
+        )
+    };
+    Ok(problems.check_served(vault_name, &root, &cache).await?)
 }
 
 #[cfg(target_os = "macos")]
@@ -835,6 +880,8 @@ mod tests {
         let (event_tx, _) = crate::events::create_event_channel();
         let (shutdown_tx, shutdown_rx) = tokio::sync::watch::channel(false);
 
+        let mut problems = crate::vault_folder::VaultProblems::default();
+        problems.answer_time = Some(std::time::Duration::from_secs(2));
         let state = Arc::new(RwLock::new(AppState {
             vaults: HashMap::from([(
                 "work".to_string(),
@@ -871,6 +918,7 @@ mod tests {
             transcripts: Default::default(),
             permissions: Default::default(),
             vault_watchers: Default::default(),
+            vault_problems: problems.clone(),
             access: Default::default(),
         }));
 
@@ -878,7 +926,24 @@ mod tests {
             .await
             .unwrap();
 
-        let state = state.read().await;
+        // A drive that hangs does not get the turn, which others would wait for.
+        let (release, hang) = std::sync::mpsc::channel::<()>();
+        let check = move || {
+            let _ = hang.recv();
+            Ok(())
+        };
+        let stuck = problems.check("work", &vault_root, check).await;
+        stuck.unwrap_err();
+        run_canary_check_once(&state, "work", &watcher_state)
+            .await
+            .unwrap_err();
+        drop(release);
+        while problems.no_answer("work", &vault_root).is_some() {
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+
+        let shared = state;
+        let state = shared.read().await;
         let vault = state.vaults.get("work").unwrap();
         let count: i64 = vault
             .cache
@@ -900,6 +965,19 @@ mod tests {
         );
         assert_eq!(watcher_state.health(), WatcherHealth::Healthy);
         assert_eq!(watcher_state.message(), None);
+        drop(state);
+
+        // The place of a drive that is not connected anymore.
+        fs::remove_dir_all(&vault_root).unwrap();
+        fs::create_dir(&vault_root).unwrap();
+        fs::write(vault_root.join(".DS_Store"), "").unwrap();
+        run_canary_check_once(&shared, "work", &watcher_state)
+            .await
+            .unwrap_err();
+        let state = shared.read().await;
+        let cache = &state.vaults["work"].cache;
+        assert_eq!(cache.hashes_in_folder("work", "").unwrap().len(), 1);
+        assert_eq!(watcher_state.health(), WatcherHealth::Healthy);
     }
 
     #[test]

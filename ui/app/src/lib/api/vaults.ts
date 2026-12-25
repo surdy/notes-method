@@ -4,6 +4,8 @@ export interface VaultInfo {
 	name: string;
 	path: string;
 	is_default: boolean;
+	/** Why the daemon does not serve this vault now; older daemons leave it out. */
+	problem?: string | null;
 }
 
 export async function listVaults(): Promise<VaultInfo[]> {
@@ -110,6 +112,9 @@ export async function reindexVault(name: string): Promise<{ notes: number }> {
 	const res = await apiFetch(`${API_BASE}/api/app/vaults/${encodeURIComponent(name)}/reindex`, {
 		method: 'POST'
 	});
-	if (!res.ok) throw new ApiError(`Failed to reindex vault: ${res.status}`, res.status);
+	if (!res.ok) {
+		const { code, message } = await readErrorBody(res);
+		throw new ApiError(message ?? `Failed to reindex vault: ${res.status}`, res.status, code);
+	}
 	return res.json();
 }

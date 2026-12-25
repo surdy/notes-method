@@ -96,9 +96,9 @@ describe('renameNoteWhenSaved', () => {
 			to: `a/${name}.md`,
 			references_rewritten: 0
 		}));
-		const hasQueued = async (_vault: string, isAsked: (path: string) => boolean) =>
+		const hasUnsaved = async (_vault: string, isAsked: (path: string) => boolean) =>
 			queued.some(isAsked);
-		return { rename, run: () => renameNoteWhenSaved('v', 'a/n.md', 'new', { rename, hasQueued }) };
+		return { rename, run: () => renameNoteWhenSaved('v', 'a/n.md', 'new', { rename, hasUnsaved }) };
 	}
 
 	it('saves the open note before it gets its new name', async () => {

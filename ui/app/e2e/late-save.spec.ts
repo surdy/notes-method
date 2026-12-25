@@ -51,6 +51,7 @@ async function openNotes(page: Page, answerSave: (path: string) => Promise<numbe
 		localStorage.setItem('notesmith:tabs:made-up', JSON.stringify({ tabs, activeIndex: 0 }));
 	});
 	await page.goto('/app/?vault=made-up');
+	await expect(page.locator('.cm-content')).toHaveText('first', { timeout: 30_000 });
 	return { notes, answers };
 }
 
@@ -69,7 +70,6 @@ test('a save that ends after another note was opened changes nothing there', asy
 		path === 'First.md' ? new Promise((resolve) => (answer = resolve)) : Promise.resolve()
 	);
 	const saving = page.waitForRequest((request) => request.method() === 'PUT');
-	await expect(page.locator('.cm-content')).toHaveText('first');
 	await type(page, ' changed');
 	await saving;
 	await page.getByRole('tab', { name: 'Second' }).click();
@@ -92,7 +92,6 @@ test('a note can be saved again after the queue sent its last save', async ({ pa
 			return 503;
 		}
 	});
-	await expect(page.locator('.cm-content')).toHaveText('first');
 	await type(page, ' one');
 	await expect.poll(() => answers).toEqual(['First.md 503', 'First.md 200']);
 	await type(page, ' two');

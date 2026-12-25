@@ -36,6 +36,15 @@ describe('classifyError', () => {
 		expect(classified.action).toBeUndefined();
 	});
 
+	it('gives the reason for a note that may not be read', () => {
+		accessRefusal.set({ code: 'origin_not_allowed', message: 'not this page', onlyWrites: true });
+		const error = new ApiError('a.md may not be read', 403, 'note_not_readable');
+		const classified = classifyError(error, 'note-detail');
+
+		expect(classified).toMatchObject({ category: 'not-readable', retryable: false });
+		expect(classified.message).toContain('a.md may not be read');
+	});
+
 	it('classifies known 404 responses as endpoint-not-found', () => {
 		const classified = classifyError(new ApiError('Missing endpoint', 404), 'note-detail');
 
@@ -62,6 +71,15 @@ describe('classifyError', () => {
 
 		expect(classified.category).toBe('server-error');
 		expect(classified.hint).toBe(SAFETY_HINT);
+	});
+
+	it('says why a vault is not available', () => {
+		const reason = 'The folder /x does not exist.';
+		const error = new ApiError(reason, 503, 'vault_unavailable');
+		const classified = classifyError(error, 'list-notes');
+
+		expect(classified.category).toBe('vault-unavailable');
+		expect(classified.message).toBe(reason);
 	});
 
 	it('falls back to unknown for unrecognized errors', () => {

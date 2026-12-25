@@ -62,6 +62,7 @@ export interface AppShellEventSource {
 export interface AppShellVaultRegistration {
 	name: string;
 	is_default: boolean;
+	problem?: string | null;
 }
 
 export function chooseRegisteredVault(
@@ -77,6 +78,10 @@ export function chooseRegisteredVault(
 		vault: pinnedVault ?? defaultVault,
 		pinned: pinnedVault !== null
 	};
+}
+
+function problemOf(registrations: AppShellVaultRegistration[], vault: string): string | null {
+	return registrations.find((registration) => registration.name === vault)?.problem ?? null;
 }
 
 export interface AppShellDependencies {
@@ -186,6 +191,8 @@ export function createAppShell(callbacks: AppShellCallbacks, dependencies: AppSh
 	let availableVaults: string[] | null = null;
 	let lastResyncTime = 0;
 	let urlPinnedVault = false;
+	/** Why the daemon does not serve the current vault, when it was last asked. */
+	let vaultProblem: string | null = null;
 
 	async function performResync(flushQueuedSaves = false) {
 		try {
@@ -265,6 +272,13 @@ export function createAppShell(callbacks: AppShellCallbacks, dependencies: AppSh
 		availableVaults?.splice(0, availableVaults.length, ...vaultNames);
 
 		if (vaultNames.includes(dependencies.vaultStore.currentVault)) {
+			// Its folder is there now.
+			const current = problemOf(registrations, dependencies.vaultStore.currentVault);
+			if (current !== vaultProblem) {
+				vaultProblem = current;
+				await Promise.resolve(dependencies.vaultStore.loadNotes());
+				callbacks.onNotesChanged();
+			}
 			return;
 		}
 
@@ -298,6 +312,7 @@ export function createAppShell(callbacks: AppShellCallbacks, dependencies: AppSh
 			return;
 		}
 
+		vaultProblem = problemOf(registrations, nextVault);
 		dependencies.vaultStore.currentVault = nextVault;
 		dependencies.vaultStore.clearError();
 		await Promise.resolve(dependencies.vaultStore.loadNotes());
@@ -329,6 +344,7 @@ export function createAppShell(callbacks: AppShellCallbacks, dependencies: AppSh
 				return;
 			}
 
+			vaultProblem = problemOf(registrations, vault);
 			dependencies.vaultStore.currentVault = vault;
 			dependencies.tabStore.restoreTabs();
 			await dependencies.vaultStore.loadNotes();

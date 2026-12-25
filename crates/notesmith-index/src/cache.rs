@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -161,6 +161,45 @@ impl VaultCache {
         let conn = self.connection();
         let indexer = CacheIndexer::new(&conn);
         indexer.index_all(vault_name, notes)
+    }
+
+    /// The notes at `unreadable` or below that are not among `notes`. They can still be there.
+    pub fn unread(
+        &self,
+        vault_name: &str,
+        unreadable: &[String],
+        notes: &[Note],
+    ) -> anyhow::Result<Vec<String>> {
+        let mut unread = BTreeSet::new();
+        for path in unreadable {
+            unread.extend(self.hashes_in_folder(vault_name, path)?.into_keys());
+            if self.hash_of_note(vault_name, path)?.is_some() {
+                unread.insert(path.clone());
+            }
+        }
+        for note in notes {
+            unread.remove(note.path.as_str());
+        }
+        Ok(unread.into_iter().collect())
+    }
+
+    /// Replaces all notes, except for those at `kept`, by `notes`.
+    pub fn reindex_except(
+        &self,
+        vault_name: &str,
+        kept: &[String],
+        notes: &[Note],
+        periodic: &PeriodicConfig,
+    ) -> anyhow::Result<()> {
+        if kept.is_empty() {
+            return self.reindex_with_periodic(vault_name, notes, periodic);
+        }
+        let mut removed = self.hashes_in_folder(vault_name, "")?;
+        for path in kept {
+            removed.remove(path);
+        }
+        let removed: Vec<_> = removed.into_keys().collect();
+        self.apply(vault_name, &removed, notes, periodic)
     }
 
     pub fn reindex_with_periodic(

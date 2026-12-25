@@ -9,7 +9,9 @@ export type ErrorCategory =
 	| 'endpoint-not-found'
 	| 'server-error'
 	| 'conflict'
+	| 'vault-unavailable'
 	| 'read-only'
+	| 'not-readable'
 	| 'rate-limited'
 	| 'unknown';
 
@@ -70,6 +72,17 @@ export function classifyError(error: unknown, endpointHint?: string): Classified
 	}
 
 	if (error instanceof ApiError) {
+		if (error.code === 'vault_unavailable') {
+			return {
+				category: 'vault-unavailable',
+				title: 'Vault not available',
+				message: error.message,
+				hint: 'Notesmith opens the vault by itself when its folder is there.',
+				action: { label: 'Try again', type: 'retry' },
+				retryable: true,
+				retryCount
+			};
+		}
 		// Before `accessRefusal`, which stays after a refusal that is over.
 		if (error.code === 'note_read_only' || error.code === 'folder_read_only') {
 			const what = error.code === 'note_read_only' ? 'file' : 'folder';
@@ -77,7 +90,17 @@ export function classifyError(error: unknown, endpointHint?: string): Classified
 				category: 'read-only',
 				title: 'Not allowed to save',
 				message: `${error.message}. Allow writing to the ${what} to change the note here.`,
-				hint: 'Copy your changes before you leave this note.',
+				hint: 'What you typed is kept, also when you leave this note.',
+				retryable: false,
+				retryCount
+			};
+		}
+		if (error.code === 'note_not_readable') {
+			return {
+				category: 'not-readable',
+				title: 'Not allowed to read',
+				message: `${error.message}. Allow reading the file to open the note here.`,
+				hint: SAFETY_HINT,
 				retryable: false,
 				retryCount
 			};

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { untrack } from 'svelte';
 	import { fuzzyFilter } from '$lib/fuzzy';
 	import { inputPalette } from '$lib/input-palette.svelte';
 
@@ -40,6 +41,13 @@
 		return `Step ${stepIndex + 1} of ${request.steps.length}: ${step.label}`;
 	});
 
+	function startOver() {
+		inputPalette.startOver();
+		query = '';
+		textValue = step?.mode === 'text' ? step.defaultValue ?? '' : '';
+		inputRef?.focus();
+	}
+
 	async function submitCurrentValue() {
 		if (!step) return;
 
@@ -66,6 +74,7 @@
 
 	function handleInput(event: Event) {
 		const value = (event.currentTarget as HTMLInputElement).value;
+		inputPalette.type(value);
 		if (step?.mode === 'list') {
 			query = value;
 			return;
@@ -107,8 +116,9 @@
 		if (!currentStep) return;
 
 		selectedIndex = 0;
-		query = '';
-		textValue = currentStep.mode === 'text' ? currentStep.defaultValue ?? '' : '';
+		const typed = untrack(() => inputPalette.typed[currentStep.label]);
+		query = typed ?? '';
+		textValue = typed ?? (currentStep.mode === 'text' ? currentStep.defaultValue ?? '' : '');
 		inputRef?.focus();
 	});
 
@@ -136,9 +146,18 @@
 		<div class="palette">
 			<div class="palette-header">
 				<p class="step-label">{stepLabel}</p>
+				{#if inputPalette.error}
+					<p class="error" role="alert">{inputPalette.error}</p>
+				{/if}
+				{#if inputPalette.restored}
+					<p class="restored">
+						This is what you typed the last time.
+						<button type="button" disabled={inputPalette.saving} onclick={startOver}>Start over</button>
+					</p>
+				{/if}
 			</div>
 
-			<input bind:this={inputRef} class="palette-input" oninput={handleInput} placeholder={step.placeholder ?? ''} type="text" autocapitalize="off" value={step.mode === 'list' ? query : textValue} />
+			<input bind:this={inputRef} readonly={inputPalette.saving} class="palette-input" oninput={handleInput} placeholder={step.placeholder ?? ''} type="text" autocapitalize="off" value={step.mode === 'list' ? query : textValue} />
 
 			<div bind:this={resultsRef} class="palette-results">
 				{#if isListStep}
@@ -161,7 +180,11 @@
 					{/if}
 				{:else}
 					<div class="text-hint">
-						Press <kbd>Enter</kbd> to continue
+						{#if inputPalette.saving}
+							Saving…
+						{:else}
+							Press <kbd>Enter</kbd> to continue
+						{/if}
 					</div>
 				{/if}
 			</div>
@@ -243,6 +266,27 @@
 		color: var(--text-default);
 		cursor: pointer;
 		text-align: left;
+	}
+
+	.error,
+	.restored {
+		margin: 8px 0 0;
+		font-size: 13px;
+		overflow-wrap: anywhere;
+	}
+
+	.error {
+		color: var(--color-danger);
+	}
+
+	.restored button {
+		padding: 0;
+		border: none;
+		background: transparent;
+		color: inherit;
+		cursor: pointer;
+		font: inherit;
+		text-decoration: underline;
 	}
 
 	.palette-item:hover,
