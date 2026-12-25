@@ -122,6 +122,25 @@ describe('inputPalette', () => {
 		expect(inputPalette.typed).toEqual({});
 	});
 
+	it('forgets a draft for good when the user starts over', async () => {
+		const { inputPalette } = await import('./input-palette.svelte.ts');
+		const open = () =>
+			inputPalette.open({
+				steps: [{ mode: 'text', label: 'Text' }],
+				onComplete: vi.fn(),
+				draft: { key: 'over', failure: 'Failed.' }
+			});
+		open();
+		inputPalette.type('not that');
+		inputPalette.cancel();
+		open();
+		inputPalette.startOver();
+		inputPalette.cancel();
+		open();
+		expect(inputPalette.typed).toEqual({});
+		expect(inputPalette.restored).toBe(false);
+	});
+
 	it('leaves the form alone that was opened while another one was being saved', async () => {
 		vi.spyOn(console, 'error').mockImplementation(() => {});
 		const { inputPalette } = await import('./input-palette.svelte.ts');

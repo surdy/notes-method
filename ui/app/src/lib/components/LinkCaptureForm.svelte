@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import { capture as saveCapture } from '$lib/api';
+	import { isNoAnswer, reasonOr } from '$lib/api/core';
 	import { linkCaptures, startsWithFrontmatter } from '$lib/link-captures.svelte';
 	import { toastStore } from '$lib/toast-store.svelte';
 
@@ -14,6 +15,7 @@
 	let ready = $state(false);
 	let saving = $state(false);
 	let error = $state('');
+	let mayBeSaved = $state(false);
 	let others = $derived(linkCaptures.waiting.length - 1);
 	let lines = $derived(capture.text.split('\n').length);
 	let canSave = $derived(ready && !saving && capture.text.trim() !== '');
@@ -29,6 +31,7 @@
 		if (!canSave) return;
 		saving = true;
 		error = '';
+		mayBeSaved = false;
 		try {
 			const created = await saveCapture(
 				capture.vault,
@@ -39,7 +42,8 @@
 			linkCaptures.remove(capture.id);
 		} catch (cause) {
 			console.error('Failed to save the text of a link', cause);
-			error = 'The note could not be saved. Your text is still here.';
+			error = `${reasonOr('The note could not be saved.', cause).replace(/[.\s]*$/, '.')} Your text is still here.`;
+			mayBeSaved = isNoAnswer(cause);
 			saving = false;
 		}
 	}
@@ -120,6 +124,9 @@
 				<button disabled={saving} onclick={() => linkCaptures.clear()} type="button">
 					Discard all
 				</button>
+			{/if}
+			{#if mayBeSaved}
+				<button onclick={() => (linkCaptures.aside = true)} type="button">Look first</button>
 			{/if}
 			<button disabled={saving} onclick={() => linkCaptures.remove(capture.id)} type="button">
 				Discard

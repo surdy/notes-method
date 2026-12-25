@@ -137,6 +137,25 @@ test('a text that could not be saved stays', async ({ page }) => {
 	await expect(save(page)).toBeEnabled();
 });
 
+test('after a lost answer the user can look first, and nothing is saved twice', async ({ page }) => {
+	await openApp(page);
+	let requests = 0;
+	await page.route('**/capture', (route) => {
+		requests += 1;
+		return route.abort('connectionreset');
+	});
+	await openLink(page, 'one');
+	await expect(text(page)).toHaveValue('one', { timeout: 60_000 });
+	await save(page).click();
+	await expect(form(page).getByRole('alert')).toContainText('may have done it even so');
+	await form(page).getByRole('button', { name: 'Look first' }).click();
+	await expect(form(page)).toHaveCount(0);
+	await page.waitForTimeout(1500);
+	expect(requests).toBe(1);
+	await page.getByRole('button', { name: 'Show it' }).click();
+	await expect(text(page)).toHaveValue('one');
+});
+
 test('a link also reaches the settings page', async ({ page }) => {
 	await openApp(page, '/app/settings?vault=made-up');
 	await openLink(page, 'one');

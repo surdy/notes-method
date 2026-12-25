@@ -99,3 +99,25 @@ test('an old text can be thrown away', async ({ page }) => {
 	await expect(field).toHaveValue('');
 	await expect(dialog(page).getByRole('button', { name: 'Start over' })).toHaveCount(0);
 });
+
+test('a lost answer makes no second note, and the user looks first', async ({ page }) => {
+	const server = await openApp(page);
+	await page.route('**/capture', async (route) => {
+		server.saved.push(route.request().postDataJSON());
+		await route.abort('connectionreset');
+	});
+	const field = dialog(page).locator('input');
+	await page.keyboard.press('Meta+Shift+n');
+	await field.fill('a long thought');
+	await field.press('Enter');
+	await field.press('Enter');
+	await expect(dialog(page).getByRole('alert')).toContainText('may have done it even so');
+	await expect(dialog(page).getByRole('alert')).toContainText('Your text is still here');
+	await page.waitForTimeout(1500);
+	expect(server.saved).toHaveLength(1);
+
+	await field.press('Escape');
+	await expect(dialog(page)).toHaveCount(0);
+	await page.keyboard.press('Meta+Shift+n');
+	await expect(field).toHaveValue('a long thought');
+});

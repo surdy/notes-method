@@ -42,7 +42,7 @@ describe('a refused change of a note or folder', () => {
 
 	it('is told in general words if there was no answer', () => {
 		expect(reasonOr('Failed.', new ApiError('taken', 409))).toBe('taken');
-		expect(reasonOr('Failed.', new TypeError('failed to fetch'))).toBe('Failed.');
+		expect(reasonOr('Failed.', new TypeError('not a request'))).toBe('Failed.');
 	});
 });
 

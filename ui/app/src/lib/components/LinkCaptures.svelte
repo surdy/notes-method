@@ -15,6 +15,11 @@
 		<p class="waiting" role="status">
 			A link wants to add a note. You can look at it when you are done here.
 		</p>
+	{:else if linkCaptures.aside}
+		<p class="waiting" role="status">
+			The text of a link still waits.
+			<button type="button" onclick={() => (linkCaptures.aside = false)}>Show it</button>
+		</p>
 	{:else}
 		{#key current.id}
 			<LinkCaptureForm />
@@ -37,5 +42,15 @@
 		border-radius: 8px;
 		box-shadow: var(--shadow);
 		font-size: 13px;
+	}
+
+	button {
+		padding: 0;
+		border: none;
+		background: transparent;
+		color: inherit;
+		cursor: pointer;
+		font: inherit;
+		text-decoration: underline;
 	}
 </style>

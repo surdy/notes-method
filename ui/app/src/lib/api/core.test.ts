@@ -2,7 +2,32 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { get } from 'svelte/store';
 
-import { accessRefusal, apiFetch, isNetworkError, resolveApiBase, versionMismatch } from './core.ts';
+import { capture } from './capture.ts';
+import {
+	accessRefusal,
+	apiFetch,
+	isNetworkError,
+	isNoAnswer,
+	NO_ANSWER,
+	reasonOr,
+	resolveApiBase,
+	versionMismatch
+} from './core.ts';
+import { commitCheckpoint } from './git.ts';
+import {
+	createNote,
+	ensureDaily,
+	getNote,
+	putNote,
+	renameFolder,
+	renameNote,
+	toggleTaskStatus
+} from './notes.ts';
+import { routeApply } from './routing.ts';
+import { executeSql } from './sql.ts';
+import { instantiateTemplate } from './templates.ts';
+import { appendMessage, createThread } from './transcripts.ts';
+import { addVault, removeVault } from './vaults.ts';
 
 afterEach(() => {
 	versionMismatch.set(null);
@@ -40,6 +65,58 @@ describe('apiFetch', () => {
 
 		expect(response.status).toBe(500);
 		expect(fetchMock).toHaveBeenCalledTimes(1);
+	});
+});
+
+describe('a request whose answer is lost', () => {
+	/** The daemon does what it is asked to do, and only nobody hears of it. */
+	function lostAnswers() {
+		const fetchMock = vi.fn<typeof fetch>().mockRejectedValue(new TypeError('Failed to fetch'));
+		vi.stubGlobal('fetch', fetchMock);
+		vi.useFakeTimers();
+		return async (request: () => Promise<unknown>) => {
+			fetchMock.mockClear();
+			const cause = request().then(
+				() => null,
+				(error: unknown) => error
+			);
+			await vi.runAllTimersAsync();
+			return { requests: fetchMock.mock.calls.length, cause: await cause };
+		};
+	}
+
+	const changes: Record<string, () => Promise<unknown>> = {
+		'quick capture': () => capture('v', 'text'),
+		'a new note': () => createNote('v', 'A', ''),
+		'a new name of a note': () => renameNote('v', 'A.md', 'B'),
+		'a new name of a folder': () => renameFolder('v', 'F', 'G'),
+		'a task': () => toggleTaskStatus('v', 'A.md', 'h', 'done'),
+		'the daily note': () => ensureDaily('v'),
+		'a note from a template': () => instantiateTemplate('v', 'T', {}),
+		archiving: () => routeApply('v', ['A.md']),
+		'a chat message': () => appendMessage('v', 't', 'user', 'text'),
+		'a new chat': () => createThread('v', 'T'),
+		'a commit': () => commitCheckpoint('v', 'm'),
+		'a new vault': () => addVault('v', '/v'),
+		'a removed vault': () => removeVault('v'),
+		'a save without a version': () => putNote('v', 'A.md', 'text')
+	};
+
+	it.each(Object.entries(changes))('is not sent again: %s', async (_name, request) => {
+		const { requests, cause } = await lostAnswers()(request);
+		expect(requests).toBe(1);
+		expect(isNoAnswer(cause)).toBe(true);
+		expect(reasonOr('Failed.', cause)).toBe(NO_ANSWER);
+	});
+
+	it.each([
+		['a note', () => getNote('v', 'A.md')],
+		['a query', () => executeSql('v', 'SELECT 1')],
+		['a save with its version', () => putNote('v', 'A.md', 'text', 'v0')]
+	])('is sent again if that changes nothing: %s', async (_name, request) => {
+		const { requests, cause } = await lostAnswers()(request);
+		expect(requests).toBe(4);
+		expect(reasonOr('Failed.', cause)).toBe('Failed.');
 	});
 });
 

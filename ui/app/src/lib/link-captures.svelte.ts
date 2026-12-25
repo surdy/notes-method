@@ -88,6 +88,8 @@ class LinkCaptureStore {
 	waiting = $state<LinkCapture[]>([]);
 	/** How many links were dropped because too many are waiting. */
 	dropped = $state(0);
+	/** The user looks at the notes first. What waits is shown again when they ask for it. */
+	aside = $state(false);
 	private nextId = 0;
 
 	/** Take what the desktop shell left in `target`, now and whenever more arrives. */
@@ -137,7 +139,10 @@ class LinkCaptureStore {
 
 	remove(id: number) {
 		this.waiting = this.waiting.filter((capture) => capture.id !== id);
-		if (this.waiting.length === 0) this.dropped = 0;
+		if (this.waiting.length === 0) {
+			this.dropped = 0;
+			this.aside = false;
+		}
 		this.keep();
 	}
 

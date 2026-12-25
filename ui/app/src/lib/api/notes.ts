@@ -171,13 +171,18 @@ export async function putNote(
 	keepalive = false
 ): Promise<WriteNoteResponse> {
 	const body = JSON.stringify({ content, expected_hash: expectedHash ?? undefined });
-	const res = await apiFetch(`${API_BASE}/api/v/${encodeURIComponent(vault)}/notes/${encodePath(path)}`, {
-		method: 'PUT',
-		headers: { 'Content-Type': 'application/json' },
-		body,
-		signal: AbortSignal.timeout(SAVE_LIMIT_MS),
-		keepalive: keepalive && new Blob([body]).size <= MAX_KEEPALIVE_BYTES
-	});
+	const res = await apiFetch(
+		`${API_BASE}/api/v/${encodeURIComponent(vault)}/notes/${encodePath(path)}`,
+		{
+			method: 'PUT',
+			headers: { 'Content-Type': 'application/json' },
+			body,
+			signal: AbortSignal.timeout(SAVE_LIMIT_MS),
+			keepalive: keepalive && new Blob([body]).size <= MAX_KEEPALIVE_BYTES
+		},
+		// With its version it replaces only the text that the first one would have replaced.
+		{ repeat: Boolean(expectedHash) }
+	);
 	if (!res.ok) throw new ApiError(`Failed to save note: ${res.status}`, res.status);
 	return res.json();
 }

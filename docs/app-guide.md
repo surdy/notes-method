@@ -258,6 +258,9 @@ Available commands include:
 Quick Capture, New Note and the prompts of a template keep what you type until the note is saved. If
 you close the form or saving fails, your text is there when you open it again.
 
+If Notesmith does not answer, nobody can tell whether the note was made. The form says so and does
+not try again by itself. Look for the note first, then save again or choose **Start over**.
+
 Tips:
 
 - type a few letters from the command name instead of browsing the full list
@@ -453,6 +456,7 @@ A capture link shows its text in a form, with the vault that it names:
 - Invisible characters are removed, and the form says so.
 - Several links wait in line. While you write a quick capture of your own, they wait as well.
 - A text that waits is there again after a reload, and still needs your **Save**.
+- If saving gets no answer, **Look first** puts the form aside until you choose **Show it**.
 - A link with more than 20,000 characters is not opened.
 
 Earlier versions saved the text without asking. For an automation that needs that, use
