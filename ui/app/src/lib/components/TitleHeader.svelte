@@ -1,8 +1,13 @@
 <script lang="ts">
 	import { tick } from 'svelte';
-	import { ApiError, renameNote } from '$lib/api';
+	import { ApiError } from '$lib/api';
 	import { displayTitleFor } from '$lib/display-title';
-	import { computeStem, hasFrontmatterTitle, validateName } from '$lib/title-rename';
+	import {
+		computeStem,
+		hasFrontmatterTitle,
+		renameNoteWhenSaved,
+		validateName
+	} from '$lib/title-rename';
 	import { tabStore } from '$lib/tab-store.svelte';
 	import { vaultStore } from '$lib/stores.svelte';
 
@@ -57,7 +62,7 @@
 		saving = true;
 		error = null;
 		try {
-			const response = await renameNote(vaultStore.currentVault, path, trimmed);
+			const response = await renameNoteWhenSaved(vaultStore.currentVault, path, trimmed);
 			tabStore.rewritePaths((p) => (p === response.from ? response.to : p));
 			await vaultStore.loadNotes();
 			editing = false;

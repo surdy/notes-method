@@ -1,3 +1,7 @@
+import { renameNote } from './api/notes.ts';
+import { renameWhenSaved } from './open-editor.ts';
+import { saveQueue } from './save-queue.ts';
+
 /**
  * Helpers for the title-header rename UX (issue #100).
  *
@@ -22,4 +26,22 @@ export function hasFrontmatterTitle(frontmatter: Record<string, unknown> | null 
 	return (
 		typeof frontmatter?.title === 'string' && (frontmatter.title as string).trim() !== ''
 	);
+}
+
+/** Renames a note by its title, once nothing is left to save under its old path. */
+export function renameNoteWhenSaved(
+	vault: string,
+	path: string,
+	name: string,
+	{
+		rename = renameNote,
+		hasQueued = (vault: string, isAsked: (path: string) => boolean) =>
+			saveQueue.hasQueued(vault, isAsked)
+	} = {}
+) {
+	return renameWhenSaved({
+		isMoved: (candidate) => candidate === path,
+		hasQueuedSaves: (isMoved) => hasQueued(vault, isMoved),
+		rename: () => rename(vault, path, name)
+	});
 }
