@@ -7,31 +7,46 @@ onError?: (error: unknown) => void;
 }) {
 const delay = options.delay ?? 1000;
 let timer: ReturnType<typeof setTimeout> | null = null;
-let saving = false;
+let running: Promise<void> | null = null;
 let pendingContent: string | null = null;
+let cancelled = 0;
 
-async function runSave() {
-if (saving || pendingContent === null) {
-return;
+function runSave(): Promise<void> {
+if (running) {
+return running;
+}
+if (pendingContent === null) {
+return Promise.resolve();
+}
+running = saveAll().finally(() => {
+running = null;
+});
+return running;
 }
 
-const content = pendingContent;
+/** Saves until nothing is left. A text that fails stays, for the next change or flush. */
+async function saveAll() {
+while (pendingContent !== null) {
+const content: string = pendingContent;
+const cancelledBefore = cancelled;
 pendingContent = null;
-saving = true;
 options.onSaving?.();
 try {
 const result = await options.save(content);
 options.onSaved?.(result.hash);
 } catch (error) {
+if (cancelled === cancelledBefore) {
 pendingContent ??= content;
+}
 options.onError?.(error);
 throw error;
-} finally {
-saving = false;
-if (pendingContent !== null) {
-void runSave();
 }
 }
+}
+
+function runInBackground() {
+// `onError` tells about a failure.
+runSave().catch(() => {});
 }
 
 function schedule(content: string) {
@@ -41,7 +56,7 @@ clearTimeout(timer);
 }
 timer = setTimeout(() => {
 timer = null;
-void runSave();
+runInBackground();
 }, delay);
 }
 
@@ -53,10 +68,13 @@ if (timer) {
 clearTimeout(timer);
 timer = null;
 }
+// What runs already can have failed with an older text.
+await running?.catch(() => {});
 await runSave();
 }
 
 function cancel() {
+cancelled += 1;
 if (timer) {
 clearTimeout(timer);
 timer = null;

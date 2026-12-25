@@ -26,6 +26,7 @@ import { classifyError } from '$lib/api/error-classify';
 import ErrorBanner from '$lib/components/ErrorBanner.svelte';
 import { countWords, editorStatus, getCursorPosition } from '$lib/editor-status.svelte';
 import { createAutoSave } from '$lib/editor/auto-save';
+import { registerOpenEditor } from '$lib/open-editor';
 import { createExternalChangeDedup } from '$lib/editor/external-change-dedup';
 import { findActiveHeadingIndex, parseHeadings } from '$lib/editor/headings';
 import { createLineNumberExtensions } from '$lib/editor/line-numbers';
@@ -90,6 +91,7 @@ let saveBanner = $derived(saveError ? classifyError(saveError.cause, saveError.e
 
 const livePreviewCompartment = new Compartment();
 const lineNumbersCompartment = new Compartment();
+const readOnlyCompartment = new Compartment();
 
 function showLineNumbers(): boolean {
 	return settingsStore.draftConfig?.editor.show_line_numbers ?? true;
@@ -319,6 +321,7 @@ const documentText = buildEditorDocument(note);
 const state = EditorState.create({
 doc: documentText,
 extensions: [
+readOnlyCompartment.of([]),
 lineNumbersCompartment.of(createLineNumberExtensions(showLineNumbers())),
 highlightActiveLine(),
 drawSelection(),
@@ -615,7 +618,17 @@ onMount(() => {
 		handleScrollTo(event as CustomEvent<{ from: number }>);
 	window.addEventListener('notesmith:scroll-to', scrollListener);
 
+const unregister = registerOpenEditor({
+	path: () => currentPath,
+	save: flushSave,
+	setReadOnly: (readOnly) =>
+		view?.dispatch({
+			effects: readOnlyCompartment.reconfigure(EditorState.readOnly.of(readOnly))
+		})
+});
+
 return () => {
+	unregister();
 	window.removeEventListener('notesmith:scroll-to', scrollListener);
 autoSave.cancel();
 destroyEditor();

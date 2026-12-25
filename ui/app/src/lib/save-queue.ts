@@ -174,6 +174,12 @@ export class SaveQueue {
 		}
 	}
 
+	/** Whether saves of such notes still wait to be sent. */
+	async hasQueued(vault: string, isAsked: (path: string) => boolean): Promise<boolean> {
+		const saves = await this.dependencies.queue.getAll();
+		return saves.some((save) => save.vault === vault && isAsked(save.path));
+	}
+
 	async retryAll(): Promise<void> {
 		const saves = await this.dependencies.queue.getAll();
 		await Promise.all(saves.map((save) => this.resetRetry(save.id)));
