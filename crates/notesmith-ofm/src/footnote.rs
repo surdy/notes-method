@@ -1,6 +1,6 @@
 //! Footnotes: `[^label]` and what `[^label]:` says for it, and `^[text]`, which has its text in place.
 //!
-//! From captures alone, in `handwritten/footnotes` and `interactions/in-footnotes`, and more that are not in the corpus yet.
+//! From captures alone, in `handwritten/footnotes` and `interactions/in-footnotes`.
 
 use crate::block::continues_footnote;
 use crate::chars::is_white_space;
@@ -163,7 +163,7 @@ impl Notes {
     /// Where the `]` is that ends the footnote with the `[` at `open`. The questions come in the order of the note.
     ///
     /// Pairs of brackets count, and nothing is looked over but code and what a backslash hides, by `inline-footnote--…` and
-    /// captures that are not in the corpus yet. Backticks that have no end hide all that is behind them.
+    /// `footnotes/boundary-note-inline-with-bracket-…`. Backticks that have no end hide all that is behind them.
     pub(crate) fn inline(
         &mut self,
         content: &Content,

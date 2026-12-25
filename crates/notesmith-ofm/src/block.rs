@@ -557,7 +557,7 @@ fn starts_definition(
 }
 
 /// Whether the first of these lines goes on with the definition of a footnote that the line above belongs to: if it
-/// could not end a paragraph. A comment does not end it, unlike a paragraph, by captures that are not in the corpus yet, and
+/// could not end a paragraph. A comment does not end it, unlike a paragraph, by `footnotes/boundary-note-definition-then-comment`, and
 /// neither is it a line that is further in.
 pub(crate) fn continues_footnote(
     source: &str,

@@ -1,5 +1,5 @@
 //! Footnotes: which there are, on the page and in the metadata. Names in comments are cases of the parity corpus. The others
-//! are captured too, but not in the corpus yet, unless it says that they are a guess.
+//! are there under another name, in `handwritten/footnotes`, unless it says that they are a guess.
 
 use notesmith_ofm::html::{Options, write};
 use notesmith_ofm::metadata::{Metadata, Named, Position, extract};
@@ -468,6 +468,11 @@ fn footnotes_in_the_metadata() {
         );
     }
     // The id below is no section, but counts.
+    // footnotes/boundary-note-definition-then-block-id-alone: the offset is that behind the id, and the line is below it.
+    with_metadata("a[^1]\n\n[^1]: b\n\n^c\n", |it| {
+        let last = it.sections.last().unwrap().position;
+        assert_eq!((last.start.byte, last.start.line), (18, 5));
+    });
     let below = "; text 5:0-5:0, element 5:0-5:0";
     let source = "a[^1]\n\n[^1]: b\n\n^c\n";
     assert_eq!(metadata(source), format!("1 2:0-2:7; 1 0:1-0:5{below}"));

@@ -109,7 +109,7 @@ fn is_written_at_once(kind: Kind) -> bool {
 }
 
 /// The footnotes within those that have their text in place. Obsidian has a second list for them, by
-/// `footnotes/boundary-inline-nested` and captures that are not in the corpus yet.
+/// `footnotes/boundary-inline-nested` and `boundary-note-inline-with-reference`.
 #[derive(Default)]
 struct Inner {
     /// What is written now is in one of these, or in the second list.
@@ -893,7 +893,7 @@ impl Writer<'_> {
         });
     }
 
-    /// Whether the links back to the references go into this paragraph. By a single capture they are there in the second list
+    /// Whether the links back to the references go into this paragraph. By `footnotes/boundary-note-inline-with-reference-defined-as-inline-only` alone they are there in the second list
     /// too, if the definition is in both.
     fn is_end_of_footnote(&self, id: NodeId) -> bool {
         let parent = self.note.parent(id).map(|id| self.note.kind(id));
@@ -901,7 +901,7 @@ impl Writer<'_> {
     }
 
     /// Without a closing fence, code has the line ending below it too, but only there. By
-    /// `in-footnotes/code-block--unclosed-after-blank-line`, and a capture that is not in the corpus yet.
+    /// `in-footnotes/code-block--unclosed-after-blank-line` and `footnotes/boundary-note-definition-fence-not-indented`.
     fn is_open_code_of_footnote(&self, code: NodeId) -> bool {
         let parent = self.note.parent(code).map(|id| self.note.kind(id));
         let is_open = || {

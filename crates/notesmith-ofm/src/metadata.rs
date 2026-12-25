@@ -536,13 +536,14 @@ pub fn extract<'s>(
         .last()
         .filter(|_| !footnotes.all.is_empty())
     {
-        // An id below that names a block counts too, although it is no section.
+        // An id below that names a block counts too, although it is no section, by
+        // `footnotes/boundary-note-definition-then-block-id-alone`.
         let end = note.children(note.root()).last();
         let end = end.map_or(last.position.end, |id| points.position(note, id).end);
         let below = Point {
             line: end.line + 1,
             column: 0,
-            ..last.position.end
+            ..end
         };
         let position = Position {
             start: below,

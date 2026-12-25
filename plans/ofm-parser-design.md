@@ -715,8 +715,7 @@ So `tools/ofm-compare` does not compare a note that has two `$` anywhere, and th
 
 ### Footnotes
 
-remark-parse 8 can read some, but differs, and it is not what these rules are from. They are from `handwritten/footnotes`, `interactions/in-footnotes` and captures that come
-with batch 10 of #309, 74 of them for this.
+remark-parse 8 can read some, but differs, and it is not what these rules are from. They are from `handwritten/footnotes` and `interactions/in-footnotes`.
 
 **What there is:**
 
@@ -735,14 +734,14 @@ with batch 10 of #309, 74 of them for this.
 
 - That counts references in comments and in definitions, also those in definitions that nothing leads to. What nothing leads to has no number, and a reference that leads nowhere has its label.
   `footnote.rs` finds the numbers in one walk, for the page and for the metadata.
-- Each has links back to all of its references, in its last paragraph, if it ends with one. Code that ends a definition and has no closing fence gets one more line ending, by two captures.
+- Each has links back to all of its references, in its last paragraph, if it ends with one. Code that ends a definition and has no closing fence gets one more line ending, by `in-footnotes/code-block--unclosed-after-blank-line` and `boundary-note-definition-fence-not-indented`.
 - **What is in one with its text in place has a second list**, with other elements and with numbers of its own. The first list and the numbers know nothing of it.
 - The ids end with 16 hexadecimal digits, which Obsidian draws for each page. Here they are an option. **For #325: whoever shows several pages at once must give each another number**, or links lead to the footnotes of
   another page. The ids of the second list have none, not in Obsidian either.
 - In a link, a reference ends that link, like another link in it, and also the `sup` around itself.
 
 **In the metadata** `footnotes` has all definitions, and those with their text in place, of which the position is the text alone. Their name is `[inline` and the number, less one. `footnoteRefs` has the references. An empty `^[]`
-is a reference without a name. What is in one with its text in place is in neither. If the page has a list, two empty sections come last, `text` and `element`, on the line below. An id in a
+is a reference without a name. What is in one with its text in place is in neither. If the page has a list, two empty sections come last, `text` and `element`, on the line below the last block, with the offset of its end. An id alone below that block counts as the last one there. An id in a
 footnote on the page names its definition and the second of these, and the footnote that is last in the list wins.
 
 ### Properties
@@ -933,11 +932,10 @@ then.
 | remark-parse 8, or a guess | Question, with a text that shows it |
 |---|---|
 | By the order in the note | Which number has a footnote that is first referred to in a definition above the text? `[^1]: a[^2]`, a blank line, `[^2]: b`, a blank line, `c[^1]` |
-| All links back to a definition that is in both lists are in the second one too | One capture alone, `a^[b[^1]] c[^1]` with `[^1]: d`. And if the definition ends with a list? |
+| All links back to a definition that is in both lists are in the second one too | `boundary-note-inline-with-reference-defined-as-inline-only` alone, `a^[b[^1]] c[^1]` with `[^1]: d`. And if the definition ends with a list? |
 | The label, as elsewhere | A reference in a footnote with its text in place that leads nowhere: `a^[b[^9]]` |
 | The same number and the same id again | Two references to one footnote in one with its text in place: `a^[b[^1] c[^1]]` with `[^1]: d` |
 | A `!`, a reference and `[b]` | `![^1][b]` with `[^1]: c` and `[b]: d` |
-| The end of the last section | The offset of `text` and `element` if an id alone comes below a definition: `a[^1]`, `[^1]: b` and `^c`, with blank lines between them |
 | Blank | Is a line of U+00A0 blank in a definition? `[^1]: a`, a line of U+00A0, `b` |
 
 What wins where Obsidian's own syntax meets the rest, `%%`, `$` and `==` against emphasis, code,
