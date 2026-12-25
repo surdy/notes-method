@@ -86,6 +86,9 @@ impl<'a> EmbedWorker<'a> {
         // total for the live progress signal (#260). This walk only reads
         // directory entries, not file contents.
         let mut notes: Vec<(PathBuf, String)> = Vec::new();
+        // To embed them again takes long, so vectors stay where it is not sure that the note
+        // is gone.
+        let mut unreadable: Vec<PathBuf> = Vec::new();
         for entry in WalkDir::new(&self.vault_root)
             .into_iter()
             .filter_entry(|e| e.depth() == 0 || !is_hidden(e.path()))
@@ -94,6 +97,11 @@ impl<'a> EmbedWorker<'a> {
                 Ok(e) => e,
                 Err(error) => {
                     tracing::warn!(stage = "walk", reason = %error, "skipping unreadable entry");
+                    let is_gone =
+                        error.depth() > 0 && error.io_error().is_some_and(notesmith_vault::is_gone);
+                    if !is_gone {
+                        unreadable.push(error.path().unwrap_or(&self.vault_root).to_path_buf());
+                    }
                     continue;
                 }
             };
@@ -111,6 +119,14 @@ impl<'a> EmbedWorker<'a> {
             notes.push((entry.path().to_path_buf(), rel));
         }
 
+        // The place where a drive is connected is an empty folder without the drive.
+        let is_emptied = || {
+            std::fs::read_dir(&self.vault_root).is_ok_and(|mut entries| entries.next().is_none())
+        };
+        if notes.is_empty() && !stored.is_empty() && is_emptied() {
+            unreadable.push(self.vault_root.clone());
+        }
+
         // Publish the live progress signal for the stats endpoint. `finish()`
         // below runs on every non-panicking exit path (the loops handle their
         // own errors, so no `?` escapes between here and there).
@@ -119,7 +135,14 @@ impl<'a> EmbedWorker<'a> {
 
         // By their content, so that a renamed folder is not embedded again.
         let mut gone: HashMap<&str, Vec<&str>> = HashMap::new();
-        for (path, hash) in stored.iter().filter(|(path, _)| !seen.contains(*path)) {
+        let may_be_there = |path: &str| {
+            let path = self.vault_root.join(path);
+            unreadable.iter().any(|at| path.starts_with(at))
+        };
+        for (path, hash) in &stored {
+            if seen.contains(path) || may_be_there(path) {
+                continue;
+            }
             gone.entry(hash).or_default().push(path);
         }
 
@@ -334,6 +357,35 @@ mod tests {
         assert_eq!(paths, ["b/x.md", "b/x2.md", "b/y.md", "b/z.md"]);
         assert_eq!(after[2].vector, before[1].vector);
         assert_eq!(run().skipped, 4);
+    }
+
+    #[test]
+    fn vectors_stay_while_the_folder_of_the_vault_is_missing_or_empty() {
+        let parent = TempDir::new().unwrap();
+        let root = parent.path().join("vault");
+        write(&root, "a/x.md", "alpha content");
+        write(&root, "b.md", "beta content");
+        let data = TempDir::new().unwrap();
+        let store = open_store(&data);
+        let emb = HashEmbedder::new(64);
+        let run = || EmbedWorker::new("v", &root, &store, &emb).run().unwrap();
+        run();
+
+        let elsewhere = parent.path().join("elsewhere");
+        std::fs::rename(&root, &elsewhere).unwrap();
+        assert_eq!(run().deleted, 0);
+        std::fs::create_dir(&root).unwrap();
+        assert_eq!(run().deleted, 0);
+        assert_eq!(store.load_chunks("v").unwrap().len(), 2);
+
+        std::fs::remove_dir(&root).unwrap();
+        std::fs::rename(&elsewhere, &root).unwrap();
+        assert_eq!(run().skipped, 2);
+        // With its settings there it is the vault, and has no notes.
+        std::fs::remove_file(root.join("b.md")).unwrap();
+        std::fs::remove_dir_all(root.join("a")).unwrap();
+        std::fs::create_dir(root.join(".notesmith")).unwrap();
+        assert_eq!(run().deleted, 2);
     }
 
     #[test]

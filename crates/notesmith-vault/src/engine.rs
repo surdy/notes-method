@@ -15,7 +15,7 @@ pub struct NativeVaultEngine;
 
 impl VaultEngine for NativeVaultEngine {
     fn scan(&self, root: &Path) -> Result<Vec<Note>> {
-        Ok(read_notes(root, root))
+        Ok(read_notes(root, root).found)
     }
 
     fn read(&self, root: &Path, path: &VaultPath) -> Result<String> {
@@ -135,91 +135,165 @@ fn name_error(err: io::Error, path: &VaultPath) -> NotesmithError {
     }
 }
 
+/// What a look into a folder of the vault found.
+#[derive(Debug)]
+pub struct InFolder<T> {
+    pub found: Vec<T>,
+    /// Notes and folders that are there, but cannot be read, relative to the vault. What was
+    /// known of them can still be right.
+    pub unreadable: Vec<String>,
+}
+
+impl<T> Default for InFolder<T> {
+    fn default() -> Self {
+        Self {
+            found: Vec::new(),
+            unreadable: Vec::new(),
+        }
+    }
+}
+
 /// The notes in a folder of the vault and the folders in it, as [`VaultEngine::scan`] would
 /// find them there. None if a scan does not go into this folder.
-pub fn notes_in_folder(root: &Path, folder: &str) -> Vec<Note> {
-    real_folder(root, folder).map_or_else(Vec::new, |start| read_notes(root, &start))
+pub fn notes_in_folder(root: &Path, folder: &str) -> InFolder<Note> {
+    match real_folder(root, folder) {
+        Ok(Some(start)) => read_notes(root, &start),
+        Ok(None) => InFolder::default(),
+        Err(error) => {
+            tracing::warn!("folder {folder} cannot be read: {error}");
+            InFolder {
+                found: Vec::new(),
+                unreadable: vec![folder.to_string()],
+            }
+        }
+    }
 }
 
 /// The paths of all files that [`VaultEngine::scan`] would read.
-pub fn note_paths(root: &Path) -> Vec<String> {
-    note_files(root)
-        .filter_map(|entry| relative_vault_path(root, entry.path()).ok())
-        .map(|path| path.to_string())
-        .collect()
+pub fn note_paths(root: &Path) -> InFolder<String> {
+    let files = note_files(root, root);
+    InFolder {
+        found: files
+            .found
+            .iter()
+            .filter_map(|path| relative_vault_path(root, path).ok())
+            .map(|path| path.to_string())
+            .collect(),
+        unreadable: files.unreadable,
+    }
 }
 
 /// Where a folder is on the disk, if there is one with exactly this name that a scan of the
-/// vault goes into: not a link, and none that belongs to Notesmith, Obsidian or git.
-pub fn real_folder(root: &Path, folder: &str) -> Option<PathBuf> {
+/// vault goes into: not a link, and none that belongs to Notesmith, Obsidian or git. An error
+/// means that it could not be found out.
+pub fn real_folder(root: &Path, folder: &str) -> io::Result<Option<PathBuf>> {
     let mut path = root.to_path_buf();
     for name in folder.split('/').filter(|name| !name.is_empty()) {
         if matches!(name, "." | "..") || is_reserved_folder(name) {
-            return None;
+            return Ok(None);
         }
         path.push(name);
-        let is_folder = fs::symlink_metadata(&path).is_ok_and(|metadata| metadata.is_dir());
-        if !is_folder || !has_this_name(&path) {
-            return None;
+        match fs::symlink_metadata(&path) {
+            Ok(metadata) if metadata.is_dir() && has_this_name(&path)? => {}
+            Ok(_) => return Ok(None),
+            Err(error) if is_gone(&error) => return Ok(None),
+            Err(error) => return Err(error),
         }
     }
-    path.is_dir().then_some(path)
+    Ok(Some(path))
+}
+
+/// Whether the error means that there is nothing, and not that it cannot be seen.
+pub fn is_gone(error: &io::Error) -> bool {
+    matches!(error.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory)
 }
 
 /// Whether the name is not only another spelling, on a disk where `a` and `A` are the same.
-fn has_this_name(path: &Path) -> bool {
+fn has_this_name(path: &Path) -> io::Result<bool> {
     let (Some(name), Some(parent)) = (path.file_name(), path.parent()) else {
-        return false;
+        return Ok(false);
     };
     // Faster than to read the whole folder around it.
-    path.canonicalize()
+    if path
+        .canonicalize()
         .is_ok_and(|real| real.file_name() == Some(name))
-        || fs::read_dir(parent).is_ok_and(|mut entries| {
-            entries.any(|entry| entry.is_ok_and(|e| e.file_name() == name))
-        })
+    {
+        return Ok(true);
+    }
+    for entry in fs::read_dir(parent)? {
+        if entry?.file_name() == name {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
-fn note_files(start: &Path) -> impl Iterator<Item = DirEntry> {
-    WalkDir::new(start)
+fn note_files(root: &Path, start: &Path) -> InFolder<PathBuf> {
+    let mut files = InFolder::default();
+    let mut unreadable = |path: &Path| {
+        // Without a path it can be anywhere.
+        let path = relative_vault_path(root, path).map_or(String::new(), |path| path.to_string());
+        files.unreadable.push(path);
+    };
+    let entries = WalkDir::new(start)
         .into_iter()
-        .filter_entry(|entry| !should_skip_entry(entry))
-        .filter_map(|entry| match entry {
-            Ok(entry) => Some(entry),
-            Err(err) => {
-                tracing::warn!("skipping unreadable entry: {err}");
-                None
+        .filter_entry(|entry| !should_skip_entry(entry));
+    for entry in entries {
+        match entry {
+            Ok(entry) if !is_markdown_file_name(entry.path()) => {}
+            Ok(entry) if entry.file_type().is_file() => files.found.push(entry.into_path()),
+            Ok(entry) if entry.file_type().is_symlink() => match fs::metadata(entry.path()) {
+                Ok(target) if target.is_file() => files.found.push(entry.into_path()),
+                Err(error) if !is_gone(&error) => unreadable(entry.path()),
+                _ => {}
+            },
+            Ok(_) => {}
+            Err(error) => {
+                tracing::warn!("skipping unreadable entry: {error}");
+                if !error.io_error().is_some_and(is_gone) {
+                    unreadable(error.path().unwrap_or(Path::new("")));
+                }
             }
-        })
-        .filter(|entry| is_markdown_file(entry.path()))
+        }
+    }
+    files
 }
 
-fn read_notes(root: &Path, start: &Path) -> Vec<Note> {
+fn read_notes(root: &Path, start: &Path) -> InFolder<Note> {
     let vault_name = root
         .file_name()
         .and_then(|name| name.to_str())
         .map(VaultName::new)
         .unwrap_or_else(|| VaultName::new("vault"));
 
-    let mut notes = note_files(start)
-        .filter_map(|entry| {
-            // Per ADR 0009, a single unreadable/malformed note (e.g. a
-            // non-UTF-8 file) must not abort the whole vault scan. Skip it
-            // with a structured warning and keep indexing the rest.
-            match load_note(root, &vault_name, entry.path()) {
-                Ok(note) => Some(note),
-                Err(err) => {
-                    tracing::warn!(
-                        note = %entry.path().display(),
-                        stage = "read",
-                        reason = %err,
-                        "skipping note that failed to load during scan"
-                    );
-                    None
+    let files = note_files(root, start);
+    let mut notes = InFolder {
+        found: Vec::with_capacity(files.found.len()),
+        unreadable: files.unreadable,
+    };
+    for path in files.found {
+        // Per ADR 0009, a single unreadable/malformed note (e.g. a non-UTF-8 file) must not
+        // abort the whole vault scan. Skip it with a structured warning and keep indexing the
+        // rest.
+        match load_note(root, &vault_name, &path) {
+            Ok(note) => notes.found.push(note),
+            Err(NotesmithError::NoteNotFound { .. }) => {}
+            Err(err) => {
+                tracing::warn!(
+                    note = %path.display(),
+                    stage = "read",
+                    reason = %err,
+                    "skipping note that failed to load during scan"
+                );
+                if let Ok(path) = relative_vault_path(root, &path) {
+                    notes.unreadable.push(path.to_string());
                 }
             }
-        })
-        .collect::<Vec<_>>();
-    notes.sort_by(|left, right| left.path.as_str().cmp(right.path.as_str()));
+        }
+    }
+    notes
+        .found
+        .sort_by(|left, right| left.path.as_str().cmp(right.path.as_str()));
     notes
 }
 
@@ -244,10 +318,6 @@ fn should_skip_entry(entry: &DirEntry) -> bool {
     entry.file_type().is_dir()
         && entry.depth() > 0
         && is_reserved_folder(&entry.file_name().to_string_lossy())
-}
-
-fn is_markdown_file(path: &Path) -> bool {
-    is_markdown_file_name(path) && path.is_file()
 }
 
 fn sibling_temp_path(destination: &Path) -> PathBuf {
@@ -339,22 +409,24 @@ mod tests {
         ] {
             write_file(&root, path, "x");
         }
-        let paths = |notes: Vec<Note>| -> Vec<String> {
+        let paths = |notes: &[Note]| -> Vec<String> {
             notes.iter().map(|note| note.path.to_string()).collect()
         };
-        let all = paths(NativeVaultEngine.scan(root.path()).unwrap());
-        assert_eq!(paths(notes_in_folder(root.path(), "")), all);
+        let all = paths(&NativeVaultEngine.scan(root.path()).unwrap());
+        assert_eq!(paths(&notes_in_folder(root.path(), "").found), all);
         for folder in ["f", "f/g", ".hidden", "f.md"] {
             let mut expected = all.clone();
             expected.retain(|path| path.starts_with(&format!("{folder}/")));
             assert!(!expected.is_empty(), "{folder}");
-            assert_eq!(paths(notes_in_folder(root.path(), folder)), expected);
+            assert_eq!(paths(&notes_in_folder(root.path(), folder).found), expected);
         }
         for folder in ["none", "a.md", "f/.git", "F", "../f", "f/../f"] {
-            assert!(notes_in_folder(root.path(), folder).is_empty(), "{folder}");
+            let notes = notes_in_folder(root.path(), folder);
+            assert!(notes.found.is_empty(), "{folder}");
+            assert!(notes.unreadable.is_empty(), "{folder}");
         }
 
-        let mut listed = note_paths(root.path());
+        let mut listed = note_paths(root.path()).found;
         listed.sort();
         assert_eq!(listed, all);
     }
@@ -365,12 +437,27 @@ mod tests {
         let root = TempDir::new().unwrap();
         write_file(&root, "f/g/a.md", "x");
         std::os::unix::fs::symlink(root.path().join("f"), root.path().join("link")).unwrap();
-        assert_eq!(real_folder(root.path(), "link"), None);
-        assert_eq!(real_folder(root.path(), "link/g"), None);
+        assert_eq!(real_folder(root.path(), "link").unwrap(), None);
+        assert_eq!(real_folder(root.path(), "link/g").unwrap(), None);
         assert_eq!(
-            real_folder(root.path(), "f/g"),
+            real_folder(root.path(), "f/g").unwrap(),
             Some(root.path().join("f/g"))
         );
+    }
+
+    #[test]
+    fn what_cannot_be_read_is_told_apart_from_what_is_not_there() {
+        let root = TempDir::new().unwrap();
+        write_file(&root, "f/good.md", "x");
+        fs::write(root.path().join("f/bad.md"), [0xff, 0xfe]).unwrap();
+        let notes = notes_in_folder(root.path(), "f");
+        assert_eq!(notes.found.len(), 1);
+        assert_eq!(notes.unreadable, ["f/bad.md"]);
+
+        // Too long for the system, which is no answer to whether it is there.
+        let folder = "x".repeat(300);
+        assert!(real_folder(root.path(), &folder).is_err());
+        assert_eq!(notes_in_folder(root.path(), &folder).unreadable, [folder]);
     }
 
     #[test]
@@ -714,7 +801,7 @@ mod tests {
     }
 
     #[test]
-    fn is_markdown_file_checks_extension_case_insensitively() {
+    fn notes_are_files_with_the_extension_in_any_case() {
         let root = TempDir::new().unwrap();
         let lower = root.path().join("lower.md");
         let upper = root.path().join("upper.MD");
@@ -725,9 +812,8 @@ mod tests {
         fs::write(&text, "text\n").unwrap();
         fs::create_dir_all(&dir).unwrap();
 
-        assert!(is_markdown_file(&lower));
-        assert!(is_markdown_file(&upper));
-        assert!(!is_markdown_file(&text));
-        assert!(!is_markdown_file(&dir));
+        let mut files = note_files(root.path(), root.path()).found;
+        files.sort();
+        assert_eq!(files, [lower, upper]);
     }
 }

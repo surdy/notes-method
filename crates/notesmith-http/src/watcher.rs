@@ -1,7 +1,7 @@
 use std::{
     collections::{BTreeSet, HashMap},
     ffi::CString,
-    path::{Path, PathBuf},
+    path::Path,
     sync::{
         Arc, Mutex,
         atomic::{AtomicU8, Ordering},
@@ -10,8 +10,7 @@ use std::{
 };
 
 use anyhow::Context;
-use notesmith_core::{Note, VaultEngine, VaultName, VaultPath};
-use notesmith_vault::parse_note;
+use notesmith_core::VaultPath;
 use notify::{
     Event, EventKind, RecommendedWatcher, RecursiveMode, Watcher,
     event::{CreateKind, ModifyKind, RemoveKind},
@@ -19,7 +18,7 @@ use notify::{
 use tokio::{
     sync::{OwnedMutexGuard, mpsc, watch},
     task::JoinHandle,
-    time::timeout,
+    time::{Instant, timeout},
 };
 
 use crate::changed_folders::{Changed, Follower};
@@ -28,6 +27,8 @@ use crate::server::SharedAppState;
 use notesmith_config::migration;
 
 const DEBOUNCE_WINDOW: Duration = Duration::from_millis(300);
+/// Somebody who writes all the time must not hold up everything else.
+const LONGEST_WAIT: Duration = Duration::from_secs(2);
 const CANARY_INTERVAL: Duration = Duration::from_secs(300);
 const NETWORK_DRIVE_MESSAGE: &str = "Network drive detected — updates may take up to 30s";
 
@@ -134,7 +135,7 @@ pub(crate) enum WatchTarget {
     Config(ConfigKey),
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) enum ConfigKey {
     Sidebar,
     Vault,
@@ -250,18 +251,22 @@ pub async fn watch_vault(
             tracing::warn!("first comparison failed for {task_vault_name}: {error}");
         }
 
+        let mut pending = Pending::default();
         while let Some(event) = receiver.recv().await {
-            let mut pending = Pending::default();
             pending.record(&task_root, event);
 
-            while let Ok(Some(event)) = timeout(DEBOUNCE_WINDOW, receiver.recv()).await {
-                pending.record(&task_root, event);
+            let until = Instant::now() + LONGEST_WAIT;
+            while Instant::now() < until {
+                match timeout(DEBOUNCE_WINDOW, receiver.recv()).await {
+                    Ok(Some(event)) => pending.record(&task_root, event),
+                    _ => break,
+                }
             }
 
             if let Err(error) =
-                process_pending(&task_state, &task_vault_name, &task_root, pending).await
+                process_pending(&task_state, &task_vault_name, &task_root, &mut pending).await
             {
-                tracing::warn!("watcher update failed for {task_vault_name}: {error}");
+                tracing::warn!("watcher update failed for {task_vault_name}: {error:#}");
             }
         }
     });
@@ -441,7 +446,9 @@ fn log_watch_limits() {
 /// What the system told since the last time.
 #[derive(Default)]
 struct Pending {
-    files: HashMap<PathBuf, (ChangeAction, WatchTarget)>,
+    configs: HashMap<ConfigKey, ChangeAction>,
+    /// Relative to the vault. Whether they are there now shows the disk.
+    notes: BTreeSet<String>,
     /// What can be a folder that was renamed, moved, deleted or that appeared, relative to the
     /// vault. The system does not tell of the notes in it, and not always that it is a folder.
     folders: BTreeSet<String>,
@@ -470,14 +477,23 @@ impl Pending {
             let Ok(relative) = path.strip_prefix(root) else {
                 continue;
             };
-            if can_be_folder {
-                let relative = relative.to_string_lossy().replace('\\', "/");
-                if !relative.split('/').any(notesmith_core::is_reserved_folder) {
-                    self.folders.insert(relative);
+            let relative_path = relative.to_string_lossy().replace('\\', "/");
+            match classify_path(root, &path) {
+                Some(WatchTarget::Note) => {
+                    self.notes.insert(relative_path.clone());
                 }
+                Some(WatchTarget::Config(key)) => {
+                    self.configs.insert(key, action);
+                }
+                None => {}
             }
-            if let Some(target) = classify_path(root, &path) {
-                self.files.insert(path, (action, target));
+            let is_reserved = || {
+                relative_path
+                    .split('/')
+                    .any(notesmith_core::is_reserved_folder)
+            };
+            if can_be_folder && !is_reserved() {
+                self.folders.insert(relative_path);
             }
         }
     }
@@ -495,78 +511,51 @@ fn classify_event(kind: &EventKind) -> Option<ChangeAction> {
     }
 }
 
+/// Takes from `pending` what is done. The rest is tried again with the next change.
 async fn process_pending(
     state: &SharedAppState,
     vault_name: &str,
     root: &Path,
-    pending: Pending,
+    pending: &mut Pending,
 ) -> anyhow::Result<()> {
+    if !pending.configs.is_empty() {
+        let state = state.read().await;
+        let Some(vault) = state.vaults.get(vault_name) else {
+            return Ok(());
+        };
+        let event_context = EventContext {
+            vault_name,
+            event_tx: &state.event_tx,
+            event_buffer: &state.event_buffer,
+        };
+        for (key, action) in std::mem::take(&mut pending.configs) {
+            handle_config_change(vault, &event_context, root, key, action);
+        }
+    }
+
+    if pending.notes.is_empty() && pending.folders.is_empty() {
+        return Ok(());
+    }
     let Some(follower) = Follower::new(state, vault_name).await else {
         return Ok(());
     };
-    let mut changed = Changed::default();
-    for path in pending.folders {
+    let mut changed = Changed {
+        notes: pending.notes.clone(),
+        ..Changed::default()
+    };
+    for path in &pending.folders {
         // To compare too much does no harm.
-        if follower.is_folder(&path).unwrap_or(true) {
-            // A note can have had this name before, or have it now.
-            if notesmith_core::is_markdown_file_name(Path::new(&path)) {
-                changed.notes.insert(path.clone());
-            }
-            changed.folders.insert(path);
+        if follower.is_folder(path).unwrap_or(true) {
+            changed.folders.insert(path.clone());
         }
     }
-    if !changed.is_empty() {
-        if let Err(error) = follower.follow(&changed) {
-            tracing::warn!("update of changed folders failed for {vault_name}: {error}");
-        }
-    }
-
-    let state = state.read().await;
-    let Some(vault) = state.vaults.get(vault_name) else {
-        return Ok(());
-    };
-    let event_context = EventContext {
-        vault_name,
-        event_tx: &state.event_tx,
-        event_buffer: &state.event_buffer,
-    };
-    for (absolute_path, (action, target)) in pending.files {
-        let relative_path = absolute_path
-            .strip_prefix(root)
-            .map(|path| path.to_string_lossy().replace('\\', "/"))
-            .with_context(|| {
-                format!(
-                    "failed to compute relative path for {}",
-                    absolute_path.display()
-                )
-            })?;
-
-        match target {
-            WatchTarget::Note if changed.contains(&relative_path) => {}
-            WatchTarget::Note => {
-                // One that cannot be read must not keep the others from being updated.
-                if let Err(error) = handle_note_change(
-                    vault,
-                    &event_context,
-                    &absolute_path,
-                    &relative_path,
-                    root,
-                    action,
-                ) {
-                    tracing::warn!("watcher update failed for {relative_path}: {error}");
-                }
-            }
-            WatchTarget::Config(key) => {
-                handle_config_change(vault, &event_context, root, key, action);
-            }
-        }
-    }
-
+    follower.follow(&changed)?;
+    *pending = Pending::default();
     Ok(())
 }
 
 /// The notes that came or went without the watcher, and what can update them.
-async fn find_missed(
+pub(crate) async fn find_missed(
     state: &SharedAppState,
     vault_name: &str,
 ) -> anyhow::Result<Option<(Follower, BTreeSet<String>)>> {
@@ -597,77 +586,6 @@ async fn follow_missed(state: &SharedAppState, vault_name: &str) -> anyhow::Resu
         notes,
         ..Changed::default()
     })
-}
-
-fn forget_note(
-    vault: &crate::server::VaultState,
-    event_context: &EventContext<'_>,
-    relative_path: &str,
-) -> anyhow::Result<()> {
-    let vault_name = event_context.vault_name;
-    let was_there = vault
-        .cache
-        .hash_of_note(vault_name, relative_path)?
-        .is_some();
-    vault.cache.remove_note(vault_name, relative_path)?;
-    vault.search_index.remove_note(vault_name, relative_path)?;
-    vault.parse_warnings.clear_path(relative_path);
-    // For a moment after a folder is renamed, the system names files in it by the old path.
-    if was_there {
-        crate::events::emit(
-            event_context.event_tx,
-            event_context.event_buffer,
-            crate::events::VaultEvent::new(vault_name, EventType::NoteDeleted, relative_path),
-        );
-    }
-    Ok(())
-}
-
-fn handle_note_change(
-    vault: &crate::server::VaultState,
-    event_context: &EventContext<'_>,
-    absolute_path: &Path,
-    relative_path: &str,
-    root: &Path,
-    action: ChangeAction,
-) -> anyhow::Result<()> {
-    match action {
-        ChangeAction::Delete => forget_note(vault, event_context, relative_path)?,
-        ChangeAction::Upsert => {
-            if !absolute_path.exists() {
-                return forget_note(vault, event_context, relative_path);
-            }
-
-            let note = read_note(
-                event_context.vault_name,
-                root,
-                &vault_path(relative_path.to_string()),
-                &vault.engine,
-            )?;
-            vault.cache.update_note_with_periodic(
-                event_context.vault_name,
-                &note,
-                &vault.vault_config.load().periodic,
-            )?;
-            vault
-                .search_index
-                .update_note(event_context.vault_name, &note)?;
-            vault
-                .parse_warnings
-                .update_for_note(&note, chrono::Utc::now());
-            crate::events::emit(
-                event_context.event_tx,
-                event_context.event_buffer,
-                crate::events::VaultEvent::new(
-                    event_context.vault_name,
-                    EventType::NoteUpdated,
-                    relative_path,
-                )
-                .with_hash(note.hash.clone()),
-            );
-        }
-    }
-    Ok(())
 }
 
 fn handle_config_change(
@@ -769,21 +687,6 @@ fn handle_config_change(
             },
         },
     }
-}
-
-fn read_note(
-    vault_name: &str,
-    root: &Path,
-    path: &VaultPath,
-    engine: &impl VaultEngine,
-) -> anyhow::Result<Note> {
-    let content = engine.read(root, path).map_err(anyhow::Error::from)?;
-    let vault_id = VaultName::new(vault_name.to_string());
-    Ok(parse_note(&vault_id, path, &content))
-}
-
-fn vault_path(path: String) -> VaultPath {
-    VaultPath::new(path)
 }
 
 #[cfg(test)]

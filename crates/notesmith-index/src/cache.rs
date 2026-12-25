@@ -1,8 +1,8 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Mutex, MutexGuard};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use anyhow::Context;
@@ -22,6 +22,7 @@ const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
 
 pub struct VaultCache {
     conn: Mutex<Connection>,
+    touched: Mutex<HashSet<String>>,
     cache_path: PathBuf,
     address: PathBuf,
 }
@@ -113,6 +114,7 @@ impl VaultCache {
         create_schema(&conn)?;
 
         Ok(Self {
+            touched: Mutex::default(),
             conn: Mutex::new(conn),
             cache_path: PathBuf::from(":memory:"),
             address: PathBuf::from(name),
@@ -148,6 +150,7 @@ impl VaultCache {
         conn.busy_timeout(BUSY_TIMEOUT)?;
 
         Ok(Self {
+            touched: Mutex::default(),
             conn: Mutex::new(conn),
             cache_path: cache_path.to_path_buf(),
             address: cache_path.to_path_buf(),
@@ -207,7 +210,9 @@ impl VaultCache {
     pub fn update_note(&self, vault_name: &str, note: &Note) -> anyhow::Result<()> {
         let conn = self.connection();
         let indexer = CacheIndexer::new(&conn);
-        indexer.index_note(vault_name, note)
+        indexer.index_note(vault_name, note)?;
+        self.touch(note.path.as_str());
+        Ok(())
     }
 
     pub fn update_note_with_periodic(
@@ -218,7 +223,28 @@ impl VaultCache {
     ) -> anyhow::Result<()> {
         let conn = self.connection();
         let indexer = CacheIndexer::with_periodic_config(&conn, periodic);
-        indexer.index_note(vault_name, note)
+        indexer.index_note(vault_name, note)?;
+        self.touch(note.path.as_str());
+        Ok(())
+    }
+
+    fn touch(&self, path: &str) {
+        self.touched().insert(path.to_string());
+    }
+
+    fn touched(&self) -> MutexGuard<'_, HashSet<String>> {
+        self.touched.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// The notes that were updated or removed one by one since the last call, among those that
+    /// `is_asked` is true for. The cache has them already, so a comparison with the disk does
+    /// not find them, but nobody may have announced them yet.
+    pub fn take_touched(&self, is_asked: impl Fn(&str) -> bool) -> Vec<String> {
+        let mut touched = self.touched();
+        let (asked, others) = touched.drain().partition(|path| is_asked(path));
+        *touched = others;
+        let asked: HashSet<String> = asked;
+        asked.into_iter().collect()
     }
 
     /// Takes out the notes at `removed`, and indexes `changed` anew, all at once.
@@ -266,7 +292,9 @@ impl VaultCache {
     pub fn remove_note(&self, vault_name: &str, path: &str) -> anyhow::Result<()> {
         let conn = self.connection();
         let indexer = CacheIndexer::new(&conn);
-        indexer.remove_note(vault_name, path)
+        indexer.remove_note(vault_name, path)?;
+        self.touch(path);
+        Ok(())
     }
 
     /// The connection, for one caller at a time.
@@ -778,6 +806,7 @@ mod tests {
                 .unwrap();
         }
         let cache = VaultCache {
+            touched: std::sync::Mutex::default(),
             conn: std::sync::Mutex::new(Connection::open(&cache_path).unwrap()),
             address: cache_path.clone(),
             cache_path,

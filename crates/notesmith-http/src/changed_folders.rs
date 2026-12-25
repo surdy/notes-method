@@ -1,5 +1,5 @@
 //! Brings the cache, the full-text index and the parse warnings in line with the disk below
-//! folders that were renamed, moved, deleted or that appeared.
+//! folders that were renamed, moved, deleted or that appeared, and of single notes.
 //!
 //! The system tells the watcher only about the folder, not about the notes in it, and the two
 //! halves of a rename can come apart. So nothing here depends on what kind of change it was:
@@ -10,10 +10,13 @@ use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use anyhow::Context;
 use notesmith_config::VaultConfig;
-use notesmith_core::{Note, VaultEngine, VaultName, VaultPath};
+use notesmith_core::{Note, NotesmithError, VaultEngine, VaultName, VaultPath};
 use notesmith_index::{SearchIndex, VaultCache};
-use notesmith_vault::{NativeVaultEngine, notes_in_folder, parse_note, real_folder};
+use notesmith_vault::{
+    InFolder, NativeVaultEngine, is_gone, note_paths, notes_in_folder, parse_note, real_folder,
+};
 use tokio::sync::OwnedMutexGuard;
 
 use crate::events::{self, EVENT_BUFFER_CAPACITY, EventBuffer, EventSender, EventType, VaultEvent};
@@ -32,8 +35,12 @@ pub(crate) struct Changed {
 }
 
 impl Changed {
-    pub fn is_empty(&self) -> bool {
-        self.folders.is_empty() && self.notes.is_empty()
+    /// Notes and folders at `paths`, with all that is in them.
+    fn everything_at(paths: Vec<String>) -> Self {
+        Self {
+            folders: paths.iter().cloned().collect(),
+            notes: paths.into_iter().collect(),
+        }
     }
 
     pub fn contains(&self, path: &str) -> bool {
@@ -91,25 +98,29 @@ impl Follower {
 
     /// Whether there is a folder at `path`, or the cache has notes from one.
     pub fn is_folder(&self, path: &str) -> anyhow::Result<bool> {
-        Ok(real_folder(&self.root, path).is_some()
+        Ok(real_folder(&self.root, path)?.is_some()
             || !self
                 .cache
                 .hashes_in_folder(&self.vault_name, path)?
                 .is_empty())
     }
 
+    /// An error if the folder of the vault is not there, or cannot be read: its notes are not
+    /// deleted then.
+    pub fn check_there(&self) -> anyhow::Result<()> {
+        std::fs::read_dir(&self.root).context("the folder of the vault cannot be read")?;
+        Ok(())
+    }
+
     /// The notes that are only on the disk or only in the cache.
     pub fn missed(&self) -> anyhow::Result<BTreeSet<String>> {
-        anyhow::ensure!(self.root.is_dir(), "the folder of the vault is not there");
-        let mut missed: BTreeSet<_> = notesmith_vault::note_paths(&self.root)
-            .into_iter()
-            .collect();
-        for path in self
-            .cache
-            .hashes_in_folder(&self.vault_name, "")?
-            .into_keys()
-        {
-            if !missed.remove(&path) {
+        let InFolder { found, unreadable } = note_paths(&self.root);
+        self.check_there()?;
+        let unreadable = Changed::everything_at(unreadable);
+        let mut missed: BTreeSet<_> = found.into_iter().collect();
+        let cached = self.cache.hashes_in_folder(&self.vault_name, "")?;
+        for path in cached.into_keys() {
+            if !missed.remove(&path) && !unreadable.contains(&path) {
                 missed.insert(path);
             }
         }
@@ -128,16 +139,17 @@ impl Follower {
     }
 
     fn follow_now(&self, changed: &Changed) -> anyhow::Result<()> {
-        // If the disk of the vault is gone for a moment, its notes are not deleted.
-        anyhow::ensure!(self.root.is_dir(), "the folder of the vault is not there");
         let mut before = HashMap::new();
         let mut now = Vec::new();
+        let mut unreadable = Vec::new();
         for folder in &changed.folders {
             if !folder.is_empty() && changed.has_folder_of(folder) {
                 continue;
             }
             before.extend(self.cache.hashes_in_folder(&self.vault_name, folder)?);
-            now.extend(notes_in_folder(&self.root, folder));
+            let notes = notes_in_folder(&self.root, folder);
+            now.extend(notes.found);
+            unreadable.extend(notes.unreadable);
         }
         for path in &changed.notes {
             if changed.has_folder_of(path) {
@@ -146,27 +158,37 @@ impl Follower {
             if let Some(hash) = self.cache.hash_of_note(&self.vault_name, path)? {
                 before.insert(path.clone(), hash);
             }
-            now.extend(self.read(path));
+            match self.read(path) {
+                Ok(note) => now.extend(note),
+                Err(error) => {
+                    tracing::warn!(note = %path, reason = %error, "skipping note that failed to load");
+                    unreadable.push(path.clone());
+                }
+            }
         }
+        // What cannot be read below the vault does not stop the rest: at the root of a drive
+        // there can be a `lost+found` that only the system may read.
+        // After the reading, because the drive can be gone in the middle of it.
+        self.check_there()?;
+        let unreadable = Changed::everything_at(unreadable);
 
         let there: HashSet<_> = now.iter().map(|note| note.path.to_string()).collect();
         now.retain(|note| before.get(note.path.as_str()) != Some(&note.hash));
         let mut removed: Vec<_> = before
             .iter()
-            .filter(|(path, _)| !there.contains(*path))
+            .filter(|(path, _)| !there.contains(*path) && !unreadable.contains(path))
             .map(|(path, hash)| (path.clone(), hash.clone()))
             .collect();
-        if removed.is_empty() && now.is_empty() {
-            return Ok(());
-        }
         removed.sort();
         now.sort_by(|left, right| left.path.as_str().cmp(right.path.as_str()));
 
-        // The cache comes last: if one of them fails, the next comparison tries again.
         let paths: Vec<_> = removed.iter().map(|(path, _)| path.clone()).collect();
-        self.search_index.apply(&self.vault_name, &paths, &now)?;
-        self.cache
-            .apply(&self.vault_name, &paths, &now, &self.config.periodic)?;
+        if !paths.is_empty() || !now.is_empty() {
+            // The cache comes last: if one of them fails, the next comparison tries again.
+            self.search_index.apply(&self.vault_name, &paths, &now)?;
+            self.cache
+                .apply(&self.vault_name, &paths, &now, &self.config.periodic)?;
+        }
         for path in &paths {
             self.parse_warnings.clear_path(path);
         }
@@ -175,59 +197,83 @@ impl Follower {
             self.parse_warnings.update_for_note(note, time);
         }
 
-        self.announce(&removed, &now, &before);
+        let mut events = self.events(&removed, &now, &before);
+        // Agents and jobs of the daemon update the cache on their own, and announce nothing.
+        let mut touched = self.cache.take_touched(|path| changed.contains(path));
+        touched.sort();
+        let announced: HashSet<_> = now
+            .iter()
+            .map(|note| note.path.as_str())
+            .chain(paths.iter().map(String::as_str))
+            .collect();
+        for path in touched {
+            if announced.contains(path.as_str()) {
+                continue;
+            }
+            events.push(match before.get(&path) {
+                Some(hash) => self
+                    .event(EventType::NoteUpdated, &path)
+                    .with_hash(hash.clone()),
+                None => self.event(EventType::NoteDeleted, &path),
+            });
+        }
+        if events.len() > MAX_EVENTS {
+            events = vec![self.event(EventType::CacheRebuilt, "")];
+        }
+        for event in events {
+            events::emit(&self.event_tx, &self.event_buffer, event);
+        }
         Ok(())
     }
 
-    fn read(&self, path: &str) -> Option<Note> {
+    /// The note at `path`, if there is one.
+    fn read(&self, path: &str) -> anyhow::Result<Option<Note>> {
         let path = VaultPath::new(path);
-        if !self.root.join(path.as_str()).is_file() {
-            return None;
+        match std::fs::metadata(self.root.join(path.as_str())) {
+            Ok(metadata) if metadata.is_file() => {}
+            Err(error) if !is_gone(&error) => return Err(error.into()),
+            _ => return Ok(None),
         }
         match NativeVaultEngine.read(&self.root, &path) {
-            Ok(content) => Some(parse_note(
+            Ok(content) => Ok(Some(parse_note(
                 &VaultName::new(self.vault_name.clone()),
                 &path,
                 &content,
-            )),
-            Err(error) => {
-                tracing::warn!(note = %path, reason = %error, "skipping note that failed to load");
-                None
-            }
+            ))),
+            Err(NotesmithError::NoteNotFound { .. }) => Ok(None),
+            Err(error) => Err(error.into()),
         }
     }
 
-    fn announce(
+    fn event(&self, event_type: EventType, path: &str) -> VaultEvent {
+        VaultEvent::new(&self.vault_name, event_type, path)
+    }
+
+    fn events(
         &self,
         removed: &[(String, String)],
         now: &[Note],
         before: &HashMap<String, String>,
-    ) {
-        let emit = |event| events::emit(&self.event_tx, &self.event_buffer, event);
-        let event = |event_type, path: &str| VaultEvent::new(&self.vault_name, event_type, path);
-        if removed.len().max(now.len()) > MAX_EVENTS {
-            emit(event(EventType::CacheRebuilt, ""));
-            return;
-        }
-
+    ) -> Vec<VaultEvent> {
         let appeared = now
             .iter()
             .filter(|note| !before.contains_key(note.path.as_str()));
         let moved = moves(removed, appeared);
         let left: HashSet<_> = moved.values().copied().collect();
-        for (path, _) in removed
+        let deleted = removed
             .iter()
             .filter(|(path, _)| !left.contains(path.as_str()))
-        {
-            emit(event(EventType::NoteDeleted, path));
-        }
-        for note in now {
+            .map(|(path, _)| self.event(EventType::NoteDeleted, path));
+        let changed = now.iter().map(|note| {
             let path = note.path.as_str();
-            emit(match moved.get(path) {
-                Some(from) => event(EventType::NoteMoved, path).with_from(*from),
-                None => event(EventType::NoteUpdated, path).with_hash(note.hash.clone()),
-            });
-        }
+            match moved.get(path) {
+                Some(from) => self.event(EventType::NoteMoved, path).with_from(*from),
+                None => self
+                    .event(EventType::NoteUpdated, path)
+                    .with_hash(note.hash.clone()),
+            }
+        });
+        deleted.chain(changed).collect()
     }
 }
 
@@ -498,21 +544,202 @@ mod tests {
 
     #[tokio::test(flavor = "multi_thread")]
     async fn the_watcher_does_not_see_a_request_that_is_half_done() {
-        let mut vault = Vault::watched(&[("old/old.md", "word"), ("old/a.md", "word a")]).await;
-        // Long enough for the watcher to want to compare the folder and its note.
-        let turn = Follower::new(&vault.state, "v").await.unwrap();
-        vault.rename("old", "new");
+        // Its first comparison comes after the request took its turn, or before.
+        for pause in [Duration::ZERO, Duration::from_millis(500)] {
+            let mut vault = Vault::watched(&[("old/old.md", "word"), ("old/a.md", "word a")]).await;
+            tokio::time::sleep(pause).await;
+            // Long enough for the watcher to want to compare the folder and its note.
+            let turn = Follower::new(&vault.state, "v").await.unwrap();
+            vault.rename("old", "new");
+            assert_eq!(vault.events().await, [""; 0]);
+            vault.rename("new/old.md", "new/new.md");
+            drop(turn);
+            vault.wait_until_indexed("when it is done").await;
+            assert_eq!(
+                vault.events().await,
+                [
+                    "note.moved old/a.md -> new/a.md",
+                    "note.moved old/old.md -> new/new.md"
+                ],
+                "{pause:?}"
+            );
+        }
+    }
+
+    /// As agents do it with the tools of the daemon.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_note_that_is_in_the_cache_already_is_announced_once() {
+        use notesmith_ops::Ops;
+
+        let mut vault = Vault::watched(&[("a/n.md", "word"), ("a/gone.md", "word x")]).await;
         assert_eq!(vault.events().await, [""; 0]);
-        vault.rename("new/old.md", "new/new.md");
-        drop(turn);
-        vault.wait_until_indexed("when it is done").await;
+        let ops = crate::server::local_ops_for("v", &vault.state.read().await.vaults["v"]);
+        ops.update_note("a/n.md", "word of an agent").unwrap();
+        assert_eq!(vault.events().await, ["note.updated a/n.md"]);
+
+        fs::create_dir(vault.root.join("b")).unwrap();
+        fs::write(vault.root.join("b/new.md"), "word").unwrap();
+        fs::remove_file(vault.root.join("a/gone.md")).unwrap();
+        ops.update_note("b/new.md", "word of an agent").unwrap();
+        let cache = vault.state.read().await.vaults["v"].cache.clone();
+        cache.remove_note("v", "a/gone.md").unwrap();
         assert_eq!(
             vault.events().await,
-            [
-                "note.moved old/a.md -> new/a.md",
-                "note.moved old/old.md -> new/new.md"
-            ]
+            ["note.deleted a/gone.md", "note.updated b/new.md"]
         );
+
+        // The same text again is no change.
+        let text = fs::read(vault.root.join("a/n.md")).unwrap();
+        fs::write(vault.root.join("a/n.md"), text).unwrap();
+        assert_eq!(vault.events().await, [""; 0]);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn somebody_who_writes_all_the_time_holds_up_nobody() {
+        let vault = Vault::watched(&[("a/n.md", "word"), ("c.md", "word")]).await;
+        // Its first comparison would find the folder without waiting for quiet.
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        vault.rename("a", "b");
+        let started = Instant::now();
+        let mut number = 0;
+        while vault.count("b").await == 0 {
+            assert!(started.elapsed() < Duration::from_secs(8));
+            number += 1;
+            write(&vault.root, "c.md", &format!("word {number}"));
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        vault.wait_until_indexed("the other note as well").await;
+    }
+
+    #[tokio::test]
+    async fn at_most_a_hundred_notes_are_announced_one_by_one() {
+        let mut vault = Vault::read(&[("c.md", "word")]);
+        for number in 0..51 {
+            write(
+                &vault.root,
+                &format!("old/{number}.md"),
+                &format!("old {number}"),
+            );
+        }
+        let change = |follower: Follower| {
+            let changed = Changed {
+                folders: ["old".to_string(), "new".to_string()].into(),
+                ..Changed::default()
+            };
+            follower.follow(&changed).unwrap();
+        };
+        change(Follower::new(&vault.state, "v").await.unwrap());
+        assert_eq!(vault.events().await.len(), 51);
+        vault.rename("old", "new");
+        change(Follower::new(&vault.state, "v").await.unwrap());
+        assert_eq!(vault.events().await.len(), 51, "a move is one event");
+        fs::remove_dir_all(vault.root.join("new")).unwrap();
+        for number in 0..51 {
+            write(
+                &vault.root,
+                &format!("old/{number}.md"),
+                &format!("other {number}"),
+            );
+        }
+        change(Follower::new(&vault.state, "v").await.unwrap());
+        assert_eq!(vault.events().await, ["cache.rebuilt "]);
+    }
+
+    /// Needs a user who is not allowed everything.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn notes_that_cannot_be_read_now_stay() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let vault = Vault::read(&[
+            ("a/n.md", "word"),
+            ("a/deep/m.md", "word"),
+            ("b.md", "word"),
+            ("gone.md", "word"),
+        ]);
+        let allow = |path: &str, mode| {
+            let mode = fs::Permissions::from_mode(mode);
+            fs::set_permissions(vault.root.join(path), mode).unwrap();
+        };
+        let paths = async || {
+            let state = vault.state.read().await;
+            let cached = state.vaults["v"].cache.hashes_in_folder("v", "").unwrap();
+            cached.into_keys().collect::<BTreeSet<_>>()
+        };
+        let follow = async |folder: &str| {
+            let changed = Changed {
+                folders: [folder.to_string()].into(),
+                notes: ["a/n.md".to_string(), "b.md".to_string()].into(),
+            };
+            let follower = Follower::new(&vault.state, "v").await.unwrap();
+            (
+                follower.missed().map(|missed| missed.len()),
+                follower.follow(&changed),
+            )
+        };
+
+        allow("", 0);
+        if fs::read_dir(&vault.root).is_ok() {
+            allow("", 0o755);
+            eprintln!("not tested: this user may read everything");
+            return;
+        }
+        let before = paths().await;
+        let (missed, followed) = follow("").await;
+        assert!(missed.is_err() && followed.is_err());
+        allow("", 0o755);
+        assert_eq!(paths().await, before);
+
+        // The rest of the vault is still followed.
+        fs::remove_file(vault.root.join("gone.md")).unwrap();
+        write(&vault.root, "beside/new.md", "word");
+        let left = ["a/deep/m.md", "a/n.md", "b.md", "beside/new.md"].map(String::from);
+        for mode in [0, 0o400, 0o100] {
+            allow("a", mode);
+            allow("b.md", 0);
+            for folder in ["a", "a/deep", ""] {
+                let (missed, followed) = follow(folder).await;
+                followed.unwrap();
+                assert!(missed.unwrap() <= 2);
+            }
+            assert_eq!(follow("").await.0.unwrap(), 0);
+            allow("a", 0o755);
+            assert_eq!(paths().await, BTreeSet::from(left.clone()), "{mode:o}");
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn what_is_missed_only_for_a_moment_is_not_missed() {
+        let vault = Vault::read(&[("n.md", "word")]);
+        write(&vault.root, "moment.md", "word");
+        let state = vault.state.clone();
+        let search =
+            tokio::spawn(async move { crate::watcher::find_missed(&state, "v").await.unwrap() });
+        tokio::time::sleep(Duration::from_millis(150)).await;
+        fs::remove_file(vault.root.join("moment.md")).unwrap();
+        assert!(search.await.unwrap().is_none());
+
+        write(&vault.root, "stays.md", "word");
+        let (_, missed) = crate::watcher::find_missed(&vault.state, "v")
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(missed, ["stays.md".to_string()].into());
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_rebuild_waits_for_its_turn() {
+        let vault = Vault::read(&[("n.md", "word")]);
+        let turn = Follower::new(&vault.state, "v").await.unwrap();
+        let rebuild = tokio::spawn(crate::routes::vaults::reindex_vault(
+            State(vault.state.clone()),
+            UrlPath("v".to_string()),
+            axum::extract::Query(serde_json::from_str("{}").unwrap()),
+        ));
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        assert!(!rebuild.is_finished());
+        drop(turn);
+        assert!(rebuild.await.unwrap().is_ok());
     }
 
     #[tokio::test(flavor = "multi_thread")]
@@ -668,6 +895,7 @@ mod tests {
         }
         let mut vault = vault;
         vault.watch().await;
+        // The first comparison finds them one by one, and still takes them in at once.
         let started = Instant::now();
         while vault.count("a").await < 10_000 {
             assert!(started.elapsed() < Duration::from_secs(120));

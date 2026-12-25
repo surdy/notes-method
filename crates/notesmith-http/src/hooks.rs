@@ -395,12 +395,15 @@ mod tests {
         };
         let (tx, rx) = broadcast::channel(16);
         let _listener = start_hook_listener(rx, vec![ctx], HookRunner::default());
+        // It reads the fields when it starts, not before.
+        tokio::time::sleep(Duration::from_millis(150)).await;
 
         std::fs::rename(root.join("a"), root.join("b")).unwrap();
         reindex(&cache, root);
         let event = |event_type, path| VaultEvent::new("test-vault", event_type, path);
         tx.send(event(EventType::NoteMoved, "b/n.md").with_from("a/n.md"))
             .unwrap();
+        tokio::time::sleep(Duration::from_millis(150)).await;
         // So many notes at once that they are not named.
         std::fs::rename(root.join("b"), root.join("c")).unwrap();
         reindex(&cache, root);

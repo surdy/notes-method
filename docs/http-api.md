@@ -1835,12 +1835,12 @@ The daemon keeps a ring buffer of the most recent 100 SSE events. Clients may al
 |-------|-------------|
 | `note.created` | New note created |
 | `note.updated` | Note content changed |
-| `note.moved` | Note path changed (move, route, or with its folder) |
+| `note.moved` | Note path changed (move, route, with its folder, or outside of Notesmith) |
 | `note.deleted` | Note removed |
 | `task.updated` | Task added or status toggled |
 | `note.captured` | New note captured |
 | `daily.created` | Daily note created |
-| `cache.rebuilt` | Cache rebuild completed, or more than 100 notes changed at once with a folder |
+| `cache.rebuilt` | Cache rebuild completed, or more than 100 notes changed at once |
 | `search.reindexed` | Search index rebuilt |
 | `config.changed` | Config file modified and parsed successfully |
 | `config.removed` | Config file deleted |
@@ -1871,7 +1871,10 @@ Events that do not announce a content change (e.g. `note.deleted`,
 `note.moved`, `task.updated`) omit the field.
 
 The `from` field is present on `note.moved` events of notes that moved with
-their folder, and holds the path that the note had before.
+their folder or outside of Notesmith, and holds the path that the note had
+before.
+
+Hooks do not run for `cache.rebuilt`.
 
 **Config event payloads:**
 
