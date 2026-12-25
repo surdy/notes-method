@@ -245,6 +245,23 @@ impl VaultProblems {
         self.check(vault_name, root, check).await
     }
 
+    /// Whether the tasks of a vault that is served may use its folder now. Their file access
+    /// is on the threads that serve requests, so a drive that hangs would block those.
+    pub(crate) async fn is_usable(&self, vault_name: &str, root: &Path) -> bool {
+        let folder = root.to_path_buf();
+        let check = move || check_vault_folder(&folder);
+        self.check(vault_name, root, check).await.is_ok()
+    }
+
+    /// The problem if the last check of a folder has not been answered in time. This does not
+    /// wait and starts no check.
+    pub(crate) fn no_answer(&self, vault_name: &str, root: &Path) -> Option<FolderProblem> {
+        let running = lock(&self.checks).get(vault_name).cloned()?;
+        let is_late =
+            running.started.elapsed() >= self.answer_time() && running.answer.has_changed().is_ok();
+        is_late.then(|| problem(root, Kind::NoAnswer))
+    }
+
     /// `error`, or the problem of the folder that explains it.
     pub(crate) async fn explain(
         &self,
@@ -411,6 +428,9 @@ mod tests {
         assert!(began.elapsed() < Duration::from_secs(10));
         assert_eq!(stuck.unwrap_err().kind, Kind::NoAnswer);
 
+        assert!(problems.no_answer("stuck", path).is_some());
+        assert!(problems.no_answer("other", path).is_none());
+
         // The next ones do not wait again, and start no other thread.
         let began = std::time::Instant::now();
         for _ in 0..50 {
@@ -425,6 +445,7 @@ mod tests {
         while lock(&problems.checks)["stuck"].answer.has_changed().is_ok() {
             tokio::time::sleep(Duration::from_millis(5)).await;
         }
+        assert!(problems.no_answer("stuck", path).is_none());
         let missing = path.join("missing");
         let check = move || check_vault_folder(&missing);
         let next = problems.check("stuck", path, check).await;

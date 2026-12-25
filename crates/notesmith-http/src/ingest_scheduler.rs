@@ -20,6 +20,7 @@ use std::time::Duration;
 use tokio::task::JoinHandle;
 
 use crate::server::SharedAppState;
+use crate::vault_folder::VaultProblems;
 
 /// Default interval between ingest passes. Overridable via
 /// `NOTESMITH_INGEST_INTERVAL_SECS` (mostly for tests / tuning).
@@ -143,7 +144,12 @@ fn summarise_report(report: &serde_json::Value) -> (u64, u64, u64, u64, u64) {
 /// startup delay, then every `interval` re-reads the vault's `ingest.enabled`
 /// flag and, if enabled, shells out to `notesmith ingest` for one pass. A pass
 /// that errors is logged and the loop continues (supervision).
-fn spawn_ingest_worker(vault_name: String, root: PathBuf, interval: Duration) -> JoinHandle<()> {
+fn spawn_ingest_worker(
+    vault_name: String,
+    root: PathBuf,
+    problems: VaultProblems,
+    interval: Duration,
+) -> JoinHandle<()> {
     tokio::spawn(async move {
         tokio::time::sleep(Duration::from_secs(INITIAL_DELAY_SECS)).await;
         let mut ticker = tokio::time::interval(interval);
@@ -153,7 +159,7 @@ fn spawn_ingest_worker(vault_name: String, root: PathBuf, interval: Duration) ->
 
             // Re-read the per-vault flag each tick so runtime toggling takes
             // effect within one interval. A disabled vault does no ingest work.
-            if !vault_ingest_enabled(&root) {
+            if !problems.is_usable(&vault_name, &root).await || !vault_ingest_enabled(&root) {
                 continue;
             }
 
@@ -205,6 +211,7 @@ async fn supervise_once(
     interval: Duration,
 ) {
     let desired = desired_vaults(state).await;
+    let problems = state.read().await.vault_problems.clone();
 
     workers.retain(|name, handle| {
         if !desired.contains_key(name) {
@@ -222,7 +229,7 @@ async fn supervise_once(
     for (name, root) in desired {
         workers.entry(name.clone()).or_insert_with(|| {
             tracing::info!(vault = %name, "starting ingest scheduler");
-            spawn_ingest_worker(name.clone(), root, interval)
+            spawn_ingest_worker(name.clone(), root, problems.clone(), interval)
         });
     }
 }

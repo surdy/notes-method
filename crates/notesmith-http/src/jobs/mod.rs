@@ -204,12 +204,17 @@ async fn runner_pass(
 ) {
     // Re-read the vault's config each pass (ArcSwap kept fresh by the config
     // watcher) so `enabled`/schedule edits apply without a restart.
-    let jobs: Vec<JobConfig> = {
+    let (jobs, root, cache, problems) = {
         let app = state.read().await;
         let Some(vault) = app.vaults.get(&ctx.vault_name) else {
             return;
         };
-        vault.vault_config.load().jobs.clone()
+        (
+            vault.vault_config.load().jobs.clone(),
+            vault.root.clone(),
+            vault.cache.clone(),
+            app.vault_problems.clone(),
+        )
     };
 
     let mut seen = HashSet::new();
@@ -263,6 +268,11 @@ async fn runner_pass(
                     continue;
                 }
             }
+        }
+        // Without its folder, the vault is closed soon, and the job is due when it is back.
+        let checked = problems.check_served(&ctx.vault_name, &root, &cache);
+        if checked.await.is_err() {
+            return;
         }
         if !try_begin_run(&ctx.vault_name, &validated.name) {
             continue; // a manual run is in flight
@@ -916,6 +926,32 @@ timeout = "10s"
         std::fs::remove_file(vault.path().join("ran-marker")).unwrap();
         runner_pass(&state, &ctx, Utc::now(), &mut warned).await;
         assert!(!vault.path().join("ran-marker").exists());
+    }
+
+    #[tokio::test]
+    async fn no_job_runs_while_the_folder_of_the_vault_is_emptied() {
+        let vault = TempDir::new().unwrap();
+        let scratch = TempDir::new().unwrap();
+        let marker = vault.path().join("ran-marker");
+        let script = "#!/bin/sh\ntouch ran-marker\n";
+        write_executable(&vault.path().join("job.sh"), script);
+        std::fs::write(vault.path().join("Note.md"), "# Note\n").unwrap();
+        let config = "name = \"emptied\"\n[[jobs]]\nname = \"toucher\"\nevery = \"1s\"\ncommand = \"job.sh\"\n";
+        write_vault_config(vault.path(), config);
+        let state = state_with_vault("emptied", vault.path(), scratch.path()).await;
+        let ctx = test_ctx("emptied", &scratch);
+        let settings = vault.path().join(".notesmith");
+        let away = scratch.path().join("settings");
+
+        std::fs::rename(&settings, &away).unwrap();
+        std::fs::remove_file(vault.path().join("Note.md")).unwrap();
+        runner_pass(&state, &ctx, Utc::now(), &mut HashSet::new()).await;
+        assert!(!marker.exists());
+        assert!(ctx.store.get("toucher").is_none());
+
+        std::fs::rename(&away, &settings).unwrap();
+        runner_pass(&state, &ctx, Utc::now(), &mut HashSet::new()).await;
+        assert!(marker.exists());
     }
 
     #[tokio::test]

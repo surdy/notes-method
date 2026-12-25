@@ -335,7 +335,8 @@ pub(crate) fn routes(state: SharedAppState, app_dir: PathBuf) -> Router {
 /// only know that there is no such vault.
 ///
 /// A vault stays loaded for some seconds after its drive is gone. What is written meanwhile
-/// would land where the drive belongs, so look at the folder before that.
+/// would land where the drive belongs, so look at the folder before that. Reading may block a
+/// thread for as long as a drive hangs, so it is refused when that is known.
 async fn explain_missing_vault(
     State(state): State<SharedAppState>,
     params: Result<RawPathParams, RawPathParamsRejection>,
@@ -356,7 +357,10 @@ async fn explain_missing_vault(
         };
         let problem = match live {
             None => problems.message(vault),
-            Some(_) if request.method().is_safe() => None,
+            Some((root, _)) if request.method().is_safe() => {
+                let problem = problems.no_answer(vault, &root);
+                problem.map(|problem| problem.to_string())
+            }
             Some((root, cache)) => {
                 let checked = problems.check_served(vault, &root, &cache).await;
                 checked.err().map(|problem| problem.to_string())
