@@ -3619,6 +3619,8 @@ dependencies = [
 name = "notesmith-ofm"
 version = "0.1.0"
 dependencies = [
+ "html5ever 0.38.0",
+ "markup5ever_rcdom",
  "unicode-normalization",
 ]
 

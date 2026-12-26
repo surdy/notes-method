@@ -8,6 +8,7 @@ use crate::address::{in_vault, meaning, part, shows};
 use crate::bare::missing_scheme;
 use crate::callout;
 use crate::chars::is_white_space;
+use crate::clean::clean;
 use crate::entity::{self, Rules};
 use crate::footnote::{self, Footnotes, Number, lower_case};
 use crate::raw_html::{is_mail, without_scheme};
@@ -51,7 +52,7 @@ const ICON: &str = concat!(
 );
 
 /// The icon is Lucide's, see `THIRD-PARTY.md`. It is here because Obsidian's page has it.
-const COPY_BUTTON: &str = concat!(
+pub(crate) const COPY_BUTTON: &str = concat!(
     r#"<button class="copy-code-button"><svg xmlns="http://www.w3.org/2000/svg" width="24" "#,
     r#"height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" "#,
     r#"stroke-linecap="round" stroke-linejoin="round" class="svg-icon lucide-copy">"#,
@@ -62,7 +63,8 @@ const COPY_BUTTON: &str = concat!(
 /// Goes over the tree once. Fails if the page is longer than [`Options::most_html`], or if there
 /// is no memory.
 ///
-/// The page has no HTML of the note: all of its text is escaped, and no address runs a script.
+/// The HTML of the note is on the page only as far as it is allowed, by the lists in `open.rs`, `clean.rs` and
+/// `style.rs`. All of its text is escaped, and no address runs a script.
 /// `path`, that of the note, and `resolver` are for embeds, which the parser does not find yet. A link
 /// does not say on the page whether its file is there.
 pub fn write(
@@ -89,6 +91,7 @@ pub fn write(
         with_checkbox: None,
         item: 0,
         open_link: None,
+        has_html: note.has_html(),
         lost: Vec::new(),
         definitions: HashMap::new(),
         table: Table {
@@ -101,8 +104,21 @@ pub fn write(
     let Writer {
         mut html, table, ..
     } = writer;
-    html.text = with_directions(html.text, &table.directions);
-    html.finish()
+    let mut notes = std::mem::take(&mut html.notes);
+    let page = with_directions(html.finish()?, &table.directions);
+    if notes.is_empty() {
+        return Ok(page);
+    }
+    // Each direction has made the page a letter shorter.
+    let mut directions = table.directions.iter().peekable();
+    let mut shorter = 0;
+    for place in notes.iter_mut().flat_map(|(start, end)| [start, end]) {
+        while directions.next_if(|it| *it / 2 < *place).is_some() {
+            shorter += 1;
+        }
+        *place -= shorter;
+    }
+    clean(&page, &notes, options.most_html.min(MOST_HTML))
 }
 
 /// Without a look at its children.
@@ -148,6 +164,7 @@ struct Writer<'a> {
     item: usize,
     /// The link whose element is open.
     open_link: Option<NodeId>,
+    has_html: bool,
     /// What had to end with a link before its own end, see [`Writer::leave_link`]. The innermost is last.
     lost: Vec<NodeId>,
     /// Where the page has what a definition says, for links and for images. A definition stands in the note once, but
@@ -194,6 +211,8 @@ enum Code {
     Coloured,
     Maths,
     Span,
+    /// HTML of the note, which [`clean`] reads.
+    Html,
 }
 
 /// After a line break, Obsidian takes white space off the start of the next node, but not of those
@@ -540,12 +559,12 @@ impl Writer<'_> {
                 self.trim = Trim::No;
                 self.is_after_line = false;
             }
-            // Until it is made safe (#322), HTML is text, like all that is in it.
-            Kind::InlineHtml => {}
-            Kind::Html if has_direction => {
-                self.html.push(r#"<p dir="auto">"#);
+            Kind::InlineHtml => {
+                self.code = Code::Html;
+                self.trim = Trim::No;
+                self.is_after_line = false;
             }
-            Kind::Html => self.html.push("<p>"),
+            Kind::Html => self.code = Code::Html,
             Kind::Frontmatter => self.html.push(concat!(
                 r#"<pre class="frontmatter language-yaml" style="display: none;">"#,
                 r#"<code class="language-yaml is-loaded">"#
@@ -859,14 +878,15 @@ impl Writer<'_> {
 
     /// A link cannot be in another one: a browser ends the outer one where the inner one starts, as in
     /// `in-link-text/wikilink--in-markdown-link`. What is in between ends too. Emphasis starts again after it,
-    /// but not strikethrough, by the rules of HTML.
+    /// but not strikethrough, by the rules of HTML. With HTML of the note only the browser knows what is open, so it is
+    /// left to it.
     fn leave_link(&mut self, inner: NodeId) {
         self.leave_link_with(inner, "");
     }
 
     /// `first` ends what was started for the inner one. Says whether there was a link.
     fn leave_link_with(&mut self, inner: NodeId, first: &str) -> bool {
-        let Some(outer) = self.open_link.take() else {
+        let Some(outer) = self.open_link.take().filter(|_| !self.has_html) else {
             return false;
         };
         self.html.push(first);
@@ -1139,7 +1159,11 @@ impl Writer<'_> {
                 }
                 self.html.push("</p>");
             }
-            Kind::Paragraph | Kind::Html => self.html.push("</p>"),
+            Kind::Paragraph => self.html.push("</p>"),
+            Kind::Html | Kind::InlineHtml => {
+                self.code = Code::No;
+                self.close_inline("");
+            }
             Kind::Address => self.html.push("</a>"),
             Kind::Emphasis => self.close_inline("</em>"),
             Kind::Strong => self.close_inline("</strong>"),
@@ -1153,7 +1177,7 @@ impl Writer<'_> {
             Kind::Link | Kind::Reference => {
                 let is_open = self.open_link == Some(id);
                 self.open_link = self.open_link.filter(|_| !is_open);
-                self.close_inline(if is_open { "</a>" } else { "" });
+                self.close_inline(if is_open || self.has_html { "</a>" } else { "" });
             }
             Kind::Quote => self.html.push("\n</blockquote>"),
             Kind::Callout(_) => self.html.push("</div>"),
@@ -1371,6 +1395,7 @@ impl Writer<'_> {
             Code::Block => return self.html.push_text(text),
             Code::Coloured => return self.html.push_coloured(text),
             Code::Maths => return self.html.push_maths(text),
+            Code::Html => return self.html.push_note(text),
             Code::No | Code::Span => {}
         }
         if self.trim != Trim::No {
@@ -1398,6 +1423,7 @@ impl Writer<'_> {
     fn line_ending(&mut self) {
         match self.code {
             Code::Block | Code::Coloured | Code::Maths => self.html.push("\n"),
+            Code::Html => self.html.push_note("\n"),
             Code::No if !self.strict => self.line_break(),
             _ if self.trim != Trim::No => self.trim = Trim::Text,
             Code::Span => self.html.push(" "),
@@ -1439,10 +1465,14 @@ fn is_alone(note: &Document) -> bool {
 
 /// Whether the text of a part of the page is written from right to left, by its first letter. None without any, by
 /// `tables/unicode-cells`.
-fn is_from_right(html: &str) -> Option<bool> {
+pub(crate) fn is_from_right(html: &str) -> Option<bool> {
     // What a tag or a character reference ends with, while in one. A `>` in an attribute is always escaped.
     let mut end = None;
     let letter = html.chars().find(|character| {
+        // An `&` of a note can also be there for itself.
+        if end == Some(';') && (character.is_whitespace() || *character == '<') {
+            end = None;
+        }
         if end.is_some() {
             end = end.filter(|end| end != character);
             return false;
@@ -1466,7 +1496,7 @@ fn is_from_right(html: &str) -> Option<bool> {
 
 /// The page with other directions than `auto` where they are known, each a letter shorter. A cell is only known when
 /// it is written, and to change it there would move what [`Written`] says. In place, because a page can be long.
-fn with_directions(page: String, directions: &[u32]) -> String {
+pub(crate) fn with_directions(page: String, directions: &[u32]) -> String {
     if directions.is_empty() {
         return page;
     }
@@ -1590,19 +1620,22 @@ fn language<'a>(note: &'a Document<'a>, code: NodeId) -> impl Iterator<Item = ch
 }
 
 /// The page so far. If it cannot get longer, it stays as it is, and [`Html::finish`] says why.
-struct Html {
-    text: String,
+pub(crate) struct Html {
+    pub(crate) text: String,
     most: usize,
-    refusal: Option<Refusal>,
+    pub(crate) refusal: Option<Refusal>,
+    /// Where it has HTML of the note as it stands. Until [`clean`] has read it, it is not safe.
+    notes: Vec<(u32, u32)>,
 }
 
 impl Html {
     /// Most pages are little longer than their note.
-    fn new(note: usize, most: usize) -> Self {
+    pub(crate) fn new(note: usize, most: usize) -> Self {
         let mut html = Self {
             text: String::new(),
             most,
             refusal: None,
+            notes: Vec::new(),
         };
         html.reserve((note + note / 8 + 512).min(most));
         html
@@ -1615,7 +1648,7 @@ impl Html {
     }
 
     /// Does not escape anything.
-    fn push(&mut self, html: &str) {
+    pub(crate) fn push(&mut self, html: &str) {
         if self.refusal.is_some() {
             return;
         }
@@ -1634,6 +1667,20 @@ impl Html {
         }
     }
 
+    /// HTML of the note.
+    fn push_note(&mut self, html: &str) {
+        let start = offset(self.text.len());
+        self.push(html);
+        let end = offset(self.text.len());
+        if let Some(last) = self.notes.last_mut().filter(|it| it.1 == start) {
+            last.1 = end;
+        } else if self.notes.try_reserve(1).is_err() {
+            self.refusal = Some(Refusal::OutOfMemory);
+        } else {
+            self.notes.push((start, end));
+        }
+    }
+
     /// What the page has between two places. By a copy, because `String::extend_from_within` needs Rust 1.87, and
     /// asks for memory without a way to refuse.
     fn push_again(&mut self, (start, end): (usize, usize)) {
@@ -1648,7 +1695,7 @@ impl Html {
     }
 
     /// As a browser writes text. It drops a NUL when it reads one, which some programs do not.
-    fn push_text(&mut self, text: &str) {
+    pub(crate) fn push_text(&mut self, text: &str) {
         self.push_escaped(text, |character| match character {
             '&' => Some("&amp;"),
             '<' => Some("&lt;"),
@@ -1706,10 +1753,16 @@ impl Html {
     }
 
     /// With a space before it. The name is ours.
-    fn push_attribute(&mut self, name: &str, value: &str) {
+    pub(crate) fn push_attribute(&mut self, name: &str, value: &str) {
         self.push(" ");
         self.push(name);
         self.push("=\"");
+        self.push_value(value);
+        self.push("\"");
+    }
+
+    /// Of an attribute, or a part of it.
+    pub(crate) fn push_value(&mut self, value: &str) {
         self.push_escaped(value, |character| match character {
             '&' => Some("&amp;"),
             '<' => Some("&lt;"),
@@ -1719,10 +1772,9 @@ impl Html {
             '\0' => Some("\u{fffd}"),
             _ => None,
         });
-        self.push("\"");
     }
 
-    fn push_lower_case(&mut self, character: char) {
+    pub(crate) fn push_lower_case(&mut self, character: char) {
         self.push(character.to_ascii_lowercase().encode_utf8(&mut [0; 4]));
     }
 
@@ -1743,15 +1795,7 @@ impl Html {
     }
 
     fn push_class(&mut self, character: char) {
-        self.push_escaped(character.encode_utf8(&mut [0; 4]), |it| match it {
-            '&' => Some("&amp;"),
-            '<' => Some("&lt;"),
-            '>' => Some("&gt;"),
-            '"' => Some("&quot;"),
-            '\u{a0}' => Some("&nbsp;"),
-            '\0' => Some("\u{fffd}"),
-            _ => None,
-        });
+        self.push_value(character.encode_utf8(&mut [0; 4]));
     }
 
     fn push_escaped(&mut self, text: &str, escape: fn(char) -> Option<&'static str>) {
@@ -1766,7 +1810,7 @@ impl Html {
         self.push(text.get(start..).unwrap_or_default());
     }
 
-    fn finish(self) -> Result<String, Refusal> {
+    pub(crate) fn finish(self) -> Result<String, Refusal> {
         match self.refusal {
             Some(refusal) => Err(refusal),
             None => Ok(cut_to_size(self.text)),

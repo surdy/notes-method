@@ -1,0 +1,940 @@
+//! Makes the HTML of a note safe, in the page as a browser would get it.
+//!
+//! The writer puts it on the page as it stands and says where. [`clean`] reads the page as a browser does and
+//! writes a new one. Two rules keep it safe:
+//!
+//! - **What is not of the writer is never copied as a tag.** Each tag that starts in HTML of the note is written anew,
+//!   from the lists of what is allowed: elements in `open.rs`, attributes and schemes here, styles in `style.rs`. In
+//!   its values `<`, `>`, `&` and `"` are escaped, and so is each other `<`.
+//! - **No end tag is there without a start**, and at the end nothing is open. So a note cannot close what is around the
+//!   page.
+//!
+//! Written from the HTML standard, 13.2.5 "Tokenization", and by the captures. The lists were not taken from another
+//! program.
+
+use crate::entity::{Rules, decoded};
+use crate::html::{COPY_BUTTON, Html, is_from_right, with_directions};
+use crate::open::{Element, Elements, End};
+use crate::source::offset;
+use crate::{Refusal, style};
+use std::ops::Range;
+
+/// More of them on one tag are left out. Each is compared with all before it.
+const MOST_ATTRIBUTES: usize = 64;
+
+/// Where links may lead: those of the captures, and what the app opens today (`safe-html.ts`). An address without a
+/// scheme is one too.
+const LINKS: [&str; 9] = [
+    "http",
+    "https",
+    "mailto",
+    "tel",
+    "sms",
+    "file",
+    "obsidian",
+    "notesmith",
+    "zotero",
+];
+/// What an image, a sound or a video may load. None of them runs a program, whatever is in it.
+const MEDIA: [&str; 3] = ["http", "https", "data"];
+
+/// Classes that the writer writes and the viewer acts on, so a note cannot have them.
+const CLASSES: [&str; 18] = [
+    "contains-task-list",
+    "copy-code-button",
+    "external-link",
+    "footnote-backref",
+    "footnote-link",
+    "footnote-ref",
+    "footnotes",
+    "frontmatter",
+    "internal-link",
+    "is-checked",
+    "math",
+    "math-block",
+    "math-inline",
+    "mermaid",
+    "node-insert-event",
+    "tag",
+    "task-list-item",
+    "task-list-item-checkbox",
+];
+/// The same for what is after `data-`.
+const DATA: [&str; 8] = [
+    "callout-fold",
+    "footnote-id",
+    "footref",
+    "heading",
+    "highlight",
+    "href",
+    "task",
+    "tooltip-position",
+];
+/// And how an `id` or a `name` cannot start. The first two are of footnotes. A browser makes each `id` a property of
+/// `window`, where the app looks for `__TAURI__`.
+const IDS: [&str; 3] = ["fn-", "fnref-", "__"];
+
+/// Of an `input`. Not `file`, `image` and `password`: these become a field for text.
+const INPUTS: [&str; 19] = [
+    "button",
+    "checkbox",
+    "color",
+    "date",
+    "datetime-local",
+    "email",
+    "hidden",
+    "month",
+    "number",
+    "radio",
+    "range",
+    "reset",
+    "search",
+    "submit",
+    "tel",
+    "text",
+    "time",
+    "url",
+    "week",
+];
+
+/// What a value has to be.
+#[derive(Clone, Copy)]
+enum Value {
+    /// Anything, because it does nothing.
+    Any,
+    Link,
+    Media,
+    /// Several of them, with sizes.
+    MediaSet,
+    Style,
+    Class,
+    /// An `id` or a `name`.
+    Name,
+    OneOf(&'static [&'static str]),
+}
+
+/// **The list of attributes that are allowed.** Captures show those for all elements, `href`, `download`, `src`,
+/// `srcset`, `sizes`, `alt`, `width`, `height`, `controls`, `type`, `value`, `name`, `checked`, `required`, `selected`, `open`,
+/// `start`, `max` and `color`. The others are a guess: they do nothing but say how something looks or what it is.
+fn allowed(element: &str, name: &str) -> Option<Value> {
+    let is_in = |names: &[&str]| names.contains(&name);
+    Some(match name {
+        "class" => Value::Class,
+        "id" => Value::Name,
+        "style" => Value::Style,
+        "dir" => Value::OneOf(&["ltr", "rtl", "auto"]),
+        _ if is_in(&[
+            "align",
+            "draggable",
+            "hidden",
+            "lang",
+            "popover",
+            "slot",
+            "tabindex",
+            "title",
+        ]) =>
+        {
+            Value::Any
+        }
+        // With one, an image is a property of `document`, instead of what a browser has there.
+        "name" if element != "img" => Value::Name,
+        _ => match element {
+            "a" if name == "href" => Value::Link,
+            "a" if name == "download" => Value::Any,
+            "img" | "audio" | "video" | "source" if name == "src" => Value::Media,
+            "img" if name == "srcset" => Value::MediaSet,
+            "input" if name == "type" => Value::OneOf(&INPUTS),
+            "button" if name == "type" => Value::OneOf(&["button", "submit", "reset"]),
+            "img" if is_in(&["alt", "sizes", "width", "height"]) => Value::Any,
+            "audio" if is_in(&["controls", "loop", "muted"]) => Value::Any,
+            "video" if is_in(&["controls", "loop", "muted", "width", "height"]) => Value::Any,
+            "source" if name == "type" => Value::Any,
+            "input"
+                if is_in(&[
+                    "checked",
+                    "disabled",
+                    "max",
+                    "maxlength",
+                    "min",
+                    "placeholder",
+                    "readonly",
+                    "required",
+                    "size",
+                    "step",
+                    "value",
+                ]) =>
+            {
+                Value::Any
+            }
+            "button" | "fieldset" | "optgroup" if name == "disabled" => Value::Any,
+            "select" if is_in(&["disabled", "multiple", "required", "size"]) => Value::Any,
+            "option" if is_in(&["disabled", "label", "selected", "value"]) => Value::Any,
+            "optgroup" if name == "label" => Value::Any,
+            "textarea"
+                if is_in(&[
+                    "cols",
+                    "disabled",
+                    "maxlength",
+                    "placeholder",
+                    "readonly",
+                    "required",
+                    "rows",
+                ]) =>
+            {
+                Value::Any
+            }
+            "button" | "data" if name == "value" => Value::Any,
+            "details" if name == "open" => Value::Any,
+            "label" if name == "for" => Value::Any,
+            "meter" | "progress" if is_in(&["high", "low", "max", "min", "optimum", "value"]) => {
+                Value::Any
+            }
+            "ol" if is_in(&["reversed", "start", "type"]) => Value::Any,
+            "ul" if name == "type" => Value::Any,
+            "li" if is_in(&["type", "value"]) => Value::Any,
+            "font" if is_in(&["color", "face", "size"]) => Value::Any,
+            "hr" if is_in(&["color", "noshade", "size", "width"]) => Value::Any,
+            "br" if name == "clear" => Value::Any,
+            "time" | "ins" | "del" if name == "datetime" => Value::Any,
+            "table"
+                if is_in(&[
+                    "bgcolor",
+                    "border",
+                    "cellpadding",
+                    "cellspacing",
+                    "frame",
+                    "rules",
+                    "width",
+                ]) =>
+            {
+                Value::Any
+            }
+            "td" | "th" | "tr" | "tbody" | "thead" | "tfoot" | "col" | "colgroup"
+                if is_in(&["bgcolor", "height", "span", "valign", "width"]) =>
+            {
+                Value::Any
+            }
+            "td" | "th" if is_in(&["abbr", "colspan", "headers", "nowrap", "rowspan", "scope"]) => {
+                Value::Any
+            }
+            _ => return None,
+        },
+    })
+}
+
+/// Whether the scheme of an address is in the list, or it has none. A browser drops white space and control
+/// characters before it, and tabs and line endings wherever they are.
+fn is_allowed(address: &str, schemes: &[&str]) -> bool {
+    let address = address.trim_start_matches(|it| it <= ' ');
+    let characters = address
+        .chars()
+        .filter(|it| !matches!(it, '\t' | '\n' | '\r'));
+    let is_part = |it: &char| it.is_ascii_alphanumeric() || matches!(it, '+' | '-' | '.');
+    let has_scheme = address.starts_with(|it: char| it.is_ascii_alphabetic())
+        && characters.clone().find(|it| !is_part(it)) == Some(':');
+    !has_scheme
+        || schemes.iter().any(|scheme| {
+            let start = characters.clone().take(scheme.len() + 1);
+            let start = start.map(|it| it.to_ascii_lowercase());
+            start.eq(scheme.chars().chain([':']))
+        })
+}
+
+fn is_space(character: char) -> bool {
+    matches!(character, '\t' | '\n' | '\u{c}' | '\r' | ' ')
+}
+
+/// The elements that go with all that is in them. For a browser the content of the first ones is text up to the end
+/// tag, and there are no others in it.
+const GONE: [(&str, bool); 10] = [
+    ("script", false),
+    ("style", false),
+    ("xmp", false),
+    ("iframe", false),
+    ("noembed", false),
+    ("noframes", false),
+    ("noscript", true),
+    ("template", true),
+    ("svg", true),
+    ("math", true),
+];
+
+/// What a browser puts before the body, if nothing else is before it.
+const OF_HEAD: [&str; 11] = [
+    "base", "basefont", "bgsound", "head", "html", "link", "meta", "noframes", "noscript",
+    "script", "style",
+];
+
+/// A tag of the note.
+struct Tag {
+    name: Range<usize>,
+    is_end: bool,
+    /// It ends with `/>`, which counts in SVG and MathML only.
+    is_closed: bool,
+    /// After its `>`.
+    end: usize,
+}
+
+/// The names of attributes, and their values if they have one.
+#[derive(Default)]
+struct Attributes(Vec<(Range<usize>, Range<usize>)>);
+
+impl Attributes {
+    /// As it stands. The first counts if there are several.
+    fn find<'p>(&self, page: &'p str, name: &str) -> Option<&'p str> {
+        let mut all = self.0.iter();
+        let found = all.find(|(it, _)| {
+            page.get(it.clone())
+                .is_some_and(|it| it.eq_ignore_ascii_case(name))
+        });
+        page.get(found?.1.clone())
+    }
+}
+
+/// The page that a browser would make of this one, without what is not allowed. `notes` says where it has HTML of the
+/// note. All else is of the writer: its tags are whole, and in its text and its values `<` and `>` are escaped.
+pub(crate) fn clean(page: &str, notes: &[(u32, u32)], most: usize) -> Result<String, Refusal> {
+    let (cleaned, is_table) = Cleaner::new(page, notes, most, false).clean()?;
+    if !is_table {
+        return Ok(cleaned);
+    }
+    drop(cleaned);
+    // Only then its cells have directions, by `raw-html/boundary-table` and `html-blocks/f4b69d8dac`.
+    Ok(Cleaner::new(page, notes, most, true).clean()?.0)
+}
+
+struct Cleaner<'p> {
+    page: &'p str,
+    /// Where the rest starts.
+    at: usize,
+    /// The next ones, or the one that this is in.
+    notes: std::slice::Iter<'p, (u32, u32)>,
+    note: Option<(u32, u32)>,
+    html: Html,
+    open: Elements,
+    attributes: Attributes,
+    /// Nothing so far that is in the body.
+    is_in_head: bool,
+    /// The cells of a table of the note get directions.
+    with_directions: bool,
+    directions: Vec<u32>,
+    /// Where cells have ended that are in none that has, and whether their first letter is written from right to left. Else
+    /// a cell deep in others would be read again for each of them.
+    cells: Vec<(Range<usize>, Option<bool>)>,
+    /// How many tables and how much else is in nothing.
+    tables: usize,
+    others: usize,
+}
+
+impl<'p> Cleaner<'p> {
+    fn new(page: &'p str, notes: &'p [(u32, u32)], most: usize, with_directions: bool) -> Self {
+        let mut notes = notes.iter();
+        Self {
+            page,
+            at: 0,
+            note: notes.next().copied(),
+            notes,
+            html: Html::new(page.len(), most),
+            open: Elements::default(),
+            attributes: Attributes::default(),
+            is_in_head: true,
+            with_directions,
+            directions: Vec::new(),
+            cells: Vec::new(),
+            tables: 0,
+            others: 0,
+        }
+    }
+
+    /// Also says whether all of the page is a single table of the note.
+    fn clean(mut self) -> Result<(String, bool), Refusal> {
+        let page = self.page;
+        // It stays, though a browser drops it: `html-blocks/1c68e2513c`.
+        let start = page.len() - page.trim_start_matches(is_space).len();
+        self.html.push(page.get(..start).unwrap_or_default());
+        self.at = start;
+        while self.at < page.len() && self.html.refusal.is_none() {
+            let rest = page.get(self.at..).unwrap_or_default();
+            let length = rest.find('<').unwrap_or(rest.len());
+            self.text(rest.get(..length).unwrap_or_default());
+            self.at += length;
+            if length == rest.len() {
+                break;
+            }
+            if self.is_of_note() {
+                self.note_tag();
+            } else {
+                self.own_tag();
+            }
+            self.html.refusal = self.html.refusal.or(self.open.refusal);
+        }
+        while let Some(element) = self.open.finish() {
+            self.take_directions();
+            self.push_end(element);
+        }
+        // Those of tables in others end first.
+        self.directions.sort_unstable();
+        let is_table = (self.tables, self.others) == (1, 0);
+        let html = with_directions(self.html.finish()?, &self.directions);
+        Ok((html, is_table))
+    }
+
+    /// Whether this place is in HTML of the note.
+    fn is_of_note(&mut self) -> bool {
+        while let Some((start, end)) = self.note {
+            if self.at < end as usize {
+                return self.at >= start as usize;
+            }
+            self.note = self.notes.next().copied();
+        }
+        false
+    }
+
+    /// Text without a `<`. That is all that has to be escaped, because it is text of a page already.
+    fn text(&mut self, text: &str) {
+        let is_blank = text.chars().all(is_space);
+        if text.is_empty() || (self.is_in_head && is_blank) {
+            return;
+        }
+        let text = if self.is_in_head {
+            text.trim_start_matches(is_space)
+        } else {
+            text
+        };
+        self.before_text();
+        if !is_blank && (self.open.depth() == 0 || self.open.is_between_cells()) {
+            self.others += 1;
+        }
+        self.push_plain(text);
+    }
+
+    /// Text of a page, which has no NUL.
+    fn push_plain(&mut self, text: &str) {
+        for part in text.split(' ') {
+            self.html.push(part);
+        }
+    }
+
+    fn before_text(&mut self) {
+        self.is_in_head = false;
+        for element in self.open.again() {
+            self.push_end(element);
+        }
+    }
+
+    fn push_end(&mut self, element: &Element) {
+        self.html.push("</");
+        self.html.push(element.name);
+        self.html.push(">");
+    }
+
+    /// A tag of the writer stays as it is, if a browser does not drop it.
+    fn own_tag(&mut self) {
+        self.is_in_head = false;
+        let rest = self.page.get(self.at..).unwrap_or_default();
+        let is_icon = rest.starts_with("<svg");
+        let length = if is_icon {
+            rest.find("</svg>").map(|at| at + "</svg>".len())
+        } else {
+            rest.find('>').map(|at| at + 1)
+        };
+        let length = length.unwrap_or(rest.len());
+        let tag = rest.get(..length).unwrap_or_default();
+        self.at += length;
+        if is_icon {
+            self.before_text();
+            self.html.push(tag);
+            return;
+        }
+        let name = tag.trim_start_matches(['<', '/']);
+        let name = name.split([' ', '>']).next().unwrap_or_default();
+        // The writer has no others.
+        let Some(element) = Element::find(name) else {
+            return;
+        };
+        if tag.starts_with("</") {
+            self.end(element, false);
+        } else if self.start(element, false) {
+            self.html.push(tag);
+        }
+    }
+
+    /// Says whether a start tag stays.
+    fn start(&mut self, element: &'static Element, is_of_note: bool) -> bool {
+        self.is_in_head = false;
+        self.others += usize::from(self.open.is_between_cells() && !element.is_part());
+        let ended = self.open.start(element, is_of_note);
+        self.take_directions();
+        let Some(ended) = ended else {
+            return false;
+        };
+        for element in ended {
+            self.push_end(element);
+        }
+        if self.open.depth() == usize::from(!element.is_void()) {
+            if is_of_note && element.name == "table" {
+                self.tables += 1;
+            } else {
+                self.others += 1;
+            }
+        }
+        true
+    }
+
+    fn end(&mut self, element: &'static Element, is_of_note: bool) {
+        let end = self.open.end(element, is_of_note);
+        self.take_directions();
+        match end {
+            End::Closes => self.push_end(element),
+            End::Nothing => {}
+            End::Paragraph => {
+                self.html.push("<p");
+                self.push_direction_of_block(element);
+                self.html.push("></p>");
+                self.others += usize::from(self.open.depth() == 0);
+            }
+        }
+    }
+
+    /// Of the cells that have ended, which have all of their text now.
+    fn take_directions(&mut self) {
+        let end = self.html.text.len();
+        // The inner ones are first.
+        for at in std::mem::take(&mut self.open.cells) {
+            let start = at as usize;
+            let text = |part: Range<usize>| self.html.text.get(part).unwrap_or_default();
+            let mut from = start + text(start..end).find('>').map_or(0, |it| it + 1);
+            let mut found = None;
+            let inner = self.cells.partition_point(|(it, _)| it.start < start);
+            for (cell, direction) in self.cells.drain(inner..) {
+                found = found.or_else(|| is_from_right(text(from..cell.start)).or(direction));
+                from = cell.end;
+            }
+            let found = found.or_else(|| is_from_right(text(from..end)));
+            if self.cells.try_reserve(1).is_err() || self.directions.try_reserve(1).is_err() {
+                self.html.refusal = Some(Refusal::OutOfMemory);
+                return;
+            }
+            self.cells.push((start..end, found));
+            // Where it is not known, `auto` stays.
+            if let Some(is_from_right) = found {
+                self.directions.push(at * 2 + u32::from(is_from_right));
+            }
+        }
+    }
+
+    /// What starts with a `<` of the note.
+    fn note_tag(&mut self) {
+        let page = self.page;
+        let rest = page.get(self.at..).unwrap_or_default();
+        let after = rest.get(1..).unwrap_or_default();
+        if after.starts_with("!--") {
+            self.at += comment(rest);
+            return;
+        }
+        let name = after.strip_prefix('/').unwrap_or(after);
+        if name.starts_with(|it: char| it.is_ascii_alphabetic()) {
+            let Some(tag) = self.read_tag() else {
+                // It has no end, and all of the rest is in it.
+                self.at = page.len();
+                return;
+            };
+            self.at = tag.end;
+            if tag.is_end {
+                self.note_end(&tag);
+            } else {
+                self.note_start(&tag);
+            }
+        } else if after.starts_with(['!', '?', '/']) {
+            // For a browser this is a comment, whatever it is for others.
+            self.at += rest.find('>').map_or(rest.len(), |at| at + 1);
+        } else {
+            self.before_text();
+            self.html.push("&lt;");
+            self.at += 1;
+        }
+    }
+
+    /// A tag from its `<`, with its attributes.
+    fn read_tag(&mut self) -> Option<Tag> {
+        let page = self.page;
+        let skip = |from: usize, is_part: fn(char) -> bool| {
+            let rest = page.get(from..).unwrap_or_default();
+            page.len() - rest.trim_start_matches(is_part).len()
+        };
+        let starts = |at: usize, with: char| page.get(at..).is_some_and(|it| it.starts_with(with));
+        let is_end = starts(self.at + 1, '/');
+        let start = self.at + 1 + usize::from(is_end);
+        let is_in_name = |it| !is_space(it) && !matches!(it, '/' | '>');
+        let mut at = skip(start, is_in_name);
+        let name = start..at;
+        self.attributes.0.clear();
+        loop {
+            let before = at;
+            at = skip(at, |it| is_space(it) || it == '/');
+            if starts(at, '>') {
+                let is_closed = page.get(before..at).is_some_and(|it| it.ends_with('/'));
+                return Some(Tag {
+                    name,
+                    is_end,
+                    is_closed,
+                    end: at + 1,
+                });
+            }
+            // An `=` at the start is a part of the name.
+            let first = at + usize::from(starts(at, '='));
+            let name_end = skip(first, |it| !is_space(it) && !matches!(it, '/' | '>' | '='));
+            if name_end >= page.len() {
+                return None;
+            }
+            let name = at..name_end;
+            let mut value = name_end..name_end;
+            at = name_end;
+            let equals = skip(name_end, is_space);
+            if starts(equals, '=') {
+                let start = skip(equals + 1, is_space);
+                let quote = page.get(start..)?.chars().next()?;
+                if matches!(quote, '"' | '\'') {
+                    let length = page.get(start + 1..)?.find(quote)?;
+                    value = start + 1..start + 1 + length;
+                    at = value.end + 1;
+                } else {
+                    // `a=>` has no value.
+                    value = start..skip(start, |it| !is_space(it) && it != '>');
+                    at = value.end;
+                }
+            }
+            if self.attributes.0.len() < MOST_ATTRIBUTES {
+                if self.attributes.0.try_reserve(1).is_err() {
+                    self.html.refusal = Some(Refusal::OutOfMemory);
+                    return None;
+                }
+                self.attributes.0.push((name, value));
+            }
+        }
+    }
+
+    fn note_end(&mut self, tag: &Tag) {
+        let name = self.page.get(tag.name.clone()).unwrap_or_default();
+        if name.eq_ignore_ascii_case("br") {
+            if let Some(element) = Element::find("br") {
+                self.attributes.0.clear();
+                self.write_start(element);
+            }
+            return;
+        }
+        let Some(element) = Element::find(name) else {
+            return;
+        };
+        // Before the body, a browser drops it, and the white space after it.
+        if element.is_void() || element.is_text() || self.is_in_head {
+            return;
+        }
+        let is_code = element.name == "code" && self.open.ends_with("code", "pre");
+        self.end(element, true);
+        // As all code has it, by `html-blocks/2fe5212933`.
+        if is_code && self.open.depth() > 0 {
+            self.html.push(COPY_BUTTON);
+        }
+    }
+
+    fn note_start(&mut self, tag: &Tag) {
+        let page = self.page;
+        let name = page.get(tag.name.clone()).unwrap_or_default();
+        let is = |it: &str| name.eq_ignore_ascii_case(it);
+        let is_of_head = OF_HEAD.iter().any(|it| is(it)) || is("template") || is("title");
+        let was_in_head = self.is_in_head;
+        self.is_in_head &= is_of_head;
+        if let Some((name, can_nest)) = GONE.iter().find(|(it, _)| is(it)) {
+            if *name == "iframe" {
+                self.frame();
+            }
+            let is_drawing = matches!(*name, "svg" | "math");
+            if !(is_drawing && tag.is_closed) {
+                self.skip(name, *can_nest, is_drawing);
+            }
+            return;
+        }
+        if is("plaintext") {
+            self.at = page.len();
+            return;
+        }
+        let name = if is("image") { "img" } else { name };
+        let Some(element) = Element::find(name) else {
+            return;
+        };
+        // By `raw-html/boundary-tag-is-attribute`.
+        if self.attributes.find(page, "is").is_some() {
+            if !element.is_void() {
+                self.skip(name, true, false);
+            }
+            return;
+        }
+        if !element.is_text() {
+            self.write_start(element);
+            return;
+        }
+        let is_there = !(was_in_head && element.name == "title") && !self.open.is_in_select();
+        if is_there {
+            self.others += usize::from(self.open.depth() == 0);
+            self.push_start(element);
+        }
+        let start = self.at;
+        let end = self.skip(name, false, false);
+        if !is_there {
+            return;
+        }
+        // The tags of the writer are text there. Obsidian adds the directions later, by `html-blocks/4768a7e1e1`.
+        let content = page.get(start..end).unwrap_or_default();
+        for part in content.split(" dir=\"auto\"") {
+            for (index, part) in part.split('<').enumerate() {
+                self.html.push(if index > 0 { "&lt;" } else { "" });
+                self.push_plain(part);
+            }
+        }
+        self.push_end(element);
+    }
+
+    /// Goes on after the end tag, or at the end of the page. Returns where the content ends. A drawing also ends where a
+    /// tag of the writer starts, as most of them do that for a browser.
+    fn skip(&mut self, name: &str, can_nest: bool, is_drawing: bool) -> usize {
+        let page = self.page;
+        let mut depth = 1;
+        let has_name = |at: usize| {
+            let end = at + name.len();
+            let is_it = page
+                .get(at..end)
+                .is_some_and(|it| it.eq_ignore_ascii_case(name));
+            let after = page.get(end..).and_then(|it| it.chars().next());
+            is_it && after.is_none_or(|it| is_space(it) || matches!(it, '/' | '>'))
+        };
+        while let Some(length) = page.get(self.at..).and_then(|it| it.find('<')) {
+            let tag = self.at + length;
+            self.at = tag;
+            if is_drawing && !self.is_of_note() {
+                return tag;
+            }
+            self.at = tag + 1;
+            if page.as_bytes().get(tag + 1) == Some(&b'/') && has_name(tag + 2) {
+                depth -= 1;
+            } else if can_nest && has_name(tag + 1) {
+                depth += 1;
+            }
+            if depth == 0 {
+                self.at = tag;
+                self.at = self.read_tag().map_or(page.len(), |tag| tag.end);
+                return tag;
+            }
+        }
+        self.at = page.len();
+        self.at
+    }
+
+    fn write_start(&mut self, element: &'static Element) {
+        if self.start(element, true) {
+            self.push_start(element);
+        }
+    }
+
+    /// With its attributes that are allowed.
+    fn push_start(&mut self, element: &'static Element) {
+        self.html.push("<");
+        self.html.push(element.name);
+        let attributes = std::mem::take(&mut self.attributes);
+        let mut is_callout = false;
+        for (index, (name, value)) in attributes.0.iter().enumerate() {
+            let text = |it: &Range<usize>| self.page.get(it.clone()).unwrap_or_default();
+            let name = text(name);
+            let mut before = attributes.0.iter().take(index);
+            if before.any(|(it, _)| text(it).eq_ignore_ascii_case(name)) {
+                continue;
+            }
+            match decoded(text(value), Rules::Attribute) {
+                Ok(value) => is_callout |= self.push_attribute(element, name, &value),
+                Err(refusal) => self.html.refusal = Some(refusal),
+            }
+        }
+        self.attributes = attributes;
+        match element.name {
+            "a" => self.html.push(NEW_WINDOW),
+            "img" => self.html.push(r#" referrerpolicy="no-referrer""#),
+            _ if element.is_cell() && self.with_directions => {
+                self.html.push(" dir=\"");
+                self.open.set_direction(offset(self.html.text.len()));
+                self.html.push("auto\"");
+            }
+            _ if is_callout => self.html.push(DIRECTION),
+            _ => self.push_direction_of_block(element),
+        }
+        self.html.push(">");
+    }
+
+    /// By `raw-html/boundary-element-heading-elements`, `boundary-element-list-elements` and
+    /// `boundary-element-paragraph-with-align`. A paragraph in a quote or an item of the writer has none, and that it is
+    /// the same for one of the note is a guess, as it is that a quote of the note has one.
+    fn push_direction_of_block(&mut self, element: &Element) {
+        let is_inside = |open: &Elements| open.has("blockquote") || open.has("li");
+        if has_direction(element.name) && (element.name != "p" || !is_inside(&self.open)) {
+            self.html.push(DIRECTION);
+        }
+    }
+
+    /// If it is allowed. `value` is what it means. Says whether it makes a callout.
+    fn push_attribute(&mut self, element: &Element, name: &str, value: &str) -> bool {
+        let mut lower = [0; 32];
+        let lower = lower.get_mut(..name.len()).map(|it| {
+            it.copy_from_slice(name.as_bytes());
+            it.make_ascii_lowercase();
+            &*it
+        });
+        // None that is allowed is longer, but for those of `data-`.
+        if let Some(rest) = starts_with_data(name) {
+            let is_part =
+                |it: char| it.is_ascii_alphanumeric() || matches!(it, '-' | '_' | '.' | ':');
+            let is_own = DATA.iter().any(|it| it.eq_ignore_ascii_case(rest));
+            if !rest.is_empty() && rest.chars().all(is_part) && !is_own {
+                self.html.push(" data-");
+                rest.chars().for_each(|it| self.html.push_lower_case(it));
+                self.html.push("=\"");
+                self.html.push_value(value);
+                self.html.push("\"");
+            }
+            return false;
+        }
+        let Some(name) = lower.and_then(|it| std::str::from_utf8(it).ok()) else {
+            return false;
+        };
+        let Some(kind) = allowed(element.name, name) else {
+            return false;
+        };
+        let is_kept = match kind {
+            Value::Any => true,
+            Value::Link => is_allowed(value, &LINKS),
+            Value::Media => is_allowed(value, &MEDIA),
+            // Those with `data:` have a `,` too, but no scheme after it.
+            Value::MediaSet => {
+                let mut parts = value.split(|it| is_space(it) || it == ',');
+                parts.all(|it| is_allowed(it, &MEDIA))
+            }
+            Value::Name => {
+                let starts = |it: &str| {
+                    value
+                        .get(..it.len())
+                        .is_some_and(|start| start.eq_ignore_ascii_case(it))
+                };
+                !IDS.iter().any(|it| starts(it))
+            }
+            Value::OneOf(values) => {
+                !(name == "dir" && has_direction(element.name))
+                    && values.iter().any(|it| it.eq_ignore_ascii_case(value))
+            }
+            Value::Class => {
+                let is_own = |it: &&str| CLASSES.iter().any(|own| own.eq_ignore_ascii_case(it));
+                let names = || value.split(is_space).filter(|it| !it.is_empty());
+                if names().any(|it| is_own(&it)) {
+                    self.push_parts(name, names().filter(|it| !is_own(it)), " ");
+                } else {
+                    self.html.push_attribute(name, value);
+                }
+                return names().any(|it| it == "callout");
+            }
+            Value::Style => {
+                let has_height = matches!(
+                    element.name,
+                    "img" | "video" | "audio" | "hr" | "input" | "progress" | "meter"
+                );
+                self.push_parts(name, style::allowed(value, has_height), "; ");
+                return false;
+            }
+        };
+        if is_kept {
+            self.html.push_attribute(name, value);
+        }
+        false
+    }
+
+    /// None at all if there are no parts.
+    fn push_parts<'v>(&mut self, name: &str, parts: impl Iterator<Item = &'v str>, between: &str) {
+        let mut is_any = false;
+        for part in parts {
+            if is_any {
+                self.html.push(between);
+            } else {
+                self.html.push(" ");
+                self.html.push(name);
+                self.html.push("=\"");
+            }
+            is_any = true;
+            self.html.push_value(part);
+        }
+        if is_any {
+            self.html.push("\"");
+        }
+    }
+
+    /// Instead of a page in a frame, a link to it, by the first decision of the maintainer. Without an address there
+    /// is nothing.
+    fn frame(&mut self) {
+        let address = self.attributes.find(self.page, "src").unwrap_or_default();
+        let address = match decoded(address, Rules::Attribute) {
+            Ok(address) => address,
+            Err(refusal) => {
+                self.html.refusal = Some(refusal);
+                return;
+            }
+        };
+        let shown = address.trim_matches(|it| it <= ' ');
+        let link = Element::find("a").filter(|_| !shown.is_empty());
+        let Some(link) = link.filter(|it| self.start(it, true)) else {
+            return;
+        };
+        self.html.push("<a");
+        if is_allowed(&address, &LINKS) {
+            self.html.push_attribute("href", &address);
+        }
+        self.html.push(r#" class="external-link""#);
+        self.html.push(NEW_WINDOW);
+        self.html.push(">");
+        self.html.push_text(shown);
+        self.end(link, true);
+    }
+}
+
+const DIRECTION: &str = r#" dir="auto""#;
+const NEW_WINDOW: &str = r#" target="_blank" rel="noopener nofollow""#;
+
+/// What has one, whatever the note says, by `html/attribute-dir-lang` of batch 11.
+fn has_direction(element: &str) -> bool {
+    matches!(
+        element,
+        "p" | "li" | "blockquote" | "h1" | "h2" | "h3" | "h4" | "h5" | "h6"
+    )
+}
+
+fn starts_with_data(name: &str) -> Option<&str> {
+    let (start, rest) = name.split_at_checked("data-".len())?;
+    start.eq_ignore_ascii_case("data-").then_some(rest)
+}
+
+/// How long it is, from its `<`.
+fn comment(text: &str) -> usize {
+    let inside = text.get("<!--".len()..).unwrap_or_default();
+    for short in [">", "->"] {
+        if inside.starts_with(short) {
+            return "<!--".len() + short.len();
+        }
+    }
+    // Not one search for each end, because one that is not there would be looked for in all of the page each time.
+    let ends = inside.match_indices("--").find_map(|(at, _)| {
+        let after = inside.get(at..)?.trim_start_matches('-');
+        let length = if after.starts_with('>') {
+            1
+        } else if after.starts_with("!>") {
+            2
+        } else {
+            return None;
+        };
+        Some(inside.len() - after.len() + length)
+    });
+    ends.map_or(text.len(), |end| "<!--".len() + end)
+}

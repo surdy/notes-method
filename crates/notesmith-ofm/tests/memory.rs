@@ -315,10 +315,13 @@ fn pages() {
         let page = page.unwrap();
         let ratio = page as f64 / text.len() as f64;
         println!("{name:<30} page {ratio:5.2} for each byte, metadata {metadata:5.2}");
-        assert!(
-            peak <= 3 * page + 2 * text.len() + 1024,
-            "{name} takes {peak}"
-        );
+        // With HTML of the note the page is written twice, and the second can be shorter.
+        let most = if text.contains('<') {
+            6 * page.max(text.len()) + 2 * text.len()
+        } else {
+            3 * page + 2 * text.len()
+        };
+        assert!(peak <= most + 1024, "{name} takes {peak}");
         // An empty footnote of three bytes is in two lists. The links of any note may have 8 MiB.
         let most = 56.0_f64.max(8.0 * f64::from(1 << 20) / text.len() as f64 + 9.0);
         assert!(metadata <= most, "{name} takes {metadata} for its metadata");
@@ -334,4 +337,8 @@ fn pages() {
     let (page, peak, _) = take(&(head + &"a|\n".repeat(200_000)));
     assert_eq!(page, Err(Refusal::TooMuchHtml));
     assert!(peak <= 260 << 20, "{peak}");
+    // Two pages, the second of which can grow by a copy.
+    let (page, peak, _) = take(&"<b>a\n~~~\n~~~\n".repeat(150_000));
+    println!("a page with HTML takes {} MiB, {page:?}", peak >> 20);
+    assert!(peak <= 330 << 20, "{peak}");
 }

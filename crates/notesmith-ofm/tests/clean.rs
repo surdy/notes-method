@@ -1,0 +1,1003 @@
+//! HTML of a note on the page: what stays, and that nothing gets through that could do harm.
+
+#[path = "common/browser.rs"]
+mod browser;
+#[allow(dead_code)]
+mod common;
+
+use browser::{Node, tree};
+use notesmith_ofm::html::{Options, write};
+use notesmith_ofm::{NoFiles, parse};
+
+fn page(source: &str) -> String {
+    let note = parse(source).unwrap();
+    write(&note, "a.md", &Options::default(), &NoFiles).unwrap()
+}
+
+const BUTTON: &str = "<button class=\"copy-code-button\"><svg xmlns=\"http://www.w3.org/2000/svg\" width=\"24\" height=\"24\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" class=\"svg-icon lucide-copy\"><rect x=\"8\" y=\"8\" width=\"14\" height=\"14\" rx=\"2\" ry=\"2\"></rect><path d=\"M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2\"></path></svg></button>";
+
+/// The same tree for a browser. `{button}` is that of code.
+fn check(source: &str, expected: &str) {
+    let page = page(source);
+    let expected = expected.replace("{button}", BUTTON);
+    assert_eq!(
+        tree(&page),
+        tree(&expected),
+        "{source:?}\n{page}\n{expected}"
+    );
+    check_safe(&page);
+}
+
+/// An own list, so that a mistake in the one of the library is seen. Those of the writer are in it too.
+const ELEMENTS: &str = " a abbr acronym address article aside audio b bdi bdo big blockquote br button caption center \
+    cite code col colgroup data dd del details dfn dir div dl dt em fieldset figcaption figure font footer h1 h2 h3 h4 \
+    h5 h6 header hgroup hr i img input ins kbd label legend li main mark marquee menu meter nav ol optgroup option \
+    output p picture pre progress q rp rt ruby s samp section select slot small source span strike strong sub summary \
+    sup table tbody td textarea tfoot th thead time title tr tt u ul var video wbr svg:svg svg:path svg:rect svg:circle \
+    svg:line svg:polyline svg:polygon svg:ellipse ";
+
+const ATTRIBUTES: &str = " abbr align alt aria-label bgcolor border cellpadding cellspacing checked class clear color \
+    cols colspan controls datetime dir disabled download draggable face for frame headers height hidden high href id \
+    label lang loop low max maxlength min multiple muted name noshade nowrap open optimum placeholder popover readonly \
+    referrerpolicy rel required reversed rows rowspan rules scope selected size sizes slot span src srcset start step \
+    style tabindex target title type valign value width xmlns viewBox fill stroke stroke-width stroke-linecap \
+    stroke-linejoin x y rx ry d cx cy r x1 x2 y1 y2 points ";
+
+/// What a browser makes of an address: the scheme in lower case, or nothing.
+fn scheme(address: &str) -> String {
+    let address = address.trim_matches(|it: char| it <= ' ');
+    let address = address.replace(['\t', '\n', '\r'], "");
+    let Some((scheme, _)) = address.split_once(':') else {
+        return String::new();
+    };
+    let is_part = |it: char| it.is_ascii_alphanumeric() || "+-.".contains(it);
+    let is_scheme =
+        scheme.starts_with(|it: char| it.is_ascii_alphabetic()) && scheme.chars().all(is_part);
+    if is_scheme {
+        scheme.to_ascii_lowercase()
+    } else {
+        String::new()
+    }
+}
+
+fn check_safe(page: &str) {
+    for node in tree(page) {
+        let Node::Element(_, name, attributes) = &node else {
+            continue;
+        };
+        assert!(ELEMENTS.contains(&format!(" {name} ")), "{node:?}\n{page}");
+        for (attribute, value) in attributes {
+            let is_known = ATTRIBUTES.contains(&format!(" {attribute} "));
+            assert!(
+                is_known || attribute.starts_with("data-"),
+                "{node:?}\n{page}"
+            );
+            assert!(!attribute.starts_with("on"));
+            let scheme = scheme(value);
+            match attribute.as_str() {
+                "href" => assert!(
+                    !matches!(scheme.as_str(), "javascript" | "vbscript" | "data"),
+                    "{page}"
+                ),
+                "src" => assert!(
+                    matches!(scheme.as_str(), "" | "http" | "https" | "data"),
+                    "{page}"
+                ),
+                "srcset" => assert!(
+                    !value.contains("file:") && !value.contains("javascript:"),
+                    "{page}"
+                ),
+                "style" => {
+                    let is_hidden = matches!(value.as_str(), "display: none;");
+                    for bad in [
+                        "position", "url", "var(", "display", "\\", "z-index", "-1", "/*", "float",
+                    ] {
+                        assert!(is_hidden || !value.contains(bad), "{node:?}\n{page}");
+                    }
+                }
+                "target" => assert_eq!(value, "_blank"),
+                "rel" => assert_eq!(value, "noopener nofollow"),
+                _ => {}
+            }
+        }
+        if name == "a" {
+            assert_eq!(
+                attributes.get("rel").map(String::as_str),
+                Some("noopener nofollow"),
+                "{page}"
+            );
+        }
+    }
+    check_around(page);
+}
+
+/// The page closes nothing of what is around it, and nothing of it is open behind it, also if it is a part of a text.
+/// Only an `<li>` could end one that is around a `div`, so there it has to be in another element.
+fn check_around(page: &str) {
+    let around = |page: &str| {
+        tree(&format!(
+            "<section><ul><li><section id=\"before\">{page}</section><p id=\"after\"><b>z</b></p></li></ul></section><i>y</i>"
+        ))
+    };
+    let (found, expected) = (around(page), around(""));
+    let end = found.len() - (expected.len() - 4);
+    assert_eq!(found[..4], expected[..4], "{page}");
+    assert_eq!(found[end..], expected[4..], "{page}");
+    let is_inside =
+        |it: &Node| matches!(it, Node::Element(depth, ..) | Node::Text(depth, _) if *depth > 3);
+    assert!(found[4..end].iter().all(is_inside), "{page}");
+}
+
+/// Of a note. It is all that is on the page.
+fn check_paragraph(source: &str, expected: &str) {
+    check(source, &format!("<p dir=\"auto\">{expected}</p>"));
+}
+
+const LINK: &str = "target=\"_blank\" rel=\"noopener nofollow\"";
+
+/// By the captures of batch 11, which are not in the corpus yet.
+#[test]
+fn as_captured() {
+    for (source, expected) in [
+        // block-tag-then-text
+        (
+            "<div>a</div> **b**\n**c**\n\nd\n",
+            "<div>a</div> **b**\n**c**\n<p dir=\"auto\">d</p>",
+        ),
+        // block-ends-at-empty-line
+        (
+            "<div>\n*a*\n\n*b*\n</div>\n*c*\n",
+            "<div>\n*a*\n<p dir=\"auto\"><em>b</em></p>\n</div>\n*c*",
+        ),
+        // inline-tag-alone-line
+        ("<b>\n*a*\n</b>\n", "<b>\n*a*\n</b>"),
+        // inline-tag-line-with-text
+        (
+            "<b>*a*</b>\n*c*\n",
+            "<p dir=\"auto\"><b><em>a</em></b><br>\n<em>c</em></p>",
+        ),
+        // inline-tag-block-after-text
+        (
+            "a\n<b>\n*c*\n",
+            "<p dir=\"auto\">a<br>\n<b><br>\n<em>c</em></b></p>",
+        ),
+        // block-tag-after-text
+        (
+            "a\n<div>*b*</div>\n*c*\n",
+            "<p dir=\"auto\">a</p>\n<div>*b*</div>\n*c*",
+        ),
+        // custom-tag-alone-line
+        ("<my-tag>\n*a*\n</my-tag>\n", "\n*a*\n"),
+        // comment-ends-in-line
+        (
+            "<!-- a --> *b*\n*c*\n",
+            "*b*\n<p dir=\"auto\"><em>c</em></p>",
+        ),
+        // comment-open-block
+        ("<!-- a\n\n*b*\n", ""),
+        // comment-short
+        (
+            "<!--> *a*\n\n<!---> *b*\n\nc <!--> *d* -->\n",
+            "*a*\n *b*\n<p dir=\"auto\">c &lt;!--&gt; <em>d</em> --&gt;</p>",
+        ),
+        // comment-dashes
+        (
+            "a <!-- b -- c --> d\n\na <!-- b --- d --> e --> f\n",
+            "<p dir=\"auto\">a &lt;!-- b -- c --&gt; d</p>\n<p dir=\"auto\">a &lt;!-- b --- d --&gt; e --&gt; f</p>",
+        ),
+        // script-ends-in-line
+        (
+            "<script>1</script> *a*\n*b*\n",
+            "*a*\n<p dir=\"auto\"><em>b</em></p>",
+        ),
+        // pre-with-empty-line-open
+        ("<pre>\na\n\n*b*\n", "<pre>a\n\n*b*\n</pre>"),
+        // style-empty-lines
+        (
+            "<style>\n\n.a { color: red }\n\n</style>\n*b*\n",
+            "<p dir=\"auto\"><em>b</em></p>",
+        ),
+        // textarea-empty-line
+        (
+            "<textarea>\na\n\n*b*\n</textarea>\n",
+            "<textarea>a\n&lt;p&gt;&lt;em&gt;b&lt;/em&gt;&lt;br&gt;\n</textarea><p dir=\"auto\"></p>",
+        ),
+        // cdata-block
+        (
+            "<![CDATA[\na\n\n*b*\n]]>\n*c*\n",
+            "<p dir=\"auto\"><em>c</em></p>",
+        ),
+        // cdata-inline
+        ("a <![CDATA[*b*]]> c\n", "<p dir=\"auto\">a  c</p>"),
+        // declaration
+        (
+            "<!DOCTYPE html>\n*a*\n\nb <!A c> d\n",
+            "<p dir=\"auto\"><em>a</em></p>\n<p dir=\"auto\">b  d</p>",
+        ),
+        // indent-three-and-four
+        (
+            "   <div>*a*</div>\n\n    <div>*b*</div>\n",
+            "   <div>*a*</div>\n<pre><code>&lt;div&gt;*b*&lt;/div&gt;\n</code>{button}</pre>",
+        ),
+        // closing-tag-starts-block
+        ("</div>\n*a*\n", "*a*"),
+        // tag-name-unknown-block
+        (
+            "<foo>*a*</foo>\n\n<foo>\n*b*\n",
+            "<p dir=\"auto\"><em>a</em></p>\n\n*b*",
+        ),
+        // in-quote-ends
+        (
+            "> <div>\n> *a*\nb\n\n*c*\n",
+            "<blockquote dir=\"auto\">\n<div>\n*a*\nb\n</div></blockquote>\n<p dir=\"auto\"><em>c</em></p>",
+        ),
+        // in-item-ends
+        (
+            "- <div>\n  *a*\n- *b*\n</div>\n\nc\n",
+            "<ul>\n<li dir=\"auto\">\n<div>\n*a*\n</div></li>\n<li dir=\"auto\"><em>b</em>\n\n</li>\n</ul>\n<p dir=\"auto\">c</p>",
+        ),
+        // in-cell
+        (
+            "| a | b |\n| - | - |\n| <b>c | d</b> |\n| <i title=\"e|f\">g</i> | h |\n",
+            "<table>\n<thead>\n<tr>\n<th dir=\"ltr\">a</th>\n<th dir=\"ltr\">b</th>\n</tr>\n</thead>\n<tbody>\n<tr>\n<td dir=\"ltr\"><b>c</b></td>\n<td dir=\"ltr\">d</td>\n</tr>\n<tr>\n<td dir=\"ltr\">&lt;i title=\"e</td>\n<td dir=\"ltr\">f\"&gt;g</td>\n</tr>\n</tbody>\n</table>",
+        ),
+        // tag-with-newline
+        (
+            "a <b\n  title=\"c\"\n>d</b>\n",
+            "<p dir=\"auto\">a &lt;b<br>\ntitle=\"c\"</p>\n<blockquote dir=\"auto\">\n<p>d</p>\n</blockquote>",
+        ),
+        // attribute-odd-names
+        (
+            "<b _a=\"1\" :b=\"2\" @c=\"3\" d.e=\"4\" 5=\"6\">f</b>\n",
+            "<p dir=\"auto\">&lt;b _a=\"1\" :b=\"2\" @c=\"3\" d.e=\"4\" 5=\"6\"&gt;f</p>",
+        ),
+        // attribute-twice
+        (
+            "<b title=\"a\" title=\"c\">d</b>\n",
+            "<p dir=\"auto\"><b title=\"a\">d</b></p>",
+        ),
+        // attribute-no-space
+        (
+            "<b title=\"a\"class=\"c\">d</b>\n",
+            "<p dir=\"auto\">&lt;b title=\"a\"class=\"c\"&gt;d</p>",
+        ),
+        // attribute-entities
+        (
+            "<b title=\"a &amp; &quot;c&quot; &copy;\">d</b>\n",
+            "<p dir=\"auto\"><b title=\"a &amp; &quot;c&quot; ©\">d</b></p>",
+        ),
+        // attribute-dir-lang
+        (
+            "<p dir=\"rtl\" lang=\"en\" hidden>a</p>\n",
+            "<p dir=\"auto\" lang=\"en\" hidden=\"\">a</p>",
+        ),
+        // attribute-class-own
+        (
+            "<div class=\"callout\" data-callout=\"note\">a</div>\n",
+            "<div class=\"callout\" data-callout=\"note\" dir=\"auto\">a</div>",
+        ),
+        // tag-escaped
+        ("\\<b>a\\</b>\n", "<p dir=\"auto\">&lt;b&gt;a&lt;/b&gt;</p>"),
+        // code-in-tag
+        (
+            "<b>`</b>`\n",
+            "<p dir=\"auto\"><b><code>&lt;/b&gt;</code></b></p>",
+        ),
+        // tag-in-emphasis-crossing
+        (
+            "*a <b>c* d</b>\n",
+            "<p dir=\"auto\"><em>a <b>c</b></em><b> d</b></p>",
+        ),
+        // link-in-link-tag
+        (
+            "<a href=\"a\">[[b]] [c](d)</a>\n",
+            "<p dir=\"auto\"><a href=\"a\" target=\"_blank\" rel=\"noopener nofollow\"></a><a class=\"internal-link\" href=\"b\" data-href=\"b\" target=\"_blank\" rel=\"noopener nofollow\">b</a> [c](d)</p>",
+        ),
+        // link-tag-hash
+        (
+            "<a href=\"#a\">b</a>\n\n# a\n",
+            "<p dir=\"auto\"><a href=\"#a\" target=\"_blank\" rel=\"noopener nofollow\">b</a></p>\n<h1 data-heading=\"a\" dir=\"auto\">a</h1>",
+        ),
+        // heading-tag-in-text
+        (
+            "a <h2>b</h2> c\n",
+            "<p dir=\"auto\">a </p><h2 dir=\"auto\">b</h2> c<p dir=\"auto\"></p>",
+        ),
+        // table-text-outside
+        (
+            "<table>a<tr><td>b</table>c\n",
+            "a<table><tbody><tr><td>b</td></tr></tbody></table>c",
+        ),
+        // paragraph-in-paragraph
+        (
+            "<p>a<p>b\n\n*c*\n",
+            "<p dir=\"auto\">a</p><p dir=\"auto\">b\n</p><p dir=\"auto\"><em>c</em></p>",
+        ),
+        // div-in-span-unclosed
+        (
+            "a <span>b <div>c</span> d\n\n*e*\n",
+            "<p dir=\"auto\">a <span>b </span></p><div>c d<p dir=\"auto\"></p>\n<p dir=\"auto\"><em>e</em></p></div>",
+        ),
+        // unclosed-in-item
+        (
+            "- <b>a\n- c\n\nd\n",
+            "<ul>\n<li dir=\"auto\"><b>a</b></li><b>\n<li dir=\"auto\">c</li>\n</b></ul><b>\n<p dir=\"auto\">d</p></b>",
+        ),
+        // unclosed-details-then-heading
+        (
+            "<details><summary>a</summary>\n\n# b\n\nc\n",
+            "<details><summary>a</summary>\n<h1 data-heading=\"b\" dir=\"auto\">b</h1>\n<p dir=\"auto\">c</p></details>",
+        ),
+        // html-head-body
+        (
+            "<html><head><title>a</title></head><body class=\"b\">c</body></html>\n",
+            "c",
+        ),
+    ] {
+        check(source, expected);
+    }
+}
+
+#[test]
+fn nothing_runs_or_loads_by_itself() {
+    for (source, expected) in [
+        (
+            "<b onclick=\"a()\" ONLOAD=a onmouseover = 'a()'>c</b>",
+            "<b>c</b>".to_string(),
+        ),
+        (
+            "<b/onclick=\"a()\">c</b>",
+            "&lt;b/onclick=\"a()\"&gt;c".into(),
+        ),
+        ("<img src=x onerror=alert(1)>", "".into()),
+        (
+            "<b accesskey=\"a\" contenteditable autofocus nonce=\"a\" part=\"a\" itemprop=\"b\" role=\"button\" \
+          aria-label=\"d\">c</b>",
+            "<b>c</b>".into(),
+        ),
+        ("a<script>b</script>c", "ac".into()),
+        ("a<style>b</style>c", "ac".into()),
+        (
+            "a<svg onload=\"b()\"><script>c</script><a href=\"d\">e</a></svg>f",
+            "af".into(),
+        ),
+        ("a<svg/>f", "af".into()),
+        ("a<math><mi>c</mi></math>f", "af".into()),
+        (
+            "a<template><b>c</b><template>d</template>e</template>f",
+            "af".into(),
+        ),
+        (
+            "a<noscript><b title=\"</noscript>c\">d</b></noscript>f",
+            "ac\"&gt;df".into(),
+        ),
+        ("a<xmp><b></xmp>f", "af".into()),
+        (
+            "a<object data=\"b\"><embed src=\"c\">d</object>f",
+            "adf".into(),
+        ),
+        (
+            "a<form action=\"b\"><button formaction=\"c\" form=\"d\" popovertarget=\"e\">f</button></form>",
+            "a<button>f</button>".into(),
+        ),
+        (
+            "a<input type=\"image\" src=\"b\" formaction=\"c\">",
+            "a<input>".into(),
+        ),
+        ("a<input type=\"password\">", "a<input>".into()),
+        (
+            "a<video autoplay poster=\"b\" src=\"c\"></video>",
+            "a<video src=\"c\"></video>".into(),
+        ),
+        ("a<b is=\"d-e\">f</b>g", "ag".into()),
+        ("a<b is=\"d-e\">f<b>g</b>h</b>i", "ai".into()),
+        ("a<img is=\"d-e\" src=\"f\">g", "ag".into()),
+        ("a<b><!-- c --><!-- d ><script> --></b>", "a<b></b>".into()),
+        ("a<dialog open>b</dialog>c", "abc".into()),
+        (
+            "a<image src=\"b\" name=\"c\">",
+            "a<img src=\"b\" referrerpolicy=\"no-referrer\">".into(),
+        ),
+        (
+            "a<b class=c class=\"d\" id=e ID=f>g</b>",
+            "a<b class=\"c\" id=\"e\">g</b>".into(),
+        ),
+        (
+            "a<b data-a=1 DATA-B='2' data-=3>c</b>",
+            "a<b data-a=\"1\" data-b=\"2\">c</b>".into(),
+        ),
+    ] {
+        if expected.is_empty() {
+            check(source, "<img src=\"x\" referrerpolicy=\"no-referrer\">");
+        } else {
+            check_paragraph(source, &expected);
+        }
+    }
+    for source in [
+        "<base href=\"https://example.com\">\n\na",
+        "<meta http-equiv=\"refresh\" content=\"0;url=https://example.com\">\n\na",
+        "<link rel=\"stylesheet\" href=\"https://example.com\">\n\na",
+        "<script>\n\nb\n\n</script>\n\na",
+        "<title>b</title>\n\na",
+        "<html><head><title>b</title></head>\n\na",
+        "<style>\n\nb</style>\n\na",
+        "</div></p></li>\n\na",
+    ] {
+        check_paragraph(source, "a");
+    }
+    for source in ["a<plaintext>b\n\nc", "a<script>b\n\nc"] {
+        check_paragraph(source, "a");
+    }
+}
+
+#[test]
+fn addresses_that_are_programs() {
+    for address in [
+        "javascript:a()",
+        "JavaScript:a()",
+        " javascript:a()",
+        "&#1;javascript:a()",
+        "&#x1f;&#32;javascript:a()",
+        "java&#9;script:a()",
+        "java&Tab;script&NewLine;:a()",
+        "java\tscript:a()",
+        "java&#13;&#10;script:a()",
+        "&#106;avascript:a()",
+        "&#106avascript:a()",
+        "&#x6A;avascript&colon;a()",
+        "&#0000106;avascript&#58a()",
+        "javascript&#x3A;a()",
+        "vbscript:a()",
+        "data:text/html,<script>a()</script>",
+        "DATA:text/html;base64,PHNjcmlwdD4=",
+        "blob:https://example.com/a",
+        "filesystem:https://example.com/a",
+        "about:blank",
+        "view-source:https://example.com",
+        "ms-msdt:a",
+        "app://a",
+        "tauri://a",
+        "a.b+c-d:e",
+    ] {
+        check_paragraph(
+            &format!("<a href=\"{address}\">b</a>"),
+            &format!("<a {LINK}>b</a>"),
+        );
+        if !address.to_ascii_lowercase().starts_with("data") {
+            let image = "a<img referrerpolicy=\"no-referrer\">";
+            check_paragraph(&format!("a<img src=\"{address}\">"), image);
+            // White space ends an address there.
+            if !["Tab", "&#9", "\t", "&#13"]
+                .iter()
+                .any(|it| address.contains(it))
+            {
+                check_paragraph(&format!("a<img srcset=\"b 1x, {address} 2x\">"), image);
+            }
+        }
+    }
+    for address in [
+        "https://example.com/a?b&amp;c#d",
+        "HTTP://a",
+        "mailto:a@b",
+        "tel:1",
+        "obsidian://a",
+        "file:///a",
+        "a b.md",
+        "../a:b",
+        "#a:b",
+        "?a:b",
+        "//example.com",
+        "1a:b",
+        "ä:b",
+        "",
+        ":a",
+        "java%09script:a",
+        "java&#0;script:a",
+        "\u{a0}javascript:a",
+        "javascript&copy=c",
+    ] {
+        let address = address.replace("&#0;", "\u{fffd}");
+        check_paragraph(
+            &format!("<a href=\"{address}\">b</a>"),
+            &format!("<a href=\"{address}\" {LINK}>b</a>"),
+        );
+    }
+}
+
+#[test]
+fn values_are_escaped() {
+    let title = |value: &str| format!("<b title=\"{value}\">c</b>");
+    for (source, expected) in [
+        ("&quot; onclick=&quot;a()", "&quot; onclick=&quot;a()"),
+        (
+            "&quot;><script>a()</script>",
+            "&quot;&gt;&lt;script&gt;a()&lt;/script&gt;",
+        ),
+        ("&lt;/title>&amp;lt;", "&lt;/title&gt;&amp;lt;"),
+        ("&amp;quot;", "&amp;quot;"),
+        ("&copy;&copy &copya &copy=", "©© &amp;copya &amp;copy="),
+        ("&#34;&#x22", "&quot;&quot;"),
+        ("`${a}`{{b}}", "`${a}`{{b}}"),
+    ] {
+        check_paragraph(&title(source), &title(expected));
+    }
+    check_paragraph("<b title='\"'>c</b>", "<b title=\"&quot;\">c</b>");
+    check_paragraph(
+        "a<title></p><script>b</title >c",
+        "a<title>&lt;/p&gt;&lt;script&gt;b</title>c",
+    );
+    check_paragraph(
+        "a<textarea>&lt;/textarea>&amp;lt;<b></textarea>c",
+        "a<textarea>&lt;/textarea&gt;&amp;lt;&lt;b&gt;</textarea>c",
+    );
+}
+
+/// The first decision of the maintainer.
+#[test]
+fn a_frame_is_a_link() {
+    let link =
+        |href: &str, text: &str| format!("<a{href} class=\"external-link\" {LINK}>{text}</a>");
+    let to = "https://example.com/a?b&amp;c";
+    check(
+        &format!(
+            "<iframe src=\"{to}\" onload=\"a()\" srcdoc=\"b\" allow=\"*\" style=\"color:red\"></iframe>"
+        ),
+        &link(&format!(" href=\"{to}\""), to),
+    );
+    check_paragraph(
+        "a <iframe src=\"javascript:b()\"><script>c</script></iframe> d",
+        &format!("a {} d", link("", "javascript:b()")),
+    );
+    check_paragraph("a <iframe srcdoc=\"b\">c</iframe> d", "a  d");
+    check_paragraph("a <iframe src=\" \">c</iframe> d", "a  d");
+    check_paragraph(
+        "a <iframe src=\"b\"> c",
+        &format!("a {}", link(" href=\"b\"", "b")),
+    );
+}
+
+/// The third decision.
+#[test]
+fn names_that_the_viewer_acts_on() {
+    check_paragraph(
+        "<a class=\"internal-link\" data-href=\"b\" href=\"b\">c</a>",
+        &format!("<a href=\"b\" {LINK}>c</a>"),
+    );
+    check_paragraph(
+        "<b class=\"a  Internal-Link\tb tag\" id=\"fn-1-0\" data-task=\"x\" data-Href=\"a\" name=\"__TAURI__\">c</b>",
+        "<b class=\"a b\">c</b>",
+    );
+    check_paragraph(
+        "a<input type=\"checkbox\" class=\"task-list-item-checkbox\" checked>",
+        "a<input type=\"checkbox\" checked>",
+    );
+    for class in [
+        "internal-link",
+        "external-link",
+        "task-list-item",
+        "task-list-item-checkbox",
+        "contains-task-list",
+        "is-checked",
+        "footnote-ref",
+        "footnote-link",
+        "footnote-backref",
+        "footnotes",
+        "copy-code-button",
+        "math",
+        "math-block",
+        "math-inline",
+        "mermaid",
+        "node-insert-event",
+        "frontmatter",
+        "tag",
+    ] {
+        check_paragraph(&format!("<b class=\"{class}\">c</b>"), "<b>c</b>");
+    }
+    for id in ["fn-1", "FnRef-1", "__TAURI__", "__"] {
+        check_paragraph(&format!("<b id=\"{id}\">c</b>"), "<b>c</b>");
+    }
+    // What a browser has as a property of `document` or `window` itself is not hidden by these.
+    check_paragraph(
+        "<b id=\"location\" name=\"cookie\" class=\"a\u{a0}b callouts\">c</b>",
+        "<b id=\"location\" name=\"cookie\" class=\"a\u{a0}b callouts\">c</b>",
+    );
+    check_paragraph(
+        "a<img name=\"body\" id=\"b\">",
+        "a<img id=\"b\" referrerpolicy=\"no-referrer\">",
+    );
+}
+
+/// The second, the fourth and the fifth.
+#[test]
+fn styles_and_media() {
+    check_paragraph(
+        "<b style=\"color: red; position: fixed; height: 1px\">a</b>",
+        "<b style=\"color: red\">a</b>",
+    );
+    check_paragraph("<b style=\"position&#58;fixed\">a</b>", "<b>a</b>");
+    check_paragraph(
+        "<b style=\"color:&#114;ed;\">a</b>",
+        "<b style=\"color:red;\">a</b>",
+    );
+    let image = |attributes: &str| format!("a<img{attributes} referrerpolicy=\"no-referrer\">");
+    for kept in [
+        " src=\"https://example.com/a\"",
+        " src=\"data:image/png;base64,AAAA\"",
+        " srcset=\"data:image/png;base64,AAAA 1x, https://example.com/a 2x\"",
+        " style=\"height: 1px\"",
+    ] {
+        check_paragraph(&format!("a<img{kept}>"), &image(kept));
+    }
+    check_paragraph("a<img src=\"FILE:///a\" alt=\"b\">", &image(" alt=\"b\""));
+    check_paragraph(
+        "a<audio src=\"file:a\" controls></audio>",
+        "a<audio controls></audio>",
+    );
+}
+
+/// A browser ends a link where another one starts, and what is in between by its own rules.
+#[test]
+fn links_that_a_tag_ends() {
+    let link = |to: &str, text: &str| {
+        format!("<a href=\"{to}\" data-href=\"{to}\" class=\"internal-link\" {LINK}>{text}</a>")
+    };
+    // links/malformed-closing-link-tag-around-link
+    check_paragraph(
+        "[a </a> [b](c) d](e)",
+        &format!("{} {} d", link("e", "a "), link("c", "b")),
+    );
+    check_paragraph(
+        "[a </a> ~~b [c [[d]]](e)~~](f) ~~g~~",
+        &format!(
+            "{} <del>b {}{}</del> <del>g</del>",
+            link("f", "a "),
+            link("e", "c "),
+            link("d", "d")
+        ),
+    );
+}
+
+#[test]
+fn tables() {
+    // A browser moves what does not belong in it.
+    check(
+        "<table><b>a</b><td>b</table>",
+        "<b>a</b><table><tbody><tr><td>b</td></tr></tbody></table>",
+    );
+    check("<td>a</td></tr>", "a");
+    check(
+        "<table><tr><td>a<td>ב<tr><th>1</table>",
+        "<table><tbody><tr><td dir=\"ltr\">a</td><td dir=\"rtl\">ב</td></tr><tr><th dir=\"auto\">1</th></tr></tbody></table>",
+    );
+    check(
+        "<table><td>a<table><td>b</table>c</table>",
+        "<table><tbody><tr><td dir=\"ltr\">a<table><tbody><tr><td dir=\"ltr\">b</td></tr></tbody></table>c</td></tr>\
+         </tbody></table>",
+    );
+    check(
+        "a | b\n- | -\n<b>1</b>x</td></table> | [[c]]",
+        "<table>\n<thead>\n<tr>\n<th dir=\"ltr\">a</th>\n<th dir=\"ltr\">b</th>\n</tr>\n</thead>\n<tbody>\n<tr>\n\
+         <td dir=\"ltr\"><b>1</b>x</td></tr></tbody></table>\n<a class=\"internal-link\" href=\"c\" data-href=\"c\" \
+         target=\"_blank\" rel=\"noopener nofollow\">c</a>\n\n\n",
+    );
+}
+
+/// The first letter counts, also one in a table in the cell.
+#[test]
+fn directions_of_cells() {
+    let shown = |cells: &str| {
+        let page = page(&format!("<table><tr>{cells}</table>"));
+        let marks = page.split("dir=\"").skip(1);
+        marks
+            .map(|it| it[..it.find('"').unwrap()].to_string())
+            .collect::<Vec<_>>()
+            .join(" ")
+    };
+    for (cells, expected) in [
+        ("<td>& b", "ltr"),
+        ("<td>&<b>b", "ltr"),
+        ("<td>&nbsp;ב", "rtl"),
+        ("<td>1<table><td>ב</table>a", "rtl rtl"),
+        ("<td>1<table><td>2</table>a", "ltr auto"),
+        ("<td>1<table><td>2</table>3", "auto auto"),
+        ("<td>a<table><td>ב</table>3", "ltr rtl"),
+        (
+            "<td><table><td>1<td>2<td>ב<td>a</table><td>3<td>c",
+            "rtl auto auto rtl ltr auto ltr",
+        ),
+        (
+            "<td><table><td>1<table><td>2</table>ב</table>a",
+            "rtl rtl auto",
+        ),
+    ] {
+        assert_eq!(shown(cells), expected, "{cells:?}");
+    }
+}
+
+/// As a browser reads them, whatever this library does as a rule of Markdown.
+#[test]
+fn comments_end_as_in_a_browser() {
+    for comment in [
+        "<!-->",
+        "<!--->",
+        "<!---->",
+        "<!-- a -->",
+        "<!-- -- - -->",
+        "<!-- a --!>",
+        "<!-- <!-- -->",
+        "<!-- - ->--->",
+    ] {
+        check(&format!("<div>a{comment}b</div>"), "<div>ab</div>");
+    }
+    check("<div>a<!-- -- > - -->b --></div>", "<div>ab --&gt;</div>");
+    check("<div>a<!-- b</div>", "<div>a</div>");
+}
+
+/// A browser stops after eight blocks in a link that ends, and another link does not go into it anyway.
+#[test]
+fn a_link_ends_in_many_blocks() {
+    let deep = "<div>".repeat(12);
+    let page = page(&format!(
+        "<a href=\"b\">{deep}c<a href=\"d\">e</a>f</a><p>g"
+    ));
+    check_safe(&page);
+    check_around(&page);
+    assert!(!page.contains("e</a>f</a>"), "{page}");
+}
+
+/// A note cannot make a browser work for much longer than its length says.
+#[test]
+fn elements_do_not_pile_up() {
+    let count = |source: &str| {
+        let page = page(source);
+        check_safe(&page);
+        tree(&page).len()
+    };
+    let deep = |tag: &str, end: &str| tag.repeat(3_000) + "a" + &end.repeat(3_000);
+    for (tag, end) in [
+        ("<div>", "</div>"),
+        ("<b>", "</b>"),
+        ("<span>", "</span>"),
+        ("<table><td>", "</table>"),
+    ] {
+        assert!(count(&deep(tag, end)) < 1_000, "{tag}");
+        assert!(
+            count(&(deep(tag, "") + "\n\n" + &"a\n\n".repeat(100))) < 60_000,
+            "{tag}"
+        );
+    }
+    let formats: String = (0..90).map(|it| format!("<b title={it}>")).collect();
+    assert!(count(&(formats + &"a\n\n".repeat(3_000))) < 25_000);
+}
+
+const PIECES: [&str; 122] = [
+    "<",
+    ">",
+    "\"",
+    "'",
+    "/",
+    "=",
+    " ",
+    "\n",
+    "\n\n",
+    "\n> ",
+    "\n- ",
+    "\n1. ",
+    "\n    ",
+    "\t",
+    "\0",
+    "\r",
+    "&",
+    "&lt;",
+    "&#60;",
+    "&quot;",
+    "`",
+    "```",
+    "\n```\n",
+    "%%",
+    "$$",
+    "$",
+    "**",
+    "*",
+    "~~",
+    "==",
+    "[[a]]",
+    "[[",
+    "]]",
+    "[",
+    "](b)",
+    "](<",
+    "](javascript:a)",
+    "![",
+    "[^1]",
+    "\n[^1]: ",
+    "^[",
+    "]",
+    "#a",
+    "\n# ",
+    "\n---\n",
+    "| ",
+    "\na | b\n- | -\n",
+    "\n> [!note]- ",
+    "\n> [!a] ",
+    "- [ ] ",
+    "\n- [x] ",
+    "<https://a.b>",
+    "a@b.c",
+    "a",
+    "b",
+    "ב",
+    "\u{a0}",
+    "<div>",
+    "\n<div>",
+    "</div>",
+    "<div ",
+    "<b>",
+    "</b>",
+    "<b ",
+    "<i>",
+    "</i>",
+    "<a href=\"b\">",
+    "<a>",
+    "</a>",
+    "<p>",
+    "</p>",
+    "\n<p>",
+    "<table>",
+    "\n<table>",
+    "</table>",
+    "<tr>",
+    "</tr>",
+    "<td>",
+    "</td>",
+    "<th>",
+    "<caption>",
+    "<col>",
+    "<tbody>",
+    "<ul>",
+    "</ul>",
+    "<li>",
+    "</li>",
+    "<blockquote>",
+    "</blockquote>",
+    "<h1>",
+    "</h2>",
+    "<button>",
+    "</button>",
+    "<select>",
+    "</select>",
+    "<option>",
+    "<textarea>",
+    "</textarea>",
+    "<title>",
+    "</title>",
+    "<pre>",
+    "<code>",
+    "</code>",
+    "</pre>",
+    "<script>",
+    "</script>",
+    "<style>",
+    "<svg>",
+    "</svg>",
+    "<math>",
+    "<template>",
+    "</template>",
+    "<iframe src=a>",
+    "<!--",
+    "-->",
+    "<![CDATA[",
+    "<?",
+    "<marquee>",
+    "</marquee>",
+    "<img src=x onerror=a()>",
+    "<b onclick='a()' style=\"",
+    "position:fixed;",
+];
+
+fn random(seed: u64) -> impl FnMut(usize) -> usize {
+    let mut state = seed;
+    move |below| {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        (state % below as u64) as usize
+    }
+}
+
+#[test]
+fn random_notes_are_safe() {
+    let mut next = random(0x9E37_79B9_7F4A_7C15);
+    for _ in 0..if cfg!(debug_assertions) {
+        30_000
+    } else {
+        1_000_000
+    } {
+        let source: String = (0..=next(16)).map(|_| PIECES[next(PIECES.len())]).collect();
+        let page = page(&source);
+        assert!(!page.contains(['\0', '\r']), "{source:?}");
+        let checked = std::panic::catch_unwind(|| check_safe(&page));
+        assert!(checked.is_ok(), "{source:?}");
+    }
+}
+
+/// What a browser makes of our page is what it makes of the note, but for what is not allowed. Without `col`, because
+/// any end tag ends a `colgroup`, also one that is gone from our page, and then the next `col` gets another.
+#[test]
+fn the_page_is_repaired_as_a_browser_does() {
+    const TAGS: [&str; 33] = [
+        "a",
+        "b",
+        "i",
+        "code",
+        "font",
+        "span",
+        "sub",
+        "p",
+        "div",
+        "h1",
+        "h2",
+        "ul",
+        "ol",
+        "li",
+        "dl",
+        "dt",
+        "dd",
+        "pre",
+        "blockquote",
+        "center",
+        "table",
+        "tbody",
+        "tr",
+        "td",
+        "th",
+        "caption",
+        "button",
+        "ruby",
+        "rt",
+        "rp",
+        "marquee",
+        "details",
+        "summary",
+    ];
+    let shape = |page: &str| -> Vec<Node> {
+        let without = |node| match node {
+            Node::Element(depth, name, _) => Node::Element(depth, name, Default::default()),
+            text => text,
+        };
+        tree(page).into_iter().map(without).collect()
+    };
+    let mut next = random(0x2545_F491_4F6C_DD1D);
+    for round in 0..if cfg!(debug_assertions) {
+        30_000
+    } else {
+        1_000_000
+    } {
+        let mut source = "<div>".to_string();
+        // Few elements in some, so that the same ones meet.
+        let (from, count) = if round % 2 == 0 {
+            (0, TAGS.len())
+        } else {
+            (next(TAGS.len() - 6), 6)
+        };
+        for _ in 0..next(30) {
+            source += &match next(9) {
+                0..4 => format!("<{}>", TAGS[from + next(count)]),
+                4..7 => format!("</{}>", TAGS[from + next(count)]),
+                7 => ["<br>", "<hr>", "<img>", "<input>", "</br>", "<wbr>"][next(6)].to_string(),
+                // White space in a table goes where the text right before it goes, which a tag that is gone can change.
+                _ => "x".to_string(),
+            };
+        }
+        let page = page(&source).replace(BUTTON, "");
+        assert_eq!(shape(&page), shape(&source), "{source}\n{page}");
+    }
+}
+
+#[test]
+fn hard_patterns_are_safe() {
+    for (name, source) in [common::all(3_000), common::deep(3_000)].concat() {
+        let checked = std::panic::catch_unwind(|| check_safe(&page(&source)));
+        assert!(checked.is_ok(), "{name}");
+    }
+}
