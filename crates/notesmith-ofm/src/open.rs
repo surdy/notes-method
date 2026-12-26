@@ -658,10 +658,10 @@ impl Elements {
         last
     }
 
-    /// Whether it is in a table and in no cell. What is no part of the table, a browser moves before it.
-    pub(crate) fn is_between_cells(&self) -> bool {
+    /// Whether it is in a table and in no cell of any. What is no part of the table, a browser moves before it.
+    pub(crate) fn is_before_cells(&self) -> bool {
         let last = self.open.last().map(|it| it.element);
-        last.is_some_and(|it| it.name == "table" || (it.is(PART) && !it.is(SCOPE)))
+        last.is_some_and(Element::is_part) && !self.open.iter().any(|it| it.element.has_place())
     }
 
     /// Before text, or an element in it: the elements that are still open though their block has ended start again.

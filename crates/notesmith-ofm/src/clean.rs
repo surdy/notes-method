@@ -402,10 +402,15 @@ impl<'p> Cleaner<'p> {
             text
         };
         self.before_text();
-        if !is_blank && (self.open.depth() == 0 || self.open.is_between_cells()) {
+        if !is_blank && self.is_outermost() {
             self.others += 1;
         }
         self.push_plain(text);
+    }
+
+    /// Whether what comes now is in nothing, or in a table that is, and in no cell, from where a browser moves it.
+    fn is_outermost(&self) -> bool {
+        self.open.depth() == 0 || self.open.is_before_cells()
     }
 
     /// Text of a page, which has no NUL.
@@ -462,7 +467,7 @@ impl<'p> Cleaner<'p> {
     /// Says whether a start tag stays.
     fn start(&mut self, element: &'static Element, is_of_note: bool) -> bool {
         self.is_in_head = false;
-        self.others += usize::from(self.open.is_between_cells() && !element.is_part());
+        self.others += usize::from(self.open.is_before_cells() && !element.is_part());
         let ended = self.open.start(element, is_of_note);
         self.take_directions();
         let Some(ended) = ended else {
@@ -491,7 +496,7 @@ impl<'p> Cleaner<'p> {
                 self.html.push("<p");
                 self.push_direction_of_block(element);
                 self.html.push("></p>");
-                self.others += usize::from(self.open.depth() == 0);
+                self.others += usize::from(self.is_outermost());
             }
         }
     }
@@ -633,7 +638,7 @@ impl<'p> Cleaner<'p> {
         let is_code = element.name == "code" && self.open.ends_with("code", "pre");
         self.end(element, true);
         // As all code has it, by `html-blocks/2fe5212933`.
-        if is_code && self.open.depth() > 0 {
+        if is_code {
             self.html.push(COPY_BUTTON);
         }
     }
@@ -676,7 +681,7 @@ impl<'p> Cleaner<'p> {
         }
         let is_there = !(was_in_head && element.name == "title") && !self.open.is_in_select();
         if is_there {
-            self.others += usize::from(self.open.depth() == 0);
+            self.others += usize::from(self.is_outermost());
             self.push_start(element);
         }
         let start = self.at;

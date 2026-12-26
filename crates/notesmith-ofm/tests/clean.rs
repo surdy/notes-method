@@ -372,6 +372,21 @@ fn nothing_runs_or_loads_by_itself() {
             "ac\"&gt;df".into(),
         ),
         ("a<xmp><b></xmp>f", "af".into()),
+        // The content of these is text up to the first end tag, and of those not.
+        ("a<style><style></style>f", "af".into()),
+        ("a<script><script></script>f", "af".into()),
+        ("a<xmp><xmp></xmp>f", "af".into()),
+        ("a<iframe><iframe></iframe>f", "af".into()),
+        ("a<noembed><noembed></noembed>f", "af".into()),
+        ("a<noframes><noframes></noframes>f", "af".into()),
+        ("a<math><math></math>b</math>f", "af".into()),
+        ("a<svg><svg></svg>b</svg>f", "af".into()),
+        ("a<noscript><noscript></noscript>b</noscript>f", "af".into()),
+        ("a<math/>f", "af".into()),
+        (
+            "a<textarea><textarea></textarea>f</textarea>g",
+            "a<textarea>&lt;textarea></textarea>fg".into(),
+        ),
         (
             "a<object data=\"b\"><embed src=\"c\">d</object>f",
             "adf".into(),
@@ -657,6 +672,27 @@ fn links_that_a_tag_ends() {
     );
 }
 
+/// A guess, by those of Markdown. A paragraph of a note has one if it is in neither a quote nor an item.
+#[test]
+fn directions_of_blocks() {
+    check(
+        "<p>a</p><div><p>b</div>",
+        "<p dir=\"auto\">a</p><div><p dir=\"auto\">b</p></div>",
+    );
+    check(
+        "<blockquote><p>a</p><h2>b</h2></blockquote>",
+        "<blockquote dir=\"auto\"><p>a</p><h2 dir=\"auto\">b</h2></blockquote>",
+    );
+    check(
+        "<ul><li><p>a</p></ul>",
+        "<ul><li dir=\"auto\"><p>a</p></li></ul>",
+    );
+    check(
+        "> <p>a</p>",
+        "<blockquote dir=\"auto\">\n<p>a</p>\n</blockquote>",
+    );
+}
+
 #[test]
 fn tables() {
     // A browser moves what does not belong in it.
@@ -693,6 +729,35 @@ fn directions_of_cells() {
             .collect::<Vec<_>>()
             .join(" ")
     };
+    // Not if anything else is on the page.
+    for other in [
+        "b",
+        "<br>",
+        "<b></b>",
+        "<div></div>",
+        "<textarea></textarea>",
+        "</p>",
+        "<table></table>",
+    ] {
+        for source in [
+            format!("<table><td>a</table>{other}"),
+            format!("<div></div>{other}<table><td>a</table>"),
+        ] {
+            assert!(!page(&source).contains("<td dir"), "{source}");
+        }
+        assert!(
+            !page(&format!("<table>{other}<td>a</table>")).contains("<td dir")
+                || other == "<table></table>",
+            "{other}"
+        );
+    }
+    // Also where nothing ends.
+    assert!(
+        page("<table><td>a<table><td>ב")
+            .matches("dir=\"auto\"")
+            .next()
+            .is_none()
+    );
     for (cells, expected) in [
         ("<td>& b", "ltr"),
         ("<td>&<b>b", "ltr"),
@@ -700,6 +765,7 @@ fn directions_of_cells() {
         ("<td>1<table><td>ב</table>a", "rtl rtl"),
         ("<td>1<table><td>2</table>a", "ltr auto"),
         ("<td>1<table><td>2</table>3", "auto auto"),
+        ("<td>1<table><b>2</b><td>3</table>a", "ltr auto"),
         ("<td>a<table><td>ב</table>3", "ltr rtl"),
         (
             "<td><table><td>1<td>2<td>ב<td>a</table><td>3<td>c",
@@ -767,7 +833,10 @@ fn elements_do_not_pile_up() {
         );
     }
     let formats: String = (0..90).map(|it| format!("<b title={it}>")).collect();
-    assert!(count(&(formats + &"a\n\n".repeat(3_000))) < 25_000);
+    let long = formats + &"a\n\n".repeat(3_000);
+    assert!(count(&long) < 25_000);
+    // Those that have ended do not end once more in each block.
+    assert!(page(&long).len() < 600_000, "{}", page(&long).len());
 }
 
 const PIECES: [&str; 122] = [
