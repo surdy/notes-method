@@ -2385,6 +2385,7 @@ dependencies = [
  "agent-client-protocol",
  "blake3",
  "futures",
+ "jsonrpcmsg",
  "libc",
  "notesmith-config",
  "notesmith-core",

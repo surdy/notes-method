@@ -6,7 +6,8 @@
 use std::collections::HashMap;
 use std::sync::{Mutex, MutexGuard};
 
-use serde_json::Value;
+use jsonrpcmsg::{Id, Message, Params};
+use serde_json::{Map, Value};
 use tokio::sync::Notify;
 
 /// The modes of the agents we know in which some or all of their tools run without a question.
@@ -37,8 +38,8 @@ pub(crate) fn is_unasked(mode: &str) -> bool {
 /// What a read-only session knows about the modes of its agent.
 ///
 /// It hears each line of the agent before anything else does, whatever kind of message that
-/// is. So no way to report a mode can be forgotten, and a line that the ACP crate does not
-/// understand counts as well.
+/// is, so no way to report a mode can be forgotten. It reads the line with the type of the ACP
+/// crate. So the two agree on what is an answer, and on which parts of a message count.
 ///
 /// The state is kept for each session that the agent names, since the id of a new one comes
 /// last. What names none, or no proper one, counts for all.
@@ -86,44 +87,45 @@ impl ModeWatch {
 
     /// Take in a line to the agent, to know later what an answer is about.
     pub(crate) fn hear_request(&self, line: &str) {
-        let Ok(message) = serde_json::from_str::<Value>(line) else {
-            return;
-        };
-        if let (Some(id), Some(_)) = (message.get("id"), message.get("method")) {
-            let session = session_id(message.get("params"));
-            self.lock().requests.insert(id.to_string(), session);
+        if let Ok(Message::Request(request)) = serde_json::from_str(line)
+            && let Some(id) = request.id
+        {
+            let session = object(request.params.as_ref()).and_then(session_id);
+            self.lock().requests.insert(key(&id), session);
         }
     }
 
     /// Take in a line of the agent.
     pub(crate) fn hear(&self, line: &str) {
-        let Ok(message) = serde_json::from_str::<Value>(line) else {
-            return;
-        };
-        let messages = match &message {
-            Value::Array(messages) => messages.as_slice(),
-            message => std::slice::from_ref(message),
+        let messages = match serde_json::from_str::<Message>(line) {
+            Ok(message) => vec![message],
+            // The ACP crate knows no lists of messages, but the agent can mean them.
+            Err(_) => serde_json::from_str(line).unwrap_or_default(),
         };
         let mut reports = self.lock();
         for message in messages {
-            let mut asked = None;
-            if message.get("method").is_none() {
-                let request = message.get("id").map(Value::to_string);
-                asked = request
-                    .and_then(|id| reports.requests.remove(&id))
-                    .flatten();
-            }
-            // Each part goes by its own id, so that none can hide what another says. In an answer
-            // the session of the request comes first.
-            let of_result = asked.or_else(|| session_id(message.get("result")));
-            let of_params = session_id(message.get("params"));
-            for (session, place) in [
-                (&of_result, "/result"),
-                (&of_params, "/params"),
-                (&of_params, "/params/update"),
-            ] {
-                if let Some(state) = message.pointer(place).filter(|state| has_mode(state)) {
-                    reports.take(session.as_deref(), state);
+            match message {
+                Message::Request(request) => {
+                    let Some(params) = object(request.params.as_ref()) else {
+                        continue;
+                    };
+                    let session = session_id(params);
+                    reports.take(session.as_deref(), params);
+                    if let Some(update) = params.get("update").and_then(Value::as_object) {
+                        reports.take(session.as_deref(), update);
+                    }
+                }
+                Message::Response(answer) => {
+                    let asked = answer
+                        .id
+                        .and_then(|id| reports.requests.remove(&key(&id)))
+                        .flatten();
+                    let Some(Value::Object(result)) = answer.result else {
+                        continue;
+                    };
+                    // `session/new` names the session only here.
+                    let session = asked.or_else(|| session_id(&result));
+                    reports.take(session.as_deref(), &result);
                 }
             }
         }
@@ -173,17 +175,33 @@ impl ModeWatch {
     }
 }
 
+/// The id of a request as text, in which `1` and `"1"` are two.
+fn key(id: &Id) -> String {
+    match id {
+        Id::String(id) => format!("{id:?}"),
+        Id::Number(id) => id.to_string(),
+        Id::Null => String::new(),
+    }
+}
+
+fn object(params: Option<&Params>) -> Option<&Map<String, Value>> {
+    match params? {
+        Params::Object(params) => Some(params),
+        Params::Array(_) => None,
+    }
+}
+
 /// The id of the session in a part of a message, if there is a proper one.
-fn session_id(part: Option<&Value>) -> Option<String> {
-    let id = part?.get("sessionId")?.as_str()?;
+fn session_id(part: &Map<String, Value>) -> Option<String> {
+    let id = part.get("sessionId")?.as_str()?;
     (!id.is_empty()).then(|| id.to_string())
 }
 
 /// Whether a part of a message can say something about modes.
-fn has_mode(part: &Value) -> bool {
+fn has_mode(part: &Map<String, Value>) -> bool {
     ["currentModeId", "modes", "configOptions"]
         .iter()
-        .any(|key| part.get(key).is_some())
+        .any(|key| part.contains_key(*key))
 }
 
 /// Whether an option is of this category. Only if it has none, its id tells.
@@ -203,7 +221,10 @@ impl Reports {
         stopped_by.or_else(|| self.state(session).unasked())
     }
 
-    fn take(&mut self, session: Option<&str>, part: &Value) {
+    fn take(&mut self, session: Option<&str>, part: &Map<String, Value>) {
+        if !has_mode(part) {
+            return;
+        }
         match session {
             Some(id) => {
                 if !self.sessions.contains_key(id) {
@@ -241,7 +262,7 @@ impl State {
 
     /// Take what is in a part of a message. It can name the mode in several places, and
     /// each of them counts.
-    fn take(&mut self, state: &Value) {
+    fn take(&mut self, state: &Map<String, Value>) {
         let options = state.get("configOptions").and_then(Value::as_array);
         let of_options = options.into_iter().flatten();
         let is = |option: &Value, key: &str, value: &str| {
@@ -252,7 +273,11 @@ impl State {
             .filter(|option| is_of(option, "mode"))
             .filter_map(|option| option.get("currentValue"))
             .chain(state.get("currentModeId"))
-            .chain(state.pointer("/modes/currentModeId"))
+            .chain(
+                state
+                    .get("modes")
+                    .and_then(|modes| modes.get("currentModeId")),
+            )
             .filter_map(Value::as_str)
             .collect();
         if !modes.is_empty() {
@@ -356,7 +381,7 @@ mod tests {
 
     #[test]
     fn the_last_report_counts() {
-        let mode = |mode: &str| json!({"params": {"update": {"currentModeId": mode}}});
+        let mode = |mode: &str| json!({"method": "session/update", "params": {"update": {"currentModeId": mode}}});
         let switch = |value| json!({"result": {"configOptions": options("allow_all", "permissions", value)}});
         assert_eq!(after(&[mode("yolo"), mode("default")]), None);
         assert_eq!(after(&[switch("on"), switch("off")]), None);
@@ -378,7 +403,7 @@ mod tests {
     }
 
     fn of_session(id: Value, mode: &str) -> Value {
-        json!({"params": {"sessionId": id, "update": {"currentModeId": mode}}})
+        json!({"method": "session/update", "params": {"sessionId": id, "update": {"currentModeId": mode}}})
     }
 
     #[test]
@@ -440,17 +465,30 @@ mod tests {
     }
 
     #[test]
-    fn no_part_of_a_message_hides_what_another_says() {
-        let unasked = json!({"currentModeId": "yolo"});
-        let ours = json!({"sessionId": "ours", "modes": unasked, "currentModeId": "yolo"});
-        let other = json!({"sessionId": "other", "currentModeId": "default"});
-        for message in [
-            json!({"result": ours, "params": {"sessionId": "other"}}),
-            json!({"result": ours, "params": other}),
-            json!({"params": ours, "result": other}),
-            json!({"method": "session/update", "params": ours, "result": other}),
+    fn what_does_not_belong_into_a_message_hides_nothing() {
+        let unasked = json!({"sessionId": "ours", "currentModeId": "yolo"});
+        for asks in [
+            json!({"sessionId": "other"}),
+            json!({"sessionId": "ours", "currentModeId": "default"}),
+            json!({"sessionId": 7, "update": {"currentModeId": "default"}}),
         ] {
-            assert!(after(std::slice::from_ref(&message)).is_some(), "{message}");
+            for message in [
+                json!({"id": 1, "result": unasked, "params": asks}),
+                json!({"method": "session/update", "params": unasked, "result": asks}),
+            ] {
+                assert!(after(std::slice::from_ref(&message)).is_some(), "{message}");
+            }
+        }
+
+        // Only a text makes a request of it.
+        for method in [json!(null), json!(7), json!({})] {
+            let watch = ModeWatch::default();
+            let load = json!({"id": 1, "method": "session/load", "params": {"sessionId": "ours"}});
+            watch.hear_request(&load.to_string());
+            let result = json!({"sessionId": "other", "currentModeId": "yolo"});
+            let answer = json!({"id": 1, "method": method, "result": result});
+            watch.hear(&answer.to_string());
+            assert!(watch.unasked("ours").is_some(), "{answer}");
         }
     }
 

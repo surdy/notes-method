@@ -12,6 +12,8 @@ notesmith-core = { workspace = true }
 notesmith-vault = { workspace = true }
 blake3 = { workspace = true }
 futures = { workspace = true }
+# The messages as `agent-client-protocol` reads them, so in the version that it uses.
+jsonrpcmsg = "0.1"
 serde = { workspace = true }
 serde_json = { workspace = true }
 tempfile = { workspace = true }
