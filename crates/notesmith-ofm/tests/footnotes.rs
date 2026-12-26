@@ -415,6 +415,8 @@ fn footnotes_in_the_text() {
             &format!("<p>{}</p>", text.replace('\\', "")),
         );
     }
+    // The line break before it on the page is none of its own.
+    assert!(short("a^[ b]\n    ").contains("<1> b^1"));
     check("*a^[b* c] d\n", "<p><em>a^[b</em> c] d</p>");
     check("a^[b\n\nc]\n", "<p>a^[b</p>\n<p>c]</p>");
     check("a^[b\n- c] d\n", "<p>a^[b</p>\n<ul>\n<li>c] d</li>\n</ul>");
