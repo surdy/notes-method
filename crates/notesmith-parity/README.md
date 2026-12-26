@@ -222,7 +222,7 @@ document cannot be captured, nothing is replaced.
    only them and what they link to. If the two differ, the script stops: such a note depends on
    something that it does not name. Notes that show a base may.
 2. Old notes that these could change: those with a link to a name, path or alias of a file that is
-   new, changed or gone, whatever its folder, case and accents, those that show a base, and those
+   new, changed or gone, whatever its folder, case and accents, those that could show a base, and those
    that embed one of all these.
 3. A sample of the other old notes, two of each folder. The hash of the vault chooses them, so
    nobody else can. If one is not the same as before, the script stops and asks for a full capture.
@@ -240,7 +240,7 @@ each, and fails if
   plugin, `pins.json` or the `Containerfile`, all has to be captured again;
 - a run after the first has no sample, or the last one has another than the vault asks for.
   Which notes were old for an earlier run is no longer known; it was checked when it was the last;
-- a document is from no run.
+- a run does not say with what it was made, or a document is from no run.
 
 What it cannot see is whether the script overlooked an old note in step 2. The sample finds that
 only by luck, a full capture always. That one begins again at run 0. Make one before a claim that

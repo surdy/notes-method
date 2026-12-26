@@ -238,23 +238,41 @@ fn mixed(record: &Record) -> Vec<String> {
             wrong.push(format!("{}: from no run in capture.json", document.path));
         }
     }
-    let same_tool = |run: &Run, first: &Run| {
-        // The sample shows whether another capture.py matters. The others decide what Obsidian does.
-        let others = |run: &Run| {
-            let mut tool = run.tool_sha256.clone();
-            tool.remove("capture.py");
-            tool
-        };
-        others(run) == others(first)
+    // The sample shows whether another capture.py matters. The others decide what Obsidian does.
+    let others = |run: &Run| {
+        let mut tool = run.tool_sha256.clone();
+        tool.remove("capture.py");
+        tool
     };
+    let given = |value: &Value| value.as_object().is_some_and(|fields| !fields.is_empty());
     for (number, run) in runs.iter().enumerate() {
-        for (what, same) in [
-            ("version of Obsidian", run.obsidian == runs[0].obsidian),
-            ("environment", run.environment == runs[0].environment),
-            ("settings", run.settings == runs[0].settings),
-            ("tool, apart from capture.py", same_tool(run, &runs[0])),
+        let (tool, first) = (others(run), &runs[0]);
+        for (what, known, same) in [
+            (
+                "version of Obsidian",
+                given(&run.obsidian),
+                run.obsidian == first.obsidian,
+            ),
+            (
+                "environment",
+                given(&run.environment),
+                run.environment == first.environment,
+            ),
+            (
+                "settings",
+                given(&run.settings),
+                run.settings == first.settings,
+            ),
+            (
+                "tool, apart from capture.py",
+                !tool.is_empty(),
+                tool == others(first),
+            ),
         ] {
-            if !same {
+            // Otherwise two runs that both say nothing would be the same.
+            if !known {
+                wrong.push(format!("run {number}: does not say which {what}"));
+            } else if !same {
                 wrong.push(format!("run {number}: not the same {what} as run 0"));
             }
         }

@@ -146,6 +146,41 @@ class PartialTest(unittest.TestCase):
         _, last = self.recapture()
         self.assertEqual([note.split("/")[1] for note in last], ["embeds-base.md", "base.md", "new.md", "shows.md"])
 
+    def test_a_base_is_found_whatever_stands_around_it(self):
+        notes = {"item": "- ```base\n  ```", "mark": "\ufeff```base\n```", "cr": "a\r~~~~ BASE\r~~~~",
+                 "file": "[a](x.Base)", "shows": "![[item]]", "none": "``base``, a base"}
+        for name, text in notes.items():
+            self.write(f"plain/{name}.md", text)
+        partial.shutil.rmtree(self.committed)
+        self.obsidian(self.vault, partial.capture.discover_documents(self.vault), self.committed, None)
+        self.commit()
+        self.write("plain/new.md", "a")
+        expected = sorted(f"plain/{name}.md" for name in [*notes, "new"] if name != "none")
+        self.assertEqual(self.recapture()[1], expected)
+
+    def test_folders_that_overlap_are_refused_before_anything_is_touched(self):
+        self.write("plain/new.md", "a")
+        (self.root / "link").symlink_to(self.root / "vaults")
+        captures = self.root / partial.CAPTURES
+        before = sorted(self.root.rglob("*"))
+        for work, out in ((self.vault, self.out), (self.vault.parent, self.out), (self.vault / "x", self.out),
+                          (self.root / "link", self.out), (self.root / "link/notes/x", self.out),
+                          (captures / "x", self.out), (self.root / "x", self.root / "x"),
+                          (self.root / "x", self.root / "x/out"), (self.root / "out/x", self.out),
+                          (self.root / "x", self.vault / "out"), (self.root / "x", captures / "out"),
+                          (self.root / "x", self.root)):
+            with self.subTest(work=work, out=out), self.assertRaisesRegex(partial.PartialError, "apart"):
+                partial.recapture(self.root, NAME, out, work)
+        self.assertEqual(sorted(self.root.rglob("*")), before)
+
+    def test_what_is_in_the_work_folder_already_is_not_deleted(self):
+        self.write("plain/new.md", "a")
+        mine = self.root / "work/small-vault/mine.md"
+        mine.parent.mkdir(parents=True)
+        mine.write_text("mine")
+        partial.recapture(self.root, NAME, self.out, self.root / "work")
+        self.assertEqual(mine.read_text(), "mine")
+
     def test_a_second_partial_capture_adds_a_run(self):
         self.write("plain/new.md", "a")
         self.recapture()

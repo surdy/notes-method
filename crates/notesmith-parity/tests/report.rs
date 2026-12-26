@@ -734,7 +734,8 @@ fn a_capture_from_several_runs_must_add_up_to_one() {
     let full: Value = serde_json::from_str(&text).unwrap();
     let mut mixed = full.clone();
     let run = |tool: &str, seed: &str| {
-        json!({"corpus_sha256": seed, "obsidian": {"app": "1"}, "environment": {}, "settings": {},
+        json!({"corpus_sha256": seed, "obsidian": {"app": "1"}, "environment": {"theme": "light"},
+               "settings": {"strict": false},
                "tool_sha256": {"capture.py": tool, "driver.py": "1"}})
     };
     let runs = || corpus::runs(repository.0.path(), &repository.load()[0]).unwrap();
@@ -791,6 +792,20 @@ fn a_capture_from_several_runs_must_add_up_to_one() {
         let expected = format!("run 1: not the same {what} as run 0");
         assert_eq!(wrong(&format!("/runs/1/{pointer}"), value), [expected]);
     }
+    // Two runs that say nothing are not the same.
+    for (field, what) in [
+        ("obsidian", "version of Obsidian"),
+        ("environment", "environment"),
+        ("settings", "settings"),
+        ("tool_sha256", "tool, apart from capture.py"),
+    ] {
+        let mut silent = right.clone();
+        for run in silent["runs"].as_array_mut().unwrap() {
+            run.as_object_mut().unwrap().remove(field);
+        }
+        let expected = [0, 1].map(|run| format!("run {run}: does not say which {what}"));
+        assert_eq!(drift(&silent), expected);
+    }
     assert_eq!(
         wrong("/runs/1/sample/seed", json!("chosen")),
         ["run 1: not the sample that the notes ask for"]
@@ -802,4 +817,30 @@ fn a_capture_from_several_runs_must_add_up_to_one() {
 
     drift(&full);
     assert_eq!(runs(), [7]);
+}
+
+#[test]
+fn the_seed_of_a_sample_is_the_hash_of_the_vault() {
+    // With one older note, every seed takes the same sample.
+    let repository = Repository::new(&["a/old", "a/new"]);
+    let record = "test-fixtures/obsidian-parity/captures/notes/capture.json";
+    let text = fs::read_to_string(repository.0.path().join(record)).unwrap();
+    let mut mixed: Value = serde_json::from_str(&text).unwrap();
+    let seed = mixed["corpus_sha256"].clone();
+    let run = json!({"corpus_sha256": seed, "obsidian": {"app": "1"}, "environment": {"theme": "light"},
+                     "settings": {"strict": false}, "tool_sha256": {"driver.py": "1"}});
+    mixed["runs"] = json!([run, run]);
+    mixed["documents"][0]["run"] = json!(0);
+    mixed["documents"][1]["run"] = json!(1);
+    for (seed, expected) in [
+        (seed, vec![]),
+        (
+            json!("chosen"),
+            vec!["run 1: not the sample that the notes ask for"],
+        ),
+    ] {
+        mixed["runs"][1]["sample"] = json!({"seed": seed, "same": ["a/old.md"]});
+        repository.write(record, mixed.to_string());
+        assert_eq!(repository.load()[0].drift, expected);
+    }
 }

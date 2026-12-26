@@ -33,8 +33,9 @@ import capture  # noqa: E402
 # What capture.py records about a run. The rest is about single documents.
 RUN = ("obsidian", "tool_sha256", "corpus_sha256", "made_notes_sha256", "environment", "settings")
 SAMPLE = 2  # notes of each folder
-# A block in a note that shows a base, which can select from the whole vault.
-BASE = re.compile(rb"^[ \t>]*(?:`{3,}|~{3,})[ \t]*base\b", re.MULTILINE)
+# Whatever could show a base, which can select from the whole vault: a block or a file. What
+# stands around it does not matter, so this also finds some that are none.
+BASE = re.compile(rb"(?:`{3}|~{3})\s*base|\.base", re.IGNORECASE)
 
 
 class PartialError(Exception):
@@ -168,7 +169,7 @@ def affected(vault, touched, old):
 
 
 def small_vault(vault, fresh, known, target):
-    """Copy the notes `fresh` with all they link to, and what that links to in turn."""
+    """Copy the notes `fresh` with all they link to, and what that links to in turn, to a new folder."""
     files, wanted = contents(vault), set(fresh)
     more = wanted
     while more:
@@ -176,8 +177,7 @@ def small_vault(vault, fresh, known, target):
         more = {path for path in files if path not in wanted and names(path) & linked}
         wanted |= more
     made = {path: text for path, text in capture.read_made_notes(vault)[0].items() if path in wanted}
-    shutil.rmtree(target, ignore_errors=True)
-    target.mkdir(parents=True)
+    target.mkdir()
     for path in wanted - made.keys():
         (target / path).parent.mkdir(parents=True, exist_ok=True)
         shutil.copy(vault / path, target / path)
@@ -221,9 +221,21 @@ def check_same_kind(run, first):
         raise in_full(f"not the same as for the committed capture: {', '.join(changed)}")
 
 
+def check_apart(**folders):
+    """Refuse folders of which one is, or is in, another. What is written to one could change it."""
+    found = {name: folder.resolve() for name, folder in folders.items()}
+    for name, folder in found.items():
+        for other, inside in found.items():
+            if name != other and inside.is_relative_to(folder):
+                raise PartialError(f"the {other} folder {inside} must be apart from the {name} folder {folder}")
+
+
 def recapture(root, name, out, work, jobs=None):
     """Returns whether there was anything to capture."""
     vault, committed = root / name, root / CAPTURES / pathlib.Path(name).name
+    check_apart(vault=vault, captures=root / CAPTURES, work=work, output=out)
+    if out.exists():
+        raise PartialError(f"{out} is there already")
     if not (committed / "capture.json").exists():
         raise in_full(f"{name} has no capture")
     record = read(committed)
@@ -248,6 +260,7 @@ def recapture(root, name, out, work, jobs=None):
             raise PartialError(f"{work / stage} was captured with another version of capture.py")
         return (work / stage, found), this
 
+    work.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory() as folder:
         before = contents(captured_vault(root, name, runs[-1], pathlib.Path(folder)))
     after, notes = contents(vault), capture.discover_documents(vault)
@@ -262,8 +275,10 @@ def recapture(root, name, out, work, jobs=None):
         made.append((new, this))
         known |= {note: metadata(new[0], note) for note in fresh}
         called = called.union(*(aliases(known[note]) for note in fresh))
-        small_vault(vault, fresh, known, work / "small-vault")
-        alone, _ = run("alone", work / "small-vault", fresh)
+        with tempfile.TemporaryDirectory() as folder:
+            small = pathlib.Path(folder) / "vault"
+            small_vault(vault, fresh, known, small)
+            alone, _ = run("alone", small, fresh)
         open_ended = affected(vault, set(), {note: known[note] for note in notes})
         if different := differing([note for note in fresh if note not in open_ended], new, alone):
             raise PartialError("not the same with only the notes that they link to: " + ", ".join(different))
@@ -303,7 +318,6 @@ def main():
     parser.add_argument("vault", metavar="VAULT", help="a line of vaults.txt")
     args = parser.parse_args()
     try:
-        args.work.mkdir(parents=True, exist_ok=True)
         recapture(ROOT, args.vault, args.out.resolve(), args.work.resolve(), args.jobs)
     except (PartialError, capture.CaptureError, subprocess.CalledProcessError, OSError) as error:
         print(f"partial capture failed: {error}", file=sys.stderr)
