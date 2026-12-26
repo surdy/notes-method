@@ -8,8 +8,21 @@ mod yaml;
 
 use notesmith_ofm::html::{Options, write};
 use notesmith_ofm::metadata::extract;
-use notesmith_ofm::{NoFiles, parse_counting};
+use notesmith_ofm::{NoFiles, Resolver, parse_counting};
 use std::time::Instant;
+
+/// Has a file for each link, so that a page has as much as it can for each embed.
+struct AllFiles;
+
+impl Resolver for AllFiles {
+    fn file(&self, _note: &str, link: &str) -> Option<String> {
+        Some(link.into())
+    }
+
+    fn address(&self, file: &str) -> Option<String> {
+        Some(file.into())
+    }
+}
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let bytes = match std::env::args().nth(1) {
@@ -40,7 +53,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 continue;
             };
             // A page can be refused for its length, which also takes time.
-            let page = write(&note, "a.md", &Options::default(), &NoFiles);
+            let page = write(&note, "a.md", &Options::default(), &AllFiles);
             let write = lap();
             // So can its metadata, for links in links.
             let metadata = extract(&note, "a.md", &NoFiles);

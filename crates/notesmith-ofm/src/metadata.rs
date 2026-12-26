@@ -29,8 +29,7 @@ pub struct Metadata<'s> {
     pub list_items: Vec<ListItem>,
     /// In the order of the note. Not those in the frontmatter, nor references.
     pub links: Vec<Link<'s>>,
-    /// What stands in the note itself, such as pictures of the vault. In order too. So far it lacks those in
-    /// double brackets.
+    /// What stands in the note itself, such as pictures of the vault and other notes. In order too.
     pub embeds: Vec<Link<'s>>,
     /// Those in texts, in order. Not those that properties name.
     pub tags: Vec<Tag<'s>>,
@@ -297,7 +296,7 @@ pub fn extract<'s>(
     let mut metadata = Metadata::default();
     // Counted first, because there can be as many as every third byte.
     let is_link = |id: &NodeId| matches!(note.kind(*id), Kind::Wikilink | Kind::Link);
-    let is_embed = |id: &NodeId| note.kind(*id) == Kind::Image;
+    let is_embed = |id: &NodeId| matches!(note.kind(*id), Kind::Embed | Kind::Image);
     let is_definition = |id: &NodeId| note.kind(*id) == Kind::Definition;
     let is_tag = |id: &NodeId| note.kind(*id) == Kind::Tag;
     let is_block_id = |id: &NodeId| note.kind(*id) == Kind::BlockId;
@@ -811,7 +810,7 @@ fn whole_link(text: &str, steps: &mut Steps) -> Result<Option<[String; 2]>, Refu
 
 /// Where it leads, and its text. None if that is out of the vault.
 fn link<'s>(note: &Document<'s>, id: NodeId) -> Result<Option<[Cow<'s, str>; 2]>, Refusal> {
-    if note.kind(id) == Kind::Wikilink {
+    if matches!(note.kind(id), Kind::Wikilink | Kind::Embed) {
         let Wikilink { link, shown, .. } = Wikilink::of(note, id)?;
         return Ok(Some([link, shown]));
     }

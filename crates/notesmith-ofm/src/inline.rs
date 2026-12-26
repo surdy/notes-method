@@ -142,14 +142,19 @@ impl Inlines {
                     let brackets = opening.get(usize::from(is_image)..);
                     let length = wikilink::length(brackets.unwrap_or_default(), steps);
                     let length = length.map(offset);
-                    if let Some(length) = length.filter(|_| is_image) {
-                        // An embed, which is text until #318.
-                        place.at += 1 + length;
-                        continue;
-                    }
                     if let Some(length) = length.filter(|_| tree.has_room(Kind::Wikilink)) {
+                        let kind = if is_image {
+                            Kind::Embed
+                        } else {
+                            Kind::Wikilink
+                        };
                         add_text(lines, text, place, tree);
-                        add_wikilink(source, place.at, length, tree, steps);
+                        let start = place.at;
+                        place.at += u32::from(is_image);
+                        let brackets = place.at..place.at + length;
+                        if tree.open(kind, start) {
+                            add_wikilink(source, brackets, tree, steps);
+                        }
                         place.at += length;
                         text = place;
                         continue;
@@ -695,14 +700,13 @@ fn add_found(
     end
 }
 
-fn add_wikilink(source: &str, start: u32, length: u32, tree: &mut Builder, steps: &mut Steps) {
-    let link = source.get(start as usize..(start + length) as usize);
+/// The parts of one that is open, and its end.
+fn add_wikilink(source: &str, brackets: Range<u32>, tree: &mut Builder, steps: &mut Steps) {
+    let start = brackets.start;
+    let link = source.get(start as usize..brackets.end as usize);
     let parts = wikilink::parts(link.unwrap_or_default());
-    steps.add(length as usize);
-    if !tree.open(Kind::Wikilink, start) {
-        return;
-    }
-    let mut add = |kind, range: std::ops::Range<usize>| {
+    steps.add(brackets.len());
+    let mut add = |kind, range: Range<usize>| {
         tree.leaf(kind, start + offset(range.start), start + offset(range.end));
     };
     add(Kind::Target, parts.target);
@@ -712,7 +716,7 @@ fn add_wikilink(source: &str, start: u32, length: u32, tree: &mut Builder, steps
     if let Some(alias) = parts.alias {
         add(Kind::Alias, alias);
     }
-    tree.close(start + length);
+    tree.close(brackets.end);
 }
 
 /// Without a space or a line ending at the start and one at the end, if it has both and also has

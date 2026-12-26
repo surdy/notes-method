@@ -8,7 +8,7 @@ use anyhow::{Context, anyhow};
 use notesmith_ofm::html::{self, Options};
 use notesmith_ofm::metadata::{self, Named, Position};
 use notesmith_ofm::properties::{Data, Mapping, Value};
-use notesmith_ofm::{Files, parse};
+use notesmith_ofm::{Files, Resolver, parse};
 use std::collections::{BTreeMap, HashMap};
 
 pub struct Ofm;
@@ -30,6 +30,18 @@ struct Open {
     files: Files,
 }
 
+/// The addresses are those of Obsidian: the time of the file is after the `?`. All files of the captures have this one.
+impl Resolver for Open {
+    fn file(&self, note: &str, link: &str) -> Option<String> {
+        self.files.file(note, link)
+    }
+
+    fn address(&self, file: &str) -> Option<String> {
+        let path = html::encoded(file);
+        Some(format!("app://vault-id/vault/{path}?946684800000"))
+    }
+}
+
 // A note that is refused is an error, with which all of its cases fail. It is never an empty page.
 impl Renderer for Open {
     fn html(&self, document: &Document, strict_line_breaks: bool) -> anyhow::Result<String> {
@@ -38,12 +50,12 @@ impl Renderer for Open {
             ..Options::default()
         };
         let note = parse(text(document)?)?;
-        Ok(html::write(&note, &document.path, &options, &self.files)?)
+        Ok(html::write(&note, &document.path, &options, self)?)
     }
 
     fn metadata(&self, document: &Document) -> anyhow::Result<Fields> {
         let note = parse(text(document)?)?;
-        let metadata = metadata::extract(&note, &document.path, &self.files)?;
+        let metadata = metadata::extract(&note, &document.path, self)?;
         // The last id of a block counts, and the last block with an id.
         let ids = metadata.block_ids.iter();
         let ids: HashMap<_, _> = ids.map(|it| (it.block, it.id)).collect();
