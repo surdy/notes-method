@@ -1013,15 +1013,24 @@ impl LocalOps {
         Ok(paths)
     }
 
-    fn load_fact_note(&self, path: &str, reject_examples: bool) -> Result<LoadedFactNote> {
+    /// With `for_change`, facts that the memory tools must not change are refused.
+    fn load_fact_note(&self, path: &str, for_change: bool) -> Result<LoadedFactNote> {
         if !is_fact_note_path(path) {
             anyhow::bail!("memory tools only operate on facts/ note paths with type: fact");
         }
-        if reject_examples && is_example_fact_path(path) {
+        if for_change && is_example_fact_path(path) {
             anyhow::bail!("memory tools do not delete or mutate example facts");
         }
 
         let note_path = VaultPath::new(path.to_string());
+        // The text of a link is in another folder. A save there would not wait for a change here,
+        // which would replace or remove the link and not the text.
+        if for_change && note_path.resolve(&self.vault_root)?.is_symlink() {
+            anyhow::bail!(
+                "nothing was changed: {path} is a link to another file, and the memory tools \
+                 change only facts that are files of their own"
+            );
+        }
         let content = self.engine.read(&self.vault_root, &note_path)?;
         let note = parse_note(
             &VaultName::new(self.vault_name.clone()),
@@ -1045,7 +1054,7 @@ impl LocalOps {
             .unwrap_or_else(|| first_fact_paragraph(&note.body).unwrap_or_else(|| title.clone()));
         let claim = first_fact_paragraph(&note.body).unwrap_or_else(|| description.clone());
         let tags = parsed_frontmatter.tags();
-        if reject_examples && tags.iter().any(|tag| tag.eq_ignore_ascii_case("example")) {
+        if for_change && tags.iter().any(|tag| tag.eq_ignore_ascii_case("example")) {
             anyhow::bail!("memory tools do not delete or mutate example facts");
         }
         let scope = parsed_frontmatter.get_string("scope");
@@ -4817,6 +4826,70 @@ mod tests {
             let saved = std::fs::read_to_string(&note).unwrap();
             assert!(saved.contains("- [x] task"), "{saved}");
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_fact_that_is_a_link_can_be_read_but_not_changed() {
+        const FACT: &str =
+            "---\ntype: fact\ntitle: Tea\nscope: user\nstatus: active\n---\nI drink tea.\n";
+        let root = TempDir::new().unwrap();
+        std::fs::create_dir_all(root.path().join("actual")).unwrap();
+        std::fs::create_dir_all(root.path().join("facts")).unwrap();
+        std::fs::write(root.path().join("actual/a.md"), FACT).unwrap();
+        let link = root.path().join("facts/a.md");
+        std::os::unix::fs::symlink("../actual/a.md", &link).unwrap();
+        let ops = build_test_ops(root.path());
+        let read = ops.get_note("facts/a.md").unwrap();
+        let hash = read["hash"].as_str().unwrap();
+
+        let update = ops.memory_update(
+            "facts/a.md",
+            hash,
+            None,
+            Some("I drink milk."),
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            false,
+            None,
+            false,
+        );
+        let supersede = ops.memory_supersede(
+            "facts/a.md",
+            hash,
+            "Milk",
+            "I drink milk.",
+            None,
+            "user",
+            None,
+            "explicit",
+            None,
+            None,
+            None,
+            false,
+            false,
+            None,
+        );
+        let delete = ops.memory_delete("facts/a.md", hash, true);
+        for result in [update, supersede, delete] {
+            let error = result.unwrap_err().to_string();
+            assert!(error.contains("facts/a.md is a link"), "{error}");
+        }
+        assert!(link.is_symlink());
+        assert_eq!(std::fs::read_to_string(&link).unwrap(), FACT);
+        assert_eq!(
+            std::fs::read_dir(root.path().join("facts"))
+                .unwrap()
+                .count(),
+            1
+        );
     }
 
     #[test]
