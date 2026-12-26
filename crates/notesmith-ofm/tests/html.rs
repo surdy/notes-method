@@ -1491,7 +1491,7 @@ fn text_of_note(source: &str) -> String {
     text_in(&note, note.root())
 }
 
-/// Then more is to be said about the page, see `clean.rs`.
+/// Then more is to be said about the page, see the tests of `notesmith-ofm-browser`.
 fn has_html(source: &str) -> bool {
     let note = parse(source).unwrap();
     let is_html = |id: &NodeId| matches!(note.kind(*id), Kind::Html | Kind::InlineHtml);

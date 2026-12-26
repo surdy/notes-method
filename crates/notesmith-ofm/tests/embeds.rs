@@ -400,7 +400,7 @@ fn hostile_embeds_stay_text() {
         let pieces = (0..next(24)).map(|_| PIECES[next(PIECES.len())]);
         let source = format!("![[{}", pieces.collect::<String>());
         let page = page_with(&source, &Found);
-        // That is for `embeds_beside_html` in `clean.rs`.
+        // That is for `embeds_beside_html` of `notesmith-ofm-browser`.
         if page.contains("<b>") {
             continue;
         }

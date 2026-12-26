@@ -11,8 +11,3 @@ repository.workspace = true
 [dependencies]
 # For links and paths, which Obsidian compares in form C. comrak needs it too.
 unicode-normalization = "0.1"
-
-# To read a page as a browser does, in tests only. `notesmith-parity` has them too.
-[dev-dependencies]
-html5ever = "0.38"
-markup5ever_rcdom = "0.38"

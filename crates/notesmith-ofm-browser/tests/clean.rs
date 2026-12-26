@@ -1,13 +1,12 @@
 //! HTML of a note on the page: what stays, and that nothing gets through that could do harm.
 
-#[path = "common/browser.rs"]
-mod browser;
 #[allow(dead_code)]
+#[path = "../../notesmith-ofm/tests/common/mod.rs"]
 mod common;
 
-use browser::{Node, tree};
 use notesmith_ofm::html::{Options, write};
 use notesmith_ofm::{NoFiles, Resolver, parse};
+use notesmith_ofm_browser::{Node, tree};
 
 fn page(source: &str) -> String {
     let note = parse(source).unwrap();

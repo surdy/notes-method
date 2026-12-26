@@ -591,8 +591,9 @@ a browser does and writes a new one:
 - `dir="auto"` is on `p`, `li`, `blockquote` and headings of a note too, and on what has the class `callout`; cells have a
   direction if the page is nothing but their table, as in those of Markdown.
 
-`tests/clean.rs` reads our pages with `html5ever`, a parser of browsers, and compares them with what that makes of
-the note itself. All agree, but for `colgroup`: any end tag ends one there, also one that is gone from our page, so the
+`crates/notesmith-ofm-browser` has the tests. They read our pages with `html5ever`, a parser of browsers, and compare
+them with what that makes of the note itself. It is a crate of its own because `notesmith-parity`, the judge, has the
+same parser, and a change of the library must not change that. All agree, but for `colgroup`: any end tag ends one there, also one that is gone from our page, so the
 next `col` can be in another `colgroup`.
 
 ### What is decided
