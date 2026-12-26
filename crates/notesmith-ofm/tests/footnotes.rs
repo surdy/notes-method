@@ -506,6 +506,14 @@ fn footnotes_in_footnotes_in_the_text() {
         "b^[c[^1]]\n\n[^1]: [d]: e\n",
         &format!("<p>b(1:[inline0)</p>|<1>c{inner}^1{}", list("")),
     );
+    let source = "b^[c[^1]]\n\n[^1]: - d\n\n    [x]: y\n\n    e\n";
+    check(
+        source,
+        &format!(
+            "<p>b(1:[inline0)</p>|<1>c{inner}^1{}",
+            blocks(&format!("\n{items}\n<p>e"))
+        ),
+    );
     // large-inputs/boundary-nested-inline-footnotes-300: only the first list adds to the second.
     let second = inner.replace("-1\"", "-2\"").replace(">1<", ">2<");
     check(

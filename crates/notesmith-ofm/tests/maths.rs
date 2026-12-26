@@ -102,6 +102,8 @@ fn maths_on_the_page() {
         &list("a\n$$ b</p>\n</blockquote>\n"),
         &list("a<br>\n$$ b</p>\n</blockquote>\n"),
     );
+    let quote = "<blockquote dir=\"auto\">\n<p>a</p>\n</blockquote>\n∫b</div>";
+    check_page("> a\n$$ b\n", quote);
     check_page(
         "- > a\n  $$ b\n  c\n",
         &list("a</p>\n</blockquote>\n∫b\nc</div>\n"),

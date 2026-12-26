@@ -131,8 +131,8 @@ struct Inner {
     /// In the order of their numbers.
     all: Vec<NodeId>,
     numbers: HashMap<NodeId, usize>,
-    /// The footnote whose last paragraph gets the link of the second list too, and its number there.
-    last: Option<(NodeId, u32)>,
+    /// The number there of the footnote that is written now, if its last paragraph gets the link of the second list too.
+    last: Option<u32>,
 }
 
 struct Writer<'a> {
@@ -304,15 +304,18 @@ impl Writer<'_> {
         let Some(first) = blocks.next() else {
             return self.push_inner_way_back(number);
         };
-        let last = blocks.last();
-        if last.is_none() && is_paragraph(&first) {
+        if blocks.next().is_none() && is_paragraph(&first) {
             self.write_children(first);
             // A guess, for more than one block: the same links are in the last paragraph.
             self.push_ways_back(id);
             return self.push_inner_way_back(number);
         }
-        let ends_with_text = is_paragraph(&last.unwrap_or(first));
-        self.inner.last = Some((id, number)).filter(|_| ends_with_text);
+        let ends_with_text = self
+            .note
+            .children(id)
+            .last()
+            .is_some_and(|it| is_paragraph(&it));
+        self.inner.last = ends_with_text.then_some(number);
         for block in self.note.children(id).filter(is_shown) {
             self.html.push("\n");
             self.write_one(block);
@@ -1209,8 +1212,7 @@ impl Writer<'_> {
             Kind::Paragraph if self.is_end_of_footnote(id) => {
                 if let Some(footnote) = self.note.parent(id) {
                     self.push_ways_back(footnote);
-                    let last = self.inner.last.take();
-                    if let Some((_, number)) = last.filter(|(id, _)| *id == footnote) {
+                    if let Some(number) = self.inner.last.take() {
                         self.push_inner_way_back(number);
                     }
                 }

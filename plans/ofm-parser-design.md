@@ -869,7 +869,7 @@ The package was run, and **its source was not read**. `tools/ofm-compare` compar
 
 On random characters, a few texts in a million differ otherwise, such as `a: | :`, which has an empty text and an empty key there. **So a seed can fail without a new mistake.** Of 200,000 texts, seed 9 had two: `#-#`, `?`, `- >`, `  :   `, and `? :`, `- a{:`, `  'a`, `:`. All are about a `?` with nothing or a `:` behind it, and no note needs them.
 
-On changed properties of the corpus, four to nine texts in 20,000 differ. The tool does not know these by name, so it fails with many texts. No capture has them:
+On changed properties of the corpus, seven to nine texts in 20,000 differ. The tool does not know these by name, so it fails with many texts. No capture has them:
 
 - A mapping in brackets that starts with one, as in `{{b}` and `}: a` below, can be a key if only the last bracket is on another line. Here that is malformed.
 - `a: |+` with spaces alone on the last line is a line ending in the package, and an empty text here.

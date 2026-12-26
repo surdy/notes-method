@@ -454,8 +454,9 @@ fn what_is_between_two_entries() {
         "a:\n  - b: 1\n    # n\n",
         "a:\n  -\n# n\n",
         "a:\n  b:\n\n",
-        // Commented lines of a list with nothing at its end.
         "a:\n  - 1\n   # n",
+        "a: 1\r\n # n\r",
+        "a:\r  - 1\r  # n\r",
     ];
     let apart = [
         "a: 1\n",
@@ -465,6 +466,8 @@ fn what_is_between_two_entries() {
         "a: 1\n# n\n # n",
         "a: 1\n # n\n# n",
         "a: 1 # n\n",
+        "a: 1\n   ",
+        "a:\r  - 1\r  \r",
         "a: |\n  1\n",
         "a: |\n  1\n # n",
         "a: |\n\n",
@@ -500,6 +503,9 @@ fn what_is_between_two_entries() {
         assert!(empty.ends_with(", { : v }: null}"), "{before:?} {empty}");
     }
     check_all(&[
+        // What is dropped is something.
+        ("? a\n\n- b\n? : c", "{a: null, { : c }: null}"),
+        ("? a\n# n\n- b\n # n\n? : c", "{a: null, { : c }: null}"),
         // malformed-yaml-explicit-key-odd-signs-over-lines
         ("?  1|\n  [&\n\n? : ?*\n  #", r#"{1| [&: null, : "?*"}"#),
         (

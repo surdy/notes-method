@@ -1074,19 +1074,16 @@ impl<'s> Reader<'s, '_> {
     /// properties/comment-one-in-then-list-key. All else here is by the package.
     fn is_apart(&mut self, block: &Block, is_marked: bool) -> Read<bool> {
         let before = self.open.get(block.first..).and_then(<[_]>::last);
-        let Some([key, value]) = before.copied() else {
+        let Some([_, value]) = before.copied() else {
             return Ok(false);
         };
         let between = self.text.get(self.tree.span(value).end..self.at);
         let between = between.unwrap_or_default();
         self.steps.add(between.len());
         let last = self.tree.last(value, self.steps);
-        if !last.has_text && !last.is_literal {
-            let key = self.tree.last(key, self.steps);
-            let is_plain = key.has_text && !key.is_literal && key.blocks.is_none();
-            if !is_marked || last.blocks.is_some() || !is_plain {
-                return Ok(false);
-            }
+        // Below nothing, a key in brackets can always be there.
+        if !last.has_text && !last.is_literal && (!is_marked || last.blocks.is_some()) {
+            return Ok(false);
         }
         // The columns of the first and the last list or mapping of lines in that entry.
         let blocks = match last.blocks {
@@ -1107,8 +1104,14 @@ impl<'s> Reader<'s, '_> {
             rest = after;
             let spaces = line.len() - line.trim_start_matches(' ').len();
             let column = column(0, spaces);
-            let is_comment = line.trim_start_matches([' ', '\t']).starts_with('#');
+            let text = line.trim_start_matches([' ', '\t']);
+            let is_comment = text.starts_with('#');
             is_below = true;
+            if !is_comment && !text.is_empty() {
+                // It was dropped behind a key with a `?`.
+                is_attached = true;
+                continue;
+            }
             is_attached = is_comment && column >= least;
             if is_attached && blocks.is_some_and(|[_, last]| column <= last || is_closed) {
                 return Ok(false);
