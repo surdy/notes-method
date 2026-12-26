@@ -193,7 +193,11 @@ class Round:
             names = {}  # one note can be the shortest of several groups
             for group, text in sorted(texts.items()):
                 names.setdefault(text, f"{folder_of(group)}/{note_name(text)}.md")
-            answers = self.step(f"confirmed-{turn}", lambda: capturing({name: text for text, name in names.items()}, turn))
+            # Also those from before, when the same round went on with --known.
+            answers = {name: answer for path in sorted(self.work.glob("confirmed-*.json")) for name, answer in json.loads(path.read_text()).items()}
+            if missing := {name: text for text, name in names.items() if name not in answers}:
+                number = note_name("\n".join(sorted(missing)))
+                answers |= self.step(f"confirmed-{number}", lambda: capturing(missing, number))
             for group, text in texts.items():
                 answer, entry = answers[names[text]], open_groups[group][turn]
                 if "no_answer" in answer:
@@ -229,9 +233,9 @@ def write(path, value):
     partial.rename(path)
 
 
-def capture_notes(work, judge, jobs, notes, turn):
+def capture_notes(work, judge, jobs, notes, number):
     """What differs in these notes according to capture.py, which gives each a launch of its own, twice."""
-    root = work / f"confirm-{turn}"
+    root = work / f"confirm-{number}"
     vault, out = root / look.VAULT, root / FIXTURES / "captures/fuzz"
     if not vault.exists():
         partial = root / "vault.partial"
@@ -386,7 +390,7 @@ def run(args, stop):
     generator = generate.Generator(args.seed, options)
     this = Round(args.work.resolve(), generator, args.count, own_notes(args.notes))
     this.begin({"seed": args.seed, "count": args.count, "options": list(options), "generator": generator.sha256,
-                "commit": commit(), "tool": look.capture.tool_hashes(), "known": args.known})
+                "commit": commit(), "tool": look.capture.tool_hashes()})
     command = judge_command(args)
     judge = look.Judge(command, stop)
     obsidian = look.Obsidian(stop)
@@ -402,11 +406,11 @@ def run(args, stop):
         known = known_groups(look.Judge(command, stop, seconds=20))
         shrunk = this.shrink(groups, looking)
         to_confirm = {group: found for group, found in shrunk.items() if args.known or group not in known}
-        repeated = {} if args.known else elsewhere(to_confirm)
+        repeated = elsewhere(to_confirm)
         to_confirm = {group: found for group, found in to_confirm.items() if group not in repeated}
         results = {group: {**found[0], "outcome": "known"} for group, found in shrunk.items() if group in known}
         results |= {group: {**shrunk[group][0], "outcome": "elsewhere", "like": shrunk[like][0]["text"]} for group, like in repeated.items()}
-        results |= this.confirm(to_confirm, lambda notes, turn: capture_notes(this.work, judge, args.jobs, notes, turn))
+        results |= this.confirm(to_confirm, lambda notes, number: capture_notes(this.work, judge, args.jobs, notes, number))
         if looking.errors:
             this.say(f"Obsidian reported {len(looking.errors)} errors that belong to no note, such as {looking.errors[0][:200]}")
     finally:
@@ -463,7 +467,7 @@ def main(argv=None):
     one.add_argument("--seed", type=int, default=1, help="another one gives other notes (default: %(default)s)")
     one.add_argument("--count", type=int, default=10000, help="how many notes to make (default: %(default)s)")
     one.add_argument("--notes", type=pathlib.Path, metavar="FOLDER", help="ask about these notes, too")
-    one.add_argument("--known", action="store_true", help="also make cases for known groups, and for the same difference in another place")
+    one.add_argument("--known", action="store_true", help="also make cases for known groups")
     one.add_argument("--add", action="store_true", help="put the new cases into the corpus")
     one.add_argument("--jobs", type=int, default=min(3, capture.default_jobs()), help="how many Obsidians to run at a time (default: %(default)s)")
     one.add_argument("--judge", default=CARGO, metavar="COMMAND", help="how to run notesmith-parity (default: %(default)s)")

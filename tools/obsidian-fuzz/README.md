@@ -20,7 +20,7 @@ stand-ins for Obsidian and the parser.
 | `--jobs N` | Obsidians at a time, 3 by default |
 | `--html`, `--embeds` | also write raw HTML, and embeds |
 | `--undecided` | also write what nobody has decided about: `svg`, `math` and `template` elements, and bases in notes |
-| `--known` | also make notes for groups that the corpus has, and for the same difference in another place |
+| `--known` | also make notes for groups that the corpus has. A round that is finished can go on with it |
 | `--notes DIR` | also ask about the notes in this folder, for example ideas of your own. Each difference in one of them is a group of its own, and not in the rate |
 | `--add` | put the new notes into `corpus/fuzz` |
 
@@ -65,7 +65,7 @@ more than one cause:
   a feature that none of the known notes has, the report says so. Then it may be another fault, and `--known` makes a
   note of it.
 - **Probably the same as a shorter one**: the same difference in another place, such as `~~[^A]~~` when there is `[^A]`.
-  There is no note for these either, except with `--known`. If a fix of the shorter one does not fix them, the next round
+  There is no note for these either. If a fix of the shorter one does not fix them, the next round
   finds them again.
 - What the quick way got wrong, what the capture tool rejects, and notes to which Obsidian gave **no answer**. Some
   never finish rendering, and are not cases for that reason.

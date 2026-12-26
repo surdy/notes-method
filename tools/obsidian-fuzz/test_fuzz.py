@@ -309,7 +309,7 @@ class Rounds(unittest.TestCase):
             patch.start()
             self.addCleanup(patch.stop)
 
-    def capture(self, work, judge, jobs, notes, turn):
+    def capture(self, work, judge, jobs, notes, number):
         self.captured.append(notes)
         looking = look.Look(FakeObsidian(), judge, threading.Event())
         found = looking({f"c{at}": text for at, text in enumerate(notes.values())})
@@ -333,7 +333,10 @@ class Rounds(unittest.TestCase):
             self.assertIn(part, report)
 
     def test_a_known_group_gets_a_note_if_asked(self):
-        self.fuzz("--known")
+        self.fuzz()
+        before = sum(map(len, self.captured))
+        self.fuzz("--known")  # goes on with the same round
+        self.assertEqual(sum(map(len, self.captured)), before + 1)
         self.assertEqual({name.split("/")[0] for name in self.notes(self.work / "notes")}, {"tags", "no-answer", "list-items"})
 
     def test_a_note_given_by_hand_gets_a_case_also_in_a_known_group(self):
