@@ -1290,7 +1290,7 @@ fn index(name: &str) -> Option<u32> {
 }
 
 /// As JavaScript prints it.
-fn push_number(text: &mut String, number: f64) -> Read<()> {
+pub(crate) fn push_number(text: &mut String, number: f64) -> Read<()> {
     /// `write!` alone would ask for memory that may not be there.
     struct Out<'t>(&'t mut String);
     impl Write for Out<'_> {

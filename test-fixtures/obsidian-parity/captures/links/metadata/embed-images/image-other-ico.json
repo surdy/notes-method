@@ -1,0 +1,27 @@
+{
+ "cache": {
+  "embeds": [
+   {
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 0, "col": 13, "offset": 13}
+    },
+    "link": "buoy.ico",
+    "original": "![[buoy.ico]]",
+    "displayText": "buoy.ico"
+   }
+  ],
+  "sections": [
+   {
+    "type": "paragraph",
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 0, "col": 13, "offset": 13}
+    }
+   }
+  ],
+  "v": 2
+ },
+ "resolvedLinks": {"shared/shed/buoy.ico": 1},
+ "unresolvedLinks": {}
+}

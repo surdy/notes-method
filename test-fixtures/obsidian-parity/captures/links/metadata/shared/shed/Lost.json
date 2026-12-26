@@ -1,0 +1,38 @@
+{
+ "cache": {
+  "links": [
+   {
+    "position": {
+     "start": {"line": 0, "col": 3, "offset": 3},
+     "end": {"line": 0, "col": 21, "offset": 21}
+    },
+    "link": "Nowhere at all",
+    "original": "[[Nowhere at all]]",
+    "displayText": "Nowhere at all"
+   }
+  ],
+  "embeds": [
+   {
+    "position": {
+     "start": {"line": 0, "col": 26, "offset": 26},
+     "end": {"line": 0, "col": 45, "offset": 45}
+    },
+    "link": "Nowhere at all",
+    "original": "![[Nowhere at all]]",
+    "displayText": "Nowhere at all"
+   }
+  ],
+  "sections": [
+   {
+    "type": "paragraph",
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 0, "col": 45, "offset": 45}
+    }
+   }
+  ],
+  "v": 2
+ },
+ "resolvedLinks": {},
+ "unresolvedLinks": {"Nowhere at all": 2}
+}
