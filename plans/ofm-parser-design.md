@@ -796,7 +796,7 @@ of the package are there too, so they are rules here:
 - `? a` with a list below has only the key, and the list is dropped.
 - An unclosed text whose last character is an escaped quote ends there: `a: "b\"`, and `a: 'two / empty: ''`.
 - A key in brackets behind a blank line or a comment is malformed, but not as the first key, or below a key without a value.
-- A tab alone on the line below a key without a value is malformed. So is a last line of white space, below blank lines and comments too, if its tab is no further in than the key. That is by the package, and no capture has it.
+- A tab alone on the line below a key without a value is malformed, if it is no further in than the key and another key of the same mapping follows. So is a last line of white space, below blank lines and comments too, if its tab is no further in than the key. That is by the package, and no capture has it.
 - A comment without a space, `#b`, between a key and its text lets that go on as far out as the comment is. So `a: / #b / __c / d: 1` is malformed, and with `# b` it is not. Obsidian does the same, by `properties/malformed-yaml-comment-touching-below-key` and its neighbours.
   Any comment that is right below an empty line, at the start of its line, does so too: `a:`, an empty line, `# b`, `  c`, `d: 1`, by a capture that is not in the corpus yet. With a CRLF it does not, by the package.
 - An alias counts: a hundred of one anchor are too many, and one in an anchor counts for each alias of that. So does an empty value, but not a list or a mapping without any text in it, such as `[]`.

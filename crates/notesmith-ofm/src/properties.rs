@@ -55,7 +55,7 @@ impl Node {
     /// And was none of the others before it became a key.
     fn is_text(&self) -> bool {
         let is_text = matches!(self.kept, Kept::There(_) | Kept::Own(_));
-        is_text && !self.is_alias() && matches!(self.was, Was::Text | Was::Other)
+        is_text && matches!(self.was, Was::Text | Was::Other)
     }
 }
 
@@ -708,7 +708,6 @@ impl<'s> Properties<'s> {
             }
             next = Some(*value);
             if last.is_mapping {
-                last.marks_of_key = 0;
                 let key_node = self.node(*key);
                 let is_block = key_node.is_some_and(|key| key.was == Was::Block);
                 let is_marked = is_block || key_node.is_some_and(Node::is_alias);

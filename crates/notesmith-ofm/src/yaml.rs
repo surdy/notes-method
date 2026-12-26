@@ -365,7 +365,7 @@ impl<'s> Reader<'s, '_> {
                 let touches = !self.is_space(1);
                 // One at the start of a line, and right below an empty one.
                 let above = self.text.get(..self.at).unwrap_or_default();
-                let is_apart = self.at == self.line && above.ends_with("\n\n");
+                let is_apart = above.ends_with("\n\n");
                 if is_new && (touches || is_apart) {
                     let least = self.comment.unwrap_or(isize::MAX);
                     self.comment = Some(self.column().min(least));
@@ -692,17 +692,13 @@ impl<'s> Reader<'s, '_> {
                 let is_list = is_value && self.column() == parent && self.is_mark(b'-');
                 if self.is_end() || (self.column() <= parent && !is_list) {
                     // A last line of white space alone counts as if there were something in it.
-                    if self.is_end() && !is_key && self.starts_line(self.at)? {
+                    if self.is_end() && self.starts_line(self.at)? {
                         self.check_tab(parent)?;
                     }
-                    let can_be_wrong = parent == 0 && !is_key && is_value && !self.is_end();
-                    if can_be_wrong && self.is_tab_below(from) {
+                    let is_next = is_value && !is_key && !self.is_end() && self.column() == parent;
+                    if is_next && self.is_tab_below(from, parent) {
                         return Err(Stop::Malformed);
                     }
-                    return self.empty(outer, from).map(Next::Value);
-                }
-                // The `:` of a key of nothing.
-                if is_key && self.is_mark(b':') {
                     return self.empty(outer, from).map(Next::Value);
                 }
                 self.check_tab(parent)?;
@@ -716,7 +712,7 @@ impl<'s> Reader<'s, '_> {
             if has_tab && can_nest && !marks.are_none() {
                 return Err(Stop::Malformed);
             }
-            // Also behind an anchor or a tag of that key.
+            // The `:` of a key of nothing, also behind an anchor or a tag of that.
             if is_key && is_below && self.is_mark(b':') {
                 return self.empty(outer.and(marks)?, self.at).map(Next::Value);
             }
@@ -728,15 +724,18 @@ impl<'s> Reader<'s, '_> {
         }
     }
 
-    /// The next line has a tab at its start and nothing else, by properties/boundary-yaml-tab-alone.
-    fn is_tab_below(&mut self, from: usize) -> bool {
+    /// The next line has nothing but white space, and a tab no further in than the key, by
+    /// properties/boundary-yaml-tab-alone. That is wrong if the next key of the same mapping follows.
+    fn is_tab_below(&mut self, from: usize, parent: isize) -> bool {
         self.steps.add(self.at - from);
         let below = self.text.get(from..self.at).unwrap_or_default();
         let ending = below.find(['\n', '\r']).unwrap_or(below.len());
         let below = below.get(ending..).unwrap_or_default();
         let after_ending = below.strip_prefix("\r\n").or(below.get(1..));
         let below = after_ending.unwrap_or_default();
-        below.starts_with('\t') && {
+        let spaces = below.len() - below.trim_start_matches(' ').len();
+        let has_tab = below.as_bytes().get(spaces) == Some(&b'\t');
+        has_tab && column(0, spaces) <= parent && {
             let after = below.trim_start_matches([' ', '\t']);
             after.starts_with(['\n', '\r'])
         }

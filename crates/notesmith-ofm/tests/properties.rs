@@ -593,7 +593,14 @@ fn keys() {
         ("? a\n \t", "{a: null}"),
         ("? a\n- b\n\t", "{a: null}"),
         ("a:\n  b:\n   \t", "{a: {b: null}}"),
+        ("a:\n      #b\n  c\n  d\ne: 1", r#"{a: "c d", e: 1}"#),
+        ("a:\n#b\n  c:\n   d\nf: 1", r#"{a: {c: "d"}, f: 1}"#),
+        ("? [a]\n  &x \"b: 2\"\n  : c", r#"{[ a ]: null, : "c"}"#),
+        ("? [a]\n  [\"b]: 2\", c]\n  : c", r#"{[ a ]: null, : "c"}"#),
         ("a:\n\n\t# b", "{a: null}"),
+        ("a:\n  b:\n\t\nc: 1", "{a: {b: null}, c: 1}"),
+        ("a:\n-\n\t\n- c", r#"{a: [null, "c"]}"#),
+        ("a:\n  b:\n   \t\n  c: 1", "{a: {b: null, c: 1}}"),
         ("a:\n\t\n\n", "{a: null}"),
         ("? a\n: b\n\t", r#"{a: "b"}"#),
     ]);
@@ -601,7 +608,14 @@ fn keys() {
         // An open text goes on over a blank line, so an escaped quote before that is not its last character.
         "a: \"b\\\"\n\nd: \"e\"",
         "a: 'b''\n\nd: 'e'",
+        "a\n  : 1",
+        "\"a\"\n  : 1",
+        "[a]\n  : 1",
+        "- a\n  : 1",
         "a:\n\n\t",
+        "a:\n  b:\n\t\n  c: 1",
+        "a:\n  b:\n  \t\n  c: 1",
+        "a:\n  ?\n  \t",
         "a:\r\n# b\r\n\t ",
         "a:\n  b:\n  \t",
         "a:\n  -\n \t",
@@ -664,6 +678,32 @@ fn names_of_keys_have_lines() {
         &format!("['{long} {end}', b]"),
         &format!("[\n  '{long}\n    {end}',\n  b\n]"),
     );
+    let wide = "&abcdefghijkl";
+    // In quotes in a word, but not in an escape, nor in a character of two halves.
+    for (count, first, second) in [
+        (72, "\\\"", "bbb, "),
+        (73, "", "\\\"bbb, "),
+        (72, "😀", "😀😀, "),
+        (74, "", "😀😀😀, "),
+    ] {
+        let start = "a".repeat(count);
+        check_name(
+            &format!("[\"{start}{first}{second}\"]"),
+            &format!("[\n  \"{start}{first}\\\n    {second}\"\n]"),
+        );
+    }
+    // An alias as a key has a line of its own, and takes no room.
+    let alias = read(&format!("b: {wide} 1\n? {{*abcdefghijkl : {}}}", word(16)));
+    assert!(
+        alias.contains(&format!("  : {}\n    abcd\n", word(15))),
+        "{alias}"
+    );
+    // There is room for 20, however far in.
+    let (open, close) = ("[".repeat(20), "]".repeat(20));
+    let name = read(&format!("? {open}{}{close}", word(8)));
+    let lines = name.lines().filter(|line| line.contains("abcd"));
+    let lines: Vec<_> = lines.map(str::trim).collect();
+    assert_eq!(lines, ["abcd", &word(4), &word(3)]);
     // Not in two, and not before a value.
     let spaces = long.replace(' ', "  ");
     check_name(
@@ -713,6 +753,55 @@ fn names_of_keys_have_lines() {
             word(14)
         ),
     );
+    // The same with a wide one, for a list, a text and a value, and with a key, which counts instead.
+    let broken = |count: usize, spaces: usize| {
+        format!("{}\n{}{}", word(13), " ".repeat(spaces), word(count))
+    };
+    for (yaml, name) in [
+        (
+            format!("[{wide} b, [{}]]", word(15)),
+            format!("[\n  {wide} b,\n  [\n      {}\n    ]\n]", broken(2, 8)),
+        ),
+        (
+            format!("[{wide} b, {}]", word(16)),
+            format!("[\n  {wide} b,\n  {}\n]", broken(3, 4)),
+        ),
+        (
+            format!("[{wide} [b], {}]", word(16)),
+            format!("[\n  {wide} [ b ],\n  {}\n]", broken(3, 4)),
+        ),
+        (
+            format!("{{? {wide} [a] : {}}}", word(16)),
+            format!("{{\n  ? {wide} [ a ]\n  : {}\n}}", broken(3, 4)),
+        ),
+        (
+            format!("{{{wide} a: [{}]}}", word(15)),
+            format!("{{\n  {wide} a:\n    [\n      {}\n    ]\n}}", broken(2, 8)),
+        ),
+        (
+            format!("{{a: {wide} b, c: [{}]}}", word(15)),
+            format!(
+                "{{\n  a: {wide} b,\n  c:\n    [\n      {}\n        abcd\n    ]\n}}",
+                word(14)
+            ),
+        ),
+        (
+            format!("{{{wide} a: b, ? [c] : {}}}", word(16)),
+            format!(
+                "{{\n  {wide} a: b,\n  ? [ c ]\n  : {}\n    abcd\n}}",
+                word(15)
+            ),
+        ),
+        (
+            format!("[{wide} {{a: {}}}]", word(16)),
+            format!(
+                "[\n  {wide} {{\n      a: {}\n        abcd\n    }}\n]",
+                word(15)
+            ),
+        ),
+    ] {
+        check_name(&yaml, &name);
+    }
     let word = "a".repeat(90);
     check_name(
         &format!("[a {word} b c, b]"),
@@ -744,7 +833,21 @@ fn names_of_keys_have_lines() {
             "{\n  a:\n    # n\n    1,\n  b: 2\n}",
         ),
         ("? a:\n\n    - 1\n", "{\n  a:\n\n    [ 1 ]\n}"),
+        ("? - - a # n\n", "[\n  [\n      a # n\n    ]\n]"),
+        ("? - a: 1 # n\n", "[\n  {\n      a: 1 # n\n    }\n]"),
+        (
+            "? a:\n    - 1 # n\n",
+            "{\n  a:\n    [\n      1 # n\n    ]\n}",
+        ),
+        (
+            "? a:\n    - 1 # n\n  b: 2\n",
+            "{\n  a:\n    [\n      1 # n\n    ],\n  b: 2\n}",
+        ),
         ("? [&a#b c]\n", "[ &a#b c ]"),
+        ("? [x,\n &a#b c]\n", "[ x, &a#b c ]"),
+        ("? [\"-\", '?']\n", "[ \"-\", '?' ]"),
+        ("? -\n\n  - b\n", "[ , b ]"),
+        ("? -\n  # n\n  - b\n", "[\n  , # n\n  b\n]"),
         ("? [!t [b], &x {b: 1}]\n", "[ !t [ b ], &x { b: 1 } ]"),
         ("? b\":: c\n", "{ 'b\":': c }"),
         (
