@@ -193,6 +193,7 @@ fn each_request_fails() {
     const SIZE: usize = if IS_SLOW { 1 << 6 } else { 1 << 9 };
     let mut notes = [common::all(SIZE), common::deep(SIZE)].concat();
     notes.push(("one of each", ONE_OF_EACH.into()));
+    notes.extend(RAW_HTML.map(|text| ("HTML", text.into())));
     let words = "ab cd ".repeat(30);
     notes.extend(NAMES_OF_KEYS.map(|yaml| {
         let yaml = yaml
@@ -227,6 +228,16 @@ const ONE_OF_EACH: &str = "\u{feff}---\ntags: [a, 'b #c']\nlink: \"[[d#e|f]]\"\n
     | i | j |\n|:-:|--:|\n| k | \u{5d0} |\n| l |\n\n\
     m[^N\u{3a3}] n[^N\u{3a3}] o^[p [^n\u{3c3}] ^[q]] [r *t ==[[u]]== s*](v)\n\n[^N\u{3a3}]: w\n\n    x ^y\n\n\
     $z$ $$a$$ %%b%% <b>c</b>\n\n$$\nd\n$$\n\n%%\ne\n%%\n\n```rust f\ng\n```\n\n    h\n\n***\n\n<div>\ni\n</div>\n\nj\n^k\n";
+
+/// Attributes that are read and written anew, elements that start again, moves and end in others, and cells with directions.
+const RAW_HTML: [&str; 5] = [
+    "<table><tr><td>1<table><td>\u{5d0}<td>2</table>b<td>&amp; c<th></table>",
+    "a <b class=\"tag c math\" STYLE='color: red; position: fixed; width: 1px' id=\"&copy;d\" data-E=\"&lt;&#x66;\" onclick=g title=\"\u{5d0}&quot;\">h\n\n\
+     **i** <i>j [[k|l <u>m]] [n </b>](o)\n\n> p <code>q\n\n- r</i>\n\n<pre><code>s</code></pre>\n",
+    "<iframe src=\" java&#115;cript:a &amp; b\"></iframe><iframe src=\"https://a.b/?c&amp;d\"></iframe><textarea>e &lt; <b> `f`</textarea><svg><b></svg>\n",
+    "<a href=\"&#104;ttps://a.b\">c <div><div><p>d <a href=e>f</a> g</p></div></div>\n\nh </a></p><img srcset=\"i 1x, j&amp;k 2x\">\n",
+    "| a | <b>c |\n|---|---|\n| <i>d | </table> [e](f) |\n\n<select><option>g<option>h</select> <marquee><b>i</marquee>j <ul><li>k<li>l\n",
+];
 
 /// Lists and mappings as keys, which are written again as the package `yaml` does it: in lines, with long texts folded,
 /// and with their anchors, tags, aliases and comments. `WORDS` is long, and `WORD` too, without a space.
