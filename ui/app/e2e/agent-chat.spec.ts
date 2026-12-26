@@ -43,7 +43,9 @@ async function installFakeBridge(page: Page): Promise<void> {
 					calls.agent_start += 1;
 					return {
 						sessionId: SID,
+						folderCommands: ['.github/hooks/a.json'],
 						models: {
+							realModels: true,
 							current: 'gpt-4o',
 							options: [
 								{ id: 'gpt-4o', name: 'GPT-4o' },
@@ -82,6 +84,12 @@ async function installFakeBridge(page: Page): Promise<void> {
 						10
 					);
 					return true;
+				case 'agent_set_read_only':
+					return {
+						acpSessionId: null,
+						folderCommands: args.readOnly ? [] : ['.github/hooks/b.json'],
+						folderCommandsIncomplete: true
+					};
 				default:
 					return null;
 			}
@@ -159,6 +167,11 @@ test('streams an agent turn through a write-permission grant to completion', asy
 	await expect(agentPicker).toBeVisible();
 	await expect(agentPicker).toHaveValue('copilot');
 
+	// Before the first message, the user learns what the agent runs by itself.
+	const note = page.getByRole('note').filter({ hasText: 'by itself' });
+	await expect(note).toContainText('Copilot runs commands from this vault by itself.');
+	await expect(note).toContainText('.github/hooks/a.json');
+
 	// Compose and send a prompt.
 	const composer = page.getByPlaceholder('Message the agent…');
 	await composer.fill('Summarise this week');
@@ -203,4 +216,24 @@ test('streams an agent turn through a write-permission grant to completion', asy
 	expect(recorded.calls.createThread).toBe(1);
 	expect(recorded.calls.agent_start).toBe(1);
 	expect(recorded.calls.agent_prompt).toBe(1);
+});
+
+test('looks again for commands in the vault when the mode changes', async ({ page }) => {
+	await installFakeBridge(page);
+	await mockTranscripts(page);
+	await page.goto('/app/agent-harness');
+	const note = page.getByRole('note').filter({ hasText: 'by itself' });
+	await expect(note).toContainText('.github/hooks/a.json');
+	await expect(note).not.toContainText('could not');
+
+	await page.locator('.mode-pill').click();
+	await page.getByRole('menuitemradio', { name: /Agent/ }).first().click();
+	await expect(note).toContainText('.github/hooks/b.json');
+	await expect(note).not.toContainText('a.json');
+	await expect(note).toContainText('Notesmith could not look at everything');
+
+	await page.locator('.mode-pill').click();
+	await page.getByRole('menuitemradio', { name: /Ask/ }).first().click();
+	await expect(note).not.toContainText('.json');
+	await expect(note).toContainText('Notesmith could not look for all commands that Copilot runs');
 });

@@ -150,7 +150,11 @@ fn format_job_line(job: &Value) -> String {
                 Some(n) => format!(" ({n} writes)"),
                 None => String::new(),
             };
-            format!("last: {status_label} {at}{writes}")
+            let warning = match last_run.get("warning").and_then(Value::as_str) {
+                Some(warning) => format!("  warning: {warning}"),
+                None => String::new(),
+            };
+            format!("last: {status_label} {at}{writes}{warning}")
         }
         None => "last: never".to_string(),
     };
@@ -277,9 +281,9 @@ mod tests {
         // Singular for a single write.
         let one = format_job_line(&json!({
             "name": "x", "enabled": true, "every": "5m", "valid": true, "running": false,
-            "last_run": { "status": "succeeded", "at": "t", "writes": 1 }
+            "last_run": { "status": "succeeded", "at": "t", "writes": 1, "warning": "look" }
         }));
-        assert!(one.contains("(1 write)"), "{one}");
+        assert!(one.contains("(1 write)  warning: look"), "{one}");
     }
 
     #[test]

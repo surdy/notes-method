@@ -73,6 +73,21 @@ describe('the bridge to the desktop app', () => {
 		}
 	});
 
+	it('gets the commands in the vault with a new mode, but not from an older app', async () => {
+		const found = { acpSessionId: 'x', folderCommands: ['a.json'], folderCommandsIncomplete: true };
+		for (const [answer, expected] of [
+			[found, found],
+			['x', { acpSessionId: 'x' }],
+			[null, { acpSessionId: null }]
+		]) {
+			const invoke = vi.fn(async () => answer);
+			const client = withTauri({ core: { invoke }, event: { listen: vi.fn() } });
+			expect(await client.setReadOnly('s', false)).toEqual(expected);
+			const args = { sessionId: 's', readOnly: false, detailed: true };
+			expect(invoke).toHaveBeenCalledWith('agent_set_read_only', args);
+		}
+	});
+
 	it('still listens if the window has no known name', () => {
 		const listen = vi.fn(async (..._args: unknown[]) => () => {});
 		withTauri({ core: { invoke: vi.fn() }, event: { listen } }).onEvent(() => {});

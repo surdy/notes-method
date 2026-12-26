@@ -312,6 +312,7 @@ fn record_missed_run(ctx: &RunnerCtx, job_name: &str, after: &[String]) {
             duration_ms: None,
             writes: None,
             sections_written: None,
+            warning: None,
             last_success: None, // derived by the store
         },
     ) {
@@ -481,6 +482,14 @@ async fn execute_job(
             run_agent_job(&ctx.notesmith_bin, &root, agent, timeout, &env).await
         }
     };
+    // Whatever the outcome is.
+    let warning = match (&run_result, action) {
+        (Ok(outcome), JobAction::Agent(_)) => outcome.warning().map(str::to_string),
+        _ => None,
+    };
+    if let Some(warning) = &warning {
+        tracing::warn!(vault = %ctx.vault_name, job = %job_name, "{warning}");
+    }
     let (base_status, exit_code, duration, base_failure) = match run_result {
         Ok(outcome) => {
             let status = if outcome.timed_out {
@@ -570,6 +579,7 @@ async fn execute_job(
             duration_ms: Some(duration.as_millis().min(u64::MAX as u128) as u64),
             writes,
             sections_written,
+            warning,
             last_success: None, // derived by the store
         },
     ) {
@@ -1116,6 +1126,7 @@ command = "job.sh"
                     duration_ms: Some(1),
                     writes: None,
                     sections_written: None,
+                    warning: None,
                     last_success: None,
                 },
             )
@@ -1154,7 +1165,8 @@ agent = { prompt = "daily-note", allow_writes = true }
         // The stub stands in for the notesmith CLI: no LLM runs in tests.
         write_executable(
             &ctx.notesmith_bin.clone(),
-            "#!/bin/sh\necho \"$@\" > agent-invocation\n",
+            "#!/bin/sh\necho \"$@\" > agent-invocation\necho other >&2\n\
+             echo 'notesmith warning: look at this' >&2\n",
         );
 
         runner_pass(&state, &ctx, Utc::now(), &mut HashSet::new()).await;
@@ -1170,6 +1182,7 @@ agent = { prompt = "daily-note", allow_writes = true }
         let record = ctx.store.get("daily-briefing").unwrap();
         assert_eq!(record.status, JobRunStatus::NoWrites);
         assert_eq!(record.writes, Some(0));
+        assert_eq!(record.warning.as_deref(), Some("look at this"));
         assert_eq!(record.last_success, None, "NoWrites never stamps success");
         assert_eq!(
             event_rx.recv().await.unwrap().event_type,
@@ -1284,6 +1297,7 @@ after = ["calendar-sync"]
                     duration_ms: Some(1),
                     writes: None,
                     sections_written: None,
+                    warning: None,
                     last_success: None,
                 },
             )
@@ -1302,6 +1316,7 @@ after = ["calendar-sync"]
                     duration_ms: Some(1),
                     writes: None,
                     sections_written: None,
+                    warning: None,
                     last_success: None,
                 },
             )

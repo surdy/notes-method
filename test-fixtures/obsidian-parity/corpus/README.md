@@ -116,6 +116,8 @@ well-known example of a Mermaid diagram in `tools/obsidian-capture/test_e2e.py`.
   quotes, those from the 512th on are beside each other, because Chrome puts no element deeper. The
   judge refuses such pages from a candidate, so `boundary-nested-quotes-1000` passes only with one
   that does the same.
+  The same goes for callouts, which take two elements each, and three if they nest in titles:
+  `large-inputs/boundary-nested-callouts-300` and `…-callout-titles-300` are past it.
 - **How deep lists and mappings nest in properties** is in `large-inputs/…-size-…`, with 300 levels, and
   1,000 for lists, which lose all properties. In between Obsidian has no fixed limit. The same note
   kept its properties or lost them by what else was in the vault, so do not add a case there.

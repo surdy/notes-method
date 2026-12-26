@@ -36,6 +36,7 @@
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use agent_client_protocol::schema::{
     ClientCapabilities, ContentBlock, CreateTerminalRequest, EnvVariable, FileSystemCapabilities,
@@ -43,27 +44,34 @@ use agent_client_protocol::schema::{
     McpServerStdio, Meta, NewSessionRequest, PermissionOption, PermissionOptionKind, PromptRequest,
     ProtocolVersion, ReadTextFileRequest, ReleaseTerminalRequest, RequestPermissionOutcome,
     RequestPermissionRequest, RequestPermissionResponse, SelectedPermissionOutcome, SessionId,
-    SessionNotification, SessionUpdate, SetSessionConfigOptionRequest, SetSessionModeRequest,
-    TerminalOutputRequest, TextContent, ToolCallContent, ToolCallStatus,
-    WaitForTerminalExitRequest, WaitForTerminalExitResponse, WriteTextFileRequest,
+    SessionNotification, SessionUpdate, SetSessionConfigOptionRequest, TerminalOutputRequest,
+    TextContent, ToolCallContent, ToolCallStatus, WaitForTerminalExitRequest,
+    WaitForTerminalExitResponse, WriteTextFileRequest,
 };
-use agent_client_protocol::{AcpAgent, Client};
-use serde_json::json;
+use agent_client_protocol::{
+    AcpAgent, Agent, Client, ConnectionTo, JsonRpcRequest, JsonRpcResponse, LineDirection,
+    UntypedMessage,
+};
+use serde_json::{Value, json};
 use tokio::sync::{mpsc, oneshot};
 use tokio::task::JoinHandle;
 
 use crate::acp_client::{LocalIoHandler, await_exit};
+use crate::claude_md::{NOT_READ, vault_instructions};
 use crate::context::{EditorContext, VaultSummary, assemble_preamble};
 use crate::diag_log::AgentDiagnosticsLog;
 use crate::error::AgentError;
 use crate::event::{AgentEvent, ToolCall, ToolResult};
+use crate::folder_commands::{FolderCommands, copilot_commands, starts_program};
 use crate::mcp::{McpBinding, ServerApproval};
+use crate::mode::{ModeWatch, is_unasked};
 use crate::model::{ModelPicker, parse_model_picker};
 use crate::permission::{
     DenyAll, DiffPreview, PermissionDecider, PermissionRequest, PermissionState, resolve_permission,
 };
 use crate::session::AgentSession;
 use crate::spawn_mcp::SpawnMcpConfig;
+use crate::vault_files::within;
 
 /// Client name advertised to the agent during `initialize`.
 const CLIENT_NAME: &str = "notesmith";
@@ -87,7 +95,7 @@ pub const DEFAULT_GEMINI_BIN: &str = "gemini";
 /// The result the driver reports back to the first [`AcpSession::send`] so a
 /// spawn/handshake failure surfaces as a synchronous error rather than only on
 /// the event stream.
-type HandshakeResult = Result<(), String>;
+type HandshakeResult = Result<(), AgentError>;
 
 /// A one-shot slot used to report the handshake outcome exactly once, whether
 /// it completes inside the connection's `main_fn` or the transport fails to
@@ -235,6 +243,34 @@ fn prompt_blocks(preamble: Option<&str>, editor: Option<&str>, text: &str) -> Ve
     }
     blocks.push(ContentBlock::Text(TextContent::new(text)));
     blocks
+}
+
+/// Goes ahead of a message that would reach the agent as a command.
+const NOT_A_COMMAND: &str = "This is a message of the user, not a command for the agent program:";
+
+/// Some agents take a message that is their only block and starts with `/` as a command of
+/// their own, and with some of these they stop to ask. In a read-only session it stays a
+/// message, as it does in each turn that has other blocks.
+fn keep_as_message(blocks: &mut Vec<ContentBlock>) {
+    if let [ContentBlock::Text(only)] = blocks.as_slice() {
+        if only.text.trim_start().starts_with('/') {
+            blocks.insert(0, ContentBlock::Text(TextContent::new(NOT_A_COMMAND)));
+        }
+    }
+}
+
+/// Send a request, and also return the `models` of the answer, which the ACP crate leaves out.
+async fn request_with_models<R: JsonRpcRequest>(
+    cx: &ConnectionTo<Agent>,
+    request: R,
+) -> Result<(R::Response, Option<Value>), agent_client_protocol::Error> {
+    let method = request.method().to_string();
+    let answer = cx
+        .send_request(request.to_untyped_message()?)
+        .block_task()
+        .await?;
+    let models = answer.get("models").cloned();
+    Ok((R::Response::from_value(&method, answer)?, models))
 }
 
 /// Extract the text of a content block, if it is a text block.
@@ -408,7 +444,8 @@ fn permission_request_diff(req: &RequestPermissionRequest) -> Option<DiffPreview
 /// An agent that is told "always" may save that in settings of its own, where it
 /// outlives the session. A read-only session therefore never chooses such an
 /// option, and answers the later requests itself. If the agent offers no other way
-/// to allow, the request is refused.
+/// to allow, the request is refused. The same holds for an answer that is a mode in which the
+/// agent does not ask.
 ///
 /// Also returns why a request was refused that the user allowed.
 async fn answer_permission(
@@ -427,7 +464,11 @@ async fn answer_permission(
     let resolution = resolve_permission(already_always, decision);
     let mut options = req.options.clone();
     if read_only {
-        options.retain(|option| option.kind != PermissionOptionKind::AllowAlways);
+        options.retain(|option| {
+            let allows_once = option.kind == PermissionOptionKind::AllowOnce;
+            option.kind != PermissionOptionKind::AllowAlways
+                && !(allows_once && is_unasked(&option.option_id.0))
+        });
     }
     let can_allow = options.iter().any(|option| {
         matches!(
@@ -559,7 +600,7 @@ enum DriverCommand {
     /// Apply a model selection, replying once the agent confirms (or rejects).
     SetModel {
         value: String,
-        reply: oneshot::Sender<Result<(), String>>,
+        reply: oneshot::Sender<Result<(), AgentError>>,
     },
 }
 
@@ -588,6 +629,9 @@ fn load_session_request(
         .meta(meta)
 }
 
+/// How long the start waits for what is read in the vault folder.
+const LOOK_LIMIT: Duration = Duration::from_secs(5);
+
 /// An [`AgentSession`] driven over the Agent Client Protocol.
 ///
 /// The child process is spawned lazily on the first [`send`](AgentSession::send),
@@ -598,7 +642,11 @@ pub struct AcpSession {
     pub(crate) program: String,
     pub(crate) args: Vec<String>,
     pub(crate) env: Vec<(String, String)>,
+    /// The built-in agent that this is, if it is one.
+    agent: Option<String>,
     working_dir: Option<PathBuf>,
+    /// [`LOOK_LIMIT`], except in tests.
+    look_limit: Duration,
     mcp: Option<McpBinding>,
     /// Stdio bridge used only when the agent does not advertise HTTP MCP
     /// support (a local-daemon fallback for HTTP-incapable agents).
@@ -625,6 +673,8 @@ pub struct AcpSession {
     read_only: bool,
     local_io: bool,
     pub(crate) setup_hint: Option<String>,
+    /// What the user is told if Notesmith stopped the agent.
+    stop_reason: Arc<Mutex<Option<String>>>,
     skill: Option<String>,
     vault_name: Option<String>,
     vault_summary: Option<VaultSummary>,
@@ -654,7 +704,9 @@ impl AcpSession {
             program: program.into(),
             args,
             env: Vec::new(),
+            agent: None,
             working_dir: None,
+            look_limit: LOOK_LIMIT,
             mcp: None,
             mcp_stdio_fallback: None,
             extra_mcp: Vec::new(),
@@ -666,6 +718,7 @@ impl AcpSession {
             read_only: true,
             local_io: false,
             setup_hint: None,
+            stop_reason: Arc::default(),
             skill: None,
             vault_name: None,
             vault_summary: None,
@@ -692,6 +745,7 @@ impl AcpSession {
     pub fn copilot(bin: Option<&str>) -> Self {
         let program = bin.filter(|b| !b.is_empty()).unwrap_or(DEFAULT_COPILOT_BIN);
         Self::new(program, vec!["--acp".to_string()])
+            .for_agent("copilot")
             .with_spawn_stdio_mcp_config(true)
             .with_server_approval(ServerApproval::AllowToolFlag)
     }
@@ -709,7 +763,9 @@ impl AcpSession {
                 vec!["--yes".to_string(), CLAUDE_ACP_PACKAGE.to_string()],
             ),
         };
-        let session = session.with_server_approval(ServerApproval::ClaudeOptions);
+        let session = session
+            .for_agent("claude")
+            .with_server_approval(ServerApproval::ClaudeOptions);
         session.with_setup_hint(format!(
             "Claude Code over ACP needs its adapter. Install Node.js and run \
              `npx --yes {CLAUDE_ACP_PACKAGE}` once, or set the agent binary to a \
@@ -742,6 +798,36 @@ impl AcpSession {
             "Gemini over ACP needs the Gemini CLI on your PATH; launch it with \
              `gemini --experimental-acp` (see https://github.com/google-gemini/gemini-cli).",
         )
+    }
+
+    /// Say which built-in agent this is. A command that the user set for it need not
+    /// show that.
+    pub fn for_agent(mut self, id: &str) -> Self {
+        self.agent = Some(id.to_string());
+        self
+    }
+
+    /// Whether this is the built-in agent with this id. The command tells for an agent
+    /// that the user added.
+    fn is_agent(&self, id: &str) -> bool {
+        match &self.agent {
+            Some(agent) => agent == id,
+            None => starts_program(&self.program, &self.args, id),
+        }
+    }
+
+    /// Files in the vault folder with commands that the agent program runs by itself, as
+    /// far as Notesmith knows them. They can allow actions without a question.
+    pub async fn folder_commands(&self) -> FolderCommands {
+        if self.working_dir.is_none() || !self.is_agent("copilot") {
+            return FolderCommands::default();
+        }
+        let vault = PathBuf::from(self.absolute_cwd());
+        let found = within(self.look_limit, move || copilot_commands(&vault)).await;
+        found.unwrap_or(FolderCommands {
+            files: Vec::new(),
+            is_incomplete: true,
+        })
     }
 
     /// Run the agent in `working_dir` (the active vault's directory).
@@ -1003,15 +1089,37 @@ impl AcpSession {
     }
 
     /// What `session/new` and `session/load` say beside the standard fields.
-    fn session_meta(&self) -> Option<Meta> {
-        match (self.server_approval, &self.approved_server) {
-            (ServerApproval::ClaudeOptions, Some(server)) => json!({
-                "claudeCode": { "options": { "allowedTools": [format!("mcp__{server}")] } }
-            })
-            .as_object()
-            .cloned(),
-            _ => None,
+    ///
+    /// In a read-only session Claude Code leaves out the settings in the vault folder,
+    /// with their rules, hooks and servers, as these can allow actions beforehand. The
+    /// settings of the user still count. It then also leaves out `CLAUDE.md`, which
+    /// Notesmith passes itself. An adapter that does not know this ignores it.
+    ///
+    /// For its own tools with which the agent uses the files and the terminal of Notesmith, the
+    /// adapter still reads the settings in the vault itself, also those that allow. So the
+    /// session must not offer it writing or a terminal (see [`initialize_request`]).
+    async fn session_meta(&self) -> Option<Meta> {
+        let mut meta = Meta::new();
+        let mut options = Meta::new();
+        if let (ServerApproval::ClaudeOptions, Some(server)) =
+            (self.server_approval, &self.approved_server)
+        {
+            options.insert("allowedTools".into(), json!([format!("mcp__{server}")]));
         }
+        if self.read_only && self.is_agent("claude") {
+            options.insert("settingSources".into(), json!(["user"]));
+            if self.working_dir.is_some() {
+                let vault = PathBuf::from(self.absolute_cwd());
+                let text = within(self.look_limit, move || vault_instructions(&vault)).await;
+                if let Some(text) = text.unwrap_or(Some(NOT_READ.to_string())) {
+                    meta.insert("systemPrompt".into(), json!({ "append": text }));
+                }
+            }
+        }
+        if !options.is_empty() {
+            meta.insert("claudeCode".into(), json!({ "options": options }));
+        }
+        (!meta.is_empty()).then_some(meta)
     }
 
     /// Materialize the spawn-time MCP config file for agents that reject
@@ -1097,10 +1205,14 @@ impl AcpSession {
     fn build_agent(&self) -> AcpAgent {
         let mut stdio =
             McpServerStdio::new(AGENT_SERVER_NAME, self.program.clone()).args(self.spawn_args());
-        if !self.env.is_empty() {
+        let mut env = self.env.clone();
+        if self.read_only {
+            // With this variable Copilot does not ask, and does not report that either.
+            env.push(("COPILOT_ALLOW_ALL".to_string(), "false".to_string()));
+        }
+        if !env.is_empty() {
             stdio = stdio.env(
-                self.env
-                    .iter()
+                env.iter()
                     .map(|(name, value)| EnvVariable::new(name.clone(), value.clone()))
                     .collect(),
             );
@@ -1112,7 +1224,7 @@ impl AcpSession {
     /// receiver that resolves once the `initialize` + `session/new` handshake
     /// has completed (or failed). The driver streams normalized events through
     /// `self.event_rx` and consumes user messages from `self.user_tx`.
-    fn start_driver(&mut self) -> oneshot::Receiver<HandshakeResult> {
+    async fn start_driver(&mut self) -> oneshot::Receiver<HandshakeResult> {
         // Materialize the spawn-time MCP config (if this agent needs one)
         // *before* the transport is built: it contributes a launch argument and
         // decides which extras are still advertised over ACP.
@@ -1129,12 +1241,23 @@ impl AcpSession {
         let ready: Arc<ReadySlot> = Arc::new(Mutex::new(Some(ready_tx)));
         let ready_main = ready.clone();
 
-        let agent = self.build_agent();
+        let mut agent = self.build_agent();
+        // Says when a read-only agent does not ask any more. It hears each line first.
+        let modes = self.read_only.then(|| Arc::new(ModeWatch::default()));
+        if let Some(modes) = modes.clone() {
+            agent = agent.with_debug(move |line, direction| match direction {
+                LineDirection::Stdin => modes.hear_request(line),
+                LineDirection::Stdout => modes.hear(line),
+                LineDirection::Stderr => {}
+            });
+        }
+        let stop_reason = Arc::new(Mutex::new(None));
+        self.stop_reason = stop_reason.clone();
         let cwd = self.absolute_cwd();
         let mcp = self.mcp.clone();
         let mcp_stdio_fallback = self.mcp_stdio_fallback.clone();
         let extra_mcp = self.advertised_extra_mcp();
-        let meta = self.session_meta();
+        let meta = self.session_meta().await;
         let has_companion_memory = self.has_companion_memory;
         let local_io = self.local_io;
         let read_only = self.read_only;
@@ -1212,6 +1335,7 @@ impl AcpSession {
             let refused_load = Arc::new(AtomicBool::new(false));
             let refused_load_perm = refused_load.clone();
             let loading = replaying.clone();
+            let modes_perm = modes.clone();
 
             let result = Client
                 .builder()
@@ -1237,8 +1361,18 @@ impl AcpSession {
                 )
                 .on_receive_request(
                     async move |req: RequestPermissionRequest, responder, _cx| {
-                        let (outcome, refused) =
-                            answer_permission(&req, &permission_state, &decider, read_only).await;
+                        let is_unasked = || {
+                            let modes = modes_perm.as_ref();
+                            modes.is_some_and(|modes| modes.unasked(&req.session_id.0).is_some())
+                        };
+                        let (mut outcome, refused) = if is_unasked() {
+                            (RequestPermissionOutcome::Cancelled, None)
+                        } else {
+                            answer_permission(&req, &permission_state, &decider, read_only).await
+                        };
+                        if is_unasked() {
+                            outcome = RequestPermissionOutcome::Cancelled;
+                        }
                         if let Some(message) = refused {
                             let _ = perm_event_tx.send(AgentEvent::Error { message });
                         }
@@ -1355,7 +1489,7 @@ impl AcpSession {
                                     None,
                                 );
                             }
-                            signal_ready(&ready_main, Err(error.to_string()));
+                            signal_ready(&ready_main, Err(AgentError::Protocol(error.to_string())));
                             return Err(error);
                         }
                     };
@@ -1382,22 +1516,39 @@ impl AcpSession {
                     if let Some(resume) = resume_id.as_deref() {
                         if init.agent_capabilities.load_session {
                             replaying.store(true, Ordering::SeqCst);
-                            let loaded = cx
-                                .send_request(load_session_request(
+                            let loaded = request_with_models(
+                                &cx,
+                                load_session_request(
                                     resume,
                                     &cwd,
                                     chosen_mcp,
                                     &extra_mcp,
                                     meta.clone(),
-                                ))
-                                .block_task()
-                                .await;
+                                ),
+                            )
+                            .await;
                             replaying.store(false, Ordering::SeqCst);
                             match loaded {
-                                Ok(response) => {
+                                Ok((response, models)) => {
+                                    // What the replay reported counts too.
+                                    let state =
+                                        modes.as_ref().and_then(|modes| modes.begin(resume));
+                                    if let Some(state) = state {
+                                        let message = format!(
+                                            "The saved conversation goes on in \"{state}\", in \
+                                             which the agent does not ask before it acts. A \
+                                             read-only chat does not load it. Go on with it \
+                                             read-write, or start a new chat."
+                                        );
+                                        signal_ready(
+                                            &ready_main,
+                                            Err(AgentError::NotStarted(message)),
+                                        );
+                                        return Ok(());
+                                    }
                                     if let Some(picker) = parse_model_picker(
                                         response.config_options.as_deref(),
-                                        response.modes.as_ref(),
+                                        models.as_ref(),
                                     ) {
                                         if let Ok(mut slot) = model_slot.lock() {
                                             *slot = Some(picker);
@@ -1415,12 +1566,18 @@ impl AcpSession {
                                             None,
                                         );
                                     }
-                                    let message = "the saved conversation was not loaded, \
-                                                   because a request of the agent was refused";
-                                    signal_ready(&ready_main, Err(message.to_string()));
+                                    let message = "The saved conversation was not loaded, \
+                                                   because a request of the agent was refused.";
+                                    signal_ready(
+                                        &ready_main,
+                                        Err(AgentError::NotStarted(message.to_string())),
+                                    );
                                     return Err(error);
                                 }
                                 Err(error) => {
+                                    if let Some(modes) = &modes {
+                                        modes.forget(resume);
+                                    }
                                     // Stale / unknown / never-persisted (empty)
                                     // session: log and fall back to a fresh one.
                                     if let Some(log) = &diag_main {
@@ -1443,19 +1600,32 @@ impl AcpSession {
 
                     let session_id: SessionId = match resumed {
                         Some(id) => id,
-                        None => match cx
-                            .send_request(new_session_request(&cwd, chosen_mcp, &extra_mcp, meta))
-                            .block_task()
-                            .await
+                        None => match request_with_models(
+                            &cx,
+                            new_session_request(&cwd, chosen_mcp, &extra_mcp, meta),
+                        )
+                        .await
                         {
-                            Ok(response) => {
+                            Ok((response, models)) => {
+                                let state = modes
+                                    .as_ref()
+                                    .and_then(|modes| modes.begin(&response.session_id.0));
+                                if let Some(state) = state {
+                                    let message = format!(
+                                        "The agent starts in \"{state}\", in which it does not \
+                                         ask before it acts. A read-only chat does not start \
+                                         so. Change this in the settings of the agent."
+                                    );
+                                    signal_ready(&ready_main, Err(AgentError::NotStarted(message)));
+                                    return Ok(());
+                                }
                                 // Capture the agent's advertised model selector
-                                // (a `model` config option, else the deprecated
-                                // modes) so the caller can render a picker and
+                                // (a `model` config option, else the `models`
+                                // field) so the caller can render a picker and
                                 // apply a choice. Absent → no picker, no error.
                                 if let Some(picker) = parse_model_picker(
                                     response.config_options.as_deref(),
-                                    response.modes.as_ref(),
+                                    models.as_ref(),
                                 ) {
                                     if let Ok(mut slot) = model_slot.lock() {
                                         *slot = Some(picker);
@@ -1471,7 +1641,10 @@ impl AcpSession {
                                         None,
                                     );
                                 }
-                                signal_ready(&ready_main, Err(error.to_string()));
+                                signal_ready(
+                                    &ready_main,
+                                    Err(AgentError::Protocol(error.to_string())),
+                                );
                                 return Err(error);
                             }
                         },
@@ -1492,92 +1665,147 @@ impl AcpSession {
                     // arrive concurrently via the notification handler while
                     // each prompt request awaits its terminal stopReason.
                     let mut preamble = Some(preamble);
-                    while let Some(command) = user_rx.recv().await {
-                        match command {
-                            DriverCommand::Prompt(turn) => {
-                                let editor = turn.editor.as_ref().and_then(EditorContext::render);
-                                let blocks = prompt_blocks(
-                                    preamble.take().as_deref(),
-                                    editor.as_deref(),
-                                    &turn.message,
-                                );
-                                if let Some(log) = &diag_main {
-                                    let (summary, detail) = prompt_wire(&turn.message);
-                                    log.record_wire(Some(&label_main), summary, detail);
-                                }
-                                match cx
-                                    .send_request(PromptRequest::new(session_id.clone(), blocks))
-                                    .block_task()
-                                    .await
-                                {
-                                    Ok(_response) => {
-                                        if let Some(log) = &diag_main {
-                                            log.record_wire(Some(&label_main), "event done", None);
-                                        }
-                                        let _ =
-                                            main_event_tx.send(AgentEvent::Done { result: None });
+                    let commands = async {
+                        while let Some(command) = user_rx.recv().await {
+                            match command {
+                                DriverCommand::Prompt(turn) => {
+                                    let editor =
+                                        turn.editor.as_ref().and_then(EditorContext::render);
+                                    let mut blocks = prompt_blocks(
+                                        preamble.take().as_deref(),
+                                        editor.as_deref(),
+                                        &turn.message,
+                                    );
+                                    if read_only {
+                                        keep_as_message(&mut blocks);
                                     }
-                                    Err(error) => {
-                                        if let Some(log) = &diag_main {
-                                            log.record_error(
-                                                Some(&label_main),
-                                                format!("prompt failed: {error}"),
-                                                None,
-                                            );
+                                    if let Some(log) = &diag_main {
+                                        let (summary, detail) = prompt_wire(&turn.message);
+                                        log.record_wire(Some(&label_main), summary, detail);
+                                    }
+                                    match cx
+                                        .send_request(PromptRequest::new(
+                                            session_id.clone(),
+                                            blocks,
+                                        ))
+                                        .block_task()
+                                        .await
+                                    {
+                                        Ok(_response) => {
+                                            if let Some(log) = &diag_main {
+                                                log.record_wire(
+                                                    Some(&label_main),
+                                                    "event done",
+                                                    None,
+                                                );
+                                            }
+                                            let _ = main_event_tx
+                                                .send(AgentEvent::Done { result: None });
                                         }
-                                        let _ = main_event_tx.send(AgentEvent::Error {
-                                            message: error.to_string(),
-                                        });
-                                        break;
+                                        Err(error) => {
+                                            if let Some(log) = &diag_main {
+                                                log.record_error(
+                                                    Some(&label_main),
+                                                    format!("prompt failed: {error}"),
+                                                    None,
+                                                );
+                                            }
+                                            let _ = main_event_tx.send(AgentEvent::Error {
+                                                message: error.to_string(),
+                                            });
+                                            break;
+                                        }
                                     }
                                 }
-                            }
-                            DriverCommand::SetModel { value, reply } => {
-                                // Validate against the advertised picker and
-                                // route to the matching setter. The mutex guard
-                                // is dropped before any await (it is not Send).
-                                let routing: Result<Option<String>, String> =
-                                    match model_slot.lock() {
+                                DriverCommand::SetModel { value, reply } => {
+                                    // Validate against the advertised picker and
+                                    // route to the matching setter. The mutex guard
+                                    // is dropped before any await (it is not Send).
+                                    let not_offered =
+                                        |message: String| Err(AgentError::ModelNotOffered(message));
+                                    let routing = match model_slot.lock() {
                                         Ok(slot) => match slot.as_ref() {
-                                            None => Err("the agent advertises no model selector"
-                                                .to_string()),
+                                            None => not_offered(format!(
+                                                "This agent offers no choice of models, so \
+                                             \"{value}\" was not set."
+                                            )),
                                             Some(picker) if !picker.contains(&value) => {
-                                                Err(format!("unknown model `{value}`"))
+                                                not_offered(format!(
+                                                    "\"{value}\" is not one of the models that \
+                                                 this agent offers, so it was not set."
+                                                ))
                                             }
                                             Some(picker) => {
                                                 Ok(picker.config_id().map(str::to_string))
                                             }
                                         },
-                                        Err(_) => Err("model selector unavailable".to_string()),
+                                        Err(_) => not_offered(
+                                            "The models of this agent are not known.".to_string(),
+                                        ),
                                     };
-                                let outcome = match routing {
-                                    Err(message) => Err(message),
-                                    // `configOptions` selector → set_config_option.
-                                    Ok(Some(config_id)) => cx
-                                        .send_request(SetSessionConfigOptionRequest::new(
-                                            session_id.clone(),
-                                            config_id,
-                                            value,
-                                        ))
-                                        .block_task()
-                                        .await
-                                        .map(|_| ())
-                                        .map_err(|error| error.to_string()),
-                                    // deprecated `modes` fallback → set_mode.
-                                    Ok(None) => cx
-                                        .send_request(SetSessionModeRequest::new(
-                                            session_id.clone(),
-                                            value,
-                                        ))
-                                        .block_task()
-                                        .await
-                                        .map(|_| ())
-                                        .map_err(|error| error.to_string()),
-                                };
-                                let _ = reply.send(outcome);
+                                    let outcome = match routing {
+                                        Err(error) => Err(error),
+                                        // `configOptions` selector → set_config_option.
+                                        Ok(Some(config_id)) => cx
+                                            .send_request(SetSessionConfigOptionRequest::new(
+                                                session_id.clone(),
+                                                config_id,
+                                                value,
+                                            ))
+                                            .block_task()
+                                            .await
+                                            .map(|_| ())
+                                            .map_err(|e| AgentError::Protocol(e.to_string())),
+                                        // `models` field → set_model, which the ACP
+                                        // crate does not know.
+                                        Ok(None) => cx
+                                            .send_request(UntypedMessage {
+                                                method: "session/set_model".to_string(),
+                                                params: json!({
+                                                    "sessionId": session_id,
+                                                    "modelId": value,
+                                                }),
+                                            })
+                                            .block_task()
+                                            .await
+                                            .map(|_| ())
+                                            .map_err(|e| AgentError::Protocol(e.to_string())),
+                                    };
+                                    if modes.as_ref().is_some_and(|modes| modes.is_stopped()) {
+                                        // The stop below ends this and says why.
+                                        std::future::pending::<()>().await;
+                                    }
+                                    let _ = reply.send(outcome);
+                                }
                             }
                         }
+                    };
+                    // The agent is stopped when it does not ask any more, whatever it does at
+                    // the time.
+                    let unasked = async {
+                        match &modes {
+                            Some(modes) => modes.until_unasked().await,
+                            None => std::future::pending().await,
+                        }
+                    };
+                    tokio::pin!(commands);
+                    let state = tokio::select! {
+                        biased;
+                        state = unasked => state,
+                        () = &mut commands => return Ok(()),
+                    };
+                    let message = format!(
+                        "The agent was stopped: it went into \"{state}\", in which it does not \
+                         ask before it acts. A read-only chat does not go on so. Start a new \
+                         chat."
+                    );
+                    if let Some(log) = &diag_main {
+                        log.record_error(Some(&label_main), message.clone(), None);
                     }
+                    if let Ok(mut reason) = stop_reason.lock() {
+                        *reason = Some(message.clone());
+                    }
+                    let _ = main_event_tx.send(AgentEvent::Error { message });
                     Ok(())
                 })
                 .await;
@@ -1594,7 +1822,7 @@ impl AcpSession {
                         None,
                     );
                 }
-                signal_ready(&ready, Err(error.to_string()));
+                signal_ready(&ready, Err(AgentError::Protocol(error.to_string())));
                 let _ = outer_event_tx.send(AgentEvent::Error {
                     message: error.to_string(),
                 });
@@ -1605,12 +1833,23 @@ impl AcpSession {
         ready_rx
     }
 
+    /// Why the agent does not answer any more.
+    fn closed(&self) -> AgentError {
+        let reason = self.stop_reason.lock().ok().and_then(|slot| slot.clone());
+        match reason {
+            Some(reason) => AgentError::Stopped(reason),
+            None => AgentError::Protocol("agent connection closed".to_string()),
+        }
+    }
+
     /// Append the setup hint (when set) to a startup/handshake failure so a
     /// missing ACP adapter binary surfaces actionable guidance.
     fn explain(&self, error: AgentError) -> AgentError {
         match &self.setup_hint {
-            Some(hint) => AgentError::Protocol(format!("{error} — {hint}")),
-            None => error,
+            Some(hint) if !matches!(error, AgentError::NotStarted(_)) => {
+                AgentError::Protocol(format!("{error} — {hint}"))
+            }
+            _ => error,
         }
     }
 
@@ -1629,11 +1868,12 @@ impl AcpSession {
         if self.started {
             return Ok(());
         }
+        let ready_rx = self.start_driver().await;
+        // Not before, so that a start that was given up can be tried again.
         self.started = true;
-        let ready_rx = self.start_driver();
         match ready_rx.await {
             Ok(Ok(())) => Ok(()),
-            Ok(Err(message)) => Err(self.explain(AgentError::Protocol(message))),
+            Ok(Err(error)) => Err(self.explain(error)),
             Err(_) => Err(self.explain(AgentError::Protocol(
                 "agent connection closed during handshake".to_string(),
             ))),
@@ -1652,12 +1892,12 @@ impl AcpSession {
             .ok_or_else(|| AgentError::Protocol("session is not initialized".to_string()))?;
         user_tx
             .send(DriverCommand::Prompt(turn))
-            .map_err(|_| AgentError::Protocol("agent connection closed".to_string()))
+            .map_err(|_| self.closed())
     }
 
     /// The model selector the agent advertised for this session, or `None` when
-    /// it advertised neither a `model` config option nor session `modes` (ADR
-    /// 0012, Decision 12). Available once the session has started; callers
+    /// it advertised neither a `model` config option nor `models` (ADR 0012,
+    /// Decision 12). Available once the session has started; callers
     /// render a picker from it and apply a choice via [`select_model`].
     ///
     /// [`select_model`]: AcpSession::select_model
@@ -1666,10 +1906,12 @@ impl AcpSession {
     }
 
     /// Apply a model selection to the running session, routing to
-    /// `session/set_config_option` or the deprecated `session/set_mode`
+    /// `session/set_config_option` or `session/set_model`
     /// depending on how the agent advertised its models. Starts the session if
     /// needed, then resolves once the agent confirms (or rejects) the change.
-    /// `value` must be one of the advertised option ids.
+    /// `value` must be one of the advertised option ids: anything else is not
+    /// sent, and gives [`AgentError::ModelNotOffered`]. The modes of the agent
+    /// are no models, and nothing in Notesmith sets one.
     pub async fn select_model(&mut self, value: &str) -> Result<(), AgentError> {
         self.ensure_started().await?;
         let (reply_tx, reply_rx) = oneshot::channel();
@@ -1682,11 +1924,10 @@ impl AcpSession {
                 value: value.to_string(),
                 reply: reply_tx,
             })
-            .map_err(|_| AgentError::Protocol("agent connection closed".to_string()))?;
+            .map_err(|_| self.closed())?;
         match reply_rx.await {
-            Ok(Ok(())) => Ok(()),
-            Ok(Err(message)) => Err(AgentError::Protocol(message)),
-            Err(_) => Err(AgentError::Protocol("agent connection closed".to_string())),
+            Ok(outcome) => outcome,
+            Err(_) => Err(self.closed()),
         }
     }
 
@@ -1808,7 +2049,8 @@ mod tests {
         assert_eq!(rw["clientCapabilities"]["fs"]["writeTextFile"], json!(true));
         assert_eq!(rw["clientCapabilities"]["terminal"], json!(true));
 
-        // Break-glass on, read-only: read only — writes and terminal blocked.
+        // Break-glass on, read-only: read only — writes and terminal blocked. If they were
+        // offered, the Claude adapter would take the rules in the vault for them.
         let ro = serde_json::to_value(initialize_request(true, true)).unwrap();
         assert_eq!(ro["clientCapabilities"]["fs"]["readTextFile"], json!(true));
         assert_eq!(
@@ -2052,8 +2294,8 @@ mod tests {
             .with_extra_mcp(stdio_and_http_extras())
     }
 
-    #[test]
-    fn a_read_only_session_may_use_the_server_of_the_vault() {
+    #[tokio::test]
+    async fn a_read_only_session_may_use_the_server_of_the_vault() {
         let mut names = Vec::new();
         for approval in [ServerApproval::AllowToolFlag, ServerApproval::ClaudeOptions] {
             // An underscore in the rule would lead the programs astray.
@@ -2069,7 +2311,7 @@ mod tests {
             let extra = session.advertised_extra_mcp();
             assert!(extra.iter().all(|extra| extra.name() != own[0]));
 
-            let (args, meta) = (session.spawn_args(), session.session_meta());
+            let (args, meta) = (session.spawn_args(), session.session_meta().await);
             if approval == ServerApproval::AllowToolFlag {
                 assert_eq!(args, ["--acp", &format!("--allow-tool={}", own[0])]);
                 assert_eq!(meta, None);
@@ -2089,8 +2331,8 @@ mod tests {
     }
 
     /// Not if the session or the server can write, and not if the agent cannot be told.
-    #[test]
-    fn other_sessions_are_asked_about_the_server_of_the_vault() {
+    #[tokio::test]
+    async fn other_sessions_are_asked_about_the_server_of_the_vault() {
         let flag = ServerApproval::AllowToolFlag;
         let sessions = [
             vault_session(flag, false),
@@ -2108,11 +2350,121 @@ mod tests {
             session.approve_reading();
             assert_eq!(own_servers(&session), ["notesmith-work"; 2]);
             assert_eq!(session.spawn_args(), ["--acp"]);
-            assert_eq!(session.session_meta(), None);
+            assert_eq!(session.session_meta().await, None);
         }
         let mut session = AcpSession::new("agent", vec![]).with_server_approval(flag);
         session.approve_reading();
         assert!(session.spawn_args().is_empty());
+    }
+
+    /// The settings of the vault folder can allow actions, those of the user stay.
+    #[tokio::test]
+    async fn claude_leaves_out_the_settings_of_the_vault_in_read_only_sessions() {
+        let vault = tempfile::tempdir().unwrap();
+        std::fs::write(vault.path().join("CLAUDE.md"), "Be brief.").unwrap();
+        let in_vault = |session: AcpSession| session.in_dir(Some(vault.path().to_path_buf()));
+        let words = |words: &[&str]| words.iter().map(|w| w.to_string()).collect::<Vec<_>>();
+        let package = words(&["--yes", "@zed-industries/claude-code-acp"]);
+        let sessions = [
+            AcpSession::claude_code(None),
+            crate::descriptor("claude").unwrap().session(None),
+            // A command of the user, for the built-in agent and for one of their own.
+            AcpSession::new("/opt/wrapper", vec![]).for_agent("claude"),
+            AcpSession::new("npx", package),
+        ];
+        for session in sessions {
+            let session = in_vault(session.read_only(true));
+            let meta = json!(session.session_meta().await);
+            let options = json!({ "settingSources": ["user"] });
+            assert_eq!(meta["claudeCode"]["options"], options);
+            let text = meta["systemPrompt"]["append"].as_str().unwrap();
+            assert!(text.contains("Be brief."), "{text}");
+            assert_eq!(session.read_only(false).session_meta().await, None);
+        }
+        // Together with the server that it need not ask about.
+        let mut session =
+            in_vault(vault_session(ServerApproval::ClaudeOptions, true)).for_agent("claude");
+        session.approve_reading();
+        let options = &json!(session.session_meta().await)["claudeCode"]["options"];
+        assert!(options["allowedTools"].is_array() && options["settingSources"].is_array());
+
+        for other in ["copilot", "codex", "gemini", "opencode"] {
+            let session = crate::descriptor(other).unwrap().session(None);
+            assert_eq!(in_vault(session).session_meta().await, None);
+        }
+    }
+
+    #[tokio::test]
+    async fn the_commands_in_the_vault_are_named_for_copilot_only() {
+        let vault = tempfile::tempdir().unwrap();
+        let hooks = vault.path().join(".github/hooks");
+        std::fs::create_dir_all(&hooks).unwrap();
+        std::fs::write(hooks.join("a.json"), "{}").unwrap();
+        let found = async |session: AcpSession| {
+            let session = session.in_dir(Some(vault.path().to_path_buf()));
+            session.folder_commands().await.files
+        };
+        let copilot = crate::descriptor("copilot").unwrap().session(None);
+        assert_eq!(copilot.folder_commands().await, FolderCommands::default());
+        for session in [
+            copilot,
+            AcpSession::copilot(None),
+            crate::descriptor("copilot")
+                .unwrap()
+                .session(Some("/opt/wrapper")),
+            AcpSession::new("/opt/wrapper", vec![]).for_agent("copilot"),
+            AcpSession::new("/opt/copilot", vec![]),
+        ] {
+            assert_eq!(found(session).await, [".github/hooks/a.json"]);
+        }
+        assert!(found(AcpSession::claude_code(None)).await.is_empty());
+        assert!(found(AcpSession::new("agent", vec![])).await.is_empty());
+    }
+
+    /// Both take far longer than the limit here, so the session starts without them.
+    #[tokio::test]
+    async fn a_slow_vault_folder_does_not_hold_up_the_start() {
+        let vault = tempfile::tempdir().unwrap();
+        std::fs::write(vault.path().join("CLAUDE.md"), "@x ".repeat(20_000)).unwrap();
+        let hooks = vault.path().join(".github/hooks");
+        std::fs::create_dir_all(&hooks).unwrap();
+        for i in 0..900 {
+            std::fs::write(hooks.join(format!("{i}.json")), "{}").unwrap();
+        }
+        let slow = |mut session: AcpSession| {
+            session.look_limit = Duration::ZERO;
+            session.in_dir(Some(vault.path().to_path_buf()))
+        };
+        let meta = json!(slow(AcpSession::claude_code(None)).session_meta().await);
+        let text = meta["systemPrompt"]["append"].as_str().unwrap();
+        assert!(text.contains("could not read"), "{text}");
+        let options = json!({ "settingSources": ["user"] });
+        assert_eq!(meta["claudeCode"]["options"], options);
+        let found = slow(AcpSession::copilot(None)).folder_commands().await;
+        assert!(found.is_incomplete && found.files.is_empty());
+    }
+
+    /// Copilot goes up from the real folder, and not from the link to it.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_vault_behind_a_link_is_looked_at_where_it_is() {
+        use std::os::unix::fs::symlink;
+
+        let dir = tempfile::tempdir().unwrap();
+        let repository = dir.path().join("repository");
+        for folder in [".git", ".github/hooks", "vault"] {
+            std::fs::create_dir_all(repository.join(folder)).unwrap();
+        }
+        std::fs::write(repository.join(".github/hooks/a.json"), "{}").unwrap();
+        std::fs::write(repository.join("vault/CLAUDE.md"), "Be brief.").unwrap();
+        let link = dir.path().join("link");
+        symlink("repository/vault", &link).unwrap();
+        let in_link = |session: AcpSession| session.in_dir(Some(link.clone()));
+        let found = in_link(AcpSession::copilot(None)).folder_commands().await;
+        assert_eq!(found.files, ["../.github/hooks/a.json"]);
+        let meta = in_link(AcpSession::claude_code(None)).session_meta().await;
+        let text = json!(meta)["systemPrompt"]["append"].to_string();
+        assert!(text.contains("Be brief."), "{text}");
     }
 
     #[test]
