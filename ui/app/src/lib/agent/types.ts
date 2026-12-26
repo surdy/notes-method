@@ -45,6 +45,11 @@ export interface ModelOption {
 export interface ModelPicker {
 	current: string;
 	options: ModelOption[];
+	/**
+	 * Whether these are models for sure. Older desktop apps give the modes of an agent here,
+	 * and do not send this.
+	 */
+	realModels?: boolean;
 }
 
 /** An agent the user can pick (e.g. Copilot, Claude, Codex). */
@@ -141,7 +146,7 @@ export interface StartSessionResult {
 export type ModeChangeResult = Pick<
 	StartSessionResult,
 	'acpSessionId' | 'folderCommands' | 'folderCommandsIncomplete'
->;
+> & Partial<Pick<StartSessionResult, 'models'>>;
 
 /**
  * On-demand agent-discovery diagnostics (ADR 0013, decision 5). Mirrors the Rust

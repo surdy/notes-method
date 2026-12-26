@@ -557,11 +557,16 @@ pub struct ModelOptionDto {
 pub struct ModelPickerDto {
     current: String,
     options: Vec<ModelOptionDto>,
+    /// Always true. Older versions of this app gave the modes of an agent as its models, and
+    /// the page does not show a list without this.
+    #[serde(rename = "realModels")]
+    real_models: bool,
 }
 
 impl From<&ModelPicker> for ModelPickerDto {
     fn from(picker: &ModelPicker) -> Self {
         ModelPickerDto {
+            real_models: true,
             current: picker.current().to_string(),
             options: picker
                 .options()
@@ -1757,6 +1762,8 @@ mod tests {
         assert_eq!(detailed["folderCommands"][0], ".github/hooks/a.json");
         assert_eq!(detailed["folderCommandsIncomplete"], false);
         assert_eq!(detailed["acpSessionId"], "s");
+        assert_eq!(detailed["models"]["realModels"], true);
+        assert_eq!(detailed["models"]["options"][1]["id"], "y");
         assert_eq!(of_page(start(true).await, false), "s");
     }
 
@@ -2244,7 +2251,10 @@ done
         let sent = bridge.sessions().of("a", "s").unwrap().send(choice);
         sent.unwrap();
         let error = soon(refused).await.unwrap().unwrap_err();
-        assert!(error.starts_with("\"bypassPermissions\" is not one of"), "{error}");
+        assert!(
+            error.starts_with("\"bypassPermissions\" is not one of"),
+            "{error}"
+        );
         let (reply, chosen) = oneshot::channel();
         let value = "y".to_string();
         let choice = SessionCommand::SelectModel { value, reply };

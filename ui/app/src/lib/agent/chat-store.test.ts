@@ -407,6 +407,7 @@ describe('ChatStore orchestration', () => {
 	it('eagerly prepares the session so the model picker is ready before sending', async () => {
 		const client = new MockAgentClient();
 		client.models = {
+			realModels: true,
 			current: 'gpt-5',
 			options: [
 				{ id: 'gpt-5', name: 'GPT-5' },
@@ -894,9 +895,59 @@ describe('ChatStore orchestration', () => {
 		expect(client.readOnlyCalls).toEqual([{ sessionId: 'sess-1', readOnly: false }]);
 	});
 
+	it.each([
+		['new models', 'c', 'c', 'c'],
+		['no models', null, null, null],
+		['nothing, from an older app', undefined, 'a', 'a']
+	])('takes the models of the agent for the new mode: %s', async (_name, current, shown, own) => {
+		const list = (id: string) => ({ realModels: true, current: id, options: [{ id, name: id }] });
+		const client = new MockAgentClient();
+		client.models = list('a');
+		client.setReadOnly = async () => ({
+			acpSessionId: null,
+			...(current === undefined ? {} : { models: current === null ? null : list(current) })
+		});
+		const { api } = fakeTranscripts();
+		const store = new ChatStore('work', client, { transcripts: api });
+		await store.loadAgents();
+		store.input = 'hi';
+		await store.send();
+		await store.setReadOnly(false);
+		expect(store.modelPicker?.current ?? null).toBe(shown);
+		expect(store.selectedModel).toBe(own);
+		expect(client.modelCalls).toEqual([]);
+	});
+
+	it('says so if the agent for the new mode does not offer the chosen model', async () => {
+		const list = (...ids: string[]) => ({
+			realModels: true,
+			current: ids[0],
+			options: ids.map((id) => ({ id, name: id }))
+		});
+		const client = new MockAgentClient();
+		client.models = list('a', 'b');
+		let models = list('c', 'b');
+		client.setReadOnly = async () => ({ acpSessionId: null, models });
+		const { api } = fakeTranscripts();
+		const store = new ChatStore('work', client, { transcripts: api });
+		await store.loadAgents();
+		store.input = 'hi';
+		await store.send();
+		await store.selectModel('b');
+		await store.setReadOnly(false);
+		expect(store.selectedModel).toBe('b');
+		expect(client.modelCalls.map((call) => call.value)).toEqual(['b', 'b']);
+		models = list('c');
+		await store.setReadOnly(true);
+		expect(store.selectedModel).toBe('c');
+		expect(store.errorMessage).toContain('"b"');
+		expect(client.modelCalls).toHaveLength(2);
+	});
+
 	it('selects a model and forwards to a live session', async () => {
 		const client = new MockAgentClient();
 		client.models = {
+			realModels: true,
 			current: 'gpt-5',
 			options: [
 				{ id: 'gpt-5', name: 'GPT-5' },
@@ -1115,11 +1166,12 @@ describe('ChatStore customizations & persona routing (#210/#212)', () => {
 	it.each([
 		['with a list', [{ id: 'opus', name: 'Opus' }], 'opus'],
 		['without a list', null, null],
-		// What an older desktop app gives.
-		['with modes as the list', ['default', 'bypassPermissions'].map((id) => ({ id, name: id })), null]
-	])('says that the model of a persona is not offered, %s', async (_name, options, own) => {
+		// What an older desktop app gives. Any names are possible.
+		['with a list that is not marked', [{ id: 'x#agent', name: 'Agent' }], null]
+	])('says that the model of a persona is not offered, %s', async (name, options, own) => {
 		const client = new MockAgentClient();
 		client.models = options && { current: options[0].id, options };
+		if (name === 'with a list') client.models!.realModels = true;
 		const customizations = fakeCustomizations({
 			agents: [persona('old', { backend: 'copilot', model: 'bypassPermissions' })]
 		});
@@ -1527,7 +1579,7 @@ class SlowDesktop extends MockAgentClient {
 		this.agents.set(sessionId, { readOnly, model: 'a', agent });
 		await this.startUp('start', sessionId);
 		const options = ['a', 'b', 'c'].map((id) => ({ id, name: id }));
-		return { sessionId, models: { current: 'a', options }, acpSessionId: `acp-${sessionId}` };
+		return { sessionId, models: { realModels: true, current: 'a', options }, acpSessionId: `acp-${sessionId}` };
 	}
 
 	override async setReadOnly(sessionId: string, readOnly: boolean): Promise<ModeChangeResult> {

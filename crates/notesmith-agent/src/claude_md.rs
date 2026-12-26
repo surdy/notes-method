@@ -58,8 +58,7 @@ pub(crate) fn vault_instructions(vault: &Path) -> Option<String> {
         };
         text.push_str(&format!(
             "\n\n[Not all instructions of the vault folder are here. There are too many, or \
-             Notesmith could not make sure that they are only ordinary files of the vault. \
-             Left out: {shown}{more}]"
+             Notesmith was not sure that they are meant to be passed on. Left out: {shown}{more}]"
         ));
     }
     (!text.is_empty()).then_some(text)
@@ -115,10 +114,17 @@ impl Instructions {
         ));
         let folder = path.parent().unwrap_or(&path);
         for import in imports(&content) {
+            let Import { path, in_doubt } = import;
             // `@notes.md.` at the end of a sentence means `notes.md`.
-            let shorter = import.trim_end_matches(['.', ',', ';', ':', '!', '?', ')', '"']);
-            let _ = self.add(&folder.join(&import), depth + 1)
-                || self.add(&folder.join(shorter), depth + 1);
+            let shorter = path.trim_end_matches(['.', ',', ';', ':', '!', '?', ')', '"']);
+            let paths = [folder.join(&path), folder.join(shorter)];
+            let _ = paths.iter().any(|path| {
+                if in_doubt {
+                    self.note_refused(path)
+                } else {
+                    self.add(path, depth + 1)
+                }
+            });
         }
         true
     }
@@ -130,7 +136,7 @@ impl Instructions {
         name.replace(char::is_control, "?")
     }
 
-    /// Name a file that was not opened, if there is one. Files outside of the vault and those
+    /// Name a file that is not passed on, if there is one and it is not there already. Files outside of the vault and those
     /// that are plainly in a settings folder count as if there were none.
     fn note_refused(&mut self, path: &Path) -> bool {
         let Ok(real) = path.canonicalize() else {
@@ -140,7 +146,7 @@ impl Instructions {
             .strip_prefix(&self.files.root)
             .is_ok_and(|inside| !has_settings_folder(inside))
             && real.is_file();
-        if is_named {
+        if is_named && !self.seen.contains(&real) {
             self.left_out.insert(self.name(&real));
         }
         is_named
@@ -172,86 +178,225 @@ fn read_text(file: File, limit: usize) -> Option<(String, bool)> {
     Some((String::from_utf8(bytes).ok()?, is_cut))
 }
 
-/// The paths that are imported with `@path`, except in code.
-fn imports(content: &str) -> Vec<String> {
-    let mut imports = Vec::new();
-    // The character and the length of the fence of the code block around the line.
+/// A path that is imported with `@path`.
+#[derive(Debug, PartialEq)]
+struct Import {
+    path: String,
+    /// It may be in code, so it is not followed.
+    in_doubt: bool,
+}
+
+/// HTML in which nothing is imported, and how it ends.
+const HTML: [(&str, &str); 7] = [
+    ("<!--", "-->"),
+    ("<pre", "</pre"),
+    ("<code", "</code"),
+    ("<script", "</script"),
+    ("<style", "</style"),
+    ("<textarea", "</textarea"),
+    ("<![cdata[", "]]>"),
+];
+
+/// The paths that are imported with `@path`.
+///
+/// This is no Markdown parser. It knows for sure only some simple cases, such as fences at the
+/// start of a line. Where a path could be in code, it is in doubt.
+fn imports(content: &str) -> Vec<Import> {
+    let mut imports: Vec<Import> = Vec::new();
+    // The character and the length of the fence that is open at the start of a line.
     let mut fence: Option<(char, usize)> = None;
-    // Where the text of the list items around the line starts, the outermost first.
-    let mut items: Vec<usize> = Vec::new();
-    // Not within a paragraph, which goes on with an indented line.
-    let mut can_be_code = true;
-    for line in content.lines() {
-        let start = line.trim_start();
-        if fence.is_none() {
-            if start.is_empty() {
-                can_be_code = true;
-                continue;
+    // There was a fence in a quote or a list item, which ends with it.
+    let mut in_nested = false;
+    // It is not known any more which fences are open.
+    let mut is_lost = false;
+    // What ends the HTML around the line.
+    let mut html: Option<&str> = None;
+    // Where the text of the list item starts that surely is around the line.
+    let mut item: Option<usize> = None;
+    // Since the last empty line: the first import, and whether there is a line with HTML.
+    let mut first_of_paragraph = 0;
+    let mut has_ticks = false;
+    let mut has_html = false;
+    // At the start and after an empty line.
+    let mut is_new = true;
+    // Whether an indented line goes on with the text of the line before it.
+    let mut goes_on = false;
+    for line in content.replace('\r', "\n").lines() {
+        let (marks, rest) = split_marks(line);
+        if rest.is_empty() {
+            if marks.trim_matches([' ', '\t']).is_empty() {
+                first_of_paragraph = imports.len();
+                (has_ticks, has_html, is_new) = (false, false, true);
+            } else {
+                item = None;
             }
-            let indent = columns(&line[..line.len() - start.len()]);
-            let item = list_item(start);
-            if can_be_code || item.is_some() {
-                while items.last().is_some_and(|text| *text > indent) {
-                    items.pop();
-                }
-            }
-            if can_be_code && indent >= items.last().unwrap_or(&0) + 4 {
-                continue;
-            }
-            items.extend(item.map(|width| indent + width));
-            // A heading ends in its line.
-            can_be_code = start.starts_with('#');
+            goes_on = false;
+            continue;
         }
-        let mark = start.chars().next().unwrap_or_default();
-        let length = start.chars().take_while(|c| *c == mark).count();
-        let is_fence = matches!(mark, '`' | '~') && length >= 3;
+        let mark = rest.chars().next().unwrap_or_default();
+        let length = rest.chars().take_while(|c| *c == mark).count();
+        let after = &rest[length * mark.len_utf8()..];
+        let is_fence = length >= 3 && (mark == '~' || mark == '`' && !after.contains('`'));
+        // Programs do not agree whether such a line is the end of a fence.
+        let is_odd = matches!(mark, '`' | '~')
+            && length >= 3
+            && !after.trim_matches(' ').is_empty()
+            && after.trim_matches(['`', '~', ' ', '\t']).is_empty();
         if let Some((open, open_length)) = fence {
-            let is_end = start[length * mark.len_utf8()..].trim().is_empty();
-            if is_fence && mark == open && length >= open_length && is_end {
-                fence = None;
-                can_be_code = true;
+            let is_end = mark == open && length >= open_length;
+            if is_end && marks.len() <= 3 && marks.trim_matches(' ').is_empty() {
+                if after.trim_matches(' ').is_empty() {
+                    fence = None;
+                }
+                is_lost |= is_odd;
             }
+            add_imports(rest, true, &mut imports);
+            first_of_paragraph = imports.len();
             continue;
         }
-        if is_fence && !(mark == '`' && start[length..].contains('`')) {
-            fence = Some((mark, length));
-            continue;
+
+        // The white space before each mark, and before the text.
+        let mut spaces = marks.split(|c: char| c != ' ' && c != '\t');
+        let before = spaces.next().unwrap_or_default();
+        // Nothing but a quote goes on at the start of a line, except for text.
+        let is_at_start = !marks.starts_with(['>', ' ', '\t']);
+        in_nested &= !is_at_start;
+        // `- ---` is a line across the page.
+        let is_item = is_at_start
+            && !marks.is_empty()
+            && !rest.trim_matches(['-', '*', ' ', '\t']).is_empty();
+        // In a text, other numbers do not start a list.
+        let can_start = is_new
+            || ["-", "*", "+", "1.", "1)"]
+                .iter()
+                .any(|m| marks.starts_with(m));
+        if is_item && (item.is_some() || can_start) && !has_html && html.is_none() {
+            let mark = marks.trim_start_matches(|c: char| c.is_ascii_digit());
+            let text = mark[1..].trim_start_matches([' ', '\t']);
+            let mark_end = marks.len() - mark.len() + 1;
+            let width = columns(&marks[..marks.len() - text.len()]);
+            item = Some(if width > mark_end + 4 {
+                mark_end + 1
+            } else {
+                width
+            });
+            // The text before it has ended.
+            first_of_paragraph = imports.len();
+            has_ticks = false;
+        } else if columns(before) < item.unwrap_or(0) || marks.starts_with('>') || is_item {
+            item = None;
         }
-        let line = without_code(line);
-        let mut previous = ' ';
-        for (at, c) in line.char_indices() {
-            if c == '@' && previous.is_whitespace() {
-                imports.extend(import_at(&line[at + 1..]));
+
+        if is_fence {
+            if html.is_some() || has_html || is_odd {
+                is_lost = true;
+            } else if marks.is_empty() {
+                fence = Some((mark, length));
+                goes_on = false;
+                continue;
+            } else if marks.trim_matches([' ', '\t']).is_empty() && item.is_none() {
+                is_lost = true;
+            } else {
+                in_nested = true;
             }
-            previous = c;
         }
+        let is_heading = rest.starts_with('#');
+        if is_heading && marks.is_empty() {
+            first_of_paragraph = imports.len();
+            has_ticks = false;
+        }
+        let text = without_code(rest);
+        has_ticks |= text.contains('`') || rest.contains("\\`");
+        has_html |= rest.starts_with('<');
+        let is_in_html = html.is_some() | skip_html(&text.to_ascii_lowercase(), &mut html);
+
+        // Code can be indented, but not where it would go on with a text.
+        // How wide a tab is depends on where it is.
+        let is_wide = |space: &str| columns(space) > 4 || space.len() > 1 && space.contains('\t');
+        let is_indented = columns(before) >= 4 && !goes_on || spaces.any(is_wide);
+        let in_doubt = in_nested || is_lost || is_in_html || is_indented;
+        add_imports(rest, in_doubt, &mut imports);
+        if has_ticks {
+            for import in &mut imports[first_of_paragraph..] {
+                import.in_doubt = true;
+            }
+        }
+        // Only what is surely text counts as such. A line of a table is not.
+        let is_text = |c: char| c.is_alphanumeric() || "@`(\"'".contains(c);
+        is_new = false;
+        goes_on = !(is_indented || is_fence || has_html)
+            && rest.starts_with(is_text)
+            && !rest.contains('|');
     }
     imports
 }
 
-/// How far white space indents a line. A tab goes on to the next multiple of four.
+/// Split a line behind the marks of quotes and list items and the white space around them.
+fn split_marks(line: &str) -> (&str, &str) {
+    let is_space = |c: char| c == ' ' || c == '\t';
+    let mut rest = line.trim_start_matches(is_space);
+    loop {
+        let digits = rest.len() - rest.trim_start_matches(|c: char| c.is_ascii_digit()).len();
+        let next = if digits == 0 {
+            match rest.strip_prefix('>') {
+                Some(next) => Some(next),
+                None => rest
+                    .strip_prefix(['-', '*', '+'])
+                    .filter(|next| next.is_empty() || next.starts_with(is_space)),
+            }
+        } else if digits <= 9 {
+            let next = rest[digits..].strip_prefix(['.', ')']);
+            next.filter(|next| next.is_empty() || next.starts_with(is_space))
+        } else {
+            None
+        };
+        let Some(next) = next else {
+            return line.split_at(line.len() - rest.len());
+        };
+        rest = next.trim_start_matches(is_space);
+    }
+}
+
+/// Whether there is such HTML in the text, and what ends the one that is open after it.
+fn skip_html(mut text: &str, html: &mut Option<&str>) -> bool {
+    let mut found = false;
+    loop {
+        if let Some(end) = *html {
+            let Some(at) = text.find(end) else {
+                return true;
+            };
+            text = &text[at + end.len()..];
+            *html = None;
+        }
+        let starts = HTML
+            .iter()
+            .filter_map(|(start, end)| text.find(start).map(|at| (at + start.len(), *end)));
+        let Some((at, end)) = starts.min() else {
+            return found;
+        };
+        found = true;
+        text = &text[at..];
+        *html = Some(end);
+    }
+}
+
+fn add_imports(line: &str, in_doubt: bool, imports: &mut Vec<Import>) {
+    let line = without_code(line);
+    let mut previous = ' ';
+    for (at, c) in line.char_indices() {
+        if c == '@' && previous.is_whitespace() {
+            let path = import_at(&line[at + 1..]);
+            imports.extend(path.map(|path| Import { path, in_doubt }));
+        }
+        previous = c;
+    }
+}
+
+/// How wide the start of a line is. A tab goes on to the next multiple of four.
 fn columns(space: &str) -> usize {
     space
         .chars()
         .fold(0, |at, c| if c == '\t' { at / 4 * 4 + 4 } else { at + 1 })
-}
-
-/// If a list item starts here, how far its text is from its mark.
-fn list_item(line: &str) -> Option<usize> {
-    let digits = line.len() - line.trim_start_matches(|c: char| c.is_ascii_digit()).len();
-    let marks: &[char] = if digits == 0 {
-        &['-', '*', '+']
-    } else {
-        &['.', ')']
-    };
-    let after = line[digits..].strip_prefix(marks)?;
-    let text = after.trim_start();
-    let space = columns(&after[..after.len() - text.len()]);
-    match space {
-        0 if !text.is_empty() => None,
-        1..=4 if !text.is_empty() => Some(digits + 1 + space),
-        _ => Some(digits + 2),
-    }
 }
 
 /// The path at the start of the text. Spaces in it are written as `\ `.
@@ -349,37 +494,111 @@ mod tests {
         assert_eq!(vault_instructions(Path::new("/does/not/exist")), None);
     }
 
-    #[test]
-    fn imports_are_paths_outside_of_code() {
-        let text = "@a.md x@mail.example @ b\n`@c.md` ``@d ` @d2`` @e.md `@f.md\n\
-                    ```\n@g.md\n~~~\n````\n  ~~~~ x\n@h.md\n```\n~~~\n~~~~~\n\
-                    - @i\\ j.md @k.md#part\n``` @l ```\n";
-        assert_eq!(imports(text), ["a.md", "e.md", "i j.md", "k.md"]);
+    /// The imports of a text, those in doubt with a question mark.
+    fn found(text: &str) -> String {
+        let show = |import: Import| import.path + if import.in_doubt { "?" } else { "" };
+        imports(text)
+            .into_iter()
+            .map(show)
+            .collect::<Vec<_>>()
+            .join(" ")
     }
 
     #[test]
-    fn indented_code_has_no_imports() {
+    fn imports_are_paths_outside_of_code() {
         for (text, expected) in [
             (
-                "Example:\n\n    @a.md\n\n    @b.md\nText @c.md",
-                &["c.md"][..],
+                "@a.md x@mail.example @ b\n`@c.md` ``@d ` @d2`` @e.md",
+                "a.md e.md",
             ),
-            ("\t@a.md\n  \t@b.md\n   @c.md", &["c.md"]),
-            ("# Title\n    @a.md\n```\n```\n    @b.md", &[]),
-            // It goes on with the paragraph.
-            ("Text\n    @a.md\n\t@b.md", &["a.md", "b.md"]),
-            // The text of a list item is indented, and code in it by four more.
-            ("- One\n\n    @a.md\n\n      @b.md", &["a.md"]),
+            ("- @i\\ j.md @k.md#part\n``` @l ```\n> @m", "i j.md k.md m"),
+            // Fences at the start of a line.
+            ("```\n@a\n~~~\n````\n@b", "a? b"),
+            ("~~~~ x\n@a\n```\n~~~\n@b\n~~~~~  \n@c", "a? b? c"),
+            ("```\n@a\n   ```\n@b\n```\n    ```\n> ```\n@c", "a? b c?"),
+            ("Text\r```\r@a\r```\r@b", "a? b"),
+            // An end that not all programs take as one.
+            ("```\n```~\n@a\n```\n@b\n```\n@c", "a? b? c?"),
+            // Text in lists and quotes.
             (
-                "1. One\n   - Two\n     @a.md\n\n     @b.md\n\n   @c.md",
-                &["a.md", "b.md", "c.md"],
+                "1. One\n   @a\n2. Two\n   - @b\n    - @c\n\nText @d",
+                "a b c d",
             ),
-            ("- One\n    - Two @a.md\n\nText\n\n    @b.md", &["a.md"]),
-            ("-no item\n\n    @a.md", &[]),
-            ("    ```\n@a.md", &["a.md"]),
+            ("# T\n@a\nText\n    @b", "a b"),
         ] {
-            assert_eq!(imports(text), expected, "{text:?}");
+            assert_eq!(found(text), expected, "{text:?}");
         }
+    }
+
+    #[test]
+    fn a_path_that_could_be_in_code_is_in_doubt() {
+        for (text, expected) in [
+            // Fences in quotes and list items. The next line at the start ends these.
+            ("> ```\n> @a\n> ```\n> @b\n\n@c", "a? b? c"),
+            ("> ```\n> x\ntext\n> ```\n> @a\n\n@b", "a? b"),
+            ("- ```\n  @a\n  ```\n- @b", "a? b"),
+            ("1. One\n\n   ~~~\n   @a\n   ~~~\n2. Two @b", "a? b"),
+            ("- > 1. ```\n  >    @a\n\n@b", "a? b"),
+            ("- One\n\n  - ```\n    @a", "a?"),
+            // This one is not in the item, so the line at the start is code.
+            ("10. One\n\n  ```\n@a\n  ```\n@b", "a? b?"),
+            ("- One\n\nText\n\n  ```\n@a", "a?"),
+            ("  ```\n@a", "a?"),
+            ("Text\n2. No item\n   ```\n@a", "a?"),
+            ("<div>\n- No item\n\n  ```\n@a", "a?"),
+            ("-\n\n  ```\n@a", "a?"),
+            // Backticks over several lines, up to an empty one.
+            ("@a `code\n@b\nend` @c\n\n@d", "a? b? c? d"),
+            ("> ``code\n> @a `` \n\n@b", "a? b"),
+            ("\\` @a `b`", ""),
+            ("\\`x` @a", "a?"),
+            // Indented code.
+            ("Example:\n\n    @a\n\n\t@b\nText @c", "a? b? c"),
+            (
+                "# T\n    @a\n```\n```\n    @b\n    @c\n---\n    @d",
+                "a? b? c? d?",
+            ),
+            ("-     @a\n- One\n\n      @b\n>      @c", "a? b? c?"),
+            ("\n    - @a", "a?"),
+            // White space between marks, and what only looks like an item.
+            ("10. \t@a\n-     - @b", "a? b?"),
+            ("- ---\n  ```\ntext\n\n@a", "a?"),
+            ("Text\n\t+ x\n2. ```\n   @a", "a?"),
+            ("- One\n  ```~\n\n@a", "a?"),
+            ("-\tOne\n\n   ```\n@a", "a?"),
+            ("1. One\n  - > x\n   ~~~\n\n@a", "a?"),
+            ("Text\n```\n```\n    @a", "a?"),
+            ("> </x>\n> x\n    @a", "a?"),
+            // HTML.
+            ("a | b\n--- | ---\nc | d\n    @a", "a?"),
+            ("<!-- @a\n\n@b --> @c\n@d", "a? b? c? d"),
+            ("<PRE>\n@a\n</pre>\n@b", "a? b"),
+            ("x <code> @a </code>\n@b", "a? b"),
+            ("<!--\n```\n-->\n@a\n```\n@b", "a? b?"),
+            ("<div>\n```\n@a", "a?"),
+            ("<details>\n\n```\n@a\n```\n@b", "a? b"),
+        ] {
+            assert_eq!(found(text), expected, "{text:?}");
+        }
+    }
+
+    #[test]
+    fn an_import_in_doubt_is_named_if_there_is_such_a_file() {
+        let dir = vault(&[
+            (
+                "CLAUDE.md",
+                "> ```\n> @a.md. @none.md @.git/config\n> @b.md\n\n@b.md",
+            ),
+            ("a.md", "Not passed."),
+            ("b.md", "Passed."),
+            (".git/config", ""),
+        ]);
+        let text = vault_instructions(dir.path()).unwrap();
+        assert!(
+            text.contains("Passed.") && !text.contains("Not passed."),
+            "{text}"
+        );
+        assert!(text.contains("Left out: a.md]"), "{text}");
     }
 
     /// What may be passed on is not known for these, so only their names are.

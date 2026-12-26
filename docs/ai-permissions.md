@@ -93,7 +93,7 @@ The permission flow described in this guide is active in both. The read-only mod
 - A message that starts with `/` reaches the agent as text and not as a command of the agent program.
 - The variable `COPILOT_ALLOW_ALL` in your environment does not count.
 
-Notesmith knows these modes by name, for Claude Code, Copilot, Codex, and Gemini. It cannot notice a mode that the agent does not report.
+Notesmith looks for this in every message of the agent. It knows these modes by name, for Claude Code, Copilot, Codex, and Gemini. It cannot notice a mode that the agent does not report.
 
 You toggle between modes using the **read/write switch** in the Chat header. The mode is locked in when the session starts; if you toggle it while a session is active the change takes effect at the next session start.
 
@@ -124,7 +124,7 @@ The adapter would also use rules that allow, but only for writing files and runn
 
 Claude Code then leaves out `CLAUDE.md` too, so Notesmith reads the text and passes it on:
 
-- `CLAUDE.md`, `.claude/CLAUDE.md` and `CLAUDE.local.md` of the vault folder, and the files that they import with `@path`, up to five steps deep. Paths in code do not count, also not in indented code.
+- `CLAUDE.md`, `.claude/CLAUDE.md` and `CLAUDE.local.md` of the vault folder, and the files that they import with `@path`, up to five steps deep. Paths in code do not count. Notesmith does not read Markdown as exactly as other programs, so it also leaves out a path that could be in code: in a fence in a quote or a list, up to the next line that starts at the margin; near a backtick without its partner, up to the next empty line; in indented lines after an empty line; in HTML comments. After a fence that is indented or closed in an unusual way, it follows no more paths in that file. Put imports on lines of their own at the margin.
 - Only text files within the vault, and none in `.notesmith`, `.obsidian` or `.git`. Links that lead out of the vault are not followed, and neither are imports from your home folder.
 - No file that has a second name (a hard link), none in a folder that a link named `.notesmith`, `.obsidian` or `.git` beside it or above it leads to, and none where Notesmith cannot check this, for example because a folder cannot be listed. A link to a settings folder from another part of the vault is not noticed.
 - At most 64 KiB and 50 files. Files without text count too.

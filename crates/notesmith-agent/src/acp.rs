@@ -49,7 +49,8 @@ use agent_client_protocol::schema::{
     WaitForTerminalExitResponse, WriteTextFileRequest,
 };
 use agent_client_protocol::{
-    AcpAgent, Agent, Client, ConnectionTo, JsonRpcRequest, JsonRpcResponse, UntypedMessage,
+    AcpAgent, Agent, Client, ConnectionTo, JsonRpcRequest, JsonRpcResponse, LineDirection,
+    UntypedMessage,
 };
 use serde_json::{Value, json};
 use tokio::sync::{mpsc, oneshot};
@@ -63,7 +64,7 @@ use crate::error::AgentError;
 use crate::event::{AgentEvent, ToolCall, ToolResult};
 use crate::folder_commands::{FolderCommands, copilot_commands, starts_program};
 use crate::mcp::{McpBinding, ServerApproval};
-use crate::mode::{is_unasked, unasked_state, unasked_update};
+use crate::mode::{ModeWatch, is_unasked};
 use crate::model::{ModelPicker, parse_model_picker};
 use crate::permission::{
     DenyAll, DiffPreview, PermissionDecider, PermissionRequest, PermissionState, resolve_permission,
@@ -672,6 +673,8 @@ pub struct AcpSession {
     read_only: bool,
     local_io: bool,
     pub(crate) setup_hint: Option<String>,
+    /// What the user is told if Notesmith stopped the agent.
+    stop_reason: Arc<Mutex<Option<String>>>,
     skill: Option<String>,
     vault_name: Option<String>,
     vault_summary: Option<VaultSummary>,
@@ -715,6 +718,7 @@ impl AcpSession {
             read_only: true,
             local_io: false,
             setup_hint: None,
+            stop_reason: Arc::default(),
             skill: None,
             vault_name: None,
             vault_summary: None,
@@ -1237,7 +1241,18 @@ impl AcpSession {
         let ready: Arc<ReadySlot> = Arc::new(Mutex::new(Some(ready_tx)));
         let ready_main = ready.clone();
 
-        let agent = self.build_agent();
+        let mut agent = self.build_agent();
+        // Says when a read-only agent does not ask any more. It hears each line first.
+        let modes = self.read_only.then(|| Arc::new(ModeWatch::default()));
+        if let Some(modes) = modes.clone() {
+            agent = agent.with_debug(move |line, direction| {
+                if direction == LineDirection::Stdout {
+                    modes.hear(line);
+                }
+            });
+        }
+        let stop_reason = Arc::new(Mutex::new(None));
+        self.stop_reason = stop_reason.clone();
         let cwd = self.absolute_cwd();
         let mcp = self.mcp.clone();
         let mcp_stdio_fallback = self.mcp_stdio_fallback.clone();
@@ -1320,8 +1335,7 @@ impl AcpSession {
             let refused_load = Arc::new(AtomicBool::new(false));
             let refused_load_perm = refused_load.clone();
             let loading = replaying.clone();
-            // Says that a read-only agent went into a mode in which it does not ask.
-            let (unasked_tx, mut unasked_rx) = mpsc::unbounded_channel::<String>();
+            let modes_perm = modes.clone();
 
             let result = Client
                 .builder()
@@ -1329,12 +1343,6 @@ impl AcpSession {
                 .on_receive_notification(
                     async move |notif: SessionNotification, _cx| {
                         let is_replay = replaying_notif.load(Ordering::SeqCst);
-                        // What a replay ends in is in the answer to `session/load`.
-                        if read_only && !is_replay {
-                            if let Some(state) = unasked_update(&notif.update) {
-                                let _ = unasked_tx.send(state);
-                            }
-                        }
                         for event in map_session_update(notif.update) {
                             if let Some(log) = &diag_notif {
                                 let (summary, detail) = event_wire(&event);
@@ -1353,8 +1361,18 @@ impl AcpSession {
                 )
                 .on_receive_request(
                     async move |req: RequestPermissionRequest, responder, _cx| {
-                        let (outcome, refused) =
-                            answer_permission(&req, &permission_state, &decider, read_only).await;
+                        let is_unasked = || {
+                            let modes = modes_perm.as_ref();
+                            modes.is_some_and(|modes| modes.unasked().is_some())
+                        };
+                        let (mut outcome, refused) = if is_unasked() {
+                            (RequestPermissionOutcome::Cancelled, None)
+                        } else {
+                            answer_permission(&req, &permission_state, &decider, read_only).await
+                        };
+                        if is_unasked() {
+                            outcome = RequestPermissionOutcome::Cancelled;
+                        }
                         if let Some(message) = refused {
                             let _ = perm_event_tx.send(AgentEvent::Error { message });
                         }
@@ -1512,11 +1530,9 @@ impl AcpSession {
                             replaying.store(false, Ordering::SeqCst);
                             match loaded {
                                 Ok((response, models)) => {
-                                    let state = unasked_state(
-                                        response.modes.as_ref().map(|m| &*m.current_mode_id.0),
-                                        response.config_options.as_deref(),
-                                    );
-                                    if let Some(state) = state.filter(|_| read_only) {
+                                    // What the replay reported counts too.
+                                    let state = modes.as_ref().and_then(|modes| modes.begin());
+                                    if let Some(state) = state {
                                         let message = format!(
                                             "The saved conversation goes on in \"{state}\", in \
                                              which the agent does not ask before it acts. A \
@@ -1558,6 +1574,9 @@ impl AcpSession {
                                     return Err(error);
                                 }
                                 Err(error) => {
+                                    if let Some(modes) = &modes {
+                                        modes.forget();
+                                    }
                                     // Stale / unknown / never-persisted (empty)
                                     // session: log and fall back to a fresh one.
                                     if let Some(log) = &diag_main {
@@ -1587,11 +1606,8 @@ impl AcpSession {
                         .await
                         {
                             Ok((response, models)) => {
-                                let state = unasked_state(
-                                    response.modes.as_ref().map(|m| &*m.current_mode_id.0),
-                                    response.config_options.as_deref(),
-                                );
-                                if let Some(state) = state.filter(|_| read_only) {
+                                let state = modes.as_ref().and_then(|modes| modes.begin());
+                                if let Some(state) = state {
                                     let message = format!(
                                         "The agent starts in \"{state}\", in which it does not \
                                          ask before it acts. A read-only chat does not start \
@@ -1646,133 +1662,147 @@ impl AcpSession {
                     // arrive concurrently via the notification handler while
                     // each prompt request awaits its terminal stopReason.
                     let mut preamble = Some(preamble);
-                    // The agent is stopped when it does not ask any more.
-                    let stopped = |state: String| {
-                        let message = format!(
-                            "The agent was stopped: it went into \"{state}\", in which it does \
-                             not ask before it acts. A read-only chat does not go on so. Start a \
-                             new chat."
-                        );
-                        if let Some(log) = &diag_main {
-                            log.record_error(Some(&label_main), message.clone(), None);
-                        }
-                        let _ = main_event_tx.send(AgentEvent::Error { message });
-                    };
-                    loop {
-                        let command = tokio::select! {
-                            biased;
-                            Some(state) = unasked_rx.recv() => {
-                                stopped(state);
-                                break;
-                            }
-                            command = user_rx.recv() => command,
-                        };
-                        let Some(command) = command else { break };
-                        match command {
-                            DriverCommand::Prompt(turn) => {
-                                let editor = turn.editor.as_ref().and_then(EditorContext::render);
-                                let mut blocks = prompt_blocks(
-                                    preamble.take().as_deref(),
-                                    editor.as_deref(),
-                                    &turn.message,
-                                );
-                                if read_only {
-                                    keep_as_message(&mut blocks);
-                                }
-                                if let Some(log) = &diag_main {
-                                    let (summary, detail) = prompt_wire(&turn.message);
-                                    log.record_wire(Some(&label_main), summary, detail);
-                                }
-                                let turn = cx
-                                    .send_request(PromptRequest::new(session_id.clone(), blocks))
-                                    .block_task();
-                                let answer = tokio::select! {
-                                    biased;
-                                    Some(state) = unasked_rx.recv() => {
-                                        stopped(state);
-                                        break;
+                    let commands = async {
+                        while let Some(command) = user_rx.recv().await {
+                            match command {
+                                DriverCommand::Prompt(turn) => {
+                                    let editor =
+                                        turn.editor.as_ref().and_then(EditorContext::render);
+                                    let mut blocks = prompt_blocks(
+                                        preamble.take().as_deref(),
+                                        editor.as_deref(),
+                                        &turn.message,
+                                    );
+                                    if read_only {
+                                        keep_as_message(&mut blocks);
                                     }
-                                    answer = turn => answer,
-                                };
-                                match answer {
-                                    Ok(_response) => {
-                                        if let Some(log) = &diag_main {
-                                            log.record_wire(Some(&label_main), "event done", None);
-                                        }
-                                        let _ =
-                                            main_event_tx.send(AgentEvent::Done { result: None });
+                                    if let Some(log) = &diag_main {
+                                        let (summary, detail) = prompt_wire(&turn.message);
+                                        log.record_wire(Some(&label_main), summary, detail);
                                     }
-                                    Err(error) => {
-                                        if let Some(log) = &diag_main {
-                                            log.record_error(
-                                                Some(&label_main),
-                                                format!("prompt failed: {error}"),
-                                                None,
-                                            );
-                                        }
-                                        let _ = main_event_tx.send(AgentEvent::Error {
-                                            message: error.to_string(),
-                                        });
-                                        break;
-                                    }
-                                }
-                            }
-                            DriverCommand::SetModel { value, reply } => {
-                                // Validate against the advertised picker and
-                                // route to the matching setter. The mutex guard
-                                // is dropped before any await (it is not Send).
-                                let not_offered =
-                                    |message: String| Err(AgentError::ModelNotOffered(message));
-                                let routing = match model_slot.lock() {
-                                    Ok(slot) => match slot.as_ref() {
-                                        None => not_offered(format!(
-                                            "This agent offers no choice of models, so \
-                                             \"{value}\" was not set."
-                                        )),
-                                        Some(picker) if !picker.contains(&value) => {
-                                            not_offered(format!(
-                                                "\"{value}\" is not one of the models that \
-                                                 this agent offers, so it was not set."
-                                            ))
-                                        }
-                                        Some(picker) => Ok(picker.config_id().map(str::to_string)),
-                                    },
-                                    Err(_) => not_offered(
-                                        "The models of this agent are not known.".to_string(),
-                                    ),
-                                };
-                                let outcome = match routing {
-                                    Err(error) => Err(error),
-                                    // `configOptions` selector → set_config_option.
-                                    Ok(Some(config_id)) => cx
-                                        .send_request(SetSessionConfigOptionRequest::new(
+                                    match cx
+                                        .send_request(PromptRequest::new(
                                             session_id.clone(),
-                                            config_id,
-                                            value,
+                                            blocks,
                                         ))
                                         .block_task()
                                         .await
-                                        .map(|_| ())
-                                        .map_err(|e| AgentError::Protocol(e.to_string())),
-                                    // `models` field → set_model, which the ACP
-                                    // crate does not know.
-                                    Ok(None) => cx
-                                        .send_request(UntypedMessage {
-                                            method: "session/set_model".to_string(),
-                                            params: json!({
-                                                "sessionId": session_id,
-                                                "modelId": value,
-                                            }),
-                                        })
-                                        .block_task()
-                                        .await
-                                        .map(|_| ())
-                                        .map_err(|e| AgentError::Protocol(e.to_string())),
-                                };
-                                let _ = reply.send(outcome);
+                                    {
+                                        Ok(_response) => {
+                                            if let Some(log) = &diag_main {
+                                                log.record_wire(
+                                                    Some(&label_main),
+                                                    "event done",
+                                                    None,
+                                                );
+                                            }
+                                            let _ = main_event_tx
+                                                .send(AgentEvent::Done { result: None });
+                                        }
+                                        Err(error) => {
+                                            if let Some(log) = &diag_main {
+                                                log.record_error(
+                                                    Some(&label_main),
+                                                    format!("prompt failed: {error}"),
+                                                    None,
+                                                );
+                                            }
+                                            let _ = main_event_tx.send(AgentEvent::Error {
+                                                message: error.to_string(),
+                                            });
+                                            break;
+                                        }
+                                    }
+                                }
+                                DriverCommand::SetModel { value, reply } => {
+                                    // Validate against the advertised picker and
+                                    // route to the matching setter. The mutex guard
+                                    // is dropped before any await (it is not Send).
+                                    let not_offered =
+                                        |message: String| Err(AgentError::ModelNotOffered(message));
+                                    let routing = match model_slot.lock() {
+                                        Ok(slot) => match slot.as_ref() {
+                                            None => not_offered(format!(
+                                                "This agent offers no choice of models, so \
+                                             \"{value}\" was not set."
+                                            )),
+                                            Some(picker) if !picker.contains(&value) => {
+                                                not_offered(format!(
+                                                    "\"{value}\" is not one of the models that \
+                                                 this agent offers, so it was not set."
+                                                ))
+                                            }
+                                            Some(picker) => {
+                                                Ok(picker.config_id().map(str::to_string))
+                                            }
+                                        },
+                                        Err(_) => not_offered(
+                                            "The models of this agent are not known.".to_string(),
+                                        ),
+                                    };
+                                    let outcome = match routing {
+                                        Err(error) => Err(error),
+                                        // `configOptions` selector → set_config_option.
+                                        Ok(Some(config_id)) => cx
+                                            .send_request(SetSessionConfigOptionRequest::new(
+                                                session_id.clone(),
+                                                config_id,
+                                                value,
+                                            ))
+                                            .block_task()
+                                            .await
+                                            .map(|_| ())
+                                            .map_err(|e| AgentError::Protocol(e.to_string())),
+                                        // `models` field → set_model, which the ACP
+                                        // crate does not know.
+                                        Ok(None) => cx
+                                            .send_request(UntypedMessage {
+                                                method: "session/set_model".to_string(),
+                                                params: json!({
+                                                    "sessionId": session_id,
+                                                    "modelId": value,
+                                                }),
+                                            })
+                                            .block_task()
+                                            .await
+                                            .map(|_| ())
+                                            .map_err(|e| AgentError::Protocol(e.to_string())),
+                                    };
+                                    if modes.as_ref().is_some_and(|m| m.unasked().is_some()) {
+                                        // The stop below ends this and says why.
+                                        std::future::pending::<()>().await;
+                                    }
+                                    let _ = reply.send(outcome);
+                                }
                             }
                         }
+                    };
+                    // The agent is stopped when it does not ask any more, whatever it does at
+                    // the time.
+                    let unasked = async {
+                        match &modes {
+                            Some(modes) => modes.until_unasked().await,
+                            None => std::future::pending().await,
+                        }
+                    };
+                    tokio::pin!(commands);
+                    let state = tokio::select! {
+                        biased;
+                        state = unasked => state,
+                        () = &mut commands => return Ok(()),
+                    };
+                    let message = format!(
+                        "The agent was stopped: it went into \"{state}\", in which it does not \
+                         ask before it acts. A read-only chat does not go on so. Start a new \
+                         chat."
+                    );
+                    if let Some(log) = &diag_main {
+                        log.record_error(Some(&label_main), message.clone(), None);
                     }
+                    if let Ok(mut reason) = stop_reason.lock() {
+                        *reason = Some(message.clone());
+                    }
+                    let _ = main_event_tx.send(AgentEvent::Error { message });
                     Ok(())
                 })
                 .await;
@@ -1798,6 +1828,15 @@ impl AcpSession {
 
         self.driver = Some(driver);
         ready_rx
+    }
+
+    /// Why the agent does not answer any more.
+    fn closed(&self) -> AgentError {
+        let reason = self.stop_reason.lock().ok().and_then(|slot| slot.clone());
+        match reason {
+            Some(reason) => AgentError::Stopped(reason),
+            None => AgentError::Protocol("agent connection closed".to_string()),
+        }
     }
 
     /// Append the setup hint (when set) to a startup/handshake failure so a
@@ -1850,7 +1889,7 @@ impl AcpSession {
             .ok_or_else(|| AgentError::Protocol("session is not initialized".to_string()))?;
         user_tx
             .send(DriverCommand::Prompt(turn))
-            .map_err(|_| AgentError::Protocol("agent connection closed".to_string()))
+            .map_err(|_| self.closed())
     }
 
     /// The model selector the agent advertised for this session, or `None` when
@@ -1882,10 +1921,10 @@ impl AcpSession {
                 value: value.to_string(),
                 reply: reply_tx,
             })
-            .map_err(|_| AgentError::Protocol("agent connection closed".to_string()))?;
+            .map_err(|_| self.closed())?;
         match reply_rx.await {
             Ok(outcome) => outcome,
-            Err(_) => Err(AgentError::Protocol("agent connection closed".to_string())),
+            Err(_) => Err(self.closed()),
         }
     }
 

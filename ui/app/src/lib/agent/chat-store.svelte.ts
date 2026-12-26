@@ -103,12 +103,9 @@ export interface ChatStoreDeps {
 	) => Promise<{ path: string }>;
 }
 
-/** Modes in which agents do not ask before they act. */
-const UNASKED_MODES = ['acceptEdits', 'bypassPermissions', 'full-access', 'autoEdit', 'yolo'];
-
-/** Older desktop apps give the modes of an agent as its models. That list is not shown. */
-function withoutModes(models: ModelPicker | null): ModelPicker | null {
-	return models?.options.some((option) => UNASKED_MODES.includes(option.id)) ? null : models;
+/** The list of an older desktop app can be one of modes, so it is not shown. */
+function realModels(models: ModelPicker | null): ModelPicker | null {
+	return models?.realModels ? models : null;
 }
 
 export class ChatStore {
@@ -551,7 +548,7 @@ export class ChatStore {
 			this.sessionReadOnly = startedReadOnly;
 			this.liveAcpSessionId = result.acpSessionId;
 			this.noteFolderCommands(result);
-			const models = withoutModes(result.models);
+			const models = realModels(result.models);
 			this.modelPicker = models;
 			this.agentModel = models?.current ?? null;
 			this.selectedModel = models?.current ?? this.selectedModel;
@@ -828,6 +825,12 @@ export class ChatStore {
 			this.sessionReadOnly = readOnly;
 			// An older desktop app does not say it here. What the start found stays then.
 			if (result.folderCommands) this.noteFolderCommands(result);
+			// Nor does it send the models. Its own list was not shown at the start either.
+			if (result.models !== undefined) {
+				this.modelPicker = realModels(result.models);
+				this.agentModel = this.modelPicker?.current ?? null;
+				if (!this.chosenModel) this.selectedModel = this.agentModel;
+			}
 			// The new agent may have asked already, but the old one gets no answer any more.
 			if (this.pendingPermission?.readOnly !== readOnly) this.refusePending();
 			// The new agent has a fresh context under a new ACP sessionId; re-bind the
@@ -844,7 +847,7 @@ export class ChatStore {
 			for (let choice = -1; choice !== this.choice; ) {
 				if (this.sessionId !== sessionId || this.sessionReadOnly !== this.readOnly) break;
 				choice = this.choice;
-				await this.applyModel(sessionId, null);
+				await this.applyModel(sessionId, result.models ? this.agentModel : null);
 			}
 		}
 	}

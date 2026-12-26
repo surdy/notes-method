@@ -45,6 +45,7 @@ async function installFakeBridge(page: Page): Promise<void> {
 						sessionId: SID,
 						folderCommands: ['.github/hooks/a.json'],
 						models: {
+							realModels: true,
 							current: 'gpt-4o',
 							options: [
 								{ id: 'gpt-4o', name: 'GPT-4o' },

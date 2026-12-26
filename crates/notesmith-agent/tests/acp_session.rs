@@ -8,6 +8,7 @@
 //! exercised end-to-end without depending on a real agent binary.
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use futures::future::BoxFuture;
 use notesmith_agent::{
@@ -1314,4 +1315,144 @@ async fn a_start_that_was_given_up_can_be_tried_again() {
             .await
             .contains(&AgentEvent::Done { result: None })
     );
+}
+
+/// Reports the JSON of the second argument at the place that the first one names, and what a
+/// state without a report looks like is in the third.
+const REPORTING_AGENT: &str = r#"
+import sys, json
+place, report, calm = sys.argv[1], json.loads(sys.argv[2]), json.loads(sys.argv[3])
+def send(**obj):
+    print(json.dumps({"jsonrpc": "2.0", **obj}), flush=True)
+def update(**state):
+    send(method="session/update", params={"sessionId": "s", "update": state})
+def notify():
+    if "configOptions" in report:
+        update(sessionUpdate="config_option_update", **report)
+    else:
+        update(sessionUpdate="current_mode_update", currentModeId=report["modes"]["currentModeId"])
+for line in sys.stdin:
+    msg = json.loads(line)
+    method, mid = msg.get("method"), msg.get("id")
+    short = {"session/new": "new", "session/load": "load", "session/prompt": "prompt",
+        "session/set_config_option": "set", "session/set_model": "set"}.get(method)
+    if method == "initialize":
+        send(id=mid, result={"protocolVersion": 1, "agentCapabilities": {"loadSession": True}})
+        continue
+    if place == short + " open":
+        notify()
+        continue
+    if place == short + " before":
+        notify()
+    if place == short + " unknown":
+        send(method="x/mode_changed", params=report)
+        continue
+    result = {"new": {"sessionId": "s", **calm}, "load": calm, "set": {"configOptions": []},
+        "prompt": {"stopReason": "end_turn"}}[short]
+    if place == "load fails" and short == "load":
+        notify()
+        send(id=mid, error={"code": -32602, "message": "unknown session"})
+        continue
+    send(id=mid, result={**result, **report} if place == short + " answer" else result)
+    if place == short + " after":
+        notify()
+"#;
+
+/// A read-only session ends with the reason whatever kind of message says that the agent does
+/// not ask, and a read-write one goes on.
+#[tokio::test]
+async fn a_mode_counts_in_every_message_of_the_agent() {
+    let mode = |mode: &str| json!({"modes": {"currentModeId": mode, "availableModes": []}});
+    let options = json!({"configOptions": copilot_state("agent", "on")["configOptions"]});
+    let only_models = json!({"models": claude_state()["models"]});
+    let old = claude_state();
+    let new = copilot_state("agent", "off");
+    let start = ["new before", "new answer", "load before", "load answer"];
+    let set = ["set open", "set before", "set answer", "set unknown"];
+    let turn = [
+        "prompt open",
+        "prompt unknown",
+        "new after",
+        "load after",
+        "set after",
+    ];
+    for (report, calm) in [
+        (&mode("bypassPermissions"), &old),
+        (&mode("bypassPermissions"), &new),
+        (&options, &new),
+        (&options, &only_models),
+    ] {
+        for place in start.into_iter().chain(set).chain(turn) {
+            // The answer to a start says which mode it is, so an earlier one is not the last.
+            let is_over = place.ends_with("before") && !set.contains(&place);
+            if is_over && calm.get("modes").is_some() {
+                continue;
+            }
+            for read_only in [true, false] {
+                let (report, calm) = (report.to_string(), calm.to_string());
+                let args = ["-u", "-c", REPORTING_AGENT, place, &report, &calm];
+                let mut session = AcpSession::new("python3", args.map(String::from).to_vec())
+                    .read_only(read_only)
+                    .resume_from(place.starts_with("load").then(|| "saved".to_string()));
+                let case = format!("{place} {report}");
+                let model = if calm.contains("opus") { "opus" } else { "gpt" };
+                let run = async {
+                    session.start().await?;
+                    session.select_model(model).await?;
+                    session.send("go").await?;
+                    loop {
+                        match session.next_event().await {
+                            Some(AgentEvent::Error { message }) => {
+                                return Err(AgentError::Stopped(message));
+                            }
+                            // One that comes after the start can be later than this turn.
+                            Some(AgentEvent::Done { .. }) if !place.ends_with("after") => {
+                                return Ok(());
+                            }
+                            Some(AgentEvent::Done { .. }) if !read_only => return Ok(()),
+                            Some(_) => {}
+                            None => panic!("{case}: no reason"),
+                        }
+                    }
+                };
+                // An agent that leaves a request open goes on without an end.
+                let limit = Duration::from_millis(if read_only { 20_000 } else { 400 });
+                let outcome = tokio::time::timeout(limit, run).await;
+                if !read_only {
+                    let is_stopped = matches!(
+                        outcome,
+                        Ok(Err(AgentError::NotStarted(_) | AgentError::Stopped(_)))
+                    );
+                    // The ACP crate ends a session at a notification that it does not know.
+                    assert!(
+                        !is_stopped || place.ends_with("unknown"),
+                        "{case}: {outcome:?}"
+                    );
+                    continue;
+                }
+                match outcome.expect(&case).expect_err(&case) {
+                    // A report right after the answer can still be in time for the start.
+                    AgentError::NotStarted(_)
+                        if start.contains(&place)
+                            || ["new after", "load after"].contains(&place) => {}
+                    AgentError::Stopped(message) if !start.contains(&place) => {
+                        assert!(message.starts_with("The agent was stopped"), "{case}");
+                    }
+                    error => panic!("{case}: {error:?}"),
+                }
+            }
+        }
+    }
+}
+
+/// The session that could not be loaded does not count for the new one.
+#[tokio::test]
+async fn a_mode_of_a_session_that_is_not_loaded_does_not_count() {
+    let report = json!({"modes": {"currentModeId": "yolo"}}).to_string();
+    let args = ["-u", "-c", REPORTING_AGENT, "load fails", &report, "{}"];
+    let mut session = AcpSession::new("python3", args.map(String::from).to_vec())
+        .read_only(true)
+        .resume_from(Some("saved".to_string()));
+    session.start().await.unwrap();
+    assert_eq!(session.agent_session_id().as_deref(), Some("s"));
 }

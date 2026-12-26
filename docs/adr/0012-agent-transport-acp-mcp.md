@@ -458,7 +458,8 @@ access. Only ordinary files are opened. This text goes out without a question, s
 are stricter than those for the agent's file access: a file with more than one name is left
 out, and so is one that a link with the name of a settings folder leads to, if that link is
 in one of the folders from the vault down to the file. What cannot be checked is left out
-too. A link in another part of the vault is not noticed, since finding it would take a search
+too. The client is no Markdown parser, so an import that could be in code is not followed
+either, and is named. A link in another part of the vault is not noticed, since finding it would take a search
 through the whole vault. The look has its own thread and a limit of five
 seconds; after that the session starts, and the agent is told that the text is missing.
 
@@ -489,15 +490,23 @@ A read-only session depends on an agent that asks. The client therefore looks at
 that the agent reports (`mode.rs`: the current mode, the option for modes, and the
 `allow_all` option of Copilot):
 
+- One function (`ModeWatch::hear`) gets each line of the agent before anything else does,
+  also lines that the ACP crate does not understand. So no kind of message can be forgotten.
 - At the start, a session in a mode that does not ask is refused. Copilot keeps such a mode
-  in the saved conversation. No new session takes its place, since the caller would save
+  in the saved conversation. What the agent reports while it replays the conversation
+  counts too, unless it reports something else later. No new session takes its place, since the caller would save
   its id over the old one.
-- During the session, a change to such a mode ends the session. The client does not set the
+- During the session, a change to such a mode ends the session at once, whatever request is
+  open, and also if the agent changes back right away. The client does not set the
   mode back: the agent could have acted already, and the user should know.
 - An answer to a request is never an option that is such a mode.
 - Copilot changes its mode by commands in a message that has only one text block. In a
   read-only session a message that starts with `/` gets a block in front of it.
 - `COPILOT_ALLOW_ALL` is set to `false` for the agent, since Copilot does not report it.
+
+An older desktop app still gives the modes as models to a page from a newer daemon. The
+new app marks its list with `realModels`, and the page shows no other list. Names would not
+do, since each agent has its own.
 
 The modes are known by name. An unknown one counts as a mode that asks, because the default
 modes of other agents have names that we cannot tell apart from that.
