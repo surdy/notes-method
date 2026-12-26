@@ -1,7 +1,9 @@
 //! Which lines make which block.
 
 use crate::chars::{is_blank, is_white_space};
-use crate::container::{Item, interrupts_with_list, list, quote, starts_list, starts_quote};
+use crate::container::{
+    Item, interrupts_with_list, list, quote, starts_list, starts_quote, task_box,
+};
 use crate::definition::{Ahead, Definition};
 use crate::footnote;
 use crate::inline::{Inlines, Reading, add_part, add_parts};
@@ -130,15 +132,23 @@ pub(crate) fn blocks(
                 if let Some(item) = items.get(*next).filter(|_| *next < *after) {
                     *next += 1;
                     let after_it = items.get(*next).filter(|_| *next < *after);
+                    let number = *first_line + item.first as usize;
                     let blocks = Container {
-                        next: *first_line + item.first as usize,
+                        next: number,
                         after: *first_line + item.after as usize,
                         is_ended: after_it.is_some_and(|next| next.first > item.after),
                         ahead: Ahead::default(),
                         end: item.end,
                     };
-                    let is_open = tree.open(Kind::Item, item.start);
-                    opened = is_open.then_some(Open::Blocks(blocks));
+                    if tree.open(Kind::Item, item.start) {
+                        opened = Some(Open::Blocks(blocks));
+                        if let Some((start, end)) = pieces
+                            .get_mut(number)
+                            .and_then(|line| task_box(source, line, steps))
+                        {
+                            tree.leaf(Kind::TaskMark, start, end);
+                        }
+                    }
                     continue;
                 }
                 items.truncate(*first);
@@ -895,11 +905,6 @@ fn paragraph(
         }
     }
     count
-}
-
-/// Whether a block of code starts here.
-pub(crate) fn starts_fence(line: &str) -> bool {
-    opening_fence(line).is_some()
 }
 
 /// Whether a line that follows one of a paragraph belongs to it too.

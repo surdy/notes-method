@@ -44,7 +44,11 @@ pub enum Kind {
     },
     /// One of a list, with its marker. Its children are blocks. If a blank line and another item come after
     /// it, it ends after its last line ending.
+    ///
+    /// Of a task, the first child is a [`Kind::TaskMark`].
     Item,
+    /// The character in the box of a task: the `x` of `- [x] text`. It can be any one, also white space.
+    TaskMark,
     /// A line of `***`, `---` or `___`.
     ThematicBreak,
     /// Its children are its lines, without their indentation, and their endings.
@@ -472,13 +476,6 @@ struct Open {
 }
 
 impl Builder {
-    /// Whether the block that is open is directly in an item.
-    pub(crate) fn is_in_item(&self) -> bool {
-        let around = self.open.iter().rev().nth(1);
-        let node = around.and_then(|open| self.nodes.get(open.id));
-        node.is_some_and(|node| node.kind == Kind::Item)
-    }
-
     /// Whether nothing but the note is open.
     pub(crate) fn is_outermost(&self) -> bool {
         self.open.len() == 1

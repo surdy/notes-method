@@ -141,7 +141,10 @@ fn is_marker(note: &Document, id: NodeId, text: &str) -> bool {
 
 #[test]
 fn random_notes() {
-    const PIECES: [&str; 104] = [
+    const PIECES: [&str; 107] = [
+        "- [ ] ",
+        "\n- [x] ",
+        "[ ] ",
         "[^1]",
         "^[",
         "\n[^1]: ",
@@ -324,6 +327,7 @@ fn steps_are_counted() {
         ("> a\n  > b\nc\n1\n\n", 215),
         ("- a\n  b\n\n   \n- c\nd\n12. e\n", 470),
         ("-   a\n\n\u{a0}b\n", 190),
+        ("- [ ] a\n- [x]\n- [\u{e9}]\tb\n", 253),
         ("<b>\n\n<p>\nc\n\n<!--\n-->", 199),
         ("a <b c='d'> </b> <e\n", 143),
         ("a <!--b--> <!c d> <?e?> <![CDATA[f]]>\n", 216),

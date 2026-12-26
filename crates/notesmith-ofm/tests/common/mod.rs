@@ -197,6 +197,13 @@ pub fn all(bytes: usize) -> Vec<(&'static str, String)> {
         ("quotes", "> "),
         ("lists", "- "),
         ("empty items", "-\n"),
+        ("tasks", "- [ ] a\n"),
+        ("tasks in each other", "- [ ] "),
+        ("tasks with nothing", "- [x] \n"),
+        ("tasks of two paragraphs", "- [x] a\n\n  b\n"),
+        ("tasks with a definition", "- [ ] [a]: b\n"),
+        ("boxes", "[ ] "),
+        ("boxes that are none", "- [ ]a\n"),
         ("items of two paragraphs", "- a\n\n  b\n"),
         ("items with a list", "- a\n  - b\n"),
         ("quotes apart", ">\n\n"),
@@ -511,6 +518,10 @@ pub fn all(bytes: usize) -> Vec<(&'static str, String)> {
     patterns.push(("deep lists", lists));
     let line = "- ".repeat(100) + "a\n";
     patterns.push(("100 lists in each line", repeat(&line, bytes)));
+    let line = "- [ ] ".repeat(100) + "a\n";
+    patterns.push(("100 tasks in each line", repeat(&line, bytes)));
+    patterns.push(("definitions of a task", after("- [ ] ", "[a]: b\n  ")));
+    patterns.push(("paragraphs of a task", after("- [ ] ", "a\n\n  ")));
     patterns
 }
 

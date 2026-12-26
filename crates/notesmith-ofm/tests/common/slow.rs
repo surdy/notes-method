@@ -4,6 +4,11 @@
 /// Something of each rule, and what other rules look for in it. **A new rule adds its marks here.**
 #[allow(dead_code)]
 const PIECES: &[&str] = &[
+    // Tasks.
+    "- [ ] ",
+    "\n- [x] ",
+    "\n  - [ ] ",
+    "[ ] ",
     // Footnotes.
     "[^1]",
     "[^",

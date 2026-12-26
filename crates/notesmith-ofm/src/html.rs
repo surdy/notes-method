@@ -78,6 +78,7 @@ pub fn write(
         trim: Trim::No,
         is_after_line: false,
         is_after_bare_text: false,
+        with_checkbox: None,
         item: 0,
         open_link: None,
         lost: Vec::new(),
@@ -133,6 +134,8 @@ struct Writer<'a> {
     is_after_line: bool,
     /// The last block that ended was a paragraph without its element.
     is_after_bare_text: bool,
+    /// The next paragraph has a checkbox in front of its text, and whether that is checked.
+    with_checkbox: Option<bool>,
     /// Where the content of the last item starts. A definition is not on the page, so what is after it can be there.
     item: usize,
     /// The link whose element is open.
@@ -429,6 +432,10 @@ impl Writer<'_> {
             }
             return;
         }
+        if kind == Kind::TaskMark {
+            self.checkbox(id, text);
+            return;
+        }
         if matches!(
             parent,
             Some(Kind::Document | Kind::Quote | Kind::List { .. } | Kind::Item)
@@ -446,7 +453,12 @@ impl Writer<'_> {
             self.is_after_line = false;
         }
         match kind {
-            Kind::Document | Kind::Info | Kind::Target | Kind::Fragment | Kind::Alias => {}
+            Kind::Document
+            | Kind::TaskMark
+            | Kind::Info
+            | Kind::Target
+            | Kind::Fragment
+            | Kind::Alias => {}
             Kind::FootnoteReference | Kind::InlineFootnote => self.reference(id),
             Kind::Definition
             | Kind::FootnoteDefinition
@@ -524,7 +536,12 @@ impl Writer<'_> {
                 self.html.push(r#"<p dir="auto">"#);
             }
             Kind::Paragraph if self.is_bare(id) => {}
-            Kind::Paragraph => self.html.push("<p>"),
+            Kind::Paragraph => {
+                self.html.push("<p>");
+                if let Some(is_checked) = self.with_checkbox.take() {
+                    self.push_checkbox(is_checked);
+                }
+            }
             Kind::Quote => self.html.push(r#"<blockquote dir="auto">"#),
             Kind::List { is_ordered, .. } => {
                 self.html.push(if is_ordered { "<ol" } else { "<ul" });
@@ -532,10 +549,25 @@ impl Writer<'_> {
                 if is_ordered && number != "1" {
                     self.html.push_attribute("start", &number);
                 }
+                let has_tasks = |list| self.note.children(list).any(|it| self.task(it).is_some());
+                if has_tasks(id) {
+                    self.html.push(r#" class="contains-task-list""#);
+                }
                 self.html.push(">");
             }
             Kind::Item => {
-                self.html.push(r#"<li dir="auto">"#);
+                self.html.push("<li");
+                if let Some(mark) = self.task(id) {
+                    let mark = self.note.source(mark);
+                    self.html.push(if is_checked(mark) {
+                        r#" class="task-list-item is-checked""#
+                    } else {
+                        r#" class="task-list-item""#
+                    });
+                    let mark = mark.trim_matches(is_white_space);
+                    self.html.push_attribute("data-task", mark);
+                }
+                self.html.push(r#" dir="auto">"#);
                 self.item = self.html.text.len();
             }
             Kind::Heading(level) => {
@@ -598,6 +630,41 @@ impl Writer<'_> {
             Kind::HardBreak => self.line_break(),
             Kind::Text => self.texts(text),
         }
+    }
+
+    /// The mark of an item that is a task.
+    fn task(&self, item: NodeId) -> Option<NodeId> {
+        let first = self.note.first_child(item);
+        first.filter(|it| self.note.kind(*it) == Kind::TaskMark)
+    }
+
+    /// Goes into the paragraph that the item starts with. If it starts with something else, or has nothing, the checkbox
+    /// is on a line of its own, by `in-tasks/heading--one-at-once` and
+    /// `block-ids/boundary-caret-behind-task-mark`.
+    fn checkbox(&mut self, mark: NodeId, text: &str) {
+        let after = std::iter::successors(self.note.next_sibling(mark), |id| {
+            self.note.next_sibling(*id)
+        });
+        let first = after.into_iter().find(|id| is_shown(self.note.kind(*id)));
+        let paragraph = first.filter(|it| self.note.kind(*it) == Kind::Paragraph);
+        match paragraph {
+            Some(it) if !self.is_bare(it) => self.with_checkbox = Some(is_checked(text)),
+            None => {
+                self.html.push("\n");
+                self.push_checkbox(is_checked(text));
+            }
+            Some(_) => {
+                self.push_checkbox(is_checked(text));
+                self.item = self.html.text.len();
+            }
+        }
+    }
+
+    fn push_checkbox(&mut self, is_checked: bool) {
+        self.html
+            .push(r#"<input class="task-list-item-checkbox" type="checkbox""#);
+        self.html
+            .push(if is_checked { r#" checked="">"# } else { ">" });
     }
 
     fn texts(&mut self, text: &str) {
@@ -1217,6 +1284,12 @@ impl Writer<'_> {
         self.trim = Trim::Next;
         self.is_after_line = false;
     }
+}
+
+/// Whether a task with this mark is done, which any character but a space says, also a tab or U+00A0, by
+/// `task-list-items/malformed-checkbox-tab-in-box` and `unicode-checkbox-nbsp-in-box`.
+fn is_checked(mark: &str) -> bool {
+    mark != " "
 }
 
 /// Whether the page has anything of this node, at its place.

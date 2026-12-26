@@ -1012,9 +1012,13 @@ fn text_of(page: &str) -> String {
             "<blockquote dir=\"auto\">",
             "</blockquote>",
             "<ul>",
+            "<ul class=\"contains-task-list\">",
             "</ul>",
             "<ol>",
+            "<ol class=\"contains-task-list\">",
             "</ol>",
+            "<input class=\"task-list-item-checkbox\" type=\"checkbox\">",
+            "<input class=\"task-list-item-checkbox\" type=\"checkbox\" checked=\"\">",
             "<li dir=\"auto\">",
             "</li>",
             "<hr>",
@@ -1117,9 +1121,19 @@ fn text_of(page: &str) -> String {
             continue;
         }
         if let Some(list) = rest.strip_prefix("<ol start=\"") {
-            let (number, after) = list.split_once("\">").unwrap();
+            let (number, after) = list.split_once('"').unwrap();
             assert!(!number.is_empty() && number.bytes().all(|it| it.is_ascii_digit()));
-            rest = after;
+            let class = after.strip_prefix(" class=\"contains-task-list\"");
+            rest = class.unwrap_or(after).strip_prefix('>').unwrap();
+            continue;
+        }
+        if let Some(task) = rest.strip_prefix("<li class=\"task-list-item") {
+            let task = task.strip_prefix(" is-checked").unwrap_or(task);
+            let mark = task.strip_prefix("\" data-task=\"").unwrap();
+            let (mark, after) = mark.split_once('"').unwrap();
+            let is_one = mark.starts_with('&') || mark.chars().count() <= 1;
+            assert!(is_one && !mark.contains(['<', '>', '\0']), "{mark:?}");
+            rest = after.strip_prefix(" dir=\"auto\">").unwrap();
             continue;
         }
         let class = rest.strip_prefix("<pre class=\"");
@@ -1331,7 +1345,9 @@ fn text_in(note: &Document, id: NodeId) -> String {
         Kind::Text | Kind::Tag | Kind::Yaml => text.to_string(),
         Kind::Escape => text[1..].to_string(),
         Kind::Entity => meaning(text).to_string(),
-        Kind::Info | Kind::Definition | Kind::BlockId | Kind::Comment => String::new(),
+        Kind::Info | Kind::Definition | Kind::BlockId | Kind::Comment | Kind::TaskMark => {
+            String::new()
+        }
         Kind::Link => children(&parts, false),
         Kind::TableRow => {
             // Those without a column are not shown.
@@ -1406,7 +1422,13 @@ fn visible(text: &str) -> String {
 
 #[test]
 fn hostile_notes_stay_text() {
-    const PIECES: [&str; 85] = [
+    const PIECES: [&str; 91] = [
+        "- [ ] ",
+        "\n- [x] ",
+        "\n- [\"] ",
+        "\n1. [<] ",
+        "\n- [&] ",
+        "\n- [\0] ",
         "&#x26;",
         "&#106;avascript",
         "&#106",
