@@ -193,6 +193,13 @@ fn each_request_fails() {
     const SIZE: usize = if IS_SLOW { 1 << 6 } else { 1 << 9 };
     let mut notes = [common::all(SIZE), common::deep(SIZE)].concat();
     notes.push(("one of each", ONE_OF_EACH.into()));
+    let words = "ab cd ".repeat(30);
+    notes.extend(NAMES_OF_KEYS.map(|yaml| {
+        let yaml = yaml
+            .replace("WORDS", words.trim_end())
+            .replace("WORD", &"e".repeat(90));
+        ("names of keys", format!("---\n{yaml}\n---\n"))
+    }));
     for (name, _, yaml) in yaml::all(SIZE) {
         notes.push((name, format!("---\n{yaml}\n---\n")));
     }
@@ -220,6 +227,21 @@ const ONE_OF_EACH: &str = "\u{feff}---\ntags: [a, 'b #c']\nlink: \"[[d#e|f]]\"\n
     | i | j |\n|:-:|--:|\n| k | \u{5d0} |\n| l |\n\n\
     m[^N\u{3a3}] n[^N\u{3a3}] o^[p [^n\u{3c3}] ^[q]] [r *t ==[[u]]== s*](v)\n\n[^N\u{3a3}]: w\n\n    x ^y\n\n\
     $z$ $$a$$ %%b%% <b>c</b>\n\n$$\nd\n$$\n\n%%\ne\n%%\n\n```rust f\ng\n```\n\n    h\n\n***\n\n<div>\ni\n</div>\n\nj\n^k\n";
+
+/// Lists and mappings as keys, which are written again as the package `yaml` does it: in lines, with long texts folded,
+/// and with their anchors, tags, aliases and comments. `WORDS` is long, and `WORD` too, without a space.
+const NAMES_OF_KEYS: [&str; 10] = [
+    "a: &a b\n? [&b c, *a, !!str d, !<tag:yaml.org,2002:int> 1, ! e, 0x1F, 1.50, null, true]\n: f",
+    "a: &WORD b\n? [&c d, *WORD, &d [e, {f: *WORD}]]\n: g",
+    "? [&a !t WORDS, b, !u [&c WORDS, 'WORDS', \"WORDS\"]]\n: d",
+    "? {a: WORDS, &b c: !!str WORDS, WORDS: d, ? WORDS : e, ? [WORDS] : {WORDS: f}}\n: g",
+    "? [\"WORD\", WORD, 'WORD', \"a\\nWORDS\", &WORD WORDS, !WORD \"WORD\"]\n: b",
+    "? - a # b\n  # c\n\n  - &d\n    - e\n  - f: |\n      WORDS\n      g\n    ? >-\n      WORDS\n\n      h\n    : i\n: j",
+    "? [a, # b\n  # c\n\n  {d: # e\n   f}, [g: h], -, ?: i]\n: k",
+    "? &a [b, ? [c, d] : e, {[WORDS]: f, {g: h}: }, {}, []]\n: *a\n? *a\n: i",
+    "a: &a {[b, c]: d}\n<<: *a\n? [*a, 'e''f', \"g\\t\\u00e9\", b\"c, \"\"]\n: h\ni: *a",
+    "&a WORDS: b\n!!str c: d\n? !t &e WORDS\n: f\n? !u [WORDS]\n? *a\n: g",
+];
 
 /// Each step says that there is no memory, however little there is. Otherwise the program would abort,
 /// and this test with it.
