@@ -535,6 +535,11 @@ pub fn all(bytes: usize) -> Vec<(&'static str, String)> {
         "a long kind of white space",
         after("> [!", "\u{a0}") + "] a",
     ));
+    patterns.push(("a kind of sigmas", after("> [!", "Σ'") + "] a"));
+    patterns.push(("a kind of sigmas far apart", after("> [!Σ", "'") + "Σ] a"));
+    patterns.push(("a title of white space", after("> [!a]", " ")));
+    patterns.push(("items with two lists", repeat("- - a\n  * b\n", bytes)));
+    patterns.push(("lists of one item", after("- a\n", "  - b\n  * c\n")));
     patterns.push(("empty lines of a callout", after("> [!a]- b\n", ">\n")));
     patterns.push((
         "definitions of a callout",

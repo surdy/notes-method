@@ -20,8 +20,8 @@ pub(crate) struct Mark {
 ///
 /// Its kind can be anything up to the first `]`, also a space, but not nothing, by `callouts/malformed-no-type`. Nothing is read in it, not even
 /// an escape. Right after that there can be a `+`
-/// or a `-`. Then the line has to end, or have a space or a tab, of which one is not part of the title, by
-/// `callouts/malformed-title-touching` and by captures that are not in the corpus yet.
+/// or a `-`. Then the line has to end, or have white space, also U+00A0, of which one character is not part of the title, by
+/// `callouts/malformed-title-touching` and by captures that are not in the corpus yet. A title of nothing but white space is none.
 pub(crate) fn opening(line: &str, steps: &mut Steps) -> Option<Mark> {
     let inside = line.strip_prefix("[!")?;
     let length = inside.find(']');
@@ -33,10 +33,13 @@ pub(crate) fn opening(line: &str, steps: &mut Steps) -> Option<Mark> {
         Some(b'-') => (Fold::Closed, after.get(1..)?),
         _ => (Fold::None, after),
     };
-    let title = match after.strip_prefix([' ', '\t']) {
+    let title = match after.strip_prefix(is_white_space) {
         None if !after.is_empty() => return None,
         title => title.unwrap_or_default(),
     };
+    let text = title.trim_start_matches(is_white_space);
+    steps.add(title.len() - text.len());
+    let title = if text.is_empty() { "" } else { title };
     // The first `|` ends the kind, by `callouts/boundary-metadata`.
     let bar = inside.find('|');
     let kind = 2..2 + bar.unwrap_or(inside.len());
@@ -57,13 +60,32 @@ fn trimmed(line: &str, place: Range<usize>) -> Range<usize> {
     start..end.max(start)
 }
 
-/// What the page calls a kind: in lower case and with a `-` for each space, by `callouts/boundary-type-with-space`.
+/// What the page calls a kind: in lower case and with one `-` for all white space between two words, by
+/// `callouts/boundary-type-with-space` and by captures that are not in the corpus yet.
 pub(crate) fn name(kind: &str) -> Result<String, Refusal> {
-    let kind = lower_case(kind)?;
+    // At the end of a word a sigma is another letter, by such a capture. Only the function of `str` knows where words end, and
+    // it aborts without enough memory. So that is asked for here: the text, and its copy when it grows, which is twice as long.
+    let kind = if kind.contains('Σ') {
+        let mut room = String::new();
+        let is_there = room.try_reserve_exact(3 * kind.len());
+        is_there.map_err(|_| Refusal::OutOfMemory)?;
+        // Otherwise the compiler may leave it out, as nothing is done with it.
+        drop(std::hint::black_box(room));
+        kind.to_lowercase().into()
+    } else {
+        lower_case(kind)?
+    };
     let mut name = String::new();
     let room = name.try_reserve_exact(kind.len());
     room.map_err(|_| Refusal::OutOfMemory)?;
-    name.extend(kind.chars().map(|it| if it == ' ' { '-' } else { it }));
+    let mut is_between = false;
+    name.extend(kind.chars().filter_map(|it| {
+        let is_first = !std::mem::replace(&mut is_between, is_white_space(it));
+        match is_white_space(it) {
+            true => is_first.then_some('-'),
+            false => Some(it),
+        }
+    }));
     Ok(name)
 }
 

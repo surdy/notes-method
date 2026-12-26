@@ -564,16 +564,14 @@ impl Writer<'_> {
             Kind::Quote => self.html.push(r#"<blockquote dir="auto">"#),
             Kind::Callout(fold) => self.callout(id, fold),
             Kind::CalloutContent => {
-                if self.has_shown(id) {
-                    let callout = self.note.parent(id).map(|id| self.note.kind(id));
-                    self.html.push(r#"<div class="callout-content""#);
-                    self.html
-                        .push(if callout == Some(Kind::Callout(Fold::Closed)) {
-                            r#" style="display: none;">"#
-                        } else {
-                            ">"
-                        });
-                }
+                let callout = self.note.parent(id).map(|id| self.note.kind(id));
+                self.html.push(r#"<div class="callout-content""#);
+                self.html
+                    .push(if callout == Some(Kind::Callout(Fold::Closed)) {
+                        r#" style="display: none;">"#
+                    } else {
+                        ">"
+                    });
             }
             Kind::List { is_ordered, .. } => {
                 self.html.push(if is_ordered { "<ol" } else { "<ul" });
@@ -664,23 +662,16 @@ impl Writer<'_> {
         }
     }
 
-    /// Whether anything of its children is on the page.
-    fn has_shown(&self, id: NodeId) -> bool {
-        let mut children = self.note.children(id);
-        children.any(|id| is_shown(self.note.kind(id)))
-    }
-
     fn child(&self, id: NodeId, kind: Kind) -> Option<NodeId> {
         // There are few, and what is looked for is among the first.
         let mut children = self.note.children(id).take(4);
         children.find(|id| self.note.kind(*id) == kind)
     }
 
-    /// Whether it has a [`Kind::CalloutContent`] with something that the page has. Without that a callout cannot be folded, by
-    /// a capture that is not in the corpus yet. That a definition or a comment does not count is a guess.
+    /// Without that a callout cannot be folded, by captures that are not in the corpus yet. So can one with a content of which the page has nothing, such
+    /// as a definition.
     fn has_content(&self, callout: NodeId) -> bool {
-        let content = self.child(callout, Kind::CalloutContent);
-        content.is_some_and(|content| self.has_shown(content))
+        self.child(callout, Kind::CalloutContent).is_some()
     }
 
     /// All of it up to its title, and that too if the note has none.
@@ -753,14 +744,11 @@ impl Writer<'_> {
         first.filter(|it| self.note.kind(*it) == Kind::TaskMark)
     }
 
-    /// Goes into the paragraph that the item starts with. If it starts with something else, or has nothing, the checkbox
+    /// Goes into the paragraph that the item starts with. If it starts with something else, also with what is not on the page, or has nothing, the checkbox
     /// is on a line of its own, by `in-tasks/heading--one-at-once` and
     /// `block-ids/boundary-caret-behind-task-mark`.
     fn checkbox(&mut self, mark: NodeId, text: &str) {
-        let after = std::iter::successors(self.note.next_sibling(mark), |id| {
-            self.note.next_sibling(*id)
-        });
-        let first = after.into_iter().find(|id| is_shown(self.note.kind(*id)));
+        let first = self.note.next_sibling(mark);
         let paragraph = first.filter(|it| self.note.kind(*it) == Kind::Paragraph);
         match paragraph {
             Some(it) if !self.is_bare(it) => self.with_checkbox = Some(is_checked(text)),
@@ -1157,7 +1145,7 @@ impl Writer<'_> {
             }
             Kind::Quote => self.html.push("\n</blockquote>"),
             Kind::Callout(_) => self.html.push("</div>"),
-            Kind::CalloutContent if self.has_shown(id) => self.html.push("\n</div>"),
+            Kind::CalloutContent => self.html.push("\n</div>"),
             Kind::CalloutTitle => {
                 let callout = self.note.parent(id).unwrap_or(id);
                 if let Kind::Callout(fold) = self.note.kind(callout) {

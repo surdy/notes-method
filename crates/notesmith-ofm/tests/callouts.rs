@@ -97,8 +97,13 @@ fn with_and_without_a_title() {
     );
     // One space is no title.
     check("> [!note] \n", "<C 'note'><T D><I>Note</div></div></div>");
-    // A guess: of more, what is left is one.
-    check("> [!note]   \n", "<C 'note' D><T><I></div></div></div>");
+    // Nor are more.
+    check("> [!note]   \n", "<C 'note'><T D><I>Note</div></div></div>");
+    // A guess, by the same rule.
+    check(
+        "> [!note] \u{a0}\n",
+        "<C 'note'><T D><I>Note</div></div></div>",
+    );
     // Nothing below but empty lines.
     check("> [!note] a\n>\n", "<C 'note' D><T><I>a</div></div></div>");
     // callouts/boundary-box-empty-line-below-title
@@ -112,6 +117,12 @@ fn with_and_without_a_title() {
 fn where_the_mark_is() {
     assert!(is_callout(">[!note] a\n>b\n"));
     assert!(is_callout("  > [!note]\ta\n"));
+    check(
+        "> [!note]\u{a0}a\n",
+        "<C 'note' D><T><I>a</div></div></div>",
+    );
+    // A guess: so does all white space.
+    assert!(is_callout("> [!note]\u{2003}a\n"));
     for source in [
         // callouts/malformed-outside-quote, boundary-spaces-before-bracket, boundary-not-on-first-line, malformed-no-bang,
         // malformed-no-type, malformed-space-in-marker, unicode-fullwidth-brackets
@@ -144,8 +155,6 @@ fn where_the_mark_is() {
         "> [!note]+- a\n",
         "> [!note]-- a\n",
         "> [!note]* a\n",
-        // A guess, by what a task does.
-        "> [!note]\u{a0}a\n",
     ] {
         assert!(!is_callout(source), "{source:?}");
     }
@@ -174,9 +183,14 @@ fn kinds() {
     assert_eq!(name("a\"b<c>&d"), "a&quot;b&lt;c&gt;&amp;d");
     assert_eq!(name(" "), "");
     assert_eq!(name("a--b_c"), "a--b_c");
-    // Guesses: only spaces, and one for each.
-    assert_eq!(name("a  b"), "a--b");
-    assert_eq!(name("a\tb\u{a0}c"), "a\tb&nbsp;c");
+    assert_eq!(name("a  b"), "a-b");
+    assert_eq!(name("a\tb\u{a0}c"), "a-b-c");
+    assert_eq!(name("a\\*b"), "a\\*b");
+    // As in JavaScript.
+    assert_eq!(name("ΑΣ"), "ας");
+    assert_eq!(name("ΣΑ İ"), "σα-i\u{307}");
+    // A guess, for white space beside a `-`.
+    assert_eq!(name("a - b"), "a---b");
     // The title that is not there.
     let title = |kind: &str| {
         let page = whole_page(&format!("> [!{kind}]\n"), false);
@@ -189,10 +203,13 @@ fn kinds() {
     assert_eq!(title("a--b_c"), "A  b_c");
     assert_eq!(title("MyKind"), "Mykind");
     assert_eq!(title("🎉"), "🎉");
-    // Guesses, by how JavaScript does it.
     assert_eq!(title("<b>"), "&lt;b&gt;");
+    // Only the first unit of UTF-16 changes, which is half of a character here.
+    assert_eq!(title("\u{10400}a"), "\u{10428}a");
     assert_eq!(title("ßa"), "SSa");
-    assert_eq!(title("\u{10428}a"), "\u{10428}a");
+    assert_eq!(title("İa"), "I\u{307}a");
+    assert_eq!(title("ΑΣ"), "Ας");
+    // A guess.
     assert_eq!(title(" "), "");
 }
 
@@ -242,7 +259,7 @@ fn metadata_of_a_kind() {
         "<C '' metadata='a' D><T><I>c</div></div></div>",
     );
     check("> [!note|] a\n", "<C 'note' D><T><I>a</div></div></div>");
-    // A guess: it keeps its case.
+    // It keeps its case.
     check(
         "> [!note|A&\"] a\n",
         "<C 'note' metadata='A&amp;&quot;' D><T><I>a</div></div></div>",
@@ -277,15 +294,16 @@ fn folds() {
         "> [!note]-\n",
         "<C| 'note' fold='-'><T D><I>Note</div></div></div>",
     );
-    // Guesses: so it is with the other sign, and if nothing below is on the page.
     check(
         "> [!note]+ a\n",
         "<C| 'note' fold='+' D><T><I>a</div></div></div>",
     );
+    // But if it is only not on the page, there is.
     for hidden in ["[b]: c", "%%\n> b\n> %%", "^b"] {
+        let empty = "<B style='display: none;'>\n</div></div>";
         check(
             &format!("> [!note]- a\n> {hidden}\n"),
-            "<C| 'note' fold='-' D><T><I>a</div></div></div>",
+            &format!("<C|- 'note' fold='-' D><T><I>a</div><F->{arrow}</div>{empty}"),
         );
     }
     // callouts/malformed-fold-after-space
@@ -322,8 +340,10 @@ fn titles_are_a_note_of_their_own() {
     assert_eq!(title("> [!note] # a\n"), "<h1 data-heading='a' D>a</h1>");
     assert!(title("> [!note] - [ ] a\n").starts_with("<ul class='contains-task-list'>\n<li "));
     assert_eq!(title("> [!note] [ ] a\n"), "[ ] a");
-    // Guesses.
     assert_eq!(title("> [!note] ^b\n"), "");
+    assert_eq!(title("> [!note] [a]: b\n"), "");
+    // Without a line ending there is no maths.
+    assert_eq!(title("> [!note] $$ a\n> b\n"), "$$ a");
     assert_eq!(title("> [!note] %% a\n> %%\n"), "");
     assert_eq!(title("> [!note] ***\n"), "<hr>");
     assert_eq!(
@@ -369,7 +389,7 @@ fn callouts_in_other_blocks() {
         "- > [!note] a\n  > b\n- c\n",
         &format!("<ul>\n<li D>\n{callout}\n</li>\n<li D>c</li>\n</ul>"),
     );
-    // A title without anything below is no text that the item ends with. A guess.
+    // A title without anything below is no text that the item ends with.
     check(
         "- > [!note] a\n",
         "<ul>\n<li D>\n<C 'note' D><T><I>a</div></div></div>\n</li>\n</ul>",
