@@ -99,17 +99,27 @@ fn maths_on_the_page() {
     check_pages("a\n$$ b", "¶a\n$$ b</p>", "¶a<br>\n$$ b</p>");
     // One `$` does not end `$$`, also not at the end of a line. A guess.
     check_pages("$$a$\nb\n", "¶$∑a</span>\nb</p>", "¶$∑a</span><br>\nb</p>");
+    // Nor is the next item. A guess, as is LaTeX behind the mark.
+    let two = "<ul>\n<li dir=\"auto\">$$</li>\n<li dir=\"auto\">$$</li>\n</ul>";
+    check_page("- $$\n- $$\n", two);
+    check_page("- $$ x\n", "<ul>\n<li dir=\"auto\">$$ x</li>\n</ul>");
+    // In a quote they are part of it.
+    let quote = "<blockquote dir=\"auto\">\n∫\n\n\n\n\n</div>\n</blockquote>";
+    check_page(&format!("> $$\n{}", ">\n".repeat(7)), quote);
     // A line with spaces is not blank, by a capture that is not in the corpus yet.
     check_page("$$\nx\n  \n$$\n", "∫x\n  </div>");
 }
 
 #[test]
-fn no_maths_and_no_comment_in_the_code_of_a_task() {
+fn no_maths_comment_or_highlight_in_the_code_of_a_task() {
     // in-tasks/code-block--tildes-at-once
     let options = Options::default();
-    let note = parse("- [ ] ~~~\n  $a$ %%b%%\n  ~~~\n").unwrap();
+    let note = parse("- [ ] ~~~\n  $a$ %%b%% ==c==\n  ~~~\n").unwrap();
     let page = write(&note, "a.md", &options, &NoFiles).unwrap();
-    assert!(page.contains("<pre><code>$a$ %%b%%\n</code>"), "{page}");
+    assert!(
+        page.contains("<pre><code>$a$ %%b%% ==c==\n</code>"),
+        "{page}"
+    );
 }
 
 #[test]

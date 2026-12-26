@@ -160,14 +160,15 @@ fn each_shown(note: &Document, link: NodeId, take: &mut Take) -> Result<bool, Re
         let goes_on = match kind {
             Kind::Wikilink => take(&Wikilink::of(note, id)?.shown)?,
             Kind::HardBreak => take("\n")?,
-            // All of it is elsewhere on the page. An embed is like an image, whose text does not count: a guess.
-            Kind::InlineFootnote | Kind::Embed => true,
+            // As with an image, nothing of it counts here: a guess.
+            Kind::Embed => true,
             _ if is_text => take("[")?,
             _ => take_meaning(note, id, take)?,
         };
         if !goes_on {
             return Ok(false);
         }
+        // All of a footnote is elsewhere on the page.
         let is_hidden = matches!(
             kind,
             Kind::Comment | Kind::InlineHtml | Kind::InlineFootnote

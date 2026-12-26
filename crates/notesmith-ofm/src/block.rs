@@ -925,9 +925,9 @@ fn maths(
         });
         is_mark || lines.get(index).is_some_and(|it| it.start == it.end)
     };
-    let mut after = count - usize::from(count > 1 && is_nothing(count - 1));
+    let mut after = count - usize::from(is_nothing(count - 1));
     let is_blank = |index: &usize| lines.get(*index).is_some_and(|it| it.start == it.text_end);
-    let blank = (1..after).rev().take_while(is_blank).count();
+    let blank = (0..after).rev().take_while(is_blank).count();
     steps.add(blank);
     if blank > 0 && blank % 2 == 0 {
         after -= 1;
@@ -946,11 +946,11 @@ fn maths(
             }
         }
         if let Some((_, at, _)) = closing.filter(|(last, ..)| *last == index) {
-            (part.text_end, part.end) = (at, at);
+            part.text_end = at;
         }
         part
     });
-    let mut content = content.filter(|part| part.start < part.end).peekable();
+    let mut content = content.peekable();
     while let Some(part) = content.next() {
         let is_last = content.peek().is_none() && part.start < part.text_end;
         tree.text(part.start, if is_last { part.text_end } else { part.end });

@@ -117,11 +117,7 @@ fn is_written_at_once(kind: Kind) -> bool {
         || !is_shown(kind)
         || matches!(
             kind,
-            Kind::Info
-                | Kind::Wikilink
-                | Kind::Embed
-                | Kind::InlineFootnote
-                | Kind::FootnoteDefinition
+            Kind::Info | Kind::Wikilink | Kind::Embed | Kind::InlineFootnote
         )
         || kind.is_part()
 }

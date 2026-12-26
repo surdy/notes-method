@@ -2,7 +2,7 @@
 
 use notesmith_ofm::html::{Options, write};
 use notesmith_ofm::metadata::{Named, extract};
-use notesmith_ofm::{NoFiles, parse};
+use notesmith_ofm::{Kind, NoFiles, parse};
 
 /// With line breaks as Obsidian has them at first.
 fn page(source: &str) -> String {
@@ -113,6 +113,8 @@ fn an_id_at_the_end_of_what_is_in_an_inline_names_the_block() {
     );
     check("*a ^b*\n", &[("b", "s0 0:0-0:6")]);
     check("[a ^b](c)\n", &[("b", "s0 0:0-0:9")]);
+    // Right at the start of the text of a link, although it looks like a footnote.
+    check("[^b](c)\n", &[("b", "s0 0:0-0:7")]);
     let shown = |source| {
         let note = parse(source).unwrap();
         let metadata = extract(&note, "a.md", &NoFiles).unwrap();
@@ -171,6 +173,9 @@ fn an_id_behind_the_last_cell_is_in_none() {
     let source = "| a |\n| - |\n| b | ^id\n";
     check(source, &[("id", "s0 0:0-2:9")]);
     assert!(!page(source).contains('^'));
+    let note = parse(source).unwrap();
+    let cells = note.walk().filter(|id| note.kind(*id) == Kind::TableCell);
+    assert_eq!(cells.count(), 2);
     let with_more = "| a | d |\n| - | - |\n| b | ^id\n";
     assert_eq!(page(with_more).matches("<td").count(), 2);
     // Captured: something else there is a cell, and so is an id without a `|` before it.

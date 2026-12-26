@@ -142,10 +142,10 @@ impl Links {
         // By `links/boundary-target-reference-footnote-as-label`, and with a definition of `a` by a capture that is
         // not in the corpus yet.
         let is_footnote = |found: &Found| content.rest(found.name().0).first() == Some(&b'^');
-        if let Some(found) = found.filter(is_footnote) {
+        if found.as_ref().is_some_and(is_footnote) {
             // `[^1][^2]` has no label, but two footnotes.
             let has_text = content.rest(text.0).first() != Some(&b'^');
-            if found.label.is_some() && has_text {
+            if has_text {
                 self.refused = Some(close.at + 1);
             }
             return Ok(None);

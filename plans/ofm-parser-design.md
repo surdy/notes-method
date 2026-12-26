@@ -795,7 +795,7 @@ remark-parse 8 can read some, but differs, and it is not what these rules are fr
 
 - **A label** goes from `[^` to the first `]`, also behind a backslash. It has at least one character, and no space, tab or line ending. U+00A0 can be in it, and so can `[`, `*` and a backtick.
   Labels are compared in lower case, not without case: `ß` is not `SS`.
-- **`[^a]` is a reference**, whether or not there is something for it, `Document::footnote` knows. A link counts before it, a reference to a link after it. `![^a]` is a `!` and a reference. `[a][^b]` is text, all of it, but `[^a][^b]` is two references.
+- **`[^a]` is a reference**, whether or not there is something for it, `Document::footnote` knows. A link counts before it, a reference to a link after it. `![^a]` is a `!` and a reference. `[a][^b]` is text, all of it, also if there is a definition of `a` or of `^b`, but `[^a][^b]` is two references.
 - **`[^a]:` starts a definition**, up to three spaces in, and has blocks. It interrupts no paragraph, nor is it one if a line of `=` or `-` below makes it a heading. Of two with the same
   label **the last counts**, unlike with links. It can be in a quote, an item, or another definition.
 - **What goes on with a definition:** right below one of its lines, any line that could not end a paragraph, even behind a heading or code. So a list, a quote, a fence or HTML ends it if it is not further in, and so do a table,
@@ -810,6 +810,7 @@ remark-parse 8 can read some, but differs, and it is not what these rules are fr
   `footnote.rs` finds the numbers in one walk, for the page and for the metadata.
 - Each has links back to all of its references, in its last paragraph, if it ends with one. Code that ends a definition and has no closing fence gets one more line ending, by `in-footnotes/code-block--unclosed-after-blank-line` and `boundary-note-definition-fence-not-indented`.
 - **What is in one with its text in place has a second list**, with other elements and with numbers of its own. The first list and the numbers know nothing of it.
+  A definition that is in both has the links of the first list in the second one too, and then one more with `↩`, however often it is referred to in there, by five captures that are not in the corpus yet.
 - The ids end with 16 hexadecimal digits, which Obsidian draws for each page. Here they are an option. **For #325: whoever shows several pages at once must give each another number**, or links lead to the footnotes of
   another page. The ids of the second list have none, not in Obsidian either.
 - In a link, a reference ends that link, like another link in it, and also the `sup` around itself.
@@ -838,8 +839,9 @@ of the package are there too, so they are rules here:
 - `? a` with a list below has only the key, and the list is dropped.
 - An unclosed text whose last character is an escaped quote ends there: `a: "b\"`, and `a: 'two / empty: ''`.
 - A key in brackets behind a blank line or a comment is malformed, but not as the first key, or below a key without a value.
-- A tab alone on the line below a key without a value is malformed.
-- A comment without a space, `#b`, between a key and its text lets that go on as far out as the comment is. So `a: / #b / __c / d: 1` is malformed, and with `# b` it is not. Obsidian does the same, by the captures of batch 9 of #309.
+- A tab alone on the line below a key without a value is malformed, if it is no further in than the key and another key of the same mapping follows. So is a last line of white space, below blank lines and comments too, if its tab is no further in than the key. That is by the package, and no capture has it.
+- A comment without a space, `#b`, between a key and its text lets that go on as far out as the comment is. So `a: / #b / __c / d: 1` is malformed, and with `# b` it is not. Obsidian does the same, by `properties/malformed-yaml-comment-touching-below-key` and its neighbours.
+  Any comment that is right below an empty line, at the start of its line, does so too: `a:`, an empty line, `# b`, `  c`, `d: 1`, by a capture that is not in the corpus yet. With a CRLF it does not, by the package.
 - An alias counts: a hundred of one anchor are too many, and one in an anchor counts for each alias of that. So does an empty value, but not a list or a mapping without any text in it, such as `[]`.
 - A key that is a list or a mapping is written out as `[ a, b ]`, with its anchors and tags, its numbers as they stand, and in lines if it is wider than 80, or has comments or blank lines, which it keeps.
   Its long texts are broken at spaces, and in double quotes also in a word, with a `\` at the end of the line. `title: {{…}}` with a long template is such a key.
@@ -850,12 +852,27 @@ The package was run, and **its source was not read**. `tools/ofm-compare` compar
   And in double quotes, a line ending is written as `\n`. The package has a blank line for it if the text is longer than 40.
 - In such a name that is 20 or more lists deep, the package writes `undefined` into texts in double quotes. That is a mistake of it which no note needs.
 - What is dropped after a key with a `?` is not looked at, but for whether it is a mapping, because a `:` below that is dropped with it. So a mistake in it is none. The package sees some.
+  But what is right behind a key in quotes or a key of lines, as in `? "a" b`, is malformed. The package drops it.
+- A tab can be before a `:` without a key if enough spaces are before the tab: `a: 1`, and ` `, a tab and `: c` below. Here that is malformed.
+- An anchor or a tag takes room from the first line of a text also if it is before a list around that text, or before an item to its left, by a capture that is not in the corpus yet. In a mapping, one before a key does so in the value. But a long key without a value behind such a key is not broken by the package, and is here.
 - The tags `!!set`, `!!omap`, `!!binary` and `!!timestamp` do nothing here, as in Obsidian. Half a surrogate pair is U+FFFD, as Rust has none. Obsidian has the half.
 - A value that has an alias for itself, as in `a: &x [*x]`, is malformed. The package gives a list that contains itself, and Obsidian never indexes that note.
 - Lists and mappings can be 511 deep. The package has 1,000 and not 2,000. **Obsidian has no fixed limit**: it depends on what it read before, and looks like a stack that is used up. By captures it always
   has 300 and never 1,000, and alone in a vault 386 in brackets and 456 on lines. So no fixture should be between these two. Ours is a number, because nothing here calls itself. It is far below what a serializer that does call itself can take.
 
-On random characters, a few texts in a million differ otherwise, such as `a: | :`, which has an empty text and an empty key there.
+On random characters, a few texts in a million differ otherwise, such as `a: | :`, which has an empty text and an empty key there. **So a seed can fail without a new mistake.** Of 200,000 texts, seed 2 has one, `?  1|`, `  [&`, a blank line, `? : ?*`, `  #`,
+and seed 9 has two: `#-#`, `?`, `- >`, `  :   `, and `? :`, `- a{:`, `  'a`, `:`. All are about a `?` with nothing or a `:` behind it, and no note needs them.
+
+On changed properties of the corpus, four to nine texts in 20,000 differ. The tool does not know these by name, so it fails with many texts. No capture has them:
+
+- A comment behind a tab at the start of a line, between a key and its text, seems to count as one without a space does: `a:`, a tab and `# b`, `  c`, `d: 1`. Here it does not.
+- A key in brackets can be behind one comment that is further in than the key, if nothing else is between: `a: 1`, ` # n`, `[b]: c`. Here that is malformed.
+- A mapping in brackets that starts with one, as in `{{b}` and `}: a` below, can be a key if only the last bracket is on another line. Here that is malformed.
+- `a: |+` with spaces alone on the last line is a line ending in the package, and an empty text here.
+- `title: &a` with `  &b : text` below is an error in the package. Here the key is nothing: `{"title":{"":"text"}}`.
+- `? [!!str [x]]` has `undefined` in its name in the package, and `[ !!str [ x ] ]` here.
+- A `?` with nothing behind it in the name of a key, as in `? [?` and `]` below, has a line for itself and a blank one before it in the package, and is `[ { ? } ]` here.
+- Most of the others have a mistake in what is dropped after a key with a `?`, where the reason above does not match the text.
 
 **Budgets**, in `yaml::BUDGET`: 2²⁰ steps and 64 more for each byte, 2²⁰ values, fewer than 512 lists and mappings in one another, 100,000 values that
 aliases stand for, 1 MiB for the names of keys that are not texts, and a limit for the texts of links, which repeat the names of all keys around them. Beyond them a note has no properties, as with malformed YAML, and all
@@ -1022,9 +1039,8 @@ then.
 | remark-parse 8, or a guess | Question, with a text that shows it |
 |---|---|
 | By the order in the note | Which number has a footnote that is first referred to in a definition above the text? `[^1]: a[^2]`, a blank line, `[^2]: b`, a blank line, `c[^1]` |
-| All links back to a definition that is in both lists are in the second one too | `boundary-note-inline-with-reference-defined-as-inline-only` alone, `a^[b[^1]] c[^1]` with `[^1]: d`. And if the definition ends with a list? |
+| The links back of a definition in both lists stand in its last paragraph, as elsewhere | A definition that is in both lists and ends with a list or with code: `a[^1] b^[c[^1]]` with `[^1]: - d` |
 | The label, as elsewhere | A reference in a footnote with its text in place that leads nowhere: `a^[b[^9]]` |
-| The same number and the same id again | Two references to one footnote in one with its text in place: `a^[b[^1] c[^1]]` with `[^1]: d` |
 | A `!`, a reference and `[b]` | `![^1][b]` with `[^1]: c` and `[b]: d` |
 | Blank | Is a line of U+00A0 blank in a definition? `[^1]: a`, a line of U+00A0, `b` |
 | All white space of JavaScript ends the mark, and is no title | White space behind the mark of a callout that is neither a space, a tab nor U+00A0: `> [!note]`, U+2003, `a`; and `> [!note] ` with U+00A0 alone |

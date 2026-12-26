@@ -307,6 +307,48 @@ const VALUES: &[&str] = &[
     "[[b]]",
 ];
 
+/// Stands for how many are before it, so that no two are the same.
+const NUMBER: char = '\u{e000}';
+
+/// Keys that are not there twice, and anchors. The first of these come before all of the second.
+const NUMBERED: &[&str] = &[
+    "\nk\u{e000}: b",
+    "\nk\u{e000}: &a\u{e000} b",
+    "\nk\u{e000}: &a\u{e000} [b, c]",
+    "\n&a\u{e000} k\u{e000}: b",
+    "\nk\u{e000}: &a b",
+    "\n[a, \u{e000}]: b",
+    "\n? [&a\u{e000} b, \u{e000}]\n: c",
+    "\n{\u{e000}: [b, \"c d\"]}: e",
+    "\n\u{e000}: b",
+];
+const NUMBERED_LATER: &[&str] = &[
+    "\nl\u{e000}: *a\u{e000}",
+    "\nl\u{e000}: [*a\u{e000}, *a\u{e000}]",
+    "\n? [*a\u{e000}, \u{e000}]\n: b",
+    "\nl\u{e000}: b",
+    "\nl\u{e000}: {b: *a}",
+];
+
+/// What can be in a key that goes on for long.
+const IN_KEYS: &[&str] = &[
+    "b, ",
+    "b c, ",
+    "\"b c\", ",
+    "\"\\\"\", ",
+    "'b', ",
+    "[b, c], ",
+    "{b, c}, ",
+    "{b: c}, ",
+    "&a b, ",
+    "!!str 1, ",
+    "b\n ,",
+    "b, # c\n ",
+    "\n\n b, ",
+    "[], ",
+    "\"\\n\", ",
+];
+
 /// What can be in double quotes.
 const IN_QUOTES: &[&str] = &[
     "b", "\u{e9}", " ", "'", ": ", "\\n", "\\\"", "\\\\", "\\u00e9", "\\ud83d", "\n ", "\n\n ",
@@ -327,7 +369,16 @@ impl Text {
     pub fn of_length(&self, bytes: usize) -> String {
         let [first, second] = &self.repeated;
         let count = (bytes / (first.len() + second.len())).max(1);
-        let (first, second) = (first.repeat(count), second.repeat(count));
+        // Each has numbers of its own.
+        let all = |text: &str| -> String {
+            let numbered = |it: usize| text.replace(NUMBER, &it.to_string());
+            if text.contains(NUMBER) {
+                (0..count).map(numbered).collect()
+            } else {
+                text.repeat(count)
+            }
+        };
+        let (first, second) = (all(first), all(second));
         format!("{}{first}{second}{}", self.before, self.after)
     }
 
@@ -393,16 +444,38 @@ fn made_of(
             let mut one = |pieces: &[&str]| pieces[below(pieces.len())].to_string();
             let kind = one(&[
                 "", "", "list", "list", "flow", "pairs", "\"", "\"", "'", "|", "b", "dropped",
+                "numbered", "key", "key", "word",
             ]);
             let (before, after) = match &*kind {
                 "" => return Some(text),
                 "list" | "pairs" => ("a:".to_string(), ""),
                 "flow" => ("a: [".to_string(), "]"),
                 "dropped" => (one(&["? [a]\n  ", "? \"a\"\n  b"]), ""),
+                "numbered" => (String::new(), ""),
+                "key" => (one(&["? [", "? [[[", "a:\n  ? ["]), ""),
+                "word" => (one(&["? [\"", "? {b: \"", "? [[[[[[[[\""]), ""),
                 "|" => (one(&["a: |\n", "a: >\n", "a: |2+\n"]), ""),
                 quote => (format!("a: {quote}"), if quote == "b" { "" } else { quote }),
             };
+            // What the brackets need at their end.
+            let after = match &*before {
+                "? [" | "a:\n  ? [" => "]",
+                "? [[[" => "]]]",
+                "? [\"" => "\"]",
+                "? {b: \"" => "\"}",
+                "? [[[[[[[[\"" => "\"]]]]]]]]",
+                _ => after,
+            };
+            if kind == "numbered" {
+                return Some(Text {
+                    before,
+                    repeated: [one(NUMBERED), one(NUMBERED_LATER)],
+                    after: String::new(),
+                });
+            }
             let mut part = || match &*kind {
+                "key" => one(IN_KEYS),
+                "word" => (0..3).map(|_| one(IN_QUOTES)).collect(),
                 "list" => format!("\n- {}", one(VALUES)),
                 "pairs" => format!("\n- a: {}\n  b: {}", one(VALUES), one(VALUES)),
                 "flow" => one(VALUES) + ", ",

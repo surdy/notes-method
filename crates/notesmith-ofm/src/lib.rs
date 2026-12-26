@@ -176,6 +176,9 @@ mod tests {
         // Brackets too, which have a list of their own.
         assert_eq!(refusal("[ [ [\n\n["), None);
         assert_eq!(refusal("[ [ [\n["), Some(Refusal::TooManyMarkers));
+        // Also for a footnote, which reads them before the text behind it.
+        assert_eq!(refusal("^[a]<b c='[['>"), None);
+        assert_eq!(refusal("^[a]<b c='[[['>"), Some(Refusal::TooManyMarkers));
     }
 
     /// Lines without a marker below many quotes cost the most.
