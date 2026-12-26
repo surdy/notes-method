@@ -637,8 +637,10 @@ is a difference from a capture, and so a class of waivers (#322).
    lay an element over others or move it out of the note, and nothing that can load something: no `position`,
    `transform`, `z-index`, `inset`, `content` or `animation`, no negative margins, no `url()`, no `var()`.
 3. **Names that Notesmith acts on**: `internal-link`, `data-href`, those of the checkbox of a task, and
-   whatever else the writer itself writes and the viewer reads. A note's own HTML cannot have them. All other
-   `class`, `id` and `data-…` stay. The viewer still asks for a task by its place in the file, which the
+   whatever else the writer itself writes and the viewer reads. A note's own HTML cannot have them. They are in `CLASSES` and `DATA` in `clean.rs`,
+   each with the file of the app that has it, and `names_in_the_sources_of_the_viewer` reads these files. All other
+   `class`, `id` and `data-…` stay, and so do `callout` and `data-callout`: a capture has them, and without `data-fold` and
+   `callout-title` they are a colour. The viewer still asks for a task by its place in the file, which the
    daemon checks (#325).
 4. **Images, sound and video from the web load** as soon as the note is open, as in Obsidian, though it tells
    a server so. Markdown images do the same. A setting could come later, for both at once.

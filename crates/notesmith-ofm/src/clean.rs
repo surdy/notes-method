@@ -38,8 +38,9 @@ const LINKS: [&str; 9] = [
 /// What an image, a sound or a video may load. None of them runs a program, whatever is in it.
 const MEDIA: [&str; 3] = ["http", "https", "data"];
 
-/// Classes that the writer writes and the viewer acts on, so a note cannot have them.
-const CLASSES: [&str; 30] = [
+/// Classes that a note cannot have.
+const CLASSES: [&str; 51] = [
+    // The writer writes them, and by them the viewer and the styles know what is of Notesmith.
     "audio-embed",
     "canvas-embed",
     "contains-task-list",
@@ -70,9 +71,40 @@ const CLASSES: [&str; 30] = [
     "task-list-item",
     "task-list-item-checkbox",
     "video-embed",
+    // `NoteViewer.svelte`: a click opens a note, or folds a callout, of which the rest is not shown. `callout` itself is
+    // only a colour as long as nothing in it can be folded, and `raw-html/` has a note with it.
+    "callout-body",
+    "callout-title",
+    "wikilink",
+    // `NoteViewer.svelte`: these look like a callout.
+    "callout-abstract",
+    "callout-bug",
+    "callout-danger",
+    "callout-example",
+    "callout-failure",
+    "callout-info",
+    "callout-note",
+    "callout-question",
+    "callout-quote",
+    "callout-success",
+    "callout-tip",
+    "callout-todo",
+    "callout-warning",
+    // `safe-html.ts`: the styles of a note are for what is in it.
+    "note-html",
+    // `code-highlighting.ts` and `app.css`: code that has its colours.
+    "ns-highlighted-code",
+    // `mode-default.css`, `mode-high-contrast.css` and `split.css`: other colours for all that is in it.
+    "editor-surface",
+    // `live-preview.ts`: the menu of a table, looked for in the whole window and removed.
+    "cm-lp-table-context-menu",
+    // `ChatMessage.svelte`: a link to a note.
+    "agent-notelink",
 ];
+/// How a class cannot start. Svelte gives such a one to all that a component has styles for.
+const CLASS: &str = "svelte-";
 /// The same for what is after `data-`.
-const DATA: [&str; 8] = [
+const DATA: [&str; 16] = [
     "callout-fold",
     "footnote-id",
     "footref",
@@ -81,6 +113,17 @@ const DATA: [&str; 8] = [
     "href",
     "task",
     "tooltip-position",
+    // `NoteViewer.svelte`: which note a link opens, and whether a callout is folded.
+    "fold",
+    "path",
+    "target",
+    // `ChatMessage.svelte`.
+    "note-target",
+    // `app.css` and the themes: other colours for all that is in it, and no transitions.
+    "mode",
+    "theme",
+    "theme-switching",
+    "tone",
 ];
 /// And how an `id` or a `name` cannot start. The first two are of footnotes. A browser makes each `id` a property of
 /// `window`, where the app looks for `__TAURI__`.
@@ -946,7 +989,11 @@ impl<'p> Cleaner<'p> {
                     && values.iter().any(|it| it.eq_ignore_ascii_case(value))
             }
             Value::Class => {
-                let is_own = |it: &&str| CLASSES.iter().any(|own| own.eq_ignore_ascii_case(it));
+                let is_own = |it: &&str| {
+                    let start = it.get(..CLASS.len());
+                    start.is_some_and(|it| it.eq_ignore_ascii_case(CLASS))
+                        || CLASSES.iter().any(|own| own.eq_ignore_ascii_case(it))
+                };
                 let names = || value.split(is_space).filter(|it| !it.is_empty());
                 if names().any(|it| is_own(&it)) {
                     self.push_parts(name, names().filter(|it| !is_own(it)), " ");

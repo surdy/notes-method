@@ -803,6 +803,99 @@ fn names_that_the_viewer_acts_on() {
     );
 }
 
+/// What stands in the sources of the app: all that acts on something in a note, or shows or hides it by its name. A new name there
+/// has to come into the lists of the writer too.
+#[test]
+fn names_in_the_sources_of_the_viewer() {
+    let app = concat!(env!("CARGO_MANIFEST_DIR"), "/../../ui/app/src/");
+    let read = |file: &str| std::fs::read_to_string(format!("{app}{file}")).expect(file);
+    let mut classes = std::collections::BTreeSet::new();
+    let mut data = std::collections::BTreeSet::new();
+    let name = |text: &str| -> String {
+        let is_of_name = |it: &char| it.is_ascii_alphanumeric() || *it == '-';
+        text.chars().take_while(is_of_name).collect()
+    };
+    let is_class = |it: &str| it.starts_with(|it: char| it.is_ascii_lowercase());
+    for file in [
+        "lib/components/NoteViewer.svelte",
+        "lib/safe-html.ts",
+        "lib/reading-tasks.ts",
+        "lib/editor/code-highlighting.ts",
+        "app.css",
+        "styles/mode-default.css",
+        "styles/mode-high-contrast.css",
+        "styles/themes/dark.css",
+        "styles/themes/light.css",
+        "styles/themes/split.css",
+    ] {
+        let source = read(file);
+        for part in source.split("data-").skip(1) {
+            data.insert(name(part));
+        }
+        for part in source.split("dataset.").skip(1) {
+            data.insert(name(part));
+        }
+        for line in source.lines() {
+            let is_styles = file.ends_with(".css") && !line.contains([':', '@']);
+            let selector = if line.contains("closest('") || line.contains("querySelector") {
+                let from = line.split_once("('").map(|(_, it)| it);
+                from.and_then(|it| it.split("')").next())
+            } else {
+                // What is before that counts only for the component.
+                line.split_once(":global(").map(|(_, it)| it)
+            };
+            let selector = selector.or(is_styles.then_some(line)).unwrap_or_default();
+            for part in selector.split('.').skip(1) {
+                classes.insert(name(part));
+            }
+            if let Some((_, part)) = line.split_once("classList.add('") {
+                classes.insert(name(part));
+            }
+            if let Some((_, part)) = line.split_once("NOTE_CLASS = '") {
+                classes.insert(name(part));
+            }
+        }
+    }
+    classes.retain(|it| is_class(it));
+    // Colours within code that has them already, for which the class of the code counts.
+    classes.retain(|it| !it.starts_with("tok-"));
+    data.retain(|it| !it.is_empty());
+    // Of a capture, `raw-html/`. Without `data-fold` it is only a colour.
+    assert!(classes.remove("callout") && data.remove("callout"));
+    for expected in [
+        "wikilink",
+        "callout-title",
+        "callout-body",
+        "callout-bug",
+        "note-html",
+    ] {
+        assert!(classes.contains(expected), "{expected}: {classes:?}");
+    }
+    for expected in ["fold", "target", "path", "tone"] {
+        assert!(data.contains(expected), "{expected}: {data:?}");
+    }
+    for class in &classes {
+        check_paragraph(&format!("<b class=\"{class}\">c</b>"), "<b>c</b>");
+    }
+    for name in &data {
+        check_paragraph(&format!("<b data-{name}=\"a\">c</b>"), "<b>c</b>");
+    }
+    // Of a component of Svelte, and of parts of the app that no note is in, but which look in all of the window.
+    for class in [
+        "svelte-1a2b3c",
+        "Svelte-x",
+        "cm-lp-table-context-menu",
+        "agent-notelink",
+    ] {
+        check_paragraph(
+            &format!("<b class=\"{class} x\">c</b>"),
+            "<b class=\"x\">c</b>",
+        );
+    }
+    check_paragraph("<b class=\"svelte é\">c</b>", "<b class=\"svelte é\">c</b>");
+    check_paragraph("<b data-note-target=\"a\">c</b>", "<b>c</b>");
+}
+
 /// A browser puts what is in a table, but in no cell, before it, and so also a heading in a heading. Who writes that tree as
 /// HTML gets another one when it is read again. So a page is only good as it was written.
 #[test]
