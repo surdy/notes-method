@@ -23,6 +23,7 @@ mod error;
 mod event;
 mod folder_commands;
 mod mcp;
+mod mode;
 mod model;
 mod permission;
 mod registry;

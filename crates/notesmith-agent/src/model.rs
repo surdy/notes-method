@@ -1,24 +1,22 @@
-//! In-app model selection over ACP Session Config Options (ADR 0012,
-//! Decision 12).
+//! In-app model selection (ADR 0012, Decision 12).
 //!
-//! Agents advertise the models a session can use either through the
-//! `session/new` result's `configOptions` (the preferred, current mechanism —
-//! an entry whose `category` is `model`) or, for older agents, through the
-//! deprecated `modes` field. Notesmith **hardcodes no model list**: it renders
-//! whatever the agent advertises and applies the user's choice back to the
-//! session.
+//! Agents advertise the models a session can use in the answer to `session/new` or
+//! `session/load`: as an entry of `configOptions` whose `category` is `model`, or in the
+//! older field `models`, which `claude-code-acp` uses. Notesmith **hardcodes no model
+//! list**: it renders whatever the agent advertises and applies the user's choice back to
+//! the session.
 //!
-//! This module normalizes either source into a single UI-agnostic
-//! [`ModelPicker`]. Parsing prefers `configOptions`, falls back to `modes`, and
-//! yields `None` when an agent advertises neither (the caller then shows no
-//! picker — never an error). The picker also records which mechanism backs it
-//! so the session can route the setter to `session/set_config_option` or
-//! `session/set_mode`.
+//! This module normalizes either source into a single UI-agnostic [`ModelPicker`], and
+//! yields `None` when an agent advertises neither (the caller then shows no picker — never
+//! an error). The `modes` of an agent are no models: they say how much it asks, so they are
+//! neither offered nor set here.
 
 use agent_client_protocol::schema::{
     SessionConfigKind, SessionConfigOption, SessionConfigOptionCategory, SessionConfigSelectOption,
-    SessionConfigSelectOptions, SessionModeState,
+    SessionConfigSelectOptions,
 };
+use serde::Deserialize;
+use serde_json::Value;
 
 /// One selectable model, as advertised by the agent.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -32,14 +30,13 @@ pub struct ModelOption {
 }
 
 /// Which ACP mechanism backs a [`ModelPicker`], so the session knows whether to
-/// apply a choice via `session/set_config_option` (config option) or
-/// `session/set_mode` (the deprecated modes fallback).
+/// apply a choice via `session/set_config_option` or `session/set_model`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum PickerKind {
     /// A `configOptions` model selector, set by its config id.
     ConfigOption { config_id: String },
-    /// The deprecated `modes` selector, set by mode id.
-    Mode,
+    /// The `models` field, set by model id.
+    Models,
 }
 
 /// A normalized, UI-agnostic model selector derived from a `session/new`
@@ -69,12 +66,12 @@ impl ModelPicker {
     }
 
     /// The backing config-option id when this picker is a `configOptions`
-    /// selector, or `None` when it is the deprecated `modes` selector. The
+    /// selector, or `None` when it is the `models` field. The
     /// session uses this to route the setter to the right ACP method.
     pub(crate) fn config_id(&self) -> Option<&str> {
         match &self.kind {
             PickerKind::ConfigOption { config_id } => Some(config_id),
-            PickerKind::Mode => None,
+            PickerKind::Models => None,
         }
     }
 }
@@ -100,18 +97,16 @@ fn to_model_option(option: &SessionConfigSelectOption) -> ModelOption {
     }
 }
 
-/// Build a [`ModelPicker`] from a `session/new` result. Prefers a model
-/// `configOptions` entry, falls back to the deprecated `modes` field, and
-/// returns `None` when neither advertises selectable values (so the caller
-/// renders no picker, without error).
+/// Build a [`ModelPicker`] from the answer to `session/new` or `session/load`. Prefers a model
+/// `configOptions` entry over the `models` field, and returns `None` when neither advertises
+/// selectable values (so the caller renders no picker, without error).
 pub(crate) fn parse_model_picker(
     config_options: Option<&[SessionConfigOption]>,
-    modes: Option<&SessionModeState>,
+    models: Option<&Value>,
 ) -> Option<ModelPicker> {
-    if let Some(picker) = config_options.and_then(picker_from_config_options) {
-        return Some(picker);
-    }
-    modes.and_then(picker_from_modes)
+    config_options
+        .and_then(picker_from_config_options)
+        .or_else(|| models.and_then(picker_from_models))
 }
 
 /// Find the first `category: "model"` select option and turn it into a picker.
@@ -137,31 +132,47 @@ fn picker_from_config_options(options: &[SessionConfigOption]) -> Option<ModelPi
     })
 }
 
-/// Turn the deprecated `modes` state into a picker (the fallback path).
-fn picker_from_modes(modes: &SessionModeState) -> Option<ModelPicker> {
-    if modes.available_modes.is_empty() {
-        return None;
-    }
-    let options = modes
-        .available_modes
+/// The `models` field, which the ACP crate does not know.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ReportedModels {
+    available_models: Vec<Value>,
+    current_model_id: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ReportedModel {
+    model_id: String,
+    name: String,
+    #[serde(default)]
+    description: Option<String>,
+}
+
+/// Turn the `models` field into a picker. An entry that is not as expected is left out.
+fn picker_from_models(models: &Value) -> Option<ModelPicker> {
+    let reported = ReportedModels::deserialize(models).ok()?;
+    let options: Vec<ModelOption> = reported
+        .available_models
         .iter()
-        .map(|mode| ModelOption {
-            id: mode.id.0.to_string(),
-            name: mode.name.clone(),
-            description: mode.description.clone(),
+        .filter_map(|model| ReportedModel::deserialize(model).ok())
+        .map(|model| ModelOption {
+            id: model.model_id,
+            name: model.name,
+            description: model.description,
         })
         .collect();
-    Some(ModelPicker {
-        current: modes.current_mode_id.0.to_string(),
+    (!options.is_empty()).then_some(ModelPicker {
+        current: reported.current_model_id,
         options,
-        kind: PickerKind::Mode,
+        kind: PickerKind::Models,
     })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use agent_client_protocol::schema::{SessionConfigOption, SessionMode, SessionModeState};
+    use agent_client_protocol::schema::SessionConfigOption;
     use serde_json::json;
 
     fn config_options_from(value: serde_json::Value) -> Vec<SessionConfigOption> {
@@ -234,40 +245,51 @@ mod tests {
     }
 
     #[test]
-    fn falls_back_to_modes_when_no_model_config_option() {
-        // A non-model config option must not shadow the modes fallback.
-        let options = config_options_from(json!([
-            {
-                "id": "thought",
-                "name": "Reasoning",
-                "category": "thought_level",
-                "type": "select",
-                "currentValue": "low",
-                "options": [{ "value": "low", "name": "Low" }]
-            }
-        ]));
-        let modes = SessionModeState::new(
-            "default",
-            vec![
-                SessionMode::new("default", "Default"),
-                SessionMode::new("yolo", "Yolo").description("No prompts"),
-            ],
-        );
-        let picker = parse_model_picker(Some(&options), Some(&modes)).expect("modes picker");
+    fn takes_the_models_field_when_there_is_no_model_config_option() {
+        let models = json!({
+            "currentModelId": "default",
+            "availableModels": [
+                { "modelId": "default", "name": "Default" },
+                { "name": "no id" },
+                { "modelId": "opus", "name": "Opus", "description": "Capable" }
+            ]
+        });
+        let picker = parse_model_picker(Some(&[]), Some(&models)).expect("models picker");
         assert_eq!(picker.current(), "default");
-        // The modes fallback is not a config option.
         assert_eq!(picker.config_id(), None);
         let ids: Vec<&str> = picker.options().iter().map(|o| o.id.as_str()).collect();
-        assert_eq!(ids, vec!["default", "yolo"]);
+        assert_eq!(ids, vec!["default", "opus"]);
+        assert_eq!(picker.options()[1].description.as_deref(), Some("Capable"));
     }
 
     #[test]
     fn absent_selectors_yield_no_picker() {
         assert!(parse_model_picker(None, None).is_none());
-        // Empty advertisements also degrade to no picker, not an error.
+        // Empty or odd advertisements also degrade to no picker, not an error.
         assert!(parse_model_picker(Some(&[]), None).is_none());
-        let empty_modes = SessionModeState::new("x", Vec::new());
-        assert!(parse_model_picker(None, Some(&empty_modes)).is_none());
+        for models in [
+            json!(null),
+            json!([]),
+            json!({ "currentModelId": "x", "availableModels": [] }),
+            json!({ "currentModelId": "x", "availableModels": [{ "id": "x" }] }),
+        ] {
+            assert!(parse_model_picker(None, Some(&models)).is_none());
+        }
+    }
+
+    #[test]
+    fn a_mode_option_is_no_model() {
+        let options = config_options_from(json!([
+            {
+                "id": "mode",
+                "name": "Mode",
+                "category": "mode",
+                "type": "select",
+                "currentValue": "agent",
+                "options": [{ "value": "agent", "name": "Agent" }]
+            }
+        ]));
+        assert!(parse_model_picker(Some(&options), None).is_none());
     }
 
     #[test]
@@ -289,7 +311,7 @@ mod tests {
     }
 
     #[test]
-    fn model_config_option_takes_precedence_over_modes() {
+    fn model_config_option_takes_precedence_over_the_models_field() {
         let options = config_options_from(json!([
             {
                 "id": "model",
@@ -300,8 +322,11 @@ mod tests {
                 "options": [{ "value": "gpt-5", "name": "GPT-5" }]
             }
         ]));
-        let modes = SessionModeState::new("default", vec![SessionMode::new("default", "Default")]);
-        let picker = parse_model_picker(Some(&options), Some(&modes)).expect("picker");
+        let models = json!({
+            "currentModelId": "other",
+            "availableModels": [{ "modelId": "other", "name": "Other" }]
+        });
+        let picker = parse_model_picker(Some(&options), Some(&models)).expect("picker");
         assert_eq!(picker.config_id(), Some("model"));
         assert_eq!(picker.current(), "gpt-5");
     }

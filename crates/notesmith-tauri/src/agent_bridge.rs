@@ -2151,7 +2151,7 @@ mod tests {
     }
 
     /// An agent that asks for permission as soon as it gets a session, and then again with
-    /// each message and choice of a mode. It loads a session only if that is allowed. It
+    /// each message and choice of a model. It loads a session only if that is allowed. It
     /// writes the answers to the file `answers`, and never answers `session/new` if there is
     /// a file `hang`.
     #[cfg(unix)]
@@ -2167,8 +2167,8 @@ while read -r line; do
   case "$line" in
     *'"initialize"'*) say "\"id\":$id,\"result\":{\"protocolVersion\":1,\"agentCapabilities\":{\"loadSession\":true}}" ;;
     *'"session/new"'*) touch new; if [ -e hang ]; then exec sleep 1000; fi
-      ask; say "\"id\":$id,\"result\":{\"sessionId\":\"s\",\"modes\":{\"currentModeId\":\"x\",\"availableModes\":[{\"id\":\"x\",\"name\":\"X\"},{\"id\":\"y\",\"name\":\"Y\"}]}}" ;;
-    *'"session/load"'*|*'"session/set_mode"'*) ask
+      ask; say "\"id\":$id,\"result\":{\"sessionId\":\"s\",\"models\":{\"currentModelId\":\"x\",\"availableModels\":[{\"modelId\":\"x\",\"name\":\"X\"},{\"modelId\":\"y\",\"name\":\"Y\"}]}}" ;;
+    *'"session/load"'*|*'"session/set_model"'*) ask
       case "$answer" in
         *'"yes"'*) say "\"id\":$id,\"result\":{}" ;;
         *) say "\"id\":$id,\"error\":{\"code\":-32000,\"message\":\"not allowed\"}" ;;
@@ -2237,7 +2237,14 @@ done
         let (result, ()) = tokio::join!(start, allow());
         assert_eq!(result.unwrap().acp_session_id.as_deref(), Some("s"));
 
-        // Before the first message.
+        // Before the first message. What is no model does not reach the agent.
+        let (reply, refused) = oneshot::channel();
+        let value = "bypassPermissions".to_string();
+        let choice = SessionCommand::SelectModel { value, reply };
+        let sent = bridge.sessions().of("a", "s").unwrap().send(choice);
+        sent.unwrap();
+        let error = soon(refused).await.unwrap().unwrap_err();
+        assert!(error.starts_with("\"bypassPermissions\" is not one of"), "{error}");
         let (reply, chosen) = oneshot::channel();
         let value = "y".to_string();
         let choice = SessionCommand::SelectModel { value, reply };

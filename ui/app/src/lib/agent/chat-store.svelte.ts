@@ -103,6 +103,14 @@ export interface ChatStoreDeps {
 	) => Promise<{ path: string }>;
 }
 
+/** Modes in which agents do not ask before they act. */
+const UNASKED_MODES = ['acceptEdits', 'bypassPermissions', 'full-access', 'autoEdit', 'yolo'];
+
+/** Older desktop apps give the modes of an agent as its models. That list is not shown. */
+function withoutModes(models: ModelPicker | null): ModelPicker | null {
+	return models?.options.some((option) => UNASKED_MODES.includes(option.id)) ? null : models;
+}
+
 export class ChatStore {
 	agents = $state<AgentInfo[]>([]);
 	selectedAgent = $state<string | null>(null);
@@ -543,14 +551,15 @@ export class ChatStore {
 			this.sessionReadOnly = startedReadOnly;
 			this.liveAcpSessionId = result.acpSessionId;
 			this.noteFolderCommands(result);
-			this.modelPicker = result.models;
-			this.agentModel = result.models?.current ?? null;
-			this.selectedModel = result.models?.current ?? this.selectedModel;
+			const models = withoutModes(result.models);
+			this.modelPicker = models;
+			this.agentModel = models?.current ?? null;
+			this.selectedModel = models?.current ?? this.selectedModel;
 			// Link the live agent session to the current thread so reopening it
 			// later resumes this conversation (#262).
 			await this.persistAcpSessionId();
 			if (this.sessionReadOnly === this.readOnly) {
-				await this.applyModel(result.sessionId, result.models?.current ?? null);
+				await this.applyModel(result.sessionId, this.agentModel);
 				return;
 			}
 			// The session binds its MCP scope (read-only `/mcp-ro/` vs read-write
@@ -723,11 +732,19 @@ export class ChatStore {
 		}
 	}
 
-	/** Give a new agent the model that was chosen before, if it has it. */
+	/**
+	 * Give a new agent the model that was chosen before, or that the persona names. If the
+	 * agent does not offer it, the user is told once and the agent keeps its own.
+	 */
 	private async applyModel(sessionId: string, current: string | null): Promise<void> {
 		const value = this.chosenModel;
 		if (!value || value === current) return;
-		if (!this.modelPicker?.options.some((option) => option.id === value)) return;
+		if (!this.modelPicker?.options.some((option) => option.id === value)) {
+			this.chosenModel = null;
+			this.selectedModel = this.agentModel;
+			this.errorMessage = `The agent does not offer "${value}" as a model, so it uses its own.`;
+			return;
+		}
 		this.selectedModel = value;
 		await this.giveModel(sessionId, value);
 	}

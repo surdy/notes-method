@@ -85,6 +85,16 @@ The permission flow described in this guide is active in both. The read-only mod
 
 **Saved grants do not count in read-only mode.** You are asked even about a tool with an **Always allow** grant, and the card does not offer to save one.
 
+**The agent has to ask in read-only mode.** Agent programs have modes of their own in which they act without asking, such as `acceptEdits` and `bypassPermissions` of Claude Code, or `autopilot` and *Allow All* of GitHub Copilot. Notesmith sets none of them, in either mode. In read-only mode it also does this:
+
+- If a saved conversation goes on in such a mode, it is not loaded, and the chat says why. Switch to read-write to go on with it, or start a new conversation. The saved conversation stays as it is.
+- If the agent changes to such a mode during the session, Notesmith stops the agent and says why.
+- When Claude Code asks "Ready to code?" at the end of its plan, **Allow once** and **Allow this session** both mean that it goes on and asks about each edit. Its other answer, to accept all edits, is not used.
+- A message that starts with `/` reaches the agent as text and not as a command of the agent program.
+- The variable `COPILOT_ALLOW_ALL` in your environment does not count.
+
+Notesmith knows these modes by name, for Claude Code, Copilot, Codex, and Gemini. It cannot notice a mode that the agent does not report.
+
 You toggle between modes using the **read/write switch** in the Chat header. The mode is locked in when the session starts; if you toggle it while a session is active the change takes effect at the next session start.
 
 See [AI Chat](ai-chat.md) for details on enabling read-write mode.

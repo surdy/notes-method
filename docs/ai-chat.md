@@ -73,13 +73,17 @@ Notesmith also establishes the session eagerly when the panel opens (so the mode
 
 Once a session is connected, a **Model** dropdown appears next to the Agent dropdown. It shows the models available for the active agent. Select a different model and the change takes effect immediately for subsequent turns, and also holds for new conversations with the same agent while the panel is open.
 
-The Model picker is only visible after the session connects successfully. If you don't see it yet, wait for the agent to connect or send your first message.
+The Model picker is only visible after the session connects successfully. If you don't see it yet, wait for the agent to connect or send your first message. An agent that reports no models gets no dropdown, and uses the model from its own settings.
+
+Only models are in this list. Earlier versions showed the **permission modes** of Claude Code there, such as `acceptEdits` or `bypassPermissions`. Notesmith no longer offers or sets these, neither read-only nor read-write. To be asked less, see [Permission choices](ai-permissions.md#permission-choices).
 
 ---
 
 ## Personas (Vault Customizations)
 
 If your vault defines custom agent personas in its `_prompts/` or customization configuration, a **Persona** dropdown appears alongside the Agent and Model pickers. Selecting a persona applies its custom instructions and, when configured, its preferred backend agent and model. Select **No persona** to clear it.
+
+If the agent does not offer the model that a persona names, the chat says so and the agent uses its own. This is also so for a persona that names a permission mode as its model.
 
 For how to create personas, see [Vault Configuration — Customizations](vault-configuration.md).
 

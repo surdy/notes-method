@@ -30,4 +30,8 @@ pub enum AgentError {
     /// request, or returned a JSON-RPC error during the handshake.
     #[error("agent protocol error: {0}")]
     Protocol(String),
+
+    /// The chosen model is not one that the agent offers in this session.
+    #[error("{0}")]
+    ModelNotOffered(String),
 }

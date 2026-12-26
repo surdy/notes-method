@@ -143,7 +143,8 @@ injected into the prompt) is portable: route **everything through `Ops`**, and
     advertises its models in the `session/new` result `configOptions`
     (`category: "model"`); Notesmith renders a picker from whatever the agent
     advertises (it **hardcodes no model lists**) and sets the choice. Prefer
-    `configOptions`; fall back to the deprecated `modes` field; **degrade
+    `configOptions`; fall back to the `models` field (not to `modes`, see the
+    amendment of 2026-12-25 about modes); **degrade
     gracefully** (no picker) if an agent advertises neither. Notesmith still does
     **not** manage agent auth — each CLI handles its own login. (Refines ADR 0011
     Decision 5.)
@@ -210,7 +211,7 @@ injected into the prompt) is portable: route **everything through `Ops`**, and
 - **5 — Context injection.** Per-turn editor context block; session-start
   preamble (`skill.md` + compact vault summary).
 - **6 — Model selection.** Render the `configOptions` model picker (fallback to
-  `modes`); wire the setter; graceful degrade.
+  `models`); wire the setter; graceful degrade.
 - **7 — Transcript persistence.** Per-vault transcript store in the daemon DB;
   reopen/revisit UI; lazy ACP session re-establishment.
 - **8 — Chat UI.** Svelte panel: message stream, tool-call cards, agent picker,
@@ -464,3 +465,34 @@ Each start of an agent looks again, a change of the mode included.
 
 Both go by the agent, also when the user has set another command for it. For an
 agent that the user added, the name of the program decides.
+
+## Amendment (2026-12-25) — modes are no models
+
+Decision 12 took the `modes` of an agent as its models when it had no model option. With
+`claude-code-acp` these are its permission modes, so the model picker, or a persona's
+`model`, could end the asking, also in a read-only session. **The client now never sends
+`session/set_mode`, and does not offer modes.**
+
+The adapter does report its models, in the field `models` of the answers to `session/new`
+and `session/load`, and takes a choice with `session/set_model`. The ACP crate knows
+neither, so `model.rs` reads the field from the raw answer and the client sends the request
+as an untyped message. The adapter checks no value, so the client only sends one that is in
+the list. Copilot 1.0.129 reports the same field and also a model option; the option goes
+first.
+
+A read-only session depends on an agent that asks. The client therefore looks at the mode
+that the agent reports (`mode.rs`: the current mode, the option for modes, and the
+`allow_all` option of Copilot):
+
+- At the start, a session in a mode that does not ask is refused. Copilot keeps such a mode
+  in the saved conversation. No new session takes its place, since the caller would save
+  its id over the old one.
+- During the session, a change to such a mode ends the session. The client does not set the
+  mode back: the agent could have acted already, and the user should know.
+- An answer to a request is never an option that is such a mode.
+- Copilot changes its mode by commands in a message that has only one text block. In a
+  read-only session a message that starts with `/` gets a block in front of it.
+- `COPILOT_ALLOW_ALL` is set to `false` for the agent, since Copilot does not report it.
+
+The modes are known by name. An unknown one counts as a mode that asks, because the default
+modes of other agents have names that we cannot tell apart from that.

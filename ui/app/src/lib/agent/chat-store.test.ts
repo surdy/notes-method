@@ -1112,6 +1112,38 @@ describe('ChatStore customizations & persona routing (#210/#212)', () => {
 		expect(store.activePersona?.id).toBe('coder');
 	});
 
+	it.each([
+		['with a list', [{ id: 'opus', name: 'Opus' }], 'opus'],
+		['without a list', null, null],
+		// What an older desktop app gives.
+		['with modes as the list', ['default', 'bypassPermissions'].map((id) => ({ id, name: id })), null]
+	])('says that the model of a persona is not offered, %s', async (_name, options, own) => {
+		const client = new MockAgentClient();
+		client.models = options && { current: options[0].id, options };
+		const customizations = fakeCustomizations({
+			agents: [persona('old', { backend: 'copilot', model: 'bypassPermissions' })]
+		});
+		const { api } = fakeTranscripts();
+		const store = new ChatStore('work', client, { customizations, transcripts: api });
+		await store.loadAgents();
+		await store.loadCustomizations();
+
+		store.selectPersona('old');
+		await vi.waitFor(() => expect(store.sessionId).toBe('sess-1'));
+		await store.prepareSession();
+		await vi.waitFor(() => expect(store.errorMessage).toContain('"bypassPermissions"'));
+		expect(store.selectedModel).toBe(own);
+		expect(store.modelPicker?.current ?? null).toBe(own);
+		expect(client.modelCalls).toEqual([]);
+
+		// It is said once, and messages go on as usual.
+		store.input = 'hi';
+		await store.send();
+		await store.setReadOnly(!store.readOnly);
+		expect(store.errorMessage).toBeNull();
+		expect(client.modelCalls).toEqual([]);
+	});
+
 	it('keeps the current agent when the persona backend is unavailable', async () => {
 		const client = new MockAgentClient();
 		const customizations = fakeCustomizations({

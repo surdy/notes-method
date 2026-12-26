@@ -44,12 +44,14 @@ use agent_client_protocol::schema::{
     McpServerStdio, Meta, NewSessionRequest, PermissionOption, PermissionOptionKind, PromptRequest,
     ProtocolVersion, ReadTextFileRequest, ReleaseTerminalRequest, RequestPermissionOutcome,
     RequestPermissionRequest, RequestPermissionResponse, SelectedPermissionOutcome, SessionId,
-    SessionNotification, SessionUpdate, SetSessionConfigOptionRequest, SetSessionModeRequest,
-    TerminalOutputRequest, TextContent, ToolCallContent, ToolCallStatus,
-    WaitForTerminalExitRequest, WaitForTerminalExitResponse, WriteTextFileRequest,
+    SessionNotification, SessionUpdate, SetSessionConfigOptionRequest, TerminalOutputRequest,
+    TextContent, ToolCallContent, ToolCallStatus, WaitForTerminalExitRequest,
+    WaitForTerminalExitResponse, WriteTextFileRequest,
 };
-use agent_client_protocol::{AcpAgent, Client};
-use serde_json::json;
+use agent_client_protocol::{
+    AcpAgent, Agent, Client, ConnectionTo, JsonRpcRequest, JsonRpcResponse, UntypedMessage,
+};
+use serde_json::{Value, json};
 use tokio::sync::{mpsc, oneshot};
 use tokio::task::JoinHandle;
 
@@ -61,6 +63,7 @@ use crate::error::AgentError;
 use crate::event::{AgentEvent, ToolCall, ToolResult};
 use crate::folder_commands::{FolderCommands, copilot_commands, starts_program};
 use crate::mcp::{McpBinding, ServerApproval};
+use crate::mode::{is_unasked, unasked_state, unasked_update};
 use crate::model::{ModelPicker, parse_model_picker};
 use crate::permission::{
     DenyAll, DiffPreview, PermissionDecider, PermissionRequest, PermissionState, resolve_permission,
@@ -241,6 +244,34 @@ fn prompt_blocks(preamble: Option<&str>, editor: Option<&str>, text: &str) -> Ve
     blocks
 }
 
+/// Goes ahead of a message that would reach the agent as a command.
+const NOT_A_COMMAND: &str = "This is a message of the user, not a command for the agent program:";
+
+/// Some agents take a message that is their only block and starts with `/` as a command of
+/// their own, and with some of these they stop to ask. In a read-only session it stays a
+/// message, as it does in each turn that has other blocks.
+fn keep_as_message(blocks: &mut Vec<ContentBlock>) {
+    if let [ContentBlock::Text(only)] = blocks.as_slice() {
+        if only.text.trim_start().starts_with('/') {
+            blocks.insert(0, ContentBlock::Text(TextContent::new(NOT_A_COMMAND)));
+        }
+    }
+}
+
+/// Send a request, and also return the `models` of the answer, which the ACP crate leaves out.
+async fn request_with_models<R: JsonRpcRequest>(
+    cx: &ConnectionTo<Agent>,
+    request: R,
+) -> Result<(R::Response, Option<Value>), agent_client_protocol::Error> {
+    let method = request.method().to_string();
+    let answer = cx
+        .send_request(request.to_untyped_message()?)
+        .block_task()
+        .await?;
+    let models = answer.get("models").cloned();
+    Ok((R::Response::from_value(&method, answer)?, models))
+}
+
 /// Extract the text of a content block, if it is a text block.
 fn text_of(block: &ContentBlock) -> Option<String> {
     match block {
@@ -412,7 +443,8 @@ fn permission_request_diff(req: &RequestPermissionRequest) -> Option<DiffPreview
 /// An agent that is told "always" may save that in settings of its own, where it
 /// outlives the session. A read-only session therefore never chooses such an
 /// option, and answers the later requests itself. If the agent offers no other way
-/// to allow, the request is refused.
+/// to allow, the request is refused. The same holds for an answer that is a mode in which the
+/// agent does not ask.
 ///
 /// Also returns why a request was refused that the user allowed.
 async fn answer_permission(
@@ -431,7 +463,11 @@ async fn answer_permission(
     let resolution = resolve_permission(already_always, decision);
     let mut options = req.options.clone();
     if read_only {
-        options.retain(|option| option.kind != PermissionOptionKind::AllowAlways);
+        options.retain(|option| {
+            let allows_once = option.kind == PermissionOptionKind::AllowOnce;
+            option.kind != PermissionOptionKind::AllowAlways
+                && !(allows_once && is_unasked(&option.option_id.0))
+        });
     }
     let can_allow = options.iter().any(|option| {
         matches!(
@@ -563,7 +599,7 @@ enum DriverCommand {
     /// Apply a model selection, replying once the agent confirms (or rejects).
     SetModel {
         value: String,
-        reply: oneshot::Sender<Result<(), String>>,
+        reply: oneshot::Sender<Result<(), AgentError>>,
     },
 }
 
@@ -1165,10 +1201,14 @@ impl AcpSession {
     fn build_agent(&self) -> AcpAgent {
         let mut stdio =
             McpServerStdio::new(AGENT_SERVER_NAME, self.program.clone()).args(self.spawn_args());
-        if !self.env.is_empty() {
+        let mut env = self.env.clone();
+        if self.read_only {
+            // With this variable Copilot does not ask, and does not report that either.
+            env.push(("COPILOT_ALLOW_ALL".to_string(), "false".to_string()));
+        }
+        if !env.is_empty() {
             stdio = stdio.env(
-                self.env
-                    .iter()
+                env.iter()
                     .map(|(name, value)| EnvVariable::new(name.clone(), value.clone()))
                     .collect(),
             );
@@ -1280,6 +1320,8 @@ impl AcpSession {
             let refused_load = Arc::new(AtomicBool::new(false));
             let refused_load_perm = refused_load.clone();
             let loading = replaying.clone();
+            // Says that a read-only agent went into a mode in which it does not ask.
+            let (unasked_tx, mut unasked_rx) = mpsc::unbounded_channel::<String>();
 
             let result = Client
                 .builder()
@@ -1287,6 +1329,12 @@ impl AcpSession {
                 .on_receive_notification(
                     async move |notif: SessionNotification, _cx| {
                         let is_replay = replaying_notif.load(Ordering::SeqCst);
+                        // What a replay ends in is in the answer to `session/load`.
+                        if read_only && !is_replay {
+                            if let Some(state) = unasked_update(&notif.update) {
+                                let _ = unasked_tx.send(state);
+                            }
+                        }
                         for event in map_session_update(notif.update) {
                             if let Some(log) = &diag_notif {
                                 let (summary, detail) = event_wire(&event);
@@ -1450,22 +1498,37 @@ impl AcpSession {
                     if let Some(resume) = resume_id.as_deref() {
                         if init.agent_capabilities.load_session {
                             replaying.store(true, Ordering::SeqCst);
-                            let loaded = cx
-                                .send_request(load_session_request(
+                            let loaded = request_with_models(
+                                &cx,
+                                load_session_request(
                                     resume,
                                     &cwd,
                                     chosen_mcp,
                                     &extra_mcp,
                                     meta.clone(),
-                                ))
-                                .block_task()
-                                .await;
+                                ),
+                            )
+                            .await;
                             replaying.store(false, Ordering::SeqCst);
                             match loaded {
-                                Ok(response) => {
+                                Ok((response, models)) => {
+                                    let state = unasked_state(
+                                        response.modes.as_ref().map(|m| &*m.current_mode_id.0),
+                                        response.config_options.as_deref(),
+                                    );
+                                    if let Some(state) = state.filter(|_| read_only) {
+                                        let message = format!(
+                                            "the saved conversation goes on in \"{state}\", in \
+                                             which the agent does not ask before it acts. A \
+                                             read-only chat does not load it. Go on with it \
+                                             read-write, or start a new chat"
+                                        );
+                                        signal_ready(&ready_main, Err(message));
+                                        return Ok(());
+                                    }
                                     if let Some(picker) = parse_model_picker(
                                         response.config_options.as_deref(),
-                                        response.modes.as_ref(),
+                                        models.as_ref(),
                                     ) {
                                         if let Ok(mut slot) = model_slot.lock() {
                                             *slot = Some(picker);
@@ -1511,19 +1574,33 @@ impl AcpSession {
 
                     let session_id: SessionId = match resumed {
                         Some(id) => id,
-                        None => match cx
-                            .send_request(new_session_request(&cwd, chosen_mcp, &extra_mcp, meta))
-                            .block_task()
-                            .await
+                        None => match request_with_models(
+                            &cx,
+                            new_session_request(&cwd, chosen_mcp, &extra_mcp, meta),
+                        )
+                        .await
                         {
-                            Ok(response) => {
+                            Ok((response, models)) => {
+                                let state = unasked_state(
+                                    response.modes.as_ref().map(|m| &*m.current_mode_id.0),
+                                    response.config_options.as_deref(),
+                                );
+                                if let Some(state) = state.filter(|_| read_only) {
+                                    let message = format!(
+                                        "the agent starts in \"{state}\", in which it does not \
+                                         ask before it acts. A read-only chat does not start \
+                                         so. Change this in the settings of the agent"
+                                    );
+                                    signal_ready(&ready_main, Err(message));
+                                    return Ok(());
+                                }
                                 // Capture the agent's advertised model selector
-                                // (a `model` config option, else the deprecated
-                                // modes) so the caller can render a picker and
+                                // (a `model` config option, else the `models`
+                                // field) so the caller can render a picker and
                                 // apply a choice. Absent → no picker, no error.
                                 if let Some(picker) = parse_model_picker(
                                     response.config_options.as_deref(),
-                                    response.modes.as_ref(),
+                                    models.as_ref(),
                                 ) {
                                     if let Ok(mut slot) = model_slot.lock() {
                                         *slot = Some(picker);
@@ -1560,24 +1637,55 @@ impl AcpSession {
                     // arrive concurrently via the notification handler while
                     // each prompt request awaits its terminal stopReason.
                     let mut preamble = Some(preamble);
-                    while let Some(command) = user_rx.recv().await {
+                    // The agent is stopped when it does not ask any more.
+                    let stopped = |state: String| {
+                        let message = format!(
+                            "The agent was stopped: it went into \"{state}\", in which it does \
+                             not ask before it acts. A read-only chat does not go on so. Start a \
+                             new chat."
+                        );
+                        if let Some(log) = &diag_main {
+                            log.record_error(Some(&label_main), message.clone(), None);
+                        }
+                        let _ = main_event_tx.send(AgentEvent::Error { message });
+                    };
+                    loop {
+                        let command = tokio::select! {
+                            biased;
+                            Some(state) = unasked_rx.recv() => {
+                                stopped(state);
+                                break;
+                            }
+                            command = user_rx.recv() => command,
+                        };
+                        let Some(command) = command else { break };
                         match command {
                             DriverCommand::Prompt(turn) => {
                                 let editor = turn.editor.as_ref().and_then(EditorContext::render);
-                                let blocks = prompt_blocks(
+                                let mut blocks = prompt_blocks(
                                     preamble.take().as_deref(),
                                     editor.as_deref(),
                                     &turn.message,
                                 );
+                                if read_only {
+                                    keep_as_message(&mut blocks);
+                                }
                                 if let Some(log) = &diag_main {
                                     let (summary, detail) = prompt_wire(&turn.message);
                                     log.record_wire(Some(&label_main), summary, detail);
                                 }
-                                match cx
+                                let turn = cx
                                     .send_request(PromptRequest::new(session_id.clone(), blocks))
-                                    .block_task()
-                                    .await
-                                {
+                                    .block_task();
+                                let answer = tokio::select! {
+                                    biased;
+                                    Some(state) = unasked_rx.recv() => {
+                                        stopped(state);
+                                        break;
+                                    }
+                                    answer = turn => answer,
+                                };
+                                match answer {
                                     Ok(_response) => {
                                         if let Some(log) = &diag_main {
                                             log.record_wire(Some(&label_main), "event done", None);
@@ -1604,22 +1712,28 @@ impl AcpSession {
                                 // Validate against the advertised picker and
                                 // route to the matching setter. The mutex guard
                                 // is dropped before any await (it is not Send).
-                                let routing: Result<Option<String>, String> =
-                                    match model_slot.lock() {
-                                        Ok(slot) => match slot.as_ref() {
-                                            None => Err("the agent advertises no model selector"
-                                                .to_string()),
-                                            Some(picker) if !picker.contains(&value) => {
-                                                Err(format!("unknown model `{value}`"))
-                                            }
-                                            Some(picker) => {
-                                                Ok(picker.config_id().map(str::to_string))
-                                            }
-                                        },
-                                        Err(_) => Err("model selector unavailable".to_string()),
-                                    };
+                                let not_offered =
+                                    |message: String| Err(AgentError::ModelNotOffered(message));
+                                let routing = match model_slot.lock() {
+                                    Ok(slot) => match slot.as_ref() {
+                                        None => not_offered(format!(
+                                            "This agent offers no choice of models, so \
+                                             \"{value}\" was not set."
+                                        )),
+                                        Some(picker) if !picker.contains(&value) => {
+                                            not_offered(format!(
+                                                "\"{value}\" is not one of the models that \
+                                                 this agent offers, so it was not set."
+                                            ))
+                                        }
+                                        Some(picker) => Ok(picker.config_id().map(str::to_string)),
+                                    },
+                                    Err(_) => not_offered(
+                                        "The models of this agent are not known.".to_string(),
+                                    ),
+                                };
                                 let outcome = match routing {
-                                    Err(message) => Err(message),
+                                    Err(error) => Err(error),
                                     // `configOptions` selector → set_config_option.
                                     Ok(Some(config_id)) => cx
                                         .send_request(SetSessionConfigOptionRequest::new(
@@ -1630,17 +1744,21 @@ impl AcpSession {
                                         .block_task()
                                         .await
                                         .map(|_| ())
-                                        .map_err(|error| error.to_string()),
-                                    // deprecated `modes` fallback → set_mode.
+                                        .map_err(|e| AgentError::Protocol(e.to_string())),
+                                    // `models` field → set_model, which the ACP
+                                    // crate does not know.
                                     Ok(None) => cx
-                                        .send_request(SetSessionModeRequest::new(
-                                            session_id.clone(),
-                                            value,
-                                        ))
+                                        .send_request(UntypedMessage {
+                                            method: "session/set_model".to_string(),
+                                            params: json!({
+                                                "sessionId": session_id,
+                                                "modelId": value,
+                                            }),
+                                        })
                                         .block_task()
                                         .await
                                         .map(|_| ())
-                                        .map_err(|error| error.to_string()),
+                                        .map_err(|e| AgentError::Protocol(e.to_string())),
                                 };
                                 let _ = reply.send(outcome);
                             }
@@ -1724,8 +1842,8 @@ impl AcpSession {
     }
 
     /// The model selector the agent advertised for this session, or `None` when
-    /// it advertised neither a `model` config option nor session `modes` (ADR
-    /// 0012, Decision 12). Available once the session has started; callers
+    /// it advertised neither a `model` config option nor `models` (ADR 0012,
+    /// Decision 12). Available once the session has started; callers
     /// render a picker from it and apply a choice via [`select_model`].
     ///
     /// [`select_model`]: AcpSession::select_model
@@ -1734,10 +1852,12 @@ impl AcpSession {
     }
 
     /// Apply a model selection to the running session, routing to
-    /// `session/set_config_option` or the deprecated `session/set_mode`
+    /// `session/set_config_option` or `session/set_model`
     /// depending on how the agent advertised its models. Starts the session if
     /// needed, then resolves once the agent confirms (or rejects) the change.
-    /// `value` must be one of the advertised option ids.
+    /// `value` must be one of the advertised option ids: anything else is not
+    /// sent, and gives [`AgentError::ModelNotOffered`]. The modes of the agent
+    /// are no models, and nothing in Notesmith sets one.
     pub async fn select_model(&mut self, value: &str) -> Result<(), AgentError> {
         self.ensure_started().await?;
         let (reply_tx, reply_rx) = oneshot::channel();
@@ -1752,8 +1872,7 @@ impl AcpSession {
             })
             .map_err(|_| AgentError::Protocol("agent connection closed".to_string()))?;
         match reply_rx.await {
-            Ok(Ok(())) => Ok(()),
-            Ok(Err(message)) => Err(AgentError::Protocol(message)),
+            Ok(outcome) => outcome,
             Err(_) => Err(AgentError::Protocol("agent connection closed".to_string())),
         }
     }

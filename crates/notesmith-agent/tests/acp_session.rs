@@ -11,9 +11,11 @@ use std::sync::Arc;
 
 use futures::future::BoxFuture;
 use notesmith_agent::{
-    AcpSession, AgentDiagnosticsLog, AgentEvent, AgentSession, DiagKind, EditorContext, McpBinding,
-    PermissionDecider, PermissionDecision, PermissionRequest, ServerApproval, VaultSummary,
+    AcpSession, AgentDiagnosticsLog, AgentError, AgentEvent, AgentSession, DiagKind, EditorContext,
+    McpBinding, PermissionDecider, PermissionDecision, PermissionRequest, ServerApproval,
+    VaultSummary,
 };
+use serde_json::json;
 
 /// A fake ACP agent. Reads newline-delimited JSON-RPC requests on stdin and:
 /// - answers `initialize` and `session/new` (returning `sessionId`),
@@ -1021,5 +1023,266 @@ async fn a_read_only_claude_session_leaves_out_the_settings_of_the_vault_however
                 }
             }
         }
+    }
+}
+
+/// Writes each request into the file, as it came in, except for the first two. It answers
+/// `session/new` and `session/load` with the JSON of the second argument. A message `go X`
+/// gives the update X, then asks with the options of the third argument, then ends the turn.
+const MODES_AGENT: &str = r#"
+import sys, json
+def send(**obj):
+    print(json.dumps({"jsonrpc": "2.0", **obj}), flush=True)
+state = json.loads(sys.argv[2])
+for line in sys.stdin:
+    msg = json.loads(line)
+    method, mid = msg.get("method"), msg.get("id")
+    if method == "initialize":
+        send(id=mid, result={"protocolVersion": 1, "agentCapabilities": {"loadSession": True}})
+        continue
+    if method in ("session/new", "session/load"):
+        send(id=mid, result={"sessionId": "s", **state})
+        continue
+    with open(sys.argv[1], "a") as log:
+        log.write(line)
+    if method == "session/prompt":
+        text = msg["params"]["prompt"][-1]["text"]
+        if text.startswith("go "):
+            send(method="session/update", params={"sessionId": "s", "update": json.loads(text[3:])})
+            send(id="q", method="session/request_permission", params={"sessionId": "s",
+                "toolCall": {"toolCallId": "t", "title": "Ready"}, "options": json.loads(sys.argv[3])})
+            answer = sys.stdin.readline()
+            with open(sys.argv[1], "a") as log:
+                log.write(answer)
+        send(id=mid, result={"stopReason": "end_turn"})
+    elif method:
+        send(id=mid, result={"configOptions": []})
+"#;
+
+/// What `claude-code-acp` 0.16.2 and Copilot 1.0.129 report, in short.
+fn claude_state() -> serde_json::Value {
+    let modes = ["default", "acceptEdits", "plan", "bypassPermissions"];
+    let modes: Vec<_> = modes.map(|id| json!({"id": id, "name": id})).into();
+    json!({
+        "modes": {"currentModeId": "default", "availableModes": modes},
+        "models": {"currentModelId": "default", "availableModels": [
+            {"modelId": "default", "name": "Default"}, {"modelId": "opus", "name": "Opus"}]}
+    })
+}
+
+fn copilot_state(mode: &str, allow_all: &str) -> serde_json::Value {
+    let id = |mode: &str| format!("https://agentclientprotocol.com/protocol/session-modes#{mode}");
+    let select = |id: &str, category: &str, current: &str| {
+        json!({"type": "select", "id": id, "name": id, "category": category,
+            "currentValue": current, "options": [{"value": current, "name": current}]})
+    };
+    json!({
+        "modes": {"currentModeId": id(mode), "availableModes": [
+            {"id": id("agent"), "name": "Agent"}, {"id": id("autopilot"), "name": "Autopilot"}]},
+        "models": {"currentModelId": "gpt", "availableModels": [{"modelId": "gpt", "name": "GPT"}]},
+        "configOptions": [
+            select("mode", "mode", &id(mode)),
+            select("model", "model", "gpt"),
+            select("allow_all", "permissions", allow_all)]
+    })
+}
+
+struct ModesAgent {
+    session: AcpSession,
+    logs: tempfile::TempDir,
+}
+
+impl ModesAgent {
+    fn new(state: &serde_json::Value, read_only: bool, resume: bool) -> Self {
+        let logs = tempfile::tempdir().unwrap();
+        let log = logs.path().join("log");
+        let options = json!([
+            {"optionId": "acceptEdits", "name": "Yes, and go on", "kind": "allow_always"},
+            {"optionId": "x#autopilot", "name": "Yes, all", "kind": "allow_once"},
+            {"optionId": "default", "name": "Yes", "kind": "allow_once"},
+            {"optionId": "plan", "name": "No", "kind": "reject_once"}]);
+        let (state, options) = (state.to_string(), options.to_string());
+        let args = [
+            "-u",
+            "-c",
+            MODES_AGENT,
+            log.to_str().unwrap(),
+            &state,
+            &options,
+        ];
+        let session = AcpSession::new("python3", args.map(String::from).to_vec())
+            .with_permission_decider(Arc::new(FixedDecider(PermissionDecision::AllowAlways)))
+            .read_only(read_only)
+            .resume_from(resume.then(|| "saved".to_string()));
+        Self { session, logs }
+    }
+
+    fn log(&self) -> Vec<serde_json::Value> {
+        let log = std::fs::read_to_string(self.logs.path().join("log")).unwrap_or_default();
+        log.lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect()
+    }
+}
+
+#[tokio::test]
+async fn only_models_are_offered_and_set_and_never_a_mode() {
+    let modes_only = json!({"modes": claude_state()["modes"]});
+    for (read_only, resume) in [(true, false), (true, true), (false, false), (false, true)] {
+        // The older field.
+        let mut agent = ModesAgent::new(&claude_state(), read_only, resume);
+        agent.session.start().await.unwrap();
+        let picker = agent.session.model_picker().unwrap();
+        let ids: Vec<_> = picker.options().iter().map(|o| o.id.as_str()).collect();
+        assert_eq!(
+            (picker.current(), ids),
+            ("default", vec!["default", "opus"])
+        );
+        for value in ["bypassPermissions", "acceptEdits", "plan", ""] {
+            let error = agent.session.select_model(value).await.unwrap_err();
+            assert!(matches!(error, AgentError::ModelNotOffered(_)), "{error}");
+        }
+        agent.session.select_model("opus").await.unwrap();
+        let log = agent.log();
+        assert_eq!(log.len(), 1, "{log:?}");
+        assert_eq!(log[0]["method"], "session/set_model");
+        assert_eq!(
+            log[0]["params"],
+            json!({"sessionId": id(resume), "modelId": "opus"})
+        );
+
+        // The options, which go first.
+        let mut agent = ModesAgent::new(&copilot_state("agent", "off"), read_only, resume);
+        for value in [
+            "https://agentclientprotocol.com/protocol/session-modes#autopilot",
+            "on",
+        ] {
+            agent.session.select_model(value).await.unwrap_err();
+        }
+        agent.session.select_model("gpt").await.unwrap();
+        let log = agent.log();
+        assert_eq!(log.len(), 1, "{log:?}");
+        assert_eq!(log[0]["method"], "session/set_config_option");
+        assert_eq!(log[0]["params"]["configId"], "model");
+
+        // An agent that says nothing about models.
+        let mut agent = ModesAgent::new(&modes_only, read_only, resume);
+        let error = agent.session.select_model("default").await.unwrap_err();
+        assert!(error.to_string().contains("offers no choice of models"));
+        assert!(agent.session.model_picker().is_none());
+        assert!(agent.log().is_empty());
+    }
+}
+
+fn id(resume: bool) -> &'static str {
+    if resume { "saved" } else { "s" }
+}
+
+#[tokio::test]
+async fn a_read_only_session_does_not_start_with_an_agent_that_does_not_ask() {
+    let unasked = [
+        (copilot_state("autopilot", "on"), "autopilot"),
+        (copilot_state("agent", "on"), "allow_all: on"),
+        (
+            json!({"modes": {"currentModeId": "acceptEdits", "availableModes": []}}),
+            "acceptEdits",
+        ),
+    ];
+    for resume in [true, false] {
+        for (state, name) in &unasked {
+            let mut agent = ModesAgent::new(state, true, resume);
+            let error = agent.session.start().await.unwrap_err().to_string();
+            assert!(error.contains(&format!("\"{name}\"")), "{error}");
+            assert_eq!(error.contains("saved conversation"), resume, "{error}");
+            // So the saved id stays with the caller.
+            assert_eq!(agent.session.agent_session_id(), None);
+            assert!(agent.session.send("hi").await.is_err());
+            assert!(agent.log().is_empty());
+
+            let mut agent = ModesAgent::new(state, false, resume);
+            agent.session.start().await.expect("read-write goes on");
+        }
+        let mut agent = ModesAgent::new(&copilot_state("agent", "off"), true, resume);
+        agent.session.start().await.unwrap();
+    }
+}
+
+#[tokio::test]
+async fn a_read_only_session_ends_when_its_agent_stops_to_ask() {
+    let to_mode =
+        |mode: &str| json!({"sessionUpdate": "current_mode_update", "currentModeId": mode});
+    let options = copilot_state("agent", "on")["configOptions"].clone();
+    let allow_all = json!({"sessionUpdate": "config_option_update", "configOptions": options});
+    for (update, stops) in [
+        (to_mode("acceptEdits"), true),
+        (allow_all, true),
+        (to_mode("plan"), false),
+        (to_mode("default"), false),
+    ] {
+        for read_only in [true, false] {
+            let mut agent = ModesAgent::new(&claude_state(), read_only, false);
+            agent.session.send(&format!("go {update}")).await.unwrap();
+            let event = agent.session.next_event().await.unwrap();
+            if stops && read_only {
+                let AgentEvent::Error { message } = event else {
+                    panic!("{event:?}")
+                };
+                assert!(message.starts_with("The agent was stopped"), "{message}");
+                assert_eq!(agent.session.next_event().await, None);
+                assert!(agent.session.send("more").await.is_err());
+            } else {
+                assert_eq!(event, AgentEvent::Done { result: None });
+            }
+        }
+    }
+}
+
+/// The answer to a card goes back as one of the options of the agent, and some of these are
+/// modes.
+#[tokio::test]
+async fn an_answer_in_a_read_only_session_is_no_mode_that_does_not_ask() {
+    let update = json!({"sessionUpdate": "current_mode_update", "currentModeId": "plan"});
+    for (read_only, option) in [(true, "default"), (false, "acceptEdits")] {
+        let mut agent = ModesAgent::new(&claude_state(), read_only, false);
+        agent.session.send(&format!("go {update}")).await.unwrap();
+        drain_until_done(&mut agent.session).await;
+        let answer = agent.log().pop().unwrap();
+        assert_eq!(answer["result"]["outcome"]["optionId"], option);
+    }
+}
+
+#[tokio::test]
+async fn a_message_of_a_read_only_session_does_not_reach_the_agent_as_a_command() {
+    for read_only in [true, false] {
+        let mut agent = ModesAgent::new(&claude_state(), read_only, false);
+        for text in ["one", "/two", "three /four"] {
+            agent.session.send(text).await.unwrap();
+            drain_until_done(&mut agent.session).await;
+        }
+        let blocks: Vec<usize> = agent
+            .log()
+            .iter()
+            .map(|prompt| prompt["params"]["prompt"].as_array().unwrap().len())
+            .collect();
+        // The first one goes with the preamble.
+        assert_eq!(blocks, [2, if read_only { 2 } else { 1 }, 1]);
+    }
+}
+
+/// With this variable Copilot does not ask, whatever its state says.
+#[tokio::test]
+async fn a_read_only_session_does_not_pass_on_the_variable_that_stops_the_asking() {
+    for read_only in [true, false] {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("env");
+        let print = r#"printf %s "$COPILOT_ALLOW_ALL" > "$0"; exit 1"#;
+        let args = ["-c", print, file.to_str().unwrap()].map(String::from);
+        let allow_all = ("COPILOT_ALLOW_ALL".to_string(), "true".to_string());
+        let mut session = AcpSession::new("sh", args.to_vec())
+            .with_env(vec![allow_all])
+            .read_only(read_only);
+        session.start().await.expect_err("this is no agent");
+        let value = std::fs::read_to_string(file).unwrap();
+        assert_eq!(value, if read_only { "false" } else { "true" });
     }
 }
