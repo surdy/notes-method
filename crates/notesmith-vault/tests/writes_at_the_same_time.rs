@@ -13,7 +13,9 @@ use std::{
 };
 
 use notesmith_core::{NotesmithError, VaultEngine, VaultPath, WriteResult};
-use notesmith_vault::{NativeVaultEngine, change_file, create_note, rename_new, rewrite_wikilinks};
+use notesmith_vault::{
+    NativeVaultEngine, change_file, create_note, delete_unchanged, rename_new, rewrite_wikilinks,
+};
 
 const THREADS: usize = 8;
 const ROUNDS: usize = 300;
@@ -110,6 +112,37 @@ fn two_processes_do_not_undo_each_others_saves() {
         let count = saved.lines().filter(|saved| *saved == line).count();
         assert_eq!(count, LINES, "lines of the {line}");
     }
+}
+
+#[test]
+fn a_note_is_saved_or_deleted_but_not_both() {
+    let root = tempfile::tempdir().unwrap();
+    let path = VaultPath::new("n.md");
+    let hash = blake3::hash(b"old").to_hex();
+    let mut deletions = 0;
+    for _ in 0..ROUNDS {
+        fs::write(root.path().join("n.md"), "old").unwrap();
+        let start = Barrier::new(2);
+        let (saved, deleted) = thread::scope(|scope| {
+            let save = scope.spawn(|| {
+                start.wait();
+                let result = NativeVaultEngine.write(root.path(), &path, Some(&hash), "new");
+                matches!(result.unwrap(), WriteResult::Written { .. })
+            });
+            start.wait();
+            let deleted = delete_unchanged(root.path(), &path, &hash).unwrap();
+            (save.join().unwrap(), deleted)
+        });
+        assert_ne!(saved, deleted);
+        assert_eq!(root.path().join("n.md").exists(), saved);
+        deletions += usize::from(deleted);
+    }
+    println!("{deletions} of {ROUNDS} were deleted");
+
+    let _ = fs::remove_file(root.path().join("n.md"));
+    assert!(!delete_unchanged(root.path(), &path, &hash).unwrap());
+    let gone = delete_unchanged(root.path(), &path, "").unwrap_err();
+    assert!(matches!(gone, NotesmithError::NoteNotFound { .. }));
 }
 
 fn files(root: &Path) -> usize {
