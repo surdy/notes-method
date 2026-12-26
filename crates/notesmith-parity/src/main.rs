@@ -221,6 +221,24 @@ fn print_vaults(vaults: &[Vault]) {
     println!();
 }
 
+fn print_runs(root: &Path, vaults: &[Vault]) -> anyhow::Result<()> {
+    for vault in vaults {
+        let name = &vault.name;
+        match &corpus::runs(root, vault)?[..] {
+            [notes] => println!("{name}: all {notes} notes captured in one run"),
+            runs => {
+                let counts = runs.iter().enumerate();
+                let counts: Vec<_> = counts
+                    .map(|(run, notes)| format!("{notes} from run {run}"))
+                    .collect();
+                println!("{name}: NOT one full capture, notes: {}", counts.join(", "));
+            }
+        }
+    }
+    println!();
+    Ok(())
+}
+
 fn print_helpers(vaults: &[Vault]) {
     for vault in vaults {
         for path in vault.helpers() {
@@ -255,6 +273,7 @@ impl Failures {
 }
 
 fn check(root: &Path, vaults: &[Vault]) -> anyhow::Result<ExitCode> {
+    print_runs(root, vaults)?;
     print_helpers(vaults);
     let mut failures = Failures::default();
     for vault in vaults {

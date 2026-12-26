@@ -236,14 +236,43 @@ nothing else is with it.
 one of them, also one that is not a note, the check fails until Obsidian has seen it:
 
 ```
-tools/obsidian-parity/refresh.sh [VAULT...]
+tools/obsidian-parity/refresh.sh [--full] [VAULT...]
 ```
 
-It needs what [`tools/obsidian-capture`](../../tools/obsidian-capture/README.md) needs, and
-takes about 75 minutes for all, 25 for `handwritten`, 20 for `links`, and one for `gfm`. On a busy
-machine it takes twice as long. Never edit a capture by hand: `capture.json` has the
-hash of every file, and the check compares them. If a document cannot be
-captured, nothing is replaced.
+It needs what [`tools/obsidian-capture`](../../tools/obsidian-capture/README.md) needs. A full
+capture takes hours for all, most of them for `handwritten`, and one minute for `gfm`. Never edit a
+capture by hand: `capture.json` has the hash of every file, and the check compares them. If a
+document cannot be captured, nothing is replaced.
+
+**Without `--full`** Obsidian captures only these, and the other notes keep their captures:
+
+1. New and changed notes. These are captured twice, in the whole vault and in a small one that has
+   only them and what they link to. If the two differ, the script stops: such a note depends on
+   something that it does not name. Notes that show a base may.
+2. Old notes that these could change: those with a link to a name, path or alias of a file that is
+   new, changed or gone, whatever its folder, case and accents, those that could show a base, and those
+   that embed one of all these.
+3. A sample of the other old notes, two of each folder. The hash of the vault chooses them, so
+   nobody else can. If one is not the same as before, the script stops and asks for a full capture.
+   Only what the capture tool also ignores between its own two launches may differ, such as the
+   vault's id.
+
+The old vault comes from the last commit that changed the capture, so commit a capture before the
+next one.
+
+`capture.json` then has a list `runs`, with the tool, Obsidian, environment, settings, vault and
+sample of each, and every document says from which run it is. `check` prints how many are from
+each, and fails if
+
+- the runs differ in anything but `capture.py` and the vault. After a change of `driver.py`, the
+  plugin, `pins.json` or the `Containerfile`, all has to be captured again;
+- a run after the first has no sample, or the last one has another than the vault asks for.
+  Which notes were old for an earlier run is no longer known; it was checked when it was the last;
+- a run does not say with what it was made, or a document is from no run.
+
+What it cannot see is whether the script overlooked an old note in step 2. The sample finds that
+only by luck, a full capture always. That one begins again at run 0. Make one before a claim that
+rests on all captures being from the same tool.
 
 ## Baseline
 
