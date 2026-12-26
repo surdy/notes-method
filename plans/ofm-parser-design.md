@@ -684,12 +684,12 @@ A base (`.base`) has a card, where Obsidian has a table with a toolbar (`embed-f
 
 - **Each is a page of its own within the element**: its footnotes are at its end, with other ids for each embed, its links start at its folder, and nothing that it defines or leaves open is known outside, nor the other way round.
   Its title is the name of the file, and empty if the link has a `#`. With nothing but a table it has the direction of a page of that.
-- **A part is a page of only its text.** From `#a#b`, each name is looked for behind the heading before, and the last one counts, up to the next heading of its level or above. Only headings in no quote and no list count. Names are
-  the same if their words are, in any case, and punctuation is between words. `#^a` is the last block with that id. An item has all that is in it, and is a list of its own. An id in a footnote shows nothing. Behind a heading, `^a` is the name of a heading.
+- **A part is a page of only its text.** From `#a#b`, each name is looked for behind the heading before and at a deeper level, but not only below it, and the last one counts, up to the next heading of its level or above. Only headings in no quote and no list count. Names are
+  the same if their words are, in any case. Punctuation is between words, but not `-`, `'` and `_`, nor signs like `«` and `–`. `#^a` is the last block with that id. An item has all that is in it, and is a list of its own, but an id on an item in a quote is that of the whole quote, also in the metadata. An id in a footnote shows nothing. Behind a heading, `^a` is the name of a heading.
 - **What is not there shows the whole note**, and so does an empty name.
 - **Five notes can be in one another.** What the fifth embeds is a card, also a picture. Nothing else ends notes that embed themselves, so a note with 10 embeds of itself would have 100,000 of them on its page, and one with 100 ten thousand million.
 
-**Our limits come before that**, and Obsidian has none that is known. All embedded notes of a page share them. What does not fit has a card with its name, as if it was too deep, and never half of a note. The page is as if it had not been tried.
+**Our limits come before that**, and Obsidian has none that is known. All embedded notes of a page share them. What does not fit has a card with its name, as if it was too deep, and never half of a note. The page is as if it had not been tried. If it takes more work than there is, none is left for others, and those around it do not fit either.
 
 | | |
 |---|---|
@@ -705,17 +705,12 @@ What no capture says, with texts that would. `Harbour` has the headings `# Boats
 
 | Here | Text |
 |---|---|
-| A name is only looked for behind the one before | `![[Harbour#Cranes#Boats]]` `![[Harbour#Paint#Boats]]` `![[Harbour#Rope#Paint]]` |
-| A name of no words is none | `![[Harbour##Boats]]` `![[Harbour#:#Boats]]` |
-| Only a table with footnotes below it is not alone | only a table with `[^1]` in a cell, and `[^1]: b`: `![[Noted table]]` |
-| All ASCII punctuation is between words, and no other | headings `Keep-left`, `it's 2.5`, `a_b & c`, `«a» – b`: `![[Signs#Keep left]]` `![[Signs#it s 2 5]]` `![[Signs#a b c]]` `![[Signs#a b]]` |
-| Lines in an item are as far in as those of a list of its own | `> - a`, `>     - b ^b`, `>`, `>       c`; the same with tabs |
-| Indentation of code belongs to it | `    a`, a blank line, `^c`: `![[Code#^c]]` |
-| A table from right to left has the direction of others | only a table with `א` in all cells: `![[Right]]` |
-| An end with a space or other signs is none | not there: `![[a.b-c]]` `![[a.b c]]` `![[a.base]]` |
-| A picture with a wrong `%` is an embed, whether it is there or not, and a link is not | `![x](gone%.png)`, `[x](100%.png)` with that file, `![x][y]` with `[y]: 100%.png` |
-| Numbers from 10²¹ on have an exponent, and later they are infinite | `![[b.png\|999999999999999999999999]]` |
-| Endings are those that captures or Obsidian's help have | `![[a.oga]]` `![[a.m4v]]` `![[a.ico]]` `![[a.apng]]` |
+| A name of no words is none | `![[Harbour#:#Boats]]` |
+| ASCII punctuation is between words, but for `-`, `'` and `_` | headings `it's 2.5` and `a, b (c) + d/e = "f"!`: `![[Signs#it's 2 5]]` `![[Signs#a b c d e f]]`; heading `a - b`: `![[Signs#a b]]` |
+| The last of two with one id counts, also if one names an item | `- a ^same`, a blank line, `b ^same`; the same two the other way round |
+| A quote in an item is no block, so an id in it is that of its own item | `- a`, a blank line, `  > - b ^c`, `  > - d`: `![[Both#^c]]`, and `blocks` in its metadata |
+| A table alone has the direction of its first letter | only a table with `1`, `א` and `a` in its first row; with `a` and `א` |
+| Numbers from 10³⁰⁹ on are `Infinity` | `![[b.png\|9…9]]` with 310 nines |
 
 ### Tags
 

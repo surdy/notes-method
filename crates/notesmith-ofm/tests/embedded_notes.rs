@@ -130,6 +130,29 @@ fn whole_notes() {
     let table = "]{\" dir=\"ltr\" style=\"overflow-x: auto;\"><table>\n<thead>\n<tr>\n<th dir=\"ltr\">a</th>";
     let page = short(&vault.page("![[Table]]"));
     assert!(page.contains(table), "{page}");
+    // By a trial capture. That the first letter counts is a guess.
+    for (row, direction) in [
+        ("|\u{5d0}|", "rtl"),
+        ("|1|\u{5d0}|a|", "rtl"),
+        ("|a|\u{5d0}|", "ltr"),
+        ("|1|", "ltr"),
+    ] {
+        let line = "|-".repeat(row.matches('|').count() - 1);
+        let vault = Vault::new(&[("a.md", ""), ("b.md", &format!("{row}\n{line}|"))]);
+        let page = short(&vault.page("![[b]] \u{5d0}"));
+        let expected = format!("]{{\" dir=\"{direction}\" style=\"overflow-x: auto;\"><table>");
+        assert!(page.contains(&expected), "{page}");
+    }
+}
+
+/// The page is of a text that may not be saved, also if the resolver says its path in another form.
+#[test]
+fn a_part_of_the_note_itself() {
+    let vault = Vault::new(&[("Caf\u{e9}.md", "# b\n\nsaved")]);
+    let note = parse("![[#b]]\n\n# b\n\nshown").unwrap();
+    let page = write(&note, "Cafe\u{301}.md", &Options::default(), &vault).unwrap();
+    assert_eq!(page.matches("shown").count(), 2, "{page}");
+    assert!(!page.contains("saved"), "{page}");
 }
 
 #[test]
@@ -158,7 +181,7 @@ fn sections() {
     assert_eq!(section("#Harbour").0, "Harbour");
     // nested-wrong-parent
     assert_eq!(section("#Boats#Primer").0, "Primer");
-    // empty, missing, in-quote, in-list. The last is a guess: a name is only looked for behind the one before.
+    // empty, missing, in-quote, in-list. From here on by trial captures: a name is only looked for behind the one before, and deeper.
     for name in [
         "#",
         "##",
@@ -167,11 +190,18 @@ fn sections() {
         "#Listed",
         "#Harbour#Cellar",
         "#Cranes#Boats",
+        "#Boats#Cranes",
+        "#Boats#Cranes#Paint",
+        "#Cellar#Boats",
+        "#Paint#Boats",
     ] {
         assert_eq!(part(TEXT, name), all, "{name}");
     }
-    // Nor is a name of no words one, a guess, or a word in two.
-    assert_eq!(part(TEXT, "##Boats#:"), part(TEXT, "#Boats"));
+    // An empty name is none. That one of no words is none either is a guess.
+    for name in ["##Boats", "#Boats#", "##Boats#:"] {
+        assert_eq!(part(TEXT, name), part(TEXT, "#Boats"), "{name}");
+    }
+    assert_eq!(part(TEXT, "#Boats##Paint"), part(TEXT, "#Boats#Paint"));
     assert_eq!(part(TEXT, "#Bo ats"), all);
     // colon-as-space, markup-in-heading, link-in-heading, tag-in-heading, many-spaces, other-letters, question-mark
     for (heading, name) in [
@@ -184,12 +214,28 @@ fn sections() {
         ("Gro\u{308}ße", "Größe"),
         ("What?", "What"),
         ("What", "What?"),
+        // By trial captures.
+        ("a_b & c", "a_b & c"),
+        ("a_b & c", "a_b c"),
+        ("it's 2.5", "it's 2.5"),
+        ("«a» – b", "«a» – b"),
     ] {
         let html = part(&format!("a\n\n## {heading}\n\nb"), &format!("#{name}"));
         assert!(
             html.starts_with("<h2") && html.ends_with("<p>b</p>"),
             "{html}"
         );
+    }
+    for (heading, name) in [
+        ("Keep-left", "Keep left"),
+        ("Keep-left", "Keepleft"),
+        ("it's 2.5", "it s 2 5"),
+        ("it's 2.5", "its 25"),
+        ("a_b & c", "a b c"),
+        ("«a» – b", "a b"),
+    ] {
+        let html = part(&format!("a\n\n## {heading}\n\nb"), &format!("#{name}"));
+        assert!(html.starts_with("<p>a</p>"), "{html}");
     }
     let html = part("a\n\nB c\n===\n\nd\n\ne\n---\n\nf\n\n# g", "#b c");
     assert!(
@@ -236,6 +282,15 @@ fn blocks() {
         "<h2 data-heading=\"b\">b</h2>\n<p>d</p>"
     );
     check("SAME", "<p>k </p>");
+    // An id below indented code, but none in it.
+    let code = |id: &str| part(&format!("a\n\n    b{id}"), "#^c");
+    for id in ["\n\n^c\n\nd", "\n^c\n\nd"] {
+        assert!(code(id).starts_with("<pre><code>b\n</code>"), "{id:?}");
+    }
+    assert!(code(" ^c\n\nd").starts_with("<p>a</p>"));
+    // The last one in the note, whatever has it. A guess.
+    assert_eq!(part("- a ^c\n\nb ^c", "#^c"), "<p>b </p>");
+    assert_eq!(part("b ^c\n\n- a ^c", "#^c"), "<ul>\n<li>a </li>\n</ul>");
 }
 
 /// An item has what is in it, by trial captures. That the lines of that are as far in as in a list of its own is a guess.
@@ -246,19 +301,21 @@ fn items_with_more_in_them() {
     assert_eq!(part(nested, "#^b"), expected);
     let with_tabs = nested.replace("    ", "\t");
     assert_eq!(part(&with_tabs, "#^b"), expected);
+    // All of a quote, and nothing around that.
     let in_quote = "> - a\n>     - b ^b\n>\n>       c\n>       - d\n>     - e\n";
-    assert_eq!(part(in_quote, "#^b"), expected);
-    assert_eq!(
-        part(&in_quote.replace("> - a", "> [!n]\n> - a"), "#^b"),
-        expected
-    );
+    let around = format!("f\n\n{in_quote}\ng");
+    assert_eq!(part(&around, "#^b"), part(in_quote, "").replace("^b", ""));
+    let callout = in_quote.replace("> - a", "> [!n]\n> - a");
+    assert_eq!(part(&callout, "#^b"), part(&callout, "").replace("^b", ""));
+    // A guess: a quote in an item is no block of its own.
+    let in_both = "- a\n\n  > - b ^b\n  >\n  >   c\n  >   - d\n";
+    assert_eq!(part(in_both, "#^b"), expected);
     // Each letter of code shows it.
-    let code = ">> - ~~~\n>>   a\n>>    b\n>>   ~~~\n>>   ^c\n";
+    let code = "- >> - ~~~\n  >>   a\n  >>    b\n  >>   ~~~\n  >>   ^c\n";
     assert!(part(code, "#^c").contains("<code>a\n b\n</code>"));
     for code in [
         "- a\n\t- ~~~\n\t  a\n\t   b\n\t  ~~~\n\t  ^c\n",
         "- a\n\t- ~~~\n      a\n       b\n      ~~~\n      ^c\n",
-        ">- ~~~\n>   a\n>    b\n>   ~~~\n>   ^c\n",
     ] {
         let html = part(code, "#^c");
         assert!(html.contains("<code>a\n b\n</code>"), "{html}");
@@ -392,7 +449,7 @@ fn what_embedded_notes_share() {
         page.contains(">R&amp;D &lt;b&gt;</div>") && page.contains(">a\nb</p>"),
         "{page}"
     );
-    // As for a page of its own, where a table with footnotes is not alone. A guess.
+    // As for a page of its own, where a table with footnotes is not alone. By a trial capture.
     assert!(!vault.page("![[t]]").contains("overflow-x"));
 }
 
@@ -448,6 +505,10 @@ fn a_page_has_a_limit() {
     of_table.texts.clear();
     let without_text = of_table.page_with("|![[t]]|\u{5d0}|\n|-|-|", options);
     assert_eq!(Ok(after), without_text);
+    // But those of the cells before it stay.
+    let bad = Vault::new(&[("a.md", ""), ("bad.md", &"BIG ".repeat(40_000))]);
+    let after = bad.page_with("|\u{5d0}|![[bad]]|\n|-|-|", options).unwrap();
+    assert!(after.contains("<th dir=\"rtl\">\u{5d0}</th>"), "{after}");
     // The page itself can still be refused.
     assert_eq!(
         vault.page_with(&big.repeat(2), options),

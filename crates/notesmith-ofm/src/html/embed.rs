@@ -2,7 +2,7 @@
 //!
 //! The rules are those of the captures in `links/embed-…`.
 
-use super::{Context, Html, Writer, is_alone, size};
+use super::{Context, Html, Writer, is_alone, is_from_right, size};
 use crate::footnote::Footnotes;
 use crate::part::Part;
 use crate::source::Steps;
@@ -62,8 +62,11 @@ impl<'a> Embeds<'a> {
         }
     }
 
-    fn take(&mut self, work: u64) {
-        self.work = self.work.saturating_sub(work);
+    /// Fails if so much is not left. Then nothing is, because what was tried has been done.
+    fn take(&mut self, work: u64) -> Result<(), Refusal> {
+        let left = self.work.checked_sub(work);
+        self.work = left.unwrap_or_default();
+        left.map(|_| ()).ok_or(Refusal::TooMuchWork)
     }
 
     /// Reads a text of this length within what is left.
@@ -81,10 +84,10 @@ impl<'a> Embeds<'a> {
         };
         let mut steps = Steps::default();
         let note = parse(budget, &mut steps);
-        self.take(steps.count());
-        let nodes = note.as_ref().map_or(0, Document::len);
-        self.take(PER_NODE * nodes as u64);
-        note
+        self.take(steps.count())?;
+        let note = note?;
+        self.take(PER_NODE * note.len() as u64)?;
+        Ok(note)
     }
 
     /// Another number for each, and one that does not look like that of the page. Based on SplitMix64 by Sebastiano Vigna, which is
@@ -128,8 +131,8 @@ enum Shown {
     Card,
 }
 
-/// All of `embed-images`, `embed-audio` and `embed-video`, and those that Obsidian's help names too. In any case, by
-/// `link-case/picture`.
+/// All of `embed-images`, `embed-audio` and `embed-video`, those that Obsidian's help names too, and `oga`. In any case, by
+/// `link-case/picture`. `m4v`, `ico` and `apng` have a card, by trial captures.
 const ENDINGS: [(Shown, &[&str]); 6] = [
     (Shown::Note, &["md"]),
     (
@@ -138,7 +141,7 @@ const ENDINGS: [(Shown, &[&str]); 6] = [
     ),
     (
         Shown::Sound,
-        &["3gp", "flac", "m4a", "mp3", "ogg", "opus", "wav"],
+        &["3gp", "flac", "m4a", "mp3", "oga", "ogg", "opus", "wav"],
     ),
     (Shown::Film, &["mkv", "mov", "mp4", "ogv", "webm"]),
     (Shown::Pdf, &["pdf"]),
@@ -284,8 +287,8 @@ impl Writer<'_> {
         let written = self.html.refusal.take().map_or(written, Err);
         self.html.most = most;
         let bytes = self.html.text.len().saturating_sub(length);
-        self.embeds.take(PER_BYTE * bytes as u64);
-        match written {
+        let paid = self.embeds.take(PER_BYTE * bytes as u64);
+        match written.and(paid) {
             Ok(()) => true,
             // That can be another one the next time, so it is not hidden.
             Err(Refusal::OutOfMemory) => {
@@ -313,8 +316,9 @@ impl Writer<'_> {
         if self.html.text.len() >= self.html.most {
             return Err(Refusal::TooMuchHtml);
         }
-        self.embeds.take(TO_ASK);
-        let text = if file == embeds.path {
+        self.embeds.take(TO_ASK)?;
+        // The resolver can have it in another form of Unicode.
+        let text = if wikilink::normal(file)? == wikilink::normal(embeds.path)? {
             Some(Cow::Borrowed(embeds.text))
         } else {
             self.resolver.text(file, embeds.bytes)
@@ -344,13 +348,15 @@ impl Writer<'_> {
             self.html.push(" mod-frontmatter mod-ui");
         }
         let footnotes = Footnotes::of(&note)?;
-        // By `embed-blocks/table`.
-        self.html
-            .push(if is_alone(&note) && footnotes.all.is_empty() {
-                r#"" dir="ltr" style="overflow-x: auto;">"#
-            } else {
-                "\">"
-            });
+        // By `embed-blocks/table`, and by a trial capture not with a footnote.
+        let is_table = is_alone(&note) && footnotes.all.is_empty();
+        let direction = self.html.text.len() + r#"" dir=""#.len();
+        self.html.push(if is_table {
+            r#"" dir="ltr" style="overflow-x: auto;">"#
+        } else {
+            "\">"
+        });
+        let start = self.html.text.len();
         let context = Context {
             path: file,
             resolver: self.resolver,
@@ -366,6 +372,14 @@ impl Writer<'_> {
         self.embeds.most_html = writer.embeds.most_html;
         let html: Html = writer.html;
         self.html = html;
+        // By a trial capture of a table with nothing but Hebrew. That the first letter counts is a guess.
+        let table = self.html.text.get(start..).filter(|_| is_table);
+        if table.and_then(is_from_right) == Some(true) {
+            let place = direction..direction + "ltr".len();
+            if self.html.text.get(place.clone()) == Some("ltr") {
+                self.html.text.replace_range(place, "rtl");
+            }
+        }
         self.html.push("</div></div>");
         Ok(())
     }
@@ -379,7 +393,7 @@ impl Writer<'_> {
         };
         // It goes over the note, and over its text.
         self.embeds
-            .take(PER_NODE * note.len() as u64 + text.len() as u64);
+            .take(PER_NODE * note.len() as u64 + text.len() as u64)?;
         let Some(part) = Part::find(&note, name)? else {
             return Ok(note);
         };
@@ -389,10 +403,10 @@ impl Writer<'_> {
     }
 
     fn missing(&mut self, embed: &Embed, link: &str) {
-        // As with a link, one without an end is a note: embed-missing/note, pdf, markdown-note. So is `v1.2 notes`, but not `a.b`. That
-        // it is the space there is a guess.
+        // As with a link, one without an end is a note: embed-missing/note, pdf, markdown-note. So is `v1.2 notes`, but not `a.b`. By
+        // trial captures any end does so that has more than letters and digits.
         let (_, ending) = parts(link);
-        let is_made = ["md", "canvas"];
+        let is_made = ["md", "canvas", "base"];
         let is_note = !ending.bytes().all(|it| it.is_ascii_alphanumeric())
             || ending.is_empty()
             || is_made.iter().any(|it| ending.eq_ignore_ascii_case(it));
@@ -542,8 +556,20 @@ mod tests {
             (notes(&page), left)
         };
         assert_eq!(notes(3 * of_b), (3, 0));
-        // Reading it stops as soon as there is no work left, but writing it does not.
         assert_eq!(notes(2 * of_b), (2, 0));
+        // One that needs more than there is left is not shown, by however little it is.
+        assert_eq!(notes(3 * of_b - 1), (2, 0));
+        assert_eq!(notes(of_b), (1, 0));
+        for less in 1..=of_b {
+            assert_eq!(notes(of_b - less), (0, 0), "{less}");
+        }
+        // Nor is one that is around it.
+        let of_c = of_b + work(NOTES[1].1, "![[c]]");
+        let count = |most| self::notes(&write_with("![[c]]", |it| it.work = most).0);
+        assert_eq!([count(of_c), count(of_c - 1)], [2, 0]);
+        let of_part = MOST_WORK - write_with("![[c#d]]", |_| {}).1;
+        let count = |most| self::notes(&write_with("![[c#d]]", |it| it.work = most).0);
+        assert_eq!([count(of_part), count(of_part - 1)], [1, 0]);
         assert_eq!(notes(TO_ASK + 1), (0, 0));
         assert_eq!(notes(0), (0, 0));
     }

@@ -380,6 +380,7 @@ fn extract_with<'s>(
         }
         let ids_before = metadata.block_ids.len();
         let start = points.point(note.span(id).start);
+        let is_quote = matches!(note.kind(id), Kind::Quote | Kind::Callout(_));
         for id in std::iter::once(id).chain(note.descendants(id)) {
             let is_inner = note.span(id).start < in_place;
             let kind = note.kind(id);
@@ -452,7 +453,10 @@ fn extract_with<'s>(
                     }
                 }
                 let mut above = above();
-                let item = above.find(|id| note.kind(*id) == Kind::Item);
+                // What names an item in a quote names the quote, by trial captures. A quote in an item is a guess.
+                let item = above
+                    .find(|id| note.kind(*id) == Kind::Item)
+                    .filter(|_| !is_quote);
                 let item = item.and_then(|id| {
                     let start = note.span(id).start;
                     let items = &metadata.list_items;

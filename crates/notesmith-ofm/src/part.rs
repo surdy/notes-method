@@ -71,8 +71,8 @@ fn behind_quotes(line: &str, quotes: usize) -> &str {
 /// From a heading to the next one that is not below it. Only headings that are in no quote and no list count, by `embed-sections/in-quote`
 /// and `in-list`.
 ///
-/// Each name is looked for behind the one before, by `deepest`. It need not be below it, by `nested-wrong-parent`. That it is not looked
-/// for before it, too, is a guess. Of those with the same name the first counts, by `two-with-one-name`.
+/// Each name is looked for behind the one before, by `deepest`, and at a deeper level, by trial captures. It need not be below it, by
+/// `nested-wrong-parent`. Of those with the same name the first counts, by `two-with-one-name`.
 fn section(note: &Document, names: &str) -> Result<Option<Part>, Refusal> {
     let mut names = names
         .split('#')
@@ -86,9 +86,19 @@ fn section(note: &Document, names: &str) -> Result<Option<Part>, Refusal> {
         Kind::Heading(level) => Some((id, level)),
         _ => None,
     });
+    let mut above = 0;
     while let Some((id, level)) = headings.next() {
+        if level <= above {
+            continue;
+        }
         let heading = wikilink::normal(note.content(id))?;
-        names.next_if(|name| words(name).eq(words(&heading)));
+        if names
+            .next_if(|name| words(name).eq(words(&heading)))
+            .is_none()
+        {
+            continue;
+        }
+        above = level;
         if names.peek().is_some() {
             continue;
         }
@@ -103,9 +113,12 @@ fn section(note: &Document, names: &str) -> Result<Option<Part>, Refusal> {
 }
 
 /// The letters by which two headings are compared, in lower case and with one space between two words. Punctuation is no part of a word.
-/// Of `:`, `?`, `*`, `[`, `]`, `#` and the backtick that is captured, of the others it is a guess.
+/// Of `:`, `?`, `*`, `[`, `]`, `#`, `&` and the backtick that is captured, and of `-`, `'`, `_` and signs like `«` and `–` that they
+/// are a part. Of the others it is a guess.
 fn words(heading: &str) -> impl Iterator<Item = char> + '_ {
-    let is_between = |it: char| it.is_whitespace() || it.is_ascii_punctuation();
+    let is_between = |it: char| {
+        it.is_whitespace() || (it.is_ascii_punctuation() && !matches!(it, '-' | '\'' | '_'))
+    };
     let words = heading
         .split(is_between)
         .filter(|word| !word.is_empty())
@@ -121,8 +134,9 @@ fn words(heading: &str) -> impl Iterator<Item = char> + '_ {
 /// The last block with this id, by `embed-blocks/two-with-one-id`. Of an item it has what is in it too, which is a guess.
 fn block(note: &Document, id: &str) -> Result<Option<Part>, Refusal> {
     let ids = metadata::block_ids(note)?;
-    let mut ids = ids.iter().rev();
-    let Some(found) = ids.find(|it| it.id.eq_ignore_ascii_case(id)) else {
+    // Those of items stand behind the others there. That the place in the note decides between them is a guess.
+    let ids = ids.iter().filter(|it| it.id.eq_ignore_ascii_case(id));
+    let Some(found) = ids.max_by_key(|it| it.id.as_ptr()) else {
         return Ok(None);
     };
     let source = note.source(note.root());
@@ -144,10 +158,15 @@ fn block(note: &Document, id: &str) -> Result<Option<Part>, Refusal> {
     let quotes = above.filter(is_quote).count();
     let before = source.get(..start).unwrap_or_default();
     let line = before.rsplit(['\n', '\r']).next().unwrap_or_default();
+    // An item around the quote can start on the same line.
+    let line = match line.rsplit_once('>').filter(|_| quotes > 0) {
+        Some((_, after)) => after.strip_prefix(' ').unwrap_or(after),
+        None => line,
+    };
     Ok(Some(Part {
         span: note.span(item),
         quotes,
-        columns: columns(behind_quotes(line, quotes)),
+        columns: columns(line),
     }))
 }
 
