@@ -189,6 +189,10 @@ impl Element {
         self.is_cell() || matches!(self.name, "caption" | "marquee")
     }
 
+    fn is_quote_or_item(&self) -> bool {
+        matches!(self.name, "blockquote" | "li")
+    }
+
     fn is_heading(&self) -> bool {
         matches!(self.name, "h1" | "h2" | "h3" | "h4" | "h5" | "h6")
     }
@@ -243,8 +247,10 @@ pub(crate) struct Elements {
     /// Numbers for [`Format`].
     count: u32,
     of_note: usize,
-    /// How many of them are open.
+    /// How many of these are open, because each tag asks for that.
     selects: usize,
+    quotes_and_items: usize,
+    places: usize,
     /// Start tags of the note that went because of [`DEEPEST`], and wait for their end tags.
     beyond: usize,
     again: usize,
@@ -262,8 +268,8 @@ impl Elements {
         self.selects > 0
     }
 
-    pub(crate) fn has(&self, name: &str) -> bool {
-        self.open.iter().any(|it| it.element.name == name)
+    pub(crate) fn is_in_quote_or_item(&self) -> bool {
+        self.quotes_and_items > 0
     }
 
     /// Whether these are the last two, the inner one first.
@@ -308,6 +314,8 @@ impl Elements {
         self.beyond = 0;
         self.of_note -= usize::from(open.is_of_note);
         self.selects -= usize::from(open.element.name == "select");
+        self.quotes_and_items -= usize::from(open.element.is_quote_or_item());
+        self.places -= usize::from(open.element.has_place());
         if open.direction != 0 {
             self.push_cell(open.direction);
         }
@@ -343,6 +351,8 @@ impl Elements {
         }
         self.of_note += usize::from(is_of_note);
         self.selects += usize::from(element.name == "select");
+        self.quotes_and_items += usize::from(element.is_quote_or_item());
+        self.places += usize::from(element.has_place());
         self.open.push(Open {
             element,
             is_of_note,
@@ -661,7 +671,7 @@ impl Elements {
     /// Whether it is in a table and in no cell of any. What is no part of the table, a browser moves before it.
     pub(crate) fn is_before_cells(&self) -> bool {
         let last = self.open.last().map(|it| it.element);
-        last.is_some_and(Element::is_part) && !self.open.iter().any(|it| it.element.has_place())
+        last.is_some_and(Element::is_part) && self.places == 0
     }
 
     /// Before text, or an element in it: the elements that are still open though their block has ended start again.

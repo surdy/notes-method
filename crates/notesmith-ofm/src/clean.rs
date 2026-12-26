@@ -778,8 +778,8 @@ impl<'p> Cleaner<'p> {
     /// `boundary-element-paragraph-with-align`. A paragraph in a quote or an item of the writer has none, and that it is
     /// the same for one of the note is a guess, as it is that a quote of the note has one.
     fn push_direction_of_block(&mut self, element: &Element) {
-        let is_inside = |open: &Elements| open.has("blockquote") || open.has("li");
-        if has_direction(element.name) && (element.name != "p" || !is_inside(&self.open)) {
+        let is_inside = element.name == "p" && self.open.is_in_quote_or_item();
+        if has_direction(element.name) && !is_inside {
             self.html.push(DIRECTION);
         }
     }
