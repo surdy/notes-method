@@ -8,6 +8,7 @@ use notesmith_parity::corpus::{self, Document, Vault};
 use notesmith_parity::metadata::Fields;
 use notesmith_parity::report::{self, Outcome, Results};
 use notesmith_parity::{json, known};
+use serde_json::{Value, json};
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::Path;
@@ -723,4 +724,123 @@ fn scores_the_corpus_by_feature_and_can_be_limited_to_one() {
     assert_eq!(results.cases.len(), 10);
     results.only("tables");
     assert_eq!(results.cases.len(), 0);
+}
+
+#[test]
+fn a_capture_from_several_runs_must_add_up_to_one() {
+    let repository = Repository::new(&["a/1", "a/2", "a/3", "a/deep/4", "b/\u{e9}", "top", "new"]);
+    let record = "test-fixtures/obsidian-parity/captures/notes/capture.json";
+    let text = fs::read_to_string(repository.0.path().join(record)).unwrap();
+    let full: Value = serde_json::from_str(&text).unwrap();
+    let mut mixed = full.clone();
+    let run = |tool: &str, seed: &str| {
+        json!({"corpus_sha256": seed, "obsidian": {"app": "1"}, "environment": {"theme": "light"},
+               "settings": {"strict": false},
+               "tool_sha256": {"capture.py": tool, "driver.py": "1"}})
+    };
+    let runs = || corpus::runs(repository.0.path(), &repository.load()[0]).unwrap();
+    let seed = full["corpus_sha256"].as_str().unwrap();
+    mixed["runs"] = json!([run("1", "before"), run("2", seed)]);
+    mixed.as_object_mut().unwrap().remove("corpus_sha256");
+    for document in mixed["documents"].as_array_mut().unwrap() {
+        document["run"] = json!(usize::from(document["path"] == "new.md"));
+    }
+    let drift = |record_now: &Value| {
+        repository.write(record, record_now.to_string());
+        repository.load().remove(0).drift
+    };
+    assert_eq!(drift(&mixed), ["run 1: no sample of the older notes"]);
+
+    // Any sample but one is refused, so the right one is among all that take two of four.
+    let rest = ["b/\u{e9}.md", "top.md"];
+    let of_a = ["a/1.md", "a/2.md", "a/3.md", "a/deep/4.md"];
+    let mut right = Vec::new();
+    for (at, one) in of_a.iter().enumerate() {
+        for other in &of_a[at + 1..] {
+            let mut sampled = mixed.clone();
+            sampled["runs"][1]["sample"] =
+                json!({"seed": seed, "same": [one, other, rest[0], rest[1]]});
+            let lines = drift(&sampled);
+            if lines.is_empty() {
+                right.push(sampled);
+            } else {
+                assert_eq!(lines, ["run 1: not the sample that the notes ask for"]);
+            }
+        }
+    }
+    let [right] = &right[..] else {
+        panic!("{} samples pass", right.len())
+    };
+    assert_eq!(drift(right), [""; 0]);
+    assert_eq!(runs(), [6, 1]);
+
+    let wrong = |pointer: &str, value: Value| {
+        let mut wrong = right.clone();
+        *wrong.pointer_mut(pointer).unwrap() = value;
+        drift(&wrong)
+    };
+    for (pointer, value, what) in [
+        ("obsidian", json!({"app": "2"}), "version of Obsidian"),
+        ("environment", json!({"theme": "dark"}), "environment"),
+        ("settings", json!({"strict": true}), "settings"),
+        (
+            "tool_sha256/driver.py",
+            json!("2"),
+            "tool, apart from capture.py",
+        ),
+    ] {
+        let expected = format!("run 1: not the same {what} as run 0");
+        assert_eq!(wrong(&format!("/runs/1/{pointer}"), value), [expected]);
+    }
+    // Two runs that say nothing are not the same.
+    for (field, what) in [
+        ("obsidian", "version of Obsidian"),
+        ("environment", "environment"),
+        ("settings", "settings"),
+        ("tool_sha256", "tool, apart from capture.py"),
+    ] {
+        let mut silent = right.clone();
+        for run in silent["runs"].as_array_mut().unwrap() {
+            run.as_object_mut().unwrap().remove(field);
+        }
+        let expected = [0, 1].map(|run| format!("run {run}: does not say which {what}"));
+        assert_eq!(drift(&silent), expected);
+    }
+    assert_eq!(
+        wrong("/runs/1/sample/seed", json!("chosen")),
+        ["run 1: not the sample that the notes ask for"]
+    );
+    for run in [json!(2), json!(null)] {
+        let lines = wrong("/documents/6/run", run);
+        assert!(lines.contains(&"new.md: from no run in capture.json".to_string()));
+    }
+
+    drift(&full);
+    assert_eq!(runs(), [7]);
+}
+
+#[test]
+fn the_seed_of_a_sample_is_the_hash_of_the_vault() {
+    // With one older note, every seed takes the same sample.
+    let repository = Repository::new(&["a/old", "a/new"]);
+    let record = "test-fixtures/obsidian-parity/captures/notes/capture.json";
+    let text = fs::read_to_string(repository.0.path().join(record)).unwrap();
+    let mut mixed: Value = serde_json::from_str(&text).unwrap();
+    let seed = mixed["corpus_sha256"].clone();
+    let run = json!({"corpus_sha256": seed, "obsidian": {"app": "1"}, "environment": {"theme": "light"},
+                     "settings": {"strict": false}, "tool_sha256": {"driver.py": "1"}});
+    mixed["runs"] = json!([run, run]);
+    mixed["documents"][0]["run"] = json!(0);
+    mixed["documents"][1]["run"] = json!(1);
+    for (seed, expected) in [
+        (seed, vec![]),
+        (
+            json!("chosen"),
+            vec!["run 1: not the sample that the notes ask for"],
+        ),
+    ] {
+        mixed["runs"][1]["sample"] = json!({"seed": seed, "same": ["a/old.md"]});
+        repository.write(record, mixed.to_string());
+        assert_eq!(repository.load()[0].drift, expected);
+    }
 }
