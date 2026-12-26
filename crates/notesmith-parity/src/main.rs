@@ -2,7 +2,7 @@ use anyhow::{Context, bail, ensure};
 use clap::{Args, Parser, Subcommand};
 use notesmith_parity::candidates::{self, Candidate};
 use notesmith_parity::corpus::{self, Vault};
-use notesmith_parity::{guard, held_back, known, report};
+use notesmith_parity::{guard, held_back, known, report, waived};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -129,11 +129,13 @@ fn main() -> anyhow::Result<ExitCode> {
             only,
             chosen,
         } => {
-            let mut results: Vec<_> = chosen
-                .candidates()?
-                .iter()
-                .map(|candidate| report::run(&vaults, candidate.as_ref()))
-                .collect();
+            let waivers = waived::read(&root)?;
+            let mut results = Vec::new();
+            for candidate in chosen.candidates()? {
+                let mut all = report::run(&vaults, candidate.as_ref());
+                all.waive(&vaults, candidate.as_ref(), &waivers)?;
+                results.push(all);
+            }
             if let Some(name) = only {
                 for results in &mut results {
                     results.only(&name);
@@ -262,10 +264,25 @@ fn check(root: &Path, vaults: &[Vault]) -> anyhow::Result<ExitCode> {
         );
         failures.add(&title, &vault.drift);
     }
-    for candidate in candidates::all() {
+    let waivers = waived::read(root)?;
+    let candidates = candidates::all();
+    let names: Vec<_> = candidates.iter().map(|it| it.name()).collect();
+    failures.add(
+        &format!("{}: there is no such candidate", waived::WAIVED),
+        &waived::of_nobody(&waivers, &names),
+    );
+    for candidate in candidates {
         let name = candidate.name();
         let results = report::run(vaults, candidate.as_ref());
-        let verdict = known::judge(&results, &known::read(&known::path(root, name))?);
+        let known = known::read(&known::path(root, name))?;
+        failures.add(
+            &format!(
+                "{name}: these waivers are wrong; change {} before the parser",
+                waived::WAIVED
+            ),
+            &waived::mistakes(&waivers, &results, &known),
+        );
+        let verdict = known::judge(&results, &known);
         failures.add(
             &format!("{name}: these fail and are not known failures"),
             &verdict.regressed,

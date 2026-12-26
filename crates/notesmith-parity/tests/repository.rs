@@ -3,7 +3,7 @@
 
 use notesmith_parity::corpus::{self, Vault};
 use notesmith_parity::report::{self, Results};
-use notesmith_parity::{candidates, known};
+use notesmith_parity::{candidates, known, waived};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
@@ -49,6 +49,17 @@ fn nothing_fails_that_is_not_a_known_failure() {
         let verdict = known::judge(results, &known);
         assert_eq!(verdict.regressed, [""; 0]);
         assert_eq!(verdict.stale, [""; 0]);
+    }
+}
+
+#[test]
+fn waivers_are_for_known_failures() {
+    let waivers = waived::read(&repository()).unwrap();
+    let names: Vec<_> = RESULTS.iter().map(|it| it.candidate.as_str()).collect();
+    assert_eq!(waived::of_nobody(&waivers, &names), [""; 0]);
+    for results in RESULTS.iter() {
+        let known = known::read(&known::path(&repository(), &results.candidate)).unwrap();
+        assert_eq!(waived::mistakes(&waivers, results, &known), [""; 0]);
     }
 }
 

@@ -393,7 +393,7 @@ fn the_report_shows_candidates_side_by_side_and_groups_their_differences() {
             .unwrap_or_else(|| panic!("{start} in\n{text}"));
         found.split_whitespace().collect::<Vec<_>>().join(" ")
     };
-    assert_eq!(line("html/strict-off"), "html/strict-off 2/2 0/2");
+    assert_eq!(line("html/strict-off"), "html/strict-off 2/2 0/2 2 failing");
     assert_eq!(
         line("metadata/resolvedLinks"),
         "metadata/resolvedLinks 0/0 2 empty 0/0 2 empty"
@@ -516,7 +516,7 @@ fn what_obsidian_does_not_have_fails_but_is_not_in_the_total() {
     assert_eq!(failing(&results).len(), 3);
     let text = report::print(&[results], 1);
     assert!(text.contains("made up: made up: not in Obsidian"), "{text}");
-    let line = text.lines().find(|line| line.starts_with("all failures"));
+    let line = text.lines().find(|line| line.starts_with("all failing"));
     assert_eq!(line.unwrap().split_whitespace().last(), Some("3"));
     let line = text
         .lines()
@@ -709,9 +709,9 @@ fn scores_the_corpus_by_feature_and_can_be_limited_to_one() {
     });
     let text = report::print(std::slice::from_ref(&results), 0);
     for (name, scores) in [
-        ("notes", "4/6, 3/3"),
+        ("notes", "4/6 2 failing, 3/3"),
         ("tables", "2/2, 1/1"),
-        ("tags", "2/4, 2/2"),
+        ("tags", "2/4 2 failing, 2/2"),
     ] {
         let line = format!("{name:<40} {scores}");
         assert!(text.lines().any(|found| found == line), "{line}\n{text}");

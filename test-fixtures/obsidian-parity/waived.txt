@@ -1,0 +1,63 @@
+# Pages on which Notesmith differs from Obsidian on purpose, because the maintainer decided so. Not a list of what is
+# still to do. Each paragraph starts with the class, says when that was decided, and then has after `without:` what does
+# not count on its pages: `iframe` with all that is in it, `around form` for the element alone, or `img[src]` for
+# an attribute. All else has to be as in Obsidian. See "Waivers" in crates/notesmith-parity/README.md
+#
+# Two classes of 2026-12-26 have no case: 4. images, sound and video from the web load, which is as in Obsidian, and
+# 9. no `id` or `name` that starts with `__`, and no `name` of an image.
+
+# 1. Frames: no `iframe`, a link to its address instead
+# Decided by the maintainer on 2026-12-26 (#322).
+without: iframe, a
+ofm handwritten/raw-html/boundary-iframe.md :: html/strict-off
+ofm handwritten/raw-html/boundary-iframe.md :: html/strict-on
+ofm handwritten/raw-html/boundary-iframe-in-text.md :: html/strict-off
+ofm handwritten/raw-html/boundary-iframe-in-text.md :: html/strict-on
+ofm handwritten/raw-html/boundary-tag-iframe-srcdoc.md :: html/strict-off
+ofm handwritten/raw-html/boundary-tag-iframe-srcdoc.md :: html/strict-on
+
+# 1. Frames: no `iframe`, a link to its address instead
+# Decided by the maintainer on 2026-12-26 (#322). Obsidian has an element of its own for one from the web, in a `div`.
+without: div, iframe, a
+ofm handwritten/raw-html/boundary-element-iframe-with-web-address.md :: html/strict-off
+ofm handwritten/raw-html/boundary-element-iframe-with-web-address.md :: html/strict-on
+
+# 2. Styles: only for text, colour, size and space
+# Decided by the maintainer on 2026-12-26 (#322).
+without: span[style], b[style]
+ofm handwritten/raw-html/boundary-style.md :: html/strict-off
+ofm handwritten/raw-html/boundary-style.md :: html/strict-on
+ofm handwritten/raw-html/boundary-tag-style-with-address.md :: html/strict-off
+ofm handwritten/raw-html/boundary-tag-style-with-address.md :: html/strict-on
+ofm handwritten/raw-html/boundary-element-style-with-many-properties.md :: html/strict-off
+ofm handwritten/raw-html/boundary-element-style-with-many-properties.md :: html/strict-on
+
+# 3. Names that Notesmith acts on: not in the HTML of a note
+# Decided by the maintainer on 2026-12-26 (#322).
+without: a[class], a[data-href]
+ofm links/link-html/tag-note-as-the-app-writes-it.md :: html/strict-off
+ofm links/link-html/tag-note-as-the-app-writes-it.md :: html/strict-on
+
+# 5. Images with an address of `file:`: no `src`
+# Decided by the maintainer on 2026-12-26 (#322).
+without: img[src]
+ofm handwritten/raw-html/boundary-tag-file-address.md :: html/strict-off
+ofm handwritten/raw-html/boundary-tag-file-address.md :: html/strict-on
+
+# 6. Forms: no `form`, but its fields and its text
+# Decided by the maintainer on 2026-12-26 (#322).
+without: around form
+ofm handwritten/raw-html/boundary-tag-form.md :: html/strict-off
+ofm handwritten/raw-html/boundary-tag-form.md :: html/strict-on
+
+# 7. Dialogs: no `dialog`, but its text
+# Decided by the maintainer on 2026-12-26 (#322).
+without: around dialog
+ofm handwritten/raw-html/boundary-element-dialog-slot-and-marquee.md :: html/strict-off
+ofm handwritten/raw-html/boundary-element-dialog-slot-and-marquee.md :: html/strict-on
+
+# 8. Links: `rel` is always `noopener nofollow`
+# Decided by the maintainer on 2026-12-26 (#322).
+without: a[rel]
+ofm handwritten/raw-html/boundary-tag-link-target.md :: html/strict-off
+ofm handwritten/raw-html/boundary-tag-link-target.md :: html/strict-on

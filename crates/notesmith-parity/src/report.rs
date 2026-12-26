@@ -9,6 +9,7 @@ use crate::known;
 use crate::metadata::{Fields, Obsidian, obsidian_fields, reordered};
 use crate::pdf;
 use crate::rules::{self, Counts, Recorded, normalize_html};
+use crate::waived::{self, Waiver};
 use anyhow::{Context, anyhow};
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
@@ -33,6 +34,15 @@ pub struct Case {
     /// `html/strict-off`, `html/strict-on` or `metadata/<field>`
     pub kind: String,
     pub outcome: Outcome,
+    /// Only if it fails.
+    pub waived: Option<Waived>,
+}
+
+/// That a difference of this page is decided.
+pub struct Waived {
+    pub class: String,
+    /// What else differs. Then the waiver does not count.
+    pub other: Option<Difference>,
 }
 
 /// Only `Pass` and `Fail` count for the score. Which cases those are depends on Obsidian alone,
@@ -71,6 +81,11 @@ impl Case {
     /// Whether it is as it should be, though not always to the candidate's credit.
     pub fn passes(&self) -> bool {
         self.outcome.difference().is_none()
+    }
+
+    /// Whether it fails only by what is waived.
+    pub fn is_waived(&self) -> bool {
+        self.waived.as_ref().is_some_and(|it| it.other.is_none())
     }
 }
 
@@ -141,7 +156,40 @@ impl Results {
             feature: vault.feature(document).map(String::from),
             kind: kind.to_string(),
             outcome,
+            waived: None,
         });
+    }
+
+    /// Looks at the pages with a waiver once more, without what that is about.
+    pub fn waive(
+        &mut self,
+        vaults: &[Vault],
+        candidate: &dyn Candidate,
+        waivers: &[Waiver],
+    ) -> anyhow::Result<()> {
+        for waiver in waivers.iter().filter(|it| it.candidate == self.candidate) {
+            let mut cases = self.cases.iter_mut();
+            // `check` says so if there is none, or if it passes.
+            let Some(case) = cases.find(|it| it.id == waiver.case && !it.passes()) else {
+                continue;
+            };
+            let (vault, document, kind) = find(vaults, &case.id)?;
+            let index = PAGES.iter().position(|(name, _)| *name == kind);
+            let index = index.context("not a page")?;
+            let compared = contain(|| pages(candidate.open(vault).as_ref(), document, index));
+            let other = match compared {
+                Ok((obsidian, ours)) => compare::html(
+                    &waived::rest(&obsidian, &waiver.parts),
+                    &waived::rest(&ours, &waiver.parts),
+                ),
+                Err(difference) => Some(difference),
+            };
+            case.waived = Some(Waived {
+                class: waiver.class.clone(),
+                other,
+            });
+        }
+        Ok(())
     }
 
     fn count(&self, kind: &str, wanted: fn(&Outcome) -> bool) -> usize {
@@ -290,11 +338,13 @@ pub fn print(all: &[Results], examples: usize) -> String {
     let mut text = String::new();
     text.push_str(
         "Right answers of all that Obsidian gives. Not in the score: empty on both sides, and\n\
-         extra, where only the candidate has something.\n\n",
+         extra, where only the candidate has something. Waived are pages that differ only by what is\n\
+         decided, see waived.txt. Failing is all else.\n\n",
     );
     print_scores(&mut text, all);
     for results in all {
         print_groups(&mut text, results, examples);
+        print_waived(&mut text, results);
     }
     print_rules(&mut text, all);
     text
@@ -311,7 +361,7 @@ fn print_scores(text: &mut String, all: &[Results]) {
     let mut row = |name: &str, cells: Vec<String>| {
         let _ = write!(text, "{name:<40}");
         for cell in cells {
-            let _ = write!(text, " {cell:<22}");
+            let _ = write!(text, " {cell:<44}");
         }
         while text.ends_with(' ') {
             text.pop();
@@ -324,13 +374,14 @@ fn print_scores(text: &mut String, all: &[Results]) {
             .map(|results| results.candidate.clone())
             .collect(),
     );
-    let failures = |results: &Results| {
-        let cases = results.cases.iter();
-        cases.filter(|case| !case.passes()).count().to_string()
+    let count = |wanted: fn(&Case) -> bool| {
+        let count = |results: &Results| results.cases.iter().filter(|it| wanted(it)).count();
+        all.iter().map(|it| count(it).to_string()).collect()
     };
+    row("all waived", count(Case::is_waived));
     row(
-        "all failures, with extra",
-        all.iter().map(failures).collect(),
+        "all failing, with extra",
+        count(|case| !case.passes() && !case.is_waived()),
     );
     for kind in kinds {
         let cells = all.iter().map(|results| score(results, kind)).collect();
@@ -357,7 +408,7 @@ fn print_scores(text: &mut String, all: &[Results]) {
             let cell = |results: &Results| {
                 let score = |start: &str| {
                     let cases = results.cases.iter().filter(|case| part(case) == Some(name));
-                    passing(cases.filter(|case| case.kind.starts_with(start)))
+                    counts(cases.filter(|case| case.kind.starts_with(start)))
                 };
                 format!("{}, {}", score("html"), score("metadata"))
             };
@@ -380,6 +431,19 @@ pub fn passing<'a>(cases: impl Iterator<Item = &'a Case>) -> String {
     format!("{passing}/{all}")
 }
 
+/// The same, and how many of the others are waived and how many fail.
+fn counts<'a>(cases: impl Iterator<Item = &'a Case> + Clone) -> String {
+    let mut text = passing(cases.clone());
+    let failing = cases.filter(|case| matches!(case.outcome, Outcome::Fail(_)));
+    let (waived, failing): (Vec<_>, Vec<_>) = failing.partition(|case| case.is_waived());
+    for (count, name) in [(waived.len(), "waived"), (failing.len(), "failing")] {
+        if count > 0 {
+            let _ = write!(text, " {count} {name}");
+        }
+    }
+    text
+}
+
 /// Of the notes in which Obsidian finds any metadata, those with nothing wrong in it.
 pub fn whole_notes(results: &Results) -> String {
     // Whether Obsidian has anything there, and whether all of it is right.
@@ -397,7 +461,7 @@ pub fn whole_notes(results: &Results) -> String {
 
 fn score(results: &Results, kind: &str) -> String {
     let cases = results.cases.iter().filter(|case| case.kind == kind);
-    let mut score = passing(cases);
+    let mut score = counts(cases);
     let empty = results.count(kind, |outcome| *outcome == Outcome::Empty);
     let extra = results.count(kind, |outcome| matches!(outcome, Outcome::Extra(_)));
     for (count, name) in [(empty, "empty"), (extra, "extra")] {
@@ -414,7 +478,7 @@ fn print_groups(text: &mut String, results: &Results, examples: usize) {
         for case in results
             .cases
             .iter()
-            .filter(|case| case.kind.starts_with("html") == of_html)
+            .filter(|case| case.kind.starts_with("html") == of_html && !case.is_waived())
         {
             if let Some(found) = case.outcome.difference() {
                 let key = (found.feature.as_str(), found.group.as_str());
@@ -447,6 +511,34 @@ fn print_groups(text: &mut String, results: &Results, examples: usize) {
             }
             if examples > 0 && cases.len() > examples {
                 let _ = writeln!(text, "         and {} more", cases.len() - examples);
+            }
+        }
+    }
+}
+
+fn print_waived(text: &mut String, results: &Results) {
+    let mut classes: BTreeMap<&str, Vec<(&Case, Option<&Difference>)>> = BTreeMap::new();
+    for case in &results.cases {
+        if let Some(Waived { class, other }) = &case.waived {
+            let cases = classes.entry(class).or_default();
+            cases.push((case, other.as_ref()));
+        }
+    }
+    if classes.is_empty() {
+        return;
+    }
+    let _ = writeln!(text, "\nWaivers of {}\n", results.candidate);
+    for (class, cases) in classes {
+        let waived = cases.iter().filter(|(_, other)| other.is_none()).count();
+        let _ = writeln!(text, "{waived:>5}  {class}");
+        for (case, other) in cases {
+            if let Some(other) = other {
+                let _ = writeln!(text, "         not {}", case.id);
+                let _ = writeln!(
+                    text,
+                    "           it also differs in {}: {}",
+                    other.feature, other.group
+                );
             }
         }
     }
@@ -492,32 +584,42 @@ fn print_rules(text: &mut String, all: &[Results]) {
     }
 }
 
-/// Every difference in one case.
-pub fn diff(vaults: &[Vault], candidate: &dyn Candidate, case: &str) -> anyhow::Result<String> {
+/// Both sides, normalized.
+fn pages(
+    renderer: &dyn Renderer,
+    document: &Document,
+    index: usize,
+) -> anyhow::Result<(Tree, Tree)> {
+    let ignored = &mut Counts::default();
+    let page = document.pages[index]
+        .as_ref()
+        .map_err(|error| anyhow!("{error}"))?;
+    let obsidian = obsidian_page(page, ignored).map_err(anyhow::Error::msg)?;
+    let ours = renderer.html(document, PAGES[index].1)?;
+    let ours = candidate_page(&ours, ignored).map_err(anyhow::Error::msg)?;
+    Ok((obsidian, ours))
+}
+
+/// The note of a case, and its kind.
+fn find<'v>(vaults: &'v [Vault], case: &str) -> anyhow::Result<(&'v Vault, &'v Document, String)> {
     let find = |vault: &Vault, document: &Document| {
         let kind = case.strip_prefix(&case_id(vault, document, ""))?;
         Some(kind.to_string())
     };
-    let (vault, document, kind) = vaults
+    vaults
         .iter()
-        .flat_map(|vault| {
-            vault
-                .documents
-                .iter()
-                .map(move |document| (vault, document))
-        })
+        .flat_map(|vault| vault.documents.iter().map(move |it| (vault, it)))
         .find_map(|(vault, document)| Some((vault, document, find(vault, document)?)))
-        .with_context(|| format!("there is no case {case}"))?;
+        .with_context(|| format!("there is no case {case}"))
+}
 
+/// Every difference in one case.
+pub fn diff(vaults: &[Vault], candidate: &dyn Candidate, case: &str) -> anyhow::Result<String> {
+    let (vault, document, kind) = find(vaults, case)?;
     let renderer = candidate.open(vault);
     let ignored = &mut Counts::default();
     let text = if let Some(index) = PAGES.iter().position(|(name, _)| *name == kind) {
-        let page = document.pages[index]
-            .as_ref()
-            .map_err(|error| anyhow!("{error}"))?;
-        let obsidian = obsidian_page(page, ignored).map_err(anyhow::Error::msg)?;
-        let ours = renderer.html(document, PAGES[index].1)?;
-        let candidate = candidate_page(&ours, ignored).map_err(anyhow::Error::msg)?;
+        let (obsidian, candidate) = pages(renderer.as_ref(), document, index)?;
         match compare::html(&obsidian, &candidate) {
             Some(_) => compare::html_diff(&obsidian, &candidate),
             None => String::new(),
