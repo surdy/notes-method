@@ -502,12 +502,6 @@ struct Open {
 }
 
 impl Builder {
-    /// Whether the innermost that is open is an item.
-    pub(crate) fn is_right_in_item(&self) -> bool {
-        let node = self.open.last().and_then(|open| self.nodes.get(open.id));
-        node.is_some_and(|node| node.kind == Kind::Item)
-    }
-
     /// Whether nothing but the note is open.
     pub(crate) fn is_outermost(&self) -> bool {
         self.open.len() == 1
@@ -717,7 +711,12 @@ impl Builder {
             return Err(refusal);
         }
         if let Some(part) = self.nodes.parts.last_mut() {
-            part.shrink_to_fit();
+            // `shrink_to_fit` could abort the program.
+            let mut cut = Vec::new();
+            if cut.try_reserve_exact(part.len()).is_ok() {
+                cut.extend_from_slice(part);
+                *part = cut;
+            }
         }
         Ok(Nodes {
             nodes: self.nodes,

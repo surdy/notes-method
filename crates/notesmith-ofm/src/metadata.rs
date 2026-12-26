@@ -76,12 +76,12 @@ pub struct Heading<'s> {
 /// An item of a list.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ListItem {
-    /// With its marker, and without a list that is at its end, below something else. White space before
+    /// With its marker, and without the lists that are at its end, below something else. White space before
     /// the marker counts, except for what an item around it takes off its lines.
     pub position: Position,
     /// The line of the item that this one is below. If it is below none, it is the first line of its list,
     /// and negative, but -1 for the first line of the note. Obsidian does not take an item for one above if
-    /// it has nothing but the list, or something after it. The box of a task is something.
+    /// it has nothing but one list, or something after it. The box of a task is something, and so is what the page does not show.
     pub parent: i32,
     /// The character in the box, if it is a task. A space says that it is not done.
     pub task: Option<char>,
@@ -837,13 +837,13 @@ fn add_list_items(
     items
         .try_reserve_exact(ids().count())
         .map_err(|_| Refusal::OutOfMemory)?;
-    // The items around the last one, and that one.
-    let mut open: Vec<(NodeId, ListItem)> = Vec::new();
+    // The items around the last one, and that one, each with where its own lists start.
+    let mut open: Vec<(NodeId, ListItem, Option<usize>)> = Vec::new();
     for id in ids() {
         let list = note.parent(id).unwrap_or(note.root());
         let start = points.point(note.span(id).start);
         let mut before = None;
-        while let Some((last, item)) = open.last() {
+        while let Some((last, item, _)) = open.last() {
             let is_same_list = note.parent(*last) == Some(list);
             if !is_same_list && note.span(*last).end > note.span(id).start {
                 break;
@@ -856,7 +856,8 @@ fn add_list_items(
         }
         let parent = match (before, open.last()) {
             (Some(before), _) => before.parent,
-            (None, Some((above, item))) if is_last_of_several(note, *above, list) => {
+            // What starts there and is in no other item is one of them.
+            (None, Some((_, item, Some(lists)))) if note.span(list).start >= *lists => {
                 line(item.position.start)
             }
             _ => -line(start).max(1),
@@ -871,7 +872,7 @@ fn add_list_items(
         };
         items.push(item);
         open.try_reserve(1).map_err(|_| Refusal::OutOfMemory)?;
-        open.push((id, item));
+        open.push((id, item, own_lists(note, id).map(|it| it.start)));
     }
     // One after the other, because going back and forth would take long.
     for (id, item) in ids().zip(items) {
@@ -885,26 +886,48 @@ fn line(point: Point) -> i32 {
     i32::try_from(point.line).unwrap_or(i32::MAX)
 }
 
-fn is_last_of_several(note: &Document, above: NodeId, child: NodeId) -> bool {
-    note.parent(child) == Some(above)
-        && note.next_sibling(child).is_none()
-        && note.first_child(above) != Some(child)
+/// The lists that an item has at its end, all that stand there together.
+struct OwnLists {
+    start: usize,
+    /// Where the block before them ends, if there is one.
+    end_before: Option<usize>,
 }
 
-/// With one block or none, that of the item in the tree. Otherwise that of its last block, or of the one
-/// before it, if the last is a list.
+/// An item with only one part has none, but the box of a task is a part. By captures that are not in the corpus yet.
+fn own_lists(note: &Document, item: NodeId) -> Option<OwnLists> {
+    let is_list = |id: NodeId| matches!(note.kind(id), Kind::List { .. });
+    let mut before = None;
+    let mut first = None;
+    let mut count = 0;
+    for id in note.children(item) {
+        count += 1;
+        if is_list(id) {
+            first = first.or(Some(id));
+        } else {
+            before = Some(id);
+            first = None;
+        }
+    }
+    let first = first.filter(|_| count > 1)?;
+    let block = before.filter(|id| note.kind(*id) != Kind::TaskMark);
+    Some(OwnLists {
+        start: note.span(first).start,
+        end_before: block.map(|id| note.span(id).end),
+    })
+}
+
+/// That of what is before its own lists. Otherwise that of its last block, if it has several, and that of the item in the
+/// tree, if it has one or none.
 fn end_of_item(note: &Document, item: NodeId) -> usize {
-    let mut last_two = [None, None];
+    let whole = note.span(item).end;
+    if let Some(lists) = own_lists(note, item) {
+        return lists.end_before.unwrap_or(whole);
+    }
     let is_block = |id: &NodeId| note.kind(*id) != Kind::TaskMark;
-    for id in note.children(item).filter(is_block) {
-        last_two = [last_two[1], Some(id)];
-    }
-    let end = |id| note.span(id).end;
-    match last_two {
-        [Some(before), Some(last)] if matches!(note.kind(last), Kind::List { .. }) => end(before),
-        [Some(_), Some(last)] => end(last),
-        _ => end(item),
-    }
+    let mut blocks = note.children(item).filter(is_block).skip(1);
+    blocks.next().map_or(whole, |second| {
+        note.span(blocks.last().unwrap_or(second)).end
+    })
 }
 
 /// Finds places in any order. In the order of the note, all of them take one pass.

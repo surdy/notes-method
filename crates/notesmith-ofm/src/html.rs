@@ -15,6 +15,7 @@ use crate::source::{Steps, lines, offset};
 use crate::wikilink::Wikilink;
 use std::borrow::Cow;
 use std::collections::HashMap;
+use std::fmt::Write;
 
 use crate::{Alignment, Document, Fold, Kind, NodeId, Refusal, Resolver};
 
@@ -561,22 +562,23 @@ impl Writer<'_> {
             Kind::Quote => self.html.push(r#"<blockquote dir="auto">"#),
             Kind::Callout(fold) => self.callout(id, fold),
             Kind::CalloutContent => {
-                if self.has_shown(id) {
-                    let callout = self.note.parent(id).map(|id| self.note.kind(id));
-                    self.html.push(r#"<div class="callout-content""#);
-                    self.html
-                        .push(if callout == Some(Kind::Callout(Fold::Closed)) {
-                            r#" style="display: none;">"#
-                        } else {
-                            ">"
-                        });
-                }
+                let callout = self.note.parent(id).map(|id| self.note.kind(id));
+                self.html.push(r#"<div class="callout-content""#);
+                self.html
+                    .push(if callout == Some(Kind::Callout(Fold::Closed)) {
+                        r#" style="display: none;">"#
+                    } else {
+                        ">"
+                    });
             }
             Kind::List { is_ordered, .. } => {
                 self.html.push(if is_ordered { "<ol" } else { "<ul" });
-                let number = first_number(text);
-                if is_ordered && number != "1" {
-                    self.html.push_attribute("start", &number);
+                match first_number(text) {
+                    Ok(number) if is_ordered && number != "1" => {
+                        self.html.push_attribute("start", &number);
+                    }
+                    Ok(_) => {}
+                    Err(refusal) => self.html.refusal = Some(refusal),
                 }
                 let has_tasks = |list| self.note.children(list).any(|it| self.task(it).is_some());
                 if has_tasks(id) {
@@ -661,23 +663,16 @@ impl Writer<'_> {
         }
     }
 
-    /// Whether anything of its children is on the page.
-    fn has_shown(&self, id: NodeId) -> bool {
-        let mut children = self.note.children(id);
-        children.any(|id| is_shown(self.note.kind(id)))
-    }
-
     fn child(&self, id: NodeId, kind: Kind) -> Option<NodeId> {
         // There are few, and what is looked for is among the first.
         let mut children = self.note.children(id).take(4);
         children.find(|id| self.note.kind(*id) == kind)
     }
 
-    /// Whether it has a [`Kind::CalloutContent`] with something that the page has. Without that a callout cannot be folded, by
-    /// a capture that is not in the corpus yet. That a definition or a comment does not count is a guess.
+    /// Without that a callout cannot be folded, by captures that are not in the corpus yet. So can one with a content of which the page has nothing, such
+    /// as a definition.
     fn has_content(&self, callout: NodeId) -> bool {
-        let content = self.child(callout, Kind::CalloutContent);
-        content.is_some_and(|content| self.has_shown(content))
+        self.child(callout, Kind::CalloutContent).is_some()
     }
 
     /// All of it up to its title, and that too if the note has none.
@@ -750,14 +745,11 @@ impl Writer<'_> {
         first.filter(|it| self.note.kind(*it) == Kind::TaskMark)
     }
 
-    /// Goes into the paragraph that the item starts with. If it starts with something else, or has nothing, the checkbox
+    /// Goes into the paragraph that the item starts with. If it starts with something else, also with what is not on the page, or has nothing, the checkbox
     /// is on a line of its own, by `in-tasks/heading--one-at-once` and
     /// `block-ids/boundary-caret-behind-task-mark`.
     fn checkbox(&mut self, mark: NodeId, text: &str) {
-        let after = std::iter::successors(self.note.next_sibling(mark), |id| {
-            self.note.next_sibling(*id)
-        });
-        let first = after.into_iter().find(|id| is_shown(self.note.kind(*id)));
+        let first = self.note.next_sibling(mark);
         let paragraph = first.filter(|it| self.note.kind(*it) == Kind::Paragraph);
         match paragraph {
             Some(it) if !self.is_bare(it) => self.with_checkbox = Some(is_checked(text)),
@@ -869,7 +861,14 @@ impl Writer<'_> {
         self.html.push(first);
         // There are at most as many as inlines can be in one another.
         let above = std::iter::successors(self.note.parent(inner), |id| self.note.parent(*id));
-        let between: Vec<_> = above.take_while(|id| *id != outer).collect();
+        let mut between = Vec::new();
+        for id in above.take_while(|id| *id != outer) {
+            if between.try_reserve(1).is_err() {
+                self.html.refusal = Some(Refusal::OutOfMemory);
+                return true;
+            }
+            between.push(id);
+        }
         for id in &between {
             self.html.push(match self.note.kind(*id) {
                 Kind::Emphasis => "</em>",
@@ -884,7 +883,13 @@ impl Writer<'_> {
             match self.note.kind(*id) {
                 Kind::Emphasis => self.html.push("<em>"),
                 Kind::Strong => self.html.push("<strong>"),
-                Kind::Strikethrough | Kind::Highlight => self.lost.push(*id),
+                Kind::Strikethrough | Kind::Highlight => {
+                    if self.lost.try_reserve(1).is_err() {
+                        self.html.refusal = Some(Refusal::OutOfMemory);
+                        return true;
+                    }
+                    self.lost.push(*id);
+                }
                 _ => {}
             }
         }
@@ -1154,7 +1159,7 @@ impl Writer<'_> {
             }
             Kind::Quote => self.html.push("\n</blockquote>"),
             Kind::Callout(_) => self.html.push("</div>"),
-            Kind::CalloutContent if self.has_shown(id) => self.html.push("\n</div>"),
+            Kind::CalloutContent => self.html.push("\n</div>"),
             Kind::CalloutTitle => {
                 let callout = self.note.parent(id).unwrap_or(id);
                 if let Kind::Callout(fold) = self.note.kind(callout) {
@@ -1496,21 +1501,33 @@ fn move_back(page: &mut [u8], range: std::ops::Range<usize>, to: usize) {
 
 /// Of an ordered list, as JavaScript writes it: without the zeros before it, and with more than 15 digits as
 /// the nearest number of 64 bits, by `lists/malformed-start-of-…-digits`.
-fn first_number(list: &str) -> Cow<'_, str> {
+fn first_number(list: &str) -> Result<Cow<'_, str>, Refusal> {
     let list = list.trim_start_matches([' ', '\t']);
     let end = list.find(|it: char| !it.is_ascii_digit());
     let digits = list.get(..end.unwrap_or(list.len())).unwrap_or_default();
-    match digits.trim_start_matches('0') {
-        "" if !digits.is_empty() => "0".into(),
-        number if number.len() <= 15 => number.into(),
-        number => match number.parse::<f64>() {
-            // lists/malformed-item-number-of-400-digits
-            Ok(f64::INFINITY) => "Infinity".into(),
-            Ok(number) if number >= 1e21 => format!("{number:e}").replace('e', "e+").into(),
-            Ok(number) => number.to_string().into(),
-            Err(_) => number.into(),
-        },
+    let number = match digits.trim_start_matches('0') {
+        "" if !digits.is_empty() => return Ok("0".into()),
+        number if number.len() <= 15 => return Ok(number.into()),
+        number => number.parse().unwrap_or(f64::INFINITY),
+    };
+    // lists/malformed-item-number-of-400-digits
+    if number == f64::INFINITY {
+        return Ok("Infinity".into());
     }
+    // More than any number has below: 21 digits, or 17 with a point and `e+308`.
+    let mut text = String::new();
+    text.try_reserve_exact(32)
+        .map_err(|_| Refusal::OutOfMemory)?;
+    // Writing to a text with room for it does not fail.
+    if number < 1e21 {
+        let _ = write!(text, "{number}");
+    } else {
+        let _ = write!(text, "{number:e}");
+        if let Some(at) = text.find('e') {
+            text.insert(at + 1, '+');
+        }
+    }
+    Ok(text.into())
 }
 
 /// Of a heading.

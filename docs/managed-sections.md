@@ -66,7 +66,8 @@ stripped trailing spaces from human text, and the save pipeline restamped
   never partially rewritten.
 - **Conflict detection.** The write is atomic (temp file + rename) and guarded
   by the same content hash the other note writes use, so a concurrent human
-  edit produces a conflict instead of a silent overwrite.
+  edit is never overwritten. It produces a conflict; the MCP tool without
+  `expected_hash` puts the section into the edited note instead.
 
 ### No automatic `updated:` on managed-section writes
 

@@ -82,16 +82,28 @@ fn maths_on_the_page() {
         "¶∑x</span> a<br>\nb</p>",
     );
     check_page("$x$ a\u{a0}b\n", "¶∑x</span> a&nbsp;b</p>");
+    // Without a line ending of its own block it is text. Blank lines at the end of an item are not part of that.
+    check_page(
+        "- $$\n\n\n\n\n\n\n\n",
+        "<ul>\n<li dir=\"auto\">$$</li>\n</ul>",
+    );
+    // Guesses: so it is elsewhere, and in the middle of a paragraph.
+    check_page("$$ a", "¶$$ a</p>");
+    check_page(
+        "> $$ a\n",
+        "<blockquote dir=\"auto\">\n<p>$$ a</p>\n</blockquote>",
+    );
+    // But a quote ends before it, whether or not a line ending follows in the item.
+    let list = "<ul>\n<li dir=\"auto\">\n<blockquote dir=\"auto\">\n<p>a</p>\n</blockquote>\n$$ b</li>\n</ul>";
+    check_page("- > a\n  $$ b\n", list);
+    check_pages("a\n$$ b", "¶a\n$$ b</p>", "¶a<br>\n$$ b</p>");
     // One `$` does not end `$$`, also not at the end of a line. A guess.
     check_pages("$$a$\nb\n", "¶$∑a</span>\nb</p>", "¶$∑a</span><br>\nb</p>");
-    // Captured, but not in the corpus yet: nothing is below it in the item. Two of them as items are a guess.
-    let list = "<ul>\n<li dir=\"auto\">$$</li>\n</ul>";
-    check_page("- $$\n\n\n\n\n\n\n\n", list);
+    // Nor is the next item. A guess, as is LaTeX behind the mark.
     let two = "<ul>\n<li dir=\"auto\">$$</li>\n<li dir=\"auto\">$$</li>\n</ul>";
     check_page("- $$\n- $$\n", two);
-    // With LaTeX behind it, it is a block. A guess.
-    let block = "<ul>\n<li dir=\"auto\">\n∫x</div>\n</li>\n</ul>";
-    check_page("- $$ x\n", block);
+    check_page("- $$ x\n", "<ul>\n<li dir=\"auto\">$$ x</li>\n</ul>");
+    // In a quote they are part of it.
     let quote = "<blockquote dir=\"auto\">\n∫\n\n\n\n\n</div>\n</blockquote>";
     check_page(&format!("> $$\n{}", ">\n".repeat(7)), quote);
     // A line with spaces is not blank, by a capture that is not in the corpus yet.
