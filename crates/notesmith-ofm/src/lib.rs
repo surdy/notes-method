@@ -36,6 +36,7 @@ mod address;
 mod bare;
 mod block;
 mod callout;
+mod case;
 mod chars;
 mod container;
 mod definition;
