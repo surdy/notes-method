@@ -84,6 +84,13 @@ fn maths_on_the_page() {
     check_page("$x$ a\u{a0}b\n", "¶∑x</span> a&nbsp;b</p>");
     // One `$` does not end `$$`, also not at the end of a line. A guess.
     check_pages("$$a$\nb\n", "¶$∑a</span>\nb</p>", "¶$∑a</span><br>\nb</p>");
+    // Captured, but not in the corpus yet: nothing is below it in the item. Two of them as items are a guess.
+    let list = "<ul>\n<li dir=\"auto\">$$</li>\n</ul>";
+    check_page("- $$\n\n\n\n\n\n\n\n", list);
+    let two = "<ul>\n<li dir=\"auto\">$$</li>\n<li dir=\"auto\">$$</li>\n</ul>";
+    check_page("- $$\n- $$\n", two);
+    let quote = "<blockquote dir=\"auto\">\n∫\n\n\n\n\n</div>\n</blockquote>";
+    check_page(&format!("> $$\n{}", ">\n".repeat(7)), quote);
     // A line with spaces is not blank, by a capture that is not in the corpus yet.
     check_page("$$\nx\n  \n$$\n", "∫x\n  </div>");
 }

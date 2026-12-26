@@ -911,6 +911,11 @@ fn maths(
 ) -> Option<usize> {
     let first = lines.get(0)?;
     let (mark, least) = opens_maths(first.text(source), steps)?;
+    // The mark alone at the end of an item is text, also if there are blank lines below, by two captures that are not in
+    // the corpus yet. In a quote and in the note it opens a block then.
+    if lines.len() == 1 && mark == first.text(source).trim_end().len() && tree.is_right_in_item() {
+        return None;
+    }
     let closing = lines.iter().enumerate().skip(1).find_map(|(index, line)| {
         let length = ends_maths(line.text(source), least, steps)?;
         Some((index, line.start + offset(length), line.text_end))
