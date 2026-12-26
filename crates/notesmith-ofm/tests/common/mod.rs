@@ -537,6 +537,8 @@ pub fn all(bytes: usize) -> Vec<(&'static str, String)> {
     ));
     patterns.push(("a kind of sigmas", after("> [!", "Σ'") + "] a"));
     patterns.push(("a kind of sigmas far apart", after("> [!Σ", "'") + "Σ] a"));
+    // In lower case they are longer.
+    patterns.push(("a kind that grows", after("> [!Σ", "Ⱥ") + "] a"));
     patterns.push(("a title of white space", after("> [!a]", " ")));
     patterns.push(("items with two lists", repeat("- - a\n  * b\n", bytes)));
     patterns.push(("lists of one item", after("- a\n", "  - b\n  * c\n")));
