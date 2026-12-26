@@ -2,7 +2,7 @@
 
 use notesmith_ofm::html::{Options, write};
 use notesmith_ofm::metadata::{Named, extract};
-use notesmith_ofm::{NoFiles, parse};
+use notesmith_ofm::{Kind, NoFiles, parse};
 
 /// With line breaks as Obsidian has them at first.
 fn page(source: &str) -> String {
@@ -173,6 +173,9 @@ fn an_id_behind_the_last_cell_is_in_none() {
     let source = "| a |\n| - |\n| b | ^id\n";
     check(source, &[("id", "s0 0:0-2:9")]);
     assert!(!page(source).contains('^'));
+    let note = parse(source).unwrap();
+    let cells = note.walk().filter(|id| note.kind(*id) == Kind::TableCell);
+    assert_eq!(cells.count(), 2);
     let with_more = "| a | d |\n| - | - |\n| b | ^id\n";
     assert_eq!(page(with_more).matches("<td").count(), 2);
     // Captured: something else there is a cell, and so is an id without a `|` before it.

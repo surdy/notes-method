@@ -580,6 +580,12 @@ fn ids_in_footnotes() {
         ids("a[^1]\n\n[^1]: b\n\n    ^c\n"),
         "c footnoteDefinition 2:0-4:6, c element 5:0-5:0"
     );
+    // Of two in one, the last. Guesses, and the next one is too.
+    assert_eq!(
+        ids("a[^1]\n\n[^1]: b ^c\n\n    d ^e\n"),
+        "e footnoteDefinition 2:0-4:8, e element 5:0-5:0"
+    );
+    assert_eq!(ids("a[^1]\n\n[^1]: b^[c ^d]\n"), "d element 3:0-3:0");
     assert_eq!(ids("a\n\n[^1]: b ^c\n"), "c footnoteDefinition 2:0-2:10");
     assert_eq!(
         ids("a[^1] b[^2]\n\n[^1]: c ^d\n[^2]: e ^f\n"),

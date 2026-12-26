@@ -110,10 +110,7 @@ fn is_written_at_once(kind: Kind) -> bool {
     let is_image = matches!(kind, Kind::Image | Kind::ImageReference);
     is_image
         || !is_shown(kind)
-        || matches!(
-            kind,
-            Kind::Info | Kind::Wikilink | Kind::InlineFootnote | Kind::FootnoteDefinition
-        )
+        || matches!(kind, Kind::Info | Kind::Wikilink | Kind::InlineFootnote)
         || kind.is_part()
 }
 

@@ -89,6 +89,9 @@ fn maths_on_the_page() {
     check_page("- $$\n\n\n\n\n\n\n\n", list);
     let two = "<ul>\n<li dir=\"auto\">$$</li>\n<li dir=\"auto\">$$</li>\n</ul>";
     check_page("- $$\n- $$\n", two);
+    // With LaTeX behind it, it is a block. A guess.
+    let block = "<ul>\n<li dir=\"auto\">\n∫x</div>\n</li>\n</ul>";
+    check_page("- $$ x\n", block);
     let quote = "<blockquote dir=\"auto\">\n∫\n\n\n\n\n</div>\n</blockquote>";
     check_page(&format!("> $$\n{}", ">\n".repeat(7)), quote);
     // A line with spaces is not blank, by a capture that is not in the corpus yet.
