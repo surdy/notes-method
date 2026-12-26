@@ -177,8 +177,11 @@ The syntax is that of remark-parse 8, see "Inlines". From the captures:
   reference. An item starts with the first block that the page shows, so a definition before it leaves no line ending.
 - **Of two paths of the same length Obsidian takes one or the other**, as two captures of one note show. Here it is
   the first in the alphabet. No case can ask for it.
-- **An item before a nested list, after two byte order marks,** ends one character early in Obsidian and not here. One
-  capture, `byte-order-mark/malformed-marks-two-before-list`, stands alone: without the list the end is right.
+- **An item before a nested list, after two byte order marks,** ends one character early, if that is in the first line
+  (`byte-order-mark/malformed-marks-two-before-list`). Without the list, or with a paragraph below, the end is right
+  (`malformed-start-marks-two-before-one-item`, `…-item-with-paragraph`). So the second mark seems not to count for blocks in
+  the item. **Open**: whether links and tags there are one early too. With two marks before each: `- [[a]] #b`, a line
+  `  - c`; and `- a`, `  b`, `  - c`.
 - **An image may have `data:image/…`**, a link may not. Obsidian writes files of the computer with an address of
   its own, `app://…`. Here **an image with `file:` gets no `src`**, which is chosen, not captured: **a decision to confirm** before #325.
 - **An image from elsewhere is loaded when the page is shown**, with `referrerpolicy="no-referrer"`, as Obsidian does
