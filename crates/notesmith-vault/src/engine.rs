@@ -63,13 +63,7 @@ impl VaultEngine for NativeVaultEngine {
     fn delete(&self, root: &Path, path: &VaultPath) -> Result<()> {
         let note = path.resolve_for_writing(root)?;
         let _lock = lock_changes(&note);
-        fs::remove_file(&note).map_err(|err| match err.kind() {
-            // Some systems also say this of a folder.
-            ErrorKind::PermissionDenied | ErrorKind::ReadOnlyFilesystem if !note.is_dir() => {
-                folder_closed(path)
-            }
-            _ => read_error(err, path),
-        })
+        remove_note_file(&note, path)
     }
 
     fn move_path(&self, root: &Path, from: &VaultPath, to: &VaultPath) -> Result<()> {
@@ -217,7 +211,34 @@ fn refuse_read_only(note: &Path, path: &VaultPath) -> Result<()> {
     }
 }
 
-/// Whether a save must be refused, as the note is not the one that the caller has read.
+/// Delete a note, but only if it still has the text with `expected_hash`. Returns whether it was
+/// deleted. Nobody who uses this crate can save another text between the look and the deletion.
+///
+/// A link to a file is refused: the text is in another folder then, which is not locked here.
+pub fn delete_unchanged(root: &Path, path: &VaultPath, expected_hash: &str) -> Result<bool> {
+    let note = path.resolve_for_writing(root)?;
+    let _lock = lock_changes(&note);
+    if note.is_symlink() {
+        return Err(refused(path, "it is a link to another file"));
+    }
+    if conflict(&note, path, Some(expected_hash))?.is_some() {
+        return Ok(false);
+    }
+    remove_note_file(&note, path).map(|()| true)
+}
+
+/// Hold [`lock_changes`] for this.
+fn remove_note_file(note: &Path, path: &VaultPath) -> Result<()> {
+    fs::remove_file(note).map_err(|err| match err.kind() {
+        // Some systems also say this of a folder.
+        ErrorKind::PermissionDenied | ErrorKind::ReadOnlyFilesystem if !note.is_dir() => {
+            folder_closed(path)
+        }
+        _ => read_error(err, path),
+    })
+}
+
+/// Whether a change must be refused, as the note is not the one that the caller has read.
 fn conflict(
     note: &Path,
     path: &VaultPath,
@@ -1251,6 +1272,32 @@ mod tests {
         let result = engine.move_path(&root, &"sub/same.md".into(), &"same.md".into());
         assert!(matches!(result, Err(NotesmithError::InvalidPath { .. })));
         assert_eq!(read("sub/same.md").unwrap(), "note\n");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_is_not_deleted_for_the_text_of_its_target() {
+        use std::os::unix::fs::symlink;
+        let root = TempDir::new().unwrap();
+        write_file(&root, "actual/a.md", "text");
+        fs::create_dir(root.path().join("facts")).unwrap();
+        let hash = blake3::hash(b"text").to_hex();
+        for target in ["../actual/a.md", "../actual/gone.md"] {
+            let link = root.path().join("facts/a.md");
+            symlink(target, &link).unwrap();
+            let error = delete_unchanged(root.path(), &"facts/a.md".into(), &hash).unwrap_err();
+            let error = error.to_string();
+            assert!(error.contains("facts/a.md"), "{error}");
+            assert!(error.contains("a link to another file"), "{error}");
+            assert!(link.is_symlink());
+            fs::remove_file(link).unwrap();
+        }
+
+        // Whoever saves notes in a linked folder locks the same one.
+        symlink("../actual", root.path().join("facts/linked")).unwrap();
+        let path = "facts/linked/a.md".into();
+        assert!(delete_unchanged(root.path(), &path, &hash).unwrap());
+        assert!(!root.path().join("actual/a.md").exists());
     }
 
     #[test]

@@ -35,7 +35,7 @@ The MCP operations wrap the existing vault engine, SQLite cache, search index, r
 |------|------------|
 | `create_note` | `title`, `content?`, `folder?`, `frontmatter?` |
 | `get_note` | `path` |
-| `update_note` | `path`, `content` |
+| `update_note` | `path`, `content`, [`expected_hash`](#replacing-a-note) |
 | `update_managed_section` | `path`, `section_id`, `content`, `append_if_missing?` (default `true`), `expected_hash?` |
 | `append_to_note` | `path`, `content` |
 | `archive_note` | `path` |
@@ -71,6 +71,51 @@ error, and so does one that finds [too many others](sql-views.md#limits-of-a-que
 | `note:///daily/{date}` | Read a daily note by date |
 | `note:///vault/structure` | List all note paths in the vault |
 
+### Replacing a note
+
+`update_note` replaces the whole text of a note, so it needs to know which text
+the agent has read. Otherwise it could undo what somebody changed since.
+
+1. `get_note` gives the whole text as `content`, frontmatter included, and the
+   `hash` of that text.
+2. The agent makes its change in that text and sends it with this hash as
+   `expected_hash`.
+3. If the note still has that text, it is replaced, and the result has the new
+   `hash` for the next update. Otherwise nothing is changed, and the error tells
+   the agent to read the note again. Notesmith looks at the note and replaces it
+   in one step, so that no save in Notesmith gets lost in between.
+
+A call without `expected_hash` is refused with an error that says the same, also
+for clients that still have the old description of the tool. The server does not
+remember what an agent has read. A hash therefore stays good after a reconnect
+and after a restart of the daemon, for as long as the note has that text.
+`update_note` does not create notes; use `create_note`.
+
+What the other tools do with changes by others:
+
+| Tool | |
+|------|---|
+| `append_to_note`, `update_task_status` | Change one place in the text that is there now, and keep the rest. |
+| `update_managed_section` | The same. What somebody wrote between the markers is replaced, unless `expected_hash` is given and the note has changed. |
+| `archive_note` | Moves the text that is there now. It replaces a note at the new place only if the routing rules say so. |
+| `create_note`, `inbox_add`, `create_daily_note`, `create_from_template`, `memory_save`, `read_document` with `save` | Never replace a note that is there. |
+| `memory_update`, `memory_supersede`, `memory_delete` | Need `expected_hash`, and refuse a fact that has changed. |
+
+A `hash` comes only with a text that the agent knows. `append_to_note`,
+`update_task_status`, and `update_managed_section` without `expected_hash` give
+none, because the note can have changes in it that the agent has not seen. For the
+same reason lists, previews and errors do not tell the present hash. An agent that
+wants to replace the note after that reads it first.
+
+One way around this is left: `query_sql` can select any column of the index, also
+`content_hash` of the table `notes`, which is the same hash. Do not use it as
+`expected_hash`, as it says nothing about what is in the note.
+
+The limits are those of [the agent's file access](ai-permissions.md): another
+program that saves the note at that very moment can still be overwritten, and on
+Windows and on network drives that cannot lock folders, so can a save in another
+Notesmith process.
+
 ### `update_managed_section`
 
 Refreshes one [managed section](managed-sections.md) — a machine-owned region
@@ -93,10 +138,12 @@ was measured to corrupt human bytes even when the agent believed it had not.
   complete marked block at the end of the note. With `false`, a missing pair is
   a `section_not_found` error. Existing human text is never wrapped in new
   markers either way.
-- `expected_hash` (optional) — the note hash as last read; a mismatch is a write
-  conflict rather than a silent overwrite.
+- `expected_hash` (optional) — the note hash as last read; if the note has changed
+  since, nothing is replaced. Without it, the section is replaced in the note as
+  it is now, also if somebody saves the note meanwhile.
 
-Returns `path`, `hash`, `section_id`, `appended`, and `changed` (`false` when
+Returns `path`, `section_id`, `appended`, `hash` (only with `expected_hash`), and
+`changed` (`false` when
 the section already held exactly this content — writing the same content twice
 is a byte-level no-op, so jobs can re-run freely). Malformed marker layouts
 (duplicate, inverted or unpaired markers) return a coded error and write
@@ -184,9 +231,10 @@ Lists non-example fact notes in a stable structured shape.
 - `status?` — `active` (default), `superseded`, or `retracted`.
 - `limit?` — default 50, maximum 100.
 
-Each result includes `path`, current `hash`, `title`, `claim`, `description`,
+Each result includes `path`, `title`, `claim`, `description`,
 `scope`, `subject`, `certainty`, `source`, `status`, `confirmed`,
-`supersedes`, `tags`, `created`, and `updated`.
+`supersedes`, `tags`, `created`, and `updated`. It has no hash, because
+it can leave out some of the note: read a fact with `get_note` before you change it.
 
 #### `memory_save`
 
@@ -203,14 +251,14 @@ Safety rules:
 - `observed` facts require a nonblank `source`;
 - `inferred` facts require `acknowledge_inference: true`;
 - the tool generates its own safe `facts/...` path from `title`;
-- `preview_token`s are MAC-protected, short-lived, and bound to the current
+- `preview_token`s are opaque, MAC-protected, short-lived, and bound to the current
   daemon process, so a daemon restart invalidates them and callers must rerun
   preview before apply.
 
 #### `memory_update`
 
-Updates an existing fact note. It always requires `expected_hash` from a fresh
-read or list result; stale hashes fail with the same write-conflict convention
+Updates an existing fact note. It always requires `expected_hash`, the `hash`
+from a fresh `get_note`; stale hashes fail with the same write-conflict convention
 used elsewhere.
 
 - claim-changing updates preview similar active facts before writes;
@@ -228,11 +276,14 @@ Replaces an active fact with a new fact note:
 
 - preview returns the proposed replacement note and a fresh `preview_token`;
 - apply requires `confirm_apply: true`, the `preview_token`, and the old
-  fact's `expected_hash`;
+  fact's `expected_hash`, the `hash` from `get_note`;
 - `preview_token`s are process-bound and must be regenerated after daemon
   restart;
 - the old fact is marked `status: superseded`, the new fact gets
   `supersedes: [[Old Title]]`, and both note bodies are linked.
+
+`memory_update`, `memory_supersede` and `memory_delete` refuse a fact that is a
+symbolic link to another file.
 
 Each lifecycle call operates in the vault served by that MCP binding. Embedded
 chat can attach a configured companion memory vault beside the active vault, so
@@ -243,7 +294,7 @@ agents invoke these tools on the companion binding when managing memory.
 Hard-deletes a fact note for mistakes or sensitive material only.
 
 - requires `confirm_delete: true`;
-- requires fresh `expected_hash`;
+- requires fresh `expected_hash`, the `hash` from `get_note`;
 - rejects example facts (`facts/examples/...` or `example`-tagged notes).
 
 ### `list_notes` / `list_tasks` field filters
@@ -259,6 +310,8 @@ containing note's frontmatter, and a task-level inline field (e.g.
 `[customers:: [[Solo]]]`) overrides the inherited value for that key. Each
 returned task carries a `fields` object of its effective values (arrays, since
 list fields can contribute several values) plus a `due` convenience column.
+Its `task_hash` is for `update_task_status`, and is not the hash that HTTP and the
+command line give for the same task; `update_task_status` takes both.
 The same shape is queryable in SQL via the `v_task_effective_fields` view.
 
 ### `time_query`
