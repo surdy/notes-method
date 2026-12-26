@@ -254,7 +254,7 @@ struct Reader<'s, 'b> {
     /// There is a tab between the start of the line, or its last mark, and here.
     has_tab: bool,
     /// The column of the comment that is the furthest out, of those before the value that is read, on lines of their own and
-    /// without white space behind their `#`.
+    /// either without white space behind their `#` or at the start of the line below an empty one.
     comment: Option<isize>,
     blocks: Vec<Block<'s>>,
     /// `[` and `{` in one another.
@@ -362,7 +362,11 @@ impl<'s> Reader<'s, '_> {
                 self.next_line(ending);
                 is_new = true;
             } else if self.byte(0) == Some(b'#') && self.is_after_space() {
-                if is_new && !matches!(self.byte(1), None | Some(b' ' | b'\t' | b'\r' | b'\n')) {
+                let touches = !self.is_space(1);
+                // One at the start of a line, and right below an empty one.
+                let above = self.text.get(..self.at).unwrap_or_default();
+                let is_apart = above.ends_with("\n\n");
+                if is_new && (touches || is_apart) {
                     let least = self.comment.unwrap_or(isize::MAX);
                     self.comment = Some(self.column().min(least));
                 }
@@ -680,20 +684,21 @@ impl<'s> Reader<'s, '_> {
         let mut line_parent = if is_first { self.column() - 1 } else { parent };
         loop {
             let from = self.at;
-            if self.skip()? {
+            let is_below = self.skip()?;
+            if is_below {
                 can_nest = true;
                 // Such a comment that is less far in has the lines after the first go on where it is.
                 line_parent = self.comment.map_or(parent, |it| parent.min(it - 1));
                 let is_list = is_value && self.column() == parent && self.is_mark(b'-');
                 if self.is_end() || (self.column() <= parent && !is_list) {
-                    let is_wrong = parent == 0 && !is_key && (is_value || self.is_end());
-                    if is_wrong && self.is_tab_below(from) {
+                    // A last line of white space alone counts as if there were something in it.
+                    if self.is_end() && self.starts_line(self.at)? {
+                        self.check_tab(parent)?;
+                    }
+                    let is_next = is_value && !is_key && !self.is_end() && self.column() == parent;
+                    if is_next && self.is_tab_below(from, parent) {
                         return Err(Stop::Malformed);
                     }
-                    return self.empty(outer, from).map(Next::Value);
-                }
-                // The `:` of a key of nothing.
-                if is_key && self.is_mark(b':') {
                     return self.empty(outer, from).map(Next::Value);
                 }
                 self.check_tab(parent)?;
@@ -707,6 +712,10 @@ impl<'s> Reader<'s, '_> {
             if has_tab && can_nest && !marks.are_none() {
                 return Err(Stop::Malformed);
             }
+            // The `:` of a key of nothing, also behind an anchor or a tag of that.
+            if is_key && is_below && self.is_mark(b':') {
+                return self.empty(outer.and(marks)?, self.at).map(Next::Value);
+            }
             let can_nest = can_nest && !has_tab;
             if marks.are_none() || !(self.is_line_end() || self.byte(0) == Some(b'#')) {
                 return self.node(line_parent, start, can_nest, [outer, marks]);
@@ -715,18 +724,20 @@ impl<'s> Reader<'s, '_> {
         }
     }
 
-    /// The next line has a tab at its start and nothing else, by properties/boundary-yaml-tab-alone. At the end that
-    /// is wrong only without a line ending.
-    fn is_tab_below(&mut self, from: usize) -> bool {
+    /// The next line has nothing but white space, and a tab no further in than the key, by
+    /// properties/boundary-yaml-tab-alone. That is wrong if the next key of the same mapping follows.
+    fn is_tab_below(&mut self, from: usize, parent: isize) -> bool {
         self.steps.add(self.at - from);
         let below = self.text.get(from..self.at).unwrap_or_default();
         let ending = below.find(['\n', '\r']).unwrap_or(below.len());
         let below = below.get(ending..).unwrap_or_default();
         let after_ending = below.strip_prefix("\r\n").or(below.get(1..));
         let below = after_ending.unwrap_or_default();
-        below.starts_with('\t') && {
+        let spaces = below.len() - below.trim_start_matches(' ').len();
+        let has_tab = below.as_bytes().get(spaces) == Some(&b'\t');
+        has_tab && column(0, spaces) <= parent && {
             let after = below.trim_start_matches([' ', '\t']);
-            after.is_empty() || !self.is_end() && after.starts_with(['\n', '\r'])
+            after.starts_with(['\n', '\r'])
         }
     }
 
@@ -885,6 +896,11 @@ impl<'s> Reader<'s, '_> {
                     block.waits_for = Wait::Value(key);
                     self.open_block(block)?;
                     return Ok(Next::Inside(self.after_mark(column, true)));
+                }
+                // As in the package, also behind blank lines and comments.
+                let line = self.text.get(self.line..self.at).unwrap_or_default();
+                if next.is_none() && line.starts_with('\t') {
+                    return Err(Stop::Malformed);
                 }
                 let value = self.empty(Marks::default(), end)?;
                 self.keep([key, value])?;
@@ -1187,7 +1203,8 @@ impl<'s> Reader<'s, '_> {
                     is_open = self.flow == 0 && !self.is_closed_below(quote)?;
                     if !is_open {
                         self.back(before);
-                        let is_text = self.flow == 0 && self.ends_with(from, quote);
+                        // A blank line is part of the text then, and it has no end.
+                        let is_text = endings == 0 && self.flow == 0 && self.ends_with(from, quote);
                         return if is_text {
                             Ok(all)
                         } else {
@@ -1755,6 +1772,25 @@ mod tests {
         assert_eq!(stop(&long(64)), Some(Stop::TooLarge));
         assert_eq!(stop("[a, bcd]: 1"), None);
         assert_eq!(stop("[a, bcd]: 1\n[a, bce]: 1"), Some(Stop::TooLarge));
+    }
+
+    /// Each line of a text in a name has the spaces of all lists around it. They count before they are written.
+    #[test]
+    fn many_lines_far_in_are_too_large() {
+        let names = |names| Budget { names, ..BUDGET };
+        let words = "ab ".repeat(100);
+        let key = format!("? {}{words}{}", "[".repeat(20), "]".repeat(20));
+        let read = |most| {
+            let mut steps = Steps::default();
+            let found = read(&key, 0..key.len(), names(most), &mut steps);
+            (found.err(), steps.count())
+        };
+        let (found, all) = read(BUDGET.names);
+        assert_eq!(found, None);
+        // What is before the text has less than 2,000 bytes, and with its lines the text has more.
+        let (found, count) = read(2_000);
+        assert_eq!(found, Some(Stop::TooLarge));
+        assert!(count + 1_000 < all, "{count} of {all}");
     }
 
     /// Wherever it ends. No part of the reader goes on for long after that.
