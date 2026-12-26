@@ -158,8 +158,8 @@ fn block(note: &Document, id: &str) -> Result<Option<Part>, Refusal> {
     let quotes = above.filter(is_quote).count();
     let before = source.get(..start).unwrap_or_default();
     let line = before.rsplit(['\n', '\r']).next().unwrap_or_default();
-    // An item around the quote can start on the same line.
-    let line = match line.rsplit_once('>').filter(|_| quotes > 0) {
+    // Before an item, a `>` can only be that of a quote, and an item around that can start on the same line.
+    let line = match line.rsplit_once('>') {
         Some((_, after)) => after.strip_prefix(' ').unwrap_or(after),
         None => line,
     };

@@ -161,6 +161,29 @@ fn sounds_and_films() {
             sound
         )
     );
+    // By trial captures, `oga` is a sound, but `m4v`, `ico` and `apng` have cards.
+    let files = Files::new(["a.md", "b.oga", "b.m4v", "b.ico", "b.apng"]);
+    for (ending, is_sound) in [
+        ("oga", true),
+        ("m4v", false),
+        ("ico", false),
+        ("apng", false),
+    ] {
+        let source = format!("![[b.{ending}]]");
+        let page = write(
+            &parse(&source).unwrap(),
+            "a.md",
+            &Options::default(),
+            &files,
+        )
+        .unwrap();
+        let class = if is_sound {
+            "audio-embed"
+        } else {
+            "file-embed mod-generic"
+        };
+        assert!(page.contains(class), "{page}");
+    }
     let film = "<video controls=\"\" preload=\"metadata\" src=\"app:shared/beam.mp4?1#t=0.001\" style=\"\"></video>";
     assert_eq!(
         page("![[beam.mp4#t=0.2|40]]"),
@@ -255,7 +278,16 @@ fn files_that_are_not_there() {
     );
     // From here on by trial captures: the text can be a size also without an alias, and what counts as an end.
     note("![[30]]", "src=\"30\" alt=\"30\" width=\"30\"", "30");
-    for name in ["Makefile", "v1.2 notes", "a.", "z.MD", "a.canvas"] {
+    for name in [
+        "Makefile",
+        "v1.2 notes",
+        "a.",
+        "z.MD",
+        "a.canvas",
+        "a.base",
+        "a.b-c",
+        "a.b c",
+    ] {
         note(
             &format!("![[{name}]]"),
             &format!("src=\"{name}\" alt=\"{name}\""),
