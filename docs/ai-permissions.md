@@ -108,7 +108,7 @@ Rules that allow something, hooks and `defaultMode` in the two settings files do
 Two things from the settings files of the vault are still used, because the adapter between Notesmith and Claude Code reads them itself:
 
 - **Rules that forbid (`deny`) still count for one tool**: the one with which the agent reads files through Notesmith when [filesystem access](#filesystem-and-terminal-access) is on. They do not count for the tools of Claude Code itself, so do not rely on them.
-- The `model` set there is the one that the chat starts with. The model picker shows it.
+- The `model` set there is the one that the chat starts with.
 
 The adapter would also use rules that allow, but only for writing files and running commands through Notesmith. A read-only session has neither.
 
