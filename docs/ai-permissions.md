@@ -114,12 +114,13 @@ The adapter would also use rules that allow, but only for writing files and runn
 
 Claude Code then leaves out `CLAUDE.md` too, so Notesmith reads the text and passes it on:
 
-- `CLAUDE.md`, `.claude/CLAUDE.md` and `CLAUDE.local.md` of the vault folder, and the files that they import with `@path`, up to five steps deep. Paths in code do not count.
+- `CLAUDE.md`, `.claude/CLAUDE.md` and `CLAUDE.local.md` of the vault folder, and the files that they import with `@path`, up to five steps deep. Paths in code do not count, also not in indented code.
 - Only text files within the vault, and none in `.notesmith`, `.obsidian` or `.git`. Links that lead out of the vault are not followed, and neither are imports from your home folder.
+- No file that has a second name (a hard link), none in a folder that a link named `.notesmith`, `.obsidian` or `.git` beside it or above it leads to, and none where Notesmith cannot check this, for example because a folder cannot be listed. A link to a settings folder from another part of the vault is not noticed.
 - At most 64 KiB and 50 files. Files without text count too.
 - Not `CLAUDE.md` in the folders below or above the vault folder, and not `.claude/rules/`. The agent can still read those in the vault as ordinary files.
 
-The text is read when the session starts. The agent is told which files are left out because of these limits. If the vault folder does not answer within five seconds, the session starts without the text, and the agent is told that.
+The text is read when the session starts. The agent is told which files are left out because of these rules and limits, except for files outside the vault and in settings folders. If the vault folder does not answer within five seconds, the session starts without the text, and the agent is told that.
 
 This was tested with version 0.16.2 of the adapter `@zed-industries/claude-code-acp`. Another adapter or version that does not know these options goes on as before: the session works, but the settings of the vault count.
 

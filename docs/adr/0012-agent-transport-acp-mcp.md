@@ -453,7 +453,12 @@ adapter also takes `model` from there. This was tried with version 0.16.2.
 
 What the client reads for this in the vault can change while it looks, so the file that
 was opened is checked and not only its path, with the same code as for the agent's file
-access. Only ordinary files are opened. The look has its own thread and a limit of five
+access. Only ordinary files are opened. This text goes out without a question, so its rules
+are stricter than those for the agent's file access: a file with more than one name is left
+out, and so is one that a link with the name of a settings folder leads to, if that link is
+in one of the folders from the vault down to the file. What cannot be checked is left out
+too. A link in another part of the vault is not noticed, since finding it would take a search
+through the whole vault. The look has its own thread and a limit of five
 seconds; after that the session starts, and the agent is told that the text is missing.
 
 Copilot has no such option. The client looks for files with commands in the places

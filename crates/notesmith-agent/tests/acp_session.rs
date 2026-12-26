@@ -1023,3 +1023,27 @@ async fn a_read_only_claude_session_leaves_out_the_settings_of_the_vault_however
         }
     }
 }
+
+/// The caller can give up a start while the files of the vault are read.
+#[tokio::test]
+async fn a_start_that_was_given_up_can_be_tried_again() {
+    let vault = tempfile::tempdir().unwrap();
+    let imports: String = (0..5_000).map(|i| format!("@{i}.md ")).collect();
+    std::fs::write(vault.path().join("CLAUDE.md"), imports).unwrap();
+    let mut session = resume_agent_session()
+        .for_agent("claude")
+        .in_dir(Some(vault.path().to_path_buf()))
+        .read_only(true);
+    {
+        let start = session.start();
+        futures::pin_mut!(start);
+        assert!(futures::poll!(start).is_pending());
+    }
+    session.start().await.unwrap();
+    session.send("hi").await.unwrap();
+    assert!(
+        drain_until_done(&mut session)
+            .await
+            .contains(&AgentEvent::Done { result: None })
+    );
+}

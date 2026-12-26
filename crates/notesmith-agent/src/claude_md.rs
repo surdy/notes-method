@@ -9,7 +9,7 @@ use std::fs::File;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
-use crate::vault_files::{VaultFiles, open_normal_file};
+use crate::vault_files::{VaultFiles, has_settings_folder, open_normal_file};
 
 /// What Claude Code reads in the folder where it runs. It also reads
 /// `.claude/rules/`, files in the folders above, and those in a folder below when
@@ -57,7 +57,8 @@ pub(crate) fn vault_instructions(vault: &Path) -> Option<String> {
             more => format!(" and {more} more"),
         };
         text.push_str(&format!(
-            "\n\n[Not all instructions of the vault folder are here, as there are too many. \
+            "\n\n[Not all instructions of the vault folder are here. There are too many, or \
+             Notesmith could not make sure that they are only ordinary files of the vault. \
              Left out: {shown}{more}]"
         ));
     }
@@ -71,7 +72,7 @@ struct Instructions {
     /// How many bytes there may still be.
     left: usize,
     text: String,
-    /// What is not in the text because of the limits.
+    /// What is not in the text, because of the limits or because it may not be passed on.
     left_out: BTreeSet<String>,
 }
 
@@ -80,11 +81,9 @@ impl Instructions {
     fn add(&mut self, path: &Path, depth: usize) -> bool {
         let opened = self.files.resolve(path).ok();
         let Some((file, path)) = opened.and_then(|path| self.open(&path)) else {
-            return false;
+            return self.note_refused(path);
         };
-        let inside = path.strip_prefix(&self.files.root).unwrap_or(&path);
-        let name = inside.to_string_lossy().replace('\\', "/");
-        let name = name.replace(char::is_control, "?");
+        let name = self.name(&path);
         if self.seen.contains(&path) {
             return true;
         }
@@ -95,6 +94,10 @@ impl Instructions {
         self.seen.insert(path.clone());
         // Another file can have imported it below the last step.
         self.left_out.remove(&name);
+        if !self.files.has_one_way(&file, &path) {
+            self.left_out.insert(name);
+            return true;
+        }
         let Some((content, is_cut)) = read_text(file, self.left) else {
             return true;
         };
@@ -118,6 +121,29 @@ impl Instructions {
                 || self.add(&folder.join(shorter), depth + 1);
         }
         true
+    }
+
+    /// The path of a file as the agent sees it.
+    fn name(&self, path: &Path) -> String {
+        let inside = path.strip_prefix(&self.files.root).unwrap_or(path);
+        let name = inside.to_string_lossy().replace('\\', "/");
+        name.replace(char::is_control, "?")
+    }
+
+    /// Name a file that was not opened, if there is one. Files outside of the vault and those
+    /// that are plainly in a settings folder count as if there were none.
+    fn note_refused(&mut self, path: &Path) -> bool {
+        let Ok(real) = path.canonicalize() else {
+            return false;
+        };
+        let is_named = real
+            .strip_prefix(&self.files.root)
+            .is_ok_and(|inside| !has_settings_folder(inside))
+            && real.is_file();
+        if is_named {
+            self.left_out.insert(self.name(&real));
+        }
+        is_named
     }
 
     /// Open a file at a path that was found to be allowed, and say where it is. An agent may
@@ -151,8 +177,31 @@ fn imports(content: &str) -> Vec<String> {
     let mut imports = Vec::new();
     // The character and the length of the fence of the code block around the line.
     let mut fence: Option<(char, usize)> = None;
+    // Where the text of the list items around the line starts, the outermost first.
+    let mut items: Vec<usize> = Vec::new();
+    // Not within a paragraph, which goes on with an indented line.
+    let mut can_be_code = true;
     for line in content.lines() {
         let start = line.trim_start();
+        if fence.is_none() {
+            if start.is_empty() {
+                can_be_code = true;
+                continue;
+            }
+            let indent = columns(&line[..line.len() - start.len()]);
+            let item = list_item(start);
+            if can_be_code || item.is_some() {
+                while items.last().is_some_and(|text| *text > indent) {
+                    items.pop();
+                }
+            }
+            if can_be_code && indent >= items.last().unwrap_or(&0) + 4 {
+                continue;
+            }
+            items.extend(item.map(|width| indent + width));
+            // A heading ends in its line.
+            can_be_code = start.starts_with('#');
+        }
         let mark = start.chars().next().unwrap_or_default();
         let length = start.chars().take_while(|c| *c == mark).count();
         let is_fence = matches!(mark, '`' | '~') && length >= 3;
@@ -160,6 +209,7 @@ fn imports(content: &str) -> Vec<String> {
             let is_end = start[length * mark.len_utf8()..].trim().is_empty();
             if is_fence && mark == open && length >= open_length && is_end {
                 fence = None;
+                can_be_code = true;
             }
             continue;
         }
@@ -177,6 +227,31 @@ fn imports(content: &str) -> Vec<String> {
         }
     }
     imports
+}
+
+/// How far white space indents a line. A tab goes on to the next multiple of four.
+fn columns(space: &str) -> usize {
+    space
+        .chars()
+        .fold(0, |at, c| if c == '\t' { at / 4 * 4 + 4 } else { at + 1 })
+}
+
+/// If a list item starts here, how far its text is from its mark.
+fn list_item(line: &str) -> Option<usize> {
+    let digits = line.len() - line.trim_start_matches(|c: char| c.is_ascii_digit()).len();
+    let marks: &[char] = if digits == 0 {
+        &['-', '*', '+']
+    } else {
+        &['.', ')']
+    };
+    let after = line[digits..].strip_prefix(marks)?;
+    let text = after.trim_start();
+    let space = columns(&after[..after.len() - text.len()]);
+    match space {
+        0 if !text.is_empty() => None,
+        1..=4 if !text.is_empty() => Some(digits + 1 + space),
+        _ => Some(digits + 2),
+    }
 }
 
 /// The path at the start of the text. Spaces in it are written as `\ `.
@@ -282,6 +357,95 @@ mod tests {
         assert_eq!(imports(text), ["a.md", "e.md", "i j.md", "k.md"]);
     }
 
+    #[test]
+    fn indented_code_has_no_imports() {
+        for (text, expected) in [
+            (
+                "Example:\n\n    @a.md\n\n    @b.md\nText @c.md",
+                &["c.md"][..],
+            ),
+            ("\t@a.md\n  \t@b.md\n   @c.md", &["c.md"]),
+            ("# Title\n    @a.md\n```\n```\n    @b.md", &[]),
+            // It goes on with the paragraph.
+            ("Text\n    @a.md\n\t@b.md", &["a.md", "b.md"]),
+            // The text of a list item is indented, and code in it by four more.
+            ("- One\n\n    @a.md\n\n      @b.md", &["a.md"]),
+            (
+                "1. One\n   - Two\n     @a.md\n\n     @b.md\n\n   @c.md",
+                &["a.md", "b.md", "c.md"],
+            ),
+            ("- One\n    - Two @a.md\n\nText\n\n    @b.md", &["a.md"]),
+            ("-no item\n\n    @a.md", &[]),
+            ("    ```\n@a.md", &["a.md"]),
+        ] {
+            assert_eq!(imports(text), expected, "{text:?}");
+        }
+    }
+
+    /// What may be passed on is not known for these, so only their names are.
+    #[cfg(unix)]
+    #[test]
+    fn a_file_with_a_second_way_to_it_is_left_out() {
+        use std::os::unix::fs::{PermissionsExt, symlink};
+
+        let imports = "Here. @sub/data/private.md @sub/ok.md @plugin.md @two.md @far/data/a.md";
+        let dir = vault(&[
+            ("CLAUDE.md", imports),
+            ("sub/data/private.md", "settings"),
+            ("sub/ok.md", "Passed."),
+            (".obsidian/plugins/a/deep/er/x.md", "settings"),
+            ("two.md", "settings"),
+            ("other/x.md", ""),
+            ("far/data/a.md", "Accepted."),
+        ]);
+        let root = dir.path();
+        symlink("data", root.join("sub/.notesmith")).unwrap();
+        // These lead nowhere, or to somewhere else.
+        symlink("none", root.join("sub/.git")).unwrap();
+        symlink("../other", root.join("sub/.obsidian")).unwrap();
+        std::fs::hard_link(
+            root.join(".obsidian/plugins/a/deep/er/x.md"),
+            root.join("plugin.md"),
+        )
+        .unwrap();
+        std::fs::hard_link(root.join("two.md"), root.join("other/two.md")).unwrap();
+        let text = vault_instructions(root).unwrap();
+        assert!(
+            text.contains("Passed.") && text.contains("Accepted."),
+            "{text}"
+        );
+        assert!(!text.contains("settings"), "{text}");
+        let left_out = "Left out: plugin.md, sub/data/private.md, two.md]";
+        assert!(text.contains(left_out), "{text}");
+
+        // To the file itself, and in a circle.
+        std::fs::remove_file(root.join("sub/.git")).unwrap();
+        for (target, link) in [("ok.md", "sub/.git"), (".Git", "sub/.Git")] {
+            symlink(target, root.join(link)).unwrap();
+            let text = vault_instructions(root).unwrap();
+            assert!(
+                !text.contains("Passed.") && text.contains("sub/ok.md"),
+                "{text}"
+            );
+            std::fs::remove_file(root.join(link)).unwrap();
+        }
+
+        // The folder cannot be listed. That does not hold back the administrator.
+        let mode = |mode| {
+            let mode = std::fs::Permissions::from_mode(mode);
+            std::fs::set_permissions(root.join("sub"), mode).unwrap();
+        };
+        mode(0o300);
+        if std::fs::read_dir(root.join("sub")).is_err() {
+            let text = vault_instructions(root).unwrap();
+            assert!(
+                !text.contains("Passed.") && text.contains("sub/ok.md"),
+                "{text}"
+            );
+        }
+        mode(0o700);
+    }
+
     #[cfg(unix)]
     #[test]
     fn nothing_outside_of_the_vault_is_passed() {
@@ -331,6 +495,7 @@ mod tests {
         std::os::unix::fs::symlink("git-data", dir.path().join(".git")).unwrap();
         let text = vault_instructions(dir.path()).unwrap();
         assert!(!text.contains("settings"), "{text}");
+        assert!(text.contains("Left out: git-data/config]"), "{text}");
     }
 
     /// Between the look at the path and the opening, the file is replaced by a link.

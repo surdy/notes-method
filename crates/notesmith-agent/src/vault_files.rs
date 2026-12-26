@@ -170,6 +170,42 @@ impl VaultFiles {
         Ok(())
     }
 
+    /// Whether nothing speaks for a second way to the opened file, as from a settings folder.
+    ///
+    /// This is for text that is passed on without a question. It is stricter than
+    /// [`Self::check_opened`], and says no when it cannot tell. The file may have only one
+    /// name, and no settings folder in one of the folders from the vault down to the file may
+    /// be a link to the file or to a folder above it. A link from another part of the vault is
+    /// not noticed: to find it, all folders would have to be searched.
+    pub(crate) fn has_one_way(&self, file: &File, real: &Path) -> bool {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+
+            if !file.metadata().is_ok_and(|metadata| metadata.nlink() < 2) {
+                return false;
+            }
+        }
+        #[cfg(not(unix))]
+        let _ = file;
+        let Ok(root) = real_path(&self.root) else {
+            return false;
+        };
+        real.starts_with(&root)
+            && real
+                .ancestors()
+                .skip(1)
+                .take_while(|folder| folder.starts_with(&root))
+                .all(|folder| {
+                    settings_folders_in(folder).is_ok_and(|found| {
+                        found.iter().all(|(_, target)| match target {
+                            Ok(target) => !real.starts_with(target),
+                            Err(error) => error.kind() == ErrorKind::NotFound,
+                        })
+                    })
+                })
+    }
+
     /// Whether `real` is in a settings folder that is a link to a folder with another name.
     /// Only for those right in the vault: to find the others, each access would have to go
     /// through all folders.
@@ -178,18 +214,25 @@ impl VaultFiles {
         folders.any(|(_, folder)| folder.is_ok_and(|folder| real.starts_with(folder)))
     }
 
-    /// The settings folders right in the vault: the name, and the path without links.
-    fn settings_folders(&self) -> io::Result<Vec<(String, io::Result<PathBuf>)>> {
-        let mut folders = Vec::new();
-        for entry in std::fs::read_dir(&self.root)? {
-            let entry = entry?;
-            let name = entry.file_name().to_string_lossy().into_owned();
-            if is_reserved_folder(&name) {
-                folders.push((name, entry.path().canonicalize()));
-            }
-        }
-        Ok(folders)
+    fn settings_folders(&self) -> io::Result<Vec<SettingsFolder>> {
+        settings_folders_in(&self.root)
     }
+}
+
+/// The name, and the path without links.
+type SettingsFolder = (String, io::Result<PathBuf>);
+
+/// The settings folders right in the folder.
+fn settings_folders_in(folder: &Path) -> io::Result<Vec<SettingsFolder>> {
+    let mut folders = Vec::new();
+    for entry in std::fs::read_dir(folder)? {
+        let entry = entry?;
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if is_reserved_folder(&name) {
+            folders.push((name, entry.path().canonicalize()));
+        }
+    }
+    Ok(folders)
 }
 
 /// Open an ordinary file. Opening a named pipe would wait for somebody who writes to it, and
@@ -262,7 +305,7 @@ fn is_same_file(a: &std::fs::Metadata, b: &std::fs::Metadata) -> bool {
 }
 
 /// Whether the path leads into a folder of Notesmith, Obsidian or git, at any depth.
-fn has_settings_folder(path: &Path) -> bool {
+pub(crate) fn has_settings_folder(path: &Path) -> bool {
     path.components()
         .any(|component| is_reserved_folder(&component.as_os_str().to_string_lossy()))
 }
