@@ -1,7 +1,7 @@
 //! The check that CI makes, on the real captures. Fails when a case that passed no longer
 //! does, or when a fixture has changed since Obsidian saw it.
 
-use notesmith_parity::corpus::{self, Vault};
+use notesmith_parity::corpus::{self, Document, SHARED, Vault};
 use notesmith_parity::report::{self, Results};
 use notesmith_parity::{candidates, known};
 use sha2::{Digest, Sha256};
@@ -67,17 +67,23 @@ const KINDS: [&str; 4] = ["minimal", "boundary", "malformed", "unicode"];
 #[test]
 fn the_corpus_is_named_as_its_readme_says() {
     let vault = |name: &str| VAULTS.iter().find(|vault| vault.name == name).unwrap();
-    for (name, spec) in [("commonmark", true), ("gfm", true), ("handwritten", false)] {
+    for (name, by_hash) in [
+        ("commonmark", true),
+        ("gfm", true),
+        ("fuzz", true),
+        ("handwritten", false),
+    ] {
         let vault = vault(name);
         assert!(vault.by_feature);
         let mut kinds: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
-        for document in &vault.documents {
+        let shared = |document: &&Document| vault.feature(document) == Some(SHARED);
+        for document in vault.documents.iter().filter(|it| !shared(it)) {
             let parts: Vec<_> = document.path.split('/').collect();
             let [feature, file] = parts[..] else {
                 panic!("{name}/{}: not <feature>/<case>.md", document.path)
             };
             let case = file.strip_suffix(".md").unwrap();
-            if spec {
+            if by_hash {
                 let hash = Sha256::digest(document.file.as_ref().unwrap());
                 let hash: String = hash.iter().map(|byte| format!("{byte:02x}")).collect();
                 assert_eq!(case, &hash[..10], "{name}/{}", document.path);

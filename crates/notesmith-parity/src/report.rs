@@ -75,13 +75,7 @@ impl Case {
 }
 
 pub fn run(vaults: &[Vault], candidate: &dyn Candidate) -> Results {
-    let mut results = Results {
-        candidate: candidate.name().to_string(),
-        cases: Vec::new(),
-        obsidian_rules: Counts::default(),
-        candidate_rules: Counts::default(),
-        without_key_order: 0,
-    };
+    let mut results = Results::new(candidate);
     let metadata: Vec<Vec<_>> = vaults
         .iter()
         .map(|vault| {
@@ -100,26 +94,37 @@ pub fn run(vaults: &[Vault], candidate: &dyn Candidate) -> Results {
     for (vault, metadata) in vaults.iter().zip(metadata) {
         let renderer = contain(|| Ok(candidate.open(vault)));
         for (document, obsidian) in scored(vault).zip(metadata) {
-            for (index, (kind, _)) in PAGES.iter().enumerate() {
-                let outcome = compare_page(&renderer, document, index, &mut results)
-                    .unwrap_or_else(Outcome::Fail);
-                results.push(vault, document, kind, outcome);
-            }
-            match obsidian {
-                Ok(obsidian) => {
-                    let fields =
-                        compare_metadata(&renderer, document, obsidian, &used, &mut results);
-                    for (field, outcome) in fields {
-                        results.push(vault, document, &format!("metadata/{field}"), outcome);
-                    }
-                }
-                Err(difference) => {
-                    results.push(vault, document, "metadata", Outcome::Fail(difference));
-                }
-            }
+            results.compare(&renderer, vault, document, obsidian, &used);
         }
     }
     results
+}
+
+/// The cases of a single note, as `run` finds them. Those of fields that neither side uses in it
+/// are left out.
+pub struct Single<'a> {
+    vault: &'a Vault,
+    candidate: &'a dyn Candidate,
+    renderer: Opened<'a>,
+}
+
+impl<'a> Single<'a> {
+    pub fn new(vault: &'a Vault, candidate: &'a dyn Candidate) -> Self {
+        Single {
+            vault,
+            candidate,
+            renderer: contain(|| Ok(candidate.open(vault))),
+        }
+    }
+
+    pub fn cases(&self, document: &Document) -> Vec<Case> {
+        let mut results = Results::new(self.candidate);
+        let obsidian = obsidian_metadata(document, &mut results.obsidian_rules);
+        let fields = obsidian.iter().flat_map(|obsidian| obsidian.fields.keys());
+        let used = fields.cloned().collect();
+        results.compare(&self.renderer, self.vault, document, obsidian, &used);
+        results.cases
+    }
 }
 
 fn scored(vault: &Vault) -> impl Iterator<Item = &Document> {
@@ -128,6 +133,40 @@ fn scored(vault: &Vault) -> impl Iterator<Item = &Document> {
 }
 
 impl Results {
+    fn new(candidate: &dyn Candidate) -> Self {
+        Results {
+            candidate: candidate.name().to_string(),
+            cases: Vec::new(),
+            obsidian_rules: Counts::default(),
+            candidate_rules: Counts::default(),
+            without_key_order: 0,
+        }
+    }
+
+    /// Adds all cases of a note.
+    fn compare(
+        &mut self,
+        renderer: &Opened,
+        vault: &Vault,
+        document: &Document,
+        obsidian: Result<Obsidian, Difference>,
+        used: &BTreeSet<String>,
+    ) {
+        for (index, (kind, _)) in PAGES.iter().enumerate() {
+            let outcome =
+                compare_page(renderer, document, index, self).unwrap_or_else(Outcome::Fail);
+            self.push(vault, document, kind, outcome);
+        }
+        match obsidian {
+            Ok(obsidian) => {
+                for (field, outcome) in compare_metadata(renderer, document, obsidian, used, self) {
+                    self.push(vault, document, &format!("metadata/{field}"), outcome);
+                }
+            }
+            Err(difference) => self.push(vault, document, "metadata", Outcome::Fail(difference)),
+        }
+    }
+
     /// Leave out all but one vault or one feature.
     pub fn only(&mut self, name: &str) {
         self.cases

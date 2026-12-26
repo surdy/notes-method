@@ -1,0 +1,1 @@
+A bucket. ![[lamp.png]]

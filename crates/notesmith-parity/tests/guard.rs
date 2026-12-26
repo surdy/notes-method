@@ -287,6 +287,7 @@ fn a_new_candidate_brings_nothing_else() {
         "test-fixtures/obsidian-parity/known-failures/other.txt",
         "test-fixtures/obsidian-parity/acknowledged.txt",
         "tools/obsidian-parity/check-change.sh",
+        "tools/obsidian-fuzz/fuzz.py",
     ] {
         let repo = Repo::new();
         repo.write("Cargo.lock", &lock_with_library(true));

@@ -20,11 +20,12 @@ const KNOWN_FAILURES: &str = "test-fixtures/obsidian-parity/known-failures/";
 
 /// Captures, known failures, normalization rules, the comparison itself, and what makes or
 /// runs them. A folder ends with `/`.
-const JUDGE: [&str; 5] = [
+const JUDGE: [&str; 6] = [
     COMPARISON,
     FIXTURES,
     "tools/obsidian-parity/",
     "tools/obsidian-capture/",
+    "tools/obsidian-fuzz/",
     ".github/workflows/ci.yml",
 ];
 

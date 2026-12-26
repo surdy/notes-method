@@ -3,7 +3,9 @@ use clap::{Args, Parser, Subcommand};
 use notesmith_parity::candidates::{self, Candidate};
 use notesmith_parity::corpus::{self, Vault};
 use notesmith_parity::{guard, held_back, known, report};
+use serde_json::json;
 use std::collections::BTreeSet;
+use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
@@ -43,6 +45,14 @@ enum Command {
     Check,
     /// Score the cases that are kept outside the repository. Prints only numbers
     HeldBack,
+    /// Print what differs in each note as lines of JSON, for tools/obsidian-fuzz
+    Failures {
+        #[arg(long)]
+        candidate: String,
+        /// Only the notes listed in this file, one `<vault>/<note>` on each line
+        #[arg(long)]
+        notes: Option<PathBuf>,
+    },
     /// List all cases, one `<pass|fail> <candidate> <case>` per line
     Cases,
     /// Fail if a case has another verdict than before and acknowledged.txt does not say why
@@ -154,6 +164,13 @@ fn main() -> anyhow::Result<ExitCode> {
                 print!("{}", report::diff(&vaults, candidate.as_ref(), &case)?);
             }
         }
+        Command::Failures { candidate, notes } => {
+            let only = notes.map(|path| read(&path)).transpose()?;
+            let chosen = Chosen {
+                candidate: vec![candidate],
+            };
+            print_failures(&vaults, chosen.candidates()?[0].as_ref(), only.as_deref())?;
+        }
         Command::Check => return check(&root, &vaults),
         Command::Cases => {
             for candidate in candidates::all() {
@@ -204,6 +221,44 @@ fn score_held_back(root: &Path) -> anyhow::Result<ExitCode> {
         print!("{}", held_back::score(&vaults, &results));
     }
     Ok(ExitCode::SUCCESS)
+}
+
+/// Two lines for each note: that it is begun, and what differs. So whoever reads them knows
+/// which note it was if this ends or never does.
+fn print_failures(
+    vaults: &[Vault],
+    candidate: &dyn Candidate,
+    only: Option<&str>,
+) -> anyhow::Result<()> {
+    let only: Option<BTreeSet<&str>> = only.map(|text| text.lines().collect());
+    let mut out = std::io::stdout().lock();
+    for vault in vaults {
+        let single = report::Single::new(vault, candidate);
+        for document in vault.documents.iter().filter(|note| vault.is_case(note)) {
+            let note = format!("{}/{}", vault.name, document.path);
+            if only.as_ref().is_some_and(|only| !only.contains(&*note)) {
+                continue;
+            }
+            writeln!(out, "{}", json!({ "begin": note }))?;
+            let failures: Vec<_> = single
+                .cases(document)
+                .iter()
+                .filter_map(|case| Some((case, case.outcome.difference()?)))
+                .map(|(case, found)| {
+                    json!({
+                        "kind": case.kind,
+                        "feature": found.feature,
+                        "group": found.group,
+                        "path": found.path,
+                        "obsidian": found.obsidian,
+                        "candidate": found.candidate,
+                    })
+                })
+                .collect();
+            writeln!(out, "{}", json!({ "note": note, "failures": failures }))?;
+        }
+    }
+    Ok(())
 }
 
 fn print_vaults(vaults: &[Vault]) {

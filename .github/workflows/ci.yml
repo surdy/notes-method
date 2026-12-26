@@ -53,6 +53,7 @@ jobs:
         run: |
           python3 -m unittest discover tools/obsidian-parity
           python3 -m unittest discover tools/obsidian-capture
+          python3 -m unittest discover tools/obsidian-fuzz
 
       # A pull request is checked out as a merge commit, whose first parent is main. A push
       # is one change, from what main was before it. A change must not judge itself, so this

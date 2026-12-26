@@ -6,7 +6,7 @@ use common::{PAGE, Repository};
 use notesmith_parity::candidates::{Candidate, Renderer};
 use notesmith_parity::corpus::{self, Document, Vault};
 use notesmith_parity::metadata::Fields;
-use notesmith_parity::report::{self, Outcome, Results};
+use notesmith_parity::report::{self, Case, Outcome, Results, Single};
 use notesmith_parity::{json, known};
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
@@ -401,6 +401,27 @@ fn the_report_shows_candidates_side_by_side_and_groups_their_differences() {
     );
     assert_eq!(line("    4  "), "4 paragraph: p: attributes dir");
     assert!(text.contains("notes/a.md :: html/strict-off") && text.contains("3 more"));
+}
+
+#[test]
+fn a_single_note_has_the_same_failures_as_in_a_run() {
+    let vaults = Repository::new(&["a", "b", "c"]).load();
+    let fake = Fake(|document: &Document| match &*document.path {
+        "b.md" => Some("<p>b</p>".to_string()),
+        "c.md" => panic!("no"),
+        _ => None,
+    });
+    let failures = |cases: &[Case]| -> Vec<(String, String)> {
+        let failing = cases
+            .iter()
+            .filter_map(|case| Some((case.id.clone(), case.outcome.difference()?.group.clone())));
+        failing.collect()
+    };
+    let single = Single::new(&vaults[0], &fake);
+    let cases = vaults[0].documents.iter().map(|note| single.cases(note));
+    let one_by_one: Vec<_> = cases.flat_map(|cases| failures(&cases)).collect();
+    assert_eq!(one_by_one.len(), 4);
+    assert_eq!(one_by_one, failures(&report::run(&vaults, &fake).cases));
 }
 
 #[test]

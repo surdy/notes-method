@@ -1,0 +1,3 @@
+- [ ] Oil the hinge
+- [x] Paint the door
+  - [ ] Second coat

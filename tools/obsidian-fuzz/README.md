@@ -1,0 +1,92 @@
+# Looking for new differences from Obsidian
+
+The corpus only has what somebody thought of. This makes notes that nobody thought of, asks the
+real Obsidian and `notesmith-ofm` about them, and turns every new difference into a short note of
+the corpus.
+
+```
+tools/obsidian-fuzz/fuzz.py run --work ~/round-7 --seed 7
+```
+
+It needs what [`tools/obsidian-capture`](../obsidian-capture/README.md) needs, and `cargo`, or a
+built `notesmith-parity` with `--judge`. Nothing of this runs in CI, except the tests, which have
+stand-ins for Obsidian and the parser.
+
+| Option | |
+|---|---|
+| `--work DIR` | keeps every finished step, so the same command goes on after Ctrl-C or a crash. In the end `report.md` and `notes/` are in it. Delete it when you are done |
+| `--seed N` | another seed is another round |
+| `--count N` | 10,000 notes by default |
+| `--jobs N` | Obsidians at a time, 3 by default |
+| `--html`, `--embeds` | also write raw HTML, and embeds |
+| `--undecided` | also write what nobody has decided about: `svg`, `math` and `template` elements, and bases in notes |
+| `--known` | also make notes for groups that the corpus has, and for the same difference in another place |
+| `--notes DIR` | also ask about the notes in this folder, for example ideas of your own. Each difference in one of them is a group of its own, and not in the rate |
+| `--add` | put the new notes into `corpus/fuzz` |
+
+Then go on as for any other note, with
+[Adding cases](../../test-fixtures/obsidian-parity/corpus/README.md#adding-cases): `corpus.py check`,
+`refresh.sh`, `accept`. The new cases are known failures and a change for review of their own,
+without any parser.
+
+`fuzz.py note SEED NUMBER…` prints notes of a round again, given the same options. `fuzz.py check` only
+does the first step below.
+
+## What a round does
+
+1. **Checks itself.** One launch of Obsidian renders some 500 notes of `handwritten` in the quick way,
+   and reads all of them. If a page or the metadata of a note is not what is committed, the
+   round ends. The drawings of formulas are not compared, see below.
+2. **Makes the notes.** Half are from a grammar in `generate.py`, which puts blocks into blocks and every
+   inline feature into every other. Half are notes of `handwritten`, `interactions` and `links` with one to
+   four slips: a line deleted, doubled or moved, another indentation, a stray mark, two notes joined. `commonmark` and
+   `gfm` are not used, because changed examples would be under their licence.
+3. **Asks both.** Obsidian renders a few thousand notes in one launch, each with both settings of "Strict line
+   breaks". `notesmith-parity failures` says what the parser does differently, with the
+   same rules as for the corpus. A crash, a panic and more than 2 s for one note are differences, too.
+4. **Shrinks.** For the three shortest notes of every group, 300 at most, it tries deletions, up to 18,000 texts in
+   each of at most 40 steps. The same page or metadata field has to stay in the same group. A group is what `report`
+   prints: the first difference.
+5. **Confirms.** `capture.py` captures the shortest note of each new group, as it does for the corpus: a launch for
+   every page, twice. If the difference is gone, the next shortest gets its turn. What only ever differs in
+   the quick way is a fault of this tool, and the report lists it.
+
+The same seed, options, generator and corpus make the same notes. The report has the seed, the commit and a hash of
+the rest.
+
+## The report
+
+It has the rate of notes that differ, and every group with the number of notes, the shrunk
+text and both answers. Where the three notes of a group became different texts, it has all of them, because a group can have
+more than one cause:
+
+- **New cases**, with the name of the note.
+- **Known groups**: the corpus has a note that fails in the same way, so there is no new one. If the shrunk text has
+  a feature that none of the known notes has, the report says so. Then it may be another fault, and `--known` makes a
+  note of it.
+- **Probably the same as a shorter one**: the same difference in another place, such as `~~[^A]~~` when there is `[^A]`.
+  There is no note for these either, except with `--known`. If a fix of the shorter one does not fix them, the next round
+  finds them again.
+- What the quick way got wrong, what the capture tool rejects, and notes to which Obsidian gave **no answer**. Some
+  never finish rendering, and are not cases for that reason.
+- How many drafts were **left out**, by reason. They are drawn again, so the number of notes stays.
+
+## What is left out
+
+`APPROVED` in `generate.py` lists what the maintainer has approved to differ from Obsidian, such as
+`iframe`, `form` and `file:` images. In the corpus each such page has a waiver of its own, which cannot be for a note that does not
+exist yet. The tests of the library cover these. Whatever is found in the rest has to be fixed.
+
+If more is approved or decided, change the list. That makes other notes from the same seed.
+
+## The quick way
+
+A full capture launches Obsidian four times for a note, which takes about ten seconds. `look.py` instead gives a copy of the
+capture tool's plugin another method, `batch.js`, that renders 50 notes at a time, up to 2,000 in one launch. The
+capture tool itself is not changed. For all 3,204 notes of `handwritten`, `interactions`, `links` and `commonmark` that were there
+in December 2026, pages and metadata were the same as in the committed captures, except for the drawings of 18
+formulas: MathJax numbers formulas through, and keeps what earlier notes have defined. So a
+note may depend on others there, and nothing it says is final.
+
+If Obsidian goes down or stands still for a minute, the notes it was at are tried apart from the others, and
+halved until the one is found. Notes that do not settle within 5 s get 20 s with only four others.
