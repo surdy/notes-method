@@ -31,6 +31,10 @@ pub enum AgentError {
     #[error("agent protocol error: {0}")]
     Protocol(String),
 
+    /// Notesmith does not start or load the session, for the reason given to the user.
+    #[error("{0}")]
+    NotStarted(String),
+
     /// The chosen model is not one that the agent offers in this session.
     #[error("{0}")]
     ModelNotOffered(String),

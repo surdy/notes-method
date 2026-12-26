@@ -1191,9 +1191,14 @@ async fn a_read_only_session_does_not_start_with_an_agent_that_does_not_ask() {
     for resume in [true, false] {
         for (state, name) in &unasked {
             let mut agent = ModesAgent::new(state, true, resume);
+            agent.session = agent.session.with_setup_hint("Install it");
             let error = agent.session.start().await.unwrap_err().to_string();
             assert!(error.contains(&format!("\"{name}\"")), "{error}");
-            assert_eq!(error.contains("saved conversation"), resume, "{error}");
+            let start = ["The agent starts", "The saved conversation"][usize::from(resume)];
+            assert!(
+                error.starts_with(start) && !error.contains("Install it"),
+                "{error}"
+            );
             // So the saved id stays with the caller.
             assert_eq!(agent.session.agent_session_id(), None);
             assert!(agent.session.send("hi").await.is_err());

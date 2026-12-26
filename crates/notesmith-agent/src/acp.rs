@@ -94,7 +94,7 @@ pub const DEFAULT_GEMINI_BIN: &str = "gemini";
 /// The result the driver reports back to the first [`AcpSession::send`] so a
 /// spawn/handshake failure surfaces as a synchronous error rather than only on
 /// the event stream.
-type HandshakeResult = Result<(), String>;
+type HandshakeResult = Result<(), AgentError>;
 
 /// A one-shot slot used to report the handshake outcome exactly once, whether
 /// it completes inside the connection's `main_fn` or the transport fails to
@@ -1471,7 +1471,7 @@ impl AcpSession {
                                     None,
                                 );
                             }
-                            signal_ready(&ready_main, Err(error.to_string()));
+                            signal_ready(&ready_main, Err(AgentError::Protocol(error.to_string())));
                             return Err(error);
                         }
                     };
@@ -1518,12 +1518,15 @@ impl AcpSession {
                                     );
                                     if let Some(state) = state.filter(|_| read_only) {
                                         let message = format!(
-                                            "the saved conversation goes on in \"{state}\", in \
+                                            "The saved conversation goes on in \"{state}\", in \
                                              which the agent does not ask before it acts. A \
                                              read-only chat does not load it. Go on with it \
-                                             read-write, or start a new chat"
+                                             read-write, or start a new chat."
                                         );
-                                        signal_ready(&ready_main, Err(message));
+                                        signal_ready(
+                                            &ready_main,
+                                            Err(AgentError::NotStarted(message)),
+                                        );
                                         return Ok(());
                                     }
                                     if let Some(picker) = parse_model_picker(
@@ -1546,9 +1549,12 @@ impl AcpSession {
                                             None,
                                         );
                                     }
-                                    let message = "the saved conversation was not loaded, \
-                                                   because a request of the agent was refused";
-                                    signal_ready(&ready_main, Err(message.to_string()));
+                                    let message = "The saved conversation was not loaded, \
+                                                   because a request of the agent was refused.";
+                                    signal_ready(
+                                        &ready_main,
+                                        Err(AgentError::NotStarted(message.to_string())),
+                                    );
                                     return Err(error);
                                 }
                                 Err(error) => {
@@ -1587,11 +1593,11 @@ impl AcpSession {
                                 );
                                 if let Some(state) = state.filter(|_| read_only) {
                                     let message = format!(
-                                        "the agent starts in \"{state}\", in which it does not \
+                                        "The agent starts in \"{state}\", in which it does not \
                                          ask before it acts. A read-only chat does not start \
-                                         so. Change this in the settings of the agent"
+                                         so. Change this in the settings of the agent."
                                     );
-                                    signal_ready(&ready_main, Err(message));
+                                    signal_ready(&ready_main, Err(AgentError::NotStarted(message)));
                                     return Ok(());
                                 }
                                 // Capture the agent's advertised model selector
@@ -1616,7 +1622,10 @@ impl AcpSession {
                                         None,
                                     );
                                 }
-                                signal_ready(&ready_main, Err(error.to_string()));
+                                signal_ready(
+                                    &ready_main,
+                                    Err(AgentError::Protocol(error.to_string())),
+                                );
                                 return Err(error);
                             }
                         },
@@ -1780,7 +1789,7 @@ impl AcpSession {
                         None,
                     );
                 }
-                signal_ready(&ready, Err(error.to_string()));
+                signal_ready(&ready, Err(AgentError::Protocol(error.to_string())));
                 let _ = outer_event_tx.send(AgentEvent::Error {
                     message: error.to_string(),
                 });
@@ -1795,8 +1804,10 @@ impl AcpSession {
     /// missing ACP adapter binary surfaces actionable guidance.
     fn explain(&self, error: AgentError) -> AgentError {
         match &self.setup_hint {
-            Some(hint) => AgentError::Protocol(format!("{error} — {hint}")),
-            None => error,
+            Some(hint) if !matches!(error, AgentError::NotStarted(_)) => {
+                AgentError::Protocol(format!("{error} — {hint}"))
+            }
+            _ => error,
         }
     }
 
@@ -1819,7 +1830,7 @@ impl AcpSession {
         let ready_rx = self.start_driver().await;
         match ready_rx.await {
             Ok(Ok(())) => Ok(()),
-            Ok(Err(message)) => Err(self.explain(AgentError::Protocol(message))),
+            Ok(Err(error)) => Err(self.explain(error)),
             Err(_) => Err(self.explain(AgentError::Protocol(
                 "agent connection closed during handshake".to_string(),
             ))),
