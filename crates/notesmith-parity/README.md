@@ -208,13 +208,14 @@ nothing else is with it.
 one of them, also one that is not a note, the check fails until Obsidian has seen it:
 
 ```
-tools/obsidian-parity/refresh.sh [--full] [VAULT...]
+tools/obsidian-parity/refresh.sh [--full] [--jobs N] [--work DIR] [VAULT...]
 ```
 
 It needs what [`tools/obsidian-capture`](../../tools/obsidian-capture/README.md) needs. A full
 capture takes hours for all, most of them for `handwritten`, and one minute for `gfm`. Never edit a
 capture by hand: `capture.json` has the hash of every file, and the check compares them. If a
-document cannot be captured, nothing is replaced.
+document cannot be captured, nothing is replaced. With `--work`, what is done is kept in that folder
+until all of it is, so the same command goes on after a stop.
 
 **Without `--full`** Obsidian captures only these, and the other notes keep their captures:
 
