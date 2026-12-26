@@ -123,7 +123,22 @@ pub fn write(
         }
         *place -= shorter;
     }
-    clean(&page, &notes, options.most_html.min(MOST_HTML))
+    let file = |address: &str| file_by_address(path, resolver, address);
+    clean(&page, &notes, options.most_html.min(MOST_HTML), &file)
+}
+
+/// None if the vault has no such file, by `link-markdown/by-reference-embedded`. For one that it has, the address
+/// from which a page loads it, if [`Resolver::address`] knows one.
+fn file_by_address(
+    path: &str,
+    resolver: &dyn Resolver,
+    address: &str,
+) -> Result<Option<Option<String>>, Refusal> {
+    let Some(link) = in_vault(address)? else {
+        return Ok(None);
+    };
+    let file = resolver.file(path, wikilink::path(&link));
+    Ok(file.map(|file| resolver.address(&file)))
 }
 
 /// Without a look at its children.
@@ -1030,20 +1045,11 @@ impl Writer<'_> {
         [source, title]
     }
 
-    /// None if the vault has no such file, by `link-markdown/by-reference-embedded`. For one that it has, the address from which a page
-    /// loads it, if [`Resolver::address`] knows one.
     fn file_by_address(&mut self, address: &str) -> Option<Option<String>> {
-        match in_vault(address) {
-            Ok(link) => {
-                let link = link?;
-                let file = self.resolver.file(self.path, wikilink::path(&link))?;
-                Some(self.resolver.address(&file))
-            }
-            Err(refusal) => {
-                self.html.refusal = Some(refusal);
-                None
-            }
-        }
+        file_by_address(self.path, self.resolver, address).unwrap_or_else(|refusal| {
+            self.html.refusal = Some(refusal);
+            None
+        })
     }
 
     /// The two attributes that say where a link in the vault leads. The first is as in Obsidian, and left out if

@@ -630,7 +630,10 @@ The maintainer decided four more on the same day, each a class of its own too:
 
 **For #325**: the library cannot know the styles of the app. A class such as one with `position: fixed` must not
 work inside a note, and what is wider than the note must not be shown outside of it (`overflow` or `contain: paint`).
-`src="a.png"` leads to an address of the app until embeds are there (#318).
+
+**Files of the vault**: the `src` of an image that leads to one gets its address from `Resolver::address`, as an image of
+Markdown does, by `links/link-html/tag-picture` and its two neighbours. So it has none if nobody serves the file. That
+sounds and videos do the same is a guess, and `srcset` and links stay as they are.
 
 ## Obsidian's own syntax
 
@@ -705,7 +708,10 @@ By `links/embed-…`, `interactions/…/embed--…` and `commonmark/images`. `ht
 - **Each embed asks for its file**, which for `Files` takes as long as its link and a little more. The page has a limit on its length, and no other one is needed: a card of 9 bytes makes 600.
 
 **A page is not what a browser reads.** An embed is in a paragraph, and a card has a `div`. Obsidian puts them together in the document itself. A browser that reads the same as text ends the
-paragraph at the first `div`. **For #322 and #325**: whoever hands the page to a browser has to know that.
+paragraph at the first `div`. **For #325**: whoever hands the page to a browser has to know that. If the note has HTML,
+`clean` writes what that browser would make of it, so the page has the end of the paragraph too: `<i>b</i> ![[a.zip]] c`
+ends with `</div> c<p dir="auto"></p>`. It must not do otherwise. If it took a card for one piece, it would believe
+other elements open than a browser does, and those of the note could get out of the page.
 
 Not done yet: an embedded note, or a part of one, is text. A base (`.base`) has a card, where Obsidian has a table with a toolbar (`embed-files/other-base`). Whether Notesmith should have that is not decided.
 
@@ -1079,6 +1085,7 @@ then.
 | `dir="auto"`, and nothing else that a callout has | `<div class="callout" data-callout="note"><div class="callout-title">a</div></div>` |
 | These stay | Elements that no capture has: `<h3>a</h3><h6>b</h6>`; `<em>a</em> <cite>b</cite> <time datetime="2026-01-01">c</time>`; `<fieldset disabled><legend>a</legend><label for="b">c</label></fieldset>`; `<table><caption>a</caption><colgroup><col span="2"></colgroup><tfoot><tr><td colspan="2">b</td></tr></tfoot></table>`; `<menu><li>a</li></menu><nav>b</nav>` |
 | These go | Attributes that no capture has: `<b role="note" aria-hidden="true" aria-label="a">b</b>`; `<video poster="https://example.com/a.png" autoplay playsinline></video>`; `<img src="https://example.com/a.png" loading="lazy" usemap="#b">`; `<td>` with `axis`; `<b itemprop="a" translate="no" spellcheck="false">c</b>` |
+| A sound and a video have the address of a file as an image does, `srcset` does not | `<audio src="a.mp3" controls></audio>` `<video controls><source src="a.mp4"></video>` `<img srcset="b.png 2x">`, with such files |
 | Fields for text | `<input type="file">`, `<input type="image" src="https://example.com/a.png">`, `<input type="password">` |
 | The rules of the HTML standard before 2025: only `option`, `optgroup` and `hr` | What is in a `select`: `<select><b>a</b><option><i>b</i></option></select>` |
 

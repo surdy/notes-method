@@ -39,25 +39,37 @@ const LINKS: [&str; 9] = [
 const MEDIA: [&str; 3] = ["http", "https", "data"];
 
 /// Classes that the writer writes and the viewer acts on, so a note cannot have them.
-const CLASSES: [&str; 18] = [
+const CLASSES: [&str; 30] = [
+    "audio-embed",
+    "canvas-embed",
     "contains-task-list",
     "copy-code-button",
+    "embed-title",
     "external-link",
+    "file-embed",
+    "file-embed-icon",
+    "file-embed-title",
     "footnote-backref",
     "footnote-link",
     "footnote-ref",
     "footnotes",
     "frontmatter",
+    "image-embed",
+    "inline-embed",
+    "internal-embed",
     "internal-link",
     "is-checked",
     "math",
     "math-block",
     "math-inline",
+    "media-embed",
     "mermaid",
     "node-insert-event",
+    "pdf-embed",
     "tag",
     "task-list-item",
     "task-list-item-checkbox",
+    "video-embed",
 ];
 /// The same for what is after `data-`.
 const DATA: [&str; 8] = [
@@ -293,18 +305,27 @@ impl Attributes {
 
 /// The page that a browser would make of this one, without what is not allowed. `notes` says where it has HTML of the
 /// note. All else is of the writer: its tags are whole, and in its text and its values `<` and `>` are escaped.
-pub(crate) fn clean(page: &str, notes: &[(u32, u32)], most: usize) -> Result<String, Refusal> {
-    let (cleaned, is_table) = Cleaner::new(page, notes, most, false).clean()?;
+pub(crate) fn clean(
+    page: &str,
+    notes: &[(u32, u32)],
+    most: usize,
+    file: FindFile,
+) -> Result<String, Refusal> {
+    let (cleaned, is_table) = Cleaner::new(page, notes, most, false, file).clean()?;
     if !is_table {
         return Ok(cleaned);
     }
     drop(cleaned);
     // Only then its cells have directions, by `raw-html/boundary-table` and `html-blocks/f4b69d8dac`.
-    Ok(Cleaner::new(page, notes, most, true).clean()?.0)
+    Ok(Cleaner::new(page, notes, most, true, file).clean()?.0)
 }
+
+/// Whether an address leads to a file of the vault, and from where a page loads that, if from anywhere.
+pub(crate) type FindFile<'f> = &'f dyn Fn(&str) -> Result<Option<Option<String>>, Refusal>;
 
 struct Cleaner<'p> {
     page: &'p str,
+    file: FindFile<'p>,
     /// Where the rest starts.
     at: usize,
     /// The next ones, or the one that this is in.
@@ -327,10 +348,17 @@ struct Cleaner<'p> {
 }
 
 impl<'p> Cleaner<'p> {
-    fn new(page: &'p str, notes: &'p [(u32, u32)], most: usize, with_directions: bool) -> Self {
+    fn new(
+        page: &'p str,
+        notes: &'p [(u32, u32)],
+        most: usize,
+        with_directions: bool,
+        file: FindFile<'p>,
+    ) -> Self {
         let mut notes = notes.iter();
         Self {
             page,
+            file,
             at: 0,
             note: notes.next().copied(),
             notes,
@@ -415,7 +443,7 @@ impl<'p> Cleaner<'p> {
 
     /// Text of a page, which has no NUL.
     fn push_plain(&mut self, text: &str) {
-        for part in text.split(' ') {
+        for part in text.split('\0') {
             self.html.push(part);
         }
     }
@@ -815,7 +843,20 @@ impl<'p> Cleaner<'p> {
         let is_kept = match kind {
             Value::Any => true,
             Value::Link => is_allowed(value, &LINKS),
-            Value::Media => is_allowed(value, &MEDIA),
+            // As the images of Markdown, by `link-html/tag-picture`. For a sound and a video it is a guess.
+            Value::Media => match (self.file)(value) {
+                Ok(None) => is_allowed(value, &MEDIA),
+                Ok(Some(address)) => {
+                    if let Some(address) = address {
+                        self.html.push_attribute(name, &address);
+                    }
+                    false
+                }
+                Err(refusal) => {
+                    self.html.refusal = Some(refusal);
+                    false
+                }
+            },
             // Those with `data:` have a `,` too, but no scheme after it.
             Value::MediaSet => {
                 let mut parts = value.split(|it| is_space(it) || it == ',');

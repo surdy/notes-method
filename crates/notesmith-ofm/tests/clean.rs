@@ -7,7 +7,7 @@ mod common;
 
 use browser::{Node, tree};
 use notesmith_ofm::html::{Options, write};
-use notesmith_ofm::{NoFiles, parse};
+use notesmith_ofm::{NoFiles, Resolver, parse};
 
 fn page(source: &str) -> String {
     let note = parse(source).unwrap();
@@ -38,7 +38,7 @@ const ELEMENTS: &str = " a abbr acronym address article aside audio b bdi bdo bi
 
 const ATTRIBUTES: &str = " abbr align alt aria-label bgcolor border cellpadding cellspacing checked class clear color \
     cols colspan controls datetime dir disabled download draggable face for frame headers height hidden high href id \
-    label lang loop low max maxlength min multiple muted name noshade nowrap open optimum placeholder popover readonly \
+    label lang loop low max maxlength min multiple muted name noshade nowrap open optimum placeholder popover preload readonly \
     referrerpolicy rel required reversed rows rowspan rules scope selected size sizes slot span src srcset start step \
     style tabindex target title type valign value width xmlns viewBox fill stroke stroke-width stroke-linecap \
     stroke-linejoin x y rx ry d cx cy r x1 x2 y1 y2 points ";
@@ -550,6 +550,81 @@ fn addresses_of_images() {
     }
 }
 
+/// Has all files but `none`, and an address for each but `lost`.
+struct Found;
+
+impl Resolver for Found {
+    fn file(&self, _: &str, link: &str) -> Option<String> {
+        (link != "none").then(|| link.into())
+    }
+
+    fn address(&self, file: &str) -> Option<String> {
+        (file != "lost").then(|| format!("http://vault/{file}"))
+    }
+}
+
+fn page_with_files(source: &str) -> String {
+    write(&parse(source).unwrap(), "a.md", &Options::default(), &Found).unwrap()
+}
+
+/// By `link-html/tag-picture`, and for sounds and videos as a guess.
+#[test]
+fn files_of_the_vault() {
+    for (address, expected) in [
+        ("../b.png", " src=\"http://vault/../b.png\""),
+        ("a%20b.png", " src=\"http://vault/a b.png\""),
+        ("&quot;>b", " src=\"http://vault/&quot;&gt;b\""),
+        ("none", " src=\"none\""),
+        ("lost", ""),
+        ("https://a/b.png", " src=\"https://a/b.png\""),
+        ("file:///b.png", ""),
+        (" javascript:a", ""),
+    ] {
+        let page = page_with_files(&format!("a<img src=\"{address}\">"));
+        let image = format!("<img{expected} referrerpolicy=\"no-referrer\">");
+        assert_eq!(page, format!("<p dir=\"auto\">a{image}</p>"));
+    }
+    for name in ["audio", "video"] {
+        let page = page_with_files(&format!("a<{name} src=b></{name}>"));
+        let expected = format!("a<{name} src=\"http://vault/b\"></{name}>");
+        assert_eq!(page, format!("<p dir=\"auto\">{expected}</p>"));
+    }
+    // Links stay as they are: whoever opens one looks for the file.
+    assert_eq!(
+        page_with_files("a<a href=b>c</a>"),
+        page("a<a href=b>c</a>")
+    );
+}
+
+/// A card has a `div`, and that ends the paragraph for a browser. So the page says it too, and what the note leaves
+/// open ends all the same.
+#[test]
+fn embeds_beside_html() {
+    let page = page_with_files("<i>a ![[x.zip]] b");
+    assert!(page.contains("</div> b<p dir=\"auto\"></p></i>"), "{page}");
+    let mut next = random(0x9E37_79B9_7F4A_7C15);
+    let embeds = [
+        "![[a.png]]",
+        "![[a.zip]]",
+        "![[a.canvas|b]]",
+        "![[a.mp4]]",
+        "![[a.pdf]]",
+        "![[none]]",
+    ];
+    for _ in 0..if cfg!(debug_assertions) {
+        3_000
+    } else {
+        100_000
+    } {
+        let mut source = String::new();
+        for _ in 0..next(12) {
+            source += PIECES[next(PIECES.len())];
+            source += embeds.get(next(12)).copied().unwrap_or_default();
+        }
+        check_safe(&page_with_files(&source));
+    }
+}
+
 #[test]
 fn values_are_escaped() {
     let title = |value: &str| format!("<b title=\"{value}\">c</b>");
@@ -641,6 +716,18 @@ fn names_that_the_viewer_acts_on() {
         "node-insert-event",
         "frontmatter",
         "tag",
+        "audio-embed",
+        "canvas-embed",
+        "embed-title",
+        "file-embed",
+        "file-embed-icon",
+        "file-embed-title",
+        "image-embed",
+        "inline-embed",
+        "internal-embed",
+        "media-embed",
+        "pdf-embed",
+        "video-embed",
     ] {
         check_paragraph(&format!("<b class=\"{class}\">c</b>"), "<b>c</b>");
     }
