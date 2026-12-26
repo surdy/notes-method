@@ -201,8 +201,7 @@ The syntax is that of remark-parse 8, see "Inlines". From the captures:
 - Links in links, 100 deep, have the text of the inner ones in each. So all links and embeds of a note may have
   8 MiB and eight times the note together, else `TooMuchMetadata`.
 
-**Until #321, footnotes are text**, `[^a]`, `[^a]: b` and `^[a]`. The port has no links for them, because a link
-that is not there would be worse than one that is missing.
+A footnote is none of these. `[^a]` is no reference of a link, and `[^a]: b` no definition, see "Footnotes". But `[^a](b)` is a link.
 
 ## Size and memory
 
@@ -226,6 +225,9 @@ is.
 lists of links, headings and sections have none. An empty heading of two bytes is in two lists, so a
 note of 8 MiB of them asks for about 370 MiB. The caller should be able to allow less, as with
 `Options::most_html`, and the note is then refused as a whole.
+
+An empty footnote, `^[]`, asks for the most: up to 53 bytes of metadata for each of its three while they are read, and almost 600 on the page. So 300,000 of them are
+beyond the 128 MiB of a page.
 
 **Nothing that is long grows in place**, as moving a vector takes its memory twice for a moment. The
 test counts both places. Lines and runs of markers are counted before they are listed. Nodes are in
@@ -616,7 +618,7 @@ captures. The places below are a first proposal.
 | Comments `%%` | a start of a block, after code and before quotes, **and** of an inline, see "Comments" | #321 |
 | Math `$$`, `$` | the same, right after comments, see "Maths" | #321 |
 | Highlights | inline, like strikethrough, see "Highlights" | #321 |
-| Footnotes | `[^a]:` starts a block, like a definition; `[^a]` and `^[…]` are inlines | #321 |
+| Footnotes | `[^a]:` starts a block, after headings with a line below and before definitions, and has blocks in it; `[^a]` is an inline after links, and `^[…]` one before block ids, see "Footnotes" | #321 |
 
 Notesmith's own syntax, configured task statuses and inline fields, is not Obsidian's and stays out.
 An adapter finds it in the tree: the statuses from the character of the task, the fields in nodes of
@@ -710,6 +712,37 @@ So `tools/ofm-compare` does not compare a note that has two `$` anywhere, and th
 - **The page has the LaTeX as text**, in `span.math-inline`, `span.math-block` or `div.math-block`, and the text of a link in the metadata has it without its marks. Whoever shows the page draws it, as with
   diagrams. The library has no engine for it, and does not say whether it is right. The page also has the class `is-loaded`, which Obsidian adds after drawing, because the page of the
   captures is compared as it is. For #325: whoever draws it must not take that for done.
+
+### Footnotes
+
+remark-parse 8 can read some, but differs, and it is not what these rules are from. They are from `handwritten/footnotes` and `interactions/in-footnotes`.
+
+**What there is:**
+
+- **A label** goes from `[^` to the first `]`, also behind a backslash. It has at least one character, and no space, tab or line ending. U+00A0 can be in it, and so can `[`, `*` and a backtick.
+  Labels are compared in lower case, not without case: `ß` is not `SS`.
+- **`[^a]` is a reference**, whether or not there is something for it, `Document::footnote` knows. A link counts before it, a reference to a link after it. `![^a]` is a `!` and a reference. `[a][^b]` is text, all of it, but `[^a][^b]` is two references.
+- **`[^a]:` starts a definition**, up to three spaces in, and has blocks. It interrupts no paragraph, nor is it one if a line of `=` or `-` below makes it a heading. Of two with the same
+  label **the last counts**, unlike with links. It can be in a quote, an item, or another definition.
+- **What goes on with a definition:** right below one of its lines, any line that could not end a paragraph, even behind a heading or code. So a list, a quote, a fence or HTML ends it if it is not further in, and so do a table,
+  a definition and a heading with a line below. A comment does not. Behind a blank line, or if nothing is behind the `:`, a line has to be four columns in.
+  Four columns are taken off each line. Blank lines at the end are not in it.
+- **`^[…]` is a footnote with its text in place.** Pairs of brackets count, a backslash hides one, and code is looked over. Links, maths and comments are not. A backtick without an end hides all that is behind it.
+  What is in it is read on its own. All brackets of a block are read at once, and again if one starts in what was code then, eight times at most.
+
+**On the page** they are in a list below everything else, in the order in which they are first referred to:
+
+- That counts references in comments and in definitions, also those in definitions that nothing leads to. What nothing leads to has no number, and a reference that leads nowhere has its label.
+  `footnote.rs` finds the numbers in one walk, for the page and for the metadata.
+- Each has links back to all of its references, in its last paragraph, if it ends with one. Code that ends a definition and has no closing fence gets one more line ending, by `in-footnotes/code-block--unclosed-after-blank-line` and `boundary-note-definition-fence-not-indented`.
+- **What is in one with its text in place has a second list**, with other elements and with numbers of its own. The first list and the numbers know nothing of it.
+- The ids end with 16 hexadecimal digits, which Obsidian draws for each page. Here they are an option. **For #325: whoever shows several pages at once must give each another number**, or links lead to the footnotes of
+  another page. The ids of the second list have none, not in Obsidian either.
+- In a link, a reference ends that link, like another link in it, and also the `sup` around itself.
+
+**In the metadata** `footnotes` has all definitions, and those with their text in place, of which the position is the text alone. Their name is `[inline` and the number, less one. `footnoteRefs` has the references. An empty `^[]`
+is a reference without a name. What is in one with its text in place is in neither. If the page has a list, two empty sections come last, `text` and `element`, on the line below the last block, with the offset of its end. An id alone below that block counts as the last one there. An id in a
+footnote on the page names its definition and the second of these, and the footnote that is last in the list wins.
 
 ### Properties
 
@@ -870,7 +903,7 @@ so maths comes before highlights: one rule hid the blocks of comments and of mat
 | 1 | Comments, see above | half of `hides` in `block.rs`, and `Around::cuts` and `percent`, which are gone |
 | 2 | Maths, see above | the other half, `is_in_maths`, with the exceptions for hidden lines in `block` and `paragraph`, and `Around::start_maths`, which are gone. `starts_code_after_box` is for tasks and stays until #319 |
 | 3 | Highlights, see above | `Around` as a whole, with `is_highlight` and `next_end`, and `Known::cut`, which are gone |
-| 4 | Footnotes | that `[^` starts no reference and no definition, and `^[` no link |
+| 4 | Footnotes, see above | that they were text, which is gone |
 
 ### After it
 
@@ -898,6 +931,12 @@ then.
 
 | remark-parse 8, or a guess | Question, with a text that shows it |
 |---|---|
+| By the order in the note | Which number has a footnote that is first referred to in a definition above the text? `[^1]: a[^2]`, a blank line, `[^2]: b`, a blank line, `c[^1]` |
+| All links back to a definition that is in both lists are in the second one too | `boundary-note-inline-with-reference-defined-as-inline-only` alone, `a^[b[^1]] c[^1]` with `[^1]: d`. And if the definition ends with a list? |
+| The label, as elsewhere | A reference in a footnote with its text in place that leads nowhere: `a^[b[^9]]` |
+| The same number and the same id again | Two references to one footnote in one with its text in place: `a^[b[^1] c[^1]]` with `[^1]: d` |
+| A `!`, a reference and `[b]` | `![^1][b]` with `[^1]: c` and `[b]: d` |
+| Blank | Is a line of U+00A0 blank in a definition? `[^1]: a`, a line of U+00A0, `b` |
 
 What wins where Obsidian's own syntax meets the rest, `%%`, `$` and `==` against emphasis, code,
 links and tables, is for #314.

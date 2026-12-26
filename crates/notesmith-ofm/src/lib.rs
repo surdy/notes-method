@@ -40,6 +40,7 @@ mod container;
 mod definition;
 mod entities;
 mod entity;
+mod footnote;
 pub mod html;
 mod inline;
 mod link;

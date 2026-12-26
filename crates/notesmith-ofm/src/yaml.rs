@@ -373,6 +373,17 @@ impl<'s> Reader<'s, '_> {
         }
     }
 
+    /// Whether there is only white space before this place in the line. It is read backwards, or else all marks of a line
+    /// would read what is before the first.
+    fn starts_line(&mut self, at: usize) -> Read<bool> {
+        let before = self.text.as_bytes().get(self.line..at).unwrap_or_default();
+        let is_text = |byte: &u8| !matches!(byte, b' ' | b'\t');
+        let text = before.iter().rposition(is_text);
+        let spaces = text.map_or(before.len(), |text| before.len() - text - 1);
+        self.work(spaces)?;
+        Ok(text.is_none())
+    }
+
     fn is_after_space(&self) -> bool {
         let before = self.text.as_bytes().get(self.line..self.at);
         matches!(before.and_then(<[u8]>::last), None | Some(b' ' | b'\t'))
@@ -665,10 +676,7 @@ impl<'s> Reader<'s, '_> {
         self.comment = None;
         // The lines after the first of a value have to be further in than a `:` that is the first in the line.
         let line = self.text.get(self.line..self.at).unwrap_or_default();
-        let before = line.strip_suffix(':');
-        let text = before.map(|it| it.trim_start_matches([' ', '\t']));
-        self.work(text.map_or(0, |text| line.len() - text.len()))?;
-        let is_first = text == Some("");
+        let is_first = line.ends_with(':') && self.starts_line(self.at - 1)?;
         let mut line_parent = if is_first { self.column() - 1 } else { parent };
         loop {
             let from = self.at;
@@ -1017,14 +1025,8 @@ impl<'s> Reader<'s, '_> {
         if self.is_end() || self.column() < column {
             return Ok(None);
         }
-        if self.has_tab {
-            let before = self.text.as_bytes().get(self.line..self.at);
-            let mut before = before.unwrap_or_default().iter();
-            let text = before.position(|byte| !matches!(byte, b' ' | b'\t'));
-            self.work(text.unwrap_or(self.at - self.line))?;
-            if text.is_none() {
-                return Err(Stop::Malformed);
-            }
+        if self.has_tab && self.starts_line(self.at)? {
+            return Err(Stop::Malformed);
         }
         Ok(Some(self.column()))
     }

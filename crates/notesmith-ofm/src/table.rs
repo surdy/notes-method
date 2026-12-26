@@ -20,24 +20,11 @@ pub(crate) fn table(
     steps: &mut Steps,
 ) -> Option<usize> {
     let (first, second) = (lines.get(0)?, lines.get(1)?);
+    if !starts_table(source, &first, &second, steps) {
+        return None;
+    }
     let has_pipe_first = starts_with_pipe(source, &first);
-    let is_row = |line: &Piece, steps: &mut Steps| {
-        if starts_with_pipe(source, line) != has_pipe_first {
-            return false;
-        }
-        // One at the start is not enough.
-        let mut text = line.text(source).bytes().skip(1);
-        let pipe = text.position(|byte| byte == b'|');
-        steps.add(pipe.unwrap_or(line.text(source).len()) + 1);
-        pipe.is_some()
-    };
-    if !is_row(&first, steps) || !is_row(&second, steps) {
-        return None;
-    }
     let delimiters = second.text(source);
-    if !columns(delimiters, steps, |_, _| {}) {
-        return None;
-    }
     if !tree.open(Kind::Table, first.start) {
         return None;
     }
@@ -49,7 +36,10 @@ pub(crate) fn table(
     let mut last = second;
     let mut count = 2;
     for line in lines.skip(2).iter() {
-        if steps.are_too_many() || tree.is_refused() || !is_row(&line, steps) {
+        if steps.are_too_many()
+            || tree.is_refused()
+            || !is_row(source, &line, has_pipe_first, steps)
+        {
             break;
         }
         row(source, &line, inlines, tree, steps);
@@ -58,6 +48,25 @@ pub(crate) fn table(
     }
     tree.close(last.text_end);
     Some(count)
+}
+
+/// Whether these two lines are the first ones of a table.
+pub(crate) fn starts_table(source: &str, first: &Piece, second: &Piece, steps: &mut Steps) -> bool {
+    let has_pipe_first = starts_with_pipe(source, first);
+    is_row(source, first, has_pipe_first, steps)
+        && is_row(source, second, has_pipe_first, steps)
+        && columns(second.text(source), steps, |_, _| {})
+}
+
+fn is_row(source: &str, line: &Piece, has_pipe_first: bool, steps: &mut Steps) -> bool {
+    if starts_with_pipe(source, line) != has_pipe_first {
+        return false;
+    }
+    // One at the start is not enough.
+    let mut text = line.text(source).bytes().skip(1);
+    let pipe = text.position(|byte| byte == b'|');
+    steps.add(pipe.unwrap_or(line.text(source).len()) + 1);
+    pipe.is_some()
 }
 
 /// After white space, by `tables/boundary-lines-nbsp-before-pipe-first-line` and its neighbours. A line that is not like

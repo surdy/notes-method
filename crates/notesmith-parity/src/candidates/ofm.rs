@@ -112,6 +112,14 @@ impl Renderer for Open {
                 ("position", position(definition.position)),
             ])
         });
+        let footnote = |footnote: &metadata::Footnote| {
+            Json::object([
+                ("id", Json::text(&*footnote.id)),
+                ("position", position(footnote.position)),
+            ])
+        };
+        let footnotes = metadata.footnotes.iter().map(footnote);
+        let footnote_references = metadata.footnote_references.iter().map(footnote);
         let frontmatter = metadata.frontmatter.as_ref();
         let properties = frontmatter.and_then(|it| Some((it, it.properties.as_ref().ok()?)));
         let names = metadata.frontmatter_links.iter().map(|link| {
@@ -147,6 +155,8 @@ impl Renderer for Open {
                 (!blocks.is_empty()).then_some(Json::Object(blocks.into_iter().collect())),
             ),
             ("referenceLinks".into(), list(references.collect())),
+            ("footnotes".into(), list(footnotes.collect())),
+            ("footnoteRefs".into(), list(footnote_references.collect())),
             ("resolvedLinks".into(), counts(&metadata.resolved_links)),
             ("unresolvedLinks".into(), counts(&metadata.unresolved_links)),
         ]))

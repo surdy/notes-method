@@ -79,7 +79,7 @@ function report(name, cases) {
 }
 
 const notes = []
-const fences = /^\ufeff*---[ \t]*\r?\n([^]*?)(?:(?<=\n)|\r?\n)---[ \t]*(?:\r?\n|$)/
+const fences = /^\ufeff*---[ \t]*(?:\r\n?|\n)([^]*?)(?:(?<=[\r\n])|\r\n?|\n)---[ \t]*(?:[\r\n]|$)/
 for (const set of readdirSync(join(parity, 'captures'))) {
   // The vaults of other tests are elsewhere.
   const places = [join(parity, 'corpus'), join(parity, '..'), join(parity, '../..')]
@@ -90,7 +90,9 @@ for (const set of readdirSync(join(parity, 'captures'))) {
     const name = file.slice(corpus.length + 1, -3)
     const metadata = join(parity, 'captures', set, 'metadata', `${name}.json`)
     if (!existsSync(metadata)) continue
-    const { sections = [], frontmatter } = JSON.parse(readFileSync(metadata, 'utf8')).cache ?? {}
+    // Half of a surrogate pair is no text for the library, which has U+FFFD then.
+    const captured = readFileSync(metadata, 'utf8').replace(/\\ud[89ab]..(?!\\ud[c-f])/gi, '\ufffd')
+    const { sections = [], frontmatter } = JSON.parse(captured).cache ?? {}
     if (sections[0]?.type !== 'yaml') continue
     const text = fences.exec(readFileSync(file, 'utf8'))?.[1]
     if (text === undefined) throw new Error(`${name} has no fences`)

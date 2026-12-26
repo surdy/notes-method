@@ -127,6 +127,36 @@ pub fn all(bytes: usize) -> Vec<(&'static str, String)> {
         ("definitions with open brackets", "[a [b\n\n"),
         ("definitions in quotes", "> [a]: b\n\n"),
         ("footnotes", "[^a]^[b]"),
+        ("references to footnotes", "[^a] "),
+        ("references to footnotes in links", "[[^a]](b)"),
+        ("labels of footnotes without an end", "[^a"),
+        ("labels of footnotes in a word", "[^"),
+        ("footnotes in the text", "a^[b] "),
+        ("footnotes in footnotes", "^[^[a]] "),
+        ("footnotes in the text without an end", "^[a "),
+        ("empty footnotes", "^[]"),
+        ("footnotes over lines", "^[a\nb]\n"),
+        ("footnotes with code", "^[`a]`] "),
+        ("footnotes behind backticks of tags", "<a b='`'>^[c]</a>"),
+        ("footnotes behind code without an end", "^[a``"),
+        ("definitions of footnotes", "[^a]: b\n"),
+        ("definitions of footnotes apart", "[^a]: b\n\n"),
+        ("definitions of footnotes with a list", "[^a]: - b\nc\n"),
+        (
+            "definitions of footnotes with blank lines",
+            "[^a]: b\n\n\n    c\n",
+        ),
+        (
+            "definitions of footnotes and their references",
+            "[^a]: b\n\n[^a]\n\n",
+        ),
+        (
+            "definitions of footnotes and definitions",
+            "[^a]: b\n[c]: 'd\n",
+        ),
+        ("definitions of footnotes and open labels", "[^a]: b\n[c\n"),
+        ("definitions of footnotes in quotes", "> [^a]: b\n\n"),
+        ("definitions of footnotes in definitions", "[^a]: [^b]: c\n"),
         ("open wikilinks", "[[a "),
         ("open brackets", "["),
         ("open embeds", "![["),
@@ -326,6 +356,27 @@ pub fn all(bytes: usize) -> Vec<(&'static str, String)> {
         after("", "[a\n\n") + "]: b",
     ));
     patterns.push(("references to one definition", after("[a]: b\n\n", "[a] ")));
+    let start = "[^a]: b\n\n";
+    patterns.push(("references to one footnote", after(start, "[^a] ")));
+    patterns.push((
+        "references in one footnote",
+        after("^[", "[^a] ") + "]\n\n[^a]: b",
+    ));
+    patterns.push(("footnotes in each other", half("^[") + &half("]")));
+    patterns.push(("lines of a footnote", after("a[^b]\n\n[^b]:", "\tc\n\n")));
+    patterns.push((
+        "lines right below a footnote",
+        after("a[^b]\n\n[^b]: c\n", "[c\n"),
+    ));
+    patterns.push((
+        "blank lines of a footnote",
+        after("a[^b]\n\n[^b]: c\n", " \n"),
+    ));
+    patterns.push((
+        "a long label of a footnote",
+        format!("a[^{0}]\n\n[^{0}]: b", half("\u{130}")),
+    ));
+    patterns.push(("definitions with a long line", after("[^a]:", " [^b]:")));
     // All others have a name of their own.
     let mut names = String::new();
     for number in 0.. {

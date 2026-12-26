@@ -8,6 +8,7 @@ use crate::address::{in_vault, meaning, part, shows};
 use crate::bare::missing_scheme;
 use crate::chars::is_white_space;
 use crate::entity::{self, Rules};
+use crate::footnote::{self, Footnotes, Number, lower_case};
 use crate::raw_html::{is_mail, without_scheme};
 use crate::source::{Steps, lines, offset};
 use crate::wikilink::Wikilink;
@@ -23,6 +24,9 @@ pub struct Options {
     pub strict_line_breaks: bool,
     /// How many bytes the page may have, or it is refused. More than [`MOST_HTML`] counts as that.
     pub most_html: usize,
+    /// Obsidian ends the ids of footnotes with a random number. Pages that are shown together need different ones, or a
+    /// link leads to the footnote of another page.
+    pub footnotes: u64,
 }
 
 impl Default for Options {
@@ -30,6 +34,7 @@ impl Default for Options {
         Self {
             strict_line_breaks: false,
             most_html: MOST_HTML,
+            footnotes: 0,
         }
     }
 }
@@ -58,8 +63,12 @@ pub fn write(
     options: &Options,
     _resolver: &dyn Resolver,
 ) -> Result<String, Refusal> {
+    let footnotes = Footnotes::of(note)?;
     let mut writer = Writer {
         note,
+        footnotes: &footnotes,
+        ending: Number::hexadecimal(options.footnotes),
+        inner: Inner::default(),
         strict: options.strict_line_breaks,
         html: Html::new(
             note.source(note.root()).len(),
@@ -74,24 +83,12 @@ pub fn write(
         lost: Vec::new(),
         definitions: HashMap::new(),
         table: Table {
-            is_alone: is_alone(note),
+            is_alone: is_alone(note) && footnotes.all.is_empty(),
             ..Table::default()
         },
     };
-    let mut next = Some(note.root());
-    while let Some(id) = next.filter(|_| writer.html.refusal.is_none()) {
-        writer.start(id);
-        next = note
-            .first_child(id)
-            .filter(|_| !is_written_at_once(note.kind(id)) && !writer.is_beyond(id));
-        // What has no children left ends, and with the last child its parent.
-        let mut last = next.is_none().then_some(id);
-        while let Some(id) = last {
-            writer.end(id);
-            next = note.next_sibling(id);
-            last = note.parent(id).filter(|_| next.is_none());
-        }
-    }
+    writer.write(note.root());
+    writer.write_footnotes();
     let Writer {
         mut html, table, ..
     } = writer;
@@ -102,11 +99,32 @@ pub fn write(
 /// Without a look at its children.
 fn is_written_at_once(kind: Kind) -> bool {
     let is_image = matches!(kind, Kind::Image | Kind::ImageReference);
-    is_image || !is_shown(kind) || matches!(kind, Kind::Info | Kind::Wikilink) || kind.is_part()
+    is_image
+        || !is_shown(kind)
+        || matches!(
+            kind,
+            Kind::Info | Kind::Wikilink | Kind::InlineFootnote | Kind::FootnoteDefinition
+        )
+        || kind.is_part()
+}
+
+/// The footnotes within those that have their text in place. Obsidian has a second list for them, by
+/// `footnotes/boundary-inline-nested` and `boundary-note-inline-with-reference`.
+#[derive(Default)]
+struct Inner {
+    /// What is written now is in one of these, or in the second list.
+    is_open: bool,
+    /// In the order of their numbers.
+    all: Vec<NodeId>,
+    numbers: HashMap<NodeId, usize>,
 }
 
 struct Writer<'a> {
     note: &'a Document<'a>,
+    footnotes: &'a Footnotes,
+    /// What ends the ids of footnotes.
+    ending: Number,
+    inner: Inner,
     strict: bool,
     html: Html,
     code: Code,
@@ -178,6 +196,227 @@ enum Trim {
 }
 
 impl Writer<'_> {
+    /// A node and all that is in it.
+    fn write(&mut self, top: NodeId) {
+        let note = self.note;
+        let mut next = Some(top);
+        while let Some(id) = next.filter(|_| self.html.refusal.is_none()) {
+            self.start(id);
+            next = note
+                .first_child(id)
+                .filter(|_| !is_written_at_once(note.kind(id)) && !self.is_beyond(id));
+            // What has no children left ends, and with the last child its parent.
+            let mut last = next.is_none().then_some(id);
+            while let Some(id) = last {
+                self.end(id);
+                if id == top {
+                    return;
+                }
+                next = note.next_sibling(id);
+                last = note.parent(id).filter(|_| next.is_none());
+            }
+        }
+    }
+
+    /// The lists below everything else.
+    fn write_footnotes(&mut self) {
+        let footnotes = self.footnotes;
+        if footnotes.all.is_empty() {
+            return;
+        }
+        self.html
+            .push("\n\n\n<section class=\"footnotes\"><hr><ol>\n");
+        for (index, footnote) in footnotes.all.iter().enumerate() {
+            if self.html.refusal.is_some() {
+                return;
+            }
+            let number = offset(index) + 1;
+            self.html.push("<li");
+            for name in [" data-footnote-id=\"", " id=\""] {
+                self.html.push(name);
+                self.push_id("fn-", number, 0);
+                self.html.push("\"");
+            }
+            self.html.push(" dir=\"auto\">");
+            self.inner.is_open = self.note.kind(footnote.node) == Kind::InlineFootnote;
+            self.write_children(footnote.node);
+            let last = self.note.children(footnote.node).last();
+            if last.is_none_or(|it| self.note.kind(it) != Kind::Paragraph) {
+                self.push_ways_back(footnote.node);
+            }
+            self.html.push("</li>\n");
+        }
+        self.html.push("</ol></section>");
+        self.inner.is_open = true;
+        let mut index = 0;
+        while let Some(id) = self.inner.all.get(index).copied() {
+            if self.html.refusal.is_some() {
+                return;
+            }
+            index += 1;
+            self.html.push(if index == 1 {
+                "\n<div class=\"footnotes\">\n<hr>\n<ol>\n"
+            } else {
+                ""
+            });
+            let number = Number::decimal(offset(index));
+            self.html.push("<li id=\"fn-");
+            self.html.push(number.text());
+            self.html.push("\" dir=\"auto\">");
+            // One paragraph has no element there.
+            let mut blocks = self.note.children(id);
+            let only = blocks.next().filter(|_| blocks.next().is_none());
+            let only = only.filter(|it| self.note.kind(*it) == Kind::Paragraph);
+            self.write_children(only.unwrap_or(id));
+            if only.is_some() {
+                self.push_ways_back(id);
+            }
+            self.html.push("<a href=\"#fnref-");
+            self.html.push(number.text());
+            self.html.push(concat!(
+                r#"" class="footnote-backref" target="_blank" rel="noopener nofollow">"#,
+                "\u{21a9}</a></li>\n"
+            ));
+        }
+        if index > 0 {
+            self.html.push("</ol>\n</div>");
+        }
+    }
+
+    fn write_children(&mut self, id: NodeId) {
+        self.trim = Trim::No;
+        self.is_after_line = false;
+        self.is_after_bare_text = false;
+        for child in self.note.children(id) {
+            self.write(child);
+        }
+    }
+
+    /// The first reference has no number of its own.
+    fn push_id(&mut self, start: &str, number: u32, before: u32) {
+        self.html.push(start);
+        self.html.push(Number::decimal(number).text());
+        if before > 0 {
+            self.html.push("-");
+            self.html.push(Number::decimal(before).text());
+        }
+        self.html.push(self.ending.text());
+    }
+
+    /// From a footnote to each of its references.
+    fn push_ways_back(&mut self, footnote: NodeId) {
+        let number = self.footnotes.number(footnote).unwrap_or_default();
+        let index = number.checked_sub(1);
+        let footnote = index.and_then(|index| self.footnotes.all.get(index as usize));
+        for before in 0..footnote.map_or(0, |it| it.references) {
+            if self.html.refusal.is_some() {
+                return;
+            }
+            self.html
+                .push("<a class=\"footnote-backref footnote-link\" href=\"#");
+            self.push_id("fnref-", number, before);
+            self.html.push(concat!(
+                r#"" target="_blank" rel="noopener nofollow">"#,
+                "\u{21a9}\u{fe0e}</a>"
+            ));
+        }
+    }
+
+    /// The number of a footnote, as a link to it.
+    fn reference(&mut self, id: NodeId) {
+        let is_inline = self.note.kind(id) == Kind::InlineFootnote;
+        let target = if is_inline {
+            Some(id)
+        } else {
+            self.note.footnote(id)
+        };
+        if let Some(target) = target.filter(|_| self.inner.is_open) {
+            self.inner_reference(id, target);
+        } else {
+            self.numbered_reference(id, is_inline);
+        }
+        self.close_inline("");
+    }
+
+    fn numbered_reference(&mut self, id: NodeId, is_inline: bool) {
+        let number = self.footnotes.reference(id);
+        self.html.push("<sup class=\"footnote-ref\"");
+        if let Some((number, before)) = number {
+            for name in [" data-footnote-id=\"", " id=\""] {
+                self.html.push(name);
+                self.push_id("fnref-", number, before);
+                self.html.push("\"");
+            }
+        }
+        self.html.push(">");
+        let is_in_link = self.leave_link_with(id, "</sup>");
+        self.html.push("<a class=\"footnote-link\"");
+        if let Some((number, _)) = number {
+            self.html.push(" href=\"#");
+            self.push_id("fn-", number, 0);
+            self.html.push("\"");
+        }
+        let label = lower_case(footnote::label(self.note, id));
+        let label = match label {
+            Ok(label) => label,
+            Err(refusal) => {
+                self.html.refusal = Some(refusal);
+                return;
+            }
+        };
+        match number {
+            Some((number, _)) if is_inline => {
+                // An empty one has none, by `footnotes/malformed-numbered-empty-inline`.
+                if self.note.first_child(id).is_some() {
+                    match footnote::name_of_inline(number) {
+                        Ok(name) => self.html.push_attribute("data-footref", &name),
+                        Err(refusal) => self.html.refusal = Some(refusal),
+                    }
+                }
+            }
+            _ => self.html.push_attribute("data-footref", &label),
+        }
+        self.html
+            .push(r#" target="_blank" rel="noopener nofollow">"#);
+        match number {
+            Some((number, before)) => {
+                self.html.push(Number::decimal(number).text());
+                if before > 0 {
+                    self.html.push("-");
+                    self.html.push(Number::decimal(before).text());
+                }
+            }
+            None => self.html.push_text(&label),
+        }
+        self.html
+            .push(if is_in_link { "</a>" } else { "</a></sup>" });
+    }
+
+    /// One in a footnote that has its text in place.
+    fn inner_reference(&mut self, id: NodeId, target: NodeId) {
+        let Inner { all, numbers, .. } = &mut self.inner;
+        if all.try_reserve(1).is_err() || numbers.try_reserve(1).is_err() {
+            self.html.refusal = Some(Refusal::OutOfMemory);
+            return;
+        }
+        let number = *numbers.entry(target).or_insert(all.len() + 1);
+        if number > all.len() {
+            all.push(target);
+        }
+        let number = Number::decimal(offset(number));
+        self.html.push("<sup id=\"fnref-");
+        self.html.push(number.text());
+        self.html.push("\">");
+        let is_in_link = self.leave_link_with(id, "</sup>");
+        self.html.push("<a href=\"#fn-");
+        self.html.push(number.text());
+        self.html
+            .push(r#"" class="footnote-ref" target="_blank" rel="noopener nofollow">"#);
+        self.html.push(number.text());
+        self.html
+            .push(if is_in_link { "</a>" } else { "</a></sup>" });
+    }
+
     fn start(&mut self, id: NodeId) {
         let kind = self.note.kind(id);
         let text = self.note.source(id);
@@ -202,9 +441,15 @@ impl Writer<'_> {
             self.is_after_line = false;
             self.is_after_bare_text = false;
         }
+        if parent == Some(Kind::FootnoteDefinition) {
+            self.trim = Trim::No;
+            self.is_after_line = false;
+        }
         match kind {
             Kind::Document | Kind::Info | Kind::Target | Kind::Fragment | Kind::Alias => {}
+            Kind::FootnoteReference | Kind::InlineFootnote => self.reference(id),
             Kind::Definition
+            | Kind::FootnoteDefinition
             | Kind::BlockId
             | Kind::Comment
             | Kind::Destination
@@ -434,9 +679,15 @@ impl Writer<'_> {
     /// `in-link-text/wikilink--in-markdown-link`. What is in between ends too. Emphasis starts again after it,
     /// but not strikethrough, by the rules of HTML.
     fn leave_link(&mut self, inner: NodeId) {
+        self.leave_link_with(inner, "");
+    }
+
+    /// `first` ends what was started for the inner one. Says whether there was a link.
+    fn leave_link_with(&mut self, inner: NodeId, first: &str) -> bool {
         let Some(outer) = self.open_link.take() else {
-            return;
+            return false;
         };
+        self.html.push(first);
         // There are at most as many as inlines can be in one another.
         let above = std::iter::successors(self.note.parent(inner), |id| self.note.parent(*id));
         let between: Vec<_> = above.take_while(|id| *id != outer).collect();
@@ -458,6 +709,7 @@ impl Writer<'_> {
                 _ => {}
             }
         }
+        true
     }
 
     /// To a file of the vault.
@@ -641,6 +893,29 @@ impl Writer<'_> {
         });
     }
 
+    /// Whether the links back to the references go into this paragraph. By `footnotes/boundary-note-inline-with-reference-defined-as-inline-only` alone they are there in the second list
+    /// too, if the definition is in both.
+    fn is_end_of_footnote(&self, id: NodeId) -> bool {
+        let parent = self.note.parent(id).map(|id| self.note.kind(id));
+        parent == Some(Kind::FootnoteDefinition) && self.note.next_sibling(id).is_none()
+    }
+
+    /// Without a closing fence, code has the line ending below it too, but only there. By
+    /// `in-footnotes/code-block--unclosed-after-blank-line` and `footnotes/boundary-note-definition-fence-not-indented`.
+    fn is_open_code_of_footnote(&self, code: NodeId) -> bool {
+        let parent = self.note.parent(code).map(|id| self.note.kind(id));
+        let is_open = || {
+            let last = self.note.children(code).last();
+            last.is_some_and(|last| {
+                self.note.kind(last) != Kind::Info
+                    && self.note.span(last).end == self.note.span(code).end
+            })
+        };
+        parent == Some(Kind::FootnoteDefinition)
+            && self.note.kind(code) == Kind::FencedCode
+            && is_open()
+    }
+
     /// The paragraphs of a list without blank lines have no element.
     fn is_bare(&self, id: NodeId) -> bool {
         let mut above = std::iter::successors(self.note.parent(id), |id| self.note.parent(*id));
@@ -670,6 +945,12 @@ impl Writer<'_> {
                     .push(if is_ordered { "\n</ol>" } else { "\n</ul>" });
             }
             Kind::Frontmatter => self.end_code(),
+            Kind::Paragraph if self.is_end_of_footnote(id) => {
+                if let Some(footnote) = self.note.parent(id) {
+                    self.push_ways_back(footnote);
+                }
+                self.html.push("</p>");
+            }
             Kind::Paragraph | Kind::Html => self.html.push("</p>"),
             Kind::Address => self.html.push("</a>"),
             Kind::Emphasis => self.close_inline("</em>"),
@@ -712,6 +993,9 @@ impl Writer<'_> {
                 self.code = Code::No;
                 let has_content = |id| self.note.kind(id) != Kind::Info;
                 if self.note.children(id).take(2).any(has_content) {
+                    self.html.push("\n");
+                }
+                if self.is_open_code_of_footnote(id) {
                     self.html.push("\n");
                 }
                 if self.is_diagram(id) {
@@ -935,9 +1219,12 @@ impl Writer<'_> {
     }
 }
 
-/// Whether the page has anything of this node.
+/// Whether the page has anything of this node, at its place.
 fn is_shown(kind: Kind) -> bool {
-    !matches!(kind, Kind::Definition | Kind::BlockId | Kind::Comment)
+    !matches!(
+        kind,
+        Kind::Definition | Kind::FootnoteDefinition | Kind::BlockId | Kind::Comment
+    )
 }
 
 /// Whether a table is all that the page has, by `tables/boundary-grid-then-comment` and the like. The frontmatter
