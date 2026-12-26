@@ -71,7 +71,7 @@ Notesmith also establishes the session eagerly when the panel opens (so the mode
 
 ## Choosing a Model
 
-Once a session is connected, a **Model** dropdown appears next to the Agent dropdown. It shows the models available for the active agent. Select a different model and the change takes effect immediately for subsequent turns.
+Once a session is connected, a **Model** dropdown appears next to the Agent dropdown. It shows the models available for the active agent. Select a different model and the change takes effect immediately for subsequent turns, and also holds for new conversations with the same agent while the panel is open.
 
 The Model picker is only visible after the session connects successfully. If you don't see it yet, wait for the agent to connect or send your first message.
 
@@ -97,12 +97,12 @@ The toggle button switches between two modes:
 
 | Mode | What the agent can do |
 |---|---|
-| **Read-only** (default) | Read notes, list files, run search and SQL queries. Cannot create, edit, or delete notes. |
+| **Read-only** (default) | Read notes, list files, run search and SQL queries. Notesmith gives it no tools to create, edit, or delete notes. |
 | **Read-write** | Full access: create, edit, and delete notes in the vault. |
 
-**Read-only is the safe default.** The agent can answer most questions — "summarize this note", "what tasks are open?", "find notes about Acme" — without needing write access. Only unlock read-write when you specifically want the agent to make changes.
+**Read-only is the safe default.** The agent can answer most questions — "summarize this note", "what tasks are open?", "find notes about Acme" — without needing write access. Only unlock read-write when you specifically want the agent to make changes. The agent program can have tools of its own. When it asks to use one, you decide, in both modes: see [AI Permissions](ai-permissions.md#read-only-vs-read-write).
 
-Click the toggle to switch. The badge updates immediately and the running session is reconfigured on the fly.
+Click the toggle to switch. The badge updates immediately and the running session is reconfigured on the fly. An answer that is under way ends, as another agent process takes over.
 
 > **Important:** Enabling read-write lets the agent modify your vault notes. Review the agent's proposed actions before enabling it for a new or unfamiliar task. See [AI Permissions](ai-permissions.md) for the full permission model.
 
@@ -149,7 +149,7 @@ ones. Messages that weren't grounded in vault notes show no sources control.
 
 ## Stop and Regenerate
 
-While the agent is replying, the **Send** button becomes a **Stop** button. Click it to cancel the in-flight response immediately.
+While the agent is replying, the **Send** button becomes a **Stop** button. Click it to cancel the in-flight response immediately. This also works while the agent still starts or waits for a permission, which is then refused. It stops the agent program, and your next message starts it again. If the agent can load a conversation, it goes on where it was. What you allowed for the session has to be allowed again.
 
 Once a turn completes, a **↻ Regenerate** link appears below the composer. Click it to re-run the last user message and get a fresh response — useful when the first answer wasn't quite right.
 

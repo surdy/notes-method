@@ -13,6 +13,12 @@
 //! are emitted on `notesmith://agent-permission` and answered back through
 //! [`agent_answer_permission`].
 //!
+//! A session belongs to the page that started it (see [`crate::agent_sessions`]). Only its
+//! window can use it and gets its events. It ends when the window is closed or loads
+//! another page, also while its agent still starts, and a request for permission that is
+//! still open is refused then: nobody could answer it any more. Before the first message
+//! an agent has nothing to ask, so a request is refused at once.
+//!
 //! MCP transport: the active vault is exposed to the agent as an MCP server.
 //! Selection is capability-aware (ADR 0012, Decision 2): an HTTP binding to the
 //! daemon's Streamable HTTP MCP endpoint (`/mcp/<vault>` read-write,
@@ -23,16 +29,16 @@
 //! to the daemon over HTTP) is supplied as a fallback for agents that do not
 //! support HTTP MCP; a **remote** daemon only offers the HTTP binding.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
 use std::path::PathBuf;
-use std::sync::Arc;
-use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, MutexGuard, OnceLock, PoisonError};
 
 use futures::future::BoxFuture;
 use serde::{Deserialize, Serialize};
-use tauri::{AppHandle, Emitter, Manager};
-use tokio::sync::{Mutex, mpsc, oneshot};
+use tauri::{AppHandle, Emitter, EventTarget, Manager, Runtime};
+use tokio::sync::{mpsc, oneshot};
+use tokio::task::JoinHandle;
 
 use notesmith_agent::{
     AcpSession, AgentDescriptor, AgentDiagnosticsLog, AgentEvent, AgentSession, DiagEntry,
@@ -42,6 +48,8 @@ use notesmith_agent::{
 use notesmith_config::{
     AgentEntry, AgentsConfig, CompanionMemoryConfig, McpConfig, McpServerEntry, expand_path_vars,
 };
+
+use crate::agent_sessions::{PendingPermissions, SessionState, Sessions, ended};
 
 /// Event channel carrying normalized [`AgentEvent`]s to the chat panel.
 pub const AGENT_EVENT: &str = "notesmith://agent-event";
@@ -483,6 +491,10 @@ fn validate_companion_cache_entry(
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct StartSessionOptions {
+    /// The id of the session, which the page chooses so that it knows it before the agent
+    /// starts and asks for something. An older page leaves it out.
+    #[serde(default)]
+    session_id: Option<String>,
     vault: String,
     agent: String,
     read_only: bool,
@@ -590,6 +602,8 @@ struct AgentEventPayload {
 struct PermissionPayload {
     session_id: String,
     request_id: String,
+    /// The mode of the agent that asks. The chat may have another one by now.
+    read_only: bool,
     request: PermissionRequestDto,
 }
 
@@ -638,18 +652,39 @@ enum SessionCommand {
         value: String,
         reply: oneshot::Sender<Result<(), String>>,
     },
-    Stop,
 }
 
+/// What the bridge keeps for a session. Dropping it stops the agent.
 struct SessionEntry {
-    commands: mpsc::UnboundedSender<SessionCommand>,
     opts: StartSessionOptions,
+    /// Once the agent has started.
+    live: Option<LiveSession>,
+}
+
+struct LiveSession {
+    commands: mpsc::UnboundedSender<SessionCommand>,
+    pump: JoinHandle<()>,
+}
+
+impl Drop for LiveSession {
+    fn drop(&mut self) {
+        // The task owns the session, which stops the agent process when it is dropped.
+        self.pump.abort();
+    }
+}
+
+impl SessionEntry {
+    fn send(&self, command: SessionCommand) -> Result<(), String> {
+        let live = self.live.as_ref().ok_or("the agent still starts")?;
+        let sent = live.commands.send(command);
+        sent.map_err(|_| "agent session has ended".to_string())
+    }
 }
 
 /// Shared, managed bridge state. Holds the live sessions and the pending
 /// permission prompts awaiting a user answer.
 pub struct AgentBridge {
-    sessions: Mutex<HashMap<String, SessionEntry>>,
+    sessions: std::sync::Mutex<Sessions<SessionEntry>>,
     pending: Arc<PendingPermissions>,
     next_session: AtomicU64,
 }
@@ -657,9 +692,68 @@ pub struct AgentBridge {
 impl AgentBridge {
     pub fn new() -> Self {
         Self {
-            sessions: Mutex::new(HashMap::new()),
-            pending: Arc::new(PendingPermissions::new()),
+            sessions: std::sync::Mutex::default(),
+            pending: Arc::default(),
             next_session: AtomicU64::new(1),
+        }
+    }
+
+    fn sessions(&self) -> MutexGuard<'_, Sessions<SessionEntry>> {
+        self.sessions.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// End the sessions of a window that is closed or loads another page.
+    pub fn leave_page(&self, window: &str) {
+        self.sessions().leave_page(window);
+    }
+
+    /// Start a session for `window` and keep it. `build` makes it, with the state that its
+    /// requests for permission need, and `emit` sends its events.
+    async fn host(
+        &self,
+        window: &str,
+        session_id: &str,
+        opts: StartSessionOptions,
+        build: impl AsyncFnOnce(SessionState) -> Result<AcpSession, String>,
+        emit: impl Fn(AgentEvent) + Send + 'static,
+    ) -> Result<StartSessionResult, String> {
+        let entry = SessionEntry { opts, live: None };
+        let state = self.sessions().begin(window, session_id, entry)?;
+        let start = async {
+            let mut session = build(state.clone()).await?;
+            // Eagerly run the handshake so the model picker is available immediately.
+            session.start().await.map_err(|e| e.to_string())?;
+            Ok(session)
+        };
+        // Leaving `start` stops the agent.
+        let started = tokio::select! {
+            biased;
+            _ = ended(state.clone()) => Err("the session was ended while the agent started".into()),
+            started = start => started,
+        };
+        let mut sessions = self.sessions();
+        let entry = sessions.started(session_id, &state);
+        match (started, entry) {
+            (Ok(session), Some(entry)) => {
+                let result = StartSessionResult {
+                    session_id: session_id.to_string(),
+                    models: session.model_picker().as_ref().map(ModelPickerDto::from),
+                    // The agent's resolved sessionId (fresh or resumed), so the caller can
+                    // persist it per thread for later resume (#262).
+                    acp_session_id: session.agent_session_id(),
+                };
+                let (commands, received) = mpsc::unbounded_channel();
+                let pump = tokio::spawn(run_session(session, received, emit));
+                entry.live = Some(LiveSession { commands, pump });
+                Ok(result)
+            }
+            (Ok(_), None) => Err("the session was ended while the agent started".into()),
+            (Err(error), entry) => {
+                if entry.is_some() {
+                    sessions.end(window, session_id);
+                }
+                Err(error)
+            }
         }
     }
 }
@@ -670,38 +764,18 @@ impl Default for AgentBridge {
     }
 }
 
-/// Registry of in-flight permission prompts keyed by request id.
-struct PendingPermissions {
-    inner: std::sync::Mutex<HashMap<String, oneshot::Sender<PermissionDecision>>>,
-    next_id: AtomicU64,
-}
-
-impl PendingPermissions {
-    fn new() -> Self {
-        Self {
-            inner: std::sync::Mutex::new(HashMap::new()),
-            next_id: AtomicU64::new(1),
-        }
-    }
-
-    fn register(&self, tx: oneshot::Sender<PermissionDecision>) -> String {
-        let id = format!("perm-{}", self.next_id.fetch_add(1, Ordering::Relaxed));
-        if let Ok(mut map) = self.inner.lock() {
-            map.insert(id.clone(), tx);
-        }
-        id
-    }
-
-    fn answer(&self, request_id: &str, decision: PermissionDecision) {
-        let tx = self
-            .inner
-            .lock()
-            .ok()
-            .and_then(|mut m| m.remove(request_id));
-        if let Some(tx) = tx {
-            let _ = tx.send(decision);
-        }
-    }
+/// Send an event to the page of one window, so that it does not show up in the others. The
+/// page listens for its own window too, as Tauri also gives such an event to those that listen
+/// for any. This keeps nothing secret: a page can also listen for the events of another window.
+/// What protects a session is that commands and answers are checked for their window.
+fn send_to_window<R: Runtime>(
+    app: &AppHandle<R>,
+    window: &str,
+    event: &str,
+    payload: impl Serialize + Clone,
+) -> bool {
+    app.emit_to(EventTarget::webview_window(window), event, payload)
+        .is_ok()
 }
 
 // ---------------------------------------------------------------------------
@@ -709,11 +783,14 @@ impl PendingPermissions {
 // ---------------------------------------------------------------------------
 
 /// A [`PermissionDecider`] that surfaces each prompt to the chat panel and
-/// blocks on the user's answer. If the UI is gone (window closed, channel
-/// dropped) it falls back to a safe `Deny`.
+/// blocks on the user's answer. If the UI is gone (window closed, page loaded
+/// again) or the session is stopped it falls back to a safe `Deny`.
 struct BridgeDecider {
     app: AppHandle,
     session_id: String,
+    window: String,
+    read_only: bool,
+    session: SessionState,
     pending: Arc<PendingPermissions>,
 }
 
@@ -721,23 +798,25 @@ impl PermissionDecider for BridgeDecider {
     fn decide(&self, request: PermissionRequest) -> BoxFuture<'static, PermissionDecision> {
         let app = self.app.clone();
         let session_id = self.session_id.clone();
+        let window = self.window.clone();
+        let read_only = self.read_only;
+        let session = self.session.clone();
         let pending = self.pending.clone();
         Box::pin(async move {
-            let (tx, rx) = oneshot::channel();
-            let request_id = pending.register(tx);
-            let payload = PermissionPayload {
-                session_id,
-                request_id,
-                request: PermissionRequestDto {
-                    tool: request.tool,
-                    kind: request.kind,
-                    diff: request.diff.map(DiffPreviewDto::from),
-                },
+            let show = |request_id| {
+                let payload = PermissionPayload {
+                    session_id,
+                    request_id,
+                    read_only,
+                    request: PermissionRequestDto {
+                        tool: request.tool,
+                        kind: request.kind,
+                        diff: request.diff.map(DiffPreviewDto::from),
+                    },
+                };
+                send_to_window(&app, &window, AGENT_PERMISSION, payload)
             };
-            if app.emit(AGENT_PERMISSION, payload).is_err() {
-                return PermissionDecision::Deny;
-            }
-            rx.await.unwrap_or(PermissionDecision::Deny)
+            pending.ask(&window, session, show).await
         })
     }
 }
@@ -1044,6 +1123,7 @@ async fn build_session(
     session_id: &str,
     window_label: &str,
     pending: Arc<PendingPermissions>,
+    state: SessionState,
 ) -> Result<AcpSession, String> {
     let mut session = resolve_session(opts.agent.as_str(), &load_agents_config())?;
     let mcp_config = load_mcp_config();
@@ -1101,6 +1181,9 @@ async fn build_session(
     let decider = Arc::new(BridgeDecider {
         app: app.clone(),
         session_id: session_id.to_string(),
+        window: window_label.to_string(),
+        read_only: opts.read_only,
+        session: state,
         pending,
     });
 
@@ -1128,24 +1211,18 @@ fn vault_root(vault: &str) -> Option<PathBuf> {
 }
 
 /// Drive one session: own the [`AcpSession`] mutably and multiplex outbound
-/// commands against the inbound event stream until the session ends or is
-/// stopped.
+/// commands against the inbound event stream until the session ends. Its
+/// [`LiveSession`] stops it.
 async fn run_session(
     mut session: AcpSession,
     mut commands: mpsc::UnboundedReceiver<SessionCommand>,
-    app: AppHandle,
-    session_id: String,
+    emit: impl Fn(AgentEvent),
 ) {
     loop {
         tokio::select! {
             maybe_event = session.next_event() => {
                 match maybe_event {
-                    Some(event) => {
-                        let _ = app.emit(
-                            AGENT_EVENT,
-                            AgentEventPayload { session_id: session_id.clone(), event },
-                        );
-                    }
+                    Some(event) => emit(event),
                     None => break,
                 }
             }
@@ -1157,13 +1234,7 @@ async fn run_session(
                             None => session.send(&text).await,
                         };
                         if let Err(error) = result {
-                            let _ = app.emit(
-                                AGENT_EVENT,
-                                AgentEventPayload {
-                                    session_id: session_id.clone(),
-                                    event: AgentEvent::Error { message: error.to_string() },
-                                },
-                            );
+                            emit(AgentEvent::Error { message: error.to_string() });
                         }
                     }
                     Some(SessionCommand::SelectModel { value, reply }) => {
@@ -1171,7 +1242,7 @@ async fn run_session(
                             session.select_model(&value).await.map_err(|e| e.to_string()),
                         );
                     }
-                    Some(SessionCommand::Stop) | None => break,
+                    None => break,
                 }
             }
         }
@@ -1182,34 +1253,31 @@ async fn run_session(
 // IPC commands
 // ---------------------------------------------------------------------------
 
-/// Build, eagerly start, and spawn the pump for a session described by `opts`.
-/// Returns the live entry plus the model picker captured at handshake.
+/// Build and start the session described by `opts` for a window.
 async fn spawn_session(
     app: &AppHandle,
     bridge: &AgentBridge,
     session_id: &str,
-    window_label: &str,
+    window: &str,
     opts: StartSessionOptions,
-) -> Result<(SessionEntry, Option<ModelPickerDto>, Option<String>), String> {
-    let mut session =
-        build_session(app, &opts, session_id, window_label, bridge.pending.clone()).await?;
-
-    // Eagerly run the handshake so the model picker is available immediately.
-    session.start().await.map_err(|e| e.to_string())?;
-    let models = session.model_picker().as_ref().map(ModelPickerDto::from);
-    // Capture the agent's resolved sessionId (fresh or resumed) so the caller
-    // can persist it per thread for later resume (#262).
-    let acp_session_id = session.agent_session_id();
-
-    let (tx, rx) = mpsc::unbounded_channel();
-    tokio::spawn(run_session(
-        session,
-        rx,
-        app.clone(),
-        session_id.to_string(),
-    ));
-
-    Ok((SessionEntry { commands: tx, opts }, models, acp_session_id))
+) -> Result<StartSessionResult, String> {
+    let build = {
+        let opts = opts.clone();
+        async move |state| {
+            let pending = bridge.pending.clone();
+            build_session(app, &opts, session_id, window, pending, state).await
+        }
+    };
+    let emit = {
+        let (app, window) = (app.clone(), window.to_string());
+        let session_id = session_id.to_string();
+        move |event| {
+            let session_id = session_id.clone();
+            let payload = AgentEventPayload { session_id, event };
+            send_to_window(&app, &window, AGENT_EVENT, payload);
+        }
+    };
+    bridge.host(window, session_id, opts, build, emit).await
 }
 
 #[tauri::command]
@@ -1291,63 +1359,42 @@ pub async fn agent_start(
     bridge: tauri::State<'_, AgentBridge>,
     opts: StartSessionOptions,
 ) -> Result<StartSessionResult, String> {
-    let session_id = format!(
-        "sess-{}",
-        bridge.next_session.fetch_add(1, Ordering::Relaxed)
-    );
+    let session_id = opts.session_id.clone().unwrap_or_else(|| {
+        let number = bridge.next_session.fetch_add(1, Ordering::Relaxed);
+        format!("sess-{number}")
+    });
 
-    let (entry, models, acp_session_id) =
-        spawn_session(&app, &bridge, &session_id, window.label(), opts).await?;
-
-    bridge
-        .sessions
-        .lock()
-        .await
-        .insert(session_id.clone(), entry);
-
-    Ok(StartSessionResult {
-        session_id,
-        models,
-        acp_session_id,
-    })
+    spawn_session(&app, &bridge, &session_id, window.label(), opts).await
 }
 
 #[tauri::command]
 pub async fn agent_prompt(
+    window: tauri::Window,
     bridge: tauri::State<'_, AgentBridge>,
     session_id: String,
     text: String,
     editor: Option<EditorContextDto>,
 ) -> Result<(), String> {
-    let sessions = bridge.sessions.lock().await;
-    let entry = sessions
-        .get(&session_id)
-        .ok_or_else(|| format!("no such session '{session_id}'"))?;
-    entry
-        .commands
-        .send(SessionCommand::Prompt {
-            text,
-            editor: editor.map(EditorContext::from),
-        })
-        .map_err(|_| "agent session has ended".to_string())
+    let mut sessions = bridge.sessions();
+    let session = sessions.of(window.label(), &session_id)?;
+    session.send(SessionCommand::Prompt {
+        text,
+        editor: editor.map(EditorContext::from),
+    })
 }
 
 #[tauri::command]
 pub async fn agent_select_model(
+    window: tauri::Window,
     bridge: tauri::State<'_, AgentBridge>,
     session_id: String,
     value: String,
 ) -> Result<(), String> {
     let reply_rx = {
-        let sessions = bridge.sessions.lock().await;
-        let entry = sessions
-            .get(&session_id)
-            .ok_or_else(|| format!("no such session '{session_id}'"))?;
+        let mut sessions = bridge.sessions();
+        let session = sessions.of(window.label(), &session_id)?;
         let (reply, reply_rx) = oneshot::channel();
-        entry
-            .commands
-            .send(SessionCommand::SelectModel { value, reply })
-            .map_err(|_| "agent session has ended".to_string())?;
+        session.send(SessionCommand::SelectModel { value, reply })?;
         reply_rx
     };
     reply_rx
@@ -1369,15 +1416,12 @@ pub async fn agent_set_read_only(
     // (and in the daemon transcript); only the agent-side context resets, which
     // is the correct behaviour when tightening or loosening write access.
     let mut opts = {
-        let sessions = bridge.sessions.lock().await;
-        let entry = sessions
-            .get(&session_id)
-            .ok_or_else(|| format!("no such session '{session_id}'"))?;
-        if entry.opts.read_only == read_only {
+        let mut sessions = bridge.sessions();
+        let session = sessions.of(window.label(), &session_id)?;
+        if session.opts.read_only == read_only {
             return Ok(None);
         }
-        let _ = entry.commands.send(SessionCommand::Stop);
-        entry.opts.clone()
+        session.opts.clone()
     };
     opts.read_only = read_only;
     // The rebuild intentionally starts a fresh agent context (see above), so do
@@ -1387,18 +1431,18 @@ pub async fn agent_set_read_only(
     // the frontend can re-bind the thread to it for future resume (#262).
     opts.resume_acp_session_id = None;
 
-    let (entry, _models, acp_session_id) =
-        spawn_session(&app, &bridge, &session_id, window.label(), opts).await?;
-    bridge.sessions.lock().await.insert(session_id, entry);
-    Ok(acp_session_id)
+    // Takes the place of the old agent, which stops. What it still asks is refused.
+    let result = spawn_session(&app, &bridge, &session_id, window.label(), opts).await?;
+    Ok(result.acp_session_id)
 }
 
 #[tauri::command]
 pub async fn agent_answer_permission(
+    window: tauri::Window,
     bridge: tauri::State<'_, AgentBridge>,
     request_id: String,
     decision: String,
-) -> Result<(), String> {
+) -> Result<bool, String> {
     // Map the frontend's decision string to the session policy. "Always Allow"
     // persistence is frontend-orchestrated (the chat store POSTs the grant to
     // the daemon store), so here both "allow_session" and "allow_always" resolve
@@ -1410,18 +1454,17 @@ pub async fn agent_answer_permission(
         "deny" => PermissionDecision::Deny,
         other => return Err(format!("unknown decision '{other}'")),
     };
-    bridge.pending.answer(&request_id, decision);
-    Ok(())
+    // `false`: the request is no longer open, and nothing was allowed.
+    Ok(bridge.pending.answer(window.label(), &request_id, decision))
 }
 
 #[tauri::command]
 pub async fn agent_stop(
+    window: tauri::Window,
     bridge: tauri::State<'_, AgentBridge>,
     session_id: String,
 ) -> Result<(), String> {
-    if let Some(entry) = bridge.sessions.lock().await.remove(&session_id) {
-        let _ = entry.commands.send(SessionCommand::Stop);
-    }
+    bridge.sessions().end(window.label(), &session_id);
     Ok(())
 }
 
@@ -2036,8 +2079,208 @@ mod tests {
         assert_eq!(mcp_config_to_dto(&cfg), dto);
     }
 
+    /// An agent that asks for permission as soon as it gets a session, and then again with
+    /// each message and choice of a mode. It loads a session only if that is allowed. It
+    /// writes the answers to the file `answers`, and never answers `session/new` if there is
+    /// a file `hang`.
+    #[cfg(unix)]
+    const ASKING_AGENT: &str = r#"
+cd "$0"
+say() { printf '{"jsonrpc":"2.0",%s}\n' "$1"; }
+ask() {
+  say '"id":"q","method":"session/request_permission","params":{"sessionId":"s","toolCall":{"toolCallId":"t","title":"Write"},"options":[{"optionId":"yes","name":"Yes","kind":"allow_once"},{"optionId":"no","name":"No","kind":"reject_once"}]}'
+  read -r answer; echo "$answer" >> answers
+}
+while read -r line; do
+  id=$(echo "$line" | sed -E 's/.*"id":("[^"]*"|[0-9]+).*/\1/')
+  case "$line" in
+    *'"initialize"'*) say "\"id\":$id,\"result\":{\"protocolVersion\":1,\"agentCapabilities\":{\"loadSession\":true}}" ;;
+    *'"session/new"'*) touch new; if [ -e hang ]; then exec sleep 1000; fi
+      ask; say "\"id\":$id,\"result\":{\"sessionId\":\"s\",\"modes\":{\"currentModeId\":\"x\",\"availableModes\":[{\"id\":\"x\",\"name\":\"X\"},{\"id\":\"y\",\"name\":\"Y\"}]}}" ;;
+    *'"session/load"'*|*'"session/set_mode"'*) ask
+      case "$answer" in
+        *'"yes"'*) say "\"id\":$id,\"result\":{}" ;;
+        *) say "\"id\":$id,\"error\":{\"code\":-32000,\"message\":\"not allowed\"}" ;;
+      esac ;;
+    *'"session/prompt"'*) ask; say "\"id\":$id,\"result\":{\"stopReason\":\"end_turn\"}" ;;
+  esac
+done
+"#;
+
+    #[cfg(unix)]
+    struct TestDecider(
+        Arc<PendingPermissions>,
+        SessionState,
+        mpsc::UnboundedSender<String>,
+    );
+
+    #[cfg(unix)]
+    impl PermissionDecider for TestDecider {
+        fn decide(&self, _: PermissionRequest) -> BoxFuture<'static, PermissionDecision> {
+            let (pending, state, shown) = (self.0.clone(), self.1.clone(), self.2.clone());
+            Box::pin(async move { pending.ask("a", state, |id| shown.send(id).is_ok()).await })
+        }
+    }
+
+    /// Start the agent above as `s` in the window `a`, and load the session `resume`.
+    #[cfg(unix)]
+    async fn host_asking_agent(
+        bridge: &AgentBridge,
+        dir: &std::path::Path,
+        shown: mpsc::UnboundedSender<String>,
+        events: mpsc::UnboundedSender<AgentEvent>,
+        resume: Option<&str>,
+    ) -> Result<StartSessionResult, String> {
+        let build = async |state| {
+            let args = ["-c", ASKING_AGENT, dir.to_str().unwrap()].map(String::from);
+            let decider = TestDecider(bridge.pending.clone(), state, shown);
+            Ok(AcpSession::new("sh", args.to_vec())
+                .with_permission_decider(Arc::new(decider))
+                .resume_from(resume.map(String::from)))
+        };
+        let emit = move |event| drop(events.send(event));
+        let opts = session_opts("work", true);
+        soon(bridge.host("a", "s", opts, build, emit)).await
+    }
+
+    async fn soon<T>(what: impl Future<Output = T>) -> T {
+        let limit = std::time::Duration::from_secs(20);
+        let result = tokio::time::timeout(limit, what).await;
+        result.expect("it waits for ever")
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn requests_are_shown_from_the_start_on() {
+        let dir = tempfile::tempdir().unwrap();
+        let bridge = AgentBridge::new();
+        let (shown, mut requests) = mpsc::unbounded_channel::<String>();
+        let (events, mut emitted) = mpsc::unbounded_channel();
+        let once = PermissionDecision::AllowOnce;
+        let mut allow = async || {
+            let request = soon(requests.recv()).await.unwrap();
+            assert!(!bridge.pending.answer("b", &request, once));
+            assert!(bridge.pending.answer("a", &request, once));
+        };
+        let start = host_asking_agent(&bridge, dir.path(), shown, events, None);
+        let (result, ()) = tokio::join!(start, allow());
+        assert_eq!(result.unwrap().acp_session_id.as_deref(), Some("s"));
+
+        // Before the first message.
+        let (reply, chosen) = oneshot::channel();
+        let value = "y".to_string();
+        let choice = SessionCommand::SelectModel { value, reply };
+        let sent = bridge.sessions().of("a", "s").unwrap().send(choice);
+        sent.unwrap();
+        allow().await;
+        soon(chosen).await.unwrap().unwrap();
+
+        let prompt = || SessionCommand::Prompt {
+            text: "hi".to_string(),
+            editor: None,
+        };
+        assert!(bridge.sessions().of("b", "s").is_err());
+        let sent = bridge.sessions().of("a", "s").unwrap().send(prompt());
+        sent.unwrap();
+        allow().await;
+        while !matches!(soon(emitted.recv()).await, Some(AgentEvent::Done { .. })) {}
+        let answers = std::fs::read_to_string(dir.path().join("answers")).unwrap();
+        assert_eq!(answers.matches("\"yes\"").count(), 3, "{answers}");
+
+        // The window is closed: the agent stops, and with it the events.
+        bridge.leave_page("a");
+        while soon(emitted.recv()).await.is_some() {}
+        assert!(bridge.sessions().of("a", "s").is_err());
+    }
+
+    /// The page saves the id that it gets, so a new session would take the place of the
+    /// conversation that the agent still has.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_saved_session_is_loaded_if_that_is_allowed_and_kept_if_not() {
+        for allowed in [true, false] {
+            let dir = tempfile::tempdir().unwrap();
+            let bridge = AgentBridge::new();
+            let (shown, mut requests) = mpsc::unbounded_channel::<String>();
+            let (events, _emitted) = mpsc::unbounded_channel();
+            let start = host_asking_agent(&bridge, dir.path(), shown, events, Some("saved"));
+            let answer = async {
+                let request = soon(requests.recv()).await.unwrap();
+                let decision = if allowed {
+                    PermissionDecision::AllowOnce
+                } else {
+                    PermissionDecision::Deny
+                };
+                assert!(bridge.pending.answer("a", &request, decision));
+            };
+            let (result, ()) = tokio::join!(start, answer);
+            if allowed {
+                assert_eq!(result.unwrap().acp_session_id.as_deref(), Some("saved"));
+            } else {
+                let error = result.unwrap_err();
+                assert!(error.contains("was refused"), "{error}");
+            }
+            assert!(!dir.path().join("new").exists());
+        }
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_start_ends_with_its_window_or_session() {
+        for close in [true, false] {
+            let dir = tempfile::tempdir().unwrap();
+            std::fs::write(dir.path().join("hang"), "").unwrap();
+            let bridge = AgentBridge::new();
+            let (shown, _requests) = mpsc::unbounded_channel();
+            let (events, mut emitted) = mpsc::unbounded_channel();
+            let start = host_asking_agent(&bridge, dir.path(), shown, events, None);
+            let end = async {
+                while !dir.path().join("new").exists() {
+                    tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+                }
+                if close {
+                    bridge.leave_page("a");
+                } else {
+                    bridge.sessions().end("a", "s");
+                }
+            };
+            let (result, ()) = tokio::join!(start, end);
+            assert!(result.unwrap_err().contains("ended"));
+            assert!(bridge.sessions().of("a", "s").is_err());
+            assert!(soon(emitted.recv()).await.is_none());
+        }
+    }
+
+    #[tokio::test]
+    async fn a_start_that_fails_leaves_nothing() {
+        let bridge = AgentBridge::new();
+        let build = async |_| Err("no such agent".to_string());
+        let result = bridge.host("a", "s", session_opts("work", true), build, |_| {});
+        assert_eq!(result.await.unwrap_err(), "no such agent");
+        assert!(bridge.sessions().of("a", "s").is_err());
+    }
+
+    #[test]
+    fn events_go_to_the_window_of_the_session() {
+        use tauri::Listener;
+
+        let app = tauri::test::mock_app();
+        let (heard, events) = std::sync::mpsc::channel();
+        for label in ["a", "b"] {
+            let url = tauri::WebviewUrl::default();
+            let window = tauri::WebviewWindowBuilder::new(&app, label, url);
+            let heard = heard.clone();
+            window.build().unwrap().listen(AGENT_EVENT, move |_| {
+                heard.send(label).unwrap();
+            });
+        }
+        assert!(send_to_window(app.handle(), "a", AGENT_EVENT, "x"));
+        assert_eq!(events.try_iter().collect::<Vec<_>>(), ["a"]);
+    }
+
     fn session_opts(vault: &str, read_only: bool) -> StartSessionOptions {
         StartSessionOptions {
+            session_id: None,
             vault: vault.to_string(),
             agent: "copilot".to_string(),
             read_only,

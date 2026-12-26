@@ -24,6 +24,8 @@ import type {
 export interface PermissionEvent {
 	sessionId: string;
 	requestId: string;
+	/** The mode of the agent that asks. The chat may have another one by now. */
+	readOnly: boolean;
 	request: PermissionRequest;
 }
 
@@ -40,7 +42,8 @@ export interface AgentClient {
 	 * caller can re-bind the thread for resume, or `null` if there was no change.
 	 */
 	setReadOnly(sessionId: string, readOnly: boolean): Promise<string | null>;
-	answerPermission(requestId: string, decision: PermissionDecision): Promise<void>;
+	/** Resolves to `false` if the request is no longer open, so nothing was allowed. */
+	answerPermission(requestId: string, decision: PermissionDecision): Promise<boolean>;
 	stop(sessionId: string): Promise<void>;
 	/** Run on-demand agent-discovery diagnostics (ADR 0013, decision 5). */
 	agentDiagnostics(): Promise<DiagnosticsReport>;
@@ -85,17 +88,37 @@ export function resolveTauriBridge(): TauriBridge | null {
 	const w = globalThis as unknown as {
 		__TAURI__?: {
 			core?: { invoke?: TauriBridge['invoke'] };
-			event?: { listen?: TauriBridge['listen'] };
+			event?: {
+				listen?: (
+					event: string,
+					handler: (event: unknown) => void,
+					options?: { target: string }
+				) => Promise<() => void>;
+			};
+			webviewWindow?: { getCurrentWebviewWindow?: () => { label?: string } };
 		};
 	};
 	const invoke = w.__TAURI__?.core?.invoke;
-	const listen = w.__TAURI__?.event?.listen;
-	if (!invoke || !listen) return null;
-	return { invoke: invoke.bind(w.__TAURI__!.core), listen: listen.bind(w.__TAURI__!.event) };
+	const events = w.__TAURI__?.event;
+	if (!invoke || !events?.listen) return null;
+	// Without its own window as the target, a page also gets what is sent to the others. This
+	// only sorts the events: the desktop app checks the window of commands and answers.
+	const label = w.__TAURI__?.webviewWindow?.getCurrentWebviewWindow?.().label;
+	return {
+		invoke: invoke.bind(w.__TAURI__!.core),
+		listen: (event, handler) => events.listen!(event, handler, label ? { target: label } : undefined)
+	};
 }
 
 /** Agent client backed by Tauri IPC commands + events. */
 export class TauriAgentClient implements AgentClient {
+	/** Settled when the page gets the events that it asked for. */
+	private readonly listening: Promise<void>[] = [];
+	/** Sessions whose start waits for that. */
+	private readonly waiting = new Set<string>();
+	/** How many want to know what an agent asks. */
+	private asked = 0;
+
 	constructor(private readonly bridge: TauriBridge) {}
 
 	available(): boolean {
@@ -107,6 +130,18 @@ export class TauriAgentClient implements AgentClient {
 	}
 
 	async startSession(opts: StartSessionOptions): Promise<StartSessionResult> {
+		// The agent may ask for something at once, and waits until the page answers.
+		this.waiting.add(opts.sessionId);
+		try {
+			await Promise.all(this.listening);
+		} catch (err) {
+			this.waiting.delete(opts.sessionId);
+			throw err;
+		}
+		// Nobody would answer the agent if the chat was left meanwhile.
+		if (!this.waiting.delete(opts.sessionId) || this.asked === 0) {
+			throw new Error('The chat was left before the agent started.');
+		}
 		return (await this.bridge.invoke('agent_start', { opts })) as StartSessionResult;
 	}
 
@@ -125,11 +160,16 @@ export class TauriAgentClient implements AgentClient {
 		})) as string | null;
 	}
 
-	async answerPermission(requestId: string, decision: PermissionDecision): Promise<void> {
-		await this.bridge.invoke('agent_answer_permission', { requestId, decision });
+	async answerPermission(requestId: string, decision: PermissionDecision): Promise<boolean> {
+		return (await this.bridge.invoke('agent_answer_permission', {
+			requestId,
+			decision
+		})) as boolean;
 	}
 
 	async stop(sessionId: string): Promise<void> {
+		// The desktop app does not know a session yet that was not started.
+		if (this.waiting.delete(sessionId)) return;
 		await this.bridge.invoke('agent_stop', { sessionId });
 	}
 
@@ -166,35 +206,36 @@ export class TauriAgentClient implements AgentClient {
 	}
 
 	onEvent(cb: (sessionId: string, event: AgentEvent) => void): () => void {
-		let unlisten: (() => void) | null = null;
-		let disposed = false;
-		void this.bridge
-			.listen(AGENT_EVENT, (event) => {
-				const p = eventPayload(event) as { sessionId: string; event: AgentEvent } | undefined;
-				if (p) cb(p.sessionId, p.event);
-			})
-			.then((fn) => {
-				if (disposed) fn();
-				else unlisten = fn;
-			});
-		return () => {
-			disposed = true;
-			unlisten?.();
-		};
+		return this.subscribe(AGENT_EVENT, (payload) => {
+			const p = payload as { sessionId: string; event: AgentEvent } | undefined;
+			if (p) cb(p.sessionId, p.event);
+		});
 	}
 
 	onPermission(cb: (event: PermissionEvent) => void): () => void {
+		const unsubscribe = this.subscribe(AGENT_PERMISSION, (payload) => {
+			const p = payload as PermissionEvent | undefined;
+			if (p) cb(p);
+		});
+		let disposed = false;
+		this.asked += 1;
+		return () => {
+			if (!disposed) this.asked -= 1;
+			disposed = true;
+			unsubscribe();
+		};
+	}
+
+	private subscribe(event: string, handler: (payload: unknown) => void): () => void {
 		let unlisten: (() => void) | null = null;
 		let disposed = false;
-		void this.bridge
-			.listen(AGENT_PERMISSION, (event) => {
-				const p = eventPayload(event) as PermissionEvent | undefined;
-				if (p) cb(p);
-			})
-			.then((fn) => {
-				if (disposed) fn();
-				else unlisten = fn;
-			});
+		const listening = this.bridge.listen(event, (e) => handler(eventPayload(e))).then((fn) => {
+			if (disposed) fn();
+			else unlisten = fn;
+		});
+		// The start of a session tells the error.
+		listening.catch(() => {});
+		this.listening.push(listening);
 		return () => {
 			disposed = true;
 			unlisten?.();
@@ -218,7 +259,9 @@ export class UnavailableAgentClient implements AgentClient {
 	async setReadOnly(): Promise<string | null> {
 		return null;
 	}
-	async answerPermission(): Promise<void> {}
+	async answerPermission(): Promise<boolean> {
+		return false;
+	}
 	async stop(): Promise<void> {}
 	async agentDiagnostics(): Promise<DiagnosticsReport> {
 		throw new Error('Agent diagnostics are unavailable outside the desktop app.');

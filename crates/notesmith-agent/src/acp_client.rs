@@ -6,18 +6,22 @@
 //! `terminal/*` requests itself rather than leaving them unadvertised. Every
 //! path is **scoped to the vault directory** and writes/terminals are refused
 //! in read-only sessions, so enabling local I/O never escapes the active vault
-//! or defeats the read-only scope. When local I/O is off, every handler reports
+//! or defeats the read-only scope. A file is only replaced if the agent has read
+//! all of it and nobody changed it since. The settings folders of Notesmith,
+//! Obsidian and git are out of reach for `fs/*`, but not for the commands that
+//! run in a terminal. When local I/O is off, every handler reports
 //! "method not found" — defense in depth behind the unadvertised capabilities.
 //!
 //! Per ADR 0009 every handler is tolerant: malformed params yield a JSON-RPC
 //! error response, never a panic.
 
 use std::collections::HashMap;
-use std::io::{ErrorKind, Write};
+use std::io::{self, ErrorKind, Read};
+use std::ops::Range;
 use std::path::{Component, Path, PathBuf};
 use std::process::Stdio;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, PoisonError};
 use std::time::Duration;
 
 use agent_client_protocol::Error;
@@ -27,6 +31,8 @@ use agent_client_protocol::schema::{
     TerminalExitStatus, TerminalId, TerminalOutputRequest, TerminalOutputResponse,
     WaitForTerminalExitRequest, WriteTextFileRequest, WriteTextFileResponse,
 };
+use notesmith_core::is_reserved_folder;
+use notesmith_vault::change_file;
 use tokio::io::AsyncReadExt;
 use tokio::process::Command;
 use tokio::sync::{Mutex, Notify};
@@ -70,6 +76,8 @@ pub(crate) struct LocalIoHandler {
     cwd: PathBuf,
     terminals: Mutex<HashMap<String, Terminal>>,
     next_terminal: AtomicU64,
+    /// The files that the agent has read or written in this session.
+    known: std::sync::Mutex<HashMap<PathBuf, KnownFile>>,
     /// [`OUTPUT_GRACE`], except in tests.
     output_grace: Duration,
 }
@@ -85,6 +93,7 @@ impl LocalIoHandler {
             cwd,
             terminals: Mutex::new(HashMap::new()),
             next_terminal: AtomicU64::new(1),
+            known: std::sync::Mutex::default(),
             output_grace: OUTPUT_GRACE,
         }
     }
@@ -110,10 +119,27 @@ impl LocalIoHandler {
     pub(crate) fn fs_read(&self, req: &ReadTextFileRequest) -> Result<ReadTextFileResponse, Error> {
         self.require_local_io("fs/read_text_file")?;
         let path = self.resolve_within_vault(&req.path)?;
-        let content = std::fs::read_to_string(&path)
-            .map_err(|error| internal(format!("read failed: {error}")))?;
+        let content = self.read_resolved(&path)?;
+        self.learn(path, &content, req.line, req.limit);
         let sliced = slice_lines(&content, req.line, req.limit);
         Ok(ReadTextFileResponse::new(sliced))
+    }
+
+    /// The content of the file at a path that [`Self::resolve_within_vault`] returned.
+    fn read_resolved(&self, path: &Path) -> Result<String, Error> {
+        let failed = |error| internal(format!("read failed: {error}"));
+        let mut file = std::fs::File::open(path).map_err(|error| {
+            if error.kind() == ErrorKind::NotFound {
+                // Now the agent knows that it is gone, and may create a new one.
+                self.known_files().remove(path);
+            }
+            failed(error)
+        })?;
+        // A folder can have become a link since the path was resolved.
+        self.check_opened(&file, path)?;
+        let mut content = String::new();
+        file.read_to_string(&mut content).map_err(failed)?;
+        Ok(content)
     }
 
     pub(crate) fn fs_write(
@@ -122,14 +148,69 @@ impl LocalIoHandler {
     ) -> Result<WriteTextFileResponse, Error> {
         self.require_local_io("fs/write_text_file")?;
         self.require_writable("fs/write_text_file")?;
+        let failed = |error| internal(format!("write failed: {error}"));
         let path = self.resolve_within_vault(&req.path)?;
-        if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent)
-                .map_err(|error| internal(format!("write failed: {error}")))?;
+        // The whole file is replaced, so the agent must know all that it takes away.
+        let known = self
+            .known_files()
+            .get(&path)
+            .map(|known| (known.hash, known.is_whole()));
+        // Asked again under the lock, as a folder can become a link while the write waits for
+        // it. What is left is the moment between this look and the rename right after it. Before
+        // the lock, the new text can also be for a moment in a file of its own where the link
+        // leads, and the folders for a new file can be made there.
+        let moved = std::cell::Cell::new(None);
+        let changed = change_file(&path, req.content.as_bytes(), |existing| {
+            let real = real_path(&path).map_err(unresolved);
+            if let Err(error) = real.and_then(|real| self.check_real(&real)) {
+                moved.set(Some(error));
+                return false;
+            }
+            match (existing, known) {
+                (Some(existing), Some((hash, true))) => blake3::hash(existing) == hash,
+                (None, None) => true,
+                _ => false,
+            }
+        })
+        .map_err(failed)?;
+        if let Some(error) = moved.take() {
+            return Err(error);
         }
-        replace_file(&path, req.content.as_bytes())
-            .map_err(|error| internal(format!("write failed: {error}")))?;
+        if !changed {
+            return Err(internal(match known {
+                None => {
+                    "write refused: the file exists, and this session has not read it. Read it first"
+                }
+                Some((_, false)) => {
+                    "write refused: this session has read only a part of the file. Read all of it first"
+                }
+                Some((_, true)) => {
+                    "write refused: the file was changed, moved or deleted since this session read it. Read it again, and then make the change in the new text"
+                }
+            }));
+        }
+        // Where the case of letters does not matter, a new file can have another path now.
+        let path = real_path(&path).unwrap_or(path);
+        self.learn(path, &req.content, None, None);
         Ok(WriteTextFileResponse::new())
+    }
+
+    fn known_files(&self) -> std::sync::MutexGuard<'_, HashMap<PathBuf, KnownFile>> {
+        self.known.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// The agent gets these lines of a file with this content.
+    fn learn(&self, path: PathBuf, content: &str, line: Option<u32>, limit: Option<u32>) {
+        let mut file = KnownFile::new(content);
+        let mut files = self.known_files();
+        if let Some(before) = files.remove(&path)
+            && before.hash == file.hash
+        {
+            file = before;
+        }
+        let count = file.lines.len();
+        file.lines[line_range(count, line, limit)].fill(true);
+        files.insert(path, file);
     }
 
     pub(crate) async fn terminal_create(
@@ -267,6 +348,10 @@ impl LocalIoHandler {
     /// Resolve `raw` (absolute or relative to the vault) and guarantee it stays
     /// within the vault directory; symlink-free lexical normalization defends
     /// against `..` traversal even for paths that do not yet exist.
+    ///
+    /// The answer has no links in it, see [`real_path`]. Links may lead out of the
+    /// vault, but neither they nor the path itself into a settings folder, as far as
+    /// [`Self::check_real`] can tell.
     fn resolve_within_vault(&self, raw: &Path) -> Result<PathBuf, Error> {
         let joined = if raw.is_absolute() {
             raw.to_path_buf()
@@ -274,12 +359,171 @@ impl LocalIoHandler {
             self.cwd.join(raw)
         };
         let normalized = normalize_lexical(&joined);
-        if normalized.starts_with(&self.cwd) {
-            Ok(normalized)
-        } else {
-            Err(invalid("path escapes the vault directory"))
+        let Ok(inside) = normalized.strip_prefix(&self.cwd) else {
+            return Err(invalid("path escapes the vault directory"));
+        };
+        if has_settings_folder(inside) {
+            return Err(in_settings_folder());
+        }
+        let real = real_path(&normalized).map_err(unresolved)?;
+        self.check_real(&real)?;
+        Ok(real)
+    }
+
+    /// Guard: a path without links does not lead to a settings folder.
+    fn check_real(&self, real: &Path) -> Result<(), Error> {
+        let root = real_path(&self.cwd).map_err(unresolved)?;
+        // The vault itself may be in such a folder.
+        let inside = real.strip_prefix(&root).unwrap_or(real);
+        if has_settings_folder(inside) || self.is_in_linked_settings(real) {
+            return Err(in_settings_folder());
+        }
+        match std::fs::metadata(real) {
+            Ok(metadata) => self.check_other_names(&metadata),
+            // There is no file yet, or reading it tells the error.
+            Err(_) => Ok(()),
         }
     }
+
+    /// [`Self::check_real`] for a file that was opened at `path`, whatever is there now.
+    fn check_opened(&self, file: &std::fs::File, path: &Path) -> Result<(), Error> {
+        let opened = file.metadata().map_err(unresolved)?;
+        self.check_other_names(&opened)?;
+        #[cfg(target_os = "linux")]
+        {
+            use std::os::fd::AsRawFd;
+
+            let link = format!("/proc/self/fd/{}", file.as_raw_fd());
+            if let Ok(real) = std::fs::read_link(link) {
+                return self.check_real(&real);
+            }
+        }
+        // The path must still lead to this file. A folder that is a link only for the moment of
+        // the opening is not noticed here.
+        let real = real_path(path).map_err(unresolved)?;
+        self.check_real(&real)?;
+        let now = std::fs::metadata(&real).map_err(unresolved)?;
+        if is_same_file(&opened, &now) {
+            Ok(())
+        } else {
+            Err(internal("the file was replaced meanwhile. Read it again"))
+        }
+    }
+
+    /// Guard: the file is not also one of a settings folder, by a hard link.
+    ///
+    /// Most files have one name, and nothing is looked up for them. For the others this looks
+    /// at the first levels of the settings folders right in the vault, where the settings,
+    /// hooks and plugins are, but not at the data right in `.git`.
+    #[cfg(unix)]
+    fn check_other_names(&self, metadata: &std::fs::Metadata) -> Result<(), Error> {
+        use std::fs::Metadata;
+        use std::os::unix::fs::MetadataExt;
+
+        const DEPTH: usize = 3;
+        const DATA_OF_GIT: [&str; 4] = ["objects", "refs", "logs", "lfs"];
+
+        /// Whether the file is at the path or below it. What was removed meanwhile does not
+        /// count, but what cannot be looked at is an error.
+        fn has(path: &Path, depth: usize, skip: &[&str], file: &Metadata) -> io::Result<bool> {
+            let found = || {
+                let metadata = std::fs::symlink_metadata(path)?;
+                if !metadata.is_dir() {
+                    return Ok(is_same_file(&metadata, file));
+                }
+                if depth == 0 {
+                    return Ok(false);
+                }
+                for entry in std::fs::read_dir(path)? {
+                    let entry = entry?;
+                    if !skip.iter().any(|name| entry.file_name() == *name)
+                        && has(&entry.path(), depth - 1, &[], file)?
+                    {
+                        return Ok(true);
+                    }
+                }
+                Ok(false)
+            };
+            found().or_else(|error: io::Error| match error.kind() {
+                ErrorKind::NotFound => Ok(false),
+                _ => Err(error),
+            })
+        }
+
+        if metadata.is_dir() || metadata.nlink() < 2 {
+            return Ok(());
+        }
+        let unknown = |error| {
+            internal(format!(
+                "the file has several names, and whether one of them is in a settings folder \
+                 cannot be seen: {error}"
+            ))
+        };
+        for (name, folder) in self.settings_folders().map_err(unknown)? {
+            let folder = match folder {
+                Err(error) if error.kind() == ErrorKind::NotFound => continue,
+                folder => folder.map_err(unknown)?,
+            };
+            let is_git = name.eq_ignore_ascii_case(".git");
+            let skip: &[&str] = if is_git { &DATA_OF_GIT } else { &[] };
+            if has(&folder, DEPTH, skip, metadata).map_err(unknown)? {
+                return Err(in_settings_folder());
+            }
+        }
+        Ok(())
+    }
+
+    #[cfg(not(unix))]
+    fn check_other_names(&self, _: &std::fs::Metadata) -> Result<(), Error> {
+        Ok(())
+    }
+
+    /// Whether `real` is in a settings folder that is a link to a folder with another name.
+    /// Only for those right in the vault: to find the others, each access would have to go
+    /// through all folders.
+    fn is_in_linked_settings(&self, real: &Path) -> bool {
+        let mut folders = self.settings_folders().into_iter().flatten();
+        folders.any(|(_, folder)| folder.is_ok_and(|folder| real.starts_with(folder)))
+    }
+
+    /// The settings folders right in the vault: the name, and the path without links.
+    fn settings_folders(&self) -> io::Result<Vec<(String, io::Result<PathBuf>)>> {
+        let mut folders = Vec::new();
+        for entry in std::fs::read_dir(&self.cwd)? {
+            let entry = entry?;
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if is_reserved_folder(&name) {
+                folders.push((name, entry.path().canonicalize()));
+            }
+        }
+        Ok(folders)
+    }
+}
+
+fn unresolved(error: std::io::Error) -> Error {
+    internal(format!("cannot resolve the path: {error}"))
+}
+
+fn in_settings_folder() -> Error {
+    invalid("agents have no access to the settings folders of Notesmith, Obsidian and git")
+}
+
+#[cfg(unix)]
+fn is_same_file(a: &std::fs::Metadata, b: &std::fs::Metadata) -> bool {
+    use std::os::unix::fs::MetadataExt;
+
+    (a.dev(), a.ino()) == (b.dev(), b.ino())
+}
+
+#[cfg(not(unix))]
+fn is_same_file(a: &std::fs::Metadata, b: &std::fs::Metadata) -> bool {
+    (a.len(), a.modified().ok()) == (b.len(), b.modified().ok())
+}
+
+/// Whether the path leads into a folder of Notesmith, Obsidian or git, at any depth.
+fn has_settings_folder(path: &Path) -> bool {
+    path.components()
+        .any(|component| is_reserved_folder(&component.as_os_str().to_string_lossy()))
 }
 
 /// Await a terminal's exit on its shared handles, off the connection's dispatch
@@ -436,50 +680,53 @@ fn normalize_lexical(path: &Path) -> PathBuf {
     out
 }
 
-/// Give a file new content in one step, so that nobody reads half of it and a failure leaves the
-/// old one. The file keeps its permissions, and a link keeps leading to it.
-fn replace_file(path: &Path, content: &[u8]) -> std::io::Result<()> {
-    let path = match path.canonicalize() {
-        Ok(real) => real,
-        Err(error) if error.kind() == ErrorKind::NotFound => path.to_path_buf(),
-        Err(error) => return Err(error),
-    };
-    // Replacing a file needs no right to write to it, but this must not write more than before.
-    let permissions = match std::fs::OpenOptions::new().write(true).open(&path) {
-        Ok(file) => Some(file.metadata()?.permissions()),
-        Err(error) if error.kind() == ErrorKind::NotFound => None,
-        Err(error) => return Err(error),
-    };
-    let mut builder = tempfile::Builder::new();
-    // Hidden and not a note, as the temporary files of the vault.
-    builder.prefix(".new-note.notesmith-").suffix(".tmp");
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        // As for any new file. The umask takes away what it takes from others.
-        builder.permissions(std::fs::Permissions::from_mode(0o666));
+/// The path without links, also for a file that is not there yet. Two spellings of a name that
+/// lead to one file get the same path, where the case of letters does not matter.
+fn real_path(path: &Path) -> std::io::Result<PathBuf> {
+    match path.canonicalize() {
+        Err(error) if error.kind() == ErrorKind::NotFound => {}
+        result => return result,
     }
-    let mut temp = builder.tempfile_in(path.parent().unwrap_or(Path::new(".")))?;
-    temp.write_all(content)?;
-    if let Some(permissions) = permissions {
-        temp.as_file().set_permissions(permissions)?;
+    match (path.parent(), path.file_name()) {
+        (Some(folder), Some(name)) => Ok(real_path(folder)?.join(name)),
+        _ => Ok(path.to_path_buf()),
     }
-    temp.persist(&path)?;
-    Ok(())
 }
 
-/// Return at most `limit` lines starting at 1-based `line` from `content`.
+/// What the agent knows of a file: which content it was, and which lines of it it has got.
+struct KnownFile {
+    hash: blake3::Hash,
+    lines: Vec<bool>,
+}
+
+impl KnownFile {
+    fn new(content: &str) -> Self {
+        Self {
+            hash: blake3::hash(content.as_bytes()),
+            lines: vec![false; content.split_inclusive('\n').count()],
+        }
+    }
+
+    fn is_whole(&self) -> bool {
+        self.lines.iter().all(|known| *known)
+    }
+}
+
+/// The lines that are asked for, of a file with so many of them.
+fn line_range(count: usize, line: Option<u32>, limit: Option<u32>) -> Range<usize> {
+    let start = (line.unwrap_or(1).max(1) as usize - 1).min(count);
+    let end = limit.map_or(count, |limit| start.saturating_add(limit as usize));
+    start..end.min(count)
+}
+
+/// Return at most `limit` lines starting at 1-based `line` from `content`, with their ends as
+/// they are in the file: an agent that has got all parts can write back the same text.
 fn slice_lines(content: &str, line: Option<u32>, limit: Option<u32>) -> String {
     if line.is_none() && limit.is_none() {
         return content.to_string();
     }
-    let start = line.unwrap_or(1).max(1) as usize - 1;
-    let lines: Vec<&str> = content.lines().collect();
-    let selected: Vec<&str> = match limit {
-        Some(limit) => lines.into_iter().skip(start).take(limit as usize).collect(),
-        None => lines.into_iter().skip(start).collect(),
-    };
-    selected.join("\n")
+    let lines: Vec<&str> = content.split_inclusive('\n').collect();
+    lines[line_range(lines.len(), line, limit)].concat()
 }
 
 #[cfg(test)]
@@ -517,7 +764,7 @@ mod tests {
                 json!({ "sessionId": "s", "path": "n.md", "line": 2, "limit": 2 }),
             ))
             .expect("read ok");
-        assert_eq!(response.content, "b\nc");
+        assert_eq!(response.content, "b\nc\n");
     }
 
     #[test]
@@ -585,6 +832,10 @@ mod tests {
         let elsewhere = tempfile::tempdir().unwrap();
         let handler = LocalIoHandler::new(true, false, dir.path().to_path_buf());
         let write = |path: &str, content: &str| {
+            if dir.path().join(path).exists() {
+                let json = json!({ "sessionId": "s", "path": path });
+                handler.fs_read(&read_req(json)).expect("read ok");
+            }
             let json = json!({ "sessionId": "s", "path": path, "content": content });
             handler.fs_write(&write_req(json)).expect("write ok");
         };
@@ -627,12 +878,515 @@ mod tests {
         std::fs::set_permissions(&note, permissions).unwrap();
         let is_root = std::fs::OpenOptions::new().write(true).open(&note).is_ok();
 
+        let json = json!({ "sessionId": "s", "path": "n.md" });
+        handler.fs_read(&read_req(json)).expect("read ok");
         let json = json!({ "sessionId": "s", "path": "n.md", "content": "new" });
         let result = handler.fs_write(&write_req(json));
         if !is_root {
             result.expect_err("read-only");
             assert_eq!(std::fs::read_to_string(&note).unwrap(), "old");
         }
+    }
+
+    /// A session with local files in a vault, and what it does there.
+    struct Files {
+        dir: tempfile::TempDir,
+        handler: LocalIoHandler,
+    }
+
+    impl Files {
+        fn new() -> Self {
+            let dir = tempfile::tempdir().unwrap();
+            let root = dir.path().canonicalize().unwrap();
+            let handler = LocalIoHandler::new(true, false, root);
+            Self { dir, handler }
+        }
+
+        /// Not by the agent.
+        fn save(&self, path: &str, content: &str) {
+            std::fs::write(self.dir.path().join(path), content).unwrap();
+        }
+
+        fn saved(&self, path: &str) -> String {
+            std::fs::read_to_string(self.dir.path().join(path)).unwrap()
+        }
+
+        fn read(&self, path: &str) -> Result<String, Error> {
+            self.read_lines(path, None, None)
+        }
+
+        fn read_lines(
+            &self,
+            path: &str,
+            line: Option<u32>,
+            limit: Option<u32>,
+        ) -> Result<String, Error> {
+            let json = json!({ "sessionId": "s", "path": path, "line": line, "limit": limit });
+            let response = self.handler.fs_read(&read_req(json));
+            response.map(|response| response.content)
+        }
+
+        fn write(&self, path: &str, content: &str) -> Result<(), Error> {
+            let json = json!({ "sessionId": "s", "path": path, "content": content });
+            self.handler.fs_write(&write_req(json)).map(drop)
+        }
+
+        /// The write is refused with this reason, and leaves the file alone.
+        fn refuses(&self, path: &str, reason: &str) {
+            let before = std::fs::read(self.dir.path().join(path)).ok();
+            let error = self.write(path, "of the agent").expect_err("refused");
+            assert!(error.message.contains(reason), "{}", error.message);
+            let after = std::fs::read(self.dir.path().join(path)).ok();
+            assert_eq!(before, after);
+        }
+    }
+
+    #[test]
+    fn fs_write_does_not_undo_what_others_saved() {
+        let files = Files::new();
+        files.save("n.md", "old");
+        files.refuses("n.md", "has not read it");
+        assert_eq!(files.read("n.md").unwrap(), "old");
+        files.save("n.md", "of the user");
+        files.refuses("n.md", "Read it again");
+        files.refuses("n.md", "Read it again");
+        files.read("n.md").unwrap();
+        files.write("n.md", "first").unwrap();
+        // Its own text is known, also that of a new file.
+        files.write("n.md", "second").unwrap();
+        files.write("sub/new.md", "first").unwrap();
+        files.write("sub/new.md", "second").unwrap();
+        assert_eq!(files.saved("n.md"), "second");
+        assert_eq!(files.saved("sub/new.md"), "second");
+        files.save("n.md", "of the user");
+        files.refuses("n.md", "Read it again");
+        // Another session has read nothing.
+        let other = LocalIoHandler::new(true, false, files.handler.cwd.clone());
+        let json = json!({ "sessionId": "s", "path": "sub/new.md", "content": "x" });
+        other.fs_write(&write_req(json)).expect_err("never read");
+    }
+
+    #[test]
+    fn a_file_that_was_read_in_part_is_not_replaced() {
+        let files = Files::new();
+        files.save("n.md", "1\n2\n3\n4\n");
+        assert_eq!(files.read_lines("n.md", None, Some(2)).unwrap(), "1\n2\n");
+        files.refuses("n.md", "only a part");
+        assert_eq!(files.read_lines("n.md", Some(4), None).unwrap(), "4\n");
+        files.refuses("n.md", "only a part");
+        assert_eq!(files.read_lines("n.md", Some(9), Some(9)).unwrap(), "");
+        files.refuses("n.md", "only a part");
+        assert_eq!(
+            files.read_lines("n.md", Some(2), Some(2)).unwrap(),
+            "2\n3\n"
+        );
+        files.write("n.md", "1\n2\n").unwrap();
+
+        // Parts of two different texts are not the whole of one.
+        files.save("n.md", "1\n2\n");
+        files.read_lines("n.md", Some(1), Some(1)).unwrap();
+        files.save("n.md", "one\n2\n");
+        files.read_lines("n.md", Some(2), Some(1)).unwrap();
+        files.refuses("n.md", "only a part");
+        // A part of a text that is known as a whole changes nothing.
+        files.read("n.md").unwrap();
+        files.read_lines("n.md", Some(2), Some(1)).unwrap();
+        files.write("n.md", "new").unwrap();
+    }
+
+    /// An agent puts the parts together, adds something, and writes the file.
+    #[test]
+    fn parts_of_a_file_are_the_text_as_it_is() {
+        let files = Files::new();
+        for text in [
+            "# Title\n",
+            "# Title",
+            "a\r\nb\r\n",
+            "a\r\nb",
+            "\n\na\n\n",
+            "a\rb\n",
+            "",
+        ] {
+            files.save("n.md", text);
+            assert_eq!(files.read_lines("n.md", None, Some(2000)).unwrap(), text);
+            let parts: String = (1..6)
+                .map(|line| files.read_lines("n.md", Some(line), Some(1)).unwrap())
+                .collect();
+            assert_eq!(parts, text);
+            files.write("n.md", &format!("{parts}more")).unwrap();
+            assert_eq!(files.saved("n.md"), format!("{text}more"));
+        }
+    }
+
+    #[test]
+    fn a_note_that_was_moved_is_not_written_at_either_place() {
+        let files = Files::new();
+        let move_note = |from: &str, to: &str| {
+            std::fs::rename(files.dir.path().join(from), files.dir.path().join(to)).unwrap();
+        };
+        files.save("old.md", "text");
+        files.read("old.md").unwrap();
+        move_note("old.md", "new.md");
+        files.refuses("old.md", "moved or deleted");
+        files.refuses("new.md", "has not read it");
+        files.read("new.md").unwrap();
+        files.write("new.md", "changed").unwrap();
+        // When the agent has seen that it is gone, it may create another one.
+        files.read("old.md").expect_err("gone");
+        files.write("old.md", "another").unwrap();
+        // Another note at a known path is not the known one.
+        files.save("third.md", "of the user");
+        move_note("third.md", "old.md");
+        files.refuses("old.md", "Read it again");
+    }
+
+    #[test]
+    fn other_spellings_of_a_path_are_the_same_file() {
+        let files = Files::new();
+        files.save("Note.md", "text");
+        files.read("x/../Note.md").unwrap();
+        let absolute = files.handler.cwd.join("Note.md");
+        files.write(absolute.to_str().unwrap(), "changed").unwrap();
+        // One file or two, that depends on the system. What was not read is not replaced.
+        if files.dir.path().join("note.md").exists() {
+            files.write("note.md", "again").unwrap();
+            assert_eq!(files.saved("Note.md"), "again");
+        } else {
+            files.save("note.md", "another");
+            files.refuses("note.md", "has not read it");
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_is_known_by_the_file_that_it_leads_to() {
+        let files = Files::new();
+        let link = files.dir.path().join("link.md");
+        files.save("a.md", "a");
+        files.save("b.md", "b");
+        std::os::unix::fs::symlink("a.md", &link).unwrap();
+        files.read("link.md").unwrap();
+        files.write("a.md", "changed").unwrap();
+        files.write("link.md", "again").unwrap();
+        assert_eq!(files.saved("a.md"), "again");
+        std::fs::remove_file(&link).unwrap();
+        std::os::unix::fs::symlink("b.md", &link).unwrap();
+        files.refuses("link.md", "has not read it");
+        std::fs::remove_file(&link).unwrap();
+        std::os::unix::fs::symlink("gone.md", &link).unwrap();
+        files.write("link.md", "x").expect_err("leads nowhere");
+        assert!(!files.dir.path().join("gone.md").exists());
+    }
+
+    impl Files {
+        fn is_out_of_reach(&self, path: &str) {
+            let file = self.dir.path().join(path);
+            let before = std::fs::read(&file).ok();
+            for result in [self.read(path).map(drop), self.write(path, "of the agent")] {
+                let error = result.expect_err(path);
+                assert!(
+                    error.message.contains("settings folders"),
+                    "{path}: {error}"
+                );
+            }
+            assert_eq!(before, std::fs::read(&file).ok(), "{path}");
+        }
+    }
+
+    #[test]
+    fn settings_folders_are_out_of_reach() {
+        let files = Files::new();
+        for folder in [".notesmith", ".obsidian", ".git", "sub/.git/hooks", "notes"] {
+            std::fs::create_dir_all(files.dir.path().join(folder)).unwrap();
+        }
+        files.save(".git/config", "of git");
+        files.save("sub/.git/hooks/there", "of git");
+        // The daemon saves these without the lock that notes have.
+        files.save(".notesmith/sidebar.yaml", "of the user");
+        files.save(".notesmith/vault.toml", "of the user");
+        let absolute = files.handler.cwd.join(".git/config");
+        for path in [
+            ".git",
+            ".git/config",
+            ".git/new",
+            ".git/new/new",
+            ".notesmith/config.toml",
+            ".notesmith/sidebar.yaml",
+            ".notesmith/vault.toml",
+            ".obsidian/app.json",
+            "sub/.git/hooks/there",
+            "sub/.git/hooks/new",
+            // A folder that is not there yet, and a file with such a name.
+            "notes/.git",
+            "notes/.obsidian/app.json",
+            "./notes/../.git/config",
+            "notes/new/../../.git/config",
+            ".GIT/config",
+            ".Notesmith/config.toml",
+            ".OBSIDIAN/app.json",
+            ".git./config",
+            ".g\u{200c}it/config",
+            absolute.to_str().unwrap(),
+        ] {
+            files.is_out_of_reach(path);
+        }
+        for path in [
+            ".gitignore",
+            ".github/a.yml",
+            "git/a",
+            "notes/.git.md",
+            ".git/../a",
+        ] {
+            files.write(path, "text").expect(path);
+            assert_eq!(files.read(path).expect(path), "text");
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn links_do_not_lead_to_settings_folders() {
+        use std::os::unix::fs::symlink;
+
+        let files = Files::new();
+        let elsewhere = tempfile::tempdir().unwrap();
+        let elsewhere = elsewhere.path().canonicalize().unwrap();
+        let root = files.dir.path();
+        for folder in [
+            root.join(".git/hooks"),
+            root.join("sub"),
+            elsewhere.join("other/.obsidian"),
+            elsewhere.join("settings"),
+            elsewhere.join("plain"),
+        ] {
+            std::fs::create_dir_all(folder).unwrap();
+        }
+        files.save(".git/config", "of git");
+        std::fs::write(elsewhere.join("settings/config.toml"), "of notesmith").unwrap();
+        // The settings folder itself is a link, to a folder with another name.
+        symlink(elsewhere.join("settings"), root.join(".notesmith")).unwrap();
+        std::fs::create_dir(elsewhere.join("nested")).unwrap();
+        symlink(elsewhere.join("nested"), root.join("sub/.git")).unwrap();
+        symlink(".git", root.join("folder")).unwrap();
+        symlink("../folder", root.join("sub/twice")).unwrap();
+        symlink(".git/config", root.join("file.md")).unwrap();
+        symlink(".git/hooks", root.join("hooks")).unwrap();
+        symlink(elsewhere.join("other"), root.join("other")).unwrap();
+        symlink(elsewhere.join("other/.obsidian"), root.join("outside")).unwrap();
+        symlink(elsewhere.join("settings"), root.join("settings")).unwrap();
+        for path in [
+            "folder/config",
+            "folder/new",
+            "folder/new/new",
+            "sub/twice/config",
+            "file.md",
+            "hooks/new",
+            "other/.obsidian/new",
+            "outside/new",
+            ".notesmith/config.toml",
+            "settings/config.toml",
+            "settings/new",
+            "sub/.git/new",
+        ] {
+            files.is_out_of_reach(path);
+        }
+        // What is not there yet cannot be made through a link either.
+        symlink(".git/later", root.join("later")).unwrap();
+        files
+            .write("later", "x")
+            .expect_err("a link that leads nowhere");
+        files
+            .write("later/new", "x")
+            .expect_err("a link that leads nowhere");
+        assert!(!root.join(".git/later").exists());
+        assert_eq!(
+            std::fs::read_dir(root.join(".git/hooks")).unwrap().count(),
+            0
+        );
+
+        symlink(elsewhere.join("plain"), root.join("plain")).unwrap();
+        files.write("plain/n.md", "text").unwrap();
+        assert_eq!(files.read("plain/n.md").unwrap(), "text");
+    }
+
+    /// What the docs say about links that nobody looks for: a settings folder further down can
+    /// be a link, and another link can lead to the same place.
+    #[cfg(unix)]
+    #[test]
+    fn a_link_beside_a_nested_settings_folder_is_followed() {
+        use std::os::unix::fs::symlink;
+
+        let files = Files::new();
+        let elsewhere = tempfile::tempdir().unwrap();
+        let root = files.dir.path();
+        std::fs::create_dir(root.join("sub")).unwrap();
+        symlink(elsewhere.path(), root.join("sub/.git")).unwrap();
+        symlink(elsewhere.path(), root.join("ordinary")).unwrap();
+        files.is_out_of_reach("sub/.git/new");
+        files.write("ordinary/new", "text").unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn hard_links_do_not_lead_to_settings() {
+        let files = Files::new();
+        let root = files.dir.path();
+        for (n, setting) in [
+            ".git/config",
+            ".git/hooks/pre-commit",
+            ".notesmith/vault.toml",
+            ".obsidian/plugins/a/main.js",
+            // Only right in `.git` do these names stand for data.
+            ".obsidian/plugins/refs/main.js",
+            ".notesmith/objects/config.toml",
+            ".git/hooks/refs/hook",
+        ]
+        .iter()
+        .enumerate()
+        {
+            std::fs::create_dir_all(root.join(setting).parent().unwrap()).unwrap();
+            files.save(setting, "a setting");
+            let name = format!("{n}.md");
+            std::fs::hard_link(root.join(setting), root.join(&name)).unwrap();
+            files.is_out_of_reach(&name);
+        }
+        // Backups and some programs that sync give notes more names too.
+        files.save("n.md", "text");
+        std::fs::hard_link(root.join("n.md"), root.join("copy.md")).unwrap();
+        assert_eq!(files.read("copy.md").unwrap(), "text");
+        files.write("copy.md", "new").unwrap();
+    }
+
+    /// Nobody can tell then whether the file is a setting.
+    #[cfg(unix)]
+    #[test]
+    fn a_file_with_several_names_needs_settings_that_can_be_looked_at() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let files = Files::new();
+        let root = files.dir.path();
+        std::fs::create_dir_all(root.join(".git/hooks")).unwrap();
+        files.save(".git/hooks/hook", "a setting");
+        // Harmless: a link that leads nowhere.
+        std::os::unix::fs::symlink("gone", root.join(".obsidian")).unwrap();
+        files.save("n.md", "text");
+        std::fs::hard_link(root.join("n.md"), root.join("copy.md")).unwrap();
+        std::fs::hard_link(root.join(".git/hooks/hook"), root.join("hook.md")).unwrap();
+        files.save("one.md", "text");
+        assert_eq!(files.read("copy.md").unwrap(), "text");
+        let set_mode = |folder: &str, mode| {
+            let mode = std::fs::Permissions::from_mode(mode);
+            std::fs::set_permissions(root.join(folder), mode).unwrap();
+        };
+        for folder in [".git", ".git/hooks"] {
+            // It cannot be listed, or its files cannot be looked at.
+            for mode in [0o300, 0o600] {
+                set_mode(folder, mode);
+                let closed = std::fs::read_dir(root.join(folder))
+                    .and_then(|mut entries| entries.next().unwrap()?.metadata());
+                let results = ["copy.md", "hook.md"].map(|name| files.read(name));
+                let one = files.read("one.md");
+                set_mode(folder, 0o700);
+                if closed.is_ok() {
+                    return; // An administrator can look at everything.
+                }
+                for result in results {
+                    let error = result.expect_err("unknown");
+                    assert!(error.message.contains("several names"), "{error}");
+                }
+                assert_eq!(one.unwrap(), "text");
+            }
+        }
+        assert_eq!(files.read("copy.md").unwrap(), "text");
+        // In a worktree of git, this is a file.
+        std::fs::remove_dir_all(root.join(".git")).unwrap();
+        files.save(".git", "gitdir: elsewhere");
+        assert_eq!(files.read("copy.md").unwrap(), "text");
+    }
+
+    /// A folder becomes a link after the path was found to be allowed.
+    #[cfg(unix)]
+    #[test]
+    fn a_folder_that_becomes_a_link_leads_nowhere_else() {
+        use std::os::unix::fs::symlink;
+
+        let files = Files::new();
+        let root = files.dir.path();
+        for folder in [".git", "ordinary"] {
+            std::fs::create_dir(root.join(folder)).unwrap();
+        }
+        files.save(".git/config", "of git");
+        files.save("ordinary/config", "text");
+        let path = files
+            .handler
+            .resolve_within_vault(Path::new("ordinary/config"));
+        let path = path.unwrap();
+        assert_eq!(files.handler.read_resolved(&path).unwrap(), "text");
+
+        // The write waits for the folder. Its new text is there already.
+        let folder = std::fs::File::open(root.join("ordinary")).unwrap();
+        folder.lock().unwrap();
+        std::thread::scope(|scope| {
+            let write = scope.spawn(|| files.write("ordinary/new", "of the agent"));
+            let temp = loop {
+                let mut entries = std::fs::read_dir(root.join("ordinary")).unwrap().flatten();
+                if let Some(entry) = entries.find(|entry| entry.file_name() != "config") {
+                    let is_written = entry.metadata().is_ok_and(|data| data.len() > 0);
+                    if is_written {
+                        break entry.file_name();
+                    }
+                }
+                std::thread::sleep(Duration::from_millis(1));
+            };
+            std::fs::rename(
+                root.join("ordinary").join(&temp),
+                root.join(".git").join(&temp),
+            )
+            .unwrap();
+            std::fs::rename(root.join("ordinary"), root.join("before")).unwrap();
+            symlink(".git", root.join("ordinary")).unwrap();
+            folder.unlock().unwrap();
+            let error = write.join().unwrap().expect_err("it leads to git");
+            assert!(error.message.contains("settings folders"), "{error}");
+        });
+        assert!(!root.join(".git/new").exists());
+
+        let error = files.handler.read_resolved(&path).expect_err("of git");
+        assert!(error.message.contains("settings folders"), "{error}");
+    }
+
+    /// The vault can be reached through a link, and be in a folder with such a name.
+    #[cfg(unix)]
+    #[test]
+    fn a_vault_may_be_in_a_folder_with_a_reserved_name() {
+        let dir = tempfile::tempdir().unwrap();
+        let vault = dir.path().join(".git/vault");
+        std::fs::create_dir_all(vault.join(".git")).unwrap();
+        let link = dir.path().join("link");
+        std::os::unix::fs::symlink(&vault, &link).unwrap();
+        for cwd in [vault, link] {
+            let handler = LocalIoHandler::new(true, false, cwd);
+            let write = |path: &str| {
+                let json = json!({ "sessionId": "s", "path": path, "content": "x" });
+                handler.fs_write(&write_req(json))
+            };
+            handler
+                .fs_read(&read_req(json!({ "sessionId": "s", "path": "n.md" })))
+                .expect_err("not there");
+            let name = format!("{}.md", handler.cwd.file_name().unwrap().to_str().unwrap());
+            write(&name).expect("an ordinary note");
+            write(".git/new").expect_err("a settings folder");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_command_does_not_start_in_a_settings_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir(dir.path().join(".git")).unwrap();
+        let handler = LocalIoHandler::new(true, false, dir.path().to_path_buf());
+        let json = json!({ "sessionId": "s", "command": "echo", "cwd": dir.path().join(".git") });
+        let req: CreateTerminalRequest = serde_json::from_value(json).unwrap();
+        let error = handler.terminal_create(&req).await.expect_err("refused");
+        assert!(error.message.contains("settings folders"));
     }
 
     #[tokio::test]

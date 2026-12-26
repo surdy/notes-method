@@ -111,7 +111,7 @@ injected into the prompt) is portable: route **everything through `Ops`**, and
    daemon rejects writes server-side and no fs-write/terminal capability is
    advertised), the session **allows read-only permission requests silently**
    rather than prompting or denying — otherwise the agent could not read the
-   vault at all.
+   vault at all. *(No longer: see the 2026-12-25 amendment.)*
 7. **Filesystem and terminal capabilities are OFF by default.** The client
    advertises **neither** `fs/read_text_file`/`fs/write_text_file` **nor**
    `terminal`, so all vault I/O flows through MCP tools over `Ops` (single access
@@ -343,3 +343,89 @@ flag is the single place to turn this off.
 The full narrative — the limitation, the two times it bit the project, and the
 mechanism — is written up in
 [`docs/copilot-acp-stdio-workaround.md`](../copilot-acp-stdio-workaround.md).
+
+## Amendment (2026-12-25) — read-only sessions ask as well
+
+Decision 6 allowed every permission request of a read-only session silently,
+because such a session could only ask for safe reads. That was wrong: agent
+programs have tools of their own, and ask for these with the same
+`session/request_permission`. A read-only session now resolves requests as any
+other: the user is asked, and a headless run refuses.
+
+To read notes without a prompt for each, the vault's read-only MCP server is
+allowed **before** the session starts, never by looking at a request. A request
+does not name the server reliably: its title and its input come from the agent,
+and Copilot sends the plain tool name. The programs themselves know which server
+a tool belongs to, and the descriptor says how to tell them
+(`AgentDescriptor::server_approval`):
+
+- Copilot gets the launch argument `--allow-tool=<server>`;
+- the Claude Code adapter gets `_meta.claudeCode.options.allowedTools`
+  (`mcp__<server>`) in `session/new` and `session/load`;
+- other agents, and commands of the user, are not told and ask.
+
+The rule goes by the name of the server, and the configuration of the agent, some
+of which is in the vault folder, can define servers as well. So each session
+gives the server a random name (`notesmith-<12 hex digits>`), without the name of
+the vault, which could contain the `__` at which Claude Code splits its rules. It
+applies only if the session **and** the binding
+are read-only.
+
+Saved "Always Allow" grants do not count in a read-only session, and its prompt
+does not offer to save one. A grant goes by a title that the agent sends, and it
+was given in a session that may write. Such a session also answers the agent with
+"once" at most and remembers "Allow This Session" itself, and refuses if the agent
+offers only a permanent option, because the Claude Code
+adapter saves an "always" in `.claude/settings.local.json` of the vault.
+
+What the agent's own settings in the vault folder allow is still not asked.
+The Claude Code adapter can be told to leave out the settings of the project
+(`settingSources`), but then it leaves out `CLAUDE.md` too. Copilot has no option
+to leave out the hooks of the folder. Notesmith changes neither, and the user
+documentation says so.
+
+A request belongs to the session, mode, and window that it came from. The desktop
+bridge refuses it when that session ends, which it also does when the window is
+destroyed or loads another page, also while the agent still starts. There is no time
+limit for the user's answer. The page chooses the id of a session and listens for its
+events before it starts the agent, so it also shows what the agent asks while it
+creates or loads a session. A session that the page has ended does not start any more,
+also if the command to end it comes first. If the user refuses there and the agent cannot load the
+session, the start fails with that reason. A new session would take the place of the
+saved one.
+
+Only the window that started a session can use it: commands and answers are checked
+for their window. Events are sent to that window so that they do not show up in the
+others. That is no protection from a page that listens for them on purpose. All windows
+show the pages of the app.
+
+## Amendment (2026-12-25) — local writes replace only what was read
+
+`fs/write_text_file` carries the whole new text and nothing about the text it was
+made from, so a write could undo what the user saved meanwhile. The client now
+remembers for each session which files the agent has read or written (a hash, and
+which lines it got), and refuses to replace a file that is unknown, known only in
+part, or changed since. New files are allowed.
+
+The agent's client runs in the desktop app and most other writes in the daemon, so
+the lock for changes in `notesmith-vault` now also holds between processes: before
+the lock of the process it takes an advisory `flock` on the folder of the file.
+Folders that cannot be locked are changed without it, and a process waits two
+seconds at most, so that one that hangs does not stop the others. Only changes in the
+same folder wait meanwhile, and the async runtime goes on with other tasks.
+
+A read of some lines returns them with their line ends as they are in the file, the
+last one too, so that all parts together are the text that may be replaced.
+
+## Amendment (2026-12-25) — local files without the settings folders
+
+`fs/read_text_file` and `fs/write_text_file` refuse everything in `.notesmith`,
+`.obsidian` and `.git`, at any depth. These folders hold scripts and hooks that
+other programs run. The path is checked as it was sent and again without links,
+with the rule for names that the note API uses (`is_reserved_folder`), and once more
+where it counts: on the file that was opened, and under the lock right before a file
+is replaced. A file with several names is compared with the files in the first levels
+of the settings folders right in the vault. A full search of the vault for links is
+not made, as each access would need it. A terminal
+cannot start in one of these folders either, but what a command then does cannot
+be limited here. The setting for local access therefore stays off by default.

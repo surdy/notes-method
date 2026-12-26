@@ -5,7 +5,11 @@ export interface OpenEditor {
 	path: () => string | null;
 	/** Rejects if the text could not be saved. */
 	save: () => Promise<void>;
-	setReadOnly: (readOnly: boolean) => void;
+	/**
+	 * Such notes are about to move. Until the answer is called, nobody can type in one that is on
+	 * the screen, or is told that it is gone.
+	 */
+	moving: (isMoved: (path: string) => boolean) => () => void;
 	/** A text of this note was saved, but not by this editor. */
 	changedElsewhere?: (vault: string, path: string) => void;
 }
@@ -37,18 +41,20 @@ export function registerOpenEditor(editor: OpenEditor): () => void {
 }
 
 /**
- * Runs `rename` once no text is left that would be saved to an old path. Nobody can type in the
- * open note meanwhile, because it is loaded again under its new path.
+ * Runs `rename` once no text is left that would be saved to an old path, and then `open`, which
+ * shows the open note under its new path. Nobody can type in it until then.
  */
 export async function renameWhenSaved<T>(options: {
 	isMoved: (path: string) => boolean;
 	/** Whether other texts of notes that move are not saved. */
 	hasUnsaved: (isMoved: (path: string) => boolean) => Promise<boolean>;
 	rename: () => Promise<T>;
+	/** Must not wait for anything: until it is done the note is locked. */
+	open: (result: T) => void;
 }): Promise<T> {
 	const path = current?.path() ?? null;
 	const editor = path !== null && options.isMoved(path) ? current : null;
-	editor?.setReadOnly(true);
+	const end = current?.moving(options.isMoved);
 	try {
 		try {
 			if (editor && !(await endsWithin(editor.save(), SAVED_WITHIN_MS))) throw new NotSavedError();
@@ -58,8 +64,10 @@ export async function renameWhenSaved<T>(options: {
 		if (await options.hasUnsaved(options.isMoved)) {
 			throw new NotSavedError();
 		}
-		return await options.rename();
+		const result = await options.rename();
+		options.open(result);
+		return result;
 	} finally {
-		editor?.setReadOnly(false);
+		end?.();
 	}
 }

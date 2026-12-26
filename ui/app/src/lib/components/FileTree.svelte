@@ -104,14 +104,15 @@
 
 				try {
 					const vault = vaultStore.currentVault;
-					const result = await renameWhenSaved({
+					await renameWhenSaved({
 						isMoved: (path) => path.startsWith(`${node.path}/`),
 						hasUnsaved: (isMoved) => noteTexts.hasUnsaved(vault, isMoved),
-						rename: () => renameFolder(vault, node.path, nextName)
+						rename: () => renameFolder(vault, node.path, nextName),
+						open: (result) =>
+							tabStore.rewritePaths((path) => remapPathAfterFolderRename(path, result))
 					});
-					tabStore.rewritePaths((path) => remapPathAfterFolderRename(path, result));
-					await vaultStore.loadNotes();
 					toastStore.add('Folder renamed.', 'success');
+					await vaultStore.loadNotes();
 				} catch (cause) {
 					console.error('Failed to rename folder', cause);
 					toastStore.add(

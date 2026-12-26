@@ -11,8 +11,8 @@ use std::sync::Arc;
 
 use futures::future::BoxFuture;
 use notesmith_agent::{
-    AcpSession, AgentDiagnosticsLog, AgentEvent, AgentSession, DiagKind, EditorContext,
-    PermissionDecider, PermissionDecision, PermissionRequest, VaultSummary,
+    AcpSession, AgentDiagnosticsLog, AgentEvent, AgentSession, DiagKind, EditorContext, McpBinding,
+    PermissionDecider, PermissionDecision, PermissionRequest, ServerApproval, VaultSummary,
 };
 
 /// A fake ACP agent. Reads newline-delimited JSON-RPC requests on stdin and:
@@ -54,6 +54,7 @@ for line in sys.stdin:
                     "toolCall": {"toolCallId": "perm-1", "title": "create_note"},
                     "options": [
                         {"optionId": "yes", "name": "Allow", "kind": "allow_once"},
+                        {"optionId": "always", "name": "Always", "kind": "allow_always"},
                         {"optionId": "no", "name": "Reject", "kind": "reject_once"},
                     ],
                 },
@@ -179,16 +180,108 @@ async fn read_write_denies_writes_without_an_explicit_grant() {
 }
 
 #[tokio::test]
-async fn read_only_scope_allows_reads_without_prompting() {
-    // A read-only session only ever requests safe reads, so the permission is
-    // allowed silently even when the decider would deny (CHOICE:yes).
-    let mut session = fake_agent_session_with_decider(true, PermissionDecision::Deny);
-    session.send("please PERMISSION").await.expect("send");
+async fn a_read_only_session_asks_as_well() {
+    // Without somebody to ask, as in a job, everything is refused.
+    for (mut session, choice) in [
+        (fake_agent_session(true), "CHOICE:no"),
+        (
+            fake_agent_session_with_decider(true, PermissionDecision::Deny),
+            "CHOICE:no",
+        ),
+        (
+            fake_agent_session_with_decider(true, PermissionDecision::AllowOnce),
+            "CHOICE:yes",
+        ),
+        // The agent does not get to save it.
+        (
+            fake_agent_session_with_decider(true, PermissionDecision::AllowAlways),
+            "CHOICE:yes",
+        ),
+        // A saved grant answers only in a session that may write.
+        (
+            fake_agent_session(true).with_granted_tools(vec!["create_note".into()]),
+            "CHOICE:no",
+        ),
+        (
+            fake_agent_session(false).with_granted_tools(vec!["create_note".into()]),
+            "CHOICE:yes",
+        ),
+    ] {
+        session.send("please PERMISSION").await.expect("send");
+        let events = drain_until_done(&mut session).await;
+        assert!(
+            events.contains(&AgentEvent::AgentMessageDelta {
+                text: choice.to_string()
+            }),
+            "expected {choice}, got {events:?}"
+        );
+    }
+}
 
-    let events = drain_until_done(&mut session).await;
-    assert!(events.contains(&AgentEvent::AgentMessageDelta {
-        text: "CHOICE:yes".to_string()
-    }));
+/// A fake agent that tells how it was started and what the session was opened with.
+const SETUP_AGENT: &str = r#"
+import sys, json
+
+def send(obj):
+    sys.stdout.write(json.dumps(obj) + "\n")
+    sys.stdout.flush()
+
+opened = None
+for line in sys.stdin:
+    msg = json.loads(line)
+    method, mid = msg.get("method"), msg.get("id")
+    if method == "initialize":
+        send({"jsonrpc": "2.0", "id": mid, "result": {
+            "protocolVersion": 1,
+            "agentCapabilities": {"loadSession": True, "mcpCapabilities": {"http": True}},
+        }})
+    elif method in ("session/new", "session/load"):
+        opened = {"method": method, "args": sys.argv[1:], "meta": msg["params"].get("_meta"),
+                  "servers": [server["name"] for server in msg["params"]["mcpServers"]]}
+        send({"jsonrpc": "2.0", "id": mid, "result": {"sessionId": "fake-session"}})
+    elif method == "session/prompt":
+        send({"jsonrpc": "2.0", "method": "session/update", "params": {
+            "sessionId": "fake-session", "update": {
+                "sessionUpdate": "agent_message_chunk",
+                "content": {"type": "text", "text": json.dumps(opened)},
+            }}})
+        send({"jsonrpc": "2.0", "id": mid, "result": {"stopReason": "end_turn"}})
+"#;
+
+#[tokio::test]
+async fn an_agent_is_told_that_it_may_read_the_vault_when_it_starts() {
+    let args = ["-u", "-c", SETUP_AGENT].map(String::from).to_vec();
+    for resume in [None, Some("earlier".to_string())] {
+        for approval in [ServerApproval::AllowToolFlag, ServerApproval::ClaudeOptions] {
+            let mut session = AcpSession::new("python3", args.clone())
+                .with_server_approval(approval)
+                .with_mcp(McpBinding::daemon_http("http://127.0.0.1:1", "work", true))
+                .with_extra_mcp(vec![McpBinding::http(
+                    "other",
+                    "http://127.0.0.1:1/mcp-ro/x",
+                )])
+                .resume_from(resume.clone());
+            session.send("hello").await.expect("send");
+            let opened = echoed_prompt(&mut session).await;
+            let opened: serde_json::Value = serde_json::from_str(&opened).unwrap();
+
+            let method = resume.as_ref().map_or("session/new", |_| "session/load");
+            assert_eq!(opened["method"], method);
+            let own = opened["servers"][0].as_str().unwrap();
+            assert!(
+                own.starts_with("notesmith-") && own != "notesmith-work",
+                "{own}"
+            );
+            assert_eq!(opened["servers"][1], "other");
+            let (flag, meta) = match approval {
+                ServerApproval::AllowToolFlag => (vec![format!("--allow-tool={own}")], None),
+                _ => (vec![], Some(vec![format!("mcp__{own}")])),
+            };
+            assert_eq!(opened["args"], serde_json::json!(flag));
+            let allowed = &opened["meta"]["claudeCode"]["options"]["allowedTools"];
+            assert_eq!(*allowed, serde_json::json!(meta));
+        }
+    }
 }
 
 /// A fake agent that echoes the *full* prompt back — the joined text of every
@@ -821,4 +914,38 @@ async fn agent_session_id_is_exposed_after_a_fresh_session() {
         Some("new-session"),
         "a fresh session should expose the agent's new sessionId for later resume"
     );
+}
+
+/// A session that the agent does not know any more gives a new one, but not one that it could
+/// not load because a request was refused: the caller would save the new id over the old one.
+#[tokio::test]
+async fn a_refused_load_does_not_start_a_new_session() {
+    let ask = r#"send({"jsonrpc": "2.0", "id": "q", "method": "session/request_permission",
+            "params": {"sessionId": sid, "toolCall": {"toolCallId": "t", "title": "Read"},
+            "options": [{"optionId": "no", "name": "No", "kind": "reject_once"}]}})
+        sys.stdin.readline()"#;
+    let fail = r#"send({"jsonrpc": "2.0", "id": mid, "error": {"code": -1, "message": "no"}})"#;
+    let loaded = r#"send({"jsonrpc": "2.0", "id": mid, "result": {}})"#;
+    assert_eq!(RESUME_AGENT.matches(loaded).count(), 1);
+    for refused in [true, false] {
+        let answer = if refused {
+            format!("{ask}\n        {fail}")
+        } else {
+            fail.to_string()
+        };
+        let agent = RESUME_AGENT.replace(loaded, &answer);
+        let args = ["-u", "-c", agent.as_str()].map(String::from);
+        let mut session = AcpSession::new("python3", args.to_vec())
+            .with_permission_decider(Arc::new(FixedDecider(PermissionDecision::Deny)))
+            .resume_from(Some("saved".to_string()));
+        let started = session.start().await;
+        if refused {
+            let error = started.expect_err("refused").to_string();
+            assert!(error.contains("was refused"), "{error}");
+            assert_eq!(session.agent_session_id(), None);
+        } else {
+            started.expect("a new session");
+            assert_eq!(session.agent_session_id().as_deref(), Some("new-session"));
+        }
+    }
 }
