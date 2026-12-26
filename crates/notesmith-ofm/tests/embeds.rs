@@ -120,6 +120,22 @@ fn pictures() {
     size("|30", "alt=\"shared/buoy.png\" width=\"30\"");
     // By a trial capture: only white space is no text.
     check("![ ](buoy.png)", "src=\"buoy.png\" alt=\"\"", "");
+    // Also of a picture from elsewhere, a guess.
+    let image = page("![a | 30](https://b.c/d.png)");
+    assert!(image.contains("alt=\"a\" width=\"30\""), "{image}");
+    // Trial captures have the first, with this name in the form C. By reference it is a guess.
+    let files = Files::new(["100%u\u{308}.png"]);
+    let of_file = "src=\"app:100%25%C3%BC.png?1\"";
+    let image = page_with("![x](100%u\u{308}.png)", &Vault(files.clone()));
+    assert!(
+        image.contains(of_file) && image.contains(" image-embed "),
+        "{image}"
+    );
+    let image = page_with("![x][y]\n\n[y]: 100%u\u{308}.png", &Vault(files.clone()));
+    assert!(image.contains(of_file), "{image}");
+    let note = parse("![x](100%u\u{308}.png)").unwrap();
+    let metadata = extract(&note, "a.md", &files).unwrap();
+    assert_eq!(metadata.embeds[0].link, "100%\u{fc}.png");
     // From commonmark/images/bea6f60d2c, where there is no file.
     check("![](buoy.png)", "src=\"buoy.png\"", "");
     // embed-images/upper-case-extension, link-case/picture, embed-images/picture-markdown-percent-code

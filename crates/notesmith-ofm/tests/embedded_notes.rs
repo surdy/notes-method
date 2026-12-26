@@ -170,6 +170,9 @@ fn sections() {
     ] {
         assert_eq!(part(TEXT, name), all, "{name}");
     }
+    // Nor is a name of no words one, a guess, or a word in two.
+    assert_eq!(part(TEXT, "##Boats#:"), part(TEXT, "#Boats"));
+    assert_eq!(part(TEXT, "#Bo ats"), all);
     // colon-as-space, markup-in-heading, link-in-heading, tag-in-heading, many-spaces, other-letters, question-mark
     for (heading, name) in [
         ("Open: 9 to 5", "open 9 TO 5"),
@@ -245,6 +248,21 @@ fn items_with_more_in_them() {
     assert_eq!(part(&with_tabs, "#^b"), expected);
     let in_quote = "> - a\n>     - b ^b\n>\n>       c\n>       - d\n>     - e\n";
     assert_eq!(part(in_quote, "#^b"), expected);
+    assert_eq!(
+        part(&in_quote.replace("> - a", "> [!n]\n> - a"), "#^b"),
+        expected
+    );
+    // Each letter of code shows it.
+    let code = ">> - ~~~\n>>   a\n>>    b\n>>   ~~~\n>>   ^c\n";
+    assert!(part(code, "#^c").contains("<code>a\n b\n</code>"));
+    for code in [
+        "- a\n\t- ~~~\n\t  a\n\t   b\n\t  ~~~\n\t  ^c\n",
+        "- a\n\t- ~~~\n      a\n       b\n      ~~~\n      ^c\n",
+        ">- ~~~\n>   a\n>    b\n>   ~~~\n>   ^c\n",
+    ] {
+        let html = part(code, "#^c");
+        assert!(html.contains("<code>a\n b\n</code>"), "{html}");
+    }
     let same_line = "- - b ^b\n    - c\n";
     let expected = "<ul>\n<li>b\n<ul>\n<li>c</li>\n</ul>\n</li>\n</ul>";
     assert_eq!(part(same_line, "#^b").replace("b \n", "b\n"), expected);
@@ -357,6 +375,27 @@ fn footnotes_of_each_note() {
     assert!(first.contains("</section></div></div></span>"), "{page}");
 }
 
+/// The note that is shown decides about line breaks, and names are only text.
+#[test]
+fn what_embedded_notes_share() {
+    let vault = Vault::new(&[
+        ("a.md", ""),
+        ("R&D <b>.md", "a\nb"),
+        ("t.md", "|a[^1]|\n|-|\n\n[^1]: b"),
+    ]);
+    let options = Options {
+        strict_line_breaks: true,
+        ..Options::default()
+    };
+    let page = vault.page_with("![[R&D <b>]]", options).unwrap();
+    assert!(
+        page.contains(">R&amp;D &lt;b&gt;</div>") && page.contains(">a\nb</p>"),
+        "{page}"
+    );
+    // As for a page of its own, where a table with footnotes is not alone. A guess.
+    assert!(!vault.page("![[t]]").contains("overflow-x"));
+}
+
 #[test]
 fn cells_in_cells_have_directions() {
     let table = |cell: &str| format!("|a|b|\n|-|-|\n|{cell}|\u{5d0}|");
@@ -396,6 +435,19 @@ fn a_page_has_a_limit() {
     // None comes after that, or each would be tried.
     let after = page("![[big]] ![[b]]");
     assert!(after.contains("</span> b.md</div>"), "{after}");
+    // That counts for all of the page, wherever it was.
+    let after = page("![[c]] ![[b]]");
+    assert!(after.contains("</span> b.md</div>"), "{after}");
+    // What was tried leaves no directions of cells.
+    let table = format!("|\u{5d0}|1|\n|-|-|\n|{big}|2|");
+    let mut of_table = Vault::new(&[("a.md", ""), ("t.md", &table)]);
+    let after = of_table
+        .page_with("|![[t]]|\u{5d0}|\n|-|-|", options)
+        .unwrap();
+    assert_eq!(after.matches("dir=\"rtl\"").count(), 1, "{after}");
+    of_table.texts.clear();
+    let without_text = of_table.page_with("|![[t]]|\u{5d0}|\n|-|-|", options);
+    assert_eq!(Ok(after), without_text);
     // The page itself can still be refused.
     assert_eq!(
         vault.page_with(&big.repeat(2), options),

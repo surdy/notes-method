@@ -49,23 +49,23 @@ impl Part {
             return;
         }
         for line in lines.iter_mut().skip(1) {
-            let (text, _) = behind_quotes(line.text(source), self.quotes);
+            let text = behind_quotes(line.text(source), self.quotes);
             let (blank, _) = white_space(text, self.columns);
             line.start = line.text_end - offset(text.len() - blank);
         }
     }
 }
 
-/// What is left of a line without its first marks of quotes, and how many of these it has not.
-fn behind_quotes(line: &str, quotes: usize) -> (&str, usize) {
+/// What is left of a line without its first marks of quotes. It can have fewer.
+fn behind_quotes(line: &str, quotes: usize) -> &str {
     let mut text = line;
-    for left in (1..=quotes).rev() {
+    for _ in 0..quotes {
         let Some(after) = text.trim_start_matches([' ', '\t']).strip_prefix('>') else {
-            return (text, left);
+            break;
         };
         text = after.strip_prefix(' ').unwrap_or(after);
     }
-    (text, 0)
+    text
 }
 
 /// From a heading to the next one that is not below it. Only headings that are in no quote and no list count, by `embed-sections/in-quote`
@@ -88,8 +88,8 @@ fn section(note: &Document, names: &str) -> Result<Option<Part>, Refusal> {
     });
     while let Some((id, level)) = headings.next() {
         let heading = wikilink::normal(note.content(id))?;
-        let found = names.next_if(|name| words(name).eq(words(&heading)));
-        if found.is_none() || names.peek().is_some() {
+        names.next_if(|name| words(name).eq(words(&heading)));
+        if names.peek().is_some() {
             continue;
         }
         let next = headings.find(|(_, next)| *next <= level);
@@ -130,9 +130,6 @@ fn block(note: &Document, id: &str) -> Result<Option<Part>, Refusal> {
     let end = found.position.end.byte as usize;
     if let Named::Section(_) = found.block {
         // An id in a footnote belongs to a section without any text, and so does the page then.
-        let blank = source.get(..start).unwrap_or_default();
-        // That of code belongs to it.
-        let start = blank.trim_end_matches([' ', '\t']).len();
         return Ok(Some(Part {
             span: start.min(end)..end,
             ..Part::default()
@@ -147,11 +144,10 @@ fn block(note: &Document, id: &str) -> Result<Option<Part>, Refusal> {
     let quotes = above.filter(is_quote).count();
     let before = source.get(..start).unwrap_or_default();
     let line = before.rsplit(['\n', '\r']).next().unwrap_or_default();
-    let (before, quotes_missing) = behind_quotes(line, quotes);
     Ok(Some(Part {
         span: note.span(item),
-        quotes: quotes - quotes_missing,
-        columns: columns(before),
+        quotes,
+        columns: columns(behind_quotes(line, quotes)),
     }))
 }
 

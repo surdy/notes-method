@@ -447,3 +447,126 @@ impl Writer<'_> {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Files, Resolver, parse, parse_counting};
+    use std::cell::RefCell;
+
+    struct Vault {
+        files: Files,
+        texts: Vec<(&'static str, &'static str)>,
+        /// How long each text could be that was asked for.
+        most: RefCell<Vec<usize>>,
+    }
+
+    impl Resolver for Vault {
+        fn file(&self, note: &str, link: &str) -> Option<String> {
+            self.files.file(note, link)
+        }
+
+        /// Does not care about how long it can be.
+        fn text(&self, file: &str, most: usize) -> Option<Cow<'_, str>> {
+            self.most.borrow_mut().push(most);
+            let text = self.texts.iter().find(|(path, _)| *path == file);
+            text.map(|(_, text)| Cow::Borrowed(*text))
+        }
+    }
+
+    const NOTES: [(&str, &str); 3] = [
+        ("b.md", "Some *text* of b.\n"),
+        ("c.md", "c ![[b]]\n\n# d\n\ne ^f\n"),
+        ("g.md", "![[b]] ![[c#d]] ![[c#^f]]"),
+    ];
+
+    /// The page, what is left of the work, and how long each text could be.
+    fn write_with(source: &str, change: impl Fn(&mut Embeds)) -> (String, u64, Vec<usize>) {
+        let vault = Vault {
+            files: Files::new(NOTES.map(|(path, _)| path)),
+            texts: NOTES.to_vec(),
+            most: RefCell::default(),
+        };
+        let note = parse(source).unwrap();
+        let footnotes = Footnotes::of(&note).unwrap();
+        let mut embeds = Embeds::new("a.md", source, 0, 1 << 20);
+        change(&mut embeds);
+        let context = Context {
+            path: "a.md",
+            resolver: &vault,
+            strict: false,
+            ending: 0,
+            embeds,
+        };
+        let html = Html::new(source.len(), 1 << 20);
+        let mut writer = Writer::new(&note, &footnotes, context, html);
+        writer.write_all();
+        let work = writer.embeds.work;
+        (writer.html.finish().unwrap(), work, vault.most.take())
+    }
+
+    fn notes(page: &str) -> usize {
+        page.matches("markdown-embed-content").count()
+    }
+
+    /// To ask for a note, to read it, and to write it.
+    fn work(text: &str, embed: &str) -> u64 {
+        let (note, steps) = parse_counting(text).unwrap();
+        let (page, ..) = write_with(embed, |_| {});
+        // The last tag is written after the note is counted.
+        let bytes = page.len() - "<p dir=\"auto\"></span></p>".len();
+        TO_ASK + steps + PER_NODE * note.len() as u64 + PER_BYTE * bytes as u64
+    }
+
+    #[test]
+    fn all_notes_of_a_page_share_its_work() {
+        let used = |source: &str| MOST_WORK - write_with(source, |_| {}).1;
+        let (of_b, of_c) = (work(NOTES[0].1, "![[b]]"), work(NOTES[1].1, "![[c]]"));
+        assert_eq!(used("![[b]]"), of_b);
+        assert_eq!(used("![[b]] ![[b]]"), 2 * of_b);
+        // What is in another one counts for both.
+        assert_eq!(used("![[c]]"), of_b + of_c);
+        assert_eq!(used("![[c]] ![[b]]"), 2 * of_b + of_c);
+        // To find a part takes more, and then it is read once more.
+        assert!(used("![[c#d]]") > TO_ASK + 2 * PER_NODE * 5);
+    }
+
+    #[test]
+    fn a_page_goes_on_without_notes_when_the_work_is_done() {
+        let of_b = work(NOTES[0].1, "![[b]]");
+        let source = "![[b]] ![[b]] ![[b]] end";
+        let notes = |most| {
+            let (page, left, _) = write_with(source, |it| it.work = most);
+            assert!(page.ends_with(" end</p>"), "{page}");
+            assert_eq!(notes(&page) + page.matches("mod-generic").count(), 3);
+            (notes(&page), left)
+        };
+        assert_eq!(notes(3 * of_b), (3, 0));
+        // Reading it stops as soon as there is no work left, but writing it does not.
+        assert_eq!(notes(2 * of_b), (2, 0));
+        assert_eq!(notes(TO_ASK + 1), (0, 0));
+        assert_eq!(notes(0), (0, 0));
+    }
+
+    #[test]
+    fn notes_in_one_another_share_their_size() {
+        let (b, g) = (NOTES[0].1.len(), NOTES[2].1.len());
+        let of = |change: &dyn Fn(&mut Embeds)| {
+            let (page, _, most) = write_with("![[g]] ![[b]]", change);
+            (notes(&page), most)
+        };
+        // Those beside one another do not.
+        let most = vec![100, 100 - g, 100 - g, 100 - g, 100];
+        assert_eq!(of(&|it| it.bytes = 100), (5, most));
+        // Whatever the resolver gives, a note that is too long is not shown.
+        assert_eq!(of(&|it| it.bytes = g + b).0, 3);
+        assert_eq!(of(&|it| it.bytes = g).0, 2);
+        assert_eq!(of(&|it| it.bytes = b).0, 1);
+        let nodes = |text: &str| parse(text).unwrap().len();
+        let (b, c, g) = (nodes(NOTES[0].1), nodes(NOTES[1].1), nodes(NOTES[2].1));
+        assert!(b < c && c < g + b, "{b} {c} {g}");
+        assert_eq!(of(&|it| it.nodes = g + c).0, 5);
+        assert_eq!(of(&|it| it.nodes = g + b).0, 3);
+        assert_eq!(of(&|it| it.nodes = g).0, 2);
+    }
+}

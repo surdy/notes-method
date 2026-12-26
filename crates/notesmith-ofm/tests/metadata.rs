@@ -304,14 +304,7 @@ fn notes_that_are_not_there_have_no_extension() {
         .collect();
     assert_eq!(
         names,
-        [
-            "./f 1",
-            "b 4",
-            "c.txt 1",
-            "d.md%23e 1",
-            "d.md?e 1",
-            "g 1"
-        ]
+        ["./f 1", "b 4", "c.txt 1", "d.md%23e 1", "d.md?e 1", "g 1"]
     );
 }
 
