@@ -106,17 +106,22 @@ impl ModeWatch {
         };
         let mut reports = self.lock();
         for message in messages {
-            let mut session = None;
+            let mut asked = None;
             if message.get("method").is_none() {
                 let request = message.get("id").map(Value::to_string);
-                session = request
+                asked = request
                     .and_then(|id| reports.requests.remove(&id))
                     .flatten();
             }
-            let session = session
-                .or_else(|| session_id(message.get("params")))
-                .or_else(|| session_id(message.get("result")));
-            for place in ["/result", "/params", "/params/update"] {
+            // Each part goes by its own id, so that none can hide what another says. In an answer
+            // the session of the request comes first.
+            let of_result = asked.or_else(|| session_id(message.get("result")));
+            let of_params = session_id(message.get("params"));
+            for (session, place) in [
+                (&of_result, "/result"),
+                (&of_params, "/params"),
+                (&of_params, "/params/update"),
+            ] {
                 if let Some(state) = message.pointer(place).filter(|state| has_mode(state)) {
                     reports.take(session.as_deref(), state);
                 }
@@ -431,6 +436,21 @@ mod tests {
             let case = format!("{request} {answer}");
             assert_eq!(watch.unasked("ours").is_some(), counts, "{case}");
             assert!(watch.lock().requests.is_empty());
+        }
+    }
+
+    #[test]
+    fn no_part_of_a_message_hides_what_another_says() {
+        let unasked = json!({"currentModeId": "yolo"});
+        let ours = json!({"sessionId": "ours", "modes": unasked, "currentModeId": "yolo"});
+        let other = json!({"sessionId": "other", "currentModeId": "default"});
+        for message in [
+            json!({"result": ours, "params": {"sessionId": "other"}}),
+            json!({"result": ours, "params": other}),
+            json!({"params": ours, "result": other}),
+            json!({"method": "session/update", "params": ours, "result": other}),
+        ] {
+            assert!(after(std::slice::from_ref(&message)).is_some(), "{message}");
         }
     }
 
