@@ -195,24 +195,31 @@ impl VaultFiles {
 /// Open an ordinary file. Opening a named pipe would wait for somebody who writes to it, and
 /// opening a device can already do something.
 pub(crate) fn open_normal_file(path: &Path) -> io::Result<File> {
-    let refused = || io::Error::new(ErrorKind::InvalidInput, "it is not an ordinary file");
     if !std::fs::metadata(path)?.is_file() {
-        return Err(refused());
+        return Err(not_ordinary());
     }
+    open_without_waiting(path)
+}
+
+fn not_ordinary() -> io::Error {
+    io::Error::new(ErrorKind::InvalidInput, "it is not an ordinary file")
+}
+
+/// [`open_normal_file`] after the look at the path, which can be a named pipe since.
+fn open_without_waiting(path: &Path) -> io::Result<File> {
     let mut options = File::options();
     options.read(true);
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;
 
-        // It can have become one since.
         options.custom_flags(libc::O_NONBLOCK);
     }
     let file = options.open(path)?;
     if file.metadata()?.is_file() {
         Ok(file)
     } else {
-        Err(refused())
+        Err(not_ordinary())
     }
 }
 
@@ -325,34 +332,15 @@ mod tests {
         assert_eq!(error.kind(), ErrorKind::NotFound);
     }
 
-    /// A file that becomes a named pipe between the two looks.
+    /// It became one between the look and the opening. This waits for ever if it goes wrong.
     #[cfg(unix)]
     #[test]
-    fn a_file_that_becomes_a_pipe_does_not_block() {
-        use std::sync::atomic::{AtomicBool, Ordering};
-
+    fn a_file_that_became_a_pipe_does_not_block() {
         let dir = tempfile::tempdir().unwrap();
-        let path = |name: &str| dir.path().join(name);
-        std::fs::write(path("a"), "text").unwrap();
-        make_pipe(&path("b"));
-        std::fs::rename(path("a"), path("now")).unwrap();
-        let is_done = AtomicBool::new(false);
-        std::thread::scope(|scope| {
-            scope.spawn(|| {
-                while !is_done.load(Ordering::Relaxed) {
-                    std::fs::rename(path("now"), path("a")).unwrap();
-                    std::fs::rename(path("b"), path("now")).unwrap();
-                    std::fs::rename(path("now"), path("b")).unwrap();
-                    std::fs::rename(path("a"), path("now")).unwrap();
-                }
-            });
-            for _ in 0..20_000 {
-                if let Ok(file) = open_normal_file(&path("now")) {
-                    assert!(file.metadata().unwrap().is_file());
-                }
-            }
-            is_done.store(true, Ordering::Relaxed);
-        });
+        make_pipe(&dir.path().join("pipe"));
+        let error = open_without_waiting(&dir.path().join("pipe")).unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::InvalidInput);
+        assert!(open_without_waiting(dir.path()).is_err());
     }
 }
 
