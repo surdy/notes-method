@@ -200,6 +200,132 @@ fn sections_behind_footnotes_have_the_byte_offset_of_the_end_before_them() {
     }
 }
 
+const NAMED: &str = "a[^1]\n\n[^1]: b ^c\n";
+const NAMED_CACHE: &str = include_str!(
+    "../../../test-fixtures/obsidian-parity/captures/handwritten/metadata/footnotes/boundary-note-definition-with-block-id.json"
+);
+
+#[test]
+fn a_block_id_in_a_footnote_has_the_offset_of_the_sections_behind_it() {
+    let (obsidian, counts) = fields(NAMED_CACHE, NAMED);
+    assert_eq!(counts.get(&rules::FOOTNOTE_SECTIONS), 3);
+    let matches = |field: &str, right: &str| {
+        let right = json::parse(right).unwrap();
+        same(obsidian.fields[field].as_ref().unwrap(), &right)
+    };
+
+    let blocks = r#"{"c": {"position": {"start": 17, "end": 17}, "id": "c"}}"#;
+    assert!(matches("blocks", blocks));
+    for (from, to) in [
+        (r#""start": 17"#, r#""start": 7"#),
+        (r#""start": 17"#, r#""start": 18"#),
+        (r#""end": 17"#, r#""end": 18"#),
+        (r#""id": "c""#, r#""id": "d""#),
+        (r#""c": {"#, r#""d": {"#),
+        (blocks, "{}"),
+    ] {
+        let wrong = blocks.replacen(from, to, 1);
+        assert_ne!(wrong, blocks, "{from}");
+        assert!(!matches("blocks", &wrong), "hidden: {from} -> {to}");
+    }
+
+    let element = r#"{"type": "element", "position": {"start": 17, "end": 17}, "id": "c"}"#;
+    let definition = r#""footnoteDefinition", "position": {"start": 7, "end": 17}"#;
+    let sections = FOOTNOTE_SECTIONS
+        .replacen(definition, &format!(r#"{definition}, "id": "c""#), 1)
+        .replacen(&element.replace(r#", "id": "c""#, ""), element, 1);
+    assert!(matches("sections", &sections), "{sections}");
+    for to in [
+        element.replace(r#", "id": "c""#, ""),
+        element.replace(r#""id": "c""#, r#""id": "d""#),
+        element.replace(r#""start": 17"#, r#""start": 16"#),
+        element.replace(r#""end": 17"#, r#""end": 18"#),
+        element.replace("element", "text"),
+    ] {
+        let wrong = sections.replacen(element, &to, 1);
+        assert_ne!(wrong, sections, "{to}");
+        assert!(!matches("sections", &wrong), "hidden: {to}");
+    }
+}
+
+#[test]
+fn only_the_block_of_the_sections_behind_footnotes_may_be_inconsistent() {
+    let point = r#"{"line": 3, "col": 0, "offset": 17}"#;
+    let (sections, blocks) = NAMED_CACHE.split_once(r#""blocks""#).unwrap();
+    let check = |sections: &str, blocks: &str| {
+        let (obsidian, counts) = fields(&format!(r#"{sections}"blocks"{blocks}"#), NAMED);
+        let lines = |field| shown(&obsidian, field).unwrap().matches("line").count();
+        let count = counts.get(&rules::FOOTNOTE_SECTIONS);
+        (count, lines("sections"), lines("blocks"))
+    };
+    assert_eq!(check(sections, blocks), (3, 0, 0));
+    for other in [
+        blocks.replacen(point, r#"{"line": 4, "col": 0, "offset": 17}"#, 1),
+        blocks.replace(point, r#"{"line": 3, "col": 1, "offset": 17}"#),
+        blocks.replace(point, r#"{"line": 3, "col": 0, "offset": 16}"#),
+        blocks.replacen(r#""id": "c""#, r#""id": "d""#, 1),
+        blocks.replacen(r#""id": "c""#, r#""id": "c", "more": 1"#, 1),
+    ] {
+        assert_ne!(other, blocks);
+        assert_eq!(check(sections, &other), (2, 0, 2), "{other}");
+    }
+
+    // The sections are not as expected, so nothing is known of the block either.
+    let id = sections.rfind(r#""id": "c""#).unwrap();
+    let (start, end) = sections.split_at(id);
+    for other in [
+        format!("{start}{}", end.replacen(r#""id": "c""#, r#""id": 1"#, 1)),
+        format!("{start}\"more\": 1, {end}"),
+        sections.replace(point, r#"{"line": 4, "col": 0, "offset": 17}"#),
+    ] {
+        assert_eq!(check(&other, blocks), (0, 4, 2), "{other}");
+    }
+    // `element` has no id, so the block is another one.
+    let other =
+        format!("{start}{}", end.replacen(r#""id": "c""#, "", 1)).replacen("},\n    \n", "}\n", 1);
+    assert_eq!(check(&other, blocks), (2, 0, 2), "{other}");
+}
+
+#[test]
+fn the_sections_behind_footnotes_may_be_behind_a_block_id_that_is_no_section() {
+    let file = "a[^1]\n\n[^1]: b\n\n^c\n";
+    let cache = include_str!(
+        "../../../test-fixtures/obsidian-parity/captures/handwritten/metadata/footnotes/boundary-note-definition-then-block-id-alone.json"
+    );
+    let (obsidian, counts) = fields(cache, file);
+    assert_eq!(counts.get(&rules::FOOTNOTE_SECTIONS), 2);
+    let sections = shown(&obsidian, "sections").unwrap();
+    assert!(!sections.contains("line"), "{sections}");
+    assert!(sections.contains("{start: 7, end: 14}"), "{sections}");
+    let position = "position: {start: 18, end: 18}";
+    let last = format!("{{type: \"text\", {position}}}, {{type: \"element\", {position}}}]");
+    assert!(sections.ends_with(&last), "{sections}");
+}
+
+#[test]
+fn no_line_is_left_in_the_notes_on_footnotes() {
+    let root = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../test-fixtures/obsidian-parity"
+    );
+    let mut named = 0;
+    for note in fs::read_dir(format!("{root}/corpus/handwritten/footnotes")).unwrap() {
+        let note = note.unwrap().path();
+        let name = note.file_stem().unwrap().to_str().unwrap();
+        let cache = format!("{root}/captures/handwritten/metadata/footnotes/{name}.json");
+        let (obsidian, counts) = fields(
+            &fs::read_to_string(cache).unwrap(),
+            &fs::read_to_string(&note).unwrap(),
+        );
+        named += usize::from(counts.get(&rules::FOOTNOTE_SECTIONS) == 3);
+        for (field, value) in &obsidian.fields {
+            let value = value.as_ref().unwrap().to_string();
+            assert!(!value.contains("line: "), "{name}: {field}: {value}");
+        }
+    }
+    assert!(named > 0);
+}
+
 #[test]
 fn only_the_sections_behind_footnotes_may_be_inconsistent() {
     let added = r#"{"line": 3, "col": 0, "offset": 17}"#;

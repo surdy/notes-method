@@ -1,7 +1,7 @@
 //! Obsidian's metadata, field by field, and what a candidate has for each field.
 
 use crate::json::{self, Json, Text};
-use crate::rules::{self, Counts, Offsets, normalize_field, normalize_sections};
+use crate::rules::{self, Counts, FootnoteSections, Offsets, normalize_field};
 use anyhow::bail;
 use std::collections::BTreeMap;
 
@@ -37,18 +37,23 @@ pub fn obsidian_fields(text: &str, file: &[u8], counts: &mut Counts) -> anyhow::
             bail!("the cache is not an object");
         };
         has_cache = true;
-        for (name, value) in cache {
+        let sections = cache.iter().find(|(name, _)| *name == *"sections");
+        let footnotes = sections.and_then(|(_, list)| FootnoteSections::find(list, &offsets));
+        for (name, mut value) in cache {
             if name == *"v" && value == Json::integer(2) {
                 counts.add(&rules::CACHE_VERSION, 1);
             } else if name == *"frontmatter" {
                 fields.insert(name.to_string(), Some(value));
             } else {
                 has_key_order |= !has_sorted_keys(&value);
-                let value = if name == *"sections" {
-                    normalize_sections(value, &offsets, counts)
-                } else {
-                    normalize_field(value, &offsets, counts)
-                };
+                if let Some(footnotes) = &footnotes {
+                    if name == *"sections" {
+                        footnotes.convert_sections(&mut value, counts);
+                    } else if name == *"blocks" {
+                        footnotes.convert_block(&mut value, counts);
+                    }
+                }
+                let value = normalize_field(value, &offsets, counts);
                 fields.insert(name.to_string(), Some(value));
             }
         }
