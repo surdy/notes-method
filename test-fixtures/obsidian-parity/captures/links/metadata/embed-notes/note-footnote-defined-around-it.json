@@ -1,0 +1,43 @@
+{
+ "cache": {
+  "embeds": [
+   {
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 0, "col": 9, "offset": 9}
+    },
+    "link": "Gate",
+    "original": "![[Gate]]",
+    "displayText": "Gate"
+   }
+  ],
+  "footnotes": [
+   {
+    "position": {
+     "start": {"line": 2, "col": 0, "offset": 11},
+     "end": {"line": 2, "col": 20, "offset": 31}
+    },
+    "id": "x"
+   }
+  ],
+  "sections": [
+   {
+    "type": "paragraph",
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 0, "col": 9, "offset": 9}
+    }
+   },
+   {
+    "type": "footnoteDefinition",
+    "position": {
+     "start": {"line": 2, "col": 0, "offset": 11},
+     "end": {"line": 2, "col": 20, "offset": 31}
+    }
+   }
+  ],
+  "v": 2
+ },
+ "resolvedLinks": {"shared/shed/Gate.md": 1},
+ "unresolvedLinks": {}
+}
