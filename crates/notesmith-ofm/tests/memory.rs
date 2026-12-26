@@ -7,7 +7,7 @@ mod common;
 mod yaml;
 
 use notesmith_ofm::html::{self, Options};
-use notesmith_ofm::{Files, NoFiles, Refusal, metadata, parse};
+use notesmith_ofm::{Files, NoFiles, Refusal, Resolver, metadata, parse};
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 
@@ -202,17 +202,41 @@ fn each_request_fails() {
         let of_note = try_each(|| parse(text).map(|note| note.walk().count()));
         let note = parse(text).unwrap();
         let of_page = try_each(|| html::write(&note, "a.md", &Options::default(), &NoFiles));
+        try_each(|| html::write(&note, "a.md", &Options::default(), &AllFiles));
         let of_metadata = try_each(|| metadata::extract(&note, "a.md", &NoFiles));
         most = most.max(of_note + of_page + of_metadata);
     }
     assert!(most > 100, "{most}");
 }
 
+/// Finds a file for each link. Its own memory does not count and is always there.
+struct AllFiles;
+
+impl AllFiles {
+    fn copy(text: &str) -> Option<String> {
+        let (requests, failing) = (REQUESTS.get(), FAILING.replace(usize::MAX));
+        let copy = text.to_string();
+        REQUESTS.set(requests);
+        FAILING.set(failing);
+        Some(copy)
+    }
+}
+
+impl Resolver for AllFiles {
+    fn file(&self, _note: &str, link: &str) -> Option<String> {
+        Self::copy(link)
+    }
+
+    fn address(&self, file: &str) -> Option<String> {
+        Self::copy(file)
+    }
+}
+
 /// Everything that the parser knows, and what takes memory of its own: letters that change with their case or by
 /// normalizing, numbers, names that are there twice, and things that other things need later.
 const ONE_OF_EACH: &str = "\u{feff}---\ntags: [a, 'b #c']\nlink: \"[[d#e|f]]\"\n1: &g {h: 0x1F, i: 1.50}\nj: *g\nk: |\n  l\n  m\n---\n\
     # n *o* **p** ~~q~~ ==r== `s` [[t#u#v|w]] [[Bu\u{308}cher\u{a0}e\u{323}\u{302}\u{301}\u{304}\u{306}\u{309}\u{30a}]]\n\n\
-    [a](Bu\u{308}cher%20%C3%A9.md 'b') ![c|30x40](d.png) ![[e.png|30]] ![[f#^g]] [h][I] [i] ![j][i] <https://k.l> www.m.n o@p.q &copy; \\* #r\n\n\
+    [a](Bu\u{308}cher%20%C3%A9.md 'b') ![c|30x40](d.png) ![[e.png|30]] ![[e.mp4]] ![[e.canvas]] ![[Bu\u{308}cher]] ![[f#^g]] [h][I] [i] ![j][i] <https://k.l> www.m.n o@p.q &copy; \\* #r\n\n\
     [i]: s 't'\n[I]: u\n\n\
     > [!\u{391}\u{3a3} \u{130}|v]- w [[x]]\n> y ^z\n\n\
     > [!note]\n> a\n\n> b\n>> c\n\n\
