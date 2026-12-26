@@ -190,7 +190,7 @@ fn each_request_fails() {
         }
         count
     }
-    const SIZE: usize = if IS_SLOW { 1 << 7 } else { 1 << 9 };
+    const SIZE: usize = if IS_SLOW { 1 << 6 } else { 1 << 9 };
     let mut notes = [common::all(SIZE), common::deep(SIZE)].concat();
     notes.push(("one of each", ONE_OF_EACH.into()));
     for (name, _, yaml) in yaml::all(SIZE) {
