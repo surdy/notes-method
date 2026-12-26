@@ -581,20 +581,46 @@ a browser does and writes a new one:
   of the writer are whole and copied. A `<` is of the writer or of the note by where it stands, and nothing else.
 - **`svg`, `math`, `template`, `noscript`, `xmp` and `plaintext` stay out**, with their content, whatever a capture says:
   browsers read them in other ways, and most known ways around such lists go through them.
-- **An end tag without a start goes, and at the end all is closed.** `open.rs` follows which elements a browser has
-  open, so nothing around the page can be closed by a note, also if the page is put into a longer text (in a `section`, say: an
-  `<li>` of a note would end one that is around a `div`). The rest of the
-  repair is left to the browser: the tags stay where they are.
-- **What does not end is bounded.** A browser starts `<b>` again in each block after it. 400 of the note's elements can
-  be in one another (`large-inputs/malformed-open-html` has 300), and after 10,000 that were started again they end with their block. An
-  element has 64 attributes. `clean` has no budget of steps: its time is that of the length times the depth.
+- **On the page each end tag belongs to the last start tag that has none yet, and at the end none is left.** `open.rs` follows
+  what a browser does with the tags, and the page says all of it: `</p>` where a block ends a paragraph, `<tbody>` where a row has none,
+  `<b>` once more in the next block. So nothing is left to repair, nothing around the page can be closed, and nothing of
+  it is open behind it, also if the page is put into a longer text (in a `section`, say: an `<li>` of a note would end one that is around a
+  `div`). That holds whether or not `open.rs` is right about a browser. If it is wrong, a page looks different.
+- **No page comes to a bound of a browser.** The table below has them. Until 2026-12-26 the repair was left to the browser and `open.rs`
+  only knew what it would do. Two times a link or a `<b>` was still open behind the page, because the two differed at a bound.
+- Ours: 400 of the note's elements can be in one another (`large-inputs/malformed-open-html` has 300), and tags beyond that go. After 10,000 that were
+  started again, or in an element that is 400 deep, they end with their block. Tags that are there again are together at most 1 MiB, and the ones after
+  that have no attributes. An element has 64 attributes. `clean` has no budget of steps: its time is that of the length times the depth.
 - `dir="auto"` is on `p`, `li`, `blockquote` and headings of a note too, and on what has the class `callout`; cells have a
   direction if the page is nothing but their table, as in those of Markdown.
 
-`crates/notesmith-ofm-browser` has the tests. They read our pages with `html5ever`, a parser of browsers, and compare
-them with what that makes of the note itself. It is a crate of its own because `notesmith-parity`, the judge, has the
-same parser, and a change of the library must not change that. All agree, but for `colgroup`: any end tag ends one there, also one that is gone from our page, so the
-next `col` can be in another `colgroup`.
+What the HTML standard says in 13.2.4.3 and 13.2.6 about elements that start again (`a`, `b`, `code`, `nobr` and so on, in the
+"list of active formatting elements"), and what becomes of it on a page:
+
+| In a browser | In `open.rs` | On the page |
+|---|---|---|
+| **Reconstruction**: before text and most tags, all in the list that are not open start again | The same, for the first 10,000 | Each is there as a start tag. When its block ends, its end tag is before that of the block, and an end tag takes an element out of the list. So the list of a browser never has one that is not open |
+| **Three equal** ("Noah's Ark"): a fourth with the same name and attributes takes the first out of the list | The same. Equal is what is written the same | Can happen, and then the browser's list is only shorter. The end tag of the one that is missing there ends the innermost element, which is that one |
+| **Adoption agency**, an end tag `</b>` with a block after its `<b>`: the block moves out of the `<b>`, and gets one of its own. **8 rounds**, then the browser stops, and `<b>` is still open | 8 rounds too. An `<a>` in a link begins again until none is left | Written with tags at the places that are there already: before the block the ends, and behind its start tag the new start. So each end tag finds its element innermost, where a browser needs no round |
+| The same: of the elements between the two, only the **3** next to the block go on | The same | The same tags. None is between when a browser reads it |
+| **Scope**: `</b>` does nothing across the edge of a cell, a caption, a `button`, a `marquee` | The same | The end tag goes. The element ends at the edge, or with its block |
+| A cell, a caption and a `marquee` have a **list of their own**, from a marker, which goes with them | The same | All in it have ended before |
+
+In three cases a page differs from what a browser makes of the note, because it cannot say that or should not:
+
+- **A heading directly in a heading**, as in `<h2><i><h2></i>`: on a page the second ends the first, and its end tag would then end one that is
+  around it. The `<i>` does not end there.
+- **A link in a link**, where a table is between them: `<a><table><a>`. The second tag goes.
+- More than 8 blocks in a link: the next link starts all the same behind the first.
+
+**Who takes a page into a document must not write that document as HTML and read it again.** Browsers put what is in a table but in
+no cell before the table, so `<div><h1><table><h1>x` has a heading in a heading after it was read. That tree has no HTML, and
+written and read once more it is another one. Read once, as it was written, a page is good.
+
+`crates/notesmith-ofm-browser` has the tests. They look at the tags of each page, and read it with `html5ever`, a parser of browsers, between
+other elements that have to come out as they are without it. They also compare it with what that parser makes of the note itself, and but for the
+three above both agree. It is a crate of its own because `notesmith-parity`, the judge, has the
+same parser, and a change of the library must not change that.
 
 ### What is decided
 
@@ -716,7 +742,7 @@ By `links/embed-…`, `interactions/…/embed--…` and `commonmark/images`. `ht
 **A page is not what a browser reads.** An embed is in a paragraph, and a card has a `div`. Obsidian puts them together in the document itself. A browser that reads the same as text ends the
 paragraph at the first `div`. **For #325**: whoever hands the page to a browser has to know that. If the note has HTML,
 `clean` writes what that browser would make of it, so the page has the end of the paragraph too: `<i>b</i> ![[a.zip]] c`
-ends with `</div> c<p dir="auto"></p>`. It must not do otherwise. If it took a card for one piece, it would believe
+has the `c` in an `<i>` of its own, behind the card, and a `<p dir="auto"></p>`. It must not do otherwise. If it took a card for one piece, it would believe
 other elements open than a browser does, and those of the note could get out of the page.
 
 Not done yet: an embedded note, or a part of one, is text. A base (`.base`) has a card, where Obsidian has a table with a toolbar (`embed-files/other-base`). Whether Notesmith should have that is not decided.

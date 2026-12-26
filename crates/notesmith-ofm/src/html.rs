@@ -1747,7 +1747,7 @@ impl Html {
 
     /// What the page has between two places. By a copy, because `String::extend_from_within` needs Rust 1.87, and
     /// asks for memory without a way to refuse.
-    fn push_again(&mut self, (start, end): (usize, usize)) {
+    pub(crate) fn push_again(&mut self, (start, end): (usize, usize)) {
         let text = self.text.get(start..end).unwrap_or_default();
         let mut copy = String::new();
         if copy.try_reserve_exact(text.len()).is_err() {

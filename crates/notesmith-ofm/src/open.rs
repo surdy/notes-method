@@ -1,12 +1,17 @@
 //! Which elements a browser has open at a place of a page, by the rules of HTML for building a tree.
 //!
 //! A browser repairs a page as a whole. An element of a note can close one of the writer, and one that is not
-//! closed takes in all that comes after it. [`Elements`] follows that, so that the page has no end tag that a browser
-//! would not find a start for: it could close something around the page. Where it does not know better, the browser
-//! still decides, because the tags stay where they are.
+//! closed takes in all that comes after it. [`Elements`] follows that and writes it out, so that nothing is left to repair:
 //!
-//! Written from the HTML standard, 13.2.6 "Tree construction". Not in it: `form`, frames, SVG and MathML, which a
-//! page does not have but for the writer's icons, and what a second and later `<body>` or `<html>` adds.
+//! **On the page each end tag belongs to the last start tag that has none yet.** What a browser closes by itself has its
+//! end tag, and what it starts again has a start tag. So whatever the note says, a browser that reads the page has each
+//! element open only as long as the page says, also `<b>` and the others that start again in the next
+//! block, which it keeps in a list of its own. It never comes to the parts of its rules that stop after so many
+//! elements, and nothing of the page can go on behind it. That does not depend on whether what is here is
+//! right in each case. If it is wrong, the page looks different.
+//!
+//! Written from the HTML standard, 13.2.6 "Tree construction", with its bounds. Not in it: `form`, frames, SVG and
+//! MathML, which a page does not have but for the writer's icons, and what a second and later `<body>` or `<html>` adds.
 
 use crate::Refusal;
 
@@ -149,12 +154,18 @@ static ELEMENTS: [Element; 99] = [
 /// Of a note, or one of the browser's in a table: how deep they can be in one another. Tags beyond it go. A capture has 300,
 /// `large-inputs/malformed-open-html`.
 const DEEPEST: usize = 400;
-/// How many elements a browser starts again because they are still open in a block that ended. After that many, they end
+/// How many elements start again because they are still open in a block that ended. After that many, they end
 /// with their block. Else 400 of them in each of 100,000 paragraphs were 40 million elements.
 const MOST_AGAIN: usize = 10_000;
+/// How long all tags are together that are there again. After that, they have no attributes.
+const MOST_COPIED: usize = 1 << 20;
 
-/// How many blocks that started in an element its end tag gets through.
+/// How many blocks that started in an element its end tag gets through, and through how many others between two of them. Both
+/// are from the standard.
 const MOST_BLOCKS: usize = 8;
+const MOST_BETWEEN: usize = 3;
+/// How many of the same start again, by the standard, where that is the "Noah's Ark clause".
+const MOST_EQUAL: usize = 3;
 
 impl Element {
     /// In upper or lower case.
@@ -221,6 +232,8 @@ struct Open {
     direction: u32,
     /// For what starts again, which of [`Elements::formats`] it is.
     number: u32,
+    /// Where its tag is on the page.
+    tag: (u32, u32),
 }
 
 /// An element that starts again, or a place that this does not go beyond.
@@ -228,14 +241,33 @@ struct Format {
     element: Option<&'static Element>,
     number: u32,
     is_open: bool,
+    tag: (u32, u32),
+}
+
+/// A tag that a browser would think of.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum Tag {
+    Start(&'static Element),
+    /// The same as one that is there.
+    Copy(u32, u32),
+    End(&'static Element),
+}
+
+/// A tag at a place that is written already.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Insertion {
+    pub(crate) at: u32,
+    /// Those at the same place are sorted by it. Behind the start of a block, a later one comes first, and before
+    /// it, last.
+    pub(crate) order: i32,
+    pub(crate) tag: Tag,
 }
 
 /// What an end tag does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum End {
-    Closes,
-    /// Nothing, so it has to go.
-    Nothing,
+    /// It ends what it can, see [`Elements::tags`].
+    Done,
     /// A `</p>` without a start makes a paragraph.
     Paragraph,
 }
@@ -253,9 +285,14 @@ pub(crate) struct Elements {
     places: usize,
     /// Start tags of the note that went because of [`DEEPEST`], and wait for their end tags.
     beyond: usize,
+    /// How many have started again.
     again: usize,
     /// The directions of the cells that have ended.
     pub(crate) cells: Vec<u32>,
+    /// What comes before the tag that was asked about, or instead of it.
+    pub(crate) tags: Vec<Tag>,
+    pub(crate) insertions: Vec<Insertion>,
+    copied: usize,
     pub(crate) refusal: Option<Refusal>,
 }
 
@@ -306,7 +343,35 @@ impl Elements {
             let Some(last) = self.open.pop() else {
                 return;
             };
+            self.write(Tag::End(last.element));
             self.closed(&last);
+        }
+    }
+
+    fn write(&mut self, tag: Tag) {
+        if self.tags.try_reserve(1).is_err() {
+            self.refusal = Some(Refusal::OutOfMemory);
+            return;
+        }
+        self.tags.push(tag);
+    }
+
+    fn insert(&mut self, at: u32, is_behind: bool, tag: Tag) {
+        if self.insertions.try_reserve(1).is_err() {
+            self.refusal = Some(Refusal::OutOfMemory);
+            return;
+        }
+        let order = i32::try_from(self.insertions.len() + 1).unwrap_or(i32::MAX);
+        let order = if is_behind { -order } else { order };
+        self.insertions.push(Insertion { at, order, tag });
+    }
+
+    fn copy(&mut self, element: &'static Element, (start, end): (u32, u32)) -> Tag {
+        self.copied = self.copied.saturating_add((end - start) as usize);
+        if self.copied > MOST_COPIED {
+            Tag::Start(element)
+        } else {
+            Tag::Copy(start, end)
         }
     }
 
@@ -344,7 +409,7 @@ impl Elements {
         self.cells.push(direction);
     }
 
-    fn push(&mut self, element: &'static Element, is_of_note: bool, number: u32) {
+    fn push(&mut self, element: &'static Element, is_of_note: bool, number: u32, tag: (u32, u32)) {
         if self.open.try_reserve(1).is_err() {
             self.refusal = Some(Refusal::OutOfMemory);
             return;
@@ -358,6 +423,7 @@ impl Elements {
             is_of_note,
             direction: 0,
             number,
+            tag,
         });
     }
 
@@ -370,6 +436,7 @@ impl Elements {
                 element,
                 number: self.count,
                 is_open: element.is_some(),
+                tag: (0, 0),
             });
         }
         self.count
@@ -382,29 +449,58 @@ impl Elements {
         }
     }
 
-    /// A start tag. None if it does not count, and then it has to go. Else those that have to end before it, see
-    /// [`Self::again`].
-    pub(crate) fn start(
-        &mut self,
-        element: &'static Element,
-        is_of_note: bool,
-    ) -> Option<Vec<&'static Element>> {
+    /// For the last one that started: where its tag is in what is written.
+    pub(crate) fn set_tag(&mut self, tag: (u32, u32), html: &str) {
+        let Some(last) = self.open.last_mut() else {
+            return;
+        };
+        last.tag = tag;
+        if !last.element.is(FORMAT) {
+            return;
+        }
+        let text = |(start, end): (u32, u32)| html.get(start as usize..end as usize);
+        let mut equal = 0;
+        let mut first = None;
+        for (index, format) in self.formats.iter_mut().enumerate().rev() {
+            if format.element.is_none() {
+                break;
+            }
+            if format.number == last.number {
+                format.tag = tag;
+            } else if text(format.tag) == text(tag) {
+                equal += 1;
+                first = Some(index);
+            }
+        }
+        if let Some(first) = first.filter(|_| equal >= MOST_EQUAL) {
+            self.formats.remove(first);
+        }
+    }
+
+    /// A start tag. It has to go if it does not count.
+    pub(crate) fn start(&mut self, element: &'static Element, is_of_note: bool) -> bool {
         if is_of_note && self.selects > 0 {
             // Not all browsers read others there.
             if !matches!(element.name, "option" | "optgroup" | "hr") {
-                return None;
+                return false;
             }
         }
         if is_of_note && self.of_note >= DEEPEST && !element.is_void() {
             self.beyond += 1;
-            return None;
+            return false;
         }
         if element.is(PART) {
-            return self.start_part(element, is_of_note).then(Vec::new);
+            return self.start_part(element, is_of_note);
         }
-        if self.last_is("colgroup") {
-            self.close(self.open.len() - 1);
+        // Links do not go into one another. A browser ends this one only in part, or moves the next one out of the table.
+        while element.name == "a" && self.is_in_link() {
+            let before = self.link();
+            self.end_format(element);
+            if self.link() == before {
+                return false;
+            }
         }
+        self.close_columns();
         match element.name {
             "table" => {
                 let part = self.find_any(Element::is_part, |_| false);
@@ -440,11 +536,6 @@ impl Elements {
                     self.close(at);
                 }
             }
-            "a" => {
-                self.end_format(element);
-                // Also where a browser stops, as links do not go into one another.
-                self.end_link();
-            }
             _ => {}
         }
         if element.is(BLOCK) {
@@ -455,40 +546,41 @@ impl Elements {
                 self.close(self.open.len() - 1);
             }
         }
-        let ended = if element.is_in_text() {
-            self.again()
-        } else {
-            Vec::new()
-        };
+        if element.is_in_text() {
+            self.again();
+        }
         if element.is_void() {
-            return Some(ended);
+            return true;
         }
         let number = if element.is(FORMAT) {
             self.push_format(Some(element))
         } else {
             0
         };
-        self.push(element, is_of_note, number);
+        self.push(element, is_of_note, number, (0, 0));
         if element.has_place() {
             self.push_format(None);
         }
-        Some(ended)
+        true
     }
 
-    fn end_link(&mut self) {
-        let last = self
-            .formats
-            .iter()
-            .rev()
-            .take_while(|it| it.element.is_some());
-        let mut links = last.filter(|it| it.element.is_some_and(|it| it.name == "a"));
-        let Some(number) = links.next().map(|it| it.number) else {
-            return;
-        };
-        self.formats.retain(|it| it.number != number);
-        if let Some(at) = self.open.iter().rposition(|it| it.number == number) {
-            let ended = self.open.remove(at);
-            self.closed(&ended);
+    /// The last link that starts again, with where it is among what is open.
+    fn link(&self) -> Option<(u32, Option<usize>)> {
+        let mut last = self.formats.iter().rev();
+        let last = last.find(|it| it.element.is_none_or(|it| it.name == "a"))?;
+        last.element?;
+        let open = self.open.iter().rposition(|it| it.number == last.number);
+        Some((last.number, open))
+    }
+
+    fn is_in_link(&self) -> bool {
+        self.link().is_some()
+    }
+
+    /// Nothing else can be in a `colgroup`.
+    fn close_columns(&mut self) {
+        if self.last_is("colgroup") {
+            self.close(self.open.len() - 1);
         }
     }
 
@@ -530,6 +622,7 @@ impl Elements {
             self.close(at);
         };
         let implied: &[&str] = match (element.name, parent) {
+            ("col", 0) => &["colgroup"],
             ("tr", 0) => &["tbody"],
             ("td" | "th", 0) => &["tbody", "tr"],
             ("td" | "th", 1) => &["tr"],
@@ -537,11 +630,12 @@ impl Elements {
         };
         for name in implied {
             if let Some(element) = Element::find(name) {
-                self.push(element, false, 0);
+                self.write(Tag::Start(element));
+                self.push(element, false, 0, (0, 0));
             }
         }
         if !element.is_void() {
-            self.push(element, is_of_note, 0);
+            self.push(element, is_of_note, 0, (0, 0));
             if element.has_place() {
                 self.push_format(None);
             }
@@ -553,18 +647,19 @@ impl Elements {
     pub(crate) fn end(&mut self, element: &'static Element, is_of_note: bool) -> End {
         if is_of_note && self.beyond > 0 {
             self.beyond -= 1;
-            return End::Nothing;
+            return End::Done;
         }
         if is_of_note
             && self.selects > 0
             && !matches!(element.name, "option" | "optgroup" | "select")
         {
-            return End::Nothing;
+            return End::Done;
         }
-        if element.is(FORMAT) {
-            if let Some(is_ended) = self.end_format(element) {
-                return if is_ended { End::Closes } else { End::Nothing };
-            }
+        if element.name != "colgroup" {
+            self.close_columns();
+        }
+        if element.is(FORMAT) && self.end_format(element) {
+            return End::Done;
         }
         let is_scope = |it: &Element| it.is(SCOPE);
         let found = match element.name {
@@ -583,89 +678,101 @@ impl Elements {
             _ if element.is(BLOCK) => self.find(element.name, is_scope),
             _ => self.find(element.name, |it| it.is(SPECIAL)),
         };
-        let Some(at) = found else {
-            return End::Nothing;
-        };
-        self.close(at);
-        if element.name == "marquee" {
-            self.leave_place();
-        }
-        End::Closes
-    }
-
-    /// The "adoption agency algorithm". None if there is none that would start again, else whether the end tag does
-    /// something.
-    fn end_format(&mut self, element: &'static Element) -> Option<bool> {
-        let is_place = |it: &Format| it.element.is_none();
-        let is_it = |it: &Format| it.element.is_some_and(|it| it.name == element.name);
-        let last = self
-            .formats
-            .iter()
-            .rposition(|it| is_it(it) || is_place(it));
-        let index = last?;
-        let format = self.formats.get(index).filter(|it| !is_place(it))?;
-        let number = format.number;
-        if !format.is_open {
-            self.formats.remove(index);
-            return Some(true);
-        }
-        let open = self.open.iter().rposition(|it| it.number == number);
-        let Some(open) = open else {
-            return Some(false);
-        };
-        let inside = |it: &(usize, &Open)| it.0 > open;
-        let inside = self.open.iter().enumerate().rev().take_while(inside);
-        if inside.clone().any(|(_, it)| it.element.is(SCOPE)) {
-            return Some(false);
-        }
-        // It ends in all blocks that started in it, and they stay open.
-        let blocks = inside.filter(|(_, it)| it.element.is(SPECIAL));
-        let blocks: usize = blocks.count();
-        if blocks == 0 {
-            self.close(open);
-            self.formats.remove(index);
-            return Some(true);
-        }
-        let after = self.open.iter().enumerate().skip(open + 1);
-        let mut after = after.filter(|(_, it)| it.element.is(SPECIAL));
-        let last = after.nth(blocks.min(MOST_BLOCKS) - 1)?.0;
-        if blocks < MOST_BLOCKS {
-            self.close(last + 1);
-        }
-        let last = self.leave_between(open, last);
-        if blocks < MOST_BLOCKS {
-            let ended = self.open.remove(open);
-            self.closed(&ended);
-            self.formats.retain(|it| it.number != number);
-        } else if let Some(moved) = self.open.get_mut(open..=last) {
-            // A browser stops there. It is still open in the last one that it has come to.
-            moved.rotate_left(1);
-        }
-        Some(true)
-    }
-
-    /// What is between an element that ends and the blocks in it, up to the one at `last`, is not in them any more. But the
-    /// elements that would start again are, if they are among the last three before a block. Says where `last` is then.
-    fn leave_between(&mut self, open: usize, mut last: usize) -> usize {
-        let mut count = 0;
-        for at in (open + 1..=last).rev() {
-            let Some(it) = self.open.get(at) else {
-                continue;
-            };
-            count = if it.element.is(SPECIAL) { 0 } else { count + 1 };
-            let number = it.number;
-            let is_format =
-                it.element.is(FORMAT) && self.formats.iter().any(|it| it.number == number);
-            if count == 0 || (is_format && count <= 3) {
-                continue;
+        if let Some(at) = found {
+            self.close(at);
+            if element.name == "marquee" {
+                self.leave_place();
             }
-            self.formats
-                .retain(|it| it.element.is_none() || it.number != number);
-            let ended = self.open.remove(at);
-            self.closed(&ended);
-            last -= 1;
         }
-        last
+        End::Done
+    }
+
+    /// The "adoption agency algorithm", for which each `block` is the next "furthest block". False if there is nothing with
+    /// this name that would start again.
+    ///
+    /// `<b>1<i>2<div>3</b>` is `<b>1<i>2</i></b><i><div><b>3</b>` then. What is written already gets
+    /// tags before the block and behind its start.
+    fn end_format(&mut self, element: &'static Element) -> bool {
+        // One that is there, but does not start again because of [`MOST_EQUAL`].
+        let last = self
+            .open
+            .last()
+            .filter(|it| it.element.name == element.name);
+        if last.is_some_and(|last| self.formats.iter().all(|it| it.number != last.number)) {
+            self.close(self.open.len() - 1);
+            return true;
+        }
+        for round in 0..MOST_BLOCKS {
+            let is_it = |it: &Format| it.element.is_none_or(|it| it.name == element.name);
+            let last = self.formats.iter().rposition(is_it);
+            let last = last.and_then(|at| Some((at, self.formats.get(at)?)));
+            let Some((index, format)) = last.filter(|(_, it)| it.element.is_some()) else {
+                return round > 0;
+            };
+            let (number, tag) = (format.number, format.tag);
+            let Some(open) = self.open.iter().rposition(|it| it.number == number) else {
+                self.formats.remove(index);
+                return true;
+            };
+            let mut inside = self.open.iter().skip(open + 1);
+            if inside.clone().any(|it| it.element.is(SCOPE)) {
+                return true;
+            }
+            let Some(between) = inside.position(|it| it.element.is(SPECIAL)) else {
+                self.close(open);
+                self.formats.remove(index);
+                return true;
+            };
+            let block = open + 1 + between;
+            let Some((before, behind)) = self.open.get(block).map(|it| it.tag) else {
+                return true;
+            };
+            if self.is_heading_in_heading(open, block) {
+                return true;
+            }
+            let mut place = None;
+            for at in (open + 1..block).rev() {
+                let Some(it) = self.open.get(at) else {
+                    continue;
+                };
+                let (ended, number) = (it.element, it.number);
+                self.insert(before, false, Tag::End(ended));
+                let mut format = self.formats.iter().position(|it| it.number == number);
+                if block - at > MOST_BETWEEN {
+                    if let Some(format) = format.take().filter(|_| number != 0) {
+                        self.formats.remove(format);
+                    }
+                }
+                if number == 0 || format.is_none() {
+                    let ended = self.open.remove(at);
+                    self.closed(&ended);
+                } else if place.is_none() {
+                    place = Some(number);
+                }
+            }
+            self.insert(before, false, Tag::End(element));
+            // They go on in the block, but for the one that ends. That one is all that the block has so far.
+            let mut block = open + 1;
+            while let Some(it) = self.open.get(block).filter(|it| !it.element.is(SPECIAL)) {
+                let (element, tag) = (it.element, it.tag);
+                let copy = self.copy(element, tag);
+                self.insert(before, false, copy);
+                block += 1;
+            }
+            let copy = self.copy(element, tag);
+            self.insert(behind, true, copy);
+            if let Some(moved) = self.open.get_mut(open..=block) {
+                moved.rotate_left(1);
+            }
+            // In the list it is behind the last of those then.
+            let place = place.and_then(|it| self.formats.iter().position(|of| of.number == it));
+            if let Some(index) = self.formats.iter().position(|it| it.number == number) {
+                if let Some(moved) = place.and_then(|place| self.formats.get_mut(index..=place)) {
+                    moved.rotate_left(1);
+                }
+            }
+        }
+        true
     }
 
     /// Whether it is in a table and in no cell of any. What is no part of the table, a browser moves before it.
@@ -674,54 +781,62 @@ impl Elements {
         last.is_some_and(Element::is_part) && self.places == 0
     }
 
+    /// Whether nothing would be left between two headings without the element at `open`. A browser has one in the other
+    /// then, but no page can say that: from a page, the second one ends the first. So the element does not end.
+    fn is_heading_in_heading(&self, open: usize, block: usize) -> bool {
+        let is_heading = |at: usize| self.open.get(at).is_some_and(|it| it.element.is_heading());
+        let is_kept = |it: &Open| {
+            it.number != 0 && self.formats.iter().any(|format| format.number == it.number)
+        };
+        let from = block.saturating_sub(MOST_BETWEEN).max(open + 1);
+        is_heading(block)
+            && open.checked_sub(1).is_some_and(is_heading)
+            && !self.open.iter().take(block).skip(from).any(is_kept)
+    }
+
+    /// Before text. White space in a table stays where it is.
+    pub(crate) fn text(&mut self, is_blank: bool) {
+        let last = self.open.last().map(|it| it.element);
+        let is_in_table =
+            last.is_some_and(|it| it.is_part() && !it.is(SCOPE) || it.name == "table");
+        if self.selects > 0 || (is_blank && is_in_table) {
+            return;
+        }
+        self.close_columns();
+        self.again();
+    }
+
     /// Before text, or an element in it: the elements that are still open though their block has ended start again.
-    /// Those in what is returned have to end instead.
-    pub(crate) fn again(&mut self) -> Vec<&'static Element> {
+    fn again(&mut self) {
         let is_done = |it: &Format| it.element.is_none() || it.is_open;
         let first = self
             .formats
             .iter()
             .rposition(is_done)
             .map_or(0, |at| at + 1);
-        let mut ended = Vec::new();
         for index in first..self.formats.len() {
-            let Some(format) = self.formats.get_mut(index) else {
-                break;
-            };
-            let (Some(element), number) = (format.element, format.number) else {
-                break;
-            };
-            if self.again < MOST_AGAIN {
-                self.again += 1;
-                format.is_open = true;
-                self.push(element, true, number);
-            } else if ended.try_reserve(1).is_err() {
-                self.refusal = Some(Refusal::OutOfMemory);
-                return ended;
-            } else {
-                ended.push(element);
+            if self.again >= MOST_AGAIN || self.of_note >= DEEPEST {
+                self.formats.truncate(index);
+                return;
             }
+            let Some(format) = self.formats.get_mut(index) else {
+                return;
+            };
+            let (Some(element), number, tag) = (format.element, format.number, format.tag) else {
+                return;
+            };
+            self.again += 1;
+            format.is_open = true;
+            let copy = self.copy(element, tag);
+            self.write(copy);
+            self.push(element, true, number, tag);
         }
-        // Not those that have started again before the last ones ended.
-        self.formats.truncate(self.formats.len() - ended.len());
-        ended.reverse();
-        ended
     }
 
-    /// The next end tag at the end of the page, until nothing would go on after it.
-    pub(crate) fn finish(&mut self) -> Option<&'static Element> {
-        // What would start again is always the last.
-        let last = self.formats.last();
-        if last.is_some_and(|it| it.element.is_some() && !it.is_open) {
-            return self.formats.pop()?.element;
-        }
-        let element = self.open.last()?.element;
-        let before = (self.open.len(), self.formats.len());
-        self.end(element, false);
-        if before == (self.open.len(), self.formats.len()) {
-            self.close(self.open.len() - 1);
-        }
-        Some(element)
+    /// At the end of the page.
+    pub(crate) fn finish(&mut self) {
+        self.close(0);
+        self.formats.clear();
     }
 }
 

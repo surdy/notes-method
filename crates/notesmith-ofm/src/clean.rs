@@ -14,7 +14,7 @@
 
 use crate::entity::{Rules, decoded};
 use crate::html::{COPY_BUTTON, Html, is_from_right, with_directions};
-use crate::open::{Element, Elements, End};
+use crate::open::{self, Element, Elements, End, Insertion};
 use crate::source::offset;
 use crate::{Refusal, style};
 use std::ops::Range;
@@ -323,6 +323,47 @@ pub(crate) fn clean(
 /// Whether an address leads to a file of the vault, and from where a page loads that, if from anywhere.
 pub(crate) type FindFile<'f> = &'f dyn Fn(&str) -> Result<Option<Option<String>>, Refusal>;
 
+/// The page with these tags too. The places in `directions` move with it.
+fn with_tags(
+    page: &str,
+    mut insertions: Vec<Insertion>,
+    directions: &mut [u32],
+    most: usize,
+) -> Result<String, Refusal> {
+    insertions.sort_unstable_by_key(|it| (it.at, it.order));
+    let mut html = Html::new(page.len(), most);
+    let mut directions = directions.iter_mut().peekable();
+    let mut from = 0;
+    for insertion in &insertions {
+        let at = insertion.at as usize;
+        let more = offset(html.text.len() - from);
+        while let Some(direction) = directions.next_if(|it| **it / 2 < insertion.at) {
+            *direction += 2 * more;
+        }
+        html.push(page.get(from..at).unwrap_or_default());
+        from = at;
+        match insertion.tag {
+            open::Tag::Start(element) => {
+                html.push("<");
+                html.push(element.name);
+                html.push(">");
+            }
+            open::Tag::Copy(start, end) => {
+                html.push(page.get(start as usize..end as usize).unwrap_or_default());
+            }
+            open::Tag::End(element) => {
+                html.push("</");
+                html.push(element.name);
+                html.push(">");
+            }
+        }
+    }
+    let more = offset(html.text.len() - from);
+    directions.for_each(|it| *it += 2 * more);
+    html.push(page.get(from..).unwrap_or_default());
+    html.finish()
+}
+
 struct Cleaner<'p> {
     page: &'p str,
     file: FindFile<'p>,
@@ -332,6 +373,7 @@ struct Cleaner<'p> {
     notes: std::slice::Iter<'p, (u32, u32)>,
     note: Option<(u32, u32)>,
     html: Html,
+    most: usize,
     open: Elements,
     attributes: Attributes,
     /// Nothing so far that is in the body.
@@ -363,6 +405,7 @@ impl<'p> Cleaner<'p> {
             note: notes.next().copied(),
             notes,
             html: Html::new(page.len(), most),
+            most,
             open: Elements::default(),
             attributes: Attributes::default(),
             is_in_head: true,
@@ -396,15 +439,17 @@ impl<'p> Cleaner<'p> {
             }
             self.html.refusal = self.html.refusal.or(self.open.refusal);
         }
-        while let Some(element) = self.open.finish() {
-            self.take_directions();
-            self.push_end(element);
-        }
+        self.open.finish();
+        self.write_tags();
         // Those of tables in others end first.
         self.directions.sort_unstable();
         let is_table = (self.tables, self.others) == (1, 0);
-        let html = with_directions(self.html.finish()?, &self.directions);
-        Ok((html, is_table))
+        self.html.refusal = self.html.refusal.or(self.open.refusal);
+        let (mut html, most) = (self.html.finish()?, self.most);
+        if !self.open.insertions.is_empty() {
+            html = with_tags(&html, self.open.insertions, &mut self.directions, most)?;
+        }
+        Ok((with_directions(html, &self.directions), is_table))
     }
 
     /// Whether this place is in HTML of the note.
@@ -429,7 +474,7 @@ impl<'p> Cleaner<'p> {
         } else {
             text
         };
-        self.before_text();
+        self.before_text(is_blank);
         if !is_blank && self.is_outermost() {
             self.others += 1;
         }
@@ -448,10 +493,39 @@ impl<'p> Cleaner<'p> {
         }
     }
 
-    fn before_text(&mut self) {
+    fn before_text(&mut self, is_blank: bool) {
         self.is_in_head = false;
-        for element in self.open.again() {
-            self.push_end(element);
+        self.open.text(is_blank);
+        self.write_tags();
+    }
+
+    /// Those that a browser would think of here.
+    fn write_tags(&mut self) {
+        self.take_directions();
+        let tags = std::mem::take(&mut self.open.tags);
+        for tag in &tags {
+            match *tag {
+                open::Tag::Start(element) => {
+                    self.html.push("<");
+                    self.html.push(element.name);
+                    self.html.push(">");
+                }
+                open::Tag::Copy(start, end) => {
+                    self.html.push_again((start as usize, end as usize));
+                }
+                open::Tag::End(element) => self.push_end(element),
+            }
+        }
+        // For the next ones, without a new request for memory.
+        self.open.tags = tags;
+        self.open.tags.clear();
+    }
+
+    /// What was written since then is the tag of the last element that started.
+    fn started(&mut self, element: &Element, from: usize) {
+        if !element.is_void() {
+            let tag = (offset(from), offset(self.html.text.len()));
+            self.open.set_tag(tag, &self.html.text);
         }
     }
 
@@ -475,7 +549,7 @@ impl<'p> Cleaner<'p> {
         let tag = rest.get(..length).unwrap_or_default();
         self.at += length;
         if is_icon {
-            self.before_text();
+            self.before_text(false);
             self.html.push(tag);
             return;
         }
@@ -488,7 +562,9 @@ impl<'p> Cleaner<'p> {
         if tag.starts_with("</") {
             self.end(element, false);
         } else if self.start(element, false) {
+            let from = self.html.text.len();
             self.html.push(tag);
+            self.started(element, from);
         }
     }
 
@@ -496,13 +572,10 @@ impl<'p> Cleaner<'p> {
     fn start(&mut self, element: &'static Element, is_of_note: bool) -> bool {
         self.is_in_head = false;
         self.others += usize::from(self.open.is_before_cells() && !element.is_part());
-        let ended = self.open.start(element, is_of_note);
-        self.take_directions();
-        let Some(ended) = ended else {
+        let is_there = self.open.start(element, is_of_note);
+        self.write_tags();
+        if !is_there {
             return false;
-        };
-        for element in ended {
-            self.push_end(element);
         }
         if self.open.depth() == usize::from(!element.is_void()) {
             if is_of_note && element.name == "table" {
@@ -516,16 +589,12 @@ impl<'p> Cleaner<'p> {
 
     fn end(&mut self, element: &'static Element, is_of_note: bool) {
         let end = self.open.end(element, is_of_note);
-        self.take_directions();
-        match end {
-            End::Closes => self.push_end(element),
-            End::Nothing => {}
-            End::Paragraph => {
-                self.html.push("<p");
-                self.push_direction_of_block(element);
-                self.html.push("></p>");
-                self.others += usize::from(self.is_outermost());
-            }
+        self.write_tags();
+        if end == End::Paragraph {
+            self.html.push("<p");
+            self.push_direction_of_block(element);
+            self.html.push("></p>");
+            self.others += usize::from(self.is_outermost());
         }
     }
 
@@ -582,7 +651,7 @@ impl<'p> Cleaner<'p> {
             // For a browser this is a comment, whatever it is for others.
             self.at += rest.find('>').map_or(rest.len(), |at| at + 1);
         } else {
-            self.before_text();
+            self.before_text(false);
             self.html.push("&lt;");
             self.at += 1;
         }
@@ -765,7 +834,9 @@ impl<'p> Cleaner<'p> {
 
     fn write_start(&mut self, element: &'static Element) {
         if self.start(element, true) {
+            let from = self.html.text.len();
             self.push_start(element);
+            self.started(element, from);
         }
     }
 
