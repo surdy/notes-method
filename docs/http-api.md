@@ -1820,6 +1820,11 @@ jobs):
   `update_managed_section` (sorted, deduped). Present only when the run touched
   at least one; diagnostic metadata (a *partial* briefing is not failed).
 
+For any agent job, `last_run` can also have a `warning`: a text for the user that
+does not change the status. At present it names the files in the vault with commands
+that GitHub Copilot runs by itself, or says that Notesmith could not look at everything (see
+[AI Agent Permissions](ai-permissions.md#what-the-agent-program-does-by-itself)).
+
 A job may also declare `success_when = "<SELECT …>"` in its `[[jobs]]` config
 (any job kind). When set, the daemon runs the SELECT against the vault index
 after the run and it is **authoritative**: a non-empty / truthy result →

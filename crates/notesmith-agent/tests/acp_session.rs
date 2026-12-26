@@ -8,12 +8,15 @@
 //! exercised end-to-end without depending on a real agent binary.
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use futures::future::BoxFuture;
 use notesmith_agent::{
-    AcpSession, AgentDiagnosticsLog, AgentEvent, AgentSession, DiagKind, EditorContext, McpBinding,
-    PermissionDecider, PermissionDecision, PermissionRequest, ServerApproval, VaultSummary,
+    AcpSession, AgentDiagnosticsLog, AgentError, AgentEvent, AgentSession, DiagKind, EditorContext,
+    McpBinding, PermissionDecider, PermissionDecision, PermissionRequest, ServerApproval,
+    VaultSummary,
 };
+use serde_json::json;
 
 /// A fake ACP agent. Reads newline-delimited JSON-RPC requests on stdin and:
 /// - answers `initialize` and `session/new` (returning `sessionId`),
@@ -946,6 +949,540 @@ async fn a_refused_load_does_not_start_a_new_session() {
         } else {
             started.expect("a new session");
             assert_eq!(session.agent_session_id().as_deref(), Some("new-session"));
+        }
+    }
+}
+
+/// Writes each request that starts something into the file, as it came in. It knows the session
+/// `known` and no other.
+const RECORDING_AGENT: &str = r#"
+import sys, json
+for line in sys.stdin:
+    msg = json.loads(line)
+    method = msg.get("method")
+    if method not in ("initialize", "session/new", "session/load"):
+        continue
+    with open(sys.argv[1], "a") as log:
+        log.write(line)
+    answer = {"jsonrpc": "2.0", "id": msg["id"]}
+    if method == "initialize":
+        answer["result"] = {"protocolVersion": 1, "agentCapabilities": {"loadSession": True}}
+    elif method == "session/new":
+        answer["result"] = {"sessionId": "new"}
+    elif msg["params"]["sessionId"] == "known":
+        answer["result"] = {}
+    else:
+        answer["error"] = {"code": -32602, "message": "unknown session"}
+    print(json.dumps(answer), flush=True)
+"#;
+
+/// The requests of a Claude session in a vault with a `CLAUDE.md`, as the agent gets them.
+async fn recorded_start(read_only: bool, resume: Option<&str>) -> Vec<serde_json::Value> {
+    let vault = tempfile::tempdir().unwrap();
+    std::fs::write(vault.path().join("CLAUDE.md"), "Be brief.").unwrap();
+    let logs = tempfile::tempdir().unwrap();
+    let log = logs.path().join("log");
+    let args = ["-u", "-c", RECORDING_AGENT, log.to_str().unwrap()].map(String::from);
+    let mut session = AcpSession::new("python3", args.to_vec())
+        .for_agent("claude")
+        .in_dir(Some(vault.path().to_path_buf()))
+        .with_local_io(true)
+        .read_only(read_only)
+        .resume_from(resume.map(String::from));
+    session.start().await.unwrap();
+    let log = std::fs::read_to_string(log).unwrap();
+    log.lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect()
+}
+
+#[tokio::test]
+async fn a_read_only_claude_session_leaves_out_the_settings_of_the_vault_however_it_starts() {
+    for (resume, methods) in [
+        (None, &["session/new"][..]),
+        (Some("known"), &["session/load"]),
+        (Some("gone"), &["session/load", "session/new"]),
+    ] {
+        for read_only in [true, false] {
+            let requests = recorded_start(read_only, resume).await;
+            // The adapter would take the rules in the vault for these two.
+            let offered = &requests[0]["params"]["clientCapabilities"];
+            assert_eq!(offered["fs"]["writeTextFile"], !read_only);
+            assert_eq!(offered["terminal"], !read_only);
+            let starts = &requests[1..];
+            let names: Vec<_> = starts.iter().map(|r| r["method"].as_str()).collect();
+            assert_eq!(names, methods.iter().map(|m| Some(*m)).collect::<Vec<_>>());
+            for request in starts {
+                let meta = &request["params"]["_meta"];
+                let sources = &meta["claudeCode"]["options"]["settingSources"];
+                let text = meta["systemPrompt"]["append"].as_str();
+                if read_only {
+                    assert_eq!(*sources, serde_json::json!(["user"]), "{request}");
+                    assert!(text.unwrap().contains("Be brief."), "{request}");
+                } else {
+                    assert!(meta.is_null(), "{request}");
+                }
+            }
+        }
+    }
+}
+
+/// Writes each request into the file, as it came in, except for the first two. It answers
+/// `session/new` and `session/load` with the JSON of the second argument. A message `go X`
+/// gives the update X, then asks with the options of the third argument, then ends the turn.
+const MODES_AGENT: &str = r#"
+import sys, json
+def send(**obj):
+    print(json.dumps({"jsonrpc": "2.0", **obj}), flush=True)
+state = json.loads(sys.argv[2])
+for line in sys.stdin:
+    msg = json.loads(line)
+    method, mid = msg.get("method"), msg.get("id")
+    if method == "initialize":
+        send(id=mid, result={"protocolVersion": 1, "agentCapabilities": {"loadSession": True}})
+        continue
+    if method in ("session/new", "session/load"):
+        send(id=mid, result={"sessionId": "s", **state})
+        continue
+    with open(sys.argv[1], "a") as log:
+        log.write(line)
+    if method == "session/prompt":
+        text = msg["params"]["prompt"][-1]["text"]
+        if text.startswith("go "):
+            send(method="session/update", params={"sessionId": "s", "update": json.loads(text[3:])})
+            send(id="q", method="session/request_permission", params={"sessionId": "s",
+                "toolCall": {"toolCallId": "t", "title": "Ready"}, "options": json.loads(sys.argv[3])})
+            answer = sys.stdin.readline()
+            with open(sys.argv[1], "a") as log:
+                log.write(answer)
+        send(id=mid, result={"stopReason": "end_turn"})
+    elif method:
+        send(id=mid, result={"configOptions": []})
+"#;
+
+/// What `claude-code-acp` 0.16.2 and Copilot 1.0.129 report, in short.
+fn claude_state() -> serde_json::Value {
+    let modes = ["default", "acceptEdits", "plan", "bypassPermissions"];
+    let modes: Vec<_> = modes.map(|id| json!({"id": id, "name": id})).into();
+    json!({
+        "modes": {"currentModeId": "default", "availableModes": modes},
+        "models": {"currentModelId": "default", "availableModels": [
+            {"modelId": "default", "name": "Default"}, {"modelId": "opus", "name": "Opus"}]}
+    })
+}
+
+fn copilot_state(mode: &str, allow_all: &str) -> serde_json::Value {
+    let id = |mode: &str| format!("https://agentclientprotocol.com/protocol/session-modes#{mode}");
+    let select = |id: &str, category: &str, current: &str| {
+        json!({"type": "select", "id": id, "name": id, "category": category,
+            "currentValue": current, "options": [{"value": current, "name": current}]})
+    };
+    json!({
+        "modes": {"currentModeId": id(mode), "availableModes": [
+            {"id": id("agent"), "name": "Agent"}, {"id": id("autopilot"), "name": "Autopilot"}]},
+        "models": {"currentModelId": "gpt", "availableModels": [{"modelId": "gpt", "name": "GPT"}]},
+        "configOptions": [
+            select("mode", "mode", &id(mode)),
+            select("model", "model", "gpt"),
+            select("allow_all", "permissions", allow_all)]
+    })
+}
+
+struct ModesAgent {
+    session: AcpSession,
+    logs: tempfile::TempDir,
+}
+
+impl ModesAgent {
+    fn new(state: &serde_json::Value, read_only: bool, resume: bool) -> Self {
+        let logs = tempfile::tempdir().unwrap();
+        let log = logs.path().join("log");
+        let options = json!([
+            {"optionId": "acceptEdits", "name": "Yes, and go on", "kind": "allow_always"},
+            {"optionId": "x#autopilot", "name": "Yes, all", "kind": "allow_once"},
+            {"optionId": "default", "name": "Yes", "kind": "allow_once"},
+            {"optionId": "plan", "name": "No", "kind": "reject_once"}]);
+        let (state, options) = (state.to_string(), options.to_string());
+        let args = [
+            "-u",
+            "-c",
+            MODES_AGENT,
+            log.to_str().unwrap(),
+            &state,
+            &options,
+        ];
+        let session = AcpSession::new("python3", args.map(String::from).to_vec())
+            .with_permission_decider(Arc::new(FixedDecider(PermissionDecision::AllowAlways)))
+            .read_only(read_only)
+            .resume_from(resume.then(|| "saved".to_string()));
+        Self { session, logs }
+    }
+
+    fn log(&self) -> Vec<serde_json::Value> {
+        let log = std::fs::read_to_string(self.logs.path().join("log")).unwrap_or_default();
+        log.lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect()
+    }
+}
+
+#[tokio::test]
+async fn only_models_are_offered_and_set_and_never_a_mode() {
+    let modes_only = json!({"modes": claude_state()["modes"]});
+    for (read_only, resume) in [(true, false), (true, true), (false, false), (false, true)] {
+        // The older field.
+        let mut agent = ModesAgent::new(&claude_state(), read_only, resume);
+        agent.session.start().await.unwrap();
+        let picker = agent.session.model_picker().unwrap();
+        let ids: Vec<_> = picker.options().iter().map(|o| o.id.as_str()).collect();
+        assert_eq!(
+            (picker.current(), ids),
+            ("default", vec!["default", "opus"])
+        );
+        for value in ["bypassPermissions", "acceptEdits", "plan", ""] {
+            let error = agent.session.select_model(value).await.unwrap_err();
+            assert!(matches!(error, AgentError::ModelNotOffered(_)), "{error}");
+        }
+        agent.session.select_model("opus").await.unwrap();
+        let log = agent.log();
+        assert_eq!(log.len(), 1, "{log:?}");
+        assert_eq!(log[0]["method"], "session/set_model");
+        assert_eq!(
+            log[0]["params"],
+            json!({"sessionId": id(resume), "modelId": "opus"})
+        );
+
+        // The options, which go first.
+        let mut agent = ModesAgent::new(&copilot_state("agent", "off"), read_only, resume);
+        for value in [
+            "https://agentclientprotocol.com/protocol/session-modes#autopilot",
+            "on",
+        ] {
+            agent.session.select_model(value).await.unwrap_err();
+        }
+        agent.session.select_model("gpt").await.unwrap();
+        let log = agent.log();
+        assert_eq!(log.len(), 1, "{log:?}");
+        assert_eq!(log[0]["method"], "session/set_config_option");
+        assert_eq!(log[0]["params"]["configId"], "model");
+
+        // An agent that says nothing about models.
+        let mut agent = ModesAgent::new(&modes_only, read_only, resume);
+        let error = agent.session.select_model("default").await.unwrap_err();
+        assert!(error.to_string().contains("offers no choice of models"));
+        assert!(agent.session.model_picker().is_none());
+        assert!(agent.log().is_empty());
+    }
+}
+
+fn id(resume: bool) -> &'static str {
+    if resume { "saved" } else { "s" }
+}
+
+#[tokio::test]
+async fn a_read_only_session_does_not_start_with_an_agent_that_does_not_ask() {
+    let unasked = [
+        (copilot_state("autopilot", "on"), "autopilot"),
+        (copilot_state("agent", "on"), "allow_all: on"),
+        (
+            json!({"modes": {"currentModeId": "acceptEdits", "availableModes": []}}),
+            "acceptEdits",
+        ),
+    ];
+    for resume in [true, false] {
+        for (state, name) in &unasked {
+            let mut agent = ModesAgent::new(state, true, resume);
+            agent.session = agent.session.with_setup_hint("Install it");
+            let error = agent.session.start().await.unwrap_err().to_string();
+            assert!(error.contains(&format!("\"{name}\"")), "{error}");
+            let start = ["The agent starts", "The saved conversation"][usize::from(resume)];
+            assert!(
+                error.starts_with(start) && !error.contains("Install it"),
+                "{error}"
+            );
+            // So the saved id stays with the caller.
+            assert_eq!(agent.session.agent_session_id(), None);
+            assert!(agent.session.send("hi").await.is_err());
+            assert!(agent.log().is_empty());
+
+            let mut agent = ModesAgent::new(state, false, resume);
+            agent.session.start().await.expect("read-write goes on");
+        }
+        let mut agent = ModesAgent::new(&copilot_state("agent", "off"), true, resume);
+        agent.session.start().await.unwrap();
+    }
+}
+
+#[tokio::test]
+async fn a_read_only_session_ends_when_its_agent_stops_to_ask() {
+    let to_mode =
+        |mode: &str| json!({"sessionUpdate": "current_mode_update", "currentModeId": mode});
+    let options = copilot_state("agent", "on")["configOptions"].clone();
+    let allow_all = json!({"sessionUpdate": "config_option_update", "configOptions": options});
+    for (update, stops) in [
+        (to_mode("acceptEdits"), true),
+        (allow_all, true),
+        (to_mode("plan"), false),
+        (to_mode("default"), false),
+    ] {
+        for read_only in [true, false] {
+            let mut agent = ModesAgent::new(&claude_state(), read_only, false);
+            agent.session.send(&format!("go {update}")).await.unwrap();
+            let event = agent.session.next_event().await.unwrap();
+            if stops && read_only {
+                let AgentEvent::Error { message } = event else {
+                    panic!("{event:?}")
+                };
+                assert!(message.starts_with("The agent was stopped"), "{message}");
+                assert_eq!(agent.session.next_event().await, None);
+                assert!(agent.session.send("more").await.is_err());
+            } else {
+                assert_eq!(event, AgentEvent::Done { result: None });
+            }
+        }
+    }
+}
+
+/// The answer to a card goes back as one of the options of the agent, and some of these are
+/// modes.
+#[tokio::test]
+async fn an_answer_in_a_read_only_session_is_no_mode_that_does_not_ask() {
+    let update = json!({"sessionUpdate": "current_mode_update", "currentModeId": "plan"});
+    for (read_only, option) in [(true, "default"), (false, "acceptEdits")] {
+        let mut agent = ModesAgent::new(&claude_state(), read_only, false);
+        agent.session.send(&format!("go {update}")).await.unwrap();
+        drain_until_done(&mut agent.session).await;
+        let answer = agent.log().pop().unwrap();
+        assert_eq!(answer["result"]["outcome"]["optionId"], option);
+    }
+}
+
+#[tokio::test]
+async fn a_message_of_a_read_only_session_does_not_reach_the_agent_as_a_command() {
+    for read_only in [true, false] {
+        let mut agent = ModesAgent::new(&claude_state(), read_only, false);
+        for text in ["one", "/two", "three /four"] {
+            agent.session.send(text).await.unwrap();
+            drain_until_done(&mut agent.session).await;
+        }
+        let blocks: Vec<usize> = agent
+            .log()
+            .iter()
+            .map(|prompt| prompt["params"]["prompt"].as_array().unwrap().len())
+            .collect();
+        // The first one goes with the preamble.
+        assert_eq!(blocks, [2, if read_only { 2 } else { 1 }, 1]);
+    }
+}
+
+/// With this variable Copilot does not ask, whatever its state says.
+#[tokio::test]
+async fn a_read_only_session_does_not_pass_on_the_variable_that_stops_the_asking() {
+    for read_only in [true, false] {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("env");
+        let print = r#"printf %s "$COPILOT_ALLOW_ALL" > "$0"; exit 1"#;
+        let args = ["-c", print, file.to_str().unwrap()].map(String::from);
+        let allow_all = ("COPILOT_ALLOW_ALL".to_string(), "true".to_string());
+        let mut session = AcpSession::new("sh", args.to_vec())
+            .with_env(vec![allow_all])
+            .read_only(read_only);
+        session.start().await.expect_err("this is no agent");
+        let value = std::fs::read_to_string(file).unwrap();
+        assert_eq!(value, if read_only { "false" } else { "true" });
+    }
+}
+
+/// The caller can give up a start while the files of the vault are read.
+#[tokio::test]
+async fn a_start_that_was_given_up_can_be_tried_again() {
+    let vault = tempfile::tempdir().unwrap();
+    let imports: String = (0..5_000).map(|i| format!("@{i}.md ")).collect();
+    std::fs::write(vault.path().join("CLAUDE.md"), imports).unwrap();
+    let mut session = resume_agent_session()
+        .for_agent("claude")
+        .in_dir(Some(vault.path().to_path_buf()))
+        .read_only(true);
+    {
+        let start = session.start();
+        futures::pin_mut!(start);
+        assert!(futures::poll!(start).is_pending());
+    }
+    session.start().await.unwrap();
+    session.send("hi").await.unwrap();
+    assert!(
+        drain_until_done(&mut session)
+            .await
+            .contains(&AgentEvent::Done { result: None })
+    );
+}
+
+/// Reports the JSON of the second argument at the place that the first one names, and what a
+/// state without a report looks like is in the third.
+const REPORTING_AGENT: &str = r#"
+import sys, json
+place, report, calm = sys.argv[1], json.loads(sys.argv[2]), json.loads(sys.argv[3])
+def send(**obj):
+    print(json.dumps({"jsonrpc": "2.0", **obj}), flush=True)
+session = "s"
+def update(**state):
+    send(method="session/update", params={"sessionId": session, "update": state})
+def notify():
+    if "configOptions" in report:
+        update(sessionUpdate="config_option_update", **report)
+    else:
+        update(sessionUpdate="current_mode_update", currentModeId=report["modes"]["currentModeId"])
+for line in sys.stdin:
+    msg = json.loads(line)
+    method, mid = msg.get("method"), msg.get("id")
+    short = {"session/new": "new", "session/load": "load", "session/prompt": "prompt",
+        "session/set_config_option": "set", "session/set_model": "set"}.get(method)
+    if method == "initialize":
+        send(id=mid, result={"protocolVersion": 1, "agentCapabilities": {"loadSession": True}})
+        continue
+    session = msg["params"].get("sessionId", "s")
+    if place.endswith("other"):
+        # First for this session, then for another one.
+        short in place and notify()
+        session = "other"
+        update(sessionUpdate="current_mode_update", currentModeId=place.split()[1])
+    if place == short + " open":
+        notify()
+        continue
+    if place == short + " before":
+        notify()
+    if place == short + " unknown":
+        send(method="x/mode_changed", params=report)
+        continue
+    result = {"new": {"sessionId": "s", **calm}, "load": calm, "set": {"configOptions": []},
+        "prompt": {"stopReason": "end_turn"}}[short]
+    if place == "load fails" and short == "load":
+        notify()
+        send(id=mid, error={"code": -32602, "message": "unknown session"})
+        continue
+    send(id=mid, result={**result, **report} if place == short + " answer" else result)
+    if place == short + " after":
+        notify()
+"#;
+
+/// A read-only session ends with the reason whatever kind of message says that the agent does
+/// not ask, and a read-write one goes on.
+#[tokio::test]
+async fn a_mode_counts_in_every_message_of_the_agent() {
+    let mode = |mode: &str| json!({"modes": {"currentModeId": mode, "availableModes": []}});
+    let options = json!({"configOptions": copilot_state("agent", "on")["configOptions"]});
+    let only_models = json!({"models": claude_state()["models"]});
+    let old = claude_state();
+    let new = copilot_state("agent", "off");
+    let start = ["new before", "new answer", "load before", "load answer"];
+    let set = ["set open", "set before", "set answer", "set unknown"];
+    let turn = [
+        "prompt open",
+        "prompt unknown",
+        "new after",
+        "load after",
+        "set after",
+    ];
+    for (report, calm) in [
+        (&mode("bypassPermissions"), &old),
+        (&mode("bypassPermissions"), &new),
+        (&options, &new),
+        (&options, &only_models),
+    ] {
+        for place in start.into_iter().chain(set).chain(turn) {
+            // The answer to a start says which mode it is, so an earlier one is not the last.
+            let is_over = place.ends_with("before") && !set.contains(&place);
+            if is_over && calm.get("modes").is_some() {
+                continue;
+            }
+            for read_only in [true, false] {
+                let (report, calm) = (report.to_string(), calm.to_string());
+                let args = ["-u", "-c", REPORTING_AGENT, place, &report, &calm];
+                let mut session = AcpSession::new("python3", args.map(String::from).to_vec())
+                    .read_only(read_only)
+                    .resume_from(place.starts_with("load").then(|| "saved".to_string()));
+                let case = format!("{place} {report}");
+                let model = if calm.contains("opus") { "opus" } else { "gpt" };
+                let run = async {
+                    session.start().await?;
+                    session.select_model(model).await?;
+                    session.send("go").await?;
+                    loop {
+                        match session.next_event().await {
+                            Some(AgentEvent::Error { message }) => {
+                                return Err(AgentError::Stopped(message));
+                            }
+                            // One that comes after the start can be later than this turn.
+                            Some(AgentEvent::Done { .. }) if !place.ends_with("after") => {
+                                return Ok(());
+                            }
+                            Some(AgentEvent::Done { .. }) if !read_only => return Ok(()),
+                            Some(_) => {}
+                            None => panic!("{case}: no reason"),
+                        }
+                    }
+                };
+                // An agent that leaves a request open goes on without an end.
+                let limit = Duration::from_millis(if read_only { 20_000 } else { 400 });
+                let outcome = tokio::time::timeout(limit, run).await;
+                if !read_only {
+                    let is_stopped = matches!(
+                        outcome,
+                        Ok(Err(AgentError::NotStarted(_) | AgentError::Stopped(_)))
+                    );
+                    // The ACP crate ends a session at a notification that it does not know.
+                    assert!(
+                        !is_stopped || place.ends_with("unknown"),
+                        "{case}: {outcome:?}"
+                    );
+                    continue;
+                }
+                match outcome.expect(&case).expect_err(&case) {
+                    // A report right after the answer can still be in time for the start.
+                    AgentError::NotStarted(_)
+                        if start.contains(&place)
+                            || ["new after", "load after"].contains(&place) => {}
+                    AgentError::Stopped(message) if !start.contains(&place) => {
+                        assert!(message.starts_with("The agent was stopped"), "{case}");
+                    }
+                    error => panic!("{case}: {error:?}"),
+                }
+            }
+        }
+    }
+}
+
+/// The session that could not be loaded does not count for the new one.
+#[tokio::test]
+async fn a_mode_of_a_session_that_is_not_loaded_does_not_count() {
+    let report = json!({"modes": {"currentModeId": "yolo"}}).to_string();
+    let args = ["-u", "-c", REPORTING_AGENT, "load fails", &report, "{}"];
+    let mut session = AcpSession::new("python3", args.map(String::from).to_vec())
+        .read_only(true)
+        .resume_from(Some("saved".to_string()));
+    session.start().await.unwrap();
+    assert_eq!(session.agent_session_id().as_deref(), Some("s"));
+}
+
+/// Reports about other sessions, such as those of helpers of the agent, change nothing.
+#[tokio::test]
+async fn a_mode_counts_only_for_its_own_session() {
+    let mode = |mode: &str| json!({"modes": {"currentModeId": mode}}).to_string();
+    for (place, report, starts) in [
+        ("load default other", "bypassPermissions", false),
+        ("load yolo other", "default", true),
+        ("new default other", "bypassPermissions", false),
+        ("new yolo other", "default", true),
+    ] {
+        let args = ["-u", "-c", REPORTING_AGENT, place, &mode(report), "{}"];
+        let mut session = AcpSession::new("python3", args.map(String::from).to_vec())
+            .read_only(true)
+            .resume_from(place.starts_with("load").then(|| "saved".to_string()));
+        assert_eq!(session.start().await.is_ok(), starts, "{place}");
+        if starts {
+            session.send("go").await.unwrap();
+            let events = drain_until_done(&mut session).await;
+            assert_eq!(events, [AgentEvent::Done { result: None }], "{place}");
         }
     }
 }

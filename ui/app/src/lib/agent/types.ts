@@ -45,6 +45,11 @@ export interface ModelOption {
 export interface ModelPicker {
 	current: string;
 	options: ModelOption[];
+	/**
+	 * Whether these are models for sure. Older desktop apps give the modes of an agent here,
+	 * and do not send this.
+	 */
+	realModels?: boolean;
 }
 
 /** An agent the user can pick (e.g. Copilot, Claude, Codex). */
@@ -128,7 +133,20 @@ export interface StartSessionResult {
 	 * agent returned no session id.
 	 */
 	acpSessionId: string | null;
+	/**
+	 * Files in the vault folder with commands that the agent runs by itself. An older
+	 * desktop app does not send it.
+	 */
+	folderCommands?: string[];
+	/** Whether Notesmith could not look at everything, so that there can be more. */
+	folderCommandsIncomplete?: boolean;
 }
+
+/** What the agent that was built for the other mode brings. */
+export type ModeChangeResult = Pick<
+	StartSessionResult,
+	'acpSessionId' | 'folderCommands' | 'folderCommandsIncomplete'
+> & Partial<Pick<StartSessionResult, 'models'>>;
 
 /**
  * On-demand agent-discovery diagnostics (ADR 0013, decision 5). Mirrors the Rust

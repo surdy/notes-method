@@ -15,6 +15,7 @@ import type {
 	DiagnosticsReport,
 	McpConfigData,
 	PermissionDecision,
+	ModeChangeResult,
 	StartSessionResult
 } from './types.ts';
 import type { Thread } from '../api/transcripts.ts';
@@ -33,6 +34,8 @@ class MockAgentClient implements AgentClient {
 	models: StartSessionResult['models'] = null;
 	/** The agent-side ACP sessionId returned from startSession (#262). */
 	acpSessionId: string | null = null;
+	folderCommands: string[] | undefined = [];
+	folderCommandsIncomplete: boolean | undefined;
 	/** The (rebuilt) ACP sessionId returned from setReadOnly (#262). */
 	readOnlyAcpSessionId: string | null = null;
 
@@ -50,7 +53,9 @@ class MockAgentClient implements AgentClient {
 		return {
 			sessionId: `sess-${this.startCalls.length}`,
 			models: this.models,
-			acpSessionId: this.acpSessionId
+			acpSessionId: this.acpSessionId,
+			folderCommands: this.folderCommands,
+			folderCommandsIncomplete: this.folderCommandsIncomplete
 		};
 	}
 	async sendPrompt(sessionId: string, text: string, editor?: unknown): Promise<void> {
@@ -59,9 +64,13 @@ class MockAgentClient implements AgentClient {
 	async selectModel(sessionId: string, value: string): Promise<void> {
 		this.modelCalls.push({ sessionId, value });
 	}
-	async setReadOnly(sessionId: string, readOnly: boolean): Promise<string | null> {
+	async setReadOnly(sessionId: string, readOnly: boolean): Promise<ModeChangeResult> {
 		this.readOnlyCalls.push({ sessionId, readOnly });
-		return this.readOnlyAcpSessionId;
+		return {
+			acpSessionId: this.readOnlyAcpSessionId,
+			folderCommands: this.folderCommands,
+			folderCommandsIncomplete: this.folderCommandsIncomplete
+		};
 	}
 	/** Whether requests are still open when they are answered. */
 	permissionOpen = true;
@@ -398,6 +407,7 @@ describe('ChatStore orchestration', () => {
 	it('eagerly prepares the session so the model picker is ready before sending', async () => {
 		const client = new MockAgentClient();
 		client.models = {
+			realModels: true,
 			current: 'gpt-5',
 			options: [
 				{ id: 'gpt-5', name: 'GPT-5' },
@@ -698,7 +708,7 @@ describe('ChatStore orchestration', () => {
 		client.setReadOnly = async () => {
 			ask('old', true);
 			ask('new', false);
-			return null;
+			return { acpSessionId: null };
 		};
 		await store.setReadOnly(false);
 		expect(store.pendingPermission?.requestId).toBe('new');
@@ -885,9 +895,59 @@ describe('ChatStore orchestration', () => {
 		expect(client.readOnlyCalls).toEqual([{ sessionId: 'sess-1', readOnly: false }]);
 	});
 
+	it.each([
+		['new models', 'c', 'c', 'c'],
+		['no models', null, null, null],
+		['nothing, from an older app', undefined, 'a', 'a']
+	])('takes the models of the agent for the new mode: %s', async (_name, current, shown, own) => {
+		const list = (id: string) => ({ realModels: true, current: id, options: [{ id, name: id }] });
+		const client = new MockAgentClient();
+		client.models = list('a');
+		client.setReadOnly = async () => ({
+			acpSessionId: null,
+			...(current === undefined ? {} : { models: current === null ? null : list(current) })
+		});
+		const { api } = fakeTranscripts();
+		const store = new ChatStore('work', client, { transcripts: api });
+		await store.loadAgents();
+		store.input = 'hi';
+		await store.send();
+		await store.setReadOnly(false);
+		expect(store.modelPicker?.current ?? null).toBe(shown);
+		expect(store.selectedModel).toBe(own);
+		expect(client.modelCalls).toEqual([]);
+	});
+
+	it('says so if the agent for the new mode does not offer the chosen model', async () => {
+		const list = (...ids: string[]) => ({
+			realModels: true,
+			current: ids[0],
+			options: ids.map((id) => ({ id, name: id }))
+		});
+		const client = new MockAgentClient();
+		client.models = list('a', 'b');
+		let models = list('c', 'b');
+		client.setReadOnly = async () => ({ acpSessionId: null, models });
+		const { api } = fakeTranscripts();
+		const store = new ChatStore('work', client, { transcripts: api });
+		await store.loadAgents();
+		store.input = 'hi';
+		await store.send();
+		await store.selectModel('b');
+		await store.setReadOnly(false);
+		expect(store.selectedModel).toBe('b');
+		expect(client.modelCalls.map((call) => call.value)).toEqual(['b', 'b']);
+		models = list('c');
+		await store.setReadOnly(true);
+		expect(store.selectedModel).toBe('c');
+		expect(store.errorMessage).toContain('"b"');
+		expect(client.modelCalls).toHaveLength(2);
+	});
+
 	it('selects a model and forwards to a live session', async () => {
 		const client = new MockAgentClient();
 		client.models = {
+			realModels: true,
 			current: 'gpt-5',
 			options: [
 				{ id: 'gpt-5', name: 'GPT-5' },
@@ -1101,6 +1161,39 @@ describe('ChatStore customizations & persona routing (#210/#212)', () => {
 		expect(store.selectedAgent).toBe('copilot');
 		expect(store.selectedModel).toBe('gpt-4o');
 		expect(store.activePersona?.id).toBe('coder');
+	});
+
+	it.each([
+		['with a list', [{ id: 'opus', name: 'Opus' }], 'opus'],
+		['without a list', null, null],
+		// What an older desktop app gives. Any names are possible.
+		['with a list that is not marked', [{ id: 'x#agent', name: 'Agent' }], null]
+	])('says that the model of a persona is not offered, %s', async (name, options, own) => {
+		const client = new MockAgentClient();
+		client.models = options && { current: options[0].id, options };
+		if (name === 'with a list') client.models!.realModels = true;
+		const customizations = fakeCustomizations({
+			agents: [persona('old', { backend: 'copilot', model: 'bypassPermissions' })]
+		});
+		const { api } = fakeTranscripts();
+		const store = new ChatStore('work', client, { customizations, transcripts: api });
+		await store.loadAgents();
+		await store.loadCustomizations();
+
+		store.selectPersona('old');
+		await vi.waitFor(() => expect(store.sessionId).toBe('sess-1'));
+		await store.prepareSession();
+		await vi.waitFor(() => expect(store.errorMessage).toContain('"bypassPermissions"'));
+		expect(store.selectedModel).toBe(own);
+		expect(store.modelPicker?.current ?? null).toBe(own);
+		expect(client.modelCalls).toEqual([]);
+
+		// It is said once, and messages go on as usual.
+		store.input = 'hi';
+		await store.send();
+		await store.setReadOnly(!store.readOnly);
+		expect(store.errorMessage).toBeNull();
+		expect(client.modelCalls).toEqual([]);
 	});
 
 	it('keeps the current agent when the persona backend is unavailable', async () => {
@@ -1333,6 +1426,88 @@ describe('ChatStore customizations & persona routing (#210/#212)', () => {
 	});
 });
 
+describe('commands that the agent runs from the vault', () => {
+	async function openStore() {
+		const client = new MockAgentClient();
+		client.folderCommands = ['.github/hooks/a.json'];
+		const { api } = fakeTranscripts();
+		const store = new ChatStore('work', client, { transcripts: api });
+		await store.loadAgents();
+		await store.prepareSession();
+		return { client, store };
+	}
+
+	it('are known before the first message, also of the next chat', async () => {
+		const { client, store } = await openStore();
+		expect(client.prompts).toEqual([]);
+		expect(store.folderCommands).toEqual(['.github/hooks/a.json']);
+		store.newThread();
+		expect(store.sessionId).toBeNull();
+		expect(store.folderCommands).toEqual(['.github/hooks/a.json']);
+		// They are looked for again when a session starts.
+		client.folderCommands = undefined;
+		await store.prepareSession();
+		expect(store.folderCommands).toEqual([]);
+	});
+
+	it('are looked for again when the mode changes', async () => {
+		const { client, store } = await openStore();
+		client.folderCommands = ['.github/hooks/new.json'];
+		client.folderCommandsIncomplete = true;
+		await store.setReadOnly(false);
+		expect(store.folderCommands).toEqual(['.github/hooks/new.json']);
+		expect(store.folderCommandsIncomplete).toBe(true);
+		// An older desktop app says nothing about them here.
+		client.folderCommands = undefined;
+		client.folderCommandsIncomplete = undefined;
+		await store.setReadOnly(true);
+		expect(store.folderCommands).toEqual(['.github/hooks/new.json']);
+		expect(store.folderCommandsIncomplete).toBe(true);
+		client.folderCommands = [];
+		await store.setReadOnly(false);
+		expect(store.folderCommands).toEqual([]);
+		expect(store.folderCommandsIncomplete).toBe(false);
+	});
+
+	it('are looked for again after a stop', async () => {
+		const { client, store } = await openStore();
+		client.folderCommandsIncomplete = true;
+		store.input = 'hello';
+		await store.send();
+		await store.stop();
+		client.folderCommands = [];
+		store.input = 'again';
+		await store.send();
+		expect(client.startCalls).toHaveLength(2);
+		expect(store.folderCommands).toEqual([]);
+		expect(store.folderCommandsIncomplete).toBe(true);
+	});
+
+	it('are not shown for another agent', async () => {
+		const { client, store } = await openStore();
+		client.folderCommandsIncomplete = true;
+		await store.setReadOnly(false);
+		store.selectAgent('claude');
+		expect(store.folderCommands).toEqual([]);
+		expect(store.folderCommandsIncomplete).toBe(false);
+	});
+
+	it('are not shown for the other agent of a persona', async () => {
+		const { store } = await openStore();
+		store.agents = store.agents.map((agent) => ({ ...agent, available: true }));
+		const persona = { id: 'p', name: 'P', readOnly: true, backend: 'copilot', model: null };
+		const other = { ...persona, id: 'q', backend: 'claude' };
+		store.customizations = {
+			...store.customizations,
+			agents: [persona, other] as unknown as typeof store.customizations.agents
+		};
+		store.selectPersona('p');
+		expect(store.folderCommands).toEqual(['.github/hooks/a.json']);
+		store.selectPersona('q');
+		expect(store.folderCommands).toEqual([]);
+	});
+});
+
 /** A desktop app that can stay at a point until `goOn`, where the agent may also ask. */
 class SlowDesktop extends MockAgentClient {
 	/** The agents that run or start, by the session. */
@@ -1404,15 +1579,15 @@ class SlowDesktop extends MockAgentClient {
 		this.agents.set(sessionId, { readOnly, model: 'a', agent });
 		await this.startUp('start', sessionId);
 		const options = ['a', 'b', 'c'].map((id) => ({ id, name: id }));
-		return { sessionId, models: { current: 'a', options }, acpSessionId: `acp-${sessionId}` };
+		return { sessionId, models: { realModels: true, current: 'a', options }, acpSessionId: `acp-${sessionId}` };
 	}
 
-	override async setReadOnly(sessionId: string, readOnly: boolean): Promise<string | null> {
+	override async setReadOnly(sessionId: string, readOnly: boolean): Promise<ModeChangeResult> {
 		const { agent } = this.running(sessionId);
 		this.endAgent(sessionId);
 		this.agents.set(sessionId, { readOnly, model: 'a', agent });
 		await this.startUp('mode', sessionId);
-		return `acp-${sessionId}-${readOnly}`;
+		return { acpSessionId: `acp-${sessionId}-${readOnly}` };
 	}
 
 	override async selectModel(sessionId: string, value: string): Promise<void> {

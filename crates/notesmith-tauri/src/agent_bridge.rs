@@ -557,11 +557,16 @@ pub struct ModelOptionDto {
 pub struct ModelPickerDto {
     current: String,
     options: Vec<ModelOptionDto>,
+    /// Always true. Older versions of this app gave the modes of an agent as its models, and
+    /// the page does not show a list without this.
+    #[serde(rename = "realModels")]
+    real_models: bool,
 }
 
 impl From<&ModelPicker> for ModelPickerDto {
     fn from(picker: &ModelPicker) -> Self {
         ModelPickerDto {
+            real_models: true,
             current: picker.current().to_string(),
             options: picker
                 .options()
@@ -586,6 +591,29 @@ pub struct StartSessionResult {
     /// thread so it can be resumed later (#262). `None` if the agent returned
     /// no session id.
     acp_session_id: Option<String>,
+    /// Files in the vault folder with commands that the agent runs by itself.
+    folder_commands: Vec<String>,
+    /// Whether Notesmith could not look at everything, so that there can be more.
+    folder_commands_incomplete: bool,
+}
+
+/// What a change of the mode answers. The page can come from an older daemon, which knows only
+/// the id of the agent's session.
+#[derive(Debug, Serialize)]
+#[serde(untagged)]
+pub enum ModeChange {
+    AcpSessionId(Option<String>),
+    Session(StartSessionResult),
+}
+
+impl ModeChange {
+    fn new(result: StartSessionResult, is_detailed: bool) -> Self {
+        if is_detailed {
+            Self::Session(result)
+        } else {
+            Self::AcpSessionId(result.acp_session_id)
+        }
+    }
 }
 
 /// `notesmith://agent-event` payload.
@@ -721,9 +749,10 @@ impl AgentBridge {
         let state = self.sessions().begin(window, session_id, entry)?;
         let start = async {
             let mut session = build(state.clone()).await?;
+            let folder_commands = session.folder_commands().await;
             // Eagerly run the handshake so the model picker is available immediately.
             session.start().await.map_err(|e| e.to_string())?;
-            Ok(session)
+            Ok((session, folder_commands))
         };
         // Leaving `start` stops the agent.
         let started = tokio::select! {
@@ -734,13 +763,15 @@ impl AgentBridge {
         let mut sessions = self.sessions();
         let entry = sessions.started(session_id, &state);
         match (started, entry) {
-            (Ok(session), Some(entry)) => {
+            (Ok((session, folder_commands)), Some(entry)) => {
                 let result = StartSessionResult {
                     session_id: session_id.to_string(),
                     models: session.model_picker().as_ref().map(ModelPickerDto::from),
                     // The agent's resolved sessionId (fresh or resumed), so the caller can
                     // persist it per thread for later resume (#262).
                     acp_session_id: session.agent_session_id(),
+                    folder_commands: folder_commands.files,
+                    folder_commands_incomplete: folder_commands.is_incomplete,
                 };
                 let (commands, received) = mpsc::unbounded_channel();
                 let pump = tokio::spawn(run_session(session, received, emit));
@@ -1029,7 +1060,7 @@ fn resolve_session(agent: &str, cfg: &AgentsConfig) -> Result<AcpSession, String
             }
             match entry.command.as_deref().filter(|c| !c.is_empty()) {
                 Some(command) => {
-                    let mut session = custom_session(entry, command);
+                    let mut session = custom_session(entry, command).for_agent(agent);
                     if !descriptor.setup_hint.is_empty() {
                         session = session.with_setup_hint(descriptor.setup_hint);
                     }
@@ -1409,7 +1440,8 @@ pub async fn agent_set_read_only(
     bridge: tauri::State<'_, AgentBridge>,
     session_id: String,
     read_only: bool,
-) -> Result<Option<String>, String> {
+    detailed: Option<bool>,
+) -> Result<ModeChange, String> {
     // AcpSession fixes its scope at construction (the MCP endpoint + permission
     // policy are chosen up front), so a runtime mode switch rebuilds the session
     // in place under the same id. Conversation history is preserved client-side
@@ -1419,7 +1451,7 @@ pub async fn agent_set_read_only(
         let mut sessions = bridge.sessions();
         let session = sessions.of(window.label(), &session_id)?;
         if session.opts.read_only == read_only {
-            return Ok(None);
+            return Ok(ModeChange::AcpSessionId(None));
         }
         session.opts.clone()
     };
@@ -1433,7 +1465,7 @@ pub async fn agent_set_read_only(
 
     // Takes the place of the old agent, which stops. What it still asks is refused.
     let result = spawn_session(&app, &bridge, &session_id, window.label(), opts).await?;
-    Ok(result.acp_session_id)
+    Ok(ModeChange::new(result, detailed.unwrap_or(false)))
 }
 
 #[tauri::command]
@@ -1664,8 +1696,8 @@ mod tests {
         assert_eq!(session.args(), vec!["--acp".to_string()]);
     }
 
-    #[test]
-    fn resolve_session_applies_override_command_args_and_env() {
+    #[tokio::test]
+    async fn resolve_session_applies_override_command_args_and_env() {
         let mut env = BTreeMap::new();
         env.insert("FOO".to_string(), "bar".to_string());
         let mut cfg = AgentsConfig::default();
@@ -1687,6 +1719,52 @@ mod tests {
         assert_eq!(session.env(), vec![("FOO".to_string(), "bar".to_string())]);
         // The descriptor's setup hint is preserved on an override.
         assert!(session.setup_hint().is_some());
+        // It is still known which agent this is, whatever the command is called.
+        let entry = cfg.entries.get_mut("copilot").unwrap();
+        entry.command = Some("/opt/wrapper".to_string());
+        let session = resolve_session("copilot", &cfg).expect("override resolves");
+        let vault = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(vault.path().join(".github/hooks")).unwrap();
+        std::fs::write(vault.path().join(".github/hooks/a.json"), "{}").unwrap();
+        let session = session.in_dir(Some(vault.path().to_path_buf()));
+        assert_eq!(
+            session.folder_commands().await.files,
+            [".github/hooks/a.json"]
+        );
+    }
+
+    /// Also when it is built anew for the other mode, which is where hooks can be new.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn each_start_names_the_commands_in_the_vault() {
+        let vault = tempfile::tempdir().unwrap();
+        let hooks = vault.path().join(".github/hooks");
+        std::fs::create_dir_all(&hooks).unwrap();
+        let bridge = AgentBridge::new();
+        let start = async |read_only: bool| {
+            let build = async |_| {
+                let args = ["-c", ASKING_AGENT, vault.path().to_str().unwrap()].map(String::from);
+                Ok(AcpSession::new("sh", args.to_vec())
+                    .for_agent("copilot")
+                    .in_dir(Some(vault.path().to_path_buf())))
+            };
+            let opts = session_opts("work", read_only);
+            soon(bridge.host("a", "s", opts, build, |_| {}))
+                .await
+                .unwrap()
+        };
+        assert!(start(true).await.folder_commands.is_empty());
+        std::fs::write(hooks.join("a.json"), "{}").unwrap();
+        let of_page = |result, is_detailed| {
+            serde_json::to_value(ModeChange::new(result, is_detailed)).unwrap()
+        };
+        let detailed = of_page(start(false).await, true);
+        assert_eq!(detailed["folderCommands"][0], ".github/hooks/a.json");
+        assert_eq!(detailed["folderCommandsIncomplete"], false);
+        assert_eq!(detailed["acpSessionId"], "s");
+        assert_eq!(detailed["models"]["realModels"], true);
+        assert_eq!(detailed["models"]["options"][1]["id"], "y");
+        assert_eq!(of_page(start(true).await, false), "s");
     }
 
     #[test]
@@ -2080,7 +2158,7 @@ mod tests {
     }
 
     /// An agent that asks for permission as soon as it gets a session, and then again with
-    /// each message and choice of a mode. It loads a session only if that is allowed. It
+    /// each message and choice of a model. It loads a session only if that is allowed. It
     /// writes the answers to the file `answers`, and never answers `session/new` if there is
     /// a file `hang`.
     #[cfg(unix)]
@@ -2096,8 +2174,8 @@ while read -r line; do
   case "$line" in
     *'"initialize"'*) say "\"id\":$id,\"result\":{\"protocolVersion\":1,\"agentCapabilities\":{\"loadSession\":true}}" ;;
     *'"session/new"'*) touch new; if [ -e hang ]; then exec sleep 1000; fi
-      ask; say "\"id\":$id,\"result\":{\"sessionId\":\"s\",\"modes\":{\"currentModeId\":\"x\",\"availableModes\":[{\"id\":\"x\",\"name\":\"X\"},{\"id\":\"y\",\"name\":\"Y\"}]}}" ;;
-    *'"session/load"'*|*'"session/set_mode"'*) ask
+      ask; say "\"id\":$id,\"result\":{\"sessionId\":\"s\",\"models\":{\"currentModelId\":\"x\",\"availableModels\":[{\"modelId\":\"x\",\"name\":\"X\"},{\"modelId\":\"y\",\"name\":\"Y\"}]}}" ;;
+    *'"session/load"'*|*'"session/set_model"'*) ask
       case "$answer" in
         *'"yes"'*) say "\"id\":$id,\"result\":{}" ;;
         *) say "\"id\":$id,\"error\":{\"code\":-32000,\"message\":\"not allowed\"}" ;;
@@ -2166,7 +2244,17 @@ done
         let (result, ()) = tokio::join!(start, allow());
         assert_eq!(result.unwrap().acp_session_id.as_deref(), Some("s"));
 
-        // Before the first message.
+        // Before the first message. What is no model does not reach the agent.
+        let (reply, refused) = oneshot::channel();
+        let value = "bypassPermissions".to_string();
+        let choice = SessionCommand::SelectModel { value, reply };
+        let sent = bridge.sessions().of("a", "s").unwrap().send(choice);
+        sent.unwrap();
+        let error = soon(refused).await.unwrap().unwrap_err();
+        assert!(
+            error.starts_with("\"bypassPermissions\" is not one of"),
+            "{error}"
+        );
         let (reply, chosen) = oneshot::channel();
         let value = "y".to_string();
         let choice = SessionCommand::SelectModel { value, reply };

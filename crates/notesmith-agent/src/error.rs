@@ -30,4 +30,16 @@ pub enum AgentError {
     /// request, or returned a JSON-RPC error during the handshake.
     #[error("agent protocol error: {0}")]
     Protocol(String),
+
+    /// Notesmith does not start or load the session, for the reason given to the user.
+    #[error("{0}")]
+    NotStarted(String),
+
+    /// Notesmith stopped the agent, for the reason given to the user.
+    #[error("{0}")]
+    Stopped(String),
+
+    /// The chosen model is not one that the agent offers in this session.
+    #[error("{0}")]
+    ModelNotOffered(String),
 }

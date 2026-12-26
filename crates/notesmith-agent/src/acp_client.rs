@@ -16,9 +16,9 @@
 //! error response, never a panic.
 
 use std::collections::HashMap;
-use std::io::{self, ErrorKind, Read};
+use std::io::{ErrorKind, Read};
 use std::ops::Range;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, PoisonError};
@@ -31,19 +31,16 @@ use agent_client_protocol::schema::{
     TerminalExitStatus, TerminalId, TerminalOutputRequest, TerminalOutputResponse,
     WaitForTerminalExitRequest, WriteTextFileRequest, WriteTextFileResponse,
 };
-use notesmith_core::is_reserved_folder;
 use notesmith_vault::change_file;
 use tokio::io::AsyncReadExt;
 use tokio::process::Command;
 use tokio::sync::{Mutex, Notify};
 use tokio::task::JoinHandle;
 
+use crate::vault_files::{VaultFiles, internal, invalid, open_normal_file, real_path, unresolved};
+
 /// JSON-RPC error code: the method does not exist / is not available.
 const METHOD_NOT_FOUND: i32 = -32601;
-/// JSON-RPC error code: invalid method parameter(s).
-const INVALID_PARAMS: i32 = -32602;
-/// JSON-RPC error code: internal error.
-const INTERNAL_ERROR: i32 = -32603;
 
 /// Default cap on retained terminal output (1 MiB) when the agent does not set
 /// `outputByteLimit`.
@@ -59,21 +56,13 @@ fn method_not_found(method: &str) -> Error {
     Error::new(METHOD_NOT_FOUND, format!("method not available: {method}"))
 }
 
-fn invalid(message: impl Into<String>) -> Error {
-    Error::new(INVALID_PARAMS, message)
-}
-
-fn internal(message: impl Into<String>) -> Error {
-    Error::new(INTERNAL_ERROR, message)
-}
-
 /// Handles inbound filesystem/terminal requests an agent makes back to the
 /// client, scoped to the vault directory. Shared (behind an `Arc`) across the
 /// connection's typed request handlers.
 pub(crate) struct LocalIoHandler {
     local_io: bool,
     read_only: bool,
-    cwd: PathBuf,
+    files: VaultFiles,
     terminals: Mutex<HashMap<String, Terminal>>,
     next_terminal: AtomicU64,
     /// The files that the agent has read or written in this session.
@@ -90,7 +79,7 @@ impl LocalIoHandler {
         Self {
             local_io,
             read_only,
-            cwd,
+            files: VaultFiles::new(cwd),
             terminals: Mutex::new(HashMap::new()),
             next_terminal: AtomicU64::new(1),
             known: std::sync::Mutex::default(),
@@ -118,17 +107,17 @@ impl LocalIoHandler {
 
     pub(crate) fn fs_read(&self, req: &ReadTextFileRequest) -> Result<ReadTextFileResponse, Error> {
         self.require_local_io("fs/read_text_file")?;
-        let path = self.resolve_within_vault(&req.path)?;
+        let path = self.files.resolve(&req.path)?;
         let content = self.read_resolved(&path)?;
         self.learn(path, &content, req.line, req.limit);
         let sliced = slice_lines(&content, req.line, req.limit);
         Ok(ReadTextFileResponse::new(sliced))
     }
 
-    /// The content of the file at a path that [`Self::resolve_within_vault`] returned.
+    /// The content of the file at a path that [`VaultFiles::resolve`] returned.
     fn read_resolved(&self, path: &Path) -> Result<String, Error> {
         let failed = |error| internal(format!("read failed: {error}"));
-        let mut file = std::fs::File::open(path).map_err(|error| {
+        let mut file = open_normal_file(path).map_err(|error| {
             if error.kind() == ErrorKind::NotFound {
                 // Now the agent knows that it is gone, and may create a new one.
                 self.known_files().remove(path);
@@ -136,7 +125,7 @@ impl LocalIoHandler {
             failed(error)
         })?;
         // A folder can have become a link since the path was resolved.
-        self.check_opened(&file, path)?;
+        self.files.check_opened(&file, path)?;
         let mut content = String::new();
         file.read_to_string(&mut content).map_err(failed)?;
         Ok(content)
@@ -149,7 +138,7 @@ impl LocalIoHandler {
         self.require_local_io("fs/write_text_file")?;
         self.require_writable("fs/write_text_file")?;
         let failed = |error| internal(format!("write failed: {error}"));
-        let path = self.resolve_within_vault(&req.path)?;
+        let path = self.files.resolve(&req.path)?;
         // The whole file is replaced, so the agent must know all that it takes away.
         let known = self
             .known_files()
@@ -162,7 +151,7 @@ impl LocalIoHandler {
         let moved = std::cell::Cell::new(None);
         let changed = change_file(&path, req.content.as_bytes(), |existing| {
             let real = real_path(&path).map_err(unresolved);
-            if let Err(error) = real.and_then(|real| self.check_real(&real)) {
+            if let Err(error) = real.and_then(|real| self.files.check_real(&real)) {
                 moved.set(Some(error));
                 return false;
             }
@@ -221,8 +210,8 @@ impl LocalIoHandler {
         self.require_writable("terminal/create")?;
 
         let cwd = match &req.cwd {
-            Some(raw) => self.resolve_within_vault(raw)?,
-            None => self.cwd.clone(),
+            Some(raw) => self.files.resolve(raw)?,
+            None => self.files.root.clone(),
         };
         let limit = req
             .output_byte_limit
@@ -344,186 +333,6 @@ impl LocalIoHandler {
             .ok_or_else(|| invalid("unknown terminalId"))?;
         Ok((terminal.exit.clone(), terminal.done.clone()))
     }
-
-    /// Resolve `raw` (absolute or relative to the vault) and guarantee it stays
-    /// within the vault directory; symlink-free lexical normalization defends
-    /// against `..` traversal even for paths that do not yet exist.
-    ///
-    /// The answer has no links in it, see [`real_path`]. Links may lead out of the
-    /// vault, but neither they nor the path itself into a settings folder, as far as
-    /// [`Self::check_real`] can tell.
-    fn resolve_within_vault(&self, raw: &Path) -> Result<PathBuf, Error> {
-        let joined = if raw.is_absolute() {
-            raw.to_path_buf()
-        } else {
-            self.cwd.join(raw)
-        };
-        let normalized = normalize_lexical(&joined);
-        let Ok(inside) = normalized.strip_prefix(&self.cwd) else {
-            return Err(invalid("path escapes the vault directory"));
-        };
-        if has_settings_folder(inside) {
-            return Err(in_settings_folder());
-        }
-        let real = real_path(&normalized).map_err(unresolved)?;
-        self.check_real(&real)?;
-        Ok(real)
-    }
-
-    /// Guard: a path without links does not lead to a settings folder.
-    fn check_real(&self, real: &Path) -> Result<(), Error> {
-        let root = real_path(&self.cwd).map_err(unresolved)?;
-        // The vault itself may be in such a folder.
-        let inside = real.strip_prefix(&root).unwrap_or(real);
-        if has_settings_folder(inside) || self.is_in_linked_settings(real) {
-            return Err(in_settings_folder());
-        }
-        match std::fs::metadata(real) {
-            Ok(metadata) => self.check_other_names(&metadata),
-            // There is no file yet, or reading it tells the error.
-            Err(_) => Ok(()),
-        }
-    }
-
-    /// [`Self::check_real`] for a file that was opened at `path`, whatever is there now.
-    fn check_opened(&self, file: &std::fs::File, path: &Path) -> Result<(), Error> {
-        let opened = file.metadata().map_err(unresolved)?;
-        self.check_other_names(&opened)?;
-        #[cfg(target_os = "linux")]
-        {
-            use std::os::fd::AsRawFd;
-
-            let link = format!("/proc/self/fd/{}", file.as_raw_fd());
-            if let Ok(real) = std::fs::read_link(link) {
-                return self.check_real(&real);
-            }
-        }
-        // The path must still lead to this file. A folder that is a link only for the moment of
-        // the opening is not noticed here.
-        let real = real_path(path).map_err(unresolved)?;
-        self.check_real(&real)?;
-        let now = std::fs::metadata(&real).map_err(unresolved)?;
-        if is_same_file(&opened, &now) {
-            Ok(())
-        } else {
-            Err(internal("the file was replaced meanwhile. Read it again"))
-        }
-    }
-
-    /// Guard: the file is not also one of a settings folder, by a hard link.
-    ///
-    /// Most files have one name, and nothing is looked up for them. For the others this looks
-    /// at the first levels of the settings folders right in the vault, where the settings,
-    /// hooks and plugins are, but not at the data right in `.git`.
-    #[cfg(unix)]
-    fn check_other_names(&self, metadata: &std::fs::Metadata) -> Result<(), Error> {
-        use std::fs::Metadata;
-        use std::os::unix::fs::MetadataExt;
-
-        const DEPTH: usize = 3;
-        const DATA_OF_GIT: [&str; 4] = ["objects", "refs", "logs", "lfs"];
-
-        /// Whether the file is at the path or below it. What was removed meanwhile does not
-        /// count, but what cannot be looked at is an error.
-        fn has(path: &Path, depth: usize, skip: &[&str], file: &Metadata) -> io::Result<bool> {
-            let found = || {
-                let metadata = std::fs::symlink_metadata(path)?;
-                if !metadata.is_dir() {
-                    return Ok(is_same_file(&metadata, file));
-                }
-                if depth == 0 {
-                    return Ok(false);
-                }
-                for entry in std::fs::read_dir(path)? {
-                    let entry = entry?;
-                    if !skip.iter().any(|name| entry.file_name() == *name)
-                        && has(&entry.path(), depth - 1, &[], file)?
-                    {
-                        return Ok(true);
-                    }
-                }
-                Ok(false)
-            };
-            found().or_else(|error: io::Error| match error.kind() {
-                ErrorKind::NotFound => Ok(false),
-                _ => Err(error),
-            })
-        }
-
-        if metadata.is_dir() || metadata.nlink() < 2 {
-            return Ok(());
-        }
-        let unknown = |error| {
-            internal(format!(
-                "the file has several names, and whether one of them is in a settings folder \
-                 cannot be seen: {error}"
-            ))
-        };
-        for (name, folder) in self.settings_folders().map_err(unknown)? {
-            let folder = match folder {
-                Err(error) if error.kind() == ErrorKind::NotFound => continue,
-                folder => folder.map_err(unknown)?,
-            };
-            let is_git = name.eq_ignore_ascii_case(".git");
-            let skip: &[&str] = if is_git { &DATA_OF_GIT } else { &[] };
-            if has(&folder, DEPTH, skip, metadata).map_err(unknown)? {
-                return Err(in_settings_folder());
-            }
-        }
-        Ok(())
-    }
-
-    #[cfg(not(unix))]
-    fn check_other_names(&self, _: &std::fs::Metadata) -> Result<(), Error> {
-        Ok(())
-    }
-
-    /// Whether `real` is in a settings folder that is a link to a folder with another name.
-    /// Only for those right in the vault: to find the others, each access would have to go
-    /// through all folders.
-    fn is_in_linked_settings(&self, real: &Path) -> bool {
-        let mut folders = self.settings_folders().into_iter().flatten();
-        folders.any(|(_, folder)| folder.is_ok_and(|folder| real.starts_with(folder)))
-    }
-
-    /// The settings folders right in the vault: the name, and the path without links.
-    fn settings_folders(&self) -> io::Result<Vec<(String, io::Result<PathBuf>)>> {
-        let mut folders = Vec::new();
-        for entry in std::fs::read_dir(&self.cwd)? {
-            let entry = entry?;
-            let name = entry.file_name().to_string_lossy().into_owned();
-            if is_reserved_folder(&name) {
-                folders.push((name, entry.path().canonicalize()));
-            }
-        }
-        Ok(folders)
-    }
-}
-
-fn unresolved(error: std::io::Error) -> Error {
-    internal(format!("cannot resolve the path: {error}"))
-}
-
-fn in_settings_folder() -> Error {
-    invalid("agents have no access to the settings folders of Notesmith, Obsidian and git")
-}
-
-#[cfg(unix)]
-fn is_same_file(a: &std::fs::Metadata, b: &std::fs::Metadata) -> bool {
-    use std::os::unix::fs::MetadataExt;
-
-    (a.dev(), a.ino()) == (b.dev(), b.ino())
-}
-
-#[cfg(not(unix))]
-fn is_same_file(a: &std::fs::Metadata, b: &std::fs::Metadata) -> bool {
-    (a.len(), a.modified().ok()) == (b.len(), b.modified().ok())
-}
-
-/// Whether the path leads into a folder of Notesmith, Obsidian or git, at any depth.
-fn has_settings_folder(path: &Path) -> bool {
-    path.components()
-        .any(|component| is_reserved_folder(&component.as_os_str().to_string_lossy()))
 }
 
 /// Await a terminal's exit on its shared handles, off the connection's dispatch
@@ -663,36 +472,6 @@ fn spawn_supervisor(
     });
 }
 
-/// Lexically normalize a path (resolve `.`/`..` without touching the
-/// filesystem) so traversal stays inside the vault even for paths that do not
-/// yet exist.
-fn normalize_lexical(path: &Path) -> PathBuf {
-    let mut out = PathBuf::new();
-    for component in path.components() {
-        match component {
-            Component::ParentDir => {
-                out.pop();
-            }
-            Component::CurDir => {}
-            other => out.push(other.as_os_str()),
-        }
-    }
-    out
-}
-
-/// The path without links, also for a file that is not there yet. Two spellings of a name that
-/// lead to one file get the same path, where the case of letters does not matter.
-fn real_path(path: &Path) -> std::io::Result<PathBuf> {
-    match path.canonicalize() {
-        Err(error) if error.kind() == ErrorKind::NotFound => {}
-        result => return result,
-    }
-    match (path.parent(), path.file_name()) {
-        (Some(folder), Some(name)) => Ok(real_path(folder)?.join(name)),
-        _ => Ok(path.to_path_buf()),
-    }
-}
-
 /// What the agent knows of a file: which content it was, and which lines of it it has got.
 struct KnownFile {
     hash: blake3::Hash,
@@ -732,6 +511,7 @@ fn slice_lines(content: &str, line: Option<u32>, limit: Option<u32>) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::vault_files::{INTERNAL_ERROR, INVALID_PARAMS};
     use serde_json::{Value, json};
 
     fn read_req(json: Value) -> ReadTextFileRequest {
@@ -961,7 +741,7 @@ mod tests {
         files.save("n.md", "of the user");
         files.refuses("n.md", "Read it again");
         // Another session has read nothing.
-        let other = LocalIoHandler::new(true, false, files.handler.cwd.clone());
+        let other = LocalIoHandler::new(true, false, files.handler.files.root.clone());
         let json = json!({ "sessionId": "s", "path": "sub/new.md", "content": "x" });
         other.fs_write(&write_req(json)).expect_err("never read");
     }
@@ -1045,7 +825,7 @@ mod tests {
         let files = Files::new();
         files.save("Note.md", "text");
         files.read("x/../Note.md").unwrap();
-        let absolute = files.handler.cwd.join("Note.md");
+        let absolute = files.handler.files.root.join("Note.md");
         files.write(absolute.to_str().unwrap(), "changed").unwrap();
         // One file or two, that depends on the system. What was not read is not replaced.
         if files.dir.path().join("note.md").exists() {
@@ -1104,7 +884,7 @@ mod tests {
         // The daemon saves these without the lock that notes have.
         files.save(".notesmith/sidebar.yaml", "of the user");
         files.save(".notesmith/vault.toml", "of the user");
-        let absolute = files.handler.cwd.join(".git/config");
+        let absolute = files.handler.files.root.join(".git/config");
         for path in [
             ".git",
             ".git/config",
@@ -1316,9 +1096,7 @@ mod tests {
         }
         files.save(".git/config", "of git");
         files.save("ordinary/config", "text");
-        let path = files
-            .handler
-            .resolve_within_vault(Path::new("ordinary/config"));
+        let path = files.handler.files.resolve(Path::new("ordinary/config"));
         let path = path.unwrap();
         assert_eq!(files.handler.read_resolved(&path).unwrap(), "text");
 
@@ -1372,7 +1150,10 @@ mod tests {
             handler
                 .fs_read(&read_req(json!({ "sessionId": "s", "path": "n.md" })))
                 .expect_err("not there");
-            let name = format!("{}.md", handler.cwd.file_name().unwrap().to_str().unwrap());
+            let name = format!(
+                "{}.md",
+                handler.files.root.file_name().unwrap().to_str().unwrap()
+            );
             write(&name).expect("an ordinary note");
             write(".git/new").expect_err("a settings folder");
         }

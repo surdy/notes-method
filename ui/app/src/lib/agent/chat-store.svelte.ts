@@ -38,6 +38,7 @@ import type {
 	EditorContext,
 	ModelPicker,
 	PermissionDecision,
+	ModeChangeResult,
 	StartSessionResult
 } from './types.ts';
 
@@ -102,6 +103,11 @@ export interface ChatStoreDeps {
 	) => Promise<{ path: string }>;
 }
 
+/** The list of an older desktop app can be one of modes, so it is not shown. */
+function realModels(models: ModelPicker | null): ModelPicker | null {
+	return models?.realModels ? models : null;
+}
+
 export class ChatStore {
 	agents = $state<AgentInfo[]>([]);
 	selectedAgent = $state<string | null>(null);
@@ -116,6 +122,14 @@ export class ChatStore {
 	pendingPermission = $state<PermissionEvent | null>(null);
 	input = $state('');
 	errorMessage = $state<string | null>(null);
+	/**
+	 * Files in the vault with commands that the selected agent runs by itself, as found
+	 * at the last start of a session. They stay for a new chat with the same agent, whose
+	 * session starts only with the first message.
+	 */
+	folderCommands = $state<string[]>([]);
+	/** Whether Notesmith could not look at everything there. */
+	folderCommandsIncomplete = $state(false);
 
 	/** Discovered custom agents (personas), skills, and instructions (#210). */
 	customizations = $state<Customizations>(emptyCustomizations());
@@ -283,7 +297,10 @@ export class ChatStore {
 		const persona = this.activePersona;
 		if (persona?.backend) {
 			const backend = this.agents.find((a) => a.id === persona.backend && a.available);
-			if (backend) this.selectedAgent = backend.id;
+			if (backend && backend.id !== this.selectedAgent) {
+				this.selectedAgent = backend.id;
+				this.noteFolderCommands({});
+			}
 		}
 		if (persona?.model) {
 			this.selectedModel = persona.model;
@@ -304,6 +321,7 @@ export class ChatStore {
 	selectAgent(id: string): void {
 		if (id === this.selectedAgent) return;
 		this.selectedAgent = id;
+		this.noteFolderCommands({});
 		// A different agent needs a fresh ACP session.
 		void this.leaveSession();
 		this.modelPicker = null;
@@ -459,6 +477,13 @@ export class ChatStore {
 		}
 	}
 
+	private noteFolderCommands(
+		found: Pick<StartSessionResult, 'folderCommands' | 'folderCommandsIncomplete'>
+	): void {
+		this.folderCommands = found.folderCommands ?? [];
+		this.folderCommandsIncomplete = found.folderCommandsIncomplete ?? false;
+	}
+
 	private async ensureSession(): Promise<void> {
 		// While the agent is built anew for the other mode, there is none to prompt.
 		const generation = this.sessionStartGeneration;
@@ -522,14 +547,16 @@ export class ChatStore {
 			this.sessionId = result.sessionId;
 			this.sessionReadOnly = startedReadOnly;
 			this.liveAcpSessionId = result.acpSessionId;
-			this.modelPicker = result.models;
-			this.agentModel = result.models?.current ?? null;
-			this.selectedModel = result.models?.current ?? this.selectedModel;
+			this.noteFolderCommands(result);
+			const models = realModels(result.models);
+			this.modelPicker = models;
+			this.agentModel = models?.current ?? null;
+			this.selectedModel = models?.current ?? this.selectedModel;
 			// Link the live agent session to the current thread so reopening it
 			// later resumes this conversation (#262).
 			await this.persistAcpSessionId();
 			if (this.sessionReadOnly === this.readOnly) {
-				await this.applyModel(result.sessionId, result.models?.current ?? null);
+				await this.applyModel(result.sessionId, this.agentModel);
 				return;
 			}
 			// The session binds its MCP scope (read-only `/mcp-ro/` vs read-write
@@ -702,11 +729,19 @@ export class ChatStore {
 		}
 	}
 
-	/** Give a new agent the model that was chosen before, if it has it. */
+	/**
+	 * Give a new agent the model that was chosen before, or that the persona names. If the
+	 * agent does not offer it, the user is told once and the agent keeps its own.
+	 */
 	private async applyModel(sessionId: string, current: string | null): Promise<void> {
 		const value = this.chosenModel;
 		if (!value || value === current) return;
-		if (!this.modelPicker?.options.some((option) => option.id === value)) return;
+		if (!this.modelPicker?.options.some((option) => option.id === value)) {
+			this.chosenModel = null;
+			this.selectedModel = this.agentModel;
+			this.errorMessage = `The agent does not offer "${value}" as a model, so it uses its own.`;
+			return;
+		}
 		this.selectedModel = value;
 		await this.giveModel(sessionId, value);
 	}
@@ -762,7 +797,7 @@ export class ChatStore {
 		while (this.sessionId && this.sessionReadOnly !== this.readOnly) {
 			const sessionId = this.sessionId;
 			const readOnly = this.readOnly;
-			let acpSessionId: string | null;
+			let result: ModeChangeResult;
 			this.builds += 1;
 			this.agentModel = this.modelPicker?.current ?? null;
 			// Nor does the turn that it had go on. A message that still waits goes to the new one.
@@ -773,7 +808,7 @@ export class ChatStore {
 			// An open card is from the agent of the other mode, which is stopped.
 			this.refusePending();
 			try {
-				acpSessionId = await this.client.setReadOnly(sessionId, readOnly);
+				result = await this.client.setReadOnly(sessionId, readOnly);
 			} catch (err) {
 				// It was stopped because the user left it.
 				if (this.sessionId !== sessionId) continue;
@@ -788,6 +823,14 @@ export class ChatStore {
 				continue;
 			}
 			this.sessionReadOnly = readOnly;
+			// An older desktop app does not say it here. What the start found stays then.
+			if (result.folderCommands) this.noteFolderCommands(result);
+			// Nor does it send the models. Its own list was not shown at the start either.
+			if (result.models !== undefined) {
+				this.modelPicker = realModels(result.models);
+				this.agentModel = this.modelPicker?.current ?? null;
+				if (!this.chosenModel) this.selectedModel = this.agentModel;
+			}
 			// The new agent may have asked already, but the old one gets no answer any more.
 			if (this.pendingPermission?.readOnly !== readOnly) this.refusePending();
 			// The new agent has a fresh context under a new ACP sessionId; re-bind the
@@ -796,15 +839,15 @@ export class ChatStore {
 			// id — keep the prior binding rather than clearing it, since resuming the
 			// (partial) pre-toggle session preserves more context than starting from
 			// scratch.
-			if (acpSessionId) {
-				this.liveAcpSessionId = acpSessionId;
+			if (result.acpSessionId) {
+				this.liveAcpSessionId = result.acpSessionId;
 				await this.persistAcpSessionId();
 			}
 			// Again if another model is chosen meanwhile.
 			for (let choice = -1; choice !== this.choice; ) {
 				if (this.sessionId !== sessionId || this.sessionReadOnly !== this.readOnly) break;
 				choice = this.choice;
-				await this.applyModel(sessionId, null);
+				await this.applyModel(sessionId, result.models ? this.agentModel : null);
 			}
 		}
 	}

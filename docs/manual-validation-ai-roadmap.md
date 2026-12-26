@@ -44,6 +44,7 @@ implemented** so the checklist stays exhaustive.
   - **Verify model picker:** it lists models actually advertised by the selected agent; switching applies the choice.
   - **Verify mode toggle:** read-only ↔ read-write stays in sync with the session's MCP scope (read-only sessions get no write tools).
   - **Verify read-only prompts:** in read-only mode, Copilot and Claude read a note without a card, and show one when asked to run a command.
+  - **Verify commands in the vault:** put a hook in `.github/hooks/` of a test vault and open the chat with Copilot → the panel names the file before the first message; with Claude it does not. Add a second hook and switch the mode → the panel names both. In read-only mode, Claude still follows the `CLAUDE.md` of the vault, but not a rule in its `.claude/settings.json`.
   - **Hint — Stop:** start a long generation, hit **Stop** → it cancels mid-stream and the UI returns to idle.
   - **Hint — Regenerate:** re-runs the **previous user turn** (not a duplicate send). **New chat** opens a fresh empty thread.
 
