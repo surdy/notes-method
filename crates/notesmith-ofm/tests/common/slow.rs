@@ -4,6 +4,13 @@
 /// Something of each rule, and what other rules look for in it. **A new rule adds its marks here.**
 #[allow(dead_code)]
 const PIECES: &[&str] = &[
+    // Footnotes.
+    "[^1]",
+    "[^",
+    "^[",
+    "^[",
+    "\n\n[^1]: ",
+    "\n    ",
     // Text, white space and what ends lines and blocks.
     "a",
     "a",

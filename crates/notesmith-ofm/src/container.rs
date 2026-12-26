@@ -341,7 +341,7 @@ fn marker_width(line: &str, steps: &mut Steps) -> (usize, usize) {
 
 /// The white space at the start of a line: its length and its columns. It ends where it has at least
 /// `most` columns.
-fn white_space(line: &str, most: usize) -> (usize, usize) {
+pub(crate) fn white_space(line: &str, most: usize) -> (usize, usize) {
     let (mut length, mut column) = (0, 0);
     for byte in line.bytes() {
         if column >= most {

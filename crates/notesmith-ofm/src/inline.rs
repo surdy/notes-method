@@ -9,6 +9,7 @@ use crate::bare::{self, Bare, Known};
 use crate::block::starts_fence;
 use crate::chars::is_white_space;
 use crate::entity::{self, Rules};
+use crate::footnote::Notes;
 use crate::link::{Found, Links, Span};
 use crate::marks::{self, Marks};
 use crate::raw_html::{self, Finder};
@@ -27,6 +28,7 @@ pub(crate) struct Inlines {
     tags: Finder,
     marks: Marks,
     links: Links,
+    notes: Notes,
     bare: Bare,
     /// The place is in the text of a link, or there was a `<a `, and no `</a>` after that. As in remark-parse, a
     /// tag can be open to the end of the note, but blocks of HTML do not count.
@@ -44,6 +46,7 @@ impl Inlines {
             tags: Finder::default(),
             marks: Marks::default(),
             links: Links::new(most_marks),
+            notes: Notes::new(most_marks),
             bare: Bare::default(),
             is_link_open: false,
         }
@@ -66,6 +69,7 @@ impl Inlines {
         let mut around_it: Vec<Outer> = Vec::new();
         self.runs.is_known = false;
         self.links.forget();
+        self.notes.forget();
         let mut place = Place {
             line: 0,
             at: first.start,
@@ -160,7 +164,7 @@ impl Inlines {
                     let can_be_link = !self.is_link_open && !before.ends_with(b"^");
                     let found = if is_image || can_be_link {
                         let open = place.after(is_image.into());
-                        // Until #321 reads footnotes, they are text, as that in `^[…]` is above.
+                        // A link counts before a footnote, by `[^1](b)`, but a reference does not.
                         let is_taken = |kind| {
                             let is_footnote = kind == Kind::Reference && opening.starts_with(b"[^");
                             !is_footnote && tree.has_room(kind)
@@ -175,6 +179,20 @@ impl Inlines {
                     } else {
                         None
                     };
+                    let is_footnote = found.is_none()
+                        && opening.starts_with(b"[^")
+                        && !self.links.is_refused(place);
+                    if is_footnote && tree.has_room(Kind::FootnoteReference) {
+                        if let Some(close) = self.notes.label(&content, place, steps) {
+                            add_text(lines, text, place, tree);
+                            let label = source.get(place.at as usize + 2..close.at as usize);
+                            let span = place.at..close.at + 1;
+                            tree.refer_to_footnote(label.unwrap_or_default(), span, steps);
+                            place = close.after(1);
+                            text = place;
+                            continue;
+                        }
+                    }
                     let Some(found) = found else {
                         place.at += 1;
                         continue;
@@ -263,6 +281,44 @@ impl Inlines {
                     } else {
                         place.at += 1;
                     }
+                }
+                [b'^', b'[', ..] => {
+                    let open = place.after(1);
+                    let close = if tree.has_room(Kind::InlineFootnote) {
+                        self.notes.inline(&content, open, steps)
+                    } else {
+                        Ok(None)
+                    };
+                    let close = match close {
+                        Ok(Some(close)) => close,
+                        // The bracket starts no link then, but can be one of another footnote's label.
+                        Ok(None) => {
+                            place.at += 1;
+                            continue;
+                        }
+                        Err(refusal) => {
+                            tree.refuse(refusal);
+                            return;
+                        }
+                    };
+                    add_text(lines, text, place, tree);
+                    if around_it.try_reserve(1).is_err() {
+                        tree.refuse(Refusal::OutOfMemory);
+                    }
+                    if tree.is_refused() || !tree.open(Kind::InlineFootnote, place.at) {
+                        return;
+                    }
+                    around_it.push(Outer {
+                        end: content.end,
+                        after: close.after(1),
+                        known,
+                        link: None,
+                    });
+                    known = Known::default();
+                    content.end = close;
+                    place = open.after(1);
+                    start_inside = place.at;
+                    text = place;
                 }
                 // At the end of the block or of what is in an inline, behind white space or at the start of a line or of
                 // that, by `block-ids/boundary-caret-in-strong` and `comments/boundary-around-id-alone-within-behind-text`.

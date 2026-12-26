@@ -5,6 +5,7 @@
 //! twice.
 
 use crate::chars::{is_blank, is_white_space};
+use crate::footnote::lower_case;
 use crate::link::Span;
 use crate::source::{Answer, Content, Place, Steps, offset};
 use crate::tree::{Parts, Refusal};
@@ -66,6 +67,8 @@ impl Ahead {
             }
             None => (None, line_end(content, end, steps)?),
         };
+        // It ends the footnote above it, and then it is asked for again.
+        self.none_before = open.at;
         Some(Definition {
             label: (start, close),
             destination,
@@ -196,6 +199,13 @@ fn title_end(content: &Content, start: Place, steps: &mut Steps) -> (u32, Option
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct Name([u32; 4]);
 
+/// Which of several definitions with the same name counts.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum Taken {
+    First,
+    Last,
+}
+
 /// The definitions of a note and what refers to them, which can come first. Nodes are given by their numbers,
 /// and come in the order of these.
 #[derive(Debug, Default)]
@@ -244,16 +254,34 @@ impl Names {
         self.references.push((name, node))
     }
 
-    /// Each reference that has a definition, and that. The first definition with a name counts, by
-    /// `commonmark/links/46ec7821ce`.
-    pub(crate) fn resolved(self) -> Result<Vec<(u32, u32)>, Refusal> {
+    /// For footnotes, whose labels have no white space. Only upper and lower case are the same.
+    pub(crate) fn name_of_footnote(&self, label: &str, steps: &mut Steps) -> Result<Name, Refusal> {
+        steps.add(2 * label.len());
+        let label = lower_case(label)?;
+        let [first, second] = self.states.each_ref().map(|state| state.hash_one(&*label));
+        Ok(Name([
+            first as u32,
+            (first >> 32) as u32,
+            second as u32,
+            (second >> 32) as u32,
+        ]))
+    }
+
+    /// Each reference that has a definition, and that. Of those for links the first definition with a name counts, by
+    /// `commonmark/links/46ec7821ce`, and of those for footnotes the last, by `footnotes/malformed-duplicate-definition`.
+    pub(crate) fn resolved(self, taken: Taken) -> Result<Vec<(u32, u32)>, Refusal> {
         let mut definitions = Vec::new();
         let room = definitions.try_reserve_exact(self.definitions.len());
         room.map_err(|_| Refusal::OutOfMemory)?;
         definitions.extend(self.definitions.iter().copied());
         definitions.sort_unstable();
         let definition = |name: Name| {
-            let index = definitions.partition_point(|(other, _)| *other < name);
+            let index = match taken {
+                Taken::First => definitions.partition_point(|(other, _)| *other < name),
+                Taken::Last => definitions
+                    .partition_point(|(other, _)| *other <= name)
+                    .checked_sub(1)?,
+            };
             let found = definitions.get(index).filter(|(other, _)| *other == name);
             found.map(|(_, node)| *node)
         };
