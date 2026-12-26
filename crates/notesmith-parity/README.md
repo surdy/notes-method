@@ -16,7 +16,7 @@ document tree are one group and probably have one cause.
 |---|---|
 | `report [--examples N] [--all] [--only NAME] [--candidate NAME]` | scores and groups, with `N` cases for each group. `--only` takes a vault or a feature, such as `commonmark` or `tables` |
 | `diff "<case>"` | every difference in one case, for example `"golden-vault/Daily/2025-01-15.md :: html/strict-on"` |
-| `check` | fails if a case fails that is not a known failure, or a note or capture was edited. `cargo test` does the same |
+| `check` | fails if a case fails that is not a known failure, a [waiver](#waivers) is wrong, or a note or capture was edited. `cargo test` does the same |
 | `promote` | takes cases that pass now off the lists of known failures |
 | `accept` | adds cases that fail to those lists, and drops those that are gone |
 | `held-back` | the score of the cases that are not in the repository, and [nothing else about them](../../test-fixtures/obsidian-parity/corpus/README.md#held-back-cases) |
@@ -40,13 +40,14 @@ are no cases. Each other note gives these:
   the line break setting.
 
 Which cases there are depends on Obsidian: every note has both pages and every field that
-Obsidian uses in any note. In the report, `7/42 49 empty 2 extra` means that
+Obsidian uses in any note. In the report, `7/42 3 waived 32 failing 49 empty 2 extra` means that
 
 - Obsidian has something in 42 notes, and the candidate has the same in 7 of them,
+- in 3 notes it differs only by what is [waived](#waivers), and in 32 it is wrong,
 - in 49 notes neither side has anything, which is not to the candidate's credit,
 - in 2 notes only the candidate has something. These cases fail like any other, but are not
   in the 42, so that all candidates have the same total. Fields of the candidate's own are
-  only here. `all failures, with extra` counts them.
+  only here. `all failing, with extra` counts them.
 
 A field that the candidate knows nothing about fails wherever Obsidian fills it. So does one
 with the same key twice in an object. A page nested deeper than 512 levels, where Chrome
@@ -173,6 +174,33 @@ all that CI checks.
 `test-fixtures/obsidian-parity/acknowledged.txt`, below a comment with the reason. They
 count only in the change that adds them, and only for cases whose verdict it changes. Never
 change older lines. Promoting a case that a parser change has fixed needs no such line.
+
+### Waivers
+
+On some pages Notesmith differs from Obsidian on purpose, because the maintainer decided so. For example, a note
+gets no `iframe`. `test-fixtures/obsidian-parity/waived.txt` has these pages, in paragraphs:
+
+```
+# 6. Forms: no `form`, but its fields and its text
+# Decided by the maintainer on 2026-12-26 (#322).
+without: around form
+ofm handwritten/raw-html/boundary-tag-form.md :: html/strict-off
+```
+
+- The first line is the class. Two paragraphs can have the same, for pages with other elements.
+- `without:` says what does not count, on both sides: `iframe` is an element with all that is in it, `around form` is the
+  element alone, and `img[src]` is an attribute. **All else on the page has to be as in Obsidian.** If it is not, the
+  report counts the page as failing, and says below "Waivers of" where it differs. So a waiver hides no other
+  mistake, except in what it names. That an `iframe` has become a link with the right address is for the tests of the
+  parser.
+- A waived case stays a known failure. `check` fails if it is none, if it passes, or if there is no such case. It does not
+  fail if the page has other mistakes too: those are failures that are known, until the parser is better.
+- Only pages can be waived, not metadata.
+- The file is on the side of the judge. If a change of the parser makes a waived page pass, take the
+  waiver out first, in a change before it.
+- **Only the maintainer decides on a waiver.** The check sees that the date is there, not that it is true.
+
+So a feature is done when nothing of it is failing. What is waived is counted apart, and never as passing.
 
 **To change the guard or `check-change.sh`**, note that a change is judged by the script and
 the tool from before it, and that yours count from the next change on. The old script runs
