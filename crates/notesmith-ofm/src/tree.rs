@@ -8,7 +8,8 @@ use std::num::NonZeroU32;
 use std::ops::Range;
 
 /// How many blocks can be inside of each other, without the document and the innermost block. A list counts
-/// as two, itself and its item. What would open one more is not tried, so its marker is text.
+/// as two, itself and its item. So does a callout, itself and its content, and in its title it is three, which are as many
+/// elements. What would open one more is not tried, so its marker is text.
 ///
 /// Together with [`DEEPEST_INLINE`] it keeps a page within what a browser nests: Chrome puts elements that
 /// are deeper than 512 beside each other, as captures of 1,000 quotes show. Obsidian itself
@@ -35,6 +36,18 @@ pub enum Kind {
     Heading(u8),
     /// Lines with `>` before them, and lines of text that go on without it. Its children are blocks.
     Quote,
+    /// A quote whose first line starts with `[!kind]`. Its first child is a [`Kind::CalloutKind`]. The others follow in this
+    /// order, each if it is there: [`Kind::CalloutMetadata`], [`Kind::CalloutTitle`] and [`Kind::CalloutContent`].
+    Callout(Fold),
+    /// What a callout is, as the note says it, such as `note`. It can be empty, or a kind that nobody knows.
+    CalloutKind,
+    /// What is after the first `|` in its brackets. It can be empty.
+    CalloutMetadata,
+    /// The rest of the first line. Its child is a block, which is read as if it was all of a note. It has none if nothing
+    /// is there but white space.
+    CalloutTitle,
+    /// The lines below. Its children are blocks.
+    CalloutContent,
     /// Its children are its items.
     List {
         /// With numbers. That of the first item is the first in its text.
@@ -44,7 +57,11 @@ pub enum Kind {
     },
     /// One of a list, with its marker. Its children are blocks. If a blank line and another item come after
     /// it, it ends after its last line ending.
+    ///
+    /// Of a task, the first child is a [`Kind::TaskMark`].
     Item,
+    /// The character in the box of a task: the `x` of `- [x] text`. It can be any one, also white space.
+    TaskMark,
     /// A line of `***`, `---` or `___`.
     ThematicBreak,
     /// Its children are its lines, without their indentation, and their endings.
@@ -159,6 +176,17 @@ pub enum Alignment {
     Center,
     /// `--:`
     Right,
+}
+
+/// Whether a reader can close a callout and open it again.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Fold {
+    /// It cannot be closed.
+    None,
+    /// `[!kind]+`
+    Open,
+    /// `[!kind]-`: it is closed at first.
+    Closed,
 }
 
 /// Why a note was not parsed, or not written. It has to be reported as such, and never as a note
@@ -468,17 +496,12 @@ struct Open {
     id: u32,
     /// How many inlines are open, with this one.
     inlines: usize,
+    /// How many titles of callouts are, with this one. Each is two elements.
+    titles: usize,
     last_child: Option<NonZeroU32>,
 }
 
 impl Builder {
-    /// Whether the block that is open is directly in an item.
-    pub(crate) fn is_in_item(&self) -> bool {
-        let around = self.open.iter().rev().nth(1);
-        let node = around.and_then(|open| self.nodes.get(open.id));
-        node.is_some_and(|node| node.kind == Kind::Item)
-    }
-
     /// Whether nothing but the note is open.
     pub(crate) fn is_outermost(&self) -> bool {
         self.open.len() == 1
@@ -499,6 +522,7 @@ impl Builder {
             open.push(Open {
                 id: 0,
                 inlines: 0,
+                titles: 0,
                 last_child: None,
             });
         } else {
@@ -532,7 +556,7 @@ impl Builder {
             inlines <= DEEPEST_INLINE
         } else {
             // One more for the document.
-            self.open.len() - inlines <= DEEPEST_BLOCK + 1
+            self.depth() - inlines <= DEEPEST_BLOCK + 1
         }
     }
 
@@ -540,10 +564,19 @@ impl Builder {
         self.open.last().map_or(0, |open| open.inlines)
     }
 
+    /// How many elements of a page are open, about.
+    fn depth(&self) -> usize {
+        self.open.len() + self.titles()
+    }
+
+    fn titles(&self) -> usize {
+        self.open.last().map_or(0, |open| open.titles)
+    }
+
     /// Whether so many containers can be opened in one another, and a block in the last one.
     pub(crate) fn has_room_for(&self, containers: usize) -> bool {
         // One more for the document.
-        self.open.len() + containers <= DEEPEST_BLOCK + 1
+        self.depth() + containers <= DEEPEST_BLOCK + 1
     }
 
     /// Adds a node without children.
@@ -580,12 +613,14 @@ impl Builder {
             inlines if kind.is_inline() => inlines + 1,
             _ => 0,
         };
+        let titles = self.titles() + usize::from(kind == Kind::CalloutTitle);
         let Some(id) = self.add(kind, start, start) else {
             return false;
         };
         self.open.push(Open {
             id: id.get(),
             inlines,
+            titles,
             last_child: None,
         });
         true
@@ -735,6 +770,17 @@ mod tests {
         assert_eq!((note.kind(id), note.span(id)), (Kind::Text, 0..0));
         assert_eq!((note.source(id), note.parent(id)), ("", None));
         assert_eq!(note.children(id).count(), 0);
+    }
+
+    #[test]
+    fn titles_count_twice() {
+        let mut tree = Builder::new(1, 999);
+        let mut open = |kind| (0..999).filter(|_| tree.open(kind, 0)).count();
+        assert_eq!(open(Kind::CalloutTitle), DEEPEST_BLOCK / 2 + 1);
+        assert_eq!(open(Kind::Quote), 0);
+        assert!(!tree.has_room_for(0));
+        (0..2).for_each(|_| tree.close(1));
+        assert!(tree.has_room_for(2) && !tree.has_room_for(3));
     }
 
     #[test]

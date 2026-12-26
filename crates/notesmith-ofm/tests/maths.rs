@@ -88,14 +88,13 @@ fn maths_on_the_page() {
     check_page("$$\nx\n  \n$$\n", "∫x\n  </div>");
 }
 
-/// Until #319, the code in a task is text.
 #[test]
 fn no_maths_and_no_comment_in_the_code_of_a_task() {
     // in-tasks/code-block--tildes-at-once
     let options = Options::default();
     let note = parse("- [ ] ~~~\n  $a$ %%b%%\n  ~~~\n").unwrap();
     let page = write(&note, "a.md", &options, &NoFiles).unwrap();
-    assert!(page.contains("$a$ %%b%%"), "{page}");
+    assert!(page.contains("<pre><code>$a$ %%b%%\n</code>"), "{page}");
 }
 
 #[test]

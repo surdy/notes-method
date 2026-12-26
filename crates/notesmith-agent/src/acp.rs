@@ -1826,8 +1826,9 @@ impl AcpSession {
         if self.started {
             return Ok(());
         }
-        self.started = true;
         let ready_rx = self.start_driver().await;
+        // Not before, so that a start that was given up can be tried again.
+        self.started = true;
         match ready_rx.await {
             Ok(Ok(())) => Ok(()),
             Ok(Err(error)) => Err(self.explain(error)),

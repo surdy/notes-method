@@ -121,215 +121,21 @@ commonmark/raw-html/de37f31200.md :: html/strict-off
 commonmark/raw-html/de37f31200.md :: html/strict-on
 gfm/raw-html/a245889349.md :: html/strict-off
 gfm/raw-html/a245889349.md :: html/strict-on
-gfm/task-list-items/0923b1da61.md :: html/strict-off
-gfm/task-list-items/0923b1da61.md :: html/strict-on
-gfm/task-list-items/0923b1da61.md :: metadata/listItems
 golden-vault/Calendar/2026/08/2026-08-04 0930 Acme Corp sync.md :: html/strict-off
 golden-vault/Calendar/2026/08/2026-08-04 0930 Acme Corp sync.md :: html/strict-on
-golden-vault/Customers/Acme Corp/Account Info.md :: html/strict-off
-golden-vault/Customers/Acme Corp/Account Info.md :: html/strict-on
-golden-vault/Customers/Acme Corp/Account Info.md :: metadata/sections
-golden-vault/Customers/Acme Corp/Acme Corp.md :: html/strict-off
-golden-vault/Customers/Acme Corp/Acme Corp.md :: html/strict-on
-golden-vault/Customers/Acme Corp/Acme Corp.md :: metadata/sections
-golden-vault/Customers/Acme Corp/Dates and Milestones.md :: html/strict-off
-golden-vault/Customers/Acme Corp/Dates and Milestones.md :: html/strict-on
-golden-vault/Customers/Acme Corp/Dates and Milestones.md :: metadata/listItems
-golden-vault/Customers/Globex/Globex.md :: html/strict-off
-golden-vault/Customers/Globex/Globex.md :: html/strict-on
-golden-vault/Customers/Globex/Globex.md :: metadata/sections
 golden-vault/Daily/2025-01-15.md :: html/strict-off
 golden-vault/Daily/2025-01-15.md :: html/strict-on
 golden-vault/Daily/2025-01-15.md :: metadata/embeds
-golden-vault/Daily/2025-01-15.md :: metadata/listItems
 golden-vault/Daily/2025-01-15.md :: metadata/resolvedLinks
-golden-vault/Daily/2025-01-15.md :: metadata/sections
-golden-vault/General/2025-01-15 Journal.md :: html/strict-off
-golden-vault/General/2025-01-15 Journal.md :: html/strict-on
-golden-vault/General/2025-01-15 Journal.md :: metadata/sections
-golden-vault/General/Callout Feature Showcase.md :: html/strict-off
-golden-vault/General/Callout Feature Showcase.md :: html/strict-on
-golden-vault/General/Callout Feature Showcase.md :: metadata/sections
-golden-vault/General/OFM Edge Cases.md :: html/strict-off
-golden-vault/General/OFM Edge Cases.md :: html/strict-on
-golden-vault/General/OFM Edge Cases.md :: metadata/listItems
-golden-vault/General/OFM Edge Cases.md :: metadata/sections
-golden-vault/Inbox/Quick Note.md :: html/strict-off
-golden-vault/Inbox/Quick Note.md :: html/strict-on
-golden-vault/Inbox/Quick Note.md :: metadata/listItems
-golden-vault/Meetings/2025/01/2025-01-08 - Globex Planning.md :: html/strict-off
-golden-vault/Meetings/2025/01/2025-01-08 - Globex Planning.md :: html/strict-on
-golden-vault/Meetings/2025/01/2025-01-08 - Globex Planning.md :: metadata/listItems
-golden-vault/Meetings/2025/01/2025-01-14 - Acme Corp - Customer Check-in.md :: html/strict-off
-golden-vault/Meetings/2025/01/2025-01-14 - Acme Corp - Customer Check-in.md :: html/strict-on
-golden-vault/Meetings/2025/01/2025-01-14 - Acme Corp - Customer Check-in.md :: metadata/listItems
-golden-vault/Meetings/2025/01/2025-01-14 - Acme Corp - Customer Check-in.md :: metadata/sections
-golden-vault/Meetings/2025/01/2025-01-15 - Internal Sync.md :: html/strict-off
-golden-vault/Meetings/2025/01/2025-01-15 - Internal Sync.md :: html/strict-on
-golden-vault/Meetings/2025/01/2025-01-15 - Internal Sync.md :: metadata/listItems
-golden-vault/Meetings/2025/01/2025-01-15 - Internal Sync.md :: metadata/sections
-golden-vault/Meetings/2025/01/2025-01-16 - Cross-customer Migration Review.md :: html/strict-off
-golden-vault/Meetings/2025/01/2025-01-16 - Cross-customer Migration Review.md :: html/strict-on
-golden-vault/Meetings/2025/01/2025-01-16 - Cross-customer Migration Review.md :: metadata/listItems
-golden-vault/Quarterly/2025-Q1.md :: html/strict-off
-golden-vault/Quarterly/2025-Q1.md :: html/strict-on
-golden-vault/Quarterly/2025-Q1.md :: metadata/listItems
-golden-vault/Streams/API Integration.md :: html/strict-off
-golden-vault/Streams/API Integration.md :: html/strict-on
-golden-vault/Streams/API Integration.md :: metadata/listItems
-golden-vault/Streams/Internal - Support Process Redesign.md :: html/strict-off
-golden-vault/Streams/Internal - Support Process Redesign.md :: html/strict-on
-golden-vault/Streams/Internal - Support Process Redesign.md :: metadata/listItems
-golden-vault/Streams/Migration to v2.md :: html/strict-off
-golden-vault/Streams/Migration to v2.md :: html/strict-on
-golden-vault/Streams/Migration to v2.md :: metadata/listItems
-golden-vault/Streams/Migration to v2.md :: metadata/sections
-golden-vault/Streams/Platform Rollout.md :: html/strict-off
-golden-vault/Streams/Platform Rollout.md :: html/strict-on
-golden-vault/Streams/Platform Rollout.md :: metadata/listItems
-golden-vault/Streams/Platform Rollout.md :: metadata/sections
-golden-vault/Weekly/Week 2025-W03.md :: html/strict-off
-golden-vault/Weekly/Week 2025-W03.md :: html/strict-on
-golden-vault/Weekly/Week 2025-W03.md :: metadata/listItems
 handwritten/autolinks/boundary-bare-between-link-tags.md :: html/strict-off
 handwritten/autolinks/boundary-bare-between-link-tags.md :: html/strict-on
 handwritten/autolinks/boundary-bare-tag-inside.md :: html/strict-off
 handwritten/autolinks/boundary-bare-tag-inside.md :: html/strict-on
-handwritten/block-ids/boundary-caret-behind-task-mark.md :: html/strict-off
-handwritten/block-ids/boundary-caret-behind-task-mark.md :: html/strict-on
-handwritten/block-ids/boundary-caret-behind-task-mark.md :: metadata/listItems
-handwritten/block-ids/boundary-mark-behind-task-with-child.md :: html/strict-off
-handwritten/block-ids/boundary-mark-behind-task-with-child.md :: html/strict-on
-handwritten/block-ids/boundary-mark-behind-task-with-child.md :: metadata/listItems
 handwritten/block-ids/boundary-mark-below-embed.md :: html/strict-off
 handwritten/block-ids/boundary-mark-below-embed.md :: html/strict-on
 handwritten/block-ids/boundary-mark-below-embed.md :: metadata/embeds
 handwritten/block-ids/boundary-mark-below-embed.md :: metadata/resolvedLinks
 handwritten/byte-order-mark/malformed-marks-two-before-list.md :: metadata/listItems
-handwritten/callouts/boundary-after-text.md :: html/strict-off
-handwritten/callouts/boundary-after-text.md :: html/strict-on
-handwritten/callouts/boundary-after-text.md :: metadata/sections
-handwritten/callouts/boundary-block-id.md :: html/strict-off
-handwritten/callouts/boundary-block-id.md :: html/strict-on
-handwritten/callouts/boundary-block-id.md :: metadata/sections
-handwritten/callouts/boundary-blocks-inside.md :: html/strict-off
-handwritten/callouts/boundary-blocks-inside.md :: html/strict-on
-handwritten/callouts/boundary-blocks-inside.md :: metadata/sections
-handwritten/callouts/boundary-box-bracket-in-title.md :: html/strict-off
-handwritten/callouts/boundary-box-bracket-in-title.md :: html/strict-on
-handwritten/callouts/boundary-box-bracket-in-title.md :: metadata/sections
-handwritten/callouts/boundary-box-colon-and-emoji-in-title.md :: html/strict-off
-handwritten/callouts/boundary-box-colon-and-emoji-in-title.md :: html/strict-on
-handwritten/callouts/boundary-box-colon-and-emoji-in-title.md :: metadata/sections
-handwritten/callouts/boundary-box-empty-line-below-title.md :: html/strict-off
-handwritten/callouts/boundary-box-empty-line-below-title.md :: html/strict-on
-handwritten/callouts/boundary-box-empty-line-below-title.md :: metadata/sections
-handwritten/callouts/boundary-box-fold-signs-without-title.md :: html/strict-off
-handwritten/callouts/boundary-box-fold-signs-without-title.md :: html/strict-on
-handwritten/callouts/boundary-box-fold-signs-without-title.md :: metadata/sections
-handwritten/callouts/boundary-box-heading-right-below.md :: html/strict-off
-handwritten/callouts/boundary-box-heading-right-below.md :: html/strict-on
-handwritten/callouts/boundary-box-heading-right-below.md :: metadata/sections
-handwritten/callouts/boundary-box-lazy-line-after-list.md :: html/strict-off
-handwritten/callouts/boundary-box-lazy-line-after-list.md :: html/strict-on
-handwritten/callouts/boundary-box-lazy-line-after-list.md :: metadata/sections
-handwritten/callouts/boundary-box-list-right-below.md :: html/strict-off
-handwritten/callouts/boundary-box-list-right-below.md :: html/strict-on
-handwritten/callouts/boundary-box-list-right-below.md :: metadata/sections
-handwritten/callouts/boundary-box-no-space-after-quote-mark.md :: html/strict-off
-handwritten/callouts/boundary-box-no-space-after-quote-mark.md :: html/strict-on
-handwritten/callouts/boundary-box-no-space-after-quote-mark.md :: metadata/sections
-handwritten/callouts/boundary-box-own-type-with-dash.md :: html/strict-off
-handwritten/callouts/boundary-box-own-type-with-dash.md :: html/strict-on
-handwritten/callouts/boundary-box-own-type-with-dash.md :: metadata/sections
-handwritten/callouts/boundary-box-three-levels-then-back.md :: html/strict-off
-handwritten/callouts/boundary-box-three-levels-then-back.md :: html/strict-on
-handwritten/callouts/boundary-box-three-levels-then-back.md :: metadata/sections
-handwritten/callouts/boundary-box-two-with-quote-mark-between.md :: html/strict-off
-handwritten/callouts/boundary-box-two-with-quote-mark-between.md :: html/strict-on
-handwritten/callouts/boundary-box-two-with-quote-mark-between.md :: metadata/sections
-handwritten/callouts/boundary-box-two-without-blank-line.md :: html/strict-off
-handwritten/callouts/boundary-box-two-without-blank-line.md :: html/strict-on
-handwritten/callouts/boundary-box-two-without-blank-line.md :: metadata/sections
-handwritten/callouts/boundary-folded.md :: html/strict-off
-handwritten/callouts/boundary-folded.md :: html/strict-on
-handwritten/callouts/boundary-folded.md :: metadata/sections
-handwritten/callouts/boundary-lazy-continuation.md :: html/strict-off
-handwritten/callouts/boundary-lazy-continuation.md :: html/strict-on
-handwritten/callouts/boundary-lazy-continuation.md :: metadata/sections
-handwritten/callouts/boundary-markdown-in-title.md :: html/strict-off
-handwritten/callouts/boundary-markdown-in-title.md :: html/strict-on
-handwritten/callouts/boundary-markdown-in-title.md :: metadata/sections
-handwritten/callouts/boundary-metadata.md :: html/strict-off
-handwritten/callouts/boundary-metadata.md :: html/strict-on
-handwritten/callouts/boundary-metadata.md :: metadata/sections
-handwritten/callouts/boundary-nested.md :: html/strict-off
-handwritten/callouts/boundary-nested.md :: html/strict-on
-handwritten/callouts/boundary-nested.md :: metadata/sections
-handwritten/callouts/boundary-no-title-or-text.md :: html/strict-off
-handwritten/callouts/boundary-no-title-or-text.md :: html/strict-on
-handwritten/callouts/boundary-no-title-or-text.md :: metadata/sections
-handwritten/callouts/boundary-open.md :: html/strict-off
-handwritten/callouts/boundary-open.md :: html/strict-on
-handwritten/callouts/boundary-open.md :: metadata/sections
-handwritten/callouts/boundary-two-in-a-row.md :: html/strict-off
-handwritten/callouts/boundary-two-in-a-row.md :: html/strict-on
-handwritten/callouts/boundary-two-in-a-row.md :: metadata/sections
-handwritten/callouts/boundary-type-abstract.md :: html/strict-off
-handwritten/callouts/boundary-type-abstract.md :: html/strict-on
-handwritten/callouts/boundary-type-abstract.md :: metadata/sections
-handwritten/callouts/boundary-type-danger-and-bug.md :: html/strict-off
-handwritten/callouts/boundary-type-danger-and-bug.md :: html/strict-on
-handwritten/callouts/boundary-type-danger-and-bug.md :: metadata/sections
-handwritten/callouts/boundary-type-example-and-quote.md :: html/strict-off
-handwritten/callouts/boundary-type-example-and-quote.md :: html/strict-on
-handwritten/callouts/boundary-type-example-and-quote.md :: metadata/sections
-handwritten/callouts/boundary-type-failure.md :: html/strict-off
-handwritten/callouts/boundary-type-failure.md :: html/strict-on
-handwritten/callouts/boundary-type-failure.md :: metadata/sections
-handwritten/callouts/boundary-type-info-and-todo.md :: html/strict-off
-handwritten/callouts/boundary-type-info-and-todo.md :: html/strict-on
-handwritten/callouts/boundary-type-info-and-todo.md :: metadata/sections
-handwritten/callouts/boundary-type-question.md :: html/strict-off
-handwritten/callouts/boundary-type-question.md :: html/strict-on
-handwritten/callouts/boundary-type-question.md :: metadata/sections
-handwritten/callouts/boundary-type-success.md :: html/strict-off
-handwritten/callouts/boundary-type-success.md :: html/strict-on
-handwritten/callouts/boundary-type-success.md :: metadata/sections
-handwritten/callouts/boundary-type-tip.md :: html/strict-off
-handwritten/callouts/boundary-type-tip.md :: html/strict-on
-handwritten/callouts/boundary-type-tip.md :: metadata/sections
-handwritten/callouts/boundary-type-warning.md :: html/strict-off
-handwritten/callouts/boundary-type-warning.md :: html/strict-on
-handwritten/callouts/boundary-type-warning.md :: metadata/sections
-handwritten/callouts/boundary-type-with-space.md :: html/strict-off
-handwritten/callouts/boundary-type-with-space.md :: html/strict-on
-handwritten/callouts/boundary-type-with-space.md :: metadata/sections
-handwritten/callouts/boundary-uppercase.md :: html/strict-off
-handwritten/callouts/boundary-uppercase.md :: html/strict-on
-handwritten/callouts/boundary-uppercase.md :: metadata/sections
-handwritten/callouts/malformed-fold-after-space.md :: html/strict-off
-handwritten/callouts/malformed-fold-after-space.md :: html/strict-on
-handwritten/callouts/malformed-fold-after-space.md :: metadata/listItems
-handwritten/callouts/malformed-fold-after-space.md :: metadata/sections
-handwritten/callouts/malformed-space-in-marker.md :: html/strict-off
-handwritten/callouts/malformed-space-in-marker.md :: html/strict-on
-handwritten/callouts/malformed-space-in-marker.md :: metadata/sections
-handwritten/callouts/minimal-note.md :: html/strict-off
-handwritten/callouts/minimal-note.md :: html/strict-on
-handwritten/callouts/minimal-note.md :: metadata/sections
-handwritten/callouts/minimal-title-only.md :: html/strict-off
-handwritten/callouts/minimal-title-only.md :: html/strict-on
-handwritten/callouts/minimal-title-only.md :: metadata/sections
-handwritten/callouts/minimal-title.md :: html/strict-off
-handwritten/callouts/minimal-title.md :: html/strict-on
-handwritten/callouts/minimal-title.md :: metadata/sections
-handwritten/callouts/unicode-right-to-left.md :: html/strict-off
-handwritten/callouts/unicode-right-to-left.md :: html/strict-on
-handwritten/callouts/unicode-right-to-left.md :: metadata/sections
-handwritten/callouts/unicode-type.md :: html/strict-off
-handwritten/callouts/unicode-type.md :: html/strict-on
-handwritten/callouts/unicode-type.md :: metadata/sections
 handwritten/comments/boundary-percent-marks-closing-tag-then-link.md :: html/strict-off
 handwritten/comments/boundary-percent-marks-closing-tag-then-link.md :: html/strict-on
 handwritten/emphasis/boundary-stars-star-in-attribute.md :: html/strict-off
@@ -345,7 +151,6 @@ handwritten/footnotes/boundary-note-definition-then-html.md :: html/strict-on
 handwritten/footnotes/boundary-note-definition-with-heading-link-tag-embed-task.md :: html/strict-off
 handwritten/footnotes/boundary-note-definition-with-heading-link-tag-embed-task.md :: html/strict-on
 handwritten/footnotes/boundary-note-definition-with-heading-link-tag-embed-task.md :: metadata/embeds
-handwritten/footnotes/boundary-note-definition-with-heading-link-tag-embed-task.md :: metadata/listItems
 handwritten/footnotes/boundary-note-definition-with-heading-link-tag-embed-task.md :: metadata/unresolvedLinks
 handwritten/footnotes/boundary-note-inline-with-html-never-closed.md :: html/strict-off
 handwritten/footnotes/boundary-note-inline-with-html-never-closed.md :: html/strict-on
@@ -381,9 +186,6 @@ handwritten/line-breaks/boundary-br-space-then-code.md :: html/strict-off
 handwritten/line-breaks/boundary-br-space-then-code.md :: html/strict-on
 handwritten/line-endings/boundary-crlf-html.md :: html/strict-off
 handwritten/line-endings/boundary-crlf-html.md :: html/strict-on
-handwritten/line-endings/boundary-crlf-list.md :: html/strict-off
-handwritten/line-endings/boundary-crlf-list.md :: html/strict-on
-handwritten/line-endings/boundary-crlf-list.md :: metadata/listItems
 handwritten/links/boundary-picture-other-schemes.md :: html/strict-off
 handwritten/links/boundary-picture-other-schemes.md :: html/strict-on
 handwritten/links/malformed-closing-link-tag-around-link.md :: html/strict-off
@@ -429,7 +231,6 @@ handwritten/raw-html/boundary-element-details-open.md :: html/strict-off
 handwritten/raw-html/boundary-element-details-open.md :: html/strict-on
 handwritten/raw-html/boundary-element-details-with-callout.md :: html/strict-off
 handwritten/raw-html/boundary-element-details-with-callout.md :: html/strict-on
-handwritten/raw-html/boundary-element-details-with-callout.md :: metadata/sections
 handwritten/raw-html/boundary-element-details-with-code.md :: html/strict-off
 handwritten/raw-html/boundary-element-details-with-code.md :: html/strict-on
 handwritten/raw-html/boundary-element-div-with-align.md :: html/strict-off
@@ -582,12 +383,6 @@ handwritten/raw-html/unicode-attribute.md :: html/strict-off
 handwritten/raw-html/unicode-attribute.md :: html/strict-on
 handwritten/raw-html/unicode-text.md :: html/strict-off
 handwritten/raw-html/unicode-text.md :: html/strict-on
-handwritten/tables/boundary-grid-below-task.md :: html/strict-off
-handwritten/tables/boundary-grid-below-task.md :: html/strict-on
-handwritten/tables/boundary-grid-below-task.md :: metadata/listItems
-handwritten/tables/boundary-grid-in-callout.md :: html/strict-off
-handwritten/tables/boundary-grid-in-callout.md :: html/strict-on
-handwritten/tables/boundary-grid-in-callout.md :: metadata/sections
 handwritten/tables/boundary-grid-pipe-in-attribute.md :: html/strict-off
 handwritten/tables/boundary-grid-pipe-in-attribute.md :: html/strict-on
 handwritten/tables/boundary-grid-right-below-html.md :: html/strict-off
@@ -602,115 +397,8 @@ handwritten/tables/malformed-grid-tag-over-two-cells.md :: html/strict-off
 handwritten/tables/malformed-grid-tag-over-two-cells.md :: html/strict-on
 handwritten/tables/unicode-rows-direction-behind-other-things.md :: html/strict-off
 handwritten/tables/unicode-rows-direction-behind-other-things.md :: html/strict-on
-handwritten/tabs/boundary-callout-in-list.md :: html/strict-off
-handwritten/tabs/boundary-callout-in-list.md :: html/strict-on
-handwritten/tabs/boundary-task-nesting.md :: html/strict-off
-handwritten/tabs/boundary-task-nesting.md :: html/strict-on
-handwritten/tabs/boundary-task-nesting.md :: metadata/listItems
 handwritten/tags/boundary-sign-behind-html-tag.md :: html/strict-off
 handwritten/tags/boundary-sign-behind-html-tag.md :: html/strict-on
-handwritten/tags/boundary-sign-box-and-fence-in-item.md :: html/strict-off
-handwritten/tags/boundary-sign-box-and-fence-in-item.md :: html/strict-on
-handwritten/tags/boundary-sign-box-and-fence-in-item.md :: metadata/listItems
-handwritten/task-list-items/boundary-block-id.md :: html/strict-off
-handwritten/task-list-items/boundary-block-id.md :: html/strict-on
-handwritten/task-list-items/boundary-block-id.md :: metadata/listItems
-handwritten/task-list-items/boundary-checkbox-emoji-dates.md :: html/strict-off
-handwritten/task-list-items/boundary-checkbox-emoji-dates.md :: html/strict-on
-handwritten/task-list-items/boundary-checkbox-emoji-dates.md :: metadata/listItems
-handwritten/task-list-items/boundary-checkbox-empty-with-children.md :: html/strict-off
-handwritten/task-list-items/boundary-checkbox-empty-with-children.md :: html/strict-on
-handwritten/task-list-items/boundary-checkbox-empty-with-children.md :: metadata/listItems
-handwritten/task-list-items/boundary-checkbox-inline-fields.md :: html/strict-off
-handwritten/task-list-items/boundary-checkbox-inline-fields.md :: html/strict-on
-handwritten/task-list-items/boundary-checkbox-inline-fields.md :: metadata/listItems
-handwritten/task-list-items/boundary-checkbox-lazy-line-below.md :: html/strict-off
-handwritten/task-list-items/boundary-checkbox-lazy-line-below.md :: html/strict-on
-handwritten/task-list-items/boundary-checkbox-lazy-line-below.md :: metadata/listItems
-handwritten/task-list-items/boundary-checkbox-marks-in-box.md :: html/strict-off
-handwritten/task-list-items/boundary-checkbox-marks-in-box.md :: html/strict-on
-handwritten/task-list-items/boundary-checkbox-marks-in-box.md :: metadata/listItems
-handwritten/task-list-items/boundary-checkbox-reminder-and-time.md :: html/strict-off
-handwritten/task-list-items/boundary-checkbox-reminder-and-time.md :: html/strict-on
-handwritten/task-list-items/boundary-checkbox-reminder-and-time.md :: metadata/listItems
-handwritten/task-list-items/boundary-checkbox-right-below-text.md :: html/strict-off
-handwritten/task-list-items/boundary-checkbox-right-below-text.md :: html/strict-on
-handwritten/task-list-items/boundary-checkbox-right-below-text.md :: metadata/listItems
-handwritten/task-list-items/boundary-checkbox-tab-after-box.md :: html/strict-off
-handwritten/task-list-items/boundary-checkbox-tab-after-box.md :: html/strict-on
-handwritten/task-list-items/boundary-checkbox-tab-after-box.md :: metadata/listItems
-handwritten/task-list-items/boundary-loose.md :: html/strict-off
-handwritten/task-list-items/boundary-loose.md :: html/strict-on
-handwritten/task-list-items/boundary-loose.md :: metadata/listItems
-handwritten/task-list-items/boundary-markdown-in-text.md :: html/strict-off
-handwritten/task-list-items/boundary-markdown-in-text.md :: html/strict-on
-handwritten/task-list-items/boundary-markdown-in-text.md :: metadata/listItems
-handwritten/task-list-items/boundary-mixed-with-plain.md :: html/strict-off
-handwritten/task-list-items/boundary-mixed-with-plain.md :: html/strict-on
-handwritten/task-list-items/boundary-mixed-with-plain.md :: metadata/listItems
-handwritten/task-list-items/boundary-nested-deeply.md :: html/strict-off
-handwritten/task-list-items/boundary-nested-deeply.md :: html/strict-on
-handwritten/task-list-items/boundary-nested-deeply.md :: metadata/listItems
-handwritten/task-list-items/boundary-nested-in-plain.md :: html/strict-off
-handwritten/task-list-items/boundary-nested-in-plain.md :: html/strict-on
-handwritten/task-list-items/boundary-nested-in-plain.md :: metadata/listItems
-handwritten/task-list-items/boundary-nested.md :: html/strict-off
-handwritten/task-list-items/boundary-nested.md :: html/strict-on
-handwritten/task-list-items/boundary-nested.md :: metadata/listItems
-handwritten/task-list-items/boundary-numbered-from-seven.md :: html/strict-off
-handwritten/task-list-items/boundary-numbered-from-seven.md :: html/strict-on
-handwritten/task-list-items/boundary-numbered-from-seven.md :: metadata/listItems
-handwritten/task-list-items/boundary-other-characters.md :: html/strict-off
-handwritten/task-list-items/boundary-other-characters.md :: html/strict-on
-handwritten/task-list-items/boundary-other-characters.md :: metadata/listItems
-handwritten/task-list-items/boundary-reference-named-x.md :: html/strict-off
-handwritten/task-list-items/boundary-reference-named-x.md :: html/strict-on
-handwritten/task-list-items/boundary-reference-named-x.md :: metadata/listItems
-handwritten/task-list-items/boundary-space-before-text.md :: html/strict-off
-handwritten/task-list-items/boundary-space-before-text.md :: html/strict-on
-handwritten/task-list-items/boundary-space-before-text.md :: metadata/listItems
-handwritten/task-list-items/boundary-two-boxes.md :: html/strict-off
-handwritten/task-list-items/boundary-two-boxes.md :: html/strict-on
-handwritten/task-list-items/boundary-two-boxes.md :: metadata/listItems
-handwritten/task-list-items/boundary-uppercase.md :: html/strict-off
-handwritten/task-list-items/boundary-uppercase.md :: html/strict-on
-handwritten/task-list-items/boundary-uppercase.md :: metadata/listItems
-handwritten/task-list-items/boundary-with-code.md :: html/strict-off
-handwritten/task-list-items/boundary-with-code.md :: html/strict-on
-handwritten/task-list-items/boundary-with-code.md :: metadata/listItems
-handwritten/task-list-items/boundary-with-paragraphs.md :: html/strict-off
-handwritten/task-list-items/boundary-with-paragraphs.md :: html/strict-on
-handwritten/task-list-items/boundary-with-paragraphs.md :: metadata/listItems
-handwritten/task-list-items/malformed-checkbox-bracket-or-backslash-in-box.md :: html/strict-off
-handwritten/task-list-items/malformed-checkbox-bracket-or-backslash-in-box.md :: html/strict-on
-handwritten/task-list-items/malformed-checkbox-bracket-or-backslash-in-box.md :: metadata/listItems
-handwritten/task-list-items/malformed-checkbox-tab-in-box.md :: html/strict-off
-handwritten/task-list-items/malformed-checkbox-tab-in-box.md :: html/strict-on
-handwritten/task-list-items/malformed-checkbox-tab-in-box.md :: metadata/listItems
-handwritten/task-list-items/malformed-no-text.md :: html/strict-off
-handwritten/task-list-items/malformed-no-text.md :: html/strict-on
-handwritten/task-list-items/malformed-no-text.md :: metadata/listItems
-handwritten/task-list-items/minimal-asterisk.md :: html/strict-off
-handwritten/task-list-items/minimal-asterisk.md :: html/strict-on
-handwritten/task-list-items/minimal-asterisk.md :: metadata/listItems
-handwritten/task-list-items/minimal-number-parenthesis.md :: html/strict-off
-handwritten/task-list-items/minimal-number-parenthesis.md :: html/strict-on
-handwritten/task-list-items/minimal-number-parenthesis.md :: metadata/listItems
-handwritten/task-list-items/minimal-numbered-top-level.md :: html/strict-off
-handwritten/task-list-items/minimal-numbered-top-level.md :: html/strict-on
-handwritten/task-list-items/minimal-numbered-top-level.md :: metadata/listItems
-handwritten/task-list-items/minimal-plus-marker.md :: html/strict-off
-handwritten/task-list-items/minimal-plus-marker.md :: html/strict-on
-handwritten/task-list-items/minimal-plus-marker.md :: metadata/listItems
-handwritten/task-list-items/unicode-checkbox-nbsp-in-box.md :: html/strict-off
-handwritten/task-list-items/unicode-checkbox-nbsp-in-box.md :: html/strict-on
-handwritten/task-list-items/unicode-checkbox-nbsp-in-box.md :: metadata/listItems
-handwritten/task-list-items/unicode-marker.md :: html/strict-off
-handwritten/task-list-items/unicode-marker.md :: html/strict-on
-handwritten/task-list-items/unicode-marker.md :: metadata/listItems
-handwritten/task-list-items/unicode-text.md :: html/strict-off
-handwritten/task-list-items/unicode-text.md :: html/strict-on
-handwritten/task-list-items/unicode-text.md :: metadata/listItems
 interactions/across-blocks/html--bold-over-paragraphs.md :: html/strict-off
 interactions/across-blocks/html--bold-over-paragraphs.md :: html/strict-on
 interactions/across-blocks/html--div-over-list.md :: html/strict-off
@@ -723,133 +411,24 @@ interactions/beside-text/embed--note-in-brackets.md :: html/strict-off
 interactions/beside-text/embed--note-in-brackets.md :: html/strict-on
 interactions/beside-text/embed--note-in-brackets.md :: metadata/embeds
 interactions/beside-text/embed--note-in-brackets.md :: metadata/resolvedLinks
-interactions/in-callout-titles/block-id--with-digits-folded.md :: html/strict-off
-interactions/in-callout-titles/block-id--with-digits-folded.md :: html/strict-on
-interactions/in-callout-titles/block-id--with-digits-folded.md :: metadata/sections
-interactions/in-callout-titles/comment--with-spaces-whole-title.md :: html/strict-off
-interactions/in-callout-titles/comment--with-spaces-whole-title.md :: html/strict-on
-interactions/in-callout-titles/comment--with-spaces-whole-title.md :: metadata/sections
 interactions/in-callout-titles/embed--image-width-in-the-middle.md :: html/strict-off
 interactions/in-callout-titles/embed--image-width-in-the-middle.md :: html/strict-on
 interactions/in-callout-titles/embed--image-width-in-the-middle.md :: metadata/embeds
 interactions/in-callout-titles/embed--image-width-in-the-middle.md :: metadata/resolvedLinks
-interactions/in-callout-titles/embed--image-width-in-the-middle.md :: metadata/sections
 interactions/in-callout-titles/embed--note-title-only.md :: html/strict-off
 interactions/in-callout-titles/embed--note-title-only.md :: html/strict-on
 interactions/in-callout-titles/embed--note-title-only.md :: metadata/embeds
 interactions/in-callout-titles/embed--note-title-only.md :: metadata/resolvedLinks
-interactions/in-callout-titles/embed--note-title-only.md :: metadata/sections
-interactions/in-callout-titles/emphasis--underscore-title-only.md :: html/strict-off
-interactions/in-callout-titles/emphasis--underscore-title-only.md :: html/strict-on
-interactions/in-callout-titles/emphasis--underscore-title-only.md :: metadata/sections
-interactions/in-callout-titles/external-link--markdown-in-the-middle.md :: html/strict-off
-interactions/in-callout-titles/external-link--markdown-in-the-middle.md :: html/strict-on
-interactions/in-callout-titles/external-link--markdown-in-the-middle.md :: metadata/sections
-interactions/in-callout-titles/footnote--defined-inside.md :: html/strict-off
-interactions/in-callout-titles/footnote--defined-inside.md :: html/strict-on
-interactions/in-callout-titles/footnote--defined-inside.md :: metadata/sections
-interactions/in-callout-titles/highlight--word-whole-title.md :: html/strict-off
-interactions/in-callout-titles/highlight--word-whole-title.md :: html/strict-on
-interactions/in-callout-titles/highlight--word-whole-title.md :: metadata/sections
 interactions/in-callout-titles/html--bold-in-the-middle.md :: html/strict-off
 interactions/in-callout-titles/html--bold-in-the-middle.md :: html/strict-on
-interactions/in-callout-titles/html--bold-in-the-middle.md :: metadata/sections
-interactions/in-callout-titles/inline-code--word-title-only.md :: html/strict-off
-interactions/in-callout-titles/inline-code--word-title-only.md :: html/strict-on
-interactions/in-callout-titles/inline-code--word-title-only.md :: metadata/sections
-interactions/in-callout-titles/inline-footnote--with-markup-title-only.md :: html/strict-off
-interactions/in-callout-titles/inline-footnote--with-markup-title-only.md :: html/strict-on
-interactions/in-callout-titles/inline-footnote--with-markup-title-only.md :: metadata/sections
-interactions/in-callout-titles/inline-math--simple-whole-title.md :: html/strict-off
-interactions/in-callout-titles/inline-math--simple-whole-title.md :: html/strict-on
-interactions/in-callout-titles/inline-math--simple-whole-title.md :: metadata/sections
-interactions/in-callout-titles/math-block--one-line-whole-title.md :: html/strict-off
-interactions/in-callout-titles/math-block--one-line-whole-title.md :: html/strict-on
-interactions/in-callout-titles/math-block--one-line-whole-title.md :: metadata/sections
-interactions/in-callout-titles/tag--two-title-only.md :: html/strict-off
-interactions/in-callout-titles/tag--two-title-only.md :: html/strict-on
-interactions/in-callout-titles/tag--two-title-only.md :: metadata/sections
-interactions/in-callout-titles/wikilink--shown-text-title-only.md :: html/strict-off
-interactions/in-callout-titles/wikilink--shown-text-title-only.md :: html/strict-on
-interactions/in-callout-titles/wikilink--shown-text-title-only.md :: metadata/sections
-interactions/in-callouts/block-id--after-callout.md :: html/strict-off
-interactions/in-callouts/block-id--after-callout.md :: html/strict-on
-interactions/in-callouts/block-id--after-callout.md :: metadata/sections
-interactions/in-callouts/block-id--last-line-inside.md :: html/strict-off
-interactions/in-callouts/block-id--last-line-inside.md :: html/strict-on
-interactions/in-callouts/block-id--last-line-inside.md :: metadata/sections
-interactions/in-callouts/code-block--blank-line-at-once.md :: html/strict-off
-interactions/in-callouts/code-block--blank-line-at-once.md :: html/strict-on
-interactions/in-callouts/code-block--blank-line-at-once.md :: metadata/sections
-interactions/in-callouts/comment--around-callout-line.md :: html/strict-off
-interactions/in-callouts/comment--around-callout-line.md :: html/strict-on
-interactions/in-callouts/comment--around-callout-line.md :: metadata/sections
-interactions/in-callouts/diagram--pie-at-once.md :: html/strict-off
-interactions/in-callouts/diagram--pie-at-once.md :: html/strict-on
-interactions/in-callouts/diagram--pie-at-once.md :: metadata/sections
-interactions/in-callouts/divider--stars-nested.md :: html/strict-off
-interactions/in-callouts/divider--stars-nested.md :: html/strict-on
-interactions/in-callouts/divider--stars-nested.md :: metadata/sections
 interactions/in-callouts/embed--image-after-title.md :: html/strict-off
 interactions/in-callouts/embed--image-after-title.md :: html/strict-on
 interactions/in-callouts/embed--image-after-title.md :: metadata/embeds
 interactions/in-callouts/embed--image-after-title.md :: metadata/resolvedLinks
-interactions/in-callouts/embed--image-after-title.md :: metadata/sections
-interactions/in-callouts/footnote--undefined-folded.md :: html/strict-off
-interactions/in-callouts/footnote--undefined-folded.md :: html/strict-on
-interactions/in-callouts/footnote--undefined-folded.md :: metadata/sections
-interactions/in-callouts/heading--with-tag-at-once.md :: html/strict-off
-interactions/in-callouts/heading--with-tag-at-once.md :: html/strict-on
-interactions/in-callouts/heading--with-tag-at-once.md :: metadata/sections
 interactions/in-callouts/html--around-markdown-in-list.md :: html/strict-off
 interactions/in-callouts/html--around-markdown-in-list.md :: html/strict-on
-interactions/in-callouts/html--around-markdown-in-list.md :: metadata/sections
 interactions/in-callouts/html--unclosed-first-line.md :: html/strict-off
 interactions/in-callouts/html--unclosed-first-line.md :: html/strict-on
-interactions/in-callouts/html--unclosed-first-line.md :: metadata/sections
-interactions/in-callouts/inline-footnote--with-markup-after-title.md :: html/strict-off
-interactions/in-callouts/inline-footnote--with-markup-after-title.md :: html/strict-on
-interactions/in-callouts/inline-footnote--with-markup-after-title.md :: metadata/sections
-interactions/in-callouts/inline-math--simple-after-title.md :: html/strict-off
-interactions/in-callouts/inline-math--simple-after-title.md :: html/strict-on
-interactions/in-callouts/inline-math--simple-after-title.md :: metadata/sections
-interactions/in-callouts/inline-math--with-underscores-folded.md :: html/strict-off
-interactions/in-callouts/inline-math--with-underscores-folded.md :: html/strict-on
-interactions/in-callouts/inline-math--with-underscores-folded.md :: metadata/sections
-interactions/in-callouts/list--bullets-after-text.md :: html/strict-off
-interactions/in-callouts/list--bullets-after-text.md :: html/strict-on
-interactions/in-callouts/list--bullets-after-text.md :: metadata/sections
-interactions/in-callouts/math-block--aligned-after-text.md :: html/strict-off
-interactions/in-callouts/math-block--aligned-after-text.md :: html/strict-on
-interactions/in-callouts/math-block--aligned-after-text.md :: metadata/sections
-interactions/in-callouts/math-block--lines-at-once.md :: html/strict-off
-interactions/in-callouts/math-block--lines-at-once.md :: html/strict-on
-interactions/in-callouts/math-block--lines-at-once.md :: metadata/sections
-interactions/in-callouts/math-block--one-line-nested.md :: html/strict-off
-interactions/in-callouts/math-block--one-line-nested.md :: html/strict-on
-interactions/in-callouts/math-block--one-line-nested.md :: metadata/sections
-interactions/in-callouts/quote--two-paragraphs-at-once.md :: html/strict-off
-interactions/in-callouts/quote--two-paragraphs-at-once.md :: html/strict-on
-interactions/in-callouts/quote--two-paragraphs-at-once.md :: metadata/sections
-interactions/in-callouts/table--no-outer-pipes-at-once.md :: html/strict-off
-interactions/in-callouts/table--no-outer-pipes-at-once.md :: html/strict-on
-interactions/in-callouts/table--no-outer-pipes-at-once.md :: metadata/sections
-interactions/in-callouts/tag--plain-folded.md :: html/strict-off
-interactions/in-callouts/tag--plain-folded.md :: html/strict-on
-interactions/in-callouts/tag--plain-folded.md :: metadata/sections
-interactions/in-callouts/task--other-state-after-text.md :: html/strict-off
-interactions/in-callouts/task--other-state-after-text.md :: html/strict-on
-interactions/in-callouts/task--other-state-after-text.md :: metadata/listItems
-interactions/in-callouts/task--other-state-after-text.md :: metadata/sections
-interactions/in-callouts/wikilink--missing-first-line.md :: html/strict-off
-interactions/in-callouts/wikilink--missing-first-line.md :: html/strict-on
-interactions/in-callouts/wikilink--missing-first-line.md :: metadata/sections
-interactions/in-callouts/wikilink--plain-folded.md :: html/strict-off
-interactions/in-callouts/wikilink--plain-folded.md :: html/strict-on
-interactions/in-callouts/wikilink--plain-folded.md :: metadata/sections
-interactions/in-comments/callout--opened-inside.md :: html/strict-off
-interactions/in-comments/callout--opened-inside.md :: html/strict-on
-interactions/in-comments/callout--opened-inside.md :: metadata/sections
 interactions/in-comments/embed--image-in-line.md :: metadata/embeds
 interactions/in-comments/embed--image-in-line.md :: metadata/resolvedLinks
 interactions/in-comments/html--half-of-an-element.md :: html/strict-off
@@ -866,20 +445,12 @@ interactions/in-emphasis/html--around-markdown-bold-italic.md :: html/strict-off
 interactions/in-emphasis/html--around-markdown-bold-italic.md :: html/strict-on
 interactions/in-emphasis/html--unclosed-italic.md :: html/strict-off
 interactions/in-emphasis/html--unclosed-italic.md :: html/strict-on
-interactions/in-footnotes/callout--no-title-after-line.md :: html/strict-off
-interactions/in-footnotes/callout--no-title-after-line.md :: html/strict-on
 interactions/in-footnotes/embed--block-second-paragraph.md :: html/strict-off
 interactions/in-footnotes/embed--block-second-paragraph.md :: html/strict-on
 interactions/in-footnotes/embed--block-second-paragraph.md :: metadata/embeds
 interactions/in-footnotes/embed--block-second-paragraph.md :: metadata/resolvedLinks
 interactions/in-footnotes/html--comment-second-paragraph.md :: html/strict-off
 interactions/in-footnotes/html--comment-second-paragraph.md :: html/strict-on
-interactions/in-footnotes/task--other-state-after-blank-line.md :: html/strict-off
-interactions/in-footnotes/task--other-state-after-blank-line.md :: html/strict-on
-interactions/in-footnotes/task--other-state-after-blank-line.md :: metadata/listItems
-interactions/in-footnotes/task--two-at-once.md :: html/strict-off
-interactions/in-footnotes/task--two-at-once.md :: html/strict-on
-interactions/in-footnotes/task--two-at-once.md :: metadata/listItems
 interactions/in-headings/embed--markdown-image-whole.md :: html/strict-off
 interactions/in-headings/embed--markdown-image-whole.md :: html/strict-on
 interactions/in-headings/html--comment-underlined.md :: html/strict-off
@@ -890,7 +461,6 @@ interactions/in-html/block-id--with-digits-in-same-line-div.md :: html/strict-of
 interactions/in-html/block-id--with-digits-in-same-line-div.md :: html/strict-on
 interactions/in-html/callout--closing-tag-right-after.md :: html/strict-off
 interactions/in-html/callout--closing-tag-right-after.md :: html/strict-on
-interactions/in-html/callout--closing-tag-right-after.md :: metadata/sections
 interactions/in-html/code-block--tildes-no-blank-line.md :: html/strict-off
 interactions/in-html/code-block--tildes-no-blank-line.md :: html/strict-on
 interactions/in-html/comment--in-attribute.md :: html/strict-off
@@ -929,7 +499,6 @@ interactions/in-html/tag--nested-in-div-after-blank-line.md :: html/strict-off
 interactions/in-html/tag--nested-in-div-after-blank-line.md :: html/strict-on
 interactions/in-html/task--other-state-after-blank-line.md :: html/strict-off
 interactions/in-html/task--other-state-after-blank-line.md :: html/strict-on
-interactions/in-html/task--other-state-after-blank-line.md :: metadata/listItems
 interactions/in-html/wikilink--heading-and-text-in-div-after-blank-line.md :: html/strict-off
 interactions/in-html/wikilink--heading-and-text-in-div-after-blank-line.md :: html/strict-on
 interactions/in-html/wikilink--in-attribute.md :: html/strict-off
@@ -948,10 +517,6 @@ interactions/in-link-text/embed--markdown-image-in-link.md :: html/strict-off
 interactions/in-link-text/embed--markdown-image-in-link.md :: html/strict-on
 interactions/in-link-text/html--around-markdown-markdown-link.md :: html/strict-off
 interactions/in-link-text/html--around-markdown-markdown-link.md :: html/strict-on
-interactions/in-lists/callout--indented-by-tab.md :: html/strict-off
-interactions/in-lists/callout--indented-by-tab.md :: html/strict-on
-interactions/in-lists/callout--then-more-items.md :: html/strict-off
-interactions/in-lists/callout--then-more-items.md :: html/strict-on
 interactions/in-lists/embed--heading-alone.md :: html/strict-off
 interactions/in-lists/embed--heading-alone.md :: html/strict-on
 interactions/in-lists/embed--heading-alone.md :: metadata/embeds
@@ -964,21 +529,12 @@ interactions/in-lists/html--around-markdown-alone.md :: html/strict-off
 interactions/in-lists/html--around-markdown-alone.md :: html/strict-on
 interactions/in-lists/html--unclosed-after-text.md :: html/strict-off
 interactions/in-lists/html--unclosed-after-text.md :: html/strict-on
-interactions/in-quotes/callout--folded-at-once.md :: html/strict-off
-interactions/in-quotes/callout--folded-at-once.md :: html/strict-on
-interactions/in-quotes/callout--no-title-nested.md :: html/strict-off
-interactions/in-quotes/callout--no-title-nested.md :: html/strict-on
-interactions/in-quotes/callout--with-title-after-text.md :: html/strict-off
-interactions/in-quotes/callout--with-title-after-text.md :: html/strict-on
 interactions/in-quotes/embed--missing-nested.md :: html/strict-off
 interactions/in-quotes/embed--missing-nested.md :: html/strict-on
 interactions/in-quotes/embed--missing-nested.md :: metadata/embeds
 interactions/in-quotes/embed--missing-nested.md :: metadata/unresolvedLinks
 interactions/in-quotes/html--bold-lazy.md :: html/strict-off
 interactions/in-quotes/html--bold-lazy.md :: html/strict-on
-interactions/in-quotes/task--other-state-nested.md :: html/strict-off
-interactions/in-quotes/task--other-state-nested.md :: html/strict-on
-interactions/in-quotes/task--other-state-nested.md :: metadata/listItems
 interactions/in-tables/embed--image-width-escaped-pipe.md :: html/strict-off
 interactions/in-tables/embed--image-width-escaped-pipe.md :: html/strict-on
 interactions/in-tables/embed--image-width-escaped-pipe.md :: metadata/embeds
@@ -989,62 +545,10 @@ interactions/in-tables/embed--note-in-cell.md :: metadata/embeds
 interactions/in-tables/embed--note-in-cell.md :: metadata/resolvedLinks
 interactions/in-tables/html--list-in-cell.md :: html/strict-off
 interactions/in-tables/html--list-in-cell.md :: html/strict-on
-interactions/in-tasks/block-id--at-the-end-done.md :: html/strict-off
-interactions/in-tasks/block-id--at-the-end-done.md :: html/strict-on
-interactions/in-tasks/block-id--at-the-end-done.md :: metadata/listItems
-interactions/in-tasks/callout--no-title-after-line.md :: html/strict-off
-interactions/in-tasks/callout--no-title-after-line.md :: html/strict-on
-interactions/in-tasks/callout--no-title-after-line.md :: metadata/listItems
-interactions/in-tasks/callout--with-title-at-once.md :: html/strict-off
-interactions/in-tasks/callout--with-title-at-once.md :: html/strict-on
-interactions/in-tasks/callout--with-title-at-once.md :: metadata/listItems
-interactions/in-tasks/code-block--tildes-at-once.md :: html/strict-off
-interactions/in-tasks/code-block--tildes-at-once.md :: html/strict-on
-interactions/in-tasks/code-block--tildes-at-once.md :: metadata/listItems
-interactions/in-tasks/comment--before-box.md :: html/strict-off
-interactions/in-tasks/comment--before-box.md :: html/strict-on
-interactions/in-tasks/comment--before-box.md :: metadata/listItems
-interactions/in-tasks/comment--with-markup-open.md :: html/strict-off
-interactions/in-tasks/comment--with-markup-open.md :: html/strict-on
-interactions/in-tasks/comment--with-markup-open.md :: metadata/listItems
-interactions/in-tasks/comment--word-nested.md :: html/strict-off
-interactions/in-tasks/comment--word-nested.md :: html/strict-on
-interactions/in-tasks/comment--word-nested.md :: metadata/listItems
 interactions/in-tasks/embed--heading-nested.md :: html/strict-off
 interactions/in-tasks/embed--heading-nested.md :: html/strict-on
 interactions/in-tasks/embed--heading-nested.md :: metadata/embeds
-interactions/in-tasks/embed--heading-nested.md :: metadata/listItems
 interactions/in-tasks/embed--heading-nested.md :: metadata/resolvedLinks
-interactions/in-tasks/footnote--number-nested.md :: html/strict-off
-interactions/in-tasks/footnote--number-nested.md :: html/strict-on
-interactions/in-tasks/footnote--number-nested.md :: metadata/listItems
-interactions/in-tasks/heading--one-at-once.md :: html/strict-off
-interactions/in-tasks/heading--one-at-once.md :: html/strict-on
-interactions/in-tasks/heading--one-at-once.md :: metadata/listItems
-interactions/in-tasks/highlight--word-nested.md :: html/strict-off
-interactions/in-tasks/highlight--word-nested.md :: html/strict-on
-interactions/in-tasks/highlight--word-nested.md :: metadata/listItems
-interactions/in-tasks/inline-footnote--with-link-other-state.md :: html/strict-off
-interactions/in-tasks/inline-footnote--with-link-other-state.md :: html/strict-on
-interactions/in-tasks/inline-footnote--with-link-other-state.md :: metadata/listItems
-interactions/in-tasks/inline-footnote--with-markup-done.md :: html/strict-off
-interactions/in-tasks/inline-footnote--with-markup-done.md :: html/strict-on
-interactions/in-tasks/inline-footnote--with-markup-done.md :: metadata/listItems
-interactions/in-tasks/inline-math--simple-open.md :: html/strict-off
-interactions/in-tasks/inline-math--simple-open.md :: html/strict-on
-interactions/in-tasks/inline-math--simple-open.md :: metadata/listItems
-interactions/in-tasks/math-block--aligned-after-line.md :: html/strict-off
-interactions/in-tasks/math-block--aligned-after-line.md :: html/strict-on
-interactions/in-tasks/math-block--aligned-after-line.md :: metadata/listItems
-interactions/in-tasks/strikethrough--words-nested.md :: html/strict-off
-interactions/in-tasks/strikethrough--words-nested.md :: html/strict-on
-interactions/in-tasks/strikethrough--words-nested.md :: metadata/listItems
-interactions/in-tasks/tag--first.md :: html/strict-off
-interactions/in-tasks/tag--first.md :: html/strict-on
-interactions/in-tasks/tag--first.md :: metadata/listItems
-interactions/in-tasks/wikilink--missing-nested.md :: html/strict-off
-interactions/in-tasks/wikilink--missing-nested.md :: html/strict-on
-interactions/in-tasks/wikilink--missing-nested.md :: metadata/listItems
 links/embed-audio/in-text.md :: html/strict-off
 links/embed-audio/in-text.md :: html/strict-on
 links/embed-audio/in-text.md :: metadata/embeds
@@ -1425,7 +929,6 @@ links/embed-pdf/in-callout.md :: html/strict-off
 links/embed-pdf/in-callout.md :: html/strict-on
 links/embed-pdf/in-callout.md :: metadata/embeds
 links/embed-pdf/in-callout.md :: metadata/resolvedLinks
-links/embed-pdf/in-callout.md :: metadata/sections
 links/embed-pdf/in-embedded-note.md :: html/strict-off
 links/embed-pdf/in-embedded-note.md :: html/strict-on
 links/embed-pdf/in-embedded-note.md :: metadata/embeds
@@ -1676,13 +1179,6 @@ malformed-vault/deeply-nested-footnotes.md :: html/strict-off
 malformed-vault/deeply-nested-footnotes.md :: html/strict-on
 malformed-vault/deeply-nested-quotes.md :: html/strict-off
 malformed-vault/deeply-nested-quotes.md :: html/strict-on
-malformed-vault/no-frontmatter.md :: html/strict-off
-malformed-vault/no-frontmatter.md :: html/strict-on
-malformed-vault/no-frontmatter.md :: metadata/listItems
-obsidian-export-vault/Formatting/Callout.md :: html/strict-off
-obsidian-export-vault/Formatting/Callout.md :: html/strict-on
-obsidian-export-vault/Formatting/Callout.md :: metadata/listItems
-obsidian-export-vault/Formatting/Callout.md :: metadata/sections
 obsidian-export-vault/Formatting/Comment.md :: html/strict-off
 obsidian-export-vault/Formatting/Comment.md :: html/strict-on
 obsidian-export-vault/Formatting/Diagram.md :: html/strict-off
@@ -1692,34 +1188,16 @@ obsidian-export-vault/Formatting/Embeds.md :: html/strict-on
 obsidian-export-vault/Formatting/Embeds.md :: metadata/embeds
 obsidian-export-vault/Formatting/Embeds.md :: metadata/resolvedLinks
 obsidian-export-vault/Formatting/Embeds.md :: metadata/unresolvedLinks
-obsidian-export-vault/Formatting/Footnote.md :: html/strict-off
-obsidian-export-vault/Formatting/Footnote.md :: html/strict-on
-obsidian-export-vault/Formatting/Footnote.md :: metadata/listItems
 obsidian-export-vault/Formatting/Format your notes.md :: html/strict-off
 obsidian-export-vault/Formatting/Format your notes.md :: html/strict-on
 obsidian-export-vault/Formatting/Format your notes.md :: metadata/embeds
 obsidian-export-vault/Formatting/Format your notes.md :: metadata/resolvedLinks
-obsidian-export-vault/Formatting/Math.md :: html/strict-off
-obsidian-export-vault/Formatting/Math.md :: html/strict-on
-obsidian-export-vault/Formatting/Math.md :: metadata/listItems
-obsidian-export-vault/Formatting/Task.md :: html/strict-off
-obsidian-export-vault/Formatting/Task.md :: html/strict-on
-obsidian-export-vault/Formatting/Task.md :: metadata/listItems
 obsidian-sandbox/Benches/Bicycle stand.md :: html/strict-off
 obsidian-sandbox/Benches/Bicycle stand.md :: html/strict-on
-obsidian-sandbox/Benches/Bicycle stand.md :: metadata/listItems
 obsidian-sandbox/Evenings/Closing up.md :: html/strict-off
 obsidian-sandbox/Evenings/Closing up.md :: html/strict-on
 obsidian-sandbox/Evenings/Closing up.md :: metadata/embeds
-obsidian-sandbox/Evenings/Closing up.md :: metadata/listItems
 obsidian-sandbox/Evenings/Closing up.md :: metadata/resolvedLinks
-obsidian-sandbox/Evenings/Repair night plan.md :: html/strict-off
-obsidian-sandbox/Evenings/Repair night plan.md :: html/strict-on
-obsidian-sandbox/Evenings/Repair night plan.md :: metadata/sections
-obsidian-sandbox/Formatting/Callout.md :: html/strict-off
-obsidian-sandbox/Formatting/Callout.md :: html/strict-on
-obsidian-sandbox/Formatting/Callout.md :: metadata/listItems
-obsidian-sandbox/Formatting/Callout.md :: metadata/sections
 obsidian-sandbox/Formatting/Comment.md :: html/strict-off
 obsidian-sandbox/Formatting/Comment.md :: html/strict-on
 obsidian-sandbox/Formatting/Diagram.md :: html/strict-off
@@ -1728,21 +1206,9 @@ obsidian-sandbox/Formatting/Embeds.md :: html/strict-off
 obsidian-sandbox/Formatting/Embeds.md :: html/strict-on
 obsidian-sandbox/Formatting/Embeds.md :: metadata/embeds
 obsidian-sandbox/Formatting/Embeds.md :: metadata/resolvedLinks
-obsidian-sandbox/Formatting/Footnote.md :: html/strict-off
-obsidian-sandbox/Formatting/Footnote.md :: html/strict-on
-obsidian-sandbox/Formatting/Footnote.md :: metadata/listItems
 obsidian-sandbox/Formatting/Format your notes.md :: html/strict-off
 obsidian-sandbox/Formatting/Format your notes.md :: html/strict-on
 obsidian-sandbox/Formatting/Format your notes.md :: metadata/embeds
 obsidian-sandbox/Formatting/Format your notes.md :: metadata/resolvedLinks
-obsidian-sandbox/Formatting/Math.md :: html/strict-off
-obsidian-sandbox/Formatting/Math.md :: html/strict-on
-obsidian-sandbox/Formatting/Math.md :: metadata/listItems
-obsidian-sandbox/Formatting/Task.md :: html/strict-off
-obsidian-sandbox/Formatting/Task.md :: html/strict-on
-obsidian-sandbox/Formatting/Task.md :: metadata/listItems
-obsidian-sandbox/Front desk.md :: html/strict-off
-obsidian-sandbox/Front desk.md :: html/strict-on
-obsidian-sandbox/Front desk.md :: metadata/sections
 obsidian-sandbox/House rules.md :: html/strict-off
 obsidian-sandbox/House rules.md :: html/strict-on
