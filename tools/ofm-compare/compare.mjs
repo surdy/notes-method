@@ -189,6 +189,8 @@ function theirs(note) {
   if (/==[^\s][^]*==/.test(note)) return
   // Nor frontmatter.
   if (/^\ufeff?---[\r\n]/.test(note)) return
+  // Its tasks are others.
+  if (/[-+*.)][ \t]+\[[^\r\n]\][ \t]/.test(note)) return
   // Nor footnotes.
   if (/\[\^|\^\[/.test(note)) return
   const text = note.startsWith(mark) ? note.slice(1) : note
@@ -211,8 +213,7 @@ function theirBlocks(parent, text, definitions) {
   const blocks = parent.children.map((block) => {
     const place = [block.position.start.offset, block.position.end.offset]
     if (['blockquote', 'list', 'listItem'].includes(block.type)) {
-      // Tasks are not read yet, but remark-parse takes their marks off the text.
-      const inside = typeof block.checked === 'boolean' ? undefined : theirBlocks(block, text, definitions)
+      const inside = theirBlocks(block, text, definitions)
       if (!inside) return
       if (block.type === 'blockquote') return ['quote', ...place, inside]
       if (block.type === 'listItem') return ['item', ...place, inside]
@@ -503,6 +504,7 @@ for (const [setting, cases] of Object.entries(pages)) {
   console.log(`  ${compared.filter(({ expected }) => expected.includes('class="math ')).length} of them with maths`)
   console.log(`  ${compared.filter(({ expected }) => expected.includes('<mark')).length} of them with highlights`)
   console.log(`  ${compared.filter(({ expected }) => expected.includes('footnote-ref')).length} of them with footnotes`)
+  console.log(`  ${compared.filter(({ expected }) => expected.includes('<input ')).length} of them with tasks`)
 }
 
 // Formulas are drawn too. Their LaTeX is there.
@@ -540,13 +542,11 @@ function page(text, setting, html) {
   if (/!\[\[|<[!?/a-z]/i.test(rest) || /internal-embed|src="app:/.test(html)) return
   // The library reads no more than 100 inlines in one another.
   if (/(\^\[){101}/.test(rest)) return
-  // Tasks are items with a class of their own.
-  if (html.includes('task-list')) return
   html = undrawn(text, html)
   // They have a random number.
   html = html.replace(/("#?fn(?:ref)?-[\d-]+-)[\da-f]{16}"/g, (_, start) => `${start}${'0'.repeat(16)}"`)
   const formulas = []
   html = html.replace(/<mjx-container[^]*?<\/mjx-container>(<\/span>)?/g, (drawn, end = '') => `\0${formulas.push(formula(drawn) + end) - 1}\0`)
-  if (/<(?!\/?(?:(?:p|h\d|hr|sup|section|pre|code|br|blockquote|[uo]l|li|span|button|svg|rect|path|em|strong|del|mark|table|thead|tbody|tr|t[hd])\b|a class="(?:internal-link|tag|footnote-link|footnote-backref footnote-link)"|a (?:href="[^"]*" )?(?:data-href|title|class)="|img src=|\/a>|div class="(?:mermaid|math) |div class="footnotes">|div>))/.test(html)) return
+  if (/<(?!\/?(?:(?:p|h\d|hr|input|sup|section|pre|code|br|blockquote|[uo]l|li|span|button|svg|rect|path|em|strong|del|mark|table|thead|tbody|tr|t[hd])\b|a class="(?:internal-link|tag|footnote-link|footnote-backref footnote-link)"|a (?:href="[^"]*" )?(?:data-href|title|class)="|img src=|\/a>|div class="(?:mermaid|math) |div class="footnotes">|div>))/.test(html)) return
   return html.replace(/<span class="token[^>]*>|<\/span>/g, '').replace(/\0(\d+)\0/g, (_, index) => formulas[index])
 }
