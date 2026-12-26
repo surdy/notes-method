@@ -16,6 +16,9 @@ pub(crate) enum Rules {
     Text,
     /// Each has its `;`, so that `?a=b&copy=c` stays.
     Address,
+    /// A browser's, in an attribute of HTML: as [`Self::Text`], but a name without `;` counts only if neither a letter
+    /// nor a digit nor `=` is after it.
+    Attribute,
 }
 
 /// What an entity stands for: one or two characters.
@@ -62,6 +65,11 @@ pub(crate) fn find(text: &str, rules: Rules, steps: &mut Steps) -> Option<(usize
     }
     if let Some((end, text)) = end.zip(meaning(NAMES, name, steps)) {
         return Some((end, Meaning::Name(text)));
+    }
+    if rules == Rules::Attribute {
+        let is_apart = bytes.get(start + length) != Some(&b'=');
+        let text = meaning(OLD_NAMES, name, steps).filter(|_| is_apart)?;
+        return Some((start + length, Meaning::Name(text)));
     }
     // The longest that is at the start of the name, whatever comes after it.
     (LENGTHS_OF_OLD_NAMES.0..=LENGTHS_OF_OLD_NAMES.1.min(length))
