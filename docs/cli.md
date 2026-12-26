@@ -612,6 +612,10 @@ runs, and `job run` refuses one that is turned off. The prompt must be a file in
 > agent asks for is refused. What the agent program does without asking depends
 > on that program and its settings. It also reads instruction files such as
 > `CLAUDE.md` and `AGENTS.md`, and settings of its own, in the folder of the vault.
+> Claude Code leaves out these settings in a run without `allow_writes`. For GitHub
+> Copilot, a warning names the files with commands that it runs by itself, in the
+> log and in `notesmith job list`. See
+> [AI Agent Permissions](ai-permissions.md#what-the-agent-program-does-by-itself).
 > Text of your notes is part of what the agent reads, through the
 > `context_queries` of the prompt and when it looks into the vault. That includes
 > web clips, synced mail and calendar entries, and whatever others wrote there.
@@ -690,7 +694,9 @@ weekly-review  [at 08:00]  (agent: weekly-note)  enabled  last: no writes 2026-0
 
 A write-tracked agent run shows its write count (`(3 writes)`); a run that
 exited 0 but wrote nothing shows `no writes`. `GET /jobs` additionally carries
-`writes` and `sections_written` (the managed sections the run touched).
+`writes` and `sections_written` (the managed sections the run touched). A
+`warning` at the end of the line says what you should know about an agent run,
+whatever its outcome.
 
 ### `job run <name>`
 

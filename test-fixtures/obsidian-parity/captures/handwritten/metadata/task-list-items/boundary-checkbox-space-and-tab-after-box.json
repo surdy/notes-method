@@ -1,0 +1,26 @@
+{
+ "cache": {
+  "sections": [
+   {
+    "type": "list",
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 0, "col": 8, "offset": 8}
+    }
+   }
+  ],
+  "listItems": [
+   {
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 0, "col": 8, "offset": 8}
+    },
+    "parent": -1,
+    "task": " "
+   }
+  ],
+  "v": 2
+ },
+ "resolvedLinks": {},
+ "unresolvedLinks": {}
+}

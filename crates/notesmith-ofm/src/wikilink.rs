@@ -60,7 +60,7 @@ fn trimmed(text: &str, range: Range<usize>) -> Range<usize> {
     start..end.max(start)
 }
 
-/// What a [`Kind::Wikilink`] says.
+/// What a [`Kind::Wikilink`] or a [`Kind::Embed`] says.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Wikilink<'s> {
     /// The target with its fragment, as Obsidian writes it: see [`normal`].
@@ -74,7 +74,9 @@ pub(crate) struct Wikilink<'s> {
 impl<'s> Wikilink<'s> {
     pub(crate) fn of(note: &Document<'s>, id: NodeId) -> Result<Self, Refusal> {
         let source = note.source(id);
-        let start = note.span(id).start;
+        // Without the mark of an embed.
+        let source = source.strip_prefix('!').unwrap_or(source);
+        let start = note.span(id).end - source.len();
         let find = |kind| note.children(id).find(|child| note.kind(*child) == kind);
         let target = find(Kind::Target).map_or(0..0, |id| note.span(id));
         let end = find(Kind::Fragment).map_or(target.end, |id| note.span(id).end);

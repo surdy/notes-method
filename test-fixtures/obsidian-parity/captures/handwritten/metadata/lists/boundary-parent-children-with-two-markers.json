@@ -1,0 +1,39 @@
+{
+ "cache": {
+  "sections": [
+   {
+    "type": "list",
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 2, "col": 5, "offset": 15}
+    }
+   }
+  ],
+  "listItems": [
+   {
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 0, "col": 3, "offset": 3}
+    },
+    "parent": -1
+   },
+   {
+    "position": {
+     "start": {"line": 1, "col": 2, "offset": 6},
+     "end": {"line": 1, "col": 5, "offset": 9}
+    },
+    "parent": 0
+   },
+   {
+    "position": {
+     "start": {"line": 2, "col": 2, "offset": 12},
+     "end": {"line": 2, "col": 5, "offset": 15}
+    },
+    "parent": 0
+   }
+  ],
+  "v": 2
+ },
+ "resolvedLinks": {},
+ "unresolvedLinks": {}
+}

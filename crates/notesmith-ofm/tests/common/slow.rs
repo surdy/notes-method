@@ -151,6 +151,11 @@ const PIECES: &[&str] = &[
     "HTTP://",
     ")",
     "&copy;",
+    // Embeds.
+    "![[",
+    "![[a]]",
+    "![[b.png|",
+    "|3x4]]",
     // Links, images, references and definitions.
     "[",
     "[",

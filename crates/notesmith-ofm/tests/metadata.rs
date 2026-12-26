@@ -345,10 +345,10 @@ fn asks_once_for_each_file() {
         }
     }
     let asked = Asked(RefCell::default());
-    let note = parse("[[a]] [[b#c]] [[a#d]] [[b]] ![[e]]").unwrap();
+    let note = parse("[[a]] [[b#c]] [[a#d]] [[b]] ![[a#e]] ![[e]]").unwrap();
     let metadata = extract(&note, "a.md", &asked).unwrap();
-    assert_eq!(asked.0.into_inner(), ["a", "b"]);
-    assert_eq!(metadata.resolved_links, [("one.md".to_string(), 4)]);
+    assert_eq!(asked.0.into_inner(), ["a", "b", "e"]);
+    assert_eq!(metadata.resolved_links, [("one.md".to_string(), 6)]);
 }
 
 #[test]

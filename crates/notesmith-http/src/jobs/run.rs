@@ -21,6 +21,10 @@ use std::time::{Duration, Instant};
 use tokio::io::AsyncReadExt;
 use tokio::process::Command;
 
+/// How `notesmith ai` starts a line with a warning for the user. The first one of an agent
+/// job is kept with its result.
+pub const WARNING_PREFIX: &str = "notesmith warning: ";
+
 /// Cap on captured stdout/stderr, per stream. Job output is for logs and
 /// failure diagnostics, not data transfer; connectors write results through
 /// the REST API or files.
@@ -37,6 +41,12 @@ pub struct JobRunOutcome {
 }
 
 impl JobRunOutcome {
+    /// The first warning that the `notesmith` program wrote.
+    pub fn warning(&self) -> Option<&str> {
+        let mut lines = self.stderr.lines();
+        lines.find_map(|line| line.strip_prefix(WARNING_PREFIX))
+    }
+
     pub fn succeeded(&self) -> bool {
         !self.timed_out && self.exit_code == Some(0)
     }

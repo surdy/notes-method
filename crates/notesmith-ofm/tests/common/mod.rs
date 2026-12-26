@@ -160,6 +160,8 @@ pub fn all(bytes: usize) -> Vec<(&'static str, String)> {
         ("open wikilinks", "[[a "),
         ("open brackets", "["),
         ("open embeds", "![["),
+        ("embeds of notes", "![[a]]"),
+        ("embeds of files", "![[a.b|c|1x2]] "),
         ("wikilinks", "[[a]]"),
         ("wikilinks with all parts", "[[a#|b]]"),
         ("wikilinks with empty parts", "[[#|]] "),

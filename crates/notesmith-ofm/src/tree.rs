@@ -111,6 +111,9 @@ pub enum Kind {
     CodeSpan,
     /// `[[target#fragment|alias]]`. Has a [`Kind::Target`], and the other two if their marker is there.
     Wikilink,
+    /// `![[target#fragment|alias]]`, a file to show in place, or a part of a note. It has the same in it. An
+    /// [`Kind::Image`] of the vault is one too. The alias can have a size in it.
+    Embed,
     /// The file that a link leads to, as the note says it. It is empty in a link to the note itself.
     Target,
     /// What is after the first `#`: a heading, headings with `#` in between, or `^` and a block.
@@ -258,6 +261,7 @@ impl Kind {
             Self::CodeSpan
                 | Self::Info
                 | Self::Wikilink
+                | Self::Embed
                 | Self::InlineHtml
                 | Self::Address
                 | Self::Tag

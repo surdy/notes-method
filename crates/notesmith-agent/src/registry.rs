@@ -113,6 +113,7 @@ impl AgentDescriptor {
             ),
         };
         let session = AcpSession::new(program, args)
+            .for_agent(self.id)
             .with_spawn_stdio_mcp_config(self.rejects_client_stdio_mcp)
             .with_server_approval(self.server_approval);
         if self.setup_hint.is_empty() {

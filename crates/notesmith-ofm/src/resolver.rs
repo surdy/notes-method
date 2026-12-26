@@ -15,6 +15,16 @@ pub trait Resolver {
     /// folder. In an embed that is the embedded note, not the one that is shown. `link` is what the
     /// note says, without a heading, a block or an alias. It is empty for the note itself.
     fn file(&self, note: &str, link: &str) -> Option<String>;
+
+    /// The address from which a page loads a file, such as a picture, a sound or a film. `file` is a path that
+    /// [`Resolver::file`] gave. The page has what this says, with nothing but its quotes and the like escaped, and
+    /// an end such as `#t=0.001` for a film. So it has to be one that is safe there, in which characters such as `#`
+    /// or `?` of the path are encoded, and it cannot have a `#` of its own.
+    ///
+    /// None, as here, if there is none. Then the page has the element, but without its `src`.
+    fn address(&self, _file: &str) -> Option<String> {
+        None
+    }
 }
 
 /// Finds nothing.

@@ -640,6 +640,31 @@
 				</div>
 			{/if}
 
+			{#if store.folderCommandsIncomplete && store.folderCommands.length === 0}
+				<div class="folder-commands" role="note">
+					<strong>
+						Notesmith could not look for all commands that {store.currentAgentName} runs from this
+						vault by itself.
+					</strong>
+					They can allow actions without asking you, also in a read-only chat.
+				</div>
+			{:else if store.folderCommands.length > 0}
+				<div class="folder-commands" role="note">
+					<strong>{store.currentAgentName} runs commands from this vault by itself.</strong>
+					They can allow actions without asking you, also in a read-only chat. Some of them
+					run only if you have marked the folder as trusted in {store.currentAgentName}.
+					Look at these files if you did not write them:
+					<ul>
+						{#each store.folderCommands as file}
+							<li><code>{file}</code></li>
+						{/each}
+					</ul>
+					{#if store.folderCommandsIncomplete}
+						Notesmith could not look at everything, so there can be others.
+					{/if}
+				</div>
+			{/if}
+
 			<div class="messages" bind:this={listEl}>
 				{#if store.conversation.items.length === 0}
 					<div class="chat-onboard">
@@ -1283,6 +1308,24 @@
 		background: var(--danger-bg-muted);
 		color: var(--danger-text-muted);
 		font-size: 12px;
+	}
+
+	.folder-commands {
+		flex-shrink: 0;
+		max-height: 30%;
+		overflow-y: auto;
+		margin: 6px 12px;
+		padding: 8px 10px;
+		border: 1px solid var(--warning-border);
+		border-radius: 6px;
+		background: var(--warning-bg);
+		font-size: 12px;
+		overflow-wrap: anywhere;
+	}
+
+	.folder-commands ul {
+		margin: 4px 0 0;
+		padding-left: 18px;
 	}
 
 	.error.inline {

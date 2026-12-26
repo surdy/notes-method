@@ -41,6 +41,9 @@ pub struct JobLastRun {
     /// Diagnostic metadata; absent otherwise.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub sections_written: Option<Vec<String>>,
+    /// What the user should know about an agent run, whatever its outcome.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub warning: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -118,6 +121,7 @@ pub async fn list_jobs(
                 duration_ms: record.duration_ms,
                 writes: record.writes,
                 sections_written: record.sections_written.clone(),
+                warning: record.warning.clone(),
             });
             JobListEntry {
                 name: job.name.clone(),
@@ -271,9 +275,11 @@ mod tests {
                 "briefing/meetings".to_string(),
                 "briefing/tasks".to_string(),
             ]),
+            warning: Some("look at this".to_string()),
         };
         let json = serde_json::to_value(&with_sections).unwrap();
         assert_eq!(json["writes"], serde_json::json!(2));
+        assert_eq!(json["warning"], "look at this");
         assert_eq!(
             json["sections_written"],
             serde_json::json!(["briefing/meetings", "briefing/tasks"])
@@ -287,10 +293,12 @@ mod tests {
             duration_ms: None,
             writes: None,
             sections_written: None,
+            warning: None,
         };
         let json = serde_json::to_value(&bare).unwrap();
         assert!(json.get("writes").is_none());
         assert!(json.get("sections_written").is_none());
+        assert!(json.get("warning").is_none());
     }
 
     #[tokio::test]
@@ -391,6 +399,13 @@ after = ["no-such-job"]
         );
         let storage = tempfile::TempDir::new().unwrap();
         let router = router_for("jobs-routes-gated", vault.path(), storage.path());
+        let dirs = StorageDirs::under(storage.path());
+        let store = crate::jobs::state::JobStateStore::for_vault("jobs-routes-gated", &dirs);
+        let run = serde_json::json!({
+            "last_run": "2026-01-02T03:04:05Z", "status": "succeeded", "warning": "look at this"
+        });
+        let run = serde_json::from_value(run).unwrap();
+        store.unwrap().record("daily-briefing", run).unwrap();
 
         let (status, body) = request(&router, "GET", "/api/v/jobs-routes-gated/jobs").await;
         assert_eq!(status, StatusCode::OK);
@@ -398,6 +413,7 @@ after = ["no-such-job"]
 
         let briefing = &jobs[1];
         assert_eq!(briefing["name"], "daily-briefing");
+        assert_eq!(briefing["last_run"]["warning"], "look at this");
         assert_eq!(briefing["valid"], true);
         assert_eq!(briefing["agent"]["prompt"], "daily-note");
         assert_eq!(briefing["agent"]["allow_writes"], true);
