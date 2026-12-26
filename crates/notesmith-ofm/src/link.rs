@@ -81,6 +81,7 @@ impl Links {
     /// Another block comes.
     pub(crate) fn forget(&mut self) {
         self.is_known = false;
+        self.refused = None;
     }
 
     pub(crate) fn is_refused(&self, footnote: Place) -> bool {

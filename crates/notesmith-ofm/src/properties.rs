@@ -52,10 +52,10 @@ impl Node {
         self.is & IS_ALIAS != 0
     }
 
-    /// And was none of the others before it became a key.
+    /// And was none of the others before it became a key. An alias is written as it is, however long its name is.
     fn is_text(&self) -> bool {
         let is_text = matches!(self.kept, Kept::There(_) | Kept::Own(_));
-        is_text && matches!(self.was, Was::Text | Was::Other)
+        is_text && !self.is_alias() && matches!(self.was, Was::Text | Was::Other)
     }
 }
 

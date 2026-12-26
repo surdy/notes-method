@@ -826,6 +826,9 @@ On changed properties of the corpus, four to nine texts in 20,000 differ. The to
 - A key in brackets can be behind one comment that is further in than the key, if nothing else is between: `a: 1`, ` # n`, `[b]: c`. Here that is malformed.
 - A mapping in brackets that starts with one, as in `{{b}` and `}: a` below, can be a key if only the last bracket is on another line. Here that is malformed.
 - `a: |+` with spaces alone on the last line is a line ending in the package, and an empty text here.
+- `title: &a` with `  &b : text` below is an error in the package. Here the key is nothing: `{"title":{"":"text"}}`.
+- `? [!!str [x]]` has `undefined` in its name in the package, and `[ !!str [ x ] ]` here.
+- A `?` with nothing behind it in the name of a key, as in `? [?` and `]` below, has a line for itself and a blank one before it in the package, and is `[ { ? } ]` here.
 - Most of the others have a mistake in what is dropped after a key with a `?`, where the reason above does not match the text.
 
 **Budgets**, in `yaml::BUDGET`: 2²⁰ steps and 64 more for each byte, 2²⁰ values, fewer than 512 lists and mappings in one another, 100,000 values that

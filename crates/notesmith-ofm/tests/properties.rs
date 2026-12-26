@@ -855,8 +855,25 @@ fn names_of_keys_have_lines() {
             "[ -.inf, .inf, 0.1 ]",
         ),
         ("? {a: &x }\n", "{ a: &x  }"),
+        ("? {-: a}\n", "{ \"-\": a }"),
+        ("? [?: a]\n", "[ { \"?\": a } ]"),
     ] {
         check_name(yaml, name);
+    }
+}
+
+/// Unlike a text of that length. By the package `yaml`.
+#[test]
+fn long_aliases_in_names_of_keys_stay_whole() {
+    for (anchor, alias) in [(1, 81), (59, 77), (61, 30), (90, 90)] {
+        let (anchor, alias) = ("b".repeat(anchor), "a".repeat(alias));
+        let yaml = format!("a: &{alias} value\n? [&{anchor} b, *{alias}]\n: 1\n");
+        let name = format!("[\n  &{anchor} b,\n  *{alias}\n]");
+        assert_eq!(
+            read(&yaml),
+            format!("{{a: \"value\", {name}: 1}}"),
+            "{yaml}"
+        );
     }
 }
 
