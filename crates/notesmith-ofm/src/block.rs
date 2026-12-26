@@ -378,7 +378,7 @@ pub(crate) fn interrupts_quote(source: &str, lines: &[Piece], steps: &mut Steps)
     let text = line.text(source);
     interrupts_list(text, steps)
         // Unlike a list, by captures that are not in the corpus yet.
-        || opens_maths(text, steps).is_some()
+        || opens_maths(line, source, steps).is_some()
         || interrupts_with_list(text)
         || interrupts_with_html(text, steps)
         || code_indentation(text).is_some()
@@ -881,9 +881,11 @@ fn comment(
 }
 
 /// As a comment, but with two or more `$`, by captures that are not in the corpus yet. Says how many they are, too.
-/// With another `$` behind them they open nothing, by `math/malformed-empty-inline`.
-fn opens_maths(line: &str, steps: &mut Steps) -> Option<(usize, usize)> {
-    opening_mark(line, '$', steps)
+/// With another `$` behind them they open nothing, by `math/malformed-empty-inline`. Nor do they without a line ending behind them that
+/// belongs to the same block, by captures of `$$ a` in the title of a callout, and of an item with only `$$` and blank lines.
+fn opens_maths(line: &Piece, source: &str, steps: &mut Steps) -> Option<(usize, usize)> {
+    let is_ended = line.is_ended();
+    opening_mark(line.text(source), '$', steps).filter(|_| is_ended)
 }
 
 /// Where the marks start that end maths, which are at least as many as those that opened it, by such captures. Only spaces
@@ -910,7 +912,7 @@ fn maths(
     steps: &mut Steps,
 ) -> Option<usize> {
     let first = lines.get(0)?;
-    let (mark, least) = opens_maths(first.text(source), steps)?;
+    let (mark, least) = opens_maths(&first, source, steps)?;
     let closing = lines.iter().enumerate().skip(1).find_map(|(index, line)| {
         let length = ends_maths(line.text(source), least, steps)?;
         Some((index, line.start + offset(length), line.text_end))
@@ -1009,7 +1011,7 @@ fn continues_paragraph(line: &Piece, source: &str, steps: &mut Steps) -> bool {
         Some(b'`' | b'~') if opening_fence(text).is_some() => false,
         Some(b'>') => false,
         Some(b'%') if opens_comment(text, steps).is_some() => false,
-        Some(b'$') if opens_maths(text, steps).is_some() => false,
+        Some(b'$') if opens_maths(line, source, steps).is_some() => false,
         Some(b'#') if opening_hashes(text).is_some() => false,
         Some(b'*' | b'-' | b'_') if is_thematic_break(text, steps) => false,
         Some(b'*' | b'-' | b'+' | b'1') if interrupts_with_list(text) => false,
