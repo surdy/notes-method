@@ -26,7 +26,7 @@ use notesmith_templates::TemplateEngine;
 use notesmith_vault::managed_section::update_managed_section as splice_managed_section;
 use notesmith_vault::{
     NativeVaultEngine, apply_save_pipeline, apply_save_pipeline_with_timestamp, change_note,
-    create_note_at, parse_note,
+    create_note_at, delete_unchanged, parse_note,
 };
 use rusqlite::{Connection, params};
 use serde::{Deserialize, Serialize};
@@ -348,8 +348,11 @@ pub trait Ops: Send + Sync {
         folder: Option<&str>,
         frontmatter: Option<&Map<String, Value>>,
     ) -> Result<Value>;
-    /// Replace a note's content.
-    fn update_note(&self, path: &str, content: &str) -> Result<Value>;
+    /// Replace the whole text of a note that is there, but only the text with `expected_hash`.
+    ///
+    /// [`Ops::get_note`] gives the hash together with the whole text. Without a hash this is
+    /// refused, as nothing tells then which text the caller has read.
+    fn update_note(&self, path: &str, content: &str, expected_hash: Option<&str>) -> Result<Value>;
     /// Replace the interior of one **managed section** in place.
     ///
     /// Deterministic and byte-preserving: only the bytes between the
@@ -363,9 +366,10 @@ pub trait Ops: Send + Sync {
     /// When the pair is absent, `append_if_missing` appends one complete block
     /// at EOF; otherwise a structured not-found error is returned. Malformed
     /// layouts (duplicate, inverted or unpaired markers) always error and never
-    /// write. `expected_hash` gives the caller stale-write detection over the
-    /// same mechanism as the other note writes; the read-modify-write window is
-    /// always guarded by the hash of the content this operation itself read.
+    /// write. With `expected_hash` only the note with that text is changed.
+    /// Without it, the section is replaced in the text that is there now, also
+    /// if somebody saves the note meanwhile. The result has a `hash` only in the
+    /// first case, as the caller has not seen the rest of the note in the second.
     fn update_managed_section(
         &self,
         path: &str,
@@ -374,11 +378,12 @@ pub trait Ops: Send + Sync {
         append_if_missing: bool,
         expected_hash: Option<&str>,
     ) -> Result<Value>;
-    /// Append content to an existing note.
+    /// Append content to an existing note, whatever its text is now. The result has no hash, as
+    /// the caller may not have seen that text.
     fn append_to_note(&self, path: &str, content: &str) -> Result<Value>;
     /// Route/archive a note according to the vault routing rules.
     fn archive_note(&self, path: &str) -> Result<Value>;
-    /// Toggle a task's status within a note.
+    /// Toggle a task's status within a note. The result has no hash, as for `append_to_note`.
     fn update_task_status(&self, note_path: &str, task_hash: &str, status: &str) -> Result<Value>;
     /// Capture a quick note into the capture folder.
     fn inbox_add(&self, content: &str, title: Option<&str>) -> Result<Value>;
@@ -451,6 +456,16 @@ pub trait Ops: Send + Sync {
     /// Hard-delete a fact note. Intended only for mistakes or sensitive material.
     fn memory_delete(&self, path: &str, expected_hash: &str, confirm_delete: bool)
     -> Result<Value>;
+}
+
+/// The error for a text that is not there any more. It does not give the hash of the present
+/// one: a caller could send that without having read the text.
+fn changed_since_read(path: &str) -> anyhow::Error {
+    anyhow::anyhow!(
+        "write conflict for {path}: the note does not have the text of this expected_hash any \
+         more, so nothing was changed. Read the note again with get_note, make your change in the \
+         text that is there now, and send the hash that get_note gives with it"
+    )
 }
 
 /// Error returned when a write operation is attempted on a read-only surface.
@@ -1062,12 +1077,7 @@ impl LocalOps {
     fn ensure_fact_hash_matches(&self, path: &str, expected_hash: &str) -> Result<()> {
         let actual = self.current_fact_hash(path)?;
         if actual != expected_hash {
-            anyhow::bail!(
-                "write conflict for {} (expected {}, actual {})",
-                path,
-                expected_hash,
-                actual
-            );
+            return Err(changed_since_read(path));
         }
         Ok(())
     }
@@ -1607,12 +1617,7 @@ impl LocalOps {
             .write(&self.vault_root, path, expected_hash, content)?
         {
             WriteResult::Written { hash } => Ok(hash),
-            WriteResult::Conflict { expected, actual } => anyhow::bail!(
-                "write conflict for {} (expected {}, actual {})",
-                path.as_str(),
-                expected,
-                actual
-            ),
+            WriteResult::Conflict { .. } => Err(changed_since_read(path.as_str())),
         }
     }
 }
@@ -1756,9 +1761,10 @@ impl Ops for LocalOps {
         let mut facts = Vec::new();
         for path in paths {
             let loaded = self.load_fact_note(&path, false)?;
+            let is_whole = is_whole_in_list(&loaded);
             facts.push(MemoryListFact {
                 path: loaded.path,
-                hash: loaded.note.hash,
+                hash: is_whole.then_some(loaded.note.hash),
                 title: loaded.title,
                 claim: loaded.claim,
                 description: Some(loaded.description),
@@ -2317,10 +2323,20 @@ impl Ops for LocalOps {
         }))
     }
 
-    fn update_note(&self, path: &str, content: &str) -> Result<Value> {
+    fn update_note(&self, path: &str, content: &str, expected_hash: Option<&str>) -> Result<Value> {
+        // The hash of a note that is not there counts as empty, and this must not create one.
+        let Some(expected_hash) = expected_hash.filter(|hash| !hash.is_empty()) else {
+            anyhow::bail!(
+                "update_note replaces the whole text of a note, so it needs expected_hash; \
+                 nothing was changed. Read {path} with get_note, make your change in the text \
+                 that it gives, and call update_note again with the `hash` from get_note as \
+                 expected_hash. To only add text, use append_to_note. For a new note, use \
+                 create_note"
+            );
+        };
         let note_path = VaultPath::new(path.to_string());
         let content = apply_save_pipeline(content);
-        let hash = self.write_content(&note_path, None, &content)?;
+        let hash = self.write_content(&note_path, Some(expected_hash), &content)?;
         self.refresh_indexes(&note_path)?;
 
         Ok(json!({
@@ -2338,43 +2354,50 @@ impl Ops for LocalOps {
         expected_hash: Option<&str>,
     ) -> Result<Value> {
         let note_path = VaultPath::new(path.to_string());
-        let current_content = self.engine.read(&self.vault_root, &note_path)?;
-        let current_hash = blake3::hash(current_content.as_bytes())
-            .to_hex()
-            .to_string();
-        if let Some(expected) = expected_hash {
-            if expected != current_hash {
-                anyhow::bail!(
-                    "write conflict for {} (expected {expected}, actual {current_hash})",
-                    note_path.as_str()
-                );
-            }
-        }
-
-        let update =
-            splice_managed_section(&current_content, section_id, content, append_if_missing)
-                .map_err(|error| anyhow::anyhow!("managed section [{}]: {error}", error.code()))?;
-
+        let (mut appended, mut changed) = (false, false);
         // Deliberately no `apply_save_pipeline` here: "outside the markers is
         // inviolable" includes the frontmatter, so this write must not restamp
         // `updated:` or trim trailing whitespace anywhere in the note.
-        // `current_hash` guards our own read-modify-write window even when the
-        // caller supplied no `expected_hash`.
-        let hash = self.write_content(&note_path, Some(&current_hash), &update.content)?;
+        let mut splice = |current_content: &str| {
+            let update =
+                splice_managed_section(current_content, section_id, content, append_if_missing)
+                    .map_err(|error| {
+                        anyhow::anyhow!("managed section [{}]: {error}", error.code())
+                    })?;
+            (appended, changed) = (update.appended, update.changed);
+            Ok(update.content)
+        };
+        let hash = match expected_hash {
+            Some(expected_hash) => {
+                let current_content = self.engine.read(&self.vault_root, &note_path)?;
+                if blake3::hash(current_content.as_bytes()).to_hex().as_str() != expected_hash {
+                    return Err(changed_since_read(path));
+                }
+                let content = splice(&current_content)?;
+                Some(self.write_content(&note_path, Some(expected_hash), &content)?)
+            }
+            None => {
+                self.change_content(&note_path, splice)?;
+                None
+            }
+        };
         self.refresh_indexes(&note_path)?;
 
-        Ok(json!({
+        let mut result = json!({
             "path": note_path.as_str(),
-            "hash": hash,
             "section_id": section_id,
-            "appended": update.appended,
-            "changed": update.changed,
-        }))
+            "appended": appended,
+            "changed": changed,
+        });
+        if let Some(hash) = hash {
+            result["hash"] = hash.into();
+        }
+        Ok(result)
     }
 
     fn append_to_note(&self, path: &str, content: &str) -> Result<Value> {
         let note_path = VaultPath::new(path.to_string());
-        let hash = self.change_content(&note_path, |current_content| {
+        self.change_content(&note_path, |current_content| {
             let separator = if current_content.ends_with('\n') {
                 ""
             } else {
@@ -2387,7 +2410,6 @@ impl Ops for LocalOps {
 
         Ok(json!({
             "path": note_path.as_str(),
-            "hash": hash,
         }))
     }
 
@@ -2414,7 +2436,7 @@ impl Ops for LocalOps {
     fn update_task_status(&self, note_path: &str, task_hash: &str, status: &str) -> Result<Value> {
         let new_status = parse_status_str(status).map_err(anyhow::Error::msg)?;
         let note_path = VaultPath::new(note_path.to_string());
-        let hash = self.change_content(&note_path, |current_content| {
+        self.change_content(&note_path, |current_content| {
             let updated = toggle_task(current_content, task_hash, new_status)?;
             Ok(apply_save_pipeline(&updated))
         })?;
@@ -2422,7 +2444,6 @@ impl Ops for LocalOps {
 
         Ok(json!({
             "path": note_path.as_str(),
-            "hash": hash,
             "status": status,
         }))
     }
@@ -2771,16 +2792,16 @@ impl Ops for LocalOps {
             Some(expected_hash),
             &old_content,
         ) {
-            let rollback_delete = self
-                .engine
-                .delete(&self.vault_root, &VaultPath::new(new_path.clone()));
-            if let Err(rollback_error) = rollback_delete {
-                anyhow::bail!(
-                    "supersede partially applied: new fact written to {} but old fact update failed ({error}); rollback delete also failed ({rollback_error})",
-                    new_path
-                );
+            let new_note = VaultPath::new(new_path.clone());
+            match delete_unchanged(&self.vault_root, &new_note, &new_hash) {
+                Ok(true) => return Err(error),
+                Ok(false) => anyhow::bail!(
+                    "supersede partially applied: new fact written to {new_path} but old fact update failed ({error}); the new fact stays, because somebody changed it since"
+                ),
+                Err(rollback_error) => anyhow::bail!(
+                    "supersede partially applied: new fact written to {new_path} but old fact update failed ({error}); rollback delete also failed ({rollback_error})"
+                ),
             }
-            return Err(error);
         }
         self.refresh_indexes(&VaultPath::new(new_path.clone()))?;
         self.refresh_indexes(&VaultPath::new(path.to_string()))?;
@@ -2807,7 +2828,9 @@ impl Ops for LocalOps {
         self.ensure_fact_hash_matches(path, expected_hash)?;
         self.load_fact_note(path, true)?;
         let note_path = VaultPath::new(path.to_string());
-        self.engine.delete(&self.vault_root, &note_path)?;
+        if !delete_unchanged(&self.vault_root, &note_path, expected_hash)? {
+            return Err(changed_since_read(path));
+        }
         self.remove_from_indexes(path)?;
         Ok(json!({
             "deleted": true,
@@ -2936,7 +2959,12 @@ impl<O: Ops> Ops for ReadOnlyOps<O> {
         Err(read_only_error("create_note"))
     }
 
-    fn update_note(&self, _path: &str, _content: &str) -> Result<Value> {
+    fn update_note(
+        &self,
+        _path: &str,
+        _content: &str,
+        _expected_hash: Option<&str>,
+    ) -> Result<Value> {
         Err(read_only_error("update_note"))
     }
 
@@ -3145,6 +3173,32 @@ fn now_timestamp_string() -> String {
 
 fn canonical_fact_body(title: &str, claim: &str) -> String {
     format!("# {title}\n\n{claim}")
+}
+
+/// Whether an entry of `memory_list` leaves nothing of the note out. Its hash would otherwise
+/// let a caller replace or delete a text that they have not seen.
+fn is_whole_in_list(fact: &LoadedFactNote) -> bool {
+    const SHOWN: [&str; 13] = [
+        "type",
+        "title",
+        "description",
+        "scope",
+        "subject",
+        "certainty",
+        "source",
+        "status",
+        "confirmed",
+        "supersedes",
+        "tags",
+        "created",
+        "updated",
+    ];
+    let body = fact.note.body.trim();
+    (body == fact.claim || body == canonical_fact_body(&fact.title, &fact.claim))
+        && fact
+            .frontmatter
+            .keys()
+            .all(|key| key.as_str().is_some_and(|key| SHOWN.contains(&key)))
 }
 
 fn first_fact_paragraph(body: &str) -> Option<String> {
@@ -4005,7 +4059,7 @@ mod tests {
 
         for path in ["../outside.md", "a/../../outside.md", ".git/n.md"] {
             refused("get", text(ops.get_note(path)));
-            refused("update", text(ops.update_note(path, "x")));
+            refused("update", text(ops.update_note(path, "x", Some("0"))));
             refused("append", text(ops.append_to_note(path, "x")));
             let section = ops.update_managed_section(path, "a/b", "x", true, None);
             refused("section", text(section));
@@ -4018,7 +4072,7 @@ mod tests {
         refused("folder", text(folder));
         refused("daily", ops.read_resource("note:///daily/../../outside"));
         for script in ["scripts/hook.sh", ".notesmith/scripts/hook.md"] {
-            refused("script", text(ops.update_note(script, "x")));
+            refused("script", text(ops.update_note(script, "x", Some("0"))));
         }
         let folder = Some(".notesmith/scripts");
         refused("folder", text(ops.create_note("new", None, folder, None)));
@@ -4670,6 +4724,156 @@ mod tests {
     }
 
     #[test]
+    fn only_a_text_that_was_read_is_replaced() {
+        let root = TempDir::new().unwrap();
+        let note = root.path().join("n.md");
+        let saved = || std::fs::read_to_string(&note).unwrap();
+        std::fs::write(&note, "first\n").unwrap();
+        let engine = FailingVaultEngine::default();
+        let ops = build_test_ops_with_engine(root.path(), Arc::new(engine.clone()));
+        let refused = |path: &str, hash: Option<&str>| {
+            let error = ops.update_note(path, "mine", hash).unwrap_err();
+            let error = error.to_string();
+            for told in [path, "nothing was changed", "get_note", "expected_hash"] {
+                assert!(error.contains(told), "{told}: {error}");
+            }
+            // With it, a caller could go on without reading the note.
+            let present = std::fs::read(root.path().join(path)).unwrap_or_default();
+            let present = blake3::hash(&present).to_hex();
+            assert!(!error.contains(present.as_str()), "{error}");
+        };
+
+        let first = ops.get_note("n.md").unwrap()["hash"].clone();
+        refused("n.md", None);
+        refused("n.md", Some(""));
+        refused("n.md", Some("0"));
+        assert_eq!(saved(), "first\n");
+
+        // Read, update, and update again.
+        let second = ops.update_note("n.md", "second", first.as_str()).unwrap();
+        let third = ops
+            .update_note("n.md", "third", second["hash"].as_str())
+            .unwrap();
+        assert_eq!(saved(), "third\n");
+        refused("n.md", first.as_str());
+
+        // Somebody saves the note right after it was read.
+        engine.failures.lock().unwrap().saves_after_read = 1;
+        let read = ops.get_note("n.md").unwrap();
+        assert_eq!(read["hash"], third["hash"]);
+        assert_eq!(read["content"], "third\n");
+        refused("n.md", read["hash"].as_str());
+        assert_eq!(saved(), "third\ntheirs\n");
+        let section = ops.update_managed_section("n.md", "s", "x", true, read["hash"].as_str());
+        let error = section.unwrap_err().to_string();
+        assert!(error.contains("get_note"), "{error}");
+        assert_eq!(saved(), "third\ntheirs\n");
+
+        // Who names the text that they have read, knows the new one.
+        let read = ops.get_note("n.md").unwrap();
+        let section = ops
+            .update_managed_section("n.md", "s", "x", true, read["hash"].as_str())
+            .unwrap();
+        assert_eq!(section["hash"], ops.get_note("n.md").unwrap()["hash"]);
+
+        // This is not the way to a new note.
+        for hash in [None, Some(""), Some("0")] {
+            refused("new.md", hash);
+        }
+        assert!(!root.path().join("new.md").exists());
+    }
+
+    #[test]
+    fn a_long_note_is_read_as_a_whole() {
+        let root = TempDir::new().unwrap();
+        let text = "a line \r\n".repeat(300_000);
+        std::fs::write(root.path().join("n.md"), &text).unwrap();
+        let read = build_test_ops(root.path()).get_note("n.md").unwrap();
+        assert!(read["content"] == text.as_str());
+        assert_eq!(
+            read["hash"],
+            blake3::hash(text.as_bytes()).to_hex().as_str()
+        );
+
+        // What cannot be given as text is not read, and has no hash.
+        std::fs::write(root.path().join("n.md"), b"a \xff").unwrap();
+        assert!(build_test_ops(root.path()).get_note("n.md").is_err());
+    }
+
+    #[test]
+    fn memory_tools_give_a_hash_only_with_the_whole_fact() {
+        const FACT: &str = "---\ntype: fact\ntitle: Tea\ndescription: Tea.\nscope: user\n\
+                            certainty: explicit\nstatus: active\ntags: [fact]\n---\n";
+        let root = TempDir::new().unwrap();
+        for (path, content) in [
+            ("facts/a.md", format!("{FACT}# Tea\n\nI drink tea.\n")),
+            ("facts/b.md", format!("{FACT}I drink tea.\n")),
+            (
+                "facts/c.md",
+                format!("{FACT}# Tea\n\nI drink tea.\n\nBut not at night.\n"),
+            ),
+            (
+                "facts/d.md",
+                format!("{FACT}I drink tea.\n").replace("title:", "place: home\ntitle:"),
+            ),
+        ] {
+            write_note(root.path(), path, &content);
+        }
+        let ops = build_test_ops(root.path());
+        let list = ops.memory_list(None, None, None).unwrap();
+        let facts = list["facts"].as_array().unwrap();
+        assert_eq!(facts.len(), 4);
+        for fact in facts {
+            let path = fact["path"].as_str().unwrap();
+            let hash = ops.get_note(path).unwrap()["hash"].clone();
+            let is_whole = ["facts/a.md", "facts/b.md"].contains(&path);
+            let expected = if is_whole { hash } else { Value::Null };
+            assert_eq!(fact["hash"], expected, "{path}");
+        }
+
+        let preview = ops
+            .memory_save(
+                "Tea again",
+                "I drink tea.",
+                None,
+                "user",
+                None,
+                "explicit",
+                None,
+                None,
+                None,
+                None,
+                false,
+                false,
+                None,
+            )
+            .unwrap();
+        let candidates = preview["candidates"].as_array().unwrap();
+        assert!(!candidates.is_empty());
+        assert!(candidates.iter().all(|fact| fact.get("hash").is_none()));
+    }
+
+    #[test]
+    fn a_fact_saved_before_it_is_deleted_stays() {
+        let root = TempDir::new().unwrap();
+        write_note(
+            root.path(),
+            "facts/a.md",
+            "---\ntype: fact\nscope: user\n---\nOne.\n",
+        );
+        let engine = FailingVaultEngine::default();
+        let ops = build_test_ops_with_engine(root.path(), Arc::new(engine.clone()));
+        let read = ops.get_note("facts/a.md").unwrap();
+        // After the first look at it, which finds the expected text.
+        engine.failures.lock().unwrap().saves_after_read = 1;
+        let deleted = ops.memory_delete("facts/a.md", read["hash"].as_str().unwrap(), true);
+        let error = deleted.unwrap_err().to_string();
+        assert!(error.contains("write conflict"), "{error}");
+        let saved = std::fs::read_to_string(root.path().join("facts/a.md")).unwrap();
+        assert!(saved.ends_with("theirs\n"), "{saved}");
+    }
+
+    #[test]
     fn a_note_saved_while_it_is_changed_keeps_both() {
         type Change = fn(&LocalOps) -> Result<Value>;
         let append: Change = |ops| ops.append_to_note("n.md", "mine");
@@ -4677,7 +4881,13 @@ mod tests {
             let hash = notesmith_tasks::task_content_hash("- [ ] task");
             ops.update_task_status("n.md", &hash, "done")
         };
-        for (change, mine) in [(append, "mine\n"), (toggle, "- [x] task\n")] {
+        let section: Change =
+            |ops| ops.update_managed_section("n.md", "s", "- in it\n", true, None);
+        for (change, mine) in [
+            (append, "mine\n"),
+            (toggle, "- [x] task\n"),
+            (section, "- in it\n"),
+        ] {
             let root = TempDir::new().unwrap();
             let note = root.path().join("n.md");
             std::fs::write(&note, "- [ ] task\n").unwrap();
@@ -4685,7 +4895,8 @@ mod tests {
             let ops = build_test_ops_with_engine(root.path(), Arc::new(engine.clone()));
 
             engine.failures.lock().unwrap().saves_after_read = 2;
-            change(&ops).unwrap();
+            // The caller has not seen what is there now.
+            assert_eq!(change(&ops).unwrap().get("hash"), None);
             let saved = std::fs::read_to_string(&note).unwrap();
             assert!(saved.contains(mine), "{saved}");
             assert_eq!(saved.matches("theirs\n").count(), 2, "{saved}");
@@ -6772,7 +6983,10 @@ mod tests {
         let ops = ReadOnlyOps::new(build_test_ops(temp_dir.path()));
 
         assert!(ops.create_note("New", None, None, None).is_err());
-        assert!(ops.update_note("Inbox/Existing.md", "changed").is_err());
+        assert!(
+            ops.update_note("Inbox/Existing.md", "changed", None)
+                .is_err()
+        );
         assert!(
             ops.update_managed_section("Inbox/Existing.md", "briefing/tasks", "x", true, None)
                 .is_err()

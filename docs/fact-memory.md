@@ -141,7 +141,8 @@ to refresh the timestamp. If you update only the `claim`, the existing
 
 When a new claim replaces an old one:
 
-1. Read or list the current fact to obtain its `expected_hash`.
+1. Read the current fact with `get_note` to obtain its `expected_hash`.
+   `memory_list` gives it as well, unless the note has more in it than the list shows.
 2. Run `memory_supersede(...)` in preview mode.
 3. Apply with `confirm_apply: true` and the returned `preview_token`. Rerun
    preview if the daemon restarted before apply.

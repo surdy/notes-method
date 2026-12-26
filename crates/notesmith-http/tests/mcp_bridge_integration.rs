@@ -19,6 +19,7 @@ use notesmith_http::{AppState, VaultState, serve_with_listener};
 use notesmith_index::{SearchIndex, VaultCache};
 use notesmith_vault::NativeVaultEngine;
 use rmcp::{ServiceExt, model::CallToolRequestParams};
+use serde_json::{Value, json};
 use tempfile::TempDir;
 
 struct BridgeFixture {
@@ -288,4 +289,80 @@ async fn bridge_errors_promptly_when_daemon_unreachable() {
         bridge_result.is_err(),
         "bridge should surface an error when the daemon endpoint is unreachable"
     );
+}
+
+/// One connection through the bridge, which has an MCP session of its own.
+async fn call(fixture: &BridgeFixture, tool: &'static str, arguments: Value) -> (bool, Value) {
+    let endpoint = fixture.endpoint("/mcp/test-vault");
+    let (client_io, server_io) = tokio::io::duplex(64 * 1024);
+    let bridge = tokio::spawn(async move {
+        notesmith_mcp::run_bridge(endpoint, server_io)
+            .await
+            .unwrap();
+    });
+    let client = ().serve(client_io).await.unwrap();
+    let result = client
+        .call_tool(CallToolRequestParams {
+            name: tool.into(),
+            arguments: arguments.as_object().cloned(),
+            meta: None,
+            task: None,
+        })
+        .await
+        .unwrap();
+    client.cancel().await.unwrap();
+    bridge.await.unwrap();
+    let is_fine = result.is_error != Some(true);
+    let answer = result.structured_content.unwrap_or_else(|| {
+        let text = result.content[0].as_text().unwrap();
+        Value::String(text.text.clone())
+    });
+    (is_fine, answer)
+}
+
+#[tokio::test]
+async fn a_note_is_replaced_only_by_who_has_read_it_also_after_a_reconnect() {
+    let fixture = BridgeFixture::start().await;
+    let note = fixture._temp_dir.path().join("vault/Welcome.md");
+    let update = async |text: &str, hash: &Value| {
+        let mut arguments = json!({ "path": "Welcome.md", "content": text });
+        if !hash.is_null() {
+            arguments["expected_hash"] = hash.clone();
+        }
+        call(&fixture, "update_note", arguments).await
+    };
+    let read = async || {
+        let (is_fine, read) = call(&fixture, "get_note", json!({ "path": "Welcome.md" })).await;
+        assert!(is_fine, "{read}");
+        read
+    };
+
+    let first = read().await;
+    let text = std::fs::read_to_string(&note).unwrap();
+    assert_eq!(first["content"], text);
+
+    // As from a client that does not know the parameter.
+    let (is_fine, error) = update("mine", &Value::Null).await;
+    assert!(!is_fine, "{error}");
+    let error = error.as_str().unwrap();
+    for told in ["get_note", "`hash`", "expected_hash"] {
+        assert!(error.contains(told), "{told}: {error}");
+    }
+    assert_eq!(std::fs::read_to_string(&note).unwrap(), text);
+
+    let (is_fine, second) = update("second", &first["hash"]).await;
+    assert!(is_fine, "{second}");
+    let (is_fine, third) = update("third", &second["hash"]).await;
+    assert!(is_fine, "{third}");
+
+    std::fs::write(&note, "theirs\n").unwrap();
+    let (is_fine, error) = update("mine", &third["hash"]).await;
+    assert!(!is_fine, "{error}");
+    assert!(error.as_str().unwrap().contains("get_note"), "{error}");
+    assert_eq!(std::fs::read_to_string(&note).unwrap(), "theirs\n");
+
+    let (is_fine, last) = update("theirs and mine", &read().await["hash"]).await;
+    assert!(is_fine, "{last}");
+    assert_eq!(std::fs::read_to_string(&note).unwrap(), "theirs and mine\n");
+    fixture.server.abort();
 }

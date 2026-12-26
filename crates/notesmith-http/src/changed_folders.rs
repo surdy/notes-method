@@ -599,13 +599,17 @@ mod tests {
         let mut vault = Vault::watched(&[("a/n.md", "word"), ("a/gone.md", "word x")]).await;
         assert_eq!(vault.events().await, [""; 0]);
         let ops = crate::server::local_ops_for("v", &vault.state.read().await.vaults["v"]);
-        ops.update_note("a/n.md", "word of an agent").unwrap();
+        let update = |path: &str, text: &str| {
+            let note = ops.get_note(path).unwrap();
+            ops.update_note(path, text, note["hash"].as_str()).unwrap();
+        };
+        update("a/n.md", "word of an agent");
         assert_eq!(vault.events().await, ["note.updated a/n.md"]);
 
         fs::create_dir(vault.root.join("b")).unwrap();
         fs::write(vault.root.join("b/new.md"), "word").unwrap();
         fs::remove_file(vault.root.join("a/gone.md")).unwrap();
-        ops.update_note("b/new.md", "word of an agent").unwrap();
+        update("b/new.md", "word of an agent");
         let cache = vault.state.read().await.vaults["v"].cache.clone();
         cache.remove_note("v", "a/gone.md").unwrap();
         assert_eq!(
@@ -614,13 +618,13 @@ mod tests {
         );
 
         // Somebody else changes, moves or deletes the note before the watcher looks.
-        ops.update_note("a/n.md", "word two").unwrap();
+        update("a/n.md", "word two");
         fs::write(vault.root.join("a/n.md"), "word three").unwrap();
         assert_eq!(vault.events().await, ["note.updated a/n.md"]);
-        ops.update_note("a/n.md", "word four").unwrap();
+        update("a/n.md", "word four");
         vault.rename("a/n.md", "b/n.md");
         assert_eq!(vault.events().await, ["note.moved a/n.md -> b/n.md"]);
-        ops.update_note("b/new.md", "word five").unwrap();
+        update("b/new.md", "word five");
         fs::remove_file(vault.root.join("b/new.md")).unwrap();
         assert_eq!(vault.events().await, ["note.deleted b/new.md"]);
         vault.rename("b/n.md", "a/n.md");

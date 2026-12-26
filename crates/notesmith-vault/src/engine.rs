@@ -63,13 +63,7 @@ impl VaultEngine for NativeVaultEngine {
     fn delete(&self, root: &Path, path: &VaultPath) -> Result<()> {
         let note = path.resolve_for_writing(root)?;
         let _lock = lock_changes(&note);
-        fs::remove_file(&note).map_err(|err| match err.kind() {
-            // Some systems also say this of a folder.
-            ErrorKind::PermissionDenied | ErrorKind::ReadOnlyFilesystem if !note.is_dir() => {
-                folder_closed(path)
-            }
-            _ => read_error(err, path),
-        })
+        remove_note_file(&note, path)
     }
 
     fn move_path(&self, root: &Path, from: &VaultPath, to: &VaultPath) -> Result<()> {
@@ -217,7 +211,29 @@ fn refuse_read_only(note: &Path, path: &VaultPath) -> Result<()> {
     }
 }
 
-/// Whether a save must be refused, as the note is not the one that the caller has read.
+/// Delete a note, but only if it still has the text with `expected_hash`. Returns whether it was
+/// deleted. Nobody who uses this crate can save another text between the look and the deletion.
+pub fn delete_unchanged(root: &Path, path: &VaultPath, expected_hash: &str) -> Result<bool> {
+    let note = path.resolve_for_writing(root)?;
+    let _lock = lock_changes(&note);
+    if conflict(&note, path, Some(expected_hash))?.is_some() {
+        return Ok(false);
+    }
+    remove_note_file(&note, path).map(|()| true)
+}
+
+/// Hold [`lock_changes`] for this.
+fn remove_note_file(note: &Path, path: &VaultPath) -> Result<()> {
+    fs::remove_file(note).map_err(|err| match err.kind() {
+        // Some systems also say this of a folder.
+        ErrorKind::PermissionDenied | ErrorKind::ReadOnlyFilesystem if !note.is_dir() => {
+            folder_closed(path)
+        }
+        _ => read_error(err, path),
+    })
+}
+
+/// Whether a change must be refused, as the note is not the one that the caller has read.
 fn conflict(
     note: &Path,
     path: &VaultPath,

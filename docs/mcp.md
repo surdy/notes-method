@@ -35,7 +35,7 @@ The MCP operations wrap the existing vault engine, SQLite cache, search index, r
 |------|------------|
 | `create_note` | `title`, `content?`, `folder?`, `frontmatter?` |
 | `get_note` | `path` |
-| `update_note` | `path`, `content` |
+| `update_note` | `path`, `content`, [`expected_hash`](#replacing-a-note) |
 | `update_managed_section` | `path`, `section_id`, `content`, `append_if_missing?` (default `true`), `expected_hash?` |
 | `append_to_note` | `path`, `content` |
 | `archive_note` | `path` |
@@ -71,6 +71,47 @@ error, and so does one that finds [too many others](sql-views.md#limits-of-a-que
 | `note:///daily/{date}` | Read a daily note by date |
 | `note:///vault/structure` | List all note paths in the vault |
 
+### Replacing a note
+
+`update_note` replaces the whole text of a note, so it needs to know which text
+the agent has read. Otherwise it could undo what somebody changed since.
+
+1. `get_note` gives the whole text as `content`, frontmatter included, and the
+   `hash` of that text.
+2. The agent makes its change in that text and sends it with this hash as
+   `expected_hash`.
+3. If the note still has that text, it is replaced, and the result has the new
+   `hash` for the next update. Otherwise nothing is changed, and the error tells
+   the agent to read the note again. Notesmith looks at the note and replaces it
+   in one step, so that no save in Notesmith gets lost in between.
+
+A call without `expected_hash` is refused with an error that says the same, also
+for clients that still have the old description of the tool. The server does not
+remember what an agent has read. A hash therefore stays good after a reconnect
+and after a restart of the daemon, for as long as the note has that text.
+`update_note` does not create notes; use `create_note`.
+
+What the other tools do with changes by others:
+
+| Tool | |
+|------|---|
+| `append_to_note`, `update_task_status` | Change one place in the text that is there now, and keep the rest. |
+| `update_managed_section` | The same. What somebody wrote between the markers is replaced, unless `expected_hash` is given and the note has changed. |
+| `archive_note` | Moves the text that is there now. It replaces a note at the new place only if the routing rules say so. |
+| `create_note`, `inbox_add`, `create_daily_note`, `create_from_template`, `memory_save`, `read_document` with `save` | Never replace a note that is there. |
+| `memory_update`, `memory_supersede`, `memory_delete` | Need `expected_hash`, and refuse a fact that has changed. |
+
+A `hash` comes only with a text that the agent knows. `append_to_note`,
+`update_task_status`, and `update_managed_section` without `expected_hash` give
+none, because the note can have changes in it that the agent has not seen. Errors
+do not give the present hash either. An agent that wants to replace the note after
+that reads it first.
+
+The limits are those of [the agent's file access](ai-permissions.md): another
+program that saves the note at that very moment can still be overwritten, and on
+Windows and on network drives that cannot lock folders, so can a save in another
+Notesmith process.
+
 ### `update_managed_section`
 
 Refreshes one [managed section](managed-sections.md) — a machine-owned region
@@ -93,10 +134,12 @@ was measured to corrupt human bytes even when the agent believed it had not.
   complete marked block at the end of the note. With `false`, a missing pair is
   a `section_not_found` error. Existing human text is never wrapped in new
   markers either way.
-- `expected_hash` (optional) — the note hash as last read; a mismatch is a write
-  conflict rather than a silent overwrite.
+- `expected_hash` (optional) — the note hash as last read; if the note has changed
+  since, nothing is replaced. Without it, the section is replaced in the note as
+  it is now, also if somebody saves the note meanwhile.
 
-Returns `path`, `hash`, `section_id`, `appended`, and `changed` (`false` when
+Returns `path`, `section_id`, `appended`, `hash` (only with `expected_hash`), and
+`changed` (`false` when
 the section already held exactly this content — writing the same content twice
 is a byte-level no-op, so jobs can re-run freely). Malformed marker layouts
 (duplicate, inverted or unpaired markers) return a coded error and write
@@ -186,7 +229,8 @@ Lists non-example fact notes in a stable structured shape.
 
 Each result includes `path`, current `hash`, `title`, `claim`, `description`,
 `scope`, `subject`, `certainty`, `source`, `status`, `confirmed`,
-`supersedes`, `tags`, `created`, and `updated`.
+`supersedes`, `tags`, `created`, and `updated`. `hash` is `null` if the note has
+more text or other frontmatter than that; read it with `get_note` to get the hash.
 
 #### `memory_save`
 
