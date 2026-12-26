@@ -979,8 +979,7 @@ impl Writer<'_> {
         let alt = self.part(id, Kind::Alt).unwrap_or_default();
         let (text, [width, height]) = size(&alt);
         self.html.push("<img");
-        let of_vault = known.is_none().then(|| self.file_address(address));
-        let of_vault = of_vault.flatten();
+        let of_vault = self.file_address(address);
         let source = self.write_or_copy(known.map(|[source, _]| source), |html| {
             // Obsidian has an address of its own for files of the computer, by
             // `links/boundary-picture-other-schemes`. There is none here, and a page has no business with them.

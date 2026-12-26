@@ -1188,11 +1188,9 @@ mod tests {
     }
 
     #[test]
-    fn code_that_is_too_deep_is_text() {
-        let source = "`a` \\*";
-        let mut steps = Steps::default();
-        let lines = pieces(source, 0, MOST, &mut steps).unwrap();
-        let kinds = |depth: usize| {
+    fn what_is_too_deep_is_text() {
+        let kinds = |source: &str, depth: usize| {
+            let lines = pieces(source, 0, MOST, &mut Steps::default()).unwrap();
             let mut tree = Builder::new(source.len() as u32, MOST);
             for _ in 0..depth {
                 assert!(tree.open(Kind::CodeSpan, 0));
@@ -1207,9 +1205,15 @@ mod tests {
                 .collect();
             kinds
         };
-        use Kind::{CodeSpan, Escape, Text};
-        assert_eq!(kinds(DEEPEST_INLINE), [CodeSpan, Text, Text, Escape]);
-        assert_eq!(kinds(DEEPEST_INLINE + 1), [Text, Escape]);
+        use Kind::{CodeSpan, Embed, Escape, Target, Text};
+        let [code, embed] = ["`a` \\*", "![[a]] \\*"];
+        let expected = [CodeSpan, Text, Text, Escape];
+        assert_eq!(kinds(code, DEEPEST_INLINE), expected);
+        let expected = [Embed, Target, Text, Escape];
+        assert_eq!(kinds(embed, DEEPEST_INLINE), expected);
+        for source in [code, embed] {
+            assert_eq!(kinds(source, DEEPEST_INLINE + 1), [Text, Escape]);
+        }
     }
 
     #[test]

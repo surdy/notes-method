@@ -3,6 +3,7 @@
 use notesmith_ofm::html::{Options, encoded, write};
 use notesmith_ofm::metadata::extract;
 use notesmith_ofm::{Files, NoFiles, Refusal, Resolver, parse};
+use std::cell::RefCell;
 use std::collections::BTreeSet;
 
 /// Says where a page finds the files.
@@ -215,6 +216,8 @@ fn files_that_are_not_there() {
         "src=\"Cellar.md\" alt=\"cellar\"",
         "Cellar.md",
     );
+    // A guess: without an alias there is no size.
+    note("![[30]]", "src=\"30\" alt=\"30\"", "30");
     note("![[a^b]]", "src=\"a^b\" alt=\"a^b\"", "a^b");
     note("![](/url)", "src=\"/url\"", "/url");
     let file = |source: &str, attributes: &str, link: &str| {
@@ -256,6 +259,9 @@ fn beside_other_things() {
     assert_eq!(short("see![[buoy.png]]now"), "see§now");
     assert_eq!(short("![[buoy.png]]\n The buoy."), "§<br>\nThe buoy.");
     assert_eq!(short("a\n ![[buoy.png]]"), "a<br>\n§");
+    // The space behind it stays, also at the start of a line.
+    assert_eq!(short("a\n![[buoy.png]] b"), "a<br>\n§ b");
+    assert!(short("a\n![[b.png]] b").ends_with(" could not be found.</span> b"));
     let linked = short("[![[buoy.png]] a](https://example.com)");
     assert!(linked.ends_with(" target=\"_blank\">§ a</a>"), "{linked}");
     // interactions/in-comments/embed--image-in-line, embed-notes/escaped-mark
@@ -287,6 +293,17 @@ fn pictures_by_reference() {
     assert_eq!(page(source), format!("{picture} {picture}"));
     let metadata = extract(&parse(source).unwrap(), "a.md", &NoFiles).unwrap();
     assert!(metadata.embeds.is_empty() && metadata.unresolved_links.is_empty());
+    // They are looked for from this note, and once for all references together.
+    struct Asked(RefCell<Vec<[String; 2]>>);
+    impl Resolver for Asked {
+        fn file(&self, note: &str, link: &str) -> Option<String> {
+            self.0.borrow_mut().push([note.into(), link.into()]);
+            None
+        }
+    }
+    let asked = Asked(RefCell::default());
+    page_with(source, &asked);
+    assert_eq!(asked.0.take(), [["a.md", "../shared/buoy.png"]]);
 }
 
 /// Ours, and not Obsidian's, which knows them all.
@@ -455,6 +472,10 @@ fn metadata() {
         "a.md 1, shared/Trunk.md 2, shared/buoy.png 1"
     );
     assert_eq!(counts(&metadata.unresolved_links), "Two words 1, e 1");
+    // A guess: the text of a link has none of an embed in it. Its own is by interactions/in-link-text.
+    let note = parse("[a ![[b.png]] c](d)").unwrap();
+    let metadata = extract(&note, "a.md", &NoFiles).unwrap();
+    assert_eq!(metadata.links[0].shown, "a  c");
     // link-properties/embed
     let note = parse("---\na: '![[b]]'\n---\n").unwrap();
     let metadata = extract(&note, "a.md", &NoFiles).unwrap();

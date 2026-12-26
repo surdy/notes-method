@@ -691,6 +691,7 @@ What no capture says, with texts that would. `b.png` and the like have to be the
 | Only what an address can have stays, but not `#`, `?` and `%` | pictures named `a&b (1).png`, `100%.png`, `Größe 灯台.png`, `a+b,c;d=e@f$!'~.png` |
 | White space before the last `\|` stays in the text, and in a size there is none | `![[b.png\|a \| 30]]` `![[b.png\|30 x 40]]` |
 | Zeros before a number go, and it has no limit | `![[b.png\|030]]` `![[b.png\|30x0]]` `![[b.png\|0x40]]` `![[b.png\|99999999999999999999]]` |
+| A size is only in an alias | `![[30]]`, there and not there: `30.md`, `30` |
 | As where there is no file | `![](b.png)` `![ ](b.png)` |
 | The size is only on the element around it | `![[a.mp3\|40]]` `![[a.csv\|40]]` `![[a.canvas\|40]]` |
 | By reference any file has its address | `![a][c]` with `[c]: note.md`; with `[c]: b.png`, which is in another folder; two of them |
