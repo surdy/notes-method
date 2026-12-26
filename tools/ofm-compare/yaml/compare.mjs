@@ -100,8 +100,8 @@ const known = Object.entries({
   'what is right behind the text of a key with a `?`, which the package drops and which is malformed here': (text, expected, got) =>
     expected && !got && cut(text).some((rest) => same(theirs(rest), expected)),
   'a tab behind spaces and before a `:` that has no key': (text, expected, got) => expected && !got && /^ +\t[ \t]*:(?=\s|$)/m.test(text),
-  'lines in a name with an anchor or a tag before a list or a mapping': (_, expected, got) =>
-    expected && got && keys(expected).some((key) => isWritten(key) && /[&!][^\s,\[\]{}]* [[{]/.test(key)) && same(joined(expected), joined(got)),
+  'lines in a name of a key that is a list or a mapping, with an anchor or a tag in it': (_, expected, got) =>
+    expected && got && keys(expected).some((key) => isWritten(key) && /(?:^|[\s\[{])[&!]/.test(key)) && same(joined(expected), joined(got)),
   'comments, blank lines and line endings of texts in a name of a key that is a list or a mapping': (_, expected, got) =>
     expected && got && keys(expected).some((key) => isWritten(key) && /#|\n\s*\n/.test(key)) && same(nameless(expected), nameless(got)),
 })

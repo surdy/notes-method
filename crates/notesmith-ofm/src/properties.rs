@@ -574,12 +574,19 @@ impl<'s> Properties<'s> {
                     // The outermost is a key itself, and its marks are not in its name.
                     Kept::List(parts) | Kept::Mapping(parts) if !node.is_alias() => parts,
                     _ => {
-                        let key = open.last().map_or(0, |open| open.before_value);
+                        let taken = open.last().map_or(0, |open| match open.before_value {
+                            0 => open.marks + open.marks_of_key,
+                            key => key,
+                        });
                         let before = name.len();
                         let from = self.push_scalar(name, id, node, steps)?;
+                        let marks = width(name, before..from);
                         if node.is_text() {
                             let spaces = open.len() * 4;
-                            self.break_lines(name, [before, from], key, spaces, steps)?;
+                            self.break_lines(name, [before, from], taken, spaces, steps)?;
+                        }
+                        if let Some(list) = open.last_mut().filter(|open| !open.is_mapping) {
+                            list.marks += marks;
                         }
                         continue;
                     }
@@ -592,10 +599,19 @@ impl<'s> Properties<'s> {
                     name.pop();
                     push_line(name, open.len() * 4, steps)?;
                 }
+                let before = name.len();
                 if !open.is_empty() {
                     self.push_marks(name, id, if is_mapping { "!!map" } else { "!!seq" })?;
                 }
                 let start = name.len();
+                let own = width(name, before..start);
+                let around = open.last().map_or(0, |open| open.marks + open.marks_of_key);
+                let marks = own + around;
+                match open.last_mut() {
+                    Some(list) if !list.is_mapping => list.marks += own,
+                    Some(mapping) if mapping.is_in_key.is_some() => mapping.marks_of_key = own,
+                    _ => {}
+                }
                 push(name, if is_mapping { "{" } else { "[" })?;
                 let is_flow = !self.is_block(id);
                 let is_pair = !is_flow && open.last().is_some_and(|open| open.is_flow);
@@ -616,6 +632,8 @@ impl<'s> Properties<'s> {
                     has_lines: false,
                     is_in_key: None,
                     before_value: 0,
+                    marks,
+                    marks_of_key: 0,
                 });
                 count += 1;
                 if !is_second {
@@ -629,7 +647,8 @@ impl<'s> Properties<'s> {
             };
             if let Some([key, value]) = last.is_in_key.take() {
                 (last.is_after_key, last.before_value) = (false, 0);
-                let (has_value, _) = self.end_key(name, [key, value], true, depth, steps)?;
+                let place = [depth, last.marks];
+                let (has_value, ..) = self.end_key(name, [key, value], true, place, steps)?;
                 next = has_value.then_some(value);
                 continue;
             }
@@ -689,6 +708,7 @@ impl<'s> Properties<'s> {
             }
             next = Some(*value);
             if last.is_mapping {
+                last.marks_of_key = 0;
                 let key_node = self.node(*key);
                 let is_block = key_node.is_some_and(|key| key.was == Was::Block);
                 let is_marked = is_block || key_node.is_some_and(Node::is_alias);
@@ -699,30 +719,32 @@ impl<'s> Properties<'s> {
                     continue;
                 }
                 let from = name.len();
-                let (has_value, width) =
-                    self.end_key(name, [*key, *value], is_marked, depth, steps)?;
+                let (has_value, width, marks_of_key) =
+                    self.end_key(name, [*key, *value], is_marked, [depth, last.marks], steps)?;
                 let written = name.get(from..).unwrap_or_default();
                 last.is_after_key = has_value && !written.contains('\n');
-                last.before_value = width;
+                (last.before_value, last.marks_of_key) = (width, marks_of_key);
                 next = next.filter(|_| has_value);
             }
         }
     }
 
     /// The key, if it is no list and no mapping, for which `is_marked` says whether it is after a `?`, and what is up to its
-    /// value. `depth` is the indentation of what is in the key, if it has lines. Says whether there is a value, and how
-    /// much is before that on the line, which also counts if a comment is in between.
+    /// value. `depth` is the indentation of what is in the key, if it has lines, and `marks` as in `Open`. Says whether
+    /// there is a value, how much is before that on the line, which also counts if a comment is in between, and how wide
+    /// the marks of the key are.
     fn end_key(
         &self,
         name: &mut String,
         [key, value]: [u32; 2],
         is_marked: bool,
-        depth: usize,
+        [depth, marks]: [usize; 2],
         steps: &mut Steps,
-    ) -> Read<(bool, usize)> {
+    ) -> Read<(bool, usize, usize)> {
         let Some(node) = self.node(key) else {
-            return Ok((false, 0));
+            return Ok((false, 0, 0));
         };
+        let mut marks_of_key = 0;
         let has_marks = self.marks_of(value) != [None; 2];
         let has_value = has_marks || self.node(value).is_some_and(|node| node.start < node.end);
         // Nothing can also have a `:` before it, which the name has too.
@@ -734,15 +756,16 @@ impl<'s> Properties<'s> {
         let before = name.len();
         if node.is_alias() || !is_marked {
             let from = self.push_scalar(name, key, node, steps)?;
+            marks_of_key = width(name, before..from);
             if !has_colon && name.len() == before {
                 push(name, "?")?;
             }
             if !has_colon && node.is_text() {
-                self.break_lines(name, [before, from], 0, depth, steps)?;
+                self.break_lines(name, [before, from], marks, depth, steps)?;
             }
         }
         if !has_colon {
-            return Ok((false, 0));
+            return Ok((false, 0, 0));
         }
         if is_marked {
             push_line(name, depth - 2, steps)?;
@@ -764,7 +787,7 @@ impl<'s> Properties<'s> {
                 push(name, " ")?;
             }
         }
-        Ok((has_value, width))
+        Ok((has_value, width, marks_of_key))
     }
 
     /// Of a key that was a list or a mapping, this is that.
@@ -812,7 +835,8 @@ impl<'s> Properties<'s> {
     }
 
     /// Breaks the text behind `from`, if it is too long: at single spaces, and in double quotes also in a word, with a `\`
-    /// at the end of the line. `before` is where its anchor and its tag start, and `key` how wide the key before it is.
+    /// at the end of the line. `before` is where its anchor and its tag start, and `taken` how wide the key before it is, or the
+    /// marks around it.
     ///
     /// As the package does it. But it writes the line endings of a text in double quotes as they are, breaks characters
     /// of two halves in the middle, and writes `undefined` where a first line has no room, all of which it does not here.
@@ -820,7 +844,7 @@ impl<'s> Properties<'s> {
         &self,
         name: &mut String,
         [before, from]: [usize; 2],
-        key: usize,
+        taken: usize,
         spaces: usize,
         steps: &mut Steps,
     ) -> Read<()> {
@@ -831,7 +855,7 @@ impl<'s> Properties<'s> {
             return Ok(());
         }
         let marks = name.get(before..from).unwrap_or_default();
-        let taken = key + marks.encode_utf16().count();
+        let taken = taken + marks.encode_utf16().count();
         let is_own_line = taken > WIDEST - LEAST_ROOM;
         let first = if is_own_line || taken == 0 {
             spaces
@@ -971,6 +995,11 @@ struct Open<'a> {
     is_in_key: Option<[u32; 2]>,
     /// How wide the key is that its next part comes after, with its `: `.
     before_value: usize,
+    /// How wide the anchors and tags are of all that it is in, and in a list also those of the items before. The package
+    /// leaves room for them in the first line of a text, by a capture that is not in the corpus yet.
+    marks: usize,
+    /// The same of the key of its next part.
+    marks_of_key: usize,
     /// Something in it cannot be on one line with the rest.
     has_lines: bool,
 }
@@ -999,6 +1028,11 @@ enum Gap {
     BelowNothing,
     /// Its key.
     Value,
+}
+
+fn width(name: &str, part: std::ops::Range<usize>) -> usize {
+    let part = name.get(part).unwrap_or_default();
+    part.encode_utf16().count()
 }
 
 fn lines(text: &str) -> impl Iterator<Item = &str> {

@@ -674,6 +674,45 @@ fn names_of_keys_have_lines() {
         &format!("{{{long} {end}: 1}}"),
         &format!("{{\n  {long} {end}: 1\n}}"),
     );
+    // An anchor or a tag takes from the first line also what is in its list, or behind it in the same. Captured, but not
+    // in the corpus yet. The others are by the package.
+    let text = "bb xxxxxxxxxxxxxxx xxxxxxxxxxxxxxxxxxxxxxxx long word a q-z";
+    check_name(
+        &format!("[[[[[&x [{text}]]]]]]"),
+        &format!("[\n  [\n      [ [ [ &x [ {text} ] ] ] ]\n    ]\n]"),
+    );
+    check_name(
+        &format!("[&x [{long} ab]]"),
+        &format!("[\n  &x [\n      {long} ab\n    ]\n]"),
+    );
+    check_name(
+        &format!("{{&xyzuv a: [{long}]}}"),
+        &format!(
+            "{{\n  &xyzuv a:\n    [\n      {}\n        abcd\n    ]\n}}",
+            word(14)
+        ),
+    );
+    check_name(
+        &format!("[&xyz [&ab [{long}]]]"),
+        &format!(
+            "[\n  &xyz [\n      &ab [\n          {}\n            abcd\n        ]\n    ]\n]",
+            word(14)
+        ),
+    );
+    check_name(
+        &format!("[&xyzuv b, [{long}]]"),
+        &format!(
+            "[\n  &xyzuv b,\n  [\n      {}\n        abcd\n    ]\n]",
+            word(14)
+        ),
+    );
+    check_name(
+        &format!("[&xyzuv {{a: [{long}]}}]"),
+        &format!(
+            "[\n  &xyzuv {{\n      a:\n        [\n          {}\n            abcd\n        ]\n    }}\n]",
+            word(14)
+        ),
+    );
     let word = "a".repeat(90);
     check_name(
         &format!("[a {word} b c, b]"),
