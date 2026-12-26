@@ -2,6 +2,7 @@
 
 use crate::source::{Steps, offset};
 use crate::wikilink::normal_characters;
+use std::borrow::Cow;
 use std::cmp::Ordering;
 use std::ops::Range;
 
@@ -23,6 +24,16 @@ pub trait Resolver {
     ///
     /// None, as here, if there is none. Then the page has the element, but without its `src`.
     fn address(&self, _file: &str) -> Option<String> {
+        None
+    }
+
+    /// The text of a note that is embedded. `file` is a path that [`Resolver::file`] gave, with the end `.md`. A page can ask for the
+    /// same one many times, so it should not take long. [`Files`] gives paths in Unicode's form C and with a space for each U+00A0, which
+    /// need not be how the file system has them.
+    ///
+    /// None, as here, if it cannot be read, is no text, or is longer than `most` bytes. Then the page has a card with the name of the
+    /// file. Nobody asks for the note that the page is of, because its text is known.
+    fn text(&self, _file: &str, _most: usize) -> Option<Cow<'_, str>> {
         None
     }
 }
@@ -76,9 +87,14 @@ struct Node {
 }
 
 impl Files {
-    /// Of all paths, with `/` between their parts. Obsidian does not see what starts with a dot.
+    /// Of all paths, with `/` between their parts. Obsidian does not see what starts with a dot, nor a file whose name has no
+    /// ending, such as `Makefile`. A path is found in the form that Obsidian has, see [`Resolver::text`].
     pub fn new<'p>(paths: impl IntoIterator<Item = &'p str>) -> Self {
-        let is_seen = |path: &&str| !path.split('/').any(|part| part.starts_with('.'));
+        let is_seen = |path: &&str| {
+            let is_hidden = path.split('/').any(|part| part.starts_with('.'));
+            let (_, ending) = path.rsplit_once('.').unwrap_or_default();
+            !is_hidden && !ending.is_empty() && !ending.contains('/')
+        };
         let mut paths: Vec<_> = paths.into_iter().filter(is_seen).map(normal).collect();
         paths.sort_by_cached_key(|path| (path.encode_utf16().count(), path.clone()));
         let keys = Texts::new(paths.iter().map(|path| path.to_lowercase()));
@@ -419,7 +435,7 @@ mod tests {
     /// Not captured: no vault has such paths, but a caller can give them.
     #[test]
     fn a_path_can_start_with_a_slash() {
-        let files = Files::new(["/x.md", "y"]);
+        let files = Files::new(["/x.md", "y.md"]);
         assert_eq!(files.file("a/b.md", "x").as_deref(), Some("/x.md"));
         assert_eq!(files.file("b.md", ".//x").as_deref(), Some("/x.md"));
         // This one means `/y`.
@@ -451,6 +467,16 @@ mod tests {
             Some("xy/a.md")
         );
         assert_eq!(first(["xy/a.md", "wz/a.md"]).as_deref(), Some("wz/a.md"));
+    }
+
+    /// By trial captures, but for the last two. A file without an end is not there for Obsidian.
+    #[test]
+    fn a_file_needs_an_end() {
+        let files = Files::new(["Makefile", "30", "x.y/z", "a.", "b.c"]);
+        for link in ["Makefile", "30", "z", "x.y/z", "a.", "a"] {
+            assert_eq!(files.file("n.md", link), None, "{link}");
+        }
+        assert_eq!(files.file("n.md", "B.c").as_deref(), Some("b.c"));
     }
 
     /// What `Files` did before it had an index: the rules in the order of their words.
@@ -490,7 +516,7 @@ mod tests {
             let path = |next: &mut dyn FnMut(usize) -> usize, most: usize| {
                 let folders = 0..next(most);
                 let folders: String = folders.map(|_| NAMES[next(8)].to_string() + "/").collect();
-                folders + NAMES[next(8)]
+                folders + NAMES[next(8)] + ".c"
             };
             let paths: Vec<_> = (0..40).map(|_| path(&mut next, 5)).collect();
             let paths: Vec<_> = paths.iter().map(String::as_str).collect();
