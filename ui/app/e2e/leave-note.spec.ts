@@ -3,7 +3,7 @@ import { expect as expectSoon, test, type Page, type Route } from '@playwright/t
 // Pages are loaded again here, which takes a while when other tests run too.
 const expect = expectSoon.configure({ timeout: 20_000 });
 
-type Note = { body: string; hash: string; raw_frontmatter?: string };
+type Note = { body: string; hash: string; raw_frontmatter?: string; title?: string };
 
 /** A daemon with two vaults of two notes. It outlives the pages that a test opens. */
 class Daemon {
@@ -11,6 +11,20 @@ class Daemon {
 	/** Its answer to the next saves of notes, or 200. */
 	answer: (path: string) => number | Promise<number> = () => 200;
 	saves: string[] = [];
+	/** The texts of all saves, also of those without an answer. */
+	texts: string[] = [];
+	/** Its answer to who reads a note, or 200. */
+	readAnswer = 200;
+	/** How many reads of notes have their answer, also those of a note that is not there. */
+	reads = 0;
+	/** If set, who reads a note waits until its function here is called. */
+	heldReads: (() => void)[] | null = null;
+	/** The same for the list of notes. */
+	heldLists: (() => void)[] | null = null;
+	/** Whether to archive a note moves it. */
+	isMoving = false;
+	/** The title that a rule for archived notes sets. */
+	movedTitle: string | undefined;
 
 	constructor() {
 		for (const vault of ['made-up', 'other']) {
@@ -29,6 +43,20 @@ class Daemon {
 		await page.context().route(/^https?:\/\/[^/]+\/api\//, (route) => this.reply(route));
 	}
 
+	/** As the real one: it adds dates, and an end to the last line. */
+	write(id: string, content: string) {
+		const note = this.notes[id];
+		note.body = `${content.replace(/^---\n[^]*?\n---\n/, '').trimEnd()}\n`;
+		note.hash += '+';
+		note.raw_frontmatter = `updated: ${note.hash.length}`;
+	}
+
+	move(from: string, to: string) {
+		this.notes[`made-up/${to}.md`] = this.notes[`made-up/${from}.md`];
+		delete this.notes[`made-up/${from}.md`];
+		if (this.movedTitle) this.notes[`made-up/${to}.md`].title = this.movedTitle;
+	}
+
 	private async reply(route: Route) {
 		const url = decodeURIComponent(new URL(route.request().url()).pathname);
 		if (url.endsWith('/api/app/vaults')) {
@@ -42,14 +70,26 @@ class Daemon {
 		}
 		const [, vault, rest] = /\/api\/v\/([^/]+)\/(.*)$/.exec(url) ?? [];
 		if (rest === 'notes') {
+			const held = this.heldLists;
+			if (held) await new Promise<void>((resolve) => held.push(resolve));
 			return route.fulfill({
-				json: ['First', 'Second'].map((title) => ({ path: `${title}.md`, title, tags: [] }))
+				json: ['First', 'Second', 'Renamed']
+					.filter((title) => this.notes[`${vault}/${title}.md`])
+					.map((name) => {
+						const { title } = this.notes[`${vault}/${name}.md`];
+						const frontmatter = title ? { title } : null;
+						return { path: `${name}.md`, title: title ?? name, tags: [], frontmatter };
+					})
 			});
 		}
 		if (rest === 'route/apply') {
 			this.saves.push('archive');
+			if (this.isMoving) this.move('First', 'Renamed');
 			return route.fulfill({
-				json: { routed: 1, results: [{ from: 'First.md', to: 'Second.md' }] }
+				json: {
+					routed: 1,
+					results: [{ from: 'First.md', to: this.isMoving ? 'Renamed.md' : 'Second.md' }]
+				}
 			});
 		}
 		if (rest?.startsWith('html/')) {
@@ -60,12 +100,25 @@ class Daemon {
 		}
 		const id = rest?.startsWith('notes/') ? `${vault}/${rest.slice(6)}` : '';
 		const note = this.notes[id];
+		const path = id.slice((vault ?? '').length + 1);
+		if (!note && path) {
+			if (route.request().method() === 'PUT') this.saves.push(`${id} 404`);
+			else this.reads += 1;
+			return route.fulfill({ status: 404, json: { error: `Note not found: ${path}` } });
+		}
 		if (!note) return route.fulfill({ json: [] });
-		const path = id.slice(vault.length + 1);
 		if (route.request().method() !== 'PUT') {
-			return route.fulfill({ json: { path, frontmatter: null, tasks: [], ...note } });
+			const held = this.heldReads;
+			// What the note was when it was asked for.
+			const before = { ...note };
+			if (held) await new Promise<void>((resolve) => held.push(resolve));
+			this.reads += 1;
+			if (this.readAnswer !== 200) return route.fulfill({ status: this.readAnswer, json: {} });
+			const frontmatter = before.title ? { title: before.title } : null;
+			return route.fulfill({ json: { path, frontmatter, tasks: [], ...before } });
 		}
 		const { content, expected_hash } = route.request().postDataJSON();
+		this.texts.push(content);
 		let status = await this.answer(id);
 		if (status === 200 && expected_hash && expected_hash !== note.hash) status = 409;
 		this.saves.push(`${id} ${status}`);
@@ -73,10 +126,7 @@ class Daemon {
 		if (status !== 200) {
 			return route.fulfill({ status, json: { error: 'made up' } }).catch(() => {});
 		}
-		// As the real one: it adds dates, and an end to the last line.
-		note.body = `${content.replace(/^---\n[^]*?\n---\n/, '').trimEnd()}\n`;
-		note.hash += '+';
-		note.raw_frontmatter = `updated: ${note.hash.length}`;
+		this.write(id, content);
 		return route.fulfill({ json: { path, hash: note.hash } }).catch(() => {});
 	}
 }
@@ -514,6 +564,12 @@ test('two windows send what waits once, and both go on', async ({ page, context 
 	await type(page, ' of one');
 	await type(second, ' of two');
 	const retry = (window: Page) => window.getByText('Save failed - Click to retry');
+	// A window also shows it when only the other one gave up. Once each text was sent for the first
+	// time and three times again, no timer is left that could be faster than the click.
+	for (const name of ['First', 'Second']) {
+		const refused = () => daemon.saves.filter((save) => save === `made-up/${name}.md 503`);
+		await expect.poll(() => refused().length).toBe(4);
+	}
 	await expect(retry(page)).toBeVisible();
 	await expect(retry(second)).toBeVisible();
 
@@ -551,4 +607,416 @@ test('a text for a note that is gone says so', async ({ page }) => {
 	await page.getByText('Save failed - Click to retry').click();
 	await expect(notice(page)).toContainText('not there any more');
 	await expect(page.getByText('Save failed')).toHaveCount(0);
+});
+
+test.describe('a change of the open note that the page hears of', () => {
+	const id = 'made-up/First.md';
+	const banner = (page: Page) => page.getByText('changed on disk');
+
+	/** With an event stream that `tell` writes to, and saves that give up after 3 seconds. */
+	async function openWithEvents(page: Page) {
+		await page.addInitScript(() => {
+			const streams: EventTarget[] = [];
+			class Stream extends EventTarget {
+				onopen: (() => void) | null = null;
+				onerror: (() => void) | null = null;
+				constructor() {
+					super();
+					streams.push(this);
+					setTimeout(() => this.onopen?.(), 0);
+				}
+				close() {}
+			}
+			const tell = (data: string) =>
+				streams.at(-1)?.dispatchEvent(new MessageEvent(JSON.parse(data).type, { data }));
+			const disconnect = () => (streams.at(-1) as Stream).onerror?.();
+			Object.assign(window, { EventSource: Stream, streams, tell, disconnect });
+			const timeout = AbortSignal.timeout.bind(AbortSignal);
+			AbortSignal.timeout = (ms) => timeout(Math.min(ms, 3000));
+		});
+		const daemon = await open(page);
+		// The page listens only once it has the list of notes.
+		await page.waitForFunction(
+			() => (window as unknown as { streams: EventTarget[] }).streams.length > 0
+		);
+		// The real one often tells the same change twice.
+		const tell = (
+			type = 'note.updated',
+			path = 'First.md',
+			hash = daemon.notes[id]?.hash
+		) =>
+			page.evaluate(
+				(data) => {
+					const { tell } = window as unknown as { tell: (data: string) => void };
+					tell(data);
+					tell(data);
+				},
+				JSON.stringify({
+					vault: 'made-up',
+					type,
+					path,
+					timestamp: '',
+					hash: type === 'note.deleted' ? undefined : hash
+				})
+			);
+		return { daemon, tell };
+	}
+
+	/**
+	 * `tell` tells twice, which makes two looks at the disk, one after the other. Waits until both
+	 * have their answer, so that none of them sees what the test does next. No list may come
+	 * meanwhile, as it can lead to one more look.
+	 */
+	async function tellAndLook(daemon: Daemon, tell: () => Promise<void>) {
+		daemon.heldLists = [];
+		const { reads } = daemon;
+		await tell();
+		await expect.poll(() => daemon.reads).toBe(reads + 2);
+	}
+
+	/** The daemon writes the text at the last moment, and its answer is lost. */
+	async function saveWithoutAnswer(page: Page, daemon: Daemon) {
+		daemon.answer = () => new Promise(() => {});
+		await type(page, ' one');
+		await expect.poll(() => daemon.texts.length).toBe(1);
+		daemon.answer = () => 200;
+	}
+
+	for (const more of ['', ' two']) {
+		test(`it is the own text, late, and ${more ? 'more' : 'nothing'} was typed`, async ({ page }) => {
+			const { daemon, tell } = await openWithEvents(page);
+			await saveWithoutAnswer(page, daemon);
+			if (more) await type(page, more);
+			daemon.write(id, daemon.texts[0]);
+			await tell();
+			await expect.poll(() => daemon.texts.length, { timeout: 15_000 }).toBeGreaterThan(1);
+			await expect.poll(() => daemon.text(id)).toBe(`first one${more}`);
+			await page.waitForTimeout(1500);
+			await expect(editor(page)).toContainText(`first one${more}`);
+			await expect(banner(page)).toHaveCount(0);
+			await expect(page.getByRole('alert')).toHaveCount(0);
+			await type(page, ' three');
+			await expect.poll(() => daemon.text(id)).toBe(`first one${more} three`);
+			await expect(banner(page)).toHaveCount(0);
+		});
+	}
+
+	test('others changed the own late text', async ({ page }) => {
+		const { daemon, tell } = await openWithEvents(page);
+		await saveWithoutAnswer(page, daemon);
+		await type(page, ' two');
+		daemon.write(id, daemon.texts[0]);
+		await tell();
+		daemon.write(id, 'first one, and theirs');
+		await tell();
+		await expect(banner(page)).toBeVisible();
+		await page.waitForTimeout(4000);
+		await expect(banner(page)).toBeVisible();
+		await expect(editor(page)).toHaveText('first one two');
+		expect(daemon.text(id)).toBe('first one, and theirs');
+	});
+
+	test('another window saved what this one could not', async ({ page }) => {
+		const { daemon, tell } = await openWithEvents(page);
+		daemon.answer = () => 503;
+		await type(page, ' one');
+		await expect(page.getByText('Save failed - Click to retry')).toBeVisible();
+		daemon.answer = () => 200;
+		daemon.write(id, daemon.texts[0]);
+		await tell();
+		await page.waitForTimeout(1000);
+		await expect(banner(page)).toHaveCount(0);
+		await type(page, ' two');
+		await expect.poll(() => daemon.text(id)).toBe('first one two');
+		await expect(banner(page)).toHaveCount(0);
+	});
+
+	test('it cannot be read at first, and the editor stays', async ({ page }) => {
+		const { daemon, tell } = await openWithEvents(page);
+		daemon.write(id, 'theirs');
+		daemon.readAnswer = 500;
+		await tellAndLook(daemon, tell);
+		await expect(page.getByRole('alert')).toBeVisible();
+		await expect(editor(page)).toHaveText('first');
+		daemon.readAnswer = 200;
+		await page.getByRole('alert').getByRole('button').first().click();
+		await expect(editor(page)).toContainText('theirs');
+		await expect(page.getByRole('alert')).toHaveCount(0);
+	});
+
+	test('a reload that fails leaves the text and the choice', async ({ page }) => {
+		const { daemon, tell } = await openWithEvents(page);
+		daemon.answer = () => 422;
+		await type(page, ' mine');
+		await expect(page.getByRole('alert')).toBeVisible();
+		daemon.write(id, 'theirs');
+		await tellAndLook(daemon, tell);
+		await expect(banner(page)).toBeVisible();
+		daemon.readAnswer = 500;
+		await page.getByRole('button', { name: 'Reload' }).click();
+		await expect(page.getByText('trying to open this note')).toBeVisible();
+		await expect(editor(page)).toHaveText('first mine');
+		await expect(banner(page)).toBeVisible();
+		daemon.readAnswer = 200;
+		await page.getByRole('button', { name: 'Reload' }).click();
+		await expect(editor(page)).toContainText('theirs');
+		await expect(banner(page)).toHaveCount(0);
+		await expect(notice(page)).toHaveCount(0);
+	});
+
+	test('what is typed while the note is read again stays', async ({ page }) => {
+		const { daemon, tell } = await openWithEvents(page);
+		daemon.write(id, 'theirs');
+		const held: (() => void)[] = (daemon.heldReads = []);
+		const answer = async () => {
+			await expect.poll(() => held.length).toBeGreaterThan(0);
+			// All that ask for the same reason.
+			await page.waitForTimeout(500);
+			for (const go of held.splice(0)) go();
+		};
+		await tell();
+		// First comes the look. Only then the editor reads the note.
+		await answer();
+		await expect.poll(() => held.length).toBeGreaterThan(0);
+		await type(page, ' mine');
+		await answer();
+		daemon.heldReads = null;
+		for (const go of held) go();
+		await expect(banner(page)).toBeVisible();
+		await expect(editor(page)).toHaveText('first mine');
+		expect(daemon.text(id)).toBe('theirs');
+	});
+
+	const gone = (page: Page) => page.getByText('This note is not there any more');
+
+	for (const [how, type_, path] of [
+		['deleted', 'note.deleted', 'First.md'],
+		['renamed', 'note.moved', 'Renamed.md']
+	]) {
+		test(`it says at once that the note was ${how}`, async ({ page }) => {
+			const { daemon, tell } = await openWithEvents(page);
+			const note = daemon.notes[id];
+			delete daemon.notes[id];
+			if (how === 'renamed') daemon.notes['made-up/Renamed.md'] = note;
+			await tell(type_, path);
+			await expect(gone(page)).toBeVisible();
+			await expect(editor(page)).toHaveText('first');
+			expect(daemon.saves).toEqual([]);
+
+			await type(page, ' more');
+			await expect.poll(() => daemon.saves).toContain(`${id} 404`);
+			await page.waitForTimeout(1500);
+			await expect(gone(page)).toBeVisible();
+			await expect(page.getByText('Version mismatch')).toHaveCount(0);
+			await expect(page.getByRole('alert')).toHaveCount(1);
+			await expect(editor(page)).toHaveText('first more');
+			expect(daemon.notes[id]).toBeUndefined();
+
+			await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
+			await page.getByRole('button', { name: 'Copy text' }).click();
+			expect(await page.evaluate(() => navigator.clipboard.readText())).toBe('first more');
+
+			await page.getByRole('tab', { name: 'Second' }).click();
+			await expect(notice(page)).toContainText('not there any more');
+			expect(daemon.notes[id]).toBeUndefined();
+		});
+	}
+
+	test('it goes on when the note is back', async ({ page }) => {
+		const { daemon, tell } = await openWithEvents(page);
+		const note = daemon.notes[id];
+		delete daemon.notes[id];
+		await tellAndLook(daemon, () => tell('note.deleted'));
+		await expect(gone(page)).toBeVisible();
+		await type(page, ' more');
+		await expect.poll(() => daemon.saves).toContain(`${id} 404`);
+		daemon.notes[id] = note;
+		await tell('note.created');
+		await expect.poll(() => daemon.text(id)).toBe('first more');
+		await expect(gone(page)).toHaveCount(0);
+	});
+
+	test('it is back while nobody could tell', async ({ page }) => {
+		const { daemon, tell } = await openWithEvents(page);
+		const note = daemon.notes[id];
+		delete daemon.notes[id];
+		await tellAndLook(daemon, () => tell('note.deleted'));
+		await expect(gone(page)).toBeVisible();
+		daemon.heldLists = null;
+		daemon.notes[id] = note;
+		await page.evaluate(() => (window as unknown as { disconnect: () => void }).disconnect());
+		await expect(gone(page)).toHaveCount(0);
+		await expect(editor(page)).toHaveText('first');
+	});
+
+	test('it is deleted while a change is loaded', async ({ page }) => {
+		const { daemon, tell } = await openWithEvents(page);
+		daemon.write(id, 'theirs');
+		const held: (() => void)[] = (daemon.heldReads = []);
+		await tell();
+		await expect.poll(() => held.length).toBeGreaterThan(0);
+		await page.waitForTimeout(500);
+		for (const go of held.splice(0)) go();
+		// Now the editor reads the change.
+		await expect.poll(() => held.length).toBeGreaterThan(0);
+		await page.waitForTimeout(500);
+		daemon.heldReads = null;
+		delete daemon.notes[id];
+		await tell('note.deleted');
+		await expect(gone(page)).toBeVisible();
+		for (const go of held) go();
+		await page.waitForTimeout(1000);
+		await expect(gone(page)).toBeVisible();
+		await expect(editor(page)).toHaveText('first');
+	});
+
+	test('it is deleted while a save has no answer', async ({ page }) => {
+		const { daemon, tell } = await openWithEvents(page);
+		// Longer than this test waits.
+		await page.evaluate(() => (AbortSignal.timeout = () => new AbortController().signal));
+		daemon.answer = () => new Promise(() => {});
+		await type(page, ' one');
+		await expect.poll(() => daemon.texts.length).toBe(1);
+		delete daemon.notes[id];
+		await tell('note.deleted');
+		await expect(gone(page)).toBeVisible({ timeout: 5_000 });
+		await expect(editor(page)).toHaveText('first one');
+	});
+
+	test('it is archived here, and the list never comes', async ({ page }) => {
+		const { daemon, tell } = await openWithEvents(page);
+		daemon.isMoving = true;
+		daemon.heldLists = [];
+		await editor(page).click();
+		await page.keyboard.press('Meta+Shift+a');
+		await expect(page.getByRole('tab', { name: 'Renamed' })).toBeVisible({ timeout: 5_000 });
+		await tell('note.deleted');
+		await expect(editor(page)).toHaveText('first');
+		await type(page, ' more');
+		await expect.poll(() => daemon.text('made-up/Renamed.md')).toBe('first more');
+		await expect(page.getByRole('alert')).toHaveCount(0);
+		expect(daemon.notes[id]).toBeUndefined();
+	});
+
+	test('it is archived here, which gives it another title', async ({ page }) => {
+		const { daemon, tell } = await openWithEvents(page);
+		daemon.notes[id].title = 'Before';
+		await tell('note.updated', 'First.md');
+		await expect(page.locator('#left-sidebar').getByText('Before').first()).toBeVisible();
+		daemon.isMoving = true;
+		daemon.movedTitle = 'After';
+		daemon.heldLists = [];
+		await editor(page).click();
+		await page.keyboard.press('Meta+Shift+a');
+		await expect(page.getByRole('tab', { name: 'After' })).toBeVisible({ timeout: 5_000 });
+		const viewed = await page.evaluate(() => localStorage.getItem('notesmith:recently-viewed'));
+		expect(JSON.parse(viewed ?? '')['made-up'][0]).toMatchObject({
+			path: 'Renamed.md',
+			title: 'After'
+		});
+	});
+
+	test('it changes once more after “Keep mine”', async ({ page }) => {
+		const { daemon, tell } = await openWithEvents(page);
+		const first = daemon.notes[id];
+		daemon.readAnswer = 500;
+		Object.assign(first, { body: 'theirs', hash: 'theirs' });
+		await type(page, ' mine');
+		await expect(banner(page)).toBeVisible();
+		await page.waitForTimeout(500);
+		const saves = daemon.saves.length;
+
+		daemon.readAnswer = 200;
+		const held: (() => void)[] = (daemon.heldReads = []);
+		Object.assign(first, { body: 'theirs again', hash: 'theirs-again' });
+		await page.getByRole('button', { name: 'Keep mine' }).click();
+		await expect.poll(() => held.length).toBe(1);
+		await tell();
+		await expect.poll(() => held.length).toBe(2);
+		// The version is known before the look at the disk ends.
+		held[0]();
+		await page.waitForTimeout(1500);
+		expect(daemon.saves).toHaveLength(saves);
+		daemon.heldReads = null;
+		held[1]();
+		await page.waitForTimeout(1500);
+		await expect(banner(page)).toBeVisible();
+		await expect(editor(page)).toHaveText('first mine');
+		expect(first.body).toBe('theirs again');
+
+		// Now the user knows of it.
+		await page.getByRole('button', { name: 'Keep mine' }).click();
+		await expect.poll(() => daemon.text(id)).toBe('first mine');
+	});
+
+	test('a late event of an own save, and the note cannot be read', async ({ page }) => {
+		const { daemon, tell } = await openWithEvents(page);
+		await type(page, ' one');
+		await expect.poll(() => daemon.text(id)).toBe('first one');
+		const { hash } = daemon.notes[id];
+		await type(page, ' two');
+		await expect.poll(() => daemon.text(id)).toBe('first one two');
+		await expect(page.locator('.dirty-dot')).toHaveCount(0);
+
+		// Two looks: one waits for its answer here, and one for the first.
+		daemon.heldLists = [];
+		const held: (() => void)[] = (daemon.heldReads = []);
+		const { reads } = daemon;
+		await tell('note.updated', 'First.md', hash);
+		await expect.poll(() => held.length).toBe(1);
+		let save = () => {};
+		daemon.answer = () => new Promise((resolve) => (save = () => resolve(200)));
+		daemon.readAnswer = 500;
+		daemon.heldReads = null;
+		await type(page, ' three');
+		held[0]();
+		await expect.poll(() => daemon.reads).toBe(reads + 2);
+		await expect(page.getByRole('alert')).toContainText('check this note on the disk');
+		await expect(banner(page)).toHaveCount(0);
+		await expect.poll(() => daemon.texts.at(-1)).toContain('first one two three');
+		save();
+		await expect.poll(() => daemon.text(id)).toBe('first one two three');
+		// Looks again after the save, which also fails.
+		await expect.poll(() => daemon.reads).toBe(reads + 3);
+		await expect(page.getByRole('alert')).toContainText('check this note on the disk');
+		await expect(banner(page)).toHaveCount(0);
+		daemon.readAnswer = 200;
+		await page.getByRole('button', { name: 'Try again' }).click();
+		await expect(page.getByRole('alert')).toHaveCount(0);
+		await expect(banner(page)).toHaveCount(0);
+	});
+
+	test('it is deleted while it is opened', async ({ page }) => {
+		const { daemon, tell } = await openWithEvents(page);
+		const held: (() => void)[] = (daemon.heldReads = []);
+		await page.getByRole('tab', { name: 'Second' }).click();
+		await expect.poll(() => held.length).toBeGreaterThan(0);
+		await page.waitForTimeout(500);
+		daemon.heldLists = [];
+		delete daemon.notes['made-up/Second.md'];
+		await tell('note.deleted', 'Second.md');
+		daemon.heldReads = null;
+		for (const go of held) go();
+		await expect(editor(page)).toHaveText('second');
+		await expect(gone(page)).toBeVisible();
+	});
+
+	test('it is back after it could not be opened', async ({ page }) => {
+		const { daemon, tell } = await openWithEvents(page);
+		const second = 'made-up/Second.md';
+		const note = daemon.notes[second];
+		delete daemon.notes[second];
+		await page.getByRole('tab', { name: 'Second' }).click();
+		await expect(page.getByRole('alert')).toContainText('does not find this note any more');
+		daemon.notes[second] = note;
+		await tell('note.created', 'Second.md');
+		await expect(editor(page)).toHaveText('second');
+	});
+
+	test('a note that is gone before it is opened', async ({ page }) => {
+		const { daemon } = await openWithEvents(page);
+		delete daemon.notes['made-up/Second.md'];
+		await page.getByRole('tab', { name: 'Second' }).click();
+		await expect(page.getByRole('alert')).toContainText('does not find this note any more');
+	});
 });

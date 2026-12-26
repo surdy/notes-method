@@ -35,6 +35,7 @@ export function renameNoteWhenSaved(
 	vault: string,
 	path: string,
 	name: string,
+	open: (response: RenameNoteResponse) => void,
 	{
 		rename = renameNote,
 		hasUnsaved = (vault: string, isAsked: (path: string) => boolean) =>
@@ -44,7 +45,8 @@ export function renameNoteWhenSaved(
 	return renameWhenSaved({
 		isMoved: (candidate) => candidate === path,
 		hasUnsaved: (isMoved) => hasUnsaved(vault, isMoved),
-		rename: () => rename(vault, path, name)
+		rename: () => rename(vault, path, name),
+		open
 	});
 }
 

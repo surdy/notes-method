@@ -94,6 +94,8 @@ fn anywhere_else_it_is_text() {
     check("%%\na ^b", &[("b", "s0 0:0-1:4")]);
     check("%%\n\n^e", &[("e", "s0 0:0-2:2")]);
     check("- a\n  %%\n  b ^c\n", &[("c", "i0 0:0-2:6")]);
+    check("> %%\n> a ^b\n\nc\n", &[("b", "s0 0:0-1:6")]);
+    check("> %%\n> a ^b\n>\n", &[]);
     check("%%\na ^b%%\n", &[("b", "s0 0:0-1:6")]);
     for source in ["c %%^a%%\n", "c %% ^a%%\n", "%% ^a%% b\n"] {
         assert_eq!(ids(source).len(), 1, "{source:?}");

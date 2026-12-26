@@ -1029,6 +1029,8 @@ fn text_of(page: &str) -> String {
             "<strong>",
             "</strong>",
             "<del>",
+            "<mark data-highlight=\"\">",
+            "</mark>",
             "</del>",
             "<table>",
             "</table>",
@@ -1041,7 +1043,13 @@ fn text_of(page: &str) -> String {
             "</th>",
             "</td>",
             "<div class=\"mermaid node-insert-event\">",
+            "<div class=\"math math-block is-loaded\">",
             "</div>",
+            "<span class=\"math math-block is-loaded\">",
+            "<span class=\"math math-inline is-loaded\">",
+            "</span>",
+            "</sup>",
+            "</section>",
         ];
         if let Some(tag) = tags.iter().find(|tag| rest.starts_with(**tag)) {
             rest = &rest[tag.len()..];
@@ -1084,6 +1092,23 @@ fn text_of(page: &str) -> String {
         if let Some(link) = rest.strip_prefix("<a ").or(rest.strip_prefix("<img ")) {
             let (attributes, after) = link.split_once('>').unwrap();
             check_attributes(rest.starts_with("<img"), attributes);
+            rest = after;
+            continue;
+        }
+        // Those of footnotes, with nothing in them that is from the note.
+        let footnote = [
+            "<sup class=\"footnote-ref\"",
+            "<sup id=\"fnref-",
+            "<section class=\"footnotes\">",
+            "<div class=\"footnotes\">",
+            "<li data-footnote-id=\"fn-",
+            "<li id=\"fn-",
+        ];
+        if footnote.iter().any(|tag| rest.starts_with(tag)) {
+            let (tag, after) = rest.split_once('>').unwrap();
+            let is_plain =
+                |it: char| it.is_ascii_alphanumeric() || matches!(it, '<' | ' ' | '=' | '"' | '-');
+            assert!(tag.chars().all(is_plain), "{tag}");
             rest = after;
             continue;
         }
@@ -1130,7 +1155,9 @@ fn check_attributes(is_image: bool, attributes: &str) {
         }
         names.push(name);
     }
-    let known: [&[&str]; 4] = [
+    let known: [&[&str]; 6] = [
+        &["class", "href", "data-footref", "target", "rel"],
+        &["href", "class", "target", "rel"],
         &[
             "class",
             "href",
@@ -1152,7 +1179,7 @@ fn check_attributes(is_image: bool, attributes: &str) {
         ],
         &["src", "alt", "title", "width", "height", "referrerpolicy"],
     ];
-    let known = if is_image { &known[3..] } else { &known[..3] };
+    let known = if is_image { &known[5..] } else { &known[..5] };
     let is_known = |known: &&[&str]| {
         let mut known = known.iter();
         names.iter().all(|name| known.any(|it| it == name))
@@ -1177,6 +1204,87 @@ fn check_elements(page: &str) {
         }
     }
     assert_eq!(open, [""; 0], "{page}");
+}
+
+/// Each link to a footnote leads to one, and no id is there twice, but for those of references in the second list,
+/// which is a guess.
+fn check_footnotes(page: &str) {
+    let all = |start: &str| -> Vec<String> {
+        let found = page.split(start).skip(1);
+        let mut found: Vec<_> = found
+            .map(|it| it.split_once('"').unwrap().0.to_string())
+            .collect();
+        found.sort_unstable();
+        found
+    };
+    let ids = all(" id=\"");
+    let mut once = ids.iter().filter(|it| it.len() > 20);
+    let mut last = "";
+    assert!(
+        once.all(|it| std::mem::replace(&mut last, it) != it),
+        "{page}"
+    );
+    for address in all(" href=\"#fn-") {
+        let id = format!("fn-{address}");
+        assert!(ids.binary_search(&id).is_ok(), "{address}\n{page}");
+    }
+}
+
+#[test]
+fn hostile_footnotes() {
+    const PIECES: [&str; 32] = [
+        "[^1]",
+        "[^1]",
+        "[^2]",
+        "[^<b>\"]",
+        "^[",
+        "^[",
+        "^[",
+        "]",
+        "]",
+        "\n\n[^1]: ",
+        "\n\n[^2]: ",
+        "\n[^<b>\"]: ",
+        "\n    ",
+        "\n\n    ",
+        "\n",
+        "\n- ",
+        "\n> ",
+        "\n\n",
+        "[",
+        "](c)",
+        "[[d]]",
+        "*",
+        "~~",
+        "`",
+        "%%",
+        "==",
+        "$",
+        "<b c='`'>",
+        "|",
+        "\n|-\n",
+        "a",
+        "\\",
+    ];
+    let mut state = 0x2545_F491_4F6C_DD1D_u64;
+    let mut next = |below: usize| {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        (state % below as u64) as usize
+    };
+    let mut both = 0;
+    for _ in 0..20_000 {
+        let source: String = (0..2 + next(24))
+            .map(|_| PIECES[next(PIECES.len())])
+            .collect();
+        let page = page(&source, false);
+        text_of(&page);
+        check_elements(&page);
+        check_footnotes(&page);
+        both += usize::from(page.contains("<div class=\"footnotes\">"));
+    }
+    assert!(both > 100, "{both}");
 }
 
 /// Of those that are in these tests.
@@ -1410,10 +1518,14 @@ fn hostile_notes_stay_text() {
 #[test]
 fn hard_patterns() {
     for (_, source) in [common::all(3_000), common::deep(3_000)].concat() {
-        let expected = visible(&text_of_note(&source));
         let page = page(&source, false);
-        assert_eq!(visible(&text_of(&page)), expected);
+        let text = visible(&text_of(&page));
+        // That of footnotes is elsewhere on the page.
+        if !source.contains("[^") && !source.contains("^[") {
+            assert_eq!(text, visible(&text_of_note(&source)));
+        }
         check_elements(&page);
+        check_footnotes(&page);
     }
 }
 

@@ -319,12 +319,13 @@ fn pages() {
             peak <= 3 * page + 2 * text.len() + 1024,
             "{name} takes {peak}"
         );
-        // An empty heading of two bytes is in two lists. The links of any note may have 8 MiB.
-        let most = 47.0_f64.max(8.0 * f64::from(1 << 20) / text.len() as f64 + 9.0);
+        // An empty footnote of three bytes is in two lists. The links of any note may have 8 MiB.
+        let most = 56.0_f64.max(8.0 * f64::from(1 << 20) / text.len() as f64 + 9.0);
         assert!(metadata <= most, "{name} takes {metadata} for its metadata");
         longest = longest.max(ratio);
     }
-    assert!(longest <= 80.0, "{longest}");
+    // Empty footnotes.
+    assert!(longest <= 150.0, "{longest}");
     let (page, peak, _) = take(&"\ta\n~~~\n~~~\n".repeat(200_000));
     assert_eq!(page, Err(Refusal::TooMuchHtml));
     assert!(peak <= 256 << 20, "{peak}");

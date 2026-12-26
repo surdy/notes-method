@@ -1,0 +1,23 @@
+{
+ "cache": {
+  "sections": [
+   {
+    "type": "table",
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 1, "col": 5, "offset": 11}
+    }
+   },
+   {
+    "type": "paragraph",
+    "position": {
+     "start": {"line": 2, "col": 0, "offset": 12},
+     "end": {"line": 2, "col": 4, "offset": 16}
+    }
+   }
+  ],
+  "v": 2
+ },
+ "resolvedLinks": {},
+ "unresolvedLinks": {}
+}

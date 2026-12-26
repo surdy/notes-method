@@ -192,6 +192,9 @@ fn short_node(note: &Document, id: NodeId) -> String {
         Kind::TableColumn(_) => format!("⟨{text}⟩"),
         Kind::IndentedCode | Kind::FencedCode => format!("[{}]", children()),
         Kind::CodeSpan => format!("<{}>", children()),
+        Kind::Math { is_display: false } => format!("∑{}∑", children()),
+        Kind::Math { is_display: true } => format!("∑∑{}∑∑", children()),
+        Kind::MathBlock => format!("∫{}∫", children()),
         Kind::Escape => text.replace('\\', "^"),
         Kind::Entity => format!("‘{text}’"),
         Kind::Wikilink => format!("{{{}}}", children()),
@@ -207,6 +210,10 @@ fn short_node(note: &Document, id: NodeId) -> String {
         Kind::Emphasis => format!("/{}/", children()),
         Kind::Strong => format!("+{}+", children()),
         Kind::Strikethrough => format!("-{}-", children()),
+        Kind::FootnoteReference => format!("‹{text}›"),
+        Kind::InlineFootnote => format!("‹^{}›", children()),
+        Kind::FootnoteDefinition => format!("‹{} {}›", text.split(']').next().unwrap(), children()),
+        Kind::Highlight => format!("={}=", children()),
         Kind::Link | Kind::Definition => format!("⦅{}⦆", children()),
         Kind::Image => format!("!⦅{}⦆", children()),
         Kind::Reference | Kind::ImageReference => {
@@ -688,80 +695,245 @@ fn what_starts_first_counts_beside_a_comment() {
     );
     // Nor over its end that comes after what is in it: in-link-text/comment--with-spaces-wikilink
     assert_eq!(short("%%a [[b]]%% [[c|%% d %%]]"), "⟪a {b}⟫ {c|%% d %%}");
-    // math/boundary-comment-inside: it is a part of the maths, which is text until it is read.
-    assert_eq!(short("$a %%c%% b$ %%d%%"), "$a %%c%% b$ ⟪d⟫");
-    assert_eq!(short("a %%$x%% b$ c"), "a ⟪$x⟫ b$ c");
 }
 
 #[test]
 fn what_ends_maths() {
     // math/boundary-heading-right-after-the-end, …-stuck-to-the-end, boundary-list-right-after-the-end: with
     // something after it, `$$` ends nothing.
-    assert_eq!(short("$$\nx\n$$ # b\n\n# c"), "$$/x/$$ # b # c");
-    assert_eq!(short("$$\nx\n$$# b\n\n# c"), "$$/x/$$# b # c");
-    assert_eq!(short("$$\nx\n$$ - b\n- c\n"), "$$/x/$$ - b/- c");
-    assert_eq!(
-        short("$$\nx\n$$ > b\n> c\n$$\n# d"),
-        "$$/x/$$ > b/> c/$$ (1 d)"
-    );
+    assert_eq!(short("$$\nx\n$$ # b\n\n# c"), "∫x/$$ # b//# c∫");
+    assert_eq!(short("$$\nx\n$$# b\n\n# c"), "∫x/$$# b//# c∫");
+    assert_eq!(short("$$\nx\n$$ - b\n- c\n"), "∫x/$$ - b/- c∫");
+    assert_eq!(short("$$\nx\n$$ > b\n> c\n$$\n# d"), "∫x/$$ > b/> c∫ (1 d)");
     // Text before it is fine, by math/boundary-across-paragraphs. Spaces can follow, but no tab and no text:
     // boundary-dollar-marks-tab-after-end, malformed-dollar-marks-text-after-end.
-    assert_eq!(short("$$a\n\nb$$\n# c"), "$$a b$$ (1 c)");
-    assert_eq!(short("$$\nx\n$$  \n\n# c"), "$$/x/$$   (1 c)");
-    assert_eq!(short("$$\nx\n$$\t\n\n# c"), "$$/x/$$\t # c");
-    assert_eq!(short("$$\nx\n$$ y\n\n# c"), "$$/x/$$ y # c");
+    assert_eq!(short("$$a\n\nb$$\n# c"), "∫a//b∫ (1 c)");
+    assert_eq!(short("$$\nx\n$$  \n# c"), "∫x∫ (1 c)");
+    assert_eq!(short("$$\nx\n$$\t\n\n# c"), "∫x/$$\t//# c∫");
+    assert_eq!(short("$$\nx\n$$ y\n\n# c"), "∫x/$$ y//# c∫");
     // math/malformed-never-closed-in-item
-    assert_eq!(short("- $$\n  x\n\n  # b\n\n# e"), "--‹$$/x # b› (1 e)");
-    // math/boundary-block-comment-across-the-end: the first one counts.
-    assert_eq!(short("$$\nx\n%%\n$$\n\n# a"), "$$/x/%%/$$ (1 a)");
-    assert_eq!(short("$$\n\n%%\nx\n$$\n\n# a"), "$$ %%/x/$$ (1 a)");
+    assert_eq!(short("- $$\n  x\n\n  # b\n\n# e"), "--‹∫x//# b∫› (1 e)");
+    // math/boundary-block-comment-across-the-end, comments/boundary-open-math-block-within: the first one counts.
+    assert_eq!(short("$$\nx\n%%\n$$\n\n# a"), "∫x/%%∫ (1 a)");
+    assert_eq!(short("$$\n\n%%\nx\n$$\n\n# a"), "∫/%%/x∫ (1 a)");
+    assert_eq!(short("%%\n$$\n%%\n$$\n\n# a"), "⟪/$$/⟫ ∫/# a∫");
 }
 
 #[test]
-fn maths_with_text_after_the_mark() {
-    // Not in the corpus yet, but captured: a mark at the start of a line opens one, text after it or not.
+fn what_starts_maths_as_a_block() {
+    // math/boundary-dollar-marks-latex-beside-opening-mark, -percent-on-opening-line
     let source = "$$\\begin{aligned}\na &= b\n\\end{aligned}\n$$\n\n# H\n\n- a";
-    let expected = "$$\\begin{aligned}/a &= b/\\end{aligned}/$$ (1 H) -‹a›";
+    let expected = "∫\\begin{aligned}/a &= b/\\end{aligned}∫ (1 H) -‹a›";
     assert_eq!(short(source), expected);
-    // Text before it keeps it from that, so the last line opens one.
-    assert_eq!(short("So $$x\n= 1\n$$\n\n# H"), "So $$x/= 1/$$ # H");
+    assert_eq!(short("$$ 5 %\n# b"), "∫5 %/# b∫");
+    // math/malformed-dollar-marks-opened-in-text-closed-below: text before it keeps it from that, so the last line
+    // opens one.
+    assert_eq!(short("So $$x\n= 1\n$$\n\n# H"), "So $$x/= 1 ∫/# H∫");
     // The same in quotes and lists, which end what is open.
     let source = "- $$x\n  > y\n  $$\n\n  # H\n- So $$x\n  $$\n\n  # y\n\n# I";
-    let expected = "--‹$$x/> y/$$ (1 H)›‹So $$x/$$ # y› (1 I)";
+    let expected = "--‹∫x/> y∫ (1 H)›‹So $$x ∫/# y∫› (1 I)";
     assert_eq!(short(source), expected);
-    // math/boundary-across-paragraphs
-    assert_eq!(short("$$a\n\n# b$$\n# c"), "$$a # b$$ (1 c)");
     // Not if its character is in the rest of the line, once is enough: math/malformed-empty-inline,
-    // malformed-uneven, malformed-triple-dollars
-    for line in ["$$x$$", "$$ and $ $", "$$x$ and $y$$", "$$$x$$$"] {
-        assert_eq!(short(&format!("{line}\n# b")), format!("{line} (1 b)"));
-        let source = format!("a\n{line}\n# b");
-        assert_eq!(short(&source), format!("a/{line} (1 b)"));
+    // -uneven, -triple-dollars, malformed-dollar-marks-two-then-one-dollar, boundary-dollar-marks-block-in-line-then-text
+    for (line, expected) in [
+        ("$$x$$", "∑∑x∑∑"),
+        ("$$ and $ $", "$$ and $ $"),
+        ("$$x$ and $y$$", "∑∑x$ and $y∑∑"),
+        ("$$$x$$$", "∑∑$x∑∑$"),
+        ("$$a $b", "$$a $b"),
+        ("$$x$$ and more", "∑∑x∑∑ and more"),
+    ] {
+        let below = short(&format!("{line}\n# b"));
+        assert_eq!(below, format!("{expected} (1 b)"));
+        let below = short(&format!("a\n{line}\n# b"));
+        assert_eq!(below, format!("a/{expected} (1 b)"));
     }
-    // Not in the corpus yet, but captured.
-    assert_eq!(short("$$a $b\n# c"), "$$a $b (1 c)");
-    assert_eq!(short("$$x$$ and more\n# H"), "$$x$$ and more (1 H)");
-    // Without an end, all is hidden.
-    assert_eq!(short("$$ 5\n\n# H\n\n- a"), "$$ 5 # H - a");
-    // The character of the other mark has no meaning. A guess.
-    assert_eq!(short("$$ 5 %\n# b"), "$$ 5 %/# b");
-}
-
-#[test]
-fn blocks_in_maths() {
-    // math/boundary-block-heading-inside, -quote-inside and -list-inside
-    assert_eq!(short("$$\n# c\n$$\n"), "$$/# c/$$");
-    assert_eq!(short("$$\n> c\n$$\n"), "$$/> c/$$");
-    assert_eq!(short("$$\n- c\n$$\n"), "$$/- c/$$");
-    // Each ends with its own mark. A guess.
-    assert_eq!(short("$$\n%%\n- a\n$$\n- b"), "$$/%%/- a/$$ -‹b›");
-    // Also in a paragraph, by math/boundary-text-around-block, and then it goes on over blank lines.
-    let source = "a\n$$\nx\n\n$$\n\n# b\n\n- c\n";
-    assert_eq!(short(source), "a/$$/x $$ (1 b) -‹c›");
-    assert_eq!(short("a\n$$\n- b\n$$\n- c"), "a/$$/- b/$$ -‹c›");
+    // math/malformed-dollar-marks-price-to-the-end
+    assert_eq!(short("$$ 5\n\n# H\n\n- a"), "∫5//# H//- a∫");
+    // math/boundary-text-around-block, tables/boundary-grid-then-math
+    assert_eq!(short("a\n$$\nx\n$$\nb"), "a ∫x∫ b");
+    assert_eq!(short("|a|\n|-|\n|b|\n$$\nx\n$$"), "⟨a⟩⟨-⟩⟨b⟩ ∫x∫");
     // But not in code: code-blocks/boundary-open-math-block-inside
     assert_eq!(short("```\n$$\n```\n# a"), "[$$] (1 a)");
     assert_eq!(short("    a\n    $$\n# a"), "[a/$$] (1 a)");
+}
+
+/// The list goes on, unlike below a comment. Captured, but not in the corpus yet.
+#[test]
+fn maths_ends_other_blocks() {
+    assert_eq!(short("- a\n$$\nx\n$$\nb"), "-‹a ∫x∫ b›");
+    assert_eq!(short("> a\n$$\nx\n$$\nb"), "«a» ∫x∫ b");
+    assert_eq!(short("a\n    $$\nb"), "a/    $$/b");
+}
+
+#[test]
+fn what_is_in_maths_as_a_block() {
+    // math/boundary-block-heading-inside, -quote-inside and -list-inside
+    assert_eq!(short("$$\n# c\n$$\n"), "∫# c∫");
+    assert_eq!(short("$$\n> c\n$$\n"), "∫> c∫");
+    assert_eq!(short("$$\n- c\n$$\n"), "∫- c∫");
+    assert_eq!(short("$$\n%%\n- a\n$$\n- b"), "∫%%/- a∫ -‹b›");
+    // math/malformed-empty-block
+    assert_eq!(short("$$\n$$\na"), "∫∫ a");
+    // math/boundary-dollar-marks-marks-below-text: a last line that is empty keeps its ending. It is alone.
+    let source = "a\n$$\nx\n\n$$\n\n# b\n\n- c\n";
+    assert_eq!(short(source), "a ∫x//∫ (1 b) -‹c›");
+    // The spaces after the first mark go, but no others. Those of an item are none of the maths.
+    assert_eq!(short("$$ \t x \n  y \n z $$ \n"), "∫x /  y / z∫");
+    assert_eq!(short("$$\n  x\n  y  $$\n"), "∫  x/  y∫");
+    assert_eq!(short("$$\n\n\nx\n\n\ny$$\n"), "∫//x///y∫");
+    assert_eq!(short("$$$$\n"), "∫∫");
+    assert_eq!(short("- $$\n  x\n    y\n  $$\n"), "-‹∫x/  y∫›");
+    // math/boundary-heading-right-after-the-end-in-quote
+    assert_eq!(short("> $$\n> x\n> $$ # b\n>\n> c"), "«∫x/$$ # b//c∫»");
+    assert_eq!(short("$$  \r\nx\r\n$$\r\n"), "∫x∫");
+}
+
+#[test]
+fn maths_in_a_text() {
+    // math/minimal-in-sentence, boundary-inside-word, -block-in-line, beside-text/math-block--one-line-between-words
+    assert_eq!(short("Let $x$ be."), "Let ∑x∑ be.");
+    assert_eq!(short("a$x$b"), "a∑x∑b");
+    assert_eq!(short("one$$s = vt$$two"), "one∑∑s = vt∑∑two");
+    // math/boundary-space-after-opening, -space-before-closing, malformed-unclosed-inline
+    for source in ["$ x$", "$x $", "$x", "$", "$$", "a $\tx$", "a $x\t$", "$$$"] {
+        assert_eq!(short(&format!("a c{source} b\n")), format!("a c{source} b"));
+    }
+    // beside-text/inline-math--digit-after, math/boundary-prices
+    assert_eq!(short("$x$2 and $x$y and a$x$"), "∑x$2 and $x∑y and a∑x∑");
+    assert_eq!(short("It costs $5 or $10."), "It costs $5 or $10.");
+    // math/boundary-escaped-dollars
+    assert_eq!(
+        short("\\$x$ and $x\\$ and $x\\$y$"),
+        "^$x$ and ∑x\\$ and $x\\$y∑"
+    );
+    // Nothing is read in it: math/boundary-code-inside, -emphasis-inside, -comment-inside, -wikilink-inside, -html-inside
+    for inside in [
+        "a `c` b",
+        "a *c* b",
+        "a %%c%% b",
+        "a [[c]] b",
+        "a <b>c</b> b",
+        "a #c ^d",
+    ] {
+        assert_eq!(
+            short(&format!("${inside}$ %%d%%")),
+            format!("∑{inside}∑ ⟪d⟫")
+        );
+    }
+    // What starts first counts: math/boundary-in-code, -in-emphasis, -open-comment-within
+    assert_eq!(short("`a $b` c$"), "<a $b> c$");
+    assert_eq!(short("*a $x*y$ b*"), "/a $x/y$ b*");
+    assert_eq!(short("$x %% y$ a %% b"), "∑x %% y∑ a %% b");
+    assert_eq!(short("a %%$x%% b$ c"), "a ⟪$x⟫ b$ c");
+    // comments/boundary-open-math-within: what is in a comment has its end there, and the tag behind it counts.
+    assert_eq!(short("%%a $b%% #tag c$ #t2"), "⟪a $b⟫ ‹#tag› c$ ‹#t2›");
+    // It ends with what it is in: in-emphasis/inline-math--with-underscores-bold, in-link-text/inline-math--simple-note-link,
+    // in-tables/inline-math--pipe-escaped, math-block--pipes-bare
+    assert_eq!(
+        short("**the $a_1 * b_1 * c$ key**"),
+        "+the ∑a_1 * b_1 * c∑ key+"
+    );
+    assert_eq!(short("[by $h = 2r$](a)"), "⦅by ∑h = 2r∑→a⦆");
+    assert_eq!(
+        short("|a|b|\n|-|-|\n|$\\|x\\|$|$$|x|$$|"),
+        "⟨a|b⟩⟨-⟩⟨-⟩⟨∑\\|x\\|∑|$$|x|$$⟩"
+    );
+    assert_eq!(short("*$a* $b$"), "/$a/ ∑b∑");
+}
+
+/// Captured, but not in the corpus yet.
+#[test]
+fn maths_from_a_trial() {
+    assert_eq!(short("a ($x$), \"$y$\": $z$."), "a (∑x∑), \"∑y∑\": ∑z∑.");
+    assert_eq!(short("a $x +\ny$ b"), "a ∑x +/y∑ b");
+    assert_eq!(short("$$x\n+ y$$\n\n# a"), "∫x/+ y∫ (1 a)");
+    let prices = "From $5 to $10, or US$3 and 4$ each.";
+    assert_eq!(short(prices), "From ∑5 to $10, or US$3 and 4∑ each.");
+    assert_eq!(
+        short("It costs $5 and $x$ is a."),
+        "It costs ∑5 and $x∑ is a."
+    );
+    assert_eq!(short("$x = \\$5$ a"), "∑x = \\$5∑ a");
+    assert_eq!(
+        short("a \\(x^2\\) and \\[y^2\\] b"),
+        "a ^(x^2^) and ^[y^2^] b"
+    );
+    assert_eq!(short("[[target|a $x$ b]]"), "{target|a $x$ b}");
+    assert_eq!(short("$x\n+ y$"), "$x -‹y$›");
+    assert_eq!(short("- $$x$$\n- a $$y$$ b"), "-‹∑∑x∑∑›‹a ∑∑y∑∑ b›");
+}
+
+/// Captured, but not in the corpus yet, except where it says otherwise.
+#[test]
+fn blank_lines_at_the_end_of_maths() {
+    // How many line endings there are then, behind a text and without one.
+    for (blank, behind, alone) in [
+        (0, 0, 0),
+        (1, 2, 1),
+        (2, 2, 1),
+        (3, 4, 3),
+        (4, 4, 3),
+        (5, 6, 5),
+        (6, 6, 5),
+    ] {
+        let lines = "\n".repeat(blank);
+        let [behind, alone] = [behind, alone].map(|it| "/".repeat(it));
+        for source in [
+            format!("$$\nx\n{lines}$$\n"),
+            format!("$$\nx\n{lines}"),
+            format!("$$ x\n{lines}$$\n"),
+            format!("$$\r\nx\r\n{}$$", lines.replace('\n', "\r\n")),
+        ] {
+            assert_eq!(short(&source), format!("∫x{behind}∫"), "{source:?}");
+        }
+        assert_eq!(short(&format!("$$\n{lines}$$\n")), format!("∫{alone}∫"));
+        // Not captured: one never closed, and one in an item.
+        assert_eq!(short(&format!("$$\n{lines}")), format!("∫{alone}∫"));
+        let item = short(&format!("- $$\n  x\n{lines}  $$\n"));
+        assert!(item.ends_with(&format!("-‹∫x{behind}∫›")), "{item}");
+    }
+    // One with spaces is not blank.
+    assert_eq!(short("$$\nx\n  \n$$\n"), "∫x/  ∫");
+    assert_eq!(short("$$\nx\n\t\n\n$$\n"), "∫x/\t//∫");
+    assert_eq!(short("$$\nx\t$$\n"), "∫x\t∫");
+}
+
+/// Captured, but not in the corpus yet, except where it says otherwise.
+#[test]
+fn as_many_marks_end_maths() {
+    assert_eq!(short("$$$$\nx\n$$\ny\n"), "∫x/$$/y∫");
+    assert_eq!(short("$$$$\nx\n$$$\ny\n"), "∫x/$$$/y∫");
+    assert_eq!(short("$$$$\nx\n$$$$\ny\n"), "∫x∫ y");
+    assert_eq!(short("$$$$  \nx\n"), "∫x∫");
+    assert_eq!(short("$$$\nx\n$$$\ny\n"), "∫x∫ y");
+    assert_eq!(short("$$$\nx\n$$\nz\n$$$\ny\n"), "∫x/$$/z∫ y");
+    assert_eq!(short("$$$ x\ny\n$$$\nz\n"), "∫x/y∫ z");
+    assert_eq!(short("$$\nx\n$$$$\ny\n"), "∫x∫ y");
+    assert_eq!(short("$$$$$\nx\n"), "∫x∫");
+    assert_eq!(short("$$$\n"), "∫∫");
+    assert_eq!(short("a\n$$$$\n"), "a ∫∫");
+    assert_eq!(short("$$\nx$$$\ny\n"), "∫x∫ y");
+    assert_eq!(short("$$$\nx$$\ny\n"), "∫x$$/y∫");
+}
+
+/// Captured, but not in the corpus yet, except where it says otherwise.
+#[test]
+fn more_maths_in_a_text() {
+    // White space next to `$$` is a part of it.
+    assert_eq!(short("a $$ x $$ b"), "a ∑∑ x ∑∑ b");
+    // One mark can start where two have no end. Two can have nothing in them.
+    assert_eq!(short("$$x$ y"), "$∑x∑ y");
+    assert_eq!(short("a $$$$ b$$"), "a ∑∑∑∑ b$$");
+    // A line ending is no white space.
+    assert_eq!(short("a $x\n$ b"), "a ∑x/∑ b");
+    assert_eq!(short("a $\nx$ b"), "a ∑/x∑ b");
+    // `\\$` is escaped too.
+    assert_eq!(short("$x\\\\$ b$"), "∑x\\\\∑ b$");
+    assert_eq!(short("$$\\$$ a"), "$∑\\$∑ a");
+    assert_eq!(short("$$x\\\\$$ a"), "∑∑x\\\\∑∑ a");
+    // The end of a link counts first.
+    assert_eq!(short("[a $](b) c$"), "⦅a $→b⦆ c$");
 }
 
 #[test]
@@ -1216,7 +1388,7 @@ fn text_of_links() {
     assert_eq!(short("**[a](b)** ~~[c](d)~~"), "+⦅a→b⦆+ -⦅c→d⦆-");
 }
 
-/// Until #321 there are no footnotes. A link that is not there is worse than one that is missed.
+/// A link that is not there is worse than one that is missed.
 #[test]
 fn footnotes_are_no_links() {
     // Captured, but not in the corpus yet, for `[a][^1]` and `![^1]`: the first is text, and the second a footnote.
@@ -1227,7 +1399,7 @@ fn footnotes_are_no_links() {
         assert!(!kinds.any(|it| matches!(it, Kind::Reference | Kind::ImageReference)));
     }
     let source = "a[^1] b^[c] ^[d](e)\n\n[^1]: f\n\n[c]: g";
-    assert_eq!(short(source), "a[^1] b^[c] ^[d](e) [^1]: f ⦅[c]→g⦆");
+    assert_eq!(short(source), "a‹[^1]› b‹^c› ‹^d›(e) ‹[^1 f› ⦅[c]→g⦆");
     assert_eq!(short("a\\^[d](e)"), "a^^⦅d→e⦆");
 }
 
@@ -1639,6 +1811,7 @@ fn links_have_a_limit() {
         ("[c]", "⦅c?⦆"),
         ("`c`", "<c>"),
         ("[[c]]", "{c}"),
+        ("$c$", "∑c∑"),
         ("<c>", "⟨<c>⟩"),
         ("<c://d>", "@(c://d)"),
         ("www.c.d", "@(www.c.d)"),

@@ -11,7 +11,12 @@ describe('renameWhenSaved', () => {
 	let unregister = () => {};
 	afterEach(() => unregister());
 
-	function setup({ save = async () => {}, queued = false, path = 'a/n.md' } = {}) {
+	function setup({
+		save = async () => {},
+		open = () => {},
+		queued = false,
+		path = 'a/n.md'
+	} = {}) {
 		const steps: string[] = [];
 		unregister = registerOpenEditor({
 			path: () => path,
@@ -19,7 +24,11 @@ describe('renameWhenSaved', () => {
 				steps.push('save');
 				await save();
 			},
-			setReadOnly: (readOnly) => steps.push(readOnly ? 'lock' : 'unlock')
+			moving: (isMoved) => {
+				if (!isMoved(path)) return () => {};
+				steps.push('lock');
+				return () => void steps.push('unlock');
+			}
 		});
 		const run = () =>
 			renameWhenSaved({
@@ -28,6 +37,10 @@ describe('renameWhenSaved', () => {
 				rename: async () => {
 					steps.push('rename');
 					return 'done';
+				},
+				open: (result) => {
+					open();
+					steps.push(`open ${result}`);
 				}
 			});
 		return { steps, run };
@@ -36,7 +49,7 @@ describe('renameWhenSaved', () => {
 	it('saves the open note first, and nobody types meanwhile', async () => {
 		const { steps, run } = setup();
 		await expect(run()).resolves.toBe('done');
-		expect(steps).toEqual(['lock', 'save', 'rename', 'unlock']);
+		expect(steps).toEqual(['lock', 'save', 'rename', 'open done', 'unlock']);
 	});
 
 	it('does not rename when the open note could not be saved', async () => {
@@ -69,6 +82,16 @@ describe('renameWhenSaved', () => {
 		const save = vi.fn();
 		const { steps, run } = setup({ path: 'b/n.md', save });
 		await expect(run()).resolves.toBe('done');
-		expect(steps).toEqual(['rename']);
+		expect(steps).toEqual(['rename', 'open done']);
+	});
+
+	it('ends when the new path cannot be opened', async () => {
+		const { steps, run } = setup({
+			open: () => {
+				throw new Error('no');
+			}
+		});
+		await expect(run()).rejects.toThrow('no');
+		expect(steps).toEqual(['lock', 'save', 'rename', 'unlock']);
 	});
 });

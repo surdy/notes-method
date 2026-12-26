@@ -74,11 +74,12 @@ pub const LINE_AND_COLUMN: Rule = Rule {
 pub const FOOTNOTE_SECTIONS: Rule = Rule {
     id: "footnote-sections",
     removes: "`line` and `col` of the two empty sections, `text` and `element`, that Obsidian \
-              adds behind the last one if a note has footnotes",
-    why: "They have the offset of the end of the section before them, but the line below it, so \
-          they do not repeat the offset. They say nothing that the end of that section does not. \
-          Both sections stay, with their type and offset. Only in Obsidian's sections, and only \
-          in exactly this shape.",
+              adds behind the last one if a note has footnotes, and of the block that `element` \
+              names",
+    why: "They have the offset where the note's text ends, but the start of the line below it, so \
+          they do not repeat the offset. They follow from it, which is checked first. Both \
+          sections and the block stay, with their type, id and offset. Only on Obsidian's side, \
+          and only in exactly this shape.",
     blind_to: "nothing about the note",
 };
 pub const KEY_ORDER: Rule = Rule {
@@ -408,43 +409,85 @@ fn position(value: &Json, offsets: &Offsets) -> Option<Json> {
     Some(byte_position(start.byte(offsets)?, end.byte(offsets)?))
 }
 
-/// Where the two sections are that Obsidian adds behind the last one of a note with footnotes,
-/// if these are the last two of `sections`.
-fn footnote_sections(sections: &[Json], offsets: &Offsets) -> Option<usize> {
-    let [.., last, text, element] = sections else {
-        return None;
-    };
-    let (_, end) = points(last.get("position")?)?;
-    let byte = end.byte(offsets)?;
-    let below = Point {
-        line: end.line + 1,
-        column: 0,
-        unit: end.unit,
-    };
-    let is_added = |section: &Json, kind: &str| {
-        has_keys(section, 2)
-            && section.get("type") == Some(&Json::text(kind))
-            && section.get("position").and_then(points) == Some((below, below))
-    };
-    (is_added(text, "text") && is_added(element, "element")).then_some(byte)
+/// The two sections that Obsidian adds behind the last one of a note with footnotes.
+pub struct FootnoteSections {
+    /// Where both start and end: the start of the line below their offset.
+    point: Point,
+    byte: usize,
+    /// Of `element`: the last block id in the footnotes. Then `blocks` has the position, too.
+    id: Option<Json>,
 }
 
-/// Like `normalize_field`, for `sections`.
-pub fn normalize_sections(mut value: Json, offsets: &Offsets, counts: &mut Counts) -> Json {
-    if let Json::List(sections) = &mut value
-        && let Some(byte) = footnote_sections(sections, offsets)
-    {
-        counts.add(&FOOTNOTE_SECTIONS, 2);
-        counts.add(&OFFSETS, 4);
-        sections.truncate(sections.len() - 2);
-        sections.extend(["text", "element"].map(|kind| {
-            Json::object([
-                ("type", Json::text(kind)),
-                ("position", byte_position(byte, byte)),
-            ])
-        }));
+impl FootnoteSections {
+    /// Only if they are the last two, and if their line and column follow from their offset.
+    pub fn find(sections: &Json, offsets: &Offsets) -> Option<Self> {
+        let Json::List(sections) = sections else {
+            return None;
+        };
+        let [.., last, text, element] = sections.as_slice() else {
+            return None;
+        };
+        let (_, end) = points(last.get("position")?)?;
+        end.byte(offsets)?;
+        let (point, _) = points(text.get("position")?)?;
+        let place = offsets.place(point.unit)?;
+        let below = Point {
+            line: place.line + 1,
+            column: 0,
+            unit: point.unit,
+        };
+        let id = element.get("id");
+        let is_added = |section: &Json, kind: &str, keys: usize| {
+            has_keys(section, keys)
+                && section.get("type") == Some(&Json::text(kind))
+                && section.get("position").and_then(points) == Some((below, below))
+        };
+        (point.unit >= end.unit
+            && is_added(text, "text", 2)
+            && is_added(element, "element", 2 + usize::from(id.is_some()))
+            && matches!(id, None | Some(Json::Text(_))))
+        .then(|| Self {
+            point,
+            byte: place.byte,
+            id: id.cloned(),
+        })
     }
-    normalize_field(value, offsets, counts)
+
+    /// Byte offsets for the position of `value`, which is one of the two sections or their block.
+    fn convert(&self, value: &mut Json, counts: &mut Counts) {
+        let Json::Object(entries) = value else {
+            return;
+        };
+        for (_, value) in entries.iter_mut().filter(|(key, _)| *key == *"position") {
+            *value = byte_position(self.byte, self.byte);
+            counts.add(&FOOTNOTE_SECTIONS, 1);
+            counts.add(&OFFSETS, 2);
+        }
+    }
+
+    pub fn convert_sections(&self, sections: &mut Json, counts: &mut Counts) {
+        if let Json::List(sections) = sections {
+            for section in sections.iter_mut().rev().take(2) {
+                self.convert(section, counts);
+            }
+        }
+    }
+
+    /// The block that `element` names, if it is at the same place.
+    pub fn convert_block(&self, blocks: &mut Json, counts: &mut Counts) {
+        let Json::Object(blocks) = blocks else {
+            return;
+        };
+        for (_, block) in blocks {
+            if self.id.is_some()
+                && has_keys(block, 2)
+                && block.get("id") == self.id.as_ref()
+                && block.get("position").and_then(points) == Some((self.point, self.point))
+            {
+                self.convert(block, counts);
+            }
+        }
+    }
 }
 
 fn has_keys(value: &Json, count: usize) -> bool {

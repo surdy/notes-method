@@ -9,6 +9,7 @@ use crate::bare::{self, Bare, Known};
 use crate::block::starts_fence;
 use crate::chars::is_white_space;
 use crate::entity::{self, Rules};
+use crate::footnote::Notes;
 use crate::link::{Found, Links, Span};
 use crate::marks::{self, Marks};
 use crate::raw_html::{self, Finder};
@@ -27,6 +28,7 @@ pub(crate) struct Inlines {
     tags: Finder,
     marks: Marks,
     links: Links,
+    notes: Notes,
     bare: Bare,
     /// The place is in the text of a link, or there was a `<a `, and no `</a>` after that. As in remark-parse, a
     /// tag can be open to the end of the note, but blocks of HTML do not count.
@@ -44,6 +46,7 @@ impl Inlines {
             tags: Finder::default(),
             marks: Marks::default(),
             links: Links::new(most_marks),
+            notes: Notes::new(most_marks),
             bare: Bare::default(),
             is_link_open: false,
         }
@@ -66,6 +69,7 @@ impl Inlines {
         let mut around_it: Vec<Outer> = Vec::new();
         self.runs.is_known = false;
         self.links.forget();
+        self.notes.forget();
         let mut place = Place {
             line: 0,
             at: first.start,
@@ -74,9 +78,12 @@ impl Inlines {
         let mut text = place;
         // Where what is in the last inline starts, or all. Behind that one nothing is there any more.
         let mut start_inside = place.at;
-        let mut around = Around::default();
+        let mut dollars = Dollars::default();
+        let mut equals = Answer::default();
+        // All of it is code in a task, until #319.
+        let mut is_code = false;
         if tree.is_in_item() && starts_code_after_box(first.text(source)) {
-            around.no_tags_until = u32::MAX;
+            is_code = true;
         }
         let mut known = Known::default();
         // An entity is text too, so no other inline is tried because of it.
@@ -101,8 +108,7 @@ impl Inlines {
             }
             place.at += plain as u32;
             if bare == Some(place.at) && tree.has_room(Kind::Address) {
-                let limit = around.next_end(&content, place, steps);
-                let end = self.bare.find(&content, place, limit, &mut known, steps);
+                let end = self.bare.find(&content, place, &mut known, steps);
                 if let Some(end) = end {
                     add_text(lines, text, place, tree);
                     if !tree.open(Kind::Address, place.at) {
@@ -158,7 +164,7 @@ impl Inlines {
                     let can_be_link = !self.is_link_open && !before.ends_with(b"^");
                     let found = if is_image || can_be_link {
                         let open = place.after(is_image.into());
-                        // Until #321 reads footnotes, they are text, as that in `^[…]` is above.
+                        // A link counts before a footnote, by `[^1](b)`, but a reference does not.
                         let is_taken = |kind| {
                             let is_footnote = kind == Kind::Reference && opening.starts_with(b"[^");
                             !is_footnote && tree.has_room(kind)
@@ -173,6 +179,20 @@ impl Inlines {
                     } else {
                         None
                     };
+                    let is_footnote = found.is_none()
+                        && opening.starts_with(b"[^")
+                        && !self.links.is_refused(place);
+                    if is_footnote && tree.has_room(Kind::FootnoteReference) {
+                        if let Some(close) = self.notes.label(&content, place, steps) {
+                            add_text(lines, text, place, tree);
+                            let label = source.get(place.at as usize + 2..close.at as usize);
+                            let span = place.at..close.at + 1;
+                            tree.refer_to_footnote(label.unwrap_or_default(), span, steps);
+                            place = close.after(1);
+                            text = place;
+                            continue;
+                        }
+                    }
                     let Some(found) = found else {
                         place.at += 1;
                         continue;
@@ -250,8 +270,7 @@ impl Inlines {
                     let before = before.and_then(|it| it.chars().next_back());
                     let is_start = place.at == text.at && after_entity != Some(place.at);
                     let can_be_tag = is_start || before.is_none_or(is_white_space);
-                    let is_in_maths = place.at < around.no_tags_until;
-                    let found = Some(()).filter(|()| can_be_tag && !is_in_maths);
+                    let found = Some(()).filter(|()| can_be_tag && !is_code);
                     let found = found.and_then(|()| tag::length(content.text(place), steps));
                     if let Some(length) = found {
                         add_text(lines, text, place, tree);
@@ -262,6 +281,44 @@ impl Inlines {
                     } else {
                         place.at += 1;
                     }
+                }
+                [b'^', b'[', ..] => {
+                    let open = place.after(1);
+                    let close = if tree.has_room(Kind::InlineFootnote) {
+                        self.notes.inline(&content, open, steps)
+                    } else {
+                        Ok(None)
+                    };
+                    let close = match close {
+                        Ok(Some(close)) => close,
+                        // The bracket starts no link then, but can be one of another footnote's label.
+                        Ok(None) => {
+                            place.at += 1;
+                            continue;
+                        }
+                        Err(refusal) => {
+                            tree.refuse(refusal);
+                            return;
+                        }
+                    };
+                    add_text(lines, text, place, tree);
+                    if around_it.try_reserve(1).is_err() {
+                        tree.refuse(Refusal::OutOfMemory);
+                    }
+                    if tree.is_refused() || !tree.open(Kind::InlineFootnote, place.at) {
+                        return;
+                    }
+                    around_it.push(Outer {
+                        end: content.end,
+                        after: close.after(1),
+                        known,
+                        link: None,
+                    });
+                    known = Known::default();
+                    content.end = close;
+                    place = open.after(1);
+                    start_inside = place.at;
+                    text = place;
                 }
                 // At the end of the block or of what is in an inline, behind white space or at the start of a line or of
                 // that, by `block-ids/boundary-caret-in-strong` and `comments/boundary-around-id-alone-within-behind-text`.
@@ -283,19 +340,35 @@ impl Inlines {
                         place.at += 1;
                     }
                 }
-                [b'$', ..] => place.at += around.start_maths(&content, place, steps),
-                [b'=', b'=', ..] => {
-                    around.is_highlight = !around.is_highlight;
-                    place.at += 2;
+                [b'$', ..] if !is_code => {
+                    let (length, found) = dollars.find(&content, place, steps);
+                    let is_display = length == 2;
+                    let kind = Kind::Math { is_display };
+                    let Some(found) = found.filter(|_| tree.has_room(kind)) else {
+                        // After a `$$` without an end, one `$` can start here.
+                        place.at += 1;
+                        continue;
+                    };
+                    add_text(lines, text, place, tree);
+                    if !tree.open(kind, place.at) {
+                        return;
+                    }
+                    add_text(lines, found.from, found.to, tree);
+                    tree.close(found.after.at);
+                    place = found.after;
+                    text = place;
                 }
-                [first @ (b'*' | b'_' | b'~'), ..] | [first @ b'%', b'%', ..] => {
+                [first @ (b'*' | b'_' | b'~'), ..]
+                | [first @ b'%', b'%', ..]
+                | [first @ b'=', b'=', ..] => {
                     let has_room = tree.has_room(Kind::Emphasis);
                     let found = match first {
-                        // In maths it is a part of that.
-                        b'%' if place.at < around.no_tags_until => None,
+                        b'%' | b'=' if is_code => None,
                         b'%' => comment(&content, place, steps).map(|it| (Kind::Comment, it)),
                         // Without room it is not even asked for.
                         _ if !has_room => None,
+                        b'=' => highlight(&content, place, &mut equals, steps)
+                            .map(|it| (Kind::Highlight, it)),
                         _ => self.marks.find(&content, place, steps),
                     };
                     let Some((kind, found)) = found else {
@@ -322,7 +395,7 @@ impl Inlines {
                         known,
                         link: None,
                     });
-                    known = known.inside();
+                    known = Known::default();
                     content.end = found.to;
                     place = found.from;
                     start_inside = place.at;
@@ -457,49 +530,61 @@ fn add_code(
     tree.close(code.after.at);
 }
 
-/// What is around a link or a tag that the parser does not read yet, but that takes the marks in it for itself.
-/// There they stay text, because a link that is not there is worse than one that is missed.
-#[derive(Default)]
-struct Around {
-    /// There was a `==`, which ends an address without markers, by `autolinks/boundary-bare-between-marks`.
-    /// Until #321.
-    is_highlight: bool,
-    equal: Answer<u32>,
-    /// What is before this is maths, by `math/boundary-tag-inside`, until #321. Or code in a task, until #319.
-    no_tags_until: u32,
-    /// Where maths ends that starts with one `$`, and with two.
-    dollar: Answer<u32>,
-    dollars: Answer<u32>,
+/// The highlight that starts here. No white space and no other `==` can be right behind its start, and nothing is looked
+/// over for its end, not even code. By `highlights/boundary-…`, and by captures that are not in the corpus yet.
+fn highlight(
+    content: &Content,
+    start: Place,
+    equals: &mut Answer<Place>,
+    steps: &mut Steps,
+) -> Option<marks::Found> {
+    let from = start.after(2);
+    let inside = content.text(from);
+    if inside.is_empty() || inside.starts_with("==") || inside.starts_with(is_white_space) {
+        return None;
+    }
+    let to = equals.get(from, || find_equals(content, from, steps))?;
+    let after = to.after(2);
+    let is_inside = after.at <= content.end.at;
+    is_inside.then_some(marks::Found { from, to, after })
 }
 
-impl Around {
-    /// Where something ends that is around the address without markers that starts here.
-    fn next_end(&mut self, content: &Content, start: Place, steps: &mut Steps) -> u32 {
-        if !self.is_highlight {
-            return u32::MAX;
-        }
-        let find = || find_pair(content, start, b"==", steps);
-        self.equal.get(start, find).unwrap_or(u32::MAX)
-    }
+/// Finds maths in a text.
+#[derive(Default)]
+struct Dollars {
+    /// Where the next `$` is that can end it. For `$$` that need not be kept: behind one without an end there is no other,
+    /// or it is behind the end of what the first is in.
+    one: Answer<Place>,
+}
 
-    /// Returns how long its mark is, or 1 if it starts nothing.
-    fn start_maths(&mut self, content: &Content, place: Place, steps: &mut Steps) -> u32 {
-        if place.at < self.no_tags_until {
-            return 1;
-        }
-        let (length, end) = match content.rest(place) {
-            [b'$', b'$', ..] => {
-                let find = || find_pair(content, place.after(2), b"$$", steps);
-                (2, self.dollars.get(place.after(2), find))
-            }
-            [b'$', next, ..] if !matches!(next, b' ' | b'\t') => {
-                let find = || find_dollar(content, place.after(1), steps);
-                (1, self.dollar.get(place.after(1), find))
-            }
-            _ => return 1,
+impl Dollars {
+    /// The maths that starts here, and how long its marks are. With `$$` it can have white space next to them, and be
+    /// empty.
+    fn find(
+        &mut self,
+        content: &Content,
+        start: Place,
+        steps: &mut Steps,
+    ) -> (u32, Option<marks::Found>) {
+        let length = match content.rest(start) {
+            [b'$', b'$', ..] => 2,
+            [_, b' ' | b'\t', ..] => return (1, None),
+            _ => 1,
         };
-        self.no_tags_until = end.unwrap_or(self.no_tags_until);
-        length
+        let from = start.after(length);
+        let to = if length == 2 {
+            find_dollars(content, from, true, steps).1
+        } else {
+            let find = || find_dollars(content, from, false, steps);
+            self.one.get(from, find)
+        };
+        let to = to.filter(|to| to.at + length <= content.end.at);
+        let found = to.map(|to| marks::Found {
+            from: start.after(length),
+            to,
+            after: to.after(length),
+        });
+        (length, found)
     }
 }
 
@@ -516,22 +601,37 @@ fn comment(content: &Content, start: Place, steps: &mut Steps) -> Option<marks::
     Some(marks::Found { from, to, after })
 }
 
-/// As [`find_pair`], for the `$` that ends maths. It has no space before it, no digit after it, and is not escaped.
-fn find_dollar(content: &Content, start: Place, steps: &mut Steps) -> (u32, Option<u32>) {
+/// As [`find_pair`], for the `$` or the `$$` that ends maths and is not escaped. One `$` has no space before it, and no
+/// digit after it, by `beside-text/inline-math--digit-after`. A line ending can be there, by captures that are not in
+/// the corpus yet.
+fn find_dollars(
+    content: &Content,
+    start: Place,
+    is_display: bool,
+    steps: &mut Steps,
+) -> (u32, Option<Place>) {
     let block = Content::of_block(content.source, content.lines).unwrap_or(*content);
     let mut place = Some(start);
     while let Some(from) = place {
         let text = block.rest(from);
-        let before = std::iter::once(&b'a').chain(text);
-        let after = text.iter().skip(1).chain([&b' ']);
-        let ends = |((before, it), after): ((&u8, &u8), &u8)| {
-            *it == b'$' && !matches!(before, b' ' | b'\t' | b'\\') && !after.is_ascii_digit()
-        };
-        let at = before.zip(text).zip(after).position(ends);
+        let mut before = b'a';
+        let mut is_escaped = false;
+        let at = text.iter().enumerate().position(|(at, byte)| {
+            let after = text.get(at + 1);
+            let ends = if is_display {
+                after == Some(&b'$')
+            } else {
+                !matches!(before, b' ' | b'\t') && !after.is_some_and(u8::is_ascii_digit)
+            };
+            let is_end = *byte == b'$' && !is_escaped && ends;
+            is_escaped = *byte == b'\\' && !is_escaped;
+            before = *byte;
+            is_end
+        });
         steps.add(at.unwrap_or(text.len()) + 1);
         if let Some(at) = at {
-            let at = from.at + offset(at);
-            return (at, Some(at));
+            let found = from.after(offset(at));
+            return (found.at, Some(found));
         }
         place = block.next_line(from);
     }
@@ -551,22 +651,23 @@ fn starts_code_after_box(line: &str) -> bool {
     after.is_some_and(starts_fence)
 }
 
-/// The next of these marks in the block, and up to where that is known.
-fn find_pair(
-    content: &Content,
-    start: Place,
-    pair: &[u8; 2],
-    steps: &mut Steps,
-) -> (u32, Option<u32>) {
+/// As in [`Dollars`], for the `==` that ends a highlight: the next one that has no white space before it.
+fn find_equals(content: &Content, start: Place, steps: &mut Steps) -> (u32, Option<Place>) {
     let block = Content::of_block(content.source, content.lines).unwrap_or(*content);
     let mut place = Some(start);
     while let Some(from) = place {
-        let text = block.rest(from);
-        let at = text.windows(2).position(|it| it == pair);
-        steps.add(at.unwrap_or(text.len()) + 1);
+        let line = block.text(from);
+        let is_end = |at: usize| {
+            let before = line.get(..at).and_then(|it| it.chars().next_back());
+            before.is_some_and(|it| !is_white_space(it))
+        };
+        let pairs = line.as_bytes().windows(2).enumerate();
+        let mut ends = pairs.filter(|(at, it)| *it == b"==" && is_end(*at));
+        let at = ends.next().map(|(at, _)| at);
+        steps.add(at.unwrap_or(line.len()) + 1);
         if let Some(at) = at {
-            let at = from.at + offset(at);
-            return (at, Some(at));
+            let found = from.after(offset(at));
+            return (found.at, Some(found));
         }
         place = block.next_line(from);
     }

@@ -89,14 +89,6 @@ function parse(texts) {
       const [depth, kind, start, end, definition] = line.split(' ')
       const source = bytes.subarray(+start, +end).toString()
       const node = { kind, start: units(+start), end: units(+end), source, children: [] }
-      // One that is a block has its indentation in remark-parse 8, but not in an item, and not the space of a `>`.
-      const parent = open[depth - 1].kind
-      const before = () => text.slice(0, node.start + (text.startsWith(mark) ? 1 : 0))
-      const isIndented = parent === 'Quote' ? /(?<!>)[ \t]$/ : /[ \t]$/
-      while (kind === 'BlockId' && [undefined, 'Quote'].includes(parent) && isIndented.test(before())) {
-        node.start -= 1
-        node.source = ` ${node.source}`
-      }
       if (definition) node.definition = units(+definition)
       open[depth - 1].children.push(node)
       open[depth] = node
@@ -121,6 +113,12 @@ const part = (node, kind) => {
 // remark-parse keeps spaces after the last word of a fence, but only if the text ends there too. We never do.
 // Those of entities go too, for both.
 const withoutEnd = (meta) => meta.replace(/[ \t]+$/, '')
+
+// In remark-parse 8, a block id that is a block has the indentation that its container leaves there, and here none.
+function withoutIndentation([kind, level, start, end, inlines]) {
+  const id = inlines.length === 1 && /^[ \t]+(\^[-\dA-Za-z]+)$/.exec(inlines[0])?.[1]
+  return id ? [kind, level, end - id.length, end, [id]] : [kind, level, start, end, inlines]
+}
 
 // The same for both: [kind, start, end, text], and inlines as text with nodes in between.
 function ours(blocks) {
@@ -149,7 +147,7 @@ function ours(blocks) {
     if (kind === 'BlockId') return ['text', 0, start, end, [source]]
     // `Heading(1)`
     const level = /\d/.exec(kind)?.[0] ?? 0
-    return ['text', +level, start, end, ourInlines(children)]
+    return withoutIndentation(['text', +level, start, end, ourInlines(children)])
   })
 }
 
@@ -185,11 +183,13 @@ function joined(inlines) {
 // nothing to compare them with. The captures have.
 function theirs(note) {
   if (/\[\[[^\r\n]*\]\]/.test(note)) return
-  // Nor maths, where what is in it is no block.
-  if (/(^|[\r\n\ufeff])([-+*> \t]|\d+[.)])*\$\$/.test(note)) return
+  // Nor maths, in which nothing else is read.
+  if (/\$[^]*\$/.test(note)) return
+  // Nor highlights.
+  if (/==[^\s][^]*==/.test(note)) return
   // Nor frontmatter.
   if (/^\ufeff?---[\r\n]/.test(note)) return
-  // Nor footnotes, which are not read yet.
+  // Nor footnotes.
   if (/\[\^|\^\[/.test(note)) return
   const text = note.startsWith(mark) ? note.slice(1) : note
   const tree = unified().use(remark, { commonmark: true }).parse(text)
@@ -238,7 +238,7 @@ function theirBlocks(parent, text, definitions) {
     }
     if (!['paragraph', 'heading'].includes(block.type)) return
     const inlines = theirInlines(block, text, definitions)
-    if (inlines) return ['text', block.depth ?? 0, ...place, inlines]
+    if (inlines) return withoutIndentation(['text', block.depth ?? 0, ...place, inlines])
   })
   if (!blocks.includes(undefined)) return blocks
 }
@@ -472,7 +472,7 @@ for (const least of [1, 3, 5]) {
 
 const sections = []
 const pages = { 'strict-on': [], 'strict-off': [] }
-const known = ['paragraph', 'code', 'yaml', 'heading', 'thematicBreak', 'blockquote', 'list', 'table', 'html', 'definition', 'comment']
+const known = ['paragraph', 'code', 'yaml', 'heading', 'thematicBreak', 'blockquote', 'list', 'table', 'html', 'definition', 'comment', 'math', 'footnoteDefinition', 'text', 'element']
 for (const set of ['commonmark', 'gfm', 'handwritten', 'interactions', 'links']) {
   const corpus = join(parity, 'corpus', set)
   const captures = join(parity, 'captures', set)
@@ -500,6 +500,16 @@ report('Obsidian, sections', sections, (texts) => ask('sections', texts))
 for (const [setting, cases] of Object.entries(pages)) {
   const compared = report(`Obsidian, pages, ${setting}`, cases, (texts) => ask(setting, texts))
   console.log(`  ${compared.filter(({ expected }) => expected.includes('<code')).length} of them with code`)
+  console.log(`  ${compared.filter(({ expected }) => expected.includes('class="math ')).length} of them with maths`)
+  console.log(`  ${compared.filter(({ expected }) => expected.includes('<mark')).length} of them with highlights`)
+  console.log(`  ${compared.filter(({ expected }) => expected.includes('footnote-ref')).length} of them with footnotes`)
+}
+
+// Formulas are drawn too. Their LaTeX is there.
+function formula(html) {
+  const latex = /<mjx-math[^>]* data-latex="([^"]*)"/.exec(html)?.[1] ?? 'no LaTeX'
+  const names = { quot: '"', lt: '<', gt: '>', nbsp: '\u00a0', amp: '&' }
+  return escaped(latex.replace(/&(\w+);/g, (_, name) => names[name]))
 }
 
 // Diagrams are drawn. Their source is not in the page, so it is taken from the note, as the judge does.
@@ -522,15 +532,21 @@ function undrawn(text, html) {
 
 // The captured page without the colours of code. Nothing, if it has more than we cover.
 function page(text, setting, html) {
-  // Footnotes and embeds.
+  // Embeds.
   const outside = text.replace(/^[ >]*(```+|~~~+)[^]*?^[ >]*\1/gm, '').replace(/^\ufeff?---\r?\n[^]*?^---/, '')
   // Addresses without brackets come later. Until HTML is made safe (#322), it is text here.
   const rest = outside.replace(/<[^\s<>*]*(:\/\/|@)[^\s<>*]*>/g, '')
   if (html.includes('external-link') && /:\/\/|@|www\./.test(rest.replace(/(?<!\])\](\(|:)\s*<?\S*/g, ']'))) return
-  if (/\[\^|\^\[|!\[\[|<[!?/a-z]/i.test(rest) || /internal-embed|src="app:/.test(html)) return
+  if (/!\[\[|<[!?/a-z]/i.test(rest) || /internal-embed|src="app:/.test(html)) return
+  // The library reads no more than 100 inlines in one another.
+  if (/(\^\[){101}/.test(rest)) return
   // Tasks are items with a class of their own.
   if (html.includes('task-list')) return
   html = undrawn(text, html)
-  if (/<(?!\/?(?:(?:p|h\d|hr|pre|code|br|blockquote|[uo]l|li|span|button|svg|rect|path|em|strong|del|table|thead|tbody|tr|t[hd])\b|a class="(?:internal-link|tag)"|a (?:href="[^"]*" )?(?:data-href|title|class)="|img src=|\/a>|div class="mermaid |div>))/.test(html)) return
-  return html.replace(/<span class="token[^>]*>|<\/span>/g, '')
+  // They have a random number.
+  html = html.replace(/("#?fn(?:ref)?-[\d-]+-)[\da-f]{16}"/g, (_, start) => `${start}${'0'.repeat(16)}"`)
+  const formulas = []
+  html = html.replace(/<mjx-container[^]*?<\/mjx-container>(<\/span>)?/g, (drawn, end = '') => `\0${formulas.push(formula(drawn) + end) - 1}\0`)
+  if (/<(?!\/?(?:(?:p|h\d|hr|sup|section|pre|code|br|blockquote|[uo]l|li|span|button|svg|rect|path|em|strong|del|mark|table|thead|tbody|tr|t[hd])\b|a class="(?:internal-link|tag|footnote-link|footnote-backref footnote-link)"|a (?:href="[^"]*" )?(?:data-href|title|class)="|img src=|\/a>|div class="(?:mermaid|math) |div class="footnotes">|div>))/.test(html)) return
+  return html.replace(/<span class="token[^>]*>|<\/span>/g, '').replace(/\0(\d+)\0/g, (_, index) => formulas[index])
 }

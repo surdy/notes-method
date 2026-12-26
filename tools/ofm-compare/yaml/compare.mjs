@@ -55,16 +55,10 @@ const nameless = (value) =>
   Array.isArray(value) ? value.map(nameless)
   : value?.$mapping ? { $mapping: value.$mapping.map(([key, it]) => [isWritten(key) ? '' : key, nameless(it)]) }
   : value
-// Without what has only a `:` before it.
-const withoutColons = (value) =>
-  Array.isArray(value) ? value.map(withoutColons)
-  : value?.$mapping ? { $mapping: value.$mapping.filter(([key]) => key).map(([key, it]) => [key, withoutColons(it)]) }
-  : value
 // Where the library differs from the package, and no capture says what Obsidian does. Each is under "Open" in the design. A
 // text that differs has to be one of these, and those that do not differ do not matter here.
 const known = Object.entries({
-  'what does not belong after a key with a `?`': (text, expected, got) =>
-    /^[\s-]*\?\s/m.test(text) && (!(expected && got) || same(withoutColons(expected), withoutColons(got))),
+  'what does not belong after a key with a `?`': (text, expected, got) => !(expected && got) && /^[\s-]*\?\s/m.test(text),
   'comments, blank lines and line endings of texts in a name of a key that is a list or a mapping': (_, expected, got) =>
     expected && got && keys(expected).some((key) => isWritten(key) && /#|\n\s*\n/.test(key)) && same(nameless(expected), nameless(got)),
 })
@@ -85,7 +79,7 @@ function report(name, cases) {
 }
 
 const notes = []
-const fences = /^\ufeff*---[ \t]*\r?\n([^]*?)(?:(?<=\n)|\r?\n)---[ \t]*(?:\r?\n|$)/
+const fences = /^\ufeff*---[ \t]*(?:\r\n?|\n)([^]*?)(?:(?<=[\r\n])|\r\n?|\n)---[ \t]*(?:[\r\n]|$)/
 for (const set of readdirSync(join(parity, 'captures'))) {
   // The vaults of other tests are elsewhere.
   const places = [join(parity, 'corpus'), join(parity, '..'), join(parity, '../..')]
@@ -96,7 +90,9 @@ for (const set of readdirSync(join(parity, 'captures'))) {
     const name = file.slice(corpus.length + 1, -3)
     const metadata = join(parity, 'captures', set, 'metadata', `${name}.json`)
     if (!existsSync(metadata)) continue
-    const { sections = [], frontmatter } = JSON.parse(readFileSync(metadata, 'utf8')).cache ?? {}
+    // Half of a surrogate pair is no text for the library, which has U+FFFD then.
+    const captured = readFileSync(metadata, 'utf8').replace(/\\ud[89ab]..(?!\\ud[c-f])/gi, '\ufffd')
+    const { sections = [], frontmatter } = JSON.parse(captured).cache ?? {}
     if (sections[0]?.type !== 'yaml') continue
     const text = fences.exec(readFileSync(file, 'utf8'))?.[1]
     if (text === undefined) throw new Error(`${name} has no fences`)

@@ -432,8 +432,7 @@ fn ends_of_addresses() {
     check("www.example.com/a_b_ c", &expected);
     let expected = "see ⟨www.example.com. → http://www.example.com.⟩ Next";
     check("see www.example.com. Next", expected);
-    // Highlights are not read yet, but the address behind one is whole.
-    let expected = "==a== ⟨https://example.com/b==c⟩";
+    let expected = "<mark data-highlight=\"\">a</mark> ⟨https://example.com/b==c⟩";
     check("==a== https://example.com/b==c", expected);
     let shown = "https://example.com/?m=me@example.org";
     let expected = format!(" ⟨{shown}%%b → {shown}%25%25b⟩");
@@ -473,15 +472,13 @@ fn where_there_are_none() {
         // In a comment, and right after it.
         ("%%www.a.bc%%", 1),
         ("%% www.a.bc %% www.a.bc/%%", 2),
-        // They belong to what is around them, until #321 reads it.
-        ("==www.a.bc==", 0),
+        // They end with the highlight that they are in.
+        ("==www.a.bc==", 1),
         ("== www.a.bc == www.a.bc/==", 2),
-        // Nothing in an address that is none: not a mail, nor what is in marks.
-        ("==https://example.com/u/me@example.org==", 0),
-        ("==https://a.b/*c@d.ef*g==", 0),
-        ("==https://a.b/*www.c.d*==", 0),
+        ("==https://example.com/u/me@example.org==", 1),
+        ("==https://a.b/*www.c.d*==", 1),
         ("%%https://a.b/me@c.de%% me@c.de", 2),
-        ("==a me@c.de https://a.b/c==", 1),
+        ("==a me@c.de https://a.b/c==", 2),
         // in-tables/external-link--bare-twice-in-a-row
         ("a|b\n-|-\nwww.a.bc | www.a.bc|www.a.bc", 3),
     ] {

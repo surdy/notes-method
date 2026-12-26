@@ -229,8 +229,8 @@ fn links_with_an_address() {
     links("[</a>[b][c&amp;] [d]](e)", "e|[b][c&amp;] [d]");
     links("[</a>[b][c]](e)\n\n[c]: f", "e|b");
     // links/boundary-link-emphasis-and-others-in-text, boundary-link-address-in-text, boundary-link-wikilink-in-text
-    // Highlights and maths are not read yet.
-    links("[==a== ~~b~~ $c$](d)", "d|==a== b $c$");
+    // Highlights are not read yet.
+    links("[==a== ~~b~~ $c$](d)", "d|a b c");
     links("[<https://example.com/c>](d)", "d|<https://example.com/c>");
     links("[a [[b]] c](d)", "d|a b c, b|b");
     links("[a `b` &amp; \\* <u>\nc](d)", "d|a b & * \nc");

@@ -160,6 +160,31 @@ pub fn all(bytes: usize) -> Vec<(&'static str, bool, String)> {
             format!("a:\n{}", r("- &a\n  &b c: 1\n")),
         ),
         ("spaces", true, format!("a:{}b", r(" "))),
+        (
+            "keys in keys far in",
+            false,
+            half("  ") + &half("[a, b]: !a "),
+        ),
+        (
+            "marks behind a tab far in",
+            false,
+            half(" \t") + &half("? : "),
+        ),
+        (
+            "spaces in what is dropped",
+            true,
+            format!("? [a]\n  b{}c\n", r(" ")),
+        ),
+        (
+            "words in what is dropped",
+            true,
+            format!("? [a]\n  b{}c\n", r(" b\t")),
+        ),
+        (
+            "lines that are dropped",
+            true,
+            format!("? [a]\n{}", r("  b \"c\" [d]\n")),
+        ),
         ("hashes in a text", true, format!("a: {}", r("b#"))),
         ("colons in a text", true, format!("a: {}", r(":a"))),
         ("lone CR", true, format!("a: {}", r("\r b"))),

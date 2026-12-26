@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { chooseRegisteredVault, createAppShell } from './app-shell-core.ts';
+import { chooseRegisteredVault, classifyAppShellEvent, createAppShell } from './app-shell-core.ts';
 import type {
 	AppShellCallbacks,
 	AppShellDependencies,
@@ -171,5 +171,17 @@ describe('chooseRegisteredVault', () => {
 				{ name: 'remote-personal', is_default: false }
 			])
 		).toEqual({ vault: 'remote-work', pinned: false });
+	});
+});
+
+describe('classifyAppShellEvent', () => {
+	it('names the path at which a note is not any more', () => {
+		const event = { vault: 'v', path: 'new.md', timestamp: '' };
+		const pathOf = (type: string, from?: string) =>
+			classifyAppShellEvent({ ...event, type, from }).externalNotePath;
+		expect(pathOf('note.deleted')).toBe('new.md');
+		expect(pathOf('note.moved', 'old.md')).toBe('old.md');
+		// The list of notes tells then.
+		expect(pathOf('note.moved')).toBeNull();
 	});
 });
