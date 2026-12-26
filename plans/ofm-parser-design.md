@@ -706,12 +706,14 @@ What no capture says, with texts that would. `Harbour` has the headings `# Boats
 | Here | Text |
 |---|---|
 | A name is only looked for behind the one before | `![[Harbour#Cranes#Boats]]` `![[Harbour#Paint#Boats]]` `![[Harbour#Rope#Paint]]` |
+| A name of no words is none | `![[Harbour##Boats]]` `![[Harbour#:#Boats]]` |
+| Only a table with footnotes below it is not alone | only a table with `[^1]` in a cell, and `[^1]: b`: `![[Noted table]]` |
 | All ASCII punctuation is between words, and no other | headings `Keep-left`, `it's 2.5`, `a_b & c`, `«a» – b`: `![[Signs#Keep left]]` `![[Signs#it s 2 5]]` `![[Signs#a b c]]` `![[Signs#a b]]` |
 | Lines in an item are as far in as those of a list of its own | `> - a`, `>     - b ^b`, `>`, `>       c`; the same with tabs |
 | Indentation of code belongs to it | `    a`, a blank line, `^c`: `![[Code#^c]]` |
 | A table from right to left has the direction of others | only a table with `א` in all cells: `![[Right]]` |
 | An end with a space or other signs is none | not there: `![[a.b-c]]` `![[a.b c]]` `![[a.base]]` |
-| A picture with a wrong `%` is an embed, whether it is there or not, and a link is not | `![x](gone%.png)`, `[x](100%.png)` with that file |
+| A picture with a wrong `%` is an embed, whether it is there or not, and a link is not | `![x](gone%.png)`, `[x](100%.png)` with that file, `![x][y]` with `[y]: 100%.png` |
 | Numbers from 10²¹ on have an exponent, and later they are infinite | `![[b.png\|999999999999999999999999]]` |
 | Endings are those that captures or Obsidian's help have | `![[a.oga]]` `![[a.m4v]]` `![[a.ico]]` `![[a.apng]]` |
 
