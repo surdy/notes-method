@@ -178,10 +178,9 @@ The syntax is that of remark-parse 8, see "Inlines". From the captures:
 - **An item before a nested list, after two byte order marks,** ends one character early in Obsidian and not here. One
   capture, `byte-order-mark/malformed-marks-two-before-list`, stands alone: without the list the end is right.
 - **An image may have `data:image/…`**, a link may not. Obsidian writes files of the computer with an address of
-  its own, `app://…`. Here **an image with `file:` gets no `src`**, which is chosen, not captured: **a decision to confirm** before #325.
+  its own, `app://…`. Here **an image with `file:` gets no `src`**, which is decided (2026-12-26, "HTML in notes").
 - **An image from elsewhere is loaded when the page is shown**, with `referrerpolicy="no-referrer"`, as Obsidian does
-  it. That is point 4 of "What is not decided" below. It is still open, and has to be settled before the daemon
-  shows pages (#325).
+  it. That is decided (2026-12-26): point 4 of "What is decided" below.
 - **For #325: who shows a page must go by `data-href`**, never by the `href` of an `internal-link`. `[a](//example.com/a)`
   and `[e](\\\\evil.com\\x)` are links into the vault with that address as their `href`, as in Obsidian, and a browser
   would leave the vault with them. For addresses of external links there has to be a list of schemes that are allowed,
@@ -578,29 +577,28 @@ which the app does not have today (`csp` is `null`).
 - A tag that is not closed is written as such. The browser closes it at the end of the page, so nothing of
   the viewer around it can be closed by a note.
 
-### What is not decided
+### What is decided
 
-Obsidian lets through more than is good for Notesmith. These four are **open**, and the maintainer decides them
-before #322. Each is a difference
-from a capture, and so a class of waivers (#322).
+Obsidian lets through more than is good for Notesmith. The maintainer decided these five on **2026-12-26**. Each
+is a difference from a capture, and so a class of waivers (#322).
 
-1. **`iframe`.** By ADR 0028 and `access.rs`, not tried in a browser: a page in a frame can no longer read the
-   vault. With Obsidian's `sandbox` it has no origin, so its scripts send `Origin: null` or
-   `Sec-Fetch-Site: cross-site`, and the daemon refuses both, also for reads. This rests on the `sandbox`
-   **without `allow-same-origin`**: with it, a frame with an address of the daemon, such as an HTML file in
-   the vault, would have all rights of the app, because the daemon does answer when its own app asks for a
-   frame. What the check does not solve: scripts of others run while a note is open, they can send requests
-   to any other server, in the user's network too, and they draw what they like inside the note. A browser
-   that sends no `Sec-Fetch-Site` still gets a `GET` to the daemon through, without seeing the answer.
-   Proposed as before: no frames, but a link to the address. Later, for hosts that the user allows.
-2. **`style`.** `position: fixed` can lay something over the app that looks like a part of it. Proposed: a
-   list of properties for text, colour, size and space, without `position` and without `url()`.
-3. **Names that the app acts on.** With `class="internal-link" data-href="…"`, or a checkbox like that of a
-   task, a note can make what the viewer takes for its own. Proposed: the writer keeps `class`, `id` and
-   `data-…`, but not those names that it writes itself; and the viewer asks for a task by its place in the
-   file, which the daemon checks (#325).
-4. **Remote images, sound and video** load as soon as the note is open, which tells a server so. Markdown
-   images do the same. Proposed: as Obsidian, for both. A setting could come later, for both at once.
+1. **`iframe`: no frames.** The page has a link to the address instead, and the rules for addresses are those of
+   other links. Hosts that the user allows could come later. Why: scripts of others would run while a note is
+   open, send requests to any other server, in the user's network too, and draw what they like inside the note.
+   By ADR 0028 and `access.rs`, not tried in a browser, a page in a frame can no longer read the vault, but
+   that rests on Obsidian's `sandbox` **without `allow-same-origin`**: with it, a frame with an address of the
+   daemon, such as an HTML file in the vault, would have all rights of the app.
+2. **`style`: only properties for text, colour, size and space**, from a list of what is allowed. Nothing that can
+   lay an element over others or move it out of the note, and nothing that can load something: no `position`,
+   `transform`, `z-index`, `inset`, `content` or `animation`, no negative margins, no `url()`, no `var()`.
+3. **Names that Notesmith acts on**: `internal-link`, `data-href`, those of the checkbox of a task, and
+   whatever else the writer itself writes and the viewer reads. A note's own HTML cannot have them. All other
+   `class`, `id` and `data-…` stay. The viewer still asks for a task by its place in the file, which the
+   daemon checks (#325).
+4. **Images, sound and video from the web load** as soon as the note is open, as in Obsidian, though it tells
+   a server so. Markdown images do the same. A setting could come later, for both at once.
+5. **Images with `file:` get no `src`.** Obsidian has an address of its own for them. A page has no business with
+   files of the computer.
 
 ## Obsidian's own syntax
 
