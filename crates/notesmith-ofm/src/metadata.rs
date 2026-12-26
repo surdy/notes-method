@@ -183,6 +183,8 @@ pub enum SectionKind {
     Code,
     /// A quote, whatever is in it.
     Quote,
+    /// One that is a callout.
+    Callout,
     /// A list with all of its items.
     List,
     /// A table with all of its rows.
@@ -212,6 +214,7 @@ impl SectionKind {
             Self::Definition => "definition",
             Self::Code => "code",
             Self::Quote => "blockquote",
+            Self::Callout => "callout",
             Self::List => "list",
             Self::Table => "table",
             Self::Html => "html",
@@ -523,6 +526,7 @@ pub fn extract<'s>(
             Kind::ThematicBreak => SectionKind::ThematicBreak,
             Kind::Definition => SectionKind::Definition,
             Kind::Quote => SectionKind::Quote,
+            Kind::Callout(_) => SectionKind::Callout,
             Kind::List { .. } => SectionKind::List,
             Kind::Table => SectionKind::Table,
             Kind::Html => SectionKind::Html,

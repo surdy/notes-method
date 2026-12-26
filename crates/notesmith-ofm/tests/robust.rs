@@ -31,6 +31,8 @@ fn check(source: &str) {
                         | Kind::Alt
                         | Kind::Label
                         | Kind::TableCell
+                        | Kind::CalloutKind
+                        | Kind::CalloutMetadata
                 )
         );
         if let Some(parent) = note.parent(id) {
@@ -128,7 +130,7 @@ fn is_contained(note: &Document, id: NodeId) -> bool {
     above.any(|id| {
         matches!(
             note.kind(id),
-            Kind::Quote | Kind::Item | Kind::FootnoteDefinition
+            Kind::Quote | Kind::Callout(_) | Kind::Item | Kind::FootnoteDefinition
         )
     })
 }
@@ -141,7 +143,12 @@ fn is_marker(note: &Document, id: NodeId, text: &str) -> bool {
 
 #[test]
 fn random_notes() {
-    const PIECES: [&str; 107] = [
+    const PIECES: [&str; 112] = [
+        "\n> [!a] ",
+        "\n> [!a|b]- ",
+        "[!a]+ ",
+        "\n>> [!",
+        "\n> ",
         "- [ ] ",
         "\n- [x] ",
         "[ ] ",
@@ -328,6 +335,8 @@ fn steps_are_counted() {
         ("- a\n  b\n\n   \n- c\nd\n12. e\n", 470),
         ("-   a\n\n\u{a0}b\n", 190),
         ("- [ ] a\n- [x]\n- [\u{e9}]\tb\n", 253),
+        ("> [!a|b]- c\n>\n> d\n", 184),
+        ("> [!a b c\n", 137),
         ("<b>\n\n<p>\nc\n\n<!--\n-->", 199),
         ("a <b c='d'> </b> <e\n", 143),
         ("a <!--b--> <!c d> <?e?> <![CDATA[f]]>\n", 216),

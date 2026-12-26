@@ -1099,6 +1099,10 @@ fn text_of(page: &str) -> String {
             rest = after;
             continue;
         }
+        if let Some(callout) = rest.strip_prefix("<div class=\"callout") {
+            rest = after_callout(callout);
+            continue;
+        }
         // Those of footnotes, with nothing in them that is from the note.
         let footnote = [
             "<sup class=\"footnote-ref\"",
@@ -1147,6 +1151,46 @@ fn text_of(page: &str) -> String {
         rest = after.strip_prefix('>').expect("another attribute");
     }
     text + rest
+}
+
+/// What is behind the start of one of the elements of a callout, and behind all of an icon.
+fn after_callout(rest: &str) -> &str {
+    if let Some(icon) = rest
+        .strip_prefix("-icon\">")
+        .or(rest.strip_prefix("-fold\">"))
+        .or(rest.strip_prefix("-fold is-collapsed\">"))
+    {
+        let (icon, after) = icon.split_once("</svg>").unwrap();
+        let icon = icon.strip_prefix("<svg xmlns=\"http://www.w3.org/2000/svg\" ");
+        for shape in icon.unwrap().split('<').skip(1) {
+            let name = shape.trim_start_matches('/').split([' ', '>']).next();
+            assert!(matches!(name, Some("path" | "rect" | "circle")), "{shape}");
+        }
+        return after;
+    }
+    let plain = [
+        "-title\">",
+        "-title\" dir=\"auto\">",
+        "-title-inner\">",
+        "-content\">",
+        "-content\" style=\"display: none;\">",
+    ];
+    if let Some(after) = plain.iter().find_map(|it| rest.strip_prefix(it)) {
+        return after;
+    }
+    let rest = rest.strip_prefix(" is-collapsible").unwrap_or(rest);
+    let rest = rest.strip_prefix(" is-collapsed").unwrap_or(rest);
+    let mut rest = rest.strip_prefix('"').unwrap();
+    for name in ["data-callout", "data-callout-fold", "data-callout-metadata"] {
+        let value = rest.strip_prefix(&format!(" {name}=\"")).unwrap();
+        let (value, after) = value.split_once('"').unwrap();
+        assert!(!value.contains(['<', '>', '\0']), "{value:?}");
+        rest = after;
+    }
+    rest.strip_prefix(" dir=\"auto\"")
+        .unwrap_or(rest)
+        .strip_prefix('>')
+        .unwrap()
 }
 
 /// Only these are there, in this order, each once, and in between nothing that could be another. No address is a
@@ -1349,6 +1393,20 @@ fn text_in(note: &Document, id: NodeId) -> String {
             String::new()
         }
         Kind::Link => children(&parts, false),
+        Kind::CalloutKind | Kind::CalloutMetadata => String::new(),
+        Kind::Callout(_) => {
+            let title = children(&[Kind::CalloutTitle], true);
+            let has_title = note
+                .children(id)
+                .any(|id| note.kind(id) == Kind::CalloutTitle);
+            let kind = note.source(note.first_child(id).unwrap());
+            let name = kind.to_lowercase().replace('-', "");
+            let mut letters = name.chars();
+            let first = letters.next().map(|it| it.to_uppercase().to_string());
+            let name = first.unwrap_or_default() + letters.as_str();
+            let content = children(&[Kind::CalloutContent], true);
+            (if has_title { title } else { name }) + &content
+        }
         Kind::TableRow => {
             // Those without a column are not shown.
             let table = note.parent(id).unwrap();
@@ -1422,7 +1480,14 @@ fn visible(text: &str) -> String {
 
 #[test]
 fn hostile_notes_stay_text() {
-    const PIECES: [&str; 91] = [
+    const PIECES: [&str; 98] = [
+        "\n> [!",
+        "\n> [!a]- ",
+        "\n> [!<b>\"|\0&]+\n",
+        "\n> [!a|",
+        "\n\n> [!-\u{a0}]",
+        "]+ ",
+        "\n> ",
         "- [ ] ",
         "\n- [x] ",
         "\n- [\"] ",

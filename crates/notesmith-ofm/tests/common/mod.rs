@@ -197,6 +197,15 @@ pub fn all(bytes: usize) -> Vec<(&'static str, String)> {
         ("quotes", "> "),
         ("lists", "- "),
         ("empty items", "-\n"),
+        ("callouts", "> [!a] b\n\n"),
+        ("callouts of nothing", ">[! ]\n\n"),
+        ("callouts with an icon", ">[!bug]-\n>b\n\n"),
+        ("callouts with content", "> [!a|b]- c\n> d\n\n"),
+        ("callouts in titles", "> [!a] "),
+        ("marks of callouts", "[!a] "),
+        ("marks of callouts in one quote", "> [!a] b\n"),
+        ("marks of callouts without an end", "> [!a "),
+        ("callouts in items", "- > [!a] b\n"),
         ("tasks", "- [ ] a\n"),
         ("tasks in each other", "- [ ] "),
         ("tasks with nothing", "- [x] \n"),
@@ -518,6 +527,29 @@ pub fn all(bytes: usize) -> Vec<(&'static str, String)> {
     patterns.push(("deep lists", lists));
     let line = "- ".repeat(100) + "a\n";
     patterns.push(("100 lists in each line", repeat(&line, bytes)));
+    let line = "> [!a] ".repeat(100) + "b\n\n";
+    patterns.push(("100 callouts in titles in each line", repeat(&line, bytes)));
+    patterns.push(("a long kind", after("> [!", "\u{130}") + "] a"));
+    patterns.push(("a long kind without an end", after("> [!", "a")));
+    patterns.push((
+        "a long kind of white space",
+        after("> [!", "\u{a0}") + "] a",
+    ));
+    patterns.push(("empty lines of a callout", after("> [!a]- b\n", ">\n")));
+    patterns.push((
+        "definitions of a callout",
+        after("> [!a]- b\n", "> [a]: b\n"),
+    ));
+    // Each is one level deeper, and there are as many as the square root of the length.
+    let mut callouts = String::new();
+    for depth in 1.. {
+        if callouts.len() >= bytes {
+            break;
+        }
+        callouts.push_str(&">".repeat(depth));
+        callouts.push_str("[!a]\n");
+    }
+    patterns.push(("deep callouts", callouts));
     let line = "- [ ] ".repeat(100) + "a\n";
     patterns.push(("100 tasks in each line", repeat(&line, bytes)));
     patterns.push(("definitions of a task", after("- [ ] ", "[a]: b\n  ")));
