@@ -259,9 +259,9 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 - Source: <https://github.com/lucide-icons/lucide>, `icons/copy.svg`, and those of callouts: `alert-triangle`, `bug`,
   `check`, `check-circle-2`, `chevron-down`, `clipboard-list`, `flame`, `help-circle`, `info`, `list`, `pencil`, `quote`, `x` and `zap`. Some have
-  another name there now.
-- Taken: the shapes of the icon in the button that copies code (`src/html.rs`), of those of the kinds of callouts (`src/callout.rs`), and of the arrow
-  that folds them. They are here only because the page that Obsidian makes has them, and ours is the same. They come from captures of that page.
+  another name there now. Of embeds: `file` and `layout-dashboard`.
+- Taken: the shapes of the icon in the button that copies code (`src/html.rs`), of those of the kinds of callouts (`src/callout.rs`), of the arrow
+  that folds them, and of files without a picture (`src/html/embed.rs`). They are here only because the page that Obsidian makes has them, and ours is the same. They come from captures of that page.
 
 ```text
 ISC License

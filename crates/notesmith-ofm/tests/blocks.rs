@@ -198,6 +198,7 @@ fn short_node(note: &Document, id: NodeId) -> String {
         Kind::Escape => text.replace('\\', "^"),
         Kind::Entity => format!("‘{text}’"),
         Kind::Wikilink => format!("{{{}}}", children()),
+        Kind::Embed => format!("!{{{}}}", children()),
         Kind::Fragment => format!("#{text}"),
         Kind::Alias => format!("|{text}"),
         Kind::HardBreak => "!/".to_string(),
@@ -1206,7 +1207,7 @@ fn entities() {
     assert_eq!(short("[[Q&amp;A (draft)]]"), "{Q&amp;A (draft)}");
     assert_eq!(
         short("[[a#b&amp;|c&amp;]] ![[&amp;]]"),
-        "{a#b&amp;|c&amp;} ![[&amp;]]"
+        "{a#b&amp;|c&amp;} !{&amp;}"
     );
     // entities/malformed-no-semicolon, malformed-last-letter-missing, malformed-names-that-do-not-exist
     assert_eq!(
@@ -1267,8 +1268,12 @@ fn wikilinks() {
     // note-links/malformed-wikilink-inside, wikilinks/boundary-followed-by-parentheses
     assert_eq!(short("[a]([[b]])"), "⦅a→[[b]]⦆");
     assert_eq!(short("[[a]]([[b]]) ]([[c]])"), "{a}({b}) ]({c})");
-    // An embed is no link, and is still text.
-    assert_eq!(short("![[a]] !![[a]] ! [[b]]"), "![[a]] !![[a]] ! {b}");
+    // An embed has the same parts. links/embed-…, interactions/in-link-text/embed--image-in-wikilink
+    assert_eq!(short("![[a]] !![[a#b|c]] ! [[b]]"), "!{a} !!{a#b|c} ! {b}");
+    assert_eq!(short("[[a|![[b]]]]"), "[[a|!{b}]]");
+    // embed-missing/nothing. The next two are guesses.
+    assert_eq!(short("![[]] ![[a ![[b]] ![[ ]]"), "![[]] ![[a !{b} !{}");
+    assert_eq!(short("![[a\nb]]"), "![⦅a/b?⦆]");
     assert_eq!(short("\\![[a]]"), "^!{a}");
 }
 
@@ -1415,8 +1420,8 @@ fn images() {
     // d978774efa, 8e5c110a9a, boundary-picture-in-text
     assert_eq!(short("\\![a](b) !\\[a](b)"), "^!⦅a→b⦆ !^[a](b)");
     assert_eq!(short("[![a](b)](c)"), "⦅!⦅a→b⦆→c⦆");
-    // An embed is still text, but not what only looks like one.
-    assert_eq!(short("![[a]](b) ![[a](b)](c)"), "![[a]](b) !⦅[a](b)→c⦆");
+    // An embed counts first, by a guess, but not what only looks like one.
+    assert_eq!(short("![[a]](b) ![[a](b)](c)"), "!{a}(b) !⦅[a](b)→c⦆");
     // Images are also in links that a tag has opened. From remark-parse 8 alone.
     assert_eq!(short("a <a b> ![c](d) ![e]"), "a ⟨<a b>⟩ !⦅c→d⦆ !⦅e?⦆");
 }

@@ -160,6 +160,8 @@ fn each_shown(note: &Document, link: NodeId, take: &mut Take) -> Result<bool, Re
         let goes_on = match kind {
             Kind::Wikilink => take(&Wikilink::of(note, id)?.shown)?,
             Kind::HardBreak => take("\n")?,
+            // As with an image, nothing of it counts here: a guess.
+            Kind::Embed => true,
             _ if is_text => take("[")?,
             _ => take_meaning(note, id, take)?,
         };
@@ -171,7 +173,8 @@ fn each_shown(note: &Document, link: NodeId, take: &mut Take) -> Result<bool, Re
             kind,
             Kind::Comment | Kind::InlineHtml | Kind::InlineFootnote
         );
-        let has_more = !is_hidden && kind != Kind::Wikilink && !kind.is_part();
+        let is_link = matches!(kind, Kind::Wikilink | Kind::Embed);
+        let has_more = !is_hidden && !is_link && !kind.is_part();
         next = note.first_child(id).filter(|_| has_more);
         let mut last = next.is_none().then_some(id);
         while let Some(id) = last.filter(|id| *id != link) {

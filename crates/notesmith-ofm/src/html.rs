@@ -12,12 +12,14 @@ use crate::entity::{self, Rules};
 use crate::footnote::{self, Footnotes, Number, lower_case};
 use crate::raw_html::{is_mail, without_scheme};
 use crate::source::{Steps, lines, offset};
-use crate::wikilink::Wikilink;
+use crate::wikilink::{self, Wikilink};
 use std::borrow::Cow;
 use std::collections::HashMap;
 use std::fmt::Write;
 
 use crate::{Alignment, Document, Fold, Kind, NodeId, Refusal, Resolver};
+
+mod embed;
 
 /// The settings of Obsidian that change a page.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -64,17 +66,19 @@ const COPY_BUTTON: &str = concat!(
 /// is no memory.
 ///
 /// The page has no HTML of the note: all of its text is escaped, and no address runs a script.
-/// `path`, that of the note, and `resolver` are for embeds, which the parser does not find yet. A link
-/// does not say on the page whether its file is there.
+/// `path`, that of the note, and `resolver` are for embeds. A link does not say on the page whether its file is
+/// there.
 pub fn write(
     note: &Document,
-    _path: &str,
+    path: &str,
     options: &Options,
-    _resolver: &dyn Resolver,
+    resolver: &dyn Resolver,
 ) -> Result<String, Refusal> {
     let footnotes = Footnotes::of(note)?;
     let mut writer = Writer {
         note,
+        path,
+        resolver,
         footnotes: &footnotes,
         ending: Number::hexadecimal(options.footnotes),
         inner: Inner::default(),
@@ -111,7 +115,10 @@ fn is_written_at_once(kind: Kind) -> bool {
     let is_image = matches!(kind, Kind::Image | Kind::ImageReference);
     is_image
         || !is_shown(kind)
-        || matches!(kind, Kind::Info | Kind::Wikilink | Kind::InlineFootnote)
+        || matches!(
+            kind,
+            Kind::Info | Kind::Wikilink | Kind::Embed | Kind::InlineFootnote
+        )
         || kind.is_part()
 }
 
@@ -128,6 +135,8 @@ struct Inner {
 
 struct Writer<'a> {
     note: &'a Document<'a>,
+    path: &'a str,
+    resolver: &'a dyn Resolver,
     footnotes: &'a Footnotes,
     /// What ends the ids of footnotes.
     ending: Number,
@@ -489,8 +498,7 @@ impl Writer<'_> {
                 if let Some((address, title)) = self.target(id) {
                     match in_vault(&address) {
                         Ok(Some(address)) if kind == Kind::Link => self.link(id, &address, &title),
-                        // An embed, which is text until #318.
-                        Ok(Some(_)) => self.texts(text),
+                        Ok(Some(address)) => self.embed_by_address(id, &address),
                         Ok(None) => {
                             let target = Target::New(&address, &title);
                             self.external(id, kind == Kind::Image, target);
@@ -521,6 +529,7 @@ impl Writer<'_> {
                 self.trim = Trim::No;
                 self.is_after_line = false;
             }
+            Kind::Embed => self.embed(id),
             Kind::Address => {
                 self.leave_link(id);
                 self.address(text);
@@ -966,11 +975,16 @@ impl Writer<'_> {
         let alt = self.part(id, Kind::Alt).unwrap_or_default();
         let (text, [width, height]) = size(&alt);
         self.html.push("<img");
+        let file = self.file_by_address(address);
         let source = self.write_or_copy(known.map(|[source, _]| source), |html| {
             // Obsidian has an address of its own for files of the computer, by
             // `links/boundary-picture-other-schemes`. There is none here, and a page has no business with them.
             let is_file = starts_with(address.chars(), "file:");
-            if is_picture(address) || (!is_file && !is_program(address.chars())) {
+            if let Some(address) = file {
+                if let Some(address) = address {
+                    html.push_attribute("src", &address);
+                }
+            } else if is_picture(address) || (!is_file && !is_program(address.chars())) {
                 html.push(" src=\"");
                 html.push_address(address);
                 html.push("\"");
@@ -994,6 +1008,22 @@ impl Writer<'_> {
         push(&mut self.html, "height", height);
         self.close_inline(r#" referrerpolicy="no-referrer">"#);
         [source, title]
+    }
+
+    /// None if the vault has no such file, by `link-markdown/by-reference-embedded`. For one that it has, the address from which a page
+    /// loads it, if [`Resolver::address`] knows one.
+    fn file_by_address(&mut self, address: &str) -> Option<Option<String>> {
+        match in_vault(address) {
+            Ok(link) => {
+                let link = link?;
+                let file = self.resolver.file(self.path, wikilink::path(&link))?;
+                Some(self.resolver.address(&file))
+            }
+            Err(refusal) => {
+                self.html.refusal = Some(refusal);
+                None
+            }
+        }
     }
 
     /// The two attributes that say where a link in the vault leads. The first is as in Obsidian, and left out if
@@ -1550,6 +1580,20 @@ fn needs_encoding(address: &str, at: usize) -> bool {
         [first, ..] => !(first.is_ascii_alphanumeric() || b";/?:@&=+$,-_.!~*'()#".contains(first)),
         [] => false,
     }
+}
+
+/// A path of a file as a part of an address, for [`Resolver::address`]. What an address can have stays as it is, but not `#`,
+/// `?` or `%`, which mean something else there. Only the space is by a capture, `embed-images/name-with-space`.
+pub fn encoded(path: &str) -> String {
+    let mut encoded = String::with_capacity(path.len());
+    for byte in path.bytes() {
+        if byte.is_ascii_alphanumeric() || b"/:@&=+$,;-_.!~*'()".contains(&byte) {
+            encoded.push(char::from(byte));
+        } else {
+            encoded.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    encoded
 }
 
 /// Whether a browser may take the address for a program, whatever the case. With [`Html::push_address`] white

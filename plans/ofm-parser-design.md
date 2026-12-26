@@ -146,8 +146,7 @@ and those for finding files each of the 1,730 notes that have no other kind of l
   500,000 files.
 - **Ours, not Obsidian's**, so that no note uses up the memory unasked: a link with more than 30
   accents on one letter is not normalized, and one of more than 64 KiB leads to no file.
-- **Until the syntax around them is read**, brackets of an embed stay text, because a link would be wrong there.
-  Links in lists, quotes and headings are found, as in any other text.
+- Links in lists, quotes and headings are found, as in any other text. For `![[…]]` see "Embeds".
 
 ## Links, images, references and definitions
 
@@ -189,9 +188,8 @@ The syntax is that of remark-parse 8, see "Inlines". From the captures:
   and `[e](\\\\evil.com\\x)` are links into the vault with that address as their `href`, as in Obsidian, and a browser
   would leave the vault with them. For addresses of external links there has to be a list of schemes that are allowed,
   in the place of the list of those that run a program.
-- **An image of the vault is an embed**, and is text until #318, but the metadata has it already. One by reference
-  is written with its address as it stands, where Obsidian has the file it found
-  (`link-markdown/by-reference-embedded`). This too is for #318.
+- **An image of the vault is an embed**, see "Embeds". One by reference is none, neither on the page nor in the metadata, but it has
+  the address of the file that was found (`link-markdown/by-reference-embedded`). If none was found, it has its own.
 - **Where a link starts in a link, the first one ends**, and `em`, `strong` and `del` around that place are closed
   and opened again. `[a [[b]] c](d)` has to become `<a>a </a><a>b</a> c`, because that is what a browser makes of
   it (`links/boundary-link-wikilink-in-text`). Metadata has both, the outer one first, with all of its text.
@@ -519,7 +517,7 @@ from where on that is not known. A comment ends at the first `--`, or not at all
 
 ## What later steps have to settle
 
-- **Embeds** (#318) take in other notes, so they need more than the cap on HTML: a budget of work for
+- **Embedded notes** (#318) take in other notes, so they need more than the cap on HTML: a budget of work for
   all of them together, a limit of depth, and a check for notes that embed one another. Links in an
   embedded note start at that note, not at the one that is shown.
 - **Blocks in blocks** (#317, #319). The line ending between two blocks, and what the writer forgets
@@ -661,6 +659,44 @@ their icons:
 - In the metadata it is a section, `callout`, if it is one of the outermost blocks. An id at the end of its title or of its content names it, and its headings are none of the note.
 
 In the tree a callout has its kind, its metadata, its title and its content as nodes, each if it is there. The loop of `blocks` reads the title and the content one after the other, as `Open::Callout`, so a callout in a title takes no stack.
+
+### Embeds
+
+By `links/embed-…`, `interactions/…/embed--…` and `commonmark/images`. `html/embed.rs` writes them.
+
+- **`![[…]]` is read like a wikilink with a `!`**, and has the same parts. `![text](address)` is one too if the address is in the vault. `![[]]` is text.
+- **The metadata** has the link, all of the source with the `!`, and as its text the alias with the size, or else the link with ` > ` for each `#`. They count
+  as resolved or unresolved like links, also in comments.
+- **What is shown hangs on the end of the name of the file that was found**, in any case. Pictures, sounds and films have their element, and others a card with an icon and the name.
+  A canvas has its name without the end. A PDF is an empty element, because its viewer is not ours, see the README of `notesmith-parity`.
+- **The element around it** has the link as `src`, as it is in the metadata, and the text as `alt`. The size is what is after the last `|` of the alias, or all of it: digits, or two times digits with an `x`.
+  If there is nothing else, the text is the link, without ` > `. A zero is no size. A picture has the text and the size a second time, all others only there.
+  An empty alias is an empty `alt`, but `![](a)` has none.
+- **What is not there** says so. Without an end or with `.md` it is a note that can be created, and else a file that could not be found.
+- **The address** from which a page loads a file is not in the note. `Resolver::address` gives it, so a caller such as the daemon decides who serves the files, and says with `None` that nobody does.
+  Then the element has no `src`. The library escapes the address, and does nothing else to it. `html::encoded` encodes a path for it. A film gets `#t=0.001` at its end, for its first picture.
+- **Each embed asks for its file**, which for `Files` takes as long as its link and a little more. The page has a limit on its length, and no other one is needed: a card of 9 bytes makes 600.
+
+**A page is not what a browser reads.** An embed is in a paragraph, and a card has a `div`. Obsidian puts them together in the document itself. A browser that reads the same as text ends the
+paragraph at the first `div`. **For #322 and #325**: whoever hands the page to a browser has to know that.
+
+Not done yet: an embedded note, or a part of one, is text. A base (`.base`) has a card, where Obsidian has a table with a toolbar (`embed-files/other-base`). Whether Notesmith should have that is not decided.
+
+What no capture says, with texts that would. `b.png` and the like have to be there where nothing else is said:
+
+| Here | Text |
+|---|---|
+| Endings: avif, bmp, gif, jpeg, jpg, png, svg, webp · 3gp, flac, m4a, mp3, ogg, wav · mkv, mov, mp4, ogv, webm · canvas, md, pdf. All others have a card | `![[a.opus]]` `![[a.heic]]` `![[a.tiff]]` `![[Makefile]]` |
+| An end that nobody knows is that of a missing file | not there: `![[a.b]]` `![[v1.2 notes]]` `![[a.]]` `![[a.MD]]` `![[a.canvas]]` |
+| Only what an address can have stays, but not `#`, `?` and `%` | pictures named `a&b (1).png`, `100%.png`, `Größe 灯台.png`, `a+b,c;d=e@f$!'~.png` |
+| White space before the last `\|` stays in the text, and in a size there is none | `![[b.png\|a \| 30]]` `![[b.png\|30 x 40]]` |
+| Zeros before a number go, and it has no limit | `![[b.png\|030]]` `![[b.png\|30x0]]` `![[b.png\|0x40]]` `![[b.png\|99999999999999999999]]` |
+| A size is only in an alias | `![[30]]`, there and not there: `30.md`, `30` |
+| As where there is no file | `![](b.png)` `![ ](b.png)` |
+| The size is only on the element around it | `![[a.mp3\|40]]` `![[a.csv\|40]]` `![[a.canvas\|40]]` |
+| By reference any file has its address | `![a][c]` with `[c]: note.md`; with `[c]: b.png`, which is in another folder; two of them |
+| Nothing of it is in the text of a link | `[a ![[b.png]] c](d)`, for `displayText` |
+| It counts before an image, and cannot go on in the next line | `![[a]](b)`; `![[a`, a line ending, `b]]`; `![[ ]]` |
 
 ### Tags
 
@@ -969,12 +1005,19 @@ so maths comes before highlights: one rule hid the blocks of comments and of mat
 
 Notesmith's adapter, with its statuses and inline fields, is not done yet.
 
+### #318, in parts
+
+| | Part | What is provisional and goes |
+|---|---|---|
+| 1 | Embeds in the tree and in the metadata, and all files but notes on the page, see above | that an embedded note is text |
+| 2 | Notes, and their sections and blocks | |
+
 ### After it
 
 | Issue | Pull requests | Lines |
 |---|---|---|
 | #317 | headings, rules and quotes · lists · emphasis, strong, strikethrough, line breaks, entities · links, images, references, definitions · addresses without markers · tables · **finding raw HTML**, blocks and inlines, without making it safe | 2,100–3,000 |
-| #318 | embeds and their nesting · links to blocks, resolving · sizes and media | 500–900 |
+| #318 | embeds and their nesting · sizes and media | 500–900 |
 | #319 | callouts · tasks · Notesmith's adapter | 400–700 |
 | #320 | tags · block ids · YAML and links in properties | 400–700 |
 | #321 | comments · highlights · math · footnotes | 500–800 |

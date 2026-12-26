@@ -3,6 +3,7 @@
 mod common;
 
 use notesmith_ofm::html::{Options, write};
+use notesmith_ofm::metadata::extract;
 use notesmith_ofm::{Document, Kind, NoFiles, NodeId, Refusal, parse};
 
 const BUTTON: &str = r#"<button class="copy-code-button"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="svg-icon lucide-copy"><rect x="8" y="8" width="14" height="14" rx="2" ry="2"></rect><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"></path></svg></button>"#;
@@ -751,7 +752,7 @@ fn images() {
         "![*a* &quot;\\*\n<b>](x:c)",
         &format!("{src} alt=\"*a* &quot;*\n&lt;b&gt;\""),
     );
-    // By reference also if it is in the vault: link-markdown/by-reference-embedded, where Obsidian finds the file.
+    // By reference also if it is in the vault. For a file that is there, see `embeds.rs`.
     check("![b]\n\n[b]: c.png", "src=\"c.png\" alt=\"b\"");
     // links/boundary-picture-with-size, embed-images/markdown-text-and-size, width-zero, width-upper-x,
     // width-with-unit, height-only
@@ -778,8 +779,6 @@ fn images() {
         let attributes = format!("{src} alt=\"a\"");
         check(&format!("![a]({address})"), attributes.trim_start());
     }
-    // One of the vault is an embed, which is text until #318.
-    check_paragraph("a ![b](c.png) d", "a ![b](c.png) d", "a ![b](c.png) d");
 }
 
 /// A browser would do the same to them, so that the page is what it is without that.
@@ -1099,6 +1098,15 @@ fn text_of(page: &str) -> String {
             rest = after;
             continue;
         }
+        if let Some(embed) = rest.strip_prefix("<span class=\"internal-embed ") {
+            let (class, after) = embed.split_once('"').unwrap();
+            let is_plain = |it: char| it.is_ascii_lowercase() || matches!(it, ' ' | '-');
+            assert!(class.chars().all(is_plain), "{class}");
+            let (attributes, after) = after.split_once('>').unwrap();
+            check_names(attributes, &[&["src", "alt", "width", "height"]]);
+            rest = after;
+            continue;
+        }
         if let Some(callout) = rest.strip_prefix("<div class=\"callout") {
             rest = after_callout(callout);
             continue;
@@ -1193,27 +1201,26 @@ fn after_callout(rest: &str) -> &str {
         .unwrap()
 }
 
-/// Only these are there, in this order, each once, and in between nothing that could be another. No address is a
-/// program.
-fn check_attributes(is_image: bool, attributes: &str) {
+/// Only these are there, in this order, each once, and in between nothing that could be another.
+fn check_names<'a>(attributes: &'a str, known: &[&[&str]]) -> Vec<(&'a str, &'a str)> {
     let mut parts = attributes.split('"');
     let mut names = Vec::new();
     while let (Some(name), Some(value)) = (parts.next(), parts.next()) {
         let name = name.trim().strip_suffix('=').expect(attributes);
         assert!(!value.contains(['<', '\0']), "{value:?}");
-        if matches!(name, "href" | "src") {
-            // As a browser reads it.
-            let address = value.replace("&amp;", "&").to_ascii_lowercase();
-            let address: String = address.chars().filter(|it| *it > ' ').collect();
-            let mut is_program = ["javascript:", "vbscript:", "data:"]
-                .iter()
-                .any(|scheme| address.starts_with(scheme));
-            is_program &= !(is_image && address.starts_with("data:image/"));
-            assert!(!is_program, "{attributes}");
-        }
-        names.push(name);
+        names.push((name, value));
     }
-    let known: [&[&str]; 6] = [
+    let is_known = |known: &&[&str]| {
+        let mut known = known.iter();
+        names.iter().all(|(name, _)| known.any(|it| it == name))
+    };
+    assert!(known.iter().any(is_known), "{names:?}");
+    names
+}
+
+/// No address is a program either.
+fn check_attributes(is_image: bool, attributes: &str) {
+    let known: [&[&str]; 7] = [
         &["class", "href", "data-footref", "target", "rel"],
         &["href", "class", "target", "rel"],
         &[
@@ -1236,13 +1243,22 @@ fn check_attributes(is_image: bool, attributes: &str) {
             "target",
         ],
         &["src", "alt", "title", "width", "height", "referrerpolicy"],
+        // Of an embed.
+        &["alt", "width", "height", "src"],
     ];
     let known = if is_image { &known[5..] } else { &known[..5] };
-    let is_known = |known: &&[&str]| {
-        let mut known = known.iter();
-        names.iter().all(|name| known.any(|it| it == name))
-    };
-    assert!(known.iter().any(is_known), "{names:?}");
+    for (name, value) in check_names(attributes, known) {
+        if matches!(name, "href" | "src") {
+            // As a browser reads it.
+            let address = value.replace("&amp;", "&").to_ascii_lowercase();
+            let address: String = address.chars().filter(|it| *it > ' ').collect();
+            let mut is_program = ["javascript:", "vbscript:", "data:"]
+                .iter()
+                .any(|scheme| address.starts_with(scheme));
+            is_program &= !(is_image && address.starts_with("data:image/"));
+            assert!(!is_program, "{attributes}");
+        }
+    }
 }
 
 /// All elements end, in the right order, and no link is in another one. A browser would change the page
@@ -1375,6 +1391,23 @@ fn meaning(entity: &str) -> &'static str {
     }
 }
 
+/// No file is there in these tests.
+fn text_of_embed(note: &Document, id: NodeId) -> String {
+    let metadata = extract(note, "a.md", &NoFiles).unwrap();
+    let start = note.span(id).start;
+    let mut embeds = metadata.embeds.iter();
+    let embed = embeds.find(|it| it.position.start.byte as usize == start);
+    let link = &embed.unwrap().link;
+    let path = link.split('#').next().unwrap();
+    let name = path.rsplit('/').next().unwrap();
+    let ending = name.rsplit_once('.').map_or("", |(_, ending)| ending);
+    if ending.is_empty() || ending.eq_ignore_ascii_case("md") {
+        format!("\u{201c}{link}\u{201d} is not created yet. Click to create.")
+    } else {
+        format!("\u{201c}{link}\u{201d} could not be found.")
+    }
+}
+
 /// What the tree says that the text is, without what the page may leave out.
 fn text_in(note: &Document, id: NodeId) -> String {
     let text = note.source(id);
@@ -1427,7 +1460,7 @@ fn text_in(note: &Document, id: NodeId) -> String {
             if address.is_empty() || address.contains(':') || is_wrong {
                 String::new()
             } else {
-                text.to_string()
+                text_of_embed(note, id)
             }
         }
         Kind::ImageReference | Kind::Reference => {
@@ -1449,6 +1482,7 @@ fn text_in(note: &Document, id: NodeId) -> String {
                 }
             }
         }
+        Kind::Embed => text_of_embed(note, id),
         Kind::Wikilink => {
             let is_space = |c: char| (c.is_whitespace() && c != '\u{85}') || c == '\u{feff}';
             let inside = text[2..text.len() - 2].trim_matches(is_space);
