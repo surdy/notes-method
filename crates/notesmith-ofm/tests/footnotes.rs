@@ -436,8 +436,8 @@ fn footnotes_in_the_text() {
         &format!("{table}|<1><p>b^1</p>"),
     );
     // Each block has its own count of how often its brackets are read again.
-    let blocks = page(&"a^[b]\n\n".repeat(20));
-    assert_eq!(blocks.matches("<li").count(), 20);
+    let blocks: String = (0..10).map(|at| format!("a^[note{at}]\n\n")).collect();
+    assert_eq!(page(&blocks).matches("<li").count(), 10);
     assert!(short("| a^[b\\|c] |\n| - |\n").ends_with("|<1>b|c^1"));
 }
 
