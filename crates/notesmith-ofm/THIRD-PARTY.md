@@ -255,11 +255,13 @@ TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE
 SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ```
 
-## Lucide, the icon `copy`
+## Lucide, the icons
 
-- Source: <https://github.com/lucide-icons/lucide>, `icons/copy.svg`
-- Taken: the shapes of the icon in the button that copies code (`src/html.rs`). They are here only
-  because the page that Obsidian makes has them, and ours is the same.
+- Source: <https://github.com/lucide-icons/lucide>, `icons/copy.svg`, and those of callouts: `alert-triangle`, `bug`,
+  `check`, `check-circle-2`, `chevron-down`, `clipboard-list`, `flame`, `help-circle`, `info`, `list`, `pencil`, `quote`, `x` and `zap`. Some have
+  another name there now.
+- Taken: the shapes of the icon in the button that copies code (`src/html.rs`), of those of the kinds of callouts (`src/callout.rs`), and of the arrow
+  that folds them. They are here only because the page that Obsidian makes has them, and ours is the same. They come from captures of that page.
 
 ```text
 ISC License
@@ -281,7 +283,7 @@ OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 
 Lucide began as a copy of Feather, <https://github.com/feathericons/feather>, and says that portions
 of it are from there. Its list of such icons does not name `copy`, but Feather has an icon of this
-name, and Lucide's file goes back to it. So this is Feather's licence.
+name, and Lucide's file goes back to it. Feather also has some of those of callouts, such as `info` and `zap`. So this is Feather's licence.
 
 ```text
 The MIT License (MIT)

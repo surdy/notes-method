@@ -1,7 +1,10 @@
 //! Which lines make which block.
 
+use crate::callout;
 use crate::chars::{is_blank, is_white_space};
-use crate::container::{Item, interrupts_with_list, list, quote, starts_list, starts_quote};
+use crate::container::{
+    Item, interrupts_with_list, list, quote, starts_list, starts_quote, task_box,
+};
 use crate::definition::{Ahead, Definition};
 use crate::footnote;
 use crate::inline::{Inlines, Reading, add_part, add_parts};
@@ -10,6 +13,7 @@ use crate::source::{Content, Lines, Piece, Place, Steps, offset};
 use crate::table::{starts_table, table};
 use crate::tag;
 use crate::tree::{Builder, Kind, Refusal};
+use std::ops::Range;
 
 /// Adds the frontmatter, if there is any, and returns the lines after it.
 ///
@@ -58,6 +62,12 @@ enum Open {
         after: usize,
         /// Where its first line is in the list of pieces.
         first_line: usize,
+        end: u32,
+    },
+    /// A callout, and those of its two parts that are still to be read, by numbers in the list of pieces.
+    Callout {
+        title: Option<Range<usize>>,
+        content: Option<Range<usize>>,
         end: u32,
     },
 }
@@ -130,18 +140,40 @@ pub(crate) fn blocks(
                 if let Some(item) = items.get(*next).filter(|_| *next < *after) {
                     *next += 1;
                     let after_it = items.get(*next).filter(|_| *next < *after);
+                    let number = *first_line + item.first as usize;
                     let blocks = Container {
-                        next: *first_line + item.first as usize,
+                        next: number,
                         after: *first_line + item.after as usize,
                         is_ended: after_it.is_some_and(|next| next.first > item.after),
                         ahead: Ahead::default(),
                         end: item.end,
                     };
-                    let is_open = tree.open(Kind::Item, item.start);
-                    opened = is_open.then_some(Open::Blocks(blocks));
+                    if tree.open(Kind::Item, item.start) {
+                        opened = Some(Open::Blocks(blocks));
+                        if let Some((start, end)) = pieces
+                            .get_mut(number)
+                            .and_then(|line| task_box(source, line, steps))
+                        {
+                            tree.leaf(Kind::TaskMark, start, end);
+                        }
+                    }
                     continue;
                 }
                 items.truncate(*first);
+                *end
+            }
+            Open::Callout {
+                title,
+                content,
+                end,
+            } => {
+                let title = title.take().map(|lines| (Kind::CalloutTitle, lines));
+                let part =
+                    title.or_else(|| content.take().map(|lines| (Kind::CalloutContent, lines)));
+                if let Some((kind, lines)) = part {
+                    opened = open_part(kind, lines, pieces, tree);
+                    continue;
+                }
                 *end
             }
         };
@@ -181,18 +213,7 @@ fn block(
     } else if let Some(count) = maths(source, lines, within.end, tree, steps) {
         count
     } else if starts_quote(text) && tree.has_room_for(1) {
-        let count = quote(source, pieces, steps);
-        let last = pieces.get(count.checked_sub(1)?)?;
-        let quote = Container {
-            next: within.next,
-            after: within.next + count,
-            is_ended: false,
-            ahead: Ahead::default(),
-            end: last.text_end,
-        };
-        within.next = quote.after;
-        let is_open = tree.open(Kind::Quote, first.start);
-        return is_open.then_some(Open::Blocks(quote));
+        return open_quote(source, pieces, first.start, within, tree, steps);
     } else if let Some(heading) = atx_heading(source, &first, steps) {
         add_heading(source, lines, &heading, inlines, tree, steps);
         1
@@ -236,6 +257,80 @@ fn block(
     };
     within.next += count.max(1);
     None
+}
+
+fn open_quote(
+    source: &str,
+    pieces: &mut [Piece],
+    start: u32,
+    within: &mut Container,
+    tree: &mut Builder,
+    steps: &mut Steps,
+) -> Option<Open> {
+    let count = quote(source, pieces, steps);
+    let (first, below) = pieces.get_mut(..count)?.split_first_mut()?;
+    let end = below.last().unwrap_or(first).text_end;
+    let lines = within.next..within.next + count;
+    within.next = lines.end;
+    let mark = callout::opening(first.text(source), steps);
+    // In a title there is one element more than in the content.
+    let Some(mark) = mark.filter(|_| tree.has_room_for(3)) else {
+        let quote = Container {
+            next: lines.start,
+            after: lines.end,
+            is_ended: false,
+            ahead: Ahead::default(),
+            end,
+        };
+        let is_open = tree.open(Kind::Quote, start);
+        return is_open.then_some(Open::Blocks(quote));
+    };
+    if !tree.open(Kind::Callout(mark.fold), start) {
+        return None;
+    }
+    for (kind, place) in [
+        (Kind::CalloutKind, Some(mark.kind)),
+        (Kind::CalloutMetadata, mark.metadata),
+    ] {
+        if let Some(place) = place {
+            let [start, end] = [place.start, place.end].map(|at| first.start + offset(at));
+            tree.leaf(kind, start, end);
+        }
+    }
+    first.start += offset(mark.title);
+    let has_title = first.start < first.text_end;
+    let is_empty = |line: &&mut Piece| {
+        let text = line.text(source);
+        steps.add(text.len() + 1);
+        is_blank(text)
+    };
+    let empty = below.iter_mut().take_while(is_empty).count();
+    Some(Open::Callout {
+        title: has_title.then_some(lines.start..lines.start + 1),
+        // Without a line it is not opened.
+        content: Some(lines.start + 1 + empty..lines.end),
+        end,
+    })
+}
+
+/// The title of a callout or its content.
+fn open_part(
+    kind: Kind,
+    lines: Range<usize>,
+    pieces: &[Piece],
+    tree: &mut Builder,
+) -> Option<Open> {
+    let all = pieces.get(lines.clone())?;
+    let end = all.last()?.text_end;
+    let blocks = Container {
+        next: lines.start,
+        after: lines.end,
+        is_ended: false,
+        ahead: Ahead::default(),
+        end,
+    };
+    let is_open = tree.open(kind, all.first()?.start);
+    is_open.then_some(Open::Blocks(blocks))
 }
 
 fn open_list(
@@ -895,11 +990,6 @@ fn paragraph(
         }
     }
     count
-}
-
-/// Whether a block of code starts here.
-pub(crate) fn starts_fence(line: &str) -> bool {
-    opening_fence(line).is_some()
 }
 
 /// Whether a line that follows one of a paragraph belongs to it too.

@@ -128,7 +128,6 @@ fn what_starts_before_a_tag_goes_first() {
     assert_eq!(tags("## #tower\n\n##tower #top\n"), expected);
 }
 
-/// The page has the latter as text until #319.
 #[test]
 fn maths_and_code_in_a_task_have_no_tags() {
     // math/boundary-tag-inside, boundary-block-tag-inside, in-tasks/code-block--tildes-at-once

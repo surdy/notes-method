@@ -81,8 +81,10 @@ pub struct ListItem {
     pub position: Position,
     /// The line of the item that this one is below. If it is below none, it is the first line of its list,
     /// and negative, but -1 for the first line of the note. Obsidian does not take an item for one above if
-    /// it has nothing but the list, or something after it.
+    /// it has nothing but the list, or something after it. The box of a task is something.
     pub parent: i32,
+    /// The character in the box, if it is a task. A space says that it is not done.
+    pub task: Option<char>,
 }
 
 /// A link to a file of the vault, or an embed of one, whether or not it is there.
@@ -181,6 +183,8 @@ pub enum SectionKind {
     Code,
     /// A quote, whatever is in it.
     Quote,
+    /// One that is a callout.
+    Callout,
     /// A list with all of its items.
     List,
     /// A table with all of its rows.
@@ -210,6 +214,7 @@ impl SectionKind {
             Self::Definition => "definition",
             Self::Code => "code",
             Self::Quote => "blockquote",
+            Self::Callout => "callout",
             Self::List => "list",
             Self::Table => "table",
             Self::Html => "html",
@@ -521,6 +526,7 @@ pub fn extract<'s>(
             Kind::ThematicBreak => SectionKind::ThematicBreak,
             Kind::Definition => SectionKind::Definition,
             Kind::Quote => SectionKind::Quote,
+            Kind::Callout(_) => SectionKind::Callout,
             Kind::List { .. } => SectionKind::List,
             Kind::Table => SectionKind::Table,
             Kind::Html => SectionKind::Html,
@@ -856,7 +862,13 @@ fn add_list_items(
             _ => -line(start).max(1),
         };
         let position = Position { start, end: start };
-        let item = ListItem { position, parent };
+        let mark = note.first_child(id);
+        let mark = mark.filter(|it| note.kind(*it) == Kind::TaskMark);
+        let item = ListItem {
+            position,
+            parent,
+            task: mark.and_then(|it| note.source(it).chars().next()),
+        };
         items.push(item);
         open.try_reserve(1).map_err(|_| Refusal::OutOfMemory)?;
         open.push((id, item));
@@ -883,7 +895,8 @@ fn is_last_of_several(note: &Document, above: NodeId, child: NodeId) -> bool {
 /// before it, if the last is a list.
 fn end_of_item(note: &Document, item: NodeId) -> usize {
     let mut last_two = [None, None];
-    for id in note.children(item) {
+    let is_block = |id: &NodeId| note.kind(*id) != Kind::TaskMark;
+    for id in note.children(item).filter(is_block) {
         last_two = [last_two[1], Some(id)];
     }
     let end = |id| note.span(id).end;
