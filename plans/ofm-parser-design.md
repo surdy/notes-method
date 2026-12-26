@@ -93,7 +93,7 @@ Found in the captures, by #316. `tools/ofm-compare` compares each byte with them
 - **Escaping** is a browser's: `&`, `<`, `>` and U+00A0, and `"` in attributes. NUL is dropped from
   text, and U+FFFD in attributes. A form feed or U+00A0 ends the language of code, and the rest is a
   class of its own, as in Obsidian (`code-blocks/malformed-language-with-form-feed`, `unicode-language-with-nbsp`).
-  So a note can give its code any class. It can do that with HTML too (#322), so the styles of an app must not
+  So a note can give its code any class. It can do that with HTML too, so the styles of an app must not
   take a class for more than looks.
 - **Size.** An empty block of code is 5 to 8 bytes and becomes more than 400, because of the button.
   The most is about 76 bytes of HTML for each byte of the note. A page of more than 128 MiB is
@@ -523,13 +523,11 @@ from where on that is not known. A comment ends at the first `--`, or not at all
 
 ## HTML in notes
 
-A mistake here lets a note run a program. So this says first what Obsidian does, by its captures, then what
-is planned. **Finding** HTML and making it **safe** are two changes, and that is decided: #317 finds it, and
-until #322 the page has it as escaped text. No step in between has a page with HTML that was not made safe. Tests
-hold that a page has no elements and attributes but the writer's own (`hostile_notes_stay_text`,
-`html_is_text`).
+A mistake here lets a note run a program. So this says first what Obsidian does, by its captures, then what is
+done here. **Finding** HTML (#317, `raw_html.rs`) and making it **safe** (#322, `clean.rs`, `open.rs`, `style.rs`) are
+two steps.
 
-Addresses in `<…>` are links from #317 on, because the writer makes them from an address alone. As for wikilinks,
+Addresses in `<…>` are links, because the writer makes them from an address alone. As for wikilinks,
 those that are programs get no `href`: `<javascript://…>`. What is not allowed in an address is written with `%`.
 
 ### What Obsidian does
@@ -553,33 +551,50 @@ The browser reads the whole page at once, and it is cleaned then. All from `raw-
 | an element that is not closed | takes in all blocks after it | `malformed-unclosed-block`, `malformed-unclosed-inline` |
 | `</div>` that closes nothing | goes | `malformed-closing-only` |
 
-**For #322**: `form`, `input`, `button`, `select`, `svg`, `math`, `object`, `embed`, `base`, `meta`, `link`,
-`template` and `noscript`, and `srcdoc`, `srcset`, `target`, `file:`, entities in `javascript:`, and a URL in a
-`style` have captures now, `raw-html/boundary-tag-…`, 24 of them. They are to be read for the list of what is
-allowed. One that is easy to miss: `is="…"` removes the element and its text
-(`boundary-tag-is-attribute`).
+The 24 captures `raw-html/boundary-tag-…` show more: `form`, `input`, `button`, `select`, `textarea`, `svg`, `math` and
+`template` stay; `embed`, `base`, `meta`, `link` and `noscript` go; of `object` its content stays; `srcdoc`, `formaction`, `ping`,
+`accesskey`, `contenteditable` and `autofocus` go; `srcset`, `popover`, `tabindex` and an address with `file:` stay; `javascript:`
+with entities in it goes. One that is easy to miss: `is="…"` removes the element and its text
+(`boundary-tag-is-attribute`). `<pre><code>` of a note gets the copy button (`2fe5212933`).
 
-### What is planned
+### How it is made safe
 
 **The library makes it safe, and the viewer does not have to trust it.** This is decided. The library, because the same page
 goes to the viewer, to embeds and to copy-as-HTML, and because only the writer knows which elements are its
 own. The viewer has a second line of defence in #325: a Content-Security-Policy without scripts in the page,
 which the app does not have today (`csp` is `null`).
 
-- **A list of what is allowed**, for elements, for attributes and for the schemes of addresses. What is not
-  in it goes, and its text stays, but for `script`, `style` and others whose content is no text. What no
-  capture shows is not in the list until one does.
-- **Each tag is written anew** from its name and its attributes, never copied from the note. In values `<`,
-  `>`, `&` and `"` are escaped, so that no value can end an element whose content the browser reads as text,
-  such as `title` and `textarea`. Character references are decoded before a scheme is looked at.
-- **`svg`, `math`, `template`, `noscript`, `xmp` and `plaintext` stay out**, whatever a capture says:
+The browser repairs a page as a whole, so a tag of a note can hold what the writer wrote after it, or end it. So the
+writer puts the HTML of the note on the page as it stands and records where, and `clean` then reads all of the page as
+a browser does and writes a new one:
+
+- **A list of what is allowed**, for elements (`ELEMENTS`), for attributes (`allowed`) and for the schemes of
+  addresses (`LINKS`, `MEDIA`). What is not in it goes, and its text stays, but for `script`, `style` and others whose
+  content is no text. Elements and attributes that no capture shows are in the list only if they do nothing but look like
+  something, such as `h3` and `colspan`. Both lists name them.
+- **Each tag of the note is written anew** from its name and its attributes, never copied. In values `<`,
+  `>`, `&` and `"` are escaped, and in text each `<`, so that no value can end an element whose content the browser
+  reads as text, such as `title` and `textarea`. Character references are decoded before a scheme is looked at. Tags
+  of the writer are whole and copied. A `<` is of the writer or of the note by where it stands, and nothing else.
+- **`svg`, `math`, `template`, `noscript`, `xmp` and `plaintext` stay out**, with their content, whatever a capture says:
   browsers read them in other ways, and most known ways around such lists go through them.
-- A tag that is not closed is written as such. The browser closes it at the end of the page, so nothing of
-  the viewer around it can be closed by a note.
+- **An end tag without a start goes, and at the end all is closed.** `open.rs` follows which elements a browser has
+  open, so nothing around the page can be closed by a note, also if the page is put into a longer text (in a `section`, say: an
+  `<li>` of a note would end one that is around a `div`). The rest of the
+  repair is left to the browser: the tags stay where they are.
+- **What does not end is bounded.** A browser starts `<b>` again in each block after it. 400 of the note's elements can
+  be in one another (`large-inputs/malformed-open-html` has 300), and after 10,000 that were started again they end with their block. An
+  element has 64 attributes. `clean` has no budget of steps: its time is that of the length times the depth.
+- `dir="auto"` is on `p`, `li`, `blockquote` and headings of a note too, and on what has the class `callout`; cells have a
+  direction if the page is nothing but their table, as in those of Markdown.
+
+`tests/clean.rs` reads our pages with `html5ever`, a parser of browsers, and compares them with what that makes of
+the note itself. All agree, but for `colgroup`: any end tag ends one there, also one that is gone from our page, so the
+next `col` can be in another `colgroup`.
 
 ### What is decided
 
-Obsidian lets through more than is good for Notesmith. The maintainer decided these five on **2026-12-26**. Each
+Obsidian lets through more than is good for Notesmith. The maintainer decided the first five of these on **2026-12-26**. Each
 is a difference from a capture, and so a class of waivers (#322).
 
 1. **`iframe`: no frames.** The page has a link to the address instead, and the rules for addresses are those of
@@ -599,6 +614,20 @@ is a difference from a capture, and so a class of waivers (#322).
    a server so. Markdown images do the same. A setting could come later, for both at once.
 5. **Images with `file:` get no `src`.** Obsidian has an address of its own for them. A page has no business with
    files of the computer.
+
+The maintainer decided four more on the same day, each a class of its own too:
+
+6. **`form` goes**, its fields and its text stay. It could send a request with the rights of the app, or take its window
+   to another page.
+7. **`dialog` goes**, its text stays. Browsers lay an open one over the text.
+8. **`rel` is always `noopener nofollow`** on a link, whatever the note says. With `opener` the page that opens could
+   steer the window.
+9. **An `id` or a `name` that starts with `__`, and `name` on an image, go.** A browser makes them properties of `window`
+   and `document`, and the app looks for `window.__TAURI__`.
+
+**For #325**: the library cannot know the styles of the app. A class such as one with `position: fixed` must not
+work inside a note, and what is wider than the note must not be shown outside of it (`overflow` or `contain: paint`).
+`src="a.png"` leads to an address of the app until embeds are there (#318).
 
 ## Obsidian's own syntax
 
@@ -987,6 +1016,13 @@ then.
 | As after any other block, so a line ending and no space | The end of an item whose last block is a callout with only a title: `- > [!note] a` |
 | Nothing, and the id names the callout | An id that is all of the title: `> [!note] ^b` with `> c` below |
 | Any block can be there, also one that has no end | Titles that start other blocks: `> [!note] %% a` and `> [!note] $$ a`, each with `> b` below; `> [!note] > a`; `> [!note] > [!tip] a`; `> [!note] ***`; `> [!note] [a]: b`; `> [!note]` and five spaces before `a` |
+
+| As in Markdown: none for a `p` in a quote or an item, and one for each quote | Which elements of a note in others have `dir="auto"`? `> <p>a</p>`; `- <p>a</p>`; `<blockquote><p>a</p><blockquote>b</blockquote></blockquote>`; `<ul><li><p>a</p></li></ul>` |
+| `dir="auto"`, and nothing else that a callout has | `<div class="callout" data-callout="note"><div class="callout-title">a</div></div>` |
+| These stay | Elements that no capture has: `<h3>a</h3><h6>b</h6>`; `<em>a</em> <cite>b</cite> <time datetime="2026-01-01">c</time>`; `<fieldset disabled><legend>a</legend><label for="b">c</label></fieldset>`; `<table><caption>a</caption><colgroup><col span="2"></colgroup><tfoot><tr><td colspan="2">b</td></tr></tfoot></table>`; `<menu><li>a</li></menu><nav>b</nav>` |
+| These go | Attributes that no capture has: `<b role="note" aria-hidden="true" aria-label="a">b</b>`; `<video poster="https://example.com/a.png" autoplay playsinline></video>`; `<img src="https://example.com/a.png" loading="lazy" usemap="#b">`; `<td>` with `axis`; `<b itemprop="a" translate="no" spellcheck="false">c</b>` |
+| Fields for text | `<input type="file">`, `<input type="image" src="https://example.com/a.png">`, `<input type="password">` |
+| The rules of the HTML standard before 2025: only `option`, `optgroup` and `hr` | What is in a `select`: `<select><b>a</b><option><i>b</i></option></select>` |
 
 What wins where Obsidian's own syntax meets the rest, `%%`, `$` and `==` against emphasis, code,
 links and tables, is for #314.
