@@ -498,7 +498,13 @@ fn what_is_between_two_entries() {
         let empty = read(&format!("{before}\n? : v"));
         assert!(empty.ends_with(r#", : "v"}"#), "{before:?} {empty}");
     }
-    for before in ["a:\n# n\n # n", "? - a\n", "?\n", "? |\n  a\n"] {
+    for before in [
+        "a:\n# n\n # n",
+        "? - a\n",
+        "?\n",
+        "? |\n  a\n",
+        "? ? a\n [&\n",
+    ] {
         let empty = read(&format!("{before}\n? : v"));
         assert!(empty.ends_with(", { : v }: null}"), "{before:?} {empty}");
     }

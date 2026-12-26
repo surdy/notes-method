@@ -1074,16 +1074,20 @@ impl<'s> Reader<'s, '_> {
     /// properties/comment-one-in-then-list-key. All else here is by the package.
     fn is_apart(&mut self, block: &Block, is_marked: bool) -> Read<bool> {
         let before = self.open.get(block.first..).and_then(<[_]>::last);
-        let Some([_, value]) = before.copied() else {
+        let Some([key, value]) = before.copied() else {
             return Ok(false);
         };
         let between = self.text.get(self.tree.span(value).end..self.at);
         let between = between.unwrap_or_default();
         self.steps.add(between.len());
         let last = self.tree.last(value, self.steps);
-        // Below nothing, a key in brackets can always be there.
-        if !last.has_text && !last.is_literal && (!is_marked || last.blocks.is_some()) {
-            return Ok(false);
+        if !last.has_text && !last.is_literal {
+            // Below nothing, a key in brackets can always be there. So can one with a `?`, if a list or a mapping is above it.
+            let is_below_block =
+                last.blocks.is_some() || self.tree.last(key, self.steps).blocks.is_some();
+            if !is_marked || is_below_block {
+                return Ok(false);
+            }
         }
         // The columns of the first and the last list or mapping of lines in that entry.
         let blocks = match last.blocks {
