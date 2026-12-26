@@ -1,0 +1,33 @@
+{
+ "cache": {
+  "referenceLinks": [
+   {
+    "position": {
+     "start": {"line": 3, "col": 0, "offset": 17},
+     "end": {"line": 3, "col": 10, "offset": 27}
+    },
+    "id": "!note",
+    "link": "c"
+   }
+  ],
+  "sections": [
+   {
+    "type": "callout",
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 1, "col": 3, "offset": 15}
+    }
+   },
+   {
+    "type": "definition",
+    "position": {
+     "start": {"line": 3, "col": 0, "offset": 17},
+     "end": {"line": 3, "col": 10, "offset": 27}
+    }
+   }
+  ],
+  "v": 2
+ },
+ "resolvedLinks": {},
+ "unresolvedLinks": {}
+}

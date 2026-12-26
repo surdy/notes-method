@@ -1,0 +1,52 @@
+{
+ "cache": {
+  "sections": [
+   {
+    "type": "list",
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 2, "col": 7, "offset": 20}
+    },
+    "id": "d"
+   }
+  ],
+  "listItems": [
+   {
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 1, "col": 4, "offset": 12}
+    },
+    "parent": -1,
+    "task": "x",
+    "id": "b"
+   },
+   {
+    "position": {
+     "start": {"line": 2, "col": 0, "offset": 13},
+     "end": {"line": 2, "col": 7, "offset": 20}
+    },
+    "parent": -1,
+    "task": " "
+   }
+  ],
+  "blocks": {
+   "d": {
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 2, "col": 7, "offset": 20}
+    },
+    "id": "d"
+   },
+   "b": {
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 1, "col": 4, "offset": 12}
+    },
+    "id": "b"
+   }
+  },
+  "v": 2
+ },
+ "resolvedLinks": {},
+ "unresolvedLinks": {}
+}
