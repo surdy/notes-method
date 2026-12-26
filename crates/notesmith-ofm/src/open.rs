@@ -692,9 +692,8 @@ impl Elements {
                 ended.push(element);
             }
         }
-        if !ended.is_empty() {
-            self.formats.truncate(first);
-        }
+        // Not those that have started again before the last ones ended.
+        self.formats.truncate(self.formats.len() - ended.len());
         ended.reverse();
         ended
     }

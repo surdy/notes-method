@@ -376,6 +376,8 @@ fn nothing_runs_or_loads_by_itself() {
         ("a<style><style></style>f", "af".into()),
         ("a<script><script></script>f", "af".into()),
         ("a<xmp><xmp></xmp>f", "af".into()),
+        ("a<noembed>b</noembed>f", "af".into()),
+        ("a<noframes>b</noframes>f", "af".into()),
         ("a<iframe><iframe></iframe>f", "af".into()),
         ("a<noembed><noembed></noembed>f", "af".into()),
         ("a<noframes><noframes></noframes>f", "af".into()),
@@ -495,7 +497,10 @@ fn addresses_that_are_programs() {
         "HTTP://a",
         "mailto:a@b",
         "tel:1",
+        "sms:1",
         "obsidian://a",
+        "notesmith://a",
+        "zotero://a",
         "file:///a",
         "a b.md",
         "../a:b",
@@ -515,6 +520,32 @@ fn addresses_that_are_programs() {
         check_paragraph(
             &format!("<a href=\"{address}\">b</a>"),
             &format!("<a href=\"{address}\" {LINK}>b</a>"),
+        );
+    }
+}
+
+#[test]
+fn addresses_of_images() {
+    for address in [
+        "http://a/b.png",
+        "https://a/b.png",
+        "data:image/png;base64,YQ==",
+        "b.png",
+        "//a/b.png",
+    ] {
+        let image = format!(
+            "<img src=\"{address}\" srcset=\"{address} 2x\" referrerpolicy=\"no-referrer\">"
+        );
+        check_paragraph(
+            &format!("a<img src=\"{address}\" srcset=\"{address} 2x\">"),
+            &format!("a{image}"),
+        );
+    }
+    for address in ["file:///a.png", "mailto:a", "obsidian://a"] {
+        let image = "a<img referrerpolicy=\"no-referrer\">";
+        check_paragraph(
+            &format!("a<img src=\"{address}\" srcset=\"{address} 2x\">"),
+            image,
         );
     }
 }
@@ -545,6 +576,11 @@ fn values_are_escaped() {
         "a<textarea>&lt;/textarea>&amp;lt;<b></textarea>c",
         "a<textarea>&lt;/textarea&gt;&amp;lt;&lt;b&gt;</textarea>c",
     );
+    // A browser does not need it there, but another reader could.
+    for tag in ["title", "textarea"] {
+        let page = page(&format!("a<{tag}><b></{tag}>c"));
+        assert!(page.contains(&format!("<{tag}>&lt;b></{tag}>")), "{page}");
+    }
 }
 
 /// The first decision of the maintainer.
@@ -607,6 +643,21 @@ fn names_that_the_viewer_acts_on() {
         "tag",
     ] {
         check_paragraph(&format!("<b class=\"{class}\">c</b>"), "<b>c</b>");
+    }
+    for name in [
+        "callout-fold",
+        "footnote-id",
+        "footref",
+        "heading",
+        "highlight",
+        "href",
+        "task",
+        "tooltip-position",
+    ] {
+        check_paragraph(
+            &format!("<b data-{name}=\"a\" data-{name}s=\"b\">c</b>"),
+            &format!("<b data-{name}s=\"b\">c</b>"),
+        );
     }
     for id in ["fn-1", "FnRef-1", "__TAURI__", "__"] {
         check_paragraph(&format!("<b id=\"{id}\">c</b>"), "<b>c</b>");
@@ -833,10 +884,21 @@ fn elements_do_not_pile_up() {
         );
     }
     let formats: String = (0..90).map(|it| format!("<b title={it}>")).collect();
-    let long = formats + &"a\n\n".repeat(3_000);
+    // Between the blocks of Markdown is a line ending, in which they start again once for all that follows.
+    assert!(count(&(formats.clone() + &"a\n\n".repeat(3_000))) < 10_000);
+    // The bound can come in the middle of them.
+    for count in [89, 7, 3] {
+        let formats: String = (0..count).map(|it| format!("<b title={it}>")).collect();
+        for middle in ["", "<table><td>a</table>", "<ul><li>a</ul>"] {
+            check_around(&page(
+                &(format!("<p>{formats}a</p>{middle}") + &"<p>a</p>".repeat(4_000)),
+            ));
+        }
+    }
+    let long = format!("<p>{formats}a</p>") + &"<p>a</p>".repeat(3_000);
     assert!(count(&long) < 25_000);
     // Those that have ended do not end once more in each block.
-    assert!(page(&long).len() < 600_000, "{}", page(&long).len());
+    assert!(page(&long).len() < 100_000, "{}", page(&long).len());
 }
 
 const PIECES: [&str; 122] = [
@@ -987,6 +1049,32 @@ fn random_notes_are_safe() {
         assert!(!page.contains(['\0', '\r']), "{source:?}");
         let checked = std::panic::catch_unwind(|| check_safe(&page));
         assert!(checked.is_ok(), "{source:?}");
+    }
+}
+
+/// Where no more elements can be in one another, or start again.
+#[test]
+fn random_notes_at_the_bounds_are_safe() {
+    let mut next = random(0x9E37_79B9_7F4A_7C15);
+    let formats = "<b title=1><b title=2><i><u><s>";
+    let again = format!("<p>{formats}a</p>") + &"<p>a</p>".repeat(1_998);
+    let ends = "</s></u></i></b></b>";
+    let starts = [
+        "<span>".repeat(397),
+        "<div>".repeat(398),
+        "<table><td>".repeat(199),
+        "<b>".repeat(396),
+        "<div><b>".repeat(199),
+        again.clone(),
+        format!("{again}{ends}"),
+        format!("<div><table><td>{again}{ends}</table>"),
+    ];
+    for _ in 0..if cfg!(debug_assertions) { 200 } else { 2_000 } {
+        let mut source = starts[next(starts.len())].clone();
+        for _ in 0..next(20) {
+            source += PIECES[next(PIECES.len())];
+        }
+        check_safe(&page(&source));
     }
 }
 
