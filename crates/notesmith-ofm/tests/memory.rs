@@ -34,10 +34,15 @@ thread_local! {
     static PEAK_USED: Cell<usize> = const { Cell::new(0) };
     /// There is no memory beyond this.
     static LIMIT: Cell<usize> = const { Cell::new(usize::MAX) };
+    /// How many requests there were, and the one that fails.
+    static REQUESTS: Cell<usize> = const { Cell::new(0) };
+    static FAILING: Cell<usize> = const { Cell::new(usize::MAX) };
 }
 
 fn has(bytes: usize) -> bool {
-    USED.get().saturating_add(bytes) <= LIMIT.get()
+    let request = REQUESTS.get();
+    REQUESTS.set(request.wrapping_add(1));
+    request != FAILING.get() && USED.get().saturating_add(bytes) <= LIMIT.get()
 }
 
 fn add(bytes: usize) {
@@ -70,7 +75,8 @@ unsafe impl GlobalAlloc for Counting {
 
     /// Counts the old and the new place, as both can be there until the copy is done.
     unsafe fn realloc(&self, start: *mut u8, layout: Layout, size: usize) -> *mut u8 {
-        if size > layout.size() && !has(size) {
+        // Also for one that is cut, which can fail too.
+        if !has(if size > layout.size() { size } else { 0 }) {
             return std::ptr::null_mut();
         }
         add(size);
@@ -159,7 +165,61 @@ fn memory_is_bounded() {
     properties();
     files();
     without_memory();
+    each_request_fails();
 }
+
+/// Each request for memory fails once, while all others work. So none can count on one before it, and what does not ask
+/// in a way that can fail aborts this test. The last note that it names is the one.
+///
+/// A [`Resolver`](notesmith_ofm::Resolver) is not part of it, nor is [`Files`], which has no way to say so.
+fn each_request_fails() {
+    fn try_each<T: PartialEq + std::fmt::Debug>(make: impl Fn() -> Result<T, Refusal>) -> usize {
+        REQUESTS.set(0);
+        let expected = make();
+        let count = REQUESTS.get();
+        for request in 0..count {
+            REQUESTS.set(0);
+            FAILING.set(request);
+            let result = make();
+            FAILING.set(usize::MAX);
+            // A copy that only saves memory can be left out, but nothing else can.
+            assert!(
+                result == Err(Refusal::OutOfMemory) || result == expected,
+                "{request} of {count}: {result:?}"
+            );
+        }
+        count
+    }
+    const SIZE: usize = if IS_SLOW { 1 << 7 } else { 1 << 9 };
+    let mut notes = [common::all(SIZE), common::deep(SIZE)].concat();
+    notes.push(("one of each", ONE_OF_EACH.into()));
+    for (name, _, yaml) in yaml::all(SIZE) {
+        notes.push((name, format!("---\n{yaml}\n---\n")));
+    }
+    let mut most = 0;
+    for (name, text) in &notes {
+        println!("each request of {name}");
+        let of_note = try_each(|| parse(text).map(|note| note.walk().count()));
+        let note = parse(text).unwrap();
+        let of_page = try_each(|| html::write(&note, "a.md", &Options::default(), &NoFiles));
+        let of_metadata = try_each(|| metadata::extract(&note, "a.md", &NoFiles));
+        most = most.max(of_note + of_page + of_metadata);
+    }
+    assert!(most > 100, "{most}");
+}
+
+/// Everything that the parser knows, and what takes memory of its own: letters that change with their case or by
+/// normalizing, numbers, names that are there twice, and things that other things need later.
+const ONE_OF_EACH: &str = "\u{feff}---\ntags: [a, 'b #c']\nlink: \"[[d#e|f]]\"\n1: &g {h: 0x1F, i: 1.50}\nj: *g\nk: |\n  l\n  m\n---\n\
+    # n *o* **p** ~~q~~ ==r== `s` [[t#u#v|w]] [[Bu\u{308}cher\u{a0}e\u{323}\u{302}\u{301}\u{304}\u{306}\u{309}\u{30a}]]\n\n\
+    [a](Bu\u{308}cher%20%C3%A9.md 'b') ![c|30x40](d.png) ![[e.png|30]] ![[f#^g]] [h][I] [i] ![j][i] <https://k.l> www.m.n o@p.q &copy; \\* #r\n\n\
+    [i]: s 't'\n[I]: u\n\n\
+    > [!\u{391}\u{3a3} \u{130}|v]- w [[x]]\n> y ^z\n\n\
+    > [!note]\n> a\n\n> b\n>> c\n\n\
+    99999999999999999999999. d\n    - [ ] e\n    - [x] f ^g\n\n1234567890123456. h\n\n\
+    | i | j |\n|:-:|--:|\n| k | \u{5d0} |\n| l |\n\n\
+    m[^N\u{3a3}] n[^N\u{3a3}] o^[p [^n\u{3c3}] ^[q]] [r *t ==[[u]]== s*](v)\n\n[^N\u{3a3}]: w\n\n    x ^y\n\n\
+    $z$ $$a$$ %%b%% <b>c</b>\n\n$$\nd\n$$\n\n%%\ne\n%%\n\n```rust f\ng\n```\n\n    h\n\n***\n\n<div>\ni\n</div>\n\nj\n^k\n";
 
 /// Each step says that there is no memory, however little there is. Otherwise the program would abort,
 /// and this test with it.

@@ -100,6 +100,9 @@ Found in the captures, by #316. `tools/ofm-compare` compares each byte with them
   refused, and the caller can allow less (`Options::most_html`). While it grows there can be two
   copies, so 256 MiB, and up to 12 more for the directions of cells. Without the memory for it, or for a language as long as the note, the writer
   returns an error. It never aborts.
+- **Each request for memory can be refused**, in the parser, the writer and the metadata, and `tests/memory.rs` lets each one fail
+  in turn. So `str::to_lowercase`, `nfc`, `collect` into a new list, `format!` and `shrink_to_fit` are not used there: `case.rs` and `wikilink::normal` do it
+  themselves. A `Resolver` has no way to say that it has no memory, so `Files` aborts then.
 - **Metadata.** `sections` is left out if a note has no block. The section `yaml` is always there,
   but `frontmatter`, `frontmatterPosition` and `frontmatterLinks` only if the YAML is a mapping that
   is not empty. The library also gives the text of the YAML and its place, and why it has no properties: there are none,

@@ -715,7 +715,12 @@ impl Builder {
             return Err(refusal);
         }
         if let Some(part) = self.nodes.parts.last_mut() {
-            part.shrink_to_fit();
+            // `shrink_to_fit` could abort the program.
+            let mut cut = Vec::new();
+            if cut.try_reserve_exact(part.len()).is_ok() {
+                cut.extend_from_slice(part);
+                *part = cut;
+            }
         }
         Ok(Nodes {
             nodes: self.nodes,

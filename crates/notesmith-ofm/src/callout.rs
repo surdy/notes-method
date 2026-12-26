@@ -1,7 +1,7 @@
 //! The mark that makes a quote a callout, `[!kind|metadata]`, and what its kind stands for.
 
+use crate::case;
 use crate::chars::is_white_space;
-use crate::footnote::lower_case;
 use crate::source::Steps;
 use crate::tree::{Fold, Refusal};
 use std::ops::Range;
@@ -63,18 +63,7 @@ fn trimmed(line: &str, place: Range<usize>) -> Range<usize> {
 /// What the page calls a kind: in lower case and with one `-` for all white space between two words, by
 /// `callouts/boundary-type-with-space` and by captures that are not in the corpus yet.
 pub(crate) fn name(kind: &str) -> Result<String, Refusal> {
-    // At the end of a word a sigma is another letter, by such a capture. Only the function of `str` knows where words end, and
-    // it aborts without enough memory. So that is asked for here: the text, and its copy when it grows, which is twice as long.
-    let kind = if kind.contains('Σ') {
-        let mut room = String::new();
-        let is_there = room.try_reserve_exact(3 * kind.len());
-        is_there.map_err(|_| Refusal::OutOfMemory)?;
-        // Otherwise the compiler may leave it out, as nothing is done with it.
-        drop(std::hint::black_box(room));
-        kind.to_lowercase().into()
-    } else {
-        lower_case(kind)?
-    };
+    let kind = case::lower(kind)?;
     let mut name = String::new();
     let room = name.try_reserve_exact(kind.len());
     room.map_err(|_| Refusal::OutOfMemory)?;
