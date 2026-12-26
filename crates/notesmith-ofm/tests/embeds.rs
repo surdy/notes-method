@@ -310,13 +310,21 @@ fn pictures_by_reference() {
 #[test]
 fn a_resolver_without_addresses() {
     let files = Files::new(FILES);
-    let page = page_with("![[buoy.png]]![[bell.mp3]]![a][b]\n\n[b]: buoy.png", &files);
+    let source =
+        "![[buoy.png]]![[bell.mp3]]![a][b] ![a][b] ![a][c]\n\n[b]: buoy.png\n[c]: gone.png";
+    let page = page_with(source, &files);
     assert!(page.contains("<img alt=\"buoy.png\"></span>"), "{page}");
     assert!(
         page.contains("controlslist=\"nodownload\"></audio>"),
         "{page}"
     );
-    assert!(page.ends_with("<img src=\"buoy.png\" alt=\"a\" referrerpolicy=\"no-referrer\">"));
+    // The one that is not there keeps what the note says.
+    let of_buoy = "<img alt=\"a\" referrerpolicy=\"no-referrer\">";
+    let gone = "<img src=\"gone.png\" alt=\"a\" referrerpolicy=\"no-referrer\">";
+    assert!(
+        page.ends_with(&format!("{of_buoy} {of_buoy} {gone}")),
+        "{page}"
+    );
 }
 
 #[test]
