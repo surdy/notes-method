@@ -221,7 +221,8 @@ fn imports(content: &str) -> Vec<Import> {
     let mut is_new = true;
     // Whether an indented line goes on with the text of the line before it.
     let mut goes_on = false;
-    for line in content.replace('\r', "\n").lines() {
+    let content = content.replace("\r\n", "\n").replace('\r', "\n");
+    for line in content.lines() {
         let (marks, rest) = split_marks(line);
         if rest.is_empty() {
             if marks.trim_matches([' ', '\t']).is_empty() {
@@ -494,8 +495,19 @@ mod tests {
         assert_eq!(vault_instructions(Path::new("/does/not/exist")), None);
     }
 
-    /// The imports of a text, those in doubt with a question mark.
+    /// The imports of a text, those in doubt with a question mark. All line endings are alike.
     fn found(text: &str) -> String {
+        for ending in ["\r\n", "\r"].iter().filter(|_| !text.contains('\r')) {
+            assert_eq!(
+                found_as_is(&text.replace('\n', ending)),
+                found_as_is(text),
+                "{text:?} {ending:?}"
+            );
+        }
+        found_as_is(text)
+    }
+
+    fn found_as_is(text: &str) -> String {
         let show = |import: Import| import.path + if import.in_doubt { "?" } else { "" };
         imports(text)
             .into_iter()
@@ -549,6 +561,8 @@ mod tests {
             ("-\n\n  ```\n@a", "a?"),
             // Backticks over several lines, up to an empty one.
             ("@a `code\n@b\nend` @c\n\n@d", "a? b? c? d"),
+            ("`x\r\n@a\r\nx`\r\n\r\n@b", "a? b"),
+            ("`x\r@a\r\r\n@b", "a? b"),
             ("> ``code\n> @a `` \n\n@b", "a? b"),
             ("\\` @a `b`", ""),
             ("\\`x` @a", "a?"),

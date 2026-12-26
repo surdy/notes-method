@@ -492,6 +492,9 @@ that the agent reports (`mode.rs`: the current mode, the option for modes, and t
 
 - One function (`ModeWatch::hear`) gets each line of the agent before anything else does,
   also lines that the ACP crate does not understand. So no kind of message can be forgotten.
+  It keeps the reports by session. An answer belongs to the session of its request, and what
+  names no session counts for ours. If an agent reports for more than 100 sessions before
+  ours is there, the start is refused.
 - At the start, a session in a mode that does not ask is refused. Copilot keeps such a mode
   in the saved conversation. What the agent reports while it replays the conversation
   counts too, unless it reports something else later. No new session takes its place, since the caller would save

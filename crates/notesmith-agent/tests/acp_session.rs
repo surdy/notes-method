@@ -1324,8 +1324,9 @@ import sys, json
 place, report, calm = sys.argv[1], json.loads(sys.argv[2]), json.loads(sys.argv[3])
 def send(**obj):
     print(json.dumps({"jsonrpc": "2.0", **obj}), flush=True)
+session = "s"
 def update(**state):
-    send(method="session/update", params={"sessionId": "s", "update": state})
+    send(method="session/update", params={"sessionId": session, "update": state})
 def notify():
     if "configOptions" in report:
         update(sessionUpdate="config_option_update", **report)
@@ -1339,6 +1340,12 @@ for line in sys.stdin:
     if method == "initialize":
         send(id=mid, result={"protocolVersion": 1, "agentCapabilities": {"loadSession": True}})
         continue
+    session = msg["params"].get("sessionId", "s")
+    if place.endswith("other"):
+        # First for this session, then for another one.
+        short in place and notify()
+        session = "other"
+        update(sessionUpdate="current_mode_update", currentModeId=place.split()[1])
     if place == short + " open":
         notify()
         continue
@@ -1455,4 +1462,27 @@ async fn a_mode_of_a_session_that_is_not_loaded_does_not_count() {
         .resume_from(Some("saved".to_string()));
     session.start().await.unwrap();
     assert_eq!(session.agent_session_id().as_deref(), Some("s"));
+}
+
+/// Reports about other sessions, such as those of helpers of the agent, change nothing.
+#[tokio::test]
+async fn a_mode_counts_only_for_its_own_session() {
+    let mode = |mode: &str| json!({"modes": {"currentModeId": mode}}).to_string();
+    for (place, report, starts) in [
+        ("load default other", "bypassPermissions", false),
+        ("load yolo other", "default", true),
+        ("new default other", "bypassPermissions", false),
+        ("new yolo other", "default", true),
+    ] {
+        let args = ["-u", "-c", REPORTING_AGENT, place, &mode(report), "{}"];
+        let mut session = AcpSession::new("python3", args.map(String::from).to_vec())
+            .read_only(true)
+            .resume_from(place.starts_with("load").then(|| "saved".to_string()));
+        assert_eq!(session.start().await.is_ok(), starts, "{place}");
+        if starts {
+            session.send("go").await.unwrap();
+            let events = drain_until_done(&mut session).await;
+            assert_eq!(events, [AgentEvent::Done { result: None }], "{place}");
+        }
+    }
 }

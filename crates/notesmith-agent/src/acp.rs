@@ -1245,10 +1245,10 @@ impl AcpSession {
         // Says when a read-only agent does not ask any more. It hears each line first.
         let modes = self.read_only.then(|| Arc::new(ModeWatch::default()));
         if let Some(modes) = modes.clone() {
-            agent = agent.with_debug(move |line, direction| {
-                if direction == LineDirection::Stdout {
-                    modes.hear(line);
-                }
+            agent = agent.with_debug(move |line, direction| match direction {
+                LineDirection::Stdin => modes.hear_request(line),
+                LineDirection::Stdout => modes.hear(line),
+                LineDirection::Stderr => {}
             });
         }
         let stop_reason = Arc::new(Mutex::new(None));
@@ -1363,7 +1363,7 @@ impl AcpSession {
                     async move |req: RequestPermissionRequest, responder, _cx| {
                         let is_unasked = || {
                             let modes = modes_perm.as_ref();
-                            modes.is_some_and(|modes| modes.unasked().is_some())
+                            modes.is_some_and(|modes| modes.unasked(&req.session_id.0).is_some())
                         };
                         let (mut outcome, refused) = if is_unasked() {
                             (RequestPermissionOutcome::Cancelled, None)
@@ -1531,7 +1531,8 @@ impl AcpSession {
                             match loaded {
                                 Ok((response, models)) => {
                                     // What the replay reported counts too.
-                                    let state = modes.as_ref().and_then(|modes| modes.begin());
+                                    let state =
+                                        modes.as_ref().and_then(|modes| modes.begin(resume));
                                     if let Some(state) = state {
                                         let message = format!(
                                             "The saved conversation goes on in \"{state}\", in \
@@ -1575,7 +1576,7 @@ impl AcpSession {
                                 }
                                 Err(error) => {
                                     if let Some(modes) = &modes {
-                                        modes.forget();
+                                        modes.forget(resume);
                                     }
                                     // Stale / unknown / never-persisted (empty)
                                     // session: log and fall back to a fresh one.
@@ -1606,7 +1607,9 @@ impl AcpSession {
                         .await
                         {
                             Ok((response, models)) => {
-                                let state = modes.as_ref().and_then(|modes| modes.begin());
+                                let state = modes
+                                    .as_ref()
+                                    .and_then(|modes| modes.begin(&response.session_id.0));
                                 if let Some(state) = state {
                                     let message = format!(
                                         "The agent starts in \"{state}\", in which it does not \
@@ -1768,7 +1771,7 @@ impl AcpSession {
                                             .map(|_| ())
                                             .map_err(|e| AgentError::Protocol(e.to_string())),
                                     };
-                                    if modes.as_ref().is_some_and(|m| m.unasked().is_some()) {
+                                    if modes.as_ref().is_some_and(|modes| modes.is_stopped()) {
                                         // The stop below ends this and says why.
                                         std::future::pending::<()>().await;
                                     }
