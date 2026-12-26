@@ -19,7 +19,7 @@ impl Resolver for Vault {
     }
 }
 
-const FILES: [&str; 12] = [
+const FILES: [&str; 16] = [
     "a.md",
     "shared/buoy.png",
     "shared/Mast.PNG",
@@ -32,6 +32,10 @@ const FILES: [&str; 12] = [
     "shared/Makefile",
     "shared/Trunk.md",
     "shared/x.y/README",
+    "a.heic",
+    "a.opus",
+    "a.tiff",
+    "a.xyz",
 ];
 
 fn page_with(source: &str, resolver: &dyn Resolver) -> String {
@@ -88,6 +92,19 @@ fn pictures() {
     size("|a red buoy|30", "alt=\"a red buoy\" width=\"30\"");
     size(" | 30", "alt=\"buoy.png\" width=\"30\"");
     size("|0", "alt=\"buoy.png\"");
+    // From here on by trial captures, but for the infinite one.
+    let nines = "9".repeat(20);
+    size("|030", "alt=\"buoy.png\" width=\"30\"");
+    size("|30x0", "alt=\"buoy.png\" width=\"30\"");
+    size("|0x40", "alt=\"buoy.png\" height=\"40\"");
+    size("|30 x 40", "alt=\"buoy.png\" width=\"30\" height=\"40\"");
+    size("|a | 30", "alt=\"a\" width=\"30\"");
+    size(
+        &format!("|{nines}"),
+        "alt=\"buoy.png\" width=\"100000000000000000000\"",
+    );
+    let infinite = "alt=\"buoy.png\" width=\"1e+21\" height=\"Infinity\"";
+    size(&format!("|{nines}9x{}", nines.repeat(20)), infinite);
     // height-only, width-with-x-only, width-upper-x, width-with-unit, picture-width-and-text
     for text in ["x30", "30x", "30X40", "30px", "30|a red buoy"] {
         size(&format!("|{text}"), &format!("alt=\"{text}\""));
@@ -101,6 +118,8 @@ fn pictures() {
     size("buoy|30x40", "alt=\"buoy\" width=\"30\" height=\"40\"");
     size("30", "alt=\"shared/buoy.png\" width=\"30\"");
     size("|30", "alt=\"shared/buoy.png\" width=\"30\"");
+    // By a trial capture: only white space is no text.
+    check("![ ](buoy.png)", "src=\"buoy.png\" alt=\"\"", "");
     // From commonmark/images/bea6f60d2c, where there is no file.
     check("![](buoy.png)", "src=\"buoy.png\"", "");
     // embed-images/upper-case-extension, link-case/picture, embed-images/picture-markdown-percent-code
@@ -184,13 +203,15 @@ fn other_files() {
         "src=\"prices.csv\" alt=\"prices.csv\"",
         "prices.csv",
     );
-    // A guess, also that the end is only looked for in the name.
-    card(
-        "![[Makefile]]",
-        "src=\"Makefile\" alt=\"Makefile\"",
-        "Makefile",
-    );
-    card("![a](README)", "src=\"README\" alt=\"a\"", "README");
+    // By trial captures, and the last one is a guess.
+    for name in ["a.heic", "a.tiff", "a.xyz"] {
+        card(
+            &format!("![[{name}]]"),
+            &format!("src=\"{name}\" alt=\"{name}\""),
+            name,
+        );
+    }
+    assert!(page("![[a.opus]]").contains("<audio "));
 }
 
 #[test]
@@ -216,8 +237,15 @@ fn files_that_are_not_there() {
         "src=\"Cellar.md\" alt=\"cellar\"",
         "Cellar.md",
     );
-    // A guess: without an alias there is no size.
-    note("![[30]]", "src=\"30\" alt=\"30\"", "30");
+    // From here on by trial captures: the text can be a size also without an alias, and what counts as an end.
+    note("![[30]]", "src=\"30\" alt=\"30\" width=\"30\"", "30");
+    for name in ["Makefile", "v1.2 notes", "a.", "z.MD", "a.canvas"] {
+        note(
+            &format!("![[{name}]]"),
+            &format!("src=\"{name}\" alt=\"{name}\""),
+            name,
+        );
+    }
     note("![[a^b]]", "src=\"a^b\" alt=\"a^b\"", "a^b");
     note("![](/url)", "src=\"/url\"", "/url");
     let file = |source: &str, attributes: &str, link: &str| {
@@ -276,12 +304,15 @@ fn beside_other_things() {
     assert!(short("[[buoy.png]]").starts_with("<a class=\"internal-link\""));
 }
 
-/// An embedded note is text until the next step of #318.
+/// Ours: a resolver need not have any text.
 #[test]
-fn notes_are_text() {
-    assert_eq!(
-        page("a ![[Trunk#b|c]] ![d](Trunk.md)"),
-        "a ![[Trunk#b|c]] ![d](Trunk.md)"
+fn a_note_without_text_is_a_card() {
+    let page = page("a ![[Trunk#b|c]]");
+    let start = "a <span class=\"internal-embed file-embed mod-generic is-loaded\" src=\"Trunk#b\" alt=\"c\">";
+    assert!(page.starts_with(start), "{page}");
+    assert!(
+        page.ends_with("</svg></span> Trunk.md</div></span>"),
+        "{page}"
     );
 }
 
@@ -330,6 +361,11 @@ fn a_resolver_without_addresses() {
 #[test]
 fn addresses_of_files() {
     assert_eq!(encoded("a/b c.png"), "a/b%20c.png");
+    // By trial captures.
+    assert_eq!(
+        encoded("a+b,c;d=e@f$!'~&(1).png"),
+        "a+b,c;d=e@f$!'%7E&(1).png"
+    );
     assert_eq!(
         encoded("100%#?\"<>&\u{e9}.png"),
         "100%25%23%3F%22%3C%3E&%C3%A9.png"
@@ -434,7 +470,7 @@ fn hostile_embeds_stay_text() {
 /// They are short in the note, and long on the page.
 #[test]
 fn a_page_of_embeds_has_a_limit() {
-    let note = "![[Makefile]]\n".repeat(300_000);
+    let note = "![[a.xyz]]\n".repeat(300_000);
     let page = write(
         &parse(&note).unwrap(),
         "a.md",
@@ -480,10 +516,18 @@ fn metadata() {
         "a.md 1, shared/Trunk.md 2, shared/buoy.png 1"
     );
     assert_eq!(counts(&metadata.unresolved_links), "Two words 1, e 1");
-    // A guess: the text of a link has none of an embed in it. Its own is by interactions/in-link-text.
+    // By a trial capture. Its own is by interactions/in-link-text.
     let note = parse("[a ![[b.png]] c](d)").unwrap();
     let metadata = extract(&note, "a.md", &NoFiles).unwrap();
-    assert_eq!(metadata.links[0].shown, "a  c");
+    assert_eq!(metadata.links[0].shown, "a b.png c");
+    // A picture can have a wrong `%`, but not a link, and the end of a note can be in any case. By trial captures.
+    let note = parse("![x](100%.png) [x](100%.png) ![[a.MD]] ![[b.png]]").unwrap();
+    let metadata = extract(&note, "a.md", &Files::new(["100%.png"])).unwrap();
+    let links: Vec<_> = metadata.embeds.iter().map(|it| &*it.link).collect();
+    assert_eq!(links, ["100%.png", "a.MD", "b.png"]);
+    assert!(metadata.links.is_empty());
+    assert_eq!(counts(&metadata.resolved_links), "100%.png 1");
+    assert_eq!(counts(&metadata.unresolved_links), "a 1, b.png 1");
     // link-properties/embed
     let note = parse("---\na: '![[b]]'\n---\n").unwrap();
     let metadata = extract(&note, "a.md", &NoFiles).unwrap();

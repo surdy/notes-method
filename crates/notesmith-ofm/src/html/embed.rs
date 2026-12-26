@@ -1,10 +1,103 @@
-//! Files of the vault that a page shows in place: pictures, sounds, films, and a card for others.
+//! Files of the vault that a page shows in place: notes, pictures, sounds, films, and a card for others.
 //!
-//! The rules are those of the captures in `links/embed-…`. An embedded note is still text, see #318.
+//! The rules are those of the captures in `links/embed-…`.
 
-use super::{Writer, size};
+use super::{Context, Html, Writer, is_alone, size};
+use crate::footnote::Footnotes;
+use crate::part::Part;
+use crate::source::Steps;
 use crate::wikilink::{self, Wikilink};
-use crate::{Kind, NodeId};
+use crate::{BUDGET, Budget, Document, Kind, NodeId, Refusal, parse_within};
+use std::borrow::Cow;
+
+/// How many notes can be embedded in one another, by `embed-cycles/chain-of-twelve`. It is the only thing that ends notes that embed
+/// themselves, as in Obsidian.
+const DEEPEST_NOTE: usize = 5;
+
+/// What all embedded notes of a page can take, in bytes to look at. So much is some three seconds at most, by `examples/vault.rs`. A real note
+/// takes some 50 times its length, so it is enough for about 20 MiB of them.
+const MOST_WORK: u64 = 1 << 30;
+
+/// What a node takes until it is on the page, and what each byte of the page does.
+const PER_NODE: u64 = 64;
+const PER_BYTE: u64 = 2;
+
+/// What it takes to ask for a note, at least.
+const TO_ASK: u64 = 1 << 10;
+
+/// How long the notes can be together that are embedded in one another.
+const MOST_BYTES: usize = 1 << 26;
+
+/// What is left for embedded notes. All notes of a page share it.
+#[derive(Clone, Copy)]
+pub(super) struct Embeds<'a> {
+    /// Those of the note that the page is of. The text is the one that is shown, which the resolver may not have.
+    path: &'a str,
+    text: &'a str,
+    /// The page can be so long with one. If one did not fit, there is none after it.
+    most_html: usize,
+    /// In bytes to look at.
+    work: u64,
+    /// How many there were. Each has its own ids of footnotes, which count on from those of the page.
+    count: u64,
+    footnotes: u64,
+    /// In how many this one is, and what is left for those in it.
+    depth: usize,
+    bytes: usize,
+    nodes: usize,
+}
+
+impl<'a> Embeds<'a> {
+    pub(super) fn new(path: &'a str, text: &'a str, footnotes: u64, most_html: usize) -> Self {
+        Self {
+            path,
+            text,
+            most_html: most_html / 2,
+            work: MOST_WORK,
+            count: 0,
+            footnotes,
+            depth: 0,
+            bytes: MOST_BYTES,
+            nodes: BUDGET.nodes,
+        }
+    }
+
+    fn take(&mut self, work: u64) {
+        self.work = self.work.saturating_sub(work);
+    }
+
+    /// Reads a text of this length within what is left.
+    fn parse<'s>(
+        &mut self,
+        bytes: usize,
+        parse: impl FnOnce(Budget, &mut Steps) -> Result<Document<'s>, Refusal>,
+    ) -> Result<Document<'s>, Refusal> {
+        let most = BUDGET.steps + BUDGET.steps_per_byte * bytes as u64;
+        let budget = Budget {
+            nodes: self.nodes,
+            steps: most.min(self.work),
+            steps_per_byte: 0,
+            ..BUDGET
+        };
+        let mut steps = Steps::default();
+        let note = parse(budget, &mut steps);
+        self.take(steps.count());
+        let nodes = note.as_ref().map_or(0, Document::len);
+        self.take(PER_NODE * nodes as u64);
+        note
+    }
+
+    /// Another number for each, and one that does not look like that of the page. Based on SplitMix64 by Sebastiano Vigna, which is
+    /// in the public domain.
+    fn ending(&self) -> u64 {
+        let mut it = self
+            .footnotes
+            .wrapping_add(self.count.wrapping_mul(0x9E37_79B9_7F4A_7C15));
+        it = (it ^ (it >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        it = (it ^ (it >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        it ^ (it >> 31)
+    }
+}
 
 /// Lucide's, see `THIRD-PARTY.md`.
 const FILE: (&str, &str) = (
@@ -43,7 +136,10 @@ const ENDINGS: [(Shown, &[&str]); 6] = [
         Shown::Picture,
         &["avif", "bmp", "gif", "jpeg", "jpg", "png", "svg", "webp"],
     ),
-    (Shown::Sound, &["3gp", "flac", "m4a", "mp3", "ogg", "wav"]),
+    (
+        Shown::Sound,
+        &["3gp", "flac", "m4a", "mp3", "ogg", "opus", "wav"],
+    ),
     (Shown::Film, &["mkv", "mov", "mp4", "ogv", "webm"]),
     (Shown::Pdf, &["pdf"]),
     (Shown::Canvas, &["canvas"]),
@@ -74,29 +170,22 @@ struct Embed<'t> {
     link: &'t str,
     /// None is not even an attribute.
     alt: Option<&'t str>,
-    /// The width and the height. Empty if there is none.
-    size: [&'t str; 2],
+    /// The width and the height.
+    size: Option<[f64; 2]>,
 }
 
 impl<'t> Embed<'t> {
-    /// `alias` is the text that the note gives, with the size. If there is only a size, the text is the link as it is, by
+    /// `shown` is the text of the embed, with the size. That can be the link itself, as in `![[30]]`. If there is only a size, the text is the link as it is, by
     /// `picture-markdown-width-only`. It does not get the ` > ` that it has without a size, by the page of
     /// `![[three.pdf#height=300|400x300]]` that the README of `notesmith-parity` has.
-    fn with_alias(link: &'t str, alias: &'t str) -> Self {
-        let (text, size) = size(alias);
-        let is_only_size = text.is_empty() && !alias.is_empty();
+    fn new(link: &'t str, shown: &'t str) -> Self {
+        let (text, size) = size(shown);
+        let text = text.trim();
+        let is_only_size = text.is_empty() && size.is_some();
         Self {
             link,
             alt: Some(if is_only_size { link } else { text }),
             size,
-        }
-    }
-
-    fn plain(link: &'t str, alt: Option<&'t str>) -> Self {
-        Self {
-            link,
-            alt,
-            size: [""; 2],
         }
     }
 }
@@ -111,36 +200,39 @@ impl Writer<'_> {
                 return;
             }
         };
-        let embed = if link.hidden.is_some() {
-            Embed::with_alias(&link.link, &link.shown)
-        } else {
-            Embed::plain(&link.link, Some(&link.shown))
-        };
-        self.file(id, &embed);
+        self.file(&Embed::new(&link.link, &link.shown));
     }
 
     /// `![alt](address)`, if the address is in the vault. Its title is lost, by `embed-images/picture-markdown-title`.
     pub(super) fn embed_by_address(&mut self, id: NodeId, address: &str) {
         let alias = self.part(id, Kind::Alt);
         let embed = match &alias {
-            Some(alias) => Embed::with_alias(address, alias),
+            Some(alias) => Embed::new(address, alias),
             // commonmark/images/bea6f60d2c
-            None => Embed::plain(address, None),
+            None => Embed {
+                link: address,
+                alt: None,
+                size: None,
+            },
         };
-        self.file(id, &embed);
+        self.file(&embed);
     }
 
-    fn file(&mut self, id: NodeId, embed: &Embed) {
+    fn file(&mut self, embed: &Embed) {
         let link = wikilink::path(embed.link);
         let Some(file) = self.resolver.file(self.path, link) else {
             self.missing(embed, link);
             return self.close_inline("</span>");
         };
-        match Shown::of(&file) {
-            Shown::Note => {
-                let text = self.note.source(id);
-                return self.texts(text);
-            }
+        // What the innermost note embeds is a card, also a picture.
+        let is_too_deep = self.embeds.depth >= DEEPEST_NOTE;
+        let shown = if is_too_deep {
+            Shown::Card
+        } else {
+            Shown::of(&file)
+        };
+        match shown {
+            Shown::Note if self.embedded_note(embed, &file) => {}
             Shown::Picture => {
                 self.open_embed("media-embed image-embed is-loaded", embed);
                 self.html.push("<img");
@@ -171,7 +263,7 @@ impl Writer<'_> {
                 self.html.push(r#"<div class="embed-title">"#);
                 self.push_name(CANVAS, parts(&file).0);
             }
-            Shown::Card => {
+            Shown::Card | Shown::Note => {
                 self.open_embed("file-embed mod-generic is-loaded", embed);
                 self.html.push(r#"<div class="file-embed-title">"#);
                 self.push_name(FILE, name(&file));
@@ -180,11 +272,130 @@ impl Writer<'_> {
         self.close_inline("</span>");
     }
 
+    /// Whether it is on the page now. If not, the page is as it was, and nothing is wrong with it.
+    fn embedded_note(&mut self, embed: &Embed, file: &str) -> bool {
+        let (length, directions, most) = (
+            self.html.text.len(),
+            self.html.directions.len(),
+            self.html.most,
+        );
+        self.html.most = most.min(self.embeds.most_html);
+        let written = self.write_note(embed, file);
+        let written = self.html.refusal.take().map_or(written, Err);
+        self.html.most = most;
+        let bytes = self.html.text.len().saturating_sub(length);
+        self.embeds.take(PER_BYTE * bytes as u64);
+        match written {
+            Ok(()) => true,
+            // That can be another one the next time, so it is not hidden.
+            Err(Refusal::OutOfMemory) => {
+                self.html.refusal = Some(Refusal::OutOfMemory);
+                true
+            }
+            Err(refusal) => {
+                self.html.text.truncate(length);
+                self.html.directions.truncate(directions);
+                if refusal == Refusal::TooMuchHtml {
+                    // Or it is tried for each that comes, and fails near the end.
+                    self.embeds.most_html = length;
+                }
+                false
+            }
+        }
+    }
+
+    /// Calls itself for the notes in this one, but not more than [`DEEPEST_NOTE`] times, see [`Writer::file`].
+    fn write_note(&mut self, embed: &Embed, file: &str) -> Result<(), Refusal> {
+        let mut embeds = self.embeds;
+        if embeds.work == 0 {
+            return Err(Refusal::TooMuchWork);
+        }
+        if self.html.text.len() >= self.html.most {
+            return Err(Refusal::TooMuchHtml);
+        }
+        self.embeds.take(TO_ASK);
+        let text = if file == embeds.path {
+            Some(Cow::Borrowed(embeds.text))
+        } else {
+            self.resolver.text(file, embeds.bytes)
+        };
+        let text = text.filter(|text| text.len() <= embeds.bytes);
+        let text = text.ok_or(Refusal::TooManyBytes)?;
+        let part = embed.link.split_once('#').map(|(_, part)| part);
+        let note = self.embedded(&text, part)?;
+        embeds = self.embeds;
+        embeds.count += 1;
+        embeds.depth += 1;
+        embeds.bytes -= text.len();
+        embeds.nodes = embeds.nodes.saturating_sub(note.len());
+        self.open_embed("markdown-embed inline-embed is-loaded", embed);
+        self.html
+            .push(r#"<div class="embed-title markdown-embed-title">"#);
+        // By `embed-sections/empty` also if the part has no name.
+        if part.is_none() {
+            self.html.push_text(parts(file).0);
+        }
+        self.html.push(concat!(
+            r#"</div><div class="markdown-embed-content">"#,
+            r#"<div class="markdown-preview-view markdown-rendered show-indentation-guide"#
+        ));
+        let first = note.first_child(note.root());
+        if first.is_some_and(|first| note.kind(first) == Kind::Frontmatter) {
+            self.html.push(" mod-frontmatter mod-ui");
+        }
+        let footnotes = Footnotes::of(&note)?;
+        // By `embed-blocks/table`.
+        self.html
+            .push(if is_alone(&note) && footnotes.all.is_empty() {
+                r#"" dir="ltr" style="overflow-x: auto;">"#
+            } else {
+                "\">"
+            });
+        let context = Context {
+            path: file,
+            resolver: self.resolver,
+            strict: self.strict,
+            ending: embeds.ending(),
+            embeds,
+        };
+        let html = std::mem::take(&mut self.html);
+        let mut writer = Writer::new(&note, &footnotes, context, html);
+        writer.write_all();
+        self.embeds.work = writer.embeds.work;
+        self.embeds.count = writer.embeds.count;
+        self.embeds.most_html = writer.embeds.most_html;
+        let html: Html = writer.html;
+        self.html = html;
+        self.html.push("</div></div>");
+        Ok(())
+    }
+
+    /// The note, or the part of it with this name.
+    fn embedded<'s>(&mut self, text: &'s str, part: Option<&str>) -> Result<Document<'s>, Refusal> {
+        let parse = |budget, steps: &mut Steps| parse_within(text, budget, steps);
+        let note = self.embeds.parse(text.len(), parse)?;
+        let Some(name) = part else {
+            return Ok(note);
+        };
+        // It goes over the note, and over its text.
+        self.embeds
+            .take(PER_NODE * note.len() as u64 + text.len() as u64);
+        let Some(part) = Part::find(&note, name)? else {
+            return Ok(note);
+        };
+        drop(note);
+        let parse = |budget, steps: &mut Steps| part.parse(text, budget, steps);
+        self.embeds.parse(text.len(), parse)
+    }
+
     fn missing(&mut self, embed: &Embed, link: &str) {
-        // As with a link, one without an end is a note: embed-missing/note, pdf, markdown-note. That any other end is that of
-        // a file is a guess.
+        // As with a link, one without an end is a note: embed-missing/note, pdf, markdown-note. So is `v1.2 notes`, but not `a.b`. That
+        // it is the space there is a guess.
         let (_, ending) = parts(link);
-        let is_note = ending.is_empty() || ending.eq_ignore_ascii_case("md");
+        let is_made = ["md", "canvas"];
+        let is_note = !ending.bytes().all(|it| it.is_ascii_alphanumeric())
+            || ending.is_empty()
+            || is_made.iter().any(|it| ending.eq_ignore_ascii_case(it));
         self.open_embed(
             if is_note {
                 "is-loaded file-embed mod-empty"
@@ -211,15 +422,11 @@ impl Writer<'_> {
         self.html.push(">");
     }
 
-    fn push_text_and_size(&mut self, alt: Option<&str>, [width, height]: [&str; 2]) {
+    fn push_text_and_size(&mut self, alt: Option<&str>, size: Option<[f64; 2]>) {
         if let Some(alt) = alt {
             self.html.push_attribute("alt", alt);
         }
-        for (name, value) in [("width", width), ("height", height)] {
-            if !value.is_empty() {
-                self.html.push_attribute(name, value);
-            }
-        }
+        self.html.push_size(size);
     }
 
     fn push_name(&mut self, icon: (&str, &str), name: &str) {

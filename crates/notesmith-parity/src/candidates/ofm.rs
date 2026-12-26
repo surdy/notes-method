@@ -9,6 +9,7 @@ use notesmith_ofm::html::{self, Options};
 use notesmith_ofm::metadata::{self, Named, Position};
 use notesmith_ofm::properties::{Data, Mapping, Value};
 use notesmith_ofm::{Files, Resolver, parse};
+use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap};
 
 pub struct Ofm;
@@ -20,18 +21,39 @@ impl Candidate for Ofm {
 
     fn open<'a>(&'a self, vault: &'a Vault) -> Box<dyn Renderer + 'a> {
         let files = vault.files.iter().chain(vault.made.keys());
-        Box::new(Open {
-            files: Files::new(files.map(String::as_str)),
-        })
+        // What is no text cannot be embedded.
+        let of_file = |note: &'a Document| {
+            let text = std::str::from_utf8(note.file.as_ref().ok()?).ok()?;
+            Some((note.path.as_str(), text))
+        };
+        let made = vault.made.iter();
+        let made = made.map(|(path, text)| (path.as_str(), text.as_str()));
+        let documents = vault.documents.iter().filter_map(of_file);
+        let files = Files::new(files.map(String::as_str));
+        let mut texts: HashMap<_, _> = documents
+            .chain(made)
+            .map(|(path, text)| (Cow::Borrowed(path), text))
+            .collect();
+        // The resolver gives a path in Unicode's form C, which that of the file need not have.
+        let others: Vec<_> = texts
+            .iter()
+            .filter(|(path, _)| !path.is_ascii())
+            .filter_map(|(path, text)| Some((files.file("", &format!("/{path}"))?, *text)))
+            .collect();
+        for (path, text) in others {
+            texts.entry(Cow::Owned(path)).or_insert(text);
+        }
+        Box::new(Open { files, texts })
     }
 }
 
-struct Open {
+struct Open<'a> {
     files: Files,
+    texts: HashMap<Cow<'a, str>, &'a str>,
 }
 
 /// The addresses are those of Obsidian: the time of the file is after the `?`. All files of the captures have this one.
-impl Resolver for Open {
+impl Resolver for Open<'_> {
     fn file(&self, note: &str, link: &str) -> Option<String> {
         self.files.file(note, link)
     }
@@ -40,10 +62,14 @@ impl Resolver for Open {
         let path = html::encoded(file);
         Some(format!("app://vault-id/vault/{path}?946684800000"))
     }
+
+    fn text(&self, file: &str, _most: usize) -> Option<Cow<'_, str>> {
+        self.texts.get(file).copied().map(Cow::Borrowed)
+    }
 }
 
 // A note that is refused is an error, with which all of its cases fail. It is never an empty page.
-impl Renderer for Open {
+impl Renderer for Open<'_> {
     fn html(&self, document: &Document, strict_line_breaks: bool) -> anyhow::Result<String> {
         let options = Options {
             strict_line_breaks,

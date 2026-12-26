@@ -391,6 +391,11 @@ impl<'s> Document<'s> {
         Self { source, nodes }
     }
 
+    /// How many nodes it has.
+    pub(crate) fn len(&self) -> usize {
+        self.nodes.nodes.len()
+    }
+
     /// The node that has all others, of [`Kind::Document`].
     pub fn root(&self) -> NodeId {
         NodeId(0)
