@@ -75,6 +75,14 @@ candidate has is a failure outside the total.
 Captures are as the tool wrote them: `capture.json` has the hash of each file, and the check
 compares them.
 
+Since 2026-12-26 a capture need not be of all notes at once, because that took hours for a few new
+notes. New notes, and old ones that they could change, are captured in a run of their own, together
+with a sample of the others that must come out as before. The hash of the vault chooses the sample.
+The check refuses runs with another Obsidian, environment, settings or tool, except for
+`capture.py`, whose effect the sample shows. It says how many notes are from which run, and a
+full capture is always possible. [The crate's README](../../crates/notesmith-parity/README.md#captures)
+has the details.
+
 ### 6. What Obsidian hands to a program for drawing is compared by what it hands over
 
 Obsidian gives formulas to MathJax, diagrams to Mermaid and embedded PDFs to its PDF viewer. What
