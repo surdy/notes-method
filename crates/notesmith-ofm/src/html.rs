@@ -886,7 +886,13 @@ impl Writer<'_> {
             match self.note.kind(*id) {
                 Kind::Emphasis => self.html.push("<em>"),
                 Kind::Strong => self.html.push("<strong>"),
-                Kind::Strikethrough | Kind::Highlight => self.lost.push(*id),
+                Kind::Strikethrough | Kind::Highlight => {
+                    if self.lost.try_reserve(1).is_err() {
+                        self.html.refusal = Some(Refusal::OutOfMemory);
+                        return true;
+                    }
+                    self.lost.push(*id);
+                }
                 _ => {}
             }
         }
