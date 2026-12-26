@@ -4,11 +4,12 @@
 //! folder, as these can allow actions (see `AcpSession::session_meta`). It then
 //! leaves out `CLAUDE.md` too, so Notesmith passes that text itself.
 
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
+use std::fs::File;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
-use notesmith_core::is_reserved_folder;
+use crate::vault_files::{VaultFiles, open_normal_file};
 
 /// What Claude Code reads in the folder where it runs. It also reads
 /// `.claude/rules/`, files in the folders above, and those in a folder below when
@@ -21,71 +22,87 @@ const MAX_FILES: usize = 50;
 /// How far imports are followed, as in Claude Code.
 const MAX_IMPORT_DEPTH: usize = 5;
 
-/// The text of the files in the vault folder, or `None` if there is none.
+/// How many of the files that are left out the text names.
+const MAX_NAMES: usize = 10;
+
+/// What the agent is told if the files could not be read in time.
+pub(crate) const NOT_READ: &str = "Notesmith could not read the instructions in the vault \
+    folder (CLAUDE.md) in time, so they are not here. Tell the user about it.";
+
+/// The text of the files in the vault folder, or `None` if there is none. The path of the
+/// folder is one without links.
 pub(crate) fn vault_instructions(vault: &Path) -> Option<String> {
     let mut reader = Instructions {
-        vault: vault.canonicalize().ok()?,
+        files: VaultFiles::new(vault.to_path_buf()),
         seen: HashSet::new(),
         left: MAX_BYTES,
-        is_cut: false,
         text: String::new(),
+        left_out: BTreeSet::new(),
     };
     for file in FILES {
         reader.add(&vault.join(file), 0);
     }
-    if reader.text.is_empty() {
-        return None;
+    let mut text = String::new();
+    if !reader.text.is_empty() {
+        text = format!(
+            "Instructions for you from files in the vault folder:\n{}",
+            reader.text
+        );
     }
-    let mut text = format!(
-        "Instructions for you from files in the vault folder:\n{}",
-        reader.text
-    );
-    if reader.is_cut {
-        text.push_str("\n\n[The rest is left out, as there is too much.]");
+    if !reader.left_out.is_empty() {
+        let names: Vec<&str> = reader.left_out.iter().map(String::as_str).collect();
+        let shown = names[..names.len().min(MAX_NAMES)].join(", ");
+        let more = match names.len().saturating_sub(MAX_NAMES) {
+            0 => String::new(),
+            more => format!(" and {more} more"),
+        };
+        text.push_str(&format!(
+            "\n\n[Not all instructions of the vault folder are here, as there are too many. \
+             Left out: {shown}{more}]"
+        ));
     }
-    Some(text)
+    (!text.is_empty()).then_some(text)
 }
 
 struct Instructions {
-    /// Without links.
-    vault: PathBuf,
-    /// Also ends imports that go in a circle.
+    files: VaultFiles,
+    /// All that were opened, also without text in them. Also ends imports that go in a circle.
     seen: HashSet<PathBuf>,
+    /// How many bytes there may still be.
     left: usize,
-    /// Whether something was left out for the limits.
-    is_cut: bool,
     text: String,
+    /// What is not in the text because of the limits.
+    left_out: BTreeSet<String>,
 }
 
 impl Instructions {
     /// Add the file and what it imports. Returns whether there is such a file.
     fn add(&mut self, path: &Path, depth: usize) -> bool {
-        // Links are followed only within the vault, and not to the settings folders.
-        let Ok(file) = path.canonicalize() else {
+        let opened = self.files.resolve(path).ok();
+        let Some((file, path)) = opened.and_then(|path| self.open(&path)) else {
             return false;
         };
-        let Ok(inside) = file.strip_prefix(&self.vault) else {
-            return false;
-        };
-        let is_reserved = inside
-            .components()
-            .any(|name| is_reserved_folder(&name.as_os_str().to_string_lossy()));
-        if is_reserved || !file.is_file() {
-            return false;
-        }
-        if self.seen.contains(&file) {
-            return true;
-        }
-        if self.left == 0 || self.seen.len() >= MAX_FILES {
-            self.is_cut = true;
-            return true;
-        }
-        let Some(content) = read_text(&file, self.left) else {
-            return false;
-        };
+        let inside = path.strip_prefix(&self.files.root).unwrap_or(&path);
         let name = inside.to_string_lossy().replace('\\', "/");
+        let name = name.replace(char::is_control, "?");
+        if self.seen.contains(&path) {
+            return true;
+        }
+        if depth > MAX_IMPORT_DEPTH || self.seen.len() >= MAX_FILES || self.left == 0 {
+            self.left_out.insert(name);
+            return true;
+        }
+        self.seen.insert(path.clone());
+        // Another file can have imported it below the last step.
+        self.left_out.remove(&name);
+        let Some((content, is_cut)) = read_text(file, self.left) else {
+            return true;
+        };
         self.left -= content.len();
-        self.is_cut |= self.left == 0;
+        if is_cut {
+            self.left = 0;
+            self.left_out.insert(format!("the rest of {name}"));
+        }
         if content.trim().is_empty() {
             return true;
         }
@@ -93,39 +110,40 @@ impl Instructions {
             "\nContents of {name}:\n\n{}\n",
             content.trim_end()
         ));
-        self.seen.insert(file.clone());
-        let folder = file.parent().unwrap_or(&self.vault).to_path_buf();
-        if depth < MAX_IMPORT_DEPTH {
-            for import in imports(&content) {
-                // `@notes.md.` at the end of a sentence means `notes.md`.
-                let shorter = import.trim_end_matches(['.', ',', ';', ':', '!', '?', ')', '"']);
-                let _ = self.add(&folder.join(&import), depth + 1)
-                    || self.add(&folder.join(shorter), depth + 1);
-            }
+        let folder = path.parent().unwrap_or(&path);
+        for import in imports(&content) {
+            // `@notes.md.` at the end of a sentence means `notes.md`.
+            let shorter = import.trim_end_matches(['.', ',', ';', ':', '!', '?', ')', '"']);
+            let _ = self.add(&folder.join(&import), depth + 1)
+                || self.add(&folder.join(shorter), depth + 1);
         }
         true
     }
+
+    /// Open a file at a path that was found to be allowed, and say where it is. An agent may
+    /// follow links out of the vault when the user has allowed that access, but this text is
+    /// passed without a question.
+    fn open(&self, path: &Path) -> Option<(File, PathBuf)> {
+        let file = open_normal_file(path).ok()?;
+        let path = self.files.check_opened(&file, path).ok()?;
+        path.starts_with(&self.files.root).then_some((file, path))
+    }
 }
 
-/// At most `limit` bytes of a text file, or `None` if it is none. Exactly `limit`
-/// bytes if there are more: cut within a character, the rest is filled with spaces.
-fn read_text(file: &Path, limit: usize) -> Option<String> {
+/// At most `limit` bytes of a text file, and whether there are more, or `None` if it is no text.
+fn read_text(file: File, limit: usize) -> Option<(String, bool)> {
     let mut bytes = Vec::new();
-    let file = std::fs::File::open(file).ok()?;
-    file.take(limit as u64).read_to_end(&mut bytes).ok()?;
-    match String::from_utf8(bytes) {
-        Ok(text) => Some(text),
-        // The end of a file that is cut, and not a file that is no text.
-        Err(error) if error.utf8_error().error_len().is_none() => {
-            let valid = error.utf8_error().valid_up_to();
-            let mut bytes = error.into_bytes();
-            let rest = bytes.len() - valid;
-            bytes.truncate(valid);
-            bytes.extend(std::iter::repeat_n(b' ', rest));
-            String::from_utf8(bytes).ok()
+    file.take(limit as u64 + 1).read_to_end(&mut bytes).ok()?;
+    let is_cut = bytes.len() > limit;
+    bytes.truncate(limit);
+    if let Err(error) = std::str::from_utf8(&bytes) {
+        if error.error_len().is_some() {
+            return None;
         }
-        Err(_) => None,
+        // The end is within a character.
+        bytes.truncate(error.valid_up_to());
     }
+    Some((String::from_utf8(bytes).ok()?, is_cut))
 }
 
 /// The paths that are imported with `@path`, except in code.
@@ -211,6 +229,11 @@ fn without_code(line: &str) -> String {
 mod tests {
     use super::*;
 
+    /// The folder for temporary files is a link on some systems.
+    fn vault_instructions(vault: &Path) -> Option<String> {
+        super::vault_instructions(&vault.canonicalize().unwrap_or(vault.to_path_buf()))
+    }
+
     fn vault(files: &[(&str, &str)]) -> tempfile::TempDir {
         let dir = tempfile::tempdir().unwrap();
         for (path, content) in files {
@@ -271,7 +294,7 @@ mod tests {
             outside.path().file_name().unwrap().to_str().unwrap()
         );
         let imports = format!(
-            "Here. @{} @{up} @link.md @folder/secret.md @.git/config @git @inside.md",
+            "Here. @{} @{up} @link.md @folder/secret.md @.git/config @git @inside.md @pipe",
             secret.display()
         );
         let dir = vault(&[
@@ -280,6 +303,7 @@ mod tests {
             ("real.md", "Linked."),
         ]);
         let root = dir.path();
+        crate::vault_files::make_pipe(&root.join("pipe"));
         symlink(&secret, root.join("link.md")).unwrap();
         symlink(outside.path(), root.join("folder")).unwrap();
         symlink(".git/config", root.join("git")).unwrap();
@@ -296,35 +320,123 @@ mod tests {
         assert_eq!(vault_instructions(root), None);
     }
 
+    /// `.git` can be a link, and the files are then in a folder with an ordinary name.
+    #[cfg(unix)]
     #[test]
-    fn there_is_a_limit() {
-        // Cut within a character.
-        let long = format!("x{}", "ä".repeat(MAX_BYTES));
-        let dir = vault(&[("CLAUDE.md", &long), ("CLAUDE.local.md", "Last.")]);
+    fn nothing_of_a_linked_settings_folder_is_passed() {
+        let dir = vault(&[
+            ("CLAUDE.md", "Here. @.git/config @git-data/config"),
+            ("git-data/config", "settings"),
+        ]);
+        std::os::unix::fs::symlink("git-data", dir.path().join(".git")).unwrap();
         let text = vault_instructions(dir.path()).unwrap();
-        assert!(text.len() < MAX_BYTES + 500);
-        assert!(text.contains("left out") && !text.contains("Last."));
+        assert!(!text.contains("settings"), "{text}");
+    }
 
-        let mut files: Vec<_> = (0..9)
-            .map(|i| (format!("{i}.md"), format!("File{i} @{}.md", i + 1)))
-            .collect();
-        files.push(("CLAUDE.md".to_string(), "@0.md".to_string()));
-        let files: Vec<_> = files
-            .iter()
-            .map(|(a, b)| (a.as_str(), b.as_str()))
-            .collect();
+    /// Between the look at the path and the opening, the file is replaced by a link.
+    #[cfg(unix)]
+    #[test]
+    fn a_file_that_becomes_a_link_is_not_passed() {
+        use std::os::unix::fs::symlink;
+
+        let outside = vault(&[("secret.md", "outside")]);
+        let dir = vault(&[("CLAUDE.md", "Here."), (".git/config", "settings")]);
+        let root = dir.path().canonicalize().unwrap();
+        let reader = Instructions {
+            files: VaultFiles::new(root.clone()),
+            seen: HashSet::new(),
+            left: 100,
+            text: String::new(),
+            left_out: BTreeSet::new(),
+        };
+        let path = reader.files.resolve(&root.join("CLAUDE.md")).unwrap();
+        assert_eq!(reader.open(&path).unwrap().1, path);
+        for target in [
+            &outside.path().join("secret.md"),
+            Path::new(".git/config"),
+            Path::new("/dev/null"),
+        ] {
+            std::fs::remove_file(&path).unwrap();
+            symlink(target, &path).unwrap();
+            assert!(reader.open(&path).is_none(), "{}", target.display());
+        }
+    }
+
+    #[test]
+    fn there_are_at_most_64_kib() {
+        let filled = |bytes: usize| vault(&[("CLAUDE.md", &"x".repeat(bytes))]);
+        let text = vault_instructions(filled(65_536).path()).unwrap();
+        assert_eq!(text.matches('x').count(), 65_536);
+        assert!(!text.contains("Left out"));
+        let text = vault_instructions(filled(65_537).path()).unwrap();
+        let rest = "Left out: the rest of CLAUDE.md]";
+        assert_eq!(text.matches("xx").count(), 32_768);
+        assert!(text.contains(rest), "{}", &text[65_536..]);
+
+        // Together, and cut within a character.
+        let long = "ä".repeat(32_770);
+        let files = [
+            // 18 and 5 bytes, so that the end is within a character.
+            ("CLAUDE.md", "  @CLAUDE.local.md"),
+            (".claude/CLAUDE.md", &long),
+            ("CLAUDE.local.md", "Last."),
+        ];
         let text = vault_instructions(vault(&files).path()).unwrap();
+        assert_eq!(text.matches('ä').count(), (65_536 - 18 - 5) / 2);
+        assert!(text.contains("Left out: the rest of .claude/CLAUDE.md]"));
+        let text = vault_instructions(vault(&files[1..]).path()).unwrap();
+        assert!(text.contains("Left out: CLAUDE.local.md, the rest of .claude/CLAUDE.md]"));
+        assert!(!text.contains("Last."));
+    }
+
+    /// `CLAUDE.md` with the text, and so many files `0.md`, `1.md` and so on.
+    fn numbered(first: &str, count: usize, text: impl Fn(usize) -> String) -> String {
+        let dir = vault(&[("CLAUDE.md", first)]);
+        for i in 0..count {
+            std::fs::write(dir.path().join(format!("{i}.md")), text(i)).unwrap();
+        }
+        vault_instructions(dir.path()).unwrap()
+    }
+
+    #[test]
+    fn there_are_at_most_50_files() {
+        let first: String = (0..60).map(|i| format!("@{i}.md ")).collect();
+        // `CLAUDE.md` is one of them.
+        for (count, left_out) in [(49, None), (50, Some("Left out: 49.md]"))] {
+            let text = numbered(&first, count, |_| "One.".to_string());
+            assert_eq!(text.matches("One.").count(), 49);
+            match left_out {
+                Some(names) => assert!(text.contains(names), "{text}"),
+                None => assert!(!text.contains("Left out"), "{text}"),
+            }
+        }
+        // Files without text are opened too.
+        let text = numbered(&first, 60, |i| {
+            if i < 49 { "\n" } else { "One." }.to_string()
+        });
+        assert_eq!(text.matches("One.").count(), 0);
+        let names = "Left out: 49.md, 50.md, 51.md, 52.md, 53.md, 54.md, 55.md, 56.md, 57.md, \
+                     58.md and 1 more]";
+        assert!(text.contains(names), "{text}");
+    }
+
+    #[test]
+    fn imports_are_followed_for_5_steps() {
+        let next = |i: usize| format!("File{i} @{}.md", i + 1);
+        let text = numbered("@0.md", 9, next);
         assert!(text.contains("File4") && !text.contains("File5"), "{text}");
+        assert!(text.contains("Left out: 5.md]"), "{text}");
+        assert!(!numbered("@0.md", 5, next).contains("Left out"));
+        // It is not left out if there is a shorter way.
+        let text = numbered("@0.md @5.md", 6, next);
+        assert!(
+            text.contains("File5") && !text.contains("Left out"),
+            "{text}"
+        );
+    }
 
-        let imports: String = (0..60).map(|i| format!("@{i}.md ")).collect();
-        let mut files: Vec<_> = (0..60).map(|i| (format!("{i}.md"), "One.")).collect();
-        files.push(("CLAUDE.md".to_string(), &imports));
-        let files: Vec<_> = files.iter().map(|(a, b)| (a.as_str(), *b)).collect();
-        let text = vault_instructions(vault(&files).path()).unwrap();
-        assert_eq!(text.matches("One.").count(), MAX_FILES - 1);
-        assert!(text.contains("left out"));
-
-        // No text.
+    #[test]
+    fn what_is_no_text_is_not_passed() {
         let dir = vault(&[("CLAUDE.md", "")]);
         std::fs::write(dir.path().join("CLAUDE.md"), [0xff, 0xfe, 0x00]).unwrap();
         assert_eq!(vault_instructions(dir.path()), None);

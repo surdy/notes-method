@@ -103,27 +103,38 @@ Look at such files when you open a vault that somebody else made or can change.
 
 ### Claude Code in a read-only session
 
-These things in the vault do not count: the two settings files with their rules and hooks, the servers in `.mcp.json`, and the skills, commands, sub-agents, plugins and rules of the folder. Your own settings outside the vault, in `~/.claude`, still count, also a rule there that allows something.
+Rules that allow something, hooks and `defaultMode` in the two settings files do not count, and neither do the servers in `.mcp.json` and the skills, commands, sub-agents, plugins and rules of the folder. Your own settings outside the vault, in `~/.claude`, still count, also a rule there that allows something.
+
+Two things from the settings files of the vault are still used, because the adapter between Notesmith and Claude Code reads them itself:
+
+- **Rules that forbid (`deny`) still count for one tool**: the one with which the agent reads files through Notesmith when [filesystem access](#filesystem-and-terminal-access) is on. They do not count for the tools of Claude Code itself, so do not rely on them.
+- The `model` set there is the one that the chat starts with. The model picker shows it.
+
+The adapter would also use rules that allow, but only for writing files and running commands through Notesmith. A read-only session has neither.
 
 Claude Code then leaves out `CLAUDE.md` too, so Notesmith reads the text and passes it on:
 
 - `CLAUDE.md`, `.claude/CLAUDE.md` and `CLAUDE.local.md` of the vault folder, and the files that they import with `@path`, up to five steps deep. Paths in code do not count.
 - Only text files within the vault, and none in `.notesmith`, `.obsidian` or `.git`. Links that lead out of the vault are not followed, and neither are imports from your home folder.
-- At most 64 KiB and 50 files. The agent is told when something is left out.
+- At most 64 KiB and 50 files. Files without text count too.
 - Not `CLAUDE.md` in the folders below or above the vault folder, and not `.claude/rules/`. The agent can still read those in the vault as ordinary files.
 
-The text is read when the session starts. This was tested with version 0.16.2 of the adapter `@zed-industries/claude-code-acp`. Another adapter or version that does not know these options goes on as before: the session works, but the settings of the vault count.
+The text is read when the session starts. The agent is told which files are left out because of these limits. If the vault folder does not answer within five seconds, the session starts without the text, and the agent is told that.
+
+This was tested with version 0.16.2 of the adapter `@zed-industries/claude-code-acp`. Another adapter or version that does not know these options goes on as before: the session works, but the settings of the vault count.
 
 ### GitHub Copilot and commands in the vault
 
-When a session starts, Notesmith looks for files with commands that Copilot runs by itself, and names them: in the chat panel, on the error output of a headless run, and in the log and the result of a job (`notesmith job list`). It blocks nothing. Some hooks can already run when the session starts, and the chat starts one when you open it.
+When a session starts, also after a change of the mode, Notesmith looks for files with commands that Copilot runs by itself, and names them: in the chat panel, on the error output of a headless run, and in the log and the result of a job (`notesmith job list`). It blocks nothing. Some hooks can already run when the session starts, and the chat starts one when you open it.
 
 It looks in these places, which are those of Copilot CLI 1.0.129:
 
 - `.github/hooks/`, with the folders in it. Copilot runs these hooks without asking.
 - Hooks in `.github/copilot/settings.json` and `.claude/settings.json`, and in `settings.local.json` beside them, and servers with a command in `.mcp.json` and `.github/mcp.json`. Copilot runs these only if you have marked the folder as trusted in Copilot.
 
-If the vault is in a git repository, Copilot looks for these in the main folder of the repository, and for servers also in the folders between. Notesmith does the same.
+If the vault is in a git repository, Copilot looks for these in the main folder of the repository, and for servers also in the folders between. Notesmith does the same, from the real folder of the vault if you added it through a link.
+
+Notesmith also says when it could not look at everything: with more than 1,000 files and folders in `.github/hooks/`, folders that are more than eight levels deep there, a settings file that is larger than 1 MiB or cannot be read, or a vault folder that does not answer within five seconds. The session starts anyway.
 
 **No warning does not mean that a vault is safe.** Other versions can look in other places, and the instructions in a vault can still ask the agent for something you do not want.
 

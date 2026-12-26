@@ -36,6 +36,7 @@
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use agent_client_protocol::schema::{
     ClientCapabilities, ContentBlock, CreateTerminalRequest, EnvVariable, FileSystemCapabilities,
@@ -53,12 +54,12 @@ use tokio::sync::{mpsc, oneshot};
 use tokio::task::JoinHandle;
 
 use crate::acp_client::{LocalIoHandler, await_exit};
-use crate::claude_md::vault_instructions;
+use crate::claude_md::{NOT_READ, vault_instructions};
 use crate::context::{EditorContext, VaultSummary, assemble_preamble};
 use crate::diag_log::AgentDiagnosticsLog;
 use crate::error::AgentError;
 use crate::event::{AgentEvent, ToolCall, ToolResult};
-use crate::folder_commands::{copilot_commands, starts_program};
+use crate::folder_commands::{FolderCommands, copilot_commands, starts_program};
 use crate::mcp::{McpBinding, ServerApproval};
 use crate::model::{ModelPicker, parse_model_picker};
 use crate::permission::{
@@ -66,6 +67,7 @@ use crate::permission::{
 };
 use crate::session::AgentSession;
 use crate::spawn_mcp::SpawnMcpConfig;
+use crate::vault_files::within;
 
 /// Client name advertised to the agent during `initialize`.
 const CLIENT_NAME: &str = "notesmith";
@@ -590,6 +592,9 @@ fn load_session_request(
         .meta(meta)
 }
 
+/// How long the start waits for what is read in the vault folder.
+const LOOK_LIMIT: Duration = Duration::from_secs(5);
+
 /// An [`AgentSession`] driven over the Agent Client Protocol.
 ///
 /// The child process is spawned lazily on the first [`send`](AgentSession::send),
@@ -603,6 +608,8 @@ pub struct AcpSession {
     /// The built-in agent that this is, if it is one.
     agent: Option<String>,
     working_dir: Option<PathBuf>,
+    /// [`LOOK_LIMIT`], except in tests.
+    look_limit: Duration,
     mcp: Option<McpBinding>,
     /// Stdio bridge used only when the agent does not advertise HTTP MCP
     /// support (a local-daemon fallback for HTTP-incapable agents).
@@ -660,6 +667,7 @@ impl AcpSession {
             env: Vec::new(),
             agent: None,
             working_dir: None,
+            look_limit: LOOK_LIMIT,
             mcp: None,
             mcp_stdio_fallback: None,
             extra_mcp: Vec::new(),
@@ -770,11 +778,16 @@ impl AcpSession {
 
     /// Files in the vault folder with commands that the agent program runs by itself, as
     /// far as Notesmith knows them. They can allow actions without a question.
-    pub fn folder_commands(&self) -> Vec<String> {
-        match &self.working_dir {
-            Some(vault) if self.is_agent("copilot") => copilot_commands(vault),
-            _ => Vec::new(),
+    pub async fn folder_commands(&self) -> FolderCommands {
+        if self.working_dir.is_none() || !self.is_agent("copilot") {
+            return FolderCommands::default();
         }
+        let vault = PathBuf::from(self.absolute_cwd());
+        let found = within(self.look_limit, move || copilot_commands(&vault)).await;
+        found.unwrap_or(FolderCommands {
+            files: Vec::new(),
+            is_incomplete: true,
+        })
     }
 
     /// Run the agent in `working_dir` (the active vault's directory).
@@ -1041,7 +1054,11 @@ impl AcpSession {
     /// with their rules, hooks and servers, as these can allow actions beforehand. The
     /// settings of the user still count. It then also leaves out `CLAUDE.md`, which
     /// Notesmith passes itself. An adapter that does not know this ignores it.
-    fn session_meta(&self) -> Option<Meta> {
+    ///
+    /// For its own tools with which the agent uses the files and the terminal of Notesmith, the
+    /// adapter still reads the settings in the vault itself, also those that allow. So the
+    /// session must not offer it writing or a terminal (see [`initialize_request`]).
+    async fn session_meta(&self) -> Option<Meta> {
         let mut meta = Meta::new();
         let mut options = Meta::new();
         if let (ServerApproval::ClaudeOptions, Some(server)) =
@@ -1051,8 +1068,12 @@ impl AcpSession {
         }
         if self.read_only && self.is_agent("claude") {
             options.insert("settingSources".into(), json!(["user"]));
-            if let Some(text) = self.working_dir.as_deref().and_then(vault_instructions) {
-                meta.insert("systemPrompt".into(), json!({ "append": text }));
+            if self.working_dir.is_some() {
+                let vault = PathBuf::from(self.absolute_cwd());
+                let text = within(self.look_limit, move || vault_instructions(&vault)).await;
+                if let Some(text) = text.unwrap_or(Some(NOT_READ.to_string())) {
+                    meta.insert("systemPrompt".into(), json!({ "append": text }));
+                }
             }
         }
         if !options.is_empty() {
@@ -1159,7 +1180,7 @@ impl AcpSession {
     /// receiver that resolves once the `initialize` + `session/new` handshake
     /// has completed (or failed). The driver streams normalized events through
     /// `self.event_rx` and consumes user messages from `self.user_tx`.
-    fn start_driver(&mut self) -> oneshot::Receiver<HandshakeResult> {
+    async fn start_driver(&mut self) -> oneshot::Receiver<HandshakeResult> {
         // Materialize the spawn-time MCP config (if this agent needs one)
         // *before* the transport is built: it contributes a launch argument and
         // decides which extras are still advertised over ACP.
@@ -1181,7 +1202,7 @@ impl AcpSession {
         let mcp = self.mcp.clone();
         let mcp_stdio_fallback = self.mcp_stdio_fallback.clone();
         let extra_mcp = self.advertised_extra_mcp();
-        let meta = self.session_meta();
+        let meta = self.session_meta().await;
         let has_companion_memory = self.has_companion_memory;
         let local_io = self.local_io;
         let read_only = self.read_only;
@@ -1677,7 +1698,7 @@ impl AcpSession {
             return Ok(());
         }
         self.started = true;
-        let ready_rx = self.start_driver();
+        let ready_rx = self.start_driver().await;
         match ready_rx.await {
             Ok(Ok(())) => Ok(()),
             Ok(Err(message)) => Err(self.explain(AgentError::Protocol(message))),
@@ -1855,7 +1876,8 @@ mod tests {
         assert_eq!(rw["clientCapabilities"]["fs"]["writeTextFile"], json!(true));
         assert_eq!(rw["clientCapabilities"]["terminal"], json!(true));
 
-        // Break-glass on, read-only: read only — writes and terminal blocked.
+        // Break-glass on, read-only: read only — writes and terminal blocked. If they were
+        // offered, the Claude adapter would take the rules in the vault for them.
         let ro = serde_json::to_value(initialize_request(true, true)).unwrap();
         assert_eq!(ro["clientCapabilities"]["fs"]["readTextFile"], json!(true));
         assert_eq!(
@@ -2099,8 +2121,8 @@ mod tests {
             .with_extra_mcp(stdio_and_http_extras())
     }
 
-    #[test]
-    fn a_read_only_session_may_use_the_server_of_the_vault() {
+    #[tokio::test]
+    async fn a_read_only_session_may_use_the_server_of_the_vault() {
         let mut names = Vec::new();
         for approval in [ServerApproval::AllowToolFlag, ServerApproval::ClaudeOptions] {
             // An underscore in the rule would lead the programs astray.
@@ -2116,7 +2138,7 @@ mod tests {
             let extra = session.advertised_extra_mcp();
             assert!(extra.iter().all(|extra| extra.name() != own[0]));
 
-            let (args, meta) = (session.spawn_args(), session.session_meta());
+            let (args, meta) = (session.spawn_args(), session.session_meta().await);
             if approval == ServerApproval::AllowToolFlag {
                 assert_eq!(args, ["--acp", &format!("--allow-tool={}", own[0])]);
                 assert_eq!(meta, None);
@@ -2136,8 +2158,8 @@ mod tests {
     }
 
     /// Not if the session or the server can write, and not if the agent cannot be told.
-    #[test]
-    fn other_sessions_are_asked_about_the_server_of_the_vault() {
+    #[tokio::test]
+    async fn other_sessions_are_asked_about_the_server_of_the_vault() {
         let flag = ServerApproval::AllowToolFlag;
         let sessions = [
             vault_session(flag, false),
@@ -2155,7 +2177,7 @@ mod tests {
             session.approve_reading();
             assert_eq!(own_servers(&session), ["notesmith-work"; 2]);
             assert_eq!(session.spawn_args(), ["--acp"]);
-            assert_eq!(session.session_meta(), None);
+            assert_eq!(session.session_meta().await, None);
         }
         let mut session = AcpSession::new("agent", vec![]).with_server_approval(flag);
         session.approve_reading();
@@ -2163,8 +2185,8 @@ mod tests {
     }
 
     /// The settings of the vault folder can allow actions, those of the user stay.
-    #[test]
-    fn claude_leaves_out_the_settings_of_the_vault_in_read_only_sessions() {
+    #[tokio::test]
+    async fn claude_leaves_out_the_settings_of_the_vault_in_read_only_sessions() {
         let vault = tempfile::tempdir().unwrap();
         std::fs::write(vault.path().join("CLAUDE.md"), "Be brief.").unwrap();
         let in_vault = |session: AcpSession| session.in_dir(Some(vault.path().to_path_buf()));
@@ -2179,38 +2201,38 @@ mod tests {
         ];
         for session in sessions {
             let session = in_vault(session.read_only(true));
-            let meta = json!(session.session_meta());
+            let meta = json!(session.session_meta().await);
             let options = json!({ "settingSources": ["user"] });
             assert_eq!(meta["claudeCode"]["options"], options);
             let text = meta["systemPrompt"]["append"].as_str().unwrap();
             assert!(text.contains("Be brief."), "{text}");
-            assert_eq!(session.read_only(false).session_meta(), None);
+            assert_eq!(session.read_only(false).session_meta().await, None);
         }
         // Together with the server that it need not ask about.
         let mut session =
             in_vault(vault_session(ServerApproval::ClaudeOptions, true)).for_agent("claude");
         session.approve_reading();
-        let options = &json!(session.session_meta())["claudeCode"]["options"];
+        let options = &json!(session.session_meta().await)["claudeCode"]["options"];
         assert!(options["allowedTools"].is_array() && options["settingSources"].is_array());
 
         for other in ["copilot", "codex", "gemini", "opencode"] {
             let session = crate::descriptor(other).unwrap().session(None);
-            assert_eq!(in_vault(session).session_meta(), None);
+            assert_eq!(in_vault(session).session_meta().await, None);
         }
     }
 
-    #[test]
-    fn the_commands_in_the_vault_are_named_for_copilot_only() {
+    #[tokio::test]
+    async fn the_commands_in_the_vault_are_named_for_copilot_only() {
         let vault = tempfile::tempdir().unwrap();
         let hooks = vault.path().join(".github/hooks");
         std::fs::create_dir_all(&hooks).unwrap();
         std::fs::write(hooks.join("a.json"), "{}").unwrap();
-        let found = |session: AcpSession| {
+        let found = async |session: AcpSession| {
             let session = session.in_dir(Some(vault.path().to_path_buf()));
-            session.folder_commands()
+            session.folder_commands().await.files
         };
         let copilot = crate::descriptor("copilot").unwrap().session(None);
-        assert!(copilot.folder_commands().is_empty());
+        assert_eq!(copilot.folder_commands().await, FolderCommands::default());
         for session in [
             copilot,
             AcpSession::copilot(None),
@@ -2220,10 +2242,56 @@ mod tests {
             AcpSession::new("/opt/wrapper", vec![]).for_agent("copilot"),
             AcpSession::new("/opt/copilot", vec![]),
         ] {
-            assert_eq!(found(session), [".github/hooks/a.json"]);
+            assert_eq!(found(session).await, [".github/hooks/a.json"]);
         }
-        assert!(found(AcpSession::claude_code(None)).is_empty());
-        assert!(found(AcpSession::new("agent", vec![])).is_empty());
+        assert!(found(AcpSession::claude_code(None)).await.is_empty());
+        assert!(found(AcpSession::new("agent", vec![])).await.is_empty());
+    }
+
+    /// Both take far longer than the limit here, so the session starts without them.
+    #[tokio::test]
+    async fn a_slow_vault_folder_does_not_hold_up_the_start() {
+        let vault = tempfile::tempdir().unwrap();
+        std::fs::write(vault.path().join("CLAUDE.md"), "@x ".repeat(20_000)).unwrap();
+        let hooks = vault.path().join(".github/hooks");
+        std::fs::create_dir_all(&hooks).unwrap();
+        for i in 0..900 {
+            std::fs::write(hooks.join(format!("{i}.json")), "{}").unwrap();
+        }
+        let slow = |mut session: AcpSession| {
+            session.look_limit = Duration::ZERO;
+            session.in_dir(Some(vault.path().to_path_buf()))
+        };
+        let meta = json!(slow(AcpSession::claude_code(None)).session_meta().await);
+        let text = meta["systemPrompt"]["append"].as_str().unwrap();
+        assert!(text.contains("could not read"), "{text}");
+        let options = json!({ "settingSources": ["user"] });
+        assert_eq!(meta["claudeCode"]["options"], options);
+        let found = slow(AcpSession::copilot(None)).folder_commands().await;
+        assert!(found.is_incomplete && found.files.is_empty());
+    }
+
+    /// Copilot goes up from the real folder, and not from the link to it.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_vault_behind_a_link_is_looked_at_where_it_is() {
+        use std::os::unix::fs::symlink;
+
+        let dir = tempfile::tempdir().unwrap();
+        let repository = dir.path().join("repository");
+        for folder in [".git", ".github/hooks", "vault"] {
+            std::fs::create_dir_all(repository.join(folder)).unwrap();
+        }
+        std::fs::write(repository.join(".github/hooks/a.json"), "{}").unwrap();
+        std::fs::write(repository.join("vault/CLAUDE.md"), "Be brief.").unwrap();
+        let link = dir.path().join("link");
+        symlink("repository/vault", &link).unwrap();
+        let in_link = |session: AcpSession| session.in_dir(Some(link.clone()));
+        let found = in_link(AcpSession::copilot(None)).folder_commands().await;
+        assert_eq!(found.files, ["../.github/hooks/a.json"]);
+        let meta = in_link(AcpSession::claude_code(None)).session_meta().await;
+        let text = json!(meta)["systemPrompt"]["append"].to_string();
+        assert!(text.contains("Be brief."), "{text}");
     }
 
     #[test]

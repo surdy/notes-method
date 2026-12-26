@@ -640,7 +640,15 @@
 				</div>
 			{/if}
 
-			{#if store.folderCommands.length > 0}
+			{#if store.folderCommandsIncomplete && store.folderCommands.length === 0}
+				<div class="folder-commands" role="note">
+					<strong>
+						Notesmith could not look for all commands that {store.currentAgentName} runs from this
+						vault by itself.
+					</strong>
+					They can allow actions without asking you, also in a read-only chat.
+				</div>
+			{:else if store.folderCommands.length > 0}
 				<div class="folder-commands" role="note">
 					<strong>{store.currentAgentName} runs commands from this vault by itself.</strong>
 					They can allow actions without asking you, also in a read-only chat. Some of them
@@ -651,6 +659,9 @@
 							<li><code>{file}</code></li>
 						{/each}
 					</ul>
+					{#if store.folderCommandsIncomplete}
+						Notesmith could not look at everything, so there can be others.
+					{/if}
 				</div>
 			{/if}
 

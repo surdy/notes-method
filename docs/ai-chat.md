@@ -102,7 +102,7 @@ The toggle button switches between two modes:
 
 **Read-only is the safe default.** The agent can answer most questions — "summarize this note", "what tasks are open?", "find notes about Acme" — without needing write access. Only unlock read-write when you specifically want the agent to make changes. The agent program can have tools of its own. When it asks to use one, you decide, in both modes: see [AI Permissions](ai-permissions.md#read-only-vs-read-write).
 
-**Commands in the vault.** GitHub Copilot runs hooks that it finds in the vault by itself, and they can allow actions without asking you, also in a read-only chat. If Notesmith finds such files, the panel names them above the conversation. See [What the agent program does by itself](ai-permissions.md#what-the-agent-program-does-by-itself).
+**Commands in the vault.** GitHub Copilot runs hooks that it finds in the vault by itself, and they can allow actions without asking you, also in a read-only chat. If Notesmith finds such files, the panel names them above the conversation. It also says so if it could not look at everything. See [What the agent program does by itself](ai-permissions.md#what-the-agent-program-does-by-itself).
 
 Click the toggle to switch. The badge updates immediately and the running session is reconfigured on the fly. An answer that is under way ends, as another agent process takes over.
 

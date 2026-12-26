@@ -15,6 +15,7 @@ import type {
 	DiagnosticsReport,
 	McpConfigData,
 	PermissionDecision,
+	ModeChangeResult,
 	StartSessionResult
 } from './types.ts';
 import type { Thread } from '../api/transcripts.ts';
@@ -34,6 +35,7 @@ class MockAgentClient implements AgentClient {
 	/** The agent-side ACP sessionId returned from startSession (#262). */
 	acpSessionId: string | null = null;
 	folderCommands: string[] | undefined = [];
+	folderCommandsIncomplete: boolean | undefined;
 	/** The (rebuilt) ACP sessionId returned from setReadOnly (#262). */
 	readOnlyAcpSessionId: string | null = null;
 
@@ -52,7 +54,8 @@ class MockAgentClient implements AgentClient {
 			sessionId: `sess-${this.startCalls.length}`,
 			models: this.models,
 			acpSessionId: this.acpSessionId,
-			folderCommands: this.folderCommands
+			folderCommands: this.folderCommands,
+			folderCommandsIncomplete: this.folderCommandsIncomplete
 		};
 	}
 	async sendPrompt(sessionId: string, text: string, editor?: unknown): Promise<void> {
@@ -61,9 +64,13 @@ class MockAgentClient implements AgentClient {
 	async selectModel(sessionId: string, value: string): Promise<void> {
 		this.modelCalls.push({ sessionId, value });
 	}
-	async setReadOnly(sessionId: string, readOnly: boolean): Promise<string | null> {
+	async setReadOnly(sessionId: string, readOnly: boolean): Promise<ModeChangeResult> {
 		this.readOnlyCalls.push({ sessionId, readOnly });
-		return this.readOnlyAcpSessionId;
+		return {
+			acpSessionId: this.readOnlyAcpSessionId,
+			folderCommands: this.folderCommands,
+			folderCommandsIncomplete: this.folderCommandsIncomplete
+		};
 	}
 	/** Whether requests are still open when they are answered. */
 	permissionOpen = true;
@@ -700,7 +707,7 @@ describe('ChatStore orchestration', () => {
 		client.setReadOnly = async () => {
 			ask('old', true);
 			ask('new', false);
-			return null;
+			return { acpSessionId: null };
 		};
 		await store.setReadOnly(false);
 		expect(store.pendingPermission?.requestId).toBe('new');
@@ -1359,10 +1366,46 @@ describe('commands that the agent runs from the vault', () => {
 		expect(store.folderCommands).toEqual([]);
 	});
 
+	it('are looked for again when the mode changes', async () => {
+		const { client, store } = await openStore();
+		client.folderCommands = ['.github/hooks/new.json'];
+		client.folderCommandsIncomplete = true;
+		await store.setReadOnly(false);
+		expect(store.folderCommands).toEqual(['.github/hooks/new.json']);
+		expect(store.folderCommandsIncomplete).toBe(true);
+		// An older desktop app says nothing about them here.
+		client.folderCommands = undefined;
+		client.folderCommandsIncomplete = undefined;
+		await store.setReadOnly(true);
+		expect(store.folderCommands).toEqual(['.github/hooks/new.json']);
+		expect(store.folderCommandsIncomplete).toBe(true);
+		client.folderCommands = [];
+		await store.setReadOnly(false);
+		expect(store.folderCommands).toEqual([]);
+		expect(store.folderCommandsIncomplete).toBe(false);
+	});
+
+	it('are looked for again after a stop', async () => {
+		const { client, store } = await openStore();
+		client.folderCommandsIncomplete = true;
+		store.input = 'hello';
+		await store.send();
+		await store.stop();
+		client.folderCommands = [];
+		store.input = 'again';
+		await store.send();
+		expect(client.startCalls).toHaveLength(2);
+		expect(store.folderCommands).toEqual([]);
+		expect(store.folderCommandsIncomplete).toBe(true);
+	});
+
 	it('are not shown for another agent', async () => {
-		const { store } = await openStore();
+		const { client, store } = await openStore();
+		client.folderCommandsIncomplete = true;
+		await store.setReadOnly(false);
 		store.selectAgent('claude');
 		expect(store.folderCommands).toEqual([]);
+		expect(store.folderCommandsIncomplete).toBe(false);
 	});
 
 	it('are not shown for the other agent of a persona', async () => {
@@ -1455,12 +1498,12 @@ class SlowDesktop extends MockAgentClient {
 		return { sessionId, models: { current: 'a', options }, acpSessionId: `acp-${sessionId}` };
 	}
 
-	override async setReadOnly(sessionId: string, readOnly: boolean): Promise<string | null> {
+	override async setReadOnly(sessionId: string, readOnly: boolean): Promise<ModeChangeResult> {
 		const { agent } = this.running(sessionId);
 		this.endAgent(sessionId);
 		this.agents.set(sessionId, { readOnly, model: 'a', agent });
 		await this.startUp('mode', sessionId);
-		return `acp-${sessionId}-${readOnly}`;
+		return { acpSessionId: `acp-${sessionId}-${readOnly}` };
 	}
 
 	override async selectModel(sessionId: string, value: string): Promise<void> {

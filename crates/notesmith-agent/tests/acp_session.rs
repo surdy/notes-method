@@ -949,3 +949,77 @@ async fn a_refused_load_does_not_start_a_new_session() {
         }
     }
 }
+
+/// Writes each request that starts something into the file, as it came in. It knows the session
+/// `known` and no other.
+const RECORDING_AGENT: &str = r#"
+import sys, json
+for line in sys.stdin:
+    msg = json.loads(line)
+    method = msg.get("method")
+    if method not in ("initialize", "session/new", "session/load"):
+        continue
+    with open(sys.argv[1], "a") as log:
+        log.write(line)
+    answer = {"jsonrpc": "2.0", "id": msg["id"]}
+    if method == "initialize":
+        answer["result"] = {"protocolVersion": 1, "agentCapabilities": {"loadSession": True}}
+    elif method == "session/new":
+        answer["result"] = {"sessionId": "new"}
+    elif msg["params"]["sessionId"] == "known":
+        answer["result"] = {}
+    else:
+        answer["error"] = {"code": -32602, "message": "unknown session"}
+    print(json.dumps(answer), flush=True)
+"#;
+
+/// The requests of a Claude session in a vault with a `CLAUDE.md`, as the agent gets them.
+async fn recorded_start(read_only: bool, resume: Option<&str>) -> Vec<serde_json::Value> {
+    let vault = tempfile::tempdir().unwrap();
+    std::fs::write(vault.path().join("CLAUDE.md"), "Be brief.").unwrap();
+    let logs = tempfile::tempdir().unwrap();
+    let log = logs.path().join("log");
+    let args = ["-u", "-c", RECORDING_AGENT, log.to_str().unwrap()].map(String::from);
+    let mut session = AcpSession::new("python3", args.to_vec())
+        .for_agent("claude")
+        .in_dir(Some(vault.path().to_path_buf()))
+        .with_local_io(true)
+        .read_only(read_only)
+        .resume_from(resume.map(String::from));
+    session.start().await.unwrap();
+    let log = std::fs::read_to_string(log).unwrap();
+    log.lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect()
+}
+
+#[tokio::test]
+async fn a_read_only_claude_session_leaves_out_the_settings_of_the_vault_however_it_starts() {
+    for (resume, methods) in [
+        (None, &["session/new"][..]),
+        (Some("known"), &["session/load"]),
+        (Some("gone"), &["session/load", "session/new"]),
+    ] {
+        for read_only in [true, false] {
+            let requests = recorded_start(read_only, resume).await;
+            // The adapter would take the rules in the vault for these two.
+            let offered = &requests[0]["params"]["clientCapabilities"];
+            assert_eq!(offered["fs"]["writeTextFile"], !read_only);
+            assert_eq!(offered["terminal"], !read_only);
+            let starts = &requests[1..];
+            let names: Vec<_> = starts.iter().map(|r| r["method"].as_str()).collect();
+            assert_eq!(names, methods.iter().map(|m| Some(*m)).collect::<Vec<_>>());
+            for request in starts {
+                let meta = &request["params"]["_meta"];
+                let sources = &meta["claudeCode"]["options"]["settingSources"];
+                let text = meta["systemPrompt"]["append"].as_str();
+                if read_only {
+                    assert_eq!(*sources, serde_json::json!(["user"]), "{request}");
+                    assert!(text.unwrap().contains("Be brief."), "{request}");
+                } else {
+                    assert!(meta.is_null(), "{request}");
+                }
+            }
+        }
+    }
+}

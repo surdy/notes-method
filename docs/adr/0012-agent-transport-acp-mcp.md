@@ -442,9 +442,25 @@ An option that keeps `CLAUDE.md` and leaves out the settings does not exist. An
 adapter that does not know these fields ignores them. Read-write sessions stay as
 they are, since the user approves there and may keep rules for that.
 
+The adapter reads the same settings files a second time, itself, and `settingSources`
+does not change that. It uses their rules for its own `mcp__acp__` tools, which work
+with the files and the terminal of the client: a `deny` counts, and an `allow` counts
+too, without a request. It offers such a tool only if the client has the capability for
+it. A read-only session has at most `fs.readTextFile`, and that tool needs no request in
+any case; the client checks the path. **A read-only session must therefore never
+advertise `fs.writeTextFile` or `terminal`**, even if it would refuse the calls. The
+adapter also takes `model` from there. This was tried with version 0.16.2.
+
+What the client reads for this in the vault can change while it looks, so the file that
+was opened is checked and not only its path, with the same code as for the agent's file
+access. Only ordinary files are opened. The look has its own thread and a limit of five
+seconds; after that the session starts, and the agent is told that the text is missing.
+
 Copilot has no such option. The client looks for files with commands in the places
 where Copilot reads them, and the desktop app, the CLI and the result of a job name
-them. This informs and does not block, and finding nothing proves nothing.
+them. This informs and does not block, and finding nothing proves nothing. The search
+has limits, and when one is reached the user is told that not everything was looked at.
+Each start of an agent looks again, a change of the mode included.
 
 Both go by the agent, also when the user has set another command for it. For an
 agent that the user added, the name of the program decides.

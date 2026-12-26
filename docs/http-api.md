@@ -1822,7 +1822,7 @@ jobs):
 
 For any agent job, `last_run` can also have a `warning`: a text for the user that
 does not change the status. At present it names the files in the vault with commands
-that GitHub Copilot runs by itself (see
+that GitHub Copilot runs by itself, or says that Notesmith could not look at everything (see
 [AI Agent Permissions](ai-permissions.md#what-the-agent-program-does-by-itself)).
 
 A job may also declare `success_when = "<SELECT …>"` in its `[[jobs]]` config

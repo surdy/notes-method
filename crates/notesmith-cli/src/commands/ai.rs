@@ -377,7 +377,7 @@ async fn drive_agent_turn(
         session = session.with_mcp_stdio_fallback(bridge);
     }
 
-    if let Some(warning) = notesmith_agent::folder_commands_warning(&session.folder_commands()) {
+    if let Some(warning) = session.folder_commands().await.warning() {
         // The daemon takes this line into the result of a job.
         eprintln!("{WARNING_PREFIX}{warning}");
     }

@@ -588,6 +588,27 @@ pub struct StartSessionResult {
     acp_session_id: Option<String>,
     /// Files in the vault folder with commands that the agent runs by itself.
     folder_commands: Vec<String>,
+    /// Whether Notesmith could not look at everything, so that there can be more.
+    folder_commands_incomplete: bool,
+}
+
+/// What a change of the mode answers. The page can come from an older daemon, which knows only
+/// the id of the agent's session.
+#[derive(Debug, Serialize)]
+#[serde(untagged)]
+pub enum ModeChange {
+    AcpSessionId(Option<String>),
+    Session(StartSessionResult),
+}
+
+impl ModeChange {
+    fn new(result: StartSessionResult, is_detailed: bool) -> Self {
+        if is_detailed {
+            Self::Session(result)
+        } else {
+            Self::AcpSessionId(result.acp_session_id)
+        }
+    }
 }
 
 /// `notesmith://agent-event` payload.
@@ -723,7 +744,7 @@ impl AgentBridge {
         let state = self.sessions().begin(window, session_id, entry)?;
         let start = async {
             let mut session = build(state.clone()).await?;
-            let folder_commands = session.folder_commands();
+            let folder_commands = session.folder_commands().await;
             // Eagerly run the handshake so the model picker is available immediately.
             session.start().await.map_err(|e| e.to_string())?;
             Ok((session, folder_commands))
@@ -744,7 +765,8 @@ impl AgentBridge {
                     // The agent's resolved sessionId (fresh or resumed), so the caller can
                     // persist it per thread for later resume (#262).
                     acp_session_id: session.agent_session_id(),
-                    folder_commands,
+                    folder_commands: folder_commands.files,
+                    folder_commands_incomplete: folder_commands.is_incomplete,
                 };
                 let (commands, received) = mpsc::unbounded_channel();
                 let pump = tokio::spawn(run_session(session, received, emit));
@@ -1413,7 +1435,8 @@ pub async fn agent_set_read_only(
     bridge: tauri::State<'_, AgentBridge>,
     session_id: String,
     read_only: bool,
-) -> Result<Option<String>, String> {
+    detailed: Option<bool>,
+) -> Result<ModeChange, String> {
     // AcpSession fixes its scope at construction (the MCP endpoint + permission
     // policy are chosen up front), so a runtime mode switch rebuilds the session
     // in place under the same id. Conversation history is preserved client-side
@@ -1423,7 +1446,7 @@ pub async fn agent_set_read_only(
         let mut sessions = bridge.sessions();
         let session = sessions.of(window.label(), &session_id)?;
         if session.opts.read_only == read_only {
-            return Ok(None);
+            return Ok(ModeChange::AcpSessionId(None));
         }
         session.opts.clone()
     };
@@ -1437,7 +1460,7 @@ pub async fn agent_set_read_only(
 
     // Takes the place of the old agent, which stops. What it still asks is refused.
     let result = spawn_session(&app, &bridge, &session_id, window.label(), opts).await?;
-    Ok(result.acp_session_id)
+    Ok(ModeChange::new(result, detailed.unwrap_or(false)))
 }
 
 #[tauri::command]
@@ -1668,8 +1691,8 @@ mod tests {
         assert_eq!(session.args(), vec!["--acp".to_string()]);
     }
 
-    #[test]
-    fn resolve_session_applies_override_command_args_and_env() {
+    #[tokio::test]
+    async fn resolve_session_applies_override_command_args_and_env() {
         let mut env = BTreeMap::new();
         env.insert("FOO".to_string(), "bar".to_string());
         let mut cfg = AgentsConfig::default();
@@ -1699,7 +1722,42 @@ mod tests {
         std::fs::create_dir_all(vault.path().join(".github/hooks")).unwrap();
         std::fs::write(vault.path().join(".github/hooks/a.json"), "{}").unwrap();
         let session = session.in_dir(Some(vault.path().to_path_buf()));
-        assert_eq!(session.folder_commands(), [".github/hooks/a.json"]);
+        assert_eq!(
+            session.folder_commands().await.files,
+            [".github/hooks/a.json"]
+        );
+    }
+
+    /// Also when it is built anew for the other mode, which is where hooks can be new.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn each_start_names_the_commands_in_the_vault() {
+        let vault = tempfile::tempdir().unwrap();
+        let hooks = vault.path().join(".github/hooks");
+        std::fs::create_dir_all(&hooks).unwrap();
+        let bridge = AgentBridge::new();
+        let start = async |read_only: bool| {
+            let build = async |_| {
+                let args = ["-c", ASKING_AGENT, vault.path().to_str().unwrap()].map(String::from);
+                Ok(AcpSession::new("sh", args.to_vec())
+                    .for_agent("copilot")
+                    .in_dir(Some(vault.path().to_path_buf())))
+            };
+            let opts = session_opts("work", read_only);
+            soon(bridge.host("a", "s", opts, build, |_| {}))
+                .await
+                .unwrap()
+        };
+        assert!(start(true).await.folder_commands.is_empty());
+        std::fs::write(hooks.join("a.json"), "{}").unwrap();
+        let of_page = |result, is_detailed| {
+            serde_json::to_value(ModeChange::new(result, is_detailed)).unwrap()
+        };
+        let detailed = of_page(start(false).await, true);
+        assert_eq!(detailed["folderCommands"][0], ".github/hooks/a.json");
+        assert_eq!(detailed["folderCommandsIncomplete"], false);
+        assert_eq!(detailed["acpSessionId"], "s");
+        assert_eq!(of_page(start(true).await, false), "s");
     }
 
     #[test]

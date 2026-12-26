@@ -133,7 +133,15 @@ export interface StartSessionResult {
 	 * desktop app does not send it.
 	 */
 	folderCommands?: string[];
+	/** Whether Notesmith could not look at everything, so that there can be more. */
+	folderCommandsIncomplete?: boolean;
 }
+
+/** What the agent that was built for the other mode brings. */
+export type ModeChangeResult = Pick<
+	StartSessionResult,
+	'acpSessionId' | 'folderCommands' | 'folderCommandsIncomplete'
+>;
 
 /**
  * On-demand agent-discovery diagnostics (ADR 0013, decision 5). Mirrors the Rust

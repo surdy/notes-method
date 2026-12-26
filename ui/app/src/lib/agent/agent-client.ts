@@ -17,6 +17,7 @@ import type {
 	PermissionDecision,
 	PermissionRequest,
 	StartSessionOptions,
+	ModeChangeResult,
 	StartSessionResult
 } from './types.ts';
 
@@ -39,9 +40,10 @@ export interface AgentClient {
 	/**
 	 * Switch a live session's read-only scope. Rebuilds the session with a fresh
 	 * agent context (#262); resolves to the new agent-side ACP `sessionId` so the
-	 * caller can re-bind the thread for resume, or `null` if there was no change.
+	 * caller can re-bind the thread for resume, or `null` if there was no change, and
+	 * to the commands that were found in the vault this time.
 	 */
-	setReadOnly(sessionId: string, readOnly: boolean): Promise<string | null>;
+	setReadOnly(sessionId: string, readOnly: boolean): Promise<ModeChangeResult>;
 	/** Resolves to `false` if the request is no longer open, so nothing was allowed. */
 	answerPermission(requestId: string, decision: PermissionDecision): Promise<boolean>;
 	stop(sessionId: string): Promise<void>;
@@ -153,11 +155,14 @@ export class TauriAgentClient implements AgentClient {
 		await this.bridge.invoke('agent_select_model', { sessionId, value });
 	}
 
-	async setReadOnly(sessionId: string, readOnly: boolean): Promise<string | null> {
-		return (await this.bridge.invoke('agent_set_read_only', {
-			sessionId,
-			readOnly
-		})) as string | null;
+	async setReadOnly(sessionId: string, readOnly: boolean): Promise<ModeChangeResult> {
+		const args = { sessionId, readOnly, detailed: true };
+		const result = (await this.bridge.invoke('agent_set_read_only', args)) as
+			| ModeChangeResult
+			| string
+			| null;
+		// An older desktop app sends only the id, and none if the mode was the same already.
+		return typeof result === 'string' || !result ? { acpSessionId: result } : result;
 	}
 
 	async answerPermission(requestId: string, decision: PermissionDecision): Promise<boolean> {
@@ -256,8 +261,8 @@ export class UnavailableAgentClient implements AgentClient {
 	}
 	async sendPrompt(): Promise<void> {}
 	async selectModel(): Promise<void> {}
-	async setReadOnly(): Promise<string | null> {
-		return null;
+	async setReadOnly(): Promise<ModeChangeResult> {
+		return { acpSessionId: null };
 	}
 	async answerPermission(): Promise<boolean> {
 		return false;

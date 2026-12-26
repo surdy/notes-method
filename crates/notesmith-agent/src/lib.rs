@@ -28,6 +28,7 @@ mod permission;
 mod registry;
 mod session;
 mod spawn_mcp;
+mod vault_files;
 
 pub use acp::{
     AcpSession, CLAUDE_ACP_PACKAGE, DEFAULT_CODEX_ACP_BIN, DEFAULT_COPILOT_BIN, DEFAULT_GEMINI_BIN,
@@ -36,7 +37,7 @@ pub use context::{EditorContext, VaultSummary};
 pub use diag_log::{AgentDiagnosticsLog, DiagEntry, DiagKind};
 pub use error::AgentError;
 pub use event::{AgentEvent, ToolCall, ToolResult};
-pub use folder_commands::folder_commands_warning;
+pub use folder_commands::FolderCommands;
 pub use mcp::{
     McpBinding, RUN_ID_HEADER, ServerApproval, extra_mcp_bindings, load_mcp_config,
     server_name_for_namespaced_vault, server_name_for_vault,
