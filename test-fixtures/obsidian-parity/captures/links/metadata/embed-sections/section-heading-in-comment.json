@@ -1,0 +1,27 @@
+{
+ "cache": {
+  "embeds": [
+   {
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 0, "col": 19, "offset": 19}
+    },
+    "link": "Curtain#Behind",
+    "original": "![[Curtain#Behind]]",
+    "displayText": "Curtain > Behind"
+   }
+  ],
+  "sections": [
+   {
+    "type": "paragraph",
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 0, "col": 19, "offset": 19}
+    }
+   }
+  ],
+  "v": 2
+ },
+ "resolvedLinks": {"shared/shed/Curtain.md": 1},
+ "unresolvedLinks": {}
+}

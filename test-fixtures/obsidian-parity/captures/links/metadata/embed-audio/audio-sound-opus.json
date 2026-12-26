@@ -1,0 +1,27 @@
+{
+ "cache": {
+  "embeds": [
+   {
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 0, "col": 14, "offset": 14}
+    },
+    "link": "bell.opus",
+    "original": "![[bell.opus]]",
+    "displayText": "bell.opus"
+   }
+  ],
+  "sections": [
+   {
+    "type": "paragraph",
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 0, "col": 14, "offset": 14}
+    }
+   }
+  ],
+  "v": 2
+ },
+ "resolvedLinks": {"shared/shed/bell.opus": 1},
+ "unresolvedLinks": {}
+}

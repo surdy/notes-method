@@ -107,8 +107,8 @@ well-known example of a Mermaid diagram in `tools/obsidian-capture/test_e2e.py`.
   so one note that takes Obsidian seconds would slow down the capture of all the others.
 - The captures of `commonmark` and `gfm` were made with the capture tool as of `c271dab`, those of
   `golden-vault`, `obsidian-sandbox` and `obsidian-export-vault` as of `0605d5f`, those of
-  `interactions`, `links`, `malformed-vault` and the held-back cases as of `3fd820b`, and those of `handwritten`
-  as of `f4c07eb`. So `tool_sha256` in `capture.json` differs. The second can also capture raw HTML with the class
+  `interactions`, `malformed-vault` and the held-back cases as of `3fd820b`, and those of `handwritten`
+  and `links` as of `f4c07eb`. So `tool_sha256` in `capture.json` differs. The second can also capture raw HTML with the class
   `mermaid`. The third can also capture more PDFs, and notes that git cannot carry. With it, the score of the older
   held-back cases stayed the same. The last can also pause, and captured the older notes of `handwritten` as before.
 - **How deep things nest** is in `large-inputs/boundary-nested-…`. Obsidian does not index a note with
@@ -253,8 +253,8 @@ that:
 | `interactions` | 296 | 73 |
 | `links` | 284 | 72 |
 
-Since then, 35 cases, then 121, 85, 127, 133, 195, 538 and 221 more were added to `handwritten`, and 41
-to `links`, without a split.
+Since then, 35 cases, then 121, 85, 127, 133, 195, 538, 221 and 23 more were added to `handwritten`,
+and 41, then 131 to `links`, without a split.
 
 The held-back cases are in `$XDG_DATA_HOME/notesmith-parity-held-back`, usually
 `~/.local/share/notesmith-parity-held-back`, or wherever `NOTESMITH_PARITY_HELD_BACK` says. Beside
