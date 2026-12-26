@@ -1,0 +1,615 @@
+//! Notes, sections and blocks within a page. Names in comments are cases of `links` in the parity corpus. "Trial captures" are
+//! outputs of Obsidian for texts that the corpus does not have.
+
+use notesmith_ofm::html::{Options, write};
+use notesmith_ofm::{Files, Refusal, Resolver, parse};
+use std::borrow::Cow;
+use std::cell::RefCell;
+
+/// Notes with their texts, and files without.
+struct Vault {
+    files: Files,
+    texts: Vec<(&'static str, String)>,
+    /// What was asked for.
+    asked: RefCell<Vec<String>>,
+}
+
+impl Vault {
+    fn new(notes: &[(&'static str, &str)]) -> Self {
+        Self {
+            files: Files::new(notes.iter().map(|(path, _)| *path)),
+            texts: notes
+                .iter()
+                .map(|(path, text)| (*path, text.to_string()))
+                .collect(),
+            asked: RefCell::default(),
+        }
+    }
+
+    fn page_with(&self, source: &str, options: Options) -> Result<String, Refusal> {
+        write(&parse(source).unwrap(), "a.md", &options, self)
+    }
+
+    fn page(&self, source: &str) -> String {
+        self.page_with(source, Options::default()).unwrap()
+    }
+}
+
+impl Resolver for Vault {
+    fn file(&self, note: &str, link: &str) -> Option<String> {
+        self.files.file(note, link)
+    }
+
+    fn address(&self, file: &str) -> Option<String> {
+        Some(format!("app:{file}"))
+    }
+
+    fn text(&self, file: &str, _: usize) -> Option<Cow<'_, str>> {
+        self.asked.borrow_mut().push(file.into());
+        let (_, text) = self.texts.iter().find(|(path, _)| *path == file)?;
+        Some(Cow::Borrowed(text))
+    }
+}
+
+const CLASSES: &str = "markdown-preview-view markdown-rendered show-indentation-guide";
+
+/// The element of an embedded note, with a shorter form of what is always the same.
+fn short(page: &str) -> String {
+    page.replace(
+        "class=\"internal-embed markdown-embed inline-embed is-loaded\"",
+        "NOTE",
+    )
+    .replace("<div class=\"embed-title markdown-embed-title\">", "[")
+    .replace("</div><div class=\"markdown-embed-content\">", "]")
+    .replace(&format!("<div class=\"{CLASSES}"), "{")
+    .replace("</div></div></span>", "}")
+    .replace(" dir=\"auto\"", "")
+}
+
+/// What the page has for an embed of this part of `b.md`, without the elements around it.
+fn part(text: &str, part: &str) -> String {
+    let vault = Vault::new(&[("a.md", ""), ("b.md", text)]);
+    let page = short(&vault.page(&format!("![[b{part}]]")));
+    let (_, inside) = page.split_once("{\">").expect(&page);
+    inside.strip_suffix("}</p>").expect(&page).to_string()
+}
+
+#[test]
+fn whole_notes() {
+    let vault = Vault::new(&[
+        ("a.md", ""),
+        ("x/Trunk.md", "A *trunk*.\n"),
+        ("Blank.md", ""),
+        ("Crew.md", "---\nb: c\n---\n# Crew\n"),
+        ("Table.md", "|a|\n|-|\n"),
+    ]);
+    let check = |source: &str, expected: &str| assert_eq!(short(&vault.page(source)), expected);
+    let trunk = "<span NOTE src=\"Trunk\" alt=\"Trunk\">[Trunk]{\"><p>A <em>trunk</em>.</p>}";
+    // embed-notes/plain, in-text, whole-touching-text, whole-text-right-below, whole-in-heading, whole-in-quote, in-list
+    check("![[Trunk]]", &format!("<p>{trunk}</p>"));
+    check("a ![[Trunk]] b", &format!("<p>a {trunk} b</p>"));
+    check("a![[Trunk]]b", &format!("<p>a{trunk}b</p>"));
+    check("![[Trunk]]\nb", &format!("<p>{trunk}<br>\nb</p>"));
+    check(
+        "## a ![[Trunk]]",
+        &format!("<h2 data-heading=\"a ![[Trunk]]\">a {trunk}</h2>"),
+    );
+    check(
+        "> ![[Trunk]]",
+        &format!("<blockquote>\n<p>{trunk}</p>\n</blockquote>"),
+    );
+    check(
+        "- ![[Trunk]]\n- b",
+        &format!("<ul>\n<li>{trunk}</li>\n<li>b</li>\n</ul>"),
+    );
+    // folder-and-extension, shown-text: the title is the name of the file
+    check(
+        "![[x/Trunk.md]]",
+        "<p><span NOTE src=\"x/Trunk.md\" alt=\"x/Trunk.md\">[Trunk]{\"><p>A <em>trunk</em>.</p>}</p>",
+    );
+    check(
+        "![c](x/Trunk.md)",
+        "<p><span NOTE src=\"x/Trunk.md\" alt=\"c\">[Trunk]{\"><p>A <em>trunk</em>.</p>}</p>",
+    );
+    // no-text
+    check(
+        "![[Blank]]",
+        "<p><span NOTE src=\"Blank\" alt=\"Blank\">[Blank]{\">}</p>",
+    );
+    // with-properties
+    let crew = short(&vault.page("![[Crew]]"));
+    assert!(
+        crew.contains("]{ mod-frontmatter mod-ui\"><pre class=\"frontmatter"),
+        "{crew}"
+    );
+    assert!(
+        crew.ends_with("<h1 data-heading=\"Crew\">Crew</h1>}</p>"),
+        "{crew}"
+    );
+    // embed-blocks/table, and for a note a trial capture
+    let table = "]{\" dir=\"ltr\" style=\"overflow-x: auto;\"><table>\n<thead>\n<tr>\n<th dir=\"ltr\">a</th>";
+    let page = short(&vault.page("![[Table]]"));
+    assert!(page.contains(table), "{page}");
+    // By a trial capture. That the first letter counts is a guess.
+    for (row, direction) in [
+        ("|\u{5d0}|", "rtl"),
+        ("|1|\u{5d0}|a|", "rtl"),
+        ("|a|\u{5d0}|", "ltr"),
+        ("|1|", "ltr"),
+    ] {
+        let line = "|-".repeat(row.matches('|').count() - 1);
+        let vault = Vault::new(&[("a.md", ""), ("b.md", &format!("{row}\n{line}|"))]);
+        let page = short(&vault.page("![[b]] \u{5d0}"));
+        let expected = format!("]{{\" dir=\"{direction}\" style=\"overflow-x: auto;\"><table>");
+        assert!(page.contains(&expected), "{page}");
+    }
+}
+
+/// The page is of a text that may not be saved, also if the resolver says its path in another form.
+#[test]
+fn a_part_of_the_note_itself() {
+    let vault = Vault::new(&[("Caf\u{e9}.md", "# b\n\nsaved")]);
+    let note = parse("![[#b]]\n\n# b\n\nshown").unwrap();
+    let page = write(&note, "Cafe\u{301}.md", &Options::default(), &vault).unwrap();
+    assert_eq!(page.matches("shown").count(), 2, "{page}");
+    assert!(!page.contains("saved"), "{page}");
+}
+
+#[test]
+fn sections() {
+    const TEXT: &str = "Start\n\n# Harbour\n\none\n\n## Boats\n\ntwo\n\n### Paint\n\nthree\n\n## Cranes\n\nfour\n\n### Paint\n\n\
+        five\n\n#### Primer\n\nsix\n\n> ## Quoted\n\n- # Listed\n";
+    let all = part(TEXT, "");
+    let section = |name: &str| {
+        let html = part(TEXT, name);
+        let end = html.rsplit("<p>").next().unwrap().to_string();
+        let start = html.split_once('>').unwrap().1;
+        let start = start.split_once('<').unwrap().0.to_string();
+        (start, end.replace("</p>", ""))
+    };
+    let from_to = |start: &str, end: &str| (start.to_string(), end.to_string());
+    // embed-sections/with-deeper-ones, whole-note-by-title, deepest
+    assert_eq!(section("#Boats"), from_to("Boats", "three"));
+    assert_eq!(
+        section("#Cranes#Paint"),
+        from_to(
+            "Paint",
+            "six\n<blockquote>\n<h2 data-heading=\"Quoted\">Quoted</h2>\n</blockquote>\n<ul>\n<li>\n<h1 data-heading=\"Listed\">Listed</h1>\n</li>\n</ul>"
+        )
+    );
+    assert_eq!(section("#Paint"), from_to("Paint", "three"));
+    assert_eq!(section("#Harbour").0, "Harbour");
+    // nested-wrong-parent
+    assert_eq!(section("#Boats#Primer").0, "Primer");
+    // empty, missing, in-quote, in-list. From here on by trial captures: a name is only looked for behind the one before, and deeper.
+    for name in [
+        "#",
+        "##",
+        "#Cellar",
+        "#Quoted",
+        "#Listed",
+        "#Harbour#Cellar",
+        "#Cranes#Boats",
+        "#Boats#Cranes",
+        "#Boats#Cranes#Paint",
+        "#Cellar#Boats",
+        "#Paint#Boats",
+    ] {
+        assert_eq!(part(TEXT, name), all, "{name}");
+    }
+    // An empty name is none. That one of no words is none either is a guess.
+    for name in ["##Boats", "#Boats#", "##Boats#:"] {
+        assert_eq!(part(TEXT, name), part(TEXT, "#Boats"), "{name}");
+    }
+    assert_eq!(part(TEXT, "#Boats##Paint"), part(TEXT, "#Boats#Paint"));
+    assert_eq!(part(TEXT, "#Bo ats"), all);
+    // colon-as-space, markup-in-heading, link-in-heading, tag-in-heading, many-spaces, other-letters, question-mark
+    for (heading, name) in [
+        ("Open: 9 to 5", "open 9 TO 5"),
+        ("*No* entry `today`", "No entry today"),
+        ("To [[Tower]] and", "To Tower and"),
+        ("Mind the #gap", "Mind the gap"),
+        ("Way   out", "Way out"),
+        ("Größe 灯台", "größe 灯台"),
+        ("Gro\u{308}ße", "Größe"),
+        ("What?", "What"),
+        ("What", "What?"),
+        // By trial captures.
+        ("a_b & c", "a_b & c"),
+        ("a_b & c", "a_b c"),
+        ("it's 2.5", "it's 2.5"),
+        ("«a» – b", "«a» – b"),
+    ] {
+        let html = part(&format!("a\n\n## {heading}\n\nb"), &format!("#{name}"));
+        assert!(
+            html.starts_with("<h2") && html.ends_with("<p>b</p>"),
+            "{html}"
+        );
+    }
+    for (heading, name) in [
+        ("Keep-left", "Keep left"),
+        ("Keep-left", "Keepleft"),
+        ("it's 2.5", "it s 2 5"),
+        ("it's 2.5", "its 25"),
+        ("a_b & c", "a b c"),
+        ("«a» – b", "a b"),
+    ] {
+        let html = part(&format!("a\n\n## {heading}\n\nb"), &format!("#{name}"));
+        assert!(html.starts_with("<p>a</p>"), "{html}");
+    }
+    let html = part("a\n\nB c\n===\n\nd\n\ne\n---\n\nf\n\n# g", "#b c");
+    assert!(
+        html.starts_with("<h1") && html.ends_with("<p>f</p>"),
+        "{html}"
+    );
+    // A page has all of the note for a heading that is not there, but still no title.
+    let vault = Vault::new(&[("a.md", ""), ("b.md", "c")]);
+    let expected = "<p><span NOTE src=\"b#d\" alt=\"b &gt; d\">[]{\"><p>c</p>}</p>";
+    assert_eq!(short(&vault.page("![[b#d]]")), expected);
+}
+
+#[test]
+fn blocks() {
+    const TEXT: &str = "one\ntwo ^one\n\n- a ^a\n- b\n    - c ^c\n    - d\n\n^list\n\n> e ^e\n\n```\nf\n```\n\n^f\n\n1. g\n2. h ^h\n\n\
+        ## i ^i\n\nj ^same\n\nk ^same\n\n    l\n\n^l\n\n|m|\n|-|\n\n^m\n\n[^1]: n ^n\n\no[^1]\n";
+    let all = part(TEXT, "");
+    let check = |id: &str, expected: &str| assert_eq!(part(TEXT, &format!("#^{id}")), expected);
+    // embed-blocks/in-text, nested-item, whole-list, one-quote, code, one-numbered-item, heading, two-with-one-id
+    check("one", "<p>one<br>\ntwo </p>");
+    check("a", "<ul>\n<li>a </li>\n</ul>");
+    check("c", "<ul>\n<li>c </li>\n</ul>");
+    check(
+        "list",
+        "<ul>\n<li>a </li>\n<li>b\n<ul>\n<li>c </li>\n<li>d</li>\n</ul>\n</li>\n</ul>",
+    );
+    check("e", "<blockquote>\n<p>e </p>\n</blockquote>");
+    assert!(part(TEXT, "#^f").starts_with("<pre><code>f\n</code><button"));
+    check("h", "<ol start=\"2\">\n<li>h </li>\n</ol>");
+    check("i", "<h2 data-heading=\"i ^i\">i </h2>");
+    check("same", "<p>k </p>");
+    // Its indentation belongs to it.
+    assert!(part(TEXT, "#^l").starts_with("<pre><code>l\n</code>"));
+    // missing
+    check("nothing", &all);
+    // From here on by trial captures. One in a footnote shows nothing. Behind a heading, there are only headings.
+    check("n", "");
+    check("", &all);
+    check("same#i", &all);
+    assert_eq!(part(TEXT, "#x#^same"), all);
+    assert_eq!(part(TEXT, "#^same#x"), all);
+    assert_eq!(
+        part("a ^b\n\n# c\n\n## b\n\nd", "#c#^b"),
+        "<h2 data-heading=\"b\">b</h2>\n<p>d</p>"
+    );
+    check("SAME", "<p>k </p>");
+    // An id below indented code, but none in it.
+    let code = |id: &str| part(&format!("a\n\n    b{id}"), "#^c");
+    for id in ["\n\n^c\n\nd", "\n^c\n\nd"] {
+        assert!(code(id).starts_with("<pre><code>b\n</code>"), "{id:?}");
+    }
+    assert!(code(" ^c\n\nd").starts_with("<p>a</p>"));
+    // The last one in the note, whatever has it. A guess.
+    assert_eq!(part("- a ^c\n\nb ^c", "#^c"), "<p>b </p>");
+    assert_eq!(part("b ^c\n\n- a ^c", "#^c"), "<ul>\n<li>a </li>\n</ul>");
+}
+
+/// An item has what is in it, by trial captures. That the lines of that are as far in as in a list of its own is a guess.
+#[test]
+fn items_with_more_in_them() {
+    let nested = "- a\n    - b ^b\n\n      c\n      - d\n    - e\n";
+    let expected = "<ul>\n<li>\n<p>b </p>\n<p>c</p>\n<ul>\n<li>d</li>\n</ul>\n</li>\n</ul>";
+    assert_eq!(part(nested, "#^b"), expected);
+    let with_tabs = nested.replace("    ", "\t");
+    assert_eq!(part(&with_tabs, "#^b"), expected);
+    // All of a quote, and nothing around that.
+    let in_quote = "> - a\n>     - b ^b\n>\n>       c\n>       - d\n>     - e\n";
+    let around = format!("f\n\n{in_quote}\ng");
+    assert_eq!(part(&around, "#^b"), part(in_quote, "").replace("^b", ""));
+    let callout = in_quote.replace("> - a", "> [!n]\n> - a");
+    assert_eq!(part(&callout, "#^b"), part(&callout, "").replace("^b", ""));
+    // A guess: a quote in an item is no block of its own.
+    let in_both = "- a\n\n  > - b ^b\n  >\n  >   c\n  >   - d\n";
+    assert_eq!(part(in_both, "#^b"), expected);
+    // Each letter of code shows it.
+    let code = "- >> - ~~~\n  >>   a\n  >>    b\n  >>   ~~~\n  >>   ^c\n";
+    assert!(part(code, "#^c").contains("<code>a\n b\n</code>"));
+    for code in [
+        "- a\n\t- ~~~\n\t  a\n\t   b\n\t  ~~~\n\t  ^c\n",
+        "- a\n\t- ~~~\n      a\n       b\n      ~~~\n      ^c\n",
+    ] {
+        let html = part(code, "#^c");
+        assert!(html.contains("<code>a\n b\n</code>"), "{html}");
+    }
+    let same_line = "- - b ^b\n    - c\n";
+    let expected = "<ul>\n<li>b\n<ul>\n<li>c</li>\n</ul>\n</li>\n</ul>";
+    assert_eq!(part(same_line, "#^b").replace("b \n", "b\n"), expected);
+}
+
+/// What a note defines is not known in a part of it, as if that was all there is. By trial captures.
+#[test]
+fn definitions_outside_of_a_part() {
+    let text = "# a\n\n[b] c[^1]\n\n# d\n\n[b]: e\n[^1]: f\n";
+    let html = part(text, "#a");
+    assert_eq!(
+        html,
+        "<h1 data-heading=\"a\">a</h1>\n<p>[b] c<sup class=\"footnote-ref\"><a class=\"footnote-link\" data-footref=\"1\" target=\"_blank\" rel=\"noopener nofollow\">1</a></sup></p>"
+    );
+}
+
+#[test]
+fn notes_in_one_another() {
+    // embed-cycles/chain-of-twelve, note-that-embeds-itself, ring-of-two-from-the-other-side, sections-of-one-note
+    let names = ["1.md", "2.md", "3.md", "4.md", "5.md", "6.md", "7.md"];
+    let texts: Vec<_> = (2..9).map(|it| format!("![[{it}]]")).collect();
+    let mut notes: Vec<_> = names
+        .into_iter()
+        .zip(texts.iter().map(String::as_str))
+        .collect();
+    notes.push(("a.md", ""));
+    notes.push(("Hermit.md", "![[Hermit]]"));
+    notes.push(("Ebb.md", "![[Flood]]"));
+    notes.push(("Flood.md", "![[Ebb]]"));
+    notes.push(("Halves.md", "# b\n\n![[#c]]\n\n# c\n\n![[Halves#b]]"));
+    let vault = Vault::new(&notes);
+    for (source, last) in [
+        ("![[1]]", "6.md"),
+        ("![[Hermit]]", "Hermit.md"),
+        ("![[Ebb]]", "Flood.md"),
+        ("![[Halves#b]]", "Halves.md"),
+    ] {
+        let page = vault.page(source);
+        assert_eq!(page.matches("markdown-embed-content").count(), 5, "{page}");
+        assert_eq!(page.matches("file-embed mod-generic").count(), 1, "{page}");
+        assert!(page.contains(&format!("</span> {last}</div>")), "{page}");
+        assert_eq!(
+            page.matches("<span").count(),
+            page.matches("</span>").count()
+        );
+    }
+    // By trial captures, the innermost has a card for any file, but not for one that is not there.
+    let vault = Vault::new(&[
+        ("a.md", ""),
+        ("b.md", "![[b]] ![[c.png]] ![[d.pdf]] ![[e.png]]"),
+        ("c.png", ""),
+        ("d.pdf", ""),
+    ]);
+    let page = vault.page("![[b]]");
+    assert_eq!(page.matches("<img").count(), 4, "{page}");
+    assert_eq!(page.matches("pdf-embed is-loaded").count(), 4);
+    assert_eq!(page.matches("file-embed mod-generic").count(), 3);
+    assert_eq!(page.matches("mod-empty-attachment").count(), 5);
+    let vault = Vault::new(&notes);
+    // same-twice-is-no-cycle
+    let page = vault.page("![[Hermit]]\n\n![[Hermit]]");
+    assert_eq!(page.matches("mod-generic").count(), 2);
+    // itself-in-a-line, own-block-from-within, link-same-note/block-embedded. Nobody is asked for the text of this note, because only
+    // the caller knows the one that is shown.
+    vault.asked.borrow_mut().clear();
+    let page = vault.page("a ![[a]] ![[#^b]] c ^b");
+    assert_eq!(
+        page.matches("<p dir=\"auto\">a ").count(),
+        1 + 2 + 4 + 8 + 16 + 32
+    );
+    assert!(vault.asked.borrow().is_empty());
+}
+
+#[test]
+fn links_start_at_the_embedded_note() {
+    // link-duplicates/in-embedded-note
+    let vault = Vault::new(&[
+        ("a.md", ""),
+        ("w/one.md", "of w"),
+        ("x/b.md", "![[one]] ![[pic.png]]"),
+        ("x/one.md", "of x"),
+        ("w/pic.png", ""),
+        ("x/pic.png", ""),
+    ]);
+    let page = vault.page("![[b]] ![[one]] ![[pic.png]]");
+    let places: Vec<_> = ["of x", "app:x/pic.png", "of w", "app:w/pic.png"]
+        .into_iter()
+        .map(|it| page.find(it).expect(it))
+        .collect();
+    assert!(places.is_sorted(), "{page}");
+}
+
+#[test]
+fn footnotes_of_each_note() {
+    // embed-notes/with-own-footnote. The same note has other ids the second time, by a trial capture.
+    let vault = Vault::new(&[("a.md", ""), ("b.md", "b[^1]\n\n[^1]: c")]);
+    let page = vault.page("a[^1] ![[b]] ![[b]]\n\n[^1]: d ![[b]]");
+    let ids = page.split(" id=\"fn-").skip(1);
+    let mut ids: Vec<_> = ids.map(|it| it.split_once('"').unwrap().0).collect();
+    assert_eq!(ids.len(), 4, "{page}");
+    for id in &ids {
+        assert_eq!(page.matches(&format!("href=\"#fn-{id}\"")).count(), 1);
+    }
+    ids.sort_unstable();
+    ids.dedup();
+    assert_eq!(ids.len(), 4);
+    // The list of a note is within its element.
+    let end = "\n<li data-footnote-id=\"fn-";
+    let first = page.split(end).nth(1).unwrap();
+    assert!(first.contains("</section></div></div></span>"), "{page}");
+}
+
+/// The note that is shown decides about line breaks, and names are only text.
+#[test]
+fn what_embedded_notes_share() {
+    let vault = Vault::new(&[
+        ("a.md", ""),
+        ("R&D <b>.md", "a\nb"),
+        ("t.md", "|a[^1]|\n|-|\n\n[^1]: b"),
+    ]);
+    let options = Options {
+        strict_line_breaks: true,
+        ..Options::default()
+    };
+    let page = vault.page_with("![[R&D <b>]]", options).unwrap();
+    assert!(
+        page.contains(">R&amp;D &lt;b&gt;</div>") && page.contains(">a\nb</p>"),
+        "{page}"
+    );
+    // As for a page of its own, where a table with footnotes is not alone. By a trial capture.
+    assert!(!vault.page("![[t]]").contains("overflow-x"));
+}
+
+#[test]
+fn cells_in_cells_have_directions() {
+    let table = |cell: &str| format!("|a|b|\n|-|-|\n|{cell}|\u{5d0}|");
+    let vault = Vault::new(&[("a.md", ""), ("b.md", &table("1"))]);
+    let page = vault.page(&table("![[b]]"));
+    let cells: Vec<_> = page
+        .split("<t")
+        .filter_map(|it| it.strip_prefix("d dir=\"").or(it.strip_prefix("h dir=\"")))
+        .map(|it| it.split_once('"').unwrap().0)
+        .collect();
+    let inner = ["ltr", "ltr", "auto", "rtl"];
+    // The first letter of a cell counts, also in a note within it. A guess.
+    let expected = [&["ltr", "ltr", "ltr"][..], &inner, &["rtl"]].concat();
+    assert_eq!(cells, expected, "{page}");
+}
+
+/// Ours: whatever does not fit is a card, and the page is as if it had never been tried.
+#[test]
+fn a_page_has_a_limit() {
+    let big = "word ".repeat(20_000);
+    let vault = Vault::new(&[
+        ("a.md", ""),
+        ("big.md", &big),
+        ("b.md", "small"),
+        ("c.md", "![[big]] c"),
+    ]);
+    let options = Options {
+        most_html: 150_000,
+        ..Options::default()
+    };
+    let page = |source: &str| vault.page_with(source, options).unwrap();
+    // It is more than half of the page.
+    let of_big = page("a ![[b]] ![[big]] d");
+    assert!(of_big.len() < 3000 && of_big.contains("</span> big.md</div></span> d</p>"));
+    assert!(of_big.contains("small"));
+    assert_eq!(page("![[c]]").matches("markdown-embed-content").count(), 1);
+    // None comes after that, or each would be tried.
+    let after = page("![[big]] ![[b]]");
+    assert!(after.contains("</span> b.md</div>"), "{after}");
+    // That counts for all of the page, wherever it was.
+    let after = page("![[c]] ![[b]]");
+    assert!(after.contains("</span> b.md</div>"), "{after}");
+    // What was tried leaves no directions of cells.
+    let table = format!("|\u{5d0}|1|\n|-|-|\n|{big}|2|");
+    let mut of_table = Vault::new(&[("a.md", ""), ("t.md", &table)]);
+    let after = of_table
+        .page_with("|![[t]]|\u{5d0}|\n|-|-|", options)
+        .unwrap();
+    assert_eq!(after.matches("dir=\"rtl\"").count(), 1, "{after}");
+    of_table.texts.clear();
+    let without_text = of_table.page_with("|![[t]]|\u{5d0}|\n|-|-|", options);
+    assert_eq!(Ok(after), without_text);
+    // But those of the cells before it stay.
+    let bad = Vault::new(&[("a.md", ""), ("bad.md", &"BIG ".repeat(40_000))]);
+    let after = bad.page_with("|\u{5d0}|![[bad]]|\n|-|-|", options).unwrap();
+    assert!(after.contains("<th dir=\"rtl\">\u{5d0}</th>"), "{after}");
+    // The page itself can still be refused.
+    assert_eq!(
+        vault.page_with(&big.repeat(2), options),
+        Err(Refusal::TooMuchHtml)
+    );
+}
+
+/// Without a limit each of these has a page that nobody could keep. `examples/vault.rs` has more, and how long they take.
+#[test]
+fn hostile_vaults_end() {
+    let embeds = |count: usize| "![[b]]\n".repeat(count);
+    // The first are stopped by the length of the page, the others by the work.
+    for (text, most_notes) in [
+        (embeds(10), 20_000),
+        (embeds(1_000), 10),
+        ("a\n\n".repeat(100_000), 100),
+    ] {
+        let vault = Vault::new(&[("a.md", ""), ("b.md", &text)]);
+        let page = vault.page(&embeds(2_000));
+        assert!(page.len() < 80 << 20, "{}", page.len());
+        assert!(page.ends_with("</span></p>"));
+        let notes = page.matches("markdown-embed-content").count();
+        assert!((1..most_notes).contains(&notes), "{notes}");
+        // What does not fit is not asked for again and again.
+        let asked = vault.asked.borrow().len();
+        assert!(asked <= notes + 2_000, "{asked} {notes}");
+    }
+}
+
+/// A page calls the writer again for each embedded note, but not more than five times in one another.
+#[test]
+fn little_stack_is_needed() {
+    let text = "> [!note] ![[a]] *b*\n> - ![[a#^c]] d ^c\n\n|![[a]]|\n|-|\n\ne[^1]\n\n[^1]: ![[a]]";
+    let run = move || {
+        let vault = Vault::new(&[("a.md", "")]);
+        assert!(vault.page(text).matches("mod-generic").count() > 100);
+    };
+    let thread = std::thread::Builder::new().stack_size(64 << 10);
+    thread.spawn(run).unwrap().join().unwrap();
+}
+
+/// Whatever the notes say, all elements end where they should.
+#[test]
+fn random_notes_stay_whole() {
+    const PIECES: [&str; 26] = [
+        "![[b]]",
+        "![[a]]",
+        "![[b#c]]",
+        "![[b#^d]]",
+        "![[#^d]]",
+        "![[b#c#e]]",
+        "![x](b.md)",
+        "[^1]",
+        "\n[^1]: ",
+        "\n\n",
+        "\n",
+        "\n# c\n",
+        "\n## e\n",
+        " ^d\n",
+        "\n- ",
+        "\n    - ",
+        "\n> ",
+        "\n> [!n] ",
+        "|",
+        "\n|-|-|\n",
+        "*",
+        "`",
+        "%%",
+        "[",
+        "](x)",
+        "f",
+    ];
+    let mut state = 0x9E37_79B9_7F4A_7C15_u64;
+    let mut next = |below: usize| {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        (state % below as u64) as usize
+    };
+    let mut notes = 0;
+    for _ in 0..2_000 {
+        let mut text = || -> String { (0..next(16)).map(|_| PIECES[next(PIECES.len())]).collect() };
+        let (of_a, of_b) = (text(), text());
+        let vault = Vault::new(&[("a.md", ""), ("b.md", &of_b)]);
+        let options = Options {
+            most_html: 1 << 20,
+            ..Options::default()
+        };
+        let page = vault.page_with(&of_a, options).unwrap();
+        notes += page.matches("markdown-embed-content").count();
+        let mut open = Vec::new();
+        for tag in page.split('<').skip(1) {
+            let tag = tag.split_once('>').unwrap().0;
+            let name = tag.split(' ').next().unwrap();
+            match name.strip_prefix('/') {
+                Some(name) => assert_eq!(open.pop(), Some(name), "{of_a:?} {of_b:?}\n{page}"),
+                None if matches!(name, "br" | "hr" | "input" | "img") => {}
+                None => open.push(name),
+            }
+        }
+        assert!(open.is_empty(), "{of_a:?} {of_b:?}");
+    }
+    assert!(notes > 10_000, "{notes}");
+}

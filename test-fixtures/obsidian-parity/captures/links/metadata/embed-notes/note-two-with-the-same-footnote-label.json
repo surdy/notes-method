@@ -1,0 +1,43 @@
+{
+ "cache": {
+  "embeds": [
+   {
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 0, "col": 9, "offset": 9}
+    },
+    "link": "Fern",
+    "original": "![[Fern]]",
+    "displayText": "Fern"
+   },
+   {
+    "position": {
+     "start": {"line": 2, "col": 0, "offset": 11},
+     "end": {"line": 2, "col": 9, "offset": 20}
+    },
+    "link": "Moss",
+    "original": "![[Moss]]",
+    "displayText": "Moss"
+   }
+  ],
+  "sections": [
+   {
+    "type": "paragraph",
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 0, "col": 9, "offset": 9}
+    }
+   },
+   {
+    "type": "paragraph",
+    "position": {
+     "start": {"line": 2, "col": 0, "offset": 11},
+     "end": {"line": 2, "col": 9, "offset": 20}
+    }
+   }
+  ],
+  "v": 2
+ },
+ "resolvedLinks": {"shared/shed/Fern.md": 1, "shared/shed/Moss.md": 1},
+ "unresolvedLinks": {}
+}

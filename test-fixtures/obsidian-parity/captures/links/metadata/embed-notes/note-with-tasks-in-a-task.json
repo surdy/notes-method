@@ -1,0 +1,37 @@
+{
+ "cache": {
+  "embeds": [
+   {
+    "position": {
+     "start": {"line": 0, "col": 6, "offset": 6},
+     "end": {"line": 0, "col": 15, "offset": 15}
+    },
+    "link": "Jobs",
+    "original": "![[Jobs]]",
+    "displayText": "Jobs"
+   }
+  ],
+  "sections": [
+   {
+    "type": "list",
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 0, "col": 15, "offset": 15}
+    }
+   }
+  ],
+  "listItems": [
+   {
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 0, "col": 15, "offset": 15}
+    },
+    "parent": -1,
+    "task": " "
+   }
+  ],
+  "v": 2
+ },
+ "resolvedLinks": {"shared/shed/Jobs.md": 1},
+ "unresolvedLinks": {}
+}

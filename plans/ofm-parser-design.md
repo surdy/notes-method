@@ -162,7 +162,7 @@ The syntax is that of remark-parse 8, see "Inlines". From the captures:
 - **The metadata has all definitions**, as `referenceLinks`, also those that nothing refers to and the second with
   a name (`commonmark/link-reference-definitions/a39691dad4`). The name is as the note has it, the address after its
   escapes and entities are read, but with its `%`.
-- **A note that is not there is counted without `.md`**, any other extension stays
+- **A note that is not there is counted without `.md`**, in any case, any other extension stays
   (`note-links/boundary-encoded-slash-and-hash`, `link-extensions/other-extension`).
 - **`data-href` is the decoded address**, in Unicode's form C, but what `%` has to say of `; / ? : @ & = + $ , #`
   stays, as with JavaScript's `decodeURI` (`note-links/boundary-encoded-slash-and-hash`).
@@ -517,9 +517,6 @@ from where on that is not known. A comment ends at the first `--`, or not at all
 
 ## What later steps have to settle
 
-- **Embedded notes** (#318) take in other notes, so they need more than the cap on HTML: a budget of work for
-  all of them together, a limit of depth, and a check for notes that embed one another. Links in an
-  embedded note start at that note, not at the one that is shown.
 - **Blocks in blocks** (#317, #319). The line ending between two blocks, and what the writer forgets
   at the start of a block (`trim`, `is_after_line`), now hang on the parent being the document.
   Quotes, lists and callouts need the same for any parent.
@@ -662,17 +659,18 @@ In the tree a callout has its kind, its metadata, its title and its content as n
 
 ### Embeds
 
-By `links/embed-…`, `interactions/…/embed--…` and `commonmark/images`. `html/embed.rs` writes them.
+By `links/embed-…`, `interactions/…/embed--…`, `commonmark/images` and trial captures, which are outputs of Obsidian for texts that the corpus does not have. `html/embed.rs` writes them, and
+`part.rs` finds the part of a note.
 
-- **`![[…]]` is read like a wikilink with a `!`**, and has the same parts. `![text](address)` is one too if the address is in the vault. `![[]]` is text.
+- **`![[…]]` is read like a wikilink with a `!`**, and has the same parts. `![text](address)` is one too if the address is in the vault. `![[]]` is text. A picture whose address has a wrong `%` is one too, with the address as it is written, unlike a link.
 - **The metadata** has the link, all of the source with the `!`, and as its text the alias with the size, or else the link with ` > ` for each `#`. They count
   as resolved or unresolved like links, also in comments.
 - **What is shown hangs on the end of the name of the file that was found**, in any case. Pictures, sounds and films have their element, and others a card with an icon and the name.
   A canvas has its name without the end. A PDF is an empty element, because its viewer is not ours, see the README of `notesmith-parity`.
-- **The element around it** has the link as `src`, as it is in the metadata, and the text as `alt`. The size is what is after the last `|` of the alias, or all of it: digits, or two times digits with an `x`.
-  If there is nothing else, the text is the link, without ` > `. A zero is no size. A picture has the text and the size a second time, all others only there.
+- **The element around it** has the link as `src`, as it is in the metadata, and the text as `alt`. The size is what is after the last `|` of the alias, or all of it: digits, or two times digits with an `x`, with spaces beside each or without. They are numbers as in JavaScript, so `030` is 30.
+  If there is nothing else, the text is the link, without ` > `. A zero is no size, but the other number still is one. `![[30]]` has a size too, because the link is its text. A picture has the text and the size a second time, all others only there.
   An empty alias is an empty `alt`, but `![](a)` has none.
-- **What is not there** says so. Without an end or with `.md` it is a note that can be created, and else a file that could not be found.
+- **What is not there** says so. Without an end, with a space in it, with `.md` or `.canvas` it is a file that can be created, and else one that could not be found. A file whose name has no end, such as `Makefile`, is never found, also not by a link.
 - **The address** from which a page loads a file is not in the note. `Resolver::address` gives it, so a caller such as the daemon decides who serves the files, and says with `None` that nobody does.
   Then the element has no `src`. The library escapes the address, and does nothing else to it. `html::encoded` encodes a path for it. A film gets `#t=0.001` at its end, for its first picture.
 - **Each embed asks for its file**, which for `Files` takes as long as its link and a little more. The page has a limit on its length, and no other one is needed: a card of 9 bytes makes 600.
@@ -680,23 +678,39 @@ By `links/embed-…`, `interactions/…/embed--…` and `commonmark/images`. `ht
 **A page is not what a browser reads.** An embed is in a paragraph, and a card has a `div`. Obsidian puts them together in the document itself. A browser that reads the same as text ends the
 paragraph at the first `div`. **For #322 and #325**: whoever hands the page to a browser has to know that.
 
-Not done yet: an embedded note, or a part of one, is text. A base (`.base`) has a card, where Obsidian has a table with a toolbar (`embed-files/other-base`). Whether Notesmith should have that is not decided.
+A base (`.base`) has a card, where Obsidian has a table with a toolbar (`embed-files/other-base`). Whether Notesmith should have that is not decided.
 
-What no capture says, with texts that would. `b.png` and the like have to be there where nothing else is said:
+**Embedded notes**, by `embed-notes`, `embed-sections`, `embed-blocks`, `embed-cycles` and trial captures:
+
+- **Each is a page of its own within the element**: its footnotes are at its end, with other ids for each embed, its links start at its folder, and nothing that it defines or leaves open is known outside, nor the other way round.
+  Its title is the name of the file, and empty if the link has a `#`. With nothing but a table it has the direction of a page of that.
+- **A part is a page of only its text.** From `#a#b`, each name is looked for behind the heading before and at a deeper level, but not only below it, and the last one counts, up to the next heading of its level or above. Only headings in no quote and no list count. Names are
+  the same if their words are, in any case. Punctuation is between words, but not `-`, `'` and `_`, nor signs like `«` and `–`. `#^a` is the last block with that id. An item has all that is in it, and is a list of its own, but an id on an item in a quote is that of the whole quote, also in the metadata. An id in a footnote shows nothing. Behind a heading, `^a` is the name of a heading.
+- **What is not there shows the whole note**, and so does an empty name.
+- **Five notes can be in one another.** What the fifth embeds is a card, also a picture. Nothing else ends notes that embed themselves, so a note with 10 embeds of itself would have 100,000 of them on its page, and one with 100 ten thousand million.
+
+**Our limits come before that**, and Obsidian has none that is known. All embedded notes of a page share them. What does not fit has a card with its name, as if it was too deep, and never half of a note. The page is as if it had not been tried. If it takes more work than there is, none is left for others, and those around it do not fit either.
+
+| | |
+|---|---|
+| Work | `MOST_WORK`, 2³⁰: the steps of the parser, 64 for each node, 2 for each byte of the page, 1,024 for each question. Enough for about 20 MiB of ordinary notes |
+| Output | half of `Options::most_html`, so that the note itself still has room. After the first that does not fit there, none is tried, or each would be |
+| Memory | 64 MiB of text and the nodes of one note for all that are open in one another, at most five. The most that was found is 269 MiB, with a page of a million empty footnotes; the test allows 300 |
+| Stack | the writer calls itself for a note in a note, five times. A test does that with 64 KiB |
+
+`examples/vault.rs` has the worst that was found: the slowest pages take some 3 seconds. They have 100,000 embeds of one large note, or of different ones among 500,000 files.
+A caller has to have the texts at hand, as `Resolver::text` can be asked for the same one again and again.
+
+What no capture says, with texts that would. `Harbour` has the headings `# Boats`, `## Paint`, `# Cranes`, `## Rope`, `## Paint`:
 
 | Here | Text |
 |---|---|
-| Endings: avif, bmp, gif, jpeg, jpg, png, svg, webp · 3gp, flac, m4a, mp3, ogg, wav · mkv, mov, mp4, ogv, webm · canvas, md, pdf. All others have a card | `![[a.opus]]` `![[a.heic]]` `![[a.tiff]]` `![[Makefile]]` |
-| An end that nobody knows is that of a missing file | not there: `![[a.b]]` `![[v1.2 notes]]` `![[a.]]` `![[a.MD]]` `![[a.canvas]]` |
-| Only what an address can have stays, but not `#`, `?` and `%` | pictures named `a&b (1).png`, `100%.png`, `Größe 灯台.png`, `a+b,c;d=e@f$!'~.png` |
-| White space before the last `\|` stays in the text, and in a size there is none | `![[b.png\|a \| 30]]` `![[b.png\|30 x 40]]` |
-| Zeros before a number go, and it has no limit | `![[b.png\|030]]` `![[b.png\|30x0]]` `![[b.png\|0x40]]` `![[b.png\|99999999999999999999]]` |
-| A size is only in an alias | `![[30]]`, there and not there: `30.md`, `30` |
-| As where there is no file | `![](b.png)` `![ ](b.png)` |
-| The size is only on the element around it | `![[a.mp3\|40]]` `![[a.csv\|40]]` `![[a.canvas\|40]]` |
-| By reference any file has its address | `![a][c]` with `[c]: note.md`; with `[c]: b.png`, which is in another folder; two of them |
-| Nothing of it is in the text of a link | `[a ![[b.png]] c](d)`, for `displayText` |
-| It counts before an image, and cannot go on in the next line | `![[a]](b)`; `![[a`, a line ending, `b]]`; `![[ ]]` |
+| A name of no words is none | `![[Harbour#:#Boats]]` |
+| ASCII punctuation is between words, but for `-`, `'` and `_` | headings `it's 2.5` and `a, b (c) + d/e = "f"!`: `![[Signs#it's 2 5]]` `![[Signs#a b c d e f]]`; heading `a - b`: `![[Signs#a b]]` |
+| The last of two with one id counts, also if one names an item | `- a ^same`, a blank line, `b ^same`; the same two the other way round |
+| A quote in an item is no block, so an id in it is that of its own item | `- a`, a blank line, `  > - b ^c`, `  > - d`: `![[Both#^c]]`, and `blocks` in its metadata |
+| A table alone has the direction of its first letter | only a table with `1`, `א` and `a` in its first row; with `a` and `א` |
+| Numbers from 10³⁰⁹ on are `Infinity` | `![[b.png\|9…9]]` with 310 nines |
 
 ### Tags
 
@@ -1013,8 +1027,8 @@ Notesmith's adapter, with its statuses and inline fields, is not done yet.
 
 | | Part | What is provisional and goes |
 |---|---|---|
-| 1 | Embeds in the tree and in the metadata, and all files but notes on the page, see above | that an embedded note is text |
-| 2 | Notes, and their sections and blocks | |
+| 1 | Embeds in the tree and in the metadata, and all files but notes on the page, see above | |
+| 2 | Notes, and their sections and blocks, within one budget | what a browser makes of a block in a paragraph, together with #322 |
 
 ### After it
 

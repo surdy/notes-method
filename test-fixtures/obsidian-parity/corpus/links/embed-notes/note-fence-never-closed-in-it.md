@@ -1,0 +1,3 @@
+![[Torn fence]]
+
+after

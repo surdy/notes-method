@@ -1,0 +1,27 @@
+{
+ "cache": {
+  "embeds": [
+   {
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 0, "col": 18, "offset": 18}
+    },
+    "link": "Crates#^float",
+    "original": "![[Crates#^float]]",
+    "displayText": "Crates > ^float"
+   }
+  ],
+  "sections": [
+   {
+    "type": "paragraph",
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 0, "col": 18, "offset": 18}
+    }
+   }
+  ],
+  "v": 2
+ },
+ "resolvedLinks": {"shared/shed/Crates.md": 1},
+ "unresolvedLinks": {}
+}

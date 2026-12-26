@@ -293,7 +293,7 @@ fn definitions() {
 #[test]
 fn notes_that_are_not_there_have_no_extension() {
     // note-links/boundary-encoded-slash-and-hash, link-extensions/other-extension, note-links/boundary-query,
-    // embed-missing/markdown-note. That it is the same with wikilinks is a guess, and so is `.MD`.
+    // embed-missing/markdown-note. Wikilinks and `.MD` are by trial captures.
     let source = "[a](b.md) [a](b) [[b.md#c]] [a](c.txt) [a](d.md%23e) [a](d.md?e) [a](./f.md) ![a](b.md) [[g.MD]]";
     let metadata_of = parse(source).unwrap();
     let metadata = extract(&metadata_of, "a.md", &NoFiles).unwrap();
@@ -304,14 +304,7 @@ fn notes_that_are_not_there_have_no_extension() {
         .collect();
     assert_eq!(
         names,
-        [
-            "./f 1",
-            "b 4",
-            "c.txt 1",
-            "d.md%23e 1",
-            "d.md?e 1",
-            "g.MD 1"
-        ]
+        ["./f 1", "b 4", "c.txt 1", "d.md%23e 1", "d.md?e 1", "g 1"]
     );
 }
 

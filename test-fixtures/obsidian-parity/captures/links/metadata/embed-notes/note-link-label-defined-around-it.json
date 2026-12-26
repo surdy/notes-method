@@ -1,0 +1,44 @@
+{
+ "cache": {
+  "embeds": [
+   {
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 0, "col": 9, "offset": 9}
+    },
+    "link": "Loft",
+    "original": "![[Loft]]",
+    "displayText": "Loft"
+   }
+  ],
+  "referenceLinks": [
+   {
+    "position": {
+     "start": {"line": 2, "col": 0, "offset": 11},
+     "end": {"line": 2, "col": 30, "offset": 41}
+    },
+    "id": "up",
+    "link": "https://example.com/loft"
+   }
+  ],
+  "sections": [
+   {
+    "type": "paragraph",
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 0, "col": 9, "offset": 9}
+    }
+   },
+   {
+    "type": "definition",
+    "position": {
+     "start": {"line": 2, "col": 0, "offset": 11},
+     "end": {"line": 2, "col": 30, "offset": 41}
+    }
+   }
+  ],
+  "v": 2
+ },
+ "resolvedLinks": {"shared/shed/Loft.md": 1},
+ "unresolvedLinks": {}
+}
