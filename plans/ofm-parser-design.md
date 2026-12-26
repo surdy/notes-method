@@ -631,6 +631,11 @@ The maintainer decided four more on the same day, each a class of its own too:
 **For #325**: the library cannot know the styles of the app. A class such as one with `position: fixed` must not
 work inside a note, and what is wider than the note must not be shown outside of it (`overflow` or `contain: paint`).
 
+**Not as Obsidian, and not decided**: a value that goes on over a blank line, `raw-html/malformed-element-attribute-with-blank-line`.
+The `<p>` that the writer starts behind the blank line is in the value then. Obsidian's has no `dir="auto"` yet,
+because it adds that later, and ours has, with a quote that ends the value: `<div title="a`, blank line, `b">c</div>` shows
+`b">c`. It is one capture alone, and does no harm: `>` is escaped, and what stays is an attribute.
+
 **Files of the vault**: the `src` of an image that leads to one gets its address from `Resolver::address`, as an image of
 Markdown does, by `links/link-html/tag-picture` and its two neighbours. So it has none if nobody serves the file. That
 sounds and videos do the same is a guess, and `srcset` and links stay as they are.
