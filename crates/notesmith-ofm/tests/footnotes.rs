@@ -476,13 +476,41 @@ fn footnotes_in_footnotes_in_the_text() {
         "a^[b^[c] d] e\n",
         &format!("<p>a(1:[inline0) e</p>|<1>b{inner} d^1{}", list("c")),
     );
-    // More than one block has its elements. A guess.
+    // More than one block has its elements, and the last paragraph has the links. A guess.
+    let blocks = |text: &str| list(text).replace("</a></li>", "</a></p>\n</li>");
     check(
         "a^[b[^1]]\n\n[^1]: c\n\n    d\n",
         &format!(
             "<p>a(1:[inline0)</p>|<1>b{inner}^1{}",
-            list("<p>c</p><p>d</p>")
+            blocks("\n<p>c</p>\n<p>d")
         ),
+    );
+    // By a trial capture. The link of the second list has a paragraph.
+    let items = "<ul>\n<li>d</li>\n</ul>";
+    check(
+        "a[^1] b^[c[^1]]\n\n[^1]: - d\n",
+        &format!(
+            "<p>a(1) b(2:[inline1)</p>|<1>{items}^1</li>\n<2>c{inner}^2{}",
+            blocks(&format!("\n{items}\n^1\n<p>"))
+        ),
+    );
+    // Guesses: without links of the first list, and with nothing in it.
+    check(
+        "b^[c[^1]]\n\n[^1]: - d\n",
+        &format!(
+            "<p>b(1:[inline0)</p>|<1>c{inner}^1{}",
+            blocks(&format!("\n{items}\n<p>"))
+        ),
+    );
+    check(
+        "b^[c[^1]]\n\n[^1]: [d]: e\n",
+        &format!("<p>b(1:[inline0)</p>|<1>c{inner}^1{}", list("")),
+    );
+    // large-inputs/boundary-nested-inline-footnotes-300: only the first list adds to the second.
+    let second = inner.replace("-1\"", "-2\"").replace(">1<", ">2<");
+    check(
+        "a^[^[^[b]]]\n",
+        &format!("<p>a(1:[inline0)</p>|<1>{inner}^1{}", list(&second)),
     );
     assert_eq!(
         metadata("a^[b[^1]] c\n\n[^1]: d\n"),

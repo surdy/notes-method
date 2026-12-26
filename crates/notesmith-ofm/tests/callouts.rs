@@ -99,10 +99,14 @@ fn with_and_without_a_title() {
     check("> [!note] \n", "<C 'note'><T D><I>Note</div></div></div>");
     // Nor are more.
     check("> [!note]   \n", "<C 'note'><T D><I>Note</div></div></div>");
-    // A guess, by the same rule.
+    check(
+        "> [!note] \t \n",
+        "<C 'note'><T D><I>Note</div></div></div>",
+    );
+    // But U+00A0 is one, by a trial capture.
     check(
         "> [!note] \u{a0}\n",
-        "<C 'note'><T D><I>Note</div></div></div>",
+        "<C 'note' D><T><I>&nbsp;</div></div></div>",
     );
     // Nothing below but empty lines.
     check("> [!note] a\n>\n", "<C 'note' D><T><I>a</div></div></div>");
@@ -121,7 +125,7 @@ fn where_the_mark_is() {
         "> [!note]\u{a0}a\n",
         "<C 'note' D><T><I>a</div></div></div>",
     );
-    // A guess: so does all white space.
+    // By a trial capture. That all other white space is the same is a guess.
     assert!(is_callout("> [!note]\u{2003}a\n"));
     for source in [
         // callouts/malformed-outside-quote, boundary-spaces-before-bracket, boundary-not-on-first-line, malformed-no-bang,
@@ -189,7 +193,7 @@ fn kinds() {
     // As in JavaScript.
     assert_eq!(name("ΑΣ"), "ας");
     assert_eq!(name("ΣΑ İ"), "σα-i\u{307}");
-    // A guess, for white space beside a `-`.
+    // By a trial capture.
     assert_eq!(name("a - b"), "a---b");
     // The title that is not there.
     let title = |kind: &str| {

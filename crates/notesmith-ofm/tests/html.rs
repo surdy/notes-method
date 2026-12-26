@@ -1280,10 +1280,12 @@ fn check_elements(page: &str) {
     assert_eq!(open, [""; 0], "{page}");
 }
 
-/// Each link to a footnote leads to one, and no id is there twice, but for those of references in the second list,
-/// which is a guess.
+/// Each link to a footnote leads to one, but for those in the second list, which does not have what only it refers to.
+/// And no id is there twice, but for those of references in the second list, which is a guess.
 fn check_footnotes(page: &str) {
-    let all = |start: &str| -> Vec<String> {
+    let second = page.find("<div class=\"footnotes\">");
+    let (above, _) = page.split_at(second.unwrap_or(page.len()));
+    let all_in = |page: &str, start: &str| -> Vec<String> {
         let found = page.split(start).skip(1);
         let mut found: Vec<_> = found
             .map(|it| it.split_once('"').unwrap().0.to_string())
@@ -1291,14 +1293,14 @@ fn check_footnotes(page: &str) {
         found.sort_unstable();
         found
     };
-    let ids = all(" id=\"");
+    let ids = all_in(page, " id=\"");
     let mut once = ids.iter().filter(|it| it.len() > 20);
     let mut last = "";
     assert!(
         once.all(|it| std::mem::replace(&mut last, it) != it),
         "{page}"
     );
-    for address in all(" href=\"#fn-") {
+    for address in all_in(above, " href=\"#fn-") {
         let id = format!("fn-{address}");
         assert!(ids.binary_search(&id).is_ok(), "{address}\n{page}");
     }

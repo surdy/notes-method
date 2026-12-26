@@ -775,6 +775,7 @@ So `tools/ofm-compare` does not compare a note that has two `$` anywhere, and th
 - **A block ends only at the end of a line**, unlike a comment: at the next such mark with nothing but spaces after it. Text can be before it. With text or a tab after it, it is
   a part of the maths, which then often has all of the note, the quote or the item. That is what Obsidian does. Without an end it does the same.
 - **It needs a line ending behind the line that opens it**, one that belongs to the same block. So a `$$ a` that is all of a callout's title is text, and so is a `$$` in an item with only blank lines below, which are not part of that. An open `%%` needs none.
+- **The line ending right behind `$$…$$` in a text goes**, by the one capture that has any, `obsidian-sandbox/Benches/Bicycle stand`.
 - **It interrupts** a paragraph and a table, and it ends a quote. But below a line of a list it stays in the item, also without any indentation, and so does what follows it.
 - **Its LaTeX** is what is between the marks, without the spaces after the first one or before the second, and without the line endings next to them. Blank lines at the end
   stay, with their endings, but of an even number of them one goes. A line with spaces or a tab is not blank. U+00A0 is the six characters `&nbsp;` in the LaTeX, for which MathJax has an error.
@@ -811,6 +812,8 @@ remark-parse 8 can read some, but differs, and it is not what these rules are fr
 - Each has links back to all of its references, in its last paragraph, if it ends with one. Code that ends a definition and has no closing fence gets one more line ending, by `in-footnotes/code-block--unclosed-after-blank-line` and `boundary-note-definition-fence-not-indented`.
 - **What is in one with its text in place has a second list**, with other elements and with numbers of its own. The first list and the numbers know nothing of it.
   A definition that is in both has the links of the first list in the second one too, and then one more with `↩`, however often it is referred to in there, by five captures that are not in the corpus yet.
+  Behind a list or code, the first stand on a line of their own and the last in a paragraph.
+  Only what the first list refers to is in the second: a reference in there gets the next number, and leads nowhere (`large-inputs/boundary-nested-inline-footnotes-300`).
 - The ids end with 16 hexadecimal digits, which Obsidian draws for each page. Here they are an option. **For #325: whoever shows several pages at once must give each another number**, or links lead to the footnotes of
   another page. The ids of the second list have none, not in Obsidian either.
 - In a link, a reference ends that link, like another link in it, and also the `sup` around itself.
@@ -838,9 +841,13 @@ of the package are there too, so they are rules here:
 - `x: [1, 2]: y`, and a line further in that starts with `:`, have a second key with an empty name.
 - `? a` with a list below has only the key, and the list is dropped.
 - An unclosed text whose last character is an escaped quote ends there: `a: "b\"`, and `a: 'two / empty: ''`.
-- A key in brackets behind a blank line or a comment is malformed, but not as the first key, or below a key without a value.
+- **An entry starts anew behind a blank line or a comment**, but not if there is nothing in the value before it. Then a key in brackets is malformed. And a `?` that has a `:` behind it is dropped: below `a: 1` and a blank line, `? : b` is `{"": "b"}`, and else `{"{ : b }": null}`.
+  Comments that are further in than the key belong to the entry before, by `properties/comment-one-in-then-list-key`, and so does one that is as far in as a list or a mapping in that entry, with all that follows.
+  In a mapping that is further in, a key in brackets is malformed behind any value. Of all this, one capture has the comment and one the `?`.
+- Behind the `|` of a key with a `?`, a word that starts with `*`, `&`, `!` or a quote is dropped with its line, if that is the last or the `:` is right below (`properties/malformed-yaml-explicit-key-block-text-with-star`).
+- Behind a `...` there can be lines that start with `%`, which are for a next document. Only `%YAML` and `%TAG` have to be right.
 - A tab alone on the line below a key without a value is malformed, if it is no further in than the key and another key of the same mapping follows. So is a last line of white space, below blank lines and comments too, if its tab is no further in than the key. That is by the package, and no capture has it.
-- A comment without a space, `#b`, between a key and its text lets that go on as far out as the comment is. So `a: / #b / __c / d: 1` is malformed, and with `# b` it is not. Obsidian does the same, by `properties/malformed-yaml-comment-touching-below-key` and its neighbours.
+- A comment without a space, `#b`, or one behind a tab, between a key and its text lets that go on as far out as the comment is, where a tab has no width. So `a: / #b / __c / d: 1` is malformed, and with `# b` it is not. Obsidian does the same, by `properties/malformed-yaml-comment-touching-below-key` and its neighbours.
   Any comment that is right below an empty line, at the start of its line, does so too: `a:`, an empty line, `# b`, `  c`, `d: 1`, by a capture that is not in the corpus yet. With a CRLF it does not, by the package.
 - An alias counts: a hundred of one anchor are too many, and one in an anchor counts for each alias of that. So does an empty value, but not a list or a mapping without any text in it, such as `[]`.
 - A key that is a list or a mapping is written out as `[ a, b ]`, with its anchors and tags, its numbers as they stand, and in lines if it is wider than 80, or has comments or blank lines, which it keeps.
@@ -860,13 +867,10 @@ The package was run, and **its source was not read**. `tools/ofm-compare` compar
 - Lists and mappings can be 511 deep. The package has 1,000 and not 2,000. **Obsidian has no fixed limit**: it depends on what it read before, and looks like a stack that is used up. By captures it always
   has 300 and never 1,000, and alone in a vault 386 in brackets and 456 on lines. So no fixture should be between these two. Ours is a number, because nothing here calls itself. It is far below what a serializer that does call itself can take.
 
-On random characters, a few texts in a million differ otherwise, such as `a: | :`, which has an empty text and an empty key there. **So a seed can fail without a new mistake.** Of 200,000 texts, seed 2 has one, `?  1|`, `  [&`, a blank line, `? : ?*`, `  #`,
-and seed 9 has two: `#-#`, `?`, `- >`, `  :   `, and `? :`, `- a{:`, `  'a`, `:`. All are about a `?` with nothing or a `:` behind it, and no note needs them.
+On random characters, a few texts in a million differ otherwise, such as `a: | :`, which has an empty text and an empty key there. **So a seed can fail without a new mistake.** Of 200,000 texts, seed 9 had two: `#-#`, `?`, `- >`, `  :   `, and `? :`, `- a{:`, `  'a`, `:`. All are about a `?` with nothing or a `:` behind it, and no note needs them.
 
 On changed properties of the corpus, four to nine texts in 20,000 differ. The tool does not know these by name, so it fails with many texts. No capture has them:
 
-- A comment behind a tab at the start of a line, between a key and its text, seems to count as one without a space does: `a:`, a tab and `# b`, `  c`, `d: 1`. Here it does not.
-- A key in brackets can be behind one comment that is further in than the key, if nothing else is between: `a: 1`, ` # n`, `[b]: c`. Here that is malformed.
 - A mapping in brackets that starts with one, as in `{{b}` and `}: a` below, can be a key if only the last bracket is on another line. Here that is malformed.
 - `a: |+` with spaces alone on the last line is a line ending in the package, and an empty text here.
 - `title: &a` with `  &b : text` below is an error in the package. Here the key is nothing: `{"title":{"":"text"}}`.
@@ -1039,14 +1043,11 @@ then.
 | remark-parse 8, or a guess | Question, with a text that shows it |
 |---|---|
 | By the order in the note | Which number has a footnote that is first referred to in a definition above the text? `[^1]: a[^2]`, a blank line, `[^2]: b`, a blank line, `c[^1]` |
-| The links back of a definition in both lists stand in its last paragraph, as elsewhere | A definition that is in both lists and ends with a list or with code: `a[^1] b^[c[^1]]` with `[^1]: - d` |
+| Both links back stand in the last paragraph of a definition in both lists | One with two paragraphs: `a[^1] b^[c[^1]]` with `[^1]: d`, a blank line, `    e`; and with only `[^1]: [d]: e` |
+| Any line ending right behind `$$…$$` goes, and no space keeps it out of that | `$$x$$` and `b` below; `a $$x$$` and `b`; `$$x$$`, a space, and `b` below; `$$x$$` and `  b`; `*$$x$$*` and `b`; `$x$` and `b` |
 | The label, as elsewhere | A reference in a footnote with its text in place that leads nowhere: `a^[b[^9]]` |
 | A `!`, a reference and `[b]` | `![^1][b]` with `[^1]: c` and `[b]: d` |
 | Blank | Is a line of U+00A0 blank in a definition? `[^1]: a`, a line of U+00A0, `b` |
-| All white space of JavaScript ends the mark, and is no title | White space behind the mark of a callout that is neither a space, a tab nor U+00A0: `> [!note]`, U+2003, `a`; and `> [!note] ` with U+00A0 alone |
-| Only white space becomes one `-`, not what is beside it | `> [!a - b] c` |
-| It is above the text, as without the blank line | A checkbox before what the page does not show, in a loose list: `- [ ] [a]: b`, a blank line, `  c` |
-| Nowhere a line ending, nowhere maths. Only a quote that a `$$` could end does not look for the end of the item that it is in | Maths that opens in the last line of its block: `$$ a` without a line ending; `> $$ a`; `a` and `$$ b` without a line ending; `- > a` with `  $$ b` below |
 
 What wins where Obsidian's own syntax meets the rest, `%%`, `$` and `==` against emphasis, code,
 links and tables, is for #314.
