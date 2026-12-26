@@ -1,0 +1,36 @@
+{
+ "cache": {
+  "referenceLinks": [
+   {
+    "position": {
+     "start": {"line": 0, "col": 6, "offset": 6},
+     "end": {"line": 0, "col": 12, "offset": 12}
+    },
+    "id": "a",
+    "link": "b"
+   }
+  ],
+  "sections": [
+   {
+    "type": "list",
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 1, "col": 3, "offset": 16}
+    }
+   }
+  ],
+  "listItems": [
+   {
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 1, "col": 3, "offset": 16}
+    },
+    "parent": -1,
+    "task": " "
+   }
+  ],
+  "v": 2
+ },
+ "resolvedLinks": {},
+ "unresolvedLinks": {}
+}
