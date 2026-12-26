@@ -386,6 +386,172 @@ fn blocks() {
     }
 }
 
+/// Trial captures of `properties/tab-comment-…`, `comment-one-in-then-list-key` and `document-end-then-percent`, and
+/// the package around them.
+#[test]
+fn comments_behind_tabs_and_lines_after_the_end() {
+    are_malformed(&[
+        "a:\n\t# b\n  c\nd: 1",
+        "a:\n\n\t# b\n  c\nd: 1",
+        "a:\n\t#\n  c\nd: 1",
+        // By the package. The spaces before the tab count.
+        "x:\n  a:\n \t# b\n   c\n  d: 1",
+        "x:\n  a:\n  \t# b\n   c\n  d: 1",
+        "a:\n\t# b\n  # e\n  c\nd: 1",
+    ]);
+    check_all(&[
+        ("a:\n\t# b\n  c", r#"{a: "c"}"#),
+        ("a:\n\t# b\n  \"c\"\nd: 1", r#"{a: "c", d: 1}"#),
+        // By the package.
+        ("a:\n \t# b\n  c\nd: 1", r#"{a: "c", d: 1}"#),
+        ("x:\n  a:\n   \t# b\n   c\n  d: 1", r#"{x: {a: "c", d: 1}}"#),
+        ("a:\n\t# b\n  - c\nd: 1", r#"{a: ["c"], d: 1}"#),
+        ("a: 1\n\t# b\nd: 1", "{a: 1, d: 1}"),
+        // No other line that starts with a `%` counts.
+        ("a: b\n...\n%c: 1", r#"{a: "b"}"#),
+        // By the package.
+        ("a: b\n... # c\n%\n\n# d\n%e # f", r#"{a: "b"}"#),
+        ("a: b\n...\n%YAML 1.2", r#"{a: "b"}"#),
+        ("a: b\n...\n%YAML \t10.23 # c d", r#"{a: "b"}"#),
+        ("a: b\n...\n%TAG ! c", r#"{a: "b"}"#),
+        ("a: b\n...\n%yaml", r#"{a: "b"}"#),
+    ]);
+    are_malformed(&[
+        "a: b\n...\n %c",
+        "a: b\n...\n%c\nd",
+        "%c\na: b",
+        "a: b\n%c",
+        "a: b\n...\n%YAML",
+        "a: b\n...\n%YAML 1",
+        "a: b\n...\n%YAML 1.",
+        "a: b\n...\n%YAML .2",
+        "a: b\n...\n%YAML 1.2.3",
+        "a: b\n...\n%YAML 1.2 3",
+        "a: b\n...\n%YAML # 1.2",
+        "a: b\n...\n%TAG c",
+        "a: b\n...\n%TAG c d e",
+    ]);
+}
+
+/// Which comments and blank lines belong to the entry before a key. Only the first here is captured, as
+/// `comment-one-in-then-list-key`, and the last of the second list, as `malformed-yaml-explicit-key-odd-signs-over-lines`.
+/// The others are by the package.
+#[test]
+fn what_is_between_two_entries() {
+    let together = [
+        "a: 1\n # n",
+        "a: 1\n\n # n",
+        "a: 1 # n",
+        "a: 1 # n\n # n",
+        "a: 1\n # n\n\n  # n",
+        "a: |\n  1",
+        "a: |\n",
+        "a:\n- 1\n # n",
+        // As far in as the list, or further out than one in it.
+        "a:\n  - 1\n  # n\n",
+        "a:\n  - 1\n# n\n   # n\n",
+        "a:\n  - - 1\n   # n\n",
+        "a:\n  - b: 1\n    # n\n",
+        "a:\n  -\n# n\n",
+        "a:\n  b:\n\n",
+        // Commented lines of a list with nothing at its end.
+        "a:\n  - 1\n   # n",
+    ];
+    let apart = [
+        "a: 1\n",
+        "a: 1\n# n",
+        "a: 1\n\t# n",
+        "a: 1\n # n\n",
+        "a: 1\n# n\n # n",
+        "a: 1\n # n\n# n",
+        "a: 1 # n\n",
+        "a: |\n  1\n",
+        "a: |\n  1\n # n",
+        "a: |\n\n",
+        "a:\n- 1\n# n\n # n",
+        "a:\n  - 1\n # n",
+        "a:\n  - 1\n   # n\n",
+        "a:\n  - 1\n   # n\n # n",
+        "a:\n  - - 1\n     # n\n",
+        "a: [1,\n  2]\n",
+    ];
+    for before in together {
+        let read = |after: &str| read(&format!("{before}\n{after}"));
+        let list = read("[k]: v");
+        assert!(list.ends_with(r#", [ k ]: "v"}"#), "{before:?} {list}");
+        let empty = read("? : v");
+        assert!(empty.ends_with(", { : v }: null}"), "{before:?} {empty}");
+    }
+    for before in apart {
+        let read = |after: &str| read(&format!("{before}\n{after}"));
+        assert_eq!(read("[k]: v"), "Malformed", "{before:?}");
+        let empty = read("? : v");
+        assert!(empty.ends_with(r#", : "v"}"#), "{before:?} {empty}");
+    }
+    // Without a value a key in brackets can always be there.
+    for before in ["a:\n", "a:\n# n", "? a\n", "a:\n # n\n"] {
+        let list = read(&format!("{before}\n[k]: v"));
+        assert!(list.ends_with(r#", [ k ]: "v"}"#), "{before:?} {list}");
+        let empty = read(&format!("{before}\n? : v"));
+        assert!(empty.ends_with(r#", : "v"}"#), "{before:?} {empty}");
+    }
+    for before in ["a:\n# n\n # n", "? - a\n", "?\n", "? |\n  a\n"] {
+        let empty = read(&format!("{before}\n? : v"));
+        assert!(empty.ends_with(", { : v }: null}"), "{before:?} {empty}");
+    }
+    check_all(&[
+        // malformed-yaml-explicit-key-odd-signs-over-lines
+        ("?  1|\n  [&\n\n? : ?*\n  #", r#"{1| [&: null, : "?*"}"#),
+        (
+            "a: 1\n\n? &x : b: v\n       c: *x",
+            r#"{a: 1, : {b: "v", c: null}}"#,
+        ),
+        ("a: 1\n\n? : v\n   w", r#"{a: 1, : "v w"}"#),
+        ("a: 1\n\n?\n  : v", r#"{a: 1, : "v"}"#),
+        ("a: 1\n\n? k: v\n: 1", "{a: 1, { k: v }: 1}"),
+        // In a mapping that is further in, no key in brackets is behind a value, but one is behind a comment there.
+        ("x:\n  a:\n  [k]: v", r#"{x: {a: null, [ k ]: "v"}}"#),
+        (
+            "x:\n  a:\n    - 1\n    # n\n  [k]: v",
+            r#"{x: {a: [1], [ k ]: "v"}}"#,
+        ),
+        (
+            "x:\n  a: |\n    1\n  [k]: v",
+            r#"{x: {a: "1\n", [ k ]: "v"}}"#,
+        ),
+        ("x:\n  a: 1\n   # n\n  ? : v", "{x: {a: 1, { : v }: null}}"),
+    ]);
+    are_malformed(&[
+        "a: 1\n\n? : v\n  w",
+        "a: 1\n\n?  : v\n   w",
+        "x:\n  a: 1\n  [k]: v",
+        "x:\n  a: 1\n   # n\n  [k]: v",
+    ]);
+}
+
+/// Behind the `|` of a key. Only the first is captured, as `malformed-yaml-explicit-key-block-text-with-star`.
+#[test]
+fn what_is_dropped_behind_the_mark_of_a_block_text() {
+    check_all(&[
+        ("?\n  |  *", "{: null}"),
+        ("? | *\n: 1\nb: 2", "{: 1, b: 2}"),
+        ("? |+ 'a", "{: null}"),
+        ("? > \"a\"", "{: null}"),
+        ("? | &", "{: null}"),
+        ("? | !a", "{: null}"),
+    ]);
+    are_malformed(&[
+        "? | a",
+        "? | []",
+        "? | *\n",
+        "? | *\nb: 1",
+        "? | *\n\n: 1",
+        "? | *\n  : 1",
+        "a: | *",
+        "? - | *",
+    ]);
+}
+
 #[test]
 fn brackets() {
     check_all(&[

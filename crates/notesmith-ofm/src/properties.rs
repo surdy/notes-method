@@ -227,6 +227,16 @@ impl fmt::Debug for Properties<'_> {
     }
 }
 
+/// What a value ends with, see [`Properties::last`].
+#[derive(Default)]
+pub(crate) struct Last {
+    pub(crate) has_text: bool,
+    /// It is a `|` or a `>`.
+    pub(crate) is_literal: bool,
+    /// Where the first and the last list or mapping of lines start that it is in.
+    pub(crate) blocks: Option<[usize; 2]>,
+}
+
 impl<'s> Properties<'s> {
     /// The outermost ones. There is always one at least.
     pub fn iter(&self) -> Mapping<'_> {
@@ -291,27 +301,36 @@ impl<'s> Properties<'s> {
         node.map_or(0..0, |node| node.start as usize..node.end as usize)
     }
 
-    /// Whether the last that is in it has something. A block text without a line does not, but for a comment after it.
-    pub(crate) fn ends_with_text(&self, mut id: u32, has_comment: bool, steps: &mut Steps) -> bool {
-        loop {
+    /// The last that is in it. A block text without a line has nothing.
+    pub(crate) fn last(&self, mut id: u32, steps: &mut Steps) -> Last {
+        let mut found = Last::default();
+        while let Some(node) = self.node(id) {
             steps.add(1);
-            let Some(node) = self.node(id) else {
-                return false;
-            };
-            let source = self.source.get(node.start as usize..node.end as usize);
+            let start = node.start as usize;
+            let source = self.source.get(start..node.end as usize);
             let source = source.unwrap_or_default();
             let last = match node.kept {
                 Kept::List(parts) | Kept::Mapping(parts) => self.parts(parts).last(),
                 _ if source.starts_with(['|', '>']) => {
-                    return has_comment || self.text(node.kept).contains(|it| it != '\n');
+                    found.has_text = self.text(node.kept).contains(|it| it != '\n');
+                    found.is_literal = true;
+                    break;
                 }
-                _ => return !source.is_empty(),
+                _ => {
+                    found.has_text = !source.is_empty();
+                    break;
+                }
             };
             match last {
                 Some([_, value]) if !source.starts_with(['[', '{', '*']) => id = *value,
-                _ => return true,
+                _ => {
+                    found.has_text = true;
+                    break;
+                }
             }
+            found.blocks = Some([found.blocks.map_or(start, |[first, _]| first), start]);
         }
+        found
     }
 
     pub(crate) fn size(&self, id: u32) -> u32 {

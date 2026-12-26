@@ -99,7 +99,7 @@ pub(crate) fn read<'s>(
     Ok(reader.tree)
 }
 
-/// Where a `...` is, after which there can only be comments. A second document is wrong.
+/// Where a `...` is, after which there can only be comments and lines with a `%`. A second document is wrong.
 fn document_end(source: &str, yaml: Range<usize>, steps: &mut Steps) -> Read<usize> {
     let mut at = yaml.start;
     let mut end = None;
@@ -120,7 +120,7 @@ fn document_end(source: &str, yaml: Range<usize>, steps: &mut Steps) -> Read<usi
             text.is_empty() || text.starts_with('#')
         };
         if end.is_some() {
-            if !is_nothing(line_end) {
+            if !is_nothing(line_end) && !is_directive(line_end) {
                 return Err(Stop::Malformed);
             }
         } else if after("---").is_some() {
@@ -134,6 +134,29 @@ fn document_end(source: &str, yaml: Range<usize>, steps: &mut Steps) -> Read<usi
         at += line.len();
     }
     Ok(end.unwrap_or(yaml.end))
+}
+
+/// Whether it is a line for the next document, which starts with a `%`. What is behind that can be anything but for the two
+/// names that YAML has, by properties/document-end-then-percent, and by the package for these.
+fn is_directive(line: &str) -> bool {
+    let Some(rest) = line.strip_prefix('%') else {
+        return false;
+    };
+    let words = rest.split([' ', '\t']).filter(|word| !word.is_empty());
+    let mut words = words.take_while(|word| !word.starts_with('#'));
+    let (name, first, second) = (words.next(), words.next(), words.next());
+    match name {
+        Some("YAML") => second.is_none() && first.is_some_and(is_version),
+        Some("TAG") => second.is_some() && words.next().is_none(),
+        _ => true,
+    }
+}
+
+/// Two numbers with a dot between.
+fn is_version(word: &str) -> bool {
+    let is_number = |part: &str| !part.is_empty() && part.bytes().all(|it| it.is_ascii_digit());
+    word.split_once('.')
+        .is_some_and(|(one, two)| is_number(one) && is_number(two))
 }
 
 /// What can stand before a value.
@@ -232,6 +255,8 @@ struct Before {
     is_value: bool,
     /// It is after a `?`.
     is_key: bool,
+    /// The lines after the first of a value are further in than this, if it starts on this line.
+    lines: isize,
 }
 
 /// What was found there.
@@ -254,7 +279,7 @@ struct Reader<'s, 'b> {
     /// There is a tab between the start of the line, or its last mark, and here.
     has_tab: bool,
     /// The column of the comment that is the furthest out, of those before the value that is read, on lines of their own and
-    /// either without white space behind their `#` or at the start of the line below an empty one.
+    /// either without white space behind their `#`, or behind a tab, or at the start of the line below an empty one.
     comment: Option<isize>,
     blocks: Vec<Block<'s>>,
     /// `[` and `{` in one another.
@@ -362,13 +387,16 @@ impl<'s> Reader<'s, '_> {
                 self.next_line(ending);
                 is_new = true;
             } else if self.byte(0) == Some(b'#') && self.is_after_space() {
-                let touches = !self.is_space(1);
+                let touches = !self.is_space(1) || self.has_tab;
                 // One at the start of a line, and right below an empty one.
                 let above = self.text.get(..self.at).unwrap_or_default();
                 let is_apart = above.ends_with("\n\n");
                 if is_new && (touches || is_apart) {
                     let least = self.comment.unwrap_or(isize::MAX);
-                    self.comment = Some(self.column().min(least));
+                    // A tab has no width, by properties/tab-comment-then-text and its neighbours.
+                    let line = self.text.get(self.line..self.at).unwrap_or_default();
+                    let spaces = line.len() - line.trim_start_matches(' ').len();
+                    self.comment = Some(column(0, spaces).min(least));
                 }
                 self.rest_of_line()?;
             } else {
@@ -644,6 +672,7 @@ impl<'s> Reader<'s, '_> {
             can_nest: true,
             is_value: false,
             is_key: false,
+            lines: -1,
         };
         self.byte_order_mark()?;
         loop {
@@ -674,6 +703,7 @@ impl<'s> Reader<'s, '_> {
             mut can_nest,
             is_value,
             is_key,
+            lines,
         } = before;
         // Those on lines of their own are of the whole value, and others of its first key.
         let mut outer = Marks::default();
@@ -681,7 +711,7 @@ impl<'s> Reader<'s, '_> {
         // The lines after the first of a value have to be further in than a `:` that is the first in the line.
         let line = self.text.get(self.line..self.at).unwrap_or_default();
         let is_first = line.ends_with(':') && self.starts_line(self.at - 1)?;
-        let mut line_parent = if is_first { self.column() - 1 } else { parent };
+        let mut line_parent = if is_first { self.column() - 1 } else { lines };
         loop {
             let from = self.at;
             let is_below = self.skip()?;
@@ -865,6 +895,7 @@ impl<'s> Reader<'s, '_> {
             can_nest: true,
             is_value,
             is_key: false,
+            lines: parent,
         }
     }
 
@@ -968,6 +999,22 @@ impl<'s> Reader<'s, '_> {
             if !marks.are_none() {
                 return Err(Stop::Malformed);
             }
+            if self.is_apart(&block, true)? {
+                let start = self.mark();
+                self.at += 1;
+                self.spaces()?;
+                let lines = self.column();
+                let marks = self.marks()?;
+                if self.is_mark(b':') {
+                    block.waits_for = Wait::Value(self.empty(marks, self.at)?);
+                    self.open_block(block)?;
+                    return Ok(Next::Inside(Before {
+                        lines,
+                        ..self.after_mark(column, true)
+                    }));
+                }
+                self.back(start);
+            }
             block.waits_for = Wait::Key(self.at);
             self.open_block(block)?;
             return Ok(Next::Inside(Before {
@@ -979,7 +1026,7 @@ impl<'s> Reader<'s, '_> {
         let (key, span) = match key {
             Some(key) => key,
             None => {
-                if matches!(self.byte(0), Some(b'[' | b'{')) && self.is_apart(&block)? {
+                if matches!(self.byte(0), Some(b'[' | b'{')) && self.is_apart(&block, false)? {
                     return Err(Stop::Malformed);
                 }
                 let from = self.at;
@@ -1015,24 +1062,72 @@ impl<'s> Reader<'s, '_> {
             can_nest: false,
             is_value: true,
             is_key: false,
+            lines: column,
         }))
     }
 
-    /// Whether something was before the key, and a blank line or a comment in between. No key in brackets can be there, by
-    /// properties/boundary-yaml-key-list-behind-blank-line.
-    fn is_apart(&mut self, block: &Block) -> Read<bool> {
+    /// Whether a blank line or a comment is between the entry before and this key, so that the key starts anew. Then it
+    /// cannot be in brackets, by properties/boundary-yaml-key-list-behind-blank-line. And a `?` is dropped that has a
+    /// `:` behind it, by properties/malformed-yaml-explicit-key-odd-signs-over-lines.
+    ///
+    /// Comments that are further in than the key belong to the entry before, by
+    /// properties/comment-one-in-then-list-key. All else here is by the package.
+    fn is_apart(&mut self, block: &Block, is_marked: bool) -> Read<bool> {
         let before = self.open.get(block.first..).and_then(<[_]>::last);
-        let Some([_, value]) = before.copied() else {
+        let Some([key, value]) = before.copied() else {
             return Ok(false);
         };
         let between = self.text.get(self.tree.span(value).end..self.at);
-        let between = between.unwrap_or_default().as_bytes();
+        let between = between.unwrap_or_default();
         self.steps.add(between.len());
-        let endings = between.iter().enumerate().filter(|(at, byte)| {
-            **byte == b'\n' || (**byte == b'\r' && between.get(at + 1) != Some(&b'\n'))
-        });
-        let has_comment = between.contains(&b'#');
-        Ok(endings.count() > 1 && self.tree.ends_with_text(value, has_comment, self.steps))
+        let last = self.tree.last(value, self.steps);
+        if !last.has_text && !last.is_literal {
+            let key = self.tree.last(key, self.steps);
+            let is_plain = key.has_text && !key.is_literal && key.blocks.is_none();
+            if !is_marked || last.blocks.is_some() || !is_plain {
+                return Ok(false);
+            }
+        }
+        // The columns of the first and the last list or mapping of lines in that entry.
+        let blocks = match last.blocks {
+            Some([first, last]) => Some([self.column_of(first)?, self.column_of(last)?]),
+            None => None,
+        };
+        let blocks = blocks.filter(|[first, _]| *first > 0);
+        let least = blocks.map_or(block.column + 1, |[first, _]| first);
+        let (mut is_closed, mut is_below, mut is_attached) = (false, false, true);
+        // The first is the rest of the last line of that entry.
+        let mut rest = split_line(between).map_or("", |(_, rest)| rest);
+        if last.is_literal && !last.has_text {
+            // It has one that is blank.
+            let blank = split_line(rest).filter(|(line, _)| line.trim_start().is_empty());
+            rest = blank.map_or(rest, |(_, rest)| rest);
+        }
+        while let Some((line, after)) = split_line(rest) {
+            rest = after;
+            let spaces = line.len() - line.trim_start_matches(' ').len();
+            let column = column(0, spaces);
+            let is_comment = line.trim_start_matches([' ', '\t']).starts_with('#');
+            is_below = true;
+            is_attached = is_comment && column >= least;
+            if is_attached && blocks.is_some_and(|[_, last]| column <= last || is_closed) {
+                return Ok(false);
+            }
+            is_closed |= is_comment && !is_attached;
+        }
+        if last.is_literal {
+            return Ok(is_below);
+        }
+        let is_inside = !is_marked && block.column > 0;
+        Ok(is_inside || !is_attached || (is_closed && last.has_text))
+    }
+
+    /// Of a place on any line before this one.
+    fn column_of(&mut self, at: usize) -> Read<isize> {
+        let before = self.text.get(..at).unwrap_or_default();
+        let line = before.rfind(['\n', '\r']).map_or(0, |ending| ending + 1);
+        self.work(at - line)?;
+        Ok(column(line, at))
     }
 
     /// Goes to the next that is something, and says its column. None if that is further out than this.
@@ -1331,6 +1426,9 @@ impl<'s> Reader<'s, '_> {
             self.at += 1;
         }
         let mut end = self.at;
+        if self.is_dropped_line()? {
+            return Ok((String::new(), end));
+        }
         self.end_of_value()?;
         self.rest_of_line()?;
         let is_given = indentation.is_some();
@@ -1395,6 +1493,35 @@ impl<'s> Reader<'s, '_> {
             push_line_endings(&mut text, empty)?;
         }
         Ok((text, end))
+    }
+
+    /// Behind the `|` of a key with a `?`, what starts as a value does is dropped with its line, if that is the last or
+    /// the `:` is right below. By properties/malformed-yaml-explicit-key-block-text-with-star, and the package.
+    fn is_dropped_line(&mut self) -> Read<bool> {
+        let block = self.blocks.last();
+        let Some(column) = block.and_then(|block| match block.waits_for {
+            Wait::Key(_) => Some(block.column),
+            _ => None,
+        }) else {
+            return Ok(false);
+        };
+        let start = self.mark();
+        self.spaces()?;
+        if !matches!(self.byte(0), Some(b'*' | b'&' | b'!' | b'"' | b'\'')) {
+            self.back(start);
+            return Ok(false);
+        }
+        self.rest_of_line()?;
+        let end = self.mark();
+        if let Some(ending) = self.line_ending(0) {
+            self.next_line(ending);
+            self.spaces()?;
+            if !self.is_mark(b':') || self.column() != column {
+                return Err(Stop::Malformed);
+            }
+        }
+        self.back(end);
+        Ok(true)
     }
 
     // Lists and mappings in brackets.
@@ -1588,6 +1715,13 @@ impl Flow<'_> {
     fn close(&self) -> u8 {
         if self.is_mapping { b'}' } else { b']' }
     }
+}
+
+/// The first line, and what is behind its ending. A lone CR is one.
+fn split_line(text: &str) -> Option<(&str, &str)> {
+    let (line, rest) = text.split_at_checked(text.find(['\n', '\r'])?)?;
+    let after = rest.strip_prefix("\r\n").or(rest.get(1..));
+    Some((line, after.unwrap_or_default()))
 }
 
 /// Before the first is -1.
