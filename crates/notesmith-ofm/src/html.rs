@@ -6,6 +6,7 @@
 
 use crate::address::{in_vault, meaning, part, shows};
 use crate::bare::missing_scheme;
+use crate::callout;
 use crate::chars::is_white_space;
 use crate::entity::{self, Rules};
 use crate::footnote::{self, Footnotes, Number, lower_case};
@@ -15,7 +16,7 @@ use crate::wikilink::Wikilink;
 use std::borrow::Cow;
 use std::collections::HashMap;
 
-use crate::{Alignment, Document, Kind, NodeId, Refusal, Resolver};
+use crate::{Alignment, Document, Fold, Kind, NodeId, Refusal, Resolver};
 
 /// The settings of Obsidian that change a page.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -41,6 +42,13 @@ impl Default for Options {
 
 /// In bytes. A short block of code becomes 70 times as long, so the note alone is no bound.
 pub const MOST_HTML: usize = 128 << 20;
+
+/// What all icons start with, up to their name.
+const ICON: &str = concat!(
+    r#"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" "#,
+    r#"stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" "#,
+    r#"class="svg-icon lucide-"#,
+);
 
 /// The icon is Lucide's, see `THIRD-PARTY.md`. It is here because Obsidian's page has it.
 const COPY_BUTTON: &str = concat!(
@@ -78,6 +86,7 @@ pub fn write(
         trim: Trim::No,
         is_after_line: false,
         is_after_bare_text: false,
+        with_checkbox: None,
         item: 0,
         open_link: None,
         lost: Vec::new(),
@@ -133,6 +142,8 @@ struct Writer<'a> {
     is_after_line: bool,
     /// The last block that ended was a paragraph without its element.
     is_after_bare_text: bool,
+    /// The next paragraph has a checkbox in front of its text, and whether that is checked.
+    with_checkbox: Option<bool>,
     /// Where the content of the last item starts. A definition is not on the page, so what is after it can be there.
     item: usize,
     /// The link whose element is open.
@@ -429,9 +440,19 @@ impl Writer<'_> {
             }
             return;
         }
+        if kind == Kind::TaskMark {
+            self.checkbox(id, text);
+            return;
+        }
         if matches!(
             parent,
-            Some(Kind::Document | Kind::Quote | Kind::List { .. } | Kind::Item)
+            Some(
+                Kind::Document
+                    | Kind::Quote
+                    | Kind::CalloutContent
+                    | Kind::List { .. }
+                    | Kind::Item
+            )
         ) {
             let is_first = self.html.text.len() == self.item;
             if !self.html.text.is_empty() && !(is_first && self.is_bare(id)) {
@@ -445,13 +466,23 @@ impl Writer<'_> {
             self.trim = Trim::No;
             self.is_after_line = false;
         }
+        // Unlike in a quote, by `callouts/minimal-note`.
+        let has_direction = matches!(parent, Some(Kind::Document | Kind::CalloutContent));
         match kind {
-            Kind::Document | Kind::Info | Kind::Target | Kind::Fragment | Kind::Alias => {}
+            Kind::Document
+            | Kind::CalloutTitle
+            | Kind::TaskMark
+            | Kind::Info
+            | Kind::Target
+            | Kind::Fragment
+            | Kind::Alias => {}
             Kind::FootnoteReference | Kind::InlineFootnote => self.reference(id),
             Kind::Definition
             | Kind::FootnoteDefinition
             | Kind::BlockId
             | Kind::Comment
+            | Kind::CalloutKind
+            | Kind::CalloutMetadata
             | Kind::Destination
             | Kind::Title
             | Kind::Alt
@@ -511,7 +542,7 @@ impl Writer<'_> {
             }
             // Until it is made safe (#322), HTML is text, like all that is in it.
             Kind::InlineHtml => {}
-            Kind::Html if parent == Some(Kind::Document) => {
+            Kind::Html if has_direction => {
                 self.html.push(r#"<p dir="auto">"#);
             }
             Kind::Html => self.html.push("<p>"),
@@ -520,22 +551,55 @@ impl Writer<'_> {
                 r#"<code class="language-yaml is-loaded">"#
             )),
             Kind::Yaml => self.yaml(text),
-            Kind::Paragraph if parent == Some(Kind::Document) => {
+            Kind::Paragraph if has_direction => {
                 self.html.push(r#"<p dir="auto">"#);
             }
             Kind::Paragraph if self.is_bare(id) => {}
-            Kind::Paragraph => self.html.push("<p>"),
+            Kind::Paragraph => {
+                self.html.push("<p>");
+                if let Some(is_checked) = self.with_checkbox.take() {
+                    self.push_checkbox(is_checked);
+                }
+            }
             Kind::Quote => self.html.push(r#"<blockquote dir="auto">"#),
+            Kind::Callout(fold) => self.callout(id, fold),
+            Kind::CalloutContent => {
+                if self.has_shown(id) {
+                    let callout = self.note.parent(id).map(|id| self.note.kind(id));
+                    self.html.push(r#"<div class="callout-content""#);
+                    self.html
+                        .push(if callout == Some(Kind::Callout(Fold::Closed)) {
+                            r#" style="display: none;">"#
+                        } else {
+                            ">"
+                        });
+                }
+            }
             Kind::List { is_ordered, .. } => {
                 self.html.push(if is_ordered { "<ol" } else { "<ul" });
                 let number = first_number(text);
                 if is_ordered && number != "1" {
                     self.html.push_attribute("start", &number);
                 }
+                let has_tasks = |list| self.note.children(list).any(|it| self.task(it).is_some());
+                if has_tasks(id) {
+                    self.html.push(r#" class="contains-task-list""#);
+                }
                 self.html.push(">");
             }
             Kind::Item => {
-                self.html.push(r#"<li dir="auto">"#);
+                self.html.push("<li");
+                if let Some(mark) = self.task(id) {
+                    let mark = self.note.source(mark);
+                    self.html.push(if is_checked(mark) {
+                        r#" class="task-list-item is-checked""#
+                    } else {
+                        r#" class="task-list-item""#
+                    });
+                    let mark = mark.trim_matches(is_white_space);
+                    self.html.push_attribute("data-task", mark);
+                }
+                self.html.push(r#" dir="auto">"#);
                 self.item = self.html.text.len();
             }
             Kind::Heading(level) => {
@@ -598,6 +662,124 @@ impl Writer<'_> {
             Kind::HardBreak => self.line_break(),
             Kind::Text => self.texts(text),
         }
+    }
+
+    /// Whether anything of its children is on the page.
+    fn has_shown(&self, id: NodeId) -> bool {
+        let mut children = self.note.children(id);
+        children.any(|id| is_shown(self.note.kind(id)))
+    }
+
+    fn child(&self, id: NodeId, kind: Kind) -> Option<NodeId> {
+        // There are few, and what is looked for is among the first.
+        let mut children = self.note.children(id).take(4);
+        children.find(|id| self.note.kind(*id) == kind)
+    }
+
+    /// Whether it has a [`Kind::CalloutContent`] with something that the page has. Without that a callout cannot be folded, by
+    /// a capture that is not in the corpus yet. That a definition or a comment does not count is a guess.
+    fn has_content(&self, callout: NodeId) -> bool {
+        let content = self.child(callout, Kind::CalloutContent);
+        content.is_some_and(|content| self.has_shown(content))
+    }
+
+    /// All of it up to its title, and that too if the note has none.
+    fn callout(&mut self, id: NodeId, fold: Fold) {
+        let kind = self.child(id, Kind::CalloutKind);
+        let name = match callout::name(kind.map_or("", |kind| self.note.source(kind))) {
+            Ok(name) => name,
+            Err(refusal) => {
+                self.html.refusal = Some(refusal);
+                return;
+            }
+        };
+        let metadata = self.child(id, Kind::CalloutMetadata);
+        let metadata = metadata.map_or("", |metadata| self.note.source(metadata));
+        let has_title = self.child(id, Kind::CalloutTitle).is_some();
+        self.html.push(match fold {
+            Fold::None => r#"<div class="callout""#,
+            Fold::Closed if self.has_content(id) => {
+                r#"<div class="callout is-collapsible is-collapsed""#
+            }
+            _ => r#"<div class="callout is-collapsible""#,
+        });
+        self.html.push_attribute("data-callout", &name);
+        self.html.push(match fold {
+            Fold::None => r#" data-callout-fold="""#,
+            Fold::Open => r#" data-callout-fold="+""#,
+            Fold::Closed => r#" data-callout-fold="-""#,
+        });
+        self.html.push_attribute("data-callout-metadata", metadata);
+        self.html.push(if has_title {
+            r#" dir="auto"><div class="callout-title">"#
+        } else {
+            r#"><div class="callout-title" dir="auto">"#
+        });
+        self.html.push(r#"<div class="callout-icon">"#);
+        self.push_icon(callout::icon(&name));
+        self.html.push(r#"</div><div class="callout-title-inner">"#);
+        if !has_title {
+            for character in callout::title(&name) {
+                self.html.push_text(character.encode_utf8(&mut [0; 4]));
+            }
+            self.end_of_title(id, fold);
+        }
+    }
+
+    /// With the arrow that folds the callout.
+    fn end_of_title(&mut self, callout: NodeId, fold: Fold) {
+        self.html.push("</div>");
+        if fold != Fold::None && self.has_content(callout) {
+            self.html.push(if fold == Fold::Closed {
+                r#"<div class="callout-fold is-collapsed">"#
+            } else {
+                r#"<div class="callout-fold">"#
+            });
+            self.push_icon(("chevron-down", r#"<path d="m6 9 6 6 6-6"></path>"#));
+            self.html.push("</div>");
+        }
+        self.html.push("</div>");
+    }
+
+    fn push_icon(&mut self, (name, shapes): (&str, &str)) {
+        for part in [ICON, name, "\">", shapes, "</svg>"] {
+            self.html.push(part);
+        }
+    }
+
+    /// The mark of an item that is a task.
+    fn task(&self, item: NodeId) -> Option<NodeId> {
+        let first = self.note.first_child(item);
+        first.filter(|it| self.note.kind(*it) == Kind::TaskMark)
+    }
+
+    /// Goes into the paragraph that the item starts with. If it starts with something else, or has nothing, the checkbox
+    /// is on a line of its own, by `in-tasks/heading--one-at-once` and
+    /// `block-ids/boundary-caret-behind-task-mark`.
+    fn checkbox(&mut self, mark: NodeId, text: &str) {
+        let after = std::iter::successors(self.note.next_sibling(mark), |id| {
+            self.note.next_sibling(*id)
+        });
+        let first = after.into_iter().find(|id| is_shown(self.note.kind(*id)));
+        let paragraph = first.filter(|it| self.note.kind(*it) == Kind::Paragraph);
+        match paragraph {
+            Some(it) if !self.is_bare(it) => self.with_checkbox = Some(is_checked(text)),
+            None => {
+                self.html.push("\n");
+                self.push_checkbox(is_checked(text));
+            }
+            Some(_) => {
+                self.push_checkbox(is_checked(text));
+                self.item = self.html.text.len();
+            }
+        }
+    }
+
+    fn push_checkbox(&mut self, is_checked: bool) {
+        self.html
+            .push(r#"<input class="task-list-item-checkbox" type="checkbox""#);
+        self.html
+            .push(if is_checked { r#" checked="">"# } else { ">" });
     }
 
     fn texts(&mut self, text: &str) {
@@ -916,13 +1098,16 @@ impl Writer<'_> {
             && is_open()
     }
 
-    /// The paragraphs of a list without blank lines have no element.
+    /// The paragraphs of a list without blank lines have no element, nor has that of a title.
     fn is_bare(&self, id: NodeId) -> bool {
         let mut above = std::iter::successors(self.note.parent(id), |id| self.note.parent(*id));
         let above = [above.next(), above.next()].map(|id| id.map(|id| self.note.kind(id)));
         let is_tight = |list| matches!(list, Kind::List { is_loose, .. } if !is_loose);
         self.note.kind(id) == Kind::Paragraph
-            && matches!(above, [Some(Kind::Item), Some(list)] if is_tight(list))
+            && match above {
+                [Some(Kind::Item), Some(list)] => is_tight(list),
+                [above, _] => above == Some(Kind::CalloutTitle),
+            }
     }
 
     fn end(&mut self, id: NodeId) {
@@ -935,7 +1120,10 @@ impl Writer<'_> {
             }
             self.html.push("</li>");
         }
-        if matches!(kind, Kind::Item | Kind::List { .. } | Kind::Quote) {
+        if matches!(
+            kind,
+            Kind::Item | Kind::List { .. } | Kind::Quote | Kind::Callout(_)
+        ) {
             self.is_after_bare_text = false;
         }
         match kind {
@@ -968,6 +1156,14 @@ impl Writer<'_> {
                 self.close_inline(if is_open { "</a>" } else { "" });
             }
             Kind::Quote => self.html.push("\n</blockquote>"),
+            Kind::Callout(_) => self.html.push("</div>"),
+            Kind::CalloutContent if self.has_shown(id) => self.html.push("\n</div>"),
+            Kind::CalloutTitle => {
+                let callout = self.note.parent(id).unwrap_or(id);
+                if let Kind::Callout(fold) = self.note.kind(callout) {
+                    self.end_of_title(callout, fold);
+                }
+            }
             Kind::Table => self.html.push(if self.table.has_body {
                 "</tbody>\n</table>"
             } else {
@@ -1217,6 +1413,12 @@ impl Writer<'_> {
         self.trim = Trim::Next;
         self.is_after_line = false;
     }
+}
+
+/// Whether a task with this mark is done, which any character but a space says, also a tab or U+00A0, by
+/// `task-list-items/malformed-checkbox-tab-in-box` and `unicode-checkbox-nbsp-in-box`.
+fn is_checked(mark: &str) -> bool {
+    mark != " "
 }
 
 /// Whether the page has anything of this node, at its place.

@@ -69,10 +69,13 @@ impl Renderer for Open {
             ])
         });
         let items = metadata.list_items.iter().enumerate().map(|(at, item)| {
-            let fields = Json::object([
-                ("position", position(item.position)),
-                ("parent", Json::integer(item.parent.into())),
-            ]);
+            let mut fields = vec![
+                ("position".into(), position(item.position)),
+                ("parent".into(), Json::integer(item.parent.into())),
+            ];
+            let task = item.task.map(|it| Json::text(it.encode_utf8(&mut [0; 4])));
+            fields.extend(task.map(|it| ("task".into(), it)));
+            let fields = Json::Object(fields);
             with_id(Named::Item(at), fields)
         });
         let blocks: BTreeMap<_, _> = metadata

@@ -295,11 +295,11 @@ line ending or not. An empty last line of a container is only the ending of the 
 - With a single tag of any other name, alone on its line. It interrupts nothing.
 
 **`listItems` in the metadata** follow a rule that no document gives. It fits all captured notes with lists but
-one, see above, and those with tasks, callouts, comments, maths, footnotes and block ids, which have more to it. An item
+one, see above, and those with comments, maths, footnotes and block ids, which have more to it. An item
 with one block or none is as in the tree, and so has the line ending before a blank line. With more, it ends
 with its last block, or with the one before, if the last is a list. `parent` is the line of the item above
 only in this last case. Otherwise it is the line where the list starts, as a negative number, and -1 for
-line 0.
+line 0. The box of a task counts as something before a list, but not as the end of the item, see "Tasks".
 
 **Time needs a budget too.** Each level looks at all lines again, and a line without a marker belongs to all
 levels above it. So the work is bounded by the lines times the levels, and not by the note: 1 MiB of `b`
@@ -319,7 +319,8 @@ That was not done: it would help only notes that nobody writes, and indentation 
 
 **The limit on nesting** is 400 for blocks and, counted apart, 100 for inlines in a leaf block. What would
 open one more is not tried, so its markers are text and its content belongs to the level above. A list takes
-two levels, itself and its item, so that is 200 lists. The rest of the note is parsed as usual. The captures
+two levels, itself and its item, so that is 200 lists. So does a callout, itself and its content. In its title it takes three, because a title is two elements on the page, and a
+quote is only made one if there is room for that. Otherwise its mark is text. The rest of the note is parsed as usual. The captures
 do not need more inlines: emphases in turn are not in one another (`large-inputs/boundary-nested-emphases-…`),
 and of the kinds that can be, one of each makes seven (`emphasis/boundary-all-kinds-in-one-another`). Two
 texts get there: a long run of `*` or `_` is strong in strong, with one level for each four markers, and `[a </a> `
@@ -611,8 +612,8 @@ captures. The places below are a first proposal.
 |---|---|---|
 | Frontmatter | before all blocks, only at the start of the file. Its YAML is read for the metadata alone, see "Properties" | #316, #320 |
 | Wikilinks, embeds | inline, before links | #316, #318 |
-| Callouts | a quote whose first line starts with `[!type]`, decided on the pieces, before the inlines | #319 |
-| Tasks | the start of an item, with any character | #319 |
+| Callouts | a quote whose first line starts with `[!type]`, decided on the pieces, before the inlines, see "Callouts" | #319 |
+| Tasks | the start of an item, on its first line, before its blocks, see "Tasks" | #319 |
 | Tags | inline at `#`, after white space or where a text starts, see "Tags" | #320 |
 | Block ids | inline at `^`, at the end of a block, and as a block of its own, see "Block ids" | #320 |
 | Comments `%%` | a start of a block, after code and before quotes, **and** of an inline, see "Comments" | #321 |
@@ -623,6 +624,36 @@ captures. The places below are a first proposal.
 Notesmith's own syntax, configured task statuses and inline fields, is not Obsidian's and stays out.
 An adapter finds it in the tree: the statuses from the character of the task, the fields in nodes of
 text (#319).
+
+### Tasks
+
+remark-parse 8 has them, but others. By `handwritten/task-list-items`, `interactions/in-tasks`, and captures that come with batch 11 of #309:
+
+- **A box is `[`, one character, `]`, and a space or a tab**, right behind the marker and what belongs to that. The character can be any one of UTF-16, also `]`, a backslash or white space, but not
+  an emoji, which has two. Nothing is read in it, neither an escape nor an entity. U+00A0 behind the box does not count, nor does the end of the line. Behind the space there can be nothing.
+- **So it wins over a reference**: `[x] a` is a task also with `[x]: b` below. `[x](a)`, `[x][a]` and `[x]: a` are none, because no space follows.
+- It is only at the start of an item: not on its second line, in a later paragraph, a quote or the title of a callout, unless there is a list in that.
+- **Behind the box a block starts**, whatever it is: a heading, a list, a quote, a fence, a table. So `task_box` in `container.rs` moves the start of the line, and the loop of blocks knows nothing of tasks.
+  The character is a node of its own, `TaskMark`, the first child of its item, because #326 changes it in the file.
+- **On the page** the checkbox is in the paragraph that the item starts with. Before anything else, or without anything, it is on a line of its own. `data-task` is empty for all white space, and only the
+  space is not done. A list is `contains-task-list` if one of its own items is a task.
+- **In the metadata** an item has `task`, the character as it is. With `- [ ] - a` the inner item is below the outer one, unlike in `- - a`.
+
+### Callouts
+
+remark-parse 8 has none. By `handwritten/callouts`, `interactions/in-callouts` and `in-callout-titles`, and captures that come with batches 5 and 11 of #309. `callout.rs` has the mark, the kinds and
+their icons:
+
+- **A quote is one if its content starts with the mark on its first line**: `[!`, a kind, `]`, at most one `+` or `-`, and then a space, a tab or the end of the line. Nothing can be before it, not even a second space or a
+  comment. So `[!note](a)`, `[!note]a`, `[!note]+-` and `[![[a]]]` are none, and stay what they are in a quote. Which lines a callout has is the rule of quotes, also for those without a `>`. A second mark in it is text.
+- **The kind is all up to the first `]`**, but not nothing. Neither an escape nor anything else is read in it. The page has it in lower case, without white space around it, and with a `-` for each space. What is behind the first `|` is its metadata.
+- **The title is the rest of the line, without one space or tab, and is read as if it was all of a note.** So nothing in it goes on in the next line, a `# ` starts a heading, and a `- [ ] ` a list with a task. A paragraph there has no element.
+  Without a title the page has the kind, with a space for each `-` and a capital letter, and the direction is on another element.
+- **The lines below start a new block**: a line of `===` is text, and a table can start. Their paragraphs have a direction, unlike those in a quote.
+- **Without anything below but empty lines** there is no element for the content, and no arrow to fold it. With `-` it is closed at first.
+- In the metadata it is a section, `callout`, if it is one of the outermost blocks. An id at the end of its title or of its content names it, and its headings are none of the note.
+
+In the tree a callout has its kind, its metadata, its title and its content as nodes, each if it is there. The loop of `blocks` reads the title and the content one after the other, as `Open::Callout`, so a callout in a title takes no stack.
 
 ### Tags
 
@@ -638,8 +669,7 @@ remark-parse 8 has none. By the captures in `handwritten/tags` and `interactions
 - **Digits of ASCII alone are none**: `#2024`, `#000`. With anything else they are, also `#12/34` and `#١٢٣`.
 - A link around a tag ends where the tag starts, as with a link in a link. The page and the metadata have the tag as the note
   has it, in its case and its Unicode form. Tags in properties are not in `tags`.
-- **In maths and in code there is none.** `starts_code_after_box` finds a fence behind
-  the mark of a task, until #319. In a paragraph that is in no item, a fence there hides no tag.
+- **In maths and in code there is none.** In a paragraph that starts with `[ ] ` and a fence and is in no item, that fence is text and hides no tag.
 - A highlight ends a tag, and a tag can be right behind the `==` that starts one.
 
 ### Highlights
@@ -901,9 +931,18 @@ so maths comes before highlights: one rule hid the blocks of comments and of mat
 | | Part | What is provisional and goes |
 |---|---|---|
 | 1 | Comments, see above | half of `hides` in `block.rs`, and `Around::cuts` and `percent`, which are gone |
-| 2 | Maths, see above | the other half, `is_in_maths`, with the exceptions for hidden lines in `block` and `paragraph`, and `Around::start_maths`, which are gone. `starts_code_after_box` is for tasks and stays until #319 |
+| 2 | Maths, see above | the other half, `is_in_maths`, with the exceptions for hidden lines in `block` and `paragraph`, and `Around::start_maths`, which are gone. `starts_code_after_box` was for tasks, and is gone with #319 |
 | 3 | Highlights, see above | `Around` as a whole, with `is_highlight` and `next_end`, and `Known::cut`, which are gone |
 | 4 | Footnotes, see above | that they were text, which is gone |
+
+### #319, in parts
+
+| | Part | What is provisional and goes |
+|---|---|---|
+| 1 | Tasks, see above | `starts_code_after_box`, which is gone |
+| 2 | Callouts, see above | that they were quotes with their mark as text, which is gone |
+
+Notesmith's adapter, with its statuses and inline fields, is not done yet.
 
 ### After it
 
@@ -937,6 +976,19 @@ then.
 | The same number and the same id again | Two references to one footnote in one with its text in place: `a^[b[^1] c[^1]]` with `[^1]: d` |
 | A `!`, a reference and `[b]` | `![^1][b]` with `[^1]: c` and `[b]: d` |
 | Blank | Is a line of U+00A0 blank in a definition? `[^1]: a`, a line of U+00A0, `b` |
+| By the space that the box takes, four more make code | `- [ ]     a`, and `- [ ] ` with a tab and `a` |
+| What the page does not show counts as nothing, so the checkbox is before `c`, or alone | Where is the checkbox if the first block is not on the page? `- [ ] [a]: b` with `  c` below; `- [ ] [a]: b` alone; `- [ ] %%`, `  a`, `  %%` |
+| Any character of UTF-16, and white space as in JavaScript | U+FEFF in the box: `- [\uFEFF] a` |
+| So it is with `-` | A callout with `+` and nothing below: has it `is-collapsible`, and an arrow? `> [!note]+ a` |
+| It has no content then, so no element, no arrow, and is not closed | Content that is not on the page: `> [!note]- a` with `> [b]: c` below; with `> %%b%%`, which has a paragraph; with `> ^b`; with `> %%`, `> b`, `> %%` |
+| What is left after one space is a title, which is empty | A title of spaces: `> [!note]` and three spaces, with `> b` below |
+| Only a space or a tab ends a mark, as with a box | `> [!note]`, U+00A0, `a` |
+| Each space is a `-`, and other white space stays | White space in a kind: `> [!a  b] c`; with a tab in it; with U+00A0 in it |
+| As in JavaScript, but a sigma at the end of a word is `σ` | Letters that change their number in lower or upper case, without a title: `> [!ßa]`; `> [!İa]`; `> [!ΑΣ]`; a letter beyond U+FFFF, `> [!𐐀a]` |
+| The metadata keeps its case | `> [!note\|Ab] c` |
+| As after any other block, so a line ending and no space | The end of an item whose last block is a callout with only a title: `- > [!note] a` |
+| Nothing, and the id names the callout | An id that is all of the title: `> [!note] ^b` with `> c` below |
+| Any block can be there, also one that has no end | Titles that start other blocks: `> [!note] %% a` and `> [!note] $$ a`, each with `> b` below; `> [!note] > a`; `> [!note] > [!tip] a`; `> [!note] ***`; `> [!note] [a]: b`; `> [!note]` and five spaces before `a` |
 
 What wins where Obsidian's own syntax meets the rest, `%%`, `$` and `==` against emphasis, code,
 links and tables, is for #314.

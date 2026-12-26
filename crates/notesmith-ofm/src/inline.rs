@@ -6,7 +6,6 @@
 //! THIRD-PARTY.md. Changed: ported to work on pieces of the file, and where code ends is looked up.
 
 use crate::bare::{self, Bare, Known};
-use crate::block::starts_fence;
 use crate::chars::is_white_space;
 use crate::entity::{self, Rules};
 use crate::footnote::Notes;
@@ -80,11 +79,6 @@ impl Inlines {
         let mut start_inside = place.at;
         let mut dollars = Dollars::default();
         let mut equals = Answer::default();
-        // All of it is code in a task, until #319.
-        let mut is_code = false;
-        if tree.is_in_item() && starts_code_after_box(first.text(source)) {
-            is_code = true;
-        }
         let mut known = Known::default();
         // An entity is text too, so no other inline is tried because of it.
         let mut after_entity = None;
@@ -270,7 +264,7 @@ impl Inlines {
                     let before = before.and_then(|it| it.chars().next_back());
                     let is_start = place.at == text.at && after_entity != Some(place.at);
                     let can_be_tag = is_start || before.is_none_or(is_white_space);
-                    let found = Some(()).filter(|()| can_be_tag && !is_code);
+                    let found = Some(()).filter(|()| can_be_tag);
                     let found = found.and_then(|()| tag::length(content.text(place), steps));
                     if let Some(length) = found {
                         add_text(lines, text, place, tree);
@@ -340,7 +334,7 @@ impl Inlines {
                         place.at += 1;
                     }
                 }
-                [b'$', ..] if !is_code => {
+                [b'$', ..] => {
                     let (length, found) = dollars.find(&content, place, steps);
                     let is_display = length == 2;
                     let kind = Kind::Math { is_display };
@@ -363,7 +357,6 @@ impl Inlines {
                 | [first @ b'=', b'=', ..] => {
                     let has_room = tree.has_room(Kind::Emphasis);
                     let found = match first {
-                        b'%' | b'=' if is_code => None,
                         b'%' => comment(&content, place, steps).map(|it| (Kind::Comment, it)),
                         // Without room it is not even asked for.
                         _ if !has_room => None,
@@ -636,19 +629,6 @@ fn find_dollars(
         place = block.next_line(from);
     }
     (block.block_end(), None)
-}
-
-/// Whether a block starts with `[ ] ` and a fence. In a task that is code, by `in-tasks/code-block--tildes-at-once`. Tasks
-/// are not read until #319, so it is text, but without tags. A paragraph that is in no item has them, by
-/// `tags/boundary-sign-box-and-fence-in-paragraph`.
-fn starts_code_after_box(line: &str) -> bool {
-    let after = line.strip_prefix('[').map(|it| {
-        let mut characters = it.chars();
-        characters.next();
-        characters.as_str()
-    });
-    let after = after.and_then(|it| it.strip_prefix("] "));
-    after.is_some_and(starts_fence)
 }
 
 /// As in [`Dollars`], for the `==` that ends a highlight: the next one that has no white space before it.
