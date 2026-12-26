@@ -468,6 +468,15 @@ fn changed_since_read(path: &str) -> anyhow::Error {
     )
 }
 
+/// What `list_tasks` gives as `task_hash`. The hash of the line itself is that of the whole note
+/// if there is nothing else in it, and the list does not show all of the line.
+/// `update_task_status` takes both, as HTTP and the command line give the hash of the line.
+fn listed_task_hash(line_hash: &str) -> String {
+    blake3::hash(format!("task {line_hash}").as_bytes())
+        .to_hex()
+        .to_string()
+}
+
 /// Error returned when a write operation is attempted on a read-only surface.
 fn read_only_error(op: &str) -> anyhow::Error {
     anyhow::anyhow!("operation '{op}' is not permitted on a read-only surface")
@@ -554,7 +563,7 @@ struct PlannedFactDocument {
     hash: String,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Serialize)]
 struct MemoryPreviewTokenCandidate {
     path: String,
     hash: String,
@@ -565,7 +574,9 @@ struct MemoryPreviewTokenCandidate {
     exact_duplicate: bool,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+/// What a preview token is bound to. The token does not have it in it, only a keyed hash of it:
+/// the caller may not have read the notes that the hashes in here belong to.
+#[derive(Serialize)]
 struct MemoryPreviewTokenPayload {
     version: u8,
     operation: String,
@@ -1264,11 +1275,9 @@ impl LocalOps {
                 })
                 .collect(),
         };
-        let raw = serde_json::to_string(&payload)?;
-        let signature = blake3::keyed_hash(self.preview_signing_key.as_ref(), raw.as_bytes())
-            .to_hex()
-            .to_string();
-        Ok(format!("{signature}:{raw}"))
+        let payload = serde_json::to_vec(&payload)?;
+        let signature = blake3::keyed_hash(self.preview_signing_key.as_ref(), &payload).to_hex();
+        Ok(format!("{signature}:{mutation_timestamp}"))
     }
 
     fn preview_token_invalid_or_expired() -> anyhow::Error {
@@ -1291,24 +1300,12 @@ impl LocalOps {
                 "apply requires preview_token from a fresh preview of the same mutation"
             )
         })?;
-        let (expected_signature, raw_payload) = supplied_token
+        // Whether both parts belong together shows in the comparison with the token of the same
+        // mutation, before anything is written.
+        let (_, timestamp) = supplied_token
             .split_once(':')
             .ok_or_else(Self::preview_token_invalid_or_expired)?;
-        let expected_signature = blake3::Hash::from_hex(expected_signature)
-            .map_err(|_| Self::preview_token_invalid_or_expired())?;
-        let actual_signature =
-            blake3::keyed_hash(self.preview_signing_key.as_ref(), raw_payload.as_bytes());
-        if actual_signature
-            .as_bytes()
-            .ct_eq(expected_signature.as_bytes())
-            .unwrap_u8()
-            != 1
-        {
-            anyhow::bail!(Self::preview_token_invalid_or_expired());
-        }
-        let payload: MemoryPreviewTokenPayload = serde_json::from_str(raw_payload)
-            .map_err(|_| Self::preview_token_invalid_or_expired())?;
-        Ok(payload.mutation_timestamp)
+        Ok(timestamp.to_string())
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -1352,7 +1349,7 @@ impl LocalOps {
                 "apply requires preview_token from a fresh preview of the same mutation"
             )
         })?;
-        if supplied_token != computed_token {
+        if !bool::from(supplied_token.as_bytes().ct_eq(computed_token.as_bytes())) {
             anyhow::bail!(Self::preview_token_invalid_or_expired());
         }
         if candidates.iter().any(|candidate| candidate.exact_duplicate) {
@@ -1761,10 +1758,8 @@ impl Ops for LocalOps {
         let mut facts = Vec::new();
         for path in paths {
             let loaded = self.load_fact_note(&path, false)?;
-            let is_whole = is_whole_in_list(&loaded);
             facts.push(MemoryListFact {
                 path: loaded.path,
-                hash: is_whole.then_some(loaded.note.hash),
                 title: loaded.title,
                 claim: loaded.claim,
                 description: Some(loaded.description),
@@ -2135,7 +2130,7 @@ impl Ops for LocalOps {
             }
 
             rows.push(json!({
-                "task_hash": task_hash,
+                "task_hash": task_hash.as_deref().map(listed_task_hash),
                 "note_path": note_path,
                 "line_number": line_number,
                 "status": status_name_for_char(&status_char),
@@ -2437,7 +2432,12 @@ impl Ops for LocalOps {
         let new_status = parse_status_str(status).map_err(anyhow::Error::msg)?;
         let note_path = VaultPath::new(note_path.to_string());
         self.change_content(&note_path, |current_content| {
-            let updated = toggle_task(current_content, task_hash, new_status)?;
+            let line_hash = current_content
+                .split_inclusive('\n')
+                .map(notesmith_tasks::task_content_hash)
+                .find(|line_hash| listed_task_hash(line_hash) == task_hash);
+            let line_hash = line_hash.as_deref().unwrap_or(task_hash);
+            let updated = toggle_task(current_content, line_hash, new_status)?;
             Ok(apply_save_pipeline(&updated))
         })?;
         self.refresh_indexes(&note_path)?;
@@ -2808,7 +2808,6 @@ impl Ops for LocalOps {
         Ok(json!({
             "applied": true,
             "old_path": path,
-            "old_hash": blake3::hash(old_content.as_bytes()).to_hex().to_string(),
             "new_path": new_path,
             "new_hash": new_hash,
         }))
@@ -3173,32 +3172,6 @@ fn now_timestamp_string() -> String {
 
 fn canonical_fact_body(title: &str, claim: &str) -> String {
     format!("# {title}\n\n{claim}")
-}
-
-/// Whether an entry of `memory_list` leaves nothing of the note out. Its hash would otherwise
-/// let a caller replace or delete a text that they have not seen.
-fn is_whole_in_list(fact: &LoadedFactNote) -> bool {
-    const SHOWN: [&str; 13] = [
-        "type",
-        "title",
-        "description",
-        "scope",
-        "subject",
-        "certainty",
-        "source",
-        "status",
-        "confirmed",
-        "supersedes",
-        "tags",
-        "created",
-        "updated",
-    ];
-    let body = fact.note.body.trim();
-    (body == fact.claim || body == canonical_fact_body(&fact.title, &fact.claim))
-        && fact
-            .frontmatter
-            .keys()
-            .all(|key| key.as_str().is_some_and(|key| SHOWN.contains(&key)))
 }
 
 fn first_fact_paragraph(body: &str) -> Option<String> {
@@ -4015,24 +3988,10 @@ mod tests {
     }
 
     fn forge_unkeyed_preview_token(token: &str) -> String {
-        let (_, raw_payload) = preview_token_parts(token);
+        let (_, timestamp) = preview_token_parts(token);
         format!(
-            "{}:{raw_payload}",
-            blake3::hash(raw_payload.as_bytes()).to_hex()
-        )
-    }
-
-    fn mutate_preview_token_payload<F>(token: &str, mutate: F) -> String
-    where
-        F: FnOnce(&mut MemoryPreviewTokenPayload),
-    {
-        let (mac, raw_payload) = preview_token_parts(token);
-        let mut payload: MemoryPreviewTokenPayload =
-            serde_json::from_str(raw_payload).expect("preview token payload should deserialize");
-        mutate(&mut payload);
-        format!(
-            "{mac}:{}",
-            serde_json::to_string(&payload).expect("preview token payload should serialize")
+            "{}:{timestamp}",
+            blake3::hash(timestamp.as_bytes()).to_hex()
         )
     }
 
@@ -4424,10 +4383,6 @@ mod tests {
         let active_facts = active["facts"].as_array().unwrap();
         assert_eq!(active_facts.len(), 1);
         assert_eq!(active_facts[0]["path"], "facts/User Active.md");
-        assert_eq!(
-            active_facts[0]["hash"],
-            ops.get_note("facts/User Active.md").unwrap()["hash"]
-        );
 
         let scoped = ops
             .memory_list(Some("vault:test-vault"), Some("superseded"), Some(10))
@@ -4801,40 +4756,16 @@ mod tests {
     }
 
     #[test]
-    fn memory_tools_give_a_hash_only_with_the_whole_fact() {
-        const FACT: &str = "---\ntype: fact\ntitle: Tea\ndescription: Tea.\nscope: user\n\
-                            certainty: explicit\nstatus: active\ntags: [fact]\n---\n";
+    fn a_preview_is_bound_to_similar_facts_but_does_not_tell_their_hash() {
+        const FACT: &str = "---\ntype: fact\ntitle: Tea\nscope: user\nstatus: active\n---\n";
         let root = TempDir::new().unwrap();
-        for (path, content) in [
-            ("facts/a.md", format!("{FACT}# Tea\n\nI drink tea.\n")),
-            ("facts/b.md", format!("{FACT}I drink tea.\n")),
-            (
-                "facts/c.md",
-                format!("{FACT}# Tea\n\nI drink tea.\n\nBut not at night.\n"),
-            ),
-            (
-                "facts/d.md",
-                format!("{FACT}I drink tea.\n").replace("title:", "place: home\ntitle:"),
-            ),
-        ] {
-            write_note(root.path(), path, &content);
-        }
+        let path = "facts/a.md";
+        write_note(root.path(), path, &format!("{FACT}I drink tea.\n"));
         let ops = build_test_ops(root.path());
-        let list = ops.memory_list(None, None, None).unwrap();
-        let facts = list["facts"].as_array().unwrap();
-        assert_eq!(facts.len(), 4);
-        for fact in facts {
-            let path = fact["path"].as_str().unwrap();
-            let hash = ops.get_note(path).unwrap()["hash"].clone();
-            let is_whole = ["facts/a.md", "facts/b.md"].contains(&path);
-            let expected = if is_whole { hash } else { Value::Null };
-            assert_eq!(fact["hash"], expected, "{path}");
-        }
-
-        let preview = ops
-            .memory_save(
-                "Tea again",
-                "I drink tea.",
+        let save = |token: Option<&str>| {
+            ops.memory_save(
+                "Tea at night",
+                "I drink tea at night.",
                 None,
                 "user",
                 None,
@@ -4844,13 +4775,48 @@ mod tests {
                 None,
                 None,
                 false,
-                false,
-                None,
+                token.is_some(),
+                token,
             )
-            .unwrap();
-        let candidates = preview["candidates"].as_array().unwrap();
-        assert!(!candidates.is_empty());
-        assert!(candidates.iter().all(|fact| fact.get("hash").is_none()));
+        };
+        let hash = || {
+            ops.get_note(path).unwrap()["hash"]
+                .as_str()
+                .unwrap()
+                .to_string()
+        };
+
+        let preview = save(None).unwrap();
+        assert_eq!(preview["candidates"][0]["path"], path);
+        assert!(!preview.to_string().contains(&hash()), "{preview}");
+        let list = ops.memory_list(None, None, None).unwrap();
+        assert_eq!(list["facts"][0]["path"], path);
+        assert!(!list.to_string().contains(&hash()), "{list}");
+
+        let token = preview["preview_token"].as_str().unwrap();
+        write_note(root.path(), path, &format!("{FACT}I drink tea.\n\nMore.\n"));
+        let error = save(Some(token)).unwrap_err().to_string();
+        assert!(error.contains("preview_token invalid"), "{error}");
+
+        let preview = save(None).unwrap();
+        assert!(!preview.to_string().contains(&hash()), "{preview}");
+        save(preview["preview_token"].as_str()).unwrap();
+    }
+
+    #[test]
+    fn a_listed_task_can_be_changed_but_its_hash_is_not_that_of_the_note() {
+        let root = TempDir::new().unwrap();
+        let note = root.path().join("n.md");
+        for text in ["- [ ] task [due:: 2026-01-01]", "a\r\n- [ ] task\r\nb\r\n"] {
+            std::fs::write(&note, text).unwrap();
+            let ops = build_test_ops(root.path());
+            let tasks = ops.list_tasks(None, None).unwrap();
+            let task_hash = tasks[0]["task_hash"].as_str().unwrap();
+            assert_ne!(ops.get_note("n.md").unwrap()["hash"], task_hash);
+            ops.update_task_status("n.md", task_hash, "done").unwrap();
+            let saved = std::fs::read_to_string(&note).unwrap();
+            assert!(saved.contains("- [x] task"), "{saved}");
+        }
     }
 
     #[test]
@@ -5319,9 +5285,7 @@ mod tests {
                 .contains("preview_token invalid or expired")
         );
 
-        let mutated = mutate_preview_token_payload(&token, |payload| {
-            payload.proposed_hash = "forged".to_string();
-        });
+        let mutated = format!("{}:2026-07-10 10:58", preview_token_parts(&token).0);
         let mutated_err = ops
             .memory_update(
                 "facts/Existing.md",

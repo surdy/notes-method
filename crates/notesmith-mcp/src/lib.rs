@@ -581,8 +581,8 @@ impl NotesmithMcp {
                     "List non-example fact-memory notes with stable structured \
                      fields. Defaults to active facts; when `scope` is \
                      supplied it includes `scope: user` plus the exact scope. \
-                     `hash` is null for a fact with more text or other \
-                     frontmatter than shown here: read it with `get_note`",
+                     An entry can leave out some of the note, so it has no \
+                     `hash`: read the fact with `get_note` before you change it",
                 ),
                 json!({
                     "type": "object",
@@ -638,8 +638,8 @@ impl NotesmithMcp {
                 scoped(
                     "Preview or apply an optimistic update to an existing \
                      `type: fact` note under `facts/`. Requires a fresh \
-                     `expected_hash` from `get_note`, or from `memory_list` if \
-                     that gives one; claim-changing updates preview similar \
+                     `expected_hash`: read the fact with `get_note` first and \
+                     send its `hash`; claim-changing updates preview similar \
                      active facts before writes. Applying requires \
                      `confirm_apply: true` plus the fresh process-bound \
                      `preview_token` returned by the preview; regenerate it \
@@ -683,7 +683,7 @@ impl NotesmithMcp {
                      path/content and similar active-fact candidates; applying \
                      requires `confirm_apply: true`, a fresh process-bound \
                      `preview_token`, and the current fact `expected_hash` \
-                     (from `get_note`, or `memory_list` if that gives one); \
+                     (the `hash` from `get_note`, so read the fact first); \
                      regenerate the token after daemon restart",
                 ),
                 json!({
@@ -716,8 +716,8 @@ impl NotesmithMcp {
                 scoped(
                     "Hard-delete a fact note for mistakes or sensitive material. \
                      Requires `confirm_delete: true` and a fresh \
-                     `expected_hash` (from `get_note`, or `memory_list` if that \
-                     gives one); example facts are rejected",
+                     `expected_hash` (the `hash` from `get_note`, so read the fact \
+                     first); example facts are rejected",
                 ),
                 json!({
                     "type": "object",

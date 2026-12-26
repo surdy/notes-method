@@ -47,8 +47,6 @@ pub struct MemoryRecallResponse {
 #[derive(Debug, Clone, Serialize, PartialEq)]
 pub struct MemoryListFact {
     pub path: String,
-    /// `None` if the note has more in it than this entry shows.
-    pub hash: Option<String>,
     pub title: String,
     pub claim: String,
     pub description: Option<String>,
