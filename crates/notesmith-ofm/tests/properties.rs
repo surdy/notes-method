@@ -280,7 +280,8 @@ fn blocks() {
         ("? [a]\n   b: 2\n  : c", r#"{[ a ]: null, : "c"}"#),
         ("? [a]\n  b\n   c: 2\n  : c\nd: 1", "{[ a ]: null, d: 1}"),
         ("? [a]\n  \"b\\\" # \" : 2\n  : c", "{[ a ]: null}"),
-        // Quotes in a word are none.
+        // Quotes and brackets in a word are none.
+        ("? [a]\n  b [c: d]\n  : e", "{[ a ]: null}"),
         ("? [a]\n  b 'c: d'\n  : e", "{[ a ]: null}"),
         ("? [a]\n  b '  : d\n  : e", "{[ a ]: null}"),
         ("? [a]\n  'c: d'\n  : e", r#"{[ a ]: null, : "e"}"#),
@@ -302,6 +303,17 @@ fn blocks() {
         ("a:\n#b\n  c\nd: 1", "Malformed"),
         ("a:\n# b\n  c\nd: 1", r#"{a: "c", d: 1}"#),
         ("a:\n #b\n  c\nd: 1", r#"{a: "c", d: 1}"#),
+        // Nor can a text go on where one is that is right below an empty line.
+        ("a:\n\n# b\n  c\nd: 1", "Malformed"),
+        ("a:\n\n#\n  1\nd: 1", "Malformed"),
+        ("a: &x\n# b\n\n# c\n# d\n  !t e\nf: 1", "Malformed"),
+        ("a:\n\n# b\n  c\nd", r#"{a: "c d"}"#),
+        ("a:\n  -\n\n# b\n    c\n  - d", r#"{a: ["c - d"]}"#),
+        ("a:\n\n# b\n  \"c\"\nd: 1", r#"{a: "c", d: 1}"#),
+        ("a:\n\n # b\n  c\nd: 1", r#"{a: "c", d: 1}"#),
+        ("a:\n \n# b\n  c\nd: 1", r#"{a: "c", d: 1}"#),
+        ("a:\n# b\n\n  c\nd: 1", r#"{a: "c", d: 1}"#),
+        ("a:\r\n\r\n# b\r\n  c\r\nd: 1", r#"{a: "c", d: 1}"#),
         ("a:\n#b\n  - c\nd: 1", r#"{a: ["c"], d: 1}"#),
         ("a:\n#b\n  c\nd", r#"{a: "c d"}"#),
         (
@@ -548,6 +560,72 @@ fn keys() {
         "a:\n  b: 1\n  b: 2",
         "a: 1\n\"a\": 1",
     ]);
+    // The rest is by the package `yaml`. A `:` right below a `?` is that of a key of nothing.
+    check_all(&[
+        ("?\n: a\nb: 1", r#"{: "a", b: 1}"#),
+        ("? a\n:\n? b", "{a: null, b: null}"),
+        (
+            r#"? [!<tag:yaml.org,2002:str> 1, !<tag:yaml.org,2002:int> 2]"#,
+            r#"{[ !!str "1", !!int 2 ]: null}"#,
+        ),
+        (
+            r#"? ['a"b''c', "d'e", 'f"g', "h'i\"j", 'k''l']"#,
+            r#"{[ 'a"b''c', "d'e", 'f"g', "h'i\"j", 'k''l' ]: null}"#,
+        ),
+        // A `!` alone has a name before a list or a mapping.
+        (
+            "? [! [a], &x ! {b: ! 1}]",
+            r#"{[ !!seq [ a ], &x !!map { b: ! "1" } ]: null}"#,
+        ),
+        // Without quotes in the note, and with both kinds in the text.
+        (
+            "? - a\"b, 'c\n  - d\"e, f\n  - d'e, f",
+            r#"{[ "a\"b, 'c", 'd"e, f', "d'e, f" ]: null}"#,
+        ),
+        // A tab behind the `#` is as a space.
+        ("a:\n#\tb\n  c\nd: 1", r#"{a: "c", d: 1}"#),
+        ("?\n  !!str : a", r#"{: "a"}"#),
+        ("?\n  &b : a\nc: *b", r#"{: "a", c: null}"#),
+        ("? !!str : a", r#"{{ !!str "": a }: null}"#),
+        // A tab alone below a key is wrong only at the end.
+        ("?\n\t\nb: 1", "{: null, b: 1}"),
+        ("? a\n\t\nb: 1", "{a: null, b: 1}"),
+        ("? a\n \t", "{a: null}"),
+        ("? a\n- b\n\t", "{a: null}"),
+        ("a:\n  b:\n   \t", "{a: {b: null}}"),
+        ("a:\n      #b\n  c\n  d\ne: 1", r#"{a: "c d", e: 1}"#),
+        ("a:\n#b\n  c:\n   d\nf: 1", r#"{a: {c: "d"}, f: 1}"#),
+        ("? [a]\n  &x \"b: 2\"\n  : c", r#"{[ a ]: null, : "c"}"#),
+        ("? [a]\n  [\"b]: 2\", c]\n  : c", r#"{[ a ]: null, : "c"}"#),
+        ("a:\n\n\t# b", "{a: null}"),
+        ("a:\n  b:\n\t\nc: 1", "{a: {b: null}, c: 1}"),
+        ("a:\n-\n\t\n- c", r#"{a: [null, "c"]}"#),
+        ("a:\n  b:\n   \t\n  c: 1", "{a: {b: null, c: 1}}"),
+        ("a:\n\t\n\n", "{a: null}"),
+        ("? a\n: b\n\t", r#"{a: "b"}"#),
+    ]);
+    are_malformed(&[
+        // An open text goes on over a blank line, so an escaped quote before that is not its last character.
+        "a: \"b\\\"\n\nd: \"e\"",
+        "a: 'b''\n\nd: 'e'",
+        "a\n  : 1",
+        "\"a\"\n  : 1",
+        "[a]\n  : 1",
+        "- a\n  : 1",
+        "a:\n\n\t",
+        "a:\n  b:\n\t\n  c: 1",
+        "a:\n  b:\n  \t\n  c: 1",
+        "a:\n  ?\n  \t",
+        "a:\r\n# b\r\n\t ",
+        "a:\n  b:\n  \t",
+        "a:\n  -\n \t",
+        "?\n\t",
+        "? a\n\t",
+        "? a\n\n# b\n\t",
+        "a:\n  ? b\n\t",
+        "? a\n:\n\t",
+        "? a\n:\n\t\nb: 1",
+    ]);
     let long = "é".repeat(1024);
     assert_eq!(read(&format!("{long}: 1")), format!("{{{long}: 1}}"));
     are_malformed(&[&format!("{long}é: 1"), &format!("a: [{long}é: 1]")]);
@@ -557,6 +635,16 @@ fn keys() {
 /// The first of each is captured, but not in the corpus yet. The others are by the package `yaml`.
 #[test]
 fn names_of_keys_have_lines() {
+    // What is wider than 80, where each comma counts twice.
+    let name = |last: &str| {
+        let parts = "b, ".repeat(18) + last;
+        (format!("? [{parts}]"), format!("{{[ {parts} ]: null}}"))
+    };
+    let (yaml, expected) = name("bbbb");
+    assert_eq!(read(&yaml), expected);
+    let (yaml, expected) = name("bbbbb");
+    let in_lines = expected.replace(", ", ",\n  ").replace("[ ", "[\n  ");
+    assert_eq!(read(&yaml), in_lines.replace(" ]", "\n]"));
     let word = |count: usize| vec!["abcd"; count].join(" ");
     let (long, end) = (word(15), word(2));
     let check_name = |yaml: &str, name: &str| {
@@ -590,6 +678,32 @@ fn names_of_keys_have_lines() {
         &format!("['{long} {end}', b]"),
         &format!("[\n  '{long}\n    {end}',\n  b\n]"),
     );
+    let wide = "&abcdefghijkl";
+    // In quotes in a word, but not in an escape, nor in a character of two halves.
+    for (count, first, second) in [
+        (72, "\\\"", "bbb, "),
+        (73, "", "\\\"bbb, "),
+        (72, "😀", "😀😀, "),
+        (74, "", "😀😀😀, "),
+    ] {
+        let start = "a".repeat(count);
+        check_name(
+            &format!("[\"{start}{first}{second}\"]"),
+            &format!("[\n  \"{start}{first}\\\n    {second}\"\n]"),
+        );
+    }
+    // An alias as a key has a line of its own, and takes no room.
+    let alias = read(&format!("b: {wide} 1\n? {{*abcdefghijkl : {}}}", word(16)));
+    assert!(
+        alias.contains(&format!("  : {}\n    abcd\n", word(15))),
+        "{alias}"
+    );
+    // There is room for 20, however far in.
+    let (open, close) = ("[".repeat(20), "]".repeat(20));
+    let name = read(&format!("? {open}{}{close}", word(8)));
+    let lines = name.lines().filter(|line| line.contains("abcd"));
+    let lines: Vec<_> = lines.map(str::trim).collect();
+    assert_eq!(lines, ["abcd", &word(4), &word(3)]);
     // Not in two, and not before a value.
     let spaces = long.replace(' ', "  ");
     check_name(
@@ -600,6 +714,94 @@ fn names_of_keys_have_lines() {
         &format!("{{{long} {end}: 1}}"),
         &format!("{{\n  {long} {end}: 1\n}}"),
     );
+    // An anchor or a tag takes from the first line also what is in its list, or behind it in the same. Captured, but not
+    // in the corpus yet. The others are by the package.
+    let text = "bb xxxxxxxxxxxxxxx xxxxxxxxxxxxxxxxxxxxxxxx long word a q-z";
+    check_name(
+        &format!("[[[[[&x [{text}]]]]]]"),
+        &format!("[\n  [\n      [ [ [ &x [ {text} ] ] ] ]\n    ]\n]"),
+    );
+    check_name(
+        &format!("[&x [{long} ab]]"),
+        &format!("[\n  &x [\n      {long} ab\n    ]\n]"),
+    );
+    check_name(
+        &format!("{{&xyzuv a: [{long}]}}"),
+        &format!(
+            "{{\n  &xyzuv a:\n    [\n      {}\n        abcd\n    ]\n}}",
+            word(14)
+        ),
+    );
+    check_name(
+        &format!("[&xyz [&ab [{long}]]]"),
+        &format!(
+            "[\n  &xyz [\n      &ab [\n          {}\n            abcd\n        ]\n    ]\n]",
+            word(14)
+        ),
+    );
+    check_name(
+        &format!("[&xyzuv b, [{long}]]"),
+        &format!(
+            "[\n  &xyzuv b,\n  [\n      {}\n        abcd\n    ]\n]",
+            word(14)
+        ),
+    );
+    check_name(
+        &format!("[&xyzuv {{a: [{long}]}}]"),
+        &format!(
+            "[\n  &xyzuv {{\n      a:\n        [\n          {}\n            abcd\n        ]\n    }}\n]",
+            word(14)
+        ),
+    );
+    // The same with a wide one, for a list, a text and a value, and with a key, which counts instead.
+    let broken = |count: usize, spaces: usize| {
+        format!("{}\n{}{}", word(13), " ".repeat(spaces), word(count))
+    };
+    for (yaml, name) in [
+        (
+            format!("[{wide} b, [{}]]", word(15)),
+            format!("[\n  {wide} b,\n  [\n      {}\n    ]\n]", broken(2, 8)),
+        ),
+        (
+            format!("[{wide} b, {}]", word(16)),
+            format!("[\n  {wide} b,\n  {}\n]", broken(3, 4)),
+        ),
+        (
+            format!("[{wide} [b], {}]", word(16)),
+            format!("[\n  {wide} [ b ],\n  {}\n]", broken(3, 4)),
+        ),
+        (
+            format!("{{? {wide} [a] : {}}}", word(16)),
+            format!("{{\n  ? {wide} [ a ]\n  : {}\n}}", broken(3, 4)),
+        ),
+        (
+            format!("{{{wide} a: [{}]}}", word(15)),
+            format!("{{\n  {wide} a:\n    [\n      {}\n    ]\n}}", broken(2, 8)),
+        ),
+        (
+            format!("{{a: {wide} b, c: [{}]}}", word(15)),
+            format!(
+                "{{\n  a: {wide} b,\n  c:\n    [\n      {}\n        abcd\n    ]\n}}",
+                word(14)
+            ),
+        ),
+        (
+            format!("{{{wide} a: b, ? [c] : {}}}", word(16)),
+            format!(
+                "{{\n  {wide} a: b,\n  ? [ c ]\n  : {}\n    abcd\n}}",
+                word(15)
+            ),
+        ),
+        (
+            format!("[{wide} {{a: {}}}]", word(16)),
+            format!(
+                "[\n  {wide} {{\n      a: {}\n        abcd\n    }}\n]",
+                word(15)
+            ),
+        ),
+    ] {
+        check_name(&yaml, &name);
+    }
     let word = "a".repeat(90);
     check_name(
         &format!("[a {word} b c, b]"),
@@ -631,7 +833,21 @@ fn names_of_keys_have_lines() {
             "{\n  a:\n    # n\n    1,\n  b: 2\n}",
         ),
         ("? a:\n\n    - 1\n", "{\n  a:\n\n    [ 1 ]\n}"),
+        ("? - - a # n\n", "[\n  [\n      a # n\n    ]\n]"),
+        ("? - a: 1 # n\n", "[\n  {\n      a: 1 # n\n    }\n]"),
+        (
+            "? a:\n    - 1 # n\n",
+            "{\n  a:\n    [\n      1 # n\n    ]\n}",
+        ),
+        (
+            "? a:\n    - 1 # n\n  b: 2\n",
+            "{\n  a:\n    [\n      1 # n\n    ],\n  b: 2\n}",
+        ),
         ("? [&a#b c]\n", "[ &a#b c ]"),
+        ("? [x,\n &a#b c]\n", "[ x, &a#b c ]"),
+        ("? [\"-\", '?']\n", "[ \"-\", '?' ]"),
+        ("? -\n\n  - b\n", "[ , b ]"),
+        ("? -\n  # n\n  - b\n", "[\n  , # n\n  b\n]"),
         ("? [!t [b], &x {b: 1}]\n", "[ !t [ b ], &x { b: 1 } ]"),
         ("? b\":: c\n", "{ 'b\":': c }"),
         (
@@ -639,8 +855,25 @@ fn names_of_keys_have_lines() {
             "[ -.inf, .inf, 0.1 ]",
         ),
         ("? {a: &x }\n", "{ a: &x  }"),
+        ("? {-: a}\n", "{ \"-\": a }"),
+        ("? [?: a]\n", "[ { \"?\": a } ]"),
     ] {
         check_name(yaml, name);
+    }
+}
+
+/// Unlike a text of that length. By the package `yaml`.
+#[test]
+fn long_aliases_in_names_of_keys_stay_whole() {
+    for (anchor, alias) in [(1, 81), (59, 77), (61, 30), (90, 90)] {
+        let (anchor, alias) = ("b".repeat(anchor), "a".repeat(alias));
+        let yaml = format!("a: &{alias} value\n? [&{anchor} b, *{alias}]\n: 1\n");
+        let name = format!("[\n  &{anchor} b,\n  *{alias}\n]");
+        assert_eq!(
+            read(&yaml),
+            format!("{{a: \"value\", {name}: 1}}"),
+            "{yaml}"
+        );
     }
 }
 

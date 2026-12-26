@@ -100,6 +100,9 @@ Found in the captures, by #316. `tools/ofm-compare` compares each byte with them
   refused, and the caller can allow less (`Options::most_html`). While it grows there can be two
   copies, so 256 MiB, and up to 12 more for the directions of cells. Without the memory for it, or for a language as long as the note, the writer
   returns an error. It never aborts.
+- **Each request for memory can be refused**, in the parser, the writer and the metadata, and `tests/memory.rs` lets each one fail
+  in turn. So `str::to_lowercase`, `nfc`, `collect` into a new list, `format!` and `shrink_to_fit` are not used there: `case.rs` and `wikilink::normal` do it
+  themselves. A `Resolver` has no way to say that it has no memory, so `Files` aborts then.
 - **Metadata.** `sections` is left out if a note has no block. The section `yaml` is always there,
   but `frontmatter`, `frontmatterPosition` and `frontmatterLinks` only if the YAML is a mapping that
   is not empty. The library also gives the text of the YAML and its place, and why it has no properties: there are none,
@@ -297,9 +300,10 @@ line ending or not. An empty last line of a container is only the ending of the 
 **`listItems` in the metadata** follow a rule that no document gives. It fits all captured notes with lists but
 one, see above, and those with comments, maths, footnotes and block ids, which have more to it. An item
 with one block or none is as in the tree, and so has the line ending before a blank line. With more, it ends
-with its last block, or with the one before, if the last is a list. `parent` is the line of the item above
-only in this last case. Otherwise it is the line where the list starts, as a negative number, and -1 for
-line 0. The box of a task counts as something before a list, but not as the end of the item, see "Tasks".
+with its last block. But if it has two parts or more, and lists at the end, it is their `parent`, that of all that stand there
+together, and it ends with the block before them. The box of a task is a part, though not one to end with, and so is a block that the page does not
+show, such as a definition. A list that is not at the end, or all that its item has, counts as one that is in none: its `parent` is
+the line where it starts, as a negative number, and -1 for line 0. That is by 79 captures that come with batch 12 of #309.
 
 **Time needs a budget too.** Each level looks at all lines again, and a line without a marker belongs to all
 levels above it. So the work is bounded by the lines times the levels, and not by the note: 1 MiB of `b`
@@ -329,9 +333,10 @@ again and again is a link in a link, because each `</a>` switches links on again
 made for this has more than one.
 
 Obsidian has no limit of its own that shows: it reads 1,000 quotes in one another and 110 lists, and does not
-index a note with 10,000 quotes or 1,000 lists (`large-inputs/boundary-nested-…`). But a browser puts elements that are more than 512 deep beside each other, and 400
+index a note with 10,000 quotes or 1,000 lists (`large-inputs/boundary-nested-…`). It also has all of 300 callouts, below one another and in titles, by captures that come with batch 12 of #309. But a browser puts elements that are more than 512 deep beside each other, and 400
 blocks, 100 inlines and what is around a page stay just below that. The time does not decide the number, as the
-budget is on the work itself. So a note with more than 400 quotes looks different, and that is chosen.
+budget is on the work itself. So a note with more than 400 quotes, 200 callouts or 133 callouts in titles looks different, and that is chosen. In Obsidian the page
+of such callouts is broken from 256 and 171 on, because each is two elements, or three in a title.
 
 **The budget of work holds everywhere**: 16 Mi bytes to look at, and 128 for each byte of the note. It is asked for
 at each block, at each line of a block and at each place of a text (`Steps::are_too_many`). Whoever asks stops, and
@@ -637,20 +642,22 @@ remark-parse 8 has them, but others. By `handwritten/task-list-items`, `interact
   The character is a node of its own, `TaskMark`, the first child of its item, because #326 changes it in the file.
 - **On the page** the checkbox is in the paragraph that the item starts with. Before anything else, or without anything, it is on a line of its own. `data-task` is empty for all white space, and only the
   space is not done. A list is `contains-task-list` if one of its own items is a task.
+  What the page does not show counts there, so with `- [ ] [a]: b` it is alone, also if text comes below that.
 - **In the metadata** an item has `task`, the character as it is. With `- [ ] - a` the inner item is below the outer one, unlike in `- - a`.
 
 ### Callouts
 
-remark-parse 8 has none. By `handwritten/callouts`, `interactions/in-callouts` and `in-callout-titles`, and captures that come with batches 5 and 11 of #309. `callout.rs` has the mark, the kinds and
+remark-parse 8 has none. By `handwritten/callouts`, `interactions/in-callouts` and `in-callout-titles`, and captures that come with batches 5, 11 and 12 of #309. `callout.rs` has the mark, the kinds and
 their icons:
 
-- **A quote is one if its content starts with the mark on its first line**: `[!`, a kind, `]`, at most one `+` or `-`, and then a space, a tab or the end of the line. Nothing can be before it, not even a second space or a
+- **A quote is one if its content starts with the mark on its first line**: `[!`, a kind, `]`, at most one `+` or `-`, and then white space, also U+00A0, or the end of the line. Nothing can be before it, not even a second space or a
   comment. So `[!note](a)`, `[!note]a`, `[!note]+-` and `[![[a]]]` are none, and stay what they are in a quote. Which lines a callout has is the rule of quotes, also for those without a `>`. A second mark in it is text.
-- **The kind is all up to the first `]`**, but not nothing. Neither an escape nor anything else is read in it. The page has it in lower case, without white space around it, and with a `-` for each space. What is behind the first `|` is its metadata.
-- **The title is the rest of the line, without one space or tab, and is read as if it was all of a note.** So nothing in it goes on in the next line, a `# ` starts a heading, and a `- [ ] ` a list with a task. A paragraph there has no element.
-  Without a title the page has the kind, with a space for each `-` and a capital letter, and the direction is on another element.
+- **The kind is all up to the first `]`**, but not nothing. Neither an escape nor anything else is read in it. The page has it in lower case, without white space around it, and with one `-` for all white space between two words. Lower case is that of JavaScript, where a sigma ends a word as `ς`. What is behind the first `|` is its metadata, as it stands.
+- **The title is the rest of the line, without the first white space, and is read as if it was all of a note.** So nothing in it goes on in the next line, a `# ` starts a heading, and a `- [ ] ` a list with a task. A paragraph there has no element.
+  Without a title, or with only white space, the page has the kind, with a space for each `-` and a capital letter, and the direction is on another element. A letter beyond U+FFFF stays small, because
+  JavaScript changes half of it. A title that is there but shows nothing, such as `^b`, `[a]: b` or `%% a`, stays empty.
 - **The lines below start a new block**: a line of `===` is text, and a table can start. Their paragraphs have a direction, unlike those in a quote.
-- **Without anything below but empty lines** there is no element for the content, and no arrow to fold it. With `-` it is closed at first.
+- **Without anything below but empty lines** there is no element for the content, and no arrow to fold it. What the page does not show is something. With `-` it is closed at first.
 - In the metadata it is a section, `callout`, if it is one of the outermost blocks. An id at the end of its title or of its content names it, and its headings are none of the note.
 
 In the tree a callout has its kind, its metadata, its title and its content as nodes, each if it is there. The loop of `blocks` reads the title and the content one after the other, as `Open::Callout`, so a callout in a title takes no stack.
@@ -731,6 +738,7 @@ So `tools/ofm-compare` does not compare a note that has two `$` anywhere, and th
   paragraph. The first of the two counts, by `math/boundary-block-comment-across-the-end` and `comments/boundary-open-math-block-within`.
 - **A block ends only at the end of a line**, unlike a comment: at the next such mark with nothing but spaces after it. Text can be before it. With text or a tab after it, it is
   a part of the maths, which then often has all of the note, the quote or the item. That is what Obsidian does. Without an end it does the same.
+- **It needs a line ending behind the line that opens it**, one that belongs to the same block. So a `$$ a` that is all of a callout's title is text, and so is a `$$` in an item with only blank lines below, which are not part of that. An open `%%` needs none.
 - **It interrupts** a paragraph and a table, and it ends a quote. But below a line of a list it stays in the item, also without any indentation, and so does what follows it.
 - **Its LaTeX** is what is between the marks, without the spaces after the first one or before the second, and without the line endings next to them. Blank lines at the end
   stay, with their endings, but of an even number of them one goes. A line with spaces or a tab is not blank. U+00A0 is the six characters `&nbsp;` in the LaTeX, for which MathJax has an error.
@@ -751,7 +759,7 @@ remark-parse 8 can read some, but differs, and it is not what these rules are fr
 
 - **A label** goes from `[^` to the first `]`, also behind a backslash. It has at least one character, and no space, tab or line ending. U+00A0 can be in it, and so can `[`, `*` and a backtick.
   Labels are compared in lower case, not without case: `ß` is not `SS`.
-- **`[^a]` is a reference**, whether or not there is something for it, `Document::footnote` knows. A link counts before it, a reference to a link after it. `![^a]` is a `!` and a reference. `[a][^b]` is text, all of it, but `[^a][^b]` is two references.
+- **`[^a]` is a reference**, whether or not there is something for it, `Document::footnote` knows. A link counts before it, a reference to a link after it. `![^a]` is a `!` and a reference. `[a][^b]` is text, all of it, also if there is a definition of `a` or of `^b`, but `[^a][^b]` is two references.
 - **`[^a]:` starts a definition**, up to three spaces in, and has blocks. It interrupts no paragraph, nor is it one if a line of `=` or `-` below makes it a heading. Of two with the same
   label **the last counts**, unlike with links. It can be in a quote, an item, or another definition.
 - **What goes on with a definition:** right below one of its lines, any line that could not end a paragraph, even behind a heading or code. So a list, a quote, a fence or HTML ends it if it is not further in, and so do a table,
@@ -766,6 +774,7 @@ remark-parse 8 can read some, but differs, and it is not what these rules are fr
   `footnote.rs` finds the numbers in one walk, for the page and for the metadata.
 - Each has links back to all of its references, in its last paragraph, if it ends with one. Code that ends a definition and has no closing fence gets one more line ending, by `in-footnotes/code-block--unclosed-after-blank-line` and `boundary-note-definition-fence-not-indented`.
 - **What is in one with its text in place has a second list**, with other elements and with numbers of its own. The first list and the numbers know nothing of it.
+  A definition that is in both has the links of the first list in the second one too, and then one more with `↩`, however often it is referred to in there, by five captures that are not in the corpus yet.
 - The ids end with 16 hexadecimal digits, which Obsidian draws for each page. Here they are an option. **For #325: whoever shows several pages at once must give each another number**, or links lead to the footnotes of
   another page. The ids of the second list have none, not in Obsidian either.
 - In a link, a reference ends that link, like another link in it, and also the `sup` around itself.
@@ -794,8 +803,9 @@ of the package are there too, so they are rules here:
 - `? a` with a list below has only the key, and the list is dropped.
 - An unclosed text whose last character is an escaped quote ends there: `a: "b\"`, and `a: 'two / empty: ''`.
 - A key in brackets behind a blank line or a comment is malformed, but not as the first key, or below a key without a value.
-- A tab alone on the line below a key without a value is malformed.
-- A comment without a space, `#b`, between a key and its text lets that go on as far out as the comment is. So `a: / #b / __c / d: 1` is malformed, and with `# b` it is not. Obsidian does the same, by the captures of batch 9 of #309.
+- A tab alone on the line below a key without a value is malformed, if it is no further in than the key and another key of the same mapping follows. So is a last line of white space, below blank lines and comments too, if its tab is no further in than the key. That is by the package, and no capture has it.
+- A comment without a space, `#b`, between a key and its text lets that go on as far out as the comment is. So `a: / #b / __c / d: 1` is malformed, and with `# b` it is not. Obsidian does the same, by `properties/malformed-yaml-comment-touching-below-key` and its neighbours.
+  Any comment that is right below an empty line, at the start of its line, does so too: `a:`, an empty line, `# b`, `  c`, `d: 1`, by a capture that is not in the corpus yet. With a CRLF it does not, by the package.
 - An alias counts: a hundred of one anchor are too many, and one in an anchor counts for each alias of that. So does an empty value, but not a list or a mapping without any text in it, such as `[]`.
 - A key that is a list or a mapping is written out as `[ a, b ]`, with its anchors and tags, its numbers as they stand, and in lines if it is wider than 80, or has comments or blank lines, which it keeps.
   Its long texts are broken at spaces, and in double quotes also in a word, with a `\` at the end of the line. `title: {{…}}` with a long template is such a key.
@@ -806,12 +816,27 @@ The package was run, and **its source was not read**. `tools/ofm-compare` compar
   And in double quotes, a line ending is written as `\n`. The package has a blank line for it if the text is longer than 40.
 - In such a name that is 20 or more lists deep, the package writes `undefined` into texts in double quotes. That is a mistake of it which no note needs.
 - What is dropped after a key with a `?` is not looked at, but for whether it is a mapping, because a `:` below that is dropped with it. So a mistake in it is none. The package sees some.
+  But what is right behind a key in quotes or a key of lines, as in `? "a" b`, is malformed. The package drops it.
+- A tab can be before a `:` without a key if enough spaces are before the tab: `a: 1`, and ` `, a tab and `: c` below. Here that is malformed.
+- An anchor or a tag takes room from the first line of a text also if it is before a list around that text, or before an item to its left, by a capture that is not in the corpus yet. In a mapping, one before a key does so in the value. But a long key without a value behind such a key is not broken by the package, and is here.
 - The tags `!!set`, `!!omap`, `!!binary` and `!!timestamp` do nothing here, as in Obsidian. Half a surrogate pair is U+FFFD, as Rust has none. Obsidian has the half.
 - A value that has an alias for itself, as in `a: &x [*x]`, is malformed. The package gives a list that contains itself, and Obsidian never indexes that note.
 - Lists and mappings can be 511 deep. The package has 1,000 and not 2,000. **Obsidian has no fixed limit**: it depends on what it read before, and looks like a stack that is used up. By captures it always
   has 300 and never 1,000, and alone in a vault 386 in brackets and 456 on lines. So no fixture should be between these two. Ours is a number, because nothing here calls itself. It is far below what a serializer that does call itself can take.
 
-On random characters, a few texts in a million differ otherwise, such as `a: | :`, which has an empty text and an empty key there.
+On random characters, a few texts in a million differ otherwise, such as `a: | :`, which has an empty text and an empty key there. **So a seed can fail without a new mistake.** Of 200,000 texts, seed 2 has one, `?  1|`, `  [&`, a blank line, `? : ?*`, `  #`,
+and seed 9 has two: `#-#`, `?`, `- >`, `  :   `, and `? :`, `- a{:`, `  'a`, `:`. All are about a `?` with nothing or a `:` behind it, and no note needs them.
+
+On changed properties of the corpus, four to nine texts in 20,000 differ. The tool does not know these by name, so it fails with many texts. No capture has them:
+
+- A comment behind a tab at the start of a line, between a key and its text, seems to count as one without a space does: `a:`, a tab and `# b`, `  c`, `d: 1`. Here it does not.
+- A key in brackets can be behind one comment that is further in than the key, if nothing else is between: `a: 1`, ` # n`, `[b]: c`. Here that is malformed.
+- A mapping in brackets that starts with one, as in `{{b}` and `}: a` below, can be a key if only the last bracket is on another line. Here that is malformed.
+- `a: |+` with spaces alone on the last line is a line ending in the package, and an empty text here.
+- `title: &a` with `  &b : text` below is an error in the package. Here the key is nothing: `{"title":{"":"text"}}`.
+- `? [!!str [x]]` has `undefined` in its name in the package, and `[ !!str [ x ] ]` here.
+- A `?` with nothing behind it in the name of a key, as in `? [?` and `]` below, has a line for itself and a blank one before it in the package, and is `[ { ? } ]` here.
+- Most of the others have a mistake in what is dropped after a key with a `?`, where the reason above does not match the text.
 
 **Budgets**, in `yaml::BUDGET`: 2²⁰ steps and 64 more for each byte, 2²⁰ values, fewer than 512 lists and mappings in one another, 100,000 values that
 aliases stand for, 1 MiB for the names of keys that are not texts, and a limit for the texts of links, which repeat the names of all keys around them. Beyond them a note has no properties, as with malformed YAML, and all
@@ -971,24 +996,14 @@ then.
 | remark-parse 8, or a guess | Question, with a text that shows it |
 |---|---|
 | By the order in the note | Which number has a footnote that is first referred to in a definition above the text? `[^1]: a[^2]`, a blank line, `[^2]: b`, a blank line, `c[^1]` |
-| All links back to a definition that is in both lists are in the second one too | `boundary-note-inline-with-reference-defined-as-inline-only` alone, `a^[b[^1]] c[^1]` with `[^1]: d`. And if the definition ends with a list? |
+| The links back of a definition in both lists stand in its last paragraph, as elsewhere | A definition that is in both lists and ends with a list or with code: `a[^1] b^[c[^1]]` with `[^1]: - d` |
 | The label, as elsewhere | A reference in a footnote with its text in place that leads nowhere: `a^[b[^9]]` |
-| The same number and the same id again | Two references to one footnote in one with its text in place: `a^[b[^1] c[^1]]` with `[^1]: d` |
 | A `!`, a reference and `[b]` | `![^1][b]` with `[^1]: c` and `[b]: d` |
 | Blank | Is a line of U+00A0 blank in a definition? `[^1]: a`, a line of U+00A0, `b` |
-| By the space that the box takes, four more make code | `- [ ]     a`, and `- [ ] ` with a tab and `a` |
-| What the page does not show counts as nothing, so the checkbox is before `c`, or alone | Where is the checkbox if the first block is not on the page? `- [ ] [a]: b` with `  c` below; `- [ ] [a]: b` alone; `- [ ] %%`, `  a`, `  %%` |
-| Any character of UTF-16, and white space as in JavaScript | U+FEFF in the box: `- [\uFEFF] a` |
-| So it is with `-` | A callout with `+` and nothing below: has it `is-collapsible`, and an arrow? `> [!note]+ a` |
-| It has no content then, so no element, no arrow, and is not closed | Content that is not on the page: `> [!note]- a` with `> [b]: c` below; with `> %%b%%`, which has a paragraph; with `> ^b`; with `> %%`, `> b`, `> %%` |
-| What is left after one space is a title, which is empty | A title of spaces: `> [!note]` and three spaces, with `> b` below |
-| Only a space or a tab ends a mark, as with a box | `> [!note]`, U+00A0, `a` |
-| Each space is a `-`, and other white space stays | White space in a kind: `> [!a  b] c`; with a tab in it; with U+00A0 in it |
-| As in JavaScript, but a sigma at the end of a word is `σ` | Letters that change their number in lower or upper case, without a title: `> [!ßa]`; `> [!İa]`; `> [!ΑΣ]`; a letter beyond U+FFFF, `> [!𐐀a]` |
-| The metadata keeps its case | `> [!note\|Ab] c` |
-| As after any other block, so a line ending and no space | The end of an item whose last block is a callout with only a title: `- > [!note] a` |
-| Nothing, and the id names the callout | An id that is all of the title: `> [!note] ^b` with `> c` below |
-| Any block can be there, also one that has no end | Titles that start other blocks: `> [!note] %% a` and `> [!note] $$ a`, each with `> b` below; `> [!note] > a`; `> [!note] > [!tip] a`; `> [!note] ***`; `> [!note] [a]: b`; `> [!note]` and five spaces before `a` |
+| All white space of JavaScript ends the mark, and is no title | White space behind the mark of a callout that is neither a space, a tab nor U+00A0: `> [!note]`, U+2003, `a`; and `> [!note] ` with U+00A0 alone |
+| Only white space becomes one `-`, not what is beside it | `> [!a - b] c` |
+| It is above the text, as without the blank line | A checkbox before what the page does not show, in a loose list: `- [ ] [a]: b`, a blank line, `  c` |
+| Nowhere a line ending, nowhere maths. Only a quote that a `$$` could end does not look for the end of the item that it is in | Maths that opens in the last line of its block: `$$ a` without a line ending; `> $$ a`; `a` and `$$ b` without a line ending; `- > a` with `  $$ b` below |
 
 What wins where Obsidian's own syntax meets the rest, `%%`, `$` and `==` against emphasis, code,
 links and tables, is for #314.

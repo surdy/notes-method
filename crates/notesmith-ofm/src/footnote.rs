@@ -171,14 +171,15 @@ impl Notes {
         steps: &mut Steps,
     ) -> Result<Option<Place>, Refusal> {
         let is_asked = |bracket: &Bracket| bracket.start == open.at;
-        if self.count == 0 || !self.find(open.at, steps).is_some_and(is_asked) {
+        // Those of the block before are all before it.
+        if !self.find(open.at, steps).is_some_and(is_asked) {
             if self.count >= MOST_READ {
                 return Ok(None);
             }
             self.count += 1;
             self.read(content, open, steps)?;
         }
-        let bracket = self.brackets.get(self.next).filter(|it| is_asked(it));
+        let bracket = self.brackets.get(self.next);
         let bracket = bracket.filter(|it| it.close < content.end.at);
         Ok(bracket.map(|it| Place {
             line: it.line as usize,
