@@ -160,6 +160,8 @@ Notesmith also says when it could not look at everything: with more than 1,000 f
 - If another process keeps the folder of the file locked for more than two seconds, for example because it hangs, the write goes on without waiting any longer.
 - Commands in the terminal, and the agent's own tools, do not go through this check.
 
+Notesmith's own tools for notes have [a check of the same kind](mcp.md#replacing-a-note).
+
 **Settings folders are out of reach for this file access.** The agent can neither read nor write anything in `.notesmith`, `.obsidian` and `.git` through it, wherever in the vault they are, and also not by another spelling or an ordinary link to them. Links to other folders outside the vault are followed. Notesmith does not search the whole vault for unusual links: if a settings folder in a subfolder is itself a link, another link to the same place is not recognized, and neither is every hard link to a file in a settings folder.
 
 **This does not limit commands.** A command in the terminal runs with your rights. It starts in the vault, but it can read and change these folders and everything else that you can. The same goes for the agent's own tools, whether this setting is on or off. Notesmith does not ask before it runs a command or writes a file for the agent; the agent program asks if it is made to. Leave this setting off if the agent should not have that much.

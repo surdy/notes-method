@@ -746,7 +746,11 @@ Replace a note's content.
 ```bash
 notesmith note put General/Follow\ Up.md --content "# Replaced"
 printf '# Replaced from stdin\n' | notesmith note put General/Follow\ Up.md --from-stdin
+notesmith note put General/Follow\ Up.md --content "# Replaced" --expected-hash 2d7d0d...
 ```
+
+This replaces whatever the note has now. With `--expected-hash`, the note is replaced only if it
+still has the text with this hash, which `notesmith --format json note get` shows.
 
 ### `note append`
 
