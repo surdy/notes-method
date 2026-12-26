@@ -158,6 +158,9 @@ struct GetNoteParams {
 struct UpdateNoteParams {
     path: String,
     content: String,
+    /// Required, but a client that does not know it gets an error that says what to do.
+    #[serde(default)]
+    expected_hash: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -399,7 +402,10 @@ impl NotesmithMcp {
             ),
             tool_definition(
                 "get_note",
-                scoped("Read a note by vault-relative path"),
+                scoped(
+                    "Read a note by vault-relative path. Gives its whole text as `content`, \
+                     frontmatter included, and the `hash` of that text, which `update_note` needs",
+                ),
                 json!({
                     "type": "object",
                     "properties": {"path": {"type": "string"}},
@@ -409,14 +415,25 @@ impl NotesmithMcp {
             ),
             tool_definition(
                 "update_note",
-                scoped("Replace a note's content"),
+                scoped(
+                    "Replace the whole text of a note that exists, frontmatter included. Read it \
+                     with `get_note` first, make your change in the text that it gives, and send \
+                     its `hash` as `expected_hash`. If somebody changed the note since, nothing \
+                     is replaced and you get an error: read it again then. The result has the new \
+                     `hash` for your next update. To only add text use `append_to_note`, and for \
+                     a section between markers `update_managed_section`",
+                ),
                 json!({
                     "type": "object",
                     "properties": {
                         "path": {"type": "string"},
-                        "content": {"type": "string"}
+                        "content": {"type": "string", "description": "The whole new text of the note"},
+                        "expected_hash": {
+                            "type": "string",
+                            "description": "The `hash` from `get_note`, `create_note` or your last `update_note` of this note"
+                        }
                     },
-                    "required": ["path", "content"],
+                    "required": ["path", "content", "expected_hash"],
                     "additionalProperties": false
                 }),
             ),
@@ -449,7 +466,7 @@ impl NotesmithMcp {
                         },
                         "expected_hash": {
                             "type": "string",
-                            "description": "Optional hash of the note as last read; a mismatch is a write conflict rather than a silent overwrite"
+                            "description": "Optional `hash` of the note as you read it; if the note has changed since, nothing is replaced. Without it, the section is replaced in the note as it is now, and the result has no `hash`"
                         }
                     },
                     "required": ["path", "section_id", "content"],
@@ -458,7 +475,10 @@ impl NotesmithMcp {
             ),
             tool_definition(
                 "append_to_note",
-                scoped("Append content to an existing note"),
+                scoped(
+                    "Append content to an existing note. This keeps what others changed in it, \
+                     so the result has no `hash`: read the note before you use `update_note`",
+                ),
                 json!({
                     "type": "object",
                     "properties": {
@@ -560,7 +580,9 @@ impl NotesmithMcp {
                 scoped(
                     "List non-example fact-memory notes with stable structured \
                      fields. Defaults to active facts; when `scope` is \
-                     supplied it includes `scope: user` plus the exact scope",
+                     supplied it includes `scope: user` plus the exact scope. \
+                     An entry can leave out some of the note, so it has no \
+                     `hash`: read the fact with `get_note` before you change it",
                 ),
                 json!({
                     "type": "object",
@@ -616,7 +638,8 @@ impl NotesmithMcp {
                 scoped(
                     "Preview or apply an optimistic update to an existing \
                      `type: fact` note under `facts/`. Requires a fresh \
-                     `expected_hash`; claim-changing updates preview similar \
+                     `expected_hash`: read the fact with `get_note` first and \
+                     send its `hash`; claim-changing updates preview similar \
                      active facts before writes. Applying requires \
                      `confirm_apply: true` plus the fresh process-bound \
                      `preview_token` returned by the preview; regenerate it \
@@ -659,7 +682,8 @@ impl NotesmithMcp {
                      fact note. The preview returns the proposed replacement \
                      path/content and similar active-fact candidates; applying \
                      requires `confirm_apply: true`, a fresh process-bound \
-                     `preview_token`, and the current fact `expected_hash`; \
+                     `preview_token`, and the current fact `expected_hash` \
+                     (the `hash` from `get_note`, so read the fact first); \
                      regenerate the token after daemon restart",
                 ),
                 json!({
@@ -692,7 +716,8 @@ impl NotesmithMcp {
                 scoped(
                     "Hard-delete a fact note for mistakes or sensitive material. \
                      Requires `confirm_delete: true` and a fresh \
-                     `expected_hash`; example facts are rejected",
+                     `expected_hash` (the `hash` from `get_note`, so read the fact \
+                     first); example facts are rejected",
                 ),
                 json!({
                     "type": "object",
@@ -996,7 +1021,9 @@ impl ServerHandler for NotesmithMcp {
                 .enable_resources()
                 .build(),
             instructions: Some(
-                "Use Notesmith tools to read, create, search, route, and update vault notes."
+                "Use Notesmith tools to read, create, search, route, and update vault notes. \
+                 Before `update_note`, read the note with `get_note` and send its `hash` as \
+                 `expected_hash`."
                     .to_string(),
             ),
             ..Default::default()
@@ -1050,10 +1077,15 @@ impl ServerHandler for NotesmithMcp {
             "get_note" => self.handle_tool_call::<GetNoteParams, _>(request.arguments, |params| {
                 self.ops.get_note(&params.path)
             }),
-            "update_note" => self
-                .handle_tool_call::<UpdateNoteParams, _>(request.arguments, |params| {
-                    self.ops.update_note(&params.path, &params.content)
-                }),
+            "update_note" => {
+                self.handle_tool_call::<UpdateNoteParams, _>(request.arguments, |params| {
+                    self.ops.update_note(
+                        &params.path,
+                        &params.content,
+                        params.expected_hash.as_deref(),
+                    )
+                })
+            }
             "update_managed_section" => self.handle_tool_call::<UpdateManagedSectionParams, _>(
                 request.arguments,
                 |params| {
@@ -1690,6 +1722,25 @@ mod tests {
         assert_eq!(schema["properties"]["expected_hash"]["type"], "string");
         assert_eq!(schema["required"], json!(["path", "section_id", "content"]));
         assert_eq!(schema["additionalProperties"], json!(false));
+    }
+
+    #[test]
+    fn update_note_tool_asks_for_the_hash_and_says_where_it_is_from() {
+        let temp_dir = TempDir::new().unwrap();
+        let mcp = build_test_mcp(temp_dir.path());
+        let tool = mcp.get_tool("update_note").unwrap();
+        let schema = tool.input_schema.as_ref();
+        assert_eq!(schema["properties"]["expected_hash"]["type"], "string");
+        assert_eq!(
+            schema["required"],
+            json!(["path", "content", "expected_hash"])
+        );
+        assert!(tool.description.unwrap().contains("`get_note`"));
+
+        // A client that does not know the parameter gets as far as the error that explains it.
+        let known: UpdateNoteParams =
+            serde_json::from_value(json!({"path": "n.md", "content": "x"})).unwrap();
+        assert!(known.expected_hash.is_none());
     }
 
     #[test]

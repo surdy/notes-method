@@ -3,7 +3,7 @@
 
 use notesmith_ofm::html::{Options, write};
 use notesmith_ofm::metadata::{Metadata, Named, Position, extract};
-use notesmith_ofm::{Kind, NoFiles, parse};
+use notesmith_ofm::{DEEPEST_BLOCK, DEEPEST_INLINE, Kind, NoFiles, parse};
 
 const BUTTON: &str = r#"<button class="copy-code-button"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="svg-icon lucide-copy"><rect x="8" y="8" width="14" height="14" rx="2" ry="2"></rect><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"></path></svg></button>"#;
 
@@ -133,6 +133,9 @@ fn labels() {
     for label in ["", "b c", "b\tc", "b\nc"] {
         assert!(!is_one(label), "{label}");
     }
+    check("a[^]\n\n[^]: b\n", "<p>a[^]</p>\n<p>[^]: b</p>");
+    // The label of the first one would end behind the emphasis, and the second is empty.
+    check("*[^b*[^]\n", "<p><em>[^b</em>[^]</p>");
     // The first `]` ends one, also behind a backslash.
     check("a[^b\\]c]\n", "<p>a(?b\\)c]</p>");
     check("a[^&amp;]\n", "<p>a(?&amp;amp;)</p>");
@@ -145,6 +148,36 @@ fn labels() {
         "a[^\u{130}]\n\n[^i\u{307}]: b\n",
         "<p>a(1:i\u{307})</p>|<1><p>b^1</p>",
     );
+}
+
+/// Nothing is lost if there is no level left for one.
+#[test]
+fn a_definition_that_is_too_deep_is_text() {
+    let is_one = |depth: usize| {
+        let source = format!("{}[^1]: b\n", ">".repeat(depth));
+        let note = parse(&source).unwrap();
+        let has = |kind, text: &str| {
+            note.walk()
+                .any(|id| note.kind(id) == kind && note.source(id) == text)
+        };
+        let is_one = has(Kind::FootnoteDefinition, "[^1]: b");
+        assert!(is_one != has(Kind::Paragraph, "[^1]: b"), "{depth}");
+        is_one
+    };
+    let found: Vec<_> = (DEEPEST_BLOCK - 3..=DEEPEST_BLOCK).map(is_one).collect();
+    assert!(found[0] && !found[3], "{found:?}");
+}
+
+#[test]
+fn a_reference_that_is_too_deep_is_text() {
+    let is_one = |depth: usize| {
+        let source = format!("{}[^1]{}\n", "^[".repeat(depth), "]".repeat(depth));
+        let note = parse(&source).unwrap();
+        note.walk()
+            .any(|id| note.kind(id) == Kind::FootnoteReference)
+    };
+    assert!(is_one(DEEPEST_INLINE));
+    assert!(!is_one(DEEPEST_INLINE + 1));
 }
 
 #[test]
@@ -224,6 +257,12 @@ fn where_definitions_start() {
     }
     check("a[^1]\n\n[^1]:     b\n", "<p>a(1)</p>|<1><p> b^1</p>");
     check("a[^1]\n\n[^1]:\nb\n", "<p>a(1)</p>\n<p>b</p>|<1>^1");
+    // No capture, as `remark-parse`.
+    check("a[^1]\n\n[^1]: \nb\n", "<p>a(1)</p>\n<p>b</p>|<1>^1");
+    check(
+        "a[^1]\n\n[^1]: b\n     \nc\n",
+        "<p>a(1)</p>\n<p>c</p>|<1><p>b^1</p>",
+    );
     check("a[^1]\n\n[^1] : b\n", "<p>a(?1)</p>\n<p>(?1) : b</p>");
     assert!(short("a[^1]\n\n    [^1]: b\n").starts_with("<p>a(?1)</p>\n<pre>"));
     // Not in a paragraph.
@@ -299,6 +338,10 @@ fn what_goes_on_with_a_definition() {
         button("a[^1]\n\n[^1]: ```\n    b\n    ```\n"),
         open("").replace("\n\n</code>", "\n</code></pre>^1")
     );
+    // Other code has its one line ending, and so has an open fence without any text. Guesses.
+    let code = |source: &str| button(&format!("a[^1]\n\n[^1]: {source}\n"));
+    assert!(code("b\n\n        c").ends_with("<p>b</p><pre><code>c\n</code></pre>^1"));
+    assert!(code("~~~js").ends_with("is-loaded\"></code></pre>^1"));
     // Fences that are not further in end it, and start code of their own.
     check(
         "$$\nb\n$$\nc",
@@ -346,6 +389,11 @@ fn footnotes_in_the_text() {
     for (source, inside, after) in [
         ("a^[b `]` c] d", "b <code>]</code> c", " d"),
         ("a^[b ``]`` c] d", "b <code>]</code> c", " d"),
+        (
+            "a^[b ``c]`` `d]` ``e]`` `f]` g] h",
+            "b <code>c]</code> <code>d]</code> <code>e]</code> <code>f]</code> g",
+            " h",
+        ),
         ("a^[b \\] c] d", "b ] c", " d"),
         ("a^[b \\[ c] d", "b [ c", " d"),
         ("a^[b [c](d]e) f] g", "b [c](d", "e) f] g"),
@@ -367,6 +415,8 @@ fn footnotes_in_the_text() {
             &format!("<p>{}</p>", text.replace('\\', "")),
         );
     }
+    // The line break before it on the page is none of its own.
+    assert!(short("a^[ b]\n    ").contains("<1> b^1"));
     check("*a^[b* c] d\n", "<p><em>a^[b</em> c] d</p>");
     check("a^[b\n\nc]\n", "<p>a^[b</p>\n<p>c]</p>");
     check("a^[b\n- c] d\n", "<p>a^[b</p>\n<ul>\n<li>c] d</li>\n</ul>");
@@ -381,6 +431,15 @@ fn footnotes_in_the_text() {
         "a[^1] b^[c]\n\n[^1]: d^[e]\n",
         "<p>a(1) b(2:[inline1)</p>|<1><p>d(3:[inline2)^1</p></li>\n<2>c^2</li>\n<3>e^3",
     );
+    // A table is not alone then: footnotes/boundary-note-reference-in-cell
+    let table = "<table>\n<thead>\n<tr>\n<th>a(1)</th>\n</tr>\n</thead>\n</table>";
+    check(
+        "| a[^1] |\n| - |\n\n[^1]: b\n",
+        &format!("{table}|<1><p>b^1</p>"),
+    );
+    // Each block has its own count of how often its brackets are read again.
+    let blocks: String = (0..10).map(|at| format!("a^[note{at}]\n\n")).collect();
+    assert_eq!(page(&blocks).matches("<li").count(), 10);
     assert!(short("| a^[b\\|c] |\n| - |\n").ends_with("|<1>b|c^1"));
 }
 
@@ -416,6 +475,14 @@ fn footnotes_in_footnotes_in_the_text() {
     check(
         "a^[b^[c] d] e\n",
         &format!("<p>a(1:[inline0) e</p>|<1>b{inner} d^1{}", list("c")),
+    );
+    // More than one block has its elements. A guess.
+    check(
+        "a^[b[^1]]\n\n[^1]: c\n\n    d\n",
+        &format!(
+            "<p>a(1:[inline0)</p>|<1>b{inner}^1{}",
+            list("<p>c</p><p>d</p>")
+        ),
     );
     assert_eq!(
         metadata("a^[b[^1]] c\n\n[^1]: d\n"),
@@ -515,6 +582,12 @@ fn ids_in_footnotes() {
         ids("a[^1]\n\n[^1]: b\n\n    ^c\n"),
         "c footnoteDefinition 2:0-4:6, c element 5:0-5:0"
     );
+    // Of two in one, the last. Guesses, and the next one is too.
+    assert_eq!(
+        ids("a[^1]\n\n[^1]: b ^c\n\n    d ^e\n"),
+        "e footnoteDefinition 2:0-4:8, e element 5:0-5:0"
+    );
+    assert_eq!(ids("a[^1]\n\n[^1]: b^[c ^d]\n"), "d element 3:0-3:0");
     assert_eq!(ids("a\n\n[^1]: b ^c\n"), "c footnoteDefinition 2:0-2:10");
     assert_eq!(
         ids("a[^1] b[^2]\n\n[^1]: c ^d\n[^2]: e ^f\n"),
@@ -525,4 +598,6 @@ fn ids_in_footnotes() {
         "e paragraph 0:0-0:13, c element 1:0-1:0"
     );
     assert_eq!(ids("- a^[b ^c]\n"), "c element 1:0-1:0");
+    // As at the start of other inlines, by `block-ids/boundary-caret-in-strong`. A guess.
+    assert_eq!(ids("a^[^b]\n"), "b element 1:0-1:0");
 }

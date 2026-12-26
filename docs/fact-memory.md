@@ -133,7 +133,7 @@ dominating the conversation.
 ### Confirming
 
 When an active fact remains true, use `memory_update` with a fresh
-`expected_hash` and a new `confirmed` value. Avoid rewriting the claim merely
+`expected_hash` (the `hash` from `get_note`) and a new `confirmed` value. Avoid rewriting the claim merely
 to refresh the timestamp. If you update only the `claim`, the existing
 `description` stays unchanged unless you explicitly provide a new one.
 
@@ -141,7 +141,7 @@ to refresh the timestamp. If you update only the `claim`, the existing
 
 When a new claim replaces an old one:
 
-1. Read or list the current fact to obtain its `expected_hash`.
+1. Read the current fact with `get_note`. Its `hash` is the `expected_hash`.
 2. Run `memory_supersede(...)` in preview mode.
 3. Apply with `confirm_apply: true` and the returned `preview_token`. Rerun
    preview if the daemon restarted before apply.

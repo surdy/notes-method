@@ -35,6 +35,9 @@ pub enum NoteCommand {
         /// Content to write (if not --from-stdin)
         #[arg(long)]
         content: Option<String>,
+        /// Replace the note only if it still has this hash, as shown by `notesmith --format json note get`
+        #[arg(long)]
+        expected_hash: Option<String>,
     },
     /// Append content to a note
     Append {
@@ -90,6 +93,7 @@ impl NoteCommand {
                 path,
                 from_stdin,
                 content,
+                expected_hash,
             } => {
                 cmd_put(
                     global_config,
@@ -98,6 +102,7 @@ impl NoteCommand {
                     path,
                     *from_stdin,
                     content.as_deref(),
+                    expected_hash.as_deref(),
                     format,
                 )
                 .await
@@ -173,6 +178,7 @@ async fn cmd_get(
     Ok(())
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn cmd_put(
     global_config: &GlobalConfig,
     explicit_vault: Option<&str>,
@@ -180,6 +186,7 @@ async fn cmd_put(
     path: &str,
     from_stdin: bool,
     content: Option<&str>,
+    expected_hash: Option<&str>,
     format: OutputFormat,
 ) -> anyhow::Result<()> {
     let detected = detect_vault(cwd, explicit_vault, global_config)?;
@@ -193,7 +200,7 @@ async fn cmd_put(
     };
     let response = reqwest::Client::new()
         .put(url)
-        .json(&serde_json::json!({ "content": content }))
+        .json(&serde_json::json!({ "content": content, "expected_hash": expected_hash }))
         .send()
         .await
         .map_err(map_request_error(global_config))?;

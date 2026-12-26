@@ -112,14 +112,16 @@ fn where_the_checkbox_is() {
         "- [ ] %%a%%\n- [x] %%b%% c\n",
         "<ul+>\n<open ''>☐</li>\n<done 'x'>☑ c</li>\n</ul>",
     );
-    // A guess: what the page does not show counts as nothing.
+    // What the page does not show comes before the paragraph, too.
     check(
         "- [ ] [a]: b\n  c\n- [ ] [a]: b\n",
-        "<ul+>\n<open ''>☐c</li>\n<open ''>\n☐\n</li>\n</ul>",
+        "<ul+>\n<open ''>\n☐\nc</li>\n<open ''>\n☐\n</li>\n</ul>",
     );
+    check("- [ ] %%\n  a\n  %%\n", "<ul+>\n<open ''>\n☐\n</li>\n</ul>");
+    // A guess: so it is with a blank line.
     check(
         "- [ ] [a]: b\n\n  c\n",
-        "<ul+>\n<open ''>\n<p>☐c</p>\n</li>\n</ul>",
+        "<ul+>\n<open ''>\n☐\n<p>c</p>\n</li>\n</ul>",
     );
 }
 
@@ -140,7 +142,6 @@ fn a_block_starts_behind_the_box() {
     assert_eq!(kinds("- [ ] | a | b |\n  | - | - |\n"), [Kind::Table]);
     assert_eq!(kinds("- [ ] <div>a</div>\n"), [Kind::Html]);
     assert_eq!(kinds("- [x] <b>a</b>\n"), [Kind::Paragraph]);
-    // Guesses, by the same rule.
     assert_eq!(kinds("- [ ] a\n  ===\n"), [Kind::Heading(1)]);
     assert_eq!(kinds("- [ ] [a]: b\n"), [Kind::Definition]);
     assert_eq!(kinds("- [ ] %%\n  a\n  %%\n"), [Kind::Comment]);
@@ -171,7 +172,7 @@ fn what_is_in_the_box() {
     for mark in ["✔\u{fe0f}", "😀", "", "xx", "\\*", "&amp;", "\n  "] {
         assert_eq!(marks(&format!("- [{mark}] a\n")), "-", "{mark:?}");
     }
-    // Guesses.
+    // A guess: also one that is no character of Unicode.
     assert_eq!(marks("- [\u{ffff}] a\n- [\u{10000}] a\n"), "\u{ffff}-");
     check("- [\u{feff}] a\n", "<ul+>\n<done ''>☑a</li>\n</ul>");
     check("- [\0] a\n", "<ul+>\n<done '\u{fffd}'>☑a</li>\n</ul>");
@@ -243,6 +244,11 @@ fn tasks_in_the_metadata() {
         [([0, 0, 4, 3], -1, Some('x')), ([2, 2, 2, 9], -2, Some(' '))]
     );
     assert_eq!(items("- [x]   \n"), [([0, 0, 0, 8], -1, Some('x'))]);
+    // task-list-items/boundary-loose: the blank line belongs to the first one.
+    assert_eq!(
+        items("- [ ] a\n\n- [x] b\n"),
+        [([0, 0, 1, 0], -1, Some(' ')), ([2, 0, 2, 7], -1, Some('x'))]
+    );
     // interactions/in-quotes/task--other-state-nested
     assert_eq!(
         items("> - [ ] a\n- [x] b\n"),

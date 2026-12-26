@@ -5,8 +5,8 @@ use crate::source::Steps;
 use crate::{Document, Kind, NodeId, Refusal};
 use std::borrow::Cow;
 use std::ops::Range;
-use unicode_normalization::char::{canonical_combining_class, decompose_canonical};
-use unicode_normalization::{UnicodeNormalization, is_nfc};
+use unicode_normalization::char::{canonical_combining_class, compose, decompose_canonical};
+use unicode_normalization::{IsNormalized, UnicodeNormalization, is_nfc_quick};
 
 /// Where the parts are in the text of a link. All of them can be empty.
 #[derive(Debug, PartialEq, Eq)]
@@ -119,30 +119,119 @@ fn with_arrows(link: &str) -> Result<Option<String>, Refusal> {
 
 /// How Obsidian writes links and paths: in Unicode's form C, and with a space for each U+00A0.
 pub(crate) fn normal(text: &str) -> Result<Cow<'_, str>, Refusal> {
-    // The marks come first, because `is_nfc` sorts them too.
-    if text.is_ascii() || has_many_marks(text) || (is_nfc(text) && !text.contains('\u{a0}')) {
+    let is_normal = || is_nfc_quick(text.chars()) == IsNormalized::Yes && !text.contains('\u{a0}');
+    if text.is_ascii() || has_many_marks(text) || is_normal() {
         return Ok(text.into());
     }
     let mut normal = String::new();
-    for character in normal_characters(text) {
-        push(&mut normal, character.encode_utf8(&mut [0; 4]))?;
+    let mut cluster = Cluster::default();
+    for character in text.chars() {
+        let mut parts = ['\0'; MOST_PARTS];
+        let mut free = parts.iter_mut();
+        decompose_canonical(character, |part| {
+            if let Some(place) = free.next() {
+                *place = part;
+            }
+        });
+        let count = MOST_PARTS - free.len();
+        for part in parts.into_iter().take(count) {
+            cluster.add(part, &mut normal)?;
+        }
     }
+    cluster.end(&mut normal)?;
     Ok(normal.into())
 }
 
-pub(crate) fn normal_characters(text: &str) -> impl Iterator<Item = char> {
-    let space = |character| {
-        if character == '\u{a0}' {
-            ' '
-        } else {
-            character
-        }
-    };
-    text.nfc().map(space)
+/// A character of Unicode has no more of them, which a test holds.
+const MOST_PARTS: usize = 4;
+
+/// A letter and its marks. This is Unicode's form C as `nfc` makes it, but `nfc` asks for memory in a way that can abort the
+/// program if a letter has more than a few marks.
+#[derive(Default)]
+struct Cluster {
+    letter: Option<char>,
+    /// With their classes, in the order of these.
+    marks: [(u8, char); MOST_MARKS],
+    count: usize,
 }
 
-/// More accents on one letter than any text has. Normalizing sorts them, in a list that is made
-/// without asking for memory, so such a link stays as it is. For fewer, that is some hundred bytes.
+impl Cluster {
+    /// The next of the parts of a text.
+    fn add(&mut self, part: char, text: &mut String) -> Result<(), Refusal> {
+        let class = canonical_combining_class(part);
+        if class != 0 {
+            // There is always room, see `has_many_marks`.
+            let before = self.marks.iter().take(self.count);
+            let at = before.take_while(|(it, _)| *it <= class).count();
+            if let Some(places) = self.marks.get_mut(at..=self.count) {
+                places.rotate_right(1);
+                if let Some(place) = places.first_mut() {
+                    *place = (class, part);
+                }
+                self.count += 1;
+            }
+            return Ok(());
+        }
+        let is_apart = self.join();
+        let joined = self.letter.filter(|_| !is_apart);
+        if let Some(joined) = joined.and_then(|letter| compose(letter, part)) {
+            self.letter = Some(joined);
+            return Ok(());
+        }
+        self.end(text)?;
+        self.letter = Some(part);
+        Ok(())
+    }
+
+    /// Makes one of the letter and each mark that it can have, and says whether any mark is left. Of marks with the same
+    /// class, a later one cannot go before one that is left.
+    fn join(&mut self) -> bool {
+        let mut left = 0;
+        let mut last = 0;
+        for index in 0..self.count {
+            let (class, mark) = self.marks.get(index).copied().unwrap_or_default();
+            let letter = self.letter.filter(|_| class != last);
+            if let Some(joined) = letter.and_then(|letter| compose(letter, mark)) {
+                self.letter = Some(joined);
+                continue;
+            }
+            last = class;
+            if let Some(place) = self.marks.get_mut(left) {
+                *place = (class, mark);
+            }
+            left += 1;
+        }
+        self.count = left;
+        left > 0
+    }
+
+    fn end(&mut self, text: &mut String) -> Result<(), Refusal> {
+        self.join();
+        let marks = self.marks.iter().take(self.count).map(|(_, mark)| *mark);
+        for character in self.letter.take().into_iter().chain(marks) {
+            push(text, spaced(character).encode_utf8(&mut [0; 4]))?;
+        }
+        self.count = 0;
+        Ok(())
+    }
+}
+
+/// The same for the paths of a vault, for which memory cannot be refused.
+pub(crate) fn normal_characters(text: &str) -> impl Iterator<Item = char> {
+    text.nfc().map(spaced)
+}
+
+fn spaced(character: char) -> char {
+    if character == '\u{a0}' {
+        ' '
+    } else {
+        character
+    }
+}
+
+const MOST_MARKS: usize = 30;
+
+/// More accents on one letter than any text has. Normalizing sorts them, so such a link stays as it is.
 fn has_many_marks(text: &str) -> bool {
     let mut marks = 0;
     text.chars().any(|character| {
@@ -151,7 +240,7 @@ fn has_many_marks(text: &str) -> bool {
             let is_mark = canonical_combining_class(part) != 0;
             marks = if is_mark { marks + 1 } else { 0 };
         });
-        marks > 30
+        marks > MOST_MARKS
     })
 }
 
@@ -212,6 +301,53 @@ mod tests {
         check("[[a\\|b]]", "a", None, Some("b"));
         check("[[a\\]]", "a", None, None);
         check("[[\\]]", "", None, None);
+    }
+
+    #[test]
+    fn is_form_c() {
+        let check = |text: &str| {
+            let expected: String = normal_characters(text).collect();
+            assert_eq!(
+                normal(text).unwrap(),
+                expected,
+                "{:?}",
+                text.escape_unicode().to_string()
+            );
+        };
+        let mut most = 0;
+        let mut changing = Vec::new();
+        for character in '\0'..=char::MAX {
+            let mut count = 0;
+            decompose_canonical(character, |_| count += 1);
+            most = most.max(count);
+            let class = canonical_combining_class(character);
+            if count > 1 || (class != 0 && changing.len() % 3 == 0) {
+                changing.push(character);
+            }
+            check(&character.to_string());
+            check(&format!("a{character}\u{301}\u{323}"));
+        }
+        assert_eq!(most, MOST_PARTS);
+        let mut state = 0x2545_F491_4F6C_DD1D_u64;
+        let mut next = |below: usize| {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            (state % below as u64) as usize
+        };
+        // Letters and marks that many go together with, and the parts of Hangul, which are letters that do.
+        const COMMON: [char; 16] = [
+            'a', 'e', 'o', ' ', '\u{a0}', '\u{300}', '\u{301}', '\u{302}', '\u{308}', '\u{31b}',
+            '\u{323}', '\u{327}', '\u{345}', '\u{1100}', '\u{1161}', '\u{11a8}',
+        ];
+        for _ in 0..200_000 {
+            let any = |next: &mut dyn FnMut(usize) -> usize| match next(4) {
+                0 => changing[next(changing.len())],
+                _ => COMMON[next(COMMON.len())],
+            };
+            let text: String = (0..next(12)).map(|_| any(&mut next)).collect();
+            check(&text);
+        }
     }
 
     /// Ours, not Obsidian's.

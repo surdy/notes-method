@@ -214,6 +214,29 @@ async fn note_put_from_stdin_and_append_use_http_daemon() {
         String::from_utf8_lossy(&get_output.stdout),
         "Replaced from stdin\nSecond line\n"
     );
+
+    // With the hash of the text that is there now, and of one that is not.
+    let note = vault_root.join("Inbox/Example.md");
+    let get_output = common::notesmith(temp_dir.path())
+        .current_dir(&vault_root)
+        .args(["--format", "json", "note", "get", "Inbox/Example.md"])
+        .output()
+        .unwrap();
+    let shown: serde_json::Value = serde_json::from_slice(&get_output.stdout).unwrap();
+    let hash = shown["hash"].as_str().unwrap();
+    for is_fine in [true, false] {
+        let put = common::notesmith(temp_dir.path())
+            .current_dir(&vault_root)
+            .args(["note", "put", "Inbox/Example.md", "--content"])
+            .args([if is_fine { "known" } else { "late" }, "--expected-hash"])
+            .arg(hash)
+            .output()
+            .unwrap();
+        let error = String::from_utf8_lossy(&put.stderr);
+        assert_eq!(put.status.success(), is_fine, "{error}");
+        assert_eq!(error.contains("write conflict"), !is_fine, "{error}");
+        assert_eq!(fs::read_to_string(&note).unwrap(), "known\n");
+    }
 }
 
 #[tokio::test]

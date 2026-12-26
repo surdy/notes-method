@@ -24,11 +24,13 @@ function ask(texts) {
 const encoded = (value) => {
   if (value === undefined) return null
   if (typeof value === 'number') return { $number: (Object.is(value, -0) ? '-0' : `${value}`).replace('Infinity', 'inf') }
+  // Half of a surrogate pair is no text for the library, which has U+FFFD then.
+  if (typeof value === 'string') return value.toWellFormed()
   if (Array.isArray(value)) return value.map(encoded)
   if (value === null || typeof value !== 'object') return value
   // Infinite numbers in the captures.
   if (typeof value.$number === 'string') return { $number: value.$number.replace('Infinity', 'inf') }
-  return { $mapping: Object.entries(value).map(([key, it]) => [key, encoded(it)]) }
+  return { $mapping: Object.entries(value).map(([key, it]) => [key.toWellFormed(), encoded(it)]) }
 }
 const theirs = (text) => {
   try {
@@ -55,10 +57,51 @@ const nameless = (value) =>
   Array.isArray(value) ? value.map(nameless)
   : value?.$mapping ? { $mapping: value.$mapping.map(([key, it]) => [isWritten(key) ? '' : key, nameless(it)]) }
   : value
+// The text without some lines that are further in than a `?` above them, or a list right below it. Something has to be
+// left behind that `?`, which is the key, so that a mistake in the key itself is none of these.
+function dropped(text) {
+  const all = text.split(/(?<=\r\n|\n|\r(?!\n))/)
+  const found = []
+  all.forEach((line, at) => {
+    const column = /^[ -]*\?(?=\s|$)/.exec(line)?.[0].length - 1
+    if (isNaN(column)) return
+    const belongs = (it) => /^\s*$/.test(it) || it.search(/[^ ]/) > column || (it.search(/[^ ]/) === column && it[column] === '-')
+    let end = at + 1
+    while (end < all.length && belongs(all[end])) end++
+    for (let from = at + 1; from < end; from++) {
+      if (!all.slice(at, from).join('').slice(column + 1).trim()) continue
+      for (let to = from + 1; to <= end; to++) found.push(all.toSpliced(from, to - from).join(''))
+    }
+  })
+  return found
+}
+// The text without the end of a line that has a `?` above it or before it, or a list right below. What is left has to have
+// something behind that `?`.
+function cut(text) {
+  const found = []
+  for (const { index } of text.matchAll(/(?<=^[ -]*)\?(?=\s)/gm)) {
+    for (let from = index + 2; from < text.length; from++) {
+      if (!text.slice(index + 1, from).trim()) continue
+      const end = text.slice(from).search(/[\r\n]|$/)
+      if (end) found.push(text.slice(0, from) + text.slice(from + end))
+    }
+  }
+  return found
+}
+// The same with all names of keys in one line.
+const joined = (value) =>
+  Array.isArray(value) ? value.map(joined)
+  : value?.$mapping ? { $mapping: value.$mapping.map(([key, it]) => [isWritten(key) ? key.replace(/\s+/g, ' ') : key, joined(it)]) }
+  : value
 // Where the library differs from the package, and no capture says what Obsidian does. Each is under "Open" in the design. A
 // text that differs has to be one of these, and those that do not differ do not matter here.
 const known = Object.entries({
-  'what does not belong after a key with a `?`': (text, expected, got) => !(expected && got) && /^[\s-]*\?\s/m.test(text),
+  'a mistake in what is dropped after a key with a `?`': (text, expected, got) => !expected && got && dropped(text).some((rest) => same(theirs(rest), got)),
+  'what is right behind the text of a key with a `?`, which the package drops and which is malformed here': (text, expected, got) =>
+    expected && !got && cut(text).some((rest) => same(theirs(rest), expected)),
+  'a tab behind spaces and before a `:` that has no key': (text, expected, got) => expected && !got && /^ +\t[ \t]*:(?=\s|$)/m.test(text),
+  'lines in a name of a key that is a list or a mapping, with an anchor or a tag in it': (_, expected, got) =>
+    expected && got && keys(expected).some((key) => isWritten(key) && /(?:^|[\s\[{])[&!]/.test(key)) && same(joined(expected), joined(got)),
   'comments, blank lines and line endings of texts in a name of a key that is a list or a mapping': (_, expected, got) =>
     expected && got && keys(expected).some((key) => isWritten(key) && /#|\n\s*\n/.test(key)) && same(nameless(expected), nameless(got)),
 })
@@ -90,9 +133,7 @@ for (const set of readdirSync(join(parity, 'captures'))) {
     const name = file.slice(corpus.length + 1, -3)
     const metadata = join(parity, 'captures', set, 'metadata', `${name}.json`)
     if (!existsSync(metadata)) continue
-    // Half of a surrogate pair is no text for the library, which has U+FFFD then.
-    const captured = readFileSync(metadata, 'utf8').replace(/\\ud[89ab]..(?!\\ud[c-f])/gi, '\ufffd')
-    const { sections = [], frontmatter } = JSON.parse(captured).cache ?? {}
+    const { sections = [], frontmatter } = JSON.parse(readFileSync(metadata, 'utf8')).cache ?? {}
     if (sections[0]?.type !== 'yaml') continue
     const text = fences.exec(readFileSync(file, 'utf8'))?.[1]
     if (text === undefined) throw new Error(`${name} has no fences`)

@@ -47,7 +47,6 @@ pub struct MemoryRecallResponse {
 #[derive(Debug, Clone, Serialize, PartialEq)]
 pub struct MemoryListFact {
     pub path: String,
-    pub hash: String,
     pub title: String,
     pub claim: String,
     pub description: Option<String>,
@@ -75,6 +74,8 @@ pub struct MemoryListResponse {
 #[derive(Debug, Clone, Serialize, PartialEq)]
 pub struct MemoryReviewCandidate {
     pub path: String,
+    /// Not shown, because the rest of this does not have all of the note.
+    #[serde(skip_serializing)]
     pub hash: String,
     pub title: String,
     pub claim: String,
