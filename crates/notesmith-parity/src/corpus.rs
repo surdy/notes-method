@@ -2,6 +2,7 @@
 
 use anyhow::{Context, ensure};
 use serde::Deserialize;
+use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
@@ -18,6 +19,8 @@ pub const CAPTURES: &str = "test-fixtures/obsidian-parity/captures";
 pub const CORPUS: &str = "test-fixtures/obsidian-parity/corpus/";
 /// Except this folder, whose files are there for cases to link to.
 pub const SHARED: &str = "shared";
+/// How many notes of each folder a partial capture makes again, though nothing about them changed.
+const SAMPLE: usize = 2;
 /// Notes that git cannot carry, by their path. The capture tool makes them for Obsidian.
 const MADE_NOTES: &str = ".made-notes.json";
 
@@ -59,8 +62,12 @@ pub struct Page {
 // The capture tool may add to this file, so unknown fields are fine.
 #[derive(Deserialize)]
 struct Record {
-    corpus_sha256: String,
-    made_notes_sha256: Option<String>,
+    /// Of a capture of all notes at once, which has no `runs`.
+    #[serde(flatten)]
+    only: Option<Run>,
+    /// Of one that `tools/obsidian-parity/partial.py` made, the oldest first.
+    #[serde(default)]
+    runs: Vec<Run>,
     /// Every file of the capture but capture.json itself.
     files: Option<BTreeMap<String, String>>,
     documents: Vec<Captured>,
@@ -68,9 +75,33 @@ struct Record {
     rejected: Vec<Rejected>,
 }
 
+/// One run of the capture tool, and the vault that it saw.
+#[derive(Deserialize)]
+struct Run {
+    corpus_sha256: String,
+    made_notes_sha256: Option<String>,
+    #[serde(default)]
+    tool_sha256: BTreeMap<String, String>,
+    #[serde(default)]
+    obsidian: Value,
+    #[serde(default)]
+    environment: Value,
+    #[serde(default)]
+    settings: Value,
+    sample: Option<Sample>,
+}
+
+/// Older notes that this run captured again to see whether they are still the same.
+#[derive(Deserialize)]
+struct Sample {
+    seed: String,
+    same: Vec<String>,
+}
+
 #[derive(Deserialize)]
 struct Captured {
     path: String,
+    run: Option<usize>,
     captures: BTreeMap<String, Capture>,
 }
 
@@ -177,16 +208,125 @@ fn edited(
     Ok(changed.chain(gone).collect())
 }
 
+fn read_record(capture: &Path) -> anyhow::Result<Record> {
+    let record = fs::read_to_string(capture.join("capture.json")).context("capture.json")?;
+    serde_json::from_str(&record).context("capture.json")
+}
+
+/// How many documents of a committed vault come from each run of the capture tool. More than one
+/// run is a capture that was not made of all notes at once.
+pub fn runs(repository: &Path, vault: &Vault) -> anyhow::Result<Vec<usize>> {
+    let record = read_record(&repository.join(CAPTURES).join(&vault.name))?;
+    let mut counts = vec![0; record.runs.len().max(1)];
+    for document in &record.documents {
+        if let Some(count) = counts.get_mut(document.run.unwrap_or_default()) {
+            *count += 1;
+        }
+    }
+    Ok(counts)
+}
+
+/// Why the runs that a capture was made in do not add up to one of all notes at once.
+fn mixed(record: &Record) -> Vec<String> {
+    let (runs, documents) = (&record.runs, &record.documents);
+    let mut wrong = Vec::new();
+    if runs.is_empty() {
+        return wrong;
+    }
+    for document in documents {
+        if document.run.is_none_or(|run| run >= runs.len()) {
+            wrong.push(format!("{}: from no run in capture.json", document.path));
+        }
+    }
+    // The sample shows whether another capture.py matters. The others decide what Obsidian does.
+    let others = |run: &Run| {
+        let mut tool = run.tool_sha256.clone();
+        tool.remove("capture.py");
+        tool
+    };
+    let given = |value: &Value| value.as_object().is_some_and(|fields| !fields.is_empty());
+    for (number, run) in runs.iter().enumerate() {
+        let (tool, first) = (others(run), &runs[0]);
+        for (what, known, same) in [
+            (
+                "version of Obsidian",
+                given(&run.obsidian),
+                run.obsidian == first.obsidian,
+            ),
+            (
+                "environment",
+                given(&run.environment),
+                run.environment == first.environment,
+            ),
+            (
+                "settings",
+                given(&run.settings),
+                run.settings == first.settings,
+            ),
+            (
+                "tool, apart from capture.py",
+                !tool.is_empty(),
+                tool == others(first),
+            ),
+        ] {
+            // Otherwise two runs that both say nothing would be the same.
+            if !known {
+                wrong.push(format!("run {number}: does not say which {what}"));
+            } else if !same {
+                wrong.push(format!("run {number}: not the same {what} as run 0"));
+            }
+        }
+        let Some(taken) = &run.sample else {
+            if number > 0 {
+                wrong.push(format!("run {number}: no sample of the older notes"));
+            }
+            continue;
+        };
+        // Which notes were older is only known of the last run. Those before it were the last
+        // one when they were checked.
+        let older = documents
+            .iter()
+            .filter(|document| document.run.is_some_and(|run| run < number));
+        if taken.seed != run.corpus_sha256
+            || number + 1 == runs.len()
+                && taken.same != sample(&taken.seed, older.map(|document| &document.path))
+        {
+            wrong.push(format!(
+                "run {number}: not the sample that the notes ask for"
+            ));
+        }
+    }
+    wrong
+}
+
+/// As `sample` in partial.py: some notes of each folder, chosen by the hash of the vault.
+fn sample<'a>(seed: &str, notes: impl Iterator<Item = &'a String>) -> Vec<String> {
+    let mut folders: BTreeMap<&str, Vec<_>> = BTreeMap::new();
+    for note in notes {
+        let folder = note.split_once('/').map_or("", |(folder, _)| folder);
+        let order = Sha256::digest(format!("{seed}\n{note}"));
+        folders.entry(folder).or_default().push((order, note));
+    }
+    let mut chosen = Vec::new();
+    for mut notes in folders.into_values() {
+        notes.sort();
+        chosen.extend(notes.into_iter().take(SAMPLE).map(|(_, note)| note.clone()));
+    }
+    chosen.sort();
+    chosen
+}
+
 pub(crate) fn load_vault(
     name: &str,
     root: &Path,
     capture: &Path,
     by_feature: bool,
 ) -> anyhow::Result<Vault> {
-    let record = fs::read_to_string(capture.join("capture.json")).context("capture.json")?;
-    let record: Record = serde_json::from_str(&record).context("capture.json")?;
-    let mut drift = Vec::new();
-    if tree_sha256(root)? != record.corpus_sha256 {
+    let record = read_record(capture)?;
+    let mut drift = mixed(&record);
+    let last = record.runs.last().or(record.only.as_ref());
+    let last = last.context("capture.json: no run")?;
+    if tree_sha256(root)? != last.corpus_sha256 {
         drift.push("the files are not the ones that were captured".to_string());
     }
     let made = match fs::read(root.join(MADE_NOTES)) {
@@ -194,7 +334,7 @@ pub(crate) fn load_vault(
         Err(error) if error.kind() == ErrorKind::NotFound => None,
         Err(error) => return Err(error).context(MADE_NOTES),
     };
-    if made.as_ref().map(|made| hex(&Sha256::digest(made))) != record.made_notes_sha256 {
+    if made.as_ref().map(|made| hex(&Sha256::digest(made))) != last.made_notes_sha256 {
         drift.push(format!("{MADE_NOTES}: not what was captured"));
     }
     let made = made.map(|made| serde_json::from_slice(&made)).transpose();
@@ -327,4 +467,23 @@ fn python_string(text: &str) -> String {
         }
     }
     quoted + "\""
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn the_sample_is_the_one_that_the_tool_takes() {
+        // The same in tools/obsidian-parity/test_partial.py.
+        let notes = [
+            "top.md",
+            "a/1.md",
+            "a/2.md",
+            "a/3.md",
+            "a/deep/4.md",
+            "b/\u{e9}.md",
+        ];
+        let notes = notes.map(String::from);
+        let expected = ["a/1.md", "a/3.md", "b/\u{e9}.md", "top.md"];
+        assert_eq!(super::sample(&"0".repeat(64), notes.iter()), expected);
+    }
 }
