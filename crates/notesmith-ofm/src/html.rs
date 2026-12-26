@@ -975,13 +975,15 @@ impl Writer<'_> {
         let alt = self.part(id, Kind::Alt).unwrap_or_default();
         let (text, [width, height]) = size(&alt);
         self.html.push("<img");
-        let of_vault = self.file_address(address);
+        let file = self.file_by_address(address);
         let source = self.write_or_copy(known.map(|[source, _]| source), |html| {
             // Obsidian has an address of its own for files of the computer, by
             // `links/boundary-picture-other-schemes`. There is none here, and a page has no business with them.
             let is_file = starts_with(address.chars(), "file:");
-            if let Some(address) = of_vault {
-                html.push_attribute("src", &address);
+            if let Some(address) = file {
+                if let Some(address) = address {
+                    html.push_attribute("src", &address);
+                }
             } else if is_picture(address) || (!is_file && !is_program(address.chars())) {
                 html.push(" src=\"");
                 html.push_address(address);
@@ -1008,13 +1010,14 @@ impl Writer<'_> {
         [source, title]
     }
 
-    /// Of a file of the vault, by `link-markdown/by-reference-embedded`.
-    fn file_address(&mut self, address: &str) -> Option<String> {
+    /// None if the vault has no such file, by `link-markdown/by-reference-embedded`. For one that it has, the address from which a page
+    /// loads it, if [`Resolver::address`] knows one.
+    fn file_by_address(&mut self, address: &str) -> Option<Option<String>> {
         match in_vault(address) {
             Ok(link) => {
                 let link = link?;
                 let file = self.resolver.file(self.path, wikilink::path(&link))?;
-                self.resolver.address(&file)
+                Some(self.resolver.address(&file))
             }
             Err(refusal) => {
                 self.html.refusal = Some(refusal);
