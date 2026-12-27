@@ -3754,9 +3754,11 @@ mod tests {
     fn tasks_go_by_the_statuses_of_the_vault() {
         let tmp = TempDir::new().unwrap();
         std::fs::write(tmp.path().join("n.md"), "- [ ] a\n- [!] b\n").unwrap();
-        let config =
-            "name = \"v\"\ntask_statuses.\"!\" = { label = \"Needs Review\", group = \"done\" }";
-        let config: VaultConfig = toml::from_str(config).unwrap();
+        let config: VaultConfig = serde_json::from_value(json!({
+            "name": "v",
+            "task_statuses": { "!": { "label": "Needs Review", "group": "done" } }
+        }))
+        .unwrap();
         let ops = build_test_ops_with_vault_config(tmp.path(), vault_config());
         let listed = |status| {
             let tasks = ops.list_tasks(status, None).unwrap();
