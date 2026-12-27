@@ -449,7 +449,7 @@ impl Renderer for Links {
 }
 
 #[test]
-fn what_is_undecided_is_still_a_failure() {
+fn what_is_approved_is_still_a_failure() {
     let repository = Repository::with(&["a"], |_| b"> >[!n] a\n[[l]]".to_vec());
     repository.capture(
         "metadata/a.json",
@@ -458,23 +458,23 @@ fn what_is_undecided_is_still_a_failure() {
     );
     let vaults = repository.load();
     let used = report::used(&vaults);
-    let undecided = |links| {
+    let approved = |links| {
         let links = Links(links);
         let single = Single::new(&vaults[0], &links, &used);
         let cases = single.cases(&vaults[0].documents[0]);
         assert_eq!(cases.iter().filter(|case| !case.passes()).count(), 4);
-        let undecided = cases
+        let approved = cases
             .iter()
-            .filter(|case| single.is_undecided(&vaults[0].documents[0], case));
-        undecided.map(|case| case.kind.clone()).collect::<Vec<_>>()
+            .filter(|case| single.is_approved(&vaults[0].documents[0], case));
+        approved.map(|case| case.kind.clone()).collect::<Vec<_>>()
     };
     let right = r#"[{"link": "l", "original": "[[l]]", "position": {"start": 10, "end": 15}}]"#;
-    assert_eq!(undecided(right), ["metadata/links"]);
+    assert_eq!(approved(right), ["metadata/links"]);
     // There is another difference in it as well.
     for (one, other) in [("\"l\"", "\"m\""), ("[[l]]", "[[l]"), ("10", "11")] {
         let wrong = right.replace(one, other).leak();
         assert_ne!(wrong, right);
-        assert_eq!(undecided(wrong), [""; 0]);
+        assert_eq!(approved(wrong), [""; 0]);
     }
 }
 

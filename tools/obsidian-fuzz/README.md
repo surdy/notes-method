@@ -19,7 +19,6 @@ stand-ins for Obsidian and the parser.
 | `--count N` | 10,000 notes by default |
 | `--jobs N` | Obsidians at a time, 3 by default |
 | `--html`, `--embeds` | also write raw HTML, and embeds |
-| `--undecided` | also write what nobody has decided about: `svg`, `math` and `template` elements, and bases in notes |
 | `--known` | also make notes for groups that the corpus has. A round that is finished can go on with it |
 | `--notes DIR` | also ask about the notes in this folder, for example ideas of your own. Each difference in one of them is a group of its own, and not in the rate |
 | `--add` | put the new notes into `corpus/fuzz` |
@@ -75,17 +74,17 @@ more than one cause:
   finds them again.
 - What the quick way got wrong, what the capture tool rejects, and notes to which Obsidian gave **no answer**. Some
   never finish rendering, and are not cases for that reason.
-- What is **undecided**: differences that are known, and of which nobody has said whether they are to be
-  copied. `notesmith-parity failures` marks them, by the rules in `src/undecided.rs`. Such a difference is not in the rate and gets no note, but
-  whatever else is wrong with the same note counts as ever. In the corpus it is a failure like any other. The only one so
-  far is about the line below the title of a callout inside something else, where Obsidian's positions can be too far to the right.
+- **Approved differences** that `notesmith-parity failures` recognizes by the rules in `src/approved.rs`. Such a
+  difference is not in the rate and gets no note, but whatever else is wrong with the same note counts as ever. In the corpus it is
+  a failure like any other. There is one so far: on the line below the title of a callout inside something else, Obsidian's positions
+  can be too far to the right. Only that line, only positions, and only the shift that the rule gives.
 - How many drafts were **left out**, by reason, each with the three shortest, to see whether the reason is
   right. They are drawn again, so the number of notes stays.
 
 ## What is left out
 
 `APPROVED` in `generate.py` lists what the maintainer has approved to differ from Obsidian, such as
-`iframe`, `form`, `file:` images, and styles that are not on its list. In the corpus each such page has a waiver of its own, which cannot be for a note that does not
+`iframe`, `form`, `svg`, `file:` images, styles that are not on its list, and bases. In the corpus each such page has a waiver of its own, which cannot be for a note that does not
 exist yet. The tests of the library cover these. Whatever is found in the rest has to be fixed.
 
 If more is approved or decided, change the list. That makes other notes from the same seed.

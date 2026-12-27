@@ -2,7 +2,7 @@ use anyhow::{Context, bail, ensure};
 use clap::{Args, Parser, Subcommand};
 use notesmith_parity::candidates::{self, Candidate};
 use notesmith_parity::corpus::{self, Vault};
-use notesmith_parity::{guard, held_back, known, report, undecided};
+use notesmith_parity::{approved, guard, held_back, known, report};
 use serde_json::json;
 use sha2::{Digest, Sha256};
 use std::collections::BTreeSet;
@@ -282,7 +282,7 @@ fn print_failures(
                         "path": found.path,
                         "obsidian": found.obsidian,
                         "candidate": found.candidate,
-                        "undecided": single.is_undecided(document, case).then_some(undecided::WHY),
+                        "approved": single.is_approved(document, case).then_some(approved::WHY),
                     })
                 })
                 .collect();

@@ -37,7 +37,7 @@ CARGO = "cargo run --quiet --release --locked -p notesmith-parity --"
 BATCH = 6000  # notes, of which what is found is kept in WORK
 TO_SHRINK = 300  # notes
 EXAMPLES = 3  # notes of each group to shrink
-OPTIONS = ("html", "embeds", "undecided")
+OPTIONS = ("html", "embeds")
 
 # Rough signs of the features of a note, only to see whether a new text of a known group is
 # about something else than the known cases.
@@ -152,9 +152,9 @@ class Round:
         write(path, fingerprint)
 
     def ask(self, looking):
-        """Returns the notes in which something differs, those without an answer, those that only differ
-        in what nobody has decided about or have that as well, and what was left out."""
-        differing, silent, undecided, left_out = [], [], [], generate.LeftOut()
+        """Returns the notes in which something differs, those without an answer, those with an approved
+        difference, also if there are others in them, and what was left out."""
+        differing, silent, approved, left_out = [], [], [], generate.LeftOut()
         numbers = range(0, self.count, BATCH)
         for number, start in enumerate(numbers):
             def batch():
@@ -169,7 +169,7 @@ class Round:
                         self.generator.left_out.add(f"option: embeds, on the page only, which {differs}", [texts[name]])
                 return {"left_out": self.generator.left_out.found,
                         "notes": {name: [texts[name], answer] for name, answer in sorted(found.items())
-                                  if answer.get("failures") or answer.keys() & {"no_answer", "undecided"}}}
+                                  if answer.get("failures") or answer.keys() & {"no_answer", "approved"}}}
 
             made = self.step(f"batches/{number:04}", batch)
             self.say(f"batch {number + 1} of {len(numbers)}: {len(made['notes'])} notes to look into")
@@ -178,11 +178,11 @@ class Round:
             for name, (text, answer) in made["notes"].items():
                 if "no_answer" in answer:
                     silent.append([name, text, answer["no_answer"]])
-                if "undecided" in answer:
-                    undecided.append([name, text, answer["undecided"]])
+                if "approved" in answer:
+                    approved.append([name, text, answer["approved"]])
                 if answer.get("failures"):
                     differing.append([name, text, answer["failures"]])
-        return differing, silent, undecided, left_out.found
+        return differing, silent, approved, left_out.found
 
     def shrink(self, groups, looking):
         """The shortest notes of each group, made shorter. As many groups as possible first."""
@@ -333,9 +333,9 @@ def shown(text):
 
 def report(about, asked, groups, known, results, texts_of_own, seconds):
     """`results` has for each group what became of its shortest note."""
-    differing, silent, undecided, left_out = asked
+    differing, silent, approved, left_out = asked
     # Those given by hand were chosen because they differ, so they are not in the rate.
-    by_hand = {entry[0] for entry in (*differing, *silent, *undecided) if entry[0].startswith("own")}
+    by_hand = {entry[0] for entry in (*differing, *silent, *approved) if entry[0].startswith("own")}
     unanswered = sum(name not in by_hand for name, _, _ in silent)
     wrong, answered = sum(name not in by_hand for name, _, _ in differing), about["count"] - unanswered
     found = [group for group in groups if len(group) == 3]
@@ -403,17 +403,17 @@ def report(about, asked, groups, known, results, texts_of_own, seconds):
     if texts_of_own:
         found = {text: failures for _, text, failures in differing}
         none = {text: why for _, text, why in silent}
-        open_ones = {text for _, text, _ in undecided}
+        approved_ones = {text for _, text, _ in approved}
         section("Notes given by hand", [f"- {shown(text)}: " + (
             f"no answer, {shown(none[text])}" if text in none else
             "; ".join(sorted({name(key(failure)) for failure in found[text]})) if text in found else
-            "only what is undecided" if text in open_ones else "the same") for text in texts_of_own])
+            "only what is approved" if text in approved_ones else "the same") for text in texts_of_own])
     section("No answer from Obsidian", [f"- {shown(text)}: {shown(why)}" for _, text, why in silent])
     rows = []
-    for why in sorted({why for _, _, why in undecided}):
-        texts = [text for name, text, its_why in undecided if its_why == why and name not in by_hand]
+    for why in sorted({why for _, _, why in approved}):
+        texts = [text for name, text, its_why in approved if its_why == why and name not in by_hand]
         rows += [f"- {len(texts)} × {why}", *(f"  - {shown(text)}" for text in sorted(set(texts), key=shrink.size)[:generate.LeftOut.KEPT])]
-    section("Undecided, so not among those that differ", rows)
+    section("Approved differences, so not among those that differ", rows)
     rows = []
     for why, (count, texts) in sorted(left_out.items()):
         rows += [f"- {count} × {why}", *(f"  - {shown(text)}" for text in texts)]
@@ -537,7 +537,6 @@ def main(argv=None):
     for command in (one, note):
         command.add_argument("--html", action="store_true", help="notes with raw HTML")
         command.add_argument("--embeds", action="store_true", help="notes with embeds")
-        command.add_argument("--undecided", action="store_true", help="also svg, math and template elements, and bases in notes")
     commands.add_parser("check", help="compare the quick way with the committed captures, which every round begins with")
     args = parser.parse_args(argv)
     if args.command == "note":

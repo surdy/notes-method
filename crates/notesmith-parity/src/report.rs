@@ -1,5 +1,6 @@
 //! Scores candidates and reports how they differ from Obsidian.
 
+use crate::approved;
 use crate::candidates::{Candidate, Renderer};
 use crate::compare::{self, Difference};
 use crate::corpus::{Document, PAGES, Page, Vault};
@@ -9,7 +10,6 @@ use crate::known;
 use crate::metadata::{self, Fields, Obsidian, obsidian_fields, reordered};
 use crate::pdf;
 use crate::rules::{self, Counts, Recorded, normalize_html};
-use crate::undecided;
 use anyhow::{Context, anyhow};
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
@@ -133,12 +133,12 @@ impl<'a> Single<'a> {
         results.cases
     }
 
-    /// Whether a case that fails only does so in a way that nobody has decided about.
-    pub fn is_undecided(&self, document: &Document, case: &Case) -> bool {
-        self.without_undecided(document, case).unwrap_or(false)
+    /// Whether a case that fails only does so in a way that is approved.
+    pub fn is_approved(&self, document: &Document, case: &Case) -> bool {
+        self.without_approved(document, case).unwrap_or(false)
     }
 
-    fn without_undecided(&self, document: &Document, case: &Case) -> Option<bool> {
+    fn without_approved(&self, document: &Document, case: &Case) -> Option<bool> {
         case.outcome.difference()?;
         let field = case.kind.strip_prefix("metadata/")?;
         let renderer = self.renderer.as_ref().ok()?;
@@ -146,7 +146,7 @@ impl<'a> Single<'a> {
         let ours = ours.get(field)?.as_ref()?;
         let file = document.file.as_ref().ok()?;
         let theirs = json::parse(document.metadata.as_ref().ok()?).ok()?;
-        let theirs = undecided::corrected(&theirs, file, field, ours)?;
+        let theirs = approved::corrected(&theirs, file, field, ours)?;
         let theirs = metadata::fields(theirs, file, &mut Counts::default()).ok()?;
         let theirs = theirs.fields.get(field)?.as_ref();
         Some(compare::metadata(field, theirs, Some(ours)).is_none())

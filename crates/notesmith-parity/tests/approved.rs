@@ -1,8 +1,8 @@
-//! What `failures` calls undecided, on metadata as Obsidian gives it.
+//! What `failures` calls approved, on metadata as Obsidian gives it.
 
+use notesmith_parity::approved::corrected;
 use notesmith_parity::json::{self, Json};
 use notesmith_parity::metadata::same;
-use notesmith_parity::undecided::corrected;
 use serde_json::{Value, json};
 
 fn read(value: &Value) -> Json {
@@ -68,10 +68,10 @@ fn positions_below_the_title_of_a_nested_callout() {
             25,
             28,
         ),
-        // On a later line of the item.
+        // On a later line of the item, which takes off only two of its spaces.
         (
             "1.\n   >[!n] é #z0\r\nc #z1 bbbbbbbbbbbbbbbbbbbb",
-            theirs([2, 5, 24], [2, 8, 27], None),
+            theirs([2, 4, 23], [2, 7, 26], None),
             theirs([2, 2, 21], [2, 5, 24], None),
             22,
             25,
@@ -98,9 +98,7 @@ fn everything_else_has_to_be_right() {
     // Nothing is around the callout, it has no title, or it is no callout.
     for note in ["  >[!n] a\n[[l]]", "> >[!nn]\n[[l]]", "> >[a] bb\n[[l]]"] {
         let other = theirs([1, 2, 12], [1, 7, -1], Some(&note[..12]));
-        let is_one = entry(note, "links", &other, 10, 15).is_some();
-        // Only spaces before it may be those of an item.
-        assert_eq!(is_one, note.starts_with(' '), "{note:?}");
+        assert_eq!(entry(note, "links", &other, 10, 15), None, "{note:?}");
     }
     // The candidate is somewhere else.
     assert_eq!(entry(good, "links", &wrong, 11, 15), None);

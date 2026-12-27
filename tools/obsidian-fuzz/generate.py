@@ -32,14 +32,20 @@ APPROVED = {
     "approved: names of the app": r"\bclass\s*=|\bdata-[a-z]|<input\b[^>]*checkbox",
     "approved: id or name with __": r"\b(?:id|name)\s*=\s*[\"']?\s*__",
     "approved: name of an image": r"<\s*img\b[^>]*\bname\s*=",
+    "approved: svg": r"<\s*/?\s*svg",
+    "approved: math": r"<\s*/?\s*math",
+    "approved: template": r"<\s*/?\s*template",
+    "approved: noscript": r"<\s*/?\s*noscript",
+    "approved: xmp": r"<\s*/?\s*xmp",
+    "approved: plaintext": r"<\s*/?\s*plaintext",
+    "approved: base as a card": r"(?:`{3}|~{3})\s*base|\.base",
+    "approved: quoted value over a blank line": None,  # see blank_in_quotes
+    "approved: limit of nesting": None,  # see too_deep
 }
-# How these shall look is not decided.
-UNDECIDED = {
-    "undecided: svg": r"<\s*/?\s*svg",
-    "undecided: math": r"<\s*/?\s*math",
-    "undecided: template": r"<\s*/?\s*template",
-    "undecided: base": r"(?:`{3}|~{3})\s*base|\.base",
-}
+QUOTED = re.compile(r"(?<=[\s\[{,])(?:\"(?:[^\"\\]|\\.)*\"|'(?:[^']|'')*')", re.DOTALL)
+BLANK = re.compile(r"\n[ \t]*\n")
+# The library ends at 400 quotes, 200 callouts and 100 links in one another.
+QUOTES, CALLOUTS_DEEP, LINKS = 400, 200, 100
 STYLE = re.compile(r"\bstyle\s*=\s*(\"[^\"]*\"|'[^']*'|[^\s>]*)", re.IGNORECASE)
 # The properties that the library keeps: of text, colour, size and space.
 STYLES = re.compile(r"color|background(?:-color)?|border(?:-(?:bottom|left|right|top))?(?:-(?:color|style|width))?|border-(?:collapse|radius|spacing)|"
@@ -93,6 +99,29 @@ def real_host(text):
     return False
 
 
+def blank_in_quotes(text):
+    """Whether a value of the properties is in quotes and has a blank line in it."""
+    lines = re.sub(r"\r\n?", "\n", text.removeprefix("\ufeff")).split("\n")
+    if not lines[0].startswith("---"):
+        return False
+    end = next((number for number, line in enumerate(lines) if number and line.startswith("---")), len(lines))
+    return any(BLANK.search(value) for value in QUOTED.findall("\n".join(lines[1:end])))
+
+
+def too_deep(text):
+    """Whether something could be so deep that the library stops there."""
+    quotes = max(line.count(">") for line in re.split(r"[\r\n]", text))
+    links = deepest = 0
+    for char in text:
+        links += (char == "[") - (char == "]" and links > 0)
+        deepest = max(deepest, links)
+    return quotes >= (CALLOUTS_DEEP if "[!" in text else QUOTES) or deepest >= LINKS
+
+
+BY_RULE = {"approved: style with other properties": other_style, "approved: quoted value over a blank line": blank_in_quotes,
+           "approved: limit of nesting": too_deep}
+
+
 class LeftOut:
     """How many texts were left out for each reason, with the shortest of them, so that somebody can see
     whether the reason is right. `found` can be written as JSON, and added again."""
@@ -109,8 +138,8 @@ class LeftOut:
 
 def left_out(text, options):
     """The class of what a note has that must not be in it, or nothing."""
-    for name, pattern in (APPROVED | ({} if options.get("undecided") else UNDECIDED)).items():
-        if other_style(text) if pattern is None else re.search(pattern, text, re.IGNORECASE):
+    for name, pattern in APPROVED.items():
+        if BY_RULE[name](text) if pattern is None else re.search(pattern, text, re.IGNORECASE):
             return name
     if not options.get("html") and HTML.search(text):
         return "option: raw HTML"
@@ -294,8 +323,6 @@ class Writer:
             kinds |= {self.quote: 4, self.callout: 4, self.items: 8, self.note_at_end: 3}
         if self.options.get("html"):
             kinds[self.html_block] = 4
-        if self.options.get("undecided"):
-            kinds[self.base] = 1
         return self.weighted(kinds)(deeper - 1)
 
     def paragraph(self, _):
@@ -399,9 +426,6 @@ class Writer:
         inside = self.blocks(min(deeper, 1), 2)
         gap = [""] if self.one_in(2) else []
         return [f"<{name}>", *gap, *inside, *gap, *([] if self.one_in(5) else [f"</{name}>"])]
-
-    def base(self, _):
-        return ["```base", "views:", "  - type: table", "    name: a", "```"]
 
     def properties(self):
         lines = [line for _ in range(self.number(0, 3)) for line in self.pick(PROPERTIES).split("\n")]

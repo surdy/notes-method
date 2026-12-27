@@ -4,7 +4,8 @@
 asks notesmith-parity, in a process of its own, what the parser does differently. An answer is
 for one note: `{"failures": […]}`, as `notesmith-parity failures` prints them, or
 `{"no_answer": …}` with the reason why nothing can be said. With `"embeds"`, the page has an embed,
-and this is how much differs on it and is left out. `"undecided"` says why something else is left out.
+and this is how much differs on it and is left out. `"approved"` names a difference that is not among the failures because the maintainer
+has approved it.
 """
 
 import concurrent.futures
@@ -49,8 +50,8 @@ EMBED = re.compile(rb"class=\"[^\"]*\binternal-embed\b")
 
 
 def to_fix(failures):
-    """Without those that nobody has decided about, see crates/notesmith-parity/src/undecided.rs."""
-    return [entry for entry in failures if not entry.get("undecided")]
+    """Without those that the maintainer has approved, see crates/notesmith-parity/src/approved.rs."""
+    return [entry for entry in failures if not entry.get("approved")]
 
 
 class Stopped(Exception):
@@ -312,7 +313,7 @@ class Look:
             name = pathlib.PurePosixPath(path).stem
             failures = [entry for entry in failures if entry["kind"] == "all" or entry["kind"].partition("/")[0] in kinds[name]
                         or entry["kind"] in kinds[name]]
-            undecided = [entry["undecided"] for entry in failures if entry.get("undecided")]
+            approved = [entry["approved"] for entry in failures if entry.get("approved")]
             failures = to_fix(failures)
             pages = [captures / capture.file_name(page, f"notes/{name}.md") for page in PAGES]
             # `![a](Harbour.md)` is an embed, too, which only Obsidian can tell.
@@ -321,8 +322,8 @@ class Look:
                 found[name] = {"failures": kept, "embeds": len(failures) - len(kept)}
             else:
                 found[name] = {"failures": failures}
-            if undecided:
-                found[name]["undecided"] = undecided[0]
+            if approved:
+                found[name]["approved"] = approved[0]
         return found
 
 

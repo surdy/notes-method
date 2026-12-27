@@ -2,6 +2,7 @@
 //!
 //! See `README.md` for the rules, the known failures and the check in CI.
 
+pub mod approved;
 pub mod candidates;
 pub mod compare;
 pub mod corpus;
@@ -14,4 +15,3 @@ pub mod metadata;
 pub mod pdf;
 pub mod report;
 pub mod rules;
-pub mod undecided;
