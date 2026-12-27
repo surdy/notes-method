@@ -4,7 +4,7 @@ Notesmith is getting a new parser, `notesmith-ofm`, which is to show and index n
 
 The app does not use the new parser yet ([#325](https://github.com/surdy/notes-method/issues/325) to [#327](https://github.com/surdy/notes-method/issues/327)), so this describes what is to come. None of it changes a note on disk.
 
-The maintainer decided all of these on 2026-12-26. A new one needs such a decision too.
+The maintainer decided all of these on 2026-12-26 and 2026-12-27. A new one needs such a decision too. The numbers stay as they are, so new ones are at the end of a table.
 
 ## Summary
 
@@ -21,12 +21,22 @@ The maintainer decided all of these on 2026-12-26. A new one needs such a decisi
 | 7 | `rel` of a link | can be set by the note | is always `noopener nofollow` |
 | 8 | an `id` or a `name` that starts with `__`, and `name` on an image | stay | go |
 | 9 | `<svg>`, `<math>`, `<template>`, `<noscript>`, `<xmp>`, `<plaintext>` | some are shown | go, with all that is in them |
-| 10 | broken HTML in three odd cases: a heading that starts inside another heading, a link inside a link with a table between them, a link that is not closed around more than eight blocks | as a browser repairs it | tidied up in another way, so it can look different |
+| 10 | broken HTML, wherever it would otherwise affect something outside of its place; [the cases](#broken-html) | as a browser repairs it | tidied up in another way, so it can look different |
 | 11 | a value in quotes that goes on over a blank line, `<div title="a`, blank line, `b">c</div>` | shows `c` | shows `b">c` |
+| 15 | anything but choices in a dropdown, `<select>`, such as bold text or an image | nearly all of it stays | only `<option>`, `<optgroup>` and `<hr>` stay; of the rest only the text |
 
 Image files with the ending `.svg`, formulas in `$…$` and Mermaid diagrams are not affected by 9.
 
 Images, sound and video from the web load as soon as a note is open. That is **as in Obsidian**, and was decided at the same time.
+
+#### Broken HTML
+
+These are the cases of 10 that are known:
+
+- a heading that starts inside another heading
+- a link that starts inside another link, in a table but outside of its cells, or after a `<marquee>` that was not closed and that something around it has ended: only the outer link stays. In a cell, and in a `<marquee>` that is closed, both links stay.
+- a link that is not closed around more than eight blocks
+- an embedded note that has HTML, or that is within HTML of the note around it: some tags at the border between the two go or change, such as those of list items without a list. This is to end in the app when it puts embedded notes into the page as parts of their own, and stay only for copying as HTML.
 
 ### Other notes
 
@@ -35,6 +45,7 @@ Images, sound and video from the web load as soon as a note is open. That is **a
 | 12 | an embedded base, `![[a.base]]` | a table that can be used | a card with the name of the file |
 | 13 | very deep nesting: more than 400 quotes, 200 lists, 200 callouts, 133 callouts in titles, or 100 links in one another | goes on much further | what is deeper is shown as text |
 | 14 | the line right below the title of a callout that is inside something else, such as a quote or a task | the page is right, but the position in the file that is recorded for a link, tag or item there can be wrong | records the right position |
+| 16 | a block of code with the language `base` or `query` | a live table, or a live list of what a search finds | the text of the block, as code |
 
 ### Tasks
 
@@ -60,11 +71,13 @@ Notes come from many places: shared vaults, clipped web pages, agents. Notesmith
 7. **`rel`.** With another value, the page that a link opens could steer the window that it came from. One value for all links is simple to rely on. It also means that a note cannot ask for `noreferrer`.
 8. **`__` and `name`.** Browsers make such names variables of the page. The app looks for one of them, `__TAURI__`, to know where it runs.
 9. **`svg`, `math` and the like.** Browsers read the content of these elements by other rules, and most known ways around filters for HTML use that. What is lost are drawings pasted into a note as code; there are three other ways to have a drawing or a formula.
-10. **Broken HTML.** Notesmith writes the HTML of a note anew, so that a browser has nothing left to repair. Otherwise a note could change what is behind it on the page, for example turn the app's own text into a link. These three cases cannot be written that way and still look the same.
+10. **Broken HTML.** Notesmith writes the HTML of a note anew, so that a browser has nothing left to repair. Otherwise a note could change what is behind it on the page, for example turn the app's own text into a link. Some cases cannot be written that way and still look the same. The rule is for broken HTML only: what is valid, and notes without HTML, look as in Obsidian unless this page says otherwise.
 11. **A value over a blank line.** It does no harm, is very rare and nearly always a typing mistake. It would take a special rule for this one text.
 12. **Bases.** The table is a feature of its own with filters, formulas and views, not a matter of reading Markdown. A card says that something is there and what it is.
 13. **Depth.** The limit keeps a small hostile note from using up memory and time. Browsers also stop nesting elements at 512, so a page of so many quotes or callouts comes apart in Obsidian too. No normal note comes near it.
 14. **Wrong positions.** Notesmith will use positions to update links when a note is renamed. With wrong ones it could change the wrong text. Here the mistake is Obsidian's, and copying it would put notes at risk.
+15. **Dropdowns.** Only the newest browsers keep other elements in a dropdown; older ones drop them and read what follows in another way. HTML that two browsers read differently is a known way around filters. This can be looked at again when all of them agree.
+16. **Live blocks.** As with 12: a table or a search that is kept up to date is a feature of its own. The text of the block stays readable, and works again in Obsidian. The output of Obsidian that Notesmith is compared with has `query` as code, too, because the list is only added in its window.
 
 **Tasks** follow Obsidian because the page and the lists of tasks must agree. Today a box can be visible that the lists do not know, and a hidden line can count as a task. With one rule for both, each box that can be clicked is a task, and each task can be seen. Whoever uses a vault in both apps finds the same tasks.
 
