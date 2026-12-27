@@ -1,0 +1,37 @@
+{
+ "cache": {
+  "embeds": [
+   {
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 0, "col": 13, "offset": 13}
+    },
+    "link": "Old Mill",
+    "original": "![[Old Mill]]",
+    "displayText": "Old Mill"
+   }
+  ],
+  "sections": [
+   {
+    "type": "paragraph",
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 0, "col": 18, "offset": 18}
+    },
+    "id": "a"
+   }
+  ],
+  "blocks": {
+   "a": {
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 0, "col": 18, "offset": 18}
+    },
+    "id": "a"
+   }
+  },
+  "v": 2
+ },
+ "resolvedLinks": {"shared/Old Mill.md": 1},
+ "unresolvedLinks": {}
+}

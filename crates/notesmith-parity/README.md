@@ -20,13 +20,15 @@ document tree are one group and probably have one cause.
 | `promote` | takes cases that pass now off the lists of known failures |
 | `accept` | adds cases that fail to those lists, and drops those that are gone |
 | `held-back` | the score of the cases that are not in the repository, and [nothing else about them](../../test-fixtures/obsidian-parity/corpus/README.md#held-back-cases) |
+| `failures --candidate NAME [--notes FILE] [--like REPOSITORY]` | what differs first in every case, as lines of JSON, for [`tools/obsidian-fuzz`](../../tools/obsidian-fuzz/README.md), which looks for new differences. The cases are the same as those of `cases`; `--like` adds the fields that Obsidian uses in another repository. `approved` lists what the maintainer has approved to be different and is so in this case, by the rules of [`src/approved.rs`](src/approved.rs) and [`src/approved_page.rs`](src/approved_page.rs). The rest of the line is the first difference behind that, and is missing if there is none |
+| `fingerprint` | the hash of this program, for the same tool |
 | `cases` | every case and whether it passes, for `check-change.sh` |
 | `guard`, `changes` | the two checks of `check-change.sh` |
 
 ## What a case is
 
 The notes are the examples of the CommonMark and GFM specifications, handwritten ones for each
-feature, for features in one another and for links and embeds, and the older fixtures. [The corpus has its own README](../../test-fixtures/obsidian-parity/corpus/README.md),
+feature, for features in one another and for links and embeds, those that a search with random notes has found, and the older fixtures. [The corpus has its own README](../../test-fixtures/obsidian-parity/corpus/README.md),
 with sources, licences and how to add cases. Its `shared` notes are only there to be linked to, and
 are no cases. Each other note gives these:
 
@@ -152,7 +154,7 @@ one push to main. [ADR 0026](../../docs/adr/0026-obsidian-parity-gate.md) says w
   `src/candidates`; the toolchain and `.cargo`; whatever in the root `Cargo.toml` and in
   `Cargo.lock` those crates depend on.
 - **Judge**: `test-fixtures/obsidian-parity`, the rest of this crate,
-  `tools/obsidian-parity`, `tools/obsidian-capture` and `.github/workflows/ci.yml`; whatever
+  `tools/obsidian-parity`, `tools/obsidian-capture`, `tools/obsidian-fuzz` and `.github/workflows/ci.yml`; whatever
   in `Cargo.lock` only this crate depends on.
 
 So a fix takes two changes:
@@ -208,13 +210,16 @@ nothing else is with it.
 one of them, also one that is not a note, the check fails until Obsidian has seen it:
 
 ```
-tools/obsidian-parity/refresh.sh [--full] [VAULT...]
+tools/obsidian-parity/refresh.sh [--full] [--jobs N] [--work DIR] [VAULT...]
 ```
 
 It needs what [`tools/obsidian-capture`](../../tools/obsidian-capture/README.md) needs. A full
 capture takes hours for all, most of them for `handwritten`, and one minute for `gfm`. Never edit a
 capture by hand: `capture.json` has the hash of every file, and the check compares them. If a
-document cannot be captured, nothing is replaced.
+document cannot be captured, nothing is replaced. With `--work`, what is done is kept in that folder
+until all of it is, so the same command goes on after a stop. Only one run can use a folder at a
+time. It belongs to `refresh.sh`, so keep nothing of your own there: what is in the folders that it
+makes in it is deleted in the end, whoever put it there. The script refuses a folder in which one of these is a symbolic link.
 
 **Without `--full`** Obsidian captures only these, and the other notes keep their captures:
 
@@ -248,17 +253,17 @@ rests on all captures being from the same tool.
 
 ## Baseline
 
-Today's renderer and extraction, candidate `current`, against Obsidian 1.16.2 on 3399 notes, the
+Today's renderer and extraction, candidate `current`, against Obsidian 1.16.2 on 3502 notes, the
 corpus without its shared notes and the older fixtures:
 
 | | matches Obsidian |
 |---|---|
-| HTML, strict line breaks off | 1 of 3377 |
-| HTML, strict line breaks on | 1 of 3377 |
-| Metadata, single fields that Obsidian fills | 408 of 6993 |
-| Metadata, whole notes | 0 of 3395 |
+| HTML, strict line breaks off | 1 of 3473 |
+| HTML, strict line breaks on | 1 of 3473 |
+| Metadata, single fields that Obsidian fills | 431 of 7255 |
+| Metadata, whole notes | 0 of 3498 |
 
-In 475 more cases only Notesmith has something, most often unresolved links. The committed list of
-known failures is the exact record. It has 13812 cases: 6752 pages, 6585 fields and those 475. Most pages
+In 500 more cases only Notesmith has something, most often unresolved links. The committed list of
+known failures is the exact record. It has 14268 cases: 6944 pages, 6824 fields and those 500. Most pages
 already differ in their first element, because Obsidian gives it a `dir` and Notesmith does not.
 `report` has the scores of each set and each feature.
