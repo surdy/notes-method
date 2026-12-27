@@ -46,7 +46,7 @@ These are the cases of 10 that are known:
 | 13 | very deep nesting: more than 400 quotes, 200 lists, 200 callouts, 133 callouts in titles, or 100 links in one another | goes on much further | what is deeper is shown as text |
 | 14 | the line right below the title of a callout that is inside something else, such as a quote or a task | what is seen is right, but the position in the file that is recorded for a link, tag or item there can be wrong, and so can the text that the page keeps for a heading there (`data-heading`) | records the right position and the right text |
 | 16 | a block of code with the language `base` or `query` | a live table, or a live list of what a search finds | the text of the block, as code |
-| 17 | only with strict line breaks on: a web address in capitals that begins a line below another one, with formatting or a link right behind it, such as `HTTP://EXAMPLE.COM[[Note]]` | no link for the address; what is behind it works | all of it is plain text |
+| 17 | only with strict line breaks on: a web address in capitals that begins a line below another one, which does not end with two spaces or a `\`, with formatting or a link right behind it, such as `HTTP://EXAMPLE.COM[[Note]]` | no link for the address; what is behind it works | all of it is plain text |
 
 ### Tasks
 
@@ -79,7 +79,7 @@ Notes come from many places: shared vaults, clipped web pages, agents. Notesmith
 14. **Wrong positions.** Notesmith will use positions to update links when a note is renamed. With wrong ones it could change the wrong text. Here the mistake is Obsidian's, and copying it would put notes at risk.
 15. **Dropdowns.** Only the newest browsers keep other elements in a dropdown; older ones drop them and read what follows in another way. HTML that two browsers read differently is a known way around filters. This can be looked at again when all of them agree.
 16. **Live blocks.** As with 12: a table or a search that is kept up to date is a feature of its own. The text of the block stays readable, and works again in Obsidian. The output of Obsidian that Notesmith is compared with has `query` as code, too, because the list is only added in its window.
-17. **Addresses in capitals.** Obsidian reads such a line in two ways. With strict line breaks off, which is how it comes, and in its own index, all of it is the address, and Notesmith does the same. Only with the setting on it reads the line in another way. To copy both, Notesmith would have to read such notes twice, for something that hardly ever occurs.
+17. **Addresses in capitals.** Obsidian reads such a line in two ways. With strict line breaks off, which is how it comes, and in its own index, what is right behind the address belongs to it, and Notesmith does the same. Only with the setting on, and after an ordinary line ending, it reads the line in another way. To copy both, Notesmith would have to read such notes twice, for something that hardly ever occurs.
 
 **Tasks** follow Obsidian because the page and the lists of tasks must agree. Today a box can be visible that the lists do not know, and a hidden line can count as a task. With one rule for both, each box that can be clicked is a task, and each task can be seen. Whoever uses a vault in both apps finds the same tasks.
 
