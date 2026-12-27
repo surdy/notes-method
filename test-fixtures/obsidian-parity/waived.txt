@@ -1,30 +1,27 @@
-# Pages on which Notesmith differs from Obsidian on purpose, because the maintainer decided so. Not a list of what is
-# still to do. Each paragraph starts with the class, says when that was decided, and then has after `without:` what does
-# not count on its pages: `iframe` with all that is in it, `around form` for the element alone, or `img[src]` for
-# an attribute. All else has to be as in Obsidian. See "Waivers" in crates/notesmith-parity/README.md
+# Cases in which Notesmith differs from Obsidian on purpose, because the maintainer decided so. Not a list of what is
+# still to do. Each paragraph starts with the class and says when that was decided. What is to be there instead is in
+# `waived/`, a file for each page or field of the metadata, and nothing else is waived. See "Waivers" in
+# crates/notesmith-parity/README.md, and docs/obsidian-differences.md for the reasons.
 #
-# Two classes of 2026-12-26 have no case: 4. images, sound and video from the web load, which is as in Obsidian, and
-# 9. no `id` or `name` that starts with `__`, and no `name` of an image.
+# Of what was decided on 2026-12-26 these have no case, because no note of the corpus shows them:
+# - Images, sound and video from the web load. That is as in Obsidian.
+# - No `id` or `name` that starts with `__`, and no `name` of an image.
+# - Broken HTML: a heading right in a heading, a link in a link with a table between, more than 8 blocks in a link.
+# - The true position where Obsidian records a wrong one, on the line below the title of a callout within something else.
 
-# 1. Frames: no `iframe`, a link to its address instead
+# Frames: no `iframe`, a link to its address instead
 # Decided by the maintainer on 2026-12-26 (#322).
-without: iframe, a
 ofm handwritten/raw-html/boundary-iframe.md :: html/strict-off
 ofm handwritten/raw-html/boundary-iframe.md :: html/strict-on
 ofm handwritten/raw-html/boundary-iframe-in-text.md :: html/strict-off
 ofm handwritten/raw-html/boundary-iframe-in-text.md :: html/strict-on
 ofm handwritten/raw-html/boundary-tag-iframe-srcdoc.md :: html/strict-off
 ofm handwritten/raw-html/boundary-tag-iframe-srcdoc.md :: html/strict-on
-
-# 1. Frames: no `iframe`, a link to its address instead
-# Decided by the maintainer on 2026-12-26 (#322). Obsidian has an element of its own for one from the web, in a `div`.
-without: div, iframe, a
 ofm handwritten/raw-html/boundary-element-iframe-with-web-address.md :: html/strict-off
 ofm handwritten/raw-html/boundary-element-iframe-with-web-address.md :: html/strict-on
 
-# 2. Styles: only for text, colour, size and space
+# Styles: only for text, colour, size and space
 # Decided by the maintainer on 2026-12-26 (#322).
-without: span[style], b[style]
 ofm handwritten/raw-html/boundary-style.md :: html/strict-off
 ofm handwritten/raw-html/boundary-style.md :: html/strict-on
 ofm handwritten/raw-html/boundary-tag-style-with-address.md :: html/strict-off
@@ -32,32 +29,67 @@ ofm handwritten/raw-html/boundary-tag-style-with-address.md :: html/strict-on
 ofm handwritten/raw-html/boundary-element-style-with-many-properties.md :: html/strict-off
 ofm handwritten/raw-html/boundary-element-style-with-many-properties.md :: html/strict-on
 
-# 3. Names that Notesmith acts on: not in the HTML of a note
+# Names that Notesmith acts on: not in the HTML of a note
 # Decided by the maintainer on 2026-12-26 (#322).
-without: a[class], a[data-href]
 ofm links/link-html/tag-note-as-the-app-writes-it.md :: html/strict-off
 ofm links/link-html/tag-note-as-the-app-writes-it.md :: html/strict-on
 
-# 5. Images with an address of `file:`: no `src`
+# Images with an address of `file:`: no `src`, in Markdown too
 # Decided by the maintainer on 2026-12-26 (#322).
-without: img[src]
 ofm handwritten/raw-html/boundary-tag-file-address.md :: html/strict-off
 ofm handwritten/raw-html/boundary-tag-file-address.md :: html/strict-on
+ofm handwritten/links/boundary-picture-other-schemes.md :: html/strict-off
+ofm handwritten/links/boundary-picture-other-schemes.md :: html/strict-on
 
-# 6. Forms: no `form`, but its fields and its text
+# Forms: no `form`, but its fields and its text
 # Decided by the maintainer on 2026-12-26 (#322).
-without: around form
 ofm handwritten/raw-html/boundary-tag-form.md :: html/strict-off
 ofm handwritten/raw-html/boundary-tag-form.md :: html/strict-on
 
-# 7. Dialogs: no `dialog`, but its text
+# Dialogs: no `dialog`, but its text
 # Decided by the maintainer on 2026-12-26 (#322).
-without: around dialog
 ofm handwritten/raw-html/boundary-element-dialog-slot-and-marquee.md :: html/strict-off
 ofm handwritten/raw-html/boundary-element-dialog-slot-and-marquee.md :: html/strict-on
 
-# 8. Links: `rel` is always `noopener nofollow`
+# Links: `rel` is always `noopener nofollow`
 # Decided by the maintainer on 2026-12-26 (#322).
-without: a[rel]
 ofm handwritten/raw-html/boundary-tag-link-target.md :: html/strict-off
 ofm handwritten/raw-html/boundary-tag-link-target.md :: html/strict-on
+
+# Drawings, formulas and templates as HTML: `svg`, `math`, `template`, `noscript`, `xmp` and `plaintext` go with their content
+# Decided by the maintainer on 2026-12-26 (#322).
+ofm handwritten/raw-html/boundary-tag-svg.md :: html/strict-off
+ofm handwritten/raw-html/boundary-tag-svg.md :: html/strict-on
+ofm handwritten/raw-html/boundary-tag-svg-with-active-content.md :: html/strict-off
+ofm handwritten/raw-html/boundary-tag-svg-with-active-content.md :: html/strict-on
+ofm handwritten/raw-html/boundary-tag-mathml.md :: html/strict-off
+ofm handwritten/raw-html/boundary-tag-mathml.md :: html/strict-on
+ofm handwritten/raw-html/boundary-tag-mathml-with-link.md :: html/strict-off
+ofm handwritten/raw-html/boundary-tag-mathml-with-link.md :: html/strict-on
+ofm handwritten/raw-html/boundary-tag-template.md :: html/strict-off
+ofm handwritten/raw-html/boundary-tag-template.md :: html/strict-on
+
+# A quoted value that goes on over a blank line ends at the first quote behind that
+# Decided by the maintainer on 2026-12-26 (#322).
+ofm handwritten/raw-html/malformed-element-attribute-with-blank-line.md :: html/strict-off
+ofm handwritten/raw-html/malformed-element-attribute-with-blank-line.md :: html/strict-on
+
+# Bases: an embedded one is a card with its name
+# Decided by the maintainer on 2026-12-26 (#309).
+ofm links/embed-files/other-base.md :: html/strict-off
+ofm links/embed-files/other-base.md :: html/strict-on
+
+# Depth: at most 400 quotes, 200 callouts, 133 callouts in titles and 100 inlines in one another
+# Decided by the maintainer on 2026-12-26 (#309).
+ofm handwritten/large-inputs/boundary-nested-callouts-300.md :: html/strict-off
+ofm handwritten/large-inputs/boundary-nested-callouts-300.md :: html/strict-on
+ofm handwritten/large-inputs/boundary-nested-callout-titles-300.md :: html/strict-off
+ofm handwritten/large-inputs/boundary-nested-callout-titles-300.md :: html/strict-on
+ofm handwritten/large-inputs/boundary-nested-quotes-1000.md :: html/strict-off
+ofm handwritten/large-inputs/boundary-nested-quotes-1000.md :: html/strict-on
+ofm handwritten/large-inputs/boundary-nested-links-1000.md :: html/strict-off
+ofm handwritten/large-inputs/boundary-nested-links-1000.md :: html/strict-on
+ofm handwritten/large-inputs/boundary-nested-links-1000.md :: metadata/links
+ofm handwritten/large-inputs/boundary-nested-links-1000.md :: metadata/unresolvedLinks
+ofm malformed-vault/deeply-nested-quotes.md :: html/strict-off
+ofm malformed-vault/deeply-nested-quotes.md :: html/strict-on
