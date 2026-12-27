@@ -62,6 +62,10 @@ FENCE = re.compile(r"([ \t]*)(`{3,}(?!.*`)|~{3,})(.*)")
 RULE = re.compile(r"[ \t]*([-*_])(?:[ \t]*\1){2,}[ \t]*")
 VOID = {"area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source", "track", "wbr"}
 HEADINGS = {f"h{number}" for number in range(1, 7)}
+# Those that begin a block of HTML although the line does not have the whole tag, by CommonMark.
+BLOCK_ELEMENTS = HEADINGS | set("""address article aside base basefont blockquote body caption center col colgroup dd details dialog dir div dl dt
+fieldset figcaption figure footer form frame frameset head header hr html iframe legend li link main menu menuitem nav noframes ol optgroup
+option p param pre script search section source style summary table tbody td textarea tfoot th thead title tr track ul""".split())
 # Between two tags: what may end the element around the first one.
 APART = re.compile(r"\n[ \t>]*\n|\n[ \t]*(?:[-+*>#]|\d+[.)])|\|")
 HEADING_LINE = re.compile(r"^[ \t]{0,3}(?:>[ \t]?)*#{1,6}[ \t].*", re.MULTILINE)
@@ -218,10 +222,16 @@ def names_of_the_app(note):
 
 
 def blank_in_quotes(note):
-    """Whether an attribute in raw HTML has a value in quotes with a blank line in it."""
+    """Whether an attribute in raw HTML has a value in quotes with a blank line in it. Only a block of HTML goes on
+    over that, so for Obsidian, too, any other tag is none."""
     # Without the marks of quotes, which would end the tag.
     text = re.sub(r"^[ \t]*(?:>[ \t]*)+", "", note.text, flags=re.MULTILINE)
-    return any(BLANK.search(value) for tag in TAG.finditer(text) for _, value in ATTRIBUTES.findall(tag[3]))
+
+    def is_block(tag):
+        line = text[text.rfind("\n", 0, tag.start()) + 1:tag.start()]
+        return tag[2].lower() in BLOCK_ELEMENTS and not line[len(MARKS_AROUND.match(line)[0]):].strip()
+
+    return any(BLANK.search(value) for tag in TAG.finditer(text) if is_block(tag) for _, value in ATTRIBUTES.findall(tag[3]))
 
 
 def deepest_link(text):

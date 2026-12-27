@@ -157,7 +157,7 @@ class Generate(unittest.TestCase):
             "<a href=x>a<table><tr><td><a href=y>b</a>": "approved: link in a link with a table between",
             "a <a href=x>b" + "\n\nc" * 9: "approved: link that is not closed",
             '<div title="a\n\nb">c</div>': "approved: quoted value over a blank line",
-            "> <b hidden\r\n> id = 'a\r\n> \r\n> b' x>": "approved: quoted value over a blank line",
+            "> - a\r\n> - <Div hidden\r\n> id = 'a\r\n> \r\n> b' x>": "approved: quoted value over a blank line",
             ">" * 401: "approved: limit of nesting", "- " * 201 + "a": "approved: limit of nesting", "<b>" * 401: "approved: limit of nesting",
             "[a" * 101 + "](b)" * 101: "approved: limit of nesting",
             "![[ ]]": "Obsidian never finishes it",
@@ -195,7 +195,8 @@ class Generate(unittest.TestCase):
                 self.assertIsNotNone(self.left_out(text.format(tag, tag)), text.format(tag, tag))
 
     def test_a_blank_line_outside_of_a_value_is_no_reason(self):
-        for text in ('<b title="a\nb">\n\n"c"', '<b title="a">\n\n<i title="b">', '<b title="a\n\nb', "<b\n\ntitle='a'>", '<b> = "\n\n"'):
+        for text in ('<b title="a\nb">\n\n"c"', '<b title="a">\n\n<i title="b">', '<b title="a\n\nb', "<b\n\ntitle='a'>", '<b> = "\n\n"',
+                     '<b title="a\n\nb">', 'x <div title="a\n\nb">', '# <div title="a\n\nb">'):
             self.assertIsNone(self.left_out(text), text)
 
     def test_only_styles_that_the_library_keeps(self):
