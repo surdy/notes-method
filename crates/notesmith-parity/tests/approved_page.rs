@@ -511,14 +511,14 @@ fn an_address_in_capitals_on_a_further_line() {
             "<p>a\nHTTP://a.bc$x$<br>b</p>".into(),
         ),
         (
-            "_\nHTTP://a./http://a.)_",
-            format!("<p><em>\nHTTP://a./{external})</em></p>"),
-            "<p><em>\nHTTP://a./http://a.)</em></p>".into(),
+            "<em>a\nHTTP://a.bc*x*</em>",
+            "<p><em>a\nHTTP://a.bc<em>x</em></em></p>".into(),
+            "<p><em>a\nHTTP://a.bc*x*</em></p>".into(),
         ),
         (
-            "**a\nHTTP://a.bc*x***",
-            "<p><strong>a\nHTTP://a.bc<em>x</em></strong></p>".into(),
-            "<p><strong>a\nHTTP://a.bc*x*</strong></p>".into(),
+            "_\nHTTP://a./http://a.) b_",
+            format!("<p><em>\nHTTP://a./{external}) b</em></p>"),
+            "<p><em>\nHTTP://a./http://a.) b</em></p>".into(),
         ),
         (
             "a\nHTTP://a.bc*x*\nHTTP://a.bc*x*",
@@ -595,6 +595,27 @@ fn an_address_in_capitals_on_a_further_line() {
             }
             is_tag &= char != '>';
         }
+    }
+    // With a sign left over at the end, also the one of the element around it, a lost one could not be told from it.
+    for (note, obsidian, candidate) in [
+        (
+            "_\nHTTP://a./http://a.)_",
+            format!("<p><em>\nHTTP://a./{external})</em></p>"),
+            "<p><em>\nHTTP://a./http://a.)</em></p>",
+        ),
+        (
+            "**a\nHTTP://a.bc*x***",
+            "<p><strong>a\nHTTP://a.bc<em>x</em></strong></p>".into(),
+            "<p><strong>a\nHTTP://a.bc*x*</strong></p>",
+        ),
+        (
+            "<em>a\nHTTP://a.bc*x*</em>",
+            "<p><em>a\nHTTP://a.bc<em>x</em></em></p>".into(),
+            "<p><em>a\nHTTP://a.bc*x</em></p>",
+        ),
+    ] {
+        let (approved, left) = compared_with(true, note, &obsidian, candidate);
+        assert_eq!((approved, left.is_some()), (vec![], true), "{note}");
     }
     let (_, obsidian, candidate) = &right[0];
     for note in [
