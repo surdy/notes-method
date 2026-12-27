@@ -1148,6 +1148,58 @@ fn a_link_does_not_go_on_after_the_page() {
     }
 }
 
+/// The names of a page, with how deep each is.
+fn shape(page: &str) -> Vec<Node> {
+    let without = |node| match node {
+        Node::Element(depth, name, _) => Node::Element(depth, name, Default::default()),
+        text => text,
+    };
+    tree(page).into_iter().map(without).collect()
+}
+
+/// The page is the same on both sides of each bound of a browser too: 8 blocks, 3 elements between two, 3 of the same.
+#[test]
+fn at_the_bounds_of_a_browser() {
+    for count in 0..20 {
+        let blocks = "<div>".repeat(count);
+        let (between, same) = ("<i><u><s><code><small>", "<b>".repeat(count));
+        for source in [
+            format!("<div><b>{blocks}x</b>y"),
+            format!("<div><b><i>{blocks}x</b>y</i>z"),
+            format!("<div><b>{}<div>x</b>y", &between[..count.min(3) * 3]),
+            format!("<div><b>{between}{blocks}x</b>y"),
+            format!("<div><p>{same}x</p><p>y</b>z"),
+            format!("<div>{same}{blocks}x</b>y</b>z"),
+        ] {
+            let page = page(&source);
+            check_safe(&page);
+            assert_eq!(shape(&page), shape(&source), "{source}\n{page}");
+        }
+    }
+}
+
+/// Of our own bounds.
+#[test]
+fn what_starts_again_is_bounded() {
+    // As many as can be open, all closed by their block, and then as many blocks.
+    let formats: String = (0..398).map(|it| format!("<b title={it}>")).collect();
+    let page = page(&format!("<div>{formats}</div>{}x", "<div>".repeat(398)));
+    check_safe(&page);
+    let depth = |it: &Node| match it {
+        Node::Element(depth, ..) | Node::Text(depth, _) => *depth,
+    };
+    assert!(tree(&page).iter().all(|it| depth(it) <= 402));
+
+    let long = format!(
+        "<div><b title={}>{}",
+        "q".repeat(10_000),
+        "<p>a".repeat(5_000)
+    );
+    let page = self::page(&long);
+    check_safe(&page);
+    assert!(page.len() < (1 << 20) + 300_000, "{}", page.len());
+}
+
 /// What is misnested, and deep enough for each place where a browser stops: 3 of the same, 3 between two blocks, 8 blocks.
 #[test]
 fn misnested_notes_are_safe() {
@@ -1515,13 +1567,6 @@ fn the_page_is_repaired_as_a_browser_does() {
         "details",
         "summary",
     ];
-    let shape = |page: &str| -> Vec<Node> {
-        let without = |node| match node {
-            Node::Element(depth, name, _) => Node::Element(depth, name, Default::default()),
-            text => text,
-        };
-        tree(page).into_iter().map(without).collect()
-    };
     let mut next = random(0x2545_F491_4F6C_DD1D);
     for round in 0..if cfg!(debug_assertions) {
         30_000
