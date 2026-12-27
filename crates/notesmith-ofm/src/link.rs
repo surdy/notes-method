@@ -64,9 +64,6 @@ pub(crate) struct Links {
     /// The first one that may still be asked for.
     next: usize,
     waiting: Waiting,
-    /// The last `[^` that is no footnote, because it is where a label would be: `[a][^1]` is text, whether or not there is
-    /// a footnote.
-    refused: Option<u32>,
 }
 
 impl Links {
@@ -81,11 +78,6 @@ impl Links {
     /// Another block comes.
     pub(crate) fn forget(&mut self) {
         self.is_known = false;
-        self.refused = None;
-    }
-
-    pub(crate) fn is_refused(&self, footnote: Place) -> bool {
-        self.refused == Some(footnote.at)
     }
 
     /// What starts with the `[` at `open`. The questions come in the order of the note, and once for each.
@@ -100,10 +92,6 @@ impl Links {
         is_taken: impl Fn(Kind) -> bool,
         steps: &mut Steps,
     ) -> Result<Option<Found>, Refusal> {
-        // Nor is it the text of a link, by captures of `[a][^1](b)` that are not in the corpus yet.
-        if self.refused == Some(open.at) {
-            return Ok(None);
-        }
         if !self.is_known {
             self.is_known = true;
             self.read(content, steps)?;
@@ -145,16 +133,12 @@ impl Links {
         let found = reference(content, text, has_brackets, is_image, steps);
         // By `links/boundary-target-reference-footnote-as-label`, and with a definition of `a` by a capture that is
         // not in the corpus yet.
-        let is_footnote = |found: &Found| content.rest(found.name().0).first() == Some(&b'^');
-        if found.as_ref().is_some_and(is_footnote) {
-            // `[^1][^2]` has no label, but two footnotes.
-            let has_text = content.rest(text.0).first() != Some(&b'^');
-            if has_text {
-                self.refused = Some(close.at + 1);
-            }
-            return Ok(None);
-        }
-        Ok(found.filter(|found| is_taken(found.kind)))
+        // So `[a][^1]` leads nowhere, whether or not there is a footnote, and `[^1][^2]` has no label, but two footnotes.
+        let is_footnote = |found: &Found| {
+            let starts_with_mark = |at| content.rest(at).first() == Some(&b'^');
+            starts_with_mark(found.name().0) && starts_with_mark(text.0)
+        };
+        Ok(found.filter(|found| !is_footnote(found) && is_taken(found.kind)))
     }
 
     fn read(&mut self, content: &Content, steps: &mut Steps) -> Result<(), Refusal> {
