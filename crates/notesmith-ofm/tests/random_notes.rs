@@ -202,6 +202,14 @@ fn addresses_with_a_scheme_in_upper_case_below_a_line() {
         assert_eq!(found(source), "", "{source:?}");
     }
     assert_eq!(found("a HTTP://a.bc[[b]]"), "[[b]]=b@13-18");
+    // Lower case counts with both settings. That of `https` is not from a capture, nor is the last one: there `!` is before it as in
+    // `!HTTP://a.bc`, which is one.
+    for lower in ["http://a.bc", "https://a.bc"] {
+        let link = address(lower, lower);
+        check(&format!("a\n{lower}"), &format!("<p>a\n{link}</p>"), "");
+    }
+    check("!HTTP://a.bc", "<p>!HTTP://a.bc</p>", "");
+    assert_eq!(page("a\n!HTTP://a.bc", false), "<p>a<br>\n!HTTP://a.bc</p>");
 }
 
 /// A line loses as many as there are before the first mark, but none behind an empty line.
