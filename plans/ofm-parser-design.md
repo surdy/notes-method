@@ -1076,7 +1076,9 @@ these, not measurements. Lists and the look-ahead for links are the likeliest to
 
 ## Different from Obsidian on purpose
 
-- **Places below the title of a callout in a callout** (batch 15 of #309, cause 8). **Decided on 2026-12-26 by the maintainer.**
+All that are approved are in `docs/obsidian-differences.md`, each with its reason. This one is about the parser alone:
+
+- **Places right below the title of a callout that is in something else**, such as a quote, an item or another callout (number 14 there, and batch 15 of #309, cause 8). **Decided on 2026-12-26 by the maintainer.**
   - *The difference:* in `>>[!a] a` with `[[l]]` on the line below, which goes on with that paragraph, Obsidian's metadata has places that are too far at the front, or
     below zero, such as `offset: -1`. Here the metadata has the true ones, as the tree does. The page is the same.
   - *Why:* those places lead to the wrong text or to none, so nothing can use them, and whoever changed a link by them would damage the note.

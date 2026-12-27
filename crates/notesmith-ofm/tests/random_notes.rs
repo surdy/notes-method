@@ -1139,11 +1139,16 @@ fn the_tree_has_the_true_places_in_a_comment() {
     assert_eq!(note_of("%%#a", Kind::Tag), "#a");
 }
 
-/// Below the title of a callout in another one, Obsidian's places are before the line or below zero. Here they are the true ones,
-/// as decided: the design says why.
+/// Right below the title of a callout that is in something else, Obsidian's places are wrong, or below zero. Here they are the
+/// true ones, as decided: the design says why.
 #[test]
-fn places_below_the_title_of_a_callout_in_a_callout() {
-    for source in [">>[!a] a\n[[l]]", ">>[!a] a\n>[[l]]", ">>[!a] a\n>>[[l]]"] {
+fn places_below_the_title_of_a_callout_in_something() {
+    for source in [
+        ">>[!a] a\n[[l]]",
+        ">>[!a] a\n>[[l]]",
+        ">>[!a] a\n>>[[l]]",
+        "- >[!a] a\n  >[[l]]",
+    ] {
         let note = parse(source).unwrap();
         let metadata = extract(&note, "a.md", &NoFiles).unwrap();
         let link = metadata.links.first().unwrap();
