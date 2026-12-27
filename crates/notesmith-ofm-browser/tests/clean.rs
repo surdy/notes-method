@@ -235,18 +235,70 @@ fn check_around(page: &str) {
         assert_eq!(found[..start], expected[..start], "{page}");
         assert_eq!(found[found.len() - end..], expected[start..], "{page}");
     }
-    let around = |page: &str| {
-        tree(&format!(
-            "<section><ul><li><section id=\"before\">{page}</section><p id=\"after\"><b>z</b></p></li></ul></section><i>y</i>"
-        ))
+    // Not all of them for each page, which would take too long.
+    check_in_places(page, page.len(), 2);
+}
+
+/// Some of the places where the docs of `html::write` say that a page can go, from this one on.
+fn check_in_places(page: &str, first: usize, count: usize) {
+    // In an item, a cell and beside a paragraph, and there within an element that stops the search
+    // for an item.
+    let places = [
+        (
+            "<section><ul><li>",
+            "<p><b>z</b></p></li></ul></section><i>y</i>",
+        ),
+        (
+            "<ul><li><div>",
+            "<i>z</i></div><i>y</i></li><li>x</li></ul>",
+        ),
+        ("<dl><dd>", "<i>z</i></dd><dt>y</dt></dl>"),
+        (
+            "<table><tbody><tr><td>",
+            "<i>z</i></td><td>y</td></tr></tbody></table>",
+        ),
+        ("<p>x</p>", "<p>z</p>"),
+        ("<blockquote><p>x</p>", "y</blockquote>"),
+    ];
+    for at in first..first + count {
+        let (before, behind) = places[at % places.len()];
+        let name = ["section", "article"][at / places.len() % 2];
+        let around = |page: &str| {
+            tree(&format!(
+                "{before}<{name} id=\"page\">{page}</{name}>{behind}"
+            ))
+        };
+        let (found, expected) = (around(page), around(""));
+        let is_page = |it: &Node| matches!(it, Node::Element(_, _, attributes) if attributes.get("id").is_some_and(|it| it == "page"));
+        let start = expected.iter().position(is_page).unwrap() + 1;
+        let Node::Element(outer, ..) = expected[start - 1] else {
+            unreachable!()
+        };
+        let end = found.len() - (expected.len() - start);
+        assert_eq!(found[..start], expected[..start], "{before} {page}");
+        assert_eq!(found[end..], expected[start..], "{before} {page}");
+        let is_inside = |it: &Node| matches!(it, Node::Element(depth, ..) | Node::Text(depth, _) if *depth > outer);
+        assert!(found[start..end].iter().all(is_inside), "{before} {page}");
+    }
+}
+
+/// What the docs of `html::write` warn of. As in Obsidian, a page can have an item without a list. In a `div`, that ends an item around
+/// it, and in a `section` or as a fragment it does not.
+#[test]
+fn a_page_does_not_go_into_a_div_of_an_item() {
+    let page = page("<li>x");
+    assert_eq!(page, "<li dir=\"auto\">x</li>");
+    check_around(&page);
+    check_in_places(&page, 0, 12);
+    let depth_of = |name: &str| {
+        let around = format!("<ul><li><{name}>{page}</{name}><i>z</i></li></ul>");
+        let is_last = |it: &Node| matches!(it, Node::Element(_, name, _) if name == "i");
+        match tree(&around).into_iter().find(is_last) {
+            Some(Node::Element(depth, ..)) => depth,
+            _ => unreachable!(),
+        }
     };
-    let (found, expected) = (around(page), around(""));
-    let end = found.len() - (expected.len() - 4);
-    assert_eq!(found[..4], expected[..4], "{page}");
-    assert_eq!(found[end..], expected[4..], "{page}");
-    let is_inside =
-        |it: &Node| matches!(it, Node::Element(depth, ..) | Node::Text(depth, _) if *depth > 3);
-    assert!(found[4..end].iter().all(is_inside), "{page}");
+    assert_eq!((depth_of("section"), depth_of("div")), (2, 1));
 }
 
 /// Of a note. It is all that is on the page.
@@ -900,7 +952,6 @@ fn names_in_the_sources_of_the_viewer() {
     for file in [
         "lib/components/NoteViewer.svelte",
         "lib/safe-html.ts",
-        "lib/reading-tasks.ts",
         "lib/editor/code-highlighting.ts",
         "app.css",
         "styles/mode-default.css",
@@ -952,7 +1003,7 @@ fn names_in_the_sources_of_the_viewer() {
     ] {
         assert!(classes.contains(expected), "{expected}: {classes:?}");
     }
-    for expected in ["fold", "target", "path", "tone"] {
+    for expected in ["fold", "target", "path", "toggle-task", "tone"] {
         assert!(data.contains(expected), "{expected}: {data:?}");
     }
     for class in &classes {

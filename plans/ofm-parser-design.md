@@ -597,10 +597,15 @@ a browser does and writes a new one:
   what a browser does with the tags, and the page says all of it: `</p>` where a block ends a paragraph, `<tbody>` where a row has none,
   `<b>` once more in the next block. So nothing is left to repair, nothing around the page can be closed, and nothing of
   it is open behind it, also if the page is put into a longer text, with the limit in the next point. That holds whether or not `open.rs` is right about a browser. If it is wrong, a page looks different.
-- **Where a page can go (#325).** By `innerHTML` into any element of its own. As text of a longer page only into a `section`, an `article` or the like,
-  and not into a `div`: a page can start with `<li>x`, as in Obsidian, and for a browser that ends an item that is around it, unless something other than a
-  `div`, a `p` or an `address` is between them. It must not be in a `p`, a heading, a link, a button or a `select` either. The docs of `html::write` say so too, and `check_around` in
-  the browser tests tries a `section` in an item.
+- **Where a page can go (#325).** It can begin with `<li>x`, as in Obsidian. So whoever puts it somewhere has a rule to keep, which the docs of
+  `html::write` have too:
+  - into the tree of an element, by `innerHTML` or as a fragment: always safe
+  - as text of a longer page: only right into a `section` or an `article`, which can be in an item, a cell, a quote or beside paragraphs. In a `div`, a `p` or
+    an `address`, a browser goes on looking for an item to end, and what follows is out of its place.
+  - never in a `p`, a link, a button or a `select`
+
+  `check_around` in the browser tests tries each page of the fuzz in these places. Today only `notesmith-parity` calls `html::write`. Embedded notes are in a `div`, and for them
+  an item without a list loses its tag. For copying as HTML the rule has to be kept when that is made.
 - **No page comes to a bound of a browser.** The table below has them. Until 2026-12-26 the repair was left to the browser and `open.rs`
   only knew what it would do. Two times a link or a `<b>` was still open behind the page, because the two differed at a bound.
 - Ours: 400 of the note's elements can be in one another (`large-inputs/malformed-open-html` has 300), and tags beyond that go. After 10,000 that were

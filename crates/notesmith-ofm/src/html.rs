@@ -66,11 +66,11 @@ pub(crate) const COPY_BUTTON: &str = concat!(
     r#"<path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"></path></svg></button>"#,
 );
 
-/// The page of a note. **Put it into an element of its own by `innerHTML`, or as text of a longer page into a `section` or an `article`, never
-/// right into a `div`, a list item, a `p`, a heading, a link, a button or a `select`.** The HTML of a note can make a page start with an
-/// `<li>`, and in a longer page a browser then ends the list item around it, also around a `div`, so all that follows is out of its place. A
-/// `<p>` or a `<div>` ends a `p` around it in the same way. A `section` stops the `<li>`. Apart from that, a page ends nothing around it, and
-/// nothing of it is open behind it.
+/// The page of a note, which can begin with an `<li>` that is in no list, as in Obsidian. **So put it into the tree of an element, by `innerHTML` or
+/// as a fragment. As text of a longer page it goes only into an element that stops a browser from looking for an item further out: a
+/// `section` or an `article` with nothing else in it.** In a `div`, a browser would end the item around the `div` there, and what follows
+/// would be out of its place. The `section` can be in an item, a cell, a quote or beside paragraphs. It must not be in a `p`, a
+/// link, a button or a `select`, which a page can end too. Then the page ends nothing around it, and nothing of it is open behind it.
 ///
 /// Goes over the tree once. Fails if the page is longer than [`Options::most_html`], or if there
 /// is no memory.
