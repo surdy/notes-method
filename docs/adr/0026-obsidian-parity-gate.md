@@ -58,8 +58,8 @@ change that adds it, and only if the verdict really changes, so nothing is excus
 Where Notesmith is to stay different from Obsidian, for example because HTML in a note must not run anything,
 the case goes on `waived.txt`, with the class, the date and that the maintainer decided it. That changes no
 verdict: the case is still a known failure and never counts as passing. It is only counted apart, so that
-"nothing is failing" can be reached. A waiver names the elements or attributes that may differ, and the page
-counts as failing if anything else does.
+"nothing is failing" can be reached. For each waiver the exact page that Notesmith is to have instead
+is in `waived/`, and with any other page the case counts as failing.
 
 ### 4. A change is judged by the state before it
 

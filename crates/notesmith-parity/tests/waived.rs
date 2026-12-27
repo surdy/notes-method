@@ -5,13 +5,13 @@ mod common;
 use common::Repository;
 use notesmith_parity::candidates::{Candidate, Renderer};
 use notesmith_parity::corpus::{Document, Vault};
-use notesmith_parity::html;
+use notesmith_parity::json;
 use notesmith_parity::metadata::Fields;
 use notesmith_parity::report::{self, Results};
-use notesmith_parity::waived::{self, Part, Waiver};
+use notesmith_parity::waived::{self, Waiver};
 use std::collections::BTreeSet;
 
-const HEAD: &str = "# 1. A class\n# Decided by the maintainer on 2026-12-26.\nwithout: p[dir]\n";
+const HEAD: &str = "# 1. A class\n# Decided by the maintainer on 2026-12-26.\n";
 const OFF: &str = "notes/a.md :: html/strict-off";
 const ON: &str = "notes/a.md :: html/strict-on";
 
@@ -25,7 +25,6 @@ fn a_waiver_has_a_class_a_decision_and_a_page() {
     let text = format!(
         "# About the file.\n\n{HEAD}ofm {OFF}\nofm {ON}\n\n{}ofm notes/b c.md :: html/strict-on\n",
         HEAD.replace("1. A", "2. Another")
-            .replace("p[dir]", "iframe, around form, img[src]")
     );
     let all = waived::parse(&text).unwrap();
     let cases: Vec<_> = all
@@ -41,14 +40,6 @@ fn a_waiver_has_a_class_a_decision_and_a_page() {
         ]
     );
     assert_eq!(all[0].candidate, "ofm");
-    assert_eq!(
-        all[2].parts,
-        [
-            Part::Whole("iframe".into()),
-            Part::Around("form".into()),
-            Part::Attribute("img".into(), "src".into())
-        ]
-    );
     assert!(waived::parse("").unwrap().is_empty());
 
     let good = format!("{HEAD}ofm {OFF}\n");
@@ -61,17 +52,10 @@ fn a_waiver_has_a_class_a_decision_and_a_page() {
         ("# 1. A class\n", "#\n"),
         ("the maintainer", "me"),
         ("2026-12-26", "a day"),
-        ("without: p[dir]\n", ""),
-        ("p[dir]", ""),
-        ("p[dir]", "p[]"),
-        ("p[dir]", "p, "),
-        ("p[dir]", "around p[dir]"),
-        ("p[dir]", "*"),
-        ("without: p[dir]\n", "without: p[dir]\n\n"),
+        ("12-26.\n", "12-26.\n\n"),
         ("ofm notes", "notes"),
         (" :: html/strict-off", ""),
-        ("html/strict-off", "metadata/tags"),
-        ("ofm notes/a.md :: html/strict-off\n", ""),
+        ("html/strict-off", "tags"),
         (
             "strict-off\n",
             "strict-off\nofm notes/a.md :: html/strict-off\n",
@@ -85,35 +69,8 @@ fn a_waiver_has_a_class_a_decision_and_a_page() {
     assert!(waived::parse(&format!("{good}\n{good}")).is_err());
 }
 
-#[test]
-fn only_what_is_waived_is_left_out() {
-    for (page, parts, expected) in [
-        ("a<i>b<b>c</b></i>d", "i", "ad"),
-        ("a<i>b<b>c</b></i>d", "around i", "ab<b>c</b>d"),
-        ("<i><i>a</i>b</i><u>c</u>", "around i", "ab<u>c</u>"),
-        (
-            "<div><i><b>a</b></i></div>b",
-            "around i, around div",
-            "<b>a</b>b",
-        ),
-        ("<i>a</i><u>b</u>", "i, around u", "b"),
-        (
-            "<i id=a class=b>c</i><b id=a>d</b>",
-            "i[id]",
-            "<i class=b>c</i><b id=a>d</b>",
-        ),
-        ("<b>a</b>", "i, around u, b[id]", "<b>a</b>"),
-        ("<p>a</p><i>x</i><p>b</p>", "i", "<p>a</p><p>b</p>"),
-    ] {
-        let text = HEAD.replace("p[dir]", parts) + "fake a :: html/strict-on\n";
-        let parts = &waived::parse(&text).unwrap()[0].parts;
-        let rest = waived::rest(&html::parse(page).unwrap(), parts);
-        assert_eq!(rest, html::parse(expected).unwrap(), "{page} {parts:?}");
-    }
-}
-
-/// Gives the same page for each note.
-struct Fake(&'static str);
+/// Gives the same page and the same tags for each note.
+struct Fake(&'static str, &'static str);
 
 impl Candidate for Fake {
     fn name(&self) -> &'static str {
@@ -121,7 +78,7 @@ impl Candidate for Fake {
     }
 
     fn open<'a>(&'a self, _: &'a Vault) -> Box<dyn Renderer + 'a> {
-        Box::new(Fake(self.0))
+        Box::new(Fake(self.0, self.1))
     }
 }
 
@@ -132,40 +89,49 @@ impl Renderer for Fake {
     }
 
     fn metadata(&self, _: &Document) -> anyhow::Result<Fields> {
-        Ok(Fields::new())
+        Ok(Fields::from([(
+            "tags".to_string(),
+            Some(json::parse(self.1)?),
+        )]))
     }
 }
 
+/// The page that is decided for both cases of `a`.
+const DECIDED: &str = "<p>a</p>\n";
+
 fn run(page: &'static str, waivers: &[Waiver]) -> Results {
-    let vaults = Repository::new(&["a", "b"]).load();
-    let mut results = report::run(&vaults, &Fake(page));
-    results.waive(&vaults, &Fake(page), waivers).unwrap();
+    let repository = Repository::new(&["a", "b"]);
+    repository.write(&format!("{}/notes/a.md.html", waived::PAGES), DECIDED);
+    let vaults = repository.load();
+    let fake = Fake(page, "[]");
+    let mut results = report::run(&vaults, &fake);
+    let path = repository.0.path();
+    results.waive(path, &vaults, &fake, waivers).unwrap();
     results
 }
 
 #[test]
-fn a_page_with_another_difference_is_not_waived() {
+fn only_the_page_that_is_decided_is_waived() {
     for (page, is_waived) in [
         ("<p>a</p>", true),
-        ("<p dir=ltr>a</p>", true),
+        // As with a page of Obsidian, how it is written does not matter.
+        ("<P >&#97;</p>", true),
+        ("<p dir=ltr>a</p>", false),
+        ("<p class=a>a</p>", false),
+        ("<p>a</p><p>b</p>", false),
+        ("<p>a <a href=b>c</a></p>", false),
+        ("<p><b>a</b></p>", false),
         ("<p>b</p>", false),
-        ("<p id=a>a</p>", false),
         ("<div>a</div>", false),
+        ("a", false),
         ("", false),
     ] {
         let results = run(page, &waivers(&[OFF]));
-        for case in results
-            .cases
-            .iter()
-            .filter(|it| it.kind.starts_with("html"))
-        {
+        let pages = results.cases.iter().filter(|it| it.kind.starts_with("html"));
+        for case in pages {
             assert!(!case.passes());
-            assert_eq!(
-                case.is_waived(),
-                is_waived && case.id == OFF,
-                "{page} {}",
-                case.id
-            );
+            let expected = is_waived && case.id == OFF;
+            assert_eq!(case.is_waived(), expected, "{page} {}", case.id);
         }
     }
     // One that is as in Obsidian needs none, and that is for `check` to say.
@@ -203,7 +169,7 @@ fn the_report_counts_waived_and_failing_apart() {
     assert_eq!(line(&text, "all waived"), "all waived 0");
     assert_eq!(line(&text, "    0  1. A"), "0 1. A class");
     assert!(
-        text.contains(&format!("not {OFF}\n           it also differs in")),
+        text.contains(&format!("not {OFF}\n           what is decided differs in")),
         "{text}"
     );
 }
@@ -238,4 +204,115 @@ fn a_waiver_is_for_a_known_failure() {
     let mut other = run(common::PAGE, &[]);
     other.candidate = "other".into();
     assert_eq!(waived::mistakes(&waivers, &other, &known), [""; 0]);
+}
+
+#[test]
+fn each_waiver_has_a_page_and_each_page_a_waiver() {
+    let repository = Repository::new(&["a", "b"]);
+    let path = repository.0.path();
+    let write = |file: &str, page: &str| {
+        repository.write(&format!("{}/notes/{file}", waived::PAGES), page);
+    };
+    let unmatched = |cases: &[&str]| waived::unmatched(path, &waivers(cases)).unwrap();
+    assert_eq!(unmatched(&[]), [""; 0]);
+    let none = |case: &str| format!("{case} has no page in {}", waived::PAGES);
+    assert_eq!(unmatched(&[OFF, ON]), [none(OFF), none(ON)]);
+
+    // One for each case.
+    write("a.md.strict-on.html", "on\n\n");
+    assert_eq!(unmatched(&[OFF, ON]), [none(OFF)]);
+    write("a.md.strict-off.html", "off");
+    assert_eq!(unmatched(&[OFF, ON]), [""; 0]);
+    assert_eq!(waived::page(path, ON).unwrap(), "on\n");
+    assert_eq!(waived::page(path, OFF).unwrap(), "off");
+    assert_eq!(
+        unmatched(&[ON]),
+        ["notes/a.md.strict-off.html is the page of no case"]
+    );
+    // One for both too, and then it is not clear which one counts.
+    write("a.md.html", "both");
+    let two = unmatched(&[ON, OFF]);
+    assert_eq!(two.len(), 2);
+    assert!(two[0].contains("two pages"), "{two:?}");
+
+    write("c/b.md.html", "");
+    write("b.html", "");
+    assert_eq!(
+        unmatched(&[ON, OFF])[2..],
+        [
+            "notes/b.html is the page of no case",
+            "notes/c/b.md.html is the page of no case"
+        ]
+    );
+}
+
+#[test]
+fn a_waiver_without_its_page_is_an_error() {
+    let repository = Repository::new(&["a"]);
+    let vaults = repository.load();
+    let fake = Fake("<p>a</p>", "[]");
+    let mut results = report::run(&vaults, &fake);
+    let path = repository.0.path();
+    assert!(results.waive(path, &vaults, &fake, &waivers(&[OFF])).is_err());
+}
+
+#[test]
+fn metadata_can_be_waived_too() {
+    const CASE: &str = "notes/a.md :: metadata/tags";
+    let repository = Repository::new(&["a", "b"]);
+    let path = repository.0.path();
+    let waivers = waivers(&[CASE]);
+    assert_eq!(waived::unmatched(path, &waivers).unwrap().len(), 1);
+    let file = format!("{}/notes/a.md.tags.json", waived::PAGES);
+    repository.write(&file, "[{\"tag\": \"#y\"}]\n");
+    assert_eq!(waived::unmatched(path, &waivers).unwrap(), [""; 0]);
+    let vaults = repository.load();
+    let run = |tags| {
+        let fake = Fake(common::PAGE, tags);
+        let mut results = report::run(&vaults, &fake);
+        results.waive(path, &vaults, &fake, &waivers).unwrap();
+        let found = results.cases.iter().filter(|it| it.is_waived());
+        let found: Vec<_> = found.map(|it| it.id.clone()).collect();
+        let diff = report::diff(path, &vaults, &fake, &waivers, CASE).unwrap();
+        (found, diff)
+    };
+    let (found, diff) = run(r##"[{"tag": "#y"}]"##);
+    assert_eq!(found, [CASE]);
+    assert!(diff.ends_with("What is decided: no difference\n"), "{diff}");
+    for tags in [
+        "[]",
+        r##"[{"tag": "#z"}]"##,
+        r##"[{"tag": "#y"}, {"tag": "#y"}]"##,
+        // As in Obsidian, which needs no waiver.
+        r##"[{"tag": "#x"}]"##,
+    ] {
+        let (found, diff) = run(tags);
+        assert_eq!(found, [""; 0], "{tags}");
+        assert!(diff.contains("- What is decided\n+ fake\n"), "{diff}");
+    }
+    // No JSON is a mistake in the file.
+    repository.write(&file, "[");
+    let fake = Fake(common::PAGE, "[]");
+    let mut results = report::run(&vaults, &fake);
+    assert!(results.waive(path, &vaults, &fake, &waivers).is_err());
+}
+
+#[test]
+fn diff_shows_both_pages() {
+    let repository = Repository::new(&["a"]);
+    repository.write(&format!("{}/notes/a.md.html", waived::PAGES), DECIDED);
+    let vaults = repository.load();
+    let diff = |page: &'static str, waivers: &[Waiver]| {
+        let fake = Fake(page, "[]");
+        report::diff(repository.0.path(), &vaults, &fake, waivers, OFF).unwrap()
+    };
+    let waivers = waivers(&[OFF]);
+    let text = diff("<p>a</p>", &waivers);
+    assert!(text.starts_with("- Obsidian\n+ fake\n"), "{text}");
+    assert!(text.ends_with("\nWhat is decided: no difference\n"), "{text}");
+    let text = diff("<p>b</p>", &waivers);
+    let decided = text.split_once("- What is decided\n+ fake\n");
+    assert!(decided.is_some_and(|(_, it)| it.contains('b')), "{text}");
+    let text = diff("<p>b</p>", &[]);
+    assert!(!text.contains("decided"), "{text}");
 }

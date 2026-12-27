@@ -1,30 +1,21 @@
-//! Differences from Obsidian that are decided, and what else has to match on such a page.
+//! Differences from Obsidian that are decided. For each there is the page that Notesmith is to have instead.
 
-use crate::html::{Data, Tree, subtree_ends};
 use crate::known;
 use crate::report::Results;
-use anyhow::{Context, bail, ensure};
+use anyhow::{Context, ensure};
 use std::collections::BTreeSet;
 use std::path::Path;
+use walkdir::WalkDir;
 
 pub const WAIVED: &str = "test-fixtures/obsidian-parity/waived.txt";
-
-/// What does not count on the pages of a class, on either side.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Part {
-    /// An element with all that is in it.
-    Whole(String),
-    /// An element, but not what is in it.
-    Around(String),
-    /// An attribute of an element.
-    Attribute(String, String),
-}
+/// The pages, each called like its note: `<vault>/<note>.html` for both cases, or `<vault>/<note>.strict-on.html`
+/// and `<vault>/<note>.strict-off.html`. A field of the metadata is `<vault>/<note>.<field>.json`.
+pub const PAGES: &str = "test-fixtures/obsidian-parity/waived";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Waiver {
     /// The first line of its paragraph.
     pub class: String,
-    pub parts: Vec<Part>,
     pub candidate: String,
     pub case: String,
 }
@@ -35,8 +26,8 @@ pub fn read(repository: &Path) -> anyhow::Result<Vec<Waiver>> {
     parse(&text).context(WAIVED)
 }
 
-/// Each paragraph has comments with the class, the date and who decided, then a line `without:` with what does not
-/// count, then its cases. One with nothing but comments is about the file.
+/// Each paragraph has comments with the class, the date and who decided, then its cases. One with nothing but
+/// comments is about the file.
 pub fn parse(text: &str) -> anyhow::Result<Vec<Waiver>> {
     let mut waivers: Vec<Waiver> = Vec::new();
     let mut seen = BTreeSet::new();
@@ -44,7 +35,8 @@ pub fn parse(text: &str) -> anyhow::Result<Vec<Waiver>> {
     for paragraph in lines.split(|line| line.trim().is_empty()) {
         let comments = paragraph.iter().take_while(|line| line.starts_with('#'));
         let comments: Vec<_> = comments.map(|line| line[1..].trim()).collect();
-        let [first, cases @ ..] = &paragraph[comments.len()..] else {
+        let cases = &paragraph[comments.len()..];
+        let Some(first) = cases.first() else {
             continue;
         };
         let class = comments.first().copied().unwrap_or_default();
@@ -53,22 +45,17 @@ pub fn parse(text: &str) -> anyhow::Result<Vec<Waiver>> {
             is_decided(&comments.join(" ")),
             "no \"Decided by the maintainer on <date>\" above: {first}"
         );
-        let parts = first
-            .strip_prefix("without: ")
-            .with_context(|| format!("not what is waived, `without: …`: {first}"))?;
-        let parts: Vec<_> = parts.split(", ").map(part).collect::<Result<_, _>>()?;
-        ensure!(!cases.is_empty(), "no cases: {class}");
         for line in cases {
             let (candidate, case) = line.split_once(' ').unwrap_or_default();
             let kind = case.strip_prefix(known::note(case)).unwrap_or_default();
             ensure!(
-                !known::note(case).is_empty() && kind.starts_with(" :: html/"),
-                "not a candidate and a page: {line}"
+                !known::note(case).is_empty()
+                    && (kind.starts_with(" :: html/") || kind.starts_with(" :: metadata/")),
+                "not a candidate and a case: {line}"
             );
             ensure!(seen.insert(*line), "there twice: {line}");
             waivers.push(Waiver {
                 class: class.to_string(),
-                parts: parts.clone(),
                 candidate: candidate.to_string(),
                 case: case.to_string(),
             });
@@ -90,28 +77,52 @@ fn is_decided(text: &str) -> bool {
         })
 }
 
-/// `iframe`, `around form` or `img[src]`.
-fn part(text: &str) -> anyhow::Result<Part> {
-    let is_name = |name: &str| {
-        let is_part =
-            |it: char| it.is_ascii_lowercase() || it.is_ascii_digit() || "-:".contains(it);
-        !name.is_empty() && name.chars().all(is_part)
-    };
-    let part = if let Some(name) = text.strip_prefix("around ") {
-        Part::Around(name.to_string())
-    } else if let Some((name, attribute)) = text.strip_suffix(']').and_then(|it| it.split_once('['))
-    {
-        ensure!(is_name(attribute), "not an attribute: {text}");
-        Part::Attribute(name.to_string(), attribute.to_string())
-    } else {
-        Part::Whole(text.to_string())
-    };
-    match &part {
-        Part::Whole(name) | Part::Around(name) | Part::Attribute(name, _) if is_name(name) => {
-            Ok(part)
-        }
-        _ => bail!("not an element: {text}"),
+/// Which files can have what a case is to be, below [`PAGES`]: the one for both pages, and its own.
+fn files(case: &str) -> Vec<String> {
+    let note = known::note(case);
+    let (_, kind) = case.rsplit_once(" :: ").unwrap_or_default();
+    match kind.split_once('/') {
+        Some(("metadata", field)) => vec![format!("{note}.{field}.json")],
+        Some((_, setting)) => vec![format!("{note}.html"), format!("{note}.{setting}.html")],
+        None => Vec::new(),
     }
+}
+
+/// What is to be there in a case, a page or a field of the metadata. One line break at the end is of the file.
+pub fn page(repository: &Path, case: &str) -> anyhow::Result<String> {
+    let folder = repository.join(PAGES);
+    let mut found = files(case)
+        .into_iter()
+        .filter(|it| folder.join(it).is_file());
+    let file = found.next();
+    let file = file.with_context(|| format!("{case} has no page in {PAGES}"))?;
+    if let Some(other) = found.next() {
+        anyhow::bail!("{case} has two pages in {PAGES}: {file} and {other}");
+    }
+    let page = std::fs::read_to_string(folder.join(&file)).with_context(|| file.clone())?;
+    Ok(page.strip_suffix('\n').unwrap_or(&page).to_string())
+}
+
+/// Entries without a page or with two, and pages without an entry.
+pub fn unmatched(repository: &Path, waivers: &[Waiver]) -> anyhow::Result<Vec<String>> {
+    let mut unmatched = Vec::new();
+    for waiver in waivers {
+        if let Err(error) = page(repository, &waiver.case) {
+            unmatched.push(format!("{error:#}"));
+        }
+    }
+    let known: BTreeSet<_> = waivers.iter().flat_map(|it| files(&it.case)).collect();
+    let folder = repository.join(PAGES);
+    if folder.exists() {
+        for entry in WalkDir::new(&folder).sort_by_file_name() {
+            let entry = entry?;
+            let file = crate::corpus::slashed(entry.path(), &folder);
+            if !entry.file_type().is_dir() && !known.contains(&file) {
+                unmatched.push(format!("{file} is the page of no case"));
+            }
+        }
+    }
+    Ok(unmatched)
 }
 
 /// What is wrong with the waivers of a candidate. `known` is its list of known failures.

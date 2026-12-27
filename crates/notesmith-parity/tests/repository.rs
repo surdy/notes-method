@@ -57,6 +57,8 @@ fn waivers_are_for_known_failures() {
     let waivers = waived::read(&repository()).unwrap();
     let names: Vec<_> = RESULTS.iter().map(|it| it.candidate.as_str()).collect();
     assert_eq!(waived::of_nobody(&waivers, &names), [""; 0]);
+    let unmatched = waived::unmatched(&repository(), &waivers).unwrap();
+    assert_eq!(unmatched, [""; 0]);
     for results in RESULTS.iter() {
         let known = known::read(&known::path(&repository(), &results.candidate)).unwrap();
         assert_eq!(waived::mistakes(&waivers, results, &known), [""; 0]);

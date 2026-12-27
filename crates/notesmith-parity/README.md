@@ -43,7 +43,7 @@ Which cases there are depends on Obsidian: every note has both pages and every f
 Obsidian uses in any note. In the report, `7/42 3 waived 32 failing 49 empty 2 extra` means that
 
 - Obsidian has something in 42 notes, and the candidate has the same in 7 of them,
-- in 3 notes it differs only by what is [waived](#waivers), and in 32 it is wrong,
+- in 3 notes it has the page that is decided instead ([waived](#waivers)), and in 32 it is wrong,
 - in 49 notes neither side has anything, which is not to the candidate's credit,
 - in 2 notes only the candidate has something. These cases fail like any other, but are not
   in the 42, so that all candidates have the same total. Fields of the candidate's own are
@@ -178,25 +178,30 @@ change older lines. Promoting a case that a parser change has fixed needs no suc
 ### Waivers
 
 On some pages Notesmith differs from Obsidian on purpose, because the maintainer decided so. For example, a note
-gets no `iframe`. `test-fixtures/obsidian-parity/waived.txt` has these pages, in paragraphs:
+gets no `form`. `test-fixtures/obsidian-parity/waived.txt` has these cases, in paragraphs:
 
 ```
-# 6. Forms: no `form`, but its fields and its text
+# Forms: no `form`, but its fields and its text
 # Decided by the maintainer on 2026-12-26 (#322).
-without: around form
 ofm handwritten/raw-html/boundary-tag-form.md :: html/strict-off
+ofm handwritten/raw-html/boundary-tag-form.md :: html/strict-on
 ```
 
-- The first line is the class. Two paragraphs can have the same, for pages with other elements.
-- `without:` says what does not count, on both sides: `iframe` is an element with all that is in it, `around form` is the
-  element alone, and `img[src]` is an attribute. **All else on the page has to be as in Obsidian.** If it is not, the
-  report counts the page as failing, and says below "Waivers of" where it differs. So a waiver hides no other
-  mistake, except in what it names. That an `iframe` has become a link with the right address is for the tests of the
-  parser.
+The first line is the class. **The page that is to be there instead** is in `test-fixtures/obsidian-parity/waived/`, here as
+`handwritten/raw-html/boundary-tag-form.md.html`. If the two cases have to be different, there is a
+`….md.strict-off.html` and a `….md.strict-on.html` instead. A field of the metadata is a file such as
+`….md.links.json`, with positions in bytes, as `diff` shows them.
+
+- A case is waived only if the candidate has this page, compared as strictly as with Obsidian's. If it has another one, it
+  is failing, and the report says below "Waivers of" where it differs from what is decided. `diff` shows both.
+  So a waiver excuses nothing that nobody has looked at.
+- **Write the page by hand, or take it from the parser once, and then read it** against the note, the capture and
+  the decision. All that the decision does not name has to be as in the capture. The change that adds it shows it next to
+  Obsidian's. Nothing writes these files by itself, and no command should.
+- `check` fails if a waiver has no page, or a page no waiver.
 - A waived case stays a known failure. `check` fails if it is none, if it passes, or if there is no such case. It does not
-  fail if the page has other mistakes too: those are failures that are known, until the parser is better.
-- Only pages can be waived, not metadata.
-- The file is on the side of the judge. If a change of the parser makes a waived page pass, take the
+  fail if the page is not yet the one that is decided: that failure is known, until the parser is better.
+- Both are on the side of the judge. If a change of the parser makes a waived page pass, take the
   waiver out first, in a change before it.
 - **Only the maintainer decides on a waiver.** The check sees that the date is there, not that it is true.
 

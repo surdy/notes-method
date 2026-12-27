@@ -4,7 +4,7 @@ use crate::candidates::{Candidate, Renderer};
 use crate::compare::{self, Difference};
 use crate::corpus::{Document, PAGES, Page, Vault};
 use crate::html::{self, Tree};
-use crate::json::Json;
+use crate::json::{self, Json};
 use crate::known;
 use crate::metadata::{Fields, Obsidian, obsidian_fields, reordered};
 use crate::pdf;
@@ -15,6 +15,7 @@ use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::path::Path;
 
 pub struct Results {
     pub candidate: String,
@@ -38,10 +39,10 @@ pub struct Case {
     pub waived: Option<Waived>,
 }
 
-/// That a difference of this page is decided.
+/// That a difference in this case is decided.
 pub struct Waived {
     pub class: String,
-    /// What else differs. Then the waiver does not count.
+    /// The first difference from what is to be there instead. Then the waiver does not count.
     pub other: Option<Difference>,
 }
 
@@ -83,7 +84,7 @@ impl Case {
         self.outcome.difference().is_none()
     }
 
-    /// Whether it fails only by what is waived.
+    /// Whether it is not as in Obsidian, but as it is to be instead.
     pub fn is_waived(&self) -> bool {
         self.waived.as_ref().is_some_and(|it| it.other.is_none())
     }
@@ -160,9 +161,10 @@ impl Results {
         });
     }
 
-    /// Looks at the pages with a waiver once more, without what that is about.
+    /// Compares what has a waiver once more, with what is to be there instead.
     pub fn waive(
         &mut self,
+        repository: &Path,
         vaults: &[Vault],
         candidate: &dyn Candidate,
         waivers: &[Waiver],
@@ -174,19 +176,20 @@ impl Results {
                 continue;
             };
             let (vault, document, kind) = find(vaults, &case.id)?;
-            let index = PAGES.iter().position(|(name, _)| *name == kind);
-            let index = index.context("not a page")?;
-            let compared = contain(|| pages(candidate.open(vault).as_ref(), document, index));
-            let other = match compared {
-                Ok((obsidian, ours)) => compare::html(
-                    &waived::rest(&obsidian, &waiver.parts),
-                    &waived::rest(&ours, &waiver.parts),
-                ),
-                Err(difference) => Some(difference),
+            let other = if let Some(field) = kind.strip_prefix("metadata/") {
+                let expected = waived_field(repository, &case.id)?;
+                let ours = contain(|| our_field(candidate.open(vault).as_ref(), document, field));
+                ours.map(|ours| compare::metadata(field, Some(&expected), ours.as_ref()))
+            } else {
+                let expected = waived_page(repository, &case.id)?;
+                let index = PAGES.iter().position(|(name, _)| *name == kind);
+                let index = index.context("not a page")?;
+                let ours = contain(|| our_page(candidate.open(vault).as_ref(), document, index));
+                ours.map(|ours| compare::html(&expected, &ours))
             };
             case.waived = Some(Waived {
                 class: waiver.class.clone(),
-                other,
+                other: other.unwrap_or_else(Some),
             });
         }
         Ok(())
@@ -338,8 +341,8 @@ pub fn print(all: &[Results], examples: usize) -> String {
     let mut text = String::new();
     text.push_str(
         "Right answers of all that Obsidian gives. Not in the score: empty on both sides, and\n\
-         extra, where only the candidate has something. Waived are pages that differ only by what is\n\
-         decided, see waived.txt. Failing is all else.\n\n",
+         extra, where only the candidate has something. Waived is what is as\n\
+         decided instead, see waived.txt. Failing is all else.\n\n",
     );
     print_scores(&mut text, all);
     for results in all {
@@ -536,8 +539,17 @@ fn print_waived(text: &mut String, results: &Results) {
                 let _ = writeln!(text, "         not {}", case.id);
                 let _ = writeln!(
                     text,
-                    "           it also differs in {}: {}",
+                    "           what is decided differs in {}: {}",
                     other.feature, other.group
+                );
+                if !other.path.is_empty() {
+                    let _ = writeln!(text, "           at       {}", shorten_path(&other.path));
+                    let _ = writeln!(text, "           decided  {}", other.obsidian);
+                }
+                let _ = writeln!(
+                    text,
+                    "           {:<8} {}",
+                    results.candidate, other.candidate
                 );
             }
         }
@@ -584,20 +596,35 @@ fn print_rules(text: &mut String, all: &[Results]) {
     }
 }
 
-/// Both sides, normalized.
-fn pages(
+/// What a candidate makes of a page, normalized.
+fn our_page(renderer: &dyn Renderer, document: &Document, index: usize) -> anyhow::Result<Tree> {
+    let ours = renderer.html(document, PAGES[index].1)?;
+    candidate_page(&ours, &mut Counts::default()).map_err(anyhow::Error::msg)
+}
+
+/// The page that is to be there instead of that of Obsidian. By the same rules as one of a candidate.
+fn waived_page(repository: &Path, case: &str) -> anyhow::Result<Tree> {
+    let page = waived::page(repository, case)?;
+    let page = candidate_page(&page, &mut Counts::default()).map_err(anyhow::Error::msg);
+    page.with_context(|| format!("the page of {case} in {}", waived::PAGES))
+}
+
+fn our_field(
     renderer: &dyn Renderer,
     document: &Document,
-    index: usize,
-) -> anyhow::Result<(Tree, Tree)> {
-    let ignored = &mut Counts::default();
-    let page = document.pages[index]
-        .as_ref()
-        .map_err(|error| anyhow!("{error}"))?;
-    let obsidian = obsidian_page(page, ignored).map_err(anyhow::Error::msg)?;
-    let ours = renderer.html(document, PAGES[index].1)?;
-    let ours = candidate_page(&ours, ignored).map_err(anyhow::Error::msg)?;
-    Ok((obsidian, ours))
+    field: &str,
+) -> anyhow::Result<Option<Json>> {
+    let ours = renderer.metadata(document)?.remove(field).flatten();
+    if let Some(key) = ours.as_ref().and_then(Json::duplicate_key) {
+        anyhow::bail!("{key} is there twice");
+    }
+    Ok(ours)
+}
+
+/// The field that is to be there instead of that of Obsidian.
+fn waived_field(repository: &Path, case: &str) -> anyhow::Result<Json> {
+    let field = json::parse(&waived::page(repository, case)?);
+    field.with_context(|| format!("the field of {case} in {}", waived::PAGES))
 }
 
 /// The note of a case, and its kind.
@@ -613,17 +640,34 @@ fn find<'v>(vaults: &'v [Vault], case: &str) -> anyhow::Result<(&'v Vault, &'v D
         .with_context(|| format!("there is no case {case}"))
 }
 
-/// Every difference in one case.
-pub fn diff(vaults: &[Vault], candidate: &dyn Candidate, case: &str) -> anyhow::Result<String> {
+/// Every difference in one case. If it has a waiver, then also from what is to be there instead.
+pub fn diff(
+    repository: &Path,
+    vaults: &[Vault],
+    candidate: &dyn Candidate,
+    waivers: &[Waiver],
+    case: &str,
+) -> anyhow::Result<String> {
     let (vault, document, kind) = find(vaults, case)?;
     let renderer = candidate.open(vault);
     let ignored = &mut Counts::default();
+    let has_waiver = |it: &Waiver| it.case == case && it.candidate == candidate.name();
+    let is_waived = waivers.iter().any(has_waiver);
+    let mut decided = None;
     let text = if let Some(index) = PAGES.iter().position(|(name, _)| *name == kind) {
-        let (obsidian, candidate) = pages(renderer.as_ref(), document, index)?;
-        match compare::html(&obsidian, &candidate) {
-            Some(_) => compare::html_diff(&obsidian, &candidate),
+        let page = document.pages[index]
+            .as_ref()
+            .map_err(|error| anyhow!("{error}"))?;
+        let obsidian = obsidian_page(page, ignored).map_err(anyhow::Error::msg)?;
+        let ours = our_page(renderer.as_ref(), document, index)?;
+        let differences = |expected: &Tree| match compare::html(expected, &ours) {
+            Some(_) => compare::html_diff(expected, &ours),
             None => String::new(),
+        };
+        if is_waived {
+            decided = Some(differences(&waived_page(repository, case)?));
         }
+        differences(&obsidian)
     } else {
         let field = kind
             .strip_prefix("metadata/")
@@ -637,12 +681,24 @@ pub fn diff(vaults: &[Vault], candidate: &dyn Candidate, case: &str) -> anyhow::
             .fields
             .remove(field)
             .flatten();
-        let ours = renderer.metadata(document)?.remove(field).flatten();
+        let ours = our_field(renderer.as_ref(), document, field)?;
+        if is_waived {
+            let expected = waived_field(repository, case)?;
+            decided = Some(compare::metadata_diff(field, Some(&expected), ours.as_ref()));
+        }
         compare::metadata_diff(field, theirs.as_ref(), ours.as_ref())
     };
-    Ok(if text.is_empty() {
-        "no difference\n".to_string()
-    } else {
-        format!("- Obsidian\n+ {}\n\n{text}", candidate.name())
-    })
+    let mut text = side_by_side("Obsidian", candidate.name(), &text);
+    if let Some(decided) = decided {
+        text.push('\n');
+        text.push_str(&side_by_side("What is decided", candidate.name(), &decided));
+    }
+    Ok(text)
+}
+
+fn side_by_side(expected: &str, candidate: &str, differences: &str) -> String {
+    if differences.is_empty() {
+        return format!("{expected}: no difference\n");
+    }
+    format!("- {expected}\n+ {candidate}\n\n{differences}")
 }

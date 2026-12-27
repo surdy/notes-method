@@ -133,7 +133,7 @@ fn main() -> anyhow::Result<ExitCode> {
             let mut results = Vec::new();
             for candidate in chosen.candidates()? {
                 let mut all = report::run(&vaults, candidate.as_ref());
-                all.waive(&vaults, candidate.as_ref(), &waivers)?;
+                all.waive(&root, &vaults, candidate.as_ref(), &waivers)?;
                 results.push(all);
             }
             if let Some(name) = only {
@@ -152,8 +152,10 @@ fn main() -> anyhow::Result<ExitCode> {
             );
         }
         Command::Diff { case, chosen } => {
+            let waivers = waived::read(&root)?;
             for candidate in chosen.candidates()? {
-                print!("{}", report::diff(&vaults, candidate.as_ref(), &case)?);
+                let diff = report::diff(&root, &vaults, candidate.as_ref(), &waivers, &case)?;
+                print!("{diff}");
             }
         }
         Command::Check => return check(&root, &vaults),
@@ -289,6 +291,10 @@ fn check(root: &Path, vaults: &[Vault]) -> anyhow::Result<ExitCode> {
     failures.add(
         &format!("{}: there is no such candidate", waived::WAIVED),
         &waived::of_nobody(&waivers, &names),
+    );
+    failures.add(
+        &format!("{} and {} do not fit", waived::WAIVED, waived::PAGES),
+        &waived::unmatched(root, &waivers)?,
     );
     for candidate in candidates {
         let name = candidate.name();
