@@ -54,6 +54,16 @@ A field that the candidate knows nothing about fails wherever Obsidian fills it.
 with the same key twice in an object. A page nested deeper than 512 levels, where Chrome
 stops, is not compared and fails.
 
+A candidate can also give a page [in parts](src/parts.rs), one for each embedded note, as the app
+gets it. Then these are compared and not its text. Each part is read alone, as HTML5, and put into the
+place that asks for it, without its `data-ns-part` and `data-ns-mark`. The result is written as text and
+read again, because a capture is a text too: Obsidian has the `div`s of an embed inside of a paragraph, and
+its saved HTML does not read back like that. An embed that is in another place can read the same then, for
+example behind the paragraph and not in it. So if both pages are the same, the elements around each embedded
+note are compared too, as they are in the two texts. And each part has to be there exactly once: a wrong
+number, one that is asked for twice and one that nothing asks for fail the page. The app itself puts the
+trees together and never writes them as HTML.
+
 To resolve links as Obsidian does, a candidate gets the vault, with `documents`, the paths of all
 `files`, and `made`, the notes that [are not in git](../../tools/obsidian-capture/README.md#notes-that-git-cannot-carry).
 

@@ -7,6 +7,7 @@ use crate::html::{self, Tree};
 use crate::json::{self, Json};
 use crate::known;
 use crate::metadata::{self, Fields, Obsidian, obsidian_fields, reordered};
+use crate::parts::Answer;
 use crate::pdf;
 use crate::rules::{self, Counts, Recorded, normalize_html};
 use crate::{approved, approved_page};
@@ -158,7 +159,7 @@ impl<'a> Single<'a> {
         let index = PAGES.iter().position(|(page, _)| *page == kind)?;
         let page = document.pages[index].as_ref().ok()?;
         let renderer = self.renderer.as_ref().ok()?;
-        let ours = contain(|| renderer.html(document, PAGES[index].1)).ok()?;
+        let ours = contain(|| Answer::of(renderer.as_ref(), document, PAGES[index].1)).ok()?;
         let ours = candidate_page(&ours, &mut Counts::default()).ok()?;
         let written = approved_page::without_live_parts(&page.html);
         let live = Page {
@@ -304,8 +305,8 @@ fn obsidian_page(page: &Page, counts: &mut Counts) -> Result<Tree, String> {
     normalize_html(html::parse(&html)?, recorded, counts)
 }
 
-fn candidate_page(html: &str, counts: &mut Counts) -> Result<Tree, String> {
-    normalize_html(html::parse(html)?, Recorded::default(), counts)
+fn candidate_page(answer: &Answer, counts: &mut Counts) -> Result<Tree, String> {
+    normalize_html(answer.tree()?, Recorded::default(), counts)
 }
 
 /// Fails if the capture cannot be used.
@@ -320,13 +321,16 @@ fn compare_page(
     let candidate = renderer
         .as_ref()
         .map_err(Clone::clone)
-        .and_then(|renderer| contain(|| renderer.html(document, PAGES[index].1)))
-        .and_then(|html| {
-            candidate_page(&html, &mut results.candidate_rules)
-                .map_err(|error| Difference::failure("no answer", "unusable HTML", error))
+        .and_then(|renderer| contain(|| Answer::of(renderer.as_ref(), document, PAGES[index].1)))
+        .and_then(|answer| {
+            let page = candidate_page(&answer, &mut results.candidate_rules)
+                .map_err(|error| Difference::failure("no answer", "unusable HTML", error))?;
+            Ok((answer, page))
         });
     let difference = match candidate {
-        Ok(candidate) => compare::html(&obsidian, &candidate),
+        Ok((answer, candidate)) => {
+            compare::html(&obsidian, &candidate).or_else(|| answer.misplaced(&page.html))
+        }
         Err(difference) => Some(difference),
     };
     Ok(Outcome::new(obsidian.is_empty(), difference))
@@ -626,11 +630,13 @@ pub fn diff(vaults: &[Vault], candidate: &dyn Candidate, case: &str) -> anyhow::
             .as_ref()
             .map_err(|error| anyhow!("{error}"))?;
         let obsidian = obsidian_page(page, ignored).map_err(anyhow::Error::msg)?;
-        let ours = renderer.html(document, PAGES[index].1)?;
+        let ours = Answer::of(renderer.as_ref(), document, PAGES[index].1)?;
         let candidate = candidate_page(&ours, ignored).map_err(anyhow::Error::msg)?;
         match compare::html(&obsidian, &candidate) {
             Some(_) => compare::html_diff(&obsidian, &candidate),
-            None => String::new(),
+            None => ours.misplaced(&page.html).map_or_else(String::new, |it| {
+                format!("{}\n- {}\n+ {}\n", it.group, it.obsidian, it.candidate)
+            }),
         }
     } else {
         let field = kind

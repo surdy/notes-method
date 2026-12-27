@@ -1,0 +1,415 @@
+//! A page that comes in parts, one for each embedded note, and is put together from their trees.
+//!
+//! Notesmith's app does so because an embed has `div`s, also where it is in a paragraph. No text
+//! can say that: a browser that reads it ends the paragraph at the first `div`. And what is wrong
+//! in the HTML of one note cannot change another, as each is read alone.
+//!
+//! A capture is a text all the same. Obsidian's page had the `div` in the paragraph, and the text
+//! that was saved does not read back like that. So the page is written as such a text too, and
+//! both are read in the same way. **Only the judge does that.** The app never writes the tree as
+//! HTML: that is what the parts are for.
+//!
+//! Then an embed inside of a paragraph and one behind it can read the same. So there is a second check,
+//! `Answer::misplaced`, which looks at where each embedded note is in the two texts themselves.
+
+use crate::candidates::Renderer;
+use crate::compare::Difference;
+use crate::corpus::Document;
+use crate::html::{self, Tree};
+use crate::pdf::next_tag;
+use html5ever::ns;
+use html5ever::serialize::{SerializeOpts, TraversalScope, serialize};
+use markup5ever_rcdom::{Handle, Node, NodeData, RcDom, SerializableHandle};
+use std::rc::Rc;
+
+/// On the empty `span` where an embedded note belongs: the key of the page and the number of the part.
+const PART: &str = "data-ns-part";
+/// On the box of a task: the key and where the task is in the file. The app takes it away, and
+/// Obsidian has nothing like it.
+const MARK: &str = "data-ns-mark";
+/// The class of the element in the frame that has the note.
+const CONTENT: &str = "markdown-preview-view";
+
+pub struct Parts {
+    /// As it is in the attributes.
+    pub key: String,
+    /// The first is the page itself. The number of a part is its place here.
+    pub parts: Vec<Part>,
+}
+
+pub struct Part {
+    /// What the embed has around the note. The first part has none.
+    pub frame: String,
+    pub html: String,
+}
+
+/// What a candidate has for a page.
+pub enum Answer {
+    Text(String),
+    Parts(Parts),
+}
+
+impl Answer {
+    pub fn of(
+        renderer: &dyn Renderer,
+        document: &Document,
+        strict_line_breaks: bool,
+    ) -> anyhow::Result<Self> {
+        Ok(match renderer.parts(document, strict_line_breaks)? {
+            Some(parts) => Self::Parts(parts),
+            None => Self::Text(renderer.html(document, strict_line_breaks)?),
+        })
+    }
+
+    pub fn tree(&self) -> Result<Tree, String> {
+        match self {
+            Self::Text(html) => html::parse(html),
+            Self::Parts(parts) => parts.tree(),
+        }
+    }
+
+    /// The first embedded note that has another place than in Obsidian's page, or is only in one of
+    /// them. Without parts there is no telling. It is for pages that read the same.
+    pub fn misplaced(&self, capture: &str) -> Option<Difference> {
+        let Self::Parts(parts) = self else {
+            return None;
+        };
+        let ours = match parts.text() {
+            Ok(text) => places(&text),
+            Err(error) => return Some(Difference::failure("no answer", "unusable HTML", error)),
+        };
+        let theirs = places(capture);
+        let at = (0..theirs.len().max(ours.len())).find(|&at| theirs.get(at) != ours.get(at))?;
+        let shown = |places: &[String]| places.get(at).cloned().unwrap_or_default();
+        Some(Difference {
+            feature: "embed".into(),
+            group: "in another place, though the page reads the same".into(),
+            path: String::new(),
+            obsidian: shown(&theirs),
+            candidate: shown(&ours),
+        })
+    }
+}
+
+impl Parts {
+    /// Fails if a part is not there exactly once, or if the app could do nothing sensible with it.
+    pub fn tree(&self) -> Result<Tree, String> {
+        let page = self.page()?;
+        if self.parts.len() == 1 {
+            // Nothing was put together, and it reads as the same page without parts would.
+            return Ok(html::nodes(&page));
+        }
+        html::parse(&text(&page.document)?)
+    }
+
+    fn text(&self) -> Result<String, String> {
+        text(&self.page()?.document)
+    }
+
+    /// All in one tree, as in the app.
+    fn page(&self) -> Result<RcDom, String> {
+        let [page, embeds @ ..] = &self.parts[..] else {
+            return Err("a page without parts".into());
+        };
+        if !page.frame.is_empty() {
+            return Err("the page itself has a frame".into());
+        }
+        // From the last to the first, so that all that a part asks for is ready.
+        let mut ready: Vec<Option<Vec<Handle>>> = vec![None; self.parts.len()];
+        for (at, part) in embeds.iter().enumerate().rev() {
+            let number = at + 1;
+            let content = html::read(&part.html)?;
+            self.fill(number, &content.document, &mut ready)?;
+            let frame = html::read(&part.frame)?;
+            let mut places = Vec::new();
+            for element in elements(&frame.document) {
+                if attribute(&element, PART)
+                    .or(attribute(&element, MARK))
+                    .is_some()
+                {
+                    return Err(format!("the frame of part {number} has marks"));
+                }
+                let class = attribute(&element, "class").unwrap_or_default();
+                if class.split_ascii_whitespace().any(|name| name == CONTENT) {
+                    places.push(element);
+                }
+            }
+            match &places[..] {
+                [place] if place.children.borrow().is_empty() => {
+                    place.children.replace(take(&content.document));
+                }
+                _ => return Err(format!("the frame of part {number} has no place for it")),
+            }
+            ready[number] = Some(take(&frame.document));
+        }
+        let page = html::read(&page.html)?;
+        self.fill(0, &page.document, &mut ready)?;
+        if let Some(left) = ready.iter().position(Option::is_some) {
+            return Err(format!("nothing asks for part {left}"));
+        }
+        Ok(page)
+    }
+
+    /// Puts what is ready where the part asks for it, and takes the marks away.
+    fn fill(
+        &self,
+        number: usize,
+        root: &Handle,
+        ready: &mut [Option<Vec<Handle>>],
+    ) -> Result<(), String> {
+        for element in elements(root) {
+            if let Some(mark) = remove_attribute(&element, MARK) {
+                let is_box = name(&element) == Some("input")
+                    && attribute(&element, "type").as_deref() == Some("checkbox");
+                if number != 0 || !is_box || self.number(&mark).is_none() {
+                    return Err(format!("part {number} has a wrong mark: {mark:?}"));
+                }
+            }
+            let Some(asked) = remove_attribute(&element, PART) else {
+                continue;
+            };
+            let wrong = |why| format!("part {number} asks for {asked:?}: {why}");
+            let is_place = name(&element) == Some("span") && element.children.borrow().is_empty();
+            if !is_place {
+                return Err(wrong("not in an empty span"));
+            }
+            let other = self
+                .number(&asked)
+                .ok_or_else(|| wrong("no number of this page"))?;
+            // Otherwise a part could be in itself.
+            if other <= number {
+                return Err(wrong("not a later part"));
+            }
+            let part = ready.get_mut(other).and_then(Option::take);
+            let part = part.ok_or_else(|| wrong("not there, or used before"))?;
+            element.children.replace(part);
+        }
+        Ok(())
+    }
+
+    /// The number after the key.
+    fn number(&self, value: &str) -> Option<usize> {
+        let number = value.strip_prefix(&self.key)?.strip_prefix(' ')?;
+        let is_number = number.bytes().all(|it| it.is_ascii_digit());
+        number.parse().ok().filter(|_| is_number)
+    }
+}
+
+/// Where each embedded note is in a text that a browser wrote: the elements around it, each with its number
+/// among those beside it. In such a text every element has its end, so nothing has to be guessed.
+fn places(html: &str) -> Vec<String> {
+    let mut places = Vec::new();
+    // How many elements there are so far, in the page and in each that is open.
+    let mut open = vec![("", 0)];
+    let mut at = 0;
+    while let Some(tag) = next_tag(html, at) {
+        at = tag.next;
+        if tag.is_end {
+            if open.len() > 1 && open.last().is_some_and(|(name, _)| *name == tag.name) {
+                open.pop();
+            }
+            continue;
+        }
+        if let Some((_, count)) = open.last_mut() {
+            *count += 1;
+        }
+        if tag.has_class("internal-embed") && tag.has_class("markdown-embed") {
+            let names = open.iter().skip(1).map(|(name, _)| *name);
+            let names = names.chain([tag.name]);
+            let place = open.iter().zip(names);
+            let place = place.map(|((_, count), name)| format!("{name}[{count}]"));
+            places.push(place.collect::<Vec<_>>().join(" > "));
+        }
+        if !tag.is_void() {
+            open.push((tag.name, 0));
+        }
+    }
+    places
+}
+
+/// All below the `html` element that is around what was read, in the order of the page. The content
+/// of a `template` becomes its children, or it would not be written.
+fn elements(root: &Handle) -> Vec<Handle> {
+    let mut elements = Vec::new();
+    let mut open = children(root);
+    open.reverse();
+    while let Some(node) = open.pop() {
+        if let NodeData::Element {
+            template_contents, ..
+        } = &node.data
+        {
+            if let Some(contents) = template_contents.take() {
+                node.children.replace(contents.children.take());
+            }
+            elements.push(node.clone());
+        }
+        open.extend(node.children.borrow().iter().rev().cloned());
+    }
+    elements
+}
+
+fn children(root: &Handle) -> Vec<Handle> {
+    let wrapped = root.children.borrow();
+    let wrapped = wrapped.iter().map(|html| html.children.borrow().clone());
+    wrapped.flatten().collect()
+}
+
+/// Out of what was read, which would empty them when it is dropped, whoever else has them.
+fn take(root: &Handle) -> Vec<Handle> {
+    let wrapped = root.children.borrow();
+    wrapped
+        .iter()
+        .flat_map(|html| html.children.take())
+        .collect()
+}
+
+fn name(node: &Node) -> Option<&str> {
+    match &node.data {
+        NodeData::Element { name, .. } if name.ns == ns!(html) => Some(&name.local),
+        _ => None,
+    }
+}
+
+fn attribute(node: &Node, name: &str) -> Option<String> {
+    let NodeData::Element { attrs, .. } = &node.data else {
+        return None;
+    };
+    let attrs = attrs.borrow();
+    let found = attrs.iter().find(|it| &*it.name.local == name);
+    found.map(|it| it.value.to_string())
+}
+
+fn remove_attribute(node: &Node, name: &str) -> Option<String> {
+    let value = attribute(node, name)?;
+    if let NodeData::Element { attrs, .. } = &node.data {
+        attrs.borrow_mut().retain(|it| &*it.name.local != name);
+    }
+    Some(value)
+}
+
+/// As a browser writes it, but for one thing: a text that reads back as it is has one more line
+/// break at the start of a `pre`, because the first is not read.
+fn text(root: &Handle) -> Result<String, String> {
+    for element in elements(root) {
+        if !matches!(name(&element), Some("pre" | "textarea" | "listing")) {
+            continue;
+        }
+        if let Some(first) = element.children.borrow().first()
+            && let NodeData::Text { contents } = &first.data
+            && contents.borrow().starts_with('\n')
+        {
+            let more = format!("\n{}", contents.borrow());
+            contents.replace(more.into());
+        }
+    }
+    let mut written = Vec::new();
+    for html in root.children.borrow().iter() {
+        let options = SerializeOpts {
+            traversal_scope: TraversalScope::ChildrenOnly(None),
+            ..SerializeOpts::default()
+        };
+        let html = SerializableHandle::from(Rc::clone(html));
+        serialize(&mut written, &html, options).map_err(|error| error.to_string())?;
+    }
+    String::from_utf8(written).map_err(|error| error.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::corpus;
+    use crate::pdf::{Tag, next_tag};
+    use std::path::Path;
+
+    /// Where the element with this start tag ends: before and behind its end tag.
+    fn end(html: &str, start: &Tag) -> (usize, usize) {
+        let (mut depth, mut at) = (1, start.next);
+        loop {
+            let tag = next_tag(html, at).expect("a browser wrote the end of each element");
+            at = tag.next;
+            if tag.name == start.name {
+                depth = if tag.is_end { depth - 1 } else { depth + 1 };
+            }
+            if depth == 0 {
+                return (tag.text.start, tag.text.end);
+            }
+        }
+    }
+
+    fn find<'h>(html: &'h str, name: &str, class: &str) -> Option<Tag<'h>> {
+        let mut at = 0;
+        loop {
+            let tag = next_tag(html, at)?;
+            if !tag.is_end && tag.name == name && tag.has_class(class) {
+                return Some(tag);
+            }
+            at = tag.next;
+        }
+    }
+
+    /// Obsidian's page as it would come in parts.
+    fn take_apart(page: &str) -> Vec<Part> {
+        let mut parts = vec![Part {
+            frame: String::new(),
+            html: page.into(),
+        }];
+        let mut number = 0;
+        while number < parts.len() {
+            while let Some(embed) = find(&parts[number].html, "span", "markdown-embed") {
+                let html = &parts[number].html;
+                let start = embed.text.start;
+                let (inside, _) = end(html, &embed);
+                let frame = &html[embed.next..inside];
+                let place = find(frame, "div", CONTENT).expect("a place for the note");
+                let (last, _) = end(frame, &place);
+                let part = Part {
+                    frame: format!("{}{}", &frame[..place.next], &frame[last..]),
+                    html: frame[place.next..last].into(),
+                };
+                // The class is only for `find`, and comes back below.
+                let tag = &html[start..embed.next - 1];
+                let tag = tag.replacen("markdown-embed", "markdown-embed-", 1);
+                let rest = &html[inside..];
+                let ask = format!("{tag} {PART}=\"k {}\">", parts.len());
+                parts[number].html = format!("{}{ask}{rest}", &html[..start]);
+                parts.push(part);
+            }
+            number += 1;
+        }
+        for part in &mut parts {
+            part.html = part.html.replace("markdown-embed- ", "markdown-embed ");
+        }
+        parts
+    }
+
+    /// So putting it together adds no difference of its own, whatever is in the notes.
+    #[test]
+    fn the_pages_of_obsidian_come_out_as_they_were() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let vaults = corpus::load(&root).unwrap();
+        let documents = vaults.iter().flat_map(|vault| &vault.documents);
+        let (mut pages, mut embeds, mut wrong) = (0, 0, Vec::new());
+        for document in documents {
+            for page in document.pages.iter().flatten() {
+                let Ok(expected) = html::parse(&page.html) else {
+                    continue;
+                };
+                let parts = take_apart(&page.html);
+                if parts.len() == 1 {
+                    continue;
+                }
+                pages += 1;
+                embeds += parts.len() - 1;
+                let key = "k".into();
+                let answer = Answer::Parts(Parts { key, parts });
+                let tree = answer.tree();
+                let misplaced = answer.misplaced(&page.html);
+                if tree.as_ref() != Ok(&expected) || misplaced.is_some() {
+                    wrong.push(format!("{}: {:?} {misplaced:?}", document.path, tree.err()));
+                }
+            }
+        }
+        assert!(pages > 100, "{pages} pages, {embeds} embeds");
+        assert!(wrong.is_empty(), "{} of {pages}: {wrong:#?}", wrong.len());
+    }
+}

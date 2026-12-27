@@ -35,6 +35,10 @@ const CHUNK: usize = 4 * 1024;
 /// Parse as a browser would when it assigns `innerHTML` of a `div`. Fails if the result is
 /// nested deeper than `MAX_DEPTH`.
 pub fn parse(html: &str) -> Result<Tree, String> {
+    Ok(nodes(&read(html)?))
+}
+
+pub(crate) fn read(html: &str) -> Result<RcDom, String> {
     let div = QualName::new(None, ns!(html), local_name!("div"));
     let mut parser = parse_fragment(
         RcDom::default(),
@@ -53,6 +57,11 @@ pub fn parse(html: &str) -> Result<Tree, String> {
     }
     let dom = parser.finish();
     check_depth(&dom, true)?;
+    Ok(dom)
+}
+
+/// What `read` has read.
+pub(crate) fn nodes(dom: &RcDom) -> Tree {
     // The fragment is wrapped in an `html` element.
     let mut open: Vec<(Handle, usize)> = Vec::new();
     for root in dom.document.children.borrow().iter() {
@@ -105,7 +114,7 @@ pub fn parse(html: &str) -> Result<Tree, String> {
         open.extend(children.iter().map(|child| (child.clone(), depth + 1)));
         open[first_child..].reverse();
     }
-    Ok(tree)
+    tree
 }
 
 /// Look at the whole tree, or only at where the parser is adding to it.

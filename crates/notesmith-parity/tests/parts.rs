@@ -1,0 +1,281 @@
+//! Putting a page together from its parts.
+
+mod common;
+
+use common::Repository;
+use notesmith_parity::candidates::{Candidate, Renderer};
+use notesmith_parity::corpus::{Document, Vault};
+use notesmith_parity::html;
+use notesmith_parity::metadata::Fields;
+use notesmith_parity::parts::{Answer, Part, Parts};
+use notesmith_parity::report;
+
+/// The page itself, and then frame and content of the others.
+fn page(html: &str, embeds: &[(&str, &str)]) -> Parts {
+    let part = |(frame, html): &(&str, &str)| Part {
+        frame: (*frame).into(),
+        html: (*html).into(),
+    };
+    Parts {
+        key: "k".into(),
+        parts: [("", html)].iter().chain(embeds).map(part).collect(),
+    }
+}
+
+const FRAME: &str =
+    r#"<div class="title">t</div><div><div class="markdown-preview-view x"></div></div>"#;
+
+#[track_caller]
+fn same(parts: &Parts, page: &str) {
+    assert_eq!(parts.tree().unwrap(), html::parse(page).unwrap());
+}
+
+#[test]
+fn a_note_in_a_paragraph_is_as_obsidian_saves_it() {
+    // The shape of links/embed-notes/note-in-html-block-with-blank-lines.
+    let parts = page(
+        "<div>\n<p dir=\"auto\"><span class=\"e\" src=\"b\" data-ns-part=\"k 1\"></span></p>\n</div>",
+        &[(FRAME, "<p dir=\"auto\">b</p>")],
+    );
+    let obsidian = "<div>\n<p dir=\"auto\"><span class=\"e\" src=\"b\"><div class=\"title\">t</div><div>\
+                    <div class=\"markdown-preview-view x\"><p dir=\"auto\">b</p></div></div></span></p>\n</div>";
+    same(&parts, obsidian);
+    assert_eq!(Answer::Parts(parts).misplaced(obsidian), None);
+}
+
+#[test]
+fn an_embed_in_another_place_is_found_though_the_page_reads_the_same() {
+    let embed = |inside: &str| {
+        let classes = "internal-embed markdown-embed";
+        format!("<span class=\"{classes}\"{inside}</span>")
+    };
+    let ask = embed(" data-ns-part=\"k 1\">");
+    let frame = "<div class=\"markdown-preview-view\"></div>";
+    let whole = embed("><div class=\"markdown-preview-view\">b</div>");
+    // The start tag of a `p` ends the one that is open, so both read as two beside each other.
+    let ours = page(&format!("<p>a</p><p>{ask}</p>"), &[(frame, "b")]);
+    let obsidian = format!("<p>a<p>{whole}</p></p>");
+    let beside = format!("<p>a</p><p>{whole}</p><p></p>");
+    assert_eq!(
+        html::parse(&obsidian).unwrap(),
+        html::parse(&beside).unwrap()
+    );
+    let ours = Answer::Parts(ours);
+    let found = ours.misplaced(&obsidian).unwrap();
+    assert_eq!(found.obsidian, "p[1] > p[1] > span[1]");
+    assert_eq!(found.candidate, "p[2] > span[1]");
+    assert_eq!(ours.misplaced(&beside), None);
+    assert_eq!(ours.misplaced("<p>a</p>").unwrap().obsidian, "");
+    // Only parts say where it is.
+    assert_eq!(Answer::Text(beside).misplaced(&obsidian), None);
+}
+
+#[test]
+fn what_is_wrong_in_one_part_stays_in_it() {
+    let parts = page(
+        r#"<p>a <span data-ns-part="k 1"></span> <b>c</b></p>"#,
+        &[(FRAME, "</div></div></span><i>b<table><td>d")],
+    );
+    let whole = FRAME.replace(
+        "x\">",
+        "x\"><i>b<table><tbody><tr><td>d</td></tr></tbody></table></i>",
+    );
+    same(&parts, &format!("<p>a <span>{whole}</span> <b>c</b></p>"));
+}
+
+#[test]
+fn a_part_can_have_parts_with_higher_numbers() {
+    let parts = page(
+        r#"<span data-ns-part="k 2"></span><span data-ns-part="k 1"></span>"#,
+        &[
+            (FRAME, "one"),
+            (FRAME, r#"two <span data-ns-part="k 3"></span>"#),
+            (FRAME, "three"),
+        ],
+    );
+    let with = |content: &str| {
+        format!(
+            "<span>{}</span>",
+            FRAME.replace("x\">", &format!("x\">{content}"))
+        )
+    };
+    same(
+        &parts,
+        &format!("{}{}", with(&format!("two {}", with("three"))), with("one")),
+    );
+}
+
+#[test]
+fn the_marks_of_tasks_are_gone() {
+    let parts = page(
+        r#"<input type="checkbox" data-task="x" data-ns-mark="k 12"><span data-ns-part="k 1"></span>"#,
+        &[(FRAME, r#"<input type="checkbox">"#)],
+    );
+    let whole = FRAME.replace("x\">", r#"x"><input type="checkbox">"#);
+    same(
+        &parts,
+        &format!(r#"<input type="checkbox" data-task="x"><span>{whole}</span>"#),
+    );
+    let alone = page(r#"<input type="checkbox" data-ns-mark="k 12">"#, &[]);
+    same(&alone, r#"<input type="checkbox">"#);
+}
+
+/// Being written and read once more changes nothing that parts do not.
+#[test]
+fn what_is_in_a_part_reads_as_it_would_alone() {
+    for html in [
+        "<pre>\n\na</pre>",
+        "<pre>\na</pre>",
+        "<textarea>\n\na</textarea>",
+        "<style>a > b {}</style>",
+        "<!-- a > b -->",
+        "a&nbsp;&lt;b&gt; &amp;amp;",
+        "<a title=\"&quot;<>&amp;\">b</a>",
+        "<svg viewBox=\"0 0 1 1\"><foreignObject><p>a</p></foreignObject></svg>",
+        "<math><mi>a</mi></math>",
+        "<template><p>a</p></template>",
+        "<table><tr><td>a</table>",
+        "a<br>b<img src=\"c\"><wbr>",
+    ] {
+        let parts = page(
+            &format!(r#"{html}<span data-ns-part="k 1"></span>"#),
+            &[(FRAME, html)],
+        );
+        let whole = FRAME.replace("x\">", &format!("x\">{html}"));
+        same(&parts, &format!("{html}<span>{whole}</span>"));
+        same(&page(html, &[]), html);
+    }
+}
+
+#[test]
+fn parts_that_do_not_fit_are_no_page() {
+    let ask = |mark: &str| format!(r#"<span data-ns-part="{mark}"></span>"#);
+    let error = |parts: &Parts| parts.tree().unwrap_err();
+    for (mark, why) in [
+        ("k 2", "not there"),
+        ("k 0", "not a later part"),
+        ("j 1", "no number of this page"),
+        ("k", "no number of this page"),
+        ("k +1", "no number of this page"),
+        ("k 1 ", "no number of this page"),
+        ("k ", "no number of this page"),
+        ("k 99999999999999999999999", "no number of this page"),
+    ] {
+        let error = error(&page(&ask(mark), &[(FRAME, "b")]));
+        assert!(error.contains(why), "{mark}: {error}");
+    }
+    let twice = ask("k 1").repeat(2);
+    let in_itself = ask("k 1");
+    for (html, embeds, why) in [
+        (&*twice, vec![(FRAME, "b")], "used before"),
+        ("a", vec![(FRAME, "b")], "nothing asks for part 1"),
+        ("a", vec![(FRAME, &*in_itself)], "not a later part"),
+        (
+            "<p data-ns-part=\"k 1\"></p>",
+            vec![(FRAME, "b")],
+            "empty span",
+        ),
+        (
+            "<span data-ns-part=\"k 1\">a</span>",
+            vec![(FRAME, "b")],
+            "empty span",
+        ),
+        ("a", vec![("<p></p>", "b")], "no place"),
+        ("a", vec![(&*FRAME.repeat(2), "b")], "no place"),
+        (
+            "a",
+            vec![("<p class=\"markdown-preview-view\">a</p>", "b")],
+            "no place",
+        ),
+        ("a", vec![(&*in_itself, "b")], "has marks"),
+        ("<p data-ns-mark=\"k 1\"></p>", vec![], "wrong mark"),
+        (
+            "<input type=\"checkbox\" data-ns-mark=\"j 1\">",
+            vec![],
+            "wrong mark",
+        ),
+        (
+            "a",
+            vec![(FRAME, "<input type=\"checkbox\" data-ns-mark=\"k 1\">")],
+            "wrong mark",
+        ),
+    ] {
+        let error = error(&page(html, &embeds));
+        assert!(error.contains(why), "{html} {embeds:?}: {error}");
+    }
+    let mut parts = page("a", &[]);
+    parts.parts[0].frame = "b".into();
+    assert!(error(&parts).contains("has a frame"));
+    parts.parts.clear();
+    assert!(error(&parts).contains("without parts"));
+}
+
+#[test]
+fn parts_in_parts_can_be_too_deep_together() {
+    let deep = |inside: &str| format!("{}{inside}", "<div>".repeat(300));
+    let one = page(&deep(""), &[]);
+    assert_eq!(one.tree().unwrap().len(), 300);
+    let two = page(
+        &deep(r#"<span data-ns-part="k 1"></span>"#),
+        &[(FRAME, &deep(""))],
+    );
+    assert!(two.tree().unwrap_err().contains("nested deeper"));
+}
+
+/// Its text is wrong, so only the parts can be right.
+struct InParts(fn() -> anyhow::Result<Option<Parts>>);
+
+impl Candidate for InParts {
+    fn name(&self) -> &'static str {
+        "parts"
+    }
+
+    fn open<'a>(&'a self, _: &'a Vault) -> Box<dyn Renderer + 'a> {
+        Box::new(InParts(self.0))
+    }
+}
+
+impl Renderer for InParts {
+    fn html(&self, _: &Document, _: bool) -> anyhow::Result<String> {
+        Ok("text".into())
+    }
+
+    fn parts(&self, _: &Document, _: bool) -> anyhow::Result<Option<Parts>> {
+        (self.0)()
+    }
+
+    fn metadata(&self, _: &Document) -> anyhow::Result<Fields> {
+        Ok(Fields::new())
+    }
+}
+
+#[test]
+fn a_candidate_with_parts_is_judged_by_them() {
+    let vaults = Repository::new(&["a"]).load();
+    let of_pages = |parts| {
+        let results = report::run(&vaults, &InParts(parts));
+        let pages = results
+            .cases
+            .into_iter()
+            .filter(|it| it.kind.starts_with("html/"));
+        let shown = pages.map(|it| it.outcome.difference().map(|it| it.candidate.clone()));
+        shown.collect::<Vec<_>>()
+    };
+    assert_eq!(of_pages(|| Ok(Some(page(common::PAGE, &[])))), [None, None]);
+    let case = "notes/a.md :: html/strict-on";
+    let right = InParts(|| Ok(Some(page(common::PAGE, &[]))));
+    let shown = report::diff(&vaults, &right, case).unwrap();
+    assert_eq!(shown, "no difference\n");
+
+    for (parts, expected) in [
+        ((|| Ok(None)) as fn() -> _, "text"),
+        (|| Ok(Some(page("other", &[]))), "other"),
+        (|| anyhow::bail!("refused"), "refused"),
+        (|| Ok(Some(page("<p data-ns-mark></p>", &[]))), "wrong mark"),
+    ] {
+        for shown in of_pages(parts) {
+            let shown = shown.expect("a difference");
+            assert!(shown.contains(expected), "{shown}");
+        }
+    }
+}
