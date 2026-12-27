@@ -70,6 +70,72 @@ fn an_embed_in_another_place_is_found_though_the_page_reads_the_same() {
     assert_eq!(Answer::Text(beside).misplaced(&obsidian), None);
 }
 
+/// A capture where the note that is embedded embeds one more.
+#[test]
+fn an_embedded_note_in_the_text_of_a_part_is_no_page() {
+    let capture = include_str!(
+        "../../../test-fixtures/obsidian-parity/captures/links/html/strict-off/link-duplicates/in-embedded-note-one-folder-up.html"
+    );
+    let content = "<div class=\"markdown-preview-view markdown-rendered show-indentation-guide\">";
+    let ends = "</div></div></span>";
+    let start = capture.find("<span class=\"internal-embed").unwrap();
+    let inside = start + capture[start..].find('>').unwrap();
+    let note = inside + capture[inside..].find(content).unwrap() + content.len();
+    let end = capture.rfind(ends).unwrap();
+    let html = format!(
+        "{} data-ns-part=\"k 1\"></span>{}",
+        &capture[..inside],
+        &capture[end + ends.len()..]
+    );
+    let frame = format!("{}</div></div>", &capture[inside + 1..note]);
+    let deck = &capture[note..end];
+    let inner = deck.find("<span class=\"internal-embed").unwrap();
+    let inner_tag = inner + deck[inner..].find('>').unwrap();
+    let inner_note = inner_tag + deck[inner_tag..].find(content).unwrap() + content.len();
+    let inner_end = deck.rfind(ends).unwrap();
+    let inner_frame = format!("{}</div></div>", &deck[inner_tag + 1..inner_note]);
+    let asks = format!(
+        "{} data-ns-part=\"k 2\"></span>{}",
+        &deck[..inner_tag],
+        &deck[inner_end + ends.len()..]
+    );
+
+    let hatch = &deck[inner_note..inner_end];
+    let right = Answer::Parts(page(&html, &[(&frame, &asks), (&inner_frame, hatch)]));
+    assert_eq!(right.tree(), Ok(html::parse(capture).unwrap()));
+    assert_eq!(right.misplaced(capture), None);
+
+    let error = |parts: Parts| parts.tree().unwrap_err();
+    let forgotten = error(page(&html, &[(&frame, deck)]));
+    assert_eq!(forgotten, "part 1 has an embedded note that is no part");
+    let none = error(page(capture, &[]));
+    assert_eq!(none, "part 0 has an embedded note that is no part");
+    let empty = error(page(&html.replace(" data-ns-part=\"k 1\"", ""), &[]));
+    assert_eq!(empty, none);
+    let in_frame = format!("{}{frame}", &deck[inner..inner_end + ends.len()]);
+    let in_frame = in_frame.replacen("markdown-preview-view", "", 1);
+    let in_frame = error(page(&html, &[(&in_frame, "Hatch")]));
+    assert_eq!(in_frame, "the frame of part 1 has an embedded note");
+    // Without parts nothing says that the app has another page than a browser that reads the text.
+    assert!(Answer::Text(capture.into()).tree().is_ok());
+}
+
+#[test]
+fn the_cards_of_files_and_of_missing_notes_are_in_the_text() {
+    for card in [
+        "file-embed mod-generic is-loaded",
+        "file-embed mod-empty is-loaded",
+    ] {
+        let card = format!("<p><span class=\"internal-embed {card}\" src=\"b\">b</span></p>");
+        let parts = page(
+            &format!("{card}<span data-ns-part=\"k 1\"></span>"),
+            &[(FRAME, &card)],
+        );
+        let whole = FRAME.replace("x\">", &format!("x\">{card}"));
+        same(&parts, &format!("{card}<span>{whole}</span>"));
+    }
+}
+
 #[test]
 fn what_is_wrong_in_one_part_stays_in_it() {
     let parts = page(

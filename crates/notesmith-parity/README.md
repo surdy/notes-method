@@ -61,8 +61,12 @@ read again, because a capture is a text too: Obsidian has the `div`s of an embed
 its saved HTML does not read back like that. An embed that is in another place can read the same then, for
 example behind the paragraph and not in it. So if both pages are the same, the elements around each embedded
 note are compared too, as they are in the two texts. And each part has to be there exactly once: a wrong
-number, one that is asked for twice and one that nothing asks for fail the page. The app itself puts the
-trees together and never writes them as HTML.
+number, one that is asked for twice and one that nothing asks for fail the page. So does an embedded note
+that is in the text of a part: in the app it would fall apart, and here writing and reading again would hide
+that. The app itself puts the trees together and never writes them as HTML.
+
+Files, PDFs and canvases have a `div` in a paragraph too, and are in the text of a part, as they are in that of
+a page. The app shows them as a browser reads them, and that they fall apart there is not found here.
 
 To resolve links as Obsidian does, a candidate gets the vault, with `documents`, the paths of all
 `files`, and `made`, the notes that [are not in git](../../tools/obsidian-capture/README.md#notes-that-git-cannot-carry).

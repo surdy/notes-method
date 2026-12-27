@@ -29,6 +29,8 @@ const PART: &str = "data-ns-part";
 const MARK: &str = "data-ns-mark";
 /// The class of the element in the frame that has the note.
 const CONTENT: &str = "markdown-preview-view";
+/// The classes of the `span` of an embedded note. The card of a file does not have both.
+const EMBED: [&str; 2] = ["internal-embed", "markdown-embed"];
 
 pub struct Parts {
     /// As it is in the attributes.
@@ -129,6 +131,9 @@ impl Parts {
                 {
                     return Err(format!("the frame of part {number} has marks"));
                 }
+                if is_embedded_note(&element) {
+                    return Err(format!("the frame of part {number} has an embedded note"));
+                }
                 let class = attribute(&element, "class").unwrap_or_default();
                 if class.split_ascii_whitespace().any(|name| name == CONTENT) {
                     places.push(element);
@@ -166,6 +171,11 @@ impl Parts {
                 }
             }
             let Some(asked) = remove_attribute(&element, PART) else {
+                if is_embedded_note(&element) {
+                    return Err(format!(
+                        "part {number} has an embedded note that is no part"
+                    ));
+                }
                 continue;
             };
             let wrong = |why| format!("part {number} asks for {asked:?}: {why}");
@@ -213,7 +223,7 @@ fn places(html: &str) -> Vec<String> {
         if let Some((_, count)) = open.last_mut() {
             *count += 1;
         }
-        if tag.has_class("internal-embed") && tag.has_class("markdown-embed") {
+        if EMBED.iter().all(|class| tag.has_class(class)) {
             let names = open.iter().skip(1).map(|(name, _)| *name);
             let names = names.chain([tag.name]);
             let place = open.iter().zip(names);
@@ -277,6 +287,14 @@ fn attribute(node: &Node, name: &str) -> Option<String> {
     let attrs = attrs.borrow();
     let found = attrs.iter().find(|it| &*it.name.local == name);
     found.map(|it| it.value.to_string())
+}
+
+/// Without a part of its own it falls apart where the app reads the text it is in. The judge would not
+/// see that: writing the page and reading it again gives the same as for Obsidian's.
+fn is_embedded_note(node: &Node) -> bool {
+    let class = attribute(node, "class").unwrap_or_default();
+    let has = |wanted| class.split_ascii_whitespace().any(|name| name == wanted);
+    EMBED.into_iter().all(has)
 }
 
 fn remove_attribute(node: &Node, name: &str) -> Option<String> {
