@@ -269,7 +269,9 @@ impl Names {
 
     /// Each reference that has a definition, and that. Of those for links the first definition with a name counts, by
     /// `commonmark/links/46ec7821ce`, and of those for footnotes the last, by `footnotes/malformed-duplicate-definition`.
-    pub(crate) fn resolved(self, taken: Taken) -> Result<Vec<(u32, u32)>, Refusal> {
+    ///
+    /// Then for each name with several definitions the one that counts, and the first if that is another one.
+    pub(crate) fn resolved(self, taken: Taken) -> Result<[Vec<(u32, u32)>; 2], Refusal> {
         let mut definitions = Vec::new();
         let room = definitions.try_reserve_exact(self.definitions.len());
         room.map_err(|_| Refusal::OutOfMemory)?;
@@ -293,6 +295,16 @@ impl Names {
         let room = all.try_reserve_exact(resolved().count());
         room.map_err(|_| Refusal::OutOfMemory)?;
         all.extend(resolved());
-        Ok(all)
+        let others = || {
+            let same = definitions.chunk_by(|a, b| a.0 == b.0);
+            let same = same.filter(|same| matches!(taken, Taken::Last) && same.len() > 1);
+            same.filter_map(|same| Some((same.last()?.1, same.first()?.1)))
+        };
+        let mut firsts = Vec::new();
+        let room = firsts.try_reserve_exact(others().count());
+        room.map_err(|_| Refusal::OutOfMemory)?;
+        firsts.extend(others());
+        firsts.sort_unstable();
+        Ok([all, firsts])
     }
 }
