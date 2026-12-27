@@ -39,7 +39,7 @@ and five to confirm 111 notes. More notes mostly cost more of the first, about t
 
 1. **Checks itself.** One launch of Obsidian renders some 400 notes of `handwritten` in the quick way,
    and reads all of them. If a page or the metadata of a note is not what is committed, the
-   round ends. The drawings of formulas are not compared, see below.
+   round ends. Of formulas and diagrams only the text is compared, as the judge does it, see below.
 2. **Makes the notes.** Half are from a grammar in `generate.py`, which puts blocks into blocks and every
    inline feature into every other. Half are notes of `handwritten`, `interactions` and `links` with one to
    four slips: a line deleted, doubled or moved, another indentation, a stray mark, two notes joined. `commonmark` and
@@ -53,6 +53,9 @@ and five to confirm 111 notes. More notes mostly cost more of the first, about t
 5. **Confirms.** `capture.py` captures the shortest note of each new group, as it does for the corpus: a launch for
    every page, twice. If the difference is gone, the next shortest gets its turn. What only ever differs in
    the quick way is a fault of this tool, and the report lists it.
+
+If the parser or the judge was built anew since a stop, the round asks it again about everything. What
+Obsidian captured for step 5 stays.
 
 The same seed, options, generator and corpus make the same notes. The report has the seed, the commit and a hash of
 the rest.
@@ -72,12 +75,17 @@ more than one cause:
   finds them again.
 - What the quick way got wrong, what the capture tool rejects, and notes to which Obsidian gave **no answer**. Some
   never finish rendering, and are not cases for that reason.
-- How many drafts were **left out**, by reason. They are drawn again, so the number of notes stays.
+- What is **undecided**: differences that are known, and of which nobody has said whether they are to be
+  copied. `notesmith-parity failures` marks them, by the rules in `src/undecided.rs`. Such a difference is not in the rate and gets no note, but
+  whatever else is wrong with the same note counts as ever. In the corpus it is a failure like any other. The only one so
+  far is about the line below the title of a callout inside something else, where Obsidian's positions can be too far to the right.
+- How many drafts were **left out**, by reason, each with the three shortest, to see whether the reason is
+  right. They are drawn again, so the number of notes stays.
 
 ## What is left out
 
 `APPROVED` in `generate.py` lists what the maintainer has approved to differ from Obsidian, such as
-`iframe`, `form` and `file:` images. In the corpus each such page has a waiver of its own, which cannot be for a note that does not
+`iframe`, `form`, `file:` images, and styles that are not on its list. In the corpus each such page has a waiver of its own, which cannot be for a note that does not
 exist yet. The tests of the library cover these. Whatever is found in the rest has to be fixed.
 
 If more is approved or decided, change the list. That makes other notes from the same seed.

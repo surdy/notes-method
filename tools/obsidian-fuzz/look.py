@@ -3,8 +3,8 @@
 `Look` writes the notes into vaults, has one Obsidian render each of these (see batch.js), and
 asks notesmith-parity, in a process of its own, what the parser does differently. An answer is
 for one note: `{"failures": […]}`, as `notesmith-parity failures` prints them, or
-`{"no_answer": …}` with the reason why nothing can be said. With `"embeds": true`, the page has
-an embed, and what differs on it is left out.
+`{"no_answer": …}` with the reason why nothing can be said. With `"embeds"`, the page has an embed,
+and this is how much differs on it and is left out. `"undecided"` says why something else is left out.
 """
 
 import concurrent.futures
@@ -46,6 +46,11 @@ START_OF_JUDGE = 300
 
 
 EMBED = re.compile(rb"class=\"[^\"]*\binternal-embed\b")
+
+
+def to_fix(failures):
+    """Without those that nobody has decided about, see crates/notesmith-parity/src/undecided.rs."""
+    return [entry for entry in failures if not entry.get("undecided")]
 
 
 class Stopped(Exception):
@@ -149,7 +154,9 @@ class Judge:
             listed, errors = pathlib.Path(folder) / "notes", pathlib.Path(folder) / "errors"
             listed.write_text("".join(f"{note}\n" for note in notes))
             with errors.open("w") as stderr:
-                process = subprocess.Popen([*self.command, "--root", root, "failures", "--candidate", CANDIDATE, "--notes", listed],
+                # Which cases a note has depends on what Obsidian uses anywhere, so not on this batch.
+                like = [] if root == ROOT else ["--like", ROOT]
+                process = subprocess.Popen([*self.command, "--root", root, "failures", "--candidate", CANDIDATE, *like, "--notes", listed],
                                            cwd=ROOT, stdout=subprocess.PIPE, stderr=stderr, stdin=subprocess.DEVNULL, text=True)
             lines = queue.Queue()
 
@@ -305,28 +312,77 @@ class Look:
             name = pathlib.PurePosixPath(path).stem
             failures = [entry for entry in failures if entry["kind"] == "all" or entry["kind"].partition("/")[0] in kinds[name]
                         or entry["kind"] in kinds[name]]
+            undecided = [entry["undecided"] for entry in failures if entry.get("undecided")]
+            failures = to_fix(failures)
             pages = [captures / capture.file_name(page, f"notes/{name}.md") for page in PAGES]
             # `![a](Harbour.md)` is an embed, too, which only Obsidian can tell.
             if not self.embeds and any(page.exists() and EMBED.search(page.read_bytes()) for page in pages):
-                found[name] = {"failures": [entry for entry in failures if entry["kind"] not in PAGES], "embeds": True}
+                kept = [entry for entry in failures if entry["kind"] not in PAGES]
+                found[name] = {"failures": kept, "embeds": len(failures) - len(kept)}
             else:
                 found[name] = {"failures": failures}
+            if undecided:
+                found[name]["undecided"] = undecided[0]
         return found
 
 
 # --- Whether the quick way can be believed ------------------------------------------------------
 
-DRAWING = re.compile(rb"<svg.*?</svg>|<mjx-container.*?</mjx-container>", re.DOTALL)
 CHECKED = "handwritten"
 CHECK_PAGES = 400
+
+TAG = re.compile(rb"<!--.*?-->|<(/?)([a-zA-Z][^\s>/]*)((?:[^>\"]|\"[^\"]*\")*)>", re.DOTALL)
+CLASS = re.compile(rb"\sclass=\"([^\"]*)\"")
+LATEX = re.compile(rb"<mjx-container[^>]*><mjx-math[^>]*\sdata-latex=\"([^\"]*)\"")
+# Chromium writes what is in these as it is, so a `<` in it begins nothing.
+RAW = {b"iframe", b"noembed", b"noframes", b"noscript", b"plaintext", b"script", b"style", b"xmp"}
+
+
+def end_of(page, tag):
+    """Where the end tag begins that belongs to this start tag. Chromium wrote the page, so there is one."""
+    depth, at = 1, tag.end()
+    while found := TAG.search(page, at):
+        at = found.end()
+        if found[2] == tag[2]:
+            depth += -1 if found[1] else 1
+            if not depth:
+                return found.start()
+        elif found[2] in RAW and not found[1]:
+            at = max(at, page.find(b"</" + found[2] + b">", at))
+    return len(page)
+
+
+def undrawn(page, mermaid):
+    """The page with the text of formulas and diagrams instead of what was drawn, as the judge has it: see
+    `undraw` in crates/notesmith-parity/src/rules.rs. `mermaid` are the recorded texts of the diagrams, without one
+    for what the note wrote itself. All other drawings stay."""
+    parts, copied, at, diagrams = [], 0, 0, iter(mermaid)
+    while tag := TAG.search(page, at):
+        at, source = tag.end(), None
+        if not tag[2] or tag[1]:
+            continue
+        found = CLASS.search(tag[3])
+        classes = found[1].split() if found else []
+        if tag[2] in RAW:
+            at = max(at, page.find(b"</" + tag[2] + b">", at))
+        elif b"math" in classes and (formula := LATEX.match(page, at)):
+            container, end = TAG.match(page, at), end_of(page, tag)
+            if end_of(page, container) + len(b"</mjx-container>") == end:
+                source = formula[1]
+        elif b"mermaid" in classes and (drawn := next(diagrams, None)) is not None:
+            source, end = json.dumps(drawn).encode(), end_of(page, tag)
+        if source is not None:
+            parts += page[copied:at], source
+            copied = at = end
+    return b"".join([*parts, page[copied:]])
 
 
 def check(obsidian, folder=None, captures=ROOT / FIXTURES / "captures" / CHECKED, vault=ROOT / FIXTURES / "corpus" / CHECKED):
     """Has one Obsidian render some hundred notes of the corpus and read all of that vault, and
     compares with the committed capture. Returns how much it compared and what is not the same.
 
-    Formulas are compared without their drawing. MathJax numbers them through and keeps what
-    the ones before defined, and the judge does not look at the drawing."""
+    Formulas and diagrams are compared by their text, as the judge does it. MathJax numbers formulas
+    through and keeps what the ones before defined."""
     recorded = {document["path"]: document["captures"] for document in json.loads((captures / "capture.json").read_text())["documents"]}
     every = sorted(recorded)
     some = every[::max(1, len(every) // CHECK_PAGES)]
@@ -344,13 +400,14 @@ def check(obsidian, folder=None, captures=ROOT / FIXTURES / "captures" / CHECKED
             output, page = out / turn["output"], turn["page"]
             record = json_or(output / "batch.json", {"notes": {}, "vault_id": None})
 
-            def seen(file, vault_id):
-                return DRAWING.sub(b"", capture.comparable({"capture": "html", "file": file, "vault_id": vault_id})[0])
+            def seen(file, vault_id, about):
+                return undrawn(capture.comparable({"capture": "html", "file": file, "vault_id": vault_id})[0], about.get("mermaid", ()))
 
             for note in turn["documents"]:
                 file = capture.file_name(page, note)
                 about = record["notes"].get(note, {"error": "nothing"})
-                if "error" in about or seen(output / file, record["vault_id"]) != seen(captures / file, recorded[note][page].get("vault_id")):
+                then = recorded[note][page]
+                if "error" in about or seen(output / file, record["vault_id"], about) != seen(captures / file, then.get("vault_id"), then):
                     different.append(f"{note} ({page})")
         for note in every:
             file = capture.file_name("metadata", note)
