@@ -266,6 +266,38 @@ test('a click in the editor changes no other task, and none if it is not sure', 
 	await expect.poll(() => toggled).toEqual(['b done']);
 });
 
+test('a click in the editor does nothing if another line is the same', async ({ page }) => {
+	const toggled: string[] = [];
+	const task = (content: string, line: number) => ({
+		...{ content, status_char: ' ', status_group: 'open', content_hash: content },
+		position: { line, column: 1, offset: 0, length: 0 }
+	});
+	await openApp(page, 'live-preview', {
+		body: '- [ ] a\n- [ ] b\n\n<!--\n- [ ] a\n-->\n\nend',
+		tasks: [task('a', 1), task('b', 2), task('a', 5)],
+		toggled
+	});
+	const boxes = page.locator('.cm-ofm-task-toggle');
+	await expect(boxes).toHaveCount(3, { timeout: 60_000 });
+	for (const index of [0, 2]) {
+		await expect(boxes.nth(index)).toBeDisabled();
+		await expect(boxes.nth(index)).toHaveAttribute('title', /Another line is the same/);
+		await boxes.nth(index).click({ force: true });
+	}
+	await expect(boxes.nth(1)).toBeEnabled();
+	// It counts what is typed, too.
+	await page.locator('.cm-line', { hasText: 'end' }).click();
+	await page.keyboard.press('End');
+	await page.keyboard.type(' - [ ] b');
+	await expect(boxes.nth(1)).toBeEnabled();
+	await page.keyboard.press('Home');
+	for (let i = 0; i < 4; i += 1) await page.keyboard.press('Delete');
+	await expect(boxes.nth(1)).toBeDisabled();
+	await page.keyboard.type('x');
+	await expect(boxes.nth(1)).toBeEnabled();
+	expect(toggled).toEqual([]);
+});
+
 test('text of a note is never HTML in the editor, lists and results', async ({ page }) => {
 	const text = `<img class="mark" src="/none" onerror="${CALL}">`;
 	const table = `| a | b |\n|---|---|\n| ${text} | [x](javascript:${CALL}) |`;

@@ -15,3 +15,24 @@ export function buildTaskHashes(note: Pick<NoteDetail, 'body' | 'tasks'>): Map<s
 	}
 	return hashes;
 }
+
+/**
+ * Those of the hashes that stand for one of the `lines` of the editor only. The daemon refuses the
+ * others, but only as long as the equal lines are there: if one of them changes on disk, it would
+ * take the other. All lines count, also in frontmatter, code and comments, as for the daemon, and
+ * without white space at the end, which saving takes away.
+ */
+export function uniqueTaskHashes(
+	hashes: Map<string, string>,
+	lines: Iterable<string>
+): Map<string, string> {
+	if (hashes.size === 0) return hashes;
+	const seen = new Set<string>();
+	const repeated = new Set<string>();
+	for (const line of lines) {
+		const saved = line.trimEnd();
+		if (seen.has(saved)) repeated.add(saved);
+		seen.add(saved);
+	}
+	return new Map([...hashes].filter(([line]) => !repeated.has(line.trimEnd())));
+}

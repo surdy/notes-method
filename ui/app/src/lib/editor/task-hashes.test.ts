@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { NoteTask } from '$lib/api';
-import { buildTaskHashes } from './task-hashes';
+import { buildTaskHashes, uniqueTaskHashes } from './task-hashes';
 
 /** As the daemon answers. `lines` are those that it takes for tasks, counted from 1. */
 function hashes(body: string, lines: number[]) {
@@ -35,5 +35,23 @@ describe('buildTaskHashes', () => {
 
 	it('gives none if the editor and the daemon do not see the same lines', () => {
 		expect(hashes('- [ ] a\r- [ ] b\n\n- [ ] b\n', [1, 3])).toEqual({});
+	});
+});
+
+describe('uniqueTaskHashes', () => {
+	it.each([
+		['- [ ] a\n\n<!--\n- [ ] a\n-->\n- [ ] b', ['- [ ] b']],
+		['---\nk: |\n- [ ] a\n---\n- [ ] a\n- [ ] b', ['- [ ] b']],
+		// Equal once it is saved.
+		['- [ ] a\n- [ ] a \n- [ ] b', ['- [ ] b']],
+		['- [ ] a\n  - [ ] a\n- [x] a\n- [ ] b', ['- [ ] a', '- [ ] b']],
+		['text\ntext\n\n\n- [ ] a', ['- [ ] a']]
+	])('has no line that is there twice: %j', (text, expected) => {
+		const hashes = new Map([
+			['- [ ] a', '1'],
+			['- [ ] b', '2']
+		]);
+		const unique = uniqueTaskHashes(hashes, text.split('\n'));
+		expect([...unique.keys()].filter((line) => text.split('\n').includes(line))).toEqual(expected);
 	});
 });

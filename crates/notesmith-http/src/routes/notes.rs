@@ -575,9 +575,14 @@ pub async fn render_note_html(
             .into_iter()
             .filter_map(|task| Some((task.content_hash?, task.status_group)))
             .collect();
-        // What a click on the box asks for: the hash of the line, and its new status.
+        let unique = notesmith_tasks::unique_task_hashes(&content);
+        // What a click on the box asks for: the hash of the line, and its new status. None if the
+        // hash does not tell which line it is.
         let mark = |line: &str| {
             let hash = notesmith_tasks::task_content_hash(line);
+            if !unique.contains(&hash) {
+                return None;
+            }
             let status = if groups.get(&hash)?.is_open() {
                 "done"
             } else {
