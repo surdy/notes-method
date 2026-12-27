@@ -2056,9 +2056,10 @@ impl Ops for LocalOps {
         status: Option<&str>,
         fields: Option<&HashMap<String, String>>,
     ) -> Result<Value> {
+        let statuses = self.cache.statuses();
         let mut conditions = vec!["1=1".to_string()];
         if let Some(status) = status {
-            let status_char = parse_status_str(status).map_err(anyhow::Error::msg)?;
+            let status_char = statuses.by_name(status).map_err(anyhow::Error::msg)?;
             conditions.push(format!(
                 "t.status_char = '{}'",
                 escape_sql_string(&status_char.to_string())
@@ -2142,7 +2143,7 @@ impl Ops for LocalOps {
                 "task_hash": task_hash.as_deref().map(listed_task_hash),
                 "note_path": note_path,
                 "line_number": line_number,
-                "status": status_name_for_char(&status_char),
+                "status": statuses.name(status_char.chars().next().unwrap_or(' ')),
                 "status_char": status_char,
                 "status_group": status_group,
                 "text": text,
@@ -2438,7 +2439,8 @@ impl Ops for LocalOps {
     }
 
     fn update_task_status(&self, note_path: &str, task_hash: &str, status: &str) -> Result<Value> {
-        let new_status = parse_status_str(status).map_err(anyhow::Error::msg)?;
+        let statuses = self.cache.statuses();
+        let new_status = statuses.by_name(status).map_err(anyhow::Error::msg)?;
         let note_path = VaultPath::new(note_path.to_string());
         self.change_content(&note_path, |current_content| {
             let line_hash = current_content
@@ -3345,27 +3347,6 @@ fn json_frontmatter_to_mapping(frontmatter: &Map<String, Value>) -> Result<Mappi
     }
 }
 
-fn parse_status_str(s: &str) -> std::result::Result<char, String> {
-    match s {
-        "todo" => Ok(' '),
-        "in_progress" => Ok('/'),
-        "blocked" => Ok('b'),
-        "waiting" => Ok('w'),
-        "on_hold" => Ok('h'),
-        "done" => Ok('x'),
-        "cancelled" => Ok('-'),
-        other => {
-            let mut chars = other.chars();
-            match (chars.next(), chars.next()) {
-                (Some(ch), None) => Ok(ch),
-                _ => Err(format!(
-                    "unknown status '{other}'; expected one of: todo, in_progress, blocked, waiting, on_hold, done, cancelled"
-                )),
-            }
-        }
-    }
-}
-
 fn load_note_frontmatter(conn: &Connection, vault_name: &str, path: &str) -> Result<Value> {
     let mut fields_stmt = conn.prepare(
         "SELECT key, value, value_type FROM fields WHERE vault_name = ?1 AND note_path = ?2 ORDER BY key",
@@ -3443,20 +3424,6 @@ fn validate_fact_status(status: &str) -> Result<()> {
             anyhow::bail!("invalid status '{other}'; expected one of active, superseded, retracted")
         }
     }
-}
-
-fn status_name_for_char(status_char: &str) -> String {
-    match status_char.chars().next().unwrap_or(' ') {
-        ' ' => "todo",
-        '/' => "in_progress",
-        'b' => "blocked",
-        'w' => "waiting",
-        'h' => "on_hold",
-        'x' | 'X' => "done",
-        '-' => "cancelled",
-        other => return other.to_string(),
-    }
-    .to_string()
 }
 
 fn sanitize_slug(input: &str) -> String {

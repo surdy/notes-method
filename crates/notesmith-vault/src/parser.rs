@@ -12,7 +12,19 @@ struct TaskMetadata {
     cleaned_content: String,
 }
 
+/// The groups of the tasks are those of the default statuses. The index asks for those of the vault
+/// itself. Who gives them out otherwise needs [`parse_note_with`].
 pub fn parse_note(vault_name: &VaultName, path: &VaultPath, content: &str) -> Note {
+    parse_note_with(vault_name, path, content, &TaskStatusMap::default())
+}
+
+/// [`parse_note`] with the task statuses of the vault.
+pub fn parse_note_with(
+    vault_name: &VaultName,
+    path: &VaultPath,
+    content: &str,
+    statuses: &TaskStatusMap,
+) -> Note {
     let (raw_frontmatter, body) = extract_frontmatter(content);
     let frontmatter = raw_frontmatter
         .as_deref()
@@ -30,7 +42,7 @@ pub fn parse_note(vault_name: &VaultName, path: &VaultPath, content: &str) -> No
         body: body.to_string(),
         links,
         inline_fields: parse_inline_fields(body),
-        tasks: parse_tasks(body),
+        tasks: parse_tasks(body, statuses),
         blocks: parse_blocks(body),
         hash: blake3::hash(content.as_bytes()).to_hex().to_string(),
     }
@@ -253,12 +265,11 @@ fn parse_inline_fields(body: &str) -> Vec<InlineField> {
     fields
 }
 
-fn parse_tasks(body: &str) -> Vec<Task> {
+fn parse_tasks(body: &str, statuses: &TaskStatusMap) -> Vec<Task> {
     let excluded = find_code_block_ranges(body);
     let line_starts = line_starts(body);
     let mut tasks = Vec::new();
     let mut offset = 0;
-    let status_map = TaskStatusMap::default();
 
     for segment in body.split_inclusive('\n') {
         let line_end = offset + segment.len();
@@ -287,7 +298,7 @@ fn parse_tasks(body: &str) -> Vec<Task> {
 
             tasks.push(Task {
                 status_char,
-                status_group: resolve_status_group(&status_map, status_char),
+                status_group: statuses.resolve_group(status_char),
                 content: metadata.cleaned_content,
                 position: source_position(
                     body,
@@ -333,15 +344,6 @@ fn parse_task_metadata(content: &str) -> TaskMetadata {
         inline_fields,
         cleaned_content: normalize_whitespace(&cleaned),
     }
-}
-
-pub(crate) fn resolve_status_group(statuses: &TaskStatusMap, status_char: char) -> StatusGroup {
-    if statuses.statuses.contains_key(&status_char) {
-        return statuses.resolve_group(status_char);
-    }
-
-    let normalized = status_char.to_ascii_lowercase();
-    statuses.resolve_group(normalized)
 }
 
 fn parse_blocks(body: &str) -> Vec<Block> {
@@ -789,7 +791,7 @@ mod tests {
     #[test]
     fn parse_task_all_statuses() {
         let body = "- [ ] Todo\n- [/] In progress\n- [b] Blocked\n- [w] Waiting\n- [h] On hold\n- [x] Done\n- [-] Cancelled";
-        let tasks = parse_tasks(body);
+        let tasks = parse_tasks(body, &TaskStatusMap::default());
         assert_eq!(tasks.len(), 7);
         assert_eq!(tasks[0].status_char, ' ');
         assert_eq!(tasks[1].status_char, '/');
@@ -806,7 +808,7 @@ mod tests {
     #[test]
     fn parse_task_extracts_inline_fields() {
         let body = "- [ ] Plan rollout [customer:: [[Acme Corp]]] [due:: 2025-03-15]";
-        let tasks = parse_tasks(body);
+        let tasks = parse_tasks(body, &TaskStatusMap::default());
         assert_eq!(tasks.len(), 1);
         assert_eq!(tasks[0].content, "Plan rollout");
         assert_eq!(
@@ -822,7 +824,7 @@ mod tests {
     #[test]
     fn parse_task_keeps_non_field_metadata_in_content() {
         let body = "- [ ] Something 📅 2025-03-15 🔼";
-        let tasks = parse_tasks(body);
+        let tasks = parse_tasks(body, &TaskStatusMap::default());
         assert_eq!(tasks.len(), 1);
         assert_eq!(tasks[0].content, "Something 📅 2025-03-15 🔼");
     }
@@ -915,7 +917,7 @@ mod tests {
             for close in ["", "]"] {
                 let line = part.repeat(40_000) + &close.repeat(40_000);
                 parse_note(&VaultName::new("v"), &VaultPath::new("a.md"), &line);
-                parse_tasks(&format!("- [ ] {line}"));
+                parse_tasks(&format!("- [ ] {line}"), &TaskStatusMap::default());
             }
         }
         assert!(started.elapsed().as_secs() < 30);

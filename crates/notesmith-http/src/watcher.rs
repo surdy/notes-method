@@ -21,7 +21,7 @@ use tokio::{
     time::{Instant, timeout},
 };
 
-use crate::changed_folders::{Changed, Follower};
+use crate::changed_folders::{Changed, Follower, in_place};
 use crate::events::{ConfigDetail, EventType};
 use crate::server::SharedAppState;
 use notesmith_config::migration;
@@ -573,8 +573,9 @@ async fn process_pending(
             event_tx: &state.event_tx,
             event_buffer: &state.event_buffer,
         };
-        for (key, action) in std::mem::take(&mut pending.configs) {
-            handle_config_change(vault, &event_context, root, key, action);
+        for (key, action) in pending.configs.clone() {
+            handle_config_change(vault, &event_context, root, key, action)?;
+            pending.configs.remove(&key);
         }
     }
 
@@ -639,7 +640,7 @@ fn handle_config_change(
     root: &Path,
     key: ConfigKey,
     action: ChangeAction,
-) {
+) -> anyhow::Result<()> {
     let key_str = key.as_str();
     let rel_path = key.relative_path();
 
@@ -697,7 +698,14 @@ fn handle_config_change(
             },
             ConfigKey::Vault => match migration::load_and_migrate(root) {
                 Ok(new_config) => {
+                    let statuses = new_config.task_statuses.clone();
                     vault.vault_config.store(std::sync::Arc::new(new_config));
+                    statuses.log_problems(event_context.vault_name);
+                    // Before anybody hears of the change and asks for the tasks.
+                    in_place(|| {
+                        let cache = &vault.cache;
+                        cache.set_statuses(event_context.vault_name, statuses.map())
+                    })?;
                     crate::events::emit(
                         event_context.event_tx,
                         event_context.event_buffer,
@@ -732,6 +740,7 @@ fn handle_config_change(
             },
         },
     }
+    Ok(())
 }
 
 #[cfg(test)]

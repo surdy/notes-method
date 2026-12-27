@@ -182,7 +182,8 @@ async fn cmd_list(
                     let text = task["text"].as_str().unwrap_or("?");
                     let note_path = task["note_path"].as_str().unwrap_or("?");
                     let due = task["fields"]["due"].as_str().unwrap_or("");
-                    let marker = status_to_marker(status);
+                    let status_char = task["status_char"].as_str().unwrap_or_default();
+                    let marker = status_to_marker(status, status_char);
                     if due.is_empty() {
                         println!("[{marker}] {text}  ({note_path})");
                     } else {
@@ -331,7 +332,9 @@ fn map_request_error<'a>(
     }
 }
 
-fn status_to_marker(status: &str) -> char {
+/// Statuses of the vault have a name of several letters. Without one, the character is that of anybody
+/// who wrote the note, and is not for a terminal.
+fn status_to_marker(status: &str, status_char: &str) -> char {
     match status {
         "todo" => ' ',
         "in_progress" => '/',
@@ -340,6 +343,7 @@ fn status_to_marker(status: &str) -> char {
         "on_hold" => 'h',
         "done" => 'x',
         "cancelled" => '-',
+        _ if status.chars().count() > 1 => status_char.chars().next().unwrap_or('?'),
         _ => '?',
     }
 }

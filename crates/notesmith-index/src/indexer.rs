@@ -1,5 +1,5 @@
 use notesmith_config::PeriodicConfig;
-use notesmith_core::{Frontmatter, LinkType, Note, PeriodKind, Task};
+use notesmith_core::{Frontmatter, LinkType, Note, PeriodKind, StatusGroup, Task, TaskStatusMap};
 use regex::Regex;
 use rusqlite::{Connection, params};
 use serde_yaml::Value;
@@ -11,6 +11,7 @@ use crate::stop::check_not_stopping;
 pub struct CacheIndexer<'a> {
     conn: &'a Connection,
     periodic_config: Option<&'a PeriodicConfig>,
+    statuses: Option<&'a TaskStatusMap>,
 }
 
 impl<'a> CacheIndexer<'a> {
@@ -18,6 +19,7 @@ impl<'a> CacheIndexer<'a> {
         Self {
             conn,
             periodic_config: None,
+            statuses: None,
         }
     }
 
@@ -25,6 +27,15 @@ impl<'a> CacheIndexer<'a> {
         Self {
             conn,
             periodic_config: Some(periodic_config),
+            statuses: None,
+        }
+    }
+
+    /// The groups of the tasks are by these. Without them, they are as the parser said.
+    pub fn with_statuses(self, statuses: &'a TaskStatusMap) -> Self {
+        Self {
+            statuses: Some(statuses),
+            ..self
         }
     }
 
@@ -414,6 +425,8 @@ impl<'a> CacheIndexer<'a> {
     fn index_tasks(&self, vault_name: &str, note: &Note) -> anyhow::Result<()> {
         for task in &note.tasks {
             let task_id = task_id(note.path.as_str(), task);
+            let statuses = self.statuses;
+            let group = statuses.map_or(task.status_group, |it| it.resolve_group(task.status_char));
             self.conn.execute(
                 "INSERT OR REPLACE INTO tasks (vault_name, id, note_path, line_number, text, status_char, status_group, content_hash, raw_markdown)
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
@@ -424,7 +437,7 @@ impl<'a> CacheIndexer<'a> {
                     task.position.line as i64,
                     task.content.as_str(),
                     task.status_char.to_string(),
-                    status_group_name(task),
+                    group_name(group),
                     task.content_hash.as_deref(),
                     render_raw_task(task),
                 ],
@@ -719,11 +732,10 @@ fn task_id(note_path: &str, task: &Task) -> i64 {
     (u64::from_le_bytes(raw) & i64::MAX as u64) as i64
 }
 
-fn status_group_name(task: &Task) -> &'static str {
-    if task.status_group.is_open() {
-        "open"
-    } else {
-        "done"
+pub(crate) fn group_name(group: StatusGroup) -> &'static str {
+    match group {
+        StatusGroup::Open => "open",
+        StatusGroup::Done => "done",
     }
 }
 

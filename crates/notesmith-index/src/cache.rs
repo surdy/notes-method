@@ -2,15 +2,15 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use anyhow::Context;
 use notesmith_config::PeriodicConfig;
-use notesmith_core::Note;
-use rusqlite::{Connection, ErrorCode};
+use notesmith_core::{Note, TaskStatusMap};
+use rusqlite::{Connection, ErrorCode, Transaction, TransactionBehavior};
 
-use crate::indexer::CacheIndexer;
+use crate::indexer::{CacheIndexer, group_name};
 use crate::memory::prepare_sqlite;
 use crate::open_lock::OpenLock;
 use crate::schema::create_schema;
@@ -23,6 +23,8 @@ const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
 pub struct VaultCache {
     conn: Mutex<Connection>,
     touched: Mutex<HashSet<String>>,
+    /// Changes only while `conn` is held, so whoever writes tasks has those of the rows.
+    statuses: Mutex<Arc<TaskStatusMap>>,
     cache_path: PathBuf,
     address: PathBuf,
 }
@@ -115,6 +117,7 @@ impl VaultCache {
 
         Ok(Self {
             touched: Mutex::default(),
+            statuses: Mutex::default(),
             conn: Mutex::new(conn),
             cache_path: PathBuf::from(":memory:"),
             address: PathBuf::from(name),
@@ -151,15 +154,61 @@ impl VaultCache {
 
         Ok(Self {
             touched: Mutex::default(),
+            statuses: Mutex::default(),
             conn: Mutex::new(conn),
             cache_path: cache_path.to_path_buf(),
             address: cache_path.to_path_buf(),
         })
     }
 
+    /// The cache with the task statuses of the vault. It has to be filled anew after that.
+    pub fn with_statuses(self, statuses: TaskStatusMap) -> Self {
+        Self {
+            statuses: Mutex::new(Arc::new(statuses)),
+            ..self
+        }
+    }
+
+    /// What the characters in the boxes of tasks mean in this vault. All that asks for it asks
+    /// here, so it is always what the rows of the tasks say.
+    pub fn statuses(&self) -> Arc<TaskStatusMap> {
+        let statuses = self.statuses.lock();
+        statuses.unwrap_or_else(PoisonError::into_inner).clone()
+    }
+
+    /// Takes over other statuses, and brings the tasks of the vault up to date. All that is there of
+    /// a status in the cache is its group, which follows from the character, so no note has to be
+    /// read for that. If it fails, the old ones stay.
+    pub fn set_statuses(&self, vault_name: &str, statuses: &TaskStatusMap) -> anyhow::Result<()> {
+        let conn = self.connection();
+        if *self.statuses() == *statuses {
+            return Ok(());
+        }
+        let transaction = Transaction::new_unchecked(&conn, TransactionBehavior::Immediate)?;
+        let marks = {
+            let mut select = transaction
+                .prepare("SELECT DISTINCT status_char FROM tasks WHERE vault_name = ?1")?;
+            let marks = select.query_map([vault_name], |row| row.get::<_, String>(0))?;
+            marks.collect::<rusqlite::Result<Vec<_>>>()?
+        };
+        for mark in marks {
+            let group = statuses.resolve_group(mark.chars().next().unwrap_or(' '));
+            transaction.execute(
+                "UPDATE tasks SET status_group = ?1
+                 WHERE vault_name = ?2 AND status_char = ?3 AND status_group <> ?1",
+                [group_name(group), vault_name, &mark],
+            )?;
+        }
+        transaction.commit()?;
+        let mut current = self.statuses.lock().unwrap_or_else(PoisonError::into_inner);
+        *current = Arc::new(statuses.clone());
+        Ok(())
+    }
+
     pub fn reindex(&self, vault_name: &str, notes: &[Note]) -> anyhow::Result<()> {
         let conn = self.connection();
-        let indexer = CacheIndexer::new(&conn);
+        let statuses = self.statuses();
+        let indexer = CacheIndexer::new(&conn).with_statuses(&statuses);
         indexer.index_all(vault_name, notes)
     }
 
@@ -209,7 +258,8 @@ impl VaultCache {
         periodic: &PeriodicConfig,
     ) -> anyhow::Result<()> {
         let conn = self.connection();
-        let indexer = CacheIndexer::with_periodic_config(&conn, periodic);
+        let statuses = self.statuses();
+        let indexer = CacheIndexer::with_periodic_config(&conn, periodic).with_statuses(&statuses);
         indexer.index_all(vault_name, notes)
     }
 
@@ -223,6 +273,7 @@ impl VaultCache {
         budget: &mut WaitBudget,
     ) -> anyhow::Result<()> {
         let conn = self.connection();
+        let statuses = self.statuses();
         budget
             .spend(|timeout| {
                 conn.busy_timeout(timeout)?;
@@ -233,6 +284,7 @@ impl VaultCache {
             .map_err(|error| describe(error, &self.cache_path))
             .and_then(|()| {
                 CacheIndexer::with_periodic_config(&conn, periodic)
+                    .with_statuses(&statuses)
                     .index_all_and_commit(vault_name, notes)
             })
             .map_err(|error| with_advice(error, &self.cache_path))
@@ -248,7 +300,9 @@ impl VaultCache {
 
     pub fn update_note(&self, vault_name: &str, note: &Note) -> anyhow::Result<()> {
         let conn = self.connection();
-        self.index_note(&conn, &CacheIndexer::new(&conn), vault_name, note)
+        let statuses = self.statuses();
+        let indexer = CacheIndexer::new(&conn).with_statuses(&statuses);
+        self.index_note(&conn, &indexer, vault_name, note)
     }
 
     pub fn update_note_with_periodic(
@@ -258,7 +312,8 @@ impl VaultCache {
         periodic: &PeriodicConfig,
     ) -> anyhow::Result<()> {
         let conn = self.connection();
-        let indexer = CacheIndexer::with_periodic_config(&conn, periodic);
+        let statuses = self.statuses();
+        let indexer = CacheIndexer::with_periodic_config(&conn, periodic).with_statuses(&statuses);
         self.index_note(&conn, &indexer, vault_name, note)
     }
 
@@ -307,7 +362,10 @@ impl VaultCache {
         periodic: &PeriodicConfig,
     ) -> anyhow::Result<()> {
         let conn = self.connection();
-        CacheIndexer::with_periodic_config(&conn, periodic).apply(vault_name, removed, changed)
+        let statuses = self.statuses();
+        CacheIndexer::with_periodic_config(&conn, periodic)
+            .with_statuses(&statuses)
+            .apply(vault_name, removed, changed)
     }
 
     /// The path of each note in a folder and the folders in it, with the hash of its content.
