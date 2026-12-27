@@ -516,6 +516,11 @@ fn an_address_in_capitals_on_a_further_line() {
             "<p><em>\nHTTP://a./http://a.)</em></p>".into(),
         ),
         (
+            "**a\nHTTP://a.bc*x***",
+            "<p><strong>a\nHTTP://a.bc<em>x</em></strong></p>".into(),
+            "<p><strong>a\nHTTP://a.bc*x*</strong></p>".into(),
+        ),
+        (
             "a\nHTTP://a.bc*x*\nHTTP://a.bc*x*",
             "<p>a\nHTTP://a.bc<em>x</em>\nHTTP://a.bc<em>x</em></p>".into(),
             "<p>a\nHTTP://a.bc*x*\nHTTP://a.bc*x*</p>".into(),
@@ -546,6 +551,14 @@ fn an_address_in_capitals_on_a_further_line() {
             ("x", "z"),
             ("x", "x "),
             ("*x*", "x"),
+            // A sign at the end is lost, or one too many is there.
+            ("x*<", "x<"),
+            ("x**<", "x*<"),
+            ("x**<", "x<"),
+            ("x~~<", "x~<"),
+            ("x`<", "x<"),
+            ("x*<", "x**<"),
+            (")<", ")_<"),
             ("**x**", "*x*"),
             ("[[b]]", "[[b]"),
             (")", ""),
@@ -563,6 +576,24 @@ fn an_address_in_capitals_on_a_further_line() {
                 let (_, left) = compared_with(true, note, obsidian, &wrong);
                 assert!(left.is_some(), "{note}: {wrong}");
             }
+        }
+    }
+    // Every single character of the text counts.
+    for (note, obsidian, candidate) in &right {
+        let mut is_tag = false;
+        for (at, char) in candidate.char_indices() {
+            is_tag |= char == '<';
+            if !is_tag && !char.is_whitespace() {
+                let (before, behind) = (&candidate[..at], &candidate[at + char.len_utf8()..]);
+                for wrong in [
+                    format!("{before}{behind}"),
+                    format!("{before}{char}{char}{behind}"),
+                ] {
+                    let (_, left) = compared_with(true, note, obsidian, &wrong);
+                    assert!(left.is_some(), "{note}: {wrong}");
+                }
+            }
+            is_tag &= char != '>';
         }
     }
     let (_, obsidian, candidate) = &right[0];

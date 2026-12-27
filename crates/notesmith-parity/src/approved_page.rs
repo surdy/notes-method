@@ -341,7 +341,7 @@ fn address_in_capitals(note: &str, obsidian: &mut Tree, candidate: &Tree, at: us
     let end = match (length, next) {
         (Some(_), _) => End::Space,
         (None, Some(_)) => End::Tag,
-        (None, None) => End::Parent,
+        (None, None) => End::Parent(closing_signs(candidate, at)),
     };
     let is_in_item = around(obsidian, at, |node| node.name() == "li").is_some();
     if !is_on_further_line(note, &before[start..], part, end, is_in_item) {
@@ -400,8 +400,21 @@ enum End {
     Space,
     /// Something else in the same element, so there has to be a `<`.
     Tag,
-    /// The end of the element. Its sign can stand between.
-    Parent,
+    /// The end of the element, with the signs of which one has to be there.
+    Parent(&'static [&'static str]),
+}
+
+/// What can end the element around this node in a note. Nothing if that is a block, and none if it is not known.
+fn closing_signs(tree: &Tree, at: usize) -> &'static [&'static str] {
+    let parent = tree[..at].iter().rfind(|node| node.depth < tree[at].depth);
+    match parent.map_or("", Node::name) {
+        "em" => &["*", "_"],
+        "strong" => &["**", "__"],
+        "del" => &["~~"],
+        "mark" => &["=="],
+        "p" | "li" => &[""],
+        _ => &[],
+    }
 }
 
 fn starts_with_capitals(text: &str) -> bool {
@@ -431,9 +444,9 @@ fn is_on_further_line(note: &str, address: &str, part: &str, end: End, is_in_ite
         let is_whole = match end {
             End::Space => token == part && !behind.starts_with('<'),
             End::Tag => token == part && behind.starts_with('<'),
-            End::Parent => token
+            End::Parent(signs) => token
                 .strip_prefix(part)
-                .is_some_and(|rest| rest.chars().all(|char| "*_=~".contains(char))),
+                .is_some_and(|rest| signs.contains(&rest)),
         };
         !is_hard
             && !before.trim_matches([' ', '\t', '>']).is_empty()
