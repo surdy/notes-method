@@ -77,7 +77,7 @@ Found in the captures, by #316. `tools/ofm-compare` compares each byte with them
 - **Line breaks.** Without strict line breaks each line ending in a text is `<br>`, a line ending and
   no spaces before it, but a tab stays. With them, it is a line ending without spaces and tabs around
   it. After a `<br>`, the next node loses its white space at the start, also U+00A0. That may be a
-  code span.
+  code span or maths, or emphasis or a link that starts with a text, but nothing that is further in: `*** b***` keeps its space (#323). A comment before that text does not count, as in `*%%c%% b*`. All this by batch 17 of #309 too.
 - **Code** has a button for copying in its `pre`. A language of ASCII letters, digits, `_` and `-` is
   a class in lower case, whether or not Obsidian knows it. Any other is `language-none`, and keeps
   its name beside that. So no list of languages is needed.
@@ -113,8 +113,8 @@ Found in the captures, by #316. `tools/ofm-compare` compares each byte with them
 From the captures too. The rules for the parts fit each of the 2,035 wikilinks and embeds in them,
 and those for finding files each of the 1,730 notes that have no other kind of link.
 
-- `[[` ends at the first `]]` on its line, and is text if there is nothing in between, or another
-  `[[`. Escapes, code and emphasis inside do not count.
+- `[[` ends at the first `]]` on its line that has something before it, be it a `]`, and is text if there is
+  none, or another `[[` before that. So `[[]]]` leads to `]`, and `[[]]` alone is text (#323). Escapes, code and emphasis inside do not count.
 - The first `|` that is not the first character starts the alias. Target and alias lose white space
   at their ends, and the target a backslash at its end, which a table needs before `|`.
 - **`link`** is the target with its headings or its block, in Unicode's form C and with a space for
@@ -152,11 +152,12 @@ and those for finding files each of the 1,730 notes that have no other kind of l
 
 The syntax is that of remark-parse 8, see "Inlines". From the captures:
 
-- **Which links are of the vault.** A link leads to a note if its address has no `:`. It gets
+- **Which links are of the vault.** A link leads to a note if its address has no `:`, or if it starts with `./` or `../` (#323: `./a:b`,
+  `./https://a.bc`, but not `.:a` or `/a:b`). It gets
   `data-href` and `class="internal-link"`. All others get `class="external-link"`: those with a `:`, with an empty
   address, or with a `%` that is no code (`links/malformed-link-percent-in-destination`). So `//example.com/a`,
   `www.example.com` and `?a` are names of notes (`links/boundary-link-without-scheme`). That a `:` anywhere is
-  enough stands on one note alone (`commonmark/links/918b44fcf3`, where `foo):` is no scheme).
+  enough stood on one note alone (`commonmark/links/918b44fcf3`, where `foo):` is no scheme).
 - **References are always external**, also if they name a note: the page has `class="external-link"`, and the
   metadata does not have them (`note-links/boundary-reference`).
 - **The metadata has all definitions**, as `referenceLinks`, also those that nothing refers to and the second with
@@ -166,6 +167,12 @@ The syntax is that of remark-parse 8, see "Inlines". From the captures:
   (`note-links/boundary-encoded-slash-and-hash`, `link-extensions/other-extension`).
 - **`data-href` is the decoded address**, in Unicode's form C, but what `%` has to say of `; / ? : @ & = + $ , #`
   stays, as with JavaScript's `decodeURI` (`note-links/boundary-encoded-slash-and-hash`).
+- **White space around a title goes** in links, images and definitions, and that around the text of an image from elsewhere (#323). If
+  nothing is left, the attribute is there and empty, unlike with `""`.
+- **An image in the text of a link** counts in `displayText` with where it leads, if that is in the vault, and else with its text without the size. So `[![[N|b]]](m)`
+  has `N` and `[![x|100](https://a.bc)](m)` has `x` (#323).
+- **Line endings in a link's text** (#323): in `displayText` one at the end goes, one at the start stays, and the spaces before any go, but no tab.
+- **The metadata has what is in a `^[…]` after all else** of the note, in `links`, `embeds` and `tags` (#323).
 - **A definition is not on the page**, and an item with nothing else is empty. It is a section of its own.
 - **An address is asked for a program after its escapes and entities are read**, by one function for links,
   images and definitions (`is_program`). With `%` in the place of white space and control characters there is no
@@ -174,7 +181,7 @@ The syntax is that of remark-parse 8, see "Inlines". From the captures:
   characters up to the space are left out before it is asked. `aria-label` keeps such an address, as in Obsidian.
 - **An external link whose text is its address has no `aria-label`**, by a capture that comes with batch 5 of #309,
   like the other answers of this paragraph. What counts is the address as the page has it. `[a][^1]` is text, and no
-  reference. An item starts with the first block that the page shows, so a definition before it leaves no line ending.
+  reference, and its second bracket starts no link either: `[a][^1](b)` is all text (#323). An item starts with the first block that the page shows, so a definition before it leaves no line ending.
 - **Of two paths of the same length Obsidian takes one or the other**, as two captures of one note show. Here it is
   the first in the alphabet. No case can ask for it.
 - **An item before a nested list, after two byte order marks,** ends one character early, if that is in the first line
@@ -377,6 +384,7 @@ As in remark-parse 8 (`table.rs`), after all other blocks and before paragraphs:
   leaves out those without a column. Their links are in the metadata.
 - **`dir`** is on cells only if the page has nothing else, by all captures of tables. A definition is not on the page, and frontmatter is. It is that of the first letter
   that is shown, `ltr` or `rtl`, and `auto` without one. It is known at the end of a cell, but stands at its start.
+  An embed counts with the text that a link in its place would show, or its size, and one with an address does not count (#323). Of maths the letters of its LaTeX count, where Obsidian has those of the drawn formula: `$\infty$` has none there. **That is left as it is.**
   To change it there would move what is copied from later (`Written`), so the places are kept, 4 bytes each, and
   changed at the end, in place.
 - **A page can grow by the square** of the note, as each short row gets all columns: half a note of columns and half
@@ -398,8 +406,12 @@ character is text. What it is inside of is on a stack: the limit from before, an
 
 A locator is narrower than its rule. The rule for addresses takes `HTTP://`, its locator finds only
 `http://`, `https://` and `www.`. So `HTTP://a.bc` is a link at the start and after `*x*`, but not
-after `see `. One table of bytes that can start something would lose this. There are two: what a
-rule accepts, and what ends a text. A mail address starts at the first of its characters that stands
+after `see `. At the start of a further line it is one behind a hard line break, and else only on the page without strict line breaks, where
+that line starts a text of its own (#323, and batch 17 of #309). There it takes what follows like any other address: `a` with `HTTP://a.bc[[b]]` below is one
+address and no link to `b`. **Obsidian's metadata goes with that page, whatever the setting, and so does the tree.** With strict line breaks
+the page shows the address as text. *It differs from Obsidian there if something in the address is an inline of its own*: Obsidian has the link `[[b]]`, and here
+the brackets are shown. For both, the tree would have to depend on the setting.
+One table of bytes that can start something would lose all this. There are two: what a rule accepts, and what ends a text. A mail address starts at the first of its characters that stands
 before an `@` (`xéa@b.cd` links `a@b.cd`). The text is cut there, whether a link starts or not, and the entities
 of each part are read alone: `&copy@ b` stays as written, and `a&copy@b.example` links `copy@b.example`
 (`autolinks/malformed-reference-before-at-sign`, `malformed-reference-in-mail`).
@@ -764,7 +776,7 @@ By `links/embed-…`, `interactions/…/embed--…`, `commonmark/images` and tri
 - **The element around it** has the link as `src`, as it is in the metadata, and the text as `alt`. The size is what is after the last `|` of the alias, or all of it: digits, or two times digits with an `x`, with spaces beside each or without. They are numbers as in JavaScript, so `030` is 30.
   If there is nothing else, the text is the link, without ` > `. A zero is no size, but the other number still is one. `![[30]]` has a size too, because the link is its text. A picture has the text and the size a second time, all others only there.
   An empty alias is an empty `alt`, but `![](a)` has none.
-- **What is not there** says so. Without an end, with a space in it, with `.md` or `.canvas` it is a file that can be created, and else one that could not be found. A file whose name has no end, such as `Makefile`, is never found, also not by a link.
+- **What is not there** says so. A name whose only `.` is its first character, such as `.png`, has no end, and one of only digits, as in `v 2.5`, counts as none (#323). Without an end, with a space in it, with `.md` or `.canvas` it is a file that can be created, and else one that could not be found. A file whose name has no end, such as `Makefile`, is never found, also not by a link.
 - **The address** from which a page loads a file is not in the note. `Resolver::address` gives it, so a caller such as the daemon decides who serves the files, and says with `None` that nobody does.
   Then the element has no `src`. The library escapes the address, and does nothing else to it. `html::encoded` encodes a path for it. A film gets `#t=0.001` at its end, for its first picture.
 - **Each embed asks for its file**, which for `Files` takes as long as its link and a little more. The page has a limit on its length, and no other one is needed: a card of 9 bytes makes 600.
@@ -884,13 +896,15 @@ remark-parse 8 has none. By `handwritten/highlights` and `interactions/in-highli
 remark-parse 8 has none either. By `handwritten/block-ids`, and by captures that come with batches 5 to 8 of #309:
 
 - **`^` and letters, digits and `-` of ASCII, at the end of a paragraph, a heading, a cell, or anything in them**: emphasis, the text of a link,
-  a comment. Text can follow behind that. White space, a line ending or the start of what it is in has to be before the `^`, and nothing may follow, not even
+  a comment. Text can follow behind that. White space, a line ending, the start of what it is in, or the end of another node, such as code, `[1]` or a link, has to be before the `^` (#323), and nothing may follow, not even
   a space. What is before it stays on the page, also the line break.
 - **It names the innermost item that it is in, or else the outermost block.** So below a list, where the line belongs
   to the last item, it names that item, and below a quote it names the quote. In a cell, or behind the last `|` of a row, it names the table.
-- **Alone in a paragraph, without white space before it, it names the block before**, whether or not a blank line is between them. That can also be the frontmatter.
+- **Alone in a paragraph, without white space before it, it names the block before**, whether or not a blank line is between them. But if the line below
+  is not empty and has only white space, be it one space, it is a paragraph like any other: an empty one, which it names itself (#323). What it names can also be the frontmatter.
   That paragraph is then no section and not on the page. Without a block before it, it is text, but at the start of an item, a quote or a cell it is an id of that, and there is no paragraph.
 - **Behind white space it is in a paragraph of its own**, which it names, and which has that white space. In an item, the indentation of the item is none. With more it is in such a paragraph, and names the item.
+- In a list in the definition of a footnote, it names that definition, as in a quote (#323), but if the definition is in an item, that item.
 - The metadata of the library has one id for each block, as in Obsidian: the last of a section, but the first of an item. Two blocks can have the same, whatever its case: the last one counts in `blocks`, by
   `block-ids/malformed-duplicate`.
 - **At the end of a comment it is right before the last `%%`**, not behind a line ending. In one that is not closed it is where the comment ends, so there is none if a line ending of the note, or of the item, follows, or in a quote another line with `>`.
@@ -912,6 +926,9 @@ remark-parse 8 has none. By the captures in `comments/`, `in-comments/` and `acr
   With a line ending in between, both marks are text. `%%%%` is an empty one.
 - **What is in it, of either kind, is one content with inlines**, also over blank lines. So it is in the tree. The page leaves it out, and the metadata has
   its links, embeds, tags and ids. Headings, items, tasks and definitions are none there, because no blocks are read in it. An `<a ` in it switches links off.
+- **Obsidian's places in the first line of a block are wrong, and `metadata` gives the same (#323).** All that it finds there, links, embeds, tags and footnotes,
+  starts and ends too early, by the marks and the spaces before them. So `original` of `%%[[a]]` is `%%[[a`. That is so if the block does not end on its first line, and what is in later lines
+  is right. **The tree has the true places**, and whoever changes the note has to take them from there (#326). A place can be in the middle of a character of two UTF-16 units, as that of `#a` in `%%🙂 #a`. Then `offset` and `column` say so, and the byte is that of the character.
 - **Beyond the limit of inlines in one another it is hidden all the same**, but nothing in it is read. Quotes beyond theirs are text, so a `%%` behind their marks opens no block.
 - **After a line break it is the next node**, so the white space after it stays. Only the line break is captured, by a note of batch 5.
 
@@ -920,15 +937,18 @@ remark-parse 8 has none. By the captures in `comments/`, `in-comments/` and `acr
 remark-parse 8 has none. By the captures in `math/`, `beside-text/` and the `in-…/` sets, and by some that come with batches 5 and 7 to 9 of #309.
 So `tools/ofm-compare` does not compare a note that has two `$` anywhere, and the tests and the captures are all there is for them:
 
-- **It is a block or an inline by the same rule as a comment**, with `$$`: a line that has the mark first and no other `$` behind it opens a block. The mark can be longer, `$$$`, and then it takes as many to end it, or more. So `$$x$$` alone in its line is in a
+- **It is a block or an inline by the same rule as a comment**, with `$$`: a line that has the mark first, behind at most three spaces but no tab, and no other `$` behind it opens a block. The mark can be longer, `$$$`, and then it takes as many to end it, or more. So `$$x$$` alone in its line is in a
   paragraph. The first of the two counts, by `math/boundary-block-comment-across-the-end` and `comments/boundary-open-math-block-within`.
 - **A block ends only at the end of a line**, unlike a comment: at the next such mark with nothing but spaces after it. Text can be before it. With text or a tab after it, it is
   a part of the maths, which then often has all of the note, the quote or the item. That is what Obsidian does. Without an end it does the same.
 - **It needs a line ending behind the line that opens it**, one that belongs to the same block. So a `$$ a` that is all of a callout's title is text, and so is a `$$` in an item with only blank lines below, which are not part of that. An open `%%` needs none.
-- **The line ending right behind `$$…$$` in a text goes**, by the one capture that has any, `obsidian-sandbox/Benches/Bicycle stand`.
+- **The line ending behind `$$…$$` in a text goes**, by `obsidian-sandbox/Benches/Bicycle stand`, and with it the white space between them, but not that at the start of the next line, nor a line ending behind the emphasis that it is in, `*$$x$$*` (#323).
+- **After a `<br>`, `$$ x$$` loses its white space at the start**, if it is the next node itself and not in emphasis (#323).
 - **It interrupts** a paragraph and a table, and it ends a quote. But below a line of a list it stays in the item, also without any indentation, and so does what follows it.
-- **Its LaTeX** is what is between the marks, without the spaces after the first one or before the second, and without the line endings next to them. Blank lines at the end
-  stay, with their endings, but of an even number of them one goes. A line with spaces or a tab is not blank. U+00A0 is the six characters `&nbsp;` in the LaTeX, for which MathJax has an error.
+- **Its LaTeX** is what is between the marks, without the spaces after the first one or before the second, and without the line endings next to them. Tabs stay. Each further line loses as many spaces as there are before the first mark, or all if it has fewer.
+  **But a line below an empty one is taken as it is** (#323): it keeps its spaces, and the line ending before it stays even if nothing else is on the line. If it is empty too, the one below it is like any other again.
+  So `$$`, an empty line, `$$` is one line ending, two empty lines are one as well, and three are three. A line with spaces or a tab is not empty.
+- **The end** is a line whose first `$` starts a mark that is long enough, with nothing but spaces behind it. So `a$b $$` does not end it, and `x $$` does. U+00A0 is the six characters `&nbsp;` in the LaTeX, for which MathJax has an error.
 - **In a text there are two kinds.** `$…$` has no space or tab next to its marks, but it can have a line ending there. It has no digit after the second one. `$$…$$` can have spaces there, and be empty.
   `\$` ends neither, but `\\$` does. A `$$` without an end is a `$` as text, and one behind it that can start maths.
   Neither has to be apart from letters. Both can go over a line ending, but not over the end of what they are in, such as emphasis, a link or a cell.
@@ -950,26 +970,31 @@ remark-parse 8 can read some, but differs, and it is not what these rules are fr
 - **`[^a]:` starts a definition**, up to three spaces in, and has blocks. It interrupts no paragraph, nor is it one if a line of `=` or `-` below makes it a heading. Of two with the same
   label **the last counts**, unlike with links. It can be in a quote, an item, or another definition.
 - **What goes on with a definition:** right below one of its lines, any line that could not end a paragraph, even behind a heading or code. So a list, a quote, a fence or HTML ends it if it is not further in, and so do a table,
-  a definition and a heading with a line below. A comment does not. Behind a blank line, or if nothing is behind the `:`, a line has to be four columns in.
-  Four columns are taken off each line. Blank lines at the end are not in it.
-- **`^[…]` is a footnote with its text in place.** Pairs of brackets count, a backslash hides one, and code is looked over. Links, maths and comments are not. A backtick without an end hides all that is behind it.
+  a definition and a heading with a line below. A comment does not. Behind a blank line, or if nothing at all is behind the `:`, not even a space, a line has to be four columns in.
+  Four columns are taken off each line. Blank lines at the end are not in it. **Blank is only what those four columns take away** (#323): with a fifth space the line belongs to the definition, and one of U+00A0 is a text like any other.
+  That a table starts is not seen if the line has only one `|`, at its start, behind spaces or not.
+- **`^[…]` is a footnote with its text in place.** Pairs of brackets count, a backslash hides one, and code is looked over. Links, maths and comments are not. A backtick without an end hides all that is behind it. If it is none, its `[` can start a link: ``^[`](b)`` (#323).
   What is in it is read on its own. All brackets of a block are read at once, and again if one starts in what was code then, eight times at most.
 
 **On the page** they are in a list below everything else, in the order in which they are first referred to:
 
-- That counts references in comments and in definitions, also those in definitions that nothing leads to. What nothing leads to has no number, and a reference that leads nowhere has its label.
+- That counts references in comments and in definitions, also those in definitions that nothing leads to. What nothing leads to has no number, and a reference that leads nowhere has its label as it is written, `[^A]`, but in lower case and without white space around it in `data-footref` (#323).
   `footnote.rs` finds the numbers in one walk, for the page and for the metadata.
-- Each has links back to all of its references, in its last paragraph, if it ends with one. Code that ends a definition and has no closing fence gets one more line ending, by `in-footnotes/code-block--unclosed-after-blank-line` and `boundary-note-definition-fence-not-indented`.
-- **What is in one with its text in place has a second list**, with other elements and with numbers of its own. The first list and the numbers know nothing of it.
+- Each has links back to all of its references, in its last paragraph, if it ends with one. Code that ends a definition and has no closing fence gets one more line ending, if the note has one there, by `in-footnotes/code-block--unclosed-after-blank-line` and `boundary-note-definition-fence-not-indented`.
+- **What is in one with its text in place has a second list**, with other elements. The first list and the numbers know nothing of it.
+  All by batch 15 of #309 and the captures of #323: a reference there goes by its label, in lower case in the ids, and as it is written on the page, whether or not it has a definition. One that has a definition is in the second list, and of two with the same label the **first** is taken there.
+  A `^[…]` in a `^[…]` has as its label the next number, from 1, that no definition has as its label. The list is in the order in which they first come.
+  In a definition of the second list the references are as usual, so its ids can be there twice.
   A definition that is in both has the links of the first list in the second one too, and then one more with `↩`, however often it is referred to in there, by five captures that are not in the corpus yet.
   Behind a list or code, the first stand on a line of their own and the last in a paragraph.
-  Only what the first list refers to is in the second: a reference in there gets the next number, and leads nowhere (`large-inputs/boundary-nested-inline-footnotes-300`).
+  Only what the first list refers to is in the second: a `^[…]` in there gets the next number, and leads nowhere (`large-inputs/boundary-nested-inline-footnotes-300`).
 - The ids end with 16 hexadecimal digits, which Obsidian draws for each page. Here they are an option. **For #325: whoever shows several pages at once must give each another number**, or links lead to the footnotes of
   another page. The ids of the second list have none, not in Obsidian either.
 - In a link, a reference ends that link, like another link in it, and also the `sup` around itself.
 
 **In the metadata** `footnotes` has all definitions, and those with their text in place, of which the position is the text alone. Their name is `[inline` and the number, less one. `footnoteRefs` has the references. An empty `^[]`
-is a reference without a name. What is in one with its text in place is in neither. If the page has a list, two empty sections come last, `text` and `element`, on the line below the last block, with the offset of its end. An id alone below that block counts as the last one there. An id in a
+is a reference without a name. What is in one with its text in place is in neither. There are two empty lines above the list on the page, and one less if nothing else is shown (#323).
+If the page has a list, two empty sections come last, `text` and `element`, on the line below the last block, with the offset of its end. An id alone below that block counts as the last one there. An id in a
 footnote on the page names its definition and the second of these, and the footnote that is last in the list wins.
 
 ### Properties
@@ -982,7 +1007,8 @@ By the captures in `handwritten/properties`, `handwritten/frontmatter` and `link
   A no-break space is no white space, and a tab does not indent.
 - **Keys are in the order of a JavaScript object:** whole numbers first, from the lowest, and then the others as they stand.
 - **`frontmatterLinks` has a text only if all of it is a link** to the vault, in double brackets or of Markdown, and no embed. The key is the path to it, as in
-  `a.b.0`. They count in `resolvedLinks` and `unresolvedLinks` like those of the note.
+  `a.b.0`. **They are not read like a note** (#323): `[[…]]` is one whatever is in it, also `]] [[`. `[text](address title)` has as its text all up to the first `](` with which it is a link, as it is written, and nothing is an escape or an entity.
+  The address is in `<…>`, or has no white space and no `"`, and brackets in it need no pairs. The title is one word, or a text in quotes or in `(…)`. One that leads out of the vault does not count, and a wrong `%` stays as it is. They count in `resolvedLinks` and `unresolvedLinks` like those of the note.
 
 **The rest follows the public npm package `yaml` 2.9.1**: anchors, aliases, tags, `>`, `|+`, texts of several lines, and keys that are not
 texts. If a lone CR ends a line, which the package does not do, it gives what Obsidian does on all 120 notes of the corpus with frontmatter, and in the 163 captures of batches 6 to 8 of #309 that are about YAML, but for what is named below. The oddities
@@ -990,6 +1016,7 @@ of the package are there too, so they are rules here:
 
 - `x: [1, 2]: y`, and a line further in that starts with `:`, have a second key with an empty name.
 - `? a` with a list below has only the key, and the list is dropped.
+- Of a `|+` or `>+` that has nothing but one line of spaces, a line ending is left (#323). With an empty line in its place there is none.
 - An unclosed text whose last character is an escaped quote ends there: `a: "b\"`, and `a: 'two / empty: ''`.
 - **An entry starts anew behind a blank line or a comment**, but not if there is nothing in the value before it. Then a key in brackets is malformed. And a `?` that has a `:` behind it is dropped: below `a: 1` and a blank line, `? : b` is `{"": "b"}`, and else `{"{ : b }": null}`.
   Comments that are further in than the key belong to the entry before, by `properties/comment-one-in-then-list-key`, and so does one that is as far in as a list or a mapping in that entry, with all that follows.
@@ -1184,6 +1211,17 @@ packages and any syntax of Obsidian's. The prototype has about 1,540, and the wr
 bake-off, which lacks callouts, footnotes and embeds, about 610. The estimates are judgement from
 these, not measurements. Lists and the look-ahead for links are the likeliest to grow.
 
+## Different from Obsidian on purpose
+
+All that are approved are in `docs/obsidian-differences.md`, each with its reason. This one is about the parser alone:
+
+- **Places right below the title of a callout that is in something else**, such as a quote, an item or another callout (number 14 there, and batch 15 of #309, cause 8). **Decided on 2026-12-26 by the maintainer.**
+  - *The difference:* in `>>[!a] a` with `[[l]]` on the line below, which goes on with that paragraph, Obsidian's metadata has places that are too far at the front, or
+    below zero, such as `offset: -1`. Here the metadata has the true ones, as the tree does. The page is the same but for one attribute: Obsidian cuts the
+    `data-heading` of a heading there out of the note by those places. `1. >[!n] a` with `># bbbbbbbbbbbb` below has `1. >[!n] a`, a line ending and `># bb`
+    in it, and here the text of the heading.
+  - *Why:* those places lead to the wrong text or to none, so nothing can use them, and whoever changed a link by them would damage the note.
+
 ## Open
 
 These need captures, not opinions. **Someone who does not work on the parser writes the notes**,
@@ -1194,10 +1232,7 @@ then.
 |---|---|
 | By the order in the note | Which number has a footnote that is first referred to in a definition above the text? `[^1]: a[^2]`, a blank line, `[^2]: b`, a blank line, `c[^1]` |
 | Both links back stand in the last paragraph of a definition in both lists | One with two paragraphs: `a[^1] b^[c[^1]]` with `[^1]: d`, a blank line, `    e`; and with only `[^1]: [d]: e` |
-| Any line ending right behind `$$…$$` goes, and no space keeps it out of that | `$$x$$` and `b` below; `a $$x$$` and `b`; `$$x$$`, a space, and `b` below; `$$x$$` and `  b`; `*$$x$$*` and `b`; `$x$` and `b` |
-| The label, as elsewhere | A reference in a footnote with its text in place that leads nowhere: `a^[b[^9]]` |
 | A `!`, a reference and `[b]` | `![^1][b]` with `[^1]: c` and `[b]: d` |
-| Blank | Is a line of U+00A0 blank in a definition? `[^1]: a`, a line of U+00A0, `b` |
 
 | As in Markdown: none for a `p` in a quote or an item, and one for each quote | Which elements of a note in others have `dir="auto"`? `> <p>a</p>`; `- <p>a</p>`; `<blockquote><p>a</p><blockquote>b</blockquote></blockquote>`; `<ul><li><p>a</p></li></ul>` |
 | `dir="auto"`, and nothing else that a callout has | `<div class="callout" data-callout="note"><div class="callout-title">a</div></div>` |

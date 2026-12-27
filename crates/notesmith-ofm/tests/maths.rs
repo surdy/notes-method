@@ -115,13 +115,9 @@ fn maths_on_the_page() {
         "¶a\n∑∑x</span>b</p>",
         "¶a<br>\n∑∑x</span>b</p>",
     );
-    // Guesses: also in the middle of a line, but only that ending, and not behind a space.
+    // Also in the middle of a line, but only that ending, and behind a space too.
     check_page("a $$x$$\n$$y$$\n", "¶a ∑∑x</span>∑∑y</span></p>");
-    check_pages(
-        "$$x$$ \nb\n",
-        "¶∑∑x</span>\nb</p>",
-        "¶∑∑x</span><br>\nb</p>",
-    );
+    check_page("$$x$$ \nb\n", "¶∑∑x</span>b</p>");
     check_pages(
         "*$$x$$*\nb\n",
         "¶<em>∑∑x</span></em>\nb</p>",

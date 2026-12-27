@@ -377,6 +377,8 @@ pub(crate) struct Nodes {
     definitions: Vec<(u32, u32)>,
     /// The same for footnotes.
     footnotes: Vec<(u32, u32)>,
+    /// Of several definitions with the same label the last, and the first.
+    first_footnotes: Vec<(u32, u32)>,
 }
 
 /// A parsed note, together with its text.
@@ -453,6 +455,11 @@ impl<'s> Document<'s> {
     /// wherever it is in the note.
     pub fn footnote(&self, reference: NodeId) -> Option<NodeId> {
         Self::defined(&self.nodes.footnotes, reference)
+    }
+
+    /// The first definition with the label of this one, which is the last.
+    pub(crate) fn first_footnote(&self, last: NodeId) -> NodeId {
+        Self::defined(&self.nodes.first_footnotes, last).unwrap_or(last)
     }
 
     fn defined(all: &[(u32, u32)], reference: NodeId) -> Option<NodeId> {
@@ -733,10 +740,13 @@ impl Builder {
                 *part = cut;
             }
         }
+        let [definitions, _] = self.names.resolved(Taken::First)?;
+        let [footnotes, first_footnotes] = self.footnotes.resolved(Taken::Last)?;
         Ok(Nodes {
             nodes: self.nodes,
-            definitions: self.names.resolved(Taken::First)?,
-            footnotes: self.footnotes.resolved(Taken::Last)?,
+            definitions,
+            footnotes,
+            first_footnotes,
         })
     }
 }

@@ -1092,14 +1092,21 @@ fn text_of(page: &str) -> String {
             rest = after_callout(callout);
             continue;
         }
+        // Within a footnote that has its text in place, a reference has its label there.
+        let named = rest.strip_prefix("<sup id=\"fnref-");
+        if let Some(named) = named.or(rest.strip_prefix("<li id=\"fn-")) {
+            let (label, after) = named.split_once('"').unwrap();
+            assert!(!label.contains(['<', '>']), "{label}");
+            let after = after.strip_prefix(" dir=\"auto\"").unwrap_or(after);
+            rest = after.strip_prefix('>').unwrap();
+            continue;
+        }
         // Those of footnotes, with nothing in them that is from the note.
         let footnote = [
             "<sup class=\"footnote-ref\"",
-            "<sup id=\"fnref-",
             "<section class=\"footnotes\">",
             "<div class=\"footnotes\">",
             "<li data-footnote-id=\"fn-",
-            "<li id=\"fn-",
         ];
         if footnote.iter().any(|tag| rest.starts_with(tag)) {
             let (tag, after) = rest.split_once('>').unwrap();
@@ -1274,14 +1281,18 @@ fn check_footnotes(page: &str) {
         found.sort_unstable();
         found
     };
-    let ids = all_in(page, " id=\"");
-    let mut once = ids.iter().filter(|it| it.len() > 20);
+    // What a definition has is there again in the second list.
+    let ids = all_in(above, " id=\"");
+    // One by its label can lead nowhere, and be there several times.
+    let by_number = |it: &&String| it.ends_with("-0000000000000000");
+    let mut once = ids.iter().filter(by_number);
     let mut last = "";
     assert!(
         once.all(|it| std::mem::replace(&mut last, it) != it),
         "{page}"
     );
-    for address in all_in(above, " href=\"#fn-") {
+    let addresses = all_in(above, " href=\"#fn-");
+    for address in addresses.iter().filter(by_number) {
         let id = format!("fn-{address}");
         assert!(ids.binary_search(&id).is_ok(), "{address}\n{page}");
     }

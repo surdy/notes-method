@@ -1,6 +1,7 @@
 //! What the parts of links mean: their addresses, titles and labels, and the text that they show.
 
 use crate::entity::{self, Rules};
+use crate::html::size;
 use crate::source::{Steps, lines};
 use crate::wikilink::{Wikilink, normal, push};
 use crate::{Document, Kind, NodeId, Refusal};
@@ -60,15 +61,20 @@ pub(crate) fn part(note: &Document, id: NodeId, kind: Kind) -> Option<NodeId> {
     note.children(id).find(|id| note.kind(*id) == kind)
 }
 
+/// Whether it leads out of the vault: with a `:`, but not behind `./` or `../`, by captures that are not in the corpus yet.
+fn has_scheme(address: &str) -> bool {
+    address.contains(':') && !address.starts_with("./") && !address.starts_with("../")
+}
+
 /// What an address in the vault says, in the form that wikilinks have. None if it leads out of the vault: with a
-/// `:`, or if there is nothing in it, or if a `%` in it is wrong.
+/// `:`, see [`has_scheme`], or if there is nothing in it, or if a `%` in it is wrong.
 ///
 /// The first is by `commonmark/links/918b44fcf3` alone, where `foo):` is no scheme that anyone knows, and by all
 /// those that are one. The others are by `note-links/malformed-empty-target` and
 /// `links/malformed-link-percent-in-destination`.
 pub(crate) fn in_vault(address: &str) -> Result<Option<String>, Refusal> {
     let mut decoded = String::new();
-    if address.is_empty() || address.contains(':') || !decode(address, &mut decoded)? {
+    if address.is_empty() || has_scheme(address) || !decode(address, &mut decoded)? {
         return Ok(None);
     }
     if let Cow::Owned(normal) = normal(&decoded)? {
@@ -81,7 +87,7 @@ pub(crate) fn in_vault(address: &str) -> Result<Option<String>, Refusal> {
 /// one leads out of the vault. That it does so without such a file too is a guess.
 pub(crate) fn file_in_vault(address: &str) -> Result<Option<String>, Refusal> {
     let found = in_vault(address)?;
-    if found.is_some() || address.is_empty() || address.contains(':') {
+    if found.is_some() || address.is_empty() || has_scheme(address) {
         return Ok(found);
     }
     let mut written = String::new();
@@ -139,6 +145,10 @@ pub(crate) fn shown<'s>(note: &Document<'s>, link: NodeId) -> Result<Cow<'s, str
     }
     let mut all = String::new();
     each_shown(note, link, &mut |text| push(&mut all, text).map(|()| true))?;
+    // A line ending at its end is none of it, by captures that are not in the corpus yet.
+    if all.ends_with('\n') {
+        all.pop();
+    }
     Ok(all.into())
 }
 
@@ -164,15 +174,53 @@ pub(crate) fn shows(note: &Document, link: NodeId, address: &str) -> Result<bool
     Ok(is_start && rest.is_empty())
 }
 
+/// Of one in the vault its address, and of others the text without the size.
+fn take_image(note: &Document, id: NodeId, take: &mut Take) -> Result<bool, Refusal> {
+    let address = part(note, id, Kind::Destination);
+    let address = address.map_or(Ok(String::new()), |it| meaning(note, it))?;
+    if let Some(file) = file_in_vault(&address)? {
+        return take(&file);
+    }
+    let alt = part(note, id, Kind::Alt).map_or(Ok(String::new()), |it| meaning(note, it))?;
+    // White space before the `|` stays here, by a capture that is not in the corpus yet.
+    let text = match size(&alt) {
+        (_, Some(_)) => alt.rsplit_once('|').map_or("", |(text, _)| text),
+        _ => &alt,
+    };
+    take(text)
+}
+
+/// Without the spaces before a line ending, by captures that are not in the corpus yet. A tab stays.
+fn take_text(text: &str, take: &mut Take) -> Result<bool, Refusal> {
+    for (line, is_ended) in lines(text) {
+        let line = if is_ended {
+            line.trim_end_matches(' ')
+        } else {
+            line
+        };
+        if !take(line)? || (is_ended && !take("\n")?) {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
 fn each_shown(note: &Document, link: NodeId, take: &mut Take) -> Result<bool, Refusal> {
+    let mut above = std::iter::successors(note.parent(link), |id| note.parent(*id));
+    // There, those within have their text in place, by a capture that is not in the corpus yet.
+    let is_in_footnote = above.any(|id| note.kind(id) == Kind::InlineFootnote);
     let mut next = note.first_child(link);
     while let Some(id) = next {
         let kind = note.kind(id);
         let is_text = kind == Kind::Reference && note.definition(id).is_none();
         let goes_on = match kind {
-            Kind::Wikilink | Kind::Embed => take(&Wikilink::of(note, id)?.shown)?,
+            Kind::Wikilink => take(&Wikilink::of(note, id)?.shown)?,
+            // Where it leads and not its text, by captures that are not in the corpus yet.
+            Kind::Embed => take(&Wikilink::of(note, id)?.link)?,
+            Kind::Image | Kind::ImageReference => take_image(note, id, take)?,
             Kind::HardBreak => take("\n")?,
             _ if is_text => take("[")?,
+            Kind::Text => take_text(note.source(id), take)?,
             _ => take_meaning(note, id, take)?,
         };
         if !goes_on {
@@ -181,9 +229,10 @@ fn each_shown(note: &Document, link: NodeId, take: &mut Take) -> Result<bool, Re
         // All of a footnote is elsewhere on the page.
         let is_hidden = matches!(
             kind,
-            Kind::Comment | Kind::InlineHtml | Kind::InlineFootnote
+            Kind::Comment | Kind::InlineHtml | Kind::Image | Kind::ImageReference
         );
         let is_link = matches!(kind, Kind::Wikilink | Kind::Embed);
+        let is_hidden = is_hidden || (kind == Kind::InlineFootnote && !is_in_footnote);
         let has_more = !is_hidden && !is_link && !kind.is_part();
         next = note.first_child(id).filter(|_| has_more);
         let mut last = next.is_none().then_some(id);

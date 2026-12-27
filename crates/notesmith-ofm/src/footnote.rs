@@ -3,7 +3,7 @@
 //! From captures alone, in `handwritten/footnotes` and `interactions/in-footnotes`.
 
 use crate::block::continues_footnote;
-use crate::chars::is_white_space;
+use crate::case;
 use crate::container::white_space;
 use crate::definition::Ahead;
 use crate::source::{Answer, Content, Lines, Piece, Place, Steps, offset};
@@ -54,9 +54,8 @@ pub(crate) fn definition(
     let first = pieces.first()?.text(source);
     let (_, start) = opening(first, steps)?;
     let after = first.get(start..)?;
-    let text = after.trim_start_matches(is_white_space);
-    let mut is_below_blank = text.is_empty();
-    steps.add(after.len() - text.len());
+    // A space behind them is something, by captures that are not in the corpus yet.
+    let mut is_below_blank = after.is_empty();
     let mut count = 1;
     for index in 1..pieces.len() {
         let rest = pieces.get(index..).unwrap_or_default();
@@ -66,22 +65,16 @@ pub(crate) fn definition(
         };
         let text = line.text(source);
         steps.add(INDENTATION);
-        if white_space(text, INDENTATION).1 < INDENTATION {
-            let blank = text.len() - text.trim_start_matches(is_white_space).len();
-            steps.add(blank + 1);
-            if blank < text.len()
-                && (is_below_blank || !continues_footnote(source, lines, ahead, steps))
-            {
-                break;
-            }
-            if blank == text.len() {
-                is_below_blank = true;
-                continue;
-            }
-        } else if text.chars().all(is_white_space) {
-            steps.add(text.len());
+        let (taken, columns) = white_space(text, INDENTATION);
+        // One that is further in belongs to it even if it has only spaces and tabs.
+        if taken == text.len() {
             is_below_blank = true;
             continue;
+        }
+        if columns < INDENTATION
+            && (is_below_blank || !continues_footnote(source, lines, ahead, steps))
+        {
+            break;
         }
         is_below_blank = false;
         count = index + 1;
@@ -299,21 +292,28 @@ fn push<T>(list: &mut Vec<T>, value: T, most: usize) -> Result<(), Refusal> {
     Ok(())
 }
 
-/// A label in lower case, which is how two of them are compared. That is not without case: `ß` is not `SS`. A sigma at the
-/// end of a word is not another letter here, unlike in JavaScript.
+/// A label in lower case, which is how two of them are compared. That is not without case: `ß` is not `SS`.
 pub(crate) fn lower_case(label: &str) -> Result<Cow<'_, str>, Refusal> {
     if !label.chars().any(|it| it.to_lowercase().ne([it])) {
         return Ok(Cow::Borrowed(label));
     }
-    let length = label
-        .chars()
-        .flat_map(char::to_lowercase)
-        .map(char::len_utf8);
-    let mut lower = String::new();
-    let room = lower.try_reserve_exact(length.sum());
-    room.map_err(|_| Refusal::OutOfMemory)?;
-    lower.extend(label.chars().flat_map(char::to_lowercase));
-    Ok(Cow::Owned(lower))
+    case::lower(label).map(Cow::Owned)
+}
+
+/// The numbers that are the label of a definition, in order. One with a zero before it is no number.
+pub(crate) fn numbers(note: &Document) -> Result<Vec<u32>, Refusal> {
+    let number = |id: NodeId| {
+        let label = label(note, id);
+        let is_number = label.bytes().all(|it| it.is_ascii_digit()) && !label.starts_with('0');
+        label.parse().ok().filter(|_| is_number)
+    };
+    let is_definition = |id: &NodeId| note.kind(*id) == Kind::FootnoteDefinition;
+    let mut all = Vec::new();
+    for number in note.walk().filter(is_definition).filter_map(number) {
+        push(&mut all, number, usize::MAX)?;
+    }
+    all.sort_unstable();
+    Ok(all)
 }
 
 /// The label of a reference or of a definition, as it stands in the note.
