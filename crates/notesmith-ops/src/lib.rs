@@ -3750,6 +3750,42 @@ mod tests {
         config
     }
 
+    #[test]
+    fn tasks_go_by_the_statuses_of_the_vault() {
+        let tmp = TempDir::new().unwrap();
+        std::fs::write(tmp.path().join("n.md"), "- [ ] a\n- [!] b\n").unwrap();
+        let config =
+            "name = \"v\"\ntask_statuses.\"!\" = { label = \"Needs Review\", group = \"done\" }";
+        let config: VaultConfig = toml::from_str(config).unwrap();
+        let ops = build_test_ops_with_vault_config(tmp.path(), vault_config());
+        let listed = |status| {
+            let tasks = ops.list_tasks(status, None).unwrap();
+            let tasks = tasks.as_array().unwrap().iter();
+            tasks
+                .map(|it| format!("{} {} {}", it["text"], it["status"], it["status_group"]))
+                .collect::<Vec<_>>()
+        };
+        let todo = r#""a" "todo" "open""#;
+        assert_eq!(listed(None), [todo, r#""b" "!" "open""#]);
+        ops.list_tasks(Some("needs_review"), None).unwrap_err();
+
+        ops.cache
+            .set_statuses("test-vault", config.task_statuses.map())
+            .unwrap();
+        let review = r#""b" "needs_review" "done""#;
+        assert_eq!(listed(None), [todo, review]);
+        assert_eq!(listed(Some("needs_review")), [review]);
+        assert_eq!(listed(Some("!")), [review]);
+
+        let tasks = ops.list_tasks(Some("todo"), None).unwrap();
+        let hash = tasks[0]["task_hash"].as_str().unwrap();
+        ops.update_task_status("n.md", hash, "needs_review")
+            .unwrap();
+        let text = std::fs::read_to_string(tmp.path().join("n.md")).unwrap();
+        assert_eq!(text, "- [!] a\n- [!] b\n");
+        assert_eq!(listed(Some("needs_review")).len(), 2);
+    }
+
     /// Regression test for issue #279: the MCP-facing `create_daily_note`
     /// must resolve the same path the scheduler/HTTP daily routes resolve,
     /// including a custom `[periodic.daily] filename` pattern, and the

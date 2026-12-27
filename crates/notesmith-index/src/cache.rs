@@ -929,6 +929,101 @@ mod tests {
         assert!(!cache.check_integrity().unwrap());
     }
 
+    #[test]
+    fn other_statuses_change_the_tasks_that_are_there_and_those_that_come() {
+        use notesmith_core::{StatusGroup, TaskStatusConfig, VaultName};
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("cache.sqlite");
+        let cache = VaultCache::open(&path).unwrap();
+        let note = |vault: &str, path: &str| {
+            let text = "- [!] a\n- [I] b\n- [x] c\n- ['] d\n";
+            notesmith_vault::parse_note(&VaultName::new(vault), &path.into(), text)
+        };
+        let groups = |vault: &str| -> Vec<String> {
+            let conn = cache.connection();
+            let mut select = conn
+                .prepare(
+                    "SELECT note_path || status_char || status_group FROM tasks
+                     WHERE vault_name = ?1 ORDER BY note_path, line_number",
+                )
+                .unwrap();
+            let rows = select.query_map([vault], |row| row.get(0)).unwrap();
+            rows.map(Result::unwrap).collect()
+        };
+        cache.reindex("work", &[note("work", "a")]).unwrap();
+        cache.update_note("other", &note("other", "a")).unwrap();
+        let old = ["a!open", "aIopen", "axdone", "a'open"];
+        assert_eq!(groups("work"), old);
+
+        let mut statuses = TaskStatusMap::default();
+        for mark in ['!', 'i', '\''] {
+            let status = TaskStatusConfig {
+                label: "Own".to_string(),
+                group: StatusGroup::Done,
+                icon: None,
+            };
+            statuses.statuses.insert(mark, status);
+        }
+
+        // Another process writes for longer than the cache waits. The old ones stay, in both.
+        let other = Connection::open(&path).unwrap();
+        other.execute_batch("BEGIN IMMEDIATE;").unwrap();
+        cache.connection().busy_timeout(Duration::ZERO).unwrap();
+        cache.set_statuses("work", &statuses).unwrap_err();
+        other.execute_batch("ROLLBACK;").unwrap();
+        assert_eq!(*cache.statuses(), TaskStatusMap::default());
+        assert_eq!(groups("work"), old);
+
+        cache.set_statuses("work", &statuses).unwrap();
+        assert_eq!(*cache.statuses(), statuses);
+        let new = ["a!done", "aIdone", "axdone", "a'done"];
+        assert_eq!(groups("work"), new);
+        assert_eq!(groups("other"), old);
+
+        // Every way to write a note asks for them.
+        let periodic = PeriodicConfig::default();
+        let two = |way: &str| {
+            let expected: Vec<_> = new
+                .iter()
+                .map(|it| it.to_string())
+                .chain(new.iter().map(|it| it.replacen('a', "b", 1)))
+                .collect();
+            assert_eq!(groups("work"), expected, "{way}");
+        };
+        let b = note("work", "b");
+        cache.update_note("work", &b).unwrap();
+        two("update_note");
+        cache
+            .update_note_with_periodic("work", &b, &periodic)
+            .unwrap();
+        two("update_note_with_periodic");
+        cache
+            .apply(
+                "work",
+                &["b".to_string()],
+                std::slice::from_ref(&b),
+                &periodic,
+            )
+            .unwrap();
+        two("apply");
+        let both = [note("work", "a"), b];
+        cache.reindex("work", &both).unwrap();
+        two("reindex");
+        cache
+            .reindex_with_periodic("work", &both, &periodic)
+            .unwrap();
+        two("reindex_with_periodic");
+        cache
+            .reindex_except("work", &["a".to_string()], &both[1..], &periodic)
+            .unwrap();
+        two("reindex_except");
+        cache
+            .first_reindex("work", &both, &periodic, &mut short())
+            .unwrap();
+        two("first_reindex");
+    }
+
     fn sample_note(path: &str, body: &str) -> Note {
         Note {
             vault: notesmith_core::VaultName::new("work"),
