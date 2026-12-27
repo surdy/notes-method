@@ -37,7 +37,7 @@ CARGO = "cargo run --quiet --release --locked -p notesmith-parity --"
 BATCH = 6000  # notes, of which what is found is kept in WORK
 TO_SHRINK = 300  # notes
 EXAMPLES = 3  # notes of each group to shrink
-OPTIONS = ("html", "embeds", "undecided")
+OPTIONS = ("html", "embeds")
 
 # Rough signs of the features of a note, only to see whether a new text of a known group is
 # about something else than the known cases.
@@ -78,15 +78,27 @@ def note_name(text):
     return hashlib.sha256(text.encode()).hexdigest()[:10]
 
 
+# A text with a difference: the first failure in it that is in the group, and how many notes have this text.
+Example = collections.namedtuple("Example", "text kind failure notes")
+
+
 def by_group(notes, own=()):
-    """`notes` are (text, failures). The groups, each with one (text, kind, failure) of every note in it,
-    the shortest first. A text in `own` was given by hand, so it has groups for itself: `key` and its number."""
+    """`notes` are (text, failures). The groups, each with an `Example` for every text in it, the shortest
+    first. A text in `own` was given by hand, so it has groups for itself: `key` and its number."""
     groups = collections.defaultdict(dict)
     for text, failures in notes:
         alone = (own.index(text),) if text in own else ()
+        first = {}
         for failure in failures:
-            groups[key(failure) + alone].setdefault(text, (text, failure["kind"], failure))
-    return {group: sorted(found.values(), key=lambda entry: shrink.size(entry[0])) for group, found in groups.items()}
+            first.setdefault(key(failure) + alone, failure)
+        for group, failure in first.items():
+            before = groups[group].get(text)
+            groups[group][text] = before._replace(notes=before.notes + 1) if before else Example(text, failure["kind"], failure, 1)
+    return {group: sorted(found.values(), key=lambda entry: shrink.size(entry.text)) for group, found in groups.items()}
+
+
+def notes_in(found):
+    return sum(example.notes for example in found)
 
 
 # --- The round ----------------------------------------------------------------------------------
@@ -127,38 +139,54 @@ class Round:
         if changed := [name for name in about if about[name] != before.get(name)]:
             raise FuzzError(f"cannot go on in {self.work}, not the same as then: {', '.join(changed)}")
 
+    def judged_by(self, fingerprint):
+        """Another judge or parser is asked again about everything. What Obsidian captured for it stays."""
+        path = self.path("judge")
+        if path.exists() and json.loads(path.read_text()) == fingerprint:
+            return
+        # The hash comes last, so that a stop in between does not leave answers of the old one.
+        if old := [*self.work.glob("batches/*.json"), *self.work.glob("shrunk.json"), *self.work.glob("confirmed-*.json")]:
+            self.say("notesmith-parity is not the same as before, so it is asked again")
+            for answers in old:
+                answers.unlink()
+        write(path, fingerprint)
+
     def ask(self, looking):
-        """Returns the notes in which something differs, those without an answer, and counts."""
-        differing, silent, embeds, left_out = [], [], 0, collections.Counter()
+        """Returns the notes in which something differs, those without an answer, those with an approved
+        difference, also if there are others in them, and what was left out."""
+        differing, silent, approved, left_out = [], [], [], generate.LeftOut()
         numbers = range(0, self.count, BATCH)
         for number, start in enumerate(numbers):
             def batch():
-                self.generator.left_out.clear()
+                self.generator.left_out = generate.LeftOut()
                 texts = {f"n{at:07}": self.generator.note(at) for at in range(start, min(start + BATCH, self.count))}
                 if not number:
                     texts |= {f"own{at:04}": text for at, text in enumerate(self.own)}
                 found = looking(texts)
-                return {"left_out": self.generator.left_out,
-                        "embeds": sum("embeds" in answer for answer in found.values()),
+                for name, answer in found.items():
+                    if "embeds" in answer:
+                        differs = "differs there" if answer["embeds"] else "is the same"
+                        self.generator.left_out.add(f"option: embeds, on the page only, which {differs}", [texts[name]])
+                return {"left_out": self.generator.left_out.found,
                         "notes": {name: [texts[name], answer] for name, answer in sorted(found.items())
-                                  if answer.get("failures") or "no_answer" in answer}}
+                                  if answer.get("failures") or answer.keys() & {"no_answer", "approved"}}}
 
             made = self.step(f"batches/{number:04}", batch)
             self.say(f"batch {number + 1} of {len(numbers)}: {len(made['notes'])} notes to look into")
-            left_out.update(made["left_out"])
-            embeds += made["embeds"]
+            for reason, (count, texts) in made["left_out"].items():
+                left_out.add(reason, texts, count)
             for name, (text, answer) in made["notes"].items():
                 if "no_answer" in answer:
                     silent.append([name, text, answer["no_answer"]])
-                else:
+                if "approved" in answer:
+                    approved.append([name, text, answer["approved"]])
+                if answer.get("failures"):
                     differing.append([name, text, answer["failures"]])
-        if embeds:
-            left_out["option: embeds, on the page only"] = embeds
-        return differing, silent, left_out
+        return differing, silent, approved, left_out.found
 
     def shrink(self, groups, looking):
         """The shortest notes of each group, made shorter. As many groups as possible first."""
-        jobs = [(text, kind, group) for turn in range(EXAMPLES) for group, found in groups.items() for text, kind, _ in found[turn:turn + 1]]
+        jobs = [(text, kind, group) for turn in range(EXAMPLES) for group, found in groups.items() for text, kind, _, _ in found[turn:turn + 1]]
         jobs = jobs[:max(TO_SHRINK, len(groups))]
 
         def ask(texts, kinds):
@@ -228,8 +256,13 @@ def elsewhere(shrunk):
 
 
 def write(path, value):
-    partial = path.with_suffix(".tmp")
-    partial.write_text(json.dumps(value, indent=1, ensure_ascii=True) + "\n")
+    write_whole(path, (json.dumps(value, indent=1, ensure_ascii=True) + "\n").encode())
+
+
+def write_whole(path, content):
+    """After a stop there is all of it or nothing."""
+    partial = path.with_name(f".{path.name}.partial")
+    partial.write_bytes(content)
     partial.rename(path)
 
 
@@ -244,9 +277,9 @@ def capture_notes(work, judge, jobs, notes, number):
         for name, text in notes.items():
             (partial / name).parent.mkdir(exist_ok=True)
             (partial / name).write_bytes(text.encode())
-        vault.parent.mkdir(parents=True)
+        vault.parent.mkdir(parents=True, exist_ok=True)
         partial.rename(vault)
-        (root / FIXTURES / "vaults.txt").write_text(f"{look.VAULT}\n")
+    write_whole(root / FIXTURES / "vaults.txt", f"{look.VAULT}\n".encode())
     kept = root / "work"
     if not (out / "capture.json").exists():
         out.parent.mkdir(parents=True, exist_ok=True)
@@ -262,7 +295,7 @@ def capture_notes(work, judge, jobs, notes, number):
     if helpers := [path for path in rejected if path not in notes]:
         raise FuzzError(f"capture.py rejected {helpers}")
     judged = judge.failures(root, [f"fuzz/{name}" for name in asked])
-    return {**{name: {"no_answer": rejected[name]} for name in notes if name in rejected}, **{name: {"failures": judged[f"fuzz/{name}"]} for name in asked}}
+    return {**{name: {"no_answer": rejected[name]} for name in notes if name in rejected}, **{name: {"failures": look.to_fix(judged[f"fuzz/{name}"])} for name in asked}}
 
 
 def known_groups(judge):
@@ -278,8 +311,8 @@ def known_groups(judge):
                 texts[f"{folder.name}/{path}"] = made[path] if path in made else (folder / path).read_bytes().decode(errors="replace")
     failures = judge.failures(ROOT, list(texts))
     for name, found in failures.items():
-        notes.append((name, found))
-    return {group: sorted({(name, texts[name]) for name, _, _ in found}) for group, found in by_group(notes).items()}
+        notes.append((name, look.to_fix(found)))
+    return {group: sorted({(example.text, texts[example.text]) for example in found}) for group, found in by_group(notes).items()}
 
 
 def other_features(text, known):
@@ -300,9 +333,9 @@ def shown(text):
 
 def report(about, asked, groups, known, results, texts_of_own, seconds):
     """`results` has for each group what became of its shortest note."""
-    differing, silent, left_out = asked
+    differing, silent, approved, left_out = asked
     # Those given by hand were chosen because they differ, so they are not in the rate.
-    by_hand = {entry[0] for entry in (*differing, *silent) if entry[0].startswith("own")}
+    by_hand = {entry[0] for entry in (*differing, *silent, *approved) if entry[0].startswith("own")}
     unanswered = sum(name not in by_hand for name, _, _ in silent)
     wrong, answered = sum(name not in by_hand for name, _, _ in differing), about["count"] - unanswered
     found = [group for group in groups if len(group) == 3]
@@ -326,12 +359,12 @@ def report(about, asked, groups, known, results, texts_of_own, seconds):
         return f"{'page' if area == 'html' else area}, {feature}: {what}".replace("\n", " ")
 
     def order(group):
-        return -len(groups[group]), group
+        return -notes_in(groups[group]), group
 
     def detail(group):
         result = results.get(group)
         if not result:
-            return [f"  - not shrunk: {shown(groups[group][0][0])}"]
+            return [f"  - not shrunk: {shown(groups[group][0].text)}"]
         rows = [f"  - {shown(result['text'])}" + ("" if result["finished"] else " (not yet as short as it could be)")]
         failure = result["failure"]
         if failure and (failure["obsidian"] or failure["candidate"]):
@@ -343,17 +376,17 @@ def report(about, asked, groups, known, results, texts_of_own, seconds):
     for group in made:
         result = results[group]
         other = "" if result["outcome"] == "confirmed" else f". The capture has it in another group: {name(key(result['failure']))}"
-        rows += [f"- {len(groups[group])} × {name(group)}{' (known)' if group in known else ''}{' (by hand)' if group[3:] else ''}{other}", f"  - `{result['note']}`", *detail(group)]
+        rows += [f"- {notes_in(groups[group])} × {name(group)}{' (known)' if group in known else ''}{' (by hand)' if group[3:] else ''}{other}", f"  - `{result['note']}`", *detail(group)]
     section("New cases", rows, "None.")
     rows = []
     for group in sorted((group for group, result in results.items() if result["outcome"] == "elsewhere"), key=order):
-        rows.append(f"- {len(groups[group])} × {name(group)}: {shown(results[group]['text'])}, as {shown(results[group]['like'])}")
+        rows.append(f"- {notes_in(groups[group])} × {name(group)}: {shown(results[group]['text'])}, as {shown(results[group]['like'])}")
     section("Probably the same as a shorter one, so without a note", rows)
     rows = []
     for group in sorted((group for group in groups if group in known and results.get(group, {}).get("outcome") in (None, "known")), key=order):
-        rows += [f"- {len(groups[group])} × {name(group)}", *detail(group),
+        rows += [f"- {notes_in(groups[group])} × {name(group)}", *detail(group),
                  f"  - {len(known[group])} known cases, such as `{known[group][0][0]}`"]
-        text = results.get(group, {}).get("text") or groups[group][0][0]
+        text = results.get(group, {}).get("text") or groups[group][0].text
         if other := other_features(text, known[group]):
             rows.append(f"  - **look at this**: no known case has {', '.join(other)}, so it may have another cause")
     section("Known groups", rows)
@@ -362,19 +395,29 @@ def report(about, asked, groups, known, results, texts_of_own, seconds):
         rows = []
         for group in sorted(group for group, result in results.items() if result["outcome"] == outcome):
             why = results[group].get("why")
-            rows += [f"- {len(groups[group])} × {name(group)}", *detail(group), *([f"  - {shown(why)}"] if why else [])]
+            rows += [f"- {notes_in(groups[group])} × {name(group)}", *detail(group), *([f"  - {shown(why)}"] if why else [])]
         section(title, rows)
-    rows = [f"- {len(groups[group])} × {name(group)}\n  - {shown(groups[group][0][0])}" for group in sorted(groups, key=order)
+    rows = [f"- {notes_in(groups[group])} × {name(group)}\n  - {shown(groups[group][0].text)}" for group in sorted(groups, key=order)
             if group not in known and group not in results]
     section("Too many groups to look into. Run it again when the others are fixed", rows)
     if texts_of_own:
         found = {text: failures for _, text, failures in differing}
         none = {text: why for _, text, why in silent}
+        approved_ones = {text for _, text, _ in approved}
         section("Notes given by hand", [f"- {shown(text)}: " + (
             f"no answer, {shown(none[text])}" if text in none else
-            "; ".join(sorted({name(key(failure)) for failure in found[text]})) if text in found else "the same") for text in texts_of_own])
+            "; ".join(sorted({name(key(failure)) for failure in found[text]})) if text in found else
+            "only what is approved" if text in approved_ones else "the same") for text in texts_of_own])
     section("No answer from Obsidian", [f"- {shown(text)}: {shown(why)}" for _, text, why in silent])
-    section("Left out of the notes, and drawn again", [f"- {count} × {why}" for why, count in sorted(left_out.items())])
+    rows = []
+    for why in sorted({why for _, _, why in approved}):
+        texts = [text for name, text, its_why in approved if its_why == why and name not in by_hand]
+        rows += [f"- {len(texts)} × {why}", *(f"  - {shown(text)}" for text in sorted(set(texts), key=shrink.size)[:generate.LeftOut.KEPT])]
+    section("Approved differences, so not among those that differ", rows)
+    rows = []
+    for why, (count, texts) in sorted(left_out.items()):
+        rows += [f"- {count} × {why}", *(f"  - {shown(text)}" for text in texts)]
+    section("Left out of the notes, and drawn again. With examples, to see whether that is right", rows)
     return "\n".join(lines)
 
 
@@ -394,8 +437,10 @@ def run(args, stop):
     generator = generate.Generator(args.seed, options)
     this = Round(args.work.resolve(), generator, args.count, own_notes(args.notes))
     this.begin({"seed": args.seed, "count": args.count, "options": list(options), "generator": generator.sha256,
-                "commit": commit(), "tool": look.capture.tool_hashes()})
-    command = judge_command(args)
+                "commit": commit(), "tool": look.capture.tool_hashes(), "this tool": own_hashes()})
+    command = shlex.split(args.judge)
+    judged_by = fingerprint(command)
+    this.judged_by(judged_by)
     judge = look.Judge(command, stop)
     obsidian = look.Obsidian(stop)
     try:
@@ -417,6 +462,8 @@ def run(args, stop):
         results |= this.confirm(to_confirm, lambda notes, number: capture_notes(this.work, judge, args.jobs, notes, number))
         if looking.errors:
             this.say(f"Obsidian reported {len(looking.errors)} errors that belong to no note, such as {looking.errors[0][:200]}")
+        if fingerprint(command) != judged_by:
+            raise FuzzError("notesmith-parity has changed meanwhile. The same command asks the new one")
     finally:
         obsidian.close()
     for group, result in results.items():
@@ -439,9 +486,12 @@ def save_notes(folder, notes):
     for name, text in notes.items():
         path = folder / name
         # The same text can come out for another feature.
-        if not list(folder.glob(f"*/{path.name}")):
+        there = list(folder.glob(f"*/{path.name}"))
+        if other := [path for path in there if path.read_bytes() != text.encode()]:
+            raise FuzzError(f"{other[0]} is not the note that its name stands for. Delete it, and run this again")
+        if not there:
             path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_bytes(text.encode())
+            write_whole(path, text.encode())
             new += 1
     return new
 
@@ -454,13 +504,19 @@ def checked(obsidian, folder=None):
     return compared
 
 
-def judge_command(args):
-    command = shlex.split(args.judge)
-    # Builds it, which must not count as time of the parser.
-    done = subprocess.run([*command, "failures", "--help"], cwd=ROOT, stdout=subprocess.DEVNULL, stdin=subprocess.DEVNULL)
-    if done.returncode:
-        raise FuzzError(f"{args.judge} does not run")
-    return command
+def own_hashes():
+    """Of what decides here which notes come out and what they are asked, apart from the generator."""
+    files = [*sorted(look.HERE.glob("*.js")), *sorted(look.HERE.glob("[!t]*.py")), *sorted(path for path in look.SHARED.rglob("*") if path.is_file())]
+    return {path.relative_to(ROOT).as_posix(): hashlib.sha256(path.read_bytes()).hexdigest() for path in files}
+
+
+def fingerprint(command):
+    """Tells whether the judge and the parser in it are the same. Cargo also builds them for this, which must
+    not count as time of the parser."""
+    done = subprocess.run([*command, "fingerprint"], cwd=ROOT, stdout=subprocess.PIPE, stdin=subprocess.DEVNULL, text=True)
+    if done.returncode or not re.fullmatch(r"[0-9a-f]{64}\n", done.stdout):
+        raise FuzzError(f"{shlex.join(command)} does not run")
+    return done.stdout.strip()
 
 
 def main(argv=None):
@@ -481,7 +537,6 @@ def main(argv=None):
     for command in (one, note):
         command.add_argument("--html", action="store_true", help="notes with raw HTML")
         command.add_argument("--embeds", action="store_true", help="notes with embeds")
-        command.add_argument("--undecided", action="store_true", help="also svg, math and template elements, and bases in notes")
     commands.add_parser("check", help="compare the quick way with the committed captures, which every round begins with")
     args = parser.parse_args(argv)
     if args.command == "note":

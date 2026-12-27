@@ -6,7 +6,6 @@ file and the notes of the corpus that it starts from, and on nothing else; `sha2
 last three.
 """
 
-import collections
 import hashlib
 import json
 import pathlib
@@ -33,19 +32,34 @@ APPROVED = {
     "approved: names of the app": r"\bclass\s*=|\bdata-[a-z]|<input\b[^>]*checkbox",
     "approved: id or name with __": r"\b(?:id|name)\s*=\s*[\"']?\s*__",
     "approved: name of an image": r"<\s*img\b[^>]*\bname\s*=",
+    "approved: svg": r"<\s*/?\s*svg",
+    "approved: math": r"<\s*/?\s*math",
+    "approved: template": r"<\s*/?\s*template",
+    "approved: noscript": r"<\s*/?\s*noscript",
+    "approved: xmp": r"<\s*/?\s*xmp",
+    "approved: plaintext": r"<\s*/?\s*plaintext",
+    "approved: base as a card": r"(?:`{3}|~{3})\s*base|\.base",
+    "approved: quoted value over a blank line": None,  # see blank_in_quotes
+    "approved: limit of nesting": None,  # see too_deep
 }
-# How these shall look is not decided.
-UNDECIDED = {
-    "undecided: svg": r"<\s*/?\s*svg",
-    "undecided: math": r"<\s*/?\s*math",
-    "undecided: template": r"<\s*/?\s*template",
-    "undecided: base": r"(?:`{3}|~{3})\s*base|\.base",
-}
+QUOTED = re.compile(r"(?<=[\s\[{,])(?:\"(?:[^\"\\]|\\.)*\"|'(?:[^']|'')*')", re.DOTALL)
+BLANK = re.compile(r"\n[ \t]*\n")
+# The library ends at 400 quotes, 200 callouts and 100 links in one another.
+QUOTES, CALLOUTS_DEEP, LINKS = 400, 200, 100
 STYLE = re.compile(r"\bstyle\s*=\s*(\"[^\"]*\"|'[^']*'|[^\s>]*)", re.IGNORECASE)
-# Of text, colour, size and space.
-STYLES = re.compile(r"(?:color|background-color|font(?:-(?:family|size|style|variant|weight))?|line-height|letter-spacing|"
-                    r"word-spacing|text-(?:align|decoration|indent|transform)|vertical-align|white-space|"
-                    r"(?:min-|max-)?(?:width|height)|(?:margin|padding)(?:-(?:top|right|bottom|left))?)", re.IGNORECASE)
+# The properties that the library keeps: of text, colour, size and space.
+STYLES = re.compile(r"color|background(?:-color)?|border(?:-(?:bottom|left|right|top))?(?:-(?:color|style|width))?|border-(?:collapse|radius|spacing)|"
+                    r"font(?:-(?:family|size|style|variant|weight))?|letter-spacing|line-height|(?:margin|padding)(?:-(?:top|right|bottom|left))?|"
+                    r"max-width|min-height|min-width|opacity|text-(?:align|decoration|indent|transform)|vertical-align|white-space|width|"
+                    r"word-(?:break|spacing)", re.IGNORECASE)
+# It keeps these only for elements such as images.
+HEIGHTS, SIZED = re.compile(r"(?:max-)?height", re.IGNORECASE), ("img", "video")
+# No url(), var() or calc(), no negative number, and nothing larger than a page.
+VALUE = r"[a-z]+(?:-[a-z]+)*|#[0-9a-f]{3,8}|(?:rgb|hsl)a?\([\d\s.,%/]+\)|'[\w -]+'|\"[\w -]+\"|(?:\d+(?:\.\d+)?|\.\d+)(?:[a-z]+|%)?"
+VALUES = re.compile(rf"\s*(?:{VALUE})(?:(?:\s+|\s*[,/]\s*)(?:{VALUE}))*\s*", re.IGNORECASE)
+NUMBER = re.compile(r"(?<![\w#.-])(\d+(?:\.\d+)?|\.\d+)([a-z]*|%)", re.IGNORECASE)
+UNITS = {"": 1, "px": 1, "em": 16, "rem": 16, "ex": 8, "ch": 8, "pt": 1.34, "pc": 16, "cm": 38, "mm": 3.8, "in": 96, "%": 9}
+LARGEST = 900  # px, and so 100 %
 # An address in angle brackets is no HTML.
 HTML = re.compile(r"<(?![a-z][a-z0-9+.-]{1,31}:|[^\s<>@]+@)[a-z/!?]", re.IGNORECASE)
 EMBED = re.compile(r"!\[\[")
@@ -57,9 +71,21 @@ OUR_HOST = re.compile(r"(?:.*\.)?example(?:\.(?:com|org|net))?|.*\.(?:invalid|te
 
 
 def other_style(text):
-    for value in STYLE.findall(text):
-        for part in value.strip("\"'").split(";"):
-            if part.strip() and not STYLES.fullmatch(part.partition(":")[0].strip()):
+    """Whether a note has a style that the library does not keep, or that is so close to the limit
+    that nothing here can tell."""
+    for style in STYLE.finditer(text):
+        value = style[1]
+        value = value[1:-1] if len(value) > 1 and value[0] == value[-1] and value[0] in "\"'" else value
+        element = re.findall(r"<\s*([a-z][^\s/>]*)", text[:style.start()], re.IGNORECASE)
+        sized = element and element[-1].lower() in SIZED
+        for part in value.split(";"):
+            name, _, value = part.partition(":")
+            if not part.strip():
+                continue
+            if not STYLES.fullmatch(name.strip()) and not (sized and HEIGHTS.fullmatch(name.strip())):
+                return True
+            if not VALUES.fullmatch(value) or any(float(number) * UNITS.get(unit.lower(), LARGEST + 1) > LARGEST
+                                                  for number, unit in NUMBER.findall(re.sub(r"'[^']*'|\"[^\"]*\"|\([^)]*\)", " ", value))):
                 return True
     return False
 
@@ -73,10 +99,47 @@ def real_host(text):
     return False
 
 
+def blank_in_quotes(text):
+    """Whether a value of the properties is in quotes and has a blank line in it."""
+    lines = re.sub(r"\r\n?", "\n", text.removeprefix("\ufeff")).split("\n")
+    if not lines[0].startswith("---"):
+        return False
+    end = next((number for number, line in enumerate(lines) if number and line.startswith("---")), len(lines))
+    return any(BLANK.search(value) for value in QUOTED.findall("\n".join(lines[1:end])))
+
+
+def too_deep(text):
+    """Whether something could be so deep that the library stops there."""
+    quotes = max(line.count(">") for line in re.split(r"[\r\n]", text))
+    links = deepest = 0
+    for char in text:
+        links += (char == "[") - (char == "]" and links > 0)
+        deepest = max(deepest, links)
+    return quotes >= (CALLOUTS_DEEP if "[!" in text else QUOTES) or deepest >= LINKS
+
+
+BY_RULE = {"approved: style with other properties": other_style, "approved: quoted value over a blank line": blank_in_quotes,
+           "approved: limit of nesting": too_deep}
+
+
+class LeftOut:
+    """How many texts were left out for each reason, with the shortest of them, so that somebody can see
+    whether the reason is right. `found` can be written as JSON, and added again."""
+
+    KEPT = 3
+
+    def __init__(self):
+        self.found = {}
+
+    def add(self, reason, texts, count=1):
+        before, kept = self.found.get(reason, (0, []))
+        self.found[reason] = before + count, sorted({*kept, *texts}, key=lambda text: (len(text), text))[:self.KEPT]
+
+
 def left_out(text, options):
     """The class of what a note has that must not be in it, or nothing."""
-    for name, pattern in (APPROVED | ({} if options.get("undecided") else UNDECIDED)).items():
-        if other_style(text) if pattern is None else re.search(pattern, text, re.IGNORECASE):
+    for name, pattern in APPROVED.items():
+        if BY_RULE[name](text) if pattern is None else re.search(pattern, text, re.IGNORECASE):
             return name
     if not options.get("html") and HTML.search(text):
         return "option: raw HTML"
@@ -103,7 +166,7 @@ MARKS = ("*", "**", "_", "__", "`", "``", "~~", "~", "==", "=", "$", "$$", "%%",
          "\ufeff", "---", "```", "\u0301", "語", "^a1", ":::", "[x]")
 NOTES = ("Harbour", "Old Mill", "deep/Well", "Well", "Ünder Café", "Harbour#Boats", "Harbour#Boats#Small boats", "Harbour#^crane",
          "Harbour#^nowhere", "Harbour.md", "../shared/Harbour", "harbour", "Mill alias", "Nowhere", "#Here", "#^a1", "", "lamp.png",
-         "tone.wav", "a|b", "Harbour#", "shared/deep/Well")
+         "tone.wav", "a|b", "Harbour#", "shared/deep/Well", "Timetable.pdf", "Timetable.pdf#page=1", "beam.webm", "Bucket", "store/Bucket")
 ADDRESSES = ("https://example.com", "http://example.org/a_b_c", "https://example.com/a(b)c", "HTTPS://EXAMPLE.COM/", "www.example.com",
              "mailto:lamp@example.com", "lamp@example.org", "https://example.com/?a=1&b=2#c", "obsidian://open?vault=a", "tel:+15550100",
              "https://example.com/水", "https://example.com.", "https://example.com/a\\_b", "ftp://example.org/x")
@@ -111,6 +174,8 @@ TARGETS = (*ADDRESSES, "Harbour.md", "<Old Mill.md>", "Old%20Mill", "#Here", "Ha
 TAGS = ("#boat", "#boat/small", "#Boat", "#1", "#1a", "#a-b_c", "#水", "#boat/", "#", "##boat", "#🙂", "#a.b", "#é")
 LANGUAGES = ("", "", "js", "python", "text", "c++", "mermaidx", "js {1}", "JS", "nosuch", "`", "md")
 FORMULAS = ("x^2", "a_b", r"\frac{1}{2}", " x ", "x ", "1", r"a\$b", "a*b*c", "", r"\text{a}", "x\ny", "{", "a|b")
+DIAGRAMS = ("graph TD\n  a --> b", "flowchart LR\n  a[Lamp] --> b{Tide}", "pie\n  \"a\" : 1\n  \"b\" : 2", "sequenceDiagram\n  a->>b: *hi*", "graph TD",
+            "no such", "", "\ngraph TD\n\n  a --> b\n", "graph LR\n  水 --> é")
 CALLOUTS = ("note", "warning", "tip", "WARNING", "quote", "custom", "", "note|wide", "a b", "no-te", "todo")
 PROPERTIES = ("a: 1", "tags: [boat, mill]", "tags: boat", "tags:\n  - boat\n  - 1", "aliases: [Lamp]", "alias: Lamp", "a: true", "a: null", "a:",
               "a: 2026-02-01", "a: 2026-02-01T10:00", "a: \"x\"", "a: 'it''s'", "a: |\n  x\n  y", "a: >-\n  x\n  y", "a: [1, {b: 2}]",
@@ -253,13 +318,11 @@ class Writer:
 
     def block(self, deeper):
         kinds = {self.paragraph: 8, self.heading: 4, self.rule: 2, self.table: 3, self.fence: 3, self.indented: 1, self.formula: 2,
-                 self.hidden: 2, self.definition: 2, self.block_id: 2}
+                 self.hidden: 2, self.definition: 2, self.block_id: 2, self.diagram: 1}
         if deeper > 0:
             kinds |= {self.quote: 4, self.callout: 4, self.items: 8, self.note_at_end: 3}
         if self.options.get("html"):
             kinds[self.html_block] = 4
-        if self.options.get("undecided"):
-            kinds[self.base] = 1
         return self.weighted(kinds)(deeper - 1)
 
     def paragraph(self, _):
@@ -284,6 +347,11 @@ class Writer:
                   for _ in range(self.number(0, 3))]
         end = [] if self.one_in(6) else [self.pick((mark, mark, mark, mark + " ", mark + "`", mark + " a", "   " + mark))]
         return [mark + self.pick(LANGUAGES), *inside, *end]
+
+    def diagram(self, _):
+        mark = self.pick(("```", "```", "~~~", "````"))
+        language = self.pick(("mermaid", "mermaid", "mermaid", "mermaid ", " mermaid", "Mermaid", "mermaid a"))
+        return [mark + language, *self.pick(DIAGRAMS).split("\n"), *([] if self.one_in(8) else [mark])]
 
     def indented(self, _):
         return [self.pick(("    ", "\t", "     ", "  \t")) + self.words() for _ in range(self.number(1, 3))]
@@ -358,9 +426,6 @@ class Writer:
         inside = self.blocks(min(deeper, 1), 2)
         gap = [""] if self.one_in(2) else []
         return [f"<{name}>", *gap, *inside, *gap, *([] if self.one_in(5) else [f"</{name}>"])]
-
-    def base(self, _):
-        return ["```base", "views:", "  - type: table", "    name: a", "```"]
 
     def properties(self):
         lines = [line for _ in range(self.number(0, 3)) for line in self.pick(PROPERTIES).split("\n")]
@@ -440,7 +505,7 @@ class Generator:
         texts = sources() if texts is None else texts
         # Otherwise most changes of a note with raw HTML would only be thrown away.
         self.sources = [text for text in texts if not left_out(text, options)]
-        self.left_out = collections.Counter()
+        self.left_out = LeftOut()
         known = [pathlib.Path(__file__).read_bytes(), json.dumps(options, sort_keys=True).encode(), json.dumps(self.sources).encode()]
         self.sha256 = hashlib.sha256(b"\0".join(hashlib.sha256(part).digest() for part in known)).hexdigest()
 
@@ -465,5 +530,5 @@ class Generator:
             reason = left_out(text, self.options)
             if not reason:
                 return text
-            self.left_out[reason] += 1
+            self.left_out.add(reason, [text])
             attempt += 1

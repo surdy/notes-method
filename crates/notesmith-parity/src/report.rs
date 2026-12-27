@@ -1,12 +1,13 @@
 //! Scores candidates and reports how they differ from Obsidian.
 
+use crate::approved;
 use crate::candidates::{Candidate, Renderer};
 use crate::compare::{self, Difference};
 use crate::corpus::{Document, PAGES, Page, Vault};
 use crate::html::{self, Tree};
-use crate::json::Json;
+use crate::json::{self, Json};
 use crate::known;
-use crate::metadata::{Fields, Obsidian, obsidian_fields, reordered};
+use crate::metadata::{self, Fields, Obsidian, obsidian_fields, reordered};
 use crate::pdf;
 use crate::rules::{self, Counts, Recorded, normalize_html};
 use anyhow::{Context, anyhow};
@@ -84,13 +85,7 @@ pub fn run(vaults: &[Vault], candidate: &dyn Candidate) -> Results {
                 .collect()
         })
         .collect();
-    // Every field that Obsidian uses anywhere is a case for every document.
-    let used: BTreeSet<String> = metadata
-        .iter()
-        .flatten()
-        .flatten()
-        .flat_map(|obsidian| obsidian.fields.keys().cloned())
-        .collect();
+    let used = used_by(metadata.iter().flatten().flatten());
     for (vault, metadata) in vaults.iter().zip(metadata) {
         let renderer = contain(|| Ok(candidate.open(vault)));
         for (document, obsidian) in scored(vault).zip(metadata) {
@@ -100,18 +95,32 @@ pub fn run(vaults: &[Vault], candidate: &dyn Candidate) -> Results {
     results
 }
 
-/// The cases of a single note, as `run` finds them. Those of fields that neither side uses in it
-/// are left out.
+/// Every field that Obsidian uses anywhere is a case for every document.
+fn used_by<'a>(metadata: impl Iterator<Item = &'a Obsidian>) -> BTreeSet<String> {
+    let fields = metadata.flat_map(|obsidian| obsidian.fields.keys());
+    fields.cloned().collect()
+}
+
+/// The fields for which `run` makes a case of every document in these vaults.
+pub fn used(vaults: &[Vault]) -> BTreeSet<String> {
+    let documents = vaults.iter().flat_map(scored);
+    let metadata = documents.map(|document| obsidian_metadata(document, &mut Counts::default()));
+    used_by(metadata.flatten().collect::<Vec<_>>().iter())
+}
+
+/// The cases of a single note, as `run` finds them if `used` is what Obsidian uses anywhere.
 pub struct Single<'a> {
     vault: &'a Vault,
+    used: &'a BTreeSet<String>,
     candidate: &'a dyn Candidate,
     renderer: Opened<'a>,
 }
 
 impl<'a> Single<'a> {
-    pub fn new(vault: &'a Vault, candidate: &'a dyn Candidate) -> Self {
+    pub fn new(vault: &'a Vault, candidate: &'a dyn Candidate, used: &'a BTreeSet<String>) -> Self {
         Single {
             vault,
+            used,
             candidate,
             renderer: contain(|| Ok(candidate.open(vault))),
         }
@@ -120,10 +129,27 @@ impl<'a> Single<'a> {
     pub fn cases(&self, document: &Document) -> Vec<Case> {
         let mut results = Results::new(self.candidate);
         let obsidian = obsidian_metadata(document, &mut results.obsidian_rules);
-        let fields = obsidian.iter().flat_map(|obsidian| obsidian.fields.keys());
-        let used = fields.cloned().collect();
-        results.compare(&self.renderer, self.vault, document, obsidian, &used);
+        results.compare(&self.renderer, self.vault, document, obsidian, self.used);
         results.cases
+    }
+
+    /// Whether a case that fails only does so in a way that is approved.
+    pub fn is_approved(&self, document: &Document, case: &Case) -> bool {
+        self.without_approved(document, case).unwrap_or(false)
+    }
+
+    fn without_approved(&self, document: &Document, case: &Case) -> Option<bool> {
+        case.outcome.difference()?;
+        let field = case.kind.strip_prefix("metadata/")?;
+        let renderer = self.renderer.as_ref().ok()?;
+        let ours = contain(|| renderer.metadata(document)).ok()?;
+        let ours = ours.get(field)?.as_ref()?;
+        let file = document.file.as_ref().ok()?;
+        let theirs = json::parse(document.metadata.as_ref().ok()?).ok()?;
+        let theirs = approved::corrected(&theirs, file, field, ours)?;
+        let theirs = metadata::fields(theirs, file, &mut Counts::default()).ok()?;
+        let theirs = theirs.fields.get(field)?.as_ref();
+        Some(compare::metadata(field, theirs, Some(ours)).is_none())
     }
 }
 

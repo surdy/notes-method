@@ -2,7 +2,7 @@
 //! does, or when a fixture has changed since Obsidian saw it.
 
 use notesmith_parity::corpus::{self, Document, SHARED, Vault};
-use notesmith_parity::report::{self, Results};
+use notesmith_parity::report::{self, Case, Results, Single};
 use notesmith_parity::{candidates, known};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
@@ -18,16 +18,21 @@ static VAULTS: LazyLock<Vec<Vault>> = LazyLock::new(|| corpus::load(&repository(
 static RESULTS: LazyLock<Vec<Results>> = LazyLock::new(run);
 
 fn run() -> Vec<Results> {
-    let run = || {
+    with_large_stack(|| {
         let candidates = candidates::all().into_iter();
         candidates
             .map(|candidate| report::run(&VAULTS, candidate.as_ref()))
             .collect()
-    };
-    // The threads of tests have 2 MiB, too little for `notesmith-html` with 10,000 emphases in one
-    // another. The command line has 8 MiB.
-    let thread = std::thread::Builder::new().stack_size(8 << 20);
-    thread.spawn(run).unwrap().join().unwrap()
+    })
+}
+
+/// The threads of tests have 2 MiB, too little for `notesmith-html` with 10,000 emphases in one
+/// another. The command line has 8 MiB.
+fn with_large_stack<T: Send>(work: impl FnOnce() -> T + Send) -> T {
+    std::thread::scope(|scope| {
+        let thread = std::thread::Builder::new().stack_size(8 << 20);
+        thread.spawn_scoped(scope, work).unwrap().join().unwrap()
+    })
 }
 
 #[test]
@@ -59,6 +64,45 @@ fn results_do_not_change_from_run_to_run() {
         report::print(&RESULTS, usize::MAX),
         report::print(&again, usize::MAX)
     );
+}
+
+/// What `failures` tells of a note has to be what `cases` finds.
+#[test]
+fn one_note_alone_fails_as_it_does_among_all() {
+    let used = report::used(&VAULTS);
+    let alone = || {
+        let candidates = candidates::all().into_iter();
+        candidates
+            .map(|candidate| {
+                let of_vault = |vault| {
+                    let single = Single::new(vault, candidate.as_ref(), &used);
+                    let notes = vault.documents.iter().filter(|note| vault.is_case(note));
+                    failing(
+                        &notes
+                            .flat_map(|note| single.cases(note))
+                            .collect::<Vec<_>>(),
+                    )
+                };
+                VAULTS.iter().flat_map(of_vault).collect::<Vec<_>>()
+            })
+            .collect::<Vec<_>>()
+    };
+    let among_all = RESULTS.iter().map(|results| failing(&results.cases));
+    let among_all: Vec<_> = among_all.collect();
+    assert!(among_all.iter().all(|cases| !cases.is_empty()));
+    let alone = with_large_stack(alone);
+    for (alone, among_all) in alone.iter().zip(&among_all) {
+        let differs = alone.iter().zip(among_all).find(|(a, b)| a != b);
+        assert_eq!(differs, None);
+        assert_eq!(alone.len(), among_all.len());
+    }
+}
+
+fn failing(cases: &[Case]) -> Vec<(String, String)> {
+    let failing = cases
+        .iter()
+        .filter_map(|case| Some((case.id.clone(), format!("{:?}", case.outcome.difference()?))));
+    failing.collect()
 }
 
 /// Which kind a case is, where a person chose it.

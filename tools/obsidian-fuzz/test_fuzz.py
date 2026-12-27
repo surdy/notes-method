@@ -23,9 +23,14 @@ TEXTS = ["# One\n\ntext *a*\n", "| a |\n| - |\n| b |\n", "- a\n- b\n", "<b>a</b>
 # Stands in for notesmith-parity. The notes say themselves what is wrong with them.
 JUDGE = """
 import json, os, pathlib, sys, time
+if sys.argv[1:] == ["fingerprint"]:
+    print(FINGERPRINT)
+    sys.exit()
 root, notes = pathlib.Path(sys.argv[2]), pathlib.Path(sys.argv[-1]).read_text().splitlines()
 corpus = root / "test-fixtures/obsidian-parity/corpus"
 captured = json.loads((root / "test-fixtures/obsidian-parity/captures/fuzz/capture.json").read_text())["documents"]
+if "--like" not in sys.argv:
+    sys.exit("a verdict must not depend on the other notes")
 if "shared/Harbour.md" not in [document["path"] for document in captured]:
     sys.exit("a parser needs the texts of embedded notes")
 for note in notes:
@@ -37,15 +42,18 @@ for note in notes:
         os.abort()
     failures = []
     def fail(kind, feature, group):
-        failures.append({"kind": kind, "feature": feature, "group": group, "path": "p", "obsidian": "a", "candidate": "b"})
+        failures.append({"kind": kind, "feature": feature, "group": group, "path": "p", "obsidian": "a", "candidate": "b", "approved": None})
     if "@@" in text:
         fail("html/strict-off", "tags", "p: text")
     if "@@" in text or "##" in text:
         fail("html/strict-on", "tags", "p: text")
     if "==@" in text:
         fail("metadata/listItems", "listItems", "listItems: no")
+    if "SHIFTED" in text:
+        fail("metadata/links", "links", "links: number")
+        failures[-1]["approved"] = "approved: positions"
     print(json.dumps({"note": note, "failures": failures}), flush=True)
-"""
+""".replace("FINGERPRINT", repr("0" * 64))
 
 
 class FakeObsidian:
@@ -73,8 +81,10 @@ class FakeObsidian:
                 save(out / turn["output"] / look.capture.file_name(turn["page"], name), page)
             if turn["metadata"]:
                 for name in texts:
-                    save(out / turn["output"] / look.capture.file_name("metadata", name), "{}")
-            save(out / turn["output"] / "batch.json", json.dumps({"notes": notes, "errors": [], "vault_id": "v"}))
+                    if "NOMETA" not in texts[name]:
+                        save(out / turn["output"] / look.capture.file_name("metadata", name), "{}")
+            errors = ["Error: somewhere"] if any("ERROR" in text for text in texts.values()) else []
+            save(out / turn["output"] / "batch.json", json.dumps({"notes": notes, "errors": errors, "vault_id": "v"}))
 
 
 def save(path, text):
@@ -103,7 +113,7 @@ class Generate(unittest.TestCase):
         self.assertEqual(len(hashes), 4)
 
     def test_no_note_has_what_is_left_out(self):
-        for options in ({}, {"html": True, "embeds": True, "undecided": True}):
+        for options in ({}, {"html": True, "embeds": True}):
             made = generate.Generator(3, options)
             notes = [made.note(number) for number in range(3000)]
             for text in notes:
@@ -111,10 +121,13 @@ class Generate(unittest.TestCase):
                 text.encode()
             self.assertEqual(any("![[" in text for text in notes), bool(options))
             self.assertEqual(any(generate.HTML.search(text) for text in notes), bool(options))
-            self.assertTrue(made.left_out)
+            self.assertTrue(made.left_out.found)
+            for reason, (count, texts) in made.left_out.found.items():
+                self.assertTrue(1 <= len(texts) <= min(count, 3), reason)
+                self.assertEqual({generate.left_out(text, options) for text in texts}, {reason})
 
     def test_every_class_that_is_left_out(self):
-        everything = {"html": True, "embeds": True, "undecided": True}
+        everything = {"html": True, "embeds": True}
         for text, reason in {
             '<IFRAME src="https://example.com">': "approved: iframe",
             "</form>": "approved: form",
@@ -126,6 +139,10 @@ class Generate(unittest.TestCase):
             '<a data-href="a">': "approved: names of the app",
             '<b id="__a">': "approved: id or name with __",
             '<img src="a" name="b">': "approved: name of an image",
+            "<svg>": "approved: svg", "<math>": "approved: math", "</Template>": "approved: template", "<noscript>": "approved: noscript",
+            "<xmp>": "approved: xmp", "<plaintext>": "approved: plaintext", "```base\n": "approved: base as a card", "![[a.base]]": "approved: base as a card",
+            '---\na: "b\n\n  c"\n---\n': "approved: quoted value over a blank line", "\ufeff---\r\na: ['b''\r\n \r\n']": "approved: quoted value over a blank line",
+            ">" * 400: "approved: limit of nesting", "> " * 200 + "[!a]": "approved: limit of nesting", "[a" * 100: "approved: limit of nesting",
             "![[ ]]": "Obsidian never finishes it",
             "HTTP://a.C": "address of a real host",
             "www.example.co": "address of a real host",
@@ -134,13 +151,40 @@ class Generate(unittest.TestCase):
             "a" * 2001: "too long",
         }.items():
             self.assertEqual(generate.left_out(text, everything), reason, text)
-        for text, reason in {"<b>": "option: raw HTML", "<!-- a": "option: raw HTML", "![[a]]": "option: embeds", "<svg>": "undecided: svg",
-                             "<math>": "undecided: math", "<template>": "undecided: template", "```base\n": "undecided: base"}.items():
+        for text, reason in {"<b>": "option: raw HTML", "<!-- a": "option: raw HTML", "![[a]]": "option: embeds"}.items():
             self.assertEqual(generate.left_out(text, {}), reason, text)
             self.assertIsNone(generate.left_out(text, everything), text)
-        for text in ("a < b", "<https://example.com>", "<lamp@example.com>", "1 <2", "http://a", "www.example.com.", "a@b", "https://a@www.example.org/a.b", "![a](https://example.com)"):
+        for text in ("a < b", "<https://example.com>", "<lamp@example.com>", "1 <2", "http://a", "www.example.com.", "a@b", "https://a@www.example.org/a.b", "![a](https://example.com)",
+                     '---\na: "b"\n\nc: "d"\n---', '---\na: "b"\n---\n"c\n\nd"', "---\na: it's\n\nb: it's\n---", 'a: "b\n\nc"', ">" * 399, "[a](b)" * 100, "> " * 199 + "[!a]"):
             self.assertIsNone(generate.left_out(text, {}), text)
-        self.assertIsNone(generate.left_out('<b style="color: red; margin-top:1px">', everything))
+
+    def test_only_styles_that_the_library_keeps(self):
+        for element, style in (
+            ("b", "color: red; margin-top:1px"), ("b", "COLOR : #aBc;;"), ("b", "border-left-width: 2px; border: 1px solid rgb(1, 2, 3)"),
+            ("b", "font: 12px/1.5 'Old Font', serif"), ("b", "background-color: hsla(1 2% 3% / 0.5)"), ("b", "width: 50%; word-break: break-all"),
+            ("b", "border-radius: .5em 2px"), ("IMG", "max-height: 20px; height: 1em"), ("b", ""), ("b", "opacity: 0.5"),
+        ):
+            for text in (f'<{element} style="{style}">', f"<i style=color:red><{element} STYLE = \"{style}\" title=a>"):
+                self.assertFalse(generate.other_style(text), text)
+        for element, style in (
+            ("b", "position: fixed"), ("b", "color: red; float: left"), ("b", "height: 1px"), ("p", "max-height: 1px"), ("b", "margin: -1px"),
+            ("b", "background: url(a.png)"), ("b", "color: var(--a)"), ("b", "width: calc(1px + 1px)"), ("b", "color: r\\65 d"), ("b", "color: /* a */ red"),
+            ("b", "width: 1001px"), ("b", "width: 100em"), ("b", "width: 1px 2000pt"), ("b", "width: 1vw"), ("b", "color"), ("b", "color:"),
+            ("b", "border-top-radius: 1px"), ("b", "background-image: none"), ("b", "color: red !important"), ("b", "--a: 1"), ("b", "font-family: 'a"),
+        ):
+            self.assertTrue(generate.other_style(f'<img><{element} style="{style}">'), style)
+        self.assertTrue(generate.other_style("<b style=float:left>"))
+        self.assertTrue(generate.other_style("<b style='color: red"))
+
+    def test_there_are_diagrams_and_every_kind_of_file(self):
+        made = generate.Generator(5, {"embeds": True}, [])
+        notes = "\n".join(made.note(number) for number in range(3000))
+        for part in ("```mermaid\n", ".pdf", ".webm", ".wav", ".png", "[[Bucket"):
+            self.assertIn(part, notes)
+        files = {path.name for path in look.SHARED.rglob("*") if path.is_file()}
+        names = [path.name for path in look.SHARED.rglob("*") if path.is_file()]
+        self.assertTrue({"Timetable.pdf", "beam.webm", "tone.wav", "lamp.png"} <= files)
+        self.assertEqual(names.count("Bucket.md"), 2)
 
     def test_only_our_own_notes_are_changed(self):
         self.assertEqual(generate.SOURCES, ("handwritten", "interactions", "links"))
@@ -253,9 +297,24 @@ class Look(unittest.TestCase):
             self.look({"a": "a"})
 
     def test_an_embed_on_the_page_only_counts_with_the_option(self):
-        self.assertEqual(self.look({"a": "EMBED @@"}), {"a": {"failures": [], "embeds": True}})
+        self.assertEqual(self.look({"a": "EMBED @@", "b": "EMBED ==@"}),
+                         {"a": {"failures": [], "embeds": 2}, "b": {"failures": [mock.ANY], "embeds": 0}})
         self.look.embeds = True
         self.assertEqual(len(self.look({"a": "EMBED @@"})["a"]["failures"]), 2)
+
+    def test_a_note_without_metadata_has_no_answer(self):
+        found = self.look({"a": "NOMETA @@", "b": "fine"})
+        self.assertEqual(found, {"a": {"no_answer": "Obsidian gave no metadata"}, "b": {"failures": []}})
+        self.assertEqual(self.obsidian.launches[-1], ["notes/a.md"])  # it got another chance
+
+    def test_an_error_that_belongs_to_no_note_is_kept(self):
+        self.assertEqual(self.look({"a": "ERROR", "b": "fine"}), {"a": {"failures": []}, "b": {"failures": []}})
+        self.assertEqual(self.look.errors, ["Error: somewhere"] * 2)  # one for each page
+
+    def test_what_is_approved_is_no_failure(self):
+        found = self.look({"a": "SHIFTED", "b": "SHIFTED ==@"})
+        self.assertEqual(found["a"], {"failures": [], "approved": "approved: positions"})
+        self.assertEqual(self.groups(found["b"]), [("metadata", "listItems", "listItems: no")])
 
     def test_many_notes_are_more_than_one_launch(self):
         with mock.patch.object(look, "A_LAUNCH", 10):
@@ -289,6 +348,30 @@ class Check(unittest.TestCase):
         save(self.captures / "metadata/x/c.json", "{1}")
         self.assertEqual(self.check()[1], ["x/b.md (html/strict-on)", "x/c.md (metadata)"])
 
+    def test_a_drawing_that_the_note_wrote_is_compared(self):
+        save(self.vault / "x/a.md", '<svg width="1"></svg>')
+        save(self.captures / "html/strict-off/x/a.html", '<p><svg width="2"></svg></p>')
+        self.assertEqual(self.check()[1], ["x/a.md (html/strict-off)"])
+
+    def test_only_what_the_judge_leaves_out_is_not_compared(self):
+        def drawn(before="", latex="x", draw="1", after=""):
+            return (f'{before}<div class="math math-block is-loaded"><mjx-container class="MathJax"><mjx-math data-latex="{latex}"><b>{draw}</b></mjx-math>'
+                    f'</mjx-container></div><div class="mermaid a"><div><svg><style>a > b {{}}</style><g>{draw}</g></svg></div></div>{after}').encode()
+
+        icon = '<div class="callout-icon"><svg class="svg-icon"></svg></div>'
+        same = look.undrawn(drawn(), ["pie"])
+        self.assertEqual(same, look.undrawn(drawn(draw="2"), ["pie"]))
+        self.assertNotIn(b"svg", same)
+        for page, diagrams in ((drawn(latex="y"), ["pie"]), (drawn(), ["graph"]), (drawn(), [None]), (drawn(after=icon), ["pie"]), (drawn(before=icon), ["pie"])):
+            self.assertNotEqual(look.undrawn(page, diagrams), same)
+        for page in (icon, '<mjx-container><mjx-math data-latex="x">1</mjx-math></mjx-container>', '<svg><g class="a"></g></svg>',
+                     '<span class="math"><mjx-container><mjx-math data-latex="x"></mjx-math></mjx-container>a</span>', '<!-- <div class="mermaid">a</div> -->',
+                     '<style><div class="mermaid">a</div></style>'):
+            self.assertEqual(look.undrawn(page.encode(), ["pie"]), page.encode())
+        # One of the note itself is recorded without a text, and keeps its place among the others.
+        two = b'<div class="mermaid"><svg>1</svg></div><div class="mermaid"><svg>2</svg></div>'
+        self.assertEqual(look.undrawn(two, [None, "pie"]), b'<div class="mermaid"><svg>1</svg></div><div class="mermaid">"pie"</div>')
+
 
 class Rounds(unittest.TestCase):
     """The whole command, except that some of the notes are given and nothing is Obsidian."""
@@ -298,7 +381,7 @@ class Rounds(unittest.TestCase):
     def setUp(self):
         self.work = in_folder(self) / "work"
         generated = generate.Generator.note
-        judge = in_folder(self) / "judge.py"
+        judge = self.judge = in_folder(self) / "judge.py"
         judge.write_text(JUDGE)
         self.command = ["run", "--work", str(self.work), "--count", "50", "--jobs", "1", "--judge", f"{sys.executable} {judge}"]
         self.corpus = in_folder(self)
@@ -306,7 +389,7 @@ class Rounds(unittest.TestCase):
         for target, name, new in (
             (generate.Generator, "note", lambda made, at: self.NOTES[at] if at < len(self.NOTES) else generated(made, at).replace("#", "")),
             (look, "Obsidian", FakeObsidian), (fuzz, "checked", lambda *_: {"pages": 1, "metadata": 1}), (fuzz, "CORPUS", self.corpus),
-            (fuzz, "judge_command", lambda args: args.judge.split()), (fuzz, "capture_notes", self.capture), (look, "A_NOTE", 5),
+            (fuzz, "capture_notes", self.capture), (look, "A_NOTE", 5),
             (fuzz, "known_groups", lambda judge: {("metadata", "listItems", "listItems: no"): [("links/a/b.md", "- a")]}),
         ):
             patch = mock.patch.object(target, name, new)
@@ -368,6 +451,47 @@ class Rounds(unittest.TestCase):
             self.assertEqual(self.fuzz()[0], 0)
         self.assertEqual(launches, [])
 
+    def test_another_judge_is_asked_again(self):
+        self.fuzz()
+        self.assertNotIn("asked again", self.fuzz()[1])
+        self.judge.write_text(JUDGE.replace("0" * 64, "1" * 64).replace('"==@" in text', 'False'))
+        status, said = self.fuzz("--known")
+        self.assertEqual(status, 0)
+        self.assertIn("asked again", said)
+        self.assertNotIn("listItems", (self.work / "report.md").read_text())
+        self.assertEqual({name.split("/")[0] for name in self.notes(self.work / "notes")}, {"tags", "no-answer"})
+
+    def test_a_judge_that_changes_meanwhile_ends_the_round(self):
+        confirm = fuzz.Round.confirm
+
+        def change(*arguments):
+            self.judge.write_text(JUDGE.replace("0" * 64, "1" * 64))
+            return confirm(*arguments)
+
+        with mock.patch.object(fuzz.Round, "confirm", change):
+            status, said = self.fuzz()
+        self.assertEqual(status, 1)
+        self.assertIn("changed meanwhile", said)
+        self.assertFalse((self.work / "report.md").exists())
+        self.assertEqual(self.fuzz()[0], 0)
+
+    def test_a_judge_without_a_fingerprint_is_refused(self):
+        self.judge.write_text("print('hello')")
+        status, said = self.fuzz()
+        self.assertEqual(status, 1)
+        self.assertIn("does not run", said)
+
+    def test_what_is_left_out_has_examples(self):
+        self.NOTES = ("EMBED @@ same\n", "EMBED\n", "SHIFTED\n", "SHIFTED ==@\n", "ERROR\n")
+        said = self.fuzz()[1]
+        self.assertIn("errors that belong to no note, such as Error: somewhere", said)
+        report = (self.work / "report.md").read_text()
+        for part in ("- 1 × option: embeds, on the page only, which differs there\n  - `\"EMBED @@ same\\n\"`",
+                     "- 1 × option: embeds, on the page only, which is the same\n  - `\"EMBED\\n\"`",
+                     "- 2 × approved: positions\n  - `\"SHIFTED\\n\"`\n  - `\"SHIFTED ==@\\n\"`", "**1 notes differ"):
+            self.assertIn(part, report)
+        self.assertRegex(report, r"\d+ × address of a real host\n  - `")
+
     def test_another_round_needs_another_folder(self):
         self.fuzz()
         status, said = self.fuzz("--seed", "2")
@@ -392,8 +516,40 @@ class Parts(unittest.TestCase):
     def test_a_note_given_by_hand_is_a_group_of_its_own(self):
         failure = {"kind": "html/strict-on", "feature": "a", "group": "b", "candidate": ""}
         groups = fuzz.by_group([("xx", [failure]), ("yyy", [failure]), ("z", [failure])], ["n", "yyy"])
-        self.assertEqual({group: [text for text, _, _ in found] for group, found in groups.items()},
+        self.assertEqual({group: [example.text for example in found] for group, found in groups.items()},
                          {("html", "a", "b"): ["z", "xx"], ("html", "a", "b", 1): ["yyy"]})
+
+    def test_every_note_counts_in_its_group_also_with_the_same_text(self):
+        failure = {"kind": "html/strict-on", "feature": "a", "group": "b", "candidate": ""}
+        [found] = fuzz.by_group([("x", [failure, failure]), ("yy", [failure]), ("x", [failure])]).values()
+        self.assertEqual([(example.text, example.notes) for example in found], [("x", 2), ("yy", 1)])
+        self.assertEqual(fuzz.notes_in(found), 3)
+
+    def test_the_confirmation_goes_on_after_a_stop(self):
+        class Judge:
+            def failures(self, root, notes):
+                if (root / fuzz.FIXTURES / "vaults.txt").read_text() != f"{look.VAULT}\n":
+                    raise AssertionError("no vault")
+                return {note: [{"approved": None}, {"approved": "why"}] for note in notes}
+
+        def capturing(command, **_):
+            save(command[command.index("--out") + 1] / "capture.json", '{"rejected": []}')
+
+        rename = pathlib.Path.rename
+        for before in (True, False):  # the stop is before the vault is in its place, or right after
+            def stopping(path, target):
+                if path.name == "vault.partial" and not before:
+                    rename(path, target)
+                if path.name == "vault.partial":
+                    raise KeyboardInterrupt
+                return rename(path, target)
+
+            work = in_folder(self)
+            with mock.patch.object(pathlib.Path, "rename", stopping), self.assertRaises(KeyboardInterrupt):
+                fuzz.capture_notes(work, Judge(), 1, {"a/1.md": "x"}, "n")
+            with mock.patch.object(fuzz.subprocess, "run", capturing):
+                found = fuzz.capture_notes(work, Judge(), 1, {"a/1.md": "x"}, "n")
+            self.assertEqual(found, {"a/1.md": {"failures": [{"approved": None}]}})
 
     def test_a_known_group_with_another_feature_is_pointed_out(self):
         self.assertEqual(fuzz.other_features("- a $x$", [("a", "- a"), ("b", "*a*")]), ["math"])
@@ -410,6 +566,17 @@ class Parts(unittest.TestCase):
         folder = in_folder(self)
         self.assertEqual(fuzz.save_notes(folder, {"a/1.md": "x", "b/1.md": "x", "b/2.md": "y"}), 2)
         self.assertEqual(fuzz.save_notes(folder, {"c/2.md": "y"}), 0)
+
+    def test_half_a_note_is_never_taken_for_one(self):
+        folder = in_folder(self)
+        with mock.patch.object(pathlib.Path, "rename", side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
+            fuzz.save_notes(folder, {"a/1.md": "all of it"})
+        self.assertEqual(list(folder.rglob("*.md")), [])
+        self.assertEqual(fuzz.save_notes(folder, {"a/1.md": "all of it"}), 1)
+        self.assertEqual([path.name for path in folder.rglob("*") if path.is_file()], ["1.md"])
+        save(folder / "a/1.md", "all")
+        with self.assertRaisesRegex(fuzz.FuzzError, "a/1.md is not the note"):
+            fuzz.save_notes(folder, {"b/1.md": "all of it"})
 
     def test_the_known_groups_come_with_the_texts_of_the_corpus(self):
         class AllFail:

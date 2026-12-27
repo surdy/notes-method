@@ -20,7 +20,8 @@ document tree are one group and probably have one cause.
 | `promote` | takes cases that pass now off the lists of known failures |
 | `accept` | adds cases that fail to those lists, and drops those that are gone |
 | `held-back` | the score of the cases that are not in the repository, and [nothing else about them](../../test-fixtures/obsidian-parity/corpus/README.md#held-back-cases) |
-| `failures --candidate NAME [--notes FILE]` | what differs first in every case, as lines of JSON, for [`tools/obsidian-fuzz`](../../tools/obsidian-fuzz/README.md), which looks for new differences |
+| `failures --candidate NAME [--notes FILE] [--like REPOSITORY]` | what differs first in every case, as lines of JSON, for [`tools/obsidian-fuzz`](../../tools/obsidian-fuzz/README.md), which looks for new differences. The cases are the same as those of `cases`; `--like` adds the fields that Obsidian uses in another repository. `approved` names what the maintainer has approved to be different, as far as [`src/approved.rs`](src/approved.rs) recognizes it |
+| `fingerprint` | the hash of this program, for the same tool |
 | `cases` | every case and whether it passes, for `check-change.sh` |
 | `guard`, `changes` | the two checks of `check-change.sh` |
 

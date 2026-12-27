@@ -2,8 +2,9 @@ use anyhow::{Context, bail, ensure};
 use clap::{Args, Parser, Subcommand};
 use notesmith_parity::candidates::{self, Candidate};
 use notesmith_parity::corpus::{self, Vault};
-use notesmith_parity::{guard, held_back, known, report};
+use notesmith_parity::{approved, guard, held_back, known, report};
 use serde_json::json;
+use sha2::{Digest, Sha256};
 use std::collections::BTreeSet;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
@@ -52,7 +53,13 @@ enum Command {
         /// Only the notes listed in this file, one `<vault>/<note>` on each line
         #[arg(long)]
         notes: Option<PathBuf>,
+        /// Also give every note the cases that this repository gives its notes, so that what is
+        /// said about one does not depend on the others
+        #[arg(long, value_name = "REPOSITORY")]
+        like: Option<PathBuf>,
     },
+    /// Print the hash of this program, which tells tools/obsidian-fuzz whether it is another one
+    Fingerprint,
     /// List all cases, one `<pass|fail> <candidate> <case>` per line
     Cases,
     /// Fail if a case has another verdict than before and acknowledged.txt does not say why
@@ -127,12 +134,21 @@ fn main() -> anyhow::Result<ExitCode> {
         );
         return Ok(check_verdicts(&changes, &acknowledged, *same_parser));
     }
+    if let Command::Fingerprint = &command {
+        let program = std::env::current_exe().context("this program")?;
+        let program = std::fs::read(&program).with_context(|| program.display().to_string())?;
+        println!("{:x}", Sha256::digest(program));
+        return Ok(ExitCode::SUCCESS);
+    }
     if let Command::HeldBack = &command {
         return score_held_back(&root);
     }
     let vaults = corpus::load(&root)?;
     match command {
-        Command::Guard { .. } | Command::Changes { .. } | Command::HeldBack => {}
+        Command::Guard { .. }
+        | Command::Changes { .. }
+        | Command::HeldBack
+        | Command::Fingerprint => {}
         Command::Report {
             examples,
             all,
@@ -164,12 +180,25 @@ fn main() -> anyhow::Result<ExitCode> {
                 print!("{}", report::diff(&vaults, candidate.as_ref(), &case)?);
             }
         }
-        Command::Failures { candidate, notes } => {
+        Command::Failures {
+            candidate,
+            notes,
+            like,
+        } => {
+            let mut used = report::used(&vaults);
+            if let Some(like) = like {
+                used.extend(report::used(&corpus::load(&like)?));
+            }
             let only = notes.map(|path| read(&path)).transpose()?;
             let chosen = Chosen {
                 candidate: vec![candidate],
             };
-            print_failures(&vaults, chosen.candidates()?[0].as_ref(), only.as_deref())?;
+            print_failures(
+                &vaults,
+                chosen.candidates()?[0].as_ref(),
+                &used,
+                only.as_deref(),
+            )?;
         }
         Command::Check => return check(&root, &vaults),
         Command::Cases => {
@@ -228,12 +257,13 @@ fn score_held_back(root: &Path) -> anyhow::Result<ExitCode> {
 fn print_failures(
     vaults: &[Vault],
     candidate: &dyn Candidate,
+    used: &BTreeSet<String>,
     only: Option<&str>,
 ) -> anyhow::Result<()> {
     let only: Option<BTreeSet<&str>> = only.map(|text| text.lines().collect());
     let mut out = std::io::stdout().lock();
     for vault in vaults {
-        let single = report::Single::new(vault, candidate);
+        let single = report::Single::new(vault, candidate, used);
         for document in vault.documents.iter().filter(|note| vault.is_case(note)) {
             let note = format!("{}/{}", vault.name, document.path);
             if only.as_ref().is_some_and(|only| !only.contains(&*note)) {
@@ -252,6 +282,7 @@ fn print_failures(
                         "path": found.path,
                         "obsidian": found.obsidian,
                         "candidate": found.candidate,
+                        "approved": single.is_approved(document, case).then_some(approved::WHY),
                     })
                 })
                 .collect();

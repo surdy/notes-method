@@ -90,6 +90,20 @@ class Refresh(unittest.TestCase):
         self.assertEqual(self.refresh("--work", str(self.work)), (2, []))
         self.assertEqual((self.work / "mine").read_text(), "mine")
 
+    def test_the_work_is_apart_from_captures_and_vaults(self):
+        captures = self.fixtures / "captures"
+        (self.root.parent / "link").symlink_to(captures)
+        before = sorted(self.root.rglob("*"))
+        for work in (captures, captures / "one", captures / "one/work", self.fixtures, self.root, self.root / "notes", self.root / "notes/one",
+                     self.root / "notes/two/work", self.root.parent / "link", captures / "../captures", "/"):
+            self.assertEqual(self.refresh("--work", str(work), "notes/one"), (2, []), work)
+            self.assertEqual(sorted(self.root.rglob("*")), before)
+        self.refresh()
+        self.assertEqual(self.refresh("--work", str(captures)), (2, []))
+        self.assertEqual(self.captured(), ["one", "two"])
+        # A name that only begins in the same way is another folder.
+        self.assertEqual(self.refresh("--work", str(self.root / "notes/one-work"), "notes/one")[0], 0)
+
     def test_what_it_does_not_know_is_refused(self):
         for arguments in (["--jobs"], ["--work"], ["--other"], ["notes/three"]):
             code, calls = self.refresh(*arguments)

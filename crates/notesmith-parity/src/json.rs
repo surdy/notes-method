@@ -25,6 +25,23 @@ pub enum Json {
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Text(Vec<u8>);
 
+impl Text {
+    pub fn from_utf16(units: &[u16]) -> Self {
+        let mut bytes = Vec::with_capacity(units.len());
+        for char in char::decode_utf16(units.iter().copied()) {
+            match char {
+                Ok(char) => bytes.extend(char.encode_utf8(&mut [0; 4]).bytes()),
+                Err(half) => {
+                    let unit = half.unpaired_surrogate();
+                    let tail = |bits: u16| 0x80 | (bits & 0x3f) as u8;
+                    bytes.extend([0xe0 | (unit >> 12) as u8, tail(unit >> 6), tail(unit)]);
+                }
+            }
+        }
+        Self(bytes)
+    }
+}
+
 impl From<&str> for Text {
     fn from(text: &str) -> Self {
         Self(text.as_bytes().to_vec())

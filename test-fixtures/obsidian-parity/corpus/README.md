@@ -47,7 +47,7 @@ cargo run -p notesmith-parity -- report --only callouts
 | `gfm` | those examples in the [GitHub Flavored Markdown specification 0.29](https://github.github.com/gfm/) that are not in `commonmark`, by GitHub, based on the one by John MacFarlane ([spec.txt](https://github.com/github/cmark-gfm/blob/0.29.0.gfm.13/test/spec.txt)) | [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/) |
 | `handwritten` | written for this project | that of this repository |
 | `interactions`, `links` | written for this project. The pictures, sounds, videos and PDFs were made with a script, from drawn shapes, a tone and test patterns, and have no metadata but the names of the encoders | that of this repository |
-| `fuzz` | found by [`tools/obsidian-fuzz`](../../../tools/obsidian-fuzz/README.md), which writes notes at random and changes those of `handwritten`, `interactions` and `links`, and then shortens them. What is in `shared` was written for this project, the picture and the tone by a script | that of this repository |
+| `fuzz` | found by [`tools/obsidian-fuzz`](../../../tools/obsidian-fuzz/README.md), which writes notes at random and changes those of `handwritten`, `interactions` and `links`, and then shortens them. What is in `shared` was written for this project, the picture, the tone, the film and the PDF by a script | that of this repository |
 
 **Changes to the specifications**: every example is a file of its own, `→` is a tab, and the
 expected HTML is left out. Obsidian's answers in `../captures/commonmark` and `../captures/gfm`
