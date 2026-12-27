@@ -5,12 +5,13 @@
 //! there if the YAML is a mapping that is not empty, while the section `yaml` always is.
 
 use crate::address::{file_in_vault, in_vault, meaning, part, shown};
+use crate::chars::is_white_space;
 use crate::footnote::{self, Footnotes, lower_case};
 use crate::properties::{Data, List, Mapping, Properties};
 use crate::source::{Steps, offset};
 use crate::wikilink::{self, Wikilink};
 use crate::yaml::{self, Stop};
-use crate::{Budget, Document, Kind, NoFiles, NodeId, Refusal, Resolver};
+use crate::{Document, Kind, NoFiles, NodeId, Refusal, Resolver};
 use std::borrow::Cow;
 use std::ops::Range;
 
@@ -664,12 +665,6 @@ fn extract_with<'s>(
     Ok(metadata)
 }
 
-/// For each text of the properties that can be a link. They are short.
-const LINK_BUDGET: Budget = Budget {
-    steps: 1 << 12,
-    ..crate::BUDGET
-};
-
 /// How many bytes are looked at for the properties of a note that is only YAML, and why it has none. For tests that the
 /// time grows linearly, so there is no limit on the bytes, which would hide it.
 #[doc(hidden)]
@@ -822,33 +817,25 @@ fn push_digits(text: &mut String, number: usize) -> Result<(), Stop> {
     Ok(())
 }
 
-/// If all of a text is a link, as `links/link-properties/text-with-more` and `embed` are not. It is read like a note,
-/// so there is only one rule for what a link is.
+/// If all of a text is a link, as `links/link-properties/text-with-more` and `embed` are not. Obsidian does not read it like
+/// the text of a note: nothing in it is an escape, an entity or a mark, and brackets need no pairs. By captures that are not
+/// in the corpus yet.
 fn whole_link(text: &str, steps: &mut Steps) -> Result<Option<[String; 2]>, Refusal> {
-    if !text.starts_with('[') || !text.ends_with([']', ')']) {
-        return Ok(None);
-    }
-    let mut own_steps = Steps::default();
-    let note = crate::parse_within(text, LINK_BUDGET, &mut own_steps);
-    steps.add(usize::try_from(own_steps.count()).unwrap_or(usize::MAX));
-    let note = match note {
-        Ok(note) => note,
-        Err(Refusal::OutOfMemory) => return Err(Refusal::OutOfMemory),
-        Err(_) => return Ok(None),
-    };
-    let only = |id| {
-        let child = note.first_child(id)?;
-        (note.span(child) == (0..text.len())).then_some(child)
-    };
-    let inside = only(note.root()).filter(|id| note.kind(*id) == Kind::Paragraph);
-    let inside = inside.and_then(only);
-    let Some(id) = inside.filter(|id| matches!(note.kind(*id), Kind::Wikilink | Kind::Link)) else {
-        return Ok(None);
-    };
-    let Some(found) = link(&note, id)? else {
-        return Ok(None);
-    };
+    let is_wikilink = text.starts_with("[[") && text.ends_with("]]") && text.len() > "[[]]".len();
     let mut own = [String::new(), String::new()];
+    let found = if is_wikilink {
+        steps.add(text.len());
+        let Wikilink { link, shown, .. } = Wikilink::read(text)?;
+        [link, shown]
+    } else {
+        let Some((shown, address)) = markdown_link(text, steps) else {
+            return Ok(None);
+        };
+        let Some(address) = file_in_vault(address)? else {
+            return Ok(None);
+        };
+        [address.into(), shown.into()]
+    };
     for (own, text) in own.iter_mut().zip(found) {
         match text {
             Cow::Owned(text) => *own = text,
@@ -856,6 +843,55 @@ fn whole_link(text: &str, steps: &mut Steps) -> Result<Option<[String; 2]>, Refu
         }
     }
     Ok(Some(own))
+}
+
+/// The text and the address, if all of it is `[text](address "title")`. The first `](` counts with which it is one.
+fn markdown_link<'t>(text: &'t str, steps: &mut Steps) -> Option<(&'t str, &'t str)> {
+    let inside = text.strip_prefix('[')?.strip_suffix(')')?;
+    let inside = inside.trim_end_matches(is_white_space);
+    let line = inside.find(['\n', '\r', '\u{2028}', '\u{2029}']);
+    steps.add(text.len());
+    for (at, _) in inside.match_indices("](") {
+        // What is before the address is on one line.
+        if steps.are_too_many() || line.is_some_and(|line| line < at) {
+            return None;
+        }
+        let (shown, rest) = inside.split_at_checked(at)?;
+        let rest = rest.get("](".len()..)?.trim_start_matches(is_white_space);
+        if let Some(bracketed) = rest.strip_prefix('<') {
+            let end = bracketed.find('>');
+            steps.add(end.unwrap_or(bracketed.len()));
+            let (address, title) = bracketed.split_at_checked(end.unwrap_or_default())?;
+            if end.is_some() && is_title(title.get(1..)?, steps) {
+                return Some((shown, address));
+            }
+        }
+        let end = rest.find(is_white_space).unwrap_or(rest.len());
+        steps.add(end + 1);
+        let (address, title) = rest.split_at_checked(end)?;
+        if !address.contains('"') && is_title(title, steps) {
+            return Some((shown, address));
+        }
+    }
+    None
+}
+
+/// Whether that can be behind an address: nothing, or white space and one word, or a text in quotes or in `(…)`.
+fn is_title(text: &str, steps: &mut Steps) -> bool {
+    let title = text.trim_start_matches(is_white_space);
+    if title.is_empty() || title.len() == text.len() {
+        return text.is_empty();
+    }
+    let word = title.find(is_white_space).unwrap_or(title.len());
+    steps.add(text.len() - title.len() + word);
+    let end = match title.chars().next() {
+        Some(mark @ ('"' | '\'')) => mark,
+        Some('(') => ')',
+        _ => return word == title.len(),
+    };
+    let quoted = title.get(1..).and_then(|inside| inside.find(end));
+    steps.add(quoted.unwrap_or(title.len()));
+    word == title.len() || quoted.is_some_and(|at| at + 2 == title.len())
 }
 
 /// Where it leads, and its text. None if that is out of the vault.
@@ -1035,10 +1071,10 @@ impl Shift {
         })
     }
 
-    /// A character that would be cut in two is left out.
-    fn move_back(&self, source: &str, at: usize) -> usize {
+    /// Also returns 1 if it is in the middle of a character of two UTF-16 units, and then the place is that of the character.
+    fn move_back(&self, source: &str, at: usize) -> (usize, u32) {
         if !self.line.contains(&at) && at != self.line.end {
-            return at;
+            return (at, 0);
         }
         let before = source.get(self.line.start..at).unwrap_or_default();
         let mut units = 0;
@@ -1046,7 +1082,8 @@ impl Shift {
             units += it.len_utf16();
             units >= self.length
         });
-        self.line.start + start.map_or(0, |(at, _)| at)
+        let more = offset(units.saturating_sub(self.length));
+        (self.line.start + start.map_or(0, |(at, _)| at), more)
     }
 }
 
@@ -1090,12 +1127,16 @@ impl<'s> Points<'s> {
         shift: Option<&Shift>,
     ) -> (Position, &'s str) {
         let source = note.source(note.root());
-        let place = |at| shift.map_or(at, |shift| shift.move_back(source, at));
-        let (start, end) = (place(span.start), place(span.end));
-        let position = Position {
+        let place = |at| shift.map_or((at, 0), |shift| shift.move_back(source, at));
+        let ((start, before), (end, more)) = (place(span.start), place(span.end));
+        let mut position = Position {
             start: self.point(start),
             end: self.point(end),
         };
+        for (point, more) in [(&mut position.start, before), (&mut position.end, more)] {
+            point.column += more;
+            point.offset += more;
+        }
         (position, source.get(start..end).unwrap_or_default())
     }
 

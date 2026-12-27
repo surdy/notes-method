@@ -193,6 +193,11 @@ fn block_texts() {
     check("|\n  b\n   \n  c", r#""b\n \nc\n""#);
     check("|", "\"\"");
     check("|1\n  \n \n", "\"\"");
+    // A single line of spaces counts, by captures that are not in the corpus yet.
+    check("|+\n   ", r#""\n""#);
+    check(">+\n   ", r#""\n""#);
+    check("|+\n", r#""""#);
+    check("|\n   ", r#""""#);
     check("|+1\n  \n\n", r#""\n\n""#);
     check("|\n b\n   \n", r#""b\n  \n""#);
     check(
@@ -1240,7 +1245,6 @@ fn links() {
         "\"[[target\"",
         "https://example.com",
         // No capture.
-        "\"[[a]] [[b]]\"",
         "\"[a](https://example.com)\"",
         "\"[a]\"",
         "\"[a](b) \"",

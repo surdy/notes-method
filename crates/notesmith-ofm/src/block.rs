@@ -1001,8 +1001,9 @@ fn paragraph(
     let is_apart = below.is_none_or(|below| below.start == below.text_end);
     if let [line] = lines {
         // The block before it has this id, also if that is the frontmatter, by `block-ids/boundary-caret-after-frontmatter`.
-        // Unless the line below has something in it, be it one space, which makes this a paragraph like any other. Without a block before it is text, by `block-ids/boundary-alone`, or else names the item or the quote that it is in. After
-        // white space it is in a paragraph of its own, by `block-ids/boundary-caret-indented-after-paragraph`.
+        // Without a block before it is text, by `block-ids/boundary-alone`, or else names the item or the quote that it is
+        // in. After white space it is in a paragraph of its own, by `block-ids/boundary-caret-indented-after-paragraph`, and
+        // so it is if the line below has white space and nothing else, by captures that are not in the corpus yet.
         if is_apart && tag::is_block_id(line.text(source), steps) {
             if tree.last().is_some() || !tree.is_outermost() {
                 tree.leaf(Kind::BlockId, line.start, line.text_end);

@@ -144,6 +144,10 @@ pub(crate) fn shown<'s>(note: &Document<'s>, link: NodeId) -> Result<Cow<'s, str
     }
     let mut all = String::new();
     each_shown(note, link, &mut |text| push(&mut all, text).map(|()| true))?;
+    // A line ending at its end is none of it, by captures that are not in the corpus yet.
+    if all.ends_with('\n') {
+        all.pop();
+    }
     Ok(all.into())
 }
 

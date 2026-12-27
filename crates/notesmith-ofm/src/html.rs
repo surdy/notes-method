@@ -803,6 +803,14 @@ impl Writer<'_> {
             // Whoever draws it finds the LaTeX there. The class is what Obsidian adds when it has drawn it.
             Kind::Math { is_display } => {
                 self.code = Code::Maths;
+                // Unlike a text, it has to be the next node itself, and not the first of what is in that.
+                let first = self
+                    .note
+                    .parent(id)
+                    .and_then(|it| self.note.first_child(it));
+                if self.trim == Trim::Text || first == Some(id) {
+                    self.trim = Trim::No;
+                }
                 self.html.push(if is_display {
                     r#"<span class="math math-block is-loaded">"#
                 } else {
@@ -1598,6 +1606,13 @@ impl Writer<'_> {
         match self.code {
             Code::Block => return self.html.push_text(text),
             Code::Coloured => return self.html.push_coloured(text),
+            // The white space at its start goes after a line break, by captures that are not in the corpus yet.
+            Code::Maths if self.trim != Trim::No => {
+                self.trim = Trim::No;
+                return self
+                    .html
+                    .push_maths(text.trim_start_matches(is_white_space));
+            }
             Code::Maths => return self.html.push_maths(text),
             Code::No | Code::Span => {}
         }

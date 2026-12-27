@@ -6,9 +6,9 @@ use notesmith_ofm::metadata::{Link, Position, extract};
 use notesmith_ofm::{Kind, NoFiles, parse};
 
 /// Without what is there each time.
-fn page(source: &str) -> String {
+fn page(source: &str, strict_line_breaks: bool) -> String {
     let options = Options {
-        strict_line_breaks: true,
+        strict_line_breaks,
         ..Options::default()
     };
     let mut page = write(&parse(source).unwrap(), "a.md", &options, &NoFiles).unwrap();
@@ -56,7 +56,7 @@ fn found(source: &str) -> String {
 
 #[track_caller]
 fn check(source: &str, expected: &str, expected_found: &str) {
-    assert_eq!(page(source), expected, "{source:?}");
+    assert_eq!(page(source, true), expected, "{source:?}");
     assert_eq!(found(source), expected_found, "{source:?}");
 }
 
@@ -696,6 +696,95 @@ fn labels_with_white_space_around() {
     );
 }
 
+/// Without strict line breaks, it loses its white space at the start, like any node there.
+#[test]
+fn maths_behind_a_line_break() {
+    assert_eq!(
+        page("a\n$$ x $$", false),
+        "<p>a<br>\n<span class=\"$$\">x </span></p>"
+    );
+    assert_eq!(
+        page("a  \n$$ x $$", false),
+        "<p>a<br>\n<span class=\"$$\">x </span></p>"
+    );
+    assert_eq!(
+        page("a\n$$\tx$$", false),
+        "<p>a<br>\n<span class=\"$$\">x</span></p>"
+    );
+    assert_eq!(
+        page("a\n$$ $$ b", false),
+        "<p>a<br>\n<span class=\"$$\"></span> b</p>"
+    );
+    assert_eq!(
+        page("a\n $$ x $$", false),
+        "<p>a<br>\n<span class=\"$$\"> x </span></p>"
+    );
+    assert_eq!(
+        page("a\n*$$ x $$*", false),
+        "<p>a<br>\n<em><span class=\"$$\"> x </span></em></p>"
+    );
+    assert_eq!(
+        page("a\n%%c%%$$ x $$", false),
+        "<p>a<br>\n<span class=\"$$\"> x </span></p>"
+    );
+    assert_eq!(
+        page("a\n$$\u{a0}x$$", false),
+        "<p>a<br>\n<span class=\"$$\">x</span></p>"
+    );
+}
+
+#[test]
+fn texts_of_links_that_end_with_a_line_ending() {
+    check(
+        "[a\n](b)",
+        "<p><a href=\"b\" data-href=\"b\" class=\"internal-link\">a\n</a></p>",
+        "[a\n](b)=a@0-7",
+    );
+    check(
+        "[a  \n](b)",
+        "<p><a href=\"b\" data-href=\"b\" class=\"internal-link\">a<br>\n</a></p>",
+        "[a  \n](b)=a@0-9",
+    );
+    check(
+        "[\n](b)",
+        "<p><a href=\"b\" data-href=\"b\" class=\"internal-link\">\n</a></p>",
+        "[\n](b)=@0-6",
+    );
+    check(
+        "[\\\n](b)",
+        "<p><a href=\"b\" data-href=\"b\" class=\"internal-link\"><br>\n</a></p>",
+        "[\\\n](b)=@0-7",
+    );
+    check(
+        "[*a*\n](b)",
+        "<p><a href=\"b\" data-href=\"b\" class=\"internal-link\"><em>a</em>\n</a></p>",
+        "[*a*\n](b)=a@0-9",
+    );
+    check(
+        "[\na](b)",
+        "<p><a href=\"b\" data-href=\"b\" class=\"internal-link\">\na</a></p>",
+        "[\na](b)=\na@0-7",
+    );
+    check(
+        "[a\n b](b)",
+        "<p><a href=\"b\" data-href=\"b\" class=\"internal-link\">a\nb</a></p>",
+        "[a\n b](b)=a\n b@0-9",
+    );
+    check(
+        "[ a ](b)",
+        "<p><a href=\"b\" data-href=\"b\" class=\"internal-link\"> a </a></p>",
+        "[ a ](b)= a @0-8",
+    );
+}
+
+#[test]
+fn places_in_the_middle_of_a_character() {
+    check("%%🙂 #a", "", "#a@3-5");
+    check("%%🙂[[a]]", "", "🙂[[a=a@2-7");
+    check("  %%🙂[[a]]", "", "%%🙂[=a@2-7");
+    check(" %%🙂[[a]]", "", "%🙂[[=a@2-7");
+}
+
 #[test]
 fn lines_of_a_definition_of_a_footnote() {
     check(
@@ -878,13 +967,10 @@ fn the_tree_has_the_true_places_in_a_comment() {
         assert_eq!(original(source), wrong, "{source:?}");
     }
     assert_eq!(note_of("%%#a", Kind::Tag), "#a");
-    // A wide character counts twice. One that would be cut in two is left as a whole, as a guess.
-    assert_eq!(original("%%🙂[[a]]"), "🙂[[a");
-    assert_eq!(original("%%🙂b[[a]]"), "🙂b[[a");
 }
 
-/// Below the title of a callout in another one, Obsidian's places are before the line or below zero. Here they are the true ones, on
-/// purpose: the design says why.
+/// Below the title of a callout in another one, Obsidian's places are before the line or below zero. Here they are the true ones,
+/// as decided: the design says why.
 #[test]
 fn places_below_the_title_of_a_callout_in_a_callout() {
     for source in [">>[!a] a\n[[l]]", ">>[!a] a\n>[[l]]", ">>[!a] a\n>>[[l]]"] {
@@ -894,5 +980,56 @@ fn places_below_the_title_of_a_callout_in_a_callout() {
         assert_eq!(link.original, "[[l]]", "{source:?}");
         let start = source.find("[[l").unwrap();
         assert_eq!(link.position.start.byte as usize, start, "{source:?}");
+    }
+}
+
+/// A text of the properties that is a link, with where it leads and its text. Nothing in it is an escape or a mark.
+#[test]
+fn links_in_the_properties() {
+    for (value, expected) in [
+        ("[a](b) [c](d)", Some(("b)", "a"))),
+        ("[a](b) and [c](d)", Some(("d", "a](b) and [c"))),
+        ("[a](b c d)", None),
+        ("[a](b  c)", Some(("b", "a"))),
+        ("[*x*](a)", Some(("a", "*x*"))),
+        ("[a]b](c)", Some(("c", "a]b"))),
+        ("[[a]](b)", Some(("b", "[a]"))),
+        ("[](a(b)", Some(("a(b", ""))),
+        ("[a]()", None),
+        ("[a]( b)", Some(("b", "a"))),
+        ("[a](b%zz(d)", Some(("b%zz(d", "a"))),
+        ("[a](b%20c(d)", Some(("b c(d", "a"))),
+        ("[a](<b c)", Some(("<b", "a"))),
+        ("[a](https://x.y(z)", None),
+        ("[&amp;](b(c)", Some(("b(c", "&amp;"))),
+        ("[a](b\\nc)", Some(("b", "a"))),
+        ("[a\\nb](c(d)", None),
+        ("[a](<b>c)", Some(("<b>c", "a"))),
+        ("[a](<b> c)", Some(("b", "a"))),
+        ("[a](b \\\"c d\\\")", Some(("b", "a"))),
+        ("[a](b (c d))", Some(("b", "a"))),
+        ("[a](b \\\"c d)", None),
+        ("[a](b \\\"c\\\" d)", None),
+        ("[a](b \\\"c \\\"d\\\")", None),
+        ("[a](b\\\"c d\\\")", None),
+        ("[a](<b c> \\\"d e\\\")", Some(("b c", "a"))),
+        ("[a](<>)", None),
+        ("[a](b c](d)", Some(("b", "a"))),
+        ("[a](b (c)", Some(("b", "a"))),
+        ("[a](\\\"b\\\")", None),
+        ("[[a]] [[b]]", Some(("a]] [[b", "a]] [[b"))),
+        ("[[a[[b]]", Some(("a[[b", "a[[b"))),
+        ("[[a]]b]]", Some(("a]]b", "a]]b"))),
+        ("[[a\\nb]]", Some(("a\nb", "a\nb"))),
+        ("[[]]", None),
+        ("[[]]]", Some(("]", "]"))),
+        ("[a](b)\\n", None),
+    ] {
+        let source = format!("---\na: \"{value}\"\n---\nx");
+        let note = parse(&source).unwrap();
+        let metadata = extract(&note, "a.md", &NoFiles).unwrap();
+        let mut links = metadata.frontmatter_links.iter();
+        let found = links.next().map(|it| (&*it.link, &*it.shown));
+        assert_eq!(found, expected, "{value:?}");
     }
 }
