@@ -48,7 +48,7 @@ These are the cases of 10 that are known:
 | 16 | a block of code with the language `base` or `query` | a live table, or a live list of what a search finds | the text of the block, as code |
 | 17 | only with strict line breaks on: a web address in capitals that begins a line below another one, which does not end with two spaces or a `\`, with formatting, a link or another address right behind it, such as `HTTP://EXAMPLE.COM[[Note]]` | no link for the address; what is behind it works | all of it is plain text |
 | 18 | half of a character in the properties, written as a code, such as `"\ud83d"`, which is the first half of an emoji | keeps the half, which cannot be shown | has the sign `�` in its place |
-| 19 | a task with a status that is neither open nor done, such as `- [/]` | its box has a tick | its box has a dash |
+| 19 | a task that is not done but has something in its box, such as `- [/]` or `- [?]` | its box has a tick | its box has a dash; done and cancelled ones, `- [x]` and `- [-]`, have the tick |
 
 ### Tasks
 
@@ -57,7 +57,7 @@ What counts as a task will be **as in Obsidian**. This is a change from Notesmit
 - **New:** tasks in numbered lists, with `*` or `+`, in quotes and callouts, with `` `code` `` in their line, and with a tab where a space is usual. They will also be in dashboards and counts.
 - **Gone:** tasks in comments, in HTML and in formulas; lines that are indented so far that they are code or go on with the text before; and those with most emoji in the box, such as `- [🎉]`. A few old signs such as `☀` still work there.
 
-Notesmith's own statuses and inline fields, `[key:: value]`, stay. A click on a box does what it does today: `[/]` becomes done, and what is done or cancelled becomes open. Obsidian does not have those. Only a field that is really something else no longer counts, such as the link `[[a:: b]]`, or `\[a:: b]`, where the backslash says that it is text.
+Notesmith's own statuses and inline fields, `[key:: value]`, stay. In the reading view a click does what it does today: `[/]` becomes done, and what is done or cancelled becomes open. Obsidian does not have those. Only a field that is really something else no longer counts, such as the link `[[a:: b]]`, or `\[a:: b]`, where the backslash says that it is text.
 
 ## Why these were chosen
 
@@ -84,7 +84,7 @@ Notes come from many places: shared vaults, clipped web pages, agents. Notesmith
 17. **Addresses in capitals.** Obsidian reads such a line in two ways. With strict line breaks off, which is how it comes, and in its own index, what is right behind the address belongs to it, and Notesmith does the same. Only with the setting on, and after an ordinary line ending, it reads the line in another way. To copy both, Notesmith would have to read such notes twice, for something that hardly ever occurs.
 
 18. **Half a character.** The language that Notesmith is written in keeps only text that is valid, and half a character is not. No program shows it as anything useful. Only the page and the index have the sign; the file keeps what was written.
-19. **Tasks in between.** A tick says "done", and a click on such a box is what makes it done. The editor has the dash already, so both views agree.
+19. **Tasks in between.** A tick says "done", and a click on such a box is what makes it done. The editor has the dash already for the statuses that Notesmith knows, such as `[/]`.
 
 **Tasks** follow Obsidian because the page and the lists of tasks must agree. Today a box can be visible that the lists do not know, and a hidden line can count as a task. With one rule for both, each box that can be clicked is a task, and each task can be seen. Whoever uses a vault in both apps finds the same tasks.
 
@@ -92,7 +92,7 @@ Notes come from many places: shared vaults, clipped web pages, agents. Notesmith
 
 When the app changes over, some things of Obsidian will still be missing. They were left for later, each as work of its own, because they need large libraries or looser rules in the app:
 
-- **Formulas and Mermaid diagrams** are shown as code, as today.
+- **Formulas and Mermaid diagrams** are not drawn, as today. What was written is shown instead.
 - **PDF files** in a note are a card with the name, without a viewer.
 
 ## Limits
