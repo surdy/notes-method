@@ -1689,16 +1689,8 @@ fn an_address_that_is_the_text_has_no_label() {
         &[href(other), label(other), to.into(), "</a>".into()],
     );
 
-    // Guesses. The text counts and not its marks, and the address as the page has it.
+    // Guesses: of a reference, and the address as the page has it.
     check(&format!("[{to}]\n\n[{to}]: {to}"), &plain);
-    check(
-        &format!("[https://*example*.com/&#97;]({to})"),
-        &[
-            href(to),
-            end.into(),
-            "https://<em>example</em>.com/a</a>".into(),
-        ],
-    );
     let (address, on_page) = ("a:b?c&d&e", "a:b?c&amp;d&amp;e");
     let same = [href(on_page), end.into(), format!("{on_page}</a>")].concat();
     check(

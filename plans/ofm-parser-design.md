@@ -81,6 +81,7 @@ Found in the captures, by #316. `tools/ofm-compare` compares each byte with them
 - **Code** has a button for copying in its `pre`. A language of ASCII letters, digits, `_` and `-` is
   a class in lower case, whether or not Obsidian knows it. Any other is `language-none`, and keeps
   its name beside that. So no list of languages is needed.
+- White space at the end of a class goes, also U+00A0, U+3000 and U+FEFF (#323): a language of only U+00A0 has the class `language-`, and `a` with one behind it is `a`.
 - **U+00A0 in code** with a language becomes a space, because Obsidian colours it. Without one it stays.
 - **Colours of code** are not written. The judge does not count them (`code-highlighting`), and
   programs that make them are large. **Decided: the library has no highlighter.** Whether Notesmith
@@ -179,8 +180,9 @@ The syntax is that of remark-parse 8, see "Inlines". From the captures:
   scheme left: `java%09script:x` is the name of a file, and Obsidian has it in the same way
   (`links/boundary-link-javascript-written-otherwise`). For addresses of the vault, which stand as they are, all
   characters up to the space are left out before it is asked. `aria-label` keeps such an address, as in Obsidian.
-- **An external link whose text is its address has no `aria-label`**, by a capture that comes with batch 5 of #309,
-  like the other answers of this paragraph. What counts is the address as the page has it. `[a][^1]` is text, and no
+- **An external link that starts with its address has no `aria-label`** (#323): its first text has to be the same as the address on the page, and what else is in it does not count:
+  `[a:b*c*](a:b)` and `[a:b^[]](a:b)` have none, and `[*a:b*](a:b)`, `[^[]a:b](a:b)` and `[a:b[c]](a:b)` have one. An entity, an escape or a comment ends that text, so `[a&#58;b](a:b)` has one, and `[a:b&amp;](a:b)` has none.
+  A comment before it does not count. Without strict line breaks a line ending is the end of a text too, so there `[a:b`, `c](a:b)` has none. `[]()` has none, and `[^[]]()` one. `[a][^1]` is text, and no
   reference, and its second bracket starts no link either: `[a][^1](b)` is all text (#323). An item starts with the first block that the page shows, so a definition before it leaves no line ending.
 - **Of two paths of the same length Obsidian takes one or the other**, as two captures of one note show. Here it is
   the first in the alphabet. No case can ask for it.
@@ -430,7 +432,7 @@ folder are in `autolinks/`.
   not the last. What it ends with depends on what follows: `a@b.cd.` keeps the full stop before a space
   (`boundary-bare-mail-then-mark`) or a line ending, but not at the end of the paragraph, and `a@b.cd-` is no link
   there. The end of the paragraph is by remark-parse 8 alone.
-- **`aria-label`**, as in links, is there if the page adds a scheme, or if the address is not the shown text.
+- **`aria-label`**, as in links, is there if the page adds a scheme, or if the address is not the first text.
 - **None** in the text of a link or a reference, between `<a …>` and `</a>`, and in the text of an image.
 - **A `==` ends one only in a highlight**, because what is in that is read on its own. An address that starts first has
   the marks in it.
@@ -803,7 +805,8 @@ A base (`.base`) has a card, where Obsidian has a table with a toolbar (`embed-f
 - **Each is a page of its own within the element**: its footnotes are at its end, with other ids for each embed, its links start at its folder, and nothing that it defines or leaves open is known outside, nor the other way round.
   Its title is the name of the file, and empty if the link has a `#`. With nothing but a table it has the direction of a page of that.
 - **A part is a page of only its text.** From `#a#b`, each name is looked for behind the heading before and at a deeper level, but not only below it, and the last one counts, up to the next heading of its level or above. Only headings in no quote and no list count. Names are
-  the same if their words are, in any case. Punctuation is between words, but not `-`, `'` and `_`, nor signs like `«` and `–`. `#^a` is the last block with that id. An item has all that is in it, and is a list of its own, but an id on an item in a quote is that of the whole quote, also in the metadata. An id in a footnote shows nothing. Behind a heading, `^a` is the name of a heading.
+  the same if their words are, in any case. Punctuation is between words, but not `-`, `'` and `_`, nor signs like `«` and `–`. `#^a` is the first item with that id, wherever other blocks with it are, and if there is none the last block (#323). An item has all that is in it, and is a list of its own, but an id on an item in a quote is that of the whole quote, also in the metadata.
+  **It has all of its first line, from the first character that is no space on** (#323): of `- - b ^a` it has both lists, and of `- a` with `  > - b ^a` below it has the quote too. An id in a footnote shows nothing. Behind a heading, `^a` is the name of a heading.
 - **What is not there shows the whole note**, and so does an empty name.
 - **Five notes can be in one another.** What the fifth embeds is a card, also a picture. Nothing else ends notes that embed themselves, so a note with 10 embeds of itself would have 100,000 of them on its page, and one with 100 ten thousand million.
 
@@ -831,8 +834,6 @@ What no capture says, with texts that would. `Harbour` has the headings `# Boats
 |---|---|
 | A name of no words is none | `![[Harbour#:#Boats]]` |
 | ASCII punctuation is between words, but for `-`, `'` and `_` | headings `it's 2.5` and `a, b (c) + d/e = "f"!`: `![[Signs#it's 2 5]]` `![[Signs#a b c d e f]]`; heading `a - b`: `![[Signs#a b]]` |
-| The last of two with one id counts, also if one names an item | `- a ^same`, a blank line, `b ^same`; the same two the other way round |
-| A quote in an item is no block, so an id in it is that of its own item | `- a`, a blank line, `  > - b ^c`, `  > - d`: `![[Both#^c]]`, and `blocks` in its metadata |
 | A table alone has the direction of its first letter | only a table with `1`, `א` and `a` in its first row; with `a` and `א` |
 | Numbers from 10³⁰⁹ on are `Infinity` | `![[b.png\|9…9]]` with 310 nines |
 
@@ -982,6 +983,7 @@ remark-parse 8 can read some, but differs, and it is not what these rules are fr
   a definition and a heading with a line below. A comment does not. Behind a blank line, or if nothing at all is behind the `:`, not even a space, a line has to be four columns in.
   Four columns are taken off each line. Blank lines at the end are not in it. **Blank is only what those four columns take away** (#323): with a fifth space the line belongs to the definition, and one of U+00A0 is a text like any other.
   That a table starts is not seen if the line has only one `|`, at its start, behind spaces or not.
+- **A `!` before `[^` starts no reference to an image** (#323): `![^a][b]` is a `!`, a reference to the footnote `a` and a link. `![^a](b)` is an image.
 - **`^[…]` is a footnote with its text in place.** Pairs of brackets count, a backslash hides one, and code is looked over. Links, maths and comments are not. A backtick without an end hides all that is behind it. If it is none, its `[` can start a link: ``^[`](b)`` (#323).
   What is in it is read on its own. All brackets of a block are read at once, and again if one starts in what was code then, eight times at most.
 
@@ -995,7 +997,7 @@ remark-parse 8 can read some, but differs, and it is not what these rules are fr
   A `^[…]` in a `^[…]` has as its label the next number, from 1, that no definition has as its label. The list is in the order in which they first come.
   In a definition of the second list the references are as usual, so its ids can be there twice.
   A definition that is in both has the links of the first list in the second one too, and then one more with `↩`, however often it is referred to in there, by five captures that are not in the corpus yet.
-  Behind a list or code, the first stand on a line of their own and the last in a paragraph.
+  Behind a list or code, the first stand on a line of their own and the last in a paragraph. **A comment that is a block counts there as one that shows nothing** (#323), so a text before it is a paragraph.
   Only what the first list refers to is in the second: a `^[…]` in there gets the next number, and leads nowhere (`large-inputs/boundary-nested-inline-footnotes-300`).
 - The ids end with 16 hexadecimal digits, which Obsidian draws for each page. Here they are an option. **For #325: whoever shows several pages at once must give each another number**, or links lead to the footnotes of
   another page. The ids of the second list have none, not in Obsidian either.
@@ -1014,6 +1016,8 @@ By the captures in `handwritten/properties`, `handwritten/frontmatter` and `link
 - **Values are those of YAML 1.2.** `yes`, `on`, `1_000`, dates and times are texts, `010` is 10, `0x1F` is 31, and -0 stays that.
 - **A mistake anywhere, or a key that is there twice, and the note has no properties.** So it is if the YAML is empty, a list or one text.
   A no-break space is no white space, and a tab does not indent.
+- **A byte order mark at the start is not in them** (#323), and a `---` right behind it starts the document instead of ending the properties. Only blank lines and comments can be before that line, each also behind a mark. Behind the `---` there can be a comment, an anchor, a tag
+  or a value, but no key without brackets: `---` and a mark, `--- {a: 1}` is one, and `--- a: 1` is malformed.
 - **Keys are in the order of a JavaScript object:** whole numbers first, from the lowest, and then the others as they stand.
 - **`frontmatterLinks` has a text only if all of it is a link** to the vault, in double brackets or of Markdown, and no embed. The key is the path to it, as in
   `a.b.0`. **They are not read like a note** (#323): `[[…]]` is one whatever is in it, also `]] [[`. `[text](address title)` has as its text all up to the first `](` with which it is a link, as it is written, and nothing is an escape or an entity.
@@ -1036,12 +1040,18 @@ of the package are there too, so they are rules here:
 - A comment without a space, `#b`, or one right behind the first tab of its line, between a key and its text lets that go on as far out as the comment is, where the tab has no width. With more white space behind the tab it does not, by the package. So `a: / #b / __c / d: 1` is malformed, and with `# b` it is not. Obsidian does the same, by `properties/malformed-yaml-comment-touching-below-key` and its neighbours.
   Any comment that is right below an empty line, at the start of its line, does so too: `a:`, an empty line, `# b`, `  c`, `d: 1`, by a capture that is not in the corpus yet. With a CRLF it does not, by the package.
 - An alias counts: a hundred of one anchor are too many, and one in an anchor counts for each alias of that. So does an empty value, but not a list or a mapping without any text in it, such as `[]`.
+- **Comments in brackets in such a key** (#323), all by captures that are not in the corpus yet:
+  - One behind the last part of its line is behind the `,` then: `[a # n`, `, b]` is `a, # n`. But one behind a pair such as `a: b` in a list belongs to the pair, which has lines for it: `{`, `a: b # n`, `},`.
+  - So does one behind a pair without a value, also on a later line. One below a pair that has a value is behind the `,` or, if it is the last of the list, dropped. In a mapping it is dropped too.
+  - One behind an anchor or a tag without a value is behind that.
 - A key that is a list or a mapping is written out as `[ a, b ]`, with its anchors and tags, its numbers as they stand, and in lines if it is wider than 80, or has comments or blank lines, which it keeps.
   Its long texts are broken at spaces, and in double quotes also in a word, with a `\` at the end of the line. `title: {{…}}` with a long template is such a key.
 
 The package was run, and **its source was not read**. `tools/ofm-compare` compares it on the corpus and on random YAML, and allows no difference but these, by name:
 
 - In the name of a key that is a list or a mapping, a comment is in another place if there are two behind one part, or if it is on its own line further in, below a list or an empty value.
+  Two more by captures (#323): `? {&x # n`, `: 1}` has `&x : # n` and `1` below in Obsidian, and `&x : 1` here. `? [&x # n`, `, c]` is malformed in Obsidian, and a key here.
+  And of `? [a: # n`, `# m`, `, b]` Obsidian has both comments on lines of their own below `a:`. Here the second is missing.
   And in double quotes, a line ending is written as `\n`. The package has a blank line for it if the text is longer than 40.
 - In such a name that is 20 or more lists deep, the package writes `undefined` into texts in double quotes. That is a mistake of it which no note needs.
 - What is dropped after a key with a `?` is not looked at, but for whether it is a mapping, because a `:` below that is dropped with it. So a mistake in it is none. The package sees some.
@@ -1241,7 +1251,6 @@ then.
 |---|---|
 | By the order in the note | Which number has a footnote that is first referred to in a definition above the text? `[^1]: a[^2]`, a blank line, `[^2]: b`, a blank line, `c[^1]` |
 | Both links back stand in the last paragraph of a definition in both lists | One with two paragraphs: `a[^1] b^[c[^1]]` with `[^1]: d`, a blank line, `    e`; and with only `[^1]: [d]: e` |
-| A `!`, a reference and `[b]` | `![^1][b]` with `[^1]: c` and `[b]: d` |
 
 | As in Markdown: none for a `p` in a quote or an item, and one for each quote | Which elements of a note in others have `dir="auto"`? `> <p>a</p>`; `- <p>a</p>`; `<blockquote><p>a</p><blockquote>b</blockquote></blockquote>`; `<ul><li><p>a</p></li></ul>` |
 | `dir="auto"`, and nothing else that a callout has | `<div class="callout" data-callout="note"><div class="callout-title">a</div></div>` |
