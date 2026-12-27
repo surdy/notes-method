@@ -387,16 +387,22 @@ impl<'s> Reader<'s, '_> {
                 self.next_line(ending);
                 is_new = true;
             } else if self.byte(0) == Some(b'#') && self.is_after_space() {
-                let touches = !self.is_space(1) || self.has_tab;
+                // Right behind the first tab, and else without a space of its own if there is no tab. By
+                // properties/tab-comment-then-text and its neighbours, and by the package with white space behind the tab.
+                let before = self.text.get(self.line..self.at).unwrap_or_default();
+                let indent = before.find('\t').unwrap_or(before.len());
+                let touches = if self.has_tab {
+                    indent + 1 == before.len()
+                } else {
+                    !self.is_space(1)
+                };
                 // One at the start of a line, and right below an empty one.
                 let above = self.text.get(..self.at).unwrap_or_default();
                 let is_apart = above.ends_with("\n\n");
                 if is_new && (touches || is_apart) {
                     let least = self.comment.unwrap_or(isize::MAX);
-                    // A tab has no width, by properties/tab-comment-then-text and its neighbours.
-                    let line = self.text.get(self.line..self.at).unwrap_or_default();
-                    let spaces = line.len() - line.trim_start_matches(' ').len();
-                    self.comment = Some(column(0, spaces).min(least));
+                    // The tab itself has no width.
+                    self.comment = Some(column(0, indent).min(least));
                 }
                 self.rest_of_line()?;
             } else {

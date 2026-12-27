@@ -645,3 +645,26 @@ fn ids_in_footnotes() {
     // As at the start of other inlines, by `block-ids/boundary-caret-in-strong`. A guess.
     assert_eq!(ids("a^[^b]\n"), "b element 1:0-1:0");
 }
+
+/// The second list has inlines without a paragraph. Each still sees what is before it. By `entities/boundary-space-after-hard-break`
+/// and `footnotes/boundary-inline-across-lines`, which have the two parts of it.
+#[test]
+fn a_line_break_in_an_inline_footnote_takes_the_space_behind_it() {
+    for (text, expected) in [
+        ("b  \n&nbsp;c", "b<br>\nc<"),
+        ("b  \n`  c  `", "b<br>\n<code>c </code><"),
+        ("b\n&nbsp;c", "b<br>\nc<"),
+    ] {
+        let of_text = page(text);
+        let of_note = page(&format!("a^[{text}]"));
+        let of_definition = page(&format!(
+            "a^[d[^1]]\n\n[^1]: {}",
+            text.replace('\n', "\n    ")
+        ));
+        for page in [of_text, of_note, of_definition] {
+            assert!(page.contains(expected), "{text:?} {page}");
+        }
+    }
+    // But not over the end of a footnote.
+    assert!(page("a^[b  \n] c^[&nbsp;d]").contains(">&nbsp;d<"));
+}

@@ -402,17 +402,24 @@ impl Writer<'_> {
         ));
     }
 
-    /// Nothing is before it.
-    fn write_one(&mut self, id: NodeId) {
+    /// Nothing is before what comes next.
+    fn start_anew(&mut self) {
         self.trim = Trim::No;
         self.is_after_line = false;
         self.is_after_bare_text = false;
+    }
+
+    /// A block.
+    fn write_one(&mut self, id: NodeId) {
+        self.start_anew();
         self.write(id);
     }
 
+    /// All inlines of a text. Each can depend on the one before it, as what is behind a line break does.
     fn write_children(&mut self, id: NodeId) {
+        self.start_anew();
         for child in self.note.children(id) {
-            self.write_one(child);
+            self.write(child);
         }
     }
 
