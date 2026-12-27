@@ -127,7 +127,10 @@ fn only_the_page_that_is_decided_is_waived() {
         ("", false),
     ] {
         let results = run(page, &waivers(&[OFF]));
-        let pages = results.cases.iter().filter(|it| it.kind.starts_with("html"));
+        let pages = results
+            .cases
+            .iter()
+            .filter(|it| it.kind.starts_with("html"));
         for case in pages {
             assert!(!case.passes());
             let expected = is_waived && case.id == OFF;
@@ -253,7 +256,11 @@ fn a_waiver_without_its_page_is_an_error() {
     let fake = Fake("<p>a</p>", "[]");
     let mut results = report::run(&vaults, &fake);
     let path = repository.0.path();
-    assert!(results.waive(path, &vaults, &fake, &waivers(&[OFF])).is_err());
+    assert!(
+        results
+            .waive(path, &vaults, &fake, &waivers(&[OFF]))
+            .is_err()
+    );
 }
 
 #[test]
@@ -309,7 +316,10 @@ fn diff_shows_both_pages() {
     let waivers = waivers(&[OFF]);
     let text = diff("<p>a</p>", &waivers);
     assert!(text.starts_with("- Obsidian\n+ fake\n"), "{text}");
-    assert!(text.ends_with("\nWhat is decided: no difference\n"), "{text}");
+    assert!(
+        text.ends_with("\nWhat is decided: no difference\n"),
+        "{text}"
+    );
     let text = diff("<p>b</p>", &waivers);
     let decided = text.split_once("- What is decided\n+ fake\n");
     assert!(decided.is_some_and(|(_, it)| it.contains('b')), "{text}");

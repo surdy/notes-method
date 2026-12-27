@@ -684,7 +684,11 @@ pub fn diff(
         let ours = our_field(renderer.as_ref(), document, field)?;
         if is_waived {
             let expected = waived_field(repository, case)?;
-            decided = Some(compare::metadata_diff(field, Some(&expected), ours.as_ref()));
+            decided = Some(compare::metadata_diff(
+                field,
+                Some(&expected),
+                ours.as_ref(),
+            ));
         }
         compare::metadata_diff(field, theirs.as_ref(), ours.as_ref())
     };

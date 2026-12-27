@@ -407,17 +407,39 @@ fn the_report_shows_candidates_side_by_side_and_groups_their_differences() {
 fn one_case_can_be_shown_in_full() {
     let vaults = Repository::new(&["a"]).load();
     let fake = Fake(|_: &Document| Some("<p>b</p>".to_string()));
-    let text = report::diff(Path::new(""), &vaults, &fake, &[], "notes/a.md :: html/strict-on").unwrap();
+    let text = report::diff(
+        Path::new(""),
+        &vaults,
+        &fake,
+        &[],
+        "notes/a.md :: html/strict-on",
+    )
+    .unwrap();
     assert!(
         text.contains("-<p dir=\"auto\">\n") && text.contains("+  \"b\"\n"),
         "{text}"
     );
     assert!(
-        report::diff(Path::new(""), &vaults, &fake, &[], "notes/a.md :: metadata/tags")
-            .unwrap()
-            .contains("no difference")
+        report::diff(
+            Path::new(""),
+            &vaults,
+            &fake,
+            &[],
+            "notes/a.md :: metadata/tags"
+        )
+        .unwrap()
+        .contains("no difference")
     );
-    assert!(report::diff(Path::new(""), &vaults, &fake, &[], "notes/z.md :: html/strict-on").is_err());
+    assert!(
+        report::diff(
+            Path::new(""),
+            &vaults,
+            &fake,
+            &[],
+            "notes/z.md :: html/strict-on"
+        )
+        .is_err()
+    );
 }
 
 #[test]
