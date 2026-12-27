@@ -610,7 +610,7 @@ mod tests {
             embeds,
             is_in_html: false,
         };
-        let html = Html::new(source.len(), 1 << 20);
+        let html = crate::html::Html::new(source.len(), 1 << 20);
         let mut writer = Writer::new(&note, &footnotes, context, html);
         writer.write_all();
         let work = writer.embeds.work;

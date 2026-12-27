@@ -104,7 +104,7 @@ const CLASSES: [&str; 51] = [
 /// How a class cannot start. Svelte gives such a one to all that a component has styles for.
 const CLASS: &str = "svelte-";
 /// The same for what is after `data-`.
-const DATA: [&str; 16] = [
+const DATA: [&str; 17] = [
     "callout-fold",
     "footnote-id",
     "footref",
@@ -117,6 +117,8 @@ const DATA: [&str; 16] = [
     "fold",
     "path",
     "target",
+    // `safe-html.ts`: which task a checkbox is.
+    "toggle-task",
     // `ChatMessage.svelte`.
     "note-target",
     // `app.css` and the themes: other colours for all that is in it, and no transitions.
