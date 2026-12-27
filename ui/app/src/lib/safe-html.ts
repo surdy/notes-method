@@ -6,13 +6,20 @@
  * rendered. `safe-html-sinks.test.ts` keeps other code from setting HTML by itself.
  */
 import createDOMPurify, { type Config, type DOMPurify } from 'dompurify';
+import type { TaskMutationStatus } from './api';
 import { API_BASE } from './api/core';
 
 /** The element of the page that holds a note. Styles of a note apply inside it only. */
 export const NOTE_CLASS = 'note-html';
 
-/** What the renderer of notesmith-html writes and `NoteViewer` reads. */
-const NOTE_DATA = ['data-target', 'data-task', 'data-callout', 'data-callout-fold', 'data-fold'];
+/** The daemon says here which task a checkbox is. It never gets into the page. */
+const TASK_MARK = 'data-toggle-task';
+
+/** What the renderer of notesmith-html writes and the app reads. */
+const NOTE_DATA = [
+	...['data-target', 'data-task', TASK_MARK],
+	...['data-callout', 'data-callout-fold', 'data-fold']
+];
 
 /** Links that open another page or program. The windows of the desktop app have the same list. */
 const OUTSIDE = ['http', 'https', 'mailto', 'tel', 'sms', 'obsidian', 'notesmith', 'zotero'];
@@ -87,15 +94,44 @@ function purify(): DOMPurify {
 	return purifier;
 }
 
-/** The HTML of a note, for the page. A note that is too much for the browser shows its `source`. */
-export function noteHtml(html: string, source = ''): string {
+/** What a click on the checkbox of a task asks for. */
+export type TaskClick = { hash: string; newStatus: TaskMutationStatus };
+
+/**
+ * Puts the HTML of a note into an element of the page. A note that is too much for the browser shows
+ * its `source`. Returns the checkboxes that are tasks, which are the only ones that can be clicked.
+ * HTML in a note can have the mark of a task too, but not one that begins with the `taskKey`.
+ */
+export function showNote(
+	element: Element,
+	{ html, source = '', taskKey = '' }: { html: string; source?: string; taskKey?: string }
+): WeakMap<Element, TaskClick> {
+	const tasks = new WeakMap<Element, TaskClick>();
 	const reason = tooLarge(html);
 	if (reason !== null) {
+		const why = document.createElement('p');
+		const strong = document.createElement('strong');
+		strong.textContent = `This note is shown as text, because ${reason}.`;
+		why.append(strong);
 		const text = document.createElement('pre');
 		text.textContent = source;
-		return `<p><strong>This note is shown as text, because ${reason}.</strong></p>${text.outerHTML}`;
+		element.replaceChildren(why, text);
+		return tasks;
 	}
-	return cleanNote(html, { page: true }).innerHTML;
+	const body = cleanNote(html, {
+		page: true,
+		onMark(marked, mark) {
+			const [key, hash, newStatus] = mark.split(' ');
+			if (!taskKey || key !== taskKey || !(marked instanceof HTMLInputElement)) return;
+			tasks.set(marked, { hash, newStatus: newStatus as TaskMutationStatus });
+			marked.disabled = false;
+		}
+	});
+	// The elements themselves, as `tasks` knows them. A note can have too many for one call.
+	const nodes = body.ownerDocument.createDocumentFragment();
+	while (body.firstChild) nodes.append(body.firstChild);
+	element.replaceChildren(nodes);
+	return tasks;
 }
 
 /** A note rendered as a whole document, for the clipboard. */
@@ -134,8 +170,11 @@ export function localLink(href: string): string | null {
 	return href.trim();
 }
 
-/** For the `page` of the app, or for other programs. */
-function cleanNote(html: string, { page }: { page: boolean }): HTMLElement {
+/** For the `page` of the app, or for other programs. `onMark` gets the marks, which are taken off. */
+function cleanNote(
+	html: string,
+	{ page, onMark }: { page: boolean; onMark?: (element: Element, mark: string) => void }
+): HTMLElement {
 	// `RETURN_DOM` gives a document of its own, in which nothing loads.
 	const body = purify().sanitize(html, NOTE) as unknown as HTMLElement;
 
@@ -147,7 +186,7 @@ function cleanNote(html: string, { page }: { page: boolean }): HTMLElement {
 	}
 	for (const input of body.querySelectorAll('input')) {
 		if (input.getAttribute('type')?.toLowerCase() !== 'checkbox') input.remove();
-		// `NoteViewer` enables those that belong to a task.
+		// `showNote` enables those that belong to a task.
 		else if (page) input.setAttribute('disabled', '');
 	}
 	for (const named of body.querySelectorAll('[id]')) {
@@ -157,6 +196,12 @@ function cleanNote(html: string, { page }: { page: boolean }): HTMLElement {
 	for (const element of body.querySelectorAll('*')) prepareAddress(element, page);
 	for (const frame of body.querySelectorAll('iframe')) {
 		if (!page || !prepareFrame(frame)) frame.remove();
+	}
+	// Styles of the note could show the key, or tell it to another site.
+	for (const marked of body.querySelectorAll(`[${TASK_MARK}]`)) {
+		const mark = marked.getAttribute(TASK_MARK) ?? '';
+		marked.removeAttribute(TASK_MARK);
+		onMark?.(marked, mark);
 	}
 	return body;
 }

@@ -5,7 +5,7 @@ vi.mock('./api/core', () => ({ API_BASE: 'https://notes.example/base' }));
 
 import { renderMarkdown } from './agent/markdown';
 import { highlightCodeToHtml } from './editor/code-highlighting';
-import { chatHtml, codeHtml, localLink, noteDocument, noteHtml, staysInNote, tooLarge } from './safe-html';
+import { chatHtml, codeHtml, localLink, noteDocument, showNote, staysInNote, tooLarge } from './safe-html';
 
 const HOSTILE = [
 	'<script>run()</script>',
@@ -61,6 +61,12 @@ const HOSTILE = [
 	'<div id="__TAURI__"></div><form id="cookie"></form>'
 ];
 
+function noteHtml(html: string, source?: string): string {
+	const element = document.createElement('div');
+	showNote(element, { html, source });
+	return element.innerHTML;
+}
+
 /** What must be nowhere in the parsed result, whatever the text looks like. */
 function expectHarmless(html: string) {
 	const { body } = new DOMParser().parseFromString(html, 'text/html');
@@ -90,7 +96,7 @@ function expectHarmless(html: string) {
 	}
 }
 
-describe('noteHtml', () => {
+describe('showNote', () => {
 	it.each(HOSTILE)('takes the script and the controls out of %s', (html) => {
 		expectHarmless(noteHtml(html));
 		expectHarmless(noteHtml(`<div><p>${html}</p></div>`));
@@ -153,6 +159,42 @@ describe('noteHtml', () => {
 			'<p><strong>This note is shown as text, because an element has too many attributes.</strong></p><pre># &lt;b&gt;Source&lt;/b&gt;</pre>'
 		);
 		expect(() => noteDocument(html)).toThrow('too many attributes');
+	});
+
+	it('knows the tasks, and no mark gets into the page', () => {
+		const box = (mark: string) =>
+			`<input data-toggle-task="${mark}" type="checkbox" disabled="">`;
+		const html = [
+			`${box('key one done')} a`,
+			`${box('other two done')} b`,
+			`${box('')} c`,
+			'<input type="checkbox"> d',
+			'<b data-toggle-task="key three done">e</b>',
+			'<svg><g DATA-toggle-task="key x done"></g></svg><math><mi data-toggle-task="key x done">x</mi></math>',
+			`<table>${box('key four todo')} f</table>`
+		].join('');
+		const page = (taskKey?: string) => {
+			const element = document.createElement('div');
+			// Nothing of this may be there even for a moment.
+			const replace = vi.spyOn(element, 'replaceChildren');
+			const tasks = showNote(element, { html, taskKey });
+			expect(replace).toHaveBeenCalledOnce();
+			expect(element.innerHTML).not.toMatch(/toggle-task|key/i);
+			expect(noteDocument(html)).not.toMatch(/toggle-task|key/i);
+			const boxes = [...element.querySelectorAll('input')];
+			for (const box of boxes) expect(box.disabled).toBe(!tasks.has(box));
+			expect(tasks.has(element.querySelector('b')!)).toBe(false);
+			return boxes.map((box) => tasks.get(box));
+		};
+		expect(page('key')).toEqual([
+			{ hash: 'one', newStatus: 'done' },
+			undefined,
+			undefined,
+			undefined,
+			{ hash: 'four', newStatus: 'todo' }
+		]);
+		// An older daemon sends no key.
+		expect(page().filter(Boolean)).toEqual([]);
 	});
 
 	it('opens other sites outside the window of the app', () => {
