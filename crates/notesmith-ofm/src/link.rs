@@ -100,6 +100,10 @@ impl Links {
         is_taken: impl Fn(Kind) -> bool,
         steps: &mut Steps,
     ) -> Result<Option<Found>, Refusal> {
+        // Nor is it the text of a link, by captures of `[a][^1](b)` that are not in the corpus yet.
+        if self.refused == Some(open.at) {
+            return Ok(None);
+        }
         if !self.is_known {
             self.is_known = true;
             self.read(content, steps)?;
