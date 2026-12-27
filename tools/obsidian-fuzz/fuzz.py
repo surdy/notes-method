@@ -38,6 +38,7 @@ BATCH = 6000  # notes, of which what is found is kept in WORK
 TO_SHRINK = 300  # notes
 EXAMPLES = 3  # notes of each group to shrink
 OPTIONS = ("html", "embeds")
+PDF = re.compile(r"[\w./]*\.pdf(?:#page=\d+)?")
 
 # Rough signs of the features of a note, only to see whether a new text of a known group is
 # about something else than the known cases.
@@ -198,7 +199,14 @@ class Round:
 
         def make():
             """Asks once more in the end, for what exactly differs in the short notes."""
-            done = shrink.shrink([(text, kind, group[:3]) for text, kind, group in jobs], ask, allowed, say=self.say)
+            # A thousand viewers of PDFs take many minutes, and hardly any difference is about them.
+            others = {f"p{at}": (at, PDF.sub("lamp.png", text)) for at, (text, _, _) in enumerate(jobs) if PDF.search(text)}
+            same = ask({name: text for name, (_, text) in others.items()}, {name: [jobs[at][1]] for name, (at, _) in others.items()}) if others else {}
+            texts = [text for text, _, _ in jobs]
+            for name, (at, text) in others.items():
+                if (jobs[at][1], jobs[at][2][:3]) in same.get(name, ()) and allowed(text):
+                    texts[at] = text
+            done = shrink.shrink([(text, kind, group[:3]) for text, (_, kind, group) in zip(texts, jobs)], ask, allowed, say=self.say)
             names = {f"s{number}": text for number, text in enumerate(sorted({text for text, _ in done}))}
             found = {names[name]: answer.get("failures", []) for name, answer in (looking(names) if names else {}).items()}
             return [[text, finished, next((failure for failure in found[text] if key(failure) == group[:3]), None)]

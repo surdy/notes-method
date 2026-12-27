@@ -48,7 +48,7 @@ and five to confirm 111 notes. More notes mostly cost more of the first, about t
    same rules as for the corpus. A crash, a panic and more than 2 s for one note are differences, too.
 4. **Shrinks.** For the three shortest notes of every group, 300 at most, it tries deletions, up to 18,000 texts in
    each of at most 40 steps. The same page or metadata field has to stay in the same group. A group is what `report`
-   prints: the first difference.
+   prints: the first difference. A PDF in a note becomes a picture first, if that has the same difference, because its viewer is slow.
 5. **Confirms.** `capture.py` captures the shortest note of each new group, as it does for the corpus: a launch for
    every page, twice. If the difference is gone, the next shortest gets its turn. What only ever differs in
    the quick way is a fault of this tool, and the report lists it.
