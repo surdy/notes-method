@@ -9,12 +9,14 @@ use crate::known;
 use crate::metadata::{self, Fields, Obsidian, obsidian_fields, reordered};
 use crate::pdf;
 use crate::rules::{self, Counts, Recorded, normalize_html};
+use crate::waived::{self, Waiver};
 use crate::{approved, approved_page};
 use anyhow::{Context, anyhow};
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::path::Path;
 
 pub struct Results {
     pub candidate: String,
@@ -23,6 +25,71 @@ pub struct Results {
     pub candidate_rules: Counts,
     /// Notes whose capture has lost the order of the properties.
     pub without_key_order: usize,
+    decided: Decided,
+}
+
+/// What is to be there instead in the cases that have a waiver, with its class.
+#[derive(Default)]
+pub struct Decided(BTreeMap<String, (String, Expected)>);
+
+enum Expected {
+    Page(Tree),
+    Field(Json),
+}
+
+/// What the candidate has in a case: the very answer that the outcome is about.
+enum Answer {
+    Page(Tree),
+    /// By its name.
+    Field(String, Option<Json>),
+    /// It did not answer, or cannot be compared.
+    Unusable(Difference),
+}
+
+impl Decided {
+    pub fn read(repository: &Path, waivers: &[Waiver], candidate: &str) -> anyhow::Result<Self> {
+        let own = waivers.iter().filter(|it| it.candidate == candidate);
+        let read = own.map(|Waiver { class, case, .. }| {
+            Ok((
+                case.clone(),
+                (class.clone(), Expected::read(repository, case)?),
+            ))
+        });
+        Ok(Decided(read.collect::<anyhow::Result<_>>()?))
+    }
+
+    fn waived(&self, case: &str, answer: Answer) -> Option<Waived> {
+        let (class, expected) = self.0.get(case)?;
+        let other = match (expected, answer) {
+            (_, Answer::Unusable(difference)) => Some(difference),
+            (Expected::Page(expected), Answer::Page(ours)) => compare::html(expected, &ours),
+            (Expected::Field(expected), Answer::Field(field, ours)) => {
+                compare::metadata(&field, Some(expected), ours.as_ref())
+            }
+            // The name of the case says which of the two it is.
+            (Expected::Page(_), Answer::Field(..)) | (Expected::Field(_), Answer::Page(_)) => {
+                Some(Difference::failure("waiver", "of another kind", ""))
+            }
+        };
+        let class = class.clone();
+        Some(Waived { class, other })
+    }
+}
+
+impl Expected {
+    /// Fails if the file is not there, or is none that an answer can be compared with.
+    fn read(repository: &Path, case: &str) -> anyhow::Result<Self> {
+        Ok(if case.contains(" :: metadata/") {
+            Expected::Field(waived::field(repository, case)?)
+        } else {
+            Expected::Page(waived_page(repository, case)?)
+        })
+    }
+}
+
+/// Whether what is recorded for a case can be used.
+pub(crate) fn check_waiver(repository: &Path, case: &str) -> anyhow::Result<()> {
+    Expected::read(repository, case).map(drop)
 }
 
 pub struct Case {
@@ -34,6 +101,15 @@ pub struct Case {
     /// `html/strict-off`, `html/strict-on` or `metadata/<field>`
     pub kind: String,
     pub outcome: Outcome,
+    /// Only if it fails.
+    pub waived: Option<Waived>,
+}
+
+/// That a difference in this case is decided.
+pub struct Waived {
+    pub class: String,
+    /// The first difference from what is to be there instead. Then the waiver does not count.
+    pub other: Option<Difference>,
 }
 
 /// Only `Pass` and `Fail` count for the score. Which cases those are depends on Obsidian alone,
@@ -73,10 +149,20 @@ impl Case {
     pub fn passes(&self) -> bool {
         self.outcome.difference().is_none()
     }
+
+    /// Whether it is not as in Obsidian, but as it is to be instead.
+    pub fn is_waived(&self) -> bool {
+        self.waived.as_ref().is_some_and(|it| it.other.is_none())
+    }
 }
 
 pub fn run(vaults: &[Vault], candidate: &dyn Candidate) -> Results {
-    let mut results = Results::new(candidate);
+    run_with(vaults, candidate, Decided::default())
+}
+
+/// The same, and says which differences are decided.
+pub fn run_with(vaults: &[Vault], candidate: &dyn Candidate, decided: Decided) -> Results {
+    let mut results = Results::new(candidate, decided);
     let metadata: Vec<Vec<_>> = vaults
         .iter()
         .map(|vault| {
@@ -127,7 +213,7 @@ impl<'a> Single<'a> {
     }
 
     pub fn cases(&self, document: &Document) -> Vec<Case> {
-        let mut results = Results::new(self.candidate);
+        let mut results = Results::new(self.candidate, Decided::default());
         let obsidian = obsidian_metadata(document, &mut results.obsidian_rules);
         results.compare(&self.renderer, self.vault, document, obsidian, self.used);
         results.cases
@@ -204,13 +290,14 @@ fn scored(vault: &Vault) -> impl Iterator<Item = &Document> {
 }
 
 impl Results {
-    fn new(candidate: &dyn Candidate) -> Self {
+    fn new(candidate: &dyn Candidate, decided: Decided) -> Self {
         Results {
             candidate: candidate.name().to_string(),
             cases: Vec::new(),
             obsidian_rules: Counts::default(),
             candidate_rules: Counts::default(),
             without_key_order: 0,
+            decided,
         }
     }
 
@@ -224,17 +311,22 @@ impl Results {
         used: &BTreeSet<String>,
     ) {
         for (index, (kind, _)) in PAGES.iter().enumerate() {
-            let outcome =
-                compare_page(renderer, document, index, self).unwrap_or_else(Outcome::Fail);
-            self.push(vault, document, kind, outcome);
+            let (outcome, answer) = compare_page(renderer, document, index, self);
+            self.push(vault, document, kind, outcome, answer);
         }
         match obsidian {
             Ok(obsidian) => {
-                for (field, outcome) in compare_metadata(renderer, document, obsidian, used, self) {
-                    self.push(vault, document, &format!("metadata/{field}"), outcome);
+                let compared = compare_metadata(renderer, document, obsidian, used, self);
+                for (field, outcome, answer) in compared {
+                    let kind = format!("metadata/{field}");
+                    self.push(vault, document, &kind, outcome, answer);
                 }
             }
-            Err(difference) => self.push(vault, document, "metadata", Outcome::Fail(difference)),
+            Err(difference) => {
+                let outcome = Outcome::Fail(difference.clone());
+                let answer = Answer::Unusable(difference);
+                self.push(vault, document, "metadata", outcome, answer);
+            }
         }
     }
 
@@ -244,20 +336,32 @@ impl Results {
             .retain(|case| case.vault == name || case.feature.as_deref() == Some(name));
     }
 
-    fn push(&mut self, vault: &Vault, document: &Document, kind: &str, outcome: Outcome) {
+    fn push(
+        &mut self,
+        vault: &Vault,
+        document: &Document,
+        kind: &str,
+        outcome: Outcome,
+        answer: Answer,
+    ) {
+        let id = case_id(vault, document, kind);
+        let fails = outcome.difference().is_some();
+        // `check` says so if there is a waiver for one that passes.
+        let waived = fails.then(|| self.decided.waived(&id, answer)).flatten();
         self.cases.push(Case {
-            id: case_id(vault, document, kind),
+            id,
             vault: vault.name.clone(),
             feature: vault.feature(document).map(String::from),
             kind: kind.to_string(),
             outcome,
+            waived,
         });
     }
 
-    fn count(&self, kind: &str, wanted: fn(&Outcome) -> bool) -> usize {
+    fn count(&self, kind: &str, wanted: impl Fn(&Case) -> bool) -> usize {
         let cases = self.cases.iter();
         cases
-            .filter(|case| case.kind == kind && wanted(&case.outcome))
+            .filter(|case| case.kind == kind && wanted(case))
             .count()
     }
 }
@@ -308,15 +412,16 @@ fn candidate_page(html: &str, counts: &mut Counts) -> Result<Tree, String> {
     normalize_html(html::parse(html)?, Recorded::default(), counts)
 }
 
-/// Fails if the capture cannot be used.
+/// The answer is there also if the capture cannot be used, as what is decided does not need it.
 fn compare_page(
     renderer: &Opened,
     document: &Document,
     index: usize,
     results: &mut Results,
-) -> Result<Outcome, Difference> {
-    let page = document.pages[index].as_ref().map_err(unusable)?;
-    let obsidian = obsidian_page(page, &mut results.obsidian_rules).map_err(unusable)?;
+) -> (Outcome, Answer) {
+    let page = document.pages[index].as_ref().map_err(unusable);
+    let obsidian =
+        page.and_then(|page| obsidian_page(page, &mut results.obsidian_rules).map_err(unusable));
     let candidate = renderer
         .as_ref()
         .map_err(Clone::clone)
@@ -325,11 +430,19 @@ fn compare_page(
             candidate_page(&html, &mut results.candidate_rules)
                 .map_err(|error| Difference::failure("no answer", "unusable HTML", error))
         });
-    let difference = match candidate {
-        Ok(candidate) => compare::html(&obsidian, &candidate),
-        Err(difference) => Some(difference),
+    let outcome = match (&obsidian, &candidate) {
+        (Err(difference), _) => Outcome::Fail(difference.clone()),
+        (Ok(obsidian), Ok(ours)) => {
+            Outcome::new(obsidian.is_empty(), compare::html(obsidian, ours))
+        }
+        (Ok(obsidian), Err(difference)) => {
+            Outcome::new(obsidian.is_empty(), Some(difference.clone()))
+        }
     };
-    Ok(Outcome::new(obsidian.is_empty(), difference))
+    (
+        outcome,
+        candidate.map_or_else(Answer::Unusable, Answer::Page),
+    )
 }
 
 fn obsidian_metadata(document: &Document, counts: &mut Counts) -> Result<Obsidian, Difference> {
@@ -344,7 +457,7 @@ fn compare_metadata(
     mut obsidian: Obsidian,
     used: &BTreeSet<String>,
     results: &mut Results,
-) -> Vec<(String, Outcome)> {
+) -> Vec<(String, Outcome, Answer)> {
     if !obsidian.has_key_order && obsidian.fields.contains_key("frontmatter") {
         results.without_key_order += 1;
     }
@@ -365,26 +478,34 @@ fn compare_metadata(
     for field in fields {
         let theirs = obsidian.fields.remove(&field).flatten();
         let nothing = is_nothing(&theirs);
+        let mut answer = None;
         let difference = match (candidate.remove(&field), &failure) {
-            (_, Some(failure)) => Some(failure.clone()),
+            (_, Some(failure)) => {
+                answer = Some(Answer::Unusable(failure.clone()));
+                Some(failure.clone())
+            }
             (Some(ours), None) => {
                 if let (Some(theirs), Some(ours)) = (&theirs, &ours) {
                     let times = reordered(theirs, ours);
                     results.obsidian_rules.add(&rules::KEY_ORDER, times);
                 }
-                match ours.as_ref().and_then(Json::duplicate_key) {
-                    Some(key) => Some(Difference::failure(
-                        &field,
-                        "a key is there twice",
-                        key.to_string(),
-                    )),
-                    None => compare::metadata(&field, theirs.as_ref(), ours.as_ref()),
+                let twice = ours.as_ref().and_then(Json::duplicate_key);
+                if let Some(key) = twice {
+                    let found =
+                        Difference::failure(&field, "a key is there twice", key.to_string());
+                    answer = Some(Answer::Unusable(found.clone()));
+                    Some(found)
+                } else {
+                    let found = compare::metadata(&field, theirs.as_ref(), ours.as_ref());
+                    answer = Some(Answer::Field(field.clone(), ours));
+                    found
                 }
             }
             (None, None) if nothing => None,
             (None, None) => Some(Difference::failure(&field, NO_COUNTERPART, "")),
         };
-        outcomes.push((field, Outcome::new(nothing, difference)));
+        let answer = answer.unwrap_or_else(|| Answer::Field(field.clone(), None));
+        outcomes.push((field, Outcome::new(nothing, difference), answer));
     }
     outcomes
 }
@@ -400,11 +521,13 @@ pub fn print(all: &[Results], examples: usize) -> String {
     let mut text = String::new();
     text.push_str(
         "Right answers of all that Obsidian gives. Not in the score: empty on both sides, and\n\
-         extra, where only the candidate has something.\n\n",
+         extra, where only the candidate has something. Waived is what is as\n\
+         decided instead, see waived.txt. Failing is all else.\n\n",
     );
     print_scores(&mut text, all);
     for results in all {
         print_groups(&mut text, results, examples);
+        print_waived(&mut text, results);
     }
     print_rules(&mut text, all);
     text
@@ -421,7 +544,7 @@ fn print_scores(text: &mut String, all: &[Results]) {
     let mut row = |name: &str, cells: Vec<String>| {
         let _ = write!(text, "{name:<40}");
         for cell in cells {
-            let _ = write!(text, " {cell:<22}");
+            let _ = write!(text, " {cell:<44}");
         }
         while text.ends_with(' ') {
             text.pop();
@@ -434,13 +557,14 @@ fn print_scores(text: &mut String, all: &[Results]) {
             .map(|results| results.candidate.clone())
             .collect(),
     );
-    let failures = |results: &Results| {
-        let cases = results.cases.iter();
-        cases.filter(|case| !case.passes()).count().to_string()
+    let count = |wanted: fn(&Case) -> bool| {
+        let count = |results: &Results| results.cases.iter().filter(|it| wanted(it)).count();
+        all.iter().map(|it| count(it).to_string()).collect()
     };
+    row("all waived", count(Case::is_waived));
     row(
-        "all failures, with extra",
-        all.iter().map(failures).collect(),
+        "all failing, with extra",
+        count(|case| !case.passes() && !case.is_waived()),
     );
     for kind in kinds {
         let cells = all.iter().map(|results| score(results, kind)).collect();
@@ -467,7 +591,7 @@ fn print_scores(text: &mut String, all: &[Results]) {
             let cell = |results: &Results| {
                 let score = |start: &str| {
                     let cases = results.cases.iter().filter(|case| part(case) == Some(name));
-                    passing(cases.filter(|case| case.kind.starts_with(start)))
+                    counts(cases.filter(|case| case.kind.starts_with(start)))
                 };
                 format!("{}, {}", score("html"), score("metadata"))
             };
@@ -490,6 +614,19 @@ pub fn passing<'a>(cases: impl Iterator<Item = &'a Case>) -> String {
     format!("{passing}/{all}")
 }
 
+/// The same, and how many of the others are waived and how many fail.
+fn counts<'a>(cases: impl Iterator<Item = &'a Case> + Clone) -> String {
+    let mut text = passing(cases.clone());
+    let failing = cases.filter(|case| matches!(case.outcome, Outcome::Fail(_)));
+    let (waived, failing): (Vec<_>, Vec<_>) = failing.partition(|case| case.is_waived());
+    for (count, name) in [(waived.len(), "waived"), (failing.len(), "failing")] {
+        if count > 0 {
+            let _ = write!(text, " {count} {name}");
+        }
+    }
+    text
+}
+
 /// Of the notes in which Obsidian finds any metadata, those with nothing wrong in it.
 pub fn whole_notes(results: &Results) -> String {
     // Whether Obsidian has anything there, and whether all of it is right.
@@ -507,10 +644,12 @@ pub fn whole_notes(results: &Results) -> String {
 
 fn score(results: &Results, kind: &str) -> String {
     let cases = results.cases.iter().filter(|case| case.kind == kind);
-    let mut score = passing(cases);
-    let empty = results.count(kind, |outcome| *outcome == Outcome::Empty);
-    let extra = results.count(kind, |outcome| matches!(outcome, Outcome::Extra(_)));
-    for (count, name) in [(empty, "empty"), (extra, "extra")] {
+    let mut score = counts(cases);
+    let empty = results.count(kind, |case| case.outcome == Outcome::Empty);
+    let is_extra = |case: &Case| matches!(case.outcome, Outcome::Extra(_));
+    let extra = results.count(kind, |case| is_extra(case) && !case.is_waived());
+    let waived = results.count(kind, |case| is_extra(case) && case.is_waived());
+    for (count, name) in [(empty, "empty"), (extra, "extra"), (waived, "waived extra")] {
         if count > 0 {
             let _ = write!(score, " {count} {name}");
         }
@@ -524,7 +663,7 @@ fn print_groups(text: &mut String, results: &Results, examples: usize) {
         for case in results
             .cases
             .iter()
-            .filter(|case| case.kind.starts_with("html") == of_html)
+            .filter(|case| case.kind.starts_with("html") == of_html && !case.is_waived())
         {
             if let Some(found) = case.outcome.difference() {
                 let key = (found.feature.as_str(), found.group.as_str());
@@ -557,6 +696,43 @@ fn print_groups(text: &mut String, results: &Results, examples: usize) {
             }
             if examples > 0 && cases.len() > examples {
                 let _ = writeln!(text, "         and {} more", cases.len() - examples);
+            }
+        }
+    }
+}
+
+fn print_waived(text: &mut String, results: &Results) {
+    let mut classes: BTreeMap<&str, Vec<(&Case, Option<&Difference>)>> = BTreeMap::new();
+    for case in &results.cases {
+        if let Some(Waived { class, other }) = &case.waived {
+            let cases = classes.entry(class).or_default();
+            cases.push((case, other.as_ref()));
+        }
+    }
+    if classes.is_empty() {
+        return;
+    }
+    let _ = writeln!(text, "\nWaivers of {}\n", results.candidate);
+    for (class, cases) in classes {
+        let waived = cases.iter().filter(|(_, other)| other.is_none()).count();
+        let _ = writeln!(text, "{waived:>5}  {class}");
+        for (case, other) in cases {
+            if let Some(other) = other {
+                let _ = writeln!(text, "         not {}", case.id);
+                let _ = writeln!(
+                    text,
+                    "           what is decided differs in {}: {}",
+                    other.feature, other.group
+                );
+                if !other.path.is_empty() {
+                    let _ = writeln!(text, "           at       {}", shorten_path(&other.path));
+                    let _ = writeln!(text, "           decided  {}", other.obsidian);
+                }
+                let _ = writeln!(
+                    text,
+                    "           {:<8} {}",
+                    results.candidate, other.candidate
+                );
             }
         }
     }
@@ -602,36 +778,72 @@ fn print_rules(text: &mut String, all: &[Results]) {
     }
 }
 
-/// Every difference in one case.
-pub fn diff(vaults: &[Vault], candidate: &dyn Candidate, case: &str) -> anyhow::Result<String> {
+/// What a candidate makes of a page, normalized.
+fn our_page(renderer: &dyn Renderer, document: &Document, index: usize) -> anyhow::Result<Tree> {
+    let ours = renderer.html(document, PAGES[index].1)?;
+    candidate_page(&ours, &mut Counts::default()).map_err(anyhow::Error::msg)
+}
+
+/// The page that is to be there instead of that of Obsidian. By the same rules as one of a candidate.
+fn waived_page(repository: &Path, case: &str) -> anyhow::Result<Tree> {
+    let page = waived::page(repository, case)?;
+    let page = candidate_page(&page, &mut Counts::default()).map_err(anyhow::Error::msg);
+    page.with_context(|| format!("the page of {case} in {}", waived::PAGES))
+}
+
+fn our_field(
+    renderer: &dyn Renderer,
+    document: &Document,
+    field: &str,
+) -> anyhow::Result<Option<Json>> {
+    let ours = renderer.metadata(document)?.remove(field).flatten();
+    if let Some(key) = ours.as_ref().and_then(Json::duplicate_key) {
+        anyhow::bail!("{key} is there twice");
+    }
+    Ok(ours)
+}
+
+/// The note of a case, and its kind.
+fn find<'v>(vaults: &'v [Vault], case: &str) -> anyhow::Result<(&'v Vault, &'v Document, String)> {
     let find = |vault: &Vault, document: &Document| {
         let kind = case.strip_prefix(&case_id(vault, document, ""))?;
         Some(kind.to_string())
     };
-    let (vault, document, kind) = vaults
+    vaults
         .iter()
-        .flat_map(|vault| {
-            vault
-                .documents
-                .iter()
-                .map(move |document| (vault, document))
-        })
+        .flat_map(|vault| vault.documents.iter().map(move |it| (vault, it)))
         .find_map(|(vault, document)| Some((vault, document, find(vault, document)?)))
-        .with_context(|| format!("there is no case {case}"))?;
+        .with_context(|| format!("there is no case {case}"))
+}
 
+/// Every difference in one case. If it has a waiver, then also from what is to be there instead.
+pub fn diff(
+    repository: &Path,
+    vaults: &[Vault],
+    candidate: &dyn Candidate,
+    waivers: &[Waiver],
+    case: &str,
+) -> anyhow::Result<String> {
+    let (vault, document, kind) = find(vaults, case)?;
     let renderer = candidate.open(vault);
     let ignored = &mut Counts::default();
+    let has_waiver = |it: &Waiver| it.case == case && it.candidate == candidate.name();
+    let is_waived = waivers.iter().any(has_waiver);
+    let mut decided = None;
     let text = if let Some(index) = PAGES.iter().position(|(name, _)| *name == kind) {
         let page = document.pages[index]
             .as_ref()
             .map_err(|error| anyhow!("{error}"))?;
         let obsidian = obsidian_page(page, ignored).map_err(anyhow::Error::msg)?;
-        let ours = renderer.html(document, PAGES[index].1)?;
-        let candidate = candidate_page(&ours, ignored).map_err(anyhow::Error::msg)?;
-        match compare::html(&obsidian, &candidate) {
-            Some(_) => compare::html_diff(&obsidian, &candidate),
+        let ours = our_page(renderer.as_ref(), document, index)?;
+        let differences = |expected: &Tree| match compare::html(expected, &ours) {
+            Some(_) => compare::html_diff(expected, &ours),
             None => String::new(),
+        };
+        if is_waived {
+            decided = Some(differences(&waived_page(repository, case)?));
         }
+        differences(&obsidian)
     } else {
         let field = kind
             .strip_prefix("metadata/")
@@ -645,12 +857,28 @@ pub fn diff(vaults: &[Vault], candidate: &dyn Candidate, case: &str) -> anyhow::
             .fields
             .remove(field)
             .flatten();
-        let ours = renderer.metadata(document)?.remove(field).flatten();
+        let ours = our_field(renderer.as_ref(), document, field)?;
+        if is_waived {
+            let expected = waived::field(repository, case)?;
+            decided = Some(compare::metadata_diff(
+                field,
+                Some(&expected),
+                ours.as_ref(),
+            ));
+        }
         compare::metadata_diff(field, theirs.as_ref(), ours.as_ref())
     };
-    Ok(if text.is_empty() {
-        "no difference\n".to_string()
-    } else {
-        format!("- Obsidian\n+ {}\n\n{text}", candidate.name())
-    })
+    let mut text = side_by_side("Obsidian", candidate.name(), &text);
+    if let Some(decided) = decided {
+        text.push('\n');
+        text.push_str(&side_by_side("What is decided", candidate.name(), &decided));
+    }
+    Ok(text)
+}
+
+fn side_by_side(expected: &str, candidate: &str, differences: &str) -> String {
+    if differences.is_empty() {
+        return format!("{expected}: no difference\n");
+    }
+    format!("- {expected}\n+ {candidate}\n\n{differences}")
 }

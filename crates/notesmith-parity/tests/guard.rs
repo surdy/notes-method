@@ -156,6 +156,8 @@ fn the_parser_with_anything_that_judges_it_is_refused() {
             RULES,
             CAPTURE,
             KNOWN,
+            "test-fixtures/obsidian-parity/waived.txt",
+            "test-fixtures/obsidian-parity/waived/notes/a.md.html",
             "crates/notesmith-parity/src/known.rs",
             "tools/obsidian-parity/partial.py",
             "tools/obsidian-capture/capture.py",
