@@ -288,6 +288,7 @@ pub(crate) struct Elements {
     of_note: usize,
     /// How many of these are open, because each tag asks for that.
     selects: usize,
+    links: usize,
     quotes_and_items: usize,
     places: usize,
     /// Start tags of the note that went because of [`DEEPEST`], and wait for their end tags.
@@ -397,6 +398,7 @@ impl Elements {
         self.beyond = 0;
         self.of_note -= usize::from(open.is_of_note);
         self.selects -= usize::from(open.element.name == "select");
+        self.links -= usize::from(open.element.name == "a");
         self.quotes_and_items -= usize::from(open.element.is_quote_or_item());
         self.places -= usize::from(open.element.has_place());
         if open.direction != 0 {
@@ -434,6 +436,7 @@ impl Elements {
         }
         self.of_note += usize::from(is_of_note);
         self.selects += usize::from(element.name == "select");
+        self.links += usize::from(element.name == "a");
         self.quotes_and_items += usize::from(element.is_quote_or_item());
         self.places += usize::from(element.has_place());
         self.open.push(Open {
@@ -606,7 +609,7 @@ impl Elements {
     /// that ended it. From the page a browser would find it, as there the `marquee` has an end tag.
     fn is_around_link(&self) -> bool {
         let is_link = |it: &Element| it.name == "a";
-        self.find_any(is_link, Element::has_place).is_some()
+        self.links > 0 && self.find_any(is_link, Element::has_place).is_some()
     }
 
     /// Nothing else can be in a `colgroup`.
