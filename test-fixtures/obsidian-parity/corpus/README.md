@@ -18,6 +18,9 @@ is no other metadata, and none of it is in the note, where Obsidian would see it
 - In `interactions`, the folder is where something stands and the case starts with what stands there:
   `in-tables/tag--….md` has a tag in a table. [Below](#interactions) is which pairs there are.
 - In `links`, a folder is one question about links (`link-…`) or embeds (`embed-…`).
+- In `fuzz`, the case is the start of the SHA-256 of the note, too. The feature is where the first difference
+  from Obsidian was when the note was found: what the judge calls that place on the page, or the field of the
+  metadata.
 - `shared` is not a feature. It holds the notes and other files that cases link to, in folders of
   its own if need be. They are captured but are no cases.
 - Neither is a note with the name of its feature folder, `<feature>/<feature>.md`. It is there for
@@ -44,6 +47,7 @@ cargo run -p notesmith-parity -- report --only callouts
 | `gfm` | those examples in the [GitHub Flavored Markdown specification 0.29](https://github.github.com/gfm/) that are not in `commonmark`, by GitHub, based on the one by John MacFarlane ([spec.txt](https://github.com/github/cmark-gfm/blob/0.29.0.gfm.13/test/spec.txt)) | [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/) |
 | `handwritten` | written for this project | that of this repository |
 | `interactions`, `links` | written for this project. The pictures, sounds, videos and PDFs were made with a script, from drawn shapes, a tone and test patterns, and have no metadata but the names of the encoders | that of this repository |
+| `fuzz` | found by [`tools/obsidian-fuzz`](../../../tools/obsidian-fuzz/README.md), which writes notes at random and changes those of `handwritten`, `interactions` and `links`, and then shortens them. What is in `shared` was written for this project, the picture, the tone, the film and the PDF by a script | that of this repository |
 
 **Changes to the specifications**: every example is a file of its own, `→` is a tab, and the
 expected HTML is left out. Obsidian's answers in `../captures/commonmark` and `../captures/gfm`
@@ -254,7 +258,8 @@ that:
 | `links` | 284 | 72 |
 
 Since then, 35 cases, then 121, 85, 127, 133, 195, 538, 221 and 23 more were added to `handwritten`,
-and 41, then 131 to `links`, without a split.
+and 41, then 131 to `links`, without a split. `fuzz` has never had one: what a search finds is there
+to be fixed.
 
 The held-back cases are in `$XDG_DATA_HOME/notesmith-parity-held-back`, usually
 `~/.local/share/notesmith-parity-held-back`, or wherever `NOTESMITH_PARITY_HELD_BACK` says. Beside
