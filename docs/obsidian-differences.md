@@ -1,6 +1,6 @@
 # Differences from Obsidian
 
-Notesmith is getting a new parser, `notesmith-ofm`, which is to show and index notes as Obsidian 1.16.2 does ([epic #309](https://github.com/surdy/notes-method/issues/309)). It is compared with the real Obsidian on thousands of notes. This page lists where the two differ **on purpose**. Any other difference is a mistake to be fixed.
+Notesmith is getting a new parser, `notesmith-ofm`, which is to show and index notes as Obsidian 1.16.2 does ([epic #309](https://github.com/surdy/notes-method/issues/309)). It is compared with the real Obsidian on thousands of notes. This page lists where the two differ **on purpose**. Any other difference is a mistake to be fixed, or a question that is still open.
 
 The app does not use the new parser yet ([#325](https://github.com/surdy/notes-method/issues/325) to [#327](https://github.com/surdy/notes-method/issues/327)), so this describes what is to come. None of it changes a note on disk.
 
@@ -13,7 +13,7 @@ The maintainer decided all of these on 2026-12-26. A new one needs such a decisi
 | # | In the note | Obsidian | Notesmith |
 |---|---|---|---|
 | 1 | `<iframe>`, also a video from YouTube | shows the other page in the note | shows a link to it |
-| 2 | `style="…"` | all of it counts | only text, colour, size and space count |
+| 2 | `style="…"` | all of it counts | only text, colour, size and space count, and sizes only up to about 1,000 pixels |
 | 3 | names that the app itself acts on, such as the class `internal-link`, `data-href`, or those of task checkboxes | stay | go |
 | 4 | an image with an address that starts with `file:`, in Markdown too | tries to show it | no image, only its text |
 | 5 | `<form>` | stays | goes; its fields and text stay |
@@ -32,15 +32,15 @@ Images, sound and video from the web load as soon as a note is open. That is **a
 | # | In the note | Obsidian | Notesmith |
 |---|---|---|---|
 | 11 | an embedded base, `![[a.base]]` | a table that can be used | a card with the name of the file |
-| 12 | very deep nesting: more than 400 quotes, 200 callouts or 100 links in one another | goes on, though the page is no longer right at such a depth | the rest is shown as text or not nested any further |
+| 12 | very deep nesting: more than 400 quotes, 200 lists, 200 callouts, 133 callouts in titles, or 100 links in one another | goes on much further | what is deeper is shown as text |
 | 13 | the line right below the title of a callout that is inside something else, such as a quote or a task | the page is right, but the position in the file that is recorded for a link, tag or item there can be wrong | records the right position |
 
 ### Tasks
 
 What counts as a task will be **as in Obsidian**. This is a change from Notesmith today:
 
-- **New:** tasks in numbered lists, with `*` or `+`, in quotes and callouts, and with `` `code` `` in their line. They will also be in dashboards and counts.
-- **Gone:** tasks in comments, in HTML and in formulas, and those with an emoji in the box, such as `- [🎉]`.
+- **New:** tasks in numbered lists, with `*` or `+`, in quotes and callouts, with `` `code` `` in their line, and with a tab where a space is usual. They will also be in dashboards and counts.
+- **Gone:** tasks in comments, in HTML and in formulas; lines that are indented so far that they are code or go on with the text before; and those with most emoji in the box, such as `- [🎉]`. A few old signs such as `☀` still work there.
 
 Notesmith's own statuses and inline fields, `[key:: value]`, stay. Obsidian does not have those.
 
@@ -56,23 +56,31 @@ Notes come from many places: shared vaults, clipped web pages, agents. Notesmith
 4. **Images from `file:`.** A page has no business with files of the computer outside of the vault. Images in the vault work as always.
 5. **Forms.** A form can send a request with the rights of the app, or take the window to another page.
 6. **Dialogs.** Browsers lay an open dialog over the text around it.
-7. **`rel`.** With other values, the page that a link opens could steer the window that it came from, or learn where the reader came from.
+7. **`rel`.** With another value, the page that a link opens could steer the window that it came from. One value for all links is simple to rely on. It also means that a note cannot ask for `noreferrer`.
 8. **`__` and `name`.** Browsers make such names variables of the page. The app looks for one of them, `__TAURI__`, to know where it runs.
 9. **`svg`, `math` and the like.** Browsers read the content of these elements by other rules, and most known ways around filters for HTML use that. What is lost are drawings pasted into a note as code; there are three other ways to have a drawing or a formula.
 10. **A value over a blank line.** It does no harm, is very rare and nearly always a typing mistake. It would take a special rule for this one text.
 11. **Bases.** The table is a feature of its own with filters, formulas and views, not a matter of reading Markdown. A card says that something is there and what it is.
-12. **Depth.** Browsers stop nesting elements at 512, so such a page is broken in Obsidian too. The limit also keeps a small hostile note from using up memory and time. No normal note comes near it.
+12. **Depth.** The limit keeps a small hostile note from using up memory and time. Browsers also stop nesting elements at 512, so a page of so many quotes or callouts comes apart in Obsidian too. No normal note comes near it.
 13. **Wrong positions.** Notesmith will use positions to update links when a note is renamed. With wrong ones it could change the wrong text. Here the mistake is Obsidian's, and copying it would put notes at risk.
 
 **Tasks** follow Obsidian because the page and the lists of tasks must agree. Today a box can be visible that the lists do not know, and a hidden line can count as a task. With one rule for both, each box that can be clicked is a task, and each task can be seen. Whoever uses a vault in both apps finds the same tasks.
 
 ## Limits
 
-These keep one note from using up memory or time, for the same reason as 12. Obsidian has none that are known. Normal notes do not reach them.
+These keep one note from using up memory or time, for the same reason as 12. Normal notes do not reach them. The ones that somebody could notice:
 
-- A page is at most 64 MiB, and embedded notes together at most half of that. An embedded note that does not fit is a card with its name.
-- A link of more than 64 KiB, or with more than 30 accents on one letter, finds no file.
-- In HTML of a note, an element keeps 64 attributes, and 400 elements can be in one another.
+- **The page of a note** is at most 128 MiB, which is about that much text. If it would be larger, or if a note is made so that reading it takes far too long, Notesmith says so instead of showing it.
+- **Embedded notes** of a page together have half of that, and limits on memory and work. One that does not fit is a card with its name, and so are those after it.
+- **Properties** that are nested some hundred deep, or that repeat themselves by references without end, are not read. The rest of the note is.
+- **Links**: one of more than 64 KiB finds no file. With more than 30 accents on one letter, a different way to write the same letters may not be recognized.
+- **HTML in a note**: 400 elements in one another, 64 attributes for an element, and a limit on how often a browser would have to start an element again that was not closed.
+
+The exact numbers are in [`plans/ofm-parser-design.md`](../plans/ofm-parser-design.md).
+
+## Not decided yet
+
+Notesmith writes broken HTML of a note anew, so that a browser has nothing left to repair. Otherwise a note could change what is behind it on the page. In three odd cases the result looks different from what a browser would make of it: a heading that starts inside another heading, a link inside a link with a table between them, and a link that is not closed around more than eight blocks.
 
 ## What is not compared
 
