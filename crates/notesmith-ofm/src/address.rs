@@ -152,26 +152,34 @@ pub(crate) fn shown<'s>(note: &Document<'s>, link: NodeId) -> Result<Cow<'s, str
     Ok(all.into())
 }
 
-/// Whether that is the same as an address on the page, in which only `&` is escaped. It does not go on where they
-/// differ, because links can be in links.
-pub(crate) fn shows(note: &Document, link: NodeId, address: &str) -> Result<bool, Refusal> {
+/// Whether a link starts with a text that is the same as an address on the page, in which only `&` is escaped. Behind it can be
+/// anything that is no text. An entity or an escape is none, nor is what is behind a comment, and without strict line breaks what is
+/// behind a line ending. By captures that are not in the corpus yet.
+pub(crate) fn shows(note: &Document, link: NodeId, address: &str, is_strict: bool) -> bool {
+    let is_comment = |id: &NodeId| note.kind(*id) == Kind::Comment;
+    let mut parts = note.children(link).skip_while(is_comment).peekable();
+    let Some(text) = parts.next_if(|id| note.kind(*id) == Kind::Text) else {
+        return address.is_empty() && parts.all(|id| note.kind(id).is_part());
+    };
+    let text = note.source(text);
+    let line = text.split(['\n', '\r']).next().unwrap_or_default();
+    if is_strict && line.len() < text.len() {
+        return false;
+    }
     let mut rest = address;
-    let is_start = each_shown(note, link, &mut |text| {
-        for part in text.split_inclusive('&') {
-            let plain = part.strip_suffix('&').unwrap_or(part);
-            let after = rest.strip_prefix(plain);
-            let after = match after {
-                Some(after) if plain.len() < part.len() => after.strip_prefix("&amp;"),
-                after => after,
-            };
-            let Some(after) = after else {
-                return Ok(false);
-            };
-            rest = after;
-        }
-        Ok(true)
-    })?;
-    Ok(is_start && rest.is_empty())
+    for part in line.split_inclusive('&') {
+        let plain = part.strip_suffix('&').unwrap_or(part);
+        let after = rest.strip_prefix(plain);
+        let after = match after {
+            Some(after) if plain.len() < part.len() => after.strip_prefix("&amp;"),
+            after => after,
+        };
+        let Some(after) = after else {
+            return false;
+        };
+        rest = after;
+    }
+    rest.is_empty()
 }
 
 /// Of one in the vault its address, and of others the text without the size.

@@ -354,11 +354,16 @@ impl Writer<'_> {
         let is_paragraph = |it: &NodeId| self.note.kind(*it) == Kind::Paragraph;
         let is_shown = |it: &NodeId| is_shown(self.note.kind(*it));
         let mut blocks = self.note.children(id).filter(is_shown);
-        let Some(first) = blocks.next() else {
+        // One that is a comment is not shown, but it counts, by captures that are not in the corpus yet.
+        let is_comment = |it: NodeId| self.note.kind(it) == Kind::Comment;
+        let has_comment = self.note.children(id).any(is_comment);
+        let first = blocks.next();
+        if first.is_none() && !has_comment {
             return self.push_inner_way_back(id);
-        };
-        if blocks.next().is_none() && is_paragraph(&first) {
-            self.write_children(first);
+        }
+        let only = first.filter(|it| blocks.next().is_none() && is_paragraph(it));
+        if let Some(only) = only.filter(|_| !has_comment) {
+            self.write_children(only);
             // A guess, for more than one block: the same links are in the last paragraph.
             self.push_ways_back(id);
             return self.push_inner_way_back(id);
@@ -1128,19 +1133,15 @@ impl Writer<'_> {
         // the corpus yet. One that runs a program is only there.
         let mut place = known.map(|[_, address]| address).or(href);
         let in_start = place.filter(|(from, _)| *from < start.1);
-        let is_shown = in_start.map_or(Ok(false), |(from, to)| {
+        let is_shown = in_start.is_some_and(|(from, to)| {
             let address = self.html.text.get(from..to).unwrap_or_default();
-            shows(self.note, id, address)
+            shows(self.note, id, address, self.strict)
         });
-        match is_shown {
-            Ok(true) => {}
-            Ok(false) => {
-                self.html.push(" aria-label=\"");
-                let label = self.write_or_copy(place, |html| html.push_address(address));
-                place = place.or(Some(label));
-                self.html.push(r#"" data-tooltip-position="top""#);
-            }
-            Err(refusal) => self.html.refusal = Some(refusal),
+        if !is_shown {
+            self.html.push(" aria-label=\"");
+            let label = self.write_or_copy(place, |html| html.push_address(address));
+            place = place.or(Some(label));
+            self.html.push(r#"" data-tooltip-position="top""#);
         }
         self.html.push(r#" target="_blank""#);
         self.open_inline(">");
@@ -2036,15 +2037,21 @@ impl Html {
     fn push_classes(&mut self, classes: impl Iterator<Item = char>) -> bool {
         let is_between = |it: &char| matches!(it, '\t' | '\n' | '\u{c}' | '\r' | ' ');
         let mut classes = classes.skip_while(is_between).peekable();
-        let is_any = classes.peek().is_some();
+        let start = self.text.len();
+        let mut end = start;
         while let Some(character) = classes.next() {
             if !is_between(&character) {
                 self.push_class(character);
             } else if classes.peek().is_some_and(|next| !is_between(next)) {
                 self.push(" ");
             }
+            if !is_white_space(character) {
+                end = self.text.len();
+            }
         }
-        is_any
+        // At the end no other white space stays either, such as U+00A0, by captures that are not in the corpus yet.
+        self.text.truncate(end);
+        end > start
     }
 
     fn push_class(&mut self, character: char) {
