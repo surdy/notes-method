@@ -22,7 +22,7 @@ import shrink  # noqa: E402
 TEXTS = ["# One\n\ntext *a*\n", "| a |\n| - |\n| b |\n", "- a\n- b\n", "<b>a</b>\n", "![[a]]\n"]
 # Stands in for notesmith-parity. The notes say themselves what is wrong with them.
 JUDGE = """
-import json, os, pathlib, sys, time
+import json, os, pathlib, resource, sys, time
 if sys.argv[1:] == ["fingerprint"]:
     print(FINGERPRINT)
     sys.exit()
@@ -39,6 +39,8 @@ for note in notes:
     if "HANG" in text or "BUSY" in text and len(notes) > 1:
         time.sleep(60)
     if "ABORT" in text:
+        if resource.getrlimit(resource.RLIMIT_CORE)[0] != 1:
+            time.sleep(60)  # like a core dump on a busy machine
         os.abort()
     failures = []
     def fail(kind, feature, group):
