@@ -378,6 +378,30 @@ mod tests {
         assert_eq!(tags("#1\n"), None);
     }
 
+    /// By captures, as Obsidian counts the marks of a comment wrongly.
+    #[test]
+    fn has_places_in_the_middle_of_a_character() {
+        for (note, original, position) in [
+            (
+                "%%🙂 [[a]]",
+                r"\ude42 [[a",
+                "{start: {line: 0, col: 3, offset: 3}, end: {line: 0, col: 8, offset: 8}}",
+            ),
+            (
+                " %%[[a🙂]]",
+                r" %%[[a\ud83d",
+                "{start: {line: 0, col: 0, offset: 0}, end: {line: 0, col: 7, offset: 7}}",
+            ),
+            ("%%🙂[[a]]", "🙂[[a", "{start: 2, end: 9}"),
+        ] {
+            let vault = vault(note.as_bytes(), "");
+            let fields = Ofm.open(&vault).metadata(&vault.documents[0]).unwrap();
+            let links = fields["links"].as_ref().unwrap().to_string();
+            assert!(links.contains(original), "{note:?}: {links}");
+            assert!(links.contains(position), "{note:?}: {links}");
+        }
+    }
+
     #[test]
     fn has_the_properties_of_a_note_that_has_any() {
         let properties = |note: &str| {
