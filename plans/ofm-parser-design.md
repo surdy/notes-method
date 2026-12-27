@@ -712,6 +712,38 @@ What no capture says, with texts that would. `Harbour` has the headings `# Boats
 | A table alone has the direction of its first letter | only a table with `1`, `א` and `a` in its first row; with `a` and `א` |
 | Numbers from 10³⁰⁹ on are `Infinity` | `![[b.png\|9…9]]` with 310 nines |
 
+### The adapter
+
+`notesmith_vault::syntax` finds tasks and inline fields in the tree. The parser knows nothing of either: which character means what is a setting, and `[key:: value]` is only text for Obsidian. **Nothing uses it yet**, #325 and #326 do.
+Until then `parse_note` finds them with regular expressions, in this way:
+
+| | Today | With the tree |
+|---|---|---|
+| A task | a line with white space, `- [`, one character, `] ` | what is one in Obsidian: any marker, also in quotes and footnotes, and several on a line |
+| Not one | a line that touches code, also if only its text has `code` in it | what is in code, HTML, a comment or maths, or goes on with the text above. An emoji is no status |
+| Its status | the default map. An unknown character is open, a capital letter as the small one. **`[task_statuses]` in `vault.toml` is not read** | the same from any map, which the caller gives |
+| Its text | the rest of the line without its fields, with one space for all white space. Dates, priorities and tags stay in it | the same, up to the next task on that line |
+| Fields | `[key:: value]` in a line, not in code. In a task the last with a key counts | the same, but not if the `[` is that of a link, a definition, a footnote or an escape, nor in maths |
+| Nesting | none | the innermost task around it |
+| Place | the line, counted from the end of the properties | the line, and the character in the box in bytes, from the start of the file |
+| Its hash | that of the line | the same |
+
+- **Fields in comments and in blocks of HTML count**, as today, though a page does not show them. People hide them there.
+- **What a task is, one function says** (`marks` in `syntax.rs`). Emojis, and tasks in comments, HTML and maths, are left out there because Obsidian does so.
+- `tests/syntax.rs` compares both on all notes of the repository and on random ones. Every difference has to have one of eleven reasons.
+- **To change a task**, `mark_of` takes its place and the hash of its line, and says which byte to replace, or that this task is not there any more. So two lines that are the same are no trouble, and neither is a number or a quote before the box.
+
+For #325:
+
+- `[task_statuses]` of `vault.toml` has to be read and given to the adapter. `CONTEXT.md` promises it.
+- Toggling has to go by `mark_of`. The one of today knows only `- [ ] ` and refuses the other tasks that the page shows.
+
+For the release note of #326:
+
+- More tasks are in lists and counts: numbered ones, those with `*` or `+`, in quotes and callouts, and those with code in their text. Fewer are there from comments, HTML and maths, and those with an emoji as their status.
+- `line_number` counts from the start of the file, if `v_tasks` takes it from here. In notes with properties it was too small. The number of a row, `id`, changes with it, as it is made of the path, the line and the hash.
+- `[[a:: b]]` and `\[a:: b]` are no fields any more, and the text of a task keeps them.
+
 ### Tags
 
 remark-parse 8 has none. By the captures in `handwritten/tags` and `interactions/beside-text`:
@@ -1017,7 +1049,7 @@ so maths comes before highlights: one rule hid the blocks of comments and of mat
 | 1 | Tasks, see above | `starts_code_after_box`, which is gone |
 | 2 | Callouts, see above | that they were quotes with their mark as text, which is gone |
 
-Notesmith's adapter, with its statuses and inline fields, is not done yet.
+Notesmith's adapter, with its statuses and inline fields, is there and not in use yet, see "The adapter".
 
 ### #318, in parts
 
