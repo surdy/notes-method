@@ -3825,6 +3825,7 @@ dependencies = [
  "chrono",
  "insta",
  "notesmith-core",
+ "notesmith-ofm",
  "notify",
  "pretty_assertions",
  "regex",
