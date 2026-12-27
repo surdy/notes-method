@@ -3,12 +3,13 @@
 # `waived/`, a file for each page or field of the metadata, and nothing else is waived. See "Waivers" in
 # crates/notesmith-parity/README.md, and docs/obsidian-differences.md for the reasons.
 #
-# Of what was decided on 2026-12-26 and 2026-12-27 these have no case, because no note of the corpus shows them:
+# Of what docs/obsidian-differences.md has, these have no case, because no note of the corpus shows them:
 # - Images, sound and video from the web load. That is as in Obsidian.
 # - No `id` or `name` that starts with `__`, and no `name` of an image.
 # - Broken HTML, wherever that keeps it from affecting something outside of its place.
 # - Dropdowns: no elements in a `select` but `option`, `optgroup` and `hr`.
 # - Live blocks: a block of code with `base` or `query` is shown as code.
+# - Addresses in capitals, with strict line breaks on.
 # - The true position where Obsidian records a wrong one, on the line below the title of a callout within something else.
 
 # Frames: no `iframe`, a link to its address instead
