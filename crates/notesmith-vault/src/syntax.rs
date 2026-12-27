@@ -24,6 +24,8 @@ pub struct PlacedTask {
     /// The character in the box, in bytes of the file, which is all that a change of the status replaces. The brackets are right
     /// beside it. No two tasks have the same, also if they are on one line.
     pub mark: Range<usize>,
+    /// How many tasks of the note have a line like this one, with itself. [`mark_of`] needs it.
+    pub alike: usize,
     /// The innermost task that it is in, by its place in the list.
     pub parent: Option<usize>,
 }
@@ -70,9 +72,17 @@ pub fn extract(note: &Document, statuses: &TaskStatusMap) -> Extracted {
                 content_hash: Some(hash.1.clone()),
             },
             mark: mark.clone(),
+            alike: 0,
             parent: open.last().map(|(index, _)| *index),
         });
         open.push((index, item.end));
+    }
+    let mut alike: HashMap<Option<String>, usize> = HashMap::new();
+    for it in &tasks {
+        *alike.entry(it.task.content_hash.clone()).or_default() += 1;
+    }
+    for it in &mut tasks {
+        it.alike = alike.get(&it.task.content_hash).copied().unwrap_or(1);
     }
     Extracted {
         tasks,
@@ -80,14 +90,33 @@ pub fn extract(note: &Document, statuses: &TaskStatusMap) -> Extracted {
     }
 }
 
-/// Whether the task that was at this place is still there: `mark` is where [`PlacedTask::mark`] starts, and `hash` is the
-/// `content_hash` of its [`Task`]. If so, the character to replace. A text that has changed above the task, or in its line, has
-/// another task there or none, and then nothing may be changed.
-pub fn mark_of(note: &Document, mark: usize, hash: &str) -> Option<Range<usize>> {
+/// Whether the task that was at this place is still there. If so, the character to replace. If not, nothing may be changed.
+/// `mark` is where [`PlacedTask::mark`] starts, `hash` is the `content_hash` of its [`Task`], and `alike` is [`PlacedTask::alike`],
+/// all of the same [`extract`].
+///
+/// What it returns is the box of a task at the same byte of the file, in a line with the same text, and there are as many tasks
+/// with such a line as before. So it is the same task, unless its line was removed or moved and **another line with the same text** came to be
+/// at its place, while the note has as many of them as before. From two texts alone, that cannot be told from no change to the task. It also
+/// refuses when the task is there and only another one like it was added or removed.
+pub fn mark_of(note: &Document, mark: usize, hash: &str, alike: usize) -> Option<Range<usize>> {
     let (_, mark) = marks(note).find(|(_, it)| it.start == mark)?;
     let source = note.source(note.root());
-    let line = Lines::new(source).at(mark.start);
-    (hash_of(source.get(line.range)?) == hash).then_some(mark)
+    let text = source.get(Lines::new(source).at(mark.start).range)?;
+    if hash_of(text) != hash {
+        return None;
+    }
+    let mut lines = Lines::new(source);
+    let mut count = 0;
+    // A line with many tasks is compared once.
+    let mut last = (usize::MAX, false);
+    for (_, mark) in marks(note) {
+        let line = lines.at(mark.start).range;
+        if last.0 != line.start {
+            last = (line.start, source.get(line) == Some(text));
+        }
+        count += usize::from(last.1);
+    }
+    (count == alike).then_some(mark)
 }
 
 /// Each task with the character in its box. **This alone says what is a task**, and it is what Obsidian says. So none are there with an
@@ -265,7 +294,6 @@ fn taken(note: &Document) -> Vec<Range<usize>> {
             | Kind::CodeSpan
             | Kind::Math { .. }
             | Kind::MathBlock
-            | Kind::InlineHtml
             | Kind::Wikilink
             | Kind::Embed
             | Kind::Escape
@@ -273,6 +301,8 @@ fn taken(note: &Document) -> Vec<Range<usize>> {
             | Kind::Definition
             | Kind::Destination
             | Kind::Title => span,
+            // A tag, with its attributes. People hide fields in comments.
+            Kind::InlineHtml if !note.source(id).starts_with("<!--") => span,
             // It is without its brackets.
             Kind::Label if is_known(note.parent(id)) => span.start.saturating_sub(1)..span.end,
             // Only its own bracket. There can be a field in its text.

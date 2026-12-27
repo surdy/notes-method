@@ -4,7 +4,7 @@
 use notesmith_core::{InlineField, Note, StatusGroup, TaskStatusMap, VaultName, VaultPath};
 use notesmith_ofm::{Document, Kind, NodeId, parse};
 use notesmith_vault::syntax::{Extracted, PlacedTask, extract, mark_of};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::ops::Range;
 use std::path::Path;
 
@@ -97,6 +97,10 @@ fn what_is_no_task() {
         "a\n\n    - [ ] b",
         "a\n    - [ ] b",
         "- [\u{1f389}] a",
+        "\u{a0}- [ ] a",
+        "\u{a0}- [ ] a\n---\n",
+        "\u{b}- [ ] a\n---\n",
+        "\u{c}- [ ] a\n---\n",
         "---\n- [ ] a\n---",
     ] {
         assert!(tasks(none).is_empty(), "{none:?}");
@@ -129,7 +133,7 @@ fn a_task_is_found_again_at_its_place() {
     assert_eq!(found.len(), 6);
     let again = |text: &str, task: &PlacedTask| {
         let hash = task.task.content_hash.as_deref().unwrap();
-        mark_of(&parse(text).unwrap(), task.mark.start, hash)
+        mark_of(&parse(text).unwrap(), task.mark.start, hash, task.alike)
     };
     for task in &found {
         assert_eq!(again(text, task), Some(task.mark.clone()));
@@ -151,10 +155,48 @@ fn a_task_is_found_again_at_its_place() {
     // The same line, but not the place of a box in it.
     let hash = found[0].task.content_hash.as_deref().unwrap();
     assert_eq!(
-        mark_of(&parse(text).unwrap(), found[0].mark.start + 1, hash),
+        mark_of(&parse(text).unwrap(), found[0].mark.start + 1, hash, 1),
         None
     );
-    assert_eq!(mark_of(&parse(text).unwrap(), usize::MAX, hash), None);
+    assert_eq!(mark_of(&parse(text).unwrap(), usize::MAX, hash, 1), None);
+}
+
+/// With lines that have the same text, the place and the hash can be those of another task.
+#[test]
+fn a_task_is_not_taken_for_another_one_like_it() {
+    let again = |text: &str, task: &PlacedTask| {
+        let hash = task.task.content_hash.as_deref().unwrap();
+        mark_of(&parse(text).unwrap(), task.mark.start, hash, task.alike)
+    };
+    let two = new("- [ ] a\n- [ ] a\n").tasks;
+    assert_eq!([two[0].alike, two[1].alike], [2, 2]);
+    // The first is gone, and the second at its place.
+    assert_eq!(again("- [ ] a\n", &two[0]), None);
+    // One was added above, below, or both.
+    let three = "- [ ] a\n- [ ] a\n- [ ] a\n";
+    assert_eq!([again(three, &two[0]), again(three, &two[1])], [None, None]);
+    // One below or above is gone, or is another one now, or is no task any more.
+    assert_eq!(again("- [ ] a\nb", &two[0]), None);
+    assert_eq!(again("bbbbbbb\n- [ ] a\n", &two[1]), None);
+    assert_eq!(again("- [ ] a\n- [x] a\n", &two[0]), None);
+    assert_eq!(again("- [ ] a\n%%\n- [ ] a\n", &two[0]), None);
+    // Others are of no matter, and neither is one in a comment.
+    for other in ["- [ ] b", "- [x] a", "- [ ] a ", "\n%%\n- [ ] a\n%%"] {
+        let text = format!("- [ ] a\n- [ ] a\n{other}");
+        for task in &two {
+            assert_eq!(again(&text, task), Some(task.mark.clone()), "{other:?}");
+        }
+    }
+    // Each task on a line counts, and those of all such lines.
+    let line = "- [ ] - [ ] a\n";
+    let four = new(&line.repeat(2)).tasks;
+    assert_eq!(four.iter().map(|it| it.alike).collect::<Vec<_>>(), [4; 4]);
+    for task in &four {
+        assert_eq!(again(&line.repeat(2), task), Some(task.mark.clone()));
+        assert_eq!(again(line, task), None);
+    }
+    // What cannot be told apart: the first was moved behind the second.
+    assert_eq!(again("- [ ] a\n- [ ] a\n", &two[0]), Some(3..4));
 }
 
 #[test]
@@ -175,6 +217,13 @@ fn inline_fields() {
     assert_eq!(
         fields("%%[a:: b]%%\n\n<div>[c:: d]</div>\n<!-- [e:: f] -->"),
         ["1:3 a=b", "3:6 c=d", "4:6 e=f"]
+    );
+    let hidden = "- [ ] a <!-- [b:: c] --> <i title=\"[d:: e]\">";
+    assert_eq!(fields(hidden), ["1:14 b=c"]);
+    assert_eq!(tasks(hidden), ["1[ ]a <!-- --> <i title=\"[d:: e]\"> b=c"]);
+    assert_eq!(
+        fields("a <!--[b:: c]\n[d:: e]--> f"),
+        ["1:7 b=c", "2:1 d=e"]
     );
     // Two side by side are no link with a label, and `!` can end a sentence.
     assert_eq!(
@@ -234,6 +283,9 @@ enum Why {
     NoList,
     /// It is so far in that it goes on with the text above.
     TextAbove,
+    /// Something else than spaces and tabs is before the `-`, such as a no-break space or a form feed. For the old one it is white
+    /// space, and for Obsidian it is text, so the line is a paragraph, or a heading with `---` below it.
+    OtherSpace,
     /// Obsidian does not take an emoji for a status.
     Emoji,
     /// Here lines are counted in the file.
@@ -286,15 +338,43 @@ impl<'t> Both<'t> {
     }
 
     /// From the outermost node with this byte to the innermost.
-    fn kinds(&self, byte: usize) -> Vec<Kind> {
-        let mut kinds = Vec::new();
+    fn around(&self, byte: usize) -> Vec<NodeId> {
+        let mut around = Vec::new();
         let mut at = Some(self.tree.root());
         while let Some(id) = at {
-            kinds.push(self.tree.kind(id));
+            around.push(id);
             let has = |id: &NodeId| self.tree.span(*id).contains(&byte);
             at = self.tree.children(id).find(has);
         }
-        kinds
+        around
+    }
+
+    fn kinds(&self, byte: usize) -> Vec<Kind> {
+        let around = self.around(byte).into_iter();
+        around.map(|id| self.tree.kind(id)).collect()
+    }
+
+    /// The text behind the box without these fields of the note, and what they are. So a task has all those of its line.
+    fn without_fields(
+        &self,
+        from: usize,
+        fields: &[InlineField],
+    ) -> (String, HashMap<String, String>) {
+        let line = self.line(from);
+        let mut text = String::new();
+        let mut at = from;
+        let mut found = HashMap::new();
+        for it in fields
+            .iter()
+            .filter(|it| it.position.offset >= from && it.position.offset < line.end)
+        {
+            text += &self.text[at..it.position.offset];
+            text += " ";
+            at = it.position.offset + it.position.length;
+            found.insert(it.key.clone(), it.value.clone());
+        }
+        text += &self.text[at..line.end];
+        (text.split_whitespace().collect::<Vec<_>>().join(" "), found)
     }
 
     fn differences(&self) -> Result<BTreeSet<Why>, String> {
@@ -347,6 +427,8 @@ impl<'t> Both<'t> {
                 (it.status_char, it.status_group),
                 (old.status_char, old.status_group)
             );
+            let expected = self.without_fields(same[0].mark.end + 1, &self.new.inline_fields);
+            assert_eq!((&it.content, &it.inline_fields), (&expected.0, &expected.1));
             if (&it.content, &it.inline_fields) != (&old.content, &old.inline_fields) {
                 let is_in = |at: usize| self.line(start).contains(&at);
                 let of = |fields: &[InlineField], from: usize| -> Vec<_> {
@@ -393,6 +475,8 @@ impl<'t> Both<'t> {
             Some(Why::LoneCr)
         } else if kinds.iter().any(is_other) {
             Some(Why::NoList)
+        } else if self.text[start..marker].contains(|it| !matches!(it, ' ' | '\t')) {
+            Some(Why::OtherSpace)
         } else if self.text[marker + 3..].chars().next()?.len_utf16() > 1 {
             Some(Why::Emoji)
         } else if kinds.contains(&Kind::Paragraph) && marker > start {
@@ -477,32 +561,44 @@ impl<'t> Both<'t> {
         Ok(())
     }
 
+    /// Whether this `[` is in something that has no text, or is itself a sign of what it is in. A comment has text.
     fn has_other_bracket(&self, at: usize) -> bool {
-        self.kinds(at).iter().any(|it| {
-            !matches!(
-                it,
-                Kind::Document
-                    | Kind::Paragraph
-                    | Kind::Heading(_)
-                    | Kind::List { .. }
-                    | Kind::Item
-                    | Kind::Quote
-                    | Kind::Callout(_)
-                    | Kind::CalloutTitle
-                    | Kind::CalloutContent
-                    | Kind::Table
-                    | Kind::TableRow
-                    | Kind::TableCell
-                    | Kind::Html
-                    | Kind::Comment
-                    | Kind::Emphasis
-                    | Kind::Strong
-                    | Kind::Strikethrough
-                    | Kind::Highlight
+        let around = self.around(at);
+        let has_no_text = |id: &NodeId| match self.tree.kind(*id) {
+            Kind::InlineHtml => !self.tree.source(*id).starts_with("<!--"),
+            kind => matches!(
+                kind,
+                Kind::Frontmatter
+                    | Kind::IndentedCode
+                    | Kind::FencedCode
+                    | Kind::CodeSpan
+                    | Kind::Math { .. }
+                    | Kind::MathBlock
+                    | Kind::Wikilink
+                    | Kind::Embed
+                    | Kind::Escape
+                    | Kind::Address
+                    | Kind::Definition
+                    | Kind::Destination
+                    | Kind::Title
+            ),
+        };
+        // If it is in the text of one, there is a node for that.
+        let innermost = around.last().map(|id| self.tree.kind(*id));
+        let is_sign = matches!(
+            innermost,
+            Some(
+                Kind::Link
+                    | Kind::Reference
+                    | Kind::Image
+                    | Kind::ImageReference
+                    | Kind::Label
+                    | Kind::InlineFootnote
+                    | Kind::FootnoteReference
                     | Kind::FootnoteDefinition
-                    | Kind::Text
             )
-        })
+        );
+        is_sign || around.iter().any(has_no_text)
     }
 }
 
@@ -538,7 +634,12 @@ fn differences_on_the_notes_of_the_repository() {
 
 #[test]
 fn differences_on_random_notes() {
-    const PIECES: [&str; 50] = [
+    const PIECES: [&str; 55] = [
+        "\u{a0}",
+        "\u{c}",
+        "\u{b}- [ ] ",
+        "<!-- [h:: i] -->",
+        "<b c=\"[h:: i]\">",
         "- [ ] ",
         "- [x] ",
         "- [ ] ",
@@ -608,7 +709,7 @@ fn differences_on_random_notes() {
         }
     }
     // None of the reasons is only made up.
-    assert_eq!(seen.len(), 11, "{seen:?}");
+    assert_eq!(seen.len(), 12, "{seen:?}");
 }
 
 /// Many tasks on a line, or many fields, take no longer for each than a few do, and no text is there twice.
@@ -624,6 +725,11 @@ fn time_and_text_grow_with_the_note() {
         assert_eq!(found.tasks.len(), count);
         let length: usize = found.tasks.iter().map(|it| it.task.content.len()).sum();
         assert!(length <= text.len());
+        if let Some(task) = found.tasks.last() {
+            let hash = task.task.content_hash.as_deref().unwrap();
+            let again = mark_of(&parse(&text).unwrap(), task.mark.start, hash, task.alike);
+            assert_eq!(again, Some(task.mark.clone()));
+        }
     }
     assert!(started.elapsed().as_secs() < 60, "{:?}", started.elapsed());
 }
