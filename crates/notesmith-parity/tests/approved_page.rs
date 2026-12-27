@@ -142,6 +142,26 @@ fn elements_that_go() {
     ] {
         assert_eq!(compared("", frame, wrong).0, [""; 0]);
     }
+    let compare = |src: &str, href: &str| {
+        let (frame, link) = (
+            format!("<iframe src=\"{src}\"></iframe>"),
+            format!("<a href=\"{href}\">b</a>"),
+        );
+        compared("", &frame, &link).1.is_none()
+    };
+    assert!(compare("https://example.com/", "https://example.com"));
+    for (src, href) in [
+        ("https://example.com/a/", "https://example.com/a"),
+        ("https://example.com/a", "https://example.com/a/"),
+        ("https://example.com/?next=/", "https://example.com/?next="),
+        ("https://example.com?next=/", "https://example.com?next="),
+        ("https://example.com/#/", "https://example.com/#"),
+        ("https://example.com//", "https://example.com"),
+        ("https://example.com", "https://example.com/"),
+    ] {
+        assert!(!compare(src, href), "{src}");
+        assert!(compare(src, src), "{src}");
+    }
 }
 
 #[test]
@@ -312,9 +332,8 @@ fn a_block_with_a_base_is_code() {
     let base = "<div class=\"block-language-base bases-embed\"><div>81 results</div></div>";
     let quote = |inside: &str| format!("<blockquote>\n{inside}\n</blockquote>");
     let why = "block with a base";
-    let note = "> ```base\n> views: []\n> ```";
-    let right = quote(&code("views: []\n"));
-    assert_approved(note, &quote(base), &right, why);
+    let note = "```base\nviews: []\n```";
+    assert_approved(note, base, &code("views: []\n"), why);
     for wrong in [
         code(""),
         code("views: []\nviews: []\n"),
@@ -329,16 +348,12 @@ fn a_block_with_a_base_is_code() {
             .replace("<pre", "<div")
             .replace("</pre", "</div"),
     ] {
-        assert!(
-            compared(note, &quote(base), &quote(&wrong)).1.is_some(),
-            "{wrong}"
-        );
+        assert!(compared(note, base, &wrong).1.is_some(), "{wrong}");
     }
     for (note, text) in [
         ("```base\n```", ""),
         ("a\n\n~~~~ BASE x\na\n\n  b\n~~~~~\n\nb", "a\n\n  b\n"),
         ("```base\na", "a\n"),
-        ("- ```base\n  a\n\n    b\n  ```", "a\n\n  b\n"),
     ] {
         assert_approved(note, base, &code(text), why);
         assert!(compared(note, base, &code("x\n")).1.is_some(), "{note}");
@@ -361,6 +376,19 @@ fn a_block_with_a_base_is_code() {
         "![[b]]\n\n```base\na\n```",
     ] {
         assert!(compared(note, base, &code("a\n")).1.is_some(), "{note}");
+    }
+    // In something else, spaces before the text can be of either.
+    let item = |inside: &str| format!("<ul>\n<li>{inside}</li>\n</ul>");
+    for (note, page, text) in [
+        (">```base\n> a\n>```", quote(base), " a\n"),
+        (">```base\n> a\n>```", quote(base), "a\n"),
+        ("> ```base\n> a\n> ```", quote(base), "a\n"),
+        ("- ```base\n  a\n  ```", item(base), "a\n"),
+        (" ```base\n a\n ```", base.to_string(), "a\n"),
+        ("```base\na\n```", quote(base), "a\n"),
+    ] {
+        let candidate = page.replace(base, &code(text));
+        assert!(compared(note, &page, &candidate).1.is_some(), "{note}");
     }
     let both = format!("{base}\n{base}");
     let candidate = format!("{}\n{base}", code("a\n"));

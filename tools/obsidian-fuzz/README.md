@@ -98,8 +98,8 @@ The rules are in `src/approved_page.rs` of the crate for pages and in `src/appro
   written them for Markdown. If it could have, or the note does not have the name anywhere, the difference counts. The names and properties are the list
   of the library for [#322](https://github.com/surdy/notes-method/issues/322), and have to follow it.
 - **An embedded base** is compared as the card of a file, and **a block with a base** as the code of any other
-  language, with exactly the text that it has in the note. That only if the note has no other fence and nothing that could hide this one, such as HTML or a
-  comment.
+  language, with exactly the text that it has in the note. That only if its fence begins a line outside of any
+  quote, item or callout, and if the note has no other fence and nothing that could hide this one, such as HTML or a comment.
 - **The whole note**, only beyond the limits of nesting.
 - **Positions** on the line below the title of a callout inside something else, where Obsidian's can be too far to the right. Only that line, and only if
   the candidate has the very position that follows from the note and from what Obsidian has.
