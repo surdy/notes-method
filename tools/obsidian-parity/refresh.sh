@@ -10,8 +10,8 @@
 #
 # --jobs is how many Obsidians to run at a time. With --work, DIR keeps what is done if this
 # is stopped or fails, and the same command goes on from there. It is outside the vaults, and only
-# one refresh.sh can use it at a time. In the end all that this made in it is deleted, and DIR too
-# if there is nothing else in it.
+# one refresh.sh can use it at a time. DIR belongs to this script, so keep nothing of your own there:
+# what is in the folders that it makes in DIR is deleted in the end, whoever put it there.
 set -euo pipefail
 
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
@@ -54,10 +54,20 @@ if [ -n "$work" ]; then
     done
 fi
 
+# What is behind a link is not of this, and would be written to or deleted.
+no_link() {
+    if [ -L "$1" ]; then
+        echo "$1 is a symbolic link" >&2
+        exit 2
+    fi
+}
+
 mkdir -p "$fixtures/captures"
 new=$(mktemp -d "$fixtures/.refresh-XXXXXX")
 trap 'rm -rf "$new"' EXIT
 [ -n "$work" ] || work=$new/work
+no_link "$work/refresh"
+no_link "$work/full"
 if [ -e "$work" ] && [ ! -e "$work/refresh" ] && [ -n "$(ls -A "$work")" ]; then
     echo "$work has something else in it" >&2
     exit 2
@@ -78,6 +88,17 @@ elif [ "$(head -n 1 "$work/refresh")" != "$title" ]; then
     echo "$work has something else in it" >&2
     exit 2
 fi
+made=()
+for vault in "$@"; do
+    made+=("${full:+full/}${vault##*/}")
+done
+while read -r folder; do
+    no_link "$work/$folder"
+    for stage in new alone old; do
+        no_link "$work/$folder/$stage"
+        no_link "$work/$folder/$stage-work"
+    done
+done < <(tail -n +2 "$work/refresh"; printf '%s\n' "${made[@]}")
 for vault in "$@"; do
     folder=${full:+full/}${vault##*/}
     if ! grep --quiet --line-regexp --fixed-strings -e "$folder" "$work/refresh"; then

@@ -44,7 +44,7 @@ for note in notes:
         os.abort()
     failures = []
     def fail(kind, feature, group):
-        failures.append({"kind": kind, "feature": feature, "group": group, "path": "p", "obsidian": "a", "candidate": "b", "approved": None})
+        failures.append({"kind": kind, "feature": feature, "group": group, "path": "p", "obsidian": "a", "candidate": "b", "approved": []})
     if "@@" in text:
         fail("html/strict-off", "tags", "p: text")
     if "@@" in text or "##" in text:
@@ -52,8 +52,10 @@ for note in notes:
     if "==@" in text:
         fail("metadata/listItems", "listItems", "listItems: no")
     if "SHIFTED" in text:
-        fail("metadata/links", "links", "links: number")
-        failures[-1]["approved"] = "approved: positions"
+        failures.append({"kind": "metadata/links", "approved": ["approved: positions"]})
+    if "SVG" in text:
+        fail("html/strict-off", "tags", "p: more")
+        failures[-1]["approved"] = ["approved: math", "approved: svg"]
     print(json.dumps({"note": note, "failures": failures}), flush=True)
 """.replace("FINGERPRINT", repr("0" * 64))
 
@@ -69,10 +71,12 @@ class FakeObsidian:
         texts = {path.relative_to(vault).as_posix(): path.read_text() for path in vault.rglob("*.md")}
         self.launches.append(sorted(name for name in texts if name.startswith("notes/")))
         out.mkdir(parents=True)
-        if bad := [name for name, text in texts.items() if "CRASH" in text]:
-            (out / "drawing").write_text(json.dumps([*bad, next(iter(texts))]))
-            raise look.capture.CaptureError("Obsidian does not get any further")
+        bad = [name for name, text in texts.items() if "CRASH" in text]
         for turn in turns:
+            # The second turn fails if the first one had errors, so that only that one is finished.
+            if bad and (turn is not turns[0] or not any("ERROR" in text for text in texts.values())):
+                (out / "drawing").write_text(json.dumps([*bad, next(iter(texts))]))
+                raise look.capture.CaptureError("Obsidian does not get any further")
             notes = {}
             for name in turn["documents"]:
                 if "NEVER" in texts[name] or "LATE" in texts[name] and turn["at_once"] > look.AT_ONCE_AGAIN:
@@ -121,11 +125,8 @@ class Generate(unittest.TestCase):
             for text in notes:
                 self.assertIsNone(generate.left_out(text, options))
                 text.encode()
-            there = [generate.Seen(text).text for text in notes]
-            self.assertEqual(any("![[" in text for text in there), bool(options))
-            self.assertEqual(any(generate.HTML.search(text) for text in there), bool(options))
-            # In code there are both.
-            self.assertTrue(any(generate.HTML.search(text) for text in notes))
+            self.assertEqual(any("![[" in text for text in notes), bool(options))
+            self.assertEqual(any(generate.HTML.search(text) for text in notes), bool(options))
             self.assertTrue(made.left_out.found)
             for reason, (count, texts) in made.left_out.found.items():
                 self.assertTrue(1 <= len(texts) <= min(count, 3), reason)
@@ -136,90 +137,27 @@ class Generate(unittest.TestCase):
     def left_out(self, text):
         return generate.left_out(text, self.EVERYTHING)
 
-    def test_every_class_that_is_left_out(self):
+    def test_what_may_not_be_asked(self):
         for text, reason in {
-            '<IFRAME src="https://example.com">': "approved: iframe", "a <form>b": "approved: form", "- <dialog open>": "approved: dialog",
-            '<b style="position: fixed">a</b>': "approved: style with other properties",
-            "<b title=a style=float:left>": "approved: style with other properties",
-            "![a](file:///a.png)": "approved: image with a file: address", "![a]( <FILE:///a b.png>)": "approved: image with a file: address",
-            "x ![a][B  c]\n\n[b c]: file:///a.png": "approved: image with a file: address",
-            '<img alt="" src="file:///a">': "approved: image with a file: address",
-            '<a rel="next">': "approved: rel",
-            '<a class="x internal-link">': "approved: names of the app", '<b class=svelte-1a>': "approved: names of the app",
-            '<a data-href="a">': "approved: names of the app",
-            '<b id="__a">': "approved: id or name of the app", "<b name='fn-1'>": "approved: id or name of the app",
-            '<img src="a" name="b">': "approved: name of an image",
-            "<svg>": "approved: svg", "<math>": "approved: math", "<Template>": "approved: template", "<noscript>": "approved: noscript",
-            "<xmp>": "approved: xmp", "<plaintext>": "approved: plaintext",
-            "```base\n": "approved: block with a base", "> - ~~~ base x\n": "approved: block with a base",
-            "![[a.base]]": "approved: embedded base", "![[a/b.base#c|d]]": "approved: embedded base", "![a](b.base)": "approved: embedded base",
-            "<h1>a\n<h2>b": "approved: heading in a heading", "> # a <h2>b</h2>": "approved: heading in a heading",
-            "<a href=x>a<table><tr><td><a href=y>b</a>": "approved: link in a link with a table or marquee between",
-            "<a href=x>a<marquee>b <a href=y>c</a></marquee></a>": "approved: link in a link with a table or marquee between",
-            "a <b>c ![[Harbour#Boats|d]]</b>": "approved: note embedded in invalid HTML", "<table>![[Old Mill.md]]</table>": "approved: note embedded in invalid HTML",
-            "<select><option>a<b>c": "approved: select with more than choices", "<select><input>": "approved: select with more than choices",
-            "a <a href=x>b" + "\n\nc" * 9: "approved: link that is not closed around many blocks",
-            '<div title="a\n\nb">c</div>': "approved: quoted value over a blank line",
-            "> - a\r\n> - <Div hidden\r\n> id = 'a\r\n> \r\n> b' x>": "approved: quoted value over a blank line",
-            ">" * 401: "approved: limit of nesting", "- " * 201 + "a": "approved: limit of nesting", "<b>" * 401: "approved: limit of nesting",
-            "[a" * 101 + "](b)" * 101: "approved: limit of nesting",
             "![[ ]]": "Obsidian never finishes it",
             "HTTP://a.C": "address of a real host", "www.example.co": "address of a real host", "`a@example.con`": "address of a real host",
             " \n": "empty", "a" * 2001: "too long",
         }.items():
             self.assertEqual(self.left_out(text), reason, text)
-        for text, reason in {"<b>": "option: raw HTML", "<!-- a": "option: raw HTML", "a <b": "option: raw HTML", "![[a]]": "option: embeds"}.items():
+        for text, reason in {"<b>": "option: raw HTML", "<!-- a": "option: raw HTML", "a <b": "option: raw HTML", "`<b>`": "option: raw HTML",
+                             "![[a]]": "option: embeds"}.items():
             self.assertEqual(generate.left_out(text, {}), reason, text)
             self.assertIsNone(self.left_out(text), text)
-        for text in ("a < b", "<https://example.com>", "<lamp@example.com>", "1 <2", "http://a", "www.example.com.", "a@b", "https://a@www.example.org/a.b", "![a](https://example.com)",
-                     '---\na: "b\n\nc"\n---', 'a="b\n\nc"', ">" * 400, "[a](b)" * 101, "- " * 200 + "a", "- a\n" * 300, "- " * 300, "`<b>` ![a](b)", "```\n![[a]]\n<b>\n```"):
+        for text in ("a < b", "<https://example.com>", "<lamp@example.com>", "1 <2", "http://a", "www.example.com.", "a@b", "https://a@www.example.org/a.b",
+                     "![a](https://example.com)", ">" * 401, "![a](file:///b)", "```base\n```"):
             self.assertIsNone(generate.left_out(text, {}), text)
 
-    def test_what_only_looks_like_it_is_no_reason(self):
-        for text in (
-            "a.base and [[a.base]]", "`a.base`", "`![[a.base]]`", "![[a.based]]", "```baseline\na\n```", "```js\n```base\n```", "base ```\n",
-            '<b class="ordinary">', '<b class="Internal-Link callout">', '<b title="internal-link">', "class=internal-link", '<b data-x="a">', "data-href=a",
-            "<input type=checkbox>", "<br>" * 401, "a <b>b\n\n" * 5, '<b id="a__" name=fn>', "id=__a", '<i name="b"><img src=a>', "<b rel=x>", "rel=x",
-            "[a](file:///a.png)", "file: a", "![a](b)\n\n[c]: file:///a.png", '<a href="file:///a">b</a>', '<b style="color: red">', "style=float:left",
-            "<svgx>", "</svg>", "< svg>", "<svg", "\\<svg>", "<h1>a</h1><h2>b</h2>", "# a\n<h2>b</h2>", "- <h1>a\n- <h2>b", "| <h1>a | <h2>b |", "<h1>a\n\n<h2>b",
-            "<a href=x>a<a href=y>b</a>", "<table><tr><td><a href=x>a<a href=y>b", "<a href=x><table></table></a><a href=y>", "<a href=x>a" + "\n\nc" * 8,
-            "<div>\n![[Harbour]]\n</div>", "<table><tr><td>![[Harbour]]", "<b>a</b> ![[Harbour]]", "<b>a\n\n![[Harbour]]", "<b>![[lamp.png]] ![[tone.wav|a]] [[Harbour]]</b>",
-            "<select><optgroup label=a><option>b</option></optgroup><hr>*c*</select>", "<select></select><b>", "<option><b>",
-            "<a href=x>a</a>" + "\n\nc" * 9, "<a>a" + "\n\nc" * 9, "- <a href=x>a" + "\n\nc" * 9, "<a href=x>a" + "\n\n- c" * 9,
-        ):
+    def test_no_note_is_left_out_for_what_is_approved(self):
+        """That is for notesmith-parity to say, by Obsidian's page."""
+        for text in ("- a\n\ntext\n\n    <svg>\n\n@@", '[x](https://example.com "a <svg>")\n\n@@', "<textarea><svg></textarea>", "<svg></svg>",
+                     "![[a.base]]", "```base\n```", '<iframe src="https://example.com">', '<b class="internal-link" style="float: left">'):
             self.assertIsNone(self.left_out(text), text)
-        self.assertFalse(generate.too_deep(generate.Seen("<b>a</b>" * 401)))
-        # What hides them.
-        for tag in ("<svg>", "![[a.base]]", '<b class="tag">', "![a](file:b)"):
-            for text in ("`{}`", "a ``b ` {}`` c", "```\n{}\n```", "> ~~~js\n> {}\n> ~~~", "- a\n\n  ```\n  {}\n  ```", "```\n{}", "    {}", "a\n\n\t{}", "%%{}%%",
-                         "a\n%%\n{}\n%%", "$$\n{}\n$$", "a $x{}$", "---\na: {}\n---\nb", "<!-- {} -->"):
-                self.assertIsNone(self.left_out(text.format(tag)), text.format(tag))
-            # And what does not.
-            for text in ("{}", "``` {}```\n{}", "```\na\n```\n{}", "> ```\n> a\n\n{}", "- ```\n  a\n{}", "- a\n\n    {}", "a\n    {}", "a ` {}\n\n`", "%%a%%{}", "$ {}$", "---\n{}",
-                         "\\`{}`", "{}`a`", "<!-- a -->{}", "$1 {} 2$3"):
-                self.assertIsNotNone(self.left_out(text.format(tag, tag)), text.format(tag, tag))
-
-    def test_a_blank_line_outside_of_a_value_is_no_reason(self):
-        for text in ('<b title="a\nb">\n\n"c"', '<b title="a">\n\n<i title="b">', '<b title="a\n\nb', "<b\n\ntitle='a'>", '<b> = "\n\n"',
-                     '<b title="a\n\nb">', 'x <div title="a\n\nb">', '# <div title="a\n\nb">'):
-            self.assertIsNone(self.left_out(text), text)
-
-    def test_only_styles_that_the_library_keeps(self):
-        for element, style in (
-            ("b", "color: red; margin-top:1px"), ("b", "COLOR : #aBc;;"), ("b", "border-left-width: 2px; border: 1px solid rgb(1, 2, 3)"),
-            ("b", "font: 12px/1.5 'Old Font', serif"), ("b", "background-color: hsla(1 2% 3% / 0.5)"), ("b", "width: 50%; word-break: break-all"),
-            ("b", "border-radius: .5em 2px"), ("img", "max-height: 20px; height: 1em"), ("b", ""), ("b", "opacity: 0.5"),
-        ):
-            self.assertFalse(generate.other_style(element, style), style)
-        for element, style in (
-            ("b", "position: fixed"), ("b", "color: red; float: left"), ("b", "height: 1px"), ("p", "max-height: 1px"), ("b", "margin: -1px"),
-            ("b", "background: url(a.png)"), ("b", "color: var(--a)"), ("b", "width: calc(1px + 1px)"), ("b", "color: r\\65 d"), ("b", "color: /* a */ red"),
-            ("b", "width: 1001px"), ("b", "width: 100em"), ("b", "width: 1px 2000pt"), ("b", "width: 1vw"), ("b", "color"), ("b", "color:"),
-            ("b", "border-top-radius: 1px"), ("b", "background-image: none"), ("b", "color: red !important"), ("b", "--a: 1"), ("b", "font-family: 'a"),
-        ):
-            self.assertTrue(generate.other_style(element, style), style)
-            if '"' not in style:
-                self.assertEqual(self.left_out(f'<img><{element} title=a STYLE = "{style}">'), "approved: style with other properties")
+            self.assertIn(text, generate.Generator(1, self.EVERYTHING, [text]).sources)
 
     def test_there_are_diagrams_and_every_kind_of_file(self):
         made = generate.Generator(5, {"embeds": True}, [])
@@ -363,16 +301,45 @@ class Look(unittest.TestCase):
         self.assertEqual(self.look.errors.take(), [50, ["Error: somewhere"]])  # 25 for each page
         self.assertEqual(self.look.errors.take(), [0, []])
 
+    def test_an_error_of_a_turn_before_the_one_that_fails_is_kept(self):
+        found = self.look({"a": "CRASH ERROR"})
+        self.assertIn("no_answer", found["a"])
+        self.assertEqual(self.look.errors.take(), [25, ["Error: somewhere"]])
+
     def test_what_is_approved_is_no_failure(self):
         found = self.look({"a": "SHIFTED", "b": "SHIFTED ==@"})
-        self.assertEqual(found["a"], {"failures": [], "approved": "approved: positions"})
+        self.assertEqual(found["a"], {"failures": [], "approved": ["approved: positions"]})
         self.assertEqual(self.groups(found["b"]), [("metadata", "listItems", "listItems: no")])
+
+    def test_what_is_left_beside_something_approved_is_a_failure(self):
+        found = self.look({"a": "SVG", "b": "SVG EMBED SHIFTED"})
+        self.assertEqual(self.groups(found["a"]), [("html", "tags", "p: more")])
+        self.assertEqual(found["a"]["approved"], ["approved: math", "approved: svg"])
+        self.assertEqual(found["b"], {"failures": [], "embeds": 1, "approved": ["approved: positions"]})
 
     def test_many_notes_are_more_than_one_launch(self):
         with mock.patch.object(look, "A_LAUNCH", 10):
             found = self.look({f"n{number}": "@@" for number in range(35)})
         self.assertEqual(len(found), 35)
         self.assertEqual(sorted(map(len, self.obsidian.launches)), [8, 9, 9, 9])
+
+
+class Launch(unittest.TestCase):
+    def test_what_was_finished_stays_when_a_launch_fails(self):
+        def run(image, app, work, workers, seconds, watch):
+            save(workers[0] / "out/drawing", "[]")
+            save(workers[0] / "out/html-strict-off/batch.json", "{}")
+            save(workers[0] / "out/html-strict-off/a.html", "")
+            raise error
+
+        obsidian = object.__new__(look.Obsidian)
+        obsidian.stop, obsidian.cache, obsidian.app, obsidian.image = threading.Event(), in_folder(self), None, None
+        for error in (look.capture.CaptureError("down"), look.Stopped()):
+            work, out = in_folder(self), in_folder(self) / "out"
+            with mock.patch.multiple(look.capture, run_directory=lambda _: contextlib.nullcontext(work), prepare_worker=mock.DEFAULT,
+                                     read_made_notes=lambda _: [None], run_containers=run), self.assertRaises(type(error)):
+                obsidian.launch(None, [{}], out)
+            self.assertEqual(sorted(path.relative_to(out).as_posix() for path in out.rglob("*") if path.is_file()), ["drawing", "html-strict-off/batch.json"])
 
 
 class Check(unittest.TestCase):
@@ -544,7 +511,7 @@ class Rounds(unittest.TestCase):
         report = (self.work / "report.md").read_text()
         for part in ("- 1 × option: embeds, on the page only, which differs there\n  - `\"EMBED @@ same\\n\"`",
                      "- 1 × option: embeds, on the page only, which is the same\n  - `\"EMBED\\n\"`",
-                     "- 2 × approved: positions\n  - `\"SHIFTED\\n\"`\n  - `\"SHIFTED ==@\\n\"`", "**1 notes differ"):
+                     "- 2 × approved: positions; 1 of these notes differ in something else, too\n  - `\"SHIFTED\\n\"`\n  - `\"SHIFTED ==@\\n\"`", "**1 notes differ"):
             self.assertIn(part, report)
         self.assertRegex(report, r"\d+ × address of a real host\n  - `")
 
@@ -564,6 +531,57 @@ class Rounds(unittest.TestCase):
             text = report.read_text()
             self.assertIn("**Not clean: Obsidian reported 50 errors that belong to no note.**", text.split("- commit")[0])
             self.assertIn("- 50 × in `batches/0000`, of these different ones:\n  - `\"Error: somewhere\"`", text)
+
+    def errors(self):
+        return sum(count for count, _ in fuzz.Round(self.work, None, 0).all_errors().values())
+
+    def test_no_error_is_lost_when_a_step_does_not_come_to_its_end(self):
+        self.NOTES = ("ERROR\n",)
+        for target, name in ((fuzz.Round, "keep_errors"), (fuzz, "write_whole"), (look.Judge, "failures")):
+            self.work = self.work.with_name(name)
+            self.command[2] = str(self.work)
+            real, stopped = getattr(target, name), []
+
+            def stop(*arguments):
+                """Once, and for a file only at that of the batch."""
+                if not stopped and (name != "write_whole" or arguments[0].name == "0000.json"):
+                    stopped.append(1)
+                    raise KeyboardInterrupt
+                return real(*arguments)
+
+            with mock.patch.object(target, name, stop):
+                status = self.fuzz()[0]
+            if name == "keep_errors":  # only called when something else has failed
+                self.assertEqual((status, self.errors()), (0, 50))
+                continue
+            self.assertEqual((status, self.errors()), (130, 50))
+            # The next attempt has no errors, and does not make those from before go away.
+            self.NOTES = ("fine\n",)
+            self.assertIn("reported 50 errors", self.fuzz()[1])
+            self.assertIn("**Not clean", (self.work / "report.md").read_text())
+            self.NOTES = ("ERROR\n",)
+
+    def test_a_step_and_its_errors_are_there_together(self):
+        self.NOTES = ("ERROR\n",)
+        rename = pathlib.Path.rename
+
+        def stop(path, target):
+            done = rename(path, target)
+            if target.name == "0000.json":
+                raise KeyboardInterrupt
+            return done
+
+        with mock.patch.object(pathlib.Path, "rename", stop):
+            self.assertEqual(self.fuzz()[0], 130)
+        self.assertEqual(self.errors(), 50)
+        self.assertIn("reported 50 errors", self.fuzz()[1])
+
+    def test_errors_stay_when_another_judge_is_asked(self):
+        self.NOTES = ("ERROR\n",)
+        self.fuzz()
+        self.NOTES = ("fine\n",)
+        self.judge.write_text(JUDGE.replace("0" * 64, "1" * 64))
+        self.assertIn("reported 50 errors", self.fuzz()[1])
 
     def test_a_pdf_that_does_not_matter_is_gone_before_the_shrinking(self):
         self.NOTES = ("![[Timetable.pdf#page=1]] @@\n", "-\n")
@@ -611,7 +629,7 @@ class Parts(unittest.TestCase):
             def failures(self, root, notes):
                 if (root / fuzz.FIXTURES / "vaults.txt").read_text() != f"{look.VAULT}\n":
                     raise AssertionError("no vault")
-                return {note: [{"approved": None}, {"approved": "why"}] for note in notes}
+                return {note: [{"feature": "a", "approved": ["why"]}, {"approved": ["why"]}] for note in notes}
 
         def capturing(command, **_):
             save(command[command.index("--out") + 1] / "capture.json", '{"rejected": []}')
@@ -630,7 +648,7 @@ class Parts(unittest.TestCase):
                 fuzz.capture_notes(work, Judge(), 1, {"a/1.md": "x"}, "n")
             with mock.patch.object(fuzz.subprocess, "run", capturing):
                 found = fuzz.capture_notes(work, Judge(), 1, {"a/1.md": "x"}, "n")
-            self.assertEqual(found, {"a/1.md": {"failures": [{"approved": None}]}})
+            self.assertEqual(found, {"a/1.md": {"failures": [{"feature": "a", "approved": ["why"]}]}})
 
     def test_a_known_group_with_another_feature_is_pointed_out(self):
         self.assertEqual(fuzz.other_features("- a $x$", [("a", "- a"), ("b", "*a*")]), ["math"])

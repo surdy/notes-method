@@ -931,6 +931,8 @@ test.describe('a change of the open note that the page hears of', () => {
 		Object.assign(first, { body: 'theirs again', hash: 'theirs-again' });
 		await page.getByRole('button', { name: 'Keep mine' }).click();
 		await expect.poll(() => held.length).toBe(1);
+		// With each new list, the panel at the side reads the note too.
+		daemon.heldLists = [];
 		await tell();
 		await expect.poll(() => held.length).toBe(2);
 		// The version is known before the look at the disk ends.
@@ -938,7 +940,8 @@ test.describe('a change of the open note that the page hears of', () => {
 		await page.waitForTimeout(1500);
 		expect(daemon.saves).toHaveLength(saves);
 		daemon.heldReads = null;
-		held[1]();
+		// On a slow machine the look can have given up, and the next one waits here.
+		for (const go of held.slice(1)) go();
 		await page.waitForTimeout(1500);
 		await expect(banner(page)).toBeVisible();
 		await expect(editor(page)).toHaveText('first mine');

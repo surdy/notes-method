@@ -20,7 +20,7 @@ document tree are one group and probably have one cause.
 | `promote` | takes cases that pass now off the lists of known failures |
 | `accept` | adds cases that fail to those lists, and drops those that are gone |
 | `held-back` | the score of the cases that are not in the repository, and [nothing else about them](../../test-fixtures/obsidian-parity/corpus/README.md#held-back-cases) |
-| `failures --candidate NAME [--notes FILE] [--like REPOSITORY]` | what differs first in every case, as lines of JSON, for [`tools/obsidian-fuzz`](../../tools/obsidian-fuzz/README.md), which looks for new differences. The cases are the same as those of `cases`; `--like` adds the fields that Obsidian uses in another repository. `approved` names what the maintainer has approved to be different, as far as [`src/approved.rs`](src/approved.rs) recognizes it |
+| `failures --candidate NAME [--notes FILE] [--like REPOSITORY]` | what differs first in every case, as lines of JSON, for [`tools/obsidian-fuzz`](../../tools/obsidian-fuzz/README.md), which looks for new differences. The cases are the same as those of `cases`; `--like` adds the fields that Obsidian uses in another repository. `approved` lists what the maintainer has approved to be different and is so in this case, by the rules of [`src/approved.rs`](src/approved.rs) and [`src/approved_page.rs`](src/approved_page.rs). The rest of the line is the first difference behind that, and is missing if there is none |
 | `fingerprint` | the hash of this program, for the same tool |
 | `cases` | every case and whether it passes, for `check-change.sh` |
 | `guard`, `changes` | the two checks of `check-change.sh` |
@@ -218,7 +218,8 @@ capture takes hours for all, most of them for `handwritten`, and one minute for 
 capture by hand: `capture.json` has the hash of every file, and the check compares them. If a
 document cannot be captured, nothing is replaced. With `--work`, what is done is kept in that folder
 until all of it is, so the same command goes on after a stop. Only one run can use a folder at a
-time, and in the end only what `refresh.sh` made in it is deleted.
+time. It belongs to `refresh.sh`, so keep nothing of your own there: what is in the folders that it
+makes in it is deleted in the end, whoever put it there. The script refuses a folder in which one of these is a symbolic link.
 
 **Without `--full`** Obsidian captures only these, and the other notes keep their captures:
 

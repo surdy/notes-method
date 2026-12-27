@@ -122,6 +122,29 @@ class Refresh(unittest.TestCase):
         self.assertEqual(self.refresh("--work", str(self.work)), (2, []))
         self.assertEqual((self.work / "refresh").read_text(), "mine")
 
+    def test_a_symbolic_link_is_refused(self):
+        other = self.root.parent / "other"
+        for options, linked in (((), "one"), ((), "one/new"), ((), "one/new-work"), ((), "refresh"), ((), "full"),
+                                (("--full",), "full"), (("--full",), "full/one")):
+            (self.root / "notes/one/fail").touch()
+            self.assertEqual(self.refresh(*options, "--work", str(self.work), "notes/one")[0], 1)
+            (self.root / "notes/one/fail").unlink()
+            path = self.work / linked
+            if path.is_dir():
+                shutil.rmtree(path)
+            path.unlink(missing_ok=True)
+            (other / "new").mkdir(parents=True)
+            (other / "new/mine").write_text("mine")
+            (other / "empty").touch()
+            path.symlink_to(other / "empty" if linked == "refresh" else other)
+            # Also if this run is about another vault, since the folder is on the list.
+            for vault in ("notes/one", "notes/two"):
+                self.assertEqual(self.refresh(*options, "--work", str(self.work), vault), (2, []), linked)
+            self.assertEqual({file.relative_to(other).as_posix(): file.read_text() for file in other.rglob("*") if file.is_file()},
+                             {"new/mine": "mine", "empty": ""})
+            shutil.rmtree(other)
+            shutil.rmtree(self.work)
+
     def test_two_cannot_use_one_folder(self):
         wait = self.root / "notes/two/wait"
         wait.touch()

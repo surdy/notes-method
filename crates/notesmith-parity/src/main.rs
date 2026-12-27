@@ -2,7 +2,7 @@ use anyhow::{Context, bail, ensure};
 use clap::{Args, Parser, Subcommand};
 use notesmith_parity::candidates::{self, Candidate};
 use notesmith_parity::corpus::{self, Vault};
-use notesmith_parity::{approved, guard, held_back, known, report};
+use notesmith_parity::{guard, held_back, known, report};
 use serde_json::json;
 use sha2::{Digest, Sha256};
 use std::collections::BTreeSet;
@@ -273,17 +273,18 @@ fn print_failures(
             let failures: Vec<_> = single
                 .cases(document)
                 .iter()
-                .filter_map(|case| Some((case, case.outcome.difference()?)))
-                .map(|(case, found)| {
-                    json!({
-                        "kind": case.kind,
-                        "feature": found.feature,
-                        "group": found.group,
-                        "path": found.path,
-                        "obsidian": found.obsidian,
-                        "candidate": found.candidate,
-                        "approved": single.is_approved(document, case).then_some(approved::WHY),
-                    })
+                .filter(|case| !case.passes())
+                .map(|case| {
+                    let (left, approved) = single.without_approved(document, case);
+                    let mut said = json!({ "kind": case.kind, "approved": approved });
+                    if let Some(found) = left {
+                        said["feature"] = found.feature.into();
+                        said["group"] = found.group.into();
+                        said["path"] = found.path.into();
+                        said["obsidian"] = found.obsidian.into();
+                        said["candidate"] = found.candidate.into();
+                    }
+                    said
                 })
                 .collect();
             writeln!(out, "{}", json!({ "note": note, "failures": failures }))?;

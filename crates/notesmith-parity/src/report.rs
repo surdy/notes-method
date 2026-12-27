@@ -1,6 +1,5 @@
 //! Scores candidates and reports how they differ from Obsidian.
 
-use crate::approved;
 use crate::candidates::{Candidate, Renderer};
 use crate::compare::{self, Difference};
 use crate::corpus::{Document, PAGES, Page, Vault};
@@ -10,6 +9,7 @@ use crate::known;
 use crate::metadata::{self, Fields, Obsidian, obsidian_fields, reordered};
 use crate::pdf;
 use crate::rules::{self, Counts, Recorded, normalize_html};
+use crate::{approved, approved_page};
 use anyhow::{Context, anyhow};
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
@@ -133,25 +133,68 @@ impl<'a> Single<'a> {
         results.cases
     }
 
-    /// Whether a case that fails only does so in a way that is approved.
-    pub fn is_approved(&self, document: &Document, case: &Case) -> bool {
-        self.without_approved(document, case).unwrap_or(false)
+    /// What has to be fixed in a case that fails, and what is approved to be different in it.
+    pub fn without_approved(
+        &self,
+        document: &Document,
+        case: &Case,
+    ) -> (Option<Difference>, Vec<String>) {
+        let approved = match case.kind.strip_prefix("metadata/") {
+            Some(field) => self.metadata_without_approved(document, field),
+            None => self.page_without_approved(document, &case.kind),
+        };
+        match (case.outcome.difference(), approved) {
+            (None, _) => (None, Vec::new()),
+            (Some(_), Some((left, approved))) if !approved.is_empty() => (left, approved),
+            (difference, _) => (difference.cloned(), Vec::new()),
+        }
     }
 
-    fn without_approved(&self, document: &Document, case: &Case) -> Option<bool> {
-        case.outcome.difference()?;
-        let field = case.kind.strip_prefix("metadata/")?;
+    fn page_without_approved(
+        &self,
+        document: &Document,
+        kind: &str,
+    ) -> Option<(Option<Difference>, Vec<String>)> {
+        let index = PAGES.iter().position(|(page, _)| *page == kind)?;
+        let page = document.pages[index].as_ref().ok()?;
+        let renderer = self.renderer.as_ref().ok()?;
+        let ours = contain(|| renderer.html(document, PAGES[index].1)).ok()?;
+        let ours = candidate_page(&ours, &mut Counts::default()).ok()?;
+        let written = approved_page::without_live_parts(&page.html);
+        let live = Page {
+            html: written.html.clone(),
+            vault_id: page.vault_id.clone(),
+            mermaid: page.mermaid.clone(),
+        };
+        let theirs = obsidian_page(&live, &mut Counts::default()).ok()?;
+        if approved_page::is_too_deep(&theirs) {
+            return Some((None, vec![approved_page::TOO_DEEP.into()]));
+        }
+        let note = String::from_utf8_lossy(document.file.as_ref().ok()?);
+        let left = approved_page::reconcile(&note, &written, theirs, ours);
+        Some((left.difference, left.approved.into_iter().collect()))
+    }
+
+    fn metadata_without_approved(
+        &self,
+        document: &Document,
+        field: &str,
+    ) -> Option<(Option<Difference>, Vec<String>)> {
         let renderer = self.renderer.as_ref().ok()?;
         let ours = contain(|| renderer.metadata(document)).ok()?;
+        let page = html::parse(&document.pages[0].as_ref().ok()?.html).ok()?;
+        if approved_page::is_too_deep(&page) {
+            return Some((None, vec![approved_page::TOO_DEEP.into()]));
+        }
         let ours = ours.get(field)?.as_ref()?;
         let file = document.file.as_ref().ok()?;
         let theirs = json::parse(document.metadata.as_ref().ok()?).ok()?;
-        let page = document.pages[0].as_ref().ok()?;
-        let callouts = approved::callouts(&html::parse(&page.html).ok()?);
-        let theirs = approved::corrected(&theirs, file, &callouts, field, ours)?;
+        let theirs = approved::corrected(&theirs, file, &approved::callouts(&page), field, ours)?;
         let theirs = metadata::fields(theirs, file, &mut Counts::default()).ok()?;
         let theirs = theirs.fields.get(field)?.as_ref();
-        Some(compare::metadata(field, theirs, Some(ours)).is_none())
+        // If something else is wrong with it, nothing says which of the two it was.
+        let is_all = compare::metadata(field, theirs, Some(ours)).is_none();
+        is_all.then(|| (None, vec![approved::WHY.into()]))
     }
 }
 

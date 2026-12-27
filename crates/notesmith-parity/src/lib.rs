@@ -3,6 +3,7 @@
 //! See `README.md` for the rules, the known failures and the check in CI.
 
 pub mod approved;
+pub mod approved_page;
 pub mod candidates;
 pub mod compare;
 pub mod corpus;

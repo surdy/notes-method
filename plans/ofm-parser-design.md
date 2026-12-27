@@ -336,7 +336,7 @@ made for this has more than one.
 Obsidian has no limit of its own that shows: it reads 1,000 quotes in one another and 110 lists, and does not
 index a note with 10,000 quotes or 1,000 lists (`large-inputs/boundary-nested-…`). It also has all of 300 callouts, below one another and in titles, by captures that come with batch 12 of #309. But a browser puts elements that are more than 512 deep beside each other, and 400
 blocks, 100 inlines and what is around a page stay just below that. The time does not decide the number, as the
-budget is on the work itself. So a note with more than 400 quotes, 200 callouts or 133 callouts in titles looks different, and that is chosen. In Obsidian the page
+budget is on the work itself. So a note with more than 400 quotes, 200 callouts or 133 callouts in titles looks different, and that is decided, as a difference that stays. In Obsidian the page
 of such callouts is broken from 256 and 171 on, because each is two elements, or three in a title.
 
 **The budget of work holds everywhere**: 16 Mi bytes to look at, and 128 for each byte of the note. It is asked for
@@ -681,7 +681,7 @@ By `links/embed-…`, `interactions/…/embed--…`, `commonmark/images` and tri
 **A page is not what a browser reads.** An embed is in a paragraph, and a card has a `div`. Obsidian puts them together in the document itself. A browser that reads the same as text ends the
 paragraph at the first `div`. **For #322 and #325**: whoever hands the page to a browser has to know that.
 
-A base (`.base`) has a card, where Obsidian has a table with a toolbar (`embed-files/other-base`). Whether Notesmith should have that is not decided.
+A base (`.base`) has a card, where Obsidian has a table with a toolbar (`embed-files/other-base`). **That is decided**, as a difference that stays.
 
 **Embedded notes**, by `embed-notes`, `embed-sections`, `embed-blocks`, `embed-cycles` and trial captures:
 
@@ -714,6 +714,39 @@ What no capture says, with texts that would. `Harbour` has the headings `# Boats
 | A quote in an item is no block, so an id in it is that of its own item | `- a`, a blank line, `  > - b ^c`, `  > - d`: `![[Both#^c]]`, and `blocks` in its metadata |
 | A table alone has the direction of its first letter | only a table with `1`, `א` and `a` in its first row; with `a` and `א` |
 | Numbers from 10³⁰⁹ on are `Infinity` | `![[b.png\|9…9]]` with 310 nines |
+
+### The adapter
+
+`notesmith_vault::syntax` finds tasks and inline fields in the tree. The parser knows nothing of either: which character means what is a setting, and `[key:: value]` is only text for Obsidian. **Nothing uses it yet**, #325 and #326 do.
+Until then `parse_note` finds them with regular expressions, in this way:
+
+| | Today | With the tree |
+|---|---|---|
+| A task | a line with white space, `- [`, one character, `] ` | what is one in Obsidian: any marker, also in quotes and footnotes, and several on a line |
+| Not one | a line that touches code, also if only its text has `code` in it | what is in code, HTML, a comment or maths, or goes on with the text above, or has other white space than spaces and tabs before its marker, such as a no-break space. An emoji is no status |
+| Its status | the default map. An unknown character is open, a capital letter as the small one. **`[task_statuses]` in `vault.toml` is not read** | the same from any map, which the caller gives |
+| Its text | the rest of the line without its fields, with one space for all white space. Dates, priorities and tags stay in it | the same, up to the next task on that line |
+| Fields | `[key:: value]` in a line, not in code. In a task the last with a key counts | the same, but not if the `[` is that of a link, a definition, a footnote or an escape, nor in maths or in a tag of HTML inside a text |
+| Nesting | none | the innermost task around it |
+| Place | the line, counted from the end of the properties | the line, and the character in the box in bytes, from the start of the file |
+| Its hash | that of the line | the same |
+
+- **Fields in comments, `%%` and `<!-- -->`, and in blocks of HTML count**, as today, though a page does not show them. People hide them there. **A block of HTML is one piece of text here**, so a field in an attribute counts in `<div title="[a:: b]">`, as today, and not in a tag inside a text, such as `c <i title="[a:: b]">`. That is chosen: nobody loses a field, and it needs no second reader of HTML.
+- **What a task is, one function says** (`marks` in `syntax.rs`). **That a task is what Obsidian takes for one is decided**, in both directions: numbered ones, those with `*` or `+`, in quotes, and with code in their text are some, and what has an emoji in its box, or is in a comment, HTML or maths, is none. Statuses and inline fields stay Notesmith's own.
+- `tests/syntax.rs` compares both on all notes of the repository and on random ones. Every difference has to have one of twelve reasons.
+- **To change a task**, `mark_of` takes its place, the hash of its line and how many tasks of the note have such a line (`alike`), and says which byte to replace, or that this task is not there any more. A number or a quote before the box is no trouble.
+- **What that guarantees:** at this byte is the box of a task, its line has the same text, and there are as many tasks with such a line as before. Without the number, a task would be taken for the one below it with the same text as soon as its own line is deleted. **Whenever all three are so, two tasks cannot be told apart**, however the note came to that. Another line with the same text can have come to its place, or the text of its own line can have moved by one box: in `- [ ] - [ ] - [ ] `, without the first six bytes and with `- [ ] ` at the end, the second task is where the first was. It also refuses if only another task like it was added or removed. Then the caller has to read the note again. A hash of the whole note would see all of that, but refuse after each change anywhere.
+
+For #325:
+
+- `[task_statuses]` of `vault.toml` has to be read and given to the adapter. `CONTEXT.md` promises it.
+- Toggling has to go by `mark_of`. The page and the request have to carry **all three from the same `extract`**: where the box starts (`mark.start`), the hash of the line, and `alike`. If it refuses, nothing is written, and the page is loaded again. **After each toggle the page needs new ones too**: the hash of that line is another one, and `alike` of all tasks that were like it. The one of today knows only `- [ ] ` and refuses the other tasks that the page shows.
+
+For the release note of #326:
+
+- More tasks are in lists and counts: numbered ones, those with `*` or `+`, in quotes and callouts, and those with code in their text. Fewer are there from comments, HTML and maths, and those with an emoji as their status, or with a no-break space before the marker.
+- `line_number` counts from the start of the file, if `v_tasks` takes it from here. In notes with properties it was too small. The number of a row, `id`, changes with it, as it is made of the path, the line and the hash.
+- `[[a:: b]]` and `\[a:: b]` are no fields any more, and the text of a task keeps them.
 
 ### Tags
 
@@ -1024,7 +1057,7 @@ so maths comes before highlights: one rule hid the blocks of comments and of mat
 | 1 | Tasks, see above | `starts_code_after_box`, which is gone |
 | 2 | Callouts, see above | that they were quotes with their mark as text, which is gone |
 
-Notesmith's adapter, with its statuses and inline fields, is not done yet.
+Notesmith's adapter, with its statuses and inline fields, is there and not in use yet, see "The adapter".
 
 ### #318, in parts
 

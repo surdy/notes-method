@@ -335,7 +335,7 @@ fn parse_task_metadata(content: &str) -> TaskMetadata {
     }
 }
 
-fn resolve_status_group(statuses: &TaskStatusMap, status_char: char) -> StatusGroup {
+pub(crate) fn resolve_status_group(statuses: &TaskStatusMap, status_char: char) -> StatusGroup {
     if statuses.statuses.contains_key(&status_char) {
         return statuses.resolve_group(status_char);
     }
@@ -428,7 +428,7 @@ fn parse_markdown_links(body: &str) -> Vec<Link> {
 /// From each `[` it is a search for the `]` on the same line that is not in a wikilink.
 /// Searching from every one of them takes quadratic time for a line such as `^[^[^[`, so this
 /// answers all of a line's searches in one pass from its end, when the first is asked for.
-struct InlineFieldScanner<'a> {
+pub(crate) struct InlineFieldScanner<'a> {
     text: &'a str,
     /// The line that the tables are for.
     line: Range<usize>,
@@ -450,7 +450,7 @@ struct FieldSearch {
 const NONE: usize = usize::MAX;
 
 impl<'a> InlineFieldScanner<'a> {
-    fn new(text: &'a str) -> Self {
+    pub(crate) fn new(text: &'a str) -> Self {
         Self {
             text,
             line: 0..0,
@@ -459,7 +459,7 @@ impl<'a> InlineFieldScanner<'a> {
     }
 
     /// The end, key and value of the field that begins with the `[` at `start`.
-    fn field_at(&mut self, start: usize) -> Option<(usize, String, String)> {
+    pub(crate) fn field_at(&mut self, start: usize) -> Option<(usize, String, String)> {
         if !self.line.contains(&start) {
             self.scan_line_from(start);
         }
@@ -635,7 +635,7 @@ fn trim_line_ending(line: &str) -> &str {
     line.trim_end_matches(['\r', '\n'])
 }
 
-fn normalize_whitespace(value: &str) -> String {
+pub(crate) fn normalize_whitespace(value: &str) -> String {
     value.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
