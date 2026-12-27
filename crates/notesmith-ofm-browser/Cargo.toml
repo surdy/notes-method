@@ -1,0 +1,18 @@
+[package]
+name = "notesmith-ofm-browser"
+description = "Reads the pages of notesmith-ofm as a browser does, for its tests"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+# These are those of `notesmith-parity`, which judges the parser. If `notesmith-ofm` had them, for its tests only, a
+# change of the parser could change its judge with them. So this is a crate of its own, and neither is built from it.
+[dependencies]
+html5ever = "0.38"
+markup5ever_rcdom = "0.38"
+
+[dev-dependencies]
+notesmith-ofm = { workspace = true }

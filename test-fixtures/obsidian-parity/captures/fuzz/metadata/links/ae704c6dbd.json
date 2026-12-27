@@ -1,0 +1,27 @@
+{
+ "cache": {
+  "links": [
+   {
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 0, "col": 5, "offset": 5}
+    },
+    "link": "",
+    "original": "%%[[ ",
+    "displayText": ""
+   }
+  ],
+  "sections": [
+   {
+    "type": "comment",
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 0, "col": 7, "offset": 7}
+    }
+   }
+  ],
+  "v": 2
+ },
+ "resolvedLinks": {"links/ae704c6dbd.md": 1},
+ "unresolvedLinks": {}
+}

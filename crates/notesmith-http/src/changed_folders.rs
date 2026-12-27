@@ -86,6 +86,8 @@ enum Step {
     TookTouched,
     ReadCache,
     ReadDisk,
+    /// The full-text index has it, and the cache not yet.
+    Indexed,
     Applied,
 }
 
@@ -245,9 +247,14 @@ impl Follower {
                 .apply(&self.vault_name, &touched_gone, &touched_notes)?;
         }
         let paths: Vec<_> = removed.iter().map(|(path, _)| path.clone()).collect();
-        if !paths.is_empty() || !now.is_empty() {
+        let is_same = paths.is_empty() && now.is_empty();
+        if !is_same {
             // The cache comes last: if one of them fails, the next comparison tries again.
             self.search_index.apply(&self.vault_name, &paths, &now)?;
+        }
+        #[cfg(test)]
+        (self.meanwhile)(Step::Indexed);
+        if !is_same {
             self.cache
                 .apply(&self.vault_name, &paths, &now, &self.config.periodic)?;
         }
@@ -763,6 +770,23 @@ mod tests {
             ),
             case("late delete", ONE, THREE, None, &[None], &[None]),
             case("late with the same", ONE, TWO, None, &[TWO], &[TWO]),
+            case("late with what was", ONE, TWO, None, &[ONE], &[ONE]),
+            case(
+                "late with what was, now gone",
+                ONE,
+                None,
+                None,
+                &[ONE],
+                &[ONE],
+            ),
+            case(
+                "late delete of a new note",
+                None,
+                TWO,
+                None,
+                &[None],
+                &[None],
+            ),
             case(
                 "two at once",
                 ONE,
@@ -784,6 +808,7 @@ mod tests {
             Step::TookTouched,
             Step::ReadCache,
             Step::ReadDisk,
+            Step::Indexed,
             Step::Applied,
         ];
         let mut vault = Vault::read(&[("a/other.md", "word")]);
@@ -919,6 +944,30 @@ mod tests {
         cache.remove_note("v", "a/n.md").unwrap();
         assert_eq!(vault.events_after(1).await, ["note.updated a/n.md"]);
         vault.assert_indexed("after a late removal").await;
+    }
+
+    /// The database can be busy, or the disk full for a moment. Nobody else says anything then.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_correction_that_fails_is_tried_again() {
+        let mut vault = Vault::watched(&[("a/n.md", "word three")]).await;
+        assert_eq!(vault.events().await, [""; 0]);
+        let cache = vault.state.read().await.vaults["v"].cache.clone();
+        let run = |sql: &str| cache.connection().execute_batch(sql).unwrap();
+        let path = VaultPath::new("a/n.md");
+        let late = parse_note(&VaultName::new("v".to_string()), &path, "word two");
+
+        // The watcher waits until the fault is there.
+        let turn = Follower::new(&vault.state, "v").await.unwrap();
+        cache.update_note("v", &late).unwrap();
+        run("CREATE TRIGGER fail BEFORE DELETE ON notes BEGIN SELECT RAISE(ABORT, 'no'); END");
+        drop(turn);
+        assert_eq!(vault.events().await, [""; 0]);
+        let hash = cache.hash_of_note("v", "a/n.md").unwrap();
+        assert_eq!(hash.as_ref(), Some(&late.hash), "it failed");
+
+        run("DROP TRIGGER fail");
+        vault.wait_until_indexed("without any other change").await;
+        assert_eq!(vault.events_after(1).await, ["note.updated a/n.md"]);
     }
 
     #[tokio::test]

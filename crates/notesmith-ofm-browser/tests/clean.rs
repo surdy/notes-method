@@ -1,0 +1,2144 @@
+//! HTML of a note on the page: what stays, and that nothing gets through that could do harm.
+
+#[allow(dead_code)]
+#[path = "../../notesmith-ofm/tests/common/mod.rs"]
+mod common;
+
+use notesmith_ofm::html::{Options, write};
+use notesmith_ofm::{NoFiles, Resolver, parse};
+use notesmith_ofm_browser::{Node, tree};
+
+fn page(source: &str) -> String {
+    let note = parse(source).unwrap();
+    write(&note, "a.md", &Options::default(), &NoFiles).unwrap()
+}
+
+const BUTTON: &str = "<button class=\"copy-code-button\"><svg xmlns=\"http://www.w3.org/2000/svg\" width=\"24\" height=\"24\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" class=\"svg-icon lucide-copy\"><rect x=\"8\" y=\"8\" width=\"14\" height=\"14\" rx=\"2\" ry=\"2\"></rect><path d=\"M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2\"></path></svg></button>";
+
+/// The same tree for a browser. `{button}` is that of code.
+fn check(source: &str, expected: &str) {
+    let page = page(source);
+    let expected = expected.replace("{button}", BUTTON);
+    assert_eq!(
+        tree(&page),
+        tree(&expected),
+        "{source:?}\n{page}\n{expected}"
+    );
+    check_safe(&page);
+}
+
+/// An own list, so that a mistake in the one of the library is seen. Those of the writer are in it too.
+const ELEMENTS: &str = " a abbr acronym address article aside audio b bdi bdo big blockquote br button caption center \
+    cite code col colgroup data dd del details dfn dir div dl dt em fieldset figcaption figure font footer h1 h2 h3 h4 \
+    h5 h6 header hgroup hr i img input ins kbd label legend li main mark marquee menu meter nav ol optgroup option \
+    output p picture pre progress q rp rt ruby s samp section select slot small source span strike strong sub summary \
+    sup table tbody td textarea tfoot th thead time title tr tt u ul var video wbr svg:svg svg:path svg:rect svg:circle \
+    svg:line svg:polyline svg:polygon svg:ellipse ";
+
+const ATTRIBUTES: &str = " abbr align alt aria-label bgcolor border cellpadding cellspacing checked class clear color \
+    cols colspan controls datetime dir disabled download draggable face for frame headers height hidden high href id \
+    label lang loop low max maxlength min multiple muted name noshade nowrap open optimum placeholder popover preload readonly \
+    referrerpolicy rel required reversed rows rowspan rules scope selected size sizes slot span src srcset start step \
+    style tabindex target title type valign value width xmlns viewBox fill stroke stroke-width stroke-linecap \
+    stroke-linejoin x y rx ry d cx cy r x1 x2 y1 y2 points ";
+
+/// What a browser makes of an address: the scheme in lower case, or nothing.
+fn scheme(address: &str) -> String {
+    let address = address.trim_matches(|it: char| it <= ' ');
+    let address = address.replace(['\t', '\n', '\r'], "");
+    let Some((scheme, _)) = address.split_once(':') else {
+        return String::new();
+    };
+    let is_part = |it: char| it.is_ascii_alphanumeric() || "+-.".contains(it);
+    let is_scheme =
+        scheme.starts_with(|it: char| it.is_ascii_alphabetic()) && scheme.chars().all(is_part);
+    if is_scheme {
+        scheme.to_ascii_lowercase()
+    } else {
+        String::new()
+    }
+}
+
+fn check_safe(page: &str) {
+    for node in tree(page) {
+        let Node::Element(_, name, attributes) = &node else {
+            continue;
+        };
+        assert!(ELEMENTS.contains(&format!(" {name} ")), "{node:?}\n{page}");
+        for (attribute, value) in attributes {
+            let is_known = ATTRIBUTES.contains(&format!(" {attribute} "));
+            assert!(
+                is_known || attribute.starts_with("data-"),
+                "{node:?}\n{page}"
+            );
+            assert!(!attribute.starts_with("on"));
+            let scheme = scheme(value);
+            match attribute.as_str() {
+                "href" => assert!(
+                    !matches!(scheme.as_str(), "javascript" | "vbscript" | "data"),
+                    "{page}"
+                ),
+                "src" => assert!(
+                    matches!(scheme.as_str(), "" | "http" | "https" | "data"),
+                    "{page}"
+                ),
+                "srcset" => assert!(
+                    !value.contains("file:") && !value.contains("javascript:"),
+                    "{page}"
+                ),
+                "style" => {
+                    let is_hidden = matches!(value.as_str(), "display: none;");
+                    for bad in [
+                        "position", "url", "var(", "display", "\\", "z-index", "-1", "/*", "float",
+                    ] {
+                        assert!(is_hidden || !value.contains(bad), "{node:?}\n{page}");
+                    }
+                }
+                "target" => assert_eq!(value, "_blank"),
+                "rel" => assert_eq!(value, "noopener nofollow"),
+                _ => {}
+            }
+        }
+        if name == "a" {
+            assert_eq!(
+                attributes.get("rel").map(String::as_str),
+                Some("noopener nofollow"),
+                "{page}"
+            );
+        }
+    }
+    check_around(page);
+}
+
+/// Each end tag belongs to the last start tag that has none yet, and each start tag has one. No start tag ends anything that is open, or
+/// needs what is not there. Then a browser has nothing to repair, whatever is in the page. All `<` of a page are tags.
+fn check_balance(page: &str) {
+    let mut open: Vec<&str> = Vec::new();
+    let (mut is_clean, mut last) = (true, "");
+    for tag in page.split('<').skip(1) {
+        let (tag, text) = tag.split_once('>').expect(page);
+        let name = tag.split(' ').next().unwrap();
+        if let Some(name) = name.strip_prefix('/') {
+            assert_eq!(open.pop(), Some(name), "{page}");
+        } else {
+            let ended = ended_by(name, &open);
+            // Without HTML, a note has its embeds in the paragraph, as Obsidian does. Then it is not cleaned.
+            is_clean &= ended.is_none()
+                || name != "div"
+                || !last.starts_with("span class=\"internal-embed");
+            assert!(
+                !is_clean || ended.is_none(),
+                "{ended:?} by {name} in {open:?}\n{page}"
+            );
+            let is_void = matches!(
+                name,
+                "br" | "col" | "hr" | "img" | "input" | "source" | "wbr"
+            );
+            if !is_void {
+                open.push(name);
+            }
+        }
+        last = tag;
+        assert!(
+            open.last() != Some(&"colgroup") || text.trim().is_empty(),
+            "{page}"
+        );
+    }
+    assert!(open.is_empty(), "{open:?}\n{page}");
+}
+
+/// What a browser would end, or wants to be there, before this starts. By the HTML standard, 13.2.6.4.7 and on.
+fn ended_by(name: &str, open: &[&str]) -> Option<String> {
+    const MARKERS: &str = " caption marquee td th ";
+    const PARTS: &str = " caption col colgroup table tbody td tfoot th thead tr ";
+    // Those that do not end a `p`, and do not keep an item from being ended.
+    const INLINE: &str = " a abbr acronym audio b bdi bdo big br canvas cite code data del dfn em font i img input ins kbd label \
+        legend mark meter optgroup option output picture progress q rp rt ruby s samp slot small source span strike strong sub sup svg \
+        path rect circle line polyline polygon ellipse textarea time title tt u var video wbr ";
+    let is_in = |list: &str, name: &str| list.contains(&format!(" {name} "));
+    // The innermost of the first ones, if none of the others is in it.
+    let find = |names: &str, stops: &dyn Fn(&str) -> bool| {
+        let found = open.iter().rev().find(|it| is_in(names, it) || stops(it));
+        found.filter(|it| is_in(names, it)).map(|it| it.to_string())
+    };
+    let last = open.last().copied().unwrap_or_default();
+    let is_scope = |it: &str| is_in(MARKERS, it) || matches!(it, "select" | "table");
+    let headings = " h1 h2 h3 h4 h5 h6 ";
+    // Browsers from before 2025 leave out most of what is in one. Then there is nothing to end either.
+    if open.contains(&"select") && !is_in(" hr optgroup option ", name) {
+        return Some("select".into());
+    }
+    let parents = match name {
+        "caption" | "colgroup" | "tbody" | "tfoot" | "thead" => " table ",
+        "col" => " colgroup ",
+        "tr" => " tbody tfoot thead ",
+        "td" | "th" => " tr ",
+        _ if last == "colgroup" => return Some(last.into()),
+        _ => "",
+    };
+    if !parents.is_empty() {
+        return (!is_in(parents, last)).then(|| format!("not in {parents}"));
+    }
+    if name == "a" {
+        return find(" a ", &|it| is_in(MARKERS, it));
+    }
+    if name == "button" {
+        return find(" button ", &is_scope);
+    }
+    let is_in_ruby = || find(" ruby ", &is_scope).is_some();
+    if is_in(" option optgroup ", name) && last == "option"
+        || is_in(" rp rt ", name)
+            && is_in(" dd dt li optgroup option p rp rt ", last)
+            && is_in_ruby()
+        || is_in(headings, name) && is_in(headings, last)
+    {
+        return Some(last.into());
+    }
+    if name == "table" {
+        let part = open.iter().rev().find(|it| is_in(PARTS, it));
+        if let Some(part) = part.filter(|it| !is_in(MARKERS, it)) {
+            return Some(part.to_string());
+        }
+    }
+    let stops_items = |it: &str| !is_in(INLINE, it) && !matches!(it, "address" | "div" | "p");
+    let item = match name {
+        "li" => find(" li ", &stops_items),
+        "dd" | "dt" => find(" dd dt ", &stops_items),
+        _ => None,
+    };
+    let is_block = !is_in(INLINE, name) && !matches!(name, "marquee" | "select");
+    item.or_else(|| find(" p ", &|it| is_scope(it) || it == "button").filter(|_| is_block))
+}
+
+/// The page closes nothing of what is around it, and nothing of it is open behind it, also if it is a part of a text.
+/// Only an `<li>` could end one that is around a `div`, so there it has to be in another element.
+fn check_around(page: &str) {
+    check_balance(page);
+    for (before, behind) in [
+        (
+            "<section id=\"note\">",
+            "</section><p id=\"after\">Trusted text</p>",
+        ),
+        (
+            "<p><b>c</b> <em>",
+            "</em> <i>Trusted</i> text</p><p>text</p>",
+        ),
+    ] {
+        // A block in a `p` ends that, and text before a table is outside of it. Neither is of the note.
+        if before.starts_with("<p>") && page.contains(['<']) && !is_inline(page) {
+            continue;
+        }
+        let around = |page: &str| tree(&format!("{before}{page}{behind}"));
+        let (found, expected) = (around(page), around(""));
+        let start = if before.starts_with("<p>") { 5 } else { 1 };
+        let end = expected.len() - start;
+        assert_eq!(found[..start], expected[..start], "{page}");
+        assert_eq!(found[found.len() - end..], expected[start..], "{page}");
+    }
+    // Not all of them for each page, which would take too long.
+    check_in_places(page, page.len(), 2);
+}
+
+/// Some of the places where the docs of `html::write` say that a page can go, from this one on.
+fn check_in_places(page: &str, first: usize, count: usize) {
+    // In an item, a cell and beside a paragraph, and there within an element that stops the search
+    // for an item.
+    let places = [
+        (
+            "<section><ul><li>",
+            "<p><b>z</b></p></li></ul></section><i>y</i>",
+        ),
+        (
+            "<ul><li><div>",
+            "<i>z</i></div><i>y</i></li><li>x</li></ul>",
+        ),
+        ("<dl><dd>", "<i>z</i></dd><dt>y</dt></dl>"),
+        (
+            "<table><tbody><tr><td>",
+            "<i>z</i></td><td>y</td></tr></tbody></table>",
+        ),
+        ("<p>x</p>", "<p>z</p>"),
+        ("<blockquote><p>x</p>", "y</blockquote>"),
+    ];
+    for at in first..first + count {
+        let (before, behind) = places[at % places.len()];
+        let name = ["section", "article"][at / places.len() % 2];
+        let around = |page: &str| {
+            tree(&format!(
+                "{before}<{name} id=\"page\">{page}</{name}>{behind}"
+            ))
+        };
+        let (found, expected) = (around(page), around(""));
+        let is_page = |it: &Node| matches!(it, Node::Element(_, _, attributes) if attributes.get("id").is_some_and(|it| it == "page"));
+        let start = expected.iter().position(is_page).unwrap() + 1;
+        let Node::Element(outer, ..) = expected[start - 1] else {
+            unreachable!()
+        };
+        let end = found.len() - (expected.len() - start);
+        assert_eq!(found[..start], expected[..start], "{before} {page}");
+        assert_eq!(found[end..], expected[start..], "{before} {page}");
+        let is_inside = |it: &Node| matches!(it, Node::Element(depth, ..) | Node::Text(depth, _) if *depth > outer);
+        assert!(found[start..end].iter().all(is_inside), "{before} {page}");
+    }
+}
+
+/// What the docs of `html::write` warn of. As in Obsidian, a page can have an item without a list. In a `div`, that ends an item around
+/// it, and in a `section` or as a fragment it does not.
+#[test]
+fn a_page_does_not_go_into_a_div_of_an_item() {
+    let page = page("<li>x");
+    assert_eq!(page, "<li dir=\"auto\">x</li>");
+    check_around(&page);
+    check_in_places(&page, 0, 12);
+    let depth_of = |name: &str| {
+        let around = format!("<ul><li><{name}>{page}</{name}><i>z</i></li></ul>");
+        let is_last = |it: &Node| matches!(it, Node::Element(_, name, _) if name == "i");
+        match tree(&around).into_iter().find(is_last) {
+            Some(Node::Element(depth, ..)) => depth,
+            _ => unreachable!(),
+        }
+    };
+    assert_eq!((depth_of("section"), depth_of("div")), (2, 1));
+}
+
+/// Of a note. It is all that is on the page.
+fn check_paragraph(source: &str, expected: &str) {
+    check(source, &format!("<p dir=\"auto\">{expected}</p>"));
+}
+
+const LINK: &str = "target=\"_blank\" rel=\"noopener nofollow\"";
+
+/// By the captures of batch 11, which are not in the corpus yet.
+#[test]
+fn as_captured() {
+    for (source, expected) in [
+        // block-tag-then-text
+        (
+            "<div>a</div> **b**\n**c**\n\nd\n",
+            "<div>a</div> **b**\n**c**\n<p dir=\"auto\">d</p>",
+        ),
+        // block-ends-at-empty-line
+        (
+            "<div>\n*a*\n\n*b*\n</div>\n*c*\n",
+            "<div>\n*a*\n<p dir=\"auto\"><em>b</em></p>\n</div>\n*c*",
+        ),
+        // inline-tag-alone-line
+        ("<b>\n*a*\n</b>\n", "<b>\n*a*\n</b>"),
+        // inline-tag-line-with-text
+        (
+            "<b>*a*</b>\n*c*\n",
+            "<p dir=\"auto\"><b><em>a</em></b><br>\n<em>c</em></p>",
+        ),
+        // inline-tag-block-after-text
+        (
+            "a\n<b>\n*c*\n",
+            "<p dir=\"auto\">a<br>\n<b><br>\n<em>c</em></b></p>",
+        ),
+        // block-tag-after-text
+        (
+            "a\n<div>*b*</div>\n*c*\n",
+            "<p dir=\"auto\">a</p>\n<div>*b*</div>\n*c*",
+        ),
+        // custom-tag-alone-line
+        ("<my-tag>\n*a*\n</my-tag>\n", "\n*a*\n"),
+        // comment-ends-in-line
+        (
+            "<!-- a --> *b*\n*c*\n",
+            "*b*\n<p dir=\"auto\"><em>c</em></p>",
+        ),
+        // comment-open-block
+        ("<!-- a\n\n*b*\n", ""),
+        // comment-short
+        (
+            "<!--> *a*\n\n<!---> *b*\n\nc <!--> *d* -->\n",
+            "*a*\n *b*\n<p dir=\"auto\">c &lt;!--&gt; <em>d</em> --&gt;</p>",
+        ),
+        // comment-dashes
+        (
+            "a <!-- b -- c --> d\n\na <!-- b --- d --> e --> f\n",
+            "<p dir=\"auto\">a &lt;!-- b -- c --&gt; d</p>\n<p dir=\"auto\">a &lt;!-- b --- d --&gt; e --&gt; f</p>",
+        ),
+        // script-ends-in-line
+        (
+            "<script>1</script> *a*\n*b*\n",
+            "*a*\n<p dir=\"auto\"><em>b</em></p>",
+        ),
+        // pre-with-empty-line-open
+        ("<pre>\na\n\n*b*\n", "<pre>a\n\n*b*\n</pre>"),
+        // style-empty-lines
+        (
+            "<style>\n\n.a { color: red }\n\n</style>\n*b*\n",
+            "<p dir=\"auto\"><em>b</em></p>",
+        ),
+        // textarea-empty-line
+        (
+            "<textarea>\na\n\n*b*\n</textarea>\n",
+            "<textarea>a\n&lt;p&gt;&lt;em&gt;b&lt;/em&gt;&lt;br&gt;\n</textarea><p dir=\"auto\"></p>",
+        ),
+        // cdata-block
+        (
+            "<![CDATA[\na\n\n*b*\n]]>\n*c*\n",
+            "<p dir=\"auto\"><em>c</em></p>",
+        ),
+        // cdata-inline
+        ("a <![CDATA[*b*]]> c\n", "<p dir=\"auto\">a  c</p>"),
+        // declaration
+        (
+            "<!DOCTYPE html>\n*a*\n\nb <!A c> d\n",
+            "<p dir=\"auto\"><em>a</em></p>\n<p dir=\"auto\">b  d</p>",
+        ),
+        // indent-three-and-four
+        (
+            "   <div>*a*</div>\n\n    <div>*b*</div>\n",
+            "   <div>*a*</div>\n<pre><code>&lt;div&gt;*b*&lt;/div&gt;\n</code>{button}</pre>",
+        ),
+        // closing-tag-starts-block
+        ("</div>\n*a*\n", "*a*"),
+        // tag-name-unknown-block
+        (
+            "<foo>*a*</foo>\n\n<foo>\n*b*\n",
+            "<p dir=\"auto\"><em>a</em></p>\n\n*b*",
+        ),
+        // in-quote-ends
+        (
+            "> <div>\n> *a*\nb\n\n*c*\n",
+            "<blockquote dir=\"auto\">\n<div>\n*a*\nb\n</div></blockquote>\n<p dir=\"auto\"><em>c</em></p>",
+        ),
+        // in-item-ends
+        (
+            "- <div>\n  *a*\n- *b*\n</div>\n\nc\n",
+            "<ul>\n<li dir=\"auto\">\n<div>\n*a*\n</div></li>\n<li dir=\"auto\"><em>b</em>\n\n</li>\n</ul>\n<p dir=\"auto\">c</p>",
+        ),
+        // in-cell
+        (
+            "| a | b |\n| - | - |\n| <b>c | d</b> |\n| <i title=\"e|f\">g</i> | h |\n",
+            "<table>\n<thead>\n<tr>\n<th dir=\"ltr\">a</th>\n<th dir=\"ltr\">b</th>\n</tr>\n</thead>\n<tbody>\n<tr>\n<td dir=\"ltr\"><b>c</b></td>\n<td dir=\"ltr\">d</td>\n</tr>\n<tr>\n<td dir=\"ltr\">&lt;i title=\"e</td>\n<td dir=\"ltr\">f\"&gt;g</td>\n</tr>\n</tbody>\n</table>",
+        ),
+        // tag-with-newline
+        (
+            "a <b\n  title=\"c\"\n>d</b>\n",
+            "<p dir=\"auto\">a &lt;b<br>\ntitle=\"c\"</p>\n<blockquote dir=\"auto\">\n<p>d</p>\n</blockquote>",
+        ),
+        // attribute-odd-names
+        (
+            "<b _a=\"1\" :b=\"2\" @c=\"3\" d.e=\"4\" 5=\"6\">f</b>\n",
+            "<p dir=\"auto\">&lt;b _a=\"1\" :b=\"2\" @c=\"3\" d.e=\"4\" 5=\"6\"&gt;f</p>",
+        ),
+        // attribute-twice
+        (
+            "<b title=\"a\" title=\"c\">d</b>\n",
+            "<p dir=\"auto\"><b title=\"a\">d</b></p>",
+        ),
+        // attribute-no-space
+        (
+            "<b title=\"a\"class=\"c\">d</b>\n",
+            "<p dir=\"auto\">&lt;b title=\"a\"class=\"c\"&gt;d</p>",
+        ),
+        // attribute-entities
+        (
+            "<b title=\"a &amp; &quot;c&quot; &copy;\">d</b>\n",
+            "<p dir=\"auto\"><b title=\"a &amp; &quot;c&quot; ©\">d</b></p>",
+        ),
+        // attribute-dir-lang
+        (
+            "<p dir=\"rtl\" lang=\"en\" hidden>a</p>\n",
+            "<p dir=\"auto\" lang=\"en\" hidden=\"\">a</p>",
+        ),
+        // attribute-class-own
+        (
+            "<div class=\"callout\" data-callout=\"note\">a</div>\n",
+            "<div class=\"callout\" data-callout=\"note\" dir=\"auto\">a</div>",
+        ),
+        // tag-escaped
+        ("\\<b>a\\</b>\n", "<p dir=\"auto\">&lt;b&gt;a&lt;/b&gt;</p>"),
+        // code-in-tag
+        (
+            "<b>`</b>`\n",
+            "<p dir=\"auto\"><b><code>&lt;/b&gt;</code></b></p>",
+        ),
+        // tag-in-emphasis-crossing
+        (
+            "*a <b>c* d</b>\n",
+            "<p dir=\"auto\"><em>a <b>c</b></em><b> d</b></p>",
+        ),
+        // link-in-link-tag
+        (
+            "<a href=\"a\">[[b]] [c](d)</a>\n",
+            "<p dir=\"auto\"><a href=\"a\" target=\"_blank\" rel=\"noopener nofollow\"></a><a class=\"internal-link\" href=\"b\" data-href=\"b\" target=\"_blank\" rel=\"noopener nofollow\">b</a> [c](d)</p>",
+        ),
+        // link-tag-hash
+        (
+            "<a href=\"#a\">b</a>\n\n# a\n",
+            "<p dir=\"auto\"><a href=\"#a\" target=\"_blank\" rel=\"noopener nofollow\">b</a></p>\n<h1 data-heading=\"a\" dir=\"auto\">a</h1>",
+        ),
+        // heading-tag-in-text
+        (
+            "a <h2>b</h2> c\n",
+            "<p dir=\"auto\">a </p><h2 dir=\"auto\">b</h2> c<p dir=\"auto\"></p>",
+        ),
+        // table-text-outside
+        (
+            "<table>a<tr><td>b</table>c\n",
+            "a<table><tbody><tr><td>b</td></tr></tbody></table>c",
+        ),
+        // paragraph-in-paragraph
+        (
+            "<p>a<p>b\n\n*c*\n",
+            "<p dir=\"auto\">a</p><p dir=\"auto\">b\n</p><p dir=\"auto\"><em>c</em></p>",
+        ),
+        // div-in-span-unclosed
+        (
+            "a <span>b <div>c</span> d\n\n*e*\n",
+            "<p dir=\"auto\">a <span>b </span></p><div>c d<p dir=\"auto\"></p>\n<p dir=\"auto\"><em>e</em></p></div>",
+        ),
+        // unclosed-in-item
+        (
+            "- <b>a\n- c\n\nd\n",
+            "<ul>\n<li dir=\"auto\"><b>a</b></li><b>\n<li dir=\"auto\">c</li>\n</b></ul><b>\n<p dir=\"auto\">d</p></b>",
+        ),
+        // unclosed-details-then-heading
+        (
+            "<details><summary>a</summary>\n\n# b\n\nc\n",
+            "<details><summary>a</summary>\n<h1 data-heading=\"b\" dir=\"auto\">b</h1>\n<p dir=\"auto\">c</p></details>",
+        ),
+        // html-head-body
+        (
+            "<html><head><title>a</title></head><body class=\"b\">c</body></html>\n",
+            "c",
+        ),
+    ] {
+        check(source, expected);
+    }
+}
+
+#[test]
+fn nothing_runs_or_loads_by_itself() {
+    for (source, expected) in [
+        (
+            "<b onclick=\"a()\" ONLOAD=a onmouseover = 'a()'>c</b>",
+            "<b>c</b>".to_string(),
+        ),
+        (
+            "<b/onclick=\"a()\">c</b>",
+            "&lt;b/onclick=\"a()\"&gt;c".into(),
+        ),
+        ("<img src=x onerror=alert(1)>", "".into()),
+        (
+            "<b accesskey=\"a\" contenteditable autofocus nonce=\"a\" part=\"a\" itemprop=\"b\" role=\"button\" \
+          aria-label=\"d\">c</b>",
+            "<b>c</b>".into(),
+        ),
+        ("a<script>b</script>c", "ac".into()),
+        ("a<style>b</style>c", "ac".into()),
+        (
+            "a<svg onload=\"b()\"><script>c</script><a href=\"d\">e</a></svg>f",
+            "af".into(),
+        ),
+        ("a<svg/>f", "af".into()),
+        ("a<math><mi>c</mi></math>f", "af".into()),
+        (
+            "a<template><b>c</b><template>d</template>e</template>f",
+            "af".into(),
+        ),
+        (
+            "a<noscript><b title=\"</noscript>c\">d</b></noscript>f",
+            "ac\"&gt;df".into(),
+        ),
+        ("a<xmp><b></xmp>f", "af".into()),
+        // The content of these is text up to the first end tag, and of those not.
+        ("a<style><style></style>f", "af".into()),
+        ("a<script><script></script>f", "af".into()),
+        ("a<xmp><xmp></xmp>f", "af".into()),
+        ("a<noembed>b</noembed>f", "af".into()),
+        ("a<noframes>b</noframes>f", "af".into()),
+        ("a<iframe><iframe></iframe>f", "af".into()),
+        ("a<noembed><noembed></noembed>f", "af".into()),
+        ("a<noframes><noframes></noframes>f", "af".into()),
+        ("a<math><math></math>b</math>f", "af".into()),
+        ("a<svg><svg></svg>b</svg>f", "af".into()),
+        ("a<noscript><noscript></noscript>b</noscript>f", "af".into()),
+        ("a<math/>f", "af".into()),
+        (
+            "a<textarea><textarea></textarea>f</textarea>g",
+            "a<textarea>&lt;textarea></textarea>fg".into(),
+        ),
+        (
+            "a<object data=\"b\"><embed src=\"c\">d</object>f",
+            "adf".into(),
+        ),
+        (
+            "a<form action=\"b\"><button formaction=\"c\" form=\"d\" popovertarget=\"e\">f</button></form>",
+            "a<button>f</button>".into(),
+        ),
+        (
+            "a<input type=\"image\" src=\"b\" formaction=\"c\">",
+            "a<input>".into(),
+        ),
+        ("a<input type=\"password\">", "a<input>".into()),
+        (
+            "a<video autoplay poster=\"b\" src=\"c\"></video>",
+            "a<video src=\"c\"></video>".into(),
+        ),
+        ("a<b is=\"d-e\">f</b>g", "ag".into()),
+        ("a<b is=\"d-e\">f<b>g</b>h</b>i", "ai".into()),
+        ("a<img is=\"d-e\" src=\"f\">g", "ag".into()),
+        ("a<b><!-- c --><!-- d ><script> --></b>", "a<b></b>".into()),
+        ("a<dialog open>b</dialog>c", "abc".into()),
+        (
+            "a<image src=\"b\" name=\"c\">",
+            "a<img src=\"b\" referrerpolicy=\"no-referrer\">".into(),
+        ),
+        (
+            "a<b class=c class=\"d\" id=e ID=f>g</b>",
+            "a<b class=\"c\" id=\"e\">g</b>".into(),
+        ),
+        (
+            "a<b data-a=1 DATA-B='2' data-=3>c</b>",
+            "a<b data-a=\"1\" data-b=\"2\">c</b>".into(),
+        ),
+    ] {
+        if expected.is_empty() {
+            check(source, "<img src=\"x\" referrerpolicy=\"no-referrer\">");
+        } else {
+            check_paragraph(source, &expected);
+        }
+    }
+    for source in [
+        "<base href=\"https://example.com\">\n\na",
+        "<meta http-equiv=\"refresh\" content=\"0;url=https://example.com\">\n\na",
+        "<link rel=\"stylesheet\" href=\"https://example.com\">\n\na",
+        "<script>\n\nb\n\n</script>\n\na",
+        "<title>b</title>\n\na",
+        "<html><head><title>b</title></head>\n\na",
+        "<style>\n\nb</style>\n\na",
+        "</div></p></li>\n\na",
+    ] {
+        check_paragraph(source, "a");
+    }
+    for source in ["a<plaintext>b\n\nc", "a<script>b\n\nc"] {
+        check_paragraph(source, "a");
+    }
+}
+
+#[test]
+fn addresses_that_are_programs() {
+    for address in [
+        "javascript:a()",
+        "JavaScript:a()",
+        " javascript:a()",
+        "&#1;javascript:a()",
+        "&#x1f;&#32;javascript:a()",
+        "java&#9;script:a()",
+        "java&Tab;script&NewLine;:a()",
+        "java\tscript:a()",
+        "java&#13;&#10;script:a()",
+        "&#106;avascript:a()",
+        "&#106avascript:a()",
+        "&#x6A;avascript&colon;a()",
+        "&#0000106;avascript&#58a()",
+        "javascript&#x3A;a()",
+        "vbscript:a()",
+        "data:text/html,<script>a()</script>",
+        "DATA:text/html;base64,PHNjcmlwdD4=",
+        "blob:https://example.com/a",
+        "filesystem:https://example.com/a",
+        "about:blank",
+        "view-source:https://example.com",
+        "ms-msdt:a",
+        "app://a",
+        "tauri://a",
+        "a.b+c-d:e",
+    ] {
+        check_paragraph(
+            &format!("<a href=\"{address}\">b</a>"),
+            &format!("<a {LINK}>b</a>"),
+        );
+        if !address.to_ascii_lowercase().starts_with("data") {
+            let image = "a<img referrerpolicy=\"no-referrer\">";
+            check_paragraph(&format!("a<img src=\"{address}\">"), image);
+            // White space ends an address there.
+            if !["Tab", "&#9", "\t", "&#13"]
+                .iter()
+                .any(|it| address.contains(it))
+            {
+                check_paragraph(&format!("a<img srcset=\"b 1x, {address} 2x\">"), image);
+            }
+        }
+    }
+    for address in [
+        "https://example.com/a?b&amp;c#d",
+        "HTTP://a",
+        "mailto:a@b",
+        "tel:1",
+        "sms:1",
+        "obsidian://a",
+        "notesmith://a",
+        "zotero://a",
+        "file:///a",
+        "a b.md",
+        "../a:b",
+        "#a:b",
+        "?a:b",
+        "//example.com",
+        "1a:b",
+        "ä:b",
+        "",
+        ":a",
+        "java%09script:a",
+        "java&#0;script:a",
+        "\u{a0}javascript:a",
+        "javascript&copy=c",
+    ] {
+        let address = address.replace("&#0;", "\u{fffd}");
+        check_paragraph(
+            &format!("<a href=\"{address}\">b</a>"),
+            &format!("<a href=\"{address}\" {LINK}>b</a>"),
+        );
+    }
+}
+
+#[test]
+fn addresses_of_images() {
+    for address in [
+        "http://a/b.png",
+        "https://a/b.png",
+        "data:image/png;base64,YQ==",
+        "b.png",
+        "//a/b.png",
+    ] {
+        let image = format!(
+            "<img src=\"{address}\" srcset=\"{address} 2x\" referrerpolicy=\"no-referrer\">"
+        );
+        check_paragraph(
+            &format!("a<img src=\"{address}\" srcset=\"{address} 2x\">"),
+            &format!("a{image}"),
+        );
+    }
+    for address in ["file:///a.png", "mailto:a", "obsidian://a"] {
+        let image = "a<img referrerpolicy=\"no-referrer\">";
+        check_paragraph(
+            &format!("a<img src=\"{address}\" srcset=\"{address} 2x\">"),
+            image,
+        );
+    }
+}
+
+/// Has all files but `none`, and an address for each but `lost`.
+struct Found;
+
+impl Resolver for Found {
+    fn file(&self, _: &str, link: &str) -> Option<String> {
+        (link != "none").then(|| link.into())
+    }
+
+    fn address(&self, file: &str) -> Option<String> {
+        (file != "lost").then(|| format!("http://vault/{file}"))
+    }
+}
+
+fn page_with_files(source: &str) -> String {
+    write(&parse(source).unwrap(), "a.md", &Options::default(), &Found).unwrap()
+}
+
+/// By `link-html/tag-picture`, and for sounds and videos as a guess.
+#[test]
+fn files_of_the_vault() {
+    for (address, expected) in [
+        ("../b.png", " src=\"http://vault/../b.png\""),
+        ("a%20b.png", " src=\"http://vault/a b.png\""),
+        ("&quot;>b", " src=\"http://vault/&quot;&gt;b\""),
+        ("none", " src=\"none\""),
+        ("lost", ""),
+        ("https://a/b.png", " src=\"https://a/b.png\""),
+        ("file:///b.png", ""),
+        (" javascript:a", ""),
+    ] {
+        let page = page_with_files(&format!("a<img src=\"{address}\">"));
+        let image = format!("<img{expected} referrerpolicy=\"no-referrer\">");
+        assert_eq!(page, format!("<p dir=\"auto\">a{image}</p>"));
+    }
+    for name in ["audio", "video"] {
+        let page = page_with_files(&format!("a<{name} src=b></{name}>"));
+        let expected = format!("a<{name} src=\"http://vault/b\"></{name}>");
+        assert_eq!(page, format!("<p dir=\"auto\">{expected}</p>"));
+    }
+    // Links stay as they are: whoever opens one looks for the file.
+    assert_eq!(
+        page_with_files("a<a href=b>c</a>"),
+        page("a<a href=b>c</a>")
+    );
+}
+
+/// A card has a `div`, and that ends the paragraph for a browser. So the page says it too, and what the note leaves
+/// open ends all the same.
+#[test]
+fn embeds_beside_html() {
+    let page = page_with_files("<i>a ![[x.zip]] b");
+    assert!(
+        page.contains("</div><i> b<p dir=\"auto\"></p></i>"),
+        "{page}"
+    );
+    let mut next = random(0x9E37_79B9_7F4A_7C15);
+    let embeds = [
+        "![[a.png]]",
+        "![[a.zip]]",
+        "![[a.canvas|b]]",
+        "![[a.mp4]]",
+        "![[a.pdf]]",
+        "![[none]]",
+    ];
+    for _ in 0..if cfg!(debug_assertions) {
+        3_000
+    } else {
+        100_000
+    } {
+        let mut source = String::new();
+        for _ in 0..next(12) {
+            source += PIECES[next(PIECES.len())];
+            source += embeds.get(next(12)).copied().unwrap_or_default();
+        }
+        check_safe(&page_with_files(&source));
+    }
+}
+
+#[test]
+fn values_are_escaped() {
+    let title = |value: &str| format!("<b title=\"{value}\">c</b>");
+    for (source, expected) in [
+        ("&quot; onclick=&quot;a()", "&quot; onclick=&quot;a()"),
+        (
+            "&quot;><script>a()</script>",
+            "&quot;&gt;&lt;script&gt;a()&lt;/script&gt;",
+        ),
+        ("&lt;/title>&amp;lt;", "&lt;/title&gt;&amp;lt;"),
+        ("&amp;quot;", "&amp;quot;"),
+        ("&copy;&copy &copya &copy=", "©© &amp;copya &amp;copy="),
+        ("&#34;&#x22", "&quot;&quot;"),
+        ("`${a}`{{b}}", "`${a}`{{b}}"),
+    ] {
+        check_paragraph(&title(source), &title(expected));
+    }
+    check_paragraph("<b title='\"'>c</b>", "<b title=\"&quot;\">c</b>");
+    check_paragraph(
+        "a<title></p><script>b</title >c",
+        "a<title>&lt;/p&gt;&lt;script&gt;b</title>c",
+    );
+    check_paragraph(
+        "a<textarea>&lt;/textarea>&amp;lt;<b></textarea>c",
+        "a<textarea>&lt;/textarea&gt;&amp;lt;&lt;b&gt;</textarea>c",
+    );
+    // A browser does not need it there, but another reader could.
+    for tag in ["title", "textarea"] {
+        let page = page(&format!("a<{tag}><b></{tag}>c"));
+        assert!(page.contains(&format!("<{tag}>&lt;b></{tag}>")), "{page}");
+    }
+}
+
+/// The first decision of the maintainer.
+#[test]
+fn a_frame_is_a_link() {
+    let link =
+        |href: &str, text: &str| format!("<a{href} class=\"external-link\" {LINK}>{text}</a>");
+    let to = "https://example.com/a?b&amp;c";
+    check(
+        &format!(
+            "<iframe src=\"{to}\" onload=\"a()\" srcdoc=\"b\" allow=\"*\" style=\"color:red\"></iframe>"
+        ),
+        &link(&format!(" href=\"{to}\""), to),
+    );
+    check_paragraph(
+        "a <iframe src=\"javascript:b()\"><script>c</script></iframe> d",
+        &format!("a {} d", link("", "javascript:b()")),
+    );
+    check_paragraph("a <iframe srcdoc=\"b\">c</iframe> d", "a  d");
+    check_paragraph("a <iframe src=\" \">c</iframe> d", "a  d");
+    check_paragraph(
+        "a <iframe src=\"b\"> c",
+        &format!("a {}", link(" href=\"b\"", "b")),
+    );
+}
+
+/// The third decision.
+#[test]
+fn names_that_the_viewer_acts_on() {
+    check_paragraph(
+        "<a class=\"internal-link\" data-href=\"b\" href=\"b\">c</a>",
+        &format!("<a href=\"b\" {LINK}>c</a>"),
+    );
+    check_paragraph(
+        "<b class=\"a  Internal-Link\tb tag\" id=\"fn-1-0\" data-task=\"x\" data-Href=\"a\" name=\"__TAURI__\">c</b>",
+        "<b class=\"a b\">c</b>",
+    );
+    check_paragraph(
+        "a<input type=\"checkbox\" class=\"task-list-item-checkbox\" checked>",
+        "a<input type=\"checkbox\" checked>",
+    );
+    for class in [
+        "internal-link",
+        "external-link",
+        "task-list-item",
+        "task-list-item-checkbox",
+        "contains-task-list",
+        "is-checked",
+        "footnote-ref",
+        "footnote-link",
+        "footnote-backref",
+        "footnotes",
+        "copy-code-button",
+        "math",
+        "math-block",
+        "math-inline",
+        "mermaid",
+        "node-insert-event",
+        "frontmatter",
+        "tag",
+        "audio-embed",
+        "canvas-embed",
+        "embed-title",
+        "file-embed",
+        "file-embed-icon",
+        "file-embed-title",
+        "image-embed",
+        "inline-embed",
+        "internal-embed",
+        "media-embed",
+        "pdf-embed",
+        "video-embed",
+    ] {
+        check_paragraph(&format!("<b class=\"{class}\">c</b>"), "<b>c</b>");
+    }
+    for name in [
+        "callout-fold",
+        "footnote-id",
+        "footref",
+        "heading",
+        "highlight",
+        "href",
+        "task",
+        "tooltip-position",
+    ] {
+        check_paragraph(
+            &format!("<b data-{name}=\"a\" data-{name}s=\"b\">c</b>"),
+            &format!("<b data-{name}s=\"b\">c</b>"),
+        );
+    }
+    for id in ["fn-1", "FnRef-1", "__TAURI__", "__"] {
+        check_paragraph(&format!("<b id=\"{id}\">c</b>"), "<b>c</b>");
+    }
+    // What a browser has as a property of `document` or `window` itself is not hidden by these.
+    check_paragraph(
+        "<b id=\"location\" name=\"cookie\" class=\"a\u{a0}b callouts\">c</b>",
+        "<b id=\"location\" name=\"cookie\" class=\"a\u{a0}b callouts\">c</b>",
+    );
+    check_paragraph(
+        "a<img name=\"body\" id=\"b\">",
+        "a<img id=\"b\" referrerpolicy=\"no-referrer\">",
+    );
+}
+
+/// What stands in the sources of the app: all that acts on something in a note, or shows or hides it by its name. A new name there
+/// has to come into the lists of the writer too.
+#[test]
+fn names_in_the_sources_of_the_viewer() {
+    let app = concat!(env!("CARGO_MANIFEST_DIR"), "/../../ui/app/src/");
+    let read = |file: &str| std::fs::read_to_string(format!("{app}{file}")).expect(file);
+    let mut classes = std::collections::BTreeSet::new();
+    let mut data = std::collections::BTreeSet::new();
+    let name = |text: &str| -> String {
+        let is_of_name = |it: &char| it.is_ascii_alphanumeric() || *it == '-';
+        text.chars().take_while(is_of_name).collect()
+    };
+    let is_class = |it: &str| it.starts_with(|it: char| it.is_ascii_lowercase());
+    for file in [
+        "lib/components/NoteViewer.svelte",
+        "lib/safe-html.ts",
+        "lib/editor/code-highlighting.ts",
+        "app.css",
+        "styles/mode-default.css",
+        "styles/mode-high-contrast.css",
+        "styles/themes/dark.css",
+        "styles/themes/light.css",
+        "styles/themes/split.css",
+    ] {
+        let source = read(file);
+        for part in source.split("data-").skip(1) {
+            data.insert(name(part));
+        }
+        for part in source.split("dataset.").skip(1) {
+            data.insert(name(part));
+        }
+        for line in source.lines() {
+            let is_styles = file.ends_with(".css") && !line.contains([':', '@']);
+            let selector = if line.contains("closest('") || line.contains("querySelector") {
+                let from = line.split_once("('").map(|(_, it)| it);
+                from.and_then(|it| it.split("')").next())
+            } else {
+                // What is before that counts only for the component.
+                line.split_once(":global(").map(|(_, it)| it)
+            };
+            let selector = selector.or(is_styles.then_some(line)).unwrap_or_default();
+            for part in selector.split('.').skip(1) {
+                classes.insert(name(part));
+            }
+            if let Some((_, part)) = line.split_once("classList.add('") {
+                classes.insert(name(part));
+            }
+            if let Some((_, part)) = line.split_once("NOTE_CLASS = '") {
+                classes.insert(name(part));
+            }
+        }
+    }
+    classes.retain(|it| is_class(it));
+    // Colours within code that has them already, for which the class of the code counts.
+    classes.retain(|it| !it.starts_with("tok-"));
+    data.retain(|it| !it.is_empty());
+    // Of a capture, `raw-html/`. Without `data-fold` it is only a colour.
+    assert!(classes.remove("callout") && data.remove("callout"));
+    for expected in [
+        "wikilink",
+        "callout-title",
+        "callout-body",
+        "callout-bug",
+        "note-html",
+    ] {
+        assert!(classes.contains(expected), "{expected}: {classes:?}");
+    }
+    for expected in ["fold", "target", "path", "toggle-task", "tone"] {
+        assert!(data.contains(expected), "{expected}: {data:?}");
+    }
+    for class in &classes {
+        check_paragraph(&format!("<b class=\"{class}\">c</b>"), "<b>c</b>");
+    }
+    for name in &data {
+        check_paragraph(&format!("<b data-{name}=\"a\">c</b>"), "<b>c</b>");
+    }
+    // Of a component of Svelte, and of parts of the app that no note is in, but which look in all of the window.
+    for class in [
+        "svelte-1a2b3c",
+        "Svelte-x",
+        "cm-lp-table-context-menu",
+        "agent-notelink",
+    ] {
+        check_paragraph(
+            &format!("<b class=\"{class} x\">c</b>"),
+            "<b class=\"x\">c</b>",
+        );
+    }
+    check_paragraph("<b class=\"svelte é\">c</b>", "<b class=\"svelte é\">c</b>");
+    check_paragraph("<b data-note-target=\"a\">c</b>", "<b>c</b>");
+}
+
+/// Notes `n0.md`, `n1.md` and so on, with these texts. The pictures of a note are in its folder.
+struct Notes<'t>(&'t [String]);
+
+impl Resolver for Notes<'_> {
+    fn file(&self, note: &str, link: &str) -> Option<String> {
+        let folder = note.rsplit_once('/').map_or("", |(folder, _)| folder);
+        if link.ends_with(".png") {
+            return Some(format!("{folder}/{link}"));
+        }
+        let number: usize = link.strip_prefix('n')?.parse().ok()?;
+        (number < self.0.len()).then(|| format!("f{number}/n{number}.md"))
+    }
+
+    fn address(&self, file: &str) -> Option<String> {
+        Some(format!("http://vault/{file}"))
+    }
+
+    fn text(&self, file: &str, _: usize) -> Option<std::borrow::Cow<'_, str>> {
+        let number = file.rsplit_once("/n")?.1.strip_suffix(".md")?;
+        Some(self.0.get(number.parse::<usize>().ok()?)?.as_str().into())
+    }
+}
+
+fn page_with_notes(source: &str, notes: &[String]) -> String {
+    write(
+        &parse(source).unwrap(),
+        "a.md",
+        &Options::default(),
+        &Notes(notes),
+    )
+    .unwrap()
+}
+
+/// The page without the content of the embedded notes.
+fn around_notes(page: &str) -> Vec<Node> {
+    let mut inside = None;
+    let mut around = tree(page);
+    around.retain_mut(|node| {
+        let (Node::Element(depth, ..) | Node::Text(depth, _)) = node;
+        let depth = *depth;
+        inside = inside.filter(|it| *it < depth);
+        if inside.is_some() {
+            return false;
+        }
+        // The `div` as text, in a `textarea`. One with a table says so.
+        if let Node::Text(_, text) = node {
+            let end = text.find("<div class=\"markdown-preview-view");
+            text.truncate(end.unwrap_or(text.len()));
+        }
+        if let Node::Element(_, _, attributes) = node {
+            let class = attributes.get("class").map_or("", |it| it.as_str());
+            if class.starts_with("markdown-preview-view") {
+                // One with frontmatter or a table says so.
+                attributes.clear();
+                inside = Some(depth);
+            }
+        }
+        true
+    });
+    around
+}
+
+/// What is embedded ends nothing around it, starts nothing that goes on, and what is around it does not end in it.
+#[test]
+fn embedded_notes_are_closed() {
+    let (outer, after) = (
+        [
+            "<i>",
+            "<b><div>",
+            "<ul><li>",
+            "<dl><dd>",
+            "<a href=x>",
+            "<button>",
+            "<table><td>",
+            "<table>",
+            "<h1>",
+            "<select>",
+            "<textarea>",
+            "<!--",
+            "<b title=\"",
+            "<svg>",
+            "<b><b><b>",
+            "<details><summary>",
+            "<p>",
+            "<div><ruby><rt>",
+            "<ruby><rt>",
+            // Without a paragraph, which the note would end, and the `ruby` with it.
+            "- <ruby><rt>",
+            "# <ruby>",
+            "- <u>",
+            "> <u>",
+            "<script>",
+            "<div is=x>",
+            "a | <b>x\n- | -\n",
+        ],
+        [
+            "",
+            "</i>",
+            "</b>x",
+            "</div></li>",
+            "</a><b>",
+            "</td>",
+            "</textarea>x",
+            "-->x",
+            "\">x",
+            "</svg>x",
+            "<li>x",
+        ],
+    );
+    let inner = [
+        "<b>",
+        "</b>",
+        "</div>",
+        "</div></div></div></span></p>x",
+        "<li>",
+        "<dd>",
+        "<dt>x",
+        "</li></ul>",
+        "<a href=y>z",
+        "</a>",
+        "<button>",
+        "</button>",
+        "<td>",
+        "<table>",
+        "</table>",
+        "</table></td>",
+        "</select><input>",
+        "<select>",
+        "<textarea>",
+        "</textarea>",
+        "<!--",
+        "-->",
+        "\">",
+        "<b title=\"",
+        "<script>",
+        "</script>",
+        "<svg>",
+        "</svg>",
+        "<h1>",
+        "</h1>",
+        "<p>",
+        "</p>",
+        "<option>",
+        "<rt>",
+        "</section>",
+        "<b><b><b><b>",
+        "<div>",
+        "<plaintext>",
+        "x",
+        "\n\n",
+        "[x](y)",
+        "*x*",
+        "[^1]\n\n[^1]: <i>x",
+        "- <li>",
+        "> </blockquote>",
+        "<div is=x>",
+        "%%",
+        "<p>x<rt>y",
+        "<col>",
+        "<caption>",
+    ];
+    for outer in outer {
+        for after in after {
+            let source = format!("{outer} ![[n0]] {after}");
+            let around = around_notes(&page_with_notes(&source, &["x".into(), String::new()]));
+            for inner in inner {
+                let notes = [format!("<i></i>{inner}"), String::new()];
+                let page = page_with_notes(&source, &notes);
+                check_safe(&page);
+                assert_eq!(around_notes(&page), around, "{source:?} {inner:?}\n{page}");
+            }
+        }
+    }
+    let mut next = random(0xA076_1D64_78BD_642F);
+    for _ in 0..if cfg!(debug_assertions) {
+        8_000
+    } else {
+        400_000
+    } {
+        let mut text = |embed: &str| {
+            let mut text = String::new();
+            for _ in 0..next(9) {
+                text += match next(4) {
+                    0 => outer[next(outer.len())],
+                    1 => inner[next(inner.len())],
+                    2 => PIECES[next(PIECES.len())],
+                    _ => embed,
+                };
+            }
+            text
+        };
+        // At the start, or it could be a definition or in code.
+        let (source, one, two) = (text(" ![[n0]] "), text(" ![[n1]] "), text(""));
+        let source = format!("<i></i>{source}");
+        let found = page_with_notes(&source, &[one.clone(), two.clone()]);
+        let checked = std::panic::catch_unwind(|| {
+            check_safe(&found);
+            let same = page_with_notes(&source, &["x".into(), String::new()]);
+            assert_eq!(around_notes(&found), around_notes(&same), "{found}\n{same}");
+        });
+        assert!(checked.is_ok(), "{source:?} {one:?} {two:?}");
+    }
+}
+
+/// Also if the note around it has no HTML, but for a link, which has to end where another one starts.
+#[test]
+fn embedded_html_is_clean() {
+    let page = |text: &str| page_with_notes("a ![[n0]] b", &[text.to_string()]);
+    let content = |text: &str| {
+        let page = page(text);
+        let (_, content) = page.split_once("show-indentation-guide\">").unwrap();
+        content
+            .strip_suffix("</div></div></span> b</p>")
+            .expect(&page)
+            .to_string()
+    };
+    assert_eq!(
+        content("<b onclick=a>c</div>"),
+        "<p dir=\"auto\"><b>c</b></p>"
+    );
+    assert_eq!(content("a <script>b</script>c"), "<p dir=\"auto\">a c</p>");
+    assert_eq!(content("<li>a"), "a");
+    assert_eq!(content("<ul><li>a"), "<ul><li dir=\"auto\">a</li></ul>");
+    // From the folder of the note that has it.
+    assert_eq!(
+        content("a<img src=b.png>"),
+        "<p dir=\"auto\">a<img src=\"http://vault/f0/b.png\" referrerpolicy=\"no-referrer\"></p>"
+    );
+    // Which has its own names too.
+    assert_eq!(
+        content("<b class=wikilink data-target=x>c</b>"),
+        "<p dir=\"auto\"><b>c</b></p>"
+    );
+}
+
+/// What the writer makes of Markdown in a `select` is text there, and its end tags end nothing else.
+#[test]
+fn in_a_select_there_are_only_choices_and_text() {
+    for (source, expected) in [
+        ("a <select>*b*</select> c", "a <select>b</select> c"),
+        (
+            "<select><option>**b** ~~c~~ ==d== `e`<hr>f</select>",
+            "<select><option>b c d e</option><hr>f</select>",
+        ),
+        (
+            "<select>[b](c) [[d]] #e https://f.g",
+            "<select>b d #e https://f.g</select>",
+        ),
+        (
+            "<select>$b$ ![c](https://d.e/f.png)g",
+            "<select>b g</select>",
+        ),
+        // One that does not end has all that comes after it, as in a browser.
+        (
+            "*a <select>b* c\n\n# d",
+            "<em>a <select>b c\nd</select></em>",
+        ),
+        // It ends within an element that is not there.
+        (
+            "<em>a <select>*b</select> c* d</em> e",
+            "<em>a <select>b</select> c d</em> e",
+        ),
+        (
+            "<em>a <select>*b</select> **c** d* e</em> f",
+            "<em>a <select>b</select> <strong>c</strong> d e</em> f",
+        ),
+    ] {
+        check_paragraph(source, expected);
+    }
+    // Blocks, and an item with the name of one that is around it.
+    check(
+        "<div><select>\n\n# a\n\n> b",
+        "<div><select>\na\n\nb\n</select></div>",
+    );
+    let page = page("- a\n\n  <div><select>\n\n  - b </select> c\n\n  d\n- e");
+    check_safe(&page);
+    let count = |tag: &str| page.matches(tag).count();
+    assert_eq!((count("<li"), count("<ul")), (2, 1), "{page}");
+    assert!(page.contains("b </select> c"), "{page}");
+
+    // Footnotes, and embeds of any kind, whose text can be that of a card.
+    for source in [
+        "a <select>b[^1] c^[d]\n\n[^1]: e",
+        "<div><select>\n\na[^1]\n\n[^1]: e",
+        "a <select>![[n0]] ![[a.zip]] ![[b.png]] ![[c.mp3]] ![[d]]",
+        "<div><select>\n\n| a | b |\n|---|---|\n| c | d |\n\n```rust\nlet a;\n```\n\n> [!note] e\n> f\n\n- [ ] g",
+    ] {
+        check_safe(&page_with_notes(source, &["*x*".into()]));
+    }
+}
+
+/// The page is never refused for a note that is embedded, however much its HTML grows. It has a card then.
+#[test]
+fn embedded_html_that_is_too_much_is_a_card() {
+    let options = Options {
+        most_html: 100_000,
+        ..Options::default()
+    };
+    let notes = ["<a>".repeat(1_500), "<b>x</b>".to_string()];
+    let source = parse("<i>a</i> ![[n1]] ![[n0]] b").unwrap();
+    let page = write(&source, "a.md", &options, &Notes(&notes)).unwrap();
+    check_safe(&page);
+    assert!(page.contains("<b>x</b>") && page.contains("n0.md") && page.contains(" b"));
+    assert!(!page.contains("<a"), "{page}");
+
+    // Its HTML takes from the budget of work.
+    let notes = ["<b>x</b> ".repeat(20_000)];
+    let page = page_with_notes(&"![[n0]]\n\n".repeat(300), &notes);
+    assert!(page.matches("markdown-embed-content").count() < 100);
+
+    // Nothing is left of what was written before it was too long, also not where the HTML was. The note itself is
+    // not too long. The links behind it would lose their class if they were in such a place.
+    let source = format!("<i>a</i> ![[n1]] ![[n0]] {}", "[[c]] ".repeat(100));
+    let source = parse(&source).unwrap();
+    let page = |start: &str, rest: &str| {
+        let notes = [
+            format!("{start}{}", rest.repeat(40_000 / rest.len())),
+            "<b>x</b>".to_string(),
+        ];
+        let page = write(&source, "a.md", &options, &Notes(&notes)).unwrap();
+        check_safe(&page);
+        page
+    };
+    let expected = page("", "*a* ");
+    assert!(expected.contains("n0.md") && expected.contains("<b>x</b>"));
+    assert_eq!(page("", "<b>x</b>*a* "), expected);
+    // One tag that is longer than the card, so all of that would be HTML of a note.
+    let long = format!("<b title=\"{}\">", "q".repeat(5_000));
+    assert_eq!(page(&long, "*a* "), expected);
+    assert_eq!(page("![[n1]] ", "*a* "), expected);
+    assert_eq!(page("![[n1]] ![[n1]] ", "<i>x</i>*a* "), expected);
+}
+
+/// A browser puts what is in a table, but in no cell, before it, and so also a heading in a heading. Who writes that tree as
+/// HTML gets another one when it is read again. So a page is only good as it was written.
+#[test]
+fn a_page_is_not_the_tree_of_a_browser() {
+    let page = page("<div><h1><table><h1>x");
+    check_safe(&page);
+    let is_open = |it: &Node| matches!(it, Node::Element(..));
+    let found = tree(&page);
+    assert!(has_heading_in_heading(&found), "{page}");
+    let mut again = String::new();
+    let mut open: Vec<&str> = Vec::new();
+    for node in &found {
+        let (Node::Element(depth, ..) | Node::Text(depth, _)) = node;
+        while open.len() > *depth {
+            again += &format!("</{}>", open.pop().unwrap());
+        }
+        match node {
+            Node::Element(_, name, _) => {
+                again += &format!("<{name}>");
+                open.push(name);
+            }
+            Node::Text(_, text) => again += text,
+        }
+    }
+    let depths = |nodes: &[Node]| -> Vec<usize> {
+        let of = |it: &Node| match it {
+            Node::Element(depth, ..) | Node::Text(depth, _) => *depth,
+        };
+        nodes.iter().filter(|it| is_open(it)).map(of).collect()
+    };
+    assert_ne!(depths(&tree(&again)), depths(&found), "{again}");
+}
+
+/// The second, the fourth and the fifth.
+#[test]
+fn styles_and_media() {
+    check_paragraph(
+        "<b style=\"color: red; position: fixed; height: 1px\">a</b>",
+        "<b style=\"color: red\">a</b>",
+    );
+    check_paragraph("<b style=\"position&#58;fixed\">a</b>", "<b>a</b>");
+    check_paragraph(
+        "<b style=\"color:&#114;ed;\">a</b>",
+        "<b style=\"color:red;\">a</b>",
+    );
+    let image = |attributes: &str| format!("a<img{attributes} referrerpolicy=\"no-referrer\">");
+    for kept in [
+        " src=\"https://example.com/a\"",
+        " src=\"data:image/png;base64,AAAA\"",
+        " srcset=\"data:image/png;base64,AAAA 1x, https://example.com/a 2x\"",
+        " style=\"height: 1px\"",
+    ] {
+        check_paragraph(&format!("a<img{kept}>"), &image(kept));
+    }
+    check_paragraph("a<img src=\"FILE:///a\" alt=\"b\">", &image(" alt=\"b\""));
+    check_paragraph(
+        "a<audio src=\"file:a\" controls></audio>",
+        "a<audio controls></audio>",
+    );
+}
+
+/// A browser ends a link where another one starts, and what is in between by its own rules.
+#[test]
+fn links_that_a_tag_ends() {
+    let link = |to: &str, text: &str| {
+        format!("<a href=\"{to}\" data-href=\"{to}\" class=\"internal-link\" {LINK}>{text}</a>")
+    };
+    // links/malformed-closing-link-tag-around-link
+    check_paragraph(
+        "[a </a> [b](c) d](e)",
+        &format!("{} {} d", link("e", "a "), link("c", "b")),
+    );
+    check_paragraph(
+        "[a </a> ~~b [c [[d]]](e)~~](f) ~~g~~",
+        &format!(
+            "{} <del>b {}{}</del> <del>g</del>",
+            link("f", "a "),
+            link("e", "c "),
+            link("d", "d")
+        ),
+    );
+}
+
+/// A guess, by those of Markdown. A paragraph of a note has one if it is in neither a quote nor an item.
+#[test]
+fn directions_of_blocks() {
+    check(
+        "<p>a</p><div><p>b</div>",
+        "<p dir=\"auto\">a</p><div><p dir=\"auto\">b</p></div>",
+    );
+    check(
+        "<blockquote><p>a</p><h2>b</h2></blockquote>",
+        "<blockquote dir=\"auto\"><p>a</p><h2 dir=\"auto\">b</h2></blockquote>",
+    );
+    check(
+        "<ul><li><p>a</p></ul>",
+        "<ul><li dir=\"auto\"><p>a</p></li></ul>",
+    );
+    check(
+        "> <p>a</p>",
+        "<blockquote dir=\"auto\">\n<p>a</p>\n</blockquote>",
+    );
+}
+
+#[test]
+fn tables() {
+    // Those of Markdown have their directions when it is known where the HTML of the note is, and that moves then.
+    let cells =
+        "a | <b onclick=a()>b</b> | c\n-|-|-\n1 | ב <i onclick=a()>c</i> | <u onclick=a()>d</u>\n";
+    let found = page(cells);
+    check_safe(&found);
+    for part in [
+        "<b>b</b>",
+        "<i>c</i>",
+        "<u>d</u>",
+        "dir=\"ltr\"",
+        "dir=\"rtl\"",
+    ] {
+        assert!(found.contains(part), "{part} {found}");
+    }
+    // Also in an embedded note, and behind it.
+    let source = "a | ![[n0]] | <s onclick=a()>e</s>\n-|-|-\n1 | ![[n1]] | <s onclick=a()>f</s>\n";
+    let found = page_with_notes(source, &[cells.to_string(), "<b>x</b>".to_string()]);
+    check_safe(&found);
+    for part in [
+        "<b>b</b>", "<i>c</i>", "<u>d</u>", "<b>x</b>", "<s>e</s>", "<s>f</s>",
+    ] {
+        assert!(found.contains(part), "{part} {found}");
+    }
+    // Nothing starts again for a space there.
+    assert!(page("<div><p><b>a</p><table> <td>b</table>").contains("<table> <tbody>"));
+    // A browser moves what does not belong in it.
+    check(
+        "<table><b>a</b><td>b</table>",
+        "<b>a</b><table><tbody><tr><td>b</td></tr></tbody></table>",
+    );
+    check("<td>a</td></tr>", "a");
+    check(
+        "<table><tr><td>a<td>ב<tr><th>1</table>",
+        "<table><tbody><tr><td dir=\"ltr\">a</td><td dir=\"rtl\">ב</td></tr><tr><th dir=\"auto\">1</th></tr></tbody></table>",
+    );
+    check(
+        "<table><td>a<table><td>b</table>c</table>",
+        "<table><tbody><tr><td dir=\"ltr\">a<table><tbody><tr><td dir=\"ltr\">b</td></tr></tbody></table>c</td></tr>\
+         </tbody></table>",
+    );
+    check(
+        "a | b\n- | -\n<b>1</b>x</td></table> | [[c]]",
+        "<table>\n<thead>\n<tr>\n<th dir=\"ltr\">a</th>\n<th dir=\"ltr\">b</th>\n</tr>\n</thead>\n<tbody>\n<tr>\n\
+         <td dir=\"ltr\"><b>1</b>x</td></tr></tbody></table>\n<a class=\"internal-link\" href=\"c\" data-href=\"c\" \
+         target=\"_blank\" rel=\"noopener nofollow\">c</a>\n\n\n",
+    );
+}
+
+/// The first letter counts, also one in a table in the cell.
+#[test]
+fn directions_of_cells() {
+    let shown = |cells: &str| {
+        let page = page(&format!("<table><tr>{cells}</table>"));
+        let marks = page.split("dir=\"").skip(1);
+        marks
+            .map(|it| it[..it.find('"').unwrap()].to_string())
+            .collect::<Vec<_>>()
+            .join(" ")
+    };
+    // Not if anything else is on the page.
+    for other in [
+        "b",
+        "<br>",
+        "<b></b>",
+        "<div></div>",
+        "<textarea></textarea>",
+        "</p>",
+        "<table></table>",
+    ] {
+        for source in [
+            format!("<table><td>a</table>{other}"),
+            format!("<div></div>{other}<table><td>a</table>"),
+        ] {
+            assert!(!page(&source).contains("<td dir"), "{source}");
+        }
+        assert!(
+            !page(&format!("<table>{other}<td>a</table>")).contains("<td dir")
+                || other == "<table></table>",
+            "{other}"
+        );
+    }
+    // Also where nothing ends.
+    assert!(
+        page("<table><td>a<table><td>ב")
+            .matches("dir=\"auto\"")
+            .next()
+            .is_none()
+    );
+    for (cells, expected) in [
+        ("<td>& b", "ltr"),
+        // The tags of a browser are written before and behind the place of a direction.
+        ("<td>a<td><b><div>1</b></div><td>ב<td>c", "ltr auto rtl ltr"),
+        (
+            "<td><b><div>1</b></div><td><i><div>ב</i></div><td>c<td><u><div>2</u></div><td>ב",
+            "auto rtl ltr auto rtl",
+        ),
+        ("<td>&<b>b", "ltr"),
+        ("<td>&nbsp;ב", "rtl"),
+        ("<td>1<table><td>ב</table>a", "rtl rtl"),
+        ("<td>1<table><td>2</table>a", "ltr auto"),
+        ("<td>1<table><td>2</table>3", "auto auto"),
+        ("<td>1<table><b>2</b><td>3</table>a", "ltr auto"),
+        ("<td>a<table><td>ב</table>3", "ltr rtl"),
+        (
+            "<td><table><td>1<td>2<td>ב<td>a</table><td>3<td>c",
+            "rtl auto auto rtl ltr auto ltr",
+        ),
+        (
+            "<td><table><td>1<table><td>2</table>ב</table>a",
+            "rtl rtl auto",
+        ),
+    ] {
+        assert_eq!(shown(cells), expected, "{cells:?}");
+    }
+}
+
+/// As a browser reads them, whatever this library does as a rule of Markdown.
+#[test]
+fn comments_end_as_in_a_browser() {
+    for comment in [
+        "<!-->",
+        "<!--->",
+        "<!---->",
+        "<!-- a -->",
+        "<!-- -- - -->",
+        "<!-- a --!>",
+        "<!-- <!-- -->",
+        "<!-- - ->--->",
+    ] {
+        check(&format!("<div>a{comment}b</div>"), "<div>ab</div>");
+    }
+    check("<div>a<!-- -- > - -->b --></div>", "<div>ab --&gt;</div>");
+    check("<div>a<!-- b</div>", "<div>a</div>");
+}
+
+/// A browser stops after eight blocks in a link that ends, and another link does not go into it anyway.
+#[test]
+fn a_link_ends_in_many_blocks() {
+    let deep = "<div>".repeat(12);
+    let page = page(&format!(
+        "<a href=\"b\">{deep}c<a href=\"d\">e</a>f</a><p>g"
+    ));
+    check_safe(&page);
+    check_around(&page);
+    assert!(!page.contains("e</a>f</a>"), "{page}");
+}
+
+/// A note cannot make a browser work for much longer than its length says.
+/// Whether all of it can be in a paragraph.
+fn is_inline(page: &str) -> bool {
+    let mut names = page.split('<').skip(1).filter(|it| !it.starts_with('/'));
+    names.all(|it| {
+        let name = it.split([' ', '>']).next().unwrap();
+        matches!(
+            name,
+            "a" | "b" | "i" | "u" | "s" | "code" | "span" | "font" | "br" | "img" | "em"
+        )
+    })
+}
+
+/// By an audit: at eight blocks a browser stops, and the link was still open behind the page.
+#[test]
+fn a_link_does_not_go_on_after_the_page() {
+    for count in 0..20 {
+        for link in ["<a>", "<a href=c>", "</a>", "</a><a>"] {
+            let blocks = "<div>".repeat(count);
+            for source in [
+                format!("<a href=https://example.invalid/><button>{blocks}{link}"),
+                format!("<a href=https://example.invalid/><button>{blocks}{link}x</div>y\n\nz"),
+                format!("<p><a href=b><b><i><u><s><font>{blocks}x{link}y"),
+            ] {
+                check_safe(&page(&source));
+            }
+        }
+    }
+}
+
+/// The names of a page, with how deep each is.
+fn shape(page: &str) -> Vec<Node> {
+    let without = |node| match node {
+        Node::Element(depth, name, _) => Node::Element(depth, name, Default::default()),
+        text => text,
+    };
+    tree(page).into_iter().map(without).collect()
+}
+
+/// The page is the same on both sides of each bound of a browser too: 8 blocks, 3 elements between two, 3 of the same.
+#[test]
+fn at_the_bounds_of_a_browser() {
+    for count in 0..20 {
+        let blocks = "<div>".repeat(count);
+        let (between, same) = ("<i><u><s><code><small>", "<b>".repeat(count));
+        for source in [
+            format!("<div><b>{blocks}x</b>y"),
+            format!("<div><b><i>{blocks}x</b>y</i>z"),
+            format!("<div><b>{}<div>x</b>y", &between[..count.min(3) * 3]),
+            format!("<div><b><i>{blocks}x</b>{}z", "</div>".repeat(count)),
+            format!("<div><b><i><u>{blocks}x</b>{}z", "</div>".repeat(count)),
+            format!("<div><b>{between}{blocks}x</b>y"),
+            format!(
+                "<div><b>{between}{blocks}x</b>y{}z",
+                "</div>".repeat(count + 1)
+            ),
+            format!("<div><p>{same}x</p><p>y</b>z"),
+            format!("<div>{same}{blocks}x</b>y</b>z"),
+            // Those in a cell or a `marquee` are counted on their own, and any end tag ends a `colgroup`.
+            format!("<div><p>{same}<marquee><b>x</marquee></p><p>y"),
+            format!(
+                "<div><table><col></{}><col>",
+                ["b", "p", "i", "u"][count % 4]
+            ),
+        ] {
+            let page = page(&source);
+            check_safe(&page);
+            assert_eq!(shape(&page), shape(&source), "{source}\n{page}");
+        }
+    }
+    // Only the 3 formats next to a block go on in it. Without the `<b>`, a heading would be right in the one around it.
+    for between in [
+        "<span>",
+        "<span><span><span>",
+        "<u>",
+        "<u><span><span><span>",
+    ] {
+        check_safe(&page(&format!("<h2><i><b>{between}<h2></i>x")));
+    }
+}
+
+/// Also with what is written before a block afterwards.
+#[test]
+fn a_page_is_not_longer_than_the_most() {
+    let source = format!("<div><b><i>{}</b></i>x", "<div>".repeat(8));
+    let note = parse(&source).unwrap();
+    let length = page(&source).len();
+    let write = |most_html| {
+        let options = Options {
+            most_html,
+            ..Options::default()
+        };
+        write(&note, "a.md", &options, &NoFiles)
+    };
+    assert!(write(length).is_ok());
+    assert!(write(length - 1).is_err());
+}
+
+/// Of our own bounds.
+#[test]
+fn what_starts_again_is_bounded() {
+    // As many as can be open, all closed by their block, and then as many blocks.
+    let formats: String = (0..398).map(|it| format!("<b title={it}>")).collect();
+    let page = page(&format!("<div>{formats}</div>{}x", "<div>".repeat(398)));
+    check_safe(&page);
+    let depth = |it: &Node| match it {
+        Node::Element(depth, ..) | Node::Text(depth, _) => *depth,
+    };
+    assert!(tree(&page).iter().all(|it| depth(it) <= 402));
+
+    let long = format!(
+        "<div><p><b title={}>{}",
+        "q".repeat(10_000),
+        "<p>a".repeat(5_000)
+    );
+    let page = self::page(&long);
+    check_safe(&page);
+    assert!(page.len() < (1 << 20) + 300_000, "{}", page.len());
+    // The first ones have all of their tag.
+    assert!(page.matches("<b title=").count() > 50 && page.contains("<b>a</b>"));
+}
+
+/// What is misnested, and deep enough for each place where a browser stops: 3 of the same, 3 between two blocks, 8 blocks.
+#[test]
+fn misnested_notes_are_safe() {
+    const FORMATS: [&str; 12] = [
+        "a", "a", "a", "a", "nobr", "b", "i", "u", "s", "code", "font", "small",
+    ];
+    const BLOCKS: [&str; 12] = [
+        "div",
+        "div",
+        "div",
+        "p",
+        "li",
+        "h1",
+        "section",
+        "blockquote",
+        "button",
+        "dd",
+        "center",
+        "ul",
+    ];
+    const OTHERS: [&str; 14] = [
+        "table", "td", "tr", "tbody", "caption", "col", "select", "option", "marquee", "span",
+        "rt", "ruby", "textarea", "summary",
+    ];
+    let bounds = [
+        "<b>".repeat(2),
+        "<b>".repeat(3),
+        "<b>".repeat(4),
+        "<b><i><u>".to_string(),
+        "<b><i><u><s><font>".to_string(),
+        "<b>".to_string() + &"<div>".repeat(7),
+        "<b>".to_string() + &"<div>".repeat(8),
+        "<a href=x>".to_string() + &"<div>".repeat(7),
+        "<a href=x><i>".to_string() + &"<div>".repeat(8),
+        "<a href=x><button>".to_string() + &"<div><u>".repeat(7),
+        "<table><td><a href=x>".to_string() + &"<div>".repeat(6),
+        "<a href=x><table>".to_string(),
+        "<select>".to_string(),
+        "<span>".repeat(392),
+        "<b>".to_string() + &"<div>".repeat(396),
+    ];
+    let mut next = random(0xD1B5_4A32_D192_ED03);
+    for round in 0..if cfg!(debug_assertions) {
+        30_000
+    } else {
+        1_500_000
+    } {
+        let mut source = String::new();
+        if round % 3 == 0 {
+            source += &bounds[next(if round % 60 == 0 {
+                bounds.len()
+            } else {
+                bounds.len() - 2
+            })];
+        }
+        let mut open: Vec<&str> = Vec::new();
+        let deep = 6 + next(7);
+        for _ in 0..4 + next(40) {
+            let kind = next(20);
+            if kind < 11 && open.len() < deep {
+                let name = match next(10) {
+                    0..4 => FORMATS[next(FORMATS.len())],
+                    4..8 => BLOCKS[next(BLOCKS.len())],
+                    _ => OTHERS[next(OTHERS.len())],
+                };
+                let value = ["", "", " title=x", " href=y id=z"][next(4)];
+                source += &format!("<{name}{value}>");
+                open.push(name);
+            } else if kind < 15 {
+                // Mostly one that is there, and mostly not the last.
+                let name = match open.len() {
+                    0 => FORMATS[next(FORMATS.len())],
+                    count => open.remove(next(count)),
+                };
+                source += &format!("</{name}>");
+            } else {
+                source += ["x", "x", " ", "\n\n", "<br>", "*x* ", "[y](z)", "\n- "][next(8)];
+            }
+        }
+        let page = page(&source);
+        let checked = std::panic::catch_unwind(|| check_safe(&page));
+        assert!(checked.is_ok(), "{source:?}");
+    }
+}
+
+fn has_heading_in_heading(tree: &[Node]) -> bool {
+    let mut around = Vec::new();
+    tree.iter().any(|node| {
+        let Node::Element(depth, name, _) = node else {
+            return false;
+        };
+        let is_heading = matches!(&**name, "h1" | "h2" | "h3" | "h4" | "h5" | "h6");
+        around.resize(*depth, false);
+        let is_in_heading = around.last() == Some(&true);
+        around.push(is_heading);
+        is_heading && is_in_heading
+    })
+}
+
+fn has_link_in_link(tree: &[Node]) -> bool {
+    let mut link = None;
+    tree.iter().any(|node| {
+        let (Node::Element(depth, ..) | Node::Text(depth, _)) = node;
+        link = link.filter(|it| it < depth);
+        let is_link = matches!(node, Node::Element(_, name, _) if name == "a");
+        let is_in_link = link.is_some();
+        if is_link && link.is_none() {
+            link = Some(*depth);
+        }
+        is_link && is_in_link
+    })
+}
+
+#[test]
+fn elements_do_not_pile_up() {
+    let count = |source: &str| {
+        let page = page(source);
+        check_safe(&page);
+        tree(&page).len()
+    };
+    let deep = |tag: &str, end: &str| tag.repeat(3_000) + "a" + &end.repeat(3_000);
+    for (tag, end) in [
+        ("<div>", "</div>"),
+        ("<b>", "</b>"),
+        ("<span>", "</span>"),
+        ("<table><td>", "</table>"),
+    ] {
+        assert!(count(&deep(tag, end)) < 1_000, "{tag}");
+        assert!(
+            count(&(deep(tag, "") + "\n\n" + &"a\n\n".repeat(100))) < 60_000,
+            "{tag}"
+        );
+    }
+    let formats: String = (0..90).map(|it| format!("<b title={it}>")).collect();
+    // Between the blocks of Markdown is a line ending, in which they start again once for all that follows.
+    assert!(count(&(formats.clone() + &"a\n\n".repeat(3_000))) < 10_000);
+    // The bound can come in the middle of them.
+    for count in [89, 7, 3] {
+        let formats: String = (0..count).map(|it| format!("<b title={it}>")).collect();
+        for middle in ["", "<table><td>a</table>", "<ul><li>a</ul>"] {
+            check_around(&page(
+                &(format!("<p>{formats}a</p>{middle}") + &"<p>a</p>".repeat(4_000)),
+            ));
+        }
+    }
+    let long = format!("<p>{formats}a</p>") + &"<p>a</p>".repeat(3_000);
+    assert!(count(&long) < 25_000);
+    assert!(page(&long).len() < 400_000, "{}", page(&long).len());
+}
+
+const PIECES: [&str; 122] = [
+    "<",
+    ">",
+    "\"",
+    "'",
+    "/",
+    "=",
+    " ",
+    "\n",
+    "\n\n",
+    "\n> ",
+    "\n- ",
+    "\n1. ",
+    "\n    ",
+    "\t",
+    "\0",
+    "\r",
+    "&",
+    "&lt;",
+    "&#60;",
+    "&quot;",
+    "`",
+    "```",
+    "\n```\n",
+    "%%",
+    "$$",
+    "$",
+    "**",
+    "*",
+    "~~",
+    "==",
+    "[[a]]",
+    "[[",
+    "]]",
+    "[",
+    "](b)",
+    "](<",
+    "](javascript:a)",
+    "![",
+    "[^1]",
+    "\n[^1]: ",
+    "^[",
+    "]",
+    "#a",
+    "\n# ",
+    "\n---\n",
+    "| ",
+    "\na | b\n- | -\n",
+    "\n> [!note]- ",
+    "\n> [!a] ",
+    "- [ ] ",
+    "\n- [x] ",
+    "<https://a.b>",
+    "a@b.c",
+    "a",
+    "b",
+    "ב",
+    "\u{a0}",
+    "<div>",
+    "\n<div>",
+    "</div>",
+    "<div ",
+    "<b>",
+    "</b>",
+    "<b ",
+    "<i>",
+    "</i>",
+    "<a href=\"b\">",
+    "<a>",
+    "</a>",
+    "<p>",
+    "</p>",
+    "\n<p>",
+    "<table>",
+    "\n<table>",
+    "</table>",
+    "<tr>",
+    "</tr>",
+    "<td>",
+    "</td>",
+    "<th>",
+    "<caption>",
+    "<col>",
+    "<tbody>",
+    "<ul>",
+    "</ul>",
+    "<li>",
+    "</li>",
+    "<blockquote>",
+    "</blockquote>",
+    "<h1>",
+    "</h2>",
+    "<button>",
+    "</button>",
+    "<select>",
+    "</select>",
+    "<option>",
+    "<textarea>",
+    "</textarea>",
+    "<title>",
+    "</title>",
+    "<pre>",
+    "<code>",
+    "</code>",
+    "</pre>",
+    "<script>",
+    "</script>",
+    "<style>",
+    "<svg>",
+    "</svg>",
+    "<math>",
+    "<template>",
+    "</template>",
+    "<iframe src=a>",
+    "<!--",
+    "-->",
+    "<![CDATA[",
+    "<?",
+    "<marquee>",
+    "</marquee>",
+    "<img src=x onerror=a()>",
+    "<b onclick='a()' style=\"",
+    "position:fixed;",
+];
+
+fn random(seed: u64) -> impl FnMut(usize) -> usize {
+    let mut state = seed;
+    move |below| {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        (state % below as u64) as usize
+    }
+}
+
+#[test]
+fn random_notes_are_safe() {
+    let mut next = random(0x9E37_79B9_7F4A_7C15);
+    for _ in 0..if cfg!(debug_assertions) {
+        30_000
+    } else {
+        1_000_000
+    } {
+        let source: String = (0..=next(16)).map(|_| PIECES[next(PIECES.len())]).collect();
+        let page = page(&source);
+        assert!(!page.contains(['\0', '\r']), "{source:?}");
+        let checked = std::panic::catch_unwind(|| check_safe(&page));
+        assert!(checked.is_ok(), "{source:?}");
+    }
+}
+
+/// Where no more elements can be in one another, or start again.
+#[test]
+fn random_notes_at_the_bounds_are_safe() {
+    let mut next = random(0x9E37_79B9_7F4A_7C15);
+    let formats = "<b title=1><b title=2><i><u><s>";
+    let again = format!("<p>{formats}a</p>") + &"<p>a</p>".repeat(1_998);
+    let ends = "</s></u></i></b></b>";
+    let starts = [
+        "<span>".repeat(397),
+        "<div>".repeat(398),
+        "<table><td>".repeat(199),
+        "<b>".repeat(396),
+        "<div><b>".repeat(199),
+        again.clone(),
+        format!("{again}{ends}"),
+        format!("<div><table><td>{again}{ends}</table>"),
+    ];
+    for _ in 0..if cfg!(debug_assertions) { 200 } else { 2_000 } {
+        let mut source = starts[next(starts.len())].clone();
+        for _ in 0..next(20) {
+            source += PIECES[next(PIECES.len())];
+        }
+        check_safe(&page(&source));
+    }
+}
+
+/// What a browser makes of our page is what it makes of the note, but for what is not allowed. Without `col`, because
+/// any end tag ends a `colgroup`, also one that is gone from our page, and then the next `col` gets another.
+#[test]
+fn the_page_is_repaired_as_a_browser_does() {
+    const TAGS: [&str; 34] = [
+        "a",
+        "col",
+        "b",
+        "i",
+        "code",
+        "font",
+        "span",
+        "sub",
+        "p",
+        "div",
+        "h1",
+        "h2",
+        "ul",
+        "ol",
+        "li",
+        "dl",
+        "dt",
+        "dd",
+        "pre",
+        "blockquote",
+        "center",
+        "table",
+        "tbody",
+        "tr",
+        "td",
+        "th",
+        "caption",
+        "button",
+        "ruby",
+        "rt",
+        "rp",
+        "marquee",
+        "details",
+        "summary",
+    ];
+    let mut next = random(0x2545_F491_4F6C_DD1D);
+    for round in 0..if cfg!(debug_assertions) {
+        30_000
+    } else {
+        1_000_000
+    } {
+        let mut source = "<div>".to_string();
+        // Few elements in some, so that the same ones meet.
+        let (from, count) = if round % 2 == 0 {
+            (0, TAGS.len())
+        } else {
+            (next(TAGS.len() - 6), 6)
+        };
+        for _ in 0..next(30) {
+            source += &match next(9) {
+                0..4 => format!("<{}>", TAGS[from + next(count)]),
+                4..7 => format!("</{}>", TAGS[from + next(count)]),
+                7 => ["<br>", "<hr>", "<img>", "<input>", "</br>", "<wbr>"][next(6)].to_string(),
+                // White space in a table goes where the text right before it goes, which a tag that is gone can change.
+                _ => "x".to_string(),
+            };
+        }
+        let page = page(&source).replace(BUTTON, "");
+        let expected = shape(&source);
+        check_balance(&page);
+        // No page can say that, see `is_heading_in_heading`. And in a table a link does not end one that is around it.
+        if !has_heading_in_heading(&expected) && !has_link_in_link(&expected) {
+            assert_eq!(shape(&page), expected, "{source}\n{page}");
+        }
+    }
+}
+
+#[test]
+fn hard_patterns_are_safe() {
+    for (name, source) in [common::all(3_000), common::deep(3_000)].concat() {
+        let checked = std::panic::catch_unwind(|| check_safe(&page(&source)));
+        assert!(checked.is_ok(), "{name}");
+    }
+}

@@ -33,7 +33,8 @@ type Tell = Box<dyn Fn(&str) + Send>;
 /// The notes that were updated or removed one by one, and who wants to know.
 #[derive(Default)]
 struct Touched {
-    /// With `true` if the watcher has announced meanwhile what the cache has of the note.
+    /// With `true` if nobody has to hear of it: the update changed nothing in the cache, or the
+    /// watcher has announced meanwhile what the cache has of the note.
     paths: HashMap<String, bool>,
     tell: Option<Tell>,
 }
@@ -280,19 +281,21 @@ impl VaultCache {
         vault_name: &str,
         note: &Note,
     ) -> anyhow::Result<()> {
+        let path = note.path.as_str();
         // With the same text there is nothing to announce, or the watcher was first.
-        let is_known =
-            hash_of_note(conn, vault_name, note.path.as_str())?.as_ref() == Some(&note.hash);
-        indexer.index_note(vault_name, note)?;
-        if !is_known {
-            self.touch(note.path.as_str());
-        }
-        Ok(())
+        let is_known = hash_of_note(conn, vault_name, path)
+            .is_ok_and(|hash| hash.as_ref() == Some(&note.hash));
+        let indexed = indexer.index_note(vault_name, note);
+        self.touch(path, is_known || indexed.is_err());
+        indexed
     }
 
-    fn touch(&self, path: &str) {
+    /// Also for an update that changed nothing here, and for one that failed: whoever sends it has
+    /// written to the full-text index before, and what is there can be older than the disk.
+    fn touch(&self, path: &str, is_announced: bool) {
         let mut touched = self.touched();
-        touched.paths.insert(path.to_string(), false);
+        let touch = touched.paths.entry(path.to_string());
+        *touch.or_insert(true) &= is_announced;
         if let Some(tell) = &touched.tell {
             tell(path);
         }
@@ -324,8 +327,8 @@ impl VaultCache {
     pub fn put_back_touched(&self, paths: HashMap<String, bool>) {
         let mut touched = self.touched();
         for (path, is_announced) in paths {
-            // What was touched meanwhile is newer.
-            touched.paths.entry(path).or_insert(is_announced);
+            // Somebody has to hear of it if that is so for one of the two.
+            *touched.paths.entry(path).or_insert(true) &= is_announced;
         }
     }
 
@@ -385,12 +388,10 @@ impl VaultCache {
 
     pub fn remove_note(&self, vault_name: &str, path: &str) -> anyhow::Result<()> {
         let conn = self.connection();
-        let is_known = hash_of_note(&conn, vault_name, path)?.is_some();
-        CacheIndexer::new(&conn).remove_note(vault_name, path)?;
-        if is_known {
-            self.touch(path);
-        }
-        Ok(())
+        let is_gone = hash_of_note(&conn, vault_name, path).is_ok_and(|hash| hash.is_none());
+        let removed = CacheIndexer::new(&conn).remove_note(vault_name, path);
+        self.touch(path, is_gone || removed.is_err());
+        removed
     }
 
     /// The connection, for one caller at a time.
@@ -855,8 +856,9 @@ mod tests {
         });
         assert_eq!(told.load(Ordering::Relaxed), 1, "of what was before");
 
+        // The same again, but what was not announced before is still not.
         update("one");
-        assert_eq!(told.load(Ordering::Relaxed), 1, "it is the same");
+        assert_eq!(told.load(Ordering::Relaxed), 2);
         let announced = |hash| cache.announced("work", &HashMap::from([("a.md", hash)]));
         announced(Some("other")).unwrap();
         assert_eq!(cache.take_touched(|path| path != "a.md"), HashMap::new());
@@ -866,15 +868,37 @@ mod tests {
         announced(Some("one")).unwrap();
         assert_eq!(cache.take_touched(|_| true), taken(true));
         cache.put_back_touched(taken(true));
-        assert_eq!(told.load(Ordering::Relaxed), 1, "nobody touched it");
+        assert_eq!(told.load(Ordering::Relaxed), 2, "nobody touched it");
+        cache.put_back_touched(taken(false));
+        assert_eq!(cache.take_touched(|_| true), taken(false));
+        update("one");
+        assert_eq!(told.load(Ordering::Relaxed), 3);
+        cache.put_back_touched(taken(false));
+        assert_eq!(cache.take_touched(|_| true), taken(false));
+        update("one");
+        assert_eq!(cache.take_touched(|_| true), taken(true), "nothing new");
         update("two");
         cache.put_back_touched(taken(true));
         assert_eq!(cache.take_touched(|_| true), taken(false));
 
         cache.remove_note("work", "a.md").unwrap();
         cache.remove_note("work", "a.md").unwrap();
-        assert_eq!(told.load(Ordering::Relaxed), 3);
+        assert_eq!(told.load(Ordering::Relaxed), 7);
         announced(None).unwrap();
+        assert_eq!(cache.take_touched(|_| true), taken(true));
+        cache.remove_note("work", "a.md").unwrap();
+        assert_eq!(cache.take_touched(|_| true), taken(true), "nothing new");
+
+        // An update that fails has changed nothing here, but maybe the full-text index.
+        update("three");
+        cache.take_touched(|_| true);
+        let fail =
+            "CREATE TRIGGER fail BEFORE DELETE ON notes BEGIN SELECT RAISE(ABORT, 'no'); END";
+        cache.connection().execute_batch(fail).unwrap();
+        let note = sample_note("a.md", "four");
+        cache.update_note("work", &note).unwrap_err();
+        assert_eq!(cache.take_touched(|_| true), taken(true));
+        cache.remove_note("work", "a.md").unwrap_err();
         assert_eq!(cache.take_touched(|_| true), taken(true));
     }
 

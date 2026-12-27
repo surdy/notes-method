@@ -15,9 +15,7 @@ use std::ops::Range;
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Part {
     span: Range<usize>,
-    /// How many quotes it is in.
-    quotes: usize,
-    /// How far in an item is.
+    /// How far in the line of an item is.
     columns: usize,
 }
 
@@ -43,29 +41,17 @@ impl Part {
         crate::parse_part(source, budget, steps, |lines| self.leave(source, lines))
     }
 
-    /// Moves the start of each line but the first behind what belongs to the quotes and the items around the part.
+    /// Moves the start of each line but the first behind what belongs to the items around the part.
     fn leave(&self, source: &str, lines: &mut [Piece]) {
-        if self.quotes == 0 && self.columns == 0 {
+        if self.columns == 0 {
             return;
         }
         for line in lines.iter_mut().skip(1) {
-            let text = behind_quotes(line.text(source), self.quotes);
+            let text = line.text(source);
             let (blank, _) = white_space(text, self.columns);
             line.start = line.text_end - offset(text.len() - blank);
         }
     }
-}
-
-/// What is left of a line without its first marks of quotes. It can have fewer.
-fn behind_quotes(line: &str, quotes: usize) -> &str {
-    let mut text = line;
-    for _ in 0..quotes {
-        let Some(after) = text.trim_start_matches([' ', '\t']).strip_prefix('>') else {
-            break;
-        };
-        text = after.strip_prefix(' ').unwrap_or(after);
-    }
-    text
 }
 
 /// From a heading to the next one that is not below it. Only headings that are in no quote and no list count, by `embed-sections/in-quote`
@@ -131,12 +117,14 @@ fn words(heading: &str) -> impl Iterator<Item = char> + '_ {
     })
 }
 
-/// The last block with this id, by `embed-blocks/two-with-one-id`. Of an item it has what is in it too, which is a guess.
+/// The first item with this id, wherever blocks with it are, by captures that are not in the corpus yet, and else the last block, by
+/// `embed-blocks/two-with-one-id`. Of an item it has what is in it too.
 fn block(note: &Document, id: &str) -> Result<Option<Part>, Refusal> {
     let ids = metadata::block_ids(note)?;
-    // Those of items stand behind the others there. That the place in the note decides between them is a guess.
-    let ids = ids.iter().filter(|it| it.id.eq_ignore_ascii_case(id));
-    let Some(found) = ids.max_by_key(|it| it.id.as_ptr()) else {
+    let ids = || ids.iter().filter(|it| it.id.eq_ignore_ascii_case(id));
+    let items = ids().filter(|it| matches!(it.block, Named::Item(_)));
+    let item = items.min_by_key(|it| it.id.as_ptr());
+    let Some(found) = item.or_else(|| ids().max_by_key(|it| it.id.as_ptr())) else {
         return Ok(None);
     };
     let source = note.source(note.root());
@@ -153,20 +141,13 @@ fn block(note: &Document, id: &str) -> Result<Option<Part>, Refusal> {
     let Some(item) = note.walk().find(is_it) else {
         return Ok(None);
     };
-    let above = std::iter::successors(note.parent(item), |id| note.parent(*id));
-    let is_quote = |id: &NodeId| matches!(note.kind(*id), Kind::Quote | Kind::Callout(_));
-    let quotes = above.filter(is_quote).count();
+    // All of its first line is shown, also the quotes and the items that start there, by captures that are not in the corpus yet.
     let before = source.get(..start).unwrap_or_default();
     let line = before.rsplit(['\n', '\r']).next().unwrap_or_default();
-    // Before an item, a `>` can only be that of a quote, and an item around that can start on the same line.
-    let line = match line.rsplit_once('>') {
-        Some((_, after)) => after.strip_prefix(' ').unwrap_or(after),
-        None => line,
-    };
+    let blank = line.len() - line.trim_start_matches([' ', '\t']).len();
     Ok(Some(Part {
-        span: note.span(item),
-        quotes,
-        columns: columns(line),
+        span: start - line.len() + blank..note.span(item).end,
+        columns: columns(line.get(..blank).unwrap_or_default()),
     }))
 }
 
