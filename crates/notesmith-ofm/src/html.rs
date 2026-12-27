@@ -72,6 +72,10 @@ pub(crate) const COPY_BUTTON: &str = concat!(
 /// would be out of its place. The `section` can be in an item, a cell, a quote or beside paragraphs. It must not be in a `p`, a
 /// link, a button or a `select`, which a page can end too. Then the page ends nothing around it, and nothing of it is open behind it.
 ///
+/// **Do not write a document that has the page in it as HTML and read that again.** A browser puts what is in a table but in no
+/// cell before the table, so `<div><h1><table><h1>x` becomes a heading in a heading. No HTML gives that tree, and
+/// read again it is another one. Use the page that this returns each time.
+///
 /// Goes over the tree once. Fails if the page is longer than [`Options::most_html`], or if there
 /// is no memory.
 ///

@@ -598,7 +598,8 @@ a browser does and writes a new one:
   browsers read them in other ways, and most known ways around such lists go through them.
 - **On the page each end tag belongs to the last start tag that has none yet, and at the end none is left.** `open.rs` follows
   what a browser does with the tags, and the page says all of it: `</p>` where a block ends a paragraph, `<tbody>` where a row has none,
-  `<b>` once more in the next block. So nothing is left to repair, nothing around the page can be closed, and nothing of
+  `<b>` once more in the next block. So nothing is left to repair, with one exception: a browser puts what is in a table but in no cell
+  before the table. Therefore a document that has the page in it must not be written as HTML and read again (below, `<div><h1><table><h1>x`). Also there, nothing around the page can be closed, and nothing of
   it is open behind it, also if the page is put into a longer text, with the limit in the next point. That holds whether or not `open.rs` is right about a browser. If it is wrong, a page looks different.
 - **Where a page can go (#325).** It can begin with `<li>x`, as in Obsidian. So whoever puts it somewhere has a rule to keep, which the docs of
   `html::write` have too:
