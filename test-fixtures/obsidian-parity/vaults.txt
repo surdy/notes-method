@@ -7,3 +7,4 @@ test-fixtures/obsidian-parity/corpus/gfm
 test-fixtures/obsidian-parity/corpus/handwritten
 test-fixtures/obsidian-parity/corpus/interactions
 test-fixtures/obsidian-parity/corpus/links
+test-fixtures/obsidian-parity/corpus/fuzz
