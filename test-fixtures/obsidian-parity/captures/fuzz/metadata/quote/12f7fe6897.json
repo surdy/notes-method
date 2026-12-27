@@ -1,0 +1,46 @@
+{
+ "cache": {
+  "embeds": [
+   {
+    "position": {
+     "start": {"line": 0, "col": 3, "offset": 3},
+     "end": {"line": 0, "col": 12, "offset": 12}
+    },
+    "link": "Well",
+    "original": "![](Well)",
+    "displayText": ""
+   }
+  ],
+  "sections": [
+   {
+    "type": "list",
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 0, "col": 17, "offset": 17}
+    }
+   }
+  ],
+  "listItems": [
+   {
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 0, "col": 17, "offset": 17}
+    },
+    "parent": -1,
+    "id": "a"
+   }
+  ],
+  "blocks": {
+   "a": {
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 0, "col": 17, "offset": 17}
+    },
+    "id": "a"
+   }
+  },
+  "v": 2
+ },
+ "resolvedLinks": {"shared/deep/Well.md": 1},
+ "unresolvedLinks": {}
+}
