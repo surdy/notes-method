@@ -75,8 +75,6 @@ impl Inlines {
         };
         // Everything from here to `place` is text.
         let mut text = place;
-        // Where what is in the last inline starts, or all. Behind that one nothing is there any more.
-        let mut start_inside = place.at;
         let mut dollars = Dollars::default();
         let mut equals = Answer::default();
         let mut known = Known::default();
@@ -85,10 +83,13 @@ impl Inlines {
         while let Some(line) = lines.get(place.line) {
             let rest = content.rest(place);
             // At a start each inline is tried. Later only those are that can end a text.
-            let is_start = place.at == text.at && after_entity != Some(place.at);
+            let is_start_of_text =
+                |place: Place| place.at == text.at && after_entity != Some(place.at);
+            // Upper case counts right behind a line ending too, by captures that are not in the corpus yet.
+            let is_below = |place: Place| place.line > 0 && place.at == line.start;
             let bare = if self.is_link_open {
                 None
-            } else if is_start && bare::has_scheme(rest) {
+            } else if (is_start_of_text(place) || is_below(place)) && bare::has_scheme(rest) {
                 Some(place.at)
             } else {
                 self.bare.next(&content, place, steps)
@@ -159,9 +160,7 @@ impl Inlines {
                         text = place;
                         continue;
                     }
-                    let before = bytes(source, text.at.max(line.start), place.at);
-                    let can_be_link = !self.is_link_open && !before.ends_with(b"^");
-                    let found = if is_image || can_be_link {
+                    let found = if is_image || !self.is_link_open {
                         let open = place.after(is_image.into());
                         // A link counts before a footnote, by `[^1](b)`, but a reference does not.
                         let is_taken = |kind| {
@@ -226,7 +225,6 @@ impl Inlines {
                         self.is_link_open = true;
                         // `known` stays: no address starts here before a `</a>`, which is the end of all that is known.
                         (place, content.end) = found.content;
-                        start_inside = place.at;
                     }
                     text = place;
                 }
@@ -267,8 +265,7 @@ impl Inlines {
                     // After white space, or where a text starts, which is behind a tag too. An entity is text.
                     let before = source.get(line.start as usize..place.at as usize);
                     let before = before.and_then(|it| it.chars().next_back());
-                    let is_start = place.at == text.at && after_entity != Some(place.at);
-                    let can_be_tag = is_start || before.is_none_or(is_white_space);
+                    let can_be_tag = is_start_of_text(place) || before.is_none_or(is_white_space);
                     let found = Some(()).filter(|()| can_be_tag);
                     let found = found.and_then(|()| tag::length(content.text(place), steps));
                     if let Some(length) = found {
@@ -290,7 +287,7 @@ impl Inlines {
                     };
                     let close = match close {
                         Ok(Some(close)) => close,
-                        // The bracket starts no link then, but can be one of another footnote's label.
+                        // The bracket can start a link then, by captures that are not in the corpus yet.
                         Ok(None) => {
                             place.at += 1;
                             continue;
@@ -316,11 +313,10 @@ impl Inlines {
                     known = Known::default();
                     content.end = close;
                     place = open.after(1);
-                    start_inside = place.at;
                     text = place;
                 }
-                // At the end of the block or of what is in an inline, behind white space or at the start of a line or of
-                // that, by `block-ids/boundary-caret-in-strong` and `comments/boundary-around-id-alone-within-behind-text`.
+                // At the end of the block or of what is in an inline, behind white space, or where a text starts, which is behind
+                // anything that is no text too.
                 [b'^', ..] => {
                     let before = source.get(line.start as usize..place.at as usize);
                     let before = before.unwrap_or_default();
@@ -328,7 +324,7 @@ impl Inlines {
                     steps.add(before.len() - words.len());
                     let is_apart = words.len() < before.len() || before.is_empty();
                     let can_be_id = can_have_id
-                        && (is_apart || place.at == start_inside)
+                        && (is_apart || is_start_of_text(place))
                         && content.next_line(place).is_none();
                     if can_be_id && tag::is_block_id(content.text(place), steps) {
                         add_text(lines, text, place, tree);
@@ -355,10 +351,14 @@ impl Inlines {
                     add_text(lines, found.from, found.to, tree);
                     tree.close(found.after.at);
                     place = found.after;
-                    // The line ending right behind it goes, by `obsidian-sandbox/Benches/Bicycle stand`. That it does
-                    // if there is a text before it in its line is a guess.
-                    if is_display && content.text(place).is_empty() {
-                        place = content.next_line(place).unwrap_or(place);
+                    // The line ending behind it goes, by `obsidian-sandbox/Benches/Bicycle stand`, with the white space
+                    // between them, by captures that are not in the corpus yet.
+                    if is_display {
+                        let rest = content.text(place);
+                        let word = rest.find(|it| !is_white_space(it));
+                        steps.add(word.unwrap_or(rest.len()));
+                        let below = content.next_line(place).filter(|_| word.is_none());
+                        place = below.unwrap_or(place);
                     }
                     text = place;
                 }
@@ -401,7 +401,6 @@ impl Inlines {
                     known = Known::default();
                     content.end = found.to;
                     place = found.from;
-                    start_inside = place.at;
                     text = place;
                 }
                 // One that starts nothing, or an address that is none.

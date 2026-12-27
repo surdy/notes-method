@@ -5,12 +5,13 @@
 //! there if the YAML is a mapping that is not empty, while the section `yaml` always is.
 
 use crate::address::{file_in_vault, in_vault, meaning, part, shown};
+use crate::chars::is_white_space;
 use crate::footnote::{self, Footnotes, lower_case};
 use crate::properties::{Data, List, Mapping, Properties};
 use crate::source::{Steps, offset};
 use crate::wikilink::{self, Wikilink};
 use crate::yaml::{self, Stop};
-use crate::{Budget, Document, Kind, NoFiles, NodeId, Refusal, Resolver};
+use crate::{Document, Kind, NoFiles, NodeId, Refusal, Resolver};
 use std::borrow::Cow;
 use std::ops::Range;
 
@@ -91,7 +92,7 @@ pub struct ListItem {
 pub struct Link<'s> {
     /// The target, with the heading or the block. In Unicode's form C, and with spaces for U+00A0.
     pub link: Cow<'s, str>,
-    /// All of it, as it stands in the note.
+    /// What stands in the note at its position. That is all of it, but see [`Position`].
     pub original: &'s str,
     /// The text that the page shows. Of an embed it has the size too.
     pub shown: Cow<'s, str>,
@@ -251,6 +252,9 @@ pub enum NoProperties {
 }
 
 /// From a point up to, and without, another one.
+///
+/// It is what Obsidian says, also where that is wrong: of what is in the first line of a comment that is a block, it is too far
+/// at the front. [`Document::span`] is always right.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Position {
     /// The first character.
@@ -366,6 +370,8 @@ fn extract_with<'s>(
     let mut in_place = 0;
     // The number of the last footnote with an id, and that.
     let mut of_footnotes: Option<(u32, NodeId)> = None;
+    // What is in one of those comes after all others, by captures that are not in the corpus yet.
+    let (mut inner_links, mut inner_embeds, mut inner_tags) = (Vec::new(), Vec::new(), Vec::new());
     let mut points = Points::new(source)?;
     add_list_items(note, &mut metadata.list_items, &mut points)?;
     for id in note.children(note.root()) {
@@ -380,25 +386,30 @@ fn extract_with<'s>(
         }
         let ids_before = metadata.block_ids.len();
         let start = points.point(note.span(id).start);
-        let is_quote = matches!(note.kind(id), Kind::Quote | Kind::Callout(_));
+        let is_quote = matches!(
+            note.kind(id),
+            Kind::Quote | Kind::Callout(_) | Kind::FootnoteDefinition
+        );
+        let mut shift = None;
         for id in std::iter::once(id).chain(note.descendants(id)) {
             let is_inner = note.span(id).start < in_place;
             let kind = note.kind(id);
+            if let Some(found) = Shift::of(note, id) {
+                shift = Some(found);
+            }
+            let shift = shift.as_ref();
             if has_all && !is_inner && is_footnote(kind) {
                 let is_inline = kind == Kind::InlineFootnote;
                 let is_empty = is_inline && note.first_child(id).is_none();
-                let mut position = points.position(note, id);
+                let (mut position, _) = points.found(note, note.span(id), shift);
                 let name = match footnotes.number(id).filter(|_| is_inline) {
                     // It counts as a reference.
                     Some(_) if is_empty => String::new(),
                     Some(number) => {
                         let span = note.span(id);
                         in_place = span.end;
-                        let [start, end] = [span.start + 2, span.end - 1];
-                        position = Position {
-                            start: points.point(start),
-                            end: points.point(end),
-                        };
+                        let text = span.start + 2..span.end - 1;
+                        (position, _) = points.found(note, text, shift);
                         footnote::name_of_inline(number)?
                     }
                     None => match lower_case(footnote::label(note, id))? {
@@ -453,7 +464,7 @@ fn extract_with<'s>(
                     }
                 }
                 let mut above = above();
-                // What names an item in a quote names the quote, by trial captures. A quote in an item is a guess.
+                // What names an item in a quote or in a footnote names that, by trial captures. A quote in an item is a guess.
                 let item = above
                     .find(|id| note.kind(*id) == Kind::Item)
                     .filter(|_| !is_quote);
@@ -483,9 +494,16 @@ fn extract_with<'s>(
                 });
             }
             if is_tag(&id) {
-                metadata.tags.push(Tag {
+                let (position, _) = points.found(note, note.span(id), shift);
+                let list = if is_inner {
+                    inner_tags.try_reserve(1).map_err(out_of_memory)?;
+                    &mut inner_tags
+                } else {
+                    &mut metadata.tags
+                };
+                list.push(Tag {
                     tag: note.source(id),
-                    position: points.position(note, id),
+                    position,
                 });
             }
             if !is_link(&id) && !is_embed(&id) {
@@ -498,16 +516,21 @@ fn extract_with<'s>(
             let Some([link, shown]) = link(note, id)? else {
                 continue;
             };
-            let list = if is_embed(&id) {
-                &mut metadata.embeds
-            } else {
-                &mut metadata.links
+            let list = match (is_embed(&id), is_inner) {
+                (true, false) => &mut metadata.embeds,
+                (true, true) => &mut inner_embeds,
+                (false, false) => &mut metadata.links,
+                (false, true) => &mut inner_links,
             };
+            if is_inner {
+                list.try_reserve(1).map_err(out_of_memory)?;
+            }
+            let (position, original) = points.found(note, note.span(id), shift);
             list.push(Link {
                 link,
-                original: note.source(id),
+                original,
                 shown,
-                position: points.position(note, id),
+                position,
             });
         }
         let end = points.point(note.span(id).end);
@@ -557,6 +580,9 @@ fn extract_with<'s>(
         };
         metadata.sections.push(Section { kind, position });
     }
+    metadata.links.append(&mut inner_links);
+    metadata.embeds.append(&mut inner_embeds);
+    metadata.tags.append(&mut inner_tags);
     if let Some(last) = metadata
         .sections
         .last()
@@ -617,7 +643,9 @@ fn extract_with<'s>(
                 let mut name = String::new();
                 // By `note-links/boundary-encoded-slash-and-hash` and `links/link-extensions/other-extension`.
                 let note = link.split_at_checked(link.len().saturating_sub(3));
-                let note = note.filter(|(_, ending)| ending.eq_ignore_ascii_case(".md"));
+                let note = note.filter(|(name, ending)| {
+                    ending.eq_ignore_ascii_case(".md") && !name.is_empty() && !name.ends_with('/')
+                });
                 wikilink::push(&mut name, note.map_or(link, |(note, _)| note))?;
                 (&mut metadata.unresolved_links, name)
             }
@@ -636,12 +664,6 @@ fn extract_with<'s>(
     }
     Ok(metadata)
 }
-
-/// For each text of the properties that can be a link. They are short.
-const LINK_BUDGET: Budget = Budget {
-    steps: 1 << 12,
-    ..crate::BUDGET
-};
 
 /// How many bytes are looked at for the properties of a note that is only YAML, and why it has none. For tests that the
 /// time grows linearly, so there is no limit on the bytes, which would hide it.
@@ -795,33 +817,25 @@ fn push_digits(text: &mut String, number: usize) -> Result<(), Stop> {
     Ok(())
 }
 
-/// If all of a text is a link, as `links/link-properties/text-with-more` and `embed` are not. It is read like a note,
-/// so there is only one rule for what a link is.
+/// If all of a text is a link, as `links/link-properties/text-with-more` and `embed` are not. Obsidian does not read it like
+/// the text of a note: nothing in it is an escape, an entity or a mark, and brackets need no pairs. By captures that are not
+/// in the corpus yet.
 fn whole_link(text: &str, steps: &mut Steps) -> Result<Option<[String; 2]>, Refusal> {
-    if !text.starts_with('[') || !text.ends_with([']', ')']) {
-        return Ok(None);
-    }
-    let mut own_steps = Steps::default();
-    let note = crate::parse_within(text, LINK_BUDGET, &mut own_steps);
-    steps.add(usize::try_from(own_steps.count()).unwrap_or(usize::MAX));
-    let note = match note {
-        Ok(note) => note,
-        Err(Refusal::OutOfMemory) => return Err(Refusal::OutOfMemory),
-        Err(_) => return Ok(None),
-    };
-    let only = |id| {
-        let child = note.first_child(id)?;
-        (note.span(child) == (0..text.len())).then_some(child)
-    };
-    let inside = only(note.root()).filter(|id| note.kind(*id) == Kind::Paragraph);
-    let inside = inside.and_then(only);
-    let Some(id) = inside.filter(|id| matches!(note.kind(*id), Kind::Wikilink | Kind::Link)) else {
-        return Ok(None);
-    };
-    let Some(found) = link(&note, id)? else {
-        return Ok(None);
-    };
+    let is_wikilink = text.starts_with("[[") && text.ends_with("]]") && text.len() > "[[]]".len();
     let mut own = [String::new(), String::new()];
+    let found = if is_wikilink {
+        steps.add(text.len());
+        let Wikilink { link, shown, .. } = Wikilink::read(text)?;
+        [link, shown]
+    } else {
+        let Some((shown, address)) = markdown_link(text, steps) else {
+            return Ok(None);
+        };
+        let Some(address) = file_in_vault(address)? else {
+            return Ok(None);
+        };
+        [address.into(), shown.into()]
+    };
     for (own, text) in own.iter_mut().zip(found) {
         match text {
             Cow::Owned(text) => *own = text,
@@ -829,6 +843,55 @@ fn whole_link(text: &str, steps: &mut Steps) -> Result<Option<[String; 2]>, Refu
         }
     }
     Ok(Some(own))
+}
+
+/// The text and the address, if all of it is `[text](address "title")`. The first `](` counts with which it is one.
+fn markdown_link<'t>(text: &'t str, steps: &mut Steps) -> Option<(&'t str, &'t str)> {
+    let inside = text.strip_prefix('[')?.strip_suffix(')')?;
+    let inside = inside.trim_end_matches(is_white_space);
+    let line = inside.find(['\n', '\r', '\u{2028}', '\u{2029}']);
+    steps.add(text.len());
+    for (at, _) in inside.match_indices("](") {
+        // What is before the address is on one line.
+        if steps.are_too_many() || line.is_some_and(|line| line < at) {
+            return None;
+        }
+        let (shown, rest) = inside.split_at_checked(at)?;
+        let rest = rest.get("](".len()..)?.trim_start_matches(is_white_space);
+        if let Some(bracketed) = rest.strip_prefix('<') {
+            let end = bracketed.find('>');
+            steps.add(end.unwrap_or(bracketed.len()));
+            let (address, title) = bracketed.split_at_checked(end.unwrap_or_default())?;
+            if end.is_some() && is_title(title.get(1..)?, steps) {
+                return Some((shown, address));
+            }
+        }
+        let end = rest.find(is_white_space).unwrap_or(rest.len());
+        steps.add(end + 1);
+        let (address, title) = rest.split_at_checked(end)?;
+        if !address.contains('"') && is_title(title, steps) {
+            return Some((shown, address));
+        }
+    }
+    None
+}
+
+/// Whether that can be behind an address: nothing, or white space and one word, or a text in quotes or in `(…)`.
+fn is_title(text: &str, steps: &mut Steps) -> bool {
+    let title = text.trim_start_matches(is_white_space);
+    if title.is_empty() || title.len() == text.len() {
+        return text.is_empty();
+    }
+    let word = title.find(is_white_space).unwrap_or(title.len());
+    steps.add(text.len() - title.len() + word);
+    let end = match title.chars().next() {
+        Some(mark @ ('"' | '\'')) => mark,
+        Some('(') => ')',
+        _ => return word == title.len(),
+    };
+    let quoted = title.get(1..).and_then(|inside| inside.find(end));
+    steps.add(quoted.unwrap_or(title.len()));
+    word == title.len() || quoted.is_some_and(|at| at + 2 == title.len())
 }
 
 /// Where it leads, and its text. None if that is out of the vault.
@@ -956,17 +1019,72 @@ fn own_lists(note: &Document, item: NodeId) -> Option<OwnLists> {
 }
 
 /// That of what is before its own lists. Otherwise that of its last block, if it has several, and that of the item in the
-/// tree, if it has one or none.
+/// tree, if it has one or none. The box of a task counts for one, but is in the paragraph if one follows. That is by captures
+/// that are not in the corpus yet.
 fn end_of_item(note: &Document, item: NodeId) -> usize {
     let whole = note.span(item).end;
     if let Some(lists) = own_lists(note, item) {
         return lists.end_before.unwrap_or(whole);
     }
-    let is_block = |id: &NodeId| note.kind(*id) != Kind::TaskMark;
-    let mut blocks = note.children(item).filter(is_block).skip(1);
+    let mut kinds = note.children(item).map(|id| note.kind(id));
+    let is_one = matches!(
+        (kinds.next(), kinds.next()),
+        (Some(Kind::TaskMark), Some(Kind::Paragraph))
+    );
+    let mut blocks = note.children(item).skip(1 + usize::from(is_one));
     blocks.next().map_or(whole, |second| {
         note.span(blocks.last().unwrap_or(second)).end
     })
+}
+
+/// Obsidian's mistake in the first line of a comment that is a block: all that it finds there is too far at the front, by the marks and
+/// the spaces before them. By captures that are not in the corpus yet. The tree has the right places.
+struct Shift {
+    line: Range<usize>,
+    /// What is before the text, all of it ASCII.
+    length: usize,
+}
+
+impl Shift {
+    fn of(note: &Document, id: NodeId) -> Option<Self> {
+        let is_block = |id| {
+            matches!(
+                note.kind(id),
+                Kind::Document
+                    | Kind::Quote
+                    | Kind::Item
+                    | Kind::CalloutTitle
+                    | Kind::CalloutContent
+                    | Kind::FootnoteDefinition
+            )
+        };
+        if note.kind(id) != Kind::Comment || !note.parent(id).is_some_and(is_block) {
+            return None;
+        }
+        let start = note.span(id).start;
+        let text = note.source(id);
+        let line = text.split(['\n', '\r']).next().unwrap_or_default();
+        let marks = line.trim_start_matches(' ');
+        Some(Self {
+            line: start..start + line.len(),
+            length: line.len() - marks.len() + "%%".len(),
+        })
+    }
+
+    /// Also returns 1 if it is in the middle of a character of two UTF-16 units, and then the place is that of the character.
+    fn move_back(&self, source: &str, at: usize) -> (usize, u32) {
+        if !self.line.contains(&at) && at != self.line.end {
+            return (at, 0);
+        }
+        let before = source.get(self.line.start..at).unwrap_or_default();
+        let mut units = 0;
+        let start = before.char_indices().rev().find(|(_, it)| {
+            units += it.len_utf16();
+            units >= self.length
+        });
+        let more = offset(units.saturating_sub(self.length));
+        (self.line.start + start.map_or(0, |(at, _)| at), more)
+    }
 }
 
 /// Finds places in any order. In the order of the note, all of them take one pass.
@@ -999,6 +1117,27 @@ impl<'s> Points<'s> {
             start: self.point(span.start),
             end: self.point(span.end),
         }
+    }
+
+    /// Where Obsidian finds something, and what stands there.
+    fn found(
+        &mut self,
+        note: &Document<'s>,
+        span: Range<usize>,
+        shift: Option<&Shift>,
+    ) -> (Position, &'s str) {
+        let source = note.source(note.root());
+        let place = |at| shift.map_or((at, 0), |shift| shift.move_back(source, at));
+        let ((start, before), (end, more)) = (place(span.start), place(span.end));
+        let mut position = Position {
+            start: self.point(start),
+            end: self.point(end),
+        };
+        for (point, more) in [(&mut position.start, before), (&mut position.end, more)] {
+            point.column += more;
+            point.offset += more;
+        }
+        (position, source.get(start..end).unwrap_or_default())
     }
 
     fn point(&mut self, byte: usize) -> Point {

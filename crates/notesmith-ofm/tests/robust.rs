@@ -37,7 +37,10 @@ fn check(source: &str) {
         );
         if let Some(parent) = note.parent(id) {
             let outer = note.span(parent);
-            assert!(outer.start <= span.start && span.end <= outer.end);
+            assert!(
+                outer.start <= span.start && span.end <= outer.end,
+                "{source:?}"
+            );
         }
         if let Some(next) = note.next_sibling(id) {
             assert!(span.end <= note.span(next).start, "{source:?}");
@@ -364,9 +367,9 @@ fn steps_are_counted() {
         ("a ^b ^c\n\n^d\n", 123),
         ("==www.a.b/c==d www.e\n", 156),
         ("a %%b%% %%c\n", 84),
-        ("a $b$ $$c$$ $d $$e\n", 113),
-        ("a[^1] ^[b `c`] ^[d\n\n", 272),
-        ("[^1]: a\nb\n\n\n    c\n\n", 220),
+        ("a $b$ $$c$$ $d $$e\n", 114),
+        ("a[^1] ^[b `c`] ^[d\n\n", 274),
+        ("[^1]: a\nb\n\n\n    c\n\n", 215),
         ("a\n$$ b\n\nc $$\n$$d\n", 125),
         ("a\n%% b\n\nc %% d\n", 153),
         ("a|b\n-|:-\n c\\||d|\n", 127),

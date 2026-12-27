@@ -157,10 +157,12 @@ impl Shown {
     }
 }
 
-/// The name of a file without the end that says what it is, and that. It is empty if there is none.
+/// The name of a file without the end that says what it is, and that. It is empty if there is none, as in `.png`, by a
+/// capture that is not in the corpus yet.
 fn parts(path: &str) -> (&str, &str) {
     let name = name(path);
-    name.rsplit_once('.').unwrap_or((name, ""))
+    let parts = name.rsplit_once('.').filter(|(name, _)| !name.is_empty());
+    parts.unwrap_or((name, ""))
 }
 
 fn name(path: &str) -> &str {
@@ -203,7 +205,12 @@ impl Writer<'_> {
                 return;
             }
         };
-        self.file(&Embed::new(&link.link, &link.shown));
+        let embed = Embed::new(&link.link, &link.shown);
+        if self.table.is_alone {
+            self.embed_in_cell(&link.shown, |writer| writer.file(&embed));
+        } else {
+            self.file(&embed);
+        }
     }
 
     /// `![alt](address)`, if the address is in the vault. Its title is lost, by `embed-images/picture-markdown-title`.
@@ -218,7 +225,11 @@ impl Writer<'_> {
                 size: None,
             },
         };
-        self.file(&embed);
+        if self.table.is_alone {
+            self.embed_in_cell("", |writer| writer.file(&embed));
+        } else {
+            self.file(&embed);
+        }
     }
 
     fn file(&mut self, embed: &Embed) {
@@ -404,11 +415,11 @@ impl Writer<'_> {
 
     fn missing(&mut self, embed: &Embed, link: &str) {
         // As with a link, one without an end is a note: embed-missing/note, pdf, markdown-note. So is `v1.2 notes`, but not `a.b`. By
-        // trial captures any end does so that has more than letters and digits.
+        // trial captures any end does so that has more than letters and digits, or only digits.
         let (_, ending) = parts(link);
         let is_made = ["md", "canvas", "base"];
         let is_note = !ending.bytes().all(|it| it.is_ascii_alphanumeric())
-            || ending.is_empty()
+            || ending.bytes().all(|it| it.is_ascii_digit())
             || is_made.iter().any(|it| ending.eq_ignore_ascii_case(it));
         self.open_embed(
             if is_note {

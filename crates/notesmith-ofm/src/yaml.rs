@@ -1449,6 +1449,7 @@ impl<'s> Reader<'s, '_> {
         let mut text = String::new();
         // The most spaces on a line before the first text, and the empty lines since the last.
         let (mut most, mut empty, mut lines) = (0, 0, 0);
+        let mut has_spaces = false;
         let (mut has_text, mut is_all_blank) = (false, true);
         let mut was_further_in = false;
         while let Some(ending) = self.line_ending(0) {
@@ -1473,6 +1474,7 @@ impl<'s> Reader<'s, '_> {
                 is_all_blank = false;
             }
             lines += usize::from(!self.is_end());
+            has_spaces |= spaces > 0;
             let line = indentation.and_then(|indentation| line.get(indentation..));
             let line = line.unwrap_or_default();
             if line.is_empty() {
@@ -1495,7 +1497,8 @@ impl<'s> Reader<'s, '_> {
         // Without a text, spaces that are further in do not count.
         if is_all_blank {
             text.clear();
-            (has_text, empty) = (false, lines);
+            // One without its line ending counts if it is the only one, by captures that are not in the corpus yet.
+            (has_text, empty) = (false, lines.max(has_spaces.into()));
         }
         if has_text && chomping != Some(b'-') {
             push(&mut text, "\n")?;
