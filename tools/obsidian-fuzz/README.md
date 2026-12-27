@@ -88,12 +88,12 @@ more than one cause:
 ## What is left out
 
 `APPROVED` in `generate.py` lists what the maintainer has approved to differ from Obsidian, and
-[the page about the differences](../../docs/obsidian-differences.md) says why: `iframe`, `form`, `svg`, `file:` images, most styles and others. A block
-with a base is there too, because nobody has decided about it. A note is only left out for what is surely there: a real tag,
+[the page about the differences](../../docs/obsidian-differences.md) says why: `iframe`, `form`, `svg`, `file:` images, most styles and others. A note is only left out for what is surely there: a real tag,
 not one in code, in a comment, in a formula or behind a backslash, and only the classes that the app itself uses. In doubt it stays, because a
 difference that was reported without need only costs a look, and one that was left out is never seen. The names of the app are the list of
-the library for [#322](https://github.com/surdy/notes-method/issues/322), and have to follow it if it changes. Of the three odd cases of broken HTML,
-those stay that cannot be told for sure, such as a link in a Markdown link with a table between. In the corpus each such page has a waiver of its own, which cannot be for a note that does not
+the library for [#322](https://github.com/surdy/notes-method/issues/322), and have to follow it if it changes. Broken HTML may look different wherever it would reach out of its place, but
+only the cases that the page names are left out, and only where they can be told for sure: a link in a Markdown link with a table
+between, for example, stays. All other broken HTML has to be looked at if it differs. In the corpus each such page has a waiver of its own, which cannot be for a note that does not
 exist yet. The tests of the library cover these. Whatever is found in the rest has to be fixed.
 
 If more is approved or decided, change the list. That makes other notes from the same seed.

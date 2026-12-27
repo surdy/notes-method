@@ -69,6 +69,12 @@ option p param pre script search section source style summary table tbody td tex
 # Between two tags: what may end the element around the first one.
 APART = re.compile(r"\n[ \t>]*\n|\n[ \t]*(?:[-+*>#]|\d+[.)])|\|")
 HEADING_LINE = re.compile(r"^[ \t]{0,3}(?:>[ \t]?)*#{1,6}[ \t].*", re.MULTILINE)
+# These cannot have blocks in them, or not directly.
+NO_BLOCKS = HEADINGS | set("""b big button code del em font i ins kbd mark ol p pre s samp select small span strike strong sub summary sup table tbody
+tfoot thead tr tt u ul""".split())
+EMBED_OF_NOTE = re.compile(r"!\[\[(?![^\]|#\n]*\.(?!md\b)\w+[ \t]*[\]|#])[^\]\n]+\]\]", re.IGNORECASE)
+# All that a library may leave in a dropdown.
+CHOICES = {"option", "optgroup", "hr"}
 BLANK = re.compile(r"\n[ \t]*\n")
 IMAGE = re.compile(r"!\[([^\[\]]*)\](?:\(\s*([^\s()]*)|\[([^\[\]]*)\])?")
 TO_FILE = re.compile(r"^[ \t>]*\[([^\[\]]+)\]:\s*<?file:", re.IGNORECASE | re.MULTILINE)
@@ -185,13 +191,17 @@ class Seen:
     def starts(self):
         return [(name, attributes) for is_end, name, attributes, _, _ in self.tags if not is_end]
 
-    def nested(self):
-        """The names of the elements that are around each start tag, and it, as far as they are surely around it."""
+    def nested(self, places=()):
+        """The names of the elements that are around each start tag, and it, as far as they are surely around it. Also
+        for each of these places in the text, with nothing for the name."""
         around, last = [], 0
-        for is_end, name, _, start, end in self.tags:
+        for is_end, name, _, start, end in sorted([*self.tags, *((None, None, {}, at, at) for at in places)], key=lambda tag: tag[3]):
             if APART.search(self.text, last, start):
                 around = []
             last = end
+            if not name:
+                yield around, None
+                continue
             same = HEADINGS if name in HEADINGS else {name}
             if not is_end:
                 yield around, name
@@ -267,8 +277,15 @@ def heading_in_heading(note):
 
 
 def link_in_link(note):
-    """Whether a link starts in another one and in a table in that one."""
-    return any(name == "a" and "a" in around and "table" in around[around.index("a"):] for around, name in note.nested())
+    """Whether a link starts in another one and in a table or marquee in that one."""
+    return any(name == "a" and "a" in around and {"table", "marquee"} & {*around[around.index("a"):]} for around, name in note.nested())
+
+
+def embed_in_invalid_html(note):
+    """Whether a note is embedded in an element that cannot have blocks in it, or only in others such as cells. An
+    embed in valid HTML is no reason, although it is near the same border."""
+    places = [found.start() for found in EMBED_OF_NOTE.finditer(note.text)]
+    return any(around and around[-1] in NO_BLOCKS for around, name in note.nested(places) if not name)
 
 
 def open_link(note):
@@ -282,8 +299,8 @@ def open_link(note):
     return sum(bool(re.match(r"[^\W\d_]", block)) for block in re.split(r"\n(?:[ \t]*\n)+", note.text[end:])[1:]) > BLOCKS_IN_LINK
 
 
-# Every class with its rule, which gets the note as `Seen`. All that is approved is in
-# docs/obsidian-differences.md; about the others nobody has decided yet.
+# Every class with its rule, which gets the note as `Seen`. All of it is in docs/obsidian-differences.md. That
+# broken HTML may look different where it would reach out of its place is no class: only the cases named there are.
 APPROVED = {
     **{f"approved: {element}": lambda note, element=element: any(name == element for name, _ in note.starts()) for element in ELEMENTS_LEFT_OUT},
     "approved: style with other properties": lambda note: any(other_style(name, attributes.get("style", "")) for name, attributes in note.starts()),
@@ -293,10 +310,12 @@ APPROVED = {
     "approved: id or name of the app": lambda note: any(attributes.get(which, "").startswith(ID_STARTS) for _, attributes in note.starts() for which in ("id", "name")),
     "approved: name of an image": lambda note: any(name == "img" and "name" in attributes for name, attributes in note.starts()),
     "approved: embedded base": lambda note: bool(BASE.search(note.text)),
-    "undecided: block with a base": lambda note: any(info.split()[:1] == ["base"] for info in note.infos),
+    "approved: block with a base": lambda note: any(info.split()[:1] == ["base"] for info in note.infos),
     "approved: heading in a heading": heading_in_heading,
-    "approved: link in a link with a table between": link_in_link,
-    "approved: link that is not closed": open_link,
+    "approved: link in a link with a table or marquee between": link_in_link,
+    "approved: note embedded in invalid HTML": embed_in_invalid_html,
+    "approved: select with more than choices": lambda note: any("select" in around and name not in CHOICES for around, name in note.nested()),
+    "approved: link that is not closed around many blocks": open_link,
     "approved: quoted value over a blank line": blank_in_quotes,
     "approved: limit of nesting": too_deep,
 }
