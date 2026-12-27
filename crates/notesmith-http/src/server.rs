@@ -43,6 +43,7 @@ use crate::{
     config_watcher::{SharedVaultWatchers, watch_global_config},
     events,
     storage::StorageDirs,
+    vault_files::VaultFiles,
     vault_folder::{VaultProblems, check_indexed_vault_folder, check_vault_folder_in_time},
     watcher::WatcherState,
 };
@@ -54,6 +55,8 @@ pub struct VaultState {
     pub root: PathBuf,
     pub vault_config: ArcSwap<VaultConfig>,
     pub watcher_state: WatcherState,
+    /// Which files are in the vault, of any kind.
+    pub files: Arc<VaultFiles>,
     pub rebuilding: AtomicBool,
     pub template_engine: Arc<notesmith_templates::TemplateEngine>,
     pub preview_signing_key: Arc<[u8; blake3::KEY_LEN]>,
@@ -204,6 +207,7 @@ pub(crate) fn routes(state: SharedAppState, app_dir: PathBuf) -> Router {
                 .delete(delete_note),
         )
         .route("/api/v/{vault}/html/{*path}", get(render_note_html))
+        .route("/api/v/{vault}/file/{*path}", get(get_file))
         .route("/api/v/{vault}/notes-append/{*path}", post(append_note))
         .route(
             "/api/v/{vault}/notes-section/{*path}",
@@ -847,6 +851,7 @@ pub(crate) fn create_vault_state_within(
         root: vault_path.to_path_buf(),
         vault_config: ArcSwap::from_pointee(vault_config),
         watcher_state: WatcherState::new(),
+        files: Default::default(),
         rebuilding: AtomicBool::new(false),
         template_engine: Arc::new(template_engine),
         preview_signing_key: notesmith_ops::LocalOps::new_preview_signing_key(),
