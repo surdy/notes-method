@@ -338,7 +338,14 @@ fn is_from_file(note: &str, image: &Node) -> bool {
 }
 
 fn is_link_to(link: &[Node], frame: &Node) -> bool {
-    let address = |address: &str| address.trim_end_matches('/').to_string();
+    let Some(src) = frame.attr("src") else {
+        return false;
+    };
+    // Obsidian's page has a `/` behind a bare host.
+    let host = src.strip_suffix('/').filter(|rest| {
+        let host = rest.split_once("://").map(|(_, host)| host);
+        host.is_some_and(|host| !host.is_empty() && !host.contains(['/', '?', '#']))
+    });
     let [
         Node {
             data: Data::Element { name, attrs },
@@ -353,7 +360,7 @@ fn is_link_to(link: &[Node], frame: &Node) -> bool {
         return false;
     };
     let is_right = |(name, value): (&String, &String)| match name.as_str() {
-        "href" => frame.attr("src").map(address) == Some(address(value)),
+        "href" => value == src || Some(value.as_str()) == host,
         "class" => value == "external-link",
         "rel" => value == "noopener nofollow",
         "target" => value == "_blank",
@@ -365,7 +372,7 @@ fn is_link_to(link: &[Node], frame: &Node) -> bool {
 /// How Obsidian would show this block with a base if it had another language.
 fn base_as_code(note: &str, obsidian: &Tree, at: usize) -> Option<Tree> {
     let bases = obsidian.iter().filter(|node| node.has_class(BASE_BLOCK));
-    if bases.count() != 1 {
+    if obsidian[at].depth > 0 || bases.count() != 1 {
         return None;
     }
     let source = base_source(note)?;
@@ -374,20 +381,16 @@ fn base_as_code(note: &str, obsidian: &Tree, at: usize) -> Option<Tree> {
          <button class=\"copy-code-button\">{COPY_ICON}</button></pre>"
     );
     let mut code = parse(&html).ok()?;
-    let depth = obsidian[at].depth;
-    for node in &mut code {
-        node.depth += depth;
-    }
     if !source.is_empty() {
-        let depth = depth + 2;
         let data = Data::Text(source);
-        code.insert(2, Node { depth, data });
+        code.insert(2, Node { depth: 2, data });
     }
     Some(code)
 }
 
-/// The text of the only block of code in a note, if that has the language `base`. Nothing if anything in the note could
-/// hide it or be shown instead: another fence, HTML, a comment, a formula or an embedded note.
+/// The text of the only block of code in a note, if that has the language `base` and is in no quote, item or callout.
+/// Nothing if anything in the note could hide it or be shown instead: another fence, HTML, a comment, a formula or an
+/// embedded note.
 fn base_source(note: &str) -> Option<String> {
     if ["<", "%%", "$$", "![["]
         .iter()
@@ -397,32 +400,25 @@ fn base_source(note: &str) -> Option<String> {
     }
     let is_fence = |line: &str| line.contains("```") || line.contains("~~~");
     let mut lines = note.lines().skip_while(|line| !is_fence(line));
-    let first = lines.next()?;
-    let (container, fence) = first.split_at(first.find("```").or_else(|| first.find("~~~"))?);
-    let sign = fence.chars().next()?;
+    let fence = lines.next()?;
+    let sign = fence
+        .chars()
+        .next()
+        .filter(|sign| matches!(sign, '`' | '~'))?;
     let info = fence.trim_start_matches(sign);
+    let length = fence.len() - info.len();
     let language = info.split_whitespace().next()?;
-    if !language.eq_ignore_ascii_case("base") || is_fence(info) || container.contains('\t') {
+    if length < 3 || is_fence(info) || !language.eq_ignore_ascii_case("base") {
         return None;
     }
-    let quotes = |text: &str| text.matches('>').count();
     let mut source = String::new();
     for line in lines.by_ref() {
-        // The same quotes and lists. A line can only have less than that if nothing else is on it.
-        let end = line.char_indices().nth(container.chars().count());
-        let (before, rest) = line.split_at(end.map_or(line.len(), |(end, _)| end));
-        let is_same = before.chars().all(|char| matches!(char, ' ' | '>'))
-            && quotes(before) == quotes(container);
-        if !is_same {
-            return None;
-        }
-        if is_fence(rest) {
-            let end = rest.trim();
-            let is_end =
-                end.len() >= fence.len() - info.len() && end.chars().all(|char| char == sign);
+        if is_fence(line) {
+            let end = line.trim_end();
+            let is_end = end.len() >= length && end.chars().all(|char| char == sign);
             return (is_end && !lines.any(is_fence)).then_some(source);
         }
-        source += rest;
+        source += line;
         source.push('\n');
     }
     Some(source)
