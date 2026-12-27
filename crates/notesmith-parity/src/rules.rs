@@ -1,7 +1,7 @@
 //! Every normalization rule. Each one risks hiding a real defect from the whole project,
 //! so there are few, and tests/rules.rs shows for each what it still lets through.
 
-use crate::html::{Data, Node, Tree, subtree_ends};
+use crate::html::{self, Data, Node, Tree, subtree_ends};
 use crate::json::Json;
 use std::collections::BTreeMap;
 
@@ -54,7 +54,9 @@ pub const PDF: Rule = Rule {
 pub const HIGHLIGHTING: Rule = Rule {
     id: "code-highlighting",
     removes: "`span.token` in `code.language-*`; the text inside stays",
-    why: "Colouring is Prism's work.",
+    why: "Colouring is Prism's work. It gives an entity a `title` with what it stands for, `&` for \
+          `&amp;`, or its text if it stands for nothing. A span with one is only removed from \
+          Obsidian's HTML, and only if it has the class `entity` and exactly this `title`.",
     blind_to: "how the code is coloured",
 };
 pub const OFFSETS: Rule = Rule {
@@ -136,6 +138,7 @@ impl Counts {
 /// `app://vault-id/` and the source of a diagram itself.
 #[derive(Default, Clone, Copy)]
 pub struct Recorded<'a> {
+    pub is_obsidian: bool,
     pub vault_id: Option<&'a str>,
     /// The source of each `.mermaid` container, in document order, or `None` if Mermaid did
     /// not draw it.
@@ -147,7 +150,7 @@ pub fn normalize_html(tree: Tree, recorded: Recorded, counts: &mut Counts) -> Re
     let tree = replace_vault_id(tree, recorded.vault_id, counts);
     let tree = number_footnote_ids(tree, counts);
     let tree = undraw(tree, recorded.mermaid, counts)?;
-    Ok(remove_highlighting(tree, counts))
+    Ok(remove_highlighting(tree, recorded.is_obsidian, counts))
 }
 
 fn replace_vault_id(mut tree: Tree, vault_id: Option<&str>, counts: &mut Counts) -> Tree {
@@ -266,16 +269,19 @@ fn math_source<'a>(tree: &'a [Node], ends: &[usize], index: usize) -> Option<&'a
         .flatten()
 }
 
-fn remove_highlighting(tree: Tree, counts: &mut Counts) -> Tree {
+fn remove_highlighting(tree: Tree, is_obsidian: bool, counts: &mut Counts) -> Tree {
+    let entities: Vec<bool> = (0..tree.len())
+        .map(|index| is_obsidian && is_entity(&tree[index..]))
+        .collect();
     let mut result = Tree::with_capacity(tree.len());
     // Depths of the `code` element and of the removed spans that the node is inside of.
     let mut code: Option<usize> = None;
     let mut removed: Vec<usize> = Vec::new();
-    for mut node in tree {
+    for (mut node, is_entity) in tree.into_iter().zip(entities) {
         let depth = node.depth;
         removed.retain(|span| *span < depth);
         code = code.filter(|code| *code < depth);
-        if code.is_some() && is_token(&node) {
+        if code.is_some() && (is_token(&node) || is_entity) {
             removed.push(depth);
             counts.add(&HIGHLIGHTING, 1);
             continue;
@@ -303,6 +309,37 @@ fn is_highlighted(node: &Node) -> bool {
 fn is_token(node: &Node) -> bool {
     matches!(&node.data, Data::Element { name, attrs } if name == "span" && attrs.len() == 1)
         && node.classes().next() == Some("token")
+}
+
+/// Whether the first node is the colouring's span around an entity, with what that stands for as `title`.
+fn is_entity(tree: &[Node]) -> bool {
+    let [span, text, rest @ ..] = tree else {
+        return false;
+    };
+    let Data::Element { name, attrs } = &span.data else {
+        return false;
+    };
+    let is_alone =
+        text.depth == span.depth + 1 && rest.first().is_none_or(|next| next.depth <= span.depth);
+    name == "span"
+        && attrs.len() == 2
+        && span.classes().next() == Some("token")
+        && span.has_class("entity")
+        && is_alone
+        && matches!(&text.data, Data::Text(text) if stands_for(text).as_deref() == span.attr("title"))
+}
+
+/// What an entity stands for as part of an attribute, where the colouring writes it. An unknown one stays.
+fn stands_for(entity: &str) -> Option<String> {
+    let name = entity.strip_prefix('&')?.strip_suffix(';')?;
+    let is_name = !name.is_empty()
+        && name
+            .chars()
+            .all(|char| char.is_ascii_alphanumeric() || char == '#');
+    let element = html::parse(&format!("<i title=\"{entity}\"></i>"))
+        .ok()
+        .filter(|_| is_name)?;
+    element.first()?.attr("title").map(String::from)
 }
 
 /// Turns Obsidian's offsets, UTF-16 code units, into byte offsets into the file.
