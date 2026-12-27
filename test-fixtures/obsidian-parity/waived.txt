@@ -82,7 +82,7 @@ ofm handwritten/raw-html/malformed-element-attribute-with-blank-line.md :: html/
 ofm links/embed-files/other-base.md :: html/strict-off
 ofm links/embed-files/other-base.md :: html/strict-on
 
-# Depth: at most 400 quotes, 200 callouts, 133 callouts in titles and 100 inlines in one another
+# Depth: at most 400 quotes, 199 callouts, 133 callouts in titles and 101 links in one another
 # Decided by the maintainer on 2026-12-26 (#309).
 ofm handwritten/large-inputs/boundary-nested-callouts-300.md :: html/strict-off
 ofm handwritten/large-inputs/boundary-nested-callouts-300.md :: html/strict-on
