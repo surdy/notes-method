@@ -431,6 +431,8 @@ struct Cleaner<'p> {
     at: usize,
     /// Where the last tag of the writer ends that started something.
     started: usize,
+    /// Elements of the writer that are open, from the first one in a `select` on, and whether they are on the page.
+    in_select: Vec<(&'static Element, bool)>,
     /// The next ones, or the one that this is in.
     notes: std::slice::Iter<'p, (u32, u32)>,
     note: Option<(u32, u32)>,
@@ -465,6 +467,7 @@ impl<'p> Cleaner<'p> {
             file,
             at: 0,
             started: 0,
+            in_select: Vec::new(),
             note: notes.next().copied(),
             notes,
             html: Html::new(page.len(), most),
@@ -664,6 +667,9 @@ impl<'p> Cleaner<'p> {
         let tag = rest.get(..length).unwrap_or_default();
         self.at += length;
         if is_icon {
+            if self.open.is_in_select() {
+                return;
+            }
             self.before_text(false);
             self.html.push(tag);
             return;
@@ -675,12 +681,43 @@ impl<'p> Cleaner<'p> {
             return;
         };
         if tag.starts_with("</") {
-            self.end(element, false);
-        } else if self.start(element, false) {
+            if self.is_shown_at_end(element) {
+                self.end(element, false);
+            }
+        } else if self.is_shown_at_start(element) && self.start(element, false) {
             let from = self.html.text.len();
             self.html.push(tag);
             self.started(element, from);
             self.started = self.at;
+        }
+    }
+
+    /// Whether a tag of the writer goes on the page. In a `select` only its text does, as with the elements of the note: not all
+    /// browsers read others there. A checkbox ends the `select`.
+    fn is_shown_at_start(&mut self, element: &'static Element) -> bool {
+        let is_in_select = self.open.is_in_select();
+        if element.is_void() {
+            return !is_in_select || matches!(element.name, "hr" | "input");
+        }
+        if is_in_select || !self.in_select.is_empty() {
+            if self.in_select.try_reserve(1).is_err() {
+                self.html.refusal = Some(Refusal::OutOfMemory);
+                return false;
+            }
+            self.in_select.push((element, !is_in_select));
+        }
+        !is_in_select
+    }
+
+    /// The end tag of one that is not there would end another one with its name. The `select` can have ended by then.
+    fn is_shown_at_end(&mut self, element: &Element) -> bool {
+        match self.in_select.pop() {
+            Some((last, is_shown)) if last.name == element.name => is_shown,
+            // One from before the `select`. All in it has ended.
+            _ => {
+                self.in_select.clear();
+                true
+            }
         }
     }
 

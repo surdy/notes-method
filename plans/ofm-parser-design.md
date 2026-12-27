@@ -596,8 +596,11 @@ a browser does and writes a new one:
 - **On the page each end tag belongs to the last start tag that has none yet, and at the end none is left.** `open.rs` follows
   what a browser does with the tags, and the page says all of it: `</p>` where a block ends a paragraph, `<tbody>` where a row has none,
   `<b>` once more in the next block. So nothing is left to repair, nothing around the page can be closed, and nothing of
-  it is open behind it, also if the page is put into a longer text (in a `section`, say: an `<li>` of a note would end one that is around a
-  `div`). That holds whether or not `open.rs` is right about a browser. If it is wrong, a page looks different.
+  it is open behind it, also if the page is put into a longer text, with the limit in the next point. That holds whether or not `open.rs` is right about a browser. If it is wrong, a page looks different.
+- **Where a page can go (#325).** By `innerHTML` into any element of its own. As text of a longer page only into a `section`, an `article` or the like,
+  and not into a `div`: a page can start with `<li>x`, as in Obsidian, and for a browser that ends an item that is around it, unless something other than a
+  `div`, a `p` or an `address` is between them. It must not be in a `p`, a heading, a link, a button or a `select` either. The docs of `html::write` say so too, and `check_around` in
+  the browser tests tries a `section` in an item.
 - **No page comes to a bound of a browser.** The table below has them. Until 2026-12-26 the repair was left to the browser and `open.rs`
   only knew what it would do. Two times a link or a `<b>` was still open behind the page, because the two differed at a bound.
 - Ours: 400 of the note's elements can be in one another (`large-inputs/malformed-open-html` has 300), and tags beyond that go. After 10,000 that were
@@ -698,7 +701,8 @@ Decided on **2026-12-27**, all known from trial captures (batch 16, 467 texts th
   - **What an embedded note cannot have because of the note around it**, see "Embedded notes". In Obsidian the two never reach each other: each is a page of its
     own, closed at its end, and put in as one finished element. Only in a table without a cell does the embed go before the table, and in a `select` it stays. HTML as
     text cannot say that, a page in parts can (#325). That is what this step has to reach. The rules here stay for the joined text, as in copy-as-HTML.
-- **A `select` keeps only `option`, `optgroup` and `hr`**, and the text of all else. In Obsidian nearly everything stays, also `b`, `div`, `img`, `a`, `button`, `p` and
+- **A `select` keeps only `option`, `optgroup` and `hr`**, and the text of all else, also of the note's Markdown: `<select>*x*` has an `x` and no `<em>`. A task
+  in it ends it, as its checkbox is an `<input>`. In Obsidian nearly everything stays, also `b`, `div`, `img`, `a`, `button`, `p` and
   `table`, and so does Markdown in it. `<hr>` and `<optgroup>` end an open `option`. `<input>` and a second `<select>` end the `select`, and the second one goes.
   Why not here: browsers read a `select` in two ways, the newer ones as any other element, those with the rules from before 2025 without most tags in it, and
   a page has to be safe for both, as nobody chooses the version of WebKitGTK. In a `select` in a cell, a `<table>` ends the `select` for an older one, and end tags whose

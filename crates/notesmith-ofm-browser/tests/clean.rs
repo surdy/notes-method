@@ -165,9 +165,8 @@ fn ended_by(name: &str, open: &[&str]) -> Option<String> {
     let is_scope = |it: &str| is_in(MARKERS, it) || matches!(it, "select" | "table");
     let headings = " h1 h2 h3 h4 h5 h6 ";
     // Browsers from before 2025 leave out most of what is in one. Then there is nothing to end either.
-    let select = find(" select ", &|it| it != "select" && is_scope(it));
-    if select.is_some() && matches!(name, "input" | "select" | "textarea") {
-        return select;
+    if open.contains(&"select") && !is_in(" hr optgroup option ", name) {
+        return Some("select".into());
     }
     let parents = match name {
         "caption" | "colgroup" | "tbody" | "tfoot" | "thead" => " table ",
@@ -1211,6 +1210,52 @@ fn embedded_html_is_clean() {
         content("<b class=wikilink data-target=x>c</b>"),
         "<p dir=\"auto\"><b>c</b></p>"
     );
+}
+
+/// What the writer makes of Markdown in a `select` is text there, and its end tags end nothing else.
+#[test]
+fn in_a_select_there_are_only_choices_and_text() {
+    for (source, expected) in [
+        ("a <select>*b*</select> c", "a <select>b</select> c"),
+        (
+            "<select><option>**b** ~~c~~ ==d== `e`<hr>f</select>",
+            "<select><option>b c d e</option><hr>f</select>",
+        ),
+        ("<select>[b](c) [[d]] #e https://f.g", "<select>b d #e https://f.g</select>"),
+        ("<select>$b$ ![c](https://d.e/f.png)g", "<select>b g</select>"),
+        // The text around it stays, and so does what was open before it.
+        ("*a <select>b* c", "<em>a <select>b</select></em> c"),
+        // It ends within an element that is not there.
+        (
+            "<em>a <select>*b</select> c* d</em> e",
+            "<em>a <select>b</select> c d</em> e",
+        ),
+        (
+            "<em>a <select>*b</select> **c** d* e</em> f",
+            "<em>a <select>b</select> <strong>c</strong> d e</em> f",
+        ),
+    ] {
+        check_paragraph(source, expected);
+    }
+    // Blocks, and an item with the name of one that is around it.
+    check(
+        "<div><select>\n\n# a\n\n> b",
+        "<div><select>\na\n\nb\n</select></div>",
+    );
+    let page = page("- a\n\n  <div><select>\n\n  - b </select> c\n\n  d\n- e");
+    check_safe(&page);
+    assert_eq!(page.matches("<li").count(), 2, "{page}");
+    assert!(page.contains("</select>") && page.ends_with("e</li>\n</ul>") || page.contains("<p dir=\"auto\">e</p>"), "{page}");
+
+    // Footnotes, and embeds of any kind, whose text can be that of a card.
+    for source in [
+        "a <select>b[^1] c^[d]\n\n[^1]: e",
+        "<div><select>\n\na[^1]\n\n[^1]: e",
+        "a <select>![[n0]] ![[a.zip]] ![[b.png]] ![[c.mp3]] ![[d]]",
+        "<div><select>\n\n| a | b |\n|---|---|\n| c | d |\n\n```rust\nlet a;\n```\n\n> [!note] e\n> f\n\n- [ ] g",
+    ] {
+        check_safe(&page_with_notes(source, &["*x*".into()]));
+    }
 }
 
 /// The page is never refused for a note that is embedded, however much its HTML grows. It has a card then.

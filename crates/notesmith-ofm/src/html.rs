@@ -74,6 +74,12 @@ pub(crate) const COPY_BUTTON: &str = concat!(
 /// `path`, that of the note, and `resolver` are for embeds. A link does not say on the page whether its file is
 /// there.
 ///
+/// **Where the page can go**, if the note has HTML: into an element that has nothing else in it, by `innerHTML` or as text in a longer
+/// page. As text, that element has to be a `section`, `article` or the like. It cannot be a `div` or a `p`, and it cannot be in a
+/// `p`, a heading, a link, a button or a `select`. A page can start with an `<li>`, which for a browser ends an item that is around it, also
+/// around a `div`, but not around a `section`. In the same way a `<p>` ends a `p` that is around it. Nothing else of a page ends anything
+/// around it.
+///
 /// Embedded notes are on the page too, up to five in one another. All of them together have a budget of time, of memory and of
 /// half of the page. Whatever goes beyond it, or cannot be read, is a card with the name of its file, and the page
 /// is never refused for an embedded note.
