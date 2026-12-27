@@ -93,10 +93,40 @@ fn maths_on_the_page() {
         "> $$ a\n",
         "<blockquote dir=\"auto\">\n<p>$$ a</p>\n</blockquote>",
     );
-    // But a quote ends before it, whether or not a line ending follows in the item.
-    let list = "<ul>\n<li dir=\"auto\">\n<blockquote dir=\"auto\">\n<p>a</p>\n</blockquote>\n$$ b</li>\n</ul>";
-    check_page("- > a\n  $$ b\n", list);
+    // Nor does it end a quote then, by a trial capture. With a line below it does.
+    let list = |text: &str| {
+        format!("<ul>\n<li dir=\"auto\">\n<blockquote dir=\"auto\">\n<p>{text}</li>\n</ul>")
+    };
+    check_pages(
+        "- > a\n  $$ b\n",
+        &list("a\n$$ b</p>\n</blockquote>\n"),
+        &list("a<br>\n$$ b</p>\n</blockquote>\n"),
+    );
+    let quote = "<blockquote dir=\"auto\">\n<p>a</p>\n</blockquote>\n∫b</div>";
+    check_page("> a\n$$ b\n", quote);
+    check_page(
+        "- > a\n  $$ b\n  c\n",
+        &list("a</p>\n</blockquote>\n∫b\nc</div>\n"),
+    );
     check_pages("a\n$$ b", "¶a\n$$ b</p>", "¶a<br>\n$$ b</p>");
+    // The line ending behind `$$…$$` goes, by obsidian-sandbox/Benches/Bicycle stand.
+    check_pages(
+        "a\n$$x$$\nb\n",
+        "¶a\n∑∑x</span>b</p>",
+        "¶a<br>\n∑∑x</span>b</p>",
+    );
+    // Guesses: also in the middle of a line, but only that ending, and not behind a space.
+    check_page("a $$x$$\n$$y$$\n", "¶a ∑∑x</span>∑∑y</span></p>");
+    check_pages(
+        "$$x$$ \nb\n",
+        "¶∑∑x</span>\nb</p>",
+        "¶∑∑x</span><br>\nb</p>",
+    );
+    check_pages(
+        "*$$x$$*\nb\n",
+        "¶<em>∑∑x</span></em>\nb</p>",
+        "¶<em>∑∑x</span></em><br>\nb</p>",
+    );
     // One `$` does not end `$$`, also not at the end of a line. A guess.
     check_pages("$$a$\nb\n", "¶$∑a</span>\nb</p>", "¶$∑a</span><br>\nb</p>");
     // Nor is the next item. A guess, as is LaTeX behind the mark.

@@ -21,12 +21,13 @@ pub(crate) fn starts_quote(line: &str) -> bool {
 }
 
 /// Moves the start of each line of a quote behind its marker, and returns how many lines it has. The
-/// first of the lines starts it, and the others are all that come after it in the same block.
+/// first of the lines starts it, and the others are all that come after it in the same block. `is_ended` says whether the
+/// last of them has its line ending there.
 ///
 /// Based on remark-parse 8.0.3, `lib/tokenize/blockquote.js` with the option `commonmark`, © Titus
 /// Wormer, © Christopher Jeffrey, MIT, see THIRD-PARTY.md. Changed: ported to move the starts of lines
 /// instead of copying them.
-pub(crate) fn quote(source: &str, lines: &mut [Piece], steps: &mut Steps) -> usize {
+pub(crate) fn quote(source: &str, lines: &mut [Piece], is_ended: bool, steps: &mut Steps) -> usize {
     for index in 0..lines.len() {
         if steps.are_too_many() {
             break;
@@ -45,7 +46,7 @@ pub(crate) fn quote(source: &str, lines: &mut [Piece], steps: &mut Steps) -> usi
             if let Some(line) = lines.get_mut(index) {
                 line.start += offset(text.len() - content.len());
             }
-        } else if is_empty(text, steps) || interrupts_quote(source, rest, steps) {
+        } else if is_empty(text, steps) || interrupts_quote(source, rest, is_ended, steps) {
             return index;
         }
     }

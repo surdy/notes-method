@@ -1062,7 +1062,8 @@ fn embedded_notes_are_closed() {
             "<b><b><b>",
             "<details><summary>",
             "<p>",
-            "<div><ruby><rt>", "<ruby><rt>",
+            "<div><ruby><rt>",
+            "<ruby><rt>",
             "- <u>",
             "> <u>",
             "<script>",
@@ -1131,7 +1132,8 @@ fn embedded_notes_are_closed() {
         "> </blockquote>",
         "<div is=x>",
         "%%",
-        "<p>x<rt>y", "<col>",
+        "<p>x<rt>y",
+        "<col>",
         "<caption>",
     ];
     for outer in outer {
@@ -1355,17 +1357,26 @@ fn directions_of_blocks() {
 #[test]
 fn tables() {
     // Those of Markdown have their directions when it is known where the HTML of the note is, and that moves then.
-    let cells = "a | <b onclick=a()>b</b> | c\n-|-|-\n1 | ב <i onclick=a()>c</i> | <u onclick=a()>d</u>\n";
+    let cells =
+        "a | <b onclick=a()>b</b> | c\n-|-|-\n1 | ב <i onclick=a()>c</i> | <u onclick=a()>d</u>\n";
     let found = page(cells);
     check_safe(&found);
-    for part in ["<b>b</b>", "<i>c</i>", "<u>d</u>", "dir=\"ltr\"", "dir=\"rtl\""] {
+    for part in [
+        "<b>b</b>",
+        "<i>c</i>",
+        "<u>d</u>",
+        "dir=\"ltr\"",
+        "dir=\"rtl\"",
+    ] {
         assert!(found.contains(part), "{part} {found}");
     }
     // Also in an embedded note, and behind it.
     let source = "a | ![[n0]] | <s onclick=a()>e</s>\n-|-|-\n1 | ![[n1]] | <s onclick=a()>f</s>\n";
     let found = page_with_notes(source, &[cells.to_string(), "<b>x</b>".to_string()]);
     check_safe(&found);
-    for part in ["<b>b</b>", "<i>c</i>", "<u>d</u>", "<b>x</b>", "<s>e</s>", "<s>f</s>"] {
+    for part in [
+        "<b>b</b>", "<i>c</i>", "<u>d</u>", "<b>x</b>", "<s>e</s>", "<s>f</s>",
+    ] {
         assert!(found.contains(part), "{part} {found}");
     }
     // Nothing starts again for a space there.
@@ -1544,7 +1555,10 @@ fn at_the_bounds_of_a_browser() {
             format!("<div><b><i>{blocks}x</b>{}z", "</div>".repeat(count)),
             format!("<div><b><i><u>{blocks}x</b>{}z", "</div>".repeat(count)),
             format!("<div><b>{between}{blocks}x</b>y"),
-            format!("<div><b>{between}{blocks}x</b>y{}z", "</div>".repeat(count + 1)),
+            format!(
+                "<div><b>{between}{blocks}x</b>y{}z",
+                "</div>".repeat(count + 1)
+            ),
             format!("<div><p>{same}x</p><p>y</b>z"),
             format!("<div>{same}{blocks}x</b>y</b>z"),
             // Those in a cell or a `marquee` are counted on their own, and any end tag ends a `colgroup`.
@@ -1560,7 +1574,12 @@ fn at_the_bounds_of_a_browser() {
         }
     }
     // Only the 3 formats next to a block go on in it. Without the `<b>`, a heading would be right in the one around it.
-    for between in ["<span>", "<span><span><span>", "<u>", "<u><span><span><span>"] {
+    for between in [
+        "<span>",
+        "<span><span><span>",
+        "<u>",
+        "<u><span><span><span>",
+    ] {
         check_safe(&page(&format!("<h2><i><b>{between}<h2></i>x")));
     }
 }

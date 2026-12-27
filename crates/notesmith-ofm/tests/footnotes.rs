@@ -476,13 +476,49 @@ fn footnotes_in_footnotes_in_the_text() {
         "a^[b^[c] d] e\n",
         &format!("<p>a(1:[inline0) e</p>|<1>b{inner} d^1{}", list("c")),
     );
-    // More than one block has its elements. A guess.
+    // More than one block has its elements, and the last paragraph has the links. A guess.
+    let blocks = |text: &str| list(text).replace("</a></li>", "</a></p>\n</li>");
     check(
         "a^[b[^1]]\n\n[^1]: c\n\n    d\n",
         &format!(
             "<p>a(1:[inline0)</p>|<1>b{inner}^1{}",
-            list("<p>c</p><p>d</p>")
+            blocks("\n<p>c</p>\n<p>d")
         ),
+    );
+    // By a trial capture. The link of the second list has a paragraph.
+    let items = "<ul>\n<li>d</li>\n</ul>";
+    check(
+        "a[^1] b^[c[^1]]\n\n[^1]: - d\n",
+        &format!(
+            "<p>a(1) b(2:[inline1)</p>|<1>{items}^1</li>\n<2>c{inner}^2{}",
+            blocks(&format!("\n{items}\n^1\n<p>"))
+        ),
+    );
+    // Guesses: without links of the first list, and with nothing in it.
+    check(
+        "b^[c[^1]]\n\n[^1]: - d\n",
+        &format!(
+            "<p>b(1:[inline0)</p>|<1>c{inner}^1{}",
+            blocks(&format!("\n{items}\n<p>"))
+        ),
+    );
+    check(
+        "b^[c[^1]]\n\n[^1]: [d]: e\n",
+        &format!("<p>b(1:[inline0)</p>|<1>c{inner}^1{}", list("")),
+    );
+    let source = "b^[c[^1]]\n\n[^1]: - d\n\n    [x]: y\n\n    e\n";
+    check(
+        source,
+        &format!(
+            "<p>b(1:[inline0)</p>|<1>c{inner}^1{}",
+            blocks(&format!("\n{items}\n<p>e"))
+        ),
+    );
+    // large-inputs/boundary-nested-inline-footnotes-300: only the first list adds to the second.
+    let second = inner.replace("-1\"", "-2\"").replace(">1<", ">2<");
+    check(
+        "a^[^[^[b]]]\n",
+        &format!("<p>a(1:[inline0)</p>|<1>{inner}^1{}", list(&second)),
     );
     assert_eq!(
         metadata("a^[b[^1]] c\n\n[^1]: d\n"),
@@ -600,4 +636,27 @@ fn ids_in_footnotes() {
     assert_eq!(ids("- a^[b ^c]\n"), "c element 1:0-1:0");
     // As at the start of other inlines, by `block-ids/boundary-caret-in-strong`. A guess.
     assert_eq!(ids("a^[^b]\n"), "b element 1:0-1:0");
+}
+
+/// The second list has inlines without a paragraph. Each still sees what is before it. By `entities/boundary-space-after-hard-break`
+/// and `footnotes/boundary-inline-across-lines`, which have the two parts of it.
+#[test]
+fn a_line_break_in_an_inline_footnote_takes_the_space_behind_it() {
+    for (text, expected) in [
+        ("b  \n&nbsp;c", "b<br>\nc<"),
+        ("b  \n`  c  `", "b<br>\n<code>c </code><"),
+        ("b\n&nbsp;c", "b<br>\nc<"),
+    ] {
+        let of_text = page(text);
+        let of_note = page(&format!("a^[{text}]"));
+        let of_definition = page(&format!(
+            "a^[d[^1]]\n\n[^1]: {}",
+            text.replace('\n', "\n    ")
+        ));
+        for page in [of_text, of_note, of_definition] {
+            assert!(page.contains(expected), "{text:?} {page}");
+        }
+    }
+    // But not over the end of a footnote.
+    assert!(page("a^[b  \n] c^[&nbsp;d]").contains(">&nbsp;d<"));
 }

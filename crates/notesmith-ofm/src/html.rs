@@ -150,6 +150,8 @@ struct Inner {
     /// In the order of their numbers.
     all: Vec<NodeId>,
     numbers: HashMap<NodeId, usize>,
+    /// The number there of the footnote that is written now, if its last paragraph gets the link of the second list too.
+    last: Option<u32>,
 }
 
 struct Writer<'a> {
@@ -332,45 +334,94 @@ impl Writer<'_> {
         }
         self.html.push("</ol></section>");
         self.inner.is_open = true;
-        let mut index = 0;
-        while let Some(id) = self.inner.all.get(index).copied() {
+        // What only the second list refers to is not in it, by `large-inputs/boundary-nested-inline-footnotes-300`.
+        let count = self.inner.all.len();
+        if count == 0 {
+            return;
+        }
+        self.html.push("\n<div class=\"footnotes\">\n<hr>\n<ol>\n");
+        for index in 0..count {
+            let Some(id) = self.inner.all.get(index).copied() else {
+                break;
+            };
             if self.html.refusal.is_some() {
                 return;
             }
-            index += 1;
-            self.html.push(if index == 1 {
-                "\n<div class=\"footnotes\">\n<hr>\n<ol>\n"
-            } else {
-                ""
-            });
-            let number = Number::decimal(offset(index));
+            let number = offset(index) + 1;
             self.html.push("<li id=\"fn-");
-            self.html.push(number.text());
+            self.html.push(Number::decimal(number).text());
             self.html.push("\" dir=\"auto\">");
-            // One paragraph has no element there.
-            let mut blocks = self.note.children(id);
-            let only = blocks.next().filter(|_| blocks.next().is_none());
-            let only = only.filter(|it| self.note.kind(*it) == Kind::Paragraph);
-            self.write_children(only.unwrap_or(id));
-            if only.is_some() {
-                self.push_ways_back(id);
-            }
-            self.html.push("<a href=\"#fnref-");
-            self.html.push(number.text());
-            self.html.push(concat!(
-                r#"" class="footnote-backref" target="_blank" rel="noopener nofollow">"#,
-                "\u{21a9}</a></li>\n"
-            ));
+            self.write_inner_footnote(id, number);
+            self.html.push("</li>\n");
         }
-        if index > 0 {
-            self.html.push("</ol>\n</div>");
+        self.html.push("</ol>\n</div>");
+    }
+
+    /// One paragraph has no element there. Other blocks have lines of their own, and links that no paragraph can take
+    /// stand behind the last, by a trial capture of `a[^1] b^[c[^1]]` with `[^1]: - d`.
+    fn write_inner_footnote(&mut self, id: NodeId, number: u32) {
+        if self.note.kind(id) == Kind::InlineFootnote {
+            self.write_children(id);
+            return self.push_inner_way_back(number);
+        }
+        let is_paragraph = |it: &NodeId| self.note.kind(*it) == Kind::Paragraph;
+        let is_shown = |it: &NodeId| is_shown(self.note.kind(*it));
+        let mut blocks = self.note.children(id).filter(is_shown);
+        let Some(first) = blocks.next() else {
+            return self.push_inner_way_back(number);
+        };
+        if blocks.next().is_none() && is_paragraph(&first) {
+            self.write_children(first);
+            // A guess, for more than one block: the same links are in the last paragraph.
+            self.push_ways_back(id);
+            return self.push_inner_way_back(number);
+        }
+        let ends_with_text = self
+            .note
+            .children(id)
+            .last()
+            .is_some_and(|it| is_paragraph(&it));
+        self.inner.last = ends_with_text.then_some(number);
+        for block in self.note.children(id).filter(is_shown) {
+            self.html.push("\n");
+            self.write_one(block);
+        }
+        self.html.push("\n");
+        if !ends_with_text {
+            let has_ways_back = self.footnotes.number(id).is_some();
+            self.push_ways_back(id);
+            self.html.push(if has_ways_back { "\n<p>" } else { "<p>" });
+            self.push_inner_way_back(number);
+            self.html.push("</p>\n");
         }
     }
 
-    fn write_children(&mut self, id: NodeId) {
+    /// To the first reference of the second list.
+    fn push_inner_way_back(&mut self, number: u32) {
+        self.html.push("<a href=\"#fnref-");
+        self.html.push(Number::decimal(number).text());
+        self.html.push(concat!(
+            r#"" class="footnote-backref" target="_blank" rel="noopener nofollow">"#,
+            "\u{21a9}</a>"
+        ));
+    }
+
+    /// Nothing is before what comes next.
+    fn start_anew(&mut self) {
         self.trim = Trim::No;
         self.is_after_line = false;
         self.is_after_bare_text = false;
+    }
+
+    /// A block.
+    fn write_one(&mut self, id: NodeId) {
+        self.start_anew();
+        self.write(id);
+    }
+
+    /// All inlines of a text. Each can depend on the one before it, as what is behind a line break does.
+    fn write_children(&mut self, id: NodeId) {
+        self.start_anew();
         for child in self.note.children(id) {
             self.write(child);
         }
@@ -1230,6 +1281,9 @@ impl Writer<'_> {
             Kind::Paragraph if self.is_end_of_footnote(id) => {
                 if let Some(footnote) = self.note.parent(id) {
                     self.push_ways_back(footnote);
+                    if let Some(number) = self.inner.last.take() {
+                        self.push_inner_way_back(number);
+                    }
                 }
                 self.html.push("</p>");
             }
