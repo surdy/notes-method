@@ -21,7 +21,7 @@ DEEPEST = 6  # blocks in one another
 
 # What is left out, and why. A waiver is for the exact page of one case, so what the maintainer
 # has approved to be different from Obsidian must not be in new notes. The library has its own
-# tests for all of that.
+# tests for all of that. docs/obsidian-differences.md has the reasons.
 APPROVED = {
     "approved: iframe": r"<\s*/?\s*iframe",
     "approved: form": r"<\s*/?\s*form\b",
@@ -38,14 +38,17 @@ APPROVED = {
     "approved: noscript": r"<\s*/?\s*noscript",
     "approved: xmp": r"<\s*/?\s*xmp",
     "approved: plaintext": r"<\s*/?\s*plaintext",
-    "approved: base as a card": r"(?:`{3}|~{3})\s*base|\.base",
+    "approved: embedded base": r"\.base",
+    "undecided: block with a base": r"(?:`{3}|~{3})\s*base",
     "approved: quoted value over a blank line": None,  # see blank_in_quotes
     "approved: limit of nesting": None,  # see too_deep
 }
-QUOTED = re.compile(r"(?<=[\s\[{,])(?:\"(?:[^\"\\]|\\.)*\"|'(?:[^']|'')*')", re.DOTALL)
+# A start tag up to its end, or to where a quote is not closed.
+START_TAG = re.compile(r"<[a-z](?:[^>\"']|\"[^\"]*\"|'[^']*')*", re.IGNORECASE)
+QUOTED = re.compile(r"=\s*(\"[^\"]*\"|'[^']*')")
 BLANK = re.compile(r"\n[ \t]*\n")
-# The library ends at 400 quotes, 200 callouts and 100 links in one another.
-QUOTES, CALLOUTS_DEEP, LINKS = 400, 200, 100
+# So many in one another are the most that the library shows. In titles there are fewer callouts than elsewhere.
+QUOTES, LISTS, CALLOUTS_DEEP, LINKS, ELEMENTS = 400, 200, 133, 100, 400
 STYLE = re.compile(r"\bstyle\s*=\s*(\"[^\"]*\"|'[^']*'|[^\s>]*)", re.IGNORECASE)
 # The properties that the library keeps: of text, colour, size and space.
 STYLES = re.compile(r"color|background(?:-color)?|border(?:-(?:bottom|left|right|top))?(?:-(?:color|style|width))?|border-(?:collapse|radius|spacing)|"
@@ -100,22 +103,23 @@ def real_host(text):
 
 
 def blank_in_quotes(text):
-    """Whether a value of the properties is in quotes and has a blank line in it."""
-    lines = re.sub(r"\r\n?", "\n", text.removeprefix("\ufeff")).split("\n")
-    if not lines[0].startswith("---"):
-        return False
-    end = next((number for number, line in enumerate(lines) if number and line.startswith("---")), len(lines))
-    return any(BLANK.search(value) for value in QUOTED.findall("\n".join(lines[1:end])))
+    """Whether an attribute in raw HTML has a value in quotes with a blank line in it."""
+    text = re.sub(r"\r\n?", "\n", text)
+    text = re.sub(r"^[ \t]*(?:>[ \t]*)+", "", text, flags=re.MULTILINE)  # of quotes, which would end the tag
+    return any(BLANK.search(value) for tag in START_TAG.findall(text) for value in QUOTED.findall(tag))
 
 
 def too_deep(text):
     """Whether something could be so deep that the library stops there."""
-    quotes = max(line.count(">") for line in re.split(r"[\r\n]", text))
+    lines = re.split(r"[\r\n]", text)
+    quotes = max(line.count(">") for line in lines)
+    lists = max(len(re.findall(r"(?:[-+*]|\d[.)])(?=[ \t])", line)) for line in lines)
     links = deepest = 0
     for char in text:
         links += (char == "[") - (char == "]" and links > 0)
         deepest = max(deepest, links)
-    return quotes >= (CALLOUTS_DEEP if "[!" in text else QUOTES) or deepest >= LINKS
+    return (quotes >= (CALLOUTS_DEEP if "[!" in text else QUOTES) or lists >= LISTS or deepest >= LINKS
+            or len(re.findall(r"<[a-zA-Z]", text)) >= ELEMENTS)
 
 
 BY_RULE = {"approved: style with other properties": other_style, "approved: quoted value over a blank line": blank_in_quotes,
