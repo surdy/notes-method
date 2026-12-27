@@ -86,6 +86,7 @@ Found in the captures, by #316. `tools/ofm-compare` compares each byte with them
 - **Colours of code** are not written. The judge does not count them (`code-highlighting`), and
   programs that make them are large. **Decided: the library has no highlighter.** Whether Notesmith
   wants colours is up to the UI, for which the class with the language is enough.
+- **`Mermaid` and `MERMAID` are code** that Obsidian colours, not diagrams (#323). In it `#a;` is an entity with a `title`, which is left out here like all colours.
 - **Diagrams**: code with the language `mermaid`, in this spelling only, is a `div` with its source,
   as the judge expects (`mermaid-source`). Whoever draws it has to set Mermaid's `securityLevel` to
   `strict`, since the source is the note's.
