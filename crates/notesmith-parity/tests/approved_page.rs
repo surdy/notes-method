@@ -130,12 +130,18 @@ fn elements_that_go() {
         let image = format!("<p><img src=\"{src}\" alt=\"a\"></p>");
         assert_eq!(compared(note, &image, "<p>a</p>").0, [""; 0]);
     }
-    // A link to another page.
+    // More than a link, or one to another page.
     let frame = "<iframe src=\"https://example.com/a\"></iframe>";
-    assert_eq!(
-        compared("", frame, "<a href=\"https://example.com/b\">b</a>").0,
-        [""; 0]
-    );
+    for wrong in [
+        "<a href=\"https://example.com/b\">b</a>",
+        "<a href=\"https://example.com/a\"></a>",
+        "<a href=\"https://example.com/a\"><b>b</b></a>",
+        "<a href=\"https://example.com/a\">b<b>b</b></a>",
+        "<a href=\"https://example.com/a\" class=\"tag\">b</a>",
+        "<a href=\"https://example.com/a\" id=\"b\">b</a>",
+    ] {
+        assert_eq!(compared("", frame, wrong).0, [""; 0]);
+    }
 }
 
 #[test]
@@ -330,179 +336,101 @@ fn a_block_with_a_base_is_code() {
     }
     for (note, text) in [
         ("```base\n```", ""),
-        ("~~~~ BASE x\na\n~~~\n\n  b\n~~~~~", "a\n~~~\n\n  b\n"),
+        ("a\n\n~~~~ BASE x\na\n\n  b\n~~~~~\n\nb", "a\n\n  b\n"),
         ("```base\na", "a\n"),
         ("- ```base\n  a\n\n    b\n  ```", "a\n\n  b\n"),
-        ("````\n```base\nx\n```\n````\n```base\na\n```", "a\n"),
     ] {
         assert_approved(note, base, &code(text), why);
         assert!(compared(note, base, &code("x\n")).1.is_some(), "{note}");
     }
     // It is not certain what the text is.
     for note in [
+        "",
         "> ```base\na\n> ```",
         "- ```base\n a\n  ```",
         "-\t```base\n\ta\n\t```",
-        "",
+        "~~~~base\na\n~~~\n~~~~",
+        "````\n```base\na\n```\n````\n```base\na\n```",
+        "```base\na\n```\n```base\na\n```",
+        "```base\na\n```\n```js\na\n```",
+        "```js\na\n```\n```base\na\n```",
+        "<!--\n```base\na\n```\n-->\n\n~~~base\nb\n~~~",
+        "<!--\n```base\na\n```\n-->",
+        "%%\n```base\na\n```\n%%",
+        "$$\n```base\na\n```\n$$",
+        "![[b]]\n\n```base\na\n```",
     ] {
         assert!(compared(note, base, &code("a\n")).1.is_some(), "{note}");
     }
-    let note = "```base\na\n```\n```base\nb\n```";
-    let both = |a: &str, b: &str| format!("{a}\n{b}");
-    let obsidian = both(base, base);
-    assert_eq!(
-        compared(note, &obsidian, &both(&code("a\n"), &code("b\n"))).1,
-        None
-    );
-    assert!(
-        compared(note, &obsidian, &both(&code("b\n"), &code("a\n")))
-            .1
-            .is_some()
-    );
+    let both = format!("{base}\n{base}");
+    let candidate = format!("{}\n{base}", code("a\n"));
+    assert!(compared("```base\na\n```", &both, &candidate).1.is_some());
 }
 
+/// Obsidian's page does not say enough to tell these from mistakes.
 #[test]
-fn html_that_nobody_can_predict_takes_its_block_with_it() {
+fn broken_html_counts() {
     let link = "<a href=\"x\">";
-    let blocks = |count| "\n<p>c d</p>".repeat(count);
-    let open = |count| format!("<p>a {link}b</a></p>{link}{}</a>", blocks(count));
+    let blocks = "\n<p>c d</p>".repeat(9);
     let table = "<table><tbody><tr><td>t</td></tr></tbody></table>";
-    for (note, obsidian, candidate, why) in [
-        (
-            "a <form>b</form> c",
-            "<p>a </p><form>b</form> c<p></p>".to_string(),
-            "<p>a b c</p>".to_string(),
-            "form in a paragraph",
-        ),
-        (
-            "> <dialog>*b*</dialog>",
-            "<blockquote>\n<p></p><dialog><em>b</em></dialog><p></p>\n<h2>x</h2></blockquote>"
-                .to_string(),
-            "<blockquote>\n<p><em>b</em></p>\n<h2>x</h2></blockquote>".to_string(),
-            "dialog in a paragraph",
-        ),
-        (
-            "<a href=x>a<table><a href=y>b</a></table></a>",
-            format!("<p>{link}a <a href=\"y\">b</a>{table}</a></p>"),
-            format!("<p>{link}a b{table}</a></p>"),
-            "link in a link",
-        ),
-        (
-            "<a href=x>a<marquee>b <a href=y>c</a></a>",
-            format!("<p>{link}a<marquee>b <a href=\"y\">c</a></marquee></a></p>"),
-            format!("<p>{link}a<marquee>b c</marquee></a></p>"),
-            "link in a link",
-        ),
-        (
-            "a <a href=x>b",
-            open(9),
-            open(9).replace(link, "").replace("</a>", ""),
-            "link that is not closed around many blocks",
-        ),
-    ] {
-        assert_approved(
-            note,
-            &obsidian,
-            &candidate,
-            &format!("{why}, so without the block"),
-        );
-        // Nothing but these tags may be different.
-        for (one, other) in [
-            ("a ", "a"),
-            ("c d", "cd"),
-            ("b", "e"),
-            ("<p>c d</p></a>", "<h2>c d</h2></a>"),
-            ("\n<p>c d</p>", ""),
-            ("<h2>x</h2>", "<h1>x</h1>"),
-            ("<td>t", "<td title=\"t\">t"),
-            ("<marquee>", "<marquee title=\"t\">"),
-            ("</p>", "<a href=\"z\">z</a></p>"),
-            ("\"x\"", "\"z\""),
-        ] {
-            let wrong = candidate.replacen(one, other, 1);
-            if wrong != candidate {
-                assert!(
-                    compared(note, &obsidian, &wrong).1.is_some(),
-                    "{note}: {wrong}"
-                );
-            }
-        }
-    }
-    for (note, obsidian, candidate) in [
-        ("", open(8), open(8).replace(link, "<a>")),
-        (
-            "a <form>",
-            "<form>b</form>\n<p>a</p>".into(),
-            "<b>b</b>\n<p>a</p>".into(),
-        ),
-        // Both links stay.
-        (
-            "<marquee></marquee>",
-            format!("{link}<marquee><a href=\"y\">c</a></marquee></a>"),
-            format!("{link}<marquee>c</marquee></a>"),
-        ),
-        (
-            "",
-            format!("{link}<table><tr><td><a href=\"y\">c</a></td></tr></table></a>"),
-            format!("{link}<table><tr><td>c</td></tr></table></a>"),
-        ),
-        // Two paragraphs became one.
-        (
-            "> a <form>b</form>\n> \n> c",
-            "<blockquote><p>a </p><form>b</form><p></p>\n<p>c</p></blockquote>".into(),
-            "<blockquote><p>a b\nc</p></blockquote>".into(),
-        ),
-    ] {
-        let (approved, left) = compared(note, &obsidian, &candidate);
-        assert!(left.is_some(), "{note}");
-        assert!(
-            !approved
-                .iter()
-                .any(|why| why.ends_with("without the block")),
-            "{approved:?}"
-        );
-    }
-}
-
-/// Obsidian's page does not say enough to tell them from mistakes.
-#[test]
-fn other_broken_html_counts() {
     let embed = |inside: &str| {
         let content = "<div class=\"markdown-embed-content\">";
         format!("<span class=\"internal-embed markdown-embed\">{content}{inside}</div></span>")
     };
-    for (note, obsidian, candidate) in [
+    for (note, obsidian, candidates) in [
         (
-            "a <b>c ![[d]] e\n\nf",
-            format!("<p>a <b>c {} e</b></p><b>\n<p>f</p></b>", embed("<p>d</p>")),
-            format!(
-                "<p>a <b>c {} e</b></p><b>\n<h2>f</h2></b>",
-                embed("<p>d</p>")
-            ),
+            "a <form>b</form> c",
+            "<p dir=\"auto\">a </p><form>b</form> c<p></p>".to_string(),
+            vec![
+                "<p dir=\"auto\">a b c</p>".to_string(),
+                "<p dir=\"ltr\">a b c</p>".to_string(),
+                "<p dir=\"auto\" class=\"callout\">a b c</p>".to_string(),
+            ],
+        ),
+        (
+            "a <dialog>b</dialog> c",
+            "<p dir=\"auto\">a </p><dialog>b</dialog> c<p></p>".into(),
+            vec!["<p>a b c</p>".into()],
+        ),
+        (
+            "<a href=\"x\">safe</a> a <a href=\"x\">b",
+            format!("<p>{link}safe</a> a {link}b</a></p>{link}{blocks}</a>"),
+            vec![
+                format!("<p>safe a {link}b</a></p>{link}{blocks}</a>"),
+                format!("<p>{link}safe</a> a {link}b</a></p>{blocks}"),
+            ],
+        ),
+        (
+            "<a href=x>a<table><a href=y>b</a></table></a>",
+            format!("<p>{link}a <a href=\"y\">b</a>{table}</a></p>"),
+            vec![format!("<p>{link}a b{table}</a></p>")],
+        ),
+        (
+            "<a href=x>a<marquee>b <a href=y>c</a></a>",
+            format!("<p>{link}a<marquee>b <a href=\"y\">c</a></marquee></a></p>"),
+            vec![format!("<p>{link}a<marquee>b c</marquee></a></p>")],
         ),
         (
             "![[d]]",
             format!("<p>{}</p>", embed("<center>a b</center>")),
-            format!("<p>{}</p>", embed("<center>ab</center>")),
-        ),
-        (
-            "![[d]]",
-            format!("<p>{}</p>", embed("<center>d</center>")),
-            format!("<p>{}</p>", embed("d")),
-        ),
-        (
-            "<div title=\"a\n\nb\">c</div>",
-            "<div title=\"a\n&lt;p&gt;b\">c</div><p></p>".into(),
-            "&lt;div title=\"a\n<p>b\"&gt;&lt;/div&gt;</p>".into(),
+            vec![
+                format!("<p>{}</p>", embed("<center>ab</center>")),
+                format!("<p>{}</p>", embed("a b")),
+            ],
         ),
         (
             "<div title=\"a\n\nb\">c</div>",
             "<div title=\"a\n&lt;p&gt;b\">c</div><p></p>".into(),
-            "&lt;div title=\"a\n<p>b\"&gt;c</p>".into(),
+            vec![
+                "&lt;div title=\"a\n<p>b\"&gt;c</p>".into(),
+                "&lt;div title=\"a\n<p>b\"&gt;&lt;/div&gt;</p>".into(),
+            ],
         ),
     ] {
-        let (approved, left) = compared(note, &obsidian, &candidate);
-        assert_eq!((approved, left.is_some()), (vec![], true), "{note}");
+        for candidate in candidates {
+            let (_, left) = compared(note, &obsidian, &candidate);
+            assert!(left.is_some(), "{note}: {candidate}");
+        }
     }
 }
 
