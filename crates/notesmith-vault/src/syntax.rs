@@ -91,7 +91,7 @@ pub fn mark_of(note: &Document, mark: usize, hash: &str) -> Option<Range<usize>>
 }
 
 /// Each task with the character in its box. **This alone says what is a task**, and it is what Obsidian says. So none are there with an
-/// emoji in the box, nor in comments, HTML, maths and code. To have some of these after all, add them here, in the order of the note.
+/// emoji in the box, nor in comments, HTML, maths and code.
 fn marks(note: &Document) -> impl Iterator<Item = (Range<usize>, Range<usize>)> {
     let marks = note.walk().filter(|id| note.kind(*id) == Kind::TaskMark);
     marks.filter_map(|id| Some((note.span(note.parent(id)?), note.span(id))))

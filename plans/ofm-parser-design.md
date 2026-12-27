@@ -333,7 +333,7 @@ made for this has more than one.
 Obsidian has no limit of its own that shows: it reads 1,000 quotes in one another and 110 lists, and does not
 index a note with 10,000 quotes or 1,000 lists (`large-inputs/boundary-nested-…`). It also has all of 300 callouts, below one another and in titles, by captures that come with batch 12 of #309. But a browser puts elements that are more than 512 deep beside each other, and 400
 blocks, 100 inlines and what is around a page stay just below that. The time does not decide the number, as the
-budget is on the work itself. So a note with more than 400 quotes, 200 callouts or 133 callouts in titles looks different, and that is chosen. In Obsidian the page
+budget is on the work itself. So a note with more than 400 quotes, 200 callouts or 133 callouts in titles looks different, and that is decided, as a difference that stays. In Obsidian the page
 of such callouts is broken from 256 and 171 on, because each is two elements, or three in a title.
 
 **The budget of work holds everywhere**: 16 Mi bytes to look at, and 128 for each byte of the note. It is asked for
@@ -678,7 +678,7 @@ By `links/embed-…`, `interactions/…/embed--…`, `commonmark/images` and tri
 **A page is not what a browser reads.** An embed is in a paragraph, and a card has a `div`. Obsidian puts them together in the document itself. A browser that reads the same as text ends the
 paragraph at the first `div`. **For #322 and #325**: whoever hands the page to a browser has to know that.
 
-A base (`.base`) has a card, where Obsidian has a table with a toolbar (`embed-files/other-base`). Whether Notesmith should have that is not decided.
+A base (`.base`) has a card, where Obsidian has a table with a toolbar (`embed-files/other-base`). **That is decided**, as a difference that stays.
 
 **Embedded notes**, by `embed-notes`, `embed-sections`, `embed-blocks`, `embed-cycles` and trial captures:
 
@@ -729,7 +729,7 @@ Until then `parse_note` finds them with regular expressions, in this way:
 | Its hash | that of the line | the same |
 
 - **Fields in comments and in blocks of HTML count**, as today, though a page does not show them. People hide them there.
-- **What a task is, one function says** (`marks` in `syntax.rs`). Emojis, and tasks in comments, HTML and maths, are left out there because Obsidian does so.
+- **What a task is, one function says** (`marks` in `syntax.rs`). **That a task is what Obsidian takes for one is decided**, in both directions: numbered ones, those with `*` or `+`, in quotes, and with code in their text are some, and what has an emoji in its box, or is in a comment, HTML or maths, is none. Statuses and inline fields stay Notesmith's own.
 - `tests/syntax.rs` compares both on all notes of the repository and on random ones. Every difference has to have one of eleven reasons.
 - **To change a task**, `mark_of` takes its place and the hash of its line, and says which byte to replace, or that this task is not there any more. So two lines that are the same are no trouble, and neither is a number or a quote before the box.
 
