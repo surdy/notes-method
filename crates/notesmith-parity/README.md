@@ -218,7 +218,8 @@ capture takes hours for all, most of them for `handwritten`, and one minute for 
 capture by hand: `capture.json` has the hash of every file, and the check compares them. If a
 document cannot be captured, nothing is replaced. With `--work`, what is done is kept in that folder
 until all of it is, so the same command goes on after a stop. Only one run can use a folder at a
-time, and in the end only what `refresh.sh` made in it is deleted.
+time. It belongs to `refresh.sh`, so keep nothing of your own there: what is in the folders that it
+makes in it is deleted in the end, whoever put it there. The script refuses a folder in which one of these is a symbolic link.
 
 **Without `--full`** Obsidian captures only these, and the other notes keep their captures:
 
