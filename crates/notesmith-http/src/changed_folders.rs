@@ -217,21 +217,22 @@ impl Follower {
         // Agents and jobs of the daemon update the cache on their own, and announce nothing.
         let mut touched = self.cache.take_touched(|path| changed.contains(path));
         touched.sort();
-        let announced: HashSet<_> = now
+        let gone = removed.iter().map(|(path, _)| (path.as_str(), None));
+        let there = now
             .iter()
-            .map(|note| note.path.as_str())
-            .chain(paths.iter().map(String::as_str))
-            .collect();
+            .map(|note| (note.path.as_str(), Some(&note.hash)));
+        let announced: HashMap<_, _> = gone.chain(there).collect();
         for path in touched {
-            if announced.contains(path.as_str()) {
-                continue;
-            }
-            events.push(match before.get(&path) {
-                Some(hash) => self
-                    .event(EventType::NoteUpdated, &path)
-                    .with_hash(hash.clone()),
-                None => self.event(EventType::NoteDeleted, &path),
-            });
+            // As it is now: they may have written after the disk was read, and the next comparison
+            // finds no difference then. What they write from here on is touched again.
+            let event = match self.cache.hash_of_note(&self.vault_name, &path) {
+                Ok(hash) if announced.get(path.as_str()) == Some(&hash.as_ref()) => continue,
+                Ok(Some(hash)) => self.event(EventType::NoteUpdated, &path).with_hash(hash),
+                Ok(None) => self.event(EventType::NoteDeleted, &path),
+                // Without a hash everybody reads the note again.
+                Err(_) => self.event(EventType::NoteUpdated, &path),
+            };
+            events.push(event);
         }
         if events.len() > MAX_EVENTS {
             events = vec![self.event(EventType::CacheRebuilt, "")];
@@ -634,6 +635,53 @@ mod tests {
         let text = fs::read(vault.root.join("a/n.md")).unwrap();
         fs::write(vault.root.join("a/n.md"), text).unwrap();
         assert_eq!(vault.events().await, [""; 0]);
+    }
+
+    /// The next comparison finds nothing then, so nobody would hear of it.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn what_an_agent_does_during_a_comparison_is_announced_as_it_is() {
+        for (path, text) in [
+            ("a/n.md", Some("word two")),
+            ("a/new.md", Some("word")),
+            ("a/n.md", None),
+        ] {
+            let mut vault = Vault::read(&[("a/n.md", "word"), ("a/other.md", "word")]);
+            let follower = Follower::new(&vault.state, "v").await.unwrap();
+            let (cache, watcher_state) = {
+                let vault = &vault.state.read().await.vaults["v"];
+                (vault.cache.clone(), vault.watcher_state.clone())
+            };
+            let changed = Changed::everything_at(vec!["a".to_string()]);
+            std::thread::scope(|threads| {
+                // It has read the disk when it waits for this.
+                let writing = watcher_state.writing().unwrap();
+                let comparison = threads.spawn(|| follower.follow(&changed).unwrap());
+                std::thread::sleep(Duration::from_millis(300));
+                if let Some(text) = text {
+                    write(&vault.root, path, text);
+                    let note = NativeVaultEngine.read(&vault.root, &VaultPath::new(path));
+                    let name = VaultName::new("v".to_string());
+                    let note = parse_note(&name, &VaultPath::new(path), &note.unwrap());
+                    cache.update_note("v", &note).unwrap();
+                } else {
+                    fs::remove_file(vault.root.join(path)).unwrap();
+                    cache.remove_note("v", path).unwrap();
+                }
+                drop(writing);
+                comparison.join().unwrap();
+            });
+            follower.follow(&changed).unwrap();
+
+            let event = vault.events.try_recv().unwrap();
+            let expected = match text {
+                Some(_) => EventType::NoteUpdated,
+                None => EventType::NoteDeleted,
+            };
+            assert_eq!((event.path.as_str(), event.event_type), (path, expected));
+            assert_eq!(event.hash, cache.hash_of_note("v", path).unwrap());
+            assert_eq!(event.hash.is_some(), text.is_some());
+            assert!(vault.events.try_recv().is_err(), "{path} {text:?}");
+        }
     }
 
     #[tokio::test]
