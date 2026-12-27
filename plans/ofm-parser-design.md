@@ -792,8 +792,8 @@ By `links/embed-…`, `interactions/…/embed--…`, `commonmark/images` and tri
   Then the element has no `src`. The library escapes the address, and does nothing else to it. `html::encoded` encodes a path for it. A film gets `#t=0.001` at its end, for its first picture.
 - **Each embed asks for its file**, which for `Files` takes as long as its link and a little more. The page has a limit on its length, and no other one is needed: a card of 9 bytes makes 600.
 
-**A page is not what a browser reads.** An embed is in a paragraph, and a card has a `div`. Obsidian puts them together in the document itself. A browser that reads the same as text ends the
-paragraph at the first `div`. **For #325**: whoever hands the page to a browser has to know that. If the note has HTML,
+**As one text, a page is not what a browser reads.** An embed is in a paragraph, and a card has a `div`. Obsidian puts them together in the document itself. A browser that reads the same as text ends the
+paragraph at the first `div`. So the app takes the page in parts, see below. With `write`, whoever hands the page to a browser has to know that. If the note has HTML,
 `clean` writes what that browser would make of it, so the page has the end of the paragraph too: `<i>b</i> ![[a.zip]] c`
 has the `c` in an `<i>` of its own, behind the card, and a `<p dir="auto"></p>`. It must not do otherwise. If it took a card for one piece, it would believe
 other elements open than a browser does, and those of the note could get out of the page.
@@ -815,6 +815,19 @@ A base (`.base`) has a card, where Obsidian has a table with a toolbar (`embed-f
   `<li>`, `<dd>` and `<dt>` stay only in a list. A link stays only if there is none around the embed, else it is a `<span>`. Of a note with a button in a button, or with a table there, only the text stays. What a note leaves open, such as `<!--` or `<textarea>`, ends before the content of an embed. If the `div` for it is not on the page then, neither is the content.
   With HTML around or in it, each byte of a note takes 64 of the budget. If the page of its HTML gets too long, it has a card, like every other one that does not fit.
 - **If only the embedded note has HTML**, the note around it is not cleaned. Then a link in an embedded note still ends one that is around the embed, as it does without any HTML.
+
+**A page in parts** (`html::write_parts`, `html/parts.rs`, #325) has each embedded note and each card by itself, for the app, which puts them together in the document as Obsidian does (`viewer-switch.md`). `write` stays as it is.
+
+- **Each embed with a `div` in it is a part**: notes, and the cards of files, canvases, bases and notes that do not fit. A card has no content, all of it is the frame. Pictures, sounds, films, the empty element of a PDF and the text about a missing file can be in a paragraph, so they stay on the page.
+- **On the page there is only the `<span>`** of a part, empty and with `data-ns-part="{key} {number}"`. A `<span>` ends nothing around it. A part has the name of its file, its frame, which is the title and the boxes, and its content. The number is that in the list, and higher than that of the part that has the `<span>`.
+- **Each content is cleaned as if it was the only page.** So the rules for HTML in an embedded note above, such as `<li>` only in a list, are not needed: no reader sees two of them in one text. The frame has nothing of a note but the title, which is escaped.
+- **Each part has exactly one place.** The cleaner can take a `<span>` away, as in a `<select>` or an unclosed `<textarea>`. Then the part goes too with all in it, and the numbers have no gap. What it cost stays paid.
+- **Checkboxes of the note itself** have `data-ns-mark="{key} {place}"`, the place of the character in the box in bytes. One in a footnote that is in both lists is there twice. Those of embedded notes have none, as they are in other files.
+- **A note can write neither.** From its HTML every attribute goes whose name starts with `data-ns-`. The key is another one for each page and chosen by the caller, so an attribute without it is not of the writer.
+- **The limits are those of one page**, for all parts together, with frames and names. There are at most `MOST_PARTS`, 5,000 with the first, because each costs the app a call of its own cleaner. Without that there were up to 200,001 in `examples/vault.rs`. A note or a card after that has only the icon and the name in its `<span>`, without a `div`, and stays on the page.
+- **With nothing but a table**, the frame has the direction of the first letter in it, also if that is in a note within it. So the page is the same as in one text.
+- Without HTML, the parts put into their places give the text of `write`, byte by byte. `tests/parts.rs` has that for random notes.
+- **So a browser reads each part as the tree that its tags say.** That holds for all notes of the corpus of parity, and for random ones with any Markdown and HTML that is valid. A table with text beside its cells, for example, is read as another tree. `clean/parts.rs` of `notesmith-ofm-browser` tests it.
 
 **Our limits come before that**, and Obsidian has none that is known. All embedded notes of a page share them. What does not fit has a card with its name, as if it was too deep, and never half of a note. The page is as if it had not been tried. If it takes more work than there is, none is left for others, and those around it do not fit either.
 
