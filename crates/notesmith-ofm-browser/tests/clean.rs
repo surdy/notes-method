@@ -1064,6 +1064,9 @@ fn embedded_notes_are_closed() {
             "<p>",
             "<div><ruby><rt>",
             "<ruby><rt>",
+            // Without a paragraph, which the note would end, and the `ruby` with it.
+            "- <ruby><rt>",
+            "# <ruby>",
             "- <u>",
             "> <u>",
             "<script>",
@@ -1230,7 +1233,9 @@ fn embedded_html_that_is_too_much_is_a_card() {
     assert!(page.matches("markdown-embed-content").count() < 100);
 
     // Nothing is left of what was written before it was too long, also not where the HTML was. The note itself is
-    // not too long.
+    // not too long. The links behind it would lose their class if they were in such a place.
+    let source = format!("<i>a</i> ![[n1]] ![[n0]] {}", "[[c]] ".repeat(100));
+    let source = parse(&source).unwrap();
     let page = |start: &str, rest: &str| {
         let notes = [
             format!("{start}{}", rest.repeat(40_000 / rest.len())),
