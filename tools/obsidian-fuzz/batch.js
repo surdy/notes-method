@@ -40,7 +40,7 @@ module.exports = class extends CapturePlugin {
     report();
     const [file] = vault.getFiles();
     const vault_id = /^app:\/\/([^/]+)\//.exec(vault.getResourcePath(file))[1];
-    save(`${turn.output}/batch.json`, JSON.stringify({ notes, errors: errors.slice(0, 20), vault_id }));
+    save(`${turn.output}/batch.json`, JSON.stringify({ notes, errors: errors.slice(0, 20), errors_in_all: errors.length, vault_id }));
     return {};
   }
 

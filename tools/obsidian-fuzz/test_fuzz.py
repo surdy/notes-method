@@ -86,7 +86,7 @@ class FakeObsidian:
                     if "NOMETA" not in texts[name]:
                         save(out / turn["output"] / look.capture.file_name("metadata", name), "{}")
             errors = ["Error: somewhere"] if any("ERROR" in text for text in texts.values()) else []
-            save(out / turn["output"] / "batch.json", json.dumps({"notes": notes, "errors": errors, "vault_id": "v"}))
+            save(out / turn["output"] / "batch.json", json.dumps({"notes": notes, "errors": errors, "errors_in_all": 25 * len(errors), "vault_id": "v"}))
 
 
 def save(path, text):
@@ -121,72 +121,104 @@ class Generate(unittest.TestCase):
             for text in notes:
                 self.assertIsNone(generate.left_out(text, options))
                 text.encode()
-            self.assertEqual(any("![[" in text for text in notes), bool(options))
-            self.assertEqual(any(generate.HTML.search(text) for text in notes), bool(options))
+            there = [generate.Seen(text).text for text in notes]
+            self.assertEqual(any("![[" in text for text in there), bool(options))
+            self.assertEqual(any(generate.HTML.search(text) for text in there), bool(options))
+            # In code there are both.
+            self.assertTrue(any(generate.HTML.search(text) for text in notes))
             self.assertTrue(made.left_out.found)
             for reason, (count, texts) in made.left_out.found.items():
                 self.assertTrue(1 <= len(texts) <= min(count, 3), reason)
                 self.assertEqual({generate.left_out(text, options) for text in texts}, {reason})
 
+    EVERYTHING = {"html": True, "embeds": True}
+
+    def left_out(self, text):
+        return generate.left_out(text, self.EVERYTHING)
+
     def test_every_class_that_is_left_out(self):
-        everything = {"html": True, "embeds": True}
         for text, reason in {
-            '<IFRAME src="https://example.com">': "approved: iframe",
-            "</form>": "approved: form",
-            "< dialog open>": "approved: dialog",
+            '<IFRAME src="https://example.com">': "approved: iframe", "a <form>b": "approved: form", "- <dialog open>": "approved: dialog",
             '<b style="position: fixed">a</b>': "approved: style with other properties",
-            "![a](file:///a.png)": "approved: image with a file: address",
+            "<b title=a style=float:left>": "approved: style with other properties",
+            "![a](file:///a.png)": "approved: image with a file: address", "![a]( <FILE:///a b.png>)": "approved: image with a file: address",
+            "x ![a][B  c]\n\n[b c]: file:///a.png": "approved: image with a file: address",
+            '<img alt="" src="file:///a">': "approved: image with a file: address",
             '<a rel="next">': "approved: rel",
-            '<a class="internal-link">': "approved: names of the app",
+            '<a class="x internal-link">': "approved: names of the app", '<b class=svelte-1a>': "approved: names of the app",
             '<a data-href="a">': "approved: names of the app",
-            '<b id="__a">': "approved: id or name with __",
+            '<b id="__a">': "approved: id or name of the app", "<b name='fn-1'>": "approved: id or name of the app",
             '<img src="a" name="b">': "approved: name of an image",
-            "<svg>": "approved: svg", "<math>": "approved: math", "</Template>": "approved: template", "<noscript>": "approved: noscript",
-            "<xmp>": "approved: xmp", "<plaintext>": "approved: plaintext", "```base\n": "undecided: block with a base", "![[a.base]]": "approved: embedded base",
-            '<div title="a\n\nb">c</div>': "approved: quoted value over a blank line", "> <b hidden\r\n> id = 'a\r\n> \r\n> >' x>": "approved: quoted value over a blank line",
-            ">" * 400: "approved: limit of nesting", "> " * 133 + "[!a]": "approved: limit of nesting", "- " * 200: "approved: limit of nesting", "<b>" * 400: "approved: limit of nesting",
-            "[a" * 100: "approved: limit of nesting",
+            "<svg>": "approved: svg", "<math>": "approved: math", "<Template>": "approved: template", "<noscript>": "approved: noscript",
+            "<xmp>": "approved: xmp", "<plaintext>": "approved: plaintext",
+            "```base\n": "undecided: block with a base", "> - ~~~ base x\n": "undecided: block with a base",
+            "![[a.base]]": "approved: embedded base", "![[a/b.base#c|d]]": "approved: embedded base", "![a](b.base)": "approved: embedded base",
+            "<h1>a\n<h2>b": "approved: heading in a heading", "> # a <h2>b</h2>": "approved: heading in a heading",
+            "<a href=x>a<table><tr><td><a href=y>b</a>": "approved: link in a link with a table between",
+            "a <a href=x>b" + "\n\nc" * 9: "approved: link that is not closed",
+            '<div title="a\n\nb">c</div>': "approved: quoted value over a blank line",
+            "> <b hidden\r\n> id = 'a\r\n> \r\n> b' x>": "approved: quoted value over a blank line",
+            ">" * 401: "approved: limit of nesting", "- " * 201 + "a": "approved: limit of nesting", "<b>" * 401: "approved: limit of nesting",
+            "[a" * 101 + "](b)" * 101: "approved: limit of nesting",
             "![[ ]]": "Obsidian never finishes it",
-            "HTTP://a.C": "address of a real host",
-            "www.example.co": "address of a real host",
-            "a@example.con": "address of a real host",
-            " \n": "empty",
-            "a" * 2001: "too long",
+            "HTTP://a.C": "address of a real host", "www.example.co": "address of a real host", "`a@example.con`": "address of a real host",
+            " \n": "empty", "a" * 2001: "too long",
         }.items():
-            self.assertEqual(generate.left_out(text, everything), reason, text)
-        for text, reason in {"<b>": "option: raw HTML", "<!-- a": "option: raw HTML", "![[a]]": "option: embeds"}.items():
+            self.assertEqual(self.left_out(text), reason, text)
+        for text, reason in {"<b>": "option: raw HTML", "<!-- a": "option: raw HTML", "a <b": "option: raw HTML", "![[a]]": "option: embeds"}.items():
             self.assertEqual(generate.left_out(text, {}), reason, text)
-            self.assertIsNone(generate.left_out(text, everything), text)
+            self.assertIsNone(self.left_out(text), text)
         for text in ("a < b", "<https://example.com>", "<lamp@example.com>", "1 <2", "http://a", "www.example.com.", "a@b", "https://a@www.example.org/a.b", "![a](https://example.com)",
-                     '---\na: "b\n\nc"\n---', 'a="b\n\nc"', ">" * 399, "[a](b)" * 100, "> " * 132 + "[!a]", "- a\n" * 300):
+                     '---\na: "b\n\nc"\n---', 'a="b\n\nc"', ">" * 400, "[a](b)" * 101, "- " * 200 + "a", "- a\n" * 300, "- " * 300, "`<b>` ![a](b)", "```\n![[a]]\n<b>\n```"):
             self.assertIsNone(generate.left_out(text, {}), text)
+
+    def test_what_only_looks_like_it_is_no_reason(self):
+        for text in (
+            "a.base and [[a.base]]", "`a.base`", "`![[a.base]]`", "![[a.based]]", "```baseline\na\n```", "```js\n```base\n```", "base ```\n",
+            '<b class="ordinary">', '<b class="Internal-Link callout">', '<b title="internal-link">', "class=internal-link", '<b data-x="a">', "data-href=a",
+            "<input type=checkbox>", "<br>" * 401, "a <b>b\n\n" * 5, '<b id="a__" name=fn>', "id=__a", '<i name="b"><img src=a>', "<b rel=x>", "rel=x",
+            "[a](file:///a.png)", "file: a", "![a](b)\n\n[c]: file:///a.png", '<a href="file:///a">b</a>', '<b style="color: red">', "style=float:left",
+            "<svgx>", "</svg>", "< svg>", "<svg", "\\<svg>", "<h1>a</h1><h2>b</h2>", "# a\n<h2>b</h2>", "- <h1>a\n- <h2>b", "| <h1>a | <h2>b |", "<h1>a\n\n<h2>b",
+            "<a href=x>a<a href=y>b</a>", "<table><tr><td><a href=x>a<a href=y>b", "<a href=x><table></table></a><a href=y>", "<a href=x>a" + "\n\nc" * 8,
+            "<a href=x>a</a>" + "\n\nc" * 9, "<a>a" + "\n\nc" * 9, "- <a href=x>a" + "\n\nc" * 9, "<a href=x>a" + "\n\n- c" * 9,
+        ):
+            self.assertIsNone(self.left_out(text), text)
+        self.assertFalse(generate.too_deep(generate.Seen("<b>a</b>" * 401)))
+        # What hides them.
+        for tag in ("<svg>", "![[a.base]]", '<b class="tag">', "![a](file:b)"):
+            for text in ("`{}`", "a ``b ` {}`` c", "```\n{}\n```", "> ~~~js\n> {}\n> ~~~", "- a\n\n  ```\n  {}\n  ```", "```\n{}", "    {}", "a\n\n\t{}", "%%{}%%",
+                         "a\n%%\n{}\n%%", "$$\n{}\n$$", "a $x{}$", "---\na: {}\n---\nb", "<!-- {} -->"):
+                self.assertIsNone(self.left_out(text.format(tag)), text.format(tag))
+            # And what does not.
+            for text in ("{}", "``` {}```\n{}", "```\na\n```\n{}", "> ```\n> a\n\n{}", "- ```\n  a\n{}", "- a\n\n    {}", "a\n    {}", "a ` {}\n\n`", "%%a%%{}", "$ {}$", "---\n{}",
+                         "\\`{}`", "{}`a`", "<!-- a -->{}", "$1 {} 2$3"):
+                self.assertIsNotNone(self.left_out(text.format(tag, tag)), text.format(tag, tag))
 
     def test_a_blank_line_outside_of_a_value_is_no_reason(self):
         for text in ('<b title="a\nb">\n\n"c"', '<b title="a">\n\n<i title="b">', '<b title="a\n\nb', "<b\n\ntitle='a'>", '<b> = "\n\n"'):
-            self.assertIsNone(generate.left_out(text, {"html": True}), text)
+            self.assertIsNone(self.left_out(text), text)
 
     def test_only_styles_that_the_library_keeps(self):
         for element, style in (
             ("b", "color: red; margin-top:1px"), ("b", "COLOR : #aBc;;"), ("b", "border-left-width: 2px; border: 1px solid rgb(1, 2, 3)"),
             ("b", "font: 12px/1.5 'Old Font', serif"), ("b", "background-color: hsla(1 2% 3% / 0.5)"), ("b", "width: 50%; word-break: break-all"),
-            ("b", "border-radius: .5em 2px"), ("IMG", "max-height: 20px; height: 1em"), ("b", ""), ("b", "opacity: 0.5"),
+            ("b", "border-radius: .5em 2px"), ("img", "max-height: 20px; height: 1em"), ("b", ""), ("b", "opacity: 0.5"),
         ):
-            for text in (f'<{element} style="{style}">', f"<i style=color:red><{element} STYLE = \"{style}\" title=a>"):
-                self.assertFalse(generate.other_style(text), text)
+            self.assertFalse(generate.other_style(element, style), style)
         for element, style in (
             ("b", "position: fixed"), ("b", "color: red; float: left"), ("b", "height: 1px"), ("p", "max-height: 1px"), ("b", "margin: -1px"),
             ("b", "background: url(a.png)"), ("b", "color: var(--a)"), ("b", "width: calc(1px + 1px)"), ("b", "color: r\\65 d"), ("b", "color: /* a */ red"),
             ("b", "width: 1001px"), ("b", "width: 100em"), ("b", "width: 1px 2000pt"), ("b", "width: 1vw"), ("b", "color"), ("b", "color:"),
             ("b", "border-top-radius: 1px"), ("b", "background-image: none"), ("b", "color: red !important"), ("b", "--a: 1"), ("b", "font-family: 'a"),
         ):
-            self.assertTrue(generate.other_style(f'<img><{element} style="{style}">'), style)
-        self.assertTrue(generate.other_style("<b style=float:left>"))
-        self.assertTrue(generate.other_style("<b style='color: red"))
+            self.assertTrue(generate.other_style(element, style), style)
+            if '"' not in style:
+                self.assertEqual(self.left_out(f'<img><{element} title=a STYLE = "{style}">'), "approved: style with other properties")
 
     def test_there_are_diagrams_and_every_kind_of_file(self):
         made = generate.Generator(5, {"embeds": True}, [])
         notes = "\n".join(made.note(number) for number in range(3000))
-        for part in ("```mermaid\n", ".pdf", ".webm", ".wav", ".png", "[[Bucket"):
+        for part in ("```mermaid\n", ".pdf", ".webm", ".wav", ".png", "[[Bucket", "```query\n"):
             self.assertIn(part, notes)
         files = {path.name for path in look.SHARED.rglob("*") if path.is_file()}
         names = [path.name for path in look.SHARED.rglob("*") if path.is_file()]
@@ -303,6 +335,12 @@ class Look(unittest.TestCase):
         with self.assertRaisesRegex(look.LookError, "bad"):
             self.look({"a": "a"})
 
+    def test_a_judge_that_says_nothing_about_a_note_ends_the_run(self):
+        silent = JUDGE.replace("for note in notes:", "for note in notes[:-1]:")
+        self.look.judge = look.Judge([sys.executable, "-c", silent], self.stop)
+        with self.assertRaisesRegex(look.LookError, "says nothing about .*notes/b.md"):
+            self.look({"a": "a", "b": "b"})
+
     def test_an_embed_on_the_page_only_counts_with_the_option(self):
         self.assertEqual(self.look({"a": "EMBED @@", "b": "EMBED ==@"}),
                          {"a": {"failures": [], "embeds": 2}, "b": {"failures": [mock.ANY], "embeds": 0}})
@@ -316,7 +354,8 @@ class Look(unittest.TestCase):
 
     def test_an_error_that_belongs_to_no_note_is_kept(self):
         self.assertEqual(self.look({"a": "ERROR", "b": "fine"}), {"a": {"failures": []}, "b": {"failures": []}})
-        self.assertEqual(self.look.errors, ["Error: somewhere"] * 2)  # one for each page
+        self.assertEqual(self.look.errors.take(), [50, ["Error: somewhere"]])  # 25 for each page
+        self.assertEqual(self.look.errors.take(), [0, []])
 
     def test_what_is_approved_is_no_failure(self):
         found = self.look({"a": "SHIFTED", "b": "SHIFTED ==@"})
@@ -467,6 +506,11 @@ class Rounds(unittest.TestCase):
         self.assertIn("asked again", said)
         self.assertNotIn("listItems", (self.work / "report.md").read_text())
         self.assertEqual({name.split("/")[0] for name in self.notes(self.work / "notes")}, {"tags", "no-answer"})
+        # When all is solved, none of the notes from before is left, but what is not of this tool is.
+        save(self.work / "notes/tags/mine.md", "mine")
+        self.judge.write_text(JUDGE.replace("0" * 64, "2" * 64).replace("in text", "in ()"))
+        self.assertEqual(self.fuzz("--known")[0], 0)
+        self.assertEqual(self.notes(self.work / "notes"), {"tags/mine.md": "mine"})
 
     def test_a_judge_that_changes_meanwhile_ends_the_round(self):
         confirm = fuzz.Round.confirm
@@ -490,14 +534,30 @@ class Rounds(unittest.TestCase):
 
     def test_what_is_left_out_has_examples(self):
         self.NOTES = ("EMBED @@ same\n", "EMBED\n", "SHIFTED\n", "SHIFTED ==@\n", "ERROR\n")
-        said = self.fuzz()[1]
-        self.assertIn("errors that belong to no note, such as Error: somewhere", said)
+        self.fuzz()
         report = (self.work / "report.md").read_text()
         for part in ("- 1 × option: embeds, on the page only, which differs there\n  - `\"EMBED @@ same\\n\"`",
                      "- 1 × option: embeds, on the page only, which is the same\n  - `\"EMBED\\n\"`",
                      "- 2 × approved: positions\n  - `\"SHIFTED\\n\"`\n  - `\"SHIFTED ==@\\n\"`", "**1 notes differ"):
             self.assertIn(part, report)
         self.assertRegex(report, r"\d+ × address of a real host\n  - `")
+
+    def test_a_round_with_errors_of_no_note_does_not_look_clean(self):
+        self.NOTES = ("fine\n",)
+        self.assertNotIn("belong to no note", self.fuzz()[1])
+        self.assertNotIn("no note", (self.work / "report.md").read_text())
+        self.NOTES = ("ERROR\n",)
+        self.command[2] = str(self.work.with_name("other"))
+        report = self.work.with_name("other") / "report.md"
+        with mock.patch.object(fuzz.Round, "confirm", side_effect=KeyboardInterrupt):
+            self.assertEqual(self.fuzz()[0], 130)
+        self.assertFalse(report.exists())
+        # Going on asks nothing again, and does not forget them.
+        for _ in range(2):
+            self.assertIn("reported 50 errors that belong to no note", self.fuzz()[1])
+            text = report.read_text()
+            self.assertIn("**Not clean: Obsidian reported 50 errors that belong to no note.**", text.split("- commit")[0])
+            self.assertIn("- 50 × in `batches/0000`, of these different ones:\n  - `\"Error: somewhere\"`", text)
 
     def test_a_pdf_that_does_not_matter_is_gone_before_the_shrinking(self):
         self.NOTES = ("![[Timetable.pdf#page=1]] @@\n", "-\n")

@@ -19,37 +19,56 @@ SOURCES = ("handwritten", "interactions", "links")
 LONGEST = 2000  # characters
 DEEPEST = 6  # blocks in one another
 
-# What is left out, and why. A waiver is for the exact page of one case, so what the maintainer
-# has approved to be different from Obsidian must not be in new notes. The library has its own
-# tests for all of that. docs/obsidian-differences.md has the reasons.
-APPROVED = {
-    "approved: iframe": r"<\s*/?\s*iframe",
-    "approved: form": r"<\s*/?\s*form\b",
-    "approved: dialog": r"<\s*/?\s*dialog",
-    "approved: style with other properties": None,  # see other_style
-    "approved: image with a file: address": r"file\s*:",
-    "approved: rel": r"\brel\s*=",
-    "approved: names of the app": r"\bclass\s*=|\bdata-[a-z]|<input\b[^>]*checkbox",
-    "approved: id or name with __": r"\b(?:id|name)\s*=\s*[\"']?\s*__",
-    "approved: name of an image": r"<\s*img\b[^>]*\bname\s*=",
-    "approved: svg": r"<\s*/?\s*svg",
-    "approved: math": r"<\s*/?\s*math",
-    "approved: template": r"<\s*/?\s*template",
-    "approved: noscript": r"<\s*/?\s*noscript",
-    "approved: xmp": r"<\s*/?\s*xmp",
-    "approved: plaintext": r"<\s*/?\s*plaintext",
-    "approved: embedded base": r"\.base",
-    "undecided: block with a base": r"(?:`{3}|~{3})\s*base",
-    "approved: quoted value over a blank line": None,  # see blank_in_quotes
-    "approved: limit of nesting": None,  # see too_deep
-}
-# A start tag up to its end, or to where a quote is not closed.
-START_TAG = re.compile(r"<[a-z](?:[^>\"']|\"[^\"]*\"|'[^']*')*", re.IGNORECASE)
-QUOTED = re.compile(r"=\s*(\"[^\"]*\"|'[^']*')")
+# --- What is left out ---------------------------------------------------------------------------
+#
+# A waiver is for the exact page of one case, so what the maintainer has approved to be different from
+# Obsidian must not be in new notes. The library has its own tests for all of that.
+# docs/obsidian-differences.md has the reasons, and what it is worth to find a rule below that says too
+# little is a look at a difference that is none. One that says too much hides a mistake, so all of them
+# only say what is surely there: a tag in code or an ordinary class is no reason.
+
+# Names that the app acts on, and that the library therefore takes out of raw HTML. This is its list
+# as of issue #322, which may still change before that is merged. Only these, and in this case.
+CLASSES = frozenset("""audio-embed canvas-embed contains-task-list copy-code-button embed-title external-link file-embed file-embed-icon
+file-embed-title footnote-backref footnote-link footnote-ref footnotes frontmatter image-embed inline-embed internal-embed internal-link
+is-checked math math-block math-inline media-embed mermaid node-insert-event pdf-embed tag task-list-item task-list-item-checkbox
+video-embed callout-body callout-title wikilink callout-abstract callout-bug callout-danger callout-example callout-failure callout-info
+callout-note callout-question callout-quote callout-success callout-tip callout-todo callout-warning note-html ns-highlighted-code
+editor-surface cm-lp-table-context-menu agent-notelink""".split())
+CLASS_STARTS = ("svelte-",)
+DATA = frozenset(f"data-{name}" for name in """callout-fold footnote-id footref heading highlight href task tooltip-position fold path target
+note-target mode theme theme-switching tone""".split())
+ID_STARTS = ("fn-", "fnref-", "__")
+# These go with all that is in them, or leave only that.
+ELEMENTS_LEFT_OUT = ("iframe", "form", "dialog", "svg", "math", "template", "noscript", "xmp", "plaintext")
+
+# So many in one another are the most that the library shows. A note here is too short for the most callouts,
+# as each needs a line with the marks of all around it, and for as many lists over several lines.
+QUOTES, LISTS, LINKS, ELEMENTS = 400, 200, 100, 400
+# A link that is not closed is approved to be different around more blocks than this.
+BLOCKS_IN_LINK = 8
+
+ATTRIBUTE = r"\s+([^\s\"'<>/=]+)(?:\s*=\s*(\"[^\"]*\"|'[^']*'|[^\s\"'=<>`]+))?"
+ATTRIBUTES = re.compile(ATTRIBUTE)
+TAG = re.compile(rf"<(/?)([a-z][a-z0-9-]*)((?:{ATTRIBUTE})*)\s*/?>", re.IGNORECASE)
+# What hides HTML and links, and tags, which hide these. The first one that begins wins.
+INLINE = re.compile(r"\\[!-/:-@\[-`{-~]|(?<!`)(?P<tick>`+)(?!`)(?:(?!\n[ \t>]*\n).)+?(?<!`)(?P=tick)(?!`)|%%.*?%%|\$\$.+?\$\$|"
+                    r"\$(?![\s$])[^$\n]+?(?<![\s\\])\$(?!\d)|(?P<address>\]\([ \t]*<[^<>\n]*>)|<!--.*?(?:-->|\Z)|(?P<tag>" + re.sub(r"\((?!\?)", "(?:", TAG.pattern) + ")",
+                    re.IGNORECASE | re.DOTALL)
+QUOTE = re.compile(r"[ \t]{0,3}>[ \t]?")
+MARKS_AROUND = re.compile(r"(?:[ \t]*(?:>|(?:[-+*]|\d{1,9}[.)])(?=[ \t]|$)|\[\^[^\]]*\]:))*")
+ITEM = re.compile(r"[-+*]|\d[.)]|\]:")
+FENCE = re.compile(r"([ \t]*)(`{3,}(?!.*`)|~{3,})(.*)")
+RULE = re.compile(r"[ \t]*([-*_])(?:[ \t]*\1){2,}[ \t]*")
+VOID = {"area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source", "track", "wbr"}
+HEADINGS = {f"h{number}" for number in range(1, 7)}
+# Between two tags: what may end the element around the first one.
+APART = re.compile(r"\n[ \t>]*\n|\n[ \t]*(?:[-+*>#]|\d+[.)])|\|")
+HEADING_LINE = re.compile(r"^[ \t]{0,3}(?:>[ \t]?)*#{1,6}[ \t].*", re.MULTILINE)
 BLANK = re.compile(r"\n[ \t]*\n")
-# So many in one another are the most that the library shows. In titles there are fewer callouts than elsewhere.
-QUOTES, LISTS, CALLOUTS_DEEP, LINKS, ELEMENTS = 400, 200, 133, 100, 400
-STYLE = re.compile(r"\bstyle\s*=\s*(\"[^\"]*\"|'[^']*'|[^\s>]*)", re.IGNORECASE)
+IMAGE = re.compile(r"!\[([^\[\]]*)\](?:\(\s*([^\s()]*)|\[([^\[\]]*)\])?")
+TO_FILE = re.compile(r"^[ \t>]*\[([^\[\]]+)\]:\s*<?file:", re.IGNORECASE | re.MULTILINE)
+BASE = re.compile(r"!\[\[[^\[\]|#\n]*\.base[ \t]*(?:[|#][^\[\]\n]*)?\]\]|!\[[^\[\]]*\]\([^\s()]*\.base(?:#[^\s()]*)?\)", re.IGNORECASE)
 # The properties that the library keeps: of text, colour, size and space.
 STYLES = re.compile(r"color|background(?:-color)?|border(?:-(?:bottom|left|right|top))?(?:-(?:color|style|width))?|border-(?:collapse|radius|spacing)|"
                     r"font(?:-(?:family|size|style|variant|weight))?|letter-spacing|line-height|(?:margin|padding)(?:-(?:top|right|bottom|left))?|"
@@ -73,23 +92,17 @@ HOST = re.compile(r"(?:://(?:[^\s/@]*@)?|\bwww\.(?=[^\s.])|@)([^\s/:?#()\[\]<>|\
 OUR_HOST = re.compile(r"(?:.*\.)?example(?:\.(?:com|org|net))?|.*\.(?:invalid|test)|192\.0\.2\.\d+", re.IGNORECASE)
 
 
-def other_style(text):
-    """Whether a note has a style that the library does not keep, or that is so close to the limit
-    that nothing here can tell."""
-    for style in STYLE.finditer(text):
-        value = style[1]
-        value = value[1:-1] if len(value) > 1 and value[0] == value[-1] and value[0] in "\"'" else value
-        element = re.findall(r"<\s*([a-z][^\s/>]*)", text[:style.start()], re.IGNORECASE)
-        sized = element and element[-1].lower() in SIZED
-        for part in value.split(";"):
-            name, _, value = part.partition(":")
-            if not part.strip():
-                continue
-            if not STYLES.fullmatch(name.strip()) and not (sized and HEIGHTS.fullmatch(name.strip())):
-                return True
-            if not VALUES.fullmatch(value) or any(float(number) * UNITS.get(unit.lower(), LARGEST + 1) > LARGEST
-                                                  for number, unit in NUMBER.findall(re.sub(r"'[^']*'|\"[^\"]*\"|\([^)]*\)", " ", value))):
-                return True
+def other_style(element, style):
+    """Whether the library does not keep this style, or it is so close to the limit that nothing here can tell."""
+    for part in style.split(";"):
+        name, _, value = part.partition(":")
+        if not part.strip():
+            continue
+        if not STYLES.fullmatch(name.strip()) and not (element in SIZED and HEIGHTS.fullmatch(name.strip())):
+            return True
+        if not VALUES.fullmatch(value) or any(float(number) * UNITS.get(unit.lower(), LARGEST + 1) > LARGEST
+                                              for number, unit in NUMBER.findall(re.sub(r"'[^']*'|\"[^\"]*\"|\([^)]*\)", " ", value))):
+            return True
     return False
 
 
@@ -102,28 +115,181 @@ def real_host(text):
     return False
 
 
-def blank_in_quotes(text):
+def without_code(text):
+    """The lines of a note, empty where they are properties or code, and what is written behind its fences."""
+    lines, infos = re.split(r"\r\n?|\n", text.removeprefix("\ufeff")), []
+    kept, start = [], 0
+    if lines[0].rstrip() == "---" and "---" in (ends := [line.rstrip() for line in lines[1:]]):
+        start = ends.index("---") + 2
+        kept = [""] * start
+    fence, items, before = None, False, True  # the open fence, whether there was an item, and whether code could begin
+    for line in lines[start:]:
+        if fence:
+            mark, quotes, in_item = fence
+            inside = line
+            while quotes and (found := QUOTE.match(inside)):
+                inside, quotes = inside[found.end():], quotes - 1
+            if not quotes and not (in_item and inside.strip() and inside[0] not in " \t"):
+                if (end := inside.strip()) and not end.strip(mark[0]) and len(end) >= len(mark):
+                    fence = None
+                kept.append("")
+                continue
+            fence = None  # what it was in has ended
+        around = MARKS_AROUND.match(line)[0]
+        items = items or bool(ITEM.search(around))
+        rest = line[len(around):]
+        is_code = before and not items and re.match(r" {4}| {0,3}\t", rest)
+        found = FENCE.match(rest)
+        if found and (items or len(found[1]) < 4) and not is_code:
+            fence = found[2], around.count(">"), bool(ITEM.search(around))
+            infos.append(found[3].strip())
+        kept.append("" if fence or is_code else line)
+        before = is_code or not rest.strip()
+    return kept, infos
+
+
+class Seen:
+    """What of a note is there for sure: its text without code, comments and formulas, and the tags in it."""
+
+    def __init__(self, text):
+        lines, self.infos = without_code(text)
+        self.tags = []  # (is it an end tag, name, attributes, where it begins and ends in `text`)
+        parts, size = [], 0
+
+        def add(part):
+            nonlocal size
+            parts.append(part)
+            size += len(part)
+
+        lines, at = "\n".join(lines), 0
+        for found in INLINE.finditer(lines):
+            add(lines[at:found.start()])
+            at = found.end()
+            if tag := found["tag"] and TAG.fullmatch(found[0]):
+                attributes = {}
+                for name, value in ATTRIBUTES.findall(tag[3]):
+                    attributes.setdefault(name.lower(), value[1:-1] if value[:1] in ("'", '"') and value else value)
+                self.tags.append((bool(tag[1]), tag[2].lower(), attributes, size, size + len(found[0])))
+                add(found[0])
+            elif found["address"]:
+                add(found[0].replace("<", "").replace(">", ""))
+            else:
+                add("<!---->" if found[0].startswith("<!--") else "\0")
+        add(lines[at:])
+        self.text = "".join(parts)
+
+    def starts(self):
+        return [(name, attributes) for is_end, name, attributes, _, _ in self.tags if not is_end]
+
+    def nested(self):
+        """The names of the elements that are around each start tag, and it, as far as they are surely around it."""
+        around, last = [], 0
+        for is_end, name, _, start, end in self.tags:
+            if APART.search(self.text, last, start):
+                around = []
+            last = end
+            same = HEADINGS if name in HEADINGS else {name}
+            if not is_end:
+                yield around, name
+                if name not in VOID:
+                    around = [*around, name]
+            elif places := [at for at, other in enumerate(around) if other in same]:
+                around = around[:places[-1]]
+
+
+def image_of_file(note):
+    if any(name == "img" and attributes.get("src", "").strip().lower().startswith("file:") for name, attributes in note.starts()):
+        return True
+
+    def label(text):
+        return " ".join(text.split()).lower()
+
+    labels = {label(name) for name in TO_FILE.findall(note.text)}
+    return any((address or "").lower().startswith("file:") or not address and label(other or shown) in labels
+               for shown, address, other in IMAGE.findall(note.text))
+
+
+def names_of_the_app(note):
+    for _, attributes in note.starts():
+        classes = attributes.get("class", "").split()
+        if attributes.keys() & DATA or any(name in CLASSES or name.startswith(CLASS_STARTS) for name in classes):
+            return True
+    return False
+
+
+def blank_in_quotes(note):
     """Whether an attribute in raw HTML has a value in quotes with a blank line in it."""
-    text = re.sub(r"\r\n?", "\n", text)
-    text = re.sub(r"^[ \t]*(?:>[ \t]*)+", "", text, flags=re.MULTILINE)  # of quotes, which would end the tag
-    return any(BLANK.search(value) for tag in START_TAG.findall(text) for value in QUOTED.findall(tag))
+    # Without the marks of quotes, which would end the tag.
+    text = re.sub(r"^[ \t]*(?:>[ \t]*)+", "", note.text, flags=re.MULTILINE)
+    return any(BLANK.search(value) for tag in TAG.finditer(text) for _, value in ATTRIBUTES.findall(tag[3]))
 
 
-def too_deep(text):
-    """Whether something could be so deep that the library stops there."""
-    lines = re.split(r"[\r\n]", text)
-    quotes = max(line.count(">") for line in lines)
-    lists = max(len(re.findall(r"(?:[-+*]|\d[.)])(?=[ \t])", line)) for line in lines)
-    links = deepest = 0
-    for char in text:
-        links += (char == "[") - (char == "]" and links > 0)
-        deepest = max(deepest, links)
-    return (quotes >= (CALLOUTS_DEEP if "[!" in text else QUOTES) or lists >= LISTS or deepest >= LINKS
-            or len(re.findall(r"<[a-zA-Z]", text)) >= ELEMENTS)
+def deepest_link(text):
+    """How many links and images are in one another."""
+    deepest, open_ones = 0, []
+    for found in re.finditer(r"\[|\](?=([(\[])?)", text):
+        if found[0] == "[":
+            open_ones.append(0)
+        elif open_ones:
+            depth = open_ones.pop() + bool(found[1])
+            deepest = max(deepest, depth)
+            if open_ones:
+                open_ones[-1] = max(open_ones[-1], depth)
+    return deepest
 
 
-BY_RULE = {"approved: style with other properties": other_style, "approved: quoted value over a blank line": blank_in_quotes,
-           "approved: limit of nesting": too_deep}
+def too_deep(note):
+    """Whether something is so deep that the library stops there."""
+    for line in note.text.split("\n"):
+        around = MARKS_AROUND.match(line)[0]
+        quotes = around.count(">")
+        if quotes > QUOTES or len(around.replace(">", " ").split()) > LISTS and not RULE.fullmatch(line):
+            return True
+    return deepest_link(note.text) > LINKS or any(len(around) >= ELEMENTS for around, name in note.nested() if name not in VOID)
+
+
+def heading_in_heading(note):
+    """Whether a heading starts in another one, of HTML or of Markdown."""
+    if any(name in HEADINGS and HEADINGS & {*around} for around, name in note.nested()):
+        return True
+    lines = [found.span() for found in HEADING_LINE.finditer(note.text)]
+    return any(first < start < end for is_end, name, _, start, _ in note.tags if name in HEADINGS and not is_end for first, end in lines)
+
+
+def link_in_link(note):
+    """Whether a link starts in another one and in a table in that one."""
+    return any(name == "a" and "a" in around and "table" in around[around.index("a"):] for around, name in note.nested())
+
+
+def open_link(note):
+    """Whether a link is not closed around too many blocks. Only paragraphs count that nothing can be around."""
+    links = [(is_end, attributes, start, end) for is_end, name, attributes, start, end in note.tags if name == "a"]
+    if not links or links[-1][0] or "href" not in links[-1][1]:
+        return False
+    _, _, start, end = links[-1]
+    if not re.fullmatch(r"\w.*|", note.text[note.text.rfind("\n", 0, start) + 1:start]):
+        return False
+    return sum(bool(re.match(r"[^\W\d_]", block)) for block in re.split(r"\n(?:[ \t]*\n)+", note.text[end:])[1:]) > BLOCKS_IN_LINK
+
+
+# Every class with its rule, which gets the note as `Seen`. All that is approved is in
+# docs/obsidian-differences.md; about the others nobody has decided yet.
+APPROVED = {
+    **{f"approved: {element}": lambda note, element=element: any(name == element for name, _ in note.starts()) for element in ELEMENTS_LEFT_OUT},
+    "approved: style with other properties": lambda note: any(other_style(name, attributes.get("style", "")) for name, attributes in note.starts()),
+    "approved: image with a file: address": image_of_file,
+    "approved: rel": lambda note: any(name == "a" and "rel" in attributes for name, attributes in note.starts()),
+    "approved: names of the app": names_of_the_app,
+    "approved: id or name of the app": lambda note: any(attributes.get(which, "").startswith(ID_STARTS) for _, attributes in note.starts() for which in ("id", "name")),
+    "approved: name of an image": lambda note: any(name == "img" and "name" in attributes for name, attributes in note.starts()),
+    "approved: embedded base": lambda note: bool(BASE.search(note.text)),
+    "undecided: block with a base": lambda note: any(info.split()[:1] == ["base"] for info in note.infos),
+    "approved: heading in a heading": heading_in_heading,
+    "approved: link in a link with a table between": link_in_link,
+    "approved: link that is not closed": open_link,
+    "approved: quoted value over a blank line": blank_in_quotes,
+    "approved: limit of nesting": too_deep,
+}
 
 
 class LeftOut:
@@ -142,14 +308,15 @@ class LeftOut:
 
 def left_out(text, options):
     """The class of what a note has that must not be in it, or nothing."""
-    for name, pattern in APPROVED.items():
-        if BY_RULE[name](text) if pattern is None else re.search(pattern, text, re.IGNORECASE):
+    note = Seen(text)
+    for name, is_there in APPROVED.items():
+        if is_there(note):
             return name
-    if not options.get("html") and HTML.search(text):
+    if not options.get("html") and HTML.search(note.text):
         return "option: raw HTML"
-    if not options.get("embeds") and EMBED.search(text):
+    if not options.get("embeds") and EMBED.search(note.text):
         return "option: embeds"
-    if ENDLESS.search(text):
+    if ENDLESS.search(note.text):
         return "Obsidian never finishes it"
     if real_host(text):
         return "address of a real host"
@@ -176,7 +343,7 @@ ADDRESSES = ("https://example.com", "http://example.org/a_b_c", "https://example
              "https://example.com/水", "https://example.com.", "https://example.com/a\\_b", "ftp://example.org/x")
 TARGETS = (*ADDRESSES, "Harbour.md", "<Old Mill.md>", "Old%20Mill", "#Here", "Harbour#Boats", "<>", "", "../shared/Harbour.md", "a b", "/x")
 TAGS = ("#boat", "#boat/small", "#Boat", "#1", "#1a", "#a-b_c", "#水", "#boat/", "#", "##boat", "#🙂", "#a.b", "#é")
-LANGUAGES = ("", "", "js", "python", "text", "c++", "mermaidx", "js {1}", "JS", "nosuch", "`", "md")
+LANGUAGES = ("", "", "js", "python", "text", "c++", "mermaidx", "js {1}", "JS", "nosuch", "`", "md", "query")
 FORMULAS = ("x^2", "a_b", r"\frac{1}{2}", " x ", "x ", "1", r"a\$b", "a*b*c", "", r"\text{a}", "x\ny", "{", "a|b")
 DIAGRAMS = ("graph TD\n  a --> b", "flowchart LR\n  a[Lamp] --> b{Tide}", "pie\n  \"a\" : 1\n  \"b\" : 2", "sequenceDiagram\n  a->>b: *hi*", "graph TD",
             "no such", "", "\ngraph TD\n\n  a --> b\n", "graph LR\n  水 --> é")
