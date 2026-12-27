@@ -1399,6 +1399,76 @@ async fn get_note_html_renders_markdown_without_frontmatter() {
     server.server.abort();
 }
 
+/// Otherwise a click could change the hidden line, once the other one has changed.
+#[tokio::test]
+async fn get_note_html_marks_no_task_that_is_there_twice() {
+    for (note, marks) in [
+        ("- [ ] Same\n\n<!--\n- [ ] Same\n-->\n", 0),
+        ("---\nk: |\n- [ ] Same\n---\n\n- [ ] Same\n- [ ] Other\n", 1),
+        ("- [ ] Same\n- [ ] Same\n- [x] Same\n", 1),
+        ("- [ ] Same\n\n```\n- [ ] Same\n```\n", 0),
+        ("- [ ] Same\n", 1),
+    ] {
+        let server = TestServer::with_files(&[("Tasks.md", note)]).await;
+        let response = reqwest::get(server.url("/api/v/test-vault/html/Tasks.md"))
+            .await
+            .unwrap();
+        let body = response.text().await.unwrap();
+        assert_eq!(body.matches("data-toggle-task").count(), marks, "{note}");
+        server.server.abort();
+    }
+}
+
+/// A click on such a box sends the hash and the status back.
+#[tokio::test]
+async fn get_note_html_says_which_task_a_checkbox_is() {
+    let server = TestServer::with_files(&[(
+        "Tasks.md",
+        "---\nk: v\n---\n\n- [ ] a\n- [/] b\n- [x] c\n- [X] d\n- [-] e\n- [ ] `f`\n* [ ] g\n\n<!--\n- [ ] g\n-->\n",
+    )])
+    .await;
+
+    let response = reqwest::get(server.url("/api/v/test-vault/html/Tasks.md"))
+        .await
+        .unwrap();
+    let key = response.headers()["X-Notesmith-Task-Key"]
+        .to_str()
+        .unwrap()
+        .to_string();
+    let body = response.text().await.unwrap();
+
+    let marks: Vec<_> = body
+        .split("<input")
+        .skip(1)
+        .map(|input| {
+            let mark = input.strip_prefix(" data-toggle-task=\"")?;
+            mark.split_once('"').map(|(mark, _)| mark.to_string())
+        })
+        .collect();
+    let task = |line: &str, status: &str| {
+        Some(format!(
+            "{key} {} {status}",
+            notesmith_tasks::task_content_hash(line)
+        ))
+    };
+    assert_eq!(
+        marks,
+        [
+            task("- [ ] a", "done"),
+            task("- [/] b", "done"),
+            task("- [x] c", "todo"),
+            task("- [X] d", "todo"),
+            task("- [-] e", "todo"),
+            // The index has no such tasks.
+            None,
+            None,
+        ],
+        "body was: {body}"
+    );
+
+    server.server.abort();
+}
+
 #[tokio::test]
 async fn get_note_html_respects_strict_line_breaks_config() {
     let temp_dir = TempDir::new().unwrap();
