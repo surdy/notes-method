@@ -125,9 +125,7 @@ fn is_written_at_once(kind: Kind) -> bool {
 struct Inner {
     /// What is written now is in one of these.
     is_open: bool,
-    /// The second list is written, and nothing is added to it.
-    is_done: bool,
-    /// In the order in which they first come.
+    /// In the order in which they first come. The second list has those that are there when it starts.
     all: Vec<NodeId>,
     /// Those in the list, and all with their own text. These have a number.
     known: HashMap<NodeId, u32>,
@@ -323,7 +321,6 @@ impl Writer<'_> {
         }
         self.html.push("</ol></section>");
         // What only the second list refers to is not in it, by `large-inputs/boundary-nested-inline-footnotes-300`.
-        self.inner.is_done = true;
         let count = self.inner.all.len();
         if count == 0 {
             return;
@@ -556,7 +553,7 @@ impl Writer<'_> {
     fn add_inner(&mut self, target: NodeId, is_inline: bool) -> Result<(), Refusal> {
         let out_of_memory = |_| Refusal::OutOfMemory;
         let inner = &mut self.inner;
-        if inner.known.contains_key(&target) || (inner.is_done && !is_inline) {
+        if inner.known.contains_key(&target) {
             return Ok(());
         }
         let mut number = 0;
@@ -573,10 +570,8 @@ impl Writer<'_> {
         }
         inner.known.try_reserve(1).map_err(out_of_memory)?;
         inner.known.insert(target, number);
-        if !inner.is_done {
-            inner.all.try_reserve(1).map_err(out_of_memory)?;
-            inner.all.push(target);
-        }
+        inner.all.try_reserve(1).map_err(out_of_memory)?;
+        inner.all.push(target);
         Ok(())
     }
 

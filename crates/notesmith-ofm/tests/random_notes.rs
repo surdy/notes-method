@@ -348,6 +348,41 @@ fn references_in_footnotes_with_their_text() {
         "[inline0:@2-9",
     );
     check(
+        "^[a ^[[^1]] b]\n\n[^1]: d",
+        "<p><sup data-footnote-id=\"fnref-1\" id=\"fnref-1\"><a class=\"footnote-link\" href=\"#fn-1\" data-footref=\"[inline0\">1</a></sup></p>\n\n\n|<li data-footnote-id=\"fn-1\" id=\"fn-1\">a <sup id=\"fnref-2\"><a href=\"#fn-2\">2</a></sup> b<a class=\"footnote-backref footnote-link\" href=\"#fnref-1\">↩︎</a></li>\n<div class=\"footnotes\">\n<hr>\n<ol>\n<li id=\"fn-2\"><sup id=\"fnref-1\"><a href=\"#fn-1\">1</a></sup><a href=\"#fnref-2\" class=\"footnote-backref\">↩</a></li>\n</ol>\n</div>",
+        "[inline0:@2-13, 1:@16-23",
+    );
+    check(
+        "^[[a ^[x]](b)]",
+        "<p><sup data-footnote-id=\"fnref-1\" id=\"fnref-1\"><a class=\"footnote-link\" href=\"#fn-1\" data-footref=\"[inline0\">1</a></sup></p>\n\n\n|<li data-footnote-id=\"fn-1\" id=\"fn-1\"><a href=\"b\" data-href=\"b\" class=\"internal-link\">a <sup id=\"fnref-1\"></sup></a><a href=\"#fn-1\">1</a><a class=\"footnote-backref footnote-link\" href=\"#fnref-1\">↩︎</a></li>\n<div class=\"footnotes\">\n<hr>\n<ol>\n<li id=\"fn-1\">x<a href=\"#fnref-1\" class=\"footnote-backref\">↩</a></li>\n</ol>\n</div>",
+        "[a ^[x]](b)=a x@2-13, [inline0:@2-13",
+    );
+    check(
+        "^[^[a]]\n\n[^01]: c",
+        "<p><sup data-footnote-id=\"fnref-1\" id=\"fnref-1\"><a class=\"footnote-link\" href=\"#fn-1\" data-footref=\"[inline0\">1</a></sup></p>\n\n\n|<li data-footnote-id=\"fn-1\" id=\"fn-1\"><sup id=\"fnref-1\"><a href=\"#fn-1\">1</a></sup><a class=\"footnote-backref footnote-link\" href=\"#fnref-1\">↩︎</a></li>\n<div class=\"footnotes\">\n<hr>\n<ol>\n<li id=\"fn-1\">a<a href=\"#fnref-1\" class=\"footnote-backref\">↩</a></li>\n</ol>\n</div>",
+        "[inline0:@2-6, 01:@9-17",
+    );
+    check(
+        "^[^[a]]\n\n[^1]: c\n[^2]: d",
+        "<p><sup data-footnote-id=\"fnref-1\" id=\"fnref-1\"><a class=\"footnote-link\" href=\"#fn-1\" data-footref=\"[inline0\">1</a></sup></p>\n\n\n|<li data-footnote-id=\"fn-1\" id=\"fn-1\"><sup id=\"fnref-3\"><a href=\"#fn-3\">3</a></sup><a class=\"footnote-backref footnote-link\" href=\"#fnref-1\">↩︎</a></li>\n<div class=\"footnotes\">\n<hr>\n<ol>\n<li id=\"fn-3\">a<a href=\"#fnref-3\" class=\"footnote-backref\">↩</a></li>\n</ol>\n</div>",
+        "[inline0:@2-6, 1:@9-16, 2:@17-24",
+    );
+    check(
+        "^[[^1]]\n\n[^1]: a\n[^1]: b",
+        "<p><sup data-footnote-id=\"fnref-1\" id=\"fnref-1\"><a class=\"footnote-link\" href=\"#fn-1\" data-footref=\"[inline0\">1</a></sup></p>\n\n\n|<li data-footnote-id=\"fn-1\" id=\"fn-1\"><sup id=\"fnref-1\"><a href=\"#fn-1\">1</a></sup><a class=\"footnote-backref footnote-link\" href=\"#fnref-1\">↩︎</a></li>\n<div class=\"footnotes\">\n<hr>\n<ol>\n<li id=\"fn-1\">a<a href=\"#fnref-1\" class=\"footnote-backref\">↩</a></li>\n</ol>\n</div>",
+        "[inline0:@2-6, 1:@9-16, 1:@17-24",
+    );
+    check(
+        "^[[^é b]]",
+        "<p><sup data-footnote-id=\"fnref-1\" id=\"fnref-1\"><a class=\"footnote-link\" href=\"#fn-1\" data-footref=\"[inline0\">1</a></sup></p>\n\n\n|<li data-footnote-id=\"fn-1\" id=\"fn-1\">[^é b]<a class=\"footnote-backref footnote-link\" href=\"#fnref-1\">↩︎</a></li>",
+        "[inline0:@2-8",
+    );
+    check(
+        "^[[^<b>]]\n\n[^<b>]: x",
+        "<p><sup data-footnote-id=\"fnref-1\" id=\"fnref-1\"><a class=\"footnote-link\" href=\"#fn-1\" data-footref=\"[inline0\">1</a></sup></p>\n\n\n|<li data-footnote-id=\"fn-1\" id=\"fn-1\"><sup id=\"fnref-&lt;b&gt;\"><a href=\"#fn-&lt;b&gt;\">&lt;b&gt;</a></sup><a class=\"footnote-backref footnote-link\" href=\"#fnref-1\">↩︎</a></li>\n<div class=\"footnotes\">\n<hr>\n<ol>\n<li id=\"fn-&lt;b&gt;\">x<a href=\"#fnref-%3Cb%3E\" class=\"footnote-backref\">↩</a></li>\n</ol>\n</div>",
+        "[inline0:@2-8, <b>:@11-20",
+    );
+    check(
         "^[[^1] [^2]] [^2]\n\n[^1]: d\n[^2]: e",
         "<p><sup data-footnote-id=\"fnref-1\" id=\"fnref-1\"><a class=\"footnote-link\" href=\"#fn-1\" data-footref=\"[inline0\">1</a></sup> <sup data-footnote-id=\"fnref-2\" id=\"fnref-2\"><a class=\"footnote-link\" href=\"#fn-2\" data-footref=\"2\">2</a></sup></p>\n\n\n|<li data-footnote-id=\"fn-1\" id=\"fn-1\"><sup id=\"fnref-1\"><a href=\"#fn-1\">1</a></sup> <sup id=\"fnref-2\"><a href=\"#fn-2\">2</a></sup><a class=\"footnote-backref footnote-link\" href=\"#fnref-1\">↩︎</a></li>\n<li data-footnote-id=\"fn-2\" id=\"fn-2\"><p>e<a class=\"footnote-backref footnote-link\" href=\"#fnref-2\">↩︎</a></p></li>\n<div class=\"footnotes\">\n<hr>\n<ol>\n<li id=\"fn-1\">d<a href=\"#fnref-1\" class=\"footnote-backref\">↩</a></li>\n<li id=\"fn-2\">e<a class=\"footnote-backref footnote-link\" href=\"#fnref-2\">↩︎</a><a href=\"#fnref-2\" class=\"footnote-backref\">↩</a></li>\n</ol>\n</div>",
         "(^2)@13-17, [inline0:@2-11, 1:@19-26, 2:@27-34",
@@ -1166,5 +1201,14 @@ fn links_in_the_properties() {
         let mut links = metadata.frontmatter_links.iter();
         let found = links.next().map(|it| (&*it.link, &*it.shown));
         assert_eq!(found, expected, "{value:?}");
+    }
+}
+
+#[test]
+fn a_name_that_is_only_an_end_keeps_it() {
+    for (source, name) in [("![[.md]]", ".md"), ("![[a.md]]", "a")] {
+        let note = parse(source).unwrap();
+        let metadata = extract(&note, "a.md", &NoFiles).unwrap();
+        assert_eq!(metadata.unresolved_links, [(name.to_string(), 1)]);
     }
 }
