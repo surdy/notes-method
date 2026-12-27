@@ -259,7 +259,7 @@ that:
 
 Since then, 35 cases, then 121, 85, 127, 133, 195, 538, 221 and 23 more were added to `handwritten`,
 and 41, then 131 to `links`, without a split. `fuzz` has never had one: what a search finds is there
-to be fixed.
+to be fixed. It has 103 from the first round, with seed 323.
 
 The held-back cases are in `$XDG_DATA_HOME/notesmith-parity-held-back`, usually
 `~/.local/share/notesmith-parity-held-back`, or wherever `NOTESMITH_PARITY_HELD_BACK` says. Beside
