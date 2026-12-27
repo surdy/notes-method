@@ -83,8 +83,9 @@ more than one cause:
 
 ## What is left out
 
-`APPROVED` in `generate.py` lists what the maintainer has approved to differ from Obsidian, such as
-`iframe`, `form`, `svg`, `file:` images, styles that are not on its list, and bases. In the corpus each such page has a waiver of its own, which cannot be for a note that does not
+`APPROVED` in `generate.py` lists what the maintainer has approved to differ from Obsidian, and
+[the page about the differences](../../docs/obsidian-differences.md) says why: `iframe`, `form`, `svg`, `file:` images, most styles and others. A block
+with a base is there too, because nobody has decided about it. In the corpus each such page has a waiver of its own, which cannot be for a note that does not
 exist yet. The tests of the library cover these. Whatever is found in the rest has to be fixed.
 
 If more is approved or decided, change the list. That makes other notes from the same seed.

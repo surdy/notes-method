@@ -140,9 +140,10 @@ class Generate(unittest.TestCase):
             '<b id="__a">': "approved: id or name with __",
             '<img src="a" name="b">': "approved: name of an image",
             "<svg>": "approved: svg", "<math>": "approved: math", "</Template>": "approved: template", "<noscript>": "approved: noscript",
-            "<xmp>": "approved: xmp", "<plaintext>": "approved: plaintext", "```base\n": "approved: base as a card", "![[a.base]]": "approved: base as a card",
-            '---\na: "b\n\n  c"\n---\n': "approved: quoted value over a blank line", "\ufeff---\r\na: ['b''\r\n \r\n']": "approved: quoted value over a blank line",
-            ">" * 400: "approved: limit of nesting", "> " * 200 + "[!a]": "approved: limit of nesting", "[a" * 100: "approved: limit of nesting",
+            "<xmp>": "approved: xmp", "<plaintext>": "approved: plaintext", "```base\n": "undecided: block with a base", "![[a.base]]": "approved: embedded base",
+            '<div title="a\n\nb">c</div>': "approved: quoted value over a blank line", "> <b hidden\r\n> id = 'a\r\n> \r\n> >' x>": "approved: quoted value over a blank line",
+            ">" * 400: "approved: limit of nesting", "> " * 133 + "[!a]": "approved: limit of nesting", "- " * 200: "approved: limit of nesting", "<b>" * 400: "approved: limit of nesting",
+            "[a" * 100: "approved: limit of nesting",
             "![[ ]]": "Obsidian never finishes it",
             "HTTP://a.C": "address of a real host",
             "www.example.co": "address of a real host",
@@ -155,8 +156,12 @@ class Generate(unittest.TestCase):
             self.assertEqual(generate.left_out(text, {}), reason, text)
             self.assertIsNone(generate.left_out(text, everything), text)
         for text in ("a < b", "<https://example.com>", "<lamp@example.com>", "1 <2", "http://a", "www.example.com.", "a@b", "https://a@www.example.org/a.b", "![a](https://example.com)",
-                     '---\na: "b"\n\nc: "d"\n---', '---\na: "b"\n---\n"c\n\nd"', "---\na: it's\n\nb: it's\n---", 'a: "b\n\nc"', ">" * 399, "[a](b)" * 100, "> " * 199 + "[!a]"):
+                     '---\na: "b\n\nc"\n---', 'a="b\n\nc"', ">" * 399, "[a](b)" * 100, "> " * 132 + "[!a]", "- a\n" * 300):
             self.assertIsNone(generate.left_out(text, {}), text)
+
+    def test_a_blank_line_outside_of_a_value_is_no_reason(self):
+        for text in ('<b title="a\nb">\n\n"c"', '<b title="a">\n\n<i title="b">', '<b title="a\n\nb', "<b\n\ntitle='a'>", '<b> = "\n\n"'):
+            self.assertIsNone(generate.left_out(text, {"html": True}), text)
 
     def test_only_styles_that_the_library_keeps(self):
         for element, style in (
