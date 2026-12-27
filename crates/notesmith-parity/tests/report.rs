@@ -417,11 +417,65 @@ fn a_single_note_has_the_same_failures_as_in_a_run() {
             .filter_map(|case| Some((case.id.clone(), case.outcome.difference()?.group.clone())));
         failing.collect()
     };
-    let single = Single::new(&vaults[0], &fake);
+    let used = report::used(&vaults);
+    let single = Single::new(&vaults[0], &fake, &used);
     let cases = vaults[0].documents.iter().map(|note| single.cases(note));
     let one_by_one: Vec<_> = cases.flat_map(|cases| failures(&cases)).collect();
     assert_eq!(one_by_one.len(), 4);
     assert_eq!(one_by_one, failures(&report::run(&vaults, &fake).cases));
+}
+
+/// Has the links as the note has them, and no other.
+struct Links(&'static str);
+
+impl Candidate for Links {
+    fn name(&self) -> &'static str {
+        "links"
+    }
+
+    fn open<'a>(&'a self, _: &'a Vault) -> Box<dyn Renderer + 'a> {
+        Box::new(Links(self.0))
+    }
+}
+
+impl Renderer for Links {
+    fn html(&self, _: &Document, _: bool) -> anyhow::Result<String> {
+        Ok("<p>other</p>".into())
+    }
+
+    fn metadata(&self, _: &Document) -> anyhow::Result<Fields> {
+        Ok(Fields::from([("links".into(), Some(json::parse(self.0)?))]))
+    }
+}
+
+#[test]
+fn what_is_undecided_is_still_a_failure() {
+    let repository = Repository::with(&["a"], |_| b"> >[!n] a\n[[l]]".to_vec());
+    repository.capture(
+        "metadata/a.json",
+        r#"{"cache": {"tags": [1], "links": [{"link": "l", "original": "> >[!n] a\n[[", "position":
+            {"start": {"line": 1, "col": 2, "offset": 12}, "end": {"line": 1, "col": 7, "offset": -1}}}]}}"#,
+    );
+    let vaults = repository.load();
+    let used = report::used(&vaults);
+    let undecided = |links| {
+        let links = Links(links);
+        let single = Single::new(&vaults[0], &links, &used);
+        let cases = single.cases(&vaults[0].documents[0]);
+        assert_eq!(cases.iter().filter(|case| !case.passes()).count(), 4);
+        let undecided = cases
+            .iter()
+            .filter(|case| single.is_undecided(&vaults[0].documents[0], case));
+        undecided.map(|case| case.kind.clone()).collect::<Vec<_>>()
+    };
+    let right = r#"[{"link": "l", "original": "[[l]]", "position": {"start": 10, "end": 15}}]"#;
+    assert_eq!(undecided(right), ["metadata/links"]);
+    // There is another difference in it as well.
+    for (one, other) in [("\"l\"", "\"m\""), ("[[l]]", "[[l]"), ("10", "11")] {
+        let wrong = right.replace(one, other).leak();
+        assert_ne!(wrong, right);
+        assert_eq!(undecided(wrong), [""; 0]);
+    }
 }
 
 #[test]

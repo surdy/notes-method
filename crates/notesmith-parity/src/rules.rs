@@ -312,11 +312,13 @@ pub struct Offsets {
     units: Vec<Option<Place>>,
 }
 
+/// The same point in all ways to count.
 #[derive(Clone, Copy)]
-struct Place {
-    byte: usize,
-    line: usize,
-    column: usize,
+pub struct Place {
+    pub byte: usize,
+    pub unit: usize,
+    pub line: usize,
+    pub column: usize,
 }
 
 impl Offsets {
@@ -329,6 +331,7 @@ impl Offsets {
         let mut units = Vec::with_capacity(file.len() + 1);
         let mut at = Place {
             byte: mark,
+            unit: 0,
             line: 0,
             column: 0,
         };
@@ -337,6 +340,7 @@ impl Offsets {
                 units.push(Some(at));
                 units.extend((1..char.len_utf16()).map(|_| None));
                 at.byte += char.len_utf8();
+                at.unit += char.len_utf16();
                 at.column += char.len_utf16();
                 // A line ends at LF, at CR LF and at a CR without LF, but not at U+2028.
                 if char == '\n' || char == '\r' && file.get(at.byte) != Some(&b'\n') {
@@ -348,6 +352,7 @@ impl Offsets {
                 // Obsidian reads it as one U+FFFD.
                 units.push(Some(at));
                 at.byte += chunk.invalid().len();
+                at.unit += 1;
                 at.column += 1;
             }
         }
@@ -357,6 +362,12 @@ impl Offsets {
 
     fn place(&self, unit: usize) -> Option<Place> {
         self.units.get(unit).copied().flatten()
+    }
+
+    /// `None` in the middle of a character and past the end.
+    pub fn of_byte(&self, byte: usize) -> Option<Place> {
+        let places = self.units.iter().flatten();
+        places.copied().find(|place| place.byte == byte)
     }
 
     /// `None` in the middle of a character and past the end.

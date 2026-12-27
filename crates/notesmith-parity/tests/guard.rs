@@ -157,6 +157,10 @@ fn the_parser_with_anything_that_judges_it_is_refused() {
             CAPTURE,
             KNOWN,
             "crates/notesmith-parity/src/known.rs",
+            "tools/obsidian-parity/partial.py",
+            "tools/obsidian-capture/capture.py",
+            "tools/obsidian-fuzz/look.py",
+            ".github/workflows/ci.yml",
         ] {
             let repo = Repo::new();
             repo.change(&[parser, judge]);
