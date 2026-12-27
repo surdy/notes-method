@@ -3625,6 +3625,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "notesmith-ofm-browser"
+version = "0.1.0"
+dependencies = [
+ "html5ever 0.38.0",
+ "markup5ever_rcdom",
+ "notesmith-ofm",
+]
+
+[[package]]
 name = "notesmith-ops"
 version = "0.1.0"
 dependencies = [

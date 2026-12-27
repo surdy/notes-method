@@ -164,7 +164,11 @@ impl Inlines {
                         let open = place.after(is_image.into());
                         // A link counts before a footnote, by `[^1](b)`, but a reference does not.
                         let is_taken = |kind| {
-                            let is_footnote = kind == Kind::Reference && opening.starts_with(b"[^");
+                            // Nor does that of an image, by captures of `![^[a]][b]` that are not in the corpus yet.
+                            let is_reference =
+                                matches!(kind, Kind::Reference | Kind::ImageReference);
+                            let is_footnote = is_reference
+                                && brackets.is_some_and(|brackets| brackets.starts_with(b"[^"));
                             !is_footnote && tree.has_room(kind)
                         };
                         match self.links.find(&content, open, is_image, is_taken, steps) {

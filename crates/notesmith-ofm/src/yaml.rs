@@ -68,10 +68,8 @@ pub(crate) fn read<'s>(
     let length = yaml.len() as u64;
     steps.allow(budget.steps + budget.steps_per_byte * length);
     let end = document_end(source, yaml.clone(), steps)?;
-    let start = match source.get(yaml.start..end) {
-        Some(text) if text.starts_with('\u{feff}') => yaml.start + 3,
-        _ => yaml.start,
-    };
+    let (start, below) = start_of_document(source.get(yaml.start..end).unwrap_or_default(), steps);
+    let (start, below) = (yaml.start + start, yaml.start + below);
     let mut reader = Reader {
         text: source.get(..end).unwrap_or_default(),
         at: start,
@@ -95,8 +93,46 @@ pub(crate) fn read<'s>(
     if !reader.is_end() {
         return Err(Stop::Malformed);
     }
+    // Beside a `---` there can be no list and no mapping without brackets.
+    if reader.tree.span(root).start < below && reader.tree.is_block(root) {
+        return Err(Stop::Malformed);
+    }
     reader.tree.set_root(root);
     Ok(reader.tree)
+}
+
+/// Behind a byte order mark, and also behind a `---` that follows one, by captures that are not in the corpus yet. Without the mark
+/// that would be the end of the properties. Only comments and blank lines can be before it, also behind marks of their own. The second place is where the line below
+/// it starts, if it is there.
+fn start_of_document(yaml: &str, steps: &mut Steps) -> (usize, usize) {
+    const MARK: char = '\u{feff}';
+    let mut at = 0;
+    for line in yaml.split_inclusive(['\n', '\r']) {
+        steps.add(line.len());
+        let text = line.strip_prefix(MARK);
+        let after = text.and_then(|text| text.strip_prefix("---"));
+        let is_apart = |it: &&str| it.is_empty() || it.starts_with([' ', '\t', '\n', '\r']);
+        if let Some(after) = after.filter(is_apart) {
+            let below = at + line.len();
+            return (below - after.len(), below);
+        }
+        if !is_nothing(text.unwrap_or(line)) {
+            break;
+        }
+        at += line.len();
+    }
+    let mark = if yaml.starts_with(MARK) {
+        MARK.len_utf8()
+    } else {
+        0
+    };
+    (mark, 0)
+}
+
+/// Only white space, or a comment.
+fn is_nothing(line: &str) -> bool {
+    let text = line.trim_start_matches([' ', '\t', '\n', '\r']);
+    text.is_empty() || text.starts_with('#')
 }
 
 /// Where a `...` is, after which there can only be comments and lines with a `%`. A second document is wrong.
@@ -114,10 +150,6 @@ fn document_end(source: &str, yaml: Range<usize>, steps: &mut Steps) -> Read<usi
         let after = |mark| {
             let after = line_end.strip_prefix(mark);
             after.filter(|after: &&str| after.is_empty() || after.starts_with([' ', '\t']))
-        };
-        let is_nothing = |text: &str| {
-            let text = text.trim_start_matches([' ', '\t']);
-            text.is_empty() || text.starts_with('#')
         };
         if end.is_some() {
             if !is_nothing(line_end) && !is_directive(line_end) {

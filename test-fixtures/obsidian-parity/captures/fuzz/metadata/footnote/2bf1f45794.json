@@ -1,0 +1,63 @@
+{
+ "cache": {
+  "footnotes": [
+   {
+    "position": {
+     "start": {"line": 0, "col": 2, "offset": 2},
+     "end": {"line": 0, "col": 8, "offset": 8}
+    },
+    "id": "[inline0"
+   },
+   {
+    "position": {
+     "start": {"line": 2, "col": 0, "offset": 11},
+     "end": {"line": 2, "col": 5, "offset": 16}
+    },
+    "id": "1"
+   }
+  ],
+  "sections": [
+   {
+    "type": "paragraph",
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 0, "col": 9, "offset": 9}
+    }
+   },
+   {
+    "type": "footnoteDefinition",
+    "position": {
+     "start": {"line": 2, "col": 0, "offset": 11},
+     "end": {"line": 2, "col": 5, "offset": 16}
+    }
+   },
+   {
+    "type": "text",
+    "position": {
+     "start": {"line": 3, "col": 0, "offset": 16},
+     "end": {"line": 3, "col": 0, "offset": 16}
+    }
+   },
+   {
+    "type": "element",
+    "position": {
+     "start": {"line": 3, "col": 0, "offset": 16},
+     "end": {"line": 3, "col": 0, "offset": 16}
+    },
+    "id": "1"
+   }
+  ],
+  "blocks": {
+   "1": {
+    "position": {
+     "start": {"line": 3, "col": 0, "offset": 16},
+     "end": {"line": 3, "col": 0, "offset": 16}
+    },
+    "id": "1"
+   }
+  },
+  "v": 2
+ },
+ "resolvedLinks": {},
+ "unresolvedLinks": {}
+}

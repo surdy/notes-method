@@ -1285,3 +1285,375 @@ fn a_name_that_is_only_an_end_keeps_it() {
         assert_eq!(metadata.unresolved_links, [(name.to_string(), 1)]);
     }
 }
+
+/// An address that is all of the first text of its link is not said again, without a label. Below a line only without strict
+/// line breaks, in which a line has a text of its own.
+#[test]
+fn labels_of_links_that_start_with_their_address() {
+    for (source, has_label) in [
+        ("[]()", [false, false]),
+        ("[%%c%%]()", [false, false]),
+        ("[a:b^[]](a:b)", [false, false]),
+        ("[^[]a:b](a:b)", [true, true]),
+        ("[`a:b`](a:b)", [true, true]),
+        ("[a:b\nc](a:b)", [true, false]),
+        ("[a:b  \nc](a:b)", [false, false]),
+        ("[*a:b*](a:b)", [true, true]),
+        ("[a:b*c*](a:b)", [false, false]),
+        ("[*c*a:b](a:b)", [true, true]),
+        ("[a%%c%%:b](a:b)", [true, true]),
+        ("[%%c%%a:b](a:b)", [false, false]),
+        ("[%%c%%`x`]()", [true, true]),
+        ("[a:b[c]](a:b)", [true, true]),
+        ("[a&#58;b](a:b)", [true, true]),
+        ("[a\\:b](a:b)", [true, true]),
+        ("[a:b==c==](a:b)", [false, false]),
+        ("[[c]a:b](a:b)", [true, true]),
+        ("[a:b ![[x]]](a:b)", [true, true]),
+        ("[a:b![[x]]](a:b)", [false, false]),
+        ("[a:b`c`d](a:b)", [false, false]),
+        ("[](a:b)", [true, true]),
+        ("[%%c%%](a:b)", [true, true]),
+        ("[a:b[c][d]](a:b)", [true, true]),
+        ("[a:b[c][]](a:b)", [true, true]),
+        ("[a:b\nc&amp;d](a:b)", [true, false]),
+        ("[a:b\n&amp;](a:b)", [true, false]),
+        ("[a:b\n[c]](a:b)", [true, false]),
+        ("[a:b\\*](a:b)", [false, false]),
+        ("[a:b&amp;](a:b)", [false, false]),
+        ("[a:b?c&d][x]\n\n[x]: a:b?c&d", [false, false]),
+        ("[a:b*c*][x]\n\n[x]: a:b", [false, false]),
+    ] {
+        let label = |strict| page(source, strict).contains(" aria-label=");
+        assert_eq!([label(true), label(false)], has_label, "{source:?}");
+    }
+}
+
+/// The text of a footnote starts at `^[`, also behind a `!`, and no image does.
+#[test]
+fn a_reference_behind_an_exclamation_mark() {
+    for (source, expected) in [
+        (
+            "![^a][b]\n\n[b]: c",
+            "<p>!<sup><a class=\"footnote-link\" data-footref=\"a\">a</a></sup><a href=\"c\" aria-label=\"c\" data-tooltip-position=\"top\">b</a></p>",
+        ),
+        (
+            "![^[a]][b]\n\n[b]: c",
+            "<p>!<sup><a class=\"footnote-link\" data-footref=\"[a\">[a</a></sup>]<a href=\"c\" aria-label=\"c\" data-tooltip-position=\"top\">b</a></p>",
+        ),
+        (
+            "![^[a]][]\n\n[^[a]]: c",
+            "<p>!<sup><a class=\"footnote-link\" data-footref=\"[a\">[a</a></sup>][]</p>\n<p><sup><a class=\"footnote-link\" data-footref=\"[a\">[a</a></sup>]: c</p>",
+        ),
+        (
+            "![^ a][b]\n\n[b]: c",
+            "<p>![^ a]<a href=\"c\" aria-label=\"c\" data-tooltip-position=\"top\">b</a></p>",
+        ),
+    ] {
+        assert_eq!(page(source, true), expected, "{source:?}");
+        assert_eq!(page(source, false), expected, "{source:?}");
+    }
+}
+
+/// A comment that is not shown is still a part of a footnote in the second list.
+#[test]
+fn comments_below_a_definition_of_a_footnote() {
+    for (source, expected) in [
+        (
+            "a[^1] b^[c[^1]]\n\n[^1]: d\n%%\ne",
+            "<p>a<sup data-footnote-id=\"fnref-1\" id=\"fnref-1\"><a class=\"footnote-link\" href=\"#fn-1\" data-footref=\"1\">1</a></sup> b<sup data-footnote-id=\"fnref-2\" id=\"fnref-2\"><a class=\"footnote-link\" href=\"#fn-2\" data-footref=\"[inline1\">2</a></sup></p>\n\n\n|<li data-footnote-id=\"fn-1\" id=\"fn-1\"><p>d</p><a class=\"footnote-backref footnote-link\" href=\"#fnref-1\">↩\u{fe0e}</a></li>\n<li data-footnote-id=\"fn-2\" id=\"fn-2\">c<sup id=\"fnref-1\"><a href=\"#fn-1\">1</a></sup><a class=\"footnote-backref footnote-link\" href=\"#fnref-2\">↩\u{fe0e}</a></li>\n<div class=\"footnotes\">\n<hr>\n<ol>\n<li id=\"fn-1\">\n<p>d</p>\n<a class=\"footnote-backref footnote-link\" href=\"#fnref-1\">↩\u{fe0e}</a>\n<p><a href=\"#fnref-1\" class=\"footnote-backref\">↩</a></p>\n</li>\n</ol>\n</div>",
+        ),
+        (
+            "a[^1] b^[c[^1]]\n\n[^1]: d\n%%\ne\n%%\n\nf",
+            "<p>a<sup data-footnote-id=\"fnref-1\" id=\"fnref-1\"><a class=\"footnote-link\" href=\"#fn-1\" data-footref=\"1\">1</a></sup> b<sup data-footnote-id=\"fnref-2\" id=\"fnref-2\"><a class=\"footnote-link\" href=\"#fn-2\" data-footref=\"[inline1\">2</a></sup></p>\n<p>f</p>\n\n\n|<li data-footnote-id=\"fn-1\" id=\"fn-1\"><p>d</p><a class=\"footnote-backref footnote-link\" href=\"#fnref-1\">↩\u{fe0e}</a></li>\n<li data-footnote-id=\"fn-2\" id=\"fn-2\">c<sup id=\"fnref-1\"><a href=\"#fn-1\">1</a></sup><a class=\"footnote-backref footnote-link\" href=\"#fnref-2\">↩\u{fe0e}</a></li>\n<div class=\"footnotes\">\n<hr>\n<ol>\n<li id=\"fn-1\">\n<p>d</p>\n<a class=\"footnote-backref footnote-link\" href=\"#fnref-1\">↩\u{fe0e}</a>\n<p><a href=\"#fnref-1\" class=\"footnote-backref\">↩</a></p>\n</li>\n</ol>\n</div>",
+        ),
+        (
+            "a^[b[^1]] c[^1]\n\n[^1]: d\n%%\ne",
+            "<p>a<sup data-footnote-id=\"fnref-1\" id=\"fnref-1\"><a class=\"footnote-link\" href=\"#fn-1\" data-footref=\"[inline0\">1</a></sup> c<sup data-footnote-id=\"fnref-2\" id=\"fnref-2\"><a class=\"footnote-link\" href=\"#fn-2\" data-footref=\"1\">2</a></sup></p>\n\n\n|<li data-footnote-id=\"fn-1\" id=\"fn-1\">b<sup id=\"fnref-1\"><a href=\"#fn-1\">1</a></sup><a class=\"footnote-backref footnote-link\" href=\"#fnref-1\">↩\u{fe0e}</a></li>\n<li data-footnote-id=\"fn-2\" id=\"fn-2\"><p>d</p><a class=\"footnote-backref footnote-link\" href=\"#fnref-2\">↩\u{fe0e}</a></li>\n<div class=\"footnotes\">\n<hr>\n<ol>\n<li id=\"fn-1\">\n<p>d</p>\n<a class=\"footnote-backref footnote-link\" href=\"#fnref-2\">↩\u{fe0e}</a>\n<p><a href=\"#fnref-1\" class=\"footnote-backref\">↩</a></p>\n</li>\n</ol>\n</div>",
+        ),
+        (
+            "a b^[c[^1]]\n\n[^1]: d\n%%\ne",
+            "<p>a b<sup data-footnote-id=\"fnref-1\" id=\"fnref-1\"><a class=\"footnote-link\" href=\"#fn-1\" data-footref=\"[inline0\">1</a></sup></p>\n\n\n|<li data-footnote-id=\"fn-1\" id=\"fn-1\">c<sup id=\"fnref-1\"><a href=\"#fn-1\">1</a></sup><a class=\"footnote-backref footnote-link\" href=\"#fnref-1\">↩\u{fe0e}</a></li>\n<div class=\"footnotes\">\n<hr>\n<ol>\n<li id=\"fn-1\">\n<p>d</p>\n<p><a href=\"#fnref-1\" class=\"footnote-backref\">↩</a></p>\n</li>\n</ol>\n</div>",
+        ),
+        (
+            "a[^1]\n\n[^1]: d\n%%\ne",
+            "<p>a<sup data-footnote-id=\"fnref-1\" id=\"fnref-1\"><a class=\"footnote-link\" href=\"#fn-1\" data-footref=\"1\">1</a></sup></p>\n\n\n|<li data-footnote-id=\"fn-1\" id=\"fn-1\"><p>d</p><a class=\"footnote-backref footnote-link\" href=\"#fnref-1\">↩\u{fe0e}</a></li>",
+        ),
+        (
+            "a[^1] b^[c[^1]]\n\n[^1]: %%\nd",
+            "<p>a<sup data-footnote-id=\"fnref-1\" id=\"fnref-1\"><a class=\"footnote-link\" href=\"#fn-1\" data-footref=\"1\">1</a></sup> b<sup data-footnote-id=\"fnref-2\" id=\"fnref-2\"><a class=\"footnote-link\" href=\"#fn-2\" data-footref=\"[inline1\">2</a></sup></p>\n\n\n|<li data-footnote-id=\"fn-1\" id=\"fn-1\"><a class=\"footnote-backref footnote-link\" href=\"#fnref-1\">↩\u{fe0e}</a></li>\n<li data-footnote-id=\"fn-2\" id=\"fn-2\">c<sup id=\"fnref-1\"><a href=\"#fn-1\">1</a></sup><a class=\"footnote-backref footnote-link\" href=\"#fnref-2\">↩\u{fe0e}</a></li>\n<div class=\"footnotes\">\n<hr>\n<ol>\n<li id=\"fn-1\">\n<a class=\"footnote-backref footnote-link\" href=\"#fnref-1\">↩\u{fe0e}</a>\n<p><a href=\"#fnref-1\" class=\"footnote-backref\">↩</a></p>\n</li>\n</ol>\n</div>",
+        ),
+    ] {
+        assert_eq!(page(source, true), expected, "{source:?}");
+    }
+}
+
+/// White space of JavaScript at the end of the name of a language is not in its class.
+#[test]
+fn languages_that_end_with_white_space() {
+    for (source, class) in [
+        ("```\u{a0}\nx\n```", "language- language-none is-loaded"),
+        (
+            "```\u{a0}a\nx\n```",
+            "language-&nbsp;a language-none is-loaded",
+        ),
+        ("```a\u{a0}\nx\n```", "language-a is-loaded"),
+        ("```a\u{a0}b\nx\n```", "&nbsp;b language-a is-loaded"),
+        (
+            "```\u{a0}\u{a0}\nx\n```",
+            "language- language-none is-loaded",
+        ),
+        ("```\u{3000}\nx\n```", "language- language-none is-loaded"),
+        (
+            "```é\u{a0}b\nx\n```",
+            "language-é&nbsp;b language-none is-loaded",
+        ),
+        ("```é\u{a0}\nx\n```", "language-é language-none is-loaded"),
+        (
+            "```é\u{3000}b\nx\n```",
+            "language-é\u{3000}b language-none is-loaded",
+        ),
+        ("```\u{feff}\nx\n```", "language- language-none is-loaded"),
+        (
+            "```é\u{feff}b\nx\n```",
+            "language-é\u{feff}b language-none is-loaded",
+        ),
+        ("```\u{a0} a\nx\n```", "language- language-none is-loaded"),
+        (
+            "```{\u{a0}}\nx\n```",
+            "language-{&nbsp;} language-none is-loaded",
+        ),
+        (
+            "```\u{a0}\u{a0}é\nx\n```",
+            "language-&nbsp;&nbsp;é language-none is-loaded",
+        ),
+    ] {
+        let page = page(source, true);
+        let code = page.split_once("<code").unwrap().1;
+        let found = code
+            .split_once("class=\"")
+            .map(|(_, rest)| rest.split_once('"').unwrap().0);
+        assert_eq!(found.unwrap_or_default(), class, "{source:?}");
+    }
+}
+
+/// Behind a byte order mark, a `---` starts the document in the properties, and does not end them.
+#[test]
+fn byte_order_marks_in_the_properties() {
+    for (source, expected) in [
+        ("---\n\u{feff}---\nb: 2\n---\nx", Some("b")),
+        ("---\n\u{feff}---\n:\n---", Some("")),
+        ("---\n\u{feff}---\n---\nx", None),
+        ("---\n\u{feff}--- \nb: 2\n---\nx", Some("b")),
+        ("---\n\u{feff}--- \n:\n---", Some("")),
+        ("---\n\u{feff}--- \n---\nx", None),
+        ("---\n\u{feff}---\t\nb: 2\n---\nx", Some("b")),
+        ("---\n\u{feff}---\t\n:\n---", Some("")),
+        ("---\n\u{feff}---\t\n---\nx", None),
+        ("---\n\u{feff}--- # c\nb: 2\n---\nx", Some("b")),
+        ("---\n\u{feff}--- # c\n:\n---", Some("")),
+        ("---\n\u{feff}--- # c\n---\nx", None),
+        ("---\n\u{feff}--- a\nb: 2\n---\nx", None),
+        ("---\n\u{feff}--- a\n:\n---", None),
+        ("---\n\u{feff}--- a\n---\nx", None),
+        ("---\n\u{feff}---a\nb: 2\n---\nx", None),
+        ("---\n\u{feff}---a\n:\n---", None),
+        ("---\n\u{feff}---a\n---\nx", None),
+        ("---\n\u{feff} ---\nb: 2\n---\nx", None),
+        ("---\n\u{feff} ---\n:\n---", None),
+        ("---\n\u{feff} ---\n---\nx", None),
+        ("---\n\u{feff}...\nb: 2\n---\nx", None),
+        ("---\n\u{feff}...\n:\n---", None),
+        ("---\n\u{feff}...\n---\nx", None),
+        ("---\n\u{feff}%YAML 1.2\n---\nb: 2\n---\nx", None),
+        ("---\n\u{feff}%YAML 1.2\n---\n:\n---", None),
+        ("---\n\u{feff}%YAML 1.2\n---\n---\nx", None),
+        ("---\n\u{feff}# c\nb: 2\n---\nx", Some("b")),
+        ("---\n\u{feff}# c\n:\n---", Some("")),
+        ("---\n\u{feff}# c\n---\nx", None),
+        ("---\n\u{feff}# c\n---\nb: 2\n---\nx", None),
+        ("---\n\u{feff}# c\n---\n:\n---", None),
+        ("---\n\u{feff}# c\n---\n---\nx", None),
+        ("---\n\u{feff}\n---\nb: 2\n---\nx", None),
+        ("---\n\u{feff}\n---\n:\n---", None),
+        ("---\n\u{feff}\n---\n---\nx", None),
+        ("---\n\u{feff}\nb: 2\n---\nx", Some("b")),
+        ("---\n\u{feff}\n:\n---", Some("")),
+        ("---\n\u{feff}\n---\nx", None),
+        ("---\n\u{feff}\u{feff}---\nb: 2\n---\nx", None),
+        ("---\n\u{feff}\u{feff}---\n:\n---", None),
+        ("---\n\u{feff}\u{feff}---\n---\nx", None),
+        ("---\n\n\u{feff}---\nb: 2\n---\nx", Some("b")),
+        ("---\n\n\u{feff}---\n:\n---", Some("")),
+        ("---\n\n\u{feff}---\n---\nx", None),
+        ("---\n# c\n\u{feff}---\nb: 2\n---\nx", Some("b")),
+        ("---\n# c\n\u{feff}---\n:\n---", Some("")),
+        ("---\n# c\n\u{feff}---\n---\nx", None),
+        ("---\na: 1\n\u{feff}---\nb: 2\n---\nx", None),
+        ("---\na: 1\n\u{feff}---\n:\n---", None),
+        ("---\na: 1\n\u{feff}---\n---\nx", None),
+        ("---\n\u{feff}a: 1\n---\nb: 2\n---\nx", Some("a")),
+        ("---\n\u{feff}a: 1\n---\n:\n---", Some("a")),
+        ("---\n\u{feff}a: 1\n---\n---\nx", Some("a")),
+        ("---\n\u{feff}|\nb: 2\n---\nx", None),
+        ("---\n\u{feff}|\n:\n---", None),
+        ("---\n\u{feff}|\n---\nx", None),
+        ("---\n\u{feff}[a]\nb: 2\n---\nx", None),
+        ("---\n\u{feff}[a]\n:\n---", None),
+        ("---\n\u{feff}[a]\n---\nx", None),
+        (
+            "---\n\u{feff}---\nb: \"[[c]]\"\ntags: [d]\naliases: e\n---\nx",
+            Some("b,tags,aliases"),
+        ),
+        ("---\r\n\u{feff}---\r\nb: 2\r\n---\r\nx", Some("b")),
+        ("---\n\u{feff}--- [a]\n---\nx", None),
+        ("---\n\u{feff}--- {a: 1}\n---\nx", Some("a")),
+        ("---\n\u{feff}--- a: 1\n---\nx", None),
+        ("---\n\u{feff}--- |\n  a\n---\nx", None),
+        ("---\n\u{feff}--- {a: 1,\n  b: 2}\n---\nx", Some("a,b")),
+        ("---\n\u{feff}--- &x\na: 1\n---\nx", Some("a")),
+        ("---\n\u{feff}--- !!map\na: 1\n---\nx", Some("a")),
+        ("---\n\u{feff}--- \"a\"\n---\nx", None),
+        ("---\n\u{feff}---\n\n# c\na: 1\n---\nx", Some("a")),
+        ("---\n\u{feff}---\n...\n\n---\nx", None),
+        ("---\n\u{feff}---\n%A\n---\nx", None),
+        ("---\n\u{feff}# c\n\u{feff}---\na: 1\n---\nx", Some("a")),
+        ("---\r\u{feff}---\ra: 1\r---\rx", Some("a")),
+        ("---\n\n\u{feff}# c\n\u{feff}---\na: 1\n---\nx", Some("a")),
+        ("---\n\n\u{feff}\n\u{feff}---\na: 1\n---\nx", Some("a")),
+        ("---\n\n\u{feff}# c\na: 1\n---\nx", Some("a")),
+        ("---\n\u{feff}---a: 1\n---\nx", Some("---a")),
+        ("---\n\u{feff}---a: 1\nb: 2\n---\nx", Some("---a,b")),
+    ] {
+        assert_eq!(names(source).as_deref(), expected, "{source:?}");
+    }
+}
+
+/// Lists and mappings in brackets that are names, with comments in them.
+#[test]
+fn comments_in_names_in_brackets() {
+    for (name, expected) in [
+        (
+            "[a::: # n\n  , b]",
+            Some("[\n  {\n      \"a::\": # n\n    },\n  b\n]"),
+        ),
+        ("[a, b,&! # n:\n  ]", Some("[\n  a,\n  b,\n  &! # n:\n]")),
+        (
+            "[a: # n\n  , b]",
+            Some("[\n  {\n      a: # n\n    },\n  b\n]"),
+        ),
+        ("[a # n\n  , b]", Some("[\n  a, # n\n  b\n]")),
+        ("[a, # n\n  b]", Some("[\n  a, # n\n  b\n]")),
+        ("[a, b # n\n  ]", Some("[\n  a,\n  b # n\n]")),
+        ("[ # n\n  a]", Some("[\n  # n\n  a\n]")),
+        ("{a: 1 # n\n  }", Some("{\n  a: 1 # n\n}")),
+        ("{a: # n\n  }", Some("{\n  a: # n\n}")),
+        ("[a:: # n\n  ]", Some("[\n  {\n      \"a:\": # n\n    }\n]")),
+        ("[a, &x # n\n  ]", Some("[\n  a,\n  &x # n\n]")),
+        ("[a, ! # n\n  ]", Some("[\n  a,\n  ! \"\" # n\n]")),
+        ("[a, &x # n:\n  ]", Some("[\n  a,\n  &x # n:\n]")),
+        ("[a, & # n\n  ]", None),
+        ("[a, &! # n\n  ]", Some("[\n  a,\n  &! # n\n]")),
+        ("[a, !!str # n\n  ]", Some("[\n  a,\n  !!str \"\" # n\n]")),
+        (
+            "[a: b # n: c\n  ]",
+            Some("[\n  {\n      a: b # n: c\n    }\n]"),
+        ),
+        ("[a, 'b' # n\n  ]", Some("[\n  a,\n  'b' # n\n]")),
+        ("[\"a\" # n\n  , b]", Some("[\n  \"a\", # n\n  b\n]")),
+        (
+            "[a: 1, # n\n  b: 2]",
+            Some("[\n  { a: 1 }, # n\n  { b: 2 }\n]"),
+        ),
+        (
+            "[[a # n\n  ], b]",
+            Some("[\n  [\n      a # n\n    ],\n  b\n]"),
+        ),
+        (
+            "[a, {b: c # n\n  }]",
+            Some("[\n  a,\n  {\n      b: c # n\n    }\n]"),
+        ),
+        (
+            "[a::: # n\n  ]",
+            Some("[\n  {\n      \"a::\": # n\n    }\n]"),
+        ),
+        ("[a::::, b]", Some("[ { \"a:::\": }, b ]")),
+        ("[a:::\n  , b]", Some("[ { \"a::\": }, b ]")),
+        ("[a, &!\n  ]", Some("[ a, &!  ]")),
+        ("[a, &! ]", Some("[ a, &!  ]")),
+        (
+            "[a: # n: m\n  , b]",
+            Some("[\n  {\n      a: # n: m\n    },\n  b\n]"),
+        ),
+        ("[a #n\n  ]", Some("[\n  a #n\n]")),
+        ("[a, b,&! #\n  ]", Some("[\n  a,\n  b,\n  &! #\n]")),
+        ("{a: # n\n  , b: 1}", Some("{\n  a:, # n\n  b: 1\n}")),
+        ("{a: &x # n\n  }", Some("{\n  a: &x # n\n}")),
+        ("{a: 1 # n\n  , b}", Some("{\n  a: 1, # n\n  b\n}")),
+        ("[a: b\n  # n\n  , c]", Some("[\n  { a: b }, # n\n  c\n]")),
+        (
+            "[a: b # n\n  # m\n  , c]",
+            Some("[\n  {\n      a: b # n\n    }, # m\n  c\n]"),
+        ),
+        (
+            "[a: &x # n\n  , c]",
+            Some("[\n  {\n      a: &x # n\n    },\n  c\n]"),
+        ),
+        ("[a: b, # n\n  c]", Some("[\n  { a: b }, # n\n  c\n]")),
+        (
+            "[a: b # n\n  , c # m\n  ]",
+            Some("[\n  {\n      a: b # n\n    },\n  c # m\n]"),
+        ),
+        (
+            "[a: b # n\n  , # m\n  c]",
+            Some("[\n  {\n      a: b # n\n    }, # m\n  c\n]"),
+        ),
+        (
+            "[a: \"b\" # n\n  ]",
+            Some("[\n  {\n      a: \"b\" # n\n    }\n]"),
+        ),
+        (
+            "[{a: b # n\n  }, c]",
+            Some("[\n  {\n      a: b # n\n    },\n  c\n]"),
+        ),
+        ("{a: b\n  # n\n  }", Some("{ a: b }")),
+        ("{a: # n\n  b}", Some("{\n  a:\n    # n\n    b\n}")),
+        (
+            "[a: # n\n  b]",
+            Some("[\n  {\n      a:\n        # n\n        b\n    }\n]"),
+        ),
+        (
+            "[a:\n  # n\n  , b]",
+            Some("[\n  {\n      a: # n\n    },\n  b\n]"),
+        ),
+        (
+            "[? a # n\n  : b]",
+            Some("[\n  {\n      a:\n        # n\n        b\n    }\n]"),
+        ),
+        ("[? a: b # n\n  ]", Some("[\n  {\n      a: b # n\n    }\n]")),
+        ("{a # n\n  }", Some("{\n  a # n\n}")),
+        ("{a # n\n  : b}", Some("{\n  a:\n    # n\n    b\n}")),
+        ("[!!map # n\n  ]", Some("[\n  !!map \"\" # n\n]")),
+        ("{? a # n\n  }", Some("{\n  a # n\n}")),
+        (
+            "[[a: b] # n\n  , c]",
+            Some("[\n  [ { a: b } ], # n\n  c\n]"),
+        ),
+        ("[a: b\n  # n\n  ]", Some("[ { a: b } ]")),
+    ] {
+        let source = format!("---\n? {name}\n: 1\n---\nx");
+        assert_eq!(names(&source).as_deref(), expected, "{name:?}");
+    }
+}
+
+/// Of the properties, if they are ones.
+fn names(source: &str) -> Option<String> {
+    let note = parse(source).unwrap();
+    let metadata = extract(&note, "a.md", &NoFiles).unwrap();
+    let properties = metadata.frontmatter?.properties.ok()?;
+    let names: Vec<_> = properties
+        .iter()
+        .filter_map(|(name, _)| name.text())
+        .collect();
+    Some(names.join(","))
+}
