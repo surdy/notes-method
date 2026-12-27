@@ -14,6 +14,7 @@ import json
 import pathlib
 import queue
 import re
+import resource
 import shutil
 import subprocess
 import sys
@@ -159,6 +160,9 @@ class Judge:
                 like = [] if root == ROOT else ["--like", ROOT]
                 process = subprocess.Popen([*self.command, "--root", root, "failures", "--candidate", CANDIDATE, *like, "--notes", listed],
                                            cwd=ROOT, stdout=subprocess.PIPE, stderr=stderr, stdin=subprocess.DEVNULL, text=True)
+            # No core dumps, which 0 does not say if the system pipes them to a program. A crash would
+            # last as long as writing one, and on a busy machine look like a note that takes too long.
+            resource.prlimit(process.pid, resource.RLIMIT_CORE, (1, 1))
             lines = queue.Queue()
 
             def read():
