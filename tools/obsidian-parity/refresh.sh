@@ -40,6 +40,19 @@ for vault in "$@"; do
     fi
 done
 
+# Obsidian would see what is written to WORK, or what is captured would be deleted with it.
+if [ -n "$work" ]; then
+    mapfile -t all < "$fixtures/vaults.txt"
+    for name in "${fixtures#"$root/"}/captures" "${all[@]}"; do
+        [ -n "$name" ] || continue
+        folder=$(realpath --canonicalize-missing -- "$root/$name")
+        if [[ $work/ == "$folder"/* || $folder/ == "${work%/}"/* ]]; then
+            echo "the work folder $work must be apart from $folder" >&2
+            exit 2
+        fi
+    done
+fi
+
 mkdir -p "$fixtures/captures"
 new=$(mktemp -d "$fixtures/.refresh-XXXXXX")
 trap 'rm -rf "$new"' EXIT
