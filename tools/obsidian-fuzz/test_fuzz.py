@@ -492,6 +492,14 @@ class Rounds(unittest.TestCase):
             self.assertIn(part, report)
         self.assertRegex(report, r"\d+ × address of a real host\n  - `")
 
+    def test_a_pdf_that_does_not_matter_is_gone_before_the_shrinking(self):
+        self.NOTES = ("![[Timetable.pdf#page=1]] @@\n", "-\n")
+        asked = []
+        shrinking = fuzz.shrink.shrink
+        with mock.patch.object(fuzz.shrink, "shrink", lambda jobs, *more, **options: asked.extend(jobs) or shrinking(jobs, *more, **options)):
+            self.fuzz("--embeds")
+        self.assertEqual({text for text, _, _ in asked}, {"![[lamp.png]] @@\n"})
+
     def test_another_round_needs_another_folder(self):
         self.fuzz()
         status, said = self.fuzz("--seed", "2")
