@@ -355,6 +355,11 @@ impl Inlines {
                     add_text(lines, found.from, found.to, tree);
                     tree.close(found.after.at);
                     place = found.after;
+                    // The line ending right behind it goes, by `obsidian-sandbox/Benches/Bicycle stand`. That it does
+                    // if there is a text before it in its line is a guess.
+                    if is_display && content.text(place).is_empty() {
+                        place = content.next_line(place).unwrap_or(place);
+                    }
                     text = place;
                 }
                 [first @ (b'*' | b'_' | b'~'), ..]

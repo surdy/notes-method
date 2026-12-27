@@ -111,11 +111,8 @@ handwritten/autolinks/boundary-bare-between-link-tags.md :: html/strict-off
 handwritten/autolinks/boundary-bare-between-link-tags.md :: html/strict-on
 handwritten/autolinks/boundary-bare-tag-inside.md :: html/strict-off
 handwritten/autolinks/boundary-bare-tag-inside.md :: html/strict-on
-handwritten/byte-order-mark/malformed-marks-two-before-list.md :: metadata/listItems
 handwritten/callouts/boundary-box-title-with-tag-not-closed.md :: html/strict-off
 handwritten/callouts/boundary-box-title-with-tag-not-closed.md :: html/strict-on
-handwritten/callouts/unicode-callout-title-only-no-break-space.md :: html/strict-off
-handwritten/callouts/unicode-callout-title-only-no-break-space.md :: html/strict-on
 handwritten/comments/boundary-percent-marks-closing-tag-then-link.md :: html/strict-off
 handwritten/comments/boundary-percent-marks-closing-tag-then-link.md :: html/strict-on
 handwritten/emphasis/boundary-stars-star-in-attribute.md :: html/strict-off
@@ -126,8 +123,6 @@ handwritten/footnotes/boundary-note-definition-then-html.md :: html/strict-off
 handwritten/footnotes/boundary-note-definition-then-html.md :: html/strict-on
 handwritten/footnotes/boundary-note-inline-with-html-never-closed.md :: html/strict-off
 handwritten/footnotes/boundary-note-inline-with-html-never-closed.md :: html/strict-on
-handwritten/footnotes/boundary-reference-list-in-definition-used-in-inline.md :: html/strict-off
-handwritten/footnotes/boundary-reference-list-in-definition-used-in-inline.md :: html/strict-on
 handwritten/footnotes/malformed-note-definition-after-html.md :: html/strict-off
 handwritten/footnotes/malformed-note-definition-after-html.md :: html/strict-on
 handwritten/headings/boundary-html-inside.md :: html/strict-off
@@ -142,8 +137,6 @@ handwritten/large-inputs/boundary-nested-callout-titles-300.md :: html/strict-of
 handwritten/large-inputs/boundary-nested-callout-titles-300.md :: html/strict-on
 handwritten/large-inputs/boundary-nested-callouts-300.md :: html/strict-off
 handwritten/large-inputs/boundary-nested-callouts-300.md :: html/strict-on
-handwritten/large-inputs/boundary-nested-inline-footnotes-300.md :: html/strict-off
-handwritten/large-inputs/boundary-nested-inline-footnotes-300.md :: html/strict-on
 handwritten/large-inputs/boundary-nested-links-1000.md :: html/strict-off
 handwritten/large-inputs/boundary-nested-links-1000.md :: html/strict-on
 handwritten/large-inputs/boundary-nested-links-1000.md :: metadata/links
@@ -164,26 +157,6 @@ handwritten/links/boundary-picture-other-schemes.md :: html/strict-off
 handwritten/links/boundary-picture-other-schemes.md :: html/strict-on
 handwritten/links/malformed-closing-link-tag-around-link.md :: html/strict-off
 handwritten/links/malformed-closing-link-tag-around-link.md :: html/strict-on
-handwritten/math/malformed-formula-text-behind-mark-in-lazy-line.md :: html/strict-off
-handwritten/math/malformed-formula-text-behind-mark-in-lazy-line.md :: html/strict-on
-handwritten/properties/boundary-property-yaml-comment-with-space-then-key-list.md :: metadata/frontmatter
-handwritten/properties/boundary-property-yaml-comment-with-space-then-key-list.md :: metadata/frontmatterLinks
-handwritten/properties/boundary-property-yaml-comment-with-space-then-key-list.md :: metadata/frontmatterOrder
-handwritten/properties/boundary-property-yaml-comment-with-space-then-key-list.md :: metadata/frontmatterPosition
-handwritten/properties/boundary-property-yaml-dots-then-percent.md :: metadata/frontmatter
-handwritten/properties/boundary-property-yaml-dots-then-percent.md :: metadata/frontmatterLinks
-handwritten/properties/boundary-property-yaml-dots-then-percent.md :: metadata/frontmatterOrder
-handwritten/properties/boundary-property-yaml-dots-then-percent.md :: metadata/frontmatterPosition
-handwritten/properties/malformed-property-yaml-tab-before-comment-then-text-then-key.md :: metadata/frontmatter
-handwritten/properties/malformed-property-yaml-tab-before-comment-then-text-then-key.md :: metadata/frontmatterLinks
-handwritten/properties/malformed-property-yaml-tab-before-comment-then-text-then-key.md :: metadata/frontmatterOrder
-handwritten/properties/malformed-property-yaml-tab-before-comment-then-text-then-key.md :: metadata/frontmatterPosition
-handwritten/properties/malformed-yaml-explicit-key-block-text-with-star.md :: metadata/frontmatter
-handwritten/properties/malformed-yaml-explicit-key-block-text-with-star.md :: metadata/frontmatterLinks
-handwritten/properties/malformed-yaml-explicit-key-block-text-with-star.md :: metadata/frontmatterOrder
-handwritten/properties/malformed-yaml-explicit-key-block-text-with-star.md :: metadata/frontmatterPosition
-handwritten/properties/malformed-yaml-explicit-key-odd-signs-over-lines.md :: metadata/frontmatter
-handwritten/properties/malformed-yaml-explicit-key-odd-signs-over-lines.md :: metadata/frontmatterOrder
 handwritten/properties/malformed-yaml-half-surrogate.md :: metadata/frontmatter
 handwritten/raw-html/boundary-attributes.md :: html/strict-off
 handwritten/raw-html/boundary-attributes.md :: html/strict-on
@@ -575,8 +548,6 @@ links/link-html/tag-picture-name-only.md :: html/strict-off
 links/link-html/tag-picture-name-only.md :: html/strict-on
 links/link-html/tag-picture.md :: html/strict-off
 links/link-html/tag-picture.md :: html/strict-on
-malformed-vault/deeply-nested-footnotes.md :: html/strict-off
-malformed-vault/deeply-nested-footnotes.md :: html/strict-on
 malformed-vault/deeply-nested-quotes.md :: html/strict-off
 malformed-vault/deeply-nested-quotes.md :: html/strict-on
 obsidian-export-vault/Formatting/Comment.md :: html/strict-off
@@ -585,8 +556,6 @@ obsidian-export-vault/Formatting/Diagram.md :: html/strict-off
 obsidian-export-vault/Formatting/Diagram.md :: html/strict-on
 obsidian-export-vault/Formatting/Format your notes.md :: html/strict-off
 obsidian-export-vault/Formatting/Format your notes.md :: html/strict-on
-obsidian-sandbox/Benches/Bicycle stand.md :: html/strict-off
-obsidian-sandbox/Benches/Bicycle stand.md :: html/strict-on
 obsidian-sandbox/Formatting/Comment.md :: html/strict-off
 obsidian-sandbox/Formatting/Comment.md :: html/strict-on
 obsidian-sandbox/Formatting/Diagram.md :: html/strict-off
