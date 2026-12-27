@@ -805,7 +805,7 @@ So `tools/ofm-compare` does not compare a note that has two `$` anywhere, and th
 - **A block ends only at the end of a line**, unlike a comment: at the next such mark with nothing but spaces after it. Text can be before it. With text or a tab after it, it is
   a part of the maths, which then often has all of the note, the quote or the item. That is what Obsidian does. Without an end it does the same.
 - **It needs a line ending behind the line that opens it**, one that belongs to the same block. So a `$$ a` that is all of a callout's title is text, and so is a `$$` in an item with only blank lines below, which are not part of that. An open `%%` needs none.
-- **The line ending behind `$$…$$` in a text goes**, by `obsidian-sandbox/Benches/Bicycle stand`, and with it the white space between them, but not that at the start of the next line (#323).
+- **The line ending behind `$$…$$` in a text goes**, by `obsidian-sandbox/Benches/Bicycle stand`, and with it the white space between them, but not that at the start of the next line, nor a line ending behind the emphasis that it is in, `*$$x$$*` (#323).
 - **After a `<br>`, `$$ x$$` loses its white space at the start**, if it is the next node itself and not in emphasis (#323).
 - **It interrupts** a paragraph and a table, and it ends a quote. But below a line of a list it stays in the item, also without any indentation, and so does what follows it.
 - **Its LaTeX** is what is between the marks, without the spaces after the first one or before the second, and without the line endings next to them. Tabs stay. Each further line loses as many spaces as there are before the first mark, or all if it has fewer.
@@ -1091,7 +1091,6 @@ then.
 |---|---|
 | By the order in the note | Which number has a footnote that is first referred to in a definition above the text? `[^1]: a[^2]`, a blank line, `[^2]: b`, a blank line, `c[^1]` |
 | Both links back stand in the last paragraph of a definition in both lists | One with two paragraphs: `a[^1] b^[c[^1]]` with `[^1]: d`, a blank line, `    e`; and with only `[^1]: [d]: e` |
-| Not the line ending behind an element that ends with `$$…$$` | `*$$x$$*` and `b` below |
 | A `!`, a reference and `[b]` | `![^1][b]` with `[^1]: c` and `[b]: d` |
 
 What wins where Obsidian's own syntax meets the rest, `%%`, `$` and `==` against emphasis, code,
