@@ -267,7 +267,7 @@ fn open_quote(
     tree: &mut Builder,
     steps: &mut Steps,
 ) -> Option<Open> {
-    let count = quote(source, pieces, steps);
+    let count = quote(source, pieces, within.is_ended, steps);
     let (first, below) = pieces.get_mut(..count)?.split_first_mut()?;
     let end = below.last().unwrap_or(first).text_end;
     let lines = within.next..within.next + count;
@@ -371,14 +371,20 @@ fn open_list(
 ///
 /// The list is that of remark-parse 8.0.3, `interruptBlockquote` in `lib/parser.js` with the option
 /// `commonmark`, © Titus Wormer, © Christopher Jeffrey, MIT, see THIRD-PARTY.md.
-pub(crate) fn interrupts_quote(source: &str, lines: &[Piece], steps: &mut Steps) -> bool {
+pub(crate) fn interrupts_quote(
+    source: &str,
+    lines: &[Piece],
+    is_ended: bool,
+    steps: &mut Steps,
+) -> bool {
     let Some(line) = lines.first() else {
         return false;
     };
     let text = line.text(source);
     interrupts_list(text, steps)
-        // Unlike a list, by captures that are not in the corpus yet.
-        || opens_maths(line, source, steps).is_some()
+        // Unlike a list, by captures that are not in the corpus yet. The last line of an item has no line ending in it, by
+        // a trial capture.
+        || ((is_ended || lines.len() > 1) && opens_maths(line, source, steps).is_some())
         || interrupts_with_list(text)
         || interrupts_with_html(text, steps)
         || code_indentation(text).is_some()
