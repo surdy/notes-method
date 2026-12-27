@@ -1062,7 +1062,7 @@ fn embedded_notes_are_closed() {
             "<b><b><b>",
             "<details><summary>",
             "<p>",
-            "<ruby><rt>",
+            "<div><ruby><rt>", "<ruby><rt>",
             "- <u>",
             "> <u>",
             "<script>",
@@ -1131,7 +1131,7 @@ fn embedded_notes_are_closed() {
         "> </blockquote>",
         "<div is=x>",
         "%%",
-        "<col>",
+        "<p>x<rt>y", "<col>",
         "<caption>",
     ];
     for outer in outer {
@@ -1141,6 +1141,7 @@ fn embedded_notes_are_closed() {
             for inner in inner {
                 let notes = [format!("<i></i>{inner}"), String::new()];
                 let page = page_with_notes(&source, &notes);
+                check_safe(&page);
                 assert_eq!(around_notes(&page), around, "{source:?} {inner:?}\n{page}");
             }
         }
@@ -1220,6 +1221,31 @@ fn embedded_html_that_is_too_much_is_a_card() {
     check_safe(&page);
     assert!(page.contains("<b>x</b>") && page.contains("n0.md") && page.contains(" b"));
     assert!(!page.contains("<a"), "{page}");
+
+    // Its HTML takes from the budget of work.
+    let notes = ["<b>x</b> ".repeat(20_000)];
+    let page = page_with_notes(&"![[n0]]\n\n".repeat(300), &notes);
+    assert!(page.matches("markdown-embed-content").count() < 100);
+
+    // Nothing is left of what was written before it was too long, also not where the HTML was. The note itself is
+    // not too long.
+    let page = |start: &str, rest: &str| {
+        let notes = [
+            format!("{start}{}", rest.repeat(40_000 / rest.len())),
+            "<b>x</b>".to_string(),
+        ];
+        let page = write(&source, "a.md", &options, &Notes(&notes)).unwrap();
+        check_safe(&page);
+        page
+    };
+    let expected = page("", "*a* ");
+    assert!(expected.contains("n0.md") && expected.contains("<b>x</b>"));
+    assert_eq!(page("", "<b>x</b>*a* "), expected);
+    // One tag that is longer than the card, so all of that would be HTML of a note.
+    let long = format!("<b title=\"{}\">", "q".repeat(5_000));
+    assert_eq!(page(&long, "*a* "), expected);
+    assert_eq!(page("![[n1]] ", "*a* "), expected);
+    assert_eq!(page("![[n1]] ![[n1]] ", "<i>x</i>*a* "), expected);
 }
 
 /// A browser puts what is in a table, but in no cell, before it, and so also a heading in a heading. Who writes that tree as
@@ -1328,6 +1354,22 @@ fn directions_of_blocks() {
 
 #[test]
 fn tables() {
+    // Those of Markdown have their directions when it is known where the HTML of the note is, and that moves then.
+    let cells = "a | <b onclick=a()>b</b> | c\n-|-|-\n1 | ב <i onclick=a()>c</i> | <u onclick=a()>d</u>\n";
+    let found = page(cells);
+    check_safe(&found);
+    for part in ["<b>b</b>", "<i>c</i>", "<u>d</u>", "dir=\"ltr\"", "dir=\"rtl\""] {
+        assert!(found.contains(part), "{part} {found}");
+    }
+    // Also in an embedded note, and behind it.
+    let source = "a | ![[n0]] | <s onclick=a()>e</s>\n-|-|-\n1 | ![[n1]] | <s onclick=a()>f</s>\n";
+    let found = page_with_notes(source, &[cells.to_string(), "<b>x</b>".to_string()]);
+    check_safe(&found);
+    for part in ["<b>b</b>", "<i>c</i>", "<u>d</u>", "<b>x</b>", "<s>e</s>", "<s>f</s>"] {
+        assert!(found.contains(part), "{part} {found}");
+    }
+    // Nothing starts again for a space there.
+    assert!(page("<div><p><b>a</p><table> <td>b</table>").contains("<table> <tbody>"));
     // A browser moves what does not belong in it.
     check(
         "<table><b>a</b><td>b</table>",
@@ -1393,6 +1435,12 @@ fn directions_of_cells() {
     );
     for (cells, expected) in [
         ("<td>& b", "ltr"),
+        // The tags of a browser are written before and behind the place of a direction.
+        ("<td>a<td><b><div>1</b></div><td>ב<td>c", "ltr auto rtl ltr"),
+        (
+            "<td><b><div>1</b></div><td><i><div>ב</i></div><td>c<td><u><div>2</u></div><td>ב",
+            "auto rtl ltr auto rtl",
+        ),
         ("<td>&<b>b", "ltr"),
         ("<td>&nbsp;ב", "rtl"),
         ("<td>1<table><td>ב</table>a", "rtl rtl"),
@@ -1493,7 +1541,10 @@ fn at_the_bounds_of_a_browser() {
             format!("<div><b>{blocks}x</b>y"),
             format!("<div><b><i>{blocks}x</b>y</i>z"),
             format!("<div><b>{}<div>x</b>y", &between[..count.min(3) * 3]),
+            format!("<div><b><i>{blocks}x</b>{}z", "</div>".repeat(count)),
+            format!("<div><b><i><u>{blocks}x</b>{}z", "</div>".repeat(count)),
             format!("<div><b>{between}{blocks}x</b>y"),
+            format!("<div><b>{between}{blocks}x</b>y{}z", "</div>".repeat(count + 1)),
             format!("<div><p>{same}x</p><p>y</b>z"),
             format!("<div>{same}{blocks}x</b>y</b>z"),
             // Those in a cell or a `marquee` are counted on their own, and any end tag ends a `colgroup`.
@@ -1508,6 +1559,27 @@ fn at_the_bounds_of_a_browser() {
             assert_eq!(shape(&page), shape(&source), "{source}\n{page}");
         }
     }
+    // Only the 3 formats next to a block go on in it. Without the `<b>`, a heading would be right in the one around it.
+    for between in ["<span>", "<span><span><span>", "<u>", "<u><span><span><span>"] {
+        check_safe(&page(&format!("<h2><i><b>{between}<h2></i>x")));
+    }
+}
+
+/// Also with what is written before a block afterwards.
+#[test]
+fn a_page_is_not_longer_than_the_most() {
+    let source = format!("<div><b><i>{}</b></i>x", "<div>".repeat(8));
+    let note = parse(&source).unwrap();
+    let length = page(&source).len();
+    let write = |most_html| {
+        let options = Options {
+            most_html,
+            ..Options::default()
+        };
+        write(&note, "a.md", &options, &NoFiles)
+    };
+    assert!(write(length).is_ok());
+    assert!(write(length - 1).is_err());
 }
 
 /// Of our own bounds.
