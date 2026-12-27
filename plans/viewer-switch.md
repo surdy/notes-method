@@ -73,6 +73,10 @@ A new module, `note-page.ts`, is the only one that builds a page:
 **No step writes the tree as HTML.** A `<div>` in a `<p>` is therefore no problem: browsers allow it in the tree, only their reader of text does not.
 Checked with jsdom and DOMPurify 3.5.2 on the shape of `links/embed-notes/note-in-html-block-with-blank-lines`: the result is Obsidian's tree.
 
+**Limits for the whole answer.** The library has them, but the daemon can be another one. So before anything is put together, the app counts: bytes of the answer (while it is read, not afterwards), parts, tasks, and the
+nodes that cleaning has made so far, over all parts. Beyond a limit it stops and shows the source as text. Starting values are 32 MiB, 5,000 parts, 100,000 tasks and 500,000 nodes. They are guesses, to be set in step 6 so
+that no page of the library with the limits of the daemon reaches them. Only parts that a placeholder asks for are cleaned, so a part that nobody asks for costs nothing.
+
 Depth: a browser stops nesting at 512 when it reads text, and not when nodes are put in. With five parts of 400 levels each a page could be over 2,000 deep. The app counts the
 depth, and where a part would go beyond 500 in total it shows its title as a link instead. (A page of the library today is not deeper than a browser reads.)
 
@@ -102,16 +106,19 @@ The new route reads the file **once**, parses it once, and gives that one `Docum
 
 ```
 GET /api/v/{vault}/page/{path}
-{ "parts": [{"file", "frame", "html"}, …], "key": "…",
+{ "parts": [{"file", "frame", "html"}, …], "key": "…", "hash": "<of the whole file>",
   "tasks": [{"mark": 120, "hash": "…", "alike": 1, "status_char": "/", "group": "open"}, …] }
 or { "refused": "too much HTML" }          // The app shows the source as text, as today.
 
 POST /api/v/{vault}/tasks/toggle           // the route of today
-{ "note_path", "task": {"mark": 120, "hash": "…", "alike": 1}, "status": "done" }
+{ "note_path", "task": {"mark": 120, "hash": "…", "alike": 1, "note_hash": "<of the whole file>"}, "status": "done" }
 ```
 
-- `task` is new beside `task_hash`. With `task`, the daemon goes by `mark_of` inside of `change_note` (`vault/src/change_note.rs:13`), so it looks at the text that it
-  is about to replace, and again on each new try.
+- `task` is new beside `task_hash`. The daemon checks it inside of `change_note` (`vault/src/change_note.rs:13`), so on the text that it is about to replace, and again on each new try:
+  1. **The hash of the whole file** has to be the one that the page was made from. Without this, two equal tasks could be mixed up: with `# A`, `- [ ] pay`, `# B`, `- [ ] pay`, and A and B swapped on disk, place, line and
+     `alike` are all the same, and the click would change the other one.
+  2. Then `mark_of` has to find the box.
+- So any change of the file refuses a click, also one far away from the task. As the page is loaded again after each toggle anyway, that is seldom seen.
 - **On refusal nothing is written**: 409, and the app loads the page again and says "The note has changed, try again."
 - **After each toggle the page is loaded again**, as today (`NoteViewer.svelte:183-196`), because hash and `alike` are other ones. Until then all boxes are off, so that a second click cannot
   use old values. Scroll position and folded callouts must survive that; today neither does.
@@ -120,7 +127,7 @@ POST /api/v/{vault}/tasks/toggle           // the route of today
 ### Toggling by hash stays, on the tree
 
 The editor, the command line (`docs/cli.md:927`) and agents (`ops/src/lib.rs:2436`, `docs/mcp.md:313`) name a task by the hash of its line. They keep that. `toggle_task` gets a new
-inside: of the tasks of `extract`, the one with this hash. None is "not found", more than one is a conflict, as now. So they can change all the new kinds too, except for two on one line. That
+inside: of the tasks of `extract`, the one with this hash. None is "not found", more than one is a conflict, as now: twins stay refused there, because these callers send no hash of the file. So they can change all the new kinds too, except for two on one line. That
 moves the function to `notesmith-vault`, or gives `notesmith-tasks` that crate (it has only `core` today, and there is no circle).
 
 ### `getNote` and the editor: a trap
@@ -133,12 +140,21 @@ daemon. So **`getNote` goes on counting from the body**: the route subtracts, an
 
 - `[task_statuses]` is read into `VaultConfig` (`config/src/vault.rs:11`): `"!" = { label = "Important", group = "open", icon = "…" }`, on top of the defaults (`core/src/task.rs:50-127`). A key has
   to be one character that can be in a box. A wrong entry is a config warning, and the rest counts.
-- Three places have the statuses built in and have to ask that map: `routes/tasks.rs:288-339`, its twin in `ops` (`parse_status_str`, `status_name_for_char`), and `editor/task-markers.ts`. A status of the
+- Two places in the daemon have the statuses built in and have to ask that map: `routes/tasks.rs:288-339` and its twin in `ops` (`parse_status_str`, `status_name_for_char`). A status of the
   user has its label in lower case with `_` as its name, or its character.
-- A change of this setting changes the groups in the database, so it has to index the vault again. The watcher already reports a changed `vault.toml` (`watcher.rs:197`).
-- **What a click does** stays: an open status becomes `[x]`, a done one becomes `[ ]`. `[-]` is in the group "done", so it becomes `[ ]`. Question 1.
-- **What a box shows**: the page says `checked` for all but `[ ]`, as Obsidian does, also for `[/]`. So does today's viewer (`html/src/lib.rs:360`), but the editor shows a dash for the four
-  in-between ones (`ofm-decorations.ts:55-57`). I would let the viewer do as the editor: done is ticked, open is empty, in between has the dash. Statuses of the user go by their group. `data-task` stays for styles. Question 1.
+- A change of this setting changes the groups in the database at once, for all tasks. The group follows from the character, which the database has, so no note has to be read again. The watcher already reports a changed `vault.toml` (`watcher.rs:197`).
+- **Reading view and editor do the same** (decided, number 19 in `docs/obsidian-differences.md`):
+
+  | | Shows | A click makes it |
+  |---|---|---|
+  | `[ ]` | an empty box | `[x]` |
+  | all of the group "done": `[x]`, `[-]`, own ones | a tick | `[ ]` |
+  | everything else: `[/]`, `[b]`, `[?]`, own ones of the group "open" | a dash | `[x]` |
+
+  Today they differ, and neither does that. The page says `checked` for all but `[ ]`, as Obsidian does, and so does today's viewer (`html/src/lib.rs:360`); its clicks are right already. The editor shows the dash only for
+  `/`, `b`, `w`, `h`, a click there makes `[-]` into `[x]` (`nextTaskStatus`, `task-markers.ts:30`), and `[?]` and other unknown characters stay text without a box (`TASK_MARKER_PATTERN`, `:3`).
+- **One function in the app** says box and click for a character and its group, and both ask it. The group comes from the daemon, in `tasks` of the page and of `getNote`. For a line that is just being typed
+  the editor knows none: it goes by the built-in ones, and the box cannot be clicked until the note is saved, as today. `data-task` stays for styles.
 
 ### Inline fields
 
@@ -173,20 +189,20 @@ In #325 only the fields **of tasks** come from the tree. Fields, links and tags 
 | **Properties** are cut off (`html/src/lib.rs:244`) | The page has them as `pre.frontmatter`, hidden. The app takes them out, so that copying and searching in the page do not find them |
 | **Code colours**: `pre > code.language-*` (57–71) | The same, the markup is the same. Runs over all parts. Not on `.frontmatter` |
 | **Copy button**: none | The page has one with an icon. DOMPurify drops the `button` and **leaves the icon behind** (checked). The page removes `.copy-code-button` first, and the app adds a button of its own, which is new and small |
-| **Mermaid**: a block of code, as text | `<div class="mermaid">` with the source. Shown as code, so it looks as today. Drawing it is question 2. If it is ever done: `securityLevel: 'strict'`, in the app, and its SVG cleaned before it goes in |
-| **Maths**: the text with its `$` | `.math` with the LaTeX and without the `$`. The page has to show that it is a formula, or `$x$` would become an x. The app sets it like code. `is-loaded` in the markup says nothing about drawing. Question 2 |
+| **Mermaid**: a block of code, as text | `<div class="mermaid">` with the source. Shown as code, so it looks as today. It stays code for now (decided). If it is ever done: `securityLevel: 'strict'`, in the app, and its SVG cleaned before it goes in |
+| **Maths**: the text with its `$` | `.math` with the LaTeX and without the `$`. The page has to show that it is a formula, or `$x$` would become an x. The app sets it like code. `is-loaded` in the markup says nothing about drawing. Drawing it comes later (decided) |
 | **Dataview** and other languages: code | The same |
 | **Images**: from the web only | `img` with an address of the new route, see below. Web images load as today |
 | **Sound, film**: nothing | `<audio>` and `<video controls>` from the same route |
-| **PDF, canvas, bases**: a link that opens nothing | A card with the name. The library's `pdf-embed` is empty, so the app gives it the look of the card. Question 3 |
-| **Headings**: `#id` goes to an element with that id (157) | Headings have `data-heading` and no id. See "Going to a heading", which is a step of its own. Links to footnotes and to an `id` in the HTML of a note stay as they are, with `CSS.escape`: today an id with an odd letter throws |
+| **PDF, canvas, bases**: a link that opens nothing | A card with the name. The library's `pdf-embed` is empty, so the app gives it the look of the card (decided) |
+| **Headings**: `#id` goes to an element with that id (157) | Headings have `data-heading` and no id. See "Going to a heading", which is a step of its own. Links to footnotes and to an `id` in the HTML of a note stay as they are |
 | **Footnotes** | Ids end with a number that the daemon draws for each page (`Options::footnotes`). Embeds have other ones |
 | **Selecting and copying** text | By the browser, as today. Checkboxes, icons and copy buttons are `user-select: none` |
 | **Copy as HTML** (`commands.ts:255`, `cli/…/copy_html.rs:107`) | **Stays with the old renderer until #327.** Until then the copy can differ from the view. The route `…/html/…` stays for that, and for older desktop apps |
 | **Snippets** in search and lists: the text of the body, no HTML | No change |
 | **Answers of agents** in the chat: `agent/markdown.ts`, with a renderer of its own | No change. Notes that agents write are notes like all others: their raw HTML follows the new rules |
 | **Live Preview** in the editor | No change but for the tasks above. It is a later project |
-| **A note changes on disk**: loads again | Also if an embedded one changes. The page has the file of each part |
+| **A note changes on disk**: the viewer does **not** load again. Only the editor hears of it (`+page.svelte:211-213`); the viewer loads when the path changes (`NoteViewer.svelte:46-56`) | New: it loads again if the note or one that is embedded changes, by the file of each part. Several changes in a short time count as one. Place and folded callouts stay |
 
 ### Files of the vault
 
@@ -194,7 +210,17 @@ In #325 only the fields **of tasks** come from the tree. Fields, links and tags 
 
 - **Only the endings that the library embeds** as image, sound or film, by the same list, so there are not two. Each has a fixed content type; nothing is guessed. Notes, HTML, properties and anything else are 404. SVG is `image/svg+xml`, which runs no
   script inside an `<img>`, and opened alone it has the `INERT` policy (`access.rs:343`), as every answer that is not the app. `nosniff` is already on all answers.
-- The path is checked by what notes go through (`VaultPath::resolve_file`), with a test for each: `..`, links out of the vault, hidden folders, `.notesmith`, `.git`.
+- **Links that the user made in the vault are followed, as they are for notes.** `VaultPath::resolve_file` looks only at the text of the path, on purpose (`core/src/paths.rs:1-39`), and stays as it is. So a picture that is a link
+  to a file outside can be seen. That is for `docs/http-api.md`. The route has a **guard of its own** on top, in this order:
+  1. `resolve_file`: no `..`, none of `.notesmith`, `.obsidian`, `.git`.
+  2. The path has to be **in the vault's list of files**. The list has no hidden files or folders but for notes, which the index has from hidden folders too, and it does not go into folders that are links, like the scan for notes (`vault/src/engine.rs:399-425`, `:500`).
+  3. Open the file, without waiting (a pipe would hang), and then look at **what was opened**, not at the path: it has to be an ordinary file, and its real path has to have an allowed ending and no hidden or reserved
+     folder in it. Inside the vault only the part below the vault counts, or a vault in a hidden folder would have no pictures. The systems can say the path of an open file: `/proc/self/fd` on Linux, `F_GETPATH` on macOS,
+     `GetFinalPathNameByHandle` on Windows **(open:** only read about, not tried**)**. Where that fails, the file is refused.
+- **What remains**: whoever can change the vault while a request is running can decide which picture is sent, by changing a link. It can only be one that passes 3, which a link that stays would reach too. Between check and
+  sending nothing can be swapped, because the open file is what is sent. A file that is itself a second name (hard link) of another cannot be told apart.
+- *Tests:* a link to a picture (sent), to a folder, to a file in `.git`, to a hidden file, to something that is no picture under the name `a.png`, in a circle, to nothing; a folder that is a link; a pipe; `..`; a link that is changed
+  between the list and the opening.
 - `Range` for sound and film, or one cannot jump in them, and WebKit is known to refuse films without it **(open)**. Read in pieces, not into memory. `ETag` from size and time, with `no-cache`.
 - **The access check** (ADR 0028) refuses requests of other pages. In the desktop app the page can be `notesmith-app://` and the daemon `http://127.0.0.1`. An `<img>` sends no `Origin` then, but `Sec-Fetch-Site: cross-site`, which is refused (`access.rs:137-150`, test at
   `:558`). With `crossorigin="anonymous"` it sends one, and the app's is allowed. So the app sets that on all media **with an address of the daemon**, and only there, because most sites do not
@@ -204,6 +230,17 @@ In #325 only the fields **of tasks** come from the tree. Fields, links and tags 
 **Which files there are**: `Files` needs every path of the vault, also of images, but the daemon knows only notes, and the watcher ignores the rest (`watcher.rs:203`). A list per vault is read when
 the first page is asked for, and kept. The watcher marks it as old when any file or folder comes, goes or is renamed. The page after that reads it again, off the async threads. What this takes with 50,000 files has to be measured **(open)**. The texts of embedded
 notes are read from disk, each once per page, by a small store inside the resolver, and it maps the names of `Files` (Unicode form C, spaces for U+00A0) back to the real ones.
+
+### An app that is newer than its daemon
+
+The desktop app can be connected to a daemon that knows no page route. There is a version, `API_SCHEMA_VERSION` (`http/src/lib.rs:25`), but the app takes any difference for a mismatch (`api/core.ts:186`), so raising it would trouble old apps.
+There is also a list of abilities, `GET /api/capabilities` (`docs/http-api.md:152`). It gets `"note_page": 1`, which old apps ignore.
+
+- The app asks once for each connection, and again when it is connected anew. Without the entry, or if the answer says 404, the note is shown by **the old viewer, read only**, and a line above it says that the daemon has to be updated to change tasks here.
+  If the question fails for another reason, that is an error as for any request, and no reason to take the old way.
+- "Read only" means that no box can be clicked. Links, folding and the rest work as before. The editor works as before too.
+- The other way round, an old app with a new daemon, the route `…/html/…` and toggling by hash stay.
+- **The old viewer can go only when** a smallest version of the daemon is decided that the app works with, all versions from there on have `note_page`, and the app says "update the daemon" for older ones instead of showing notes. That is a decision for the maintainer at some release, not a part of #325.
 
 ### Going to a heading
 
@@ -215,12 +252,13 @@ the library finds the place, and the element that starts there gets `data-ns-at`
 | Layer | After the switch, it guarantees |
 |---|---|
 | **The library** (`clean.rs`, `open.rs`, `style.rs`) | The first and complete one. Only listed elements, attributes and schemes (`LINKS`, `MEDIA`). No script, frame, form, `svg`, `math`, `<style>`. `style` only for text, colour, size, space. No name of the app. Each part closed in itself. Bounds: 400 deep, 64 attributes, the length |
-| **`safe-html.ts`** | The second, and it does not rely on the first: a remote daemon can be old or bad. DOMPurify stays. **It gets narrower**: out go frames, MathML, `<style>` (`noteStyles`) and all SVG but the shapes of icons, because the new page has none from a note. That is less code and less to attack |
+| **`safe-html.ts`** | The second, and it does not rely on the first: a remote daemon can be old or bad. DOMPurify stays. **For the new page it is narrower**: out go frames, MathML, `<style>` (`noteStyles`) and all SVG but the shapes of icons, because the new page has none from a note. The old viewer keeps its own rules as long as it is there |
 | — its key | Marks and parts count only with the key of the answer |
 | — its `WeakMap` | Which box is which task is known to no element, so nothing on the page can change it |
 | — its links | No click follows `href` of an internal link. Outside addresses only with the schemes of the list, `rel="noopener noreferrer"`, no `target` |
+| — its limits | For the whole answer: bytes, parts, tasks, nodes (section 1) |
 | — `tooLarge` (210–256) | Stays, for each part. Its bounds are above those of the library, so it can only fire for a daemon that is not ours. It reads the text twice; whether that is felt on pages of many MB is measured in step 5 |
-| **The daemon** | A task by `mark_of`. Files by the rules above. ADR 0028 for who may ask |
+| **The daemon** | A task by the hash of the file and `mark_of`. Files by the rules above. ADR 0028 for who may ask |
 | **CSP** | If all of the above fails, no script runs. **It does not change.** `img-src` and `media-src` allow `http:`, so the route works also for the desktop app |
 | **CSS** | A note cannot draw outside of its area |
 
@@ -245,7 +283,7 @@ All styles of a note are in `NoteViewer.svelte:233-508`; themes only set tokens 
 | `a.wikilink` | `a.internal-link` | same colour |
 | links by `href^="http"` with ↗ | `a.external-link` | |
 | `.callout-note` … `.callout-quote` (13) | `.callout[data-callout="note"]` … | Today the daemon turns `hint` into `tip`. Now the page says `hint`, so each rule lists all names of its type, by the table in `callout.rs`. A test compares the two lists. Unknown ones look like `note` |
-| `.callout-title` with a sign from CSS | `.callout-title` with `.callout-icon` (SVG), `.callout-title-inner`, `.callout-fold` | Question 4 |
+| `.callout-title` with a sign from CSS | `.callout-title` with `.callout-icon` (SVG), `.callout-title-inner`, `.callout-fold` | the drawn icons, in today's colours (decided) |
 | `.callout-body`, hidden by `data-fold` | `.callout-content` | |
 | `.embed`, `.embed-link` | `.internal-embed`, `.embed-title`, `.markdown-embed-content` | new: a line at the left, the title as a link to the note |
 | `img.embed-image` | `.image-embed img` | `width` of `![[a.png\|300]]` works |
@@ -270,23 +308,26 @@ would need docs and a way out, and it lets both pages run in the same tests. It 
 3. **Statuses from `vault.toml`**, for lists, toggling and today's `parse_note`. Useful by itself.
    *Tests:* own, changed and wrong entries; a change of the file changes the groups; the built-in ones as before.
 4. **Files: the route and the list.** Nothing uses it yet.
-   *Tests:* each path that must be refused, `Range`, SVG, content types, access with and without `Origin`; new, renamed and deleted files; times for 50,000 files. A review for security alone.
-5. **The page route and toggling by place.** `task` in the toggle request; `task_hash` as before.
-   *Tests:* page and tasks from one text; a click on each kind of task; refused after a change above, a twin added, its line deleted; line endings `\r\n`; properties; embeds have no marks; refusals as JSON; the time of the slowest pages, about 3 s, does not hold up other requests.
-6. **The app: `note-page.ts`, `note.css`, all of section 3**, behind the hidden setting. Can be two changes: page and cleaning first, then behaviour and look.
-   *Tests:* unit tests with jsdom for putting together, keys, numbers that are wrong; all hostile notes and `read-only-note.spec.ts` on both pages; new hostile ones: classes with `position: fixed`, forged marks and parts, a deep page, a wide one; folding, missing notes, double title, images. The pictures.
+   *Tests:* each path that must be refused, `Range`, SVG, content types, access with and without `Origin`; those of the guard in section 3; new, renamed and deleted files; times for 50,000 files. A review for security alone.
+5. **The page route and toggling by place.** `task` in the toggle request; `task_hash` as before; `note_page` in the abilities.
+   *Tests:* page and tasks from one text; a click on each kind of task; refused after any change of the file: above, a twin added, its line deleted, **two sections with equal tasks swapped**, and a change between two tries of `change_note`; line endings `\r\n`; properties; embeds have no marks; refusals as JSON; the time of the slowest pages, about 3 s, does not hold up other requests.
+6. **The app: `note-page.ts`, `note.css`, all of section 3**, behind the hidden setting. Three changes: (a) the page, cleaning and limits, with the old viewer for a daemon without the route; (b) behaviour and look; (c) loading again after a change on disk, also of an embedded note, for which
+   the event has to reach the viewer. **The boxes of the editor** are a fourth, (d): it needs nothing of the new parser, so it can be reviewed alone, but it hides behind the same setting, so that both views change on one day.
+   *Tests:* unit tests with jsdom for putting together, keys, numbers that are wrong; all hostile notes and `read-only-note.spec.ts` on both pages; new hostile ones: classes with `position: fixed`, forged marks and parts, a deep page, a wide one, 100,000 empty parts, an endless answer; a daemon without the route; **a table with every status, built in, own and unknown, for which reading view and editor show the same box and ask for the same change**; folding, missing notes, double title, images. The pictures.
 7. **The switch.** One change: `parse_note` takes its tasks from the tree, with them index, lists, `getNote` and toggling by hash; `SCHEMA_VERSION` 7 and new ids; the hidden setting is on for all. Docs and a release note.
    *Tests:* one note with every kind of box, for which page, index, lists and the editor must agree; the line in `getNote` with properties; an old database; the vaults of the corpus. By hand: desktop app on Linux and macOS, both kinds of window, a remote vault.
    *Way back:* undo this one change. Databases are filled again, and no note on disk was changed by the switch.
-8. **Cleaning up**, after a release or some days of use: the old viewer code, `duplicate-h1.ts` on text, what `safe-html.ts` does not need any more, the hidden setting. The old route and renderer stay for copying (#327).
+8. **Cleaning up**, after a release or some days of use: the hidden setting and the old way in the editor. **The old viewer stays**, read only, with `duplicate-h1.ts` and its rules in `safe-html.ts`, until the conditions in "An app that is newer than its daemon" are met.
+   The old route and renderer stay for that, for older apps and for copying (#327).
 9. **Going to headings and blocks.** Library first, then app.
 
 1 and 2 come first and in this order. 3 and 4 depend on nothing and can run beside them. 5 needs 1, 3 and 4; 6 needs 5; 7 needs all.
 
 ## 7. Risks
 
-- **Wrong task changed.** The worst that can happen, as it is quiet. Against it: one `Document` for page and tasks, `mark_of`, boxes off until the new page is there, and `getNote` as before. What stays is what the docs of `mark_of` say: a line with the same text at the same place.
-- **The file route** opens more of the vault to whoever can ask the daemon. Those can read all notes today. It must not become a way to files outside.
+- **Wrong task changed.** The worst that can happen, as it is quiet. Against it: one `Document` for page and tasks, the hash of the whole file and `mark_of`, boxes off until the new page is there, and `getNote` as before. By hash alone, equal tasks are refused.
+- **The file route** opens more of the vault to whoever can ask the daemon. Those can read all notes today. Only pictures, sound and films, and outside of the vault only where the user has put a link.
+- **Two viewers for longer.** Each fix for safety in the old one is still needed until it can go.
 - **Numbers in dashboards change**: more tasks, some fewer, other ids and lines. It is approved, but somebody will be surprised. The release note has to be at the top, not in a list.
 - **Speed**: a page can now have the text of many notes. A normal one is short. Not measured: DOMPurify with many parts, the list of files on slow drives, two parsers for each note until #326.
 - **Memory**: a page may be 128 MiB, and a browser needs many times that. The daemon should ask for less; 16 MiB is a guess, to be measured in step 5. Beyond it the note is shown as text.
@@ -295,18 +336,14 @@ would need docs and a way out, and it lets both pages run in the same tests. It 
 - **Metadata has no memory budget** (design, "Metadata needs a budget too"). `extract` does not call `metadata::extract`, so it does not matter here. It does for #326.
 - **People see that things are gone**: frames, `<style>` and SVG in notes. Approved, documented, and new to users at the switch.
 
-## 8. Questions for the user
+## 8. Decided by the user
 
-1. **What does a box of a status in between show and do?** Obsidian ticks every box that is not empty, also `[/]`.
-   The reading view does that too, though a click on it makes it done; the editor shows a dash.
-   *Recommendation:* the dash in both, and clicks as today: `[/]` becomes done, `[-]` counts as done and becomes open. A ticked box for something that is not done, which a click then "ticks", is misleading. It would go on the list of differences.
-2. **Are formulas and diagrams drawn with this change?** They are not today, and Obsidian does it.
-   *Recommendation:* not now. They are shown as code, and each gets an issue afterwards. Both need a large library in the app that turns text of a note into HTML or SVG, which deserves a review of its own.
-3. **PDFs in a note**: a viewer, or a card?
-   *Recommendation:* a card with the name now. A viewer needs a frame or another library, and the rules for frames in the app would have to be loosened. An issue for later.
-4. **Icons of callouts**: Notesmith's signs (✎ ⚡ ❝) or the drawn icons that the new page has, as in Obsidian?
-   *Recommendation:* the drawn ones, in the colours of today. They look the same on all systems, and each type has its own. It is the only visible change to the look that is a choice.
-5. **Does a click on a missing embed offer to create the note**, as with a missing link?
-   *Recommendation:* yes, with the same small window, never at once.
+On 2026-12-27, all five as recommended:
 
-Not a question, but to know: ids and line numbers of tasks in the user's own SQL change once with step 7.
+1. **A status in between has a dash**, in the reading view and in the editor. Clicks as today in the reading view: `[/]` becomes done, `[-]` has a tick and becomes open. A ticked box for something that is not done is misleading.
+2. **Formulas and diagrams stay code for now.** Each gets an issue of its own later. Both need a large library in the app that turns text of a note into HTML or SVG, which deserves a review of its own.
+3. **A PDF file is a card** with its name for now. A viewer needs a frame or another library, and the rules for frames in the app would have to be loosened.
+4. **Callouts have the drawn icons** of the new page, in the colours of today. They look the same on all systems, and each type has its own.
+5. **A click on a missing embed offers to create the note**, in the small window that a missing link has, and never at once.
+
+To know: ids and line numbers of tasks in the user's own SQL change once with step 7.
