@@ -675,21 +675,22 @@ More of the same day:
   `b">c`. It is one capture alone, and does no harm: `>` is escaped, and what stays is
   an attribute.
 
-**Known from trial captures (batch 16, 467 texts that are not in the corpus), and not decided yet.** All three are only about broken or odd HTML:
+Decided on **2026-12-27**, all known from trial captures (batch 16, 467 texts that are not in the corpus):
 
-- **A link in a link with a `marquee` between them.** Obsidian keeps both, and the outer one goes on behind the `marquee`. So it is here, but if
-  something around the `marquee` ends that, the second tag goes, as with a table. (With a table and no cell, Obsidian puts the inner link before
-  the table and ends the outer one there.)
-- **What is in a `select`.** In Obsidian nearly everything stays, also `b`, `div`, `img`, `a`, `button`, `p` and `table`, and so does Markdown in it. `<hr>` and
-  `<optgroup>` end an open `option`. `<input>` and a second `<select>` end the `select`, and the second one goes. Here only `option`, `optgroup` and `hr` stay,
-  and the text of all else. **Could more stay?** Browsers read a `select` in two ways: the newer ones as any other element, those with the rules from before
-  2025 leave out all tags in it but a few. A page would have to be safe for both, as nobody chooses the version of WebKitGTK. Tags that an older browser leaves out come in pairs
-  here, so leaving out both does no harm. But parts of a table are not left out there: in a `select` in a cell, a `<table>` ends the `select`, and end tags whose start was left
-  out before then end what is around it. So all but `table`, its parts, `input`, `select` and `textarea` could probably stay. That needs a test with a browser of
-  each kind first, and until then it is as it is.
-- **What an embedded note cannot have because of the note around it**, see "Embedded notes". In Obsidian the two never reach each other: each is a page of its own, closed at
-  its end, and put in as one finished element. Only in a table without a cell does the embed go before the table, and in a `select` it stays. HTML as text cannot say that, a page in
-  parts can (#325). That is what this step has to reach. The rules here stay for the joined text, as in copy-as-HTML.
+- **A rule for broken HTML**: it may look different from Obsidian wherever that keeps it from affecting anything outside of its place. A new case of
+  the rule needs no question, but it goes on the list in `docs/obsidian-differences.md`. What changes valid HTML, or notes without HTML, is still for the
+  maintainer to decide. The cases, besides the three above:
+  - **A link in a link with a `marquee` between them.** Obsidian keeps both, and the outer one goes on behind the `marquee`. So it is here, but if
+    something around the `marquee` ends that, the second tag goes, as with a table. (With a table and no cell, Obsidian puts the inner link before
+    the table and ends the outer one there.)
+  - **What an embedded note cannot have because of the note around it**, see "Embedded notes". In Obsidian the two never reach each other: each is a page of its
+    own, closed at its end, and put in as one finished element. Only in a table without a cell does the embed go before the table, and in a `select` it stays. HTML as
+    text cannot say that, a page in parts can (#325). That is what this step has to reach. The rules here stay for the joined text, as in copy-as-HTML.
+- **A `select` keeps only `option`, `optgroup` and `hr`**, and the text of all else. In Obsidian nearly everything stays, also `b`, `div`, `img`, `a`, `button`, `p` and
+  `table`, and so does Markdown in it. `<hr>` and `<optgroup>` end an open `option`. `<input>` and a second `<select>` end the `select`, and the second one goes.
+  Why not here: browsers read a `select` in two ways, the newer ones as any other element, those with the rules from before 2025 without most tags in it, and
+  a page has to be safe for both, as nobody chooses the version of WebKitGTK. In a `select` in a cell, a `<table>` ends the `select` for an older one, and end tags whose
+  start it left out before then end what is around it.
 
 **Files of the vault**: the `src` of an image that leads to one gets its address from `Resolver::address`, as an image of
 Markdown does, by `links/link-html/tag-picture` and its two neighbours. So it has none if nobody serves the file. That
@@ -774,7 +775,7 @@ paragraph at the first `div`. **For #325**: whoever hands the page to a browser 
 has the `c` in an `<i>` of its own, behind the card, and a `<p dir="auto"></p>`. It must not do otherwise. If it took a card for one piece, it would believe
 other elements open than a browser does, and those of the note could get out of the page.
 
-A base (`.base`) has a card, where Obsidian has a table with a toolbar (`embed-files/other-base`). That is decided (2026-12-26): the table is a feature of its own.
+A base (`.base`) has a card, where Obsidian has a table with a toolbar (`embed-files/other-base`). That is decided (2026-12-26): the table is a feature of its own. For the same reason a block of code with `base` or `query` is shown as code (2026-12-27).
 
 **Embedded notes**, by `embed-notes`, `embed-sections`, `embed-blocks`, `embed-cycles` and trial captures:
 
