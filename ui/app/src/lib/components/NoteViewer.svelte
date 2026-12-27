@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { tick } from 'svelte';
 	import { reasonOr } from '$lib/api/core';
-	import { createNote, getNote, getNoteHtml, toggleTaskStatus, type NoteTask, type TaskMutationStatus } from '$lib/api';
+	import { createNote, getNote, getNoteHtml, toggleTaskStatus, type TaskMutationStatus } from '$lib/api';
 	import { applySyntaxHighlighting } from '$lib/editor/code-highlighting';
 	import { displayTitleFor } from '$lib/display-title';
 	import TitleHeader from '$lib/components/TitleHeader.svelte';
@@ -11,7 +11,6 @@
 	import { stripFirstH1IfMatchesTitle } from '$lib/duplicate-h1';
 	import { localLink, NOTE_CLASS, noteHtml } from '$lib/safe-html';
 	import { noteTexts } from '$lib/note-text';
-	import { matchTasks } from '$lib/reading-tasks';
 	import { settingsStore } from '$lib/settings.svelte';
 	import { tabStore } from '$lib/tab-store.svelte';
 	import { toastStore } from '$lib/toast-store.svelte';
@@ -20,7 +19,6 @@
 	let html = $state('');
 	let source = $state('');
 	let frontmatter = $state<Record<string, unknown>>({});
-	let tasks = $state<NoteTask[]>([]);
 	let loading = $state(false);
 	let error = $state<string | null>(null);
 	let contentElement = $state<HTMLElement | null>(null);
@@ -50,7 +48,6 @@
 			html = '';
 			source = '';
 			frontmatter = {};
-			tasks = [];
 		}
 	});
 
@@ -73,8 +70,8 @@
 	// The filter disables every checkbox. Those of tasks can be clicked.
 	$effect(() => {
 		void renderedHtml;
-		const matches = contentElement ? matchTasks(contentElement, tasks, source) : new Map();
-		for (const box of matches.keys()) box.disabled = false;
+		const boxes = contentElement?.querySelectorAll<HTMLInputElement>('input[data-toggle-task]');
+		for (const box of boxes ?? []) box.disabled = false;
 	});
 
 	async function loadNote(notePath: string) {
@@ -93,7 +90,6 @@
 			html = htmlRes;
 			source = noteRes.body;
 			frontmatter = noteRes.frontmatter ?? {};
-			tasks = noteRes.tasks ?? [];
 		} catch (cause) {
 			error = cause instanceof Error ? cause.message : 'Failed to load note';
 		} finally {
@@ -190,13 +186,12 @@
 	async function handleTaskToggle(checkbox: HTMLInputElement) {
 		if (!path) return;
 
-		const task = contentElement ? matchTasks(contentElement, tasks, source).get(checkbox) : undefined;
-		if (!task?.content_hash) return;
-
-		const newStatus: TaskMutationStatus = task.status_group === 'done' ? 'todo' : 'done';
+		// The daemon says which line the box is from. HTML in a note cannot have this attribute.
+		const [hash, newStatus] = checkbox.dataset.toggleTask?.split(' ') ?? [];
+		if (!hash || !newStatus) return;
 
 		try {
-			await toggleTaskStatus(vaultStore.currentVault, path, task.content_hash, newStatus);
+			await toggleTaskStatus(vaultStore.currentVault, path, hash, newStatus as TaskMutationStatus);
 			await loadNote(path);
 		} catch (cause) {
 			toastStore.add(reasonOr('Failed to toggle task.', cause), 'error');

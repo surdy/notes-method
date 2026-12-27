@@ -1,4 +1,5 @@
 use std::{
+    collections::HashMap,
     fs,
     path::{Component, Path as StdPath},
 };
@@ -562,7 +563,27 @@ pub async fn render_note_html(
     let html = if query.inline_styles {
         notesmith_html::render_to_html_with_inline_styles_opts(&content, hardbreaks)
     } else {
-        notesmith_html::render_to_html_opts(notesmith_html::strip_frontmatter(&content), hardbreaks)
+        let note = parse_note(&VaultName::new(vault_name), &vault_path, &content);
+        let groups: HashMap<_, _> = note
+            .tasks
+            .into_iter()
+            .filter_map(|task| Some((task.content_hash?, task.status_group)))
+            .collect();
+        // What a click on the box asks for: the hash of the line, and its new status.
+        let mark = |line: &str| {
+            let hash = notesmith_tasks::task_content_hash(line);
+            let status = if groups.get(&hash)?.is_open() {
+                "done"
+            } else {
+                "todo"
+            };
+            Some(format!("{hash} {status}"))
+        };
+        notesmith_html::render_to_html_with_tasks(
+            notesmith_html::strip_frontmatter(&content),
+            hardbreaks,
+            mark,
+        )
     };
     Ok(Html(html))
 }

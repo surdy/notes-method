@@ -1399,6 +1399,54 @@ async fn get_note_html_renders_markdown_without_frontmatter() {
     server.server.abort();
 }
 
+/// A click on such a box sends the hash and the status back.
+#[tokio::test]
+async fn get_note_html_says_which_task_a_checkbox_is() {
+    let server = TestServer::with_files(&[(
+        "Tasks.md",
+        "---\nk: v\n---\n\n- [ ] a\n- [/] b\n- [x] c\n- [X] d\n- [-] e\n- [ ] `f`\n* [ ] g\n\n<!--\n- [ ] g\n-->\n",
+    )])
+    .await;
+
+    let body = reqwest::get(server.url("/api/v/test-vault/html/Tasks.md"))
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+
+    let marks: Vec<_> = body
+        .split("<input")
+        .skip(1)
+        .map(|input| {
+            let mark = input.strip_prefix(" data-toggle-task=\"")?;
+            mark.split_once('"').map(|(mark, _)| mark.to_string())
+        })
+        .collect();
+    let task = |line: &str, status: &str| {
+        Some(format!(
+            "{} {status}",
+            notesmith_tasks::task_content_hash(line)
+        ))
+    };
+    assert_eq!(
+        marks,
+        [
+            task("- [ ] a", "done"),
+            task("- [/] b", "done"),
+            task("- [x] c", "todo"),
+            task("- [X] d", "todo"),
+            task("- [-] e", "todo"),
+            // The index has no such tasks.
+            None,
+            None,
+        ],
+        "body was: {body}"
+    );
+
+    server.server.abort();
+}
+
 #[tokio::test]
 async fn get_note_html_respects_strict_line_breaks_config() {
     let temp_dir = TempDir::new().unwrap();

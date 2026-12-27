@@ -1,10 +1,13 @@
 //! notesmith-html: Comrak-based HTML rendering with OFM extensions
 
 mod guarded;
+mod tasks;
 
 use comrak::Options;
 use regex::Regex;
 use std::sync::LazyLock;
+
+pub use tasks::TASK_ATTRIBUTE;
 
 // Regexes used by the per-render OFM post-processing passes. Compiled once at
 // module init (the ADR 0009-sanctioned form) rather than on every render — the
@@ -197,6 +200,20 @@ pub fn render_to_html_opts(markdown: &str, hardbreaks: bool) -> String {
     let html = convert_highlights(&html);
     let html = convert_extended_tasks(&html);
     convert_callouts(&html)
+}
+
+/// Like [`render_to_html_opts`], and tells of each checkbox which task it is.
+///
+/// `mark` gets the lines that look like a task, without their end. What it returns is the value of
+/// [`TASK_ATTRIBUTE`] on the box that is made from this line, if one is. No other element has it,
+/// whatever HTML is in the note.
+pub fn render_to_html_with_tasks(
+    markdown: &str,
+    hardbreaks: bool,
+    mark: impl Fn(&str) -> Option<String>,
+) -> String {
+    let (marked, words) = tasks::add_words(markdown, mark);
+    tasks::words_to_marks(&render_to_html_opts(&marked, hardbreaks), &words)
 }
 
 /// Render markdown content to a complete HTML document with embedded styles.

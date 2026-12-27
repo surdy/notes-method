@@ -12,7 +12,10 @@ import { API_BASE } from './api/core';
 export const NOTE_CLASS = 'note-html';
 
 /** What the renderer of notesmith-html writes and `NoteViewer` reads. */
-const NOTE_DATA = ['data-target', 'data-task', 'data-callout', 'data-callout-fold', 'data-fold'];
+const NOTE_DATA = [
+	...['data-target', 'data-task', 'data-toggle-task'],
+	...['data-callout', 'data-callout-fold', 'data-fold']
+];
 
 /** Links that open another page or program. The windows of the desktop app have the same list. */
 const OUTSIDE = ['http', 'https', 'mailto', 'tel', 'sms', 'obsidian', 'notesmith', 'zotero'];

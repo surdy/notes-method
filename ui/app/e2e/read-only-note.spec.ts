@@ -10,16 +10,15 @@ test('a task in a read-only note stays as it is, and the reason is shown', async
 			return route.fulfill({ json: [{ name: 'made-up', path: '/x', is_default: true }] });
 		}
 		if (path.includes('/html/')) {
-			const body = '<ul><li><input type="checkbox" disabled=""> One</li></ul>';
-			return route.fulfill({ contentType: 'text/html', body });
+			const box = '<input data-toggle-task="one done" type="checkbox" disabled="">';
+			return route.fulfill({ contentType: 'text/html', body: `<ul><li>${box} One</li></ul>` });
 		}
 		if (path.endsWith('/tasks/toggle')) {
 			return route.fulfill({ status: 403, json: { error: 'note_read_only', message } });
 		}
 		if (path.endsWith('/notes/Note.md')) {
-			const tasks = [{ content: 'One', status: 'todo', content_hash: 'One' }];
 			return route.fulfill({
-				json: { path: 'Note.md', body: '- [ ] One', frontmatter: null, tasks, hash: 'h' }
+				json: { path: 'Note.md', body: '- [ ] One', frontmatter: null, tasks: [], hash: 'h' }
 			});
 		}
 		const notes = [{ path: 'Note.md', title: 'Note', tags: [] }];
