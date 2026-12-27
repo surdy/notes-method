@@ -2001,3 +2001,190 @@ fn lines_in_the_second_list_of_footnotes() {
         assert_eq!(list, Some(expected), "{source:?}");
     }
 }
+
+/// After a line break, maths loses its white space at the start, also line endings. By captures, like all below.
+#[test]
+fn line_endings_in_maths_behind_a_line_break() {
+    for (source, expected) in [
+        ("b\n$\n$", ["\n", ""]),
+        ("$\n$", ["\n", "\n"]),
+        ("b $\n$ c", ["\n", "\n"]),
+        ("b\n$\na$", ["\na", "a"]),
+        ("b\n$a\n$", ["a\n", "a\n"]),
+        ("b\n$\na\n$", ["\na\n", "a\n"]),
+        ("b\n$\n$ c", ["\n", ""]),
+        ("b  \n$\n$", ["", ""]),
+        ("b\n*$\n$*", ["\n", "\n"]),
+        ("# b\n$\n$", ["\n", "\n"]),
+        ("b\n%%c%%$\n$", ["\n", "\n"]),
+        ("b\n $\n$", ["\n", "\n"]),
+        ("b\n$\n\u{a0}a$", ["\n&amp;nbsp;a", "a"]),
+        ("b\n$\n\u{a0}$", ["\n&amp;nbsp;", ""]),
+    ] {
+        for (strict, expected) in [(true, expected[0]), (false, expected[1])] {
+            let page = page(source, strict);
+            let maths = page.split_once(" class=\"$\">").unwrap().1;
+            assert_eq!(
+                maths.split_once("</span>").unwrap().0,
+                expected,
+                "{source:?}"
+            );
+        }
+    }
+}
+
+/// With a line below that makes a heading or a table of it, a line that opens a comment is not in the definition above.
+#[test]
+fn comments_that_could_be_headings_below_a_footnote() {
+    for (source, end, sections) in [
+        ("[^1]:%\n%%\n-", 6, "comment"),
+        ("[^1]:%\n%%\n- a", 9, "list"),
+        ("[^1]:a\n%%\n-", 6, "comment"),
+        ("[^1]: a\n%%\n- b", 10, "list"),
+        ("[^1]: a\n%%\n\n- b", 10, "list"),
+        ("[^1]: a\n%%\nb", 12, ""),
+        ("[^1]: %\n%%\n-", 7, "comment"),
+        ("[^1]:\n%%\n- b", 5, "comment"),
+        ("[^1]: a\n%%\n    - b", 18, ""),
+        ("[^1]: a\n%%\n%%\n- b", 13, "list"),
+        ("[^1]: a\n%% %%\n- b", 13, "list"),
+        ("[^1]: a\n%%\n# b", 10, "heading"),
+        ("[^1]: a\n%%\n> b", 10, "blockquote"),
+        ("[^1]: a\n%%\n```\nb", 10, "code"),
+        ("[^1]: a\n\n%%\n- b", 7, "comment"),
+        ("[^1]: a\n%%\n1. b", 10, "list"),
+        ("[^1]: a\n%%\n---", 7, "comment"),
+        ("[^1]: a\n%%\n[^2]: b", 10, "footnoteDefinition"),
+        ("[^1]: a\nb\n%%\n- c", 12, "list"),
+        ("[^1]:%\n%%", 9, ""),
+        ("[^1]:%\n%%\n", 9, ""),
+        ("[^1]: a\n%%\n-\n- c", 7, "comment"),
+        ("[^1]: a\n%%a|b\n-|-", 7, "comment"),
+        ("[^1]: a\n%%a\n---", 7, "comment"),
+        ("[^1]: a\n%%\n===", 7, "comment"),
+        ("[^1]: a\n%%\n  -", 10, "list"),
+        ("[^1]: a\n%%\n    ---", 18, ""),
+        ("[^1]: a\n%%\n%%\n---", 10, "comment"),
+        ("[^1]: a\n%%\n-\n%%\nb", 7, "comment paragraph"),
+        ("[^1]: a\n%%\n=", 7, "comment"),
+        ("[^1]: a\n  %%\n---", 7, "comment"),
+        ("[^1]: a\n    %%\n---", 14, "thematicBreak"),
+        ("[^1]: a\n    %%\n    ---", 22, ""),
+        ("[^1]: a\n%%\n- -", 10, "list"),
+        ("[^1]: a\n%%\n***", 10, "thematicBreak"),
+        ("[^1]:\n    a\n%%\n-", 11, "comment"),
+    ] {
+        let note = parse(source).unwrap();
+        let metadata = extract(&note, "a.md", &NoFiles).unwrap();
+        assert_eq!(metadata.footnotes[0].position.end.offset, end, "{source:?}");
+        let kinds: Vec<_> = metadata
+            .sections
+            .iter()
+            .skip(1)
+            .map(|it| it.kind.name())
+            .collect();
+        assert_eq!(kinds.join(" "), sections, "{source:?}");
+    }
+}
+
+/// Of two byte order marks the second counts, but all in the first line of a list, a quote or a footnote is found one too early.
+#[test]
+fn places_behind_two_byte_order_marks() {
+    for (source, expected) in [
+        ("\u{feff}\u{feff}- [^a]", "footnoteRefs@2-6 listItems@1-7"),
+        ("\u{feff}- [^a]", "footnoteRefs@2-6 listItems@0-6"),
+        ("\u{feff}\u{feff}- a [^a]", "footnoteRefs@4-8 listItems@1-9"),
+        ("\u{feff}\u{feff}[^a]", "footnoteRefs@1-5"),
+        ("\u{feff}\u{feff}- [[a]]", "links@2-7 listItems@1-8"),
+        ("\u{feff}\u{feff}- #a", "tags@2-4 listItems@1-5"),
+        ("\u{feff}\u{feff}- ^[a]", "footnotes@4-5 listItems@1-7"),
+        ("\u{feff}\u{feff}- [^a] b", "footnoteRefs@2-6 listItems@1-9"),
+        (
+            "\u{feff}\u{feff}- b\n- [^a]",
+            "footnoteRefs@7-11 listItems@1-4 listItems@5-11",
+        ),
+        ("\u{feff}\u{feff}> [^a]", "footnoteRefs@2-6"),
+        ("\u{feff}\u{feff}# [^a]", "footnoteRefs@3-7"),
+        ("\u{feff}\u{feff}\u{feff}- [^a]", "footnoteRefs@4-8"),
+        ("\u{feff}\u{feff}1. [^a]", "footnoteRefs@3-7 listItems@1-8"),
+        ("\u{feff}\u{feff}- ![[a]]", "embeds@2-8 listItems@1-9"),
+        ("\u{feff}\u{feff}- a ^b", "listItems@1-7"),
+        (
+            "\u{feff}\u{feff}- [ ] [^a]",
+            "footnoteRefs@6-10 listItems@1-11",
+        ),
+        (
+            "\u{feff}\u{feff}- - [^a]",
+            "footnoteRefs@4-8 listItems@1-9 listItems@2-8",
+        ),
+        (
+            "\u{feff}\u{feff}- [^a]\n  [^b]",
+            "footnoteRefs@2-6 footnoteRefs@10-14 listItems@1-14",
+        ),
+        ("\u{feff}\u{feff}- a [[b]] c", "links@4-9 listItems@1-12"),
+        ("\u{feff}\u{feff}> - a", "listItems@2-5"),
+        (
+            "\u{feff}\u{feff}- - - a",
+            "listItems@1-8 listItems@2-7 listItems@4-7",
+        ),
+        ("\u{feff}\u{feff}> > [[a]]", "links@4-9"),
+        ("\u{feff}\u{feff}- > [^a]", "footnoteRefs@4-8 listItems@1-9"),
+        ("\u{feff}\u{feff}[^1]: [[a]]", "links@6-11 footnotes@1-12"),
+        ("\u{feff}\u{feff}> [!a] [[b]]", "links@7-12"),
+        ("\u{feff}\u{feff}- %%[[a]]", "links@2-7 listItems@1-10"),
+        ("\u{feff}\u{feff}- %%[[a]]\n%%", "links@2-7 listItems@1-10"),
+        ("\u{feff}\u{feff}%%[[a]]", "links@1-6"),
+        (
+            "\u{feff}\u{feff}- [a]: b",
+            "referenceLinks@2-8 listItems@1-9",
+        ),
+        ("\u{feff}\u{feff}- # [[a]]", "links@4-9 listItems@1-10"),
+        ("\u{feff}\u{feff}- é[[a]]", "links@3-8 listItems@1-9"),
+        (
+            "\u{feff}\u{feff}- - a\n  - b",
+            "listItems@1-12 listItems@2-5 listItems@9-12",
+        ),
+        ("\u{feff}\u{feff}> a\n> [[b]]", "links@7-12"),
+        ("\u{feff}\u{feff}  - [[a]]", "links@4-9 listItems@1-10"),
+        ("\u{feff}\u{feff}-\n  [[a]]", "links@5-10 listItems@1-10"),
+        ("\u{feff}\u{feff}- %%[[a]]%%", "links@4-9 listItems@1-12"),
+        ("\u{feff}\u{feff}[^1]: - a", "footnotes@1-10 listItems@6-9"),
+        (
+            "\u{feff}\u{feff}- a\n\n  [[b]]",
+            "links@8-13 listItems@1-13",
+        ),
+        ("\u{feff}\u{feff}> a ^b", ""),
+        ("\u{feff}\u{feff}- - a ^b", "listItems@1-9 listItems@2-8"),
+        (
+            "\u{feff}\u{feff}[^1]: [a]: b",
+            "footnotes@1-13 referenceLinks@6-12",
+        ),
+        ("\u{feff}\u{feff}> [a]: b", "referenceLinks@2-8"),
+        ("\u{feff}\u{feff}* - [ ] a", "listItems@1-10 listItems@2-9"),
+    ] {
+        let note = parse(source).unwrap();
+        let it = extract(&note, "a.md", &NoFiles).unwrap();
+        let at =
+            |name: &str, it: &Position| format!("{name}@{}-{}", it.start.offset, it.end.offset);
+        let mut found: Vec<_> = it
+            .links
+            .iter()
+            .map(|it| at("links", &it.position))
+            .collect();
+        found.extend(it.embeds.iter().map(|it| at("embeds", &it.position)));
+        found.extend(it.tags.iter().map(|it| at("tags", &it.position)));
+        found.extend(
+            it.footnote_references
+                .iter()
+                .map(|it| at("footnoteRefs", &it.position)),
+        );
+        found.extend(it.footnotes.iter().map(|it| at("footnotes", &it.position)));
+        found.extend(
+            it.reference_links
+                .iter()
+                .map(|it| at("referenceLinks", &it.position)),
+        );
+        found.extend(it.list_items.iter().map(|it| at("listItems", &it.position)));
+        assert_eq!(found.join(" "), expected, "{source:?}");
+    }
+}

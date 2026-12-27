@@ -1658,10 +1658,11 @@ impl Writer<'_> {
             Code::Coloured => return self.html.push_coloured(text),
             // The white space at its start goes after a line break, by captures that are not in the corpus yet.
             Code::Maths if self.trim != Trim::No => {
-                self.trim = Trim::No;
-                return self
-                    .html
-                    .push_maths(text.trim_start_matches(is_white_space));
+                let rest = text.trim_start_matches(is_white_space);
+                if !rest.is_empty() {
+                    self.trim = Trim::No;
+                }
+                return self.html.push_maths(rest);
             }
             Code::Maths => return self.html.push_maths(text),
             Code::Html => return self.html.push_note(text),
@@ -1691,6 +1692,8 @@ impl Writer<'_> {
 
     fn line_ending(&mut self) {
         match self.code {
+            // It is white space at the start too.
+            Code::Maths if self.trim != Trim::No => {}
             Code::Block | Code::Coloured | Code::Maths => self.html.push("\n"),
             Code::Html => self.html.push_note("\n"),
             Code::No if !self.strict => self.line_break(),

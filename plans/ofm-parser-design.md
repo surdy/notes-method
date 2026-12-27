@@ -189,11 +189,12 @@ The syntax is that of remark-parse 8, see "Inlines". From the captures:
   the first in the alphabet. No case can ask for it.
 - **An item before a nested list, after two byte order marks,** ends one character early, if that is in the first line
   (`byte-order-mark/malformed-marks-two-before-list`). Without the list, or with a paragraph below, the end is right
-  (`malformed-start-marks-two-before-one-item`, `…-item-with-paragraph`). So the second mark seems not to count for blocks in
-  the item. **Open**: whether links and tags there are one early too. With two marks before each: `- [[a]] #b`, a line
-  `  - c`; and `- a`, `  b`, `  - c`.
+  (`malformed-start-marks-two-before-one-item`, `…-item-with-paragraph`). So the second mark does not count for what is in
+  the item, and `metadata` says the same: **all that is found in the first line of a list, a quote or a footnote there is one character early** (#323), also the items further in, but not the block itself.
+  The tree has the true places. Obsidian cuts the `data-heading` of `- # [[a]]` out of the note by such a place, and has `[[a]` there. Here it is the text of the heading.
 - **An image may have `data:image/…`**, a link may not. Obsidian writes files of the computer with an address of
   its own, `app://…`. Here **an image with `file:` gets no `src`**, which is decided (2026-12-26, "HTML in notes").
+  **Nor does one with any other `data:`**, such as `![](data:)` and `![](data:a)`, which Obsidian writes as they are (#323). None of them shows a picture, so what may be there stays as short as it is.
 - **An image from elsewhere is loaded when the page is shown**, with `referrerpolicy="no-referrer"`, as Obsidian does
   it. That is decided (2026-12-26): point 4 of "What is decided" below.
 - **For #325: who shows a page must go by `data-href`**, never by the `href` of an `internal-link`. `[a](//example.com/a)`
@@ -979,8 +980,9 @@ remark-parse 8 can read some, but differs, and it is not what these rules are fr
 
 - **A label** goes from `[^` to the first `]`, also behind a backslash. It has at least one character, and no space, tab or line ending. U+00A0 can be in it, and so can `[`, `*` and a backtick.
   Labels are compared in lower case, not without case: `ß` is not `SS`.
-- **`[^a]` is a reference**, whether or not there is something for it, `Document::footnote` knows. A link counts before it, a reference to a link after it. `![^a]` is a `!` and a reference. `[a][^b]` is text, all of it, also if there is a definition of `a` or of `^b`, but `[^a][^b]` is two references.
-- **`[^a]:` starts a definition**, up to three spaces in, and has blocks. It interrupts no paragraph, nor is it one if a line of `=` or `-` below makes it a heading. Of two with the same
+- **`[^a]` is a reference**, whether or not there is something for it, `Document::footnote` knows. A link counts before it, a reference to a link after it. `![^a]` is a `!` and a reference. `[a][^b]` leads nowhere, also if there is a definition of `a` or of `^b`, but `[^a][^b]` is two references.
+- **`[^a]:` starts a definition**, up to three spaces in, and has blocks. It interrupts no paragraph, nor is it one if a line of `=` or `-` below makes it a heading.
+  A line that opens a comment goes on with a definition, but not if the line below makes a heading or a table of it (#323): of `[^1]: a`, `%%`, `---` the comment is a block of its own, with the last line in it. Of two with the same
   label **the last counts**, unlike with links. It can be in a quote, an item, or another definition.
 - **What goes on with a definition:** right below one of its lines, any line that could not end a paragraph, even behind a heading or code. So a list, a quote, a fence or HTML ends it if it is not further in, and so do a table,
   a definition and a heading with a line below. A comment does not. Behind a blank line, or if nothing at all is behind the `:`, not even a space, a line has to be four columns in.
