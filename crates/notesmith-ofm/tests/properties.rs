@@ -404,6 +404,12 @@ fn comments_behind_tabs_and_lines_after_the_end() {
         ("a:\n\t# b\n  \"c\"\nd: 1", r#"{a: "c", d: 1}"#),
         // By the package.
         ("a:\n \t# b\n  c\nd: 1", r#"{a: "c", d: 1}"#),
+        // Not right behind the first tab it does not touch, however far out it is.
+        ("a:\n\t # b\n  c\nd: 1", r#"{a: "c", d: 1}"#),
+        ("a:\n\t\t# b\n  c\nd: 1", r#"{a: "c", d: 1}"#),
+        ("x:\n  a:\n\t #b\n   c\n  d: 1", r#"{x: {a: "c", d: 1}}"#),
+        ("x:\n  a:\n \t\t#b\n   c\n  d: 1", r#"{x: {a: "c", d: 1}}"#),
+        ("a:\n\t # b\n  |\nd: 1", r#"{a: "", d: 1}"#),
         ("x:\n  a:\n   \t# b\n   c\n  d: 1", r#"{x: {a: "c", d: 1}}"#),
         ("a:\n\t# b\n  - c\nd: 1", r#"{a: ["c"], d: 1}"#),
         ("a: 1\n\t# b\nd: 1", "{a: 1, d: 1}"),
