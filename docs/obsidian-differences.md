@@ -71,7 +71,7 @@ Notes come from many places: shared vaults, clipped web pages, agents. Notesmith
 These keep one note from using up memory or time, for the same reason as 12. Normal notes do not reach them. The ones that somebody could notice:
 
 - **The page of a note** is at most 128 MiB, which is about that much text. If it would be larger, or if a note is made so that reading it takes far too long, Notesmith says so instead of showing it.
-- **Embedded notes** of a page together have half of that, and limits on memory and work. One that does not fit is a card with its name, and so are those after it.
+- **Embedded notes** of a page together have half of that, and limits on memory and work. One that does not fit is a card with its name. If the room for the page or the work is used up, those after it are cards too.
 - **Properties** that are nested some hundred deep, or that repeat themselves by references without end, are not read. The rest of the note is.
 - **Links**: one of more than 64 KiB finds no file. With more than 30 accents on one letter, a different way to write the same letters may not be recognized.
 - **HTML in a note**: 400 elements in one another, 64 attributes for an element, and a limit on how often a browser would have to start an element again that was not closed.
