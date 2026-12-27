@@ -22,8 +22,11 @@ use std::fmt::Write;
 use crate::{Alignment, Document, Fold, Kind, NodeId, Refusal, Resolver};
 
 mod embed;
+mod parts;
 
 use embed::Embeds;
+use parts::Parts;
+pub use parts::{MOST_PARTS, Page, Part, write_parts};
 
 /// The settings of Obsidian that change a page.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -89,24 +92,39 @@ pub fn write(
     options: &Options,
     resolver: &dyn Resolver,
 ) -> Result<String, Refusal> {
+    write_with(note, path, options, resolver, None).map(|(html, _)| html)
+}
+
+/// With `parts`, embedded notes go there and not on the page.
+fn write_with(
+    note: &Document,
+    path: &str,
+    options: &Options,
+    resolver: &dyn Resolver,
+    parts: Option<Parts>,
+) -> Result<(String, Option<Parts>), Refusal> {
     let footnotes = Footnotes::of(note)?;
     let text = note.source(note.root());
-    let most = options.most_html.min(MOST_HTML);
+    let others = parts.as_ref().map_or(0, |it| it.others);
+    let whole = options.most_html.min(MOST_HTML);
+    let most = whole.checked_sub(others).ok_or(Refusal::TooMuchHtml)?;
     let context = Context {
         path,
         resolver,
         strict: options.strict_line_breaks,
         ending: options.footnotes,
-        embeds: Embeds::new(path, text, options.footnotes, most),
+        embeds: Embeds::new(path, text, options.footnotes, whole),
         is_in_html: false,
+        parts,
     };
     let mut writer = Writer::new(note, &footnotes, context, Html::new(text.len(), most));
     writer.write_all();
-    let html = writer.html;
-    if html.notes.is_empty() {
-        return html.finish();
-    }
-    html.cleaned(path, resolver, false)
+    let html = if writer.html.notes.is_empty() {
+        writer.html.finish()?
+    } else {
+        writer.html.cleaned(path, resolver, false)?
+    };
+    Ok((html, writer.parts))
 }
 
 /// What a writer has to know besides its note.
@@ -119,6 +137,8 @@ struct Context<'a> {
     embeds: Embeds<'a>,
     /// One of the notes that this one is in has HTML.
     is_in_html: bool,
+    /// Embedded notes are to go there.
+    parts: Option<Parts>,
 }
 
 /// None if the vault has no such file, by `link-markdown/by-reference-embedded`. For one that it has, the address
@@ -178,6 +198,7 @@ struct Writer<'a> {
     html: Html,
     embeds: Embeds<'a>,
     is_in_html: bool,
+    parts: Option<Parts>,
     /// Where this note starts on the page.
     begin: usize,
     code: Code,
@@ -186,8 +207,8 @@ struct Writer<'a> {
     is_after_line: bool,
     /// The last block that ended was a paragraph without its element.
     is_after_bare_text: bool,
-    /// The next paragraph has a checkbox in front of its text, and whether that is checked.
-    with_checkbox: Option<bool>,
+    /// The next paragraph has the checkbox of this mark in front of its text.
+    with_checkbox: Option<NodeId>,
     /// Where the content of the last item starts. A definition is not on the page, so what is after it can be there.
     item: usize,
     /// The link whose element is open.
@@ -274,6 +295,7 @@ impl<'a> Writer<'a> {
             html,
             embeds: context.embeds,
             is_in_html: context.is_in_html,
+            parts: context.parts,
             begin,
             code: Code::No,
             trim: Trim::No,
@@ -646,7 +668,7 @@ impl Writer<'_> {
             return;
         }
         if kind == Kind::TaskMark {
-            self.checkbox(id, text);
+            self.checkbox(id);
             return;
         }
         // A text loses its white space also as the first of what is in the next node, but nothing else does, and no text that is
@@ -777,8 +799,8 @@ impl Writer<'_> {
             Kind::Paragraph if self.is_bare(id) => {}
             Kind::Paragraph => {
                 self.html.push("<p>");
-                if let Some(is_checked) = self.with_checkbox.take() {
-                    self.push_checkbox(is_checked);
+                if let Some(mark) = self.with_checkbox.take() {
+                    self.push_checkbox(mark);
                 }
             }
             Kind::Quote => self.html.push(r#"<blockquote dir="auto">"#),
@@ -973,27 +995,33 @@ impl Writer<'_> {
     /// Goes into the paragraph that the item starts with. If it starts with something else, also with what is not on the page, or has nothing, the checkbox
     /// is on a line of its own, by `in-tasks/heading--one-at-once` and
     /// `block-ids/boundary-caret-behind-task-mark`.
-    fn checkbox(&mut self, mark: NodeId, text: &str) {
+    fn checkbox(&mut self, mark: NodeId) {
         let first = self.note.next_sibling(mark);
         let paragraph = first.filter(|it| self.note.kind(*it) == Kind::Paragraph);
         match paragraph {
-            Some(it) if !self.is_bare(it) => self.with_checkbox = Some(is_checked(text)),
+            Some(it) if !self.is_bare(it) => self.with_checkbox = Some(mark),
             None => {
                 self.html.push("\n");
-                self.push_checkbox(is_checked(text));
+                self.push_checkbox(mark);
             }
             Some(_) => {
-                self.push_checkbox(is_checked(text));
+                self.push_checkbox(mark);
                 self.item = self.html.text.len();
             }
         }
     }
 
-    fn push_checkbox(&mut self, is_checked: bool) {
+    fn push_checkbox(&mut self, mark: NodeId) {
         self.html
             .push(r#"<input class="task-list-item-checkbox" type="checkbox""#);
-        self.html
-            .push(if is_checked { r#" checked="">"# } else { ">" });
+        if is_checked(self.note.source(mark)) {
+            self.html.push(r#" checked="""#);
+        }
+        // Tasks of embedded notes are in other files.
+        if let Some(parts) = self.parts.as_ref().filter(|_| !self.embeds.is_embedded()) {
+            parts.push_mark(&mut self.html, "mark", self.note.span(mark).start);
+        }
+        self.html.push(">");
     }
 
     fn texts(&mut self, text: &str) {

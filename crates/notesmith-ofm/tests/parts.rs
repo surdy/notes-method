@@ -1,0 +1,583 @@
+//! The page of a note in parts. `notesmith-ofm-browser` puts them together, as the app does.
+
+use notesmith_ofm::html::{MOST_PARTS, Options, Page, Part, write, write_parts};
+use notesmith_ofm::{Files, Refusal, Resolver, parse};
+use std::borrow::Cow;
+use std::cell::RefCell;
+
+struct Vault {
+    files: Files,
+    texts: Vec<(&'static str, String)>,
+    asked: RefCell<usize>,
+}
+
+impl Vault {
+    fn new(notes: &[(&'static str, &str)]) -> Self {
+        let texts = notes.iter().map(|(path, text)| (*path, text.to_string()));
+        Self {
+            files: Files::new(notes.iter().map(|(path, _)| *path)),
+            texts: texts.collect(),
+            asked: RefCell::default(),
+        }
+    }
+
+    fn page_with(&self, source: &str, options: Options) -> Result<Page, Refusal> {
+        write_parts(&parse(source).unwrap(), "a.md", &options, KEY, self)
+    }
+
+    fn page(&self, source: &str) -> Vec<Part> {
+        self.page_with(source, Options::default()).unwrap().parts
+    }
+
+    fn text(&self, source: &str, options: Options) -> String {
+        write(&parse(source).unwrap(), "a.md", &options, self).unwrap()
+    }
+}
+
+impl Resolver for Vault {
+    fn file(&self, note: &str, link: &str) -> Option<String> {
+        self.files.file(note, link)
+    }
+
+    fn text(&self, file: &str, _: usize) -> Option<Cow<'_, str>> {
+        *self.asked.borrow_mut() += 1;
+        let (_, text) = self.texts.iter().find(|(path, _)| *path == file)?;
+        Some(Cow::Borrowed(text))
+    }
+}
+
+const KEY: u64 = 0xAB;
+
+fn frame(title: &str, more: &str) -> String {
+    format!(
+        "<div class=\"embed-title markdown-embed-title\">{title}</div><div class=\"markdown-embed-content\">\
+         <div class=\"markdown-preview-view markdown-rendered show-indentation-guide{more}\"></div></div>"
+    )
+}
+
+fn span(link: &str, number: usize) -> String {
+    format!(
+        "<span class=\"internal-embed markdown-embed inline-embed is-loaded\" src=\"{link}\" alt=\"{link}\" \
+         data-ns-part=\"00000000000000ab {number}\"></span>"
+    )
+}
+
+fn part(file: &str, frame: String, html: &str) -> Part {
+    Part {
+        file: file.into(),
+        frame,
+        html: html.into(),
+    }
+}
+
+/// It has a `div`, and nothing else.
+#[test]
+fn a_card_is_a_part() {
+    let vault = Vault::new(&[
+        ("a.md", ""),
+        ("b.zip", ""),
+        ("c.canvas", ""),
+        ("d.pdf", ""),
+        ("e.png", ""),
+    ]);
+    let page = vault.page("f ![[b.zip|g]] ![[c.canvas]] h\n");
+    let place = |classes: &str, link: &str, alt: &str, number| {
+        format!(
+            "<span class=\"internal-embed {classes} is-loaded\" src=\"{link}\" alt=\"{alt}\" \
+             data-ns-part=\"00000000000000ab {number}\"></span>"
+        )
+    };
+    let expected = format!(
+        "<p dir=\"auto\">f {} {} h</p>",
+        place("file-embed mod-generic", "b.zip", "g", 1),
+        place("canvas-embed inline-embed", "c.canvas", "c.canvas", 2)
+    );
+    assert_eq!(page[0].html, expected);
+    assert_eq!(page.len(), 3);
+    for (part, file, class, name) in [
+        (&page[1], "b.zip", "file-embed-title", "b.zip"),
+        (&page[2], "c.canvas", "embed-title", "c"),
+    ] {
+        assert_eq!((&part.file[..], &part.html[..]), (file, ""));
+        assert!(
+            part.frame.starts_with(&format!(
+                "<div class=\"{class}\"><span class=\"file-embed-icon\"><svg"
+            )),
+            "{part:?}"
+        );
+        assert!(
+            part.frame.ends_with(&format!("</svg></span> {name}</div>")),
+            "{part:?}"
+        );
+    }
+    // These have none.
+    assert_eq!(
+        vault.page("![[d.pdf]] ![[e.png]] ![[f]] ![[g.zip]]").len(),
+        1
+    );
+    // Nor is one in the memory of a page that has no room for it.
+    let with = |most_html| {
+        let options = Options {
+            most_html,
+            ..Options::default()
+        };
+        vault
+            .page_with("![[b.zip]]\n", options)
+            .map(|it| it.parts.len())
+    };
+    let whole: usize = vault
+        .page("![[b.zip]]\n")
+        .iter()
+        .map(|it| it.file.len() + it.frame.len() + it.html.len())
+        .sum();
+    assert_eq!(with(whole), Ok(2));
+    assert_eq!(with(whole - 1), Err(Refusal::TooMuchHtml));
+}
+
+/// Its `span` is not there, and so the others count without it.
+#[test]
+fn a_part_without_a_place_is_none() {
+    let vault = Vault::new(&[
+        ("a.md", ""),
+        ("b.md", "![[d]]"),
+        ("c.md", "<select>![[d]]</select>\n\n![[d]]"),
+        ("d.md", "d"),
+    ]);
+    let files = |source| -> Vec<_> {
+        let parts = vault.page(source).into_iter();
+        parts.map(|it| it.file).collect()
+    };
+    assert_eq!(files("![[b]]\n"), ["a.md", "b.md", "d.md"]);
+    assert_eq!(files("<select>![[b]]</select>\n"), ["a.md"]);
+    let source = "<select>![[b]]</select>\n\n![[c]]\n\n![[d]]\n";
+    assert_eq!(files(source), ["a.md", "c.md", "d.md", "d.md"]);
+    let page = vault.page(source);
+    let html = format!(
+        "<p dir=\"auto\">{}</p>\n<p dir=\"auto\">{}</p>",
+        span("c", 1),
+        span("d", 3)
+    );
+    assert!(page[0].html.ends_with(&html), "{}", page[0].html);
+    let html = format!("<p dir=\"auto\">{}</p>", span("d", 2));
+    assert!(page[1].html.ends_with(&html), "{}", page[1].html);
+    // There it is a text.
+    assert_eq!(files("<textarea>![[b]]"), ["a.md"]);
+    // A value can look like one.
+    let page = vault.page("<select>![[b]]</select> ![[d|&quot; data-ns-part=&quot;0 7]]\n");
+    assert_eq!(page.len(), 2);
+}
+
+/// The blank-line note of `links/embed-notes`: the `span` ends no paragraph, whatever HTML is around it.
+#[test]
+fn an_embedded_note_is_a_part() {
+    let vault = Vault::new(&[("a.md", ""), ("x/Trunk.md", "A *trunk*.\n")]);
+    let trunk = part(
+        "x/Trunk.md",
+        frame("Trunk", ""),
+        "<p dir=\"auto\">A <em>trunk</em>.</p>",
+    );
+    let first = |html: String| part("a.md", String::new(), &html);
+    for (source, before, behind) in [
+        ("a ![[Trunk]] b", "<p dir=\"auto\">a ", " b</p>"),
+        (
+            "<div>\n\n![[Trunk]]\n\n</div>\n",
+            "<div>\n<p dir=\"auto\">",
+            "</p>\n</div>",
+        ),
+        // links/embed-notes/note-bold-tag-never-closed-around-it
+        (
+            "a <b>b ![[Trunk]] c\n\nd\n",
+            "<p dir=\"auto\">a <b>b ",
+            " c</b></p><b>\n<p dir=\"auto\">d</p></b>",
+        ),
+    ] {
+        let expected = first(format!("{before}{}{behind}", span("Trunk", 1)));
+        assert_eq!(vault.page(source), [expected, trunk.clone()], "{source:?}");
+    }
+    // The number is that in the list, and there is one for each time.
+    let two = vault.page("![[Trunk]] ![[Trunk]]");
+    let html = format!(
+        "<p dir=\"auto\">{} {}</p>",
+        span("Trunk", 1),
+        span("Trunk", 2)
+    );
+    assert_eq!(two, [first(html), trunk.clone(), trunk]);
+}
+
+#[test]
+fn a_part_can_have_parts() {
+    let vault = Vault::new(&[
+        ("a.md", ""),
+        ("b.md", "b ![[c]] ![[d]]"),
+        ("c.md", "c ![[d]]"),
+        ("d.md", "d"),
+    ]);
+    let parts = vault.page("![[b]] ![[d]]");
+    let files: Vec<_> = parts.iter().map(|it| it.file.as_str()).collect();
+    assert_eq!(files, ["a.md", "b.md", "c.md", "d.md", "d.md", "d.md"]);
+    let has = |of: usize, link: &str, number: usize| {
+        assert!(parts[of].html.contains(&span(link, number)), "{parts:?}");
+    };
+    has(0, "b", 1);
+    has(0, "d", 5);
+    has(1, "c", 2);
+    has(1, "d", 4);
+    has(2, "d", 3);
+    // Five are in one another, and the last has a card.
+    let own = vault.page("e ![[b]]").len();
+    assert_eq!(own, 5);
+    let circle = Vault::new(&[("a.md", "")]).page("a ![[a]]");
+    assert_eq!(circle.len(), 7);
+    assert!(circle[5].html.contains("mod-generic"));
+    assert!(circle[6].frame.ends_with(" a.md</div>") && circle[6].html.is_empty());
+    assert!(!circle[4].html.contains("mod-generic"));
+}
+
+/// Of a table, and of frontmatter.
+#[test]
+fn a_frame_knows_its_content() {
+    let vault = Vault::new(&[
+        ("a.md", ""),
+        ("left.md", "|a|\n|-|"),
+        ("right.md", "|\u{5d0}|\n|-|"),
+        ("yaml.md", "---\nb: c\n---\n"),
+    ]);
+    let alone = |direction: &str| format!("\" dir=\"{direction}\" style=\"overflow-x: auto;");
+    let page = |name: &str| vault.page(&format!("![[{name}]]")).remove(1);
+    assert_eq!(page("left").frame, frame("left", &alone("ltr")));
+    assert_eq!(page("right").frame, frame("right", &alone("rtl")));
+    assert!(page("right").html.contains("<th dir=\"rtl\">"));
+    assert_eq!(page("yaml").frame, frame("yaml", " mod-frontmatter mod-ui"));
+    // The first letter can be in another part, or behind one that has none.
+    let deep = Vault::new(&[
+        ("a.md", ""),
+        ("1.md", "|![[2]]a|\n|-|"),
+        ("2.md", "|![[3]]![[4]]|\n|-|"),
+        ("3.md", "3"),
+        ("4.md", "\u{5d0}"),
+    ]);
+    assert_eq!(deep.page("![[1]]")[1].frame, frame("1", &alone("rtl")));
+    assert_eq!(deep.page("![[2]]")[1].frame, frame("2", &alone("rtl")));
+    // Or behind the place of a part, or in the name of one.
+    let names = Vault::new(&[
+        ("a.md", ""),
+        ("1.md", "|![[3]]\u{5d0}|\n|-|"),
+        ("2.md", "|![[\u{5d0}]]|\n|-|"),
+        ("3.md", "3"),
+        ("\u{5d0}.md", "a"),
+    ]);
+    assert_eq!(names.page("![[1]]")[1].frame, frame("1", &alone("rtl")));
+    assert_eq!(names.page("![[2]]")[1].frame, frame("2", &alone("rtl")));
+    // The title is text.
+    let named = Vault::new(&[("a.md", ""), ("b<i>&.md", "")]).page("![[b<i>&]]");
+    assert_eq!(named[1].frame, frame("b&lt;i&gt;&amp;", ""));
+}
+
+/// A page is one part, the same as in one text, if nothing is embedded that has a `div`.
+#[test]
+fn a_page_without_embedded_notes_is_the_same() {
+    let vault = Vault::new(&[
+        ("a.md", ""),
+        ("b.png", ""),
+        ("c.pdf", ""),
+        ("d.mp3", ""),
+        ("d.mp4", ""),
+    ]);
+    for source in [
+        "",
+        "a *b* [[c]]\n\n# d\n",
+        "a <b onclick=c>d\n\ne</div>",
+        "<li>a",
+        "![[b.png]] ![[c.pdf]] ![[d.mp3]] ![[d.mp4]] ![[none]] ![[none.zip]] <i>x",
+        "|a|\n|-|\n|\u{5d0}|",
+    ] {
+        let page = vault.page(source);
+        let html = vault.text(source, Options::default());
+        assert_eq!(page, [part("a.md", String::new(), &html)], "{source:?}");
+    }
+}
+
+/// `{` stands for the mark of a task, and says where its character is in the file.
+#[test]
+fn tasks_have_marks() {
+    let vault = Vault::new(&[("a.md", ""), ("b.md", "- [ ] of b")]);
+    for source in [
+        "- [ ] a\n- [x] b\n",
+        "\u{feff}---\nx: \u{e9}\n---\r\n* [/] \u{1f600}\r\n  1. [?] b\r\n",
+        "- [ ] - [ ] b",
+        "> [!note] - [ ] a\n> - [ ] b",
+        "- [x] # b\n- [ ] ![[b]]\n",
+        "<i>x</i>\n\n- [ ] a <input type=checkbox data-ns-mark=\"00000000000000ab 3\">\n",
+    ] {
+        let page = vault.page(source);
+        let first = &page[0].html;
+        let mut marks = Vec::new();
+        for mark in first.split(" data-ns-mark=\"00000000000000ab ").skip(1) {
+            marks.push(mark.split('"').next().unwrap().parse::<usize>().unwrap());
+        }
+        let expected = source.match_indices('[').filter_map(|(at, _)| {
+            let is_box =
+                source[at + 1..].chars().nth(1) == Some(']') && !source[..at].ends_with('[');
+            is_box.then_some(at + 1)
+        });
+        assert_eq!(marks, expected.collect::<Vec<_>>(), "{source:?}\n{first}");
+        let boxes = first.matches("task-list-item-checkbox").count();
+        assert_eq!(boxes, marks.len(), "{source:?}");
+        // Nothing else is different, and the page in one text has none.
+        let without = |html: &str| -> String {
+            let mut parts = html.split(" data-ns-mark=\"");
+            let mut text = parts.next().unwrap().to_string();
+            parts.for_each(|it| text += it.split_once('"').unwrap().1);
+            text
+        };
+        let text = vault.text(source, Options::default());
+        assert!(!text.contains("data-ns-"), "{text}");
+        if page.len() == 1 {
+            assert_eq!(without(first), text);
+        }
+        for other in &page[1..] {
+            assert!(!other.html.contains("data-ns-"), "{other:?}");
+        }
+    }
+    // One in a footnote that is in both lists is there twice.
+    let page = &vault.page("a[^1] b^[c[^1]]\n\n[^1]: - [ ] d")[0].html;
+    assert_eq!(
+        page.matches("data-ns-mark=\"00000000000000ab 26\"").count(),
+        2,
+        "{page}"
+    );
+}
+
+/// Whatever the HTML of a note says, in the note itself and in one that it embeds.
+#[test]
+fn a_note_cannot_have_the_attributes() {
+    let source = "<b data-ns-part=\"00000000000000ab 1\" DATA-NS-MARK='00000000000000ab 1' data-ns-at=1 data-nsx=2 data-ns->a</b>";
+    let vault = Vault::new(&[("a.md", ""), ("b.md", source)]);
+    let page = vault.page(&format!("{source} ![[b]]"));
+    let cleaned = "<b data-nsx=\"2\">a</b>";
+    assert!(page[0].html.contains(cleaned));
+    assert_eq!(page[0].html.matches("data-ns-").count(), 1, "{page:?}");
+    assert_eq!(page[1].html, format!("<p dir=\"auto\">{cleaned}</p>"));
+    let html = vault.text(source, Options::default());
+    assert_eq!(html, page[1].html);
+    // Nor in a name or a text of its own.
+    let page = vault.page("![[b|x\" data-ns-part=\"1]] `data-ns-part=\"1\"`");
+    assert!(
+        page[0]
+            .html
+            .contains("alt=\"x&quot; data-ns-part=&quot;1\"")
+    );
+}
+
+fn length(page: &Page) -> usize {
+    let parts = page.parts.iter();
+    parts
+        .map(|it| it.file.len() + it.frame.len() + it.html.len())
+        .sum()
+}
+
+/// All parts together are as long as a page may be, to the byte.
+#[test]
+fn parts_share_the_length() {
+    let big = "word ".repeat(20_000);
+    let vault = Vault::new(&[
+        ("a.md", ""),
+        ("big.md", &big),
+        ("b.md", "small <i>x"),
+        ("c.md", "![[big]] c"),
+    ]);
+    let with = |source: &str, most_html: usize| {
+        let options = Options {
+            most_html,
+            ..Options::default()
+        };
+        vault.page_with(source, options)
+    };
+    let files = |page: Page| -> Vec<String> { page.parts.into_iter().map(|it| it.file).collect() };
+    let source = "![[b]] ![[c]] ![[b]]";
+    // More than half of the page is not for embedded notes. None comes after that, or each would be tried.
+    assert_eq!(
+        files(with(source, 300_000).unwrap()),
+        ["a.md", "b.md", "c.md", "big.md", "b.md"]
+    );
+    let page = with(source, 150_000).unwrap();
+    for (number, name) in [(3, "big.md"), (4, "b.md")] {
+        let card = &page.parts[number];
+        assert!(card.frame.ends_with(&format!("</span> {name}</div>")) && card.html.is_empty());
+    }
+    assert_eq!(files(page), ["a.md", "b.md", "c.md", "big.md", "b.md"]);
+    // Of the page itself.
+    for source in ["![[b]] x", "![[c]] ![[b]] x <b>", &format!("![[b]] {big}")] {
+        let whole = with(source, usize::MAX).unwrap();
+        let (mut fits, mut is_less) = (0, 0);
+        for most in (length(&whole).saturating_sub(300)..).take(600) {
+            match with(source, most) {
+                Ok(page) => {
+                    assert!(length(&page) <= most);
+                    fits += usize::from(page == whole);
+                    is_less += usize::from(page != whole);
+                }
+                Err(refusal) => assert_eq!(refusal, Refusal::TooMuchHtml),
+            }
+        }
+        assert!(fits + is_less > 0, "{fits} {is_less}");
+    }
+    assert_eq!(with(&big, 1000), Err(Refusal::TooMuchHtml));
+    assert_eq!(with("", 3), Err(Refusal::TooMuchHtml));
+    assert_eq!(with("", 4).map(|it| it.parts.len()), Ok(1));
+}
+
+/// What is a card then costs nothing more.
+#[test]
+fn there_are_not_too_many_parts() {
+    let vault = Vault::new(&[("a.md", ""), ("b.md", "b"), ("c.md", "![[b]]![[b]]![[b]]")]);
+    let page = vault.page(&"![[b]]\n".repeat(MOST_PARTS + 100));
+    assert_eq!(page.len(), MOST_PARTS);
+    assert_eq!(page[0].html.matches("data-ns-part").count(), MOST_PARTS - 1);
+    // The others have no `div`, or they would end their paragraph.
+    assert_eq!(page[0].html.matches("mod-generic").count(), 101);
+    assert!(!page[0].html.contains("<div"));
+    assert_eq!(*vault.asked.borrow(), MOST_PARTS - 1);
+    // Also if the last ones are in others.
+    let page = vault.page(&"![[c]]\n".repeat(MOST_PARTS));
+    assert_eq!(page.len(), MOST_PARTS);
+    let count = |name: &str| -> usize {
+        let parts = page.iter();
+        parts.map(|it| it.html.matches(name).count()).sum()
+    };
+    assert_eq!(count("data-ns-part"), MOST_PARTS - 1);
+    // Those in a note that does not fit do not count.
+    let text = format!(
+        "{}{}",
+        "![[b]]\n".repeat(MOST_PARTS - 10),
+        "word ".repeat(1_000_000)
+    );
+    let vault = Vault::new(&[("a.md", ""), ("b.md", "b"), ("c.md", &text)]);
+    let options = Options {
+        most_html: 8_000_000,
+        ..Options::default()
+    };
+    let page = vault
+        .page_with(&"![[c]]\n".repeat(100), options)
+        .unwrap()
+        .parts;
+    assert_eq!(page.len(), 101);
+    assert!(page[100].frame.ends_with(" c.md</div>"));
+}
+
+/// As for a page in one text.
+#[test]
+fn little_stack_is_needed() {
+    let text = "> [!note] ![[a]] *b*\n> - ![[a#^c]] d ^c\n\n|![[a]]|\n|-|\n\ne[^1]\n\n[^1]: ![[a]]";
+    let run = move || assert!(Vault::new(&[("a.md", "")]).page(text).len() > 100);
+    let thread = std::thread::Builder::new().stack_size(64 << 10);
+    thread.spawn(run).unwrap().join().unwrap();
+}
+
+/// The page in one text. That is only the same as long as no note has HTML.
+fn joined(parts: &[Part], number: usize) -> String {
+    let mut text = String::new();
+    let mut rest = parts[number].html.as_str();
+    while let Some((before, behind)) = rest.split_once(" data-ns-part=\"00000000000000ab ") {
+        let (number, behind) = behind.split_once("\">").unwrap();
+        let number: usize = number.parse().unwrap();
+        let Part { frame, html, .. } = &parts[number];
+        if frame.contains("mod-generic") || !frame.contains("markdown-preview-view") {
+            assert_eq!(html, "");
+            text += &format!("{before}>{frame}");
+            rest = behind;
+            continue;
+        }
+        let (start, end) = frame.split_once("</div></div>").unwrap();
+        assert!(start.contains("</div><div") && end.is_empty());
+        text += &format!("{before}>{start}{}</div></div>", joined(parts, number));
+        rest = behind;
+    }
+    text + rest
+}
+
+/// Nothing of the text is lost, and each part is in the right place.
+#[test]
+fn the_parts_make_the_page() {
+    const PIECES: [&str; 26] = [
+        "![[d.zip]]",
+        "![[e.canvas]]",
+        "![[b]]",
+        "![[a]]",
+        "![[c]]",
+        "![[b#c]]",
+        "![[#^d]]",
+        "[^1]",
+        "\n[^1]: ",
+        "^[",
+        "]",
+        "\n\n",
+        "\n",
+        "\n# c\n",
+        " ^d\n",
+        "\n- ",
+        "\n- [ ] ",
+        "\n> ",
+        "\n> [!n] ",
+        "|",
+        "\n|-|-|\n",
+        "\u{5d0}",
+        "*",
+        "`",
+        "[",
+        "](x)",
+    ];
+    let mut state = 0x9E37_79B9_7F4A_7C15_u64;
+    let mut next = |below: usize| {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        (state % below as u64) as usize
+    };
+    let mut count = 0;
+    for _ in 0..if cfg!(debug_assertions) {
+        2_000
+    } else {
+        20_000
+    } {
+        let mut text = || -> String { (0..next(14)).map(|_| PIECES[next(PIECES.len())]).collect() };
+        let (of_a, of_b, of_c) = (text(), text(), text());
+        let vault = Vault::new(&[
+            ("a.md", ""),
+            ("b.md", &of_b),
+            ("c.md", &of_c),
+            ("d.zip", ""),
+            ("e.canvas", ""),
+        ]);
+        let whole = vault.text(&of_a, Options::default());
+        let mut page = vault.page(&of_a);
+        // The page in one text goes on.
+        if page.len() == MOST_PARTS {
+            continue;
+        }
+        count += page.len() - 1;
+        let marks = page[0].html.split(" data-ns-mark=\"");
+        page[0].html = marks
+            .enumerate()
+            .map(|(at, it)| {
+                if at == 0 {
+                    it
+                } else {
+                    it.split_once('"').unwrap().1
+                }
+            })
+            .collect();
+        let joined = joined(&page, 0);
+        let at = joined
+            .bytes()
+            .zip(whole.bytes())
+            .take_while(|(a, b)| a == b);
+        let at = at.count().saturating_sub(100);
+        let (ours, theirs) = (joined.get(at..), whole.get(at..));
+        assert!(
+            joined == whole,
+            "{of_a:?} {of_b:?} {of_c:?}\n{ours:?}\n{theirs:?}"
+        );
+    }
+    assert!(count > 1_000, "{count}");
+}

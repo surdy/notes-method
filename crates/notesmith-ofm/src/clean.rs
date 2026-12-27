@@ -127,6 +127,9 @@ const DATA: [&str; 17] = [
     "theme-switching",
     "tone",
 ];
+/// And how no name after `data-` can start. By these the viewer finds the parts of a page and its tasks, see
+/// [`write_parts`](crate::html::write_parts).
+const DATA_START: &str = "ns-";
 /// And how an `id` or a `name` cannot start. The first two are of footnotes. A browser makes each `id` a property of
 /// `window`, where the app looks for `__TAURI__`.
 const IDS: [&str; 3] = ["fn-", "fnref-", "__"];
@@ -1052,7 +1055,9 @@ impl<'p> Cleaner<'p> {
         if let Some(rest) = starts_with_data(name) {
             let is_part =
                 |it: char| it.is_ascii_alphanumeric() || matches!(it, '-' | '_' | '.' | ':');
-            let is_own = DATA.iter().any(|it| it.eq_ignore_ascii_case(rest));
+            let start = rest.get(..DATA_START.len()).unwrap_or_default();
+            let is_own = DATA.iter().any(|it| it.eq_ignore_ascii_case(rest))
+                || start.eq_ignore_ascii_case(DATA_START);
             if !rest.is_empty() && rest.chars().all(is_part) && !is_own {
                 self.html.push(" data-");
                 rest.chars().for_each(|it| self.html.push_lower_case(it));
