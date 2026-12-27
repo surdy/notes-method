@@ -213,6 +213,7 @@ fn each_request_fails() {
         let note = parse(text).unwrap();
         let of_page = try_each(|| html::write(&note, "a.md", &Options::default(), &NoFiles));
         try_each(|| html::write(&note, "a.md", &Options::default(), &AllFiles));
+        try_each(|| html::write_parts(&note, "a.md", &Options::default(), 1, &AllFiles));
         let of_metadata = try_each(|| metadata::extract(&note, "a.md", &NoFiles));
         most = most.max(of_note + of_page + of_metadata);
     }
@@ -261,13 +262,14 @@ const ONE_OF_EACH: &str = "\u{feff}---\ntags: [a, 'b #c']\nlink: \"[[d#e|f]]\"\n
     $z$ $$a$$ %%b%% <b>c</b>\n\n$$\nd\n$$\n\n%%\ne\n%%\n\n```rust f\ng\n```\n\n    h\n\n***\n\n<div>\ni\n</div>\n\nj\n^k\n";
 
 /// Attributes that are read and written anew, elements that start again, moves and end in others, and cells with directions.
-const RAW_HTML: [&str; 5] = [
+const RAW_HTML: [&str; 6] = [
     "<table><tr><td>1<table><td>\u{5d0}<td>2</table>b<td>&amp; c<th></table>",
     "a <b class=\"tag c math\" STYLE='color: red; position: fixed; width: 1px' id=\"&copy;d\" data-E=\"&lt;&#x66;\" onclick=g title=\"\u{5d0}&quot;\">h\n\n\
      **i** <i>j [[k|l <u>m]] [n </b>](o)\n\n> p <code>q\n\n- r</i>\n\n<pre><code>s</code></pre>\n",
     "<iframe src=\" java&#115;cript:a &amp; b\"></iframe><iframe src=\"https://a.b/?c&amp;d\"></iframe><textarea>e &lt; <b> `f`</textarea><svg><b></svg>\n",
     "<a href=\"&#104;ttps://a.b\">c <div><div><p>d <a href=e>f</a> g</p></div></div>\n\nh </a></p><img srcset=\"i 1x, j&amp;k 2x\">\n",
     "| a | <b>c |\n|---|---|\n| <i>d | </table> [e](f) |\n\n<select><option>g<option>h</select> <marquee><b>i</marquee>j <ul><li>k<li>l\n",
+    "- [ ] <select>![[a.md]]</select> ![[b.md]]\n",
 ];
 
 /// Lists and mappings as keys, which are written again as the package `yaml` does it: in lines, with long texts folded,
@@ -448,6 +450,11 @@ fn embedded_notes() {
                 let page = html::write(&note, "a.md", &Options::default(), &vault).unwrap();
                 let peak = PEAK_USED.get() - before;
                 assert!(page.contains("</span></p>"));
+                drop(page);
+                PEAK_USED.set(before);
+                let page = html::write_parts(&note, "a.md", &Options::default(), 1, &vault);
+                assert!(page.is_ok_and(|page| page.parts.len() > 1));
+                let peak = peak.max(PEAK_USED.get() - before);
                 if peak > most {
                     println!("{many:?} with {name:?}: {} MiB", peak >> 20);
                     most = peak;
