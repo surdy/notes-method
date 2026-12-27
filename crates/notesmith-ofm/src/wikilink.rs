@@ -18,15 +18,14 @@ pub(crate) struct Parts {
 
 /// How long the link at the start of a line's rest is, with its brackets.
 ///
-/// It ends at the first `]]`, and has no other `[[` before that. So a line of open links is read
-/// once: each search ends where the next link could start.
+/// It ends at the first `]]` that has something before it, be it a `]`, and has no other `[[` before that. So a line of open
+/// links is read once: each search ends where the next link could start.
 pub(crate) fn length(text: &[u8], steps: &mut Steps) -> Option<usize> {
     let inside = text.strip_prefix(b"[[")?;
-    let end = inside
-        .windows(2)
-        .position(|pair| matches!(pair, b"[[" | b"]]"));
+    let mut pairs = inside.windows(2).enumerate();
+    let end = pairs.position(|(at, pair)| pair == b"[[" || (pair == b"]]" && at > 0));
     steps.add(end.unwrap_or(inside.len()));
-    let end = end.filter(|end| *end > 0 && inside.get(*end) == Some(&b']'))?;
+    let end = end.filter(|end| inside.get(*end) == Some(&b']'))?;
     Some(end + 4)
 }
 

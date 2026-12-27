@@ -252,16 +252,20 @@ fn where_definitions_start() {
         "[^1]:\n    b",
         "[^1]:\n\n    b",
         "[^1]:\n\tb",
+        "[^1]: \nb",
     ] {
         check(&format!("a[^1]\n\n{source}\n"), shown);
     }
     check("a[^1]\n\n[^1]:     b\n", "<p>a(1)</p>|<1><p> b^1</p>");
     check("a[^1]\n\n[^1]:\nb\n", "<p>a(1)</p>\n<p>b</p>|<1>^1");
-    // No capture, as `remark-parse`.
-    check("a[^1]\n\n[^1]: \nb\n", "<p>a(1)</p>\n<p>b</p>|<1>^1");
+    // White space that is further in than the text belongs to it, and is not blank.
+    check(
+        "a[^1]\n\n[^1]: b\n    \nc\n",
+        "<p>a(1)</p>\n<p>c</p>|<1><p>b^1</p>",
+    );
     check(
         "a[^1]\n\n[^1]: b\n     \nc\n",
-        "<p>a(1)</p>\n<p>c</p>|<1><p>b^1</p>",
+        "<p>a(1)</p>|<1><p>b</p><p>c^1</p>",
     );
     check("a[^1]\n\n[^1] : b\n", "<p>a(?1)</p>\n<p>(?1) : b</p>");
     assert!(short("a[^1]\n\n    [^1]: b\n").starts_with("<p>a(?1)</p>\n<pre>"));
@@ -535,8 +539,12 @@ fn footnotes_in_footnotes_in_the_text() {
         .replacen("{}", inner, 1)
         .replacen("{}", &list("d^2"), 1);
     check(source, &expected);
-    // A guess: one that leads nowhere is as elsewhere.
-    check("a^[b[^9]]\n", "<p>a(1:[inline0)</p>|<1>b(?9)^1");
+    // One that leads nowhere is the same, but not in the second list.
+    let nowhere = inner.replace("-1\"", "-9\"").replace(">1<", ">9<");
+    check(
+        "a^[b[^9]]\n",
+        &format!("<p>a(1:[inline0)</p>|<1>b{nowhere}^1"),
+    );
 }
 
 #[test]

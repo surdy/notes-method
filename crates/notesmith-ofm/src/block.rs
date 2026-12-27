@@ -234,10 +234,12 @@ fn block(
         let is_ended = within.is_ended;
         let count = footnote::definition(source, pieces, is_ended, &mut within.ahead, steps)?;
         let last = pieces.get(count.checked_sub(1)?)?;
+        // Unlike in a quote or an item, by captures of code and maths without an end that are not in the corpus yet.
+        let is_ended = Lines::new(pieces, is_ended).get(count - 1);
         let blocks = Container {
             next: within.next,
             after: within.next + count,
-            is_ended: false,
+            is_ended: is_ended.is_none_or(|line| line.is_ended()),
             ahead: Ahead::default(),
             end: last.text_end,
         };
@@ -460,7 +462,7 @@ fn indented_code(
         }
     }
     if tree.open(Kind::IndentedCode, first.start) {
-        add_code(lines.take(with_content), false, tree, |line| {
+        add_code(lines.take(with_content), None, tree, |line| {
             indentation(line).unwrap_or(line.text(source).len())
         });
         tree.close(last.text_end);
@@ -544,7 +546,7 @@ fn fenced_code(
             let content = Content::of_block(source, lines.pieces())?;
             add_part(&content, Kind::Info, (from, to), Reading::Text, tree, steps);
         }
-        add_code(content, closing.is_none(), tree, |line| {
+        add_code(content, closing.is_none().then_some(end), tree, |line| {
             let spaces = line.text(source).bytes().take_while(|byte| *byte == b' ');
             spaces.take(fence.indentation).count()
         });
@@ -602,7 +604,7 @@ fn html(
         end
     };
     if tree.open(Kind::Html, first.start) {
-        add_code(lines.take(count), !is_ended, tree, |_| 0);
+        add_code(lines.take(count), (!is_ended).then_some(end), tree, |_| 0);
         tree.close(end);
     }
     Some(count)
@@ -673,13 +675,22 @@ pub(crate) fn continues_footnote(
     if opens_comment(text, steps).is_some() {
         return true;
     }
+    // Only spaces and tabs make a line blank there. In the definition, U+00A0 starts another paragraph.
+    let trimmed = text.trim_start_matches(is_white_space);
+    steps.add(text.len() - trimmed.len());
+    if trimmed.is_empty() {
+        return true;
+    }
     if !continues_paragraph(&line, source, steps) {
         return false;
     }
     let below = lines.get(1);
+    // A `|` that is the first of a line does not count here, also behind spaces, by captures that are not in the corpus yet.
+    let mut row = line;
+    row.start = row.text_end - offset(trimmed.len());
     let is_two = |below| {
         setext_heading(source, &line, below, steps).is_some()
-            || starts_table(source, &line, below, steps)
+            || starts_table(source, &row, below, steps)
     };
     if below.as_ref().is_some_and(is_two) || footnote::opening(text, steps).is_some() {
         return false;
@@ -692,18 +703,18 @@ fn interrupts_with_html(line: &str, steps: &mut Steps) -> bool {
     raw_html::opening(line.trim_start_matches([' ', '\t']), steps).is_some()
 }
 
-/// `indentation` is how much of a line is left out.
+/// `indentation` is how much of a line is left out. The last line has its ending only up to `last_end`.
 fn add_code(
     lines: Lines,
-    with_last_ending: bool,
+    last_end: Option<u32>,
     tree: &mut Builder,
     indentation: impl Fn(&Piece) -> usize,
 ) {
     for (index, line) in lines.iter().enumerate() {
         let start = line.start + offset(indentation(&line));
         let is_last = index + 1 == lines.len();
-        let with_ending = !is_last || with_last_ending;
-        tree.text(start, if with_ending { line.end } else { line.text_end });
+        let last_end = last_end.map_or(line.text_end, |end| line.end.min(end));
+        tree.text(start, if is_last { last_end } else { line.end });
     }
 }
 
@@ -828,9 +839,10 @@ fn opens_comment(line: &str, steps: &mut Steps) -> Option<usize> {
     (length == 2).then_some(end)
 }
 
-/// The marks at the start of a line, two or more, if it has no other one: where they end, and how many they are.
+/// The marks at the start of a line, two or more, if it has no other one: where they end, and how many they are. Only
+/// spaces can be before them, and no tab, by captures that are not in the corpus yet.
 fn opening_mark(line: &str, mark: char, steps: &mut Steps) -> Option<(usize, usize)> {
-    let marks = line.trim_start_matches([' ', '\t']);
+    let marks = line.trim_start_matches(' ');
     let rest = marks.trim_start_matches(mark);
     let length = marks.len() - rest.len();
     // Most lines end here. The rest of them must not count, because each quote in another one gets the same line again.
@@ -894,22 +906,26 @@ fn opens_maths(line: &Piece, source: &str, steps: &mut Steps) -> Option<(usize, 
     opening_mark(line.text(source), '$', steps).filter(|_| is_ended)
 }
 
-/// Where the marks start that end maths, which are at least as many as those that opened it, by such captures. Only spaces
-/// can follow, and no tab, by `math/boundary-dollar-marks-tab-after-end` and `math/boundary-heading-right-after-the-end`.
+/// Where the marks start that end maths, which are at least as many as those that opened it, by such captures. No other
+/// `$` can be before them, and only spaces can follow, and no tab, by `math/boundary-dollar-marks-tab-after-end` and
+/// `math/boundary-heading-right-after-the-end`.
 fn ends_maths(line: &str, least: usize, steps: &mut Steps) -> Option<usize> {
+    let (content, marks) = line.split_at_checked(line.find('$').unwrap_or(line.len()))?;
     steps.add(line.len());
-    let marks = line.trim_end_matches(' ');
-    let content = marks.trim_end_matches('$');
+    let after = marks.trim_start_matches('$');
+    let is_end = marks.len() - after.len() >= least && after.trim_start_matches(' ').is_empty();
     // The LaTeX ends before the spaces there.
-    (marks.len() - content.len() >= least).then(|| content.trim_end_matches(' ').len())
+    is_end.then(|| content.trim_end_matches(' ').len())
 }
 
 /// Adds maths of its own lines. Returns how many it has.
 ///
 /// Its content is what is between the marks, without the spaces right after the first one, by
-/// `math/boundary-dollar-marks-percent-on-opening-line`, and without the line endings next to the marks. But those of
-/// blank lines at its end stay, by `math/boundary-dollar-marks-marks-below-text`, and of an even number of them all but one,
-/// by captures of up to six that are not in the corpus yet. A line with spaces is not blank.
+/// `math/boundary-dollar-marks-percent-on-opening-line`, and without the line endings next to the marks. Each further line
+/// loses at most as many spaces as there are before the first mark. But behind an empty line, one is taken as it is, and the
+/// line ending before it stays, even if there is nothing but the mark: `math/boundary-dollar-marks-marks-below-text`. So of
+/// several empty lines only each second one does that. By captures that are not in the corpus yet. A line with spaces is
+/// not empty.
 fn maths(
     source: &str,
     lines: Lines,
@@ -919,48 +935,50 @@ fn maths(
 ) -> Option<usize> {
     let first = lines.get(0)?;
     let (mark, least) = opens_maths(&first, source, steps)?;
+    let spaces = mark - least;
     let closing = lines.iter().enumerate().skip(1).find_map(|(index, line)| {
         let length = ends_maths(line.text(source), least, steps)?;
         Some((index, line.start + offset(length), line.text_end))
     });
     let count = closing.map_or(lines.len(), |(index, ..)| index + 1);
-    // Without the line that ends it, if there is nothing before the mark, or with nothing after the last line ending.
-    let is_nothing = |index: usize| {
-        let is_mark = closing.is_some_and(|(last, at, _)| {
-            index == last && lines.get(index).is_some_and(|it| it.start == at)
-        });
-        is_mark || lines.get(index).is_some_and(|it| it.start == it.end)
-    };
-    let mut after = count - usize::from(is_nothing(count - 1));
-    let is_blank = |index: &usize| lines.get(*index).is_some_and(|it| it.start == it.text_end);
-    let blank = (0..after).rev().take_while(is_blank).count();
-    steps.add(blank);
-    if blank > 0 && blank % 2 == 0 {
-        after -= 1;
-    }
     if !tree.open(Kind::MathBlock, first.start) {
         return Some(count);
     }
-    let content = lines.iter().take(after).enumerate().map(|(index, line)| {
-        let mut part = line;
-        if index == 0 {
-            let rest = line.text(source).get(mark..).unwrap_or_default();
-            let rest = rest.trim_start_matches([' ', '\t']);
-            part.start = line.text_end - offset(rest.len());
-            if rest.is_empty() {
-                part.start = line.end;
-            }
-        }
-        if let Some((_, at, _)) = closing.filter(|(last, ..)| *last == index) {
-            part.text_end = at;
-        }
-        part
-    });
-    let mut content = content.peekable();
-    while let Some(part) = content.next() {
-        let is_last = content.peek().is_none() && part.start < part.text_end;
-        tree.text(part.start, if is_last { part.text_end } else { part.end });
+    let rest = first.text(source).get(mark..).unwrap_or_default();
+    let rest = rest.trim_start_matches(' ');
+    // The line ending that is not known to stay yet, after the text up to it. Without a text there is none.
+    let mut before = (
+        first.text_end - offset(rest.len()),
+        first.text_end,
+        first.end,
+    );
+    if rest.is_empty() {
+        before = (first.end, first.end, first.end);
     }
+    let mut is_below_empty = false;
+    for (index, line) in lines.iter().enumerate().take(count).skip(1) {
+        let text = line.text(source);
+        let is_empty = text.is_empty() && !is_below_empty;
+        let taken = text.bytes().take_while(|byte| *byte == b' ');
+        let taken = if is_below_empty {
+            0
+        } else {
+            taken.take(spaces).count()
+        };
+        let start = line.start + offset(taken);
+        let end = match closing {
+            Some((last, at, _)) if last == index => (at.max(start), at.max(start)),
+            _ => (line.text_end, line.end),
+        };
+        let is_nothing = closing.is_some_and(|(last, at, _)| last == index && at <= start);
+        let is_nothing = is_nothing && !is_below_empty;
+        tree.text(before.0, if is_nothing { before.1 } else { before.2 });
+        before = (start, end.0, end.1);
+        is_below_empty = is_empty;
+    }
+    // Nothing behind an empty line is like a line there.
+    let is_ending_kept = is_below_empty && closing.is_none();
+    tree.text(before.0, if is_ending_kept { before.2 } else { before.1 });
     tree.close(closing.map_or(end, |(.., end)| end));
     Some(count)
 }
@@ -977,13 +995,15 @@ fn paragraph(
     let continues =
         |line: &Piece| !steps.are_too_many() && continues_paragraph(line, source, steps);
     let count = 1 + more.take_while(continues).count();
+    let below = lines.get(count);
     let lines = lines.take(count).pieces();
     let mut is_all_id = false;
+    let is_apart = below.is_none_or(|below| below.start == below.text_end);
     if let [line] = lines {
         // The block before it has this id, also if that is the frontmatter, by `block-ids/boundary-caret-after-frontmatter`.
-        // Without one it is text, by `block-ids/boundary-alone`, or else names the item or the quote that it is in. After
+        // Unless the line below has something in it, be it one space, which makes this a paragraph like any other. Without a block before it is text, by `block-ids/boundary-alone`, or else names the item or the quote that it is in. After
         // white space it is in a paragraph of its own, by `block-ids/boundary-caret-indented-after-paragraph`.
-        if tag::is_block_id(line.text(source), steps) {
+        if is_apart && tag::is_block_id(line.text(source), steps) {
             if tree.last().is_some() || !tree.is_outermost() {
                 tree.leaf(Kind::BlockId, line.start, line.text_end);
                 return count;
