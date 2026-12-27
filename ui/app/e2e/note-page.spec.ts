@@ -1,0 +1,198 @@
+import { expect, test, type Page } from '@playwright/test';
+import type * as NotePage from '../src/lib/note-page';
+import { CALL, HOSTILE } from './hostile';
+
+type Shown = Window & { ran?: number; seen: string[]; notePage: typeof NotePage };
+
+const FRAME =
+	'<div class="embed-title markdown-embed-title">t</div><div class="markdown-embed-content"><div class="markdown-preview-view"></div></div>';
+const ask = (number: number, key = 'key') =>
+	`<section><span class="internal-embed markdown-embed" data-ns-part="${key} ${number}"></span></section>`;
+
+/** `notesmith-ofm` escapes what is not its own, so these get through the first look at the text. */
+const HOSTILE_IN_PARTS = [
+	...['class', 'id', 'name', 'title', 'data-href', 'data-task'].map(
+		(name) => `<b ${name}="&quot;&gt;&lt;img src=x onerror=${CALL}&gt;">x</b>`
+	),
+	`<p onclick="${CALL}" onmouseover="${CALL}">handlers</p>`,
+	`<img src="/none" onerror="${CALL}">`,
+	`<img src="/api/shutdown"><img srcset="/api/shutdown 2x"><video src="/api/shutdown"></video>`,
+	`<audio controls=""><source src="/api/shutdown" onerror="${CALL}"></audio>`,
+	`<details open="" ontoggle="${CALL}"><summary>s</summary></details>`,
+	`<input type="text" autofocus="" onfocus="${CALL}">`,
+	`<svg onload="${CALL}"><animate attributeName="x" onbegin="${CALL}" dur="1s"></animate></svg>`,
+	`<svg><a href="https://other.example/svg"><rect width="99" height="20"></rect></a></svg>`,
+	`<iframe src="javascript:parent.ran=1"></iframe><iframe src="/app/agent-harness"></iframe>`,
+	`<object data="/none"></object><script>${CALL}</script><template><p>x</p></template>`,
+	`<form action="https://other.example/form"><button type="submit">send</button></form>`,
+	`<style>body { display: none !important } p { background: url(https://other.example/css) }</style>`,
+	`<b style="background: url(https://other.example/style)">style</b>`,
+	`<b id="__TAURI__">x</b><b id="seen">x</b><b name="notePage">x</b>`,
+	...['script:x', 'https://other.example/', '/app/settings', '?apiBase=https://other.example', 'b.md']
+		.concat('javascript:' + CALL, 'java&#10;script:' + CALL, 'data:text/html,x')
+		.map((href) => `<a class="internal-link" href="${href}" data-href="note">link</a>`),
+	`<a href="javascript:${CALL}">script</a><a href="/app/settings">settings</a>`,
+	`<label for="outside">label</label><button popovertarget="outside">popover</button>`,
+	`<div style="position: fixed; inset: 0; z-index: 9999; background: red" class="sidebar fixed">cover</div>`,
+	`<p style="margin: -500px; width: 9999px">over</p>`,
+	`<math><mi href="https://other.example/math">x</mi></math>`,
+	`<input type="checkbox" class="box" data-ns-mark="key 1"><input type="checkbox" class="box" data-ns-mark="other 1">`,
+	ask(1),
+	ask(1, 'other')
+];
+
+async function open(page: Page) {
+	// The dev server compiles the module for the first page that needs it.
+	test.setTimeout(90_000);
+	const outside: string[] = [];
+	await page.context().route(/other\.example|\/none$|\/api\/shutdown/, (route) => {
+		outside.push(route.request().url());
+		return route.fulfill({ status: 404, body: '' });
+	});
+	await page.goto('/app/agent-harness');
+	await page.evaluate(async () => {
+		const it = window as unknown as Shown;
+		const file = '/app/src/lib/note-page.ts';
+		it.notePage = await import(/* @vite-ignore */ file);
+		document.body.innerHTML = '<input type="checkbox" id="outside"><div class="note-html"></div>';
+		it.seen = [];
+		// What a style of the note could tell others.
+		new MutationObserver((changes) => {
+			for (const node of changes.flatMap((change) => [change.target, ...change.addedNodes])) {
+				const text = node instanceof Element ? node.outerHTML : '';
+				if (/data-ns-|key \d/.test(text)) it.seen.push(text);
+			}
+		}).observe(document.body, { subtree: true, childList: true, attributes: true });
+	});
+	return outside;
+}
+
+/** The first text is the note, the others are embedded in it. */
+const show = (page: Page, texts: string[], frame = FRAME) =>
+	page.evaluate(
+		({ texts, frame }) => {
+			const { showPage } = (window as unknown as Shown).notePage;
+			const parts = texts.map((html, at) => ({ file: `${at}.md`, frame: at ? frame : '', html }));
+			const tasks = [{ mark: 1, hash: 'h', alike: 1, status_char: ' ', group: 'open' as const }];
+			const element = document.querySelector('.note-html')!;
+			const shown = showPage(element, { parts, key: 'key', hash: 'h', tasks }, { vault: 'v', source: 'the source' });
+			return [...element.querySelectorAll('input')].map((box) => shown.tasks.has(box));
+		},
+		{ texts, frame }
+	);
+
+async function expectHarmless(page: Page, outside: string[]) {
+	const address = page.url();
+	const note = page.locator('.note-html');
+	for (const link of await note.locator('a, button, label').all()) {
+		const target = await link.evaluate((it) => (it as HTMLAnchorElement).href ?? '');
+		expect(target).toBe('');
+		await link.click({ force: true });
+	}
+	await page.waitForTimeout(300);
+	const state = await page.evaluate(() => {
+		const { ran, seen } = window as unknown as Shown;
+		return {
+			...{ ran, seen, isShell: '__TAURI__' in window },
+			isClicked: document.querySelector<HTMLInputElement>('#outside')!.checked,
+			hasMarks: !!document.querySelector('[data-ns-part], [data-ns-mark]'),
+			fixed: [...document.querySelectorAll('.note-html *')].filter(
+				(it) => getComputedStyle(it).position !== 'static'
+			).length
+		};
+	});
+	expect(state).toEqual({
+		...{ ran: undefined, seen: [], isShell: false, isClicked: false, hasMarks: false, fixed: 0 }
+	});
+	expect(outside).toEqual([]);
+	expect(page.url()).toBe(address);
+	expect(page.context().pages()).toHaveLength(1);
+	expect(page.frames()).toHaveLength(1);
+	await expect(page.locator('body')).toBeVisible();
+}
+
+test('a hostile note that is embedded does nothing, and changes nothing around it', async ({ page }) => {
+	const outside = await open(page);
+	const good = `<p id="first">before</p>${HOSTILE_IN_PARTS.map((_, at) => ask(at + 1)).join('')}<p id="last">after</p>`;
+	const box = '<input type="checkbox" data-ns-mark="key 1">';
+	const known = await show(page, [box + good, ...HOSTILE_IN_PARTS]);
+	expect(known[0]).toBe(true);
+	expect(known.slice(1)).not.toContain(true);
+	const note = page.locator('.note-html');
+	await expect(note.locator('.markdown-preview-view')).toHaveCount(HOSTILE_IN_PARTS.length);
+	await expect(note.locator('> #first')).toHaveText('before');
+	await expect(note.locator('> #last')).toHaveText('after');
+	await expect(note.locator('> section > span > .markdown-embed-content > .markdown-preview-view')).toHaveCount(
+		HOSTILE_IN_PARTS.length
+	);
+	await expect(note.locator('input[type=checkbox]:enabled')).toHaveCount(1);
+	await expectHarmless(page, outside);
+});
+
+test('a bad daemon can do no more, in the note and in the frame', async ({ page }) => {
+	const outside = await open(page);
+	const texts = [...HOSTILE, ...HOSTILE_IN_PARTS];
+	for (const text of texts) {
+		await show(page, [text, text]);
+		await show(page, [ask(1), 'x'], FRAME + text);
+	}
+	await expectHarmless(page, outside);
+	await show(page, [HOSTILE_IN_PARTS.slice(0, -2).join(''), 'x']);
+	await expect(page.locator('.note-html a').first()).toBeVisible();
+	await expectHarmless(page, outside);
+});
+
+test('the rules hold without the look at the text before', async ({ page }) => {
+	const outside = await open(page);
+	await page.evaluate((texts) => {
+		const { cleanPart, mediaAddress } = (window as unknown as Shown).notePage;
+		const note = document.querySelector('.note-html')!;
+		for (const text of [...texts, ...texts.map((it) => `<table><p>${it}`), texts.join('')]) {
+			const section = document.createElement('section');
+			section.append(...cleanPart(text, mediaAddress('v')).body.childNodes);
+			note.append(section);
+		}
+	}, [...HOSTILE, ...HOSTILE_IN_PARTS]);
+	await expectHarmless(page, outside);
+});
+
+test('an embed is inside of its paragraph', async ({ page }) => {
+	await open(page);
+	await show(page, [`<div><p>${ask(1).replace(/<.?section>/g, '')}</p></div>`, '<p>b</p>']);
+	const place = page.locator('.note-html > div > p > span > div > .markdown-preview-view');
+	await expect(place.locator('> p')).toHaveText('b');
+	await expect(page.locator('.note-html p')).toHaveCount(2);
+});
+
+test('pictures of the vault say which page asks', async ({ page }) => {
+	await open(page);
+	const asked: Record<string, string | undefined>[] = [];
+	await page.route(/a\.png/, async (route) => {
+		asked.push(await route.request().allHeaders());
+		await route.fulfill({ contentType: 'image/svg+xml', body: '<svg xmlns="http://www.w3.org/2000/svg"/>' });
+	});
+	await show(page, ['<img src="/api/v/v/file/a.png"><img src="https://site.example/a.png">']);
+	await expect.poll(() => asked.length).toBe(2);
+	const [own, other] = await page.locator('.note-html img').all();
+	await expect(own).toHaveAttribute('crossorigin', 'anonymous');
+	await expect(other).not.toHaveAttribute('crossorigin');
+});
+
+test('a page of a bad daemon cannot keep the browser busy', async ({ page }) => {
+	await open(page);
+	const fonts = Array.from({ length: 300 }, (_, i) => `<font size="${i}">`).join('');
+	const texts: Record<string, string> = {
+		deep: '<div>'.repeat(50_000),
+		attributes: `<p${Array.from({ length: 100_000 }, (_, i) => ` a${i}=""`).join('')}></p>`,
+		again: `<p>${fonts}${'<div>x</div>'.repeat(100_000)}${'</font>'.repeat(300)}</p>`,
+		links: `<a href="#x">${'<div><a href="#y">x</a></div>'.repeat(100_000)}</a>`,
+		tables: '<table><tbody><tr><td>'.repeat(120) + '</td></tr></tbody></table>'.repeat(120),
+		misplaced: `<table>${'<b>x</b>'.repeat(150_000)}</table>`,
+		styles: `<p style="${'width: 1px;'.repeat(180)}">x</p>`.repeat(3000)
+	};
+	for (const [name, text] of Object.entries(texts)) {
+		const start = Date.now();
+		await show(page, [text]);
+		expect(Date.now() - start, name).toBeLessThan(20_000);
+	}
+});

@@ -1,0 +1,669 @@
+/**
+ * The page of a note in parts, as `/api/v/{vault}/page/…` gives it: the note itself, and each note that is
+ * embedded in it. Only this module puts such a page together.
+ *
+ * Neither the note nor the daemon is trusted, which can be a remote one, old or bad. So nothing here
+ * relies on what `notesmith-ofm` has cleaned:
+ *
+ * 1. The answer has limits that hold before it is read, and the HTML has to be written as the library writes it.
+ *    Then the browser has nothing to repair, and how much it has to do is known before.
+ * 2. Each part is read and cleaned by itself, so what is wrong in one cannot change another.
+ * 3. They are put together as elements. **Nothing writes them as text again**: an embed has a `div` also
+ *    where it is in a paragraph, and text that says so is read in another way.
+ *
+ * The rules are narrower than those of `safe-html.ts`, which shows the pages of the old route.
+ */
+import createDOMPurify, { type Config, type DOMPurify } from 'dompurify';
+import { API_BASE } from './api/core';
+import { localLink } from './safe-html';
+
+export interface PagePart {
+	/** The note that the text is from. Its links start there. */
+	file: string;
+	/** What an embed has around the note. The first part has none. */
+	frame: string;
+	html: string;
+}
+
+/** A task of the note, by the place of its box in the file. */
+export interface PageTask {
+	mark: number;
+	hash: string;
+	alike: number;
+	status_char: string;
+	group: 'open' | 'done';
+}
+
+export type PageAnswer =
+	| {
+			parts: PagePart[];
+			/** Drawn for this answer. What a note says about parts and tasks does not have it. */
+			key: string;
+			/** Of the whole file. */
+			hash: string;
+			tasks: PageTask[];
+	  }
+	| { refused: string };
+
+export interface ShownPage {
+	/** The boxes that can be clicked. No element says so, and nothing on the page can change it. */
+	tasks: WeakMap<Element, PageTask>;
+	/** For each embed that is shown, the note that is in it. */
+	files: WeakMap<Element, string>;
+}
+
+/**
+ * For a whole answer, all parts together. The library stays below them with any note of a normal size.
+ */
+export const LIMITS = {
+	bytes: 32 * 1024 * 1024,
+	parts: 5000,
+	tasks: 100_000,
+	/** Elements and texts. */
+	nodes: 500_000,
+	/** Of elements in one another. The library stops at 400 in each part. */
+	depth: 500,
+	/** On one element. The library stops at 64, and has some of its own. */
+	attributes: 100
+};
+
+/** On the empty `span` where a part belongs: the key and the number of the part. */
+const PART = 'data-ns-part';
+/** On the box of a task: the key and the place in the file. */
+const MARK = 'data-ns-mark';
+/** In a frame, the element for the note. */
+const PLACE = 'markdown-preview-view';
+
+/** All that the library writes, but for `slot` and `title`, which do nothing here. */
+const ELEMENTS = [
+	...['a', 'abbr', 'acronym', 'address', 'article', 'aside', 'audio', 'b', 'bdi', 'bdo', 'big'],
+	...['blockquote', 'br', 'button', 'caption', 'center', 'cite', 'code', 'col', 'colgroup', 'data'],
+	...['dd', 'del', 'details', 'dfn', 'dir', 'div', 'dl', 'dt', 'em', 'fieldset', 'figcaption'],
+	...['figure', 'font', 'footer', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'header', 'hgroup', 'hr', 'i'],
+	...['img', 'input', 'ins', 'kbd', 'label', 'legend', 'li', 'main', 'mark', 'marquee', 'menu'],
+	...['meter', 'nav', 'ol', 'optgroup', 'option', 'output', 'p', 'picture', 'pre', 'progress', 'q'],
+	...['rp', 'rt', 'ruby', 's', 'samp', 'section', 'select', 'small', 'source', 'span', 'strike'],
+	...['strong', 'sub', 'summary', 'sup', 'table', 'tbody', 'td', 'textarea', 'tfoot', 'th', 'thead'],
+	...['time', 'tr', 'tt', 'u', 'ul', 'var', 'video', 'wbr']
+];
+/** The icons of the library have only these. */
+const SHAPES = ['circle', 'ellipse', 'line', 'path', 'polygon', 'polyline', 'rect'];
+const SHAPE_ATTRIBUTES = [
+	...['cx', 'cy', 'd', 'fill', 'points', 'r', 'rx', 'ry', 'stroke', 'stroke-linecap'],
+	...['stroke-linejoin', 'stroke-width', 'viewBox', 'x', 'x1', 'x2', 'y', 'y1', 'y2']
+];
+
+/** What the behaviour and the styles of the page go by. */
+const DATA = [
+	...['data-callout', 'data-callout-fold', 'data-callout-metadata', 'data-footnote-id'],
+	...['data-footref', 'data-heading', 'data-highlight', 'data-href', 'data-task', PART, MARK]
+];
+
+/** They say how something looks or what it is. What an address does is in `prepare`. */
+const ATTRIBUTES = [
+	...['abbr', 'align', 'alt', 'aria-label', 'bgcolor', 'border', 'cellpadding', 'cellspacing'],
+	...['checked', 'class', 'clear', 'color', 'cols', 'colspan', 'controls', 'datetime', 'dir'],
+	...['disabled', 'face', 'headers', 'height', 'hidden', 'high', 'href', 'id', 'label', 'lang'],
+	...['loop', 'low', 'max', 'maxlength', 'min', 'multiple', 'muted', 'name', 'noshade', 'nowrap'],
+	...['open', 'optimum', 'placeholder', 'preload', 'readonly', 'referrerpolicy', 'required'],
+	...['reversed', 'rows', 'rowspan', 'rules', 'scope', 'selected', 'size', 'sizes', 'span', 'src'],
+	...['srcset', 'start', 'step', 'style', 'title', 'type', 'valign', 'value', 'width']
+];
+
+/** Links that open another page or program, as in `safe-html.ts` and in the windows of the desktop app. */
+const OUTSIDE = ['http', 'https', 'mailto', 'tel', 'sms', 'obsidian', 'notesmith', 'zotero'];
+
+const PAGE: Config = {
+	ALLOWED_TAGS: ['#text', ...ELEMENTS, 'svg', ...SHAPES],
+	ALLOWED_ATTR: [...ATTRIBUTES, ...SHAPE_ATTRIBUTES, ...DATA],
+	// Any text, such as `a: b`, which DOMPurify would take for an address. `prepare` checks those that
+	// are one, and on a `span` even `src` is only the text of the embed.
+	ADD_URI_SAFE_ATTR: [...ATTRIBUTES.filter((name) => name !== 'href'), ...SHAPE_ATTRIBUTES, ...DATA],
+	// Those, and addresses without a scheme. For `href`.
+	ALLOWED_URI_REGEXP: new RegExp(`^(?:(?:${OUTSIDE.join('|')}):|[^a-z]|[a-z\\d+.-]+(?:[^a-z\\d+.\\-:]|$))`, 'i'),
+	ALLOW_DATA_ATTR: false,
+	ALLOW_ARIA_ATTR: false,
+	// It drops a link to `a-->b`, for those who write the page as text again.
+	SAFE_FOR_XML: false,
+	FORCE_BODY: true,
+	RETURN_DOM: true
+};
+
+const CLASSES = new Set([
+	...['audio-embed', 'callout', 'callout-content', 'callout-fold', 'callout-icon', 'callout-title'],
+	...['callout-title-inner', 'canvas-embed', 'contains-task-list', 'copy-code-button', 'embed-title'],
+	...['external-link', 'file-embed', 'file-embed-icon', 'file-embed-title', 'footnote-backref'],
+	...['footnote-link', 'footnote-ref', 'footnotes', 'frontmatter', 'image-embed', 'inline-embed'],
+	...['internal-embed', 'internal-link', 'is-checked', 'is-collapsed', 'is-collapsible', 'is-loaded'],
+	...['markdown-embed', 'markdown-embed-content', 'markdown-embed-title', PLACE, 'markdown-rendered'],
+	...['math', 'math-block', 'math-inline', 'media-embed', 'mermaid', 'mod-empty'],
+	...['mod-empty-attachment', 'mod-frontmatter', 'mod-generic', 'mod-ui', 'node-insert-event'],
+	...['pdf-embed', 'show-indentation-guide', 'svg-icon', 'tag', 'task-list-item'],
+	...['task-list-item-checkbox', 'video-embed']
+]);
+/** Of code, for its colours, and of icons. */
+const CLASS = /^(?:language-\S{1,100}|lucide-[a-z0-9-]{1,50})$/;
+
+/** Not `file`, `image` and `password`. */
+const INPUTS = new Set([
+	...['button', 'checkbox', 'color', 'date', 'datetime-local', 'email', 'hidden', 'month', 'number'],
+	...['radio', 'range', 'reset', 'search', 'submit', 'tel', 'text', 'time', 'url', 'week']
+]);
+
+let purifier: DOMPurify | undefined;
+
+function purify(): DOMPurify {
+	if (!purifier) {
+		purifier = createDOMPurify(window);
+		// Without a DOM it would hand the text back as it is.
+		if (!purifier.isSupported) throw new Error('This browser cannot show HTML safely.');
+		// Reading the rules again for each of some thousand parts takes longer than cleaning them.
+		purifier.setConfig(PAGE);
+	}
+	return purifier;
+}
+
+/** What is too much, or not as the library writes it. The rest of the sentence "…, because". */
+class TooMuch extends Error {}
+
+/** Reads the answer of the daemon, and stops as soon as it is too long. */
+export async function readPage(response: Response, limits = LIMITS): Promise<PageAnswer> {
+	const count = new AnswerCount(limits);
+	const reader = response.body?.getReader();
+	const pieces: string[] = [];
+	const decoder = new TextDecoder('utf-8', { fatal: true });
+	const read = (bytes: Uint8Array) => {
+		count.add(bytes);
+		pieces.push(decoder.decode(bytes, { stream: true }));
+	};
+	try {
+		if (reader) {
+			for (let next = await reader.read(); !next.done; next = await reader.read()) read(next.value);
+		} else {
+			read(new Uint8Array(await response.arrayBuffer()));
+		}
+		pieces.push(decoder.decode());
+		return pageAnswer(JSON.parse(pieces.join('')), limits);
+	} catch (cause) {
+		await reader?.cancel().catch(() => {});
+		if (cause instanceof TooMuch) return { refused: cause.message };
+		throw cause;
+	}
+}
+
+/**
+ * Counts what `JSON.parse` would make, before it does: 32 MiB of `[],[],` are ten million lists. In a good
+ * answer nearly all bytes are in texts.
+ */
+class AnswerCount {
+	private bytes = 0;
+	private values = 0;
+	private isText = false;
+	private isEscaped = false;
+	private readonly most: number;
+
+	constructor(private readonly limits: typeof LIMITS) {
+		// A part has three values and a task has five.
+		this.most = 4 * limits.parts + 6 * limits.tasks + 100;
+	}
+
+	add(bytes: Uint8Array) {
+		this.bytes += bytes.length;
+		if (this.bytes > this.limits.bytes) throw new TooMuch('it is too large');
+		for (const byte of bytes) {
+			if (this.isEscaped) this.isEscaped = false;
+			else if (byte === 0x22) this.isText = !this.isText;
+			else if (this.isText) this.isEscaped = byte === 0x5c;
+			// `,`, `[` and `{`.
+			else if (byte === 0x2c || byte === 0x5b || byte === 0x7b) this.values += 1;
+		}
+		if (this.values > this.most) throw new TooMuch('it has too many parts');
+	}
+}
+
+/** Whether it is an answer at all, whoever sent it. */
+function pageAnswer(value: unknown, limits: typeof LIMITS): PageAnswer {
+	const answer = Object(value) as Record<string, unknown>;
+	if (typeof answer.refused === 'string') return { refused: answer.refused.slice(0, 200) };
+	const { parts, key, hash, tasks } = answer;
+	const isPart = (it: unknown) => {
+		const { file, frame, html } = Object(it) as Record<string, unknown>;
+		return [file, frame, html].every((text) => typeof text === 'string');
+	};
+	const isTask = (it: unknown) => {
+		const { mark, hash, alike, status_char, group } = Object(it) as Record<string, unknown>;
+		return (
+			[mark, alike].every((number) => Number.isSafeInteger(number)) &&
+			[hash, status_char].every((text) => typeof text === 'string') &&
+			(group === 'open' || group === 'done')
+		);
+	};
+	const isAnswer =
+		typeof key === 'string' &&
+		typeof hash === 'string' &&
+		Array.isArray(parts) &&
+		Array.isArray(tasks) &&
+		parts.length > 0 &&
+		parts.every(isPart) &&
+		tasks.every(isTask);
+	if (!isAnswer) throw new Error('The daemon sent no page.');
+	if (parts.length > limits.parts) throw new TooMuch('it has too many embedded notes');
+	if (tasks.length > limits.tasks) throw new TooMuch('it has too many tasks');
+	return { parts, key, hash, tasks };
+}
+
+/**
+ * Puts the page into an element. One that is refused, or that is too much for the browser, shows the
+ * `source` of the note. Images, sound and films of `vault` are loaded from the daemon.
+ */
+export function showPage(
+	element: Element,
+	answer: PageAnswer,
+	{ vault, source, limits = LIMITS }: { vault: string; source: string; limits?: typeof LIMITS }
+): ShownPage {
+	const shown: ShownPage = { tasks: new WeakMap(), files: new WeakMap() };
+	try {
+		if ('refused' in answer) throw new TooMuch(answer.refused);
+		const page = new PageBuilder(answer, vault, limits, shown).build();
+		// A note can have too many for one call.
+		const nodes = page.ownerDocument.createDocumentFragment();
+		while (page.firstChild) nodes.append(page.firstChild);
+		element.replaceChildren(nodes);
+	} catch (cause) {
+		if (!(cause instanceof TooMuch)) throw cause;
+		const why = document.createElement('p');
+		const strong = document.createElement('strong');
+		strong.textContent = `This note is shown as text, because ${cause.message}.`;
+		why.append(strong);
+		const text = document.createElement('pre');
+		text.textContent = source;
+		element.replaceChildren(why, text);
+	}
+	return shown;
+}
+
+/** A placeholder, and how deep it is in its part. */
+type Asked = { span: Element; value: string; depth: number };
+type Cleaned = { body: Element; asked: Asked[]; marked: [Element, string][]; depth: number };
+
+class PageBuilder {
+	/** Of the text, before the browser reads it, and what it made of that. */
+	private expected = 0;
+	private made = 0;
+	private readonly used = new Set<number>();
+	private readonly address: MediaAddress;
+
+	constructor(
+		private readonly answer: Extract<PageAnswer, { parts: unknown }>,
+		vault: string,
+		private readonly limits: typeof LIMITS,
+		private readonly shown: ShownPage
+	) {
+		this.address = mediaAddress(vault);
+	}
+
+	/** Reads only the parts that one asks for that is read. The others cost nothing. */
+	build(): Element {
+		const page = this.clean(this.answer.parts[0].html);
+		this.findTasks(page.marked);
+		// The placeholders of each part, how deep that is in the page, and its number.
+		const open = [{ asked: page.asked, depth: 0, number: 0 }];
+		for (let part = open.pop(); part; part = open.pop()) {
+			for (const { span, value, depth } of part.asked) {
+				const number = this.number(value);
+				// Otherwise one could be in itself. What asks for a part that is not there stays empty.
+				if (number === null || number <= part.number || this.used.has(number)) continue;
+				if (number >= this.answer.parts.length || span.localName !== 'span') continue;
+				if (span.firstChild) continue;
+				this.used.add(number);
+				const { file, frame, html } = this.answer.parts[number];
+				const around = this.clean(frame);
+				const place = around.body.querySelector(`.${PLACE}`);
+				if (!place || place.firstChild) continue;
+				const content = this.clean(html);
+				const inside = part.depth + depth + depthOf(place, around.body);
+				const deepest = Math.max(inside + content.depth, part.depth + depth + around.depth);
+				if (deepest > this.limits.depth) {
+					showAsLink(span);
+					continue;
+				}
+				move(content.body, place);
+				move(around.body, span);
+				this.shown.files.set(span, file);
+				open.push({ asked: content.asked, depth: inside, number });
+			}
+		}
+		return page.body;
+	}
+
+	/** Only a box that is on the page once is known to be that task. */
+	private findTasks(marked: [Element, string][]) {
+		const count = <T>(all: T[]) => {
+			const counts = new Map<T, number>();
+			for (const one of all) counts.set(one, (counts.get(one) ?? 0) + 1);
+			return counts;
+		};
+		const boxes = marked.map(([element, value]) => ({ element, mark: this.number(value) }));
+		const onPage = count(boxes.map(({ mark }) => mark));
+		const inAnswer = count(this.answer.tasks.map(({ mark }) => mark));
+		const tasks = new Map(this.answer.tasks.map((task) => [task.mark, task]));
+		for (const { element, mark } of boxes) {
+			const task = mark === null ? undefined : tasks.get(mark);
+			if (!task || onPage.get(mark) !== 1 || inAnswer.get(task.mark) !== 1) continue;
+			if (element.localName !== 'input' || element.getAttribute('type') !== 'checkbox') continue;
+			this.shown.tasks.set(element, task);
+			element.removeAttribute('disabled');
+		}
+	}
+
+	/** What is after the key, if it is the one of this answer. */
+	private number(value: string): number | null {
+		const { key } = this.answer;
+		if (!key || !value.startsWith(`${key} `)) return null;
+		const number = value.slice(key.length + 1);
+		return /^\d{1,15}$/.test(number) ? Number(number) : null;
+	}
+
+	private clean(html: string): Cleaned {
+		this.expected += nodesIn(html, this.limits);
+		if (this.expected > this.limits.nodes) throw new TooMuch('it has too many elements');
+		const cleaned = cleanPart(html, this.address);
+		this.made += cleaned.nodes;
+		// Not reached if `nodesIn` counts right.
+		if (this.made > 2 * this.limits.nodes) throw new TooMuch('it has too many elements');
+		if (cleaned.depth > this.limits.depth) throw new TooMuch('its elements are nested too deeply');
+		return cleaned;
+	}
+}
+
+/** The name of the note as a link to it, for what is too deep. */
+function showAsLink(span: Element) {
+	const target = span.getAttribute('src') ?? '';
+	const link = span.ownerDocument.createElement('a');
+	link.className = 'internal-link';
+	link.setAttribute('data-href', target);
+	link.textContent = span.getAttribute('alt') || target;
+	span.append(link);
+}
+
+function move(from: Element, to: Element) {
+	while (from.firstChild) to.append(from.firstChild);
+}
+
+function depthOf(element: Element, root: Element): number {
+	let depth = 0;
+	for (let it: Element | null = element; it && it !== root; it = it.parentElement) depth += 1;
+	return depth;
+}
+
+const TAG = /<(\/?)([a-z][a-z0-9]*)/y;
+const ATTRIBUTE = / [a-zA-Z][a-zA-Z0-9:._-]*(?:="[^"<]*")?/y;
+const VOID = new Set(['br', 'col', 'hr', 'img', 'input', 'source', 'wbr']);
+/** If one is open where its block ends, a browser starts it again in the next, each time. */
+const FORMATTING = new Set([
+	...['a', 'b', 'big', 'code', 'em', 'font', 'i', 'nobr', 's', 'small', 'strike', 'strong', 'tt', 'u']
+]);
+
+/**
+ * About how many nodes a browser makes of it. The HTML has to be written as `notesmith-ofm` does: each `<`
+ * starts a tag, and each element has its end, in the right order. Other text can take a browser minutes, and
+ * ways around filters use what it repairs.
+ */
+export function nodesIn(html: string, limits = LIMITS): number {
+	const open: string[] = [];
+	let formatting = 0;
+	let nodes = 1;
+	for (let at = html.indexOf('<'); at >= 0; at = html.indexOf('<', at)) {
+		TAG.lastIndex = at;
+		const tag = TAG.exec(html);
+		if (!tag) throw new TooMuch('its HTML is not well formed');
+		const [{ length }, slash, name] = tag;
+		at += length;
+		if (slash) {
+			if (open.pop() !== name) throw new TooMuch('its HTML is not well formed');
+			if (FORMATTING.has(name)) formatting -= 1;
+		} else {
+			for (let count = 0; ; count += 1) {
+				ATTRIBUTE.lastIndex = at;
+				if (!ATTRIBUTE.test(html)) break;
+				if (count >= limits.attributes) throw new TooMuch('an element has too many attributes');
+				at = ATTRIBUTE.lastIndex;
+			}
+			if (!VOID.has(name)) {
+				open.push(name);
+				if (open.length > limits.depth) throw new TooMuch('its elements are nested too deeply');
+				if (FORMATTING.has(name)) formatting += 1;
+			}
+			nodes += 1;
+		}
+		if (html[at] !== '>') throw new TooMuch('its HTML is not well formed');
+		at += 1;
+		if (at < html.length && html[at] !== '<') nodes += 1;
+		nodes += formatting;
+		if (nodes > limits.nodes) throw new TooMuch('it has too many elements');
+	}
+	if (open.length > 0) throw new TooMuch('its HTML is not well formed');
+	return nodes;
+}
+
+/** Where a page loads a file from, or `null`. `isOwn` if that is the daemon. */
+type MediaAddress = (
+	value: string,
+	kind: 'image' | 'audio' | 'video'
+) => { url: string; isOwn: boolean } | null;
+
+/**
+ * From the web as in Obsidian, or a file of this vault. Any other address of the daemon or of the app
+ * would be a request that a note has written and that has the rights of the app.
+ */
+export function mediaAddress(vault: string): MediaAddress {
+	const files = new URL(`${API_BASE}/api/v/${encodeURIComponent(vault)}/file/`, location.href);
+	return (value, kind) => {
+		const address = value.trim();
+		if (/^data:/i.test(address)) {
+			const isKind = new RegExp(`^data:${kind}/[\\w.+-]+[;,]`, 'i').test(address);
+			return isKind ? { url: address, isOwn: false } : null;
+		}
+		// The library gives a path without a host.
+		const isPath = /^\/(?![/\\])/.test(address);
+		const whole = isPath ? new URL(API_BASE + address, location.href).href : address;
+		// `//host` and `https:host` depend on the scheme of the page.
+		if (!/^https?:\/\//i.test(whole) || !URL.canParse(whole)) return null;
+		const url = new URL(whole);
+		if (url.origin === files.origin || url.origin === location.origin) {
+			const isFile = url.origin === files.origin && url.pathname.startsWith(files.pathname);
+			return isFile && !url.username ? { url: url.href, isOwn: true } : null;
+		}
+		return { url: url.href, isOwn: false };
+	};
+}
+
+/**
+ * Reads and cleans one part, in a document of its own, in which nothing loads. The marks of parts and tasks are taken off
+ * and handed over.
+ */
+export function cleanPart(html: string, address: MediaAddress): Cleaned & { nodes: number } {
+	const body = purify().sanitize(html, PAGE) as unknown as HTMLElement;
+	// The app has a button of its own, and properties are not to be found on the page.
+	const unwanted = body.querySelectorAll(`.copy-code-button, .frontmatter, svg :not(${SHAPES.join()})`);
+	for (const element of unwanted) element.remove();
+
+	const cleaned = { body, asked: [], marked: [], depth: 0, nodes: 0 } as Cleaned & { nodes: number };
+	const walker = body.ownerDocument.createTreeWalker(body, NodeFilter.SHOW_ALL);
+	let depth = 0;
+	for (;;) {
+		if (walker.firstChild()) {
+			depth += 1;
+		} else {
+			while (depth > 0 && !walker.nextSibling()) {
+				walker.parentNode();
+				depth -= 1;
+			}
+			if (depth === 0) break;
+		}
+		cleaned.nodes += 1;
+		const element = walker.currentNode;
+		if (!(element instanceof Element)) continue;
+		cleaned.depth = Math.max(cleaned.depth, depth);
+		const part = take(element, PART);
+		if (part !== null) cleaned.asked.push({ span: element, value: part, depth });
+		const mark = take(element, MARK);
+		if (mark !== null) cleaned.marked.push([element, mark]);
+		prepare(element, address);
+	}
+	return cleaned;
+}
+
+function take(element: Element, name: string): string | null {
+	const value = element.getAttribute(name);
+	if (value !== null) element.removeAttribute(name);
+	return value;
+}
+
+/** The rules for one element that DOMPurify does not have. */
+function prepare(element: Element, address: MediaAddress) {
+	const names = element.getAttribute('class');
+	if (names !== null) {
+		const known = names.split(/\s+/).filter((name) => CLASSES.has(name) || CLASS.test(name));
+		if (known.length > 0) element.setAttribute('class', known.join(' '));
+		else element.removeAttribute('class');
+	}
+	for (const name of ['id', 'name']) {
+		// Both can become a property of `window`, where the app looks for the desktop shell.
+		if (element.getAttribute(name)?.startsWith('__')) element.removeAttribute(name);
+	}
+	const style = take(element, 'style');
+	const { localName } = element;
+	const allowed = style && allowedStyle(style, ['img', 'video'].includes(localName));
+	if (allowed) element.setAttribute('style', allowed);
+
+	if (localName === 'a') prepareLink(element);
+	else {
+		element.removeAttribute('href');
+		element.removeAttribute('data-href');
+	}
+	if (localName === 'svg') {
+		// All of them are icons, and this is how large those are.
+		element.setAttribute('width', '24');
+		element.setAttribute('height', '24');
+	}
+	for (const name of ['fill', 'stroke']) {
+		// Such as `url(…)`.
+		const paint = element.getAttribute(name) ?? 'none';
+		if (!/^(?:none|currentColor)$/.test(paint)) element.removeAttribute(name);
+	}
+	if (['img', 'audio', 'video', 'source'].includes(localName)) {
+		prepareMedia(element, address);
+	} else {
+		element.removeAttribute('srcset');
+		// On an embed it is the text of the link.
+		if (!element.classList.contains('internal-embed')) element.removeAttribute('src');
+	}
+	if (localName === 'input') {
+		const type = element.getAttribute('type')?.toLowerCase() ?? 'text';
+		element.setAttribute('type', INPUTS.has(type) ? type : 'text');
+		// `findTasks` enables those that belong to a task.
+		if (type === 'checkbox') element.setAttribute('disabled', '');
+	}
+	if (localName === 'button') element.setAttribute('type', 'button');
+}
+
+/** Either it leads to a note, and has the name in `data-href`, or out of the app, and has an address. */
+function prepareLink(link: Element) {
+	const href = take(link, 'href');
+	const target = take(link, 'data-href');
+	if (target !== null && link.classList.contains('internal-link')) {
+		link.setAttribute('data-href', target);
+		return;
+	}
+	link.classList.remove('internal-link');
+	const path = localLink(href ?? '');
+	if (path !== null) {
+		// As an address it would be a page of the app, which menus of the browser would load.
+		if (path.startsWith('#')) link.setAttribute('href', path);
+		else if (path) link.setAttribute('data-href', path);
+		return;
+	}
+	// `//host` means the scheme of the page, which in the desktop app is its own.
+	const address = href ?? '';
+	const url = URL.canParse(address) ? new URL(address) : new URL(address, 'https://note.invalid/');
+	const scheme = url.protocol.slice(0, -1);
+	if (!OUTSIDE.includes(scheme)) return;
+	link.setAttribute('href', url.href);
+	link.setAttribute('rel', 'noopener noreferrer');
+	// The window of the app stays where it is, also if nothing takes the click.
+	if (/^https?$/.test(scheme)) link.setAttribute('target', '_blank');
+}
+
+function prepareMedia(element: Element, address: MediaAddress) {
+	// Of a `source` that is in one of the two. In a `picture` it has none.
+	const player = element.closest('audio, video');
+	const kind = element.localName === 'img' ? 'image' : player?.localName === 'audio' ? 'audio' : 'video';
+	const found = address(take(element, 'src') ?? '', kind);
+	if (found) {
+		element.setAttribute('src', found.url);
+		// The daemon refuses what does not say which page asks. Most sites do not answer that question.
+		if (found.isOwn) (player ?? element).setAttribute('crossorigin', 'anonymous');
+	}
+	const set = take(element, 'srcset');
+	if (set !== null && element.localName === 'img') {
+		const isOutside = (part: string) => {
+			const match = /^(\S+)(?:\s+[\d.]+[wx])?$/.exec(part.trim());
+			// Not by the scheme of the page, and no `data:`, which has commas.
+			const url = match && /^https?:/i.test(match[1]) ? address(match[1], 'image') : null;
+			return url?.isOwn === false;
+		};
+		if (set.split(',').every(isOutside)) element.setAttribute('srcset', set);
+	}
+}
+
+/** Text, colour, size and space, as in `style.rs`. Nothing that lays an element over others or loads something. */
+const STYLES = new RegExp(
+	`^(?:${[
+		'background(?:-color)?|color|font(?:-(?:family|size|style|variant|weight))?|line-height|opacity',
+		'(?:margin|padding)(?:-(?:top|right|bottom|left))?|(?:min-|max-)?width|min-height',
+		'border(?:-(?:top|right|bottom|left))?(?:-(?:color|style|width))?|border-(?:collapse|radius|spacing)',
+		'text-(?:align|decoration|indent|transform)|vertical-align|white-space|word-(?:break|spacing)|letter-spacing'
+	].join('|')})$`
+);
+/** Words, numbers without a minus, colours, and names of fonts in quotes. No bracket or quote stays open. */
+const STYLE_VALUE =
+	/^(?:[\s,!]|#[0-9a-f]+(?![\w-])|[a-z][a-z0-9-]*(?![\w(-])|(?:\d+(?:\.\d+)?|\.\d+)(?:[a-z]+|%)?(?![\w.%-])|(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch)\([\w\s,.%/-]*\)|"[\w -]*"|'[\w -]*')+$/i;
+const LONGEST_STYLE = 2000;
+/** About a thousand pixels. */
+const MOST = new Map(
+	Object.entries({
+		...{ '': 1000, '%': 1000, px: 1000, pt: 750, pc: 62, em: 60, rem: 60, ex: 120, ch: 120 },
+		...{ cm: 26, mm: 260, in: 10 }
+	})
+);
+
+function allowedStyle(style: string, hasHeight: boolean): string {
+	if (style.length > LONGEST_STYLE) return '';
+	const isAllowed = (declaration: string) => {
+		const [name, ...rest] = declaration.split(':');
+		const [property, value] = [name.trim().toLowerCase(), rest.join(':')];
+		// The library itself writes these two, for a callout that is closed and for wide tables.
+		if (/^\s*(?:display:\s*none|overflow-x:\s*auto)\s*$/.test(declaration)) return true;
+		if (!STYLES.test(property) && !(hasHeight && /^(?:max-)?height$/.test(property))) return false;
+		if (!value.trim() || !STYLE_VALUE.test(value)) return false;
+		// Larger ones would move the rest of the page out of sight, and lower lines be over others.
+		const plain = value.replace(/[a-z]+\([^)]*\)|[a-z#][\w-]*|"[^"]*"|'[^']*'/gi, (it, at) =>
+			// A unit is part of its number.
+			/[\d.]/.test(value[at - 1] ?? '') ? it : ' '
+		);
+		const numbers = [...plain.matchAll(/([\d.]+)([a-z%]*)/gi)];
+		return numbers.every(([, number, unit]) => {
+			if (property === 'vertical-align' || property === 'text-decoration') return false;
+			const size = Number(number);
+			if (property === 'line-height') return !unit && size >= 1 && size <= 10;
+			return size <= (MOST.get(unit.toLowerCase()) ?? -1);
+		});
+	};
+	return style
+		.split(';')
+		.filter(isAllowed)
+		.map((declaration) => declaration.trim())
+		.join('; ');
+}
+
