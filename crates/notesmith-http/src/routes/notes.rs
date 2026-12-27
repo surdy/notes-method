@@ -1,4 +1,5 @@
 use std::{
+    collections::HashMap,
     fs,
     path::{Component, Path as StdPath},
 };
@@ -7,7 +8,7 @@ use axum::{
     Json,
     extract::{Path, Query, State},
     http::StatusCode,
-    response::Html,
+    response::{Html, IntoResponse, Response},
 };
 use notesmith_core::{Note, VaultEngine, VaultName, VaultPath};
 use notesmith_index::SearchResult;
@@ -540,11 +541,14 @@ pub async fn get_note(
     Ok(Json(parse_note(&vault_id, &vault_path, &content)))
 }
 
+/// The key of the marks on checkboxes. The app takes only those that begin with it.
+const TASK_KEY_HEADER: &str = "X-Notesmith-Task-Key";
+
 pub async fn render_note_html(
     State(state): State<SharedAppState>,
     Path((vault_name, note_path)): Path<(String, String)>,
     Query(query): Query<HtmlRenderQuery>,
-) -> Result<Html<String>, (StatusCode, Json<Value>)> {
+) -> Result<Response, (StatusCode, Json<Value>)> {
     let state = state.read().await;
     let vault = state.vaults.get(&vault_name).ok_or_else(|| {
         (
@@ -559,12 +563,41 @@ pub async fn render_note_html(
         .read(&vault.root, &vault_path)
         .map_err(note_error)?;
     let hardbreaks = !vault.vault_config.load().editor.strict_line_breaks;
-    let html = if query.inline_styles {
-        notesmith_html::render_to_html_with_inline_styles_opts(&content, hardbreaks)
+    Ok(if query.inline_styles {
+        Html(notesmith_html::render_to_html_with_inline_styles_opts(
+            &content, hardbreaks,
+        ))
+        .into_response()
     } else {
-        notesmith_html::render_to_html_opts(notesmith_html::strip_frontmatter(&content), hardbreaks)
-    };
-    Ok(Html(html))
+        let note = parse_note(&VaultName::new(vault_name), &vault_path, &content);
+        let groups: HashMap<_, _> = note
+            .tasks
+            .into_iter()
+            .filter_map(|task| Some((task.content_hash?, task.status_group)))
+            .collect();
+        let unique = notesmith_tasks::unique_task_hashes(&content);
+        // What a click on the box asks for: the hash of the line, and its new status. None if the
+        // hash does not tell which line it is.
+        let mark = |line: &str| {
+            let hash = notesmith_tasks::task_content_hash(line);
+            if !unique.contains(&hash) {
+                return None;
+            }
+            let status = if groups.get(&hash)?.is_open() {
+                "done"
+            } else {
+                "todo"
+            };
+            Some(format!("{hash} {status}"))
+        };
+        let rendered = notesmith_html::render_to_html_with_tasks(
+            notesmith_html::strip_frontmatter(&content),
+            hardbreaks,
+            mark,
+        );
+        // Not in the HTML, where the note could have the same.
+        ([(TASK_KEY_HEADER, rendered.key)], Html(rendered.html)).into_response()
+    })
 }
 
 pub async fn put_note(

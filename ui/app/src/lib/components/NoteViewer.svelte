@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { tick } from 'svelte';
 	import { reasonOr } from '$lib/api/core';
-	import { createNote, getNote, getNoteHtml, toggleTaskStatus, type NoteTask, type TaskMutationStatus } from '$lib/api';
+	import { createNote, getNote, getNoteHtml, toggleTaskStatus } from '$lib/api';
 	import { applySyntaxHighlighting } from '$lib/editor/code-highlighting';
 	import { displayTitleFor } from '$lib/display-title';
 	import TitleHeader from '$lib/components/TitleHeader.svelte';
@@ -9,18 +9,17 @@
 	import type { UnresolvedWikilink } from '$lib/editor/ofm-decorations';
 	import { resolveWikilink, splitWikilinkTarget } from '$lib/editor/wikilink-resolver';
 	import { stripFirstH1IfMatchesTitle } from '$lib/duplicate-h1';
-	import { localLink, NOTE_CLASS, noteHtml } from '$lib/safe-html';
+	import { localLink, NOTE_CLASS, showNote, type TaskClick } from '$lib/safe-html';
 	import { noteTexts } from '$lib/note-text';
-	import { matchTasks } from '$lib/reading-tasks';
 	import { settingsStore } from '$lib/settings.svelte';
 	import { tabStore } from '$lib/tab-store.svelte';
 	import { toastStore } from '$lib/toast-store.svelte';
 	import { vaultStore } from '$lib/stores.svelte';
 
 	let html = $state('');
+	let taskKey = $state('');
 	let source = $state('');
 	let frontmatter = $state<Record<string, unknown>>({});
-	let tasks = $state<NoteTask[]>([]);
 	let loading = $state(false);
 	let error = $state<string | null>(null);
 	let contentElement = $state<HTMLElement | null>(null);
@@ -33,24 +32,25 @@
 	let { path }: Props = $props();
 
 	let title = $derived(displayTitleFor({ path: path ?? '', frontmatter }));
-	// Filtered last, so that nothing changes the text afterwards.
-	let renderedHtml = $derived(
-		noteHtml(
-			(settingsStore.draftConfig?.editor.hide_duplicate_h1 ?? true)
-				? stripFirstH1IfMatchesTitle(html, title)
-				: html,
-			source
-		)
+	let shownHtml = $derived(
+		(settingsStore.draftConfig?.editor.hide_duplicate_h1 ?? true)
+			? stripFirstH1IfMatchesTitle(html, title)
+			: html
 	);
+	let tasks = new WeakMap<Element, TaskClick>();
+
+	function noteContent(element: Element) {
+		tasks = showNote(element, { html: shownHtml, source, taskKey });
+	}
 
 	$effect(() => {
 		if (path) {
 			void loadNote(path);
 		} else {
 			html = '';
+			taskKey = '';
 			source = '';
 			frontmatter = {};
-			tasks = [];
 		}
 	});
 
@@ -70,13 +70,6 @@
 			});
 	});
 
-	// The filter disables every checkbox. Those of tasks can be clicked.
-	$effect(() => {
-		void renderedHtml;
-		const matches = contentElement ? matchTasks(contentElement, tasks) : new Map();
-		for (const box of matches.keys()) box.disabled = false;
-	});
-
 	async function loadNote(notePath: string) {
 		loading = true;
 		error = null;
@@ -84,16 +77,16 @@
 		try {
 			const vault = vaultStore.currentVault;
 			await noteTexts.settled(vault, (candidate) => candidate === notePath);
-			const [htmlRes, noteRes] = await Promise.all([
+			const [rendered, noteRes] = await Promise.all([
 				getNoteHtml(vault, notePath),
 				getNote(vault, notePath)
 			]);
 			if (path !== notePath) return;
 
-			html = htmlRes;
+			html = rendered.html;
+			taskKey = rendered.taskKey;
 			source = noteRes.body;
 			frontmatter = noteRes.frontmatter ?? {};
-			tasks = noteRes.tasks ?? [];
 		} catch (cause) {
 			error = cause instanceof Error ? cause.message : 'Failed to load note';
 		} finally {
@@ -190,13 +183,11 @@
 	async function handleTaskToggle(checkbox: HTMLInputElement) {
 		if (!path) return;
 
-		const task = contentElement ? matchTasks(contentElement, tasks).get(checkbox) : undefined;
-		if (!task?.content_hash) return;
-
-		const newStatus: TaskMutationStatus = task.status === 'done' ? 'todo' : 'done';
+		const task = tasks.get(checkbox);
+		if (!task) return;
 
 		try {
-			await toggleTaskStatus(vaultStore.currentVault, path, task.content_hash, newStatus);
+			await toggleTaskStatus(vaultStore.currentVault, path, task.hash, task.newStatus);
 			await loadNote(path);
 		} catch (cause) {
 			toastStore.add(reasonOr('Failed to toggle task.', cause), 'error');
@@ -219,7 +210,7 @@
 		<!-- svelte-ignore a11y_no_static_element_interactions -->
 		<div class="content" bind:this={contentElement} onclick={handleClick}>
 			<TitleHeader path={path ?? ''} frontmatter={frontmatter} variant="viewer" />
-			<div class={NOTE_CLASS}>{@html renderedHtml}</div>
+			<div class={NOTE_CLASS} {@attach noteContent}></div>
 		</div>
 	{/if}
 </div>
