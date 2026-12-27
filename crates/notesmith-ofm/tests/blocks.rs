@@ -779,8 +779,8 @@ fn what_is_in_maths_as_a_block() {
     // math/boundary-dollar-marks-marks-below-text: a last line that is empty keeps its ending. It is alone.
     let source = "a\n$$\nx\n\n$$\n\n# b\n\n- c\n";
     assert_eq!(short(source), "a ∫x//∫ (1 b) -‹c›");
-    // The spaces after the first mark go, but no others. Those of an item are none of the maths.
-    assert_eq!(short("$$ \t x \n  y \n z $$ \n"), "∫x /  y / z∫");
+    // The spaces after the first mark go, but no others, and no tab. Those of an item are none of the maths.
+    assert_eq!(short("$$ \t x \n  y \n z $$ \n"), "∫\t x /  y / z∫");
     assert_eq!(short("$$\n  x\n  y  $$\n"), "∫  x/  y∫");
     assert_eq!(short("$$\n\n\nx\n\n\ny$$\n"), "∫//x///y∫");
     assert_eq!(short("$$$$\n"), "∫∫");

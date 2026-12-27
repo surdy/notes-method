@@ -239,10 +239,10 @@ fn at_place(note: &str, obsidian: &mut Tree, candidate: &mut Tree, at: usize) ->
             obsidian[at] = new;
             return why(name);
         }
-        if theirs.depth == ours.depth && is_block_with_base(note, theirs, candidate, at) {
+        if theirs.has_class(BASE_BLOCK) && ours.name() == "pre" {
+            let code = base_as_code(note, &obsidian[..=at])?;
             let end = subtree_ends(obsidian)[at];
-            let as_code = candidate[at..subtree_ends(candidate)[at]].to_vec();
-            obsidian.splice(at..end, as_code);
+            obsidian.splice(at..end, code);
             return why("block with a base");
         }
         if theirs.name() == "iframe" && theirs.depth == ours.depth && is_link_to(ours, theirs) {
@@ -385,27 +385,74 @@ fn is_link_to(link: &Node, frame: &Node) -> bool {
         && address(link, "href") == address(frame, "src")
 }
 
-/// Whether the candidate has code there, all of it from the note.
-fn is_block_with_base(note: &str, theirs: &Node, candidate: &Tree, at: usize) -> bool {
-    let [pre, code, rest @ ..] = &candidate[at..subtree_ends(candidate)[at]] else {
-        return false;
+/// The last of these nodes is a block with a base. How Obsidian would show it if it had another language.
+fn base_as_code(note: &str, until: &[Node]) -> Option<Tree> {
+    let is_one = |node: &&Node| {
+        node.has_class(BASE_BLOCK) || node.name() == "code" && node.has_class("language-base")
     };
-    let source = match rest {
-        [
-            Node {
-                data: Data::Text(source),
-                depth,
-            },
-            ..,
-        ] if *depth == code.depth + 1 => source.as_str(),
-        _ => "",
-    };
-    theirs.has_class(BASE_BLOCK)
-        && pre.name() == "pre"
-        && code.name() == "code"
-        && code.has_class("language-base")
-        && source.lines().all(|line| note.contains(line.trim()))
+    let index = until.iter().filter(is_one).count() - 1;
+    let source = bases(note).into_iter().nth(index)??;
+    let html = format!(
+        "<pre class=\"language-base\"><code class=\"language-base is-loaded\"></code>\
+         <button class=\"copy-code-button\">{COPY_ICON}</button></pre>"
+    );
+    let mut code = parse(&html).ok()?;
+    let depth = until.last()?.depth;
+    for node in &mut code {
+        node.depth += depth;
+    }
+    if !source.is_empty() {
+        let depth = depth + 2;
+        let data = Data::Text(source);
+        code.insert(2, Node { depth, data });
+    }
+    Some(code)
 }
+
+/// The text of every block of code with the language `base`, or nothing if it is not certain. That a block may be no
+/// block, for example because it is in a comment, does not matter: then others are taken for each other and count.
+fn bases(note: &str) -> Vec<Option<String>> {
+    let mut found = Vec::new();
+    let mut lines = note.lines();
+    while let Some(line) = lines.next() {
+        let Some(start) = line.find("```").or_else(|| line.find("~~~")) else {
+            continue;
+        };
+        let (container, fence) = line.split_at(start);
+        let sign = fence.chars().next().unwrap_or_default();
+        let language = fence.trim_start_matches(sign);
+        let length = fence.len() - language.len();
+        // What is in other blocks is theirs.
+        let mut source = Some(String::new());
+        for line in lines.by_ref() {
+            // The same quotes and lists. A line can only have less than that if nothing else is on it.
+            let end = line.char_indices().nth(container.chars().count());
+            let (before, rest) = line.split_at(end.map_or(line.len(), |(end, _)| end));
+            let closing = rest.trim();
+            if closing.len() >= length && closing.chars().all(|char| char == sign) {
+                break;
+            }
+            let quotes = |text: &str| text.matches('>').count();
+            let is_right = before.chars().all(|char| matches!(char, ' ' | '>'))
+                && (quotes(before) == quotes(container));
+            source = source
+                .filter(|_| is_right)
+                .map(|source| source + rest + "\n");
+        }
+        let language = language.split_whitespace().next();
+        if language.is_some_and(|language| language.eq_ignore_ascii_case("base")) {
+            found.push(source.filter(|_| !container.contains('\t')));
+        }
+    }
+    found
+}
+
+const COPY_ICON: &str = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"24\" height=\"24\" viewBox=\"0 0 24 24\" \
+    fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" \
+    stroke-linejoin=\"round\" class=\"svg-icon lucide-copy\"><rect x=\"8\" y=\"8\" width=\"14\" \
+    height=\"14\" rx=\"2\" ry=\"2\"></rect><path d=\"M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 \
+    2 .9 2 \
+    2\"></path></svg>";
 
 // --- Attributes ---------------------------------------------------------------------------------
 
@@ -774,8 +821,8 @@ fn is_small_number(word: &str) -> bool {
 
 // --- A whole block ------------------------------------------------------------------------------
 
-/// Takes the block out of both pages in which they part, if it has HTML with which nobody can say what the
-/// page should be. What comes behind it must be the same again.
+/// Takes the block out of both pages in which they part, if it has HTML with which nobody can say where its tags
+/// should be. Without these tags the block must be the same on both.
 fn in_block(
     note: &str,
     written: &Written,
@@ -783,72 +830,84 @@ fn in_block(
     candidate: &mut Tree,
     at: usize,
 ) -> Option<String> {
-    // The candidate has text right where the block begins.
-    let (mut at, mut begins) = (at, None);
-    if let (Some(theirs), Some(Data::Text(ours))) =
-        (obsidian.get(at), candidate.get(at).map(|node| &node.data))
-    {
-        if let (true, Data::Text(between)) = (is_between(theirs), &theirs.data) {
-            begins = ours.strip_prefix(between.as_str()).map(String::from);
-        }
-    }
-    if begins.is_some() {
-        at += 1;
-    }
     let theirs = block(obsidian, at);
-    let (why, rest) = broken(note, written, &obsidian[theirs.clone()])?;
-    let page = candidate;
-    let mut candidate = page.clone();
-    if let Some(text) = begins {
-        candidate[at - 1] = obsidian[at - 1].clone();
-        let data = Data::Text(text);
-        candidate.insert(at, Node { depth: 0, data });
-    }
-    // The candidate may have more or fewer blocks for it.
-    let mut ours = block(&candidate, at.min(candidate.len()));
-    ours.start = theirs.start;
-    let same = |end: usize| {
-        let (theirs, ours) = (&obsidian[theirs.end..], &candidate[end..]);
-        theirs.iter().zip(ours).take_while(|(a, b)| a == b).count()
-    };
-    let (mut best, mut most) = (ours.end, same(ours.end));
-    while ours.end < candidate.len() && best + most < candidate.len() {
-        ours.end = block(&candidate, ours.end + 1).end;
-        if same(ours.end) > most {
-            (best, most) = (ours.end, same(ours.end));
+    let broken = broken(note, written, &obsidian[theirs.clone()])?;
+    let left = &obsidian[theirs.clone()];
+    // Without a tag, ours can be more than one block. Up to here the pages are the same.
+    let mut ours = theirs.start..block(candidate, at).end;
+    while !is_same_without(&broken, left, &candidate[ours.clone()], at - theirs.start) {
+        // Far more than it can be.
+        if ours.end >= candidate.len() || ours.len() > 2 * left.len() {
+            return None;
         }
+        ours.end = block(candidate, ours.end + 1).end;
     }
-    let (theirs_left, ours_left) = (&obsidian[theirs.clone()], &candidate[theirs.start..best]);
-    let is_right = match rest {
-        Rest::Text => words(theirs_left) == words(ours_left),
-        Rest::TextAndClasses => {
-            words(theirs_left) == words(ours_left)
-                && with_class(theirs_left) == with_class(ours_left)
-        }
-        Rest::Shows(shown) => words(ours_left).contains(&shown),
-    };
-    if !is_right {
-        return None;
-    }
-    let start = theirs.start;
     obsidian.drain(theirs);
-    candidate.drain(start..best);
-    *page = candidate;
+    candidate.drain(ours);
+    let why = match broken {
+        Broken::Links { why, .. } => why.to_string(),
+        Broken::Paragraph { name, .. } => format!("{name} in a paragraph"),
+    };
     Some(format!("approved: {why}, so without the block"))
 }
 
-fn with_class(block: &[Node]) -> Vec<&Data> {
-    let elements = block.iter().filter(|node| node.classes().next().is_some());
-    elements.map(|node| &node.data).collect()
+/// Whether the blocks are the same but for the tags that nobody can say where to put. They part at `at`.
+fn is_same_without(broken: &Broken, left: &[Node], right: &[Node], at: usize) -> bool {
+    match broken {
+        Broken::Links { may_go, .. } => {
+            let is_link = |node: &Node| node.name() == "a";
+            let has = |block: &[Node], link: &Node| {
+                let mut links = block.iter().filter(|node| is_link(node));
+                links.any(|other| other.data == link.data)
+            };
+            let may_go = |link: &Node| matches!(&link.data, Data::Element { attrs, .. } if may_go.contains(attrs));
+            without(left, |_, node| is_link(node)) == without(right, |_, node| is_link(node))
+                && right
+                    .iter()
+                    .filter(|node| is_link(node))
+                    .all(|link| has(left, link))
+                && left
+                    .iter()
+                    .filter(|node| is_link(node))
+                    .all(|link| may_go(link) || has(right, link))
+        }
+        Broken::Paragraph { name, depth } => {
+            // The one that Obsidian's page has in pieces.
+            let ends = subtree_ends(left);
+            let is_it = |node: &Node| node.depth == *depth && node.name() == *name;
+            let is_piece = |at: usize, node: &Node| {
+                let is_before = left.get(ends[at]).is_some_and(is_it);
+                let is_after = (0..at).any(|other| ends[other] == at && is_it(&left[other]));
+                node.name() == "p"
+                    && node.depth == *depth
+                    && (is_before || is_after || ends[at] == at + 1)
+            };
+            let Some(whole) = around(right, at, |node| node.name() == "p") else {
+                return false;
+            };
+            without(left, |at, node| is_piece(at, node) || is_it(node))
+                == without(right, |at, _| at == whole)
+        }
+    }
 }
 
-/// All text, without space, which may be different where a tag was.
-fn words(block: &[Node]) -> String {
-    let texts = block.iter().filter_map(|node| match &node.data {
-        Data::Text(text) => Some(text.split_whitespace()),
-        _ => None,
-    });
-    texts.flatten().collect()
+/// Without these elements, but with all that is in them.
+fn without(block: &[Node], gone: impl Fn(usize, &Node) -> bool) -> Tree {
+    let mut result = Tree::with_capacity(block.len());
+    let mut open: Vec<usize> = Vec::new();
+    for (at, node) in block.iter().enumerate() {
+        open.retain(|depth| *depth < node.depth);
+        if gone(at, node) {
+            open.push(node.depth);
+            continue;
+        }
+        let mut node = node.clone();
+        node.depth -= open.len();
+        result.push(node);
+        let last = result.len() - 1;
+        join_texts(&mut result, last);
+    }
+    result
 }
 
 fn is_between(node: &Node) -> bool {
@@ -872,173 +931,80 @@ fn block(tree: &Tree, at: usize) -> Range<usize> {
 /// A link that is not closed is approved to be different around more blocks than this.
 const BLOCKS_IN_LINK: usize = 8;
 
-/// Elements that Obsidian makes of Markdown, and others in which a note can be embedded.
-const OF_MARKDOWN: &[&str] = &[
-    "a",
-    "blockquote",
-    "br",
-    "button",
-    "code",
-    "del",
-    "div",
-    "em",
-    "h1",
-    "h2",
-    "h3",
-    "h4",
-    "h5",
-    "h6",
-    "hr",
-    "img",
-    "input",
-    "li",
-    "mark",
-    "ol",
-    "p",
-    "pre",
-    "section",
-    "span",
-    "strong",
-    "sup",
-    "table",
-    "tbody",
-    "td",
-    "th",
-    "thead",
-    "tr",
-    "ul",
-    "audio",
-    "video",
-    "iframe",
-    "svg:svg",
-    "svg:path",
-];
-
-/// Whether this belongs to the text of an embedded note.
-fn is_part(node: &Node) -> bool {
-    match &node.data {
-        Data::Text(text) => !text.trim().is_empty(),
-        _ => !node.has_class("frontmatter"),
-    }
-}
-
-/// How deep the blocks of an embedded note are. They are in one more element of the app.
-fn content_depth(content: &[Node]) -> usize {
-    let is_view = content
-        .get(1)
-        .is_some_and(|node| node.has_class("markdown-preview-view"));
-    content[0].depth + if is_view { 2 } else { 1 }
-}
-
-/// What still has to be right in a block that cannot be compared. Such HTML is about which tags there are, and where.
-enum Rest {
-    Text,
-    /// Also what the app makes, so that only bare tags may be different.
-    TextAndClasses,
-    /// We have this as text.
-    Shows(String),
+enum Broken {
+    /// It is not certain where links end, and those with these attributes may be missing.
+    Links {
+        why: &'static str,
+        may_go: Vec<BTreeMap<String, String>>,
+    },
+    /// This element, so deep, has ended the paragraph that it is in.
+    Paragraph { name: &'static str, depth: usize },
 }
 
 /// Why a block of Obsidian's page cannot be compared.
-fn broken(note: &str, written: &Written, block: &[Node]) -> Option<(&'static str, Rest)> {
+fn broken(note: &str, written: &Written, block: &[Node]) -> Option<Broken> {
     let ends = subtree_ends(block);
-    let beside = |at: usize| {
-        // The one before is the last whose end is here.
-        let before = (0..at)
-            .rev()
-            .find(|&other| ends[other] == at && block[other].depth == block[at].depth);
-        [before, Some(ends[at])]
-            .into_iter()
-            .flatten()
-            .filter_map(|other| block.get(other))
-    };
-    let inside = |at: usize| &block[at + 1..ends[at]];
+    let is_paragraph = |at: usize| block.get(at).is_some_and(|node| node.name() == "p");
     let is_cell = |node: &Node| matches!(node.name(), "td" | "th");
-    let mut lines = note.trim_end().split(['\n', '\r']);
-    let blank_line = lines.any(|line| line.trim_matches([' ', '\t', '>']).is_empty());
     for (at, node) in block.iter().enumerate() {
-        match node.name() {
-            // It has ended the paragraph that it is in.
-            name @ ("form" | "dialog") if beside(at).any(|other| other.name() == "p") => {
-                let is_form = name == "form";
-                return Some((
-                    if is_form {
-                        "form in a paragraph"
-                    } else {
-                        "dialog in a paragraph"
-                    },
-                    Rest::Text,
-                ));
+        let depth = node.depth;
+        let inside = at + 1..ends[at];
+        let is_beside = |other: usize| is_paragraph(other) && block[other].depth == depth;
+        let is_split =
+            is_beside(ends[at]) || (0..at).any(|other| ends[other] == at && is_beside(other));
+        match (node.name(), &node.data) {
+            ("form", _) if is_split => {
+                return Some(Broken::Paragraph {
+                    name: "form",
+                    depth,
+                });
             }
-            "a" => {
+            ("dialog", _) if is_split => {
+                return Some(Broken::Paragraph {
+                    name: "dialog",
+                    depth,
+                });
+            }
+            ("a", Data::Element { attrs, .. }) => {
                 let is_child = |other: &&Node| {
-                    other.depth == node.depth + 1 && matches!(other.data, Data::Element { .. })
+                    other.depth == depth + 1 && matches!(other.data, Data::Element { .. })
                 };
-                if node.depth == 0 && inside(at).iter().filter(is_child).count() > BLOCKS_IN_LINK {
-                    return Some(("link that is not closed around many blocks", Rest::Text));
+                if depth == 0
+                    && block[inside.clone()].iter().filter(is_child).count() > BLOCKS_IN_LINK
+                {
+                    return Some(Broken::Links {
+                        why: "link that is not closed around many blocks",
+                        may_go: vec![attrs.clone()],
+                    });
                 }
                 let is_open_marquee =
                     note.matches("<marquee").count() > note.matches("</marquee").count();
-                let is_in_marquee = |inner: usize| {
-                    let marquee = around(block, inner, |node| node.name() == "marquee");
+                let is_in_marquee = |inner: &usize| {
+                    let marquee = around(block, *inner, |node| node.name() == "marquee");
                     marquee.is_some_and(|marquee| marquee > at)
-                        && !block[at..inner].iter().any(is_cell)
+                        && !block[at..*inner].iter().any(is_cell)
                 };
-                let is_link = |inner: &usize| block[*inner].name() == "a";
-                let is_in_link = matches!(&node.data, Data::Element { attrs, .. } if written.links_in_links.contains(attrs))
-                    || is_open_marquee && (at + 1..ends[at]).filter(is_link).any(is_in_marquee);
-                if is_in_link {
-                    return Some(("link in a link", Rest::Text));
-                }
-            }
-            // The title and the content of a note in a paragraph are behind it once the page is parsed.
-            _ if node.has_class("markdown-embed") || node.has_class("markdown-embed-content") => {
-                let is_html = |at: usize| {
-                    let parent = around(&block[..at], at.wrapping_sub(1), |node| {
-                        node.depth < block[at].depth
-                    });
-                    let is_in_list =
-                        parent.is_some_and(|parent| matches!(block[parent].name(), "ul" | "ol"));
-                    match (&block[at].data, block[at].name()) {
-                        (Data::Element { .. }, "li") => !is_in_list,
-                        (Data::Element { .. }, "div" | "span") => {
-                            block[at].classes().next().is_none()
+                let mut may_go = written.links_in_links.clone();
+                if is_open_marquee {
+                    for inner in inside.filter(is_in_marquee) {
+                        if let ("a", Data::Element { attrs, .. }) =
+                            (block[inner].name(), &block[inner].data)
+                        {
+                            may_go.push(attrs.clone());
                         }
-                        (Data::Element { .. }, name) => !OF_MARKDOWN.contains(&name),
-                        _ => false,
                     }
-                };
-                let is_in_html = (0..at).any(|other| ends[other] > at && is_html(other));
-                let parts: Vec<_> = (at + 1..ends[at])
-                    .filter(|&part| {
-                        block[part].depth == content_depth(&block[at..ends[at]])
-                            && is_part(&block[part])
-                    })
-                    .collect();
-                let mut border = parts.first().into_iter().chain(parts.last());
-                if is_in_html || border.any(|&part| is_html(part)) {
-                    return Some((
-                        "embedded note with HTML at its border",
-                        Rest::TextAndClasses,
-                    ));
+                }
+                let is_here = block.iter().any(|node| {
+                    matches!(&node.data, Data::Element { name, attrs } if name == "a" && may_go.contains(attrs))
+                });
+                if is_here {
+                    return Some(Broken::Links {
+                        why: "link in a link",
+                        may_go,
+                    });
                 }
             }
             _ => {}
-        }
-        // Obsidian puts the tag of the block below into the value. We show what is behind it as text.
-        let shown = |value: &String| {
-            let mut parts = value.split("\n<").skip(1);
-            let part =
-                parts.find(|part| part.starts_with(|char: char| char.is_ascii_lowercase()))?;
-            let (_, shown) = part.split_once('>')?;
-            let shown = shown.split(['<', '\n']).next()?;
-            Some(shown.split_whitespace().collect::<String>())
-        };
-        if let (Data::Element { attrs, .. }, true) = (&node.data, blank_line) {
-            let mut others = attrs.iter().filter(|(name, _)| *name != "data-heading");
-            if let Some(shown) = others.find_map(|(_, value)| shown(value)) {
-                return Some(("quoted value over a blank line", Rest::Shows(shown)));
-            }
         }
     }
     None
