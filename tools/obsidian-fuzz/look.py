@@ -4,8 +4,8 @@
 asks notesmith-parity, in a process of its own, what the parser does differently. An answer is
 for one note: `{"failures": […]}`, as `notesmith-parity failures` prints them, or
 `{"no_answer": …}` with the reason why nothing can be said. With `"embeds"`, the page has an embed,
-and this is how much differs on it and is left out. `"approved"` names a difference that is not among the failures because the maintainer
-has approved it.
+and this is how much differs on it and is left out. `"approved"` names a difference that is not among
+the failures because the maintainer has approved it.
 """
 
 import concurrent.futures
@@ -207,13 +207,33 @@ class Judge:
             return found, at, f"signal {-status}" if status < 0 else f"status {status}"
 
 
+class Errors:
+    """What Obsidian reported and what belongs to no note: how often, and some of it."""
+
+    KEPT = 20
+
+    def __init__(self):
+        self.count, self.examples = 0, []
+
+    def add(self, record):
+        """`record` is the batch.json of a turn, which does not have the text of all of them."""
+        self.count += record["errors_in_all"]
+        self.examples = list(dict.fromkeys([*self.examples, *record["errors"]]))[:self.KEPT]
+
+    def take(self):
+        """All since the last time, as JSON."""
+        taken = [self.count, self.examples]
+        self.count, self.examples = 0, []
+        return taken
+
+
 # --- Both ---------------------------------------------------------------------------------------
 
 class Look:
-    def __init__(self, obsidian, judge, stop, jobs=1, embeds=False, folder=None):
+    def __init__(self, obsidian, judge, stop, jobs=1, embeds=False, folder=None, errors=None):
         self.obsidian, self.judge, self.stop, self.jobs = obsidian, judge, stop, jobs
         self.embeds, self.folder = embeds, folder
-        self.errors = []  # that Obsidian reported and that belong to no note
+        self.errors = errors or Errors()
 
     def __call__(self, notes, kinds=None):
         """The answers for `notes`, which are texts by name. `kinds` says for each note which of its
@@ -289,7 +309,7 @@ class Look:
         captures, documents, found = root / FIXTURES / "captures/fuzz", [], {}
         for turn in turns:
             output, record = root / "out" / turn["output"], records[turn["page"]]
-            self.errors += record["errors"]
+            self.errors.add(record)
             for name in ("metadata", turn["page"]):
                 if (output / name).exists():
                     (captures / name).parent.mkdir(parents=True, exist_ok=True)
@@ -382,7 +402,7 @@ def undrawn(page, mermaid):
     return b"".join([*parts, page[copied:]])
 
 
-def check(obsidian, folder=None, captures=ROOT / FIXTURES / "captures" / CHECKED, vault=ROOT / FIXTURES / "corpus" / CHECKED):
+def check(obsidian, folder=None, captures=ROOT / FIXTURES / "captures" / CHECKED, vault=ROOT / FIXTURES / "corpus" / CHECKED, errors=None):
     """Has one Obsidian render some hundred notes of the corpus and read all of that vault, and
     compares with the committed capture. Returns how much it compared and what is not the same.
 
@@ -403,7 +423,9 @@ def check(obsidian, folder=None, captures=ROOT / FIXTURES / "captures" / CHECKED
             raise LookError(f"the check of the quick way: {error}") from error
         for turn in turns:
             output, page = out / turn["output"], turn["page"]
-            record = json_or(output / "batch.json", {"notes": {}, "vault_id": None})
+            record = json_or(output / "batch.json", {"notes": {}, "vault_id": None, "errors": [], "errors_in_all": 0})
+            if errors:
+                errors.add(record)
 
             def seen(file, vault_id, about):
                 return undrawn(capture.comparable({"capture": "html", "file": file, "vault_id": vault_id})[0], about.get("mermaid", ()))

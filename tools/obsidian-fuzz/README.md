@@ -77,15 +77,23 @@ more than one cause:
 - **Approved differences** that `notesmith-parity failures` recognizes by the rules in `src/approved.rs`. Such a
   difference is not in the rate and gets no note, but whatever else is wrong with the same note counts as ever. In the corpus it is
   a failure like any other. There is one so far: on the line below the title of a callout inside something else, Obsidian's positions
-  can be too far to the right. Only that line, only positions, and only the shift that the rule gives.
+  can be too far to the right. Only that line, only positions, and only if the candidate has the very
+  position that follows from the note and from what Obsidian has. If that leaves a doubt, for example about which of two items
+  it is, the difference counts.
 - How many drafts were **left out**, by reason, each with the three shortest, to see whether the reason is
   right. They are drawn again, so the number of notes stays.
+- **Errors that belong to no note**, for every step. Obsidian reported them, but nothing tells what they are about. If there are
+  any, the second line says that the round is not clean, also after a stop.
 
 ## What is left out
 
 `APPROVED` in `generate.py` lists what the maintainer has approved to differ from Obsidian, and
 [the page about the differences](../../docs/obsidian-differences.md) says why: `iframe`, `form`, `svg`, `file:` images, most styles and others. A block
-with a base is there too, because nobody has decided about it. In the corpus each such page has a waiver of its own, which cannot be for a note that does not
+with a base is there too, because nobody has decided about it. A note is only left out for what is surely there: a real tag,
+not one in code, in a comment, in a formula or behind a backslash, and only the classes that the app itself uses. In doubt it stays, because a
+difference that was reported without need only costs a look, and one that was left out is never seen. The names of the app are the list of
+the library for [#322](https://github.com/surdy/notes-method/issues/322), and have to follow it if it changes. Of the three odd cases of broken HTML,
+those stay that cannot be told for sure, such as a link in a Markdown link with a table between. In the corpus each such page has a waiver of its own, which cannot be for a note that does not
 exist yet. The tests of the library cover these. Whatever is found in the rest has to be fixed.
 
 If more is approved or decided, change the list. That makes other notes from the same seed.

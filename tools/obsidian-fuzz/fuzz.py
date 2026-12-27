@@ -110,6 +110,7 @@ class Round:
     def __init__(self, work, generator, count, own=(), say=lambda text: print(text, file=sys.stderr, flush=True)):
         self.work, self.generator, self.count, self.say = work, generator, count, say
         self.own = list(own)  # texts that somebody wrote, to ask about as well
+        self.errors = look.Errors()  # of the step that is being done
         self.seconds = json.loads(self.path("seconds").read_text()) if self.path("seconds").exists() else {}
 
     def path(self, name):
@@ -120,12 +121,19 @@ class Round:
         path = self.path(name)
         if not path.exists():
             started = time.monotonic()
+            self.errors.take()
             made = make()
             self.seconds[name] = round(time.monotonic() - started)
             path.parent.mkdir(parents=True, exist_ok=True)
+            # Before the step itself, which is never done again once it is there.
+            write(self.path("errors"), {**self.all_errors(), name: self.errors.take()})
             write(path, made)
             write(self.path("seconds"), self.seconds)
         return json.loads(path.read_text())
+
+    def all_errors(self):
+        """How many errors Obsidian reported that belong to no note, and some of them, for every step."""
+        return json.loads(self.path("errors").read_text()) if self.path("errors").exists() else {}
 
     def begin(self, about):
         """Only the same round may go on in the same folder."""
@@ -339,8 +347,8 @@ def shown(text):
     return f"{fence}{' ' * ('`' in shown)}{shown}{' ' * ('`' in shown)}{fence}"
 
 
-def report(about, asked, groups, known, results, texts_of_own, seconds):
-    """`results` has for each group what became of its shortest note."""
+def report(about, asked, groups, known, results, texts_of_own, seconds, errors):
+    """`results` has for each group what became of its shortest note, and `errors` those that belong to no note, by step."""
     differing, silent, approved, left_out = asked
     # Those given by hand were chosen because they differ, so they are not in the rate.
     by_hand = {entry[0] for entry in (*differing, *silent, *approved) if entry[0].startswith("own")}
@@ -357,6 +365,8 @@ def report(about, asked, groups, known, results, texts_of_own, seconds):
              f"- the quick way gave the same as the committed captures for {about['checked']['pages']} pages and the metadata of "
              f"{about['checked']['metadata']} notes",
              f"- {sum(seconds.values()) / 60:.0f} minutes", ""]
+    if unassigned := sum(count for count, _ in errors.values()):
+        lines[2:2] = [f"**Not clean: Obsidian reported {unassigned} errors that belong to no note.** See the end.", ""]
 
     def section(title, rows, none=None):
         if rows or none:
@@ -426,6 +436,12 @@ def report(about, asked, groups, known, results, texts_of_own, seconds):
     for why, (count, texts) in sorted(left_out.items()):
         rows += [f"- {count} × {why}", *(f"  - {shown(text)}" for text in texts)]
     section("Left out of the notes, and drawn again. With examples, to see whether that is right", rows)
+    rows = []
+    for step, (count, examples) in sorted(errors.items()):
+        rows += [f"- {count} × in `{step}`, of these different ones:", *(f"  - {shown(text)}" for text in examples)] if count else []
+        if len(examples) == look.Errors.KEPT:
+            rows.append("  - and maybe others, which were not kept")
+    section("Errors that belong to no note", rows)
     return "\n".join(lines)
 
 
@@ -453,10 +469,10 @@ def run(args, stop):
     obsidian = look.Obsidian(stop)
     try:
         def check():
-            return checked(obsidian, this.work)
+            return checked(obsidian, this.work, this.errors)
 
         compared = this.step("checked", check)
-        looking = look.Look(obsidian, judge, stop, args.jobs, options.get("embeds", False), this.work)
+        looking = look.Look(obsidian, judge, stop, args.jobs, options.get("embeds", False), this.work, this.errors)
         asked = this.ask(looking)
         groups = by_group(((text, failures) for _, text, failures in asked[0]), this.own)
         # The notes of the corpus can be larger, and it is not about their time here.
@@ -468,8 +484,6 @@ def run(args, stop):
         results = {group: {**found[0], "outcome": "known"} for group, found in shrunk.items() if group in known}
         results |= {group: {**shrunk[group][0], "outcome": "elsewhere", "like": shrunk[like][0]["text"]} for group, like in repeated.items()}
         results |= this.confirm(to_confirm, lambda notes, number: capture_notes(this.work, judge, args.jobs, notes, number))
-        if looking.errors:
-            this.say(f"Obsidian reported {len(looking.errors)} errors that belong to no note, such as {looking.errors[0][:200]}")
         if fingerprint(command) != judged_by:
             raise FuzzError("notesmith-parity has changed meanwhile. The same command asks the new one")
     finally:
@@ -477,15 +491,26 @@ def run(args, stop):
     for group, result in results.items():
         result["also"] = [entry["text"] for entry in shrunk[group] if entry["text"] != result["text"]]
     about = json.loads(this.path("round").read_text())
-    text = report({**about, "own": len(this.own), "checked": compared}, asked, groups, known, results, this.own, this.seconds)
+    errors = this.all_errors()
+    text = report({**about, "own": len(this.own), "checked": compared}, asked, groups, known, results, this.own, this.seconds, errors)
     (this.work / "report.md").write_text(text)
     made = {result["note"]: result["text"] for result in results.values() if result.get("note")}
+    remove_old_notes(this.work / "notes", made)
     save_notes(this.work / "notes", made)
     print(f"{len(asked[0])} notes differ, in {len(groups)} groups. {len(made)} new cases are in {this.work / 'notes'}, "
           f"and the report is {this.work / 'report.md'}")
+    if unassigned := sum(count for count, _ in errors.values()):
+        this.say(f"not clean: Obsidian reported {unassigned} errors that belong to no note. They are at the end of the report")
     if args.add:
         new = save_notes(CORPUS, made)
         print(f"{new} notes added to {CORPUS}. Next: see 'Adding cases' in {CORPUS.parent / 'README.md'}")
+
+
+def remove_old_notes(folder, notes):
+    """Those that this tool wrote there when the round had other results, for example before a fix."""
+    for path in folder.glob("*/*.md"):
+        if path.relative_to(folder).as_posix() not in notes and path.stem == hashlib.sha256(path.read_bytes()).hexdigest()[:10]:
+            path.unlink()
 
 
 def save_notes(folder, notes):
@@ -504,8 +529,8 @@ def save_notes(folder, notes):
     return new
 
 
-def checked(obsidian, folder=None):
-    compared, different = look.check(obsidian, folder)
+def checked(obsidian, folder=None, errors=None):
+    compared, different = look.check(obsidian, folder, errors=errors)
     if different:
         raise FuzzError(f"the quick way is not to be trusted. It differs from the committed captures in {len(different)} of "
                         f"{sum(compared.values())}:\n" + "\n".join(different[:20]))

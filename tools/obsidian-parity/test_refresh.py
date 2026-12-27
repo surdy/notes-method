@@ -7,12 +7,13 @@ import pathlib
 import shutil
 import subprocess
 import tempfile
+import time
 import unittest
 
 HERE = pathlib.Path(__file__).resolve().parent
 # Says how it was called, and leaves a capture unless the vault has a file `fail`.
 STAND_IN = """#!/usr/bin/env python3
-import argparse, pathlib, sys
+import argparse, pathlib, shutil, sys, time
 parser = argparse.ArgumentParser()
 for name in ("--out", "--work", "--vault", "--jobs", "--reading-view"):
     parser.add_argument(name)
@@ -22,11 +23,17 @@ args = parser.parse_args()
 root = pathlib.Path(__file__).resolve().parents[2]
 with (root / "calls").open("a") as calls:
     print(pathlib.Path(__file__).name, args.jobs, args.resume, args.work, file=calls)
-work = pathlib.Path(args.work)
-work.mkdir(parents=True, exist_ok=True)
-(work / "fingerprint.json").write_text("{}")
-if (root / (args.name or args.vault) / "fail").exists():
+work, vault = pathlib.Path(args.work), root / (args.name or args.vault)
+kept = work / "new-work" if args.name else work
+kept.mkdir(parents=True, exist_ok=True)
+(kept / "fingerprint.json").write_text("{}")
+while (vault / "wait").exists():
+    time.sleep(0.01)
+(kept / "fingerprint.json").read_text()
+if (vault / "fail").exists():
     sys.exit(1)
+if not args.name:
+    shutil.rmtree(work)
 pathlib.Path(args.out).mkdir()
 (pathlib.Path(args.out) / "capture.json").write_text("new")
 """
@@ -83,6 +90,54 @@ class Refresh(unittest.TestCase):
         code, calls = self.refresh("--full", "--work", str(self.work), "notes/two")
         self.assertEqual((code, calls), (0, [f"capture.py None True {self.work / 'full/two'}"]))
         self.assertFalse(self.work.exists())
+
+    def test_the_state_of_another_vault_stays(self):
+        for options, state in (([], "one/new-work"), (["--full"], "full/one")):
+            (self.root / "notes/one/fail").touch()
+            self.assertEqual(self.refresh(*options, "--work", str(self.work), "notes/one")[0], 1)
+            self.assertEqual(self.refresh(*options, "--work", str(self.work), "notes/two")[0], 0)
+            self.assertEqual(self.files(), sorted(["refresh", f"{state}/fingerprint.json"]))
+            (self.root / "notes/one/fail").unlink()
+            self.assertEqual(self.refresh(*options, "--work", str(self.work), "notes/one")[0], 0)
+            self.assertFalse(self.work.exists())
+
+    def files(self):
+        return sorted(path.relative_to(self.work).as_posix() for path in self.work.rglob("*") if path.is_file())
+
+    def test_only_what_it_made_is_deleted(self):
+        (self.root / "notes/one/fail").touch()
+        self.refresh("--work", str(self.work), "notes/one")
+        for name in ("mine", "one/mine", "two/mine"):
+            (self.work / name).parent.mkdir(exist_ok=True)
+            (self.work / name).write_text("mine")
+        (self.root / "notes/one/fail").unlink()
+        # It did not make this folder, which would become the work folder of the other vault.
+        self.assertEqual(self.refresh("--work", str(self.work), "notes/two"), (2, []))
+        self.assertEqual(self.refresh("--work", str(self.work), "notes/one")[0], 0)
+        self.assertEqual(self.files(), ["mine", "one/mine", "refresh", "two/mine"])
+
+    def test_a_file_that_is_only_called_like_its_own_is_left_alone(self):
+        self.work.mkdir()
+        (self.work / "refresh").write_text("mine")
+        self.assertEqual(self.refresh("--work", str(self.work)), (2, []))
+        self.assertEqual((self.work / "refresh").read_text(), "mine")
+
+    def test_two_cannot_use_one_folder(self):
+        wait = self.root / "notes/two/wait"
+        wait.touch()
+        slow = subprocess.Popen([self.root / "tools/obsidian-parity/refresh.sh", "--work", self.work, "notes/two"], stderr=subprocess.PIPE, text=True)
+        self.addCleanup(slow.communicate)
+        self.addCleanup(wait.unlink, missing_ok=True)
+        while not (self.work / "two/new-work/fingerprint.json").exists():
+            self.assertIsNone(slow.poll())
+            time.sleep(0.01)
+        before = self.files()
+        for vault in ("notes/one", "notes/two"):
+            self.assertEqual(self.refresh("--work", str(self.work), vault)[0], 2)
+        self.assertEqual(self.files(), before)
+        wait.unlink()
+        slow.wait()
+        self.assertEqual((slow.returncode, self.captured(), self.work.exists()), (0, ["two"], False))
 
     def test_a_folder_with_something_else_is_left_alone(self):
         self.work.mkdir()

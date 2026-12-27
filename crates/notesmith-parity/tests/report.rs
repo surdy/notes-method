@@ -456,6 +456,8 @@ fn what_is_approved_is_still_a_failure() {
         r#"{"cache": {"tags": [1], "links": [{"link": "l", "original": "> >[!n] a\n[[", "position":
             {"start": {"line": 1, "col": 2, "offset": 12}, "end": {"line": 1, "col": 7, "offset": -1}}}]}}"#,
     );
+    let page = r#"<blockquote><div class="callout" data-callout="n"></div></blockquote>"#;
+    repository.capture("html/strict-off/a.html", page);
     let vaults = repository.load();
     let used = report::used(&vaults);
     let approved = |links| {

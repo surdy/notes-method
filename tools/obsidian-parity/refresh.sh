@@ -9,8 +9,9 @@
 # vault. Needs what tools/obsidian-capture needs.
 #
 # --jobs is how many Obsidians to run at a time. With --work, DIR keeps what is done if this
-# is stopped or fails, and the same command goes on from there. It is outside the vaults and
-# is deleted in the end.
+# is stopped or fails, and the same command goes on from there. It is outside the vaults, and only
+# one refresh.sh can use it at a time. In the end all that this made in it is deleted, and DIR too
+# if there is nothing else in it.
 set -euo pipefail
 
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
@@ -56,14 +57,37 @@ fi
 mkdir -p "$fixtures/captures"
 new=$(mktemp -d "$fixtures/.refresh-XXXXXX")
 trap 'rm -rf "$new"' EXIT
-if [ -z "$work" ]; then
-    work=$new/work
-elif [ -e "$work" ] && [ ! -e "$work/refresh" ] && [ -n "$(ls -A "$work")" ]; then
-    echo "$work has something else in it" >&2 # and it would be deleted in the end
+[ -n "$work" ] || work=$new/work
+if [ -e "$work" ] && [ ! -e "$work/refresh" ] && [ -n "$(ls -A "$work")" ]; then
+    echo "$work has something else in it" >&2
     exit 2
 fi
 mkdir -p "$work"
-touch "$work/refresh"
+
+# WORK/refresh is the lock, and lists the folders in WORK that were made here.
+title="made by tools/obsidian-parity/refresh.sh"
+exec {lock}>> "$work/refresh"
+# The one before may have deleted it in the meantime.
+if ! flock --nonblock "$lock" || [ ! "$work/refresh" -ef "/dev/fd/$lock" ]; then
+    echo "another refresh.sh uses $work" >&2
+    exit 2
+fi
+if [ ! -s "$work/refresh" ]; then
+    echo "$title" >&"$lock"
+elif [ "$(head -n 1 "$work/refresh")" != "$title" ]; then
+    echo "$work has something else in it" >&2
+    exit 2
+fi
+for vault in "$@"; do
+    folder=${full:+full/}${vault##*/}
+    if ! grep --quiet --line-regexp --fixed-strings -e "$folder" "$work/refresh"; then
+        if [ -e "$work/$folder" ]; then
+            echo "$work/$folder is not of refresh.sh" >&2
+            exit 2
+        fi
+        echo "$folder" >&"$lock"
+    fi
+done
 
 for vault in "$@"; do
     echo "== $vault" >&2
@@ -84,6 +108,21 @@ for vault in "$@"; do
     rm -rf "$fixtures/captures/${vault##*/}"
     mv "$new/${vault##*/}" "$fixtures/captures/"
 done
-rm -rf "$work"
+
+for vault in "$@"; do
+    folder=$work/${full:+full/}${vault##*/}
+    # What partial.py makes. capture.py deletes its work folder itself.
+    for stage in new alone old; do
+        rm -rf "${folder:?}/$stage" "${folder:?}/$stage-work"
+    done
+    [ ! -d "$folder" ] || rmdir --ignore-fail-on-non-empty "$folder"
+done
+[ ! -d "$work/full" ] || rmdir --ignore-fail-on-non-empty "$work/full"
+if [ "$(ls -A "$work")" = refresh ]; then
+    rm "$work/refresh"
+    rmdir "$work"
+else
+    echo "$work stays, because something else is in it" >&2
+fi
 
 echo "Now see what changed: cargo run -p notesmith-parity -- check" >&2

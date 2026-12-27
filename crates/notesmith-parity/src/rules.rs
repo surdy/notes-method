@@ -360,14 +360,16 @@ impl Offsets {
         Self { units }
     }
 
-    fn place(&self, unit: usize) -> Option<Place> {
+    /// `None` in the middle of a character and past the end.
+    pub fn place(&self, unit: usize) -> Option<Place> {
         self.units.get(unit).copied().flatten()
     }
 
-    /// `None` in the middle of a character and past the end.
-    pub fn of_byte(&self, byte: usize) -> Option<Place> {
-        let places = self.units.iter().flatten();
-        places.copied().find(|place| place.byte == byte)
+    /// The code unit with which a line starts.
+    pub fn line(&self, line: usize) -> Option<usize> {
+        let mut places = self.units.iter().flatten();
+        let start = places.find(|place| place.line == line)?;
+        Some(start.unit)
     }
 
     /// `None` in the middle of a character and past the end.
