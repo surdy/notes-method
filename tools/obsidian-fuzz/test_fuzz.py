@@ -25,6 +25,9 @@ JUDGE = """
 import json, os, pathlib, sys, time
 root, notes = pathlib.Path(sys.argv[2]), pathlib.Path(sys.argv[-1]).read_text().splitlines()
 corpus = root / "test-fixtures/obsidian-parity/corpus"
+captured = json.loads((root / "test-fixtures/obsidian-parity/captures/fuzz/capture.json").read_text())["documents"]
+if "shared/Harbour.md" not in [document["path"] for document in captured]:
+    sys.exit("a parser needs the texts of embedded notes")
 for note in notes:
     print(json.dumps({"begin": note}), flush=True)
     text = (corpus / note).read_text()
@@ -123,6 +126,7 @@ class Generate(unittest.TestCase):
             '<a data-href="a">': "approved: names of the app",
             '<b id="__a">': "approved: id or name with __",
             '<img src="a" name="b">': "approved: name of an image",
+            "![[ ]]": "Obsidian never finishes it",
             "HTTP://a.C": "address of a real host",
             "www.example.co": "address of a real host",
             "a@example.con": "address of a real host",

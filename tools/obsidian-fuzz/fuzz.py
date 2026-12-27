@@ -252,13 +252,17 @@ def capture_notes(work, judge, jobs, notes, number):
         out.parent.mkdir(parents=True, exist_ok=True)
         command = [ROOT / "tools/obsidian-capture/capture.py", "--reading-view", "0", "--vault", vault, "--out", out, "--work", kept,
                    "--jobs", str(jobs), *(["--resume"] if (kept / "fingerprint.json").exists() else [])]
-        subprocess.run([*command, "--", *sorted(notes)], stdout=sys.stderr)
+        # Also what is in `shared`, because a candidate finds embedded notes among the documents.
+        subprocess.run(command, stdout=sys.stderr)
         if not (out / "capture.json").exists():
             raise FuzzError("capture.py did not finish. The same command goes on from there")
     rejected = {entry["path"]: entry["reason"] for entry in json.loads((out / "capture.json").read_text())["rejected"]}
     asked = [name for name in notes if name not in rejected]
+    # The parser would not find what these embed.
+    if helpers := [path for path in rejected if path not in notes]:
+        raise FuzzError(f"capture.py rejected {helpers}")
     judged = judge.failures(root, [f"fuzz/{name}" for name in asked])
-    return {**{name: {"no_answer": rejected[name]} for name in rejected}, **{name: {"failures": judged[f"fuzz/{name}"]} for name in asked}}
+    return {**{name: {"no_answer": rejected[name]} for name in notes if name in rejected}, **{name: {"failures": judged[f"fuzz/{name}"]} for name in asked}}
 
 
 def known_groups(judge):

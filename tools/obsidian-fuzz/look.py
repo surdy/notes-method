@@ -35,7 +35,7 @@ A_LAUNCH = 2000  # notes
 AT_ONCE = 50
 SETTLE_MS = 5000
 # For notes that did not settle among many others.
-AT_ONCE_AGAIN, SETTLE_AGAIN_MS = 5, 20000
+AT_ONCE_AGAIN, SETTLE_AGAIN_MS = 10, 20000
 # No note has been finished for so long. Reading the vault takes longer.
 STILL, STILL_AT_FIRST = 60, 180  # seconds
 LONGEST_LAUNCH = 1500
@@ -293,6 +293,9 @@ class Look:
             if not (captures / capture.file_name("metadata", document)).exists():
                 found[name] = {"no_answer": "Obsidian gave no metadata", "again": True}
             documents.append({"path": document, "captures": made})
+        # A candidate finds the texts of embedded notes among the documents.
+        helpers = sorted(path.relative_to(SHARED.parent).as_posix() for path in SHARED.rglob("*.md"))
+        documents += [{"path": path, "captures": {}} for path in helpers]
         # Nothing asks whether the capture is of these notes, as it does for the corpus.
         captures.mkdir(parents=True, exist_ok=True)
         (captures / "capture.json").write_text(json.dumps({"corpus_sha256": "", "files": {}, "documents": documents}))

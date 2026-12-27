@@ -49,6 +49,8 @@ STYLES = re.compile(r"(?:color|background-color|font(?:-(?:family|size|style|var
 # An address in angle brackets is no HTML.
 HTML = re.compile(r"<(?![a-z][a-z0-9+.-]{1,31}:|[^\s<>@]+@)[a-z/!?]", re.IGNORECASE)
 EMBED = re.compile(r"!\[\[")
+# It waits for good for an embed of nothing but spaces. Others without an answer are only listed.
+ENDLESS = re.compile(r"!\[\[[^\S\r\n]+[|\]]")
 # No case may lead to a real place, also not when a change or the shrinking cuts an address short.
 HOST = re.compile(r"(?:://(?:[^\s/@]*@)?|\bwww\.(?=[^\s.])|@)([^\s/:?#()\[\]<>|\"'`\\*]+)", re.IGNORECASE)
 OUR_HOST = re.compile(r"(?:.*\.)?example(?:\.(?:com|org|net))?|.*\.(?:invalid|test)|192\.0\.2\.\d+", re.IGNORECASE)
@@ -80,6 +82,8 @@ def left_out(text, options):
         return "option: raw HTML"
     if not options.get("embeds") and EMBED.search(text):
         return "option: embeds"
+    if ENDLESS.search(text):
+        return "Obsidian never finishes it"
     if real_host(text):
         return "address of a real host"
     if len(text) > LONGEST:

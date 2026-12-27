@@ -89,4 +89,4 @@ formulas: MathJax numbers formulas through, and keeps what earlier notes have de
 note may depend on others there, and nothing it says is final.
 
 If Obsidian goes down or stands still for a minute, the notes it was at are tried apart from the others, and
-halved until the one is found. Notes that do not settle within 5 s get 20 s with only four others.
+halved until the one is found. Notes that do not settle within 5 s get 20 s with only nine others.
