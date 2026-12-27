@@ -271,6 +271,8 @@ function theirInlines(parent, text, definitions) {
 // What needs more than the library has, and what is chosen to be different.
 const waiting = new Map([
   ['handwritten/large-inputs/boundary-nested-quotes-1000', 'nothing: 400 is the limit'],
+  ['handwritten/large-inputs/boundary-nested-callouts-300', 'nothing: 200 is the limit'],
+  ['handwritten/large-inputs/boundary-nested-callout-titles-300', 'nothing: 133 is the limit'],
 ])
 
 const strings = (value) => JSON.stringify(value)

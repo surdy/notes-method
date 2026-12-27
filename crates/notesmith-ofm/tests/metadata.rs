@@ -151,6 +151,26 @@ fn a_second_byte_order_mark_counts() {
     // As byte-order-mark/malformed-two
     let source = "\u{feff}\u{feff}a\n";
     check(source, &[("paragraph", [[0, 1, 1], [0, 2, 2]])]);
+    // malformed-marks-two-before-list, malformed-start-marks-two-before-one-item, -item-with-paragraph, boundary-list
+    let ends = |source: &str| -> Vec<_> {
+        let items = extract(&parse(source).unwrap(), "a.md", &NoFiles)
+            .unwrap()
+            .list_items;
+        let ends = items.iter().map(|it| it.position.end);
+        ends.map(|it| [it.line, it.column, it.offset]).collect()
+    };
+    let two = "\u{feff}\u{feff}";
+    assert_eq!(ends(&format!("{two}- a\n  - b\n")), [[0, 3, 3], [1, 5, 10]]);
+    assert_eq!(ends(&format!("{two}- a\n")), [[0, 4, 4]]);
+    assert_eq!(ends(&format!("{two}- a\n\n  b\n")), [[2, 3, 9]]);
+    assert_eq!(ends("\u{feff}- a\n  - b\n"), [[0, 3, 3], [1, 5, 9]]);
+    let source = format!("{two}- \u{e9}\n  - b\n");
+    let items = extract(&parse(&source).unwrap(), "a.md", &NoFiles)
+        .unwrap()
+        .list_items;
+    assert_eq!(items[0].position.end.byte, 8);
+    // A guess: that of a paragraph with a second line is right.
+    assert_eq!(ends(&format!("{two}- a\n  b\n  - c\n"))[0], [1, 3, 8]);
 }
 
 #[test]

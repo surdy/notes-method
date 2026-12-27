@@ -21,7 +21,8 @@ pub(crate) struct Mark {
 /// Its kind can be anything up to the first `]`, also a space, but not nothing, by `callouts/malformed-no-type`. Nothing is read in it, not even
 /// an escape. Right after that there can be a `+`
 /// or a `-`. Then the line has to end, or have white space, also U+00A0, of which one character is not part of the title, by
-/// `callouts/malformed-title-touching` and by captures that are not in the corpus yet. A title of nothing but white space is none.
+/// `callouts/malformed-title-touching` and by captures that are not in the corpus yet. A title of nothing but spaces and
+/// tabs is none, but one of U+00A0 is, by a trial capture.
 pub(crate) fn opening(line: &str, steps: &mut Steps) -> Option<Mark> {
     let inside = line.strip_prefix("[!")?;
     let length = inside.find(']');
@@ -37,7 +38,7 @@ pub(crate) fn opening(line: &str, steps: &mut Steps) -> Option<Mark> {
         None if !after.is_empty() => return None,
         title => title.unwrap_or_default(),
     };
-    let text = title.trim_start_matches(is_white_space);
+    let text = title.trim_start_matches([' ', '\t']);
     steps.add(title.len() - text.len());
     let title = if text.is_empty() { "" } else { title };
     // The first `|` ends the kind, by `callouts/boundary-metadata`.
