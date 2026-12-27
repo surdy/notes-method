@@ -84,7 +84,7 @@ fn check_text(note: &Document, id: NodeId) {
             assert!(!name.is_empty(), "{text:?}");
             assert!(name.bytes().all(|byte| byte.is_ascii_alphanumeric()));
         }
-        // Nothing is left out, but in a container what belongs to it at the starts of lines.
+        // Nothing is left out, but in a container what belongs to it at the starts of lines, and a line ending behind maths.
         Kind::Paragraph | Kind::Info | Kind::Html | Kind::InlineHtml => {
             let mut at = note.span(id).start;
             let mut left_out = String::new();
@@ -94,6 +94,15 @@ fn check_text(note: &Document, id: NodeId) {
                 assert!(gap.is_empty() || is_after_line_ending(note, at), "{text:?}");
                 left_out.push_str(gap);
                 at = span.end;
+                // The line ending right behind `$$…$$` goes, by obsidian-sandbox/Benches/Bicycle stand.
+                if note.kind(child) == (Kind::Math { is_display: true }) {
+                    let after = &text[at - note.span(id).start..];
+                    at += match after.as_bytes() {
+                        [b'\r', b'\n', ..] => 2,
+                        [b'\r' | b'\n', ..] => 1,
+                        _ => 0,
+                    };
+                }
             }
             let rest = &text[at - note.span(id).start..];
             // Without an end, HTML goes to the end of its container, where a line can have only what

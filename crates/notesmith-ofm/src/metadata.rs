@@ -903,8 +903,19 @@ fn add_list_items(
         open.push((id, item, own_lists(note, id).map(|it| it.start)));
     }
     // One after the other, because going back and forth would take long.
+    let source = note.source(note.root());
+    let has_two_marks = source.starts_with("\u{feff}\u{feff}");
     for (id, item) in ids().zip(items) {
-        item.position.end = points.point(end_of_item(note, id));
+        let at = end_of_item(note, id);
+        let mut end = points.point(at);
+        // The second mark counts for the item, but not for a block in it. By byte-order-mark/malformed-marks-two-before-list, and not
+        // so without a list or in a later line, by malformed-start-marks-two-before-one-item and -item-with-paragraph.
+        if has_two_marks && end.line == 0 && at != note.span(id).end {
+            let before = source.get(..at).unwrap_or_default();
+            let last = before.chars().next_back().map_or(0, char::len_utf8);
+            end = points.point(at - last);
+        }
+        item.position.end = end;
     }
     Ok(())
 }
