@@ -58,7 +58,8 @@ async function openApp(page: Page, mode: 'reading' | 'live-preview', mock: Mock)
 			return route.fulfill({ json: [{ name: 'made-up', path: '/x', is_default: true }] });
 		}
 		if (path.includes('/html/')) {
-			return route.fulfill({ contentType: 'text/html', body: mock.html ?? '' });
+			const headers = { 'X-Notesmith-Task-Key': 'key' };
+			return route.fulfill({ contentType: 'text/html', headers, body: mock.html ?? '' });
 		}
 		if (path.endsWith('/notes/Note.md')) {
 			const frontmatter = { title: text };
@@ -67,7 +68,8 @@ async function openApp(page: Page, mode: 'reading' | 'live-preview', mock: Mock)
 			});
 		}
 		if (path.endsWith('/tasks/toggle')) {
-			mock.toggled?.push(route.request().postDataJSON().task_hash);
+			const { task_hash, status } = route.request().postDataJSON();
+			mock.toggled?.push(`${task_hash} ${status}`);
 			return route.fulfill({ json: {} });
 		}
 		if (path.endsWith('/query/sql')) {
@@ -185,20 +187,115 @@ test('a note cannot keep the page busy', async ({ page }) => {
 });
 
 test('a click on a checkbox changes its own task only', async ({ page }) => {
-	const task = (content: string) => ({ content, status: 'todo', content_hash: content });
 	const toggled: string[] = [];
-	const box = '<input type="checkbox" disabled="">';
+	const box = (mark: string) => `<input data-toggle-task="${mark}" type="checkbox" disabled="">`;
 	await openApp(page, 'reading', {
-		html: `<ul><li><input type="checkbox"> own</li><li>${box} One</li><li>${box} Two</li></ul>`,
-		tasks: [task('One'), task('Two')],
+		html: `<ul><li><input type="checkbox"> own</li><li>${box('key one done')} One</li><li>${box('key two todo')} Two</li><li>${box('one done')} no key</li><li>${box('other one done')} other</li></ul>`,
+		// The boxes say themselves what they are, whatever the note is by now.
+		body: '- [x] Two\n- [ ] One\n',
 		toggled
 	});
 	const boxes = page.locator('.note-html input');
 	await expect(boxes.nth(2)).toBeEnabled({ timeout: 60_000 });
-	await expect(boxes.nth(0)).toBeDisabled();
-	await boxes.nth(0).click({ force: true });
+	for (const index of [0, 3, 4]) {
+		await expect(boxes.nth(index)).toBeDisabled();
+		await boxes.nth(index).click({ force: true });
+	}
 	await boxes.nth(2).click();
-	await expect.poll(() => toggled).toEqual(['Two']);
+	await expect.poll(() => toggled).toEqual(['two todo']);
+});
+
+test('styles of a note do not see which task a checkbox is', async ({ page }) => {
+	const mock = {
+		html: `<style>
+				input { appearance: none; width: 300px; height: 30px }
+				input::before { content: attr(data-toggle-task) }
+				input[data-toggle-task] { background: url("https://other.example/any") }
+				input[data-toggle-task^="k"] { background: url("https://other.example/key") }
+			</style>
+			<ul><li><input data-toggle-task="key one done" type="checkbox" disabled=""> One</li>
+			<li><input data-toggle-task="kex two done" type="checkbox" disabled=""> Two</li></ul>`
+	};
+	await page.addInitScript(() => {
+		const seen = ((window as unknown as { seen: string[] }).seen = []) as string[];
+		new MutationObserver((changes) => {
+			for (const { target, addedNodes, oldValue } of changes) {
+				if (oldValue) seen.push(oldValue);
+				for (const node of [target, ...addedNodes]) {
+					if (!(node instanceof Element)) continue;
+					if (node.matches('[data-toggle-task]') || node.querySelector('[data-toggle-task]')) {
+						seen.push(node.outerHTML);
+					}
+				}
+			}
+		}).observe(document, {
+			...{ subtree: true, childList: true, attributeOldValue: true },
+			attributeFilter: ['data-toggle-task']
+		});
+	});
+	const outside = await openApp(page, 'reading', mock);
+	const box = page.locator('.note-html input').first();
+	await expect(box).toBeEnabled({ timeout: 60_000 });
+	await expect(box).toHaveCSS('width', '300px');
+	expect(await box.evaluate((el) => getComputedStyle(el, '::before').content)).toBe('""');
+	await page.waitForTimeout(500);
+	expect(outside).toEqual([]);
+	expect(await page.evaluate(() => (window as unknown as { seen: string[] }).seen)).toEqual([]);
+});
+
+test('a click in the editor changes no other task, and none if it is not sure', async ({ page }) => {
+	const toggled: string[] = [];
+	await openApp(page, 'live-preview', {
+		body: '- [ ] run `x`\n* [ ] a\n- [ ] b\n',
+		// The daemon does not take the first two for tasks.
+		tasks: [
+			{
+				...{ content: 'b', status_char: ' ', status_group: 'open', content_hash: 'b' },
+				position: { line: 3, column: 1, offset: 22, length: 7 }
+			}
+		],
+		toggled
+	});
+	const boxes = page.locator('.cm-ofm-task-toggle');
+	await expect(boxes).toHaveCount(3, { timeout: 60_000 });
+	for (const index of [0, 1]) {
+		await expect(boxes.nth(index)).toBeDisabled();
+		await boxes.nth(index).click({ force: true });
+	}
+	await boxes.nth(2).click();
+	await expect.poll(() => toggled).toEqual(['b done']);
+});
+
+test('a click in the editor does nothing if another line is the same', async ({ page }) => {
+	const toggled: string[] = [];
+	const task = (content: string, line: number) => ({
+		...{ content, status_char: ' ', status_group: 'open', content_hash: content },
+		position: { line, column: 1, offset: 0, length: 0 }
+	});
+	await openApp(page, 'live-preview', {
+		body: '- [ ] a\n- [ ] b\n\n<!--\n- [ ] a\n-->\n\nend',
+		tasks: [task('a', 1), task('b', 2), task('a', 5)],
+		toggled
+	});
+	const boxes = page.locator('.cm-ofm-task-toggle');
+	await expect(boxes).toHaveCount(3, { timeout: 60_000 });
+	for (const index of [0, 2]) {
+		await expect(boxes.nth(index)).toBeDisabled();
+		await expect(boxes.nth(index)).toHaveAttribute('title', /Another line is the same/);
+		await boxes.nth(index).click({ force: true });
+	}
+	await expect(boxes.nth(1)).toBeEnabled();
+	// It counts what is typed, too.
+	await page.locator('.cm-line', { hasText: 'end' }).click();
+	await page.keyboard.press('End');
+	await page.keyboard.type(' - [ ] b');
+	await expect(boxes.nth(1)).toBeEnabled();
+	await page.keyboard.press('Home');
+	for (let i = 0; i < 4; i += 1) await page.keyboard.press('Delete');
+	await expect(boxes.nth(1)).toBeDisabled();
+	await page.keyboard.type('x');
+	await expect(boxes.nth(1)).toBeEnabled();
+	expect(toggled).toEqual([]);
 });
 
 test('text of a note is never HTML in the editor, lists and results', async ({ page }) => {

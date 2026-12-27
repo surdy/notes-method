@@ -1,6 +1,7 @@
 import { type Extension, type Range, RangeSet, StateField, type Text } from '@codemirror/state';
 import { Decoration, type DecorationSet, EditorView, GutterMarker, ViewPlugin, WidgetType, gutterLineClass } from '@codemirror/view';
 import type { NoteSummary, TaskMutationStatus } from '$lib/api';
+import { uniqueTaskHashes } from './task-hashes';
 import { nextTaskStatus, TASK_MARKER_PATTERN, taskMarkerToStatus, taskStatusClass } from './task-markers';
 import { resolveWikilink } from './wikilink-resolver';
 
@@ -38,13 +39,18 @@ class TaskCheckboxWidget extends WidgetType {
 constructor(
 private readonly status: TaskMutationStatus,
 private readonly taskHash: string | null,
+private readonly whyDisabled: string,
 private readonly onToggle: OFMDecorationOptions['onTaskToggle']
 ) {
 super();
 }
 
 eq(other: TaskCheckboxWidget): boolean {
-return this.status === other.status && this.taskHash === other.taskHash;
+return (
+this.status === other.status &&
+this.taskHash === other.taskHash &&
+(this.taskHash !== null || this.whyDisabled === other.whyDisabled)
+);
 }
 
 toDOM(): HTMLElement {
@@ -54,7 +60,7 @@ checkbox.className = 'cm-ofm-task-toggle';
 checkbox.checked = this.status === 'done';
 checkbox.indeterminate = this.status === 'in_progress' || this.status === 'blocked' || this.status === 'waiting' || this.status === 'on_hold';
 checkbox.disabled = !this.taskHash;
-checkbox.title = this.taskHash ? `${taskStatusLabel(this.status)} — toggle task status` : 'Save note to refresh task anchor';
+checkbox.title = this.taskHash ? `${taskStatusLabel(this.status)} — toggle task status` : this.whyDisabled;
 checkbox.setAttribute('aria-label', `${taskStatusLabel(this.status)} task`);
 checkbox.classList.add(taskStatusClass(this.status));
 checkbox.addEventListener('mousedown', (event) => {
@@ -138,7 +144,8 @@ return [plugin, frontmatterGutterField, gutterLineClass.from(frontmatterGutterFi
 
 function buildDecorations(view: EditorView, options: OFMDecorationOptions): DecorationSet {
 const decorations: Range<Decoration>[] = [];
-const taskHashes = options.taskHashes();
+const allTaskHashes = options.taskHashes();
+const taskHashes = uniqueTaskHashes(allTaskHashes, view.state.doc.iterLines());
 let inFrontmatter = false;
 let inCodeFence = false;
 
@@ -179,7 +186,12 @@ const status = taskMarkerToStatus(taskMatch[2]);
 if (status) {
 decorations.push(
 Decoration.replace({
-widget: new TaskCheckboxWidget(status, taskHash, options.onTaskToggle)
+widget: new TaskCheckboxWidget(
+status,
+taskHash,
+allTaskHashes.has(text) ? 'Another line is the same as this task' : 'Save note to refresh task anchor',
+options.onTaskToggle
+)
 }).range(
 markerStart,
 markerEnd

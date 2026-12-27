@@ -1,7 +1,7 @@
 //! notesmith-tasks: content-hash anchored toggling and generic task insertion.
 
 use regex::Regex;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::OnceLock;
 
 #[derive(Debug, Clone, thiserror::Error, PartialEq, Eq)]
@@ -26,14 +26,8 @@ pub fn toggle_task(
     let re = task_line_regex();
     let lines = split_preserving_endings(content);
 
-    let matches: Vec<usize> = lines
-        .iter()
-        .enumerate()
-        .filter(|(_, line)| {
-            let stripped = strip_line_ending(line);
-            let hash = blake3::hash(stripped.as_bytes()).to_hex().to_string();
-            hash == task_hash && re.is_match(stripped)
-        })
+    let matches: Vec<usize> = hashed_task_lines(&lines)
+        .filter(|(_, hash)| hash == task_hash)
         .map(|(idx, _)| idx)
         .collect();
 
@@ -68,6 +62,30 @@ pub fn toggle_task(
             Ok(result.concat())
         }
     }
+}
+
+/// The hashes with which [`toggle_task`] finds exactly one line of this text.
+///
+/// Only these may stand for a line that somebody sees. With the hash of two equal lines, a change of
+/// one of them would lead to the other. What remains is a line that was the only one, and by now is
+/// changed or gone while an equal one is elsewhere: that looks the same as a task that was moved.
+pub fn unique_task_hashes(content: &str) -> HashSet<String> {
+    let mut counts = HashMap::new();
+    for (_, hash) in hashed_task_lines(&split_preserving_endings(content)) {
+        *counts.entry(hash).or_insert(0) += 1;
+    }
+    let unique = counts.into_iter().filter(|(_, count)| *count == 1);
+    unique.map(|(hash, _)| hash).collect()
+}
+
+/// Every line that can be toggled, wherever in the note it is, with its number and hash.
+fn hashed_task_lines<'a>(lines: &'a [&str]) -> impl Iterator<Item = (usize, String)> + 'a {
+    let re = task_line_regex();
+    lines
+        .iter()
+        .enumerate()
+        .filter(move |(_, line)| re.is_match(strip_line_ending(line)))
+        .map(|(idx, line)| (idx, task_content_hash(line)))
 }
 
 pub fn task_content_hash(raw_line: &str) -> String {
@@ -253,6 +271,22 @@ mod tests {
         };
         let result = add_task("", "Needs review", &opts);
         assert_eq!(result, "- [!] Needs review\n");
+    }
+
+    #[test]
+    fn unique_hashes_are_those_that_can_be_toggled() {
+        let content = "---\nk: |\n  - [ ] in yaml\n---\n- [ ] one\n- [ ] two\r\n  - [ ] in yaml\n\
+            <!--\n- [ ] two\n-->\n- [x] two\n  - [ ] one\n* [ ] three\n```\n- [ ] four\n```\n- [ ] four";
+        let unique = unique_task_hashes(content);
+        let mut found = Vec::new();
+        for line in content.lines() {
+            let hash = task_content_hash(line);
+            let can_be_toggled = toggle_task(content, &hash, 'w').is_ok();
+            assert_eq!(unique.contains(&hash), can_be_toggled, "{line}");
+            found.extend(can_be_toggled.then_some(line));
+        }
+        assert_eq!(found, ["- [ ] one", "- [x] two", "  - [ ] one"]);
+        assert_eq!(unique.len(), found.len());
     }
 
     #[test]
