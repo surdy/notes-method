@@ -97,6 +97,8 @@ The rules are in `src/approved_page.rs` of the crate for pages and in `src/appro
   Of a style only the properties may be missing that the library does not keep. Names of the app may be missing where Obsidian cannot have
   written them for Markdown. If it could have, or the note does not have the name anywhere, the difference counts. The names and properties are the list
   of the library for [#322](https://github.com/surdy/notes-method/issues/322), and have to follow it.
+- **An address in capitals** that begins a further line, only with strict line breaks on: up to the next white space or `<`
+  Obsidian's page gets the text of the note, which is what we show.
 - **An embedded base** is compared as the card of a file, and **a block with a base** as the code of any other
   language, with exactly the text that it has in the note. That only if the note has no other fence and nothing that could hide this one, such as HTML or a
   comment.

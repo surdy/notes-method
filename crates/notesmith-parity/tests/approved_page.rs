@@ -14,8 +14,23 @@ fn page(html: &str) -> Tree {
 
 /// The rules that were needed, and the group of what is left.
 fn compared(note: &str, obsidian: &str, candidate: &str) -> (Vec<String>, Option<String>) {
+    compared_with(false, note, obsidian, candidate)
+}
+
+fn compared_with(
+    is_strict: bool,
+    note: &str,
+    obsidian: &str,
+    candidate: &str,
+) -> (Vec<String>, Option<String>) {
     let written = without_live_parts(obsidian);
-    let left = reconcile(note, &written, page(&written.html), page(candidate));
+    let left = reconcile(
+        note,
+        is_strict,
+        &written,
+        page(&written.html),
+        page(candidate),
+    );
     let approved = left.approved.iter();
     let approved = approved.map(|why| why.strip_prefix("approved: ").unwrap().to_string());
     (approved.collect(), left.difference.map(|left| left.group))
@@ -431,6 +446,157 @@ fn broken_html_counts() {
             let (_, left) = compared(note, &obsidian, &candidate);
             assert!(left.is_some(), "{note}: {candidate}");
         }
+    }
+}
+
+#[test]
+fn an_address_in_capitals_on_a_further_line() {
+    let why = "address in capitals on a further line";
+    let internal = r#"<a class="internal-link" href="b" data-href="b">b</a>"#;
+    let external = r#"<a class="external-link" href="http://a.">http://a.</a>"#;
+    let math = r#"<span class="math math-inline is-loaded">x</span>"#;
+    let item = |inside: &str| format!("<ul>\n<li>{inside}</li>\n</ul>");
+    let right = [
+        (
+            "a\nHTTP://a.bc*x*",
+            "<p>a\nHTTP://a.bc<em>x</em></p>".to_string(),
+            "<p>a\nHTTP://a.bc*x*</p>".to_string(),
+        ),
+        (
+            "a\r\nHttp://a.bc**x** *b*",
+            "<p>a\nHttp://a.bc<strong>x</strong> <em>b</em></p>".into(),
+            "<p>a\nHttp://a.bc**x** <em>b</em></p>".into(),
+        ),
+        (
+            "a\nb\rHTTPS://a.bc==x==c d",
+            "<p>a\nb\nHTTPS://a.bc<mark>x</mark>c d</p>".into(),
+            "<p>a\nb\nHTTPS://a.bc==x==c d</p>".into(),
+        ),
+        (
+            "a\nHTTP://a.bc[[b]]\nc",
+            format!("<p>a\nHTTP://a.bc{internal}\nc</p>"),
+            "<p>a\nHTTP://a.bc[[b]]\nc</p>".into(),
+        ),
+        (
+            "a\nHTTP://a.bc$x$<br>b",
+            format!("<p>a\nHTTP://a.bc{math}<br>b</p>"),
+            "<p>a\nHTTP://a.bc$x$<br>b</p>".into(),
+        ),
+        (
+            "_\nHTTP://a./http://a.)_",
+            format!("<p><em>\nHTTP://a./{external})</em></p>"),
+            "<p><em>\nHTTP://a./http://a.)</em></p>".into(),
+        ),
+        (
+            "a\nHTTP://a.bc*x*\nHTTP://a.bc*x*",
+            "<p>a\nHTTP://a.bc<em>x</em>\nHTTP://a.bc<em>x</em></p>".into(),
+            "<p>a\nHTTP://a.bc*x*\nHTTP://a.bc*x*</p>".into(),
+        ),
+        (
+            "> - a\n>   HTTP://a.bc`x`",
+            item("a\nHTTP://a.bc<code>x</code>"),
+            item("a\nHTTP://a.bc`x`"),
+        ),
+        (
+            "> a\n> HTTP://a.bc~~x~~",
+            "<blockquote><p>a\nHTTP://a.bc<del>x</del></p></blockquote>".into(),
+            "<blockquote><p>a\nHTTP://a.bc~~x~~</p></blockquote>".into(),
+        ),
+    ];
+    for (note, obsidian, candidate) in &right {
+        let found = compared_with(true, note, obsidian, candidate);
+        assert_eq!(found, (vec![why.to_string()], None), "{note}");
+        // Only with the setting.
+        let found = compared_with(false, note, obsidian, candidate);
+        assert_eq!((found.0, found.1.is_some()), (vec![], true), "{note}");
+        // All else counts, also in the part itself.
+        for (one, other) in [
+            ("a\n", "z\n"),
+            ("a\n", "a "),
+            ("a\n", "a<br>\n"),
+            ("://a", "://b"),
+            ("x", "z"),
+            ("x", "x "),
+            ("*x*", "x"),
+            ("**x**", "*x*"),
+            ("[[b]]", "[[b]"),
+            (")", ""),
+            (" d", " e"),
+            (" d", ""),
+            ("\nc", " c"),
+            ("<br>b", "<br>c"),
+            ("<br>b", "b"),
+            ("<em>b</em>", "b"),
+            ("</p>", "z</p>"),
+            ("<p>", "<h1>"),
+        ] {
+            let wrong = candidate.replacen(one, other, 1);
+            if wrong != *candidate {
+                let (_, left) = compared_with(true, note, obsidian, &wrong);
+                assert!(left.is_some(), "{note}: {wrong}");
+            }
+        }
+    }
+    let (_, obsidian, candidate) = &right[0];
+    for note in [
+        // On another line, or after a break.
+        "HTTP://a.bc*x*",
+        "a\n\nHTTP://a.bc*x*",
+        "a  \nHTTP://a.bc*x*",
+        "a\\\nHTTP://a.bc*x*",
+        "a<br>\nHTTP://a.bc*x*",
+        "a\n HTTP://a.bc*x*",
+        "- a\n\n a\n  HTTP://a.bc*x*",
+        "a\nb HTTP://a.bc*x*",
+        "a\nHTTP://a.bc*x*y",
+        // It could be the other one.
+        "a\nHTTP://a.bc*x*\n\n<!--\nHTTP://a.bc_x_ -->",
+        "a\nHTTP://a.bc*x* HTTP://a.bc",
+        "a\nhttp://a.bc*x*",
+        "a\n",
+    ] {
+        let (approved, left) = compared_with(true, note, obsidian, candidate);
+        assert_eq!((approved, left.is_some()), (vec![], true), "{note}");
+    }
+    for (note, obsidian, candidate) in [
+        (
+            "a\nhttp://a.bc*x*",
+            "<p>a\nhttp://a.bc<em>x</em></p>",
+            "<p>a\nhttp://a.bc*x*</p>",
+        ),
+        (
+            "a\nFTP://a.bc*x*",
+            "<p>a\nFTP://a.bc<em>x</em></p>",
+            "<p>a\nFTP://a.bc*x*</p>",
+        ),
+        (
+            "a\nHTTP://a.bc*x*",
+            "<p>a<br>\nHTTP://a.bc<em>x</em></p>",
+            "<p>a<br>\nHTTP://a.bc*x*</p>",
+        ),
+        (
+            "a\nHTTP://a.bc*x*",
+            "<p>a\nHTTP://a.bc<em>y</em></p>",
+            "<p>a\nHTTP://a.bc*x*</p>",
+        ),
+        (
+            "a\nHTTP://a.bc*x*",
+            "<p>a\nHTTP://a.bc<b>x</b></p>",
+            "<p>a\nHTTP://a.bc*x*</p>",
+        ),
+        (
+            "a\nHTTP://a.bc*x*",
+            "<p>a\nHTTP://a.bcx</p>",
+            "<p>a\nHTTP://a.bc*x*</p>",
+        ),
+        (
+            "a\nHTTP://a.bc[x y](z)",
+            "<p>a\nHTTP://a.bc<a href=\"z\">x y</a></p>",
+            "<p>a\nHTTP://a.bc[x y](z)</p>",
+        ),
+    ] {
+        let (approved, left) = compared_with(true, note, obsidian, candidate);
+        assert_eq!((approved, left.is_some()), (vec![], true), "{obsidian}");
     }
 }
 
