@@ -29,6 +29,11 @@ use notesmith_config::migration;
 const DEBOUNCE_WINDOW: Duration = Duration::from_millis(300);
 /// Somebody who writes all the time must not hold up everything else.
 const LONGEST_WAIT: Duration = Duration::from_secs(2);
+/// How long the watcher waits before it tries again what failed. Each time takes twice as long.
+const FIRST_PAUSE: Duration = Duration::from_millis(500);
+const LONGEST_PAUSE: Duration = Duration::from_secs(20);
+/// About a minute in all.
+const MOST_RETRIES: u32 = 7;
 const CANARY_INTERVAL: Duration = Duration::from_secs(300);
 const NETWORK_DRIVE_MESSAGE: &str = "Network drive detected — updates may take up to 30s";
 
@@ -286,8 +291,21 @@ pub async fn watch_vault(
         }
 
         let mut pending = Pending::default();
-        while let Some(heard) = receiver.recv().await {
-            pending.hear(&task_root, heard);
+        let mut failures = 0;
+        loop {
+            let heard = match pause_after(failures) {
+                Some(pause) => timeout(pause, receiver.recv()).await,
+                None => Ok(receiver.recv().await),
+            };
+            match heard {
+                Ok(Some(heard)) => {
+                    pending.hear(&task_root, heard);
+                    failures = 0;
+                }
+                Ok(None) => break,
+                // Nobody said anything, so what failed is tried again.
+                Err(_) => {}
+            }
 
             let until = Instant::now() + LONGEST_WAIT;
             while Instant::now() < until {
@@ -297,10 +315,19 @@ pub async fn watch_vault(
                 }
             }
 
-            if let Err(error) =
-                process_pending(&task_state, &task_vault_name, &task_root, &mut pending).await
-            {
-                tracing::warn!("watcher update failed for {task_vault_name}: {error:#}");
+            match process_pending(&task_state, &task_vault_name, &task_root, &mut pending).await {
+                Ok(()) => failures = 0,
+                Err(error) => {
+                    failures += 1;
+                    match pause_after(failures) {
+                        Some(pause) => tracing::debug!(
+                            "watcher update failed for {task_vault_name}, next try in {pause:?}: {error:#}"
+                        ),
+                        None => tracing::warn!(
+                            "watcher update failed for {task_vault_name} {failures} times; trying again with the next change: {error:#}"
+                        ),
+                    }
+                }
             }
         }
     });
@@ -317,6 +344,14 @@ pub async fn watch_vault(
         _canary_task: canary_task,
         state: watcher_state,
     })
+}
+
+/// How long to wait after so many failures in a row, or `None` for the next change.
+fn pause_after(failures: u32) -> Option<Duration> {
+    if !(1..=MOST_RETRIES).contains(&failures) {
+        return None;
+    }
+    Some((FIRST_PAUSE * 2u32.pow(failures - 1)).min(LONGEST_PAUSE))
 }
 
 fn spawn_canary_check(
@@ -1043,6 +1078,17 @@ mod tests {
             Ok(Event::new(EventKind::Other).set_flag(Flag::Rescan)),
         );
         assert!(pending.folders.contains(""), "lost events");
+    }
+
+    #[test]
+    fn what_fails_is_tried_again_a_few_times_with_longer_pauses() {
+        let pauses: Vec<_> = (0..10)
+            .map(|failures| pause_after(failures).map(|pause| pause.as_millis()))
+            .collect();
+        let expected = [500, 1000, 2000, 4000, 8000, 16_000, 20_000].map(Some);
+        assert_eq!(pauses[0], None, "nothing failed");
+        assert_eq!(pauses[1..8], expected);
+        assert_eq!(pauses[8..], [None, None]);
     }
 
     #[test]
