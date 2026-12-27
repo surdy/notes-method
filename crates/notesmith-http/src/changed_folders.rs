@@ -504,6 +504,15 @@ mod tests {
             events.sort();
             events
         }
+
+        /// The same, but waits for so many of them first, as a busy computer takes its time.
+        async fn events_after(&mut self, count: usize) -> Vec<String> {
+            let started = Instant::now();
+            while self.events.len() < count && started.elapsed() < Duration::from_secs(30) {
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+            self.events().await
+        }
     }
 
     fn write(root: &Path, path: &str, text: &str) {
@@ -605,35 +614,40 @@ mod tests {
             ops.update_note(path, text, note["hash"].as_str()).unwrap();
         };
         update("a/n.md", "word of an agent");
-        assert_eq!(vault.events().await, ["note.updated a/n.md"]);
+        assert_eq!(vault.events_after(1).await, ["note.updated a/n.md"]);
 
+        // The watcher looks when all of it is done. Otherwise each text is announced on its own if
+        // there is enough time between them, and rightly.
+        let turn = Follower::new(&vault.state, "v").await.unwrap();
         fs::create_dir(vault.root.join("b")).unwrap();
         fs::write(vault.root.join("b/new.md"), "word").unwrap();
         fs::remove_file(vault.root.join("a/gone.md")).unwrap();
         update("b/new.md", "word of an agent");
         let cache = vault.state.read().await.vaults["v"].cache.clone();
         cache.remove_note("v", "a/gone.md").unwrap();
+        drop(turn);
         assert_eq!(
-            vault.events().await,
+            vault.events_after(2).await,
             ["note.deleted a/gone.md", "note.updated b/new.md"]
         );
 
-        // Somebody else changes, moves or deletes the note before the watcher looks.
+        // Somebody else changes or deletes the note before the watcher looks.
+        let turn = Follower::new(&vault.state, "v").await.unwrap();
         update("a/n.md", "word two");
         fs::write(vault.root.join("a/n.md"), "word three").unwrap();
-        assert_eq!(vault.events().await, ["note.updated a/n.md"]);
-        update("a/n.md", "word four");
-        vault.rename("a/n.md", "b/n.md");
-        assert_eq!(vault.events().await, ["note.moved a/n.md -> b/n.md"]);
+        drop(turn);
+        assert_eq!(vault.events_after(1).await, ["note.updated a/n.md"]);
+        let turn = Follower::new(&vault.state, "v").await.unwrap();
         update("b/new.md", "word five");
         fs::remove_file(vault.root.join("b/new.md")).unwrap();
-        assert_eq!(vault.events().await, ["note.deleted b/new.md"]);
-        vault.rename("b/n.md", "a/n.md");
-        assert_eq!(vault.events().await, ["note.moved b/n.md -> a/n.md"]);
+        drop(turn);
+        assert_eq!(vault.events_after(1).await, ["note.deleted b/new.md"]);
+        vault.rename("a/n.md", "b/n.md");
+        assert_eq!(vault.events_after(1).await, ["note.moved a/n.md -> b/n.md"]);
 
         // The same text again is no change.
-        let text = fs::read(vault.root.join("a/n.md")).unwrap();
-        fs::write(vault.root.join("a/n.md"), text).unwrap();
+        let text = fs::read(vault.root.join("b/n.md")).unwrap();
+        fs::write(vault.root.join("b/n.md"), text).unwrap();
         assert_eq!(vault.events().await, [""; 0]);
     }
 
@@ -715,10 +729,19 @@ mod tests {
         cache.update_note("v", &parse("c.md", "word two")).unwrap();
         follow("a").await;
         follow("").await;
+
+        // Somebody else moves the note before that.
+        cache
+            .update_note("v", &parse("a/n.md", "word three"))
+            .unwrap();
+        fs::remove_file(vault.root.join("a/n.md")).unwrap();
+        write(&vault.root, "b/n.md", "word three");
+        follow("").await;
         assert_eq!(
             vault.events().await,
             [
                 "note.deleted a/gone.md",
+                "note.moved a/n.md -> b/n.md",
                 "note.updated a/n.md",
                 "note.updated c.md"
             ]
