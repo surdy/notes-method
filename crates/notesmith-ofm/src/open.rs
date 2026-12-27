@@ -263,6 +263,11 @@ pub(crate) struct Insertion {
     pub(crate) tag: Tag,
 }
 
+/// Whether an item in it does not end one that is around it.
+fn stops_items(element: &Element) -> bool {
+    element.is(SPECIAL) && !matches!(element.name, "address" | "div" | "p")
+}
+
 /// What an end tag does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum End {
@@ -274,6 +279,8 @@ pub(crate) enum End {
 
 #[derive(Default)]
 pub(crate) struct Elements {
+    /// The page goes into another one, in a `div`.
+    pub(crate) is_embedded: bool,
     open: Vec<Open>,
     formats: Vec<Format>,
     /// Numbers for [`Format`].
@@ -331,6 +338,17 @@ impl Elements {
             .find(|(_, it)| is_it(it) || stops(it))
             .filter(|(_, it)| is_it(it))
             .map(|(at, _)| at)
+    }
+
+    /// Whether it is in a table, and in no cell and no caption of that, also if other elements are between.
+    pub(crate) fn is_among_cells(&self) -> bool {
+        let part = self.find_any(Element::is_part, |_| false);
+        let part = part.and_then(|at| self.open.get(at));
+        part.is_some_and(|it| !(it.element.is(PART) && it.element.is(SCOPE)))
+    }
+
+    pub(crate) fn is_in_button(&self) -> bool {
+        self.find("button", |it| it.is(SCOPE)).is_some()
     }
 
     fn last_is(&self, name: &str) -> bool {
@@ -500,13 +518,19 @@ impl Elements {
                 return false;
             }
         }
+        // An item ends one that is around it, also around a `div`. In an embedded note it needs a list, or that would be one of
+        // the page that this is in.
+        if self.is_embedded
+            && matches!(element.name, "li" | "dd" | "dt")
+            && self.find_any(stops_items, |_| false).is_none()
+        {
+            return false;
+        }
         self.close_columns();
         match element.name {
             "table" => {
-                let part = self.find_any(Element::is_part, |_| false);
-                let part = part.and_then(|at| self.open.get(at));
                 // In a cell or a caption there can be another one. Elsewhere it ends the one around it.
-                if part.is_some_and(|it| !(it.element.is(PART) && it.element.is(SCOPE))) {
+                if self.is_among_cells() {
                     if let Some(at) = self.find("table", |_| false) {
                         self.close(at);
                     }
@@ -573,7 +597,7 @@ impl Elements {
         Some((last.number, open))
     }
 
-    fn is_in_link(&self) -> bool {
+    pub(crate) fn is_in_link(&self) -> bool {
         self.link().is_some()
     }
 
@@ -599,8 +623,7 @@ impl Elements {
     /// The item before this one, if that is still open.
     fn end_item(&mut self, names: &[&str]) {
         let is_item = |it: &Element| names.contains(&it.name);
-        let stops = |it: &Element| it.is(SPECIAL) && !matches!(it.name, "address" | "div" | "p");
-        if let Some(at) = self.find_any(is_item, stops) {
+        if let Some(at) = self.find_any(is_item, stops_items) {
             self.close(at);
         }
     }

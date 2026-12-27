@@ -348,19 +348,29 @@ impl Attributes {
 
 /// The page that a browser would make of this one, without what is not allowed. `notes` says where it has HTML of the
 /// note. All else is of the writer: its tags are whole, and in its text and its values `<` and `>` are escaped.
+///
+/// `embedded` says where the content of an embedded note is, which was read before and is good in any `div`. `is_embedded` says
+/// that this page is to be one.
 pub(crate) fn clean(
     page: &str,
     notes: &[(u32, u32)],
+    embedded: &[(u32, u32)],
     most: usize,
+    is_embedded: bool,
     file: FindFile,
 ) -> Result<String, Refusal> {
-    let (cleaned, is_table) = Cleaner::new(page, notes, most, false, file).clean()?;
+    let cleaner = |with_directions| {
+        let mut cleaner = Cleaner::new(page, notes, most, with_directions, file);
+        cleaner.open.is_embedded = is_embedded;
+        cleaner
+    };
+    let (cleaned, is_table) = cleaner(false).clean(embedded)?;
     if !is_table {
         return Ok(cleaned);
     }
     drop(cleaned);
     // Only then its cells have directions, by `raw-html/boundary-table` and `html-blocks/f4b69d8dac`.
-    Ok(Cleaner::new(page, notes, most, true, file).clean()?.0)
+    Ok(cleaner(true).clean(embedded)?.0)
 }
 
 /// Whether an address leads to a file of the vault, and from where a page loads that, if from anywhere.
@@ -412,6 +422,8 @@ struct Cleaner<'p> {
     file: FindFile<'p>,
     /// Where the rest starts.
     at: usize,
+    /// Where the last tag of the writer ends that started something.
+    started: usize,
     /// The next ones, or the one that this is in.
     notes: std::slice::Iter<'p, (u32, u32)>,
     note: Option<(u32, u32)>,
@@ -445,6 +457,7 @@ impl<'p> Cleaner<'p> {
             page,
             file,
             at: 0,
+            started: 0,
             note: notes.next().copied(),
             notes,
             html: Html::new(page.len(), most),
@@ -461,12 +474,40 @@ impl<'p> Cleaner<'p> {
     }
 
     /// Also says whether all of the page is a single table of the note.
-    fn clean(mut self) -> Result<(String, bool), Refusal> {
+    fn clean(mut self, embedded: &[(u32, u32)]) -> Result<(String, bool), Refusal> {
         let page = self.page;
         // It stays, though a browser drops it: `html-blocks/1c68e2513c`.
         let start = page.len() - page.trim_start_matches(is_space).len();
         self.html.push(page.get(..start).unwrap_or_default());
         self.at = start;
+        for (start, end) in embedded {
+            let (start, end) = (*start as usize, *end as usize);
+            // For what is before it, the page ends there. So no tag and no comment goes on in it.
+            self.page = page.get(..start).unwrap_or_default();
+            self.read();
+            if self.at == start {
+                self.embedded(page.get(start..end).unwrap_or_default());
+            }
+            self.at = end;
+        }
+        self.page = page;
+        self.read();
+        self.open.finish();
+        self.write_tags();
+        // Those of tables in others end first.
+        self.directions.sort_unstable();
+        let is_table = (self.tables, self.others) == (1, 0);
+        self.html.refusal = self.html.refusal.or(self.open.refusal);
+        let (mut html, most) = (self.html.finish()?, self.most);
+        if !self.open.insertions.is_empty() {
+            html = with_tags(&html, self.open.insertions, &mut self.directions, most)?;
+        }
+        Ok((with_directions(html, &mut self.directions), is_table))
+    }
+
+    /// Up to the end of `page`.
+    fn read(&mut self) {
+        let page = self.page;
         while self.at < page.len() && self.html.refusal.is_none() {
             let rest = page.get(self.at..).unwrap_or_default();
             let length = rest.find('<').unwrap_or(rest.len());
@@ -482,17 +523,37 @@ impl<'p> Cleaner<'p> {
             }
             self.html.refusal = self.html.refusal.or(self.open.refusal);
         }
-        self.open.finish();
-        self.write_tags();
-        // Those of tables in others end first.
-        self.directions.sort_unstable();
-        let is_table = (self.tables, self.others) == (1, 0);
-        self.html.refusal = self.html.refusal.or(self.open.refusal);
-        let (mut html, most) = (self.html.finish()?, self.most);
-        if !self.open.insertions.is_empty() {
-            html = with_tags(&html, self.open.insertions, &mut self.directions, most)?;
+    }
+
+    /// The content of an embedded note, in the `div` that the writer has for it. It ends all that it starts, and does not end
+    /// what is around it, but for a few elements that cannot be in one another. There its own go.
+    fn embedded(&mut self, content: &str) {
+        // If something of this note has taken the `div`, such as a `textarea` without an end, it goes too. So it does in a
+        // `select`, which has no elements for some browsers.
+        if self.started != self.at || self.open.is_in_select() {
+            return;
         }
-        Ok((with_directions(html, &self.directions), is_table))
+        let in_link = self.open.is_in_link();
+        // Without the element that cannot be there, what is in it could end something. So all of them go.
+        let is_text = self.open.is_in_button() && content.contains("<button")
+            || self.open.is_among_cells() && content.contains("<table");
+        if !in_link && !is_text {
+            self.html.push(content);
+            return;
+        }
+        let mut rest = content;
+        while let Some(start) = rest.find('<') {
+            let (text, tag) = rest.split_at(start);
+            self.html.push(text);
+            let (tag, after) = tag.split_at(tag.find('>').map_or(tag.len(), |it| it + 1));
+            let name = tag.trim_start_matches(['<', '/']);
+            let name = name.split([' ', '>']).next().unwrap_or_default();
+            if !is_text && name != "a" {
+                self.html.push(tag);
+            }
+            rest = after;
+        }
+        self.html.push(rest);
     }
 
     /// Whether this place is in HTML of the note.
@@ -608,6 +669,7 @@ impl<'p> Cleaner<'p> {
             let from = self.html.text.len();
             self.html.push(tag);
             self.started(element, from);
+            self.started = self.at;
         }
     }
 

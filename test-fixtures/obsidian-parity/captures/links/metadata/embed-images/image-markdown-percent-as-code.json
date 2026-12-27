@@ -1,0 +1,27 @@
+{
+ "cache": {
+  "embeds": [
+   {
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 0, "col": 16, "offset": 16}
+    },
+    "link": "100%.png",
+    "original": "![x](100%25.png)",
+    "displayText": "x"
+   }
+  ],
+  "sections": [
+   {
+    "type": "paragraph",
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 0, "col": 16, "offset": 16}
+    }
+   }
+  ],
+  "v": 2
+ },
+ "resolvedLinks": {"shared/shed/100%.png": 1},
+ "unresolvedLinks": {}
+}

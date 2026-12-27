@@ -1,0 +1,3 @@
+- [ ] sweep
+- [x] mop
+  - [/] rinse

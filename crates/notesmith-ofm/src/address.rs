@@ -77,6 +77,18 @@ pub(crate) fn in_vault(address: &str) -> Result<Option<String>, Refusal> {
     Ok(Some(decoded))
 }
 
+/// The same for a picture. One with a wrong `%` is taken as it is written: `![x](100%.png)` shows that file, though a link with
+/// one leads out of the vault. That it does so without such a file too is a guess.
+pub(crate) fn file_in_vault(address: &str) -> Result<Option<String>, Refusal> {
+    let found = in_vault(address)?;
+    if found.is_some() || address.is_empty() || address.contains(':') {
+        return Ok(found);
+    }
+    let mut written = String::new();
+    push(&mut written, &normal(address)?)?;
+    Ok(Some(written))
+}
+
 /// As JavaScript's `decodeURI`: `%2F` and the like stay, by `note-links/boundary-encoded-slash-and-hash`. It is
 /// false if one is wrong.
 fn decode(address: &str, all: &mut String) -> Result<bool, Refusal> {
@@ -158,10 +170,8 @@ fn each_shown(note: &Document, link: NodeId, take: &mut Take) -> Result<bool, Re
         let kind = note.kind(id);
         let is_text = kind == Kind::Reference && note.definition(id).is_none();
         let goes_on = match kind {
-            Kind::Wikilink => take(&Wikilink::of(note, id)?.shown)?,
+            Kind::Wikilink | Kind::Embed => take(&Wikilink::of(note, id)?.shown)?,
             Kind::HardBreak => take("\n")?,
-            // As with an image, nothing of it counts here: a guess.
-            Kind::Embed => true,
             _ if is_text => take("[")?,
             _ => take_meaning(note, id, take)?,
         };

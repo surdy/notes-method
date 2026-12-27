@@ -9,6 +9,7 @@ mod yaml;
 use notesmith_ofm::html::{self, Options};
 use notesmith_ofm::{Files, NoFiles, Refusal, Resolver, metadata, parse};
 use std::alloc::{GlobalAlloc, Layout, System};
+use std::borrow::Cow;
 use std::cell::Cell;
 
 /// Whether the test is not optimized. Then it says the same on shorter notes, because it would take minutes.
@@ -162,6 +163,7 @@ fn memory_is_bounded() {
     let (_, _, peak) = measure(&text);
     assert!(peak <= text.len(), "{peak} for {}", text.len());
     pages();
+    embedded_notes();
     properties();
     files();
     without_memory();
@@ -238,13 +240,18 @@ impl Resolver for AllFiles {
     fn address(&self, file: &str) -> Option<String> {
         Self::copy(file)
     }
+
+    fn text(&self, file: &str, _: usize) -> Option<Cow<'_, str>> {
+        let text = "---\na: b\n---\n# n *o*\n\n> - ![[p.png]] ^q\n>\n>   r[^1]\n\n[^1]: [s](t)\n";
+        file.ends_with(".md").then_some(Cow::Borrowed(text))
+    }
 }
 
 /// Everything that the parser knows, and what takes memory of its own: letters that change with their case or by
 /// normalizing, numbers, names that are there twice, and things that other things need later.
 const ONE_OF_EACH: &str = "\u{feff}---\ntags: [a, 'b #c']\nlink: \"[[d#e|f]]\"\n1: &g {h: 0x1F, i: 1.50}\nj: *g\nk: |\n  l\n  m\n---\n\
     # n *o* **p** ~~q~~ ==r== `s` [[t#u#v|w]] [[Bu\u{308}cher\u{a0}e\u{323}\u{302}\u{301}\u{304}\u{306}\u{309}\u{30a}]]\n\n\
-    [a](Bu\u{308}cher%20%C3%A9.md 'b') ![c|30x40](d.png) ![[e.png|30]] ![[e.mp4]] ![[e.canvas]] ![[Bu\u{308}cher]] ![[f#^g]] [h][I] [i] ![j][i] <https://k.l> www.m.n o@p.q &copy; \\* #r\n\n\
+    [a](Bu\u{308}cher%20%C3%A9.md 'b') ![c|30x40](d.png) ![[e.png|30]] ![[e.mp4]] ![[e.canvas]] ![[Bu\u{308}cher]] ![[f#^g]] ![[l.md]] ![[l.md#n o]] ![[l.md#^q]] [h][I] [i] ![j][i] <https://k.l> www.m.n o@p.q &copy; \\* #r\n\n\
     [i]: s 't'\n[I]: u\n\n\
     > [!\u{391}\u{3a3} \u{130}|v]- w [[x]]\n> y ^z\n\n\
     > [!note]\n> a\n\n> b\n>> c\n\n\
@@ -405,6 +412,52 @@ fn files() {
 }
 
 /// A page may have 128 MiB. It grows by a copy, so for a moment there can be nearly two of it.
+fn embedded_notes() {
+    struct Notes(String);
+    impl Resolver for Notes {
+        fn file(&self, _: &str, _: &str) -> Option<String> {
+            Some("b.md".into())
+        }
+        fn text(&self, _: &str, _: usize) -> Option<Cow<'_, str>> {
+            Some(Cow::Borrowed(&self.0))
+        }
+    }
+    const COUNT: usize = if IS_SLOW { 20_000 } else { 1_000_000 };
+    let mut most = 0;
+    // Most nodes, sections, items, ids and footnotes for their length.
+    for many in [
+        "\\*",
+        "#\n",
+        "-\n",
+        "-\n\n^a\n\n",
+        "- a ^b\n",
+        "^[]",
+        "a\n\n",
+        "~~~\n~~~\n",
+        "<a>",
+        "<b><p>",
+    ] {
+        for name in ["", "#x", "#^b"] {
+            // Five are open at once.
+            let text = format!("![[b{name}]]\n\n{}", many.repeat(COUNT));
+            for text in [text, many.repeat(COUNT)] {
+                let vault = Notes(text);
+                let note = parse("![[b]]\n![[b#x]]\n![[b#^b]]").unwrap();
+                let before = USED.get();
+                PEAK_USED.set(before);
+                let page = html::write(&note, "a.md", &Options::default(), &vault).unwrap();
+                let peak = PEAK_USED.get() - before;
+                assert!(page.contains("</span></p>"));
+                if peak > most {
+                    println!("{many:?} with {name:?}: {} MiB", peak >> 20);
+                    most = peak;
+                }
+            }
+        }
+    }
+    assert!(most <= 300 << 20, "{most}");
+}
+
 fn pages() {
     const SIZE: usize = if IS_SLOW { 1 << 14 } else { 1 << 18 };
     let take = |text: &str| {

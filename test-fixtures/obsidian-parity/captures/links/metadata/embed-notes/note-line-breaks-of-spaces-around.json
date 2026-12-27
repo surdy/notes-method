@@ -1,0 +1,27 @@
+{
+ "cache": {
+  "embeds": [
+   {
+    "position": {
+     "start": {"line": 1, "col": 0, "offset": 4},
+     "end": {"line": 1, "col": 10, "offset": 14}
+    },
+    "link": "Trunk",
+    "original": "![[Trunk]]",
+    "displayText": "Trunk"
+   }
+  ],
+  "sections": [
+   {
+    "type": "paragraph",
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 2, "col": 1, "offset": 18}
+    }
+   }
+  ],
+  "v": 2
+ },
+ "resolvedLinks": {"shared/old/attic/Trunk.md": 1},
+ "unresolvedLinks": {}
+}

@@ -1,0 +1,50 @@
+{
+ "cache": {
+  "embeds": [
+   {
+    "position": {
+     "start": {"line": 2, "col": 0, "offset": 8},
+     "end": {"line": 2, "col": 13, "offset": 21}
+    },
+    "link": "buoy.png",
+    "original": "![[buoy.png]]",
+    "displayText": "buoy.png"
+   },
+   {
+    "position": {
+     "start": {"line": 4, "col": 0, "offset": 23},
+     "end": {"line": 4, "col": 11, "offset": 34}
+    },
+    "link": "Cellar",
+    "original": "![[Cellar]]",
+    "displayText": "Cellar"
+   }
+  ],
+  "sections": [
+   {
+    "type": "paragraph",
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 0, "col": 6, "offset": 6}
+    }
+   },
+   {
+    "type": "paragraph",
+    "position": {
+     "start": {"line": 2, "col": 0, "offset": 8},
+     "end": {"line": 2, "col": 13, "offset": 21}
+    }
+   },
+   {
+    "type": "paragraph",
+    "position": {
+     "start": {"line": 4, "col": 0, "offset": 23},
+     "end": {"line": 4, "col": 11, "offset": 34}
+    }
+   }
+  ],
+  "v": 2
+ },
+ "resolvedLinks": {"shared/buoy.png": 1},
+ "unresolvedLinks": {"Cellar": 1}
+}

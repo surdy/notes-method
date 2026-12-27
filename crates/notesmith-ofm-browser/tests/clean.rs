@@ -896,6 +896,250 @@ fn names_in_the_sources_of_the_viewer() {
     check_paragraph("<b data-note-target=\"a\">c</b>", "<b>c</b>");
 }
 
+/// Notes `n0.md`, `n1.md` and so on, with these texts. The pictures of a note are in its folder.
+struct Notes<'t>(&'t [String]);
+
+impl Resolver for Notes<'_> {
+    fn file(&self, note: &str, link: &str) -> Option<String> {
+        let folder = note.rsplit_once('/').map_or("", |(folder, _)| folder);
+        if link.ends_with(".png") {
+            return Some(format!("{folder}/{link}"));
+        }
+        let number: usize = link.strip_prefix('n')?.parse().ok()?;
+        (number < self.0.len()).then(|| format!("f{number}/n{number}.md"))
+    }
+
+    fn address(&self, file: &str) -> Option<String> {
+        Some(format!("http://vault/{file}"))
+    }
+
+    fn text(&self, file: &str, _: usize) -> Option<std::borrow::Cow<'_, str>> {
+        let number = file.rsplit_once("/n")?.1.strip_suffix(".md")?;
+        Some(self.0.get(number.parse::<usize>().ok()?)?.as_str().into())
+    }
+}
+
+fn page_with_notes(source: &str, notes: &[String]) -> String {
+    write(
+        &parse(source).unwrap(),
+        "a.md",
+        &Options::default(),
+        &Notes(notes),
+    )
+    .unwrap()
+}
+
+/// The page without the content of the embedded notes.
+fn around_notes(page: &str) -> Vec<Node> {
+    let mut inside = None;
+    let mut around = tree(page);
+    around.retain_mut(|node| {
+        let (Node::Element(depth, ..) | Node::Text(depth, _)) = node;
+        let depth = *depth;
+        inside = inside.filter(|it| *it < depth);
+        if inside.is_some() {
+            return false;
+        }
+        // The `div` as text, in a `textarea`. One with a table says so.
+        if let Node::Text(_, text) = node {
+            let end = text.find("<div class=\"markdown-preview-view");
+            text.truncate(end.unwrap_or(text.len()));
+        }
+        if let Node::Element(_, _, attributes) = node {
+            let class = attributes.get("class").map_or("", |it| it.as_str());
+            if class.starts_with("markdown-preview-view") {
+                // One with frontmatter or a table says so.
+                attributes.clear();
+                inside = Some(depth);
+            }
+        }
+        true
+    });
+    around
+}
+
+/// What is embedded ends nothing around it, starts nothing that goes on, and what is around it does not end in it.
+#[test]
+fn embedded_notes_are_closed() {
+    let (outer, after) = (
+        [
+            "<i>",
+            "<b><div>",
+            "<ul><li>",
+            "<dl><dd>",
+            "<a href=x>",
+            "<button>",
+            "<table><td>",
+            "<table>",
+            "<h1>",
+            "<select>",
+            "<textarea>",
+            "<!--",
+            "<b title=\"",
+            "<svg>",
+            "<b><b><b>",
+            "<details><summary>",
+            "<p>",
+            "<ruby><rt>",
+            "- <u>",
+            "> <u>",
+            "<script>",
+            "<div is=x>",
+            "a | <b>x\n- | -\n",
+        ],
+        [
+            "",
+            "</i>",
+            "</b>x",
+            "</div></li>",
+            "</a><b>",
+            "</td>",
+            "</textarea>x",
+            "-->x",
+            "\">x",
+            "</svg>x",
+            "<li>x",
+        ],
+    );
+    let inner = [
+        "<b>",
+        "</b>",
+        "</div>",
+        "</div></div></div></span></p>x",
+        "<li>",
+        "<dd>",
+        "<dt>x",
+        "</li></ul>",
+        "<a href=y>z",
+        "</a>",
+        "<button>",
+        "</button>",
+        "<td>",
+        "<table>",
+        "</table>",
+        "</table></td>",
+        "</select><input>",
+        "<select>",
+        "<textarea>",
+        "</textarea>",
+        "<!--",
+        "-->",
+        "\">",
+        "<b title=\"",
+        "<script>",
+        "</script>",
+        "<svg>",
+        "</svg>",
+        "<h1>",
+        "</h1>",
+        "<p>",
+        "</p>",
+        "<option>",
+        "<rt>",
+        "</section>",
+        "<b><b><b><b>",
+        "<div>",
+        "<plaintext>",
+        "x",
+        "\n\n",
+        "[x](y)",
+        "*x*",
+        "[^1]\n\n[^1]: <i>x",
+        "- <li>",
+        "> </blockquote>",
+        "<div is=x>",
+        "%%",
+        "<col>",
+        "<caption>",
+    ];
+    for outer in outer {
+        for after in after {
+            let source = format!("{outer} ![[n0]] {after}");
+            let around = around_notes(&page_with_notes(&source, &["x".into(), String::new()]));
+            for inner in inner {
+                let notes = [format!("<i></i>{inner}"), String::new()];
+                let page = page_with_notes(&source, &notes);
+                assert_eq!(around_notes(&page), around, "{source:?} {inner:?}\n{page}");
+            }
+        }
+    }
+    let mut next = random(0xA076_1D64_78BD_642F);
+    for _ in 0..if cfg!(debug_assertions) {
+        8_000
+    } else {
+        400_000
+    } {
+        let mut text = |embed: &str| {
+            let mut text = String::new();
+            for _ in 0..next(9) {
+                text += match next(4) {
+                    0 => outer[next(outer.len())],
+                    1 => inner[next(inner.len())],
+                    2 => PIECES[next(PIECES.len())],
+                    _ => embed,
+                };
+            }
+            text
+        };
+        // At the start, or it could be a definition or in code.
+        let (source, one, two) = (text(" ![[n0]] "), text(" ![[n1]] "), text(""));
+        let source = format!("<i></i>{source}");
+        let found = page_with_notes(&source, &[one.clone(), two.clone()]);
+        let checked = std::panic::catch_unwind(|| {
+            check_safe(&found);
+            let same = page_with_notes(&source, &["x".into(), String::new()]);
+            assert_eq!(around_notes(&found), around_notes(&same), "{found}\n{same}");
+        });
+        assert!(checked.is_ok(), "{source:?} {one:?} {two:?}");
+    }
+}
+
+/// Also if the note around it has no HTML, but for a link, which has to end where another one starts.
+#[test]
+fn embedded_html_is_clean() {
+    let page = |text: &str| page_with_notes("a ![[n0]] b", &[text.to_string()]);
+    let content = |text: &str| {
+        let page = page(text);
+        let (_, content) = page.split_once("show-indentation-guide\">").unwrap();
+        content
+            .strip_suffix("</div></div></span> b</p>")
+            .expect(&page)
+            .to_string()
+    };
+    assert_eq!(
+        content("<b onclick=a>c</div>"),
+        "<p dir=\"auto\"><b>c</b></p>"
+    );
+    assert_eq!(content("a <script>b</script>c"), "<p dir=\"auto\">a c</p>");
+    assert_eq!(content("<li>a"), "a");
+    assert_eq!(content("<ul><li>a"), "<ul><li dir=\"auto\">a</li></ul>");
+    // From the folder of the note that has it.
+    assert_eq!(
+        content("a<img src=b.png>"),
+        "<p dir=\"auto\">a<img src=\"http://vault/f0/b.png\" referrerpolicy=\"no-referrer\"></p>"
+    );
+    // Which has its own names too.
+    assert_eq!(
+        content("<b class=wikilink data-target=x>c</b>"),
+        "<p dir=\"auto\"><b>c</b></p>"
+    );
+}
+
+/// The page is never refused for a note that is embedded, however much its HTML grows. It has a card then.
+#[test]
+fn embedded_html_that_is_too_much_is_a_card() {
+    let options = Options {
+        most_html: 100_000,
+        ..Options::default()
+    };
+    let notes = ["<a>".repeat(1_500), "<b>x</b>".to_string()];
+    let source = parse("<i>a</i> ![[n1]] ![[n0]] b").unwrap();
+    let page = write(&source, "a.md", &options, &Notes(&notes)).unwrap();
+    check_safe(&page);
+    assert!(page.contains("<b>x</b>") && page.contains("n0.md") && page.contains(" b"));
+    assert!(!page.contains("<a"), "{page}");
+}
+
 /// A browser puts what is in a table, but in no cell, before it, and so also a heading in a heading. Who writes that tree as
 /// HTML gets another one when it is read again. So a page is only good as it was written.
 #[test]
