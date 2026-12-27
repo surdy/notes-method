@@ -16,6 +16,13 @@ export function buildTaskHashes(note: Pick<NoteDetail, 'body' | 'tasks'>): Map<s
 	return hashes;
 }
 
+/** A line without what saving takes away at its end. Not `trimEnd`, which takes more, such as a no-break space. */
+function saved(line: string): string {
+	let end = line.length;
+	while (end > 0 && ' \t\r'.includes(line[end - 1])) end--;
+	return line.slice(0, end);
+}
+
 /**
  * Those of the hashes that stand for one of the `lines` of the editor only. The daemon refuses the
  * others, but only as long as the equal lines are there: if one of them changes on disk, it would
@@ -30,9 +37,9 @@ export function uniqueTaskHashes(
 	const seen = new Set<string>();
 	const repeated = new Set<string>();
 	for (const line of lines) {
-		const saved = line.trimEnd();
-		if (seen.has(saved)) repeated.add(saved);
-		seen.add(saved);
+		const text = saved(line);
+		if (seen.has(text)) repeated.add(text);
+		seen.add(text);
 	}
-	return new Map([...hashes].filter(([line]) => !repeated.has(line.trimEnd())));
+	return new Map([...hashes].filter(([line]) => !repeated.has(saved(line))));
 }

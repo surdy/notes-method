@@ -44,6 +44,9 @@ describe('uniqueTaskHashes', () => {
 		['---\nk: |\n- [ ] a\n---\n- [ ] a\n- [ ] b', ['- [ ] b']],
 		// Equal once it is saved.
 		['- [ ] a\n- [ ] a \n- [ ] b', ['- [ ] b']],
+		['- [ ] a\n- [ ] a\t \r\n- [ ] b', ['- [ ] b']],
+		// Saving leaves a no-break space.
+		['- [ ] a\n- [ ] a\u00a0\n- [ ] b', ['- [ ] a', '- [ ] b']],
 		['- [ ] a\n  - [ ] a\n- [x] a\n- [ ] b', ['- [ ] a', '- [ ] b']],
 		['text\ntext\n\n\n- [ ] a', ['- [ ] a']]
 	])('has no line that is there twice: %j', (text, expected) => {
