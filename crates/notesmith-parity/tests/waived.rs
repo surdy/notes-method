@@ -299,6 +299,7 @@ fn metadata_can_be_waived_too() {
     }
     // No JSON is a mistake in the file.
     repository.write(&file, "[");
+    assert_eq!(waived::unmatched(path, &waivers).unwrap().len(), 1);
     let fake = Fake(common::PAGE, "[]");
     let mut results = report::run(&vaults, &fake);
     assert!(results.waive(path, &vaults, &fake, &waivers).is_err());

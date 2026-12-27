@@ -1,5 +1,6 @@
 //! Differences from Obsidian that are decided. For each there is the page that Notesmith is to have instead.
 
+use crate::json::{self, Json};
 use crate::known;
 use crate::report::Results;
 use anyhow::{Context, ensure};
@@ -103,11 +104,23 @@ pub fn page(repository: &Path, case: &str) -> anyhow::Result<String> {
     Ok(page.strip_suffix('\n').unwrap_or(&page).to_string())
 }
 
-/// Entries without a page or with two, and pages without an entry.
+/// What is to be there in a field of the metadata.
+pub fn field(repository: &Path, case: &str) -> anyhow::Result<Json> {
+    let field = json::parse(&page(repository, case)?);
+    field.with_context(|| format!("the field of {case} in {PAGES}"))
+}
+
+/// Entries without a page or with two, fields that are no JSON, and pages without an entry.
 pub fn unmatched(repository: &Path, waivers: &[Waiver]) -> anyhow::Result<Vec<String>> {
     let mut unmatched = Vec::new();
     for waiver in waivers {
-        if let Err(error) = page(repository, &waiver.case) {
+        let is_field = waiver.case.contains(" :: metadata/");
+        let found = if is_field {
+            field(repository, &waiver.case).map(drop)
+        } else {
+            page(repository, &waiver.case).map(drop)
+        };
+        if let Err(error) = found {
             unmatched.push(format!("{error:#}"));
         }
     }

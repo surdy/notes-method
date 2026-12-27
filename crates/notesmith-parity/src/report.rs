@@ -4,7 +4,7 @@ use crate::candidates::{Candidate, Renderer};
 use crate::compare::{self, Difference};
 use crate::corpus::{Document, PAGES, Page, Vault};
 use crate::html::{self, Tree};
-use crate::json::{self, Json};
+use crate::json::Json;
 use crate::known;
 use crate::metadata::{Fields, Obsidian, obsidian_fields, reordered};
 use crate::pdf;
@@ -177,7 +177,7 @@ impl Results {
             };
             let (vault, document, kind) = find(vaults, &case.id)?;
             let other = if let Some(field) = kind.strip_prefix("metadata/") {
-                let expected = waived_field(repository, &case.id)?;
+                let expected = waived::field(repository, &case.id)?;
                 let ours = contain(|| our_field(candidate.open(vault).as_ref(), document, field));
                 ours.map(|ours| compare::metadata(field, Some(&expected), ours.as_ref()))
             } else {
@@ -621,12 +621,6 @@ fn our_field(
     Ok(ours)
 }
 
-/// The field that is to be there instead of that of Obsidian.
-fn waived_field(repository: &Path, case: &str) -> anyhow::Result<Json> {
-    let field = json::parse(&waived::page(repository, case)?);
-    field.with_context(|| format!("the field of {case} in {}", waived::PAGES))
-}
-
 /// The note of a case, and its kind.
 fn find<'v>(vaults: &'v [Vault], case: &str) -> anyhow::Result<(&'v Vault, &'v Document, String)> {
     let find = |vault: &Vault, document: &Document| {
@@ -683,7 +677,7 @@ pub fn diff(
             .flatten();
         let ours = our_field(renderer.as_ref(), document, field)?;
         if is_waived {
-            let expected = waived_field(repository, case)?;
+            let expected = waived::field(repository, case)?;
             decided = Some(compare::metadata_diff(
                 field,
                 Some(&expected),
