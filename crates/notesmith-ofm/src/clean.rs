@@ -389,6 +389,10 @@ fn with_tags(
     let mut from = 0;
     for insertion in &insertions {
         let at = insertion.at as usize;
+        // Then it is shorter than it was.
+        if let Some(refusal) = html.refusal {
+            return Err(refusal);
+        }
         let more = offset(html.text.len() - from);
         while let Some(direction) = directions.next_if(|it| **it / 2 < insertion.at) {
             *direction += 2 * more;
@@ -410,6 +414,9 @@ fn with_tags(
                 html.push(">");
             }
         }
+    }
+    if let Some(refusal) = html.refusal {
+        return Err(refusal);
     }
     let more = offset(html.text.len() - from);
     directions.for_each(|it| *it += 2 * more);
