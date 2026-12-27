@@ -713,7 +713,7 @@ impl<'p> Cleaner<'p> {
     fn is_shown_at_end(&mut self, element: &Element) -> bool {
         match self.in_select.pop() {
             Some((last, is_shown)) if last.name == element.name => is_shown,
-            // One from before the `select`. All in it has ended.
+            // One from before the first `select`.
             _ => {
                 self.in_select.clear();
                 true
@@ -743,7 +743,7 @@ impl<'p> Cleaner<'p> {
     fn end(&mut self, element: &'static Element, is_of_note: bool) {
         let end = self.open.end(element, is_of_note);
         self.write_tags();
-        if end == End::Paragraph {
+        if end == End::Paragraph && !self.open.is_in_select() {
             self.html.push("<p");
             self.push_direction_of_block(element);
             self.html.push("></p>");

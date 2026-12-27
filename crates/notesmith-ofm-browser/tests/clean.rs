@@ -1221,10 +1221,19 @@ fn in_a_select_there_are_only_choices_and_text() {
             "<select><option>**b** ~~c~~ ==d== `e`<hr>f</select>",
             "<select><option>b c d e</option><hr>f</select>",
         ),
-        ("<select>[b](c) [[d]] #e https://f.g", "<select>b d #e https://f.g</select>"),
-        ("<select>$b$ ![c](https://d.e/f.png)g", "<select>b g</select>"),
-        // The text around it stays, and so does what was open before it.
-        ("*a <select>b* c", "<em>a <select>b</select></em> c"),
+        (
+            "<select>[b](c) [[d]] #e https://f.g",
+            "<select>b d #e https://f.g</select>",
+        ),
+        (
+            "<select>$b$ ![c](https://d.e/f.png)g",
+            "<select>b g</select>",
+        ),
+        // One that does not end has all that comes after it, as in a browser.
+        (
+            "*a <select>b* c\n\n# d",
+            "<em>a <select>b c\nd</select></em>",
+        ),
         // It ends within an element that is not there.
         (
             "<em>a <select>*b</select> c* d</em> e",
@@ -1244,8 +1253,9 @@ fn in_a_select_there_are_only_choices_and_text() {
     );
     let page = page("- a\n\n  <div><select>\n\n  - b </select> c\n\n  d\n- e");
     check_safe(&page);
-    assert_eq!(page.matches("<li").count(), 2, "{page}");
-    assert!(page.contains("</select>") && page.ends_with("e</li>\n</ul>") || page.contains("<p dir=\"auto\">e</p>"), "{page}");
+    let count = |tag: &str| page.matches(tag).count();
+    assert_eq!((count("<li"), count("<ul")), (2, 1), "{page}");
+    assert!(page.contains("b </select> c"), "{page}");
 
     // Footnotes, and embeds of any kind, whose text can be that of a card.
     for source in [
