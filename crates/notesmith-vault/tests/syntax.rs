@@ -197,6 +197,11 @@ fn a_task_is_not_taken_for_another_one_like_it() {
     }
     // What cannot be told apart: the first was moved behind the second.
     assert_eq!(again("- [ ] a\n- [ ] a\n", &two[0]), Some(3..4));
+    // Nor this: the first box of a line is gone, and there is a new one at its end. What was the second is now at the first place.
+    let line = "- [ ] - [ ] - [ ] \n";
+    let first = &new(line).tasks[0];
+    let changed = line.replacen("- [ ] ", "", 1).replace('\n', "- [ ] \n");
+    assert_eq!(again(&changed, first), Some(3..4));
 }
 
 #[test]
@@ -218,6 +223,9 @@ fn inline_fields() {
         fields("%%[a:: b]%%\n\n<div>[c:: d]</div>\n<!-- [e:: f] -->"),
         ["1:3 a=b", "3:6 c=d", "4:6 e=f"]
     );
+    // A block of HTML is one piece of text, with the attributes of its tags.
+    assert_eq!(fields("<div title=\"[a:: b]\">c</div>"), ["1:13 a=b"]);
+    assert!(fields("c <i title=\"[a:: b]\">d</i>").is_empty());
     let hidden = "- [ ] a <!-- [b:: c] --> <i title=\"[d:: e]\">";
     assert_eq!(fields(hidden), ["1:14 b=c"]);
     assert_eq!(tasks(hidden), ["1[ ]a <!-- --> <i title=\"[d:: e]\"> b=c"]);

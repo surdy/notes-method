@@ -95,8 +95,8 @@ pub fn extract(note: &Document, statuses: &TaskStatusMap) -> Extracted {
 /// all of the same [`extract`].
 ///
 /// What it returns is the box of a task at the same byte of the file, in a line with the same text, and there are as many tasks
-/// with such a line as before. So it is the same task, unless its line was removed or moved and **another line with the same text** came to be
-/// at its place, while the note has as many of them as before. From two texts alone, that cannot be told from no change to the task. It also
+/// with such a line as before. **Whenever all three are so, two tasks cannot be told apart**, however the note came to that: a line like
+/// it can have come to its place, or the text of its own line can have moved by one box. It also
 /// refuses when the task is there and only another one like it was added or removed.
 pub fn mark_of(note: &Document, mark: usize, hash: &str, alike: usize) -> Option<Range<usize>> {
     let (_, mark) = marks(note).find(|(_, it)| it.start == mark)?;
@@ -301,7 +301,8 @@ fn taken(note: &Document) -> Vec<Range<usize>> {
             | Kind::Definition
             | Kind::Destination
             | Kind::Title => span,
-            // A tag, with its attributes. People hide fields in comments.
+            // A tag in a text, with its attributes. People hide fields in comments. A block of HTML is one piece of text here, so what is
+            // in the attributes of its tags counts, as it always did.
             Kind::InlineHtml if !note.source(id).starts_with("<!--") => span,
             // It is without its brackets.
             Kind::Label if is_known(note.parent(id)) => span.start.saturating_sub(1)..span.end,
