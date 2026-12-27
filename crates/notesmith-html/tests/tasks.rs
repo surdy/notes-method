@@ -6,6 +6,10 @@ use notesmith_html::{
 use pretty_assertions::assert_eq;
 use regex::Regex;
 use std::path::Path;
+use std::time::{Duration, Instant};
+
+/// Half of them ordinary notes, half of them odd ones.
+const RANDOM_NOTES: usize = 3_000;
 
 /// Every line that looks like a task is one here. The mark is the line, as letters and digits.
 fn render(markdown: &str) -> HtmlWithTasks {
@@ -133,6 +137,160 @@ fn notes_below(folder: &Path, notes: &mut Vec<String>) {
     }
 }
 
+/// The page without the marks, and how many there are.
+fn without_marks(markdown: &str, hardbreaks: bool) -> (String, usize) {
+    let HtmlWithTasks { html, key } =
+        render_to_html_with_tasks(markdown, hardbreaks, |line| Some(mark(line)));
+    let attribute = Regex::new(&format!(r#" {TASK_ATTRIBUTE}="{key} [^"]*""#)).unwrap();
+    let count = attribute.find_iter(&html).count();
+    (attribute.replace_all(&html, "").into_owned(), count)
+}
+
+#[test]
+fn white_space_behind_a_box_stays() {
+    for note in [
+        "- [/] &nbsp;&nbsp;&nbsp;Text\n",
+        "- [ ] &nbsp;&nbsp;&nbsp;Text\n",
+        "- [/]   Text\n",
+        "- [ ]   Text\n",
+        "- [/] \u{a0}\u{3000}Text\n",
+        "- [x]\tText\n- [ ] \tText\n",
+    ] {
+        let expected = (render_to_html_opts(note, true), 1);
+        assert_eq!(without_marks(note, true), expected, "{note}");
+    }
+}
+
+/// Pieces of a note put together at random. The text of each task is there only once, so that it
+/// tells which line a box is from.
+struct RandomNotes(u64);
+
+impl RandomNotes {
+    fn below(&mut self, limit: usize) -> usize {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        (self.0 >> 20) as usize % limit
+    }
+
+    fn pick<'a>(&mut self, from: &[&'a str]) -> &'a str {
+        from[self.below(from.len())]
+    }
+
+    fn note(&mut self, odd: bool) -> String {
+        let mut note = String::new();
+        for line in 0..1 + self.below(8) {
+            if odd {
+                note += self.pick(&["", "", "", "  ", "    ", "> ", "\t", "1. ", "- "]);
+            }
+            if self.below(3) > 0 {
+                note += "- [";
+                note += self.pick(&[" ", " ", "x", "/", "-", "?", "\"", "&", "é"]);
+                note += "] ";
+                if odd {
+                    note += self.pick(&[
+                        "", "", " ", "  ", "&nbsp;", "\u{a0}", "\t", "`", "<b>", "#", "%%", "[",
+                        "==",
+                    ]);
+                }
+                note += self.pick(&["", "**bold** ", "[[a|b]] ", "`code` ", "_it_ "]);
+                note += &format!("n{line}z");
+            }
+            if odd {
+                note += self.pick(&[
+                    "", "", " ", "  ", "%%", "`", "==", "]]", "-->", "\\", "|", ": x",
+                ]);
+            } else {
+                note += self.pick(&["", "", " #tag", " text", " %%hidden%%"]);
+            }
+            note += self.pick(if odd {
+                &[
+                    "\n",
+                    "\n",
+                    "\n\n",
+                    "\r\n",
+                    "\r",
+                    "\n---\n",
+                    "\n<!--\n",
+                    "\n-->\n",
+                    "\n```\n",
+                    "\n<div>\n",
+                    "\n</div>\n\n",
+                    "\n%%\n",
+                ]
+            } else {
+                &[
+                    "\n",
+                    "\n",
+                    "\n\n",
+                    "\n\ntext\n\n",
+                    "\n\n# Title\n\n",
+                    "\n  - inner\n",
+                ]
+            });
+        }
+        note
+    }
+}
+
+#[test]
+fn random_notes_are_rendered_as_without_marks() {
+    let id = Regex::new("n[0-9]z").unwrap();
+    let mut random = RandomNotes(0x2545_f491_4f6c_dd1d);
+    for round in 0..RANDOM_NOTES {
+        let odd = round % 2 == 1;
+        let note = random.note(odd);
+        let (html, count) = without_marks(&note, true);
+        let plain = render_to_html_opts(&note, true);
+        assert_eq!(html, plain, "{note:?}");
+
+        // A box with a mark stands in front of the text of its own line.
+        let HtmlWithTasks { html, key } = render(&note);
+        for part in html.split("<input").skip(1) {
+            let Some(value) = part.strip_prefix(&format!(r#" {TASK_ATTRIBUTE}="{key} "#)) else {
+                continue;
+            };
+            let (value, text) = value.split_once('"').unwrap();
+            let own = id.find(value).unwrap().as_str();
+            // A comment can hide the text, but not the box.
+            if plain.contains(own) {
+                assert_eq!(id.find(text).map(|it| it.as_str()), Some(own), "{note:?}");
+            }
+        }
+        if !odd {
+            // Each box, as none of them is written in HTML.
+            assert_eq!(count, plain.matches("<input").count(), "{note:?}");
+        }
+    }
+}
+
+/// Each step goes over the text once, whether or not the tasks are shown.
+#[test]
+fn many_tasks_take_no_long_time() {
+    let tasks = "- [ ] a\n".repeat(100_000);
+    for (note, count) in [
+        (tasks.clone(), 100_000),
+        (format!("<div>\n{tasks}</div>\n"), 0),
+        (
+            format!("<div><input type=\"checkbox\" disabled=\"\" data-task=\"\n{tasks}</div>\n"),
+            0,
+        ),
+    ] {
+        let start = Instant::now();
+        let plain = render_to_html_opts(&note, true);
+        let once = start.elapsed();
+        let start = Instant::now();
+        let html = render(&note).html;
+        let marked = start.elapsed();
+        assert_eq!(html.matches(TASK_ATTRIBUTE).count(), count);
+        assert!(html.len() >= plain.len());
+        assert!(
+            marked < once * 6 + Duration::from_secs(2),
+            "{marked:?}, {once:?}"
+        );
+    }
+}
+
 /// Nothing else of the page changes, and no note keeps a word that was put in.
 #[test]
 fn the_rest_is_rendered_as_without_marks() {
@@ -163,12 +321,10 @@ fn the_rest_is_rendered_as_without_marks() {
     let mut boxes = 0;
     for note in &notes {
         for hardbreaks in [true, false] {
-            let HtmlWithTasks { html, key } =
-                render_to_html_with_tasks(note, hardbreaks, |line| Some(mark(line)));
-            let attribute = Regex::new(&format!(r#" {TASK_ATTRIBUTE}="{key} [^"]*""#)).unwrap();
-            boxes += attribute.find_iter(&html).count();
-            let without = attribute.replace_all(&html, "");
-            assert_eq!(without, render_to_html_opts(note, hardbreaks), "{note}");
+            let plain = render_to_html_opts(note, hardbreaks);
+            let (html, count) = without_marks(note, hardbreaks);
+            assert_eq!(html, plain, "{note}");
+            boxes += count;
         }
     }
     assert!(boxes > 50, "{boxes}");

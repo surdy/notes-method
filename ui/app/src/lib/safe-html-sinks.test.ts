@@ -23,8 +23,6 @@ describe('HTML in the page', () => {
 
 		// Each of these takes a string of `safe-html.ts`, or a constant.
 		expect(found.sort()).toEqual([
-			// `renderedHtml` is `noteHtml(…)`.
-			'lib/components/NoteViewer.svelte: {@html renderedHtml}',
 			// Icons written in the component.
 			'lib/components/RightDock.svelte: {@html TAB_ICONS[tab.id]}',
 			// `html` is `chatHtml(…)`.
@@ -36,8 +34,12 @@ describe('HTML in the page', () => {
 	it('is filtered as the last step', () => {
 		const read = (file: string) => readFileSync(join(SOURCE, file), 'utf8').replace(/\s+/g, ' ');
 
+		// The only one that gets the marks of tasks, and `showNote` puts the note into the page itself.
+		expect(
+			sources().flatMap(({ file, text }) => (/\bgetNoteHtml\(/.test(text) ? [file] : [])).sort()
+		).toEqual(['lib/api/notes.ts', 'lib/components/NoteViewer.svelte']);
 		expect(read('lib/components/NoteViewer.svelte')).toContain(
-			'let renderedHtml = $derived( noteHtml('
+			'showNote(element, { html: shownHtml, source, taskKey })'
 		);
 		expect(read('lib/components/agent/ChatMessage.svelte')).toContain(
 			"let html = $derived(isAgent && item.text ? chatHtml(renderMarkdown(item.text)) : '');"

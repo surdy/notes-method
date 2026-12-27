@@ -205,6 +205,44 @@ test('a click on a checkbox changes its own task only', async ({ page }) => {
 	await expect.poll(() => toggled).toEqual(['two todo']);
 });
 
+test('styles of a note do not see which task a checkbox is', async ({ page }) => {
+	const mock = {
+		html: `<style>
+				input { appearance: none; width: 300px; height: 30px }
+				input::before { content: attr(data-toggle-task) }
+				input[data-toggle-task] { background: url("https://other.example/any") }
+				input[data-toggle-task^="k"] { background: url("https://other.example/key") }
+			</style>
+			<ul><li><input data-toggle-task="key one done" type="checkbox" disabled=""> One</li>
+			<li><input data-toggle-task="kex two done" type="checkbox" disabled=""> Two</li></ul>`
+	};
+	await page.addInitScript(() => {
+		const seen = ((window as unknown as { seen: string[] }).seen = []) as string[];
+		new MutationObserver((changes) => {
+			for (const { target, addedNodes, oldValue } of changes) {
+				if (oldValue) seen.push(oldValue);
+				for (const node of [target, ...addedNodes]) {
+					if (!(node instanceof Element)) continue;
+					if (node.matches('[data-toggle-task]') || node.querySelector('[data-toggle-task]')) {
+						seen.push(node.outerHTML);
+					}
+				}
+			}
+		}).observe(document, {
+			...{ subtree: true, childList: true, attributeOldValue: true },
+			attributeFilter: ['data-toggle-task']
+		});
+	});
+	const outside = await openApp(page, 'reading', mock);
+	const box = page.locator('.note-html input').first();
+	await expect(box).toBeEnabled({ timeout: 60_000 });
+	await expect(box).toHaveCSS('width', '300px');
+	expect(await box.evaluate((el) => getComputedStyle(el, '::before').content)).toBe('""');
+	await page.waitForTimeout(500);
+	expect(outside).toEqual([]);
+	expect(await page.evaluate(() => (window as unknown as { seen: string[] }).seen)).toEqual([]);
+});
+
 test('a click in the editor changes no other task, and none if it is not sure', async ({ page }) => {
 	const toggled: string[] = [];
 	await openApp(page, 'live-preview', {

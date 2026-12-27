@@ -206,14 +206,16 @@ pub fn render_to_html_opts(markdown: &str, hardbreaks: bool) -> String {
 ///
 /// `mark` gets the lines that look like a task, without their end. If a box is made
 /// from this line, its [`TASK_ATTRIBUTE`] is the key, a space and what `mark` returns. HTML in the
-/// note can have the attribute, but not the key.
+/// note can have the attribute, but not the key. Nothing else differs from [`render_to_html_opts`].
 pub fn render_to_html_with_tasks(
     markdown: &str,
     hardbreaks: bool,
     mark: impl Fn(&str) -> Option<String>,
 ) -> HtmlWithTasks {
+    let html = render_to_html_opts(markdown, hardbreaks);
     let (marked, words) = tasks::add_words(markdown, mark);
-    tasks::words_to_marks(&render_to_html_opts(&marked, hardbreaks), words)
+    let with_words = (!words.is_empty()).then(|| render_to_html_opts(&marked, hardbreaks));
+    words.mark_boxes(html, with_words.as_deref())
 }
 
 /// Render markdown content to a complete HTML document with embedded styles.

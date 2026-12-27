@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { tick } from 'svelte';
 	import { reasonOr } from '$lib/api/core';
-	import { createNote, getNote, getNoteHtml, toggleTaskStatus, type TaskMutationStatus } from '$lib/api';
+	import { createNote, getNote, getNoteHtml, toggleTaskStatus } from '$lib/api';
 	import { applySyntaxHighlighting } from '$lib/editor/code-highlighting';
 	import { displayTitleFor } from '$lib/display-title';
 	import TitleHeader from '$lib/components/TitleHeader.svelte';
@@ -9,7 +9,7 @@
 	import type { UnresolvedWikilink } from '$lib/editor/ofm-decorations';
 	import { resolveWikilink, splitWikilinkTarget } from '$lib/editor/wikilink-resolver';
 	import { stripFirstH1IfMatchesTitle } from '$lib/duplicate-h1';
-	import { localLink, NOTE_CLASS, noteHtml } from '$lib/safe-html';
+	import { localLink, NOTE_CLASS, showNote, type TaskClick } from '$lib/safe-html';
 	import { noteTexts } from '$lib/note-text';
 	import { settingsStore } from '$lib/settings.svelte';
 	import { tabStore } from '$lib/tab-store.svelte';
@@ -32,15 +32,16 @@
 	let { path }: Props = $props();
 
 	let title = $derived(displayTitleFor({ path: path ?? '', frontmatter }));
-	// Filtered last, so that nothing changes the text afterwards.
-	let renderedHtml = $derived(
-		noteHtml(
-			(settingsStore.draftConfig?.editor.hide_duplicate_h1 ?? true)
-				? stripFirstH1IfMatchesTitle(html, title)
-				: html,
-			source
-		)
+	let shownHtml = $derived(
+		(settingsStore.draftConfig?.editor.hide_duplicate_h1 ?? true)
+			? stripFirstH1IfMatchesTitle(html, title)
+			: html
 	);
+	let tasks = new WeakMap<Element, TaskClick>();
+
+	function noteContent(element: Element) {
+		tasks = showNote(element, { html: shownHtml, source, taskKey });
+	}
 
 	$effect(() => {
 		if (path) {
@@ -68,20 +69,6 @@
 				console.error('Failed to highlight reading view code blocks', cause);
 			});
 	});
-
-	// The filter disables every checkbox. Those of tasks can be clicked.
-	$effect(() => {
-		void renderedHtml;
-		const boxes = contentElement?.querySelectorAll<HTMLInputElement>('input[data-toggle-task]');
-		for (const box of boxes ?? []) box.disabled = taskOf(box) === null;
-	});
-
-	/** The daemon says which line a box is from. HTML in a note can say that too, without the key. */
-	function taskOf(box: HTMLInputElement): { hash: string; newStatus: TaskMutationStatus } | null {
-		const [key, hash, newStatus] = box.dataset.toggleTask?.split(' ') ?? [];
-		if (!taskKey || key !== taskKey) return null;
-		return { hash, newStatus: newStatus as TaskMutationStatus };
-	}
 
 	async function loadNote(notePath: string) {
 		loading = true;
@@ -196,7 +183,7 @@
 	async function handleTaskToggle(checkbox: HTMLInputElement) {
 		if (!path) return;
 
-		const task = taskOf(checkbox);
+		const task = tasks.get(checkbox);
 		if (!task) return;
 
 		try {
@@ -223,7 +210,7 @@
 		<!-- svelte-ignore a11y_no_static_element_interactions -->
 		<div class="content" bind:this={contentElement} onclick={handleClick}>
 			<TitleHeader path={path ?? ''} frontmatter={frontmatter} variant="viewer" />
-			<div class={NOTE_CLASS}>{@html renderedHtml}</div>
+			<div class={NOTE_CLASS} {@attach noteContent}></div>
 		</div>
 	{/if}
 </div>
