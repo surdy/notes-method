@@ -1,6 +1,7 @@
 //! What the parts of links mean: their addresses, titles and labels, and the text that they show.
 
 use crate::entity::{self, Rules};
+use crate::html::size;
 use crate::source::{Steps, lines};
 use crate::wikilink::{Wikilink, normal, push};
 use crate::{Document, Kind, NodeId, Refusal};
@@ -173,14 +174,35 @@ pub(crate) fn shows(note: &Document, link: NodeId, address: &str) -> Result<bool
     Ok(is_start && rest.is_empty())
 }
 
-/// Of one in the vault its address, and of others the text.
+/// Of one in the vault its address, and of others the text without the size.
 fn take_image(note: &Document, id: NodeId, take: &mut Take) -> Result<bool, Refusal> {
     let address = part(note, id, Kind::Destination);
     let address = address.map_or(Ok(String::new()), |it| meaning(note, it))?;
     if let Some(file) = file_in_vault(&address)? {
         return take(&file);
     }
-    part(note, id, Kind::Alt).map_or(Ok(true), |alt| each_meant(note, alt, take))
+    let alt = part(note, id, Kind::Alt).map_or(Ok(String::new()), |it| meaning(note, it))?;
+    // White space before the `|` stays here, by a capture that is not in the corpus yet.
+    let text = match size(&alt) {
+        (_, Some(_)) => alt.rsplit_once('|').map_or("", |(text, _)| text),
+        _ => &alt,
+    };
+    take(text)
+}
+
+/// Without the spaces before a line ending, by captures that are not in the corpus yet. A tab stays.
+fn take_text(text: &str, take: &mut Take) -> Result<bool, Refusal> {
+    for (line, is_ended) in lines(text) {
+        let line = if is_ended {
+            line.trim_end_matches(' ')
+        } else {
+            line
+        };
+        if !take(line)? || (is_ended && !take("\n")?) {
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }
 
 fn each_shown(note: &Document, link: NodeId, take: &mut Take) -> Result<bool, Refusal> {
@@ -198,6 +220,7 @@ fn each_shown(note: &Document, link: NodeId, take: &mut Take) -> Result<bool, Re
             Kind::Image | Kind::ImageReference => take_image(note, id, take)?,
             Kind::HardBreak => take("\n")?,
             _ if is_text => take("[")?,
+            Kind::Text => take_text(note.source(id), take)?,
             _ => take_meaning(note, id, take)?,
         };
         if !goes_on {

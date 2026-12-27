@@ -785,6 +785,134 @@ fn places_in_the_middle_of_a_character() {
     check(" %%🙂[[a]]", "", "%🙂[[=a@2-7");
 }
 
+/// A text loses its white space also as the first of what is in the next node, but no further in.
+#[test]
+fn first_nodes_behind_a_line_break() {
+    assert_eq!(page("a\n_ b_", false), "<p>a<br>\n<em>b</em></p>");
+    assert_eq!(
+        page("a\n[ b](c)", false),
+        "<p>a<br>\n<a href=\"c\" data-href=\"c\" class=\"internal-link\">b</a></p>"
+    );
+    assert_eq!(page("a\n*&nbsp;b*", false), "<p>a<br>\n<em>b</em></p>");
+    assert_eq!(
+        page("a\n*** b***", false),
+        "<p>a<br>\n<strong><em> b</em></strong></p>"
+    );
+    assert_eq!(
+        page("a\n==_ b_==", false),
+        "<p>a<br>\n<mark data-highlight=\"\"><em> b</em></mark></p>"
+    );
+    assert_eq!(
+        page("a\n*` b`*", false),
+        "<p>a<br>\n<em><code> b</code></em></p>"
+    );
+    assert_eq!(
+        page("a\n*[ b](c)*", false),
+        "<p>a<br>\n<em><a href=\"c\" data-href=\"c\" class=\"internal-link\"> b</a></em></p>"
+    );
+    assert_eq!(
+        page("a\n[* b*](c)", false),
+        "<p>a<br>\n<a href=\"c\" data-href=\"c\" class=\"internal-link\"><em> b</em></a></p>"
+    );
+    assert_eq!(page("a\n*\u{a0}b*", false), "<p>a<br>\n<em>b</em></p>");
+    assert_eq!(
+        page("a\n***\u{a0}b***", false),
+        "<p>a<br>\n<strong><em>&nbsp;b</em></strong></p>"
+    );
+}
+
+#[test]
+fn texts_of_links_without_spaces_at_line_endings() {
+    check(
+        "[a \nb](c)",
+        "<p><a href=\"c\" data-href=\"c\" class=\"internal-link\">a\nb</a></p>",
+        "[a \nb](c)=a\nb@0-9",
+    );
+    check(
+        "[a\t\nb](c)",
+        "<p><a href=\"c\" data-href=\"c\" class=\"internal-link\">a\nb</a></p>",
+        "[a\t\nb](c)=a\t\nb@0-9",
+    );
+    check(
+        "[ \nb](c)",
+        "<p><a href=\"c\" data-href=\"c\" class=\"internal-link\">\nb</a></p>",
+        "[ \nb](c)=\nb@0-8",
+    );
+    check(
+        "[a \n ](c)",
+        "<p><a href=\"c\" data-href=\"c\" class=\"internal-link\">a\n</a></p>",
+        "[a \n ](c)=a\n @0-9",
+    );
+    check(
+        "[*a \nb*](c)",
+        "<p><a href=\"c\" data-href=\"c\" class=\"internal-link\"><em>a\nb</em></a></p>",
+        "[*a \nb*](c)=a\nb@0-11",
+    );
+}
+
+#[test]
+fn texts_of_links_without_the_size_of_images() {
+    check(
+        "[![x|100](https://a.bc)](c)",
+        "<p><a href=\"c\" data-href=\"c\" class=\"internal-link\"><img src=\"https://a.bc\" alt=\"x\" width=\"100\" referrerpolicy=\"no-referrer\"></a></p>",
+        "[![x|100](https://a.bc)](c)=x@0-27",
+    );
+    check(
+        "[![100](https://a.bc)](c)",
+        "<p><a href=\"c\" data-href=\"c\" class=\"internal-link\"><img src=\"https://a.bc\" alt=\"\" width=\"100\" referrerpolicy=\"no-referrer\"></a></p>",
+        "[![100](https://a.bc)](c)=@0-25",
+    );
+    check(
+        "[![x|y](https://a.bc)](c)",
+        "<p><a href=\"c\" data-href=\"c\" class=\"internal-link\"><img src=\"https://a.bc\" alt=\"x|y\" referrerpolicy=\"no-referrer\"></a></p>",
+        "[![x|y](https://a.bc)](c)=x|y@0-25",
+    );
+    check(
+        "[![x |100](https://a.bc)](c)",
+        "<p><a href=\"c\" data-href=\"c\" class=\"internal-link\"><img src=\"https://a.bc\" alt=\"x\" width=\"100\" referrerpolicy=\"no-referrer\"></a></p>",
+        "[![x |100](https://a.bc)](c)=x @0-28",
+    );
+    check(
+        "[![x|100][d]](c)\n\n[d]: b",
+        "<p><a href=\"c\" data-href=\"c\" class=\"internal-link\"><img src=\"b\" alt=\"x\" width=\"100\" referrerpolicy=\"no-referrer\"></a></p>",
+        "[![x|100][d]](c)=x@0-16",
+    );
+    check(
+        "[![x|100]](c)",
+        "<p><a href=\"c\" data-href=\"c\" class=\"internal-link\">![x|100]</a></p>",
+        "[![x|100]](c)=x@0-13",
+    );
+}
+
+#[test]
+fn ends_of_names_that_are_digits() {
+    check(
+        "![[a.5]]",
+        "<p><span class=\"internal-embed is-loaded file-embed mod-empty\" src=\"a.5\" alt=\"a.5\">“a.5” is not created yet. Click to create.</span></p>",
+        "![[a.5]]=a.5@0-8",
+    );
+    check(
+        "![[b 2.5]]",
+        "<p><span class=\"internal-embed is-loaded file-embed mod-empty\" src=\"b 2.5\" alt=\"b 2.5\">“b 2.5” is not created yet. Click to create.</span></p>",
+        "![[b 2.5]]=b 2.5@0-10",
+    );
+    check(
+        "![[a.5b]]",
+        "<p><span class=\"internal-embed is-loaded file-embed mod-empty-attachment\" src=\"a.5b\" alt=\"a.5b\">“a.5b” could not be found.</span></p>",
+        "![[a.5b]]=a.5b@0-9",
+    );
+    check(
+        "![[a.0x]]",
+        "<p><span class=\"internal-embed is-loaded file-embed mod-empty-attachment\" src=\"a.0x\" alt=\"a.0x\">“a.0x” could not be found.</span></p>",
+        "![[a.0x]]=a.0x@0-9",
+    );
+    check(
+        "![x](a.5)",
+        "<p><span class=\"internal-embed is-loaded file-embed mod-empty\" src=\"a.5\" alt=\"x\">“a.5” is not created yet. Click to create.</span></p>",
+        "![x](a.5)=x@0-9",
+    );
+}
+
 #[test]
 fn lines_of_a_definition_of_a_footnote() {
     check(

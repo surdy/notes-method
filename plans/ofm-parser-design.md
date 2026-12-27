@@ -77,7 +77,7 @@ Found in the captures, by #316. `tools/ofm-compare` compares each byte with them
 - **Line breaks.** Without strict line breaks each line ending in a text is `<br>`, a line ending and
   no spaces before it, but a tab stays. With them, it is a line ending without spaces and tabs around
   it. After a `<br>`, the next node loses its white space at the start, also U+00A0. That may be a
-  code span.
+  code span or maths, or emphasis or a link that starts with a text, but nothing that is further in: `*** b***` keeps its space (#323).
 - **Code** has a button for copying in its `pre`. A language of ASCII letters, digits, `_` and `-` is
   a class in lower case, whether or not Obsidian knows it. Any other is `language-none`, and keeps
   its name beside that. So no list of languages is needed.
@@ -169,9 +169,9 @@ The syntax is that of remark-parse 8, see "Inlines". From the captures:
   stays, as with JavaScript's `decodeURI` (`note-links/boundary-encoded-slash-and-hash`).
 - **White space around a title goes** in links, images and definitions, and that around the text of an image from elsewhere (#323). If
   nothing is left, the attribute is there and empty, unlike with `""`.
-- **An image in the text of a link** counts in `displayText` with where it leads, if that is in the vault, and else with its text. So `[![[N|b]]](m)`
-  has `N` (#323).
-- **A line ending at the end of a link's text** is none of `displayText`, but one at its start is (#323). For `[ `, a line ending and ` ](b)`, Obsidian drops the first space too, which is not done.
+- **An image in the text of a link** counts in `displayText` with where it leads, if that is in the vault, and else with its text without the size. So `[![[N|b]]](m)`
+  has `N` and `[![x|100](https://a.bc)](m)` has `x` (#323).
+- **Line endings in a link's text** (#323): in `displayText` one at the end goes, one at the start stays, and the spaces before any go, but no tab.
 - **The metadata has what is in a `^[…]` after all else** of the note, in `links`, `embeds` and `tags` (#323).
 - **A definition is not on the page**, and an item with nothing else is empty. It is a section of its own.
 - **An address is asked for a program after its escapes and entities are read**, by one function for links,
@@ -681,7 +681,7 @@ By `links/embed-…`, `interactions/…/embed--…`, `commonmark/images` and tri
 - **The element around it** has the link as `src`, as it is in the metadata, and the text as `alt`. The size is what is after the last `|` of the alias, or all of it: digits, or two times digits with an `x`, with spaces beside each or without. They are numbers as in JavaScript, so `030` is 30.
   If there is nothing else, the text is the link, without ` > `. A zero is no size, but the other number still is one. `![[30]]` has a size too, because the link is its text. A picture has the text and the size a second time, all others only there.
   An empty alias is an empty `alt`, but `![](a)` has none.
-- **What is not there** says so. A name whose only `.` is its first character, such as `.png`, has no end (#323). Without an end, with a space in it, with `.md` or `.canvas` it is a file that can be created, and else one that could not be found. A file whose name has no end, such as `Makefile`, is never found, also not by a link.
+- **What is not there** says so. A name whose only `.` is its first character, such as `.png`, has no end, and one of only digits, as in `v 2.5`, counts as none (#323). Without an end, with a space in it, with `.md` or `.canvas` it is a file that can be created, and else one that could not be found. A file whose name has no end, such as `Makefile`, is never found, also not by a link.
 - **The address** from which a page loads a file is not in the note. `Resolver::address` gives it, so a caller such as the daemon decides who serves the files, and says with `None` that nobody does.
   Then the element has no `src`. The library escapes the address, and does nothing else to it. `html::encoded` encodes a path for it. A film gets `#t=0.001` at its end, for its first picture.
 - **Each embed asks for its file**, which for `Files` takes as long as its link and a little more. The page has a limit on its length, and no other one is needed: a card of 9 bytes makes 600.

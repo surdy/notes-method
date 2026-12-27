@@ -611,6 +611,13 @@ impl Writer<'_> {
             self.checkbox(id, text);
             return;
         }
+        // A text loses its white space also as the first of what is in the next node, but nothing else does, and no text that is
+        // further in. By captures that are not in the corpus yet.
+        let above = self.note.parent(id);
+        let is_first = || above.and_then(|it| self.note.first_child(it)) == Some(id);
+        if self.trim == Trim::Next && !matches!(kind, Kind::Text | Kind::Entity) && is_first() {
+            self.trim = Trim::No;
+        }
         if matches!(
             parent,
             Some(
@@ -810,12 +817,7 @@ impl Writer<'_> {
             // Whoever draws it finds the LaTeX there. The class is what Obsidian adds when it has drawn it.
             Kind::Math { is_display } => {
                 self.code = Code::Maths;
-                // Unlike a text, it has to be the next node itself, and not the first of what is in that.
-                let first = self
-                    .note
-                    .parent(id)
-                    .and_then(|it| self.note.first_child(it));
-                if self.trim == Trim::Text || first == Some(id) {
+                if self.trim == Trim::Text {
                     self.trim = Trim::No;
                 }
                 self.html.push(if is_display {
@@ -1838,7 +1840,7 @@ fn is_picture(address: &str) -> bool {
 /// The text of an image, and its width and height, by `embed-images/markdown-text-and-size`. They are what is
 /// after the last `|`, or all of it, if that is one number or two with an `x`, with spaces between them or without. A zero
 /// is none, by `embed-images/width-zero`, also if the other one is there.
-fn size(alt: &str) -> (&str, Option<[f64; 2]>) {
+pub(crate) fn size(alt: &str) -> (&str, Option<[f64; 2]>) {
     let (text, size) = alt.rsplit_once('|').unwrap_or(("", alt));
     let (width, height) = size.split_once('x').unwrap_or((size, "0"));
     let number = |text: &str| {

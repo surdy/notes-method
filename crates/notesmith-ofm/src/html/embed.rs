@@ -415,11 +415,11 @@ impl Writer<'_> {
 
     fn missing(&mut self, embed: &Embed, link: &str) {
         // As with a link, one without an end is a note: embed-missing/note, pdf, markdown-note. So is `v1.2 notes`, but not `a.b`. By
-        // trial captures any end does so that has more than letters and digits.
+        // trial captures any end does so that has more than letters and digits, or only digits.
         let (_, ending) = parts(link);
         let is_made = ["md", "canvas", "base"];
         let is_note = !ending.bytes().all(|it| it.is_ascii_alphanumeric())
-            || ending.is_empty()
+            || ending.bytes().all(|it| it.is_ascii_digit())
             || is_made.iter().any(|it| ending.eq_ignore_ascii_case(it));
         self.open_embed(
             if is_note {
