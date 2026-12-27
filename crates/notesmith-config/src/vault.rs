@@ -1019,6 +1019,7 @@ on_note_create = "hooks/create.py"
             ingest: IngestConfig::default(),
             transcribe: TranscribeConfig::default(),
             jobs: Vec::new(),
+            task_statuses: Default::default(),
         }
     }
 
