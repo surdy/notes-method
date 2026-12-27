@@ -34,10 +34,9 @@ pub struct Written {
 }
 
 /// The first difference that no rule is about. The trees are normalized, and Obsidian's is of
-/// `written`. `note` is its text, and `is_strict` says whether "Strict line breaks" is on.
+/// `written`. `note` is its text.
 pub fn reconcile(
     note: &str,
-    is_strict: bool,
     written: &Written,
     mut obsidian: Tree,
     mut candidate: Tree,
@@ -48,13 +47,7 @@ pub fn reconcile(
         let Some(at) = first_difference(&obsidian, &candidate) else {
             break;
         };
-        let found =
-            if is_strict && address_in_capitals(note, &mut obsidian, &candidate, at).is_some() {
-                why("address in capitals on a further line")
-            } else {
-                at_place(note, &mut obsidian, &mut candidate, at)
-            };
-        let Some(why) = found else {
+        let Some(why) = at_place(note, &mut obsidian, &mut candidate, at) else {
             break;
         };
         approved.insert(why);
@@ -306,151 +299,6 @@ fn join_texts(tree: &mut Tree, at: usize) {
         before.push_str(after);
         tree.remove(at);
     }
-}
-
-/// With strict line breaks, Obsidian does not see such an address behind an ordinary line ending, and reads what is
-/// right behind it on its own. We have all of it as text, up to the next white space or `<`. Puts that text in place
-/// of what Obsidian has there. Nothing if it could be anything else.
-fn address_in_capitals(note: &str, obsidian: &mut Tree, candidate: &Tree, at: usize) -> Option<()> {
-    let (theirs, ours) = (obsidian.get(at)?, candidate.get(at)?);
-    let (Data::Text(before), Data::Text(text)) = (&theirs.data, &ours.data) else {
-        return None;
-    };
-    let depth = theirs.depth;
-    let start = before.rfind('\n')? + 1;
-    let after_break = at
-        .checked_sub(1)
-        .is_some_and(|last| obsidian[last].name() == "br");
-    if ours.depth != depth
-        || !text.starts_with(before.as_str())
-        || !starts_with_capitals(&before[start..])
-        || after_break && before[..start].trim().is_empty()
-    {
-        return None;
-    }
-    let length = text[start..].find(char::is_whitespace);
-    let part = &text[start..length.map_or(text.len(), |length| start + length)];
-    let next = candidate.get(at + 1).filter(|next| next.depth == depth);
-    let end = match (length, next) {
-        (Some(_), _) => End::Space,
-        (None, Some(_)) => End::Tag,
-        (None, None) => End::Parent,
-    };
-    let is_in_item = around(obsidian, at, |node| node.name() == "li").is_some();
-    if !is_on_further_line(note, &before[start..], part, end, is_in_item) {
-        return None;
-    }
-
-    // What Obsidian has for this part.
-    let (mut shown, mut any, mut behind) = (before[start..].to_string(), false, "");
-    let mut until = at + 1;
-    while let Some(node) = obsidian.get(until).filter(|node| node.depth >= depth) {
-        match &node.data {
-            _ if node.depth == depth
-                && end == End::Tag
-                && next.is_some_and(|next| next.data == node.data) =>
-            {
-                break;
-            }
-            Data::Text(text) if node.depth == depth && end == End::Space => {
-                let length = text.find(char::is_whitespace).unwrap_or(text.len());
-                shown += &text[..length];
-                behind = &text[length..];
-                if !behind.is_empty() {
-                    until += 1;
-                    break;
-                }
-            }
-            Data::Text(text) => shown += text,
-            Data::Element { name, .. } => {
-                let is_known = matches!(
-                    name.as_str(),
-                    "a" | "code" | "del" | "em" | "mark" | "strong"
-                );
-                if !is_known && !(name == "span" && node.has_class("math")) {
-                    return None;
-                }
-                any = true;
-            }
-            _ => return None,
-        }
-        until += 1;
-    }
-    // Only signs are gone, and what they hide, such as the target of a link.
-    let mut signs = part.chars();
-    if !any || !shown.chars().all(|char| signs.any(|sign| sign == char)) {
-        return None;
-    }
-    let data = Data::Text(format!("{}{part}{behind}", &before[..start]));
-    obsidian.splice(at..until, [Node { depth, data }]);
-    Some(())
-}
-
-/// What is behind the part of a line that begins with an address.
-#[derive(Clone, Copy, PartialEq)]
-enum End {
-    /// White space, or the end of the line.
-    Space,
-    /// Something else in the same element, so there has to be a `<`.
-    Tag,
-    /// The end of the element. If its sign is there in the note, nobody can tell whether one of ours is lost.
-    Parent,
-}
-
-fn starts_with_capitals(text: &str) -> bool {
-    let Some((scheme, rest)) = text.split_once("://") else {
-        return false;
-    };
-    let is_web = matches!(scheme.to_ascii_lowercase().as_str(), "http" | "https");
-    is_web && !rest.is_empty() && scheme.chars().any(|char| char.is_ascii_uppercase())
-}
-
-/// Whether the note has this at the beginning of a line that goes on with a paragraph, not after a hard break. If the
-/// address is anywhere else in the note, or with something else behind it, it could be that one.
-fn is_on_further_line(note: &str, address: &str, part: &str, end: End, is_in_item: bool) -> bool {
-    let note = note.replace("\r\n", "\n").replace('\r', "\n");
-    let lines: Vec<&str> = note.split('\n').collect();
-    let is_right = |index: usize| {
-        let (earlier, line) = (&lines[..index], lines[index]);
-        let (Some(before), Some(start)) = (earlier.last(), line.find(part)) else {
-            return false;
-        };
-        let (container, rest) = (&line[..start], &line[start..]);
-        let is_hard = before.ends_with("  ")
-            || before.ends_with('\\')
-            || before.trim_end().to_ascii_lowercase().ends_with('>') && before.contains('<');
-        let length = rest.find(|char: char| char.is_whitespace() || char == '<');
-        let (token, behind) = rest.split_at(length.unwrap_or(rest.len()));
-        let is_whole = match end {
-            End::Space => token == part && !behind.starts_with('<'),
-            End::Tag => token == part && behind.starts_with('<'),
-            End::Parent => token == part,
-        };
-        !is_hard
-            && !before.trim_matches([' ', '\t', '>']).is_empty()
-            && is_whole
-            && line.matches(address).count() == 1
-            && is_container(container, earlier, is_in_item)
-    };
-    let mut found = (0..lines.len())
-        .filter(|index| lines[*index].contains(address))
-        .peekable();
-    found.peek().is_some() && found.all(is_right)
-}
-
-/// Whether nothing but the signs of quotes and the indentation of an item is before a line. More spaces than that
-/// would be another case, in which there is no link on either page.
-fn is_container(container: &str, earlier: &[&str], is_in_item: bool) -> bool {
-    let rest = container.trim_start_matches("> ").trim_start_matches('>');
-    if rest.is_empty() {
-        return true;
-    }
-    let is_item = |line: &&str| {
-        let marker = line.get(..container.len()).unwrap_or_default();
-        let is_next = line[marker.len()..].starts_with(|char: char| char != ' ');
-        marker.ends_with(' ') && is_next && marker.trim_end().ends_with(['-', '*', '+', '.', ')'])
-    };
-    is_in_item && rest.chars().all(|char| char == ' ') && earlier.iter().any(is_item)
 }
 
 /// Leaves only choices in a dropdown, and the text of the rest. Whether there was anything else.

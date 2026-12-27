@@ -171,7 +171,7 @@ impl<'a> Single<'a> {
             return Some((None, vec![approved_page::TOO_DEEP.into()]));
         }
         let note = String::from_utf8_lossy(document.file.as_ref().ok()?);
-        let left = approved_page::reconcile(&note, PAGES[index].1, &written, theirs, ours);
+        let left = approved_page::reconcile(&note, &written, theirs, ours);
         Some((left.difference, left.approved.into_iter().collect()))
     }
 

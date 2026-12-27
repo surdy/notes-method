@@ -97,9 +97,6 @@ The rules are in `src/approved_page.rs` of the crate for pages and in `src/appro
   Of a style only the properties may be missing that the library does not keep. Names of the app may be missing where Obsidian cannot have
   written them for Markdown. If it could have, or the note does not have the name anywhere, the difference counts. The names and properties are the list
   of the library for [#322](https://github.com/surdy/notes-method/issues/322), and have to follow it.
-- **An address in capitals** that begins a further line, only with strict line breaks on: up to the next white space or `<`
-  Obsidian's page gets the text of the note, which is what we show. All of it has to be there, so what ends with the sign of an
-  element around it, such as `_`, counts and is for somebody to look at.
 - **An embedded base** is compared as the card of a file, and **a block with a base** as the code of any other
   language, with exactly the text that it has in the note. That only if its fence begins a line outside of any
   quote, item or callout, and if the note has no other fence and nothing that could hide this one, such as HTML or a comment.
@@ -109,7 +106,8 @@ The rules are in `src/approved_page.rs` of the crate for pages and in `src/appro
 
 Some approved cases are reported all the same, because Obsidian's page does not say enough to tell them from a mistake: a heading in
 a heading, a link in a link, a link that is not closed around many blocks, a form or a dialog in a paragraph, which it splits, an embedded
-note with HTML in or around it, and a quoted value over a blank line. So is all other broken HTML. In doubt a
+note with HTML in or around it, a quoted value over a blank line, and an address in capitals that begins a further line, with strict
+line breaks on (difference 17). So is all other broken HTML. In doubt a
 difference counts, because one that was reported without need only costs a look, and one that was forgiven
 is never seen. The tests in `tests/approved_page.rs` have to follow if more is approved.
 
