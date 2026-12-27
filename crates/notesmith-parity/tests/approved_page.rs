@@ -293,27 +293,69 @@ fn an_embedded_base_is_a_card() {
 
 #[test]
 fn a_block_with_a_base_is_code() {
-    let note = "> ```base\n> views: []\n> ```";
-    let obsidian = "<blockquote>\n<div class=\"block-language-base bases-embed\"><div>81 results</div></div>\n</blockquote>";
-    let code = |language: &str, text: &str| {
+    let icon = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"24\" height=\"24\" viewBox=\"0 0 24 24\" fill=\"none\" \
+        stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" \
+        class=\"svg-icon lucide-copy\"><rect x=\"8\" y=\"8\" width=\"14\" height=\"14\" rx=\"2\" ry=\"2\"></rect>\
+        <path d=\"M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2\"></path></svg>";
+    let code = |text: &str| {
         format!(
-            "<blockquote>\n<pre class=\"language-{language}\"><code class=\"language-{language} is-loaded\">{text}\n</code>\
-             <button></button></pre>\n</blockquote>"
+            "<pre class=\"language-base\"><code class=\"language-base is-loaded\">{text}</code>\
+             <button class=\"copy-code-button\">{icon}</button></pre>"
         )
     };
-    assert_approved(
-        note,
-        obsidian,
-        &code("base", "views: []"),
-        "block with a base",
+    let base = "<div class=\"block-language-base bases-embed\"><div>81 results</div></div>";
+    let quote = |inside: &str| format!("<blockquote>\n{inside}\n</blockquote>");
+    let why = "block with a base";
+    let note = "> ```base\n> views: []\n> ```";
+    let right = quote(&code("views: []\n"));
+    assert_approved(note, &quote(base), &right, why);
+    for wrong in [
+        code(""),
+        code("views: []\nviews: []\n"),
+        code("views: []"),
+        code("views: [1]\n"),
+        code("&gt; views: []\n"),
+        code("views: []\n").replace("-base", "-js"),
+        code("views: []\n").replace("copy-code-button", "x"),
+        code("views: []\n").replace("<button", "a<button"),
+        "<pre><code class=\"language-base\"></code></pre>".to_string(),
+        code("views: []\n")
+            .replace("<pre", "<div")
+            .replace("</pre", "</div"),
+    ] {
+        assert!(
+            compared(note, &quote(base), &quote(&wrong)).1.is_some(),
+            "{wrong}"
+        );
+    }
+    for (note, text) in [
+        ("```base\n```", ""),
+        ("~~~~ BASE x\na\n~~~\n\n  b\n~~~~~", "a\n~~~\n\n  b\n"),
+        ("```base\na", "a\n"),
+        ("- ```base\n  a\n\n    b\n  ```", "a\n\n  b\n"),
+        ("````\n```base\nx\n```\n````\n```base\na\n```", "a\n"),
+    ] {
+        assert_approved(note, base, &code(text), why);
+        assert!(compared(note, base, &code("x\n")).1.is_some(), "{note}");
+    }
+    // It is not certain what the text is.
+    for note in [
+        "> ```base\na\n> ```",
+        "- ```base\n a\n  ```",
+        "-\t```base\n\ta\n\t```",
+        "",
+    ] {
+        assert!(compared(note, base, &code("a\n")).1.is_some(), "{note}");
+    }
+    let note = "```base\na\n```\n```base\nb\n```";
+    let both = |a: &str, b: &str| format!("{a}\n{b}");
+    let obsidian = both(base, base);
+    assert_eq!(
+        compared(note, &obsidian, &both(&code("a\n"), &code("b\n"))).1,
+        None
     );
     assert!(
-        compared(note, obsidian, &code("js", "views: []"))
-            .1
-            .is_some()
-    );
-    assert!(
-        compared(note, obsidian, &code("base", "views: [1]"))
+        compared(note, &obsidian, &both(&code("b\n"), &code("a\n")))
             .1
             .is_some()
     );
@@ -322,13 +364,9 @@ fn a_block_with_a_base_is_code() {
 #[test]
 fn html_that_nobody_can_predict_takes_its_block_with_it() {
     let link = "<a href=\"x\">";
-    let blocks = |count| "\n<p>c</p>".repeat(count);
+    let blocks = |count| "\n<p>c d</p>".repeat(count);
     let open = |count| format!("<p>a {link}b</a></p>{link}{}</a>", blocks(count));
-    let embed = |inside: &str| {
-        let content = "<div class=\"markdown-embed-content\">";
-        format!("<span class=\"internal-embed markdown-embed\">{content}{inside}</div></span>")
-    };
-    let block = |why: &str| format!("{why}, so without the block");
+    let table = "<table><tbody><tr><td>t</td></tr></tbody></table>";
     for (note, obsidian, candidate, why) in [
         (
             "a <form>b</form> c",
@@ -337,9 +375,16 @@ fn html_that_nobody_can_predict_takes_its_block_with_it() {
             "form in a paragraph",
         ),
         (
+            "> <dialog>*b*</dialog>",
+            "<blockquote>\n<p></p><dialog><em>b</em></dialog><p></p>\n<h2>x</h2></blockquote>"
+                .to_string(),
+            "<blockquote>\n<p><em>b</em></p>\n<h2>x</h2></blockquote>".to_string(),
+            "dialog in a paragraph",
+        ),
+        (
             "<a href=x>a<table><a href=y>b</a></table></a>",
-            format!("<p>{link}a<a href=\"y\">b</a><table></table></a></p>"),
-            format!("<p>{link}ab</a></p>"),
+            format!("<p>{link}a <a href=\"y\">b</a>{table}</a></p>"),
+            format!("<p>{link}a b{table}</a></p>"),
             "link in a link",
         ),
         (
@@ -351,29 +396,37 @@ fn html_that_nobody_can_predict_takes_its_block_with_it() {
         (
             "a <a href=x>b",
             open(9),
-            open(9).replace(link, "<a>"),
+            open(9).replace(link, "").replace("</a>", ""),
             "link that is not closed around many blocks",
         ),
-        (
-            "<div title=\"a\n\nb\">c</div>",
-            "<div title=\"a\n&lt;p&gt;b\">c</div><p></p>".into(),
-            "&lt;div title=\"a\n<p>b\"&gt;c</p>".into(),
-            "quoted value over a blank line",
-        ),
-        (
-            "a <b>c ![[d]]</b>",
-            format!("<p>a <b>c {}</b></p>", embed("<p>d</p>")),
-            format!("<p>a <b>c </b>{}</p>", embed("<p>d</p>")),
-            "embedded note with HTML at its border",
-        ),
-        (
-            "![[d]]",
-            format!("<p>{}</p>", embed("<center>d</center>")),
-            format!("<p>{}</p>", embed("d")),
-            "embedded note with HTML at its border",
-        ),
     ] {
-        assert_approved(note, &obsidian, &candidate, &block(why));
+        assert_approved(
+            note,
+            &obsidian,
+            &candidate,
+            &format!("{why}, so without the block"),
+        );
+        // Nothing but these tags may be different.
+        for (one, other) in [
+            ("a ", "a"),
+            ("c d", "cd"),
+            ("b", "e"),
+            ("<p>c d</p></a>", "<h2>c d</h2></a>"),
+            ("\n<p>c d</p>", ""),
+            ("<h2>x</h2>", "<h1>x</h1>"),
+            ("<td>t", "<td title=\"t\">t"),
+            ("<marquee>", "<marquee title=\"t\">"),
+            ("</p>", "<a href=\"z\">z</a></p>"),
+            ("\"x\"", "\"z\""),
+        ] {
+            let wrong = candidate.replacen(one, other, 1);
+            if wrong != candidate {
+                assert!(
+                    compared(note, &obsidian, &wrong).1.is_some(),
+                    "{note}: {wrong}"
+                );
+            }
+        }
     }
     for (note, obsidian, candidate) in [
         ("", open(8), open(8).replace(link, "<a>")),
@@ -393,37 +446,11 @@ fn html_that_nobody_can_predict_takes_its_block_with_it() {
             format!("{link}<table><tr><td><a href=\"y\">c</a></td></tr></table></a>"),
             format!("{link}<table><tr><td>c</td></tr></table></a>"),
         ),
-        // No blank line in the note.
+        // Two paragraphs became one.
         (
-            "<b title=\"a\n<p>b\">",
-            "<b title=\"a\n&lt;p&gt;b\">c</b>\n".into(),
-            "<b>c</b>\n".into(),
-        ),
-        // Only tags may be different, and only those at the border.
-        (
-            "a <form>",
-            "<p>a </p><form>b</form> c<p></p>".into(),
-            "<p>a b d</p>".into(),
-        ),
-        (
-            "![[d]]",
-            format!("<p>{}</p>", embed("<center>d</center>")),
-            format!("<p>{}</p>", embed("e")),
-        ),
-        (
-            "![[d]]",
-            format!("<p>{}</p>", embed("<p>c</p><p><u>d</u></p><p>e</p>")),
-            format!("<p>{}</p>", embed("<p>c</p><p>d</p><p>e</p>")),
-        ),
-        (
-            "<b title=\"a\n\nb\">",
-            "<b title=\"a\n&lt;p&gt;b\">c</b>\n".into(),
-            "<b>c</b>\n".into(),
-        ),
-        (
-            "![[d]]",
-            format!("<p>{}</p>", embed("<p>d</p>")),
-            format!("<p>{}</p>", embed("<p>e</p>")),
+            "> a <form>b</form>\n> \n> c",
+            "<blockquote><p>a </p><form>b</form><p></p>\n<p>c</p></blockquote>".into(),
+            "<blockquote><p>a b\nc</p></blockquote>".into(),
         ),
     ] {
         let (approved, left) = compared(note, &obsidian, &candidate);
@@ -434,6 +461,48 @@ fn html_that_nobody_can_predict_takes_its_block_with_it() {
                 .any(|why| why.ends_with("without the block")),
             "{approved:?}"
         );
+    }
+}
+
+/// Obsidian's page does not say enough to tell them from mistakes.
+#[test]
+fn other_broken_html_counts() {
+    let embed = |inside: &str| {
+        let content = "<div class=\"markdown-embed-content\">";
+        format!("<span class=\"internal-embed markdown-embed\">{content}{inside}</div></span>")
+    };
+    for (note, obsidian, candidate) in [
+        (
+            "a <b>c ![[d]] e\n\nf",
+            format!("<p>a <b>c {} e</b></p><b>\n<p>f</p></b>", embed("<p>d</p>")),
+            format!(
+                "<p>a <b>c {} e</b></p><b>\n<h2>f</h2></b>",
+                embed("<p>d</p>")
+            ),
+        ),
+        (
+            "![[d]]",
+            format!("<p>{}</p>", embed("<center>a b</center>")),
+            format!("<p>{}</p>", embed("<center>ab</center>")),
+        ),
+        (
+            "![[d]]",
+            format!("<p>{}</p>", embed("<center>d</center>")),
+            format!("<p>{}</p>", embed("d")),
+        ),
+        (
+            "<div title=\"a\n\nb\">c</div>",
+            "<div title=\"a\n&lt;p&gt;b\">c</div><p></p>".into(),
+            "&lt;div title=\"a\n<p>b\"&gt;&lt;/div&gt;</p>".into(),
+        ),
+        (
+            "<div title=\"a\n\nb\">c</div>",
+            "<div title=\"a\n&lt;p&gt;b\">c</div><p></p>".into(),
+            "&lt;div title=\"a\n<p>b\"&gt;c</p>".into(),
+        ),
+    ] {
+        let (approved, left) = compared(note, &obsidian, &candidate);
+        assert_eq!((approved, left.is_some()), (vec![], true), "{note}");
     }
 }
 

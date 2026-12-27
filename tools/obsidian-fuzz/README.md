@@ -97,16 +97,17 @@ The rules are in `src/approved_page.rs` of the crate for pages and in `src/appro
   Of a style only the properties may be missing that the library does not keep. Names of the app may be missing where Obsidian cannot have
   written them for Markdown. If it could have, or the note does not have the name anywhere, the difference counts. The names and properties are the list
   of the library for [#322](https://github.com/surdy/notes-method/issues/322), and have to follow it.
-- **An embedded base** is compared as the card of a file, and **a block with a base** as code.
-- **The block of the note**, never the whole note, for broken HTML where nobody can say what the page should be: a link in a
-  link, a link that is not closed around more than eight blocks, a form in a paragraph, an embedded note with HTML
-  around it or at its border, and a quoted value over a blank line, of which Obsidian's page shows the tag of the block below.
-  The text has to be the same all the same, or for the quoted value to have what we show of it.
+- **An embedded base** is compared as the card of a file, and **a block with a base** as the code of any other
+  language, with exactly the text that the block has in the note.
+- **The block of the note**, never the whole note, for broken HTML where nobody can say where its tags should be: a link in a
+  link, a link that is not closed around more than eight blocks, and a form or a dialog in a paragraph. Without these
+  tags the block has to be the same on both pages.
 - **The whole note**, only beyond the limits of nesting.
 - **Positions** on the line below the title of a callout inside something else, where Obsidian's can be too far to the right. Only that line, and only if
   the candidate has the very position that follows from the note and from what Obsidian has.
 
-A heading in a heading is not to be seen on Obsidian's page, so it is reported, and so is all other broken HTML. In doubt a
+Three approved cases are reported all the same, because Obsidian's page does not say enough to tell them from a mistake: a heading in
+a heading, an embedded note with HTML in or around it, and a quoted value over a blank line. So is all other broken HTML. In doubt a
 difference counts, because one that was reported without need only costs a look, and one that was forgiven
 is never seen. The tests in `tests/approved_page.rs` have to follow if more is approved.
 
