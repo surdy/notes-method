@@ -205,6 +205,7 @@ Use these docs as you go deeper:
 | Document | Description |
 |----------|-------------|
 | [Desktop App Guide](app-guide.md) | Full guide to the desktop app interface |
+| [Differences from Obsidian](obsidian-differences.md) | Where the coming parser differs from Obsidian on purpose, and why |
 | [View Modes](view-modes.md) | Source, Live Preview, and Reading View details |
 | [Keyboard Shortcuts](keyboard-shortcuts.md) | All keyboard shortcuts |
 | [CLI Reference](cli.md) | Command-line interface reference |
