@@ -83,7 +83,16 @@ depth, and where a part would go beyond 500 in total it shows its title as a lin
 ### What the judge has to learn
 
 It compares one text today (`parity/src/candidates/ofm.rs:93`). For parts, the candidate has to give a tree: each part read alone by html5ever and put
-together as above. By ADR 0026 that is a change of its own, without any change of the parser. Then:
+together as above. The guard sorts files like this: `parity/src/candidates/ofm.rs` is parser, and all else in that crate, `candidates/mod.rs` with the trait included, is judge, as is `known-failures/` (`guard.rs:39-59`). And a case that starts to pass
+while the parser is the same has to be acknowledged (`known.rs:160-168`). So there are three changes, in this order, and none needs a line in `acknowledged.txt`:
+
+- **(a) Judge.** The trait `Renderer` gets a method for a page in parts. It has a default, "none", so no adapter has to change, and then the text is compared as today. With parts, the judge puts them together and compares the tree. No candidate gives any yet,
+  so no verdict changes.
+- **(b) Parser with its adapter.** `write_parts` in the library, and `candidates/ofm.rs` hands the parts over. Cases that pass now are won by another parser, which needs no acknowledgment. A case that is lost would need one, which is a file of the
+  judge. So **none may be lost**, or this change cannot be merged.
+- **(c) Promotion.** What passes leaves `known-failures/ofm.txt`. Nothing else.
+
+What has to come out:
 
 - `note-in-html-block-with-blank-lines` has to pass, in both line break settings. That is the test of this part.
 - Four other notes in `links/embed-notes` fail too (`known-failures/ofm.txt:539-548`): `note-bold-tag-never-closed-around-it`, `…-in-it`, `note-div-never-closed-in-it`,
@@ -214,12 +223,17 @@ In #325 only the fields **of tasks** come from the tree. Fields, links and tags 
   to a file outside can be seen. That is for `docs/http-api.md`. The route has a **guard of its own** on top, in this order:
   1. `resolve_file`: no `..`, none of `.notesmith`, `.obsidian`, `.git`.
   2. The path has to be **in the vault's list of files**. The list has no hidden files or folders but for notes, which the index has from hidden folders too, and it does not go into folders that are links, like the scan for notes (`vault/src/engine.rs:399-425`, `:500`).
-  3. Open the file, without waiting (a pipe would hang), and then look at **what was opened**, not at the path: it has to be an ordinary file, and its real path has to have an allowed ending and no hidden or reserved
-     folder in it. Inside the vault only the part below the vault counts, or a vault in a hidden folder would have no pictures. The systems can say the path of an open file: `/proc/self/fd` on Linux, `F_GETPATH` on macOS,
-     `GetFinalPathNameByHandle` on Windows **(open:** only read about, not tried**)**. Where that fails, the file is refused.
+  3. Open the file, without waiting (a pipe would hang), and then look at **what was opened**, not at the path. It has to be an ordinary file, and its real path, name included, has to pass this:
+     - **An allowed ending** in its real name, not only in the name of the link.
+     - **In the vault, no part of the path below the vault is hidden or reserved**, neither a folder nor the name. So `public.png -> .secret.png` is refused. What is above the vault does not count, so a vault in `~/.local/share/…` works.
+       Both paths are the real ones here, or a vault that is reached over a link would look as if its files were outside.
+     - **Outside of the vault, the name is not hidden, and no part of the path is `.git`, `.obsidian` or `.notesmith`.** Other hidden folders on the way there do not count: the list does not go into folders that are links, so the only way out is a link to
+       the file itself, and whoever made it named that whole path. There are no folders below the point where it leaves the vault. To hold that, the folder that has the link must really lie in the vault when it is opened.
+
+     The systems can say the path of an open file: `/proc/self/fd` on Linux, `F_GETPATH` on macOS, `GetFinalPathNameByHandle` on Windows **(open:** only read about for the last two, not tried**)**. Where that fails, the file is refused.
 - **What remains**: whoever can change the vault while a request is running can decide which picture is sent, by changing a link. It can only be one that passes 3, which a link that stays would reach too. Between check and
   sending nothing can be swapped, because the open file is what is sent. A file that is itself a second name (hard link) of another cannot be told apart.
-- *Tests:* a link to a picture (sent), to a folder, to a file in `.git`, to a hidden file, to something that is no picture under the name `a.png`, in a circle, to nothing; a folder that is a link; a pipe; `..`; a link that is changed
+- *Tests:* a link to a picture in the vault and outside of it (both sent); a vault in a hidden folder, and one reached over a link (sent); a link to a hidden file in the vault and to one outside, to a file in a hidden folder of the vault (all refused); to a folder, to a file in `.git`, to something that is no picture under the name `a.png`, in a circle, to nothing; a folder that is a link; a pipe; `..`; a link that is changed
   between the list and the opening.
 - `Range` for sound and film, or one cannot jump in them, and WebKit is known to refuse films without it **(open)**. Read in pieces, not into memory. `ETag` from size and time, with `no-cache`.
 - **The access check** (ADR 0028) refuses requests of other pages. In the desktop app the page can be `notesmith-app://` and the daemon `http://127.0.0.1`. An `<img>` sends no `Origin` then, but `Sec-Fetch-Site: cross-site`, which is refused (`access.rs:137-150`, test at
@@ -301,10 +315,10 @@ All styles of a note are in `NoteViewer.svelte:233-508`; themes only set tokens 
 Each can be merged alone. Up to step 7 nobody sees anything new: the new page is shown only with **a hidden setting in the browser** (`localStorage`, `notesmith.newPage`). That is simpler than a setting in `vault.toml`, which
 would need docs and a way out, and it lets both pages run in the same tests. It goes in step 8.
 
-1. **Library: `write_parts`**, `data-ns-part`, `data-ns-mark`, both names forbidden for notes.
+1. **Judge: can compare a page in parts** (section 1, a). No verdict changes.
+   *Tests:* its own on made parts: one in a `<p>`, one in another, a wrong number, a part twice, one that is missing.
+2. **Library: `write_parts`, and the adapter gives them** (b), with `data-ns-part`, `data-ns-mark`, both names forbidden for notes. Then, as a change of its own, the promotion (c).
    *Tests:* the shape of the blank-line note; a page without embeds is the same as with `write`; a note that writes the attributes itself; budgets over all parts; five deep; footnotes, `select`; the fuzz of the browser tests, on each part.
-2. **Judge: compares the parts.** No change of the parser. `ofm.txt` gets shorter by what passes, and by nothing else.
-   *Tests:* its own on made parts, also with a wrong number and a part twice.
 3. **Statuses from `vault.toml`**, for lists, toggling and today's `parse_note`. Useful by itself.
    *Tests:* own, changed and wrong entries; a change of the file changes the groups; the built-in ones as before.
 4. **Files: the route and the list.** Nothing uses it yet.
@@ -321,7 +335,7 @@ would need docs and a way out, and it lets both pages run in the same tests. It 
    The old route and renderer stay for that, for older apps and for copying (#327).
 9. **Going to headings and blocks.** Library first, then app.
 
-1 and 2 come first and in this order. 3 and 4 depend on nothing and can run beside them. 5 needs 1, 3 and 4; 6 needs 5; 7 needs all.
+1 and 2 come first and in this order. 3 and 4 depend on nothing and can run beside them. 5 needs 2, 3 and 4; 6 needs 5; 7 needs all.
 
 ## 7. Risks
 
