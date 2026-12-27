@@ -100,8 +100,8 @@ The rules are in `src/approved_page.rs` of the crate for pages and in `src/appro
 - **An address in capitals** that begins a further line, only with strict line breaks on: up to the next white space or `<`
   Obsidian's page gets the text of the note, which is what we show.
 - **An embedded base** is compared as the card of a file, and **a block with a base** as the code of any other
-  language, with exactly the text that it has in the note. That only if the note has no other fence and nothing that could hide this one, such as HTML or a
-  comment.
+  language, with exactly the text that it has in the note. That only if its fence begins a line outside of any
+  quote, item or callout, and if the note has no other fence and nothing that could hide this one, such as HTML or a comment.
 - **The whole note**, only beyond the limits of nesting.
 - **Positions** on the line below the title of a callout inside something else, where Obsidian's can be too far to the right. Only that line, and only if
   the candidate has the very position that follows from the note and from what Obsidian has.
