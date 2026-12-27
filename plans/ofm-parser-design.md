@@ -77,7 +77,7 @@ Found in the captures, by #316. `tools/ofm-compare` compares each byte with them
 - **Line breaks.** Without strict line breaks each line ending in a text is `<br>`, a line ending and
   no spaces before it, but a tab stays. With them, it is a line ending without spaces and tabs around
   it. After a `<br>`, the next node loses its white space at the start, also U+00A0. That may be a
-  code span or maths, or emphasis or a link that starts with a text, but nothing that is further in: `*** b***` keeps its space (#323).
+  code span or maths, or emphasis or a link that starts with a text, but nothing that is further in: `*** b***` keeps its space (#323). A comment before that text does not count, as in `*%%c%% b*`.
 - **Code** has a button for copying in its `pre`. A language of ASCII letters, digits, `_` and `-` is
   a class in lower case, whether or not Obsidian knows it. Any other is `language-none`, and keeps
   its name beside that. So no list of languages is needed.

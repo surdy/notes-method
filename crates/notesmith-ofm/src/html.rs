@@ -599,9 +599,12 @@ impl Writer<'_> {
         let kind = self.note.kind(id);
         let text = self.note.source(id);
         let parent = self.note.parent(id).map(|parent| self.note.kind(parent));
+        let above = self.note.parent(id);
+        let is_first = || above.and_then(|it| self.note.first_child(it)) == Some(id);
         if !is_shown(kind) {
-            // In a text, it is the node after a line break, as in `comments/boundary-hidden-at-end-of-item-line`.
-            if kind == Kind::Comment {
+            // In a text, it is the node after a line break, as in `comments/boundary-hidden-at-end-of-item-line`. But as the first of
+            // what is in that node it is none, by captures that are not in the corpus yet.
+            if kind == Kind::Comment && !(self.trim == Trim::Next && is_first()) {
                 self.trim = Trim::No;
                 self.is_after_line = false;
             }
@@ -613,8 +616,6 @@ impl Writer<'_> {
         }
         // A text loses its white space also as the first of what is in the next node, but nothing else does, and no text that is
         // further in. By captures that are not in the corpus yet.
-        let above = self.note.parent(id);
-        let is_first = || above.and_then(|it| self.note.first_child(it)) == Some(id);
         if self.trim == Trim::Next && !matches!(kind, Kind::Text | Kind::Entity) && is_first() {
             self.trim = Trim::No;
         }

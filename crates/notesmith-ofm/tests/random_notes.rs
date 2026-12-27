@@ -208,6 +208,12 @@ fn where_maths_ends() {
     check("$$\t\nx\n$$", "<div class=\"$$\">\t\nx</div>", "");
     check("\t$$x$$", "<pre><code>$$x$$\n</code></pre>", "");
     check(
+        " \t$$\na\n$$",
+        "<p> \t<span class=\"$$\">\na\n</span></p>",
+        "",
+    );
+    check(" \t%%a\nb%%", "<p> \t%%a\nb%%</p>", "");
+    check(
         "[^1]\n\n[^1]: $$\n     x",
         "<p><sup data-footnote-id=\"fnref-1\" id=\"fnref-1\"><a class=\"footnote-link\" href=\"#fn-1\" data-footref=\"1\">1</a></sup></p>\n\n\n|<li data-footnote-id=\"fn-1\" id=\"fn-1\"><div class=\"$$\"> x</div><a class=\"footnote-backref footnote-link\" href=\"#fnref-1\">↩︎</a></li>",
         "(^1)@0-4, 1:@6-21",
@@ -819,6 +825,7 @@ fn first_nodes_behind_a_line_break() {
         page("a\n***\u{a0}b***", false),
         "<p>a<br>\n<strong><em>&nbsp;b</em></strong></p>"
     );
+    assert_eq!(page("a\n*%%c%% b*", false), "<p>a<br>\n<em>b</em></p>");
 }
 
 #[test]
