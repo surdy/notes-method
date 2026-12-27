@@ -161,6 +161,12 @@ pub(crate) fn has_scheme(text: &[u8]) -> bool {
     })
 }
 
+pub(crate) fn has_scheme_in_upper_case(address: &str) -> bool {
+    has_scheme(address.as_bytes())
+        && !address.starts_with("http://")
+        && !address.starts_with("https://")
+}
+
 /// What a page has before the address that such an address says.
 pub(crate) fn missing_scheme(address: &str) -> &'static str {
     let is_web = address.strip_prefix(WWW).is_some_and(|rest| {

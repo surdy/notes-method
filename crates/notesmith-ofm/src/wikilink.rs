@@ -2,7 +2,7 @@
 
 use crate::chars::is_white_space;
 use crate::source::Steps;
-use crate::{Document, Kind, NodeId, Refusal};
+use crate::{Document, NodeId, Refusal};
 use std::borrow::Cow;
 use std::ops::Range;
 use unicode_normalization::char::{canonical_combining_class, compose, decompose_canonical};
@@ -18,15 +18,14 @@ pub(crate) struct Parts {
 
 /// How long the link at the start of a line's rest is, with its brackets.
 ///
-/// It ends at the first `]]`, and has no other `[[` before that. So a line of open links is read
-/// once: each search ends where the next link could start.
+/// It ends at the first `]]` that has something before it, be it a `]`, and has no other `[[` before that. So a line of open
+/// links is read once: each search ends where the next link could start.
 pub(crate) fn length(text: &[u8], steps: &mut Steps) -> Option<usize> {
     let inside = text.strip_prefix(b"[[")?;
-    let end = inside
-        .windows(2)
-        .position(|pair| matches!(pair, b"[[" | b"]]"));
+    let mut pairs = inside.windows(2).enumerate();
+    let end = pairs.position(|(at, pair)| pair == b"[[" || (pair == b"]]" && at > 0));
     steps.add(end.unwrap_or(inside.len()));
-    let end = end.filter(|end| *end > 0 && inside.get(*end) == Some(&b']'))?;
+    let end = end.filter(|end| inside.get(*end) == Some(&b']'))?;
     Some(end + 4)
 }
 
@@ -75,19 +74,20 @@ impl<'s> Wikilink<'s> {
     pub(crate) fn of(note: &Document<'s>, id: NodeId) -> Result<Self, Refusal> {
         let source = note.source(id);
         // Without the mark of an embed.
-        let source = source.strip_prefix('!').unwrap_or(source);
-        let start = note.span(id).end - source.len();
-        let find = |kind| note.children(id).find(|child| note.kind(*child) == kind);
-        let target = find(Kind::Target).map_or(0..0, |id| note.span(id));
-        let end = find(Kind::Fragment).map_or(target.end, |id| note.span(id).end);
-        let link = source
-            .get(target.start.saturating_sub(start)..end.saturating_sub(start))
-            .unwrap_or_default();
-        let (shown, hidden) = match find(Kind::Alias) {
+        Self::read(source.strip_prefix('!').unwrap_or(source))
+    }
+
+    /// All of the text is the link, with its brackets.
+    pub(crate) fn read(source: &'s str) -> Result<Self, Refusal> {
+        let parts = parts(source);
+        let end = parts.fragment.map_or(parts.target.end, |it| it.end);
+        let link = source.get(parts.target.start..end).unwrap_or_default();
+        let (shown, hidden) = match parts.alias {
             Some(alias) => {
                 let link = normal(link)?;
                 let hidden = with_arrows(&link)?.map_or(link, Cow::Owned);
-                (Cow::Borrowed(note.source(alias)), Some(hidden))
+                let alias = source.get(alias).unwrap_or_default();
+                (Cow::Borrowed(alias), Some(hidden))
             }
             None => {
                 // Here a backslash at the end stays.

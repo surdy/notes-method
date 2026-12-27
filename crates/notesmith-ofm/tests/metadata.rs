@@ -270,7 +270,7 @@ fn links_with_an_address() {
         "![a](https://a.b/c.png) ![a](data:image/png,x) ![b]\n\n[b]: b.png",
         "",
     );
-    assert_eq!(read("[![a](b)](c)"), ["c|", "b|a"]);
+    assert_eq!(read("[![a](b)](c)"), ["c|b", "b|a"]);
 }
 
 #[test]

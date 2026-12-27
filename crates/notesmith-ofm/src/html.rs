@@ -5,7 +5,7 @@
 //! comes before its children, and in `Writer::end` what comes after them.
 
 use crate::address::{file_in_vault, in_vault, meaning, part, shows};
-use crate::bare::missing_scheme;
+use crate::bare::{self, missing_scheme};
 use crate::callout;
 use crate::chars::is_white_space;
 use crate::entity::{self, Rules};
@@ -119,16 +119,22 @@ fn is_written_at_once(kind: Kind) -> bool {
 }
 
 /// The footnotes within those that have their text in place. Obsidian has a second list for them, by
-/// `footnotes/boundary-inline-nested` and `boundary-note-inline-with-reference`.
+/// `footnotes/boundary-inline-nested` and `boundary-note-inline-with-reference`. They go by their labels there, and one with its
+/// own text has a number for that, by captures that are not in the corpus yet.
 #[derive(Default)]
 struct Inner {
-    /// What is written now is in one of these, or in the second list.
+    /// What is written now is in one of these.
     is_open: bool,
-    /// In the order of their numbers.
+    /// In the order in which they first come. The second list has those that are there when it starts.
     all: Vec<NodeId>,
-    numbers: HashMap<NodeId, usize>,
-    /// The number there of the footnote that is written now, if its last paragraph gets the link of the second list too.
-    last: Option<u32>,
+    /// Those in the list, and all with their own text. These have a number.
+    known: HashMap<NodeId, u32>,
+    /// The last number that was given.
+    number: u32,
+    /// The numbers that are the label of a definition, once they are asked for. In order.
+    labels: Option<Vec<u32>>,
+    /// The footnote that is written now, if its last paragraph gets the link of the second list too.
+    last: Option<NodeId>,
 }
 
 struct Writer<'a> {
@@ -156,6 +162,8 @@ struct Writer<'a> {
     item: usize,
     /// The link whose element is open.
     open_link: Option<NodeId>,
+    /// The last address that is only text.
+    plain_address: Option<NodeId>,
     /// What had to end with a link before its own end, see [`Writer::leave_link`]. The innermost is last.
     lost: Vec<NodeId>,
     /// Where the page has what a definition says, for links and for images. A definition stands in the note once, but
@@ -176,6 +184,9 @@ struct Table {
     is_alone: bool,
     /// Where the page has `auto` for the open cell.
     direction: usize,
+    /// From where on the page can say another one, and whether it is one from right to left, if that is known.
+    rest: usize,
+    is_from_right: Option<bool>,
 }
 
 /// Two parts of the page: its start and its end for each. An image has its address and its title. A link has all up
@@ -237,6 +248,7 @@ impl<'a> Writer<'a> {
             with_checkbox: None,
             item: begin,
             open_link: None,
+            plain_address: None,
             lost: Vec::new(),
             definitions: HashMap::new(),
             table: Table {
@@ -281,8 +293,12 @@ impl Writer<'_> {
         if footnotes.all.is_empty() {
             return;
         }
+        // One line ending is that of the last block, by captures of notes without any that are not in the corpus yet.
+        if self.html.text.len() > self.begin {
+            self.html.push("\n");
+        }
         self.html
-            .push("\n\n\n<section class=\"footnotes\"><hr><ol>\n");
+            .push("\n\n<section class=\"footnotes\"><hr><ol>\n");
         for (index, footnote) in footnotes.all.iter().enumerate() {
             if self.html.refusal.is_some() {
                 return;
@@ -304,7 +320,6 @@ impl Writer<'_> {
             self.html.push("</li>\n");
         }
         self.html.push("</ol></section>");
-        self.inner.is_open = true;
         // What only the second list refers to is not in it, by `large-inputs/boundary-nested-inline-footnotes-300`.
         let count = self.inner.all.len();
         if count == 0 {
@@ -318,11 +333,12 @@ impl Writer<'_> {
             if self.html.refusal.is_some() {
                 return;
             }
-            let number = offset(index) + 1;
-            self.html.push("<li id=\"fn-");
-            self.html.push(Number::decimal(number).text());
-            self.html.push("\" dir=\"auto\">");
-            self.write_inner_footnote(id, number);
+            self.html.push("<li");
+            self.push_inner_name(" id=\"fn-", id);
+            self.html.push(" dir=\"auto\">");
+            // The references in the text of a definition are like any other.
+            self.inner.is_open = self.note.kind(id) == Kind::InlineFootnote;
+            self.write_inner_footnote(id);
             self.html.push("</li>\n");
         }
         self.html.push("</ol>\n</div>");
@@ -330,29 +346,29 @@ impl Writer<'_> {
 
     /// One paragraph has no element there. Other blocks have lines of their own, and links that no paragraph can take
     /// stand behind the last, by a trial capture of `a[^1] b^[c[^1]]` with `[^1]: - d`.
-    fn write_inner_footnote(&mut self, id: NodeId, number: u32) {
+    fn write_inner_footnote(&mut self, id: NodeId) {
         if self.note.kind(id) == Kind::InlineFootnote {
             self.write_children(id);
-            return self.push_inner_way_back(number);
+            return self.push_inner_way_back(id);
         }
         let is_paragraph = |it: &NodeId| self.note.kind(*it) == Kind::Paragraph;
         let is_shown = |it: &NodeId| is_shown(self.note.kind(*it));
         let mut blocks = self.note.children(id).filter(is_shown);
         let Some(first) = blocks.next() else {
-            return self.push_inner_way_back(number);
+            return self.push_inner_way_back(id);
         };
         if blocks.next().is_none() && is_paragraph(&first) {
             self.write_children(first);
             // A guess, for more than one block: the same links are in the last paragraph.
             self.push_ways_back(id);
-            return self.push_inner_way_back(number);
+            return self.push_inner_way_back(id);
         }
         let ends_with_text = self
             .note
             .children(id)
             .last()
             .is_some_and(|it| is_paragraph(&it));
-        self.inner.last = ends_with_text.then_some(number);
+        self.inner.last = ends_with_text.then_some(id);
         for block in self.note.children(id).filter(is_shown) {
             self.html.push("\n");
             self.write_one(block);
@@ -362,15 +378,21 @@ impl Writer<'_> {
             let has_ways_back = self.footnotes.number(id).is_some();
             self.push_ways_back(id);
             self.html.push(if has_ways_back { "\n<p>" } else { "<p>" });
-            self.push_inner_way_back(number);
+            self.push_inner_way_back(id);
             self.html.push("</p>\n");
         }
     }
 
-    /// To the first reference of the second list.
-    fn push_inner_way_back(&mut self, number: u32) {
+    /// To the first reference of the second list. Only this address is encoded.
+    fn push_inner_way_back(&mut self, id: NodeId) {
         self.html.push("<a href=\"#fnref-");
-        self.html.push(Number::decimal(number).text());
+        match self.inner.known.get(&id).filter(|number| **number > 0) {
+            Some(number) => self.html.push(Number::decimal(*number).text()),
+            None => match lower_case(footnote::label(self.note, id)) {
+                Ok(label) => self.html.push_address(&label),
+                Err(refusal) => self.html.refusal = Some(refusal),
+            },
+        }
         self.html.push(concat!(
             r#"" class="footnote-backref" target="_blank" rel="noopener nofollow">"#,
             "\u{21a9}</a>"
@@ -431,13 +453,8 @@ impl Writer<'_> {
     /// The number of a footnote, as a link to it.
     fn reference(&mut self, id: NodeId) {
         let is_inline = self.note.kind(id) == Kind::InlineFootnote;
-        let target = if is_inline {
-            Some(id)
-        } else {
-            self.note.footnote(id)
-        };
-        if let Some(target) = target.filter(|_| self.inner.is_open) {
-            self.inner_reference(id, target);
+        if self.inner.is_open {
+            self.inner_reference(id, is_inline);
         } else {
             self.numbered_reference(id, is_inline);
         }
@@ -462,9 +479,9 @@ impl Writer<'_> {
             self.push_id("fn-", number, 0);
             self.html.push("\"");
         }
-        let label = lower_case(footnote::label(self.note, id));
-        let label = match label {
-            Ok(label) => label,
+        let label = footnote::label(self.note, id);
+        let name = match lower_case(label) {
+            Ok(name) => name,
             Err(refusal) => {
                 self.html.refusal = Some(refusal);
                 return;
@@ -480,7 +497,10 @@ impl Writer<'_> {
                     }
                 }
             }
-            _ => self.html.push_attribute("data-footref", &label),
+            _ => {
+                let name = name.trim_matches(is_white_space);
+                self.html.push_attribute("data-footref", name);
+            }
         }
         self.html
             .push(r#" target="_blank" rel="noopener nofollow">"#);
@@ -492,44 +512,94 @@ impl Writer<'_> {
                     self.html.push(Number::decimal(before).text());
                 }
             }
-            None => self.html.push_text(&label),
+            None => self.html.push_text(label),
         }
         self.html
             .push(if is_in_link { "</a>" } else { "</a></sup>" });
     }
 
-    /// One in a footnote that has its text in place.
-    fn inner_reference(&mut self, id: NodeId, target: NodeId) {
-        let Inner { all, numbers, .. } = &mut self.inner;
-        if all.try_reserve(1).is_err() || numbers.try_reserve(1).is_err() {
-            self.html.refusal = Some(Refusal::OutOfMemory);
+    /// One in a footnote that has its text in place. It is shown by its label, whether or not that has a definition. Here the
+    /// first one with it counts, and not the last. By captures that are not in the corpus yet.
+    fn inner_reference(&mut self, id: NodeId, is_inline: bool) {
+        let target = if is_inline {
+            Some(id)
+        } else {
+            let last = self.note.footnote(id);
+            last.map(|last| self.note.first_footnote(last))
+        };
+        if let Err(refusal) = target.map_or(Ok(()), |it| self.add_inner(it, is_inline)) {
+            self.html.refusal = Some(refusal);
             return;
         }
-        let number = *numbers.entry(target).or_insert(all.len() + 1);
-        if number > all.len() {
-            all.push(target);
-        }
-        let number = Number::decimal(offset(number));
-        self.html.push("<sup id=\"fnref-");
-        self.html.push(number.text());
-        self.html.push("\">");
+        self.html.push("<sup");
+        self.push_inner_name(" id=\"fnref-", id);
+        self.html.push(">");
         let is_in_link = self.leave_link_with(id, "</sup>");
-        self.html.push("<a href=\"#fn-");
-        self.html.push(number.text());
+        self.html.push("<a");
+        self.push_inner_name(" href=\"#fn-", id);
         self.html
-            .push(r#"" class="footnote-ref" target="_blank" rel="noopener nofollow">"#);
-        self.html.push(number.text());
+            .push(r#" class="footnote-ref" target="_blank" rel="noopener nofollow">"#);
+        if is_inline {
+            let number = self.inner.known.get(&id).copied().unwrap_or_default();
+            self.html.push(Number::decimal(number).text());
+        } else {
+            self.html.push_text(footnote::label(self.note, id));
+        }
         self.html
             .push(if is_in_link { "</a>" } else { "</a></sup>" });
+    }
+
+    /// One with its own text gets the next number that is not the label of a definition.
+    fn add_inner(&mut self, target: NodeId, is_inline: bool) -> Result<(), Refusal> {
+        let out_of_memory = |_| Refusal::OutOfMemory;
+        let inner = &mut self.inner;
+        if inner.known.contains_key(&target) {
+            return Ok(());
+        }
+        let mut number = 0;
+        if is_inline {
+            let labels = match &mut inner.labels {
+                Some(labels) => labels,
+                labels => labels.insert(footnote::numbers(self.note)?),
+            };
+            inner.number += 1;
+            while labels.binary_search(&inner.number).is_ok() {
+                inner.number += 1;
+            }
+            number = inner.number;
+        }
+        inner.known.try_reserve(1).map_err(out_of_memory)?;
+        inner.known.insert(target, number);
+        inner.all.try_reserve(1).map_err(out_of_memory)?;
+        inner.all.push(target);
+        Ok(())
+    }
+
+    /// The start of an attribute, and the label of this reference or footnote in lower case, or its number.
+    fn push_inner_name(&mut self, start: &str, id: NodeId) {
+        self.html.push(start);
+        if self.note.kind(id) == Kind::InlineFootnote {
+            let number = self.inner.known.get(&id).copied().unwrap_or_default();
+            self.html.push(Number::decimal(number).text());
+        } else {
+            match lower_case(footnote::label(self.note, id)) {
+                Ok(label) => self.html.push_quoted(&label),
+                Err(refusal) => self.html.refusal = Some(refusal),
+            }
+        }
+        self.html.push("\"");
     }
 
     fn start(&mut self, id: NodeId) {
         let kind = self.note.kind(id);
         let text = self.note.source(id);
         let parent = self.note.parent(id).map(|parent| self.note.kind(parent));
+        let above = self.note.parent(id);
+        let is_first = || above.and_then(|it| self.note.first_child(it)) == Some(id);
         if !is_shown(kind) {
-            // In a text, it is the node after a line break, as in `comments/boundary-hidden-at-end-of-item-line`.
-            if kind == Kind::Comment {
+            // In a text, it is the node after a line break, as in `comments/boundary-hidden-at-end-of-item-line`. But as the first of
+            // what is in that node it is none, by captures that are not in the corpus yet.
+            if kind == Kind::Comment && !(self.trim == Trim::Next && is_first()) {
                 self.trim = Trim::No;
                 self.is_after_line = false;
             }
@@ -538,6 +608,11 @@ impl Writer<'_> {
         if kind == Kind::TaskMark {
             self.checkbox(id, text);
             return;
+        }
+        // A text loses its white space also as the first of what is in the next node, but nothing else does, and no text that is
+        // further in. By captures that are not in the corpus yet.
+        if self.trim == Trim::Next && !matches!(kind, Kind::Text | Kind::Entity) && is_first() {
+            self.trim = Trim::No;
         }
         if matches!(
             parent,
@@ -623,6 +698,11 @@ impl Writer<'_> {
                 self.is_after_line = false;
             }
             Kind::Embed => self.embed(id),
+            // Upper case counts only at the start of a text, and here a line ending is a part of one. By captures that are not in the
+            // corpus yet.
+            Kind::Address if self.is_after_line && bare::has_scheme_in_upper_case(text) => {
+                self.plain_address = Some(id);
+            }
             Kind::Address => {
                 self.leave_link(id);
                 self.address(text);
@@ -733,6 +813,9 @@ impl Writer<'_> {
             // Whoever draws it finds the LaTeX there. The class is what Obsidian adds when it has drawn it.
             Kind::Math { is_display } => {
                 self.code = Code::Maths;
+                if self.trim == Trim::Text {
+                    self.trim = Trim::No;
+                }
                 self.html.push(if is_display {
                     r#"<span class="math math-block is-loaded">"#
                 } else {
@@ -894,10 +977,16 @@ impl Writer<'_> {
         }
     }
 
-    /// The address and the title of a link, an image or a definition. An empty title is none.
+    /// The address and the title of a link, an image or a definition. An empty title is none, but not one of white space.
+    /// That around a title goes, by captures that are not in the corpus yet.
     fn target(&mut self, id: NodeId) -> Option<(String, Option<String>)> {
         let address = self.part(id, Kind::Destination).unwrap_or_default();
-        let title = self.part(id, Kind::Title);
+        let mut title = self.part(id, Kind::Title);
+        if let Some(title) = &mut title {
+            title.truncate(title.trim_end_matches(is_white_space).len());
+            let blank = title.len() - title.trim_start_matches(is_white_space).len();
+            title.drain(..blank);
+        }
         self.html.refusal.is_none().then_some((address, title))
     }
 
@@ -1067,6 +1156,7 @@ impl Writer<'_> {
         };
         let alt = self.part(id, Kind::Alt).unwrap_or_default();
         let (text, size) = size(&alt);
+        let text = text.trim_matches(is_white_space);
         self.html.push("<img");
         let file = self.file_by_address(address);
         let source = self.write_or_copy(known.map(|[source, _]| source), |html| {
@@ -1083,19 +1173,17 @@ impl Writer<'_> {
                 html.push("\"");
             }
         });
-        // If there is nothing but the size, it is still there, by `links/boundary-picture-with-size`.
+        // If there is nothing but the size or white space, it is still there, by `links/boundary-picture-with-size`.
         if text.is_empty() && !alt.is_empty() {
             self.html.push(r#" alt="""#);
         }
-        let push = |html: &mut Html, name, value: &str| {
-            if !value.is_empty() {
-                html.push_attribute(name, value);
-            }
-        };
-        push(&mut self.html, "alt", text);
-        let title = title.as_deref().unwrap_or_default();
+        if !text.is_empty() {
+            self.html.push_attribute("alt", text);
+        }
         let title = self.write_or_copy(known.map(|[_, title]| title), |html| {
-            push(html, "title", title);
+            if let Some(title) = title {
+                html.push_attribute("title", title);
+            }
         });
         self.html.push_size(size);
         self.close_inline(r#" referrerpolicy="no-referrer">"#);
@@ -1173,6 +1261,25 @@ impl Writer<'_> {
             self.html.push("auto\"");
         }
         self.html.push(">");
+        self.table.rest = self.html.text.len();
+        self.table.is_from_right = None;
+    }
+
+    /// Looks at what the open cell has got since the last time.
+    fn find_direction(&mut self) {
+        let rest = self.html.text.get(self.table.rest..).unwrap_or_default();
+        self.table.is_from_right = self.table.is_from_right.or_else(|| is_from_right(rest));
+        self.table.rest = self.html.text.len();
+    }
+
+    /// For the direction of a cell, an embed is the text that a link in its place would show, and one with an address none, whatever the
+    /// page has there. By captures that are not in the corpus yet.
+    fn embed_in_cell(&mut self, shown: &str, write: impl FnOnce(&mut Self)) {
+        self.find_direction();
+        let table = &mut self.table;
+        table.is_from_right = table.is_from_right.or_else(|| is_from_right(shown));
+        write(self);
+        self.table.rest = self.html.text.len();
     }
 
     fn close_cell(&mut self) {
@@ -1180,10 +1287,8 @@ impl Writer<'_> {
             return;
         }
         if self.table.is_alone {
-            let cell = self.html.text.get(self.table.direction..);
-            // Without the end of its own tag.
-            let cell = cell.and_then(|it| it.split_once('>')).unwrap_or_default().1;
-            if let Some(is_from_right) = is_from_right(cell) {
+            self.find_direction();
+            if let Some(is_from_right) = self.table.is_from_right {
                 let directions = &mut self.html.directions;
                 if directions.try_reserve(1).is_err() {
                     self.html.refusal = Some(Refusal::OutOfMemory);
@@ -1207,19 +1312,23 @@ impl Writer<'_> {
     }
 
     /// Without a closing fence, code has the line ending below it too, but only there. By
-    /// `in-footnotes/code-block--unclosed-after-blank-line` and `footnotes/boundary-note-definition-fence-not-indented`.
+    /// `in-footnotes/code-block--unclosed-after-blank-line` and `footnotes/boundary-note-definition-fence-not-indented`. At the end
+    /// of a note there may be none, by captures that are not in the corpus yet.
     fn is_open_code_of_footnote(&self, code: NodeId) -> bool {
         let parent = self.note.parent(code).map(|id| self.note.kind(id));
+        let end = self.note.span(code).end;
         let is_open = || {
             let last = self.note.children(code).last();
             last.is_some_and(|last| {
-                self.note.kind(last) != Kind::Info
-                    && self.note.span(last).end == self.note.span(code).end
+                self.note.kind(last) != Kind::Info && self.note.span(last).end == end
             })
         };
+        let source = self.note.source(self.note.root());
+        let is_ended = || matches!(source.as_bytes().get(end), Some(b'\n' | b'\r'));
         parent == Some(Kind::FootnoteDefinition)
             && self.note.kind(code) == Kind::FencedCode
             && is_open()
+            && is_ended()
     }
 
     /// The paragraphs of a list without blank lines have no element, nor has that of a title.
@@ -1251,7 +1360,11 @@ impl Writer<'_> {
             self.is_after_bare_text = false;
         }
         match kind {
-            Kind::Paragraph if self.is_bare(id) => self.is_after_bare_text = true,
+            Kind::Paragraph if self.is_bare(id) => {
+                self.is_after_bare_text = true;
+                // What comes now is not the first, even if this has nothing but an id.
+                self.item = usize::MAX;
+            }
             Kind::List { is_ordered, .. } => {
                 self.html
                     .push(if is_ordered { "\n</ol>" } else { "\n</ul>" });
@@ -1260,13 +1373,14 @@ impl Writer<'_> {
             Kind::Paragraph if self.is_end_of_footnote(id) => {
                 if let Some(footnote) = self.note.parent(id) {
                     self.push_ways_back(footnote);
-                    if let Some(number) = self.inner.last.take() {
-                        self.push_inner_way_back(number);
+                    if let Some(id) = self.inner.last.take() {
+                        self.push_inner_way_back(id);
                     }
                 }
                 self.html.push("</p>");
             }
             Kind::Paragraph | Kind::Html => self.html.push("</p>"),
+            Kind::Address if self.plain_address == Some(id) => {}
             Kind::Address => self.html.push("</a>"),
             Kind::Emphasis => self.close_inline("</em>"),
             Kind::Strong => self.close_inline("</strong>"),
@@ -1497,6 +1611,13 @@ impl Writer<'_> {
         match self.code {
             Code::Block => return self.html.push_text(text),
             Code::Coloured => return self.html.push_coloured(text),
+            // The white space at its start goes after a line break, by captures that are not in the corpus yet.
+            Code::Maths if self.trim != Trim::No => {
+                self.trim = Trim::No;
+                return self
+                    .html
+                    .push_maths(text.trim_start_matches(is_white_space));
+            }
             Code::Maths => return self.html.push_maths(text),
             Code::No | Code::Span => {}
         }
@@ -1715,7 +1836,7 @@ fn is_picture(address: &str) -> bool {
 /// The text of an image, and its width and height, by `embed-images/markdown-text-and-size`. They are what is
 /// after the last `|`, or all of it, if that is one number or two with an `x`, with spaces between them or without. A zero
 /// is none, by `embed-images/width-zero`, also if the other one is there.
-fn size(alt: &str) -> (&str, Option<[f64; 2]>) {
+pub(crate) fn size(alt: &str) -> (&str, Option<[f64; 2]>) {
     let (text, size) = alt.rsplit_once('|').unwrap_or(("", alt));
     let (width, height) = size.split_once('x').unwrap_or((size, "0"));
     let number = |text: &str| {
@@ -1874,6 +1995,12 @@ impl Html {
         self.push(" ");
         self.push(name);
         self.push("=\"");
+        self.push_quoted(value);
+        self.push("\"");
+    }
+
+    /// The value of an attribute, or a part of it.
+    fn push_quoted(&mut self, value: &str) {
         self.push_escaped(value, |character| match character {
             '&' => Some("&amp;"),
             '<' => Some("&lt;"),
@@ -1883,7 +2010,6 @@ impl Html {
             '\0' => Some("\u{fffd}"),
             _ => None,
         });
-        self.push("\"");
     }
 
     /// As JavaScript prints numbers, which is how 20 nines become a 1 with 20 zeros.

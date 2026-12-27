@@ -1,0 +1,1287 @@
+//! What random notes brought to light. Obsidian 1.16.2 gave each page and what is found in it here, by captures of just these
+//! texts that are not in the corpus yet.
+
+use notesmith_ofm::html::{Options, write};
+use notesmith_ofm::metadata::{Link, Position, extract};
+use notesmith_ofm::{Kind, NoFiles, parse};
+
+/// Without what is there each time.
+fn page(source: &str, strict_line_breaks: bool) -> String {
+    let options = Options {
+        strict_line_breaks,
+        ..Options::default()
+    };
+    let mut page = write(&parse(source).unwrap(), "a.md", &options, &NoFiles).unwrap();
+    for (part, short) in [
+        (" dir=\"auto\"", ""),
+        ("-0000000000000000", ""),
+        (" target=\"_blank\"", ""),
+        (" rel=\"noopener nofollow\"", ""),
+        (" class=\"external-link\"", ""),
+        (" class=\"footnote-ref\"", ""),
+        (" class=\"math math-inline is-loaded\"", " class=\"$\""),
+        (" class=\"math math-block is-loaded\"", " class=\"$$\""),
+        ("<section class=\"footnotes\"><hr><ol>\n", "|"),
+        ("\n</ol></section>", ""),
+    ] {
+        page = page.replace(part, short);
+    }
+    // The button of code and the symbols of embeds.
+    while let Some((before, rest)) = page.split_once("<button") {
+        page = format!("{before}{}", rest.split_once("</button>").unwrap().1);
+    }
+    page
+}
+
+/// Links with their text, tags, references, footnotes, items and ids, each with its place.
+fn found(source: &str) -> String {
+    let note = parse(source).unwrap();
+    let metadata = extract(&note, "a.md", &NoFiles).unwrap();
+    let at = |it: &Position| format!("@{}-{}", it.start.offset, it.end.offset);
+    let link = |it: &Link| format!("{}={}{}", it.original, it.shown, at(&it.position));
+    let mut all: Vec<_> = metadata.links.iter().map(link).collect();
+    all.extend(metadata.embeds.iter().map(link));
+    let tags = metadata.tags.iter();
+    all.extend(tags.map(|it| format!("{}{}", it.tag, at(&it.position))));
+    let references = metadata.footnote_references.iter();
+    all.extend(references.map(|it| format!("(^{}){}", it.id, at(&it.position))));
+    let footnotes = metadata.footnotes.iter();
+    all.extend(footnotes.map(|it| format!("{}:{}", it.id, at(&it.position))));
+    let items = metadata.list_items.iter();
+    all.extend(items.map(|it| format!("item{}", at(&it.position))));
+    let ids = metadata.block_ids.iter();
+    all.extend(ids.map(|it| format!("^{}{}", it.id, at(&it.position))));
+    all.join(", ")
+}
+
+#[track_caller]
+fn check(source: &str, expected: &str, expected_found: &str) {
+    assert_eq!(page(source, true), expected, "{source:?}");
+    assert_eq!(found(source), expected_found, "{source:?}");
+}
+
+/// A label without a definition is shown as it is, and known in lower case.
+#[test]
+fn labels_of_references_are_shown_as_written() {
+    check(
+        "[^A]",
+        "<p><sup><a class=\"footnote-link\" data-footref=\"a\">A</a></sup></p>",
+        "(^a)@0-4",
+    );
+    check(
+        "[^A][^a]",
+        "<p><sup><a class=\"footnote-link\" data-footref=\"a\">A</a></sup><sup><a class=\"footnote-link\" data-footref=\"a\">a</a></sup></p>",
+        "(^a)@0-4, (^a)@4-8",
+    );
+    check(
+        "[^A]\n\n[^a]: x",
+        "<p><sup data-footnote-id=\"fnref-1\" id=\"fnref-1\"><a class=\"footnote-link\" href=\"#fn-1\" data-footref=\"a\">1</a></sup></p>\n\n\n|<li data-footnote-id=\"fn-1\" id=\"fn-1\"><p>x<a class=\"footnote-backref footnote-link\" href=\"#fnref-1\">↩︎</a></p></li>",
+        "(^a)@0-4, a:@6-13",
+    );
+    check(
+        "[^A] [^B]\n\n[^B]: x",
+        "<p><sup><a class=\"footnote-link\" data-footref=\"a\">A</a></sup> <sup data-footnote-id=\"fnref-1\" id=\"fnref-1\"><a class=\"footnote-link\" href=\"#fn-1\" data-footref=\"b\">1</a></sup></p>\n\n\n|<li data-footnote-id=\"fn-1\" id=\"fn-1\"><p>x<a class=\"footnote-backref footnote-link\" href=\"#fnref-1\">↩︎</a></p></li>",
+        "(^a)@0-4, (^b)@5-9, b:@11-18",
+    );
+}
+
+/// An id needs a space before it, or to be the start of a text.
+#[test]
+fn ids_behind_other_nodes() {
+    check("[1]^a", "<p>[1]</p>", "^a@0-5");
+    check("`x`^a", "<p><code>x</code></p>", "^a@0-5");
+    check(
+        "[[a]]^a",
+        "<p><a class=\"internal-link\" href=\"a\" data-href=\"a\">a</a></p>",
+        "[[a]]=a@0-5, ^a@0-7",
+    );
+    check("x^a", "<p>x^a</p>", "");
+    check("[1]^a%%z%%", "<p>[1]^a</p>", "");
+    check("[1]^a y", "<p>[1]^a y</p>", "");
+    check("[1]^a-b", "<p>[1]</p>", "^a-b@0-7");
+    check("[1]^a_b", "<p>[1]^a_b</p>", "");
+    check("`x`^é", "<p><code>x</code>^é</p>", "");
+    check(
+        "| `x`^a |\n|-|",
+        "<table>\n<thead>\n<tr>\n<th dir=\"ltr\"><code>x</code></th>\n</tr>\n</thead>\n</table>",
+        "^a@0-13",
+    );
+    check("%%x%%^a", "<p></p>", "^a@0-7");
+    check(
+        "- [1]^a\n- b",
+        "<ul>\n<li>[1]</li>\n<li>b</li>\n</ul>",
+        "item@0-7, item@8-11, ^a@0-7",
+    );
+    check("`x`^a\n^b", "<p><code>x</code>^a\n</p>", "^b@0-8");
+}
+
+/// Only an empty line makes it name what is before it.
+#[test]
+fn ids_on_their_own_line() {
+    check("^1\n", "<p>^1</p>", "");
+    check("^1\n\ny", "<p>^1</p>\n<p>y</p>", "");
+    check("^1\n \ny", "<p></p>\n<p>y</p>", "^1@0-2");
+    check("^1\n ", "<p>^1\n</p>", "");
+    check("^1\ny", "<p>^1\ny</p>", "");
+    check("a\n\n^1\n \n", "<p>a</p>\n<p></p>", "^1@3-5");
+    check("a\n\n^1", "<p>a</p>", "^1@0-1");
+    check(
+        "- ^1\n   \n  b",
+        "<ul>\n<li>\nb</li>\n</ul>",
+        "item@0-12, ^1@0-12",
+    );
+    check(
+        "- ^1\n  \n  b",
+        "<ul>\n<li>\n<p>b</p>\n</li>\n</ul>",
+        "item@0-11, ^1@0-11",
+    );
+}
+
+#[test]
+fn addresses_with_a_scheme_in_upper_case() {
+    check(
+        "`a`HTTP://EXAMPLE.COM",
+        "<p><code>a</code><a href=\"HTTP://EXAMPLE.COM\">HTTP://EXAMPLE.COM</a></p>",
+        "",
+    );
+    check("a HTTP://EXAMPLE.COM", "<p>a HTTP://EXAMPLE.COM</p>", "");
+    check(
+        "a  \nHTTP://EXAMPLE.COM",
+        "<p>a<br>\n<a href=\"HTTP://EXAMPLE.COM\">HTTP://EXAMPLE.COM</a></p>",
+        "",
+    );
+    check("a\nHTTP://EXAMPLE.COM", "<p>a\nHTTP://EXAMPLE.COM</p>", "");
+    check(
+        "# a\nHTTP://EXAMPLE.COM",
+        "<h1 data-heading=\"a\">a</h1>\n<p><a href=\"HTTP://EXAMPLE.COM\">HTTP://EXAMPLE.COM</a></p>",
+        "",
+    );
+    check(
+        "> a\n> HTTP://EXAMPLE.COM",
+        "<blockquote>\n<p>a\nHTTP://EXAMPLE.COM</p>\n</blockquote>",
+        "",
+    );
+}
+
+/// Without strict line breaks a line starts a text, so there upper case counts, and the address takes what follows like any other.
+/// The metadata of Obsidian is the same with both settings and goes with that page, and so does the tree.
+#[test]
+fn addresses_with_a_scheme_in_upper_case_below_a_line() {
+    // The page says the address of the link too if it is not the shown one.
+    let address = |href: &str, shown: &str| {
+        let label = if href == shown {
+            String::new()
+        } else {
+            format!(" aria-label=\"{href}\" data-tooltip-position=\"top\"")
+        };
+        format!("<a href=\"{href}\"{label}>{shown}</a>")
+    };
+    let all = address("HTTP://a.bc%5B%5Bb%5D%5D", "HTTP://a.bc[[b]]");
+    for (source, expected) in [
+        ("a\nHTTP://a.bc", address("HTTP://a.bc", "HTTP://a.bc")),
+        (
+            "a\nHTTP://a.bc b",
+            address("HTTP://a.bc", "HTTP://a.bc") + " b",
+        ),
+        ("a\nHTTP://a.bc[[b]]", all),
+        (
+            "a\nHTTP://a.bc`x`",
+            address("HTTP://a.bc%60x%60", "HTTP://a.bc`x`"),
+        ),
+        (
+            "a\nHTTP://a.bc*x*",
+            address("HTTP://a.bc*x", "HTTP://a.bc*x") + "*",
+        ),
+        ("a\n HTTP://a.bc", "HTTP://a.bc".into()),
+    ] {
+        assert_eq!(
+            page(source, false),
+            format!("<p>a<br>\n{expected}</p>"),
+            "{source:?}"
+        );
+        assert_eq!(found(source), "", "{source:?}");
+    }
+    assert_eq!(found("a HTTP://a.bc[[b]]"), "[[b]]=b@13-18");
+    // Lower case counts with both settings. That of `https` is not from a capture, nor is the last one: there `!` is before it as in
+    // `!HTTP://a.bc`, which is one.
+    for lower in ["http://a.bc", "https://a.bc"] {
+        let link = address(lower, lower);
+        check(&format!("a\n{lower}"), &format!("<p>a\n{link}</p>"), "");
+    }
+    check("!HTTP://a.bc", "<p>!HTTP://a.bc</p>", "");
+    assert_eq!(page("a\n!HTTP://a.bc", false), "<p>a<br>\n!HTTP://a.bc</p>");
+}
+
+/// A line loses as many as there are before the first mark, but none behind an empty line.
+#[test]
+fn spaces_in_maths() {
+    check(" $$\n  x\n $$", "<div class=\"$$\"> x</div>", "");
+    check("  $$\n  x\n$$", "<div class=\"$$\">x</div>", "");
+    check(" $$\n    x\n$$", "<div class=\"$$\">   x</div>", "");
+    check(" $$\n\tx\n$$", "<div class=\"$$\">\tx</div>", "");
+    check("$$  \nx\n  $$", "<div class=\"$$\">x</div>", "");
+    check("$$\n  x\n$$", "<div class=\"$$\">  x</div>", "");
+    check(" $$\n\n  x\n$$", "<div class=\"$$\">\n  x</div>", "");
+    check(" $$\n\n x\n$$", "<div class=\"$$\">\n x</div>", "");
+    check("   $$\n\n    x\n$$", "<div class=\"$$\">\n    x</div>", "");
+    check(" $$\n  x", "<div class=\"$$\"> x</div>", "");
+    check(" $$\n  ", "<div class=\"$$\"> </div>", "");
+}
+
+#[test]
+fn empty_lines_in_maths() {
+    check("$$\n\n$$", "<div class=\"$$\">\n</div>", "");
+    check("$$\n\n\n$$", "<div class=\"$$\">\n</div>", "");
+    check("$$\n\n\n\n$$", "<div class=\"$$\">\n\n\n</div>", "");
+    check("$$\n\nx\n$$", "<div class=\"$$\">\nx</div>", "");
+    check("$$\n\n\nx\n$$", "<div class=\"$$\">\n\nx</div>", "");
+    check("$$\nx\n\n$$", "<div class=\"$$\">x\n\n</div>", "");
+    check("$$\n\n", "<div class=\"$$\">\n</div>", "");
+    check("$$\n\n\n", "<div class=\"$$\">\n</div>", "");
+    check("$$\n\n\n\n", "<div class=\"$$\">\n\n\n</div>", "");
+    check(" $$\n \n$$", "<div class=\"$$\"></div>", "");
+    check(" $$\n\n", "<div class=\"$$\">\n</div>", "");
+}
+
+#[test]
+fn where_maths_ends() {
+    check("$$\na$b $$\nc", "<div class=\"$$\">a$b $$\nc</div>", "");
+    check("$$\na\\$$\nc", "<div class=\"$$\">a\\</div>\n<p>c</p>", "");
+    check("$$\nx$$  \ny", "<div class=\"$$\">x</div>\n<p>y</p>", "");
+    check("$$\nx $$\ny", "<div class=\"$$\">x</div>\n<p>y</p>", "");
+    check("$$\nx\t$$\ny", "<div class=\"$$\">x\t</div>\n<p>y</p>", "");
+    check("$$\nx$$\t\ny", "<div class=\"$$\">x$$\t\ny</div>", "");
+    check("$$\nx $$ y\nz", "<div class=\"$$\">x $$ y\nz</div>", "");
+    check("$$\na$$$\nc", "<div class=\"$$\">a</div>\n<p>c</p>", "");
+    check("$$\nx\n   $$", "<div class=\"$$\">x</div>", "");
+    check("$$\t\nx\n$$", "<div class=\"$$\">\t\nx</div>", "");
+    check("\t$$x$$", "<pre><code>$$x$$\n</code></pre>", "");
+    check(
+        " \t$$\na\n$$",
+        "<p> \t<span class=\"$$\">\na\n</span></p>",
+        "",
+    );
+    check(" \t%%a\nb%%", "<p> \t%%a\nb%%</p>", "");
+    check(
+        "[^1]\n\n[^1]: $$\n     x",
+        "<p><sup data-footnote-id=\"fnref-1\" id=\"fnref-1\"><a class=\"footnote-link\" href=\"#fn-1\" data-footref=\"1\">1</a></sup></p>\n\n\n|<li data-footnote-id=\"fn-1\" id=\"fn-1\"><div class=\"$$\"> x</div><a class=\"footnote-backref footnote-link\" href=\"#fnref-1\">↩︎</a></li>",
+        "(^1)@0-4, 1:@6-21",
+    );
+    check(
+        "[^1]\n\n[^1]: $$\nx",
+        "<p><sup data-footnote-id=\"fnref-1\" id=\"fnref-1\"><a class=\"footnote-link\" href=\"#fn-1\" data-footref=\"1\">1</a></sup></p>\n\n\n|<li data-footnote-id=\"fn-1\" id=\"fn-1\"><div class=\"$$\">x</div><a class=\"footnote-backref footnote-link\" href=\"#fnref-1\">↩︎</a></li>",
+        "(^1)@0-4, 1:@6-16",
+    );
+}
+
+#[test]
+fn line_endings_behind_maths_in_a_text() {
+    check("$$x$$ \na", "<p><span class=\"$$\">x</span>a</p>", "");
+    check("$$x$$\t\na", "<p><span class=\"$$\">x</span>a</p>", "");
+    check("$$x$$\n a", "<p><span class=\"$$\">x</span> a</p>", "");
+    check(
+        "a$$x$$\n|b|\n|-|",
+        "<p>a<span class=\"$$\">x</span>|b|\n|-|</p>",
+        "",
+    );
+    check(
+        "$$x$$\n \na",
+        "<p><span class=\"$$\">x</span></p>\n<p>a</p>",
+        "",
+    );
+    check("$$x$$\n%%c%%", "<p><span class=\"$$\">x</span></p>", "");
+}
+
+/// In its first line, all of it is too far at the front.
+#[test]
+fn what_is_found_in_a_comment_that_is_a_block() {
+    check("%%[[a]]", "", "%%[[a=a@0-5");
+    check("%% [[a]]", "", "% [[a=a@1-6");
+    check("%%x [[a]]", "", "x [[a=a@2-7");
+    check("   %%[[a]]", "", "   %%=a@0-5");
+    check("%%![[a]]", "", "%%![[a=a@0-6");
+    check("%%#a", "", "#a@0-2");
+    check("%%[^1]", "", "(^1)@0-4");
+    check(
+        "%%^[x]",
+        "\n\n|<li data-footnote-id=\"fn-1\" id=\"fn-1\">x<a class=\"footnote-backref footnote-link\" href=\"#fnref-1\">↩︎</a></li>",
+        "[inline0:@2-3",
+    );
+    check("%%[[a]]\n[[b]]", "", "%%[[a=a@0-5, [[b]]=b@8-13");
+    check("%%[[a]]\n\n%%", "", "%%[[a=a@0-5");
+    check(
+        "x %%[[a]]",
+        "<p>x %%<a class=\"internal-link\" href=\"a\" data-href=\"a\">a</a></p>",
+        "[[a]]=a@4-9",
+    );
+    check("%%[[a]]%%", "<p></p>", "[[a]]=a@2-7");
+    check(
+        "%%x%% [[a]]",
+        "<p> <a class=\"internal-link\" href=\"a\" data-href=\"a\">a</a></p>",
+        "[[a]]=a@6-11",
+    );
+    check(
+        "- %%[[a]]",
+        "<ul>\n<li></li>\n</ul>",
+        "%%[[a=a@2-7, item@0-9",
+    );
+    check("> %%[[a]]", "<blockquote>\n</blockquote>", "%%[[a=a@2-7");
+    check(
+        "- x %%[[a]]\n\n[[b]]",
+        "<ul>\n<li>x %%<a class=\"internal-link\" href=\"a\" data-href=\"a\">a</a></li>\n</ul>\n<p><a class=\"internal-link\" href=\"b\" data-href=\"b\">b</a></p>",
+        "[[a]]=a@6-11, [[b]]=b@13-18, item@0-11",
+    );
+    check(
+        "%%\n^[#a] #b\n%%",
+        "\n\n|<li data-footnote-id=\"fn-1\" id=\"fn-1\"><a class=\"tag\" href=\"#a\">#a</a><a class=\"footnote-backref footnote-link\" href=\"#fnref-1\">↩︎</a></li>",
+        "#b@9-11, #a@5-7, [inline0:@5-7",
+    );
+}
+
+/// They go by their labels, and have a second list.
+#[test]
+fn references_in_footnotes_with_their_text() {
+    check(
+        "^[[^1]]",
+        "<p><sup data-footnote-id=\"fnref-1\" id=\"fnref-1\"><a class=\"footnote-link\" href=\"#fn-1\" data-footref=\"[inline0\">1</a></sup></p>\n\n\n|<li data-footnote-id=\"fn-1\" id=\"fn-1\"><sup id=\"fnref-1\"><a href=\"#fn-1\">1</a></sup><a class=\"footnote-backref footnote-link\" href=\"#fnref-1\">↩︎</a></li>",
+        "[inline0:@2-6",
+    );
+    check(
+        "^[[^A]]",
+        "<p><sup data-footnote-id=\"fnref-1\" id=\"fnref-1\"><a class=\"footnote-link\" href=\"#fn-1\" data-footref=\"[inline0\">1</a></sup></p>\n\n\n|<li data-footnote-id=\"fn-1\" id=\"fn-1\"><sup id=\"fnref-a\"><a href=\"#fn-a\">A</a></sup><a class=\"footnote-backref footnote-link\" href=\"#fnref-1\">↩︎</a></li>",
+        "[inline0:@2-6",
+    );
+    check(
+        "^[[^1][^1]]",
+        "<p><sup data-footnote-id=\"fnref-1\" id=\"fnref-1\"><a class=\"footnote-link\" href=\"#fn-1\" data-footref=\"[inline0\">1</a></sup></p>\n\n\n|<li data-footnote-id=\"fn-1\" id=\"fn-1\"><sup id=\"fnref-1\"><a href=\"#fn-1\">1</a></sup><sup id=\"fnref-1\"><a href=\"#fn-1\">1</a></sup><a class=\"footnote-backref footnote-link\" href=\"#fnref-1\">↩︎</a></li>",
+        "[inline0:@2-10",
+    );
+    check(
+        "^[[x [^1]](b)]",
+        "<p><sup data-footnote-id=\"fnref-1\" id=\"fnref-1\"><a class=\"footnote-link\" href=\"#fn-1\" data-footref=\"[inline0\">1</a></sup></p>\n\n\n|<li data-footnote-id=\"fn-1\" id=\"fn-1\"><a href=\"b\" data-href=\"b\" class=\"internal-link\">x <sup id=\"fnref-1\"></sup></a><a href=\"#fn-1\">1</a><a class=\"footnote-backref footnote-link\" href=\"#fnref-1\">↩︎</a></li>",
+        "[x [^1]](b)=x @2-13, [inline0:@2-13",
+    );
+    check(
+        "^[[^1]]\n\n[^1]: d",
+        "<p><sup data-footnote-id=\"fnref-1\" id=\"fnref-1\"><a class=\"footnote-link\" href=\"#fn-1\" data-footref=\"[inline0\">1</a></sup></p>\n\n\n|<li data-footnote-id=\"fn-1\" id=\"fn-1\"><sup id=\"fnref-1\"><a href=\"#fn-1\">1</a></sup><a class=\"footnote-backref footnote-link\" href=\"#fnref-1\">↩︎</a></li>\n<div class=\"footnotes\">\n<hr>\n<ol>\n<li id=\"fn-1\">d<a href=\"#fnref-1\" class=\"footnote-backref\">↩</a></li>\n</ol>\n</div>",
+        "[inline0:@2-6, 1:@9-16",
+    );
+    check(
+        "^[[^1]] [^1]\n\n[^1]: d",
+        "<p><sup data-footnote-id=\"fnref-1\" id=\"fnref-1\"><a class=\"footnote-link\" href=\"#fn-1\" data-footref=\"[inline0\">1</a></sup> <sup data-footnote-id=\"fnref-2\" id=\"fnref-2\"><a class=\"footnote-link\" href=\"#fn-2\" data-footref=\"1\">2</a></sup></p>\n\n\n|<li data-footnote-id=\"fn-1\" id=\"fn-1\"><sup id=\"fnref-1\"><a href=\"#fn-1\">1</a></sup><a class=\"footnote-backref footnote-link\" href=\"#fnref-1\">↩︎</a></li>\n<li data-footnote-id=\"fn-2\" id=\"fn-2\"><p>d<a class=\"footnote-backref footnote-link\" href=\"#fnref-2\">↩︎</a></p></li>\n<div class=\"footnotes\">\n<hr>\n<ol>\n<li id=\"fn-1\">d<a class=\"footnote-backref footnote-link\" href=\"#fnref-2\">↩︎</a><a href=\"#fnref-1\" class=\"footnote-backref\">↩</a></li>\n</ol>\n</div>",
+        "(^1)@8-12, [inline0:@2-6, 1:@14-21",
+    );
+    check(
+        "^[a [^1]] b [^1] c ^[d]\n\n[^1]: e",
+        "<p><sup data-footnote-id=\"fnref-1\" id=\"fnref-1\"><a class=\"footnote-link\" href=\"#fn-1\" data-footref=\"[inline0\">1</a></sup> b <sup data-footnote-id=\"fnref-2\" id=\"fnref-2\"><a class=\"footnote-link\" href=\"#fn-2\" data-footref=\"1\">2</a></sup> c <sup data-footnote-id=\"fnref-3\" id=\"fnref-3\"><a class=\"footnote-link\" href=\"#fn-3\" data-footref=\"[inline2\">3</a></sup></p>\n\n\n|<li data-footnote-id=\"fn-1\" id=\"fn-1\">a <sup id=\"fnref-1\"><a href=\"#fn-1\">1</a></sup><a class=\"footnote-backref footnote-link\" href=\"#fnref-1\">↩︎</a></li>\n<li data-footnote-id=\"fn-2\" id=\"fn-2\"><p>e<a class=\"footnote-backref footnote-link\" href=\"#fnref-2\">↩︎</a></p></li>\n<li data-footnote-id=\"fn-3\" id=\"fn-3\">d<a class=\"footnote-backref footnote-link\" href=\"#fnref-3\">↩︎</a></li>\n<div class=\"footnotes\">\n<hr>\n<ol>\n<li id=\"fn-1\">e<a class=\"footnote-backref footnote-link\" href=\"#fnref-2\">↩︎</a><a href=\"#fnref-1\" class=\"footnote-backref\">↩</a></li>\n</ol>\n</div>",
+        "(^1)@12-16, [inline0:@2-8, [inline2:@21-22, 1:@25-32",
+    );
+    check(
+        "^[[^A]]\n\n[^a]: d",
+        "<p><sup data-footnote-id=\"fnref-1\" id=\"fnref-1\"><a class=\"footnote-link\" href=\"#fn-1\" data-footref=\"[inline0\">1</a></sup></p>\n\n\n|<li data-footnote-id=\"fn-1\" id=\"fn-1\"><sup id=\"fnref-a\"><a href=\"#fn-a\">A</a></sup><a class=\"footnote-backref footnote-link\" href=\"#fnref-1\">↩︎</a></li>\n<div class=\"footnotes\">\n<hr>\n<ol>\n<li id=\"fn-a\">d<a href=\"#fnref-a\" class=\"footnote-backref\">↩</a></li>\n</ol>\n</div>",
+        "[inline0:@2-6, a:@9-16",
+    );
+    check(
+        "^[[^1]]\n\n[^1]: d [^2]\n[^2]: e",
+        "<p><sup data-footnote-id=\"fnref-1\" id=\"fnref-1\"><a class=\"footnote-link\" href=\"#fn-1\" data-footref=\"[inline0\">1</a></sup></p>\n\n\n|<li data-footnote-id=\"fn-1\" id=\"fn-1\"><sup id=\"fnref-1\"><a href=\"#fn-1\">1</a></sup><a class=\"footnote-backref footnote-link\" href=\"#fnref-1\">↩︎</a></li>\n<li data-footnote-id=\"fn-2\" id=\"fn-2\"><p>e<a class=\"footnote-backref footnote-link\" href=\"#fnref-2\">↩︎</a></p></li>\n<div class=\"footnotes\">\n<hr>\n<ol>\n<li id=\"fn-1\">d <sup data-footnote-id=\"fnref-2\" id=\"fnref-2\"><a class=\"footnote-link\" href=\"#fn-2\" data-footref=\"2\">2</a></sup><a href=\"#fnref-1\" class=\"footnote-backref\">↩</a></li>\n</ol>\n</div>",
+        "(^2)@17-21, [inline0:@2-6, 1:@9-21, 2:@22-29",
+    );
+    check(
+        "[^1]\n\n[^1]: d ^[[^2]]\n[^2]: e",
+        "<p><sup data-footnote-id=\"fnref-1\" id=\"fnref-1\"><a class=\"footnote-link\" href=\"#fn-1\" data-footref=\"1\">1</a></sup></p>\n\n\n|<li data-footnote-id=\"fn-1\" id=\"fn-1\"><p>d <sup data-footnote-id=\"fnref-2\" id=\"fnref-2\"><a class=\"footnote-link\" href=\"#fn-2\" data-footref=\"[inline1\">2</a></sup><a class=\"footnote-backref footnote-link\" href=\"#fnref-1\">↩︎</a></p></li>\n<li data-footnote-id=\"fn-2\" id=\"fn-2\"><sup id=\"fnref-2\"><a href=\"#fn-2\">2</a></sup><a class=\"footnote-backref footnote-link\" href=\"#fnref-2\">↩︎</a></li>\n<div class=\"footnotes\">\n<hr>\n<ol>\n<li id=\"fn-2\">e<a href=\"#fnref-2\" class=\"footnote-backref\">↩</a></li>\n</ol>\n</div>",
+        "(^1)@0-4, 1:@6-21, [inline1:@16-20, 2:@22-29",
+    );
+    check(
+        "^[^[^[x]]]",
+        "<p><sup data-footnote-id=\"fnref-1\" id=\"fnref-1\"><a class=\"footnote-link\" href=\"#fn-1\" data-footref=\"[inline0\">1</a></sup></p>\n\n\n|<li data-footnote-id=\"fn-1\" id=\"fn-1\"><sup id=\"fnref-1\"><a href=\"#fn-1\">1</a></sup><a class=\"footnote-backref footnote-link\" href=\"#fnref-1\">↩︎</a></li>\n<div class=\"footnotes\">\n<hr>\n<ol>\n<li id=\"fn-1\"><sup id=\"fnref-2\"><a href=\"#fn-2\">2</a></sup><a href=\"#fnref-1\" class=\"footnote-backref\">↩</a></li>\n</ol>\n</div>",
+        "[inline0:@2-9",
+    );
+    check(
+        "^[a ^[[^1]] b]\n\n[^1]: d",
+        "<p><sup data-footnote-id=\"fnref-1\" id=\"fnref-1\"><a class=\"footnote-link\" href=\"#fn-1\" data-footref=\"[inline0\">1</a></sup></p>\n\n\n|<li data-footnote-id=\"fn-1\" id=\"fn-1\">a <sup id=\"fnref-2\"><a href=\"#fn-2\">2</a></sup> b<a class=\"footnote-backref footnote-link\" href=\"#fnref-1\">↩︎</a></li>\n<div class=\"footnotes\">\n<hr>\n<ol>\n<li id=\"fn-2\"><sup id=\"fnref-1\"><a href=\"#fn-1\">1</a></sup><a href=\"#fnref-2\" class=\"footnote-backref\">↩</a></li>\n</ol>\n</div>",
+        "[inline0:@2-13, 1:@16-23",
+    );
+    check(
+        "^[[a ^[x]](b)]",
+        "<p><sup data-footnote-id=\"fnref-1\" id=\"fnref-1\"><a class=\"footnote-link\" href=\"#fn-1\" data-footref=\"[inline0\">1</a></sup></p>\n\n\n|<li data-footnote-id=\"fn-1\" id=\"fn-1\"><a href=\"b\" data-href=\"b\" class=\"internal-link\">a <sup id=\"fnref-1\"></sup></a><a href=\"#fn-1\">1</a><a class=\"footnote-backref footnote-link\" href=\"#fnref-1\">↩︎</a></li>\n<div class=\"footnotes\">\n<hr>\n<ol>\n<li id=\"fn-1\">x<a href=\"#fnref-1\" class=\"footnote-backref\">↩</a></li>\n</ol>\n</div>",
+        "[a ^[x]](b)=a x@2-13, [inline0:@2-13",
+    );
+    check(
+        "^[^[a]]\n\n[^01]: c",
+        "<p><sup data-footnote-id=\"fnref-1\" id=\"fnref-1\"><a class=\"footnote-link\" href=\"#fn-1\" data-footref=\"[inline0\">1</a></sup></p>\n\n\n|<li data-footnote-id=\"fn-1\" id=\"fn-1\"><sup id=\"fnref-1\"><a href=\"#fn-1\">1</a></sup><a class=\"footnote-backref footnote-link\" href=\"#fnref-1\">↩︎</a></li>\n<div class=\"footnotes\">\n<hr>\n<ol>\n<li id=\"fn-1\">a<a href=\"#fnref-1\" class=\"footnote-backref\">↩</a></li>\n</ol>\n</div>",
+        "[inline0:@2-6, 01:@9-17",
+    );
+    check(
+        "^[^[a]]\n\n[^1]: c\n[^2]: d",
+        "<p><sup data-footnote-id=\"fnref-1\" id=\"fnref-1\"><a class=\"footnote-link\" href=\"#fn-1\" data-footref=\"[inline0\">1</a></sup></p>\n\n\n|<li data-footnote-id=\"fn-1\" id=\"fn-1\"><sup id=\"fnref-3\"><a href=\"#fn-3\">3</a></sup><a class=\"footnote-backref footnote-link\" href=\"#fnref-1\">↩︎</a></li>\n<div class=\"footnotes\">\n<hr>\n<ol>\n<li id=\"fn-3\">a<a href=\"#fnref-3\" class=\"footnote-backref\">↩</a></li>\n</ol>\n</div>",
+        "[inline0:@2-6, 1:@9-16, 2:@17-24",
+    );
+    check(
+        "^[[^1]]\n\n[^1]: a\n[^1]: b",
+        "<p><sup data-footnote-id=\"fnref-1\" id=\"fnref-1\"><a class=\"footnote-link\" href=\"#fn-1\" data-footref=\"[inline0\">1</a></sup></p>\n\n\n|<li data-footnote-id=\"fn-1\" id=\"fn-1\"><sup id=\"fnref-1\"><a href=\"#fn-1\">1</a></sup><a class=\"footnote-backref footnote-link\" href=\"#fnref-1\">↩︎</a></li>\n<div class=\"footnotes\">\n<hr>\n<ol>\n<li id=\"fn-1\">a<a href=\"#fnref-1\" class=\"footnote-backref\">↩</a></li>\n</ol>\n</div>",
+        "[inline0:@2-6, 1:@9-16, 1:@17-24",
+    );
+    check(
+        "^[[^é b]]",
+        "<p><sup data-footnote-id=\"fnref-1\" id=\"fnref-1\"><a class=\"footnote-link\" href=\"#fn-1\" data-footref=\"[inline0\">1</a></sup></p>\n\n\n|<li data-footnote-id=\"fn-1\" id=\"fn-1\">[^é b]<a class=\"footnote-backref footnote-link\" href=\"#fnref-1\">↩︎</a></li>",
+        "[inline0:@2-8",
+    );
+    check(
+        "^[[^<b>]]\n\n[^<b>]: x",
+        "<p><sup data-footnote-id=\"fnref-1\" id=\"fnref-1\"><a class=\"footnote-link\" href=\"#fn-1\" data-footref=\"[inline0\">1</a></sup></p>\n\n\n|<li data-footnote-id=\"fn-1\" id=\"fn-1\"><sup id=\"fnref-&lt;b&gt;\"><a href=\"#fn-&lt;b&gt;\">&lt;b&gt;</a></sup><a class=\"footnote-backref footnote-link\" href=\"#fnref-1\">↩︎</a></li>\n<div class=\"footnotes\">\n<hr>\n<ol>\n<li id=\"fn-&lt;b&gt;\">x<a href=\"#fnref-%3Cb%3E\" class=\"footnote-backref\">↩</a></li>\n</ol>\n</div>",
+        "[inline0:@2-8, <b>:@11-20",
+    );
+    check(
+        "^[[^1] [^2]] [^2]\n\n[^1]: d\n[^2]: e",
+        "<p><sup data-footnote-id=\"fnref-1\" id=\"fnref-1\"><a class=\"footnote-link\" href=\"#fn-1\" data-footref=\"[inline0\">1</a></sup> <sup data-footnote-id=\"fnref-2\" id=\"fnref-2\"><a class=\"footnote-link\" href=\"#fn-2\" data-footref=\"2\">2</a></sup></p>\n\n\n|<li data-footnote-id=\"fn-1\" id=\"fn-1\"><sup id=\"fnref-1\"><a href=\"#fn-1\">1</a></sup> <sup id=\"fnref-2\"><a href=\"#fn-2\">2</a></sup><a class=\"footnote-backref footnote-link\" href=\"#fnref-1\">↩︎</a></li>\n<li data-footnote-id=\"fn-2\" id=\"fn-2\"><p>e<a class=\"footnote-backref footnote-link\" href=\"#fnref-2\">↩︎</a></p></li>\n<div class=\"footnotes\">\n<hr>\n<ol>\n<li id=\"fn-1\">d<a href=\"#fnref-1\" class=\"footnote-backref\">↩</a></li>\n<li id=\"fn-2\">e<a class=\"footnote-backref footnote-link\" href=\"#fnref-2\">↩︎</a><a href=\"#fnref-2\" class=\"footnote-backref\">↩</a></li>\n</ol>\n</div>",
+        "(^2)@13-17, [inline0:@2-11, 1:@19-26, 2:@27-34",
+    );
+    check(
+        "^[[^1]] [^2]\n\n[^2]: d\n[^1]: e",
+        "<p><sup data-footnote-id=\"fnref-1\" id=\"fnref-1\"><a class=\"footnote-link\" href=\"#fn-1\" data-footref=\"[inline0\">1</a></sup> <sup data-footnote-id=\"fnref-2\" id=\"fnref-2\"><a class=\"footnote-link\" href=\"#fn-2\" data-footref=\"2\">2</a></sup></p>\n\n\n|<li data-footnote-id=\"fn-1\" id=\"fn-1\"><sup id=\"fnref-1\"><a href=\"#fn-1\">1</a></sup><a class=\"footnote-backref footnote-link\" href=\"#fnref-1\">↩︎</a></li>\n<li data-footnote-id=\"fn-2\" id=\"fn-2\"><p>d<a class=\"footnote-backref footnote-link\" href=\"#fnref-2\">↩︎</a></p></li>\n<div class=\"footnotes\">\n<hr>\n<ol>\n<li id=\"fn-1\">e<a href=\"#fnref-1\" class=\"footnote-backref\">↩</a></li>\n</ol>\n</div>",
+        "(^2)@8-12, [inline0:@2-6, 2:@14-21, 1:@22-29",
+    );
+}
+
+#[test]
+fn wikilinks_that_start_with_a_bracket() {
+    check(
+        "[[]]]",
+        "<p><a class=\"internal-link\" href=\"]\" data-href=\"]\">]</a></p>",
+        "[[]]]=]@0-5",
+    );
+    check(
+        "[[]]]]",
+        "<p><a class=\"internal-link\" href=\"]\" data-href=\"]\">]</a>]</p>",
+        "[[]]]=]@0-5",
+    );
+    check(
+        "[[]]]a",
+        "<p><a class=\"internal-link\" href=\"]\" data-href=\"]\">]</a>a</p>",
+        "[[]]]=]@0-5",
+    );
+    check(
+        "![[]]]",
+        "<p><span class=\"internal-embed is-loaded file-embed mod-empty\" src=\"]\" alt=\"]\">“]” is not created yet. Click to create.</span></p>",
+        "![[]]]=]@0-6",
+    );
+    check(
+        "[[]b]]]",
+        "<p><a class=\"internal-link\" href=\"]b\" data-href=\"]b\">]b</a>]</p>",
+        "[[]b]]=]b@0-6",
+    );
+    check(
+        "[[a]]]",
+        "<p><a class=\"internal-link\" href=\"a\" data-href=\"a\">a</a>]</p>",
+        "[[a]]=a@0-5",
+    );
+    check(
+        "[[[]]]",
+        "<p><a class=\"internal-link\" href=\"[\" data-href=\"[\">[</a>]</p>",
+        "[[[]]=[@0-5",
+    );
+    check(
+        "[[a|b]]]",
+        "<p><a class=\"internal-link\" href=\"a\" data-href=\"a\" aria-label=\"a\" data-tooltip-position=\"top\">b</a>]</p>",
+        "[[a|b]]=b@0-7",
+    );
+    check(
+        "[[|]]]",
+        "<p><a class=\"internal-link\" href=\"|\" data-href=\"|\">|</a>]</p>",
+        "[[|]]=|@0-5",
+    );
+    check(
+        "[[]]](b)",
+        "<p><a class=\"internal-link\" href=\"]\" data-href=\"]\">]</a>(b)</p>",
+        "[[]]]=]@0-5",
+    );
+}
+
+/// A task without a paragraph ends with its last block.
+#[test]
+fn ends_of_items() {
+    check(
+        "- [x] # a\n\n- z",
+        "<ul class=\"contains-task-list\">\n<li class=\"task-list-item is-checked\" data-task=\"x\">\n<input class=\"task-list-item-checkbox\" type=\"checkbox\" checked=\"\">\n<h1 data-heading=\"a\">a</h1>\n</li>\n<li>\n<p>z</p>\n</li>\n</ul>",
+        "item@0-9, item@11-14",
+    );
+    check(
+        "- # a\n\n- z",
+        "<ul>\n<li>\n<h1 data-heading=\"a\">a</h1>\n</li>\n<li>\n<p>z</p>\n</li>\n</ul>",
+        "item@0-6, item@7-10",
+    );
+    check(
+        "- [x] > a\n\n- z",
+        "<ul class=\"contains-task-list\">\n<li class=\"task-list-item is-checked\" data-task=\"x\">\n<input class=\"task-list-item-checkbox\" type=\"checkbox\" checked=\"\">\n<blockquote>\n<p>a</p>\n</blockquote>\n</li>\n<li>\n<p>z</p>\n</li>\n</ul>",
+        "item@0-9, item@11-14",
+    );
+    check(
+        "- > a\n\n- z",
+        "<ul>\n<li>\n<blockquote>\n<p>a</p>\n</blockquote>\n</li>\n<li>\n<p>z</p>\n</li>\n</ul>",
+        "item@0-6, item@7-10",
+    );
+    check(
+        "- [x] ***\n\n- z",
+        "<ul class=\"contains-task-list\">\n<li class=\"task-list-item is-checked\" data-task=\"x\">\n<input class=\"task-list-item-checkbox\" type=\"checkbox\" checked=\"\">\n<hr>\n</li>\n<li>\n<p>z</p>\n</li>\n</ul>",
+        "item@0-9, item@11-14",
+    );
+    check(
+        "- [x] a\n\n- z",
+        "<ul class=\"contains-task-list\">\n<li class=\"task-list-item is-checked\" data-task=\"x\">\n<p><input class=\"task-list-item-checkbox\" type=\"checkbox\" checked=\"\">a</p>\n</li>\n<li>\n<p>z</p>\n</li>\n</ul>",
+        "item@0-8, item@9-12",
+    );
+    check(
+        "- [x] [a]: b\n\n- z",
+        "<ul class=\"contains-task-list\">\n<li class=\"task-list-item is-checked\" data-task=\"x\">\n<input class=\"task-list-item-checkbox\" type=\"checkbox\" checked=\"\">\n</li>\n<li>\n<p>z</p>\n</li>\n</ul>",
+        "item@0-12, item@14-17",
+    );
+    check(
+        "- [x] ```\n\n- z",
+        "<ul class=\"contains-task-list\">\n<li class=\"task-list-item is-checked\" data-task=\"x\">\n<input class=\"task-list-item-checkbox\" type=\"checkbox\" checked=\"\">\n<pre><code></code></pre>\n</li>\n<li>\n<p>z</p>\n</li>\n</ul>",
+        "item@0-10, item@11-14",
+    );
+}
+
+#[test]
+fn white_space_before_the_list_of_footnotes() {
+    check(
+        "%%^[a]",
+        "\n\n|<li data-footnote-id=\"fn-1\" id=\"fn-1\">a<a class=\"footnote-backref footnote-link\" href=\"#fnref-1\">↩︎</a></li>",
+        "[inline0:@2-3",
+    );
+    check(
+        "%%\n^[a]\n%%",
+        "\n\n|<li data-footnote-id=\"fn-1\" id=\"fn-1\">a<a class=\"footnote-backref footnote-link\" href=\"#fnref-1\">↩︎</a></li>",
+        "[inline0:@5-6",
+    );
+    check(
+        "%%^[a]%%\nb",
+        "<p>\nb</p>\n\n\n|<li data-footnote-id=\"fn-1\" id=\"fn-1\">a<a class=\"footnote-backref footnote-link\" href=\"#fnref-1\">↩︎</a></li>",
+        "[inline0:@4-5",
+    );
+    check(
+        "[a]: b\n[^1]: ^[x]\n[c]: d",
+        "\n\n|<li data-footnote-id=\"fn-1\" id=\"fn-1\">x<a class=\"footnote-backref footnote-link\" href=\"#fnref-1\">↩︎</a></li>",
+        "1:@7-17, [inline0:@15-16",
+    );
+    check(
+        "%%^[]%%",
+        "<p></p>\n\n\n|<li data-footnote-id=\"fn-1\" id=\"fn-1\"><a class=\"footnote-backref footnote-link\" href=\"#fnref-1\">↩︎</a></li>",
+        "(^)@2-5",
+    );
+    check(
+        "---\na: 1\n---\n%%^[a]\n",
+        "<pre class=\"frontmatter language-yaml\" style=\"display: none;\"><code class=\"language-yaml is-loaded\">a: 1</code></pre>\n\n\n|<li data-footnote-id=\"fn-1\" id=\"fn-1\">a<a class=\"footnote-backref footnote-link\" href=\"#fnref-1\">↩︎</a></li>",
+        "[inline0:@15-16",
+    );
+}
+
+#[test]
+fn texts_of_links_with_images() {
+    check(
+        "[![h](a)](m)",
+        "<p><a href=\"m\" data-href=\"m\" class=\"internal-link\"><span class=\"internal-embed is-loaded file-embed mod-empty\" src=\"a\" alt=\"h\">“a” is not created yet. Click to create.</span></a></p>",
+        "[![h](a)](m)=a@0-12, ![h](a)=h@1-8",
+    );
+    check(
+        "[![h]](m)",
+        "<p><a href=\"m\" data-href=\"m\" class=\"internal-link\">![h]</a></p>",
+        "[![h]](m)=h@0-9",
+    );
+    check(
+        "[![h][]](m)",
+        "<p><a href=\"m\" data-href=\"m\" class=\"internal-link\">![h][]</a></p>",
+        "[![h][]](m)=h@0-11",
+    );
+    check(
+        "[![h]](m)\n\n[h]: z\n\n[x]: https://a.bc",
+        "<p><a href=\"m\" data-href=\"m\" class=\"internal-link\"><img src=\"z\" alt=\"h\" referrerpolicy=\"no-referrer\"></a></p>",
+        "[![h]](m)=h@0-9",
+    );
+    check(
+        "[![[N#c]]](m)",
+        "<p><a href=\"m\" data-href=\"m\" class=\"internal-link\"><span class=\"internal-embed is-loaded file-embed mod-empty\" src=\"N#c\" alt=\"N &gt; c\">“N#c” is not created yet. Click to create.</span></a></p>",
+        "[![[N#c]]](m)=N#c@0-13, ![[N#c]]=N > c@1-9",
+    );
+    check(
+        "[![[N|b]]](m)",
+        "<p><a href=\"m\" data-href=\"m\" class=\"internal-link\"><span class=\"internal-embed is-loaded file-embed mod-empty\" src=\"N\" alt=\"b\">“N” is not created yet. Click to create.</span></a></p>",
+        "[![[N|b]]](m)=N@0-13, ![[N|b]]=b@1-9",
+    );
+    check(
+        "[![h](https://a.bc)](m)",
+        "<p><a href=\"m\" data-href=\"m\" class=\"internal-link\"><img src=\"https://a.bc\" alt=\"h\" referrerpolicy=\"no-referrer\"></a></p>",
+        "[![h](https://a.bc)](m)=h@0-23",
+    );
+    check(
+        "[![](a%20b)](m)",
+        "<p><a href=\"m\" data-href=\"m\" class=\"internal-link\"><span class=\"internal-embed is-loaded file-embed mod-empty\" src=\"a b\">“a b” is not created yet. Click to create.</span></a></p>",
+        "[![](a%20b)](m)=a b@0-15, ![](a%20b)=@1-11",
+    );
+}
+
+#[test]
+fn titles_and_texts_of_images_without_white_space_around() {
+    check(
+        "[x](a \" \")",
+        "<p><a href=\"a\" data-href=\"a\" class=\"internal-link\" title=\"\">x</a></p>",
+        "[x](a \" \")=x@0-10",
+    );
+    check(
+        "[x](a \"  b  \")",
+        "<p><a href=\"a\" data-href=\"a\" class=\"internal-link\" title=\"b\">x</a></p>",
+        "[x](a \"  b  \")=x@0-14",
+    );
+    check(
+        "[x](https://a.bc \"\ta\")",
+        "<p><a href=\"https://a.bc\" title=\"a\" aria-label=\"https://a.bc\" data-tooltip-position=\"top\">x</a></p>",
+        "",
+    );
+    check(
+        "![x](https://a.bc \" \")",
+        "<p><img src=\"https://a.bc\" alt=\"x\" title=\"\" referrerpolicy=\"no-referrer\"></p>",
+        "",
+    );
+    check(
+        "![x](https://a.bc \"  b  \")",
+        "<p><img src=\"https://a.bc\" alt=\"x\" title=\"b\" referrerpolicy=\"no-referrer\"></p>",
+        "",
+    );
+    check(
+        "![ ](https://a.bc)",
+        "<p><img src=\"https://a.bc\" alt=\"\" referrerpolicy=\"no-referrer\"></p>",
+        "",
+    );
+    check(
+        "![  a ](https://a.bc)",
+        "<p><img src=\"https://a.bc\" alt=\"a\" referrerpolicy=\"no-referrer\"></p>",
+        "",
+    );
+    check(
+        "![ a|100](https://a.bc)",
+        "<p><img src=\"https://a.bc\" alt=\"a\" width=\"100\" referrerpolicy=\"no-referrer\"></p>",
+        "",
+    );
+}
+
+#[test]
+fn addresses_with_a_colon_in_the_vault() {
+    check(
+        "![x](./a:b)",
+        "<p><span class=\"internal-embed is-loaded file-embed mod-empty\" src=\"./a:b\" alt=\"x\">“./a:b” is not created yet. Click to create.</span></p>",
+        "![x](./a:b)=x@0-11",
+    );
+    check(
+        "![x](../a:b)",
+        "<p><span class=\"internal-embed is-loaded file-embed mod-empty\" src=\"../a:b\" alt=\"x\">“../a:b” is not created yet. Click to create.</span></p>",
+        "![x](../a:b)=x@0-12",
+    );
+    check(
+        "![x](./https://a.bc)",
+        "<p><span class=\"internal-embed is-loaded file-embed mod-empty-attachment\" src=\"./https://a.bc\" alt=\"x\">“./https://a.bc” could not be found.</span></p>",
+        "![x](./https://a.bc)=x@0-20",
+    );
+    check(
+        "![x](.a:b)",
+        "<p><img src=\".a:b\" alt=\"x\" referrerpolicy=\"no-referrer\"></p>",
+        "",
+    );
+    check(
+        "![x](.:a)",
+        "<p><img src=\".:a\" alt=\"x\" referrerpolicy=\"no-referrer\"></p>",
+        "",
+    );
+    check(
+        "![x](./a#b:c)",
+        "<p><span class=\"internal-embed is-loaded file-embed mod-empty\" src=\"./a#b:c\" alt=\"x\">“./a#b:c” is not created yet. Click to create.</span></p>",
+        "![x](./a#b:c)=x@0-13",
+    );
+    check(
+        "[x](./a:b)",
+        "<p><a href=\"./a:b\" data-href=\"./a:b\" class=\"internal-link\">x</a></p>",
+        "[x](./a:b)=x@0-10",
+    );
+    check(
+        "[x](a:b)",
+        "<p><a href=\"a:b\" aria-label=\"a:b\" data-tooltip-position=\"top\">x</a></p>",
+        "",
+    );
+}
+
+#[test]
+fn names_that_start_with_a_dot() {
+    check(
+        "![[.png]]",
+        "<p><span class=\"internal-embed is-loaded file-embed mod-empty\" src=\".png\" alt=\".png\">“.png” is not created yet. Click to create.</span></p>",
+        "![[.png]]=.png@0-9",
+    );
+    check(
+        "![[.a.png]]",
+        "<p><span class=\"internal-embed is-loaded file-embed mod-empty-attachment\" src=\".a.png\" alt=\".a.png\">“.a.png” could not be found.</span></p>",
+        "![[.a.png]]=.a.png@0-11",
+    );
+    check(
+        "![[..png]]",
+        "<p><span class=\"internal-embed is-loaded file-embed mod-empty-attachment\" src=\"..png\" alt=\"..png\">“..png” could not be found.</span></p>",
+        "![[..png]]=..png@0-10",
+    );
+    check(
+        "![[.png#b]]",
+        "<p><span class=\"internal-embed is-loaded file-embed mod-empty\" src=\".png#b\" alt=\".png &gt; b\">“.png#b” is not created yet. Click to create.</span></p>",
+        "![[.png#b]]=.png > b@0-11",
+    );
+    check(
+        "![x](<.2>)",
+        "<p><span class=\"internal-embed is-loaded file-embed mod-empty\" src=\".2\" alt=\"x\">“.2” is not created yet. Click to create.</span></p>",
+        "![x](<.2>)=x@0-10",
+    );
+    check(
+        "![[.md]]",
+        "<p><span class=\"internal-embed is-loaded file-embed mod-empty\" src=\".md\" alt=\".md\">“.md” is not created yet. Click to create.</span></p>",
+        "![[.md]]=.md@0-8",
+    );
+}
+
+#[test]
+fn ids_in_a_list_of_a_footnote() {
+    check("[^1]: - b ^a", "", "1:@0-12, item@6-12, ^a@0-12");
+    check(
+        "- [^1]: - b ^a",
+        "<ul>\n<li></li>\n</ul>",
+        "1:@2-14, item@0-14, item@8-14, ^a@8-14",
+    );
+    check(
+        "[^1]\n\n> - [^1]: - b ^a",
+        "<p><sup data-footnote-id=\"fnref-1\" id=\"fnref-1\"><a class=\"footnote-link\" href=\"#fn-1\" data-footref=\"1\">1</a></sup></p>\n<blockquote>\n<ul>\n<li></li>\n</ul>\n</blockquote>\n\n\n|<li data-footnote-id=\"fn-1\" id=\"fn-1\"><ul>\n<li>b </li>\n</ul><a class=\"footnote-backref footnote-link\" href=\"#fnref-1\">↩︎</a></li>",
+        "(^1)@0-4, 1:@10-22, item@8-22, item@16-22, ^a@6-22, ^a@22-22",
+    );
+}
+
+#[test]
+fn labels_with_white_space_around() {
+    check(
+        "[^\u{a0}1]",
+        "<p><sup><a class=\"footnote-link\" data-footref=\"1\">&nbsp;1</a></sup></p>",
+        "(^\u{a0}1)@0-5",
+    );
+    check(
+        "[^1\u{a0}]",
+        "<p><sup><a class=\"footnote-link\" data-footref=\"1\">1&nbsp;</a></sup></p>",
+        "(^1\u{a0})@0-5",
+    );
+    check(
+        "[^\u{3000}a]",
+        "<p><sup><a class=\"footnote-link\" data-footref=\"a\">\u{3000}a</a></sup></p>",
+        "(^\u{3000}a)@0-5",
+    );
+    check(
+        "[^\u{feff}a]",
+        "<p><sup><a class=\"footnote-link\" data-footref=\"a\">\u{feff}a</a></sup></p>",
+        "(^\u{feff}a)@0-5",
+    );
+    check(
+        "[^\u{3000}a]\n\n[^a]: b",
+        "<p><sup><a class=\"footnote-link\" data-footref=\"a\">\u{3000}a</a></sup></p>",
+        "(^\u{3000}a)@0-5, a:@7-14",
+    );
+}
+
+/// Without strict line breaks, it loses its white space at the start, like any node there.
+#[test]
+fn maths_behind_a_line_break() {
+    assert_eq!(
+        page("a\n$$ x $$", false),
+        "<p>a<br>\n<span class=\"$$\">x </span></p>"
+    );
+    assert_eq!(
+        page("a  \n$$ x $$", false),
+        "<p>a<br>\n<span class=\"$$\">x </span></p>"
+    );
+    assert_eq!(
+        page("a\n$$\tx$$", false),
+        "<p>a<br>\n<span class=\"$$\">x</span></p>"
+    );
+    assert_eq!(
+        page("a\n$$ $$ b", false),
+        "<p>a<br>\n<span class=\"$$\"></span> b</p>"
+    );
+    assert_eq!(
+        page("a\n $$ x $$", false),
+        "<p>a<br>\n<span class=\"$$\"> x </span></p>"
+    );
+    assert_eq!(
+        page("a\n*$$ x $$*", false),
+        "<p>a<br>\n<em><span class=\"$$\"> x </span></em></p>"
+    );
+    assert_eq!(
+        page("a\n%%c%%$$ x $$", false),
+        "<p>a<br>\n<span class=\"$$\"> x </span></p>"
+    );
+    assert_eq!(
+        page("a\n$$\u{a0}x$$", false),
+        "<p>a<br>\n<span class=\"$$\">x</span></p>"
+    );
+}
+
+#[test]
+fn texts_of_links_that_end_with_a_line_ending() {
+    check(
+        "[a\n](b)",
+        "<p><a href=\"b\" data-href=\"b\" class=\"internal-link\">a\n</a></p>",
+        "[a\n](b)=a@0-7",
+    );
+    check(
+        "[a  \n](b)",
+        "<p><a href=\"b\" data-href=\"b\" class=\"internal-link\">a<br>\n</a></p>",
+        "[a  \n](b)=a@0-9",
+    );
+    check(
+        "[\n](b)",
+        "<p><a href=\"b\" data-href=\"b\" class=\"internal-link\">\n</a></p>",
+        "[\n](b)=@0-6",
+    );
+    check(
+        "[\\\n](b)",
+        "<p><a href=\"b\" data-href=\"b\" class=\"internal-link\"><br>\n</a></p>",
+        "[\\\n](b)=@0-7",
+    );
+    check(
+        "[*a*\n](b)",
+        "<p><a href=\"b\" data-href=\"b\" class=\"internal-link\"><em>a</em>\n</a></p>",
+        "[*a*\n](b)=a@0-9",
+    );
+    check(
+        "[\na](b)",
+        "<p><a href=\"b\" data-href=\"b\" class=\"internal-link\">\na</a></p>",
+        "[\na](b)=\na@0-7",
+    );
+    check(
+        "[a\n b](b)",
+        "<p><a href=\"b\" data-href=\"b\" class=\"internal-link\">a\nb</a></p>",
+        "[a\n b](b)=a\n b@0-9",
+    );
+    check(
+        "[ a ](b)",
+        "<p><a href=\"b\" data-href=\"b\" class=\"internal-link\"> a </a></p>",
+        "[ a ](b)= a @0-8",
+    );
+}
+
+#[test]
+fn places_in_the_middle_of_a_character() {
+    check("%%🙂 #a", "", "#a@3-5");
+    check("%%🙂[[a]]", "", "🙂[[a=a@2-7");
+    check("  %%🙂[[a]]", "", "%%🙂[=a@2-7");
+    check(" %%🙂[[a]]", "", "%🙂[[=a@2-7");
+}
+
+/// A text loses its white space also as the first of what is in the next node, but no further in.
+#[test]
+fn first_nodes_behind_a_line_break() {
+    assert_eq!(page("a\n_ b_", false), "<p>a<br>\n<em>b</em></p>");
+    assert_eq!(
+        page("a\n[ b](c)", false),
+        "<p>a<br>\n<a href=\"c\" data-href=\"c\" class=\"internal-link\">b</a></p>"
+    );
+    assert_eq!(page("a\n*&nbsp;b*", false), "<p>a<br>\n<em>b</em></p>");
+    assert_eq!(
+        page("a\n*** b***", false),
+        "<p>a<br>\n<strong><em> b</em></strong></p>"
+    );
+    assert_eq!(
+        page("a\n==_ b_==", false),
+        "<p>a<br>\n<mark data-highlight=\"\"><em> b</em></mark></p>"
+    );
+    assert_eq!(
+        page("a\n*` b`*", false),
+        "<p>a<br>\n<em><code> b</code></em></p>"
+    );
+    assert_eq!(
+        page("a\n*[ b](c)*", false),
+        "<p>a<br>\n<em><a href=\"c\" data-href=\"c\" class=\"internal-link\"> b</a></em></p>"
+    );
+    assert_eq!(
+        page("a\n[* b*](c)", false),
+        "<p>a<br>\n<a href=\"c\" data-href=\"c\" class=\"internal-link\"><em> b</em></a></p>"
+    );
+    assert_eq!(page("a\n*\u{a0}b*", false), "<p>a<br>\n<em>b</em></p>");
+    assert_eq!(
+        page("a\n***\u{a0}b***", false),
+        "<p>a<br>\n<strong><em>&nbsp;b</em></strong></p>"
+    );
+    assert_eq!(page("a\n*%%c%% b*", false), "<p>a<br>\n<em>b</em></p>");
+}
+
+#[test]
+fn texts_of_links_without_spaces_at_line_endings() {
+    check(
+        "[a \nb](c)",
+        "<p><a href=\"c\" data-href=\"c\" class=\"internal-link\">a\nb</a></p>",
+        "[a \nb](c)=a\nb@0-9",
+    );
+    check(
+        "[a\t\nb](c)",
+        "<p><a href=\"c\" data-href=\"c\" class=\"internal-link\">a\nb</a></p>",
+        "[a\t\nb](c)=a\t\nb@0-9",
+    );
+    check(
+        "[ \nb](c)",
+        "<p><a href=\"c\" data-href=\"c\" class=\"internal-link\">\nb</a></p>",
+        "[ \nb](c)=\nb@0-8",
+    );
+    check(
+        "[a \n ](c)",
+        "<p><a href=\"c\" data-href=\"c\" class=\"internal-link\">a\n</a></p>",
+        "[a \n ](c)=a\n @0-9",
+    );
+    check(
+        "[*a \nb*](c)",
+        "<p><a href=\"c\" data-href=\"c\" class=\"internal-link\"><em>a\nb</em></a></p>",
+        "[*a \nb*](c)=a\nb@0-11",
+    );
+}
+
+#[test]
+fn texts_of_links_without_the_size_of_images() {
+    check(
+        "[![x|100](https://a.bc)](c)",
+        "<p><a href=\"c\" data-href=\"c\" class=\"internal-link\"><img src=\"https://a.bc\" alt=\"x\" width=\"100\" referrerpolicy=\"no-referrer\"></a></p>",
+        "[![x|100](https://a.bc)](c)=x@0-27",
+    );
+    check(
+        "[![100](https://a.bc)](c)",
+        "<p><a href=\"c\" data-href=\"c\" class=\"internal-link\"><img src=\"https://a.bc\" alt=\"\" width=\"100\" referrerpolicy=\"no-referrer\"></a></p>",
+        "[![100](https://a.bc)](c)=@0-25",
+    );
+    check(
+        "[![x|y](https://a.bc)](c)",
+        "<p><a href=\"c\" data-href=\"c\" class=\"internal-link\"><img src=\"https://a.bc\" alt=\"x|y\" referrerpolicy=\"no-referrer\"></a></p>",
+        "[![x|y](https://a.bc)](c)=x|y@0-25",
+    );
+    check(
+        "[![x |100](https://a.bc)](c)",
+        "<p><a href=\"c\" data-href=\"c\" class=\"internal-link\"><img src=\"https://a.bc\" alt=\"x\" width=\"100\" referrerpolicy=\"no-referrer\"></a></p>",
+        "[![x |100](https://a.bc)](c)=x @0-28",
+    );
+    check(
+        "[![x|100][d]](c)\n\n[d]: b",
+        "<p><a href=\"c\" data-href=\"c\" class=\"internal-link\"><img src=\"b\" alt=\"x\" width=\"100\" referrerpolicy=\"no-referrer\"></a></p>",
+        "[![x|100][d]](c)=x@0-16",
+    );
+    check(
+        "[![x|100]](c)",
+        "<p><a href=\"c\" data-href=\"c\" class=\"internal-link\">![x|100]</a></p>",
+        "[![x|100]](c)=x@0-13",
+    );
+}
+
+#[test]
+fn ends_of_names_that_are_digits() {
+    check(
+        "![[a.5]]",
+        "<p><span class=\"internal-embed is-loaded file-embed mod-empty\" src=\"a.5\" alt=\"a.5\">“a.5” is not created yet. Click to create.</span></p>",
+        "![[a.5]]=a.5@0-8",
+    );
+    check(
+        "![[b 2.5]]",
+        "<p><span class=\"internal-embed is-loaded file-embed mod-empty\" src=\"b 2.5\" alt=\"b 2.5\">“b 2.5” is not created yet. Click to create.</span></p>",
+        "![[b 2.5]]=b 2.5@0-10",
+    );
+    check(
+        "![[a.5b]]",
+        "<p><span class=\"internal-embed is-loaded file-embed mod-empty-attachment\" src=\"a.5b\" alt=\"a.5b\">“a.5b” could not be found.</span></p>",
+        "![[a.5b]]=a.5b@0-9",
+    );
+    check(
+        "![[a.0x]]",
+        "<p><span class=\"internal-embed is-loaded file-embed mod-empty-attachment\" src=\"a.0x\" alt=\"a.0x\">“a.0x” could not be found.</span></p>",
+        "![[a.0x]]=a.0x@0-9",
+    );
+    check(
+        "![x](a.5)",
+        "<p><span class=\"internal-embed is-loaded file-embed mod-empty\" src=\"a.5\" alt=\"x\">“a.5” is not created yet. Click to create.</span></p>",
+        "![x](a.5)=x@0-9",
+    );
+}
+
+#[test]
+fn lines_of_a_definition_of_a_footnote() {
+    check(
+        "[^1]\n\n[^1]:\nb",
+        "<p><sup data-footnote-id=\"fnref-1\" id=\"fnref-1\"><a class=\"footnote-link\" href=\"#fn-1\" data-footref=\"1\">1</a></sup></p>\n<p>b</p>\n\n\n|<li data-footnote-id=\"fn-1\" id=\"fn-1\"><a class=\"footnote-backref footnote-link\" href=\"#fnref-1\">↩︎</a></li>",
+        "(^1)@0-4, 1:@6-11",
+    );
+    check(
+        "[^1]\n\n[^1]: \nb",
+        "<p><sup data-footnote-id=\"fnref-1\" id=\"fnref-1\"><a class=\"footnote-link\" href=\"#fn-1\" data-footref=\"1\">1</a></sup></p>\n\n\n|<li data-footnote-id=\"fn-1\" id=\"fn-1\"><p>b<a class=\"footnote-backref footnote-link\" href=\"#fnref-1\">↩︎</a></p></li>",
+        "(^1)@0-4, 1:@6-14",
+    );
+    check(
+        "[^1]\n\n[^1]:\n\n    b",
+        "<p><sup data-footnote-id=\"fnref-1\" id=\"fnref-1\"><a class=\"footnote-link\" href=\"#fn-1\" data-footref=\"1\">1</a></sup></p>\n\n\n|<li data-footnote-id=\"fn-1\" id=\"fn-1\"><p>b<a class=\"footnote-backref footnote-link\" href=\"#fnref-1\">↩︎</a></p></li>",
+        "(^1)@0-4, 1:@6-18",
+    );
+    check(
+        "[^1]\n\n[^1]:\n    ",
+        "<p><sup data-footnote-id=\"fnref-1\" id=\"fnref-1\"><a class=\"footnote-link\" href=\"#fn-1\" data-footref=\"1\">1</a></sup></p>\n\n\n|<li data-footnote-id=\"fn-1\" id=\"fn-1\"><a class=\"footnote-backref footnote-link\" href=\"#fnref-1\">↩︎</a></li>",
+        "(^1)@0-4, 1:@6-11",
+    );
+    check(
+        "[^1]\n\n[^1]:\n\t ",
+        "<p><sup data-footnote-id=\"fnref-1\" id=\"fnref-1\"><a class=\"footnote-link\" href=\"#fn-1\" data-footref=\"1\">1</a></sup></p>\n\n\n|<li data-footnote-id=\"fn-1\" id=\"fn-1\"><a class=\"footnote-backref footnote-link\" href=\"#fnref-1\">↩︎</a></li>",
+        "(^1)@0-4, 1:@6-14",
+    );
+    check(
+        "[^1]\n\n[^1]: b\n    \nc",
+        "<p><sup data-footnote-id=\"fnref-1\" id=\"fnref-1\"><a class=\"footnote-link\" href=\"#fn-1\" data-footref=\"1\">1</a></sup></p>\n<p>c</p>\n\n\n|<li data-footnote-id=\"fn-1\" id=\"fn-1\"><p>b<a class=\"footnote-backref footnote-link\" href=\"#fnref-1\">↩︎</a></p></li>",
+        "(^1)@0-4, 1:@6-13",
+    );
+    check(
+        "[^1]\n\n[^1]: b\n     \nc",
+        "<p><sup data-footnote-id=\"fnref-1\" id=\"fnref-1\"><a class=\"footnote-link\" href=\"#fn-1\" data-footref=\"1\">1</a></sup></p>\n\n\n|<li data-footnote-id=\"fn-1\" id=\"fn-1\"><p>b</p><p>c<a class=\"footnote-backref footnote-link\" href=\"#fnref-1\">↩︎</a></p></li>",
+        "(^1)@0-4, 1:@6-21",
+    );
+    check(
+        "[^1]\n\n[^1]: b\n\u{a0}\nc",
+        "<p><sup data-footnote-id=\"fnref-1\" id=\"fnref-1\"><a class=\"footnote-link\" href=\"#fn-1\" data-footref=\"1\">1</a></sup></p>\n\n\n|<li data-footnote-id=\"fn-1\" id=\"fn-1\"><p>b</p><p>&nbsp;\nc<a class=\"footnote-backref footnote-link\" href=\"#fnref-1\">↩︎</a></p></li>",
+        "(^1)@0-4, 1:@6-17",
+    );
+    check(
+        "[^1]\n\n[^1]: b\n     \n",
+        "<p><sup data-footnote-id=\"fnref-1\" id=\"fnref-1\"><a class=\"footnote-link\" href=\"#fn-1\" data-footref=\"1\">1</a></sup></p>\n\n\n|<li data-footnote-id=\"fn-1\" id=\"fn-1\"><p>b<a class=\"footnote-backref footnote-link\" href=\"#fnref-1\">↩︎</a></p></li>",
+        "(^1)@0-4, 1:@6-19",
+    );
+    check(
+        "[^1]\n\n[^1]:```\n    a",
+        "<p><sup data-footnote-id=\"fnref-1\" id=\"fnref-1\"><a class=\"footnote-link\" href=\"#fn-1\" data-footref=\"1\">1</a></sup></p>\n\n\n|<li data-footnote-id=\"fn-1\" id=\"fn-1\"><pre><code>a\n</code></pre><a class=\"footnote-backref footnote-link\" href=\"#fnref-1\">↩︎</a></li>",
+        "(^1)@0-4, 1:@6-20",
+    );
+    check(
+        "[^1]\n\n[^1]: ```\n    a\n",
+        "<p><sup data-footnote-id=\"fnref-1\" id=\"fnref-1\"><a class=\"footnote-link\" href=\"#fn-1\" data-footref=\"1\">1</a></sup></p>\n\n\n|<li data-footnote-id=\"fn-1\" id=\"fn-1\"><pre><code>a\n\n</code></pre><a class=\"footnote-backref footnote-link\" href=\"#fnref-1\">↩︎</a></li>",
+        "(^1)@0-4, 1:@6-21",
+    );
+}
+
+#[test]
+fn tables_below_a_definition_of_a_footnote() {
+    check(
+        "[^1]\n\n[^1]:\na|b\n-|-",
+        "<p><sup data-footnote-id=\"fnref-1\" id=\"fnref-1\"><a class=\"footnote-link\" href=\"#fn-1\" data-footref=\"1\">1</a></sup></p>\n<table>\n<thead>\n<tr>\n<th>a</th>\n<th>b</th>\n</tr>\n</thead>\n</table>\n\n\n|<li data-footnote-id=\"fn-1\" id=\"fn-1\"><a class=\"footnote-backref footnote-link\" href=\"#fnref-1\">↩︎</a></li>",
+        "(^1)@0-4, 1:@6-11",
+    );
+    check(
+        "[^1]\n\n[^1]:a\n |\n|-|",
+        "<p><sup data-footnote-id=\"fnref-1\" id=\"fnref-1\"><a class=\"footnote-link\" href=\"#fn-1\" data-footref=\"1\">1</a></sup></p>\n\n\n|<li data-footnote-id=\"fn-1\" id=\"fn-1\"><p>a\n|\n|-|<a class=\"footnote-backref footnote-link\" href=\"#fnref-1\">↩︎</a></p></li>",
+        "(^1)@0-4, 1:@6-19",
+    );
+    check(
+        "[^1]\n\n[^1]: a\n  |a|\n|-|",
+        "<p><sup data-footnote-id=\"fnref-1\" id=\"fnref-1\"><a class=\"footnote-link\" href=\"#fn-1\" data-footref=\"1\">1</a></sup></p>\n<table>\n<thead>\n<tr>\n<th>a</th>\n</tr>\n</thead>\n</table>\n\n\n|<li data-footnote-id=\"fn-1\" id=\"fn-1\"><p>a<a class=\"footnote-backref footnote-link\" href=\"#fnref-1\">↩︎</a></p></li>",
+        "(^1)@0-4, 1:@6-13",
+    );
+    check(
+        "[^1]\n\n[^1]: a\n ||\n|-|",
+        "<p><sup data-footnote-id=\"fnref-1\" id=\"fnref-1\"><a class=\"footnote-link\" href=\"#fn-1\" data-footref=\"1\">1</a></sup></p>\n<table>\n<thead>\n<tr>\n<th></th>\n</tr>\n</thead>\n</table>\n\n\n|<li data-footnote-id=\"fn-1\" id=\"fn-1\"><p>a<a class=\"footnote-backref footnote-link\" href=\"#fnref-1\">↩︎</a></p></li>",
+        "(^1)@0-4, 1:@6-13",
+    );
+}
+
+#[test]
+fn links_beside_a_refused_reference() {
+    check("[a][^1](u)", "<p>[a][^1](u)</p>", "");
+    check("[a][^1]()", "<p>[a][^1]()</p>", "");
+    check("[a][^](u)", "<p>[a][^](u)</p>", "");
+    check(
+        "[a] [^1](u)",
+        "<p>[a] <a href=\"u\" data-href=\"u\" class=\"internal-link\"></a></p>",
+        "[^1](u)=@4-11, ^1@0-11",
+    );
+    check(
+        "^[`](b)",
+        "<p>^<a href=\"b\" data-href=\"b\" class=\"internal-link\">`</a></p>",
+        "[`](b)=`@1-7",
+    );
+    check("^[`a]", "<p>^[`a]</p>", "");
+    check("^[`] c`", "<p>^[`] c`</p>", "");
+}
+
+#[test]
+fn what_is_in_footnotes_with_their_text_comes_last() {
+    check(
+        "^[[[a]]] [[b]]",
+        "<p><sup data-footnote-id=\"fnref-1\" id=\"fnref-1\"><a class=\"footnote-link\" href=\"#fn-1\" data-footref=\"[inline0\">1</a></sup> <a class=\"internal-link\" href=\"b\" data-href=\"b\">b</a></p>\n\n\n|<li data-footnote-id=\"fn-1\" id=\"fn-1\"><a class=\"internal-link\" href=\"a\" data-href=\"a\">a</a><a class=\"footnote-backref footnote-link\" href=\"#fnref-1\">↩︎</a></li>",
+        "[[b]]=b@9-14, [[a]]=a@2-7, [inline0:@2-7",
+    );
+    check(
+        "^[#a] #b",
+        "<p><sup data-footnote-id=\"fnref-1\" id=\"fnref-1\"><a class=\"footnote-link\" href=\"#fn-1\" data-footref=\"[inline0\">1</a></sup> <a class=\"tag\" href=\"#b\">#b</a></p>\n\n\n|<li data-footnote-id=\"fn-1\" id=\"fn-1\"><a class=\"tag\" href=\"#a\">#a</a><a class=\"footnote-backref footnote-link\" href=\"#fnref-1\">↩︎</a></li>",
+        "#b@6-8, #a@2-4, [inline0:@2-4",
+    );
+    check(
+        "^[![[a]]] ![[b]]",
+        "<p><sup data-footnote-id=\"fnref-1\" id=\"fnref-1\"><a class=\"footnote-link\" href=\"#fn-1\" data-footref=\"[inline0\">1</a></sup> <span class=\"internal-embed is-loaded file-embed mod-empty\" src=\"b\" alt=\"b\">“b” is not created yet. Click to create.</span></p>\n\n\n|<li data-footnote-id=\"fn-1\" id=\"fn-1\"><span class=\"internal-embed is-loaded file-embed mod-empty\" src=\"a\" alt=\"a\">“a” is not created yet. Click to create.</span><a class=\"footnote-backref footnote-link\" href=\"#fnref-1\">↩︎</a></li>",
+        "![[b]]=b@10-16, ![[a]]=a@2-8, [inline0:@2-8",
+    );
+}
+
+#[test]
+fn directions_of_cells_with_embeds() {
+    check(
+        "|![[a.pdf]]|\n|-|",
+        "<table>\n<thead>\n<tr>\n<th dir=\"ltr\"><span class=\"internal-embed is-loaded file-embed mod-empty-attachment\" src=\"a.pdf\" alt=\"a.pdf\">“a.pdf” could not be found.</span></th>\n</tr>\n</thead>\n</table>",
+        "![[a.pdf]]=a.pdf@1-11",
+    );
+    check(
+        "|![[1]]|\n|-|",
+        "<table>\n<thead>\n<tr>\n<th><span class=\"internal-embed is-loaded file-embed mod-empty\" src=\"1\" alt=\"1\" width=\"1\">“1” is not created yet. Click to create.</span></th>\n</tr>\n</thead>\n</table>",
+        "![[1]]=1@1-7",
+    );
+    check(
+        "|![[N\\|\u{5d0}]]|\n|-|",
+        "<table>\n<thead>\n<tr>\n<th dir=\"rtl\"><span class=\"internal-embed is-loaded file-embed mod-empty\" src=\"N\" alt=\"\u{5d0}\">“N” is not created yet. Click to create.</span></th>\n</tr>\n</thead>\n</table>",
+        "![[N\\|\u{5d0}]]=\u{5d0}@1-10",
+    );
+    check(
+        "|![\u{5d0}](a)|\n|-|",
+        "<table>\n<thead>\n<tr>\n<th><span class=\"internal-embed is-loaded file-embed mod-empty\" src=\"a\" alt=\"\u{5d0}\">“a” is not created yet. Click to create.</span></th>\n</tr>\n</thead>\n</table>",
+        "![\u{5d0}](a)=\u{5d0}@1-8",
+    );
+    check(
+        "|![[N\\|100]]|\n|-|",
+        "<table>\n<thead>\n<tr>\n<th><span class=\"internal-embed is-loaded file-embed mod-empty\" src=\"N\" alt=\"N\" width=\"100\">“N” is not created yet. Click to create.</span></th>\n</tr>\n</thead>\n</table>",
+        "![[N\\|100]]=100@1-12",
+    );
+    check(
+        "|![[a]] \u{5d0}|\n|-|",
+        "<table>\n<thead>\n<tr>\n<th dir=\"ltr\"><span class=\"internal-embed is-loaded file-embed mod-empty\" src=\"a\" alt=\"a\">“a” is not created yet. Click to create.</span> \u{5d0}</th>\n</tr>\n</thead>\n</table>",
+        "![[a]]=a@1-7",
+    );
+    check(
+        "|![x](https://a.bc) \u{5d0}|\n|-|",
+        "<table>\n<thead>\n<tr>\n<th dir=\"rtl\"><img src=\"https://a.bc\" alt=\"x\" referrerpolicy=\"no-referrer\"> \u{5d0}</th>\n</tr>\n</thead>\n</table>",
+        "",
+    );
+}
+
+/// Obsidian's places there are wrong, and whoever changes the note needs the right ones.
+#[test]
+fn the_tree_has_the_true_places_in_a_comment() {
+    let note_of = |source: &str, kind: Kind| {
+        let note = parse(source).unwrap();
+        let found = note.walk().find(|id| note.kind(*id) == kind).unwrap();
+        note.source(found).to_string()
+    };
+    let original = |source: &str| {
+        let note = parse(source).unwrap();
+        let metadata = extract(&note, "a.md", &NoFiles).unwrap();
+        metadata.links.first().unwrap().original.to_string()
+    };
+    for (source, wrong) in [
+        ("%%[[a]]", "%%[[a"),
+        ("  %% x [[a]] b", "% x ["),
+        ("> %%x\n> [[a]]", "[[a]]"),
+    ] {
+        assert_eq!(note_of(source, Kind::Wikilink), "[[a]]", "{source:?}");
+        assert_eq!(original(source), wrong, "{source:?}");
+    }
+    assert_eq!(note_of("%%#a", Kind::Tag), "#a");
+}
+
+/// Right below the title of a callout that is in something else, Obsidian's places are wrong, or below zero. Here they are the
+/// true ones, as decided: the design says why.
+#[test]
+fn places_below_the_title_of_a_callout_in_something() {
+    for source in [
+        ">>[!a] a\n[[l]]",
+        ">>[!a] a\n>[[l]]",
+        ">>[!a] a\n>>[[l]]",
+        "- >[!a] a\n  >[[l]]",
+    ] {
+        let note = parse(source).unwrap();
+        let metadata = extract(&note, "a.md", &NoFiles).unwrap();
+        let link = metadata.links.first().unwrap();
+        assert_eq!(link.original, "[[l]]", "{source:?}");
+        let start = source.find("[[l").unwrap();
+        assert_eq!(link.position.start.byte as usize, start, "{source:?}");
+    }
+}
+
+/// A comment right behind the opening marks is nothing, so a line ending or a space can follow.
+#[test]
+fn a_comment_is_the_first_in_emphasis() {
+    check("*%%c%%\na*", "<p><em>\na</em></p>", "");
+    check("***%%c%%\na***", "<p><strong><em>\na</em></strong></p>", "");
+    check("x\n** a**", "<p>x\n<strong> a</strong></p>", "");
+    for (source, expected) in [
+        ("*%%c%%\na*", "<p><em><br>\na</em></p>"),
+        ("***%%c%%\na***", "<p><strong><em><br>\na</em></strong></p>"),
+        ("x\n*%%c%% a*", "<p>x<br>\n<em>a</em></p>"),
+        ("x\n** a**", "<p>x<br>\n<strong>a</strong></p>"),
+    ] {
+        assert_eq!(page(source, false), expected, "{source:?}");
+    }
+}
+
+/// A text of the properties that is a link, with where it leads and its text. Nothing in it is an escape or a mark.
+#[test]
+fn links_in_the_properties() {
+    for (value, expected) in [
+        ("[a](b) [c](d)", Some(("b)", "a"))),
+        ("[a](b) and [c](d)", Some(("d", "a](b) and [c"))),
+        ("[a](b c d)", None),
+        ("[a](b  c)", Some(("b", "a"))),
+        ("[*x*](a)", Some(("a", "*x*"))),
+        ("[a]b](c)", Some(("c", "a]b"))),
+        ("[a\\u2028b](c)", None),
+        ("[a\\u2029b](c)", None),
+        ("[a](c\\u2028d)", Some(("c", "a"))),
+        ("[[a]](b)", Some(("b", "[a]"))),
+        ("[](a(b)", Some(("a(b", ""))),
+        ("[a]()", None),
+        ("[a]( b)", Some(("b", "a"))),
+        ("[a](b%zz(d)", Some(("b%zz(d", "a"))),
+        ("[a](b%20c(d)", Some(("b c(d", "a"))),
+        ("[a](<b c)", Some(("<b", "a"))),
+        ("[a](https://x.y(z)", None),
+        ("[&amp;](b(c)", Some(("b(c", "&amp;"))),
+        ("[a](b\\nc)", Some(("b", "a"))),
+        ("[a\\nb](c(d)", None),
+        ("[a](<b>c)", Some(("<b>c", "a"))),
+        ("[a](<b> c)", Some(("b", "a"))),
+        ("[a](b \\\"c d\\\")", Some(("b", "a"))),
+        ("[a](b (c d))", Some(("b", "a"))),
+        ("[a](b \\\"c d)", None),
+        ("[a](b \\\"c\\\" d)", None),
+        ("[a](b \\\"c \\\"d\\\")", None),
+        ("[a](b\\\"c d\\\")", None),
+        ("[a](<b c> \\\"d e\\\")", Some(("b c", "a"))),
+        ("[a](<>)", None),
+        ("[a](b c](d)", Some(("b", "a"))),
+        ("[a](b (c)", Some(("b", "a"))),
+        ("[a](\\\"b\\\")", None),
+        ("[[a]] [[b]]", Some(("a]] [[b", "a]] [[b"))),
+        ("[[a[[b]]", Some(("a[[b", "a[[b"))),
+        ("[[a]]b]]", Some(("a]]b", "a]]b"))),
+        ("[[a\\nb]]", Some(("a\nb", "a\nb"))),
+        ("[[]]", None),
+        ("[[]]]", Some(("]", "]"))),
+        ("[a](b)\\n", None),
+    ] {
+        let source = format!("---\na: \"{value}\"\n---\nx");
+        let note = parse(&source).unwrap();
+        let metadata = extract(&note, "a.md", &NoFiles).unwrap();
+        let mut links = metadata.frontmatter_links.iter();
+        let found = links.next().map(|it| (&*it.link, &*it.shown));
+        assert_eq!(found, expected, "{value:?}");
+    }
+}
+
+#[test]
+fn a_name_that_is_only_an_end_keeps_it() {
+    for (source, name) in [("![[.md]]", ".md"), ("![[a.md]]", "a")] {
+        let note = parse(source).unwrap();
+        let metadata = extract(&note, "a.md", &NoFiles).unwrap();
+        assert_eq!(metadata.unresolved_links, [(name.to_string(), 1)]);
+    }
+}
