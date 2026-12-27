@@ -32,9 +32,12 @@ without any parser.
 `fuzz.py note SEED NUMBER…` prints notes of a round again, given the same options. `fuzz.py check` only
 does the first step below.
 
+A round of 10,000 notes took 22 minutes with three Obsidians: three for the notes, 14 to shrink those of 190 groups,
+and five to confirm 111 notes. More notes mostly cost more of the first, about two minutes for each 10,000.
+
 ## What a round does
 
-1. **Checks itself.** One launch of Obsidian renders some 500 notes of `handwritten` in the quick way,
+1. **Checks itself.** One launch of Obsidian renders some 400 notes of `handwritten` in the quick way,
    and reads all of them. If a page or the metadata of a note is not what is committed, the
    round ends. The drawings of formulas are not compared, see below.
 2. **Makes the notes.** Half are from a grammar in `generate.py`, which puts blocks into blocks and every
