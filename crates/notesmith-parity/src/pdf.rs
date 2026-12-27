@@ -156,13 +156,13 @@ fn height_in_src(tag: &Tag) -> Option<u32> {
     digits.parse::<u32>().ok()?.checked_add(38)
 }
 
-struct Tag<'a> {
-    text: Range<usize>,
+pub(crate) struct Tag<'a> {
+    pub(crate) text: Range<usize>,
     /// Where to look for the next one.
-    next: usize,
+    pub(crate) next: usize,
     source: &'a str,
-    name: &'a str,
-    is_end: bool,
+    pub(crate) name: &'a str,
+    pub(crate) is_end: bool,
 }
 
 impl<'a> Tag<'a> {
@@ -181,11 +181,11 @@ impl<'a> Tag<'a> {
         }
     }
 
-    fn attribute(&self, name: &str) -> Option<&'a str> {
+    pub(crate) fn attribute(&self, name: &str) -> Option<&'a str> {
         self.find(name).map(|(_, value)| value)
     }
 
-    fn has_class(&self, class: &str) -> bool {
+    pub(crate) fn has_class(&self, class: &str) -> bool {
         let classes = self.attribute("class").unwrap_or_default();
         classes.split_ascii_whitespace().any(|name| name == class)
     }
@@ -197,7 +197,7 @@ impl<'a> Tag<'a> {
             && self.attribute("src").is_some()
     }
 
-    fn is_void(&self) -> bool {
+    pub(crate) fn is_void(&self) -> bool {
         matches!(
             self.name,
             "area"
@@ -218,7 +218,7 @@ impl<'a> Tag<'a> {
 }
 
 /// The first tag from `at` on that is not in a comment or in text such as that of a script.
-fn next_tag(html: &str, mut at: usize) -> Option<Tag<'_>> {
+pub(crate) fn next_tag(html: &str, mut at: usize) -> Option<Tag<'_>> {
     loop {
         let start = at + html[at..].find('<')?;
         let rest = &html[start..];

@@ -465,9 +465,12 @@ fn what_is_approved_is_still_a_failure() {
         let single = Single::new(&vaults[0], &links, &used);
         let cases = single.cases(&vaults[0].documents[0]);
         assert_eq!(cases.iter().filter(|case| !case.passes()).count(), 4);
-        let approved = cases
-            .iter()
-            .filter(|case| single.is_approved(&vaults[0].documents[0], case));
+        let approved = cases.iter().filter(|case| {
+            single
+                .without_approved(&vaults[0].documents[0], case)
+                .0
+                .is_none()
+        });
         approved.map(|case| case.kind.clone()).collect::<Vec<_>>()
     };
     let right = r#"[{"link": "l", "original": "[[l]]", "position": {"start": 10, "end": 15}}]"#;

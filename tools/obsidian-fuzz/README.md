@@ -14,7 +14,7 @@ stand-ins for Obsidian and the parser.
 
 | Option | |
 |---|---|
-| `--work DIR` | keeps every finished step, so the same command goes on after Ctrl-C or a crash. In the end `report.md` and `notes/` are in it. Delete it when you are done |
+| `--work DIR` | keeps every finished step, so the same command goes on after Ctrl-C or a crash. In the end `report.md` and `notes/` are in it. The folder belongs to the tool, which deletes what else is in its folders, so take a new one. Delete it when you are done |
 | `--seed N` | another seed is another round |
 | `--count N` | 10,000 notes by default |
 | `--jobs N` | Obsidians at a time, 3 by default |
@@ -74,29 +74,46 @@ more than one cause:
   finds them again.
 - What the quick way got wrong, what the capture tool rejects, and notes to which Obsidian gave **no answer**. Some
   never finish rendering, and are not cases for that reason.
-- **Approved differences** that `notesmith-parity failures` recognizes by the rules in `src/approved.rs`. Such a
-  difference is not in the rate and gets no note, but whatever else is wrong with the same note counts as ever. In the corpus it is
-  a failure like any other. There is one so far: on the line below the title of a callout inside something else, Obsidian's positions
-  can be too far to the right. Only that line, only positions, and only if the candidate has the very
-  position that follows from the note and from what Obsidian has. If that leaves a doubt, for example about which of two items
-  it is, the difference counts.
+- **Approved differences**, by rule, each with the three shortest notes and how many of the notes differ in something
+  else, too. See below.
 - How many drafts were **left out**, by reason, each with the three shortest, to see whether the reason is
   right. They are drawn again, so the number of notes stays.
 - **Errors that belong to no note**, for every step. Obsidian reported them, but nothing tells what they are about. If there are
   any, the second line says that the round is not clean, also after a stop.
 
+## What is approved
+
+[The page about the differences](../../docs/obsidian-differences.md) lists what the maintainer has approved to differ from
+Obsidian: `iframe`, `form`, `svg`, `file:` images, most styles and others. The notes are asked about it like about all
+else, and `notesmith-parity failures` decides **by Obsidian's page**, not by the text of the note, where a tag
+can be in code or in the title of a link. It goes to the first place where the pages part. If a rule is
+about just that, it makes the approved change to Obsidian's page and goes on, so everything else in the note counts as ever. In
+the corpus nothing of this applies: there it is a failure, or has a waiver.
+
+The rules are in `src/approved_page.rs` of the crate for pages and in `src/approved.rs` for positions:
+
+- **One element or attribute.** `svg`, `math` and `template` are taken out, never an icon of the app. `form` and
+  `dialog` are replaced by what is in them, a `file:` image by its text, a frame by a link to the same address. A dropdown keeps its choices.
+  Of a style only the properties may be missing that the library does not keep. Names of the app may be missing where Obsidian cannot have
+  written them for Markdown. If it could have, the difference counts. The names and properties are the list
+  of the library for [#322](https://github.com/surdy/notes-method/issues/322), and have to follow it.
+- **An embedded base** is compared as the card of a file, and **a block with a base** as code.
+- **The block of the note**, never the whole note, for broken HTML where nobody can say what the page should be: a link in a
+  link, a link that is not closed around more than eight blocks, a form in a paragraph, an embedded note with HTML
+  in or around it, and a quoted value over a blank line, of which Obsidian's page shows the tag of the block below.
+- **The whole note**, only beyond the limits of nesting.
+- **Positions** on the line below the title of a callout inside something else, where Obsidian's can be too far to the right. Only that line, and only if
+  the candidate has the very position that follows from the note and from what Obsidian has.
+
+A heading in a heading is not to be seen on Obsidian's page, so it is reported, and so is all other broken HTML. In doubt a
+difference counts, because one that was reported without need only costs a look, and one that was forgiven
+is never seen. The tests in `tests/approved_page.rs` have to follow if more is approved.
+
 ## What is left out
 
-`APPROVED` in `generate.py` lists what the maintainer has approved to differ from Obsidian, and
-[the page about the differences](../../docs/obsidian-differences.md) says why: `iframe`, `form`, `svg`, `file:` images, most styles and others. A note is only left out for what is surely there: a real tag,
-not one in code, in a comment, in a formula or behind a backslash, and only the classes that the app itself uses. In doubt it stays, because a
-difference that was reported without need only costs a look, and one that was left out is never seen. The names of the app are the list of
-the library for [#322](https://github.com/surdy/notes-method/issues/322), and have to follow it if it changes. Broken HTML may look different wherever it would reach out of its place, but
-only the cases that the page names are left out, and only where they can be told for sure: a link in a Markdown link with a table
-between, for example, stays. All other broken HTML has to be looked at if it differs. In the corpus each such page has a waiver of its own, which cannot be for a note that does not
-exist yet. The tests of the library cover these. Whatever is found in the rest has to be fixed.
-
-If more is approved or decided, change the list. That makes other notes from the same seed.
+Before anything is asked, only what may not be asked: addresses that could be of somebody, an embed for which Obsidian waits
+for good, and texts that are too long. Without `--html` everything that looks like a tag is left out, also
+in code, and without `--embeds` every embed.
 
 ## The quick way
 

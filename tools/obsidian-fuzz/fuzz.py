@@ -117,23 +117,42 @@ class Round:
         return self.work / f"{name}.json"
 
     def step(self, name, make):
-        """What `make` returned, now or in an earlier run."""
+        """What `make` returned, now or in an earlier run. Its file also has the errors of that time, so
+        that there is never one without the other."""
         path = self.path(name)
         if not path.exists():
             started = time.monotonic()
             self.errors.take()
-            made = make()
-            self.seconds[name] = round(time.monotonic() - started)
+            self.errors.add(*self.unfinished().get(name, (0, [])))
             path.parent.mkdir(parents=True, exist_ok=True)
-            # Before the step itself, which is never done again once it is there.
-            write(self.path("errors"), {**self.all_errors(), name: self.errors.take()})
-            write(path, made)
+            try:
+                made = make()
+                self.seconds[name] = round(time.monotonic() - started)
+                write(path, {"made": made, "errors": [self.errors.count, self.errors.examples]})
+            except BaseException:
+                if not path.exists():
+                    self.keep_errors({name: self.errors.take()})
+                raise
             write(self.path("seconds"), self.seconds)
-        return json.loads(path.read_text())
+        return json.loads(path.read_text())["made"]
+
+    def unfinished(self):
+        """The errors of steps that were stopped, failed or have to be done again. They count together with those of the
+        next attempt, which may not have them again. Once a step is done, its own file has all of them."""
+        path = self.path("unfinished")
+        return json.loads(path.read_text()) if path.exists() else {}
+
+    def keep_errors(self, errors):
+        write(self.path("unfinished"), {**self.unfinished(), **errors})
+
+    def steps(self):
+        """The files of all steps that are done, by name."""
+        files = [*self.work.glob("checked.json"), *sorted(self.work.glob("batches/*.json")), *self.work.glob("shrunk.json"), *sorted(self.work.glob("confirmed-*.json"))]
+        return {path.relative_to(self.work).as_posix().removesuffix(".json"): path for path in files}
 
     def all_errors(self):
         """How many errors Obsidian reported that belong to no note, and some of them, for every step."""
-        return json.loads(self.path("errors").read_text()) if self.path("errors").exists() else {}
+        return {**self.unfinished(), **{name: json.loads(path.read_text())["errors"] for name, path in self.steps().items()}}
 
     def begin(self, about):
         """Only the same round may go on in the same folder."""
@@ -154,9 +173,11 @@ class Round:
         if path.exists() and json.loads(path.read_text()) == fingerprint:
             return
         # The hash comes last, so that a stop in between does not leave answers of the old one.
-        if old := [*self.work.glob("batches/*.json"), *self.work.glob("shrunk.json"), *self.work.glob("confirmed-*.json")]:
+        if old := {name: answers for name, answers in self.steps().items() if name != "checked"}:
             self.say("notesmith-parity is not the same as before, so it is asked again")
-            for answers in old:
+            errors = self.all_errors()
+            self.keep_errors({name: errors[name] for name in old})
+            for answers in old.values():
                 answers.unlink()
         write(path, fingerprint)
 
@@ -238,7 +259,7 @@ class Round:
             for group, text in sorted(texts.items()):
                 names.setdefault(text, f"{folder_of(group)}/{note_name(text)}.md")
             # Also those from before, when the same round went on with --known.
-            answers = {name: answer for path in sorted(self.work.glob("confirmed-*.json")) for name, answer in json.loads(path.read_text()).items()}
+            answers = {name: answer for path in sorted(self.work.glob("confirmed-*.json")) for name, answer in json.loads(path.read_text())["made"].items()}
             if missing := {name: text for text, name in names.items() if name not in answers}:
                 number = note_name("\n".join(sorted(missing)))
                 answers |= self.step(f"confirmed-{number}", lambda: capturing(missing, number))
@@ -428,10 +449,12 @@ def report(about, asked, groups, known, results, texts_of_own, seconds, errors):
             "only what is approved" if text in approved_ones else "the same") for text in texts_of_own])
     section("No answer from Obsidian", [f"- {shown(text)}: {shown(why)}" for _, text, why in silent])
     rows = []
-    for why in sorted({why for _, _, why in approved}):
-        texts = [text for name, text, its_why in approved if its_why == why and name not in by_hand]
-        rows += [f"- {len(texts)} × {why}", *(f"  - {shown(text)}" for text in sorted(set(texts), key=shrink.size)[:generate.LeftOut.KEPT])]
-    section("Approved differences, so not among those that differ", rows)
+    others = {name for name, _, _ in differing}
+    for why in sorted({why for _, _, reasons in approved for why in reasons}):
+        its = [(name, text) for name, text, reasons in approved if why in reasons and name not in by_hand]
+        rows += [f"- {len(its)} × {why}; {sum(name in others for name, _ in its)} of these notes differ in something else, too",
+                 *(f"  - {shown(text)}" for text in sorted({text for _, text in its}, key=shrink.size)[:generate.LeftOut.KEPT])]
+    section("Approved differences, which do not count. With examples, to see whether that is right", rows)
     rows = []
     for why, (count, texts) in sorted(left_out.items()):
         rows += [f"- {count} × {why}", *(f"  - {shown(text)}" for text in texts)]

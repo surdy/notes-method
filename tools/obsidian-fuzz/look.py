@@ -4,8 +4,8 @@
 asks notesmith-parity, in a process of its own, what the parser does differently. An answer is
 for one note: `{"failures": […]}`, as `notesmith-parity failures` prints them, or
 `{"no_answer": …}` with the reason why nothing can be said. With `"embeds"`, the page has an embed,
-and this is how much differs on it and is left out. `"approved"` names a difference that is not among
-the failures because the maintainer has approved it.
+and this is how much differs on it and is left out. `"approved"` names what the maintainer has approved
+to be different and is so in this note. It is not among the failures, but whatever else differs is.
 """
 
 import concurrent.futures
@@ -51,8 +51,8 @@ EMBED = re.compile(rb"class=\"[^\"]*\binternal-embed\b")
 
 
 def to_fix(failures):
-    """Without those that the maintainer has approved, see crates/notesmith-parity/src/approved.rs."""
-    return [entry for entry in failures if not entry.get("approved")]
+    """Without those of which nothing is left once what the maintainer has approved is taken away."""
+    return [entry for entry in failures if "feature" in entry]
 
 
 class Stopped(Exception):
@@ -84,8 +84,8 @@ class Obsidian:
         self.folder.cleanup()
 
     def launch(self, vault, turns, out):
-        """Fails with a CaptureError if this comes to no end. `out` then has only `drawing`, the notes
-        that Obsidian was at."""
+        """Fails with a CaptureError if this comes to no end. `out` then has `drawing`, the notes that
+        Obsidian was at, and the batch.json of the turns that were finished, but no pages."""
         with capture.run_directory(self.cache) as work:
             worker, begun = work / "worker-0", time.monotonic()
             capture.prepare_worker(worker, vault, capture.read_made_notes(vault)[0], {
@@ -105,9 +105,11 @@ class Obsidian:
             out.mkdir(parents=True)
             try:
                 capture.run_containers(self.image, self.app, work, [worker], LONGEST_LAUNCH * len(turns), watch)
-            except capture.CaptureError:
-                if sign.exists():
-                    shutil.copy(sign, out)
+            except BaseException:
+                for path in [*sign.parent.glob("drawing"), *sign.parent.glob("*/batch.json")]:
+                    to = out / path.relative_to(sign.parent)
+                    to.parent.mkdir(exist_ok=True)
+                    shutil.copy(path, to)
                 raise
             shutil.copytree(worker / "out", out, dirs_exist_ok=True)
 
@@ -213,18 +215,30 @@ class Errors:
     KEPT = 20
 
     def __init__(self):
-        self.count, self.examples = 0, []
+        self.lock, self.count, self.examples = threading.Lock(), 0, []
 
-    def add(self, record):
-        """`record` is the batch.json of a turn, which does not have the text of all of them."""
-        self.count += record["errors_in_all"]
-        self.examples = list(dict.fromkeys([*self.examples, *record["errors"]]))[:self.KEPT]
+    def add(self, count, examples):
+        with self.lock:
+            self.count += count
+            self.examples = list(dict.fromkeys([*self.examples, *examples]))[:self.KEPT]
+
+    @contextlib.contextmanager
+    def of(self, out, turns):
+        """Adds those of every turn that was finished, also if the launch in here fails after it."""
+        try:
+            yield
+        finally:
+            for turn in turns:
+                # The file does not have the text of all of them.
+                if record := json_or(out / turn["output"] / "batch.json", None):
+                    self.add(record["errors_in_all"], record["errors"])
 
     def take(self):
         """All since the last time, as JSON."""
-        taken = [self.count, self.examples]
-        self.count, self.examples = 0, []
-        return taken
+        with self.lock:
+            taken = [self.count, self.examples]
+            self.count, self.examples = 0, []
+            return taken
 
 
 # --- Both ---------------------------------------------------------------------------------------
@@ -285,7 +299,8 @@ class Look:
                                   "at_once": at_once, "settle_ms": settle_ms})
             out = root / "out"
             try:
-                self.obsidian.launch(vault, turns, out)
+                with self.errors.of(out, turns):
+                    self.obsidian.launch(vault, turns, out)
                 records = {turn["page"]: json.loads((out / turn["output"] / "batch.json").read_text()) for turn in turns}
             except (capture.CaptureError, FileNotFoundError) as error:
                 return self.halves(notes, kinds, at_once, settle_ms, halvings, str(error), json_or(out / "drawing", []))
@@ -308,8 +323,7 @@ class Look:
     def compare(self, root, notes, kinds, turns, records):
         captures, documents, found = root / FIXTURES / "captures/fuzz", [], {}
         for turn in turns:
-            output, record = root / "out" / turn["output"], records[turn["page"]]
-            self.errors.add(record)
+            output = root / "out" / turn["output"]
             for name in ("metadata", turn["page"]):
                 if (output / name).exists():
                     (captures / name).parent.mkdir(parents=True, exist_ok=True)
@@ -337,17 +351,16 @@ class Look:
             name = pathlib.PurePosixPath(path).stem
             failures = [entry for entry in failures if entry["kind"] == "all" or entry["kind"].partition("/")[0] in kinds[name]
                         or entry["kind"] in kinds[name]]
-            approved = [entry["approved"] for entry in failures if entry.get("approved")]
-            failures = to_fix(failures)
             pages = [captures / capture.file_name(page, f"notes/{name}.md") for page in PAGES]
             # `![a](Harbour.md)` is an embed, too, which only Obsidian can tell.
             if not self.embeds and any(page.exists() and EMBED.search(page.read_bytes()) for page in pages):
                 kept = [entry for entry in failures if entry["kind"] not in PAGES]
-                found[name] = {"failures": kept, "embeds": len(failures) - len(kept)}
+                found[name] = {"failures": to_fix(kept), "embeds": len(to_fix(failures)) - len(to_fix(kept))}
+                failures = kept
             else:
-                found[name] = {"failures": failures}
-            if approved:
-                found[name]["approved"] = approved[0]
+                found[name] = {"failures": to_fix(failures)}
+            if approved := sorted({why for entry in failures for why in entry.get("approved", ())}):
+                found[name]["approved"] = approved
         return found
 
 
@@ -418,14 +431,13 @@ def check(obsidian, folder=None, captures=ROOT / FIXTURES / "captures" / CHECKED
     with tempfile.TemporaryDirectory(dir=folder) as work:
         out = pathlib.Path(work) / "out"
         try:
-            obsidian.launch(vault, turns, out)
+            with (errors or Errors()).of(out, turns):
+                obsidian.launch(vault, turns, out)
         except capture.CaptureError as error:
             raise LookError(f"the check of the quick way: {error}") from error
         for turn in turns:
             output, page = out / turn["output"], turn["page"]
-            record = json_or(output / "batch.json", {"notes": {}, "vault_id": None, "errors": [], "errors_in_all": 0})
-            if errors:
-                errors.add(record)
+            record = json_or(output / "batch.json", {"notes": {}, "vault_id": None})
 
             def seen(file, vault_id, about):
                 return undrawn(capture.comparable({"capture": "html", "file": file, "vault_id": vault_id})[0], about.get("mermaid", ()))
