@@ -407,8 +407,11 @@ character is text. What it is inside of is on a stack: the limit from before, an
 
 A locator is narrower than its rule. The rule for addresses takes `HTTP://`, its locator finds only
 `http://`, `https://` and `www.`. So `HTTP://a.bc` is a link at the start and after `*x*`, but not
-after `see `, nor at the start of a further line, unless a hard line break is before that (#323). One table of bytes that can start something would lose this. There are two: what a
-rule accepts, and what ends a text. A mail address starts at the first of its characters that stands
+after `see `. At the start of a further line it is one behind a hard line break, and else only on the page without strict line breaks, where
+that line starts a text of its own (#323: `M` and `HTTP://EXAMPLE.COM` below). The tree is the same for both pages. So it has an address there, which the page
+with strict line breaks shows as text, but **only if nothing in the address could be another inline**: `[[b]]` in `HTTP://a.bc[[b]]` stays
+a link of the vault, in the tree and in the metadata, on both pages. That it is so on the page without strict line breaks is a guess.
+One table of bytes that can start something would lose all this. There are two: what a rule accepts, and what ends a text. A mail address starts at the first of its characters that stands
 before an `@` (`xéa@b.cd` links `a@b.cd`). The text is cut there, whether a link starts or not, and the entities
 of each part are read alone: `&copy@ b` stays as written, and `a&copy@b.example` links `copy@b.example`
 (`autolinks/malformed-reference-before-at-sign`, `malformed-reference-in-mail`).
@@ -1080,7 +1083,9 @@ All that are approved are in `docs/obsidian-differences.md`, each with its reaso
 
 - **Places right below the title of a callout that is in something else**, such as a quote, an item or another callout (number 14 there, and batch 15 of #309, cause 8). **Decided on 2026-12-26 by the maintainer.**
   - *The difference:* in `>>[!a] a` with `[[l]]` on the line below, which goes on with that paragraph, Obsidian's metadata has places that are too far at the front, or
-    below zero, such as `offset: -1`. Here the metadata has the true ones, as the tree does. The page is the same.
+    below zero, such as `offset: -1`. Here the metadata has the true ones, as the tree does. The page is the same but for one attribute: Obsidian cuts the
+    `data-heading` of a heading there out of the note by those places. `1. >[!n] a` with `># bbbbbbbbbbbb` below has `1. >[!n] a`, a line ending and `># bb`
+    in it, and here the text of the heading.
   - *Why:* those places lead to the wrong text or to none, so nothing can use them, and whoever changed a link by them would damage the note.
 
 ## Open
@@ -1092,6 +1097,7 @@ then.
 | remark-parse 8, or a guess | Question, with a text that shows it |
 |---|---|
 | By the order in the note | Which number has a footnote that is first referred to in a definition above the text? `[^1]: a[^2]`, a blank line, `[^2]: b`, a blank line, `c[^1]` |
+| An address in upper case below a line stays text if something in it could be another inline | On the page without strict line breaks: `a` with `HTTP://a.bc[[b]]`, `HTTP://a.bc*x*` or ``HTTP://a.bc`x` `` below |
 | Both links back stand in the last paragraph of a definition in both lists | One with two paragraphs: `a[^1] b^[c[^1]]` with `[^1]: d`, a blank line, `    e`; and with only `[^1]: [d]: e` |
 | A `!`, a reference and `[b]` | `![^1][b]` with `[^1]: c` and `[b]: d` |
 

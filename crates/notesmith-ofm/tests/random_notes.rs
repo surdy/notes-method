@@ -3,7 +3,7 @@
 
 use notesmith_ofm::html::{Options, write};
 use notesmith_ofm::metadata::{Link, Position, extract};
-use notesmith_ofm::{Kind, NoFiles, parse};
+use notesmith_ofm::{Document, Kind, NoFiles, parse};
 
 /// Without what is there each time.
 fn page(source: &str, strict_line_breaks: bool) -> String {
@@ -161,6 +161,49 @@ fn addresses_with_a_scheme_in_upper_case() {
         "<blockquote>\n<p>a\nHTTP://EXAMPLE.COM</p>\n</blockquote>",
         "",
     );
+}
+
+/// Without strict line breaks a line starts a text, so there upper case counts. The tree is the same for both pages, so such an
+/// address must not hide a link or anything else: then it is only text. That rule is ours, what Obsidian does is not known here.
+#[test]
+fn addresses_with_a_scheme_in_upper_case_below_a_line() {
+    let link = "<a href=\"HTTP://EXAMPLE.COM\">HTTP://EXAMPLE.COM</a>";
+    let off = page("M\nHTTP://EXAMPLE.COM", false);
+    assert_eq!(off, format!("<p>M<br>\n{link}</p>"));
+    let address = "HTTP://a.bc/?a_b=1&c=%20#d~e";
+    let shown = address.replace('&', "&amp;");
+    let off = page(&format!("a\n{address}"), false);
+    assert_eq!(
+        off,
+        format!("<p>a<br>\n<a href=\"{shown}\">{shown}</a></p>")
+    );
+
+    for (inside, kind) in [
+        ("[[b]]", Kind::Wikilink),
+        ("[b](c)", Kind::Link),
+        ("![[b]]", Kind::Embed),
+        ("*x*", Kind::Emphasis),
+        ("/_x_", Kind::Emphasis),
+        ("(_x_", Kind::Emphasis),
+        ("`x`", Kind::CodeSpan),
+        ("$x$", Kind::Math { is_display: false }),
+        ("==x==", Kind::Highlight),
+        ("~~x~~", Kind::Strikethrough),
+        ("%%x%%", Kind::Comment),
+        ("\\*", Kind::Escape),
+    ] {
+        let (below, beside) = (
+            format!("a\nHTTP://a.bc{inside}"),
+            format!("a HTTP://a.bc{inside}"),
+        );
+        let (below, beside) = (parse(&below).unwrap(), parse(&beside).unwrap());
+        let kinds = |note: &Document| -> Vec<_> { note.walk().map(|id| note.kind(id)).collect() };
+        assert_eq!(kinds(&below), kinds(&beside), "{inside}");
+        assert!(kinds(&below).contains(&kind), "{inside}");
+    }
+    assert_eq!(found("a\nHTTP://a.bc[[b]]"), "[[b]]=b@13-18");
+    // Behind it the text goes on.
+    assert_eq!(found("a\nHTTP://a.bc)#x"), found("a HTTP://a.bc)#x"));
 }
 
 /// A line loses as many as there are before the first mark, but none behind an empty line.
