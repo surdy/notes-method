@@ -3,7 +3,7 @@
 
 use notesmith_ofm::html::{Options, write};
 use notesmith_ofm::metadata::{Link, Position, extract};
-use notesmith_ofm::{Document, Kind, NoFiles, parse};
+use notesmith_ofm::{Kind, NoFiles, parse};
 
 /// Without what is there each time.
 fn page(source: &str, strict_line_breaks: bool) -> String {
@@ -163,47 +163,45 @@ fn addresses_with_a_scheme_in_upper_case() {
     );
 }
 
-/// Without strict line breaks a line starts a text, so there upper case counts. The tree is the same for both pages, so such an
-/// address must not hide a link or anything else: then it is only text. That rule is ours, what Obsidian does is not known here.
+/// Without strict line breaks a line starts a text, so there upper case counts, and the address takes what follows like any other.
+/// The metadata of Obsidian is the same with both settings and goes with that page, and so does the tree.
 #[test]
 fn addresses_with_a_scheme_in_upper_case_below_a_line() {
-    let link = "<a href=\"HTTP://EXAMPLE.COM\">HTTP://EXAMPLE.COM</a>";
-    let off = page("M\nHTTP://EXAMPLE.COM", false);
-    assert_eq!(off, format!("<p>M<br>\n{link}</p>"));
-    let address = "HTTP://a.bc/?a_b=1&c=%20#d~e";
-    let shown = address.replace('&', "&amp;");
-    let off = page(&format!("a\n{address}"), false);
-    assert_eq!(
-        off,
-        format!("<p>a<br>\n<a href=\"{shown}\">{shown}</a></p>")
-    );
-
-    for (inside, kind) in [
-        ("[[b]]", Kind::Wikilink),
-        ("[b](c)", Kind::Link),
-        ("![[b]]", Kind::Embed),
-        ("*x*", Kind::Emphasis),
-        ("/_x_", Kind::Emphasis),
-        ("(_x_", Kind::Emphasis),
-        ("`x`", Kind::CodeSpan),
-        ("$x$", Kind::Math { is_display: false }),
-        ("==x==", Kind::Highlight),
-        ("~~x~~", Kind::Strikethrough),
-        ("%%x%%", Kind::Comment),
-        ("\\*", Kind::Escape),
+    // The page says the address of the link too if it is not the shown one.
+    let address = |href: &str, shown: &str| {
+        let label = if href == shown {
+            String::new()
+        } else {
+            format!(" aria-label=\"{href}\" data-tooltip-position=\"top\"")
+        };
+        format!("<a href=\"{href}\"{label}>{shown}</a>")
+    };
+    let all = address("HTTP://a.bc%5B%5Bb%5D%5D", "HTTP://a.bc[[b]]");
+    for (source, expected) in [
+        ("a\nHTTP://a.bc", address("HTTP://a.bc", "HTTP://a.bc")),
+        (
+            "a\nHTTP://a.bc b",
+            address("HTTP://a.bc", "HTTP://a.bc") + " b",
+        ),
+        ("a\nHTTP://a.bc[[b]]", all),
+        (
+            "a\nHTTP://a.bc`x`",
+            address("HTTP://a.bc%60x%60", "HTTP://a.bc`x`"),
+        ),
+        (
+            "a\nHTTP://a.bc*x*",
+            address("HTTP://a.bc*x", "HTTP://a.bc*x") + "*",
+        ),
+        ("a\n HTTP://a.bc", "HTTP://a.bc".into()),
     ] {
-        let (below, beside) = (
-            format!("a\nHTTP://a.bc{inside}"),
-            format!("a HTTP://a.bc{inside}"),
+        assert_eq!(
+            page(source, false),
+            format!("<p>a<br>\n{expected}</p>"),
+            "{source:?}"
         );
-        let (below, beside) = (parse(&below).unwrap(), parse(&beside).unwrap());
-        let kinds = |note: &Document| -> Vec<_> { note.walk().map(|id| note.kind(id)).collect() };
-        assert_eq!(kinds(&below), kinds(&beside), "{inside}");
-        assert!(kinds(&below).contains(&kind), "{inside}");
+        assert_eq!(found(source), "", "{source:?}");
     }
-    assert_eq!(found("a\nHTTP://a.bc[[b]]"), "[[b]]=b@13-18");
-    // Behind it the text goes on.
-    assert_eq!(found("a\nHTTP://a.bc)#x"), found("a HTTP://a.bc)#x"));
+    assert_eq!(found("a HTTP://a.bc[[b]]"), "[[b]]=b@13-18");
 }
 
 /// A line loses as many as there are before the first mark, but none behind an empty line.
@@ -1201,6 +1199,22 @@ fn places_below_the_title_of_a_callout_in_something() {
     }
 }
 
+/// A comment right behind the opening marks is nothing, so a line ending or a space can follow.
+#[test]
+fn a_comment_is_the_first_in_emphasis() {
+    check("*%%c%%\na*", "<p><em>\na</em></p>", "");
+    check("***%%c%%\na***", "<p><strong><em>\na</em></strong></p>", "");
+    check("x\n** a**", "<p>x\n<strong> a</strong></p>", "");
+    for (source, expected) in [
+        ("*%%c%%\na*", "<p><em><br>\na</em></p>"),
+        ("***%%c%%\na***", "<p><strong><em><br>\na</em></strong></p>"),
+        ("x\n*%%c%% a*", "<p>x<br>\n<em>a</em></p>"),
+        ("x\n** a**", "<p>x<br>\n<strong>a</strong></p>"),
+    ] {
+        assert_eq!(page(source, false), expected, "{source:?}");
+    }
+}
+
 /// A text of the properties that is a link, with where it leads and its text. Nothing in it is an escape or a mark.
 #[test]
 fn links_in_the_properties() {
@@ -1211,6 +1225,9 @@ fn links_in_the_properties() {
         ("[a](b  c)", Some(("b", "a"))),
         ("[*x*](a)", Some(("a", "*x*"))),
         ("[a]b](c)", Some(("c", "a]b"))),
+        ("[a\\u2028b](c)", None),
+        ("[a\\u2029b](c)", None),
+        ("[a](c\\u2028d)", Some(("c", "a"))),
         ("[[a]](b)", Some(("b", "[a]"))),
         ("[](a(b)", Some(("a(b", ""))),
         ("[a]()", None),

@@ -167,26 +167,6 @@ pub(crate) fn has_scheme_in_upper_case(address: &str) -> bool {
         && !address.starts_with("https://")
 }
 
-/// Whether something in an address could be another inline if it were only text. It says so too often rather than too rarely.
-pub(crate) fn can_have_inlines(address: &[u8]) -> bool {
-    let mut before = b' ';
-    let mut bytes = address.iter().copied().peekable();
-    while let Some(byte) = bytes.next() {
-        let next = bytes.peek().copied().unwrap_or(b' ');
-        let can_start = match byte {
-            b'\\' | b'`' | b'[' | b'*' | b'$' | b'<' => true,
-            b'=' | b'%' | b'~' => next == byte,
-            b'_' => !before.is_ascii_alphanumeric() || !next.is_ascii_alphanumeric(),
-            _ => false,
-        };
-        if can_start {
-            return true;
-        }
-        before = byte;
-    }
-    false
-}
-
 /// What a page has before the address that such an address says.
 pub(crate) fn missing_scheme(address: &str) -> &'static str {
     let is_web = address.strip_prefix(WWW).is_some_and(|rest| {

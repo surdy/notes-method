@@ -77,7 +77,7 @@ Found in the captures, by #316. `tools/ofm-compare` compares each byte with them
 - **Line breaks.** Without strict line breaks each line ending in a text is `<br>`, a line ending and
   no spaces before it, but a tab stays. With them, it is a line ending without spaces and tabs around
   it. After a `<br>`, the next node loses its white space at the start, also U+00A0. That may be a
-  code span or maths, or emphasis or a link that starts with a text, but nothing that is further in: `*** b***` keeps its space (#323). A comment before that text does not count, as in `*%%c%% b*`.
+  code span or maths, or emphasis or a link that starts with a text, but nothing that is further in: `*** b***` keeps its space (#323). A comment before that text does not count, as in `*%%c%% b*`. All this by batch 17 of #309 too.
 - **Code** has a button for copying in its `pre`. A language of ASCII letters, digits, `_` and `-` is
   a class in lower case, whether or not Obsidian knows it. Any other is `language-none`, and keeps
   its name beside that. So no list of languages is needed.
@@ -408,9 +408,10 @@ character is text. What it is inside of is on a stack: the limit from before, an
 A locator is narrower than its rule. The rule for addresses takes `HTTP://`, its locator finds only
 `http://`, `https://` and `www.`. So `HTTP://a.bc` is a link at the start and after `*x*`, but not
 after `see `. At the start of a further line it is one behind a hard line break, and else only on the page without strict line breaks, where
-that line starts a text of its own (#323: `M` and `HTTP://EXAMPLE.COM` below). The tree is the same for both pages. So it has an address there, which the page
-with strict line breaks shows as text, but **only if nothing in the address could be another inline**: `[[b]]` in `HTTP://a.bc[[b]]` stays
-a link of the vault, in the tree and in the metadata, on both pages. That it is so on the page without strict line breaks is a guess.
+that line starts a text of its own (#323, and batch 17 of #309). There it takes what follows like any other address: `a` with `HTTP://a.bc[[b]]` below is one
+address and no link to `b`. **Obsidian's metadata goes with that page, whatever the setting, and so does the tree.** With strict line breaks
+the page shows the address as text. *It differs from Obsidian there if something in the address is an inline of its own*: Obsidian has the link `[[b]]`, and here
+the brackets are shown. For both, the tree would have to depend on the setting.
 One table of bytes that can start something would lose all this. There are two: what a rule accepts, and what ends a text. A mail address starts at the first of its characters that stands
 before an `@` (`xéa@b.cd` links `a@b.cd`). The text is cut there, whether a link starts or not, and the entities
 of each part are read alone: `&copy@ b` stays as written, and `a&copy@b.example` links `copy@b.example`
@@ -1097,7 +1098,6 @@ then.
 | remark-parse 8, or a guess | Question, with a text that shows it |
 |---|---|
 | By the order in the note | Which number has a footnote that is first referred to in a definition above the text? `[^1]: a[^2]`, a blank line, `[^2]: b`, a blank line, `c[^1]` |
-| An address in upper case below a line stays text if something in it could be another inline | On the page without strict line breaks: `a` with `HTTP://a.bc[[b]]`, `HTTP://a.bc*x*` or ``HTTP://a.bc`x` `` below |
 | Both links back stand in the last paragraph of a definition in both lists | One with two paragraphs: `a[^1] b^[c[^1]]` with `[^1]: d`, a blank line, `    e`; and with only `[^1]: [d]: e` |
 | A `!`, a reference and `[b]` | `![^1][b]` with `[^1]: c` and `[b]: d` |
 

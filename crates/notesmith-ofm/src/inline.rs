@@ -85,8 +85,7 @@ impl Inlines {
             // At a start each inline is tried. Later only those are that can end a text.
             let is_start_of_text =
                 |place: Place| place.at == text.at && after_entity != Some(place.at);
-            // Without strict line breaks, upper case counts right behind a line ending too, by captures that are not in the
-            // corpus yet. The tree is the same for both pages, so this must not hide anything else.
+            // Upper case counts right behind a line ending too, by captures that are not in the corpus yet.
             let is_below = |place: Place| place.line > 0 && place.at == line.start;
             let bare = if self.is_link_open {
                 None
@@ -105,14 +104,6 @@ impl Inlines {
             place.at += plain as u32;
             if bare == Some(place.at) && tree.has_room(Kind::Address) {
                 let end = self.bare.find(&content, place, &mut known, steps);
-                let is_only_below = !is_start_of_text(place)
-                    && is_below(place)
-                    && bare::has_scheme_in_upper_case(content.text(place));
-                let end = end.filter(|end| {
-                    let address = bytes(source, place.at, *end);
-                    steps.add(address.len());
-                    !is_only_below || !bare::can_have_inlines(address)
-                });
                 if let Some(end) = end {
                     add_text(lines, text, place, tree);
                     if !tree.open(Kind::Address, place.at) {
@@ -123,10 +114,6 @@ impl Inlines {
                     tree.close(end);
                     place.at = end;
                     text = place;
-                    if is_only_below {
-                        // With strict line breaks the text goes on here.
-                        after_entity = Some(end);
-                    }
                     continue;
                 }
             }
