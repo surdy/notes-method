@@ -2,8 +2,8 @@
 //!
 //! It has line endings, byte order marks, frontmatter with its properties, paragraphs, headings, lines across
 //! the page, code, quotes, callouts, lists, tasks, tables, emphasis, strikethrough, escapes, entities, wikilinks, tags, block ids, links,
-//! images, embeds, references with their definitions, HTML and addresses, in `<…>` or without. All other syntax is still text, and so are HTML
-//! and embedded notes on a page. Only `notesmith-parity` uses the crate yet. Its rules are in `docs/adr/0027-own-parser-from-remark-parse-8.md`, its design in
+//! images, embeds, references with their definitions, HTML and addresses, in `<…>` or without. All other syntax is still text, and so is HTML
+//! on a page. Only `notesmith-parity` uses the crate yet. Its rules are in `docs/adr/0027-own-parser-from-remark-parse-8.md`, its design in
 //! `plans/ofm-parser-design.md`.
 //!
 //! ```
@@ -48,6 +48,7 @@ mod inline;
 mod link;
 mod marks;
 pub mod metadata;
+mod part;
 pub mod properties;
 mod raw_html;
 mod resolver;
@@ -135,6 +136,29 @@ fn parse_within<'s>(
     let mut pieces = source::pieces(source, start, budget.lines, steps)?;
     let mut tree = Builder::new(offset(source.len()), budget.nodes);
     let body = block::frontmatter(source, &mut pieces, &mut tree, steps);
+    parse_blocks(source, body, tree, budget, steps)
+}
+
+/// A part of a note, which has no frontmatter. `leave` takes off its lines what does not belong to it.
+fn parse_part<'s>(
+    source: &'s str,
+    budget: Budget,
+    steps: &mut Steps,
+    leave: impl FnOnce(&mut [source::Piece]),
+) -> Result<Document<'s>, Refusal> {
+    let mut pieces = source::pieces(source, 0, budget.lines, steps)?;
+    leave(&mut pieces);
+    let tree = Builder::new(offset(source.len()), budget.nodes);
+    parse_blocks(source, &mut pieces, tree, budget, steps)
+}
+
+fn parse_blocks<'s>(
+    source: &'s str,
+    body: &mut [source::Piece],
+    mut tree: Builder,
+    budget: Budget,
+    steps: &mut Steps,
+) -> Result<Document<'s>, Refusal> {
     let mut inlines = Inlines::new(budget.markers);
     steps.allow(budget.steps + budget.steps_per_byte * source.len() as u64);
     block::blocks(source, body, &mut inlines, &mut tree, steps);

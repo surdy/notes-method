@@ -1,0 +1,3 @@
+![[Torn formula]]
+
+after

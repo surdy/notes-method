@@ -4,13 +4,13 @@
 //! note has no block at all. `frontmatter`, `frontmatterPosition` and `frontmatterLinks` are only
 //! there if the YAML is a mapping that is not empty, while the section `yaml` always is.
 
-use crate::address::{in_vault, meaning, part, shown};
+use crate::address::{file_in_vault, in_vault, meaning, part, shown};
 use crate::footnote::{self, Footnotes, lower_case};
 use crate::properties::{Data, List, Mapping, Properties};
 use crate::source::{Steps, offset};
 use crate::wikilink::{self, Wikilink};
 use crate::yaml::{self, Stop};
-use crate::{Budget, Document, Kind, NodeId, Refusal, Resolver};
+use crate::{Budget, Document, Kind, NoFiles, NodeId, Refusal, Resolver};
 use std::borrow::Cow;
 use std::ops::Range;
 
@@ -293,14 +293,29 @@ pub fn extract<'s>(
     path: &str,
     resolver: &dyn Resolver,
 ) -> Result<Metadata<'s>, Refusal> {
+    extract_with(note, path, resolver, true)
+}
+
+/// The blocks and items with an id. Takes less time and memory than all of the metadata.
+pub(crate) fn block_ids<'s>(note: &Document<'s>) -> Result<Vec<BlockId<'s>>, Refusal> {
+    extract_with(note, "", &NoFiles, false).map(|it| it.block_ids)
+}
+
+/// `has_all` is false if only the ids of blocks count, and what they need: the sections and items.
+fn extract_with<'s>(
+    note: &Document<'s>,
+    path: &str,
+    resolver: &dyn Resolver,
+    has_all: bool,
+) -> Result<Metadata<'s>, Refusal> {
     let mut metadata = Metadata::default();
     // Counted first, because there can be as many as every third byte.
-    let is_link = |id: &NodeId| matches!(note.kind(*id), Kind::Wikilink | Kind::Link);
-    let is_embed = |id: &NodeId| matches!(note.kind(*id), Kind::Embed | Kind::Image);
-    let is_definition = |id: &NodeId| note.kind(*id) == Kind::Definition;
-    let is_tag = |id: &NodeId| note.kind(*id) == Kind::Tag;
+    let is_link = |id: &NodeId| has_all && matches!(note.kind(*id), Kind::Wikilink | Kind::Link);
+    let is_embed = |id: &NodeId| has_all && matches!(note.kind(*id), Kind::Embed | Kind::Image);
+    let is_definition = |id: &NodeId| has_all && note.kind(*id) == Kind::Definition;
+    let is_tag = |id: &NodeId| has_all && note.kind(*id) == Kind::Tag;
     let is_block_id = |id: &NodeId| note.kind(*id) == Kind::BlockId;
-    let is_heading = |id: &NodeId| matches!(note.kind(*id), Kind::Heading(_));
+    let is_heading = |id: &NodeId| has_all && matches!(note.kind(*id), Kind::Heading(_));
     let (sections, headings, links, embeds, tags, block_ids, definitions) = (
         note.children(note.root()).count(),
         note.children(note.root()).filter(is_heading).count(),
@@ -365,10 +380,11 @@ pub fn extract<'s>(
         }
         let ids_before = metadata.block_ids.len();
         let start = points.point(note.span(id).start);
+        let is_quote = matches!(note.kind(id), Kind::Quote | Kind::Callout(_));
         for id in std::iter::once(id).chain(note.descendants(id)) {
             let is_inner = note.span(id).start < in_place;
             let kind = note.kind(id);
-            if !is_inner && is_footnote(kind) {
+            if has_all && !is_inner && is_footnote(kind) {
                 let is_inline = kind == Kind::InlineFootnote;
                 let is_empty = is_inline && note.first_child(id).is_none();
                 let mut position = points.position(note, id);
@@ -437,7 +453,10 @@ pub fn extract<'s>(
                     }
                 }
                 let mut above = above();
-                let item = above.find(|id| note.kind(*id) == Kind::Item);
+                // What names an item in a quote names the quote, by trial captures. A quote in an item is a guess.
+                let item = above
+                    .find(|id| note.kind(*id) == Kind::Item)
+                    .filter(|_| !is_quote);
                 let item = item.and_then(|id| {
                     let start = note.span(id).start;
                     let items = &metadata.list_items;
@@ -497,6 +516,7 @@ pub fn extract<'s>(
             block.position = position;
         }
         let kind = match note.kind(id) {
+            Kind::Frontmatter if !has_all => SectionKind::Yaml,
             Kind::Frontmatter => {
                 let yaml = note.first_child(id).map_or("", |yaml| note.source(yaml));
                 let place = note.first_child(id).map_or(0..0, |yaml| note.span(yaml));
@@ -514,6 +534,7 @@ pub fn extract<'s>(
                 SectionKind::Yaml
             }
             Kind::IndentedCode | Kind::FencedCode => SectionKind::Code,
+            Kind::Heading(_) if !has_all => SectionKind::Heading,
             Kind::Heading(level) => {
                 metadata.headings.push(Heading {
                     heading: note.content(id),
@@ -595,7 +616,9 @@ pub fn extract<'s>(
             None => {
                 let mut name = String::new();
                 // By `note-links/boundary-encoded-slash-and-hash` and `links/link-extensions/other-extension`.
-                wikilink::push(&mut name, link.strip_suffix(".md").unwrap_or(link))?;
+                let note = link.split_at_checked(link.len().saturating_sub(3));
+                let note = note.filter(|(_, ending)| ending.eq_ignore_ascii_case(".md"));
+                wikilink::push(&mut name, note.map_or(link, |(note, _)| note))?;
                 (&mut metadata.unresolved_links, name)
             }
         };
@@ -815,7 +838,13 @@ fn link<'s>(note: &Document<'s>, id: NodeId) -> Result<Option<[Cow<'s, str>; 2]>
         return Ok(Some([link, shown]));
     }
     let text = |kind| part(note, id, kind).map_or(Ok(String::new()), |part| meaning(note, part));
-    let Some(address) = in_vault(&text(Kind::Destination)?)? else {
+    let address = text(Kind::Destination)?;
+    let address = if note.kind(id) == Kind::Image {
+        file_in_vault(&address)?
+    } else {
+        in_vault(&address)?
+    };
+    let Some(address) = address else {
         return Ok(None);
     };
     let shown = match note.kind(id) {

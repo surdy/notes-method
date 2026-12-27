@@ -4,12 +4,13 @@
 //! colours of code, which need another program. To add a kind of node, say in `Writer::start` what
 //! comes before its children, and in `Writer::end` what comes after them.
 
-use crate::address::{in_vault, meaning, part, shows};
+use crate::address::{file_in_vault, in_vault, meaning, part, shows};
 use crate::bare::missing_scheme;
 use crate::callout;
 use crate::chars::is_white_space;
 use crate::entity::{self, Rules};
 use crate::footnote::{self, Footnotes, Number, lower_case};
+use crate::properties::push_number;
 use crate::raw_html::{is_mail, without_scheme};
 use crate::source::{Steps, lines, offset};
 use crate::wikilink::{self, Wikilink};
@@ -20,6 +21,8 @@ use std::fmt::Write;
 use crate::{Alignment, Document, Fold, Kind, NodeId, Refusal, Resolver};
 
 mod embed;
+
+use embed::Embeds;
 
 /// The settings of Obsidian that change a page.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -68,6 +71,10 @@ const COPY_BUTTON: &str = concat!(
 /// The page has no HTML of the note: all of its text is escaped, and no address runs a script.
 /// `path`, that of the note, and `resolver` are for embeds. A link does not say on the page whether its file is
 /// there.
+///
+/// Embedded notes are on the page too, up to five in one another. All of them together have a budget of time, of memory and of
+/// half of the page. Whatever goes beyond it, or cannot be read, is a card with the name of its file, and the page
+/// is never refused for an embedded note.
 pub fn write(
     note: &Document,
     path: &str,
@@ -75,39 +82,28 @@ pub fn write(
     resolver: &dyn Resolver,
 ) -> Result<String, Refusal> {
     let footnotes = Footnotes::of(note)?;
-    let mut writer = Writer {
-        note,
+    let text = note.source(note.root());
+    let most = options.most_html.min(MOST_HTML);
+    let context = Context {
         path,
         resolver,
-        footnotes: &footnotes,
-        ending: Number::hexadecimal(options.footnotes),
-        inner: Inner::default(),
         strict: options.strict_line_breaks,
-        html: Html::new(
-            note.source(note.root()).len(),
-            options.most_html.min(MOST_HTML),
-        ),
-        code: Code::No,
-        trim: Trim::No,
-        is_after_line: false,
-        is_after_bare_text: false,
-        with_checkbox: None,
-        item: 0,
-        open_link: None,
-        lost: Vec::new(),
-        definitions: HashMap::new(),
-        table: Table {
-            is_alone: is_alone(note) && footnotes.all.is_empty(),
-            ..Table::default()
-        },
+        ending: options.footnotes,
+        embeds: Embeds::new(path, text, options.footnotes, most),
     };
-    writer.write(note.root());
-    writer.write_footnotes();
-    let Writer {
-        mut html, table, ..
-    } = writer;
-    html.text = with_directions(html.text, &table.directions);
-    html.finish()
+    let mut writer = Writer::new(note, &footnotes, context, Html::new(text.len(), most));
+    writer.write_all();
+    writer.html.finish()
+}
+
+/// What a writer has to know besides its note.
+struct Context<'a> {
+    path: &'a str,
+    resolver: &'a dyn Resolver,
+    strict: bool,
+    /// Of the ids of footnotes.
+    ending: u64,
+    embeds: Embeds<'a>,
 }
 
 /// Without a look at its children.
@@ -143,6 +139,9 @@ struct Writer<'a> {
     inner: Inner,
     strict: bool,
     html: Html,
+    embeds: Embeds<'a>,
+    /// Where this note starts on the page.
+    begin: usize,
     code: Code,
     trim: Trim,
     /// The last thing was a line ending that is no line break.
@@ -175,9 +174,6 @@ struct Table {
     is_alone: bool,
     /// Where the page has `auto` for the open cell.
     direction: usize,
-    /// Where it has to be another one, twice, and one more if that is from right to left. A page is not longer than
-    /// 128 MiB.
-    directions: Vec<u32>,
 }
 
 /// Two parts of the page: its start and its end for each. An image has its address and its title. A link has all up
@@ -213,7 +209,48 @@ enum Trim {
     Text,
 }
 
+impl<'a> Writer<'a> {
+    fn new(
+        note: &'a Document<'a>,
+        footnotes: &'a Footnotes,
+        context: Context<'a>,
+        html: Html,
+    ) -> Self {
+        let begin = html.text.len();
+        Self {
+            note,
+            path: context.path,
+            resolver: context.resolver,
+            footnotes,
+            ending: Number::hexadecimal(context.ending),
+            inner: Inner::default(),
+            strict: context.strict,
+            html,
+            embeds: context.embeds,
+            begin,
+            code: Code::No,
+            trim: Trim::No,
+            is_after_line: false,
+            is_after_bare_text: false,
+            with_checkbox: None,
+            item: begin,
+            open_link: None,
+            lost: Vec::new(),
+            definitions: HashMap::new(),
+            table: Table {
+                is_alone: is_alone(note) && footnotes.all.is_empty(),
+                ..Table::default()
+            },
+        }
+    }
+}
+
 impl Writer<'_> {
+    fn write_all(&mut self) {
+        self.write(self.note.root());
+        self.write_footnotes();
+    }
+
     /// A node and all that is in it.
     fn write(&mut self, top: NodeId) {
         let note = self.note;
@@ -462,7 +499,7 @@ impl Writer<'_> {
             )
         ) {
             let is_first = self.html.text.len() == self.item;
-            if !self.html.text.is_empty() && !(is_first && self.is_bare(id)) {
+            if self.html.text.len() > self.begin && !(is_first && self.is_bare(id)) {
                 self.html.push("\n");
             }
             self.trim = Trim::No;
@@ -496,7 +533,12 @@ impl Writer<'_> {
             | Kind::Label => {}
             Kind::Link | Kind::Image => {
                 if let Some((address, title)) = self.target(id) {
-                    match in_vault(&address) {
+                    let of_vault = if kind == Kind::Image {
+                        file_in_vault(&address)
+                    } else {
+                        in_vault(&address)
+                    };
+                    match of_vault {
                         Ok(Some(address)) if kind == Kind::Link => self.link(id, &address, &title),
                         Ok(Some(address)) => self.embed_by_address(id, &address),
                         Ok(None) => {
@@ -973,7 +1015,7 @@ impl Writer<'_> {
             Target::Again(known) => (Some(known), "", &None),
         };
         let alt = self.part(id, Kind::Alt).unwrap_or_default();
-        let (text, [width, height]) = size(&alt);
+        let (text, size) = size(&alt);
         self.html.push("<img");
         let file = self.file_by_address(address);
         let source = self.write_or_copy(known.map(|[source, _]| source), |html| {
@@ -1004,8 +1046,7 @@ impl Writer<'_> {
         let title = self.write_or_copy(known.map(|[_, title]| title), |html| {
             push(html, "title", title);
         });
-        push(&mut self.html, "width", width);
-        push(&mut self.html, "height", height);
+        self.html.push_size(size);
         self.close_inline(r#" referrerpolicy="no-referrer">"#);
         [source, title]
     }
@@ -1013,7 +1054,7 @@ impl Writer<'_> {
     /// None if the vault has no such file, by `link-markdown/by-reference-embedded`. For one that it has, the address from which a page
     /// loads it, if [`Resolver::address`] knows one.
     fn file_by_address(&mut self, address: &str) -> Option<Option<String>> {
-        match in_vault(address) {
+        match file_in_vault(address) {
             Ok(link) => {
                 let link = link?;
                 let file = self.resolver.file(self.path, wikilink::path(&link))?;
@@ -1092,7 +1133,7 @@ impl Writer<'_> {
             // Without the end of its own tag.
             let cell = cell.and_then(|it| it.split_once('>')).unwrap_or_default().1;
             if let Some(is_from_right) = is_from_right(cell) {
-                let directions = &mut self.table.directions;
+                let directions = &mut self.html.directions;
                 if directions.try_reserve(1).is_err() {
                     self.html.refusal = Some(Refusal::OutOfMemory);
                     return;
@@ -1498,10 +1539,12 @@ fn is_from_right(html: &str) -> Option<bool> {
 
 /// The page with other directions than `auto` where they are known, each a letter shorter. A cell is only known when
 /// it is written, and to change it there would move what [`Written`] says. In place, because a page can be long.
-fn with_directions(page: String, directions: &[u32]) -> String {
+fn with_directions(page: String, directions: &mut [u32]) -> String {
     if directions.is_empty() {
         return page;
     }
+    // A cell comes after those of a note that is embedded in it.
+    directions.sort_unstable();
     let mut page = page.into_bytes();
     let (mut from, mut to) = (0, 0);
     let ends = directions.iter().map(|it| ((it / 2) as usize, it % 2 == 1));
@@ -1583,11 +1626,11 @@ fn needs_encoding(address: &str, at: usize) -> bool {
 }
 
 /// A path of a file as a part of an address, for [`Resolver::address`]. What an address can have stays as it is, but not `#`,
-/// `?` or `%`, which mean something else there. Only the space is by a capture, `embed-images/name-with-space`.
+/// `?` or `%`, which mean something else there. By `embed-images/name-with-space` and trial captures; of `*` and `:` it is a guess.
 pub fn encoded(path: &str) -> String {
     let mut encoded = String::with_capacity(path.len());
     for byte in path.bytes() {
-        if byte.is_ascii_alphanumeric() || b"/:@&=+$,;-_.!~*'()".contains(&byte) {
+        if byte.is_ascii_alphanumeric() || b"/:@&=+$,;-_.!*'()".contains(&byte) {
             encoded.push(char::from(byte));
         } else {
             encoded.push_str(&format!("%{byte:02X}"));
@@ -1616,16 +1659,20 @@ fn is_picture(address: &str) -> bool {
 }
 
 /// The text of an image, and its width and height, by `embed-images/markdown-text-and-size`. They are what is
-/// after the last `|`, or all of it, if that is one number or two with an `x`. A zero is none, by
-/// `embed-images/width-zero`.
-fn size(alt: &str) -> (&str, [&str; 2]) {
+/// after the last `|`, or all of it, if that is one number or two with an `x`, with spaces between them or without. A zero
+/// is none, by `embed-images/width-zero`, also if the other one is there.
+fn size(alt: &str) -> (&str, Option<[f64; 2]>) {
     let (text, size) = alt.rsplit_once('|').unwrap_or(("", alt));
     let (width, height) = size.split_once('x').unwrap_or((size, "0"));
-    let is_number = |text: &str| !text.is_empty() && text.bytes().all(|it| it.is_ascii_digit());
-    if !is_number(width) || !is_number(height) {
-        return (alt, [""; 2]);
+    let number = |text: &str| {
+        let digits = text.trim();
+        let is_number = digits.bytes().all(|it| it.is_ascii_digit());
+        digits.parse().ok().filter(|_| is_number)
+    };
+    match (number(width), number(height)) {
+        (Some(width), Some(height)) => (text.trim(), Some([width, height])),
+        _ => (alt, None),
     }
-    (text, [width, height].map(|it| it.trim_start_matches('0')))
 }
 
 /// The language of code: up to the first space or tab after the fence, which can be an entity too. No text, because a copy of it can be as long as the note.
@@ -1648,8 +1695,12 @@ fn language<'a>(note: &'a Document<'a>, code: NodeId) -> impl Iterator<Item = ch
 }
 
 /// The page so far. If it cannot get longer, it stays as it is, and [`Html::finish`] says why.
+#[derive(Default)]
 struct Html {
     text: String,
+    /// Where a cell has to have another direction than `auto`, twice, and one more if that is from right to left. A page is not
+    /// longer than 128 MiB.
+    directions: Vec<u32>,
     most: usize,
     refusal: Option<Refusal>,
 }
@@ -1659,6 +1710,7 @@ impl Html {
     fn new(note: usize, most: usize) -> Self {
         let mut html = Self {
             text: String::new(),
+            directions: Vec::new(),
             most,
             refusal: None,
         };
@@ -1780,6 +1832,21 @@ impl Html {
         self.push("\"");
     }
 
+    /// As JavaScript prints numbers, which is how 20 nines become a 1 with 20 zeros.
+    fn push_size(&mut self, size: Option<[f64; 2]>) {
+        let sizes = size.unwrap_or_default();
+        for (name, number) in ["width", "height"].into_iter().zip(sizes) {
+            if number == 0.0 {
+                continue;
+            }
+            let mut text = String::new();
+            match push_number(&mut text, number) {
+                Ok(()) => self.push_attribute(name, &text),
+                Err(_) => self.refusal = Some(Refusal::OutOfMemory),
+            }
+        }
+    }
+
     fn push_lower_case(&mut self, character: char) {
         self.push(character.to_ascii_lowercase().encode_utf8(&mut [0; 4]));
     }
@@ -1824,10 +1891,13 @@ impl Html {
         self.push(text.get(start..).unwrap_or_default());
     }
 
-    fn finish(self) -> Result<String, Refusal> {
+    fn finish(mut self) -> Result<String, Refusal> {
         match self.refusal {
             Some(refusal) => Err(refusal),
-            None => Ok(cut_to_size(self.text)),
+            None => Ok(cut_to_size(with_directions(
+                self.text,
+                &mut self.directions,
+            ))),
         }
     }
 }
