@@ -52,6 +52,7 @@ fn a_waiver_has_a_class_a_decision_and_a_page() {
         ("# 1. A class\n", "#\n"),
         ("the maintainer", "me"),
         ("2026-12-26", "a day"),
+        ("2026-12-26", "2026-12-2x"),
         ("12-26.\n", "12-26.\n\n"),
         ("ofm notes", "notes"),
         (" :: html/strict-off", ""),
@@ -139,7 +140,12 @@ fn only_the_page_that_is_decided_is_waived() {
     }
     // One that is as in Obsidian needs none, and that is for `check` to say.
     let results = run(common::PAGE, &waivers(&[OFF]));
-    assert!(results.cases.iter().all(|case| !case.is_waived()));
+    assert!(results.cases.iter().all(|case| case.waived.is_none()));
+    // Nor does one for another candidate count.
+    let mut waivers = waivers(&[OFF]);
+    waivers[0].candidate = "other".into();
+    let results = run("<p>a</p>", &waivers);
+    assert!(results.cases.iter().all(|case| case.waived.is_none()));
 }
 
 #[test]
@@ -324,6 +330,10 @@ fn diff_shows_both_pages() {
     let text = diff("<p>b</p>", &waivers);
     let decided = text.split_once("- What is decided\n+ fake\n");
     assert!(decided.is_some_and(|(_, it)| it.contains('b')), "{text}");
-    let text = diff("<p>b</p>", &[]);
-    assert!(!text.contains("decided"), "{text}");
+    let mut of_another = waivers.clone();
+    of_another[0].candidate = "other".into();
+    for waivers in [&[][..], &of_another] {
+        let text = diff("<p>b</p>", waivers);
+        assert!(!text.contains("decided"), "{text}");
+    }
 }
