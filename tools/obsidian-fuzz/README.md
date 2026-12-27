@@ -93,7 +93,7 @@ the corpus nothing of this applies: there it is a failure, or has a waiver.
 The rules are in `src/approved_page.rs` of the crate for pages and in `src/approved.rs` for positions:
 
 - **One element or attribute.** `svg`, `math` and `template` are taken out, never an icon of the app. `form` and
-  `dialog` are replaced by what is in them, a `file:` image by its text, a frame by a link to the same address. A dropdown keeps its choices.
+  `dialog` are replaced by what is in them, a `file:` image is without its `src` and otherwise the same, a frame by a link to the same address. A dropdown keeps its choices.
   Of a style only the properties may be missing that the library does not keep. Names of the app may be missing where Obsidian cannot have
   written them for Markdown. If it could have, or the note does not have the name anywhere, the difference counts. The names and properties are the list
   of the library for [#322](https://github.com/surdy/notes-method/issues/322), and have to follow it.
