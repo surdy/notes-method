@@ -2,12 +2,12 @@
 //!
 //! The rules are those of the captures in `links/embed-…`.
 
-use super::{Context, Html, Writer, is_alone, is_from_right, size};
+use super::{Context, Writer, is_alone, is_from_right, size};
 use crate::footnote::Footnotes;
 use crate::part::Part;
-use crate::source::Steps;
+use crate::source::{Steps, offset};
 use crate::wikilink::{self, Wikilink};
-use crate::{BUDGET, Budget, Document, Kind, NodeId, Refusal, parse_within};
+use crate::{BUDGET, Budget, Document, Kind, NodeId, Refusal, Resolver, parse_within};
 use std::borrow::Cow;
 
 /// How many notes can be embedded in one another, by `embed-cycles/chain-of-twelve`. It is the only thing that ends notes that embed
@@ -21,6 +21,8 @@ const MOST_WORK: u64 = 1 << 30;
 /// What a node takes until it is on the page, and what each byte of the page does.
 const PER_NODE: u64 = 64;
 const PER_BYTE: u64 = 2;
+/// What each byte of a note takes that has HTML, or is in one that has, before [`clean`](crate::clean::clean) has read it.
+const PER_BYTE_OF_HTML: u64 = 64;
 
 /// What it takes to ask for a note, at least.
 const TO_ASK: u64 = 1 << 10;
@@ -195,6 +197,32 @@ impl<'t> Embed<'t> {
     }
 }
 
+/// Where the content of an embedded note starts, on the page and in what is known of that. If it is nothing but a table, also where
+/// its direction is.
+struct Place {
+    start: usize,
+    direction: Option<usize>,
+    directions: usize,
+    notes: usize,
+    embedded: usize,
+}
+
+/// The resolver can have the note that the page is of in another form of Unicode.
+#[inline(never)]
+fn text_of<'t>(
+    file: &str,
+    embeds: &Embeds<'t>,
+    resolver: &'t dyn Resolver,
+) -> Result<Cow<'t, str>, Refusal> {
+    let text = if wikilink::normal(file)? == wikilink::normal(embeds.path)? {
+        Some(Cow::Borrowed(embeds.text))
+    } else {
+        resolver.text(file, embeds.bytes)
+    };
+    let text = text.filter(|text| text.len() <= embeds.bytes);
+    text.ok_or(Refusal::TooManyBytes)
+}
+
 impl Writer<'_> {
     /// `![[link|alias]]`
     pub(super) fn embed(&mut self, id: NodeId) {
@@ -293,6 +321,7 @@ impl Writer<'_> {
             self.html.directions.len(),
             self.html.most,
         );
+        let (notes, embedded) = (self.html.notes.len(), self.html.embedded.len());
         self.html.most = most.min(self.embeds.most_html);
         let written = self.write_note(embed, file);
         let written = self.html.refusal.take().map_or(written, Err);
@@ -309,6 +338,8 @@ impl Writer<'_> {
             Err(refusal) => {
                 self.html.text.truncate(length);
                 self.html.directions.truncate(directions);
+                self.html.notes.truncate(notes);
+                self.html.embedded.truncate(embedded);
                 if refusal == Refusal::TooMuchHtml {
                     // Or it is tried for each that comes, and fails near the end.
                     self.embeds.most_html = length;
@@ -318,7 +349,9 @@ impl Writer<'_> {
         }
     }
 
-    /// Calls itself for the notes in this one, but not more than [`DEEPEST_NOTE`] times, see [`Writer::file`].
+    /// Calls itself for the notes in this one, but not more than [`DEEPEST_NOTE`] times, see [`Writer::file`]. So what is needed only
+    /// before or after the writer of the note is in functions of its own, which must not be a part of this one: all that is here is on the
+    /// stack five times.
     fn write_note(&mut self, embed: &Embed, file: &str) -> Result<(), Refusal> {
         let mut embeds = self.embeds;
         if embeds.work == 0 {
@@ -328,14 +361,7 @@ impl Writer<'_> {
             return Err(Refusal::TooMuchHtml);
         }
         self.embeds.take(TO_ASK)?;
-        // The resolver can have it in another form of Unicode.
-        let text = if wikilink::normal(file)? == wikilink::normal(embeds.path)? {
-            Some(Cow::Borrowed(embeds.text))
-        } else {
-            self.resolver.text(file, embeds.bytes)
-        };
-        let text = text.filter(|text| text.len() <= embeds.bytes);
-        let text = text.ok_or(Refusal::TooManyBytes)?;
+        let text = text_of(file, &embeds, self.resolver)?;
         let part = embed.link.split_once('#').map(|(_, part)| part);
         let note = self.embedded(&text, part)?;
         embeds = self.embeds;
@@ -343,11 +369,59 @@ impl Writer<'_> {
         embeds.depth += 1;
         embeds.bytes -= text.len();
         embeds.nodes = embeds.nodes.saturating_sub(note.len());
+        let footnotes = Footnotes::of(&note)?;
+        // By `embed-blocks/table`, and by a trial capture not with a footnote.
+        let is_table = is_alone(&note) && footnotes.all.is_empty();
+        let place = self.open_note(embed, file, &note, is_table);
+        // Its writer is not on the stack.
+        let mut writer = self.writer_of(file, &note, &footnotes, embeds)?;
+        for writer in &mut writer {
+            writer.write_all();
+            self.embeds.work = writer.embeds.work;
+            self.embeds.count = writer.embeds.count;
+            self.embeds.most_html = writer.embeds.most_html;
+            std::mem::swap(&mut self.html, &mut writer.html);
+        }
+        self.close_note(file, &place)
+    }
+
+    /// The one writer for an embedded note, which goes on with the page. The page is in there until it is taken back.
+    #[inline(never)]
+    fn writer_of<'n>(
+        &mut self,
+        file: &'n str,
+        note: &'n Document<'n>,
+        footnotes: &'n Footnotes,
+        embeds: Embeds<'n>,
+    ) -> Result<Vec<Writer<'n>>, Refusal>
+    where
+        Self: 'n,
+    {
+        let mut writer = Vec::new();
+        if writer.try_reserve_exact(1).is_err() {
+            return Err(Refusal::OutOfMemory);
+        }
+        let context = Context {
+            path: file,
+            resolver: self.resolver,
+            strict: self.strict,
+            ending: embeds.ending(),
+            embeds,
+            is_in_html: self.is_in_html || self.has_html,
+        };
+        let html = std::mem::take(&mut self.html);
+        writer.push(Writer::new(note, footnotes, context, html));
+        Ok(writer)
+    }
+
+    /// All of an embedded note that is before its content.
+    #[inline(never)]
+    fn open_note(&mut self, embed: &Embed, file: &str, note: &Document, is_table: bool) -> Place {
         self.open_embed("markdown-embed inline-embed is-loaded", embed);
         self.html
             .push(r#"<div class="embed-title markdown-embed-title">"#);
         // By `embed-sections/empty` also if the part has no name.
-        if part.is_none() {
+        if !embed.link.contains('#') {
             self.html.push_text(parts(file).0);
         }
         self.html.push(concat!(
@@ -358,37 +432,49 @@ impl Writer<'_> {
         if first.is_some_and(|first| note.kind(first) == Kind::Frontmatter) {
             self.html.push(" mod-frontmatter mod-ui");
         }
-        let footnotes = Footnotes::of(&note)?;
-        // By `embed-blocks/table`, and by a trial capture not with a footnote.
-        let is_table = is_alone(&note) && footnotes.all.is_empty();
         let direction = self.html.text.len() + r#"" dir=""#.len();
         self.html.push(if is_table {
             r#"" dir="ltr" style="overflow-x: auto;">"#
         } else {
             "\">"
         });
-        let start = self.html.text.len();
-        let context = Context {
-            path: file,
-            resolver: self.resolver,
-            strict: self.strict,
-            ending: embeds.ending(),
-            embeds,
-        };
-        let html = std::mem::take(&mut self.html);
-        let mut writer = Writer::new(&note, &footnotes, context, html);
-        writer.write_all();
-        self.embeds.work = writer.embeds.work;
-        self.embeds.count = writer.embeds.count;
-        self.embeds.most_html = writer.embeds.most_html;
-        let html: Html = writer.html;
-        self.html = html;
+        Place {
+            start: self.html.text.len(),
+            direction: is_table.then_some(direction),
+            directions: self.html.directions.len(),
+            notes: self.html.notes.len(),
+            embedded: self.html.embedded.len(),
+        }
+    }
+
+    /// Reads the HTML of an embedded note, and ends it.
+    #[inline(never)]
+    fn close_note(&mut self, file: &str, place: &Place) -> Result<(), Refusal> {
+        // On its own, before anything around it is. So it cannot end or change that, whatever its HTML says.
+        if let Some(refusal) = self.html.refusal {
+            return Err(refusal);
+        }
+        if self.is_in_html || self.has_html || self.html.notes.len() > place.notes {
+            let own =
+                self.html
+                    .split_off(place.start, place.directions, place.notes, place.embedded);
+            self.embeds.take(PER_BYTE_OF_HTML * own.text.len() as u64)?;
+            let cleaned = own.cleaned(file, self.resolver, true)?;
+            self.html.push(&cleaned);
+            if self.html.embedded.try_reserve(1).is_err() {
+                return Err(Refusal::OutOfMemory);
+            }
+            let content = (offset(place.start), offset(self.html.text.len()));
+            self.html.embedded.push(content);
+        }
         // By a trial capture of a table with nothing but Hebrew. That the first letter counts is a guess.
-        let table = self.html.text.get(start..).filter(|_| is_table);
-        if table.and_then(is_from_right) == Some(true) {
-            let place = direction..direction + "ltr".len();
-            if self.html.text.get(place.clone()) == Some("ltr") {
-                self.html.text.replace_range(place, "rtl");
+        if let Some(direction) = place.direction {
+            let table = self.html.text.get(place.start..);
+            let direction = direction..direction + "ltr".len();
+            if table.and_then(is_from_right) == Some(true)
+                && self.html.text.get(direction.clone()) == Some("ltr")
+            {
+                self.html.text.replace_range(direction, "rtl");
             }
         }
         self.html.push("</div></div>");
@@ -522,8 +608,9 @@ mod tests {
             strict: false,
             ending: 0,
             embeds,
+            is_in_html: false,
         };
-        let html = Html::new(source.len(), 1 << 20);
+        let html = crate::html::Html::new(source.len(), 1 << 20);
         let mut writer = Writer::new(&note, &footnotes, context, html);
         writer.write_all();
         let work = writer.embeds.work;

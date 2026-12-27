@@ -407,6 +407,12 @@ impl<'s> Document<'s> {
         self.nodes.nodes.get(id.0)
     }
 
+    /// Whether it has any HTML.
+    pub(crate) fn has_html(&self) -> bool {
+        let mut nodes = self.nodes.nodes.iter();
+        nodes.any(|it| matches!(it.kind, Kind::Html | Kind::InlineHtml))
+    }
+
     /// What the node is.
     pub fn kind(&self, id: NodeId) -> Kind {
         self.node(id).map_or(Kind::Text, |node| node.kind)
