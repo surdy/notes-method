@@ -110,23 +110,105 @@ fn check_safe(page: &str) {
     check_around(page);
 }
 
-/// Each end tag belongs to the last start tag that has none yet, and each start tag has one. Then a browser has
-/// nothing to repair at the end, whatever is in the page. All `<` of a page are tags.
+/// Each end tag belongs to the last start tag that has none yet, and each start tag has one. No start tag ends anything that is open, or
+/// needs what is not there. Then a browser has nothing to repair, whatever is in the page. All `<` of a page are tags.
 fn check_balance(page: &str) {
-    let mut open = Vec::new();
+    let mut open: Vec<&str> = Vec::new();
+    let (mut is_clean, mut last) = (true, "");
     for tag in page.split('<').skip(1) {
-        let (tag, _) = tag.split_once('>').expect(page);
+        let (tag, text) = tag.split_once('>').expect(page);
         let name = tag.split(' ').next().unwrap();
         if let Some(name) = name.strip_prefix('/') {
             assert_eq!(open.pop(), Some(name), "{page}");
-        } else if !matches!(
-            name,
-            "br" | "col" | "hr" | "img" | "input" | "source" | "wbr"
-        ) {
-            open.push(name);
+        } else {
+            let ended = ended_by(name, &open);
+            // Without HTML, a note has its embeds in the paragraph, as Obsidian does. Then it is not cleaned.
+            is_clean &= ended.is_none()
+                || name != "div"
+                || !last.starts_with("span class=\"internal-embed");
+            assert!(
+                !is_clean || ended.is_none(),
+                "{ended:?} by {name} in {open:?}\n{page}"
+            );
+            let is_void = matches!(
+                name,
+                "br" | "col" | "hr" | "img" | "input" | "source" | "wbr"
+            );
+            if !is_void {
+                open.push(name);
+            }
         }
+        last = tag;
+        assert!(
+            open.last() != Some(&"colgroup") || text.trim().is_empty(),
+            "{page}"
+        );
     }
     assert!(open.is_empty(), "{open:?}\n{page}");
+}
+
+/// What a browser would end, or wants to be there, before this starts. By the HTML standard, 13.2.6.4.7 and on.
+fn ended_by(name: &str, open: &[&str]) -> Option<String> {
+    const MARKERS: &str = " caption marquee td th ";
+    const PARTS: &str = " caption col colgroup table tbody td tfoot th thead tr ";
+    // Those that do not end a `p`, and do not keep an item from being ended.
+    const INLINE: &str = " a abbr acronym audio b bdi bdo big br canvas cite code data del dfn em font i img input ins kbd label \
+        legend mark meter optgroup option output picture progress q rp rt ruby s samp slot small source span strike strong sub sup svg \
+        path rect circle line polyline polygon ellipse textarea time title tt u var video wbr ";
+    let is_in = |list: &str, name: &str| list.contains(&format!(" {name} "));
+    // The innermost of the first ones, if none of the others is in it.
+    let find = |names: &str, stops: &dyn Fn(&str) -> bool| {
+        let found = open.iter().rev().find(|it| is_in(names, it) || stops(it));
+        found.filter(|it| is_in(names, it)).map(|it| it.to_string())
+    };
+    let last = open.last().copied().unwrap_or_default();
+    let is_scope = |it: &str| is_in(MARKERS, it) || matches!(it, "select" | "table");
+    let headings = " h1 h2 h3 h4 h5 h6 ";
+    // Browsers from before 2025 leave out most of what is in one. Then there is nothing to end either.
+    let select = find(" select ", &|it| it != "select" && is_scope(it));
+    if select.is_some() && matches!(name, "input" | "select" | "textarea") {
+        return select;
+    }
+    let parents = match name {
+        "caption" | "colgroup" | "tbody" | "tfoot" | "thead" => " table ",
+        "col" => " colgroup ",
+        "tr" => " tbody tfoot thead ",
+        "td" | "th" => " tr ",
+        _ if last == "colgroup" => return Some(last.into()),
+        _ => "",
+    };
+    if !parents.is_empty() {
+        return (!is_in(parents, last)).then(|| format!("not in {parents}"));
+    }
+    if name == "a" {
+        return find(" a ", &|it| is_in(MARKERS, it));
+    }
+    if name == "button" {
+        return find(" button ", &is_scope);
+    }
+    let is_in_ruby = || find(" ruby ", &is_scope).is_some();
+    if is_in(" option optgroup ", name) && last == "option"
+        || is_in(" rp rt ", name)
+            && is_in(" dd dt li optgroup option p rp rt ", last)
+            && is_in_ruby()
+        || is_in(headings, name) && is_in(headings, last)
+    {
+        return Some(last.into());
+    }
+    if name == "table" {
+        let part = open.iter().rev().find(|it| is_in(PARTS, it));
+        if let Some(part) = part.filter(|it| !is_in(MARKERS, it)) {
+            return Some(part.to_string());
+        }
+    }
+    let stops_items = |it: &str| !is_in(INLINE, it) && !matches!(it, "address" | "div" | "p");
+    let item = match name {
+        "li" => find(" li ", &stops_items),
+        "dd" | "dt" => find(" dd dt ", &stops_items),
+        _ => None,
+    };
+    let is_block = !is_in(INLINE, name) && !matches!(name, "marquee" | "select");
+    item.or_else(|| find(" p ", &|it| is_scope(it) || it == "button").filter(|_| is_block))
 }
 
 /// The page closes nothing of what is around it, and nothing of it is open behind it, also if it is a part of a text.
@@ -1414,6 +1496,12 @@ fn at_the_bounds_of_a_browser() {
             format!("<div><b>{between}{blocks}x</b>y"),
             format!("<div><p>{same}x</p><p>y</b>z"),
             format!("<div>{same}{blocks}x</b>y</b>z"),
+            // Those in a cell or a `marquee` are counted on their own, and any end tag ends a `colgroup`.
+            format!("<div><p>{same}<marquee><b>x</marquee></p><p>y"),
+            format!(
+                "<div><table><col></{}><col>",
+                ["b", "p", "i", "u"][count % 4]
+            ),
         ] {
             let page = page(&source);
             check_safe(&page);
@@ -1435,13 +1523,15 @@ fn what_starts_again_is_bounded() {
     assert!(tree(&page).iter().all(|it| depth(it) <= 402));
 
     let long = format!(
-        "<div><b title={}>{}",
+        "<div><p><b title={}>{}",
         "q".repeat(10_000),
         "<p>a".repeat(5_000)
     );
     let page = self::page(&long);
     check_safe(&page);
     assert!(page.len() < (1 << 20) + 300_000, "{}", page.len());
+    // The first ones have all of their tag.
+    assert!(page.matches("<b title=").count() > 50 && page.contains("<b>a</b>"));
 }
 
 /// What is misnested, and deep enough for each place where a browser stops: 3 of the same, 3 between two blocks, 8 blocks.

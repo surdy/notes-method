@@ -552,7 +552,8 @@ impl Elements {
                     self.close(at);
                 }
             }
-            "rp" | "rt" if self.find("ruby", |it| it.is(SCOPE)).is_some() => {
+            // What an embedded note is in can be a `ruby`.
+            "rp" | "rt" if self.is_embedded || self.find("ruby", |it| it.is(SCOPE)).is_some() => {
                 self.close_implied(&["rp", "rt", "p", "li", "dd", "dt", "option", "optgroup"]);
             }
             "button" => {
@@ -598,11 +599,18 @@ impl Elements {
     }
 
     pub(crate) fn is_in_link(&self) -> bool {
-        self.link().is_some()
+        self.is_around_link() || self.link().is_some()
+    }
+
+    /// Whether one is open around this. It can be one that does not start again: a `marquee` hides it, if something around
+    /// that ended it. From the page a browser would find it, as there the `marquee` has an end tag.
+    fn is_around_link(&self) -> bool {
+        let is_link = |it: &Element| it.name == "a";
+        self.find_any(is_link, Element::has_place).is_some()
     }
 
     /// Nothing else can be in a `colgroup`.
-    fn close_columns(&mut self) {
+    pub(crate) fn close_columns(&mut self) {
         if self.last_is("colgroup") {
             self.close(self.open.len() - 1);
         }
@@ -837,7 +845,8 @@ impl Elements {
             .iter()
             .rposition(is_done)
             .map_or(0, |at| at + 1);
-        for index in first..self.formats.len() {
+        let mut index = first;
+        while index < self.formats.len() {
             if self.again >= MOST_AGAIN || self.of_note >= DEEPEST {
                 self.formats.truncate(index);
                 return;
@@ -850,6 +859,11 @@ impl Elements {
             };
             self.again += 1;
             format.is_open = true;
+            if element.name == "a" && self.is_around_link() {
+                self.formats.remove(index);
+                continue;
+            }
+            index += 1;
             let copy = self.copy(element, tag);
             self.write(copy);
             self.push(element, true, number, tag);

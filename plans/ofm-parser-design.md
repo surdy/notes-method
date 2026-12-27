@@ -601,7 +601,7 @@ What the HTML standard says in 13.2.4.3 and 13.2.6 about elements that start aga
 | **Adoption agency**, an end tag `</b>` with a block after its `<b>`: the block moves out of the `<b>`, and gets one of its own. **8 rounds**, then the browser stops, and `<b>` is still open | 8 rounds too. An `<a>` in a link begins again until none is left | Written with tags at the places that are there already: before the block the ends, and behind its start tag the new start. So each end tag finds its element innermost, where a browser needs no round |
 | The same: of the elements between the two, only the **3** next to the block go on | The same | The same tags. None is between when a browser reads it |
 | **Scope**: `</b>` does nothing across the edge of a cell, a caption, a `button`, a `marquee` | The same | The end tag goes. The element ends at the edge, or with its block |
-| A cell, a caption and a `marquee` have a **list of their own**, from a marker, which goes with them | The same | All in it have ended before |
+| A cell, a caption and a `marquee` have a **list of their own**, from a marker, which goes with them | The same. If something around a `marquee` ends it, its marker stays, so for a browser no link is around what follows. On the page the `marquee` has an end tag, and the link would be found. So a link does not start in one that is open, whatever the list says | All in it have ended before |
 
 In three cases a page differs from what a browser makes of the note, because it cannot say that or should not:
 
@@ -609,6 +609,9 @@ In three cases a page differs from what a browser makes of the note, because it 
   around it. The `<i>` does not end there.
 - **A link in a link**, where a table is between them: `<a><table><a>`. The second tag goes.
 - More than 8 blocks in a link: the next link starts all the same behind the first.
+
+The tests check the page for this itself, without a browser: `check_balance` goes through the tags with the rules of the standard for what a start tag ends (`p`, items,
+headings, links, buttons, tables and their parts, `option`, `rt`), and none may end anything. That is for every page of the fuzz.
 
 **Who takes a page into a document must not write that document as HTML and read it again.** Browsers put what is in a table but in
 no cell before the table, so `<div><h1><table><h1>x` has a heading in a heading after it was read. That tree has no HTML, and
@@ -758,7 +761,7 @@ A base (`.base`) has a card, where Obsidian has a table with a toolbar (`embed-f
 
 - **HTML in one ends with it** (#322). Its content is cleaned on its own, with what a browser has open there and the folder of that note, before it goes into the page. The note around it takes it as
   one piece that ends all that it starts, and does not read it. So neither can end or change the other. For a browser the `div` around it is no wall, though: `<li>` goes through it and ends an item around it, a second `<a>` or `<button>` ends the first, and a table in a table that has no cell there ends that. So in an embedded note
-  `<li>`, `<dd>` and `<dt>` stay only in a list. Links stay only if there is none around the embed. Of a note with a button in a button, or with a table there, only the text stays. What a note leaves open, such as `<!--` or `<textarea>`, ends before the content of an embed. If the `div` for it is not on the page then, neither is the content.
+  `<li>`, `<dd>` and `<dt>` stay only in a list. A link stays only if there is none around the embed, else it is a `<span>`. Of a note with a button in a button, or with a table there, only the text stays. What a note leaves open, such as `<!--` or `<textarea>`, ends before the content of an embed. If the `div` for it is not on the page then, neither is the content.
   With HTML around or in it, each byte of a note takes 64 of the budget. If the page of its HTML gets too long, it has a card, like every other one that does not fit.
 - **If only the embedded note has HTML**, the note around it is not cleaned. Then a link in an embedded note still ends one that is around the embed, as it does without any HTML.
 

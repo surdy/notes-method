@@ -548,8 +548,12 @@ impl<'p> Cleaner<'p> {
             let (tag, after) = tag.split_at(tag.find('>').map_or(tag.len(), |it| it + 1));
             let name = tag.trim_start_matches(['<', '/']);
             let name = name.split([' ', '>']).next().unwrap_or_default();
-            if !is_text && name != "a" {
-                self.html.push(tag);
+            // With nothing instead, a heading in the link could be right in one around it, which ends that.
+            match name {
+                _ if is_text => {}
+                "a" if tag.starts_with("</") => self.html.push("</span>"),
+                "a" => self.html.push("<span>"),
+                _ => self.html.push(tag),
             }
             rest = after;
         }
@@ -883,6 +887,8 @@ impl<'p> Cleaner<'p> {
         }
         let is_there = !(was_in_head && element.name == "title") && !self.open.is_in_select();
         if is_there {
+            self.open.close_columns();
+            self.write_tags();
             self.others += usize::from(self.is_outermost());
             self.push_start(element);
         }
