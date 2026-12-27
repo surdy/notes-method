@@ -5,11 +5,15 @@ import { matchTasks } from './reading-tasks';
 
 const BOX = '<input type="checkbox" disabled="">';
 
-function matched(html: string, contents: string[]) {
+function matched(
+	html: string,
+	contents: string[],
+	source = contents.map((content) => `- [ ] ${content}`).join('\n')
+) {
 	const note = document.createElement('div');
 	note.innerHTML = html;
 	const tasks = contents.map((content) => ({ content }) as NoteTask);
-	const matches = matchTasks(note, tasks);
+	const matches = matchTasks(note, tasks, source);
 	return [...note.querySelectorAll('input')].map((box) => {
 		const task = matches.get(box);
 		return task ? tasks.indexOf(task) : null;
@@ -38,4 +42,12 @@ describe('matchTasks', () => {
 		expect(matched(`<ul>${item}${item}</ul>`, ['Same', 'Same'])).toEqual([0, 1]);
 		expect(matched(`<ul>${item}${item}</ul>`, ['Same'])).toEqual([null, null]);
 	});
+
+	it.each(['* [ ] Same', '+ [ ] Same', '1. [ ] Same', '> - [ ] *Same*', '<li><input type="checkbox"> Same</li>'])(
+		'takes none if the task is hidden and the box can be of another line: %s',
+		(other) => {
+			const source = `${other}\n\n<!--\n- [ ] Same\n-->\n`;
+			expect(matched(`<ul><li>${BOX} Same</li></ul>`, ['Same'], source)).toEqual([null]);
+		}
+	);
 });

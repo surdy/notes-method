@@ -67,7 +67,8 @@ async function openApp(page: Page, mode: 'reading' | 'live-preview', mock: Mock)
 			});
 		}
 		if (path.endsWith('/tasks/toggle')) {
-			mock.toggled?.push(route.request().postDataJSON().task_hash);
+			const { task_hash, status } = route.request().postDataJSON();
+			mock.toggled?.push(`${task_hash} ${status}`);
 			return route.fulfill({ json: {} });
 		}
 		if (path.endsWith('/query/sql')) {
@@ -185,12 +186,16 @@ test('a note cannot keep the page busy', async ({ page }) => {
 });
 
 test('a click on a checkbox changes its own task only', async ({ page }) => {
-	const task = (content: string) => ({ content, status: 'todo', content_hash: content });
+	const task = (content: string, line: number) => ({
+		...{ content, status_char: ' ', status_group: 'open', content_hash: content },
+		position: { line, column: 1, offset: 0, length: 0 }
+	});
 	const toggled: string[] = [];
 	const box = '<input type="checkbox" disabled="">';
 	await openApp(page, 'reading', {
 		html: `<ul><li><input type="checkbox"> own</li><li>${box} One</li><li>${box} Two</li></ul>`,
-		tasks: [task('One'), task('Two')],
+		body: '<ul><li><input type="checkbox"> own</li></ul>\n\n- [ ] One\n- [ ] Two\n',
+		tasks: [task('One', 3), task('Two', 4)],
 		toggled
 	});
 	const boxes = page.locator('.note-html input');
@@ -198,7 +203,54 @@ test('a click on a checkbox changes its own task only', async ({ page }) => {
 	await expect(boxes.nth(0)).toBeDisabled();
 	await boxes.nth(0).click({ force: true });
 	await boxes.nth(2).click();
-	await expect.poll(() => toggled).toEqual(['Two']);
+	await expect.poll(() => toggled).toEqual(['Two done']);
+});
+
+test('a click in the editor changes no other task, and none if it is not sure', async ({ page }) => {
+	const toggled: string[] = [];
+	await openApp(page, 'live-preview', {
+		body: '- [ ] run `x`\n* [ ] a\n- [ ] b\n',
+		// The daemon does not take the first two for tasks.
+		tasks: [
+			{
+				...{ content: 'b', status_char: ' ', status_group: 'open', content_hash: 'b' },
+				position: { line: 3, column: 1, offset: 22, length: 7 }
+			}
+		],
+		toggled
+	});
+	const boxes = page.locator('.cm-ofm-task-toggle');
+	await expect(boxes).toHaveCount(3, { timeout: 60_000 });
+	for (const index of [0, 1]) {
+		await expect(boxes.nth(index)).toBeDisabled();
+		await boxes.nth(index).click({ force: true });
+	}
+	await boxes.nth(2).click();
+	await expect.poll(() => toggled).toEqual(['b done']);
+});
+
+test('a click in the reading view undoes a task that is done', async ({ page }) => {
+	const toggled: string[] = [];
+	const marks = ['x', 'X', '-', ' ', '/'];
+	await openApp(page, 'reading', {
+		html: `<ul>${marks.map((_, i) => `<li><input type="checkbox" disabled=""> t${i}</li>`).join('')}</ul>`,
+		body: marks.map((mark, i) => `- [${mark}] t${i}\n`).join(''),
+		tasks: marks.map((status_char, i) => ({
+			status_char,
+			status_group: ' /'.includes(status_char) ? 'open' : 'done',
+			content: `t${i}`,
+			position: { line: i + 1, column: 1, offset: 0, length: 0 },
+			content_hash: `t${i}`
+		})),
+		toggled
+	});
+	const boxes = page.locator('.note-html input');
+	for (const [i] of marks.entries()) {
+		await expect(boxes.nth(i)).toBeEnabled({ timeout: 60_000 });
+		await boxes.nth(i).click();
+		await expect.poll(() => toggled.length).toBe(i + 1);
+	}
+	expect(toggled).toEqual(['t0 todo', 't1 todo', 't2 todo', 't3 done', 't4 done']);
 });
 
 test('text of a note is never HTML in the editor, lists and results', async ({ page }) => {

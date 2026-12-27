@@ -73,7 +73,7 @@
 	// The filter disables every checkbox. Those of tasks can be clicked.
 	$effect(() => {
 		void renderedHtml;
-		const matches = contentElement ? matchTasks(contentElement, tasks) : new Map();
+		const matches = contentElement ? matchTasks(contentElement, tasks, source) : new Map();
 		for (const box of matches.keys()) box.disabled = false;
 	});
 
@@ -190,10 +190,10 @@
 	async function handleTaskToggle(checkbox: HTMLInputElement) {
 		if (!path) return;
 
-		const task = contentElement ? matchTasks(contentElement, tasks).get(checkbox) : undefined;
+		const task = contentElement ? matchTasks(contentElement, tasks, source).get(checkbox) : undefined;
 		if (!task?.content_hash) return;
 
-		const newStatus: TaskMutationStatus = task.status === 'done' ? 'todo' : 'done';
+		const newStatus: TaskMutationStatus = task.status_group === 'done' ? 'todo' : 'done';
 
 		try {
 			await toggleTaskStatus(vaultStore.currentVault, path, task.content_hash, newStatus);

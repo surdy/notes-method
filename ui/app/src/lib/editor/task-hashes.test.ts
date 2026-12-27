@@ -1,0 +1,39 @@
+import { describe, expect, it } from 'vitest';
+import type { NoteTask } from '$lib/api';
+import { buildTaskHashes } from './task-hashes';
+
+/** As the daemon answers. `lines` are those that it takes for tasks, counted from 1. */
+function hashes(body: string, lines: number[]) {
+	const tasks = lines.map(
+		(line) =>
+			({
+				status_char: ' ',
+				status_group: 'open',
+				content: '',
+				position: { line, column: 1, offset: 0, length: 0 },
+				content_hash: `hash of ${line}`
+			}) satisfies NoteTask
+	);
+	return Object.fromEntries(buildTaskHashes({ body, tasks }));
+}
+
+describe('buildTaskHashes', () => {
+	it.each(['- [ ] run `x`', '* [ ] a', '+ [ ] a', '```\n- [ ] a\n```'])(
+		'gives no hash to what is no task for the daemon: %s',
+		(other) => {
+			const line = other.split('\n').length + 1;
+			expect(hashes(`${other}\n- [ ] b\n`, [line])).toEqual({ '- [ ] b': `hash of ${line}` });
+		}
+	);
+
+	it('is not misled by a task with a mark that the editor does not know', () => {
+		expect(hashes('- [?] a\r\n- [ ] b\r\n', [1, 2])).toEqual({
+			'- [?] a': 'hash of 1',
+			'- [ ] b': 'hash of 2'
+		});
+	});
+
+	it('gives none if the editor and the daemon do not see the same lines', () => {
+		expect(hashes('- [ ] a\r- [ ] b\n\n- [ ] b\n', [1, 3])).toEqual({});
+	});
+});

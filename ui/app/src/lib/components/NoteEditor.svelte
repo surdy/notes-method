@@ -39,6 +39,7 @@ import { activeEditorStore } from '$lib/editor/active-editor.svelte';
 import EditorContextMenu from '$lib/components/agent/EditorContextMenu.svelte';
 import WikilinkResolvePopup from '$lib/components/WikilinkResolvePopup.svelte';
 import { createOFMDecorations, type UnresolvedWikilink } from '$lib/editor/ofm-decorations';
+import { buildTaskHashes } from '$lib/editor/task-hashes';
 import { splitWikilinkTarget } from '$lib/editor/wikilink-resolver';
 import { toastStore } from '$lib/toast-store.svelte';
 import { createSqlBlockPlugin, refreshSqlBlockResults } from '$lib/editor/sql-blocks';
@@ -58,7 +59,6 @@ import { clearApiError, reportApiError } from '$lib/stores/api-errors.svelte';
 import { tabStore } from '$lib/tab-store.svelte';
 import { vaultStore } from '$lib/stores.svelte';
 
-const TASK_LINE_RE = /^\s*[-*+]\s+\[[ xX/\-bwhBWH]\]/;
 const WORD_COUNT_DEBOUNCE_MS = 150;
 type EditorErrorState = {
 cause: unknown;
@@ -306,23 +306,6 @@ headingStore.setActive(findActiveHeadingIndex(headingStore.headings, cursorPos))
 
 function setDashboardMode(enabled: boolean) {
 editorContainer?.classList.toggle('dashboard-mode', enabled);
-}
-
-function buildTaskHashes(note: NoteDetail): Map<string, string> {
-const hashes = new Map<string, string>();
-const tasks = note.tasks ?? [];
-let taskIndex = 0;
-for (const line of note.body.split(/\r?\n/)) {
-if (!TASK_LINE_RE.test(line)) {
-continue;
-}
-const hash = tasks[taskIndex]?.content_hash;
-if (hash) {
-hashes.set(line, hash);
-}
-taskIndex += 1;
-}
-return hashes;
 }
 
 function createEditor(note: NoteDetail) {

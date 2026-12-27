@@ -58,7 +58,8 @@ export interface SourcePosition {
 }
 
 export interface NoteTask {
-	status: string;
+	status_char: string;
+	status_group: 'open' | 'done';
 	content: string;
 	position: SourcePosition;
 	content_hash?: string | null;
