@@ -401,6 +401,7 @@ type Opened<'a> = Result<Box<dyn Renderer + 'a>, Difference>;
 /// Obsidian's side of a page.
 fn obsidian_page(page: &Page, counts: &mut Counts) -> Result<Tree, String> {
     let recorded = Recorded {
+        is_obsidian: true,
         vault_id: page.vault_id.as_deref(),
         mermaid: Some(&page.mermaid),
     };
