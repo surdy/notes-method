@@ -10,6 +10,7 @@ mod new_note;
 pub mod parser;
 mod rename;
 pub mod save_pipeline;
+pub mod syntax;
 mod temp_file;
 pub mod wikilink_rewrite;
 
