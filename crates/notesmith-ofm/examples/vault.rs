@@ -71,6 +71,11 @@ fn main() -> Result<(), Box<dyn Error>> {
         ("a large note of short lines", mib("a\n\n")),
         ("a large note of links", mib("[[a]] ")),
         ("a large note of emphasis", mib("*a* ")),
+        ("a large note of HTML", mib("<b>a</b> ")),
+        ("a large note of HTML that never ends", mib("<b><p>a\n\n")),
+        ("a large note of deep HTML", {
+            format!("{}{}", "<i title=a>".repeat(390), mib("<b></b>"))
+        }),
         ("a large note of code", mib("```\n```\n")),
         ("a large note of lazy lines", {
             format!("{}a\n{}", "> ".repeat(100), mib("a\n"))
