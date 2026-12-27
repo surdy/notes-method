@@ -20,7 +20,11 @@ pub struct Obsidian {
 
 /// Read a file that the capture tool saved for the document `file`.
 pub fn obsidian_fields(text: &str, file: &[u8], counts: &mut Counts) -> anyhow::Result<Obsidian> {
-    let metadata = json::parse(text)?;
+    fields(json::parse(text)?, file, counts)
+}
+
+/// The same for metadata that was read already.
+pub fn fields(metadata: Json, file: &[u8], counts: &mut Counts) -> anyhow::Result<Obsidian> {
     let Json::Object(entries) = metadata else {
         bail!("not an object");
     };
