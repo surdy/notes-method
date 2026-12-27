@@ -1,0 +1,26 @@
+{
+ "cache": {
+  "sections": [
+   {
+    "type": "callout",
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 1, "col": 7, "offset": 13}
+    },
+    "id": "1"
+   }
+  ],
+  "blocks": {
+   "1": {
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 1, "col": 7, "offset": 13}
+    },
+    "id": "1"
+   }
+  },
+  "v": 2
+ },
+ "resolvedLinks": {},
+ "unresolvedLinks": {}
+}

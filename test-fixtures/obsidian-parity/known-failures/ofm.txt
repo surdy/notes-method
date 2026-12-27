@@ -103,6 +103,16 @@ commonmark/raw-html/d8e288c488.md :: html/strict-off
 commonmark/raw-html/d8e288c488.md :: html/strict-on
 commonmark/raw-html/de37f31200.md :: html/strict-off
 commonmark/raw-html/de37f31200.md :: html/strict-on
+fuzz/footnote-refs/5d68090126.md :: metadata/footnoteRefs
+fuzz/frontmatter/f484ad0e40.md :: metadata/frontmatter
+fuzz/frontmatter/f484ad0e40.md :: metadata/frontmatterLinks
+fuzz/frontmatter/f484ad0e40.md :: metadata/frontmatterOrder
+fuzz/frontmatter/f484ad0e40.md :: metadata/frontmatterPosition
+fuzz/links/efbfdc83d5.md :: metadata/links
+fuzz/links/fd51aebd2f.md :: metadata/links
+fuzz/list-items/e35b731d3f.md :: metadata/listItems
+fuzz/quote/3ee637d914.md :: html/strict-off
+fuzz/quote/3ee637d914.md :: html/strict-on
 gfm/raw-html/a245889349.md :: html/strict-off
 gfm/raw-html/a245889349.md :: html/strict-on
 golden-vault/Calendar/2026/08/2026-08-04 0930 Acme Corp sync.md :: html/strict-off

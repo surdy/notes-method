@@ -6,7 +6,7 @@ use common::{PAGE, Repository};
 use notesmith_parity::candidates::{Candidate, Renderer};
 use notesmith_parity::corpus::{self, Document, Vault};
 use notesmith_parity::metadata::Fields;
-use notesmith_parity::report::{self, Outcome, Results};
+use notesmith_parity::report::{self, Case, Outcome, Results, Single};
 use notesmith_parity::{json, known};
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
@@ -401,6 +401,86 @@ fn the_report_shows_candidates_side_by_side_and_groups_their_differences() {
     );
     assert_eq!(line("    4  "), "4 paragraph: p: attributes dir");
     assert!(text.contains("notes/a.md :: html/strict-off") && text.contains("3 more"));
+}
+
+#[test]
+fn a_single_note_has_the_same_failures_as_in_a_run() {
+    let vaults = Repository::new(&["a", "b", "c"]).load();
+    let fake = Fake(|document: &Document| match &*document.path {
+        "b.md" => Some("<p>b</p>".to_string()),
+        "c.md" => panic!("no"),
+        _ => None,
+    });
+    let failures = |cases: &[Case]| -> Vec<(String, String)> {
+        let failing = cases
+            .iter()
+            .filter_map(|case| Some((case.id.clone(), case.outcome.difference()?.group.clone())));
+        failing.collect()
+    };
+    let used = report::used(&vaults);
+    let single = Single::new(&vaults[0], &fake, &used);
+    let cases = vaults[0].documents.iter().map(|note| single.cases(note));
+    let one_by_one: Vec<_> = cases.flat_map(|cases| failures(&cases)).collect();
+    assert_eq!(one_by_one.len(), 4);
+    assert_eq!(one_by_one, failures(&report::run(&vaults, &fake).cases));
+}
+
+/// Has the links as the note has them, and no other.
+struct Links(&'static str);
+
+impl Candidate for Links {
+    fn name(&self) -> &'static str {
+        "links"
+    }
+
+    fn open<'a>(&'a self, _: &'a Vault) -> Box<dyn Renderer + 'a> {
+        Box::new(Links(self.0))
+    }
+}
+
+impl Renderer for Links {
+    fn html(&self, _: &Document, _: bool) -> anyhow::Result<String> {
+        Ok("<p>other</p>".into())
+    }
+
+    fn metadata(&self, _: &Document) -> anyhow::Result<Fields> {
+        Ok(Fields::from([("links".into(), Some(json::parse(self.0)?))]))
+    }
+}
+
+#[test]
+fn what_is_approved_is_still_a_failure() {
+    let repository = Repository::with(&["a"], |_| b"> >[!n] a\n[[l]]".to_vec());
+    repository.capture(
+        "metadata/a.json",
+        r#"{"cache": {"tags": [1], "links": [{"link": "l", "original": "> >[!n] a\n[[", "position":
+            {"start": {"line": 1, "col": 2, "offset": 12}, "end": {"line": 1, "col": 7, "offset": -1}}}]}}"#,
+    );
+    let page = r#"<blockquote><div class="callout" data-callout="n"></div></blockquote>"#;
+    repository.capture("html/strict-off/a.html", page);
+    let vaults = repository.load();
+    let used = report::used(&vaults);
+    let approved = |links| {
+        let links = Links(links);
+        let single = Single::new(&vaults[0], &links, &used);
+        let cases = single.cases(&vaults[0].documents[0]);
+        assert_eq!(cases.iter().filter(|case| !case.passes()).count(), 4);
+        let approved = cases.iter().filter(|case| {
+            single
+                .without_approved(&vaults[0].documents[0], case)
+                .0
+                .is_none()
+        });
+        approved.map(|case| case.kind.clone()).collect::<Vec<_>>()
+    };
+    let right = r#"[{"link": "l", "original": "[[l]]", "position": {"start": 10, "end": 15}}]"#;
+    assert_eq!(approved(right), ["metadata/links"]);
+    // There is another difference in it as well.
+    for (one, other) in [("\"l\"", "\"m\""), ("[[l]]", "[[l]"), ("10", "11")] {
+        let wrong = right.replace(one, other).leak();
+        assert_ne!(wrong, right);
+        assert_eq!(approved(wrong), [""; 0]);
+    }
 }
 
 #[test]

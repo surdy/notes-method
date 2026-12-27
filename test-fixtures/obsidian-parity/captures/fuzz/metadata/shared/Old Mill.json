@@ -1,0 +1,65 @@
+{
+ "cache": {
+  "footnotes": [
+   {
+    "position": {
+     "start": {"line": 13, "col": 0, "offset": 126},
+     "end": {"line": 13, "col": 20, "offset": 146}
+    },
+    "id": "1"
+   }
+  ],
+  "sections": [
+   {
+    "type": "yaml",
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 4, "col": 3, "offset": 44}
+    }
+   },
+   {
+    "type": "paragraph",
+    "position": {
+     "start": {"line": 5, "col": 0, "offset": 45},
+     "end": {"line": 5, "col": 22, "offset": 67}
+    }
+   },
+   {
+    "type": "table",
+    "position": {
+     "start": {"line": 7, "col": 0, "offset": 69},
+     "end": {"line": 9, "col": 15, "offset": 116}
+    },
+    "id": "sacks"
+   },
+   {
+    "type": "footnoteDefinition",
+    "position": {
+     "start": {"line": 13, "col": 0, "offset": 126},
+     "end": {"line": 13, "col": 20, "offset": 146}
+    }
+   }
+  ],
+  "blocks": {
+   "sacks": {
+    "position": {
+     "start": {"line": 7, "col": 0, "offset": 69},
+     "end": {"line": 9, "col": 15, "offset": 116}
+    },
+    "id": "sacks"
+   }
+  },
+  "v": 2,
+  "frontmatter": {
+   "aliases": ["Mill alias"],
+   "tags": ["mill"]
+  },
+  "frontmatterPosition": {
+   "start": {"line": 0, "col": 0, "offset": 0},
+   "end": {"line": 4, "col": 3, "offset": 44}
+  },
+  "frontmatterLinks": []
+ },
+ "resolvedLinks": {},
+ "unresolvedLinks": {}
+}

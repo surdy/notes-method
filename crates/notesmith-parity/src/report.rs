@@ -4,12 +4,13 @@ use crate::candidates::{Candidate, Renderer};
 use crate::compare::{self, Difference};
 use crate::corpus::{Document, PAGES, Page, Vault};
 use crate::html::{self, Tree};
-use crate::json::Json;
+use crate::json::{self, Json};
 use crate::known;
-use crate::metadata::{Fields, Obsidian, obsidian_fields, reordered};
+use crate::metadata::{self, Fields, Obsidian, obsidian_fields, reordered};
 use crate::pdf;
 use crate::rules::{self, Counts, Recorded, normalize_html};
 use crate::waived::{self, Waiver};
+use crate::{approved, approved_page};
 use anyhow::{Context, anyhow};
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
@@ -91,13 +92,7 @@ impl Case {
 }
 
 pub fn run(vaults: &[Vault], candidate: &dyn Candidate) -> Results {
-    let mut results = Results {
-        candidate: candidate.name().to_string(),
-        cases: Vec::new(),
-        obsidian_rules: Counts::default(),
-        candidate_rules: Counts::default(),
-        without_key_order: 0,
-    };
+    let mut results = Results::new(candidate);
     let metadata: Vec<Vec<_>> = vaults
         .iter()
         .map(|vault| {
@@ -106,36 +101,117 @@ pub fn run(vaults: &[Vault], candidate: &dyn Candidate) -> Results {
                 .collect()
         })
         .collect();
-    // Every field that Obsidian uses anywhere is a case for every document.
-    let used: BTreeSet<String> = metadata
-        .iter()
-        .flatten()
-        .flatten()
-        .flat_map(|obsidian| obsidian.fields.keys().cloned())
-        .collect();
+    let used = used_by(metadata.iter().flatten().flatten());
     for (vault, metadata) in vaults.iter().zip(metadata) {
         let renderer = contain(|| Ok(candidate.open(vault)));
         for (document, obsidian) in scored(vault).zip(metadata) {
-            for (index, (kind, _)) in PAGES.iter().enumerate() {
-                let outcome = compare_page(&renderer, document, index, &mut results)
-                    .unwrap_or_else(Outcome::Fail);
-                results.push(vault, document, kind, outcome);
-            }
-            match obsidian {
-                Ok(obsidian) => {
-                    let fields =
-                        compare_metadata(&renderer, document, obsidian, &used, &mut results);
-                    for (field, outcome) in fields {
-                        results.push(vault, document, &format!("metadata/{field}"), outcome);
-                    }
-                }
-                Err(difference) => {
-                    results.push(vault, document, "metadata", Outcome::Fail(difference));
-                }
-            }
+            results.compare(&renderer, vault, document, obsidian, &used);
         }
     }
     results
+}
+
+/// Every field that Obsidian uses anywhere is a case for every document.
+fn used_by<'a>(metadata: impl Iterator<Item = &'a Obsidian>) -> BTreeSet<String> {
+    let fields = metadata.flat_map(|obsidian| obsidian.fields.keys());
+    fields.cloned().collect()
+}
+
+/// The fields for which `run` makes a case of every document in these vaults.
+pub fn used(vaults: &[Vault]) -> BTreeSet<String> {
+    let documents = vaults.iter().flat_map(scored);
+    let metadata = documents.map(|document| obsidian_metadata(document, &mut Counts::default()));
+    used_by(metadata.flatten().collect::<Vec<_>>().iter())
+}
+
+/// The cases of a single note, as `run` finds them if `used` is what Obsidian uses anywhere.
+pub struct Single<'a> {
+    vault: &'a Vault,
+    used: &'a BTreeSet<String>,
+    candidate: &'a dyn Candidate,
+    renderer: Opened<'a>,
+}
+
+impl<'a> Single<'a> {
+    pub fn new(vault: &'a Vault, candidate: &'a dyn Candidate, used: &'a BTreeSet<String>) -> Self {
+        Single {
+            vault,
+            used,
+            candidate,
+            renderer: contain(|| Ok(candidate.open(vault))),
+        }
+    }
+
+    pub fn cases(&self, document: &Document) -> Vec<Case> {
+        let mut results = Results::new(self.candidate);
+        let obsidian = obsidian_metadata(document, &mut results.obsidian_rules);
+        results.compare(&self.renderer, self.vault, document, obsidian, self.used);
+        results.cases
+    }
+
+    /// What has to be fixed in a case that fails, and what is approved to be different in it.
+    pub fn without_approved(
+        &self,
+        document: &Document,
+        case: &Case,
+    ) -> (Option<Difference>, Vec<String>) {
+        let approved = match case.kind.strip_prefix("metadata/") {
+            Some(field) => self.metadata_without_approved(document, field),
+            None => self.page_without_approved(document, &case.kind),
+        };
+        match (case.outcome.difference(), approved) {
+            (None, _) => (None, Vec::new()),
+            (Some(_), Some((left, approved))) if !approved.is_empty() => (left, approved),
+            (difference, _) => (difference.cloned(), Vec::new()),
+        }
+    }
+
+    fn page_without_approved(
+        &self,
+        document: &Document,
+        kind: &str,
+    ) -> Option<(Option<Difference>, Vec<String>)> {
+        let index = PAGES.iter().position(|(page, _)| *page == kind)?;
+        let page = document.pages[index].as_ref().ok()?;
+        let renderer = self.renderer.as_ref().ok()?;
+        let ours = contain(|| renderer.html(document, PAGES[index].1)).ok()?;
+        let ours = candidate_page(&ours, &mut Counts::default()).ok()?;
+        let written = approved_page::without_live_parts(&page.html);
+        let live = Page {
+            html: written.html.clone(),
+            vault_id: page.vault_id.clone(),
+            mermaid: page.mermaid.clone(),
+        };
+        let theirs = obsidian_page(&live, &mut Counts::default()).ok()?;
+        if approved_page::is_too_deep(&theirs) {
+            return Some((None, vec![approved_page::TOO_DEEP.into()]));
+        }
+        let note = String::from_utf8_lossy(document.file.as_ref().ok()?);
+        let left = approved_page::reconcile(&note, &written, theirs, ours);
+        Some((left.difference, left.approved.into_iter().collect()))
+    }
+
+    fn metadata_without_approved(
+        &self,
+        document: &Document,
+        field: &str,
+    ) -> Option<(Option<Difference>, Vec<String>)> {
+        let renderer = self.renderer.as_ref().ok()?;
+        let ours = contain(|| renderer.metadata(document)).ok()?;
+        let page = html::parse(&document.pages[0].as_ref().ok()?.html).ok()?;
+        if approved_page::is_too_deep(&page) {
+            return Some((None, vec![approved_page::TOO_DEEP.into()]));
+        }
+        let ours = ours.get(field)?.as_ref()?;
+        let file = document.file.as_ref().ok()?;
+        let theirs = json::parse(document.metadata.as_ref().ok()?).ok()?;
+        let theirs = approved::corrected(&theirs, file, &approved::callouts(&page), field, ours)?;
+        let theirs = metadata::fields(theirs, file, &mut Counts::default()).ok()?;
+        let theirs = theirs.fields.get(field)?.as_ref();
+        // If something else is wrong with it, nothing says which of the two it was.
+        let is_all = compare::metadata(field, theirs, Some(ours)).is_none();
+        is_all.then(|| (None, vec![approved::WHY.into()]))
+    }
 }
 
 fn scored(vault: &Vault) -> impl Iterator<Item = &Document> {
@@ -144,6 +220,40 @@ fn scored(vault: &Vault) -> impl Iterator<Item = &Document> {
 }
 
 impl Results {
+    fn new(candidate: &dyn Candidate) -> Self {
+        Results {
+            candidate: candidate.name().to_string(),
+            cases: Vec::new(),
+            obsidian_rules: Counts::default(),
+            candidate_rules: Counts::default(),
+            without_key_order: 0,
+        }
+    }
+
+    /// Adds all cases of a note.
+    fn compare(
+        &mut self,
+        renderer: &Opened,
+        vault: &Vault,
+        document: &Document,
+        obsidian: Result<Obsidian, Difference>,
+        used: &BTreeSet<String>,
+    ) {
+        for (index, (kind, _)) in PAGES.iter().enumerate() {
+            let outcome =
+                compare_page(renderer, document, index, self).unwrap_or_else(Outcome::Fail);
+            self.push(vault, document, kind, outcome);
+        }
+        match obsidian {
+            Ok(obsidian) => {
+                for (field, outcome) in compare_metadata(renderer, document, obsidian, used, self) {
+                    self.push(vault, document, &format!("metadata/{field}"), outcome);
+                }
+            }
+            Err(difference) => self.push(vault, document, "metadata", Outcome::Fail(difference)),
+        }
+    }
+
     /// Leave out all but one vault or one feature.
     pub fn only(&mut self, name: &str) {
         self.cases
