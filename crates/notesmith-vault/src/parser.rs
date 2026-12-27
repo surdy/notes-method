@@ -1,7 +1,7 @@
 use crate::frontmatter::extract_frontmatter;
 use notesmith_core::{
-    Block, InlineField, Link, LinkType, Note, SourcePosition, StatusGroup, Task, TaskStatusMap,
-    VaultName, VaultPath,
+    Block, InlineField, Link, LinkType, Note, SourcePosition, Task, TaskStatusMap, VaultName,
+    VaultPath,
 };
 use regex::Regex;
 use std::{collections::HashMap, ops::Range, sync::OnceLock};
@@ -675,6 +675,7 @@ fn block_id_regex() -> &'static Regex {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use notesmith_core::StatusGroup;
 
     #[test]
     fn parse_note_populates_note_metadata() {

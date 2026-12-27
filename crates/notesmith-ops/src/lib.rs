@@ -2110,6 +2110,7 @@ impl Ops for LocalOps {
             "SELECT key, value FROM v_task_effective_fields \
              WHERE vault_name = ?1 AND task_id = ?2 ORDER BY key, value",
         )?;
+        let mut name = statuses.names();
         let mut rows = Vec::new();
         for (
             task_id,
@@ -2143,7 +2144,7 @@ impl Ops for LocalOps {
                 "task_hash": task_hash.as_deref().map(listed_task_hash),
                 "note_path": note_path,
                 "line_number": line_number,
-                "status": statuses.name(status_char.chars().next().unwrap_or(' ')),
+                "status": name(&status_char),
                 "status_char": status_char,
                 "status_group": status_group,
                 "text": text,

@@ -152,13 +152,14 @@ pub async fn list_tasks(
         }
     }
 
+    let mut name = statuses.names();
     let tasks = raw_tasks
         .into_iter()
         .map(|task| TaskSummary {
             task_hash: task.task_hash,
             note_path: task.note_path,
             line_number: task.line_number,
-            status: statuses.name(task.status_char.chars().next().unwrap_or(' ')),
+            status: name(&task.status_char),
             status_char: task.status_char,
             status_group: task.status_group,
             text: task.text,

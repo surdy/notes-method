@@ -157,6 +157,16 @@ impl TaskStatusMap {
         name.filter(is_first).unwrap_or_else(|| c.to_string())
     }
 
+    /// [`Self::name`] for the rows of a list, which have the character as a text. Works out each once.
+    pub fn names(&self) -> impl FnMut(&str) -> String + '_ {
+        let mut names = HashMap::new();
+        move |mark| {
+            let mark = mark.chars().next().unwrap_or(' ');
+            let name = names.entry(mark).or_insert_with(|| self.name(mark));
+            name.clone()
+        }
+    }
+
     /// Only letters, digits and `_`, so it is safe wherever a name can be.
     fn name_by_label(&self, c: char) -> Option<String> {
         if c == 'X' || NAMES.iter().any(|(mark, _)| *mark == c) {

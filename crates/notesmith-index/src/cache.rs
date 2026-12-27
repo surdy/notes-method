@@ -579,7 +579,8 @@ mod tests {
     use std::path::{Path, PathBuf};
     use std::time::{Duration, Instant};
 
-    use notesmith_core::Note;
+    use notesmith_config::PeriodicConfig;
+    use notesmith_core::{Note, TaskStatusMap};
     use rusqlite::{Connection, ffi};
 
     use super::{VaultCache, enable_wal, ensure_readable, is_corruption, move_aside};
@@ -921,6 +922,7 @@ mod tests {
         }
         let cache = VaultCache {
             touched: std::sync::Mutex::default(),
+            statuses: std::sync::Mutex::default(),
             conn: std::sync::Mutex::new(Connection::open(&cache_path).unwrap()),
             address: cache_path.clone(),
             cache_path,
