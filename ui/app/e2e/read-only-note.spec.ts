@@ -10,8 +10,9 @@ test('a task in a read-only note stays as it is, and the reason is shown', async
 			return route.fulfill({ json: [{ name: 'made-up', path: '/x', is_default: true }] });
 		}
 		if (path.includes('/html/')) {
-			const box = '<input data-toggle-task="one done" type="checkbox" disabled="">';
-			return route.fulfill({ contentType: 'text/html', body: `<ul><li>${box} One</li></ul>` });
+			const box = '<input data-toggle-task="key one done" type="checkbox" disabled="">';
+			const headers = { 'X-Notesmith-Task-Key': 'key' };
+			return route.fulfill({ contentType: 'text/html', headers, body: `<ul><li>${box} One</li></ul>` });
 		}
 		if (path.endsWith('/tasks/toggle')) {
 			return route.fulfill({ status: 403, json: { error: 'note_read_only', message } });

@@ -4,19 +4,20 @@
 //! same text and be in a comment, in code or in HTML. So a word that nobody can guess goes into the
 //! line, between `- [ ] ` and its text. Where it comes out directly behind a checkbox, that box was
 //! made from this line. It is taken out everywhere.
+//!
+//! HTML in the note can have the same attribute as our marks. But each of these begins with the word,
+//! as a key, which the page is told apart from the HTML. So the rest of the note stays as it is.
 
 use regex::Regex;
 use std::collections::hash_map::RandomState;
 use std::hash::BuildHasher;
 use std::sync::LazyLock;
 
-/// The attribute of a checkbox that is a task. Only this module writes it.
+/// The attribute of a checkbox that is a task. It counts only if its value begins with the key.
 pub const TASK_ATTRIBUTE: &str = "data-toggle-task";
 
 static TASK_LINE_RE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^\s*- \[.\] ").expect("valid task line regex"));
-static ATTRIBUTE_RE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new("(?i)(data-toggle)-(task)").expect("valid attribute regex"));
 /// A checkbox as comrak and `convert_extended_tasks` write it, at the end. In a list with empty lines a
 /// paragraph begins behind it.
 static BOX_RE: LazyLock<Regex> = LazyLock::new(|| {
@@ -25,6 +26,13 @@ static BOX_RE: LazyLock<Regex> = LazyLock::new(|| {
     )
     .expect("valid checkbox regex")
 });
+
+/// HTML in which the checkboxes of tasks are marked.
+pub struct HtmlWithTasks {
+    pub html: String,
+    /// A new one each time, so that no note can know it.
+    pub key: String,
+}
 
 /// The words in the lines of a note, and what they stand for.
 pub(crate) struct TaskWords {
@@ -60,10 +68,7 @@ pub(crate) fn add_words(
 }
 
 /// Takes the words out of the HTML again, and marks the boxes in front of them.
-pub(crate) fn words_to_marks(html: &str, words: &TaskWords) -> String {
-    // HTML in the note could have the attribute, too. A name cannot have an entity in it, and
-    // everywhere else this reads the same.
-    let html = ATTRIBUTE_RE.replace_all(html, "$1&#45;$2");
+pub(crate) fn words_to_marks(html: &str, words: TaskWords) -> HtmlWithTasks {
     let mut parts = html.split(words.word.as_str());
     let mut out = parts.next().unwrap_or_default().to_string();
     for part in parts {
@@ -78,12 +83,15 @@ pub(crate) fn words_to_marks(html: &str, words: &TaskWords) -> String {
         if let (Some(mark), Some(at)) = (mark, input) {
             out.insert_str(
                 at + "<input".len(),
-                &format!(r#" {TASK_ATTRIBUTE}="{mark}""#),
+                &format!(r#" {TASK_ATTRIBUTE}="{} {mark}""#, words.word),
             );
         }
         out.push_str(rest.strip_prefix(' ').unwrap_or(rest));
     }
-    out
+    HtmlWithTasks {
+        html: out,
+        key: words.word,
+    }
 }
 
 /// Letters and digits only, which mean nothing in Markdown and stay as they are in HTML.

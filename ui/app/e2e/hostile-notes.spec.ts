@@ -58,7 +58,8 @@ async function openApp(page: Page, mode: 'reading' | 'live-preview', mock: Mock)
 			return route.fulfill({ json: [{ name: 'made-up', path: '/x', is_default: true }] });
 		}
 		if (path.includes('/html/')) {
-			return route.fulfill({ contentType: 'text/html', body: mock.html ?? '' });
+			const headers = { 'X-Notesmith-Task-Key': 'key' };
+			return route.fulfill({ contentType: 'text/html', headers, body: mock.html ?? '' });
 		}
 		if (path.endsWith('/notes/Note.md')) {
 			const frontmatter = { title: text };
@@ -189,15 +190,17 @@ test('a click on a checkbox changes its own task only', async ({ page }) => {
 	const toggled: string[] = [];
 	const box = (mark: string) => `<input data-toggle-task="${mark}" type="checkbox" disabled="">`;
 	await openApp(page, 'reading', {
-		html: `<ul><li><input type="checkbox"> own</li><li>${box('one done')} One</li><li>${box('two todo')} Two</li></ul>`,
+		html: `<ul><li><input type="checkbox"> own</li><li>${box('key one done')} One</li><li>${box('key two todo')} Two</li><li>${box('one done')} no key</li><li>${box('other one done')} other</li></ul>`,
 		// The boxes say themselves what they are, whatever the note is by now.
 		body: '- [x] Two\n- [ ] One\n',
 		toggled
 	});
 	const boxes = page.locator('.note-html input');
 	await expect(boxes.nth(2)).toBeEnabled({ timeout: 60_000 });
-	await expect(boxes.nth(0)).toBeDisabled();
-	await boxes.nth(0).click({ force: true });
+	for (const index of [0, 3, 4]) {
+		await expect(boxes.nth(index)).toBeDisabled();
+		await boxes.nth(index).click({ force: true });
+	}
 	await boxes.nth(2).click();
 	await expect.poll(() => toggled).toEqual(['two todo']);
 });

@@ -1408,12 +1408,14 @@ async fn get_note_html_says_which_task_a_checkbox_is() {
     )])
     .await;
 
-    let body = reqwest::get(server.url("/api/v/test-vault/html/Tasks.md"))
-        .await
-        .unwrap()
-        .text()
+    let response = reqwest::get(server.url("/api/v/test-vault/html/Tasks.md"))
         .await
         .unwrap();
+    let key = response.headers()["X-Notesmith-Task-Key"]
+        .to_str()
+        .unwrap()
+        .to_string();
+    let body = response.text().await.unwrap();
 
     let marks: Vec<_> = body
         .split("<input")
@@ -1425,7 +1427,7 @@ async fn get_note_html_says_which_task_a_checkbox_is() {
         .collect();
     let task = |line: &str, status: &str| {
         Some(format!(
-            "{} {status}",
+            "{key} {} {status}",
             notesmith_tasks::task_content_hash(line)
         ))
     };

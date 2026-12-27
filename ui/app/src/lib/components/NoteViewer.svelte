@@ -17,6 +17,7 @@
 	import { vaultStore } from '$lib/stores.svelte';
 
 	let html = $state('');
+	let taskKey = $state('');
 	let source = $state('');
 	let frontmatter = $state<Record<string, unknown>>({});
 	let loading = $state(false);
@@ -46,6 +47,7 @@
 			void loadNote(path);
 		} else {
 			html = '';
+			taskKey = '';
 			source = '';
 			frontmatter = {};
 		}
@@ -71,8 +73,15 @@
 	$effect(() => {
 		void renderedHtml;
 		const boxes = contentElement?.querySelectorAll<HTMLInputElement>('input[data-toggle-task]');
-		for (const box of boxes ?? []) box.disabled = false;
+		for (const box of boxes ?? []) box.disabled = taskOf(box) === null;
 	});
+
+	/** The daemon says which line a box is from. HTML in a note can say that too, without the key. */
+	function taskOf(box: HTMLInputElement): { hash: string; newStatus: TaskMutationStatus } | null {
+		const [key, hash, newStatus] = box.dataset.toggleTask?.split(' ') ?? [];
+		if (!taskKey || key !== taskKey) return null;
+		return { hash, newStatus: newStatus as TaskMutationStatus };
+	}
 
 	async function loadNote(notePath: string) {
 		loading = true;
@@ -81,13 +90,14 @@
 		try {
 			const vault = vaultStore.currentVault;
 			await noteTexts.settled(vault, (candidate) => candidate === notePath);
-			const [htmlRes, noteRes] = await Promise.all([
+			const [rendered, noteRes] = await Promise.all([
 				getNoteHtml(vault, notePath),
 				getNote(vault, notePath)
 			]);
 			if (path !== notePath) return;
 
-			html = htmlRes;
+			html = rendered.html;
+			taskKey = rendered.taskKey;
 			source = noteRes.body;
 			frontmatter = noteRes.frontmatter ?? {};
 		} catch (cause) {
@@ -186,12 +196,11 @@
 	async function handleTaskToggle(checkbox: HTMLInputElement) {
 		if (!path) return;
 
-		// The daemon says which line the box is from. HTML in a note cannot have this attribute.
-		const [hash, newStatus] = checkbox.dataset.toggleTask?.split(' ') ?? [];
-		if (!hash || !newStatus) return;
+		const task = taskOf(checkbox);
+		if (!task) return;
 
 		try {
-			await toggleTaskStatus(vaultStore.currentVault, path, hash, newStatus as TaskMutationStatus);
+			await toggleTaskStatus(vaultStore.currentVault, path, task.hash, task.newStatus);
 			await loadNote(path);
 		} catch (cause) {
 			toastStore.add(reasonOr('Failed to toggle task.', cause), 'error');

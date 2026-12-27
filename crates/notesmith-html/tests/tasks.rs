@@ -1,12 +1,14 @@
 //! Which checkboxes say that they are a task, and which one.
 
-use notesmith_html::{TASK_ATTRIBUTE, render_to_html_opts, render_to_html_with_tasks};
+use notesmith_html::{
+    HtmlWithTasks, TASK_ATTRIBUTE, render_to_html_opts, render_to_html_with_tasks,
+};
 use pretty_assertions::assert_eq;
 use regex::Regex;
 use std::path::Path;
 
 /// Every line that looks like a task is one here. The mark is the line, as letters and digits.
-fn render(markdown: &str) -> String {
+fn render(markdown: &str) -> HtmlWithTasks {
     render_to_html_with_tasks(markdown, true, |line| Some(mark(line)))
 }
 
@@ -21,10 +23,11 @@ fn mark(line: &str) -> String {
 
 /// For each checkbox its mark, if it has one.
 fn marks(markdown: &str) -> Vec<Option<String>> {
+    let HtmlWithTasks { html, key } = render(markdown);
     let input = Regex::new("<input[^>]*>").unwrap();
-    let value = Regex::new(&format!(r#" {TASK_ATTRIBUTE}="([^"]*)""#)).unwrap();
+    let value = Regex::new(&format!(r#" {TASK_ATTRIBUTE}="{key} ([^"]*)""#)).unwrap();
     input
-        .find_iter(&render(markdown))
+        .find_iter(&html)
         .map(|tag| {
             value
                 .captures(tag.as_str())
@@ -76,40 +79,46 @@ fn a_box_is_not_taken_for_a_hidden_task_with_the_same_text() {
                 format!("{shown}\n\n{hidden}\n"),
                 format!("{hidden}\n\n{shown}\n"),
             ] {
-                assert!(!render(&note).contains(TASK_ATTRIBUTE), "{note}");
+                assert!(!render(&note).html.contains(TASK_ATTRIBUTE), "{note}");
             }
         }
     }
 }
 
+/// What the note has stays as it is, also where a browser would not decode an entity. The key is in
+/// our own marks only.
 #[test]
-fn html_in_a_note_cannot_have_the_mark() {
-    for fake in [
+fn html_in_a_note_cannot_have_the_key() {
+    for own in [
         r#"<input type="checkbox" data-toggle-task="fake"> a"#,
-        r#"<input type="checkbox" DATA-toggle-TASK=fake> a"#,
         r#"<b title='[[x" data-toggle-task="fake|y]]'>a</b>"#,
-        r#"[[x" data-toggle-task="fake|y]]"#,
-        r#"![[x" data-toggle-task="fake]]"#,
+        r#"<style>p::before { content: "data-toggle-task"; }</style>"#,
+        "<style>\n- [ ] data-toggle-task\n</style>",
+        r#"<textarea>data-toggle-task</textarea><b title="DATA-toggle-task">b</b>"#,
+        "`data-toggle-task`",
     ] {
-        let html = render(&format!("{fake}\n\n- [ ] real\n"));
-        assert_eq!(
-            html.to_lowercase().matches(TASK_ATTRIBUTE).count(),
-            1,
-            "{html}"
-        );
+        for task in ["", "- [ ] real\n"] {
+            let note = format!("{own}\n\n{task}");
+            let HtmlWithTasks { html, key } = render(&note);
+            let ours = format!(r#" {TASK_ATTRIBUTE}="{key} {}""#, mark("- [ ] real"));
+            let count = usize::from(!task.is_empty());
+            assert_eq!(html.matches(&ours).count(), count, "{html}");
+            assert_eq!(html.matches(&key).count(), count, "{html}");
+            assert_eq!(html.replace(&ours, ""), render_to_html_opts(&note, true));
+        }
     }
-    let html = render("`data-toggle-task`\n");
-    assert_eq!(html, "<p><code>data-toggle&#45;task</code></p>\n");
+    assert_ne!(render("a").key, render("a").key);
 }
 
 #[test]
 fn only_lines_with_a_mark_have_one() {
-    let html = render_to_html_with_tasks("- [ ] a\n- [ ] b\n", true, |line| {
-        line.ends_with('b').then(|| "yes".to_string())
-    });
+    let HtmlWithTasks { html, key } =
+        render_to_html_with_tasks("- [ ] a\n- [ ] b\n", true, |line| {
+            line.ends_with('b').then(|| "yes".to_string())
+        });
     assert_eq!(html.matches(TASK_ATTRIBUTE).count(), 1);
     assert!(html.contains(&format!(
-        r#"<input {TASK_ATTRIBUTE}="yes" type="checkbox" disabled="" /> b"#
+        r#"<input {TASK_ATTRIBUTE}="{key} yes" type="checkbox" disabled="" /> b"#
     )));
 }
 
@@ -151,11 +160,12 @@ fn the_rest_is_rendered_as_without_marks() {
     ] {
         notes_below(&fixtures.join(vault), &mut notes);
     }
-    let attribute = Regex::new(&format!(r#" {TASK_ATTRIBUTE}="[^"]*""#)).unwrap();
     let mut boxes = 0;
     for note in &notes {
         for hardbreaks in [true, false] {
-            let html = render_to_html_with_tasks(note, hardbreaks, |line| Some(mark(line)));
+            let HtmlWithTasks { html, key } =
+                render_to_html_with_tasks(note, hardbreaks, |line| Some(mark(line)));
+            let attribute = Regex::new(&format!(r#" {TASK_ATTRIBUTE}="{key} [^"]*""#)).unwrap();
             boxes += attribute.find_iter(&html).count();
             let without = attribute.replace_all(&html, "");
             assert_eq!(without, render_to_html_opts(note, hardbreaks), "{note}");

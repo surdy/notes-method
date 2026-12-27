@@ -90,10 +90,14 @@ export async function getNote(vault: string, path: string, limitMs?: number): Pr
 	return res.json();
 }
 
-export async function getNoteHtml(vault: string, path: string): Promise<string> {
+/** `taskKey` begins each mark on a checkbox that is a task. A note cannot know it. */
+export async function getNoteHtml(
+	vault: string,
+	path: string
+): Promise<{ html: string; taskKey: string }> {
 	const res = await apiFetch(`${API_BASE}/api/v/${encodeURIComponent(vault)}/html/${encodePath(path)}`);
 	if (!res.ok) throw new Error(`Failed to render note: ${res.status}`);
-	return res.text();
+	return { html: await res.text(), taskKey: res.headers.get('X-Notesmith-Task-Key') ?? '' };
 }
 
 export async function getNoteHtmlInline(vault: string, path: string): Promise<string> {
