@@ -462,7 +462,7 @@ A task is `- [ ] text`, and the character in the box is its status. These are al
 | `[x]` | `done` | Done | done |
 | `[-]` | `cancelled` | Cancelled | done |
 
-Any other character counts as open. `[task_statuses]` adds statuses, or changes these:
+`[X]` is the same as `[x]`. Any other character counts as open. `[task_statuses]` adds statuses, or changes these:
 
 ```toml
 [task_statuses]
@@ -481,7 +481,8 @@ Any other character counts as open. `[task_statuses]` adds statuses, or changes 
 - **`icon`** is optional: a name of at most 32 letters, digits, `-` and `_`. The app does not show it yet.
 - A status of your own needs a label and a group. For one of the table, what you leave out stays as it is.
 
-A change counts at once, also for the tasks that are there, without a restart. A note that is open in the reading view shows
+A change counts at once, also for the tasks that are there, without a restart. Without the file, only the table counts. If
+another program writes to the index at that moment, such as `notesmith vault reindex`, it can take up to five minutes. A note that is open in the reading view shows
 it when it is opened again. An entry with a mistake is left out, with a warning in the log and in the `warnings` of
 [`GET /api/v/{vault}/config`](http-api.md), and the others count. There can be 64.
 

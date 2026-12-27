@@ -8,9 +8,9 @@ use std::time::{Duration, Instant};
 use anyhow::Context;
 use notesmith_config::PeriodicConfig;
 use notesmith_core::{Note, TaskStatusMap};
-use rusqlite::{Connection, ErrorCode, Transaction, TransactionBehavior};
+use rusqlite::{Connection, ErrorCode};
 
-use crate::indexer::{CacheIndexer, group_name};
+use crate::indexer::CacheIndexer;
 use crate::memory::prepare_sqlite;
 use crate::open_lock::OpenLock;
 use crate::schema::create_schema;
@@ -176,33 +176,28 @@ impl VaultCache {
         statuses.unwrap_or_else(PoisonError::into_inner).clone()
     }
 
-    /// Takes over other statuses, and brings the tasks of the vault up to date. All that is there of
-    /// a status in the cache is its group, which follows from the character, so no note has to be
-    /// read for that. If it fails, the old ones stay.
+    /// Takes over other statuses, for all that is written and asked for from now on, and then
+    /// [`Self::fit_groups`]. If that fails, only the tasks that are there have to be done again.
     pub fn set_statuses(&self, vault_name: &str, statuses: &TaskStatusMap) -> anyhow::Result<()> {
-        let conn = self.connection();
-        if *self.statuses() == *statuses {
-            return Ok(());
+        {
+            let _conn = self.connection();
+            let mut current = self.statuses.lock().unwrap_or_else(PoisonError::into_inner);
+            *current = Arc::new(statuses.clone());
         }
-        let transaction = Transaction::new_unchecked(&conn, TransactionBehavior::Immediate)?;
-        let marks = {
-            let mut select = transaction
-                .prepare("SELECT DISTINCT status_char FROM tasks WHERE vault_name = ?1")?;
-            let marks = select.query_map([vault_name], |row| row.get::<_, String>(0))?;
-            marks.collect::<rusqlite::Result<Vec<_>>>()?
-        };
-        for mark in marks {
-            let group = statuses.resolve_group(mark.chars().next().unwrap_or(' '));
-            transaction.execute(
-                "UPDATE tasks SET status_group = ?1
-                 WHERE vault_name = ?2 AND status_char = ?3 AND status_group <> ?1",
-                [group_name(group), vault_name, &mark],
-            )?;
-        }
-        transaction.commit()?;
-        let mut current = self.statuses.lock().unwrap_or_else(PoisonError::into_inner);
-        *current = Arc::new(statuses.clone());
+        self.fit_groups(vault_name)?;
         Ok(())
+    }
+
+    /// Gives each task of the vault the group that its character has here, and says how many had another.
+    ///
+    /// The group follows from the character, so what is stored can be old: other processes write with the
+    /// statuses that they read. No note has to be read for this, and [`Self::apply`] and a full index do it anyway.
+    pub fn fit_groups(&self, vault_name: &str) -> anyhow::Result<usize> {
+        let conn = self.connection();
+        let statuses = self.statuses();
+        CacheIndexer::new(&conn)
+            .with_statuses(&statuses)
+            .fit_groups(vault_name)
     }
 
     pub fn reindex(&self, vault_name: &str, notes: &[Note]) -> anyhow::Result<()> {
@@ -968,17 +963,17 @@ mod tests {
             statuses.statuses.insert(mark, status);
         }
 
-        // Another process writes for longer than the cache waits. The old ones stay, in both.
+        // Another process writes for longer than the cache waits.
         let other = Connection::open(&path).unwrap();
         other.execute_batch("BEGIN IMMEDIATE;").unwrap();
         cache.connection().busy_timeout(Duration::ZERO).unwrap();
         cache.set_statuses("work", &statuses).unwrap_err();
         other.execute_batch("ROLLBACK;").unwrap();
-        assert_eq!(*cache.statuses(), TaskStatusMap::default());
+        assert_eq!(*cache.statuses(), statuses);
         assert_eq!(groups("work"), old);
 
-        cache.set_statuses("work", &statuses).unwrap();
-        assert_eq!(*cache.statuses(), statuses);
+        assert_eq!(cache.fit_groups("work").unwrap(), 3);
+        assert_eq!(cache.fit_groups("work").unwrap(), 0);
         let new = ["a!done", "aIdone", "axdone", "a'done"];
         assert_eq!(groups("work"), new);
         assert_eq!(groups("other"), old);
@@ -1024,6 +1019,21 @@ mod tests {
             .first_reindex("work", &both, &periodic, &mut short())
             .unwrap();
         two("first_reindex");
+
+        // One that read the file before it changed writes, too.
+        let older = VaultCache::open(&path).unwrap();
+        older.reindex("work", &both).unwrap();
+        assert_eq!(groups("work")[..4], old);
+        cache.set_statuses("work", &statuses).unwrap();
+        two("the same statuses again");
+
+        // A note that cannot be read now stays as it is, but for the groups.
+        older
+            .reindex_except("work", &["a".to_string()], &both[1..], &periodic)
+            .unwrap();
+        assert_eq!(groups("work")[..4], old);
+        assert_eq!(groups("work")[4..], old.map(|it| it.replacen('a', "b", 1)));
+        assert_eq!(groups("other"), old);
     }
 
     fn sample_note(path: &str, body: &str) -> Note {

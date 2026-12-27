@@ -187,7 +187,7 @@ fn checked_label(label: &str) -> Result<String, String> {
 }
 
 /// Characters that control a terminal, or that change how the text around them is read.
-fn is_unseen(character: char) -> bool {
+pub fn is_unseen(character: char) -> bool {
     character.is_control()
         || matches!(
             character,

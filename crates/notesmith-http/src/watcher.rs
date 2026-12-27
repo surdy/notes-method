@@ -30,6 +30,16 @@ const DEBOUNCE_WINDOW: Duration = Duration::from_millis(300);
 /// Somebody who writes all the time must not hold up everything else.
 const LONGEST_WAIT: Duration = Duration::from_secs(2);
 const CANARY_INTERVAL: Duration = Duration::from_secs(300);
+/// Between the tries for a change of the settings that the index could not take over, because
+/// another process writes, for example. After that, the next change or canary check does it.
+const PAUSES: [Duration; 6] = [
+    Duration::from_millis(500),
+    Duration::from_secs(1),
+    Duration::from_secs(3),
+    Duration::from_secs(10),
+    Duration::from_secs(30),
+    Duration::from_secs(90),
+];
 const NETWORK_DRIVE_MESSAGE: &str = "Network drive detected — updates may take up to 30s";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -279,8 +289,18 @@ pub async fn watch_vault(
         }
 
         let mut pending = Pending::default();
-        while let Some(event) = receiver.recv().await {
-            pending.record(&task_root, event);
+        let mut pauses = PAUSES.iter();
+        loop {
+            let pause = pauses.next().filter(|_| !pending.configs.is_empty());
+            let event = match pause {
+                Some(pause) => timeout(*pause, receiver.recv()).await,
+                None => Ok(receiver.recv().await),
+            };
+            match event {
+                Ok(Some(event)) => pending.record(&task_root, event),
+                Ok(None) => break,
+                Err(_) => {}
+            }
 
             let until = Instant::now() + LONGEST_WAIT;
             while Instant::now() < until {
@@ -294,6 +314,9 @@ pub async fn watch_vault(
                 process_pending(&task_state, &task_vault_name, &task_root, &mut pending).await
             {
                 tracing::warn!("watcher update failed for {task_vault_name}: {error:#}");
+            }
+            if pending.configs.is_empty() {
+                pauses = PAUSES.iter();
             }
         }
     });
@@ -348,6 +371,10 @@ async fn run_canary_check_once(
     vault_name: &str,
     watcher_state: &WatcherState,
 ) -> anyhow::Result<()> {
+    // First, because it does not need the drive.
+    if let Err(error) = fit_groups(state, vault_name).await {
+        tracing::warn!("cannot check the groups of the tasks of {vault_name}: {error:#}");
+    }
     // In time, as a drive that hangs would keep the comparison and its turn.
     check_folder(state, vault_name).await?;
     // By name: after a rename there are as many notes as before.
@@ -386,6 +413,21 @@ async fn run_canary_check_once(
             Err(error)
         }
     }
+}
+
+/// Another process can have written tasks with the statuses of before the last change of
+/// `vault.toml`: `notesmith vault reindex` reads it once, and an older Notesmith does not know them.
+async fn fit_groups(state: &SharedAppState, vault_name: &str) -> anyhow::Result<()> {
+    let (cache, watcher_state) = {
+        let state = state.read().await;
+        let Some(vault) = state.vaults.get(vault_name) else {
+            return Ok(());
+        };
+        (vault.cache.clone(), vault.watcher_state.clone())
+    };
+    let _writing = watcher_state.writing()?;
+    in_place(|| cache.fit_groups(vault_name))?;
+    Ok(())
 }
 
 async fn vault_exists(state: &SharedAppState, vault_name: &str) -> bool {
@@ -507,6 +549,7 @@ impl Pending {
         if event.need_rescan() {
             // Events were lost.
             self.folders.insert(String::new());
+            self.configs.insert(ConfigKey::Vault, ChangeAction::Upsert);
         }
         let Some(action) = classify_event(&event.kind) else {
             return;
@@ -537,6 +580,10 @@ impl Pending {
                     .split('/')
                     .any(notesmith_core::is_reserved_folder)
             };
+            if can_be_folder && relative_path == ".notesmith" {
+                // The system does not tell of what is in it.
+                self.configs.insert(ConfigKey::Vault, action);
+            }
             if can_be_folder && !is_reserved() {
                 self.folders.insert(relative_path);
             }
@@ -634,6 +681,21 @@ async fn follow_missed(state: &SharedAppState, vault_name: &str) -> anyhow::Resu
     })
 }
 
+/// Before anybody hears of the change and asks for the tasks.
+fn take_over(
+    vault: &crate::server::VaultState,
+    vault_name: &str,
+    config: notesmith_config::VaultConfig,
+) -> anyhow::Result<()> {
+    let config = std::sync::Arc::new(config);
+    vault.vault_config.store(config.clone());
+    in_place(|| {
+        let cache = &vault.cache;
+        cache.set_statuses(vault_name, config.task_statuses.map())
+    })
+}
+
+/// If it fails, it can be done again.
 fn handle_config_change(
     vault: &crate::server::VaultState,
     event_context: &EventContext<'_>,
@@ -644,8 +706,23 @@ fn handle_config_change(
     let key_str = key.as_str();
     let rel_path = key.relative_path();
 
+    let action = match key {
+        ConfigKey::Sidebar => action,
+        // Of several changes only the last is known, and a file that was renamed is gone, too.
+        ConfigKey::Vault => match root.join(rel_path).try_exists() {
+            Ok(true) => ChangeAction::Upsert,
+            // Without the whole vault, nothing says that its settings are other ones.
+            Ok(false) if root.is_dir() => ChangeAction::Delete,
+            _ => action,
+        },
+    };
     match action {
         ChangeAction::Delete => {
+            if key == ConfigKey::Vault && root.is_dir() {
+                let mut config = vault.vault_config.load().as_ref().clone();
+                config.task_statuses = Default::default();
+                take_over(vault, event_context.vault_name, config)?;
+            }
             crate::events::emit(
                 event_context.event_tx,
                 event_context.event_buffer,
@@ -698,14 +775,10 @@ fn handle_config_change(
             },
             ConfigKey::Vault => match migration::load_and_migrate(root) {
                 Ok(new_config) => {
-                    let statuses = new_config.task_statuses.clone();
-                    vault.vault_config.store(std::sync::Arc::new(new_config));
-                    statuses.log_problems(event_context.vault_name);
-                    // Before anybody hears of the change and asks for the tasks.
-                    in_place(|| {
-                        let cache = &vault.cache;
-                        cache.set_statuses(event_context.vault_name, statuses.map())
-                    })?;
+                    new_config
+                        .task_statuses
+                        .log_problems(event_context.vault_name);
+                    take_over(vault, event_context.vault_name, new_config)?;
                     crate::events::emit(
                         event_context.event_tx,
                         event_context.event_buffer,
@@ -879,7 +952,7 @@ mod tests {
         fs::create_dir_all(vault_root.join("Inbox")).unwrap();
         fs::write(
             vault_root.join("Inbox/Canary.md"),
-            "# Canary\n\nWatcher drift recovery.\n",
+            "# Canary\n\nWatcher drift recovery.\n\n- [ ] a\n",
         )
         .unwrap();
 
@@ -935,6 +1008,14 @@ mod tests {
             .await
             .unwrap();
 
+        // Another process, which had other statuses. The drive is not needed for that.
+        let written = {
+            let state = state.read().await;
+            let conn = state.vaults["work"].cache.connection();
+            conn.execute("UPDATE tasks SET status_group = 'done'", [])
+        };
+        assert_eq!(written.unwrap(), 1);
+
         // A drive that hangs does not get the turn, which others would wait for.
         let (release, hang) = std::sync::mpsc::channel::<()>();
         let check = move || {
@@ -964,6 +1045,12 @@ mod tests {
             )
             .unwrap();
         assert_eq!(count, 1);
+        let conn = vault.cache.connection();
+        let group: String = conn
+            .query_row("SELECT status_group FROM tasks", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(group, "open");
+        drop(conn);
         assert!(
             vault
                 .search_index

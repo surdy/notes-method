@@ -257,6 +257,46 @@ async fn a_change_of_the_file_changes_the_index() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_file_that_is_gone_says_nothing_more() {
+    let server = Server::start(STATUSES).await;
+    let folder = server.dir.path().join("vault/.notesmith");
+    let other = server.dir.path().join("vault/.other");
+    server.has(&WITH).await;
+
+    fs::remove_file(folder.join("vault.toml")).unwrap();
+    server.has(&WITHOUT).await;
+
+    server.write_config(STATUSES).await;
+    server.has(&WITH).await;
+    fs::rename(folder.join("vault.toml"), folder.join("old.toml")).unwrap();
+    server.has(&WITHOUT).await;
+
+    fs::rename(folder.join("old.toml"), folder.join("vault.toml")).unwrap();
+    server.has(&WITH).await;
+    fs::rename(&folder, &other).unwrap();
+    server.has(&WITHOUT).await;
+    fs::rename(&other, &folder).unwrap();
+    server.has(&WITH).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_change_waits_for_another_process_that_writes() {
+    let server = Server::start("name = \"vault\"\n").await;
+    let path = {
+        let state = server.state.read().await;
+        state.dirs.cache_path_for_vault("vault").unwrap()
+    };
+    let other = rusqlite::Connection::open(path).unwrap();
+    other.execute_batch("BEGIN IMMEDIATE;").unwrap();
+    server.write_config(STATUSES).await;
+    // Longer than the index waits for it.
+    tokio::time::sleep(Duration::from_secs(7)).await;
+    assert_eq!(server.get("tasks").await[5]["status_group"], "open");
+    other.execute_batch("ROLLBACK;").unwrap();
+    server.has(&WITH).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn the_settings_name_what_is_wrong_and_keep_it() {
     let server = Server::start(STATUSES).await;
     let current = server.get("config").await;

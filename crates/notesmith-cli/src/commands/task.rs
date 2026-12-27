@@ -3,6 +3,7 @@
 use std::path::Path;
 
 use clap::Subcommand;
+use notesmith_config::task_statuses::is_unseen;
 use notesmith_config::{GlobalConfig, detect_vault};
 use reqwest::Url;
 
@@ -332,8 +333,7 @@ fn map_request_error<'a>(
     }
 }
 
-/// Statuses of the vault have a name of several letters. Without one, the character is that of anybody
-/// who wrote the note, and is not for a terminal.
+/// The character is that of anybody who wrote the note, so not everything is for a terminal.
 fn status_to_marker(status: &str, status_char: &str) -> char {
     match status {
         "todo" => ' ',
@@ -343,7 +343,31 @@ fn status_to_marker(status: &str, status_char: &str) -> char {
         "on_hold" => 'h',
         "done" => 'x',
         "cancelled" => '-',
-        _ if status.chars().count() > 1 => status_char.chars().next().unwrap_or('?'),
-        _ => '?',
+        _ => {
+            let mut characters = status_char.chars();
+            let mark = characters.next().filter(|mark| !is_unseen(*mark));
+            mark.unwrap_or('?')
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::status_to_marker;
+
+    #[test]
+    fn a_list_shows_the_character_of_a_status_without_a_name() {
+        for (name, mark, shown) in [
+            ("todo", " ", ' '),
+            ("done", "X", 'x'),
+            ("needs_review", "!", '!'),
+            ("!", "!", '!'),
+            ("é", "é", 'é'),
+            ("\u{1b}", "\u{1b}", '?'),
+            ("\u{202e}", "\u{202e}", '?'),
+            ("!", "", '?'),
+        ] {
+            assert_eq!(status_to_marker(name, mark), shown, "{name:?}");
+        }
     }
 }

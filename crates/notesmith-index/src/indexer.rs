@@ -52,8 +52,29 @@ impl<'a> CacheIndexer<'a> {
     ) -> anyhow::Result<()> {
         self.commit(|| {
             self.clear_vault(vault_name)?;
-            self.index_each(vault_name, notes)
+            self.index_each(vault_name, notes)?;
+            self.fit_groups(vault_name)?;
+            Ok(())
         })
+    }
+
+    /// Gives each task the group of its character, if there are statuses, and says how many had another.
+    /// That is also for the notes that stay as they were.
+    pub(crate) fn fit_groups(&self, vault_name: &str) -> anyhow::Result<usize> {
+        let Some(statuses) = self.statuses else {
+            return Ok(0);
+        };
+        let marks = statuses.statuses.keys();
+        let marks = marks.flat_map(|mark| [*mark, mark.to_ascii_uppercase()]);
+        let done: String = marks
+            .filter(|mark| statuses.resolve_group(*mark) == StatusGroup::Done)
+            .collect();
+        let changed = self.conn.execute(
+            "UPDATE tasks SET status_group = iif(status_group = 'done', 'open', 'done')
+             WHERE vault_name = ?1 AND (status_group = 'done') <> (instr(?2, status_char) > 0)",
+            [vault_name, &done],
+        )?;
+        Ok(changed)
     }
 
     /// Takes out the notes at `removed`, and indexes `changed` anew, all at once.
@@ -70,7 +91,9 @@ impl<'a> CacheIndexer<'a> {
                 check_not_stopping()?;
                 self.remove_note(vault_name, path)?;
             }
-            self.index_each(vault_name, changed)
+            self.index_each(vault_name, changed)?;
+            self.fit_groups(vault_name)?;
+            Ok(())
         })
     }
 
@@ -732,7 +755,7 @@ fn task_id(note_path: &str, task: &Task) -> i64 {
     (u64::from_le_bytes(raw) & i64::MAX as u64) as i64
 }
 
-pub(crate) fn group_name(group: StatusGroup) -> &'static str {
+fn group_name(group: StatusGroup) -> &'static str {
     match group {
         StatusGroup::Open => "open",
         StatusGroup::Done => "done",
