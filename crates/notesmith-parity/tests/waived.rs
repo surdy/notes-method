@@ -7,8 +7,9 @@ use notesmith_parity::candidates::{Candidate, Renderer};
 use notesmith_parity::corpus::{Document, Vault};
 use notesmith_parity::json;
 use notesmith_parity::metadata::Fields;
-use notesmith_parity::report::{self, Results};
+use notesmith_parity::report::{self, Decided, Results};
 use notesmith_parity::waived::{self, Waiver};
+use std::cell::Cell;
 use std::collections::BTreeSet;
 
 const HEAD: &str = "# 1. A class\n# Decided by the maintainer on 2026-12-26.\n";
@@ -105,10 +106,8 @@ fn run(page: &'static str, waivers: &[Waiver]) -> Results {
     repository.write(&format!("{}/notes/a.md.html", waived::PAGES), DECIDED);
     let vaults = repository.load();
     let fake = Fake(page, "[]");
-    let mut results = report::run(&vaults, &fake);
-    let path = repository.0.path();
-    results.waive(path, &vaults, &fake, waivers).unwrap();
-    results
+    let decided = Decided::read(repository.0.path(), waivers, "fake").unwrap();
+    report::run_with(&vaults, &fake, decided)
 }
 
 #[test]
@@ -183,6 +182,77 @@ fn the_report_counts_waived_and_failing_apart() {
     );
 }
 
+/// Right only when it is asked again.
+struct Second(Cell<bool>);
+
+impl Candidate for Second {
+    fn name(&self) -> &'static str {
+        "fake"
+    }
+
+    fn open<'a>(&'a self, _: &'a Vault) -> Box<dyn Renderer + 'a> {
+        let is_first = self.0.replace(false);
+        Box::new(Fake(
+            if is_first { "<p>wrong</p>" } else { "<p>a</p>" },
+            "[]",
+        ))
+    }
+}
+
+#[test]
+fn the_verdict_and_the_waiver_are_about_one_answer() {
+    let repository = Repository::new(&["a"]);
+    repository.write(&format!("{}/notes/a.md.html", waived::PAGES), DECIDED);
+    let decided = Decided::read(repository.0.path(), &waivers(&[OFF]), "fake").unwrap();
+    let candidate = Second(Cell::new(true));
+    let results = report::run_with(&repository.load(), &candidate, decided);
+    let case = results.cases.iter().find(|it| it.id == OFF).unwrap();
+    assert!(case.waived.is_some() && !case.is_waived());
+}
+
+/// Such as that of 300 callouts, which is too deep.
+#[test]
+fn a_waiver_does_not_need_the_capture() {
+    let repository = Repository::new(&["a"]);
+    repository.write(&format!("{}/notes/a.md.html", waived::PAGES), DECIDED);
+    let mut vaults = repository.load();
+    let page = vaults[0].documents[0].pages[0].as_mut().unwrap();
+    page.html = "<div>".repeat(514);
+    for (page, is_waived) in [("<p>a</p>", true), ("<p>b</p>", false)] {
+        let decided = Decided::read(repository.0.path(), &waivers(&[OFF]), "fake").unwrap();
+        let results = report::run_with(&vaults, &Fake(page, "[]"), decided);
+        let case = results.cases.iter().find(|it| it.id == OFF).unwrap();
+        assert!(!case.passes());
+        assert_eq!(case.is_waived(), is_waived);
+    }
+}
+
+#[test]
+fn a_page_that_cannot_be_compared_is_a_mistake() {
+    let repository = Repository::new(&["a"]);
+    let page = format!("{}a{}", "<div>".repeat(514), "</div>".repeat(514));
+    repository.write(&format!("{}/notes/a.md.html", waived::PAGES), &page);
+    let found = waived::unmatched(repository.0.path(), &waivers(&[OFF])).unwrap();
+    assert_eq!(found.len(), 1);
+    assert!(found[0].contains("nested deeper"), "{found:?}");
+}
+
+#[test]
+fn what_only_notesmith_has_can_be_waived() {
+    let repository = Repository::new(&["a", "b"]);
+    repository.write(&format!("{}/notes/a.md.html", waived::PAGES), DECIDED);
+    let mut vaults = repository.load();
+    for document in &mut vaults[0].documents {
+        document.pages[0].as_mut().unwrap().html.clear();
+    }
+    let decided = Decided::read(repository.0.path(), &waivers(&[OFF]), "fake").unwrap();
+    let results = report::run_with(&vaults, &Fake("<p>a</p>", "[]"), decided);
+    let text = report::print(&[results], 0);
+    let line = text.lines().find(|it| it.starts_with("html/strict-off"));
+    let line: Vec<_> = line.unwrap().split_whitespace().collect();
+    assert_eq!(line.join(" "), "html/strict-off 0/0 1 extra 1 waived extra");
+}
+
 #[test]
 fn a_waiver_is_for_a_known_failure() {
     let known: BTreeSet<_> = [OFF, "notes/z.md :: html/strict-on"]
@@ -190,7 +260,7 @@ fn a_waiver_is_for_a_known_failure() {
         .into();
     let mistakes = |page, cases: &[&str]| {
         let waivers = waivers(cases);
-        waived::mistakes(&waivers, &run(page, &waivers), &known)
+        waived::mistakes(&waivers, &run(page, &[]), &known)
     };
     assert_eq!(mistakes("<p>a</p>", &[OFF]), [""; 0]);
     // The parser of today may have other mistakes there. The report shows them.
@@ -230,7 +300,7 @@ fn each_waiver_has_a_page_and_each_page_a_waiver() {
     // One for each case.
     write("a.md.strict-on.html", "on\n\n");
     assert_eq!(unmatched(&[OFF, ON]), [none(OFF)]);
-    write("a.md.strict-off.html", "off");
+    write("a.md.strict-off.html", "off\r\n");
     assert_eq!(unmatched(&[OFF, ON]), [""; 0]);
     assert_eq!(waived::page(path, ON).unwrap(), "on\n");
     assert_eq!(waived::page(path, OFF).unwrap(), "off");
@@ -258,15 +328,7 @@ fn each_waiver_has_a_page_and_each_page_a_waiver() {
 #[test]
 fn a_waiver_without_its_page_is_an_error() {
     let repository = Repository::new(&["a"]);
-    let vaults = repository.load();
-    let fake = Fake("<p>a</p>", "[]");
-    let mut results = report::run(&vaults, &fake);
-    let path = repository.0.path();
-    assert!(
-        results
-            .waive(path, &vaults, &fake, &waivers(&[OFF]))
-            .is_err()
-    );
+    assert!(Decided::read(repository.0.path(), &waivers(&[OFF]), "fake").is_err());
 }
 
 #[test]
@@ -282,8 +344,8 @@ fn metadata_can_be_waived_too() {
     let vaults = repository.load();
     let run = |tags| {
         let fake = Fake(common::PAGE, tags);
-        let mut results = report::run(&vaults, &fake);
-        results.waive(path, &vaults, &fake, &waivers).unwrap();
+        let decided = Decided::read(path, &waivers, "fake").unwrap();
+        let results = report::run_with(&vaults, &fake, decided);
         let found = results.cases.iter().filter(|it| it.is_waived());
         let found: Vec<_> = found.map(|it| it.id.clone()).collect();
         let diff = report::diff(path, &vaults, &fake, &waivers, CASE).unwrap();
@@ -306,9 +368,7 @@ fn metadata_can_be_waived_too() {
     // No JSON is a mistake in the file.
     repository.write(&file, "[");
     assert_eq!(waived::unmatched(path, &waivers).unwrap().len(), 1);
-    let fake = Fake(common::PAGE, "[]");
-    let mut results = report::run(&vaults, &fake);
-    assert!(results.waive(path, &vaults, &fake, &waivers).is_err());
+    assert!(Decided::read(path, &waivers, "fake").is_err());
 }
 
 #[test]

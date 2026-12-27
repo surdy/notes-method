@@ -158,9 +158,8 @@ fn main() -> anyhow::Result<ExitCode> {
             let waivers = waived::read(&root)?;
             let mut results = Vec::new();
             for candidate in chosen.candidates()? {
-                let mut all = report::run(&vaults, candidate.as_ref());
-                all.waive(&root, &vaults, candidate.as_ref(), &waivers)?;
-                results.push(all);
+                let decided = report::Decided::read(&root, &waivers, candidate.name())?;
+                results.push(report::run_with(&vaults, candidate.as_ref(), decided));
             }
             if let Some(name) = only {
                 for results in &mut results {

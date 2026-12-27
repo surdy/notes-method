@@ -2,7 +2,7 @@
 
 use crate::json::{self, Json};
 use crate::known;
-use crate::report::Results;
+use crate::report::{self, Results};
 use anyhow::{Context, ensure};
 use std::collections::BTreeSet;
 use std::path::Path;
@@ -101,7 +101,8 @@ pub fn page(repository: &Path, case: &str) -> anyhow::Result<String> {
         anyhow::bail!("{case} has two pages in {PAGES}: {file} and {other}");
     }
     let page = std::fs::read_to_string(folder.join(&file)).with_context(|| file.clone())?;
-    Ok(page.strip_suffix('\n').unwrap_or(&page).to_string())
+    let without = page.strip_suffix("\r\n").or(page.strip_suffix('\n'));
+    Ok(without.unwrap_or(&page).to_string())
 }
 
 /// What is to be there in a field of the metadata.
@@ -110,17 +111,12 @@ pub fn field(repository: &Path, case: &str) -> anyhow::Result<Json> {
     field.with_context(|| format!("the field of {case} in {PAGES}"))
 }
 
-/// Entries without a page or with two, fields that are no JSON, and pages without an entry.
+/// Entries without a page, with two or with one that cannot be compared, fields that are no JSON, and pages without
+/// an entry.
 pub fn unmatched(repository: &Path, waivers: &[Waiver]) -> anyhow::Result<Vec<String>> {
     let mut unmatched = Vec::new();
     for waiver in waivers {
-        let is_field = waiver.case.contains(" :: metadata/");
-        let found = if is_field {
-            field(repository, &waiver.case).map(drop)
-        } else {
-            page(repository, &waiver.case).map(drop)
-        };
-        if let Err(error) = found {
+        if let Err(error) = report::check_waiver(repository, &waiver.case) {
             unmatched.push(format!("{error:#}"));
         }
     }

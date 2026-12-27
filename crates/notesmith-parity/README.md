@@ -49,7 +49,7 @@ Obsidian uses in any note. In the report, `7/42 3 waived 32 failing 49 empty 2 e
 - in 49 notes neither side has anything, which is not to the candidate's credit,
 - in 2 notes only the candidate has something. These cases fail like any other, but are not
   in the 42, so that all candidates have the same total. Fields of the candidate's own are
-  only here. `all failing, with extra` counts them.
+  only here. `all failing, with extra` counts them. Those of them that are as decided come after, as `1 waived extra`.
 
 A field that the candidate knows nothing about fails wherever Obsidian fills it. So does one
 with the same key twice in an object. A page nested deeper than 512 levels, where Chrome
@@ -200,7 +200,7 @@ The first line is the class. **The page that is to be there instead** is in `tes
 - **Write the page by hand, or take it from the parser once, and then read it** against the note, the capture and
   the decision. All that the decision does not name has to be as in the capture. The change that adds it shows it next to
   Obsidian's. Nothing writes these files by itself, and no command should.
-- `check` fails if a waiver has no page, or a page no waiver.
+- `check` fails if a waiver has no page or one that cannot be compared, or a page no waiver.
 - A waived case stays a known failure. `check` fails if it is none, if it passes, or if there is no such case. It does not
   fail if the page is not yet the one that is decided: that failure is known, until the parser is better.
 - Both are on the side of the judge. If a change of the parser makes a waived page pass, take the
