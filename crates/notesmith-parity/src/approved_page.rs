@@ -234,7 +234,7 @@ fn at_place(note: &str, obsidian: &mut Tree, candidate: &mut Tree, at: usize) ->
     }
     let theirs = obsidian.get(at)?;
     if let Some(ours) = candidate.get(at) {
-        if let Some(found) = attributes(theirs, ours) {
+        if let Some(found) = attributes(note, theirs, ours) {
             let (name, new) = found;
             obsidian[at] = new;
             return why(name);
@@ -253,12 +253,11 @@ fn at_place(note: &str, obsidian: &mut Tree, candidate: &mut Tree, at: usize) ->
     }
     let at = place_of_element(obsidian, candidate, at)?;
     let name = match obsidian[at].name() {
-        // An icon of the app.
-        "svg:svg" if obsidian[at].has_class("svg-icon") => return None,
-        "svg:svg" => "svg",
-        "mathml:math" => "math",
-        "template" => "template",
-        name @ ("form" | "dialog") => {
+        // Not an icon or a diagram of the app.
+        "svg:svg" if is_in(note, "<svg") && !obsidian[at].has_class("svg-icon") => "svg",
+        "mathml:math" if is_in(note, "<math") => "math",
+        "template" if is_in(note, "<template") => "template",
+        name @ ("form" | "dialog") if is_in(note, &format!("<{name}")) => {
             let name = name.to_string();
             unwrap(obsidian, at);
             return why(&name);
@@ -278,6 +277,13 @@ fn at_place(note: &str, obsidian: &mut Tree, candidate: &mut Tree, at: usize) ->
     };
     remove(obsidian, at);
     why(name)
+}
+
+/// Whether the note has this at all. If not, it is from the app or an embedded note, and counts. That it is there
+/// says little, since it may be in code.
+fn is_in(note: &str, what: &str) -> bool {
+    note.to_ascii_lowercase()
+        .contains(&what.to_ascii_lowercase())
 }
 
 fn why(name: &str) -> Option<String> {
@@ -366,7 +372,7 @@ fn is_from_file(note: &str, image: &Node) -> bool {
     let is_outside = src
         .strip_prefix("app://vault-id/")
         .is_some_and(|path| !path.starts_with("vault/"));
-    is_outside && note.to_ascii_lowercase().contains("file:")
+    is_outside && is_in(note, "file:")
 }
 
 fn is_link_to(link: &Node, frame: &Node) -> bool {
@@ -404,7 +410,7 @@ fn is_block_with_base(note: &str, theirs: &Node, candidate: &Tree, at: usize) ->
 // --- Attributes ---------------------------------------------------------------------------------
 
 /// Obsidian's element with one of the approved changes, if the candidate has this change.
-fn attributes(theirs: &Node, ours: &Node) -> Option<(&'static str, Node)> {
+fn attributes(note: &str, theirs: &Node, ours: &Node) -> Option<(&'static str, Node)> {
     let (
         Data::Element { name, attrs },
         Data::Element {
@@ -418,7 +424,7 @@ fn attributes(theirs: &Node, ours: &Node) -> Option<(&'static str, Node)> {
     if name != other {
         return None;
     }
-    let is_made = is_made_by_the_app(theirs);
+    let is_free = !is_made_by_the_app(theirs);
     for (attribute, value) in attrs {
         let ours = ours.get(attribute);
         if ours == Some(value) {
@@ -427,22 +433,22 @@ fn attributes(theirs: &Node, ours: &Node) -> Option<(&'static str, Node)> {
         let of_the_app = "names of the app";
         let is_gone = ours.is_none();
         let why = match attribute.as_str() {
-            "style" if is_allowed_style(name, value, ours.map_or("", String::as_str)) => {
+            "style"
+                if is_free && is_allowed_style(name, value, ours.map_or("", String::as_str)) =>
+            {
                 "style with other properties"
             }
             "rel" if name == "a" && ours.is_some_and(|ours| ours == "noopener nofollow") => "rel",
-            "class" if !is_made && are_classes_left(value, ours.map_or("", String::as_str)) => {
+            "class" if is_free && are_classes_left(value, ours.map_or("", String::as_str)) => {
                 of_the_app
             }
             "id" | "name"
-                if !is_made
-                    && is_gone
-                    && ID_STARTS.iter().any(|start| value.starts_with(start)) =>
+                if is_free && is_gone && ID_STARTS.iter().any(|start| value.starts_with(start)) =>
             {
                 "id or name of the app"
             }
             "name" if name == "img" && is_gone => "name of an image",
-            data if !is_made
+            data if is_free
                 && is_gone
                 && data
                     .strip_prefix("data-")
@@ -452,6 +458,20 @@ fn attributes(theirs: &Node, ours: &Node) -> Option<(&'static str, Node)> {
             }
             _ => continue,
         };
+        let left = |class: &&str| {
+            ours.is_some_and(|ours| ours.split_ascii_whitespace().any(|left| left == *class))
+        };
+        let is_from_note = match attribute.as_str() {
+            "class" => value
+                .split_ascii_whitespace()
+                .filter(|class| !left(class))
+                .all(|class| is_in(note, class)),
+            "id" => is_in(note, value),
+            name => is_in(note, name),
+        };
+        if !is_from_note {
+            continue;
+        }
         let mut attrs = attrs.clone();
         match ours {
             Some(ours) => attrs.insert(attribute.clone(), ours.clone()),
@@ -569,6 +589,7 @@ fn is_made_by_the_app(node: &Node) -> bool {
             || class.starts_with("mod-")
             || class.starts_with("callout")
             || class.starts_with("markdown-")
+            || class.starts_with("language-")
             || matches!(
                 class,
                 "is-loaded" | "interactive-child" | "bases-embed" | "has-list-bullet"
@@ -775,14 +796,16 @@ fn in_block(
         at += 1;
     }
     let theirs = block(obsidian, at);
-    let why = broken(note, written, &obsidian[theirs.clone()])?;
+    let (why, rest) = broken(note, written, &obsidian[theirs.clone()])?;
+    let page = candidate;
+    let mut candidate = page.clone();
     if let Some(text) = begins {
         candidate[at - 1] = obsidian[at - 1].clone();
         let data = Data::Text(text);
         candidate.insert(at, Node { depth: 0, data });
     }
     // The candidate may have more or fewer blocks for it.
-    let mut ours = block(candidate, at.min(candidate.len()));
+    let mut ours = block(&candidate, at.min(candidate.len()));
     ours.start = theirs.start;
     let same = |end: usize| {
         let (theirs, ours) = (&obsidian[theirs.end..], &candidate[end..]);
@@ -790,15 +813,42 @@ fn in_block(
     };
     let (mut best, mut most) = (ours.end, same(ours.end));
     while ours.end < candidate.len() && best + most < candidate.len() {
-        ours.end = block(candidate, ours.end + 1).end;
+        ours.end = block(&candidate, ours.end + 1).end;
         if same(ours.end) > most {
             (best, most) = (ours.end, same(ours.end));
         }
     }
+    let (theirs_left, ours_left) = (&obsidian[theirs.clone()], &candidate[theirs.start..best]);
+    let is_right = match rest {
+        Rest::Text => words(theirs_left) == words(ours_left),
+        Rest::TextAndClasses => {
+            words(theirs_left) == words(ours_left)
+                && with_class(theirs_left) == with_class(ours_left)
+        }
+        Rest::Shows(shown) => words(ours_left).contains(&shown),
+    };
+    if !is_right {
+        return None;
+    }
     let start = theirs.start;
     obsidian.drain(theirs);
     candidate.drain(start..best);
+    *page = candidate;
     Some(format!("approved: {why}, so without the block"))
+}
+
+fn with_class(block: &[Node]) -> Vec<&Data> {
+    let elements = block.iter().filter(|node| node.classes().next().is_some());
+    elements.map(|node| &node.data).collect()
+}
+
+/// All text, without space, which may be different where a tag was.
+fn words(block: &[Node]) -> String {
+    let texts = block.iter().filter_map(|node| match &node.data {
+        Data::Text(text) => Some(text.split_whitespace()),
+        _ => None,
+    });
+    texts.flatten().collect()
 }
 
 fn is_between(node: &Node) -> bool {
@@ -864,8 +914,33 @@ const OF_MARKDOWN: &[&str] = &[
     "svg:path",
 ];
 
+/// Whether this belongs to the text of an embedded note.
+fn is_part(node: &Node) -> bool {
+    match &node.data {
+        Data::Text(text) => !text.trim().is_empty(),
+        _ => !node.has_class("frontmatter"),
+    }
+}
+
+/// How deep the blocks of an embedded note are. They are in one more element of the app.
+fn content_depth(content: &[Node]) -> usize {
+    let is_view = content
+        .get(1)
+        .is_some_and(|node| node.has_class("markdown-preview-view"));
+    content[0].depth + if is_view { 2 } else { 1 }
+}
+
+/// What still has to be right in a block that cannot be compared. Such HTML is about which tags there are, and where.
+enum Rest {
+    Text,
+    /// Also what the app makes, so that only bare tags may be different.
+    TextAndClasses,
+    /// We have this as text.
+    Shows(String),
+}
+
 /// Why a block of Obsidian's page cannot be compared.
-fn broken(note: &str, written: &Written, block: &[Node]) -> Option<&'static str> {
+fn broken(note: &str, written: &Written, block: &[Node]) -> Option<(&'static str, Rest)> {
     let ends = subtree_ends(block);
     let beside = |at: usize| {
         // The one before is the last whose end is here.
@@ -885,18 +960,22 @@ fn broken(note: &str, written: &Written, block: &[Node]) -> Option<&'static str>
         match node.name() {
             // It has ended the paragraph that it is in.
             name @ ("form" | "dialog") if beside(at).any(|other| other.name() == "p") => {
-                return Some(if name == "form" {
-                    "form in a paragraph"
-                } else {
-                    "dialog in a paragraph"
-                });
+                let is_form = name == "form";
+                return Some((
+                    if is_form {
+                        "form in a paragraph"
+                    } else {
+                        "dialog in a paragraph"
+                    },
+                    Rest::Text,
+                ));
             }
             "a" => {
                 let is_child = |other: &&Node| {
                     other.depth == node.depth + 1 && matches!(other.data, Data::Element { .. })
                 };
                 if node.depth == 0 && inside(at).iter().filter(is_child).count() > BLOCKS_IN_LINK {
-                    return Some("link that is not closed around many blocks");
+                    return Some(("link that is not closed around many blocks", Rest::Text));
                 }
                 let is_open_marquee =
                     note.matches("<marquee").count() > note.matches("</marquee").count();
@@ -909,41 +988,56 @@ fn broken(note: &str, written: &Written, block: &[Node]) -> Option<&'static str>
                 let is_in_link = matches!(&node.data, Data::Element { attrs, .. } if written.links_in_links.contains(attrs))
                     || is_open_marquee && (at + 1..ends[at]).filter(is_link).any(is_in_marquee);
                 if is_in_link {
-                    return Some("link in a link");
+                    return Some(("link in a link", Rest::Text));
                 }
             }
             // The title and the content of a note in a paragraph are behind it once the page is parsed.
             _ if node.has_class("markdown-embed") || node.has_class("markdown-embed-content") => {
-                let is_html = |node: &Node| {
-                    matches!(node.data, Data::Element { .. })
-                        && (!OF_MARKDOWN.contains(&node.name())
-                            || matches!(node.name(), "div" | "span")
-                                && node.classes().next().is_none())
+                let is_html = |at: usize| {
+                    let parent = around(&block[..at], at.wrapping_sub(1), |node| {
+                        node.depth < block[at].depth
+                    });
+                    let is_in_list =
+                        parent.is_some_and(|parent| matches!(block[parent].name(), "ul" | "ol"));
+                    match (&block[at].data, block[at].name()) {
+                        (Data::Element { .. }, "li") => !is_in_list,
+                        (Data::Element { .. }, "div" | "span") => {
+                            block[at].classes().next().is_none()
+                        }
+                        (Data::Element { .. }, name) => !OF_MARKDOWN.contains(&name),
+                        _ => false,
+                    }
                 };
-                let mut depth = node.depth;
-                let is_in_html = block[..at].iter().rev().any(|other| {
-                    let is_around = other.depth < depth;
-                    depth = depth.min(other.depth);
-                    is_around && is_html(other)
-                });
-                if is_in_html || inside(at).iter().any(is_html) {
-                    return Some("embedded note with HTML in or around it");
+                let is_in_html = (0..at).any(|other| ends[other] > at && is_html(other));
+                let parts: Vec<_> = (at + 1..ends[at])
+                    .filter(|&part| {
+                        block[part].depth == content_depth(&block[at..ends[at]])
+                            && is_part(&block[part])
+                    })
+                    .collect();
+                let mut border = parts.first().into_iter().chain(parts.last());
+                if is_in_html || border.any(|&part| is_html(part)) {
+                    return Some((
+                        "embedded note with HTML at its border",
+                        Rest::TextAndClasses,
+                    ));
                 }
             }
             _ => {}
         }
-        // Obsidian puts the tag of the block below into the value.
-        let has_block = |value: &str| {
+        // Obsidian puts the tag of the block below into the value. We show what is behind it as text.
+        let shown = |value: &String| {
             let mut parts = value.split("\n<").skip(1);
-            parts.any(|part| part.starts_with(|char: char| char.is_ascii_lowercase()))
+            let part =
+                parts.find(|part| part.starts_with(|char: char| char.is_ascii_lowercase()))?;
+            let (_, shown) = part.split_once('>')?;
+            let shown = shown.split(['<', '\n']).next()?;
+            Some(shown.split_whitespace().collect::<String>())
         };
         if let (Data::Element { attrs, .. }, true) = (&node.data, blank_line) {
-            if attrs
-                .iter()
-                .filter(|(name, _)| *name != "data-heading")
-                .any(|(_, value)| has_block(value))
-            {
-                return Some("quoted value over a blank line");
+            let mut others = attrs.iter().filter(|(name, _)| *name != "data-heading");
+            if let Some(shown) = others.find_map(|(_, value)| shown(value)) {
+                return Some(("quoted value over a blank line", Rest::Shows(shown)));
             }
         }
     }

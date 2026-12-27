@@ -184,13 +184,13 @@ fn attributes_that_go() {
             name => format!("</{name}>"),
         };
         assert_approved(
-            "",
+            obsidian,
             &format!("<p>{obsidian}a{end}</p>"),
             &format!("<p>{candidate}a{end}</p>"),
             why,
         );
         let other = candidate.replacen(['>'], " title=\"a\">", 1);
-        let (_, left) = compared("", obsidian, &other);
+        let (_, left) = compared(obsidian, obsidian, &other);
         assert!(
             left.is_some_and(|left| left.ends_with("attributes title")),
             "{obsidian}"
@@ -234,6 +234,14 @@ fn attributes_that_go() {
         ("<div class=\"callout-title\">", "<div>"),
         ("<mark data-highlight=\"\">", "<mark>"),
         (
+            "<div class=\"mermaid node-insert-event\" style=\"position: relative;\">",
+            "<div class=\"mermaid node-insert-event\">",
+        ),
+        (
+            "<pre class=\"frontmatter language-yaml\" style=\"display: none;\">",
+            "<pre class=\"frontmatter language-yaml\">",
+        ),
+        (
             "<li data-footnote-id=\"fn-1\" id=\"fn-1\">",
             "<li data-footnote-id=\"fn-1\">",
         ),
@@ -243,9 +251,13 @@ fn attributes_that_go() {
             "<span class=\"internal-embed mod-empty is-loaded\">",
         ),
     ] {
-        let (approved, left) = compared("", obsidian, candidate);
+        let (approved, left) = compared(obsidian, obsidian, candidate);
         assert_eq!((approved, left.is_some()), (vec![], true), "{obsidian}");
     }
+    // It is not from this note.
+    let link = "<b class=\"x internal-link\">";
+    assert_eq!(compared("[[a]]", link, "<b class=\"x\">").0, [""; 0]);
+    assert_eq!(compared("`internal-link`", link, "<b class=\"x\">").1, None);
 }
 
 #[test]
@@ -352,13 +364,13 @@ fn html_that_nobody_can_predict_takes_its_block_with_it() {
             "a <b>c ![[d]]</b>",
             format!("<p>a <b>c {}</b></p>", embed("<p>d</p>")),
             format!("<p>a <b>c </b>{}</p>", embed("<p>d</p>")),
-            "embedded note with HTML in or around it",
+            "embedded note with HTML at its border",
         ),
         (
             "![[d]]",
             format!("<p>{}</p>", embed("<center>d</center>")),
             format!("<p>{}</p>", embed("d")),
-            "embedded note with HTML in or around it",
+            "embedded note with HTML at its border",
         ),
     ] {
         assert_approved(note, &obsidian, &candidate, &block(why));
@@ -384,6 +396,27 @@ fn html_that_nobody_can_predict_takes_its_block_with_it() {
         // No blank line in the note.
         (
             "<b title=\"a\n<p>b\">",
+            "<b title=\"a\n&lt;p&gt;b\">c</b>\n".into(),
+            "<b>c</b>\n".into(),
+        ),
+        // Only tags may be different, and only those at the border.
+        (
+            "a <form>",
+            "<p>a </p><form>b</form> c<p></p>".into(),
+            "<p>a b d</p>".into(),
+        ),
+        (
+            "![[d]]",
+            format!("<p>{}</p>", embed("<center>d</center>")),
+            format!("<p>{}</p>", embed("e")),
+        ),
+        (
+            "![[d]]",
+            format!("<p>{}</p>", embed("<p>c</p><p><u>d</u></p><p>e</p>")),
+            format!("<p>{}</p>", embed("<p>c</p><p>d</p><p>e</p>")),
+        ),
+        (
+            "<b title=\"a\n\nb\">",
             "<b title=\"a\n&lt;p&gt;b\">c</b>\n".into(),
             "<b>c</b>\n".into(),
         ),

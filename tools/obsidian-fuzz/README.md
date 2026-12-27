@@ -95,12 +95,13 @@ The rules are in `src/approved_page.rs` of the crate for pages and in `src/appro
 - **One element or attribute.** `svg`, `math` and `template` are taken out, never an icon of the app. `form` and
   `dialog` are replaced by what is in them, a `file:` image by its text, a frame by a link to the same address. A dropdown keeps its choices.
   Of a style only the properties may be missing that the library does not keep. Names of the app may be missing where Obsidian cannot have
-  written them for Markdown. If it could have, the difference counts. The names and properties are the list
+  written them for Markdown. If it could have, or the note does not have the name anywhere, the difference counts. The names and properties are the list
   of the library for [#322](https://github.com/surdy/notes-method/issues/322), and have to follow it.
 - **An embedded base** is compared as the card of a file, and **a block with a base** as code.
 - **The block of the note**, never the whole note, for broken HTML where nobody can say what the page should be: a link in a
   link, a link that is not closed around more than eight blocks, a form in a paragraph, an embedded note with HTML
-  in or around it, and a quoted value over a blank line, of which Obsidian's page shows the tag of the block below.
+  around it or at its border, and a quoted value over a blank line, of which Obsidian's page shows the tag of the block below.
+  The text has to be the same all the same, or for the quoted value to have what we show of it.
 - **The whole note**, only beyond the limits of nesting.
 - **Positions** on the line below the title of a callout inside something else, where Obsidian's can be too far to the right. Only that line, and only if
   the candidate has the very position that follows from the note and from what Obsidian has.
