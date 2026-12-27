@@ -667,13 +667,15 @@ impl<'s> Properties<'s> {
             if let Some([key, value]) = last.is_in_key.take() {
                 (last.is_after_key, last.before_value) = (false, 0);
                 let place = [depth, last.marks];
-                let (has_value, ..) = self.end_key(name, [key, value], true, place, steps)?;
+                let (has_value, ..) =
+                    self.end_key(name, [key, value], [true, false], place, steps)?;
                 next = has_value.then_some(value);
                 continue;
             }
             let is_first = name.len() == last.start + 1;
             let Some([key, value]) = last.parts.next() else {
-                if !last.is_pair && last.ends_with != End::Block {
+                // One behind the last part of a pair is in it, by captures that are not in the corpus yet.
+                if last.ends_with != End::Block {
                     last.has_lines |= self.push_last_comment(name, last, steps)?;
                 }
                 if last.is_wide {
@@ -704,8 +706,12 @@ impl<'s> Properties<'s> {
                 push(name, ",")?;
             }
             let start = if last.is_mapping { *key } else { *value };
-            let gap = last.before..self.span(start).start;
-            let gap = self.source.get(gap).unwrap_or_default();
+            let is_flow = last.is_flow || last.is_pair;
+            let gap = last.before..self.around(start, is_flow).start;
+            let mut gap = self.source.get(gap).unwrap_or_default();
+            if last.is_flow && last.ends_with == End::Block {
+                gap = below_pair(gap);
+            }
             let place = match (is_first, last.is_flow, last.ends_with) {
                 (true, ..) => Gap::First,
                 (_, true, _) => Gap::Flow,
@@ -714,7 +720,13 @@ impl<'s> Properties<'s> {
                 _ => Gap::Block,
             };
             last.has_lines |= push_gap(name, gap, place, depth - 2, steps)?;
-            last.before = self.span(*value).end.max(self.span(*key).end);
+            last.before = self.around(*value, is_flow).end;
+            if last.is_mapping {
+                last.before = last.before.max(self.span(*key).end);
+                if is_flow {
+                    last.before = self.end_of_pair([*key, *value], last.before, steps);
+                }
+            }
             last.ends_with = match self.node(*value) {
                 _ if self.is_block(*value) => End::Block,
                 Some(node) if node.start == node.end => End::Nothing,
@@ -737,8 +749,13 @@ impl<'s> Properties<'s> {
                     continue;
                 }
                 let from = name.len();
-                let (has_value, width, marks_of_key) =
-                    self.end_key(name, [*key, *value], is_marked, [depth, last.marks], steps)?;
+                let (has_value, width, marks_of_key) = self.end_key(
+                    name,
+                    [*key, *value],
+                    [is_marked, is_flow],
+                    [depth, last.marks],
+                    steps,
+                )?;
                 let written = name.get(from..).unwrap_or_default();
                 last.is_after_key = has_value && !written.contains('\n');
                 (last.before_value, last.marks_of_key) = (width, marks_of_key);
@@ -748,14 +765,14 @@ impl<'s> Properties<'s> {
     }
 
     /// The key, if it is no list and no mapping, for which `is_marked` says whether it is after a `?`, and what is up to its
-    /// value. `depth` is the indentation of what is in the key, if it has lines, and `marks` as in `Open`. Says whether
-    /// there is a value, how much is before that on the line, which also counts if a comment is in between, and how wide
-    /// the marks of the key are.
+    /// value. `is_flow` says whether they are in brackets. `depth` is the indentation of what is in the key, if it has lines, and
+    /// `marks` as in `Open`. Says whether there is a value, how much is before that on the line, which also counts if a comment is in
+    /// between, and how wide the marks of the key are.
     fn end_key(
         &self,
         name: &mut String,
         [key, value]: [u32; 2],
-        is_marked: bool,
+        [is_marked, is_flow]: [bool; 2],
         [depth, marks]: [usize; 2],
         steps: &mut Steps,
     ) -> Read<(bool, usize, usize)> {
@@ -766,8 +783,11 @@ impl<'s> Properties<'s> {
         let has_marks = self.marks_of(value) != [None; 2];
         let has_value = has_marks || self.node(value).is_some_and(|node| node.start < node.end);
         // Nothing can also have a `:` before it, which the name has too.
-        let start = self.node(value).map_or(node.end, |node| node.start);
-        let between = self.source.get(node.end as usize..start as usize);
+        let end = node.end as usize;
+        let start = self
+            .node(value)
+            .map_or(end, |_| self.around(value, is_flow).start);
+        let between = self.source.get(end..start);
         let between = between.unwrap_or_default();
         steps.add(between.len());
         let has_colon = has_value || between.contains(':');
@@ -808,6 +828,32 @@ impl<'s> Properties<'s> {
         Ok((has_value, width, marks_of_key))
     }
 
+    /// With its anchor and its tag, if it is nothing but those. A comment can be behind them, before the place that it has itself.
+    /// By captures that are not in the corpus yet.
+    fn around(&self, id: u32, is_flow: bool) -> Range<usize> {
+        let span = self.span(id);
+        if !is_flow || !span.is_empty() {
+            return span;
+        }
+        let marks = || self.marks_of(id).into_iter().flatten();
+        let start = marks().map(|[start, _]| start as usize).min();
+        let end = marks().map(|[_, end]| end as usize).max();
+        start.unwrap_or(span.start)..end.unwrap_or(span.end)
+    }
+
+    /// Of a pair in brackets with nothing behind its `:`, that is right behind the `:`, and `end` of any other.
+    fn end_of_pair(&self, [key, value]: [u32; 2], end: usize, steps: &mut Steps) -> usize {
+        if !self.span(value).is_empty() || self.marks_of(value) != [None; 2] {
+            return end;
+        }
+        let key = self.span(key).end;
+        let between = self.source.get(key..end).unwrap_or_default();
+        let line = between.split(['\n', '\r']).next().unwrap_or_default();
+        steps.add(line.len());
+        let colon = split_comment(line).0.find(':');
+        colon.map_or(end, |at| key + at + 1)
+    }
+
     /// Of a key that was a list or a mapping, this is that.
     fn before_name(&self, node: &Node) -> Kept {
         let Kept::Own(text) = node.kept else {
@@ -822,7 +868,7 @@ impl<'s> Properties<'s> {
     }
 
     /// It is a list or a mapping without brackets.
-    fn is_block(&self, id: u32) -> bool {
+    pub(crate) fn is_block(&self, id: u32) -> bool {
         self.node(id).is_some_and(|node| {
             let has_parts = matches!(self.before_name(node), Kept::List(_) | Kept::Mapping(_));
             let start = self.source.as_bytes().get(node.start as usize);
@@ -833,11 +879,24 @@ impl<'s> Properties<'s> {
     /// The one behind the last part, if no `,` is before it.
     fn push_last_comment(&self, name: &mut String, last: &Open, steps: &mut Steps) -> Read<bool> {
         let rest = self.source.get(last.before..).unwrap_or_default();
-        let rest = if last.is_flow {
-            let length = last.after.saturating_sub(last.before);
-            rest.get(..length).unwrap_or_default()
+        let length = last.after.saturating_sub(last.before);
+        let inside = rest.get(..length).unwrap_or_default();
+        let first_line = |text: &'s str| text.split(['\n', '\r']).next().unwrap_or_default();
+        // In a list all lines are asked. In a mapping it is only the first, and so it is in a pair, if there is something behind
+        // its `:`, by captures that are not in the corpus yet.
+        let is_nothing = last.is_pair && last.ends_with == End::Nothing;
+        let rest = if is_nothing || (last.is_flow && !last.is_mapping) {
+            inside
+        } else if last.is_flow {
+            first_line(inside)
         } else {
-            rest.split(['\n', '\r']).next().unwrap_or_default()
+            // It ends before its comment. Behind it can be a `]` and a long line.
+            let blank = rest.len() - rest.trim_start_matches([' ', '\t']).len();
+            steps.add(blank);
+            match rest.as_bytes().get(blank) {
+                Some(b'#') => first_line(rest),
+                _ => "",
+            }
         };
         steps.add(rest.len());
         let mut lines = lines(rest).map(split_comment);
@@ -845,7 +904,8 @@ impl<'s> Properties<'s> {
         if let Some((marks, Some(comment))) = found
             && !marks.contains(',')
         {
-            push(name, " ")?;
+            // Behind an anchor alone there is one already.
+            push(name, if name.ends_with(' ') { "" } else { " " })?;
             push(name, comment)?;
             return Ok(true);
         }
@@ -1026,7 +1086,7 @@ struct Open<'a> {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum End {
     Nothing,
-    /// A list or a mapping without brackets, to which a comment on its last line belongs.
+    /// A list or a mapping without brackets, to which a comment on its last line belongs. In brackets it can be a pair.
     Block,
     Something,
 }
@@ -1058,6 +1118,21 @@ fn lines(text: &str) -> impl Iterator<Item = &str> {
         let line = line.strip_suffix('\r').unwrap_or(line);
         line.split('\r')
     })
+}
+
+/// A pair such as `a: b` in a list in brackets has the comment on its last line, if no `,` is before that, by captures that are not
+/// in the corpus yet. This is what comes then.
+fn below_pair(gap: &str) -> &str {
+    let line = gap.split(['\n', '\r']).next().unwrap_or_default();
+    match split_comment(line) {
+        (marks, Some(_)) if !marks.contains(',') => {
+            let rest = gap.get(line.len()..).unwrap_or_default();
+            let below = rest.strip_prefix("\r\n");
+            let below = below.or_else(|| rest.strip_prefix(['\n', '\r']));
+            below.unwrap_or(rest)
+        }
+        _ => gap,
+    }
 }
 
 /// What is before a comment, and the comment.

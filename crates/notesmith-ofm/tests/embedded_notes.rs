@@ -288,9 +288,17 @@ fn blocks() {
         assert!(code(id).starts_with("<pre><code>b\n</code>"), "{id:?}");
     }
     assert!(code(" ^c\n\nd").starts_with("<p>a</p>"));
-    // The last one in the note, whatever has it. A guess.
-    assert_eq!(part("- a ^c\n\nb ^c", "#^c"), "<p>b </p>");
-    assert_eq!(part("b ^c\n\n- a ^c", "#^c"), "<ul>\n<li>a </li>\n</ul>");
+    // Of items the first, wherever a block with the same id is, and of blocks the last.
+    let item = "<ul>\n<li>a </li>\n</ul>";
+    for text in [
+        "- a ^c\n\nb ^c",
+        "b ^c\n\n- a ^c",
+        "- a ^c\n- b ^c",
+        "- a ^C\n- b ^c",
+    ] {
+        assert_eq!(part(text, "#^c"), item, "{text}");
+    }
+    assert_eq!(part("a ^c\n\nb ^c", "#^c"), "<p>b </p>");
 }
 
 /// An item has what is in it, by trial captures. That the lines of that are as far in as in a list of its own is a guess.
@@ -307,9 +315,28 @@ fn items_with_more_in_them() {
     assert_eq!(part(&around, "#^b"), part(in_quote, "").replace("^b", ""));
     let callout = in_quote.replace("> - a", "> [!n]\n> - a");
     assert_eq!(part(&callout, "#^b"), part(&callout, "").replace("^b", ""));
-    // A guess: a quote in an item is no block of its own.
+    // A quote in an item is no block of its own, but it is on the first line of the item.
     let in_both = "- a\n\n  > - b ^b\n  >\n  >   c\n  >   - d\n";
-    assert_eq!(part(in_both, "#^b"), expected);
+    let quoted = format!("<blockquote>\n{expected}\n</blockquote>");
+    assert_eq!(part(in_both, "#^b"), quoted);
+    // And so are the items that start there, but not a quote or an item that starts above.
+    let item = "<ul>\n<li>b </li>\n</ul>";
+    let quote = format!("<blockquote>\n{item}\n</blockquote>");
+    for (text, expected) in [
+        ("- a\n  >- b ^b\n  >- c", quote.clone()),
+        ("- a\n  > - b ^b", quote.clone()),
+        (
+            "-\t>- b ^b\n\t>- c",
+            format!("<ul>\n<li>\n{quote}\n</li>\n</ul>"),
+        ),
+        (
+            "- - b ^b\n  - c",
+            format!("<ul>\n<li>\n{item}\n</li>\n</ul>"),
+        ),
+        ("- a\n\t- b ^b", item.into()),
+    ] {
+        assert_eq!(part(text, "#^b"), expected, "{text}");
+    }
     // Each letter of code shows it.
     let code = "- >> - ~~~\n  >>   a\n  >>    b\n  >>   ~~~\n  >>   ^c\n";
     assert!(part(code, "#^c").contains("<code>a\n b\n</code>"));
@@ -322,6 +349,7 @@ fn items_with_more_in_them() {
     }
     let same_line = "- - b ^b\n    - c\n";
     let expected = "<ul>\n<li>b\n<ul>\n<li>c</li>\n</ul>\n</li>\n</ul>";
+    let expected = format!("<ul>\n<li>\n{expected}\n</li>\n</ul>");
     assert_eq!(part(same_line, "#^b").replace("b \n", "b\n"), expected);
 }
 
