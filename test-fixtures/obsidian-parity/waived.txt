@@ -9,14 +9,8 @@
 # - Dropdowns: no elements in a `select` but `option`, `optgroup` and `hr`.
 # - Live blocks: a block of code with `base` or `query` is shown as code.
 # - Addresses in capitals, with strict line breaks on.
-# - The true position where Obsidian records a wrong one, on the line below the title of a callout within something else.
 #
 # The dash instead of the tick in the box of a task such as `- [/]` needs none: the page is the same, and the app draws it.
-#
-# And these have cases that are still counted as failing, because nobody has written down yet what is to be there:
-# - Broken HTML, wherever that keeps it from affecting something outside of its place:
-#   links/embed-notes/note-bold-tag-never-closed-around-it.md
-# - Half a character in the properties: handwritten/properties/malformed-yaml-half-surrogate.md
 
 # Frames: no `iframe`, a link to its address instead
 # Decided by the maintainer on 2026-12-26 (#322).
@@ -102,3 +96,19 @@ ofm handwritten/large-inputs/boundary-nested-links-1000.md :: metadata/links
 ofm handwritten/large-inputs/boundary-nested-links-1000.md :: metadata/unresolvedLinks
 ofm malformed-vault/deeply-nested-quotes.md :: html/strict-off
 ofm malformed-vault/deeply-nested-quotes.md :: html/strict-on
+
+# Broken HTML: another repair than that of a browser, wherever it could affect something outside of its place
+# Decided by the maintainer on 2026-12-27 (#322).
+ofm links/embed-notes/note-bold-tag-never-closed-around-it.md :: html/strict-off
+ofm links/embed-notes/note-bold-tag-never-closed-around-it.md :: html/strict-on
+
+# Positions: the true ones where Obsidian has wrong ones, on the line below the title of a callout within something else
+# Decided by the maintainer on 2026-12-26 (#309).
+ofm fuzz/footnote-refs/5d68090126.md :: metadata/footnoteRefs
+ofm fuzz/links/efbfdc83d5.md :: metadata/links
+ofm fuzz/links/fd51aebd2f.md :: metadata/links
+ofm fuzz/list-items/e35b731d3f.md :: metadata/listItems
+
+# Half a character in the properties: U+FFFD in its place
+# Decided by the maintainer on 2026-12-27 (#309).
+ofm handwritten/properties/malformed-yaml-half-surrogate.md :: metadata/frontmatter
