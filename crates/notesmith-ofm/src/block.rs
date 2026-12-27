@@ -694,9 +694,6 @@ pub(crate) fn continues_footnote(
     if below.as_ref().is_some_and(is_two) {
         return false;
     }
-    if is_comment {
-        return true;
-    }
     if footnote::opening(text, steps).is_some() {
         return false;
     }

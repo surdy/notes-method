@@ -2,7 +2,7 @@
 //! texts that are not in the corpus yet.
 
 use notesmith_ofm::html::{Options, write};
-use notesmith_ofm::metadata::{Link, Position, extract};
+use notesmith_ofm::metadata::{Link, Named, Position, extract};
 use notesmith_ofm::{Kind, NoFiles, parse};
 
 /// Without what is there each time.
@@ -2186,5 +2186,31 @@ fn places_behind_two_byte_order_marks() {
         );
         found.extend(it.list_items.iter().map(|it| at("listItems", &it.position)));
         assert_eq!(found.join(" "), expected, "{source:?}");
+    }
+}
+
+/// An id there still finds its item, which starts one too early as well.
+#[test]
+fn ids_of_items_behind_two_byte_order_marks() {
+    let note = parse("\u{feff}\u{feff}- - a ^b").unwrap();
+    let metadata = extract(&note, "a.md", &NoFiles).unwrap();
+    let id = metadata.block_ids[0];
+    assert_eq!((id.id, id.block), ("b", Named::Item(1)));
+    assert_eq!((id.position.start.offset, id.position.end.offset), (2, 8));
+}
+
+/// What starts with `[^` is never the text of a link that has a label behind it, also if it is no footnote.
+#[test]
+fn labels_behind_what_is_no_footnote() {
+    for (source, expected) in [
+        ("[^a b][c]\n\n[c]: d", r#"[^a b]<a "#),
+        ("[^][c]\n\n[c]: d", r#"[^]<a "#),
+        ("![^a b][c]\n\n[c]: d", r#"![^a b]<a "#),
+        ("[^a b][^c]\n\n[^c]: d", r#"[^a b]<sup "#),
+        ("[^a b][c]", "[^a b][c]</p>"),
+        ("[^a b][^c d]", "[^a b][^c d]</p>"),
+    ] {
+        let page = page(source, true);
+        assert!(page.contains(&format!(">{expected}")), "{source:?}: {page}");
     }
 }
