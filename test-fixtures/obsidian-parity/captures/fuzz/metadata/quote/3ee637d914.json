@@ -1,0 +1,60 @@
+{
+ "cache": {
+  "embeds": [
+   {
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 0, "col": 9, "offset": 9}
+    },
+    "link": "#^a1",
+    "original": "![[#^a1]]",
+    "displayText": "^a1"
+   }
+  ],
+  "sections": [
+   {
+    "type": "paragraph",
+    "position": {
+     "start": {"line": 0, "col": 0, "offset": 0},
+     "end": {"line": 0, "col": 9, "offset": 9}
+    }
+   },
+   {
+    "type": "list",
+    "position": {
+     "start": {"line": 1, "col": 0, "offset": 10},
+     "end": {"line": 2, "col": 6, "offset": 19}
+    }
+   }
+  ],
+  "listItems": [
+   {
+    "position": {
+     "start": {"line": 1, "col": 0, "offset": 10},
+     "end": {"line": 2, "col": 6, "offset": 19}
+    },
+    "parent": -1
+   },
+   {
+    "position": {
+     "start": {"line": 2, "col": 1, "offset": 14},
+     "end": {"line": 2, "col": 6, "offset": 19}
+    },
+    "parent": -2,
+    "id": "a1"
+   }
+  ],
+  "blocks": {
+   "a1": {
+    "position": {
+     "start": {"line": 2, "col": 1, "offset": 14},
+     "end": {"line": 2, "col": 6, "offset": 19}
+    },
+    "id": "a1"
+   }
+  },
+  "v": 2
+ },
+ "resolvedLinks": {"quote/3ee637d914.md": 1},
+ "unresolvedLinks": {}
+}
