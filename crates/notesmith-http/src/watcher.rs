@@ -231,7 +231,7 @@ pub async fn watch_vault(
     vault_name: String,
 ) -> anyhow::Result<VaultWatcher> {
     log_watch_limits();
-    let (root, watcher_state, shutdown_rx) = {
+    let (root, cache, watcher_state, shutdown_rx) = {
         let state = state.read().await;
         let vault = state
             .vaults
@@ -239,6 +239,7 @@ pub async fn watch_vault(
             .with_context(|| format!("vault not found: {vault_name}"))?;
         (
             vault.root.clone(),
+            vault.cache.clone(),
             vault.watcher_state.clone(),
             state.shutdown_rx.clone(),
         )
@@ -257,17 +258,23 @@ pub async fn watch_vault(
     }
 
     let (sender, mut receiver) = mpsc::unbounded_channel();
+    let touched = sender.clone();
     let mut watcher = RecommendedWatcher::new(
         move |event: notify::Result<Event>| {
             // Linux also tells of every file that is only opened. If those counted, nothing
             // would be updated for as long as somebody reads the vault.
             if event.as_ref().is_ok_and(is_change) {
-                let _ = sender.send(event);
+                let _ = sender.send(Heard::Disk(event));
             }
         },
         notify::Config::default(),
     )?;
     watcher.watch(&root, RecursiveMode::Recursive)?;
+    // Agents and jobs of the daemon can be slow to tell the cache what they wrote, and the disk may
+    // have something newer by then. So such a note is compared like one that changed on the disk.
+    cache.on_touch(move |path| {
+        let _ = touched.send(Heard::Cache(path.to_string()));
+    });
 
     let task_state = state.clone();
     let task_vault_name = vault_name.clone();
@@ -279,13 +286,13 @@ pub async fn watch_vault(
         }
 
         let mut pending = Pending::default();
-        while let Some(event) = receiver.recv().await {
-            pending.record(&task_root, event);
+        while let Some(heard) = receiver.recv().await {
+            pending.hear(&task_root, heard);
 
             let until = Instant::now() + LONGEST_WAIT;
             while Instant::now() < until {
                 match timeout(DEBOUNCE_WINDOW, receiver.recv()).await {
-                    Ok(Some(event)) => pending.record(&task_root, event),
+                    Ok(Some(heard)) => pending.hear(&task_root, heard),
                     _ => break,
                 }
             }
@@ -499,7 +506,23 @@ struct Pending {
     folders: BTreeSet<String>,
 }
 
+/// Why the watcher looks.
+enum Heard {
+    Disk(notify::Result<Event>),
+    /// Somebody else updated or removed this note in the cache.
+    Cache(String),
+}
+
 impl Pending {
+    fn hear(&mut self, root: &Path, heard: Heard) {
+        match heard {
+            Heard::Disk(event) => self.record(root, event),
+            Heard::Cache(path) => {
+                self.notes.insert(path);
+            }
+        }
+    }
+
     fn record(&mut self, root: &Path, event: notify::Result<Event>) {
         let Ok(event) = event else {
             return;
