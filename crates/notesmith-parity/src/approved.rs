@@ -7,12 +7,17 @@
 //! There is one so far. On the line right below the title of a callout that is inside something else,
 //! Obsidian takes at least as many characters for marks as there are before the callout. If there
 //! are fewer, every position on that line is too far to the right by the difference, and
-//! `original` is the text from there. The candidate has the true positions.
+//! `original` is the text from there.
+//!
+//! What the true position is comes from the note and from what Obsidian has, never from the
+//! candidate, which must have exactly that. Where the note leaves a doubt, the difference counts:
+//! if Obsidian's page has other callouts than are found here, or if more than one item starts on
+//! the line.
 
+use crate::html::Tree;
 use crate::json::{Json, Text};
 use crate::rules::{Offsets, Place};
 use std::cmp::max;
-use std::collections::BTreeSet;
 
 /// How `failures` calls it.
 pub const WHY: &str = "approved: true positions below the title of a nested callout";
@@ -28,32 +33,46 @@ const FIELDS: [&str; 7] = [
     "blocks",
 ];
 
+/// The types of the callouts on a page of Obsidian's, in their order.
+pub fn callouts(page: &Tree) -> Vec<String> {
+    let callouts = page.iter().filter(|node| node.has_class("callout"));
+    let types = callouts.map(|node| node.attr("data-callout").unwrap_or_default());
+    types.map(String::from).collect()
+}
+
 /// The metadata of a note with right positions wherever `field` has a wrong one for this reason, and the
 /// candidate has the right one. `None` if there is no such place. If this is the same as what the
-/// candidate has, there was no other difference.
-pub fn corrected(metadata: &Json, file: &[u8], field: &str, candidate: &Json) -> Option<Json> {
+/// candidate has, there was no other difference. `callouts` are those that Obsidian shows.
+pub fn corrected(
+    metadata: &Json,
+    file: &[u8],
+    callouts: &[String],
+    field: &str,
+    candidate: &Json,
+) -> Option<Json> {
     if !FIELDS.contains(&field) {
         return None;
     }
-    let note = Note::new(file)?;
-    let mut metadata = metadata.clone();
-    let entries = get_mut(get_mut(&mut metadata, "cache")?, field)?;
+    let note = Note::new(file, callouts)?;
+    let mut corrected = metadata.clone();
+    let items = metadata.get("cache")?.get("listItems");
+    let entries = get_mut(get_mut(&mut corrected, "cache")?, field)?;
     let mut any = false;
     match (entries, candidate) {
         (Json::List(theirs), Json::List(ours)) => {
             for (theirs, ours) in theirs.iter_mut().zip(ours) {
-                any |= note.correct(field, theirs, ours).is_some();
+                any |= note.correct(field, theirs, ours, items).is_some();
             }
         }
         (Json::Object(theirs), Json::Object(_)) => {
             for (key, theirs) in theirs {
                 let ours = candidate.get(&key.to_string());
-                any |= ours.is_some_and(|ours| note.correct(field, theirs, ours).is_some());
+                any |= ours.is_some_and(|ours| note.correct(field, theirs, ours, items).is_some());
             }
         }
         _ => {}
     }
-    any.then_some(metadata)
+    any.then_some(corrected)
 }
 
 fn get_mut<'a>(value: &'a mut Json, key: &str) -> Option<&'a mut Json> {
@@ -74,14 +93,18 @@ struct Note {
     offsets: Offsets,
 }
 
-/// A point of Obsidian's that is wrong, and what it should be.
-struct Moved {
-    wrong: i128,
-    right: Place,
+/// Where an entry starts that is on a line.
+#[derive(Clone, Copy, PartialEq)]
+enum Start {
+    Text,
+    /// At the mark of its item.
+    Item,
+    /// At the label of its footnote.
+    Footnote,
 }
 
 impl Note {
-    fn new(file: &[u8]) -> Option<Self> {
+    fn new(file: &[u8], callouts: &[String]) -> Option<Self> {
         let text = std::str::from_utf8(file).ok()?;
         let text = text.strip_prefix('\u{feff}').unwrap_or(text);
         let lines = text.replace("\r\n", "\n").replace('\r', "\n");
@@ -90,51 +113,54 @@ impl Note {
             .split('\n')
             .map(|line| line.encode_utf16().map(character).collect())
             .collect();
-        Some(Self {
+        let (shifted, found) = shifted(&lines);
+        (found == callouts).then_some(Self {
             units: text.encode_utf16().collect(),
-            shifted: shifted(&lines),
+            shifted,
             offsets: Offsets::new(file),
         })
     }
 
     /// Changes the entry only if all of it is as the rule says.
-    fn correct(&self, field: &str, theirs: &mut Json, ours: &Json) -> Option<()> {
-        // What is before an item, a footnote or a block ends at its own mark.
-        let has_mark = matches!(field, "listItems" | "footnotes" | "blocks");
-        let start = ours.get("position")?.get("start")?.as_index()?;
-        let own = self.offsets.of_byte(start).filter(|_| has_mark);
-        let mut positions = Vec::new();
-        let mut any = false;
-        for end in ["start", "end"] {
-            let point = theirs.get("position")?.get(end)?;
-            let right = ours.get("position")?.get(end)?.as_index()?;
-            let right = self.offsets.of_byte(right)?;
-            let moved = self.moved(point, right, own);
-            any |= moved.is_some();
-            let wrong = match &moved {
-                Some(moved) => moved.wrong,
-                None if is_at(point, right) => right.unit as i128,
-                None => return None,
-            };
-            positions.push((wrong, moved));
-        }
-        let [(start, _), (end, _)] = &positions[..] else {
-            return None;
-        };
-        if !any {
+    fn correct(
+        &self,
+        field: &str,
+        theirs: &mut Json,
+        ours: &Json,
+        items: Option<&Json>,
+    ) -> Option<()> {
+        let at = start_of(field, theirs, items)?;
+        let wrong = theirs.get("position")?;
+        let (start, end) = (wrong.get("start")?, wrong.get("end")?);
+        let is_one_line = start.get("line") == end.get("line");
+        let right = [
+            self.right(start, at)?,
+            // An item or a footnote is only wrong on the line on which it starts.
+            if is_one_line || at == Start::Text {
+                self.right(end, at)?
+            } else {
+                self.as_it_is(end)?
+            },
+        ];
+        let offsets = [integer(start.get("offset")?)?, integer(end.get("offset")?)?];
+        if offsets == right.map(|place| place.unit as i128) {
             return None;
         }
         if let Some(original) = theirs.get("original") {
-            if *original != Json::Text(self.substring(*start, *end)) {
+            if *original != Json::Text(self.substring(offsets)) {
                 return None;
             }
         }
-        let mut right = Vec::new();
-        for (name, (wrong, moved)) in ["start", "end"].into_iter().zip(positions) {
-            right.push(moved.as_ref().map_or(wrong, |it| it.right.unit as i128));
-            let Some(Moved { right, .. }) = moved else {
-                continue;
-            };
+        let true_text = self.units.get(right[0].unit..right[1].unit)?;
+        if !is_text_of(field, theirs, &self.units[..right[0].unit], true_text) {
+            return None;
+        }
+        for (name, right) in ["start", "end"].into_iter().zip(right) {
+            if ours.get("position")?.get(name)?.as_index()? != right.byte {
+                return None;
+            }
+        }
+        for (name, right) in ["start", "end"].into_iter().zip(right) {
             *get_mut(get_mut(theirs, "position")?, name)? = Json::object([
                 ("line", Json::integer(right.line as i128)),
                 ("col", Json::integer(right.column as i128)),
@@ -142,43 +168,49 @@ impl Note {
             ]);
         }
         if let Some(original) = get_mut(theirs, "original") {
-            *original = Json::Text(self.substring(right[0], right[1]));
+            *original = Json::Text(Text::from_utf16(true_text));
         }
         Some(())
     }
 
-    /// `own` is where the entry starts, if it has a mark of its own.
-    fn moved(&self, point: &Json, right: Place, own: Option<Place>) -> Option<Moved> {
-        let shifted = self.shifted.get(right.line)?.as_ref()?;
-        let taken = match own {
-            None => shifted.taken,
-            Some(own) => *shifted.marks.get(&own.column).unwrap_or(&shifted.taken),
+    /// Where a point of Obsidian's should be, which is the same place if the rule is not about it.
+    fn right(&self, point: &Json, start: Start) -> Option<Place> {
+        let line = point.get("line")?.as_index()?;
+        let Some(shifted) = self.shifted.get(line)?.as_ref() else {
+            return self.as_it_is(point);
         };
-        if own.is_some_and(|own| own.line != right.line) {
-            return None;
+        let taken = match (start, &shifted.items[..], &shifted.footnotes[..]) {
+            (Start::Text, _, _) => shifted.taken,
+            (Start::Item, [only], _) | (Start::Footnote, _, [only]) => *only,
+            _ => return None,
+        };
+        let shift = shifted.at_least.saturating_sub(taken);
+        if shift == 0 {
+            return self.as_it_is(point);
         }
-        let shift = shifted.at_least.checked_sub(taken)?;
+        let column = point.get("col")?.as_index()?.checked_sub(shift)?;
+        let right = self.offsets.place(self.offsets.line(line)? + column)?;
         let offset = (right.unit + shift) as i128;
         let offset = if offset > self.units.len() as i128 {
             -1
         } else {
             offset
         };
-        let number = |name: &str| integer(point.get(name)?);
-        let is_rule = shift > 0
-            && number("line")? == right.line as i128
-            && number("col")? == (right.column + shift) as i128
-            && number("offset")? == offset;
-        is_rule.then_some(Moved {
-            wrong: offset,
-            right,
-        })
+        let is_rule =
+            right.line == line && right.column >= taken && integer(point.get("offset")?)? == offset;
+        is_rule.then_some(right)
+    }
+
+    /// The place of a point that is right.
+    fn as_it_is(&self, point: &Json) -> Option<Place> {
+        let number = |name: &str| point.get(name).and_then(Json::as_index);
+        let place = self.offsets.place(number("offset")?)?;
+        (number("line")? == place.line && number("col")? == place.column).then_some(place)
     }
 
     /// As in JavaScript.
-    fn substring(&self, start: i128, end: i128) -> Text {
-        let place = |at: i128| at.clamp(0, self.units.len() as i128) as usize;
-        let (start, end) = (place(start), place(end));
+    fn substring(&self, between: [i128; 2]) -> Text {
+        let [start, end] = between.map(|at| at.clamp(0, self.units.len() as i128) as usize);
         Text::from_utf16(&self.units[start.min(end)..start.max(end)])
     }
 }
@@ -190,15 +222,46 @@ fn integer(value: &Json) -> Option<i128> {
     }
 }
 
-/// Whether Obsidian has this point as it should be.
-fn is_at(point: &Json, place: Place) -> bool {
-    [
-        ("line", place.line),
-        ("col", place.column),
-        ("offset", place.unit),
-    ]
-    .iter()
-    .all(|(name, wanted)| point.get(name).and_then(Json::as_index) == Some(*wanted))
+/// `None` if it cannot be told.
+fn start_of(field: &str, entry: &Json, items: Option<&Json>) -> Option<Start> {
+    match field {
+        "listItems" => Some(Start::Item),
+        // Inline footnotes have made-up names, and stand in the text.
+        "footnotes" if text_of(entry, "id")?.starts_with("[inline") => Some(Start::Text),
+        "footnotes" => Some(Start::Footnote),
+        // Only those of items are wrong, and are where the item is.
+        "blocks" => {
+            let Json::List(items) = items? else {
+                return None;
+            };
+            let is_it =
+                |item: &&Json| item.get("id").is_some() && item.get("id") == entry.get("id");
+            let item = items.iter().find(is_it)?;
+            (item.get("position") == entry.get("position")).then_some(Start::Item)
+        }
+        _ => Some(Start::Text),
+    }
+}
+
+fn text_of(entry: &Json, name: &str) -> Option<String> {
+    match entry.get(name)? {
+        Json::Text(text) => Some(text.to_string()),
+        _ => None,
+    }
+}
+
+/// Whether such an entry can be written like this, behind this text.
+fn is_text_of(field: &str, entry: &Json, before: &[u16], units: &[u16]) -> bool {
+    let text = String::from_utf16_lossy(units);
+    match field {
+        "tags" => text_of(entry, "tag").is_some_and(|tag| tag == text),
+        "links" => text.starts_with('['),
+        "embeds" => text.starts_with("!["),
+        "footnoteRefs" => text.starts_with("[^"),
+        // Of an inline footnote, only what is in it.
+        "footnotes" => text.starts_with("[^") || String::from_utf16_lossy(before).ends_with("^["),
+        _ => true,
+    }
 }
 
 fn character(unit: u16) -> char {
@@ -216,6 +279,14 @@ enum Around {
     /// An item, or a footnote definition: how far its other lines have to be indented, and how much
     /// of that Obsidian takes off at most.
     Indented(usize, usize),
+}
+
+/// What begins with one of the marks of a line.
+#[derive(Clone, Copy, PartialEq)]
+enum Begins {
+    Quote,
+    Item,
+    Footnote,
 }
 
 /// The marks at the start of a line, one after the other.
@@ -256,9 +327,9 @@ impl Marks<'_> {
         }
     }
 
-    fn begin(&mut self) -> Option<Around> {
+    fn begin(&mut self) -> Option<(Begins, Around)> {
         if self.quote() {
-            return Some(Around::Quote);
+            return Some((Begins::Quote, Around::Quote));
         }
         let spaces = self.spaces();
         let rest = &self.rest()[spaces..];
@@ -270,7 +341,7 @@ impl Marks<'_> {
                 let end = rest.windows(2).position(|two| two == [']', ':'])? + 2;
                 self.at += spaces + end;
                 self.at += self.spaces();
-                return Some(Around::Indented(4, 4));
+                return Some((Begins::Footnote, Around::Indented(4, 4)));
             }
             _ => return None,
         };
@@ -297,7 +368,7 @@ impl Marks<'_> {
                 self.at += 4;
             }
         }
-        Some(Around::Indented(width, spaces + most))
+        Some((Begins::Item, Around::Indented(width, spaces + most)))
     }
 }
 
@@ -307,54 +378,72 @@ struct Shifted {
     at_least: usize,
     /// So many are, before the text of the line.
     taken: usize,
-    /// Where the text, and the items and footnotes that begin on the line, start.
-    marks: BTreeSet<usize>,
+    /// Where the items and the footnotes start that begin on the line.
+    items: Vec<usize>,
+    footnotes: Vec<usize>,
 }
 
-/// Follows what the lines of a note are in, as far as this needs it.
-fn shifted(lines: &[Vec<char>]) -> Vec<Option<Shifted>> {
+/// Follows what the lines of a note are in, as far as this needs it. Also returns the types of all
+/// callouts.
+fn shifted(lines: &[Vec<char>]) -> (Vec<Option<Shifted>>, Vec<String>) {
     let mut open: Vec<Around> = Vec::new();
-    let mut found = Vec::new();
+    let (mut found, mut callouts) = (Vec::new(), Vec::new());
     let mut above = None; // of the title in the line before
     for line in lines {
         let mut marks = Marks { line, at: 0 };
         // Of a lazy line, too, what is there of the marks is taken off.
         let known: Vec<_> = open.iter().map(|it| marks.known(*it)).collect();
-        let (mut new, mut title, mut own) = (Vec::new(), None, BTreeSet::new());
+        let (mut new, mut title) = (Vec::new(), None);
+        let (mut items, mut footnotes) = (Vec::new(), Vec::new());
         loop {
-            let before = marks.at;
-            own.insert(before + marks.spaces());
-            let Some(one) = marks.begin() else { break };
-            if one == Around::Quote && is_title(marks.rest()) {
-                title = Some(before);
+            let (before, start) = (marks.at, marks.at + marks.spaces());
+            let Some((begins, around)) = marks.begin() else {
+                break;
+            };
+            match begins {
+                Begins::Item => items.push(start),
+                Begins::Footnote => footnotes.push(start),
+                Begins::Quote => {
+                    if let Some((name, has_title)) = callout(marks.rest()) {
+                        callouts.push(name);
+                        title = has_title.then_some(before).or(title);
+                    }
+                }
             }
-            new.push(one);
+            new.push(around);
         }
         // It is wrong about the callouts in this line as well.
         let below = title.map(|before| max(before, above.unwrap_or(0)));
         found.push(above.map(|at_least| Shifted {
             at_least,
             taken: marks.at,
-            marks: own,
+            items,
+            footnotes,
         }));
         above = below.filter(|before| *before > 0);
         let kept = known.iter().take_while(|is_there| **is_there).count();
         open.truncate(kept);
         open.extend(new);
     }
-    found
+    (found, callouts)
 }
 
-/// `[!note]- Text`, or without the `-`. A callout without a text of its own is not one of these.
-fn is_title(rest: &[char]) -> bool {
+/// The type of `[!note]- Text`, or without the `-`, and whether it has a text of its own. One without is
+/// a callout, but not one that this is about.
+fn callout(rest: &[char]) -> Option<(String, bool)> {
     let spaces = rest.iter().take_while(|char| is_space(char)).count();
-    let rest = &rest[spaces..];
-    let Some(close) = rest.iter().position(|char| *char == ']') else {
-        return false;
+    let rest = rest[spaces..].strip_prefix(&['[', '!'])?;
+    let close = rest.iter().position(|char| matches!(char, '[' | ']'))?;
+    let (name, after) = rest.split_at(close);
+    let title = match after {
+        [']', '+' | '-', title @ ..] | [']', title @ ..] => title,
+        _ => return None,
     };
-    let title = match &rest[close + 1..] {
-        ['+' | '-', title @ ..] => title,
-        title => title,
-    };
-    rest.starts_with(&['[', '!']) && title.iter().any(|char| !char.is_whitespace())
+    // Otherwise it is a link, or a text like any other.
+    if !title.first().is_none_or(is_space) {
+        return None;
+    }
+    let name: String = name.iter().take_while(|char| **char != '|').collect();
+    let has_title = title.iter().any(|char| !char.is_whitespace());
+    Some((name.trim().to_lowercase(), has_title))
 }

@@ -146,7 +146,9 @@ impl<'a> Single<'a> {
         let ours = ours.get(field)?.as_ref()?;
         let file = document.file.as_ref().ok()?;
         let theirs = json::parse(document.metadata.as_ref().ok()?).ok()?;
-        let theirs = approved::corrected(&theirs, file, field, ours)?;
+        let page = document.pages[0].as_ref().ok()?;
+        let callouts = approved::callouts(&html::parse(&page.html).ok()?);
+        let theirs = approved::corrected(&theirs, file, &callouts, field, ours)?;
         let theirs = metadata::fields(theirs, file, &mut Counts::default()).ok()?;
         let theirs = theirs.fields.get(field)?.as_ref();
         Some(compare::metadata(field, theirs, Some(ours)).is_none())
