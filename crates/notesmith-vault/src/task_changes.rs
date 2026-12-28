@@ -52,7 +52,7 @@ pub enum Why {
     GoesOn,
     /// Both have it, but with another text or other fields: `[[a:: b]]` and `\[a:: b]` are none, and one in `code` neither.
     OtherText,
-    /// Only here does a CR alone end a line.
+    /// Only here does a CR alone end a line. This is the reason only if nothing else explains it.
     LoneCr,
     /// Gone: the parser refuses the whole note.
     TooLarge,
@@ -183,7 +183,15 @@ pub fn compare(content: &str, statuses: &TaskStatusMap) -> Changes {
                 if is_same {
                     continue;
                 }
-                if has_lone_cr(content, it.mark.start) {
+                // The line up to the CR, read as before: is that the same as now?
+                let cut = &content[line_at(content, it.mark.start).start..];
+                let cut = cut.split(['\r', '\n']).next().unwrap_or_default();
+                let cut = parse_tasks(cut, statuses);
+                if has_lone_cr(content, it.mark.start)
+                    && cut.iter().any(|cut| {
+                        cut.content == it.task.content && cut.inline_fields == it.task.inline_fields
+                    })
+                {
                     Why::LoneCr
                 } else {
                     Why::OtherText
@@ -198,6 +206,8 @@ pub fn compare(content: &str, statuses: &TaskStatusMap) -> Changes {
                     Why::HasCode
                 } else if first_code < line.start {
                     Why::NoCodeAbove
+                } else if has_lone_cr(content, it.mark.start) {
+                    Why::LoneCr
                 } else {
                     Why::Unknown
                 }
@@ -259,16 +269,18 @@ fn why_new(tree: &Document, content: &str, id: NodeId) -> Option<Why> {
     }
     let marker = &content[item..];
     let line = line_at(content, mark.start);
+    let before = &content[line.start..item];
+    let before_cr = before.rfind('\r');
     if marker.starts_with(|it: char| it.is_ascii_digit()) {
         Some(Why::Numbered)
     } else if marker.starts_with(['*', '+']) {
         Some(Why::OtherMarker)
-    } else if has_lone_cr(content, mark.start) {
-        Some(Why::LoneCr)
-    } else if !content[line.start..item].trim().is_empty() {
+    } else if !before[before_cr.map_or(0, |it| it + 1)..].trim().is_empty() {
         Some(Why::SeveralOnLine)
     } else if !(marker.starts_with("- [") && content[mark.end..].starts_with("] ")) {
         Some(Why::OtherSpace)
+    } else if before_cr.is_some() {
+        Some(Why::LoneCr)
     } else {
         None
     }
@@ -278,8 +290,6 @@ fn why_gone(taken: &Taken, content: &str, line: usize, mark: usize) -> Why {
     let marker = mark - "- [".len();
     if let Some(why) = taken.at(marker) {
         why
-    } else if has_lone_cr(content, mark) {
-        Why::LoneCr
     } else if content[line..marker].contains(|it| !matches!(it, ' ' | '\t')) {
         Why::SpaceIsText
     } else if content[mark..]
@@ -290,6 +300,8 @@ fn why_gone(taken: &Taken, content: &str, line: usize, mark: usize) -> Why {
         Why::Emoji
     } else if marker > line {
         Why::GoesOn
+    } else if has_lone_cr(content, mark) {
+        Why::LoneCr
     } else {
         Why::Unknown
     }
@@ -387,19 +399,38 @@ mod tests {
             (gone.line, gone.is_open, gone.why),
             (8, true, Why::InComment)
         );
-        let long = format!("---\na: b\n---\n- [ ] a\n{}", "\n".repeat((1 << 22) + 1));
+        let long = format!("---\na: [b]\n---\n- [ ] a\n{}", "\n".repeat((1 << 22) + 1));
         let refused = compare(&long, &TaskStatusMap::default());
         assert_eq!((refused.before, refused.now, refused.moved), (1, 0, 0));
         assert_eq!(refused.refused, Some(Refusal::TooManyLines));
         let gone = Change {
             line: 4,
-            mark: 16,
+            mark: 18,
             was: true,
             is: false,
             is_open: true,
             why: Why::TooLarge,
         };
         assert_eq!(refused.changes, [gone]);
+    }
+
+    #[test]
+    fn a_lone_cr_is_blamed_only_if_nothing_else_explains_it() {
+        for (text, wanted) in [
+            ("-  [x] a\rb\n", vec![('+', 1, Why::OtherSpace)]),
+            ("- [ ] a `b`\rc\n", vec![('+', 1, Why::HasCode)]),
+            ("\u{a0}- [ ] a\rb\n", vec![('-', 1, Why::SpaceIsText)]),
+            ("- [\u{1f600}] a\rb\n", vec![('-', 1, Why::Emoji)]),
+            ("p\n    - [ ] a\rb\n", vec![('-', 2, Why::GoesOn)]),
+            ("p\r- - [ ] a\n", vec![('+', 2, Why::SeveralOnLine)]),
+            ("p\r- [ ] a\n", vec![('+', 2, Why::LoneCr)]),
+            ("p `c`\r- [ ] a\n", vec![('+', 2, Why::LoneCr)]),
+            ("- [ ] a\rb\n", vec![('~', 1, Why::LoneCr)]),
+            ("- [ ] a [b:: c]\r[d:: e]\n", vec![('~', 1, Why::LoneCr)]),
+            ("- [ ] a [[b:: c]]\rd\n", vec![('~', 1, Why::OtherText)]),
+        ] {
+            assert_eq!(changes(text), wanted, "{text:?}");
+        }
     }
 
     #[test]

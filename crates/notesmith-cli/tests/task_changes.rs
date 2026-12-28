@@ -200,3 +200,28 @@ fn notes_that_cannot_be_read_are_told() {
     );
     assert!(!found.contains('\u{1b}'));
 }
+
+/// The index has other names for these. They are shown as it has them, and read where they are.
+#[cfg(target_os = "linux")]
+#[test]
+fn notes_with_a_rewritten_name_count() {
+    use std::os::unix::ffi::OsStrExt;
+    let home = home();
+    let home = home.path();
+    let folder = home.join("names");
+    fs::create_dir(&folder).unwrap();
+    for name in [&b"back\\slash.md"[..], b"bytes\xff.md"] {
+        let name = std::ffi::OsStr::from_bytes(name);
+        fs::write(folder.join(name), "* [ ] a\n").unwrap();
+    }
+    let found = text(run(home, home, &["names", "--notes"]));
+    for line in [
+        "names: 2 notes",
+        "New: 2, 2 of them open",
+        "  back/slash.md:1: new, with `*` or `+` instead of `-`",
+        "  bytes\u{fffd}.md:1: new, with `*` or `+` instead of `-`",
+    ] {
+        assert!(found.lines().any(|it| it == line), "{line}\n{found}");
+    }
+    assert!(!found.contains("\n\n\n"), "{found}");
+}

@@ -12,7 +12,7 @@ use anyhow::Context;
 use notesmith_config::{GlobalConfig, VaultConfig, detect_vault, walk_up_for_vault};
 use notesmith_core::TaskStatusMap;
 use notesmith_vault::{
-    note_paths,
+    notes_and_files,
     task_changes::{Change, Why, compare},
 };
 use serde_json::{Value, json};
@@ -137,27 +137,33 @@ struct Report {
     /// Notes that are too large, and the reason. The tasks that they had are among the changes.
     refused: Vec<(String, String)>,
     unreadable: Vec<String>,
+    /// They were there when the folder was looked at, and not any more when they were read.
+    missing: Vec<String>,
 }
 
 impl Report {
     fn of(folder: &Folder) -> anyhow::Result<Self> {
         let default = TaskStatusMap::default();
         let statuses = folder.statuses.as_ref().unwrap_or(&default);
-        let mut paths = note_paths(&folder.root);
-        paths.found.sort_unstable();
+        let mut notes = notes_and_files(&folder.root);
+        notes.found.sort_unstable();
         let mut report = Self {
-            unreadable: paths.unreadable,
+            unreadable: notes.unreadable,
             ..Self::default()
         };
-        for path in paths.found {
-            match fs::read_to_string(folder.root.join(&path)) {
-                Ok(text) => report.add(path, &text, statuses),
-                // Deleted meanwhile.
-                Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-                Err(_) => report.unreadable.push(path),
-            }
+        for (path, file) in notes.found {
+            report.read(path, &file, statuses);
         }
         Ok(report)
+    }
+
+    fn read(&mut self, path: String, file: &Path, statuses: &TaskStatusMap) {
+        match fs::read_to_string(file) {
+            Ok(text) => self.add(path, &text, statuses),
+            // Deleted or renamed meanwhile.
+            Err(error) if error.kind() == io::ErrorKind::NotFound => self.missing.push(path),
+            Err(_) => self.unreadable.push(path),
+        }
     }
 
     fn add(&mut self, path: String, text: &str, statuses: &TaskStatusMap) {
@@ -243,6 +249,10 @@ impl Report {
                 self.unreadable.len()
             )?;
         }
+        if !self.missing.is_empty() {
+            let missing = self.missing.len();
+            writeln!(to, "Not there any more, and not counted: {missing}")?;
+        }
         if folder.statuses.is_none() {
             writeln!(
                 to,
@@ -250,7 +260,10 @@ impl Report {
             )?;
         }
         if with_notes {
-            writeln!(to, "\nNotes and lines:")?;
+            if !to.ends_with("\n\n") {
+                writeln!(to)?;
+            }
+            writeln!(to, "Notes and lines:")?;
             for (path, change) in &self.changes {
                 let (path, line, why) = (shown(path), change.line, change.why.text());
                 writeln!(to, "  {path}:{line}: {}, {why}", Kind::of(change).name())?;
@@ -261,10 +274,14 @@ impl Report {
             for path in &self.unreadable {
                 writeln!(to, "  {}: could not be read", shown(path))?;
             }
+            for path in &self.missing {
+                writeln!(to, "  {}: not there any more", shown(path))?;
+            }
             writeln!(to)?;
         } else if !(self.changes.is_empty()
             && self.refused.is_empty()
-            && self.unreadable.is_empty())
+            && self.unreadable.is_empty()
+            && self.missing.is_empty())
         {
             writeln!(to, "To see the notes and lines, add --notes.")?;
         }
@@ -282,6 +299,7 @@ impl Report {
             "other_line_number": self.moved + self.moved_by_cr,
             "too_large": self.refused.len(),
             "unreadable": self.unreadable.len(),
+            "missing": self.missing.len(),
         });
         for (kind, name, _) in Kind::ALL {
             let counts = self.of_kind(kind).map(|(why, Count { tasks, open, notes })| {
@@ -299,6 +317,7 @@ impl Report {
             let refused = refused.map(|(path, reason)| json!({ "path": path, "reason": reason }));
             json["too_large_notes"] = refused.collect();
             json["unreadable_paths"] = json!(self.unreadable);
+            json["missing_paths"] = json!(self.missing);
         }
         json
     }
@@ -309,15 +328,57 @@ fn some(count: usize, what: &str) -> String {
     format!("{count} {what}{end}")
 }
 
-/// A name from elsewhere can have characters that steer the terminal.
+/// A name from elsewhere can have characters that steer the terminal, or that change the order in which it is read.
 fn shown(path: &str) -> String {
     let mut shown = String::new();
     for it in path.chars() {
-        if it.is_control() {
+        if it.is_control() || is_invisible(it) {
             shown.extend(it.escape_default());
         } else {
             shown.push(it);
         }
     }
     shown
+}
+
+/// Format characters and line ends of Unicode, without the two joiners, which the names of some languages and emoji need.
+fn is_invisible(it: char) -> bool {
+    matches!(it, '\u{ad}' | '\u{600}'..='\u{605}' | '\u{61c}' | '\u{6dd}' | '\u{70f}' | '\u{890}'..='\u{891}' | '\u{8e2}'
+        | '\u{180e}' | '\u{200b}' | '\u{200e}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{feff}'
+        | '\u{fff9}'..='\u{fffb}' | '\u{110bd}' | '\u{110cd}' | '\u{13430}'..='\u{1343f}' | '\u{1bca0}'..='\u{1bca3}'
+        | '\u{1d173}'..='\u{1d17a}' | '\u{e0000}'..='\u{e007f}')
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_note_that_is_gone_meanwhile_is_told() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut report = Report::default();
+        let file = dir.path().join("a.md");
+        report.read("a.md".to_string(), &file, &TaskStatusMap::default());
+        let folder = Folder {
+            name: "work".to_string(),
+            root: dir.path().to_path_buf(),
+            statuses: Some(TaskStatusMap::default()),
+        };
+        let text = report.text(&folder, true);
+        assert!(text.starts_with("work: 0 notes\n"), "{text}");
+        assert!(text.contains("\nNot there any more, and not counted: 1\n\nNotes and lines:\n  a.md: not there any more\n"), "{text}");
+        assert!(report.text(&folder, false).contains("add --notes"));
+        assert_eq!(report.json(&folder, true)["missing_paths"], json!(["a.md"]));
+    }
+
+    #[test]
+    fn names_cannot_steer_the_terminal() {
+        assert_eq!(
+            shown("a\u{202e}b\u{1b}\u{9b}\u{2028}\u{feff}"),
+            "a\\u{202e}b\\u{1b}\\u{9b}\\u{2028}\\u{feff}"
+        );
+        // With an accent of its own, a joiner, and other scripts.
+        let name = "e\u{301} \u{1f469}\u{200d}\u{1f4bb} \u{645}\u{6cc}\u{200c}\u{62e} \u{65e5}";
+        assert_eq!(shown(name), name);
+    }
 }

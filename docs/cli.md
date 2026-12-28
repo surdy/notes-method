@@ -252,7 +252,8 @@ Nothing was changed: this command only reads.
 - A task that has several reasons is counted once.
 - Which tasks are open follows [`[task_statuses]`](vault-configuration.md) of the vault. A folder without a `vault.toml` has the statuses that Notesmith comes with.
 - "Another line number" counts tasks that stay, but whose `line_number` in [SQL](sql-views.md) becomes another one.
-- `--format json` has the same numbers, and with `--notes` also `changes`, `too_large_notes` and `unreadable_paths`.
+- Notes that could not be read, or that were deleted or renamed while the command ran, are not in the counts. The output says how many there are.
+- `--format json` has the same numbers, and with `--notes` also `changes`, `too_large_notes`, `unreadable_paths` and `missing_paths`.
 
 ---
 
