@@ -507,23 +507,31 @@ mod tests {
             longest_wait: Duration::from_secs(20),
             longest_work: Duration::from_millis(200),
         };
-        let dir = folders();
-        let root = dir.path().join("vault");
-        let note = root.join("sub/n.md");
-        let run = async || {
-            let root = root.clone();
-            let work = move |waiting: &Waiting| click(&root, waiting).map(drop);
-            WORKERS.run("vault", work).await.map_err(|it| it.status())
-        };
-        let folder = fs::File::open(root.join("sub")).unwrap();
-        folder.lock().unwrap();
-        assert_eq!(run().await, Err(StatusCode::SERVICE_UNAVAILABLE));
-        drop(folder);
-        // The turn is given back when the work has ended.
-        drop(WORKERS.most.acquire().await.unwrap());
-        assert_eq!(fs::read_to_string(&note).unwrap(), NOTE);
-        assert_eq!(fs::read_dir(root.join("sub")).unwrap().count(), 1);
-        assert_eq!(run().await, Ok(Ok(())));
-        assert!(fs::read_to_string(&note).unwrap().contains("- [x] a"));
+        for by_hash in [false, true] {
+            let dir = folders();
+            let root = dir.path().join("vault");
+            let note = root.join("sub/n.md");
+            let run = async || {
+                let root = root.clone();
+                let work = move |waiting: &Waiting| {
+                    if !by_hash {
+                        return click(&root, waiting).is_ok();
+                    }
+                    let hash = notesmith_tasks::task_content_hash(NOTE);
+                    toggle_by_hash(&root, &"sub/n.md".into(), &hash, 'x', waiting).is_ok()
+                };
+                WORKERS.run("vault", work).await.map_err(|it| it.status())
+            };
+            let folder = fs::File::open(root.join("sub")).unwrap();
+            folder.lock().unwrap();
+            assert_eq!(run().await, Err(StatusCode::SERVICE_UNAVAILABLE));
+            drop(folder);
+            // The turn is given back when the work has ended.
+            drop(WORKERS.most.acquire().await.unwrap());
+            assert_eq!(fs::read_to_string(&note).unwrap(), NOTE);
+            assert_eq!(fs::read_dir(root.join("sub")).unwrap().count(), 1);
+            assert_eq!(run().await, Ok(true));
+            assert!(fs::read_to_string(&note).unwrap().contains("- [x] a"));
+        }
     }
 }
