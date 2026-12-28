@@ -627,7 +627,7 @@ a browser does and writes a new one:
   that have no attributes. An element has 64 attributes. `clean` has no budget of steps: its time is that of the length times the depth.
 - `dir="auto"` is on each `blockquote` and heading of a note too, and on what has the class `callout`, whatever `dir` the note gives them; cells have a
   direction if the page is nothing but their table, as in those of Markdown.
-- **A `p` and an `li` have it if the element right around them has no `dir`**, be they of Markdown or of HTML (#323, 2,700 tags in captures). If that has one, they have only what the note
+- **A `p` and an `li` have it if the element right around them has no `dir`**, be they of Markdown or of HTML (#323, about 1,000 such tags in captures). If that has one, they have only what the note
   gives them. So `> <div>`, blank, `a` has it on the `p`, and `<h2>`, blank, `a` does not. What is around them is that of the finished tree, so the last pass of `clean`
   says it, over the page as it will be. It only takes a `dir` off or changes its value. A `form` and a `dialog` are not on our page, but count as what is around; an embedded note with one of these, in a note with HTML, is an exception.
   Obsidian also has a `dir` that means nothing, such as `dir="x"`, and does not count it. We do not have it.
