@@ -322,8 +322,12 @@ impl<'t> Both<'t> {
         let tree = parse(text).unwrap();
         let mut old =
             notesmith_vault::parse_note(&VaultName::new("v"), &VaultPath::new("a.md"), text);
-        old.tasks = tasks_before(&old.body, &TaskStatusMap::default());
         let new = extract(&tree, &TaskStatusMap::default());
+        // It does not even look for the tree of most notes, and must not miss one.
+        let marks: Vec<_> = old.tasks.iter().map(|it| it.mark).collect();
+        let expected: Vec<_> = new.tasks.iter().map(|it| it.mark.start).collect();
+        assert_eq!(marks, expected, "{text:?}");
+        old.tasks = tasks_before(&old.body, &TaskStatusMap::default());
         let body = text.len() - old.body.len();
         Self {
             text,
