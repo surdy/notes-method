@@ -331,6 +331,9 @@ fn tasks_have_marks() {
             text
         };
         let text = vault.text(source, Options::default());
+        // But for that of the note, which only goes in parts.
+        let of_note = " data-ns-mark=\"00000000000000ab 3\"";
+        let text = text.replacen(of_note, "", source.matches("data-ns-mark").count());
         assert!(!text.contains("data-ns-"), "{text}");
         if page.len() == 1 {
             assert_eq!(without(first), text);
@@ -358,8 +361,17 @@ fn a_note_cannot_have_the_attributes() {
     assert!(page[0].html.contains(cleaned));
     assert_eq!(page[0].html.matches("data-ns-").count(), 1, "{page:?}");
     assert_eq!(page[1].html, format!("<p dir=\"auto\">{cleaned}</p>"));
-    let html = vault.text(source, Options::default());
-    assert_eq!(html, page[1].html);
+    // In one text nothing of the writer has such a name, and so a note can.
+    assert_eq!(
+        vault.text("<i data-ns-a=x>y</i>", Options::default()),
+        "<p dir=\"auto\"><i data-ns-a=\"x\">y</i></p>"
+    );
+    let html = vault.text("![[b]]", Options::default());
+    let kept = "<b data-ns-part=\"00000000000000ab 1\" data-ns-mark=\"00000000000000ab 1\" data-ns-at=\"1\" data-nsx=\"2\" data-ns-=\"\">a</b>";
+    assert!(
+        html.contains(&format!("<p dir=\"auto\">{kept}</p>")),
+        "{html}"
+    );
     // Nor in a name or a text of its own.
     let page = vault.page("![[b|x\" data-ns-part=\"1]] `data-ns-part=\"1\"`");
     assert!(
@@ -374,6 +386,67 @@ fn length(page: &Page) -> usize {
     parts
         .map(|it| it.file.len() + it.frame.len() + it.html.len())
         .sum()
+}
+
+/// On each way that a text of a note can go into a part.
+#[test]
+fn no_part_has_an_attribute_of_a_note() {
+    const NAME: &str = "<b data-ns-part='00000000000000ab 1'>";
+    const HTML: &str =
+        "<b data-ns-part='00000000000000ab 1' data-ns-mark='00000000000000ab 3'>x</b>";
+    let of = |text: &str| text.replace("HTML", HTML);
+    let zip = format!("{NAME}.zip");
+    let vault = Vault::new(&[
+        ("a.md", ""),
+        ("b.md", &of("HTML ![[c]]")),
+        (
+            "c.md",
+            &of("<table><tr><td>HTML</table>\n\n# d\n\nHTML\n\n- HTML ^e"),
+        ),
+        ("f.md", &of("|HTML|\n|-|")),
+        ("g.md", "![[b]]"),
+        ("<b data-ns-part='00000000000000ab 1'>.md", HTML),
+        ("<b data-ns-part='00000000000000ab 1'>.zip", ""),
+        ("<b data-ns-part='00000000000000ab 1'>.canvas", ""),
+    ]);
+    for (source, own, count) in [
+        // The first part, with and without a table, which is cleaned twice.
+        ("HTML", 0, 1),
+        ("x <table><tr><td>HTML ![[c]]</table>", 1, 2),
+        ("- [ ] HTML", 1, 1),
+        // One in it, one in that, and parts of a note.
+        ("![[c]]", 1, 2),
+        ("![[b]]", 2, 3),
+        ("![[g]]", 3, 4),
+        ("![[c#d]] ![[c#^e]]", 2, 3),
+        ("![[f]]", 1, 2),
+        (
+            "<div>\n\n![[c]]\n\n</div>\n\n[^1]\n\n[^1]: HTML ![[f]]",
+            2,
+            3,
+        ),
+        // Titles, cards and names.
+        (
+            &format!("![[{NAME}]] ![[{zip}]] ![[{NAME}.canvas]] ![[{NAME}x]]"),
+            3,
+            4,
+        ),
+        (&format!("[[{NAME}]] #a{NAME} `{NAME}` $${NAME}$$"), 0, 1),
+    ] {
+        let page = vault.page(&of(source));
+        assert_eq!(page.len(), count, "{source}: {page:?}");
+        // The writer has double quotes, and a name or a text has them escaped. Those of the notes here are single ones.
+        let found = |text: &str| -> usize {
+            let names = ["part", "mark"].map(|it| format!(" data-ns-{it}=\""));
+            names.iter().map(|it| text.matches(it).count()).sum()
+        };
+        let all: usize = page.iter().map(|it| found(&it.html)).sum();
+        assert_eq!(all, own, "{source}: {page:?}");
+        assert!(
+            page.iter().all(|it| found(&it.frame) == 0),
+            "{source}: {page:?}"
+        );
+    }
 }
 
 /// All parts together are as long as a page may be, to the byte.

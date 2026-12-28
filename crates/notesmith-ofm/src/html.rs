@@ -8,7 +8,7 @@ use crate::address::{file_in_vault, in_vault, meaning, part, shows};
 use crate::bare::{self, missing_scheme};
 use crate::callout;
 use crate::chars::is_white_space;
-use crate::clean::clean;
+use crate::clean::{Place, clean};
 use crate::entity::{self, Rules};
 use crate::footnote::{self, Footnotes, Number, lower_case};
 use crate::properties::push_number;
@@ -109,6 +109,11 @@ fn write_with(
 ) -> Result<(String, Option<Parts>), Refusal> {
     let footnotes = Footnotes::of(note)?;
     let text = note.source(note.root());
+    let place = if parts.is_some() {
+        Place::Part
+    } else {
+        Place::Page
+    };
     let others = parts.as_ref().map_or(0, |it| it.others);
     let whole = options.most_html.min(MOST_HTML);
     let most = whole.checked_sub(others).ok_or(Refusal::TooMuchHtml)?;
@@ -126,7 +131,7 @@ fn write_with(
     let html = if writer.html.notes.is_empty() {
         writer.html.finish()?
     } else {
-        writer.html.cleaned(path, resolver, false)?
+        writer.html.cleaned(path, resolver, place)?
     };
     Ok((html, writer.parts))
 }
@@ -2176,7 +2181,7 @@ impl Html {
         mut self,
         path: &str,
         resolver: &dyn Resolver,
-        is_embedded: bool,
+        place: Place,
     ) -> Result<String, Refusal> {
         let (mut notes, mut embedded) = (
             std::mem::take(&mut self.notes),
@@ -2192,7 +2197,7 @@ impl Html {
         let most = self.most;
         let page = self.finish()?;
         let file = |address: &str| file_by_address(path, resolver, address);
-        clean(&page, &notes, &embedded, most, is_embedded, &file)
+        clean(&page, &notes, &embedded, most, place, &file)
     }
 
     /// Takes all from this place on into one of its own.
