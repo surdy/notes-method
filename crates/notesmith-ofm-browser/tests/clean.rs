@@ -3,6 +3,8 @@
 #[allow(dead_code)]
 #[path = "../../notesmith-ofm/tests/common/mod.rs"]
 mod common;
+#[path = "clean/parts.rs"]
+mod parts;
 
 use notesmith_ofm::html::{Options, write};
 use notesmith_ofm::{NoFiles, Resolver, parse};
@@ -1034,7 +1036,10 @@ struct Notes<'t>(&'t [String]);
 impl Resolver for Notes<'_> {
     fn file(&self, note: &str, link: &str) -> Option<String> {
         let folder = note.rsplit_once('/').map_or("", |(folder, _)| folder);
-        if link.ends_with(".png") {
+        if [".png", ".zip", ".canvas"]
+            .iter()
+            .any(|it| link.ends_with(it))
+        {
             return Some(format!("{folder}/{link}"));
         }
         let number: usize = link.strip_prefix('n')?.parse().ok()?;

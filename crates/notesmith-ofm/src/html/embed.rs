@@ -2,7 +2,9 @@
 //!
 //! The rules are those of the captures in `links/embed-…`.
 
+use super::parts::Parts;
 use super::{Context, Writer, is_alone, is_from_right, size};
+use crate::clean;
 use crate::footnote::Footnotes;
 use crate::part::Part;
 use crate::source::{Steps, offset};
@@ -90,6 +92,10 @@ impl<'a> Embeds<'a> {
         let note = note?;
         self.take(PER_NODE * note.len() as u64)?;
         Ok(note)
+    }
+
+    pub(super) fn is_embedded(&self) -> bool {
+        self.depth > 0
     }
 
     /// Another number for each, and one that does not look like that of the page. Based on SplitMix64 by Sebastiano Vigna, which is
@@ -205,6 +211,8 @@ struct Place {
     directions: usize,
     notes: usize,
     embedded: usize,
+    /// The content is a part of its own, with this number.
+    part: Option<usize>,
 }
 
 /// The resolver can have the note that the page is of in another form of Unicode.
@@ -301,14 +309,12 @@ impl Writer<'_> {
             // Whoever shows it puts the viewer in there.
             Shown::Pdf => self.open_embed("pdf-embed is-loaded", embed),
             Shown::Canvas => {
-                self.open_embed("canvas-embed inline-embed is-loaded", embed);
-                self.html.push(r#"<div class="embed-title">"#);
-                self.push_name(CANVAS, parts(&file).0);
+                self.start_embed("canvas-embed inline-embed is-loaded", embed);
+                self.card(&file, "embed-title", CANVAS, parts(&file).0);
             }
             Shown::Card | Shown::Note => {
-                self.open_embed("file-embed mod-generic is-loaded", embed);
-                self.html.push(r#"<div class="file-embed-title">"#);
-                self.push_name(FILE, name(&file));
+                self.start_embed("file-embed mod-generic is-loaded", embed);
+                self.card(&file, "file-embed-title", FILE, name(&file));
             }
         }
         self.close_inline("</span>");
@@ -322,13 +328,22 @@ impl Writer<'_> {
             self.html.most,
         );
         let (notes, embedded) = (self.html.notes.len(), self.html.embedded.len());
-        self.html.most = most.min(self.embeds.most_html);
+        let before = self.parts.as_ref().map(Parts::state).unwrap_or_default();
+        let others = |writer: &Self| writer.parts.as_ref().map_or(0, |it| it.others);
+        self.html.most = most.min(self.embeds.most_html.saturating_sub(before.others));
         let written = self.write_note(embed, file);
         let written = self.html.refusal.take().map_or(written, Err);
-        self.html.most = most;
-        let bytes = self.html.text.len().saturating_sub(length);
+        let bytes = (others(self) + self.html.text.len()).saturating_sub(before.others + length);
         let paid = self.embeds.take(PER_BYTE * bytes as u64);
-        match written.and(paid) {
+        let written = written.and(paid);
+        if let Some(parts) = self.parts.as_mut().filter(|_| written.is_err()) {
+            if let Some(page) = parts.back_to(before) {
+                self.html = page;
+            }
+        }
+        // What went into parts is not there for the page any more.
+        self.html.most = most.saturating_sub(others(self) - before.others);
+        match written {
             Ok(()) => true,
             // That can be another one the next time, so it is not hidden.
             Err(Refusal::OutOfMemory) => {
@@ -342,7 +357,7 @@ impl Writer<'_> {
                 self.html.embedded.truncate(embedded);
                 if refusal == Refusal::TooMuchHtml {
                     // Or it is tried for each that comes, and fails near the end.
-                    self.embeds.most_html = length;
+                    self.embeds.most_html = before.others + length;
                 }
                 false
             }
@@ -360,6 +375,9 @@ impl Writer<'_> {
         if self.html.text.len() >= self.html.most {
             return Err(Refusal::TooMuchHtml);
         }
+        if self.parts.as_ref().is_some_and(Parts::is_full) {
+            return Err(Refusal::TooMuchHtml);
+        }
         self.embeds.take(TO_ASK)?;
         let text = text_of(file, &embeds, self.resolver)?;
         let part = embed.link.split_once('#').map(|(_, part)| part);
@@ -372,7 +390,7 @@ impl Writer<'_> {
         let footnotes = Footnotes::of(&note)?;
         // By `embed-blocks/table`, and by a trial capture not with a footnote.
         let is_table = is_alone(&note) && footnotes.all.is_empty();
-        let place = self.open_note(embed, file, &note, is_table);
+        let place = self.open_note(embed, file, &note, is_table)?;
         // Its writer is not on the stack.
         let mut writer = self.writer_of(file, &note, &footnotes, embeds)?;
         for writer in &mut writer {
@@ -381,6 +399,7 @@ impl Writer<'_> {
             self.embeds.count = writer.embeds.count;
             self.embeds.most_html = writer.embeds.most_html;
             std::mem::swap(&mut self.html, &mut writer.html);
+            std::mem::swap(&mut self.parts, &mut writer.parts);
         }
         self.close_note(file, &place)
     }
@@ -408,6 +427,7 @@ impl Writer<'_> {
             ending: embeds.ending(),
             embeds,
             is_in_html: self.is_in_html || self.has_html,
+            parts: self.parts.take(),
         };
         let html = std::mem::take(&mut self.html);
         writer.push(Writer::new(note, footnotes, context, html));
@@ -416,8 +436,20 @@ impl Writer<'_> {
 
     /// All of an embedded note that is before its content.
     #[inline(never)]
-    fn open_note(&mut self, embed: &Embed, file: &str, note: &Document, is_table: bool) -> Place {
-        self.open_embed("markdown-embed inline-embed is-loaded", embed);
+    fn open_note(
+        &mut self,
+        embed: &Embed,
+        file: &str,
+        note: &Document,
+        is_table: bool,
+    ) -> Result<Place, Refusal> {
+        self.start_embed("markdown-embed inline-embed is-loaded", embed);
+        let mut part = None;
+        if let Some(parts) = &mut self.parts {
+            part = Some(parts.start(&mut self.html, file)?);
+        } else {
+            self.html.push(">");
+        }
         self.html
             .push(r#"<div class="embed-title markdown-embed-title">"#);
         // By `embed-sections/empty` also if the part has no name.
@@ -438,13 +470,18 @@ impl Writer<'_> {
         } else {
             "\">"
         });
-        Place {
+        if let Some(parts) = &mut self.parts {
+            self.html.push("</div></div>");
+            parts.end_frame(&mut self.html)?;
+        }
+        Ok(Place {
             start: self.html.text.len(),
             direction: is_table.then_some(direction),
             directions: self.html.directions.len(),
             notes: self.html.notes.len(),
             embedded: self.html.embedded.len(),
-        }
+            part,
+        })
     }
 
     /// Reads the HTML of an embedded note, and ends it.
@@ -454,12 +491,15 @@ impl Writer<'_> {
         if let Some(refusal) = self.html.refusal {
             return Err(refusal);
         }
+        if let Some(number) = place.part {
+            return self.close_part(file, number, place.direction);
+        }
         if self.is_in_html || self.has_html || self.html.notes.len() > place.notes {
             let own =
                 self.html
                     .split_off(place.start, place.directions, place.notes, place.embedded);
             self.embeds.take(PER_BYTE_OF_HTML * own.text.len() as u64)?;
-            let cleaned = own.cleaned(file, self.resolver, true)?;
+            let cleaned = own.cleaned(file, self.resolver, clean::Place::Embedded)?;
             self.html.push(&cleaned);
             if self.html.embedded.try_reserve(1).is_err() {
                 return Err(Refusal::OutOfMemory);
@@ -478,6 +518,27 @@ impl Writer<'_> {
             }
         }
         self.html.push("</div></div>");
+        Ok(())
+    }
+
+    /// The content is all that is there now. Then the page goes on that was before it.
+    fn close_part(
+        &mut self,
+        file: &str,
+        number: usize,
+        direction: Option<usize>,
+    ) -> Result<(), Refusal> {
+        let own = std::mem::take(&mut self.html);
+        let html = if own.notes.is_empty() {
+            own.finish()?
+        } else {
+            self.embeds.take(PER_BYTE_OF_HTML * own.text.len() as u64)?;
+            own.cleaned(file, self.resolver, clean::Place::Part)?
+        };
+        if let Some(parts) = &mut self.parts {
+            let direction = direction.filter(|_| parts.is_from_right(&html) == Some(true));
+            self.html = parts.end(number, html, direction)?;
+        }
         Ok(())
     }
 
@@ -525,12 +586,17 @@ impl Writer<'_> {
     }
 
     fn open_embed(&mut self, classes: &str, embed: &Embed) {
+        self.start_embed(classes, embed);
+        self.html.push(">");
+    }
+
+    /// Without the end of its tag.
+    fn start_embed(&mut self, classes: &str, embed: &Embed) {
         self.html.push(r#"<span class="internal-embed "#);
         self.html.push(classes);
         self.html.push("\"");
         self.html.push_attribute("src", embed.link);
         self.push_text_and_size(embed.alt, embed.size);
-        self.html.push(">");
     }
 
     fn push_text_and_size(&mut self, alt: Option<&str>, size: Option<[f64; 2]>) {
@@ -540,12 +606,51 @@ impl Writer<'_> {
         self.html.push_size(size);
     }
 
+    /// The rest of the start tag, and what is in the element. That is a part, as it has a `div`. If there cannot be more parts, it
+    /// has none: then it is only text with an icon, and stays where it is.
+    fn card(&mut self, file: &str, class: &str, icon: (&str, &str), name: &str) {
+        if self.parts.as_ref().is_some_and(Parts::is_full) {
+            self.html.push(">");
+            return self.push_name(icon, name);
+        }
+        let Some(before) = self.parts.as_ref().map(Parts::state) else {
+            self.html.push(">");
+            return self.push_card(class, icon, name);
+        };
+        let most = self.html.most;
+        let started = self.parts.as_mut().map(|it| it.start(&mut self.html, file));
+        let mut written = started.map_or(Ok(()), |it| it.map(|_| ()));
+        if written.is_ok() {
+            self.push_card(class, icon, name);
+        }
+        let Some(parts) = &mut self.parts else {
+            return;
+        };
+        if written.is_ok() {
+            written = parts.end_card(&mut self.html);
+        }
+        if let Err(refusal) = written {
+            if let Some(page) = parts.back_to(before) {
+                self.html = page;
+            }
+            self.html.refusal = Some(refusal);
+        }
+        self.html.most = most.saturating_sub(parts.others - before.others);
+    }
+
+    fn push_card(&mut self, class: &str, icon: (&str, &str), name: &str) {
+        self.html.push("<div class=\"");
+        self.html.push(class);
+        self.html.push("\">");
+        self.push_name(icon, name);
+        self.html.push("</div>");
+    }
+
     fn push_name(&mut self, icon: (&str, &str), name: &str) {
         self.html.push(r#"<span class="file-embed-icon">"#);
         self.push_icon(icon);
         self.html.push("</span> ");
         self.html.push_text(name);
-        self.html.push("</div>");
     }
 
     /// From where a page loads it, if the caller says so.
@@ -585,14 +690,23 @@ mod tests {
         }
     }
 
-    const NOTES: [(&str, &str); 3] = [
+    const NOTES: [(&str, &str); 4] = [
         ("b.md", "Some *text* of b.\n"),
         ("c.md", "c ![[b]]\n\n# d\n\ne ^f\n"),
         ("g.md", "![[b]] ![[c#d]] ![[c#^f]]"),
+        ("h.md", "Some <i>text</i> of h.\n"),
     ];
 
     /// The page, what is left of the work, and how long each text could be.
     fn write_with(source: &str, change: impl Fn(&mut Embeds)) -> (String, u64, Vec<usize>) {
+        write_with_parts(source, change, None)
+    }
+
+    fn write_with_parts(
+        source: &str,
+        change: impl Fn(&mut Embeds),
+        parts: Option<Parts>,
+    ) -> (String, u64, Vec<usize>) {
         let vault = Vault {
             files: Files::new(NOTES.map(|(path, _)| path)),
             texts: NOTES.to_vec(),
@@ -609,6 +723,7 @@ mod tests {
             ending: 0,
             embeds,
             is_in_html: false,
+            parts,
         };
         let html = crate::html::Html::new(source.len(), 1 << 20);
         let mut writer = Writer::new(&note, &footnotes, context, html);
@@ -641,6 +756,25 @@ mod tests {
         assert_eq!(used("![[c]] ![[b]]"), 2 * of_b + of_c);
         // To find a part takes more, and then it is read once more.
         assert!(used("![[c#d]]") > TO_ASK + 2 * PER_NODE * 5);
+    }
+
+    /// But for the mark on the element, and the names of the files.
+    #[test]
+    fn parts_take_the_same_work() {
+        for source in [
+            "![[b]]",
+            "![[c]]",
+            "![[g]] ![[b]]",
+            "![[h]]",
+            "![[h]] ![[h]]",
+        ] {
+            let parts = Parts::new("a.md", 1).unwrap();
+            let (page, left, _) = write_with(source, |_| {});
+            let of_parts = left - write_with_parts(source, |_| {}, Some(parts)).1;
+            // Those in others count for each that they are in.
+            let most = PER_BYTE * 50 * 2 * notes(&page) as u64;
+            assert!((1..=most).contains(&of_parts), "{source}: {of_parts}");
+        }
     }
 
     #[test]
