@@ -927,6 +927,10 @@ remark-parse 8 has none. By `handwritten/highlights` and `interactions/in-highli
 - **What starts first counts.** An emphasis, a link, code, maths, a comment or a tag of HTML that starts before keeps its marks.
 - What is in it is read on its own: an address without markers ends there. It goes on over line endings, but not over the end of its block, its cell or
   what else it is in.
+- **A sign of a colour right behind the first `==` gives the highlight that colour** and goes from the page (#323): `==🔴a==` is `<mark data-highlight="red">a</mark>`. Signs are 🔴🟠🟡🟢🔵🟣 and 🟥🟧🟨🟩🟦🟪, for red,
+  orange, yellow, green, blue and purple. By 119 captures that are not in the corpus yet; 42 other signs do nothing. Only that one character goes: a space, a second sign or U+FE0F behind it stays. The sign
+  counts when the end is looked for, so `==🔴 ==` is no highlight, and `==🔴==` is an empty one. As an entity, behind a backslash or another mark, or in a `<mark>` it is text. The metadata have the source: a heading keeps
+  the sign, and a tag can be right behind it.
 - `Dollars` and `highlight` in `inline.rs` keep the next end that they found, so none is looked for twice.
 
 ### Block ids

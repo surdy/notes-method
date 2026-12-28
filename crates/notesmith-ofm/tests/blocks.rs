@@ -214,7 +214,7 @@ fn short_node(note: &Document, id: NodeId) -> String {
         Kind::FootnoteReference => format!("‹{text}›"),
         Kind::InlineFootnote => format!("‹^{}›", children()),
         Kind::FootnoteDefinition => format!("‹{} {}›", text.split(']').next().unwrap(), children()),
-        Kind::Highlight => format!("={}=", children()),
+        Kind::Highlight(_) => format!("={}=", children()),
         Kind::Link | Kind::Definition => format!("⦅{}⦆", children()),
         Kind::Image => format!("!⦅{}⦆", children()),
         Kind::Reference | Kind::ImageReference => {
