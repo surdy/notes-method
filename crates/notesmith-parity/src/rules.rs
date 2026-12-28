@@ -36,11 +36,13 @@ pub const MATH: Rule = Rule {
 };
 pub const MERMAID: Rule = Rule {
     id: "mermaid-source",
-    removes: "what Mermaid drew; its input, which capture.json records, becomes the text of the container",
+    removes: "what Mermaid drew; its input, which capture.json records, becomes the text of the container, \
+              which loses the `style` it got for the drawing, exactly `position: relative;`",
     why: "Drawing is Mermaid's work. The HTML has only the drawing, so the capture tool records \
           what Obsidian gave Mermaid. Only in Obsidian's HTML, and not for an element that the \
           note contains as HTML, which is recorded without a source. A page with more or fewer \
-          such elements than recorded is an error.",
+          such elements than recorded is an error. The style is there on some boxes only, and \
+          comes from the drawing, not from the note.",
     blind_to: "how the diagram looks",
 };
 pub const PDF: Rule = Rule {
@@ -209,6 +211,9 @@ fn number_footnote_ids(mut tree: Tree, counts: &mut Counts) -> Tree {
     tree
 }
 
+/// What the box of a diagram gets while it is drawn.
+const DRAWN_STYLE: &str = "position: relative;";
+
 /// Replace what MathJax and Mermaid drew with what they were given.
 fn undraw(
     tree: Tree,
@@ -232,6 +237,11 @@ fn undraw(
                 continue;
             };
             counts.add(&MERMAID, 1);
+            if let Some(Data::Element { attrs, .. }) = result.last_mut().map(|it| &mut it.data)
+                && attrs.get("style").is_some_and(|it| it == DRAWN_STYLE)
+            {
+                attrs.remove("style");
+            }
             source
         } else {
             index += 1;
