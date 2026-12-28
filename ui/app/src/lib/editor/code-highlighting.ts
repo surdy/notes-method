@@ -66,15 +66,18 @@ export async function highlightCodeElement(
 	codeElement.innerHTML = codeHtml(await highlightCodeToHtml(code, language));
 }
 
-/** A longer block has no colours. The browser works on one of this length for about half a second. */
-const MOST_CODE = 40_000;
+/** For pages that must not stop the window. The browser works on a block of this length for about half a second. */
+export const MOST_CODE = 40_000;
 
-/** Block by block, so the browser can do other things in between. `signal` stops it. */
-export async function applySyntaxHighlighting(root: ParentNode, signal?: AbortSignal): Promise<void> {
+/** Block by block, so the browser can do other things in between. One that is longer than `most` has no colours. `signal` stops it. */
+export async function applySyntaxHighlighting(
+	root: ParentNode,
+	{ signal, most = Infinity }: { signal?: AbortSignal; most?: number } = {}
+): Promise<void> {
 	const pause = pauses(signal);
 	for (const codeElement of root.querySelectorAll<HTMLElement>('pre > code')) {
 		const code = codeElement.textContent ?? '';
-		if (code.length > MOST_CODE) {
+		if (code.length > most) {
 			codeElement.classList.add('ns-highlighted-code');
 			continue;
 		}

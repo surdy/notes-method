@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { describe, expect, it } from 'vitest';
 
-import { applySyntaxHighlighting, highlightCodeToHtml, languageFromClassName, parseFencedCodeBlock } from './code-highlighting.ts';
+import { applySyntaxHighlighting, MOST_CODE, highlightCodeToHtml, languageFromClassName, parseFencedCodeBlock } from './code-highlighting.ts';
 
 describe('code highlighting', () => {
 	it('highlights supported languages with token spans', async () => {
@@ -16,14 +16,24 @@ describe('code highlighting', () => {
 		const page = document.createElement('div');
 		const code = 'let a = 1;\n'.repeat(4000);
 		page.innerHTML = `<pre><code class="language-js">${code}</code></pre><pre><code class="language-js">let b;</code></pre>`;
-		await applySyntaxHighlighting(page);
+		await applySyntaxHighlighting(page, { most: MOST_CODE });
 		const [long, short] = page.querySelectorAll('code');
 		expect(long.innerHTML === code).toBe(true);
 		expect(short.innerHTML).toContain('tok-keyword');
 		page.innerHTML = '<pre><code class="language-js">let a;</code></pre>'.repeat(5000);
-		const ended = applySyntaxHighlighting(page, AbortSignal.abort());
+		const ended = applySyntaxHighlighting(page, { signal: AbortSignal.abort() });
 		await expect(ended).rejects.toThrow();
 		expect(page.lastElementChild!.innerHTML).not.toContain('tok-');
+	});
+
+	it('colours a block of any length if there is no limit, as in the old reading view', async () => {
+		const page = document.createElement('div');
+		const code = 'let abc = 1234;\n'.repeat(2600);
+		expect(code).toHaveLength(41_600);
+		page.innerHTML = `<pre><code class="language-js">${code}</code></pre>`;
+		await applySyntaxHighlighting(page);
+		expect(page.querySelectorAll('.tok-keyword')).toHaveLength(2600);
+		expect(page.textContent === code).toBe(true);
 	});
 
 	it('escapes code text while preserving highlighted tokens', async () => {
