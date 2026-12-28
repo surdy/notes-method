@@ -117,9 +117,10 @@ local when they ask for `localhost`.
 
 The daemon reads and indexes all notes of a vault when it starts, each vault on its own. It
 answers after five seconds at the latest. A vault that needs longer, because it has very many or
-very large notes, opens by itself when it is done. Until then, requests for it get the status
-503 with the code `vault_unavailable`, and **Settings → Vaults** says that it is still being
-loaded.
+very large notes, opens by itself when it is done. Until then, the app and the web clipper say
+so and go on when it is there, the command line waits for up to ten minutes, and jobs begin
+afterwards. Your own scripts get the status 503 with the code
+[`vault_loading`](http-api.md#get-apiappvaults) and can try again.
 
 ### When the folder of a vault is missing
 
