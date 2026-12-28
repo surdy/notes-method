@@ -266,7 +266,30 @@ pub(crate) fn change_note(
     path: &VaultPath,
     change: impl FnMut(&str) -> Result<String, (StatusCode, Json<Value>)>,
 ) -> Result<WriteNoteResponse, (StatusCode, Json<Value>)> {
-    match notesmith_vault::change_note(engine, root, path, note_error, change)? {
+    changed(
+        path,
+        notesmith_vault::change_note(engine, root, path, note_error, change)?,
+    )
+}
+
+/// [`change_note`], which asks `may_save` right before it saves. Nothing is saved if that fails.
+pub(crate) fn change_note_if(
+    root: &std::path::Path,
+    path: &VaultPath,
+    change: impl FnMut(&str) -> Result<String, (StatusCode, Json<Value>)>,
+    may_save: impl Fn() -> Result<(), (StatusCode, Json<Value>)>,
+) -> Result<WriteNoteResponse, (StatusCode, Json<Value>)> {
+    changed(
+        path,
+        notesmith_vault::change_note_if(root, path, note_error, change, may_save)?,
+    )
+}
+
+fn changed(
+    path: &VaultPath,
+    result: WriteResult,
+) -> Result<WriteNoteResponse, (StatusCode, Json<Value>)> {
+    match result {
         WriteResult::Written { hash } => Ok(WriteNoteResponse {
             path: path.to_string(),
             hash,

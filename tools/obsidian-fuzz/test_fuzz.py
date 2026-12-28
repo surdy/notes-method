@@ -12,6 +12,7 @@ import re
 import sys
 import tempfile
 import threading
+import types
 import unittest
 from unittest import mock
 
@@ -179,6 +180,60 @@ class Generate(unittest.TestCase):
         self.assertTrue(0.7 < right(notes) < 0.95)
         with mock.patch.object(generate.UsualHtml, "slip", lambda _, text: text):
             self.assertEqual(right([made.note(number) for number in range(1000)]), 1)
+
+    def test_ordinary_notes(self):
+        for options in ({"usual": True}, {"usual": True, "html": True, "embeds": True}):
+            made, other = generate.Generator(5, options, []), generate.Generator(5, options)
+            notes = [made.note(number) for number in range(2000)]
+            self.assertEqual(notes, [other.note(number) for number in range(2000)])
+            everything = "\n".join(notes)
+            for part in ("[[##Boats]]", "[[^^crane]]", "==🔴", "$5 and $10", "\n^a1\n", "internal-link;", "|     |     |", "\\begin{aligned}", '  "tags": ["boat"],', "cssclass: wide",
+                         "- [x] ", "\n\t- ", "\n    - ", "\n   - ", "\n1. ", "\n1) ", "> > ", "> [!faq]", "> - [ ] ", "[^tide]: ", "[1]: https", "|100x50](", "```js\n", "~~~", ":---:", "%%\n",
+                         "___", "* * *", "===", "\r\n", "\\- ", "[mail](mailto", "key:: value"):
+                self.assertIn(part, everything)
+            for part in ("![[lamp.png#invert|100]]", "![[Timetable.pdf#height=200]]", "![[Tide chart.canvas]]", "![[Harbour#^crane]]", "<kbd>", "Array<number>"):
+                (self.assertIn if "html" in options else self.assertNotIn)(part, everything)
+            self.assertLess(sum(count for count, _ in made.left_out.found.values()), 250)
+            self.assertLess(max(map(len, notes)), generate.LONGEST + 1)
+        before = generate.Generator(5, {}, [])
+        self.assertNotIn("[[^^crane]]", "".join(before.note(number) for number in range(1000)))
+
+    def test_ordinary_notes_are_right_and_of_every_kind(self):
+        options = {"usual": True}
+        with mock.patch.object(generate, "slip_of_hand", lambda text, _: text):
+            made = generate.Generator(5, options, [])
+            right = [made.note(number) for number in range(2000)]
+        made = generate.Generator(5, options, [])
+        slips = sum(made.note(number) != text for number, text in enumerate(right))
+        self.assertTrue(300 < slips < 500, slips)
+
+        for part, least in {
+            r"\n\t- ": 120, r"\n  - ": 200, r"\n    - ": 80,  # as different editors indent
+            r"\|\n\n\^a1\n": 35, r"\n>.*\n\n\^a1\n": 60, r"\n[-*+] .*\n\n\^a1\n": 40,  # the id of a block that ends before
+            "==[🔴🟠🟡🟢🔵🟣]": 40, "==[🟥🟧🟨🟩🟦🟪]": 40, r"\]\(<Old Mill\.md>\)": 40,
+        }.items():
+            found = sum(bool(re.search(part, text.replace("\r\n", "\n"))) for text in right)
+            self.assertGreater(found, least, part)
+        for text in right:
+            self.assertNotRegex(text, r"\b(Https?://|Www\.)")
+            fields = re.match(r"---\r?\n(.*?)\r?\n---\r?\n", text, re.DOTALL)
+            names = re.findall(r"^([^\s:#{}-][^:\n]*):", fields[1], re.MULTILINE) if fields else []
+            self.assertEqual(len(names), len(set(names)), text)
+
+    def test_a_target_in_angle_brackets_is_no_html(self):
+        text = "[a](<b c.md>)"
+        for right in (text, '[a](<b c.md> "d")', "![a](<b c.md>  'd' )"):
+            self.assertIsNone(generate.left_out(right, {"usual": True}), right)
+        self.assertEqual(generate.left_out(text, {}), "option: raw HTML")  # as in the rounds before
+        for text in ("[a](<b c.md>", "](<b>", "[a](<b> c)", '[a](<b> "c"', '[a](<b>"c")', "[a](<b c.md>) <b>", "[a] (<b>)", "[a](<b\n>)", "<b>"):
+            self.assertEqual(generate.left_out(text, {"usual": True}), "option: raw HTML", text)
+
+    def test_only_one_kind_of_notes_in_a_round(self):
+        chosen = types.SimpleNamespace(html=False, embeds=True, usual_html=False, usual=True)
+        self.assertEqual(fuzz.options_of(chosen), {"embeds": True, "usual": True})
+        chosen.usual_html = True
+        with self.assertRaises(SystemExit):
+            fuzz.options_of(chosen)
 
     def test_what_may_not_be_asked(self):
         for text, reason in {

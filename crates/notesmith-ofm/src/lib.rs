@@ -63,8 +63,10 @@ mod tree;
 mod wikilink;
 mod yaml;
 
-pub use resolver::{Files, NoFiles, Resolver};
-pub use tree::{Alignment, DEEPEST_BLOCK, DEEPEST_INLINE, Document, Fold, Kind, NodeId, Refusal};
+pub use resolver::{Files, NoFiles, Resolver, normal as normal_path};
+pub use tree::{
+    Alignment, Colour, DEEPEST_BLOCK, DEEPEST_INLINE, Document, Fold, Kind, NodeId, Refusal,
+};
 
 use inline::Inlines;
 use source::{Steps, offset};
