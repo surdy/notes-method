@@ -222,9 +222,10 @@ class Generate(unittest.TestCase):
 
     def test_a_target_in_angle_brackets_is_no_html(self):
         text = "[a](<b c.md>)"
-        self.assertIsNone(generate.left_out(text, {"usual": True}))
+        for right in (text, '[a](<b c.md> "d")', "![a](<b c.md>  'd' )"):
+            self.assertIsNone(generate.left_out(right, {"usual": True}), right)
         self.assertEqual(generate.left_out(text, {}), "option: raw HTML")  # as in the rounds before
-        for text in ("[a](<b c.md>) <b>", "[a] (<b>)", "[a](<b\n>)", "<b>"):
+        for text in ("[a](<b c.md>", "](<b>", "[a](<b> c)", '[a](<b> "c"', '[a](<b>"c")', "[a](<b c.md>) <b>", "[a] (<b>)", "[a](<b\n>)", "<b>"):
             self.assertEqual(generate.left_out(text, {"usual": True}), "option: raw HTML", text)
 
     def test_only_one_kind_of_notes_in_a_round(self):

@@ -29,7 +29,7 @@ DEEPEST = 6  # blocks in one another
 # An address in angle brackets is no HTML.
 HTML = re.compile(r"<(?![a-z][a-z0-9+.-]{1,31}:|[^\s<>@]+@)[a-z/!?]", re.IGNORECASE)
 # Nor is one of a link. Only the ordinary notes know that, so that older rounds stay as they were.
-TARGET = re.compile(r"(?<=\]\()<[^<>\n]*>")
+TARGET = re.compile(r"""(?<=\]\()<[^<>\n]*>(?=\)|[ \t]+(?:"[^"\n]*"|'[^'\n]*')[ \t]*\))""")
 EMBED = re.compile(r"!\[\[")
 # It waits for good for an embed of nothing but spaces. Others without an answer are only listed.
 ENDLESS = re.compile(r"!\[\[[^\S\r\n]+[|\]]")
