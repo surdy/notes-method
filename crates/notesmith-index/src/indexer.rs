@@ -6,12 +6,13 @@ use serde_yaml::Value;
 use std::{collections::HashSet, ops::Range, sync::OnceLock};
 use tracing::warn;
 
-use crate::stop::check_not_stopping;
+use crate::stop::{IsWanted, check_not_stopping};
 
 pub struct CacheIndexer<'a> {
     conn: &'a Connection,
     periodic_config: Option<&'a PeriodicConfig>,
     statuses: Option<&'a TaskStatusMap>,
+    is_wanted: Option<IsWanted<'a>>,
 }
 
 impl<'a> CacheIndexer<'a> {
@@ -20,6 +21,7 @@ impl<'a> CacheIndexer<'a> {
             conn,
             periodic_config: None,
             statuses: None,
+            is_wanted: None,
         }
     }
 
@@ -28,6 +30,7 @@ impl<'a> CacheIndexer<'a> {
             conn,
             periodic_config: Some(periodic_config),
             statuses: None,
+            is_wanted: None,
         }
     }
 
@@ -37,6 +40,18 @@ impl<'a> CacheIndexer<'a> {
             statuses: Some(statuses),
             ..self
         }
+    }
+
+    pub(crate) fn while_wanted(self, is_wanted: IsWanted<'a>) -> Self {
+        Self {
+            is_wanted: Some(is_wanted),
+            ..self
+        }
+    }
+
+    fn check_wanted(&self) -> anyhow::Result<()> {
+        check_not_stopping()?;
+        self.is_wanted.map_or(Ok(()), |is_wanted| is_wanted())
     }
 
     pub fn index_all(&self, vault_name: &str, notes: &[Note]) -> anyhow::Result<()> {
@@ -51,6 +66,7 @@ impl<'a> CacheIndexer<'a> {
         notes: &[Note],
     ) -> anyhow::Result<()> {
         self.commit(|| {
+            self.check_wanted()?;
             self.clear_vault(vault_name)?;
             self.index_each(vault_name, notes)?;
             self.fit_groups(vault_name)?;
@@ -114,7 +130,7 @@ impl<'a> CacheIndexer<'a> {
     /// Indexes notes, and leaves out one that fails.
     fn index_each(&self, vault_name: &str, notes: &[Note]) -> anyhow::Result<()> {
         for (index, note) in notes.iter().enumerate() {
-            check_not_stopping()?;
+            self.check_wanted()?;
             let savepoint = format!("note_{index}");
             self.conn
                 .execute_batch(&format!("SAVEPOINT {savepoint};"))?;
@@ -1834,5 +1850,12 @@ mod tests {
             let growth = time(16_000) / time(2_000);
             assert!(growth < 25.0, "{part:?}: {growth}");
         }
+    }
+
+    #[test]
+    fn a_tag_can_end_where_code_begins() {
+        assert_eq!(extract_inline_tags("a #one`code` b"), ["one"]);
+        assert_eq!(extract_inline_tags("a `code #two` b"), Vec::<String>::new());
+        assert_eq!(extract_inline_tags("a `code` #three"), ["three"]);
     }
 }

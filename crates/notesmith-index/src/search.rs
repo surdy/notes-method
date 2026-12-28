@@ -19,7 +19,7 @@ use tantivy::{
 };
 
 use crate::indexer::extract_note_metadata;
-use crate::stop::check_not_stopping;
+use crate::stop::{IsWanted, check_not_stopping};
 use crate::wait::{InUse, WaitBudget};
 
 /// Others are done sooner, except for a reindex of a big vault.
@@ -80,6 +80,7 @@ impl SearchIndex {
             vault_name,
             kept,
             notes,
+            &|| Ok(()),
         )
     }
 
@@ -90,9 +91,10 @@ impl SearchIndex {
         vault_name: &str,
         notes: &[Note],
         budget: &mut WaitBudget,
+        is_wanted: IsWanted,
     ) -> anyhow::Result<()> {
         let writer = budget.spend(|timeout| self.wait_for_writer(timeout))?;
-        self.reindex_with(writer, vault_name, &[], notes)
+        self.reindex_with(writer, vault_name, &[], notes, is_wanted)
     }
 
     fn reindex_with(
@@ -101,6 +103,7 @@ impl SearchIndex {
         vault_name: &str,
         kept: &[String],
         notes: &[Note],
+        is_wanted: IsWanted,
     ) -> anyhow::Result<()> {
         let vault = Term::from_field_text(self.vault_name_field, vault_name);
         if kept.is_empty() {
@@ -117,6 +120,7 @@ impl SearchIndex {
 
         for note in notes {
             check_not_stopping()?;
+            is_wanted()?;
             writer.add_document(self.document_for(vault_name, note))?;
         }
 
@@ -391,7 +395,7 @@ mod tests {
                 drop(writer);
             });
             index
-                .first_reindex("work", &notes, &mut WaitBudget::default())
+                .first_reindex("work", &notes, &mut WaitBudget::default(), &|| Ok(()))
                 .unwrap();
         });
         assert_eq!(index.search("words", 10).unwrap().len(), 1);

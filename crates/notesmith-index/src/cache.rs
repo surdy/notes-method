@@ -14,6 +14,7 @@ use crate::indexer::CacheIndexer;
 use crate::memory::prepare_sqlite;
 use crate::open_lock::OpenLock;
 use crate::schema::create_schema;
+use crate::stop::IsWanted;
 use crate::user_views::load_user_views;
 use crate::wait::{InUse, MIN_WAIT, WaitBudget, with_advice};
 
@@ -283,6 +284,7 @@ impl VaultCache {
         notes: &[Note],
         periodic: &PeriodicConfig,
         budget: &mut WaitBudget,
+        is_wanted: IsWanted,
     ) -> anyhow::Result<()> {
         let conn = self.connection();
         let statuses = self.statuses();
@@ -300,6 +302,7 @@ impl VaultCache {
             .and_then(|()| {
                 CacheIndexer::with_periodic_config(&conn, periodic)
                     .with_statuses(&statuses)
+                    .while_wanted(is_wanted)
                     .index_all_and_commit(vault_name, notes)
             })
             .map_err(|error| with_advice(error, &self.cache_path));
@@ -657,7 +660,7 @@ mod tests {
         let periodic = PeriodicConfig::default();
         for lock in ["BEGIN IMMEDIATE", "ROLLBACK"] {
             other.execute_batch(lock).unwrap();
-            let indexed = cache.first_reindex("work", &[], &periodic, &mut short());
+            let indexed = cache.first_reindex("work", &[], &periodic, &mut short(), &|| Ok(()));
             assert_eq!(indexed.is_err(), lock == "BEGIN IMMEDIATE");
             let conn = cache.connection();
             let size = conn.query_row("PRAGMA cache_size", [], |row| row.get::<_, i32>(0));
@@ -1161,7 +1164,7 @@ mod tests {
             .unwrap();
         two("reindex_except");
         cache
-            .first_reindex("work", &both, &periodic, &mut short())
+            .first_reindex("work", &both, &periodic, &mut short(), &|| Ok(()))
             .unwrap();
         two("first_reindex");
 

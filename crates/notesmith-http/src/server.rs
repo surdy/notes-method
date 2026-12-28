@@ -27,10 +27,10 @@ use futures::StreamExt;
 use notesmith_config::{DaemonLockfile, GlobalConfig, VaultConfig, migration};
 use notesmith_core::VaultEngine;
 use notesmith_git::HeldDeletions;
-use notesmith_index::{SearchIndex, VaultCache, WaitBudget, with_advice};
+use notesmith_index::{IsWanted, SearchIndex, VaultCache, WaitBudget, with_advice};
 use notesmith_permission::PermissionGrantStore;
 use notesmith_transcript::TranscriptStore;
-use notesmith_vault::NativeVaultEngine;
+use notesmith_vault::{FileStamp, NativeVaultEngine};
 use tokio::{
     net::TcpListener,
     sync::{RwLock, watch},
@@ -402,7 +402,7 @@ const LONGEST_HOLD: Duration = Duration::from_secs(20);
 
 /// The answer for a vault that opens by itself soon. Nothing was done, so any request can be
 /// sent again.
-fn vault_loading(message: String) -> Response {
+pub(crate) fn vault_loading(message: String) -> Response {
     let body = serde_json::json!({ "error": "vault_loading", "message": message });
     let retry = [(axum::http::header::RETRY_AFTER, "2")];
     (StatusCode::SERVICE_UNAVAILABLE, retry, Json(body)).into_response()
@@ -860,22 +860,68 @@ pub fn create_vault_state(
 }
 
 /// [`create_vault_state`], waiting for other processes only as long as `budget` allows.
-pub(crate) fn create_vault_state_within(
+fn create_vault_state_within(
     vault_name: &str,
     vault_path: &Path,
     dirs: &StorageDirs,
     budget: &mut WaitBudget,
 ) -> anyhow::Result<VaultState> {
+    let stamps = look_at_vault(vault_path)?;
+    let files = read_vault(vault_name, vault_path, stamps)?;
+    index_vault(vault_name, vault_path, files, dirs, budget, &|| Ok(()))
+}
+
+/// What a vault is loaded from.
+pub(crate) struct ReadVault {
+    notes: Vec<notesmith_core::Note>,
+    config: VaultConfig,
+    stamps: HashMap<String, FileStamp>,
+}
+
+/// Loading a vault begins with this, which only looks at its files.
+pub(crate) fn look_at_vault(vault_path: &Path) -> anyhow::Result<HashMap<String, FileStamp>> {
     check_vault_folder_in_time(vault_path)?;
-    let cache_path = dirs.cache_path_for_vault(vault_name)?;
-    let engine = NativeVaultEngine;
-    let notes = engine
+    Ok(notesmith_vault::note_stamps(vault_path))
+}
+
+/// Next, the notes are read. This waits for the drive too, and changes nothing but settings in an
+/// old form.
+pub(crate) fn read_vault(
+    vault_name: &str,
+    vault_path: &Path,
+    stamps: HashMap<String, FileStamp>,
+) -> anyhow::Result<ReadVault> {
+    let notes = NativeVaultEngine
         .scan(vault_path)
         .with_context(|| format!("failed to scan vault {vault_name}"))?;
-    let vault_config = migration::load_and_migrate(vault_path).unwrap_or_else(|error| {
+    let config = migration::load_and_migrate(vault_path).unwrap_or_else(|error| {
         tracing::warn!("Failed to load/migrate vault config for {vault_name}: {error}");
         default_vault_config(vault_name)
     });
+    Ok(ReadVault {
+        notes,
+        config,
+        stamps,
+    })
+}
+
+/// The last part. Nobody else may load a vault with this name meanwhile. If `is_wanted` fails,
+/// the indexes stay as they were, or the next load has to bring them in line.
+pub(crate) fn index_vault(
+    vault_name: &str,
+    vault_path: &Path,
+    files: ReadVault,
+    dirs: &StorageDirs,
+    budget: &mut WaitBudget,
+    is_wanted: IsWanted,
+) -> anyhow::Result<VaultState> {
+    let ReadVault {
+        notes,
+        config: vault_config,
+        stamps,
+    } = files;
+    is_wanted()?;
+    let cache_path = dirs.cache_path_for_vault(vault_name)?;
     let cache = open_or_repair_cache(
         vault_name,
         vault_path,
@@ -883,10 +929,12 @@ pub(crate) fn create_vault_state_within(
         &notes,
         &vault_config,
         budget,
+        is_wanted,
     )?;
     let search_index_path = dirs.search_index_path_for_vault(vault_name)?;
-    let search_index = open_or_repair_search_index(vault_name, &search_index_path, &notes, budget)
-        .map_err(|error| with_advice(error, &search_index_path))?;
+    let search_index =
+        open_or_repair_search_index(vault_name, &search_index_path, &notes, budget, is_wanted)
+            .map_err(|error| with_advice(error, &search_index_path))?;
     let cache_path = dirs.cache_path_for_vault(vault_name)?;
     let template_engine =
         notesmith_templates::TemplateEngine::new(vault_path.to_path_buf(), Some(cache_path));
@@ -902,10 +950,10 @@ pub(crate) fn create_vault_state_within(
     Ok(VaultState {
         cache: Arc::new(cache),
         search_index: Arc::new(search_index),
-        engine,
+        engine: NativeVaultEngine,
         root: vault_path.to_path_buf(),
         vault_config: ArcSwap::from_pointee(vault_config),
-        watcher_state: WatcherState::new(),
+        watcher_state: WatcherState::loaded_from(stamps),
         files: Default::default(),
         rebuilding: AtomicBool::new(false),
         template_engine: Arc::new(template_engine),
@@ -928,13 +976,14 @@ fn open_or_repair_cache(
     notes: &[notesmith_core::Note],
     vault_config: &VaultConfig,
     budget: &mut WaitBudget,
+    is_wanted: IsWanted,
 ) -> anyhow::Result<VaultCache> {
     vault_config.task_statuses.log_problems(vault_name);
     let cache = VaultCache::open_or_repair(cache_path, vault_root, budget)?
         .with_statuses(vault_config.task_statuses.map().clone());
     // After the notes were read, because the drive can go meanwhile, too.
     check_indexed_vault_folder(vault_root, vault_name, &cache)?;
-    cache.first_reindex(vault_name, notes, &vault_config.periodic, budget)?;
+    cache.first_reindex(vault_name, notes, &vault_config.periodic, budget, is_wanted)?;
     Ok(cache)
 }
 
@@ -943,11 +992,12 @@ fn open_or_repair_search_index(
     search_index_path: &Path,
     notes: &[notesmith_core::Note],
     budget: &mut WaitBudget,
+    is_wanted: IsWanted,
 ) -> anyhow::Result<SearchIndex> {
     match SearchIndex::open(search_index_path) {
         Ok(search_index) => {
             if search_index.check_integrity().unwrap_or(false) {
-                search_index.first_reindex(vault_name, notes, budget)?;
+                search_index.first_reindex(vault_name, notes, budget, is_wanted)?;
                 return Ok(search_index);
             }
 
@@ -963,7 +1013,7 @@ fn open_or_repair_search_index(
     move_corrupt_file(search_index_path)?;
 
     let search_index = SearchIndex::open(search_index_path)?;
-    search_index.first_reindex(vault_name, notes, budget)?;
+    search_index.first_reindex(vault_name, notes, budget, is_wanted)?;
     Ok(search_index)
 }
 
@@ -1538,6 +1588,7 @@ mod tests {
             &notes,
             &VaultConfig::default(),
             &mut WaitBudget::default(),
+            &|| Ok(()),
         )
         .unwrap();
 

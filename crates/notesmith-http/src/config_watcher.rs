@@ -1,8 +1,9 @@
 use std::{
+    cell::Cell,
     collections::{BTreeSet, HashMap},
     path::{Path, PathBuf},
     sync::Arc,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use notesmith_config::GlobalConfig;
@@ -19,8 +20,10 @@ use tokio::{
 
 use crate::{
     events::{self, EventType},
-    server::{AppState, SharedAppState, VaultState, create_vault_state_within},
-    vault_folder::FolderProblem,
+    server::{
+        AppState, ReadVault, SharedAppState, VaultState, index_vault, look_at_vault, read_vault,
+    },
+    vault_folder::{FolderProblem, Load},
     watcher::{VaultWatcher, WatcherState, watch_vault},
 };
 
@@ -43,6 +46,9 @@ const FOLDER_INTERVAL: Duration = Duration::from_secs(5);
 /// How long the unloading of a vault waits for requests that are under way. New ones wait
 /// behind it, also those for other vaults, and a request may wait for the drive.
 const UNLOAD_WAIT: Duration = Duration::from_secs(1);
+
+/// How long a large vault that is read keeps others from being read.
+const LONGEST_READ: Duration = Duration::from_secs(60);
 
 /// How long a vault that is replaced may take to end what it does with its indexes.
 const REPLACE_WAIT: Duration = Duration::from_secs(if cfg!(test) { 1 } else { 10 });
@@ -210,16 +216,49 @@ async fn load_live(
     vault_path: &Path,
     budget: WaitBudget,
 ) -> anyhow::Result<Loaded> {
+    let loads = state.read().await.vault_problems.loads.clone();
+    let stamps = {
+        let path = vault_path.to_path_buf();
+        tokio::task::spawn_blocking(move || look_at_vault(&path)).await??
+    };
+    let size = stamps.values().map(|stamp| stamp.size()).sum();
+    let mut memory = loads.memory(size).await;
+    let mut files = {
+        let (name, path) = (vault_name.to_string(), vault_path.to_path_buf());
+        tokio::task::spawn_blocking(move || read_vault(&name, &path, stamps))
+    };
+    let files = match tokio::time::timeout(LONGEST_READ, &mut files).await {
+        Ok(files) => files??,
+        Err(_) => {
+            // Its drive hangs or is slow, and others do not wait for that.
+            drop(memory);
+            let files = files.await??;
+            memory = loads.memory(size).await;
+            files
+        }
+    };
+    // Not before the notes are read, for the same reason.
+    let load = loads.begin(vault_name, memory).await;
+
     // A vault with another path has the same indexes. It ends its turn first, unless its
     // drive hangs, and does not change them after this one was indexed.
     let old = live(state, vault_name).await;
+    if old.as_ref().is_some_and(|(root, _)| root == vault_path) {
+        let config_path = state.read().await.global_config_path.clone();
+        return Ok(match is_registered(&config_path, vault_name, vault_path) {
+            true => Loaded::AlreadyLive,
+            false => Loaded::Outdated,
+        });
+    }
     let old = old.and_then(|(root, old)| (root != vault_path).then_some(old));
     let mut _turn = None;
     if let Some(old) = &old {
         _turn = tokio::time::timeout(REPLACE_WAIT, old.turn()).await.ok();
         old.set_replaced(true).await;
     }
-    let loaded = load_and_insert(state, vault_watchers, vault_name, vault_path, budget).await;
+    let path = vault_path;
+    let loaded = load_and_insert(state, vault_watchers, vault_name, path, files, load, budget);
+    let loaded = loaded.await;
     if let Some(old) = old
         && let Some((_, live)) = live(state, vault_name).await
         && live.is_same(&old)
@@ -241,17 +280,31 @@ async fn load_and_insert(
     vault_watchers: &SharedVaultWatchers,
     vault_name: &str,
     vault_path: &Path,
+    files: ReadVault,
+    load: Load,
     mut budget: WaitBudget,
 ) -> anyhow::Result<Loaded> {
-    let dirs = state.read().await.dirs.clone();
-    let (vault_state, held_deletions) = {
+    let (dirs, config_path) = {
+        let state = state.read().await;
+        (state.dirs.clone(), state.global_config_path.clone())
+    };
+    let (indexed, _load) = {
         let (name, path) = (vault_name.to_string(), vault_path.to_path_buf());
         // It may wait for another process, so keep it off the threads that serve requests.
         tokio::task::spawn_blocking(move || {
-            let vault_state = create_vault_state_within(&name, &path, &dirs, &mut budget)?;
-            anyhow::Ok((vault_state, HeldDeletions::at_load(&path)))
+            let looked = Cell::new(None);
+            let is_wanted = || check_registered(&config_path, &name, &path, &looked);
+            let indexed = index_vault(&name, &path, files, &dirs, &mut budget, &is_wanted);
+            give_back_memory();
+            let indexed = indexed.map(|vault| (vault, HeldDeletions::at_load(&path)));
+            // It goes through here, because this goes on also when nobody waits for it any more.
+            (indexed, load)
         })
-        .await??
+        .await?
+    };
+    let (vault_state, held_deletions) = match indexed {
+        Err(error) if error.is::<NotRegistered>() => return Ok(Loaded::Outdated),
+        indexed => indexed?,
     };
 
     // Loading takes a while, and the vault may have been removed or renamed since. Whoever
@@ -261,12 +314,7 @@ async fn load_and_insert(
     let mut watchers = vault_watchers.lock().await;
     {
         let mut state = state.write().await;
-        // A file that cannot be read says nothing about the vault.
-        let registered = GlobalConfig::load_from(&state.global_config_path)
-            .map_or(true, |config| {
-                registered_path(&config, vault_name).as_deref() == Some(vault_path)
-            });
-        if !registered {
+        if !is_registered(&state.global_config_path, vault_name, vault_path) {
             return Ok(Loaded::Outdated);
         }
         if state
@@ -338,7 +386,16 @@ async fn load_first(
             Err(error) => Some(error),
         };
         // Meanwhile, changes of the configuration leave this vault to this task.
-        match path_in_config(&config_path, vault_name).await {
+        let now = loop {
+            let now = path_in_config(&config_path, vault_name).await;
+            // Not to be loaded from where it is not any more, only because nobody can tell where
+            // it is.
+            if now.is_ok() || error.is_some() {
+                break now;
+            }
+            tokio::time::sleep(CONFIG_DEBOUNCE_WINDOW).await;
+        };
+        match now {
             Ok(Some(path)) if path != vault_path => {
                 problems.record_loading(vault_name);
                 vault_path = path;
@@ -393,6 +450,51 @@ async fn watch_live(
             Err(error)
         }
     }
+}
+
+/// To load a vault needs much memory for a moment, in many small pieces. The GNU library keeps
+/// those for later, and there is no later: this is several times what the daemon needs then.
+fn give_back_memory() {
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    // SAFETY: this may be called at any time and from any thread.
+    unsafe {
+        libc::malloc_trim(0);
+    }
+}
+
+/// A file that cannot be read says nothing about the vault.
+fn is_registered(config_path: &Path, vault_name: &str, vault_path: &Path) -> bool {
+    GlobalConfig::load_from(config_path).map_or(true, |config| {
+        registered_path(&config, vault_name).as_deref() == Some(vault_path)
+    })
+}
+
+/// The vault that is being loaded was removed, or has another folder now.
+#[derive(Debug, thiserror::Error)]
+#[error("the vault is not registered with this folder any more")]
+struct NotRegistered;
+
+/// How often a load looks at the configuration.
+const LOOK_INTERVAL: Duration = Duration::from_secs(1);
+
+/// To be asked again and again while a vault is loaded. `looked` says when it really looked.
+fn check_registered(
+    config_path: &Path,
+    vault_name: &str,
+    vault_path: &Path,
+    looked: &Cell<Option<Instant>>,
+) -> anyhow::Result<()> {
+    if looked.get().is_some_and(|at| at.elapsed() < LOOK_INTERVAL) {
+        return Ok(());
+    }
+    looked.set(Some(Instant::now()));
+    if is_registered(config_path, vault_name, vault_path) {
+        return Ok(());
+    }
+    // Saving empties the file first, and what was done so far may have taken minutes.
+    std::thread::sleep(CONFIG_DEBOUNCE_WINDOW);
+    let is_registered = is_registered(config_path, vault_name, vault_path);
+    is_registered.then_some(()).ok_or(NotRegistered.into())
 }
 
 fn registered_path(config: &GlobalConfig, vault_name: &str) -> Option<PathBuf> {
@@ -1018,6 +1120,7 @@ mod tests {
             ("GET", "/api/v/work/events"),
             ("POST", "/api/v/work/capture"),
             ("PUT", "/api/v/work/notes/New.md"),
+            ("POST", "/api/app/vaults/work/reindex"),
         ] {
             let request = Request::builder().method(method).uri(uri);
             let request = request.header("host", "localhost").body(Body::empty());
@@ -1138,6 +1241,231 @@ mod tests {
             assert!(state.read().await.vaults.is_empty(), "{change}");
             assert!(vault_watchers.lock().await.is_empty(), "{change}");
         }
+    }
+
+    /// Settings that hold up the load of a vault when its notes were read and are not indexed yet.
+    #[cfg(unix)]
+    struct HeldLoad(PathBuf);
+
+    #[cfg(unix)]
+    impl HeldLoad {
+        fn of(vault: &Path) -> Self {
+            use std::os::unix::ffi::OsStrExt;
+
+            let settings = vault.join(".notesmith/vault.toml");
+            fs::create_dir_all(settings.parent().unwrap()).unwrap();
+            let path = std::ffi::CString::new(settings.as_os_str().as_bytes()).unwrap();
+            // SAFETY: the path ends with a zero, and lives longer than the call.
+            assert_eq!(unsafe { libc::mkfifo(path.as_ptr(), 0o600) }, 0);
+            Self(settings)
+        }
+
+        /// Waits until the load is there. It goes on when the file is dropped.
+        async fn reached(self) -> fs::File {
+            tokio::task::spawn_blocking(move || {
+                let end = fs::OpenOptions::new().write(true).open(&self.0).unwrap();
+                fs::remove_file(&self.0).unwrap();
+                end
+            })
+            .await
+            .unwrap()
+        }
+    }
+
+    #[cfg(unix)]
+    fn start_loading(
+        state: &SharedAppState,
+        vault_watchers: &SharedVaultWatchers,
+        path: &Path,
+    ) -> JoinHandle<()> {
+        let (state, watchers, path) = (state.clone(), vault_watchers.clone(), path.to_path_buf());
+        tokio::spawn(async move {
+            let problems = state.read().await.vault_problems.clone();
+            problems.record_loading("work");
+            load_first(&state, &watchers, "work", path).await;
+        })
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_vault_that_is_removed_while_it_is_loaded_leaves_the_indexes_of_its_name_alone() {
+        use crate::{access::FromThisComputer, routes::vaults};
+
+        for is_added_again in [true, false] {
+            let temp_dir = tempfile::tempdir().unwrap();
+            let root = temp_dir.path();
+            let (config, state, vault_watchers) = unserved_vault(root);
+            let old = config.vaults["work"].path.clone();
+            let held = HeldLoad::of(&old);
+            let loading = start_loading(&state, &vault_watchers, &old);
+            let end = held.reached().await;
+
+            vaults::remove_vault(
+                Ok(FromThisComputer::assumed()),
+                State(state.clone()),
+                UrlPath("work".to_string()),
+                axum::extract::Query(serde_json::from_str("{}").unwrap()),
+            )
+            .await
+            .unwrap();
+            let new = root.join("vaults/new");
+            if is_added_again {
+                fs::create_dir_all(&new).unwrap();
+                fs::write(new.join("New.md"), "# New\n").unwrap();
+                let body = serde_json::json!({ "name": "work", "path": new });
+                // It does not wait for the drive of the other one.
+                let added = vaults::add_vault(
+                    FromThisComputer::assumed(),
+                    State(state.clone()),
+                    axum::Json(serde_json::from_value(body).unwrap()),
+                )
+                .await
+                .unwrap();
+                assert_eq!(added.0, 201);
+            }
+            drop(end);
+            loading.await.unwrap();
+
+            let state = state.read().await;
+            assert_eq!(state.vault_problems.message("work"), None);
+            if is_added_again {
+                let live = &state.vaults["work"];
+                assert_eq!(live.root, new);
+                let notes = live.cache.hashes_in_folder("work", "").unwrap();
+                assert_eq!(notes.into_keys().collect::<Vec<_>>(), ["New.md"]);
+                assert_eq!(live.search_index.search("new", 9).unwrap().len(), 1);
+                assert_eq!(live.search_index.search("note", 9).unwrap().len(), 0);
+            } else {
+                assert!(state.vaults.is_empty());
+                assert!(!state.dirs.cache_path_for_vault("work").unwrap().exists());
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn two_loads_of_one_name_do_not_change_its_indexes_together() {
+        let temp_dir = tempfile::tempdir().unwrap();
+        let (config, state, vault_watchers) = unserved_vault(temp_dir.path());
+        let path = config.vaults["work"].path.clone();
+        let loads = state.read().await.vault_problems.loads.clone();
+        let first = loads.begin("work", None).await;
+        let second = tokio::spawn({
+            let (state, vault_watchers) = (state.clone(), vault_watchers.clone());
+            async move { add_vault_live(&state, &vault_watchers, "work", &path).await }
+        });
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        assert!(!second.is_finished());
+        let cache = state.read().await.dirs.cache_path_for_vault("work");
+        assert!(!cache.unwrap().exists());
+        drop(first);
+        assert_eq!(second.await.unwrap().unwrap(), Loaded::Added);
+    }
+
+    /// As when the client of the request that adds a vault goes away.
+    #[tokio::test]
+    async fn a_load_that_nobody_waits_for_still_keeps_others_out_until_it_ends() {
+        let temp_dir = tempfile::tempdir().unwrap();
+        let root = temp_dir.path();
+        let (config, state, vault_watchers) = unserved_vault(root);
+        let path = config.vaults["work"].path.clone();
+        let loads = state.read().await.vault_problems.loads.clone();
+        let cache = lock_cache(root, "work");
+        let load = tokio::spawn({
+            let (state, vault_watchers) = (state.clone(), vault_watchers.clone());
+            async move { add_vault_live(&state, &vault_watchers, "work", &path).await }
+        });
+        let is_free = async || {
+            let next = loads.begin("work", None);
+            tokio::time::timeout(Duration::from_millis(200), next)
+                .await
+                .is_ok()
+        };
+        for _ in 0..200 {
+            if !is_free().await {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        load.abort();
+        assert!(load.await.unwrap_err().is_cancelled());
+        assert!(!is_free().await);
+        cache.execute_batch("ROLLBACK").unwrap();
+        let ended = async { while !is_free().await {} };
+        let ended = tokio::time::timeout(Duration::from_secs(60), ended).await;
+        ended.unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_vault_is_replaced_after_a_reindex_of_it_has_written() {
+        let temp_dir = tempfile::tempdir().unwrap();
+        let (mut config, state, vault_watchers) = unserved_vault(temp_dir.path());
+        let old = config.vaults["work"].path.clone();
+        add_vault_live(&state, &vault_watchers, "work", &old)
+            .await
+            .unwrap();
+        let cache = state.read().await.vaults["work"].cache.clone();
+        let new = temp_dir.path().join("vaults/new");
+        fs::create_dir(&new).unwrap();
+        fs::write(new.join("New.md"), "# New\n").unwrap();
+        config.vaults.get_mut("work").unwrap().path = new.clone();
+        let config_path = state.read().await.global_config_path.clone();
+        config.save_to(&config_path).unwrap();
+
+        // As the route does it.
+        let follower = crate::changed_folders::Follower::new(&state, "work").await;
+        let follower = follower.unwrap();
+        let (is_writing, wait) = tokio::sync::oneshot::channel();
+        let (go_on, may_go_on) = std::sync::mpsc::channel::<()>();
+        let reindex = std::thread::spawn(move || {
+            let writing = follower.writing().unwrap();
+            is_writing.send(()).unwrap();
+            may_go_on.recv().unwrap();
+            cache.reindex("work", &[]).unwrap();
+            drop(writing);
+        });
+        wait.await.unwrap();
+        let replacing = tokio::spawn({
+            let (state, vault_watchers) = (state.clone(), vault_watchers.clone());
+            async move { add_vault_live(&state, &vault_watchers, "work", &new).await }
+        });
+        tokio::time::sleep(REPLACE_WAIT + Duration::from_millis(500)).await;
+        assert!(!replacing.is_finished());
+        go_on.send(()).unwrap();
+        assert_eq!(replacing.await.unwrap().unwrap(), Loaded::Added);
+        reindex.join().unwrap();
+        let state = state.read().await;
+        let notes = state.vaults["work"].cache.hashes_in_folder("work", "");
+        assert_eq!(notes.unwrap().into_keys().collect::<Vec<_>>(), ["New.md"]);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_note_that_changes_while_its_vault_is_loaded_is_found_by_its_new_words() {
+        let temp_dir = tempfile::tempdir().unwrap();
+        let (config, state, vault_watchers) = unserved_vault(temp_dir.path());
+        let path = config.vaults["work"].path.clone();
+        let note = path.join("Note.md");
+        fs::write(&note, "alder\n").unwrap();
+        let held = HeldLoad::of(&path);
+        let loading = start_loading(&state, &vault_watchers, &path);
+        let end = held.reached().await;
+        // Neither the size nor the time of the note tells it, as after a move or a sync.
+        let time = fs::metadata(&note).unwrap().modified().unwrap();
+        fs::write(&note, "birch\n").unwrap();
+        let file = fs::OpenOptions::new().write(true).open(&note).unwrap();
+        file.set_modified(time).unwrap();
+        drop(end);
+        loading.await.unwrap();
+
+        let index = state.read().await.vaults["work"].search_index.clone();
+        for _ in 0..600 {
+            if !index.search("birch", 9).unwrap().is_empty() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        assert_eq!(index.search("birch", 9).unwrap().len(), 1);
+        assert_eq!(index.search("alder", 9).unwrap().len(), 0);
     }
 
     #[tokio::test]
@@ -1520,7 +1848,7 @@ mod tests {
         );
         let answer = async { sender.send(Some(Ok(()))).unwrap() };
         let (reindexed, ()) = tokio::join!(biased; reindex, answer);
-        assert_eq!(reindexed.unwrap_err().0, 503);
+        assert_eq!(reindexed.unwrap_err().status(), 503);
         assert_eq!(indexed(&state).await, 1);
     }
 

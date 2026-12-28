@@ -17,12 +17,19 @@ use notesmith_git::HeldDeletions;
 use notesmith_index::VaultCache;
 use rusqlite::{Connection, OpenFlags};
 use tokio::{
-    sync::watch,
+    sync::{OwnedMutexGuard, OwnedSemaphorePermit, Semaphore, watch},
     time::{Instant, timeout_at},
 };
 
 /// How long a folder has to answer. A disk that sleeps needs some seconds to start.
 const ANSWER_TIME: Duration = Duration::from_secs(10);
+
+/// How many large vaults are loaded at the same time.
+const LARGE_LOADS: usize = 2;
+
+/// How many bytes of notes make a vault a large one. To load it takes some seconds, and several
+/// times as much memory.
+const LARGE_VAULT: u64 = 8 * 1024 * 1024;
 
 /// Why a folder cannot be used as a vault now, as text for the user.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -236,8 +243,60 @@ pub struct VaultProblems {
     checks: Arc<Mutex<HashMap<String, RunningCheck>>>,
     /// For the vaults that are served.
     held_deletions: Arc<Mutex<HashMap<String, HeldDeletions>>>,
+    pub(crate) loads: Loads,
     #[cfg(test)]
     pub(crate) answer_time: Option<Duration>,
+}
+
+/// Keeps the loads of vaults apart.
+#[derive(Debug, Clone)]
+pub(crate) struct Loads {
+    /// By the name, which the indexes belong to, whatever folder they are for.
+    names: Arc<Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>>,
+    large: Arc<Semaphore>,
+}
+
+impl Default for Loads {
+    fn default() -> Self {
+        Self {
+            names: Arc::default(),
+            large: Arc::new(Semaphore::new(LARGE_LOADS)),
+        }
+    }
+}
+
+/// To be kept until the vault is loaded.
+pub(crate) struct Load {
+    _name: OwnedMutexGuard<()>,
+    _memory: Option<OwnedSemaphorePermit>,
+}
+
+impl Loads {
+    /// Large vaults wait for each other before their notes are read, because of the memory that
+    /// they need. Small ones do not wait for them.
+    pub(crate) async fn memory(&self, size: u64) -> Option<OwnedSemaphorePermit> {
+        if size < LARGE_VAULT {
+            return None;
+        }
+        self.large.clone().acquire_owned().await.ok()
+    }
+
+    /// Waits until no other load changes the indexes of this name. Whoever has the name does not
+    /// wait for memory any more, so this ends.
+    pub(crate) async fn begin(
+        &self,
+        vault_name: &str,
+        memory: Option<OwnedSemaphorePermit>,
+    ) -> Load {
+        let name = lock(&self.names)
+            .entry(vault_name.to_string())
+            .or_default()
+            .clone();
+        Load {
+            _name: name.lock_owned().await,
+            _memory: memory,
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -843,5 +902,19 @@ mod tests {
         }
         let problem = checked.unwrap_err().to_string();
         assert!(problem.contains("cannot be read"), "{problem}");
+    }
+
+    #[tokio::test]
+    async fn large_vaults_wait_for_each_other_and_small_ones_do_not() {
+        let loads = Loads::default();
+        let first = loads.memory(LARGE_VAULT).await;
+        let _second = loads.memory(LARGE_VAULT).await;
+        let mut third = std::pin::pin!(loads.memory(LARGE_VAULT));
+        let waits = Duration::from_millis(200);
+        assert!(tokio::time::timeout(waits, &mut third).await.is_err());
+        let small = tokio::time::timeout(waits, loads.memory(LARGE_VAULT - 1)).await;
+        assert!(small.is_ok());
+        drop(first);
+        assert!(tokio::time::timeout(waits, third).await.is_ok());
     }
 }
