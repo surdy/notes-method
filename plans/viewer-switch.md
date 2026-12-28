@@ -137,7 +137,7 @@ POST /api/v/{vault}/tasks/toggle           // the route of today
 - A click on an open status asks for `done`, one on a done status for `todo`. These two names stay whatever `[task_statuses]` says.
 - Errors of the page: 400 for a path that is not allowed, 403 `note_not_readable`, 404 for no such note or vault, 503 with `error` and `message` if the vault cannot be read (`vault_unavailable`) or if
   too many pages are being made or this one takes too long (`too_many_pages`, with `Retry-After`).
-- Errors of the click, besides 409 and those of today: 403 `note_is_link`, `note_outside_vault` and `note_read_only`, 422 for a status that cannot be in a box, 503 `too_many_pages`. Nothing is written with any of them.
+- Errors of the click, besides 409 and those of today: 403 `note_is_link`, `note_outside_vault` and `note_read_only`, 422 for a status that cannot be in a box, 503 `too_many_pages`. Nothing is written with any of them. Right before the new file takes the place of the old one, a click looks again whether the note is still no link and in the vault, and then either it begins to save or the 503 was first: one state decides both. After that the answer waits for the result. Another program can still put a link there in the moment between the look and the change.
 - A click changes the character in the box, and then the note is saved as after any toggle of today, so `updated` in its properties changes too. The `hash` of the answer is that of what was
   written. The places of tasks can be other ones by then, so the page has to be loaded again.
 - `task` is new beside `task_hash`. The daemon checks it inside of `change_note` (`vault/src/change_note.rs:13`), so on the text that it is about to replace, and again on each new try:
@@ -364,7 +364,7 @@ would need docs and a way out, and it lets both pages run in the same tests. It 
 - **Numbers in dashboards change**: more tasks, some fewer, other ids and lines. It is approved, but somebody will be surprised. The release note has to be at the top, not in a list.
 - **Speed**: a page can now have the text of many notes. A normal one is short. Not measured: DOMPurify with many parts, the list of files on slow drives, two parsers for each note until #326.
 - **Memory**: a page may be 128 MiB, and a browser needs many times that. The daemon asks for less: 16 MiB for a note, 16 MiB for its page and 32 MiB for the answer. Beyond it the note is shown as text.
-  Of 20 kinds of notes of 16 MiB, none took more than 0.7 s, and most were refused for their number of lines or parts. Embedded notes can add up to 4 s (`examples/vault.rs`). So the daemon makes four pages at once, and a request gives up
+  Of 20 kinds of notes of 16 MiB, none took more than 0.7 s, and most were refused for their number of lines or parts. Embedded notes can add up to 4 s (`examples/vault.rs`). So the daemon makes four pages at once, at most two of one vault, and a request gives up
   after 20 s of waiting and 30 s of work. What this does to the memory of a browser is for step 6.
 - **WebKitGTK** is tried by hand only.
 - **View and copy differ** until #327, and **links and embeds may disagree** until #326. Both should follow soon.

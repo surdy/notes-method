@@ -1,4 +1,4 @@
-use std::time::Duration;
+use std::{collections::BTreeMap, sync::Mutex, time::Duration};
 
 use axum::{
     extract::{Path, State},
@@ -19,6 +19,8 @@ use crate::{
 static PAGES: Workers = Workers {
     name: "note-page",
     most: Semaphore::const_new(4),
+    most_of_one: 2,
+    of_one: Mutex::new(BTreeMap::new()),
     longest_wait: Duration::from_secs(20),
     longest_work: Duration::from_secs(30),
 };
@@ -44,6 +46,7 @@ pub async fn get_note_page(
     is_allowed.map_err(|error| note_error(error).into_response())?;
     let list = files.list(&root).await;
     let files = list.map_err(|error| vault_unavailable(error.to_string()).into_response())?;
+    let turns_of = vault_name.clone();
     let page = NotePage {
         vault: vault_name,
         root,
@@ -52,7 +55,7 @@ pub async fn get_note_page(
         statuses,
         strict_line_breaks: config.editor.strict_line_breaks,
     };
-    let json = PAGES.run(move || page.make()).await?;
+    let json = PAGES.run(&turns_of, move |_| page.make()).await?;
     let json = json.map_err(|error| note_error(error).into_response())?;
     let headers = [
         (

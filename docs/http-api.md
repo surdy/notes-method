@@ -459,7 +459,7 @@ That is so for notes of more than 16 MiB or 100,000 tasks, and for pages of more
 - `400` — the path is not allowed, see [Note paths](#note-paths)
 - `403` — `note_not_readable`
 - `404` — vault or note not found
-- `503` — the vault cannot be read now (`vault_unavailable`), or too many pages are being made at once or this one takes too long (`too_many_pages`, with `Retry-After`)
+- `503` — the vault cannot be read now (`vault_unavailable`), or too many pages are being made at once, in all or of this vault, or this one takes too long (`too_many_pages`, with `Retry-After`)
 
 ### `GET /api/v/{vault}/file/{path...}?k={proof}`
 
@@ -1372,7 +1372,7 @@ Give a task another status. The daemon changes the character in its box and runs
 - `404` — note not found, or no task with this hash in it
 - `409` — by hash: more than one task has it (collision). By place: `note_changed`, the file is not the one that the page was made from. In both: the note was saved again each time the change was tried; `error` says which
 - `422` — invalid status, one that cannot be in a box, or not exactly one of `task_hash` and `task`
-- `503` — by place: `too_many_pages`, with `Retry-After`
+- `503` — by place: `too_many_pages`, with `Retry-After`: too many changes are being made at once, in all or in this vault, or this one has not begun to save the note after 30 seconds. It is given up then. Once it saves, the answer waits for the result, however slow the drive is
 
 ---
 

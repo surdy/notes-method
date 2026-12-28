@@ -6,18 +6,24 @@ use axum::{
 };
 use notesmith_core::VaultPath;
 use notesmith_tasks::{AddTaskOptions, ToggleError, add_task, toggle_task};
-use notesmith_vault::{NativeVaultEngine, NotToggled, TaskPlace, apply_save_pipeline, toggle_at};
+use notesmith_vault::{NotToggled, TaskPlace, apply_save_pipeline, toggle_at};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::{collections::HashMap, time::Duration};
+use std::{
+    collections::{BTreeMap, HashMap},
+    sync::Mutex,
+    time::Duration,
+};
 use tokio::sync::Semaphore;
 
 use crate::events::{self, EventType, VaultEvent};
 use crate::note_page::{NotChangeable, may_be_changed};
-use crate::off_thread::Workers;
+use crate::off_thread::{Waiting, Workers};
 use crate::server::{SharedAppState, VaultState};
 
-use super::helpers::{WriteNoteResponse, change_note, internal_error, note_error, vault};
+use super::helpers::{
+    WriteNoteResponse, change_note, change_note_if, internal_error, note_error, vault,
+};
 
 #[derive(Debug, Deserialize)]
 pub struct TaskFilters {
@@ -256,6 +262,8 @@ pub struct ToggleTaskRequest {
 static CHANGES: Workers = Workers {
     name: "task-change",
     most: Semaphore::const_new(4),
+    most_of_one: 2,
+    of_one: Mutex::new(BTreeMap::new()),
     longest_wait: Duration::from_secs(20),
     longest_work: Duration::from_secs(30),
 };
@@ -282,14 +290,16 @@ pub async fn toggle_task_status(
             // A change of the vaults would wait for it, and every other request for that.
             drop(state);
             // Whoever asked may be gone when it is done, and others have to hear of it all the same.
-            let change = move || {
-                let changed = toggle_by_place(&root, &note_path, &task, new_status)?;
+            let turns_of = vault_name.clone();
+            let change = move |waiting: &Waiting| {
+                let changed = toggle_by_place(&root, &note_path, &task, new_status, waiting)?;
                 let event =
                     VaultEvent::new(&vault_name, EventType::TaskUpdated, note_path.as_str());
                 events::emit(&sender, &buffer, event);
                 Ok(changed)
             };
-            let changed: Result<_, (StatusCode, Json<Value>)> = CHANGES.run(change).await?;
+            let changed: Result<_, (StatusCode, Json<Value>)> =
+                CHANGES.run(&turns_of, change).await?;
             return Ok(Json(changed.map_err(IntoResponse::into_response)?));
         }
         _ => {
@@ -327,11 +337,27 @@ fn toggle_by_hash(
 
 /// The task has to be where the page had it, in the text that is replaced. So this is asked again if somebody
 /// saves the note meanwhile.
+///
+/// Whether the note is still no link and in the vault, and then `waiting`, is asked right before the new text takes the place of
+/// the old one.
 fn toggle_by_place(
     root: &std::path::Path,
     note_path: &VaultPath,
     task: &TaskPlace,
     new_status: char,
+    waiting: &Waiting,
+) -> Result<WriteNoteResponse, (StatusCode, Json<Value>)> {
+    toggle_by_place_with(root, note_path, task, new_status, waiting, || ())
+}
+
+/// [`toggle_by_place`], which calls `between` when the new text is made.
+fn toggle_by_place_with(
+    root: &std::path::Path,
+    note_path: &VaultPath,
+    task: &TaskPlace,
+    new_status: char,
+    waiting: &Waiting,
+    mut between: impl FnMut(),
 ) -> Result<WriteNoteResponse, (StatusCode, Json<Value>)> {
     let error = |status, code: &str, error: &dyn std::fmt::Display| {
         let body =
@@ -347,14 +373,28 @@ fn toggle_by_place(
     };
     // Before the note is read, because a pipe with its name would never end.
     is_allowed()?;
-    change_note(&NativeVaultEngine, root, note_path, |note| {
-        is_allowed()?;
+    let change = |note: &str| {
         let changed = toggle_at(note, task, new_status).map_err(|reason| match reason {
             NotToggled::Changed => error(StatusCode::CONFLICT, "note_changed", &reason),
             NotToggled::NotInBox(_) => unprocessable(&reason.to_string()),
         })?;
+        between();
         Ok(apply_save_pipeline(&changed))
-    })
+    };
+    let may_save = || {
+        is_allowed()?;
+        // Last, because the request waits for whatever comes after it.
+        if waiting.may_change() {
+            return Ok(());
+        }
+        let reason = "the change took too long and was given up";
+        Err(error(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "too_many_pages",
+            &reason,
+        ))
+    };
+    change_note_if(root, note_path, change, may_save)
 }
 
 fn unprocessable(error: &str) -> (StatusCode, Json<Value>) {
@@ -378,4 +418,100 @@ fn validate_due_string(s: &str) -> Result<String, String> {
 
 fn escape_sql_char(ch: char) -> String {
     ch.to_string().replace('\'', "''")
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use std::{fs, os::unix::fs::symlink, path::Path};
+
+    use super::*;
+
+    const NOTE: &str = "- [ ] a\n";
+
+    fn click(root: &Path, waiting: &Waiting) -> Result<WriteNoteResponse, (u16, String)> {
+        click_with(root, waiting, || ())
+    }
+
+    /// A click on the only task of `sub/n.md`. `between` runs when its text is read, but the new one is not saved.
+    fn click_with(
+        root: &Path,
+        waiting: &Waiting,
+        between: impl FnMut(),
+    ) -> Result<WriteNoteResponse, (u16, String)> {
+        let task = TaskPlace {
+            mark: 3,
+            hash: notesmith_tasks::task_content_hash(NOTE),
+            alike: 1,
+            note_hash: blake3::hash(NOTE.as_bytes()).to_hex().to_string(),
+        };
+        let changed = toggle_by_place_with(root, &"sub/n.md".into(), &task, 'x', waiting, between);
+        changed.map_err(|(status, Json(body))| {
+            (status.as_u16(), body["error"].as_str().unwrap().to_string())
+        })
+    }
+
+    /// The folder of a vault, and one outside, both with the same note.
+    fn folders() -> tempfile::TempDir {
+        let dir = tempfile::tempdir().unwrap();
+        for folder in ["vault/sub", "far"] {
+            fs::create_dir_all(dir.path().join(folder)).unwrap();
+            fs::write(dir.path().join(folder).join("n.md"), NOTE).unwrap();
+        }
+        dir
+    }
+
+    #[test]
+    fn a_place_that_becomes_a_link_meanwhile_is_not_written_to() {
+        for (at, to, reason) in [
+            ("vault/sub", "far", "note_outside_vault"),
+            ("vault/sub/n.md", "far/n.md", "note_is_link"),
+        ] {
+            let dir = folders();
+            let [at, to] = [at, to].map(|it| dir.path().join(it));
+            let mut is_first = true;
+            let text = |path: &Path| fs::read_to_string(path).unwrap();
+            let refused = click_with(&dir.path().join("vault"), &Waiting::default(), || {
+                if std::mem::take(&mut is_first) {
+                    fs::rename(&at, dir.path().join("old")).unwrap();
+                    symlink(&to, &at).unwrap();
+                }
+            });
+            assert_eq!(refused.unwrap_err(), (403, reason.to_string()));
+            let far = dir.path().join("far");
+            assert_eq!(text(&far.join("n.md")), NOTE);
+            assert_eq!(fs::read_dir(far).unwrap().count(), 1);
+            assert!(at.is_symlink());
+        }
+    }
+
+    /// Whoever holds up the save, here by the lock of the folder, holds it up for two seconds at most.
+    #[tokio::test]
+    async fn no_click_is_saved_after_the_answer_that_it_takes_too_long() {
+        static WORKERS: Workers = Workers {
+            name: "test",
+            most: Semaphore::const_new(1),
+            most_of_one: 1,
+            of_one: Mutex::new(BTreeMap::new()),
+            longest_wait: Duration::from_secs(20),
+            longest_work: Duration::from_millis(200),
+        };
+        let dir = folders();
+        let root = dir.path().join("vault");
+        let note = root.join("sub/n.md");
+        let run = async || {
+            let root = root.clone();
+            let work = move |waiting: &Waiting| click(&root, waiting).map(drop);
+            WORKERS.run("vault", work).await.map_err(|it| it.status())
+        };
+        let folder = fs::File::open(root.join("sub")).unwrap();
+        folder.lock().unwrap();
+        assert_eq!(run().await, Err(StatusCode::SERVICE_UNAVAILABLE));
+        drop(folder);
+        // The turn is given back when the work has ended.
+        drop(WORKERS.most.acquire().await.unwrap());
+        assert_eq!(fs::read_to_string(&note).unwrap(), NOTE);
+        assert_eq!(fs::read_dir(root.join("sub")).unwrap().count(), 1);
+        assert_eq!(run().await, Ok(Ok(())));
+        assert!(fs::read_to_string(&note).unwrap().contains("- [x] a"));
+    }
 }

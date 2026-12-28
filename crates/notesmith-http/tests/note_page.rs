@@ -460,6 +460,46 @@ async fn slow_pages_hold_up_nothing_else() {
     }
 }
 
+/// The same for clicks, on a note that takes long to read, more than are done at once.
+#[tokio::test(flavor = "multi_thread")]
+async fn slow_clicks_hold_up_nothing_else() {
+    let text = format!("- [ ] a\n\n{}", "[x] [ *a* ".repeat(40_000));
+    let server = Arc::new(Server::start(&[("n.md", "- [ ] a\n"), ("slow.md", &text)]).await);
+    let click = json!({
+        "note_path": "slow.md",
+        "task": {
+            "mark": 3,
+            "hash": notesmith_tasks::task_content_hash("- [ ] a"),
+            // The note is read as a whole before it is found out that there is only one.
+            "alike": 2,
+            "note_hash": hash(&text),
+        },
+        "status": "done",
+    });
+    let clicks: Vec<_> = (0..8)
+        .map(|_| {
+            let (server, click) = (server.clone(), click.clone());
+            tokio::spawn(async move { server.post(&click).await.status() })
+        })
+        .collect();
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    let mut count = 0;
+    while !clicks.iter().any(|click| click.is_finished()) {
+        let address = format!("{}/api/v/vault/notes/n.md", server.address);
+        let answer = server.client.get(address).send().await.unwrap();
+        assert_eq!(answer.status(), StatusCode::OK);
+        // A change of the vaults waits for the lock of the state.
+        let lock = tokio::time::timeout(Duration::from_secs(5), server.state.write()).await;
+        drop(lock.expect("a click holds the lock"));
+        count += 1;
+    }
+    assert!(count > 1, "a click held the lock until it was done");
+    for click in clicks {
+        assert_eq!(click.await.unwrap(), StatusCode::CONFLICT);
+    }
+    assert_eq!(server.text("slow.md"), text);
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_click_changes_the_task_and_saves_the_note_as_before() {
     let server = Server::start(&[("n.md", NOTE), ("sub/other.md", ""), ("p q.png", "")]).await;
