@@ -117,14 +117,26 @@ The new route reads the file **once**, parses it once, and gives that one `Docum
 
 ```
 GET /api/v/{vault}/page/{path}
-{ "parts": [{"file", "frame", "html"}, …], "key": "…", "hash": "<of the whole file>",
-  "tasks": [{"mark": 120, "hash": "…", "alike": 1, "status_char": "/", "group": "open"}, …] }
-or { "refused": "too much HTML" }          // The app shows the source as text, as today.
+200 { "parts": [{"file": "a.md", "frame": "", "html": "…"}, …], "key": "0123456789abcdef", "hash": "<of the whole file>",
+      "tasks": [{"mark": 120, "hash": "…", "alike": 1, "status_char": "/", "group": "open"}, …] }
+200 { "refused": "the page of the note would be too long" }   // The app shows the source as text, as today.
 
 POST /api/v/{vault}/tasks/toggle           // the route of today
-{ "note_path", "task": {"mark": 120, "hash": "…", "alike": 1, "note_hash": "<of the whole file>"}, "status": "done" }
+{ "note_path": "a.md", "task": {"mark": 120, "hash": "…", "alike": 1, "note_hash": "<of the whole file>"}, "status": "done" }
+200 { "path": "a.md", "hash": "<of the whole file now>" }
+409 { "error": "note_changed", "message": "…", "path": "a.md" }
 ```
 
+- `key` has 16 digits, `0` to `9` and `a` to `f`. On the page it is in `data-ns-part="{key} {number}"` and `data-ns-mark="{key} {mark}"`, both numbers decimal. `mark` counts bytes of the
+  file, from its start and with the properties. `hash` and `note_hash` are BLAKE3 in 64 digits. `group` is `open` or `done`.
+- `file` is the path as it is on the disk, letter by letter, so it can be compared with the paths of events. That of the first part is the one that was asked for. Pictures, sounds and films have
+  `/api/v/{vault}/file/{path}` as their address, with the vault as `encodeURIComponent` writes it.
+- `refused` is the end of a sentence that starts with "This note is shown as text, because".
+- `tasks` is empty if no click could change the note, because it is a link or lies in a folder that is a link out of the vault.
+- A click on an open status asks for `done`, one on a done status for `todo`. These two names stay whatever `[task_statuses]` says.
+- Errors of the page: 400 for a path that is not allowed, 403 `note_not_readable`, 404 for no such note or vault, 503 with `error` and `message` if the vault cannot be read (`vault_unavailable`) or if
+  too many pages are being made or this one takes too long (`too_many_pages`, with `Retry-After`).
+- Errors of the click, besides 409 and those of today: 403 `note_is_link`, `note_outside_vault` and `note_read_only`, 422 for a status that cannot be in a box, 503 `too_many_pages`. Nothing is written with any of them.
 - `task` is new beside `task_hash`. The daemon checks it inside of `change_note` (`vault/src/change_note.rs:13`), so on the text that it is about to replace, and again on each new try:
   1. **The hash of the whole file** has to be the one that the page was made from. Without this, two equal tasks could be mixed up: with `# A`, `- [ ] pay`, `# B`, `- [ ] pay`, and A and B swapped on disk, place, line and
      `alike` are all the same, and the click would change the other one.
