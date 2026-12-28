@@ -44,7 +44,7 @@ pub struct Part {
   character in the box, in bytes from the start of the file (`PlacedTask::mark.start`). Embedded notes have none.
 - **Why attributes and not "the n-th box"**: a footnote with a task is shown at the end, one that nobody refers to is not shown, and the cleaner
   can take a box out of a `select`. So the order on the page is not that of the note.
-- **A note cannot write either of them.** Both go into `DATA` (`ofm/src/clean.rs:107`), so the cleaner drops them from the note's HTML. The key is drawn by
+- **A note cannot write either of them.** In a page in parts the cleaner drops every attribute that starts with `data-ns-` from the note's HTML (`DATA_START` in `ofm/src/clean.rs`). With `write` they stay. The key is drawn by
   the daemon for each page. It is the second lock, as today's key is.
 - `write` never writes these attributes.
 
