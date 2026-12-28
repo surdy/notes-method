@@ -60,6 +60,8 @@ What counts as a task will be **as in Obsidian**. This is a change from Notesmit
 
 Notesmith's own statuses and inline fields, `[key:: value]`, stay. In the reading view a click does what it does today: `[/]` becomes done, and what is done or cancelled becomes open. Obsidian does not have those. Only a field that is really something else no longer counts, such as the link `[[a:: b]]`, or `\[a:: b]`, where the backslash says that it is text.
 
+**How a task looks:** the bullet or the number of the list is before the box, as in Notesmith today. Obsidian shows only the box.
+
 ## Why these were chosen
 
 Three questions decided. Can a note from somebody else do harm? Does copying Obsidian here help anybody? And what is lost for a normal note?

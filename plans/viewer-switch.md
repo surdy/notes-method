@@ -321,8 +321,9 @@ All styles of a note are in `NoteViewer.svelte:233-508`; themes only set tokens 
 | `.embed`, `.embed-link` | `.internal-embed`, `.embed-title`, `.markdown-embed-content` | new: a line at the left, the title as a link to the note |
 | `img.embed-image` | `.image-embed img` | `width` of `![[a.png\|300]]` works |
 | – | `.file-embed`, `.mod-empty`, `.mod-generic`, `.pdf-embed` | new: card |
-| `li` with `input` | `.task-list-item`, `.contains-task-list`, `data-task` | no bullet, as today |
+| `li` with `input` | `.task-list-item`, `.contains-task-list`, `data-task` | the bullet before the box stays, as today (decided) |
 | `mark`, tables, code, quotes, lists | the same elements | tables get a box that scrolls |
+| – | `mark[data-highlight]` | new: six colours, from those of the theme. Without a name it looks as today |
 | tags as text | `a.tag` | looks like a link; what a click does is for #326. Until then nothing |
 | – | `.footnotes`, `.footnote-ref`, `.footnote-backref` | small |
 | – | `.math`, `.mermaid` | as code |
