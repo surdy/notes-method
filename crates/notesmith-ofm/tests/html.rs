@@ -2121,6 +2121,11 @@ fn values_are_judged_without_white_space_around_them() {
         assert_eq!(
             page,
             format!("<p dir=\"auto\">a {expected}</p>"),
+            "{source:?}"
+        );
+    }
+}
+
 /// It ends at the first `-->`, also in what the writer wrote, where that is `--&gt;`. Captured, but not in the corpus yet.
 #[test]
 fn comments_that_go_on_over_blank_lines() {
