@@ -32,7 +32,7 @@ Note paths are relative to the vault, with `/` between folders. The daemon answe
 - into `.notesmith`, `.obsidian` or `.git`;
 - of a note to create, replace, move or delete, when its name does not end in `.md`.
 
-The answer is the same whether or not such a file exists. Paths that come from a template, a routing rule or a setting are checked in the same way. Lookups in the index, such as `related`, answer `404` instead. Symbolic links inside the vault are followed; for [pictures, sounds and films](#get-apivvaultfilepath) there are more rules.
+The answer is the same whether or not such a file exists. Paths that come from a template, a routing rule or a setting are checked in the same way. Lookups in the index, such as `related`, answer `404` instead. Symbolic links inside the vault are followed; for [pictures, sounds and films](#get-apivvaultfilepathkproof) there are more rules.
 
 ```json
 { "error": "Invalid path \"../a.md\": it must stay inside the vault folder" }
@@ -165,6 +165,7 @@ Returns server capabilities and deployment mode. Used by the frontend to determi
   "restart_required_fields": ["daemon.bind"],
   "folder_picker": false,
   "vaults_root": null,
+  "note_page": 1,
   "add_vault_refusal": null,
   "delete_vault_files_refusal": null,
   "embeddings": {
@@ -177,6 +178,8 @@ Returns server capabilities and deployment mode. Used by the frontend to determi
   }
 }
 ```
+
+`note_page` says that the daemon has [notes in parts](#get-apivvaultpagepath) and takes `task` in [`tasks/toggle`](#post-apivvaulttaskstoggle). Older daemons do not have the entry.
 
 `add_vault_refusal` is the reason why `POST /api/app/vaults` would refuse this client, as text to show, or `null`. `delete_vault_files_refusal` is the same for `DELETE /api/app/vaults/{name}?delete_files=true`.
 
@@ -415,6 +418,48 @@ HTML in the note is passed through as it is, script included. A client that puts
 
 **Errors:**
 - `404` — vault or note not found
+
+### `GET /api/v/{vault}/page/{path...}`
+
+Get a note as HTML in parts, as Obsidian would show it: the note itself, and each note that is embedded in it. The app does not use this route yet.
+
+**Response:** `200 OK`
+```json
+{
+  "parts": [
+    { "file": "Plan.md", "frame": "", "html": "<p dir=\"auto\">… <span … data-ns-part=\"0123456789abcdef 1\"></span></p>" },
+    { "file": "Sub/Costs.md", "frame": "<div …><div class=\"markdown-preview-view …\"></div></div>", "html": "…" }
+  ],
+  "key": "0123456789abcdef",
+  "hash": "ef456...",
+  "tasks": [
+    { "mark": 120, "hash": "abc123...", "alike": 1, "status_char": "/", "group": "open" }
+  ]
+}
+```
+
+- **Read each `frame` and each `html` alone**, as a fragment, and put the trees together. Joined as text, one part can end elements of another. The first part is the note. Each other part belongs into the empty `span` with `data-ns-part="{key} {number}"`: first its `frame`, and then its `html` into the empty `.markdown-preview-view` of that. A card, such as that of a PDF file, has only a `frame`.
+- `key` is another random one in each answer, so nothing in a note can pass for a part or a task.
+- `file` is the path in the vault as it is on the disk. Links in a part start from there.
+- `hash` is the blake3 hash of the whole file.
+- `tasks` has all tasks of the note itself, also those in quotes and numbered lists. `mark` is the place of the character in the box, in bytes from the start of the file, and the checkbox has `data-ns-mark="{key} {mark}"`. `hash` is that of the line, and `alike` says how many tasks have such a line. `group` goes by [`[task_statuses]`](vault-configuration.md). To change a task, send its place to [`tasks/toggle`](#post-apivvaulttaskstoggle). The list is empty for a note that cannot be changed in that way: one that is a symbolic link, or lies in a folder that is a link out of the vault.
+- Pictures, sounds and films have an address of the [file route](#get-apivvaultfilepathkproof), without a host and with its proof. It is good until the daemon ends, so a page from before a restart has to be asked for again.
+- HTML of the note is on the page only as far as it cannot run a script or change the page around it. A client should not rely on that alone if it does not know the daemon.
+- **An embedded note is only read if it really lies in the vault** and is not hidden. A symbolic link to a note elsewhere is a card with its name. The note that is asked for can be such a link.
+
+If the page would be too large, the answer is `200 OK` with the reason, which is the end of a sentence:
+
+```json
+{ "refused": "the page of the note would be too long" }
+```
+
+That is so for notes of more than 16 MiB or 100,000 tasks, and for pages of more than 16 MiB. A page shows at most 5,000 parts and reads at most 64 MiB of embedded notes in five seconds. What is beyond that has only its name.
+
+**Errors:**
+- `400` — the path is not allowed, see [Note paths](#note-paths)
+- `403` — `note_not_readable`
+- `404` — vault or note not found
+- `503` — the vault cannot be read now (`vault_unavailable`), or too many pages are being made at once or this one takes too long (`too_many_pages`, with `Retry-After`)
 
 ### `GET /api/v/{vault}/file/{path...}?k={proof}`
 
@@ -1292,9 +1337,9 @@ Only `note_path` and `description` are required. `fields` is an optional object 
 
 ### `POST /api/v/{vault}/tasks/toggle`
 
-Toggle a task to a new status using its content hash (blake3 of the raw task line). The engine finds the matching line, rewrites its checkbox marker in place, and runs the save pipeline.
+Give a task another status. The daemon changes the character in its box and runs the save pipeline. The task is named in one of two ways.
 
-**Request body:**
+**By the hash of its line** (blake3 of the raw line), as lists have it:
 ```json
 {
   "note_path": "Projects/Migration to v2.md",
@@ -1303,17 +1348,31 @@ Toggle a task to a new status using its content hash (blake3 of the raw task lin
 }
 ```
 
+**By its place**, as a [page in parts](#get-apivvaultpagepath) has it. `note_hash` is the `hash` of that page, and the other three are those of the task. It works for all tasks of the page, also if several have the same line, but only as long as nobody has changed the file.
+```json
+{
+  "note_path": "Projects/Migration to v2.md",
+  "task": { "mark": 120, "hash": "abc123...", "alike": 1, "note_hash": "ef456..." },
+  "status": "done"
+}
+```
+
 `status` is one of the names that the list takes, or the character. It is the preferred field name. The server still accepts `new_status` for older clients.
 
 **Response:** `200 OK`
 ```json
-{ "path": "Projects/Migration to v2.md", "hash": "ef456..." }
+{ "path": "Projects/Migration to v2.md", "hash": "0a1b2c..." }
 ```
 
-**Errors:**
-- `404` — task hash not found in the note
-- `409` — hash matches more than one task (collision), or the note was saved again each time the change was tried; `error` says which
-- `422` — invalid status string
+`hash` is that of the saved file. Places of tasks from before are no longer right, so get the page again.
+
+**Errors:** nothing is written with any of them.
+- `400` — the path is not allowed, see [Note paths](#note-paths)
+- `403` — `note_read_only`; by place also `note_is_link` and `note_outside_vault`, because a note that is a symbolic link, or in a folder that leads out of the vault, is not changed in this way
+- `404` — note not found, or no task with this hash in it
+- `409` — by hash: more than one task has it (collision). By place: `note_changed`, the file is not the one that the page was made from. In both: the note was saved again each time the change was tried; `error` says which
+- `422` — invalid status, one that cannot be in a box, or not exactly one of `task_hash` and `task`
+- `503` — by place: `too_many_pages`, with `Retry-After`
 
 ---
 

@@ -2,18 +2,22 @@ use axum::{
     Json,
     extract::{Path, Query, State},
     http::StatusCode,
+    response::{IntoResponse, Response},
 };
 use notesmith_core::VaultPath;
 use notesmith_tasks::{AddTaskOptions, ToggleError, add_task, toggle_task};
-use notesmith_vault::apply_save_pipeline;
+use notesmith_vault::{NativeVaultEngine, NotToggled, TaskPlace, apply_save_pipeline, toggle_at};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::collections::HashMap;
+use std::{collections::HashMap, time::Duration};
+use tokio::sync::Semaphore;
 
 use crate::events::{self, EventType, VaultEvent};
-use crate::server::SharedAppState;
+use crate::note_page::{NotChangeable, may_be_changed};
+use crate::off_thread::Workers;
+use crate::server::{SharedAppState, VaultState};
 
-use super::helpers::{WriteNoteResponse, change_note, internal_error};
+use super::helpers::{WriteNoteResponse, change_note, internal_error, note_error, vault};
 
 #[derive(Debug, Deserialize)]
 pub struct TaskFilters {
@@ -240,44 +244,59 @@ pub async fn create_task(
 #[derive(Debug, Deserialize)]
 pub struct ToggleTaskRequest {
     pub note_path: String,
-    pub task_hash: String,
+    /// Which task: either the hash of its line, or its place.
+    pub task_hash: Option<String>,
+    pub task: Option<TaskPlace>,
     #[serde(alias = "status")]
     pub new_status: String,
 }
+
+/// Each reads the tree of a note, which takes a third of a second for a hostile one of 1 MiB. Apart from
+/// the pages, so that a click does not wait for those.
+static CHANGES: Workers = Workers {
+    name: "task-change",
+    most: Semaphore::const_new(4),
+    longest_wait: Duration::from_secs(20),
+    longest_work: Duration::from_secs(30),
+};
 
 pub async fn toggle_task_status(
     State(state): State<SharedAppState>,
     Path(vault_name): Path<String>,
     Json(request): Json<ToggleTaskRequest>,
-) -> Result<Json<WriteNoteResponse>, (StatusCode, Json<Value>)> {
+) -> Result<Json<WriteNoteResponse>, Response> {
     let state = state.read().await;
-    let vault = state.vaults.get(&vault_name).ok_or_else(|| {
-        (
-            StatusCode::NOT_FOUND,
-            Json(json!({ "error": format!("vault not found: {vault_name}") })),
-        )
-    })?;
-
+    let vault = vault(&state, &vault_name).map_err(IntoResponse::into_response)?;
     let statuses = vault.cache.statuses();
-    let new_status = statuses.by_name(&request.new_status).map_err(|err| {
-        (
-            StatusCode::UNPROCESSABLE_ENTITY,
-            Json(json!({ "error": err })),
-        )
-    })?;
+    let new_status = statuses
+        .by_name(&request.new_status)
+        .map_err(|err| unprocessable(&err).into_response())?;
 
     let note_path = VaultPath::new(request.note_path);
-    let response = change_note(&vault.engine, &vault.root, &note_path, |current_content| {
-        let updated =
-            toggle_task(current_content, &request.task_hash, new_status).map_err(|err| {
-                let (status, msg) = match &err {
-                    ToggleError::TaskNotFound { .. } => (StatusCode::NOT_FOUND, err.to_string()),
-                    ToggleError::HashCollision { .. } => (StatusCode::CONFLICT, err.to_string()),
-                };
-                (status, Json(json!({ "error": msg })))
-            })?;
-        Ok(apply_save_pipeline(&updated))
-    })?;
+    let response = match (request.task_hash, request.task) {
+        (Some(hash), None) => toggle_by_hash(vault, &note_path, &hash, new_status)
+            .map_err(IntoResponse::into_response)?,
+        (None, Some(task)) => {
+            let root = vault.root.clone();
+            let (sender, buffer) = (state.event_tx.clone(), state.event_buffer.clone());
+            // A change of the vaults would wait for it, and every other request for that.
+            drop(state);
+            // Whoever asked may be gone when it is done, and others have to hear of it all the same.
+            let change = move || {
+                let changed = toggle_by_place(&root, &note_path, &task, new_status)?;
+                let event =
+                    VaultEvent::new(&vault_name, EventType::TaskUpdated, note_path.as_str());
+                events::emit(&sender, &buffer, event);
+                Ok(changed)
+            };
+            let changed: Result<_, (StatusCode, Json<Value>)> = CHANGES.run(change).await?;
+            return Ok(Json(changed.map_err(IntoResponse::into_response)?));
+        }
+        _ => {
+            let error = "either `task_hash` or `task` has to say which task";
+            return Err(unprocessable(error).into_response());
+        }
+    };
 
     events::emit(
         &state.event_tx,
@@ -286,6 +305,61 @@ pub async fn toggle_task_status(
     );
 
     Ok(Json(response))
+}
+
+fn toggle_by_hash(
+    vault: &VaultState,
+    note_path: &VaultPath,
+    task_hash: &str,
+    new_status: char,
+) -> Result<WriteNoteResponse, (StatusCode, Json<Value>)> {
+    change_note(&vault.engine, &vault.root, note_path, |current_content| {
+        let updated = toggle_task(current_content, task_hash, new_status).map_err(|err| {
+            let (status, msg) = match &err {
+                ToggleError::TaskNotFound { .. } => (StatusCode::NOT_FOUND, err.to_string()),
+                ToggleError::HashCollision { .. } => (StatusCode::CONFLICT, err.to_string()),
+            };
+            (status, Json(json!({ "error": msg })))
+        })?;
+        Ok(apply_save_pipeline(&updated))
+    })
+}
+
+/// The task has to be where the page had it, in the text that is replaced. So this is asked again if somebody
+/// saves the note meanwhile.
+fn toggle_by_place(
+    root: &std::path::Path,
+    note_path: &VaultPath,
+    task: &TaskPlace,
+    new_status: char,
+) -> Result<WriteNoteResponse, (StatusCode, Json<Value>)> {
+    let error = |status, code: &str, error: &dyn std::fmt::Display| {
+        let body =
+            json!({ "error": code, "message": error.to_string(), "path": note_path.as_str() });
+        (status, Json(body))
+    };
+    let is_allowed = || {
+        may_be_changed(root, note_path).map_err(|reason| match reason {
+            NotChangeable::Unreadable(reason) => note_error(reason),
+            NotChangeable::IsLink => error(StatusCode::FORBIDDEN, "note_is_link", &reason),
+            NotChangeable::Outside => error(StatusCode::FORBIDDEN, "note_outside_vault", &reason),
+        })
+    };
+    // Before the note is read, because a pipe with its name would never end.
+    is_allowed()?;
+    change_note(&NativeVaultEngine, root, note_path, |note| {
+        is_allowed()?;
+        let changed = toggle_at(note, task, new_status).map_err(|reason| match reason {
+            NotToggled::Changed => error(StatusCode::CONFLICT, "note_changed", &reason),
+            NotToggled::NotInBox(_) => unprocessable(&reason.to_string()),
+        })?;
+        Ok(apply_save_pipeline(&changed))
+    })
+}
+
+fn unprocessable(error: &str) -> (StatusCode, Json<Value>) {
+    let body = Json(json!({ "error": error }));
+    (StatusCode::UNPROCESSABLE_ENTITY, body)
 }
 
 fn parse_priority_str(s: &str) -> Result<String, String> {
