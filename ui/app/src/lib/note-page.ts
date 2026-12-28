@@ -195,17 +195,22 @@ export async function readPage(response: Response, limits = LIMITS): Promise<Pag
 	const reader = response.body?.getReader();
 	const pieces: string[] = [];
 	const decoder = new TextDecoder('utf-8', { fatal: true });
+	const pause = pauses();
 	const read = (bytes: Uint8Array) => {
 		count.add(bytes);
 		pieces.push(decoder.decode(bytes, { stream: true }));
 	};
 	try {
 		if (reader) {
-			for (let next = await reader.read(); !next.done; next = await reader.read()) read(next.value);
+			for (let next = await reader.read(); !next.done; next = await reader.read()) {
+				read(next.value);
+				await pause();
+			}
 		} else {
 			read(new Uint8Array(await response.arrayBuffer()));
 		}
 		pieces.push(decoder.decode());
+		await pause(true);
 		return pageAnswer(JSON.parse(pieces.join('')), limits);
 	} catch (cause) {
 		await reader?.cancel().catch(() => {});
@@ -434,6 +439,8 @@ class PageBuilder {
 	}
 
 	async build() {
+		// The answer was read right before.
+		await this.pause(true);
 		await this.look();
 		const holder = document.createElement('div');
 		const marked: [Element, string][] = [];
