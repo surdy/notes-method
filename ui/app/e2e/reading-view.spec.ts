@@ -24,7 +24,7 @@ const PAGE = {
 	tasks: [task(6), task(20, 'done')]
 };
 
-type Answers = { page?: (route: Route, count: number) => Promise<void>; toggle?: (route: Route) => Promise<void> };
+type Answers = { html?: string; page?: (route: Route, count: number) => Promise<void>; toggle?: (route: Route) => Promise<void> };
 
 /** The app with an answer for each question, as the daemon gives it (`plans/viewer-switch.md`). */
 async function open(page: Page, { notePage = 1, isNew = true, isShown = true, ...answers }: Answers & { notePage?: number; isNew?: boolean; isShown?: boolean } = {}) {
@@ -45,7 +45,7 @@ async function open(page: Page, { notePage = 1, isNew = true, isShown = true, ..
 			return answers.page?.(route, count) ?? route.fulfill({ json: PAGE });
 		}
 		if (path.includes('/html/')) {
-			const body = `<ul><li><input data-toggle-task="key one done" type="checkbox" disabled=""> Old</li></ul>`;
+			const body = answers.html ?? `<ul><li><input data-toggle-task="key one done" type="checkbox" disabled=""> Old</li></ul>`;
 			return route.fulfill({ contentType: 'text/html', headers: { 'X-Notesmith-Task-Key': 'key' }, body });
 		}
 		if (path.endsWith('/tasks/toggle')) {
@@ -122,6 +122,14 @@ test('without the hidden setting nobody asks for the new page', async ({ page })
 	await expect(page.locator('.note-html')).toHaveText('Old');
 	await expect(page.locator('.note-html input')).toBeEnabled();
 	expect(asked.filter((path) => path.includes('/page/'))).toEqual([]);
+});
+
+test('the old page colours a long block of code', async ({ page }) => {
+	const code = 'let abc = 1234;\n'.repeat(2600);
+	await open(page, { isNew: false, html: `<pre><code class="language-js">${code}</code></pre>` });
+	// The new one leaves it as it is from 40,000 letters on.
+	await expect.poll(() => page.locator('.note-html').evaluate((it) => it.querySelectorAll('.tok-keyword').length)).toBe(2600);
+	expect(code.length).toBe(41_600);
 });
 
 test('a daemon without the new page gets the old one, read only', async ({ page }) => {
@@ -548,7 +556,7 @@ test('a change of an embedded note counts also while the page is loaded after a 
 	await expect(page.locator('.note-html input:enabled')).toHaveCount(2);
 });
 
-test('a large page never blocks the window for long when it is loaded again', async ({ page }) => {
+test('a large page never blocks the window for long when it is loaded again', async ({ page, browser, browserName }) => {
 	const callout = `<div class="callout is-collapsible"><div class="callout-title"><div class="callout-title-inner">Title</div><div class="callout-fold"></div></div><div class="callout-content"><p>Body</p></div></div>`;
 	const kinds = {
 		callouts: `<div>${callout.repeat(50_000)}</div>`,
@@ -562,28 +570,97 @@ test('a large page never blocks the window for long when it is loaded again', as
 			route.fulfill({ json: { ...PAGE, hash: `file ${count}`, parts: [{ file: 'Note.md', frame: '', html: `${html}<p id="last">${text}</p>` }], tasks: [] } })
 	});
 	test.setTimeout(600_000);
+	// By the clock, a computer that is busy with something else would look like a page that is slow. Chromium also says how long
+	// the processor worked on each task. For WebKit, how much comes to the page at once has to do.
+	const longestTask = async () => {
+		const trace = JSON.parse((await browser.stopTracing()).toString()) as { traceEvents: { name: string; tdur?: number }[] };
+		const tasks = trace.traceEvents.filter(({ name, tdur }) => name.endsWith('RunTask') && tdur !== undefined);
+		expect(tasks.length).toBeGreaterThan(100);
+		return Math.max(...tasks.map(({ tdur }) => tdur!)) / 1000;
+	};
 	await page.evaluate(() => {
-		const state = { last: performance.now(), blocked: 0 };
-		Object.assign(window, { heart: state });
-		setInterval(() => {
-			state.blocked = Math.max(state.blocked, performance.now() - state.last);
-			state.last = performance.now();
-		}, 10);
+		const state = Object.assign(window, { added: { most: 0 } }).added;
+		new MutationObserver((changes) => {
+			let count = 0;
+			for (const { addedNodes } of changes) {
+				for (const node of addedNodes) count += 1 + (node instanceof Element ? node.querySelectorAll('*').length : 0);
+			}
+			state.most = Math.max(state.most, count);
+		}).observe(document.querySelector('.note-html')!, { childList: true, subtree: true });
 	});
 	for (const [name, value] of Object.entries(kinds)) {
 		for (const step of ['first', 'again']) {
 			[html, text] = [value, `${name} ${step}`];
 			const viewer = page.locator('.note-viewer');
 			await viewer.evaluate((it) => (it.scrollTop = it.scrollHeight / 2));
-			await page.evaluate(() => Object.assign((window as unknown as { heart: object }).heart, { blocked: 0 }));
+			await page.evaluate(() => Object.assign((window as unknown as { added: object }).added, { most: 0 }));
+			if (browserName === 'chromium') await browser.startTracing(page, { categories: ['toplevel'] });
 			await tell(page, 'note.updated', 'Note.md', { hash: text });
 			// `expect` looks at the whole page for each try, which would be what is measured.
 			const isThere = (text: string) => document.querySelector('.note-html #last')?.textContent === text;
 			await page.waitForFunction(isThere, text, { timeout: 90_000, polling: 200 });
 			await page.waitForTimeout(300);
-			const { blocked } = await page.evaluate(() => (window as unknown as { heart: { blocked: number } }).heart);
-			// Without stretches it is up to half a minute.
-			expect.soft(blocked, text).toBeLessThan(2000);
+			if (browserName === 'chromium') {
+				const longest = await longestTask();
+				if (process.env.LOUD) console.log(text, Math.round(longest));
+				// Without stretches it is up to half a minute.
+				expect.soft(longest, text).toBeLessThan(2000);
+			}
+			const { most } = await page.evaluate(() => (window as unknown as { added: { most: number } }).added);
+			if (process.env.LOUD) console.log(text, most);
+			expect.soft(most, text).toBeGreaterThan(0);
+			expect.soft(most, text).toBeLessThan(45_000);
 		}
 	}
+});
+
+test('a paragraph that is shown in blocks is copied as it is', async ({ page }) => {
+	const [arabic, russian] = ['\u0628\u0639\u0636 \u0627\u0644\u0643\u0644\u0645\u0627\u062a ', '\u0441\u043b\u043e\u0432\u043e '].map((some) => some.repeat(12_000).trim());
+	const lines = Array.from({ length: 5000 }, (_, at) => `line ${at}`);
+	const html = `<p>first</p><p>${arabic} <b>${russian}</b> end</p><p id="log">${lines.join('<br>')}</p><p>last</p>`;
+	await open(page, { page: (route) => route.fulfill({ json: { ...PAGE, parts: [{ file: 'Note.md', frame: '', html }], tasks: [] } }) });
+	const note = page.locator('.note-html');
+	await expect(note.getByText('last')).toBeVisible();
+	const copy = (from: string, to: string) =>
+		note.evaluate((element, [from, to]) => {
+			const [first, last] = [from, to].map((name) => element.querySelector(name)!);
+			getSelection()!.setBaseAndExtent(first, 0, last, last.childNodes.length);
+			const before = [getSelection()!.anchorNode, getSelection()!.focusNode];
+			const clipboardData = new DataTransfer();
+			first.dispatchEvent(new ClipboardEvent('copy', { clipboardData, bubbles: true, cancelable: true }));
+			const isKept = getSelection()!.anchorNode === before[0] && getSelection()!.focusNode === before[1];
+			return { isKept, text: clipboardData.getData('text/plain') };
+		}, [from, to]);
+	expect(await note.locator('p > div').count()).toBeGreaterThan(5);
+	expect(await note.locator('p > b > div').count()).toBeGreaterThan(1);
+	const all = await copy('p:first-child', 'p:last-child');
+	expect(all.isKept).toBe(true);
+	expect(all.text.replace(/\n+/g, '\n').trim() === ['first', `${arabic} ${russian} end`, ...lines, 'last'].join('\n')).toBe(true);
+	const some = await copy('p:nth-child(2)', 'p:nth-child(2)');
+	expect(some.text.trim() === `${arabic} ${russian} end`).toBe(true);
+});
+
+test('a line stays a line in a long paragraph, and bullets are next to their text', async ({ page }) => {
+	const lines = (count: number) => `<p dir="auto">${Array.from({ length: count }, (_, at) => `line ${at}`).join('<br>')}</p>`;
+	const task = (text: string, before = '') => `<ul><li class="task-list-item" dir="auto">${before}<input type="checkbox" class="task-list-item-checkbox"> ${text}</li></ul>`;
+	const html = lines(1000) + lines(6000) + task('one') + task('\u05d0\u05d1') + task('<b>x</b> '.repeat(5000));
+	await open(page, { page: (route) => route.fulfill({ json: { ...PAGE, parts: [{ file: 'Note.md', frame: '', html }], tasks: [] } }) });
+	const note = page.locator('.note-html');
+	await expect(note.locator('li')).toHaveCount(3);
+	const [few, many] = await note.locator(':scope > p').evaluateAll((all) => all.map((it) => it.getBoundingClientRect().height));
+	expect(await note.locator('p > div').count()).toBeGreaterThan(2);
+	expect(Math.abs(many / few - 6)).toBeLessThan(0.02);
+	const items = await note.locator('li').evaluateAll((all) =>
+		all.map((item) => {
+			const [list, own] = [item.parentElement!.getBoundingClientRect(), item.getBoundingClientRect()];
+			const isRight = getComputedStyle(item).direction === 'rtl';
+			const box = item.querySelector('input')!;
+			return { isRight, room: isRight ? list.right - own.right : own.left - list.left, gap: getComputedStyle(box).marginInlineEnd, isParted: box.parentElement !== item };
+		})
+	);
+	expect(items.map(({ isRight }) => isRight)).toEqual([false, true, false]);
+	expect(items.map(({ isParted }) => isParted)).toEqual([false, false, true]);
+	for (const { room } of items) expect(room).toBeGreaterThan(15);
+	expect(new Set(items.map(({ gap }) => gap)).size).toBe(1);
+	expect(items[0].gap).not.toBe('0px');
 });

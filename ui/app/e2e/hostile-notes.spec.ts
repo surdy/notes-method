@@ -58,6 +58,13 @@ test('a rendered note runs no script and stays inside its view', async ({ page }
 	const note = page.locator('.note-html');
 	await expect(note.getByText('start')).toBeVisible({ timeout: 60_000 });
 	const address = page.url();
+	// The message is there for four seconds only, and all the clicks can take longer.
+	await page.evaluate(() => {
+		const state = Object.assign(window, { said: '' });
+		new MutationObserver((changes) => {
+			for (const { addedNodes } of changes) for (const node of addedNodes) state.said += node.textContent;
+		}).observe(document.body, { childList: true, subtree: true });
+	});
 
 	const links = note.locator('a.try');
 	await expect(links).toHaveCount(6);
@@ -86,7 +93,7 @@ test('a rendered note runs no script and stays inside its view', async ({ page }
 	expect(await page.evaluate(() => '__TAURI__' in window)).toBe(false);
 	// The rules of the note do not reach the app.
 	await expect(page.locator('body')).toBeVisible();
-	await expect(page.getByText('“missing.md” is not a note of this vault.')).toBeVisible();
+	expect(await page.evaluate(() => (window as unknown as { said: string }).said)).toContain('“missing.md” is not a note of this vault.');
 });
 
 test('styles, frames and links of a note work inside their limits', async ({ page }) => {
