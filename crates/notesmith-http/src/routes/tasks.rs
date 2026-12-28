@@ -56,7 +56,7 @@ pub async fn list_tasks(
 
     let mut conditions = vec!["1=1".to_string()];
     if let Some(ref status) = filters.status {
-        let status_char = parse_status_str(status).map_err(|err| {
+        let status_char = vault.cache.statuses().by_name(status).map_err(|err| {
             (
                 StatusCode::UNPROCESSABLE_ENTITY,
                 Json(json!({ "error": err })),
@@ -92,6 +92,7 @@ pub async fn list_tasks(
         filters.limit
     );
 
+    let statuses = vault.cache.statuses();
     let conn = vault.cache.connection();
     let mut stmt = conn.prepare(&sql).map_err(internal_error)?;
 
@@ -151,13 +152,14 @@ pub async fn list_tasks(
         }
     }
 
+    let mut name = statuses.names();
     let tasks = raw_tasks
         .into_iter()
         .map(|task| TaskSummary {
             task_hash: task.task_hash,
             note_path: task.note_path,
             line_number: task.line_number,
-            status: status_name_for_char(&task.status_char),
+            status: name(&task.status_char),
             status_char: task.status_char,
             status_group: task.status_group,
             text: task.text,
@@ -256,7 +258,8 @@ pub async fn toggle_task_status(
         )
     })?;
 
-    let new_status = parse_status_str(&request.new_status).map_err(|err| {
+    let statuses = vault.cache.statuses();
+    let new_status = statuses.by_name(&request.new_status).map_err(|err| {
         (
             StatusCode::UNPROCESSABLE_ENTITY,
             Json(json!({ "error": err })),
@@ -285,27 +288,6 @@ pub async fn toggle_task_status(
     Ok(Json(response))
 }
 
-fn parse_status_str(s: &str) -> Result<char, String> {
-    match s {
-        "todo" => Ok(' '),
-        "in_progress" => Ok('/'),
-        "blocked" => Ok('b'),
-        "waiting" => Ok('w'),
-        "on_hold" => Ok('h'),
-        "done" => Ok('x'),
-        "cancelled" => Ok('-'),
-        other => {
-            let mut chars = other.chars();
-            match (chars.next(), chars.next()) {
-                (Some(ch), None) => Ok(ch),
-                _ => Err(format!(
-                    "unknown status '{other}'; expected todo, in_progress, blocked, waiting, on_hold, done, cancelled, or a single status character"
-                )),
-            }
-        }
-    }
-}
-
 fn parse_priority_str(s: &str) -> Result<String, String> {
     match s {
         "highest" | "high" | "medium" | "low" | "lowest" => Ok(s.to_string()),
@@ -322,18 +304,4 @@ fn validate_due_string(s: &str) -> Result<String, String> {
 
 fn escape_sql_char(ch: char) -> String {
     ch.to_string().replace('\'', "''")
-}
-
-fn status_name_for_char(status_char: &str) -> String {
-    match status_char.chars().next().unwrap_or(' ') {
-        ' ' => "todo",
-        '/' => "in_progress",
-        'b' => "blocked",
-        'w' => "waiting",
-        'h' => "on_hold",
-        'x' | 'X' => "done",
-        '-' => "cancelled",
-        other => return other.to_string(),
-    }
-    .to_string()
 }

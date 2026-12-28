@@ -239,7 +239,9 @@ fn cmd_reindex(
     let vault_config = VaultConfig::load_from_vault(&detected.root)?;
     let dirs = StorageDirs::standard();
     let cache_path = dirs.cache_path_for_vault(&detected.name)?;
-    let cache = VaultCache::open_for_vault(&cache_path, &detected.root)?;
+    vault_config.task_statuses.log_problems(&detected.name);
+    let cache = VaultCache::open_for_vault(&cache_path, &detected.root)?
+        .with_statuses(vault_config.task_statuses.map().clone());
     let unread = cache.unread(&detected.name, &unreadable, &notes)?;
     cache.reindex_except(&detected.name, &unread, &notes, &vault_config.periodic)?;
     let search_index_path = dirs.search_index_path_for_vault(&detected.name)?;

@@ -44,7 +44,7 @@ pub struct Part {
   character in the box, in bytes from the start of the file (`PlacedTask::mark.start`). Embedded notes have none.
 - **Why attributes and not "the n-th box"**: a footnote with a task is shown at the end, one that nobody refers to is not shown, and the cleaner
   can take a box out of a `select`. So the order on the page is not that of the note.
-- **A note cannot write either of them.** Both go into `DATA` (`ofm/src/clean.rs:107`), so the cleaner drops them from the note's HTML. The key is drawn by
+- **A note cannot write either of them.** In a page in parts the cleaner drops every attribute that starts with `data-ns-` from the note's HTML (`DATA_START` in `ofm/src/clean.rs`). With `write` they stay. The key is drawn by
   the daemon for each page. It is the second lock, as today's key is.
 - `write` never writes these attributes.
 
@@ -56,17 +56,19 @@ rules for what cannot stand inside another page (`<li>` without a list, and othe
 The cleaner then sees a page with an empty `span`. A part can have placeholders itself, up to five deep.
 
 **Limits** stay those of `write`: one budget of work, of memory and of half the page for all embeds together (`embed.rs:13-33`), and
-`most_html` for the sum of all parts. What does not fit is a card, as now, and has no part. A card is ordinary HTML and stays in the text.
-The number of parts is bounded by the work budget **(open:** the largest number that is possible has to be measured with `examples/vault.rs`, as each part costs the app a call of DOMPurify**)**.
+`most_html` for the sum of all parts. What does not fit is a card, as now.
+**A card is a part too**, because it has a `div`: those of files, canvases and bases, and of notes that do not fit. All of it is the `frame`, without a `.markdown-preview-view`, and `html` is empty. Pictures, sounds, films, PDF and
+what is said of a missing file have none, and stay in the text. So a note with thousands of missing embeds is one part.
+Without a limit there were up to 200,001 parts (`examples/vault.rs`, 200,000 embeds in 1.4 MB). So there are at most 5,000 (`MOST_PARTS`), as each costs the app a call of DOMPurify. After that a note or a card has only its icon and its name in the `span`, without a `div`.
 
 ### In the app
 
 A new module, `note-page.ts`, is the only one that builds a page:
 
 1. Clean each part by itself with DOMPurify, into nodes (`RETURN_DOM`). Each is read by the browser on its own.
-2. Clean the frame in the same way, and put the nodes of the content into its `.markdown-preview-view`, with `append`.
+2. Clean the frame in the same way, and put the nodes of the content into its `.markdown-preview-view`, with `append`. The frame of a card has none, and is all there is.
 3. Find the elements with `data-ns-part` and the right key. Each number counts once, in the part that is read, and a part can only have parts with higher numbers. Put
-   frame and content in, with `append`. A placeholder without a part stays empty, and a part without a placeholder is not shown.
+   frame and content in, with `append`. A placeholder without a part stays empty. The library gives no part without a placeholder: if the cleaner takes that away, the part and all in it goes too.
 4. Read `data-ns-mark` from the first part only, and remember box and task in a `WeakMap`. Take both attributes away everywhere.
 5. Put all of it into the page at once, with `replaceChildren`.
 
@@ -86,7 +88,7 @@ It compares one text today (`parity/src/candidates/ofm.rs:93`). For parts, the c
 together as above. The guard sorts files like this: `parity/src/candidates/ofm.rs` is parser, and all else in that crate, `candidates/mod.rs` with the trait included, is judge, as is `known-failures/` (`guard.rs:39-59`). And a case that starts to pass
 while the parser is the same has to be acknowledged (`known.rs:160-168`). So there are three changes, in this order, and none needs a line in `acknowledged.txt`:
 
-- **(a) Judge.** The trait `Renderer` gets a method for a page in parts. It has a default, "none", so no adapter has to change, and then the text is compared as today. With parts, the judge puts them together and compares the tree. No candidate gives any yet,
+- **(a) Judge.** The trait `Renderer` gets a method for a page in parts. It has a default, "none", so no adapter has to change, and then the text is compared as today. With parts, the judge puts them together, writes the tree as a text and reads that again, because a capture is a text that was read. A page fails if a part is asked for twice or not at all, or with a wrong number or key. No candidate gives any yet,
   so no verdict changes.
 - **(b) Parser with its adapter.** `write_parts` in the library, and `candidates/ofm.rs` hands the parts over. Cases that pass now are won by another parser, which needs no acknowledgment. A case that is lost would need one, which is a file of the
   judge. So **none may be lost**, or this change cannot be merged.
@@ -98,7 +100,7 @@ What has to come out:
 - Four other notes in `links/embed-notes` fail too (`known-failures/ofm.txt:539-548`): `note-bold-tag-never-closed-around-it`, `…-in-it`, `note-div-never-closed-in-it`,
   `note-touching-html-block`. Some may pass with parts **(open)**. None may get worse, and those that then pass leave the list.
 - Embeds in a table without a cell and in a `select`: Obsidian puts the first before the table and keeps the second. With parts the first works by itself **(open)**. A `select` keeps only
-  options (difference 15), so the placeholder goes, and the embed is not shown.
+  options (difference 15), so the placeholder goes, and its part with it.
 
 The joined text stays under test too, because copying uses it from #327 on: by the library's own tests, and by a test that a page without embeds is the same in both ways.
 

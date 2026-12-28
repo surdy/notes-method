@@ -8,9 +8,10 @@ use crate::address::{file_in_vault, in_vault, meaning, part, shows};
 use crate::bare::{self, missing_scheme};
 use crate::callout;
 use crate::chars::is_white_space;
-use crate::clean::clean;
+use crate::clean::{Place, clean};
 use crate::entity::{self, Rules};
 use crate::footnote::{self, Footnotes, Number, lower_case};
+use crate::maths;
 use crate::properties::push_number;
 use crate::raw_html::{is_mail, without_scheme};
 use crate::source::{Steps, lines, offset};
@@ -22,10 +23,13 @@ use std::fmt::Write;
 use crate::{Alignment, Document, Fold, Kind, NodeId, Refusal, Resolver};
 
 mod embed;
+mod parts;
 
 pub use embed::media_type;
 
 use embed::Embeds;
+use parts::Parts;
+pub use parts::{MOST_PARTS, Page, Part, write_parts};
 
 /// The settings of Obsidian that change a page.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -95,24 +99,44 @@ pub fn write(
     options: &Options,
     resolver: &dyn Resolver,
 ) -> Result<String, Refusal> {
+    write_with(note, path, options, resolver, None).map(|(html, _)| html)
+}
+
+/// With `parts`, embedded notes go there and not on the page.
+fn write_with(
+    note: &Document,
+    path: &str,
+    options: &Options,
+    resolver: &dyn Resolver,
+    parts: Option<Parts>,
+) -> Result<(String, Option<Parts>), Refusal> {
     let footnotes = Footnotes::of(note)?;
     let text = note.source(note.root());
-    let most = options.most_html.min(MOST_HTML);
+    let place = if parts.is_some() {
+        Place::Part
+    } else {
+        Place::Page
+    };
+    let others = parts.as_ref().map_or(0, |it| it.others);
+    let whole = options.most_html.min(MOST_HTML);
+    let most = whole.checked_sub(others).ok_or(Refusal::TooMuchHtml)?;
     let context = Context {
         path,
         resolver,
         strict: options.strict_line_breaks,
         ending: options.footnotes,
-        embeds: Embeds::new(path, text, options.footnotes, most),
+        embeds: Embeds::new(path, text, options.footnotes, whole),
         is_in_html: false,
+        parts,
     };
     let mut writer = Writer::new(note, &footnotes, context, Html::new(text.len(), most));
     writer.write_all();
-    let html = writer.html;
-    if html.notes.is_empty() {
-        return html.finish();
-    }
-    html.cleaned(path, resolver, false)
+    let html = if writer.html.notes.is_empty() {
+        writer.html.finish()?
+    } else {
+        writer.html.cleaned(path, resolver, place)?
+    };
+    Ok((html, writer.parts))
 }
 
 /// What a writer has to know besides its note.
@@ -125,6 +149,8 @@ struct Context<'a> {
     embeds: Embeds<'a>,
     /// One of the notes that this one is in has HTML.
     is_in_html: bool,
+    /// Embedded notes are to go there.
+    parts: Option<Parts>,
 }
 
 /// None if the vault has no such file, by `link-markdown/by-reference-embedded`. For one that it has, the address
@@ -161,7 +187,10 @@ struct Inner {
     /// What is written now is in one of these.
     is_open: bool,
     /// In the order in which they first come. The second list has those that are there when it starts.
-    all: Vec<NodeId>,
+    all: Vec<Entry>,
+    /// The numbers that are the label of a reference without a definition that came before one with its own text got that number, and
+    /// that one. For Obsidian it is what the label leads to then, so it is in the list twice.
+    early: HashMap<u32, Option<NodeId>>,
     /// Those in the list, and all with their own text. These have a number.
     known: HashMap<NodeId, u32>,
     /// The last number that was given.
@@ -170,6 +199,14 @@ struct Inner {
     labels: Option<Vec<u32>>,
     /// The footnote that is written now, if its last paragraph gets the link of the second list too.
     last: Option<NodeId>,
+}
+
+/// Of the second list.
+#[derive(Clone, Copy)]
+enum Entry {
+    Footnote(NodeId),
+    /// See [`Inner::early`].
+    Early(u32),
 }
 
 struct Writer<'a> {
@@ -184,6 +221,7 @@ struct Writer<'a> {
     html: Html,
     embeds: Embeds<'a>,
     is_in_html: bool,
+    parts: Option<Parts>,
     /// Where this note starts on the page.
     begin: usize,
     code: Code,
@@ -192,8 +230,8 @@ struct Writer<'a> {
     is_after_line: bool,
     /// The last block that ended was a paragraph without its element.
     is_after_bare_text: bool,
-    /// The next paragraph has a checkbox in front of its text, and whether that is checked.
-    with_checkbox: Option<bool>,
+    /// The next paragraph has the checkbox of this mark in front of its text.
+    with_checkbox: Option<NodeId>,
     /// Where the content of the last item starts. A definition is not on the page, so what is after it can be there.
     item: usize,
     /// The link whose element is open.
@@ -280,6 +318,7 @@ impl<'a> Writer<'a> {
             html,
             embeds: context.embeds,
             is_in_html: context.is_in_html,
+            parts: context.parts,
             begin,
             code: Code::No,
             trim: Trim::No,
@@ -362,16 +401,13 @@ impl Writer<'_> {
         }
         self.html.push("</ol></section>");
         // What only the second list refers to is not in it, by `large-inputs/boundary-nested-inline-footnotes-300`.
-        let count = self.inner.all.len();
-        if count == 0 {
+        let footnotes = self.second_list();
+        if footnotes.is_empty() {
             return;
         }
-        let has_lines = self.has_long_footnote(&self.inner.all);
+        let has_lines = self.has_long_footnote(&footnotes);
         self.html.push("\n<div class=\"footnotes\">\n<hr>\n<ol>\n");
-        for index in 0..count {
-            let Some(id) = self.inner.all.get(index).copied() else {
-                break;
-            };
+        for id in footnotes {
             if self.html.refusal.is_some() {
                 return;
             }
@@ -384,6 +420,20 @@ impl Writer<'_> {
             self.html.push("</li>\n");
         }
         self.html.push("</ol>\n</div>");
+    }
+
+    fn second_list(&mut self) -> Vec<NodeId> {
+        let inner = &mut self.inner;
+        let mut list = Vec::new();
+        if list.try_reserve_exact(inner.all.len()).is_err() {
+            self.html.refusal = Some(Refusal::OutOfMemory);
+            return list;
+        }
+        list.extend(inner.all.iter().filter_map(|entry| match entry {
+            Entry::Footnote(id) => Some(*id),
+            Entry::Early(number) => inner.early.get(number).copied().flatten(),
+        }));
+        list
     }
 
     /// If one footnote of the second list has more than one part, all in the list have lines of their own, by captures that are not in
@@ -410,12 +460,12 @@ impl Writer<'_> {
             if paragraph.is_some() {
                 self.push_ways_back(id, "");
             }
-            return self.push_inner_way_back(id);
+            return self.push_inner_ways_back(id);
         }
         if is_inline {
             self.html.push("\n<p>");
             self.write_children(id);
-            self.push_inner_way_back(id);
+            self.push_inner_ways_back(id);
             return self.html.push("</p>\n");
         }
         let last = self.note.children(id).last();
@@ -437,7 +487,16 @@ impl Writer<'_> {
         }
     }
 
-    /// To the first reference of the second list. Only this address is encoded.
+    /// To the first reference of the second list, once for each time that it is there.
+    fn push_inner_ways_back(&mut self, id: NodeId) {
+        self.push_inner_way_back(id);
+        let number = self.inner.known.get(&id).copied().unwrap_or_default();
+        if self.inner.early.contains_key(&number) {
+            self.push_inner_way_back(id);
+        }
+    }
+
+    /// Only this address is encoded.
     fn push_inner_way_back(&mut self, id: NodeId) {
         self.html.push("<a href=\"#fnref-");
         match self.inner.known.get(&id).filter(|number| **number > 0) {
@@ -582,7 +641,11 @@ impl Writer<'_> {
             let last = self.note.footnote(id);
             last.map(|last| self.note.first_footnote(last))
         };
-        if let Err(refusal) = target.map_or(Ok(()), |it| self.add_inner(it, is_inline)) {
+        let added = match target {
+            Some(target) => self.add_inner(target, is_inline),
+            None => self.add_early(id),
+        };
+        if let Err(refusal) = added {
             self.html.refusal = Some(refusal);
             return;
         }
@@ -604,11 +667,28 @@ impl Writer<'_> {
             .push(if is_in_link { "</a>" } else { "</a></sup>" });
     }
 
-    /// One with its own text gets the next number that is not the label of a definition.
+    /// A reference to nothing, see [`Inner::early`].
+    fn add_early(&mut self, reference: NodeId) -> Result<(), Refusal> {
+        let out_of_memory = |_| Refusal::OutOfMemory;
+        let inner = &mut self.inner;
+        let number = footnote::number_in_label(self.note, reference);
+        // No definition has it, so up to the last number all lead to one.
+        let number = number.filter(|it| *it > inner.number && !inner.early.contains_key(it));
+        if let Some(number) = number {
+            inner.early.try_reserve(1).map_err(out_of_memory)?;
+            inner.early.insert(number, None);
+            inner.all.try_reserve(1).map_err(out_of_memory)?;
+            inner.all.push(Entry::Early(number));
+        }
+        Ok(())
+    }
+
+    /// One with its own text gets the next number that is not the label of a definition. If it is written again, as one within another
+    /// one that is in the list twice, it gets another one.
     fn add_inner(&mut self, target: NodeId, is_inline: bool) -> Result<(), Refusal> {
         let out_of_memory = |_| Refusal::OutOfMemory;
         let inner = &mut self.inner;
-        if inner.known.contains_key(&target) {
+        if !is_inline && inner.known.contains_key(&target) {
             return Ok(());
         }
         let mut number = 0;
@@ -622,11 +702,14 @@ impl Writer<'_> {
                 inner.number += 1;
             }
             number = inner.number;
+            if let Some(footnote) = inner.early.get_mut(&number) {
+                *footnote = Some(target);
+            }
         }
         inner.known.try_reserve(1).map_err(out_of_memory)?;
         inner.known.insert(target, number);
         inner.all.try_reserve(1).map_err(out_of_memory)?;
-        inner.all.push(target);
+        inner.all.push(Entry::Footnote(target));
         Ok(())
     }
 
@@ -638,7 +721,8 @@ impl Writer<'_> {
             self.html.push(Number::decimal(number).text());
         } else {
             match lower_case(footnote::label(self.note, id)) {
-                Ok(label) => self.html.push_value(&label),
+                // By captures that are not in the corpus yet, unlike for a link back.
+                Ok(label) => self.html.push_value(label.trim_end_matches(is_white_space)),
                 Err(refusal) => self.html.refusal = Some(refusal),
             }
         }
@@ -661,7 +745,7 @@ impl Writer<'_> {
             return;
         }
         if kind == Kind::TaskMark {
-            self.checkbox(id, text);
+            self.checkbox(id);
             return;
         }
         // A text loses its white space also as the first of what is in the next node, but nothing else does, and no text that is
@@ -792,8 +876,8 @@ impl Writer<'_> {
             Kind::Paragraph if self.is_bare(id) => {}
             Kind::Paragraph => {
                 self.html.push("<p>");
-                if let Some(is_checked) = self.with_checkbox.take() {
-                    self.push_checkbox(is_checked);
+                if let Some(mark) = self.with_checkbox.take() {
+                    self.push_checkbox(mark);
                 }
             }
             Kind::Quote => self.html.push(r#"<blockquote dir="auto">"#),
@@ -871,11 +955,13 @@ impl Writer<'_> {
                 if self.trim == Trim::Text {
                     self.trim = Trim::No;
                 }
+                self.find_direction();
                 self.html.push(if is_display {
                     r#"<span class="math math-block is-loaded">"#
                 } else {
                     r#"<span class="math math-inline is-loaded">"#
                 });
+                self.table.rest = self.html.text.len();
             }
             Kind::MathBlock => {
                 self.code = Code::Maths;
@@ -988,27 +1074,33 @@ impl Writer<'_> {
     /// Goes into the paragraph that the item starts with. If it starts with something else, also with what is not on the page, or has nothing, the checkbox
     /// is on a line of its own, by `in-tasks/heading--one-at-once` and
     /// `block-ids/boundary-caret-behind-task-mark`.
-    fn checkbox(&mut self, mark: NodeId, text: &str) {
+    fn checkbox(&mut self, mark: NodeId) {
         let first = self.note.next_sibling(mark);
         let paragraph = first.filter(|it| self.note.kind(*it) == Kind::Paragraph);
         match paragraph {
-            Some(it) if !self.is_bare(it) => self.with_checkbox = Some(is_checked(text)),
+            Some(it) if !self.is_bare(it) => self.with_checkbox = Some(mark),
             None => {
                 self.html.push("\n");
-                self.push_checkbox(is_checked(text));
+                self.push_checkbox(mark);
             }
             Some(_) => {
-                self.push_checkbox(is_checked(text));
+                self.push_checkbox(mark);
                 self.item = self.html.text.len();
             }
         }
     }
 
-    fn push_checkbox(&mut self, is_checked: bool) {
+    fn push_checkbox(&mut self, mark: NodeId) {
         self.html
             .push(r#"<input class="task-list-item-checkbox" type="checkbox""#);
-        self.html
-            .push(if is_checked { r#" checked="">"# } else { ">" });
+        if is_checked(self.note.source(mark)) {
+            self.html.push(r#" checked="""#);
+        }
+        // Tasks of embedded notes are in other files.
+        if let Some(parts) = self.parts.as_ref().filter(|_| !self.embeds.is_embedded()) {
+            parts.push_mark(&mut self.html, "mark", self.note.span(mark).start);
+        }
+        self.html.push(">");
     }
 
     fn texts(&mut self, text: &str) {
@@ -1210,7 +1302,9 @@ impl Writer<'_> {
         let (text, size) = size(&alt);
         let text = text.trim_matches(is_white_space);
         self.html.push("<img");
-        let file = self.file_by_address(address);
+        // Not one to this note, by captures that are not in the corpus yet.
+        let is_here = address.starts_with('#');
+        let file = (!is_here).then(|| self.file_by_address(address)).flatten();
         let source = self.write_or_copy(known.map(|[source, _]| source), |html| {
             // Obsidian has an address of its own for files of the computer, by
             // `links/boundary-picture-other-schemes`. There is none here, and a page has no business with them.
@@ -1310,8 +1404,21 @@ impl Writer<'_> {
 
     /// Looks at what the open cell has got since the last time.
     fn find_direction(&mut self) {
+        // Only saves time.
+        if !self.table.is_alone {
+            return;
+        }
         let rest = self.html.text.get(self.table.rest..).unwrap_or_default();
         self.table.is_from_right = self.table.is_from_right.or_else(|| is_from_right(rest));
+        self.table.rest = self.html.text.len();
+    }
+
+    /// The same for a formula that ends here, for which the letters count that are drawn.
+    fn find_direction_of_maths(&mut self) {
+        if self.table.is_alone && self.table.is_from_right.is_none() {
+            let latex = self.html.text.get(self.table.rest..).unwrap_or_default();
+            self.table.is_from_right = maths::direction(latex, is_letter_from_right);
+        }
         self.table.rest = self.html.text.len();
     }
 
@@ -1417,7 +1524,7 @@ impl Writer<'_> {
                 if let Some(footnote) = self.note.parent(id) {
                     self.push_ways_back(footnote, "");
                     if let Some(id) = self.inner.last.take() {
-                        self.push_inner_way_back(id);
+                        self.push_inner_ways_back(id);
                     }
                 }
                 self.html.push("</p>");
@@ -1490,6 +1597,7 @@ impl Writer<'_> {
             }
             Kind::Math { .. } => {
                 self.code = Code::No;
+                self.find_direction_of_maths();
                 self.close_inline("</span>");
             }
             Kind::MathBlock => {
@@ -1758,14 +1866,20 @@ pub(crate) fn is_from_right(html: &str) -> Option<bool> {
         };
         character.is_alphabetic()
     })?;
-    Some(matches!(
-        letter,
+    is_letter_from_right(letter)
+}
+
+/// Nothing if it is no letter.
+fn is_letter_from_right(character: char) -> Option<bool> {
+    let is_from_right = matches!(
+        character,
         '\u{590}'..='\u{8ff}'
             | '\u{fb1d}'..='\u{fdff}'
             | '\u{fe70}'..='\u{fefc}'
             | '\u{10800}'..='\u{10fff}'
             | '\u{1e800}'..='\u{1efff}'
-    ))
+    );
+    character.is_alphabetic().then_some(is_from_right)
 }
 
 /// The page with other directions than `auto` where they are known, each a letter shorter. A cell is only known when
@@ -2150,7 +2264,7 @@ impl Html {
         mut self,
         path: &str,
         resolver: &dyn Resolver,
-        is_embedded: bool,
+        place: Place,
     ) -> Result<String, Refusal> {
         let (mut notes, mut embedded) = (
             std::mem::take(&mut self.notes),
@@ -2166,7 +2280,7 @@ impl Html {
         let most = self.most;
         let page = self.finish()?;
         let file = |address: &str| file_by_address(path, resolver, address);
-        clean(&page, &notes, &embedded, most, is_embedded, &file)
+        clean(&page, &notes, &embedded, most, place, &file)
     }
 
     /// Takes all from this place on into one of its own.

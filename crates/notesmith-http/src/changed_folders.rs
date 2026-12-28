@@ -1032,6 +1032,207 @@ mod tests {
         assert_eq!(Arc::strong_count(&vault.state), 1);
     }
 
+    const CONFIG: &str = ".notesmith/vault.toml";
+    const PLAIN: &str = "name = \"v\"\n";
+    const REVIEW: &str =
+        "name = \"v\"\n[task_statuses]\n\"!\" = { label = \"Review\", group = \"done\" }\n";
+    const FAIL: &str = "
+        CREATE TRIGGER fail BEFORE DELETE ON notes BEGIN SELECT RAISE(ABORT, 'no'); END;
+        CREATE TRIGGER fail_groups BEFORE UPDATE ON tasks BEGIN SELECT RAISE(ABORT, 'no'); END;";
+    const WORK: &str = "DROP TRIGGER fail; DROP TRIGGER fail_groups;";
+
+    impl Vault {
+        /// Waits by the real clock, by which the system tells of files. The other clock may stand still.
+        async fn wait_for(&self, what: &str, is_so: impl Fn(&VaultState) -> bool) {
+            let started = std::time::Instant::now();
+            while !is_so(&self.state.read().await.vaults["v"]) {
+                assert!(started.elapsed() < Duration::from_secs(30), "{what}");
+                std::thread::sleep(Duration::from_millis(20));
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        }
+
+        async fn run(&self, sql: &str) {
+            let state = self.state.read().await;
+            let conn = state.vaults["v"].cache.connection();
+            conn.execute_batch(sql).unwrap();
+        }
+
+        /// The text and group of each task.
+        async fn tasks(&self) -> Vec<String> {
+            tasks(&self.state.read().await.vaults["v"])
+        }
+    }
+
+    fn tasks(vault: &VaultState) -> Vec<String> {
+        let conn = vault.cache.connection();
+        let select = "SELECT text || ' ' || status_group FROM tasks ORDER BY note_path";
+        let mut select = conn.prepare(select).unwrap();
+        let rows = select.query_map([], |row| row.get(0)).unwrap();
+        rows.map(Result::unwrap).collect()
+    }
+
+    fn knows_review(vault: &VaultState) -> bool {
+        let config = vault.vault_config.load();
+        config.task_statuses.map().statuses.contains_key(&'!')
+    }
+
+    /// Another process that writes, for example, holds up both.
+    #[tokio::test(start_paused = true)]
+    async fn settings_and_notes_that_fail_for_long_are_tried_until_they_work() {
+        let mut vault = Vault::watched(&[
+            (CONFIG, PLAIN),
+            ("a.md", "- [!] review"),
+            ("b.md", "- [!] other"),
+        ])
+        .await;
+        let sleep = |seconds| tokio::time::sleep(Duration::from_secs(seconds));
+        assert_eq!(vault.events().await, [""; 0]);
+        let old = ["review open", "other open"];
+
+        vault.run(FAIL).await;
+        write(&vault.root, CONFIG, REVIEW);
+        write(&vault.root, "a.md", "- [!] changed");
+        vault.wait_for("the settings are read", knows_review).await;
+        sleep(3600).await;
+        assert_eq!(vault.tasks().await, old);
+        assert_eq!(vault.events().await, [""; 0], "nobody hears of it yet");
+        vault.run(WORK).await;
+        sleep(62).await;
+        assert_eq!(vault.tasks().await, ["changed done", "other done"]);
+        let both = ["config.changed .notesmith/vault.toml", "note.updated a.md"];
+        assert_eq!(vault.events().await, both);
+        sleep(3600).await;
+        assert_eq!(vault.events().await, [""; 0], "once");
+
+        // What was written last counts, also if what was there before never worked.
+        vault.run(FAIL).await;
+        for name in ["one", "two", "three"] {
+            write(&vault.root, CONFIG, &format!("name = \"{name}\"\n"));
+            let is_read = |it: &VaultState| it.vault_config.load().name == name;
+            vault.wait_for(name, is_read).await;
+            sleep(600).await;
+        }
+        assert_eq!(vault.tasks().await, ["changed done", "other done"]);
+        vault.run(WORK).await;
+        sleep(62).await;
+        assert_eq!(vault.tasks().await, ["changed open", "other open"]);
+        assert_eq!(vault.events().await, both[..1], "once for all of them");
+
+        // The settings that count are still those of before a mistake, and they failed, too.
+        vault.run(FAIL).await;
+        write(&vault.root, CONFIG, REVIEW);
+        vault.wait_for("the settings are read", knows_review).await;
+        write(&vault.root, CONFIG, "name = ");
+        std::thread::sleep(Duration::from_millis(500));
+        sleep(600).await;
+        vault.run(WORK).await;
+        sleep(62).await;
+        assert_eq!(vault.tasks().await, ["changed done", "other done"]);
+        let error = ["config.error .notesmith/vault.toml"];
+        assert_eq!(vault.events().await, error);
+
+        // Nothing is done for a vault that is not loaded, and nothing is left of its watcher.
+        vault.run(FAIL).await;
+        write(&vault.root, CONFIG, PLAIN);
+        let forgotten = |it: &VaultState| !knows_review(it);
+        vault.wait_for("the settings are read", forgotten).await;
+        sleep(600).await;
+        vault.run(WORK).await;
+        let unloaded = vault.state.write().await.vaults.remove("v").unwrap();
+        sleep(3600).await;
+        assert_eq!(tasks(&unloaded), ["changed done", "other done"]);
+        assert_eq!(vault.events().await, [""; 0]);
+        vault.watcher = None;
+        sleep(1).await;
+        assert_eq!(Arc::strong_count(&vault.state), 1);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn settings_that_change_just_before_the_vault_is_away_are_read_when_it_is_back() {
+        let mut vault = Vault::watched(&[(CONFIG, PLAIN), ("a.md", "- [!] review")]).await;
+        let sleep = |seconds| tokio::time::sleep(Duration::from_secs(seconds));
+        assert_eq!(vault.events().await, [""; 0]);
+        let away = vault.dir.path().join("away");
+
+        for (config, seconds, tasks) in [
+            (REVIEW, 1, "review done"),
+            (PLAIN, 3600, "review open"),
+            (REVIEW, 3600, "review done"),
+        ] {
+            write(&vault.root, CONFIG, config);
+            fs::rename(&vault.root, &away).unwrap();
+            // The system tells of it by the real clock.
+            std::thread::sleep(Duration::from_millis(500));
+            sleep(seconds).await;
+            assert_eq!(vault.events().await, [""; 0], "away for {seconds} s");
+            assert_ne!(vault.tasks().await, [tasks], "away for {seconds} s");
+
+            fs::rename(&away, &vault.root).unwrap();
+            sleep(62).await;
+            assert_eq!(vault.tasks().await, [tasks], "back after {seconds} s");
+            let changed = ["config.changed .notesmith/vault.toml"];
+            assert_eq!(vault.events().await, changed, "back after {seconds} s");
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn settings_that_cannot_be_read_are_told_once_and_hold_up_no_note() {
+        let mut vault = Vault::watched(&[(CONFIG, PLAIN), ("a.md", "- [!] review")]).await;
+        let sleep = |seconds| tokio::time::sleep(Duration::from_secs(seconds));
+        assert_eq!(vault.events().await, [""; 0]);
+
+        // Nobody can read a folder as a file, not even the administrator.
+        fs::remove_file(vault.root.join(CONFIG)).unwrap();
+        fs::create_dir(vault.root.join(CONFIG)).unwrap();
+        write(&vault.root, "a.md", "- [!] changed");
+        let changed = |it: &VaultState| tasks(it) == ["changed open"];
+        vault.wait_for("the note", changed).await;
+        sleep(3600).await;
+        assert_eq!(
+            vault.events().await,
+            ["config.error .notesmith/vault.toml", "note.updated a.md"]
+        );
+
+        fs::remove_dir(vault.root.join(CONFIG)).unwrap();
+        write(&vault.root, CONFIG, REVIEW);
+        let done = |it: &VaultState| tasks(it) == ["changed done"];
+        vault.wait_for("the settings", done).await;
+        sleep(3600).await;
+        assert_eq!(
+            vault.events().await,
+            ["config.changed .notesmith/vault.toml"]
+        );
+    }
+
+    /// Such as a link to a drive that is not there yet. The system tells of nothing behind it.
+    #[cfg(unix)]
+    #[tokio::test(start_paused = true)]
+    async fn settings_that_cannot_be_read_for_long_are_read_when_they_can() {
+        let mut vault = Vault::watched(&[(CONFIG, PLAIN), ("a.md", "- [!] review")]).await;
+        let sleep = |seconds| tokio::time::sleep(Duration::from_secs(seconds));
+        assert_eq!(vault.events().await, [""; 0]);
+        let [target, link, new] = ["target", "link", "new"].map(|it| vault.dir.path().join(it));
+
+        // A link to itself.
+        std::os::unix::fs::symlink(&target, &target).unwrap();
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+        fs::rename(&link, vault.root.join(CONFIG)).unwrap();
+        std::thread::sleep(Duration::from_millis(500));
+        sleep(3600).await;
+        let error = ["config.error .notesmith/vault.toml"];
+        assert_eq!(vault.events().await, error);
+
+        fs::write(&new, REVIEW).unwrap();
+        fs::rename(&new, &target).unwrap();
+        sleep(62).await;
+        assert_eq!(vault.tasks().await, ["review done"]);
+        assert_eq!(
+            vault.events().await,
+            ["config.changed .notesmith/vault.toml"]
+        );
+    }
+
     #[tokio::test]
     async fn what_the_cache_is_told_after_the_watcher_is_not_announced_again() {
         let mut vault = Vault::read(&[("a/n.md", "word"), ("a/gone.md", "word"), ("c.md", "word")]);

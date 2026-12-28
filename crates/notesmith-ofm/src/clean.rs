@@ -127,6 +127,9 @@ const DATA: [&str; 17] = [
     "theme-switching",
     "tone",
 ];
+/// And how no name after `data-` can start in a page that comes in parts. By these the viewer finds the parts and the tasks, see
+/// [`write_parts`](crate::html::write_parts). A page in one text has none of them, so there a note can.
+const DATA_START: &str = "ns-";
 /// And how an `id` or a `name` cannot start. The first two are of footnotes. A browser makes each `id` a property of
 /// `window`, where the app looks for `__TAURI__`.
 const IDS: [&str; 3] = ["fn-", "fnref-", "__"];
@@ -348,22 +351,33 @@ impl Attributes {
     }
 }
 
+/// Where a text goes that is cleaned.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Place {
+    /// It is the page.
+    Page,
+    /// Into another page, as the content of an embedded note.
+    Embedded,
+    /// Nowhere: it is a part of a page, which can have names of the writer that no note can have. See [`DATA_START`].
+    Part,
+}
+
 /// The page that a browser would make of this one, without what is not allowed. `notes` says where it has HTML of the
 /// note. All else is of the writer: its tags are whole, and in its text and its values `<` and `>` are escaped.
 ///
-/// `embedded` says where the content of an embedded note is, which was read before and is good in any `div`. `is_embedded` says
-/// that this page is to be one.
+/// `embedded` says where the content of an embedded note is, which was read before and is good in any `div`.
 pub(crate) fn clean(
     page: &str,
     notes: &[(u32, u32)],
     embedded: &[(u32, u32)],
     most: usize,
-    is_embedded: bool,
+    place: Place,
     file: FindFile,
 ) -> Result<String, Refusal> {
     let cleaner = |with_directions| {
         let mut cleaner = Cleaner::new(page, notes, most, with_directions, file);
-        cleaner.open.is_embedded = is_embedded;
+        cleaner.open.is_embedded = place == Place::Embedded;
+        cleaner.is_part = place == Place::Part;
         cleaner
     };
     let (cleaned, is_table) = cleaner(false).clean(embedded)?;
@@ -444,6 +458,7 @@ struct Cleaner<'p> {
     attributes: Attributes,
     /// Nothing so far that is in the body.
     is_in_head: bool,
+    is_part: bool,
     /// The cells of a table of the note get directions.
     with_directions: bool,
     directions: Vec<u32>,
@@ -477,6 +492,7 @@ impl<'p> Cleaner<'p> {
             open: Elements::default(),
             attributes: Attributes::default(),
             is_in_head: true,
+            is_part: false,
             with_directions,
             directions: Vec::new(),
             cells: Vec::new(),
@@ -1052,7 +1068,9 @@ impl<'p> Cleaner<'p> {
         if let Some(rest) = starts_with_data(name) {
             let is_part =
                 |it: char| it.is_ascii_alphanumeric() || matches!(it, '-' | '_' | '.' | ':');
-            let is_own = DATA.iter().any(|it| it.eq_ignore_ascii_case(rest));
+            let start = rest.get(..DATA_START.len()).unwrap_or_default();
+            let is_own = DATA.iter().any(|it| it.eq_ignore_ascii_case(rest))
+                || (self.is_part && start.eq_ignore_ascii_case(DATA_START));
             if !rest.is_empty() && rest.chars().all(is_part) && !is_own {
                 self.html.push(" data-");
                 rest.chars().for_each(|it| self.html.push_lower_case(it));

@@ -7,6 +7,7 @@ use crate::html::{self, Tree};
 use crate::json::{self, Json};
 use crate::known;
 use crate::metadata::{self, Fields, Obsidian, obsidian_fields, reordered};
+use crate::parts;
 use crate::pdf;
 use crate::rules::{self, Counts, Recorded, normalize_html};
 use crate::waived::{self, Waiver};
@@ -33,13 +34,14 @@ pub struct Results {
 pub struct Decided(BTreeMap<String, (String, Expected)>);
 
 enum Expected {
-    Page(Tree),
+    /// As it is in the file, and as a browser reads it.
+    Page(String, Tree),
     Field(Json),
 }
 
 /// What the candidate has in a case: the very answer that the outcome is about.
 enum Answer {
-    Page(Tree),
+    Page(parts::Answer, Tree),
     /// By its name.
     Field(String, Option<Json>),
     /// It did not answer, or cannot be compared.
@@ -62,12 +64,15 @@ impl Decided {
         let (class, expected) = self.0.get(case)?;
         let other = match (expected, answer) {
             (_, Answer::Unusable(difference)) => Some(difference),
-            (Expected::Page(expected), Answer::Page(ours)) => compare::html(expected, &ours),
+            (Expected::Page(text, expected), Answer::Page(answer, ours)) => {
+                compare::html(expected, &ours)
+                    .or_else(|| misplaced(&answer, text, Recorded::default()))
+            }
             (Expected::Field(expected), Answer::Field(field, ours)) => {
                 compare::metadata(&field, Some(expected), ours.as_ref())
             }
             // The name of the case says which of the two it is.
-            (Expected::Page(_), Answer::Field(..)) | (Expected::Field(_), Answer::Page(_)) => {
+            (Expected::Page(..), Answer::Field(..)) | (Expected::Field(_), Answer::Page(..)) => {
                 Some(Difference::failure("waiver", "of another kind", ""))
             }
         };
@@ -82,7 +87,8 @@ impl Expected {
         Ok(if case.contains(" :: metadata/") {
             Expected::Field(waived::field(repository, case)?)
         } else {
-            Expected::Page(waived_page(repository, case)?)
+            let (text, page) = waived_page(repository, case)?;
+            Expected::Page(text, page)
         })
     }
 }
@@ -244,8 +250,9 @@ impl<'a> Single<'a> {
         let index = PAGES.iter().position(|(page, _)| *page == kind)?;
         let page = document.pages[index].as_ref().ok()?;
         let renderer = self.renderer.as_ref().ok()?;
-        let ours = contain(|| renderer.html(document, PAGES[index].1)).ok()?;
-        let ours = candidate_page(&ours, &mut Counts::default()).ok()?;
+        let answer =
+            contain(|| parts::Answer::of(renderer.as_ref(), document, PAGES[index].1)).ok()?;
+        let ours = candidate_page(&answer, &mut Counts::default()).ok()?;
         let written = approved_page::without_live_parts(&page.html);
         let live = Page {
             html: written.html.clone(),
@@ -257,7 +264,13 @@ impl<'a> Single<'a> {
             return Some((None, vec![approved_page::TOO_DEEP.into()]));
         }
         let note = String::from_utf8_lossy(document.file.as_ref().ok()?);
-        let left = approved_page::reconcile(&note, &written, theirs, ours);
+        let mut left = approved_page::reconcile(&note, &written, theirs, ours);
+        if left.difference.is_none()
+            && let Some(both) = in_the_app(&answer, &live.html, recorded(&live))
+        {
+            let (theirs, ours) = both.ok()?;
+            left = approved_page::reconcile(&note, &written, theirs, ours);
+        }
         Some((left.difference, left.approved.into_iter().collect()))
     }
 
@@ -398,19 +411,58 @@ fn unusable(error: impl ToString) -> Difference {
 
 type Opened<'a> = Result<Box<dyn Renderer + 'a>, Difference>;
 
-/// Obsidian's side of a page.
-fn obsidian_page(page: &Page, counts: &mut Counts) -> Result<Tree, String> {
-    let recorded = Recorded {
+fn recorded(page: &Page) -> Recorded<'_> {
+    Recorded {
         is_obsidian: true,
         vault_id: page.vault_id.as_deref(),
         mermaid: Some(&page.mermaid),
-    };
-    let html = pdf::empty_viewers(&page.html, counts);
-    normalize_html(html::parse(&html)?, recorded, counts)
+    }
 }
 
-fn candidate_page(html: &str, counts: &mut Counts) -> Result<Tree, String> {
-    normalize_html(html::parse(html)?, Recorded::default(), counts)
+/// Obsidian's side of a page.
+fn obsidian_page(page: &Page, counts: &mut Counts) -> Result<Tree, String> {
+    let html = pdf::empty_viewers(&page.html, counts);
+    normalize_html(html::parse(&html)?, recorded(page), counts)
+}
+
+/// The two trees to compare for a page in parts, by the same rules: the one that `expected` was written from, and
+/// the one in the app.
+fn in_the_app(
+    answer: &parts::Answer,
+    expected: &str,
+    recorded: Recorded,
+) -> Option<Result<(Tree, Tree), String>> {
+    let ignored = &mut Counts::default();
+    let ours = answer.in_the_app()?;
+    let both = || {
+        let ours = normalize_html(ours?, Recorded::default(), ignored)?;
+        let html = if recorded.is_obsidian {
+            pdf::empty_viewers(expected, ignored)
+        } else {
+            expected.to_string()
+        };
+        let expected = normalize_html(html::as_written(&html)?, recorded, ignored)?;
+        Ok((expected, ours))
+    };
+    Some(both())
+}
+
+/// What is in another place in the app than in the tree that `expected` was written from. For pages that read the
+/// same. Without parts there is no telling.
+fn misplaced(answer: &parts::Answer, expected: &str, recorded: Recorded) -> Option<Difference> {
+    match in_the_app(answer, expected, recorded)? {
+        Ok((expected, ours)) => compare::html(&expected, &ours).map(|found| Difference {
+            group: format!("{MISPLACED}: {}", found.group),
+            ..found
+        }),
+        Err(error) => Some(Difference::failure("no answer", "unusable HTML", error)),
+    }
+}
+
+const MISPLACED: &str = "in another place, though the page reads the same";
+
+fn candidate_page(answer: &parts::Answer, counts: &mut Counts) -> Result<Tree, String> {
+    normalize_html(answer.tree()?, Recorded::default(), counts)
 }
 
 /// The answer is there also if the capture cannot be used, as what is decided does not need it.
@@ -421,28 +473,37 @@ fn compare_page(
     results: &mut Results,
 ) -> (Outcome, Answer) {
     let page = document.pages[index].as_ref().map_err(unusable);
-    let obsidian =
-        page.and_then(|page| obsidian_page(page, &mut results.obsidian_rules).map_err(unusable));
+    let obsidian = page.and_then(|page| {
+        let tree = obsidian_page(page, &mut results.obsidian_rules).map_err(unusable)?;
+        Ok((tree, page))
+    });
     let candidate = renderer
         .as_ref()
         .map_err(Clone::clone)
-        .and_then(|renderer| contain(|| renderer.html(document, PAGES[index].1)))
-        .and_then(|html| {
-            candidate_page(&html, &mut results.candidate_rules)
-                .map_err(|error| Difference::failure("no answer", "unusable HTML", error))
+        .and_then(|renderer| {
+            contain(|| parts::Answer::of(renderer.as_ref(), document, PAGES[index].1))
+        })
+        .and_then(|answer| {
+            let page = candidate_page(&answer, &mut results.candidate_rules)
+                .map_err(|error| Difference::failure("no answer", "unusable HTML", error))?;
+            Ok((answer, page))
         });
     let outcome = match (&obsidian, &candidate) {
         (Err(difference), _) => Outcome::Fail(difference.clone()),
-        (Ok(obsidian), Ok(ours)) => {
-            Outcome::new(obsidian.is_empty(), compare::html(obsidian, ours))
+        (Ok((obsidian, page)), Ok((answer, ours))) => {
+            let difference = compare::html(obsidian, ours);
+            let difference = difference.or_else(|| misplaced(answer, &page.html, recorded(page)));
+            Outcome::new(obsidian.is_empty(), difference)
         }
-        (Ok(obsidian), Err(difference)) => {
+        (Ok((obsidian, _)), Err(difference)) => {
             Outcome::new(obsidian.is_empty(), Some(difference.clone()))
         }
     };
     (
         outcome,
-        candidate.map_or_else(Answer::Unusable, Answer::Page),
+        candidate.map_or_else(Answer::Unusable, |(answer, page)| {
+            Answer::Page(answer, page)
+        }),
     )
 }
 
@@ -779,17 +840,24 @@ fn print_rules(text: &mut String, all: &[Results]) {
     }
 }
 
-/// What a candidate makes of a page, normalized.
-fn our_page(renderer: &dyn Renderer, document: &Document, index: usize) -> anyhow::Result<Tree> {
-    let ours = renderer.html(document, PAGES[index].1)?;
-    candidate_page(&ours, &mut Counts::default()).map_err(anyhow::Error::msg)
+/// What a candidate makes of a page, as it is and normalized.
+fn our_page(
+    renderer: &dyn Renderer,
+    document: &Document,
+    index: usize,
+) -> anyhow::Result<(parts::Answer, Tree)> {
+    let answer = parts::Answer::of(renderer, document, PAGES[index].1)?;
+    let page = candidate_page(&answer, &mut Counts::default()).map_err(anyhow::Error::msg)?;
+    Ok((answer, page))
 }
 
 /// The page that is to be there instead of that of Obsidian. By the same rules as one of a candidate.
-fn waived_page(repository: &Path, case: &str) -> anyhow::Result<Tree> {
-    let page = waived::page(repository, case)?;
+fn waived_page(repository: &Path, case: &str) -> anyhow::Result<(String, Tree)> {
+    let text = waived::page(repository, case)?;
+    let page = parts::Answer::Text(text.clone());
     let page = candidate_page(&page, &mut Counts::default()).map_err(anyhow::Error::msg);
-    page.with_context(|| format!("the page of {case} in {}", waived::PAGES))
+    let page = page.with_context(|| format!("the page of {case} in {}", waived::PAGES))?;
+    Ok((text, page))
 }
 
 fn our_field(
@@ -836,15 +904,24 @@ pub fn diff(
             .as_ref()
             .map_err(|error| anyhow!("{error}"))?;
         let obsidian = obsidian_page(page, ignored).map_err(anyhow::Error::msg)?;
-        let ours = our_page(renderer.as_ref(), document, index)?;
-        let differences = |expected: &Tree| match compare::html(expected, &ours) {
-            Some(_) => compare::html_diff(expected, &ours),
-            None => String::new(),
+        let (answer, ours) = our_page(renderer.as_ref(), document, index)?;
+        let differences = |text: &str, expected: &Tree, recorded| {
+            if compare::html(expected, &ours).is_some() {
+                return compare::html_diff(expected, &ours);
+            }
+            match in_the_app(&answer, text, recorded) {
+                Some(Ok((expected, ours))) if compare::html(&expected, &ours).is_some() => {
+                    format!("{MISPLACED}:\n{}", compare::html_diff(&expected, &ours))
+                }
+                Some(Err(error)) => format!("{error}\n"),
+                _ => String::new(),
+            }
         };
         if is_waived {
-            decided = Some(differences(&waived_page(repository, case)?));
+            let (text, expected) = waived_page(repository, case)?;
+            decided = Some(differences(&text, &expected, Recorded::default()));
         }
-        differences(&obsidian)
+        differences(&page.html, &obsidian, recorded(page))
     } else {
         let field = kind
             .strip_prefix("metadata/")

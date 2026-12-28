@@ -2,7 +2,7 @@
 //! expressions. Nothing uses it yet: #325 and #326 do. What differs, and why, is in `tests/syntax.rs` and in "The adapter" of
 //! `plans/ofm-parser-design.md`.
 
-use crate::parser::{InlineFieldScanner, normalize_whitespace, resolve_status_group};
+use crate::parser::{InlineFieldScanner, normalize_whitespace};
 use notesmith_core::{InlineField, SourcePosition, Task, TaskStatusMap};
 use notesmith_ofm::{Document, Kind, NodeId};
 use std::{collections::HashMap, ops::Range};
@@ -65,7 +65,7 @@ pub fn extract(note: &Document, statuses: &TaskStatusMap) -> Extracted {
         tasks.push(PlacedTask {
             task: Task {
                 status_char,
-                status_group: resolve_status_group(statuses, status_char),
+                status_group: statuses.resolve_group(status_char),
                 content,
                 position: SourcePosition::new(line.number, 1, line.range.start, text.len()),
                 inline_fields,

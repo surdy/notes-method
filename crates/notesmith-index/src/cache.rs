@@ -2,12 +2,12 @@ use std::collections::{BTreeSet, HashMap};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use anyhow::Context;
 use notesmith_config::PeriodicConfig;
-use notesmith_core::Note;
+use notesmith_core::{Note, TaskStatusMap};
 use rusqlite::{Connection, ErrorCode};
 
 use crate::indexer::CacheIndexer;
@@ -24,6 +24,8 @@ pub struct VaultCache {
     conn: Mutex<Connection>,
     /// Whoever has both locks took `conn` first.
     touched: Mutex<Touched>,
+    /// Changes only while `conn` is held, so whoever writes tasks has those of the rows.
+    statuses: Mutex<Arc<TaskStatusMap>>,
     cache_path: PathBuf,
     address: PathBuf,
 }
@@ -127,6 +129,7 @@ impl VaultCache {
 
         Ok(Self {
             touched: Mutex::default(),
+            statuses: Mutex::default(),
             conn: Mutex::new(conn),
             cache_path: PathBuf::from(":memory:"),
             address: PathBuf::from(name),
@@ -163,15 +166,56 @@ impl VaultCache {
 
         Ok(Self {
             touched: Mutex::default(),
+            statuses: Mutex::default(),
             conn: Mutex::new(conn),
             cache_path: cache_path.to_path_buf(),
             address: cache_path.to_path_buf(),
         })
     }
 
+    /// The cache with the task statuses of the vault. It has to be filled anew after that.
+    pub fn with_statuses(self, statuses: TaskStatusMap) -> Self {
+        Self {
+            statuses: Mutex::new(Arc::new(statuses)),
+            ..self
+        }
+    }
+
+    /// What the characters in the boxes of tasks mean in this vault. All that asks for it asks
+    /// here, so it is always what the rows of the tasks say.
+    pub fn statuses(&self) -> Arc<TaskStatusMap> {
+        let statuses = self.statuses.lock();
+        statuses.unwrap_or_else(PoisonError::into_inner).clone()
+    }
+
+    /// Takes over other statuses, for all that is written and asked for from now on, and then
+    /// [`Self::fit_groups`]. If that fails, only the tasks that are there have to be done again.
+    pub fn set_statuses(&self, vault_name: &str, statuses: &TaskStatusMap) -> anyhow::Result<()> {
+        {
+            let _conn = self.connection();
+            let mut current = self.statuses.lock().unwrap_or_else(PoisonError::into_inner);
+            *current = Arc::new(statuses.clone());
+        }
+        self.fit_groups(vault_name)?;
+        Ok(())
+    }
+
+    /// Gives each task of the vault the group that its character has here, and says how many had another.
+    ///
+    /// The group follows from the character, so what is stored can be old: other processes write with the
+    /// statuses that they read. No note has to be read for this, and [`Self::apply`] and a full index do it anyway.
+    pub fn fit_groups(&self, vault_name: &str) -> anyhow::Result<usize> {
+        let conn = self.connection();
+        let statuses = self.statuses();
+        CacheIndexer::new(&conn)
+            .with_statuses(&statuses)
+            .fit_groups(vault_name)
+    }
+
     pub fn reindex(&self, vault_name: &str, notes: &[Note]) -> anyhow::Result<()> {
         let conn = self.connection();
-        let indexer = CacheIndexer::new(&conn);
+        let statuses = self.statuses();
+        let indexer = CacheIndexer::new(&conn).with_statuses(&statuses);
         indexer.index_all(vault_name, notes)
     }
 
@@ -221,7 +265,8 @@ impl VaultCache {
         periodic: &PeriodicConfig,
     ) -> anyhow::Result<()> {
         let conn = self.connection();
-        let indexer = CacheIndexer::with_periodic_config(&conn, periodic);
+        let statuses = self.statuses();
+        let indexer = CacheIndexer::with_periodic_config(&conn, periodic).with_statuses(&statuses);
         indexer.index_all(vault_name, notes)
     }
 
@@ -235,6 +280,7 @@ impl VaultCache {
         budget: &mut WaitBudget,
     ) -> anyhow::Result<()> {
         let conn = self.connection();
+        let statuses = self.statuses();
         budget
             .spend(|timeout| {
                 conn.busy_timeout(timeout)?;
@@ -245,6 +291,7 @@ impl VaultCache {
             .map_err(|error| describe(error, &self.cache_path))
             .and_then(|()| {
                 CacheIndexer::with_periodic_config(&conn, periodic)
+                    .with_statuses(&statuses)
                     .index_all_and_commit(vault_name, notes)
             })
             .map_err(|error| with_advice(error, &self.cache_path))
@@ -260,7 +307,9 @@ impl VaultCache {
 
     pub fn update_note(&self, vault_name: &str, note: &Note) -> anyhow::Result<()> {
         let conn = self.connection();
-        self.index_note(&conn, &CacheIndexer::new(&conn), vault_name, note)
+        let statuses = self.statuses();
+        let indexer = CacheIndexer::new(&conn).with_statuses(&statuses);
+        self.index_note(&conn, &indexer, vault_name, note)
     }
 
     pub fn update_note_with_periodic(
@@ -270,7 +319,8 @@ impl VaultCache {
         periodic: &PeriodicConfig,
     ) -> anyhow::Result<()> {
         let conn = self.connection();
-        let indexer = CacheIndexer::with_periodic_config(&conn, periodic);
+        let statuses = self.statuses();
+        let indexer = CacheIndexer::with_periodic_config(&conn, periodic).with_statuses(&statuses);
         self.index_note(&conn, &indexer, vault_name, note)
     }
 
@@ -357,7 +407,10 @@ impl VaultCache {
         periodic: &PeriodicConfig,
     ) -> anyhow::Result<()> {
         let conn = self.connection();
-        CacheIndexer::with_periodic_config(&conn, periodic).apply(vault_name, removed, changed)
+        let statuses = self.statuses();
+        CacheIndexer::with_periodic_config(&conn, periodic)
+            .with_statuses(&statuses)
+            .apply(vault_name, removed, changed)
     }
 
     /// The path of each note in a folder and the folders in it, with the hash of its content.
@@ -572,7 +625,8 @@ mod tests {
     use std::path::{Path, PathBuf};
     use std::time::{Duration, Instant};
 
-    use notesmith_core::Note;
+    use notesmith_config::PeriodicConfig;
+    use notesmith_core::{Note, TaskStatusMap};
     use rusqlite::{Connection, ffi};
 
     use super::{VaultCache, enable_wal, ensure_readable, is_corruption, move_aside};
@@ -980,12 +1034,123 @@ mod tests {
         }
         let cache = VaultCache {
             touched: std::sync::Mutex::default(),
+            statuses: std::sync::Mutex::default(),
             conn: std::sync::Mutex::new(Connection::open(&cache_path).unwrap()),
             address: cache_path.clone(),
             cache_path,
         };
 
         assert!(!cache.check_integrity().unwrap());
+    }
+
+    #[test]
+    fn other_statuses_change_the_tasks_that_are_there_and_those_that_come() {
+        use notesmith_core::{StatusGroup, TaskStatusConfig, VaultName};
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("cache.sqlite");
+        let cache = VaultCache::open(&path).unwrap();
+        let note = |vault: &str, path: &str| {
+            let text = "- [!] a\n- [I] b\n- [x] c\n- ['] d\n";
+            notesmith_vault::parse_note(&VaultName::new(vault), &path.into(), text)
+        };
+        let groups = |vault: &str| -> Vec<String> {
+            let conn = cache.connection();
+            let mut select = conn
+                .prepare(
+                    "SELECT note_path || status_char || status_group FROM tasks
+                     WHERE vault_name = ?1 ORDER BY note_path, line_number",
+                )
+                .unwrap();
+            let rows = select.query_map([vault], |row| row.get(0)).unwrap();
+            rows.map(Result::unwrap).collect()
+        };
+        cache.reindex("work", &[note("work", "a")]).unwrap();
+        cache.update_note("other", &note("other", "a")).unwrap();
+        let old = ["a!open", "aIopen", "axdone", "a'open"];
+        assert_eq!(groups("work"), old);
+
+        let mut statuses = TaskStatusMap::default();
+        for mark in ['!', 'i', '\''] {
+            let status = TaskStatusConfig {
+                label: "Own".to_string(),
+                group: StatusGroup::Done,
+                icon: None,
+            };
+            statuses.statuses.insert(mark, status);
+        }
+
+        // Another process writes for longer than the cache waits.
+        let other = Connection::open(&path).unwrap();
+        other.execute_batch("BEGIN IMMEDIATE;").unwrap();
+        cache.connection().busy_timeout(Duration::ZERO).unwrap();
+        cache.set_statuses("work", &statuses).unwrap_err();
+        other.execute_batch("ROLLBACK;").unwrap();
+        assert_eq!(*cache.statuses(), statuses);
+        assert_eq!(groups("work"), old);
+
+        assert_eq!(cache.fit_groups("work").unwrap(), 3);
+        assert_eq!(cache.fit_groups("work").unwrap(), 0);
+        let new = ["a!done", "aIdone", "axdone", "a'done"];
+        assert_eq!(groups("work"), new);
+        assert_eq!(groups("other"), old);
+
+        // Every way to write a note asks for them.
+        let periodic = PeriodicConfig::default();
+        let two = |way: &str| {
+            let expected: Vec<_> = new
+                .iter()
+                .map(|it| it.to_string())
+                .chain(new.iter().map(|it| it.replacen('a', "b", 1)))
+                .collect();
+            assert_eq!(groups("work"), expected, "{way}");
+        };
+        let b = note("work", "b");
+        cache.update_note("work", &b).unwrap();
+        two("update_note");
+        cache
+            .update_note_with_periodic("work", &b, &periodic)
+            .unwrap();
+        two("update_note_with_periodic");
+        cache
+            .apply(
+                "work",
+                &["b".to_string()],
+                std::slice::from_ref(&b),
+                &periodic,
+            )
+            .unwrap();
+        two("apply");
+        let both = [note("work", "a"), b];
+        cache.reindex("work", &both).unwrap();
+        two("reindex");
+        cache
+            .reindex_with_periodic("work", &both, &periodic)
+            .unwrap();
+        two("reindex_with_periodic");
+        cache
+            .reindex_except("work", &["a".to_string()], &both[1..], &periodic)
+            .unwrap();
+        two("reindex_except");
+        cache
+            .first_reindex("work", &both, &periodic, &mut short())
+            .unwrap();
+        two("first_reindex");
+
+        // One that read the file before it changed writes, too.
+        let older = VaultCache::open(&path).unwrap();
+        older.reindex("work", &both).unwrap();
+        assert_eq!(groups("work")[..4], old);
+        cache.set_statuses("work", &statuses).unwrap();
+        two("the same statuses again");
+
+        // A note that cannot be read now stays as it is, but for the groups.
+        older
+            .reindex_except("work", &["a".to_string()], &both[1..], &periodic)
+            .unwrap();
+        assert_eq!(groups("work")[..4], old);
+        assert_eq!(groups("work")[4..], old.map(|it| it.replacen('a', "b", 1)));
+        assert_eq!(groups("other"), old);
     }
 
     fn sample_note(path: &str, body: &str) -> Note {

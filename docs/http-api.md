@@ -1229,7 +1229,7 @@ List tasks from the vault with optional filters.
 
 | Parameter | Description |
 |-----------|-------------|
-| `status` | Filter by status (`todo`, `in_progress`, `blocked`, `waiting`, `on_hold`, `done`, `cancelled`) |
+| `status` | Filter by status (`todo`, `in_progress`, `blocked`, `waiting`, `on_hold`, `done`, `cancelled`, the name of a [status of the vault](vault-configuration.md#task-statuses), or the character) |
 | `field` | Filter by inline field value (format: `key=value`) |
 | `due_before` | Filter to tasks due before this date (`YYYY-MM-DD`) |
 | `limit` | Maximum results (default: 200) |
@@ -1303,7 +1303,7 @@ Toggle a task to a new status using its content hash (blake3 of the raw task lin
 }
 ```
 
-`status` is the preferred field name. The server still accepts `new_status` for older clients.
+`status` is one of the names that the list takes, or the character. It is the preferred field name. The server still accepts `new_status` for older clients.
 
 **Response:** `200 OK`
 ```json
