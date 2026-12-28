@@ -423,7 +423,7 @@ mod tests {
     async fn each_list_of_files_has_its_own_links() {
         let dir = tempfile::tempdir().unwrap();
         let mut lists = Vec::new();
-        for name in ["a", "b"] {
+        for name in ["one", "two"] {
             let root = dir.path().join(name);
             std::fs::create_dir(&root).unwrap();
             std::fs::write(root.join(format!("{name}.md")), "").unwrap();
