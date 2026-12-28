@@ -125,6 +125,9 @@ impl ParseWarnings {
     }
 }
 
+/// The stage of a note whose tasks nobody knows, because the parser refused it.
+const TASKS: &str = "tasks";
+
 /// Detect whether a parsed note degraded, returning a [`NoteWarning`] if so.
 ///
 /// The [`Note`] carries both the raw frontmatter block (`raw_frontmatter`,
@@ -133,19 +136,33 @@ impl ParseWarnings {
 /// exists but parsing produced nothing, the frontmatter was malformed and was
 /// silently dropped by the parser — exactly the ADR 0009 degradation we want to
 /// surface. Re-parsing the raw block yields a precise reason.
+///
+/// A note that has no tree has no tasks in lists and counts, which is said here too. A note has one
+/// warning, so with both the reason names both.
 pub fn note_parse_warning(note: &Note, now: DateTime<Utc>) -> Option<NoteWarning> {
-    let raw = note.raw_frontmatter.as_deref()?;
-    if note.frontmatter.is_some() {
-        return None;
-    }
-    // A raw `---` block existed but did not parse. Recover the reason.
-    let reason = serde_yaml::from_str::<notesmith_core::Frontmatter>(raw)
-        .err()
-        .map(|e| e.to_string())
-        .unwrap_or_else(|| "malformed frontmatter".to_string());
+    let of_frontmatter = note
+        .raw_frontmatter
+        .as_deref()
+        .filter(|_| note.frontmatter.is_none())
+        .map(|raw| {
+            // A raw `---` block existed but did not parse. Recover the reason.
+            serde_yaml::from_str::<notesmith_core::Frontmatter>(raw)
+                .err()
+                .map_or("malformed frontmatter".to_string(), |e| e.to_string())
+        });
+    let of_tasks = note
+        .tasks_unknown
+        .as_deref()
+        .map(|reason| format!("its tasks are in no list, because {reason}"));
+    let (stage, reason) = match (of_frontmatter, of_tasks) {
+        (Some(reason), None) => ("frontmatter", reason),
+        (Some(reason), Some(tasks)) => ("frontmatter", format!("{reason}; {tasks}")),
+        (None, Some(tasks)) => (TASKS, tasks),
+        (None, None) => return None,
+    };
     Some(NoteWarning {
         path: note.path.as_str().to_string(),
-        stage: "frontmatter".to_string(),
+        stage: stage.to_string(),
         reason,
         occurred_at: now,
     })
@@ -175,6 +192,20 @@ mod tests {
         assert_eq!(w.path, "Bad.md");
         assert_eq!(w.stage, "frontmatter");
         assert!(!w.reason.is_empty());
+    }
+
+    #[test]
+    fn a_note_whose_tasks_nobody_knows_says_so() {
+        let many = "\n".repeat((1 << 22) + 1);
+        let warning = |text: &str| note_parse_warning(&note("a.md", text), now()).unwrap();
+        let of_tasks = warning(&format!("- [ ] a\n{many}"));
+        assert_eq!(of_tasks.stage, "tasks");
+        assert!(of_tasks.reason.contains("too many lines"), "{of_tasks:?}");
+        let both = warning(&format!("{MALFORMED}- [ ] a\n{many}"));
+        assert_eq!(both.stage, "frontmatter");
+        assert!(both.reason.ends_with(&of_tasks.reason), "{both:?}");
+        // Nothing in it could be a task, so nothing is missing.
+        assert!(note_parse_warning(&note("a.md", &many), now()).is_none());
     }
 
     #[test]
