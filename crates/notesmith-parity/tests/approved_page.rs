@@ -716,3 +716,193 @@ fn what_is_elsewhere_in_the_note_excuses_nothing() {
     let note = "```rust\nc\n```\n![[#a]]\n# a\n```query\nc\n```";
     assert_counts(note, &page(live), &page(code));
 }
+
+#[test]
+fn a_paragraph_with_the_start_of_a_tag_beside_a_comment() {
+    const WHY: &str = "text with < beside a comment";
+    let approved = (vec![WHY.to_string()], None);
+    let hidden = |text: &str| format!("<p dir=\"auto\">{text}</p>");
+    for (note, text) in [
+        ("I <3 this <!-- c -->", "I &lt;3 this "),
+        ("a <b c <!-- d --> e", "a &lt;b c  e"),
+        ("a <!-- c --> d <b e", "a  d &lt;b e"),
+        ("<!-- c --> a </b\r\n", "a &lt;/b"),
+    ] {
+        assert_eq!(compared(note, "", &hidden(text)), approved, "{note}");
+        // Between two others, where the line breaks around it become one text.
+        let note = format!("x *y*\n\n{note}\n\nz");
+        let (before, after) = ("<p>x <em>y</em></p>", "<p>z</p>");
+        let obsidian = format!("{before}\n\n{after}");
+        let ours = |before, after| format!("{before}\n{}\n{after}", hidden(text));
+        let found = compared(&note, &obsidian, &ours(before, after));
+        assert_eq!(found, approved, "{note}");
+        // Everything else counts, also the order.
+        for wrong in [
+            ours(before, "<p>y</p>"),
+            ours(before, ""),
+            ours("<p>x y</p>", after),
+            format!("{}\n{before}\n{after}", hidden(text)),
+            format!("{before}\n{after}\n{}", hidden(text)),
+            format!("{}\n{}", ours(before, after), hidden(text)),
+        ] {
+            assert!(
+                compared(&note, &obsidian, &wrong).1.is_some(),
+                "{note}: {wrong}"
+            );
+        }
+    }
+
+    let text = hidden("a &lt;b ");
+    for (note, ours) in [
+        // No comment, or elsewhere, or not closed.
+        ("a <b", text.as_str()),
+        ("a <b\n\nd <!-- c -->", &text),
+        ("a <b <!-- c", &text),
+        // No such sign, other text, another element or more in it.
+        ("a < b <!-- c -->", &hidden("a &lt; b ")),
+        ("a <$1 <!-- c -->", &hidden("a &lt;$1 ")),
+        ("a <b c <!-- d -->", &text),
+        ("a <b <!-- c -->", "<h1 dir=\"auto\">a &lt;b </h1>"),
+        (
+            "a <b <!-- c -->",
+            "<p class=\"x\" dir=\"auto\">a &lt;b </p>",
+        ),
+        ("a <b <!-- c -->", &hidden("a &lt;b <em></em>")),
+        // Not alone, twice, or where something else could hide it.
+        ("x\na <b <!-- c -->", &text),
+        ("# a <b <!-- c -->", &text),
+        ("a <b <!-- c -->\n\na <b", &text),
+        ("%%\n\na <b <!-- c -->\n\n%%", &text),
+        ("---\nx: |\n\na <b <!-- c -->\n\n---", &text),
+        ("<script>\n\na <b <!-- c -->\n\n</script>", &text),
+        ("```\n\na <b <!-- c -->\n\n```", &text),
+        ("$$\n\na <b <!-- c -->\n\n$$", &text),
+    ] {
+        assert_counts(note, "", ours);
+    }
+    // In another place than in the note, or where Obsidian has something else.
+    let note = "x\n\na <b <!-- c -->\n\nx\n\nz";
+    let obsidian = "<p>x</p>\n\n<p>x</p>\n<p>z</p>";
+    let right = format!("<p>x</p>\n{text}\n<p>x</p>\n<p>z</p>");
+    assert_eq!(compared(note, obsidian, &right), approved);
+    assert_counts(note, obsidian, &format!("{text}{obsidian}"));
+    assert_counts(note, obsidian, &format!("{obsidian}{text}"));
+    assert_counts("a <b <!-- c -->", "<h1>x</h1>", &text);
+    // Obsidian shows it as code.
+    let code = "<pre><code>a &lt;b &lt;!-- c --&gt;</code></pre>";
+    assert_counts("a <b <!-- c -->", code, &format!("{text}{code}"));
+}
+
+#[test]
+fn a_frame_without_an_address() {
+    const WHY: &str = "iframe without an address";
+    for (note, obsidian) in [
+        (
+            "<iframe src=\"about:blank\">",
+            "<iframe src=\"about:blank\" width=\"9\"></iframe>",
+        ),
+        ("<iframe>", "<iframe sandbox=\"\"></iframe>"),
+        ("<IFRAME src>", "<iframe src=\"\"></iframe>"),
+        ("a <iframe></iframe> b", "<p>a <iframe></iframe> b</p>"),
+    ] {
+        let ours = if note.starts_with('a') {
+            "<p>a  b</p>"
+        } else {
+            ""
+        };
+        assert_approved(note, obsidian, ours, WHY);
+        for more in [
+            "<a class=\"external-link\">b</a>",
+            "<div></div>",
+            "about:blank",
+        ] {
+            let wrong = format!("{ours}{more}");
+            assert!(compared(note, obsidian, &wrong).1.is_some(), "{note}");
+        }
+    }
+    for (note, obsidian) in [
+        (
+            "<iframe src=\"https://example.com/a\">",
+            "<iframe src=\"https://example.com/a\"></iframe>",
+        ),
+        ("<iframe src=\"a:\">", "<iframe src=\"a:\"></iframe>"),
+        ("![a](b)", "<iframe></iframe>"),
+    ] {
+        assert_counts(note, obsidian, "");
+    }
+}
+
+#[test]
+fn a_name_that_the_browser_has() {
+    const WHY: &str = "id or name of the browser";
+    for (note, obsidian, ours) in [
+        ("<b id=\"title\">a</b>", "<b>a</b>", "<b id=\"title\">a</b>"),
+        (
+            "<div ID='links' class=b>a",
+            "<div class=\"b\">a</div>",
+            "<div class=\"b\" id=\"links\">a</div>",
+        ),
+        ("<input name=action>", "<input>", "<input name=\"action\">"),
+        (
+            "<b id=\"title\" name=\"links\">a</b>",
+            "<b>a</b>",
+            "<b id=\"title\" name=\"links\">a</b>",
+        ),
+        (
+            "<b>c</b> <b id=\"title\">a</b>",
+            "<b>c</b> <b>a</b>",
+            "<b>c</b> <b id=\"title\">a</b>",
+        ),
+    ] {
+        assert_approved(note, obsidian, ours, WHY);
+        if ours.contains("a</") {
+            let wrong = ours.replace("a</", "e</");
+            assert!(compared(note, obsidian, &wrong).1.is_some(), "{note}");
+        }
+    }
+    let (plain, named) = ("<b>a</b>", "<b id=\"title\">a</b>");
+    for (note, obsidian, ours) in [
+        // Not a name of the browser, or not in this case.
+        ("<b id=\"tide\">a</b>", plain, "<b id=\"tide\">a</b>"),
+        ("<b id=\"Title\">a</b>", plain, "<b id=\"Title\">a</b>"),
+        // Another attribute or value.
+        (
+            "<b class=\"title\">a</b>",
+            "<b class=\"title\">a</b>",
+            "<b class=\"title\" id=\"title\">a</b>",
+        ),
+        ("<b name=\"title\">a</b>", plain, named),
+        ("<b id=\"title\">a</b>", plain, "<b class=\"title\">a</b>"),
+        ("<b id=\"title\">a</b>", "<b id=\"c\">a</b>", named),
+        ("<b id=\"links\">a</b>", plain, named),
+        // On another element than in the note, or only in code or a comment.
+        (
+            "<b id=\"title\">a</b><b>a</b>",
+            "<b>a</b><b>a</b>",
+            "<b>a</b><b id=\"title\">a</b>",
+        ),
+        (
+            "<i id=\"title\">c</i><b>a</b>",
+            "<i>c</i><b>a</b>",
+            "<i>c</i><b id=\"title\">a</b>",
+        ),
+        (
+            "`<b id=\"title\">`<b>a</b>",
+            "<code>&lt;b id=\"title\"&gt;</code><b>a</b>",
+            "<code>&lt;b id=\"title\"&gt;</code><b id=\"title\">a</b>",
+        ),
+        ("%%<b id=\"title\">%%<b>a</b>", plain, named),
+        ("<!-- <b id=\"title\"> --><b>a</b>", plain, named),
+        // What Markdown makes.
+        ("`<p id=\"title\">`", "<p>a</p>", "<p id=\"title\">a</p>"),
+        (
+            "`<span id=\"title\">`$a$",
+            "<span class=\"math\">a</span>",
+            "<span class=\"math\" id=\"title\">a</span>",
+        ),
+        // Only the candidate leaves it out.
+        ("<b id=\"title\">a</b>", named, plain),
+    ] {
+        assert_counts(note, obsidian, ours);
+    }
+}

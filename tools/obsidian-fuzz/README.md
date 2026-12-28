@@ -110,6 +110,12 @@ The rules are in `src/approved_page.rs` of the crate for pages and in `src/appro
   Of a style only the properties may be missing that the library does not keep. Names of the app may be missing where Obsidian cannot have
   written them for Markdown: a link that it writes has the same in `href` and `data-href`. If it could have, or the note does not have the name anywhere, the difference counts. The names and properties are the list
   of the library for [#322](https://github.com/surdy/notes-method/issues/322), and have to follow it.
+- **A frame without an address**, or with one that begins with `about:`, is taken out. If the candidate has anything in its place, that counts.
+- **`id` and `name` that the browser has itself**, such as `title` or `links`: Obsidian takes them away, because a page could hide something of the
+  browser with them. The candidate may keep them on the element that has them in the note. This is only told for elements that Markdown does not make, and if
+  the note has as many tags of this name as Obsidian's page. The list is what Obsidian 1.16.2 took away when it was asked for 640 words.
+- **A paragraph that Obsidian hides**, as in `I <3 this <!-- c -->`: its text has a comment and a `<` that could begin a tag. The candidate may show
+  it if it stands alone and once in the note, in the same place, and nothing else in the note has a `<` or could hide a text.
 - **An embedded base** is compared as the card of a file, and **a block with a base** as the code of any other
   language, with exactly the text that it has in the note. That only if its fence begins a line outside of any
   quote, item or callout, and if the note has no other fence and nothing that could hide this one, such as HTML or a comment.
