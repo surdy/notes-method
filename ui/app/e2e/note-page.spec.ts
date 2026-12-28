@@ -200,6 +200,7 @@ test('a page of a bad daemon cannot keep the browser busy', async ({ page }) => 
 
 test('a page never blocks the window for long, whether it is shown or refused', async ({ page }) => {
 	await open(page);
+	test.setTimeout(300_000);
 	const long = 'Some words of a text that goes on. ';
 	const paragraph = `<p dir="auto">${long.repeat(3)}</p>`;
 	const row = `<tr>${'<td>cell</td>'.repeat(5)}</tr>`;
@@ -216,22 +217,22 @@ test('a page never blocks the window for long, whether it is shown or refused', 
 		'many in one that folds': [`<details open="">${'<b>x</b> '.repeat(5000)}</details>`],
 		shapes: [`<svg>${'<path></path>'.repeat(39_000)}</svg>`],
 		'long text in Arabic': [`<p dir="auto">${'\u0646\u0635 \u0639\u0631\u0628\u064a '.repeat(2500)}</p>`],
-		'long text in Japanese': [`<p>${'\u6f22\u5b57\u3001\u304b\u306a\u3002'.repeat(8000)}</p>`]
+		'long text in Japanese': [`<p>${'\u6f22\u5b57\u3001\u304b\u306a\u3002'.repeat(8000)}</p>`],
+		'very long text': ['x'.repeat(16 * 1024 * 1024 - 1000)],
+		'a word over elements': [`<p style="word-break: break-word">${`<span>${'x'.repeat(90_000)}</span>`.repeat(5)}</p>`],
+		'a word over many elements': [`<table><tbody><tr><td>${'<u>x</u>'.repeat(9000)}</td></tr></tbody></table>`],
+		'many marks': [`<p>a${'\u0301'.repeat(99_999)}</p>`],
+		'letters as codes': [`<p>${'&#1587; '.repeat(190_000)}</p>`],
+		'letters that are all looked at': [`<div style="text-transform: capitalize">${`<p>${'some words '.repeat(1000)}</p>`.repeat(800)}</div>`],
+		'letters in both directions': [`<p>${'a\u05d0'.repeat(20_000)}</p>`]
 	};
 	const refused: Record<string, string[]> = {
 		'too many options': [`<select>${'<option>x</option>'.repeat(200_000)}</select>`],
 		'too many shapes': [`<svg>${'<path></path>'.repeat(400_000)}</svg>`],
 		'too large a table': [`<table><tbody>${row.repeat(16_000)}</tbody></table>`],
-		'too long a text': ['x'.repeat(16 * 1024 * 1024 - 1000)],
 		'too long a name': [`<img src="/none" alt="${'x '.repeat(4_000_000)}">`],
 		'too many that move': ['<marquee>x</marquee>'.repeat(5000)],
-		'too many small letters': ['<ruby>x<rt>y</rt></ruby>'.repeat(10_000)],
-		'a word over elements': [`<p style="word-break: break-word">${`<span>${'x'.repeat(90_000)}</span>`.repeat(5)}</p>`],
-		'a word over many elements': [`<table><tbody><tr><td>${'<u>x</u>'.repeat(9000)}</td></tr></tbody></table>`],
-		'too many marks': [`<p>a${'\u0301'.repeat(99_999)}</p>`],
-		'letters as codes': [`<p>${'&#1587; '.repeat(190_000)}</p>`],
-		'letters that are all looked at': [`<div style="text-transform: capitalize">${`<p>${'some words '.repeat(1000)}</p>`.repeat(800)}</div>`],
-		'letters in both directions': [`<p>${'a\u05d0'.repeat(20_000)}</p>`]
+		'too many small letters': ['<ruby>x<rt>y</rt></ruby>'.repeat(10_000)]
 	};
 	const frame = '<div class="markdown-embed-content"><div class="markdown-preview-view"></div></div>';
 	for (const [name, texts] of Object.entries({ ...accepted, ...refused })) {
@@ -262,14 +263,55 @@ test('a page never blocks the window for long, whether it is shown or refused', 
 			{ texts, frame }
 		);
 		expect(isRefused, name).toBe(name in refused);
-		// About half a second at most. Without the limits it is 3 to 100 seconds.
-		expect(blocked, name).toBeLessThan(2000);
+		// Half a second for nearly all. Without the limits and without parting them it is 3 to 100 seconds.
+		expect(blocked, name).toBeLessThan(3500);
+	}
+});
+
+test('ordinary text is shown whole, however long a paragraph is', async ({ page }) => {
+	await open(page);
+	test.setTimeout(300_000);
+	const words: Record<string, string> = {
+		English: 'Some words of a text that goes on. ',
+		Greek: '\u039c\u03b5\u03c1\u03b9\u03ba\u03ad\u03c2 \u03bb\u03ad\u03be\u03b5\u03b9\u03c2 ',
+		Russian: '\u041d\u0435\u0441\u043a\u043e\u043b\u044c\u043a\u043e \u0441\u043b\u043e\u0432 ',
+		Arabic: '\u0628\u0639\u0636 \u0627\u0644\u0643\u0644\u0645\u0627\u062a \u0647\u0646\u0627 ',
+		Hebrew: '\u05db\u05de\u05d4 \u05de\u05d9\u05dc\u05d9\u05dd \u05db\u05d0\u05df ',
+		Hindi: '\u0915\u0941\u091b \u0936\u092c\u094d\u0926 \u092f\u0939\u093e\u0901 ',
+		Tamil: '\u0b9a\u0bbf\u0bb2 \u0b9a\u0bca\u0bb1\u0bcd\u0b95\u0bb3\u0bcd ',
+		Thai: '\u0e02\u0e49\u0e2d\u0e04\u0e27\u0e32\u0e21\u0e22\u0e32\u0e27 ',
+		Japanese: '\u6f22\u5b57\u3001\u304b\u306a\u3002',
+		Korean: '\uba87 \ub9c8\ub514 \ub9d0 ',
+		'skin tones': '\u{1f44b}\u{1f3fd} \u{1f469}\u{1f3ff}\u200d\u{1f4bb} ',
+		flags: '\u{1f1eb}\u{1f1f7}\u{1f1ef}\u{1f1f5} '
+	};
+	for (const [name, some] of Object.entries(words)) {
+		const { isWhole, blocked } = await page.evaluate(
+			async ({ some, length }) => {
+				const element = document.querySelector('.note-html')!;
+				const text = some.repeat(Math.ceil(length / some.length));
+				let [last, blocked] = [performance.now(), 0];
+				const heart = setInterval(() => {
+					blocked = Math.max(blocked, performance.now() - last);
+					last = performance.now();
+				}, 10);
+				const page = { parts: [{ file: 'a.md', frame: '', html: `<p dir="auto">${text}</p>` }], key: 'key', hash: 'h', tasks: [] };
+				await (window as unknown as Shown).notePage.showPage(element, page, { vault: 'v', source: 'x' });
+				await new Promise((done) => requestAnimationFrame(() => setTimeout(done, 50)));
+				clearInterval(heart);
+				return { isWhole: element.querySelector('p')!.textContent === text, blocked };
+			},
+			{ some, length: name === 'English' ? 1024 * 1024 : 250_000 }
+		);
+		expect(isWhole, name).toBe(true);
+		expect(blocked, name).toBeLessThan(3500);
 	}
 });
 
 test('a note that is shown as text is copied as it is', async ({ page }) => {
 	await open(page);
-	const source = 'a line\n\n  another\n'.repeat(30_000) + '\n\nend';
+	// The last line is so long that it is shown in stretches.
+	const source = 'a line\n\n  another\n'.repeat(30_000) + '\n\nend ' + 'words '.repeat(200_000);
 	const longest = await page.evaluate(async () => {
 		const element = document.querySelector('.note-html')!;
 		const start = performance.now();
@@ -280,13 +322,19 @@ test('a note that is shown as text is copied as it is', async ({ page }) => {
 		return performance.now() - start;
 	});
 	expect(longest).toBeLessThan(2000);
-	await expect(page.getByText('It is longer than what is shown here.')).toBeVisible();
+	expect(await page.locator('.note-html pre').evaluate((pre) => pre.textContent!.length)).toBe(100_000);
 	const copied = await page.evaluate(async (source) => {
 		const element = document.querySelector('.note-html')!;
 		await (window as unknown as Shown).notePage.showPage(element, { refused: 'x' }, { vault: 'v', source });
-		getSelection()!.selectAllChildren(element.querySelector('pre')!);
-		return { pieces: element.querySelectorAll('pre > div').length, text: getSelection()!.toString() };
+		const pre = element.querySelector('pre')!;
+		getSelection()!.selectAllChildren(pre);
+		const clipboardData = new DataTransfer();
+		const event = new ClipboardEvent('copy', { clipboardData, bubbles: true, cancelable: true });
+		pre.firstChild!.dispatchEvent(event);
+		const text = clipboardData.getData('text/plain');
+		return { pieces: pre.childElementCount, text, isDone: event.defaultPrevented };
 	}, source);
+	expect(copied.isDone).toBe(true);
 	expect(copied.pieces).toBeGreaterThan(1);
 	expect(copied.text === source).toBe(true);
 });

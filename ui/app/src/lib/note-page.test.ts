@@ -5,10 +5,12 @@ import { describe, expect, it, vi } from 'vitest';
 
 vi.mock('./api/core', () => ({ API_BASE: 'https://notes.example/base' }));
 
+import { LayoutCost } from './layout-cost';
 import {
 	cleanPart,
 	LIMITS,
 	mediaAddress,
+	pieceHtml,
 	piecesOf,
 	readPage,
 	samePage,
@@ -147,6 +149,15 @@ describe('a page in parts', () => {
 		for (const it of element.querySelectorAll('[dir]')) it.removeAttribute('dir');
 		return element.innerHTML;
 	};
+
+	it('starts an element that goes on in the next piece with its attributes', () => {
+		const text = '<div class="callout" dir="rtl"><p title="x"><b>one</b><i>two</i></p><p>three</p></div>';
+		const pieces = piecesOf(text, { ...LIMITS, piece: 1 }).map((piece) => pieceHtml(text, piece));
+		expect(pieces[0]).toMatch(/^<!--start--><div class="callout" dir="rtl"><p title="x"><b>one<\/b><!--end--><\/p><\/div>$/);
+		expect(pieces[1]).toMatch(/^<div class="callout" dir="rtl"><p title="x"><!--start--><i>two<\/i>/);
+		expect(pieces.length).toBeGreaterThan(2);
+		for (const piece of pieces.slice(1)) expect(piece.startsWith('<div class="callout" dir="rtl">')).toBe(true);
+	});
 
 	it('is the same with any borders of its pieces', async () => {
 		let seed = 1;
@@ -367,25 +378,31 @@ describe('limits', () => {
 		expect(await why(answer(`<p${attributes}></p>`))).toContain('too many attributes');
 	});
 
-	it('show only the start of a very long source', async () => {
+	it('show all of a very long source, with a button for more', async () => {
 		const element = document.createElement('div');
-		await showPage(element, { refused: 'x' }, { vault: 'v', source: 'a'.repeat(5_000_000) });
-		expect(element.querySelector('pre')!.textContent).toHaveLength(1_600_000);
-		expect(element.textContent).toContain('longer than what is shown');
-		await showPage(element, { refused: 'x' }, { vault: 'v', source: 'a line\n'.repeat(700_000) });
-		expect(element.querySelector('pre')!.textContent).toHaveLength(4_000_000);
-		expect(element.textContent).toContain('longer than what is shown');
-	});
+		const text = () => element.querySelector('pre')!.textContent!;
+		const source = 'a line\n'.repeat(1_300_000);
+		await showPage(element, { refused: 'x' }, { vault: 'v', source });
+		expect(text().length).toBeGreaterThanOrEqual(4_000_000);
+		expect(text().length).toBeLessThan(source.length);
+		for (let count = 0; element.querySelector('button'); count += 1) {
+			expect(count).toBeLessThan(5);
+			const before = text().length;
+			element.querySelector('button')!.click();
+			await vi.waitFor(() => expect(text().length === source.length || element.querySelector('button') !== null).toBe(true), 20_000);
+			expect(text().length).toBeGreaterThan(before);
+		}
+		expect(text() === source).toBe(true);
+	}, 60_000);
 
-	it('show only so much of a line that is hard to lay out', async () => {
+	it('show a line that is hard to lay out in stretches', async () => {
 		const element = document.createElement('div');
 		const source = `one\ntwo ${'\u0301'.repeat(100_000)}`;
 		await showPage(element, { refused: 'x' }, { vault: 'v', source });
-		const { length } = element.querySelector('pre')!.textContent!;
-		expect(length).toBeGreaterThan(1000);
-		expect(length).toBeLessThan(6000);
-		expect(source.startsWith(element.querySelector('pre')!.textContent!)).toBe(true);
-		expect(element.textContent).toContain('longer than');
+		const pre = element.querySelector('pre')!;
+		expect(pre.textContent === source).toBe(true);
+		expect(pre.children.length).toBeGreaterThan(20);
+		expect(element.querySelector('button')).toBeNull();
 	});
 
 	it('show the source as it is', async () => {
@@ -393,37 +410,38 @@ describe('limits', () => {
 		const source = `\n\n${'a line\n\n  another\n'.repeat(50_000)}\n${'x'.repeat(300_000)}\n\nend`;
 		await showPage(element, { refused: 'x' }, { vault: 'v', source });
 		expect(element.querySelector('pre')!.textContent === source).toBe(true);
-		expect(element.textContent).not.toContain('longer than');
+		expect(element.querySelector('button')).toBeNull();
 	});
 
 	it('refuse what a browser would have to do in one go', async () => {
 		const table = (rows: number) => `<table><tbody>${`<tr>${'<td>x</td>'.repeat(5)}</tr>\n`.repeat(rows)}</tbody></table>`;
 		const log = '2026-01-02 03:04:05 INFO a line of a log, as programs write them\n';
 		for (const text of [
-			`<select>${'<option>x</option>'.repeat(20_001)}</select>`,
-			`<svg>${'<path></path>'.repeat(40_001)}</svg>`,
-			`<svg>${`<path d="${'M1 1'.repeat(100)}"></path>`.repeat(4000)}</svg>`,
-			...['x '.repeat(800_001), 'x'.repeat(300_000), `<p>${'<b>x</b> y '.repeat(14_000)}</p>`, `<pre><code>${'\n'.repeat(200_000)}</code></pre>`],
-			...[`<p>${'字'.repeat(100_001)}</p>`, `<img alt="${'x'.repeat(1_600_001)}">`, '<ruby>x<rt>y</rt></ruby>'.repeat(1300)]
+			`<select>${'<option>x</option>'.repeat(125_001)}</select>`,
+			`<svg>${'<path></path>'.repeat(250_001)}</svg>`,
+			`<img alt="${'x'.repeat(10_000_001)}">`,
+			'<ruby>x<rt>y</rt></ruby>'.repeat(8100)
 		]) {
 			expect(await why(answer(text)), text.slice(0, 50)).toContain('one of its blocks is too large');
 			expect(await why(answer(ask(1), text)), text.slice(0, 50)).toContain('one of its blocks is too large');
 		}
-		expect(() => piecesOf(table(8000))).toThrow('one of its tables is too large');
+		expect(() => piecesOf(table(45_000), { ...LIMITS, nodes: Infinity })).toThrow('one of its tables is too large');
 		expect(() => piecesOf(`<ul>${'<li>x</li>'.repeat(10_001)}</ul>`)).toThrow('one of its lists is too long');
 		// Large, but such notes there are.
 		for (const text of [
-			...[table(5000), `<pre><code>${log.repeat(1024 * 16)}</code></pre>`, `<p>${'Some words. '.repeat(17_000)}</p>`],
+			...[table(16_000), `<pre><code>${log.repeat(1024 * 16)}</code></pre>`, `<p>${'Some words. '.repeat(100_000)}</p>`],
 			...[`<ul>${'<li>x</li>'.repeat(10_000)}</ul>`, `<img src="data:image/png;base64,${'A'.repeat(5_000_000)}">`],
 			`<pre>${'x'.repeat(1_000_000)}</pre>`,
 			`<div>${`<p>${'Some words. '.repeat(20)}</p>`.repeat(40_000)}</div>`
 		]) {
 			expect(() => piecesOf(text), text.slice(0, 50)).not.toThrow();
 		}
-	});
+	}, 60_000);
 
 	it('weigh the letters that are there, and words over other elements', async () => {
 		const large = /one of its (blocks|tables) is too large/;
+		// Much less than usual, and still far more than what people write.
+		const limits = { block: 6000, work: 2_000_000 };
 		for (const text of [
 			`<p>a${'\u0301'.repeat(20_000)}</p>`,
 			`<p>a${'<b>\u0301</b>'.repeat(9000)}</p>`,
@@ -436,11 +454,11 @@ describe('limits', () => {
 			`<p style="text-transform: capitalize">${'some words '.repeat(12_500)}</p>`,
 			`<table style="letter-spacing: 1px"><tbody>${`<tr><td>${'x '.repeat(1000)}</td></tr>`.repeat(60)}</tbody></table>`
 		]) {
-			expect(await why(answer(text)), text.slice(0, 50)).toMatch(large);
-			expect(await why(answer(ask(1), text)), text.slice(0, 50)).toMatch(large);
+			expect(await why(answer(text), limits), text.slice(0, 50)).toMatch(large);
+			expect(await why(answer(ask(1), text), limits), text.slice(0, 50)).toMatch(large);
 		}
 		const words = `<p>${'a\u0633\u0644\u0627\u0645'.repeat(100)}</p>`;
-		expect(await why(answer(`<div>${words.repeat(2000)}</div>`))).toContain('it takes too long to lay it out');
+		expect(await why(answer(`<div>${words.repeat(2000)}</div>`), { work: 1_000_000 })).toContain('it takes too long to lay it out');
 		// As people write.
 		for (const text of [
 			`<p>${'Tie\u0302\u0301ng Vie\u0323\u0302t '.repeat(1500)}</p>`,
@@ -452,6 +470,22 @@ describe('limits', () => {
 			expect((await shown(answer(text))).element.querySelector('strong'), text.slice(0, 50)).toBeNull();
 		}
 	});
+
+	it('refuse no page of the corpus, and part none', async () => {
+		const root = join(process.cwd(), '../../test-fixtures/obsidian-parity/captures');
+		const files = readdirSync(root, { recursive: true, encoding: 'utf8' }).filter((name) => name.endsWith('.html'));
+		expect(files.some((name) => name.includes('unicode-emoji'))).toBe(true);
+		for (const file of files) {
+			const element = document.createElement('div');
+			element.innerHTML = readFileSync(join(root, file), 'utf8');
+			const cost = new LayoutCost(LIMITS.block, LIMITS.work, (what) => {
+				throw new Error(`${file}: ${what}`);
+			});
+			await cost.count(element, async () => {});
+			cost.endLine();
+			expect(cost.long, file).toHaveLength(0);
+		}
+	}, 120_000);
 
 	it('add less at once to an element that sorts all that is in it', async () => {
 		const most = async (name: string) => {
@@ -477,8 +511,8 @@ describe('limits', () => {
 		});
 		await showPage(players, answer('<audio></audio>'.repeat(100)), { vault: 'v', source: '' });
 		expect(count).toBeGreaterThan(80);
-		expect(await why(answer(`<details>${'<b>x</b> '.repeat(9000)}</details>`))).toContain('it takes too long to lay it out');
-	});
+		expect(await why(answer(`<details>${'<b>x</b> '.repeat(9000)}</details>`), { work: 2_000_000 })).toContain('it takes too long to lay it out');
+	}, 30_000);
 
 	it('add a long element to the page stretch by stretch', async () => {
 		const items = (from: number) => Array.from({ length: 4000 }, (_, at) => `<li>${from + at} <b>b</b></li>`).join('');
@@ -639,6 +673,8 @@ describe('the rules for a part', () => {
 			['<form action="https://site.example/"><input type="text"></form>', '<input type="text">'],
 			['<dialog open="">a</dialog><slot>b</slot>', 'ab'],
 			['<p popover="" tabindex="1" slot="a" accesskey="x" contenteditable="" data-x="y" onclick="z">a</p>', '<p>a</p>'],
+			['<p tabindex="0">a</p><p tabindex="-1">b</p>', '<p tabindex="0">a</p><p tabindex="-1">b</p>'],
+			['<p tabindex="01">a</p><p tabindex="-2">b</p><p tabindex="">c</p>', '<p>a</p><p>b</p><p>c</p>'],
 			['<label for="setting">a</label>', '<label>a</label>'],
 			['<video autoplay="" crossorigin="" poster="/x"></video>', '<video></video>'],
 			['<input type="password"><input type="file"><input type="image">', '<input type="text">'.repeat(3)],

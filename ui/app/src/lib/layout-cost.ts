@@ -25,14 +25,16 @@ const PLAYER = 800;
 /** These are as wide as what is in them, so the browser looks at all of it when something is added. */
 const WIDTHS = new Set(['fieldset', 'marquee']);
 /** In a table or a `select`, a line ends there too. */
-const LINES = new Set(['br', 'optgroup', 'option', 'select', 'tbody', 'td', 'textarea', 'tfoot', 'th', 'thead', 'tr']);
+export const LINES = new Set(['br', 'optgroup', 'option', 'select', 'tbody', 'td', 'textarea', 'tfoot', 'th', 'thead', 'tr']);
 /** Attributes that are shown as text. */
 const SHOWN = ['alt', 'label', 'placeholder', 'value'];
 
 /** So many letters are as much work as an element, where lines are not broken, */
 export const LETTERS = 40;
 /** and where they are. */
-const WRAPPED = 12;
+const WRAPPED = 30;
+/** From here on it takes about two seconds to lay out one line of text, with all that it is broken into. */
+const LONG_LINE = 160_000;
 /** From here on it is not a word that somebody has written. */
 const LONG_WORD = 100;
 
@@ -67,7 +69,24 @@ export function directionOfText(text: string): 'ltr' | 'rtl' | null {
 	return letter ? (RTL.test(letter) ? 'rtl' : 'ltr') : null;
 }
 
-/** Counts the work of a line. A browser looks at a long word again and again, so each letter of it costs more than the one before. */
+/** So many letters are in a line of a page, and in one of a narrow column. */
+const WIDE_LINE = 80;
+const NARROW_LINE = 5;
+/** No word of any language is so long. In a longer one, each letter costs more than the one before. */
+const USUAL_WORD = 40;
+/** Some scripts have no spaces between the words. */
+const USUAL_PHRASE = 500;
+/** And no letter has so many marks. */
+const USUAL_MARKS = 4;
+
+/**
+ * Counts the work of a line, as measured with real text in 18 scripts and with made-up text.
+ *
+ * Text is little work for each letter. But in Chromium each line that it is broken into goes through all changes of the font
+ * in the paragraph, and some letters come from another font than the spaces around them. In WebKit, each word in an alphabet
+ * other than Latin goes through all of the text. So a paragraph of 1 MiB takes a quarter of a second in English, and more than
+ * half a minute in Russian (WebKit) or Arabic (Chromium).
+ */
 export class LineCost {
 	/** Of the word that goes on: all letters, those of other scripts, those from right to left, and changes between them. */
 	private letters = 0;
@@ -78,9 +97,10 @@ export class LineCost {
 	private texts = 0;
 	/** On one letter. */
 	private marks = 0;
-	/** Of all words: letters of other scripts, and changes of the direction. */
-	private allOthers = 0;
+	/** Of all words: letters, changes of the direction and of the font. */
+	private allLetters = 0;
 	private allTurns = 0;
+	private fonts = 0;
 	private isRight = false;
 	private font = PLAIN;
 	/** Letters of other scripts. For each, the browser looks for a font. */
@@ -98,13 +118,15 @@ export class LineCost {
 	/** What comes is laid out for itself. */
 	end() {
 		this.endWord();
-		this.allOthers = 0;
+		this.allLetters = 0;
 		this.allTurns = 0;
+		this.fonts = 0;
 	}
 
 	/** The text goes on in another element, and maybe in another font. */
 	startText(lines: Lines): number {
 		this.font = PLAIN;
+		this.fonts += 1;
 		this.texts += 1;
 		return lines === 'as written' ? 0 : 0.04 * this.texts;
 	}
@@ -113,49 +135,49 @@ export class LineCost {
 	turn(): number {
 		this.turns += 1;
 		this.allTurns += 1;
-		return 1 + 2.5e-5 * this.turns ** 2 + 5e-4 * this.allTurns;
+		return 0.5 + 2.5e-5 * this.turns ** 2 + 5e-4 * this.allTurns;
 	}
 
 	/** Adds a stretch of `text`, up to where it is more than `most`. */
 	add(text: string, from: number, to: number, most: number, lines: Lines): { work: number; end: number } {
 		const isWrapped = lines !== 'as written';
-		// For each line, the browser looks at all of the text again.
-		const more = lines === 'narrow' ? 6e-4 : 0;
+		const width = lines === 'narrow' ? NARROW_LINE : WIDE_LINE;
 		const plain = 1 / (isWrapped ? WRAPPED : LETTERS);
+		/** What a change of the font costs in each line, and what each line costs for all changes before it. */
+		const again = isWrapped ? 7.5e-4 / width : 0;
 		let work = 0;
 		let end = from;
 		while (end < to && work <= most) {
 			const code = text.codePointAt(end)!;
 			const kind = kindOf(code);
 			end += code > 0xffff ? 2 : 1;
+			this.allLetters += 1;
+			work += again * this.fonts;
 			if (kind === MARK || kind === ACCENT) {
 				this.marks += 1;
 				this.letters += 1;
-				this.allOthers += 1;
-				work += 1.25 + 1e-3 * this.marks + more * this.allOthers;
+				work += 0.25;
+				if (this.marks > USUAL_MARKS) work += 1 + 1e-3 * this.marks + (kind === ACCENT ? 8 : 0);
+				else if (kind === ACCENT && this.letters > LONG_WORD) work += 8;
 				// Of a script from left to right on a letter of one from right to left.
 				if (kind === MARK && this.isRight && !RTL.test(String.fromCodePoint(code))) work += this.turn();
-				if (kind === ACCENT && (this.letters > LONG_WORD || this.marks > 4)) work += 8;
 				continue;
 			}
 			this.marks = 0;
-			if (kind === OTHER || kind === RIGHT || kind === WIDE) {
-				this.allOthers += 1;
-				work += (kind === RIGHT ? 3 : 1) * more * this.allOthers;
+			if (code > 0xff && kind !== WIDE) work += 2.6e-6 * this.allLetters;
+			const font = fontOf(kind, code);
+			if (font !== this.font) {
+				this.font = font;
+				this.fonts += 1;
+				work += 0.3 + again * this.allLetters;
 			}
 			if ((kind === OTHER || kind === RIGHT || kind === WIDE) && !this.seen.has(code)) {
 				this.seen.add(code);
 				work += kind === WIDE ? 5 : 10;
 			}
-			const font = (kind === NUMBER ? PLAIN : kind) + (code > 0xffff ? 100 : 0);
-			if (font !== this.font && kind !== SPACE && kind !== LINE) {
-				// Most likely. A change of the direction has it as well.
-				this.font = font;
-				if ((kind === RIGHT) === this.isRight) work += 3;
-			}
 			if (kind === SPACE || kind === LINE || kind === WIDE) {
 				this.endWord();
-				work += kind === LINE ? 10 / LETTERS : kind === WIDE ? 0.4 : code === 9 ? 0.25 : plain;
+				work += kind === LINE ? 10 / LETTERS : kind === WIDE ? 0.1 : code === 9 ? 0.25 : plain;
 				continue;
 			}
 			this.letters += 1;
@@ -165,10 +187,11 @@ export class LineCost {
 			}
 			if (kind === RIGHT) {
 				this.rights += 1;
-				work += 1.25 + 0.072 * this.rights;
+				work += 0.2 + (this.rights > USUAL_WORD ? 1 + 0.072 * this.rights : 0);
 			} else if (kind === OTHER) {
-				this.others += 1;
-				work += 1.25 + 2e-3 * this.others;
+				// A line can end after each emoji.
+				this.others = code >= 0x1f000 && code < 0x20000 ? 0 : this.others + 1;
+				work += 0.15 + (this.others > USUAL_PHRASE ? 2e-3 * this.others : 0);
 			} else {
 				work += plain + (isWrapped ? 1.1e-6 * this.letters : 0);
 			}
@@ -179,6 +202,12 @@ export class LineCost {
 		}
 		return { work, end };
 	}
+}
+
+/** Most likely, letters with the same number come from one font. The scripts are 128 letters each, or more. */
+function fontOf(kind: number, code: number): number {
+	if (kind === WIDE) return code < 0x3400 ? -1 : -2;
+	return kind === OTHER || kind === RIGHT ? code >> 7 : PLAIN;
 }
 
 /** Goes through what is put into the page, in its order, and says what is too much. */
@@ -198,6 +227,11 @@ export class LayoutCost {
 	/** In how many elements the text is that can make it narrow. */
 	private narrow = 0;
 	private readonly line = new LineCost();
+
+	/** Of the line that goes on, and the lines that take longer than they may. */
+	private inLine = 0;
+	private lineStart: Node | null = null;
+	readonly long: Node[] = [];
 
 	/** `refuse` gets what is too large, and throws. */
 	constructor(
@@ -263,7 +297,10 @@ export class LayoutCost {
 		const lines = !isWrapped ? 'as written' : this.narrow >= NARROW ? 'narrow' : 'wide';
 		const start = this.line.startText(lines) + (isMore ? 1 : 0);
 		const slow = this.slow > 0 ? SLOW * data.length : 0;
-		return start + slow + this.line.add(data, 0, data.length, this.most, lines).work;
+		const work = start + slow + this.line.add(data, 0, data.length, this.most, lines).work;
+		this.lineStart ??= text;
+		this.inLine += work;
+		return work;
 	}
 
 	private start(element: Element): number {
@@ -302,7 +339,15 @@ export class LayoutCost {
 		const isBlock = BLOCKS.has(name);
 		if (isBlock && this.tables === 0 && this.wholes === 0) this.block = 0;
 		if (name === 'br') this.line.endWord();
-		else if (isBlock || LINES.has(name)) this.line.end();
+		else if (isBlock || LINES.has(name)) this.endLine();
+	}
+
+	/** Also at the end of all, where no element ends the line. */
+	endLine() {
+		this.line.end();
+		if (this.inLine > LONG_LINE && this.lineStart) this.long.push(this.lineStart);
+		this.inLine = 0;
+		this.lineStart = null;
 	}
 
 	/** In a line, what has a direction of its own is a change of it. */

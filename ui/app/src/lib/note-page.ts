@@ -18,7 +18,8 @@
  */
 import createDOMPurify, { type Config, type DOMPurify } from 'dompurify';
 import { API_BASE } from './api/core';
-import { BLOCKS, directionOfText, HEAVY, LayoutCost, LETTERS, LineCost, WHOLE } from './layout-cost';
+import { BLOCKS, directionOfText, HEAVY, LayoutCost, LETTERS, WHOLE } from './layout-cost';
+import { partLongLines, stretches } from './long-lines';
 import { pauses } from './pauses';
 import { localLink } from './safe-html';
 
@@ -60,7 +61,7 @@ export interface ShownPage {
 /**
  * For a whole answer, all parts together. The library stays below them with any note of a normal size: one with 1 MiB of text,
  * 2,000 tasks and 300 embeds has a fifth of it. At each of them the browser is never busy for much more than
- * half a second, as measured in Chromium and WebKit.
+ * three seconds, as measured in Chromium and WebKit. They are for what would stop the window, and not for long notes.
  */
 export const LIMITS = {
 	/** Also as one text. */
@@ -77,12 +78,12 @@ export const LIMITS = {
 	attributes: 100,
 	/**
 	 * Of what the browser reads or lays out in one go: a paragraph, a block of code, a table, a `select`, an icon. A node is
-	 * one, and `layout-cost.ts` says how much letters are. It takes about half a second for so much. A
+	 * one, and `layout-cost.ts` says how much letters are. It takes about three seconds for so much. A
 	 * table of 5,000 rows and 5 columns has 30,000 of it, and a log of 1 MiB in a block of code has about as many.
 	 */
-	block: 40_000,
-	/** The same for all that is on the page. That is about half a minute, in which the window can be used. */
-	work: 2_000_000,
+	block: 250_000,
+	/** The same for all that is on the page. That is about two minutes, in which the window can be used. */
+	work: 10_000_000,
 	/** In one list. For each stretch that is added, WebKit lays out all of them. */
 	items: 10_000,
 	/** That the browser reads at once, if there is a place to part them. It takes some milliseconds. */
@@ -129,7 +130,7 @@ const ATTRIBUTES = [
 	...['loop', 'low', 'max', 'maxlength', 'min', 'multiple', 'muted', 'name', 'noshade', 'nowrap'],
 	...['open', 'optimum', 'placeholder', 'preload', 'readonly', 'referrerpolicy', 'required'],
 	...['reversed', 'rows', 'rowspan', 'rules', 'scope', 'selected', 'size', 'sizes', 'span', 'src'],
-	...['srcset', 'start', 'step', 'style', 'title', 'type', 'valign', 'value', 'width']
+	...['srcset', 'start', 'step', 'style', 'tabindex', 'title', 'type', 'valign', 'value', 'width']
 ];
 
 /** Links that open another page or program, as in `safe-html.ts` and in the windows of the desktop app. */
@@ -292,7 +293,7 @@ export function samePage(one: PageAnswer, other: PageAnswer): boolean {
 	return one.hash === other.hash && one.parts.length === other.parts.length && sameTasks && one.parts.every(isSamePart);
 }
 
-/** How much text of a note that is no page is shown. */
+/** How much text of a note that is no page is shown before a button for more. */
 const MOST_SOURCE = 4_000_000;
 /** A page that is ready within this time is shown at once, */
 const FIRST = 150;
@@ -330,46 +331,67 @@ export async function showPage(
 		const change = () => element.replaceChildren(why);
 		if (again) again.swap(change);
 		else change();
-		if (!(await showSource(element, source, limits, signal))) why.append(' It is longer than what is shown here.');
+		await showSource(element, source, limits, signal);
 	}
 	return shown;
 }
 
-/** Shows a text as it is, stretch by stretch, and says whether that is all of it. */
-async function showSource(element: Element, source: string, limits: typeof LIMITS, signal?: AbortSignal): Promise<boolean> {
+/**
+ * Shows a text as it is, stretch by stretch. After a very long part of it there is a button for more.
+ *
+ * The browser lays out each stretch for itself. Together they have the text as it is, also when it is copied.
+ */
+async function showSource(element: Element, source: string, limits: typeof LIMITS, signal?: AbortSignal): Promise<void> {
 	const text = document.createElement('pre');
+	text.addEventListener('copy', copyAsItIs);
+	const more = document.createElement('button');
+	more.type = 'button';
+	more.textContent = 'Show more';
 	element.append(text);
-	// The browser lays out each of them for itself. Together they have the text as it is, also when it is copied.
-	const add = (from: number, to: number) => {
-		const lines = document.createElement('div');
-		lines.textContent = source.slice(from, to);
-		text.append(lines);
-	};
 	const pause = pauses(signal);
-	const cost = new LineCost();
-	const end = Math.min(source.length, MOST_SOURCE);
-	for (let start = 0; start < end; ) {
-		let next = start;
+	let at = 0;
+	const show = async () => {
+		more.remove();
 		let work = 0;
-		while (next < end && work < POUR) {
-			const lineEnd = source.indexOf('\n', next);
-			const to = lineEnd < 0 || lineEnd >= end ? end : lineEnd + 1;
-			const line = cost.add(source, next, to, limits.block, 'as written');
-			if (line.end < to) {
-				// It can only be laid out as a whole, and two of them would be copied as two lines.
-				if (next > start) add(start, next);
-				add(next, line.end);
-				return false;
+		const start = at;
+		while (at < source.length) {
+			if (at - start >= MOST_SOURCE || work >= limits.work) {
+				element.append(more);
+				return;
 			}
-			[next, work] = [to, work + line.work];
+			const block = document.createElement('div');
+			let own = 0;
+			const from = at;
+			while (at < source.length && own < POUR) {
+				const end = source.indexOf('\n', at);
+				// A line that is a lot of work comes in stretches, too. The rest of it is the next one.
+				const [[, next, cost]] = stretches(source, at, end < 0 ? source.length : end + 1, POUR);
+				[at, own] = [next, own + cost];
+			}
+			work += own;
+			block.textContent = source.slice(from, at);
+			text.append(block);
+			// Now, or the browser would do it for some of them together.
+			element.getBoundingClientRect();
+			await pause(true);
 		}
-		add(start, next);
-		start = next;
-		// Now, or the browser would do it for some of them together.
-		element.getBoundingClientRect();
-		await pause(true);
-	}
-	return end === source.length;
+	};
+	more.addEventListener('click', () => {
+		show().catch((cause) => {
+			if (!signal?.aborted) throw cause;
+		});
+	});
+	await show();
+}
+
+/** A browser would write a line break after each of the blocks. */
+function copyAsItIs(event: Event) {
+	const { clipboardData, currentTarget } = event as ClipboardEvent;
+	const selection = getSelection();
+	const range = selection?.rangeCount ? selection.getRangeAt(0) : null;
+	if (!clipboardData || !range || !(currentTarget as Node).contains(range.commonAncestorContainer)) return;
+	clipboardData.setData('text/plain', range.toString());
+	event.preventDefault();
 }
 
 export interface ShowOptions {
@@ -479,6 +501,7 @@ class PageBuilder {
 		const nodes = document.createDocumentFragment();
 		while (holder.firstChild && holder.firstChild !== end) nodes.append(holder.firstChild);
 		await this.dress?.(nodes, this.shown.files, this.pause);
+		await partLongLines(nodes, this.pause);
 		for (const [node, work] of await this.cost.count(nodes, this.pause)) this.works.set(node, work);
 		// Backwards, as those that are in others are skipped there.
 		for (const element of this.autos.reverse()) {
@@ -1034,6 +1057,8 @@ function prepare(element: Element, address: MediaAddress) {
 		// Both can become a property of `window`, where the app looks for the desktop shell.
 		if (element.getAttribute(name)?.startsWith('__')) element.removeAttribute(name);
 	}
+	// Any other number would come before all of the app.
+	if (!/^(?:0|-1)$/.test(element.getAttribute('tabindex') ?? '')) element.removeAttribute('tabindex');
 	const style = take(element, 'style');
 	const { localName } = element;
 	const allowed = style && allowedStyle(style, ['img', 'video'].includes(localName));
