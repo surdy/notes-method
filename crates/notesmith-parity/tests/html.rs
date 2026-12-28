@@ -27,6 +27,34 @@ fn a_tree_has_elements_attributes_text_and_comments() {
     );
 }
 
+/// It is read otherwise only at the start of a `pre`, and there it has all that was written.
+#[test]
+fn a_page_that_a_browser_has_written() {
+    let written = |html: &str| notesmith_parity::html::parse_written(html).unwrap();
+    for (html, same) in [
+        ("<pre>\na</pre>", "<pre>\n\na</pre>"),
+        ("<pre>\n\na</pre>b", "<pre>\n\n\na</pre>b"),
+        (
+            "<p>\n</p>\n<pre class=\"a>b\">\n<b>\nc</b></pre>\n<pre>\n</pre>",
+            "<p>\n</p>\n<pre class=\"a>b\">\n\n<b>\nc</b></pre>\n<pre>\n\n</pre>",
+        ),
+        ("<textarea>\na</textarea>", "<textarea>\n\na</textarea>"),
+        ("<listing>\na</listing>", "<listing>\n\na</listing>"),
+        // Not at the start, not in such an element, and no tag.
+        ("<pre>a\nb</pre>\nc", "<pre>a\nb</pre>\nc"),
+        ("<pre> \na</pre>", "<pre> \na</pre>"),
+        ("<pre><b></b>\na</pre>", "<pre><b></b>\na</pre>"),
+        ("<pre></pre>\na", "<pre></pre>\na"),
+        ("<div>\na</div>", "<div>\na</div>"),
+        ("<!--<pre>\na-->", "<!--<pre>\na-->"),
+        ("<style><pre>\na</style>", "<style><pre>\na</style>"),
+        ("a", "a"),
+    ] {
+        assert_eq!(written(html), parse(same), "{html}");
+    }
+    assert_ne!(written("<pre>\na</pre>"), written("<pre>a</pre>"));
+}
+
 #[test]
 fn a_page_as_it_was_written() {
     let outline = |html: &str| {

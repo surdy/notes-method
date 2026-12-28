@@ -39,6 +39,31 @@ pub fn parse(html: &str) -> Result<Tree, String> {
     Ok(nodes(&read(html)?))
 }
 
+/// Parse a page that a browser has written, such as a capture, as a browser would.
+///
+/// A line break right behind the start of a `pre` is one of its text there: a browser writes it as it is, but does
+/// not read it.
+pub fn parse_written(html: &str) -> Result<Tree, String> {
+    let mut doubled = String::with_capacity(html.len());
+    let (mut done, mut at) = (0, 0);
+    while let Some(tag) = next_tag(html, at) {
+        at = tag.next;
+        let start = tag.text.end;
+        if !tag.is_end && drops_first_line_break(tag.name) && html[start..].starts_with('\n') {
+            doubled.push_str(&html[done..start]);
+            doubled.push('\n');
+            done = start;
+        }
+    }
+    doubled.push_str(&html[done..]);
+    parse(&doubled)
+}
+
+/// Whether a browser does not read a line break right behind the start of such an element.
+pub(crate) fn drops_first_line_break(name: &str) -> bool {
+    matches!(name, "pre" | "textarea" | "listing")
+}
+
 /// The tree that such a text was written from. A browser that writes a page gives each element its end, and a
 /// `div` in a `p` stays there, though a browser that reads that text ends the `p` before it.
 ///

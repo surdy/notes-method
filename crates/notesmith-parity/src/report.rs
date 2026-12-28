@@ -422,7 +422,7 @@ fn recorded(page: &Page) -> Recorded<'_> {
 /// Obsidian's side of a page.
 fn obsidian_page(page: &Page, counts: &mut Counts) -> Result<Tree, String> {
     let html = pdf::empty_viewers(&page.html, counts);
-    normalize_html(html::parse(&html)?, recorded(page), counts)
+    normalize_html(html::parse_written(&html)?, recorded(page), counts)
 }
 
 /// The two trees to compare for a page in parts, by the same rules: the one that `expected` was written from, and
@@ -854,8 +854,9 @@ fn our_page(
 /// The page that is to be there instead of that of Obsidian. By the same rules as one of a candidate.
 fn waived_page(repository: &Path, case: &str) -> anyhow::Result<(String, Tree)> {
     let text = waived::page(repository, case)?;
-    let page = parts::Answer::Text(text.clone());
-    let page = candidate_page(&page, &mut Counts::default()).map_err(anyhow::Error::msg);
+    let page = html::parse_written(&text)
+        .and_then(|page| normalize_html(page, Recorded::default(), &mut Counts::default()))
+        .map_err(anyhow::Error::msg);
     let page = page.with_context(|| format!("the page of {case} in {}", waived::PAGES))?;
     Ok((text, page))
 }

@@ -299,10 +299,10 @@ fn remove_attribute(node: &Node, name: &str) -> Option<String> {
     Some(value)
 }
 
-/// At the start of a `pre` the first one is not read.
+/// So that they are read again, see `html::parse_written`.
 fn double_first_line_breaks(root: &Handle) {
     for element in elements(root) {
-        if !matches!(name(&element), Some("pre" | "textarea" | "listing")) {
+        if !name(&element).is_some_and(html::drops_first_line_break) {
             continue;
         }
         if let Some(first) = element.children.borrow().first()
