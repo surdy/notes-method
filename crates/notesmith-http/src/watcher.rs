@@ -31,9 +31,10 @@ const DEBOUNCE_WINDOW: Duration = Duration::from_millis(300);
 const LONGEST_WAIT: Duration = Duration::from_secs(2);
 /// How long the watcher waits before it tries again what failed. Each time takes twice as long.
 const FIRST_PAUSE: Duration = Duration::from_millis(500);
-const LONGEST_PAUSE: Duration = Duration::from_secs(20);
-/// About a minute in all.
-const MOST_RETRIES: u32 = 7;
+/// Then it goes on at this pace, for as long as something is left to do.
+const LONGEST_PAUSE: Duration = Duration::from_secs(60);
+/// What fails for a shorter time is not worth a warning.
+const LONGEST_SILENCE: Duration = Duration::from_secs(60);
 const CANARY_INTERVAL: Duration = Duration::from_secs(300);
 const NETWORK_DRIVE_MESSAGE: &str = "Network drive detected — updates may take up to 30s";
 
@@ -298,16 +299,16 @@ pub async fn watch_vault(
         }
 
         let mut pending = Pending::default();
-        let mut failures = 0;
+        let mut failing = Failing::default();
         loop {
-            let heard = match pause_after(failures) {
+            let heard = match failing.pause() {
                 Some(pause) => timeout(pause, receiver.recv()).await,
                 None => Ok(receiver.recv().await),
             };
             match heard {
                 Ok(Some(heard)) => {
                     pending.hear(&task_root, heard);
-                    failures = 0;
+                    failing.retries = 0;
                 }
                 Ok(None) => break,
                 // Nobody said anything, so what failed is tried again.
@@ -328,18 +329,9 @@ pub async fn watch_vault(
                 files.mark_old();
             }
             match process_pending(&task_state, &task_vault_name, &task_root, &mut pending).await {
-                Ok(()) => failures = 0,
-                Err(error) => {
-                    failures += 1;
-                    match pause_after(failures) {
-                        Some(pause) => tracing::debug!(
-                            "watcher update failed for {task_vault_name}, next try in {pause:?}: {error:#}"
-                        ),
-                        None => tracing::warn!(
-                            "watcher update failed for {task_vault_name} {failures} times; trying again with the next change: {error:#}"
-                        ),
-                    }
-                }
+                // Also if the vault is not loaded any more. Then nothing is tried again.
+                Ok(()) => failing.is_over(&task_vault_name),
+                Err(error) => failing.failed(&task_vault_name, &error),
             }
         }
     });
@@ -358,12 +350,47 @@ pub async fn watch_vault(
     })
 }
 
-/// How long to wait after so many failures in a row, or `None` for the next change.
-fn pause_after(failures: u32) -> Option<Duration> {
-    if !(1..=MOST_RETRIES).contains(&failures) {
-        return None;
+/// Since when the watcher cannot bring the indexes in line with the disk, if that is so.
+#[derive(Default)]
+struct Failing {
+    since: Option<Instant>,
+    /// Since somebody last said something.
+    retries: u32,
+    is_told: bool,
+}
+
+impl Failing {
+    /// How long to wait for news before the next try, or `None` if nothing is left to do.
+    fn pause(&self) -> Option<Duration> {
+        self.since?;
+        // More doublings than that are beyond the longest pause anyway.
+        Some((FIRST_PAUSE * 2u32.pow(self.retries.min(10))).min(LONGEST_PAUSE))
     }
-    Some((FIRST_PAUSE * 2u32.pow(failures - 1)).min(LONGEST_PAUSE))
+
+    fn failed(&mut self, vault_name: &str, error: &anyhow::Error) {
+        // The first failure is followed by the first pause.
+        self.retries = match self.since {
+            Some(_) => self.retries.saturating_add(1),
+            None => 0,
+        };
+        let since = *self.since.get_or_insert_with(Instant::now);
+        if !self.is_told && since.elapsed() >= LONGEST_SILENCE {
+            // Once, and not with each try.
+            self.is_told = true;
+            tracing::warn!(
+                "the indexes of {vault_name} cannot be updated; trying again until it works: {error:#}"
+            );
+        } else {
+            tracing::debug!("watcher update failed for {vault_name}: {error:#}");
+        }
+    }
+
+    fn is_over(&mut self, vault_name: &str) {
+        if self.is_told {
+            tracing::info!("the updates of the indexes of {vault_name} are not failing any more");
+        }
+        *self = Self::default();
+    }
 }
 
 fn spawn_canary_check(
@@ -1149,15 +1176,35 @@ mod tests {
         assert!(can_change_list(root, &Err(notify::Error::generic("x"))));
     }
 
-    #[test]
-    fn what_fails_is_tried_again_a_few_times_with_longer_pauses() {
-        let pauses: Vec<_> = (0..10)
-            .map(|failures| pause_after(failures).map(|pause| pause.as_millis()))
-            .collect();
-        let expected = [500, 1000, 2000, 4000, 8000, 16_000, 20_000].map(Some);
-        assert_eq!(pauses[0], None, "nothing failed");
-        assert_eq!(pauses[1..8], expected);
-        assert_eq!(pauses[8..], [None, None]);
+    #[tokio::test(start_paused = true)]
+    async fn what_fails_is_tried_again_with_longer_pauses_and_told_once() {
+        let error = anyhow::anyhow!("busy");
+        let mut failing = Failing::default();
+        assert_eq!(failing.pause(), None, "nothing failed");
+        let mut pauses = Vec::new();
+        let mut told = Vec::new();
+        for _ in 0..100 {
+            failing.failed("work", &error);
+            let pause = failing.pause().unwrap();
+            pauses.push(pause.as_millis());
+            told.push(failing.is_told);
+            tokio::time::advance(pause).await;
+        }
+        assert_eq!(
+            pauses[..8],
+            [500, 1000, 2000, 4000, 8000, 16_000, 32_000, 60_000]
+        );
+        assert!(pauses[8..].iter().all(|pause| *pause == 60_000));
+        assert_eq!(told.iter().position(|is_told| *is_told), Some(7));
+
+        // Something new is tried at once, and again soon.
+        failing.retries = 0;
+        failing.failed("work", &error);
+        assert_eq!(failing.pause(), Some(Duration::from_secs(1)));
+        assert!(failing.is_told, "still the same fault");
+        failing.is_over("work");
+        assert_eq!(failing.pause(), None);
+        assert!(!failing.is_told);
     }
 
     #[test]

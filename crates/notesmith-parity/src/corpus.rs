@@ -437,7 +437,7 @@ fn visible(root: &Path) -> impl Iterator<Item = walkdir::Result<DirEntry>> {
         .filter_entry(|entry| !entry.file_name().to_string_lossy().starts_with('.'))
 }
 
-fn slashed(path: &Path, root: &Path) -> String {
+pub(crate) fn slashed(path: &Path, root: &Path) -> String {
     let relative = path.strip_prefix(root).unwrap_or(path);
     relative.to_string_lossy().into_owned()
 }

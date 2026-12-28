@@ -83,13 +83,19 @@ fn elements_that_go() {
         (
             "![a|100](file:///x/b.png) c",
             "<p>b <img src=\"app://1a/x/b.png\" alt=\"a\" width=\"100\"> c</p>",
-            "<p>b a c</p>",
+            "<p>b <img alt=\"a\" width=\"100\"> c</p>",
             "image with a file: address",
         ),
         (
             "![](FILE:///b.png)",
             "<p><img src=\"app://1a/b.png\"></p>",
-            "<p></p>",
+            "<p><img></p>",
+            "image with a file: address",
+        ),
+        (
+            "![](File:)",
+            "<p><img src=\"File:\"></p>",
+            "<p><img></p>",
             "image with a file: address",
         ),
         (
@@ -108,7 +114,7 @@ fn elements_that_go() {
         assert_approved(note, obsidian, candidate, why);
         // What is wrong in the same block counts.
         let wrong = candidate.replace('b', "c").replace("*a*", "*c*");
-        if wrong != candidate && why != "image with a file: address" && why != "iframe" {
+        if wrong != candidate && why != "iframe" {
             assert!(compared(note, obsidian, &wrong).1.is_some(), "{note}");
         }
         // Nothing that the app draws, and nothing that is only text on the page.
@@ -121,14 +127,38 @@ fn elements_that_go() {
             matches!(compared(note, text, "<p>b</p>"), (approved, Some(_)) if approved.is_empty())
         );
     }
-    // An image of the vault, or one that the note does not say is a file.
+    // Only the address may be missing.
+    let image = "<p>b <img src=\"app://1a/b.png\" alt=\"a\" width=\"100\"> c</p>";
+    for wrong in [
+        "<p>b a c</p>",
+        "<p>b  c</p>",
+        "<p>b <img> c</p>",
+        "<p>b <img alt=\"a\"> c</p>",
+        "<p>b <img width=\"100\"> c</p>",
+        "<p>b <img alt=\"b\" width=\"100\"> c</p>",
+        "<p>b <img alt=\"a\" width=\"100\" title=\"a\"> c</p>",
+        "<p>b <img src=\"\" alt=\"a\" width=\"100\"> c</p>",
+        "<p>b <img src=\"app://1a/c.png\" alt=\"a\" width=\"100\"> c</p>",
+        "<p>b <img src=\"file:///b.png\" alt=\"a\" width=\"100\"> c</p>",
+        "<p>b <span alt=\"a\" width=\"100\"></span> c</p>",
+        "<p>b <img alt=\"a\" width=\"100\"> d</p>",
+    ] {
+        let (_, left) = compared("![a|100](file:///b.png)", image, wrong);
+        assert!(left.is_some(), "{wrong}");
+    }
+    // An image of the vault, one of another scheme, or one that the note does not say is a file.
     for (note, src) in [
         ("file:", "app://1a/vault/b.png"),
         ("a", "app://1a/b.png"),
         ("file:", "https://example.com/b.png"),
+        ("file:", "data:"),
+        ("file:", "b.png"),
+        ("file:", "x-file:b"),
+        ("file:", ""),
     ] {
         let image = format!("<p><img src=\"{src}\" alt=\"a\"></p>");
-        assert_eq!(compared(note, &image, "<p>a</p>").0, [""; 0]);
+        let (approved, left) = compared(note, &image, "<p><img alt=\"a\"></p>");
+        assert_eq!((approved, left.is_some()), (vec![], true), "{src}");
     }
     // More than a link, or one to another page.
     let frame = "<iframe src=\"https://example.com/a\"></iframe>";
@@ -393,6 +423,27 @@ fn a_block_with_a_base_is_code() {
     let both = format!("{base}\n{base}");
     let candidate = format!("{}\n{base}", code("a\n"));
     assert!(compared("```base\na\n```", &both, &candidate).1.is_some());
+}
+
+/// Difference 17 is for somebody to look at: nothing tells what is approved from a sign that is lost or doubled.
+#[test]
+fn an_address_in_capitals_on_a_further_line_counts() {
+    let page = "a\nHTTP://a.bc<em>x</em>";
+    for (note, around, texts) in [
+        ("a\nHTTP://a.bc*x*", "", ["*x*", "*x"]),
+        ("<em>a\nHTTP://a.bc*x*</em>", "em", ["*x*", "*x"]),
+        ("**a\nHTTP://a.bc*x***", "strong", ["*x*", "*x***"]),
+    ] {
+        let paragraph = |inside: &str| match around {
+            "" => format!("<p>{inside}</p>"),
+            name => format!("<p><{name}>{inside}</{name}></p>"),
+        };
+        for text in texts {
+            let candidate = paragraph(&format!("a\nHTTP://a.bc{text}"));
+            let (approved, left) = compared(note, &paragraph(page), &candidate);
+            assert_eq!((approved, left.is_some()), (vec![], true), "{candidate}");
+        }
+    }
 }
 
 /// Obsidian's page does not say enough to tell these from mistakes.

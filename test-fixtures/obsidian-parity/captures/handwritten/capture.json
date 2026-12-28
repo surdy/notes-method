@@ -158,6 +158,117 @@
           "wikilinks/unicode-target.md"
         ]
       }
+    },
+    {
+      "obsidian": {
+        "app": "1.16.2",
+        "installer": "1.16.2",
+        "electron": "45.3.4",
+        "chrome": "156.0.8078.100",
+        "unpacked_sha256": "ceebe172c5abaebd9cabc1540a875e73599ecbb7617117804e3a32b64c3bd539"
+      },
+      "tool_sha256": {
+        "capture.py": "8f82f0bc1c80125a39b48b1901f73859b223ffe36f92dbe358b4a899fbf588d4",
+        "driver.py": "98c336ce75780ce52ec12b5359b3850509543f77889f5c721a2b84b26302c82e",
+        "plugin/main.js": "aad8f05a558408daba5f185a2f5deaae7e6ab4d82cfce9284c5331c91cccf02d",
+        "plugin/manifest.json": "d9debba3818091893b9354bda872249ae46fed49f0335bda57406a23d6fa5161",
+        "pins.json": "72cad811f0cc6d743d8d359bec2e41bd2cb8c69086bd89fc6d24134f6cd41e91",
+        "Containerfile": "1c5ea3f8f4e7cc5dd6bcb5b686b315698f95bbb008580f40f41419ae19241554"
+      },
+      "corpus_sha256": "f1dd95ceb6458df841cb324141ea5ff674d6a29799a3750df7be93d88a3f8e7b",
+      "environment": {
+        "render_width": 700,
+        "viewport": [
+          1280,
+          800
+        ],
+        "device_pixel_ratio": 1,
+        "theme": "light",
+        "locale": "en-US",
+        "app_language": "en",
+        "timezone": "UTC",
+        "image_packages_sha256": "286ff948671832546c6446d9cd14e82d8d7fdda45cd886b21a94d71cb30dbb99",
+        "random": "seeded per document",
+        "seeds": {
+          "1": 1852798053,
+          "2": 1936550260
+        },
+        "isolation": "new process, profile and settings for each capture of each document; metadata is captured for the whole vault at once",
+        "file_mtime": 946684800,
+        "updates": "disabled",
+        "network": "none"
+      },
+      "settings": {
+        "strict-off": {
+          "strictLineBreaks": false
+        },
+        "strict-on": {
+          "strictLineBreaks": true
+        }
+      },
+      "sample": {
+        "seed": "f1dd95ceb6458df841cb324141ea5ff674d6a29799a3750df7be93d88a3f8e7b",
+        "same": [
+          "autolinks/boundary-plain-xmpp.md",
+          "autolinks/unicode-email-after-accent.md",
+          "block-ids/boundary-mark-right-below-list.md",
+          "block-ids/minimal-paragraph.md",
+          "byte-order-mark/boundary-tag-first.md",
+          "byte-order-mark/malformed-start-marks-two-before-item-with-paragraph.md",
+          "callouts/boundary-box-own-type-in-mixed-case-no-title.md",
+          "callouts/malformed-outside-quote.md",
+          "code-blocks/boundary-embed-inside.md",
+          "code-blocks/boundary-open-comment-inside.md",
+          "comments/boundary-across-lines.md",
+          "comments/boundary-text-after-closing.md",
+          "diagrams/unicode-no-break-space-between-words.md",
+          "diagrams/unicode-no-break-space-in-label.md",
+          "emphasis/boundary-stars-within-words.md",
+          "emphasis/malformed-stars-crossing-link.md",
+          "entities/boundary-ampersand-after-entity-in-destination.md",
+          "entities/boundary-hard-break-then-space-and-reference.md",
+          "footnotes/boundary-note-inline-then-address.md",
+          "footnotes/boundary-reference-block-id-in-inline-in-definition.md",
+          "frontmatter/boundary-blank-line-inside.md",
+          "frontmatter/boundary-empty.md",
+          "headings/malformed-indented-four.md",
+          "headings/malformed-only-closing.md",
+          "highlights/boundary-signs-strikethrough-with-mark.md",
+          "highlights/minimal-in-sentence.md",
+          "large-inputs/boundary-nested-emphases-90.md",
+          "large-inputs/malformed-grid-row-of-3000-pipes.md",
+          "line-breaks/minimal-one-newline.md",
+          "line-breaks/unicode-hard-then-line-with-nbsp.md",
+          "line-endings/boundary-crlf-footnote.md",
+          "line-endings/unicode-line-separator.md",
+          "links/boundary-link-definition-in-item-and-quote.md",
+          "links/malformed-link-space-before-label.md",
+          "lists/boundary-parent-child-above-text-and-child-below.md",
+          "lists/unicode-line-of-nbsp.md",
+          "math/boundary-marks-seven-blank-lines-alone-within.md",
+          "math/unicode-symbols.md",
+          "note-links/boundary-title.md",
+          "note-links/malformed-raw-space.md",
+          "properties/boundary-yaml-key-list-of-two-just-too-long.md",
+          "properties/boundary-yaml-literal-keep-last-two-blank.md",
+          "raw-html/boundary-element-font-in-text.md",
+          "raw-html/boundary-script.md",
+          "shared/größe.md",
+          "shared/Übergrößen träger.md",
+          "strikethrough/boundary-tildes-one-in-another.md",
+          "strikethrough/malformed-space-then-three-at-end.md",
+          "tables/boundary-grid-cell-like-fence.md",
+          "tables/boundary-grid-wikilinks-in-later-row.md",
+          "tabs/boundary-in-frontmatter-value.md",
+          "tabs/minimal-inside-text.md",
+          "tags/boundary-after-letter.md",
+          "tags/boundary-escaped.md",
+          "task-list-items/boundary-checkbox-line-of-stars-behind-box.md",
+          "task-list-items/unicode-checkbox-byte-order-mark-in-box.md",
+          "wikilinks/boundary-percent-comment-end-in-target-over-lines.md",
+          "wikilinks/malformed-unclosed.md"
+        ]
+      }
     }
   ],
   "documents": [
@@ -4122,8 +4233,8 @@
       }
     },
     {
-      "path": "callouts/boundary-callout-kind-with-hyphen-between-spaces.md",
       "run": 1,
+      "path": "callouts/boundary-callout-kind-with-hyphen-between-spaces.md",
       "captures": {
         "html/strict-off": {
           "empty": false,
@@ -4692,8 +4803,8 @@
       }
     },
     {
-      "path": "callouts/malformed-callout-kind-only-space.md",
       "run": 1,
+      "path": "callouts/malformed-callout-kind-only-space.md",
       "captures": {
         "html/strict-off": {
           "empty": false,
@@ -4947,8 +5058,8 @@
       }
     },
     {
-      "path": "callouts/unicode-callout-em-space-behind-mark.md",
       "run": 1,
+      "path": "callouts/unicode-callout-em-space-behind-mark.md",
       "captures": {
         "html/strict-off": {
           "empty": false,
@@ -4962,8 +5073,8 @@
       }
     },
     {
-      "path": "callouts/unicode-callout-title-only-no-break-space.md",
       "run": 1,
+      "path": "callouts/unicode-callout-title-only-no-break-space.md",
       "captures": {
         "html/strict-off": {
           "empty": false,
@@ -5114,6 +5225,21 @@
     {
       "run": 0,
       "path": "code-blocks/boundary-empty.md",
+      "captures": {
+        "html/strict-off": {
+          "empty": false,
+          "ignored": []
+        },
+        "html/strict-on": {
+          "empty": false,
+          "ignored": []
+        },
+        "metadata": {}
+      }
+    },
+    {
+      "path": "code-blocks/boundary-entities-in-coloured-code.md",
+      "run": 2,
       "captures": {
         "html/strict-off": {
           "empty": false,
@@ -10695,8 +10821,8 @@
       }
     },
     {
-      "path": "footnotes/boundary-reference-block-id-in-inline-in-definition.md",
       "run": 1,
+      "path": "footnotes/boundary-reference-block-id-in-inline-in-definition.md",
       "captures": {
         "html/strict-off": {
           "empty": false,
@@ -10733,8 +10859,8 @@
       }
     },
     {
+      "run": 1,
       "path": "footnotes/boundary-reference-list-in-definition-used-in-inline.md",
-      "run": 1,
       "captures": {
         "html/strict-off": {
           "empty": false,
@@ -10752,8 +10878,8 @@
       }
     },
     {
+      "run": 1,
       "path": "footnotes/boundary-reference-two-references-in-definition-and-one-in-text.md",
-      "run": 1,
       "captures": {
         "html/strict-off": {
           "empty": false,
@@ -10771,8 +10897,8 @@
       }
     },
     {
-      "path": "footnotes/boundary-reference-two-references-in-definition-to-another.md",
       "run": 1,
+      "path": "footnotes/boundary-reference-two-references-in-definition-to-another.md",
       "captures": {
         "html/strict-off": {
           "empty": false,
@@ -19258,8 +19384,8 @@
       }
     },
     {
+      "run": 1,
       "path": "math/malformed-formula-one-mark-in-each-of-two-items.md",
-      "run": 1,
       "captures": {
         "html/strict-off": {
           "empty": false,
@@ -19273,8 +19399,8 @@
       }
     },
     {
+      "run": 1,
       "path": "math/malformed-formula-text-behind-mark-in-lazy-line.md",
-      "run": 1,
       "captures": {
         "html/strict-off": {
           "empty": false,
@@ -19288,8 +19414,8 @@
       }
     },
     {
+      "run": 1,
       "path": "math/malformed-formula-text-behind-mark-never-closed-in-item.md",
-      "run": 1,
       "captures": {
         "html/strict-off": {
           "empty": false,
@@ -19303,8 +19429,8 @@
       }
     },
     {
+      "run": 1,
       "path": "math/malformed-formula-text-behind-mark-never-closed-in-quote.md",
-      "run": 1,
       "captures": {
         "html/strict-off": {
           "empty": false,
@@ -19318,8 +19444,8 @@
       }
     },
     {
-      "path": "math/malformed-formula-text-behind-mark-never-closed.md",
       "run": 1,
+      "path": "math/malformed-formula-text-behind-mark-never-closed.md",
       "captures": {
         "html/strict-off": {
           "empty": false,
@@ -20263,8 +20389,8 @@
       }
     },
     {
+      "run": 1,
       "path": "properties/boundary-property-yaml-comment-with-space-then-key-list.md",
-      "run": 1,
       "captures": {
         "html/strict-off": {
           "empty": false,
@@ -20278,8 +20404,8 @@
       }
     },
     {
+      "run": 1,
       "path": "properties/boundary-property-yaml-dots-then-percent.md",
-      "run": 1,
       "captures": {
         "html/strict-off": {
           "empty": false,
@@ -20293,8 +20419,8 @@
       }
     },
     {
+      "run": 1,
       "path": "properties/boundary-property-yaml-literal-keep-spaces-last.md",
-      "run": 1,
       "captures": {
         "html/strict-off": {
           "empty": false,
@@ -20308,8 +20434,8 @@
       }
     },
     {
+      "run": 1,
       "path": "properties/boundary-property-yaml-tab-before-comment-then-text-at-end.md",
-      "run": 1,
       "captures": {
         "html/strict-off": {
           "empty": false,
@@ -20323,8 +20449,8 @@
       }
     },
     {
-      "path": "properties/boundary-property-yaml-tab-before-comment-then-text-in-quotes-then-key.md",
       "run": 1,
+      "path": "properties/boundary-property-yaml-tab-before-comment-then-text-in-quotes-then-key.md",
       "captures": {
         "html/strict-off": {
           "empty": false,
@@ -22063,8 +22189,8 @@
       }
     },
     {
+      "run": 1,
       "path": "properties/malformed-property-yaml-blank-line-then-tab-at-end.md",
-      "run": 1,
       "captures": {
         "html/strict-off": {
           "empty": false,
@@ -22078,8 +22204,8 @@
       }
     },
     {
+      "run": 1,
       "path": "properties/malformed-property-yaml-tab-alone-in-nested-mapping.md",
-      "run": 1,
       "captures": {
         "html/strict-off": {
           "empty": false,
@@ -22093,8 +22219,8 @@
       }
     },
     {
-      "path": "properties/malformed-property-yaml-tab-before-comment-then-text-then-key.md",
       "run": 1,
+      "path": "properties/malformed-property-yaml-tab-before-comment-then-text-then-key.md",
       "captures": {
         "html/strict-off": {
           "empty": false,
@@ -29836,8 +29962,8 @@
       }
     },
     {
-      "path": "task-list-items/boundary-task-box-then-definition-then-paragraph.md",
       "run": 1,
+      "path": "task-list-items/boundary-task-box-then-definition-then-paragraph.md",
       "captures": {
         "html/strict-off": {
           "empty": false,
@@ -30391,8 +30517,8 @@
       }
     },
     {
-      "path": "task-list-items/unicode-task-box-with-last-code-point-of-plane.md",
       "run": 1,
+      "path": "task-list-items/unicode-task-box-with-last-code-point-of-plane.md",
       "captures": {
         "html/strict-off": {
           "empty": false,
@@ -31264,6 +31390,7 @@
     "html/strict-off/code-blocks/boundary-comment-inside.html": "795d62531fb21197d05b8aa9785109577c5737cb001cd92dc21c1a73ac08075e",
     "html/strict-off/code-blocks/boundary-embed-inside.html": "1170161c41c884b7880e357612d31d6dc6a7ea4139f326ffb1d693e054d0d807",
     "html/strict-off/code-blocks/boundary-empty.html": "c592e2ce17394c99a45db41ddf18096f889ac836664ecf9a06e6650d9e74e333",
+    "html/strict-off/code-blocks/boundary-entities-in-coloured-code.html": "7f8b1dc75ae6a7303667bb6bb14be391ce3d2077e0d54e781be9a57c77431ff8",
     "html/strict-off/code-blocks/boundary-fence-inside.html": "6f04170d3eeefdc49c85985210bf0c42486358a8aeb468ccabc0d9aa076e27af",
     "html/strict-off/code-blocks/boundary-footnote-inside.html": "7eb5c56cf95690c0075775b1f9b0f86c94eaad84d16fda3873fd69da746c159c",
     "html/strict-off/code-blocks/boundary-in-quote.html": "e407cc090d29f08ddb552416e4c27b4f306dd71baec2e82282f00cf72851c43f",
@@ -33269,6 +33396,7 @@
     "html/strict-on/code-blocks/boundary-comment-inside.html": "795d62531fb21197d05b8aa9785109577c5737cb001cd92dc21c1a73ac08075e",
     "html/strict-on/code-blocks/boundary-embed-inside.html": "1170161c41c884b7880e357612d31d6dc6a7ea4139f326ffb1d693e054d0d807",
     "html/strict-on/code-blocks/boundary-empty.html": "c592e2ce17394c99a45db41ddf18096f889ac836664ecf9a06e6650d9e74e333",
+    "html/strict-on/code-blocks/boundary-entities-in-coloured-code.html": "7f8b1dc75ae6a7303667bb6bb14be391ce3d2077e0d54e781be9a57c77431ff8",
     "html/strict-on/code-blocks/boundary-fence-inside.html": "6f04170d3eeefdc49c85985210bf0c42486358a8aeb468ccabc0d9aa076e27af",
     "html/strict-on/code-blocks/boundary-footnote-inside.html": "7eb5c56cf95690c0075775b1f9b0f86c94eaad84d16fda3873fd69da746c159c",
     "html/strict-on/code-blocks/boundary-in-quote.html": "e407cc090d29f08ddb552416e4c27b4f306dd71baec2e82282f00cf72851c43f",
@@ -35274,6 +35402,7 @@
     "metadata/code-blocks/boundary-comment-inside.json": "a4d4540f53f79088820f22bfe679754ad31b7492a310e580c2c72976a286a20f",
     "metadata/code-blocks/boundary-embed-inside.json": "052f50015443262c08a72d90ec6331497c3806216abe9ef001ee1ee3f9dd67fa",
     "metadata/code-blocks/boundary-empty.json": "8231371199556bc204b7d8b1a6a1e740f14bf6db3edabb1c52e52fc13dba8f3e",
+    "metadata/code-blocks/boundary-entities-in-coloured-code.json": "b94155cf819d7089b7e61413412f698ffc5b75bfc676e990421055ec5741057c",
     "metadata/code-blocks/boundary-fence-inside.json": "93d8af155696cc49b1e34467a7b1b1565e6e8abac8d0ec73645ff7bfdb8bf856",
     "metadata/code-blocks/boundary-footnote-inside.json": "631f5f47b3ba4f573d79b18d5e381f91ab2e985824ce85ed037b9d7d13de2618",
     "metadata/code-blocks/boundary-in-quote.json": "3acf947f3b9d8b9539e2c47043e6a47c2df2d399f0606697a9b537ca44705142",

@@ -970,6 +970,68 @@ mod tests {
         assert_eq!(vault.events_after(1).await, ["note.updated a/n.md"]);
     }
 
+    /// The clock of these tests runs by itself whenever everybody waits.
+    #[tokio::test(start_paused = true)]
+    async fn a_correction_that_fails_for_long_is_tried_until_it_works() {
+        let mut vault = Vault::watched(&[("a/n.md", "word three"), ("b.md", "word")]).await;
+        let cache = vault.state.read().await.vaults["v"].cache.clone();
+        let run = |sql: &str| cache.connection().execute_batch(sql).unwrap();
+        const FAIL: &str =
+            "CREATE TRIGGER fail BEFORE DELETE ON notes BEGIN SELECT RAISE(ABORT, 'no'); END";
+        let name = VaultName::new("v".to_string());
+        let late = parse_note(&name, &VaultPath::new("a/n.md"), "word two");
+        let other = parse_note(&name, &VaultPath::new("b.md"), "word");
+        let is_late = || cache.hash_of_note("v", "a/n.md").unwrap().as_ref() == Some(&late.hash);
+        let sleep = |seconds| tokio::time::sleep(Duration::from_secs(seconds));
+        let fails_for = async |seconds| {
+            // The watcher waits until the fault is there.
+            let turn = Follower::new(&vault.state, "v").await.unwrap();
+            cache.update_note("v", &late).unwrap();
+            run(FAIL);
+            drop(turn);
+            sleep(seconds).await;
+            assert!(is_late(), "it failed");
+        };
+
+        fails_for(3600).await;
+        run("DROP TRIGGER fail");
+        sleep(62).await;
+        assert!(!is_late(), "no other note changed");
+        vault.assert_indexed("after an hour").await;
+
+        // Whatever is new does not wait for the pause.
+        for seconds in [300, 317, 334] {
+            fails_for(seconds).await;
+            run("DROP TRIGGER fail");
+            cache.update_note("v", &other).unwrap();
+            sleep(1).await;
+            assert!(!is_late(), "with the other note, after {seconds} s");
+        }
+
+        // For a vault that is not loaded nothing is tried, also when it is there again.
+        fails_for(600).await;
+        let unloaded = vault.state.write().await.vaults.remove("v").unwrap();
+        sleep(120).await;
+        run("DROP TRIGGER fail");
+        vault
+            .state
+            .write()
+            .await
+            .vaults
+            .insert("v".to_string(), unloaded);
+        sleep(3600).await;
+        assert!(is_late(), "nobody tried");
+        cache.update_note("v", &other).unwrap();
+        sleep(1).await;
+        assert!(!is_late(), "with the other note again");
+
+        // Nothing is left of a watcher that ends in the middle of it.
+        fails_for(600).await;
+        vault.watcher = None;
+        sleep(1).await;
+        assert_eq!(Arc::strong_count(&vault.state), 1);
+    }
+
     #[tokio::test]
     async fn what_the_cache_is_told_after_the_watcher_is_not_announced_again() {
         let mut vault = Vault::read(&[("a/n.md", "word"), ("a/gone.md", "word"), ("c.md", "word")]);
